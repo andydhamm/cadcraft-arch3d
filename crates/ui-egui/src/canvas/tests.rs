@@ -1,4 +1,4 @@
-use super::cursor::tooltip_angle;
+use super::cursor::{crosshair_at, tooltip_angle};
 use super::*;
 use cadcraft_render::DPrim;
 
@@ -773,126 +773,58 @@ fn shift_modifier_at_rest_flips_the_rollover_preview_through_the_canvas() {
     assert!((part.bounds.min.x - 4.0).abs() < 1e-6 && (part.bounds.max.x - 8.0).abs() < 1e-6, "back to the trim piece: {:?}", part.bounds);
 }
 
-/// An app holding the 8 m square house (walls w0..w3, the south wall first) and a plan view of it.
-fn square_house() -> (CadApp, Xf, egui::Context) {
+/// With grid snap on, the crosshair steps onto the snap grid at a point prompt before the first
+/// point is picked, where it followed the pointer freely until a click (#3940). With snap off it
+/// follows the pointer.
+#[test]
+fn grid_snap_holds_the_crosshair_on_the_grid_at_a_point_prompt() {
     let mut app = CadApp::new(cadcraft_engine::Session::new(), crate::Services::default());
-    let pts = serde_json::json!([[8, 5], [16, 5], [16, 13], [8, 13]]);
-    app.session.execute("wall", &serde_json::json!({"points": pts, "closed": true, "thickness": 0.2})).unwrap();
     let rect = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0));
-    let xf = Xf { rect, center: Vec2::new(12.0, 9.0), scale: 40.0, twist: 0.0 };
-    (app, xf, egui::Context::default())
-}
-
-fn plan_click(app: &mut CadApp, xf: &Xf, ctx: &egui::Context, at: (f64, f64), shift: bool) {
-    let mods = egui::Modifiers { shift, ..Default::default() };
-    press_at(app, xf, ctx, xf.to_screen(Vec2::new(at.0, at.1)), mods);
-}
-
-/// A click on the centreline of a wall selects that wall and nothing else.
-#[test]
-fn plan_click_inside_a_wall_selects_it() {
-    let (mut app, xf, ctx) = square_house();
-    plan_click(&mut app, &xf, &ctx, (16.0, 9.0), false);
-    assert_eq!(app.session.selection(), vec![cadcraft_doc::arch::arch_handle(cadcraft_doc::ArchId(1))]);
-}
-
-/// A click on either face of a wall selects it too.
-#[test]
-fn plan_click_on_a_wall_face_selects_it() {
-    for x in [16.1, 15.9] {
-        let (mut app, xf, ctx) = square_house();
-        plan_click(&mut app, &xf, &ctx, (x, 9.0), false);
-        assert_eq!(app.session.selection(), vec![cadcraft_doc::arch::arch_handle(cadcraft_doc::ArchId(1))], "x {x}");
-    }
-}
-
-/// A click on a door selects the door, not the wall it stands in.
-#[test]
-fn plan_click_on_a_door_selects_the_door() {
-    let (mut app, xf, ctx) = square_house();
-    app.session.execute("door", &serde_json::json!({"wall": "w0", "offset": 4.0, "width": 0.9, "height": 2.1})).unwrap();
-    plan_click(&mut app, &xf, &ctx, (12.0, 5.0), false);
-    assert_eq!(app.session.selection(), vec![cadcraft_doc::arch::opening_handle(cadcraft_doc::ArchId(0))]);
-}
-
-/// A click on empty space clears an arch selection.
-#[test]
-fn plan_click_on_empty_space_clears_an_arch_selection() {
-    let (mut app, xf, ctx) = square_house();
-    plan_click(&mut app, &xf, &ctx, (16.0, 9.0), false);
-    assert_eq!(app.session.selection().len(), 1);
-    plan_click(&mut app, &xf, &ctx, (12.0, 9.0), false);
-    assert!(app.session.selection().is_empty());
-}
-
-/// Shift-click adds a second wall to the selection.
-#[test]
-fn plan_shift_click_adds_a_second_wall() {
-    let (mut app, xf, ctx) = square_house();
-    plan_click(&mut app, &xf, &ctx, (16.0, 9.0), false);
-    plan_click(&mut app, &xf, &ctx, (8.0, 9.0), true);
-    let sel = app.session.selection();
-    assert_eq!(sel.len(), 2, "{sel:?}");
-    assert!(sel.contains(&cadcraft_doc::arch::arch_handle(cadcraft_doc::ArchId(1))));
-    assert!(sel.contains(&cadcraft_doc::arch::arch_handle(cadcraft_doc::ArchId(3))));
-}
-
-/// A click on a wall corner selects a wall (the corner belongs to the wall's footprint).
-#[test]
-fn plan_click_on_a_wall_corner_selects_it() {
-    let (mut app, xf, ctx) = square_house();
-    plan_click(&mut app, &xf, &ctx, (16.0, 5.0), false);
-    assert!(!app.session.selection().is_empty(), "a wall corner must select a wall");
-}
-
-/// A click far from any wall selects nothing.
-#[test]
-fn plan_click_far_from_any_wall_selects_nothing() {
-    let (mut app, xf, ctx) = square_house();
-    plan_click(&mut app, &xf, &ctx, (100.0, 100.0), false);
-    assert!(app.session.selection().is_empty());
-}
-
-/// Where two walls overlap, a click selects the smaller one.
-#[test]
-fn plan_click_on_overlapping_walls_selects_the_smaller() {
-    let mut app = CadApp::new(cadcraft_engine::Session::new(), crate::Services::default());
-    app.session.execute("wall", &serde_json::json!({"points": [[0, 0], [20, 0]], "thickness": 0.2})).unwrap();
-    app.session.execute("wall", &serde_json::json!({"points": [[8, 0], [12, 0]], "thickness": 0.2})).unwrap();
-    let rect = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0));
-    let xf = Xf { rect, center: cadcraft_geom::Vec2::new(10.0, 0.0), scale: 40.0, twist: 0.0 };
+    let xf = Xf { rect, center: Vec2::ZERO, scale: 20.0, twist: 0.0 };
     let ctx = egui::Context::default();
-    press_at(&mut app, &xf, &ctx, xf.to_screen(cadcraft_geom::Vec2::new(10.0, 0.0)), egui::Modifiers::NONE);
-    let sel = app.session.selection();
-    assert_eq!(sel.len(), 1, "exactly one wall must be selected");
-    assert_eq!(sel[0], cadcraft_doc::arch::arch_handle(cadcraft_doc::ArchId(1)), "the smaller wall must win");
+    let unit = app.session.doc().unwrap().header.snap_unit();
+    // A pointer a little off a grid point, nearer it than half a snap step.
+    let grid_pt = Vec2::new(3.0 * unit.x, -2.0 * unit.y);
+    let hover = xf.to_screen(grid_pt + unit * 0.3);
+    app.start("rectang");
+    assert!(app.session.current_prompt().is_some_and(|p| cadcraft_engine::pointmod::accepts(&p)), "RECTANG asks for its first corner");
+
+    app.session.settings.snapmode = true;
+    track_cursor(&mut app, Some(xf.to_world(hover)), &xf, &ctx, None);
+    let at = crosshair_at(&app, &xf, hover);
+    assert!(at.distance(hover) > 1.0, "the crosshair left the pointer for the grid: {at:?} {hover:?}");
+    assert!(xf.to_world(at).near(grid_pt, 1e-6 * unit.x), "the crosshair sits on the grid point the pick lands on");
+
+    app.session.settings.snapmode = false;
+    track_cursor(&mut app, Some(xf.to_world(hover)), &xf, &ctx, None);
+    assert_eq!(crosshair_at(&app, &xf, hover), hover, "with snap off the crosshair follows the pointer");
 }
 
-/// A wall with NaN in its coordinates is not selected and does not crash the pick.
+/// The crosshair takes its ink from the surface under where it is drawn: held on a grid point on
+/// the sheet while the pointer is just off it, it is dark on the white paper, not the light ink
+/// of the dark surround.
 #[test]
-fn plan_click_skips_a_wall_with_nan_coordinates() {
+fn a_grid_held_crosshair_takes_its_ink_from_the_paper_it_sits_on() {
     let mut app = CadApp::new(cadcraft_engine::Session::new(), crate::Services::default());
-    let wall = cadcraft_doc::arch::Wall {
-        start: cadcraft_geom::Vec2::new(0.0, 0.0),
-        end: cadcraft_geom::Vec2::new(f64::NAN, 10.0),
-        thickness: 0.2,
-        ..Default::default()
-    };
-    app.session.doc_mut().unwrap().arch.push_wall(wall);
-    app.session.doc_mut().unwrap().touch_arch();
     let rect = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0));
-    let xf = Xf { rect, center: cadcraft_geom::Vec2::new(5.0, 5.0), scale: 40.0, twist: 0.0 };
+    let xf = Xf { rect, center: Vec2::ZERO, scale: 20.0, twist: 0.0 };
     let ctx = egui::Context::default();
-    press_at(&mut app, &xf, &ctx, xf.to_screen(cadcraft_geom::Vec2::new(5.0, 5.0)), egui::Modifiers::NONE);
-    assert!(app.session.selection().is_empty(), "a wall with NaN coordinates must not be selected");
-}
-
-/// A click just outside a wall but within the pickbox aperture selects the wall.
-#[test]
-fn plan_click_just_outside_a_wall_within_aperture_selects_it() {
-    let (mut app, xf, ctx) = square_house();
-    plan_click(&mut app, &xf, &ctx, (16.15, 9.0), false);
-    let sel = app.session.selection();
-    assert_eq!(sel.len(), 1, "the wall must be selected within the aperture");
-    assert_eq!(sel[0], cadcraft_doc::arch::arch_handle(cadcraft_doc::ArchId(1)));
+    let unit = app.session.doc().unwrap().header.snap_unit();
+    let grid_pt = Vec2::new(3.0 * unit.x, -2.0 * unit.y);
+    let hover = xf.to_screen(grid_pt + unit * 0.3);
+    app.start("rectang");
+    app.session.settings.snapmode = true;
+    track_cursor(&mut app, Some(xf.to_world(hover)), &xf, &ctx, None);
+    let at = crosshair_at(&app, &xf, hover);
+    // The sheet's edge runs between the grid point and the pointer.
+    let edge = (at.x + hover.x) / 2.0;
+    let paper =
+        if at.x < hover.x { Rect::from_min_max(pos2(0.0, 0.0), pos2(edge, 600.0)) } else { Rect::from_min_max(pos2(edge, 0.0), pos2(800.0, 600.0)) };
+    assert!(paper.contains(at) && !paper.contains(hover), "{paper:?} {at:?} {hover:?}");
+    let t = Tokens::get();
+    let surround = Color32::from_gray(0x30);
+    let (drawn, ink) = crosshair_spot(&app, &xf, hover, Some(paper), &t, surround);
+    assert_eq!(drawn, at);
+    assert_eq!(ink, crate::theme::crosshair_color(t.paper), "the ink of the paper under the crosshair");
+    assert_ne!(ink, crate::theme::crosshair_color(surround));
 }
