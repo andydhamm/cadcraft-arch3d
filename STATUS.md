@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-20 11:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-20 11:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 32 of 32: Phase 32 — 4 of 5 segments merged**
 
@@ -42,15 +42,15 @@ Updated 2026-12-20 11:30 UTC. This page and the card in the README are regenerat
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
 | 31 | Doors, windows and cabinets know what they are | done | 15 / 15 | 49.7 h |
-| 32 | Phase 32 | pending | — | 23.9 h so far · expected done Dec 20 14:55–Dec 29 20:37 UTC |
+| 32 | Phase 32 | pending | — | 24.2 h so far · expected done Dec 20 15:10–Dec 29 20:52 UTC |
 
 ## Phase 32 segments
 
-4 merged, 1 working
+4 merged, 1 gate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `upstream-sync-b0ad4e59e` | merge upstream upstream/main up to b0ad4e59e (39 commits) | working | darwin-ws3 |
+| `upstream-sync-b0ad4e59e` | merge upstream upstream/main up to b0ad4e59e (39 commits) | gate | darwin-ws3 |
 
 ## Recent merges
 
@@ -82,9 +82,9 @@ Updated 2026-12-20 11:30 UTC. This page and the card in the README are regenerat
 | claude-sonnet-b | sonnet | held | 304 |
 | claude-sonnet-c | sonnet | held | 201 |
 | claude-sonnet-d | sonnet | held | 232 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | agent | 2174 |
+| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | gate | 2174 |
 | qwen4-mac2 | qwen4 | held | 0 |
 | qwen4-ws1 | qwen4 | gate | 495 |
 | qwen4-ws2 | qwen4 | held | 143 |
 | qwen4-ws5 | qwen4 | down | 247 |
-| tturbo-mac | tturbo-ultraheretic | agent | 1759 |
+| tturbo-mac | tturbo-ultraheretic | gate | 1759 |
