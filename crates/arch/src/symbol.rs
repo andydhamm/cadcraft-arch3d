@@ -1012,6 +1012,87 @@ mod tests {
         assert_eq!(s.polylines.iter().skip(unit).take(2 * sashes).step_by(2).count(), sashes, "one outer panel per sash");
     }
 
+    /// A bow with one sash splits its arc into two panels (the rule is sashes.max(2)), so the
+    /// outline still reaches the full depth.
+    #[test]
+    fn a_bow_with_one_sash_uses_two_panels() {
+        let mut m = ArchModel::default();
+        let h = test_wall(&mut m, Vec2::ZERO, Vec2::new(10.0, 0.0), 0.2);
+        let idx = bow_window_on(&mut m, h, 3.0, 1.2, 1);
+        let s = opening_symbol(&m, &m.openings[idx]).expect("bow symbol");
+        let sashes = m.openings[idx].window_type().map(|w| w.sashes as usize).expect("bow sashes");
+        let panels = sashes.max(2);
+        let unit = 4 + sashes;
+        assert_eq!(s.polylines.len(), unit + 2 * panels + 1, "{:?}", s.polylines);
+        let face = m.wall(h).expect("wall").thickness / 2.0;
+        let reach = s.polylines.iter().flat_map(|p| p.iter()).map(|p| -p.y).fold(f64::NEG_INFINITY, f64::max);
+        assert!((reach - (face + 0.6)).abs() < 0.03, "the bow's plan reaches {reach}, not its 0.6 m depth");
+    }
+
+    /// A bow with a non-finite projection depth has no symbol: the non-finite vertex is caught by
+    /// the final finiteness check, not by projection_panels.
+    #[test]
+    fn a_bow_with_nan_depth_has_no_symbol() {
+        let mut m = ArchModel::default();
+        let h = test_wall(&mut m, Vec2::ZERO, Vec2::new(10.0, 0.0), 0.2);
+        let idx = opening_on(&mut m, h, 3.0, 1.2, OpeningKind::Window, "bow");
+        m.openings[idx].window_type = Some(cadcraft_doc::arch::WindowType {
+            operation: WindowOperation::Fixed,
+            projection: cadcraft_doc::arch::opening_type::Projection::Bow,
+            projection_depth: f64::NAN,
+            side_angle: 0.0,
+            sashes: 5,
+            ..Default::default()
+        });
+        let s = opening_symbol(&m, &m.openings[idx]);
+        assert!(s.is_none(), "bow with NaN depth should have no symbol");
+    }
+
+    /// A bow with many sashes (the u8 maximum) still reaches its full depth: the symbol code does
+    /// not clamp the panel count. The flat glass lines in the wall are clamped to 9, but the bow's
+    /// projection panels are not clamped by the symbol code (projection_panels may return fewer
+    /// than requested based on the geometry).
+    #[test]
+    fn a_bow_with_many_sashes_stays_bounded() {
+        let mut m = ArchModel::default();
+        let h = test_wall(&mut m, Vec2::ZERO, Vec2::new(10.0, 0.0), 0.2);
+        let idx = bow_window_on(&mut m, h, 3.0, 1.2, 255);
+        let s = opening_symbol(&m, &m.openings[idx]).expect("bow symbol with 255 sashes");
+        let sashes = m.openings[idx].window_type().map(|w| w.sashes as usize).expect("bow sashes");
+        let unit_glass = sashes.min(9);
+        let unit = 4 + unit_glass;
+        // The projection adds at least 2 panels (one outer and one glass line each) plus the seat line.
+        let projection_polys = s.polylines.len() - unit;
+        assert!(projection_polys >= 5, "the bow should have at least 2 projection panels: {projection_polys} polylines");
+        let panels = (projection_polys - 1) / 2;
+        assert!(panels <= sashes, "the bow should have at most one panel per sash: {panels} > {sashes}");
+        let face = m.wall(h).expect("wall").thickness / 2.0;
+        let reach = s.polylines.iter().flat_map(|p| p.iter()).map(|p| -p.y).fold(f64::NEG_INFINITY, f64::max);
+        assert!((reach - (face + 0.6)).abs() < 0.03, "the bow's plan reaches {reach}, not its 0.6 m depth");
+    }
+
+    /// A bow's plan outline lies outside the wall's exterior face whichever way the wall runs,
+    /// and its seat line stays on the room face — the same rule the bay test checks.
+    #[test]
+    fn a_bow_outline_lies_outside_the_exterior_face_both_directions() {
+        let (depth, face) = (0.6, 0.1);
+        for (start, end) in [(Vec2::ZERO, Vec2::new(10.0, 0.0)), (Vec2::new(10.0, 0.0), Vec2::ZERO)] {
+            let mut m = ArchModel::default();
+            let h = test_wall(&mut m, start, end, 0.2);
+            let idx = bow_window_on(&mut m, h, 4.0, 2.4, 5);
+            let s = opening_symbol(&m, &m.openings[idx]).expect("bow symbol");
+            let out = if start.x < end.x { (|p: &Vec2| -p.y) } else { (|p: &Vec2| p.y) };
+            let mut reach = (f64::NEG_INFINITY, f64::INFINITY);
+            for poly in &s.polylines {
+                for p in poly {
+                    reach = (reach.0.max(out(p)), reach.1.min(out(p)));
+                }
+            }
+            assert!((reach.0 - (face + depth)).abs() < 0.03, "the bow's outline reaches {:?} past the exterior face", reach.0);
+            assert!((reach.1 + face).abs() < 1e-6, "the seat line is not on the room face: {:?}", reach.1);
+        }
+    }
+
     /// A flat window's symbol stays inside the wall's poché: nothing projects.
     #[test]
     fn flat_windows_stay_inside_the_wall() {
