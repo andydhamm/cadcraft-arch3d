@@ -232,23 +232,8 @@ fn push_marker(out: &mut PlanAnnotation, center: Vec2, look: Vec2, text: &str, h
     // The pointer tip is at center + look * POINTER_OFFSET
     let tip = center + look * POINTER_OFFSET;
 
-    // Find the two points on the circle that connect to the tip.
-    // The prompt says "two lines from the circle". It doesn't specify which points.
-    // Usually callouts have a triangle pointer.
-    // If we just draw lines from the tip to the circle, we need tangent points or just intersection?
-    // "two lines from the circle toward centre + look * 0.75"
-    // This phrasing is slightly ambiguous. It likely means lines connecting the circle to the tip.
-    // To make a clean arrow, we might pick points on the circle perpendicular to look?
-    // Or just the intersection of the line from center to tip with the circle? That's one point.
-    // Let's assume standard arrow: lines from tip to two points on the circle.
-    // Which points? The ones that make a "V" shape pointing at the center?
-    // Let's pick points on the circle that are roughly 30 degrees off the look direction backwards?
-    // Or simpler: The prompt says "two lines from the circle toward [tip]".
-    // Let's pick the points on the circle where the tangent from the tip touches? No, tip is inside/outside?
-    // Tip is at 0.75 radius. Circle is 0.45 radius. Tip is outside.
-    // Lines from tip to circle.
-    // Let's pick two points on the circle that are symmetric around the look axis.
-    // Angle offset from look: 150 degrees?
+    // The pointer: two lines to the tip from the points of the circle 150 degrees either side of
+    // the look direction.
     let angle_offset = std::f64::consts::FRAC_PI_6; // 30 degrees
     let look_angle = look.y.atan2(look.x);
 

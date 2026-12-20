@@ -1121,14 +1121,7 @@ fn label_with_in_and_no_index_picks_only_match() {
 /// A label with "in" and multiple matches is refused without index.
 #[test]
 fn label_with_in_and_multiple_matches_is_refused_without_index() {
-    // "Architecture" is in "menu" and "Tool Sets".
-    // If we ask for "in": "menu", there is only one "Architecture" in the menu bar.
-    // So this should succeed.
-    // Let's find a label with multiple matches in one panel?
-    // "Wall" might be in Tool Sets and Library?
-    // Let's stick to "Architecture" in "Tool Sets" (1 match) and "menu" (1 match).
-    // A label with multiple matches in one panel is hard to find.
-    // Let's test a label with multiple matches overall, with "in" narrowing it to one.
+    // "Architecture" is both a menu and a Tool Sets entry; "in" narrows it to one.
     let script = json!({"steps": [
         {"label": "Architecture", "in": "Tool Sets"}
     ]});

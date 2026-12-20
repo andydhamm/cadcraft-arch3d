@@ -281,13 +281,7 @@ pub fn fascia_mesh(plane: &RoofPlane, eave_z: f64, depth: f64, id: ArchId) -> Op
         n_front, n_front, n_back, n_back, // Top ring normals approx
         n_front, n_front, n_back, n_back, // Bottom ring normals approx
     ];
-    // Actually, per-vertex normals for a box are tricky if we want flat shading.
-    // The renderer uses flat shading from triangle plane, so normals don't matter much for lighting,
-    // but they should be correct for other uses.
-    // Let's just assign per-face normals if possible, but Mesh stores per-vertex.
-    // We'll duplicate vertices for sharp edges if needed, but for a simple box,
-    // we can just use the 8 vertices and let the flat shading handle it.
-    // The normals array in Mesh is per-vertex.
+    // Eight shared corners: the renderer shades the box flat from its triangle planes.
 
     let uvs = vec![[0.0, 0.0]; 8];
 
@@ -344,17 +338,7 @@ pub fn soffit_mesh(plane: &RoofPlane, eave_z: f64, depth: f64, id: ArchId) -> Op
     let p0_in = Vec2::new(p0.x + normal_xy.x * width, p0.y + normal_xy.y * width);
     let p1_in = Vec2::new(p1.x + normal_xy.x * width, p1.y + normal_xy.y * width);
 
-    // Soffit is horizontal.
-    // It is located under the roof.
-    // The roof underside at the eave is z = eave_z.
-    // The soffit is below that.
-    // Let's place it at z = eave_z - plane.thickness - thickness/2?
-    // Or just below the fascia?
-    // Fascia hangs down from eave_z.
-    // Soffit is the underside of the overhang.
-    // It should be at z = eave_z - plane.thickness (bottom of roof deck).
-    // Let's say the soffit top is at eave_z - plane.thickness.
-    // And it is 0.02 thick, so bottom is eave_z - plane.thickness - 0.02.
+    // The soffit is the overhang's flat underside: its top at the roof deck's underside, 0.02 thick.
 
     let z_top = underside_z(plane, eave_z, p0);
     let z_bot = z_top - thickness;

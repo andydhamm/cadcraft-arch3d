@@ -144,19 +144,7 @@ pub fn run_viewsheet(s: &mut Session, params: &Value) -> Result<Value> {
     let col0_x = MARGIN_MM;
     let col1_x = MARGIN_MM + col0_w + GAP_MM;
 
-    // Resolve paper dimensions to check fit
-    // We use the same logic as pagesetup/run_pagesetup to get paper size
-    // But since we haven't created the layout yet, we need to resolve it here.
-    // The helper `new_bare_layout` will do this, but we need dimensions for layout calc.
-    // We can duplicate the resolution or use a helper.
-    // Let's use a simple match for common papers, falling back to error if unknown.
-    // The prompt says "resolve the name the way pagesetup does".
-    // pagesetup uses `cadcraft_render::paper_size`.
-    // We can't easily call that from here without importing render crate (L2) into engine (L4)?
-    // Wait, engine depends on render? Yes, L4 depends on L2.
-    // But `cadcraft_render::paper_size` is likely available.
-    // Let's check imports. `use cadcraft_render::paper_size` might work.
-
+    // The paper size, resolved by name the way pagesetup does, so the layout can be checked to fit.
     let ps = cadcraft_render::paper_size(paper_name).ok_or_else(|| EngineError::Other(format!("unknown paper: {paper_name}")))?;
     let (paper_w, paper_h) = if landscape {
         (ps.width_mm.max(ps.height_mm), ps.width_mm.min(ps.height_mm))

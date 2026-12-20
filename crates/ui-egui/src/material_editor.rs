@@ -867,19 +867,7 @@ mod tests {
         h.state_mut().1.transparency = 1.5;
         h.run_steps(2);
         let (_, ed) = h.state();
-        // The UI slider is 0..=0.95, but DragValue allows typing.
-        // The spec says transparency to 0.95. We check if the spec generation clamps it or if the UI clamps it.
-        // Looking at `unit(ui, crate::tl!("Transparency"), &mut ed.transparency, 0.95);`
-        // The slider clamps, but DragValue range is `0.0..=max`.
-        // If we set it via state directly, we bypass UI clamping.
-        // However, `spec()` uses `self.transparency`.
-        // Let's verify that saving with >0.95 works or clamps.
-        // The engine likely clamps or rejects.
-        // For this test, we verify the UI control's max limit is respected when interacting.
-        // But since we set state directly, we just check the state holds the value we set,
-        // or that the UI clamps it on next interaction.
-        // Actually, `DragValue` with `range` clamps on interaction.
-        // Let's test that the UI clamps it.
+        // A value set past 0.95 directly is clamped by the Transparency field on its next interaction.
         let drag = h.get_by_role_and_label(egui::accesskit::Role::SpinButton, "Transparency");
         drag.click();
         h.run_steps(2);
@@ -1086,19 +1074,7 @@ mod tests {
         h.state_mut().1.transparency = 1.5;
         h.run_steps(2);
         let (_, ed) = h.state();
-        // The UI slider is 0..=0.95, but DragValue allows typing.
-        // The spec says transparency to 0.95. We check if the spec generation clamps it or if the UI clamps it.
-        // Looking at `unit(ui, crate::tl!("Transparency"), &mut ed.transparency, 0.95);`
-        // The slider clamps, but DragValue range is `0.0..=max`.
-        // If we set it via state directly, we bypass UI clamping.
-        // However, `spec()` uses `self.transparency`.
-        // Let's verify that saving with >0.95 works or clamps.
-        // The engine likely clamps or rejects.
-        // For this test, we verify the UI control's max limit is respected when interacting.
-        // But since we set state directly, we just check the state holds the value we set,
-        // or that the UI clamps it on next interaction.
-        // Actually, `DragValue` with `range` clamps on interaction.
-        // Let's test that the UI clamps it.
+        // A value set past 0.95 directly is clamped by the Transparency field on its next interaction.
         let drag = h.get_by_role_and_label(egui::accesskit::Role::SpinButton, "Transparency");
         drag.click();
         h.run_steps(2);

@@ -18,27 +18,6 @@ use cadcraft_doc::arch::{
 };
 use cadcraft_doc::{ArchId, Drawing, Handle};
 use std::f64::consts::PI;
-// RoofId might be ArchId or a new type. If it's not found, we might need to use ArchId or import it if it exists.
-// Assuming RoofId is in cadcraft_doc::arch based on naming convention, but if E0425 says not found,
-// it might be that Roof uses ArchId for its id, or RoofId is not public.
-// Let's check the error again: "cannot find function, tuple struct or tuple variant `RoofId` in module `cadcraft_doc::arch`"
-// This suggests RoofId is NOT in cadcraft_doc::arch.
-// However, `roof_label` takes an id. `room_label` takes `r.id`.
-// If `Roof` has `id: RoofId`, and `RoofId` is not found, maybe it's `ArchId`?
-// Or maybe `RoofId` is defined in `cadcraft_doc` root?
-// Let's try importing `RoofId` from `cadcraft_doc` if it's there, or assume `ArchId`.
-// Given `room_handle` and `roof_handle` exist, and `room_label` works with `r.id`,
-// and `roof_label` works with `r.id`, it's highly likely `Roof.id` is `ArchId` or `RoofId` is an alias.
-// But the error is explicit. I will remove `RoofId` usage in tests and use `ArchId` if possible,
-// or check if `Roof` uses `ArchId`.
-// Actually, looking at `Roof` struct in `doc/src/arch.rs` (not shown but inferred),
-// if `RoofId` is missing, maybe `Roof` uses `ArchId`.
-// Let's assume `Roof.id` is `ArchId` for now, or `RoofId` is not needed if we use `ArchId`.
-// But `roof_label` expects a specific ID type.
-// Let's look at the imports again. `ArchId` is imported.
-// I will replace `cadcraft_doc::arch::RoofId(0)` with `ArchId(0)` in tests, assuming Roof.id is ArchId.
-// If that fails, I'll need to know the real type.
-// Also fixing `fascia`/`soffit` to bool, `base_edge` to flat array, adding `eave_z`/`thickness`.
 use cadcraft_geom::Vec2;
 use serde_json::json;
 use serde_json::{Map as JsonMap, Value};

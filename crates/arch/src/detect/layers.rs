@@ -68,14 +68,7 @@ pub fn layer_role(name: &str) -> LayerRole {
         if has_window && !has_door {
             return LayerRole::Window;
         }
-        // If both, ambiguous, but usually specific. Let's pick Door if both?
-        // Spec says "door or window wins". If both, it's a mixed layer.
-        // Usually A-DOOR and A-GLAZ are separate. If a layer has both words, it's weird.
-        // Let's default to Door if both present? Or maybe check order?
-        // The spec says "When both a wall word and a door or window word appear, the door or window wins".
-        // It doesn't specify Door vs Window. I'll return Door if both present, as doors are more structural?
-        // Actually, let's look at the words. If "A-DOOR-WINDOW", maybe it's a door with a window.
-        // I'll prioritize Door.
+        // A layer named for both a door and a window (rare) reads as doors.
         return LayerRole::Door;
     }
 
