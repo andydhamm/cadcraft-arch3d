@@ -330,7 +330,7 @@ mod tests {
             let mut max_dist = f64::NEG_INFINITY;
             for m in meshes.iter().filter(|m| m.material == "window-frame" || m.material == "window-glass") {
                 for p in m.positions.iter() {
-                    let v = Vec2::new(p[0], p[1]) - start;
+                    let v = Vec2::new(p[0] as f64, p[1] as f64) - start;
                     let dist = v.dot(exterior);
                     max_dist = max_dist.max(dist);
                 }
@@ -342,7 +342,7 @@ mod tests {
             // No panel vertex may lie inside the wall (past the room face).
             for m in meshes.iter().filter(|m| m.material == "window-frame" || m.material == "window-glass") {
                 for p in m.positions.iter() {
-                    let v = Vec2::new(p[0], p[1]) - start;
+                    let v = Vec2::new(p[0] as f64, p[1] as f64) - start;
                     let dist = v.dot(exterior);
                     assert!(dist > -face - 1e-9, "{} has a vertex inside the wall at {:?} (wall {:?}->{:?})", m.material, p, start, end);
                 }
