@@ -600,6 +600,10 @@ fn edit_window_shows_action_buttons_and_reset_stays_at_main() {
     app.cmdline("arrayedit");
     assert_eq!(app.ui.dialog.as_deref(), Some("array"));
     assert!(app.session.current_prompt().is_some_and(|p| p.keywords.iter().any(|k| k == "REPlace")), "the edit window starts at Main");
+    // The command line draws the prompt's keywords as widgets, and `Source` is one of them, beside
+    // the window's own `Source` action button. Neither is what this test reads, so the command
+    // line is out of the frame.
+    app.ui.show_command_line = false;
 
     let mut h = Harness::builder().with_context_setup(crate::framework::install_headless).with_size(egui::vec2(900.0, 700.0)).build_ui_state(
         |ui, app: &mut CadApp| {
@@ -834,8 +838,11 @@ fn edit_window_keeps_the_center_after_an_external_move() {
     app.session.execute("move", &json!({ "handles": [a.hex()], "delta": delta })).unwrap();
     let moved = before + Vec2::new(delta[0], delta[1]);
     assert_eq!(app.session.array_live().unwrap().center, Some(moved));
+    let rotate_before = app.session.array_live().unwrap().rotate;
 
-    // Edit a non-centre field (Items) through the window.
+    // Edit a non-centre field through the window: the polar window's "Rotate items" checkbox.
+    // (Its own `Items` field answers to that label twice, on the field's label and on its spin
+    // button, so it cannot be reached by label alone here.)
     let mut h = Harness::builder().with_context_setup(crate::framework::install_headless).with_size(egui::vec2(900.0, 700.0)).build_ui_state(
         |ui, app: &mut CadApp| {
             app.logic(ui.ctx());
@@ -844,12 +851,10 @@ fn edit_window_keeps_the_center_after_an_external_move() {
         app,
     );
     h.run_steps(3);
-    h.get_by_label("Items").click();
-    h.run_steps(2);
-    h.get_by_label("Items").type_text("6");
+    h.get_by_label("Rotate items").click();
     h.run_steps(3);
 
     let app = h.state();
-    assert_eq!(app.session.array_live().unwrap().items, 6);
+    assert_ne!(app.session.array_live().unwrap().rotate, rotate_before, "the window's edit was applied");
     assert_eq!(app.session.array_live().unwrap().center, Some(moved), "the external move is kept");
 }
