@@ -206,6 +206,28 @@ impl GlassRect {
     }
 }
 
+/// The width (metres) of the stiles and rails left round the glass of a glazed or half-glazed door
+/// leaf, the fixed door's stile.
+pub(crate) const GLAZED_STILE: f64 = 0.1;
+
+/// The solid rectangles, in `(u0, u1, z0, z1)`, of a leaf part whose glazed area is `glass`: the
+/// part with a hole where `glass` crosses it, the hole inset by `stile` on every side, so the leaf
+/// keeps stiles and rails and the pane shows through the hole instead of standing inside a solid
+/// box. A part the glass misses, or whose hole would close up, stays whole; a `stile` of 0 (a
+/// frameless shower leaf) leaves no solid where the glass is.
+pub(crate) fn leaf_around_glass(p: &LeafPart, glass: &GlassRect, stile: f64) -> Vec<(f64, f64, f64, f64)> {
+    let whole = vec![(p.u0, p.u1, p.z0, p.z1)];
+    let (u0, u1) = (p.u0.max(glass.u0) + stile, p.u1.min(glass.u1) - stile);
+    let (z0, z1) = (p.z0.max(glass.z0) + stile, p.z1.min(glass.z1) - stile);
+    if !(u1 - u0 > 1e-6 && z1 - z0 > 1e-6) {
+        return whole;
+    }
+    [(p.u0, p.u1, p.z0, z0), (p.u0, p.u1, z1, p.z1), (p.u0, u0, z0, z1), (u1, p.u1, z0, z1)]
+        .into_iter()
+        .filter(|(a, b, c, d)| b - a > 1e-9 && d - c > 1e-9)
+        .collect()
+}
+
 /// The grille bars for a glass rectangle as `(u0, u1, z0, z1)` boxes in the
 /// glass plane. Bars are split into independent rectangles so they never overlap.
 pub fn grille_bars(o: &Opening, glass: &GlassRect) -> Vec<[f64; 4]> {
@@ -754,11 +776,22 @@ pub fn opening_meshes_with(walls: &BTreeMap<ArchId, &Wall>, o: &Opening, span: O
                     p.depth,
                 );
             }
+        } else if o.kind != OpeningKind::Window && has_glass(o) {
+            // A glazed, half-glazed or shower leaf is solid only round its glass: stiles and rails
+            // (none for a frameless shower leaf) with the pane the opening builds showing through
+            // the hole. A whole slab here would hide the pane inside it and block its light.
+            let (glass, _) = flat_glass(o, wall_t, base, top);
+            let stile = if o.door_type().is_some_and(|dt| dt.operation == DoorOperation::Shower) { 0.0 } else { GLAZED_STILE };
+            let leaf_mat = format!("{}-leaf", kind_prefix);
+            for p in &parts {
+                for (u0, u1, z0, z1) in leaf_around_glass(p, &glass, stile) {
+                    push_box(&leaf_mat, center + dir * u0 + normal * p.off, center + dir * u1 + normal * p.off, z0, z1, p.depth);
+                }
+            }
         } else {
             let leaf_mat = format!("{}-leaf", kind_prefix);
-            // Only a panelled leaf changes the wood mesh. The other kinds keep the plain leaf box
-            // for probes and solid counts; glazed and half-glazed glass is built by the opening
-            // above, not by the leaf.
+            // Only a panelled leaf changes the wood mesh. A slab keeps the plain leaf box for probes
+            // and solid counts; a glazed leaf is built above, round the glass the opening builds.
             let leaf_kind = o.door_type().map_or(LeafKind::None, |dt| match dt.leaf {
                 LeafKind::Panelled => LeafKind::Panelled,
                 _ => LeafKind::Slab,
@@ -2650,10 +2683,11 @@ mod tests {
     }
 
     /// A glazed or half-glazed leaf keeps the opening's glass: the opening still builds the pane (on
-    /// the leaf's mid-plane, see [`leaf_glass_off`]), and the leaf stays the plain box its parts ask
-    /// for, so no second pane is built over it.
+    /// the leaf's mid-plane, see [`leaf_glass_off`]), and the leaf is solid only round it, with the
+    /// slab's outline, so the pane shows through instead of standing inside the slab.
     #[test]
     fn a_glazed_and_a_half_glazed_leaf_keep_the_openings_glass() {
+        let slab = door_leaf(&leaf_kind_door(LeafKind::Slab)).0.bounds();
         for leaf in [LeafKind::Glazed, LeafKind::HalfGlazed] {
             let o = leaf_kind_door(leaf);
             let model = wall_model();
@@ -2663,12 +2697,69 @@ mod tests {
             assert!(meshes.iter().any(|m| m.material == "door-glass"), "{leaf:?}: the opening still builds the pane");
             let (wood, parts) = door_leaf(&o);
             assert_eq!(parts.len(), 1, "{leaf:?}: a hinged door has one leaf part");
-            assert_eq!(wood.triangle_count(), parts.len() * 12, "{leaf:?}: the leaf stays one box per part, not leaf members");
+            assert!(wood.triangle_count() > parts.len() * 12, "{leaf:?}: the leaf is stiles and rails, not one slab");
+            let b = wood.bounds();
+            for axis in 0..3 {
+                assert!((b.min[axis] - slab.min[axis]).abs() < 1e-4 && (b.max[axis] - slab.max[axis]).abs() < 1e-4, "{leaf:?}: axis {axis} outline moved");
+            }
             for m in &meshes {
                 assert!(m.is_manifold(), "{leaf:?}: {} is not a closed solid", m.material);
             }
             assert!(wall.thickness > 0.0, "the fixture wall has a thickness");
         }
+    }
+
+    /// The pane of every glazed door is seen, not buried: for each operation that can carry glass
+    /// (one and two hinged leaves, half-glazed, dual-swing, pocket, bifold, sliding and shower), no
+    /// door leaf solid holds the centre of any pane the door reports. Before, a glazed leaf was a
+    /// whole slab with the pane in its mid-plane, so glass doors rendered as solid doors and let no
+    /// daylight in.
+    #[test]
+    fn no_door_leaf_holds_its_own_glass() {
+        use cadcraft_doc::arch::{DoorOperation as Op, DoorType};
+        let cases = [
+            (Op::Swing, 1, LeafKind::Glazed),
+            (Op::Swing, 2, LeafKind::Glazed),
+            (Op::Swing, 1, LeafKind::HalfGlazed),
+            (Op::DualSwing, 1, LeafKind::Glazed),
+            (Op::Pocket, 1, LeafKind::Glazed),
+            (Op::Bifold, 2, LeafKind::HalfGlazed),
+            (Op::Sliding, 2, LeafKind::Glazed),
+            (Op::Shower, 1, LeafKind::Glazed),
+        ];
+        let model = wall_model();
+        for (operation, leaves, leaf) in cases {
+            let mut o = door_opening();
+            o.width = 1.6;
+            o.door_type = Some(DoorType { operation, leaves, leaf, style_no: 1, leaves_set: true });
+            let mut m = model.clone();
+            m.openings.push(o.clone());
+            let panes = crate::opening_parts::panes(&m, &o);
+            assert!(!panes.is_empty(), "{operation:?} {leaf:?}: the door reports a pane");
+            let meshes = opening_meshes(&walls_map(&model), &o, None);
+            assert!(meshes.iter().any(|x| x.material.contains("glass")), "{operation:?} {leaf:?}: no glass built");
+            for pane in &panes {
+                let c = Vec3::new(pane.centre[0], pane.centre[1], pane.centre[2]);
+                for x in meshes.iter().filter(|x| x.material.ends_with("-leaf")) {
+                    assert!(!crate::probe::probe_mesh(x, c), "{operation:?} {leaf:?}: the pane at {:?} is inside {}", pane.centre, x.material);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_leaf_keeps_stiles_and_rails_round_its_glass() {
+        let p = LeafPart { u0: -0.4, u1: 0.4, z0: 0.0, z1: 2.0, depth: 0.045, off: 0.0 };
+        // Glass over the whole part: four members, the hole inset by the stile on every side.
+        let boxes = leaf_around_glass(&p, &GlassRect::new(-0.5, 0.5, -0.1, 2.1), 0.1);
+        assert_eq!(boxes.len(), 4);
+        let area: f64 = boxes.iter().map(|(a, b, c, d)| (b - a) * (d - c)).sum();
+        assert!((area - (0.8 * 2.0 - 0.6 * 1.8)).abs() < 1e-9, "the members cover the part less the hole: {area}");
+        // Glass that misses the part, or a hole the stiles close up, leaves the part whole.
+        assert_eq!(leaf_around_glass(&p, &GlassRect::new(1.0, 2.0, 0.0, 2.0), 0.1), vec![(-0.4, 0.4, 0.0, 2.0)]);
+        assert_eq!(leaf_around_glass(&p, &GlassRect::new(-0.5, 0.5, 0.0, 2.0), 0.5), vec![(-0.4, 0.4, 0.0, 2.0)]);
+        // A frameless leaf (stile 0) under glass that covers it has no solid at all.
+        assert!(leaf_around_glass(&p, &GlassRect::new(-0.4, 0.4, 0.0, 2.0), 0.0).is_empty());
     }
 
     /// A sliding door runs its leaves on two tracks a leaf thickness plus [`SLIDING_TRACK_GAP`]

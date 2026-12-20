@@ -342,15 +342,16 @@ mod tests {
     #[test]
     fn leaf_box_centres_probe_leaf() {
         let m = model();
-        let cases = [("hinged", 0.9), ("hinged", 1.5), ("sliding", 1.8), ("bifold", 1.2)];
-        for (style, width) in cases {
+        // A glazed leaf (sliding) is solid only round its glass, so its centre is not leaf.
+        let cases = [("hinged", 0.9, true), ("hinged", 1.5, true), ("sliding", 1.8, false), ("bifold", 1.2, true)];
+        for (style, width, solid) in cases {
             let o = opening(OpeningKind::Door, style, width, 2.1, 0.0);
             let boxes = leaf_boxes(&m, &o);
             assert!(!boxes.is_empty(), "{style}");
             let scene = scene_with(&m, o);
             for b in boxes {
                 let hit = probe(&scene, cadcraft_geom::Vec3::new(b.centre[0], b.centre[1], b.centre[2]));
-                assert_eq!(hit.map(|h| h.part).as_deref(), Some("leaf"), "{style} {width}");
+                assert_eq!(hit.map(|h| h.part).as_deref() == Some("leaf"), solid, "{style} {width}");
             }
         }
         let cased = opening(OpeningKind::CasedOpening, "cased", 0.9, 2.1, 0.0);
@@ -497,8 +498,10 @@ mod tests {
             let boxes = leaf_boxes(&m, &o);
             assert_eq!(boxes.len(), n, "{style}");
             let meshes = crate::openings::opening_meshes(&wm, &o, None);
+            // A slab leaf is one box; a glazed leaf (sliding, french) is two stiles and two rails.
+            let per_leaf = if crate::openings::has_glass(&o) { 4 } else { 1 };
             match meshes.iter().find(|x| x.material == "door-leaf") {
-                Some(leaf) => assert_eq!(leaf.triangle_count(), boxes.len() * 12, "{style} leaf solids"),
+                Some(leaf) => assert_eq!(leaf.triangle_count(), boxes.len() * per_leaf * 12, "{style} leaf solids"),
                 None => assert!(boxes.is_empty(), "{style} built a leaf mesh"),
             }
         }
