@@ -117,6 +117,9 @@ pub fn opening_symbol(model: &ArchModel, o: &Opening) -> Option<Symbol> {
     }
 
     let offset = if o.offset.is_finite() { o.offset } else { 0.0 };
+    if o.width == 0.0 {
+        return None;
+    }
     let width = if o.width.is_finite() && o.width > 0.0 { o.width } else { 0.9 };
     let rough_width = if o.rough_width.is_finite() && o.rough_width > 0.0 { o.rough_width } else { width + 0.12 };
 
