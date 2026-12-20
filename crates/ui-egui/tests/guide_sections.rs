@@ -470,43 +470,10 @@ fn missing_sections(root: &Path) -> Vec<&'static str> {
     PLANNED_SECTIONS.into_iter().chain(PHASE30_SECTIONS).filter(|name| !root.join(name).is_dir()).collect()
 }
 
-/// Why `expect` does not hold for `result` (one step's result), or None when it holds.
+/// Why `expect` does not hold for `result` (one step's result), or None when it holds: the step
+/// player's own scoring, which the live replay uses too.
 fn expect_break(expect: &Value, result: &Value) -> Option<String> {
-    let Some(map) = expect.as_object() else {
-        return Some("expect must be an object".into());
-    };
-    let at = map.get("at").and_then(Value::as_str).unwrap_or("");
-    let found = result.pointer(at);
-    let mut tests = 0;
-    for (op, want) in map.iter().filter(|(k, _)| k.as_str() != "at") {
-        tests += 1;
-        let size = found.and_then(|v| v.as_array().map(Vec::len).or_else(|| v.as_object().map(|o| o.len())));
-        let holds = match op.as_str() {
-            "exists" => want.as_bool() == Some(found.is_some_and(|v| !v.is_null())),
-            "equals" => match (found.and_then(Value::as_f64), want.as_f64()) {
-                (Some(a), Some(b)) => (a - b).abs() <= 1e-6 * b.abs().max(1.0),
-                _ => found == Some(want),
-            },
-            "len" => size.map(|n| n as u64) == want.as_u64(),
-            "minLen" => size.zip(want.as_u64()).is_some_and(|(n, w)| n as u64 >= w),
-            "min" => found.and_then(Value::as_f64).zip(want.as_f64()).is_some_and(|(a, b)| a >= b),
-            "max" => found.and_then(Value::as_f64).zip(want.as_f64()).is_some_and(|(a, b)| a <= b),
-            "contains" => match found {
-                Some(Value::String(s)) => want.as_str().is_some_and(|w| s.contains(w)),
-                Some(Value::Array(a)) => a.contains(want),
-                _ => false,
-            },
-            other => return Some(format!("unknown expect test {other:?} (exists, equals, len, minLen, min, max, contains)")),
-        };
-        if !holds {
-            let got = found.map_or("nothing".to_owned(), |v| {
-                let text = v.to_string();
-                if text.len() > 600 { format!("{}...", text.chars().take(600).collect::<String>()) } else { text }
-            });
-            return Some(format!("expected {op} {want} at {at:?}, found {got}"));
-        }
-    }
-    (tests == 0).then(|| "expect has no test".to_owned())
+    cadcraft_ui_egui::replay::expect_break(expect, result)
 }
 
 /// Every list `arch.inspect` can give, by the flag that asks for it (what the snapshots at the shots read).

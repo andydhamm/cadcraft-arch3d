@@ -15,9 +15,12 @@
 mod kept_gpu;
 use cadcraft_engine::Session;
 use cadcraft_ui_egui::control::{self, ControlRequest, Outcome};
+use cadcraft_ui_egui::replay::{self, Driver};
+#[allow(unused_imports)]
+pub use cadcraft_ui_egui::replay::{fnv1a_rgb, median_at, path_pair, pixel_rect, value_kind};
 use cadcraft_ui_egui::{CadApp, Services, UiState, workspace_file};
-use egui::{Event, Modifiers, PointerButton, pos2, vec2};
-use egui_kittest::{Harness, kittest::Queryable};
+use egui::vec2;
+use egui_kittest::Harness;
 use serde_json::{Value, json};
 
 type App = Harness<'static, CadApp>;
@@ -55,18 +58,6 @@ impl Launch {
                 None => Err(format!("the launch key must be a string, not {}", value_kind(v))),
             },
         }
-    }
-}
-
-/// The kind of a JSON value, for a refusal that does not quote the hostile input back.
-fn value_kind(v: &Value) -> &'static str {
-    match v {
-        Value::Null => "null",
-        Value::Bool(_) => "a boolean",
-        Value::Number(_) => "a number",
-        Value::String(_) => "a string",
-        Value::Array(_) => "an array",
-        Value::Object(_) => "an object",
     }
 }
 
@@ -245,6 +236,8 @@ pub fn build_in(
         },
         app,
     );
+    // The step player finds widgets in the app's capture of each frame's element tree.
+    cadcraft_ui_egui::a11y_tree::want(&h.ctx, true);
     h.run_steps(3);
     h
 }
@@ -286,19 +279,72 @@ pub fn build_web_in(
         },
         app,
     );
+    // The step player finds widgets in the app's capture of each frame's element tree.
+    cadcraft_ui_egui::a11y_tree::want(&h.ctx, true);
     h.run_steps(3);
     h
 }
 
-fn answer(reply: Result<Value, String>) -> Value {
-    match reply {
-        Ok(reply) => json!({"ok": true, "reply": reply}),
-        Err(error) => json!({"ok": false, "error": error}),
+/// The harness as the step player's back end ([`cadcraft_ui_egui::replay`]): a frame is a harness
+/// step, the element tree is the app's own capture of the frame's AccessKit tree.
+struct Kit<'h>(&'h mut App);
+
+impl Driver for Kit<'_> {
+    fn control(&mut self, method: &str, params: Value) -> Value {
+        control_call(self.0, method, params)
+    }
+
+    fn event(&mut self, event: egui::Event) {
+        self.0.event(event);
+    }
+
+    fn frames(&mut self, n: usize) {
+        self.0.run_steps(n);
+    }
+
+    fn labelled(&mut self, label: &str) -> Vec<egui::Rect> {
+        cadcraft_ui_egui::a11y_tree::labelled(&self.0.ctx, label)
+    }
+
+    fn render(&mut self) -> Result<image::RgbaImage, String> {
+        self.0.render()
+    }
+
+    fn pixels_per_point(&mut self) -> f32 {
+        self.0.ctx.pixels_per_point()
+    }
+
+    fn pointer(&mut self) -> Option<egui::Pos2> {
+        self.0.ctx.input(|i| i.pointer.latest_pos())
+    }
+
+    fn run(&mut self, id: &str, params: Value, quiet: bool) -> Value {
+        run_step(self.0, id, params, quiet)
+    }
+
+    fn set_double_click_delay(&mut self, seconds: f64) {
+        self.0.ctx.options_mut(|o| o.input_options.max_double_click_delay = seconds);
+    }
+
+    fn click_3d_without_picture(&mut self, p: egui::Pos2) {
+        // Without a GPU the pane draws no picture, so the click never reaches it: hand it the
+        // pixel the click struck, as the drawn pane would.
+        let h = &mut *self.0;
+        let state = h.state();
+        if !state.pane3d.available
+            && let Some(rect) = state.pane3d.picture_rect()
+        {
+            let ppp = h.ctx.pixels_per_point();
+            let size = ((rect.width() * ppp).round().max(1.0) as u32, (rect.height() * ppp).round().max(1.0) as u32);
+            let pixel = [(p.x - rect.min.x) * ppp, (p.y - rect.min.y) * ppp];
+            h.state_mut().pane3d.click_pixel(size, pixel);
+            h.run_steps(1);
+        }
     }
 }
 
 fn failed(error: impl Into<String>) -> Value {
-    json!({"ok": false, "error": error.into()})
+    replay::failed(error)
 }
 
 /// A control-interface method through the dispatcher `--control` uses.
@@ -306,771 +352,28 @@ fn control_call(h: &mut App, method: &str, params: Value) -> Value {
     let ctx = h.ctx.clone();
     let (req, _pending) = ControlRequest::new(method, params);
     match control::handle(h.state_mut(), &ctx, &req) {
-        Outcome::Done(reply) => match reply.get("ok").and_then(Value::as_bool) {
-            Some(true) => json!({"ok": true, "reply": reply.get("result").cloned().unwrap_or(Value::Null)}),
-            _ => failed(reply.get("error").and_then(Value::as_str).unwrap_or("the control method failed")),
-        },
+        Outcome::Done(reply) => replay::from_control(&reply),
         Outcome::Screenshot { .. } => failed("that method takes a screenshot; use the shot step"),
         Outcome::Deferred => failed("that method answers in a later frame; the runner cannot wait for it"),
     }
 }
 
-fn point(v: Option<&Value>) -> Result<egui::Pos2, String> {
-    let a = v.and_then(Value::as_array).filter(|a| a.len() == 2).ok_or("click needs [x, y]")?;
-    let n = |i: usize| a.get(i).and_then(Value::as_f64).filter(|x| x.is_finite()).ok_or("click needs two finite numbers");
-    Ok(pos2(n(0)? as f32, n(1)? as f32))
-}
-
 pub fn click(h: &mut App, step: &Value) -> Result<Value, String> {
-    let pos = point(step.get("click"))?;
-    let button = match step.get("button").and_then(Value::as_str) {
-        None | Some("primary") => PointerButton::Primary,
-        Some("secondary") => PointerButton::Secondary,
-        Some(other) => return Err(format!("unknown button {other:?}")),
-    };
-    let double = step.get("double").and_then(Value::as_bool).unwrap_or(false);
-    h.event(Event::PointerMoved(pos));
-    if double || step.get("settle").and_then(Value::as_bool).unwrap_or(false) {
-        // A widget takes the press only once a frame has seen the pointer over it.
-        h.run_steps(1);
-    }
-    h.event(Event::PointerButton { pos, button, pressed: true, modifiers: Modifiers::NONE });
-    h.run_steps(1);
-    h.event(Event::PointerButton { pos, button, pressed: false, modifiers: Modifiers::NONE });
-    h.run_steps(1);
-    if double {
-        // A step is 0.25 s here, longer than egui's default double-click delay.
-        h.ctx.options_mut(|o| o.input_options.max_double_click_delay = 1.0);
-        h.event(Event::PointerButton { pos, button, pressed: true, modifiers: Modifiers::NONE });
-        h.run_steps(1);
-        h.event(Event::PointerButton { pos, button, pressed: false, modifiers: Modifiers::NONE });
-        h.run_steps(1);
-    }
-    Ok(json!({}))
+    replay::click(&mut Kit(h), step)
 }
 
 pub fn key(h: &mut App, name: &str) -> Result<Value, String> {
-    let key = egui::Key::from_name(name).ok_or_else(|| format!("unknown key {name:?}"))?;
-    for pressed in [true, false] {
-        h.event(Event::Key { key, physical_key: Some(key), pressed, repeat: false, modifiers: Modifiers::NONE });
-        if pressed {
-            h.run_steps(1);
-        }
-    }
-    h.run_steps(1);
-    Ok(json!({}))
+    replay::key(&mut Kit(h), name)
 }
 
-fn label(h: &mut App, text: &str, index: Option<usize>, in_panel: Option<&str>, size: [f32; 2]) -> Result<Value, String> {
-    let nodes: Vec<_> = h.query_all_by_label(text).collect();
-    let node_rects: Vec<egui::Rect> = nodes.iter().map(|n| n.rect()).collect();
-    drop(nodes);
-    if node_rects.is_empty() {
-        return Err(format!("{text:?} is not visible: no widget with that label exists"));
-    }
-    let window = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(size[0], size[1]));
-    // A node counts only if its centre is inside the window and inside a visible panel.
-    let mut visible: Vec<(usize, String)> = Vec::new();
-    let mut hidden: Vec<usize> = Vec::new();
-    for (i, rect) in node_rects.iter().enumerate() {
-        let c = rect.center();
-        match region_of(h, c, size).filter(|_| window.contains(c)) {
-            Some(region) => visible.push((i, region)),
-            None => hidden.push(i),
-        }
-    }
-    // "matches" is the full pre-filter snapshot (every node the window shows in some
-    // region), so an `"in"` pick still reports every visible twin, not just the panel's.
-    let all_visible: Vec<(usize, String)> = visible.clone();
-    let wanted = match in_panel {
-        Some(panel) => {
-            match panel_rect(h, panel, size) {
-                Ok(rect) => Some((panel, rect)),
-                // A panel named by "in" that has no usable rect is a "not visible"
-                // refusal that names the panel the script asked for.
-                Err(_) => return Err(format!("{text:?} is not visible in {panel}")),
-            }
-        }
-        None => None,
-    };
-    if let Some((_, rect)) = &wanted {
-        visible.retain(|(i, _)| rect.contains(node_rects[*i].center()));
-    }
-    if visible.is_empty() {
-        let docks = dock_rects(h);
-        let column = |c: egui::Pos2| match &wanted {
-            Some((name, rect)) => rect.x_range().contains(c.x).then(|| (*name).to_string()),
-            None => docks.iter().find(|(_, r)| r.x_range().contains(c.x)).map(|(n, _)| n.clone()),
-        };
-        let clipped = hidden.iter().find_map(|&i| column(node_rects[i].center()));
-        return Err(match clipped {
-            Some(panel) => format!("{text:?} is not visible: it is scrolled out of {panel}"),
-            None if !hidden.is_empty() => format!("{text:?} is not visible: it is outside the window or every panel"),
-            None => format!("{text:?} is not visible: no widget with that label is shown in {}", in_panel.unwrap_or("any panel")),
-        });
-    }
-    let filtered: Vec<usize> = visible.iter().map(|(i, _)| *i).collect();
-    let chosen_idx = match (filtered.len(), index) {
-        (n, Some(i)) if i >= n => return Err(format!("{n} visible widgets are labelled {text:?}, so \"index\" must be under {n}")),
-        (_, Some(i)) => filtered[i],
-        (1, None) => filtered[0],
-        (n, None) => {
-            let panels: Vec<&str> = visible.iter().map(|(_, r)| r.as_str()).collect();
-            let all_same = panels.iter().all(|p| *p == panels[0]);
-            return Err(if all_same {
-                format!("{n} visible widgets are labelled {text:?} (all in {}): pick one with \"index\"", panels[0])
-            } else {
-                format!("{n} visible widgets are labelled {text:?} ({}): name the panel with \"in\"", panels.join(", "))
-            });
-        }
-    };
-    let rect = node_rects[chosen_idx];
-    let center = rect.center();
-    click(h, &json!({"click": [center.x, center.y]}))?;
-    let in_name = panel_of(h, center, size)?;
-    // Build "matches" from the raw pre-filter snapshot, not `visible` (which may have
-    // been `retain`-ed down to the named panel). Every visible twin must be reported.
-    let matches: Vec<String> = all_visible
-        .iter()
-        .map(|(i, _)| {
-            let c = node_rects[*i].center();
-            panel_of(h, c, size).unwrap_or_else(|_| "?".to_string())
-        })
-        .collect();
-    Ok(json!({
-        "at": [center.x, center.y],
-        "rect": [rect.left(), rect.top(), rect.width(), rect.height()],
-        "in": in_name,
-        "matches": matches
-    }))
-}
-
-/// Tab labels of the dock panels, mapped to their workspaceView ids.
-fn panel_id_for_label(label: &str) -> Option<&'static str> {
-    match label {
-        "Drawing" => Some("canvas"),
-        "Tool Sets" => Some("toolSets"),
-        "QuickCalc" => Some("quickcalc"),
-        "Layers" => Some("layers"),
-        "Properties" => Some("properties"),
-        "External References" => Some("externalRefs"),
-        "Detection Review" => Some("detectionReview"),
-        "Library" => Some("library"),
-        "Blocks" => Some("blocks"),
-        "3D View" => Some("view3d"),
-        _ => None,
-    }
-}
-
-/// The id-to-label reverse map for reporting which panel a point is in.
-fn panel_label_for_id(id: &str) -> &str {
-    match id {
-        "canvas" => "Drawing",
-        "toolSets" => "Tool Sets",
-        "quickcalc" => "QuickCalc",
-        "layers" => "Layers",
-        "properties" => "Properties",
-        "externalRefs" => "External References",
-        "detectionReview" => "Detection Review",
-        "library" => "Library",
-        "blocks" => "Blocks",
-        "view3d" => "3D View",
-        other => other,
-    }
-}
-
-/// The visible rect of a named panel: a dock panel by tab label, "menu", "command line" or "status bar".
-fn panel_rect(h: &mut App, panel: &str, size: [f32; 2]) -> Result<egui::Rect, String> {
-    match panel {
-        "menu" => {
-            let seen = control_call(h, "ui.inspect", json!({}));
-            if seen["ok"] == true {
-                let mut rects = Vec::new();
-                if let Some(a) = seen["reply"]["menuBar"].as_array() {
-                    let n = |i: usize| a.get(i).and_then(Value::as_f64).filter(|x| x.is_finite()).map(|x| x as f32);
-                    if let (Some(x), Some(y), Some(w), Some(h)) = (n(0), n(1), n(2), n(3)) {
-                        rects.push(egui::Rect::from_min_size(pos2(x, y), vec2(w, h)));
-                    }
-                }
-                if let Some(a) = seen["reply"]["popupRect"].as_array() {
-                    let n = |i: usize| a.get(i).and_then(Value::as_f64).filter(|x| x.is_finite()).map(|x| x as f32);
-                    if let (Some(x), Some(y), Some(w), Some(h)) = (n(0), n(1), n(2), n(3)) {
-                        rects.push(egui::Rect::from_min_size(pos2(x, y), vec2(w, h)));
-                    }
-                }
-                if let Some(rect) = rects.into_iter().reduce(|a, b| a.union(b)) {
-                    return Ok(rect);
-                }
-            }
-            // Fallback if rects are missing (e.g. first frame), but usually menuBar is present.
-            Ok(egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(size[0], 22.0)))
-        }
-        "command line" => {
-            let seen = control_call(h, "cmdline.state", json!({}));
-            let rect = &seen["reply"]["rect"];
-            if rect.is_null() {
-                return Err("the command line is not shown".into());
-            }
-            let a = rect.as_array().ok_or("cmdline.state rect is not an array")?;
-            let n = |i: usize| a.get(i).and_then(Value::as_f64).filter(|x| x.is_finite()).map(|x| x as f32);
-            Ok(egui::Rect::from_min_size(
-                pos2(n(0).ok_or("bad rect")?, n(1).ok_or("bad rect")?),
-                vec2(n(2).ok_or("bad rect")?, n(3).ok_or("bad rect")?),
-            ))
-        }
-        "status bar" => Ok(egui::Rect::from_min_size(pos2(0.0, size[1] - 22.0), vec2(size[0], 22.0))),
-        _ => {
-            let seen = control_call(h, "ui.inspect", json!({}));
-            if seen["ok"] != true {
-                return Err("ui.inspect failed".into());
-            }
-            let panels = &seen["reply"]["workspaceView"]["panels"];
-            let panels = panels.as_array().ok_or("workspaceView.panels is not an array")?;
-            for p in panels {
-                if p["open"] != true {
-                    continue;
-                }
-                let p_label = p["label"].as_str();
-                let p_id = p["id"].as_str();
-                let by_label = p_label == Some(panel);
-                let by_id = p_id == Some(panel);
-                let by_map = panel_id_for_label(panel) == p_id;
-                if by_label || by_id || by_map {
-                    let rect = &p["rect"];
-                    if rect.is_null() {
-                        continue;
-                    }
-                    let a = rect.as_array().ok_or("panel rect is not an array")?;
-                    let n = |i: usize| a.get(i).and_then(Value::as_f64).filter(|x| x.is_finite()).map(|x| x as f32);
-                    return Ok(egui::Rect::from_min_size(
-                        pos2(n(0).ok_or("bad rect")?, n(1).ok_or("bad rect")?),
-                        vec2(n(2).ok_or("bad rect")?, n(3).ok_or("bad rect")?),
-                    ));
-                }
-            }
-            Err(format!("no open panel is labelled {panel:?}"))
-        }
-    }
-}
-
-/// The name of the panel that contains `point` (dock panel label, "menu", "command line", "status bar" or "drawing").
-fn panel_of(h: &mut App, point: egui::Pos2, size: [f32; 2]) -> Result<String, String> {
-    Ok(region_of(h, point, size).unwrap_or_else(|| "drawing".to_string()))
-}
-
-/// The open dock panels with a drawn rect, by label.
-fn dock_rects(h: &mut App) -> Vec<(String, egui::Rect)> {
-    let seen = control_call(h, "ui.inspect", json!({}));
-    let mut out = Vec::new();
-    let Some(panels) = seen["reply"]["workspaceView"]["panels"].as_array() else {
-        return out;
-    };
-    for p in panels.iter().filter(|p| p["open"] == true) {
-        let Some(a) = p["rect"].as_array() else { continue };
-        let n = |i: usize| a.get(i).and_then(Value::as_f64).filter(|x| x.is_finite()).map(|x| x as f32);
-        if let (Some(x), Some(y), Some(w), Some(hh)) = (n(0), n(1), n(2), n(3)) {
-            let id = p["id"].as_str().unwrap_or("?");
-            let label = p["label"].as_str().map_or_else(|| panel_label_for_id(id).to_string(), str::to_string);
-            out.push((label, egui::Rect::from_min_size(pos2(x, y), vec2(w, hh))));
-        }
-    }
-    out
-}
-
-/// The strips drawn outside any panel body: the 24-point tab row over a dock panel (named for the shown panel), and the plan-view tab strip.
-fn tab_rows(h: &mut App) -> Vec<(String, egui::Rect)> {
-    let seen = control_call(h, "ui.inspect", json!({}));
-    let mut out = Vec::new();
-    let n = |a: &[Value], i: usize| a.get(i).and_then(Value::as_f64).filter(|x| x.is_finite()).map(|x| x as f32);
-    if let Some(a) = seen["reply"]["planTabsRect"].as_array() {
-        if let (Some(x), Some(y), Some(w), Some(hh)) = (n(a, 0), n(a, 1), n(a, 2), n(a, 3)) {
-            out.push(("plan tabs".to_string(), egui::Rect::from_min_size(pos2(x, y), vec2(w, hh))));
-        }
-    }
-    let Some(panels) = seen["reply"]["workspaceView"]["panels"].as_array() else {
-        return out;
-    };
-    for p in panels.iter().filter(|p| p["open"] == true && p["floating"] != true) {
-        let Some(a) = p["rect"].as_array() else { continue };
-        if let (Some(x), Some(y), Some(w)) = (n(a, 0), n(a, 1), n(a, 2)) {
-            let id = p["id"].as_str().unwrap_or("?");
-            let label = p["label"].as_str().map_or_else(|| panel_label_for_id(id).to_string(), str::to_string);
-            out.push((label, egui::Rect::from_min_max(pos2(x, y - 24.0), pos2(x + w, y))));
-        }
-    }
-    out
-}
-
-/// The region that holds `point`, or `None` when no panel, menu, command line or status bar does.
-fn region_of(h: &mut App, point: egui::Pos2, size: [f32; 2]) -> Option<String> {
-    region_of_inner(h, point, size)
-}
-
-fn region_of_inner(h: &mut App, point: egui::Pos2, size: [f32; 2]) -> Option<String> {
-    // Dock panels first.
-    if let Some((name, _)) = dock_rects(h).into_iter().find(|(_, r)| r.contains(point)) {
-        return Some(name);
-    }
-    // The tab row above a dock group that holds several panels, and the plan-view tab strip.
-    if let Some(name) = tab_rows(h).into_iter().find_map(|(n, r)| r.contains(point).then_some(n)) {
-        return Some(name);
-    }
-    // Menu bar + popup.
-    if panel_rect(h, "menu", size).is_ok_and(|r| r.contains(point)) {
-        return Some("menu".to_string());
-    }
-    // Command line.
-    if panel_rect(h, "command line", size).is_ok_and(|r| r.contains(point)) {
-        return Some("command line".to_string());
-    }
-    // Status bar.
-    if egui::Rect::from_min_size(pos2(0.0, size[1] - 22.0), vec2(size[0], 22.0)).contains(point) {
-        return Some("status bar".to_string());
-    }
-    None
-}
-
-/// `{"scroll": "<panel>", "to": "<label>"}`: scroll a panel until a labelled widget is wholly
-/// inside its visible area, at most 200 turns of three wheel lines each.
-fn scroll_to(h: &mut App, panel: &str, label: &str, size: [f32; 2]) -> Result<Value, String> {
-    let panel_rect = panel_rect(h, panel, size)?;
-    let panel_center = panel_rect.center();
-    let mut turns = 0;
-    loop {
-        let mut candidates = Vec::new();
-        for node in h.query_all_by_label(label) {
-            let rect = node.rect();
-            let center = rect.center();
-            // Consider nodes whose X center is inside the panel's X range.
-            // This allows finding nodes that are scrolled out vertically (Y outside) but still
-            // horizontally aligned with the panel.
-            if panel_rect.x_range().contains(center.x) {
-                candidates.push((center, rect));
-            }
-        }
-        // If no candidates found at all, the label is not in the panel (or not rendered).
-        if candidates.is_empty() {
-            return Err(format!("no widget labelled {label:?} in {panel:?}"));
-        }
-
-        // Pick the candidate closest to the panel's vertical center to minimize scrolling distance
-        // if multiple match (e.g. duplicates).
-        let (_, node_rect) = candidates
-            .into_iter()
-            .min_by(|(_, r1), (_, r2)| {
-                let d1 = (r1.center().y - panel_center.y).abs();
-                let d2 = (r2.center().y - panel_center.y).abs();
-                d1.partial_cmp(&d2).unwrap_or(std::cmp::Ordering::Equal)
-            })
-            .unwrap();
-
-        if node_rect.left() >= panel_rect.left()
-            && node_rect.right() <= panel_rect.right()
-            && node_rect.top() >= panel_rect.top()
-            && node_rect.bottom() <= panel_rect.bottom()
-        {
-            return Ok(json!({"rect": [node_rect.left(), node_rect.top(), node_rect.width(), node_rect.height()]}));
-        }
-        if turns >= 200 {
-            return Err(format!("{label:?} never came into view in {panel:?}"));
-        }
-
-        // Scroll towards the node. If node is above panel center, scroll up (positive lines).
-        // If node is below panel center, scroll down (negative lines).
-        let node_y = node_rect.center().y;
-        let lines = if node_y < panel_center.y { 3.0 } else { -3.0 };
-
-        let scroll_step = json!({"scroll": [panel_center.x, panel_center.y], "lines": lines});
-        scroll(h, &scroll_step)?;
-        turns += 1;
-    }
-}
-
-/// Turns the wheel `lines` lines over a window point: `{"scroll": [x, y], "lines": -8}`. Negative
-/// lines scroll the content up (further down a list).
-fn scroll(h: &mut App, step: &Value) -> Result<Value, String> {
-    let pos = point(step.get("scroll")).map_err(|e| e.replace("click", "scroll"))?;
-    if !pos.is_finite() {
-        return Err("scroll needs finite coordinates".into());
-    }
-    let lines =
-        step.get("lines").and_then(Value::as_f64).filter(|l| l.is_finite() && l.abs() <= 1000.0).ok_or("scroll needs \"lines\", a finite number")?;
-    h.event(Event::PointerMoved(pos));
-    h.run_steps(1);
-    h.event(Event::MouseWheel {
-        unit: egui::MouseWheelUnit::Line,
-        source: egui::MouseWheelSource::Unknown,
-        delta: vec2(0.0, lines as f32),
-        phase: egui::TouchPhase::Move,
-        modifiers: Modifiers::NONE,
-    });
-    h.run_steps(2);
-    Ok(json!({}))
-}
-
-/// Types `text` into whatever has the keyboard, as one text event.
-fn type_text(h: &mut App, text: &str) -> Result<Value, String> {
-    h.event(Event::Text(text.to_owned()));
-    h.run_steps(1);
-    Ok(json!({}))
-}
-
-/// The window point of the drawing point `[x, y]`, from the plan's rect and view in `ui.inspect`.
-fn plan_point(h: &mut App, v: Option<&Value>) -> Result<egui::Pos2, String> {
-    let world = point(v).map_err(|e| e.replace("click", "plan"))?;
-    let seen = control_call(h, "ui.inspect", json!({}));
-    let reply = &seen["reply"];
-    let num = |v: &Value| v.as_f64().filter(|x| x.is_finite());
-    let rect: Vec<f64> = reply["canvasRect"].as_array().map(|a| a.iter().filter_map(num).collect()).unwrap_or_default();
-    let centre: Vec<f64> = reply["view"]["center"].as_array().map(|a| a.iter().filter_map(num).collect()).unwrap_or_default();
-    let height = num(&reply["view"]["height"]).filter(|h| *h > 0.0);
-    let (Some(height), 4, 2) = (height, rect.len(), centre.len()) else {
-        return Err("plan needs an open drawing and a drawn plan panel".into());
-    };
-    let scale = rect[3] / height;
-    let x = rect[0] + rect[2] / 2.0 + (f64::from(world.x) - centre[0]) * scale;
-    let y = rect[1] + rect[3] / 2.0 - (f64::from(world.y) - centre[1]) * scale;
-    if !x.is_finite() || !y.is_finite() {
-        return Err(format!("the drawing point [{}, {}] maps to a non-finite screen point", world.x, world.y));
-    }
-    if x < rect[0] || x > rect[0] + rect[2] || y < rect[1] || y > rect[1] + rect[3] {
-        return Err(format!("the drawing point [{}, {}] is outside the plan panel at this zoom", world.x, world.y));
-    }
-    Ok(pos2(x as f32, y as f32))
-}
-
-/// Clicks the plan at a drawing point.
-fn plan_click(h: &mut App, step: &Value) -> Result<Value, String> {
-    let at = plan_point(h, step.get("plan"))?;
-    let mut as_click = step.clone();
-    as_click["click"] = json!([at.x, at.y]);
-    click(h, &as_click)?;
-    Ok(json!({"at": [at.x, at.y]}))
-}
-
-/// The window points per drawing unit of the plan, from `ui.inspect`.
-fn plan_scale(h: &mut App) -> Result<f64, String> {
-    let seen = control_call(h, "ui.inspect", json!({}));
-    let reply = &seen["reply"];
-    let rect_height = reply["canvasRect"].get(3).and_then(Value::as_f64).filter(|x| x.is_finite() && *x > 0.0);
-    let height = reply["view"]["height"].as_f64().filter(|x| x.is_finite() && *x > 0.0);
-    match (rect_height, height) {
-        (Some(r), Some(v)) => Ok(r / v),
-        _ => Err("drag needs an open drawing and a drawn plan panel".into()),
-    }
-}
-
-/// The centre of the shown handle of `part` (see `ui.inspect` `handles`), preferring a selected object's.
-fn handle_centre(h: &mut App, part: &str) -> Result<egui::Pos2, String> {
-    let seen = control_call(h, "ui.inspect", json!({}));
-    let reply = &seen["reply"];
-    let selected: Vec<&str> = reply["session"]["selection"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
-    let shown = reply["handles"].as_array().map(Vec::as_slice).unwrap_or_default();
-    let matching: Vec<&Value> = shown.iter().filter(|e| e["part"].as_str() == Some(part)).collect();
-    let chosen = matching.iter().find(|e| e["id"].as_str().is_some_and(|id| selected.contains(&id))).or(matching.first());
-    let rect: Vec<f32> = chosen
-        .and_then(|e| e["rect"].as_array())
-        .map(|a| a.iter().filter_map(Value::as_f64).filter(|x| x.is_finite()).map(|x| x as f32).collect())
-        .unwrap_or_default();
-    match (chosen, rect.as_slice()) {
-        (Some(_), [x, y, w, h]) => Ok(pos2(x + w / 2.0, y + h / 2.0)),
-        _ => Err(format!("no handle \"{part}\" is shown")),
-    }
-}
-
-/// One finite `[x, y]` of a drag path.
-fn path_pair(v: &Value) -> Result<(f64, f64), String> {
-    let a = v.as_array().filter(|a| a.len() == 2);
-    match a.map(|a| (a[0].as_f64(), a[1].as_f64())) {
-        Some((Some(x), Some(y))) if x.is_finite() && y.is_finite() => Ok((x, y)),
-        _ => Err("each drag point needs [x, y] as two finite numbers".into()),
-    }
-}
-
-/// Presses the primary button, moves along a path and releases (the `drag` step), or with `hold`
-/// leaves the button down at the last point in `held`. Answers `{"from": [x, y], "to": [x, y]}`.
-fn drag(h: &mut App, step: &Value, held: &mut Option<egui::Pos2>) -> Result<Value, String> {
-    if held.is_some() {
-        return Err("a drag is already held; release it first".into());
-    }
-    let list = match (step.get("to"), step.get("by")) {
-        (Some(_), Some(_)) => return Err("drag takes either \"to\" or \"by\", not both".into()),
-        (None, None) => return Err("drag needs \"to\" or \"by\"".into()),
-        (Some(v), None) | (None, Some(v)) => v,
-    };
-    let by = step.get("by").is_some();
-    let list = list.as_array().filter(|a| !a.is_empty() && a.len() <= 64).ok_or("drag needs 1 to 64 points")?;
-    let pairs = list.iter().map(path_pair).collect::<Result<Vec<_>, _>>()?;
-    let frames = match step.get("frames") {
-        None => 8,
-        Some(v) => v.as_u64().filter(|n| (1..=120).contains(n)).ok_or("frames must be a whole number from 1 to 120")? as usize,
-    };
-    let screen = step.get("screen").and_then(Value::as_bool).unwrap_or(false);
-    let handle = step.get("drag").and_then(|d| d.get("handle"));
-    let from = match handle {
-        Some(part) => handle_centre(h, part.as_str().ok_or("a handle is named by its part")?)?,
-        None if screen => point(step.get("drag")).map_err(|e| e.replace("click", "drag"))?,
-        None => plan_point(h, step.get("drag")).map_err(|e| e.replace("plan", "drag"))?,
-    };
-    let mut path = Vec::with_capacity(pairs.len());
-    if by {
-        let scale = plan_scale(h)?;
-        for (dx, dy) in &pairs {
-            path.push(pos2(from.x + (dx * scale) as f32, from.y - (dy * scale) as f32));
-        }
-    } else {
-        for (x, y) in &pairs {
-            path.push(if screen && handle.is_none() {
-                pos2(*x as f32, *y as f32)
-            } else {
-                plan_point(h, Some(&json!([x, y]))).map_err(|e| e.replace("plan", "drag"))?
-            });
-        }
-    }
-    // Every frame advances the harness clock by its step-dt (at least 1/30 s), which is what turns
-    // the press into a drag (canvas/press.rs: DRAG_DELAY outside TOLERANCE).
-    h.event(Event::PointerMoved(from));
-    h.event(Event::PointerButton { pos: from, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
-    h.run_steps(1);
-    let mut at = from;
-    for next in &path {
-        for i in 1..=frames {
-            let t = i as f32 / frames as f32;
-            h.event(Event::PointerMoved(at + (*next - at) * t));
-            h.run_steps(1);
-        }
-        at = *next;
-    }
-    if step.get("hold").and_then(Value::as_bool).unwrap_or(false) {
-        *held = Some(at);
-    } else {
-        h.event(Event::PointerButton { pos: at, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
-        h.run_steps(2);
-    }
-    Ok(json!({"from": [from.x, from.y], "to": [at.x, at.y]}))
-}
-
-/// Lets go of a held drag at its last position (the `release` step).
-fn release(h: &mut App, held: &mut Option<egui::Pos2>) -> Result<Value, String> {
-    let at = held.take().ok_or("no drag is held")?;
-    h.event(Event::PointerButton { pos: at, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
-    h.run_steps(2);
-    Ok(json!({"at": [at.x, at.y]}))
-}
-
-/// Clicks a keyword widget of the command line (the `keyword` step).
-fn keyword(h: &mut App, wanted: &Value, size: [f32; 2]) -> Result<Value, String> {
-    let seen = control_call(h, "cmdline.state", json!({}));
-    let state = seen.get("reply").ok_or("cmdline.state failed")?;
-    if state.get("running").is_none_or(Value::is_null) {
-        return Err("keyword needs a running prompt".into());
-    }
-    let widgets = state.get("keywordWidgets").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
-    let name = |w: &Value| w.get("keyword").and_then(Value::as_str).map(str::to_owned);
-    let found = match wanted {
-        Value::String(k) => widgets
-            .iter()
-            .find(|w| name(w).is_some_and(|n| n == *k))
-            .or_else(|| widgets.iter().find(|w| name(w).is_some_and(|n| n.eq_ignore_ascii_case(k)))),
-        v => v.as_u64().and_then(|n| usize::try_from(n).ok()).and_then(|n| widgets.get(n)),
-    };
-    let Some((widget, k)) = found.and_then(|w| Some((w, name(w)?))) else {
-        let offered: Vec<String> = widgets.iter().filter_map(name).collect();
-        return Err(format!("no keyword {wanted} at this prompt; its keywords are [{}]", offered.join(", ")));
-    };
-    let rect = |v: Option<&Value>| -> Option<egui::Rect> {
-        let a = v?.as_array()?;
-        let n = |i: usize| a.get(i).and_then(Value::as_f64).filter(|x| x.is_finite()).map(|x| x as f32);
-        Some(egui::Rect::from_min_size(pos2(n(0)?, n(1)?), vec2(n(2)?, n(3)?)))
-    };
-    let window = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(size[0], size[1]));
-    let (Some(r), Some(line)) = (rect(widget.get("rect")), rect(state.get("rect"))) else {
-        return Err(format!("the keyword {k} has no drawn rect"));
-    };
-    if !window.expand(0.5).contains_rect(r) || !line.expand(0.5).contains_rect(r) {
-        return Err(format!("the keyword {k} is drawn outside the command line or the window"));
-    }
-    let at = r.center();
-    click(h, &json!({"click": [at.x, at.y]}))?;
-    Ok(json!({"at": [at.x, at.y], "keyword": k}))
-}
-
-/// Whether the plan or the 3D view shows `target` (the `see` step). `"in": "plan"` asks the plan;
-/// `"click": true` (3D form) clicks the 3D view at the point the reply gives, once the target is
-/// visible.
-fn see(h: &mut App, target: &Value, step: &Value, render: bool) -> Value {
-    let name = target.as_str().map_or_else(|| target.to_string(), str::to_owned);
-    if step.get("in").and_then(Value::as_str) == Some("plan") {
-        let hidden = |why: &str| failed(format!("{name} is not visible in the plan: {why}"));
-        let seen = control_call(h, "plan.see", json!({"target": target}));
-        if seen["ok"] != true {
-            return hidden(seen["error"].as_str().unwrap_or("the control method failed"));
-        }
-        let reply = &seen["reply"];
-        if reply["visible"] == true {
-            return seen;
-        }
-        let at = reply["at"].as_array().and_then(|a| Some(format!("[{}, {}]", a.first()?, a.get(1)?)));
-        let picked = reply["picked"].as_str().unwrap_or("nothing");
-        return hidden(&format!("the click at {} takes {picked}", at.as_deref().unwrap_or("[no point]")));
-    }
-    let mut seen = see_3d(h, target);
-    if seen["ok"] == true && render {
-        // What the pick lands on: the pixel with the scene, and with its meshes not drawn.
-        let ppp = h.ctx.pixels_per_point();
-        let at = point(Some(&seen["reply"]["at"]));
-        let pictures = at.and_then(|at| {
-            let pixel = median_at(&h.render()?, at, ppp);
-            control_call(h, "view3d.blank", json!({"on": true}));
-            h.run_steps(3);
-            let behind = h.render();
-            // The meshes are drawn again whatever the second render answered, so a photograph that
-            // fails never leaves the 3D view blank for the steps after it.
-            control_call(h, "view3d.blank", json!({"on": false}));
-            h.run_steps(3);
-            Ok::<_, String>((pixel, median_at(&behind?, at, ppp)))
-        });
-        match pictures {
-            Ok((pixel, behind)) => {
-                seen["reply"]["pixel"] = json!(pixel);
-                seen["reply"]["behind"] = json!(behind);
-            }
-            Err(e) => return failed(format!("{name} cannot be photographed: {e}")),
-        }
-    }
-    if seen["ok"] == true && step.get("click").and_then(Value::as_bool) == Some(true) {
-        let at = &seen["reply"]["at"];
-        let clicked = point(Some(at)).and_then(|p| {
-            click(h, &json!({"click": [p.x, p.y], "settle": true}))?;
-            // Without a GPU the pane draws no picture, so the click never reaches it: hand it the
-            // pixel the click struck, as the drawn pane would.
-            let state = h.state();
-            if !state.pane3d.available
-                && let Some(rect) = state.pane3d.picture_rect()
-            {
-                let ppp = h.ctx.pixels_per_point();
-                let size = ((rect.width() * ppp).round().max(1.0) as u32, (rect.height() * ppp).round().max(1.0) as u32);
-                let pixel = [(p.x - rect.min.x) * ppp, (p.y - rect.min.y) * ppp];
-                h.state_mut().pane3d.click_pixel(size, pixel);
-                h.run_steps(1);
-            }
-            Ok(json!({}))
-        });
-        return match clicked {
-            Ok(_) => seen,
-            Err(e) => failed(format!("{name} cannot be clicked in the 3D view: {e}")),
-        };
-    }
-    seen
-}
-
-/// Whether the 3D view shows `target`.
-fn see_3d(h: &mut App, target: &Value) -> Value {
-    let name = target.as_str().map_or_else(|| target.to_string(), str::to_owned);
-    let hidden = |why: &str| failed(format!("{name} is not visible in the 3D view: {why}"));
-    let seen = control_call(h, "view3d.see", json!({"target": target}));
-    if seen["ok"] != true {
-        return hidden(seen["error"].as_str().unwrap_or("the control method failed"));
-    }
-    let reply = &seen["reply"];
-    if reply["visible"] == true {
-        return seen;
-    }
-    let at = reply["at"].as_array().and_then(|a| Some(format!("[{}, {}]", a.first()?, a.get(1)?)));
-    let struck = reply["struck"].as_str().unwrap_or("nothing");
-    hidden(&format!("the pick at {} strikes {struck}", at.as_deref().unwrap_or("[no point]")))
-}
-
-/// 64-bit FNV-1a over the RGB bytes (no alpha) of the block `rect` = `[x0, y0, x1, y1]` (end
-/// exclusive) of `pixels`, RGBA rows `width` pixels wide, row by row. Pixels outside the buffer are
-/// skipped.
-pub fn fnv1a_rgb(pixels: &[u8], width: usize, rect: [usize; 4]) -> u64 {
-    let mut hash: u64 = 0xcbf29ce484222325;
-    for y in rect[1]..rect[3] {
-        for x in rect[0]..rect[2].min(width) {
-            let at = (y * width + x) * 4;
-            if let Some(rgb) = pixels.get(at..at + 3) {
-                for b in rgb {
-                    hash = (hash ^ u64::from(*b)).wrapping_mul(0x100000001b3);
-                }
-            }
-        }
-    }
-    hash
-}
-
-/// Lets the pointer leave the window and settles three frames, so no hover highlight, tooltip or
-/// cursor is in the picture. Not done while a button is held or when `keep` is set. Answers the
-/// pointer position egui holds afterwards.
+#[allow(dead_code)]
 fn prepare_shot(h: &mut App, held: bool, keep: bool) -> Option<[f32; 2]> {
-    if !held && !keep {
-        h.event(Event::PointerGone);
-        h.run_steps(3);
-    }
-    h.ctx.input(|i| i.pointer.latest_pos()).map(|p| [p.x, p.y])
+    replay::prepare_shot(&mut Kit(h), held, keep)
 }
 
-/// The pixel block of a rect `[x, y, w, h]` in points, clipped to the picture and rounded inward.
-fn pixel_rect(v: &Value, ppp: f32, width: usize, height: usize) -> Option<[usize; 4]> {
-    let a = v.as_array()?;
-    let n = |i: usize| a.get(i).and_then(Value::as_f64).filter(|x| x.is_finite()).map(|x| x as f32 * ppp);
-    let (x, y) = (n(0)?, n(1)?);
-    let (x1, y1) = (x + n(2)?, y + n(3)?);
-    let lo = |v: f32, max: usize| (v.ceil().max(0.0) as usize).min(max);
-    let hi = |v: f32, max: usize| (v.floor().max(0.0) as usize).min(max);
-    let r = [lo(x, width), lo(y, height), hi(x1, width), hi(y1, height)];
-    (r[0] < r[2] && r[1] < r[3]).then_some(r)
-}
-
-/// The median (by r+g+b) of the 7x7 pixels round the point `at` (in points) of a picture.
-fn median_at(img: &image::RgbaImage, at: egui::Pos2, ppp: f32) -> [u8; 3] {
-    let (cx, cy) = ((at.x * ppp).round() as i64, (at.y * ppp).round() as i64);
-    let mut px = Vec::with_capacity(49);
-    for y in cy - 3..=cy + 3 {
-        for x in cx - 3..=cx + 3 {
-            if x >= 0 && y >= 0 && (x as u32) < img.width() && (y as u32) < img.height() {
-                let p = img.get_pixel(x as u32, y as u32).0;
-                px.push([p[0], p[1], p[2]]);
-            }
-        }
-    }
-    px.sort_by_key(|p| u32::from(p[0]) + u32::from(p[1]) + u32::from(p[2]));
-    px.get(px.len() / 2).copied().unwrap_or([0, 0, 0])
-}
-
+#[allow(dead_code)]
 fn shot(h: &mut App, step: &Value, name: &str, out: Option<&std::path::Path>, render: bool, held: bool) -> Result<Value, String> {
-    if !render {
-        return Err("shot needs \"render\": true".into());
-    }
-    let out = out.ok_or("shot needs CADCRAFT_UI_OUT")?;
-    if name.is_empty() || name.contains(['/', '\\']) || name.starts_with('.') {
-        return Err(format!("{name:?} is not a plain file name"));
-    }
-    let keep = step.get("keepPointer").and_then(Value::as_bool).unwrap_or(false);
-    let pointer = prepare_shot(h, held, keep);
-    let img = h.render()?;
-    img.save(out.join(name)).map_err(|e| e.to_string())?;
-    let (w, ht) = (img.width() as usize, img.height() as usize);
-    let ppp = h.ctx.pixels_per_point();
-    let inspect = control_call(h, "ui.inspect", json!({}));
-    let seen = &inspect["reply"];
-    let state = control_call(h, "cmdline.state", json!({}));
-    let panel = |v: &Value| {
-        pixel_rect(v, ppp, w, ht)
-            .map(|r| json!({"rect": [r[0], r[1], r[2] - r[0], r[3] - r[1]], "digest": format!("{:016x}", fnv1a_rgb(img.as_raw(), w, r))}))
-    };
-    Ok(json!({
-        "width": img.width(),
-        "height": img.height(),
-        "pointer": pointer,
-        "prompt": state["reply"]["running"],
-        "history": state["reply"]["history"],
-        "digest": format!("{:016x}", fnv1a_rgb(img.as_raw(), w, [0, 0, w, ht])),
-        "panels": {
-            "canvas": panel(&seen["canvasRect"]),
-            "view3d": panel(&seen["workspaceView"]["view3d"]["pictureRect"]),
-        },
-    }))
+    replay::shot(&mut Kit(h), step, name, out, render, held)
 }
 
 /// A `run` step: with `"quiet": true` the command adds no line to the session log, pass or fail.
@@ -1080,7 +383,7 @@ fn run_step(h: &mut App, id: &str, params: Value, quiet: bool) -> Value {
     if quiet {
         h.state_mut().session.log.truncate(before);
     }
-    answer(reply)
+    replay::answer(reply)
 }
 
 /// Runs `script`; the `result.json` content: `{"steps": [..], "profile": ..}`. An unreadable
@@ -1129,76 +432,20 @@ fn run_script_in(script: &Value, out: Option<&std::path::Path>, library: &UserLi
     let mut results = Vec::with_capacity(steps.len());
     let mut held: Option<egui::Pos2> = None;
     for step in steps {
-        let result = match step.as_object() {
-            None => failed("a step must be an object"),
-            Some(map) => {
-                let params = || map.get("params").cloned().unwrap_or_else(|| json!({}));
-                let text = |k: &str| map.get(k).and_then(Value::as_str).map(str::to_owned);
-                if let Some(id) = text("run") {
-                    run_step(&mut h, &id, params(), map.get("quiet").and_then(Value::as_bool).unwrap_or(false))
-                } else if let Some(method) = text("control") {
-                    control_call(&mut h, &method, params())
-                } else if map.contains_key("inspect") {
-                    control_call(&mut h, "ui.inspect", json!({}))
-                } else if let Some(target) = map.get("see") {
-                    see(&mut h, target, step, render)
-                } else if map.contains_key("drag") {
-                    answer(drag(&mut h, step, &mut held))
-                } else if map.contains_key("release") {
-                    answer(release(&mut h, &mut held))
-                } else if map.contains_key("click") {
-                    answer(click(&mut h, step))
-                } else if let Some(name) = text("key") {
-                    answer(key(&mut h, &name))
-                } else if let Some(name) = text("label") {
-                    let index = map.get("index").and_then(Value::as_u64).map(|i| i as usize);
-                    let in_panel = text("in");
-                    answer(label(&mut h, &name, index, in_panel.as_deref(), size))
-                } else if let Some(wanted) = map.get("keyword") {
-                    answer(keyword(&mut h, wanted, size))
-                } else if map.contains_key("plan") {
-                    answer(plan_click(&mut h, step))
-                } else if map.contains_key("scroll") {
-                    let scroll_val = map.get("scroll").unwrap();
-                    if scroll_val.is_string() {
-                        let panel = scroll_val.as_str().unwrap();
-                        let to = map.get("to").and_then(Value::as_str).unwrap_or("");
-                        answer(scroll_to(&mut h, panel, to, size))
-                    } else {
-                        answer(scroll(&mut h, step))
-                    }
-                } else if let Some(typed) = text("text") {
-                    answer(type_text(&mut h, &typed))
-                } else if let Some(name) = text("shot") {
-                    answer(shot(&mut h, step, &name, out, render, held.is_some()))
-                } else if map.contains_key("restart") {
-                    if host == "web" {
-                        let stored = if let Some(profile) = map.get("profile") {
-                            if profile.is_null() {
-                                json!({
-                                    "version": 4,
-                                    "docking": h.state().ui.docking,
-                                    "showToolsets": h.state().ui.show_toolsets,
-                                    "showPalettes": h.state().ui.show_palettes,
-                                    "workspace": h.state().ui.workspace,
-                                    "inactive": h.state().ui.inactive,
-                                })
-                            } else {
-                                match workspace_file::to_file_value(&h.state().ui) {
-                                    Ok(mut file) => {
-                                        if let Some(obj) = file.get_mut("workspace").and_then(Value::as_object_mut) {
-                                            if let Some(p) = profile.as_object() {
-                                                for (k, v) in p {
-                                                    obj.insert(k.clone(), v.clone());
-                                                }
-                                            }
-                                        }
-                                        file
-                                    }
-                                    Err(e) => return Ok(failed(format!("the profile does not load: {e}"))),
-                                }
-                            }
-                        } else {
+        let played = {
+            let mut cx = replay::Cx { size, render, out, held };
+            let played = replay::play(&mut Kit(&mut h), step, &mut cx);
+            held = cx.held;
+            played
+        };
+        let result = match played {
+            Some(result) => result,
+            // A restart rebuilds the app, which only this driver can do.
+            None => {
+                let map = step.as_object().cloned().unwrap_or_default();
+                if host == "web" {
+                    let stored = if let Some(profile) = map.get("profile") {
+                        if profile.is_null() {
                             json!({
                                 "version": 4,
                                 "docking": h.state().ui.docking,
@@ -1207,45 +454,50 @@ fn run_script_in(script: &Value, out: Option<&std::path::Path>, library: &UserLi
                                 "workspace": h.state().ui.workspace,
                                 "inactive": h.state().ui.inactive,
                             })
-                        };
-                        drop(h);
-                        let text = stored.to_string();
-                        h = build_web_in(Some(&text), Launch::None, metric, size, rs.as_ref(), user_dir);
-                        json!({"ok": true, "reply": {}})
-                    } else {
-                        if let Some(profile) = map.get("profile") {
-                            if !profile.is_null() {
-                                match workspace_file::from_file_value(profile) {
-                                    Ok(ui) => {
-                                        drop(h);
-                                        h = build_in(Some(ui), Launch::None, metric, size, rs.as_ref(), user_dir);
-                                        json!({"ok": true, "reply": {}})
-                                    }
-                                    Err(e) => failed(format!("the profile does not load: {e}")),
-                                }
-                            } else {
-                                match workspace_file::to_file_value(&h.state().ui).and_then(|v| workspace_file::from_file_value(&v)) {
-                                    Ok(ui) => {
-                                        drop(h);
-                                        h = build_in(Some(ui), Launch::None, metric, size, rs.as_ref(), user_dir);
-                                        json!({"ok": true, "reply": {}})
-                                    }
-                                    Err(e) => failed(format!("the workspace file could not be written: {e}")),
-                                }
-                            }
                         } else {
-                            match workspace_file::to_file_value(&h.state().ui).and_then(|v| workspace_file::from_file_value(&v)) {
-                                Ok(ui) => {
-                                    drop(h);
-                                    h = build_in(Some(ui), Launch::None, metric, size, rs.as_ref(), user_dir);
-                                    json!({"ok": true, "reply": {}})
+                            match workspace_file::to_file_value(&h.state().ui) {
+                                Ok(mut file) => {
+                                    if let Some(obj) = file.get_mut("workspace").and_then(Value::as_object_mut) {
+                                        if let Some(p) = profile.as_object() {
+                                            for (k, v) in p {
+                                                obj.insert(k.clone(), v.clone());
+                                            }
+                                        }
+                                    }
+                                    file
                                 }
-                                Err(e) => failed(format!("the workspace file could not be written: {e}")),
+                                Err(e) => return Ok(failed(format!("the profile does not load: {e}"))),
                             }
                         }
-                    }
+                    } else {
+                        json!({
+                            "version": 4,
+                            "docking": h.state().ui.docking,
+                            "showToolsets": h.state().ui.show_toolsets,
+                            "showPalettes": h.state().ui.show_palettes,
+                            "workspace": h.state().ui.workspace,
+                            "inactive": h.state().ui.inactive,
+                        })
+                    };
+                    drop(h);
+                    let text = stored.to_string();
+                    h = build_web_in(Some(&text), Launch::None, metric, size, rs.as_ref(), user_dir);
+                    json!({"ok": true, "reply": {}})
                 } else {
-                    failed(format!("unknown step {}", step))
+                    let loaded = match map.get("profile").filter(|p| !p.is_null()) {
+                        Some(profile) => workspace_file::from_file_value(profile).map_err(|e| format!("the profile does not load: {e}")),
+                        None => workspace_file::to_file_value(&h.state().ui)
+                            .and_then(|v| workspace_file::from_file_value(&v))
+                            .map_err(|e| format!("the workspace file could not be written: {e}")),
+                    };
+                    match loaded {
+                        Ok(ui) => {
+                            drop(h);
+                            h = build_in(Some(ui), Launch::None, metric, size, rs.as_ref(), user_dir);
+                            json!({"ok": true, "reply": {}})
+                        }
+                        Err(e) => failed(e),
+                    }
                 }
             }
         };

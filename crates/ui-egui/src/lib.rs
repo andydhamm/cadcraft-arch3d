@@ -87,6 +87,7 @@ mod plan_tabs;
 pub mod plotstyles;
 pub mod quick;
 pub mod regions;
+pub mod replay;
 pub mod save_changed;
 pub mod save_loss;
 pub mod shortcut_menus;
