@@ -1,6 +1,6 @@
 # arch3d build status
 
-Updated 2026-12-20 18:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-20 19:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 32 of 32: Phase 32 — 5 of 6 segments merged**
 
@@ -42,7 +42,7 @@ Updated 2026-12-20 18:45 UTC. This page and the card in the README are regenerat
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
 | 31 | Doors, windows and cabinets know what they are | done | 15 / 15 | 49.7 h |
-| 32 | Phase 32 | pending | — | 31.2 h so far · expected done Dec 20 22:11–Dec 30 03:53 UTC |
+| 32 | Phase 32 | pending | — | 31.4 h so far · expected done Dec 20 22:25–Dec 30 04:07 UTC |
 
 ## Phase 32 segments
 
