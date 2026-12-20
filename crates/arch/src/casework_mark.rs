@@ -28,7 +28,8 @@ fn only_drawers(model: &ArchModel, c: &Cabinet) -> bool {
 ///
 /// A corner cabinet takes its corner code (`BBC`/`WBC` blind, `BDC`/`WDC` diagonal, `LS` base lazy
 /// susan). Otherwise a base cabinet is `SB` (sink base), `DB` (drawers only) or `B` followed by the
-/// width; a wall cabinet `W` and a tall cabinet `T` carry the width then the height.
+/// width; a wall cabinet `W` and a tall cabinet `T` carry the width then the height, each at least
+/// two digits (`W0930`, not `W930`, which would also read as 93 by 0), as the trade writes them.
 pub fn cabinet_mark(model: &ArchModel, c: &Cabinet) -> String {
     let (w, h) = (inches(c.width), inches(c.height));
     if let Some(info) = corner_info(model, c) {
@@ -45,8 +46,8 @@ pub fn cabinet_mark(model: &ArchModel, c: &Cabinet) -> String {
         CabinetKind::Base if c.sink_base => format!("SB{w}"),
         CabinetKind::Base if only_drawers(model, c) => format!("DB{w}"),
         CabinetKind::Base => format!("B{w}"),
-        CabinetKind::Wall => format!("W{w}{h}"),
-        CabinetKind::Tall => format!("T{w}{h}"),
+        CabinetKind::Wall => format!("W{w:02}{h:02}"),
+        CabinetKind::Tall => format!("T{w:02}{h:02}"),
     }
 }
 
@@ -90,6 +91,20 @@ mod tests {
         assert_eq!(cabinet_mark(&m, &cab(CabinetKind::Tall, 0.6096, 2.1336)), "T2484");
     }
 
+    /// A wall or tall cabinet under 10 inches in either size keeps two digits per size, so its
+    /// code has one reading: a 9 x 36 wall cabinet is `W0936`, never `W936`, which also reads as
+    /// 93 x 6, and two different cabinets never share a code.
+    #[test]
+    fn narrow_wall_and_tall_codes_pad_each_size_to_two_digits() {
+        let m = ArchModel::default();
+        let inch = 0.0254;
+        assert_eq!(cabinet_mark(&m, &cab(CabinetKind::Wall, 9.0 * inch, 36.0 * inch)), "W0936");
+        assert_eq!(cabinet_mark(&m, &cab(CabinetKind::Tall, 9.0 * inch, 84.0 * inch)), "T0984");
+        let a = cabinet_mark(&m, &cab(CabinetKind::Wall, 9.0 * inch, 36.0 * inch));
+        let b = cabinet_mark(&m, &cab(CabinetKind::Wall, 93.0 * inch, 6.0 * inch));
+        assert_ne!(a, b, "a 9 x 36 and a 93 x 6 wall cabinet share the code {a}");
+    }
+
     #[test]
     fn corner_cabinets_take_corner_codes() {
         let (m, c) = corner_model(CabinetKind::Base, CornerPref::Auto, 0.0);
@@ -109,7 +124,7 @@ mod tests {
         let m = ArchModel::default();
         assert_eq!(cabinet_mark(&m, &cab(CabinetKind::Base, 0.9, 0.876)), "B35");
         assert_eq!(cabinet_mark(&m, &cab(CabinetKind::Base, f64::NAN, 0.876)), "B0");
-        assert_eq!(cabinet_mark(&m, &cab(CabinetKind::Tall, 0.6096, f64::INFINITY)), "T240");
+        assert_eq!(cabinet_mark(&m, &cab(CabinetKind::Tall, 0.6096, f64::INFINITY)), "T2400");
     }
 
     #[test]
@@ -125,9 +140,9 @@ mod tests {
         let b = cab(CabinetKind::Base, 0.0, 0.876);
         assert_eq!(cabinet_mark(&m, &b), "B0");
         let w = cab(CabinetKind::Wall, 0.0, 0.0);
-        assert_eq!(cabinet_mark(&m, &w), "W00");
+        assert_eq!(cabinet_mark(&m, &w), "W0000");
         let t = cab(CabinetKind::Tall, 0.0, 0.0);
-        assert_eq!(cabinet_mark(&m, &t), "T00");
+        assert_eq!(cabinet_mark(&m, &t), "T0000");
     }
 
     #[test]
@@ -158,7 +173,7 @@ mod tests {
         let b = cab(CabinetKind::Base, -0.5, 0.876);
         assert_eq!(cabinet_mark(&m, &b), "B0");
         let w = cab(CabinetKind::Wall, 0.762, -1.0);
-        assert_eq!(cabinet_mark(&m, &w), "W300");
+        assert_eq!(cabinet_mark(&m, &w), "W3000");
     }
 
     #[test]
@@ -186,8 +201,8 @@ mod tests {
     fn nan_width_with_finite_height_for_wall() {
         let m = ArchModel::default();
         let w = cab(CabinetKind::Wall, f64::NAN, 0.762);
-        assert_eq!(cabinet_mark(&m, &w), "W030");
+        assert_eq!(cabinet_mark(&m, &w), "W0030");
         let t = cab(CabinetKind::Tall, f64::NAN, 2.1336);
-        assert_eq!(cabinet_mark(&m, &t), "T084");
+        assert_eq!(cabinet_mark(&m, &t), "T0084");
     }
 }
