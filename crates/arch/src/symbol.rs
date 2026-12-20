@@ -117,6 +117,9 @@ pub fn opening_symbol(model: &ArchModel, o: &Opening) -> Option<Symbol> {
     }
 
     let offset = if o.offset.is_finite() { o.offset } else { 0.0 };
+    if o.width == 0.0 {
+        return None;
+    }
     let width = if o.width.is_finite() && o.width > 0.0 { o.width } else { 0.9 };
     let rough_width = if o.rough_width.is_finite() && o.rough_width > 0.0 { o.rough_width } else { width + 0.12 };
 
@@ -478,6 +481,12 @@ mod tests {
     fn typed_door(m: &mut ArchModel, h: ArchId, width: f64, op: DoorOperation, leaves: u8) -> usize {
         let idx = opening_on(m, h, 3.0, width, OpeningKind::Door, "hinged");
         m.openings[idx].door_type = Some(cadcraft_doc::arch::DoorType { operation: op, leaves, leaves_set: true, ..Default::default() });
+        idx
+    }
+
+    fn typed_window(m: &mut ArchModel, h: ArchId, width: f64, op: WindowOperation, sashes: u8) -> usize {
+        let idx = opening_on(m, h, 3.0, width, OpeningKind::Window, "casement");
+        m.openings[idx].window_type = Some(cadcraft_doc::arch::WindowType { operation: op, sashes, ..Default::default() });
         idx
     }
 
@@ -1069,6 +1078,104 @@ mod tests {
         let face = m.wall(h).expect("wall").thickness / 2.0;
         let reach = s.polylines.iter().flat_map(|p| p.iter()).map(|p| -p.y).fold(f64::NEG_INFINITY, f64::max);
         assert!((reach - (face + 0.6)).abs() < 0.03, "the bow's plan reaches {reach}, not its 0.6 m depth");
+    }
+
+    /// A three-leaf swing door draws three arcs: the two outer leaves hang from the jambs,
+    /// the middle leaf follows the hinge.
+    #[test]
+    fn a_three_leaf_swing_door_has_three_arcs() {
+        let mut m = ArchModel::default();
+        let h = test_wall(&mut m, Vec2::ZERO, Vec2::new(10.0, 0.0), 0.2);
+        let idx = typed_door(&mut m, h, 2.7, DoorOperation::Swing, 3);
+        let s = opening_symbol(&m, &m.openings[idx]).unwrap();
+        let a = arcs(&s);
+        assert_eq!(a.len(), 3, "{:?}", s.polylines);
+    }
+
+    /// A four-leaf swing door draws four arcs: two on each side, meeting at the centre.
+    #[test]
+    fn a_four_leaf_swing_door_has_four_arcs() {
+        let mut m = ArchModel::default();
+        let h = test_wall(&mut m, Vec2::ZERO, Vec2::new(10.0, 0.0), 0.2);
+        let idx = typed_door(&mut m, h, 3.6, DoorOperation::Swing, 4);
+        let s = opening_symbol(&m, &m.openings[idx]).unwrap();
+        let a = arcs(&s);
+        assert_eq!(a.len(), 4, "{:?}", s.polylines);
+    }
+
+    /// A dual-swing pair draws four arcs: each leaf swings both ways.
+    #[test]
+    fn a_dual_swing_pair_has_four_arcs() {
+        let mut m = ArchModel::default();
+        let h = test_wall(&mut m, Vec2::ZERO, Vec2::new(10.0, 0.0), 0.2);
+        let idx = typed_door(&mut m, h, 1.8, DoorOperation::DualSwing, 2);
+        let s = opening_symbol(&m, &m.openings[idx]).unwrap();
+        let a = arcs(&s);
+        assert_eq!(a.len(), 4, "{:?}", s.polylines);
+    }
+
+    /// A pocket door pair draws two leaf lines running into the wall, one each side.
+    #[test]
+    fn a_pocket_door_pair_has_two_leaf_lines() {
+        let mut m = ArchModel::default();
+        let h = test_wall(&mut m, Vec2::ZERO, Vec2::new(10.0, 0.0), 0.2);
+        let idx = typed_door(&mut m, h, 1.8, DoorOperation::Pocket, 2);
+        let s = opening_symbol(&m, &m.openings[idx]).unwrap();
+        // Two jambs + two leaf lines = 4 polylines, all straight.
+        assert_eq!(s.polylines.len(), 4, "{:?}", s.polylines);
+        assert!(s.polylines.iter().all(|p| p.len() == 2), "{:?}", s.polylines);
+    }
+
+    /// An overhead door draws four parallel horizontal lines across the opening.
+    #[test]
+    fn an_overhead_door_has_four_parallel_lines() {
+        let mut m = ArchModel::default();
+        let h = test_wall(&mut m, Vec2::ZERO, Vec2::new(10.0, 0.0), 0.2);
+        let idx = typed_door(&mut m, h, 2.4, DoorOperation::Overhead, 1);
+        let s = opening_symbol(&m, &m.openings[idx]).unwrap();
+        // Four parallel lines, all horizontal (same y for both endpoints).
+        assert_eq!(s.polylines.len(), 4, "{:?}", s.polylines);
+        for p in &s.polylines {
+            assert_eq!(p.len(), 2);
+            assert!((p[0].y - p[1].y).abs() < 1e-9, "line not horizontal: {p:?}");
+        }
+    }
+
+    /// A three-sash casement window draws three glass lines and two mullion ticks.
+    #[test]
+    fn a_three_sash_casement_has_mullion_ticks() {
+        let mut m = ArchModel::default();
+        let h = test_wall(&mut m, Vec2::ZERO, Vec2::new(10.0, 0.0), 0.2);
+        let idx = typed_window(&mut m, h, 2.4, WindowOperation::Casement, 3);
+        let s = opening_symbol(&m, &m.openings[idx]).unwrap();
+        // 4 frame lines + 3 glass lines + 2 mullion ticks = 9 polylines.
+        assert_eq!(s.polylines.len(), 9, "{:?}", s.polylines);
+        // The two mullion ticks are vertical (same x for both endpoints).
+        let ticks: Vec<&Vec<Vec2>> = s.polylines.iter().skip(7).collect();
+        for t in ticks {
+            assert!((t[0].x - t[1].x).abs() < 1e-9, "tick not vertical: {t:?}");
+        }
+    }
+
+    /// A window with NaN width falls back to the default width and still draws.
+    #[test]
+    fn a_window_with_nan_width_falls_back_to_default() {
+        let mut m = ArchModel::default();
+        let h = test_wall(&mut m, Vec2::ZERO, Vec2::new(10.0, 0.0), 0.2);
+        let idx = opening_on(&mut m, h, 3.0, f64::NAN, OpeningKind::Window, "fixed");
+        let s = opening_symbol(&m, &m.openings[idx]).unwrap();
+        assert_finite(&s);
+        assert_eq!(s.polylines.len(), 5, "{:?}", s.polylines);
+    }
+
+    /// A zero-width opening draws nothing (the symbol is None).
+    #[test]
+    fn a_zero_width_opening_has_no_symbol() {
+        let mut m = ArchModel::default();
+        let h = test_wall(&mut m, Vec2::ZERO, Vec2::new(10.0, 0.0), 0.2);
+        let idx = opening_on(&mut m, h, 3.0, 0.0, OpeningKind::Door, "hinged");
+        let s = opening_symbol(&m, &m.openings[idx]);
+        assert!(s.is_none(), "zero-width opening should have no symbol");
     }
 
     /// A bow's plan outline lies outside the wall's exterior face whichever way the wall runs,
