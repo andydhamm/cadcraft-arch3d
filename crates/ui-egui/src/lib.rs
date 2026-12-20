@@ -419,6 +419,9 @@ pub struct CadApp {
     pub synthetic: Vec<egui::Event>,
     /// `ui.wait` requests waiting for their frames ([`Wait`]).
     pub(crate) waits: Vec<Wait>,
+    /// The guide section the window is replaying, or replayed last ([`replay::live`]).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub replay: Option<replay::live::Replay>,
     /// Paste commands waiting for the system clipboard ([`clipboard::defer`]).
     pub(crate) paste: clipboard::Paste,
     /// Keys, text and clipboard events a floating panel's own OS window left over, with the
@@ -549,6 +552,8 @@ impl CadApp {
             shots: capture::Shots::default(),
             synthetic: Vec::new(),
             waits: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            replay: None,
             paste: clipboard::Paste::default(),
             forwarded: Vec::new(),
             forwarded_modifiers: None,
@@ -1302,7 +1307,15 @@ impl CadApp {
         let agents = self.agents.status().port.is_some();
         #[cfg(target_arch = "wasm32")]
         let agents = false;
-        self.control_rx.is_some() || agents
+        self.control_rx.is_some() || agents || self.replay_running()
+    }
+
+    /// Whether a guide section is being replayed in the window ([`replay::live`]).
+    pub fn replay_running(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        return self.replay.as_ref().is_some_and(replay::live::Replay::running);
+        #[cfg(target_arch = "wasm32")]
+        false
     }
 
     /// Queue keys typed in a floating panel's own OS window (craft-ui's
@@ -1585,6 +1598,11 @@ impl CadApp {
         autosave::gpu_notice(self, ui.ctx());
         autosave::failure_notice(self, ui.ctx());
         self.run_framework_dialogs(ui);
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(replay) = &self.replay {
+            let area = self.canvas.rect.unwrap_or_else(|| ui.ctx().content_rect());
+            replay::live::paint_caption(ui.ctx(), replay.caption(), area);
+        }
         // Last, so the edges' resize cursors win over the drawing area's.
         window_edges::show(ui.ctx());
         self.had_keyboard = framework::widget_has_keyboard(ui.ctx());
@@ -1594,6 +1612,7 @@ impl CadApp {
     /// Drain each queued control request at most once (timed-out requests are skipped), dispatch it to `control::handle` or `capture::admit`, note the resulting capture identity and request a repaint.
     fn drain_control(&mut self, ctx: &egui::Context) {
         self.drain_agents(ctx);
+        self.drain_replay(ctx);
         let Some(rx) = self.control_rx.take() else { return };
         while let Ok(req) = rx.try_recv() {
             // Timed out while queued: the client was told it did not run (#345).
@@ -1620,6 +1639,21 @@ impl CadApp {
 
     #[cfg(target_arch = "wasm32")]
     fn drain_agents(&mut self, _: &egui::Context) {}
+
+    /// The replay player's requests, with the folders of the request that started it in force.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn drain_replay(&mut self, ctx: &egui::Context) {
+        let Some(replay) = &self.replay else { return };
+        let (requests, roots) = (replay.drain(), replay.roots.clone());
+        for req in requests {
+            if req.begin() {
+                self.answer_control(ctx, &req, roots.as_ref());
+            }
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn drain_replay(&mut self, _: &egui::Context) {}
 
     /// Run one control request, with `roots` in force while it runs, and send its reply (a
     /// screenshot's once captured).

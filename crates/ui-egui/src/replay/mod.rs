@@ -14,6 +14,8 @@
 //! rebuilds the app). `expect` is scored by [`expect_break`] against the result of the step it
 //! follows.
 
+#[cfg(not(target_arch = "wasm32"))]
+pub mod live;
 mod steps;
 
 pub use steps::{

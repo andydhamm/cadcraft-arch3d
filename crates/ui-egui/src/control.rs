@@ -27,6 +27,8 @@
 //!   `white`, `paper` or `#rrggbb`; `plot_style` names a plot style table, which plots on white
 //!   unless `background` is given, or is `none`; replies `pngBase64`)
 //! - `app.open {path}`, `app.save {path?}`, `app.quit`
+//! - `guide.play {section|path|steps, pace_ms?, frame_ms?, out?, setup?}`, `guide.status`, `guide.stop`:
+//!   replay a guide section in the window ([`crate::replay::live`]); `ui.scroll_to {label, in}`
 //! - `control.methods`: this list, with params and a description; `ping`: replies `"pong"`
 
 use std::sync::Arc;
@@ -320,6 +322,18 @@ const METHODS: &[(&str, &str, &str)] = &[
     ("app.open", "{path}", "Open a drawing."),
     ("app.save", "{path?}", "Save the drawing (Save As with a path)."),
     ("app.quit", "", "Quit without the unsaved-changes prompt."),
+    (
+        "ui.scroll_to",
+        "{label, in}",
+        "Scroll panel `in` until the widget labelled `label` is wholly inside it (the guide's scroll step); answers when done.",
+    ),
+    (
+        "guide.play",
+        "{section | path | steps, pace_ms?, frame_ms?, out?, setup?}",
+        "Replay a guide section in the window, step by step, with its captions.",
+    ),
+    ("guide.status", "", "Where the replay stands: step, ok, failed steps."),
+    ("guide.stop", "", "Stop the replay after the current step."),
     ("control.methods", "", "This list."),
     ("ping", "", "Replies \"pong\"."),
 ];
@@ -792,10 +806,80 @@ fn handle_request(app: &mut CadApp, ctx: &egui::Context, req: &ControlRequest) -
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             ok(Value::Null)
         }
+        "guide.play" | "guide.status" | "guide.stop" | "ui.scroll_to" => guide(app, ctx, req),
         "control.methods" => ok(methods_json()),
         "ping" => ok(json!("pong")),
         other => err(format!("unknown method `{other}`; `control.methods` lists them (docs/control-protocol.md)")),
     }
+}
+
+/// `guide.play`, `guide.status`, `guide.stop` and `ui.scroll_to` ([`crate::replay::live`]).
+#[cfg(not(target_arch = "wasm32"))]
+fn guide(app: &mut CadApp, ctx: &egui::Context, req: &ControlRequest) -> Outcome {
+    use crate::replay::live;
+    let p = &req.params;
+    match req.method.as_str() {
+        "guide.status" => ok(app.replay.as_ref().map_or_else(|| json!({"running": false}), live::Replay::status_json)),
+        "guide.stop" => {
+            if let Some(replay) = &app.replay {
+                replay.stop();
+            }
+            ok(json!({"stopping": app.replay_running()}))
+        }
+        method => {
+            if app.replay_running() {
+                return err("a guide section is being replayed; guide.stop stops it");
+            }
+            let scroll_to = method == "ui.scroll_to";
+            let section = if scroll_to {
+                let (Some(label), Some(panel)) = (p.get("label").and_then(Value::as_str), p.get("in").and_then(Value::as_str)) else {
+                    return err("ui.scroll_to needs `label` and `in`");
+                };
+                Ok(("ui.scroll_to".to_owned(), String::new(), vec![json!({"scroll": panel, "to": label})]))
+            } else {
+                live::section_of(p)
+            };
+            let (name, title, steps) = match section {
+                Ok(section) => section,
+                Err(e) => return err(e),
+            };
+            let options = if scroll_to {
+                live::Options { pace: std::time::Duration::ZERO, frame: std::time::Duration::from_millis(16), ..live::Options::default() }
+            } else {
+                match live::options_of(p) {
+                    Ok(options) => options,
+                    Err(e) => return err(e),
+                }
+            };
+            let n = steps.len();
+            let reply = req.reply.clone();
+            let done = move |status: &live::Status| {
+                if scroll_to {
+                    let result = status.results.first().map(|r| &r["result"]);
+                    let _ = reply.send(match result {
+                        Some(r) if r["ok"] == true => json!({"ok": true, "result": r["reply"]}),
+                        Some(r) => json!({"ok": false, "error": r["error"]}),
+                        None => json!({"ok": false, "error": "the scroll did not run"}),
+                    });
+                }
+            };
+            match live::Replay::start(ctx, &name, &title, steps, options, done) {
+                Ok(mut replay) => {
+                    replay.roots = cadcraft_engine::file_access::current();
+                    app.replay = Some(replay);
+                    crate::a11y_tree::want_for_app(ctx, true);
+                    if scroll_to { Outcome::Deferred } else { ok(json!({"started": name, "steps": n})) }
+                }
+                Err(e) => err(e),
+            }
+        }
+    }
+}
+
+/// The web build replays nothing.
+#[cfg(target_arch = "wasm32")]
+fn guide(_: &mut CadApp, _: &egui::Context, _: &ControlRequest) -> Outcome {
+    err("the guide replay is not in the web build")
 }
 
 fn pointer_button(v: Option<&Value>) -> Result<egui::PointerButton, String> {
