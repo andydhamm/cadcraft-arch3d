@@ -35,6 +35,8 @@ cadcraft-io = { path = "crates/io" }
 cadcraft-engine = { path = "crates/engine" }
 cadcraft-ui-egui = { path = "crates/ui-egui" }
 cadcraft-mcp = { path = "crates/mcp" }
+# The offscreen renderer behind `render` and its kin, installed by the CLI and the desktop app.
+cadcraft-render-host = { path = "crates/render-host" }
 craft-mcp = { git = "https://github.com/storytold/craft-libs", rev = "85856141f16244b6487273426b6b72973bc1225c" }
 craft-jsonrpc = { git = "https://github.com/storytold/craft-libs", rev = "85856141f16244b6487273426b6b72973bc1225c" }
 # Agents in the open window: the agent settings, the ArtCraft Launcher's switch, the connection file and

@@ -92,11 +92,11 @@ fn run(session: &mut Session, params: &Value) -> Result<Value> {
         };
 
         let hooks = render_hooks()
-            .ok_or_else(|| bad("illuminance", "path-traced illuminance needs the 3D renderer: run it from cadcraft-cli run or the app"))?;
+            .ok_or_else(|| bad("illuminance", "path-traced illuminance needs the 3D renderer, which this program does not have (cadcraft-cli run, cadcraft-cli mcp and the desktop app do)"))?;
         let illuminance_fn = hooks
             .illuminance
             .as_ref()
-            .ok_or_else(|| bad("illuminance", "path-traced illuminance needs the 3D renderer: run it from cadcraft-cli run or the app"))?;
+            .ok_or_else(|| bad("illuminance", "path-traced illuminance needs the 3D renderer, which this program does not have (cadcraft-cli run, cadcraft-cli mcp and the desktop app do)"))?;
 
         let request =
             IlluminanceRequest::new(&doc, vec![[[point.x, point.y, point.z], [normal.x, normal.y, normal.z]]], sun, path).with_look(look, sun_dir);

@@ -26,6 +26,7 @@ cadcraft-io = { workspace = true }
 cadcraft-mcp = { workspace = true }
 cadcraft-render = { workspace = true }
 cadcraft-render3d = { workspace = true }
+cadcraft-render-host = { workspace = true }
 clap = { workspace = true }
 same-file = { workspace = true }
 serde_json = { workspace = true }

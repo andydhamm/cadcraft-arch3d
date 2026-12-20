@@ -68,21 +68,7 @@ pub(crate) fn parse_size(v: &str) -> Result<(u32, u32), RenderError> {
     Ok((num("width", w)?, num("height", h)?))
 }
 
-/// The six style names, for error messages.
-pub(crate) const STYLE_NAMES: &str = "shaded, shaded-edges, hidden-line, glass-house, clay, technical";
-
-/// Parse `--style`: exactly one of the six names in `STYLE_NAMES`.
-pub(crate) fn parse_style(s: &str) -> Option<Style> {
-    match s {
-        "clay" => Some(Style::Clay),
-        "technical" => Some(Style::Technical),
-        "shaded" => Some(Style::Shaded),
-        "shaded-edges" => Some(Style::ShadedEdges),
-        "hidden-line" => Some(Style::HiddenLine),
-        "glass-house" => Some(Style::GlassHouse),
-        _ => None,
-    }
-}
+pub(crate) use cadcraft_render_host::{STYLE_NAMES, parse_style};
 
 /// Parse `--adapter`: `auto` or `fallback`.
 pub(crate) fn parse_adapter(s: &str) -> Option<AdapterChoice> {

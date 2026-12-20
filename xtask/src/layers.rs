@@ -48,6 +48,7 @@ pub const TABLE: &[(&str, Class)] = &[
     ("engine", Class::Layer(4)),
     ("ui-egui", Class::Layer(5)),
     ("mcp", Class::Layer(5)),
+    ("render-host", Class::Layer(5)),
     ("testkit", Class::Testkit),
     // apps and tooling
     ("cadcraft", Class::Exempt),
@@ -67,6 +68,7 @@ pub const INTRA_LAYER_ORDER: &[&[&str]] = &[
     &["arch", "arch3d"],
     &["arch3d", "render3d"],
     &["render3d", "ui-egui"],
+    &["render3d", "render-host"],
     &["gpu-optin", "render3d"],
 ];
 

@@ -118,7 +118,7 @@ fn run(session: &mut Session, params: &Value) -> Result<Value, EngineError> {
     let drawing = session.doc()?;
     let site = drawing.arch.site.as_ref().ok_or_else(|| bad("sunstudy", "sunstudy needs a site location: run site first"))?;
 
-    let hooks = render_hooks().ok_or_else(|| bad("sunstudy", "no render hook installed"))?;
+    let hooks = render_hooks().ok_or_else(|| bad("sunstudy", "sunstudy needs the 3D renderer, which this program does not have (cadcraft-cli run, cadcraft-cli mcp and the desktop app do)"))?;
 
     let size: Vec<u64> = params
         .get("size")

@@ -149,7 +149,7 @@ fn run_ladder(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
     if doc.arch.camera_by_name(camera).is_none() {
         return Err(bad("render.ladder", format!("no camera named `{camera}`")));
     }
-    let hooks = render_hooks().ok_or_else(|| bad("render.ladder", "render.ladder needs the 3D renderer: run it from cadcraft-cli run or the app"))?;
+    let hooks = render_hooks().ok_or_else(|| bad("render.ladder", "render.ladder needs the 3D renderer, which this program does not have (cadcraft-cli run, cadcraft-cli mcp and the desktop app do)"))?;
     let out = Path::new(out);
     // Refuse a bad request before any rung renders or any folder exists.
     let all: Vec<Value> = (0..=7u8).map(|n| rung_params(params, n, out)).collect();

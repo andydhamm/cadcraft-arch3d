@@ -765,6 +765,7 @@ dependencies = [
  "cadcraft-engine",
  "cadcraft-io",
  "cadcraft-mcp",
+ "cadcraft-render-host",
  "cadcraft-ui-egui",
  "chrono",
  "clap",
@@ -832,6 +833,7 @@ dependencies = [
  "cadcraft-io",
  "cadcraft-mcp",
  "cadcraft-render",
+ "cadcraft-render-host",
  "cadcraft-render3d",
  "clap",
  "clap_complete",
@@ -999,6 +1001,19 @@ dependencies = [
  "rayon",
  "serde_json",
  "tiny-skia",
+]
+
+[[package]]
+name = "cadcraft-render-host"
+version = "0.22.1"
+dependencies = [
+ "cadcraft-arch",
+ "cadcraft-arch3d",
+ "cadcraft-engine",
+ "cadcraft-geom",
+ "cadcraft-render3d",
+ "serde_json",
+ "wgpu",
 ]
 
 [[package]]

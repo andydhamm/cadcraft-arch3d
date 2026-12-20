@@ -176,8 +176,11 @@ impl eframe::App for App {
     }
 }
 
-/// File format hooks for the engine (it stays I/O-agnostic).
+/// File format hooks for the engine (it stays I/O-agnostic), and the renderer behind `render`,
+/// `render.ladder`, `sunstudy` and path-traced `illuminance`, which the CLI installs the same way;
+/// without it those commands fail in the app and through its control port.
 pub fn install_io() {
+    cadcraft_render_host::install();
     cadcraft_engine::cmd::file::set_io(cadcraft_engine::cmd::file::IoHooks {
         read: |b, name| cadcraft_io::read(b, name).map_err(|e| e.to_string()),
         write: |d, name| cadcraft_io::write(d, name).map_err(|e| e.to_string()),
@@ -1074,6 +1077,27 @@ mod tests {
         let asked = InstanceFlags::empty().with_env().contains(InstanceFlags::VALIDATION_INDIRECT_CALL);
         assert_eq!(after.contains(InstanceFlags::VALIDATION_INDIRECT_CALL), asked, "{before:?} -> {after:?}");
         assert_eq!(after - InstanceFlags::VALIDATION_INDIRECT_CALL, before - InstanceFlags::VALIDATION_INDIRECT_CALL);
+    }
+
+    /// The app's sessions path-trace: `render {"final": "path"}` reaches the renderer instead of
+    /// failing for want of one. On a machine with no GPU adapter at all the renderer answers with
+    /// its own error, which is not the missing-renderer one.
+    #[test]
+    fn desktop_sessions_can_path_trace() {
+        install_io();
+        let mut s = Session::new();
+        s.execute("wall", &serde_json::json!({"points": [[0, 0], [4, 0], [4, 3], [0, 3]], "closed": true, "thickness": 0.2}))
+            .expect("walls");
+        let out = std::env::temp_dir().join(format!("cadcraft-app-render-{}.png", std::process::id()));
+        let r = s.execute(
+            "render",
+            &serde_json::json!({"out": out.to_string_lossy(), "size": [32, 24], "final": "path", "spp": 1}),
+        );
+        let _ = std::fs::remove_file(&out);
+        match r {
+            Ok(v) => assert_eq!(v["finalMode"], "path", "{v}"),
+            Err(e) => assert!(!e.to_string().contains("needs the 3D renderer"), "the app has no renderer: {e}"),
+        }
     }
 
     #[test]

@@ -22,7 +22,26 @@ use cadcraft_render3d::offscreen::{Offscreen, RenderOptions, png_rgba};
 use cadcraft_render3d::pathtrace::cache;
 use cadcraft_render3d::pathtrace::{CacheOutcome, ComputeGpu, Exposure, Furnace, PathOptions, irradiance, luminance, request_compute};
 use cadcraft_render3d::{Lighting, Scene3d, render_final};
+use cadcraft_render3d::offscreen::Style;
 use serde_json::{Value, json};
+
+mod photo;
+
+/// The six style names, for error messages.
+pub const STYLE_NAMES: &str = "shaded, shaded-edges, hidden-line, glass-house, clay, technical";
+
+/// Parse a render style: exactly one of the six names in [`STYLE_NAMES`].
+pub fn parse_style(s: &str) -> Option<Style> {
+    match s {
+        "clay" => Some(Style::Clay),
+        "technical" => Some(Style::Technical),
+        "shaded" => Some(Style::Shaded),
+        "shaded-edges" => Some(Style::ShadedEdges),
+        "hidden-line" => Some(Style::HiddenLine),
+        "glass-house" => Some(Style::GlassHouse),
+        _ => None,
+    }
+}
 
 /// The most sample points a request reports.
 const MAX_SAMPLES: usize = 64;
@@ -54,8 +73,10 @@ struct State {
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 
-/// Install the renderer as the engine's render hook (idempotent: the first call wins).
-pub(crate) fn install() {
+/// Install the renderer as the engine's render hook (idempotent: the first call wins). Every host
+/// that runs `render`, `render.ladder`, `sunstudy` or path-traced `illuminance` calls it at start:
+/// `cadcraft-cli run`, `cadcraft-cli mcp` and the desktop app.
+pub fn install() {
     set_render_hooks(RenderHooks::new(render_one, stats).with_illuminance(illuminance_one).with_denoiser_info(denoiser_info));
 }
 
@@ -249,7 +270,7 @@ fn software_spp(p: &PathParams, on_cpu: bool) -> u32 {
 
 /// The samples per pixel of a still: `software_spp`, except a rung or an adaptive render keeps its own.
 fn still_spp(req: &RenderRequest, on_cpu: bool) -> u32 {
-    if crate::render_photo::keeps_spp(&req.photo) { req.path.spp } else { software_spp(&req.path, on_cpu) }
+    if crate::photo::keeps_spp(&req.photo) { req.path.spp } else { software_spp(&req.path, on_cpu) }
 }
 
 /// The fixtures that can cast a shadow: every light but a strip (a strip counts as one drawn light
@@ -276,9 +297,10 @@ fn write_png(out: &std::path::Path, png: &[u8]) -> Result<(), String> {
     if let Some(dir) = out.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir).map_err(|e| format!("can't create {}: {e}", dir.display()))?;
     }
-    // `write_atomic` now returns the newly-created folder (if any); we only need the write to
-    // succeed, so discard it.
-    crate::output::write_atomic(out, png).map_err(|e| e.to_string()).map(|_| ())
+    // Through the engine's atomic writer; an existing `out` is resolved first, so a symlink stays a
+    // link and its target is replaced.
+    let target = std::fs::canonicalize(out).unwrap_or_else(|_| out.to_path_buf());
+    cadcraft_engine::atomic_write::write_atomic(&target, png).map_err(|e| e.to_string())
 }
 
 /// How many environments to keep in the process-wide cache. The sky check 03 alternates the
@@ -323,7 +345,7 @@ fn environment_cached(
 }
 
 fn render_one(req: &RenderRequest) -> Result<Value, String> {
-    let style = crate::render::parse_style(&req.style).ok_or_else(|| format!("`{}` is not one of {}", req.style, crate::render::STYLE_NAMES))?;
+    let style = parse_style(&req.style).ok_or_else(|| format!("`{}` is not one of {}", req.style, STYLE_NAMES))?;
     let mut guard = STATE.lock().map_err(|_| "renderer unavailable".to_string())?;
     let state = ready(&mut guard, req.drawing, req.size, req.light_set.as_deref())?;
     let revision = req.drawing.arch_revision;
@@ -341,7 +363,7 @@ fn render_one(req: &RenderRequest) -> Result<Value, String> {
     // A calibration replaces the drawing's scene: its own key, no light set and no view filter.
     let (base_light_key, base_key, base): (String, u64, &mut Scene3d) = match &req.calibrate {
         Some(c) => {
-            let ckey = crate::render_photo::calibrate_key(c);
+            let ckey = crate::photo::calibrate_key(c);
             if calib.as_ref().is_none_or(|(k, _)| *k != ckey) {
                 *calib = Some((ckey, cadcraft_arch3d::calibrate::scene(c)));
             }
@@ -394,8 +416,8 @@ fn render_one(req: &RenderRequest) -> Result<Value, String> {
     let mut opts = path_options(&req.path, &look, req.albedo);
     cadcraft_render3d::look::apply_photo(&mut opts, &mut lighting, &req.photo);
     opts.bounces = req.path.bounces;
-    opts.keep_linear = req.linear.as_ref().map(|(_, stage)| crate::render_photo::stage_of(*stage));
-    let lens = crate::render_photo::lens_view(&lighting);
+    opts.keep_linear = req.linear.as_ref().map(|(_, stage)| crate::photo::stage_of(*stage));
+    let lens = crate::photo::lens_view(&lighting);
     let maps_before = off.shadow_maps_built();
 
     let mut final_mode: Option<&str> = None;
@@ -459,22 +481,22 @@ fn render_one(req: &RenderRequest) -> Result<Value, String> {
                     snaps.push(json!({ "spp": spp, "out": file }));
                 }
                 path_info.insert("snapshots".into(), Value::Array(snaps));
-                path_info.extend(crate::render_photo::path_keys(&st, compute.as_ref()));
+                path_info.extend(crate::photo::path_keys(&st, compute.as_ref()));
                 if let Some((path, stage)) = &req.linear {
-                    let written = match crate::render_photo::pfm_bytes(&st, req.size) {
+                    let written = match crate::photo::pfm_bytes(&st, req.size) {
                         Some(bytes) => {
                             write_png(path, &bytes)?;
                             Some(path.as_path())
                         }
                         None => None,
                     };
-                    pfm_info = Some(crate::render_photo::pfm_keys(written, *stage));
+                    pfm_info = Some(crate::photo::pfm_keys(written, *stage));
                 }
             }
             (_, fallback) => {
                 final_mode = Some("raster");
                 path_info.insert("fallback".into(), json!(fallback.unwrap_or("no compute shaders")));
-                path_info.extend(crate::render_photo::raster_fallback_keys(req.photo.denoise));
+                path_info.extend(crate::photo::raster_fallback_keys(req.photo.denoise));
             }
         }
         let rgba = png_rgba(&png).map_err(gpu)?;
@@ -561,11 +583,11 @@ fn render_one(req: &RenderRequest) -> Result<Value, String> {
     if let Some(map) = reply.as_object_mut() {
         map.extend(path_info);
         map.extend(exposure_info);
-        map.insert("photo".into(), crate::render_photo::photo_value(&req.photo, opts.bounces, lighting.sun_disc_deg));
+        map.insert("photo".into(), crate::photo::photo_value(&req.photo, opts.bounces, lighting.sun_disc_deg));
         if let Some(p) = pfm_info {
             map.extend(p);
         } else if let Some((_, stage)) = &req.linear {
-            map.extend(crate::render_photo::pfm_keys(None, *stage));
+            map.extend(crate::photo::pfm_keys(None, *stage));
         }
     }
     Ok(reply)
@@ -716,21 +738,7 @@ mod tests {
 
         let mut req = request(&d, None, None, false);
         req.ground = true;
-        // Sample a point behind the new wall from the default camera (which is likely outside or high).
-        // The default camera is Orbit::fit. Let's pick a point clearly occluded.
-        // The room is 4x4. The wall is at y=1 from x=1 to 3.
-        // A point at (2.0, 0.5, 0.0) is "behind" the wall relative to a camera looking from y > 1.
-        // However, the default camera fits the scene. Let's just check that a point *on* the wall itself or behind it
-        // behaves correctly.
-        // Actually, simpler test: A point on the ground that is occluded by the column in block_scene?
-        // No, we are using `room()`.
-        // Let's use the `block_scene` equivalent or just verify that a point *inside* a wall mesh is not visible?
-        // The requirement is "A point hidden behind real geometry stays not visible".
-
-        // Let's place a point on the ground at (2.0, 2.0, 0.0) which is visible.
-        // Then place a point at (2.0, 0.5, 0.0) which might be visible depending on camera.
-        // Let's use a specific camera to ensure occlusion.
-
+        // From a camera at y = 5, a point at y = 0.5 is behind the wall at y = 1; one at y = 2 is in view.
         let eye = Vec3::new(2.0, 5.0, 1.5);
         let target = Vec3::new(2.0, 2.0, 0.0);
         let camera = Camera::Full(cadcraft_render3d::camera::FullCamera::new(eye, target, 70.0));
@@ -2479,7 +2487,7 @@ mod photo_tests {
         assert_eq!(v["lights"], 1, "the calibration's light, not the drawing's: {v}");
         assert_eq!(v["filter"]["hidden"], 0, "{v}");
         // Its own scene key: the calibration scene is cached under a key that is not a revision.
-        let key = crate::render_photo::calibrate_key(&c);
+        let key = crate::photo::calibrate_key(&c);
         assert_ne!(key, d.arch_revision);
         let cached = STATE.lock().ok().and_then(|g| g.as_ref().and_then(|s| s.calib.as_ref().map(|(k, _)| *k)));
         assert_eq!(cached, Some(key));
@@ -2508,9 +2516,9 @@ mod photo_tests {
         // The builder reports each edge mode.
         let mut p = cadcraft_engine::doc::arch::PhotoSettings::default();
         p.edges = EdgeMode::Radius(0.003);
-        assert_eq!(crate::render_photo::photo_value(&p, 4, 0.0)["edges"], json!({ "radius": 0.003 }));
+        assert_eq!(crate::photo::photo_value(&p, 4, 0.0)["edges"], json!({ "radius": 0.003 }));
         p.edges = EdgeMode::PerMaterial;
-        assert_eq!(crate::render_photo::photo_value(&p, 4, 0.0)["edges"], json!(true));
+        assert_eq!(crate::photo::photo_value(&p, 4, 0.0)["edges"], json!(true));
     }
 
     #[test]
@@ -2573,7 +2581,7 @@ mod photo_tests {
         let size = (120u32, 90u32);
         let rgba = vec![0u8; (size.0 * size.1 * 4) as usize];
         let look = Look { lens: Lens { projection: LensProjection::Panini, compression: 0.8, shift: 0.15, ..Lens::default() }, ..Look::default() };
-        let lens = crate::render_photo::lens_view(&lighting_for(&look, None, 8));
+        let lens = crate::photo::lens_view(&lighting_for(&look, None, 8));
         assert!(!lens.is_neutral());
         let (mut seen, mut moved) = (0, 0);
         for k in 1..8 {
