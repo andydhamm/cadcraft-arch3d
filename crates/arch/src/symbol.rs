@@ -1119,4 +1119,48 @@ mod tests {
         assert_finite(&s);
         assert!(s.polylines.iter().all(|p| p.len() == 2), "fixed door with grille should have only straight lines, no swing arc");
     }
+
+    /// The plan outline of a projecting window lies outside the wall's exterior face for every
+    /// wall direction, not just ±x: the exterior face is always the right side of start → end.
+    #[test]
+    fn plan_outline_lies_outside_the_exterior_face_for_all_wall_directions() {
+        let directions = [
+            (Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0)),  // +x
+            (Vec2::new(10.0, 0.0), Vec2::new(0.0, 0.0)),  // -x
+            (Vec2::new(0.0, 0.0), Vec2::new(0.0, 10.0)),  // +y
+            (Vec2::new(0.0, 10.0), Vec2::new(0.0, 0.0)),  // -y
+            (Vec2::new(0.0, 0.0), Vec2::new(10.0, 10.0)), // diagonal
+        ];
+        for (start, end) in directions {
+            let mut m = ArchModel::default();
+            let h = test_wall(&mut m, start, end, 0.2);
+            let idx = opening_on(&mut m, h, 4.0, 2.4, OpeningKind::Window, "bay");
+            let s = opening_symbol(&m, &m.openings[idx]).unwrap();
+            let dir = crate::wall::wall_dir(m.wall(h).unwrap()).unwrap();
+            let exterior = Vec2::new(dir.y, -dir.x);
+            let face = 0.1;
+            let depth = 0.6;
+
+            let mut max_dist = f64::NEG_INFINITY;
+            let mut min_dist = f64::INFINITY;
+            for poly in &s.polylines {
+                for p in poly {
+                    let rel = *p - start;
+                    let dist = rel.dot(exterior);
+                    max_dist = max_dist.max(dist);
+                    min_dist = min_dist.min(dist);
+                }
+            }
+            // The bay's plan must reach at least to the exterior face + depth (the centre panel).
+            assert!(
+                max_dist > face + depth - 0.01,
+                "the bay's plan does not reach the exterior face (wall {:?}->{:?}, max dist {})",
+                start,
+                end,
+                max_dist
+            );
+            // The seat line must not go past the room face.
+            assert!(min_dist >= -face - 0.01, "the bay's plan goes past the room face (wall {:?}->{:?}, min dist {})", start, end, min_dist);
+        }
+    }
 }

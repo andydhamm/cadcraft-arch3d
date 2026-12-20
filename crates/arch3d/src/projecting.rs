@@ -268,4 +268,85 @@ mod tests {
         assert!(!before.is_empty() && !after.is_empty(), "the bay builds before and after the edit");
         assert_ne!(before, after, "the panels follow the moved host wall");
     }
+
+    /// The seat board sits just outside the exterior face at sill height and probes as `seat`:
+    /// the spec's end-to-end check that the projection's floor is where a user would expect to
+    /// place a plant or sit.
+    #[test]
+    fn the_seat_board_probes_as_seat_outside_the_exterior_face() {
+        use crate::probe::probe;
+        use cadcraft_geom::Vec3;
+
+        let mut model = ArchModel::default();
+        model.levels.push(Level { index: 0, elevation: 0.0, ceiling_height: 2.4, ..Default::default() });
+        model.walls.push(wall());
+        model.openings.push(bay_window());
+        let scene = Scene3d::build(&model);
+
+        // The exterior face is at y = -thickness/2 = -0.15. The seat board covers the projection's
+        // plan area from the exterior face outward, at z = sill - SEAT_T to sill. Probe 5 cm outside
+        // the exterior face on the centre line, at the middle of the seat board's thickness.
+        let exterior_y = -wall().thickness / 2.0;
+        let point = Vec3::new(5.0, exterior_y - 0.05, 0.9 - SEAT_T / 2.0);
+        let hit = probe(&scene, point);
+        assert!(hit.is_some(), "the probe at {:?} should hit the seat board", point);
+        assert_eq!(hit.unwrap().part, "seat", "the seat board's part is 'seat'");
+    }
+
+    /// The projection stands on the exterior side of the wall for every wall direction, not just
+    /// ±x: the exterior face is always the right side of start → end, and the unit never reaches
+    /// into the room.
+    #[test]
+    fn projection_stands_on_the_exterior_side_for_all_wall_directions() {
+        let directions = [
+            (Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0)),  // +x, exterior is -y
+            (Vec2::new(10.0, 0.0), Vec2::new(0.0, 0.0)),  // -x, exterior is +y
+            (Vec2::new(0.0, 0.0), Vec2::new(0.0, 10.0)),  // +y, exterior is +x
+            (Vec2::new(0.0, 10.0), Vec2::new(0.0, 0.0)),  // -y, exterior is -x
+            (Vec2::new(0.0, 0.0), Vec2::new(10.0, 10.0)), // diagonal, exterior is (1,-1)/√2
+        ];
+        for (start, end) in directions {
+            let w = Wall { id: ArchId(1), start, end, thickness: 0.3, height: 2.5, ..Default::default() };
+            let o = Opening {
+                id: ArchId(10),
+                host: ArchId(1),
+                offset: 5.0,
+                width: 1.2,
+                height: 1.5,
+                sill: 0.9,
+                style: "bay".into(),
+                kind: OpeningKind::Window,
+                ..Default::default()
+            };
+            let spec = spec();
+            let meshes = projecting_meshes(&o, Some(&w), &spec, 0.0, None);
+            assert!(!meshes.is_empty(), "the bay builds on a wall from {:?} to {:?}", start, end);
+
+            let dir = (end - start).normalized();
+            let exterior = Vec2::new(dir.y, -dir.x);
+            let face = w.thickness / 2.0;
+
+            // The projection's outermost panel vertex must stand past the exterior face.
+            let mut max_dist = f64::NEG_INFINITY;
+            for m in meshes.iter().filter(|m| m.material == "window-frame" || m.material == "window-glass") {
+                for p in m.positions.iter() {
+                    let v = Vec2::new(p[0], p[1]) - start;
+                    let dist = v.dot(exterior);
+                    max_dist = max_dist.max(dist);
+                }
+            }
+            // The bay's depth is 0.6 m; the centre panel reaches face + depth, the side panels
+            // reach less. A conservative check: at least 0.3 m past the exterior face.
+            assert!(max_dist > face + 0.3, "the bay does not stand out from the exterior face (wall {:?}->{:?}, max dist {})", start, end, max_dist);
+
+            // No panel vertex may lie inside the wall (past the room face).
+            for m in meshes.iter().filter(|m| m.material == "window-frame" || m.material == "window-glass") {
+                for p in m.positions.iter() {
+                    let v = Vec2::new(p[0], p[1]) - start;
+                    let dist = v.dot(exterior);
+                    assert!(dist > -face - 1e-9, "{} has a vertex inside the wall at {:?} (wall {:?}->{:?})", m.material, p, start, end);
+                }
+            }
+        }
+    }
 }
