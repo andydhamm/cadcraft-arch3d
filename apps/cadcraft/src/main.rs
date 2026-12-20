@@ -65,7 +65,12 @@ struct App {
     /// Drawings and quit requests from Finder, the Dock and `open -a` (see `apple_events`).
     #[cfg(target_os = "macos")]
     apple_events: fmv_macos_events::Inbox,
+    /// `--play-quit`: close the window once the replay ends ([`PLAY_EXIT`] holds its verdict).
+    play_quit: bool,
 }
+
+/// The exit status `--play-quit` leaves: 0 when every replayed step passed, 1 otherwise.
+static PLAY_EXIT: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
 
 impl App {
     /// `ctx` is `None` only for the final attempt at exit.
@@ -135,6 +140,16 @@ impl eframe::App for App {
             self.spacemouse.poll(&mut self.cad, ctx);
             // After `cad.logic`, so a control command's workspace change is saved in the same frame.
             self.persist_workspace(Some(ctx));
+        }
+        if self.play_quit
+            && let Some(replay) = &self.cad.replay
+            && !replay.running()
+        {
+            let passed = replay.status_json()["passed"] == true;
+            PLAY_EXIT.store(i32::from(!passed), std::sync::atomic::Ordering::Release);
+            self.play_quit = false;
+            self.cad.quit_confirmed = true;
+            self.cad.quit_requested = true;
         }
         if std::mem::take(&mut self.cad.quit_requested) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -631,6 +646,7 @@ fn main() -> eframe::Result {
     let launch = launch_args::parse(launch_args::command(), arguments).unwrap_or_else(|e| e.exit());
     let vars = env::Env::read();
     let (control_port, sample, files, defaults) = (launch.control, launch.sample, launch.files, launch.defaults);
+    let (play, play_out, play_quit) = (launch.play, launch.play_out, launch.play_quit);
     // A nightly launch accepts no control server: the inherited CADCRAFT_CONTROL_PORT and the
     // Launcher's agent link belong to the stable app, and a second unauthenticated surface over
     // the nightly profile is not part of the protocol.
@@ -877,6 +893,24 @@ fn main() -> eframe::Result {
             if let Some(message) = failed.first() {
                 app.set_status(message);
             }
+            if let Some(section) = &play {
+                // `--play`: the replay starts with the first frames, through the control method.
+                let by_path = std::path::Path::new(section).exists();
+                let mut params = if by_path { serde_json::json!({"path": section}) } else { serde_json::json!({"section": section}) };
+                if let Some(out) = &play_out {
+                    params["out"] = serde_json::json!(out.to_string_lossy());
+                }
+                let (req, _reply) = cadcraft_ui_egui::ControlRequest::new("guide.play", params);
+                if let cadcraft_ui_egui::control::Outcome::Done(v) = cadcraft_ui_egui::control::handle(&mut app, &cc.egui_ctx, &req)
+                    && v["ok"] != true
+                {
+                    log::error!("--play: {}", v["error"]);
+                    eprintln!("CADCraft: --play {section}: {}", v["error"].as_str().unwrap_or("the replay did not start"));
+                    if play_quit {
+                        std::process::exit(1);
+                    }
+                }
+            }
             if let Some(server) = &instance {
                 let ctx = cc.egui_ctx.clone();
                 server.set_wake(move || ctx.request_repaint());
@@ -899,6 +933,7 @@ fn main() -> eframe::Result {
                 menus_in_window: vars.no_native_menu == Switch::On,
                 #[cfg(target_os = "macos")]
                 apple_events,
+                play_quit,
             }))
         }),
     );
@@ -906,6 +941,11 @@ fn main() -> eframe::Result {
     // a quit never reaches here, and the exit hook above has done it. No window ran, so no notice was
     // shown: pass false and an unclean record survives for the next launch to report.
     nightly_session::finish_once(&nightly_watch, false);
+    // `--play-quit`: the replay's verdict is the exit status.
+    let played = PLAY_EXIT.load(std::sync::atomic::Ordering::Acquire);
+    if played >= 0 && result.is_ok() {
+        std::process::exit(played);
+    }
     result
 }
 

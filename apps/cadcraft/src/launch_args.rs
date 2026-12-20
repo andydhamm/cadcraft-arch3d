@@ -31,6 +31,16 @@ pub(crate) struct LaunchArgs {
     /// Open the files in a new window, even if CADCraft is already running (Windows)
     #[arg(long)]
     pub(crate) new_window: bool,
+    /// Replay a guide section in the window, step by step: a folder name of the guide's sections,
+    /// or the path of a section folder or its section.json
+    #[arg(long, value_name = "SECTION")]
+    pub(crate) play: Option<String>,
+    /// The folder the replay writes result.json and its pictures to
+    #[arg(long, value_name = "DIR", requires = "play")]
+    pub(crate) play_out: Option<PathBuf>,
+    /// Quit when the replay ends, with exit status 0 when every step passed and 1 otherwise
+    #[arg(long, requires = "play")]
+    pub(crate) play_quit: bool,
 }
 
 /// The command line. An empty or blank variable counts as unset.
@@ -80,6 +90,15 @@ mod tests {
         let Err(e) = parse_args(args) else { panic!("{args:?} parsed") };
         assert_eq!(e.exit_code(), 2, "{args:?}: {e}");
         e.to_string()
+    }
+
+    #[test]
+    fn play_takes_a_section_and_its_out_and_quit_need_it() {
+        let parsed = parse_args(&["--play", "29-material-library", "--play-out", "out", "--play-quit"]).unwrap();
+        assert_eq!(parsed.play.as_deref(), Some("29-material-library"));
+        assert!(parsed.play_quit && parsed.play_out.is_some());
+        assert!(usage_error(&["--play-quit"]).contains("--play <SECTION>"));
+        assert!(usage_error(&["--play-out", "out"]).contains("--play <SECTION>"));
     }
 
     #[test]
