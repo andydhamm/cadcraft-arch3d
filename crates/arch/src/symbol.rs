@@ -1058,7 +1058,10 @@ mod tests {
         let s = opening_symbol(&m, &m.openings[idx]).expect("bow symbol with 255 sashes");
         let sashes = m.openings[idx].window_type().map(|w| w.sashes as usize).expect("bow sashes");
         let panels = sashes.max(2);
-        let unit = 4 + sashes;
+        // The flat glass lines in the wall are clamped to 9 (a symbol can't draw 255 lines in
+        // a 1.2 m window), but the bow's projection panels are one per sash.
+        let unit_glass = sashes.min(9);
+        let unit = 4 + unit_glass;
         assert_eq!(s.polylines.len(), unit + 2 * panels + 1, "{:?}", s.polylines);
         let face = m.wall(h).expect("wall").thickness / 2.0;
         let reach = s.polylines.iter().flat_map(|p| p.iter()).map(|p| -p.y).fold(f64::NEG_INFINITY, f64::max);
