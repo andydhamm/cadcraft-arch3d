@@ -998,7 +998,21 @@ Marks: door D + location + operation + leaves + leaf + 2-digit style (D112101); 
 sashes + style (W20201). Digit tables in opening_type.rs. A refused mark names the digit (counted after the letter)
 and, for a location that disagrees with the wall, the wall. Cabinets: trade codes in whole inches
 (crates/arch/src/casework_mark.rs): corner codes first, then SB (sink_base, set by placing a sink or lavatory whose
-centre is over the cabinet), DB, B; W{w}{h}; T{w}{h}.
+centre is over the cabinet), DB, B; W{w:02}{h:02}; T{w:02}{h:02}.
+
+Reading a mark (the digit tables of opening_type.rs, which stay the source of truth):
+
+| Mark | Digits after the letter |
+|---|---|
+| Door `D112101` | location (0 exterior, 1 interior, read from the host wall); operation (0 none, 1 swing, 2 dual-swing, 3 sliding, 4 pocket, 5 bifold, 6 overhead, 7 fixed, 8 shower); leaves (0 to 9); leaf (0 none, 1 slab, 2 panelled, 3 glazed, 4 half-glazed, 5 sectional, 6 one-piece); style number (two digits, 01 to 99) |
+| Window `W20201` | operation (1 single-hung, 2 double-hung, 3 slider, 4 casement, 5 awning, 6 hopper, 7 fixed, 8 picture); projection (0 flat, 1 bay, 2 box, 3 bow); sashes (0 to 9); style number (two digits) |
+| Cabinet `B36`, `W3030` | no digits of their own: a prefix and sizes in whole inches. `B` base, `DB` drawer base (every front a drawer), `SB` sink base, `W` wall and `T` tall (width then height, two digits each, so a 9 x 36 wall cabinet is `W0936`); corner cabinets `BBC`/`WBC` (blind), `BDC`/`WDC` (diagonal) and `LS` (base lazy susan), each with the width |
+
+So `D112101` is an interior swing door with one slab leaf, style 01, and `W20201` a flat double-hung window with two
+sashes, style 01. A projection is the window's plan shape: flat sits in the wall; bay is three panels, the sides at
+the side angle (45 degrees by default); box is the same with square sides (90 degrees); bow is five panels on an arc.
+Inspect gives an opening's mark and a cabinet's trade code alike as `mark`; on a plan they are labels of kind
+`typeMark` (the plan view's Marks label).
 
 Geometry. Door leaves are separate closed solids with a 0.006 m gap (DOOR_LEAF_GAP); leaf construction in
 arch3d/src/leaf.rs (panelled fields recessed 0.008 per face; glazed and half-glazed with real glass); sectional garage

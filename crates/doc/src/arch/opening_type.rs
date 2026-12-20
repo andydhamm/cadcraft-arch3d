@@ -52,7 +52,7 @@ pub enum DoorOperation {
     /// One or more hinged leaves.
     #[default]
     Swing,
-    /// Two leaves swinging both ways.
+    /// Leaves that swing both ways (one or two, by width, like `Swing`).
     DualSwing,
     /// Leaves slide in front of the wall.
     Sliding,
