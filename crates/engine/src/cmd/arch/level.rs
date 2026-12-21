@@ -269,15 +269,9 @@ pub fn run_level(s: &mut Session, p: &Value) -> Result<Value, crate::EngineError
         }
         let mut doc = s.doc_mut()?;
         let arch = &mut doc.arch;
+        // Every level from `i` up moves one place, and so does everything that names one of them.
+        arch.shift_level_refs_from(i as u32);
         arch.levels.insert(i, new_level);
-        for level in arch.levels.iter_mut().skip(i + 1) {
-            level.index += 1;
-        }
-        for wall in arch.walls.iter_mut() {
-            if wall.base_level >= i as u32 {
-                wall.base_level = wall.base_level.saturating_add(1);
-            }
-        }
         let reply = level_reply(&doc.arch.levels[i]);
         doc.touch_arch();
         return Ok(reply);
@@ -742,10 +736,44 @@ mod tests {
                 ..Default::default()
             });
         }
-        let result = s.execute("level", &json!({"below": "Level 2"})).unwrap();
+        s.execute("level", &json!({"below": "Level 2"})).unwrap();
         let doc = s.doc().unwrap();
         let arch = &doc.arch;
         assert_eq!(arch.walls[0].base_level, 2);
+    }
+
+    #[test]
+    fn level_below_keeps_every_object_on_its_named_level() {
+        let mut s = setup_session();
+        {
+            let doc = s.doc_mut().unwrap();
+            let arch = &mut doc.arch;
+            arch.levels.clear();
+            arch.levels.push(Level { name: "Level 1".into(), ..Default::default() });
+            arch.levels.push(Level { index: 1, name: "Level 2".into(), elevation: 2.7, ..Default::default() });
+            arch.walls.push(Wall {
+                start: Vec2::new(0.0, 0.0),
+                end: Vec2::new(10.0, 0.0),
+                base_level: 0,
+                top_level: Some(1),
+                ..Default::default()
+            });
+            arch.rooms.push(cadcraft_doc::arch::Room { level: 1, ..Default::default() });
+            arch.stairs.push(cadcraft_doc::arch::Stair { from_level: 0, to_level: 1, ..Default::default() });
+            arch.plan_level = Some(1);
+        }
+        s.execute("level", &json!({"below": "Level 2"})).unwrap();
+        let doc = s.doc().unwrap();
+        let arch = &doc.arch;
+        let name = |i: u32| arch.level(i).map(|l| l.name.clone()).unwrap_or_default();
+        assert_eq!(name(arch.walls[0].base_level), "Level 1");
+        assert_eq!(name(arch.walls[0].top_level.unwrap()), "Level 2", "a wall up to Level 2 still reaches it");
+        assert_eq!(name(arch.rooms[0].level), "Level 2", "a room stays on its level");
+        assert_eq!(name(arch.stairs[0].from_level), "Level 1");
+        assert_eq!(name(arch.stairs[0].to_level), "Level 2", "a stair still lands on Level 2");
+        assert_eq!(name(arch.plan_level.unwrap()), "Level 2", "the plan stays on the level it showed");
+        let indices: Vec<u32> = arch.levels.iter().map(|l| l.index).collect();
+        assert_eq!(indices, (0..arch.levels.len() as u32).collect::<Vec<_>>(), "level indices stay in step with their places");
     }
 
     #[test]
