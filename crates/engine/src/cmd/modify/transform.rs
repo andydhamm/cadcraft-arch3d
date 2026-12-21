@@ -25,86 +25,81 @@ pub(crate) fn transform_entities_quiet(s: &mut Session, hs: &[Handle], m: &Mat3,
 /// hatch fill-direction policy). Returns the handles edited or made.
 fn apply_transform(s: &mut Session, hs: &[Handle], m: &Mat3, copy: bool, edit: impl Fn(&mut Entity)) -> Result<Vec<Handle>> {
     refuse_ole_frames(s, hs, m, copy)?;
-    let furnishings = furnishings_of(s, hs)?;
-    if copy {
-        room_for_furnishings(s, furnishings.len())?;
-    }
-    let ordinary: Vec<Handle> = hs.iter().copied().filter(|h| !furnishings.iter().any(|(fh, _)| fh == h)).collect();
-    let mut out = if ordinary.is_empty() {
-        Vec::new()
-    } else {
-        edit_entities(s, &ordinary, copy, |e| {
-            edit(e);
-            e.common.transform_moves(m);
-        })?
-    };
-    if furnishings.is_empty() {
-        return Ok(out);
-    }
-    // The angle of m's x axis, and whether m mirrors (then the image of the x axis is at twice the mirror line's angle).
-    let turn = m.rotation().to_degrees();
-    let mirror = m.is_mirroring();
-    let d = s.doc_mut()?;
-    for (_, id) in furnishings {
-        let Some(f) = d.arch.furnishing(id).cloned() else { continue };
-        let p = m.apply(Vec2::new(f.at[0], f.at[1]));
-        let at = [p.x, p.y];
-        let rotation = norm_degrees(if mirror { turn - f.rotation } else { f.rotation + turn });
-        let mirrored = f.mirrored != mirror;
-        if copy {
-            let fresh = Furnishing { at, rotation, mirrored, host: FurnishingHost::None, ..f.clone() };
-            let paints: Vec<_> = d
-                .arch
-                .paints
-                .iter()
-                .filter_map(|(key, paint)| match Surface::parse(key)? {
-                    Surface::Furnishing { furnishing, part } if furnishing == id => Some((part, paint.clone())),
-                    _ => None,
-                })
-                .collect();
-            let nid = d.arch.push_furnishing(fresh);
-            for (part, paint) in paints {
-                d.arch.paints.insert(Surface::Furnishing { furnishing: nid, part }.key(), paint);
+    let pairs = clip_pairs(s, hs);
+    edit_entities(s, hs, copy, &pairs, |e| {
+        e.kind.transform(m);
+        e.common.transform_moves(m);
+    })
+}
+
+/// [`transform_entities_quiet`] reusing pairs a caller computed once for a whole
+/// command: discovering partners scans every entity, so a copy loop must not
+/// pay it per copy.
+pub(crate) fn transform_entities_paired(s: &mut Session, hs: &[Handle], m: &Mat3, copy: bool, pairs: &[(Handle, Handle)]) -> Result<Vec<Handle>> {
+    refuse_ole_frames(s, hs, m, copy)?;
+    edit_entities(s, hs, copy, pairs, |e| {
+        e.kind.transform(m);
+        e.common.transform_moves(m);
+    })
+}
+
+/// Like [`transform_entities`] but without viewport/boundary coupling: stretch
+/// moves whole objects through here, and a stretch that moves a clipping
+/// boundary whole must not drag its unselected viewport along. (Grip edits go
+/// through the coupled paths, like MOVE.)
+pub(crate) fn transform_entities_uncoupled(s: &mut Session, hs: &[Handle], m: &Mat3, copy: bool) -> Result<Vec<Handle>> {
+    refuse_ole_frames(s, hs, m, copy)?;
+    edit_entities(s, hs, copy, &[], |e| {
+        e.kind.transform(m);
+        e.common.transform_moves(m);
+    })
+}
+
+/// The clipped-viewport pairs (viewport, boundary) touching `hs`: the scan
+/// edit_entities couples by. Only seeds still in the drawing discover
+/// partners (as `coupled_count` counts): an erased boundary's handle must not
+/// drag its live viewport into an edit. A live viewport seed keeps its pair
+/// even when the boundary it names is missing.
+pub(crate) fn clip_pairs(s: &Session, hs: &[Handle]) -> Vec<(Handle, Handle)> {
+    let Ok(d) = s.doc() else { return Vec::new() };
+    let seeds: std::collections::HashSet<Handle> = hs.iter().copied().filter(|h| d.entity(*h).is_some()).collect();
+    d.model
+        .iter()
+        .chain(d.layouts.iter().flat_map(|l| l.entities.iter()))
+        .chain(d.blocks.values().flat_map(|b| b.entities.iter()))
+        .filter_map(|e| {
+            if let EntityKind::Viewport(v) = &e.kind
+                && let Some(clip) = v.clip
+                && (seeds.contains(&e.handle) || seeds.contains(&clip))
+            {
+                Some((e.handle, clip))
+            } else {
+                None
             }
-            out.push(furnishing_handle(nid));
-        } else if let Some(f) = d.arch.furnishing_mut(id) {
-            f.at = at;
-            f.rotation = rotation;
-            f.mirrored = mirrored;
-            f.host = FurnishingHost::None;
-            out.push(furnishing_handle(id));
-        }
-    }
-    d.touch_arch();
-    Ok(out)
+        })
+        .collect()
 }
 
-/// The handles in `hs` naming a furnishing of the active drawing, each once, with its id.
-fn furnishings_of(s: &Session, hs: &[Handle]) -> Result<Vec<(Handle, ArchId)>> {
-    let d = s.doc()?;
-    let mut out: Vec<(Handle, ArchId)> = Vec::new();
-    for h in hs {
-        if let Some(id) = furnishing_id_of_handle(*h).filter(|id| d.arch.furnishing(*id).is_some())
-            && !out.iter().any(|(fh, _)| fh == h)
+/// How many objects one coupled copy of `hs` makes: the deduplicated live handles plus
+/// the clipped-viewport partners they carry with them (the expansion `edit_entities`
+/// performs). Array preflight counts with this, so MAXARRAY cannot be exceeded through
+/// an unselected partner.
+pub(crate) fn coupled_count(s: &Session, hs: &[Handle]) -> usize {
+    let Ok(d) = s.doc() else { return hs.len() };
+    let wanted: std::collections::HashSet<Handle> = hs.iter().copied().filter(|h| d.entity(*h).is_some()).collect();
+    let mut seen = wanted.clone();
+    for e in d.model.iter().chain(d.layouts.iter().flat_map(|l| l.entities.iter())).chain(d.blocks.values().flat_map(|b| b.entities.iter())) {
+        if let EntityKind::Viewport(v) = &e.kind
+            && let Some(clip) = v.clip
+            && (wanted.contains(&e.handle) || wanted.contains(&clip))
         {
-            out.push((*h, id));
+            seen.insert(e.handle);
+            if d.entity(clip).is_some() {
+                seen.insert(clip);
+            }
         }
     }
-    Ok(out)
-}
-
-/// Refuse a command that would take the drawing past `MAX_FURNISHINGS`, before it changes anything.
-fn room_for_furnishings(s: &Session, more: usize) -> Result<()> {
-    if more > 0 && s.doc()?.arch.furnishings.len().saturating_add(more) > MAX_FURNISHINGS {
-        return Err(bad("copy", format!("at most {MAX_FURNISHINGS} furnishings are allowed")));
-    }
-    Ok(())
-}
-
-/// `deg` in [0, 360); 0 when not finite.
-fn norm_degrees(deg: f64) -> f64 {
-    let r = if deg.is_finite() { deg.rem_euclid(360.0) } else { 0.0 };
-    if r >= 360.0 { 0.0 } else { r + 0.0 }
+    seen.len()
 }
 
 /// MIRROR's default hatch policy retains the fill direction while reflecting its boundary.
@@ -132,7 +127,8 @@ pub(super) fn mirror_kind(k: &mut EntityKind, m: &Mat3) {
 pub(super) fn mirror_entities(s: &mut Session, hs: &[Handle], m: &Mat3, copy: bool) -> Result<Vec<Handle>> {
     let done = apply_transform(s, hs, m, copy, |e| mirror_kind(&mut e.kind, m))?;
     say_skipped(s, hs);
-    Ok(done)
+    let pairs = clip_pairs(s, hs);
+    edit_entities(s, hs, copy, &pairs, |e| mirror_kind(&mut e.kind, m))
 }
 
 /// Scale `hs` by `f` about `base` in 3D, as AutoCAD 2024's SCALE does: about the base point's XY,
@@ -144,7 +140,8 @@ pub(crate) fn scale_entities(s: &mut Session, hs: &[Handle], base: Vec3, f: f64,
     let m = Mat3::scale_about(base.xy(), f);
     refuse_ole_frames(s, hs, &m, copy)?;
     say_skipped(s, hs);
-    edit_entities(s, hs, copy, |e| {
+    let pairs = clip_pairs(s, hs);
+    edit_entities(s, hs, copy, &pairs, |e| {
         e.kind.transform(&m);
         e.common.transform_moves(&m);
         e.kind.scale_heights(base.z, f);
@@ -210,7 +207,50 @@ pub(crate) fn at_elevation(s: &Session, p: Vec2) -> Vec3 {
 
 /// Apply `edit` to each of `hs` still in the drawing, or to a copy of each when `copy`; an object
 /// on a locked layer is left alone unless it is copied. The handles edited or made.
-fn edit_entities(s: &mut Session, hs: &[Handle], copy: bool, edit: impl Fn(&mut Entity)) -> Result<Vec<Handle>> {
+fn edit_entities(s: &mut Session, hs: &[Handle], copy: bool, pairs: &[(Handle, Handle)], edit: impl Fn(&mut Entity)) -> Result<Vec<Handle>> {
+    // Each handle once: a repeated target would be edited (or copied) twice, and on a copy
+    // the source-to-copy map could keep only one destination, leaving the other copy
+    // pointing at the original.
+    let mut seen0: std::collections::HashSet<Handle> = std::collections::HashSet::new();
+    let deduped: Vec<Handle> = hs.iter().copied().filter(|h| seen0.insert(*h)).collect();
+    let hs: &[Handle] = &deduped;
+    // A clipped viewport and its boundary transform together (F15): transforming either
+    // carries the other (`pairs`, gathered by the caller before any edit; on a copy, the
+    // copied viewport is repointed at the copied boundary below). Stretch passes no
+    // pairs and keeps unselected partners where they are.
+    let mut expanded: Vec<Handle> = hs.to_vec();
+    {
+        // A partner on a locked layer is not added: an explicit edit of the
+        // unlocked side must not drag a locked partner along.
+        let partner_locked =
+            |p: Handle| -> bool { !copy && s.doc().ok().and_then(|d| d.entity(p).and_then(|e| d.layer(&e.common.layer))).is_some_and(|l| l.locked) };
+        // A seed on a locked layer is skipped below, so its pair is dropped too:
+        // moving only the unlocked partner would misalign the two.
+        let seed_locked =
+            |p: Handle| -> bool { !copy && s.doc().ok().and_then(|d| d.entity(p).and_then(|e| d.layer(&e.common.layer))).is_some_and(|l| l.locked) };
+        let mut seen: std::collections::HashSet<Handle> = expanded.iter().copied().collect();
+        for h in hs {
+            if seed_locked(*h) {
+                continue;
+            }
+            for (vp, clip) in pairs {
+                let partner = if *vp == *h {
+                    Some(*clip)
+                } else if *clip == *h {
+                    Some(*vp)
+                } else {
+                    None
+                };
+                if let Some(p) = partner
+                    && !partner_locked(p)
+                    && seen.insert(p)
+                {
+                    expanded.push(p);
+                }
+            }
+        }
+    }
+    let hs: &[Handle] = &expanded;
     // Nothing to edit leaves the drawing untouched, so the command records no empty undo step.
     let any = {
         let d = s.doc()?;
@@ -250,6 +290,16 @@ fn edit_entities(s: &mut Session, hs: &[Handle], copy: bool, edit: impl Fn(&mut 
         }
     }
     if copy && !copies.is_empty() {
+        let map: std::collections::HashMap<Handle, Handle> = copies.iter().copied().collect();
+        for (vp, clip) in pairs {
+            if let (Some(&new_vp), Some(&new_clip)) = (map.get(vp), map.get(clip)) {
+                d.modify_entity(new_vp, |e| {
+                    if let EntityKind::Viewport(v) = &mut e.kind {
+                        v.clip = Some(new_clip);
+                    }
+                })?;
+            }
+        }
         crate::cmd::groups::replicate_groups_for_copies(d, &copies);
         let picked = read_records(&d.foreign, &copies);
         keep_read_records(d, picked);
