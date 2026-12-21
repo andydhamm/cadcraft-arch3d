@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-21 12:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-21 12:15 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 32 of 32: Phase 32 — 10 of 11 segments merged**
+**Phase 32 of 32: Phase 32 — 11 of 12 segments merged**
 
-20,121 workspace tests passing at the last merge · 2197 segments merged in all · 0 of 15 seats working
+20,136 workspace tests passing at the last merge · 2198 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -42,20 +42,21 @@ Updated 2026-12-21 12:00 UTC. This page and the card in the README are regenerat
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
 | 31 | Doors, windows and cabinets know what they are | done | 15 / 15 | 49.7 h |
-| 32 | Phase 32 | pending | — | 48.4 h so far · expected done Dec 21 14:11–Dec 25 04:27 UTC |
+| 32 | Phase 32 | pending | — | 48.7 h so far · expected done Dec 21 14:06–Dec 24 07:09 UTC |
 
 ## Phase 32 segments
 
-10 merged, 1 merging
+11 merged, 1 escalate
 
 | Segment | What | State | Seat |
 |---|---|---|---|
-| `upstream-sync-6e523c676` | merge upstream upstream/main up to 6e523c676 (25 commits) | merging | qwen4-ws1 |
+| `upstream-sync-7bcc872f5` | merge upstream upstream/main up to 7bcc872f5 (40 commits) | escalate |  |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 21 12:04 | `upstream-sync-6e523c676` | merged | 20,136 pass | qwen4-ws1 |
 | Dec 21 11:02 | `upstream-sync-07584d62f` | merged | 20,121 pass | qwen4-ws1 |
 | Dec 21 09:55 | `upstream-sync-d35777f3c` | merged | 20,077 pass | qwen4-ws1 |
 | Dec 21 01:33 | `upstream-sync-1d0540683` | merged | 20,022 pass | qwen4-ws1 |
@@ -67,7 +68,6 @@ Updated 2026-12-21 12:00 UTC. This page and the card in the README are regenerat
 | Dec 20 09:05 | `harden-p31-fix-bow-plan-panels` | merged | 19,884 pass | tturbo-mac |
 | Dec 20 07:09 | `upstream-sync-689220cc8` | merged | 19,880 pass | tturbo-mac |
 | Dec 20 04:43 | `upstream-sync-433691fee` | merged | 19,852 pass | qwen4-ws2 |
-| Dec 19 23:05 | `upstream-sync-fea6bfda0` | merged | 19,764 pass | tturbo-mac |
 
 ## Seats active in the last hour
 
@@ -84,7 +84,7 @@ Updated 2026-12-21 12:00 UTC. This page and the card in the README are regenerat
 | claude-sonnet-d | sonnet | held | 232 |
 | darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 2185 |
 | qwen4-mac2 | qwen4 | held | 0 |
-| qwen4-ws1 | qwen4 | idle | 515 |
+| qwen4-ws1 | qwen4 | gate | 515 |
 | qwen4-ws2 | qwen4 | held | 143 |
 | qwen4-ws5 | qwen4 | idle | 249 |
-| tturbo-mac | tturbo-ultraheretic | idle | 1768 |
+| tturbo-mac | tturbo-ultraheretic | idle | 1771 |
