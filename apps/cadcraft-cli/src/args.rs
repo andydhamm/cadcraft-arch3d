@@ -236,6 +236,10 @@ pub(crate) struct ConvertArgs {
     pub(crate) output: PathBuf,
     #[command(flatten)]
     pub(crate) framing: FramingArgs,
+    /// SVG page background: white (default) or transparent; only the page background changes,
+    /// so opaque entities such as WIPEOUT still paint as before
+    #[arg(long, value_name = "white|transparent", value_enum, ignore_case = true)]
+    pub(crate) background: Option<Background>,
     /// Allow an output that is an input file, replacing the original
     #[arg(long)]
     pub(crate) in_place: bool,
@@ -309,6 +313,25 @@ pub(crate) enum ViewMode {
     Current,
 }
 
+/// `--background`: the page background of an SVG output (opaque entities such as WIPEOUT still
+/// paint as before).
+#[derive(Clone, Copy, Debug, PartialEq, ValueEnum)]
+pub(crate) enum Background {
+    /// Keep the white page rectangle (default)
+    White,
+    /// Omit the white page rectangle
+    Transparent,
+}
+
+impl Background {
+    pub(crate) fn svg(self) -> cadcraft_io::svg::SvgBackground {
+        match self {
+            Self::White => cadcraft_io::svg::SvgBackground::White,
+            Self::Transparent => cadcraft_io::svg::SvgBackground::Transparent,
+        }
+    }
+}
+
 /// Open drawings (or start a new one), run scripts and commands in order, save or export the result
 ///
 /// Drawings open in the order given, and the last one is current; without any, a new imperial
@@ -356,6 +379,10 @@ pub(crate) struct RunArgs {
     pub(crate) export: Option<PathBuf>,
     #[command(flatten)]
     pub(crate) framing: FramingArgs,
+    /// SVG page background: white (default) or transparent; only the page background changes,
+    /// so opaque entities such as WIPEOUT still paint as before
+    #[arg(long, value_name = "white|transparent", value_enum, ignore_case = true)]
+    pub(crate) background: Option<Background>,
     /// Allow an output that is an input file, replacing the original
     #[arg(long)]
     pub(crate) in_place: bool,
@@ -579,6 +606,12 @@ enum UsageError {
     /// The framing flags choose what an image shows; a drawing file has nothing to frame.
     #[error("{flag} only applies to image output (png, svg, pdf), not `{}`", .out.display())]
     FramingNeedsImage { flag: &'static str, out: PathBuf },
+    /// `--background` only changes SVG output.
+    #[error("--background only applies to SVG output, not `{}`", .out.display())]
+    BackgroundNeedsSvg { out: PathBuf },
+    /// `--background` needs an output file, and `run` writes SVG with `--export` or `--save`.
+    #[error("--background needs an SVG output file; pass --export OUT.svg")]
+    BackgroundNeedsOutput,
     /// The output is one of the input files, so writing it would replace the original.
     #[error("{} is an input file, so the result would replace the original: choose another output, or pass --in-place to overwrite it", .0.display())]
     OutIsInput(PathBuf),
@@ -593,7 +626,11 @@ impl UsageError {
     /// This error in clap's form, so it prints with the usual usage text.
     fn into_clap(self, cmd: &mut clap::Command) -> clap::Error {
         let kind = match self {
-            Self::FramingNeedsImage { .. } | Self::OutIsInput(_) | Self::AutomationRootsNeedHeadless => ErrorKind::ArgumentConflict,
+            Self::FramingNeedsImage { .. }
+            | Self::BackgroundNeedsSvg { .. }
+            | Self::BackgroundNeedsOutput
+            | Self::OutIsInput(_)
+            | Self::AutomationRootsNeedHeadless => ErrorKind::ArgumentConflict,
         };
         cmd.error(kind, self)
     }
@@ -687,6 +724,26 @@ fn framing_error(cli: &Cli) -> Option<UsageError> {
     };
     let (flag, out) = (framing.flag()?, out?);
     (!cadcraft_io::is_image(out)).then(|| UsageError::FramingNeedsImage { flag, out: out.to_path_buf() })
+}
+
+/// `--background` given where no SVG file is written.
+fn background_error(cli: &Cli) -> Option<UsageError> {
+    match &cli.command {
+        Command::Convert(c) if c.background.is_some() => {
+            (Format::from_path(&c.output) != Some(Format::Svg)).then(|| UsageError::BackgroundNeedsSvg { out: c.output.clone() })
+        }
+        Command::Run(r) if r.background.is_some() => {
+            let outs: Vec<&PathBuf> = r.save.iter().chain(r.export.iter()).collect();
+            if outs.is_empty() {
+                Some(UsageError::BackgroundNeedsOutput)
+            } else if !outs.iter().any(|p| Format::from_path(p) == Some(Format::Svg)) {
+                Some(UsageError::BackgroundNeedsSvg { out: outs[0].to_path_buf() })
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
 }
 
 /// The automation roots confine the headless server only, as the other Craft apps' do.
@@ -812,7 +869,7 @@ fn parse_with(mut cmd: clap::Command, args: &[OsString]) -> Result<Cli, clap::Er
     if let (Command::Run(r), Some((_, m))) = (&mut cli.command, matches.subcommand()) {
         (r.drawings, r.steps) = run_order(m);
     }
-    if let Some(e) = framing_error(&cli).or_else(|| out_is_input(&cli)).or_else(|| roots_need_headless(&cli)) {
+    if let Some(e) = framing_error(&cli).or_else(|| background_error(&cli)).or_else(|| out_is_input(&cli)).or_else(|| roots_need_headless(&cli)) {
         if let Some(sub) = matches.subcommand_name().and_then(|n| cmd.find_subcommand_mut(n)) {
             return Err(e.into_clap(sub));
         }

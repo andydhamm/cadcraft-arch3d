@@ -17,6 +17,7 @@ use cadcraft_render::paper::{self, Sheet};
 use cadcraft_render::raster::{RasterOptions, View};
 use serde_json::{Value, json};
 
+use super::file::ImageBackground;
 use super::file::{base64_decode, base64_encode, io};
 use super::{CommandSpec, bad, point_value, str_param};
 
@@ -289,6 +290,15 @@ fn export_inner(s: &mut Session, p: &Value) -> Result<Value> {
     if opts.binary && format != "dxf" {
         return Err(bad("export", "`binary` applies to DXF files only"));
     }
+    let asked_background = p.get("background").filter(|v| !v.is_null());
+    let background = match asked_background {
+        None => ImageBackground::White,
+        Some(Value::String(s)) => ImageBackground::parse(s).ok_or_else(|| bad("export", "`background` must be white or transparent"))?,
+        Some(_) => return Err(bad("export", "`background` must be white or transparent")),
+    };
+    if asked_background.is_some() && format != "svg" {
+        return Err(bad("export", "`background` applies to SVG files only"));
+    }
     let (bytes, notes) = if opts.version.is_some() || opts.binary {
         let w =
             super::file::write_as().ok_or_else(|| bad("export", "exporting at a chosen version or as binary DXF is not available in this build"))?;
@@ -296,7 +306,7 @@ fn export_inner(s: &mut Session, p: &Value) -> Result<Value> {
     } else {
         // Name the writer's file after the target so internal references (the OBJ's MTL) match.
         let hook_name = path.and_then(|p| std::path::Path::new(p).file_name()).map_or_else(|| file.clone(), |n| n.to_string_lossy().to_string());
-        super::file::write_noted(hooks, s.doc()?, &hook_name).map_err(|e| bad("export", e))?
+        super::file::write_noted(hooks, s.doc()?, &hook_name, background).map_err(|e| bad("export", e))?
     };
     let folder = path.and_then(super::file::new_folder);
     let mut r = match path {
@@ -1329,6 +1339,8 @@ mod tests {
         assert!(s.execute("export", &json!({})).is_err(), "a format or a path is required");
         assert!(s.execute("export", &json!({ "path": "x.txt" })).is_err());
         assert!(s.execute("export", &json!({ "format": "exe" })).is_err());
+        assert!(s.execute("export", &json!({ "format": "svg", "background": "canvas" })).is_err(), "unknown background");
+        assert!(s.execute("export", &json!({ "format": "png", "background": "transparent" })).is_err(), "SVG only");
         if !ours {
             return;
         }
