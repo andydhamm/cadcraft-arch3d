@@ -21,6 +21,7 @@ mod arch_site;
 mod arch_views;
 pub mod clip;
 mod dim;
+pub mod emf;
 mod fill;
 mod hatch;
 mod linetype;
