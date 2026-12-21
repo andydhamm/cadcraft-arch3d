@@ -166,6 +166,31 @@ pub(crate) fn after_open(s: &mut Session, i: usize) {
     }
 }
 
+/// Decode into `rasters` the images of `paths` the drawing itself carries (`stored`: sheets' camera images, PNG
+/// files as base64 text). Returns one message per image that could not be decoded.
+fn load_stored(paths: &[String], stored: &std::collections::BTreeMap<String, String>, rasters: &mut cadcraft_doc::Rasters) -> Vec<String> {
+    let mut notes = Vec::new();
+    let mut kept_bytes = 0u64;
+    for path in paths {
+        if rasters.get(path).is_some() {
+            continue;
+        }
+        let Some(text) = stored.get(path) else { continue };
+        match base64_decode(text).ok_or_else(|| "its stored pixels are not valid base64".to_string()).and_then(|b| decode(&b)) {
+            Ok(r) => {
+                kept_bytes = kept_bytes.saturating_add(bytes_of(&r));
+                if kept_bytes > MAX_LOADED_BYTES {
+                    notes.push(over_limit(path));
+                    break;
+                }
+                rasters.insert(path, Arc::new(r));
+            }
+            Err(e) => notes.push(format!("Image {path}: {e}")),
+        }
+    }
+    notes
+}
+
 /// Decode the picture of each OLE object of `d` that holds a bitmap into `rasters`, under
 /// [`cadcraft_doc::ole_key`]. The object itself is not changed. Whether any was added, and how many bytes of
 /// pixels were kept.
