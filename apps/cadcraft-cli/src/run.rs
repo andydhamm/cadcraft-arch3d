@@ -1,5 +1,5 @@
-use super::args::{Background, CmdStep, Drawing, RunArgs, Step};
-use super::error::Result;
+use super::args::{CmdStep, Drawing, RunArgs, Step};
+use super::error::{CliError, Result};
 use super::open;
 use super::output::{Streams, empty_model_layouts_message, export, export_framed, export_window, model_views, undrawn_message};
 use cadcraft_engine::Session;

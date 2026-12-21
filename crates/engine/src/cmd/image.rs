@@ -145,8 +145,9 @@ pub(crate) fn after_open(s: &mut Session, i: usize) {
     if paths.is_empty() && !ole {
         return;
     }
-    // The pictures of the OLE objects count against the same memory limit as the image files.
-    let notes = load_missing(&paths, st.path.as_deref(), &mut rasters, ole_bytes);
+    let mut rasters = st.doc.rasters.clone();
+    let mut notes = load_stored(&paths, &st.doc.arch.sheet_images, &mut rasters);
+    notes.extend(load_missing(&paths, st.path.as_deref(), &mut rasters));
     if !rasters.is_empty() {
         // Loading pixels is not a change to the drawing. A drawing counts as unchanged while
         // it is the very one that was saved, so the saved one follows.
@@ -165,43 +166,29 @@ pub(crate) fn after_open(s: &mut Session, i: usize) {
     }
 }
 
-/// Decode the picture of each OLE object of `d` that holds a bitmap into `rasters`, under
-/// [`cadcraft_doc::ole_key`]. The object itself is not changed. Whether any was added, and how many bytes of
-/// pixels were kept.
-fn load_ole_pictures(d: &Drawing, rasters: &mut cadcraft_doc::Rasters) -> (bool, u64) {
-    let model = std::iter::once(&d.model);
-    let layouts = d.layouts.iter().map(|l| &l.entities);
-    let blocks = d.blocks.values().map(|b| &b.entities);
-    // The pictures the host's reader already put in the drawing count, as do those loaded here.
-    let mut kept_bytes = rasters.bytes();
-    let mut added = false;
-    // Keys tried in this pass: a later copy of an object whose picture did not load or did not fit is not decoded again.
-    let mut tried = std::collections::HashSet::new();
-    for e in model.chain(layouts).chain(blocks).flat_map(|store| store.iter()) {
-        let EntityKind::Unknown(u) = &e.kind else { continue };
-        if !u.is_ole_frame() {
+/// Decode into `rasters` the images of `paths` the drawing itself carries (`stored`: sheets' camera images, PNG
+/// files as base64 text). Returns one message per image that could not be decoded.
+fn load_stored(paths: &[String], stored: &std::collections::BTreeMap<String, String>, rasters: &mut cadcraft_doc::Rasters) -> Vec<String> {
+    let mut notes = Vec::new();
+    let mut kept_bytes = 0u64;
+    for path in paths {
+        if rasters.get(path).is_some() {
             continue;
         }
-        let Some(key) = cadcraft_doc::ole_key(&u.tags) else { continue };
-        if rasters.get_ole(key).is_some() || !tried.insert(key) {
-            continue;
+        let Some(text) = stored.get(path) else { continue };
+        match base64_decode(text).ok_or_else(|| "its stored pixels are not valid base64".to_string()).and_then(|b| decode(&b)) {
+            Ok(r) => {
+                kept_bytes = kept_bytes.saturating_add(bytes_of(&r));
+                if kept_bytes > MAX_LOADED_BYTES {
+                    notes.push(over_limit(path));
+                    break;
+                }
+                rasters.insert(path, Arc::new(r));
+            }
+            Err(e) => notes.push(format!("Image {path}: {e}")),
         }
-        let Some(file) = cadcraft_doc::ole_bitmap_file(&cadcraft_doc::ole_data(&u.tags, usize::try_from(MAX_IMAGE_BYTES).unwrap_or(usize::MAX)))
-        else {
-            continue;
-        };
-        // Through `decode`, which holds a decoder that panics on a damaged bitmap to this one picture.
-        let Ok(r) = decode(&file) else { continue };
-        // One that does not fit is left out, and counts for nothing; a smaller one after it may still fit.
-        let bytes = bytes_of(&r);
-        if kept_bytes.saturating_add(bytes) > MAX_LOADED_BYTES {
-            continue;
-        }
-        kept_bytes += bytes;
-        rasters.insert_ole(key, Arc::new(r));
-        added = true;
     }
-    (added, kept_bytes)
+    notes
 }
 
 /// Read and decode into `rasters` the files of `paths` that are not in it yet, for a drawing at
