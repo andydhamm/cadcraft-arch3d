@@ -675,10 +675,10 @@ mod tests {
             tone_map: ToneMap::Hable,
             sun: cadcraft_doc::arch::SunLook { on: true, intensity: 80_000.0, shadows: true, angle: Some("Noon".into()), ..Default::default() },
             sky: cadcraft_doc::arch::SkyLook {
-                on: true,
                 turbidity: 4.5,
                 stars: true,
-                moon: cadcraft_doc::arch::MoonLook { lux: 0.5, azimuth: 180.0, elevation: 45.0 },
+                moon: cadcraft_doc::arch::MoonLook { lux: 0.5, azimuth: 180.0, elevation: 45.0, ..Default::default() },
+                ..Default::default()
             },
             backdrop: None,
             light_set: Some("Day".into()),
