@@ -147,15 +147,13 @@ mod tests {
     use cadcraft_doc::ArchId;
 
     fn mesh(material: &str, id: u32, tris: bool) -> Mesh {
-        Mesh {
-            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 2.0, 3.0]],
-            normals: vec![[0.0, 0.0, 1.0]; 3],
-            uvs: vec![[0.0, 0.0]; 3],
-            indices: if tris { vec![0, 1, 2] } else { Vec::new() },
-            material: material.into(),
-            object: ArchId(id),
-            level_elevation: 0.0,
-        }
+        let mut m = Mesh::new(material, ArchId(id));
+        m.positions = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 2.0, 3.0]];
+        m.normals = vec![[0.0, 0.0, 1.0]; 3];
+        m.uvs = vec![[0.0, 0.0]; 3];
+        m.indices = if tris { vec![0, 1, 2] } else { Vec::new() };
+        m.level_elevation = 0.0;
+        m
     }
 
     fn scene() -> Scene3d {
@@ -274,7 +272,7 @@ mod tests {
         let mut image = ImageRgba { width: 2, height: 1, ..Default::default() };
         image.rgba = vec![200, 100, 50, 255, 100, 50, 150, 255];
         let mut m = ArchModel::default();
-        m.symbols.insert(KEY.into(), SymbolMesh { key: KEY.into(), parts: vec![plain, textured], textures: vec![image] });
+        m.symbols.insert(KEY.into(), SymbolMesh::new(KEY.into(), vec![plain, textured], vec![image]));
         for k in 0..2u32 {
             let at = [f64::from(k) * 2.0, 1.0];
             m.furnishings.push(Furnishing { id: ArchId(k), symbol: KEY.into(), at, size: [1.0, 1.0, 1.0], ..Default::default() });
@@ -465,15 +463,13 @@ mod tests {
     #[test]
     fn obj_furnishing_non_finite_values_become_zero() {
         let mut s = Scene3d::default();
-        s.meshes = vec![Mesh {
-            positions: vec![[f32::NAN, f32::INFINITY, f32::NEG_INFINITY], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
-            normals: vec![[0.0, 0.0, 1.0]; 3],
-            uvs: vec![[0.0, 0.0]; 3],
-            indices: vec![0, 1, 2],
-            material: "test".into(),
-            object: ArchId(0),
-            level_elevation: 0.0,
-        }];
+        let mut m = Mesh::new("test", ArchId(0));
+        m.positions = vec![[f32::NAN, f32::INFINITY, f32::NEG_INFINITY], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+        m.normals = vec![[0.0, 0.0, 1.0]; 3];
+        m.uvs = vec![[0.0, 0.0]; 3];
+        m.indices = vec![0, 1, 2];
+        m.level_elevation = 0.0;
+        s.meshes = vec![m];
         let obj = write_obj(&s, "x.mtl");
         assert!(obj.contains("v 0 0 0"), "non-finite values become 0: {obj}");
     }
