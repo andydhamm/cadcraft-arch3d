@@ -190,41 +190,6 @@ fn load_stored(paths: &[String], stored: &std::collections::BTreeMap<String, Str
     notes
 }
 
-    let model = std::iter::once(&d.model);
-    let layouts = d.layouts.iter().map(|l| &l.entities);
-    let blocks = d.blocks.values().map(|b| &b.entities);
-    // The pictures the host's reader already put in the drawing count, as do those loaded here.
-    let mut kept_bytes = rasters.bytes();
-    let mut added = false;
-    // Keys tried in this pass: a later copy of an object whose picture did not load or did not fit is not decoded again.
-    let mut tried = std::collections::HashSet::new();
-    for e in model.chain(layouts).chain(blocks).flat_map(|store| store.iter()) {
-        let EntityKind::Unknown(u) = &e.kind else { continue };
-        if !u.is_ole_frame() {
-            continue;
-        }
-        let Some(key) = cadcraft_doc::ole_key(&u.tags) else { continue };
-        if rasters.get_ole(key).is_some() || !tried.insert(key) {
-            continue;
-        }
-        let Some(file) = cadcraft_doc::ole_bitmap_file(&cadcraft_doc::ole_data(&u.tags, usize::try_from(MAX_IMAGE_BYTES).unwrap_or(usize::MAX)))
-        else {
-            continue;
-        };
-        // Through `decode`, which holds a decoder that panics on a damaged bitmap to this one picture.
-        let Ok(r) = decode(&file) else { continue };
-        // One that does not fit is left out, and counts for nothing; a smaller one after it may still fit.
-        let bytes = bytes_of(&r);
-        if kept_bytes.saturating_add(bytes) > MAX_LOADED_BYTES {
-            continue;
-        }
-        kept_bytes += bytes;
-        rasters.insert_ole(key, Arc::new(r));
-        added = true;
-    }
-    (added, kept_bytes)
-}
-
 /// Read and decode into `rasters` the files of `paths` that are not in it yet, for a drawing at
 /// `host`. Returns one message per file that could not be loaded.
 fn load_missing(paths: &[String], host: Option<&str>, rasters: &mut cadcraft_doc::Rasters, already: u64) -> Vec<String> {
