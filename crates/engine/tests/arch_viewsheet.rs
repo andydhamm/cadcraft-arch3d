@@ -674,3 +674,30 @@ fn viewsheet_refuses_bad_input_and_changes_nothing() {
     assert!(res.is_err());
     assert_eq!(s.doc().unwrap().layouts.len(), layouts_before);
 }
+
+/// The viewports of an imperial drawing's sheet lie on the paper: on ARCH D (36 x 24 in) the
+/// layout is in inches, so a layout worked out in millimetres must be converted, not reused.
+#[test]
+fn viewsheet_viewports_lie_on_the_sheet_in_imperial_and_metric_drawings() {
+    for (metric, paper) in [(false, "ARCH D"), (true, "ARCH D"), (false, "A1"), (true, "A1")] {
+        let mut s = Session::new();
+        s.new_drawing(metric);
+        for i in 0..2 {
+            s.doc_mut().unwrap().arch.views.push(make_view(i, &format!("v{i}"), 50.0, 11.2, 5.7));
+        }
+        let res = s
+            .execute("viewsheet", &json!({"name": "S", "views": ["v0", "v1"], "paper": paper, "landscape": true}))
+            .unwrap();
+        let doc = s.doc().unwrap();
+        let layout = doc.layouts.iter().find(|l| l.name == "S").unwrap();
+        let unit_mm = cadcraft_render::paper::page_unit_mm(doc, &layout.page);
+        let (pw, ph) = (layout.page.width_mm.max(layout.page.height_mm) / unit_mm, layout.page.width_mm.min(layout.page.height_mm) / unit_mm);
+        for vp in res["viewports"].as_array().unwrap() {
+            let c = vp["center"].as_array().unwrap();
+            let (cx, cy) = (c[0].as_f64().unwrap(), c[1].as_f64().unwrap());
+            let (w, h) = (vp["width"].as_f64().unwrap(), vp["height"].as_f64().unwrap());
+            assert!(cx - w / 2.0 >= 0.0 && cx + w / 2.0 <= pw, "metric={metric} {paper}: viewport x {cx}±{w} off a {pw}-wide sheet");
+            assert!(cy - h / 2.0 >= 0.0 && cy + h / 2.0 <= ph, "metric={metric} {paper}: viewport y {cy}±{h} off a {ph}-high sheet");
+        }
+    }
+}

@@ -45,9 +45,6 @@ pub fn run_viewsheet(s: &mut Session, params: &Value) -> Result<Value> {
     let doc = s.doc()?;
     let arch = &doc.arch;
 
-    // Determine if the drawing is metric (paper unit is mm).
-    let is_metric = cadcraft_render::paper::paper_unit_mm(doc) == 1.0;
-
     for v in views_val {
         let v_name = v.as_str().ok_or_else(|| EngineError::Other("view name must be string".into()))?;
         if !seen.insert(v_name.to_string()) {
@@ -91,13 +88,12 @@ pub fn run_viewsheet(s: &mut Session, params: &Value) -> Result<Value> {
         let grown_min = Vec2::new(min_x - DIM_MARGIN_M, min_y - DIM_MARGIN_M);
         let grown_max = Vec2::new(max_x + DIM_MARGIN_M, max_y + DIM_MARGIN_M);
 
-        view_data.push((v_name.to_string(), view.scale, grown_min, grown_max, min_x, min_y, max_x, max_y));
+        view_data.push((v_name.to_string(), view.scale, grown_min, grown_max));
     }
 
-    // Calculate layout
-    // k = paper units per model meter (mm/m for metric)
-    // k = 1000 / scale. e.g. scale 50 (1:50) -> 20 mm/m.
-    // If imperial, k = 1000 / 25.4 / scale.
+    // The layout is worked out in millimetres of paper, whatever the drawing's units:
+    // k = millimetres of paper per model metre = 1000 / scale (1:50 gives 20 mm/m).
+    // It is converted to the new layout's own paper units when the viewports are made.
     let mut viewports_info = Vec::new();
 
     struct ViewportInfo {
@@ -106,13 +102,11 @@ pub fn run_viewsheet(s: &mut Session, params: &Value) -> Result<Value> {
         k: f64,
         w_mm: f64,
         h_mm: f64,
-        w_mm_nogrow: f64,
-        h_mm_nogrow: f64,
         center_model: Vec2,
     }
 
-    for (name, scale, gmin, gmax, min_x, min_y, max_x, max_y) in view_data {
-        let k = if is_metric { 1000.0 / scale } else { 1000.0 / 25.4 / scale };
+    for (name, scale, gmin, gmax) in view_data {
+        let k = 1000.0 / scale;
 
         let w_model = gmax.x - gmin.x;
         let h_model = gmax.y - gmin.y;
@@ -120,29 +114,10 @@ pub fn run_viewsheet(s: &mut Session, params: &Value) -> Result<Value> {
         let w_mm = w_model * k;
         let h_mm = h_model * k;
 
-        let w_mm_nogrow = (max_x - min_x) * k;
-        let h_mm_nogrow = (max_y - min_y) * k;
-
         let center_model = Vec2::new((gmin.x + gmax.x) / 2.0, (gmin.y + gmax.y) / 2.0);
 
-        viewports_info.push(ViewportInfo { name, scale, k, w_mm, h_mm, w_mm_nogrow, h_mm_nogrow, center_model });
+        viewports_info.push(ViewportInfo { name, scale, k, w_mm, h_mm, center_model });
     }
-
-    // Layout logic: 2 per row
-    // Determine column widths
-    let mut col0_w: f64 = 0.0;
-    let mut col1_w: f64 = 0.0;
-
-    for (i, info) in viewports_info.iter().enumerate() {
-        if i % 2 == 0 {
-            col0_w = col0_w.max(info.w_mm_nogrow);
-        } else {
-            col1_w = col1_w.max(info.w_mm_nogrow);
-        }
-    }
-
-    let col0_x = MARGIN_MM;
-    let col1_x = MARGIN_MM + col0_w + GAP_MM;
 
     // The paper size, resolved by name the way pagesetup does, so the layout can be checked to fit.
     let ps = cadcraft_render::paper_size(paper_name).ok_or_else(|| EngineError::Other(format!("unknown paper: {paper_name}")))?;
@@ -151,66 +126,75 @@ pub fn run_viewsheet(s: &mut Session, params: &Value) -> Result<Value> {
     } else {
         (ps.width_mm.min(ps.height_mm), ps.width_mm.max(ps.height_mm))
     };
-    let full_paper_name = ps.name.to_string();
 
-    // Check fit width
-    let total_w = col1_x + col1_w + MARGIN_MM;
-    if total_w > paper_w {
+    // Two views per row when they fit across the sheet, else one. Columns and rows are sized by
+    // the viewports as drawn (grown for their dimensions), so no viewport overlaps its neighbour
+    // or runs past the margin.
+    let col_widths = |cols: usize| -> Vec<f64> {
+        let mut w = vec![0.0_f64; cols];
+        for (i, info) in viewports_info.iter().enumerate() {
+            w[i % cols] = w[i % cols].max(info.w_mm);
+        }
+        w
+    };
+    let total_width = |w: &[f64]| 2.0 * MARGIN_MM + w.iter().sum::<f64>() + GAP_MM * (w.len().saturating_sub(1)) as f64;
+    let mut widths = col_widths(2.min(viewports_info.len().max(1)));
+    if total_width(&widths) > paper_w {
+        widths = col_widths(1);
+    }
+    if total_width(&widths) > paper_w {
         return Err(EngineError::Other("views do not fit the sheet width".into()));
     }
+    let cols = widths.len();
+    let mut col_x = Vec::with_capacity(cols);
+    let mut x = MARGIN_MM;
+    for w in &widths {
+        col_x.push(x + w / 2.0);
+        x += w + GAP_MM;
+    }
 
-    // Calculate rows and positions
+    // Rows from the top of the sheet down.
     let mut y_cursor = paper_h - MARGIN_MM;
     let mut placed_viewports = Vec::new();
 
-    for (i, info) in viewports_info.iter().enumerate() {
-        let is_col0 = i % 2 == 0;
-        let x_center = if is_col0 { col0_x + col0_w / 2.0 } else { col1_x + col1_w / 2.0 };
-
-        // Row height is max height of the two views in this row
-        let current_row_h = if is_col0 {
-            let next_h = viewports_info.get(i + 1).map(|n| n.h_mm_nogrow).unwrap_or(0.0);
-            info.h_mm_nogrow.max(next_h)
-        } else {
-            let prev_h = viewports_info.get(i - 1).map(|n| n.h_mm_nogrow).unwrap_or(0.0);
-            info.h_mm_nogrow.max(prev_h)
-        };
-
-        // Check vertical fit
-        if y_cursor - current_row_h < MARGIN_MM {
+    for chunk in viewports_info.chunks(cols) {
+        let row_h = chunk.iter().map(|info| info.h_mm).fold(0.0_f64, f64::max);
+        if y_cursor - row_h < MARGIN_MM {
             return Err(EngineError::Other("views do not fit the sheet height".into()));
         }
-
-        // Y center: Top of row is y_cursor. Bottom is y_cursor - row_height.
-        // Center is y_cursor - row_height / 2.
-        let y_center = y_cursor - current_row_h / 2.0;
-
-        placed_viewports.push((info.name.clone(), info.scale, Vec2::new(x_center, y_center), info.w_mm, info.h_mm, info.center_model));
-
-        if !is_col0 || i == viewports_info.len() - 1 {
-            // End of row
-            y_cursor -= current_row_h + GAP_MM;
+        let y_center = y_cursor - row_h / 2.0;
+        for (c, info) in chunk.iter().enumerate() {
+            let x_center = col_x.get(c).copied().unwrap_or(MARGIN_MM);
+            placed_viewports.push((info.name.clone(), info.scale, Vec2::new(x_center, y_center), info.w_mm, info.h_mm, info.center_model));
         }
+        y_cursor -= row_h + GAP_MM;
     }
 
     // Now execute the changes using helpers
 
     // 1. Create layout
     crate::cmd::layout::new_bare_layout(s, name, paper_name, landscape)?;
+    // Millimetres per paper unit on that layout: 1 for a metric paper, 25.4 for ARCH or ANSI
+    // paper in an imperial drawing (the page setup picks it from the paper).
+    let unit_mm = {
+        let doc = s.doc()?;
+        let layout = doc.layouts.iter().find(|l| l.name == name).ok_or_else(|| EngineError::Other(format!("layout {name} was not made")))?;
+        cadcraft_render::paper::page_unit_mm(doc, &layout.page)
+    };
 
     // 2. Create viewports
     let mut resp = Vec::new();
 
     for (v_name, scale, center_paper, w_mm, h_mm, center_model) in placed_viewports {
-        // Create viewport rectangle in paper space (mm)
-        // Viewport center is center_paper. Width/Height are w_mm/h_mm.
+        // The viewport rectangle, worked out in millimetres, in the layout's paper units.
+        let (center_paper, w_mm, h_mm) = (center_paper / unit_mm, w_mm / unit_mm, h_mm / unit_mm);
         let rect = Bounds2::new(
             Vec2::new(center_paper.x - w_mm / 2.0, center_paper.y - h_mm / 2.0),
             Vec2::new(center_paper.x + w_mm / 2.0, center_paper.y + h_mm / 2.0),
         );
 
-        // k = paper units per model unit
-        let k = if is_metric { 1000.0 / scale } else { 1000.0 / 25.4 / scale };
+        // Paper units per model metre.
+        let k = 1000.0 / scale / unit_mm;
 
         let h = crate::cmd::layout::add_scaled_viewport(s, name, rect, center_model, k)?;
 
