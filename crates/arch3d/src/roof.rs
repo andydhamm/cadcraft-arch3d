@@ -163,11 +163,7 @@ pub fn roof_plane_mesh(plane: &RoofPlane, eave_z: f64, material: &str, id: ArchI
         indices.extend_from_slice(&[b0, b1, t1, b0, t1, t0]);
     }
 
-    // Bottom cap (triangulate fan from vertex 0)
-    // Winding: CW when viewed from below (outside).
-    // If ring is CCW, bottom face normal is -n (down-ish).
-    // To face down, triangles should be CW in XY projection?
-    // Let's use standard fan.
+    // Bottom cap: a fan from vertex 0, wound the other way from the top so it faces down.
     for i in 1..n_verts - 1 {
         indices.extend_from_slice(&[0, (i + 1) as u32, i as u32]);
     }
@@ -214,16 +210,8 @@ pub fn fascia_mesh(plane: &RoofPlane, eave_z: f64, depth: f64, id: ArchId) -> Op
     let dir = Vec2::new(dx / len, dy / len);
     let normal_xy = Vec2::new(-dir.y, dir.x);
 
-    // The fascia hangs down from the eave.
-    // The eave edge is at z = eave_z (at the base edge line).
-    // Actually, the roof plane underside at the base edge is z = eave_z.
-    // The fascia is attached to the underside.
-    // It extends down by `depth`.
-    // It has width `plane.thickness` (horizontal width along the normal? or vertical thickness?)
-    // "vertical band at the eave edge, plane.thickness wide".
-    // Usually fascia is the board covering the rafter ends.
-    // It is vertical. Its width is the thickness of the roof (or fascia board).
-    // Let's assume it's a box extruded from the base edge line.
+    // The fascia is a vertical board along the base edge: its top is the roof's underside at the
+    // eave (z = eave_z), it hangs `depth` below that, and it is `plane.thickness` thick.
 
     // Vertices:
     // Top-Outer: p0, p1 at z = eave_z

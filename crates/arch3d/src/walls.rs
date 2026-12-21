@@ -281,22 +281,10 @@ pub fn elevation_profile(
         let dir = Vec2::new(dx / len, dy / len);
         let normal = Vec2::new(-dir.y, dir.x); // Left normal
 
-        // The wall's outer face is offset by thickness/2 along the normal?
-        // Actually, the profile is in wall-local coords (u along centre, v up).
-        // The roof clip is in world coords. We need to map (u, v) to world (x, y, z) to check intersection?
-        // No, we compute the roof height at the wall's position.
-
-        // The roof plane is defined by base_edge (x0,y0)-(x1,y1) and slope.
-        // Height z = eave_z + slope * dist(p, line(base_edge)).
-
-        // We need to find the intersection of the roof plane with the wall's vertical faces.
-        // The wall's top edge in the profile is determined by the roof height at the wall's outer face.
-
-        // Let's find the roof height at the wall's start and end points (on the outer face).
-        // The outer face is offset from the centre line by thickness/2.
-        // Which side is the outer face? It depends on the wall's orientation relative to the room.
-        // However, `RoofClip` is provided by the caller, who knows which wall face is the eave.
-        // We assume the `base_edge` provided is the line on the wall's *outer* face.
+        // The profile is in wall-local coordinates (u along the centre line, v up). The roof plane
+        // rises from `base_edge` (x0,y0)-(x1,y1): z = eave_z + slope * dist(p, line(base_edge)).
+        // The wall's top follows that height at its start and end. The caller passes a
+        // `base_edge` on the wall's outer face (it knows which face is the eave).
 
         // We calculate the roof height at u=0 and u=len on the outer face line.
         // The outer face line is parallel to the centre line, offset by thickness/2.

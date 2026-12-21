@@ -397,13 +397,7 @@ fn run_inspect(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
             obj.insert("fascia".to_string(), json!(r.fascia));
             obj.insert("soffit".to_string(), json!(r.soffit));
             obj.insert("covering".to_string(), json!(r.covering.map(cadcraft_doc::arch::Finish::name)));
-            // Note: If fascia/soffit are bools in the struct, json! will serialize them as bools.
-            // The spec says "fascia" and "soffit" in the JSON output.
-            // The error said "expected bool, found floating-point number" in the TEST initializer.
-            // So the struct fields ARE bools. The JSON output will be bools.
-            // The spec description in the prompt said "fascia, soffit" without type, but usually these are dimensions.
-            // However, the compiler error is authoritative: the struct fields are bools.
-            // So I must initialize them as bools in the tests.
+            // `fascia` and `soffit` say whether the roof has them (booleans); their depths are per plane.
             obj.insert("manual".to_string(), json!(r.manual));
             obj.insert("handEdited".to_string(), json!(r.hand_edited));
             obj.insert("projectedArea".to_string(), json!(r.projected_area()));
@@ -420,9 +414,7 @@ fn run_inspect(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
                 let eave_wall_str = plane.eave_wall.map(|wid| wall_label(wid));
                 p_obj.insert("eaveWall".to_string(), json!(eave_wall_str));
 
-                // base_edge is likely [f64; 4] or similar flat array based on error "expected f64, found Vec2"
-                // If it's [f64; 4], we can just serialize it directly or map it.
-                // Let's assume it's [f64; 4] representing [x0, y0, x1, y1].
+                // [x0, y0, x1, y1]
                 p_obj.insert("baseEdge".to_string(), json!(plane.base_edge));
                 p_obj.insert("fasciaDepth".to_string(), json!(plane.fascia_depth));
                 p_obj.insert("soffitDepth".to_string(), json!(plane.soffit_depth));
