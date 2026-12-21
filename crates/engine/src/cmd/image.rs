@@ -146,6 +146,8 @@ pub(crate) fn after_open(s: &mut Session, i: usize) {
         return;
     }
     // The pictures of the OLE objects count against the same memory limit as the image files.
+    // A sheet's camera image is stored in the drawing itself, as base64 PNG text.
+    notes.extend(load_stored(&paths, &st.doc.arch.sheet_images, &mut rasters));
     notes.extend(load_missing(&paths, st.path.as_deref(), &mut rasters, ole_bytes));
     if !rasters.is_empty() {
         // Loading pixels is not a change to the drawing. A drawing counts as unchanged while
