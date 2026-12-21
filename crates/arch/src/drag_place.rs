@@ -438,6 +438,163 @@ pub fn drop_object(model: &ArchModel, level: usize, size: [f64; 2], at: Vec2, ro
     Ok(Dropped { at: final_at, rotation: final_rot, against })
 }
 
+/// The placement frame used when dropping an object.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DropFrame {
+    /// The stored point is the object centre; its front is local `-y`.
+    CenterFrontMinusY,
+    /// The stored point is the centre of the back edge; its front is local `+y`.
+    BackEdgeFrontPlusY,
+}
+
+/// Drop an object using the placement frame its owner stores.
+pub fn drop_object_with_frame(
+    model: &ArchModel,
+    level: usize,
+    size: [f64; 2],
+    at: Vec2,
+    rotation: f64,
+    frame: DropFrame,
+) -> Result<Dropped, DropRefusal> {
+    match frame {
+        DropFrame::CenterFrontMinusY => drop_object(model, level, size, at, rotation),
+        DropFrame::BackEdgeFrontPlusY => drop_casework_object(model, level, size, at, rotation),
+    }
+}
+
+/// Calculate the four corners of a casework footprint whose stored point is the back-edge centre.
+fn rect_corners_from_back(center: Vec2, size: [f64; 2], rotation_deg: f64) -> [Vec2; 4] {
+    let half_width = size[0] / 2.0;
+    let depth = size[1];
+    let rad = rotation_deg.to_radians();
+    let cos = rad.cos();
+    let sin = rad.sin();
+    let right = Vec2::new(cos, sin);
+    let forward = Vec2::new(-sin, cos);
+    [
+        center - right * half_width,
+        center + right * half_width,
+        center + right * half_width + forward * depth,
+        center - right * half_width + forward * depth,
+    ]
+}
+
+/// Find the nearest wall face to a point, considering only walls on `level`.
+fn nearest_wall_face_point(model: &ArchModel, level: usize, at: Vec2) -> Option<(ArchId, Vec2, f64)> {
+    let levels = &model.levels;
+    let current_level = levels.get(level)?;
+    let mut best: Option<(ArchId, Vec2, f64)> = None;
+    let mut best_dist = f64::MAX;
+
+    for wall in model.walls.iter() {
+        if !wall.spans_level(current_level, levels) || wall.thickness <= 0.0 {
+            continue;
+        }
+        let start = wall.start;
+        let end = wall.end;
+        let dir = end - start;
+        let len = dir.len();
+        if len <= 1e-6 {
+            continue;
+        }
+        let unit_dir = dir / len;
+        let normal = Vec2::new(-unit_dir.y, unit_dir.x);
+        let v = at - start;
+        let t = v.dot(unit_dir).clamp(0.0, len);
+        let closest = start + unit_dir * t;
+        let dist_to_center = (at - closest).len();
+        let dist_to_face = (dist_to_center - wall.thickness / 2.0).max(0.0);
+        let face_normal = if v.dot(normal) >= 0.0 { normal } else { -normal };
+        if dist_to_face < best_dist {
+            best_dist = dist_to_face;
+            best = Some((wall.id, face_normal, dist_to_face));
+        }
+    }
+
+    best
+}
+
+/// Drop a cabinet or fixture whose stored point is the centre of its back edge.
+pub fn drop_casework_object(model: &ArchModel, level: usize, size: [f64; 2], at: Vec2, rotation: f64) -> Result<Dropped, DropRefusal> {
+    if !at.is_finite() || !rotation.is_finite() || !size[0].is_finite() || !size[1].is_finite() {
+        return Err(DropRefusal::NotFinite);
+    }
+
+    let levels = &model.levels;
+    let current_level = levels.get(level).ok_or(DropRefusal::NotFinite)?;
+    for wall in model.walls.iter() {
+        if !wall.spans_level(current_level, levels) || wall.thickness <= 0.0 {
+            continue;
+        }
+        if point_in_wall(at, wall) {
+            return Err(DropRefusal::InsideWall(wall.id));
+        }
+    }
+
+    let mut final_at = at;
+    let mut final_rot = rotation;
+    let mut against = None;
+
+    if let Some((wall_id, face_normal, dist)) = nearest_wall_face_point(model, level, at) {
+        if dist <= BACK_SNAP {
+            let target_rot_rad = face_normal.x.atan2(-face_normal.y);
+            final_rot = target_rot_rad.to_degrees();
+            if final_rot < 0.0 {
+                final_rot += 360.0;
+            }
+
+            let wall = model.wall(wall_id).ok_or(DropRefusal::NotFinite)?;
+            let start = wall.start;
+            let end = wall.end;
+            let dir = end - start;
+            let len_sq = dir.dot(dir);
+            let t = if len_sq > 1e-12 { ((at - start).dot(dir) / len_sq).clamp(0.0, 1.0) } else { 0.0 };
+            let projected_center = start + dir * t;
+            final_at = projected_center + face_normal * (wall.thickness / 2.0);
+            against = Some(wall_id);
+        }
+    }
+
+    let final_corners = rect_corners_from_back(final_at, size, final_rot);
+    for wall in model.walls.iter() {
+        if !wall.spans_level(current_level, levels) || wall.thickness <= 0.0 {
+            continue;
+        }
+        if against == Some(wall.id) {
+            let wall_rect = wall_corners(wall);
+            if rects_intersect(&final_corners, &wall_rect) {
+                let half_thick = wall.thickness / 2.0;
+                let mut deep_overlap = false;
+                for &c in &final_corners {
+                    if point_in_wall(c, wall) {
+                        let start = wall.start;
+                        let end = wall.end;
+                        let dir = end - start;
+                        let len = dir.len();
+                        if len > 1e-6 {
+                            let unit_dir = dir / len;
+                            let t = (c - start).dot(unit_dir).clamp(0.0, len);
+                            let closest = start + unit_dir * t;
+                            let dist = (c - closest).len();
+                            if dist < half_thick - 1e-6 {
+                                deep_overlap = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if deep_overlap {
+                    return Err(DropRefusal::InsideWall(wall.id));
+                }
+            }
+        } else if rect_overlaps_wall(&final_corners, wall) {
+            return Err(DropRefusal::InsideWall(wall.id));
+        }
+    }
+
+    Ok(Dropped { at: final_at, rotation: final_rot, against })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -580,5 +737,62 @@ mod tests {
 
         let result = drop_object(&model, 0, size, at, rotation);
         assert!(matches!(result, Err(DropRefusal::NotFinite)));
+    }
+
+    #[test]
+    fn casework_drop_backs_back_edge_onto_wall_face() {
+        let mut model = ArchModel::default();
+        let wall_id = model.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), 0.2));
+        let at = Vec2::new(5.0, 0.2);
+        let size = [1.0, 0.6];
+
+        let result = drop_casework_object(&model, 0, size, at, 0.0).unwrap();
+
+        assert_eq!(result.against, Some(wall_id));
+        assert!(result.rotation.abs() < 1e-6);
+        assert!((result.at.y - 0.1).abs() < 1e-6);
+        let corners = rect_corners_from_back(result.at, size, result.rotation);
+        assert!(corners.iter().all(|p| p.y >= 0.1 - 1e-9));
+    }
+
+    #[test]
+    fn casework_drop_from_below_faces_the_room() {
+        let mut model = ArchModel::default();
+        let wall_id = model.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), 0.2));
+        let at = Vec2::new(5.0, -0.2);
+        let size = [1.0, 0.6];
+
+        let result = drop_casework_object(&model, 0, size, at, 0.0).unwrap();
+
+        assert_eq!(result.against, Some(wall_id));
+        assert!((result.rotation - 180.0).abs() < 1e-6);
+        assert!((result.at.y + 0.1).abs() < 1e-6);
+        let corners = rect_corners_from_back(result.at, size, result.rotation);
+        assert!(corners.iter().all(|p| p.y <= -0.1 + 1e-9));
+    }
+
+    #[test]
+    fn casework_drop_inside_a_wall_is_refused() {
+        let mut model = ArchModel::default();
+        let wall_id = model.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), 0.2));
+        let at = Vec2::new(5.0, 0.0);
+        let size = [1.0, 0.6];
+
+        let result = drop_casework_object(&model, 0, size, at, 0.0);
+
+        assert!(matches!(result, Err(DropRefusal::InsideWall(id)) if id == wall_id));
+    }
+
+    #[test]
+    fn drop_object_with_frame_uses_the_casework_frame() {
+        let mut model = ArchModel::default();
+        let wall_id = model.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), 0.2));
+        let at = Vec2::new(5.0, 0.2);
+        let size = [1.0, 0.6];
+
+        let result = drop_object_with_frame(&model, 0, size, at, 0.0, DropFrame::BackEdgeFrontPlusY).unwrap();
+
+        assert_eq!(result.against, Some(wall_id));
+        assert!((result.at.y - 0.1).abs() < 1e-6);
     }
 }

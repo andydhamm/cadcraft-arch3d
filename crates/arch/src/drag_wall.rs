@@ -1,5 +1,5 @@
 use cadcraft_doc::{ArchId, ArchModel, Wall};
-use cadcraft_geom::{Vec2, line_line_infinite};
+use cadcraft_geom::Vec2;
 
 use crate::graph::WallGraph;
 
@@ -81,22 +81,6 @@ fn is_parallel(a: &Wall, b: &Wall) -> bool {
     let Some(bd) = wall_dir(b) else { return false };
     let cross = ad.cross(bd);
     cross.abs() <= 1e-9 || (ad - bd).len() <= 1e-9 || (ad + bd).len() <= 1e-9
-}
-
-fn validate_length(a: &Wall, b: &Wall) -> Result<(), WallMoveRefusal> {
-    if !a.start.is_finite() || !a.end.is_finite() || !b.start.is_finite() || !b.end.is_finite() {
-        return Err(WallMoveRefusal::Collapses);
-    }
-    let length = (b.end - b.start).len();
-    if length < MIN_LENGTH {
-        return Err(WallMoveRefusal::Collapses);
-    }
-    let before = (a.end - a.start).normalized();
-    let after = (b.end - b.start).normalized();
-    if before.is_finite() && after.is_finite() && before.dot(after) < -1e-9 {
-        return Err(WallMoveRefusal::Collapses);
-    }
-    Ok(())
 }
 
 /// Move a wall parallel to itself by the requested travel across the left normal.

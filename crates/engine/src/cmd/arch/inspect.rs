@@ -17,10 +17,10 @@ use cadcraft_doc::arch::{
     opening_handle, railing_handle, railing_label, roof_handle, roof_label, room_handle, room_label, stair_handle, stair_label, wall_label,
 };
 use cadcraft_doc::{ArchId, Drawing, Handle};
-use std::f64::consts::PI;
 use cadcraft_geom::Vec2;
 use serde_json::json;
 use serde_json::{Map as JsonMap, Value};
+use std::f64::consts::PI;
 
 /// Command specs for the arch inspection module.
 pub fn specs() -> Vec<CommandSpec> {

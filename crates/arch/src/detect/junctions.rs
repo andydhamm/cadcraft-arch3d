@@ -69,29 +69,6 @@ fn shift_gaps(r: &mut WallRun, shift: f64) {
     }
 }
 
-fn move_end(r: &mut WallRun, field: &str, new_pos: Vec2) {
-    let old = if field == "start" { r.start } else { r.end };
-    if new_pos == old {
-        return;
-    }
-    let move_dist = (new_pos - old).len();
-    if move_dist > MAX_MOVE {
-        return;
-    }
-    if field == "start" {
-        let dir = dir_of(r);
-        let shift = (old - new_pos).dot(dir);
-        shift_gaps(r, shift);
-        r.start = new_pos;
-    } else {
-        r.end = new_pos;
-    }
-}
-
-fn ends_near(a: &WallRun, b: &WallRun, tol: f64) -> bool {
-    a.start.near(b.start, tol) || a.start.near(b.end, tol) || a.end.near(b.start, tol) || a.end.near(b.end, tol)
-}
-
 pub fn snap_junctions(runs: &mut Vec<WallRun>) {
     loop {
         let n = runs.len();

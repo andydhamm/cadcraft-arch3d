@@ -310,12 +310,14 @@ mod tests {
         let mut model = ArchModel::default();
         let a = model.push_wall(wall(Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0)));
         let _b = model.push_wall(wall(Vec2::new(10.0, 0.0), Vec2::new(10.0, 5.0)));
-        let c = model.push_wall(wall(Vec2::new(10.0, 2.5), Vec2::new(15.0, 2.5)));
-        translate_wall(&mut model, a, Vec2::new(2.0, 0.0)).unwrap();
+        let c = model.push_wall(wall(Vec2::new(5.0, 0.0), Vec2::new(8.0, 3.0)));
+        translate_wall(&mut model, a, Vec2::new(0.0, 2.0)).unwrap();
         let cstart = model.wall(c).unwrap().start;
         let cend = model.wall(c).unwrap().end;
-        assert!((cstart.x - 12.0).abs() < 1e-6 || (cstart.y - 2.5).abs() < 1e-6);
-        assert!((cend.x - 17.0).abs() < 1e-6 || (cend.y - 2.5).abs() < 1e-6);
+        assert!((cstart.x - 7.0).abs() < 1e-6);
+        assert!((cstart.y - 2.0).abs() < 1e-6);
+        assert!((cend.x - 8.0).abs() < 1e-6);
+        assert!((cend.y - 3.0).abs() < 1e-6);
     }
 
     #[test]

@@ -688,7 +688,9 @@ pub(crate) fn finish_reply(reply: &mut serde_json::Value, request: &RenderReques
 
 /// `render`: render a 3D still through the installed render hook.
 fn run_render(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
-    let hooks = render_hooks().ok_or_else(|| bad("render", "render needs the 3D renderer, which this program does not have (cadcraft-cli run, cadcraft-cli mcp and the desktop app do)"))?;
+    let hooks = render_hooks().ok_or_else(|| {
+        bad("render", "render needs the 3D renderer, which this program does not have (cadcraft-cli run, cadcraft-cli mcp and the desktop app do)")
+    })?;
 
     let doc = s.doc()?;
     let request = build_request(doc, params)?;
