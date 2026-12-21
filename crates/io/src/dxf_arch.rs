@@ -591,8 +591,8 @@ mod tests {
         // or we want specific test edges.
         if let Some(roof) = d.arch.roofs.first_mut() {
             roof.edges = vec![
-                RoofEdge { kind: RoofEdgeKind::Ridge, a: Vec2::new(4.0, 4.0), b: Vec2::new(6.0, 4.0), za: 4.45, zb: 4.45 },
-                RoofEdge { kind: RoofEdgeKind::Eave, a: Vec2::new(0.0, 0.0), b: Vec2::new(10.0, 0.0), za: 2.4, zb: 2.4 },
+                RoofEdge { kind: RoofEdgeKind::Ridge, a: Vec2::new(4.0, 4.0), b: Vec2::new(6.0, 4.0), za: 4.45, zb: 4.45, ..Default::default() },
+                RoofEdge { kind: RoofEdgeKind::Eave, a: Vec2::new(0.0, 0.0), b: Vec2::new(10.0, 0.0), za: 2.4, zb: 2.4, ..Default::default() },
             ];
         }
         d
@@ -683,7 +683,7 @@ mod tests {
             backdrop: None,
             light_set: Some("Day".into()),
             cutaway: true,
-            clip: Some(cadcraft_doc::arch::ClipBox { min: [0.0, 0.0, 0.0], max: [100.0, 100.0, 50.0] }),
+            clip: Some(cadcraft_doc::arch::ClipBox { min: [0.0, 0.0, 0.0], max: [100.0, 100.0, 50.0], ..Default::default() }),
             near_clip: Some(0.5),
             ..Default::default()
         };
@@ -700,7 +700,7 @@ mod tests {
         assert_eq!(back.look.sky.moon.lux, 0.5);
         assert_eq!(back.look.light_set, Some("Day".into()));
         assert!(back.look.cutaway);
-        assert_eq!(back.look.clip, Some(cadcraft_doc::arch::ClipBox { min: [0.0, 0.0, 0.0], max: [100.0, 100.0, 50.0] }));
+        assert_eq!(back.look.clip, Some(cadcraft_doc::arch::ClipBox { min: [0.0, 0.0, 0.0], max: [100.0, 100.0, 50.0], ..Default::default() }));
         assert_eq!(back.look.near_clip, Some(0.5));
     }
 
@@ -780,7 +780,7 @@ mod tests {
         for (i, name) in ["a", "b", "c", "d"].iter().enumerate() {
             let rgbe: Vec<u8> = (0..1024 * 512 * 4).map(|k| ((k * 7 + i * 31) % 251) as u8).collect();
             total += rgbe.len();
-            d.arch.hdr_images.insert((*name).to_string(), ImageRgbe { width: 1024, height: 512, rgbe });
+            d.arch.hdr_images.insert((*name).to_string(), ImageRgbe { width: 1024, height: 512, rgbe, ..Default::default() });
         }
         assert_eq!((d.arch.hdr_images.len(), total), (MAX_HDR_IMAGES, MAX_HDR_BYTES));
         let back = read_dxf(write_dxf(&d).as_bytes()).unwrap();
@@ -795,7 +795,7 @@ mod tests {
         // house wrote 9.6 MB, and an 8 MiB limit here reopened it with no walls, rooms or furnishings at all.
         let mut d = Drawing::new_metric();
         d.arch.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), 0.2));
-        let image = cadcraft_doc::arch::ImageRgba { width: 1024, height: 768, rgba: vec![200; 1024 * 768 * 4] };
+        let image = cadcraft_doc::arch::ImageRgba { width: 1024, height: 768, rgba: vec![200; 1024 * 768 * 4], ..Default::default() };
         d.arch.images.insert("material-big".into(), image.clone());
         let payload: usize = arch_chunks(&d.arch).map(|c| c.iter().map(String::len).sum()).unwrap_or(0);
         assert!(payload > 8 << 20, "the test payload is {payload} bytes");
@@ -1873,7 +1873,14 @@ mod tests {
                 eave_z: 2.4,
                 ..Default::default()
             }],
-            edges: vec![RoofEdge { kind: RoofEdgeKind::Ridge, a: Vec2::new(4.0, 4.0), b: Vec2::new(6.0, 4.0), za: 4.45, zb: 4.45 }],
+            edges: vec![RoofEdge {
+                kind: RoofEdgeKind::Ridge,
+                a: Vec2::new(4.0, 4.0),
+                b: Vec2::new(6.0, 4.0),
+                za: 4.45,
+                zb: 4.45,
+                ..Default::default()
+            }],
             ..Roof::default()
         });
 
@@ -1952,8 +1959,8 @@ mod tests {
             pitch_rise: 6.0,
             pitch_run: 12.0,
             edges: vec![
-                RoofEdge { kind: RoofEdgeKind::Eave, a: Vec2::new(0.0, 0.0), b: Vec2::new(10.0, 0.0), za: 2.4, zb: 2.4 },
-                RoofEdge { kind: RoofEdgeKind::Eave, a: Vec2::new(0.0, 0.0), b: Vec2::new(0.0, 8.0), za: 2.4, zb: 2.4 },
+                RoofEdge { kind: RoofEdgeKind::Eave, a: Vec2::new(0.0, 0.0), b: Vec2::new(10.0, 0.0), za: 2.4, zb: 2.4, ..Default::default() },
+                RoofEdge { kind: RoofEdgeKind::Eave, a: Vec2::new(0.0, 0.0), b: Vec2::new(0.0, 8.0), za: 2.4, zb: 2.4, ..Default::default() },
             ],
             ..Roof::default()
         });
@@ -1969,9 +1976,16 @@ mod tests {
             pitch_rise: 6.0,
             pitch_run: 12.0,
             edges: vec![
-                RoofEdge { kind: RoofEdgeKind::Ridge, a: Vec2::new(f64::NAN, 4.0), b: Vec2::new(6.0, 4.0), za: 4.45, zb: 4.45 },
-                RoofEdge { kind: RoofEdgeKind::Ridge, a: Vec2::new(4.0, f64::INFINITY), b: Vec2::new(6.0, 4.0), za: 4.45, zb: 4.45 },
-                RoofEdge { kind: RoofEdgeKind::Ridge, a: Vec2::new(4.0, 4.0), b: Vec2::new(6.0, 4.0), za: 4.45, zb: 4.45 },
+                RoofEdge { kind: RoofEdgeKind::Ridge, a: Vec2::new(f64::NAN, 4.0), b: Vec2::new(6.0, 4.0), za: 4.45, zb: 4.45, ..Default::default() },
+                RoofEdge {
+                    kind: RoofEdgeKind::Ridge,
+                    a: Vec2::new(4.0, f64::INFINITY),
+                    b: Vec2::new(6.0, 4.0),
+                    za: 4.45,
+                    zb: 4.45,
+                    ..Default::default()
+                },
+                RoofEdge { kind: RoofEdgeKind::Ridge, a: Vec2::new(4.0, 4.0), b: Vec2::new(6.0, 4.0), za: 4.45, zb: 4.45, ..Default::default() },
             ],
             ..Roof::default()
         });
@@ -1986,14 +2000,21 @@ mod tests {
             level: 0,
             pitch_rise: 6.0,
             pitch_run: 12.0,
-            edges: vec![RoofEdge { kind: RoofEdgeKind::Ridge, a: Vec2::new(4.0, 4.0), b: Vec2::new(6.0, 4.0), za: 4.45, zb: 4.45 }],
+            edges: vec![RoofEdge {
+                kind: RoofEdgeKind::Ridge,
+                a: Vec2::new(4.0, 4.0),
+                b: Vec2::new(6.0, 4.0),
+                za: 4.45,
+                zb: 4.45,
+                ..Default::default()
+            }],
             ..Roof::default()
         });
         m.push_roof(Roof {
             level: 1,
             pitch_rise: 4.0,
             pitch_run: 12.0,
-            edges: vec![RoofEdge { kind: RoofEdgeKind::Hip, a: Vec2::new(0.0, 0.0), b: Vec2::new(5.0, 5.0), za: 2.4, zb: 3.0 }],
+            edges: vec![RoofEdge { kind: RoofEdgeKind::Hip, a: Vec2::new(0.0, 0.0), b: Vec2::new(5.0, 5.0), za: 2.4, zb: 3.0, ..Default::default() }],
             ..Roof::default()
         });
         let polys = proxy_roof_polylines(&m);
@@ -2009,14 +2030,21 @@ mod tests {
             level: 0,
             pitch_rise: 6.0,
             pitch_run: 12.0,
-            edges: vec![RoofEdge { kind: RoofEdgeKind::Ridge, a: Vec2::new(4.0, 4.0), b: Vec2::new(6.0, 4.0), za: 4.45, zb: 4.45 }],
+            edges: vec![RoofEdge {
+                kind: RoofEdgeKind::Ridge,
+                a: Vec2::new(4.0, 4.0),
+                b: Vec2::new(6.0, 4.0),
+                za: 4.45,
+                zb: 4.45,
+                ..Default::default()
+            }],
             ..Roof::default()
         });
         d.arch.push_roof(Roof {
             level: 1,
             pitch_rise: 4.0,
             pitch_run: 12.0,
-            edges: vec![RoofEdge { kind: RoofEdgeKind::Hip, a: Vec2::new(0.0, 0.0), b: Vec2::new(5.0, 5.0), za: 2.4, zb: 3.0 }],
+            edges: vec![RoofEdge { kind: RoofEdgeKind::Hip, a: Vec2::new(0.0, 0.0), b: Vec2::new(5.0, 5.0), za: 2.4, zb: 3.0, ..Default::default() }],
             ..Roof::default()
         });
 
@@ -2037,7 +2065,14 @@ mod tests {
         let mut m = ArchModel::default();
         let mut edges = Vec::new();
         for i in 0..(cadcraft_doc::arch::MAX_ROOF_EDGES + 10) {
-            edges.push(RoofEdge { kind: RoofEdgeKind::Ridge, a: Vec2::new(i as f64, 0.0), b: Vec2::new((i + 1) as f64, 0.0), za: 2.4, zb: 2.4 });
+            edges.push(RoofEdge {
+                kind: RoofEdgeKind::Ridge,
+                a: Vec2::new(i as f64, 0.0),
+                b: Vec2::new((i + 1) as f64, 0.0),
+                za: 2.4,
+                zb: 2.4,
+                ..Default::default()
+            });
         }
         m.push_roof(Roof { level: 0, pitch_rise: 6.0, pitch_run: 12.0, edges, ..Roof::default() });
         let polys = proxy_roof_polylines(&m);
