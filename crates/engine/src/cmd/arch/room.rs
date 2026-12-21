@@ -141,7 +141,7 @@ fn parse_room_id(v: &Value) -> Option<ArchId> {
         }
         _ => return None,
     };
-    Some(ArchId(n64 as u32))
+    u32::try_from(n64).ok().map(ArchId)
 }
 
 /// The lowerCamelCase key of a [`RoomType`], matching the JSON output names
