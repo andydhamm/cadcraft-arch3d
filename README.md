@@ -1,55 +1,112 @@
-# arch3d — from floor plan to furnished 3D, built in hybrid by open-weight on-prem LLMs and closed cloud AI providers
+# arch3d: draw a floor plan, get the house in 3D
 
-**arch3d** adds Chief Architect / Sweet Home 3D–style building design to [CADCraft](https://github.com/storytold/cadcraft).
-You draw a house in plan, and arch3d builds it in 3D:
-- walls with their openings cut;
-- floors and ceilings for every room;
-- roofs from the walls, and stairs, railings and decks;
-- foundations, cabinets with countertops and backsplashes, fixtures, and furniture from a library;
-- electrical devices, terrain and plants.
+**arch3d** is a home-design layer on top of [CADCraft](https://github.com/storytold/cadcraft), the
+open-source CAD program written in Rust. You draw walls, doors, windows and rooms in plan, and arch3d
+builds the house in 3D: floors and ceilings, roofs, stairs, decks, kitchens and baths, lights,
+terrain and plants. Elevations, sections, schedules and a plotted drawing set come from the same
+model, and a built-in path tracer renders photoreal stills.
 
-Elevations, sections, plan views, schedules and sheets come from the same model and plot to one PDF. The house exports to
-glTF and IFC. A raster 3D view and a path tracer render it, up to photoreal stills with a lens and film response.
-arch3d also recognises walls and openings in ordinary DXF floor plans (`ARCHDETECT`).
-
-The app opens in a Home Design workspace: house tools on the left, plan and 3D side by side, the library on the right.
-The tools are driven with the mouse (objects drag in the plan), and everything can also be driven from MCP and the CLI.
+This repository is a fork of CADCraft. The arch3d work lives on the `arch3d` branch, and CADCraft's
+own changes are merged in regularly (see [How this fork relates to CADCraft](#how-this-fork-relates-to-cadcraft)).
 
 ![The showcase house at dusk, a photoreal still rendered by arch3d](docs/arch3d/showcase/renders/photoreal-dusk.png)
 
-![The showcase house from above, furnished, in arch3d's 3D overview](docs/arch3d/showcase/renders/camera-overview.png)
+*The showcase house: a split-entry bi-level on a sloping, landscaped lot, about 390 m² above grade
+plus its basement. arch3d rendered this image itself. More in the
+[gallery](docs/arch3d/showcase/renders) and the [14-sheet drawing set (PDF)](docs/arch3d/showcase/renders/drawing-set.pdf).*
 
-*The showcase house: a furnished split-entry bi-level with over 4,000 sq ft above grade plus its basement, on a
-landscaped site. These renders are by arch3d itself (`tools/showcase/render_all.py --full`, rendered at 60e413712). The
-full gallery, the realism ladders and the 14-sheet drawing set are in
-[docs/arch3d/showcase/renders](docs/arch3d/showcase/renders).*
+## What it does
+
+| Area | What you can do | Guide |
+|---|---|---|
+| Walls, doors, windows | Walls with mitred joins and layered build-ups; doors, windows and garage doors by type, with marks; bay, box and bow windows; niches | [02](docs/arch3d/guide/sections/02-walls/section.json) · [03](docs/arch3d/guide/sections/03-doors/section.json) · [04](docs/arch3d/guide/sections/04-windows/section.json) |
+| Rooms and levels | Rooms drawn or detected from walls, with labels and areas; several levels, including split levels and open-below rooms | [05](docs/arch3d/guide/sections/05-rooms-and-labels/section.json) · [06](docs/arch3d/guide/sections/06-levels/section.json) |
+| Structure | Foundations, automatic hip and gable roofs, hand-edited roof planes, tray ceilings and soffits | [07](docs/arch3d/guide/sections/07-foundations/section.json) · [08](docs/arch3d/guide/sections/08-roofs/section.json) · [09](docs/arch3d/guide/sections/09-ceilings/section.json) |
+| Stairs and decks | Stairs between levels, auto railings, decks with framing | [10](docs/arch3d/guide/sections/10-stairs/section.json) · [11](docs/arch3d/guide/sections/11-decks-and-railings/section.json) |
+| Kitchen and bath | Cabinets with trade codes, cabinet runs, countertops and backsplashes, plumbing fixtures and appliances | [12](docs/arch3d/guide/sections/12-cabinets-and-countertops/section.json) · [13](docs/arch3d/guide/sections/13-fixtures-and-appliances/section.json) |
+| Furnishing and materials | Furniture from a library, materials and paints, a material library, your own library items | [14](docs/arch3d/guide/sections/14-furniture/section.json) · [15](docs/arch3d/guide/sections/15-materials-and-finishes/section.json) · [29](docs/arch3d/guide/sections/29-material-library/section.json) · [34](docs/arch3d/guide/sections/34-your-own-items/section.json) |
+| Electrical and lighting | Outlets, switches and wiring, auto outlets, light fixtures with IES data, light sets, illuminance | [16](docs/arch3d/guide/sections/16-electrical/section.json) · [32](docs/arch3d/guide/sections/32-light-fixtures/section.json) |
+| Site | Site location and sun, terrain with contours and cut and fill, plants, drives and paths | [18](docs/arch3d/guide/sections/18-terrain-and-site/section.json) · [19](docs/arch3d/guide/sections/19-plants-and-site-objects/section.json) |
+| Drawings | Plan views, automatic dimensions, elevations and sections, schedules, sheets and a sheet set, plotted to PDF | [20](docs/arch3d/guide/sections/20-dimensions/section.json) · [21](docs/arch3d/guide/sections/21-elevations-and-sections/section.json) · [24](docs/arch3d/guide/sections/24-schedules/section.json) · [26](docs/arch3d/guide/sections/26-layout-sheets/section.json) |
+| 3D and rendering | A live 3D pane with saved cameras and walkthrough; raster renders; a GPU path tracer with a denoiser, lens and film response, sun studies | [22](docs/arch3d/guide/sections/22-cameras-and-3d-views/section.json) · [23](docs/arch3d/guide/sections/23-sun-and-lighting/section.json) |
+| Import and export | Walls and openings detected in an ordinary DXF floor plan (`archdetect`); glTF/GLB, OBJ and IFC export; the model round-trips through DXF | [27](docs/arch3d/guide/sections/27-detect-walls-from-linework/section.json) |
+
+All of it is reachable three ways: the **Architecture** menu and the Home Design workspace in the
+desktop app, the command line inside the app, and headless through `cadcraft-cli` and the MCP server
+for agents. The [feature map](docs/arch3d/FEATURES.md) lists every command by menu.
+
+## Quick start
+
+You need Rust 1.95 or later.
+
+```sh
+git clone https://github.com/andydhamm/cadcraft-arch3d
+cd cadcraft-arch3d
+cargo run --release -p cadcraft            # the desktop app; it opens in the Home Design workspace
+```
+
+Build the showcase house headless and save it as a drawing you can open in the app:
+
+```sh
+cargo run --release -p cadcraft-cli -- run --metric \
+  --commands docs/arch3d/showcase/bilevel.json --save showcase.dxf
+```
+
+Render it to a PNG. `--adapter fallback` uses a software adapter instead of a GPU when the system
+has one (on Linux, Mesa's lavapipe); `--ground` adds the ground plane:
+
+```sh
+cargo run --release -p cadcraft-cli -- render showcase.dxf showcase.png --adapter fallback --ground
+```
+
+[Getting started](docs/arch3d/GETTING-STARTED.md) walks through a first house, renders and the MCP
+examples step by step.
+
+## Documentation
+
+- [Getting started](docs/arch3d/GETTING-STARTED.md): build, a first house, rendering, agents.
+- [Feature map](docs/arch3d/FEATURES.md): every arch3d command, by menu.
+- [User guide](docs/arch3d/USER-GUIDE.md) and the [scripted guide](docs/arch3d/guide): 35 sections, each replayed against the real program by a test.
+- [Showcase house](docs/arch3d/showcase/README.md): how the demo house is built and rendered.
+- [MCP examples](docs/arch3d/mcp-examples/README.md): agent sessions you can replay.
+- [Design log](docs/arch3d/DESIGN.md): decisions, crate layout, what each phase built, open items.
+- [How it is built](docs/arch3d/HOW-IT-IS-BUILT.md): the model swarm, its gates, and upstream syncs.
 
 ## Status
 
-All 28 phases of the brief are built and checkpointed (2026-12-12), and the 321 acceptance checks pass.
+arch3d has been built in 31 phases. Each phase has acceptance checks under
+[`tests/acceptance`](tests/acceptance) (361 in all), written before its code. Phases 29 to 31 made
+every guide picture show its subject, added the catalogs, and taught doors, windows and cabinets
+their own types and marks. The work now mostly keeps in step with CADCraft.
 
-A review of the built [scripted user guide](docs/arch3d/guide) found 58 of its 113 pictures that need work (21 do not
-show their subject). That review became **phase 29, every picture shows its subject**. The remaining gaps compared with
-Chief Architect are listed in [DESIGN.md](docs/arch3d/DESIGN.md#open-items-vs-chief-architect): framing, plumbing and
-HVAC, winders and curved stairs, dormers, and georeferencing.
-
-## Who(What) builds it
-
-The code is written by a swarm of AI models, not by hand. Local open-weight models running on consumer & workstation grade compute do most of the work; cloud models take the segments they get stuck on.
-
-- A **lead** model plans each phase into small segments and writes the phase's acceptance checks before any code.
-- **Implementer** models work the segments in parallel, each on its own branch. When one segment blocks the rest, idle implementers race it at different sampling temperatures.
-- A change merges only after it builds, its tests and the tests of every crate that depends on it pass, and a serial **integrator** has re-run the whole workspace test suite on top of the latest head.
-- Two more seats write **extra tests** for work that has already merged.
-- A stuck segment **escalates** to a stronger model, then to a human operator, then back to the lead to be re-planned.
-
-People set the plan and review the results. The models write the code and its tests. JBOS orchestrates and amalgamizes the workstreams into tangible product. (Just a Bunch of Scripts)
-
-## Live status
+Known gaps compared with dedicated home-design programs are listed in the
+[design log](docs/arch3d/DESIGN.md#open-items-vs-chief-architect): framing, plumbing and HVAC
+runs, winders and curved stairs, dormers, and georeferencing.
 
 [![arch3d build status](https://raw.githubusercontent.com/andydhamm/cadcraft-arch3d/dashboard/dashboard.svg)](https://github.com/andydhamm/cadcraft-arch3d/blob/dashboard/STATUS.md)
 
-This card is regenerated every 15 minutes from the swarm's own dashboard. **[Full status: phases, the current phase's segments, recent merges and active seats](https://github.com/andydhamm/cadcraft-arch3d/blob/dashboard/STATUS.md)**
+The card above comes from the build swarm's own dashboard, refreshed every 15 minutes while it runs.
+[Full status](https://github.com/andydhamm/cadcraft-arch3d/blob/dashboard/STATUS.md).
+
+## Who (what) builds it
+
+The code is written by a swarm of AI models, not by hand. Local open-weight models on consumer and
+workstation hardware do most of the work; cloud models take the pieces they get stuck on. People set
+the plan and review the results. [How it is built](docs/arch3d/HOW-IT-IS-BUILT.md) explains the roles
+and the merge gates.
+
+## How this fork relates to CADCraft
+
+- arch3d adds new crates (`arch`, `arch3d`, `render3d`, `gpu-optin`) and arch commands in the
+  engine, the app and the CLI. Everything else is CADCraft.
+- CADCraft's `main` is merged into `arch3d` regularly; the merge commits are named
+  `upstream-sync-<commit>`. The last one is in `git log --grep upstream-sync`.
+- Everything below the line is CADCraft's own README, refreshed on every sync.
+
+## Licence
+
+Like CADCraft, arch3d is dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at
+your option. Third-party assets and their licences are listed in [ATTRIBUTION.md](ATTRIBUTION.md).
 
 ---
 

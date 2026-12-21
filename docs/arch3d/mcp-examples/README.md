@@ -1,6 +1,6 @@
 # MCP Examples
 
-These JSONL files are example sessions for agents using the CADCraft MCP server. Each file is a sequence of JSON-RPC 2.0 requests that can be replayed with `cadcraft-cli mcp < FILE.jsonl`.
+These JSONL files are example sessions for agents using the CADCraft MCP server. Each file is a sequence of JSON-RPC 2.0 requests that can be replayed with `cadcraft-cli mcp --headless < FILE.jsonl` from the repository's root.
 
 ## Topics
 
@@ -21,10 +21,12 @@ These JSONL files are example sessions for agents using the CADCraft MCP server.
 To replay a session, run:
 
 ```sh
-cadcraft-cli mcp < docs/arch3d/mcp-examples/01-walls-and-openings.jsonl
+cadcraft-cli mcp --headless < docs/arch3d/mcp-examples/01-walls-and-openings.jsonl
 ```
 
-Ensure you are in a directory where the output files (e.g., `house.dxf`) can be written. The `examples/` directory should be accessible relative to the working directory for the detection example.
+Run it from the repository's root: the sessions write their files (such as `house.dxf`) into the current folder, and the detection example reads `examples/`.
+
+A session confined with `--automation-read-root` and `--automation-write-root`, as an agent's should be, refuses the commands whose files the roots cannot check yet (`render`, `render.ladder`, `sunstudy`, `look`, `illuminance`, `terrain`, `lightfixture`, `lightfixture.edit`, `plant.species` and the `library` commands), so examples 07, 09, 10 and 11 stop partway there. The other seven run confined, for example `cadcraft-cli mcp --headless --automation-read-root . --automation-write-root .`.
 
 ## Tools Used
 

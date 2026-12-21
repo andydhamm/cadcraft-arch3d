@@ -5,10 +5,18 @@ floors, levels, roofs, stairs, railings and decks live on the `Drawing` as arch 
 audit and round-trip through DXF with everything else. From that one model it builds the plan symbols, the 3D
 model, elevations, sections and sheets. Arch objects are in metres.
 
+- [GETTING-STARTED.md](GETTING-STARTED.md) — build, a first house, rendering and agents, step by step;
 - [USER-GUIDE.md](USER-GUIDE.md) — how to use it, with examples you can run;
-- [DESIGN.md](DESIGN.md) — the design log: decisions, crate layout, what each phase built and what is next.
+- [FEATURES.md](FEATURES.md) — every arch3d command, by menu;
+- [DESIGN.md](DESIGN.md) — the design log: decisions, crate layout, what each phase built and what is next;
+- [HOW-IT-IS-BUILT.md](HOW-IT-IS-BUILT.md) — the model swarm that writes the code, and upstream syncs.
 
 ## Commands by phase
+
+The first eight phases built the core; the table below lists what each added. Phases 9 to 31
+(terrain, lighting, exports, the library, electrical, interiors, plan views, schedules, photoreal
+stills, the Home Design workspace, the scripted guide, catalogs and opening types) are in
+[DESIGN.md](DESIGN.md), and [FEATURES.md](FEATURES.md) lists all 145 commands as they are today.
 
 Every command is a `CommandSpec` in `crates/engine/src/cmd/arch/` (plus the shared plot commands), reachable
 from the Architecture menu, from `execute` / `command_line` and from the CLI as
@@ -23,7 +31,7 @@ from the Architecture menu, from `execute` / `command_line` and from the CLI as
 | 5 | Stairs, railings and decks | `stair`, `railing`, `deck` |
 | 6 | The 3D view: sun and shadows, display styles, saved cameras, walkthrough, 3D picking | `sun`, `camera`, `walkthrough`, `pick3d` |
 | 7 | Linked elevation and section views, placed on sheets and plotted | `elevation`, `section`, `view.delete`, `viewsheet` (then `exportpdf` / `plot`) |
-| 8 | Detecting walls, openings and rooms in plain linework (a plan drawn without arch objects), reviewed and accepted as arch objects | `archdetect` (being built) |
+| 8 | Detecting walls, openings and rooms in plain linework (a plan drawn without arch objects), reviewed and accepted as arch objects | `archdetect` |
 
 ## Command line
 
@@ -33,7 +41,8 @@ cadcraft-cli render IN.dxf OUT.png [--camera SPEC] [--style STYLE] [--sun SPEC] 
 cadcraft-cli convert IN.dxf OUT.glb
 ```
 
-`render --adapter fallback` uses the software renderer, so it works without a GPU.
+`render --adapter fallback` uses a software adapter instead of a GPU when the system has one (on Linux,
+Mesa's lavapipe).
 
 ## Crate map
 

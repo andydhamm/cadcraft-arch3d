@@ -1,0 +1,234 @@
+# arch3d feature map
+
+Every arch3d command, grouped as the **Architecture** menu groups them. Each one runs from the
+menu or tool set in the desktop app, from the app's command line, from `cadcraft-cli run --cmd
+'<id> <json>'`, and over MCP. The JSON form never opens a dialog.
+
+`cadcraft-cli commands <text>` prints any command's parameters, for example
+`cadcraft-cli commands roofauto`. This list was taken from that catalog at commit 06c01c639
+(145 commands); the [scripted guide](guide) shows most of them in use.
+
+## Architecture › Walls
+
+| Command | Name | Aliases |
+|---|---|---|
+| `arch.wall.move` | Move Wall |  |
+| `arch.wall.stretch` | Stretch Wall |  |
+| `niche` | Niche |  |
+| `wall` | Wall | `wal` |
+| `wall.split` | Split Wall |  |
+
+## Architecture › Doors and Windows
+
+| Command | Name | Aliases |
+|---|---|---|
+| `door` | Door | `dr` |
+| `garagedoor` | Garage Door | `gd` |
+| `opening.edit` | Edit Opening |  |
+| `window` | Window | `wn` |
+
+## Architecture › Rooms and Levels
+
+| Command | Name | Aliases |
+|---|---|---|
+| `level` | Level |  |
+| `level.edit` | Edit Level |  |
+| `level.show` | Show Level |  |
+| `moldingline` | Molding Line |  |
+| `moldingline.delete` | Delete Molding Line |  |
+| `moldingline.edit` | Edit Molding Line |  |
+| `room` | Room | `rm` |
+| `room.label` | Room Label |  |
+| `room.moldings` | Room Moldings |  |
+| `roomdetect` | Room Detect | `rd` |
+
+## Architecture › Stairs and Railings
+
+| Command | Name | Aliases |
+|---|---|---|
+| `railing` | Railing | `rl` |
+| `stair` | Stair | `st` |
+| `stair.edit` | Edit Stair |  |
+
+## Architecture › Roof and Ceilings
+
+| Command | Name | Aliases |
+|---|---|---|
+| `roofauto` | Roof Automatic (Roof) | `ra` |
+| `roofplane` | Roof Plane (Roof) | `rp` |
+| `soffit` | Soffit |  |
+| `soffit.delete` | Delete Soffit |  |
+| `soffit.edit` | Edit Soffit |  |
+| `tray` | Tray Ceiling |  |
+| `tray.delete` | Delete Tray |  |
+| `tray.edit` | Edit Tray |  |
+| `wall.gable` | Gable End |  |
+
+## Architecture › Foundation and Deck
+
+| Command | Name | Aliases |
+|---|---|---|
+| `deck` | Deck | `dk` |
+| `deck.edit` | Edit Deck |  |
+| `foundation` | Foundation |  |
+| `foundation.delete` | Delete Foundation |  |
+| `foundation.edit` | Edit Foundation |  |
+
+## Architecture › Kitchen and Bath
+
+| Command | Name | Aliases |
+|---|---|---|
+| `backsplash` | Backsplash |  |
+| `backsplash.delete` | Delete Backsplash (Delete) |  |
+| `backsplash.edit` | Edit Backsplash |  |
+| `cabinet` | Cabinet |  |
+| `cabinet.delete` | Delete Cabinet (Delete) |  |
+| `cabinet.edit` | Edit Cabinet |  |
+| `cabinet.face` | Cabinet Face |  |
+| `cabinet.fill` | Fill Cabinet Run |  |
+| `countertop` | Countertop |  |
+| `countertop.delete` | Delete Countertop (Delete) |  |
+| `countertop.detach` | Detach Countertop |  |
+| `countertop.edit` | Edit Countertop |  |
+| `fixture` | Fixture |  |
+| `fixture.delete` | Delete Fixture (Delete) |  |
+| `fixture.edit` | Edit Fixture |  |
+| `fixture.types` | Fixture Types |  |
+
+## Architecture › Electrical and Lighting
+
+| Command | Name | Aliases |
+|---|---|---|
+| `circuit.brightness` | Circuit Brightness (Electrical) |  |
+| `connection` | Connection (Electrical) |  |
+| `connection.delete` | Delete Connection (Electrical) |  |
+| `connection.edit` | Edit Connection (Electrical) |  |
+| `electrical.delete` | Delete Electrical (Electrical) |  |
+| `electrical.edit` | Edit Electrical (Electrical) |  |
+| `illuminance` | Illuminance |  |
+| `lightfixture` | Light Fixture |  |
+| `lightfixture.delete` | Delete Light Fixture |  |
+| `lightfixture.edit` | Edit Light Fixture |  |
+| `lightfixture.types` | Light Fixture Types |  |
+| `lightset` | Light Set |  |
+| `outlet` | Outlet (Electrical) |  |
+| `outlets.auto` | Auto Outlets (Electrical) |  |
+| `switch` | Switch (Electrical) |  |
+| `view.electrical` | Electrical View |  |
+
+## Architecture › Site and Terrain
+
+| Command | Name | Aliases |
+|---|---|---|
+| `plant` | Plant |  |
+| `plant.edit` | Edit Plant |  |
+| `site` | Site Location |  |
+| `terrain` | Terrain |  |
+| `terrain.contours` | Contours |  |
+| `terrain.delete` | Delete Terrain |  |
+| `terrain.modify` | Terrain Modifier |  |
+| `terrain.query` | Terrain Elevation |  |
+| `terrain.volumes` | Cut and Fill |  |
+
+## Architecture › Dimensions and Schedules
+
+| Command | Name | Aliases |
+|---|---|---|
+| `schedule` | Schedule |  |
+| `schedule.delete` | Delete Schedule |  |
+| `schedule.edit` | Edit Schedule |  |
+| `view.dim` | View Dimension |  |
+| `view.note` | View Note |  |
+| `view.note.delete` | Delete View Note |  |
+
+## Architecture › Views and Sheets
+
+| Command | Name | Aliases |
+|---|---|---|
+| `elevation` | Elevation | `elev` |
+| `planview` | New Plan View (Plan Views) |  |
+| `planview.close` | Close Plan View (Plan Views) |  |
+| `planview.delete` | Delete Plan View (Plan Views) |  |
+| `planview.edit` | Edit Plan View (Plan Views) |  |
+| `planview.list` | List Plan Views (Plan Views) |  |
+| `planview.open` | Open Plan View (Plan Views) |  |
+| `project.info` | Project Information |  |
+| `section` | Section | `sect` |
+| `sheet` | Sheet |  |
+| `sheet.delete` | Delete Sheet |  |
+| `sheet.edit` | Edit Sheet |  |
+| `sheet.list` | List Sheets |  |
+| `sheet.open` | Open Sheet |  |
+| `sheetset` | Sheet Set |  |
+| `view.delete` | Delete View |  |
+| `view3d` | 3D View |  |
+| `viewsheet` | View Sheet |  |
+| `walkthrough` | Walkthrough |  |
+
+## Architecture › Render
+
+| Command | Name | Aliases |
+|---|---|---|
+| `backdrop` | Backdrop |  |
+| `build3d` | Build 3D |  |
+| `look` | Render Look |  |
+| `material` | Material |  |
+| `paint.material` | Material Painter |  |
+| `paint.object` | Object Painter |  |
+| `paint.pick` | Material Eyedropper |  |
+| `pick3d` | Pick 3D |  |
+| `render` | Render 3D |  |
+| `render.ladder` | Realism Ladder |  |
+| `sun` | Sun |  |
+| `sunangle` | Sun Angle |  |
+| `sunstudy` | Sun Study |  |
+
+## Architecture › Library
+
+| Command | Name | Aliases |
+|---|---|---|
+| `arch.default` | Set as Default |  |
+| `furnishing.centre` | Center Furnishing |  |
+| `furnishing.delete` | Delete Furnishing |  |
+| `furnishing.edit` | Edit Furnishing |  |
+| `library` | Library |  |
+| `library.add` | Add to User Catalog (User Catalog) |  |
+| `library.copy` | Copy to User Catalog (User Catalog) |  |
+| `library.delete` | Delete Library Item (User Catalog) |  |
+| `library.edit` | Edit Library Item (User Catalog) |  |
+| `library.filter` | Library Filters |  |
+| `library.icon` | Library Icon |  |
+| `library.install` | Install Catalog |  |
+| `library.item` | Library Item |  |
+| `library.local` | Local Catalog |  |
+| `library.place` | Place From Library |  |
+| `library.tag` | Tag Library Item |  |
+| `library.trash` | Library Trash (User Catalog) |  |
+| `material.new` | New Material (User Catalog) |  |
+
+## Architecture › Detect
+
+| Command | Name | Aliases |
+|---|---|---|
+| `archdetect` | Detect from Linework |  |
+
+## Dimension menu (arch3d additions)
+
+| Command | Name | Aliases |
+|---|---|---|
+| `dimauto` | Auto Exterior Dimensions |  |
+| `dimdrive` | Drive Dimension |  |
+
+## Not on a menu: command line, CLI and MCP only
+
+| Command | Name | Aliases |
+|---|---|---|
+| `arch.inspect` | Arch Inspect |  |
+| `arch.opening.move` | Move Opening |  |
+| `arch.sample` | Arch Sample |  |
+| `camera` | Camera |  |
+| `camera.orbit` | Orbit Camera |  |
+| `camera.reset` | Reset Camera |  |
+| `camera.update` | Update Camera |  |
+| `denoiser.info` | Denoiser Info |  |
+| `plant.species` | Plant Species |  |

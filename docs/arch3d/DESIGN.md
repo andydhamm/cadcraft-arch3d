@@ -980,7 +980,7 @@ Wave 1 (no deps): the four data segments, the four tools, the attribution table.
 
 ## Phase 31 plan
 
-## Phase 31: doors, windows and cabinets know what they are (planned by the operator, 12-16)
+## Phase 31: doors, windows and cabinets know what they are (planned by the operator 12-16; merged by 12-20)
 
 Why: an elevation drew a double-hung window with a double door's swing lines because `swing_lines` searched the style
 for "double" (operator hotfix 18e5863d4). About a dozen places decided what an opening is from words in its style.
