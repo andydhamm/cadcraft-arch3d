@@ -14,6 +14,8 @@ cadcraft-color = { workspace = true }
 cadcraft-doc = { workspace = true }
 cadcraft-arch = { workspace = true }
 craft-image-codecs = { workspace = true }
+craft-metafile = { workspace = true }
+kurbo = { workspace = true }
 cadcraft-fonts = { workspace = true }
 tiny-skia = { workspace = true }
 lyon_tessellation = { workspace = true }
