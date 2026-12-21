@@ -93,7 +93,8 @@ pub fn sun_position(lat_deg: f64, date: &str, time: &str) -> Option<Sun> {
         }
         let h: u32 = parts[0].parse().ok()?;
         let m: u32 = parts[1].parse().ok()?;
-        if h > 24 || m > 59 {
+        // 24:00 is the end of the day; 24:01 and later are not times.
+        if h > 24 || m > 59 || (h == 24 && m > 0) {
             return None;
         }
         h as f64 + (m as f64) / 60.0
@@ -126,13 +127,8 @@ pub fn sun_position(lat_deg: f64, date: &str, time: &str) -> Option<Sun> {
     let el_rad = sin_el_clamped.asin();
     let elevation_deg = el_rad.to_degrees();
 
-    // Azimuth
-    // az = atan2(sin H, cos H sin lat - tan decl cos lat) + 180
-    // Note: The formula provided in the prompt uses atan2(sin H, ...).
-    // Standard NOAA formula often uses atan2(sin H, cos H * sin lat - tan decl * cos lat)
-    // which yields azimuth from South, then adds 180 to get from North?
-    // Let's follow the prompt strictly:
-    // az = atan2(sin H, cos H sin lat - tan decl cos lat) + 180deg
+    // Azimuth, clockwise from north: the standard formula gives it from south,
+    // az = atan2(sin H, cos H sin lat - tan decl cos lat), so add 180 degrees.
     let cos_h = h_rad.cos();
     let sin_h = h_rad.sin();
     let sin_lat = lat_rad.sin();
