@@ -100,8 +100,10 @@ fn decode_rle_scanlines(data: &[u8], width: usize, height: usize) -> Result<Vec<
                 }
 
                 if count <= 128 {
-                    let lit_len = (width - n).min(count as usize);
-                    if lit_len == 0 {
+                    // A packet that runs past the scanline is corrupt; clamping it would read the
+                    // next packet's header from inside this one's data.
+                    let lit_len = count as usize;
+                    if lit_len > width - n {
                         return Err("HDR RLE literal run exceeds scanline width".to_string());
                     }
                     if pos + lit_len > data.len() {
@@ -113,8 +115,8 @@ fn decode_rle_scanlines(data: &[u8], width: usize, height: usize) -> Result<Vec<
                     pos += lit_len;
                     n += lit_len;
                 } else {
-                    let run_len = (width - n).min((count - 128) as usize);
-                    if run_len == 0 {
+                    let run_len = (count - 128) as usize;
+                    if run_len > width - n {
                         return Err("HDR RLE run exceeds scanline width".to_string());
                     }
                     if pos >= data.len() {
@@ -605,6 +607,29 @@ mod tests {
         assert_eq!(fit_img.width, 0);
         assert_eq!(fit_img.height, 0);
         assert!(fit_img.rgbe.is_empty());
+    }
+
+    /// A one-row, width-3 RLE file whose first channel is the given packet bytes and whose other
+    /// three channels are a valid 3-byte literal each.
+    fn rle_row_with_first_channel(first: &[u8]) -> Vec<u8> {
+        let mut data = Vec::new();
+        data.extend_from_slice(b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 3\n");
+        data.extend_from_slice(&[2, 2, 0, 3]);
+        data.extend_from_slice(first);
+        for _ in 0..3 {
+            data.extend_from_slice(&[3, 1, 2, 3]);
+        }
+        data
+    }
+
+    #[test]
+    fn rle_packets_longer_than_the_scanline_are_refused() {
+        // A literal of 4 in a 3-wide row, and a run of 4.
+        assert!(read_hdr(&rle_row_with_first_channel(&[4, 1, 2, 3, 4])).is_err(), "over-long literal");
+        assert!(read_hdr(&rle_row_with_first_channel(&[128 + 4, 9])).is_err(), "over-long run");
+        // The same rows with packets that fit decode.
+        assert!(read_hdr(&rle_row_with_first_channel(&[3, 1, 2, 3])).is_ok());
+        assert!(read_hdr(&rle_row_with_first_channel(&[128 + 3, 9])).is_ok());
     }
 
     #[test]
