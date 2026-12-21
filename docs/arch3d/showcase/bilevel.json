@@ -124,7 +124,7 @@
   {"cmd": "library.place", "params": {"item": "washing-machine", "at": [2.0, 4.0], "level": "Lower"}},
   {"cmd": "library.place", "params": {"item": "wardrobe-hanging", "at": [15.0, 13.0], "level": "Lower"}},
   {"cmd": "library.place", "params": {"item": "sofa-futon", "at": [12.0, 10.0], "level": "Lower"}},
-  {"cmd": "library.place", "params": {"item": "table-dining-150", "at": [13.5, 17.5], "level": "Lower"}},
+  {"cmd": "library.place", "params": {"item": "table-dining-150", "at": [13.5, 17.5], "level": "Lower", "elevation": 2.7}},
   {"cmd": "lightfixture", "params": {"room": "r3", "rows": 2, "cols": 2}},
   {"cmd": "lightfixture", "params": {"room": "r4", "rows": 2, "cols": 2}},
   {"cmd": "lightfixture", "params": {"room": "r2", "rows": 2, "cols": 1}},
