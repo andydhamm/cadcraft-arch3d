@@ -98,7 +98,7 @@ pub fn translate_wall(model: &mut ArchModel, id: ArchId, delta: Vec2) -> Result<
                 if !other_dir.is_finite() || other_dir == Vec2::ZERO || (other_dir.dot(new_dir)).abs() > 1.0 - 1e-6 {
                     continue;
                 }
-                for (point, field) in [(other.start, "start"), (other.end, "end")] {
+                for (point, far, is_start) in [(other.start, other.end, true), (other.end, other.start, false)] {
                     let v = point - old_start;
                     let t = v.dot(old_dir);
                     if !(t > 1e-6 && t < (old_end - old_start).len() - 1e-6) {
@@ -108,13 +108,17 @@ pub fn translate_wall(model: &mut ArchModel, id: ArchId, delta: Vec2) -> Result<
                     if off.len() > 1e-6 {
                         continue;
                     }
-                    let pivot = new_w.start + new_dir * t;
+                    // The neighbour keeps its own axis: its end goes to where that axis meets the
+                    // moved wall's new centre line.
+                    let Some((pivot, _, _)) = cadcraft_geom::line_line_infinite(far, point, new_w.start, new_w.end) else {
+                        continue;
+                    };
                     let pos = clone.walls.iter().position(|w| w.id == other.id).ok_or_else(|| format!("wall {} missing", other.id))?;
                     let mut shifted = clone.walls[pos].clone();
-                    match field {
-                        "start" => shifted.start = pivot,
-                        "end" => shifted.end = pivot,
-                        _ => unreachable!(),
+                    if is_start {
+                        shifted.start = pivot;
+                    } else {
+                        shifted.end = pivot;
                     }
                     if shifted.start.dist(shifted.end) < cadcraft_doc::arch::MIN_WALL_LENGTH {
                         return Err(format!("wall {} would collapse", other.id));
@@ -280,6 +284,25 @@ mod tests {
         assert!((model.wall(a).unwrap().start.x - 2.0).abs() < 1e-6);
         assert!((model.wall(a).unwrap().end.x - 12.0).abs() < 1e-6);
         assert!((model.wall(b).unwrap().start.x - 12.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_slanted_t_neighbour_keeps_its_direction_when_its_wall_moves() {
+        let mut model = ArchModel::default();
+        let a = model.push_wall(wall(Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0)));
+        // A 45-degree stub whose start sits on wall a's centre line.
+        let c = model.push_wall(wall(Vec2::new(5.0, 0.0), Vec2::new(8.0, 3.0)));
+        let before = (model.wall(c).unwrap().end - model.wall(c).unwrap().start).normalized();
+
+        // Away from the stub's far end, then along wall a's own length.
+        for delta in [Vec2::new(0.0, 1.0), Vec2::new(2.0, 0.0)] {
+            translate_wall(&mut model, a, delta).unwrap();
+            let (wa, wc) = (model.wall(a).unwrap(), model.wall(c).unwrap());
+            let after = (wc.end - wc.start).normalized();
+            assert!(after.dot(before) > 1.0 - 1e-9, "the stub keeps its direction after {delta:?}");
+            let on_a = (wc.start - wa.start).cross((wa.end - wa.start).normalized()).abs();
+            assert!(on_a < 1e-9, "the stub still meets wall a's centre line after {delta:?}");
+        }
     }
 
     #[test]
