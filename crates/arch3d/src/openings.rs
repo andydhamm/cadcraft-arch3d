@@ -33,8 +33,9 @@ fn band_offset(off: f64, depth: f64, wall_t: f64) -> f64 {
 /// Thickness of a glass pane, in metres.
 const GLASS_T: f64 = 0.006;
 
-/// The gap (metres) between two neighbouring leaves of one door.
-pub const DOOR_LEAF_GAP: f64 = 0.006;
+/// The gap (metres) between two neighbouring leaves of one door: the model's own constant, so the
+/// plan and the 3D leaves cannot drift apart.
+pub use cadcraft_doc::arch::DOOR_LEAF_GAP;
 
 /// The depth gap (metres) between the two tracks of a sliding door.
 pub const SLIDING_TRACK_GAP: f64 = 0.01;
