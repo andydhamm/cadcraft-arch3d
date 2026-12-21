@@ -112,7 +112,7 @@ mod tests {
         m.push_electrical(ElectricalDevice { kind: ElectricalKind::Duplex, offset: 1.5, side: WallSide::Left, ..Default::default() });
         let sw = m.push_electrical(ElectricalDevice { kind: ElectricalKind::Dimmer, offset: 2.5, side: WallSide::Left, ..Default::default() });
         m.lights.push(LightFixture::new(ArchId(0), "Pot", Vec2::new(1.0, 2.0)));
-        m.connections.push(Connection { id: ArchId(4), from: sw, to: vec![ArchId(0)], bulge: 0.3 });
+        m.connections.push(Connection::new(ArchId(4), sw, vec![ArchId(0)], 0.3));
         m
     }
 
@@ -189,7 +189,7 @@ mod tests {
         m.push_wall(Wall::new(Vec2::new(0., 0.), Vec2::new(6., 0.), 0.2));
         let sw = m.push_electrical(ElectricalDevice { kind: ElectricalKind::Dimmer, offset: 2.5, side: WallSide::Left, ..Default::default() });
         m.lights.push(LightFixture::new(ArchId(0), "Pot", Vec2::new(1.0, 2.0)));
-        m.connections.push(Connection { id: ArchId(4), from: sw, to: vec![ArchId(0)], bulge: f64::NAN });
+        m.connections.push(Connection::new(ArchId(4), sw, vec![ArchId(0)], f64::NAN));
         let p = proxy_electrical_entities(&m);
         let arcs: Vec<_> = p.iter().filter(|(_, _, t)| t.iter().any(|t| t.code == 42)).collect();
         assert!(arcs.is_empty(), "connection with NaN bulge should be skipped");
@@ -242,7 +242,7 @@ mod tests {
         m.levels.push(Level { index: 0, ..Default::default() });
         m.push_wall(Wall::new(Vec2::new(0., 0.), Vec2::new(6., 0.), 0.2));
         let sw = m.push_electrical(ElectricalDevice { kind: ElectricalKind::Dimmer, offset: 2.5, side: WallSide::Left, ..Default::default() });
-        m.connections.push(Connection { id: ArchId(4), from: sw, to: vec![ArchId(0)], bulge: 0.2 });
+        m.connections.push(Connection::new(ArchId(4), sw, vec![ArchId(0)], 0.2));
         let p = proxy_electrical_entities(&m);
         let arcs: Vec<_> = p.iter().filter(|(_, _, t)| t.iter().any(|t| t.code == 42)).collect();
         assert!(arcs.is_empty(), "connection to missing light should be skipped");
@@ -263,7 +263,7 @@ mod tests {
         m.lights.push(LightFixture::new(ArchId(0), "Pot", Vec2::new(1.0, 2.0)));
         m.lights.push(LightFixture::new(ArchId(1), "Pot", Vec2::new(2.0, 2.0)));
         m.lights.push(LightFixture::new(ArchId(2), "Pot", Vec2::new(3.0, 2.0)));
-        m.connections.push(Connection { id: ArchId(4), from: sw, to: vec![ArchId(0), ArchId(1), ArchId(2)], bulge: 0.2 });
+        m.connections.push(Connection::new(ArchId(4), sw, vec![ArchId(0), ArchId(1), ArchId(2)], 0.2));
         let p = proxy_electrical_entities(&m);
         let arcs: Vec<_> = p.iter().filter(|(_, _, t)| t.iter().any(|t| t.code == 42)).collect();
         assert_eq!(arcs.len(), 3, "one proxy arc per light");
@@ -276,7 +276,7 @@ mod tests {
         m.push_wall(Wall::new(Vec2::new(0., 0.), Vec2::new(6., 0.), 0.2));
         let sw = m.push_electrical(ElectricalDevice { kind: ElectricalKind::Dimmer, offset: 2.5, side: WallSide::Left, ..Default::default() });
         m.lights.push(LightFixture::new(ArchId(0), "Pot", Vec2::new(1.0, 2.0)));
-        m.connections.push(Connection { id: ArchId(4), from: sw, to: vec![ArchId(0), ArchId(0), ArchId(0)], bulge: 0.2 });
+        m.connections.push(Connection::new(ArchId(4), sw, vec![ArchId(0), ArchId(0), ArchId(0)], 0.2));
         let p = proxy_electrical_entities(&m);
         let arcs: Vec<_> = p.iter().filter(|(_, _, t)| t.iter().any(|t| t.code == 42)).collect();
         assert_eq!(arcs.len(), 1, "duplicate light ids should dedup to one arc");
@@ -306,7 +306,7 @@ mod tests {
         m.push_wall(Wall::new(Vec2::new(0., 0.), Vec2::new(6., 0.), 0.2));
         let sw = m.push_electrical(ElectricalDevice { kind: ElectricalKind::Dimmer, offset: 1.5, side: WallSide::Left, ..Default::default() });
         m.lights.push(LightFixture::new(ArchId(0), "Pot", Vec2::new(1.5, 0.1)));
-        m.connections.push(Connection { id: ArchId(4), from: sw, to: vec![ArchId(0)], bulge: 0.2 });
+        m.connections.push(Connection::new(ArchId(4), sw, vec![ArchId(0)], 0.2));
         let p = proxy_electrical_entities(&m);
         let arcs: Vec<_> = p.iter().filter(|(_, _, t)| t.iter().any(|t| t.code == 42)).collect();
         assert!(arcs.is_empty(), "coincident switch and light should be skipped");

@@ -685,9 +685,7 @@ fn viewsheet_viewports_lie_on_the_sheet_in_imperial_and_metric_drawings() {
         for i in 0..2 {
             s.doc_mut().unwrap().arch.views.push(make_view(i, &format!("v{i}"), 50.0, 11.2, 5.7));
         }
-        let res = s
-            .execute("viewsheet", &json!({"name": "S", "views": ["v0", "v1"], "paper": paper, "landscape": true}))
-            .unwrap();
+        let res = s.execute("viewsheet", &json!({"name": "S", "views": ["v0", "v1"], "paper": paper, "landscape": true})).unwrap();
         let doc = s.doc().unwrap();
         let layout = doc.layouts.iter().find(|l| l.name == "S").unwrap();
         let unit_mm = cadcraft_render::paper::page_unit_mm(doc, &layout.page);

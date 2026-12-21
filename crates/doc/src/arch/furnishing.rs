@@ -213,6 +213,11 @@ pub struct ImageRgba {
 }
 
 impl ImageRgba {
+    /// An RGBA image from its size and bytes.
+    pub fn new(width: u32, height: u32, rgba: Vec<u8>) -> Self {
+        ImageRgba { width, height, rgba }
+    }
+
     /// Mean colour (sRGB bytes, rounded); black when empty or invalid.
     pub fn mean_srgb(&self) -> [u8; 3] {
         let mut sum = [0u64; 3];
@@ -262,6 +267,13 @@ pub struct SymbolPart {
     pub texture: Option<u32>,
 }
 
+impl SymbolPart {
+    /// A symbol part from its geometry.
+    pub fn new(name: String, positions: Vec<[f32; 3]>, normals: Vec<[f32; 3]>, uvs: Vec<[f32; 2]>, indices: Vec<u32>) -> Self {
+        SymbolPart { name, positions, normals, uvs, indices, ..Default::default() }
+    }
+}
+
 /// An imported symbol mesh, Z up, bottom-centred.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct SymbolMesh {
@@ -274,6 +286,11 @@ pub struct SymbolMesh {
 }
 
 impl SymbolMesh {
+    /// A symbol mesh from its key, parts and textures.
+    pub fn new(key: String, parts: Vec<SymbolPart>, textures: Vec<ImageRgba>) -> Self {
+        SymbolMesh { key, parts, textures }
+    }
+
     /// Max minus min over all parts; zeros when empty.
     pub fn extents(&self) -> [f64; 3] {
         let mut lo = [f64::INFINITY; 3];

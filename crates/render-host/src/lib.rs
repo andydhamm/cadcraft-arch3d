@@ -18,11 +18,11 @@ use cadcraft_render3d::final_render::render_final_with;
 use cadcraft_render3d::light::Light;
 use cadcraft_render3d::lights::DEFAULT_EXPOSURE;
 use cadcraft_render3d::look::lighting_for;
+use cadcraft_render3d::offscreen::Style;
 use cadcraft_render3d::offscreen::{Offscreen, RenderOptions, png_rgba};
 use cadcraft_render3d::pathtrace::cache;
 use cadcraft_render3d::pathtrace::{CacheOutcome, ComputeGpu, Exposure, Furnace, PathOptions, irradiance, luminance, request_compute};
 use cadcraft_render3d::{Lighting, Scene3d, render_final};
-use cadcraft_render3d::offscreen::Style;
 use serde_json::{Value, json};
 
 mod photo;

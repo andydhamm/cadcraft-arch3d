@@ -242,20 +242,6 @@ fn rank_line(dir: Option<Vec2>, line_dir: Vec2) -> Option<usize> {
     }
 }
 
-fn wall_vec(w: &Wall, idx: usize) -> Option<Vec<Vec2>> {
-    let dir = crate::wall::wall_dir(w)?;
-    let perp = dir.perp();
-    let half = w.thickness / 2.0;
-    let origin = w.start + perp * half;
-    let points = match idx {
-        0 => vec![w.start + perp * half, w.end + perp * half],
-        1 => vec![w.start - perp * half, w.end - perp * half],
-        _ => vec![w.start, w.end],
-    };
-    let _ = origin;
-    Some(points)
-}
-
 /// Find the closest architectural feature (handle, feature, along) under `p`.
 pub fn find_feature(model: &ArchModel, p: Vec2, dir: Option<Vec2>) -> Option<(Handle, ArchFeature, f64)> {
     if !p.is_finite() || dir.is_some_and(|d| !d.is_finite()) {

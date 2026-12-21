@@ -753,13 +753,7 @@ mod tests {
             arch.levels.clear();
             arch.levels.push(Level { name: "Level 1".into(), ..Default::default() });
             arch.levels.push(Level { index: 1, name: "Level 2".into(), elevation: 2.7, ..Default::default() });
-            arch.walls.push(Wall {
-                start: Vec2::new(0.0, 0.0),
-                end: Vec2::new(10.0, 0.0),
-                base_level: 0,
-                top_level: Some(1),
-                ..Default::default()
-            });
+            arch.walls.push(Wall { start: Vec2::new(0.0, 0.0), end: Vec2::new(10.0, 0.0), base_level: 0, top_level: Some(1), ..Default::default() });
             arch.rooms.push(cadcraft_doc::arch::Room { level: 1, ..Default::default() });
             arch.stairs.push(cadcraft_doc::arch::Stair { from_level: 0, to_level: 1, ..Default::default() });
             arch.plan_level = Some(1);

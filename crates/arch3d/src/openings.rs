@@ -2701,7 +2701,10 @@ mod tests {
             assert!(wood.triangle_count() > parts.len() * 12, "{leaf:?}: the leaf is stiles and rails, not one slab");
             let b = wood.bounds();
             for axis in 0..3 {
-                assert!((b.min[axis] - slab.min[axis]).abs() < 1e-4 && (b.max[axis] - slab.max[axis]).abs() < 1e-4, "{leaf:?}: axis {axis} outline moved");
+                assert!(
+                    (b.min[axis] - slab.min[axis]).abs() < 1e-4 && (b.max[axis] - slab.max[axis]).abs() < 1e-4,
+                    "{leaf:?}: axis {axis} outline moved"
+                );
             }
             for m in &meshes {
                 assert!(m.is_manifold(), "{leaf:?}: {} is not a closed solid", m.material);

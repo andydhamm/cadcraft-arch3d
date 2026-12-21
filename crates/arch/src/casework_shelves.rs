@@ -3,7 +3,6 @@
 use cadcraft_doc::arch::{Cabinet, Fronts, MAX_SHELVES};
 
 const SHELF_THICKNESS: f64 = 0.019;
-const EPS: f64 = 1e-6;
 
 pub fn shelf_count(c: &Cabinet) -> u32 {
     if let Some(n) = c.shelves {

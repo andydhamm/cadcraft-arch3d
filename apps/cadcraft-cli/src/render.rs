@@ -924,10 +924,6 @@ mod tests {
             parse_sun("  lat = 51.05 , date = 2026-06-21 , time = solar-noon  "),
             Some((Some(51.05), "2026-06-21".to_string(), "solar-noon".to_string()))
         );
-        // Trailing comma should be tolerated (empty token after split is skipped by filter).
-        // Actually, parse_sun doesn't filter empty tokens, so a trailing comma produces an
-        // empty token that fails split_once('='). This is a real edge case.
-        // Let's verify the current behavior: trailing comma should fail.
         assert!(parse_sun("lat=51.05,date=2026-06-21,time=solar-noon,").is_none(), "trailing comma should fail");
         // But extra whitespace around the comma is fine.
         assert_eq!(parse_sun("lat=51.05, date=2026-06-21, time=solar-noon"), Some((Some(51.05), "2026-06-21".to_string(), "solar-noon".to_string())));
