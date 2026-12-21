@@ -53,7 +53,7 @@ pub(crate) fn inspect_wall_types(model: &ArchModel, out: &mut serde_json::Map<St
                     "upperThickness": s.upper_thickness,
                 })
             });
-            let obj = row.as_object_mut().unwrap();
+            let Some(obj) = row.as_object_mut() else { continue };
             obj.insert("glass".to_string(), json!(is_glass_type(&wall.wall_type) && wall.split.is_none()));
             obj.insert("split".to_string(), split.unwrap_or(Value::Null));
         }
@@ -84,7 +84,7 @@ fn run_wall_split(s: &mut Session, p: &Value) -> Result<Value> {
             return Ok(json!({ "wall": id.to_string(), "split": null, "thickness": thickness }));
         }
         Some(v) if v.as_f64().is_some_and(|x| x.is_finite()) => {
-            let height = v.as_f64().unwrap();
+            let height = v.as_f64().unwrap_or_default(); // the guard checked it is finite
             let max_span = wall.height;
             if !(height >= 0.1 && height <= max_span - 0.1) {
                 return Err(bad("wall.split", format!("`height` must be in [0.1, {}] metres", (max_span - 0.1).max(0.0))));

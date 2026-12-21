@@ -290,7 +290,7 @@ pub fn parse(bytes: &[u8]) -> Result<Vec<Tensor>, String> {
         let bytes_per_elem = match type_char {
             'h' => 2,
             'f' => 4,
-            _ => unreachable!(),
+            other => return Err(format!("tensor '{name}' has unsupported type '{other}'")),
         };
         let total_data_bytes = total_elements.checked_mul(bytes_per_elem as u64).ok_or_else(|| format!("tensor '{name}' data size overflows"))?;
         let end = data_offset.checked_add(total_data_bytes as usize).ok_or_else(|| format!("tensor '{name}' data range overflows the file"))?;
@@ -319,7 +319,7 @@ pub fn parse(bytes: &[u8]) -> Result<Vec<Tensor>, String> {
                     data.push(f32::from_bits(word));
                 }
             }
-            _ => unreachable!(),
+            other => return Err(format!("tensor '{name}' has unsupported type '{other}'")),
         }
 
         if data.len() != total_elements as usize {

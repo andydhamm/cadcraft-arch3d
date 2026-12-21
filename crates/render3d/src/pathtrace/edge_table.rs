@@ -159,7 +159,8 @@ pub(super) fn fill(scene: &mut GpuScene, frame: &mut GpuFrame, opts: &PathOption
             match opts.edges {
                 EdgeMode::Radius(r) => frame.photo_f[0] = r as f32,
                 EdgeMode::PerMaterial => frame.photo_f[0] = -1.0,
-                EdgeMode::Off => unreachable!(),
+                // Not reached: the table is only built when edges are on.
+                EdgeMode::Off => {}
             }
         }
     }

@@ -78,14 +78,14 @@ pub(crate) fn wall_meshes(i: &WallIn) -> Option<Vec<Mesh>> {
         return None;
     }
 
-    if split.is_none() {
+    let Some(split) = split else {
         let mut mesh = wall_base_mesh_span(i, i.span?)?;
         mesh.material = "glass-wall".to_string();
         return Some(vec![mesh]);
-    }
+    };
 
     let (base, top) = i.span?;
-    let split_height = split.unwrap().height;
+    let split_height = split.height;
     let lower_top = base + split_height;
     let mut out = Vec::new();
     let mut lower_in = i.clone();
@@ -103,7 +103,7 @@ pub(crate) fn wall_meshes(i: &WallIn) -> Option<Vec<Mesh>> {
         out.extend(crate::niche::back_skins(wall, &lower_in.openings, (base, lower_top)));
     }
 
-    let upper = if is_glass_type(&split.unwrap().upper) { "glass-wall" } else { "wall" };
+    let upper = if is_glass_type(&split.upper) { "glass-wall" } else { "wall" };
     if let Some(mesh) = upper_mesh(i, base, lower_top, top, upper) {
         out.push(mesh);
     }

@@ -6,7 +6,7 @@ pub(crate) fn inspect_room_finishes(model: &ArchModel, out: &mut JsonMap<String,
         return;
     };
     for (row, room) in rooms.iter_mut().zip(model.rooms.iter()) {
-        let mut obj = row.as_object_mut().unwrap();
+        let Some(obj) = row.as_object_mut() else { continue };
         let f = cadcraft_arch::room_finish::template(room.room_type);
         obj.insert(
             "typeFinishes".to_string(),

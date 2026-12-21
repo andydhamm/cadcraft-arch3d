@@ -531,10 +531,9 @@ impl StairM {
             return Ok(Step::Continue);
         };
         let default_from = Self::default_from_level(s).unwrap_or_else(|| "Level 0".to_string());
-        let default_to = Self::default_to_level(s);
-        if default_to.is_none() {
+        let Some(default_to) = Self::default_to_level(s) else {
             return Self::no_higher_level(s);
-        }
+        };
         let mut m = serde_json::Map::new();
         m.insert("start".into(), json!([start.x, start.y]));
         m.insert("direction".into(), json!(direction));
@@ -542,7 +541,7 @@ impl StairM {
             m.insert("width".into(), json!(w));
         }
         m.insert("fromLevel".into(), json!(self.from_level.clone().unwrap_or_else(|| default_from.clone())));
-        m.insert("toLevel".into(), json!(self.to_level.clone().unwrap_or_else(|| default_to.clone().unwrap())));
+        m.insert("toLevel".into(), json!(self.to_level.clone().unwrap_or(default_to)));
         s.execute("stair", &Value::Object(m)).map(|_| Step::Done)
     }
 

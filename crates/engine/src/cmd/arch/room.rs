@@ -472,9 +472,10 @@ fn run_room(s: &mut Session, p: &Value) -> Result<Value> {
     } else {
         Vec::new()
     };
+    let new_poly = room.polygon.clone();
     let id = d.arch.push_room(room);
     if room_type == RoomType::OpenBelow {
-        let Some(ip) = cadcraft_geom::region::interior_point(&d.arch.rooms.last().unwrap().polygon) else {
+        let Some(ip) = cadcraft_geom::region::interior_point(&new_poly) else {
             cadcraft_arch::area::refresh_areas(&mut d.arch);
             d.touch_arch();
             return Ok(json!({
@@ -495,7 +496,6 @@ fn run_room(s: &mut Session, p: &Value) -> Result<Value> {
                 && cadcraft_geom::point_in_polygon(&r.polygon, ip)
                 && !r.holes.iter().any(|h| h.len() >= 3 && cadcraft_geom::point_in_polygon(h, ip))
         }) {
-            let new_poly = d.arch.rooms.last().unwrap().polygon.clone();
             let host = &mut d.arch.rooms[host_idx];
             if !host.holes.iter().any(|h| same_ring_vertices(h, &new_poly)) {
                 host.holes.push(new_poly);

@@ -187,10 +187,11 @@ pub fn run_level(s: &mut Session, p: &Value) -> Result<Value, crate::EngineError
         if let Some(v) = p.get("structure") {
             new_level.structure = parse_finite_range(v, 0.05, 1.5, "level: structure must be between 0.05 and 1.5 m")?;
         }
+        let reply = level_reply(&new_level);
         let mut doc = s.doc_mut()?;
         doc.arch.levels.push(new_level);
         doc.touch_arch();
-        return Ok(level_reply(doc.arch.levels.last().unwrap()));
+        return Ok(reply);
     }
 
     if let Some(above_ref) = above {
@@ -226,10 +227,11 @@ pub fn run_level(s: &mut Session, p: &Value) -> Result<Value, crate::EngineError
         if let Some(v) = p.get("structure") {
             new_level.structure = parse_finite_range(v, 0.05, 1.5, "level: structure must be between 0.05 and 1.5 m")?;
         }
+        let reply = level_reply(&new_level);
         let mut doc = s.doc_mut()?;
         doc.arch.levels.push(new_level);
         doc.touch_arch();
-        return Ok(level_reply(doc.arch.levels.last().unwrap()));
+        return Ok(reply);
     }
 
     if let Some(below_ref) = below {

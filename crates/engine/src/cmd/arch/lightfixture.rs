@@ -361,8 +361,15 @@ fn run_lightfixture(session: &mut Session, params: &Value) -> Result<Value> {
     let ies = read_ies_param("lightfixture", params)?;
     let mut fixtures = Vec::new();
     let mut next_id = doc.arch.next_light_id;
-    for pos in grid_positions(&doc.arch.rooms.iter().find(|r| r.id == room_id).unwrap().polygon, rows, cols) {
-        let mut fixture = fixture_from_params(&doc, pos, doc.arch.rooms.iter().find(|r| r.id == room_id).unwrap().level, params, &ies)?;
+    let (polygon, room_level) = doc
+        .arch
+        .rooms
+        .iter()
+        .find(|r| r.id == room_id)
+        .map(|r| (r.polygon.clone(), r.level))
+        .ok_or_else(|| bad("lightfixture", format!("unknown room `{room_label}`")))?;
+    for pos in grid_positions(&polygon, rows, cols) {
+        let mut fixture = fixture_from_params(&doc, pos, room_level, params, &ies)?;
         fixture.id = ArchId(next_id);
         check_fixture("lightfixture", &fixture)?;
         fixtures.push(fixture);

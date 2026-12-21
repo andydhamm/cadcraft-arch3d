@@ -104,7 +104,8 @@ fn segment_bays(path: &[Vec2], posts: &[Vec2]) -> Vec<(Vec2, Vec2)> {
         if local.len() < 2 {
             continue;
         }
-        local.sort_by(|left, right| left.0.partial_cmp(&right.0).unwrap());
+        // total_cmp: a NaN post position sorts last instead of panicking.
+        local.sort_by(|left, right| left.0.total_cmp(&right.0));
         for win in local.windows(2) {
             let u0 = win[0].0;
             let u1 = win[1].0;

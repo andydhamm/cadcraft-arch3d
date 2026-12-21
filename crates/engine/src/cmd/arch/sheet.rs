@@ -63,11 +63,9 @@ pub fn run_viewsheet(s: &mut Session, params: &Value) -> Result<Value> {
             return Err(EngineError::Other(format!("view {v_name} has an invalid scale: {}", view.scale)));
         }
 
-        let bounds_opt = view.bounds();
-        if bounds_opt.is_none() {
+        let Some(bounds) = view.bounds() else {
             return Err(EngineError::Other(format!("view {v_name} has invalid bounds")));
-        }
-        let bounds = bounds_opt.unwrap(); // Safe due to check above
+        };
 
         // bounds is [min_x, min_y, max_x, max_y]
         let min_x = bounds[0];

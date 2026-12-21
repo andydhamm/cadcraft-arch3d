@@ -333,7 +333,10 @@ fn parse_create_tray(cmd: &str, model: &ArchModel, p: &Value) -> Result<Tray> {
         return Ok(t);
     }
 
-    let polygon = parse_ring(cmd, p.get("polygon").unwrap())?;
+    let Some(raw) = p.get("polygon") else {
+        return Err(bad(cmd, "exactly one of `room`, `tray` or `polygon` is required"));
+    };
+    let polygon = parse_ring(cmd, raw)?;
     let level = parse_level(cmd, model, p.get("level").unwrap_or(&Value::Number(0.into())))?;
     let room = room_for_polygon(model, level, &polygon).ok_or_else(|| bad(cmd, "the tray polygon does not sit in a room on that level"))?;
     t.room = room.id;
