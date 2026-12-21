@@ -306,7 +306,7 @@ fn export_inner(s: &mut Session, p: &Value) -> Result<Value> {
     } else {
         // Name the writer's file after the target so internal references (the OBJ's MTL) match.
         let hook_name = path.and_then(|p| std::path::Path::new(p).file_name()).map_or_else(|| file.clone(), |n| n.to_string_lossy().to_string());
-        super::file::write_noted(hooks, s.doc()?, &hook_name).map_err(|e| bad("export", e))?
+        super::file::write_noted(hooks, s.doc()?, &hook_name, background).map_err(|e| bad("export", e))?
     };
     let folder = path.and_then(super::file::new_folder);
     let mut r = match path {
