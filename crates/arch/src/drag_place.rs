@@ -537,7 +537,8 @@ pub fn drop_casework_object(model: &ArchModel, level: usize, size: [f64; 2], at:
 
     if let Some((wall_id, face_normal, dist)) = nearest_wall_face_point(model, level, at) {
         if dist <= BACK_SNAP {
-            let target_rot_rad = face_normal.x.atan2(-face_normal.y);
+            // Casework stores the centre of its back edge and faces local +y, so align +y with the face normal.
+            let target_rot_rad = (-face_normal.x).atan2(face_normal.y);
             final_rot = target_rot_rad.to_degrees();
             if final_rot < 0.0 {
                 final_rot += 360.0;
