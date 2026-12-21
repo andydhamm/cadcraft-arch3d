@@ -117,7 +117,7 @@ pub fn schedule_labels(model: &ArchModel, level: Option<u32>, show: RoomLabelSho
             continue;
         }
         let handle = cabinet_handle(cabinet.id);
-        let number_at = cabinet.position + Vec2::new(0.0, cabinet.depth / 2.0).rotate(cabinet.rotation);
+        let number_at = cabinet.position + Vec2::new(0.0, cabinet.depth / 2.0).rotate(cabinet.rotation.to_radians());
 
         // Schedule number
         if show.numbers {
@@ -330,7 +330,7 @@ mod tests {
     #[test]
     fn cabinet_rotation_affects_label_position() {
         let mut model = test_model();
-        model.cabinets[0].rotation = std::f64::consts::FRAC_PI_2;
+        model.cabinets[0].rotation = 90.0; // degrees, like every Cabinet rotation
         let mut out = PlanAnnotation::default();
         let show = RoomLabelShow { numbers: true, ..Default::default() };
         schedule_labels(&model, None, show, &mut out);
@@ -640,7 +640,7 @@ mod tests {
     #[test]
     fn cabinet_mark_stays_drawing_down_when_both_tags_are_on() {
         let mut model = test_model();
-        model.cabinets[0].rotation = std::f64::consts::FRAC_PI_2;
+        model.cabinets[0].rotation = 90.0; // degrees, like every Cabinet rotation
         let mut out = PlanAnnotation::default();
         schedule_labels(&model, None, RoomLabelShow { numbers: true, marks: true, ..Default::default() }, &mut out);
 
@@ -956,7 +956,7 @@ mod tests {
     #[test]
     fn a_cabinet_rotated_half_a_turn_tags_its_mark_on_the_far_side() {
         let mut model = test_model();
-        model.cabinets[0].rotation = std::f64::consts::PI;
+        model.cabinets[0].rotation = 180.0; // degrees, like every Cabinet rotation
         let mut marks = PlanAnnotation::default();
         schedule_labels(&model, None, RoomLabelShow { marks: true, ..Default::default() }, &mut marks);
         let mark = marks.labels.iter().find(|l| l.layer == LAYER_CASE_TAG && l.kind == PlanLabelKind::TypeMark).expect("cabinet mark");
