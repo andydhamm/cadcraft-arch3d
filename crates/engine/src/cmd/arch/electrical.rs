@@ -30,22 +30,15 @@ const OUTLET_KINDS: &[ElectricalKind] = &[
 ];
 const SWITCH_KINDS: &[ElectricalKind] = &[ElectricalKind::SinglePole, ElectricalKind::ThreeWay, ElectricalKind::Dimmer];
 
+/// Make the three electrical layers when they are missing, each in its trade colour. A layer
+/// that already exists keeps the colour its owner gave it.
 fn ensure_electrical_layers(doc: &mut cadcraft_doc::Drawing) {
-    if doc.ensure_layer("E-POWR") {
-        let idx = doc.layers.iter_mut().position(|l| l.name.eq_ignore_ascii_case("E-POWR")).unwrap();
-        doc.layers[idx].color = Color::Index(1);
-    }
-    if doc.ensure_layer("E-LITE") {
-        let idx = doc.layers.iter_mut().position(|l| l.name.eq_ignore_ascii_case("E-LITE")).unwrap();
-        doc.layers[idx].color = Color::Index(2);
-    }
-    doc.ensure_layer("E-COMM");
-    for layer in &mut doc.layers {
-        match layer.name.as_str() {
-            "E-POWR" => layer.color = Color::Index(1),
-            "E-LITE" => layer.color = Color::Index(2),
-            "E-COMM" => layer.color = Color::Index(4),
-            _ => {}
+    for (name, aci) in [("E-POWR", 1), ("E-LITE", 2), ("E-COMM", 4)] {
+        // `ensure_layer` pushes a new layer last.
+        if doc.ensure_layer(name) {
+            if let Some(layer) = doc.layers.last_mut() {
+                layer.color = Color::Index(aci);
+            }
         }
     }
 }
