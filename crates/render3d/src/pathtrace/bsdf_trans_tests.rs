@@ -275,7 +275,10 @@ fn trans_pdf_is_non_negative() {
     }
     let wo = with_cos(0.7);
     let frame = GpuFrame { sun_dir: [wo[0], wo[1], wo[2], 0.0], ..photo_frame() };
-    let out = run_with("trans_pdf_test_main", vec![rough_glass([1.0; 3], 0.3, 0.8)], &probes, frame).expect("run");
+    // `None` only when there is no compute device: skip like the other GPU tests here.
+    let Some(out) = run_with("trans_pdf_test_main", vec![rough_glass([1.0; 3], 0.3, 0.8)], &probes, frame) else {
+        return;
+    };
     for o in &out {
         let pdf = f64::from(o[3]);
         assert!(pdf >= 0.0, "PDF must be non-negative: {pdf}");
