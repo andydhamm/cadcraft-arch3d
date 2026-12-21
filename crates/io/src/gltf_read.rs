@@ -38,7 +38,7 @@ pub fn read_glb(bytes: &[u8]) -> Result<SymbolMesh, String> {
         return Err("the file contains no triangles".into());
     }
     recentre(&mut parts)?;
-    Ok(SymbolMesh { key: fnv1a64_hex(bytes), parts, textures })
+    Ok(SymbolMesh::new(fnv1a64_hex(bytes), parts, textures))
 }
 
 fn u32_at(b: &[u8], at: usize) -> Option<u32> {
@@ -486,20 +486,16 @@ impl<'a> Reader<'a> {
             }
             None => vertex_normals(&positions, &indices),
         };
-        self.parts.push(SymbolPart {
-            name: format!("{mesh}-{pi}"),
-            positions,
-            normals,
-            uvs: match (uvs, texture) {
-                (Some(u), _) => u.chunks_exact(2).map(|c| [c[0], c[1]]).collect(),
-                _ => Vec::new(),
-            },
-            indices,
-            base_color: mat.base_color,
-            metallic: mat.metallic,
-            roughness: mat.roughness,
-            texture,
-        });
+        let part_uvs = match (uvs, texture) {
+            (Some(u), _) => u.chunks_exact(2).map(|c| [c[0], c[1]]).collect(),
+            _ => Vec::new(),
+        };
+        let mut part = SymbolPart::new(format!("{mesh}-{pi}"), positions, normals, part_uvs, indices);
+        part.base_color = mat.base_color;
+        part.metallic = mat.metallic;
+        part.roughness = mat.roughness;
+        part.texture = texture;
+        self.parts.push(part);
         Ok(())
     }
 }

@@ -321,6 +321,13 @@ impl Default for Connection {
     }
 }
 
+impl Connection {
+    /// A connection from `from` to `to` with the given sagitta.
+    pub fn new(id: ArchId, from: ArchId, to: Vec<ArchId>, bulge: f64) -> Self {
+        Connection { id, from, to, bulge }
+    }
+}
+
 /// The state of one light in a light set.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
