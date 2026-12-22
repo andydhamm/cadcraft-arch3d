@@ -17,8 +17,8 @@ pub const UPDATE_APP: craft_update::app::App = craft_update::app::App {
     ..craft_update::suite::CADCRAFT
 };
 
-#[cfg(not(target_arch = "wasm32"))]
 pub mod a11y_tree;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod agents;
 pub mod aliasdlg;
 pub mod animation;
