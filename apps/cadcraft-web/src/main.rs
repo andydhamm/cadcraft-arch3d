@@ -17,6 +17,8 @@ pub mod download;
 #[cfg(target_arch = "wasm32")]
 mod file_providers;
 #[cfg(target_arch = "wasm32")]
+mod fonts;
+#[cfg(target_arch = "wasm32")]
 mod host;
 
 #[cfg(any(target_arch = "wasm32", test))]
@@ -207,6 +209,7 @@ mod web {
                     options,
                     Box::new(move |cc| {
                         cadcraft_ui_egui::framework::install_headless(&cc.egui_ctx);
+                        cadcraft_ui_egui::theme::set_font_fetcher(std::sync::Arc::new(crate::fonts::BrowserFetcher));
                         // Embedded, the host sends the drawing: start on the Start tab, not Drawing1.
                         let layout = cc.storage.and_then(|s| s.get_string(crate::panel_layout::KEY));
                         let session = CadApp::web_start_session(layout.as_deref(), app_bridge.is_some());
