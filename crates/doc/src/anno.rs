@@ -267,10 +267,20 @@ pub fn anno_others(e: &Entity, view: f64, all_visible: bool, budget: &mut usize)
 }
 
 /// `e` as it draws at annotation scale `f` with its position moved `by` there: [`anno_scaled`],
-/// then [`shift_position`].
+/// then [`shift_position`]. A dimension whose text is automatic keeps its stored text position,
+/// so its per-scale offset is measured from the definition point rather than from the automatic
+/// text position.
 pub fn anno_placed(e: &Entity, f: f64, by: Vec2) -> Entity {
     let mut out = anno_scaled(e, f);
-    shift_position(&mut out.kind, by);
+    if let EntityKind::Dimension(d) = &mut out.kind
+        && !d.user_text_pos
+    {
+        d.text_mid = (d.defpt.xy() + by).to3(d.text_mid.z);
+        d.user_text_pos = true;
+        d.block = None;
+    } else {
+        shift_position(&mut out.kind, by);
+    }
     out
 }
 
@@ -387,7 +397,15 @@ impl Drawing {
     /// [`anno_placed`] for drawing and measuring: [`Drawing::anno_scaled`], then [`shift_position`].
     pub fn anno_placed(&self, e: &Entity, f: f64, by: Vec2) -> Entity {
         let mut out = self.anno_scaled(e, f);
-        shift_position(&mut out.kind, by);
+        if let EntityKind::Dimension(d) = &mut out.kind
+            && !d.user_text_pos
+        {
+            d.text_mid = (d.defpt.xy() + by).to3(d.text_mid.z);
+            d.user_text_pos = true;
+            d.block = None;
+        } else {
+            shift_position(&mut out.kind, by);
+        }
         out
     }
     /// The scale named `name` in the drawing's scale list (case-insensitive).
