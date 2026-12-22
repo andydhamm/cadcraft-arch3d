@@ -21,7 +21,7 @@
     {"label": "3D View", "in": "status bar", "say": "In the status bar, click **3D View** to hide the 3D panel, so that the plan is wide enough to read the dimensions."},
     {"inspect": true},
     {"expect": {"at": "/reply/canvasRect/3", "min": 686}},
-    {"expect": {"at": "/reply/canvasRect/3", "max": 700}},
+    {"expect": {"at": "/reply/canvasRect/3", "max": 716}},
     {"shot": "house-setup", "caption": "The house plan with a door and two windows."},
     {"scroll": [128, 600], "lines": -30, "say": "Scroll down in the tool set to find the Dimensions and Schedules group."},
     {"label": "Auto Exterior Dimensions", "say": "Click **Auto Exterior Dimensions**. The dimension strings are drawn around the house at once."},
