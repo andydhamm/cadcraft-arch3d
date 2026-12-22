@@ -811,7 +811,7 @@ pub fn stretch_shown(d: &Drawing, e: &Entity, index: usize, to: Vec2, view: Opti
         return None;
     }
     if cadcraft_doc::is_position_grip(&e.kind, index) {
-        if e.common.anno_scales.len() > 1 {
+        if !e.common.anno_scales.is_empty() {
             let mut out = e.clone();
             out.common.move_at(&scale.name, delta);
             return Some(out);
