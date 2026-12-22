@@ -811,6 +811,8 @@ pub fn stretch_shown(d: &Drawing, e: &Entity, index: usize, to: Vec2, view: Opti
         return None;
     }
     if cadcraft_doc::is_position_grip(&e.kind, index) {
+        // A position grip moves the object at the scale it shows at only when it supports
+        // several; with one scale the move belongs to the object itself.
         if e.common.anno_scales.len() > 1 {
             let mut out = e.clone();
             out.common.move_at(&scale.name, delta);
