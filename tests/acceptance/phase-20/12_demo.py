@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # The phase-20 demo. (A) docs/arch3d/showcase/phase-20-demo.json, a small two-level house replayed with
-# `cadcraft-cli run --commands`: plan views for every level (floor plan, electrical, reflected ceiling), the Roof Plan
+# `cadcraft-cli run --cmd-file`: plan views for every level (floor plan, electrical, reflected ceiling), the Roof Plan
 # and Site, dimensioned automatically; every view exports non-blank and draws what it should (its layer colours: the
 # furniture #13579b and dimensions #108040 in the floor plan, power #c02060 in electrical, ceiling #2468ac and no
 # furniture in the reflected ceiling with the Bedroom's suspended 2.17 and the Level 2 tray's height, roof annotation
@@ -36,7 +36,7 @@ def replay(files, extra, what):
     """Every step of `files` (in order), then `extra`; a refusal or a panic fails."""
     args = cli_args('run') + ['--metric']
     for f in files:
-        args += ['--commands', f]
+        args += ['--cmd-file', f]
     for c in extra:
         args += ['--cmd', c]
     env = dict(os.environ)

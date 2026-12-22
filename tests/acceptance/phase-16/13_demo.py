@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# The phase-16 demo (docs/arch3d/showcase/phase-16-demo.json, replayed by `cadcraft-cli run --commands`): a small house
+# The phase-16 demo (docs/arch3d/showcase/phase-16-demo.json, replayed by `cadcraft-cli run --cmd-file`): a small house
 # with a vaulted living room (its ceiling above 3 m inside), a tray in the dining room (2.7 at its centre), soffits over
 # the kitchen wall cabinets (at least three, bottom at their 2.134 m tops), a suspended utility ceiling (three layers,
 # finished at 2.1713), footings under every exterior wall on grade and a concrete basement (two foundations: the
@@ -30,7 +30,7 @@ tmp = tempfile.mkdtemp()
 
 def replay(extra, what):
     """The demo's steps, then `extra`: every step runs (a refusal or a panic fails)."""
-    args = cli_args('run') + ['--metric', '--commands', DEMO]
+    args = cli_args('run') + ['--metric', '--cmd-file', DEMO]
     for c in extra:
         args += ['--cmd', c]
     env = dict(os.environ)

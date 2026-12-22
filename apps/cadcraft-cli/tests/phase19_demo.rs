@@ -604,7 +604,7 @@ fn phase19_demo_dusk_light_set_brightens_the_house() {
     };
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_cadcraft-cli"))
         .env("CADCRAFT_RENDER_ADAPTER", "fallback")
-        .args(["run", "--metric", "--commands"])
+        .args(["run", "--metric", "--cmd-file"])
         .arg(demo_path())
         .args(["--cmd", &render(None, &dusk_png), "--cmd", &render(Some("Day"), &dark_png)])
         .output()

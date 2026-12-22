@@ -28,7 +28,7 @@ for f in FILES:
 
 args = cli_args('run') + ['--metric']
 for f in FILES:
-    args += ['--commands', f]
+    args += ['--cmd-file', f]
 for c in [INSPECT21, cmd('plot', {"sheets": "all", "path": pdf_path})]:
     args += ['--cmd', c]
 env = dict(os.environ)

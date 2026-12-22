@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# The showcase house (docs/arch3d/showcase/bilevel.json, replayed by `cadcraft-cli run --commands`): a split-entry bi-level
+# The showcase house (docs/arch3d/showcase/bilevel.json, replayed by `cadcraft-cli run --cmd-file`): a split-entry bi-level
 # with the front door on a landing between the lower and main levels, the lower level a basement and the main level above
 # grade, at least 371.6 m² (4,000 sq ft) above grade; every room furnished, the kitchen and full baths equipped, every
 # bedroom a bed, no surface on its default material, lights, switches and connections in every room, outlets meeting the
@@ -23,7 +23,7 @@ exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'p15lib.inc')
 INSPECT10 = cmd('arch.inspect', {"walls": True, "rooms": True, "levels": True, "cabinets": True, "fixtures": True,
                                  "furnishings": True, "surfaces": True, "electrical": True, "lights": True,
                                  "lightSets": True, "stairs": True, "site": True, "openings": True, "roofs": True})
-out = subprocess.run(cli_args('run') + ['--metric', '--commands', SHOWCASE, '--cmd', INSPECT10], capture_output=True, text=True,
+out = subprocess.run(cli_args('run') + ['--metric', '--cmd-file', SHOWCASE, '--cmd', INSPECT10], capture_output=True, text=True,
                      timeout=1800, env=dict(os.environ, CADCRAFT_LIBRARY_USER_DIR=tempfile.mkdtemp()))
 if out.returncode != 0 or errors(out.stderr):
     fail(f"bilevel.json replays without an error (exit {out.returncode}): {errors(out.stderr)[:3]} {out.stderr[-400:]}")

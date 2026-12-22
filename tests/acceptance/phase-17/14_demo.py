@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# The phase-17 demo. (1) docs/arch3d/showcase/phase-17-demo.json (replayed by `cadcraft-cli run --commands`): a small
+# The phase-17 demo. (1) docs/arch3d/showcase/phase-17-demo.json (replayed by `cadcraft-cli run --cmd-file`): a small
 # two-storey house whose stair sits on its well with two automatic side railings and is drawn with the full symbol in
 # both plans (solid and dashed nosing lines, a break line and UP below; DN above), a rear deck framed (a ledger, at
 # least 9 joists, posts) and railed, at least three gridded windows, one with a round top, a fixed sidelight; its two

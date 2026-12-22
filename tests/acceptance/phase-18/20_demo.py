@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# The phase-18 demo. (1) docs/arch3d/showcase/phase-18-demo.json (replayed by `cadcraft-cli run --commands`): a small
+# The phase-18 demo. (1) docs/arch3d/showcase/phase-18-demo.json (replayed by `cadcraft-cli run --cmd-file`): a small
 # house whose kitchen has an island counter detached with a seating overhang (its area exceeds the detached area by 0.3
 # times the moved edge's length) and a waterfall end, a backsplash, a corner cabinet with one counter round the corner,
 # at least two fillers, crown on a wall cabinet, an open-shelf cabinet and a wall oven on a tall cabinet's face; two

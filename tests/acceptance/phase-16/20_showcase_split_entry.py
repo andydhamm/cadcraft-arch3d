@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# The reworked showcase house (docs/arch3d/showcase/bilevel.json, replayed by `cadcraft-cli run --commands`) is a real
+# The reworked showcase house (docs/arch3d/showcase/bilevel.json, replayed by `cadcraft-cli run --cmd-file`) is a real
 # split entry (the phase-15 checkpoint, decision 1): the front door's landing sits between the lower and main levels with
 # a half flight up to Main starting at the landing's edge and a half flight down to Lower ending at it; the main floor
 # opens over the landing as an Open Below foyer, so the landing has full headroom (its ceiling at least 2.032 above it);
@@ -21,7 +21,7 @@ NEED = {'plan': 3, 'electrical': 2, 'elevation': 4, 'section': 2, 'camera': 4, '
 
 
 def replay(extra, what):
-    args = cli_args('run') + ['--metric', '--commands', SHOWCASE]
+    args = cli_args('run') + ['--metric', '--cmd-file', SHOWCASE]
     for c in extra:
         args += ['--cmd', c]
     env = dict(os.environ, CADCRAFT_LIBRARY_USER_DIR=tempfile.mkdtemp())

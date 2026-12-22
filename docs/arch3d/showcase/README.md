@@ -176,17 +176,17 @@ Photoreal (phase 22; written only by `render_all.py --full`)
 ## Replay
 
 ```sh
-cadcraft-cli run --metric --commands docs/arch3d/showcase/bilevel.json
+cadcraft-cli run --metric --cmd-file docs/arch3d/showcase/bilevel.json
 ```
 
 Inspect the result:
 
 ```sh
-cadcraft-cli run --metric --commands docs/arch3d/showcase/bilevel.json --cmd 'arch.inspect {"rooms": true, "levels": true}'
+cadcraft-cli run --metric --cmd-file docs/arch3d/showcase/bilevel.json --cmd 'arch.inspect {"rooms": true, "levels": true}'
 ```
 
 `phase-21-showcase.json` adds the full drawing set on top of `bilevel.json` and `phase-20-showcase.json` (schedules, interior elevations and the sheet set); replay the three in order and `plot` the whole set as one PDF:
 
 ```sh
-cadcraft-cli run --metric --commands docs/arch3d/showcase/bilevel.json --commands docs/arch3d/showcase/phase-20-showcase.json --commands docs/arch3d/showcase/phase-21-showcase.json --cmd 'plot {"sheets": "all", "path": "showcase-set.pdf"}'
+cadcraft-cli run --metric --cmd-file docs/arch3d/showcase/bilevel.json --cmd-file docs/arch3d/showcase/phase-20-showcase.json --cmd-file docs/arch3d/showcase/phase-21-showcase.json --cmd 'plot {"sheets": "all", "path": "showcase-set.pdf"}'
 ```

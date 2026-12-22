@@ -8,7 +8,7 @@ fn run_and_stderr(args: &[&str]) -> (i32, String) {
     (code, String::from_utf8_lossy(&err).to_string())
 }
 
-/// A JSON array of `{"cmd": ..., "params": ...}` steps: run it through `cadcraft-cli run --commands`
+/// A JSON array of `{"cmd": ..., "params": ...}` steps: run it through `cadcraft-cli run --cmd-file`
 /// and assert the steps ran in order (a failing step would stop the run, so all steps running
 /// means they were in order).
 #[test]
@@ -24,7 +24,7 @@ fn commands_file_runs_its_steps_in_order() {
         ]"#,
     )
     .unwrap();
-    let (code, _) = run_and_stderr(&["run", "--sample", "--commands", &file.display().to_string()]);
+    let (code, _) = run_and_stderr(&["run", "--sample", "--cmd-file", &file.display().to_string()]);
     assert_eq!(code, 0, "commands file with valid steps should run without error");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -44,7 +44,7 @@ fn a_bad_commands_file_names_the_step() {
         ]"#,
     )
     .unwrap();
-    let (code, stderr) = run_and_stderr(&["run", "--sample", "--commands", &file.display().to_string()]);
+    let (code, stderr) = run_and_stderr(&["run", "--sample", "--cmd-file", &file.display().to_string()]);
     assert_eq!(code, 2, "a commands file with a bad step should be a usage error (exit 2)");
     assert!(stderr.contains("step 0"), "error should name the offending step index: {stderr}");
     let _ = std::fs::remove_dir_all(&dir);
@@ -57,7 +57,7 @@ fn empty_commands_file_runs_no_steps() {
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("empty.json");
     std::fs::write(&file, "[]").unwrap();
-    let (code, _) = run_and_stderr(&["run", "--sample", "--commands", &file.display().to_string()]);
+    let (code, _) = run_and_stderr(&["run", "--sample", "--cmd-file", &file.display().to_string()]);
     assert_eq!(code, 0, "an empty commands file should run without error");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -69,7 +69,7 @@ fn non_string_cmd_is_refused() {
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("nonstr.json");
     std::fs::write(&file, r#"[{"cmd": 123}]"#).unwrap();
-    let (code, stderr) = run_and_stderr(&["run", "--sample", "--commands", &file.display().to_string()]);
+    let (code, stderr) = run_and_stderr(&["run", "--sample", "--cmd-file", &file.display().to_string()]);
     assert_eq!(code, 2, "non-string cmd should be a usage error");
     assert!(stderr.contains("step 0"), "error should name the step: {stderr}");
     assert!(stderr.contains("string"), "error should mention string: {stderr}");
@@ -83,7 +83,7 @@ fn non_object_step_is_refused() {
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("nonobj.json");
     std::fs::write(&file, r#"[{"cmd": "circle"}, "not an object"]"#).unwrap();
-    let (code, stderr) = run_and_stderr(&["run", "--sample", "--commands", &file.display().to_string()]);
+    let (code, stderr) = run_and_stderr(&["run", "--sample", "--cmd-file", &file.display().to_string()]);
     assert_eq!(code, 2, "non-object step should be a usage error");
     assert!(stderr.contains("step 1"), "error should name step 1: {stderr}");
     let _ = std::fs::remove_dir_all(&dir);
@@ -92,7 +92,7 @@ fn non_object_step_is_refused() {
 /// A missing commands file is refused with a readable error.
 #[test]
 fn missing_commands_file_is_refused() {
-    let (code, stderr) = run_and_stderr(&["run", "--sample", "--commands", "/nonexistent/file.json"]);
+    let (code, stderr) = run_and_stderr(&["run", "--sample", "--cmd-file", "/nonexistent/file.json"]);
     assert_eq!(code, 2, "missing file should be a usage error");
     assert!(stderr.contains("can't read"), "error should mention reading: {stderr}");
 }
@@ -104,7 +104,7 @@ fn non_json_commands_file_is_refused() {
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("notjson.json");
     std::fs::write(&file, "this is not json").unwrap();
-    let (code, stderr) = run_and_stderr(&["run", "--sample", "--commands", &file.display().to_string()]);
+    let (code, stderr) = run_and_stderr(&["run", "--sample", "--cmd-file", &file.display().to_string()]);
     assert_eq!(code, 2, "non-JSON file should be a usage error");
     assert!(stderr.contains("not valid JSON"), "error should mention JSON: {stderr}");
     let _ = std::fs::remove_dir_all(&dir);
@@ -117,13 +117,13 @@ fn non_array_commands_file_is_refused() {
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("notarr.json");
     std::fs::write(&file, r#"{"cmd": "circle"}"#).unwrap();
-    let (code, stderr) = run_and_stderr(&["run", "--sample", "--commands", &file.display().to_string()]);
+    let (code, stderr) = run_and_stderr(&["run", "--sample", "--cmd-file", &file.display().to_string()]);
     assert_eq!(code, 2, "non-array file should be a usage error");
     assert!(stderr.contains("not a JSON array"), "error should mention array: {stderr}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Multiple `--commands` flags run in command-line order, interleaved with `--cmd` steps.
+/// Multiple `--cmd-file` flags run in command-line order, interleaved with `--cmd` steps.
 #[test]
 fn multiple_commands_files_run_in_order() {
     let dir = std::env::temp_dir().join(format!("cadcraft-cli-cmds-multi-{}", std::process::id()));
@@ -135,11 +135,11 @@ fn multiple_commands_files_run_in_order() {
     let (code, _) = run_and_stderr(&[
         "run",
         "--sample",
-        "--commands",
+        "--cmd-file",
         &f1.display().to_string(),
         "--cmd",
         "circle {\"center\": [5, 5], \"radius\": 1}",
-        "--commands",
+        "--cmd-file",
         &f2.display().to_string(),
     ]);
     assert_eq!(code, 0, "multiple commands files should run without error");
@@ -153,7 +153,7 @@ fn missing_params_defaults_to_empty_object() {
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("noparams.json");
     std::fs::write(&file, r#"[{"cmd": "circle"}]"#).unwrap();
-    let (code, stderr) = run_and_stderr(&["run", "--sample", "--commands", &file.display().to_string()]);
+    let (code, stderr) = run_and_stderr(&["run", "--sample", "--cmd-file", &file.display().to_string()]);
     // circle without center/radius fails at the command level, not parsing level
     assert_eq!(code, 1, "parsing should succeed; the command itself fails for missing params");
     assert!(stderr.contains("error:"), "should be an engine error: {stderr}");

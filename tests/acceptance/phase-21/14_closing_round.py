@@ -20,7 +20,7 @@
 # (4) `cadcraft-cli run` with several steps defers regenerating elevations and sections, and saves the same views as
 #     running the steps one at a time: an elevation and a section created before a door and two windows are added
 #     hold, in the saved DXF (proxy linework on A-ELEV, A-SECT and A-SECT-MCUT) and in arch.inspect after reopening
-#     it, exactly the lines of the drawing built one step per run, whether the steps come from --commands or --cmd;
+#     it, exactly the lines of the drawing built one step per run, whether the steps come from --cmd-file or --cmd;
 #     a reading arch.inspect in the same run sees them too. The drawing saved before the door and windows has fewer
 #     lines, so a stale view would show.
 # (5) The showcase house (docs/arch3d/showcase/bilevel.json, then phase-20-showcase.json and phase-21-showcase.json,
@@ -289,11 +289,11 @@ script = os.path.join(tmp, 'house.json')
 with open(script, 'w', encoding='utf-8') as f:
     json.dump([{"cmd": c, "params": p} for c, p in STEPS], f)
 P4 = {k: os.path.join(tmp, f'views-{k}.dxf') for k in ('commands', 'cmds')}
-live = view_lines(inspected(replay_file(script, [VIEWS], "(4) the steps from --commands, then arch.inspect")))
-p = subprocess.run(cli_args('run') + ['--metric', '--commands', script, '--save', P4['commands']], capture_output=True,
+live = view_lines(inspected(replay_file(script, [VIEWS], "(4) the steps from --cmd-file, then arch.inspect")))
+p = subprocess.run(cli_args('run') + ['--metric', '--cmd-file', script, '--save', P4['commands']], capture_output=True,
                    text=True, timeout=900)
 if p.returncode != 0 or errors(p.stderr) or 'panicked' in p.stderr:
-    fail(f"(4) run --commands --save is refused (exit {p.returncode}): {errors(p.stderr)[:3] or p.stderr[-400:]}")
+    fail(f"(4) run --cmd-file --save is refused (exit {p.returncode}): {errors(p.stderr)[:3] or p.stderr[-400:]}")
 run_ok([cmd(c, q) for c, q in STEPS], "(4) the steps as --cmd", save=P4['cmds'])
 single = []
 for i, (c, q) in enumerate(STEPS):                       # one step per run, each on the drawing the last run saved
@@ -313,7 +313,7 @@ if early_proxies == want_proxies or early_views == want_views \
     fail(f"(4) the views grow when the door and windows are added (a stale view would be seen): "
          f"{ {k: len(v) for k, v in early_views.items()} } then { {k: len(v) for k, v in want_views.items()} }")
 if live != want_views:
-    fail(f"(4) arch.inspect at the end of a --commands run sees the views one step per run gives: "
+    fail(f"(4) arch.inspect at the end of a --cmd-file run sees the views one step per run gives: "
          f"{ {k: len(v) for k, v in live.items()} } against { {k: len(v) for k, v in want_views.items()} }")
 for k in ('commands', 'cmds'):
     got_proxies, got_views = saved_views(P4[k])
@@ -323,7 +323,7 @@ for k in ('commands', 'cmds'):
     if got_proxies != want_proxies:
         fail(f"(4) the drawing saved by one run of all the steps (--{k}) carries the same view linework as one step per "
              f"run: { {n: len(v) for n, v in got_proxies.items()} } against { {n: len(v) for n, v in want_proxies.items()} }")
-print(f"ok: (4) --commands, --cmd and one step per run save the same views: "
+print(f"ok: (4) --cmd-file, --cmd and one step per run save the same views: "
       f"{ {k: len(v) for k, v in want_views.items()} } lines, { {k: len(v) for k, v in want_proxies.items()} } in the DXF "
       f"(before the door and windows: { {k: len(v) for k, v in early_views.items()} })")
 
@@ -343,7 +343,7 @@ ENTRY_VIEWS = [("Entry Floor Plan", "Floor Plan"), ("Entry Electrical", "Electri
                ("Entry Reflected Ceiling", "Reflected Ceiling")]
 args = cli_args('run') + ['--metric']
 for f in FILES:
-    args += ['--commands', f]
+    args += ['--cmd-file', f]
 for c in [INSPECT5, cmd('build3d', {"probe": PROBES}), cmd('build3d', {"ceiling": MAIN_PTS, "level": "Main"}),
           cmd('build3d', {"ceiling": LOWER_PTS, "level": "Lower"}),
           cmd('pick3d', {"camera": "overview", "size": [320, 240], "pixel": [160, 120]}),

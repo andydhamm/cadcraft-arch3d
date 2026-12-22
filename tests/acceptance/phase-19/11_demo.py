@@ -1,4 +1,4 @@
-# The phase-19 demo (docs/arch3d/showcase/phase-19-demo.json, replayed by `cadcraft-cli run --commands`): a house at
+# The phase-19 demo (docs/arch3d/showcase/phase-19-demo.json, replayed by `cadcraft-cli run --cmd-file`): a house at
 # dusk (twilight sky, windows and strip lights lit, ground to the horizon), at noon under the CC-0 HDRI, and a floor
 # overview with the cutaway, each from its own saved camera with its own look. Every step is accepted; the drawing saved
 # as DXF renders each camera; each image has content; the dusk camera's sun angle lies in twilight (0..-6 degrees), its
@@ -22,7 +22,7 @@ if not isinstance(steps, list) or not steps or not all(
     fail("phase-19-demo.json is a non-empty JSON array of {\"cmd\", \"params\"} steps")
 tmp = tempfile.mkdtemp()
 dxf = os.path.join(tmp, 'demo.dxf')
-args = cli_args('run') + ['--metric', '--commands', DEMO, '--cmd', cmd('arch.inspect', {"cameras": True, "sunAngles": True,
+args = cli_args('run') + ['--metric', '--cmd-file', DEMO, '--cmd', cmd('arch.inspect', {"cameras": True, "sunAngles": True,
                                                                                        "lights": True}), '--save', dxf]
 env = dict(os.environ)
 env.setdefault('CADCRAFT_RENDER_ADAPTER', 'fallback')

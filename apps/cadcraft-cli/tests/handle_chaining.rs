@@ -42,6 +42,34 @@ fn viewport_set_after_mview_uses_the_returned_handle() {
     assert_eq!(vp[0]["scale"].as_f64(), Some(1.0), "{set}");
 }
 
+/// A `--commands` file's entries share the same `{last}` handle chain as `--cmd` steps.
+#[test]
+fn commands_file_entries_keep_last_handle_chaining() {
+    let dir = std::env::temp_dir().join(format!("cadcraft-cli-commands-last-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let path = dir.join("cmds.json");
+    let commands = serde_json::json!([
+        {"command": "layout.set", "params": {"name": "Layout1"}},
+        {"command": "mview", "params": {"p1": [20, 20], "p2": [200, 150]}},
+        {"command": "viewport.set", "params": {"handle": "{last}", "scale": 1}}
+    ]);
+    std::fs::write(&path, serde_json::to_string_pretty(&commands).unwrap()).unwrap();
+    let out = run(&["run", "--metric", "--commands", path.to_str().unwrap()]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "exit {:?}\nstdout: {stdout}\nstderr: {stderr}", out.status);
+    let mview = stdout.lines().find(|l| l.contains("\"viewports\"")).unwrap_or_else(|| panic!("no mview result in {stdout:?}"));
+    let created: serde_json::Value = serde_json::from_str(mview).expect("mview result is JSON");
+    let handle = created["viewports"].as_array().and_then(|a| a.first()).and_then(|h| h.as_str()).expect("a viewport handle");
+    assert!(handle.eq_ignore_ascii_case("100"), "{mview}");
+    let set = stdout.lines().find(|l| l.contains("\"viewHeight\"")).unwrap_or_else(|| panic!("no viewport.set result in {stdout:?}"));
+    let vp: serde_json::Value = serde_json::from_str(set).expect("viewport.set result is JSON");
+    assert_eq!(vp[0]["handle"].as_str(), Some(handle), "viewport.set changed the viewport `{handle}`: {set}");
+    assert_eq!(vp[0]["scale"].as_f64(), Some(1.0), "{set}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// `{last}` with no handle to fill in is a clear error, not the token reaching the command.
 #[test]
 fn last_without_an_earlier_handle_is_an_error() {
@@ -225,7 +253,7 @@ fn ordinary_values_are_not_placeholders() {
 }
 
 /// Writes the phase-1 house commands (wall, elevation, door, two windows) to a JSON
-/// `--commands` file and returns the path.
+/// `--cmd-file` file and returns the path.
 fn write_house_commands(path: &std::path::Path) {
     std::fs::write(
         path,
@@ -252,7 +280,7 @@ fn view_line_count(stdout: &str, view_name: &str) -> usize {
     view["lines"].as_array().map(|a| a.len()).unwrap_or_default()
 }
 
-/// `--commands` replayed with views deferred still gives fresh lines when a reading
+/// `--cmd-file` replayed with views deferred still gives fresh lines when a reading
 /// `arch.inspect` follows; the South elevation carries the door and both windows.
 #[test]
 fn run_commands_with_views_gives_the_same_drawing_as_before() {
@@ -260,7 +288,7 @@ fn run_commands_with_views_gives_the_same_drawing_as_before() {
     std::fs::create_dir_all(&dir).expect("temp dir");
     let cmds = dir.join("house.json");
     write_house_commands(&cmds);
-    let out = run(&["run", "--metric", "--commands", cmds.to_str().expect("commands path"), "--cmd", r#"arch.inspect {"views": true}"#]);
+    let out = run(&["run", "--metric", "--cmd-file", cmds.to_str().expect("commands path"), "--cmd", r#"arch.inspect {"views": true}"#]);
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "exit {:?}\nstdout: {stdout}\nstderr: {stderr}", out.status);
@@ -269,7 +297,7 @@ fn run_commands_with_views_gives_the_same_drawing_as_before() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The catch-up before `--save` writes fresh views: a drawing saved from a `--commands` run
+/// The catch-up before `--save` writes fresh views: a drawing saved from a `--cmd-file` run
 /// inspects to the same South-view line count as a run that saved nothing.
 #[test]
 fn run_defers_views_but_saves_them_fresh() {
@@ -278,7 +306,7 @@ fn run_defers_views_but_saves_them_fresh() {
     let cmds = dir.join("house.json");
     write_house_commands(&cmds);
     let out_dxf = dir.join("house.dxf");
-    let out = run(&["run", "--metric", "--commands", cmds.to_str().expect("commands path"), "--save", out_dxf.to_str().expect("dxf path")]);
+    let out = run(&["run", "--metric", "--cmd-file", cmds.to_str().expect("commands path"), "--save", out_dxf.to_str().expect("dxf path")]);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "exit {:?}\nstderr: {stderr}", out.status);
     let out2 = run(&["run", "--metric", "--cmd", r#"arch.inspect {"views": true}"#, out_dxf.to_str().expect("dxf path")]);
@@ -290,7 +318,7 @@ fn run_defers_views_but_saves_them_fresh() {
     std::fs::create_dir_all(&fresh_dir).expect("temp dir");
     let cmds2 = fresh_dir.join("house.json");
     write_house_commands(&cmds2);
-    let out3 = run(&["run", "--metric", "--commands", cmds2.to_str().expect("commands path"), "--cmd", r#"arch.inspect {"views": true}"#]);
+    let out3 = run(&["run", "--metric", "--cmd-file", cmds2.to_str().expect("commands path"), "--cmd", r#"arch.inspect {"views": true}"#]);
     let stdout3 = String::from_utf8_lossy(&out3.stdout);
     let fresh = view_line_count(&stdout3, "South");
     assert_eq!(saved, fresh, "saved view lines {saved} != fresh {fresh}");
@@ -309,7 +337,7 @@ fn run_script_steps_do_not_defer() {
     let out = run(&[
         "run",
         "--metric",
-        "--commands",
+        "--cmd-file",
         cmds.to_str().expect("commands path"),
         "--script",
         r#"entities {"type":"LINE"}
@@ -333,7 +361,7 @@ fn run_export_triggers_view_catchup() {
     let cmds = dir.join("house.json");
     write_house_commands(&cmds);
     let out_dxf = dir.join("house-export.dxf");
-    let out = run(&["run", "--metric", "--commands", cmds.to_str().expect("commands path"), "--export", out_dxf.to_str().expect("dxf path")]);
+    let out = run(&["run", "--metric", "--cmd-file", cmds.to_str().expect("commands path"), "--export", out_dxf.to_str().expect("dxf path")]);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "exit {:?}\nstderr: {stderr}", out.status);
     let out2 = run(&["run", "--metric", "--cmd", r#"arch.inspect {"views": true}"#, out_dxf.to_str().expect("dxf path")]);
@@ -345,7 +373,7 @@ fn run_export_triggers_view_catchup() {
     std::fs::create_dir_all(&fresh_dir).expect("temp dir");
     let cmds2 = fresh_dir.join("house.json");
     write_house_commands(&cmds2);
-    let out3 = run(&["run", "--metric", "--commands", cmds2.to_str().expect("commands path"), "--cmd", r#"arch.inspect {"views": true}"#]);
+    let out3 = run(&["run", "--metric", "--cmd-file", cmds2.to_str().expect("commands path"), "--cmd", r#"arch.inspect {"views": true}"#]);
     let stdout3 = String::from_utf8_lossy(&out3.stdout);
     let fresh = view_line_count(&stdout3, "South");
     assert_eq!(exported, fresh, "exported view lines {exported} != fresh {fresh}");
@@ -374,7 +402,7 @@ fn run_reading_command_between_build_steps_regenerates() {
 "#,
     )
     .expect("write commands file");
-    let out = run(&["run", "--metric", "--commands", cmds.to_str().expect("commands path")]);
+    let out = run(&["run", "--metric", "--cmd-file", cmds.to_str().expect("commands path")]);
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "exit {:?}\nstdout: {stdout}\nstderr: {stderr}", out.status);
@@ -403,7 +431,7 @@ fn run_failing_command_still_catches_up_before_save() {
     let out = run(&[
         "run",
         "--metric",
-        "--commands",
+        "--cmd-file",
         cmds.to_str().expect("commands path"),
         "--cmd",
         r#"door {"wall": "w999", "offset": 3.0, "width": 0.9}"#,
@@ -423,7 +451,7 @@ fn run_failing_command_still_catches_up_before_save() {
     std::fs::create_dir_all(&fresh_dir).expect("temp dir");
     let cmds2 = fresh_dir.join("house.json");
     write_house_commands(&cmds2);
-    let out3 = run(&["run", "--metric", "--commands", cmds2.to_str().expect("commands path"), "--cmd", r#"arch.inspect {"views": true}"#]);
+    let out3 = run(&["run", "--metric", "--cmd-file", cmds2.to_str().expect("commands path"), "--cmd", r#"arch.inspect {"views": true}"#]);
     let stdout3 = String::from_utf8_lossy(&out3.stdout);
     let fresh = view_line_count(&stdout3, "South");
     assert_eq!(saved, fresh, "saved view lines {saved} != fresh {fresh}");

@@ -48,14 +48,14 @@ script and saves it:
 
 ```sh
 cargo run --release -p cadcraft-cli -- run --metric \
-  --commands docs/arch3d/showcase/bilevel.json --save showcase.dxf
+  --cmd-file docs/arch3d/showcase/bilevel.json --save showcase.dxf
 ```
 
 Open `showcase.dxf` in the app, or ask the model about itself:
 
 ```sh
 cargo run --release -p cadcraft-cli -- run --metric \
-  --commands docs/arch3d/showcase/bilevel.json \
+  --cmd-file docs/arch3d/showcase/bilevel.json \
   --cmd 'arch.inspect {"rooms": true, "levels": true}'
 ```
 

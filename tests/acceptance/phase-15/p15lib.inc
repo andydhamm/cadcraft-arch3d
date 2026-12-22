@@ -37,7 +37,7 @@
 #   furnishing, fixture and light rows gain "room" (the room holding their centre on their level, or null);
 #   {"stairs": true} -> "stairs": [{"id", "fromLevel", "toLevel", "rise"}] (level indices);
 #   {"site": true} -> "site": {"paths": [{"id", "kind": "road"|"driveway"|"sidewalk"|"bed"}], "plants": [{"id", "species", "form": "tree"|"shrub"|...}]}
-#   cadcraft-cli run --commands FILE.json  (a JSON array of {"cmd": id, "params": {...}}, run like --cmd steps)
+#   cadcraft-cli run --cmd-file FILE.json  (a JSON array of {"cmd": id, "params": {...}}, run like --cmd steps)
 import math, os, json, tempfile, subprocess
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'phase-14', 'p14lib.inc')).read())
 

@@ -82,7 +82,7 @@ class RenderAll(unittest.TestCase):
         rows = [r for r in ra.plan(LEVELS, VIEWS, SHEETS, True) if r[1] == 'replay']
         self.assertEqual(len(rows), 1)
         args = rows[0][3]
-        names = [os.path.basename(a) for i, a in enumerate(args) if i and args[i - 1] == '--commands']
+        names = [os.path.basename(a) for i, a in enumerate(args) if i and args[i - 1] == '--cmd-file']
         self.assertEqual(names, ['bilevel.json', 'phase-20-showcase.json', 'phase-21-showcase.json'])
         self.assertEqual(args[-2:], ['--save', 'set.dxf'])
         self.assertEqual(rows[0][0], 'set.dxf')

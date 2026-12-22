@@ -246,8 +246,8 @@ def steps_of(path):
 
 
 def replay_file18(path, extra, what, timeout=1800):
-    """`cadcraft-cli run --metric --commands path`, then the `extra` --cmd steps; a refusal or a panic fails."""
-    args = cli_args('run') + ['--metric', '--commands', path]
+    """`cadcraft-cli run --metric --cmd-file path`, then the `extra` --cmd steps; a refusal or a panic fails."""
+    args = cli_args('run') + ['--metric', '--cmd-file', path]
     for c in extra:
         args += ['--cmd', c]
     env = dict(os.environ)

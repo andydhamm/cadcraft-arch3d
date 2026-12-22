@@ -292,7 +292,7 @@ def plan(levels, views, sheets, with_set, size=(960, 720), spp=64, with_photo=Fa
     # photo.dxf, then, per photoreal camera, its ladder (8 rungs + a contact sheet in a folder)
     # and its 1920x1080 final.
     if with_photo:
-        replay_photo = ['--commands', SCRIPT, '--commands', PHOTO_SCRIPT, '--save', 'photo.dxf']
+        replay_photo = ['--cmd-file', SCRIPT, '--cmd-file', PHOTO_SCRIPT, '--save', 'photo.dxf']
         add('photo.dxf', 'replay', 'photo', replay_photo)
         for cam, folder in zip(PHOTO_CAMERA_NAMES, PHOTO_FOLDERS):
             ladder_dir = f'ladder-{folder}'
@@ -300,9 +300,9 @@ def plan(levels, views, sheets, with_set, size=(960, 720), spp=64, with_photo=Fa
         for cam, folder in zip(PHOTO_CAMERA_NAMES, PHOTO_FOLDERS):
             f = file_name('photoreal', folder, '.png')
             add(f, 'photoreal', cam, [('render', {'camera': cam, 'size': [1920, 1080], 'out': f})])
-    replay = ['--commands', SCRIPT]
+    replay = ['--cmd-file', SCRIPT]
     for sp in SET_SCRIPTS:
-        replay += ['--commands', sp]
+        replay += ['--cmd-file', sp]
     add('set.dxf', 'replay', 'set', replay + ['--save', 'set.dxf'])
     for name, kind in lv_rows:
         if kind not in PLAN_LEVEL_KINDS:
@@ -412,7 +412,7 @@ def main(argv):
         script_sha256 = sha256_file(SCRIPT)
         set_scripts = {} if skip_set else {n: sha256_file(f) for n, f in zip(SET_SCRIPT_NAMES, SET_SCRIPTS)}
         photo_script_sha = sha256_file(PHOTO_SCRIPT) if r_photo is not None else None
-        r.run('replay', [], file=False, extra=['--commands', SCRIPT, '--save', dxf])
+        r.run('replay', [], file=False, extra=['--cmd-file', SCRIPT, '--save', dxf])
         if not os.path.exists(dxf):
             raise Step('replay', 'bilevel.dxf was not written')
         insp = inspect_rows(r, {"levels": True, "views": True, "cameras": True})

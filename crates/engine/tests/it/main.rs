@@ -213,12 +213,14 @@ mod refedit_xref;
 mod region;
 mod rename_cmdline;
 mod rename_keeps_extras;
+mod rename_material_plotstyle;
 mod repeated_handles;
 mod revcloud_recognised;
 mod rotate_reference;
 mod rotation_grip_input;
 #[cfg(not(target_arch = "wasm32"))]
 mod save_changed_on_disk;
+mod save_keeps_view;
 mod scale_drag_relative;
 mod scale_factor_field;
 mod scale_offset_z;
