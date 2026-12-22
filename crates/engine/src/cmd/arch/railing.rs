@@ -305,6 +305,7 @@ impl Interactive for RailingM {
             factor: true,
             factor_size: None,
             factor_unit: None,
+            displacement: false,
         }
     }
 

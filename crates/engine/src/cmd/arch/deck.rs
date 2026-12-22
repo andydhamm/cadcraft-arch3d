@@ -334,6 +334,7 @@ impl Interactive for DeckM {
             factor: true,
             factor_size: None,
             factor_unit: None,
+            displacement: false,
         }
     }
 

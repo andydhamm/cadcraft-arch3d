@@ -558,6 +558,7 @@ impl Interactive for RoomM {
             factor: true,
             factor_size: None,
             factor_unit: None,
+            displacement: false,
         }
     }
 

@@ -99,6 +99,7 @@ impl Interactive for WallM {
                 factor: true,
                 factor_size: None,
                 factor_unit: None,
+                displacement: false,
             };
         }
 
@@ -130,6 +131,7 @@ impl Interactive for WallM {
             factor: true,
             factor_size: None,
             factor_unit: None,
+            displacement: false,
         }
     }
 

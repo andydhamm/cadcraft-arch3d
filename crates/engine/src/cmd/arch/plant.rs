@@ -79,6 +79,7 @@ impl Interactive for PlantM {
                 factor: true,
                 factor_size: None,
                 factor_unit: None,
+                displacement: false,
             };
         }
         Prompt {
@@ -100,6 +101,7 @@ impl Interactive for PlantM {
             factor: true,
             factor_size: None,
             factor_unit: None,
+            displacement: false,
         }
     }
 
