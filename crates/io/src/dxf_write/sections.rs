@@ -1438,7 +1438,7 @@ pub(super) fn tags_kept_for(
         xrecords.push((dxf_ext::CONSTRAINTS_KEY.into(), w.h(), chunks));
     }
     if let Some(chunks) = crate::dxf_arch::arch_chunks(&d.arch) {
-        xrecords.push((crate::dxf_arch::ARCH_KEY, w.h(), chunks));
+        xrecords.push((crate::dxf_arch::ARCH_KEY.into(), w.h(), chunks));
     }
     // Saved layer states: AutoCAD's dictionary holds those it can, CADCraft's record the others.
     cx.layer_states = crate::dxf_layer_states::Plan::new(&d.layer_states, || w.h());
