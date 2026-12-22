@@ -205,7 +205,8 @@ fn two_clicks_on_empty_ground_add_a_layout_showing_that_area() {
     assert_eq!(layouts(&h), n + 1);
     let new = areas(&mut h).into_iter().find(|a| a["layout"] != "A").unwrap();
     let w = win(&new);
-    let tol = 1e-6;
+    // The clicks are `f32` pixels, so the corners are exact to a small part of a pixel.
+    let tol = pixel(&h) * 1e-3;
     assert!(
         (w[0] - 60.0).abs() < tol && (w[1] - 30.0).abs() < tol && (w[2] - 90.0).abs() < tol && (w[3] - 50.0).abs() < tol,
         "exactly the window: {w:?}"
