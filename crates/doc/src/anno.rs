@@ -267,12 +267,13 @@ pub fn anno_others(e: &Entity, view: f64, all_visible: bool, budget: &mut usize)
 }
 
 /// `e` as it draws at annotation scale `f` with its position moved `by` there: [`anno_scaled`],
-/// then [`shift_position`]. A dimension whose text is automatic keeps its stored text position,
-/// so its per-scale offset is measured from the definition point rather than from the automatic
-/// text position.
+/// then [`shift_position`]. A dimension whose text is automatic and whose scale moved it keeps
+/// its stored text position, so its per-scale offset is measured from the definition point
+/// rather than from the automatic text position; with no offset its text stays automatic.
 pub fn anno_placed(e: &Entity, f: f64, by: Vec2) -> Entity {
     let mut out = anno_scaled(e, f);
     if let EntityKind::Dimension(d) = &mut out.kind
+        && by != Vec2::ZERO
         && !d.user_text_pos
     {
         d.text_mid = (d.defpt.xy() + by).to3(d.text_mid.z);
@@ -395,9 +396,11 @@ impl Drawing {
         anno_scaled(e, f)
     }
     /// [`anno_placed`] for drawing and measuring: [`Drawing::anno_scaled`], then [`shift_position`].
+    /// A dimension with no offset at this scale keeps its automatic text position.
     pub fn anno_placed(&self, e: &Entity, f: f64, by: Vec2) -> Entity {
         let mut out = self.anno_scaled(e, f);
         if let EntityKind::Dimension(d) = &mut out.kind
+            && by != Vec2::ZERO
             && !d.user_text_pos
         {
             d.text_mid = (d.defpt.xy() + by).to3(d.text_mid.z);
