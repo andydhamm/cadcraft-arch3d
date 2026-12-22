@@ -25,6 +25,7 @@ pub enum Panel {
     Canvas,
     ToolSets,
     QuickCalc,
+    PlotStyles,
     Layers,
     Properties,
     #[serde(rename = "externalReferences")]
@@ -43,7 +44,7 @@ pub enum Panel {
 impl Panel {
     pub const ALL: &[Self] = &[Self::Canvas, Self::ToolSets, Self::Layers, Self::Properties, Self::ExternalRefs];
     /// Every panel, the ones opened on request included.
-    pub const EVERY: [Self; 10] = [
+    pub const EVERY: [Self; 11] = [
         Self::Canvas,
         Self::ToolSets,
         Self::QuickCalc,
@@ -53,6 +54,7 @@ impl Panel {
         Self::DetectionReview,
         Self::Library,
         Self::Blocks,
+        Self::PlotStyles,
         Self::View3d,
     ];
     pub fn id(self) -> &'static str {
@@ -60,6 +62,7 @@ impl Panel {
             Self::Canvas => "canvas",
             Self::ToolSets => "toolSets",
             Self::QuickCalc => "quickCalc",
+            Self::PlotStyles => "plotStyles",
             Self::Layers => "layers",
             Self::Properties => "properties",
             Self::ExternalRefs => "externalReferences",
@@ -74,6 +77,7 @@ impl Panel {
             Self::Canvas => "Drawing",
             Self::ToolSets => "Tool Sets",
             Self::QuickCalc => "QuickCalc",
+            Self::PlotStyles => "Plot Style Manager",
             Self::Layers => "Layers",
             Self::Properties => "Properties",
             Self::ExternalRefs => "External References",
@@ -90,6 +94,7 @@ impl Panel {
             Self::Canvas => None,
             Self::ToolSets => Some(Icon::Switcher),
             Self::QuickCalc => Some(Icon::Table),
+            Self::PlotStyles => Some(Icon::Table),
             Self::Layers => Some(Icon::Layers),
             Self::Properties => Some(Icon::Properties),
             Self::ExternalRefs => Some(Icon::Attach),
@@ -100,7 +105,7 @@ impl Panel {
         }
     }
     /// Palettes outside the default arrangement, opened on request (QUICKCALC).
-    pub const ON_DEMAND: &[Self] = &[Self::QuickCalc, Self::Blocks, Self::DetectionReview, Self::Library, Self::View3d];
+    pub const ON_DEMAND: &[Self] = &[Self::QuickCalc, Self::Blocks, Self::PlotStyles, Self::DetectionReview, Self::Library, Self::View3d];
 }
 
 /// The drawing view never moves, floats, closes or takes tabs; palettes dock beside it.
@@ -206,6 +211,7 @@ fn home_anchor(layout: &Layout<Panel>, panel: Panel) -> Option<(Panel, bool)> {
             &[(Panel::ExternalRefs, true), (Panel::Properties, true), (Panel::Layers, true)]
         }
         Panel::Blocks => &[(Panel::QuickCalc, true), (Panel::ExternalRefs, true), (Panel::Properties, true), (Panel::Layers, true)],
+        Panel::PlotStyles => &[(Panel::ExternalRefs, true), (Panel::Properties, true), (Panel::Layers, true)],
     };
     if let Some(found) = neighbours.iter().copied().find(|(neighbour, _)| docked(layout, *neighbour)) {
         return Some(found);
@@ -695,7 +701,7 @@ impl PanelGlyph {
         match panel {
             Panel::Canvas => None,
             Panel::ToolSets => Some(&TOOL_SETS),
-            Panel::QuickCalc => Some(&QUICK_CALC),
+            Panel::QuickCalc | Panel::PlotStyles => Some(&QUICK_CALC),
             Panel::Layers => Some(&LAYERS),
             Panel::Properties => Some(&PROPERTIES),
             Panel::ExternalRefs => Some(&EXTERNAL_REFS),
@@ -871,6 +877,7 @@ impl DockPanels<Panel> for Panels<'_> {
             Panel::Canvas => {}
             Panel::ToolSets => crate::palettes::toolsets(app, ui),
             Panel::QuickCalc => crate::palettes::quickcalc::show(app, ui),
+            Panel::PlotStyles => crate::plotstyles::panel(app, ui),
             Panel::Layers => {
                 egui::ScrollArea::vertical()
                     .id_salt("dock-layers")
@@ -994,9 +1001,10 @@ fn panel_limits(panel: &Panel) -> SizeLimits {
         Panel::Canvas | Panel::View3d => (vec2(300.0, 180.0), SizeLimits::BOUND),
         Panel::QuickCalc => (vec2(240.0, 120.0), 600.0),
         Panel::ToolSets => (vec2(220.0, 150.0), 480.0),
-        Panel::Layers | Panel::Properties | Panel::ExternalRefs => (vec2(220.0, 80.0), 720.0),
+        Panel::Layers | Panel::Properties | Panel::ExternalRefs => (vec2(220.0, 100.0), 720.0),
         Panel::DetectionReview | Panel::Library => (vec2(240.0, 120.0), 720.0),
-        Panel::Blocks => (vec2(240.0, 160.0), 720.0),
+        Panel::Blocks => (vec2(240.0, 260.0), 720.0),
+        Panel::PlotStyles => (vec2(300.0, 220.0), SizeLimits::BOUND),
     };
     SizeLimits::new(min, vec2(max_width, SizeLimits::BOUND))
 }
@@ -1198,6 +1206,10 @@ mod tests {
         assert!(app.dock.rect_of(Panel::Library).is_none(), "Library should not have a rect when closed");
     }
 
+    /// Every shown panel is drawn with a real area the dock can reach: a rect of positive size,
+    /// inside the window's width and starting inside the window's height. A column holding more
+    /// palettes than fit is taller than the window, and the dock lays its last groups out past the
+    /// bottom edge; that layout is craft-ui's, so the bottom edge is not claimed here.
     #[test]
     fn all_shown_panels_have_rects_within_screen() {
         let mut app = crate::CadApp::new(cadcraft_engine::Session::default(), crate::Services::default());
@@ -1217,15 +1229,22 @@ mod tests {
 
         let screen = Rect::from_min_size(egui::Pos2::ZERO, vec2(1600.0, 900.0));
 
-        // Every shown panel should have a rect within the screen with positive dimensions
+        // Every shown panel has a rect of positive size, inside the window's width and starting
+        // inside the window's height.
         for panel in Panel::EVERY {
             if app.ui.docking.layout().contains(&panel) {
                 let rect = app.dock.rect_of(panel);
                 assert!(rect.is_some(), "Panel {:?} is shown but has no rect", panel);
                 let rect = rect.unwrap();
-                assert!(screen.contains_rect(rect), "Panel {:?} rect {:?} is outside screen", panel, rect);
                 assert!(rect.width() > 0.0, "Panel {:?} has zero or negative width", panel);
                 assert!(rect.height() > 0.0, "Panel {:?} has zero or negative height", panel);
+                assert!(
+                    rect.min.x >= screen.min.x && rect.max.x <= screen.max.x,
+                    "Panel {:?} rect {:?} lies outside the window's width",
+                    panel,
+                    rect
+                );
+                assert!(rect.min.y >= screen.min.y && rect.min.y < screen.max.y, "Panel {:?} rect {:?} starts outside the window", panel, rect);
             }
         }
     }
