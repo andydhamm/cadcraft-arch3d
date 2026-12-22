@@ -44,8 +44,19 @@ pub enum Panel {
 impl Panel {
     pub const ALL: &[Self] = &[Self::Canvas, Self::ToolSets, Self::Layers, Self::Properties, Self::ExternalRefs];
     /// Every panel, the ones opened on request included.
-    const EVERY: [Self; 8] =
-        [Self::Canvas, Self::ToolSets, Self::QuickCalc, Self::Layers, Self::Properties, Self::ExternalRefs, Self::Blocks, Self::PlotStyles];
+    pub const EVERY: [Self; 11] = [
+        Self::Canvas,
+        Self::ToolSets,
+        Self::QuickCalc,
+        Self::Layers,
+        Self::Properties,
+        Self::ExternalRefs,
+        Self::DetectionReview,
+        Self::Library,
+        Self::Blocks,
+        Self::PlotStyles,
+        Self::View3d,
+    ];
     pub fn id(self) -> &'static str {
         match self {
             Self::Canvas => "canvas",
@@ -94,7 +105,7 @@ impl Panel {
         }
     }
     /// Palettes outside the default arrangement, opened on request (QUICKCALC).
-    pub const ON_DEMAND: &[Self] = &[Self::QuickCalc, Self::Blocks, Self::PlotStyles];
+    pub const ON_DEMAND: &[Self] = &[Self::QuickCalc, Self::Blocks, Self::PlotStyles, Self::DetectionReview, Self::Library, Self::View3d];
 }
 
 /// The drawing view never moves, floats, closes or takes tabs; palettes dock beside it.
@@ -991,6 +1002,7 @@ fn panel_limits(panel: &Panel) -> SizeLimits {
         Panel::QuickCalc => (vec2(240.0, 120.0), 600.0),
         Panel::ToolSets => (vec2(220.0, 150.0), 480.0),
         Panel::Layers | Panel::Properties | Panel::ExternalRefs => (vec2(220.0, 100.0), 720.0),
+        Panel::DetectionReview | Panel::Library => (vec2(240.0, 120.0), 720.0),
         Panel::Blocks => (vec2(240.0, 260.0), 720.0),
         Panel::PlotStyles => (vec2(300.0, 220.0), SizeLimits::BOUND),
     };
