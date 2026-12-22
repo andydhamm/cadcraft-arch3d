@@ -212,7 +212,7 @@ fn two_clicks_on_empty_ground_add_a_layout_showing_that_area() {
         "exactly the window: {w:?}"
     );
     let v = viewport_size(&h, "Layout3");
-    assert!((v.0 / v.1 - 30.0 / 20.0).abs() < 1e-9, "the viewport has the window's proportion: {v:?}");
+    assert!((v.0 / v.1 - (w[2] - w[0]) / (w[3] - w[1])).abs() < 1e-9, "the viewport has the window's proportion: {v:?}");
     h.state_mut().session.undo().unwrap();
     assert_eq!(layouts(&h), n, "one undo removes the layout");
 }
