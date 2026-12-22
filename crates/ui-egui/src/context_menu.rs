@@ -432,7 +432,7 @@ fn dimension_entries(app: &CadApp) -> Vec<Entry> {
     let precision = labels
         .into_iter()
         .enumerate()
-        .map(|(n, label)| Entry::Item { label, id: format!("{DIM_PRECISION}{n}"), shortcut: None, enabled: true })
+        .map(|(n, label)| Entry::Item { label, id: format!("{DIM_PRECISION}{n}"), shortcut: None, enabled: true, checked: None })
         .collect();
     out.extend(sub("Precision", precision));
     // Available while some selected dimension overrides its style.
