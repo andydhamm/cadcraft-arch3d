@@ -1,8 +1,8 @@
 # arch3d build status
 
-Updated 2026-12-23 21:30 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-23 21:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 32 of 32: Phase 32 — 17 of 18 segments merged**
+**Phase 32 of 32: Phase 32 — 17 of 17 segments merged**
 
 20,862 workspace tests passing at the last merge · 2204 segments merged in all · 0 of 15 seats working
 
@@ -42,15 +42,12 @@ Updated 2026-12-23 21:30 UTC. This page and the card in the README are regenerat
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
 | 31 | Doors, windows and cabinets know what they are | done | 15 / 15 | 49.7 h |
-| 32 | Phase 32 | pending | — | 105.9 h so far · expected done Dec 23 21:36–Jan 15 05:45 UTC |
+| 32 | Phase 32 | pending | — | 106.2 h so far · expected done Dec 23 21:45–Jan 14 04:59 UTC |
 
 ## Phase 32 segments
 
-17 merged, 2 abandoned, 1 escalate
+17 merged, 3 abandoned
 
-| Segment | What | State | Seat |
-|---|---|---|---|
-| `upstream-sync-36be526f0` | merge upstream upstream/main up to 36be526f0 (39 commits) | escalate |  |
 
 ## Recent merges
 
