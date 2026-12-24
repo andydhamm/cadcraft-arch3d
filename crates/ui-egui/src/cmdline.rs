@@ -1382,7 +1382,7 @@ struct Zones {
 }
 
 fn zones(app: &CadApp, place: &Place) -> Zones {
-    let Place { bar, area: canvas, .. } = *place;
+    let Place { bar, area: canvas, clip, docked, .. } = *place;
     let n = if app.cmd.expanded { 0 } else { visible_lines(app, place).min(app.session.log.len()) };
     // The options strip or a wrapped prompt sits on the bar; the history goes above it.
     let strip = above(app, place);
@@ -1398,7 +1398,9 @@ fn zones(app: &CadApp, place: &Place) -> Zones {
         Rect::from_min_size(pos2(bar.left(), base - h - 4.0), vec2(bar.width(), h + 2.0))
     });
     let top = window.or(lines).map_or(base, |r| r.top());
-    let grip = Rect::from_min_max(pos2(bar.left(), top - 3.0), pos2(bar.right(), top + 3.0));
+    // Docked, the strip's own top edge resizes it too.
+    let edge = if docked && window.is_none() { clip.top().min(top - 3.0) } else { top - 3.0 };
+    let grip = Rect::from_min_max(pos2(bar.left(), edge), pos2(bar.right(), top + 3.0));
     let mut all = bar.union(grip);
     if let Some(strip) = strip {
         all = all.union(strip);
@@ -3080,6 +3082,22 @@ mod docked_tests {
         assert!(canvas.bottom() <= shown.top(), "{canvas:?} over {shown:?}");
         // The bar no longer floats inside the canvas.
         assert!(!canvas.contains_rect(bar), "{canvas:?} over {bar:?}");
+    }
+
+    /// Options ▸ Display's "Dock the command line below the drawing", on by default: turned off, the
+    /// plan takes the whole area and the bar floats over it; turned on again, it goes back under it.
+    #[test]
+    fn the_dock_option_floats_the_command_line_and_docks_it_again() {
+        let mut h = home();
+        let docked = canvas(h.state());
+        assert!(h.state().options.dock_command_line);
+        assert!(h.state_mut().run("options", serde_json::json!({ "dockCommandLine": false })).is_ok());
+        h.run_steps(4);
+        let floating = canvas(h.state());
+        assert!(floating.bottom() > docked.bottom() && floating.contains_rect(bar(h.state())), "{:?} in {floating:?}", bar(h.state()));
+        assert!(h.state_mut().run("options", serde_json::json!({ "dockCommandLine": true })).is_ok());
+        h.run_steps(4);
+        assert_eq!(canvas(h.state()), docked);
     }
 
     #[test]

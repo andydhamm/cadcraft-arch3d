@@ -54,6 +54,9 @@ fn drawing(h: &Harness<'_, CadApp>) -> Rect {
 #[test]
 fn docked_the_command_line_never_covers_the_drawing() {
     let mut h = harness(None);
+    // arch3d docks it from the start; this test begins with the floating bar.
+    h.state_mut().options.dock_command_line = false;
+    h.run_steps(3);
     let floating = drawing(&h);
     let over_drawing = |r: Rect| pos2(r.center().x, r.bottom() - 20.0);
     assert!(!click_starts_a_window(&mut h, over_drawing(floating)), "the floating bar is there");

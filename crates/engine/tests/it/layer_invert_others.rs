@@ -68,6 +68,12 @@ fn invalid_property_leaves_layers_unchanged() {
 #[test]
 fn no_change_inversion_does_not_record_undo() {
     let mut s = Session::new();
+    // arch3d's drawings start with its A- layers too; without them the only other layer is the
+    // current one, which is skipped.
+    let layers: Vec<String> = s.doc().unwrap().layers.iter().map(|l| l.name.clone()).filter(|n| n.starts_with("A-")).collect();
+    for name in layers {
+        s.execute("layer.delete", &json!({"name":name})).unwrap();
+    }
 
     s.execute("layer.set", &json!({"name":"Defpoints","locked":true})).unwrap();
     assert!(s.doc().unwrap().layer("Defpoints").unwrap().locked);

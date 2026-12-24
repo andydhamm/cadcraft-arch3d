@@ -576,8 +576,10 @@ fn assert_report_keeps_last(setup: &[&str], report: impl Fn(&str) -> String) -> 
 /// The worst case: `removed` lists handles of the other drawing, which name unrelated objects here.
 #[test]
 fn compare_keeps_last() {
-    let setup = [r#"line {"points":[[0,0],[10,0]]}"#, r#"new {"metric":true}"#, r#"circle {"center":[50,50],"radius":5}"#];
-    let (circle, r) = assert_report_keeps_last(&setup, |_| r#"compare {"document":0}"#.to_string());
+    // Both drawings come from NEW: arch3d numbers the objects of the one a run starts with from 100.
+    let new = r#"new {"metric":true}"#;
+    let setup = [new, r#"line {"points":[[0,0],[10,0]]}"#, new, r#"circle {"center":[50,50],"radius":5}"#];
+    let (circle, r) = assert_report_keeps_last(&setup, |_| r#"compare {"document":1}"#.to_string());
     assert_eq!(r["removed"][0]["handle"].as_str(), Some(circle.as_str()), "the other drawing's line has the circle's handle: {r}");
 }
 
