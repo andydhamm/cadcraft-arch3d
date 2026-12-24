@@ -600,10 +600,6 @@ fn edit_window_shows_action_buttons_and_reset_stays_at_main() {
     app.cmdline("arrayedit");
     assert_eq!(app.ui.dialog.as_deref(), Some("array"));
     assert!(app.session.current_prompt().is_some_and(|p| p.keywords.iter().any(|k| k == "REPlace")), "the edit window starts at Main");
-    // The command line draws the prompt's keywords as widgets, and `Source` is one of them, beside
-    // the window's own `Source` action button. Neither is what this test reads, so the command
-    // line is out of the frame.
-    app.ui.show_command_line = false;
 
     let mut h = Harness::builder().with_context_setup(crate::framework::install_headless).with_size(egui::vec2(900.0, 700.0)).build_ui_state(
         |ui, app: &mut CadApp| {
@@ -615,8 +611,11 @@ fn edit_window_shows_action_buttons_and_reset_stays_at_main() {
     h.run_steps(3);
     assert!(h.query_by_label("OK").is_some(), "the edit window shows OK");
     assert!(h.query_by_label("Cancel").is_none(), "the edit window has no Cancel");
+    // The command bar's own keyword buttons carry the same labels; count the window's on top of them.
+    let prompt_keywords = h.state().session.current_prompt().unwrap().keywords;
     for kw in ["Source", "Replace", "Base point", "Reset"] {
-        assert!(h.query_by_label(kw).is_some(), "the edit window shows the {kw} action button");
+        let in_bar = prompt_keywords.iter().filter(|k| k.as_str() == kw).count();
+        assert_eq!(h.query_all_by_label(kw).count(), in_bar + 1, "the edit window shows the {kw} action button");
     }
     h.get_by_label("Reset").click();
     h.run_steps(2);
@@ -840,9 +839,7 @@ fn edit_window_keeps_the_center_after_an_external_move() {
     assert_eq!(app.session.array_live().unwrap().center, Some(moved));
     let rotate_before = app.session.array_live().unwrap().rotate;
 
-    // Edit a non-centre field through the window: the polar window's "Rotate items" checkbox.
-    // (Its own `Items` field answers to that label twice, on the field's label and on its spin
-    // button, so it cannot be reached by label alone here.)
+    // Edit non-centre fields through the window: "Rotate items", then Items.
     let mut h = Harness::builder().with_context_setup(crate::framework::install_headless).with_size(egui::vec2(900.0, 700.0)).build_ui_state(
         |ui, app: &mut CadApp| {
             app.logic(ui.ctx());
@@ -852,9 +849,15 @@ fn edit_window_keeps_the_center_after_an_external_move() {
     );
     h.run_steps(3);
     h.get_by_label("Rotate items").click();
+    h.run_steps(2);
+    // The command bar may carry an "Items" keyword button too; the field is the spin button.
+    h.get_by_role_and_label(egui::accesskit::Role::SpinButton, "Items").click();
+    h.run_steps(2);
+    h.get_by_role_and_label(egui::accesskit::Role::SpinButton, "Items").type_text("6");
     h.run_steps(3);
 
     let app = h.state();
     assert_ne!(app.session.array_live().unwrap().rotate, rotate_before, "the window's edit was applied");
+    assert_eq!(app.session.array_live().unwrap().items, 6);
     assert_eq!(app.session.array_live().unwrap().center, Some(moved), "the external move is kept");
 }
