@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-24 16:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-24 16:16 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
 **Phase 32 of 32: Phase 32 — 17 of 18 segments merged**
 
-20,862 workspace tests passing at the last merge · 2204 segments merged in all · 0 of 15 seats working · PAUSED
+20,862 workspace tests passing at the last merge · 2204 segments merged in all · 0 of 5 seats working · PAUSED
 
 ## Phases
 
@@ -42,7 +42,7 @@ Updated 2026-12-24 16:00 UTC. This page and the card in the README are regenerat
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
 | 31 | Doors, windows and cabinets know what they are | done | 15 / 15 | 49.7 h |
-| 32 | Phase 32 | pending | — | 124.4 h so far · expected done Dec 24 16:05–Jan 16 00:14 UTC |
+| 32 | Phase 32 | pending | — | 124.7 h so far · expected done Dec 24 16:21–Jan 16 00:30 UTC |
 
 ## Phase 32 segments
 
@@ -77,14 +77,4 @@ Updated 2026-12-24 16:00 UTC. This page and the card in the README are regenerat
 | bonsai-b | bonsai2-27b | down | 1686 |
 | bonsai-ws2-a | bonsai2-27b | down | 1488 |
 | bonsai-ws2-b | bonsai2-27b | down | 1414 |
-| bonsai-ws5 | bonsai2-27b | held | 396 |
-| claude-sonnet-a | sonnet | held | 294 |
-| claude-sonnet-b | sonnet | held | 304 |
-| claude-sonnet-c | sonnet | held | 201 |
-| claude-sonnet-d | sonnet | held | 232 |
-| darwin-ws3 | darwin-r3-exl3-3.05bpw-sc | idle | 2196 |
-| qwen4-mac2 | qwen4 | held | 0 |
 | qwen4-ws1 | qwen4 | down | 595 |
-| qwen4-ws2 | qwen4 | held | 143 |
-| qwen4-ws5 | qwen4 | idle | 253 |
-| tturbo-mac | tturbo-ultraheretic | idle | 1786 |
