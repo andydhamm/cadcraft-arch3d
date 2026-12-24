@@ -179,7 +179,10 @@ fn dimension_at(s: &Session, p: Vec2) -> Result<Target> {
     let mut best: Option<((f64, f64), Handle, &Dimension, f64)> = None;
     for e in d.model.iter() {
         let EntityKind::Dimension(dim) = &e.kind else { continue };
-        if !matches!(dim.kind, DimKind::Linear { .. } | DimKind::Aligned) || !crate::select::selectable(d, e, frozen) || hidden.contains(&e.handle) {
+        if !matches!(dim.kind, DimKind::Linear { .. } | DimKind::Aligned)
+            || !crate::select::selectable(d, &cadcraft_doc::Space::Model, e, frozen)
+            || hidden.contains(&e.handle)
+        {
             continue;
         }
         let (value, g) = measure(d, dim);
