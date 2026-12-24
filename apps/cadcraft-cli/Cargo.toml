@@ -20,6 +20,7 @@ workspace = true
 [dependencies]
 cadcraft-arch = { workspace = true }
 cadcraft-arch3d = { workspace = true }
+cadcraft-constraints = { workspace = true }
 cadcraft-geom = { workspace = true }
 cadcraft-engine = { workspace = true }
 cadcraft-io = { workspace = true }

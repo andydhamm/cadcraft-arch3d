@@ -1,9 +1,11 @@
-//! The floating command line: history, the active prompt with clickable keywords, typed input
-//! (keyboard focus stays on the drawing — typing anywhere goes here) and AutoComplete.
+//! The command line, floating over the drawing or docked below it: history, the active prompt with
+//! clickable keywords, typed input (keyboard focus stays on the drawing — typing anywhere goes
+//! here) and AutoComplete.
 
 use std::collections::HashSet;
 
 use cadcraft_engine::Input;
+use egui::text::CCursor;
 use egui::{Key, Pos2, Rect, Sense, Stroke, pos2, vec2};
 
 use crate::CadApp;
@@ -20,6 +22,12 @@ pub struct CmdLine {
     pub history_pos: Option<usize>,
     /// Explicit keyboard choice and the command prefix it belongs to.
     suggestion: Option<(String, usize)>,
+    /// Where Left, Right or Home put the caret (a byte index into the buffer) and the text it was
+    /// put in: it holds while the command line holds that text. Whatever ends the entry or puts
+    /// another in its place forgets it, so the same text coming back has its caret at the end.
+    caret: Option<(String, usize)>,
+    /// How far a long entry was shifted left in its field when it was last drawn, in points.
+    shifted: f32,
     /// What was typed at command prompts (not command names), oldest first: the in-command
     /// shortcut menu's Recent Input.
     pub recent_input: Vec<String>,
@@ -51,7 +59,7 @@ pub struct CmdLine {
     pub option_rows: Vec<(Rect, String)>,
     /// Where the Dynamic Input tooltip stays while the options menu is open.
     pub options_anchor: Option<Pos2>,
-    /// The IME's composition (pre-edit) text: shown after the buffer while composing, never saved.
+    /// The IME's composition (pre-edit) text: shown at the caret while composing, never saved.
     pub preedit: String,
     /// The command line's editing rectangle (the input row with the prompt's rows above it) and
     /// caret (screen) from the last frame, for the IME's composition window (see `enable_ime`).
@@ -164,9 +172,13 @@ fn tab(app: &mut CadApp) {
                 app.cmd.locked_second = Some(app.cmd.buffer.clone());
             }
             app.cmd.first_active = Some(app.cmd.buffer.clone());
+            // The caret goes to the first box with Tab: typing edits its value, not the text the
+            // caret was left in.
+            app.cmd.caret = None;
         }
     } else if let Some(s) = suggestions_in(&app.session, &app.cmd.buffer).get(app.cmd.suggestion_index().unwrap_or(0)) {
         app.cmd.buffer = s.id.clone();
+        app.cmd.caret = None;
     }
 }
 
@@ -225,12 +237,13 @@ fn suggestions(prefix: &str, is_own_command: &dyn Fn(&str) -> bool) -> Vec<Sugge
         seen_ids.insert(c.id);
     }
 
-    // 3. Alias prefix matches (for commands not yet added): the user's aliases (ALIASEDIT) and the
-    //    built-in ones. A built-in alias the user gave to another command is not offered for its
-    //    old command, since Enter would run the user's.
+    // 3. Alias prefix matches: every one of the user's aliases (ALIASEDIT, PGP import), and one
+    //    built-in alias per command not yet added. A built-in alias the user gave to another
+    //    command is not offered for its old command, since Enter would run the user's.
     //    A user alias is looked up as typed too: with the Greek-layout fallback `p` holds the Latin
     //    keys, and an alias the user named in Greek would be missed.
-    let mut alias_matches: Vec<(String, &'static cadcraft_engine::CommandSpec)> = Vec::new();
+    // The flag marks a user alias.
+    let mut alias_matches: Vec<(String, &'static cadcraft_engine::CommandSpec, bool)> = Vec::new();
     let as_typed = prefix.to_ascii_lowercase();
     let mut user_aliases = cadcraft_engine::cmd::file::user_aliases_starting_with(&p);
     if as_typed != p {
@@ -239,9 +252,11 @@ fn suggestions(prefix: &str, is_own_command: &dyn Fn(&str) -> bool) -> Vec<Sugge
     for (alias, id) in user_aliases {
         if let Some(c) = cadcraft_engine::cmd::find_command(&id)
             && !c.id.contains('.')
-            && !seen_ids.contains(c.id)
+            // The exact match above already shows `p`; a command's own name wins over an alias.
+            && alias != p
+            && cadcraft_engine::cmd::find_command(&alias).is_none()
         {
-            alias_matches.push((alias, c));
+            alias_matches.push((alias, c, true));
         }
     }
     for c in cadcraft_engine::command_specs() {
@@ -251,12 +266,12 @@ fn suggestions(prefix: &str, is_own_command: &dyn Fn(&str) -> bool) -> Vec<Sugge
         let matching_alias =
             c.aliases.iter().copied().filter(|a| a.starts_with(&p) && cadcraft_engine::cmd::resolve_alias(a) == c.id).min_by_key(|a| (a.len(), *a));
         if let Some(alias) = matching_alias {
-            alias_matches.push((alias.to_string(), c));
+            alias_matches.push((alias.to_string(), c, false));
         }
     }
-    alias_matches.sort_by(|(a, c), (b, d)| (a.chars().count(), a.as_str(), c.id).cmp(&(b.chars().count(), b.as_str(), d.id)));
-    for (alias, c) in alias_matches {
-        if seen_ids.insert(c.id) {
+    alias_matches.sort_by(|(a, c, _), (b, d, _)| (a.chars().count(), a.as_str(), c.id).cmp(&(b.chars().count(), b.as_str(), d.id)));
+    for (alias, c, user) in alias_matches {
+        if seen_ids.insert(c.id) || user {
             out.push(Suggestion {
                 id: c.id.to_ascii_uppercase(),
                 display: format!("{} ({})", alias.to_uppercase(), c.id.to_ascii_uppercase()),
@@ -310,10 +325,57 @@ impl CmdLine {
         }
     }
 
-    /// Type `text` at the command line: at the end, or into the first Dynamic Input box when Tab
+    /// Forget the caret once the command line no longer holds the text it was put in, so the same
+    /// text coming back later has its caret at the end.
+    fn forget_stale_caret(&mut self) {
+        if self.caret.as_ref().is_some_and(|(text, _)| *text != self.buffer) {
+            self.caret = None;
+        }
+    }
+
+    /// The caret's byte index in the buffer: at the end unless Left, Right or Home moved it.
+    pub fn caret(&self) -> usize {
+        self.caret.as_ref().filter(|(text, at)| *text == self.buffer && self.buffer.is_char_boundary(*at)).map_or(self.buffer.len(), |(_, at)| *at)
+    }
+
+    /// Put the caret at byte `at` of the buffer, a character boundary; the end needs no record.
+    fn set_caret(&mut self, at: usize) {
+        self.caret = (at < self.buffer.len()).then(|| (self.buffer.clone(), at));
+    }
+
+    /// Left and Right move the caret one character, Home and End to either end of the text. A caret
+    /// key leaves the first Dynamic Input box: typing then edits the text at the caret.
+    fn move_caret(&mut self, key: Key) {
+        self.first_active = None;
+        let at = self.caret();
+        let to = match key {
+            Key::ArrowLeft => self.buffer[..at].char_indices().next_back().map_or(0, |(i, _)| i),
+            Key::ArrowRight => self.buffer[at..].chars().next().map_or(at, |c| at + c.len_utf8()),
+            Key::Home => 0,
+            _ => self.buffer.len(),
+        };
+        self.set_caret(to);
+    }
+
+    /// Delete: erase the character after the caret, if there is one.
+    fn delete_forward(&mut self) {
+        let at = self.caret();
+        if let Some(c) = self.buffer[at..].chars().next() {
+            self.buffer.replace_range(at..at + c.len_utf8(), "");
+            self.set_caret(at);
+        }
+    }
+
+    /// Type `text` at the command line: at the caret, or into the first Dynamic Input box when Tab
     /// wrapped around to it (the second value, and its lock, are kept). `frame` is the Dynamic
     /// Input frame on screen (`dyn_frame`), which decides whether a separator may switch formats.
     fn type_text(&mut self, text: &str, frame: Option<crate::dyninput::Frame>) {
+        let at = self.caret();
+        if at < self.buffer.len() {
+            self.buffer.insert_str(at, text);
+            self.set_caret(at + text.len());
+            return;
+        }
         if self.first_active()
             && let Some(f) = frame
             && let Some(edit) = crate::dyninput::type_in_first(&self.buffer, text, &f)
@@ -328,18 +390,27 @@ impl CmdLine {
     }
 
     /// The typed entry is used up or thrown away (a click placed the point, or Escape): the text
-    /// goes, and so do the first-box record and the second value's lock, so typing the same text
-    /// again later does not lock anything without Tab.
+    /// goes, and so do the caret, the first-box record and the second value's lock, so typing the
+    /// same text again later has its caret at the end and locks nothing without Tab.
     pub fn clear_entry(&mut self) {
         self.buffer.clear();
         self.suggestion = None;
+        self.caret = None;
         self.first_active = None;
         self.locked_second = None;
     }
 
-    /// Backspace at the command line: erase the last character, or the first Dynamic Input
-    /// value's last character while its box is active (the separator and second value stay).
+    /// Backspace at the command line: erase the character before the caret, or the first Dynamic
+    /// Input value's last character while its box is active (the separator and second value stay).
     fn backspace(&mut self) {
+        let at = self.caret();
+        if at < self.buffer.len() {
+            if let Some((i, _)) = self.buffer[..at].char_indices().next_back() {
+                self.buffer.replace_range(i..at, "");
+                self.set_caret(i);
+            }
+            return;
+        }
         if self.first_active()
             && let Some(text) = crate::dyninput::backspace_in_first(&self.buffer)
         {
@@ -451,15 +522,58 @@ fn keypad_types_point(app: &CadApp) -> bool {
     !app.session.current_prompt().is_some_and(|p| p.accept.text)
 }
 
+/// Format pasted clipboard text as editable single-line text: CR/LF/Tab become spaces (a CRLF
+/// pair becomes one space), and no character acts as Enter/Space/Tab input.
+fn paste_into_buffer(buffer: &mut String, text: &str) {
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\r' => {
+                if chars.peek() == Some(&'\n') {
+                    chars.next();
+                }
+                buffer.push(' ');
+            }
+            '\n' | '\t' => buffer.push(' '),
+            _ => buffer.push(c),
+        }
+    }
+}
+
+/// The most bytes a paste may leave in the command buffer: bounds clipboard-driven growth, checked before a
+/// hostile text payload is cloned or normalised.
+pub(crate) const MAX_PASTED_BUFFER_BYTES: usize = 64 * 1024;
+
 /// Handle keyboard input destined for the command line (with nothing or the drawing focused).
 /// While Tools ▸ Shortcuts records a key, every key is the recorder's, drawn later in the pass.
+/// While the MTEXT editor is open every key is the editor's: a line entered here would replace the
+/// whole text.
 pub fn keyboard(app: &mut CadApp, ctx: &egui::Context) {
-    if crate::framework::widget_has_keyboard(ctx) || crate::keys::recording(ctx) {
+    if crate::framework::widget_has_keyboard(ctx) || crate::keys::recording(ctx) || crate::mtext_editor::editing(app).is_some() {
         app.cmd.preedit.clear();
         app.cmd.ime_on = false;
         return;
     }
-    let mut events = ctx.input(|i| i.events.clone());
+    // Only a payload that can never fit is dropped here; whether the rest fits depends on the
+    // buffer after the events before it in this batch, so the event loop checks that.
+    let mut rejected_paste = false;
+    let mut events = ctx.input(|i| {
+        i.events
+            .iter()
+            .filter(|e| {
+                if matches!(e, egui::Event::Paste(t) if t.len() > MAX_PASTED_BUFFER_BYTES) {
+                    rejected_paste = true;
+                    false
+                } else {
+                    true
+                }
+            })
+            .cloned()
+            .collect::<Vec<_>>()
+    });
+    if rejected_paste {
+        app.session.echo("Clipboard text is too long for the command line (64 KiB limit)");
+    }
     // With nothing focused, Escape is the window's cancel, which the runtime keeps out of egui's events.
     if crate::framework::window_cancel_pending(ctx) {
         events.push(egui::Event::Key { key: Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE });
@@ -479,11 +593,14 @@ pub fn keyboard(app: &mut CadApp, ctx: &egui::Context) {
     // Numbers and points: the keypad's decimal key is a decimal point, a prompt taking text keeps its comma.
     let mut keypad = crate::NumpadDecimal::default();
     for mut ev in events {
+        app.cmd.forget_stale_caret();
         app.cmd.forget_stale_first(dyn_frame(app).is_some());
         // Asked per event: an Enter earlier in the same batch can move on to a text prompt.
         let numeric = keypad_types_point(app);
         keypad.step(&mut ev, numeric);
-        let space_is_text = app.session.space_is_text(&app.cmd.buffer);
+        // Space types a space where the caret is inside an unclosed LISP expression, whatever comes
+        // after the caret (`(+ 1|2)`), as it does when the whole entry is one.
+        let space_is_text = app.session.space_is_text(&app.cmd.buffer) || app.session.space_is_text(&app.cmd.buffer[..app.cmd.caret()]);
         // The options menu takes the arrows, Enter and Escape; typing closes it.
         if app.cmd.options.is_some() {
             let space = matches!(&ev, egui::Event::Text(t) if t == " ") && !space_is_text;
@@ -511,11 +628,23 @@ pub fn keyboard(app: &mut CadApp, ctx: &egui::Context) {
                 egui::Event::Key { key: Key::ArrowDown | Key::ArrowUp, pressed: true, .. } => {}
                 // Space arrives as a key and as text; the text picks.
                 egui::Event::Key { key: Key::Space, .. } => {}
-                egui::Event::Text(_) | egui::Event::Key { pressed: true, .. } => app.cmd.options = None,
+                egui::Event::Text(_) | egui::Event::Paste(_) | egui::Event::Key { pressed: true, .. } => app.cmd.options = None,
                 _ => {}
             }
         }
         match ev {
+            egui::Event::Paste(t) => {
+                // Paste is editable text, never a sequence of Enter/Space/Tab key presses.
+                // Keep the single-line buffer readable without executing clipboard commands.
+                if t.len() > MAX_PASTED_BUFFER_BYTES.saturating_sub(app.cmd.buffer.len()) {
+                    app.session.echo("Clipboard text is too long for the command line (64 KiB limit)");
+                    continue;
+                }
+                let mut pasted = String::with_capacity(t.len());
+                paste_into_buffer(&mut pasted, &t);
+                let f = dyn_frame(app);
+                app.cmd.type_text(&pasted, f);
+            }
             egui::Event::Text(t) => {
                 if t == " " && !space_is_text {
                     submit(app);
@@ -574,6 +703,7 @@ pub fn keyboard(app: &mut CadApp, ctx: &egui::Context) {
                     let pos = app.cmd.history_pos.map(|p| p.saturating_sub(1)).unwrap_or(n - 1);
                     app.cmd.history_pos = Some(pos);
                     app.cmd.buffer = app.cmd.history.get(pos).cloned().unwrap_or_default();
+                    app.cmd.caret = None;
                     app.cmd.first_active = None;
                 }
                 Key::ArrowDown if !modifiers.any() => {
@@ -587,14 +717,14 @@ pub fn keyboard(app: &mut CadApp, ctx: &egui::Context) {
                         } else {
                             app.cmd.history_pos = Some(np);
                             app.cmd.buffer = app.cmd.history.get(np).cloned().unwrap_or_default();
+                            app.cmd.caret = None;
                             app.cmd.first_active = None;
                         }
                     }
                 }
+                Key::ArrowLeft | Key::ArrowRight | Key::Home | Key::End if !modifiers.any() => app.cmd.move_caret(key),
                 Key::Tab => tab(app),
-                Key::Delete if app.cmd.buffer.is_empty() && !app.session.prompting() => {
-                    let _ = app.run("erase.selection", serde_json::json!({}));
-                }
+                Key::Delete => forward_delete(app, repeat, modifiers),
                 _ => {}
             },
             _ => {}
@@ -605,6 +735,18 @@ pub fn keyboard(app: &mut CadApp, ctx: &egui::Context) {
         app.cmd.note_typing();
     }
     app.cmd.forget_stale_first(dyn_frame(app).is_some());
+}
+
+/// The Delete key at the command line: erase the character after the caret. With nothing typed
+/// and no command running, a fresh press erases the selection; a held Delete's repeats stay with
+/// the command line, so holding it to erase typed text can't run on into the drawing, as with
+/// Backspace on a Mac.
+fn forward_delete(app: &mut CadApp, repeat: bool, modifiers: egui::Modifiers) {
+    if !modifiers.any() && app.cmd.caret() < app.cmd.buffer.len() {
+        app.cmd.delete_forward();
+    } else if !repeat && app.cmd.buffer.is_empty() && !app.session.prompting() {
+        let _ = app.run("erase.selection", serde_json::json!({}));
+    }
 }
 
 /// What Escape does, and the right-click or menu "Cancel" that stand for it: what was typed so far
@@ -705,6 +847,7 @@ pub fn submit(app: &mut CadApp) {
             completion = Some(choice.id.to_ascii_lowercase());
         }
     }
+    app.cmd.caret = None;
     app.cmd.locked_second = None;
     app.cmd.first_active = None;
     app.cmd.history_pos = None;
@@ -851,8 +994,13 @@ fn keyword_lead(pr: &cadcraft_engine::Prompt) -> &'static str {
 
 /// The width of what is typed, the IME's composition text included.
 fn typed_width(app: &CadApp, painter: &egui::Painter) -> f32 {
-    let width = |text: &str| painter.layout_no_wrap(text.to_owned(), crate::theme::body(), egui::Color32::PLACEHOLDER).size().x;
-    width(&app.cmd.buffer) + if app.cmd.preedit.is_empty() { 0.0 } else { width(&app.cmd.preedit) }
+    painter.layout_no_wrap(entry_text(app), crate::theme::body(), egui::Color32::PLACEHOLDER).size().x
+}
+
+/// What is typed, with the IME's composition text at the caret.
+fn entry_text(app: &CadApp) -> String {
+    let (before, after) = app.cmd.buffer.split_at(app.cmd.caret());
+    format!("{before}{}{after}", app.cmd.preedit)
 }
 
 /// The width the prompt and the typed text have on `bar`, between the glyph and the chevron.
@@ -1033,7 +1181,9 @@ impl PromptLayout {
     }
 }
 
-/// Draw the floating command bar and its history over the bottom-centre of `canvas`; the bar is 48 % of the canvas width, clamped to 360–760 points and never wider than the canvas minus 8 points.
+/// Draw the command bar and its history. Docked, they fill the strip [`dock`] took below `canvas`.
+/// Otherwise they float over the bottom-centre of `canvas`; the bar is 48 % of the canvas width,
+/// clamped to 360–760 points and never wider than the canvas minus 8 points.
 pub fn show(app: &mut CadApp, ui: &mut egui::Ui, canvas: Rect) {
     draw(app, ui, Place::floating(canvas));
 }
@@ -1095,19 +1245,22 @@ fn draw(app: &mut CadApp, ui: &mut egui::Ui, place: Place) {
     if !app.session.prompting() && app.cmd.buffer.is_empty() {
         p.text(pos2(start, bar.center().y), egui::Align2::LEFT_CENTER, crate::tl!("Type a command"), egui::FontId::proportional(12.5), t.text_faint);
     }
-    // The end of a long entry stays in sight, with the caret: what does not fit goes off at the left.
+    // A long entry is shifted left only as far as it takes to keep the caret in the field, and
+    // never past its own end: with the caret at the end, the end shows.
     let typed_p = p.with_clip_rect(Rect::from_min_max(pos2(start.max(left), bar.top()), pos2(right + 2.0, bar.bottom())).intersect(clip));
-    let x = start - (start + typed_width(app, &p) - right).max(0.0);
-    let g = p.layout_no_wrap(app.cmd.buffer.clone(), font.clone(), t.text);
-    let mut caret_x = x + g.size().x;
-    typed_p.galley(pos2(x, bar.center().y - g.size().y / 2.0), g, t.text);
-    // The IME's composition text sits after the buffer (underlined) until it is committed.
-    if !app.cmd.preedit.is_empty() {
-        let pg = p.layout_no_wrap(app.cmd.preedit.clone(), font, t.text);
-        let pw = pg.size().x;
-        typed_p.galley(pos2(caret_x, bar.center().y - pg.size().y / 2.0), pg, t.text);
-        typed_p.line_segment([pos2(caret_x, bar.bottom() - 7.0), pos2(caret_x + pw, bar.bottom() - 7.0)], Stroke::new(1.0, t.accent));
-        caret_x += pw;
+    // The IME's composition text sits at the caret (underlined) until it is committed.
+    let at = app.cmd.caret();
+    let input = p.layout_no_wrap(entry_text(app), font, t.text);
+    let composed_from = app.cmd.buffer[..at].chars().count();
+    let in_entry = |chars: usize| input.pos_from_cursor(CCursor::new(chars)).min.x;
+    let (composed_in, caret_in) = (in_entry(composed_from), in_entry(composed_from + app.cmd.preedit.chars().count()));
+    let room = (right - start).max(1.0);
+    app.cmd.shifted = app.cmd.shifted.max(caret_in - room).min(caret_in).clamp(0.0, (input.size().x - room).max(0.0));
+    let x = start - app.cmd.shifted;
+    let caret_x = x + caret_in;
+    typed_p.galley(pos2(x, bar.center().y - input.size().y / 2.0), input, t.text);
+    if composed_in < caret_in {
+        typed_p.line_segment([pos2(x + composed_in, bar.bottom() - 7.0), pos2(caret_x, bar.bottom() - 7.0)], Stroke::new(1.0, t.accent));
     }
     // Caret.
     let blink = (ui.input(|i| i.time) * 2.0).floor() as i64 % 2 == 0;
@@ -1229,7 +1382,7 @@ struct Zones {
 }
 
 fn zones(app: &CadApp, place: &Place) -> Zones {
-    let Place { bar, area: canvas, .. } = *place;
+    let Place { bar, area: canvas, clip, docked, .. } = *place;
     let n = if app.cmd.expanded { 0 } else { visible_lines(app, place).min(app.session.log.len()) };
     // The options strip or a wrapped prompt sits on the bar; the history goes above it.
     let strip = above(app, place);
@@ -1245,7 +1398,9 @@ fn zones(app: &CadApp, place: &Place) -> Zones {
         Rect::from_min_size(pos2(bar.left(), base - h - 4.0), vec2(bar.width(), h + 2.0))
     });
     let top = window.or(lines).map_or(base, |r| r.top());
-    let grip = Rect::from_min_max(pos2(bar.left(), top - 3.0), pos2(bar.right(), top + 3.0));
+    // Docked, the strip's own top edge resizes it too.
+    let edge = if docked && window.is_none() { clip.top().min(top - 3.0) } else { top - 3.0 };
+    let grip = Rect::from_min_max(pos2(bar.left(), edge), pos2(bar.right(), top + 3.0));
     let mut all = bar.union(grip);
     if let Some(strip) = strip {
         all = all.union(strip);
@@ -1448,6 +1603,22 @@ mod tests {
         assert_eq!(moved.first().map(|s| s.id.as_str()), Some("XLINE"), "{moved:?}");
         // EXPLODE's other aliases (XP, XPLODE) still match the prefix; only the moved X is gone.
         assert!(!moved.iter().any(|s| s.display == "X (EXPLODE)"), "{moved:?}");
+    }
+
+    /// Several user aliases of one command are each listed, also once one of them is typed in full.
+    #[test]
+    fn autocomplete_lists_every_user_alias_of_a_command() {
+        let _alone = crate::aliasdlg::lock_alias_store();
+        let mut session = Session::empty();
+        session.execute("aliasedit", &serde_json::json!({ "set": { "spec": "mirror", "specchia": "mirror", "specchio": "mirror" } })).unwrap();
+        let typed = suggestions("spe", &|_| false);
+        let whole = suggestions("spec", &|_| false);
+        session.execute("aliasedit", &serde_json::json!({ "remove": ["spec", "specchia", "specchio"] })).unwrap();
+        for found in [&typed, &whole] {
+            for display in ["SPEC (MIRROR)", "SPECCHIA (MIRROR)", "SPECCHIO (MIRROR)"] {
+                assert_eq!(found.iter().filter(|s| s.id == "MIRROR" && s.display == display).count(), 1, "{display}: {found:?}");
+            }
+        }
     }
 
     /// A user alias named in Greek is offered while its beginning is typed, though the
@@ -1692,6 +1863,32 @@ mod tests {
         assert_eq!(app.run("ui.cmdline.lines", serde_json::json!({"lines": 99})), Ok(serde_json::json!({"lines": MAX_LINES})));
     }
     #[test]
+    fn a_long_entry_is_shifted_only_to_keep_its_caret_in_the_field() {
+        use egui_kittest::Harness;
+
+        fn caret_after(h: &mut Harness<'_, CadApp>, key: Key) -> (Rect, Rect) {
+            h.state_mut().cmd.move_caret(key);
+            h.run_steps(3);
+            h.state().cmd.ime_rect.unwrap()
+        }
+        let mut app = CadApp::new(Session::empty(), crate::Services::default());
+        app.cmd.type_text(&"0123456789 ".repeat(20), None);
+        let mut h = Harness::builder()
+            .with_context_setup(crate::framework::install_headless)
+            .with_size(vec2(700.0, 480.0))
+            .build_ui_state(|ui, app: &mut CadApp| show(app, ui, ui.max_rect()), app);
+        let (bar, end) = caret_after(&mut h, Key::End);
+        assert!(bar.contains_rect(end), "the end of a long entry shows");
+        let (_, before_end) = caret_after(&mut h, Key::ArrowLeft);
+        assert!(before_end.left() < end.left(), "Left moves the caret in the field, not the text under it");
+        let (bar, home) = caret_after(&mut h, Key::Home);
+        assert!(bar.contains_rect(home), "Home shows the start of a long entry");
+        assert!(home.left() < before_end.left());
+        let (bar, back) = caret_after(&mut h, Key::End);
+        assert!(bar.contains_rect(back) && back.left() > home.left(), "End shows the end again");
+    }
+
+    #[test]
     fn multiline_raw_prompt_keeps_the_input_after_the_text() {
         let mut app = CadApp::new(Session::new(), crate::Services::default());
         app.session.cmdline(r#"(progn (command "LINE") (getstring "AA\nBB: "))"#).unwrap();
@@ -1851,6 +2048,93 @@ mod autocomplete_tests {
         assert_eq!(app.cmd.history_pos, Some(1));
     }
 
+    /// Left and Right move the caret, Home and End go to either end, and typing, Backspace and
+    /// Delete edit where the caret is (#4042); a line recalled from history has its caret at the
+    /// end again.
+    #[test]
+    fn arrows_home_and_end_move_the_caret_where_typing_and_erasing_edit() {
+        use egui::Event::Text;
+        use egui::Modifiers as M;
+        let mut app = app();
+        let ctx = keyboard_context(&mut app);
+        frame(&mut app, &ctx, vec![Text("lne".into()), key(Key::ArrowLeft, M::NONE), key(Key::ArrowLeft, M::NONE), Text("i".into())]);
+        assert_eq!(app.cmd.buffer, "line");
+        frame(&mut app, &ctx, vec![key(Key::Home, M::NONE), key(Key::Delete, M::NONE), Text("p".into())]);
+        assert_eq!(app.cmd.buffer, "pine");
+        frame(&mut app, &ctx, vec![key(Key::ArrowRight, M::NONE), key(Key::Backspace, M::NONE)]);
+        assert_eq!(app.cmd.buffer, "pne");
+        frame(&mut app, &ctx, vec![key(Key::End, M::NONE), Text("s".into())]);
+        assert_eq!(app.cmd.buffer, "pnes");
+
+        app.cmd.history = vec!["circle".into()];
+        frame(&mut app, &ctx, vec![key(Key::Home, M::NONE), key(Key::ArrowUp, M::NONE), Text("x".into())]);
+        assert_eq!(app.cmd.buffer, "circlex");
+    }
+
+    /// A held Delete that erased the typed text stays with the command line: its repeats do not run
+    /// on into the drawing, where a fresh press erases the selected objects.
+    #[test]
+    fn a_held_delete_that_cleared_the_text_does_not_erase_the_selection() {
+        use egui::Event::Text;
+        use egui::Modifiers as M;
+        let mut app = app();
+        let ctx = keyboard_context(&mut app);
+        app.cmdline("line 0,0 10,0");
+        app.cmdline("");
+        let line = app.session.doc().ok().and_then(|d| d.model.iter().last().map(|e| e.handle)).expect("a line");
+        let there = |app: &CadApp| app.session.doc().is_ok_and(|d| d.entity(line).is_some());
+        app.session.set_selection(vec![line]);
+        let held = || egui::Event::Key { key: Key::Delete, physical_key: None, pressed: true, repeat: true, modifiers: M::NONE };
+        frame(&mut app, &ctx, vec![Text("li".into()), key(Key::Home, M::NONE), key(Key::Delete, M::NONE), held(), held(), held()]);
+        assert!(app.cmd.buffer.is_empty());
+        assert!(there(&app), "the held key erased the selected line");
+        // Released and pressed again with nothing typed, the key is the drawing's.
+        let released = egui::Event::Key { key: Key::Delete, physical_key: None, pressed: false, repeat: false, modifiers: M::NONE };
+        frame(&mut app, &ctx, vec![released, key(Key::Delete, M::NONE)]);
+        assert!(!there(&app));
+    }
+
+    /// The caret belongs to one entry: when the same text comes back after Escape, Enter, a recall
+    /// from history or AutoComplete, its caret is at the end, not where the entry before left it.
+    #[test]
+    fn the_same_text_entered_again_has_its_caret_at_the_end() {
+        use egui::Event::Text;
+        use egui::Modifiers as M;
+        for (how, back) in [
+            ("typed after Escape", vec![key(Key::Escape, M::NONE), Text("LINE".into())]),
+            ("typed after Enter", vec![key(Key::Enter, M::NONE), Text("LINE".into())]),
+            ("recalled after Escape", vec![key(Key::Escape, M::NONE), key(Key::ArrowUp, M::NONE)]),
+            ("recalled over itself", vec![key(Key::ArrowUp, M::NONE)]),
+            ("completed to itself", vec![key(Key::Tab, M::NONE)]),
+        ] {
+            let mut app = app();
+            let ctx = keyboard_context(&mut app);
+            app.cmd.history = vec!["LINE".into()];
+            frame(&mut app, &ctx, vec![Text("LINE".into()), key(Key::ArrowLeft, M::NONE), key(Key::ArrowLeft, M::NONE)]);
+            assert!(app.cmd.caret() < app.cmd.buffer.len(), "{how}: the caret is inside the text");
+            frame(&mut app, &ctx, back);
+            frame(&mut app, &ctx, vec![Text("x".into())]);
+            assert_eq!(app.cmd.buffer, "LINEx", "{how}");
+        }
+    }
+
+    /// Space with the caret inside a LISP expression types a space there, though the whole entry
+    /// is a finished expression; at its end Space still submits it.
+    #[test]
+    fn space_inside_a_lisp_expression_types_a_space_at_the_caret() {
+        use egui::Event::Text;
+        use egui::Modifiers as M;
+        let space = || vec![key(Key::Space, M::NONE), Text(" ".into())];
+        let mut app = app();
+        let ctx = keyboard_context(&mut app);
+        frame(&mut app, &ctx, vec![Text("(+ 12)".into()), key(Key::ArrowLeft, M::NONE), key(Key::ArrowLeft, M::NONE)]);
+        frame(&mut app, &ctx, space());
+        assert_eq!(app.cmd.buffer, "(+ 1 2)");
+        frame(&mut app, &ctx, vec![key(Key::End, M::NONE)]);
+        frame(&mut app, &ctx, space());
+        assert_eq!(app.cmd.buffer, "", "Space after the closing parenthesis submits");
+    }
+
     #[test]
     fn enter_and_space_start_the_chosen_command_even_for_an_exact_alias() {
         use egui::Modifiers as M;
@@ -1974,6 +2258,27 @@ mod dyn_tab_tests {
         let b = line_end(&app);
         assert!(b.is_some_and(|b| b.dist(Vec2::new(0.0, 50.0)) < 1e-9), "{b:?}");
         assert!(!app.cmd.first_active());
+    }
+
+    #[test]
+    fn a_caret_key_leaves_the_first_box_and_tab_back_to_it_takes_the_caret_along() {
+        let mut app = line_from_origin();
+        type_in(&mut app, "40");
+        tab(&mut app);
+        type_in(&mut app, "90");
+        tab(&mut app);
+        assert!(app.cmd.first_active() && app.cmd.second_locked());
+        // Left puts the caret inside the angle: the length box is left, since typing now edits the
+        // text at the caret. Nothing was typed, so the angle's lock holds.
+        app.cmd.move_caret(Key::ArrowLeft);
+        assert!(!app.cmd.first_active() && app.cmd.second_locked());
+        // Tab wraps around to the length box again and the caret goes with it: typing edits the
+        // length, not the angle the caret was in.
+        tab(&mut app);
+        assert!(app.cmd.first_active());
+        type_in(&mut app, "0");
+        assert_eq!(app.cmd.buffer, "400<90");
+        assert!(app.cmd.first_active() && app.cmd.second_locked());
     }
 
     fn run_frame(app: &mut CadApp, ctx: &egui::Context, events: Vec<egui::Event>) {
@@ -2777,6 +3082,22 @@ mod docked_tests {
         assert!(canvas.bottom() <= shown.top(), "{canvas:?} over {shown:?}");
         // The bar no longer floats inside the canvas.
         assert!(!canvas.contains_rect(bar), "{canvas:?} over {bar:?}");
+    }
+
+    /// Options ▸ Display's "Dock the command line below the drawing", on by default: turned off, the
+    /// plan takes the whole area and the bar floats over it; turned on again, it goes back under it.
+    #[test]
+    fn the_dock_option_floats_the_command_line_and_docks_it_again() {
+        let mut h = home();
+        let docked = canvas(h.state());
+        assert!(h.state().options.dock_command_line);
+        assert!(h.state_mut().run("options", serde_json::json!({ "dockCommandLine": false })).is_ok());
+        h.run_steps(4);
+        let floating = canvas(h.state());
+        assert!(floating.bottom() > docked.bottom() && floating.contains_rect(bar(h.state())), "{:?} in {floating:?}", bar(h.state()));
+        assert!(h.state_mut().run("options", serde_json::json!({ "dockCommandLine": true })).is_ok());
+        h.run_steps(4);
+        assert_eq!(canvas(h.state()), docked);
     }
 
     #[test]

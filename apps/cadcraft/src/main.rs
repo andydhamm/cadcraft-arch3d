@@ -246,6 +246,7 @@ pub fn install_io() {
         sample: cadcraft_io::library::sample_files,
     });
     cadcraft_engine::cmd::file::set_dwg_compat_lost(cadcraft_io::dwg_compat_lost);
+    cadcraft_engine::cmd::file::set_dxf_compat_lost(cadcraft_io::dxf_compat_lost);
     cadcraft_engine::cmd::file::set_dwg_notes(cadcraft_io::dwg_notes);
 }
 
@@ -891,16 +892,40 @@ fn main() -> eframe::Result {
             // Start reading any launch-time documents before the first frame. Later events use
             // this same inbox, including the normal unsaved-changes handling for quit requests.
             #[cfg(target_os = "macos")]
-            let apple_events = {
+            let (apple_events, from_finder) = {
                 let inbox = apple_events.connect(&cc.egui_ctx);
-                apple_events::poll(&inbox, &mut app, &cc.egui_ctx);
-                inbox
+                let lisp = apple_events::poll_at_launch(&inbox, &mut app, &cc.egui_ctx);
+                (inbox, lisp)
             };
-            // The sample and the named files, then the first drawing unless Home Design's start page shows.
-            let failed = cadcraft_ui_egui::start_page::open_at_start(&mut app, &cadcraft_ui_egui::start_page::StartArgs { sample, files: &files });
+            // The sample and the named drawings, then the first drawing unless Home Design's start page
+            // shows. LISP files wait for the first drawing (and the drawings being read): with none
+            // open a routine is refused.
+            let (launch_lisp, drawings): (Vec<_>, Vec<_>) = files.iter().cloned().partition(|f| cadcraft_ui_egui::is_lisp_file(f));
+            #[cfg(target_os = "macos")]
+            let launch_lisp: Vec<_> = launch_lisp.into_iter().chain(from_finder.iter().map(std::path::PathBuf::from)).collect();
+            let failed = cadcraft_ui_egui::start_page::open_at_start(&mut app, &cadcraft_ui_egui::start_page::StartArgs { sample, files: &drawings });
             if let Some(message) = failed.first() {
                 app.set_status(message);
             }
+            // The start page has no drawing for a routine to belong to.
+            if !launch_lisp.is_empty()
+                && app.session.docs.is_empty()
+                && !app.opening.busy()
+                && let Err(e) = app.session.execute("new", &serde_json::json!({}))
+            {
+                app.set_status(e.to_string());
+                let metric = app.session.settings.measureinit;
+                app.session.new_drawing(metric);
+            }
+            // The status line holds one message: the defaults file's own problem is kept in it.
+            if let Some(first) = defaults_error.take()
+                && let Some(now) = app.status.as_ref().map(|(text, _)| text.clone()).filter(|now| *now != first)
+            {
+                app.set_status(format!("{first}; {now}"));
+            }
+            // With a drawing still being read they wait for it: a routine belongs to the drawing
+            // that is active when it loads, and the stand-in is not the drawing the launch asked for.
+            app.open_lisp_files_after_reads(launch_lisp);
             if let Some(section) = &play {
                 // `--play`: the replay starts with the first frames, through the control method.
                 let by_path = std::path::Path::new(section).exists();

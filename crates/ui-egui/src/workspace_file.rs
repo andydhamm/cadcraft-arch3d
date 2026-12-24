@@ -78,7 +78,7 @@ pub fn from_file_value(value: &Value) -> Result<UiState, String> {
         }
     }
     let current = match version {
-        Some(version) => version.as_u64().is_some_and(crate::docking::layout_version_loads),
+        Some(version) => version.as_u64().is_some_and(crate::docking::supports_layout_version),
         None => false, // No version means old layout, give way to default
     };
     let mut ui: UiState = serde_json::from_value(fields).map_err(|error| format!("invalid workspace: {error}"))?;

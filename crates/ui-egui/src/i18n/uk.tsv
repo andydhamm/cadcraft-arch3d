@@ -372,6 +372,7 @@
 	Export Table	Експортувати таблицю
 	Export to PDF...	Експортувати в PDF...
 	Image Frame	Рамка зображення
+	Image Position Lock	Блокування положення зображення
 	Import PDF...	Імпортувати PDF...
 	Express Tools	Інструменти Express
 	Expression	Вираз
@@ -1169,6 +1170,7 @@
 	Text Height	Висота тексту
 	Text Style...	Текстовий стиль...
 	Text Style	Текстовий стиль
+	Text Style Manager	Диспетчер текстових стилів
 	List Fonts	Перелік шрифтів
 	Text height	Висота тексту
 	Text override	Перевизначення тексту
@@ -1355,6 +1357,7 @@
 	Spherical	Сферичний
 	Hemispherical	Напівсферичний
 	Inverted	Інвертований
+	Invert Other Layer States	Інвертувати стани інших шарів
 	Centered	По центру
 	Hatch origin	Початок штрихування
 	Use current origin	Використати поточний початок
@@ -1456,6 +1459,7 @@
 	Room	Кімната
 	Room Detect	Виявити кімнати
 	Room Label	Мітка кімнати
+	Room Label...	Мітка кімнати...
 	Stair	Сходи
 	Edit Stair	Редагувати сходи
 	Deck	Тераса
@@ -2108,3 +2112,9 @@
 	Layout Mode	Режим аркушів
 	Paste Image	Вставити зображення
 	Set Layout Area	Задати область аркуша
+# Save As dialog: file type, version, binary DXF.
+	Save As (file picker)	Зберегти як (вибір файлу)
+	File type	Тип файлу
+	Save...	Зберегти...
+	Binary DXF	Двійковий DXF
+	An export of the drawing as shown: the drawing keeps its own file.	Експорт креслення як воно показане: креслення зберігає власний файл.

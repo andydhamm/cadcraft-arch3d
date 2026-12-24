@@ -60,11 +60,11 @@
     {"plan": [12, 3], "double": true, "say": "Double-click the callout of the elevation in the plan to open the sheet."},
     {"inspect": true},
     {"expect": {"at": "/reply/layout/sheet", "equals": "Plan and front elevation"}},
-    {"scroll": [700, 400], "lines": 6, "say": "Scroll over the sheet to zoom in until its border and title block fill the window."},
+    {"scroll": [700, 400], "lines": 2, "say": "Scroll over the sheet to zoom in until its border and title block fill the window."},
     {"inspect": true},
     {"expect": {"at": "/reply/layout/views", "contains": "v0"}},
     {"shot": "sheet-made", "caption": "The new sheet filling the window: its border, the title block and the views placed inside."},
-    {"scroll": [700, 400], "lines": 8, "say": "Scroll further over the sheet to zoom in on the elevation placed on it."},
+    {"scroll": [700, 400], "lines": 3, "say": "Scroll further over the sheet to zoom in on the elevation placed on it."},
     {"inspect": true},
     {"expect": {"at": "/reply/layout/views", "contains": "v0"}},
     {"shot": "sheet-view", "caption": "The front elevation placed on the sheet, close up."}

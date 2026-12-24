@@ -73,7 +73,7 @@
     {"run": "arch.inspect", "params": {"autoDims": true}},
     {"expect": {"at": "/reply/autoDims", "minLen": 4}},
     {"label": "3D View", "in": "status bar", "say": "In the status bar, click **3D View** to hide the 3D panel, so that the plan has the whole middle area."},
-    {"scroll": [600, 400], "lines": 3, "say": "Scroll the mouse wheel over the middle of the house to zoom in, so that the dimension text is large enough to read."},
+    {"scroll": [600, 400], "lines": 1, "say": "Scroll the mouse wheel over the middle of the house to zoom in, so that the dimension text is large enough to read."},
     {"see": "w1", "in": "plan"},
     {"run": "arch.inspect", "params": {"walls": true}},
     {"expect": {"at": "/reply/walls", "len": 4}},
