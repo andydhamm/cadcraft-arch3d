@@ -72,7 +72,7 @@ mod web {
             storage.set_string(cadcraft_ui_egui::options::PROFILE_KEY, self.0.profile_json());
             storage.set_string(cadcraft_ui_egui::PREFS_KEY, self.0.prefs_json());
             match crate::panel_layout::save(&self.0.ui) {
-                Ok(layout) => storage.set_string(crate::panel_layout::KEY, layout),
+                Ok(layout) => storage.set_string(&crate::panel_layout::storage_key(cadcraft_ui_egui::docking::LAYOUT_VERSION), layout),
                 Err(error) => log::warn!("panel layout was not saved: {error}"),
             }
         }
@@ -175,6 +175,7 @@ mod web {
             sample: cadcraft_io::library::sample_files,
         });
         cadcraft_engine::cmd::file::set_dwg_compat_lost(cadcraft_io::dwg_compat_lost);
+        cadcraft_engine::cmd::file::set_dxf_compat_lost(cadcraft_io::dxf_compat_lost);
         cadcraft_engine::cmd::file::set_dwg_notes(cadcraft_io::dwg_notes);
         let Some(canvas) = app_canvas() else {
             log::error!("missing <canvas id=\"{CANVAS_ID}\">");
@@ -211,7 +212,9 @@ mod web {
                         cadcraft_ui_egui::framework::install_headless(&cc.egui_ctx);
                         cadcraft_ui_egui::theme::set_font_fetcher(std::sync::Arc::new(crate::fonts::BrowserFetcher));
                         // Embedded, the host sends the drawing: start on the Start tab, not Drawing1.
-                        let layout = cc.storage.and_then(|s| s.get_string(crate::panel_layout::KEY));
+                        let layout = cc.storage.and_then(|s| {
+                            crate::panel_layout::storage_keys(cadcraft_ui_egui::docking::LAYOUT_VERSION).find_map(|key| s.get_string(&key))
+                        });
                         let session = CadApp::web_start_session(layout.as_deref(), app_bridge.is_some());
                         let control = crate::api::install(cc.egui_ctx.clone());
                         let mut app = CadApp::for_web(session, services(), layout.as_deref()).with_control(control);

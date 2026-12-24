@@ -115,7 +115,7 @@ impl Arrangement {
     pub fn from_json(value: &Value, kind: WorkspaceKind) -> Option<Self> {
         let object = value.as_object()?;
         let default = Self::default_for(kind);
-        let current = object.get("dockingVersion").and_then(Value::as_u64).is_some_and(docking::layout_version_loads);
+        let current = object.get("dockingVersion").and_then(Value::as_u64).is_some_and(docking::supports_layout_version);
         let docking = object
             .get("docking")
             .filter(|_| current)
