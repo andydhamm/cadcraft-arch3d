@@ -1366,6 +1366,98 @@ mod tests {
         }
     }
 
+    /// Run `id` with `params`; each step says which refusal comes now and mends it with one value.
+    /// After the last step the command succeeds.
+    fn refusals_in_order(id: &str, mut params: Value, steps: &[(&str, &str, Value)]) -> Value {
+        let mut s = session_with_wall();
+        for (refusal, key, good) in steps {
+            let e = s.execute(id, &params).expect_err(refusal).to_string();
+            assert!(e.contains(refusal), "expected `{refusal}`, got `{e}` for {params}");
+            assert!(s.doc().expect("doc").arch.openings.is_empty(), "a refused {id} placed an opening");
+            params[*key] = good.clone();
+        }
+        s.execute(id, &params).expect("every parameter is mended")
+    }
+
+    #[test]
+    fn a_door_with_many_bad_parameters_names_them_in_a_fixed_order() {
+        let bad = json!({
+            "swing": "up", "hinge": "up", "level": 7, "styleNumber": 0, "leaf": "mud", "leaves": 77, "operation": "spin", "mark": 4,
+            "casing": -1, "recess": -1, "sill": -1, "height": -1, "width": -1, "label": 3, "style": "nope", "offset": "x", "wall": "w9",
+            "hardware": 7, "grille": 5,
+        });
+        let r = refusals_in_order(
+            "door",
+            bad,
+            &[
+                ("`grille` must be null", "grille", Value::Null),
+                ("`hardware` must be null", "hardware", Value::Null),
+                ("no wall w9", "wall", json!("w0")),
+                ("`offset` (number) or `point`", "offset", json!(5.0)),
+                ("unknown style `nope`", "style", json!("hinged")),
+                ("`label` must be a string", "label", json!("front")),
+                ("`width` must be positive", "width", json!(0.9)),
+                ("`height` must be positive", "height", json!(2.0)),
+                ("`sill` must be zero or positive", "sill", json!(0.0)),
+                ("`recess` must be zero or positive", "recess", json!(0.0)),
+                ("`casing` must be zero or positive", "casing", json!(0.0)),
+                ("`mark` must be a string", "mark", json!("W1")),
+                ("must start with D", "mark", Value::Null),
+                ("`operation` must be", "operation", json!("overhead")),
+                ("`leaves` must be an integer", "leaves", json!(1)),
+                ("`leaf` must be", "leaf", json!("slab")),
+                ("`styleNumber` must be an integer", "styleNumber", json!(2)),
+                ("overhead is a garage door", "operation", json!("swing")),
+                ("unknown hinge `up`", "hinge", json!("right")),
+                ("unknown swing `up`", "swing", json!("out")),
+                ("unknown level index 7", "level", json!(0)),
+            ],
+        );
+        assert_eq!(r["openings"][0]["operation"], "swing");
+        assert_eq!(r["openings"][0]["leaves"], 1);
+    }
+
+    #[test]
+    fn a_window_with_many_bad_parameters_names_them_in_a_fixed_order() {
+        let bad = json!({
+            "swing": "up", "hinge": "up", "level": "attic", "sideAngle": 5, "projectionDepth": 9, "styleNumber": 100, "sashes": 0,
+            "projection": "oriel", "operation": "spin", "mark": "D1", "height": 0, "width": 0, "style": "nope", "wall": 3, "hardware": {},
+            "casingSides": "up", "sillSides": "up", "roofOffset": 2, "topRise": 0, "top": "pointed",
+        });
+        let r = refusals_in_order(
+            "window",
+            bad,
+            &[
+                ("`top` must be", "top", Value::Null),
+                ("`topRise` must be", "topRise", Value::Null),
+                ("`roofOffset` must be", "roofOffset", Value::Null),
+                ("`sillSides` must be", "sillSides", json!("both")),
+                ("`casingSides` must be", "casingSides", json!("both")),
+                ("`hardware` belongs to doors", "hardware", Value::Null),
+                ("`wall` (string id) is required", "wall", json!("w0")),
+                ("`offset` (number) or `point`", "point", json!([5.0, 0.0])),
+                ("unknown style `nope`", "style", Value::Null),
+                ("`width` must be positive", "width", json!(0.8)),
+                ("`height` must be positive", "height", json!(9.0)),
+                ("must start with W", "mark", Value::Null),
+                ("`operation` must be", "operation", json!("casement")),
+                ("`projection` must be", "projection", json!("bay")),
+                ("`sashes` must be", "sashes", json!(3)),
+                ("`styleNumber` must be", "styleNumber", json!(4)),
+                ("`projectionDepth` must be a finite number", "projectionDepth", json!(1.2)),
+                ("`sideAngle` must be a finite number", "sideAngle", json!(30.0)),
+                ("projectionDepth", "width", json!(5.0)),
+                ("unknown hinge `up`", "hinge", json!("left")),
+                ("unknown swing `up`", "swing", json!("in")),
+                ("unknown level `attic`", "level", json!(0)),
+                ("would rise above the top of wall w0", "height", json!(1.2)),
+            ],
+        );
+        assert_eq!(r["openings"][0]["operation"], "casement");
+        assert_eq!(r["openings"][0]["sashes"], 3);
+        assert_eq!(r["openings"][0]["sillSides"], "both");
+    }
+
     /// A cased opening stands on the floor with no door, takes no door settings and only a
     /// no-operation mark.
     #[test]
