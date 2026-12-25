@@ -679,7 +679,7 @@ mod tests {
     fn counter_runs_do_not_join_over_a_step_in_the_floor() {
         let mut m = crate::floor::fixtures::divided(Some(-0.4));
         for x in [4.7, 5.3] {
-            m.push_cabinet(Cabinet { position: Vec2::new(x, 3.9), rotation: 180.0, width: 0.6, depth: 0.6, ..Cabinet::default() });
+            m.push_cabinet(Cabinet { position: Vec2::new(x, 3.9), rotation: 180.0, width: 0.6, depth: 0.6, counter: true, ..Cabinet::default() });
         }
         assert_eq!(counter_runs(&m).len(), 2);
         m.rooms[0].floor_height = None;
