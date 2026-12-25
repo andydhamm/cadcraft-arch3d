@@ -98,6 +98,7 @@ pub(super) fn emit(ctx: &mut Ctx) {
         if !finite || o.width <= 0.0 || o.height <= 0.0 {
             continue;
         }
+        let wall = &*wall.straight_at(o.offset);
         let (dx, dy) = (wall.end.x - wall.start.x, wall.end.y - wall.start.y);
         let len = dx.hypot(dy);
         if !len.is_finite() || len <= 0.0 || !wall.thickness.is_finite() {

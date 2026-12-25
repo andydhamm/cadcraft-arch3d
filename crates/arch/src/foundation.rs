@@ -151,6 +151,15 @@ fn outer_face(w: &Wall, out: Vec2, ring: Option<&[Vec2]>) -> (Vec2, Vec2) {
 /// in model order. Their outer faces come from the level's own solved joins, so they reach the
 /// outer corners.
 pub fn foundation_walls(model: &ArchModel, level: u32) -> Vec<FoundationWall> {
+    // A curved wall stands on one straight piece of foundation per facet.
+    if crate::flat::has_curves(model) {
+        let flat = crate::flat::flatten(model);
+        let mut out = foundation_walls(&flat.model, level);
+        for f in &mut out {
+            f.wall = flat.wall_of(f.wall);
+        }
+        return out;
+    }
     let founded: Vec<(&Wall, Vec2)> = model
         .walls
         .iter()

@@ -62,7 +62,7 @@ pub fn slide_opening(model: &ArchModel, opening: ArchId, start_offset: f64, alon
     }
     let o = model.opening(opening).ok_or(SlideRefusal::NoSuchOpening)?;
     let wall = model.wall(o.host).ok_or(SlideRefusal::NoSuchOpening)?;
-    let length = wall.start.dist(wall.end);
+    let length = wall.length();
     if !length.is_finite() || length < 1e-12 || !o.width.is_finite() || o.width <= 0.0 {
         return Err(SlideRefusal::NoSuchOpening);
     }

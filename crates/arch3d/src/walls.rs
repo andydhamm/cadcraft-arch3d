@@ -394,6 +394,27 @@ pub fn extrude_wall_profile(shape: &WallShape, profile: WallProfile, base: f64, 
     }
 }
 
+/// `points` (sorted by `u`) as the top of a wall `len` long: from end to end, without the points that
+/// lie on the line between their neighbours. An end no roof covers keeps the height nearest to it.
+fn whole_top(points: &[Vec2], len: f64) -> Vec<Vec2> {
+    let start = points.first().filter(|p| p.x > 1e-9).map(|p| Vec2::new(0.0, p.y));
+    let end = points.last().filter(|p| p.x < len - 1e-9).map(|p| Vec2::new(len, p.y));
+    let mut result: Vec<Vec2> = Vec::new();
+    for p in start.iter().chain(points).chain(end.iter()) {
+        while let [.., a, b] = result.as_slice() {
+            // The middle point goes, never the new one: that one may be the wall's far end.
+            let along = *p - *a;
+            let off = along.cross(*b - *a).abs() / along.len().max(1e-12);
+            if off >= 1e-7 {
+                break;
+            }
+            result.pop();
+        }
+        result.push(*p);
+    }
+    result
+}
+
 /// The wall's top polyline in wall-local coords `(u, v)`, `u` from `wall.start`
 /// along `wall.end - wall.start`, `v = z - base`. `None` when no roof plane covers it.
 pub fn roof_top_polyline(model: &ArchModel, wall: &Wall, base: f64, top: f64) -> Option<Vec<Vec2>> {
@@ -575,20 +596,8 @@ pub fn roof_top_polyline_in(model: &ArchModel, fp: Option<&cadcraft_arch::roof::
         return None;
     }
 
-    // Sort by `u`, then drop collinear points.
     points.sort_by(|a, b| a.x.partial_cmp(&b.x).unwrap_or(std::cmp::Ordering::Equal));
-    let mut result = Vec::new();
-    for p in &points {
-        if result.len() >= 2 {
-            let a: Vec2 = result[result.len() - 2];
-            let b: Vec2 = result[result.len() - 1];
-            let cross = (b.x - a.x) * (p.y - b.y) - (b.y - a.y) * (p.x - b.x);
-            if cross.abs() < 1e-9 {
-                continue;
-            }
-        }
-        result.push(*p);
-    }
+    let result = whole_top(&points, len);
 
     // Return `None` if the top is unchanged (eave wall).
     let top_v = top - base;
@@ -1002,6 +1011,32 @@ mod tests {
         for i in 1..poly.len() {
             assert!(poly[i].x >= poly[i - 1].x);
         }
+    }
+
+    /// Several roof corners along a straight top: the top still reaches the wall's far end.
+    #[test]
+    fn a_straight_top_keeps_the_far_end() {
+        let at = |x: f64, y: f64| Vec2::new(x, y);
+        let level = [at(0.0, 3.6), at(0.05, 3.6), at(4.0, 3.6), at(9.0, 3.6), at(16.4, 3.6)];
+        assert_eq!(whole_top(&level, 16.4), vec![at(0.0, 3.6), at(16.4, 3.6)]);
+        let hip = [at(0.0, 2.4), at(2.0, 3.4), at(4.0, 4.4), at(6.0, 3.4), at(8.0, 2.4)];
+        assert_eq!(whole_top(&hip, 8.0), vec![at(0.0, 2.4), at(4.0, 4.4), at(8.0, 2.4)]);
+        // Ends no roof covers.
+        assert_eq!(whole_top(&[at(1.0, 3.0), at(5.0, 3.0)], 8.0), vec![at(0.0, 3.0), at(8.0, 3.0)]);
+
+        // The same in a model: the south wall's roof in three pieces, higher than the wall.
+        let mut model = gable_house();
+        let whole = model.roofs[0].planes[0].clone();
+        model.roofs[0].planes.splice(
+            0..1,
+            [(-0.1, 3.0), (3.0, 7.0), (7.0, 10.1)].map(|(x0, x1)| {
+                let ring = vec![at(x0, -0.1), at(x1, -0.1), at(x1, 4.0), at(x0, 4.0)];
+                RoofPlane { ring, ..whole.clone() }
+            }),
+        );
+        let wall = &model.walls[0]; // south wall (0,0)->(10,0)
+        let top = roof_top_polyline(&model, wall, 0.0, 2.3).unwrap();
+        assert!(top.first().is_some_and(|p| p.x.abs() < 1e-9) && top.last().is_some_and(|p| (p.x - 10.0).abs() < 1e-9), "{top:?}");
     }
 
     #[test]

@@ -447,6 +447,8 @@ pub struct CadApp {
     pub synthetic: Vec<egui::Event>,
     /// `ui.wait` requests waiting for their frames ([`Wait`]).
     pub(crate) waits: Vec<Wait>,
+    /// The interface scale to return to when a window that `ui.resize` fitted leaves full screen.
+    pub scale_before_fit: Option<f32>,
     /// The guide section the window is replaying, or replayed last ([`replay::live`]).
     #[cfg(not(target_arch = "wasm32"))]
     pub replay: Option<replay::live::Replay>,
@@ -621,6 +623,7 @@ impl CadApp {
             shots: capture::Shots::default(),
             synthetic: Vec::new(),
             waits: Vec::new(),
+            scale_before_fit: None,
             #[cfg(not(target_arch = "wasm32"))]
             replay: None,
             paste: clipboard::Paste::default(),
@@ -1815,7 +1818,13 @@ impl CadApp {
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(replay) = &self.replay {
             let area = self.canvas.rect.unwrap_or_else(|| ui.ctx().content_rect());
-            replay::live::paint_caption(ui.ctx(), replay.caption(), area);
+            let caption = replay.caption();
+            if caption.is_some() {
+                replay::live::paint_pointer(ui.ctx());
+                // A caption that only lingers goes without waiting for the next input.
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+            }
+            replay::live::paint_caption(ui.ctx(), caption, area);
         }
         // Last, so the edges' resize cursors win over the drawing area's.
         window_edges::show(ui.ctx());

@@ -13,6 +13,7 @@ pub mod backdrop;
 pub mod casework;
 pub mod ceiling;
 pub mod countertop;
+pub mod curve;
 pub mod detail;
 pub mod electrical;
 pub mod finish;
@@ -523,6 +524,9 @@ pub struct Wall {
     /// Optional split: a lower wall section with a distinct upper type (e.g. a pony wall).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub split: Option<WallSplit>,
+    /// The circle or oval arc the wall follows between its ends; `None` is a straight wall.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub curve: Option<curve::WallCurve>,
 }
 
 /// A split wall: a lower wall section with a glass or solid upper section.
@@ -583,6 +587,7 @@ impl Wall {
             footing: None,
             finish: None,
             split: None,
+            curve: None,
         }
     }
 
@@ -655,6 +660,7 @@ impl Default for Wall {
             footing: None,
             finish: None,
             split: None,
+            curve: None,
         }
     }
 }

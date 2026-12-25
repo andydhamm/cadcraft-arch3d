@@ -9,6 +9,7 @@
 #![forbid(unsafe_code)]
 
 pub mod backsplash;
+pub(crate) mod bend;
 pub mod cabinet_parts;
 pub mod calibrate;
 pub mod camera;

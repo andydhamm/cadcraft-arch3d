@@ -8,7 +8,7 @@
 use cadcraft_doc::arch::RoofPlane;
 use cadcraft_geom::Vec2;
 
-use crate::mesh::{Mesh, find_bridge_pair, merge_ring, triangulate_simple};
+use crate::mesh::{Mesh, triangulate_simple, triangulate_with_holes};
 
 /// Most triangles [`region_triangles`] returns (and the longest cap ring it triangulates).
 pub const MAX_REGION_TRIANGLES: usize = 100_000;
@@ -176,17 +176,21 @@ fn cap(outer: &[Vec2], holes: &[Vec<Vec2>]) -> Option<(Vec<Vec2>, Vec<[u32; 3]>)
     if outer.len() > MAX_REGION_TRIANGLES {
         return None;
     }
-    let mut ring = oriented(outer, true)?;
-    for hole in holes.iter().filter_map(|h| oriented(h, false)) {
-        if ring.len().saturating_add(hole.len()).saturating_add(2) > MAX_REGION_TRIANGLES {
-            break;
-        }
-        if let Some((p, q)) = find_bridge_pair(&ring, &hole) {
-            ring = merge_ring(ring, p, &hole, q);
-            ring.dedup();
-        }
-    }
-    let tris = triangulate_simple(&ring);
+    let ring = oriented(outer, true)?;
+    let mut points = ring.len();
+    let holes: Vec<Vec<Vec2>> = holes
+        .iter()
+        .filter_map(|h| oriented(h, false))
+        .take_while(|h| {
+            points = points.saturating_add(h.len()).saturating_add(2);
+            points <= MAX_REGION_TRIANGLES
+        })
+        .collect();
+    let joined = if holes.is_empty() { None } else { triangulate_with_holes(&ring, &holes) };
+    let (ring, tris) = joined.unwrap_or_else(|| {
+        let tris = triangulate_simple(&ring);
+        (ring, tris)
+    });
     (!tris.is_empty()).then_some((ring, tris))
 }
 

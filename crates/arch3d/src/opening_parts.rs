@@ -53,6 +53,7 @@ pub fn panes(model: &ArchModel, o: &Opening) -> Vec<Pane> {
         return Vec::new();
     }
     let Some(wall) = model.walls.iter().find(|w| w.id == o.host) else { return Vec::new() };
+    let wall = &*wall.straight_at(o.offset);
     let d = wall.end - wall.start;
     if !(d.len() > 1e-9) || !d.len().is_finite() {
         return Vec::new();
@@ -197,6 +198,7 @@ pub(crate) fn projection_spec(o: &Opening) -> Option<ProjectionSpec> {
 /// from, so a reported pane is a pane the builder made. A pane of the projection is measured from
 /// this face, never from the wall's centre plane.
 pub(crate) fn projection_ends(o: &Opening, wall: &Wall) -> (Vec2, Vec2) {
+    let wall = &*wall.straight_at(o.offset);
     let dir = (wall.end - wall.start).normalized();
     let out = Vec2::new(dir.y, -dir.x) * (wall.thickness / 2.0).abs();
     let centre = wall.start + dir * o.offset;
@@ -244,6 +246,7 @@ pub fn leaf_boxes(model: &ArchModel, o: &Opening) -> Vec<LeafBox> {
         return Vec::new();
     }
     let Some(wall) = model.walls.iter().find(|w| w.id == o.host) else { return Vec::new() };
+    let wall = &*wall.straight_at(o.offset);
     let d = wall.end - wall.start;
     if !(d.len() > 1e-9) || !d.len().is_finite() {
         return Vec::new();

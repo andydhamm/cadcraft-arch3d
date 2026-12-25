@@ -744,6 +744,11 @@ impl Sections {
             })
             .collect();
         let walls = parts(pw, wall_items, |i| {
+            if let Some(twin) = crate::bend::twin(&i.wall) {
+                let shape = crate::bend::twin_shape(&twin);
+                let straight = WallIn { wall: twin, shape, clip: None, roof_top: None, rise: None, flight_cuts: Vec::new(), ..i.clone() };
+                return painted(model, wall_mesh(&straight)).into_iter().map(|m| crate::bend::bend(&i.wall, i.shape.as_ref(), m)).collect();
+            }
             let mut out = wall_mesh(i);
             if let Some(rise) = &i.rise {
                 out.extend(crate::wall_rise::rise_meshes(&i.wall, rise));
@@ -762,9 +767,14 @@ impl Sections {
             })
             .collect();
         let openings = parts(po, opening_items, |i| {
-            let map: BTreeMap<ArchId, &Wall> = i.host.iter().map(|w| (i.opening.host, w)).collect();
+            let twin = i.host.as_ref().and_then(crate::bend::twin);
+            let map: BTreeMap<ArchId, &Wall> = twin.iter().chain(i.host.iter().filter(|_| twin.is_none())).map(|w| (i.opening.host, w)).collect();
             let made = openings::opening_meshes_with(&map, &i.opening, i.span, i.roof_top.as_deref());
-            painted(model, made.into_iter().filter(|m| !m.positions.is_empty()).collect())
+            let made = painted(model, made.into_iter().filter(|m| !m.positions.is_empty()).collect());
+            match i.host.as_ref().filter(|_| twin.is_some()) {
+                Some(host) => made.into_iter().map(|m| crate::bend::bend(host, None, m)).collect(),
+                None => made,
+            }
         });
 
         let room_items: Vec<(ArchId, RoomIn)> = model

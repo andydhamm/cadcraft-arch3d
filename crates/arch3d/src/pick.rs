@@ -13,8 +13,10 @@ use crate::Scene3d;
 use crate::incremental::{ObjectKind, object_kind_of};
 use crate::probe::pick_part;
 
-/// Hard cap on tree nodes.
-pub const MAX_NODES: usize = 4096;
+/// Hard cap on tree nodes. The tree is built left side first, so a scene that reaches the cap leaves
+/// the rest of its triangles in one leaf that every ray walks: the cap is far above what a large
+/// house needs (about one node for every two triangles).
+pub const MAX_NODES: usize = 1 << 21;
 /// Maximum tree depth.
 pub const MAX_DEPTH: usize = 32;
 /// Leaves at or below this triangle count are never split.
@@ -524,6 +526,26 @@ mod tests {
         let hit = scene.pick_with(&bvh, Vec3::new(0.5, 0.5, 1.0), Vec3::new(0.0, 0.0, -1.0));
         assert!(hit.is_some());
         assert_eq!(hit.unwrap().object, ArchId(1));
+    }
+
+    /// A scene the size of a large house: no part of it is left as one long list of triangles.
+    #[test]
+    fn a_large_scene_is_split_down_to_small_leaves() {
+        let mut mesh = Mesh::new("floor", ArchId(1));
+        for i in 0..120u32 {
+            for j in 0..120u32 {
+                let (x, y) = (i as f32, j as f32);
+                let at = mesh.positions.len() as u32;
+                mesh.positions.extend([[x, y, 0.0], [x + 1.0, y, 0.0], [x + 1.0, y + 1.0, 0.0], [x, y + 1.0, 0.0]]);
+                mesh.indices.extend([at, at + 1, at + 2, at, at + 2, at + 3]);
+            }
+        }
+        let bvh = Bvh::build(&Scene3d { meshes: vec![mesh], ..Default::default() });
+        assert_eq!(bvh.triangle_count(), 28_800);
+        let longest = bvh.nodes.iter().map(|n| n.count as usize).max().unwrap_or(0);
+        assert!(longest <= LEAF_SIZE, "a leaf holds {longest} triangles");
+        let hit = bvh.ray(Vec3::new(119.3, 119.6, 5.0), Vec3::new(0.0, 0.0, -1.0), 100.0);
+        assert!(hit.is_some_and(|h| (h.distance - 5.0).abs() < 1e-9));
     }
 
     #[test]

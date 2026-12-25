@@ -33,6 +33,16 @@ pub fn wall_polygon(w: &Wall) -> Option<Vec<Vec2>> {
     Some(vec![a, b, c, d])
 }
 
+/// The CCW ring of a wall, straight or curved, before any join trims its ends. `None` as
+/// [`wall_polygon`].
+pub fn wall_ring(w: &Wall) -> Option<Vec<Vec2>> {
+    let straight = wall_polygon(w)?;
+    match w.path().filter(|p| p.is_curved()) {
+        Some(p) => Some(p.band(0.0, p.length(), -w.thickness / 2.0, w.thickness / 2.0)),
+        None => Some(straight),
+    }
+}
+
 /// Unit direction from `start` to `end`.
 pub fn wall_dir(w: &Wall) -> Option<Vec2> {
     let d = w.end - w.start;
@@ -53,7 +63,7 @@ pub fn wall_length(w: &Wall) -> f64 {
 /// centerline. Returns `Bounds2::EMPTY` only for degenerate walls (zero length,
 /// non-finite points).
 pub fn wall_bounds(w: &Wall) -> Bounds2 {
-    match wall_polygon(w) {
+    match wall_ring(w) {
         Some(pts) => Bounds2::from_points(pts.iter().copied()),
         None => {
             if !w.start.is_finite() || !w.end.is_finite() {

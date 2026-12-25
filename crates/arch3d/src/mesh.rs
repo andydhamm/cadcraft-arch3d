@@ -310,27 +310,11 @@ impl Mesh {
         }
         let ring_ccw = if outer_area < 0.0 { outer.iter().rev().cloned().collect::<Vec<Vec2>>() } else { outer.to_vec() };
 
-        // Bridge each hole into the running ring, dropping any that can't bridge.
-        let mut ring = ring_ccw;
-        for hole in &filtered_holes {
-            if let Some((p, q)) = find_bridge_pair(&ring, hole) {
-                ring = merge_ring(ring, p, hole, q);
-                // When the hole shares an edge (or a vertex) with the outer
-                // boundary, the bridge seam re-emits the same position twice in
-                // a row, which would otherwise create a zero-length bridge quad.
-                // Fold consecutive duplicates so the merged ring is clean.
-                ring = collapse_consecutive_duplicates(&ring);
-            }
-        }
-
-        // If no holes were bridged, the result is identical to push_prism.
-        if ring.len() == outer.len() {
+        let Some((ring, tris)) = triangulate_with_holes(&ring_ccw, &filtered_holes) else {
+            // No hole could be bridged: the result is push_prism's.
             self.push_prism(outer, z0, z1);
             return;
-        }
-
-        // Triangulate the merged ring once; both caps share it.
-        let tris = triangulate_simple(&ring);
+        };
         if tris.is_empty() {
             return;
         }
@@ -701,6 +685,160 @@ pub(crate) fn triangulate(ring: &[Vec2]) -> Vec<[u32; 3]> {
     tri
 }
 
+/// `outer` with every hole that can be bridged joined into it, and its triangles. `None` when no
+/// hole could be bridged.
+///
+/// Which triangles ear clipping finds on a bridged ring depends on the order the holes were joined
+/// in, and for some orders it stops with part of the face uncovered. The covered area shows it, so
+/// other orders are tried until the face is whole. A face no order covers (a long wall with a row of
+/// equal windows) gets [`triangulate_region`]'s triangles instead.
+pub(crate) fn triangulate_with_holes(outer: &[Vec2], holes: &[Vec<Vec2>]) -> Option<(Vec<Vec2>, Vec<[u32; 3]>)> {
+    let want = polygon_area(outer) - holes.iter().map(|h| polygon_area(h).abs()).sum::<f64>();
+    let edge = |h: &[Vec2], pick: fn(f64, f64) -> f64, of: fn(&Vec2) -> f64| h.iter().map(of).reduce(pick).unwrap_or(0.0);
+    let sorted = |key: &dyn Fn(&[Vec2]) -> f64| {
+        let mut v: Vec<&Vec<Vec2>> = holes.iter().collect();
+        v.sort_by(|a, b| key(a).total_cmp(&key(b)));
+        v
+    };
+    let orders = [
+        holes.iter().collect::<Vec<_>>(),
+        sorted(&|h| edge(h, f64::min, |p| p.x)),
+        sorted(&|h| -edge(h, f64::max, |p| p.x)),
+        sorted(&|h| edge(h, f64::min, |p| p.y)),
+        sorted(&|h| -edge(h, f64::max, |p| p.y)),
+    ];
+    let mut best: Option<(f64, Vec<Vec2>, Vec<[u32; 3]>)> = None;
+    let mut joined = 0;
+    for order in orders {
+        let mut ring = outer.to_vec();
+        let mut bridged = 0;
+        for hole in order {
+            if let Some((p, q)) = find_bridge_pair(&ring, hole) {
+                bridged += 1;
+                ring = merge_ring(ring, p, hole, q);
+                // When the hole shares an edge (or a vertex) with the outer boundary, the bridge
+                // seam re-emits the same position twice in a row, which would otherwise create a
+                // zero-length bridge quad. Fold consecutive duplicates so the merged ring is clean.
+                ring = collapse_consecutive_duplicates(&ring);
+            }
+        }
+        if ring.len() == outer.len() {
+            return None;
+        }
+        let tris = triangulate_simple(&ring);
+        let off = (triangles_area(&ring, &tris) - want).abs();
+        let whole = off <= 1e-6 * want.abs().max(1.0);
+        if best.as_ref().is_none_or(|b| off < b.0) {
+            best = Some((off, ring, tris));
+            joined = bridged;
+        }
+        if whole {
+            return best.map(|(_, ring, tris)| (ring, tris));
+        }
+    }
+    best.map(|(off, ring, tris)| {
+        let better = if joined == holes.len() { triangulate_region(outer, holes, &ring) } else { Vec::new() };
+        if !better.is_empty() && (triangles_area(&ring, &better) - want).abs() < off { (ring, better) } else { (ring, tris) }
+    })
+}
+
+/// The most ring points [`triangulate_region`] takes: it compares every pair of points with every
+/// edge.
+const MAX_REGION_POINTS: usize = 400;
+
+/// The summed area of `tris` over `ring`.
+fn triangles_area(ring: &[Vec2], tris: &[[u32; 3]]) -> f64 {
+    let corner = |i: u32| ring.get(i as usize).copied().unwrap_or(Vec2::ZERO);
+    tris.iter().map(|t| (corner(t[1]) - corner(t[0])).cross(corner(t[2]) - corner(t[0])).abs() / 2.0).sum()
+}
+
+/// Triangles covering `outer` minus `holes`, as counter-clockwise indices into `ring` (which holds
+/// every corner of both, some twice at the bridges).
+///
+/// Corners are joined shortest first by every line that stays inside, passes through no other corner
+/// and crosses no line before it. When no more fit, the lines cut the region into triangles, whatever
+/// the shape and however the holes line up. Empty for a ring too large to try.
+fn triangulate_region(outer: &[Vec2], holes: &[Vec<Vec2>], ring: &[Vec2]) -> Vec<[u32; 3]> {
+    const SAME: f64 = 1e-9;
+    if ring.len() > MAX_REGION_POINTS {
+        return Vec::new();
+    }
+    // One point for each place, with the first ring index there.
+    let mut points: Vec<(Vec2, u32)> = Vec::new();
+    for (i, p) in ring.iter().enumerate() {
+        if !points.iter().any(|(q, _)| (*q - *p).len() < SAME) {
+            points.push((*p, i as u32));
+        }
+    }
+    let n = points.len();
+    let index = |p: &Vec2| points.iter().position(|(q, _)| (*q - *p).len() < SAME);
+    let at = |i: usize| points.get(i).map_or(Vec2::ZERO, |p| p.0);
+    let inside = |p: Vec2| point_in_ring_even_odd(p, outer) && !holes.iter().any(|h| point_in_ring_even_odd(p, h));
+    let mut edges: Vec<(usize, usize)> = Vec::new();
+    let mut linked = vec![false; n * n];
+    let mut link = |edges: &mut Vec<(usize, usize)>, a: usize, b: usize| {
+        edges.push((a, b));
+        for k in [a * n + b, b * n + a] {
+            if let Some(slot) = linked.get_mut(k) {
+                *slot = true;
+            }
+        }
+    };
+    for loop_ in std::iter::once(outer).chain(holes.iter().map(Vec::as_slice)) {
+        for (p, q) in loop_.iter().zip(loop_.iter().cycle().skip(1)) {
+            if let (Some(a), Some(b)) = (index(p), index(q))
+                && a != b
+            {
+                link(&mut edges, a, b);
+            }
+        }
+    }
+    let boundary = edges.clone();
+    let on_boundary = |a: usize, b: usize| boundary.iter().any(|&(c, d)| (a, b) == (c, d) || (a, b) == (d, c));
+    let mut lines: Vec<(f64, usize, usize)> = Vec::new();
+    for a in 0..n {
+        for b in a + 1..n {
+            let (p, d) = (at(a), at(b) - at(a));
+            let len = d.len();
+            let through = (0..n).any(|c| {
+                let v = at(c) - p;
+                let along = v.dot(d) / len;
+                c != a && c != b && along > 0.0 && along < len && (v.cross(d) / len).abs() < SAME
+            });
+            if !through && !on_boundary(a, b) && inside(p + d * 0.5) {
+                lines.push((len, a, b));
+            }
+        }
+    }
+    lines.sort_by(|x, y| x.0.total_cmp(&y.0));
+    for (_, a, b) in lines {
+        let clear = edges.iter().all(|&(c, d)| {
+            let shares = a == c || a == d || b == c || b == d;
+            shares || !segs_properly_intersect(at(a), at(b), at(c), at(d))
+        });
+        if clear {
+            link(&mut edges, a, b);
+        }
+    }
+    let joined = |a: usize, b: usize| linked.get(a * n + b).copied().unwrap_or(false);
+    let mut tris = Vec::new();
+    for a in 0..n {
+        for b in (a + 1..n).filter(|&b| joined(a, b)) {
+            for c in (b + 1..n).filter(|&c| joined(a, c) && joined(b, c)) {
+                let (p, q, r) = (at(a), at(b), at(c));
+                let turn = (q - p).cross(r - p);
+                let holds_a_point = (0..n).any(|k| k != a && k != b && k != c && point_in_triangle(&at(k), &p, &q, &r));
+                if turn.abs() < 1e-12 || holds_a_point || !inside((p + q + r) * (1.0 / 3.0)) {
+                    continue;
+                }
+                let of = |i: usize| points.get(i).map_or(0, |p| p.1);
+                tris.push(if turn > 0.0 { [of(a), of(b), of(c)] } else { [of(a), of(c), of(b)] });
+            }
+        }
+    }
+    tris
+}
+
 /// Ear clipping that tolerates duplicate *positions* in `ring` (a bridged
 /// ring repeats the two bridge endpoints). Returns empty on <3 finite verts.
 pub(crate) fn triangulate_simple(ring: &[Vec2]) -> Vec<[u32; 3]> {
@@ -845,6 +983,95 @@ fn concave_ring() -> Vec<Vec2> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wall_with_a_row_of_windows_is_whole_in_every_order() {
+        // Up to six windows with one sill and head height in a 3.65 m wall, in any order.
+        for n in 2..=6usize {
+            let len = n as f64 * 2.5;
+            let outer = [Vec2::new(0.0, 0.0), Vec2::new(len, 0.0), Vec2::new(len, 3.65), Vec2::new(0.0, 3.65)];
+            let window = |i: usize| {
+                let x = 0.25 + i as f64 * 2.5;
+                vec![Vec2::new(x, 0.34), Vec2::new(x, 2.46), Vec2::new(x + 2.02, 2.46), Vec2::new(x + 2.02, 0.34)]
+            };
+            for turn in 0..n {
+                for reverse in [false, true] {
+                    let mut at: Vec<usize> = (0..n).map(|i| (i * if n == 5 { 2 } else { 1 } + turn) % n).collect();
+                    if reverse {
+                        at.reverse();
+                    }
+                    let holes: Vec<Vec<Vec2>> = at.iter().map(|i| window(*i)).collect();
+                    let (ring, tris) = triangulate_with_holes(&outer, &holes).expect("bridged");
+                    let area: f64 = tris
+                        .iter()
+                        .map(|t| {
+                            let [a, b, c] = t.map(|i| ring[i as usize]);
+                            (b - a).cross(c - a) / 2.0
+                        })
+                        .sum();
+                    let want = len * 3.65 - n as f64 * 2.02 * 2.12;
+                    assert!((area - want).abs() < 1e-6, "{at:?}: {area} of {want}");
+                    let mut m = Mesh::new("wall", ArchId(0));
+                    m.push_prism_with_holes(&outer, &holes, 0.0, 0.3);
+                    assert!(m.is_manifold(), "{at:?}");
+                }
+            }
+        }
+    }
+
+    /// Walls as they are drawn: doors that notch the outline, windows of mixed sizes in a row, some
+    /// two high, at places with click noise. Every face is covered exactly and closed.
+    #[test]
+    fn walls_with_mixed_openings_are_whole() {
+        let mut seed = 7u64;
+        let mut next = move || {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) as f64 / f64::from(1u32 << 31)
+        };
+        for case in 0..600 {
+            let n = 1 + (next() * 9.0) as usize;
+            let (mut outer, mut holes, mut x, mut open) = (vec![Vec2::new(0.0, 0.0)], Vec::new(), 0.0, 0.0);
+            for _ in 0..n {
+                let gap = 0.1 + if next() < 0.5 { 0.9 } else { next() * 2.0 };
+                let w = if next() < 0.5 { 1.8 } else { 0.5 + next() * 2.0 };
+                let noise = next() * 1e-7;
+                let (x0, x1) = (x + gap + noise, x + gap + w + noise);
+                x = x1;
+                if next() < 0.25 {
+                    outer.extend([Vec2::new(x0, 0.0), Vec2::new(x0, 2.1), Vec2::new(x1, 2.1), Vec2::new(x1, 0.0)]);
+                    open += (x1 - x0) * 2.1;
+                    continue;
+                }
+                let rows: &[(f64, f64)] = if next() < 0.2 { &[(0.3, 1.4), (1.7, 2.9)] } else { &[(0.9, 2.1)] };
+                for &(v0, v1) in rows {
+                    holes.push(vec![Vec2::new(x0, v0), Vec2::new(x0, v1), Vec2::new(x1, v1), Vec2::new(x1, v0)]);
+                    open += (x1 - x0) * (v1 - v0);
+                }
+            }
+            let len = x + 0.7;
+            outer.extend([Vec2::new(len, 0.0), Vec2::new(len, 3.65), Vec2::new(0.0, 3.65)]);
+            if holes.is_empty() {
+                continue;
+            }
+            let want = len * 3.65 - open;
+            let (ring, tris) = triangulate_with_holes(&outer, &holes).expect("bridged");
+            let area = |tris: &[[u32; 3]]| -> f64 {
+                tris.iter()
+                    .map(|t| {
+                        let [a, b, c] = t.map(|i| ring[i as usize]);
+                        (b - a).cross(c - a) / 2.0
+                    })
+                    .sum()
+            };
+            assert!((area(&tris) - want).abs() < 1e-5, "case {case}: {} of {want}", area(&tris));
+            // The fallback alone covers every one of them too.
+            let region = triangulate_region(&outer, &holes, &ring);
+            assert!((area(&region) - want).abs() < 1e-5, "case {case}: region {} of {want}", area(&region));
+            let mut m = Mesh::new("wall", ArchId(0));
+            m.push_prism_with_holes(&outer, &holes, 0.0, 0.3);
+            assert!(m.is_manifold(), "case {case}");
+        }
+    }
 
     use cadcraft_arch::join::WallShape;
 

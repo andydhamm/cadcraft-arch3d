@@ -189,7 +189,8 @@ fn wall_hit(model: &ArchModel, pt: Vec2) -> Option<Hit> {
         let dir = d * (1.0 / len);
         let left = Vec2::new(-dir.y, dir.x);
         let across = (pt - w.start).dot(left);
-        let dist = across.abs();
+        // The distance to the wall itself, not to its line.
+        let Some(dist) = w.path().map(|path| path.project(pt).1.abs()) else { continue };
         if !dist.is_finite() || dist > w.thickness / 2.0 + REACH {
             continue;
         }

@@ -52,10 +52,10 @@ fn objects(model: &ArchModel) -> Vec<Object> {
 /// The outline of `object` in the plan, as the hit test sees it.
 fn footprint(model: &ArchModel, object: &Object) -> Option<Vec<Vec2>> {
     match object.kind {
-        ObjectKind::Wall => cadcraft_arch::wall::wall_polygon(model.walls.iter().find(|w| w.id == object.id)?),
+        ObjectKind::Wall => cadcraft_arch::wall::wall_ring(model.walls.iter().find(|w| w.id == object.id)?),
         ObjectKind::Opening => {
             let o = model.openings.iter().find(|o| o.id == object.id)?;
-            let w = model.wall(o.host)?;
+            let w = &*model.wall(o.host)?.straight_at(o.offset);
             let dir = cadcraft_arch::wall::wall_dir(w)?;
             let (hw, ht) = (o.width.max(o.rough_width) / 2.0, w.thickness / 2.0);
             let (c, n) = (w.start + dir * o.offset, dir.perp());

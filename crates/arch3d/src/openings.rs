@@ -464,7 +464,7 @@ pub fn glass_plane(model: &ArchModel, o: &Opening) -> Option<GlassPlane> {
     if !o.offset.is_finite() || !(o.width.is_finite() && o.width > 0.0) || !o.sill.is_finite() || !o.height.is_finite() {
         return None;
     }
-    let wall = model.walls.iter().find(|w| w.id == o.host)?;
+    let wall = &*model.walls.iter().find(|w| w.id == o.host)?.straight_at(o.offset);
     let d = wall.end - wall.start;
     if d.len() < 1e-9 || !d.len().is_finite() {
         return None;
@@ -505,6 +505,12 @@ pub fn glass_plane(model: &ArchModel, o: &Opening) -> Option<GlassPlane> {
 /// Returns an empty vector if the host wall is missing or degenerate.
 pub fn opening_meshes(walls: &BTreeMap<ArchId, &Wall>, o: &Opening, span: Option<(f64, f64)>) -> Vec<Mesh> {
     opening_meshes_with(walls, o, span, None)
+}
+
+/// Whether `o` stands on the floor with no door in it: a cased opening, or the gap under a beam.
+fn open_passage(o: &Opening) -> bool {
+    use cadcraft_doc::arch::opening_type::{DoorOperation, OpeningType};
+    o.sill.abs() < 1e-9 && matches!(o.opening_type(), OpeningType::Door(d) if d.operation == DoorOperation::None)
 }
 
 /// [`opening_meshes`] that also knows the host wall's roof top polyline (`(w, z)` points along the
@@ -624,16 +630,18 @@ pub fn opening_meshes_with(walls: &BTreeMap<ArchId, &Wall>, o: &Opening, span: O
         );
     }
 
-    // Frame: sill
+    // Frame: sill (none under an opening one walks through with no door in it)
     let sill_off = band_offset(o.recess - wall_t / 2.0 + fd / 2.0, fw, wall_t);
-    push_box(
-        &format!("{}-frame", kind_prefix),
-        center + dir * (-w / 2.0) + normal * sill_off,
-        center + dir * (w / 2.0) + normal * sill_off,
-        frame_z0,
-        frame_z0 + fw,
-        fw,
-    );
+    if !open_passage(o) {
+        push_box(
+            &format!("{}-frame", kind_prefix),
+            center + dir * (-w / 2.0) + normal * sill_off,
+            center + dir * (w / 2.0) + normal * sill_off,
+            frame_z0,
+            frame_z0 + fw,
+            fw,
+        );
+    }
 
     // Casing and sill can be switched off per side: right side is the default,
     // mirror-left is the opposite side of the wall centre plane.
@@ -945,6 +953,23 @@ fn box_between(a: Vec2, b: Vec2, z0: f64, z1: f64, depth: f64, material: &str, i
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_opening_with_no_door_has_no_sill_bar() {
+        use cadcraft_doc::arch::opening_type::{DoorOperation, DoorType, LeafKind};
+        let wall = Wall { start: Vec2::new(0.0, 0.0), end: Vec2::new(5.0, 0.0), thickness: 0.3, height: 3.3, ..Default::default() };
+        let walls: BTreeMap<ArchId, &Wall> = [(wall.id, &wall)].into_iter().collect();
+        let floor_bars = |door_type: Option<DoorType>| {
+            let o = Opening { door_type, ..Opening::new(wall.id, 2.5, 4.5, 3.0, OpeningKind::Door) };
+            let meshes = opening_meshes_with(&walls, &o, Some((0.0, 3.3)), None);
+            let frame = meshes.iter().find(|m| m.material == "door-frame").expect("a frame");
+            // A point of the frame low down and between the jambs.
+            frame.positions.iter().filter(|p| p[2] < 0.2 && (p[0] - 2.5).abs() < 2.25 + 1e-3 && p[2] > 1e-6).count()
+        };
+        let none = DoorType { operation: DoorOperation::None, leaves: 0, leaf: LeafKind::None, ..DoorType::default() };
+        assert!(floor_bars(None) > 0, "a door keeps its sill bar");
+        assert_eq!(floor_bars(Some(none)), 0);
+    }
 
     /// The part a probe reports at `p`, in the scene the incremental build makes for `model` — the
     /// path the 3D view, `probe` and the checks all read.

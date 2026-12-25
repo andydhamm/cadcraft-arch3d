@@ -229,6 +229,9 @@ pub fn apply(model: &ArchModel, meshes: &mut Vec<Mesh>) {
     let mut out: Vec<Mesh> = Vec::with_capacity(meshes.len());
     for mut mesh in std::mem::take(meshes) {
         let wall = model.walls.iter().find(|w| w.id == mesh.object);
+        // A curved wall is painted as its straight twin, before it is bent.
+        let twin = wall.and_then(crate::bend::twin);
+        let wall = twin.as_ref().or(wall);
         match wall {
             Some(wall) if mesh.material == "wall" => {
                 let rest = paint_side(model, wall, mesh, Side::Left, &mut out);

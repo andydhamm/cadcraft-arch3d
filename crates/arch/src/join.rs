@@ -523,8 +523,12 @@ fn plan_end(
         return Ok(EndPlan { left, right, join: Some(Join::Butt(end)) });
     }
 
-    // Parallel neighbour: square end at the shared join point.
-    if let Some(Neighbour::Parallel { .. }) = nbrs.iter().find(|n| matches!(n, Neighbour::Parallel { .. })) {
+    // Parallel neighbour: square end at the shared join point. An end that meets another wall
+    // joins that wall instead: two walls either side of a short jog are parallel and close, and
+    // each still mitres with the jog.
+    if nbrs.iter().any(|n| matches!(n, Neighbour::Parallel { .. }))
+        && !nbrs.iter().any(|n| matches!(n, Neighbour::EndToEnd { .. } | Neighbour::Mid { .. } | Neighbour::Collinear { .. }))
+    {
         let pt = end.point(w);
         let Some(wdir) = wall_dir(w) else {
             return Ok(EndPlan { left: raw.0, right: raw.1, join: None });
@@ -690,6 +694,9 @@ fn plan_end(
 /// Join kinds are resolved per wall end: an explicit `JoinOverrides` entry wins;
 /// otherwise the wall's own `join_start` / `join_end` fields are used.
 pub fn solve_joins_with(model: &cadcraft_doc::ArchModel, ov: &JoinOverrides) -> Vec<WallShape> {
+    if crate::flat::has_curves(model) {
+        return solve_curved(model, ov);
+    }
     let graph = WallGraph::build(model);
     let mut out: Vec<WallShape> = Vec::with_capacity(model.walls.len());
 
@@ -732,6 +739,61 @@ pub fn solve_joins_with(model: &cadcraft_doc::ArchModel, ov: &JoinOverrides) -> 
         out.push(WallShape { id: w.id, polygon: ring, centre: (w.start, w.end), joins });
     }
 
+    out
+}
+
+/// [`solve_joins_with`] for a model with curved walls: the joins are solved on the walls' facets,
+/// then each curved wall's facet rings are put together into one ring that runs along its right
+/// face and back along its left. Its joins are the ones at its own two ends.
+fn solve_curved(model: &cadcraft_doc::ArchModel, ov: &JoinOverrides) -> Vec<WallShape> {
+    let flat = crate::flat::flatten(model);
+    let mut facet_ov = ov.clone();
+    for (id, f) in &flat.facets {
+        let (start, end) = (ov.kind(f.wall, End::Start), ov.kind(f.wall, End::End));
+        facet_ov.set(*id, if f.index == 0 { start } else { JoinKind::Auto }, if f.index + 1 == f.of { end } else { JoinKind::Auto });
+    }
+    let mut out: Vec<WallShape> = Vec::with_capacity(model.walls.len());
+    let mut left: Vec<Vec2> = Vec::new();
+    for shape in solve_joins_with(&flat.model, &facet_ov) {
+        let Some(f) = flat.facets.get(&shape.id) else {
+            // The end of a wall that stops on a curved one was moved onto its facets.
+            let centre = model.walls.iter().find(|w| w.id == shape.id).map_or(shape.centre, |w| (w.start, w.end));
+            out.push(WallShape { centre, ..shape });
+            continue;
+        };
+        let [right_start, right_end, left_end, left_start] = shape.polygon.as_slice() else { continue };
+        if out.last().is_none_or(|s| s.id != f.wall) {
+            let Some(w) = model.walls.iter().find(|w| w.id == f.wall) else { continue };
+            out.push(WallShape::new(f.wall, vec![*right_start], (w.start, w.end)));
+            left = vec![*left_start];
+        }
+        let Some(whole) = out.last_mut() else { continue };
+        // An end facet spans several steps of the path: its faces still follow the curve between
+        // the corners.
+        if let Some((w, path)) = model.walls.iter().find(|w| w.id == f.wall).and_then(|w| w.path().map(|p| (w, p))) {
+            for i in f.steps.0 + 1..f.steps.1 {
+                for (n, face, ends) in
+                    [(-w.thickness / 2.0, &mut whole.polygon, (right_start, right_end)), (w.thickness / 2.0, &mut left, (left_start, left_end))]
+                {
+                    let u = i as f64 * path.step();
+                    let (at, dir) = path.at(u);
+                    if (at - *ends.0).dot(dir) > 1e-3 && (*ends.1 - at).dot(dir) > 1e-3 {
+                        face.push(path.point(u, n));
+                    }
+                }
+            }
+        }
+        whole.polygon.push(*right_end);
+        left.push(*left_end);
+
+        whole.joins.extend(shape.joins.iter().filter(|j| match j.end() {
+            End::Start => f.index == 0,
+            End::End => f.index + 1 == f.of,
+        }));
+        if f.index + 1 == f.of {
+            whole.polygon.extend(left.drain(..).rev());
+        }
+    }
     out
 }
 
@@ -2250,6 +2312,23 @@ mod tests {
 
         // solve_joins output is identical with and without the prefilter.
         assert_eq!(solve_joins(&model), solve_joins_full(&model), "solve_joins output changed with the prefilter");
+    }
+
+    #[test]
+    fn a_short_jog_between_parallel_walls_mitres_at_both_ends() {
+        // Two parallel walls 0.45 apart, 0.3 thick, joined by a jog: every corner is a right
+        // angle, so each wall's ring keeps its thickness and the corners are shared points.
+        let mut model = cadcraft_doc::ArchModel::default();
+        wall(&mut model, 0, Vec2::new(0.0, 0.0), Vec2::new(3.0, 0.0), 0.3);
+        wall(&mut model, 1, Vec2::new(3.0, 0.0), Vec2::new(3.0, -0.45), 0.3);
+        wall(&mut model, 2, Vec2::new(3.0, -0.45), Vec2::new(6.0, -0.45), 0.3);
+        let shapes = solve_joins(&model);
+        let has = |i: usize, x: f64, y: f64| shapes[i].polygon.iter().any(|p| p.dist(Vec2::new(x, y)) < 1e-9);
+        for (i, x, y) in
+            [(0, 3.15, 0.15), (0, 2.85, -0.15), (1, 3.15, 0.15), (1, 2.85, -0.15), (1, 3.15, -0.3), (1, 2.85, -0.6), (2, 3.15, -0.3), (2, 2.85, -0.6)]
+        {
+            assert!(has(i, x, y), "wall {i} lacks the corner ({x}, {y}): {:?}", shapes[i].polygon);
+        }
     }
 
     #[test]

@@ -2,6 +2,10 @@
 //!
 //! JSON parameters:
 //! - `points`: required, `[[x,y], ...]` with 2 or more distinct points.
+//! - `arc`: optional, makes ONE curved wall. `{"through": [x,y]}` with two `points` is the circle arc
+//!   between them through that point. `{"center": [x,y], "side": [x,y], "sweep": degrees}` with one
+//!   point is part of an oval: that point is the end of one axis, `side` says how far out the other
+//!   axis reaches and which way the wall turns, and `sweep` how far round it goes (90 is a quarter).
 //! - `thickness`: optional, wall thickness. Defaults to the exterior or interior
 //!   default. For `divider: true`, 0 is allowed; otherwise must be positive.
 //! - `height`: optional, wall height. Defaults to the level's `floor_to_floor`.
@@ -20,6 +24,7 @@
 
 use cadcraft_arch::join::solve_joins;
 use cadcraft_arch::{Level, Wall};
+use cadcraft_doc::arch::curve::{MAX_SWEEP, OvalArc};
 use cadcraft_doc::{Handle, Layer, arch::MIN_WALL_THICKNESS};
 use cadcraft_geom::Vec2;
 use serde_json::{Value, json};
@@ -42,6 +47,21 @@ pub fn specs() -> Vec<CommandSpec> {
     ]
 }
 
+/// The least radius the inside face of a curved wall may turn at, in metres.
+const MIN_INSIDE_RADIUS: f64 = 0.02;
+
+/// What a curved segment still needs, and what it has.
+#[derive(Clone, Copy, PartialEq)]
+enum Curving {
+    /// Arc: a point on it, then its end.
+    Through,
+    End(Vec2),
+    /// Oval: its centre, how far out its other axis reaches, then where the wall stops.
+    Center,
+    Side(Vec2),
+    Stop(Vec2, Vec2),
+}
+
 /// Which dimension the machine is currently prompting for a number entry.
 #[derive(Clone, Copy, PartialEq)]
 enum NumTarget {
@@ -60,12 +80,13 @@ pub struct WallM {
     height: Option<f64>,
     exterior: bool,
     num_target: Option<NumTarget>,
+    curving: Option<Curving>,
     committed: usize,
 }
 
 impl Default for WallM {
     fn default() -> Self {
-        Self { pts: Vec::new(), base: None, thickness: None, height: None, exterior: true, num_target: None, committed: 0 }
+        Self { pts: Vec::new(), base: None, thickness: None, height: None, exterior: true, num_target: None, curving: None, committed: 0 }
     }
 }
 
@@ -104,12 +125,25 @@ impl Interactive for WallM {
             };
         }
 
+        if let Some(c) = self.curving {
+            let p = match c {
+                Curving::Through => Prompt::new("Specify a point on the arc:", Accept::POINT),
+                Curving::End(_) => Prompt::new("Specify the end of the arc:", Accept::POINT),
+                Curving::Center => Prompt::new("Specify the centre of the oval:", Accept::POINT),
+                Curving::Side(_) => Prompt::new("Specify how far out the oval goes on the side the wall turns to:", Accept::POINT),
+                Curving::Stop(..) => {
+                    let accept = Accept { point: true, number: true, text: true, select: false, enter: false };
+                    Prompt::new("Specify where the wall stops, or how many degrees it turns", accept).kw(&["Quarter", "Half"])
+                }
+            };
+            return p.base_opt(self.base);
+        }
         let (message, keywords) = if self.pts.is_empty() {
             ("Specify start point:".to_string(), Vec::new())
         } else {
             (
-                "Specify next point or [Type/Thickness/Height/Close]:".to_string(),
-                vec!["Type".to_string(), "Thickness".to_string(), "Height".to_string(), "Close".to_string()],
+                "Specify next point or [Type/Thickness/Height/Arc/Oval/Close]:".to_string(),
+                ["Type", "Thickness", "Height", "Arc", "Oval", "Close"].map(String::from).to_vec(),
             )
         };
 
@@ -138,6 +172,9 @@ impl Interactive for WallM {
     }
 
     fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
+        if let Some(c) = self.curving {
+            return self.curve_input(s, c, i);
+        }
         match i {
             Input::Point(pt) => {
                 if self.num_target.is_some() {
@@ -187,6 +224,10 @@ impl Interactive for WallM {
                         self.num_target = Some(NumTarget::Height);
                         Ok(Step::Continue)
                     }
+                    "arc" | "oval" => {
+                        self.curving = self.base.map(|_| if lower == "arc" { Curving::Through } else { Curving::Center });
+                        Ok(Step::Continue)
+                    }
                     "close" => self.close_run(s),
                     _ => Ok(Step::Continue),
                 }
@@ -198,9 +239,30 @@ impl Interactive for WallM {
             _ => Ok(Step::Continue),
         }
     }
+
+    /// The curve that would be drawn, as short lines.
+    fn preview(&self, _s: &Session, cursor: Vec2) -> Vec<cadcraft_doc::EntityKind> {
+        let Some(arc) = self.curve_at(cursor) else { return Vec::new() };
+        let at = |i: u32| arc.at(arc.start + arc.sweep * f64::from(i) / 48.0);
+        (0..48).map(|i| cadcraft_doc::EntityKind::Line(cadcraft_doc::Line { a: at(i).to3(0.0), b: at(i + 1).to3(0.0) })).collect()
+    }
 }
 
 impl WallM {
+    /// The curve the running arc or oval would make with the cursor at `at`.
+    fn curve_at(&self, at: Vec2) -> Option<OvalArc> {
+        let start = self.base?;
+        match self.curving? {
+            Curving::End(mid) => OvalArc::through(start, mid, at),
+            Curving::Side(center) => OvalArc::from_axes(start, center, at, MAX_SWEEP),
+            Curving::Stop(center, side) => {
+                let sweep = OvalArc::from_axes(start, center, side, 1.0)?.sweep_towards(at);
+                OvalArc::from_axes(start, center, side, sweep.clamp(0.01, MAX_SWEEP))
+            }
+            Curving::Through | Curving::Center => None,
+        }
+    }
+
     fn closing_distance(&self) -> f64 {
         let thickness = self.thickness.unwrap_or_else(|| if self.exterior { super::DEFAULT_EXT_THICKNESS } else { super::DEFAULT_INT_THICKNESS });
         let run_thickness = if thickness.is_finite() && thickness > 0.0 {
@@ -236,6 +298,71 @@ impl WallM {
             return Ok(step);
         }
         Ok(Step::Done)
+    }
+
+    /// One answer while a curved segment is drawn. The wall is made at the last one, and drawing
+    /// goes on from its end.
+    fn curve_input(&mut self, s: &mut Session, c: Curving, i: Input) -> Result<Step> {
+        let Some(start) = self.base else {
+            self.curving = None;
+            return Ok(Step::Continue);
+        };
+        let ask = |m: &mut Self, next: Curving| {
+            m.curving = Some(next);
+            Ok(Step::Continue)
+        };
+        match (c, i) {
+            (_, Input::Cancel) => Ok(Step::Cancel),
+            (_, Input::Point(pt)) if !pt.is_finite() => Ok(Step::Continue),
+            (Curving::Through, Input::Point(pt)) => ask(self, Curving::End(pt)),
+            (Curving::End(mid), Input::Point(pt)) => {
+                let end = if self.is_near_first_point(pt) { self.pts.first().copied().unwrap_or(pt) } else { pt };
+                self.commit_curve(s, start, Some(end), json!({ "through": [mid.x, mid.y] }))
+            }
+            (Curving::Center, Input::Point(pt)) => ask(self, Curving::Side(pt)),
+            (Curving::Side(center), Input::Point(pt)) => {
+                if OvalArc::from_axes(start, center, pt, 1.0).is_none() {
+                    return Err(EngineError::Other("Click to one side of the line from the wall's start to the centre.".into()));
+                }
+                ask(self, Curving::Stop(center, pt))
+            }
+            (Curving::Stop(center, side), i) => {
+                let turn = match i {
+                    Input::Point(pt) => OvalArc::from_axes(start, center, side, 1.0).map(|a| a.sweep_towards(pt).to_degrees()),
+                    Input::Text(t) | Input::Keyword(t) => match t.trim().to_ascii_lowercase().as_str() {
+                        "quarter" => Some(90.0),
+                        "half" => Some(180.0),
+                        n => n.parse().ok(),
+                    },
+                    _ => None,
+                };
+                let Some(sweep) = turn else { return Ok(Step::Continue) };
+                self.commit_curve(s, start, None, json!({ "center": [center.x, center.y], "side": [side.x, side.y], "sweep": sweep }))
+            }
+            _ => Ok(Step::Continue),
+        }
+    }
+
+    /// Make one curved segment through the JSON command; a refusal says why and asks again.
+    fn commit_curve(&mut self, s: &mut Session, start: Vec2, end: Option<Vec2>, arc: Value) -> Result<Step> {
+        let mut p = self.segment_params(s, start, end.unwrap_or(start));
+        if end.is_none() {
+            p["points"] = json!([[start.x, start.y]]);
+        }
+        p["arc"] = arc;
+        if let Err(e) = s.execute("wall", &p) {
+            return Err(EngineError::Other(match e {
+                EngineError::BadParams { msg, .. } => msg,
+                other => other.to_string(),
+            }));
+        }
+        self.curving = None;
+        self.committed += 1;
+        let made = s.doc()?.arch.walls.last().map(|w| w.end).unwrap_or(start);
+        self.base = Some(made);
+        self.pts.push(made);
+        let closed = self.committed > 1 && self.pts.first().is_some_and(|f| f.dist(made) < 1e-9);
+        Ok(if closed { Step::Done } else { Step::Continue })
     }
 
     /// Build the JSON parameter object for a single wall segment.
@@ -329,10 +456,52 @@ fn resolve_level(levels: &[Level], r: &str) -> Option<usize> {
 }
 
 /// Run the `wall` command from JSON parameters. Never opens a dialog.
-fn run_wall(s: &mut Session, p: &Value) -> Result<Value> {
-    // --- Parse and validate points ---
+/// The curve `arc` asks for, from the call's `points` (see the module notes).
+fn arc_param(p: &Value, pts: &[Vec2]) -> Result<Option<OvalArc>> {
+    let Some(a) = p.get("arc").filter(|v| !v.is_null()) else { return Ok(None) };
+    let point = |key: &str| -> Result<Option<Vec2>> {
+        match a.get(key).filter(|v| !v.is_null()) {
+            None => Ok(None),
+            Some(v) => match v.as_array().map(Vec::as_slice) {
+                Some([x, y]) => match (x.as_f64(), y.as_f64()) {
+                    (Some(x), Some(y)) if x.is_finite() && y.is_finite() => Ok(Some(Vec2::new(x, y))),
+                    _ => Err(bad("wall", format!("`arc.{key}` must be [x, y]"))),
+                },
+                _ => Err(bad("wall", format!("`arc.{key}` must be [x, y]"))),
+            },
+        }
+    };
+    if pts.iter().any(|p| !p.is_finite()) {
+        return Err(bad("wall", "non-finite coordinate in `points`"));
+    }
+    let arc = match (point("through")?, point("center")?, point("side")?, pts) {
+        (Some(mid), None, None, [start, end]) => {
+            OvalArc::through(*start, mid, *end).ok_or_else(|| bad("wall", "the arc's three points are on one line"))?
+        }
+        (None, Some(center), Some(side), [start]) => {
+            let sweep = a.get("sweep").and_then(Value::as_f64).unwrap_or(90.0);
+            if !(sweep > 0.0 && sweep.to_radians() <= MAX_SWEEP) {
+                return Err(bad("wall", format!("`arc.sweep` must be above 0 and at most {:.0} degrees", MAX_SWEEP.to_degrees())));
+            }
+            OvalArc::from_axes(*start, center, side, sweep.to_radians())
+                .ok_or_else(|| bad("wall", "the oval's `side` must not be on the line from the start to its centre"))?
+        }
+        _ => return Err(bad("wall", "`arc` is {through} with two `points`, or {center, side, sweep} with one")),
+    };
+    Ok(Some(arc))
+}
+
+/// The wall's corners, two or more, and the curve of a wall drawn with `arc` (its ends are the corners).
+fn wall_points(p: &Value) -> Result<(Vec<Vec2>, Option<OvalArc>)> {
     let pts = points_param(p, "points").ok_or_else(|| bad("wall", "`points` [[x,y],...] (2 or more) is required"))?;
-    let pts = distinct_points(&pts);
+    let arc = arc_param(p, &pts)?;
+    let pts = match &arc {
+        Some(arc) => {
+            let (a, b) = arc.ends();
+            vec![a, b]
+        }
+        None => distinct_points(&pts),
+    };
     if pts.len() < 2 {
         return Err(bad("wall", "`points` [[x,y],...] (2 or more) is required"));
     }
@@ -341,6 +510,11 @@ fn run_wall(s: &mut Session, p: &Value) -> Result<Value> {
             return Err(bad("wall", "non-finite coordinate in `points`"));
         }
     }
+    Ok((pts, arc))
+}
+
+fn run_wall(s: &mut Session, p: &Value) -> Result<Value> {
+    let (pts, arc) = wall_points(p)?;
 
     // --- Parse remaining parameters ---
     let closed = bool_or(p, "closed", false);
@@ -506,6 +680,15 @@ fn run_wall(s: &mut Session, p: &Value) -> Result<Value> {
         }
     }
 
+    if let Some(arc) = &arc {
+        if arc.min_radius() < thickness / 2.0 + MIN_INSIDE_RADIUS {
+            return Err(bad("wall", format!("the curve is too tight for a wall {thickness} thick")));
+        }
+        if arc.to_curve().is_none() {
+            return Err(bad("wall", "the curve must stop before it meets its own start"));
+        }
+    }
+
     // Ensure A-WALL layer exists (check on read-only doc first)
     let needs_layer = d_read.layer("A-WALL").is_none();
 
@@ -560,6 +743,7 @@ fn run_wall(s: &mut Session, p: &Value) -> Result<Value> {
             exterior,
             wall_type: wall_type.clone(),
             layers: layers.clone(),
+            curve: arc.as_ref().and_then(OvalArc::to_curve),
             ..Default::default()
         });
     }
@@ -594,6 +778,67 @@ mod tests {
     use super::*;
     use crate::Session;
     use serde_json::json;
+
+    fn last_wall(s: &Session) -> Wall {
+        s.doc().unwrap().arch.walls.last().cloned().unwrap()
+    }
+
+    fn at(s: &mut Session, x: f64, y: f64) {
+        s.input(Input::Point(Vec2::new(x, y))).unwrap();
+    }
+
+    #[test]
+    fn the_wall_tool_draws_an_arc_and_goes_on_from_its_end() {
+        let mut s = Session::new();
+        s.start("wall").unwrap();
+        at(&mut s, 0.0, 0.0);
+        at(&mut s, 4.0, 0.0);
+        s.input(Input::Keyword("Arc".into())).unwrap();
+        at(&mut s, 6.0, 2.0);
+        at(&mut s, 4.0, 4.0);
+        let bow = last_wall(&s);
+        assert!(bow.is_curved() && (bow.length() - 2.0 * std::f64::consts::PI).abs() < 0.01, "{}", bow.length());
+        at(&mut s, 0.0, 4.0);
+        at(&mut s, 0.0, 0.0);
+        let walls = &s.doc().unwrap().arch.walls;
+        assert_eq!(walls.len(), 4);
+        assert!(!walls[2].is_curved() && walls[2].start.near(Vec2::new(4.0, 4.0), 1e-9));
+        assert!(s.running.is_none(), "the run closed");
+    }
+
+    #[test]
+    fn the_wall_tool_draws_any_part_of_an_oval() {
+        // The top left quarter by keyword, and three quarters of the top half by a click.
+        for (stop, end) in [
+            (Input::Keyword("Quarter".into()), Vec2::new(3.0, 2.0)),
+            (Input::Text("135".into()), Vec2::new(3.0 + 3.0 * 0.5f64.sqrt(), 2.0 * 0.5f64.sqrt())),
+        ] {
+            let mut s = Session::new();
+            s.start("wall").unwrap();
+            at(&mut s, 0.0, 0.0);
+            s.input(Input::Keyword("Oval".into())).unwrap();
+            at(&mut s, 3.0, 0.0);
+            at(&mut s, 3.5, 2.0);
+            s.input(stop).unwrap();
+            let w = last_wall(&s);
+            assert!(w.is_curved() && w.end.near(end, 1e-9), "{:?} for {end:?}", w.end);
+        }
+    }
+
+    #[test]
+    fn a_curve_that_cannot_be_built_is_refused_and_adds_nothing() {
+        let mut s = Session::new();
+        for arc in [
+            json!({"points": [[0, 0], [4, 0]], "arc": {"through": [2, 0]}}),
+            json!({"points": [[0, 0], [0.2, 0]], "arc": {"through": [0.1, 0.05]}, "thickness": 0.4}),
+            json!({"points": [[0, 0]], "arc": {"center": [3, 0], "side": [3, 2], "sweep": 360}}),
+            json!({"points": [[0, 0]], "arc": {"center": [3, 0], "side": [5, 0], "sweep": 90}}),
+            json!({"points": [[0, 0]], "arc": {"center": "x"}}),
+        ] {
+            assert!(s.execute("wall", &arc).is_err(), "{arc}");
+            assert!(s.doc().unwrap().arch.walls.is_empty());
+        }
+    }
 
     fn two_level_session(main_elev: f64) -> Session {
         let mut s = Session::new();

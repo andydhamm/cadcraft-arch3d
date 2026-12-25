@@ -44,6 +44,7 @@ pub mod drag_wall;
 pub mod drive;
 pub use drive::{translate_object, translate_wall};
 pub mod electrical;
+pub mod flat;
 pub mod flight_cut;
 pub mod foundation;
 pub mod furnishing;

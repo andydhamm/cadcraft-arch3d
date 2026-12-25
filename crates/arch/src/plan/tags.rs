@@ -49,10 +49,9 @@ pub fn schedule_labels(model: &ArchModel, level: Option<u32>, show: RoomLabelSho
 
     // Openings in deterministic order
     for opening in &model.openings {
-        let wall = match model.walls.get(opening.host.0 as usize) {
-            Some(w) => w,
-            None => continue,
-        };
+        // The id names the wall; its place in the list is only a fallback for a model without ids.
+        let Some(wall) = model.wall(opening.host).or_else(|| model.walls.get(opening.host.0 as usize)) else { continue };
+        let wall = &*wall.straight_at(opening.offset);
         if let Some(lvl) = level {
             if wall.base_level != lvl {
                 continue;

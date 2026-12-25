@@ -154,7 +154,11 @@ are keywords.
 **Walls**
 
 - **Wall:** click the start, then each next point (each segment is built at once); click the first
-  point to close, or Enter. After the first point: [Type/Thickness/Height/Close].
+  point to close, or Enter. After the first point: [Type/Thickness/Height/Arc/Oval/Close].
+  [Arc] makes the next wall part of a circle: click a point on it, then its end. [Oval] makes it
+  part of an oval, starting from the end of one of its axes: click the centre, then how far out the
+  oval goes on the side the wall turns to, then where the wall stops, or [Quarter/Half], or type
+  the degrees. A door or window goes in a curved wall as in a straight one and follows the curve.
 - **Niche:** click a point on a wall, Enter. [Width/Height/Sill/Depth]
 - **Split Wall:** click the split point on a wall, Enter. [Height]
 - **Detect from Linework:** runs at once and opens its review.
