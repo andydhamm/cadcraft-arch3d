@@ -4,12 +4,15 @@
 //! and plan labels need it in straight strips, which is what [`strips`] and [`straight`] give.
 
 use std::borrow::Cow;
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use cadcraft_doc::ArchModel;
-use cadcraft_doc::arch::{PlanePart, Roof, RoofPlane};
+use cadcraft_doc::arch::{Dormer, PlanePart, Roof, RoofPlane};
 use cadcraft_geom::Vec2;
 
-use crate::dormer::standing_in;
+use crate::dormer::{Built, standing_in};
 
 /// The straight strips of `plane`, from its eave up: itself when it has no profile, none when its
 /// profile or base edge is unusable. Each strip's base edge is its own lower line, as long as the strip.
@@ -144,10 +147,40 @@ pub fn straight(model: &ArchModel) -> Cow<'_, ArchModel> {
 
 /// The roofs of `level` as a ceiling under them follows them: straight planes, open where a dormer
 /// stands, with the dormer's own roof over the opening.
-pub fn ceiling_roofs(model: &ArchModel, level: u32) -> Vec<Roof> {
-    let on = model.roofs.iter().filter(|r| r.level == level);
-    let mut roofs: Vec<Roof> = on.cloned().collect();
-    for b in standing_in(model) {
+///
+/// Every room and every wall of a level asks for them, and dormers are slow to work out, so the last answers are
+/// kept for as long as the roofs and the dormers stay the same.
+pub fn ceiling_roofs(model: &ArchModel, level: u32) -> Arc<Vec<Roof>> {
+    LAST.with_borrow_mut(|last| {
+        if last.dormers != model.dormers || last.roofs != model.roofs {
+            *last = Last { roofs: model.roofs.clone(), dormers: model.dormers.clone(), ..Last::default() };
+        }
+        if last.dormers.is_empty() {
+            return Arc::new(opened(model, level, &[]));
+        }
+        let Last { built, levels, .. } = last;
+        let built = built.get_or_insert_with(|| standing_in(model));
+        Arc::clone(levels.entry(level).or_insert_with(|| Arc::new(opened(model, level, built))))
+    })
+}
+
+thread_local! {
+    static LAST: RefCell<Last> = RefCell::default();
+}
+
+/// The answers of [`ceiling_roofs`] for one set of roofs and dormers.
+#[derive(Default)]
+struct Last {
+    roofs: Vec<Roof>,
+    dormers: Vec<Dormer>,
+    built: Option<Vec<Built>>,
+    levels: BTreeMap<u32, Arc<Vec<Roof>>>,
+}
+
+/// The roofs of `level` in straight planes, open under the dormers in `built`.
+fn opened(model: &ArchModel, level: u32, built: &[Built]) -> Vec<Roof> {
+    let mut roofs: Vec<Roof> = model.roofs.iter().filter(|r| r.level == level).cloned().collect();
+    for b in built {
         let Some(r) = roofs.iter_mut().find(|r| r.id == b.roof) else { continue };
         if let Some(p) = r.planes.get_mut(b.plane) {
             p.ring = with_hole(&p.ring, &b.inside);

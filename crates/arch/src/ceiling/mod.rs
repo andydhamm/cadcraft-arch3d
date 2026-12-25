@@ -165,8 +165,8 @@ fn crossing(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> Option<Vec2> {
 /// sample is covered) and whether any sample is uncovered (a non-finite vertex counts as
 /// uncovered). At most [`MAX_UNDERSIDE_SAMPLES`] samples.
 pub fn lowest_underside_over(model: &ArchModel, level: u32, polygon: &[Vec2]) -> (Option<UndersideMin>, bool) {
-    let planes: Vec<RoofPlane> =
-        crate::roof_parts::ceiling_roofs(model, level).into_iter().flat_map(|r| r.planes).filter(|pl| pl.ring.len() >= 3).collect();
+    let roofs = crate::roof_parts::ceiling_roofs(model, level);
+    let planes: Vec<&RoofPlane> = roofs.iter().flat_map(|r| &r.planes).filter(|pl| pl.ring.len() >= 3).collect();
     let rings: Vec<&[Vec2]> = planes.iter().map(|pl| pl.ring.as_slice()).collect();
     let mut samples: Vec<Vec2> = polygon.iter().copied().take(MAX_UNDERSIDE_SAMPLES).collect();
     if polygon.len() >= 2 {
@@ -200,7 +200,7 @@ pub fn lowest_underside_over(model: &ArchModel, level: u32, polygon: &[Vec2]) ->
     let mut best: Option<UndersideMin> = None;
     let mut uncovered = false;
     for q in samples {
-        match lowest_over(planes.iter(), q).filter(|_| q.is_finite()) {
+        match lowest_over(planes.iter().copied(), q).filter(|_| q.is_finite()) {
             Some(z) => {
                 if best.is_none_or(|b| z < b.z) {
                     best = Some(UndersideMin { at: q, z });

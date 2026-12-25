@@ -29,7 +29,7 @@ pub(crate) struct CeilingIn {
     /// The openings of the recessed fixtures in the ceiling.
     pub cuts: Vec<Vec<Vec2>>,
     /// The roofs on the room's level, in model order.
-    pub roofs: Vec<Roof>,
+    pub roofs: std::sync::Arc<Vec<Roof>>,
     /// The room's trays, in model order.
     pub trays: Vec<Tray>,
     /// The rooms above this one whose polygons overlap the room's footprint, sorted by elevation.

@@ -201,3 +201,29 @@ fn the_high_wall_of_a_steep_shed_stays_under_the_roof() {
     }
     assert!(all.is_empty(), "{}:\n{}", all.len(), all.join("\n"));
 }
+
+/// The dormers of a drawing are worked out once for the whole scene, not once for every room and wall.
+#[test]
+fn many_skylights_over_many_vaulted_rooms() {
+    let mut m = walls(&[(0.0, 0.0), (160.0, 0.0), (160.0, 12.0), (0.0, 12.0)], 0.0, false, 0.2);
+    let roof = Roof { pitch_rise: 12.0, ..seed(RoofStyle::Gable, 12.0, 0.4) };
+    m.push_roof(build_roof(&m, 0, &roof).unwrap());
+    for i in 0..16 {
+        let x = 0.1 + 10.0 * f64::from(i);
+        let ring = [(x, 0.1), (x + 9.8, 0.1), (x + 9.8, 11.9), (x, 11.9)].map(|(x, y)| Vec2::new(x, y)).to_vec();
+        m.push_room(Room { flat_ceiling: false, polygon: ring, ..Room::default() });
+        m.push_wall(Wall { height: 2.4, ..Wall::new(Vec2::new(x + 9.9, 0.1), Vec2::new(x + 9.9, 11.9), 0.2) });
+    }
+    for i in 0..200 {
+        m.push_dormer(Dormer { at: Vec2::new(2.0 + 0.78 * f64::from(i), 2.0), width: 0.5, ..Dormer::of(DormerKind::Skylight) });
+    }
+    let start = std::time::Instant::now();
+    let stand = cadcraft_arch::dormer::standing_in(&m).len();
+    let once = start.elapsed();
+    let start = std::time::Instant::now();
+    let scene = Scene3d::build(&m);
+    let whole = start.elapsed();
+    assert!(stand > 190 && !scene.meshes.is_empty());
+    let limit = once * 8 + std::time::Duration::from_secs(2);
+    assert!(whole < limit, "{whole:?} for the scene, {once:?} for the dormers");
+}
