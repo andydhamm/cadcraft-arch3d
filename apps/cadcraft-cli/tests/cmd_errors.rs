@@ -30,7 +30,7 @@ fn last_json(stdout: &str) -> serde_json::Value {
 /// A failed `--cmd` is reported on stderr as `error: <cmd>:` and does not stop the run.
 #[test]
 fn cmd_error_is_reported_on_stderr() {
-    let out = run(&["run", "--metric", "--cmd", "no.such.command {}", "--cmd", "drawing.inspect {}"]);
+    let out = run(&["run", "--metric", "--cmd", "no.such.command {}", "--cmd", r#"drawing.inspect {"entities":true}"#]);
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "exit {:?}\nstdout: {stdout}\nstderr: {stderr}", out.status);
@@ -98,7 +98,7 @@ fn last_cmd_error_sets_the_exit_status() {
     assert!(stderr.lines().any(|l| l.starts_with("error: ") && l.contains("`door`")), "stderr: {stderr}");
 
     // A failed command followed by a good one exits 0.
-    let out2 = run(&["run", "--metric", "--cmd", r#"door {"wall":"w0","offset":5.0,"width":12.0}"#, "--cmd", "drawing.inspect {}"]);
+    let out2 = run(&["run", "--metric", "--cmd", r#"door {"wall":"w0","offset":5.0,"width":12.0}"#, "--cmd", r#"drawing.inspect {"entities":true}"#]);
     assert!(out2.status.success(), "exit {:?}", out2.status);
 }
 
@@ -145,7 +145,7 @@ fn multiple_cmd_errors_all_reported_on_stderr() {
         "--cmd",
         "still.not.there {}",
         "--cmd",
-        "drawing.inspect {}",
+        r#"drawing.inspect {"entities":true}"#,
     ]);
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -181,7 +181,7 @@ fn all_cmds_fail_exits_1() {
 /// The error line of a failed step names the command (`error: <cmd>: ...`).
 #[test]
 fn cmd_step_error_line_names_the_command() {
-    let out = run(&["run", "--metric", "--cmd", "no.such.command {}", "--cmd", "drawing.inspect {}"]);
+    let out = run(&["run", "--metric", "--cmd", "no.such.command {}", "--cmd", r#"drawing.inspect {"entities":true}"#]);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.lines().any(|l| l.starts_with("error: ") && l.contains("no.such.command")), "stderr: {stderr}");
 }
@@ -196,7 +196,7 @@ fn cmd_json_parse_error_does_not_abort_the_run() {
 
 #[test]
 fn a_good_last_step_clears_the_failure_status() {
-    let out = run(&["run", "--metric", "--cmd", "no.such.command {}", "--cmd", "drawing.inspect {}"]);
+    let out = run(&["run", "--metric", "--cmd", "no.such.command {}", "--cmd", r#"drawing.inspect {"entities":true}"#]);
     assert_eq!(out.status.code(), Some(0));
     let out = run(&["run", "--metric", "--cmd", r#"line {"points":[[0,0],[10,0]]}"#, "--cmd", "no.such.command {}"]);
     assert_eq!(out.status.code(), Some(1));
@@ -222,7 +222,7 @@ fn cmd_error_leaves_last_handle_untouched() {
 
 #[test]
 fn script_step_is_still_fatal() {
-    let out = run(&["run", "--metric", "--script", "NO.SUCH.COMMAND\n", "--cmd", "drawing.inspect {}"]);
+    let out = run(&["run", "--metric", "--script", "NO.SUCH.COMMAND\n", "--cmd", r#"drawing.inspect {"entities":true}"#]);
     assert_eq!(out.status.code(), Some(1));
 }
 
@@ -234,7 +234,8 @@ fn script_step_clears_cmd_error() {
 
 #[test]
 fn multiple_cmd_errors_all_reported() {
-    let out = run(&["run", "--metric", "--cmd", "no.such.command {}", "--cmd", "another.missing {}", "--cmd", "drawing.inspect {}"]);
+    let out =
+        run(&["run", "--metric", "--cmd", "no.such.command {}", "--cmd", "another.missing {}", "--cmd", r#"drawing.inspect {"entities":true}"#]);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success());
     assert!(stderr.contains("no.such.command") && stderr.contains("another.missing"), "stderr: {stderr}");
@@ -242,7 +243,7 @@ fn multiple_cmd_errors_all_reported() {
 
 #[test]
 fn cmd_with_no_json_object() {
-    let out = run(&["run", "--metric", "--cmd", "drawing.inspect", "--cmd", "drawing.inspect {}"]);
+    let out = run(&["run", "--metric", "--cmd", "drawing.inspect", "--cmd", r#"drawing.inspect {"entities":true}"#]);
     assert!(out.status.success(), "stderr: {}", String::from_utf8_lossy(&out.stderr));
 }
 
