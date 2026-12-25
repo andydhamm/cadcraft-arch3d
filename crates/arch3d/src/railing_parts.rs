@@ -29,6 +29,7 @@ fn walk_z(surface: &RailSurface, p: &Vec2) -> f64 {
             let u = line.local(*p).0.clamp(0.0, line.run.max(0.0));
             line.base + line.nosing_v(u)
         }
+        RailSurface::Turned { .. } => surface.walk_z(*p),
     }
 }
 
@@ -40,7 +41,25 @@ fn post_bottom(surface: &RailSurface, p: &Vec2) -> f64 {
             let u = line.local(*p).0.clamp(0.0, line.run.max(0.0));
             line.base + line.nosing_v(u)
         }
+        RailSurface::Turned { .. } => surface.post_bottom(*p),
     }
+}
+
+/// How far a plan point may lie off a segment and still stand on it.
+const ON_SEGMENT: f64 = 1e-6;
+
+/// Whether `p` is on the segment `ab`.
+fn on_segment(p: Vec2, a: Vec2, b: Vec2) -> bool {
+    cadcraft_arch::poly::point_segment_dist(p, a, b) <= ON_SEGMENT
+}
+
+/// A post of a railing on an L or U stair: where it stands, how high the rails that meet at it
+/// are, and whether it is a newel (an end, or a corner between two parts). `along` holds the
+/// surface under each segment of `built`.
+fn turned_post(built: &[Vec2], along: &[RailSurface], p: Vec2) -> (f64, f64, bool) {
+    let meets = built.windows(2).zip(along).filter(|(w, _)| on_segment(p, w[0], w[1]));
+    let (foot, walk) = meets.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), (_, s)| (lo.min(s.post_bottom(p)), hi.max(s.walk_z(p))));
+    (foot, walk, built.iter().any(|v| v.dist(p) <= ON_SEGMENT))
 }
 
 fn push_post(mesh: &mut Mesh, p: Vec2, z0: f64, z1: f64, axis: Vec2) {
@@ -79,12 +98,14 @@ fn segment_axis_for_point(path: &[Vec2], p: Vec2) -> Vec2 {
     best.unwrap_or(Vec2::new(1.0, 0.0))
 }
 
-fn segment_bays(path: &[Vec2], posts: &[Vec2]) -> Vec<(Vec2, Vec2)> {
+/// The bays between posts, each with the index of its segment of `path`. `strict` counts only the
+/// posts that stand on the segment, not those that merely line up with it.
+fn segment_bays(path: &[Vec2], posts: &[Vec2], strict: bool) -> Vec<(usize, Vec2, Vec2)> {
     if path.len() < 2 || posts.is_empty() {
         return Vec::new();
     }
     let mut out = Vec::new();
-    for w in path.windows(2) {
+    for (i, w) in path.windows(2).enumerate() {
         let a = w[0];
         let b = w[1];
         let d = b - a;
@@ -96,7 +117,7 @@ fn segment_bays(path: &[Vec2], posts: &[Vec2]) -> Vec<(Vec2, Vec2)> {
         for &p in posts {
             let delta = p - a;
             let proj = delta.dot(d) / len;
-            if proj < -1e-6 || proj > len + 1e-6 {
+            if proj < -1e-6 || proj > len + 1e-6 || (strict && !on_segment(p, a, b)) {
                 continue;
             }
             local.push((proj, p));
@@ -114,7 +135,7 @@ fn segment_bays(path: &[Vec2], posts: &[Vec2]) -> Vec<(Vec2, Vec2)> {
             }
             let p0 = a + d * (u0 / len);
             let p1 = a + d * (u1 / len);
-            out.push((p0, p1));
+            out.push((i, p0, p1));
         }
     }
     out
@@ -137,15 +158,20 @@ pub fn railing_meshes(r: &Railing, surface: &RailSurface) -> Vec<Mesh> {
         return Vec::new();
     }
 
-    let level_elevation = walk_z(surface, &built[0]);
+    // What each segment stands on: a rail on a stair that turns goes from flight to landing to flight.
+    let along: Vec<RailSurface> = built.windows(2).map(|w| surface.along(w[0], w[1])).collect();
+    let turned = matches!(surface, RailSurface::Turned { .. });
+    let level_elevation = walk_z(along.first().unwrap_or(surface), &built[0]);
     let is_flight = matches!(surface, RailSurface::Flight { .. });
     let mut meshes: Vec<Mesh> = Vec::new();
 
     for (idx, p) in posts.iter().enumerate() {
-        let is_newel = is_flight && (idx == 0 || idx == posts.len() - 1);
+        let (z0, walk, is_newel) = if turned {
+            turned_post(&built, &along, *p)
+        } else {
+            (post_bottom(surface, p), walk_z(surface, p), is_flight && (idx == 0 || idx == posts.len() - 1))
+        };
         let material = if is_newel { "railing-newel" } else { "railing-post" };
-        let z0 = post_bottom(surface, p);
-        let walk = walk_z(surface, p);
         let z1 = walk + h + if is_newel { NEWEL_CAP } else { 0.0 };
         let mut m = Mesh::new(material, r.id);
         m.level_elevation = level_elevation;
@@ -155,7 +181,7 @@ pub fn railing_meshes(r: &Railing, surface: &RailSurface) -> Vec<Mesh> {
         }
     }
 
-    for w in built.windows(2) {
+    for (w, surface) in built.windows(2).zip(&along) {
         let a = w[0];
         let b = w[1];
         let len = (b - a).len();
@@ -202,7 +228,8 @@ pub fn railing_meshes(r: &Railing, surface: &RailSurface) -> Vec<Mesh> {
     if r.style == RailingStyle::Panel {
         let mut panel = Mesh::new("railing-panel", r.id);
         panel.level_elevation = level_elevation;
-        for (p0, p1) in segment_bays(&built, &posts) {
+        for (i, p0, p1) in segment_bays(&built, &posts, turned) {
+            let Some(surface) = along.get(i) else { continue };
             let d = p1 - p0;
             let len = d.len();
             if !len.is_finite() || len <= 1e-9 {
@@ -227,7 +254,8 @@ pub fn railing_meshes(r: &Railing, surface: &RailSurface) -> Vec<Mesh> {
     } else {
         let mut balusters = Mesh::new("railing-baluster", r.id);
         balusters.level_elevation = level_elevation;
-        for (p0, p1) in segment_bays(&built, &posts) {
+        for (i, p0, p1) in segment_bays(&built, &posts, turned) {
+            let Some(surface) = along.get(i) else { continue };
             let d = p1 - p0;
             let len = d.len();
             if !len.is_finite() || len <= 1e-9 {
@@ -439,6 +467,34 @@ mod tests {
             }
         }
         assert!((zmax - zmin).abs() > 1e-4, "flight rail z range = {}", zmax - zmin);
+    }
+
+    #[test]
+    fn a_railing_round_a_landing_steps_up_at_its_newels() {
+        use cadcraft_arch::stair_layout::StairParts;
+        use cadcraft_doc::arch::{Stair, StairShape};
+        for shape in [StairShape::L, StairShape::U] {
+            let parts = StairParts::new(&Stair::default().with_shape(shape), 0.0).expect("parts");
+            for left in [true, false] {
+                let path = parts.side_line(left);
+                let corners = path.len();
+                let inset = if left { -0.045 } else { 0.045 };
+                let r = Railing { path, inset, style: RailingStyle::Balusters, ..Railing::default() };
+                let ms = railing_meshes(&r, &RailSurface::Turned { parts: parts.clone() });
+                assert!(ms.iter().all(|m| !m.indices.is_empty() && m.is_manifold()));
+                let z = |m: &Mesh| (m.bounds().min[2], m.bounds().max[2]);
+                let newels: Vec<_> = ms.iter().filter(|m| m.material == "railing-newel").map(z).collect();
+                assert_eq!(newels.len(), corners, "a newel at both ends and every corner");
+                // The first stands on the floor's edge, the last by the floor above, one between on the landing.
+                assert!(newels[corners - 1].1 > 2.7 + r.height && newels[0].0 < 0.2, "{newels:?}");
+                assert!(newels[1..corners - 1].iter().all(|n| (n.0 - 1.35).abs() < 0.02), "{newels:?}");
+                // Two rails per segment, level on the landing.
+                let rails: Vec<_> = ms.iter().filter(|m| m.material == "railing-rail").map(z).collect();
+                assert_eq!(rails.len(), 2 * (corners - 1));
+                let level = rails.iter().filter(|(lo, hi)| hi - lo < 0.051).count();
+                assert_eq!(level, 2 * (corners - 3), "{rails:?}");
+            }
+        }
     }
 
     #[test]

@@ -58,7 +58,7 @@ pub(super) fn run_copytolayer(s: &mut Session, p: &Value) -> Result<Value> {
         l.description = String::new();
         s.doc_mut()?.layers.push(l);
     }
-    say_skipped(s, &hs);
+    say_skipped(s, &hs, true);
     let copies = transform_entities_quiet(s, &hs, &Mat3::translate(delta), true)?;
     let d = s.doc_mut()?;
     for h in &copies {
@@ -70,7 +70,7 @@ pub(super) fn run_copytolayer(s: &mut Session, p: &Value) -> Result<Value> {
         "layer": layer,
         "created": new_layer,
         "hidden": hidden,
-        "skipped": skipped_json(s, &hs),
+        "skipped": skipped_json(s, &hs, true),
     }))
 }
 

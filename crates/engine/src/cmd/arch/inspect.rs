@@ -78,11 +78,12 @@ fn insert_opening_type_fields(o: &cadcraft_doc::Opening, exterior: bool, obj: &m
 }
 
 /// The `hardware` of an opening row: `null`, or the set with the points of its handle, deadbolt and
-/// hinges ([x, y, z], from the wall's floor elevation).
+/// hinges ([x, y, z], from the floor the door stands on).
 fn door_hardware_json(model: &cadcraft_doc::arch::ArchModel, o: &cadcraft_doc::Opening) -> Value {
     let Some(h) = &o.hardware else { return Value::Null };
     let mut row = super::hardware_param::hardware_json(h);
-    let layout = model.wall(o.host).and_then(|w| cadcraft_arch::door_hardware::layout(w, o, w.bottom_z(&model.levels)));
+    let floor = |w: &cadcraft_doc::Wall| w.bottom_z(&model.levels) + cadcraft_arch::floor::opening_offset(model, w, o);
+    let layout = model.wall(o.host).and_then(|w| cadcraft_arch::door_hardware::layout(w, o, floor(w)));
     let pt = |p: &cadcraft_geom::Vec3| json!([p.x, p.y, p.z]);
     if let Some(obj) = row.as_object_mut() {
         let handle_at = layout.as_ref().and_then(|l| l.handle_at.as_ref()).map_or(Value::Null, pt);
@@ -389,6 +390,9 @@ fn room_row(arch: &ArchModel, r: &cadcraft_doc::arch::Room, labels: bool) -> Val
     obj.insert("standardArea".to_string(), json!(r.standard_area));
     obj.insert("livingIncluded".to_string(), json!(is_living(r, level)));
     obj.insert("ceiling".to_string(), json!(r.ceiling_height));
+    if r.floor_height.is_some() {
+        obj.insert("floorHeight".to_string(), json!(r.floor_height));
+    }
     // Phase 16: flat or following the roof, the finish stack, and the rough / finished
     // ceiling heights above the level's floor (null without a ceiling).
     obj.insert("flatCeiling".to_string(), json!(r.flat_ceiling));

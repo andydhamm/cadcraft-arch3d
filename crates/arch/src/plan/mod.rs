@@ -16,6 +16,7 @@ pub use layers::layers_in_use;
 pub mod callouts;
 pub mod reference;
 pub mod roof;
+pub mod steps;
 pub mod tags;
 
 /// The kind of a [`PlanLine`].
@@ -36,6 +37,8 @@ pub enum PlanLineKind {
     Soffit,
     Reference,
     Callout,
+    /// The floor changes height here.
+    FloorStep,
 }
 
 impl PlanLineKind {
@@ -57,6 +60,7 @@ impl PlanLineKind {
             PlanLineKind::Soffit => "soffit",
             PlanLineKind::Reference => "reference",
             PlanLineKind::Callout => "callout",
+            PlanLineKind::FloorStep => "floorStep",
         }
     }
 }
@@ -68,6 +72,8 @@ pub enum PlanLabelKind {
     RoomArea,
     RoomDimensions,
     RoomCeiling,
+    /// The height of a room's floor above its level's, when it has one.
+    RoomFloor,
     Pitch,
     TrayHeight,
     ScheduleNumber,
@@ -84,6 +90,7 @@ impl PlanLabelKind {
             PlanLabelKind::RoomArea => "roomArea",
             PlanLabelKind::RoomDimensions => "roomDimensions",
             PlanLabelKind::RoomCeiling => "roomCeiling",
+            PlanLabelKind::RoomFloor => "roomFloor",
             PlanLabelKind::Pitch => "pitch",
             PlanLabelKind::TrayHeight => "trayHeight",
             PlanLabelKind::ScheduleNumber => "scheduleNumber",
@@ -209,6 +216,9 @@ pub fn annotate(model: &ArchModel, view: Option<&PlanView>, level: Option<u32>) 
         }
     }
     roof::roof_edges(model, &mut out);
+    if kind == PlanKind::Floor {
+        steps::step_lines(model, level, &mut out);
+    }
     if kind == PlanKind::Roof {
         roof::roof_plan(model, &mut out);
     }

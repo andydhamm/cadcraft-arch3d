@@ -560,7 +560,7 @@ struct CameraM {
     target: Option<Vec2>,
     /// The typed name; `None` takes the first free `Camera <n>`.
     name: Option<String>,
-    /// Eye height above the active level, in metres.
+    /// Eye height above the floor under it, in metres.
     height: f64,
     /// Field of view in degrees; `None` leaves the command's default.
     fov: Option<f64>,
@@ -598,7 +598,7 @@ impl CameraM {
     fn params(&self, arch: &ArchModel) -> Option<Value> {
         let (eye, target) = (self.eye?, self.target?);
         let level = arch.plan_level.and_then(|i| arch.level(i)).or_else(|| arch.levels.first());
-        let z = level.map_or(0.0, |l| l.elevation) + self.height;
+        let z = level.map_or(0.0, |l| cadcraft_arch::floor::floor_at(arch, l.index, eye)) + self.height;
         let mut params = Map::new();
         params.insert("save".to_string(), json!(self.name.clone().unwrap_or_else(|| free_name(arch))));
         params.insert("kind".to_string(), json!("full"));

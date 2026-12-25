@@ -58,6 +58,27 @@ fn leaf_box_rows(model: &ArchModel, o: &cadcraft_doc::Opening) -> Vec<Value> {
         .collect()
 }
 
+/// What an L or U stair adds to its row: `turn`, `split` (risers before the landing), `landings`
+/// (outline, walking surface and underside) and `flights` (foot, direction in degrees, elevation of
+/// the foot, risers, treads, run and rise), lowest first.
+fn landing_fields(model: &ArchModel, s: &cadcraft_doc::arch::Stair, obj: &mut JsonMap<String, Value>) {
+    let Some(parts) = cadcraft_arch::stair_layout::stair_parts(model, s).filter(|p| p.turns()) else { return };
+    let points = |ring: Vec<Vec2>| ring.iter().map(|p| json!([p.x, p.y])).collect::<Vec<_>>();
+    let flight = |f: &cadcraft_arch::stair_geom::Flight| {
+        let l = &f.line;
+        json!({
+            "start": [l.origin.x, l.origin.y], "direction": l.dir.angle().to_degrees(), "elevation": l.base,
+            "risers": l.treads + 1, "treads": l.treads, "run": l.run, "rise": l.rise,
+        })
+    };
+    let landings: Vec<Value> =
+        parts.landings.iter().map(|l| json!({ "polygon": points(l.ring()), "elevation": l.top, "underside": l.bottom() })).collect();
+    obj.insert("turn".to_string(), json!(s.turn.name()));
+    obj.insert("split".to_string(), json!(cadcraft_arch::stair_layout::risers_before_landing(s)));
+    obj.insert("landings".to_string(), Value::Array(landings));
+    obj.insert("flights".to_string(), parts.flights.iter().map(flight).collect());
+}
+
 /// Add the phase-17 fields to the `stairs`, `railings`, `rooms` and `openings` rows in `out`.
 pub(crate) fn inspect_details(model: &ArchModel, out: &mut JsonMap<String, Value>) {
     if let Some(Value::Array(rows)) = out.get_mut("stairs") {
@@ -69,6 +90,7 @@ pub(crate) fn inspect_details(model: &ArchModel, out: &mut JsonMap<String, Value
             obj.insert("railLeft".to_string(), json!(s.rail_left.name()));
             obj.insert("railRight".to_string(), json!(s.rail_right.name()));
             obj.insert("planCut".to_string(), json!(s.plan_cut));
+            landing_fields(model, s, obj);
             // Only a curved flight carries `arc`: radius and sweep are signed, positive to the left.
             if s.turn_radius != 0.0 && s.turn_radius.is_finite() {
                 let c = s.start + Vec2::from_angle(s.direction).perp() * s.turn_radius;
@@ -91,7 +113,7 @@ pub(crate) fn inspect_details(model: &ArchModel, out: &mut JsonMap<String, Value
                     let level_z = model.level(room.level).map_or(0.0, |lvl| lvl.elevation);
                     room.deck_height.map(|d| level_z + d)
                 }),
-                _ => model.level(r.level).map(|lvl| lvl.elevation),
+                _ => model.level(r.level).map(|lvl| lvl.elevation + cadcraft_arch::floor::offset_beside(model, r.level, &r.path)),
             };
             obj.insert("postSpacing".to_string(), json!(r.post_spacing));
             obj.insert("inset".to_string(), json!(r.inset));

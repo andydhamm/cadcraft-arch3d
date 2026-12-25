@@ -7,7 +7,7 @@ use cadcraft_doc::arch::{Cabinet, FrontStyle};
 use cadcraft_geom::Vec2;
 
 use crate::Mesh;
-use crate::casework::{Frame, level_elevation, push_front};
+use crate::casework::{Frame, cabinet_floor, push_front};
 
 /// Thickness of a front (m); the carcass's front edges are inset by it.
 const FRONT_THICK: f64 = 0.019;
@@ -52,7 +52,7 @@ fn inset_world(c: &Cabinet, info: &CornerInfo, inset: f64) -> Vec<Vec2> {
 /// footprint prism with its front edges inset by the fronts' thickness, plus the toe plinth.
 pub fn carcass(model: &ArchModel, c: &Cabinet, info: Option<&CornerInfo>) -> Option<Mesh> {
     let info = info.filter(|i| i.style != CornerStyle::Blind)?;
-    let level_z = level_elevation(model, c.level) + c.elevation;
+    let level_z = cabinet_floor(model, c) + c.elevation;
     let toe = if c.toe_kick { TOE } else { 0.0 };
     let mut mesh = Mesh::new("cabinet-box", c.id);
     mesh.push_prism(&inset_world(c, info, FRONT_THICK), level_z + toe, level_z + c.height);
@@ -67,7 +67,7 @@ pub fn carcass(model: &ArchModel, c: &Cabinet, info: Option<&CornerInfo>) -> Opt
 /// notch. Diagonal: a door on the diagonal face. Corner doors have no pulls.
 pub fn fronts(model: &ArchModel, c: &Cabinet, info: Option<&CornerInfo>) -> Option<Mesh> {
     let info = info?;
-    let floor = level_elevation(model, c.level);
+    let floor = cabinet_floor(model, c);
     let level_z = floor + c.elevation;
     let toe = if c.toe_kick { TOE } else { 0.0 };
     let mut mesh = Mesh::new("cabinet-front", c.id);

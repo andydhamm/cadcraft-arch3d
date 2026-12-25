@@ -2125,12 +2125,14 @@
 	Delete Post	Видалити стовп
 	Delete Beam	Видалити балку
 	Delete Wall	Видалити стіну
+	Edit Wall	Змінити стіну
 	Delete Opening	Видалити проріз
 	Delete Room	Видалити кімнату
 	Delete Roof	Видалити дах
 	Delete Stair	Видалити сходи
 	Delete Railing	Видалити огорожу
 	Delete Plant	Видалити рослину
+	Delete Level	Видалити рівень
 	Posts and Beams	Стовпи та балки
 	Specify the centre of the post	Вкажіть центр стовпа
 	Specify the start of the beam	Вкажіть початок балки
@@ -2145,3 +2147,18 @@
 	Maximize 3D View	Розгорнути 3D-вид
 	Restore Panes	Відновити панелі
 	The 3D view is not open	3D-вид не відкрито
+	Turn	Поворот
+	Risers to landing	Підйоми до площадки
+	All Elevations	Усі фасади
+	Up One Level	На рівень вище
+	Down One Level	На рівень нижче
+	Tool Search	Пошук інструментів
+	Type part of a tool's name	Введіть частину назви інструмента
+	No tool has that name.	Інструмента з такою назвою немає.
+	Front	Спереду
+	Rear	Ззаду
+	Look from the top	Вигляд зверху
+	Look from the front (south)	Вигляд спереду (з півдня)
+	Look from the rear (north)	Вигляд ззаду (з півночі)
+	Look from the left (west)	Вигляд зліва (із заходу)
+	Look from the right (east)	Вигляд справа (зі сходу)

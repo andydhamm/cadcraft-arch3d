@@ -40,7 +40,9 @@ pub mod dialogs;
 pub mod docking;
 mod drawing_fonts;
 pub mod fault;
+pub mod floor_control;
 pub mod framework;
+pub mod tool_search;
 // The Find and Replace window behind the FIND command.
 pub mod arraydlg;
 pub mod finddlg;

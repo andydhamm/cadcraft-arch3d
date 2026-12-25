@@ -4,14 +4,14 @@ use cadcraft_doc::ArchModel;
 use cadcraft_doc::arch::{Cabinet, Fronts};
 
 use crate::Mesh;
-use crate::casework::{level_elevation, push_box};
+use crate::casework::{cabinet_floor, push_box};
 
 /// The carcass of a cabinet with open shelving, or `None` for a solid carcass.
 pub fn open_carcass(model: &ArchModel, c: &Cabinet) -> Option<Mesh> {
     if c.fronts != Fronts::Open {
         return None;
     }
-    let level_z = level_elevation(model, c.level) + c.elevation;
+    let level_z = cabinet_floor(model, c) + c.elevation;
     let mut carcass = Mesh::new("cabinet-box", c.id);
     let y0 = 0.019;
     let y1 = c.depth - 0.019;
@@ -32,7 +32,7 @@ pub fn shelf_meshes(model: &ArchModel, c: &Cabinet) -> Vec<Mesh> {
     }
     let mut out = Vec::new();
     // `shelf_levels` is measured from the level floor already (elevation and toe kick included).
-    let floor = level_elevation(model, c.level);
+    let floor = cabinet_floor(model, c);
     let levels = cadcraft_arch::casework_shelves::shelf_levels(c);
     if levels.is_empty() {
         return out;

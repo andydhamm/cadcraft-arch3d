@@ -4,6 +4,7 @@
 //! so the resulting geometry is always manifold and carries the room's
 //! `ArchId` as its `object` field.
 
+use cadcraft_arch::floor::{FloorStep, room_offset};
 use cadcraft_doc::ArchId;
 use cadcraft_doc::arch::{Level, Room, RoomType};
 use cadcraft_geom::Vec2;
@@ -12,8 +13,9 @@ use crate::mesh::Mesh;
 
 /// Build a floor-slab mesh for `room` at `level`.
 ///
-/// The slab's top face sits exactly at `level.elevation` and it is extruded
-/// *down* by `level.structure` (the floor-structure thickness).
+/// The slab's top face is the room's floor: `level.elevation`, plus the room's floor height
+/// ([`room_offset`]). It is extruded *down* by `level.structure` (the floor-structure thickness), or
+/// to the underside of the level's structure under a raised floor.
 ///
 /// Returns `None` when:
 /// - the room type has no floor (`RoomType::has_floor` is false, e.g. `OpenBelow`),
@@ -37,45 +39,43 @@ pub fn floor_slab(room: &Room, level: &Level, mat: &str) -> Option<Mesh> {
                 m.level_elevation = level.elevation;
                 // 0.05 thick
                 m.push_prism_with_holes(&room.polygon, &room.holes, top - 0.05, top);
-                if m.positions.is_empty() { None } else { Some(m) }
-            } else {
-                // Invalid deck height, fall through to standard slab or None?
-                // Prompt says "Otherwise unchanged". If deck_height is Some but invalid,
-                // we probably shouldn't emit a deck slab.
-                // If it's None, we emit standard slab.
-                // If it's Some(invalid), we treat as no deck slab?
-                // "deck_height is Some(h) finite and > 0 ... Otherwise unchanged."
-                // So if not (finite and > 0), we do the standard logic.
-                if !level.structure.is_finite() || level.structure <= 0.0 {
-                    return None;
-                }
-                let top = level.elevation;
-                let mut m = Mesh::new(mat, room.id);
-                m.level_elevation = level.elevation;
-                m.push_prism_with_holes(&room.polygon, &room.holes, top - level.structure, top);
-                if m.positions.is_empty() { None } else { Some(m) }
+                return if m.positions.is_empty() { None } else { Some(m) };
             }
-        } else {
-            // No deck height, standard slab
-            if !level.structure.is_finite() || level.structure <= 0.0 {
-                return None;
-            }
-            let top = level.elevation;
-            let mut m = Mesh::new(mat, room.id);
-            m.level_elevation = level.elevation;
-            m.push_prism_with_holes(&room.polygon, &room.holes, top - level.structure, top);
-            if m.positions.is_empty() { None } else { Some(m) }
         }
-    } else {
-        // Standard room
-        if !level.structure.is_finite() || level.structure <= 0.0 {
-            return None;
+    }
+
+    if !level.structure.is_finite() || level.structure <= 0.0 {
+        return None;
+    }
+    let offset = room_offset(room);
+    let mut m = Mesh::new(mat, room.id);
+    m.level_elevation = level.elevation;
+    m.push_prism_with_holes(&room.polygon, &room.holes, slab_bottom(level, offset), level.elevation + offset);
+    if m.positions.is_empty() { None } else { Some(m) }
+}
+
+/// The underside of a floor `offset` above its level's: a sunken floor takes its structure down with
+/// it, a raised one is solid down to the level's.
+fn slab_bottom(level: &Level, offset: f64) -> f64 {
+    level.elevation + offset.min(0.0) - level.structure
+}
+
+/// How thick the face of a step is where it goes below the higher floor's structure.
+const STEP_THICKNESS: f64 = 0.1;
+/// How far such a face runs past the ends of its step, into the walls or the next face.
+const STEP_LAP: f64 = 1e-3;
+
+/// Close the `steps` down from the floor in `slab` that are deeper than its structure: a face from its
+/// underside to the underside of the lower floor. A shallower step is closed by the slab's own edge.
+pub(crate) fn add_step_faces(slab: &mut Mesh, steps: &[FloorStep], level: &Level) {
+    for s in steps {
+        let top = slab_bottom(level, s.high_offset);
+        if level.elevation + s.low_offset >= top {
+            continue;
         }
-        let top = level.elevation;
-        let mut m = Mesh::new(mat, room.id);
-        m.level_elevation = level.elevation;
-        m.push_prism_with_holes(&room.polygon, &room.holes, top - level.structure, top);
-        if m.positions.is_empty() { None } else { Some(m) }
+        let lap = (s.b - s.a).normalized() * STEP_LAP;
+        let (a, b, n) = (s.a - lap, s.b + lap, s.up * STEP_THICKNESS);
+        slab.push_prism(&[a, b, b + n, a + n], slab_bottom(level, s.low_offset), top);
     }
 }
 

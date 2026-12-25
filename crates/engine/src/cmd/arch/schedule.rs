@@ -471,6 +471,7 @@ fn default_name(kind: ScheduleKind) -> String {
         ScheduleKind::Room => "Room Finish Schedule".to_string(),
         ScheduleKind::Electrical => "Electrical Schedule".to_string(),
         ScheduleKind::Fixture => "Fixture Schedule".to_string(),
+        ScheduleKind::Sheet => "Sheet Index".to_string(),
     }
 }
 
@@ -487,13 +488,14 @@ fn parse_schedule_id(s: &str) -> Result<ArchId> {
 }
 
 /// The kind keywords of the interactive `schedule` prompt.
-const KINDS: [(&str, ScheduleKind); 6] = [
+const KINDS: [(&str, ScheduleKind); 7] = [
     ("Door", ScheduleKind::Door),
     ("Window", ScheduleKind::Window),
     ("Cabinet", ScheduleKind::Cabinet),
     ("Room", ScheduleKind::Room),
     ("Electrical", ScheduleKind::Electrical),
     ("Fixture", ScheduleKind::Fixture),
+    ("Sheet", ScheduleKind::Sheet),
 ];
 
 /// Interactive `schedule` machine: a keyword picks what is scheduled (default doors), a click
@@ -568,7 +570,7 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("schedule", "Schedule", run_schedule)
             .menu(&["Architecture", "Dimensions and Schedules", "Schedule"])
-            .params("{kind: door|window|cabinet|room|electrical|fixture, columns?: [...], name?: string, at?: [x,y], level?: name|index|all, group?: none|type}")
+            .params("{kind: door|window|cabinet|room|electrical|fixture|sheet, columns?: [...], name?: string, at?: [x,y], level?: name|index|all, group?: none|type}")
             .interactive(|_| Ok(Box::new(ScheduleM::default()))),
         CommandSpec::new("schedule.edit", "Edit Schedule", run_schedule_edit)
             .menu(&["Architecture", "Dimensions and Schedules", "Edit Schedule"])
@@ -608,6 +610,63 @@ mod tests {
         let Some(cadcraft_doc::EntityKind::Table(table)) = preview.first() else { panic!("the tool previewed no table") };
         let Some(row) = table.cells.get(1) else { panic!("the preview table has no header row") };
         row.iter().map(|c| c.text.clone()).collect()
+    }
+
+    /// The viewport of an index on a sheet shows all of it, also after more sheets and without a deleted one.
+    #[test]
+    fn a_sheet_index_on_a_sheet_is_shown_whole() {
+        let mut s = Session::new();
+        let mut run = |cmd: &str, p: Value| s.execute(cmd, &p).unwrap_or_else(|e| panic!("{cmd}: {e}"));
+        run("wall", json!({ "points": [[0, 0], [5, 0], [5, 5], [0, 5]], "closed": true }));
+        run("elevation", json!({ "side": "south" }));
+        run("schedule", json!({ "kind": "sheet", "at": [0, -15] }));
+        run("sheet", json!({ "name": "Cover", "views": [{ "view": "sc0", "scale": 50 }] }));
+        let whole = |s: &Session, rows: usize| {
+            let d = s.doc().unwrap();
+            let h = schedule_table(d, "sc0").unwrap();
+            let EntityKind::Table(t) = &d.entity(h).unwrap().kind else { panic!("a table") };
+            assert_eq!(t.cells.len(), rows + 2, "title, header and the sheets");
+            let table = cadcraft_doc::entity_bounds(d, d.entity(h).unwrap(), 0);
+            let views: Vec<_> = d
+                .layout("Cover")
+                .unwrap()
+                .entities
+                .iter()
+                .filter_map(|e| if let EntityKind::Viewport(v) = &e.kind { Some(v.clone()) } else { None })
+                .collect();
+            let v = views.iter().find(|v| v.locked).unwrap();
+            let half = Vec2::new(v.view_height * v.width / v.height, v.view_height) * 0.5;
+            assert!(v.view_center.x - half.x <= table.min.x && v.view_center.x + half.x >= table.max.x, "{v:?} {table:?}");
+            assert!(v.view_center.y - half.y <= table.min.y && v.view_center.y + half.y >= table.max.y, "{v:?} {table:?}");
+            assert!((v.height / v.view_height - 1000.0 / 50.0 / cadcraft_render::paper::paper_unit_mm(d)).abs() < 1e-6, "still 1:50");
+        };
+        whole(&s, 1);
+        s.execute("sheet", &json!({ "name": "A2", "title": "A long title for a sheet of elevations", "views": [{ "view": "v0", "scale": 100 }] }))
+            .unwrap();
+        whole(&s, 2);
+        s.execute("layout.delete", &json!({ "name": "A2" })).unwrap();
+        whole(&s, 1);
+        s.undo().unwrap();
+        whole(&s, 2);
+    }
+
+    #[test]
+    fn a_sheet_index_lists_the_sheets_and_follows_them() {
+        let mut s = Session::new();
+        let mut run = |cmd: &str, p: Value| s.execute(cmd, &p).unwrap_or_else(|e| panic!("{cmd}: {e}"));
+        run("wall", json!({ "points": [[0, 0], [5, 0], [5, 5], [0, 5]], "closed": true }));
+        run("elevation", json!({ "side": "south" }));
+        run("sheet", json!({ "name": "A1", "number": "A1", "title": "Plans", "views": [{ "view": "v0", "scale": 100 }] }));
+        run("layout.set", json!({ "name": "Model" }));
+        run("schedule", json!({ "kind": "sheet", "at": [0, -5] }));
+        run("sheet", json!({ "name": "A2", "number": "A2", "title": "Elevations", "views": [{ "view": "v0", "scale": 100 }] }));
+        run("layout.set", json!({ "name": "Model" }));
+        let d = s.doc().unwrap();
+        let table = schedule_table(d, "sc0").and_then(|h| d.entity(h).cloned()).unwrap();
+        let text = format!("{:?}", table.kind);
+        for want in ["Sheet Index", "A1", "Plans", "A2", "Elevations"] {
+            assert!(text.contains(want), "{want} is not in the table");
+        }
     }
 
     #[test]

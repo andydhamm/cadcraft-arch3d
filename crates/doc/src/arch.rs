@@ -21,6 +21,7 @@ pub mod foundation;
 pub mod framing;
 pub mod furnishing;
 pub mod hardware;
+pub mod levels;
 pub mod light;
 pub mod look;
 pub mod material_spec;
@@ -32,6 +33,7 @@ pub mod planview;
 pub mod remove;
 pub mod sheet;
 pub mod site;
+pub mod transform;
 mod validate;
 pub use autodim::*;
 pub use backdrop::*;
@@ -45,6 +47,7 @@ pub use foundation::*;
 pub use framing::*;
 pub use furnishing::*;
 pub use hardware::*;
+pub use levels::*;
 pub use light::*;
 pub use look::*;
 pub use material_spec::*;
@@ -1013,7 +1016,7 @@ pub enum RoomType {
     Other,
 }
 
-/// The shape of a stair flight.
+/// The shape of a stair.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum StairShape {
@@ -1024,6 +1027,57 @@ pub enum StairShape {
     L,
     /// A U-shaped run with a landing.
     U,
+}
+
+/// Which way an L or U stair turns at its landing, seen walking up.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StairTurn {
+    /// To the left of travel.
+    #[default]
+    Left,
+    /// To the right of travel.
+    Right,
+}
+
+impl StairTurn {
+    /// The other way.
+    pub fn opposite(self) -> StairTurn {
+        match self {
+            StairTurn::Left => StairTurn::Right,
+            StairTurn::Right => StairTurn::Left,
+        }
+    }
+
+    /// The lower-case name commands and replies use.
+    pub fn name(self) -> &'static str {
+        match self {
+            StairTurn::Left => "left",
+            StairTurn::Right => "right",
+        }
+    }
+
+    /// Read a name (any case); `None` for anything else.
+    pub fn parse(s: &str) -> Option<StairTurn> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "left" => Some(StairTurn::Left),
+            "right" => Some(StairTurn::Right),
+            _ => None,
+        }
+    }
+
+    /// Whether it is the default (left).
+    pub fn is_left(&self) -> bool {
+        *self == StairTurn::Left
+    }
+
+    /// `1` to the left, `-1` to the right.
+    pub fn sign(self) -> f64 {
+        match self {
+            StairTurn::Left => 1.0,
+            StairTurn::Right => -1.0,
+        }
+    }
 }
 
 /// The style of a railing.
@@ -1312,11 +1366,12 @@ pub struct Stair {
     pub riser_height: f64,
     /// Depth of each tread.
     pub tread_depth: f64,
-    /// Number of treads.
+    /// Number of tread levels between the two floors; an L or U stair's landing is one of them.
     pub treads: usize,
-    /// Total horizontal run.
+    /// Total horizontal run of the flights (an L or U stair's landing is not in it, so a stored L or U
+    /// stair whose run is that of one flight was made before stairs could turn, and is still one flight).
     pub run: f64,
-    /// Depth of the landing (if L or U).
+    /// Depth of the landing: where the two flights of an L or U stair meet, else at the top.
     pub landing_depth: f64,
     /// Polygon defining the stair well (hole in upper floor).
     pub well: Vec<Vec2>,
@@ -1347,6 +1402,28 @@ pub struct Stair {
     /// `tread_depth` and `run` are measured along it.
     #[serde(default, skip_serializing_if = "is_zero_radius")]
     pub turn_radius: f64,
+    /// Which way an L or U stair turns at its landing.
+    #[serde(default, skip_serializing_if = "StairTurn::is_left")]
+    pub turn: StairTurn,
+    /// Risers climbed before the landing of an L or U stair; `None` is half of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub split: Option<usize>,
+}
+
+impl Stair {
+    /// This stair in another shape, with the run its flights then have.
+    pub fn with_shape(mut self, shape: StairShape) -> Stair {
+        // The landing takes the place of one tread.
+        let treads = if shape == StairShape::Straight { self.treads } else { self.risers.saturating_sub(2) };
+        self.shape = shape;
+        self.run = treads as f64 * self.tread_depth;
+        self
+    }
+
+    /// Whether the run is that of one straight flight.
+    pub fn runs_straight(&self) -> bool {
+        (self.run - self.treads as f64 * self.tread_depth).abs() < 1e-9
+    }
 }
 
 fn is_zero_radius(r: &f64) -> bool {
@@ -1380,6 +1457,8 @@ impl Default for Stair {
             rail_right: RailSetting::Auto,
             plan_cut: DEFAULT_PLAN_CUT,
             turn_radius: 0.0,
+            turn: StairTurn::Left,
+            split: None,
         }
     }
 }
@@ -2555,100 +2634,6 @@ impl ArchModel {
     /// Look up a level by index.
     pub fn level(&self, index: u32) -> Option<&Level> {
         self.levels.iter().find(|l| l.index == index)
-    }
-
-    /// Add one to every reference to a level whose index is `first` or higher: each level's own
-    /// `index` and every object, view, sheet and camera that names a level. Call it before a new
-    /// level is inserted at `first`, so everything stays on the level it was on.
-    pub fn shift_level_refs_from(&mut self, first: u32) {
-        fn bump(i: &mut u32, first: u32) {
-            if *i >= first {
-                *i = i.saturating_add(1);
-            }
-        }
-        fn bump_opt(i: &mut Option<u32>, first: u32) {
-            if let Some(i) = i {
-                bump(i, first);
-            }
-        }
-        for l in &mut self.levels {
-            bump(&mut l.index, first);
-        }
-        for w in &mut self.walls {
-            bump(&mut w.base_level, first);
-            bump_opt(&mut w.top_level, first);
-        }
-        for r in &mut self.rooms {
-            bump(&mut r.level, first);
-        }
-        for r in &mut self.roofs {
-            bump(&mut r.level, first);
-        }
-        for st in &mut self.stairs {
-            bump(&mut st.from_level, first);
-            bump(&mut st.to_level, first);
-        }
-        for r in &mut self.railings {
-            bump(&mut r.level, first);
-        }
-        for c in &mut self.cameras {
-            bump_opt(&mut c.level, first);
-        }
-        for a in &mut self.auto_dims {
-            bump(&mut a.level, first);
-        }
-        bump_opt(&mut self.plan_level, first);
-        for v in &mut self.plan_views {
-            bump_opt(&mut v.level, first);
-            if let Some(reference) = &mut v.reference {
-                bump(&mut reference.level, first);
-            }
-        }
-        for v in &mut self.views {
-            bump_opt(&mut v.level, first);
-        }
-        for l in &mut self.lights {
-            bump(&mut l.level, first);
-        }
-        for e in &mut self.electrical {
-            bump(&mut e.level, first);
-        }
-        for c in &mut self.cabinets {
-            bump(&mut c.level, first);
-        }
-        for f in &mut self.fixtures {
-            bump(&mut f.level, first);
-        }
-        for f in &mut self.furnishings {
-            bump(&mut f.level, first);
-        }
-        for t in &mut self.trays {
-            bump(&mut t.level, first);
-        }
-        for t in &mut self.soffits {
-            bump(&mut t.level, first);
-        }
-        for f in &mut self.foundations {
-            bump(&mut f.level, first);
-        }
-        for p in &mut self.posts {
-            bump(&mut p.level, first);
-        }
-        for b in &mut self.beams {
-            bump(&mut b.level, first);
-        }
-        for c in &mut self.countertops {
-            bump(&mut c.level, first);
-        }
-        for b in &mut self.backsplashes {
-            bump(&mut b.level, first);
-        }
-        for m in &mut self.molding_lines {
-            bump(&mut m.level, first);
-        }
-        for sc in &mut self.schedules {
-            bump_opt(&mut sc.level, first);
-        }
     }
 
     /// Add a room and return its new id.
@@ -5266,6 +5251,19 @@ mod tests {
         let back: Grille = serde_json::from_str(r#"{"across":3}"#).unwrap();
         assert_eq!((back.across, back.down), (3, 1));
         assert_eq!(MAX_GRILLE_LITES, 12);
+    }
+
+    #[test]
+    fn a_stair_stores_its_turn_and_split_only_when_set() {
+        let plain = serde_json::to_string(&Stair { shape: StairShape::U, ..Stair::default() }).unwrap();
+        let keys = |t: &str| (t.contains("\"turn\""), t.contains("\"split\""));
+        assert_eq!(keys(&plain), (false, false), "an old stair saves the same bytes: {plain}");
+        let set = Stair { shape: StairShape::L, turn: StairTurn::Right, split: Some(5), ..Stair::default() };
+        let text = serde_json::to_string(&set).unwrap();
+        assert_eq!(keys(&text), (true, true));
+        assert_eq!(serde_json::from_str::<Stair>(&text).unwrap(), set);
+        assert_eq!(serde_json::from_str::<Stair>(&plain).unwrap().turn, StairTurn::Left);
+        assert_eq!((StairTurn::parse(" Right "), StairTurn::parse("up")), (Some(StairTurn::Right), None));
     }
 
     #[test]

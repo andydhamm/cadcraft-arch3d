@@ -38,7 +38,15 @@ takes the name of the workspace to switch to; the two literal command forms are:
 `workspace {"name": "Home Design"}`
 
 Each workspace keeps its own dock layout. Reset Layout resets only the active workspace; it does not reset the
-other. Drafting is unchanged from the interface as it was before Home Design was added.
+other. Window > Reset Palettes also stays in the active workspace: it puts back its layout and shows every tool
+again. Drafting is unchanged from the interface as it was before Home Design was added.
+
+The floor control at the right end of the Tool Bar shows the level the plan is on, with a button to the level below
+and one to the level above. The list in the middle goes to any level, or shows all of them. The status bar names the
+level too. `level.up` and `level.down` do the same from the command line.
+
+Tool Search (Ctrl+Shift+F, or the magnifier on the Tool Bar) finds any tool by a part of its name. The arrow keys pick
+one and Enter runs it.
 
 Every example below is a shell block you can paste into a terminal at the repository root. Each block is
 self-contained: it builds the house it needs and writes its outputs (DXF, PNG, PDF) to the current directory.
@@ -101,6 +109,10 @@ cargo run -q -p cadcraft-cli -- run --metric \
 ```
 
 ## Saved cameras
+
+The buttons in the top right corner of the 3D view look at the whole model from the top, front, rear, left or right.
+The front is the south side, as in the elevations. Drag to orbit on from there; Reset camera goes back to the saved
+camera if one is in use.
 
 `camera` saves named views in the drawing; they survive undo, redo and save. A `full` camera is an eye, a
 target and a field of view; an `orbit` camera circles a target at an azimuth, an elevation and a distance.
@@ -240,7 +252,8 @@ cargo run -q -p cadcraft-cli -- render house.dxf front.png --size 640x400 \
 
 `elevation` and `section` make linked 2D views of the model, placed in model space at `insert`. They are
 views, not copies: move a window and its views follow. `elevation {"side":"south"}` looks at the south face
-(also `east`, `north`, `west`); `section` cuts along the line `from`–`to` and looks the way `look` points.
+(also `east`, `north`, `west`); `elevations` makes the outside elevations the drawing does not have yet, all in
+one step and lined up below the plan; `section` cuts along the line `from`–`to` and looks the way `look` points.
 Views are numbered `v0`, `v1`, … in the order they are made. `arch.inspect {"views":true}` lists every view
 with its geometry and its overall width and height dimensions, and `view.delete {"view":"v4"}` removes one.
 
@@ -314,6 +327,28 @@ cargo run -q -p cadcraft-cli -- convert examples/apartment.dxf apartment.glb
 
 The **Detection Review** panel (Architecture > Detection Review) lets you inspect, check and accept candidates
 interactively.
+
+## Sunken and raised rooms
+
+A room's floor can be off its level's floor. Set **Floor height** in Properties, or `floor` on the `room` command, in
+metres above the level's floor: `room {"id": "r0", "floor": -0.4}` makes a sunken living room and
+`room {"id": "r0", "floor": 0.2}` a raised one. `"floor": null` puts it back.
+
+- The floor is built at that height with its finish. The walls round a sunken room reach down to it, a raised floor is
+  solid down to the level's structure, and where two rooms meet at a room divider the step has a face.
+- A door stands on the higher of the two floors it joins, and an outside door on the floor of its room. Windows, niches,
+  soffits, beams and the ceiling stay where they are: they are measured from the level's floor.
+- Furnishings, cabinets, counters, fixtures, outlets, posts, railings, wall and floor lights, base and chair moldings
+  stand on the room's own floor. A post keeps its top.
+- The plan draws a line where the floor steps, across the doorway or along the divider, and a room label that shows the
+  ceiling height shows the floor height too.
+- Over another room, a sunken floor hangs into it as a closed box: the ceiling below comes down to its underside and the
+  walls below stop there.
+- Stairs still run from level floor to level floor.
+
+The height must be between -3 and 3 m and below the ceiling. It is refused on a porch, a deck (which has its own height)
+and an Open Below room, where it would leave less than 1 m in a room below, and where a door raised with the floor would
+not fit under the top of its wall.
 
 ## Ceilings and foundations
 
@@ -850,7 +885,11 @@ cargo run -q -p cadcraft-cli -- run --metric \
 
 A `stair` stands on its well: it runs between two levels, cuts the floor above and draws the full plan symbol, the
 treads with the UP arrow on the lower level and the DN arrow on the upper one, and the break line where the flight
-passes through the cut plane. `deck {points, height?, name?, level?, boards?, rails?}` raises a closed outline to
+passes through the cut plane. `shape` `l` or `u` puts a landing in it, with `turn` (`left` or `right`) and `split` (the
+risers before the landing, half by default); the landing counts as one tread, so all risers stay equal.
+`stair.edit` changes a placed stair: `shape`, `turn` and `split`, and also `width`, `tread`, `risers`, `rise`, `start`
+and `direction`. The well, its guard and the railings follow.
+`deck {points, height?, name?, level?, boards?, rails?}` raises a closed outline to
 `height`, boards it (`boards` is the board direction in degrees) and frames it: a ledger on the house wall, joists,
 a beam and posts, with rails on the open edges (`rails`: `auto`, `on`, `off` or one value per edge).
 `railing {path, level?, height?, style?, thickness?, postSpacing?, inset?}` runs a rail along a path in `panel` or
@@ -961,8 +1000,9 @@ finals out of a full run. The photoreal finals take much longer than everything 
 
 ## Schedules and labels
 
-A schedule is a live TABLE in the drawing, linked to a `Schedule` record by id (`sc0`, `sc1`, …). The four kinds are
-`door`, `window`, `cabinet` and `room`. `schedule {"kind": "door", "at": [x, y]}` places one on `A-ANNO-SCHD`; its
+A schedule is a live TABLE in the drawing, linked to a `Schedule` record by id (`sc0`, `sc1`, …). The kinds are
+`door`, `window`, `cabinet`, `room`, `electrical`, `fixture` and `sheet`. A `sheet` schedule is the sheet index: the
+number and title of every sheet, kept up to date. `schedule {"kind": "door", "at": [x, y]}` places one on `A-ANNO-SCHD`; its
 rows are recomputed after every command that changes the model, so a resized door moves into its group at once.
 Identical items share one number: doors (and garage doors and cased openings) group by kind, style, width and height;
 windows by style, width, height and sill; cabinets by kind, width, depth, height, fronts, doors and drawers; rooms by

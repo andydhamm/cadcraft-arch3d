@@ -891,4 +891,24 @@ mod tests {
             assert_ne!(group(id), group("library"), "{id} has a group of its own");
         }
     }
+
+    /// Window > Reset Palettes puts back the layout of the workspace in use. The workspace, the other one's layout
+    /// and the recent files stay.
+    #[test]
+    fn reset_palettes_stays_in_the_workspace() {
+        for kind in WorkspaceKind::ALL {
+            let mut app = CadApp::new(cadcraft_engine::Session::new(), crate::Services::default());
+            switch(&mut app, kind.other()).unwrap();
+            app.ui.history_lines = 7;
+            switch(&mut app, kind).unwrap();
+            app.ui.toolset_tab = "Modeling".into();
+            app.ui.recent_files = vec!["a.dxf".into()];
+            app.run("ui.resetpalettes", json!({})).unwrap();
+            assert_eq!(app.ui.workspace, kind);
+            assert_eq!(app.ui.toolset_tab, Arrangement::default_for(kind).toolset_tab);
+            assert_eq!(app.ui.docking, default_docking(kind));
+            assert_eq!(app.ui.inactive.as_ref().map(|a| a.history_lines), Some(7), "{kind:?}: the other workspace");
+            assert_eq!(app.ui.recent_files, ["a.dxf"]);
+        }
+    }
 }

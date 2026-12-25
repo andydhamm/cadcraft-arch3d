@@ -51,14 +51,15 @@ fn placeable(f: &Furnishing) -> bool {
 }
 
 /// The meshes of furnishing `f`: one `sym:<key>:<i>` mesh per part of its symbol (object `f.id`,
-/// at its level's floor elevation), or one box of `f.size` named [`MISSING_SYMBOL_MATERIAL`] when
+/// on the floor under it), or one box of `f.size` named [`MISSING_SYMBOL_MATERIAL`] when
 /// the symbol is missing or gives no mesh. Nothing for a non-finite placement or a size that is not
 /// positive.
 pub fn furnishing_meshes(model: &ArchModel, f: &Furnishing) -> Vec<Mesh> {
     if !placeable(f) {
         return Vec::new();
     }
-    let floor = level_for(model, f.level).elevation;
+    let level = level_for(model, f.level).elevation;
+    let floor = level + cadcraft_arch::floor::furnishing_offset(model, f);
     if !floor.is_finite() {
         return Vec::new();
     }
@@ -69,7 +70,11 @@ pub fn furnishing_meshes(model: &ArchModel, f: &Furnishing) -> Vec<Mesh> {
         }
         None => Vec::new(),
     };
-    if meshes.is_empty() { missing_box(f, floor).into_iter().collect() } else { meshes }
+    let mut meshes = if meshes.is_empty() { missing_box(f, floor).into_iter().collect() } else { meshes };
+    for m in &mut meshes {
+        m.level_elevation = level;
+    }
+    meshes
 }
 
 /// Whether a symbol part can be copied as given: parallel arrays and triangles that index them.
@@ -201,7 +206,7 @@ pub struct FurnishingBox {
     pub rotation: f64,
     /// Half the width (local x) and half the depth (local y).
     pub half: [f64; 2],
-    /// Bottom and top (the level's floor plus the furnishing's elevation, and its height above).
+    /// Bottom and top (the floor under it plus the furnishing's elevation, and its height above).
     pub z: [f64; 2],
     /// The level's floor elevation.
     pub level: f64,
@@ -222,7 +227,7 @@ impl FurnishingBox {
     }
 }
 
-/// The placed box of `f` on a level whose floor is at `floor`; `None` when `f` cannot be built.
+/// The placed box of `f` on a floor at `floor`, taken for its level's; `None` when `f` cannot be built.
 pub fn placed_box(f: &Furnishing, floor: f64) -> Option<FurnishingBox> {
     let z0 = f.elevation + floor;
     let z1 = z0 + f.size[2];
@@ -232,9 +237,10 @@ pub fn placed_box(f: &Furnishing, floor: f64) -> Option<FurnishingBox> {
     Some(FurnishingBox { id: f.id, at: f.at, rotation: f.rotation, half: [f.size[0] / 2.0, f.size[1] / 2.0], z: [z0, z1], level: floor })
 }
 
-/// The placed box of `f` in `model` (on its level's floor).
+/// The placed box of `f` in `model`, on the floor under it.
 pub fn furnishing_box(model: &ArchModel, f: &Furnishing) -> Option<FurnishingBox> {
-    placed_box(f, level_for(model, f.level).elevation)
+    let level = level_for(model, f.level).elevation;
+    placed_box(f, level + cadcraft_arch::floor::furnishing_offset(model, f)).map(|b| FurnishingBox { level, ..b })
 }
 
 /// Add to `scene` one [`MaterialDef`] per part of every symbol a furnishing uses (`sym:<key>:<i>`)

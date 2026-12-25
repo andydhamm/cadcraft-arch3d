@@ -192,7 +192,13 @@ are keywords.
 **Stairs and Railings**
 
 - **Stair:** click the start, click the direction, Enter. It goes up to the next level, so there
-  must be one. After the start: [Width/From/To/Arc]. **[Arc]** makes a curved flight: click the
+  must be one. After the start: [Width/From/To/Shape/Arc]. **[Shape]** then **[L]** or **[U]** and
+  [Left/Right] makes a stair with a landing: it climbs, turns a quarter (L) or a half (U) at the
+  landing and climbs on. [Split] says how many risers come before the landing (half when you do not
+  say); each flight needs at least two. The well above, its guard and the side railings follow the
+  turn. Change the shape, the turn, the split, the width, the tread depth and the number of
+  risers later in Properties or with `stair.edit`, which also takes `start` and `direction`. As a
+  command: `stair` with `shape: "l"|"u"`, `turn: "left"|"right"`, `split: n`. **[Arc]** makes a curved flight: click the
   direction the flight sets off in, then click a point on the curve; the flight is built at once.
   Treads are sectors, the going is measured on the centre line, and a curve is refused when the
   radius is not over half the width, the treads get under 152 mm at the inner edge, or the flight
@@ -351,6 +357,22 @@ Both are in the menu under Architecture, Walls, Posts and Beams, with Edit and D
 on them, and `arch.inspect` lists them with `"posts": true` and `"beams": true`. They are not walls:
 they make no rooms, joins or roof outlines.
 
+## Changing walls
+
+Select one or more walls and change their thickness, height, type, side or top level in Properties, or run
+`wall.edit` with an `id` (or `ids`) and what to change: `wall.edit {"id": "w0", "thickness": 0.3}`.
+
+- A new type brings its own thickness; give `thickness` too to keep another one.
+- A height of its own ends "to ceiling" and a top level.
+- The centre line stays where it is. The rooms on both sides, the automatic roof, and the cabinets, fixtures,
+  wall lights and furnishings against the wall follow.
+- Dragging a wall takes its doors, windows and devices, the rooms and the automatic roof along. Cabinets and
+  fixtures stay where they are.
+- A change that a door, a window, a split wall or a curve cannot take is refused and says which one.
+
+Room Detect keeps each room's name, type, heights, finishes and id. A wall drawn across a room makes two with
+the same settings.
+
 ## Deleting
 
 Select an object and press Delete, use Erase, or pick Delete from its right-click menu. This works for
@@ -364,6 +386,12 @@ selected object without one. Undo brings it all back in one step.
 - An automatic roof follows when a whole building goes. While a building's outline has a wall missing the
   roof stays as it was.
 - A stair takes its railings and the open well above it. A deck takes the railings on its edges.
+
+**Delete Level** (`level.delete`, in the menu under Architecture, Rooms and Levels) deletes the level shown
+in the plan and everything on it, after a yes or no: its walls, rooms, stairs, cabinets, roof, plan views,
+schedules, dimensions and cameras. Stairs that reach the level go too. The floors above come down into its
+place; deleting a basement or a landing leaves the others where they are. After deleting the top floor run
+Roof Automatic for the one below. Deleting the only level leaves an empty one.
 
 ## Finding widgets and checking pictures (phase 27)
 

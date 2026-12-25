@@ -2,7 +2,7 @@
 
 use std::cmp::Ordering;
 
-use cadcraft_doc::arch::{ArchModel, Level, LevelKind, OpeningKind, PAD_SLOPE, Terrain};
+use cadcraft_doc::arch::{ArchModel, Level, LevelKind, OpeningKind, PAD_SLOPE, Room, Terrain};
 use cadcraft_geom::{Vec2, point_in_polygon};
 
 /// Whether a region is the pad under the first floor, a basement's cut, or the cut under a first
@@ -11,7 +11,7 @@ use cadcraft_geom::{Vec2, point_in_polygon};
 pub enum PadKind {
     Pad,
     Basement,
-    /// A first floor (not a landing) at grade on flat ground: the ground is cut straight down to the
+    /// A sunken floor on the ground, or a first floor (not a landing) at grade on flat ground: the ground is cut straight down to the
     /// underside of its structure inside the footprint and left as it is outside (no margin, no
     /// slope), so the site stays flat around the house and draws no contour.
     Cut,
@@ -331,8 +331,25 @@ fn first_floor_footprint(model: &ArchModel, first: &Level) -> Option<Vec<Vec2>> 
     })
 }
 
+/// The cuts under the sunken floors on the ground: rooms of the first floor and the levels below it
+/// with no room under them.
+fn sunken_regions(model: &ArchModel, first: &Level) -> Vec<PadRegion> {
+    let over_a_room = |room: &Room, floor: f64| {
+        let p = cadcraft_geom::region::interior_point(&room.polygon);
+        let lower = model.levels.iter().filter(|l| l.elevation < floor);
+        p.is_none_or(|p| lower.into_iter().any(|l| crate::ceiling::room_at_point(model, l.index, p).is_some()))
+    };
+    let region = |room: &Room| {
+        let level = model.level(room.level).filter(|l| l.elevation.is_finite() && l.elevation <= first.elevation)?;
+        let sunk = crate::floor::room_offset(room) < 0.0 && !over_a_room(room, level.elevation);
+        let under = finite_or(crate::floor::underside(model, room), level.elevation);
+        sunk.then(|| PadRegion { kind: PadKind::Cut, ring: crate::poly::ensure_ccw(&room.polygon), elevation: under, margin: 0.0 })
+    };
+    model.rooms.iter().filter_map(region).collect()
+}
+
 /// The pad of the first floor, the pad of every side-split floor, the cut of every basement
-/// level that has a footprint, and the entry aprons (last, so they win over pad margins).
+/// level that has a footprint, the cut of every sunken floor on the ground, and the entry aprons (last, so they win over pad margins).
 pub fn pad_regions(model: &ArchModel) -> Vec<PadRegion> {
     let Some(terrain) = model.terrain.as_ref() else {
         return Vec::new();
@@ -387,6 +404,8 @@ pub fn pad_regions(model: &ArchModel) -> Vec<PadRegion> {
             margin: 0.0,
         });
     }
+
+    regions.extend(sunken_regions(model, first));
 
     if terrain.pad {
         regions.extend(apron_regions(model));

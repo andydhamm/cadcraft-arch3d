@@ -3,6 +3,7 @@
 use crate::Mesh;
 use crate::furnishing::{pull_material, symbol_for};
 use cadcraft_arch::casework_layout::{CounterRun, FrontInfo, FrontKind, counter_runs, fronts};
+use cadcraft_arch::floor;
 use cadcraft_doc::ArchModel;
 use cadcraft_doc::arch::{Cabinet, Fixture, FixtureKind, FrontStyle, FurnishingHost, MAX_SYMBOL_TRIANGLES};
 use cadcraft_geom::Vec2;
@@ -43,6 +44,16 @@ pub(crate) fn level_elevation(model: &ArchModel, level: u32) -> f64 {
         .unwrap_or_else(|| model.levels.last().map(|l| l.elevation).unwrap_or(0.0))
 }
 
+/// The elevation of the floor cabinet `c` stands on.
+pub(crate) fn cabinet_floor(model: &ArchModel, c: &Cabinet) -> f64 {
+    level_elevation(model, c.level) + floor::cabinet_offset(model, c)
+}
+
+/// The elevation of the floor fixture `f` stands on.
+pub(crate) fn fixture_floor(model: &ArchModel, f: &Fixture) -> f64 {
+    level_elevation(model, f.level) + floor::fixture_offset(model, f)
+}
+
 /// Meshes for a cabinet: carcass, front faces, pulls and optional counter.
 pub fn cabinet_meshes(model: &ArchModel, c: &Cabinet) -> Vec<Mesh> {
     cabinet_meshes_in(model, c, &counter_runs(model))
@@ -61,7 +72,7 @@ pub(crate) fn cabinet_meshes_in(model: &ArchModel, c: &Cabinet, runs: &[CounterR
         out.extend(crate::cabinet_parts::counter::counter_meshes(model, c, runs));
         return out;
     }
-    let level_z = level_elevation(model, c.level) + c.elevation;
+    let level_z = cabinet_floor(model, c) + c.elevation;
     let toe = if c.toe_kick { 0.1 } else { 0.0 };
     let mut meshes = Vec::new();
     let corner = cadcraft_arch::casework_corner::corner_info(model, c);
@@ -90,8 +101,8 @@ pub(crate) fn cabinet_meshes_in(model: &ArchModel, c: &Cabinet, runs: &[CounterR
         None => {
             let mut front = Mesh::new("cabinet-front", c.id);
             let frame = Frame { position: c.position, rotation: c.rotation };
-            // The layout's v is above the level's floor (the cabinet's elevation included).
-            let floor = level_elevation(model, c.level);
+            // The layout's v is above the floor (the cabinet's elevation included).
+            let floor = cabinet_floor(model, c);
             let plane = crate::cabinet_parts::frame::front_plane(c);
             for f in &layout {
                 let [u0, v0, u1, v1] = f.rect;
@@ -231,7 +242,7 @@ pub(crate) fn pull_meshes(model: &ArchModel, c: &Cabinet, layout: &[FrontInfo]) 
     if !ext.iter().all(|e| e.is_finite() && *e >= 0.0) {
         return Vec::new();
     }
-    let floor = level_elevation(model, c.level);
+    let floor = cabinet_floor(model, c);
     let fr = Frame { position: c.position, rotation: c.rotation };
     let mut out: Vec<Mesh> = symbol.parts.iter().enumerate().map(|(i, _)| Mesh::new(&pull_material(key, i), c.id)).collect();
     // Keep a hostile symbol from multiplying past the symbol cap.
@@ -273,7 +284,7 @@ pub(crate) fn pull_meshes(model: &ArchModel, c: &Cabinet, layout: &[FrontInfo]) 
     }
     out.retain(|m| !m.indices.is_empty());
     for m in &mut out {
-        m.level_elevation = floor;
+        m.level_elevation = level_elevation(model, c.level);
     }
     out
 }
@@ -285,7 +296,8 @@ const MAX_COUNTER_HOLES: usize = 64;
 /// The counter of a run, in the owner's frame, with a hole for every cut-out furnishing hosted on
 /// a cabinet of the run or in one of its bridged gaps (the first [`MAX_COUNTER_HOLES`] of them).
 pub(crate) fn run_counter(model: &ArchModel, run: &CounterRun) -> Option<Mesh> {
-    let floor = level_elevation(model, run.level);
+    let level = level_elevation(model, run.level);
+    let floor = model.cabinets.iter().find(|c| c.id == run.owner).map_or(level, |c| cabinet_floor(model, c));
     // `run.top` is the cabinets' top (elevation + height): the counter sits on it, as a lone one always did.
     let (z0, z1) = (floor + run.top, floor + run.top + run.thickness);
     let (u0, u1, y0, y1) = (run.u0, run.u1, 0.0, run.depth + run.overhang);
@@ -358,7 +370,7 @@ pub(crate) fn run_counter(model: &ArchModel, run: &CounterRun) -> Option<Mesh> {
             }
         }
     }
-    mesh.level_elevation = floor;
+    mesh.level_elevation = level;
     (!mesh.indices.is_empty()).then_some(mesh)
 }
 
@@ -372,7 +384,7 @@ fn push_rect(mesh: &mut Mesh, position: Vec2, rotation_deg: f64, x0: f64, x1: f6
 /// turned about `f.position` and raised by the level's floor. A placement past the range of a
 /// vertex coordinate yields an empty mesh.
 fn place_mechanical(model: &ArchModel, f: &Fixture, mut m: Mesh) -> Mesh {
-    let floor = level_elevation(model, f.level);
+    let floor = fixture_floor(model, f);
     let (sin, cos) = f.rotation.to_radians().sin_cos();
     for (p, uv) in m.positions.iter_mut().zip(&mut m.uvs) {
         let x = f64::from(p[0]);
@@ -388,7 +400,7 @@ fn place_mechanical(model: &ArchModel, f: &Fixture, mut m: Mesh) -> Mesh {
     for n in &mut m.normals {
         *n = [n[0] * cos - n[1] * sin, n[0] * sin + n[1] * cos, n[2]];
     }
-    m.level_elevation = floor + f.elevation;
+    m.level_elevation = level_elevation(model, f.level) + f.elevation;
     m
 }
 
@@ -434,7 +446,7 @@ pub fn fixture_mesh(model: &ArchModel, f: &Fixture) -> Mesh {
     };
     let material = format!("fixture-{kind_name}");
     let mut mesh = Mesh::new(&material, f.id);
-    let level_z = level_elevation(model, f.level) + f.elevation;
+    let level_z = fixture_floor(model, f) + f.elevation;
     match f.kind {
         FixtureKind::Toilet => {
             let tank_depth = 0.2;
@@ -445,7 +457,7 @@ pub fn fixture_mesh(model: &ArchModel, f: &Fixture) -> Mesh {
             push_rect(&mut mesh, f.position, f.rotation, -f.width / 2.0, f.width / 2.0, 0.0, f.depth, level_z, level_z + f.height);
         }
     }
-    mesh.level_elevation = level_z;
+    mesh.level_elevation = level_elevation(model, f.level) + f.elevation;
     mesh
 }
 

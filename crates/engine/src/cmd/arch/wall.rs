@@ -48,7 +48,7 @@ pub fn specs() -> Vec<CommandSpec> {
 }
 
 /// The least radius the inside face of a curved wall may turn at, in metres.
-const MIN_INSIDE_RADIUS: f64 = 0.02;
+pub(super) const MIN_INSIDE_RADIUS: f64 = 0.02;
 
 /// What a curved segment still needs, and what it has.
 #[derive(Clone, Copy, PartialEq)]
@@ -448,7 +448,7 @@ fn level_ref_param(p: &Value, key: &str) -> Option<String> {
 }
 
 /// Position in `levels` of the level called `r`, else of the level whose index is `r`.
-fn resolve_level(levels: &[Level], r: &str) -> Option<usize> {
+pub(super) fn resolve_level(levels: &[Level], r: &str) -> Option<usize> {
     levels.iter().position(|l| l.name == r).or_else(|| {
         let i = r.trim().parse::<u32>().ok()?;
         levels.iter().position(|l| l.index == i)

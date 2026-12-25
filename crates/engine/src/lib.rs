@@ -46,6 +46,7 @@ pub mod settings_dir;
 pub mod snap;
 pub mod spatial;
 pub mod sysvars;
+pub mod tool_search;
 pub mod ucs;
 pub mod undoctl;
 pub mod units;
@@ -64,6 +65,7 @@ pub use cadcraft_geom as geom;
 pub use cadcraft_render as render;
 /// The dry run behind the Detect from Linework tool and its review panel.
 pub use cmd::arch::archdetect::propose as archdetect_proposals;
+pub use cmd::arch::level::next_level;
 pub use cmd::arch::look::{effective_look, effective_sun_dir};
 /// The app's 3D renderer behind `render` and `sunstudy` (phase 10): the CLI and the desktop app install it.
 pub use cmd::arch::render::{

@@ -50,6 +50,7 @@ pub fn show(app: &mut CadApp, ctx: &egui::Context) {
         "publish" => crate::exchange::publish_dialog(app, ctx, &mut open),
         "pdfimport" => crate::exchange::pdf_dialog(app, ctx, &mut open),
         "commands" => commands(app, ctx, &mut open),
+        "toolsearch" => crate::tool_search::dialog(app, ctx, &mut open),
         "attedit" => crate::attedit::dialog(app, ctx, &mut open),
         "bedit" => crate::bedit::dialog(app, ctx, &mut open),
         "attdef" => crate::attdefdlg::dialog(app, ctx, &mut open),

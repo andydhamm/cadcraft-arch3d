@@ -346,7 +346,7 @@ fn copy_all(s: &mut Session, hs: &[Handle], mats: impl Iterator<Item = Mat3>) ->
     if mats.iter().any(|m| !cadcraft_doc::ole_frame_accepts(m)) && super::modify::holds_ole_frame(s, hs, true)? {
         return Err(super::modify::ole_refusal());
     }
-    super::modify::say_skipped(s, hs);
+    super::modify::say_skipped(s, hs, true);
     // Clip partners are discovered once for the whole command, not per copy.
     let pairs = super::modify::clip_pairs(s, hs);
     let mut n = 0;
