@@ -212,6 +212,11 @@ fn fs(v: VOut) -> @location(0) vec4<f32> {
     if (fr.sun.y > 0.5 && fr.sun.z > 0.5 && lit_sun_visibility(v.wpos, face) < 0.5) {
         direct = vec3<f32>(0.0);
     }
+    if (glass_on()) {
+        let r = reflect(normalize(v.wpos - p.camera_pos), s.n);
+        let sky = select(plain_sky(), max(sh_irradiance(r), vec3<f32>(0.0)) / LIT_PI, physical() && fr.ext.y > 0.5);
+        return clear_glass(direct, sky, s.n, v.wpos);
+    }
     var rgb = direct + lit_ambient(albedo, s.metallic, s.n) * s.occlusion;
 
     let n = s.n;

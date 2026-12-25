@@ -204,7 +204,7 @@ fn a_face_seen_from_behind_is_lit_from_the_camera_side() {
 fn glass_house_blends_and_differs_from_shaded() {
     let Some(mut r) = renderer((96, 96)) else { return };
     let cam = Camera::Orbit(Orbit::at_origin(25.0, 25.0, 12.0, 45.0));
-    let scene = scene(vec![cuboid("door", [-3.0, -3.0, -1.0], [3.0, 0.0, 1.0]), cuboid("glass", [-2.0, 1.0, -1.0], [2.0, 3.0, 1.0])]);
+    let scene = scene(vec![cuboid("door", [-3.0, -3.0, -1.0], [3.0, 0.0, 1.0]), cuboid("wall", [-2.0, 1.0, -1.0], [2.0, 3.0, 1.0])]);
     r.render(&scene, 1, &cam, &Light::DEFAULT);
     let shaded = r.read_rgba().expect("readback");
     r.render_with(&scene, 2, &cam, &Light::DEFAULT, &RenderOptions { style: Style::GlassHouse, ..Default::default() });
