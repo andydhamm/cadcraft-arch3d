@@ -1,6 +1,6 @@
 //! The `roofauto` command: generate automatic roofs from walls.
 
-use super::roofstyle::{refusal, shape_params, trim_params};
+use super::roofstyle::{OwnEaves, own_eaves, refusal, shape_params, trim_params};
 use crate::cmd::{CommandSpec, bad, f64_or, str_param};
 use crate::{Accept, EngineError, Input, Interactive, Prompt, Result, Session, Step};
 use cadcraft_arch::roof::{build_roof, build_roof_or_plain, top_level};
@@ -313,7 +313,6 @@ fn run_roofauto(s: &mut Session, p: &Value) -> Result<Value> {
     let level_name = str_param(p, "level").map(|s| s.to_string());
 
     // Parse per-wall directives
-    // (wall_id, directive, pitch, overhang, eave_height)
     let mut directives: Vec<WallEnd> = Vec::new();
     if let Some(walls_val) = p.get("walls") {
         if let Some(arr) = walls_val.as_array() {
@@ -331,10 +330,9 @@ fn run_roofauto(s: &mut Session, p: &Value) -> Result<Value> {
                 let directive = RoofDirective::parse(directive_str).ok_or_else(|| bad(cmd, format!("unknown directive `{directive_str}`")))?;
 
                 let w_pitch = w.get("pitch").and_then(Value::as_f64).filter(|v| v.is_finite());
-                let w_overhang = w.get("overhang").and_then(Value::as_f64).filter(|v| v.is_finite());
-                let w_eave = w.get("eaveHeight").and_then(Value::as_f64).filter(|v| v.is_finite());
+                let eaves = own_eaves(cmd, w)?;
 
-                directives.push((wall_id, directive, w_pitch, w_overhang, w_eave));
+                directives.push((wall_id, directive, w_pitch, eaves));
             }
         }
     }
@@ -419,23 +417,18 @@ fn run_roofauto(s: &mut Session, p: &Value) -> Result<Value> {
     }))
 }
 
-/// What the roof does over one wall: `(wall, directive, pitch, overhang, eave height)`.
-type WallEnd = (ArchId, RoofDirective, Option<f64>, Option<f64>, Option<f64>);
+/// What the roof does over one wall: `(wall, directive, pitch, eaves)`.
+type WallEnd = (ArchId, RoofDirective, Option<f64>, OwnEaves);
 
 /// Write what `ends` says on its walls, where every later rebuild reads it.
 fn apply_ends(model: &mut cadcraft_doc::arch::ArchModel, ends: &[WallEnd]) {
-    for (wall_id, directive, w_pitch, w_overhang, w_eave) in ends {
+    for (wall_id, directive, w_pitch, eaves) in ends {
         if let Some(wall) = model.walls.iter_mut().find(|w| w.id == *wall_id) {
             wall.roof_directive = *directive;
             if let Some(p) = w_pitch {
                 wall.roof_pitch = Some(*p);
             }
-            if let Some(o) = w_overhang {
-                wall.roof_overhang = Some(*o);
-            }
-            if let Some(e) = w_eave {
-                wall.eave_height = Some(*e);
-            }
+            eaves.apply(wall);
         }
     }
 }

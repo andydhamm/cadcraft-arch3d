@@ -77,6 +77,7 @@ pub mod projection;
 pub mod railing;
 pub mod railing_auto;
 pub mod roof;
+mod roof_eaves;
 pub mod roof_parts;
 pub mod roof_shape;
 pub mod roofedge;

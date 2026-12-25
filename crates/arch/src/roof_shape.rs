@@ -6,7 +6,8 @@
 //! planes are a partition of the outline, so walls, ceilings and drawings read them as any roof's.
 
 use crate::ceiling::underside_z_of;
-use crate::roof::{Footprint, RoofError, RoofGeom, geometry_with, outset_footprint, planes_over};
+use crate::roof::{Footprint, RoofError, RoofGeom, geometry_with, planes_over};
+use crate::roof_eaves::{eave_at, has_own, outline, overhang_at};
 use cadcraft_doc::arch::{FLAT_ROOF_FALL, Parapet, PlanePart, RoofProfile, RoofStyle};
 use cadcraft_doc::{ArchId, ArchModel, Roof, RoofDirective, RoofEdge, RoofEdgeKind, RoofPlane};
 use cadcraft_geom::bool2d::{BoolOp, boolean_regions};
@@ -37,7 +38,7 @@ pub(crate) type Shaped = (Vec<RoofPlane>, Vec<RoofEdge>);
 
 /// Whether the roof over the building `fp` needs this module: its style, or a wall's directive.
 pub(crate) fn is_shaped(model: &ArchModel, roof: &Roof, fp: &Footprint) -> bool {
-    !roof.shape.is_plain() || fp.edges.iter().any(|e| directive(model, e.wall).is_shaped())
+    !roof.shape.is_plain() || fp.edges.iter().any(|e| directive(model, e.wall).is_shaped()) || has_own(model, roof, fp)
 }
 
 fn directive(model: &ArchModel, wall: ArchId) -> RoofDirective {
@@ -58,13 +59,8 @@ pub(crate) fn build(model: &ArchModel, level: u32, roof: &Roof, fp: &Footprint) 
     }
 }
 
-fn elevation(model: &ArchModel, level: u32) -> f64 {
+pub(crate) fn elevation(model: &ArchModel, level: u32) -> f64 {
     model.levels.iter().find(|l| l.index == level).map_or(0.0, |l| l.elevation)
-}
-
-/// Height of the eave on `wall`, as the plain roof takes it.
-fn eave_of(model: &ArchModel, level: u32, wall: ArchId) -> f64 {
-    elevation(model, level) + model.wall(wall).map_or(2.7, |w| w.height)
 }
 
 /// The edge of `outline` a roof falls to: the longest one on `low`, else the longest of all. Of equal ones
@@ -110,7 +106,7 @@ fn single_plane(ring: &[Vec2], a: Vec2, b: Vec2, slope: f64) -> Option<RoofPlane
 }
 
 fn shed(model: &ArchModel, level: u32, roof: &Roof, fp: &Footprint, low: Option<ArchId>) -> Result<Shaped, RoofError> {
-    let outline = outset_footprint(fp, roof.overhang.max(0.0))?;
+    let outline = outline(model, roof, fp)?;
     let i = low_edge(&outline, low).ok_or(RoofError::Degenerate)?;
     let edge = outline.edges.get(i).ok_or(RoofError::Degenerate)?;
     let own = model.wall(edge.wall).and_then(|w| w.roof_pitch).filter(|p| p.is_finite() && *p >= 0.0);
@@ -118,8 +114,8 @@ fn shed(model: &ArchModel, level: u32, roof: &Roof, fp: &Footprint, low: Option<
     let plane = single_plane(&outline.outer, edge.a, edge.b, slope).ok_or(RoofError::Degenerate)?;
     let plane = RoofPlane {
         eave_wall: Some(edge.wall),
-        eave_z: eave_of(model, level, edge.wall),
-        overhang: roof.overhang.max(0.0),
+        eave_z: eave_at(model, level, edge.wall),
+        overhang: overhang_at(model, roof, edge.wall),
         thickness: roof.thickness,
         part: PlanePart::Shed,
         ..plane
@@ -129,15 +125,15 @@ fn shed(model: &ArchModel, level: u32, roof: &Roof, fp: &Footprint, low: Option<
 }
 
 fn flat(model: &ArchModel, level: u32, roof: &Roof, fp: &Footprint, low: Option<ArchId>) -> Result<Shaped, RoofError> {
-    let outline = outset_footprint(fp, roof.overhang.max(0.0))?;
+    let outline = outline(model, roof, fp)?;
     let i = low_edge(&outline, low).ok_or(RoofError::Degenerate)?;
     let low_wall = outline.edges.get(i).ok_or(RoofError::Degenerate)?.wall;
-    let eave_z = eave_of(model, level, low_wall);
+    let eave_z = eave_at(model, level, low_wall);
     let parapet = roof.shape.parapet;
     let widths: Vec<f64> = outline
         .edges
         .iter()
-        .map(|e| if roof.overhang > 0.0 { PARAPET_WIDTH } else { model.wall(e.wall).map_or(PARAPET_WIDTH, |w| w.thickness) })
+        .map(|e| if overhang_at(model, roof, e.wall) > 0.0 { PARAPET_WIDTH } else { model.wall(e.wall).map_or(PARAPET_WIDTH, |w| w.thickness) })
         .collect();
     let inner = match parapet {
         Some(_) => crate::poly::offset_polygon(&outline.outer, &widths, false)
@@ -152,7 +148,7 @@ fn flat(model: &ArchModel, level: u32, roof: &Roof, fp: &Footprint, low: Option<
     let deck = RoofPlane {
         eave_wall: Some(low_wall),
         eave_z,
-        overhang: if parapet.is_some() { 0.0 } else { roof.overhang.max(0.0) },
+        overhang: if parapet.is_some() { 0.0 } else { overhang_at(model, roof, low_wall) },
         thickness: roof.thickness,
         part: PlanePart::Deck,
         ..deck
@@ -239,6 +235,12 @@ fn over_skeleton(model: &ArchModel, level: u32, roof: &Roof, fp: &Footprint) -> 
         let plain = crate::roof::pitch_slopes(model, fp, roof);
         ends_of(model, roof, fp).iter().zip(plain).map(|(end, s)| if matches!(end, End::Gable | End::HalfHip) { f64::INFINITY } else { s }).collect()
     };
+    if has_own(model, roof, fp) {
+        if roof.shape.style.has_profile() || ends_of(model, roof, fp).iter().any(|e| matches!(e, End::DutchGable | End::HalfHip)) {
+            return Err(RoofError::Shape("this roof style takes one overhang and one eave height: clear the walls' own"));
+        }
+        return crate::roof_eaves::build(model, level, roof, fp, &slopes(fp));
+    }
     let geom = geometry_with(model, level, roof, fp.clone(), &slopes)?;
     let mut planes = planes_over(&geom, roof)?;
     if planes.is_empty() {
@@ -633,7 +635,7 @@ fn outline_edges(outline: &Footprint, planes: &[RoofPlane]) -> Vec<RoofEdge> {
 }
 
 /// The ridges, hips, valleys, knees and gable faces between `planes`, then the outline.
-fn plane_edges(outline: &Footprint, planes: &[RoofPlane]) -> Vec<RoofEdge> {
+pub(crate) fn plane_edges(outline: &Footprint, planes: &[RoofPlane]) -> Vec<RoofEdge> {
     let mut edges: Vec<RoofEdge> = Vec::new();
     for (i, p) in planes.iter().enumerate() {
         for q in planes.iter().skip(i + 1) {

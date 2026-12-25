@@ -270,7 +270,8 @@ pub enum PlanePart {
     Slope,
     /// One slope over the whole building, with an eave.
     Shed,
-    /// The end slope under a Dutch gable, or the small one of a half hip.
+    /// A slope that may reach its eave on part of it only: the end slope under a Dutch gable, the small one
+    /// of a half hip, and any slope of a roof whose walls have overhangs or eave heights of their own.
     Skirt,
     /// The deck of a flat roof.
     Deck,

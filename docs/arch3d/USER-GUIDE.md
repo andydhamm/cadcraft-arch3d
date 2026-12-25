@@ -380,7 +380,9 @@ cargo run -q -p cadcraft-cli -- run --metric \
 ```
 
 - **One wall:** `wall.roof {"wall":"w1","roof":"halfHip"}` says what the roof does over one wall (`hip`, `gable`,
-  `shed`, `dutchGable`, `halfHip`, or `auto` for what the style says), and `pitch` gives that wall its own pitch.
+  `shed`, `dutchGable`, `halfHip`, or `auto` for what the style says), and `pitch`, `overhang` and
+  `eaveHeight` (above the level's floor) give that wall its own; `null` clears one. The slopes still meet exactly:
+  hips and valleys move to where they cross. An own overhang or eave height needs a hip, gable, shed or flat roof.
   `shed` marks the low wall. A wall's own setting wins over the style.
 - **A curved plane by hand:** `roofplane` with `"curve":"arc"` or `"eyebrow"` and a `rise`, or `through`, spans from the
   `base` edge to the far side of `points`: a porch or an entry roof.

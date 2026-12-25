@@ -30,6 +30,15 @@ pub struct Footprint {
     pub edges: Vec<FootprintEdge>,
 }
 
+impl Footprint {
+    /// The ring `outer` (counter-clockwise), its edge `i` belonging to the `i`th of `walls`.
+    pub(crate) fn of(outer: Vec<Vec2>, walls: impl Iterator<Item = ArchId>) -> Footprint {
+        let ends = outer.iter().copied().zip(outer.iter().copied().cycle().skip(1));
+        let edges = walls.zip(ends).map(|(wall, (a, b))| FootprintEdge { wall, a, b }).collect();
+        Footprint { outer, edges }
+    }
+}
+
 /// Build the outer-face footprint of `level`.
 ///
 /// Returns `None` when there are fewer than 3 exterior non-divider walls on the level,
@@ -1005,12 +1014,16 @@ fn building_roof(model: &ArchModel, level: u32, roof: &Roof, fp: Footprint) -> R
     Ok((planes_over(&geom, roof)?, crate::roofedge::roof_edges_geom(&geom)))
 }
 
-/// [`build_roof`], or the plain roof of the walls when only the style does not fit the building. The
-/// style stays with the roof, so it comes back when the building allows it again.
+/// [`build_roof`], or the plain roof of the walls when only the style, or the walls' own overhangs and
+/// eave heights, do not fit the building. The style stays with the roof, so it comes back when the building allows it again.
 pub fn build_roof_or_plain(model: &ArchModel, level: u32, roof: &Roof) -> Result<Roof, RoofError> {
     match build_roof(model, level, roof) {
         Err(e) if e.is_shape() => {
-            let plain = build_roof(model, level, &Roof { shape: Default::default(), ..roof.clone() })?;
+            let simple = Roof { shape: Default::default(), ..roof.clone() };
+            let plain = match build_roof(model, level, &simple) {
+                Err(e) if e.is_shape() => build_roof(&crate::roof_eaves::without_own(model), level, &simple)?,
+                other => other?,
+            };
             Ok(Roof { shape: roof.shape.clone(), ..plain })
         }
         other => other,
