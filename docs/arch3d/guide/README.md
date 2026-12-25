@@ -253,6 +253,8 @@ are keywords.
 - **Section:** click both ends of the cut line, click the side to look at if you want, Enter.
 - **Camera:** click where it stands, click what it looks at, Enter. [Name/Height/Lens]
 - **3D View:** runs at once; the 3D view is already part of Home Design.
+- **Maximize Pane** (View menu, Ctrl/Cmd+Shift+M, or the button in the corner of the drawing or the 3D
+  view): that one fills the panel area; run it again to get the panels back as they were.
 - **Walkthrough:** no click mode; the click is refused and the command line says why, without the
   words "invalid parameters".
 - **Sheet:** Enter. [Number/Name/Size/Scale/Views]
