@@ -2746,7 +2746,9 @@ pub fn surface_of(
     if material == "backsplash" {
         return model.backsplash(object).map(|_| Surface::Backsplash(object));
     }
-    if material == "glass-wall" || material.starts_with("molding-") {
+    // Boards and framing carry a material of their own, not the paint of what stands behind them.
+    let boards = ["molding-", "wall-trim", "frame-", "wainscot", "ceiling-beam"];
+    if material == "glass-wall" || boards.iter().any(|b| material.starts_with(b)) {
         return None;
     }
     match part {
@@ -2885,6 +2887,26 @@ mod tests {
         assert_eq!(surface_of(&m, cadcraft_doc::ArchId(9), "backsplash", "backsplash", n), None);
         assert_eq!(surface_of(&m, ct, "glass", "glass-wall", n), None);
         assert_eq!(surface_of(&m, ct, "molding", "molding-room-base-0", n), None);
+    }
+
+    /// Boards carry a material of their own: a click on one never paints the wall or the ceiling behind it. The skin
+    /// of a cast wall is the wall's side.
+    #[test]
+    fn a_click_on_a_board_paints_nothing_behind_it() {
+        use cadcraft_doc::arch::{Side, Surface};
+        let model = single_wall();
+        let w = model.walls[0].id;
+        let left = [0.0, 1.0, 0.0];
+        for board in ["wall-trim-frieze", "wall-trim-base:finish:brick", "frame-stud", "frame-plate:finish:wood", "wainscot-panel"] {
+            assert_eq!(surface_of(&model, w, "wall", board, left), None, "{board}");
+        }
+        assert_eq!(surface_of(&model, w, "wall", "wall-cast:finish:concrete", left), Some(Surface::WallSide { wall: w, side: Side::Left }));
+        let mut m = cadcraft_doc::ArchModel::default();
+        let room = m.push_room(Default::default());
+        assert_eq!(surface_of(&m, room, "ceiling", "ceiling-beam:finish:wood", [0.0, 0.0, -1.0]), None);
+        assert_eq!(surface_of(&m, room, "ceiling", "ceiling-beam-molding", [0.0, 0.0, -1.0]), None);
+        assert_eq!(surface_of(&m, room, "floor", "frame-joist", [0.0, 0.0, 1.0]), None);
+        assert!(surface_of(&m, room, "ceiling", "ceiling", [0.0, 0.0, -1.0]).is_some());
     }
 
     #[test]

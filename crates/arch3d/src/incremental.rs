@@ -846,9 +846,19 @@ impl Sections {
             if let Some(rise) = &i.rise {
                 out.extend(crate::wall_rise::rise_meshes(&i.wall, rise));
             }
-            let skin = i.cast.as_ref().zip(i.span).map(|(cast, span)| crate::cast::meshes(i.wall.id, span.0, cast, &out));
+            let paint = |side| {
+                let key = cadcraft_doc::arch::Surface::WallSide { wall: i.wall.id, side }.key();
+                model.paints.contains_key(&key).then(|| format!("paint:{key}"))
+            };
+            let skin = i.cast.as_ref().zip(i.span).map(|(cast, span)| crate::cast::meshes(i.wall.id, span.0, cast, &out, &paint));
             let mut out = painted(model, out);
-            out.extend(skin.into_iter().flatten());
+            for m in skin.into_iter().flatten() {
+                // The paint on the wall behind goes on over its skin.
+                match out.iter_mut().find(|o| o.material == m.material) {
+                    Some(o) => crate::boards::append(o, m),
+                    None => out.push(m),
+                }
+            }
             out
         });
 

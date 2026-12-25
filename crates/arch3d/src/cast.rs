@@ -3,7 +3,7 @@
 
 use cadcraft_arch::boards::{Face, height_on};
 use cadcraft_arch::cast::{CastSide, CastWall, Plate, SKIN, one_hole_each};
-use cadcraft_doc::arch::ArchId;
+use cadcraft_doc::arch::{ArchId, Side};
 use cadcraft_geom::Vec2;
 
 use crate::boards::named;
@@ -14,10 +14,12 @@ use crate::timber::{along_axis, push_stack};
 /// Sides of a tie hole.
 const ROUND: usize = 12;
 
-/// The skin of a wall whose own meshes are `wall`: it goes up as far as they do.
-pub(crate) fn meshes(id: ArchId, level: f64, cast: &CastWall, wall: &[Mesh]) -> Vec<Mesh> {
-    let mut mesh = Mesh::new(&named("wall-cast", Some(cast.material.as_deref().unwrap_or("finish:concrete"))), id);
-    mesh.level_elevation = level;
+/// The skin of a wall whose own meshes are `wall`: it goes up as far as they do. A side that `paint` names a
+/// material for wears that one.
+pub(crate) fn meshes(id: ArchId, level: f64, cast: &CastWall, wall: &[Mesh], paint: &dyn Fn(Side) -> Option<String>) -> Vec<Mesh> {
+    let new = |name: &str| Mesh { level_elevation: level, ..Mesh::new(name, id) };
+    let mut mesh = new(&named("wall-cast", Some(cast.material.as_deref().unwrap_or("finish:concrete"))));
+    let mut out = Vec::new();
     let tops: Vec<(&CastSide, Vec<Vec2>)> = cast.sides.iter().filter(|s| s.side.is_some()).map(|s| (s, top_line(wall, &s.face))).collect();
     for side in &cast.sides {
         let own = tops.iter().find(|(s, _)| s.side == side.side).map(|(_, line)| line.clone());
@@ -28,12 +30,17 @@ pub(crate) fn meshes(id: ArchId, level: f64, cast: &CastWall, wall: &[Mesh]) -> 
         }
         let dir = side.face.dir();
         along_axis(&mut one, [dir.x, dir.y, 0.0]);
-        crate::boards::append(&mut mesh, one);
+        match side.side.and_then(paint) {
+            Some(name) => out.push(Mesh { positions: one.positions, normals: one.normals, uvs: one.uvs, indices: one.indices, ..new(&name) }),
+            None => crate::boards::append(&mut mesh, one),
+        }
     }
     if let Some((ring, z)) = &cast.lid {
         push_stack(&mut mesh, &[(ring.clone(), *z), (ring.clone(), z + SKIN)], false, false);
     }
-    if mesh.indices.is_empty() || !crate::mesh_is_finite(&mesh) { Vec::new() } else { vec![mesh] }
+    out.push(mesh);
+    out.retain(|m| !m.indices.is_empty() && crate::mesh_is_finite(m));
+    out
 }
 
 /// How high the end `face` of a wall goes, as a level line: as high as the wall's side beside it is there.
@@ -218,5 +225,26 @@ mod tests {
         m.walls[1].cast = None;
         cache.update(&m);
         assert_eq!(cache.scene().digest(), Scene3d::build(&m).digest());
+    }
+
+    #[test]
+    fn a_painted_side_shows_its_paint_on_the_cast_skin() {
+        let mut m = house(CastForm::Smooth);
+        let bare = Scene3d::build(&m);
+        let mut cache = SceneCache::new(&m).0;
+        m.walls[0].cast.as_mut().expect("cast").sides = OpeningSides::BOTH;
+        m.paints.insert("wall/w0/right".into(), cadcraft_doc::arch::Paint::default());
+        cache.update(&m);
+        let scene = Scene3d::build(&m);
+        assert_eq!(cache.scene().digest(), scene.digest());
+        let front = |s: &Scene3d, name: &str| {
+            let on = |p: &&[f32; 3]| f64::from(p[1]) < -0.1 - SKIN && f64::from(p[0]) > 0.2 && f64::from(p[0]) < 5.8;
+            s.meshes.iter().filter(|x| x.object == m.walls[0].id && x.material.starts_with(name)).flat_map(|x| &x.positions).filter(on).count()
+        };
+        assert!(front(&bare, "wall-cast") > 100 && front(&scene, "wall-cast") == 0);
+        assert_eq!(front(&scene, "paint:wall/w0/right"), front(&bare, "wall-cast"));
+        assert!(scene.materials.contains_key("paint:wall/w0/right"));
+        // The other side keeps its concrete.
+        assert!(scene.meshes.iter().any(|x| x.object == m.walls[0].id && x.material.starts_with("wall-cast")));
     }
 }
