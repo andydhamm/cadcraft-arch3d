@@ -1317,6 +1317,17 @@ fn phase_18_edit(m: &mut ArchModel, state: &mut u64) -> &'static str {
     let r = (*state >> 33) as usize;
     let d = if r & 1 == 0 { 0.05 } else { -0.05 };
     match r % 36 {
+        0..=4 | 35 => room_edit(m, r, d),
+        5..=8 => molding_line_edit(m, r, d),
+        9..=17 => counter_edit(m, r, d),
+        18..=28 => cabinet_edit(m, r, d),
+        _ => wall_and_niche_edit(m, r, d),
+    }
+}
+
+/// The phase‑18 edits of a room, its moldings and the door in them.
+fn room_edit(m: &mut ArchModel, r: usize, d: f64) -> &'static str {
+    match r % 36 {
         0 => {
             if let Some(room) = m.rooms.iter_mut().find(|r| r.room_type == RoomType::Kitchen) {
                 if let Some(md) = room.moldings.first_mut() {
@@ -1365,6 +1376,20 @@ fn phase_18_edit(m: &mut ArchModel, state: &mut u64) -> &'static str {
             }
             "door move"
         }
+        35 => {
+            // Room type change: floor finish follows the type.
+            if let Some(room) = m.rooms.iter_mut().find(|r| r.room_type == RoomType::Kitchen) {
+                room.room_type = RoomType::Living;
+            }
+            "room type"
+        }
+        _ => unreachable!("unexpected phase‑18 label: {}", r),
+    }
+}
+
+/// The phase‑18 edits of a molding line.
+fn molding_line_edit(m: &mut ArchModel, r: usize, d: f64) -> &'static str {
+    match r % 36 {
         5 => {
             if let Some(ml) = m.molding_lines.first_mut() {
                 ml.profile = MoldingProfile {
@@ -1393,6 +1418,13 @@ fn phase_18_edit(m: &mut ArchModel, state: &mut u64) -> &'static str {
             }
             "moldingline elevation"
         }
+        _ => unreachable!("unexpected phase‑18 label: {}", r),
+    }
+}
+
+/// The phase‑18 edits of the countertops and backsplashes.
+fn counter_edit(m: &mut ArchModel, r: usize, d: f64) -> &'static str {
+    match r % 36 {
         9 => {
             if let Some(ct) = m.countertops.first_mut() {
                 if ct.edges.is_empty() {
@@ -1477,6 +1509,13 @@ fn phase_18_edit(m: &mut ArchModel, state: &mut u64) -> &'static str {
             }
             "backsplash material"
         }
+        _ => unreachable!("unexpected phase‑18 label: {}", r),
+    }
+}
+
+/// The phase‑18 edits of the cabinets.
+fn cabinet_edit(m: &mut ArchModel, r: usize, d: f64) -> &'static str {
+    match r % 36 {
         18 => {
             if let Some(cb) = m.cabinets.iter_mut().find(|c| !c.filler) {
                 cb.backsplash_off = !cb.backsplash_off;
@@ -1560,6 +1599,13 @@ fn phase_18_edit(m: &mut ArchModel, state: &mut u64) -> &'static str {
             }
             "filler width"
         }
+        _ => unreachable!("unexpected phase‑18 label: {}", r),
+    }
+}
+
+/// The phase‑18 edits of the glass wall, the niche and the shower door.
+fn wall_and_niche_edit(m: &mut ArchModel, r: usize, d: f64) -> &'static str {
+    match r % 36 {
         29 => {
             if let Some(w) = m.walls.iter_mut().find(|w| w.wall_type == "glass".to_string()) {
                 if let Some(s) = w.split.as_mut() {
@@ -1597,13 +1643,6 @@ fn phase_18_edit(m: &mut ArchModel, state: &mut u64) -> &'static str {
                 o.offset = (o.offset + d).max(0.05);
             }
             "shower door offset"
-        }
-        35 => {
-            // Room type change: floor finish follows the type.
-            if let Some(room) = m.rooms.iter_mut().find(|r| r.room_type == RoomType::Kitchen) {
-                room.room_type = RoomType::Living;
-            }
-            "room type"
         }
         _ => unreachable!("unexpected phase‑18 label: {}", r),
     }

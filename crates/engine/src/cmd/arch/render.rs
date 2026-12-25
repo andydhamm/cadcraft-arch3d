@@ -1363,8 +1363,10 @@ mod tests {
         assert!(parse_path_params(&json!({"spp": 65537})).is_err());
         assert!(parse_path_params(&json!({"bounces": 33})).is_err());
         assert!(parse_path_params(&json!({"seed": 4294967296u64})).is_err());
+    }
 
-        // Snapshots
+    #[test]
+    fn parse_path_params_snapshots() {
         let p = parse_path_params(&json!({"spp": 100, "snapshots": [1, 50, 100]})).unwrap();
         assert_eq!(p.snapshots, vec![1, 50, 100]);
 
@@ -1372,8 +1374,10 @@ mod tests {
         assert!(parse_path_params(&json!({"spp": 100, "snapshots": [50, 50]})).is_err());
         assert!(parse_path_params(&json!({"spp": 100, "snapshots": [100, 50]})).is_err());
         assert!(parse_path_params(&json!({"snapshots": (0..9).map(|i| i+1).collect::<Vec<_>>()})).is_err()); // > 8 entries
+    }
 
-        // Furnace
+    #[test]
+    fn parse_path_params_furnace() {
         let p = parse_path_params(&json!({"furnace": {"albedo": 0.5, "emission": 100.0}})).unwrap();
         assert_eq!(p.furnace, Some((0.5, 100.0)));
 
