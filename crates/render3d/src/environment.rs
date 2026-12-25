@@ -140,10 +140,16 @@ impl Environment {
     }
 }
 
+/// Luminance in nits of an HDR file value of 1.0. Photographic HDR files hold relative values
+/// (a clear sky is about 1), while the sun, the fixtures and the exposure are photometric. Read
+/// as nits, such a sky renders black beside the sun. 8000 cd/m² is a clear daylight sky; the
+/// backdrop's `intensity` multiplies it.
+pub const HDRI_NITS: f32 = 8000.0;
+
 /// An environment built from the effective HDRI backdrop (the look's if it is one, else the
 /// model's if it is one): its stored image, intensity, rotation and horizon; visible and
-/// daylight. `None` when neither backdrop is an HDRI or its image is missing or invalid (the
-/// sky rules then apply).
+/// daylight, its texels in nits ([`HDRI_NITS`]). `None` when neither backdrop is an HDRI or its
+/// image is missing or invalid (the sky rules then apply).
 pub fn hdri_environment(model: &ArchModel, look: &Look) -> Option<Environment> {
     // Prefer the look's HDRI backdrop; if the look has no backdrop or it is not an HDRI,
     // fall back to the model's HDRI backdrop.
@@ -156,7 +162,7 @@ pub fn hdri_environment(model: &ArchModel, look: &Look) -> Option<Environment> {
         return None;
     };
     let img = model.hdr_images.get(image).filter(|i| i.is_valid())?;
-    let rgb: Vec<[f32; 3]> = img.to_rgb().iter().map(|c| [c[0] as f32, c[1] as f32, c[2] as f32]).collect();
+    let rgb: Vec<[f32; 3]> = img.to_rgb().iter().map(|c| [c[0] as f32, c[1] as f32, c[2] as f32].map(|v| v * HDRI_NITS)).collect();
     let mut e = Environment {
         width: img.width,
         height: img.height,
@@ -193,7 +199,12 @@ pub fn sky_environment(model: &ArchModel, look: &Look, sun_dir: Option<[f64; 3]>
     if !look.sky.on {
         return None;
     }
-    let visible = matches!(look.backdrop.as_ref(), Some(Backdrop::Sky)) || matches!(model.backdrop.as_ref(), Some(Backdrop::Sky));
+    // An HDRI backdrop whose image is gone shows the sky in its place, not a black void.
+    let lost_hdri = match look.backdrop.as_ref().filter(|b| matches!(b, Backdrop::Hdri { .. })).or(model.backdrop.as_ref()) {
+        Some(Backdrop::Hdri { image, .. }) => !model.hdr_images.get(image).is_some_and(|i| i.is_valid()),
+        _ => false,
+    };
+    let visible = lost_hdri || matches!(look.backdrop.as_ref(), Some(Backdrop::Sky)) || matches!(model.backdrop.as_ref(), Some(Backdrop::Sky));
     if !visible {
         return None;
     }
@@ -837,6 +848,24 @@ mod tests {
         model.backdrop = Some(Backdrop::Hdri { image: "missing".into(), intensity: 1.0, rotation: 0.0, horizon: 0.0 });
         let look = Look::default();
         assert!(hdri_environment(&model, &look).is_none(), "missing image must return None");
+    }
+
+    #[test]
+    fn hdri_values_are_read_as_daylight_nits_and_a_lost_image_falls_back_to_the_sky() {
+        use cadcraft_doc::arch::ImageRgbe;
+        let mut model = ArchModel::default();
+        // Four texels of exactly 1.0.
+        let rgbe = [128u8, 128, 128, 129].repeat(4);
+        model.hdr_images.insert("sky".into(), ImageRgbe { width: 2, height: 2, rgbe, ..Default::default() });
+        model.backdrop = Some(Backdrop::Hdri { image: "sky".into(), intensity: 0.5, rotation: 0.0, horizon: 0.0 });
+        let mut look = Look::default();
+        look.sky.on = true;
+        let e = environment_for(&model, &look, None).expect("HDRI");
+        assert_eq!((e.rgb[0], e.intensity), ([HDRI_NITS; 3], 0.5));
+
+        model.backdrop = Some(Backdrop::Hdri { image: "missing".into(), intensity: 1.0, rotation: 0.0, horizon: 0.0 });
+        let e = environment_for(&model, &look, None).expect("the sky stands in");
+        assert!(e.visible && e.rgb.iter().any(|c| c[2] > 100.0), "a lit, visible sky");
     }
 
     #[test]

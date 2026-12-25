@@ -683,6 +683,9 @@ pub(crate) fn finish_reply(reply: &mut serde_json::Value, request: &RenderReques
         m.insert("look".to_string(), describe_look(&request.look));
         m.insert("sunDir".to_string(), request.sun_dir.map_or(Value::Null, |d| json!(d)));
         m.insert("albedo".to_string(), request.albedo.map_or(Value::Null, |a| json!(a)));
+        if let Some(w) = super::backdrop::hdri_warning(&request.drawing.arch, request.look.backdrop.as_ref()) {
+            m.insert("warnings".to_string(), json!([w]));
+        }
     }
 }
 
@@ -696,6 +699,9 @@ fn run_render(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
     let request = build_request(doc, params)?;
     let mut reply = (hooks.render)(&request).map_err(|e| bad("render", e))?;
     finish_reply(&mut reply, &request);
+    for w in reply.get("warnings").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
+        s.echo(format!("Warning: {w}"));
+    }
     Ok(reply)
 }
 
@@ -758,6 +764,23 @@ mod tests {
         assert_eq!(fixed.exposure, Some(0.5));
         let err = parse_path_params(&json!({"exposure": 0.0})).unwrap_err().to_string();
         assert!(err.contains("`exposure` must be \"auto\" or a positive number"), "{err}");
+    }
+
+    #[test]
+    fn a_missing_hdr_backdrop_is_reported_in_the_reply() {
+        let mut d = Drawing::default();
+        d.arch.backdrop = Some(cadcraft_doc::arch::Backdrop::Hdri { image: "gone".into(), intensity: 1.0, rotation: 0.0, horizon: 0.0 });
+        let r = RenderRequest::new(&d, None, (8, 8), None, false, SunChoice::Default, "shaded".into(), false, 8, Vec::new());
+        let mut reply = json!({});
+        finish_reply(&mut reply, &r);
+        let w = reply.pointer("/warnings/0").and_then(Value::as_str).unwrap_or_default();
+        assert!(w.contains("gone") && w.contains("missing"), "{reply}");
+
+        d.arch.backdrop = None;
+        let r = RenderRequest::new(&d, None, (8, 8), None, false, SunChoice::Default, "shaded".into(), false, 8, Vec::new());
+        let mut reply = json!({});
+        finish_reply(&mut reply, &r);
+        assert!(reply.get("warnings").is_none(), "{reply}");
     }
 
     #[test]

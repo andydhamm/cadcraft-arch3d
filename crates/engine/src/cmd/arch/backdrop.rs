@@ -104,6 +104,17 @@ fn colour_param(obj: &Map<String, Value>, key: &str) -> Result<[u8; 3], EngineEr
     v.as_str().and_then(parse_hex).ok_or_else(|| bad("backdrop", format!("`{key}` must be \"#rrggbb\"")))
 }
 
+/// What to tell the user when the render's HDRI backdrop (the look's, else the drawing's) has no
+/// readable image in the drawing.
+pub(crate) fn hdri_warning(arch: &cadcraft_doc::arch::ArchModel, look: Option<&Backdrop>) -> Option<String> {
+    let hdri = look.filter(|b| matches!(b, Backdrop::Hdri { .. })).or(arch.backdrop.as_ref());
+    let Some(Backdrop::Hdri { image, .. }) = hdri else { return None };
+    if arch.hdr_images.get(image).is_some_and(|i| i.is_valid()) {
+        return None;
+    }
+    Some(format!("HDR backdrop `{image}` is missing or unreadable: it gives no light. Set the backdrop again to restore it."))
+}
+
 pub(crate) fn describe(b: &Backdrop) -> Value {
     match b {
         Backdrop::Colour { colour } => json!({"kind": "colour", "colour": hex(*colour)}),
