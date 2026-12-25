@@ -129,9 +129,18 @@ fn editing_an_arch_field_in_properties_runs_the_kind_edit_command() {
     // One undo step restores it.
     app.run("undo", json!({})).unwrap();
     assert!((app.session.doc().unwrap().arch.openings[0].width - before).abs() < 1e-9);
-    // A wall has no edit command: its rows are read-only and make no call.
-    let wall = describe(&app.session.doc().unwrap().arch, arch_handle(ArchId(0))).unwrap();
-    assert!(edit_call(&wall, "thickness", json!(0.3)).is_none());
+    // A wall's rows run wall.edit.
+    for (key, value) in
+        [("thickness", json!(0.3)), ("height", json!(3.1)), ("type", json!("Interior")), ("exterior", json!(true)), ("toCeiling", json!(true))]
+    {
+        let wall = describe(&app.session.doc().unwrap().arch, arch_handle(ArchId(0))).unwrap();
+        let (cmd, params) = edit_call(&wall, key, value.clone()).unwrap_or_else(|| panic!("{key} has no command"));
+        assert_eq!((cmd, &params), ("wall.edit", &json!({ "id": "w0", key: value })));
+        app.run(cmd, params).unwrap();
+        let now = describe(&app.session.doc().unwrap().arch, arch_handle(ArchId(0))).unwrap();
+        let shown = now.fields.iter().find(|f| f.key == key).unwrap().value.clone();
+        assert!(shown == value || shown.as_str().zip(value.as_str()).is_some_and(|(a, b)| a.eq_ignore_ascii_case(b)), "{key}: {shown}");
+    }
 }
 
 #[test]

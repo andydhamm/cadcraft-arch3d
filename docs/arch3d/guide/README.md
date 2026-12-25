@@ -351,6 +351,20 @@ Both are in the menu under Architecture, Walls, Posts and Beams, with Edit and D
 on them, and `arch.inspect` lists them with `"posts": true` and `"beams": true`. They are not walls:
 they make no rooms, joins or roof outlines.
 
+## Changing walls
+
+Select one or more walls and change their thickness, height, type, side or top level in Properties, or run
+`wall.edit` with an `id` (or `ids`) and what to change: `wall.edit {"id": "w0", "thickness": 0.3}`.
+
+- A new type brings its own thickness; give `thickness` too to keep another one.
+- A height of its own ends "to ceiling" and a top level.
+- The centre line stays where it is. The rooms on both sides, cabinets, fixtures and wall lights against the
+  wall, and the automatic roof follow, here and when a wall is dragged.
+- A change that a door, a window, a split wall or a curve cannot take is refused and says which one.
+
+Room Detect keeps each room's name, type, heights, finishes and id. A wall drawn across a room makes two with
+the same settings.
+
 ## Deleting
 
 Select an object and press Delete, use Erase, or pick Delete from its right-click menu. This works for

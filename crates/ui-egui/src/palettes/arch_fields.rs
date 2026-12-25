@@ -69,7 +69,6 @@ const WALL: &[Spec] = &[
     ("thickness", "Thickness", "thickness", Length),
     ("height", "Height", "height", Length),
     ("exterior", "Exterior", "exterior", Bool),
-    ("type", "Wall type", "wall_type", Text),
     ("toCeiling", "To ceiling", "to_ceiling", Bool),
     ("gable", "Gable End", "roof_directive", Bool),
 ];
@@ -172,6 +171,17 @@ fn fields<T: Serialize>(obj: &T, specs: &[Spec], command: Option<&'static str>) 
 /// The floor finishes the `material` command accepts for a room, in `Finish::ALL` order.
 fn floor_materials() -> Vec<String> {
     Finish::ALL.iter().copied().filter(|f| f.for_floors()).map(|f| f.name().to_string()).collect()
+}
+
+/// The wall types `wall.edit` takes: the built-in ones, then the drawing's own.
+fn wall_types(model: &ArchModel) -> Vec<String> {
+    let mut names: Vec<String> = ["Exterior", "Interior", "Knee", "Railing", "Retaining", "Glass"].map(String::from).to_vec();
+    for t in &model.types {
+        if !names.iter().any(|n| n.eq_ignore_ascii_case(&t.name)) {
+            names.push(t.name.clone());
+        }
+    }
+    names
 }
 
 fn hardware_finishes() -> Vec<String> {
@@ -299,10 +309,19 @@ fn whole_number(v: Value) -> Value {
 pub(super) fn describe(model: &ArchModel, h: Handle) -> Option<ArchObject> {
     let make = |title, id: String, f: Vec<ArchField>| Some(ArchObject { title, id, fields: f });
     if let Some(w) = model.walls.iter().find(|w| arch_handle(w.id) == h) {
-        let mut f = fields(w, WALL, None);
+        let mut f = fields(w, WALL, Some("wall.edit"));
         if let Some(field) = f.iter_mut().find(|field| field.key == "gable") {
-            // The directive stays as the model stores it; only the edit command is added.
             field.command = Some("wall.gable");
+        }
+        // A room divider has no type.
+        if !w.divider {
+            f.push(ArchField {
+                key: "type",
+                label: "Wall type",
+                value: Value::String(w.wall_type.clone()),
+                input: Input::ChoiceDynamic(wall_types(model)),
+                command: Some("wall.edit"),
+            });
         }
         return make("Wall", wall_label(w.id), f);
     }

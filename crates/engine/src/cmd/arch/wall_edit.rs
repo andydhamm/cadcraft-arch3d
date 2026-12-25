@@ -1,6 +1,8 @@
 //! `wall.edit`: change the thickness, height, type or side of walls already drawn. Also what every
 //! change to walls brings with it: rooms, automatic roofs and what stands against the walls follow.
 
+use std::collections::HashSet;
+
 use cadcraft_arch::opening::{check_height, validate_placement};
 use cadcraft_arch::room_follow::rooms_follow;
 use cadcraft_doc::arch::{ArchId, ArchModel, LightMount, Opening, arch_object, is_glass_type, wall_label};
@@ -13,7 +15,7 @@ use super::roofauto::refresh_auto_roofs_on;
 use super::wall::{MIN_INSIDE_RADIUS, resolve_level};
 use super::wall_split::wall_type_default;
 use super::{MIN_WALL_THICKNESS, wall_layers};
-use crate::cmd::{CommandSpec, bad, distinct};
+use crate::cmd::{CommandSpec, bad};
 use crate::{Result, Session};
 
 const CMD: &str = "wall.edit";
@@ -58,13 +60,14 @@ fn named(s: &Session, p: &Value) -> Result<Vec<ArchId>> {
         text.parse().map_err(|_| bad(CMD, format!("unknown wall {v}: give a label such as \"w0\"")))
     };
     let given = |key: &str| p.get(key).filter(|v| !v.is_null());
-    let ids: Vec<ArchId> = match (given("ids"), given("id").or_else(|| given("wall"))) {
+    let mut ids: Vec<ArchId> = match (given("ids"), given("id").or_else(|| given("wall"))) {
         (Some(Value::Array(list)), None) => list.iter().map(read).collect::<Result<_>>()?,
         (None, Some(one)) => vec![read(one)?],
         (None, None) => s.selection().into_iter().filter_map(arch_object).filter(|o| o.kind == "wall").map(|o| o.id).collect(),
         _ => return Err(bad(CMD, "give one `id`, or a list of `ids`")),
     };
-    let ids = distinct(ids);
+    let mut seen = HashSet::new();
+    ids.retain(|id| seen.insert(*id));
     if ids.is_empty() {
         return Err(bad(CMD, "select a wall, or give its `id` (\"w0\")"));
     }
