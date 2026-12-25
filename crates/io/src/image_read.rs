@@ -1,6 +1,6 @@
 //! PNG and JPEG decoding to [`ImageRgba`], with deterministic down-scaling.
 
-use cadcraft_doc::arch::ImageRgba;
+use cadcraft_doc::arch::{ImageFile, ImageRgba};
 use std::io::Cursor;
 
 /// Largest accepted source side, checked from the header before decoding.
@@ -47,6 +47,22 @@ pub fn read_image(bytes: &[u8], max_side: u32) -> Result<ImageRgba, String> {
         }
     }
     Ok(cur)
+}
+
+/// Width and height of a PNG or JPEG from its header.
+pub fn image_size(bytes: &[u8]) -> Option<[u32; 2]> {
+    let reader = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format().ok()?;
+    reader.into_dimensions().ok().map(|(w, h)| [w, h])
+}
+
+/// A PNG or JPEG kept as a file whose longer side is at most `max_side`: the bytes as they are, or
+/// the picture reduced and written again.
+pub fn image_file(bytes: &[u8], max_side: u32) -> Result<ImageFile, String> {
+    let fits = image_size(bytes).is_some_and(|s| s[0].max(s[1]) <= max_side);
+    if fits && let Ok(file) = ImageFile::new(bytes) {
+        return Ok(file);
+    }
+    ImageFile::of(&read_image(bytes, max_side)?)
 }
 
 /// Average `f` x `f` blocks (partial blocks at the edges average what exists).

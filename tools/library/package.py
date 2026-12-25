@@ -31,6 +31,15 @@ import licences
 
 #: Keys of an item that are copied into the package folder.
 _FILE_KEYS = ("file", "normalMap")
+# The files of a scanned material, inside the item's ``maps``.
+_MAP_KEYS = ("normalMap", "roughnessMap", "metalnessMap", "occlusionMap", "heightMap")
+
+
+def file_keys(item):
+    """Every place of an item that may name a file: the dict and its key."""
+    maps = item.get("maps")
+    maps = maps if isinstance(maps, dict) else {}
+    return [(item, key) for key in _FILE_KEYS] + [(maps, key) for key in _MAP_KEYS]
 
 
 def parse_args(argv=None):
@@ -159,8 +168,8 @@ def run(src, name, out, version):
             reason = "missing licence" if licence is None else f"licence not redistributable: {licence}"
             refused.append({"id": item_id, "licence": licence, "reason": reason})
             continue
-        for key in _FILE_KEYS:
-            _, reason = check_file(src, item, key)
+        for holder, key in file_keys(item):
+            _, reason = check_file(src, holder, key)
             if reason is not None:
                 refused.append({"id": item_id, "licence": licence, "reason": reason})
                 break
@@ -181,8 +190,8 @@ def run(src, name, out, version):
             json.dumps(catalog_out, indent=2, sort_keys=True) + "\n", encoding="utf-8"
         )
         for item in pkg_items:
-            for key in _FILE_KEYS:
-                path = item.get(key)
+            for holder, key in file_keys(item):
+                path = holder.get(key)
                 if path is None:
                     continue
                 src_path = (src / path).resolve()

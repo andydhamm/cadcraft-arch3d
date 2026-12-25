@@ -14,7 +14,7 @@ use cadcraft_arch::paint::{Scope, effective_material, finish_fits, select, selec
 use cadcraft_arch::room::{room_at, wall_on_level};
 use cadcraft_doc::ArchModel;
 use cadcraft_doc::arch::{
-    ArchId, CabinetPart, Finish, FrontStyle, ImageRgba, MaterialRef, MaterialSpec, Paint, Side, Surface, SymbolMesh, furnishing_label,
+    ArchId, CabinetPart, Finish, FrontStyle, ImageFile, ImageRgba, MaterialRef, MaterialSpec, Paint, Side, Surface, SymbolMesh, furnishing_label,
 };
 use serde_json::{Map, Value, json};
 
@@ -101,8 +101,17 @@ struct Resolved {
     mean: [u8; 3],
     image: Option<(String, ImageRgba)>,
     normal: Option<(String, ImageRgba)>,
+    /// Its pictures as files: a colour too fine for `image`, and every map of a scanned material.
+    files: Vec<(String, ImageFile)>,
     /// The library item's material spec, copied into the drawing with the paint.
     spec: Option<(String, MaterialSpec)>,
+}
+
+impl Resolved {
+    /// `material` without pictures or a spec.
+    fn plain(material: MaterialRef) -> Self {
+        Resolved { material, mean: [0; 3], image: None, normal: None, files: Vec::new(), spec: None }
+    }
 }
 
 fn finish_mean(f: Finish) -> [u8; 3] {
@@ -113,8 +122,8 @@ fn resolve_material(s: &mut Session, raw: &str) -> Result<Resolved> {
     const CMD: &str = "paint.material";
     let m = MaterialRef::parse(raw).ok_or_else(|| bad(CMD, format!("`{}` is not a material", clip(raw))))?;
     match m {
-        MaterialRef::Finish(f) => Ok(Resolved { material: m, mean: finish_mean(f), image: None, normal: None, spec: None }),
-        MaterialRef::Colour(c) => Ok(Resolved { material: m, mean: c, image: None, normal: None, spec: None }),
+        MaterialRef::Finish(f) => Ok(Resolved { material: m, mean: finish_mean(f), ..Resolved::plain(MaterialRef::Finish(f)) }),
+        MaterialRef::Colour(c) => Ok(Resolved { material: m, mean: c, ..Resolved::plain(MaterialRef::Colour(c)) }),
         MaterialRef::Item(id) => {
             s.library.sync_io();
             // A library item id first, then a class word's default material.
@@ -138,7 +147,7 @@ fn resolve_material(s: &mut Session, raw: &str) -> Result<Resolved> {
                         .strip_prefix("finish:")
                         .and_then(Finish::parse)
                         .ok_or_else(|| bad(CMD, format!("`{}` is not a finish this build knows", clip(&id))))?;
-                    Ok(Resolved { material: MaterialRef::Finish(f), mean: finish_mean(f), image: None, normal: None, spec: None })
+                    Ok(Resolved { material: MaterialRef::Finish(f), mean: finish_mean(f), ..Resolved::plain(MaterialRef::Finish(f)) })
                 }
                 ItemKind::Material => {
                     let img = s.library.image(&id).map_err(|e| bad(CMD, e))?;
@@ -153,8 +162,25 @@ fn resolve_material(s: &mut Session, raw: &str) -> Result<Resolved> {
                         }
                         None => None,
                     };
-                    let spec = s.library.material_spec(&id).map(|sp| (id.clone(), sp));
-                    Ok(Resolved { material: MaterialRef::Item(id.clone()), mean: img.mean_srgb(), image: Some((id, img)), normal, spec })
+                    let scanned = !rec.maps.is_empty();
+                    // A scanned material always has a spec: it holds the keys of its images.
+                    let mut spec = s.library.material_spec(&id).or_else(|| {
+                        scanned.then(|| MaterialSpec {
+                            name: rec.name.clone(),
+                            class: cadcraft_arch::material_library::class_of_keywords(&rec.keywords).to_string(),
+                            ..Default::default()
+                        })
+                    });
+                    let size = spec.as_ref().map_or([1.0; 2], |sp| sp.size);
+                    let (files, maps) = s.library.material_files(&id, size).map_err(|e| bad(CMD, e))?;
+                    let mean = img.mean_srgb();
+                    if let Some(sp) = spec.as_mut().filter(|_| scanned) {
+                        sp.texture = Some(id.clone());
+                        sp.maps = maps;
+                    }
+                    // A scanned material's pixels live in its files alone.
+                    let image = (!scanned).then(|| (id.clone(), img));
+                    Ok(Resolved { mean, image, normal, files, spec: spec.map(|sp| (id.clone(), sp)), ..Resolved::plain(MaterialRef::Item(id)) })
                 }
                 _ => Err(bad(CMD, format!("`{}` is not a material", clip(&id)))),
             }
@@ -200,6 +226,7 @@ fn run_material(s: &mut Session, p: &Value) -> Result<Value> {
         }
     }
     if uses_image {
+        d.arch.store_image_files(res.files).map_err(|e| bad(CMD, e))?;
         if let Some((id, spec)) = res.spec {
             // The texture key the spec names holds the same image the item loaded.
             if let (Some(key), Some((_, img))) = (&spec.texture, &res.image) {

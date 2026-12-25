@@ -85,7 +85,7 @@ use crate::roof::roof_meshes;
 use crate::walls::{RoofClip, WallProfile, elevation_profile, extrude_profile_slab, extrude_wall_profile, roof_top_polyline};
 use cadcraft_arch::join::solve_joins;
 use cadcraft_arch::wall::wall_bounds as arch_wall_bounds;
-use cadcraft_doc::arch::{Backdrop, ImageRgba, Opening};
+use cadcraft_doc::arch::{Backdrop, ImageFile, ImageRgba, Opening};
 use cadcraft_doc::{ArchModel, Wall};
 use cadcraft_geom::{Bounds2, Vec2, Vec3};
 
@@ -288,6 +288,9 @@ pub struct Scene3d {
     /// The pixels [`MaterialDef::texture`] and an image backdrop name: `sym:<key>:t<i>` (symbol
     /// textures), `finish:<name>` (finishes), `item:<id>` (library images).
     pub textures: BTreeMap<String, ImageRgba>,
+    /// Pictures of scanned materials and furnishings as PNG or JPEG files, under the same kind of
+    /// keys: [`Scene3d::image`] decodes them for whoever draws them.
+    pub image_files: BTreeMap<String, ImageFile>,
     /// The model's backdrop.
     pub backdrop: Option<Backdrop>,
     /// Furnishings built.
@@ -398,6 +401,7 @@ pub fn set_backdrop(model: &ArchModel, scene: &mut Scene3d, backdrop: Option<&Ba
 pub(crate) fn fill_materials(model: &ArchModel, scene: &mut Scene3d) {
     scene.materials.clear();
     scene.textures.clear();
+    scene.image_files.clear();
     furnishing::symbol_materials(model, scene);
     electrical::plate_materials(model, scene);
     soffit::materials(model, scene);
@@ -425,19 +429,26 @@ fn rgb_to_linear(rgb: [u8; 3]) -> [f32; 3] {
 }
 
 impl Scene3d {
-    /// The valid image under the texture key `key`.
+    /// The valid image under the texture key `key`: its file, decoded, else its pixels.
     pub fn image(&self, key: &str) -> Option<Cow<'_, ImageRgba>> {
-        self.textures.get(key).filter(|i| i.is_valid()).map(Cow::Borrowed)
+        let file = self.image_files.get(key).filter(|f| f.is_valid()).and_then(ImageFile::decode);
+        file.map(Cow::Owned).or_else(|| self.textures.get(key).filter(|i| i.is_valid()).map(Cow::Borrowed))
+    }
+
+    /// The picture file under `key`, when it is one.
+    pub fn image_file(&self, key: &str) -> Option<&ImageFile> {
+        self.image_files.get(key).filter(|f| f.is_valid())
     }
 
     /// The keys of every valid image, in order.
     pub fn image_keys(&self) -> BTreeSet<&str> {
-        self.textures.iter().filter(|(_, i)| i.is_valid()).map(|(k, _)| k.as_str()).collect()
+        let files = self.image_files.iter().filter(|(_, f)| f.is_valid()).map(|(k, _)| k.as_str());
+        self.textures.iter().filter(|(_, i)| i.is_valid()).map(|(k, _)| k.as_str()).chain(files).collect()
     }
 
     /// Width and height of [`Scene3d::image`] without decoding it.
     pub fn image_size(&self, key: &str) -> Option<[u32; 2]> {
-        self.textures.get(key).filter(|i| i.is_valid()).map(|i| [i.width, i.height])
+        self.image_file(key).map(|f| f.size).or_else(|| self.textures.get(key).filter(|i| i.is_valid()).map(|i| [i.width, i.height]))
     }
 
     /// Number of meshes in the scene.

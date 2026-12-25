@@ -14,7 +14,7 @@ use cadcraft_doc::arch::{Finish, ImageRgba, MaterialSpec};
 use crate::furnishing::{pull_material, symbol_material};
 use crate::texture::{mean_linear, texture};
 use crate::texture_pattern::{pattern_image, pattern_key};
-use crate::uv::face_uvs;
+use crate::uv::{Lay, lay_uvs};
 use crate::{MaterialDef, Mesh, Scene3d, finish};
 
 const TILE_DEFAULT: [f32; 2] = [1.0, 1.0];
@@ -77,22 +77,57 @@ pub(crate) fn finish_def(f: Finish) -> MaterialDef {
     }
 }
 
+/// The mean colour of the picture `key` of `model` and whether it has holes; `None` without a
+/// valid one. A picture file comes before the plain pixels of the same key.
+fn picture(model: &ArchModel, key: &str) -> Option<([u8; 3], bool)> {
+    if let Some(f) = model.image_files.get(key).filter(|f| f.is_valid()) {
+        return Some((f.mean, f.holes));
+    }
+    let img = model.images.get(key).filter(|i| i.is_valid())?;
+    Some((img.mean_srgb(), img.rgba.chunks_exact(4).any(|p| p.get(3).is_some_and(|a| *a < 128))))
+}
+
 /// The definition of the image item `id` tiled `tile`; grey when the image is missing or invalid.
 fn item_def(model: &ArchModel, id: &str, tile: [f32; 2]) -> MaterialDef {
-    let normal_key = format!("{id}:normal");
-    match model.images.get(id).filter(|i| i.is_valid()) {
-        Some(img) => {
-            let c = srgb_to_linear(img.mean_srgb());
+    match picture(model, id) {
+        Some((mean, holes)) => {
+            let c = srgb_to_linear(mean);
+            let normal_key = format!("{id}:normal");
             MaterialDef {
                 base_color: [1.0; 4],
                 mean_color: [c[0], c[1], c[2], 1.0],
                 texture: Some(format!("item:{id}")),
-                normal_texture: model.images.get(&normal_key).filter(|i| i.is_valid()).map(|_| normal_key.clone()),
+                normal_texture: picture(model, &normal_key).map(|_| normal_key),
                 tile,
+                cutout: holes,
                 ..Default::default()
             }
         }
         None => MaterialDef { base_color: [0.5, 0.5, 0.5, 1.0], ..Default::default() },
+    }
+}
+
+/// Put the images of a scanned material beside its colour on `def`. An image of roughness or
+/// metalness takes the place of the material's one number.
+fn apply_maps(model: &ArchModel, spec: &MaterialSpec, def: &mut MaterialDef) {
+    let held = |key: &Option<String>| key.clone().filter(|k| picture(model, k).is_some());
+    let m = &spec.maps;
+    if let Some(key) = held(&m.normal_map) {
+        // The renderers take only a `:normal` key for a normal map.
+        def.normal_texture = Some(if key.ends_with(":normal") { key } else { format!("{key}:normal") });
+        def.normal_up = !m.normal_down;
+    }
+    def.roughness_texture = held(&m.roughness_map);
+    def.metallic_texture = held(&m.metalness_map);
+    def.occlusion_texture = held(&m.occlusion_map);
+    if def.roughness_texture.is_some() {
+        def.roughness = 1.0;
+    }
+    if def.metallic_texture.is_some() {
+        def.metallic = 1.0;
+    }
+    if [&def.normal_texture, &def.roughness_texture, &def.metallic_texture, &def.occlusion_texture].iter().any(|k| k.is_some()) {
+        def.tile = [spec.size[0] as f32, spec.size[1] as f32];
     }
 }
 
@@ -112,7 +147,7 @@ fn spec_def(model: &ArchModel, spec: &MaterialSpec) -> MaterialDef {
             tile: [rx as f32, ry as f32],
             ..Default::default()
         }
-    } else if let Some(id) = spec.texture.as_deref().filter(|id| model.images.get(*id).is_some_and(|i| i.is_valid())) {
+    } else if let Some(id) = spec.texture.as_deref().filter(|id| picture(model, id).is_some()) {
         item_def(model, id, [spec.size[0] as f32, spec.size[1] as f32])
     } else {
         let l = srgb_to_linear(spec.colour);
@@ -120,6 +155,9 @@ fn spec_def(model: &ArchModel, spec: &MaterialSpec) -> MaterialDef {
     };
     def.roughness = spec.roughness as f32;
     def.metallic = spec.metalness as f32;
+    if spec.pattern.is_none() {
+        apply_maps(model, spec, &mut def);
+    }
     def.base_color[3] = alpha;
     def.mean_color[3] = alpha;
     def
@@ -161,13 +199,76 @@ fn unpainted_def(model: &ArchModel, scene: Option<&Scene3d>, surface: &Surface) 
     found.unwrap_or_else(|| MaterialDef { base_color: default_colour(part_name(surface)), ..Default::default() })
 }
 
-/// The tile (metres per repeat) that face-aligned UVs on `surface` take.
-fn tile_of(model: &ArchModel, paint: &Paint, surface: &Surface) -> [f64; 2] {
-    let def = match &paint.material {
-        Some(m) => ref_def(model, m),
-        None => unpainted_def(model, None, surface),
+/// Whether `m` shows a picture, and for a wood whether its grain runs up the picture.
+fn pictured(model: &ArchModel, m: &MaterialRef) -> Option<Option<bool>> {
+    match m {
+        MaterialRef::Finish(f) => Some((*f == Finish::Wood).then_some(false)),
+        MaterialRef::Colour(_) => None,
+        MaterialRef::Item(id) => match model.materials.get(id) {
+            Some(spec) => {
+                let shown = spec.pattern.is_some() || spec.image_keys().any(|k| picture(model, k).is_some());
+                let wood = matches!(spec.class.as_str(), "wood" | "laminate") && spec.pattern.is_none();
+                shown.then(|| wood.then_some(spec.maps.grain_up))
+            }
+            None => picture(model, id).map(|_| None),
+        },
+    }
+}
+
+/// How the picture of `paint` lies on `surface`: in metres, along the boards of cabinet fronts for
+/// a wood, from the sides of a box on furniture and fixtures. `None` when the mesh keeps its UVs:
+/// it shows no picture, or its own symbol's.
+fn lay_of(model: &ArchModel, paint: &Paint, surface: &Surface) -> Option<Lay> {
+    let grain = match &paint.material {
+        Some(m) => pictured(model, m)?,
+        None => cadcraft_arch::room_finish::unpainted_finish(model, surface).map(|_| None)?,
     };
-    [f64::from(def.tile[0]), f64::from(def.tile[1])]
+    let boards = |up: bool| grain.map_or(Lay::Faces, |picture_up| Lay::Boards { up, picture_up });
+    Some(match surface {
+        Surface::Cabinet { part: CabinetPart::Front | CabinetPart::Counter, .. } | Surface::Countertop(_) => boards(false),
+        Surface::Cabinet { part: CabinetPart::Carcass, .. } => boards(true),
+        Surface::Cabinet { cabinet, part: CabinetPart::Pull } => {
+            Lay::Box { rotation: model.cabinets.iter().find(|c| c.id == *cabinet).map_or(0.0, |c| c.rotation) }
+        }
+        Surface::Fixture(id) => Lay::Box { rotation: model.fixtures.iter().find(|f| f.id == *id).map_or(0.0, |f| f.rotation) },
+        Surface::Furnishing { furnishing, .. } => {
+            Lay::Box { rotation: model.furnishings.iter().find(|f| f.id == *furnishing).map_or(0.0, |f| f.rotation) }
+        }
+        Surface::WallSide { .. }
+        | Surface::RoomFloor(_)
+        | Surface::RoomCeiling(_)
+        | Surface::Roof(_)
+        | Surface::Backsplash(_)
+        | Surface::Electrical(_) => Lay::Faces,
+    })
+}
+
+/// `mesh` as the painted mesh of `surface`, its picture laid out in metres.
+fn painted(model: &ArchModel, paint: &Paint, surface: &Surface, mesh: Mesh) -> Mesh {
+    let mut out = match lay_of(model, paint, surface) {
+        Some(lay) => lay_uvs(&mesh, lay),
+        None => mesh,
+    };
+    out.material = format!("paint:{}", surface.key());
+    out
+}
+
+/// Lay out the picture of a post, a beam, a soffit or a niche back that names its own material.
+fn lay_own_material(model: &ArchModel, mesh: &mut Mesh) {
+    let Some((part, name)) = mesh.material.split_once(':') else { return };
+    let (material, board) = match part {
+        "column" | "girder" => (MaterialRef::parse(name), true),
+        "soffit-box" => (MaterialRef::parse(name), false),
+        "niche-back" => {
+            let of = name.strip_prefix('o').and_then(|n| n.parse::<u32>().ok());
+            let opening = model.openings.iter().find(|o| Some(o.id.0) == of);
+            (opening.and_then(|o| o.material.as_deref()).and_then(MaterialRef::parse), false)
+        }
+        _ => return,
+    };
+    let Some(grain) = material.and_then(|m| pictured(model, &m)) else { return };
+    let lay = grain.filter(|_| board).map_or(Lay::Faces, |picture_up| Lay::Boards { up: false, picture_up });
+    *mesh = lay_uvs(mesh, lay);
 }
 
 /// Split `side` of `wall` out of `mesh` when that side is painted, pushing the paint mesh to
@@ -181,9 +282,9 @@ fn paint_side(model: &ArchModel, wall: &cadcraft_doc::arch::Wall, mesh: Mesh, si
     if part.indices.is_empty() || rest.indices.len() == mesh.indices.len() {
         return mesh;
     }
-    let mut painted = face_uvs(&part, tile_of(model, paint, &surface));
-    painted.material = format!("paint:{}", surface.key());
-    out.push(painted);
+    // A split side always has its own vertices and UVs, whatever it shows.
+    let part = if lay_of(model, paint, &surface).is_some() { part } else { lay_uvs(&part, Lay::Faces) };
+    out.push(painted(model, paint, &surface, part));
     rest
 }
 
@@ -204,6 +305,8 @@ fn surface_of(mesh: &Mesh) -> Option<Surface> {
         Some(Surface::Cabinet { cabinet: id, part: CabinetPart::Front })
     } else if m == "backsplash" {
         Some(Surface::Backsplash(id))
+    } else if m == "countertop" || m == "countertop-waterfall" {
+        Some(Surface::Countertop(id))
     } else if m == "counter" {
         Some(Surface::Cabinet { cabinet: id, part: CabinetPart::Counter })
     } else if m.starts_with("pull:") {
@@ -222,13 +325,15 @@ fn surface_of(mesh: &Mesh) -> Option<Surface> {
 }
 
 /// Split out or rename the painted surfaces among one part's `meshes` as `paint:<surface key>`
-/// meshes. Meshes without a paint are untouched.
+/// meshes, with their pictures laid out in metres. Meshes without a paint are untouched, but for the
+/// posts, beams, soffits and niches that name their own material.
 pub fn apply(model: &ArchModel, meshes: &mut Vec<Mesh>) {
+    meshes.iter_mut().for_each(|m| lay_own_material(model, m));
     if model.paints.is_empty() {
         return;
     }
     let mut out: Vec<Mesh> = Vec::with_capacity(meshes.len());
-    for mut mesh in std::mem::take(meshes) {
+    for mesh in std::mem::take(meshes) {
         let wall = model.walls.iter().find(|w| w.id == mesh.object);
         // A curved wall is painted as its straight twin, before it is bent.
         let twin = wall.and_then(crate::bend::twin);
@@ -241,27 +346,63 @@ pub fn apply(model: &ArchModel, meshes: &mut Vec<Mesh>) {
             }
             Some(wall) if mesh.material.starts_with("wall-") => {
                 // The finish's exterior face (the right side): the paint replaces it.
-                let key = Surface::WallSide { wall: wall.id, side: Side::Right }.key();
-                if model.paints.contains_key(&key) {
-                    mesh.material = format!("paint:{key}");
-                }
-                out.push(mesh);
+                let surface = Surface::WallSide { wall: wall.id, side: Side::Right };
+                out.push(match model.paints.get(&surface.key()) {
+                    Some(paint) => painted(model, paint, &surface, mesh),
+                    None => mesh,
+                });
             }
             _ => {
-                if let Some(surface) = surface_of(&mesh) {
-                    let key = surface.key();
-                    if model.paints.contains_key(&key) {
-                        mesh.material = format!("paint:{key}");
-                    }
-                }
-                out.push(mesh);
+                let surface = surface_of(&mesh);
+                let paint = surface.as_ref().and_then(|s| model.paints.get(&s.key()));
+                out.push(match surface.as_ref().zip(paint) {
+                    Some((surface, paint)) => painted(model, paint, surface, mesh),
+                    None => mesh,
+                });
             }
         }
     }
     *meshes = out;
 }
 
-/// Add the [`MaterialDef`] (and texture) of every `paint:` mesh in `scene`.
+/// Put the images `def` names into `scene`: a finish's made here, a tile pattern's drawn, a
+/// picture of the drawing as it is stored.
+pub(crate) fn add_images(model: &ArchModel, scene: &mut Scene3d, def: &MaterialDef) {
+    let keys = [&def.texture, &def.normal_texture, &def.roughness_texture, &def.metallic_texture, &def.occlusion_texture];
+    for key in keys.into_iter().flatten() {
+        if scene.textures.contains_key(key) || scene.image_files.contains_key(key) {
+            continue;
+        }
+        if let Some(name) = key.strip_prefix("finish:") {
+            let made = match name.strip_suffix(":normal") {
+                Some(base) => Finish::parse(base).map(crate::texture::normal_map),
+                None => Finish::parse(name).map(texture),
+            };
+            if let Some(t) = made {
+                scene.textures.insert(key.clone(), ImageRgba::new(t.width, t.height, t.rgba));
+            }
+        } else if let Some(hash) = key.strip_prefix("pattern:") {
+            if let Some(p) = model.materials.values().filter_map(|s| s.pattern.as_ref()).find(|p| pattern_key(p) == hash) {
+                scene.textures.insert(key.clone(), pattern_image(p));
+            }
+        } else {
+            let id = key.strip_prefix("item:").unwrap_or(key);
+            // A normal map stored under another name shows under it with `:normal` after it.
+            let bare = id.strip_suffix(":normal").unwrap_or(id);
+            for id in [id, bare] {
+                if let Some(f) = model.image_files.get(id).filter(|f| f.is_valid()) {
+                    scene.image_files.insert(key.clone(), f.clone());
+                    break;
+                } else if let Some(img) = model.images.get(id) {
+                    scene.textures.insert(key.clone(), img.clone());
+                    break;
+                }
+            }
+        }
+    }
+}
+
+/// Add the [`MaterialDef`] (and images) of every `paint:` mesh in `scene`.
 pub fn materials(model: &ArchModel, scene: &mut Scene3d) {
     let mut names: Vec<String> = scene.meshes.iter().filter(|m| m.material.starts_with("paint:")).map(|m| m.material.clone()).collect();
     names.sort_unstable();
@@ -285,38 +426,7 @@ pub fn materials(model: &ArchModel, scene: &mut Scene3d) {
             }
             def.tint = Some(t);
         }
-        if let Some(key) = def.texture.clone()
-            && !scene.textures.contains_key(&key)
-        {
-            if let Some(f) = key.strip_prefix("finish:").and_then(Finish::parse) {
-                let t = texture(f);
-                let mut img = ImageRgba::default();
-                img.width = t.width;
-                img.height = t.height;
-                img.rgba = t.rgba;
-                scene.textures.insert(key, img);
-            } else if let Some(img) = key.strip_prefix("item:").and_then(|id| model.images.get(id)) {
-                scene.textures.insert(key, img.clone());
-            } else if let Some(hash) = key.strip_prefix("pattern:")
-                && let Some(p) = model.materials.values().filter_map(|s| s.pattern.as_ref()).find(|p| pattern_key(p) == hash)
-            {
-                scene.textures.insert(key, pattern_image(p));
-            }
-        }
-        if let Some(key) = def.normal_texture.clone()
-            && !scene.textures.contains_key(&key)
-        {
-            if let Some(base) = key.strip_suffix(":normal").and_then(|s| s.strip_prefix("finish:")).and_then(Finish::parse) {
-                let t = crate::texture::normal_map(base);
-                let mut img = ImageRgba::default();
-                img.width = t.width;
-                img.height = t.height;
-                img.rgba = t.rgba;
-                scene.textures.insert(key, img);
-            } else if let Some(img) = model.images.get(&key) {
-                scene.textures.insert(key, img.clone());
-            }
-        }
+        add_images(model, scene, &def);
         scene.materials.insert(name, def);
     }
 }

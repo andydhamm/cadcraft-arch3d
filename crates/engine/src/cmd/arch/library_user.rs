@@ -639,12 +639,12 @@ fn run_copy(s: &mut Session, p: &Value) -> Result<Value> {
     // copy paints and previews like its source. A source without a readable file leaves the copy
     // to its spec alone.
     #[cfg(not(target_arch = "wasm32"))]
-    if rec.kind == ItemKind::Material
-        && let Some(name) = rec.file.as_deref().filter(|f| crate::library::catalog::safe_relative(f))
-        && let Ok(bytes) = s.library.file_bytes(item)
-    {
-        let target = crate::library::catalog::join_relative(&dir.join("user"), name);
-        crate::atomic_write::write_atomic_making_folders(&target, &bytes).map_err(|e| bad(COPY, format!("cannot save {}: {e}", target.display())))?;
+    if rec.kind == ItemKind::Material {
+        for (name, bytes) in s.library.item_files(&rec) {
+            let target = crate::library::catalog::join_relative(&dir.join("user"), &name);
+            crate::atomic_write::write_atomic_making_folders(&target, &bytes)
+                .map_err(|e| bad(COPY, format!("cannot save {}: {e}", target.display())))?;
+        }
     }
     let file = UserItemFile { record: copy, objects, symbols, source_item };
     write_user_file(&dir, &file).map_err(|e| bad(COPY, e))?;

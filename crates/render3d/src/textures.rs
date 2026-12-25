@@ -70,8 +70,8 @@ fn natural_edge<'a>(scene: &Scene3d, keys: impl Iterator<Item = &'a str>) -> u32
 
 /// The images of `scene` that are read as numbers and not as colour.
 fn data_keys(scene: &Scene3d) -> BTreeSet<&str> {
-    let maps = |d: &'_ MaterialDef| [&d.roughness_texture, &d.metallic_texture, &d.occlusion_texture].map(|k| k.as_deref());
-    scene.materials.values().flat_map(maps).flatten().collect()
+    let maps = scene.materials.values().flat_map(|d| [&d.roughness_texture, &d.metallic_texture, &d.occlusion_texture]);
+    maps.filter_map(Option::as_deref).collect()
 }
 
 /// The scene images that have a layer of the colour array: the keys of [`Scene3d::image_keys`] that
@@ -200,7 +200,7 @@ pub fn normal_layer_of_key(scene: &Scene3d, key: &str) -> Option<u32> {
         return None;
     }
     scene.image_size(key)?;
-    let before = scene.image_keys().range::<str, _>(..key).filter(|k| is_normal_name(k)).count();
+    let before = scene.image_keys().into_iter().take_while(|k| *k < key).filter(|k| is_normal_name(k)).count();
     (before < MAX_SCENE_LAYERS as usize).then(|| LAYERS + before as u32)
 }
 
@@ -301,11 +301,17 @@ pub fn mean_linear(image: &ImageRgba) -> Option<[f32; 3]> {
 
 /// The mean linear colour of the image `key` of `scene`; `None` without a valid one.
 pub fn mean_of(scene: &Scene3d, key: &str) -> Option<[f32; 3]> {
-    mean_linear(&*scene.image(key)?)
+    match scene.image_file(key) {
+        Some(file) => Some(file.mean.map(srgb_to_linear)),
+        None => mean_linear(&*scene.image(key)?),
+    }
 }
 
 /// The mean of channel `c` of the image `key` of `scene`, 0..=1; `None` without a valid one.
 pub fn mean_value(scene: &Scene3d, key: &str, c: usize) -> Option<f32> {
+    if let Some(file) = scene.image_file(key) {
+        return file.mean.get(c).map(|v| f32::from(*v) / 255.0);
+    }
     let image = scene.image(key)?;
     let sum: u64 = image.rgba.iter().skip(c).step_by(4).map(|v| u64::from(*v)).sum();
     Some((sum as f64 / (255.0 * f64::from(image.width) * f64::from(image.height))) as f32)

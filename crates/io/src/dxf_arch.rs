@@ -59,11 +59,10 @@ pub(crate) const ARCH_SECT_MCUT_LAYER: &str = "A-SECT-MCUT";
 /// Layer for generated dimension linework and text.
 pub(crate) const ARCH_ANNO_DIMS_LAYER: &str = "A-ANNO-DIMS";
 
-/// Rejects payloads larger than this before they are even parsed: the limit every CADCraft XRECORD reader shares
-/// (`xrecord_text` stops collecting there too). A furnished drawing carries its symbols' meshes and library images
-/// here, so the payload grows with what is placed; the phase-14 demo house wrote 9.6 MB, and the 8 MiB this used to be
-/// reopened it with no architectural model at all.
-const MAX_ARCH_PAYLOAD: usize = crate::dxf_ext::MAX_PAYLOAD;
+/// Rejects payloads larger than this before they are even parsed. A furnished drawing carries its symbols' meshes and
+/// its materials' images here, so the payload grows with what is placed: the image files alone may take 86 MB of text
+/// ([`cadcraft_doc::arch::MAX_IMAGE_FILES_BYTES`]). A payload past the limit reopens with no architectural model at all.
+pub(crate) const MAX_ARCH_PAYLOAD: usize = 192 << 20;
 
 /// The record serialized into the `CADCRAFT_ARCH` XRECORD.
 ///

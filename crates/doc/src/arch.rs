@@ -21,6 +21,7 @@ pub mod foundation;
 pub mod framing;
 pub mod furnishing;
 pub mod hardware;
+pub mod image_file;
 pub mod levels;
 pub mod light;
 pub mod look;
@@ -47,6 +48,7 @@ pub use foundation::*;
 pub use framing::*;
 pub use furnishing::*;
 pub use hardware::*;
+pub use image_file::*;
 pub use levels::*;
 pub use light::*;
 pub use look::*;
@@ -2163,6 +2165,10 @@ pub struct ArchModel {
     /// Library material and backdrop images by item id.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub images: std::collections::BTreeMap<String, ImageRgba>,
+    /// The images of scanned materials by key, as the files they came in ([`MaterialSpec`]'s maps name
+    /// them; a key here comes before the same key of `images`).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub image_files: std::collections::BTreeMap<String, ImageFile>,
     /// HDR environment images keyed by library item id.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub hdr_images: std::collections::BTreeMap<String, ImageRgbe>,
@@ -2279,6 +2285,7 @@ impl Default for ArchModel {
             next_furnishing_id: 0,
             symbols: Default::default(),
             images: Default::default(),
+            image_files: Default::default(),
             hdr_images: Default::default(),
             sheet_images: Default::default(),
             paints: Default::default(),
@@ -2418,6 +2425,7 @@ impl ArchModel {
             && self.furnishings.is_empty()
             && self.symbols.is_empty()
             && self.images.is_empty()
+            && self.image_files.is_empty()
             && self.hdr_images.is_empty()
             && self.sheet_images.is_empty()
             && self.paints.is_empty()
@@ -2914,6 +2922,41 @@ impl ArchModel {
         }
         self.sheet_images.insert(path.to_string(), png);
         true
+    }
+
+    /// Store `files` by key. When the drawing would hold more than [`MAX_IMAGE_FILES_BYTES`] the files
+    /// of materials nothing shows are dropped first; `Err`, and nothing changed, when that is not
+    /// enough.
+    pub fn store_image_files(&mut self, files: Vec<(String, ImageFile)>) -> Result<(), String> {
+        let mut next = self.image_files.clone();
+        let new: std::collections::BTreeSet<String> = files.iter().map(|(k, _)| k.clone()).collect();
+        next.extend(files);
+        let held = |files: &std::collections::BTreeMap<String, ImageFile>| files.values().map(|f| f.bytes().len()).sum::<usize>();
+        if held(&next) > MAX_IMAGE_FILES_BYTES {
+            let shown = self.shown_materials();
+            let used: std::collections::BTreeSet<&str> =
+                self.materials.iter().filter(|(id, _)| shown.contains(id.as_str())).flat_map(|(_, m)| m.image_keys()).collect();
+            next.retain(|key, _| new.contains(key) || used.contains(key.as_str()));
+        }
+        if held(&next) > MAX_IMAGE_FILES_BYTES {
+            let (held, most) = (held(&next) >> 20, MAX_IMAGE_FILES_BYTES >> 20);
+            return Err(format!("the drawing's material images would take {held} MiB, more than the {most} MiB it keeps"));
+        }
+        self.image_files = next;
+        Ok(())
+    }
+
+    /// The names of the materials the paints and the objects with a material of their own show.
+    fn shown_materials(&self) -> std::collections::BTreeSet<&str> {
+        let painted = self.paints.values().filter_map(|p| match &p.material {
+            Some(MaterialRef::Item(id)) => Some(id.as_str()),
+            _ => None,
+        });
+        let own = (self.posts.iter().map(|p| &p.material))
+            .chain(self.beams.iter().map(|b| &b.material))
+            .chain(self.soffits.iter().map(|s| &s.material))
+            .chain(self.openings.iter().map(|o| &o.material));
+        painted.chain(own.filter_map(|m| m.as_deref())).collect()
     }
 
     /// Keep only the HDR backdrop images still referenced by the current scene while enforcing

@@ -36,6 +36,79 @@ pub struct MaterialSpec {
     pub transparency: f64,
     /// Optional tile pattern.
     pub pattern: Option<TilePattern>,
+    /// The images of a scanned material beside its colour, each a key into
+    /// [`ArchModel::image_files`]; none are written when there are none.
+    #[serde(flatten)]
+    pub maps: MaterialMaps,
+}
+
+/// The images of a scanned material beside its colour, as keys. In a library record they are the
+/// names of the item's files.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MaterialMaps {
+    /// Tangent-space normal map.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub normal_map: Option<String>,
+    /// The normal map's green channel points down the image (the DirectX style) and not up it (the
+    /// OpenGL and glTF style).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub normal_down: bool,
+    /// The grain of a wood runs up the images and not across them. A door, a drawer front or a beam
+    /// shows it along its long side either way.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub grain_up: bool,
+    /// Roughness, in place of the material's one number: grey, or the green channel.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub roughness_map: Option<String>,
+    /// Metalness, in place of the material's one number: grey, or the blue channel.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub metalness_map: Option<String>,
+    /// Ambient occlusion: grey, or the red channel.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub occlusion_map: Option<String>,
+    /// Height, light = high. Without a normal map the relief is made from it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height_map: Option<String>,
+}
+
+/// The kinds of [`MaterialMaps`], as commands and records spell them.
+pub const MATERIAL_MAP_KINDS: [&str; 5] = ["normalMap", "roughnessMap", "metalnessMap", "occlusionMap", "heightMap"];
+
+impl MaterialMaps {
+    /// Whether nothing is set.
+    pub fn is_default(&self) -> bool {
+        *self == MaterialMaps::default()
+    }
+
+    /// Whether there is no image.
+    pub fn is_empty(&self) -> bool {
+        self.entries().iter().all(|(_, key)| key.is_none())
+    }
+
+    /// Every kind with its key, in [`MATERIAL_MAP_KINDS`] order.
+    pub fn entries(&self) -> [(&'static str, Option<&str>); 5] {
+        let [n, r, m, o, h] = MATERIAL_MAP_KINDS;
+        [
+            (n, self.normal_map.as_deref()),
+            (r, self.roughness_map.as_deref()),
+            (m, self.metalness_map.as_deref()),
+            (o, self.occlusion_map.as_deref()),
+            (h, self.height_map.as_deref()),
+        ]
+    }
+
+    /// Set the key of `kind`; an unknown kind changes nothing.
+    pub fn set(&mut self, kind: &str, key: Option<String>) {
+        match kind {
+            "normalMap" => self.normal_map = key,
+            "roughnessMap" => self.roughness_map = key,
+            "metalnessMap" => self.metalness_map = key,
+            "occlusionMap" => self.occlusion_map = key,
+            "heightMap" => self.height_map = key,
+            _ => {}
+        }
+    }
 }
 
 impl Default for MaterialSpec {
@@ -50,11 +123,17 @@ impl Default for MaterialSpec {
             metalness: 0.0,
             transparency: 0.0,
             pattern: None,
+            maps: MaterialMaps::default(),
         }
     }
 }
 
 impl MaterialSpec {
+    /// The key of every image it names.
+    pub fn image_keys(&self) -> impl Iterator<Item = &str> {
+        self.texture.as_deref().into_iter().chain(self.maps.entries().into_iter().filter_map(|(_, key)| key))
+    }
+
     /// Validate the spec, returning the first violation as a message.
     pub fn validate(&self) -> Result<(), String> {
         let name_len = self.name.chars().count();

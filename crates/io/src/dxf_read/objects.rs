@@ -189,11 +189,16 @@ impl<'a> Objects<'a> {
 
     /// The text of the CADCraft XRECORD stored under `key` in a dictionary (its 1/3 strings).
     pub(super) fn xrecord_text(&self, key: &str) -> Option<String> {
+        self.xrecord_text_within(key, crate::dxf_ext::MAX_PAYLOAD)
+    }
+
+    /// [`Self::xrecord_text`] that stops collecting past `limit` bytes.
+    fn xrecord_text_within(&self, key: &str, limit: usize) -> Option<String> {
         let h = self.names.iter().find(|(_, n)| n.as_str() == key).map(|(h, _)| h)?;
         let tags = self.xrecords.get(h)?;
         let mut text = String::new();
         for t in tags.iter().filter(|t| t.code == 1 || t.code == 3) {
-            if text.len() > crate::dxf_ext::MAX_PAYLOAD {
+            if text.len() > limit {
                 break;
             }
             text.push_str(&t.str());
@@ -434,7 +439,9 @@ impl<'a> Objects<'a> {
         // drop the save-time proxy linework, which is redundant. With an absent or corrupt record
         // the proxies stay as ordinary A-WALL/A-DOOR/A-GLAZ/A-ROOM linework (they were kept in
         // `rx.arch_proxies` while reading and are dropped only here).
-        if let Some(m) = self.xrecord_text(crate::dxf_arch::ARCH_KEY).and_then(|t| crate::dxf_arch::parse_arch(&t)) {
+        if let Some(m) =
+            self.xrecord_text_within(crate::dxf_arch::ARCH_KEY, crate::dxf_arch::MAX_ARCH_PAYLOAD).and_then(|t| crate::dxf_arch::parse_arch(&t))
+        {
             d.arch = m;
             let notes = crate::dxf_arch::type_openings(&mut d.arch);
             d.read_notes.extend(notes);

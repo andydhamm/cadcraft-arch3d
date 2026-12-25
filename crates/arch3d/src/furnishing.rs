@@ -274,6 +274,33 @@ pub fn symbol_materials(model: &ArchModel, scene: &mut Scene3d) {
     }
 }
 
+/// `material` with the images `part` has in full, their files put into the scene.
+fn with_part_images(scene: &mut Scene3d, key: &str, symbol: &SymbolMesh, part: &SymbolPart, mut material: MaterialDef) -> MaterialDef {
+    let mut held = |index: Option<u32>, suffix: &str| {
+        let i = usize::try_from(index?).ok()?;
+        let file = symbol.image_files.get(i).filter(|f| f.is_valid())?;
+        let name = format!("sym:{key}:i{i}{suffix}");
+        scene.image_files.entry(name.clone()).or_insert_with(|| file.clone());
+        Some((name, file.holes))
+    };
+    let images = part.images;
+    if let Some((name, holes)) = held(images.colour, "") {
+        material.texture = Some(name);
+        material.cutout = images.holes && holes;
+    }
+    if let Some((name, _)) = held(images.normal, ":normal") {
+        material.normal_texture = Some(name);
+        material.normal_up = true;
+        material.normal_scale = images.normal_scale.filter(|s| s.is_finite()).unwrap_or(1.0);
+    }
+    if let Some((name, _)) = held(images.surface, "") {
+        material.roughness_texture = Some(name.clone());
+        material.metallic_texture = Some(name);
+    }
+    material.occlusion_texture = held(images.occlusion, "").map(|(name, _)| name);
+    material
+}
+
 /// One [`MaterialDef`] per part of `symbol`, named by `name(key, part)`, and the textures they use.
 fn add_part_materials(scene: &mut Scene3d, key: &str, symbol: &SymbolMesh, name: fn(&str, usize) -> String) {
     for (i, part) in symbol.parts.iter().enumerate() {
@@ -295,6 +322,7 @@ fn add_part_materials(scene: &mut Scene3d, key: &str, symbol: &SymbolMesh, name:
             tile: [1.0, 1.0],
             ..defaults
         };
+        let material = with_part_images(scene, key, symbol, part, material);
         scene.materials.insert(name(key, i), material);
     }
 }

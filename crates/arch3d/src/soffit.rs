@@ -83,7 +83,11 @@ pub(crate) fn materials(model: &ArchModel, scene: &mut Scene3d) {
         let Some(material_str) = soffit.material.as_deref() else { continue };
         let Some(m) = MaterialRef::parse(material_str) else { continue };
         let key = format!("soffit-box:{}", m.key());
-        scene.materials.entry(key).or_insert_with(|| crate::paint::ref_def(model, &m));
+        if !scene.materials.contains_key(&key) {
+            let def = crate::paint::ref_def(model, &m);
+            crate::paint::add_images(model, scene, &def);
+            scene.materials.insert(key, def);
+        }
     }
 }
 
