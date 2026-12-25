@@ -55,7 +55,7 @@ fn one_hole_each(p: Plate) -> Vec<Plate> {
         };
         let within = |r: Patch| p.holes.iter().filter(|h| h.x > r.u0 && h.x < r.u1 && h.y > r.z0 && h.y < r.z1).copied().collect::<Vec<_>>();
         for r in [low, high] {
-            todo.push(Plate { patch: r, holes: within(r), ..p });
+            todo.push(Plate { patch: r, holes: within(r), depth: p.depth, ..Default::default() });
         }
     }
     out
@@ -71,7 +71,8 @@ fn push_plate(mesh: &mut Mesh, face: &Face, p: &Plate, radius: f64) {
     if !(p.depth.1 - p.depth.0 > 1e-6 && q.u1 - q.u0 > 1e-6 && q.z1 - q.z0 > 1e-6) {
         return;
     }
-    let outer = vec![Vec2::new(q.u0, q.z0), Vec2::new(q.u1, q.z0), Vec2::new(q.u1, q.z1), Vec2::new(q.u0, q.z1)];
+    let square = || vec![Vec2::new(q.u0, q.z0), Vec2::new(q.u1, q.z0), Vec2::new(q.u1, q.z1), Vec2::new(q.u0, q.z1)];
+    let outer = if p.outline.is_empty() { square() } else { p.outline.clone() };
     let holes: Vec<Vec<Vec2>> = if radius > 0.0 { p.holes.iter().map(|c| hole(*c, radius)).collect() } else { Vec::new() };
     // Seen from outside, does the way along the face run to the right?
     let right = face.out.dot(dir.perp()) < 0.0;

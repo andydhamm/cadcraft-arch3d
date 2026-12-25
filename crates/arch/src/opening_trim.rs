@@ -1,6 +1,7 @@
 //! Opening trim widths for molding breaks (phase 18).
 
 use cadcraft_doc::arch::{ArchModel, Opening, OpeningKind, OpeningTrim, Side};
+use cadcraft_geom::Vec2;
 
 /// Whether the opening's casing is built on the given face of its host wall.
 ///
@@ -57,6 +58,19 @@ pub fn trim_height(o: &Opening, side: Side) -> f64 {
     }
     let c = if casing_on_face(o, side) { o.casing_width } else { 0.0 };
     o.height + c
+}
+
+/// The line of the trim over a curved top, `half` wide to each side of the opening's middle: along the wall and up
+/// from the sill, from right to left. Empty for a straight top.
+pub fn trim_head(o: &Opening, side: Side, half: f64) -> Vec<Vec2> {
+    use cadcraft_doc::arch::OpeningTop;
+    if o.kind == OpeningKind::Niche || matches!(o.top, OpeningTop::Square | OpeningTop::Roof) {
+        return Vec::new();
+    }
+    let outline = crate::opening_top::finished_outline(o, 0.0, None).unwrap_or_default();
+    // A dressed door is a little wider over its plinths than over its boards.
+    let proud = if dressed(o, side).is_some_and(|t| t.plinth > 0.0) { PLINTH_PROUD } else { 0.0 };
+    outline.get(2..).map(|arch| crate::opening_top::around(arch, half - proud - o.width / 2.0)).unwrap_or_default()
 }
 
 /// How far the trim reaches below the sill: a dressed window's sill board and apron, or the board

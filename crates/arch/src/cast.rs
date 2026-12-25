@@ -4,7 +4,7 @@
 use cadcraft_doc::arch::{ArchId, ArchModel, CastFace, CastForm, Side, Wall};
 use cadcraft_geom::Vec2;
 
-use crate::boards::{Face, Patch, openings_on};
+use crate::boards::{Face, Hole, Patch, between_lines, openings_on, outlines};
 use crate::join::WallShape;
 use crate::molding_runs::wall_z_span;
 
@@ -19,9 +19,33 @@ const MOST: usize = 4000;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Plate {
     pub patch: Patch,
+    /// Its border along the face and up, counter-clockwise, when it does not fill its rectangle.
+    pub outline: Vec<Vec2>,
     /// Centres of the holes, along the face and up (absolute).
     pub holes: Vec<Vec2>,
     pub depth: (f64, f64),
+}
+
+impl Plate {
+    fn new(patch: Patch, depth: (f64, f64)) -> Plate {
+        Plate { patch, depth, ..Default::default() }
+    }
+
+    /// A plate with a border of its own.
+    fn bent(outline: Vec<Vec2>, depth: (f64, f64)) -> Plate {
+        let far = Patch::new(f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY);
+        let patch = outline.iter().fold(far, |r, p| Patch::new(r.u0.min(p.x), r.u1.max(p.x), r.z0.min(p.y), r.z1.max(p.y)));
+        Plate { patch, outline, ..Plate::new(patch, depth) }
+    }
+
+    /// What `openings` leave of the rectangle `r`, close along their curved heads.
+    fn cut(r: Patch, openings: &[Hole], depth: (f64, f64)) -> Vec<Plate> {
+        let mut out: Vec<Plate> = r.minus(&Hole::patches(openings)).into_iter().map(|r| Plate::new(r, depth)).collect();
+        for (part, hole) in Hole::corners(r, openings) {
+            out.extend(outlines(&between_lines(part, &hole.head, &[])).into_iter().map(|o| Plate::bent(o, depth)));
+        }
+        out
+    }
 }
 
 /// The plates of one face of a wall.
@@ -97,7 +121,7 @@ pub fn cast_wall(model: &ArchModel, w: &Wall, shape: &WallShape) -> Option<CastW
         let (a, b) = if back.dot(dir) < 0.0 { (l, r) } else { (r, l) };
         let face = Face { a, b, out: back, ..Default::default() };
         let whole = Patch::new(0.0, a.dist(b), foot, top);
-        out.sides.push(CastSide { face, plates: vec![Plate { patch: whole, holes: Vec::new(), depth: (0.0, depth) }], hole: 0.0 });
+        out.sides.push(CastSide { face, plates: vec![Plate::new(whole, (0.0, depth))], hole: 0.0 });
     }
     let above = model.walls.iter().any(|o| o.base_level > w.base_level) || model.roofs.iter().any(|r| r.level == w.base_level);
     if !above && shape.polygon.len() >= 3 {
@@ -120,9 +144,9 @@ fn even(from: f64, to: f64, size: f64) -> Vec<(f64, f64)> {
     (0..n as usize).map(|k| (from + (to - from) * k as f64 / n, from + (to - from) * (k as f64 + 1.0) / n)).collect()
 }
 
-fn plates(c: &CastFace, id: ArchId, whole: Patch, openings: &[Patch]) -> Vec<Plate> {
+fn plates(c: &CastFace, id: ArchId, whole: Patch, openings: &[Hole]) -> Vec<Plate> {
     // The skin covers the wall from edge to edge.
-    let mut out: Vec<Plate> = whole.minus(openings).into_iter().map(|patch| Plate { patch, holes: Vec::new(), depth: (0.0, SKIN) }).collect();
+    let mut out = Plate::cut(whole, openings, (0.0, SKIN));
     let gap = c.joint / 2.0;
     let boards = match c.form {
         CastForm::Boards => even(whole.z0, whole.z1, c.board),
@@ -140,13 +164,16 @@ fn plates(c: &CastFace, id: ArchId, whole: Patch, openings: &[Patch]) -> Vec<Pla
                     continue;
                 }
                 let thick = c.depth - if c.form == CastForm::Boards { RELIEF.min(c.depth / 2.0) * mark(id, k) } else { 0.0 };
-                for patch in strip.minus(openings) {
-                    let r = c.tie_diameter / 2.0 + 0.004;
-                    let clear = |p: &&Vec2| p.x - r > patch.u0 && p.x + r < patch.u1 && p.y - r > patch.z0 && p.y + r < patch.z1;
-                    // A tie comes through the middle of its board.
-                    let on = |p: &Vec2| Vec2::new(p.x, if c.form == CastForm::Boards && (*b0..*b1).contains(&p.y) { (b0 + b1) / 2.0 } else { p.y });
-                    let holes: Vec<Vec2> = ties.iter().map(on).collect::<Vec<_>>().iter().filter(clear).copied().collect();
-                    out.push(Plate { patch, holes, depth: (SKIN, SKIN + thick) });
+                // A tie comes through the middle of its board.
+                let on = |p: &Vec2| Vec2::new(p.x, if c.form == CastForm::Boards && (*b0..*b1).contains(&p.y) { (b0 + b1) / 2.0 } else { p.y });
+                let r = c.tie_diameter / 2.0 + 0.004;
+                for mut plate in Plate::cut(strip, openings, (SKIN, SKIN + thick)) {
+                    let q = plate.patch;
+                    let clear = |p: &Vec2| p.x - r > q.u0 && p.x + r < q.u1 && p.y - r > q.z0 && p.y + r < q.z1;
+                    if plate.outline.is_empty() {
+                        plate.holes = ties.iter().map(on).filter(clear).collect();
+                    }
+                    out.push(plate);
                 }
             }
         }
@@ -228,5 +255,35 @@ mod tests {
         assert_eq!(c.sides.len(), 3, "one end is free");
         assert!((c.sides[0].face.mitre[1] - 1.0).abs() < 1e-6 && (c.sides[1].face.mitre[1] + 1.0).abs() < 1e-6, "{:?}", c.sides[0].face.mitre);
         assert_eq!(c.sides[0].face.mitre[0], 0.0);
+    }
+
+    #[test]
+    fn a_round_topped_window_is_cast_round_up_to_its_glass() {
+        let mut m = wall(CastForm::Smooth);
+        let top = cadcraft_doc::arch::OpeningTop::Round;
+        let kind = cadcraft_doc::arch::OpeningKind::Window;
+        m.push_opening(Opening {
+            offset: 2.4,
+            width: 1.0,
+            height: 1.2,
+            sill: 0.8,
+            kind,
+            top,
+            casing_width: 0.0,
+            frame_width: 0.06,
+            ..Default::default()
+        });
+        let c = cast(&m, 0);
+        // The hole: 1.06 wide up to the spring line at 1.5 and a half circle of 24 or more sides over it.
+        let hole = 1.06 * 0.7 + std::f64::consts::PI * 0.53 * 0.53 / 2.0;
+        let area = |p: &Plate| {
+            if p.outline.is_empty() { (p.patch.u1 - p.patch.u0) * (p.patch.z1 - p.patch.z0) } else { crate::join::polygon_area(&p.outline) }
+        };
+        let skin: f64 = c.sides[0].plates.iter().filter(|p| p.depth.0 == 0.0).map(area).sum();
+        assert!((4.8 * 2.4 - hole - skin).abs() < 0.01, "{skin}");
+        let covers =
+            |p: Vec2| c.sides[0].plates.iter().any(|q| q.depth.0 == 0.0 && !q.outline.is_empty() && cadcraft_geom::point_in_polygon(&q.outline, p));
+        assert!(covers(Vec2::new(1.95, 1.95)) && covers(Vec2::new(2.85, 1.95)) && !covers(Vec2::new(2.4, 1.95)));
+        assert!(c.sides[0].plates.iter().all(|p| area(p) > 0.0));
     }
 }

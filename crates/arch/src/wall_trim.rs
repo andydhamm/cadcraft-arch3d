@@ -190,9 +190,7 @@ fn boards_of(model: &ArchModel, s: &Stretch, all: &[Stretch]) -> Vec<Board> {
             ("belt", _) if s.trim.belt_material.is_some() => &s.trim.belt_material,
             _ => &s.trim.material,
         };
-        for r in Patch::new(inset(0), len - inset(1), z0, z1).minus(&holes) {
-            out.push(f.board(part, r, (0.0, thick), material));
-        }
+        out.extend(f.boards(part, Patch::new(inset(0), len - inset(1), z0, z1), &holes, (0.0, thick), material));
     }
     for k in [0, 1].into_iter().filter(|k| has_corner(*k)) {
         let meets = round(k).is_some_and(|o| o.trim.corner > 0.0 && (o.trim.thickness - s.trim.thickness).abs() < 1e-6);
@@ -201,7 +199,8 @@ fn boards_of(model: &ArchModel, s: &Stretch, all: &[Stretch]) -> Vec<Board> {
             f.mitre[k] = mitre_to(k).unwrap_or(0.0);
         }
         let r = if k == 0 { Patch::new(0.0, corner, low, high) } else { Patch::new(len - corner, len, low, high) };
-        out.extend(r.minus(&holes).into_iter().map(|r| f.upright("corner", r, (0.0, s.trim.thickness), &s.trim.material)));
+        let boards = f.boards("corner", r, &holes, (0.0, s.trim.thickness), &s.trim.material);
+        out.extend(boards.into_iter().map(|b| Board { along: Vec2::ZERO, ..b }));
     }
     out
 }
@@ -315,5 +314,29 @@ mod tests {
         // A wall inside the house has no outside.
         let id = m.push_wall(Wall { exterior: false, ..Wall::new(Vec2::new(4.0, 0.0), Vec2::new(4.0, 4.0), 0.1) });
         assert_eq!(m.wall(id).and_then(|w| outside(&m, w)), None);
+    }
+
+    #[test]
+    fn a_round_topped_window_is_trimmed_up_to_its_arch() {
+        let mut m = house(&all(), &[0]);
+        let top = cadcraft_doc::arch::OpeningTop::Round;
+        let kind = cadcraft_doc::arch::OpeningKind::Window;
+        m.push_opening(Opening { offset: 4.0, width: 1.0, height: 1.2, sill: 0.95, kind, top, casing_width: 0.0, ..Default::default() });
+        let boards = wall_boards(&m);
+        // Its frame ends at 2.18.
+        // The frieze runs on over it.
+        let frieze = boards[&ArchId(0)].iter().filter(|b| b.part == "frieze").count();
+        assert_eq!(frieze, 1);
+        m.openings[0].sill = 0.6;
+        // Now the belt runs across the arch, which springs at 1.3 and is 0.4 wide at 1.7.
+        let covered = |u: f64, z: f64| {
+            wall_boards(&m)[&ArchId(0)].iter().any(|b| {
+                let (lo, hi) = x(b);
+                let foot = b.tilt.map_or(b.z.0, |[f, _]| f[0] * u + f[1] * b.ring[0].y + f[2]);
+                b.part == "belt" && lo < u && hi > u && foot < z && b.z.1 > z
+            })
+        };
+        assert!(covered(3.6, 1.68) && covered(4.4, 1.68), "beside the arch the belt goes on");
+        assert!(!covered(4.0, 1.68) && !covered(3.6, 1.62), "and never over the glass");
     }
 }

@@ -4,7 +4,7 @@ use cadcraft_doc::ArchModel;
 use cadcraft_doc::arch::{CeilingBeamLayout, CeilingBeams, Room, Wainscot, WainscotStyle};
 use cadcraft_geom::Vec2;
 
-use crate::boards::{Board, Face, Patch, mitre, openings_on};
+use crate::boards::{Board, Face, Hole, Patch, mitre, openings_on};
 use crate::molding_runs::{room_faces, room_rings, wall_z_span};
 
 /// Thickness of a wainscot's back as a share of its rails', and of a raised field.
@@ -39,8 +39,12 @@ pub fn wainscot_boards(model: &ArchModel, room: &Room) -> Vec<Board> {
             let Some((_, top)) = wall_z_span(model, wall) else { continue };
             let whole = Patch::new(0.0, face.len(), floor, (floor + w.height).min(top));
             let holes = openings_on(model, wall, *side, face.a, face.dir());
-            for r in whole.minus(&holes) {
+            for r in whole.minus(&Hole::patches(&holes)) {
                 panel_boards(&mut out, w, &face, r, r.z1 > whole.z1 - 1e-6);
+            }
+            // The corners over a curved head are plain board.
+            for (r, hole) in Hole::corners(whole, &holes) {
+                out.extend(face.boards("rail", r, std::slice::from_ref(hole), (0.0, w.thickness), &w.material));
             }
         }
     }

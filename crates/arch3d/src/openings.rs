@@ -11,10 +11,10 @@ use cadcraft_geom::{Vec2, Vec3};
 
 use crate::garage::{LeafFrame, garage_leaf_meshes};
 use crate::mesh::Mesh;
-use crate::opening_dress::around;
 use crate::solid::{Frame, clip_convex, clip_left, push_profile};
 use crate::timber::{Grain, push_strip};
 use crate::wall_span;
+use cadcraft_arch::opening_top::around;
 
 /// How far (metres) the opening header sits inside each wall face, so that
 /// hidden-line elevations hide it behind the wall above the rough opening.

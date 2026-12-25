@@ -2,6 +2,7 @@
 //! side boards with plinths, a head board with a cap or an arched band with a keystone, a sill and
 //! an apron, and the lining between the frame and that face.
 
+use cadcraft_arch::opening_top;
 use cadcraft_arch::opening_trim::{PLINTH_PROUD, dressed};
 use cadcraft_doc::arch::{Opening, OpeningKind, OpeningTop, OpeningTrim, Side, Wall};
 use cadcraft_geom::Vec2;
@@ -33,7 +34,7 @@ fn shape(o: &Opening, top: f64, roof_top: Option<&[Vec2]>) -> Option<Shape> {
     let hole = (o.width + cadcraft_arch::opening::cut_allowance(o)) / 2.0;
     let mut s = Shape { middle: o.offset, half: (o.width + o.frame_width) / 2.0, hole, foot: o.sill, left: straight, right: straight, arch: None };
     if o.top != OpeningTop::Square {
-        let outline = cadcraft_arch::opening_top::finished_outline(o, o.sill, roof_top)?;
+        let outline = opening_top::finished_outline(o, o.sill, roof_top)?;
         let chain = outline.get(2..).filter(|c| c.len() >= 2)?;
         (s.right, s.left) = (chain.first()?.y, chain.last()?.y);
         s.arch = Some(chain.to_vec());
@@ -141,8 +142,8 @@ impl Face {
     /// The board bent round an arched top, and the block at its crown.
     fn band(&self, mesh: &mut Mesh, key: &mut Mesh, t: &OpeningTrim, s: &Shape, arch: &[Vec2]) {
         let gap = s.half * 2.0 - (arch.first().map_or(0.0, |p| p.x) - arch.last().map_or(0.0, |p| p.x));
-        let inner = around(arch, gap / 2.0);
-        let outer = around(arch, gap / 2.0 + t.width);
+        let inner = opening_top::around(arch, gap / 2.0);
+        let outer = opening_top::around(arch, gap / 2.0 + t.width);
         self.strip(mesh, &inner, &outer, (0.0, t.thickness));
         let crown = |line: &[Vec2]| line.iter().fold(f64::NEG_INFINITY, |m, p| m.max(p.y));
         let (low, high) = (crown(&inner) - 0.01, crown(&outer) + 0.02);
@@ -165,25 +166,6 @@ impl Face {
         self.upright(mesh, (s.middle - s.hole, s.middle - s.half), (s.foot, s.left), depth);
         self.upright(mesh, (s.middle + s.half, s.middle + s.hole), (s.foot, s.right), depth);
     }
-}
-
-/// `arch`, which runs from its right foot over the crown to its left, moved `by` outwards; its feet
-/// move level, onto the lines of the side boards.
-pub(crate) fn around(arch: &[Vec2], by: f64) -> Vec<Vec2> {
-    let last = arch.len().saturating_sub(1);
-    let at = |k: usize| arch.get(k.min(last)).copied().unwrap_or_default();
-    (0..arch.len())
-        .map(|k| match k {
-            0 => at(0) + Vec2::new(by, 0.0),
-            k if k == last => at(k) - Vec2::new(by, 0.0),
-            k => {
-                // Square to the middle of the bend, as far out as keeps both sides `by` away.
-                let (d0, d1) = ((at(k) - at(k - 1)).normalized(), (at(k + 1) - at(k)).normalized());
-                let mid = -(d0 + d1).normalized().perp();
-                at(k) + mid * (by / mid.dot(-d0.perp()).max(0.5))
-            }
-        })
-        .collect()
 }
 
 #[cfg(test)]

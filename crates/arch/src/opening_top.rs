@@ -128,6 +128,25 @@ pub fn finished_outline(o: &Opening, v0: f64, roof_top: Option<&[Vec2]>) -> Opti
     finite(poly)
 }
 
+/// `arch`, which runs from its right foot over the crown to its left, moved `by` outwards; its feet
+/// move level, onto the lines of the side boards.
+pub fn around(arch: &[Vec2], by: f64) -> Vec<Vec2> {
+    let last = arch.len().saturating_sub(1);
+    let at = |k: usize| arch.get(k.min(last)).copied().unwrap_or_default();
+    (0..arch.len())
+        .map(|k| match k {
+            0 => at(0) + Vec2::new(by, 0.0),
+            k if k == last => at(k) - Vec2::new(by, 0.0),
+            k => {
+                // Square to the middle of the bend, as far out as keeps both sides `by` away.
+                let (d0, d1) = ((at(k) - at(k - 1)).normalized(), (at(k + 1) - at(k)).normalized());
+                let mid = -(d0 + d1).normalized().perp();
+                at(k) + mid * (by / mid.dot(-d0.perp()).max(0.5))
+            }
+        })
+        .collect()
+}
+
 /// The rough (cut) outline of an opening whose lower edge is at `v0`. See [`finished_outline`].
 pub fn rough_outline(o: &Opening, v0: f64, roof_top: Option<&[Vec2]>) -> Option<Vec<Vec2>> {
     let (c, w) = (o.offset, o.width);
