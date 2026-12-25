@@ -30,6 +30,8 @@ pub const MAX_SCENE_LAYERS: u32 = 256 - LAYERS;
 pub const MAX_LAYERS: u32 = LAYERS + MAX_SCENE_LAYERS;
 /// Largest edge of a layer in the raster view.
 pub const MAX_EDGE: u32 = 1024;
+/// Most memory the three arrays take together; past it the largest halves its edge.
+pub const MAX_ARRAYS_BYTES: u64 = if cfg!(target_arch = "wasm32") { 128 << 20 } else { 512 << 20 };
 /// Most memory one array takes with its mips; past it the edge halves.
 pub const MAX_ARRAY_BYTES: u64 = if cfg!(target_arch = "wasm32") { 96 << 20 } else { 384 << 20 };
 /// Mip levels of a 256 texel layer.
@@ -400,12 +402,52 @@ pub struct MaterialLayers {
     pub colour: SceneLayers,
     pub normal: NormalLayers,
     pub surface: SurfaceLayers,
+    /// Tells the picture files apart that take the same places: two scenes with equal
+    /// `MaterialLayers` share the arrays.
+    files: u64,
 }
 
 impl MaterialLayers {
-    /// The layers of `scene`.
+    /// The layers of `scene`, within [`MAX_ARRAYS_BYTES`].
     pub fn of(scene: &Scene3d) -> Self {
-        MaterialLayers { colour: SceneLayers::of(scene), normal: NormalLayers::of(scene), surface: SurfaceLayers::of(scene) }
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut files = DefaultHasher::new();
+        for (key, file) in &scene.image_files {
+            (key, file.stamp(), texels::colour_texel(scene, key) == Texel::Sheer).hash(&mut files);
+        }
+        let files = if scene.image_files.is_empty() { 0 } else { files.finish() };
+        let mut layers = MaterialLayers { colour: SceneLayers::of(scene), normal: NormalLayers::of(scene), surface: SurfaceLayers::of(scene), files };
+        while layers.bytes() > MAX_ARRAYS_BYTES && layers.shrink() {}
+        layers
+    }
+
+    /// Bytes the three arrays take with their mips.
+    pub fn bytes(&self) -> u64 {
+        self.arrays().iter().map(|(edge, layers, _)| texels::array_bytes(*edge, *layers)).sum()
+    }
+
+    /// The edge, the layers and the smallest useful edge of each array.
+    fn arrays(&self) -> [(u32, u32, u32); 3] {
+        let (c, n, s) = (&self.colour, &self.normal, &self.surface);
+        [(c.edge, c.layer_count(), 32), (n.edge, n.layer_count(), 32), (s.edge, s.layer_count(), 32)]
+    }
+
+    /// Halve the edge of the array that takes the most memory; `false` when none can give way.
+    fn shrink(&mut self) -> bool {
+        let sizes = self.arrays().map(|(edge, layers, least)| if edge > least { texels::array_bytes(edge, layers) } else { 0 });
+        let most = sizes.into_iter().max().filter(|m| *m > 0);
+        let edges = [&mut self.colour.edge, &mut self.normal.edge, &mut self.surface.edge];
+        let Some((edge, _)) = edges.into_iter().zip(sizes).find(|(_, s)| Some(*s) == most) else { return false };
+        *edge /= 2;
+        true
+    }
+
+    /// What a render says when its pictures were not drawn in full.
+    fn note(&self, scene: &Scene3d) -> Option<String> {
+        let shown = scene.materials.values().flat_map(|d| [&d.texture, &d.normal_texture, &d.roughness_texture, &d.metallic_texture]);
+        let natural = natural_edge(scene, shown.flatten().map(String::as_str)).min(MAX_EDGE);
+        let drawn = (self.colour.edge.min(self.normal.edge)).min(if self.surface.maps.is_empty() { u32::MAX } else { self.surface.edge });
+        (drawn < natural).then(|| format!("material images are drawn at {drawn} pixels instead of {natural} to fit memory"))
     }
 }
 
@@ -419,6 +461,8 @@ pub struct MaterialTextures {
     pub surfaces: wgpu::Texture,
     /// Group 3 over the arrays and the sampler.
     pub bind_group: wgpu::BindGroup,
+    /// Said when the images are drawn smaller than they are for want of memory.
+    pub note: Option<String>,
 }
 
 impl MaterialTextures {
@@ -427,9 +471,31 @@ impl MaterialTextures {
         Self::with_layers(device, queue, layout, &Scene3d::default(), &MaterialLayers::default())
     }
 
-    /// [`MaterialTextures::new`] with `layers`' images of `scene`.
+    /// [`MaterialTextures::new`] with `layers`' images of `scene`, smaller while the device has no
+    /// room for them.
     pub fn with_layers(device: &wgpu::Device, queue: &wgpu::Queue, layout: &wgpu::BindGroupLayout, scene: &Scene3d, layers: &MaterialLayers) -> Self {
-        let MaterialLayers { colour, normal, surface } = layers;
+        let mut layers = layers.clone();
+        loop {
+            // A browser cannot wait for the answer; there the budget alone keeps the arrays small.
+            #[cfg(not(target_arch = "wasm32"))]
+            let scopes = (device.push_error_scope(wgpu::ErrorFilter::OutOfMemory), device.push_error_scope(wgpu::ErrorFilter::Validation));
+            let made = Self::made(device, queue, layout, scene, &layers);
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                use futures::FutureExt;
+                let (memory, valid) = scopes;
+                // Both answers are there at once; a device may be made inside an executor, where blocking panics.
+                let failed = [valid.pop().now_or_never(), memory.pop().now_or_never()].into_iter().flatten().flatten().next();
+                if failed.is_some() && layers.shrink() {
+                    continue;
+                }
+            }
+            return made;
+        }
+    }
+
+    fn made(device: &wgpu::Device, queue: &wgpu::Queue, layout: &wgpu::BindGroupLayout, scene: &Scene3d, layers: &MaterialLayers) -> Self {
+        let MaterialLayers { colour, normal, surface, .. } = layers;
         let array = |label, format, edge, count, levels: &(dyn Fn(u32) -> Vec<Vec<u8>> + Sync)| {
             texels::upload_array(device, queue, &ArrayShape::new(label, format, edge, count), levels)
         };
@@ -460,7 +526,7 @@ impl MaterialTextures {
                 wgpu::BindGroupEntry { binding: 3, resource: view(2) },
             ],
         });
-        MaterialTextures { texture, normals, surfaces, bind_group }
+        MaterialTextures { texture, normals, surfaces, bind_group, note: layers.note(scene) }
     }
 }
 
@@ -555,6 +621,36 @@ mod tests {
             let t = MaterialTextures::new(&device, &queue, &layout);
             assert_eq!((t.normals.depth_or_array_layers(), t.normals.format(), t.normals.mip_level_count()), (LAYERS, NORMAL_FORMAT, MIP_LEVELS));
         }
+    }
+
+    #[test]
+    fn the_three_arrays_share_one_budget_and_shrink_to_fit() {
+        let picture = cadcraft_doc::arch::ImageFile::of(&ImageRgba::new(1024, 1024, vec![90; 1024 * 1024 * 4])).unwrap();
+        let mut scene = Scene3d::default();
+        for i in 0..55 {
+            let keys = [format!("m{i}"), format!("m{i}:normal"), format!("m{i}:roughness")];
+            keys.iter().for_each(|k| drop(scene.image_files.insert(k.clone(), picture.clone())));
+            let [texture, normal_texture, roughness_texture] = keys.map(Some);
+            scene.materials.insert(format!("m{i}"), MaterialDef { texture, normal_texture, roughness_texture, ..Default::default() });
+        }
+        let mut layers = MaterialLayers::of(&scene);
+        let edges = |l: &MaterialLayers| {
+            [(l.colour.edge(), l.colour.layer_count()), (l.normal.edge(), l.normal.layer_count()), (l.surface.edge, l.surface.layer_count())]
+        };
+        let bytes = |l: &MaterialLayers| edges(l).iter().map(|(e, n)| texels::array_bytes(*e, *n)).sum::<u64>();
+        assert!(bytes(&layers) <= 512 << 20, "{} MiB: {:?}", bytes(&layers) >> 20, edges(&layers));
+        assert!(layers.note(&scene).is_some_and(|n| n.contains("1024")));
+        // A device without room for them gets smaller ones, down to a few texels.
+        let mut last = bytes(&layers);
+        while layers.shrink() {
+            assert!(bytes(&layers) < last);
+            last = bytes(&layers);
+        }
+        assert!(last < 1 << 20);
+        // Another picture under the same name is another array.
+        let first = MaterialLayers::of(&scene);
+        scene.image_files.insert("m0".into(), cadcraft_doc::arch::ImageFile::of(&ImageRgba::new(1024, 1024, vec![200; 1024 * 1024 * 4])).unwrap());
+        assert_ne!(MaterialLayers::of(&scene), first);
     }
 
     #[test]

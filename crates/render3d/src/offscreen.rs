@@ -784,6 +784,11 @@ impl Offscreen {
         self.queue.submit([encoder.finish()]);
     }
 
+    /// What a render says when the scene's images are drawn smaller than they are for want of memory.
+    pub fn texture_note(&self) -> Option<&str> {
+        self.gpu.texture_note()
+    }
+
     /// Read the colour target back as tight RGBA8 rows (sRGB-encoded, as stored). Waits at
     /// most [`READBACK_TIMEOUT`]; a GPU that does not finish is an error, never a hang.
     pub fn read_rgba(&self) -> Result<Vec<u8>, Render3dError> {

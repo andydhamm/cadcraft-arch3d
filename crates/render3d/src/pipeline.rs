@@ -782,6 +782,8 @@ pub struct GpuPipeline {
     pub tex_bind_group: wgpu::BindGroup,
     /// What the arrays hold ([`GpuPipeline::prepare_textures`]).
     layers: MaterialLayers,
+    /// Said when the scene's images are drawn smaller than they are.
+    texture_note: Option<String>,
     /// How many times the array was rebuilt for a scene's textures.
     texture_builds: u64,
     pub uniform: wgpu::Buffer,
@@ -832,6 +834,7 @@ impl GpuPipeline {
             tex_bgl,
             tex_bind_group,
             layers: MaterialLayers::default(),
+            texture_note: None,
             texture_builds: 0,
             uniform,
             bind_group,
@@ -850,10 +853,17 @@ impl GpuPipeline {
         if layers == self.layers {
             return false;
         }
-        self.tex_bind_group = crate::textures::MaterialTextures::with_layers(device, queue, &self.tex_bgl, scene, &layers).bind_group;
+        let made = crate::textures::MaterialTextures::with_layers(device, queue, &self.tex_bgl, scene, &layers);
+        self.tex_bind_group = made.bind_group;
+        self.texture_note = made.note;
         self.layers = layers;
         self.texture_builds += 1;
         true
+    }
+
+    /// What a render says when the scene's images are drawn smaller than they are for want of memory.
+    pub fn texture_note(&self) -> Option<&str> {
+        self.texture_note.as_deref()
     }
 
     /// The scene texture layers the array holds.
