@@ -375,6 +375,8 @@ pub struct Pane3d {
     escaped: bool,
     /// Height of the active level's floor plane, in drawing units.
     floor_z: f64,
+    /// The rooms of the active level whose floor is off the level's (all on level 0 here), for the pointer.
+    floors: cadcraft_doc::ArchModel,
     /// Pixels per point of the last frame the pane drew.
     ppp: f32,
     /// Where a click landed while a library item was armed (panel point), until [`apply_pick`] takes it.
@@ -390,7 +392,7 @@ pub struct Pane3d {
 pub type State = Pane3d;
 
 /// The plan point under the panel point `pos`: where the pointer's ray meets the active level's
-/// floor plane. `None` when the pane has not been drawn, `pos` is outside it, or the ray points
+/// floor, in a sunken or raised room the floor of that room. `None` when the pane has not been drawn, `pos` is outside it, or the ray points
 /// at the sky (parallel to the plane or away from it).
 pub fn floor_point(st: &State, pos: egui::Pos2) -> Option<[f64; 2]> {
     let rect = st.last_rect.filter(|r| r.contains(pos))?;
@@ -400,12 +402,17 @@ pub fn floor_point(st: &State, pos: egui::Pos2) -> Option<[f64; 2]> {
     if !(d.z.abs() > 1e-9) {
         return None;
     }
-    let t = (st.floor_z - o.z) / d.z;
-    if !t.is_finite() || t <= 0.0 {
-        return None;
-    }
-    let (x, y) = (o.x + t * d.x, o.y + t * d.y);
-    (x.is_finite() && y.is_finite()).then_some([x, y])
+    // Where the ray meets the floor plane `offset` above the level's.
+    let meet = |offset: f64| {
+        let t = (st.floor_z + offset - o.z) / d.z;
+        let p = cadcraft_geom::Vec2::new(o.x + t * d.x, o.y + t * d.y);
+        (t > 0.0 && p.is_finite()).then_some((t, p))
+    };
+    // The nearest floor that is really at the height it is met at; rooms may be off the level's.
+    let offset_at = |p| cadcraft_arch::ceiling::room_at_point(&st.floors, 0, p).map_or(0.0, cadcraft_arch::floor::room_offset);
+    let heights = std::iter::once(0.0).chain(st.floors.rooms.iter().map(cadcraft_arch::floor::room_offset));
+    let real = heights.filter_map(|h| meet(h).filter(|(_, p)| offset_at(*p) == h));
+    real.min_by(|a, b| a.0.total_cmp(&b.0)).or_else(|| meet(0.0)).map(|(_, p)| [p.x, p.y])
 }
 
 /// The painter tools of the pane.
@@ -535,6 +542,7 @@ impl Pane3d {
             click: None,
             escaped: false,
             floor_z: 0.0,
+            floors: cadcraft_doc::ArchModel::default(),
             ppp: 1.0,
             drop: None,
             blank: false,
@@ -661,6 +669,8 @@ impl Pane3d {
         self.sun_angles = m.sun_angles.iter().map(|a| a.name.clone()).collect();
         self.plan_level = m.plan_level;
         self.floor_z = m.level(m.plan_level.unwrap_or(0)).map_or(0.0, |l| l.elevation);
+        let uneven = |r: &&cadcraft_doc::arch::Room| r.level == m.plan_level.unwrap_or(0) && cadcraft_arch::floor::room_offset(r) != 0.0;
+        self.floors.rooms = m.rooms.iter().filter(uneven).map(|r| cadcraft_doc::arch::Room { level: 0, ..r.clone() }).collect();
         let backdrop = self.view.look.backdrop.as_ref().or(m.backdrop.as_ref());
         self.moon_dir = if matches!(backdrop, Some(cadcraft_doc::arch::Backdrop::Hdri { .. })) {
             None
@@ -1263,6 +1273,7 @@ impl Pane3d {
                 self.plan_level = None;
                 self.sun_angles.clear();
                 self.floor_z = 0.0;
+                self.floors.rooms.clear();
                 self.default_sky = false;
                 self.lighting = cadcraft_render3d::Lighting::default();
                 self.lighting_inputs = None;
@@ -7097,6 +7108,24 @@ mod tests {
         let f = s.doc().expect("doc").arch.furnishings.last().expect("placed").at;
         assert!((f[0] - p[0]).abs() < 1e-3 && (f[1] - p[1]).abs() < 1e-3, "placed at {f:?}, floor point {p:?}");
         assert!(pane.armed.is_none() && !s.prompting());
+    }
+
+    #[test]
+    fn the_pointer_meets_the_floor_of_a_sunken_room() {
+        let (mut pane, _) = drop_setup();
+        let at = egui::pos2(500.0, 600.0);
+        let level = floor_point(&pane, at).expect("the level's floor");
+        let around = |p: [f64; 2], r: f64| [(-r, -r), (r, -r), (r, r), (-r, r)].map(|(x, y)| cadcraft_geom::Vec2::new(p[0] + x, p[1] + y)).to_vec();
+        let mut m = cadcraft_doc::ArchModel::default();
+        m.push_room(cadcraft_doc::arch::Room { polygon: around(level, 50.0), floor_height: Some(-0.5), ..Default::default() });
+        pane.refresh_look(&m);
+        let sunk = floor_point(&pane, at).expect("the sunken floor");
+        let past = (sunk[0] - level[0]).hypot(sunk[1] - level[1]);
+        assert!(past > 0.1, "the ray goes on to the lower floor: {level:?} {sunk:?}");
+        // Pointing at the level floor beside the room still meets that.
+        m.rooms[0].polygon = around([level[0] + 100.0, level[1]], 1.0);
+        pane.refresh_look(&m);
+        assert_eq!(floor_point(&pane, at), Some(level));
     }
 
     #[test]

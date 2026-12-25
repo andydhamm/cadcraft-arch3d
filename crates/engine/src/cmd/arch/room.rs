@@ -1515,6 +1515,78 @@ mod tests {
         assert_eq!(r["interiorArea"].as_f64().unwrap(), 9.0);
     }
 
+    fn refusal(s: &mut Session, p: Value) -> String {
+        let before = s.doc().unwrap().arch.clone();
+        let e = s.execute("room", &p).unwrap_err().to_string();
+        assert_eq!(s.doc().unwrap().arch, before, "a refused edit changes nothing");
+        e
+    }
+
+    /// A 10 x 4 m house: a living room (r0) and a kitchen (r1) with a door (o0) between them.
+    fn two_room_house() -> Session {
+        let mut s = new_session();
+        s.execute("wall", &json!({ "points": [[0, 0], [10, 0], [10, 4], [0, 4], [0, 0]], "thickness": 0.2, "exterior": true })).unwrap();
+        s.execute("wall", &json!({ "points": [[5, 0], [5, 4]], "thickness": 0.1 })).unwrap();
+        s.execute("door", &json!({ "wall": "w4", "offset": 2, "width": 0.9, "height": 2.0 })).unwrap();
+        for (name, x0, x1) in [("Living", 0.1, 4.95), ("Kitchen", 5.05, 9.9)] {
+            let points = json!([[x0, 0.1], [x1, 0.1], [x1, 3.9], [x0, 3.9], [x0, 0.1]]);
+            s.execute("room", &json!({ "points": points, "name": name })).unwrap();
+        }
+        s
+    }
+
+    #[test]
+    fn a_sunken_room_builds_lower_and_one_undo_brings_it_back() {
+        let mut s = two_room_house();
+        let digest = |s: &Session| cadcraft_arch3d::Scene3d::build(&s.doc().unwrap().arch).digest();
+        let level = digest(&s);
+        s.execute("room", &json!({ "id": "r0", "floor": -0.4 })).unwrap();
+        assert!(cadcraft_arch3d::Scene3d::build(&s.doc().unwrap().arch).bounds.min[2] < -0.69, "the slab goes down");
+        let row = s.execute("arch.inspect", &json!({ "rooms": true })).unwrap();
+        assert_eq!(row["rooms"][0]["floorHeight"], -0.4);
+        assert!(row["rooms"][1].get("floorHeight").is_none());
+        s.undo().unwrap();
+        assert_eq!(digest(&s), level);
+        assert_eq!(s.doc().unwrap().arch.rooms[0].floor_height, None);
+        // A new room takes a height below the level's floor too.
+        let ring = json!([[20, 0], [24, 0], [24, 4], [20, 4], [20, 0]]);
+        s.execute("room", &json!({ "points": ring, "type": "garage", "floor": -0.15 })).unwrap();
+        assert_eq!(s.doc().unwrap().arch.rooms.last().unwrap().floor_height, Some(-0.15));
+    }
+
+    #[test]
+    fn a_floor_height_that_cannot_be_built_is_refused_with_the_reason() {
+        let mut s = two_room_house();
+        let e = refusal(&mut s, json!({ "id": "r0", "floor": 2.4 }));
+        assert!(e.contains("must be below the room's ceiling at 2.40 m"), "{e}");
+        let e = refusal(&mut s, json!({ "id": "r0", "floor": -3.5 }));
+        assert!(e.contains("from -3 to 3 m"), "{e}");
+        let e = refusal(&mut s, json!({ "id": "r0", "floor": "deep" }));
+        assert!(e.contains("negative for a sunken room"), "{e}");
+        let e = refusal(&mut s, json!({ "id": "r0", "type": "deck", "floor": -0.2 }));
+        assert!(e.contains("no floor height of their own"), "{e}");
+        // 2.0 m of door and its allowance fit under 2.4 m on a floor 0.2 up, not on one 0.5 up.
+        let e = refusal(&mut s, json!({ "id": "r0", "floor": 0.5 }));
+        assert!(e.contains("door o0 would reach over the top of its wall"), "{e}");
+        s.execute("room", &json!({ "id": "r0", "floor": 0.2 })).unwrap();
+        // The ceiling cannot come down to the floor either, and a rename is never checked.
+        let e = refusal(&mut s, json!({ "id": "r0", "ceiling": 0.2 }));
+        assert!(e.contains("must be below"), "{e}");
+        s.doc_mut().unwrap().arch.rooms[0].floor_height = Some(9.0);
+        s.execute("room", &json!({ "id": "r0", "name": "Hall" })).unwrap();
+    }
+
+    #[test]
+    fn the_camera_and_the_counter_heights_follow_the_floor() {
+        let mut s = two_room_house();
+        s.execute("room", &json!({ "id": "r0", "floor": -0.4 })).unwrap();
+        s.execute("cabinet", &json!({ "kind": "base", "at": [2.0, 3.9], "rotation": 180 })).unwrap();
+        s.execute("cabinet", &json!({ "kind": "base", "at": [7.0, 3.9], "rotation": 180 })).unwrap();
+        let out = s.execute("arch.inspect", &json!({ "cabinets": true })).unwrap();
+        let top = |i: usize| out["cabinets"][i]["counterTop"].as_f64().unwrap();
+        assert!((top(1) - top(0) - 0.4).abs() < 1e-9, "{} {}", top(0), top(1));
+    }
+
     /// Editing a room's properties does not change its polygon, level, or holes.
     #[test]
     fn room_edit_preserves_geometry() {

@@ -315,6 +315,28 @@ cargo run -q -p cadcraft-cli -- convert examples/apartment.dxf apartment.glb
 The **Detection Review** panel (Architecture > Detection Review) lets you inspect, check and accept candidates
 interactively.
 
+## Sunken and raised rooms
+
+A room's floor can be off its level's floor. Set **Floor height** in Properties, or `floor` on the `room` command, in
+metres above the level's floor: `room {"id": "r0", "floor": -0.4}` makes a sunken living room and
+`room {"id": "r0", "floor": 0.2}` a raised one. `"floor": null` puts it back.
+
+- The floor is built at that height with its finish. The walls round a sunken room reach down to it, a raised floor is
+  solid down to the level's structure, and where two rooms meet at a room divider the step has a face.
+- A door stands on the higher of the two floors it joins, and an outside door on the floor of its room. Windows, niches,
+  soffits, beams and the ceiling stay where they are: they are measured from the level's floor.
+- Furnishings, cabinets, counters, fixtures, outlets, posts, railings, wall and floor lights, base and chair moldings
+  stand on the room's own floor. A post keeps its top.
+- The plan draws a line where the floor steps, across the doorway or along the divider, and a room label that shows the
+  ceiling height shows the floor height too.
+- Over another room, a sunken floor hangs into it as a closed box: the ceiling below comes down to its underside and the
+  walls below stop there.
+- Stairs still run from level floor to level floor.
+
+The height must be between -3 and 3 m and below the ceiling. It is refused on a porch, a deck (which has its own height)
+and an Open Below room, where it would leave less than 1 m in a room below, and where a door raised with the floor would
+not fit under the top of its wall.
+
 ## Ceilings and foundations
 
 Ceilings are built from the room's rough underlying level, then optionally trimmed by a finish stack. Use
