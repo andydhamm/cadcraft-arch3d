@@ -79,12 +79,16 @@ fn delete_walls(s: &mut Session, ids: &[ArchId]) -> Result<Value> {
     let gone = with_ceilings(s, |d| {
         let mut levels: Vec<u32> = d.arch.roofs.iter().map(|r| r.level).collect();
         levels.retain(|l| ids.iter().any(|id| outside_walls(&d.arch, *l).0.contains(id)));
+        let stood: Vec<ArchId> = cadcraft_arch::dormer::standing_in(&d.arch).iter().map(|b| b.id).collect();
         let gone = d.arch.remove_walls(ids);
         levels.retain(|l| {
             let (standing, outline) = outside_walls(&d.arch, *l);
             standing.is_subset(&outline)
         });
         refresh_auto_roofs_on(d, |l| levels.contains(&l));
+        // A dormer goes with the roof it stood in.
+        let roofed: Vec<u32> = d.arch.roofs.iter().map(|r| r.level).collect();
+        d.arch.dormers.retain(|x| !stood.contains(&x.id) || roofed.contains(&x.level));
         gone
     })?;
     let list = |ids: &[ArchId], label: fn(ArchId) -> String| ids.iter().map(|id| label(*id)).collect::<Vec<_>>();

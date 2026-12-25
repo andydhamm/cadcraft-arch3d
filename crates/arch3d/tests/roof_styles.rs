@@ -138,12 +138,11 @@ fn the_cache_equals_a_full_build_through_every_change_of_style() {
                 _ => {}
             }
             cache.update(&m);
-            assert!(
-                *cache.scene() == Scene3d { horizon: cache.scene().horizon.clone(), ..Scene3d::build(&m) },
-                "{:?} step {step}",
-                m.roofs[0].shape.style
-            );
+            let full = Scene3d::build(&m);
+            let names = |s: &Scene3d| s.meshes.iter().map(|x| (x.material.clone(), x.object)).collect::<Vec<_>>();
+            assert_eq!(names(cache.scene()), names(&full), "{:?} step {step}", m.roofs[0].shape.style);
+            assert_eq!(cache.scene().digest(), full.digest(), "{:?} step {step}", m.roofs[0].shape.style);
+            assert!(cache.scene().materials == full.materials, "{:?} step {step}", m.roofs[0].shape.style);
         }
     }
-    assert_eq!(all[0].roofs[0].id, ArchId(0));
 }

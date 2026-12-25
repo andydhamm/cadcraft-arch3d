@@ -164,7 +164,7 @@ impl ViewFilter {
         let mut s: Scene3d = scene.clone();
         if let Some(l) = self.levels {
             s.meshes.retain(|m| {
-                if matches!(crate::probe::part_of(m), "roof" | "ceiling") {
+                if matches!(crate::probe::part_of(m), "roof" | "ceiling" | "dormer") {
                     return false;
                 }
                 // A mesh with no level (NaN) is kept.

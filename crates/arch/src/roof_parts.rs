@@ -9,6 +9,8 @@ use cadcraft_doc::ArchModel;
 use cadcraft_doc::arch::{PlanePart, Roof, RoofPlane};
 use cadcraft_geom::Vec2;
 
+use crate::dormer::standing_in;
+
 /// The straight strips of `plane`, from its eave up: itself when it has no profile, none when its
 /// profile or base edge is unusable. Each strip's base edge is its own lower line, as long as the strip.
 pub fn strips(plane: &RoofPlane) -> Vec<RoofPlane> {
@@ -130,10 +132,29 @@ pub fn straight(model: &ArchModel) -> Cow<'_, ArchModel> {
     Cow::Owned(out)
 }
 
-/// The roofs of `level` as a ceiling under them follows them.
+/// The roofs of `level` as a ceiling under them follows them: straight planes, open where a dormer
+/// stands, with the dormer's own roof over the opening.
 pub fn ceiling_roofs(model: &ArchModel, level: u32) -> Vec<Roof> {
     let on = model.roofs.iter().filter(|r| r.level == level);
-    on.map(|r| Roof { planes: r.planes.iter().flat_map(strips).collect(), ..r.clone() }).collect()
+    let mut roofs: Vec<Roof> = on.cloned().collect();
+    for b in standing_in(model) {
+        let Some(r) = roofs.iter_mut().find(|r| r.id == b.roof) else { continue };
+        if let Some(p) = r.planes.get_mut(b.plane) {
+            p.ring = with_hole(&p.ring, &b.inside);
+        }
+        r.planes.extend(b.ceiling_planes());
+    }
+    for r in &mut roofs {
+        r.planes = r.planes.iter().flat_map(strips).collect();
+    }
+    roofs
+}
+
+/// `ring` with the hole `inner` in it, as one ring: by even and odd crossings, as the ceilings read
+/// theirs, the path out to the hole and back cancels.
+fn with_hole(ring: &[Vec2], inner: &[Vec2]) -> Vec<Vec2> {
+    let (Some(a), Some(b)) = (ring.first(), inner.first()) else { return ring.to_vec() };
+    ring.iter().chain([a]).chain(inner).chain([b]).copied().collect()
 }
 
 #[cfg(test)]

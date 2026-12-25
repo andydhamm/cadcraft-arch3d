@@ -12,7 +12,7 @@ use cadcraft_doc::arch::{RoofPlane, RoofProfile};
 use cadcraft_geom::Vec2;
 
 use crate::mesh::{Mesh, triangulate_simple};
-use crate::planar::{push_between, underside_plane};
+use crate::planar::{PlaneZ, push_between, underside_plane};
 
 /// Bends closer than this (metres) are one.
 const SAME: f64 = 1e-6;
@@ -214,11 +214,40 @@ impl Skin<'_> {
             let n = [out.x as f32, out.y as f32, 0.0];
             // Along an eave the texture runs with it; along a rake, across.
             let u = |p: Vec2| if (b - a).normalized().dot(dir).abs() > 0.5 { p.dot(dir) } else { p.dot(dir.perp()) };
-            let quad = [(a, za[0]), (b, zb[0]), (b, zb[1]), (a, za[1])];
-            let [i, j, k, l] = quad.map(|(p, z)| self.vertex(p, z, n, [u(p), z]));
-            self.mesh.indices.extend([i, j, k, i, k, l]);
+            // Where the top lies on the underside the face ends in a point, or is not there.
+            let (flat_a, flat_b) = (za[1] - za[0] < 1e-9, zb[1] - zb[0] < 1e-9);
+            let mut face = vec![(a, za[0]), (b, zb[0])];
+            face.extend((!flat_b).then_some((b, zb[1])));
+            face.extend((!flat_a).then_some((a, za[1])));
+            let face: Vec<u32> = face.into_iter().map(|(p, z)| self.vertex(p, z, n, [u(p), z])).collect();
+            match face.as_slice() {
+                [i, j, k] => self.mesh.indices.extend([i, j, k]),
+                [i, j, k, l] => self.mesh.indices.extend([i, j, k, i, k, l]),
+                _ => {}
+            }
         }
     }
+}
+
+/// One closed solid of `pieces`, each a ring between two planes, that share their borders: no faces are left
+/// between them. `None` when a number is not finite or nothing has a volume.
+pub(crate) fn merged(pieces: &[(Vec<Vec2>, PlaneZ, PlaneZ)], material: &str, id: ArchId) -> Option<Mesh> {
+    let mut mesh = Mesh::new(material, id);
+    let mut skin = Skin { mesh: &mut mesh, borders: HashMap::new(), order: Vec::new() };
+    let up = |z: &PlaneZ, sign: f64| {
+        let n = (z.a * z.a + z.b * z.b + 1.0).sqrt() * sign;
+        [(-z.a / n) as f32, (-z.b / n) as f32, (1.0 / n) as f32]
+    };
+    for (ring, under, top) in pieces {
+        let corner = |p: &Vec2| {
+            let zb = under.z_at(*p);
+            Corner { at: *p, z: [zb, top.z_at(*p).max(zb)], normal: [up(under, -1.0), up(top, 1.0)], uv: [[p.x, p.y]; 2] }
+        };
+        let corners: Vec<Corner> = cadcraft_arch::poly::ensure_ccw(ring).iter().map(corner).collect();
+        skin.strip(&corners);
+    }
+    skin.sides(Vec2::new(1.0, 0.0));
+    (!mesh.indices.is_empty() && mesh.positions.iter().flatten().all(|v| v.is_finite())).then_some(mesh)
 }
 
 /// Whether a fan from the first point of the counter-clockwise `ring` covers it without folding.

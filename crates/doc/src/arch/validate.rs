@@ -46,6 +46,7 @@ impl ArchModel {
         self.repair_floor_heights(&mut messages);
         self.check_rooms(&mut messages);
         self.check_roofs(&mut messages);
+        self.check_dormers(&mut messages);
         self.check_stairs(&mut messages);
         self.check_railings(&mut messages);
         self.check_cameras(&mut messages);
@@ -430,6 +431,7 @@ impl ArchModel {
                 self.stale_next_id("next_opening_id", self.next_opening_id, self.openings.iter().map(|x| x.id.0).max()),
                 self.stale_next_id("next_room_id", self.next_room_id, self.rooms.iter().map(|x| x.id.0).max()),
                 self.stale_next_id("next_roof_id", self.next_roof_id, self.roofs.iter().map(|x| x.id.0).max()),
+                self.stale_next_id("next_dormer_id", self.next_dormer_id, self.dormers.iter().map(|x| x.id.0).max()),
                 self.stale_next_id("next_stair_id", self.next_stair_id, self.stairs.iter().map(|x| x.id.0).max()),
                 self.stale_next_id("next_railing_id", self.next_railing_id, self.railings.iter().map(|x| x.id.0).max()),
                 self.stale_next_id("next_view_id", self.next_view_id, self.views.iter().map(|x| x.id.0).max()),

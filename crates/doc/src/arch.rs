@@ -15,6 +15,7 @@ pub mod ceiling;
 pub mod countertop;
 pub mod curve;
 pub mod detail;
+pub mod dormer;
 pub mod electrical;
 pub mod finish;
 pub mod foundation;
@@ -42,6 +43,7 @@ pub use casework::*;
 pub use ceiling::*;
 pub use countertop::*;
 pub use detail::*;
+pub use dormer::*;
 pub use electrical::*;
 pub use finish::*;
 pub use foundation::*;
@@ -193,6 +195,7 @@ pub fn part_handle(id: ArchId, part: &str) -> Handle {
         "fixture" => fixture_handle(id),
         "column" => post_handle(id),
         "girder" => beam_handle(id),
+        "dormer" => dormer_handle(id),
         _ => arch_handle(id),
     }
 }
@@ -351,6 +354,8 @@ pub enum ArchKind {
     Post,
     /// A beam (`bm{n}`).
     Beam,
+    /// A dormer or a skylight (`dm{n}`).
+    Dormer,
 }
 
 impl ArchKind {
@@ -371,6 +376,7 @@ impl ArchKind {
             "fixture" => ArchKind::Fixture,
             "column" => ArchKind::Post,
             "girder" => ArchKind::Beam,
+            "dormer" => ArchKind::Dormer,
             _ => ArchKind::Wall,
         }
     }
@@ -395,6 +401,7 @@ impl ArchKind {
             ArchKind::Fixture => "fixture",
             ArchKind::Post => "post",
             ArchKind::Beam => "beam",
+            ArchKind::Dormer => "dormer",
         }
     }
 
@@ -418,6 +425,7 @@ impl ArchKind {
             ArchKind::Fixture => fixture_handle(id),
             ArchKind::Post => post_handle(id),
             ArchKind::Beam => beam_handle(id),
+            ArchKind::Dormer => dormer_handle(id),
         }
     }
 
@@ -441,6 +449,7 @@ impl ArchKind {
             ArchKind::Fixture => fixture_label(id),
             ArchKind::Post => post_label(id),
             ArchKind::Beam => beam_label(id),
+            ArchKind::Dormer => dormer_label(id),
         }
     }
 }
@@ -2230,6 +2239,11 @@ pub struct ArchModel {
     pub beams: Vec<Beam>,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub next_beam_id: u32,
+    // Dormers and skylights, skipped when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dormers: Vec<Dormer>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub next_dormer_id: u32,
     // Phase 18: countertops, backsplashes and molding lines, skipped when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub countertops: Vec<Countertop>,
@@ -2317,6 +2331,8 @@ impl Default for ArchModel {
             next_post_id: 0,
             beams: Vec::new(),
             next_beam_id: 0,
+            dormers: Vec::new(),
+            next_dormer_id: 0,
             countertops: Vec::new(),
             next_countertop_id: 0,
             backsplashes: Vec::new(),
@@ -2450,6 +2466,7 @@ impl ArchModel {
             && self.foundations.is_empty()
             && self.posts.is_empty()
             && self.beams.is_empty()
+            && self.dormers.is_empty()
             && self.countertops.is_empty()
             && self.backsplashes.is_empty()
             && self.molding_lines.is_empty()

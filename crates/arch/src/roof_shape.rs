@@ -435,7 +435,7 @@ pub(crate) fn clip(ring: &[Vec2], side: impl Fn(Vec2) -> f64) -> Vec<Vec2> {
 }
 
 /// `ring` without repeated points; empty when nothing with an area is left.
-pub(crate) fn clean(mut ring: Vec<Vec2>) -> Vec<Vec2> {
+pub fn clean(mut ring: Vec<Vec2>) -> Vec<Vec2> {
     ring.dedup_by(|a, b| a.near(*b, 1e-9));
     while ring.len() > 1 && ring.first().zip(ring.last()).is_some_and(|(a, b)| a.near(*b, 1e-9)) {
         ring.pop();
@@ -643,7 +643,7 @@ fn plane_edges(outline: &Footprint, planes: &[RoofPlane]) -> Vec<RoofEdge> {
 }
 
 /// The kind and heights of the border `a`-`b` between `p` and `q`; `None` inside one flat surface.
-fn edge_between(p: &RoofPlane, q: &RoofPlane, a: Vec2, b: Vec2) -> Option<RoofEdge> {
+pub(crate) fn edge_between(p: &RoofPlane, q: &RoofPlane, a: Vec2, b: Vec2) -> Option<RoofEdge> {
     let mid = (a + b) * 0.5;
     let (zp, zq) = (underside_z_of(p, mid)?, underside_z_of(q, mid)?);
     let lower = |v: Vec2| Some(underside_z_of(p, v)?.min(underside_z_of(q, v)?));

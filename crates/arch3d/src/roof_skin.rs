@@ -13,6 +13,10 @@ use crate::{MaterialDef, Scene3d, paint};
 
 /// A parapet or the upright gable of a Dutch gable.
 pub(crate) const ROOF_WALL: &str = "wall-roof";
+/// The walls of a dormer.
+pub(crate) const DORMER_WALL: &str = "wall-dormer";
+/// The roof of a dormer.
+pub(crate) const DORMER_ROOF: &str = "roof-dormer";
 /// The capping of a parapet.
 pub(crate) const CAP: &str = "fascia-cap";
 
@@ -68,13 +72,15 @@ impl Skin {
 /// The definition of the mesh name `name`, when it carries a covering.
 fn definition(model: &ArchModel, name: &str) -> Option<MaterialDef> {
     let (base, rest) = name.split_once(':')?;
-    if base != ROOF_WALL {
-        return None;
-    }
+    let plain = match base {
+        ROOF_WALL | DORMER_WALL => MaterialDef { base_color: [0.8, 0.78, 0.74, 1.0], roughness: 0.9, ..Default::default() },
+        DORMER_ROOF => MaterialDef { base_color: [0.35, 0.3, 0.28, 1.0], roughness: 0.95, ..Default::default() },
+        _ => return None,
+    };
     let (key, tint) = rest.split_once('|').unwrap_or((rest, ""));
     let mut def = match MaterialRef::parse(key) {
         Some(m) => paint::ref_def(model, &m),
-        None => MaterialDef { base_color: [0.8, 0.78, 0.74, 1.0], roughness: 0.9, ..Default::default() },
+        None => plain,
     };
     if let Some(MaterialRef::Colour(t)) = MaterialRef::parse(&format!("#{tint}")) {
         let l = crate::rgb_to_linear(t);
@@ -125,6 +131,11 @@ fn image_of(model: &ArchModel, key: &str) -> Option<ImageRgba> {
         return patterns.clone().find(|p| crate::texture_pattern::pattern_key(p) == hash).map(crate::texture_pattern::pattern_image);
     }
     model.images.get(key.strip_prefix("item:").unwrap_or(key)).cloned()
+}
+
+/// Whether the lower-case material `m` is part of a dormer or a skylight.
+pub(crate) fn is_dormer(m: &str) -> bool {
+    m.starts_with(DORMER_WALL) || m.starts_with(DORMER_ROOF) || (m.starts_with("window-") && m.ends_with("-dormer"))
 }
 
 /// Whether the lower-case material `m` is the upright part of a roof.

@@ -18,6 +18,7 @@ pub(crate) mod ceiling;
 pub mod countertop;
 pub(crate) mod deck_frame;
 pub mod door_hardware;
+mod dormer;
 pub mod edges;
 pub mod electrical;
 pub mod finish;

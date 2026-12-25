@@ -141,8 +141,13 @@ pub(super) fn apply(s: &mut Session, plan: &Plan, m: &Mat3, copy: bool) -> Resul
     let walls: Vec<ArchId> = plan.whole.iter().filter(|(kind, _)| *kind == "wall").map(|(_, id)| *id).collect();
     let moved = (!copy && !walls.is_empty()).then_some((walls.as_slice(), m));
     change_walls(s, moved, |model| {
-        let (along, roofs) = if copy { Default::default() } else { goes_with_walls(model, &walls) };
+        let (mut along, roofs) = if copy { Default::default() } else { goes_with_walls(model, &walls) };
+        // A roof takes the dormers standing in it.
+        let going = |id: ArchId| roofs.contains(&id) || plan.names(("roof", id));
+        let on_top = cadcraft_arch::dormer::standing_in(model).into_iter().filter(|b| going(b.roof)).map(|b| ("dormer", b.id));
+        along.extend(on_top.filter(|o| !plan.names(*o)));
         let objs: Vec<ObjectId> = plan.whole.iter().chain(&along).copied().collect();
+        let stood: Vec<ArchId> = cadcraft_arch::dormer::standing_in(model).iter().map(|b| b.id).collect();
         let mut done = model.transform_objects(&objs, &by, copy);
         // Moved with all its walls, an automatic roof is still the automatic one.
         model.roofs.iter_mut().filter(|r| roofs.contains(&r.id)).for_each(|r| r.hand_edited = false);
@@ -157,8 +162,27 @@ pub(super) fn apply(s: &mut Session, plan: &Plan, m: &Mat3, copy: bool) -> Resul
         }
         done.made.extend(slid);
         within_limits(model)?;
+        dormers_stand(model, plan, (&stood, &done), copy)?;
         Ok(done)
     })
+}
+
+/// Refuse a move or a copy that takes a dormer by itself to where it cannot stand, or onto one of those
+/// that `stood` before.
+fn dormers_stand(model: &ArchModel, plan: &Plan, (stood, done): (&[ArchId], &Placed), copy: bool) -> Result<()> {
+    if plan.whole.iter().any(|(kind, _)| matches!(*kind, "wall" | "roof")) {
+        return Ok(());
+    }
+    let now: Vec<ArchId> = done.made.iter().filter(|((kind, _), _)| *kind == "dormer").map(|(_, (_, id))| *id).collect();
+    if now.is_empty() {
+        return Ok(());
+    }
+    for (id, built) in cadcraft_arch::dormer::resolve(model) {
+        if let (true, Err(e)) = (now.contains(&id) || stood.contains(&id), built) {
+            return Err(bad(if copy { "copy" } else { "move" }, format!("{}: {e}", cadcraft_doc::arch::dormer_label(id))));
+        }
+    }
+    Ok(())
 }
 
 /// What stands on `walls` and goes where they go: the drawn trays of the rooms between them, and the automatic
@@ -288,6 +312,7 @@ fn within_limits(m: &ArchModel) -> Result<()> {
         ("openings", m.openings.len(), limits::MAX_OPENINGS),
         ("rooms", m.rooms.len(), limits::MAX_ROOMS),
         ("roofs", m.roofs.len(), limits::MAX_ROOFS),
+        ("dormers", m.dormers.len(), limits::MAX_DORMERS),
         ("stairs", m.stairs.len(), limits::MAX_STAIRS),
         ("railings", m.railings.len(), limits::MAX_RAILINGS),
         ("cabinets", m.cabinets.len(), limits::MAX_CABINETS),

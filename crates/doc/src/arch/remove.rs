@@ -25,7 +25,7 @@ pub struct ArchObject {
 type Kind = (fn(Handle) -> bool, u64, &'static str, fn(ArchId) -> String);
 
 /// Every kind but walls and the terrain: its handle test, range offset, name and label.
-const KINDS: [Kind; 21] = [
+const KINDS: [Kind; 22] = [
     (a::is_opening_handle, a::OPENING_HANDLE_OFFSET, "opening", a::opening_label),
     (a::is_room_handle, a::ROOM_HANDLE_OFFSET, "room", a::room_label),
     (a::is_roof_handle, a::ROOF_HANDLE_OFFSET, "roof", a::roof_label),
@@ -44,6 +44,7 @@ const KINDS: [Kind; 21] = [
     (a::is_foundation_handle, a::FOUNDATION_HANDLE_OFFSET, "foundation", a::foundation_label),
     (a::is_post_handle, a::POST_HANDLE_OFFSET, "post", a::post_label),
     (a::is_beam_handle, a::BEAM_HANDLE_OFFSET, "beam", a::beam_label),
+    (a::is_dormer_handle, a::DORMER_HANDLE_OFFSET, "dormer", a::dormer_label),
     (a::is_countertop_handle, a::COUNTERTOP_HANDLE_OFFSET, "countertop", a::countertop_label),
     (a::is_backsplash_handle, a::BACKSPLASH_HANDLE_OFFSET, "backsplash", a::backsplash_label),
     (a::is_molding_line_handle, a::MOLDING_LINE_HANDLE_OFFSET, "moldingline", a::molding_line_label),
@@ -124,6 +125,7 @@ impl ArchModel {
             "foundation" => self.foundation(id).map(|x| x.layer.as_str()),
             "post" => self.post(id).map(|x| x.layer.as_str()),
             "beam" => self.beam(id).map(|x| x.layer.as_str()),
+            "dormer" => self.dormer(id).map(|x| x.layer.as_str()),
             "countertop" => self.countertop(id).map(|x| x.layer.as_str()),
             "backsplash" => self.backsplash(id).map(|x| x.layer.as_str()),
             "moldingline" => self.molding_line(id).map(|x| x.layer.as_str()),
@@ -193,8 +195,13 @@ impl ArchModel {
         true
     }
 
-    /// Remove a roof by id, with its paint. Returns true if it was found.
+    /// Remove a roof by id, with its paint and the dormers in it. Returns true if it was found.
     pub fn remove_roof(&mut self, id: ArchId) -> bool {
+        let over = |r: &a::Roof, d: &a::Dormer| r.level == d.level && r.planes.iter().any(|p| cadcraft_geom::point_in_polygon(&p.ring, d.at));
+        let (gone, rest): (Vec<_>, Vec<_>) = self.roofs.iter().partition(|r| r.id == id);
+        let lost: Vec<ArchId> =
+            self.dormers.iter().filter(|d| gone.iter().any(|r| over(r, d)) && !rest.iter().any(|r| over(r, d))).map(|d| d.id).collect();
+        self.dormers.retain(|d| !lost.contains(&d.id));
         self.drop_paint(&Surface::Roof(id).key());
         !take(&mut self.roofs, |r| r.id, |r| r.id == id).is_empty()
     }

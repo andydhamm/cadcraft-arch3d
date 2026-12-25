@@ -9,6 +9,7 @@ use crate::mesh::Mesh;
 use crate::planar::{PlaneZ, push_between, split_by_level, underside_plane};
 use crate::roof_skin::{CAP, ROOF_WALL, Skin};
 use crate::roof_solid;
+use cadcraft_arch::dormer::Built;
 use cadcraft_arch::roof_shape::{gable_faces, shared};
 use cadcraft_doc::ArchId;
 use cadcraft_doc::arch::{PlanePart, Roof, RoofPlane};
@@ -400,11 +401,12 @@ const EDGE_BOARD: f64 = 0.03;
 /// `plane.fascia_depth` / `plane.soffit_depth`, defaulting to 0.1 m when zero.
 /// Degenerate or non-finite planes are silently skipped.
 pub fn roof_meshes(roof: &Roof, eave_z: f64) -> Vec<Mesh> {
-    roof_meshes_with(roof, eave_z, &Skin::default())
+    roof_meshes_with(roof, eave_z, &Skin::default(), &[])
 }
 
-/// [`roof_meshes`] with what the wall below is covered with, for parapets and upright gables.
-pub(crate) fn roof_meshes_with(roof: &Roof, eave_z: f64, wall: &Skin) -> Vec<Mesh> {
+/// [`roof_meshes`] with what the wall below is covered with, for parapets and upright gables, and the
+/// dormers and skylights that cut the roof.
+pub(crate) fn roof_meshes_with(roof: &Roof, eave_z: f64, wall: &Skin, cuts: &[Built]) -> Vec<Mesh> {
     let mut meshes = Vec::new();
 
     for (i, plane) in roof.planes.iter().enumerate() {
@@ -417,7 +419,9 @@ pub(crate) fn roof_meshes_with(roof: &Roof, eave_z: f64, wall: &Skin) -> Vec<Mes
             continue;
         }
 
-        if let Some(m) = roof_plane_mesh(plane, ez, "roof", roof.id) {
+        let cuts: Vec<&Built> = cuts.iter().filter(|b| b.plane == i).collect();
+        let whole = || roof_plane_mesh(plane, ez, "roof", roof.id);
+        if let Some(m) = if cuts.is_empty() { whole() } else { cut_plane(plane, ez, roof.id, &cuts).or_else(whole) } {
             meshes.push(if plane.profile.is_some() { cover_curved(m, roof) } else { crate::finish::cover_roof(m, roof.covering) });
         }
         // A curve has boards along all its open edges; a deck shows its own edge.
@@ -448,6 +452,19 @@ pub(crate) fn roof_meshes_with(roof: &Roof, eave_z: f64, wall: &Skin) -> Vec<Mes
     meshes.extend(gablet_walls(roof, wall));
 
     meshes
+}
+
+/// `plane` with the holes of `cuts`, and what stays of it in them under the dormers' eaves.
+fn cut_plane(plane: &RoofPlane, eave_z: f64, id: ArchId, cuts: &[&Built]) -> Option<Mesh> {
+    let holes: Vec<Vec<Vec2>> = cuts.iter().map(|b| b.hole.clone()).collect();
+    let mut mesh = roof_solid::straight(plane, &holes, eave_z, "roof", id)?;
+    for b in cuts {
+        for r in &b.rest {
+            let ring: Vec<Vec2> = r.ring.iter().map(|p| b.frame.world(*p)).collect();
+            push_between(&mut mesh, &ring, &[], crate::dormer::plane_of(&b.frame, &r.under), crate::dormer::plane_of(&b.frame, &r.top));
+        }
+    }
+    Some(mesh)
 }
 
 /// Whether the plane's own outline still reaches its base edge: the small slope of a half hip starts

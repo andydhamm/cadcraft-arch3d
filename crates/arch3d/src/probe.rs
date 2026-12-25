@@ -62,6 +62,9 @@ pub fn part_of(mesh: &Mesh) -> &'static str {
     if m.starts_with("electrical:") {
         return "electrical";
     }
+    if crate::roof_skin::is_dormer(&m) {
+        return "dormer";
+    }
     if let Some(key) = m.strip_prefix("paint:") {
         return Surface::parse(key).map_or("wall", |s| unpainted_part(&s));
     }
@@ -316,7 +319,9 @@ pub fn mesh_label(mesh: &Mesh) -> String {
     let m = mesh.material.to_lowercase();
     // Phase 17: deck structure belongs to its deck room (before any part rule: part "footing" is a
     // foundation's), railing parts to the railing and stair parts to the stair.
-    let phase17 = if crate::roof_skin::is_roof_wall(&m) || m == crate::roof_skin::CAP {
+    let phase17 = if crate::roof_skin::is_dormer(&m) {
+        Some(cadcraft_doc::arch::dormer_label(mesh.object))
+    } else if crate::roof_skin::is_roof_wall(&m) || m == crate::roof_skin::CAP {
         Some(cadcraft_doc::arch::roof_label(mesh.object))
     } else if m.starts_with("glass-wall") || m.starts_with("niche-back") {
         Some(cadcraft_doc::arch::wall_label(mesh.object))
@@ -395,7 +400,9 @@ pub fn arch_kind(mesh: &Mesh) -> cadcraft_doc::arch::ArchKind {
             _ => {}
         }
     }
-    if m.starts_with("glass-wall") || m.starts_with("niche-back") {
+    if crate::roof_skin::is_dormer(&m) {
+        ArchKind::Dormer
+    } else if m.starts_with("glass-wall") || m.starts_with("niche-back") {
         ArchKind::Wall
     } else if m.starts_with("molding-room-") {
         ArchKind::Room

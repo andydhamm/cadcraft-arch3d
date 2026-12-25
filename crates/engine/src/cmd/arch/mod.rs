@@ -36,6 +36,7 @@ pub(crate) mod delete;
 pub mod denoiser;
 pub(crate) mod dim_inspect;
 pub mod dimdrive;
+pub mod dormer;
 pub mod electrical;
 pub(crate) mod electrical_inspect;
 pub mod electrical_view;
@@ -176,6 +177,7 @@ pub fn specs() -> Vec<CommandSpec> {
     v.extend(roofauto::specs());
     v.extend(roofplane::specs());
     v.extend(roofstyle::specs());
+    v.extend(dormer::specs());
     v.extend(deck::specs());
     v.extend(library_user::specs());
     v.extend(railing::specs());

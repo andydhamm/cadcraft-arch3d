@@ -305,6 +305,10 @@ fn edit_roof_plane(
     soffit: Option<f64>,
 ) -> Result<Value> {
     let (r_idx, p_idx) = parse_roof_plane_id(id_str).ok_or_else(|| bad("roofplane", format!("invalid roof plane id: {}", id_str)))?;
+    let curved = s.doc()?.arch.roofs.get(r_idx).and_then(|r| r.planes.get(p_idx)).is_some_and(|p| p.profile.is_some());
+    if curved && (pitch_rise.is_some() || pitch_run.is_some()) {
+        return Err(bad("roofplane", "this plane is curved: give it a `curve` and `rise`, or points to go `through`"));
+    }
 
     let mut doc = s.doc_mut()?;
     // Roofs add their save-time proxy layer on first use; a fresh drawing carries no
@@ -318,9 +322,6 @@ fn edit_roof_plane(
 
     let plane = roof.planes.get_mut(p_idx).ok_or_else(|| bad("roofplane", format!("plane p{} not found", p_idx)))?;
 
-    if plane.profile.is_some() && (pitch_rise.is_some() || pitch_run.is_some()) {
-        return Err(bad("roofplane", "this plane is curved: give it a `curve` and `rise`, or points to go `through`"));
-    }
     let mut changed = false;
 
     if let Some(v) = pitch_rise {

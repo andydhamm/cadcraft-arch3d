@@ -113,7 +113,7 @@ impl Placed {
 }
 
 /// Kinds in the order they are done: what others hang from comes first.
-const ORDER: [&str; 17] = [
+const ORDER: [&str; 18] = [
     "wall",
     "opening",
     "electrical",
@@ -121,6 +121,7 @@ const ORDER: [&str; 17] = [
     "stair",
     "railing",
     "roof",
+    "dormer",
     "tray",
     "cabinet",
     "fixture",
@@ -348,6 +349,7 @@ impl ArchModel {
                 l.rotation = by.degrees(l.rotation);
                 l.tray = l.tray.and_then(|t| if copy { new("tray", t) } else { Some(t) });
             }),
+            "dormer" => place!(self, dormers, push_dormer, id, copy, |d: &mut super::Dormer| by.at(&mut d.at)),
             "plant" => place!(self, plants, push_plant, id, copy, |p: &mut super::Plant| by.at(&mut p.position)),
             "moldingline" => place!(self, molding_lines, push_molding_line, id, copy, |l: &mut super::MoldingLine| {
                 by.points(&mut l.points);
