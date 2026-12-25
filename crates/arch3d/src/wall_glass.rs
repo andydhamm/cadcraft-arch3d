@@ -98,7 +98,7 @@ pub(crate) fn wall_meshes(i: &WallIn) -> Option<Vec<Mesh>> {
             lower.material = "glass-wall".to_string();
         }
         crate::niche::add_back_blocks(&mut lower, &i.wall, &lower_in.openings, (base, lower_top));
-        let (rest, outer) = crate::finish::split_exterior_face(wall, lower);
+        let (rest, outer) = crate::finish::split_exterior_face(wall, i.outer, lower);
         if !rest.indices.is_empty() {
             out.push(rest);
         }

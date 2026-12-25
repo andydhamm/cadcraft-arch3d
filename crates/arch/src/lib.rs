@@ -68,6 +68,7 @@ pub mod molding_wrap;
 pub mod opening;
 pub mod opening_top;
 pub mod opening_trim;
+pub mod outer_side;
 pub mod outlets;
 pub mod paint;
 pub mod plan;

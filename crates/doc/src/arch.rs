@@ -551,9 +551,8 @@ pub struct Wall {
     /// `None` = [`DEFAULT_RETAINING_FOOTING`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub footing: Option<f64>,
-    /// Finish of the wall's EXTERIOR face: the face on the right of start->end, i.e. the side of
-    /// its first layer band in `arch::wall::wall_layer_polygons` (outside for a counter-clockwise
-    /// ring).
+    /// Finish of the wall's EXTERIOR face: the side `arch::outer_side` finds outside the building,
+    /// and the right of start->end for a wall that has no outside.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finish: Option<Finish>,
     /// Optional split: a lower wall section with a distinct upper type (e.g. a pony wall).

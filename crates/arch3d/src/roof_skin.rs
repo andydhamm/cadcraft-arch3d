@@ -4,7 +4,7 @@
 //! Such a mesh is named after its part, with the material behind it after a colon
 //! (`wall-roof:finish:siding`), and [`materials`] gives every such name its definition.
 
-use cadcraft_doc::arch::{Finish, ImageRgba, MaterialRef, Side, Surface};
+use cadcraft_doc::arch::{Finish, ImageRgba, MaterialRef, Surface};
 use cadcraft_doc::{ArchId, ArchModel, Roof};
 
 use crate::mesh::Mesh;
@@ -43,7 +43,7 @@ impl Skin {
     /// The outside of `wall`.
     pub(crate) fn of_wall(model: &ArchModel, wall: Option<ArchId>) -> Skin {
         let Some(w) = wall.and_then(|id| model.wall(id)) else { return Skin::default() };
-        Skin::of(model, &Surface::WallSide { wall: w.id, side: Side::Right }, w.finish.filter(|f| f.for_walls()))
+        Skin::of(model, &Surface::WallSide { wall: w.id, side: cadcraft_arch::outer_side::outer_side(model, w) }, w.finish.filter(|f| f.for_walls()))
     }
 
     /// The covering of `roof`.

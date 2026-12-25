@@ -3,7 +3,7 @@
 
 use cadcraft_arch::join;
 use cadcraft_arch::join::WallShape;
-use cadcraft_doc::arch::Room;
+use cadcraft_doc::arch::{Room, Side};
 use cadcraft_doc::{ArchId, ArchModel, Wall};
 use cadcraft_geom::Vec2;
 
@@ -105,7 +105,7 @@ pub(crate) fn rise_input(model: &ArchModel, wall: &Wall, shape: Option<&WallShap
 
 /// The wall-rise meshes for a solved rise. Each cell is extruded from the wall top to the roof
 /// underside; the exterior face split is kept, just like the wall itself.
-pub(crate) fn rise_meshes(wall: &Wall, rise: &RiseIn) -> Vec<Mesh> {
+pub(crate) fn rise_meshes(wall: &Wall, outer: Side, rise: &RiseIn) -> Vec<Mesh> {
     if rise.cells.is_empty() || !rise.base.is_finite() || !rise.bottom.is_finite() || rise.bottom <= rise.base {
         return Vec::new();
     }
@@ -121,7 +121,7 @@ pub(crate) fn rise_meshes(wall: &Wall, rise: &RiseIn) -> Vec<Mesh> {
         return Vec::new();
     }
 
-    let (rest, exterior) = finish::split_exterior_face(wall, mesh);
+    let (rest, exterior) = finish::split_exterior_face(wall, outer, mesh);
     let mut out = Vec::new();
     if !rest.indices.is_empty() {
         out.push(rest);

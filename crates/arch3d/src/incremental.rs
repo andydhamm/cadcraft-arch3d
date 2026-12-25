@@ -461,6 +461,8 @@ pub(crate) struct WallIn {
     /// Phase 16: the part of the wall rising to a vaulted ceiling over its room, if any.
     pub(crate) rise: Option<crate::wall_rise::RiseIn>,
     pub(crate) paints: Vec<(String, Paint)>,
+    /// The side the wall's finish is on.
+    pub(crate) outer: Side,
     /// Phase 17: where a stair's flight cuts the wall's top (empty for most walls).
     pub(crate) flight_cuts: Vec<cadcraft_arch::flight_cut::FlightCut>,
     /// Where the wall reaches down to a sunken floor, and the doors standing on one.
@@ -782,6 +784,7 @@ impl Sections {
                     wedges: Vec::new(),
                     rise: None,
                     paints,
+                    outer: Side::Right,
                     flight_cuts: Vec::new(),
                     floor: wall_drop::WallFloor::default(),
                 };
@@ -792,15 +795,21 @@ impl Sections {
                     input.openings = hosted.get(&wall.id).cloned().unwrap_or_default();
                     input.floor = wall_drop::wall_floor(model, wall, &mut input.openings);
                     input.clip = find_roof_clip(model, wall);
-                    if !model.roofs.is_empty() {
+                    let finished = wall.exterior && wall.finish.is_some_and(|f| f.for_walls());
+                    if finished || !model.roofs.is_empty() {
                         let level = wall.base_level;
                         let (_, fp) = footprints.entry(level).or_insert_with(|| {
-                            let on_level: Vec<Wall> = model.walls.iter().filter(|w| w.base_level == level).cloned().collect();
+                            // A wall of another level can reach up into this one.
+                            let on_level: Vec<Wall> =
+                                model.walls.iter().filter(|w| w.base_level == level || w.top_level.is_some()).cloned().collect();
                             match old_footprints.remove(&level) {
                                 Some((walls, fp)) if walls == on_level => (walls, fp),
                                 _ => (on_level, level_footprint(model, level)),
                             }
                         });
+                        if finished {
+                            input.outer = cadcraft_arch::outer_side::side_of(model, fp.as_ref(), wall);
+                        }
                         input.roof_top = roof_top_polyline_in(&straight, fp.as_ref(), wall, base, top);
                         input.wedges = walls::wedges_in(&straight, fp.as_ref(), (wall, input.shape.as_ref()), base, input.roof_top.as_deref());
                     }
@@ -819,7 +828,7 @@ impl Sections {
             }
             let mut out = wall_mesh(i);
             if let Some(rise) = &i.rise {
-                out.extend(crate::wall_rise::rise_meshes(&i.wall, rise));
+                out.extend(crate::wall_rise::rise_meshes(&i.wall, i.outer, rise));
             }
             painted(model, out)
         });
@@ -1400,7 +1409,7 @@ fn wall_mesh(i: &WallIn) -> Vec<Mesh> {
     if let Some(span) = i.span {
         crate::niche::add_back_blocks(&mut mesh, &i.wall, &i.openings, span);
     }
-    let (rest, outer) = crate::finish::split_exterior_face(&i.wall, mesh);
+    let (rest, outer) = crate::finish::split_exterior_face(&i.wall, i.outer, mesh);
     let mut out = Vec::new();
     if !rest.indices.is_empty() {
         out.push(rest);

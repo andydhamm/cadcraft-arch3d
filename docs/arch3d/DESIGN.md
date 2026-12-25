@@ -281,6 +281,7 @@ Precedent: **`constraints` (L2) — data in `doc`, algorithms in a peer crate.**
 ## Phase 13 — polish (landed)
 
 - **Finishes:** `Finish` on walls (exterior face), roofs, floors; `material`; 256² procedural textures in `arch3d::texture`.
+- **Outside of a wall:** `arch::outer_side` finds it from the building's outline (then from the rooms, for a courtyard), not from the way the wall was drawn; a wall without an outside has its right side. The wall's finish is on that side. Paints are stored per side and stay on theirs.
 - **Casework:** `Cabinet` (base, wall, tall; counter at 0.914), `Fixture` (eight kinds); plan symbols; IFC classes.
 - **Incremental rebuild** (decision 33): `SceneCache`, `ObjectKey`, `Scene3d::digest`; `build3d {incremental}`.
 - **Benchmark house:** `arch.sample {house}` (310 walls, 160 openings, 108 rooms): full build 16.8 ms, median update 11.4 ms with 13 objects rebuilt.

@@ -3,6 +3,7 @@
 //! Pure: everything here reads an [`ArchModel`] and returns plain data. Output order is by
 //! construction (model order) or sorted by surface key, never by hash order.
 
+use crate::outer_side::OuterSides;
 use cadcraft_doc::ArchModel;
 use cadcraft_doc::arch::{ArchId, CabinetPart, Finish, Side, Surface};
 use cadcraft_geom::{Vec2, point_in_polygon};
@@ -98,12 +99,12 @@ pub fn device_room(model: &ArchModel, e: &cadcraft_doc::arch::ElectricalDevice) 
 }
 
 /// The material a surface has before any paint.
-fn unpainted(model: &ArchModel, s: &Surface) -> String {
+fn unpainted(model: &ArchModel, outer: &OuterSides<'_>, s: &Surface) -> String {
     let finish = |f: Finish| format!("finish:{}", f.name());
     let default = |n: &str| format!("default:{n}");
     match s {
         Surface::WallSide { .. } | Surface::RoomFloor(_) | Surface::RoomCeiling(_) | Surface::Roof(_) => {
-            match crate::room_finish::unpainted_finish(model, s) {
+            match crate::room_finish::unpainted_finish_in(model, outer, s) {
                 Some(f) => finish(f),
                 None => default(match s {
                     Surface::WallSide { .. } => "wall",
@@ -135,14 +136,18 @@ fn unpainted(model: &ArchModel, s: &Surface) -> String {
 
 /// The effective material key of `s`: the paint's material when it has one, else the unpainted one.
 pub fn effective_material(model: &ArchModel, s: &Surface) -> String {
+    material_in(model, &OuterSides::new(model), s)
+}
+
+fn material_in(model: &ArchModel, outer: &OuterSides<'_>, s: &Surface) -> String {
     match model.paints.get(&s.key()).and_then(|p| p.material.as_ref()) {
         Some(m) => m.key(),
-        None => unpainted(model, s),
+        None => unpainted(model, outer, s),
     }
 }
 
-fn info(model: &ArchModel, surface: Surface, room: Option<ArchId>, level: u32) -> SurfaceInfo {
-    let material = effective_material(model, &surface);
+fn info((model, outer): (&ArchModel, &OuterSides<'_>), surface: Surface, room: Option<ArchId>, level: u32) -> SurfaceInfo {
+    let material = material_in(model, outer, &surface);
     let tint = model.paints.get(&surface.key()).and_then(|p| p.tint);
     SurfaceInfo { surface, room, level, material, tint }
 }
@@ -150,18 +155,20 @@ fn info(model: &ArchModel, surface: Surface, room: Option<ArchId>, level: u32) -
 /// Every paintable surface of the model, in the documented order.
 pub fn surfaces(model: &ArchModel) -> Vec<SurfaceInfo> {
     let mut out = Vec::new();
+    let outer = OuterSides::new(model);
+    let on = (model, &outer);
     for w in &model.walls {
         for side in [Side::Left, Side::Right] {
             let room = wall_side_room(model, w, side);
-            out.push(info(model, Surface::WallSide { wall: w.id, side }, room, w.base_level));
+            out.push(info(on, Surface::WallSide { wall: w.id, side }, room, w.base_level));
         }
     }
     for r in &model.rooms {
-        out.push(info(model, Surface::RoomFloor(r.id), Some(r.id), r.level));
-        out.push(info(model, Surface::RoomCeiling(r.id), Some(r.id), r.level));
+        out.push(info(on, Surface::RoomFloor(r.id), Some(r.id), r.level));
+        out.push(info(on, Surface::RoomCeiling(r.id), Some(r.id), r.level));
     }
     for r in &model.roofs {
-        out.push(info(model, Surface::Roof(r.id), None, r.level));
+        out.push(info(on, Surface::Roof(r.id), None, r.level));
     }
     let owners: Vec<ArchId> = crate::casework_layout::counter_runs(model).iter().map(|r| r.owner).collect();
     for c in &model.cabinets {
@@ -174,24 +181,24 @@ pub fn surfaces(model: &ArchModel) -> Vec<SurfaceInfo> {
             parts.push(CabinetPart::Pull);
         }
         for part in parts {
-            out.push(info(model, Surface::Cabinet { cabinet: c.id, part }, room, c.level));
+            out.push(info(on, Surface::Cabinet { cabinet: c.id, part }, room, c.level));
         }
     }
     for f in &model.fixtures {
         let room = room_at(model, f.level, frame_point(f.position, f.rotation, f.depth / 2.0));
-        out.push(info(model, Surface::Fixture(f.id), room, f.level));
+        out.push(info(on, Surface::Fixture(f.id), room, f.level));
     }
     for f in &model.furnishings {
         let room = room_at(model, f.level, Vec2::new(f.at[0], f.at[1]));
         let n = model.symbols.get(&f.symbol).map_or(1, |s| s.parts.len().max(1));
         for i in 0..n {
             let part = u32::try_from(i).unwrap_or(u32::MAX);
-            out.push(info(model, Surface::Furnishing { furnishing: f.id, part }, room, f.level));
+            out.push(info(on, Surface::Furnishing { furnishing: f.id, part }, room, f.level));
         }
     }
     for ct in &model.countertops {
         let room = cadcraft_geom::region::interior_point(&ct.polygon).and_then(|p| room_at(model, ct.level, p));
-        out.push(info(model, Surface::Countertop(ct.id), room, ct.level));
+        out.push(info(on, Surface::Countertop(ct.id), room, ct.level));
     }
     if !model.backsplashes.is_empty() {
         let outlines = crate::countertop::outlines(model);
@@ -200,12 +207,12 @@ pub fn surfaces(model: &ArchModel) -> Vec<SurfaceInfo> {
                 let (p, q) = (o.ring.first()?, o.ring.get(1)?);
                 room_at(model, b.level, p.mid(*q))
             });
-            out.push(info(model, Surface::Backsplash(b.id), room, b.level));
+            out.push(info(on, Surface::Backsplash(b.id), room, b.level));
         }
     }
     for e in &model.electrical {
         let room = device_room(model, e);
-        out.push(info(model, Surface::Electrical(e.id), room, e.level));
+        out.push(info(on, Surface::Electrical(e.id), room, e.level));
     }
     out
 }
