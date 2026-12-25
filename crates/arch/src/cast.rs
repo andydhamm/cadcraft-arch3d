@@ -78,12 +78,43 @@ fn reach(w: &Wall, shape: &WallShape, side: Side) -> Option<(f64, f64)> {
     (hi - lo > 1e-3).then_some((lo, hi))
 }
 
-/// Whether a cast wall meets `w` at `p`, and any wall at all.
-fn meets(model: &ArchModel, w: &Wall, p: Vec2) -> (bool, bool) {
-    let at = |o: &&Wall| o.id != w.id && o.base_level == w.base_level && !o.divider && crate::poly::point_segment_dist(p, o.start, o.end) < 0.02;
-    let round = |o: &Wall| p.dist(o.start) < 0.02 || p.dist(o.end) < 0.02;
-    let near: Vec<&Wall> = model.walls.iter().filter(at).collect();
-    (near.iter().any(|o| cast_of(o).is_some() && round(o)), !near.is_empty())
+/// Whether any wall meets `w` at `p`.
+fn joined(model: &ArchModel, w: &Wall, p: Vec2) -> bool {
+    model.walls.iter().any(|o| beside(o, w) && crate::poly::point_segment_dist(p, o.start, o.end) < 0.02)
+}
+
+fn beside(o: &Wall, w: &Wall) -> bool {
+    o.id != w.id && o.base_level == w.base_level && !o.divider
+}
+
+fn cast_on(w: &Wall, side: Side) -> Option<&CastFace> {
+    cast_of(w).filter(|c| if side == Side::Left { c.sides.left } else { c.sides.right })
+}
+
+/// Where the skin on `side` of a wall goes on round one of its ends.
+struct Next<'a> {
+    wall: &'a Wall,
+    /// How deep the skin on its face there is; 0 when that face is not cast.
+    depth: f64,
+    /// The angle between the two faces, on their outside.
+    angle: f64,
+}
+
+/// The first wall round the end `p` of `w` from its `side`, when it ends there too.
+fn next<'a>(model: &'a ArchModel, w: &Wall, p: Vec2, side: Side) -> Option<Next<'a>> {
+    let from_start = |o: &Wall| p.dist(o.start) < p.dist(o.end);
+    let away = |o: &Wall| if from_start(o) { (o.end - o.start).normalized() } else { (o.start - o.end).normalized() };
+    let here = away(w);
+    // Turning left from the wall to its left face, seen from the end it starts at.
+    let sign = if (side == Side::Left) == from_start(w) { 1.0 } else { -1.0 };
+    let angle = |d: Vec2| (sign * here.cross(d)).atan2(here.dot(d)).rem_euclid(std::f64::consts::TAU);
+    let ends = |o: &Wall| p.dist(o.start) < 0.02 || p.dist(o.end) < 0.02;
+    let near = model.walls.iter().filter(|o| beside(o, w) && crate::poly::point_segment_dist(p, o.start, o.end) < 0.02);
+    // A wall that runs on through the end is met on both its ways.
+    let first = near.flat_map(|o| [Some(angle(away(o))), (!ends(o)).then(|| angle(-away(o)))].into_iter().flatten().map(move |a| (o, a)));
+    let (wall, angle) = first.min_by(|a, b| a.1.total_cmp(&b.1)).filter(|(o, _)| ends(o))?;
+    let facing = if (sign < 0.0) == from_start(wall) { Side::Left } else { Side::Right };
+    Some(Next { wall, depth: cast_on(wall, facing).map_or(0.0, |c| SKIN + c.depth), angle })
 }
 
 /// The cast skin of `w`, whose solved outline is `shape`.
@@ -91,37 +122,43 @@ pub fn cast_wall(model: &ArchModel, w: &Wall, shape: &WallShape) -> Option<CastW
     let c = cast_of(w)?;
     let (foot, top) = wall_z_span(model, w)?;
     let dir = (w.end - w.start).normalized();
-    let len = w.start.dist(w.end);
     let mut out = CastWall { material: c.material.clone(), ..Default::default() };
-    let (at_start, at_end) = (meets(model, w, w.start), meets(model, w, w.end));
     let depth = SKIN + c.depth;
-    for side in [Side::Right, Side::Left] {
-        if !(if side == Side::Left { c.sides.left } else { c.sides.right }) {
-            continue;
-        }
+    let plain = |face: Face, wide: f64| CastSide { face, plates: vec![Plate::new(Patch::new(0.0, wide, foot, top), (0.0, depth))], hole: 0.0 };
+    for side in [Side::Right, Side::Left].into_iter().filter(|s| cast_on(w, *s).is_some()) {
         let Some((lo, hi)) = reach(w, shape, side) else { continue };
         let out_of = if side == Side::Left { dir.perp() } else { -dir.perp() };
         let at = |s: f64| w.start + dir * s + out_of * (w.thickness / 2.0);
         let mut face = Face::new(at(lo), at(hi), side == Side::Right);
-        // Round a corner the outline runs on by half the wall's thickness for each unit of the mitre.
-        let k = |cast: bool, more: f64| if cast { (more / (w.thickness / 2.0)).clamp(-4.0, 4.0) } else { 0.0 };
-        face.mitre = [k(at_start.0, -lo), k(at_end.0, hi - len)];
+        for (slot, p, back) in [(0, w.start, -dir), (1, w.end, dir)] {
+            let Some(n) = next(model, w, p, side) else { continue };
+            if n.depth > 0.0 {
+                // Two skins as deep as each other meet on the line halfway between the faces.
+                face.mitre[slot] = Some(-1.0 / (n.angle / 2.0).tan()).filter(|k| k.is_finite()).map_or(0.0, |k| k.clamp(-4.0, 4.0));
+            }
+            // Where a thinner wall goes on straight, the step down to it is cast as well.
+            let (near, far) = (n.wall.thickness / 2.0 + n.depth, w.thickness / 2.0 + depth);
+            if (n.angle - std::f64::consts::PI).abs() < 0.1 && n.wall.thickness < w.thickness - 1e-6 && far > near {
+                face.mitre[slot] = 0.0;
+                out.sides.push(plain(Face { a: p + out_of * near, b: p + out_of * far, out: back, ..Default::default() }, far - near));
+            }
+        }
         let holes = openings_on(model, w, side, face.a, dir);
         let plates = plates(c, w.id, Patch::new(0.0, hi - lo, foot, top), &holes);
         out.sides.push(CastSide { face, plates, hole: c.tie_diameter / 2.0 });
     }
+    // The two faces come first.
+    out.sides.sort_by_key(|s| s.face.len() < w.thickness);
     // A free end is cast like the faces, across both skins.
-    let skin = |left: bool| if if left { c.sides.left } else { c.sides.right } { depth } else { 0.0 };
-    for (end, joined) in [(w.start, at_start.1), (w.end, at_end.1)] {
-        if joined {
+    let skin = |side: Side| if cast_on(w, side).is_some() { depth } else { 0.0 };
+    for (end, back) in [(w.start, -dir), (w.end, dir)] {
+        if joined(model, w, end) {
             continue;
         }
-        let back = if end == w.start { -dir } else { dir };
-        let (l, r) = (end + dir.perp() * (w.thickness / 2.0 + skin(true)), end - dir.perp() * (w.thickness / 2.0 + skin(false)));
+        let half = w.thickness / 2.0;
+        let (l, r) = (end + dir.perp() * (half + skin(Side::Left)), end - dir.perp() * (half + skin(Side::Right)));
         let (a, b) = if back.dot(dir) < 0.0 { (l, r) } else { (r, l) };
-        let face = Face { a, b, out: back, ..Default::default() };
-        let whole = Patch::new(0.0, a.dist(b), foot, top);
-        out.sides.push(CastSide { face, plates: vec![Plate::new(whole, (0.0, depth))], hole: 0.0 });
+        out.sides.push(plain(Face { a, b, out: back, ..Default::default() }, a.dist(b)));
     }
     let above = model.walls.iter().any(|o| o.base_level > w.base_level) || model.roofs.iter().any(|r| r.level == w.base_level);
     if !above && shape.polygon.len() >= 3 {
@@ -285,5 +322,39 @@ mod tests {
             |p: Vec2| c.sides[0].plates.iter().any(|q| q.depth.0 == 0.0 && !q.outline.is_empty() && cadcraft_geom::point_in_polygon(&q.outline, p));
         assert!(covers(Vec2::new(1.95, 1.95)) && covers(Vec2::new(2.85, 1.95)) && !covers(Vec2::new(2.4, 1.95)));
         assert!(c.sides[0].plates.iter().all(|p| area(p) > 0.0));
+    }
+
+    #[test]
+    fn skins_meet_round_a_corner_of_a_thick_and_a_thin_wall() {
+        let mut m = wall(CastForm::Smooth);
+        let mut w = Wall::new(Vec2::new(4.8, 0.0), Vec2::new(4.8, 3.0), 0.4);
+        w.cast = m.walls[0].cast.clone();
+        m.push_wall(w);
+        for m in std::iter::once(m.clone()).chain(crate::drawn::every_way(&m)) {
+            let (a, b) = (cast(&m, 0), cast(&m, 1));
+            let mitres = |c: &CastWall| c.sides.iter().flat_map(|s| s.face.mitre).filter(|k| *k != 0.0).collect::<Vec<_>>();
+            for c in [&a, &b] {
+                let k = mitres(c);
+                assert!(k.len() == 2 && (k[0] + k[1]).abs() < 1e-6 && (k[0].abs() - 1.0).abs() < 1e-6, "{k:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_step_between_a_thick_and_a_thin_wall_is_cast_too() {
+        let mut m = wall(CastForm::Smooth);
+        let mut w = Wall::new(Vec2::new(4.8, 0.0), Vec2::new(8.0, 0.0), 0.4);
+        w.cast = m.walls[0].cast.clone();
+        m.push_wall(w);
+        for m in std::iter::once(m.clone()).chain(crate::drawn::every_way(&m)) {
+            let c = cast(&m, 1);
+            assert_eq!(c.sides.len(), 5, "two faces, a free end and a step on each side");
+            let steps: Vec<&CastSide> = c.sides.iter().filter(|s| s.face.len() < 0.2).collect();
+            assert_eq!(steps.len(), 2);
+            for s in steps {
+                assert!(s.face.out.near(Vec2::new(-1.0, 0.0), 1e-9) && (s.face.len() - 0.1).abs() < 1e-9 && (s.face.a.x - 4.8).abs() < 1e-9);
+            }
+            assert_eq!(cast(&m, 0).sides.len(), 3);
+        }
     }
 }
