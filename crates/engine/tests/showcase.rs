@@ -1590,3 +1590,63 @@ fn the_deck_posts_reach_the_drawn_ground() {
         assert!(foot <= z + 0.02, "post at ({x:.2},{y:.2}) starts at {foot:.3}, {:.3} m above the ground at {z:.3}", foot - z);
     }
 }
+
+/// The showcase's kitchen cameras see into the kitchen: nothing stands close in front of them.
+#[test]
+fn the_kitchen_cameras_are_not_blocked() {
+    install_io();
+    let script = std::fs::read_to_string(script_path()).expect("showcase script");
+    let mut session = Session::new();
+    session.new_drawing(true);
+    replay(&script, &mut session);
+    let scene = cadcraft_arch3d::build(&session.doc().expect("doc").arch);
+    let v3 = |v: &Value| [0, 1, 2].map(|i| v.get(i).and_then(Value::as_f64).unwrap_or(f64::NAN));
+    let sub = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let cross = |a: [f64; 3], b: [f64; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    // The distance along the unit ray to the nearest surface.
+    let hit = |eye: [f64; 3], dir: [f64; 3]| {
+        let mut near = f64::INFINITY;
+        for mesh in &scene.meshes {
+            for tri in mesh.indices.chunks_exact(3) {
+                let [a, b, c] = [0, 1, 2].map(|i| mesh.positions[tri[i] as usize].map(f64::from));
+                let (e1, e2) = (sub(b, a), sub(c, a));
+                let p = cross(dir, e2);
+                let det = dot(e1, p);
+                if det.abs() < 1e-12 {
+                    continue;
+                }
+                let s = sub(eye, a);
+                let q = cross(s, e1);
+                let (u, v, t) = (dot(s, p) / det, dot(dir, q) / det, dot(e2, q) / det);
+                if u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t > 1e-6 {
+                    near = near.min(t);
+                }
+            }
+        }
+        near
+    };
+    let mut cameras = 0;
+    for name in ["bilevel.json", "phase-22-showcase.json"] {
+        let text = std::fs::read_to_string(script_path().with_file_name(name)).expect("script");
+        let steps: Vec<ScriptStep> = serde_json::from_str(&text).expect("steps");
+        for step in steps.iter().filter(|s| s.cmd == "camera" && strd(&s.params, "save", "").starts_with("Kitchen")) {
+            cameras += 1;
+            let eye = v3(&step.params["eye"]);
+            let ahead = sub(v3(&step.params["target"]), eye);
+            let flat = (ahead[0] * ahead[0] + ahead[1] * ahead[1]).sqrt();
+            let side = [-ahead[1] / flat, ahead[0] / flat, 0.0];
+            let len = dot(ahead, ahead).sqrt();
+            // The middle of the picture: 17 degrees to each side, 8 up and down.
+            for across in [-0.3, -0.15, 0.0, 0.15, 0.3] {
+                for up in [-0.14, 0.0, 0.14] {
+                    let d = [0, 1, 2].map(|i| ahead[i] / len + side[i] * across + if i == 2 { up } else { 0.0 });
+                    let n = dot(d, d).sqrt();
+                    let t = hit(eye, d.map(|c| c / n));
+                    assert!(t > 2.0, "{name}: a surface {t:.2} m in front of the camera at {across} across, {up} up");
+                }
+            }
+        }
+    }
+    assert_eq!(cameras, 2, "one kitchen camera in each script");
+}
