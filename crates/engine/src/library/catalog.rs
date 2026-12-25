@@ -1005,9 +1005,10 @@ mod native {
         std::fs::write(dir.join("catalog.json"), text).map_err(|e| format!("cannot write catalog.json: {e}"))
     }
 
-    /// The .glb files under `root` as items of catalog `local` (see `library.local`): a sorted walk
-    /// that never follows a symlink and refuses a folder of more than [`MAX_LOCAL_FILES`] files.
-    /// Each file goes through `read_glb`; the ones it refuses are skipped with its reason.
+    /// The .glb and .hdr files under `root` as items of catalog `local` (see `library.local`): a
+    /// sorted walk that never follows a symlink and refuses a folder of more than [`MAX_LOCAL_FILES`]
+    /// files. Each file is read; the ones that cannot be are skipped with the reason. A .hdr file is a
+    /// backdrop.
     pub fn local_items_with_options(
         io: &LibraryIo,
         root: &Path,
@@ -1030,6 +1031,12 @@ mod native {
         let mut visited = 0usize;
         walk(root, &mut Vec::new(), &mut visited, &mut files, &mut skipped)?;
         files.sort();
+        // Models lie among their textures and texts, which are no items; in a folder of backdrops a
+        // file that is not taken is a surprise.
+        let (files, other): (Vec<String>, Vec<String>) = files.into_iter().partition(|f| matches!(extension(f).as_str(), "glb" | "hdr"));
+        if opts.category == Category::Backdrops {
+            skipped.extend(other.into_iter().map(|f| Skipped::new(f, "not a .hdr or .glb file")));
+        }
         let mut seen = std::collections::BTreeMap::<(u64, usize), String>::new();
         let mut items = Vec::new();
         for rel in files {
@@ -1042,8 +1049,10 @@ mod native {
                     continue;
                 }
             };
-            let mesh = match (io.read_glb)(&bytes) {
-                Ok(m) => m,
+            let sky = extension(&rel) == "hdr";
+            let read = if sky { cadcraft_arch::hdr::read_hdr(&bytes).map(|_| None) } else { (io.read_glb)(&bytes).map(|m| Some(m.extents())) };
+            let extents = match read {
+                Ok(extents) => extents,
                 Err(e) => {
                     skipped.push(Skipped::new(rel.clone(), e));
                     continue;
@@ -1087,18 +1096,23 @@ mod native {
                 file: Some(rel.clone()),
                 ..Default::default()
             };
-            let extents = mesh.extents();
-            if extents.iter().all(|v| v.is_finite() && *v >= 0.0) {
-                r.size = Some(extents);
+            r.size = extents.filter(|e| e.iter().all(|v| v.is_finite() && *v >= 0.0));
+            if sky {
+                // An environment is a backdrop whatever else is in the folder.
+                r.category = Category::Backdrops.name().to_string();
+                r.kind = ItemKind::Backdrop;
+                r.symbol_type = "backdrop".into();
+                r.placement = None;
             }
             items.push(r);
         }
         Ok((items, skipped))
     }
 
-    /// The .glb files under `root` as items of catalog `local` (see `library.local`): a sorted walk
-    /// that never follows a symlink and refuses a folder of more than [`MAX_LOCAL_FILES`] files.
-    /// Each file goes through `read_glb`; the ones it refuses are skipped with its reason.
+    /// The .glb and .hdr files under `root` as items of catalog `local` (see `library.local`): a
+    /// sorted walk that never follows a symlink and refuses a folder of more than [`MAX_LOCAL_FILES`]
+    /// files. Each file is read; the ones that cannot be are skipped with the reason. A .hdr file is a
+    /// backdrop.
     pub fn local_items(io: &LibraryIo, root: &Path, licence: &str, category: Category) -> Result<(Vec<ItemRecord>, Vec<Skipped>), String> {
         local_items_with_options(io, root, licence, LocalOptions { category, ..Default::default() })
     }
@@ -1123,7 +1137,7 @@ mod native {
                 let r = walk(&dir.join(&name), rel, visited, files, skipped);
                 rel.pop();
                 r?;
-            } else if is_file && extension(&name) == "glb" {
+            } else if is_file {
                 let mut p = rel.clone();
                 p.push(name);
                 files.push(p.join("/"));

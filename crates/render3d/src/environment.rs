@@ -146,15 +146,9 @@ impl Environment {
     }
 }
 
-/// Library images whose values are relative, with the nits their value 1.0 stands for. Any other
-/// HDR image is read as written: 1.0 is 1 nit. The bundled clear sky is about 1 across its blue,
-/// which beside a 100,000 lux sun renders black; 8000 cd/m² is a clear daylight sky. Keyed by the
-/// image's name in the drawing, so drawings that already hold it come right.
-const ITEM_NITS: [(&str, f32); 1] = [("polyhaven:kloofendal-puresky", 8000.0)];
-
 /// An environment built from the effective HDRI backdrop (the look's if it is one, else the
 /// model's if it is one): its stored image, intensity, rotation and horizon; visible and
-/// daylight, its texels in nits ([`ITEM_NITS`]). `None` when neither backdrop is an HDRI or its
+/// daylight, its texels in nits ([`cadcraft_arch::hdr::reading`]). `None` when neither backdrop is an HDRI or its
 /// image is missing or invalid (the sky rules then apply).
 pub fn hdri_environment(model: &ArchModel, look: &Look) -> Option<Environment> {
     // Prefer the look's HDRI backdrop; if the look has no backdrop or it is not an HDRI,
@@ -168,7 +162,7 @@ pub fn hdri_environment(model: &ArchModel, look: &Look) -> Option<Environment> {
         return None;
     };
     let img = model.hdr_images.get(image).filter(|i| i.is_valid())?;
-    let nits = ITEM_NITS.iter().find(|(id, _)| id == image).map_or(1.0, |(_, n)| *n);
+    let nits = cadcraft_arch::hdr::reading(image, img).nits as f32;
     let rgb: Vec<[f32; 3]> = img.to_rgb().iter().map(|c| [c[0] as f32, c[1] as f32, c[2] as f32].map(|v| v * nits)).collect();
     let mut e = Environment {
         width: img.width,
@@ -869,7 +863,7 @@ mod tests {
         look.sky.on = true;
         // Four texels of exactly 1.0, under a user's name and under the library sky's.
         let rgbe = [128u8, 128, 128, 129].repeat(4);
-        for (name, nits) in [("sky", 1.0), (ITEM_NITS[0].0, ITEM_NITS[0].1)] {
+        for (name, nits) in [("sky", 1.0), ("polyhaven:kloofendal-puresky", 8000.0)] {
             model.hdr_images.insert(name.into(), ImageRgbe { width: 2, height: 2, rgbe: rgbe.clone(), ..Default::default() });
             model.backdrop = Some(Backdrop::Hdri { image: name.into(), intensity: 0.5, rotation: 0.0, horizon: 0.0 });
             let e = environment_for(&model, &look, None).expect("HDRI");

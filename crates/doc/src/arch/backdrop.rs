@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 /// A decoded Radiance RGBE image pixel buffer.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ImageRgbe {
     /// Width in pixels.
@@ -13,6 +13,10 @@ pub struct ImageRgbe {
     /// Raw RGBE scanline data: `[r, g, b, e]` per pixel (a lower-case hex string in JSON).
     #[serde(with = "rgbe_hex")]
     pub rgbe: Vec<u8>,
+    /// The cd/m² a value of 1 stands for, when it was said; else the values tell
+    /// (`cadcraft_arch::hdr::reading`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nits: Option<f64>,
 }
 
 impl ImageRgbe {
@@ -218,7 +222,7 @@ mod tests {
 
     #[test]
     fn image_rgbe_hex_round_trip_and_bad_hex_is_invalid() {
-        let img = ImageRgbe { width: 2, height: 1, rgbe: vec![0x10, 0x20, 0x30, 0x80, 0x40, 0x50, 0x60, 0x81] };
+        let img = ImageRgbe { width: 2, height: 1, rgbe: vec![0x10, 0x20, 0x30, 0x80, 0x40, 0x50, 0x60, 0x81], ..Default::default() };
         let json = serde_json::to_string(&img).unwrap();
         let back: ImageRgbe = serde_json::from_str(&json).unwrap();
         assert_eq!(back.rgbe, img.rgbe);
@@ -267,11 +271,11 @@ mod tests {
 
     #[test]
     fn is_valid_rejects_zero_dimensions() {
-        let img = ImageRgbe { width: 0, height: 10, rgbe: vec![0u8; 40] };
+        let img = ImageRgbe { width: 0, height: 10, rgbe: vec![0u8; 40], ..Default::default() };
         assert!(!img.is_valid());
-        let img = ImageRgbe { width: 10, height: 0, rgbe: vec![0u8; 40] };
+        let img = ImageRgbe { width: 10, height: 0, rgbe: vec![0u8; 40], ..Default::default() };
         assert!(!img.is_valid());
-        let img = ImageRgbe { width: 0, height: 0, rgbe: vec![] };
+        let img = ImageRgbe { width: 0, height: 0, rgbe: vec![], ..Default::default() };
         assert!(!img.is_valid());
     }
 
