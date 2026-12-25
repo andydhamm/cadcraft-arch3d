@@ -140,8 +140,7 @@ mod tests {
     /// Two floors 2.7 m apart with a big room upstairs, and `stair` between them, fitted.
     fn house(stair: Stair) -> (ArchModel, ArchId) {
         let mut m = ArchModel::default();
-        m.levels.push(Level { index: 0, elevation: 0.0, ..Level::default() });
-        m.levels.push(Level { index: 1, elevation: 2.7, ..Level::default() });
+        m.levels = vec![Level::default(), Level { index: 1, elevation: 2.7, ..Level::default() }];
         let corners = [(-20.0, -20.0), (20.0, -20.0), (20.0, 20.0), (-20.0, 20.0)];
         m.push_room(Room { level: 1, polygon: corners.iter().map(|(x, y)| Vec2::new(*x, *y)).collect(), ..Room::default() });
         let id = m.push_stair(stair);
@@ -191,8 +190,7 @@ mod tests {
         // Climbing 5.4 m, the floor above clears the first flight and the landing of this split.
         let tall = Stair { rise: 5.4, risers: 32, treads: 31, split: Some(10), ..stair(StairShape::L) };
         let mut m = ArchModel::default();
-        m.levels.push(Level { index: 0, elevation: 0.0, ..Level::default() });
-        m.levels.push(Level { index: 1, elevation: 5.4, ..Level::default() });
+        m.levels = vec![Level::default(), Level { index: 1, elevation: 5.4, ..Level::default() }];
         let well = stair_well(&m, &tall).unwrap();
         assert_eq!(well.ring.len(), 4, "a rectangle on the second flight: {well:?}");
         let parts = stair_parts(&m, &tall).unwrap();
