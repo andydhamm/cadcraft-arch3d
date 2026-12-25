@@ -167,6 +167,8 @@ are keywords.
 
 - **Door, Window, Garage Door:** click a wall, then click the place on it, or Enter to use the first
   click. After the first click: [Width/Height/Sill/Hinge/Swing].
+- **Cased Opening:** an opening with no door, from the floor up. Click a wall, then the place on it,
+  or Enter. After the first click: [Width/Height/Sill/Mark].
 - **Edit Opening:** uses the selected door or window, otherwise click one; click
   [Width/Height/Sill/Swing/Style] (a window also has [Grille], a hinged door [Hardware]), type the
   value or click its keyword, Enter; Enter again ends. [Grille] asks for the bars across and then the
@@ -253,6 +255,8 @@ are keywords.
 - **Section:** click both ends of the cut line, click the side to look at if you want, Enter.
 - **Camera:** click where it stands, click what it looks at, Enter. [Name/Height/Lens]
 - **3D View:** runs at once; the 3D view is already part of Home Design.
+- **Maximize Pane** (View menu, Ctrl/Cmd+Shift+M, or the button in the corner of the drawing or the 3D
+  view): that one fills the panel area; run it again to get the panels back as they were.
 - **Walkthrough:** no click mode; the click is refused and the command line says why, without the
   words "invalid parameters".
 - **Sheet:** Enter. [Number/Name/Size/Scale/Views]
@@ -308,7 +312,7 @@ step and read the reply in the failure message):
 | Group | Tools: label (`command`) |
 | --- | --- |
 | Walls | Wall (`wall`), Niche (`niche`), Split Wall (`wall.split`), Detect from Linework (`archdetect`), Post (`post`), Beam (`beam`) |
-| Doors and Windows | Door (`door`), Window (`window`), Garage Door (`garagedoor`), Edit Opening (`opening.edit`), Move Opening (`arch.opening.move`) |
+| Doors and Windows | Door (`door`), Window (`window`), Garage Door (`garagedoor`), Cased Opening (`casedopening`), Edit Opening (`opening.edit`), Move Opening (`arch.opening.move`) |
 | Rooms and Levels | Room (`room`), Level (`level`), Room Detect (`roomdetect`), Room Label (`room.label`), Show Level (`level.show`), Room Moldings (`room.moldings`) |
 | Stairs and Railings | Stair (`stair`), Railing (`railing`) |
 | Roof and Ceilings | Roof Automatic (`roofauto`), Roof Plane (`roofplane`), Tray Ceiling (`tray`), Soffit (`soffit`) |

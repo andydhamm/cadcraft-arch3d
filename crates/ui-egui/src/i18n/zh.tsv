@@ -1771,3 +1771,9 @@ menu	View	视图
 	Enter beam width	输入梁宽
 	Enter beam depth	输入梁高
 	Specify a point on the arc	指定圆弧上的一点
+	Maximize Pane	最大化窗格
+	Maximize Drawing	最大化图形
+	Maximize 3D View	最大化三维视图
+	Restore Panes	还原窗格
+	The 3D view is not open	三维视图未打开
+	Cased Opening	无门门洞
