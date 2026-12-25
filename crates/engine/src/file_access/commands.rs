@@ -80,9 +80,8 @@ pub const FILES: &[&str] = &[
 /// Commands that can't be held to the roots, and why.
 pub const REFUSED: &[(&str, &str)] = &[
     ("style.fonts", "it reads installed fonts outside the automation roots"),
-    ("library", "it reads library folders that are not held to the roots"),
-    ("library.install", "it copies from a folder that is not held to the roots"),
-    ("library.local", "it reads a folder that is not held to the roots"),
+    ("library.install", "it adds to the library folder, which is the server's own, and reads files there that are not held to the roots"),
+    ("library.local", "it adds to the library folder, which is the server's own, and reads files there that are not held to the roots"),
     ("render", "it writes image files that are not held to the roots"),
     ("render.ladder", "it writes image files into a folder that is not held to the roots"),
     ("sunstudy", "it writes image files that are not held to the roots"),
@@ -92,6 +91,7 @@ pub const REFUSED: &[(&str, &str)] = &[
 
 /// Commands that touch no file.
 pub const NO_FILES: &[&str] = &[
+    "library",
     "illuminance",
     "look",
     "arch.default",
@@ -693,7 +693,7 @@ mod tests {
     /// `array` and `arraypath` follow a path of objects, `refedit.levels` reports paths of nested
     /// references, and `blocks.reference.grips` reports a direction.
     const NOT_FILES: &[&str] =
-        &["illuminance", "look", "array", "arraypath", "refedit.levels", "blocks.reference.grips", "railing", "terrain.modify"];
+        &["library", "illuminance", "look", "array", "arraypath", "refedit.levels", "blocks.reference.grips", "railing", "terrain.modify"];
 
     /// The words of a command's documentation, lower case.
     fn words(doc: &str) -> BTreeSet<String> {

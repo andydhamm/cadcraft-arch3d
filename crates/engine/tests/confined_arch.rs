@@ -156,3 +156,16 @@ fn illuminance_runs_confined() {
     let f = Folders::new("illuminance");
     f.run(&mut session(), "illuminance", &json!({"point": [1.0, 1.0, 0.0]})).unwrap();
 }
+
+/// `library` only searches what the server already has; adding a folder stays refused.
+#[test]
+fn library_searches_confined_but_adds_no_folder() {
+    let f = Folders::new("library");
+    let mut s = session();
+    f.run(&mut s, "library", &json!({"text": "chair"})).unwrap();
+    for (command, params) in
+        [("library.install", json!({"from": f.path("read")})), ("library.local", json!({"path": f.path("read"), "licence": "CC0-1.0"}))]
+    {
+        assert!(f.run(&mut s, command, &params).unwrap_err().contains("automation command refused"), "{command}");
+    }
+}
