@@ -15,6 +15,7 @@
 
 use super::Furnace;
 use super::maps::{MapPlan, RECORD_FLOATS};
+use crate::faults::{size, thousands, too_big};
 use crate::pipeline::material_pbr;
 use crate::types::{Mesh, Scene3d};
 use bytemuck::{Pod, Zeroable};
@@ -435,12 +436,27 @@ const GROUND_HALF_SIDE: f32 = 100.0;
 /// Deepest tree the traversal stack allows; a node at this depth is a leaf whatever it holds.
 const MAX_BVH_DEPTH: u32 = 64;
 
+/// Whether the path tracer takes `scene` on a device of `limits`; an error in words when it does not.
+pub fn fits(scene: &Scene3d, limits: &wgpu::Limits) -> Result<(), String> {
+    let triangles = scene.triangle_count() + scene.horizon.as_ref().map_or(0, Mesh::triangle_count);
+    let piece = limits.max_buffer_size.min(u64::from(limits.max_storage_buffer_binding_size));
+    let need = triangles as u64 * std::mem::size_of::<GpuTri>() as u64;
+    let why = if triangles > MAX_GPU_TRIANGLES {
+        format!("it has {} triangles and the path tracer takes at most {}", thousands(triangles), thousands(MAX_GPU_TRIANGLES))
+    } else if need > piece {
+        format!("its triangles take {} and one piece of its memory holds at most {}", size(need), size(piece))
+    } else {
+        return Ok(());
+    };
+    Err(too_big(scene, &why, |_, m| m.triangle_count()))
+}
+
 /// Build the buffers for `scene` (its meshes, lights and `ground`, a 200 m square at z = 0 with
 /// the `ground` material when asked). Lights: every `scene.lights` entry ([`GpuLight`] as above,
 /// IES tables packed in light order, a table shared by several lights once). `furnace`: every
 /// material diffuse with its albedo and emission, no lights. Triangles with a non-finite corner,
-/// an index out of range or a zero area are skipped; more than [`MAX_GPU_TRIANGLES`] gives an
-/// empty scene. The tree is empty (no nodes) for a scene without triangles.
+/// an index out of range or a zero area are skipped. The tree is empty (no nodes) for a scene without
+/// triangles. Ask [`fits`] first.
 pub fn build_gpu_scene(scene: &Scene3d, ground: bool, furnace: Option<Furnace>) -> GpuScene {
     build_with(scene, ground, furnace, &MapPlan::default())
 }
@@ -635,7 +651,7 @@ fn gpu_tri(v: [[f32; 3]; 3], material: u32, object: u32, flags: u32) -> Option<G
     Some(GpuTri { v0: v[0], material, e1, object, e2, flags, n, _pad: 0 })
 }
 
-/// Every valid triangle of the meshes in scene order, then the ground. `None` past the cap.
+/// Every valid triangle of the meshes in scene order, then the ground. `None` past 2^32 meshes.
 ///
 /// `mesh_maps[i]` is the UV tile of mesh `i` of [`drawn`] when it takes an image: its triangles then get
 /// their three corner UVs (divided by the tile) appended to `uvs`, and `_pad` = their float index
@@ -652,9 +668,7 @@ fn collect_triangles(
         let material = u32::try_from(mi).ok()?;
         let flags = materials.get(mi).map_or(0, |m| m.flags);
         let tile = mesh_maps.get(mi).copied().flatten();
-        if !push_mesh(&mut tris, mesh, material, flags, tile.map(|t| (&mut *uvs, t))) {
-            return None;
-        }
+        push_mesh(&mut tris, mesh, material, flags, tile.map(|t| (&mut *uvs, t)));
     }
     if ground {
         let material = u32::try_from(scene.meshes.len()).ok()?;
@@ -664,26 +678,21 @@ fn collect_triangles(
         for ids in [[0, 1, 2], [0, 2, 3]] {
             tris.extend(gpu_tri(ids.map(|i| quad[i]), material, GROUND_OBJECT, flags));
         }
-        if tris.len() > MAX_GPU_TRIANGLES {
-            return None;
-        }
     }
     if let Some(h) = &scene.horizon {
         let at = scene.meshes.len() + usize::from(ground);
         let material = u32::try_from(at).ok()?;
         let flags = materials.get(at).map_or(0, |m| m.flags);
         let tile = mesh_maps.last().copied().flatten();
-        if !push_mesh(&mut tris, h, material, flags, tile.map(|t| (&mut *uvs, t))) {
-            return None;
-        }
+        push_mesh(&mut tris, h, material, flags, tile.map(|t| (&mut *uvs, t)));
     }
     Some(tris)
 }
 
-/// Append a mesh's valid triangles; `false` when the cap is passed.
+/// Append a mesh's valid triangles.
 /// With `uv` (the table and the mesh's tile) each triangle whose corners all have finite UVs
 /// appends them and records where in its `_pad`.
-fn push_mesh(tris: &mut Vec<GpuTri>, mesh: &Mesh, material: u32, flags: u32, mut uv: Option<(&mut Vec<f32>, [f32; 2])>) -> bool {
+fn push_mesh(tris: &mut Vec<GpuTri>, mesh: &Mesh, material: u32, flags: u32, mut uv: Option<(&mut Vec<f32>, [f32; 2])>) {
     for g in mesh.indices.chunks_exact(3) {
         let at = |k: usize| g.get(k).and_then(|&i| corner(mesh.positions.get(i as usize)));
         let (Some(a), Some(b), Some(c)) = (at(0), at(1), at(2)) else { continue };
@@ -706,11 +715,7 @@ fn push_mesh(tris: &mut Vec<GpuTri>, mesh: &Mesh, material: u32, flags: u32, mut
             }
         }
         tris.push(tri);
-        if tris.len() > MAX_GPU_TRIANGLES {
-            return false;
-        }
     }
-    true
 }
 
 /// The lights in order and the IES floats they index.

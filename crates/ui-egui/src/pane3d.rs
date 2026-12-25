@@ -134,6 +134,10 @@ struct FinalUi {
     progress: Option<f32>,
     /// Why the last render failed.
     error: Option<String>,
+    /// Why the scene is not in the view (it does not fit the graphics card).
+    view_error: Option<String>,
+    /// The scene key the pane last asked another frame for, to show what `view_error` became.
+    view_key: u64,
     /// The view the running render was started for.
     started: Option<ViewState>,
     /// The finished still.
@@ -157,6 +161,8 @@ impl Default for FinalUi {
             cancel: false,
             progress: None,
             error: None,
+            view_error: None,
+            view_key: 0,
             started: None,
             done: None,
             mode: cadcraft_engine::FinalMode::default(),
@@ -2033,10 +2039,19 @@ fn draw_picture(
     }
     let blank = pane.blank;
     let scene = pane.frame_scene(scene);
+    let key = pane.scene_key() ^ if blank { BLANK_KEY } else { 0 };
+    let view_error = {
+        let mut f = lock_final(&finalize);
+        // The callback learns whether a new scene fits after this frame's text is laid out.
+        if std::mem::replace(&mut f.view_key, key) != key {
+            ui.ctx().request_repaint();
+        }
+        f.view_error.clone()
+    };
     let callback = Pane3dCallback {
         scene,
         blank,
-        key: pane.scene_key() ^ if blank { BLANK_KEY } else { 0 },
+        key,
         camera: pane.camera(),
         size,
         style: pane.style,
@@ -2046,6 +2061,10 @@ fn draw_picture(
         finalize,
     };
     ui.painter().add(egui_wgpu::Callback::new_paint_callback(rect, callback));
+    if let Some(why) = view_error {
+        let color = ui.visuals().error_fg_color;
+        ui.put(rect.shrink(24.0), egui::Label::new(egui::RichText::new(why).color(color)).wrap());
+    }
     if !blank {
         side_buttons(ui, pane, rect);
     }
@@ -2303,10 +2322,12 @@ impl egui_wgpu::CallbackTrait for Pane3dCallback {
             res.draws += 1;
         }
         drop(frame);
+        let view_error = off.problem();
 
         // Finalize Render: a view change drops the still and cancels a running render.
         let mut ui_state = lock_final(&self.finalize);
         ui_state.observe(&state);
+        ui_state.view_error = view_error;
         if res.final_image.as_ref().is_some_and(|(s, _)| *s != state) {
             res.final_image = None;
         }
@@ -2321,6 +2342,10 @@ impl egui_wgpu::CallbackTrait for Pane3dCallback {
                     cadcraft_render3d::FinalRender::start(off, &self.scene, self.key, &self.camera, &self.lighting, false, (w, h))
                 }
                 cadcraft_engine::FinalMode::Path => {
+                    // A compute device that was lost is asked for again.
+                    if res.compute.iter().flatten().any(|c| cadcraft_render3d::faults::lost(&c.device).is_some()) {
+                        res.compute = None;
+                    }
                     let compute = res.compute.get_or_insert_with(request_pane_compute).as_ref();
                     let (opts, path_lighting) = &self.path;
                     let spp = opts.spp;

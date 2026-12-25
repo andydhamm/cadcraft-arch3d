@@ -55,12 +55,28 @@ pub fn edge_lines_with_view(scene: &Scene3d, view_dir: [f32; 3]) -> Vec<[f32; 3]
     set_lines(&scene_edge_set(scene, CREASE_DEG), view_dir)
 }
 
-/// The line pipeline and its resident vertex buffer.
+/// `lines` (two points a line) in vertex buffers of at most `most` bytes, each with its point count.
+fn line_buffers(device: &wgpu::Device, lines: &[[f32; 3]], most: u64) -> Vec<(wgpu::Buffer, u32)> {
+    // 24 bytes a line; a count of points fits 32 bits.
+    let points = 2 * usize::try_from((most / 24).clamp(1, u64::from(u32::MAX / 2))).unwrap_or(1);
+    let buffer = |part: &[[f32; 3]]| {
+        let made = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("render3d edge vertices"),
+            contents: bytemuck::cast_slice(part),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        (made, part.len() as u32)
+    };
+    lines.chunks(points).map(buffer).collect()
+}
+
+/// The line pipeline and its resident vertex buffers.
 pub struct EdgePass {
     pipeline: wgpu::RenderPipeline,
     uniform: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
-    vertices: Option<(u64, wgpu::Buffer, u32)>,
+    /// The scene key and its lines, in as many buffers as the device's largest one makes them.
+    vertices: Option<(u64, Vec<(wgpu::Buffer, u32)>)>,
     /// The welded edges of the resident scene, keyed by scene key.
     set: Option<(u64, EdgeSet)>,
     /// The view direction of the uploaded silhouettes (`None` when none are drawn).
@@ -147,7 +163,7 @@ impl EdgePass {
         view_dir: [f32; 3],
         silhouettes: bool,
     ) {
-        let key_changed = self.vertices.as_ref().is_none_or(|(k, _, _)| *k != scene_key);
+        let key_changed = self.vertices.as_ref().is_none_or(|(k, _)| *k != scene_key);
         let dir = silhouettes.then_some(view_dir);
         let dir_moved = match (dir, self.uploaded_dir) {
             (Some(a), Some(b)) => a.iter().zip(b.iter()).any(|(x, y)| (x - y).abs() > 1e-4),
@@ -161,13 +177,7 @@ impl EdgePass {
                 Some((_, set)) => set_lines(set, dir.unwrap_or([0.0; 3])),
                 None => Vec::new(),
             };
-            let count = u32::try_from(lines.len()).unwrap_or(u32::MAX);
-            let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("render3d edge vertices"),
-                contents: bytemuck::cast_slice(&lines),
-                usage: wgpu::BufferUsages::VERTEX,
-            });
-            self.vertices = Some((scene_key, buffer, count));
+            self.vertices = Some((scene_key, line_buffers(device, &lines, device.limits().max_buffer_size)));
             self.uploaded_dir = dir;
         }
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&LineUniform { view_proj, color }));
@@ -175,14 +185,13 @@ impl EdgePass {
 
     /// Draw the resident lines into `pass` (which must match the sample count and depth format).
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
-        let Some((_, buffer, count)) = &self.vertices else { return };
-        if *count == 0 {
-            return;
-        }
+        let Some((_, buffers)) = &self.vertices else { return };
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.bind_group, &[]);
-        pass.set_vertex_buffer(0, buffer.slice(..));
-        pass.draw(0..*count, 0..1);
+        for (buffer, count) in buffers {
+            pass.set_vertex_buffer(0, buffer.slice(..));
+            pass.draw(0..*count, 0..1);
+        }
     }
 }
 

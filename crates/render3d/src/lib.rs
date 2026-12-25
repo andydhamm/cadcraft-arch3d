@@ -15,6 +15,7 @@ pub mod camera;
 pub mod edges;
 pub mod environment;
 pub mod exposure;
+pub mod faults;
 pub mod film;
 pub mod final_render;
 pub mod frame_look;
@@ -36,6 +37,8 @@ pub mod shadow_atlas;
 mod sky_map;
 pub(crate) mod texels;
 pub mod textures;
+#[cfg(test)]
+mod too_big_tests;
 pub mod types;
 pub mod tza;
 pub mod unet;
@@ -78,4 +81,9 @@ pub enum Render3dError {
     /// A buffer or other resource allocation failed.
     #[error("buffer allocation failed: {0}")]
     Buffer(String),
+
+    /// The picture could not be made: a sentence for the user (a scene that does not fit, a device
+    /// that ran out of memory or was lost).
+    #[error("{0}")]
+    Failed(String),
 }

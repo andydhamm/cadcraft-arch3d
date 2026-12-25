@@ -748,7 +748,7 @@ mod tests {
     fn shadow_map_is_built_for_a_sun_above_the_horizon() {
         let Some((device, queue)) = crate::gputest::shared_device() else { return };
         let scene = block_scene();
-        let meshes = crate::pipeline::upload(&device, &scene);
+        let meshes = crate::pipeline::uploaded(&device, &scene);
         let sm = build(&device, &queue, &meshes, sun_from_south(), &scene.bounds).expect("shadow map");
         assert_eq!(sm.size, 1024);
         assert!(sm.light_view_proj.iter().flatten().all(|v| v.is_finite()));
@@ -765,7 +765,7 @@ mod tests {
         assert!(fit([0.0, 0.0, 1.0], &Bounds3::new([f64::NAN; 3], [1.0; 3])).is_none());
         let Some((device, queue)) = crate::gputest::shared_device() else { return };
         let scene = block_scene();
-        let meshes = crate::pipeline::upload(&device, &scene);
+        let meshes = crate::pipeline::uploaded(&device, &scene);
         assert!(build(&device, &queue, &meshes, [1.0, 0.0, 0.0], &scene.bounds).is_none());
         assert!(build(&device, &queue, &meshes, [0.3, 0.3, -0.5], &scene.bounds).is_none());
         assert!(build(&device, &queue, &meshes, sun_from_south(), &Bounds3::empty()).is_none());
@@ -779,7 +779,7 @@ mod tests {
         scene.meshes.push(cuboid("floor", [-6.0, -6.0, -0.1], [6.0, 6.0, 0.0]));
         scene.meshes.push(cuboid("ceiling", [-3.0, -3.0, 2.0], [3.0, 3.0, 2.1]));
         scene.bounds = Bounds3::new([-6.0, -6.0, -0.1], [6.0, 6.0, 2.1]);
-        let meshes = crate::pipeline::upload(&device, &scene);
+        let meshes = crate::pipeline::uploaded(&device, &scene);
         let sun = [0.0, -0.1, 1.0];
         let probe = [0.0, 0.0, 0.0];
         let depth = |clip: Option<[[f32; 3]; 2]>| {
@@ -828,7 +828,7 @@ mod tests {
     fn shadow_depth_differs_between_the_north_and_south_ground() {
         let Some((device, queue)) = crate::gputest::shared_device() else { return };
         let scene = block_scene();
-        let meshes = crate::pipeline::upload(&device, &scene);
+        let meshes = crate::pipeline::uploaded(&device, &scene);
         let sm = build(&device, &queue, &meshes, sun_from_south(), &scene.bounds).expect("shadow map");
         let depths = read_depth(&device, &queue, &sm);
         assert_eq!(depths.len(), (sm.size * sm.size) as usize);
@@ -972,7 +972,7 @@ mod tests {
         let mut s = Scene3d::default();
         s.meshes.push(cuboid("wall", [100.0, 100.0, 0.0], [102.0, 102.0, 2.0]));
         s.bounds = Bounds3::new([100.0, 100.0, 0.0], [102.0, 102.0, 2.0]);
-        let meshes = crate::pipeline::upload(&device, &s);
+        let meshes = crate::pipeline::uploaded(&device, &s);
         let sm = build(&device, &queue, &meshes, sun_from_south(), &s.bounds).expect("shadow map");
         let depths = read_depth(&device, &queue, &sm);
         // Sample a point well outside the fitted region (1.2x margin on the 2 m block
@@ -987,7 +987,7 @@ mod tests {
     fn shadow_map_with_empty_meshes() {
         let Some((device, queue)) = crate::gputest::shared_device() else { return };
         let s = Scene3d::default();
-        let meshes = crate::pipeline::upload(&device, &s);
+        let meshes = crate::pipeline::uploaded(&device, &s);
         // Empty meshes: the map should still be built (all clear depth).
         let sm = build(&device, &queue, &meshes, sun_from_south(), &s.bounds);
         // With empty bounds, fit returns None, so build returns None.
@@ -1139,7 +1139,7 @@ mod tests {
     fn depth_at_clamps_to_texture_bounds() {
         let Some((device, queue)) = crate::gputest::shared_device() else { return };
         let scene = block_scene();
-        let meshes = crate::pipeline::upload(&device, &scene);
+        let meshes = crate::pipeline::uploaded(&device, &scene);
         let sm = build(&device, &queue, &meshes, sun_from_south(), &scene.bounds).expect("shadow map");
         let depths = read_depth(&device, &queue, &sm);
         // A point far outside the fitted region should clamp to the texture edge and return 1.0.

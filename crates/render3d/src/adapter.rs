@@ -96,6 +96,8 @@ pub async fn request_device(instance: &wgpu::Instance, choice: AdapterChoice) ->
             if no_adapter_like(&msg) { Render3dError::NoAdapter } else { Render3dError::Wgpu(msg) }
         })?;
     drop(turn);
+    #[cfg(not(target_arch = "wasm32"))]
+    crate::faults::watch_loss(&device);
     let info = adapter.get_info();
     let info = DeviceInfo { name: info.name, backend: format!("{:?}", info.backend), adapter_type: format!("{:?}", info.device_type), downlevel };
     #[cfg(not(target_arch = "wasm32"))]
@@ -122,7 +124,10 @@ static SHARED: std::sync::Mutex<Vec<(AdapterChoice, Shared)>> = std::sync::Mutex
 
 #[cfg(not(target_arch = "wasm32"))]
 fn shared_device(choice: AdapterChoice) -> Option<Shared> {
-    SHARED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().find(|(c, _)| *c == choice).map(|(_, d)| d.clone())
+    let mut shared = SHARED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    // A lost device draws nothing any more: the caller makes another (the lost one stays open).
+    shared.retain(|(_, d)| crate::faults::lost(&d.0).is_none());
+    shared.iter().find(|(c, _)| *c == choice).map(|(_, d)| d.clone())
 }
 
 /// Record `made` as `choice`'s device, or, when another thread recorded one first, keep `made` open (it is

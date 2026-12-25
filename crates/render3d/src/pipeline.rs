@@ -1,7 +1,8 @@
 //! GPU mesh upload and render pipeline for the 3D viewport.
 
+use crate::faults;
 use crate::textures::{MaterialLayers, SceneLayers, SurfaceLayers};
-use crate::types::{MaterialDef, Scene3d};
+use crate::types::{MaterialDef, Mesh, Scene3d};
 use std::collections::BTreeMap;
 use wgpu::util::DeviceExt;
 
@@ -555,10 +556,35 @@ pub struct GpuMeshes {
     pub(crate) holes: Option<crate::shadow::Holes>,
 }
 
-/// Upload a scene's meshes to GPU buffers.
+/// [`upload`] of a scene that fits, for tests.
+#[cfg(test)]
+pub fn uploaded(device: &wgpu::Device, scene: &Scene3d) -> GpuMeshes {
+    upload(device, scene, &[]).unwrap()
+}
+
+/// Whether the buffers of `scene` and `extra` fit pieces of `most` bytes each; an error in words when
+/// they do not.
+fn fits(scene: &Scene3d, extra: &[Mesh], most: u64) -> Result<(), String> {
+    let all = || scene.meshes.iter().chain(extra);
+    let vertices = all().map(|m| m.positions.len() as u64).sum::<u64>() * vertex_layout().array_stride;
+    let indices = all().map(|m| m.indices.len() as u64).sum::<u64>() * 4;
+    let need = vertices.max(indices);
+    // An index is 32 bits wide, whatever the card takes.
+    let most = most.min(u64::from(u32::MAX));
+    if need <= most {
+        return Ok(());
+    }
+    let what = if vertices >= indices { "corners" } else { "triangles" };
+    let why = format!("its {what} take {} and one piece of its memory holds at most {}", faults::size(need), faults::size(most));
+    Err(faults::too_big(scene, &why, |_, m| m.triangle_count()))
+}
+
+/// Upload the meshes of `scene`, then `extra` (the ground and the horizon), to GPU buffers; an error in
+/// words when they do not fit the device.
 ///
 /// Packs eight `f32`s per vertex (position, normal, UV) with a 32-byte stride.
-pub fn upload(device: &wgpu::Device, scene: &Scene3d) -> GpuMeshes {
+pub fn upload(device: &wgpu::Device, scene: &Scene3d, extra: &[Mesh]) -> Result<GpuMeshes, String> {
+    fits(scene, extra, device.limits().max_buffer_size)?;
     let mut vertices: Vec<f32> = Vec::new();
     let mut indices: Vec<u32> = Vec::new();
     let mut vertex_offset: u32 = 0;
@@ -569,7 +595,7 @@ pub fn upload(device: &wgpu::Device, scene: &Scene3d) -> GpuMeshes {
     let surfaces = SurfaceLayers::of(scene);
     let mut looks: BTreeMap<&str, Draw> = BTreeMap::new();
 
-    for mesh in &scene.meshes {
+    for mesh in scene.meshes.iter().chain(extra) {
         for i in 0..mesh.positions.len() {
             let position = mesh.positions.get(i).copied().unwrap_or([0.0, 0.0, 0.0]);
             let normal = mesh.normals.get(i).copied().unwrap_or([0.0, 0.0, 1.0]);
@@ -621,7 +647,7 @@ pub fn upload(device: &wgpu::Device, scene: &Scene3d) -> GpuMeshes {
         usage: wgpu::BufferUsages::INDEX,
     });
 
-    GpuMeshes { vertex_buffer, index_buffer, vertex_count, index_count, draws, holes: None }
+    Ok(GpuMeshes { vertex_buffer, index_buffer, vertex_count, index_count, draws, holes: None })
 }
 
 /// The blending of a mesh pipeline as the tests describe it (only the glass-house one blends).
@@ -1088,7 +1114,7 @@ mod tests {
 
         let Some((device, _queue)) = crate::gputest::shared_device() else { return };
 
-        let meshes = upload(&device, &scene);
+        let meshes = uploaded(&device, &scene);
         assert_eq!(meshes.vertex_count, 3);
         assert_eq!(meshes.index_count, 3);
     }
@@ -1108,7 +1134,7 @@ mod tests {
 
         let Some((device, _queue)) = crate::gputest::shared_device() else { return };
 
-        let meshes = upload(&device, &scene);
+        let meshes = uploaded(&device, &scene);
         assert_eq!(meshes.vertex_count, 3);
         assert_eq!(meshes.index_count, 3);
     }
@@ -1194,7 +1220,7 @@ mod tests {
         };
         scene.meshes = vec![tri("sym:k:0"), tri("wall"), tri("paint:wall/w1/left"), tri("sym:k:0")];
         let Some((device, _queue)) = crate::gputest::shared_device() else { return };
-        let meshes = upload(&device, &scene);
+        let meshes = uploaded(&device, &scene);
         let looks: Vec<([f32; 3], f32, f32)> = meshes.draws.iter().map(|d| (d.albedo, d.metallic, d.roughness)).collect();
         let (wall, _, wall_rough, _) = material_pbr("wall");
         assert_eq!(looks, vec![([0.8, 0.1, 0.05], 0.3, 0.4), (wall, 0.0, wall_rough), ([0.2, 0.4, 0.6], 0.0, 0.8), ([0.8, 0.1, 0.05], 0.3, 0.4)]);
@@ -1295,7 +1321,7 @@ mod tests {
     fn upload_empty_scene_produces_placeholder_buffers() {
         let scene = Scene3d::default();
         let Some((device, _queue)) = crate::gputest::shared_device() else { return };
-        let meshes = upload(&device, &scene);
+        let meshes = uploaded(&device, &scene);
         // Empty scene keeps a placeholder vertex (8 floats) and one index.
         assert_eq!(meshes.vertex_count, 0);
         assert_eq!(meshes.index_count, 0);
@@ -1324,7 +1350,7 @@ mod tests {
 
         let scene = Scene3d { meshes: vec![m1, m2], ..Default::default() };
         let Some((device, _queue)) = crate::gputest::shared_device() else { return };
-        let meshes = upload(&device, &scene);
+        let meshes = uploaded(&device, &scene);
         assert_eq!(meshes.vertex_count, 6);
         assert_eq!(meshes.index_count, 6);
         assert_eq!(meshes.draws.len(), 2);
@@ -1451,7 +1477,7 @@ mod tests {
         }
         let Some((device, _queue)) = crate::gputest::shared_device() else { return };
 
-        let meshes = upload(&device, &scene);
+        let meshes = uploaded(&device, &scene);
         assert_eq!(meshes.draws.len(), 3, "one draw per mesh, in scene order");
         let want = cadcraft_arch3d::paint::default_colour("backsplash");
         let rgb: [f32; 3] = [want[0], want[1], want[2]];
@@ -1550,7 +1576,7 @@ mod tests {
         scene.meshes = vec![tri("backsplash"), tri("backsplash-bs0"), tri("wall")];
         let Some((device, _queue)) = crate::gputest::shared_device() else { return };
 
-        let meshes = upload(&device, &scene);
+        let meshes = uploaded(&device, &scene);
         assert_eq!(meshes.draws.len(), 3, "one draw per mesh, in scene order");
         assert_eq!(meshes.draws[0].albedo, [0.12, 0.18, 0.24], "the painted one keeps its definition");
         assert_eq!(meshes.draws[0].roughness, 0.3, "the painted one keeps its roughness");
@@ -1654,7 +1680,7 @@ mod tests {
 
         let Some((device, _queue)) = crate::gputest::shared_device() else { return };
 
-        let meshes = upload(&device, &scene);
+        let meshes = uploaded(&device, &scene);
         assert_eq!(meshes.vertex_count, 3);
         assert_eq!(meshes.index_count, 3);
         assert_eq!(meshes.draws.len(), 1);
@@ -1679,7 +1705,7 @@ mod tests {
 
         let Some((device, _queue)) = crate::gputest::shared_device() else { return };
 
-        let meshes = upload(&device, &scene);
+        let meshes = uploaded(&device, &scene);
         // Only the first triangle should be kept
         assert_eq!(meshes.index_count, 3);
     }
@@ -1706,7 +1732,7 @@ mod tests {
 
         let Some((device, _queue)) = crate::gputest::shared_device() else { return };
 
-        let meshes = upload(&device, &scene);
+        let meshes = uploaded(&device, &scene);
         // Only the first triangle should be kept
         assert_eq!(meshes.index_count, 3);
     }
@@ -1729,7 +1755,7 @@ mod tests {
 
         let Some((device, _queue)) = crate::gputest::shared_device() else { return };
 
-        let meshes = upload(&device, &scene);
+        let meshes = uploaded(&device, &scene);
         // Should not crash; NaN/Inf values are passed through to the GPU
         assert_eq!(meshes.vertex_count, 3);
         assert_eq!(meshes.index_count, 3);
@@ -1754,7 +1780,7 @@ mod tests {
 
         let Some((device, _queue)) = crate::gputest::shared_device() else { return };
 
-        let meshes = upload(&device, &scene);
+        let meshes = uploaded(&device, &scene);
         // Empty mesh contributes 0 vertices; mesh2 contributes 3
         assert_eq!(meshes.vertex_count, 3);
         assert_eq!(meshes.index_count, 3);
@@ -1781,7 +1807,7 @@ mod tests {
 
         let Some((device, _queue)) = crate::gputest::shared_device() else { return };
 
-        let meshes = upload(&device, &scene);
+        let meshes = uploaded(&device, &scene);
         assert_eq!(meshes.vertex_count, 3);
         assert_eq!(meshes.index_count, 3);
     }
@@ -2119,7 +2145,7 @@ mod tests {
     fn upload_empty_scene_has_placeholder_buffers() {
         let scene = Scene3d::default();
         let Some((device, _queue)) = crate::gputest::shared_device() else { return };
-        let meshes = upload(&device, &scene);
+        let meshes = uploaded(&device, &scene);
 
         // Should have placeholder buffers but zero counts
         assert_eq!(meshes.vertex_count, 0);
@@ -2151,7 +2177,7 @@ mod tests {
         let scene = Scene3d { meshes: vec![mesh], ..Default::default() };
         let Some((device, _queue)) = crate::gputest::shared_device() else { return };
 
-        let meshes = upload(&device, &scene);
+        let meshes = uploaded(&device, &scene);
 
         // Only the first triangle should be kept
         assert_eq!(meshes.index_count, 3);
@@ -2273,7 +2299,7 @@ mod tests {
         }
         let Some((device, _queue)) = crate::gputest::shared_device() else { return };
 
-        let meshes = upload(&device, &scene);
+        let meshes = uploaded(&device, &scene);
         assert_eq!(meshes.draws.len(), 5, "one draw per mesh, in scene order");
         let albedo = |i: usize| meshes.draws[i].albedo;
         assert_ne!(albedo(0), albedo(1), "the glass is not the frame");
@@ -2387,7 +2413,7 @@ mod tests {
         }
         let Some((device, _queue)) = crate::gputest::shared_device() else { return };
 
-        let meshes = upload(&device, &scene);
+        let meshes = uploaded(&device, &scene);
         assert_eq!(meshes.draws.len(), 4, "one draw per mesh, in scene order");
         for (i, name) in ["door-glass", "door-frame", "door-grille", "door-leaf"].iter().enumerate() {
             assert_eq!(meshes.draws[i].albedo, material_albedo(name), "{name}");
@@ -2555,7 +2581,7 @@ mod tests {
         }
         let Some((device, _queue)) = crate::gputest::shared_device() else { return };
 
-        let meshes = upload(&device, &scene);
+        let meshes = uploaded(&device, &scene);
         assert_eq!(meshes.draws.len(), 6, "one draw per mesh, in scene order");
         assert_eq!(meshes.draws[0].albedo, meshes.draws[3].albedo, "the window's and the door's glass");
         assert_eq!(meshes.draws[1].albedo, meshes.draws[4].albedo, "the window's and the door's frame");
@@ -2583,7 +2609,7 @@ mod tests {
         scene.meshes.push(tri("backsplash-bs0"));
         let Some((device, _queue)) = crate::gputest::shared_device() else { return };
 
-        let meshes = upload(&device, &scene);
+        let meshes = uploaded(&device, &scene);
         assert_eq!(meshes.draws.len(), 2, "the empty mesh contributes no draw");
         assert_eq!(meshes.draws[0].albedo, material_albedo("wall"), "the wall keeps its row");
         assert_eq!(meshes.draws[1].albedo, material_albedo("backsplash"), "the named backsplash keeps the row");
@@ -2618,8 +2644,8 @@ mod tests {
         scene.meshes = vec![tri("wall"), tri("backsplash"), tri("backsplash-bs0")];
         let Some((device, _queue)) = crate::gputest::shared_device() else { return };
 
-        let first = upload(&device, &scene);
-        let second = upload(&device, &scene);
+        let first = uploaded(&device, &scene);
+        let second = uploaded(&device, &scene);
         assert_eq!(first.vertex_count, second.vertex_count);
         assert_eq!(first.index_count, second.index_count);
         assert_eq!(first.draws, second.draws, "two uploads of one scene give one answer");

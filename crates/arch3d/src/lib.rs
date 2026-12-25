@@ -69,6 +69,7 @@ pub mod solid;
 pub(crate) mod stair_parts;
 pub mod stairs;
 pub mod sweep;
+pub mod tally;
 pub mod texture;
 pub mod texture_pattern;
 pub(crate) mod timber;

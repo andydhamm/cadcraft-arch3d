@@ -151,6 +151,8 @@ pub async fn request_compute_with(instance: &wgpu::Instance, choice: AdapterChoi
         }
     })?;
     drop(turn);
+    #[cfg(not(target_arch = "wasm32"))]
+    crate::faults::watch_loss(&device);
     let a = adapter.get_info();
     let adapter_key =
         format!("{:04x}-{:04x}-{}-{}-app{}", a.vendor, a.device, key_part(&a.driver), key_part(&a.driver_info), key_part(env!("CARGO_PKG_VERSION")));
@@ -175,7 +177,10 @@ static SHARED_COMPUTE: std::sync::Mutex<Vec<((AdapterChoice, bool), ComputeGpu)>
 
 #[cfg(not(target_arch = "wasm32"))]
 fn shared_compute(choice: AdapterChoice, ray_query: bool) -> Option<ComputeGpu> {
-    SHARED_COMPUTE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().find(|(k, _)| *k == (choice, ray_query)).map(|(_, g)| g.clone())
+    let mut shared = SHARED_COMPUTE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    // As `adapter::shared_device`: a lost device is not handed out again.
+    shared.retain(|(_, g)| crate::faults::lost(&g.device).is_none());
+    shared.iter().find(|(k, _)| *k == (choice, ray_query)).map(|(_, g)| g.clone())
 }
 
 #[cfg(test)]

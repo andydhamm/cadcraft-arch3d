@@ -200,6 +200,8 @@ fn missing_box(f: &Furnishing, floor: f64) -> Option<Mesh> {
 pub struct FurnishingBox {
     /// The furnishing.
     pub id: ArchId,
+    /// What it is called: its name, or its item's id.
+    pub name: String,
     /// Footprint centre in plan.
     pub at: [f64; 2],
     /// Degrees counter-clockwise.
@@ -234,7 +236,9 @@ pub fn placed_box(f: &Furnishing, floor: f64) -> Option<FurnishingBox> {
     if !placeable(f) || !z0.is_finite() || !z1.is_finite() {
         return None;
     }
-    Some(FurnishingBox { id: f.id, at: f.at, rotation: f.rotation, half: [f.size[0] / 2.0, f.size[1] / 2.0], z: [z0, z1], level: floor })
+    let name = if f.name.is_empty() { &f.item } else { &f.name };
+    let half = [f.size[0] / 2.0, f.size[1] / 2.0];
+    Some(FurnishingBox { id: f.id, name: name.clone(), at: f.at, rotation: f.rotation, half, z: [z0, z1], level: floor })
 }
 
 /// The placed box of `f` in `model`, on the floor under it.

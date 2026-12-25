@@ -9,13 +9,14 @@ use super::maps::{MapBudget, MapPlan, MapTextures};
 use super::passes::{Card, ImageTile, Passes};
 use super::rt::RqBuild;
 use super::scene_gpu::{
-    FRAME_CLIP, FRAME_FURNACE, FRAME_GROUND, FRAME_MOON, FRAME_SKY, FRAME_SUN, FRAME_SUN_NO_SHADOW, GpuFrame, GpuProbe, GpuScene, MAX_GPU_TRIANGLES,
-    PHOTO_ADAPTIVE, PHOTO_CLAMP, build_gpu_scene, build_mapped_scene,
+    FRAME_CLIP, FRAME_FURNACE, FRAME_GROUND, FRAME_MOON, FRAME_SKY, FRAME_SUN, FRAME_SUN_NO_SHADOW, GpuFrame, GpuProbe, GpuScene, PHOTO_ADAPTIVE,
+    PHOTO_CLAMP, build_gpu_scene, build_mapped_scene,
 };
 use super::shaders::{PtPipelines, RqPtPipelines};
 use super::{DAY_EXPOSURE, Exposure, MAX_SNAPSHOTS, MAX_SPP, SKY_HORIZON_NITS, SKY_ZENITH_NITS};
 use super::{PathOptions, PathStats, PathStatus};
 use crate::camera::Camera;
+use crate::faults::{Watch, lost};
 use crate::lit_frame::Lighting;
 use crate::types::Scene3d;
 use bytemuck::Pod;
@@ -163,10 +164,25 @@ impl PathTracer {
 
     /// Start a still of `scene` from `camera` at `size` pixels, lit by `lighting` (its sun, or
     /// night) and the scene's lights. `Err` when the size is outside 1..=the device's largest
-    /// buffer, the options are out of range, the scene has more than `MAX_GPU_TRIANGLES`, or the
-    /// pipelines do not build. `cache`: the pipeline cache to build with (see `super::cache`).
+    /// buffer, the options are out of range, the scene does not fit the device
+    /// (`scene_gpu::fits`, or its memory runs out), or the pipelines do not build. `cache`: the
+    /// pipeline cache to build with (see `super::cache`).
     #[allow(clippy::too_many_arguments)]
     pub fn new(
+        gpu: &ComputeGpu,
+        scene: &Scene3d,
+        camera: &Camera,
+        lighting: &Lighting,
+        ground: bool,
+        size: (u32, u32),
+        opts: &PathOptions,
+        cache: Option<&wgpu::PipelineCache>,
+    ) -> Result<PathTracer, String> {
+        guarded(gpu, Some(scene), || Self::start(gpu, scene, camera, lighting, ground, size, opts, cache))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn start(
         gpu: &ComputeGpu,
         scene: &Scene3d,
         camera: &Camera,
@@ -218,6 +234,7 @@ impl PathTracer {
             }
         }
 
+        super::scene_gpu::fits(scene, &gpu.device.limits())?;
         let [images, sky] = MapBudget::of(gpu).shared(lighting.environment.is_some());
         let MappedScene { gpu: mut gpu_scene, mut maps, edge: texture_edge, note: texture_note } =
             MappedScene::build(gpu, scene, ground, opts.furnace, images);
@@ -231,10 +248,6 @@ impl PathTracer {
                 material_flags = 0;
             }
         }
-        if gpu_scene.tris.len() > MAX_GPU_TRIANGLES {
-            return Err(format!("scene has {} triangles, more than MAX_GPU_TRIANGLES {MAX_GPU_TRIANGLES}", gpu_scene.tris.len()));
-        }
-
         let pipelines = PtPipelines::shared(gpu, cache)?;
         let rq_build = if opts.rt && gpu.ray_query { RqBuild::build(gpu, &gpu_scene) } else { None };
         // A ray-query kernel that does not build renders the compute path, and says why (rt_error): until
@@ -429,7 +442,22 @@ impl PathTracer {
 
     /// One bounded piece of work: up to `spp_per_step` samples per pixel, or, at the target, the
     /// resolve (and denoise). After `Done`, `Cancelled` or `Failed` it keeps returning that status.
+    /// An error of the device, or its loss, is `Failed`: no picture stands for a part of the work.
     pub fn step(&mut self, gpu: &ComputeGpu) -> PathStatus {
+        if !matches!(self.status, PathStatus::Running { .. }) {
+            return self.status.clone();
+        }
+        let status = guarded(gpu, None, || match self.advance(gpu) {
+            PathStatus::Failed(why) => Err(why),
+            status => Ok(status),
+        });
+        if let Err(why) = &status {
+            self.status = PathStatus::Failed(why.clone());
+        }
+        self.status.clone()
+    }
+
+    fn advance(&mut self, gpu: &ComputeGpu) -> PathStatus {
         if self.cancelled && matches!(self.status, PathStatus::Running { .. }) {
             self.status = PathStatus::Cancelled;
             return self.status.clone();
@@ -1046,6 +1074,27 @@ pub fn irradiance(
     probes: &[[[f64; 3]; 2]],
     opts: &PathOptions,
 ) -> Result<Vec<[f32; 3]>, String> {
+    guarded(gpu, Some(scene), || irradiance_at(gpu, scene, lighting, ground, probes, opts))
+}
+
+/// Run `work` on `gpu`; an error the device raised meanwhile, or its loss, is the result's.
+fn guarded<T>(gpu: &ComputeGpu, scene: Option<&Scene3d>, work: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    let watch = Watch::on(&gpu.device);
+    let done = work();
+    match watch.end().map(|f| f.explain(scene)).or_else(|| lost(&gpu.device)) {
+        Some(why) => Err(why),
+        None => done,
+    }
+}
+
+fn irradiance_at(
+    gpu: &ComputeGpu,
+    scene: &Scene3d,
+    lighting: &Lighting,
+    ground: bool,
+    probes: &[[[f64; 3]; 2]],
+    opts: &PathOptions,
+) -> Result<Vec<[f32; 3]>, String> {
     if probes.len() > 4096 {
         return Err(format!("{} probes exceeds the 4096 limit", probes.len()));
     }
@@ -1053,6 +1102,7 @@ pub fn irradiance(
         return Err("spp must be at least 1".into());
     }
 
+    super::scene_gpu::fits(scene, &gpu.device.limits())?;
     // Light at a point needs no fine detail: small images keep the colour of the bounce and the holes.
     let budget = MapBudget::of(gpu).at_most(PROBE_TEXTURE_EDGE);
     let MappedScene { gpu: mut gpu_scene, maps, .. } = MappedScene::build(gpu, scene, ground, opts.furnace, budget);
