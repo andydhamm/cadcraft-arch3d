@@ -1515,3 +1515,36 @@ fn the_showcase_has_kitchen_cabinets() {
     assert!(base >= 3, "at least 3 base cabinets");
     assert!(wall >= 2, "at least 2 wall cabinets");
 }
+
+/// The entry wall (`w1`, from the Lower floor to Main's ceiling) keeps its whole outer face except
+/// the front door's rough opening. A wall whose top lost its far end left a hole above the door.
+#[test]
+fn the_entry_wall_face_has_no_hole_but_the_door() {
+    install_io();
+    let script = std::fs::read_to_string(script_path()).expect("showcase script");
+    let mut session = Session::new();
+    session.new_drawing(true);
+    replay(&script, &mut session);
+    let model = &session.doc().expect("doc").arch;
+    let wall = model.wall(cadcraft_doc::ArchId(1)).expect("w1");
+    let (base, top) = cadcraft_arch3d::wall_span(model, wall).expect("span");
+    let doors: Vec<_> = model.openings.iter().filter(|o| o.host == wall.id).collect();
+    assert_eq!(doors.len(), 1, "w1 holds the front door only");
+    let door = doors[0];
+    let allowance = cadcraft_arch::opening::cut_allowance(door);
+    let hole = (door.width + allowance) * (door.height + allowance);
+    let expected = (wall.end.x - wall.start.x) * (top - base) - hole;
+
+    let scene = cadcraft_arch3d::build(model);
+    let outer = wall.start.y - wall.thickness / 2.0;
+    let mut area = 0.0;
+    for mesh in scene.meshes.iter().filter(|m| m.material == "wall" && m.object == wall.id || m.material.starts_with("paint:wall/w1/")) {
+        for tri in mesh.indices.chunks_exact(3) {
+            let [a, b, c] = [0, 1, 2].map(|i| mesh.positions[tri[i] as usize].map(f64::from));
+            if [a, b, c].iter().all(|p| (p[1] - outer).abs() < 1e-3) {
+                area += ((b[0] - a[0]) * (c[2] - a[2]) - (c[0] - a[0]) * (b[2] - a[2])).abs() / 2.0;
+            }
+        }
+    }
+    assert!((area - expected).abs() < 0.25, "outer face of w1: {area} m2, expected about {expected} (span {base}..{top}, door sill {})", door.sill);
+}

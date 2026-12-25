@@ -78,6 +78,14 @@ pub fn flight_cuts(model: &ArchModel, wall: &Wall) -> Vec<FlightCut> {
         if !(w0.is_finite() && w1.is_finite()) || w1 - w0 < 1e-6 {
             continue;
         }
+        // A wall the flight only starts from, or arrives at on the floor it spans to, is beside the
+        // flight, not under it: cutting it there opens it from the floor to its top.
+        let (ua, ub) = (u0 + du * (w0 / len), u0 + du * (w1 / len));
+        let reach = wall.thickness / 2.0 + 1e-6;
+        let arrives = model.level(s.to_level).is_some_and(|l| wall.spans_level(l, &model.levels));
+        if ua.max(ub) <= reach || (arrives && ua.min(ub) >= f.line.run - reach) {
+            continue;
+        }
         let uv = |w: f64| f.underside_v(u0 + du * (w / len));
         let (a, b) = (uv(w0), uv(w1));
         if !(a.is_finite() && b.is_finite()) {
@@ -136,6 +144,15 @@ mod tests {
         let t = &c[0].top;
         assert!((t[0].x - 0.55).abs() < 1e-9 && (t[1].x - 1.45).abs() < 1e-9);
         assert!((t[0].y - 1.2140994).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_wall_at_the_foot_of_a_flight_is_not_cut() {
+        let m = model();
+        let at = |x: f64| Wall { start: Vec2::new(x, 0.0), end: Vec2::new(x, 3.0), thickness: 0.2, height: 5.0, ..Default::default() };
+        // The flight starts at x = 1: a wall there holds its foot, one further in runs under it.
+        assert!(flight_cuts(&m, &at(1.0)).is_empty());
+        assert_eq!(flight_cuts(&m, &at(1.5)).len(), 1);
     }
 
     #[test]
