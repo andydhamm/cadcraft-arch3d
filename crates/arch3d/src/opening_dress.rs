@@ -50,7 +50,8 @@ pub(crate) fn meshes(o: &Opening, wall: &Wall, (base, top): (f64, f64), roof_top
     for side in [Side::Right, Side::Left] {
         let Some(t) = dressed(o, side) else { continue };
         let (Some(frame), Some(shape)) = (Frame::new(wall.start, wall.end - wall.start, base), shape(o, top - base, roof_top)) else { continue };
-        let face = Face { sign: if side == Side::Left { 1.0 } else { -1.0 }, half: wall.thickness / 2.0, frame };
+        let sign = if side == Side::Left { 1.0 } else { -1.0 };
+        let face = Face { sign, half: wall.thickness / 2.0, frame, top: top - base, roof: roof_top.unwrap_or_default() };
         let name = |part: &str| named(&format!("{prefix}-trim-{part}"), t.material.as_deref());
         let mut boards = Mesh::new(&name(if side == Side::Left { "left" } else { "right" }), o.id);
         face.sides(&mut boards, o, t, &shape);
@@ -68,13 +69,30 @@ pub(crate) fn meshes(o: &Opening, wall: &Wall, (base, top): (f64, f64), roof_top
 }
 
 /// One face of the wall: `sign` is +1 on its left.
-struct Face {
+struct Face<'a> {
     sign: f64,
     half: f64,
     frame: Frame,
+    /// The top of the wall over its foot, and the line of a sloped one.
+    top: f64,
+    roof: &'a [Vec2],
 }
 
-impl Face {
+impl Face<'_> {
+    /// `line` between the foot and the top of the wall.
+    fn within(&self, line: &[Vec2]) -> Vec<Vec2> {
+        let top = |u: f64| cadcraft_arch::boards::height_on(self.roof, u, u).unwrap_or(self.top);
+        line.iter().map(|p| Vec2::new(p.x, p.y.min(top(p.x)).max(0.0))).collect()
+    }
+
+    /// The heights `v` of a level board over `u` between the foot of the wall and its lowest top there.
+    fn level_within(&self, u: (f64, f64), v: (f64, f64)) -> (f64, f64) {
+        let bends = self.roof.iter().map(|p| p.x).filter(|x| *x > u.0 && *x < u.1);
+        let ends: Vec<Vec2> = [u.0, u.1].into_iter().chain(bends).map(|x| Vec2::new(x, v.1)).collect();
+        let top = self.within(&ends).iter().map(|p| p.y).fold(v.1, f64::min);
+        (v.0.max(0.0), top)
+    }
+
     /// The stretch across the wall from `a` to `b` out of the face.
     fn across(&self, a: f64, b: f64) -> (f64, f64) {
         let (p, q) = (self.sign * (self.half + a), self.sign * (self.half + b));
@@ -82,18 +100,24 @@ impl Face {
     }
 
     fn strip(&self, mesh: &mut Mesh, lower: &[Vec2], upper: &[Vec2], depth: (f64, f64)) {
+        let (lower, upper) = (&self.within(lower), &self.within(upper));
+        if lower.iter().zip(upper).all(|(a, b)| a.dist(*b) < 1e-4) {
+            return;
+        }
         let mut one = Mesh::new("", mesh.object);
         push_strip(&mut one, lower, upper, self.across(depth.0, depth.1), &self.frame, Grain::Along);
         append(mesh, one);
     }
 
     fn level(&self, mesh: &mut Mesh, u: (f64, f64), v: (f64, f64), depth: (f64, f64)) {
+        let v = self.level_within(u, v);
         if u.1 - u.0 > 1e-4 && v.1 - v.0 > 1e-4 {
             self.strip(mesh, &[Vec2::new(u.0, v.0), Vec2::new(u.1, v.0)], &[Vec2::new(u.0, v.1), Vec2::new(u.1, v.1)], depth);
         }
     }
 
     fn upright(&self, mesh: &mut Mesh, u: (f64, f64), v: (f64, f64), depth: (f64, f64)) {
+        let v = self.level_within(u, v);
         if u.1 - u.0 > 1e-4 && v.1 - v.0 > 1e-4 {
             self.strip(mesh, &[Vec2::new(u.1, v.0), Vec2::new(u.1, v.1)], &[Vec2::new(u.0, v.0), Vec2::new(u.0, v.1)], depth);
         }
@@ -239,6 +263,31 @@ mod tests {
             assert_eq!(all.len(), 4, "{top:?}");
             let head = all[0].bounds().max[2];
             assert!((head - (2.1 + 0.03 + 0.1)).abs() < 2e-2, "{top:?}: the band follows the arch: {head}");
+        }
+    }
+
+    #[test]
+    fn a_dressed_opening_stays_between_the_floor_and_the_top_of_its_wall() {
+        // The head board and its cap would pass the wall's top (2.7), the sill board and apron the floor.
+        for (top, rise) in [(OpeningTop::Square, 0.0), (OpeningTop::Segment, 0.2), (OpeningTop::Round, 0.0)] {
+            let trim = OpeningTrim { keystone: 0.12, head: 0.2, width: 0.15, ..craftsman() };
+            let kind = OpeningKind::Window;
+            let m = wall_with(Opening { width: 1.0, height: 2.6, sill: 0.05, kind, top, top_rise: rise, trim: Some(trim), ..Default::default() });
+            for t in trims(&m) {
+                let b = t.bounds();
+                assert!(b.min[2] >= -1e-6 && b.max[2] <= 2.7 + 1e-6, "{top:?} {}: {:?} {:?}", t.material, b.min, b.max);
+            }
+            assert!(trims(&m).iter().any(|t| t.bounds().max[2] > 2.69), "{top:?}: the head goes up to the top");
+        }
+        // Under a sloped roof the boards stay under its line.
+        let mut m = wall_with(Opening { width: 0.9, height: 2.1, ..Default::default() });
+        let o = Opening { trim: Some(craftsman()), ..m.openings.remove(0) };
+        let line = [Vec2::new(0.0, 2.0), Vec2::new(2.5, 2.45), Vec2::new(5.0, 2.0)];
+        for t in meshes(&o, &m.walls[0], (0.0, 2.0), Some(&line), "door") {
+            for p in &t.positions {
+                let (u, z) = (f64::from(p[0]), f64::from(p[2]));
+                assert!(z <= 2.45 - (u - 2.5).abs() * 0.18 + 1e-5, "{} at {u}: {z}", t.material);
+            }
         }
     }
 
