@@ -1,0 +1,41 @@
+//! Settings of a roof's style that have to fit the building, and stored curves that are too long.
+#![allow(clippy::unwrap_used, clippy::panic)]
+
+use cadcraft_arch::ceiling::roof_underside_at;
+use cadcraft_arch::roof::{RoofError, build_roof};
+use cadcraft_doc::arch::{MAX_ROOF_PROFILE_POINTS, RoofProfile, RoofShape, RoofStyle};
+use cadcraft_doc::{ArchModel, Level, Roof, RoofDirective, Wall};
+use cadcraft_geom::Vec2;
+
+fn walls(plan: &[(f64, f64)]) -> ArchModel {
+    let mut m = ArchModel::default();
+    m.levels.push(Level { index: 0, ceiling_height: 2.4, ..Default::default() });
+    let p: Vec<Vec2> = plan.iter().map(|&(x, y)| Vec2::new(x, y)).collect();
+    for i in 0..p.len() {
+        m.push_wall(Wall { height: 2.4, exterior: true, ..Wall::new(p[i], p[(i + 1) % p.len()], 0.2) });
+    }
+    m
+}
+
+fn seed(style: RoofStyle, overhang: f64) -> Roof {
+    let shape = RoofShape { style, ..Default::default() };
+    Roof { pitch_rise: style.default_rise(), overhang, thickness: 0.2, shape, ..Roof::default() }
+}
+
+const HOUSE: &[(f64, f64)] = &[(0.0, 0.0), (10.0, 0.0), (10.0, 8.0), (0.0, 8.0)];
+const T: &[(f64, f64)] = &[(0.0, 0.0), (14.0, 0.0), (14.0, 6.0), (10.0, 6.0), (10.0, 11.0), (4.0, 11.0), (4.0, 6.0), (0.0, 6.0)];
+
+#[test]
+fn a_stored_curve_has_an_end() {
+    let points = |n: usize| RoofProfile { points: (0..n).map(|i| [i as f64 * 0.01, 1.0]).collect(), smooth: true };
+    assert!(points(MAX_ROOF_PROFILE_POINTS).is_valid());
+    assert!(!points(MAX_ROOF_PROFILE_POINTS + 1).is_valid());
+    let mut m = walls(HOUSE);
+    m.push_roof(build_roof(&m, 0, &seed(RoofStyle::Arched, 0.3)).unwrap());
+    assert!(!m.validate().iter().any(|w| w.contains("curve") || w.contains("profile")));
+    m.roofs[0].planes[0].profile = Some(points(8000));
+    assert!(!m.validate().is_empty());
+    // It is taken off, and the plane goes on straight.
+    assert_eq!(m.roofs[0].planes[0].profile, None);
+    assert!(roof_underside_at(&m, 0, Vec2::new(5.0, 1.0)).is_some());
+}
