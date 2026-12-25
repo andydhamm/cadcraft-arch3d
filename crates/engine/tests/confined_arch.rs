@@ -125,3 +125,11 @@ fn terrain_reads_its_csv_inside_the_roots_only() {
         |p| json!({"boundary": [[0, 0], [10, 0], [10, 10], [0, 10]], "elevation": 0.0, "csv": p}),
     );
 }
+
+#[test]
+fn plant_species_reads_its_file_inside_the_roots_only() {
+    let f = Folders::new("species");
+    let species = json!([{"name": "Test Shrub", "form": "shrub", "crown": "sphere", "matureHeight": 2.0,
+        "matureSpread": 1.5, "plantedHeight": 0.5, "yearsToMature": 5.0}]);
+    f.reads(&mut session(), "plant.species", "species.json", species.to_string().as_bytes(), |p| json!({"file": p}));
+}

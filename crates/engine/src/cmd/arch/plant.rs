@@ -331,6 +331,7 @@ fn read_species_file(path: &str) -> Result<Vec<PlantSpecies>> {
     if cfg!(target_arch = "wasm32") {
         return Err(bad("plant.species", "`file` is not supported in wasm"));
     }
+    crate::file_access::check_read(path).map_err(|e| bad("plant.species", e))?;
     let text = fs::read_to_string(path).map_err(|err| bad("plant.species", format!("could not read `{path}`: {err}")))?;
     let value: Value = serde_json::from_str(&text).map_err(|err| bad("plant.species", format!("invalid species file `{path}`: {err}")))?;
     let values = value.as_array().ok_or_else(|| bad("plant.species", format!("`file` must hold an array of species in `{path}`")))?;
