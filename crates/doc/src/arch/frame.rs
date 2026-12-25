@@ -32,7 +32,7 @@ pub struct FrameArea {
 }
 
 impl FrameArea {
-    fn holds(&self, level: u32, p: Vec2) -> bool {
+    pub fn holds(&self, level: u32, p: Vec2) -> bool {
         self.level.is_none_or(|l| l == level) && cadcraft_geom::point_in_polygon(&self.ring, p)
     }
 }

@@ -20,6 +20,13 @@ fn flag(p: &Value, key: &str, slot: &mut bool) -> Result<()> {
     Ok(())
 }
 
+/// The point `[x, y]` under `key`, when it is given.
+fn point(p: &Value, key: &str) -> Result<Option<Vec2>> {
+    let Some(v) = p.get(key).filter(|v| !v.is_null()) else { return Ok(None) };
+    let xy = v.as_array().filter(|a| a.len() == 2).and_then(|a| Some(Vec2::new(a.first()?.as_f64()?, a.get(1)?.as_f64()?)));
+    xy.filter(|p| p.is_finite()).map(Some).ok_or_else(|| bad(CMD, format!("`{key}` must be a point [x, y]")))
+}
+
 /// The corners under `area`, when it is given.
 fn area(p: &Value) -> Result<Option<Vec<Vec2>>> {
     let Some(v) = p.get("area").filter(|v| !v.is_null()) else { return Ok(None) };
@@ -49,6 +56,11 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
             f.areas.clear();
         }
         Some(_) => return Err(bad(CMD, "`show` must be house, areas or none")),
+    }
+    if let Some(at) = point(p, "remove")? {
+        // The last one put there is on top.
+        let under = f.areas.iter().rposition(|a| cadcraft_geom::point_in_polygon(&a.ring, at));
+        f.areas.remove(under.ok_or_else(|| bad(CMD, "no area lies under `remove`"))?);
     }
     if let Some(ring) = area(p)? {
         let level = match number(CMD, p, "level")? {
@@ -115,6 +127,8 @@ pub(crate) fn inspect_frame(model: &ArchModel, p: &Value, out: &mut Map<String, 
 #[derive(Default)]
 struct FrameM {
     ring: Vec<Vec2>,
+    /// Asking for the area to put back.
+    remove: bool,
 }
 
 impl FrameM {
@@ -133,12 +147,15 @@ impl Interactive for FrameM {
     }
 
     fn prompt(&self, _s: &Session) -> Prompt {
+        if self.remove {
+            return Prompt::new("Pick a point inside the area to put back", Accept::POINT);
+        }
         let message = match self.ring.len() {
             0 => "Pick the first corner of the part to show without its finish",
             1 | 2 => "Specify the next corner",
             _ => "Specify the next corner, or press Enter to close the area",
         };
-        Prompt::new(message, Accept::POINT).kw(&["House", "None"]).base_opt(self.ring.last().copied())
+        Prompt::new(message, Accept::POINT).kw(&["House", "None", "Remove"]).base_opt(self.ring.last().copied())
     }
 
     fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
@@ -151,6 +168,8 @@ impl Interactive for FrameM {
             Input::Cancel => return Ok(Step::Cancel),
             Input::Keyword(k) if k.eq_ignore_ascii_case("House") => return Self::show(s, json!({ "show": "house" })),
             Input::Keyword(k) if k.eq_ignore_ascii_case("None") => return Self::show(s, json!({ "show": "none" })),
+            Input::Keyword(k) if k.eq_ignore_ascii_case("Remove") => (self.remove, self.ring) = (true, Vec::new()),
+            Input::Point(p) if p.is_finite() && self.remove => return Self::show(s, json!({ "remove": [p.x, p.y] })),
             Input::Point(p) if p.is_finite() => self.ring.push(p),
             Input::Enter if self.ring.is_empty() => return Ok(Step::Done),
             Input::Enter => {
@@ -176,7 +195,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new(CMD, "Show Framing", run)
             .menu(&["Architecture", "Walls", "Show Framing"])
             .params(
-                "{show?: house | areas | none, area?: [[x,y], ...] (adds a part of the plan), level?: index, walls?: bool, floors?: bool, roofs?: bool, \
+                "{show?: house | areas | none, area?: [[x,y], ...] (adds a part of the plan), remove?: [x,y] (puts back the part there), level?: index, walls?: bool, floors?: bool, roofs?: bool, \
                  studSpacing?: m, joistSpacing?: m, rafterSpacing?: m, stock?: m, joistDepth?: m, rafterDepth?: m, material?: key | null}",
             )
             .interactive(|_| Ok(Box::new(FrameM::default()))),
@@ -244,5 +263,35 @@ mod tests {
         s.start("framing").unwrap();
         s.input(Input::Text("House".into())).unwrap();
         assert!(s.doc().unwrap().arch.frame.as_ref().unwrap().whole);
+    }
+
+    #[test]
+    fn an_area_goes_with_its_house_and_is_put_back_by_itself() {
+        let mut s = house();
+        let wall = |n: u32| cadcraft_doc::arch::object_handle("wall", cadcraft_doc::arch::ArchId(n)).unwrap().hex();
+        for y in [0.0, 6.0] {
+            s.execute("framing", &json!({ "area": [[-1, y - 1.0], [9, y - 1.0], [9, y + 1.0], [-1, y + 1.0]] })).unwrap();
+        }
+        let two = s.execute("framing", &json!({ "show": "areas" })).unwrap();
+        assert_eq!((two["framedWalls"].as_u64(), two["areas"].as_array().map(Vec::len)), (Some(2), Some(2)));
+        // One wall moved by itself leaves the areas; the whole house takes them along.
+        let kept = s.doc().unwrap().arch.frame.clone();
+        s.execute("move", &json!({ "handles": [wall(1)], "from": [0, 0], "to": [1, 0] })).unwrap();
+        assert_eq!(s.doc().unwrap().arch.frame, kept);
+        s.execute("undo", &json!({})).unwrap();
+        s.execute("move", &json!({ "handles": [wall(0), wall(1), wall(2), wall(3)], "from": [0, 0], "to": [20, 5] })).unwrap();
+        let ring = s.doc().unwrap().arch.frame.as_ref().unwrap().areas[0].ring.clone();
+        assert!(ring[0].near(Vec2::new(19.0, 4.0), 1e-9), "{ring:?}");
+        let moved = s.execute("framing", &json!({ "show": "areas" })).unwrap();
+        assert_eq!(moved["framedWalls"], 2);
+        // The one under the point goes back to its finish, the other stays.
+        assert!(s.execute("framing", &json!({ "remove": [0, 0] })).is_err());
+        let one = s.execute("framing", &json!({ "remove": [24, 5] })).unwrap();
+        assert_eq!((one["framedWalls"].as_u64(), one["areas"].as_array().map(Vec::len)), (Some(1), Some(1)));
+        s.start("framing").unwrap();
+        s.input(Input::Keyword("Remove".into())).unwrap();
+        assert_eq!(s.current_prompt().unwrap().message, "Pick a point inside the area to put back");
+        s.input(Input::Point(Vec2::new(24.0, 11.0))).unwrap();
+        assert!(s.doc().unwrap().arch.frame.is_none());
     }
 }

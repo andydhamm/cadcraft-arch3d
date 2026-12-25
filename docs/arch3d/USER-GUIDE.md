@@ -415,9 +415,10 @@ cargo run -q -p cadcraft-cli -- run --metric \
 ```
 
 - **Exterior trim** (`wall.trim`: `simple`, `craftsman`, `belted`, `slabEdge`): `corner` boards at corners that stand
-  out, a `frieze` along the top, a `waterTable` at the foot, a `belt` whose foot is at `beltAt` (a height, or `top` for the
-  top of the wall, however high that is), and a base in a second material (`baseHeight`, `baseThickness`, `baseMaterial`, with a `baseCap`). The boards stand on the outside face,
-  meet in mitres round the house and stop at the casings of doors and windows. `slabEdge` is a belt of concrete that
+  out, a `frieze` along the top, a `waterTable` at the foot, a `belt` whose foot is at `beltAt` (a height, or `top`
+  for the top of the wall, however high that is), and a base in a second material (`baseHeight`, `baseThickness`,
+  `baseMaterial`, with a `baseCap`). The boards stand on the outside face, meet in mitres round the house and stop at
+  the casings of doors and windows. `slabEdge` is a belt of concrete that
   stands out like the edge of a floor slab (`beltProjection`, `beltMaterial`). Curved walls take none.
 - **Door and window trim** (`opening.trim`: `flat`, `craftsman`, `classic`): boards on the faces of the wall in place of
   the plain casing, on the `sides` you choose, with a `head` board, its `headOverhang` and `cap`, a window's `sill` and
@@ -434,8 +435,8 @@ cargo run -q -p cadcraft-cli -- run --metric \
 - **Framing** (`framing`): `{"show":"house"}` shows studs, joists and rafters in place of walls, floors, ceilings and
   roofs, and `{"area":[[x,y], ...]}` adds a part of the plan: a wall, a floor or a roof slope whose middle lies in it
   shows its framing, so one wing can be open and the rest finished. `walls`, `floors` and `roofs` switch each kind;
-  `studSpacing`, `joistSpacing`, `rafterSpacing`, `stock`, `joistDepth` and `rafterDepth` set the layout. `{"show":
-  "none"}` brings the finish back. It is a picture of a frame, not a structural design. Plans keep showing the walls.
+  `studSpacing`, `joistSpacing`, `rafterSpacing`, `stock`, `joistDepth` and `rafterDepth` set the layout. A part goes
+  with the house when you move it. `{"remove":[x,y]}` puts the part under a point back, `{"show":"none"}` all of them. It is a picture of a frame, not a structural design. Plans keep showing the walls.
 - **Cast concrete** (`wall.cast`: `smooth`, `boards`): the faces show the panels of the form (`panelWidth`,
   `panelHeight`), their `joint`s, the holes of the ties (`tieSpacing`, `tieDiameter`) and, with `boards`, the mark of
   each form board (`boardWidth`).
