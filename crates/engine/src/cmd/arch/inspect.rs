@@ -665,7 +665,7 @@ fn inspect_furnishings(model: &ArchModel, p: &Value, out: &mut JsonMap<String, V
                     FurnishingHost::Sink { furnishing } => json!({"kind": "sink", "furnishing": furnishing_label(*furnishing)}),
                     FurnishingHost::Gap { left, right } => json!({"kind": "gap", "left": cabinet_label(*left), "right": cabinet_label(*right)}),
                 };
-                json!({
+                let mut row = json!({
                     "id": furnishing_label(f.id),
                     "handle": handle_json(furnishing_handle(f.id)),
                     "item": f.item,
@@ -687,7 +687,11 @@ fn inspect_furnishings(model: &ArchModel, p: &Value, out: &mut JsonMap<String, V
                         json!({"kind": l.kind, "lumens": l.lumens, "kelvin": l.kelvin, "cone": l.cone, "on": l.on, "at": at})
                     }),
                     "room": room_at(model, f.level, Vec2::new(f.at[0], f.at[1])).map(room_label),
-                })
+                });
+                if f.on_terrain {
+                    row["onTerrain"] = json!(true);
+                }
+                row
             })
             .collect();
         out.insert("furnishings".to_string(), Value::Array(list));

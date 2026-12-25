@@ -2572,10 +2572,14 @@ pub(crate) fn begin_replace(app: &mut crate::CadApp, label: &str) {
 pub(crate) fn finish_replace(app: &mut crate::CadApp, item: &str) -> bool {
     let Some(label) = app.pane3d.replace.take() else { return false };
     let old = app.session.doc().ok().and_then(|d| {
-        d.arch.furnishings.iter().find(|f| cadcraft_doc::arch::furnishing_label(f.id) == label).map(|f| (f.at, f.rotation, f.level, f.elevation))
+        d.arch.furnishings.iter().find(|f| cadcraft_doc::arch::furnishing_label(f.id) == label).map(|f| {
+            // On the ground the new one stands on the ground too.
+            let height = if f.on_terrain { ("onTerrain", json!(true)) } else { ("elevation", json!(f.elevation)) };
+            (f.at, f.rotation, f.level, height)
+        })
     });
-    let Some((at, rotation, level, elevation)) = old else { return true };
-    match app.run(PLACE, json!({"item": item, "at": at, "rotation": rotation, "level": level, "elevation": elevation})) {
+    let Some((at, rotation, level, (key, height))) = old else { return true };
+    match app.run(PLACE, json!({"item": item, "at": at, "rotation": rotation, "level": level, key: height})) {
         Ok(_) => {
             if let Err(e) = app.run("furnishing.delete", json!({"id": label})) {
                 app.session.echo(e);
