@@ -1565,8 +1565,8 @@ mod tests {
         assert!(e.contains("negative for a sunken room"), "{e}");
         let e = refusal(&mut s, json!({ "id": "r0", "type": "deck", "floor": -0.2 }));
         assert!(e.contains("no floor height of their own"), "{e}");
-        // 2.0 m of door and its allowance fit under 2.4 m on a floor 0.2 up, not on one 0.5 up.
-        let e = refusal(&mut s, json!({ "id": "r0", "floor": 0.5 }));
+        // 2.0 m of door and its allowance fit a 2.7 m wall on a floor 0.2 up, not on one 0.8 up.
+        let e = refusal(&mut s, json!({ "id": "r0", "floor": 0.8 }));
         assert!(e.contains("door o0 would reach over the top of its wall"), "{e}");
         s.execute("room", &json!({ "id": "r0", "floor": 0.2 })).unwrap();
         // The ceiling cannot come down to the floor either, and a rename is never checked.

@@ -259,7 +259,7 @@ mod tests {
         m.rooms[0].floor_height = Some(0.5);
         let text = write_model(&m, &Scene3d::build(&m), &IfcOptions::default());
         // From 0.5 to the ceiling, 2.55 above the level's floor.
-        assert!(text.contains("0.5,") && text.contains("2.55"), "{text}");
+        assert!(text.contains(",0.5)") && text.contains(",2.55)"), "{text}");
         assert!(!text.contains("3.05"), "the ceiling height is not measured from the raised floor: {text}");
     }
 
