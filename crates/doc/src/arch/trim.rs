@@ -51,6 +51,9 @@ pub struct WallTrim {
     /// A board across the wall, its foot `belt_at` above the wall's.
     pub belt: f64,
     pub belt_at: f64,
+    /// The belt runs along the top of the wall, however high that is; `belt_at` is then 0.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub belt_at_top: bool,
     /// How much further the belt stands out than the other boards, as the edge of a floor slab does (m).
     #[serde(skip_serializing_if = "super::is_zero_f64")]
     pub belt_projection: f64,
@@ -70,6 +73,7 @@ impl Default for WallTrim {
             water_table: 0.0,
             belt: 0.0,
             belt_at: 0.0,
+            belt_at_top: false,
             belt_projection: 0.0,
             belt_material: None,
             material: None,
@@ -82,6 +86,11 @@ impl WallTrim {
     /// Whether the trim has no board at all.
     pub fn is_empty(&self) -> bool {
         self.corner == 0.0 && self.frieze == 0.0 && self.water_table == 0.0 && self.belt == 0.0 && self.base.is_none()
+    }
+
+    /// The height of the belt's foot on a wall `high` high.
+    pub fn belt_foot(&self, high: f64) -> f64 {
+        if self.belt_at_top { (high - self.belt).max(0.0) } else { self.belt_at }
     }
 
     pub fn check(&self) -> Result<(), String> {

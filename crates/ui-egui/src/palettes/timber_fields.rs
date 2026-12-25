@@ -89,7 +89,8 @@ pub(super) fn wall_rows(w: &Wall) -> Vec<ArchField> {
         list.push(("trim:frieze", "Frieze board", json!(t.frieze), Length));
         list.push(("trim:waterTable", "Water table", json!(t.water_table), Length));
         list.push(("trim:belt", "Belt course", json!(t.belt), Length));
-        list.push(("trim:beltAt", "Belt course at", json!(t.belt_at), Length));
+        // A belt along the wall's top is at no height of its own.
+        list.extend((!t.belt_at_top).then(|| ("trim:beltAt", "Belt course at", json!(t.belt_at), Length)));
         list.push(("trim:beltProjection", "Belt projection", json!(t.belt_projection), Length));
         list.push(("trim:material", "Trim material", json!(t.material), Text));
         list.push(("trim:baseHeight", "Wall base height", json!(t.base.as_ref().map_or(0.0, |b| b.height)), Length));

@@ -99,14 +99,14 @@ fn wall_style(name: &str) -> Option<WallTrim> {
         // The edge of a concrete floor slab along the top of the wall.
         "slabedge" => {
             let concrete = Some("finish:concrete".to_string());
-            Some(WallTrim { belt: 0.3, belt_at: f64::NAN, belt_projection: 0.2, belt_material: concrete, ..Default::default() })
+            Some(WallTrim { belt: 0.3, belt_at_top: true, belt_projection: 0.2, belt_material: concrete, ..Default::default() })
         }
         _ => None,
     }
 }
 
 /// `trim` with the params applied; `None` leaves the wall bare.
-fn wall_params(cmd: &str, p: &Value, trim: Option<WallTrim>, high: f64) -> Result<Option<WallTrim>> {
+fn wall_params(cmd: &str, p: &Value, trim: Option<WallTrim>) -> Result<Option<WallTrim>> {
     let named = style(cmd, p, &WALL_STYLES)?;
     if named.as_deref() == Some("none") {
         return Ok(None);
@@ -122,9 +122,10 @@ fn wall_params(cmd: &str, p: &Value, trim: Option<WallTrim>, high: f64) -> Resul
     set(cmd, p, "frieze", &mut t.frieze)?;
     set(cmd, p, "waterTable", &mut t.water_table)?;
     set(cmd, p, "belt", &mut t.belt)?;
-    set(cmd, p, "beltAt", &mut t.belt_at)?;
-    if t.belt_at.is_nan() {
-        t.belt_at = (high - t.belt).max(0.0);
+    if p.get("beltAt").and_then(Value::as_str).is_some_and(|w| w.trim().eq_ignore_ascii_case("top")) {
+        (t.belt_at, t.belt_at_top) = (0.0, true);
+    } else if let Some(at) = number(cmd, p, "beltAt")? {
+        (t.belt_at, t.belt_at_top) = (at, false);
     }
     set(cmd, p, "beltProjection", &mut t.belt_projection)?;
     set_material(cmd, p, "beltMaterial", &mut t.belt_material)?;
@@ -157,7 +158,8 @@ fn check_wall(cmd: &str, model: &ArchModel, w: &Wall, t: &WallTrim) -> Result<()
     if low + t.frieze > high {
         return Err(bad(cmd, format!("the base, water table and frieze do not fit in {label}, which is {high:.3} m high")));
     }
-    if t.belt > 0.0 && (t.belt_at < low - 1e-9 || t.belt_at + t.belt > high - t.frieze + 1e-9) {
+    let belt = t.belt_foot(high);
+    if t.belt > 0.0 && (belt < low - 1e-9 || belt + t.belt > high - t.frieze + 1e-9) {
         return Err(bad(cmd, format!("the belt of {label} must lie between {low:.3} and {:.3} m", high - t.frieze)));
     }
     Ok(())
@@ -174,8 +176,7 @@ fn run_wall_trim(s: &mut Session, p: &Value) -> Result<Value> {
     let mut made = Vec::with_capacity(ids.len());
     for id in ids {
         let Some(w) = model.wall(id) else { continue };
-        let high = cadcraft_arch::molding_runs::wall_z_span(model, w).map_or(0.0, |(foot, top)| top - foot);
-        let trim = wall_params(cmd, p, w.trim.clone(), high)?;
+        let trim = wall_params(cmd, p, w.trim.clone())?;
         if let Some(t) = &trim {
             check_wall(cmd, model, w, t)?;
         }
@@ -578,7 +579,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .menu(&["Architecture", "Walls", "Trim and Panelling", "Exterior Trim"])
             .params(
                 "{walls?: all (every outside wall) | [ids], style?: none | simple | craftsman | belted | slabEdge, thickness?: m, corner?: m, frieze?: m, \
-                 waterTable?: m, belt?: m, beltAt?: m, beltProjection?: m, beltMaterial?: key | null, material?: key | null, baseHeight?: m (0: none), baseThickness?: m, baseCap?: m, \
+                 waterTable?: m, belt?: m, beltAt?: m | top, beltProjection?: m, beltMaterial?: key | null, material?: key | null, baseHeight?: m (0: none), baseThickness?: m, baseCap?: m, \
                  capOverhang?: m, baseMaterial?: key | null, capMaterial?: key | null}",
             )
             .interactive(|_| tool("wall.trim", Pick::Wall, &["None", "Simple", "Craftsman", "Belted", "SLabEdge"], "Craftsman")),
@@ -755,5 +756,28 @@ mod tests {
         assert!(s.execute("door", &json!({ "wall": "w2", "offset": 3.0, "top": "tudor" })).is_err(), "a door with a leaf does not");
         s.execute("opening.trim", &json!({ "openings": ["o3"], "keystone": 0.12 })).unwrap();
         assert_eq!(arch(&s).openings[3].top, OpeningTop::Ellipse);
+    }
+
+    #[test]
+    fn a_slab_edge_goes_up_and_down_with_its_wall() {
+        let mut s = house();
+        s.execute("wall.trim", &json!({ "style": "slabEdge" })).unwrap();
+        let belts = |s: &Session| -> Vec<(f64, f64)> {
+            cadcraft_arch::wall_trim::wall_boards(&arch(s)).values().flatten().filter(|b| b.part == "belt").map(|b| b.z).collect()
+        };
+        for high in [3.1, 2.6] {
+            s.doc_mut().unwrap().arch.walls.iter_mut().for_each(|w| w.height = high);
+            let m = arch(&s);
+            let top = cadcraft_arch::molding_runs::wall_z_span(&m, &m.walls[0]).unwrap().1;
+            let all = belts(&s);
+            assert!(all.len() == 4 && all.iter().all(|z| (z.1 - top).abs() < 1e-9 && (z.1 - z.0 - 0.3).abs() < 1e-9), "{high}: {all:?}");
+        }
+        // Put at a height, it stays there; `top` sends it back up.
+        s.execute("wall.trim", &json!({ "beltAt": 1.0 })).unwrap();
+        assert!(belts(&s).iter().all(|z| (z.0 - 1.0).abs() < 1e-9));
+        s.execute("wall.trim", &json!({ "beltAt": "top" })).unwrap();
+        assert!(arch(&s).walls[..4].iter().all(|w| w.trim.as_ref().is_some_and(|t| t.belt_at == 0.0)));
+        assert!(belts(&s).iter().all(|z| z.0 > 1.5));
+        assert!(s.execute("wall.trim", &json!({ "beltAt": "middle" })).is_err());
     }
 }

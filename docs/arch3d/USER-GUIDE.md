@@ -415,8 +415,8 @@ cargo run -q -p cadcraft-cli -- run --metric \
 ```
 
 - **Exterior trim** (`wall.trim`: `simple`, `craftsman`, `belted`, `slabEdge`): `corner` boards at corners that stand
-  out, a `frieze` along the top, a `waterTable` at the foot, a `belt` whose foot is at `beltAt`, and a base in a second
-  material (`baseHeight`, `baseThickness`, `baseMaterial`, with a `baseCap`). The boards stand on the outside face,
+  out, a `frieze` along the top, a `waterTable` at the foot, a `belt` whose foot is at `beltAt` (a height, or `top` for the
+  top of the wall, however high that is), and a base in a second material (`baseHeight`, `baseThickness`, `baseMaterial`, with a `baseCap`). The boards stand on the outside face,
   meet in mitres round the house and stop at the casings of doors and windows. `slabEdge` is a belt of concrete that
   stands out like the edge of a floor slab (`beltProjection`, `beltMaterial`). Curved walls take none.
 - **Door and window trim** (`opening.trim`: `flat`, `craftsman`, `classic`): boards on the faces of the wall in place of

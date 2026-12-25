@@ -148,7 +148,7 @@ fn bands(model: &ArchModel, s: &Stretch) -> Option<(Vec<Band>, (f64, f64))> {
         high = top - t.frieze;
         out.push(("frieze", high, top, t.thickness));
     }
-    let belt = foot + t.belt_at;
+    let belt = foot + t.belt_foot(top - foot);
     if t.belt > 0.0 && belt >= low - 1e-9 && belt + t.belt <= high + 1e-9 {
         out.push(("belt", belt, belt + t.belt, t.thickness + t.belt_projection));
     }
