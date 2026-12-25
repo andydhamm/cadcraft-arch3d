@@ -54,7 +54,10 @@ pub enum ObjectKind {
     Roof,
     Stair,
     Railing,
+    /// The terrain (`t0`).
     Terrain,
+    /// A path on the terrain, by its modifier's id (`tm{n}`).
+    Path,
     Plant,
     Light,
     Cabinet,
@@ -92,7 +95,8 @@ impl ObjectKind {
             ObjectKind::Roof => a::roof_label(id),
             ObjectKind::Stair => a::stair_label(id),
             ObjectKind::Railing => a::railing_label(id),
-            ObjectKind::Terrain => a::terrain_label(Some(id.0)),
+            ObjectKind::Terrain => a::terrain_label(None),
+            ObjectKind::Path => a::terrain_label(Some(id.0)),
             ObjectKind::Plant => a::plant_label(id),
             ObjectKind::Light => a::light_label(id),
             ObjectKind::Cabinet => a::cabinet_label(id),
@@ -114,7 +118,9 @@ impl ObjectKind {
     pub fn handle(self, id: ArchId) -> cadcraft_doc::Handle {
         use cadcraft_doc::arch as a;
         match self {
-            ObjectKind::Wall | ObjectKind::Terrain => a::arch_handle(id),
+            ObjectKind::Wall => a::arch_handle(id),
+            ObjectKind::Terrain => a::terrain_handle(None),
+            ObjectKind::Path => a::terrain_handle(Some(id.0)),
             ObjectKind::Opening => a::opening_handle(id),
             ObjectKind::Room => a::room_handle(id),
             ObjectKind::Roof => a::roof_handle(id),
@@ -145,7 +151,8 @@ impl ObjectKind {
             "roof" => ObjectKind::Roof,
             "stair" | "tread" | "riser" | "stringer" | "skirt" => ObjectKind::Stair,
             "railing" | "post" => ObjectKind::Railing,
-            "terrain" | "path" => ObjectKind::Terrain,
+            "terrain" => ObjectKind::Terrain,
+            "path" => ObjectKind::Path,
             "plant" => ObjectKind::Plant,
             "light" => ObjectKind::Light,
             "cabinet" | "counter" | "pull" | "hinge" | "latch" => ObjectKind::Cabinet,
@@ -310,7 +317,7 @@ fn surface_owner(surface: &Surface) -> ObjectKey {
         Surface::Backsplash(b) => (ObjectKind::Backsplash, *b),
         Surface::Electrical(e) => (ObjectKind::Electrical, *e),
         Surface::Terrain => (ObjectKind::Terrain, ArchId(0)),
-        Surface::Path(id) => (ObjectKind::Terrain, ArchId(*id)),
+        Surface::Path(id) => (ObjectKind::Path, ArchId(*id)),
     };
     ObjectKey { kind, id }
 }
@@ -1812,8 +1819,8 @@ mod tests {
         let id = ArchId(4);
         assert_eq!(ObjectKind::Wall.label(id), a::wall_label(id));
         assert_eq!(ObjectKind::Wall.handle(id), a::arch_handle(id));
-        assert_eq!(ObjectKind::Terrain.label(id), a::terrain_label(Some(4)));
-        assert_eq!(ObjectKind::Terrain.handle(id), a::arch_handle(id));
+        assert_eq!((ObjectKind::Terrain.label(id), ObjectKind::Terrain.handle(id)), ("t0".into(), a::terrain_handle(None)));
+        assert_eq!((ObjectKind::Path.label(id), ObjectKind::Path.handle(id)), ("tm4".into(), a::terrain_handle(Some(4))));
         assert_eq!(ObjectKind::Opening.handle(id), a::opening_handle(id));
         assert_eq!(ObjectKind::Cabinet.label(id), a::cabinet_label(id));
         assert_eq!(ObjectKind::Cabinet.handle(id), a::cabinet_handle(id));
@@ -1832,6 +1839,8 @@ mod tests {
             ObjectKind::Roof,
             ObjectKind::Stair,
             ObjectKind::Railing,
+            ObjectKind::Terrain,
+            ObjectKind::Path,
             ObjectKind::Plant,
             ObjectKind::Light,
             ObjectKind::Cabinet,

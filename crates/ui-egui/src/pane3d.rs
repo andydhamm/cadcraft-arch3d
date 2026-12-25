@@ -2891,6 +2891,23 @@ mod tests {
     }
 
     #[test]
+    fn a_click_on_the_ground_selects_the_ground_and_erase_takes_only_that() {
+        let (mut pane, mut session) = house_pane();
+        let run = |s: &mut Session, c: &str, p: serde_json::Value| s.execute(c, &p).expect("runs");
+        run(&mut session, "terrain", serde_json::json!({"boundary": [[-30, -30], [30, -30], [30, 30], [-30, 30]]}));
+        let st = session.state().expect("session state");
+        pane.sync_doc(st.uid, st.doc.arch_revision, Some(&st.doc.arch));
+        let v = cadcraft_geom::Vec3::new;
+        pane.full = Some(cadcraft_render3d::camera::FullCamera::new(v(5.0, -25.0, 3.0), v(5.0, -15.0, 0.0), 45.0));
+        pane.click_pixel((200, 200), [100.0, 100.0]);
+        assert_eq!(apply_pick(&mut pane, &mut session), Some(cadcraft_doc::arch::terrain_handle(None)));
+        let walls = session.doc().expect("doc").arch.walls.len();
+        run(&mut session, "erase", serde_json::json!({}));
+        let arch = &session.doc().expect("doc").arch;
+        assert_eq!((arch.walls.len(), arch.terrain.is_some()), (walls, false));
+    }
+
+    #[test]
     fn a_click_on_the_ground_or_a_path_is_its_surface() {
         use cadcraft_doc::ArchId;
         use cadcraft_doc::arch::{ModifierKind, PathKind, Surface, Terrain, TerrainModifier};
