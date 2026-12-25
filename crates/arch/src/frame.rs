@@ -190,9 +190,10 @@ pub fn wall_frame(wall: &Wall, frame: &WallFrame, (base, top): (f64, f64), roof_
         .filter(|o| o.kind != cadcraft_doc::arch::OpeningKind::Niche)
         .map(|o| {
             let half = (o.width + crate::opening::cut_allowance(o)) / 2.0;
-            [o.offset - half, o.offset + half, base + o.sill, base + o.sill + o.height + crate::opening::cut_allowance(o)]
+            // One that runs on past the end of the frame is open up to it.
+            [(o.offset - half).max(u0), (o.offset + half).min(u1), base + o.sill, base + o.sill + o.height + crate::opening::cut_allowance(o)]
         })
-        .filter(|r| r.iter().all(|v| v.is_finite()) && r[1] - r[0] > w && r[0] > u0 + 2.0 * w && r[1] < u1 - 2.0 * w)
+        .filter(|r| r.iter().all(|v| v.is_finite()) && r[1] - r[0] > w)
         .collect();
     rough.sort_by(|a, b| a[0].total_cmp(&b[0]));
     // The foot plate, open where a door stands.
@@ -201,7 +202,7 @@ pub fn wall_frame(wall: &Wall, frame: &WallFrame, (base, top): (f64, f64), roof_
         s.push("plate", (p.u0, p.u1), base, (base + w, base + w), false);
     }
     for r in &rough {
-        opening_frame(&mut s, *r, plates);
+        opening_frame(&mut s, *r, (u0, u1), plates);
         // The studs' layout passes over the opening itself.
         s.taken.push((r[0] - w, r[1] + w));
     }
@@ -221,20 +222,24 @@ pub fn wall_frame(wall: &Wall, frame: &WallFrame, (base, top): (f64, f64), roof_
 }
 
 /// The studs beside a rough opening `[from, to, sill, head]`, its header, its sill, and the short
-/// studs over and under them on the wall's own spacing.
-fn opening_frame(s: &mut Studs, [from, to, sill, head]: [f64; 4], plates: f64) {
+/// studs over and under them on the wall's own spacing. The frame runs between `ends`: where it ends beside the
+/// opening there is only room for one stud, or none.
+fn opening_frame(s: &mut Studs, [from, to, sill, head]: [f64; 4], ends: (f64, f64), plates: f64) {
     let w = s.f.stock;
     let low = s.base + w;
-    s.full("stud", from - 2.0 * w, plates);
-    s.full("stud", to + w, plates);
-    let under = s.height(from - w).min(s.height(to + w)) - plates;
+    let fits = |u: f64| u >= ends.0 - 1e-9 && u + w <= ends.1 + 1e-9;
+    for u in [from - 2.0 * w, to + w].into_iter().filter(|u| fits(*u)) {
+        s.full("stud", u, plates);
+    }
+    let (left, right) = ((from - w).max(ends.0), (to + w).min(ends.1));
+    let under = s.height(left).min(s.height(right)) - plates;
     let head = head.min(under);
-    for u in [from - w, to] {
+    for u in [from - w, to].into_iter().filter(|u| fits(*u)) {
         s.push("trimmer", (u, u + w), low, (head, head), true);
     }
     let deep = ((to - from) / 8.0).clamp(HEADER.0, HEADER.1).min(under - head);
     let lintel = head + deep.max(0.0);
-    s.push("header", (from - w, to + w), head, (lintel, lintel), false);
+    s.push("header", (left, right), head, (lintel, lintel), false);
     let window = sill > s.base + 2.0 * w;
     if window {
         s.push("sill", (from, to), sill - w, (sill, sill), false);
@@ -479,5 +484,40 @@ mod tests {
         assert!(of_wall(&m, &m.walls[0]).is_none() && of_room(&m, &m.rooms[0]).is_some());
         m.frame = Some(FrameSettings::default());
         assert!(settings(&m).is_none());
+    }
+
+    #[test]
+    fn a_door_at_the_very_end_of_a_wall_stays_open() {
+        let mut m = house();
+        m.walls.iter_mut().for_each(|w| w.thickness = 0.3);
+        let host = m.walls[2].id;
+        for m in crate::drawn::every_way(&m).into_iter().chain([m.clone()]) {
+            for gap in [0.15, 0.16, 0.2, 0.25, 0.3] {
+                for at_end in [false, true] {
+                    let mut m = m.clone();
+                    let mid = gap + 0.45;
+                    let offset = if at_end { 8.0 - mid } else { mid };
+                    m.push_opening(Opening { host, offset, width: 0.9, height: 2.05, ..Default::default() });
+                    let b = frame_of(&m, 2);
+                    let start = m.walls[2].start;
+                    let u = |p: &Vec2| (*p - start).dot((m.walls[2].end - start).normalized());
+                    let on = |b: &Board| b.ring.iter().map(u).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, c), s| (a.min(s), c.max(s)));
+                    for z in [0.02, 1.0, 1.9] {
+                        assert!(!b.iter().any(|b| on(b).0 < offset && on(b).1 > offset && b.z.0 < z && b.z.1 > z), "{gap} {at_end} at {z}");
+                        let inner = |b: &&Board| on(b).1 > offset - 0.44 && on(b).0 < offset + 0.44 && b.z.0 < z && b.z.1 > z;
+                        assert!(!b.iter().any(|b| inner(&b)), "{gap} {at_end} at {z}");
+                    }
+                    assert_eq!(count(&b, "header"), 1);
+                    let ends = wall_ends(&m, &m.walls[2]);
+                    assert!(b.iter().all(|b| on(b).0 >= -ends[0] - 1e-9 && on(b).1 <= 8.0 + ends[1] + 1e-9), "nothing runs past the wall");
+                    for (i, a) in b.iter().enumerate() {
+                        for c in &b[i + 1..] {
+                            let (p, q) = (on(a), on(c));
+                            assert!(p.1 <= q.0 + 1e-6 || q.1 <= p.0 + 1e-6 || a.z.1 <= c.z.0 + 1e-6 || c.z.1 <= a.z.0 + 1e-6, "{a:?} {c:?}");
+                        }
+                    }
+                }
+            }
+        }
     }
 }
