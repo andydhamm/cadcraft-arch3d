@@ -210,10 +210,18 @@ impl Face {
         let grow = |end: usize, there: bool, t: f64| if there { self.mitre[end] * t } else { 0.0 };
         let from = |t: f64| self.a + dir * (r.u0 - grow(0, r.u0 < 1e-6, t)) + self.out * t;
         let to = |t: f64| self.a + dir * (r.u1 + grow(1, r.u1 > len - 1e-6, t)) + self.out * t;
-        let mut ring = vec![from(depth.0), to(depth.0), to(depth.1), from(depth.1)];
+        // Between an inside corner and an opening close to it the two ends may meet before the board's face.
+        let less = -grow(0, r.u0 < 1e-6, 1.0) - grow(1, r.u1 > len - 1e-6, 1.0);
+        let meet = if less > 1e-9 { ((r.u1 - r.u0) / less).max(depth.0) } else { f64::INFINITY };
+        let mut ring = if meet <= depth.1 + 1e-9 {
+            vec![from(depth.0), to(depth.0), from(meet)]
+        } else {
+            vec![from(depth.0), to(depth.0), to(depth.1), from(depth.1)]
+        };
         if self.out.dot(dir.perp()) < 0.0 {
+            // The back's two corners stay first.
             ring.reverse();
-            ring.rotate_left(2);
+            ring.rotate_right(2);
         }
         Board { part, ring, z: (r.z0, r.z1), along: dir, material: material.clone(), ..Default::default() }
     }
@@ -300,5 +308,19 @@ mod tests {
         // A board that stops short of the corner has a square end.
         let b = f.board("frieze", Patch::new(0.0, 3.0, 2.0, 2.2), (0.0, 0.1), &None);
         assert!(b.ring.iter().all(|p| p.x <= 3.0 + 1e-9));
+    }
+
+    #[test]
+    fn a_piece_shorter_than_its_mitre_is_a_wedge() {
+        // Between an inside corner and a door 30 mm from it, a cap 44 mm deep has no face left.
+        let mut f = Face::new(Vec2::ZERO, Vec2::new(4.0, 0.0), false);
+        f.mitre = [-1.0, 0.0];
+        for u1 in [0.01, 0.03, 0.044, 0.05] {
+            let b = f.board("cap", Patch::new(0.0, u1, 0.9, 0.93), (0.0, 0.044), &None);
+            assert!(crate::poly::is_simple(&b.ring), "{u1}: {:?}", b.ring);
+            let deep = 0.044f64.min(u1);
+            let area = crate::join::polygon_area(&b.ring);
+            assert!((area - (u1 * deep - deep * deep / 2.0)).abs() < 1e-9, "{u1}: {area}");
+        }
     }
 }
