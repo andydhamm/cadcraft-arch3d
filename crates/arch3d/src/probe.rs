@@ -334,75 +334,11 @@ pub fn probe_mesh(mesh: &Mesh, p: Vec3) -> bool {
     mesh_crossings_upward(p, &mesh.positions, &mesh.indices, MAX_PROBE_TRIANGLES) % 2 == 1
 }
 
-/// A human-readable label for a mesh, based on its material and owning object.
-///
-/// `floor`/`ceiling` materials use the room label; opening-part materials use
-/// the opening label; everything else uses the wall label. Never returns an
-/// empty string.
+/// The label of the object `mesh` belongs to (`w0`, `r1`, `tm2`, ..), by its owner
+/// ([`crate::incremental::object_key`]): the one its handle stands for.
 pub fn mesh_label(mesh: &Mesh) -> String {
-    let m = mesh.material.to_lowercase();
-    // Phase 17: deck structure belongs to its deck room (before any part rule: part "footing" is a
-    // foundation's), railing parts to the railing and stair parts to the stair.
-    let phase17 = if crate::roof_skin::is_dormer(&m) {
-        Some(cadcraft_doc::arch::dormer_label(mesh.object))
-    } else if crate::roof_skin::is_roof_wall(&m) || m.starts_with("fascia-") {
-        Some(cadcraft_doc::arch::roof_label(mesh.object))
-    } else if m.starts_with("glass-wall") || m.starts_with("niche-back") {
-        Some(cadcraft_doc::arch::wall_label(mesh.object))
-    } else if m.starts_with("molding-room-") || m.starts_with("wainscot-") {
-        Some(cadcraft_doc::arch::room_label(mesh.object))
-    } else if m.starts_with("molding-line") {
-        Some(cadcraft_doc::arch::molding_line_label(mesh.object))
-    } else if m == "countertop" || m.starts_with("countertop-") {
-        Some(cadcraft_doc::arch::countertop_label(mesh.object))
-    } else if m == "backsplash" {
-        Some(cadcraft_doc::arch::backsplash_label(mesh.object))
-    } else if m == "deck" || m.starts_with("deck-") {
-        Some(cadcraft_doc::arch::room_label(mesh.object))
-    } else if m == "railing" || m.starts_with("railing-") {
-        Some(cadcraft_doc::arch::railing_label(mesh.object))
-    } else if m == "stair" || m.starts_with("stair-") {
-        Some(cadcraft_doc::arch::stair_label(mesh.object))
-    } else {
-        None
-    };
-    // Phase 14: furnishing parts, pulls and painted surfaces are named by their object's kind.
-    let label = if phase17.is_some() { phase17 } else { phase14_label(mesh, &m) };
-    // Site meshes first: a plant, the terrain solid, a path (its modifier) are named as the commands name them.
-    let label = if let Some(label) = label {
-        label
-    } else if m.starts_with("light-") {
-        cadcraft_doc::arch::light_label(mesh.object)
-    } else if m.starts_with("cabinet-") || m == "counter" || m.starts_with("counter-") {
-        cadcraft_doc::arch::cabinet_label(mesh.object)
-    } else if m.starts_with("fixture-") {
-        cadcraft_doc::arch::fixture_label(mesh.object)
-    } else if m.starts_with("plant-") {
-        cadcraft_doc::arch::plant_label(mesh.object)
-    } else if m == "terrain" {
-        cadcraft_doc::arch::terrain_label(None)
-    } else if m.starts_with("path-") {
-        cadcraft_doc::arch::terrain_label(Some(mesh.object.0))
-    } else if m.contains("floor") || m.contains("ceiling") {
-        cadcraft_doc::arch::room_label(mesh.object)
-    } else if m.starts_with("roof-") {
-        cadcraft_doc::arch::roof_label(mesh.object)
-    } else if m.contains("door")
-        || m.contains("window")
-        || m.contains("glass")
-        || m.contains("frame")
-        || m.contains("casing")
-        || m.contains("leaf")
-        || m.contains("sill")
-        || m.contains("header")
-        || m.contains("hardware")
-        || opening_extra_part(&m).is_some()
-    {
-        cadcraft_doc::arch::opening_label(mesh.object)
-    } else {
-        cadcraft_doc::arch::wall_label(mesh.object)
-    };
-    if label.is_empty() { format!("object-{}", mesh.object.0) } else { label }
+    let key = crate::incremental::object_key(mesh);
+    key.kind.label(key.id)
 }
 
 /// The part a click on this mesh picks: `"deck"` for every deck material (boards and structure
@@ -445,34 +381,6 @@ pub fn arch_kind(mesh: &Mesh) -> cadcraft_doc::arch::ArchKind {
         ArchKind::Opening
     } else {
         ArchKind::from_part(part_of(mesh))
-    }
-}
-
-/// The label of a phase-14/16 part, when its part names one.
-fn phase14_label(mesh: &Mesh, m: &str) -> Option<String> {
-    match part_of(mesh) {
-        "furnishing" => Some(cadcraft_doc::arch::furnishing_label(mesh.object)),
-        "pull" => Some(cadcraft_doc::arch::cabinet_label(mesh.object)),
-        "soffit" => Some(cadcraft_doc::arch::soffit_label(mesh.object)),
-        "column" => Some(cadcraft_doc::arch::post_label(mesh.object)),
-        "girder" => Some(cadcraft_doc::arch::beam_label(mesh.object)),
-        "foundation" | "footing" => Some(cadcraft_doc::arch::foundation_label(mesh.object)),
-        "slab" => Some(cadcraft_doc::arch::room_label(mesh.object)),
-        _ => m.strip_prefix("paint:").and_then(Surface::parse).map(|s| match s {
-            Surface::WallSide { .. } => cadcraft_doc::arch::wall_label(mesh.object),
-            Surface::RoomFloor(_) | Surface::RoomCeiling(_) | Surface::RoomMolding { .. } => cadcraft_doc::arch::room_label(mesh.object),
-            Surface::MoldingLine(_) => cadcraft_doc::arch::molding_line_label(mesh.object),
-            Surface::Casing(_) => cadcraft_doc::arch::opening_label(mesh.object),
-            Surface::Terrain => cadcraft_doc::arch::terrain_label(None),
-            Surface::Path(id) => cadcraft_doc::arch::terrain_label(Some(id)),
-            Surface::Roof(_) => cadcraft_doc::arch::roof_label(mesh.object),
-            Surface::Cabinet { .. } => cadcraft_doc::arch::cabinet_label(mesh.object),
-            Surface::Fixture(_) => cadcraft_doc::arch::fixture_label(mesh.object),
-            Surface::Furnishing { .. } => cadcraft_doc::arch::furnishing_label(mesh.object),
-            Surface::Countertop(_) => cadcraft_doc::arch::countertop_label(mesh.object),
-            Surface::Backsplash(_) => cadcraft_doc::arch::backsplash_label(mesh.object),
-            Surface::Electrical(_) => cadcraft_doc::arch::electrical_label(mesh.object),
-        }),
     }
 }
 

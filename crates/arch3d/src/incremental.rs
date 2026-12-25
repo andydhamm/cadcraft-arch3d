@@ -56,8 +56,6 @@ pub enum ObjectKind {
     Railing,
     /// The terrain (`t0`).
     Terrain,
-    /// A path on the terrain, by its modifier's id (`tm{n}`).
-    Path,
     Plant,
     Light,
     Cabinet,
@@ -82,6 +80,8 @@ pub enum ObjectKind {
     Backsplash,
     /// Phase 18: a molding line (`ml{n}`).
     MoldingLine,
+    /// A path on the terrain, by its modifier's id (`tm{n}`).
+    Path,
 }
 
 impl ObjectKind {
@@ -147,7 +147,9 @@ impl ObjectKind {
     fn from_part(part: &str) -> ObjectKind {
         match part {
             "floor" | "ceiling" | "deck" | "slab" | "ledger" | "joist" | "rim" | "beam" => ObjectKind::Room,
-            "glass" | "frame" | "casing" | "leaf" | "sill" | "header" | "grille" | "sash" | "mullion" | "seat" | "headboard" => ObjectKind::Opening,
+            "glass" | "frame" | "casing" | "leaf" | "sill" | "header" | "grille" | "sash" | "mullion" | "seat" | "headboard" | "hardware" => {
+                ObjectKind::Opening
+            }
             "roof" => ObjectKind::Roof,
             "stair" | "tread" | "riser" | "stringer" | "skirt" => ObjectKind::Stair,
             "railing" | "post" => ObjectKind::Railing,
@@ -1586,7 +1588,12 @@ fn fnv1a(bytes: &[u8], mut hash: u64) -> u64 {
 fn mesh_digest(mesh: &Mesh) -> u64 {
     let mut hash = fnv1a(mesh.material.as_bytes(), FNV_OFFSET_BASIS);
     hash = fnv1a(&mesh.object.0.to_le_bytes(), hash);
-    hash = fnv1a(&[object_key(mesh).kind as u8], hash);
+    // A path counts as terrain here, as it does in the digests written down so far.
+    let kind = match object_key(mesh).kind {
+        ObjectKind::Path => ObjectKind::Terrain,
+        kind => kind,
+    };
+    hash = fnv1a(&[kind as u8], hash);
     for v in mesh.positions.iter().chain(&mesh.normals).flatten() {
         hash = fnv1a(&v.to_bits().to_le_bytes(), hash);
     }

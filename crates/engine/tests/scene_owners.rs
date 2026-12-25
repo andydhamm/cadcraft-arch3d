@@ -55,7 +55,7 @@ fn owners(s: &Session, what: &str) -> BTreeSet<String> {
 #[test]
 fn every_mesh_of_the_showcase_houses_names_its_own_object() {
     let mut kinds = BTreeSet::new();
-    for name in ["bilevel", "phase-18-demo", "phase-20-demo", "phase-23-demo"] {
+    for name in ["bilevel", "phase-18-demo", "phase-19-demo", "phase-20-demo"] {
         let mut s = session();
         let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../docs/arch3d/showcase/{name}.json"));
         let steps: Vec<Value> = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
@@ -72,7 +72,7 @@ fn every_mesh_of_the_showcase_houses_names_its_own_object() {
         json!({"points": [[0, 0], [11.5, 0], [11.5, 8.5], [0, 8.5]], "closed": true, "thickness": 0.25, "height": 2.9, "exterior": true}),
     );
     run(&mut s, "roomdetect", json!({}));
-    run(&mut s, "door", json!({"wall": "w0", "offset": 5.75, "width": 1.05, "height": 2.15}));
+    run(&mut s, "door", json!({"wall": "w0", "offset": 5.75, "width": 1.05, "height": 2.15, "hardware": "hardware:door-passage-lever"}));
     run(&mut s, "window", json!({"wall": "w0", "offset": 2.3, "width": 2.1, "height": 1.45, "sill": 0.85}));
     run(&mut s, "roofauto", json!({"style": "gable", "pitchRise": 8, "pitchRun": 12, "overhang": 0.55, "gableTrim": "truss", "rafterTails": 0.6}));
     run(&mut s, "dormer", json!({"at": [5.75, 1.1], "kind": "shed", "width": 3.6, "wallHeight": 1.0, "pitch": 3}));
