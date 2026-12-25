@@ -814,7 +814,11 @@ impl Sections {
         let openings = parts(po, opening_items, |i| {
             let twin = i.host.as_ref().and_then(crate::bend::twin);
             let map: BTreeMap<ArchId, &Wall> = twin.iter().chain(i.host.iter().filter(|_| twin.is_none())).map(|w| (i.opening.host, w)).collect();
-            let made = openings::opening_meshes_with(&map, &i.opening, i.span, i.roof_top.as_deref());
+            let mut made = openings::opening_meshes_with(&map, &i.opening, i.span, i.roof_top.as_deref());
+            if let Some(level) = i.host.as_ref().map(|w| w.bottom_z(&model.levels)) {
+                // The hardware is placed from the floor the door stands on, which may be off the level's.
+                made.iter_mut().filter(|m| m.level_elevation.is_finite()).for_each(|m| m.level_elevation = level);
+            }
             let made = painted(model, made.into_iter().filter(|m| !m.positions.is_empty()).collect());
             match i.host.as_ref().filter(|_| twin.is_some()) {
                 Some(host) => made.into_iter().map(|m| crate::bend::bend(host, None, m)).collect(),
@@ -884,7 +888,15 @@ impl Sections {
             .iter()
             .map(|r| (r.id, RailingIn { railing: r.clone(), surface: cadcraft_arch::railing::rail_surface(model, r) }))
             .collect();
-        let railings = parts(pl, railing_items, |i| painted(model, crate::railing_parts::railing_meshes(&i.railing, &i.surface)));
+        let railings = parts(pl, railing_items, |i| {
+            let mut meshes = crate::railing_parts::railing_meshes(&i.railing, &i.surface);
+            if matches!(i.surface, cadcraft_arch::railing::RailSurface::Flat { .. }) {
+                // It may stand on a floor off its level's.
+                let level = cadcraft_arch::floor::level_floor(model, i.railing.level);
+                meshes.iter_mut().for_each(|m| m.level_elevation = level);
+            }
+            painted(model, meshes)
+        });
 
         // The site grade under the decks, worked out once and only when a deck exists.
         let grade = std::cell::OnceCell::new();

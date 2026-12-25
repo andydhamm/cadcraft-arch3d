@@ -358,3 +358,57 @@ fn the_foundation_and_the_ground_make_room_for_a_sunken_floor() {
         }
     }
 }
+
+/// Every mesh that names a level names its own, whatever floor it stands on: overviews, interior views and
+/// picking go by it.
+#[test]
+fn everything_in_a_room_with_its_own_floor_is_still_on_its_level() {
+    for h in [-0.4, 0.3] {
+        let mut m = house(Some(h));
+        m.openings[0].hardware = Some(cadcraft_doc::arch::DoorHardware::default());
+        for kind in [cadcraft_doc::arch::FixtureKind::UtilitySink, cadcraft_doc::arch::FixtureKind::TubFiller] {
+            m.push_fixture(Fixture { kind, position: Vec2::new(2.0, 0.1), width: 0.5, depth: 0.5, height: 0.9, ..Default::default() });
+        }
+        m.push_railing(cadcraft_doc::arch::Railing { path: vec![Vec2::new(1.0, 2.0), Vec2::new(3.0, 2.0)], ..Default::default() });
+        let scene = Scene3d::build(&m);
+        for (kind, id) in [(ObjectKind::Fixture, 0), (ObjectKind::Fixture, 1), (ObjectKind::Railing, 0), (ObjectKind::Opening, 0)] {
+            assert!(!of(&scene, kind, id).is_empty(), "{kind:?} {id} is built");
+        }
+        for mesh in &scene.meshes {
+            assert!(!mesh.level_elevation.is_finite() || mesh.level_elevation.abs() < 1e-9, "{h}: {} is on {}", mesh.material, mesh.level_elevation);
+        }
+    }
+}
+
+/// A room drawn a little inside its walls, and an outside door on its sunken floor: the way through is open.
+#[test]
+fn a_sunken_doorway_is_open_when_the_room_stops_short_of_the_wall() {
+    for (gap, retaining) in [(0.0, false), (0.01, false), (0.04, false), (0.0, true)] {
+        let mut m = shell();
+        m.walls[0].retaining = retaining;
+        m.push_opening(Opening::new(ArchId(0), 3.0, 0.9, 2.0, OpeningKind::CasedOpening));
+        let g = 0.1 + gap;
+        m.push_room(room(RoomType::Living, rect(g, g, 10.0 - g, 4.0 - g), Some(-0.4)));
+        let scene = Scene3d::build(&m);
+        for z in [-0.35, -0.1, 0.1, 1.0] {
+            let hit = scene.meshes.iter().any(|x| part_of(x) == "wall" && cadcraft_arch3d::probe::probe_mesh(x, Vec3::new(3.0, 0.0, z)));
+            assert!(!hit, "gap {gap}, retaining {retaining}: a wall across the doorway at {z}");
+        }
+    }
+}
+
+/// Walls below with no room between them still stop at the sunken floor's underside, and the walls above
+/// reach down to them.
+#[test]
+fn the_walls_of_two_storeys_meet_at_a_sunken_floor_with_or_without_a_room_below() {
+    for rooms_below in [true, false] {
+        let mut m = two_storeys(Some(-0.4));
+        if !rooms_below {
+            m.rooms.retain(|r| r.level != 0);
+        }
+        let scene = Scene3d::build(&m);
+        for z in [2.0, 2.05, 2.1, 2.2, 2.3, 2.5, 2.8, 3.2] {
+            assert_eq!(at(&scene, 2.0, 0.0, z).as_deref(), Some("wall"), "rooms below: {rooms_below}, z {z}");
+        }
+    }
+}

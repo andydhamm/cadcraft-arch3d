@@ -223,15 +223,21 @@ fn headroom(model: &ArchModel, wall: &Wall, o: &Opening) -> f64 {
     top - (o.sill + o.height + crate::opening::cut_allowance(o) + DOOR_MARGIN)
 }
 
-/// The first door the raised floors of `model` would push over the top of its wall.
-pub fn door_without_headroom(model: &ArchModel) -> Option<ArchId> {
-    let blocked = |o: &&Opening| {
-        model.wall(o.host).is_some_and(|w| {
-            let off = wanted_offset(model, w, o);
-            off > 0.0 && off > headroom(model, w, o) + SAME
-        })
-    };
-    model.openings.iter().find(blocked).map(|o| o.id)
+/// Whether the floor door `o` stands on (it need not be in `model`) is so high that it would reach over the
+/// top of its wall.
+pub fn over_its_wall(model: &ArchModel, o: &Opening) -> bool {
+    model.wall(o.host).is_some_and(|w| {
+        let off = wanted_offset(model, w, o);
+        off > 0.0 && off > headroom(model, w, o) + SAME
+    })
+}
+
+/// The doors the raised floors of `model` would push over the top of their walls.
+pub fn doors_over_walls(model: &ArchModel) -> Vec<ArchId> {
+    if !model.rooms.iter().any(|r| room_offset(r) > 0.0) {
+        return Vec::new();
+    }
+    model.openings.iter().filter(|o| over_its_wall(model, o)).map(|o| o.id).collect()
 }
 
 /// A stretch of a wall reaching `depth` below its level's floor (or, for the walls under a sunken
@@ -287,14 +293,15 @@ fn ring_edges(room: &Room) -> impl Iterator<Item = (Vec2, Vec2)> + '_ {
         .flat_map(|r| r.iter().zip(r.iter().cycle().skip(1)).map(|(a, b)| (*a, *b)))
 }
 
-/// The stretch of the wall along `path` that edge `a`-`b` lies on or in.
+/// The stretch of the wall along `path` that edge `a`-`b` lies on or in, or no further from than a door in it
+/// looks for its floor.
 fn edge_on_wall(path: &WallPath, half: f64, a: Vec2, b: Vec2) -> Option<(f64, f64)> {
     let len = path.length();
     let (start, d) = path.at(0.0);
     let place = |p: Vec2| if path.is_curved() { path.project(p) } else { ((p - start).dot(d), d.cross(p - start)) };
     let ((ua, na), (ub, nb), (_, nm)) = (place(a), place(b), place((a + b) * 0.5));
-    // On the wall, and along it rather than across it.
-    if [na, nb, nm].iter().any(|n| n.abs() > half + ON) || (ub - ua).abs() <= (nb - na).abs() {
+    // On the wall or right beside it, and along it rather than across it.
+    if [na, nb, nm].iter().any(|n| n.abs() > half + PROBE) || (ub - ua).abs() <= (nb - na).abs() {
         return None;
     }
     let (lo, hi) = (ua.min(ub).max(0.0), ua.max(ub).min(len));
@@ -303,10 +310,11 @@ fn edge_on_wall(path: &WallPath, half: f64, a: Vec2, b: Vec2) -> Option<(f64, f6
 
 /// The stretches of `wall` that reach below their level's floor, in order. Each reaches the lowest
 /// floor beside it, and where a room lies under that floor its underside too, so the sides of the
-/// sunken floor are closed from below. A door's whole width takes one depth. Empty for a divider, a
-/// retaining wall and a wall beside no sunken room.
+/// sunken floor are closed from below. A door's whole width takes one depth, and a door on a sunken floor
+/// takes its wall down with it. Empty for a divider and a wall beside no sunken room; a retaining wall goes
+/// down only at its doors.
 pub fn wall_drops(model: &ArchModel, wall: &Wall) -> Vec<WallStretch> {
-    if wall.divider || wall.retaining || !wall.thickness.is_finite() || !is_uneven(model, wall.base_level) {
+    if wall.divider || !wall.thickness.is_finite() || !is_uneven(model, wall.base_level) {
         return Vec::new();
     }
     let Some(path) = wall.path() else { return Vec::new() };
@@ -314,7 +322,7 @@ pub fn wall_drops(model: &ArchModel, wall: &Wall) -> Vec<WallStretch> {
     let structure = model.level(wall.base_level).map_or(0.0, |l| l.structure);
     let structure = if structure.is_finite() { structure.max(0.0) } else { 0.0 };
     let mut spans = Vec::new();
-    for room in model.rooms.iter().filter(|r| r.level == wall.base_level && r.room_type.has_floor()) {
+    for room in model.rooms.iter().filter(|r| !wall.retaining && r.level == wall.base_level && r.room_type.has_floor()) {
         let sunk = -room_offset(room).min(0.0);
         for (a, b) in ring_edges(room) {
             let Some((u0, u1)) = edge_on_wall(&path, wall.thickness / 2.0, a, b) else { continue };
@@ -323,13 +331,12 @@ pub fn wall_drops(model: &ArchModel, wall: &Wall) -> Vec<WallStretch> {
         }
     }
     let mut drops = filled(&spans, len);
-    if drops.is_empty() {
-        return drops;
-    }
     for o in model.openings.iter().filter(|o| o.host == wall.id && stands(o.kind)) {
         let half = (o.width + crate::opening::cut_allowance(o)) / 2.0 + DOOR_MARGIN;
         let (u0, u1) = (o.offset - half, o.offset + half);
-        let depth = drops.iter().filter(|d| d.u0 < u1 && u0 < d.u1).map(|d| d.depth).reduce(f64::max);
+        let own = (-opening_offset(model, wall, o)).max(0.0);
+        let beside = drops.iter().filter(|d| d.u0 < u1 && u0 < d.u1).map(|d| d.depth);
+        let depth = beside.chain([own]).filter(|d| *d > MIN_DROP).reduce(f64::max);
         if let Some(depth) = depth.filter(|_| u0.is_finite() && u1.is_finite()) {
             drops.push(WallStretch { u0, u1, depth });
         }
@@ -337,13 +344,27 @@ pub fn wall_drops(model: &ArchModel, wall: &Wall) -> Vec<WallStretch> {
     deepest(&drops, len).into_iter().filter(|c| c.depth > MIN_DROP).collect()
 }
 
-/// Whether a room of a lower level lies under `room` just inside its edge `a`-`b`.
+/// Whether a room or a wall of a lower level lies under `room` along its edge `a`-`b`: the walls there stop
+/// at the floor's underside ([`sunken_cuts`]).
 fn over_a_room(model: &ArchModel, room: &Room, a: Vec2, b: Vec2) -> bool {
     let n = (b - a).normalized().perp() * PROBE;
-    let mid = (a + b) * 0.5;
-    let Some(p) = [mid + n, mid - n].into_iter().find(|p| holds(room, *p)) else { return false };
     let floor = level_floor(model, room.level);
-    model.levels.iter().filter(|l| l.elevation < floor - SAME).any(|l| room_at_point(model, l.index, p).is_some_and(|r| r.room_type.has_ceiling()))
+    let lower: Vec<u32> = model.levels.iter().filter(|l| l.elevation < floor - SAME).map(|l| l.index).collect();
+    if lower.is_empty() {
+        return false;
+    }
+    let walls: Vec<(WallPath, f64)> = model
+        .walls
+        .iter()
+        .filter(|w| !w.divider && !w.retaining && w.thickness.is_finite() && lower.contains(&w.base_level))
+        .filter_map(|w| Some((w.path()?, w.thickness / 2.0 + PROBE)))
+        .collect();
+    [0.1, 0.5, 0.9].into_iter().map(|t| a + (b - a) * t).any(|at| {
+        let on_wall = walls.iter().any(|(path, reach)| path.point(path.project(at).0, 0.0).dist(at) <= *reach);
+        let inside = [at + n, at - n].into_iter().find(|p| holds(room, *p));
+        let over = |p: Vec2| lower.iter().any(|l| room_at_point(model, *l, p).is_some_and(|r| r.room_type.has_ceiling()));
+        on_wall || inside.is_some_and(over)
+    })
 }
 
 fn holds(room: &Room, p: Vec2) -> bool {
@@ -531,9 +552,7 @@ pub fn check(model: &ArchModel, room: &Room) -> Result<(), String> {
     let bottom = underside(model, room);
     let reaches = |r: &&Room| {
         r.level != room.level && r.room_type.has_ceiling() && level_floor(model, r.level) < level_floor(model, room.level) - SAME && {
-            let own = interior_point(&room.polygon).is_some_and(|p| holds(r, p));
-            let other = interior_point(&r.polygon).is_some_and(|p| holds(room, p));
-            (own || other) && bottom < room_floor(model, r) + MIN_CLEAR
+            bottom < room_floor(model, r) + MIN_CLEAR && overlap(room, r)
         }
     };
     if h < 0.0
@@ -543,6 +562,18 @@ pub fn check(model: &ArchModel, room: &Room) -> Result<(), String> {
         return Err(format!("at {h:.2} m the floor would leave only {left:.2} m of height in room r{} below it", r.id.0));
     }
     Ok(())
+}
+
+/// Whether two rooms cover a common part of the plan (more than a shared edge).
+fn overlap(a: &Room, b: &Room) -> bool {
+    let inside = |a: &Room, b: &Room| interior_point(&a.polygon).is_some_and(|p| holds(b, p));
+    // Edges that cross, each with its ends clearly on either side of the other.
+    let apart = |p: Vec2, q: Vec2, c: Vec2, d: Vec2| {
+        let u = (q - p).normalized();
+        let (x, y) = (u.cross(c - p), u.cross(d - p));
+        x.abs() > ON && y.abs() > ON && (x > 0.0) != (y > 0.0)
+    };
+    inside(a, b) || inside(b, a) || ring_edges(a).any(|(p, q)| ring_edges(b).any(|(c, d)| apart(p, q, c, d) && apart(c, d, p, q)))
 }
 
 /// The least height a sunken floor leaves in the room under it (m).
@@ -733,6 +764,18 @@ mod tests {
         assert!(near(offset_beside(&m, 0, &[Vec2::new(4.95, 1.0), Vec2::new(4.95, 3.0)]), -0.4), "a line on the wall face");
         let m = divided(Some(-0.4));
         assert_eq!(offset_beside(&m, 0, &[Vec2::new(5.0, 1.0), Vec2::new(5.0, 3.0)]), 0.0, "a railing at the edge stands on the higher floor");
+    }
+
+    #[test]
+    fn rooms_that_only_partly_lie_over_each_other_are_checked_too() {
+        let mut m = ArchModel::default();
+        m.levels.push(Level { index: 1, elevation: 2.7, ..Level::default() });
+        let sunk = Room { level: 1, polygon: rect(0.0, 0.0, 10.0, 4.0), floor_height: Some(-2.0), ..Room::default() };
+        for (x0, ok) in [(8.0, false), (10.0, true), (12.0, true)] {
+            m.rooms.clear();
+            m.push_room(Room { polygon: rect(x0, 1.0, 20.0, 3.0), ..Room::default() });
+            assert_eq!(check(&m, &sunk).is_ok(), ok, "a lower room from {x0}");
+        }
     }
 
     #[test]

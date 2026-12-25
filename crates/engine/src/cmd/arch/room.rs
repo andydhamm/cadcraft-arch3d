@@ -269,12 +269,28 @@ fn guard_floor_height(arch: &cadcraft_doc::arch::ArchModel, index: usize, room: 
         Some(r) => *r = room.clone(),
         None => after.rooms.push(room.clone()),
     }
-    match cadcraft_arch::floor::door_without_headroom(&after) {
-        Some(id) if cadcraft_arch::floor::door_without_headroom(arch) != Some(id) => {
-            Err(bad("room", format!("at this floor height door {} would reach over the top of its wall", cadcraft_doc::arch::opening_label(id))))
-        }
-        _ => Ok(()),
+    guard_doors(arch, &after, "room")
+}
+
+/// Refuse a change from `before` to `after` that leaves a door standing on a floor too high for its wall.
+pub(crate) fn guard_doors(before: &cadcraft_doc::arch::ArchModel, after: &cadcraft_doc::arch::ArchModel, cmd: &str) -> Result<()> {
+    let over = cadcraft_arch::floor::doors_over_walls(after);
+    if over.is_empty() {
+        return Ok(());
     }
+    let was = cadcraft_arch::floor::doors_over_walls(before);
+    match over.iter().find(|id| !was.contains(id)) {
+        Some(id) => Err(bad(cmd, format!("on its floor, door {} would reach over the top of its wall", cadcraft_doc::arch::opening_label(*id)))),
+        None => Ok(()),
+    }
+}
+
+/// Refuse a door that would reach over the top of its wall from the floor it stands on.
+pub(crate) fn guard_door(arch: &cadcraft_doc::arch::ArchModel, o: &cadcraft_doc::arch::Opening, cmd: &str) -> Result<()> {
+    if cadcraft_arch::floor::over_its_wall(arch, o) {
+        return Err(bad(cmd, "on the raised floor beside it, the door would reach over the top of its wall: make it lower"));
+    }
+    Ok(())
 }
 
 /// The ceiling-hung items of the levels below `level`.
@@ -1572,6 +1588,19 @@ mod tests {
         // The ceiling cannot come down to the floor either, and a rename is never checked.
         let e = refusal(&mut s, json!({ "id": "r0", "ceiling": 0.2 }));
         assert!(e.contains("must be below"), "{e}");
+        // Nor can a door be made, moved or grown over its wall on that floor, or the ceiling come down on it.
+        s.execute("room", &json!({ "id": "r0", "floor": 0.5 })).unwrap();
+        let before = s.doc().unwrap().arch.clone();
+        for (cmd, p) in
+            [("door", json!({ "wall": "w0", "offset": 2.0, "width": 0.9, "height": 2.2 })), ("opening.edit", json!({ "id": "o0", "height": 2.3 }))]
+        {
+            let e = s.execute(cmd, &p).unwrap_err().to_string();
+            assert!(e.contains("over the top of its wall"), "{cmd}: {e}");
+            assert_eq!(s.doc().unwrap().arch, before, "{cmd}");
+        }
+        s.execute("door", &json!({ "wall": "w0", "offset": 7.0, "width": 0.9, "height": 2.2 })).unwrap();
+        let e = s.execute("arch.opening.move", &json!({ "opening": "o1", "offset": 2.0 })).unwrap_err().to_string();
+        assert!(e.contains("over the top of its wall"), "{e}");
         s.doc_mut().unwrap().arch.rooms[0].floor_height = Some(9.0);
         s.execute("room", &json!({ "id": "r0", "name": "Hall" })).unwrap();
     }

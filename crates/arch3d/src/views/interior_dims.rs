@@ -145,7 +145,7 @@ pub(crate) fn interior_dims(model: &ArchModel, view: &ArchView, sc: &Scene3d, _o
             let run_left = run.first().map(|item| item.0).unwrap_or(f64::NAN);
             let run_right = run.last().map(|item| item.1).unwrap_or(f64::NAN);
             let band_top = run.iter().map(|item| item.3.elevation + item.3.height).fold(f64::NEG_INFINITY, f64::max);
-            let base_y = if is_lower { floor - super::DIM_OFFSET } else { band_top + super::DIM_OFFSET };
+            let base_y = if is_lower { floor - super::DIM_OFFSET } else { floor + band_top + super::DIM_OFFSET };
             for item in run.iter() {
                 push_width_dim(dims, item.0, item.1, base_y, item.2);
             }

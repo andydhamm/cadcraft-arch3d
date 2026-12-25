@@ -565,6 +565,9 @@ fn run_level_edit(s: &mut Session, p: &Value) -> Result<Value, crate::EngineErro
 
     if let Some(c) = p.get("ceiling").and_then(Value::as_f64) {
         guard_level_ceiling(arch, idx, c)?;
+        let mut after = arch.clone();
+        after.levels[idx].ceiling_height = c;
+        super::room::guard_doors(arch, &after, "level")?;
     }
     let mut doc = s.doc_mut()?;
     let level = &mut doc.arch.levels[idx];
