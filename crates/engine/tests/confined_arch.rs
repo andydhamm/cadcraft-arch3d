@@ -244,3 +244,25 @@ fn render_ladder_writes_inside_the_write_root_only() {
     }
     f.run(&mut s, "render.ladder", &json!({"camera": "front", "out": f.path("write/ok")})).unwrap();
 }
+
+#[test]
+fn sunstudy_writes_inside_the_write_root_only() {
+    let f = Folders::new("sunstudy");
+    let mut s = renderer();
+    s.execute("site", &json!({"latitude": 51.05, "trueNorth": 0})).unwrap();
+    let study = |out: &str| json!({"date": "2026-06-21", "from": "12:00", "to": "13:00", "step": "1h", "out": out});
+    for prefix in f.escapes("write", "day") {
+        f.rejected(&mut s, "sunstudy", &study(&prefix));
+    }
+    nothing_outside(&f, &[]);
+    // A later frame that is a link leading out stops the study before its first.
+    #[cfg(unix)]
+    {
+        std::fs::write(f.base.join("outside/late.png"), b"kept").unwrap();
+        std::os::unix::fs::symlink(f.base.join("outside/late.png"), f.base.join("write/day-1300.png")).unwrap();
+        f.rejected(&mut s, "sunstudy", &study(&f.path("write/day")));
+        assert!(!f.base.join("write/day-1200.png").exists());
+        assert_eq!(std::fs::read(f.base.join("outside/late.png")).unwrap(), b"kept");
+    }
+    f.run(&mut s, "sunstudy", &study(&f.path("write/ok"))).unwrap();
+}
