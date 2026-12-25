@@ -12,7 +12,7 @@
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
-use cadcraft_arch3d::{Mesh, Scene3d, texture};
+use cadcraft_arch3d::{MaterialDef, Mesh, Scene3d, texture};
 use cadcraft_color::{Color, Rgb};
 use cadcraft_doc::Drawing;
 use cadcraft_doc::arch::Finish;
@@ -298,312 +298,302 @@ fn uv_for_mesh(m: &Mesh, scene: &Scene3d) -> Vec<[f32; 2]> {
     m.uvs.iter().map(|uv| [uv[0] * factor_u, uv[1] * factor_v]).collect()
 }
 
-/// Build the JSON text plus the single binary buffer (with all views/accessors) for `scene`.
-fn build_bin(scene: &Scene3d) -> (String, Vec<u8>) {
-    let mut bin: Vec<u8> = Vec::new();
-    let mut buffer_views: Vec<Value> = Vec::new();
-    let mut accessors: Vec<Value> = Vec::new();
+/// The PNG images to embed, each key once, in the order they were first needed.
+#[derive(Default)]
+struct Pngs {
+    /// Name and file bytes.
+    files: Vec<(String, Vec<u8>)>,
+    /// The place in `files` by key: a scene texture's key, or `finish:<name>` and `finish:<name>:normal`.
+    index: HashMap<String, u32>,
+}
 
-    let mut materials: Vec<Value> = Vec::new();
-    let mut material_index: HashMap<String, u32> = HashMap::new();
-    let names = node_names(scene);
-    let mut ext_names: Vec<String> = Vec::new();
-
-    let written_meshes: Vec<&Mesh> = scene.meshes.iter().filter(|m| !m.positions.is_empty()).collect();
-    let mut pngs: Vec<(String, Vec<u8>, String)> = Vec::new();
-    let mut png_index: HashMap<String, u32> = HashMap::new();
-    let mut texture_order: Vec<String> = Vec::new();
-    let mut texture_seen: HashMap<String, ()> = HashMap::new();
-
-    let add_png = |pngs: &mut Vec<(String, Vec<u8>, String)>,
-                   png_index: &mut HashMap<String, u32>,
-                   texture_order: &mut Vec<String>,
-                   texture_seen: &mut HashMap<String, ()>,
-                   key: String,
-                   bytes: Vec<u8>,
-                   name: String| {
-        if texture_seen.contains_key(&key) {
-            return;
-        }
-        texture_seen.insert(key.clone(), ());
-        texture_order.push(key.clone());
-        let idx = pngs.len() as u32;
-        png_index.insert(key.clone(), idx);
-        pngs.push((key.clone(), bytes, name));
-    };
-
-    for f in Finish::ALL {
-        if written_meshes.iter().any(|m| finish_of(&m.material) == Some(f)) {
-            let t = texture::texture(f);
-            if let Ok(bytes) = crate::png::encode_rgba8(t.width, t.height, &t.rgba) {
-                add_png(
-                    &mut pngs,
-                    &mut png_index,
-                    &mut texture_order,
-                    &mut texture_seen,
-                    format!("finish:{}", f.name()),
-                    bytes,
-                    f.name().to_string(),
-                );
-            }
-            if matches!(f, Finish::Brick | Finish::Siding | Finish::Shingles | Finish::Wood) {
-                let nt = texture::normal_map(f);
-                if let Ok(bytes) = crate::png::encode_rgba8(nt.width, nt.height, &nt.rgba) {
-                    add_png(
-                        &mut pngs,
-                        &mut png_index,
-                        &mut texture_order,
-                        &mut texture_seen,
-                        format!("finish:{}:normal", f.name()),
-                        bytes,
-                        format!("{}-normal", f.name()),
-                    );
+impl Pngs {
+    /// What the materials of `meshes` need: the built-in finishes first, then the scene's own textures.
+    fn of(scene: &Scene3d, meshes: &[&Mesh]) -> Self {
+        let mut pngs = Pngs::default();
+        for f in Finish::ALL {
+            if meshes.iter().any(|m| finish_of(&m.material) == Some(f)) {
+                let t = texture::texture(f);
+                if let Ok(bytes) = crate::png::encode_rgba8(t.width, t.height, &t.rgba) {
+                    pngs.add(format!("finish:{}", f.name()), bytes, f.name().to_string());
                 }
-            }
-        }
-    }
-
-    for m in &written_meshes {
-        if let Some(def) = scene.materials.get(&m.material) {
-            if let Some(tex) = &def.texture
-                && let Some(image) = scene.textures.get(tex)
-                && image.is_valid()
-            {
-                let key = tex.clone();
-                if !texture_seen.contains_key(&key)
-                    && let Ok(bytes) = crate::png::encode_rgba8(image.width, image.height, &image.rgba)
-                {
-                    add_png(&mut pngs, &mut png_index, &mut texture_order, &mut texture_seen, key.clone(), bytes, texture_image_name(&key));
-                }
-            }
-            if let Some(tex) = &def.normal_texture
-                && let Some(image) = scene.textures.get(tex)
-                && image.is_valid()
-            {
-                let key = tex.clone();
-                if !texture_seen.contains_key(&key)
-                    && let Ok(bytes) = crate::png::encode_rgba8(image.width, image.height, &image.rgba)
-                {
-                    add_png(&mut pngs, &mut png_index, &mut texture_order, &mut texture_seen, key.clone(), bytes, texture_image_name(&key));
-                }
-            }
-        }
-    }
-
-    let mut group_order: Vec<String> = Vec::new();
-    let mut grouped: HashMap<String, Vec<usize>> = HashMap::new();
-    for (i, m) in written_meshes.iter().enumerate() {
-        let name = names.get(i).cloned().unwrap_or_default();
-        if !grouped.contains_key(&name) {
-            group_order.push(name.clone());
-        }
-        grouped.entry(name.clone()).or_default().push(i);
-        let mat_idx = if let Some(idx) = material_index.get(&m.material) {
-            *idx
-        } else {
-            let def = scene.materials.get(&m.material);
-            let is_roof = m.material == "roof" || m.material == "window-roof";
-            let rgb = base_color_for(&m.material);
-            let is_glass = m.material.contains("glass");
-            let mut mat = json!({
-                "name": m.material,
-                "pbrMetallicRoughness": {
-                    "baseColorFactor": if is_roof {
-                        [ROOF_ALBEDO[0], ROOF_ALBEDO[1], ROOF_ALBEDO[2], 1.0]
-                    } else if let Some(d) = def {
-                        // A textured material's image may not be written below; its flat mean
-                        // colour then stands in (a textured one overwrites this with the white
-                        // base factor and the image).
-                        let m = if d.texture.is_some() { d.mean_color } else { [1.0; 4] };
-                        base_factor(d.base_color, m)
-                    } else {
-                        [
-                            rgb.0 as f64 / 255.0,
-                            rgb.1 as f64 / 255.0,
-                            rgb.2 as f64 / 255.0,
-                            if is_glass { 0.35 } else { 1.0 }
-                        ]
-                    },
-                    "metallicFactor": if let Some(d) = def { d.metallic as f64 } else { 0.0 },
-                    "roughnessFactor": if let Some(d) = def { d.roughness as f64 } else if is_roof { 0.9 } else if is_glass { 0.05 } else { 1.0 },
-                },
-            });
-            if let Some(d) = def {
-                if let Some(tex) = &d.texture
-                    && let Some(image) = scene.textures.get(tex)
-                    && image.is_valid()
-                    && let Some(index) = png_index.get(tex)
-                {
-                    mat["pbrMetallicRoughness"] = json!({
-                        "baseColorTexture": { "index": *index },
-                        "baseColorFactor": base_factor(d.base_color, [1.0; 4]),
-                        "metallicFactor": d.metallic as f64,
-                        "roughnessFactor": d.roughness as f64,
-                    });
-                }
-                if let Some(tex) = &d.normal_texture
-                    && let Some(image) = scene.textures.get(tex)
-                    && image.is_valid()
-                    && let Some(index) = png_index.get(tex)
-                {
-                    let mut normal = json!({ "index": *index });
-                    if d.normal_scale != 1.0 {
-                        normal["scale"] = json!(d.normal_scale as f64);
+                if matches!(f, Finish::Brick | Finish::Siding | Finish::Shingles | Finish::Wood) {
+                    let nt = texture::normal_map(f);
+                    if let Ok(bytes) = crate::png::encode_rgba8(nt.width, nt.height, &nt.rgba) {
+                        pngs.add(format!("finish:{}:normal", f.name()), bytes, format!("{}-normal", f.name()));
                     }
-                    mat["normalTexture"] = normal;
                 }
+            }
+        }
+        for def in meshes.iter().filter_map(|m| scene.materials.get(&m.material)) {
+            for key in [&def.texture, &def.normal_texture].into_iter().flatten() {
+                pngs.add_scene_texture(scene, key);
+            }
+        }
+        pngs
+    }
+
+    fn add(&mut self, key: String, bytes: Vec<u8>, name: String) {
+        if let Entry::Vacant(slot) = self.index.entry(key) {
+            slot.insert(self.files.len() as u32);
+            self.files.push((name, bytes));
+        }
+    }
+
+    fn add_scene_texture(&mut self, scene: &Scene3d, key: &str) {
+        if let Some(image) = scene.textures.get(key)
+            && image.is_valid()
+            && !self.index.contains_key(key)
+            && let Ok(bytes) = crate::png::encode_rgba8(image.width, image.height, &image.rgba)
+        {
+            self.add(key.to_string(), bytes, texture_image_name(key));
+        }
+    }
+}
+
+/// The glTF material `material` of `scene`, without its extensions.
+fn material_json(scene: &Scene3d, material: &str, pngs: &Pngs) -> Value {
+    let def = scene.materials.get(material);
+    let is_roof = material == "roof" || material == "window-roof";
+    let rgb = base_color_for(material);
+    let is_glass = material.contains("glass");
+    let mut mat = json!({
+        "name": material,
+        "pbrMetallicRoughness": {
+            "baseColorFactor": if is_roof {
+                [ROOF_ALBEDO[0], ROOF_ALBEDO[1], ROOF_ALBEDO[2], 1.0]
+            } else if let Some(d) = def {
+                // A textured material's image may not be written below; its flat mean
+                // colour then stands in (a textured one overwrites this with the white
+                // base factor and the image).
+                let m = if d.texture.is_some() { d.mean_color } else { [1.0; 4] };
+                base_factor(d.base_color, m)
             } else {
-                let textured =
-                    finish_of(&m.material).and_then(|f| pngs.iter().position(|(k, _, _)| k == &format!("finish:{}", f.name())).map(|t| (f, t)));
-                if let Some((f, t)) = textured {
-                    mat["pbrMetallicRoughness"] = json!({
-                        "baseColorTexture": { "index": t },
-                        "baseColorFactor": [1.0, 1.0, 1.0, 1.0],
-                        "metallicFactor": 0.0,
-                        "roughnessFactor": finish_roughness(f),
-                    });
-                    if let Some(norm_idx) = png_index.get(&format!("finish:{}:normal", f.name())) {
-                        mat["normalTexture"] = json!({ "index": *norm_idx });
-                    }
-                }
+                [
+                    rgb.0 as f64 / 255.0,
+                    rgb.1 as f64 / 255.0,
+                    rgb.2 as f64 / 255.0,
+                    if is_glass { 0.35 } else { 1.0 }
+                ]
+            },
+            "metallicFactor": if let Some(d) = def { d.metallic as f64 } else { 0.0 },
+            "roughnessFactor": if let Some(d) = def { d.roughness as f64 } else if is_roof { 0.9 } else if is_glass { 0.05 } else { 1.0 },
+        },
+    });
+    if let Some(d) = def {
+        add_definition_textures(&mut mat, scene, d, pngs);
+    } else if let Some(f) = finish_of(material) {
+        add_finish_textures(&mut mat, f, pngs);
+    }
+    // A definition with alpha below one (a material spec's transparency) blends too.
+    if is_glass || def.is_some_and(|d| d.base_color[3] < 1.0) {
+        mat["alphaMode"] = json!("BLEND");
+    }
+    mat
+}
+
+/// Put the textures of a material definition on `mat`; its flat base colour then goes.
+fn add_definition_textures(mat: &mut Value, scene: &Scene3d, d: &MaterialDef, pngs: &Pngs) {
+    if let Some(tex) = &d.texture
+        && let Some(image) = scene.textures.get(tex)
+        && image.is_valid()
+        && let Some(index) = pngs.index.get(tex)
+    {
+        mat["pbrMetallicRoughness"] = json!({
+            "baseColorTexture": { "index": *index },
+            "baseColorFactor": base_factor(d.base_color, [1.0; 4]),
+            "metallicFactor": d.metallic as f64,
+            "roughnessFactor": d.roughness as f64,
+        });
+    }
+    if let Some(tex) = &d.normal_texture
+        && let Some(image) = scene.textures.get(tex)
+        && image.is_valid()
+        && let Some(index) = pngs.index.get(tex)
+    {
+        let mut normal = json!({ "index": *index });
+        if d.normal_scale != 1.0 {
+            normal["scale"] = json!(d.normal_scale as f64);
+        }
+        mat["normalTexture"] = normal;
+    }
+}
+
+/// Put the textures of a built-in finish on `mat`.
+fn add_finish_textures(mat: &mut Value, f: Finish, pngs: &Pngs) {
+    let Some(index) = pngs.index.get(&format!("finish:{}", f.name())) else {
+        return;
+    };
+    mat["pbrMetallicRoughness"] = json!({
+        "baseColorTexture": { "index": *index },
+        "baseColorFactor": [1.0, 1.0, 1.0, 1.0],
+        "metallicFactor": 0.0,
+        "roughnessFactor": finish_roughness(f),
+    });
+    if let Some(norm_idx) = pngs.index.get(&format!("finish:{}:normal", f.name())) {
+        mat["normalTexture"] = json!({ "index": *norm_idx });
+    }
+}
+
+/// The glTF materials of a scene's meshes, each once, in mesh order.
+#[derive(Default)]
+struct Materials {
+    list: Vec<Value>,
+    index: HashMap<String, u32>,
+    /// The extensions they use, repeats and all.
+    extensions: Vec<String>,
+}
+
+impl Materials {
+    fn of(scene: &Scene3d, meshes: &[&Mesh], pngs: &Pngs) -> Self {
+        let mut out = Materials::default();
+        for m in meshes {
+            if out.index.contains_key(&m.material) {
+                continue;
             }
-            // A definition with alpha below one (a material spec's transparency) blends too.
-            if is_glass || def.is_some_and(|d| d.base_color[3] < 1.0) {
-                mat["alphaMode"] = json!("BLEND");
-            }
+            let mut mat = material_json(scene, &m.material, pngs);
             let (ext_map, ext_used) = glb_ext::material_extensions(&cadcraft_arch3d::material_ext::resolve(scene, &m.material));
             if !ext_map.is_empty() {
                 mat["extensions"] = Value::Object(ext_map);
             }
-            for name in ext_used {
-                ext_names.push(name.to_string());
-            }
-            materials.push(mat);
-            let idx = (materials.len() - 1) as u32;
-            material_index.insert(m.material.clone(), idx);
-            idx
-        };
-        let _ = mat_idx;
+            out.extensions.extend(ext_used.into_iter().map(|name| name.to_string()));
+            out.index.insert(m.material.clone(), out.list.len() as u32);
+            out.list.push(mat);
+        }
+        out
+    }
+}
+
+/// The binary buffer with its views and accessors.
+#[derive(Default)]
+struct Buffers {
+    bin: Vec<u8>,
+    views: Vec<Value>,
+    accessors: Vec<Value>,
+}
+
+impl Buffers {
+    /// Pad the buffer and close the view that began at `start` and holds `len` bytes. Returns its index.
+    fn end_view(&mut self, start: usize, len: usize, target: u32) -> usize {
+        align4(&mut self.bin);
+        self.views.push(json!({
+            "buffer": 0,
+            "byteOffset": start,
+            "byteLength": len as u32,
+            "target": target,
+        }));
+        self.views.len() - 1
     }
 
-    let mut primitive_meshes: Vec<Value> = Vec::new();
-    let mut mesh_index: HashMap<String, u32> = HashMap::new();
-    let mut node_order: Vec<String> = Vec::new();
-    let mut node_meshes: HashMap<String, Vec<Value>> = HashMap::new();
+    fn accessor(&mut self, accessor: Value) -> usize {
+        self.accessors.push(accessor);
+        self.accessors.len() - 1
+    }
 
-    for (i, m) in written_meshes.iter().enumerate() {
-        let name = names.get(i).cloned().unwrap_or_default();
-        let mat_idx = *material_index.get(&m.material).unwrap_or(&0);
-        let uv_data = uv_for_mesh(m, scene);
-
-        let pos_start = bin.len();
-        for p in &m.positions {
-            push_f32(&mut bin, p[0]);
-            push_f32(&mut bin, p[1]);
-            push_f32(&mut bin, p[2]);
+    /// Write three-component vectors as a vertex view. Returns its index.
+    fn vec3_view(&mut self, vectors: &[[f32; 3]]) -> usize {
+        let start = self.bin.len();
+        for v in vectors.iter().flatten() {
+            push_f32(&mut self.bin, *v);
         }
-        align4(&mut bin);
-        let pos_len = (m.positions.len() * 12) as u32;
-        let bv_pos = buffer_views.len();
-        buffer_views.push(json!({
-            "buffer": 0,
-            "byteOffset": pos_start,
-            "byteLength": pos_len,
-            "target": 34962,
-        }));
-        let (pmin, pmax) = extents3(&m.positions);
-        accessors.push(json!({
-            "bufferView": bv_pos,
+        self.end_view(start, vectors.len() * 12, ARRAY_BUFFER)
+    }
+
+    fn positions(&mut self, positions: &[[f32; 3]]) -> usize {
+        let view = self.vec3_view(positions);
+        let (pmin, pmax) = extents3(positions);
+        self.accessor(json!({
+            "bufferView": view,
             "byteOffset": 0,
-            "count": m.positions.len() as u32,
+            "count": positions.len() as u32,
             "type": "VEC3",
             "componentType": 5126,
             "min": [pmin[0] as f64, pmin[1] as f64, pmin[2] as f64],
             "max": [pmax[0] as f64, pmax[1] as f64, pmax[2] as f64],
-        }));
-        let acc_pos = accessors.len() - 1;
+        }))
+    }
 
-        let n_start = bin.len();
-        for n in &m.normals {
-            push_f32(&mut bin, n[0]);
-            push_f32(&mut bin, n[1]);
-            push_f32(&mut bin, n[2]);
-        }
-        align4(&mut bin);
-        let n_len = (m.normals.len() * 12) as u32;
-        let bv_norm = buffer_views.len();
-        buffer_views.push(json!({
-            "buffer": 0,
-            "byteOffset": n_start,
-            "byteLength": n_len,
-            "target": 34962,
-        }));
-        accessors.push(json!({
-            "bufferView": bv_norm,
+    fn normals(&mut self, normals: &[[f32; 3]]) -> usize {
+        let view = self.vec3_view(normals);
+        self.accessor(json!({
+            "bufferView": view,
             "byteOffset": 0,
-            "count": m.normals.len() as u32,
+            "count": normals.len() as u32,
             "type": "VEC3",
             "componentType": 5126,
-        }));
-        let acc_norm = accessors.len() - 1;
+        }))
+    }
 
-        let uv_start = bin.len();
-        for uv in &uv_data {
-            push_f32(&mut bin, uv[0]);
-            push_f32(&mut bin, uv[1]);
+    fn uvs(&mut self, uvs: &[[f32; 2]]) -> usize {
+        let start = self.bin.len();
+        for v in uvs.iter().flatten() {
+            push_f32(&mut self.bin, *v);
         }
-        align4(&mut bin);
-        let uv_len = (uv_data.len() * 8) as u32;
-        let bv_uv = buffer_views.len();
-        buffer_views.push(json!({
-            "buffer": 0,
-            "byteOffset": uv_start,
-            "byteLength": uv_len,
-            "target": 34962,
-        }));
-        let mut uv_acc = json!({
-            "bufferView": bv_uv,
+        let view = self.end_view(start, uvs.len() * 8, ARRAY_BUFFER);
+        let mut accessor = json!({
+            "bufferView": view,
             "byteOffset": 0,
-            "count": uv_data.len() as u32,
+            "count": uvs.len() as u32,
             "type": "VEC2",
             "componentType": 5126,
         });
-        if let Some(first) = uv_data.first() {
+        if let Some(first) = uvs.first() {
             let (mut lo, mut hi) = (*first, *first);
-            for uv in &uv_data {
+            for uv in uvs {
                 for k in 0..2 {
                     lo[k] = lo[k].min(uv[k]);
                     hi[k] = hi[k].max(uv[k]);
                 }
             }
-            uv_acc["min"] = json!([lo[0] as f64, lo[1] as f64]);
-            uv_acc["max"] = json!([hi[0] as f64, hi[1] as f64]);
+            accessor["min"] = json!([lo[0] as f64, lo[1] as f64]);
+            accessor["max"] = json!([hi[0] as f64, hi[1] as f64]);
         }
-        accessors.push(uv_acc);
-        let acc_uv = accessors.len() - 1;
+        self.accessor(accessor)
+    }
 
-        let idx_start = bin.len();
-        for idx in &m.indices {
-            push_u32(&mut bin, *idx);
+    fn indices(&mut self, indices: &[u32]) -> usize {
+        let start = self.bin.len();
+        for idx in indices {
+            push_u32(&mut self.bin, *idx);
         }
-        align4(&mut bin);
-        let idx_len = (m.indices.len() * 4) as u32;
-        let bv_idx = buffer_views.len();
-        buffer_views.push(json!({
-            "buffer": 0,
-            "byteOffset": idx_start,
-            "byteLength": idx_len,
-            "target": 34963,
-        }));
-        accessors.push(json!({
-            "bufferView": bv_idx,
+        let view = self.end_view(start, indices.len() * 4, ELEMENT_ARRAY_BUFFER);
+        self.accessor(json!({
+            "bufferView": view,
             "byteOffset": 0,
-            "count": m.indices.len() as u32,
+            "count": indices.len() as u32,
             "type": "SCALAR",
             "componentType": 5125,
-        }));
-        let acc_idx = accessors.len() - 1;
+        }))
+    }
 
+    /// Write an image file. Returns its view.
+    fn image(&mut self, png: &[u8]) -> usize {
+        let start = self.bin.len();
+        self.bin.extend_from_slice(png);
+        align4(&mut self.bin);
+        self.views.push(json!({ "buffer": 0, "byteOffset": start, "byteLength": png.len() as u32 }));
+        self.views.len() - 1
+    }
+}
+
+/// What a buffer view holds: vertex attributes or indices.
+const ARRAY_BUFFER: u32 = 34962;
+const ELEMENT_ARRAY_BUFFER: u32 = 34963;
+
+/// Write the geometry of `meshes` and return the glTF nodes and the glTF meshes they show, one of each per
+/// node key, in the order the keys first appear.
+fn write_meshes(scene: &Scene3d, meshes: &[&Mesh], materials: &Materials, buffers: &mut Buffers) -> (Vec<Value>, Vec<Value>) {
+    let names = node_names(scene);
+    let mut node_order: Vec<String> = Vec::new();
+    let mut node_meshes: HashMap<String, Vec<Value>> = HashMap::new();
+    for (i, m) in meshes.iter().enumerate() {
+        let name = names.get(i).cloned().unwrap_or_default();
+        let mat_idx = *materials.index.get(&m.material).unwrap_or(&0);
+        let uv_data = uv_for_mesh(m, scene);
+        let acc_pos = buffers.positions(&m.positions);
+        let acc_norm = buffers.normals(&m.normals);
+        let acc_uv = buffers.uvs(&uv_data);
+        let acc_idx = buffers.indices(&m.indices);
         let primitive = json!({
             "attributes": {
                 "POSITION": acc_pos,
@@ -623,36 +613,38 @@ fn build_bin(scene: &Scene3d) -> (String, Vec<u8>) {
     }
 
     let shown = |key: &str| key.split(NODE_KEY_SEP).next().unwrap_or(key).to_string();
-    for key in &node_order {
-        let mesh = json!({
+    let mut gltf_nodes: Vec<Value> = Vec::new();
+    let mut gltf_meshes: Vec<Value> = Vec::new();
+    for (i, key) in node_order.iter().enumerate() {
+        gltf_meshes.push(json!({
             "name": shown(key),
             "primitives": node_meshes.get(key).cloned().unwrap_or_default()
-        });
-        let mesh_index_for_name = primitive_meshes.len() as u32;
-        mesh_index.insert(key.clone(), mesh_index_for_name);
-        primitive_meshes.push(mesh);
-    }
-
-    let mut gltf_nodes: Vec<Value> = Vec::new();
-    for key in &node_order {
+        }));
         gltf_nodes.push(json!({
             "name": shown(key),
-            "mesh": mesh_index.get(key).cloned().unwrap_or_default(),
+            "mesh": i as u32,
         }));
     }
+    (gltf_nodes, gltf_meshes)
+}
+
+/// Build the JSON text plus the single binary buffer (with all views/accessors) for `scene`.
+fn build_bin(scene: &Scene3d) -> (String, Vec<u8>) {
+    let written_meshes: Vec<&Mesh> = scene.meshes.iter().filter(|m| !m.positions.is_empty()).collect();
+    let pngs = Pngs::of(scene, &written_meshes);
+    let materials = Materials::of(scene, &written_meshes, &pngs);
+    let mut buffers = Buffers::default();
+    let (gltf_nodes, gltf_meshes) = write_meshes(scene, &written_meshes, &materials, &mut buffers);
 
     let mut images: Vec<Value> = Vec::new();
     let mut textures: Vec<Value> = Vec::new();
-    for (key, (name, png)) in pngs.iter().enumerate().map(|(i, (_, bytes, name))| (i, (name, bytes))) {
-        let _ = key;
-        let start = bin.len();
-        bin.extend_from_slice(png);
-        align4(&mut bin);
-        buffer_views.push(json!({ "buffer": 0, "byteOffset": start, "byteLength": png.len() as u32 }));
-        images.push(json!({ "bufferView": buffer_views.len() - 1, "mimeType": "image/png", "name": name }));
+    for (name, png) in &pngs.files {
+        let view = buffers.image(png);
+        images.push(json!({ "bufferView": view, "mimeType": "image/png", "name": name }));
         textures.push(json!({ "sampler": 0, "source": images.len() - 1, "name": name }));
     }
 
+    let Buffers { bin, views: buffer_views, accessors } = buffers;
     let buffers: Vec<Value> = if bin.is_empty() { Vec::new() } else { vec![json!({ "byteLength": bin.len() as u32 })] };
     let (light_defs, light_nodes) = crate::glb_lights::punctual_lights(scene);
     let root = if written_meshes.is_empty() {
@@ -674,19 +666,19 @@ fn build_bin(scene: &Scene3d) -> (String, Vec<u8>) {
         "scene": 0,
         "scenes": [ { "name": "arch3d", "nodes": scene_nodes } ],
         "nodes": all_nodes,
-        "meshes": primitive_meshes,
-        "materials": materials,
+        "meshes": gltf_meshes,
+        "materials": materials.list,
         "buffers": buffers,
         "bufferViews": buffer_views,
         "accessors": accessors,
     });
-    if !pngs.is_empty() {
+    if !pngs.files.is_empty() {
         value["samplers"] = json!([{ "magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497 }]);
         value["images"] = json!(images);
         value["textures"] = json!(textures);
     }
     if has_root {
-        let mut all_names: Vec<String> = ext_names;
+        let mut all_names: Vec<String> = materials.extensions;
         if !light_defs.is_empty() {
             all_names.push("KHR_lights_punctual".to_string());
         }

@@ -564,7 +564,7 @@ mod tests {
     }
 
     #[test]
-    fn candela_at_interpolates_and_folds_symmetry() {
+    fn candela_at_interpolates_and_is_dark_outside_the_angles() {
         let p = parse(DOWNLIGHT, "d.ies").unwrap();
         assert_eq!(candela_at(&p, 0.0, 37.0), 1000.0);
         assert!((candela_at(&p, 22.62, 0.0) - 898.4).abs() < 0.1, "{}", candela_at(&p, 22.62, 0.0));
@@ -581,42 +581,6 @@ mod tests {
         assert_eq!(candela_at(&one, 30.0, 0.0), 50.0);
         assert_eq!(candela_at(&one, 31.0, 0.0), 0.0);
 
-        // Quadrant symmetry (last angle 90): the two-column file [0, 90] reads column 0 at 180
-        // and column 90 at 270, and mirrors into each quadrant.
-        let quadrant = profile(&[0.0, 90.0], &[[100.0, 100.0, 100.0], [300.0, 300.0, 300.0]]);
-        assert_eq!(candela_at(&quadrant, 0.0, 0.0), 100.0);
-        assert_eq!(candela_at(&quadrant, 0.0, 180.0), 100.0);
-        assert_eq!(candela_at(&quadrant, 0.0, 90.0), 300.0);
-        assert_eq!(candela_at(&quadrant, 0.0, 270.0), 300.0);
-        assert_eq!(candela_at(&quadrant, 0.0, 450.0), 300.0);
-        assert_eq!(candela_at(&quadrant, 0.0, 45.0), 200.0);
-        assert_eq!(candela_at(&quadrant, 0.0, 135.0), 200.0);
-        assert_eq!(candela_at(&quadrant, 0.0, 225.0), 200.0);
-        assert_eq!(candela_at(&quadrant, 0.0, 315.0), 200.0);
-
-        // Bilateral (last 180): mirrored across 0-180.
-        let bilateral = profile(&[0.0, 90.0, 180.0], &[[0.0, 0.0, 0.0], [90.0, 90.0, 90.0], [180.0, 180.0, 180.0]]);
-        assert_eq!(candela_at(&bilateral, 0.0, 45.0), 45.0);
-        assert_eq!(candela_at(&bilateral, 0.0, 315.0), 45.0);
-        assert_eq!(candela_at(&bilateral, 0.0, 270.0), 90.0);
-        assert_eq!(candela_at(&bilateral, 0.0, 180.0), 180.0);
-
-        // Bilateral about the 90-270 plane (a file from 90 to 270).
-        let plane = profile(&[90.0, 180.0, 270.0], &[[10.0; 3], [20.0; 3], [30.0; 3]]);
-        assert_eq!(candela_at(&plane, 0.0, 90.0), 10.0);
-        assert_eq!(candela_at(&plane, 0.0, 270.0), 30.0);
-        assert_eq!(candela_at(&plane, 0.0, 0.0), 20.0); // mirror of 180
-        assert_eq!(candela_at(&plane, 0.0, 45.0), 15.0); // mirror of 135
-        assert_eq!(candela_at(&plane, 0.0, 315.0), 25.0); // mirror of 225
-
-        // Full circle: the last angle interpolates round to the first at 360.
-        let full = profile(&[0.0, 120.0, 240.0], &[[0.0; 3], [120.0; 3], [240.0; 3]]);
-        assert_eq!(candela_at(&full, 0.0, 60.0), 60.0);
-        assert_eq!(candela_at(&full, 0.0, 240.0), 240.0);
-        assert_eq!(candela_at(&full, 0.0, 300.0), 120.0); // halfway from 240 to 360 (= 0)
-        assert_eq!(candela_at(&full, 0.0, 360.0), 0.0);
-        assert_eq!(candela_at(&full, 0.0, -60.0), 120.0);
-
         // Bilinear: halfway in both angles of a 2 x 2 corner.
         let corners = IesProfile {
             vertical: vec![0.0, 90.0],
@@ -631,6 +595,51 @@ mod tests {
         // A hand-built profile whose candela do not fit its angles reads as dark, not a panic.
         let torn = IesProfile { vertical: vec![0.0, 90.0], horizontal: vec![0.0], candela: vec![1.0], lumens: 1.0, ..Default::default() };
         assert_eq!(candela_at(&torn, 10.0, 0.0), 0.0);
+    }
+
+    #[test]
+    fn candela_at_folds_quadrant_symmetry() {
+        // Quadrant symmetry (last angle 90): the two-column file [0, 90] reads column 0 at 180
+        // and column 90 at 270, and mirrors into each quadrant.
+        let quadrant = profile(&[0.0, 90.0], &[[100.0, 100.0, 100.0], [300.0, 300.0, 300.0]]);
+        assert_eq!(candela_at(&quadrant, 0.0, 0.0), 100.0);
+        assert_eq!(candela_at(&quadrant, 0.0, 180.0), 100.0);
+        assert_eq!(candela_at(&quadrant, 0.0, 90.0), 300.0);
+        assert_eq!(candela_at(&quadrant, 0.0, 270.0), 300.0);
+        assert_eq!(candela_at(&quadrant, 0.0, 450.0), 300.0);
+        assert_eq!(candela_at(&quadrant, 0.0, 45.0), 200.0);
+        assert_eq!(candela_at(&quadrant, 0.0, 135.0), 200.0);
+        assert_eq!(candela_at(&quadrant, 0.0, 225.0), 200.0);
+        assert_eq!(candela_at(&quadrant, 0.0, 315.0), 200.0);
+    }
+
+    #[test]
+    fn candela_at_folds_bilateral_symmetry() {
+        // Bilateral (last 180): mirrored across 0-180.
+        let bilateral = profile(&[0.0, 90.0, 180.0], &[[0.0, 0.0, 0.0], [90.0, 90.0, 90.0], [180.0, 180.0, 180.0]]);
+        assert_eq!(candela_at(&bilateral, 0.0, 45.0), 45.0);
+        assert_eq!(candela_at(&bilateral, 0.0, 315.0), 45.0);
+        assert_eq!(candela_at(&bilateral, 0.0, 270.0), 90.0);
+        assert_eq!(candela_at(&bilateral, 0.0, 180.0), 180.0);
+
+        // Bilateral about the 90-270 plane (a file from 90 to 270).
+        let plane = profile(&[90.0, 180.0, 270.0], &[[10.0; 3], [20.0; 3], [30.0; 3]]);
+        assert_eq!(candela_at(&plane, 0.0, 90.0), 10.0);
+        assert_eq!(candela_at(&plane, 0.0, 270.0), 30.0);
+        assert_eq!(candela_at(&plane, 0.0, 0.0), 20.0); // mirror of 180
+        assert_eq!(candela_at(&plane, 0.0, 45.0), 15.0); // mirror of 135
+        assert_eq!(candela_at(&plane, 0.0, 315.0), 25.0); // mirror of 225
+    }
+
+    #[test]
+    fn candela_at_interpolates_round_the_full_circle() {
+        // Full circle: the last angle interpolates round to the first at 360.
+        let full = profile(&[0.0, 120.0, 240.0], &[[0.0; 3], [120.0; 3], [240.0; 3]]);
+        assert_eq!(candela_at(&full, 0.0, 60.0), 60.0);
+        assert_eq!(candela_at(&full, 0.0, 240.0), 240.0);
+        assert_eq!(candela_at(&full, 0.0, 300.0), 120.0); // halfway from 240 to 360 (= 0)
+        assert_eq!(candela_at(&full, 0.0, 360.0), 0.0);
+        assert_eq!(candela_at(&full, 0.0, -60.0), 120.0);
     }
 
     #[test]

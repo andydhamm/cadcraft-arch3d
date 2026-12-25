@@ -188,13 +188,61 @@ pub fn wall_on_level(model: &ArchModel, w: &cadcraft_doc::Wall, level: u32) -> b
 /// `level` is the `Level::index`. Walls on other levels are ignored. Returns an
 /// empty `Vec` when the level has no walls or no enclosed area.
 pub fn detect_rooms_at_level(model: &ArchModel, level: u32) -> Vec<Room> {
-    // Step 1: collect walls on this level.
-    let level_has_walls = model.walls.iter().any(|w| wall_on_level(model, w, level));
-    if !level_has_walls {
+    // Steps 1-3: the boundary soup of the walls on this level, and the points to look for faces from.
+    let soup = boundary_soup(model, level);
+    let seeds = seed_points(&soup);
+    if seeds.is_empty() {
         return Vec::new();
     }
 
-    // Step 2: build the boundary soup.
+    // Steps 4-8: for each seed, trace the face, normalise, compute area, discard
+    // thin strips and sub-minimal areas, deduplicate, and cap by MAX_ROOMS.
+    let mut rooms: Vec<Room> = Vec::new();
+    let mut seen: HashSet<(i64, i64, i64)> = HashSet::new();
+    let mut faces = Faces::new(&soup);
+    let mut accepted: HashMap<usize, Vec<usize>> = HashMap::new();
+
+    // The faces are cut out by the wall rings themselves, so a seed inside one is in a wall's body.
+    let solids: Vec<(cadcraft_geom::Bounds2, &Vec<Vec2>)> =
+        soup.iter().filter(|r| r.len() >= 4 && r.first() == r.last()).map(|r| (cadcraft_geom::Bounds2::from_points(r.iter().copied()), r)).collect();
+    let in_a_wall = |p: Vec2| solids.iter().any(|(b, r)| b.contains(p) && cadcraft_geom::point_in_polygon(r, p));
+
+    for (seed, ring_idx) in &seeds {
+        if in_a_wall(*seed) {
+            continue;
+        }
+        let group_idx = faces.group_of(*ring_idx);
+        let already_inside =
+            accepted.get(&group_idx).is_some_and(|ids| ids.iter().filter_map(|&i| rooms.get(i)).any(|room| inside_room(room, *seed)));
+        if already_inside {
+            continue;
+        }
+
+        let Some((outer, holes, area)) = faces.arrangement(group_idx).and_then(|arrangement| room_face(arrangement, *seed)) else {
+            continue;
+        };
+
+        let oc = centroid(&outer);
+        let key = (round6(oc.x), round6(oc.y), round6(area));
+        if !seen.insert(key) {
+            continue;
+        }
+
+        if rooms.len() as usize >= MAX_ROOMS as usize {
+            break;
+        }
+
+        let room_idx = rooms.len();
+        accepted.entry(group_idx).or_default().push(room_idx);
+        rooms.push(Room { room_type: RoomType::Other, level, polygon: outer, holes, interior_area: area, ..Default::default() });
+    }
+
+    rooms
+}
+
+/// The lines that enclose rooms on `level`: the closed poché rings of its walls, then the centre lines of
+/// its dividers.
+fn boundary_soup(model: &ArchModel, level: u32) -> Vec<Vec<Vec2>> {
     let mut soup: Vec<Vec<Vec2>> = Vec::new();
 
     // Non-divider walls: solve the poché on a temporary model containing ONLY
@@ -226,50 +274,18 @@ pub fn detect_rooms_at_level(model: &ArchModel, level: u32) -> Vec<Room> {
             soup.push(vec![w.start, w.end]);
         }
     }
+    soup
+}
 
-    if soup.is_empty() {
-        return Vec::new();
-    }
-
-    // Step 3: seed points. For every closed ring, take the left (interior) normal of
-    // each edge at its midpoint, plus the vertex-average centroid. Only finite
-    // seeds are collected.
-    let eps: f64 = 0.5;
+/// Seed points, each with the index of its ring: for every ring, a point on either side of each
+/// edge's midpoint, plus the vertex-average centroid. Only finite seeds are collected.
+fn seed_points(soup: &[Vec<Vec2>]) -> Vec<(Vec2, usize)> {
     let mut seeds: Vec<(Vec2, usize)> = Vec::new();
     for (ri, ring) in soup.iter().enumerate() {
         if ring.len() < 2 {
             continue;
         }
-        let n = ring.len();
-        for i in 0..n {
-            let j = (i + 1) % n;
-            let a = ring.get(i).copied();
-            let b = ring.get(j).copied();
-            let (Some(a), Some(b)) = (a, b) else { continue };
-            if !a.is_finite() || !b.is_finite() {
-                continue;
-            }
-            let dx = b.x - a.x;
-            let dy = b.y - a.y;
-            let len = (dx * dx + dy * dy).sqrt();
-            if len < 1e-12 || !len.is_finite() {
-                continue;
-            }
-            let mx = (a.x + b.x) * 0.5;
-            let my = (a.y + b.y) * 0.5;
-            let nx_l = -dy / len;
-            let ny_l = dx / len;
-            let nx_r = dy / len;
-            let ny_r = -dx / len;
-            let sl = Vec2::new(mx + nx_l * eps, my + ny_l * eps);
-            let sr = Vec2::new(mx + nx_r * eps, my + ny_r * eps);
-            if sl.is_finite() {
-                seeds.push((sl, ri));
-            }
-            if sr.is_finite() {
-                seeds.push((sr, ri));
-            }
-        }
+        push_edge_seeds(&mut seeds, ring, ri);
         let mut cx = 0.0;
         let mut cy = 0.0;
         let mut cnt: usize = 0;
@@ -287,105 +303,104 @@ pub fn detect_rooms_at_level(model: &ArchModel, level: u32) -> Vec<Room> {
             }
         }
     }
-    if seeds.is_empty() {
-        return Vec::new();
+    seeds
+}
+
+/// The seeds beside the edges of `ring`, the ring of index `ri`.
+fn push_edge_seeds(seeds: &mut Vec<(Vec2, usize)>, ring: &[Vec2], ri: usize) {
+    let eps: f64 = 0.5;
+    let n = ring.len();
+    for i in 0..n {
+        let j = (i + 1) % n;
+        let a = ring.get(i).copied();
+        let b = ring.get(j).copied();
+        let (Some(a), Some(b)) = (a, b) else { continue };
+        if !a.is_finite() || !b.is_finite() {
+            continue;
+        }
+        let dx = b.x - a.x;
+        let dy = b.y - a.y;
+        let len = (dx * dx + dy * dy).sqrt();
+        if len < 1e-12 || !len.is_finite() {
+            continue;
+        }
+        let mx = (a.x + b.x) * 0.5;
+        let my = (a.y + b.y) * 0.5;
+        let nx_l = -dy / len;
+        let ny_l = dx / len;
+        let nx_r = dy / len;
+        let ny_r = -dx / len;
+        let sl = Vec2::new(mx + nx_l * eps, my + ny_l * eps);
+        let sr = Vec2::new(mx + nx_r * eps, my + ny_r * eps);
+        if sl.is_finite() {
+            seeds.push((sl, ri));
+        }
+        if sr.is_finite() {
+            seeds.push((sr, ri));
+        }
+    }
+}
+
+/// The soup in groups of lines that touch, and each group's arrangement, built when first asked for.
+struct Faces {
+    groups: Vec<usize>,
+    group_rings: HashMap<usize, Vec<Vec<Vec2>>>,
+    arrangements: HashMap<usize, Option<cadcraft_geom::region::Arrangement>>,
+}
+
+impl Faces {
+    fn new(soup: &[Vec<Vec2>]) -> Self {
+        let groups = clusters(soup);
+        let mut group_rings: HashMap<usize, Vec<Vec<Vec2>>> = HashMap::new();
+        for (ring_idx, ring) in soup.iter().enumerate() {
+            let group_idx = groups.get(ring_idx).copied().unwrap_or(0);
+            group_rings.entry(group_idx).or_default().push(ring.clone());
+        }
+        Faces { groups, group_rings, arrangements: HashMap::new() }
     }
 
-    // Steps 4-8: for each seed, trace the face, normalise, compute area, discard
-    // thin strips and sub-minimal areas, deduplicate, and cap by MAX_ROOMS.
-    let tol: f64 = 1e-9;
-    let mut rooms: Vec<Room> = Vec::new();
-    let mut seen: HashSet<(i64, i64, i64)> = HashSet::new();
-    let groups = clusters(&soup);
-    let mut group_rings: HashMap<usize, Vec<Vec<Vec2>>> = HashMap::new();
-    for (ring_idx, ring) in soup.iter().enumerate() {
-        let group_idx = groups.get(ring_idx).copied().unwrap_or(0);
-        group_rings.entry(group_idx).or_default().push(ring.clone());
-    }
-    let mut arrangements: HashMap<usize, Option<cadcraft_geom::region::Arrangement>> = HashMap::new();
-    let mut accepted: HashMap<usize, Vec<usize>> = HashMap::new();
-
-    // The faces are cut out by the wall rings themselves, so a seed inside one is in a wall's body.
-    let solids: Vec<(cadcraft_geom::Bounds2, &Vec<Vec2>)> =
-        soup.iter().filter(|r| r.len() >= 4 && r.first() == r.last()).map(|r| (cadcraft_geom::Bounds2::from_points(r.iter().copied()), r)).collect();
-    let in_a_wall = |p: Vec2| solids.iter().any(|(b, r)| b.contains(p) && cadcraft_geom::point_in_polygon(r, p));
-
-    for (seed, ring_idx) in &seeds {
-        if in_a_wall(*seed) {
-            continue;
-        }
-        let group_idx = groups.get(*ring_idx).copied().unwrap_or(0);
-        let mut already_inside = false;
-        if let Some(room_ids) = accepted.get(&group_idx) {
-            for &room_idx in room_ids {
-                if let Some(room) = rooms.get(room_idx) {
-                    if inside_room(room, *seed) {
-                        already_inside = true;
-                        break;
-                    }
-                }
-            }
-        }
-        if already_inside {
-            continue;
-        }
-
-        let arrangement = match arrangements.get(&group_idx) {
-            Some(existing) => existing.as_ref(),
-            None => {
-                let rings = group_rings.get(&group_idx).cloned().unwrap_or_default();
-                let built = if rings.is_empty() { None } else { cadcraft_geom::region::Arrangement::new(&rings, tol, 0.0) };
-                arrangements.insert(group_idx, built);
-                arrangements.get(&group_idx).and_then(|entry| entry.as_ref())
-            }
-        };
-        let Some(arrangement) = arrangement else {
-            continue;
-        };
-        let Some(b) = arrangement.boundary_at(*seed) else {
-            continue;
-        };
-        if b.outer.len() < 3 {
-            continue;
-        }
-
-        let outer = ensure_ccw(&b.outer);
-        let mut holes: Vec<Vec<Vec2>> = Vec::new();
-        for island in &b.islands {
-            if island.outline.len() < 3 {
-                continue;
-            }
-            if island.outline.iter().any(|p| !p.is_finite()) {
-                continue;
-            }
-            holes.push(ensure_ccw(&island.outline));
-        }
-
-        let area = region_area(&outer, &holes);
-        if !area.is_finite() || area <= MIN_ROOM_AREA {
-            continue;
-        }
-
-        if is_poché_strip(&outer) {
-            continue;
-        }
-
-        let oc = centroid(&outer);
-        let key = (round6(oc.x), round6(oc.y), round6(area));
-        if !seen.insert(key) {
-            continue;
-        }
-
-        if rooms.len() as usize >= MAX_ROOMS as usize {
-            break;
-        }
-
-        let room_idx = rooms.len();
-        accepted.entry(group_idx).or_default().push(room_idx);
-        rooms.push(Room { room_type: RoomType::Other, level, polygon: outer, holes, interior_area: area, ..Default::default() });
+    fn group_of(&self, ring_idx: usize) -> usize {
+        self.groups.get(ring_idx).copied().unwrap_or(0)
     }
 
-    rooms
+    fn arrangement(&mut self, group_idx: usize) -> Option<&cadcraft_geom::region::Arrangement> {
+        let tol: f64 = 1e-9;
+        let group_rings = &self.group_rings;
+        self.arrangements
+            .entry(group_idx)
+            .or_insert_with(|| {
+                let rings = group_rings.get(&group_idx).filter(|rings| !rings.is_empty())?;
+                cadcraft_geom::region::Arrangement::new(rings, tol, 0.0)
+            })
+            .as_ref()
+    }
+}
+
+/// The face around `seed` as (outer ring, holes, area), when it can be a room: closed, larger than
+/// [`MIN_ROOM_AREA`] and not a wall's own strip.
+fn room_face(arrangement: &cadcraft_geom::region::Arrangement, seed: Vec2) -> Option<(Vec<Vec2>, Vec<Vec<Vec2>>, f64)> {
+    let b = arrangement.boundary_at(seed)?;
+    if b.outer.len() < 3 {
+        return None;
+    }
+
+    let outer = ensure_ccw(&b.outer);
+    let mut holes: Vec<Vec<Vec2>> = Vec::new();
+    for island in &b.islands {
+        if island.outline.len() < 3 {
+            continue;
+        }
+        if island.outline.iter().any(|p| !p.is_finite()) {
+            continue;
+        }
+        holes.push(ensure_ccw(&island.outline));
+    }
+
+    let area = region_area(&outer, &holes);
+    if !area.is_finite() || area <= MIN_ROOM_AREA || is_poché_strip(&outer) {
+        return None;
+    }
+    Some((outer, holes, area))
 }
 
 /// Reject a face that is a long, thin wall poché strip rather than a room.

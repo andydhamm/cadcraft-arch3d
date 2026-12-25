@@ -6,8 +6,8 @@ use super::template::{
     self, BindingSpec, Budget, BudgetExceeded, FileCmd, LAST_HANDLE, LoadError, MAX_RESOLVED_BYTES, ResolvedValue, handle_group_json_len,
     handle_json_len, string_len, value_len,
 };
-use cadcraft_engine::Session;
 use cadcraft_engine::doc::Handle;
+use cadcraft_engine::{Session, View};
 use serde_json::Value;
 use std::collections::{BTreeMap, btree_map::Entry};
 use std::path::{Path, PathBuf};
@@ -299,11 +299,8 @@ pub(crate) fn run_cmds(a: &RunArgs, io: &mut Streams) -> Result {
         None => None,
     };
     let commands_path = a.commands.clone().unwrap_or_default();
-    let framing = a.framing.framing();
-    let background = a.background.map(Background::svg).unwrap_or_default();
-    let (save, export_to) = (a.save.as_deref(), a.export.as_deref());
     // --export without an input file (or --sample/--metric) has nothing to export.
-    if export_to.is_some() && a.drawings.is_empty() {
+    if a.export.is_some() && a.drawings.is_empty() {
         return Err(CliError::Engine(cadcraft_engine::EngineError::NoDocument));
     }
     let mut s = Session::empty();
@@ -318,17 +315,7 @@ pub(crate) fn run_cmds(a: &RunArgs, io: &mut Streams) -> Result {
             }
         }
     }
-    let mut steps: Vec<Ready> = Vec::new();
-    for step in &a.steps {
-        steps.push(match step {
-            Step::Script(text) => Ready::Script(text.replace("\\n", "\n")),
-            Step::ScriptFile(p) => Ready::Script(std::fs::read_to_string(p).map_err(|source| RunError::ReadScript { path: p.clone(), source })?),
-            Step::Cmd(c) => Ready::Cmd(c.clone()),
-        });
-    }
-    if let Some(commands) = file_steps {
-        steps.extend(commands.into_iter().map(Ready::FileCmd));
-    }
+    let steps = ready_steps(&a.steps, file_steps)?;
     if s.docs.is_empty() {
         s.new_drawing(false);
     }
@@ -449,15 +436,40 @@ pub(crate) fn run_cmds(a: &RunArgs, io: &mut Streams) -> Result {
         }
     }
     s.set_views_deferred(false);
+    write_results(&s, a, &before, io)?;
+    failed.map_or(Ok(()), Err)
+}
+
+/// The steps to run, in order: those of the command line with their script files read, then the entries
+/// of `--commands`.
+fn ready_steps(given: &[Step], file_steps: Option<Vec<FileCmd>>) -> Result<Vec<Ready>> {
+    let mut steps: Vec<Ready> = Vec::new();
+    for step in given {
+        steps.push(match step {
+            Step::Script(text) => Ready::Script(text.replace("\\n", "\n")),
+            Step::ScriptFile(p) => Ready::Script(std::fs::read_to_string(p).map_err(|source| RunError::ReadScript { path: p.clone(), source })?),
+            Step::Cmd(c) => Ready::Cmd(c.clone()),
+        });
+    }
+    if let Some(commands) = file_steps {
+        steps.extend(commands.into_iter().map(Ready::FileCmd));
+    }
+    Ok(steps)
+}
+
+/// Print the session's log, then write `--save` and `--export`. `before` is the model views as the run
+/// found them.
+fn write_results(s: &Session, a: &RunArgs, before: &[(u64, Option<View>)], io: &mut Streams) -> Result {
     for l in &s.log {
         io.errln(format_args!("{l}"));
     }
-    if let Some(p) = save {
-        export(&s, p, background, io)?;
+    let background = a.background.map(Background::svg).unwrap_or_default();
+    if let Some(p) = a.save.as_deref() {
+        export(s, p, background, io)?;
     }
-    if let Some(p) = export_to {
+    if let Some(p) = a.export.as_deref() {
         let window = if cadcraft_io::is_image(p) {
-            let window = export_window(&s, framing, Some(&before))?;
+            let window = export_window(s, a.framing.framing(), Some(before))?;
             if let Some(message) = undrawn_message(s.doc()?, &p.to_string_lossy()) {
                 io.errln(format_args!("{message}"));
             }
@@ -468,9 +480,9 @@ pub(crate) fn run_cmds(a: &RunArgs, io: &mut Streams) -> Result {
         } else {
             None
         };
-        export_framed(&s, p, window, background, io)?;
+        export_framed(s, p, window, background, io)?;
     }
-    failed.map_or(Ok(()), Err)
+    Ok(())
 }
 
 /// One `--cmd` step, begun at `epoch` with `drawing` active: whether it made another drawing

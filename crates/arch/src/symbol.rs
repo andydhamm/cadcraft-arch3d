@@ -6,8 +6,9 @@
 //! generated symbols follow the one-source-of-truth rule.
 
 use super::{ArchId, ArchModel};
+use cadcraft_doc::arch::curve::WallPath;
 use cadcraft_doc::arch::opening_type::Projection;
-use cadcraft_doc::arch::{DoorOperation, Hinge, Opening, OpeningKind, OpeningType, Swing, WindowOperation, WindowType};
+use cadcraft_doc::arch::{DoorOperation, Hinge, Opening, OpeningKind, OpeningType, Swing, Wall, WindowOperation, WindowType};
 use cadcraft_geom::Vec2;
 
 use crate::projection::{ProjectionSpec, projection_panels};
@@ -97,6 +98,112 @@ fn push_projection(polys: &mut Vec<Vec<Vec2>>, w: &WindowType, a: Vec2, b: Vec2,
     Some(())
 }
 
+/// The lines of a symbol while it is built.
+type Lines = Vec<Vec<Vec2>>;
+
+/// Where an opening sits in its wall. `t` runs along the wall from its start, `off` across it from the
+/// centre line; a curved wall is followed.
+struct OpeningFrame {
+    path: WallPath,
+    base: Vec2,
+    dir: Vec2,
+    perp: Vec2,
+    /// Half the wall's thickness.
+    half: f64,
+    /// The finished width.
+    width: f64,
+    rough_start: f64,
+    rough_end: f64,
+    finished_start: f64,
+    finished_end: f64,
+}
+
+impl OpeningFrame {
+    /// `None` for a degenerate wall, an opening without width or numbers out of range.
+    fn new(w: &Wall, o: &Opening) -> Option<Self> {
+        if !w.start.is_finite() || !w.end.is_finite() || w.thickness <= 0.0 || !w.thickness.is_finite() {
+            return None;
+        }
+        let dir = crate::wall::wall_dir(w)?;
+        if !dir.is_finite() {
+            return None;
+        }
+        let perp = dir.perp();
+        let half = (w.thickness / 2.0).abs();
+        if !half.is_finite() {
+            return None;
+        }
+
+        let offset = if o.offset.is_finite() { o.offset } else { 0.0 };
+        if o.width == 0.0 {
+            return None;
+        }
+        let width = if o.width.is_finite() && o.width > 0.0 { o.width } else { 0.9 };
+        let rough_width = if o.rough_width.is_finite() && o.rough_width > 0.0 { o.rough_width } else { width + 0.12 };
+
+        let rough_start = offset - rough_width / 2.0;
+        let rough_end = rough_start + rough_width;
+        let finished_start = offset - width / 2.0;
+        let finished_end = finished_start + width;
+
+        if !rough_start.is_finite() || !rough_end.is_finite() || !finished_start.is_finite() || !finished_end.is_finite() {
+            return None;
+        }
+
+        Some(OpeningFrame { path: w.path()?, base: w.start, dir, perp, half, width, rough_start, rough_end, finished_start, finished_end })
+    }
+
+    /// The point `t` along the wall and `off` across it.
+    fn point(&self, t: f64, off: f64) -> Option<Vec2> {
+        let p = if self.path.is_curved() { self.path.point(t, off) } else { self.base + self.dir * t + self.perp * off };
+        if p.is_finite() { Some(p) } else { None }
+    }
+
+    /// A line `off` from the centre line, following a curved wall.
+    fn along(&self, t0: f64, t1: f64, off: f64) -> Option<Vec<Vec2>> {
+        if self.path.is_curved() {
+            let line = self.path.line(t0, t1, off);
+            return line.iter().all(|p| p.is_finite()).then_some(line);
+        }
+        Some(vec![self.point(t0, off)?, self.point(t1, off)?])
+    }
+
+    /// The frame a leaf from `hinge` to `tip` swings in: the wall's own, or on a curved wall the
+    /// one of the straight leaf between the two points. Also the leaf's length.
+    fn leaf_frame(&self, hinge: Vec2, tip: Vec2, forward: bool, lw: f64) -> (Vec2, Vec2, f64) {
+        if !self.path.is_curved() {
+            return (self.dir, self.perp, lw);
+        }
+        let d = (tip - hinge).normalized() * if forward { 1.0 } else { -1.0 };
+        (d, d.perp(), hinge.dist(tip))
+    }
+
+    /// The two ends of the rough opening, across the wall.
+    fn push_jambs(&self, polys: &mut Lines) -> Option<()> {
+        for t in [self.rough_start, self.rough_end] {
+            polys.push(vec![self.point(t, -self.half)?, self.point(t, self.half)?]);
+        }
+        Some(())
+    }
+
+    /// The two wall faces across the rough opening.
+    fn push_faces(&self, polys: &mut Lines) -> Option<()> {
+        for off in [self.half, -self.half] {
+            polys.push(self.along(self.rough_start, self.rough_end, off)?);
+        }
+        Some(())
+    }
+
+    /// An overhead door: four lines side by side from face to face.
+    fn push_overhead(&self, polys: &mut Lines) -> Option<()> {
+        for i in 0..4usize {
+            let off = (2.0 * i as f64 / 3.0 - 1.0) * self.half;
+            polys.push(self.along(self.rough_start, self.rough_end, off)?);
+        }
+        Some(())
+    }
+}
+
 /// Build the 2D plan symbol for `o` in world space.
 ///
 /// Returns `None` when:
@@ -104,285 +211,199 @@ fn push_projection(polys: &mut Vec<Vec<Vec2>>, w: &WindowType, a: Vec2, b: Vec2,
 /// * any generated vertex is non-finite;
 /// * the output exceeds 64 polylines or 128 total vertices.
 pub fn opening_symbol(model: &ArchModel, o: &Opening) -> Option<Symbol> {
-    let w = model.wall(o.host)?;
-    if !w.start.is_finite() || !w.end.is_finite() || w.thickness <= 0.0 || !w.thickness.is_finite() {
-        return None;
-    }
-    let dir = crate::wall::wall_dir(w)?;
-    if !dir.is_finite() {
-        return None;
-    }
-    let perp = dir.perp();
-    let half = (w.thickness / 2.0).abs();
-    if !half.is_finite() {
-        return None;
-    }
-
-    let offset = if o.offset.is_finite() { o.offset } else { 0.0 };
-    if o.width == 0.0 {
-        return None;
-    }
-    let width = if o.width.is_finite() && o.width > 0.0 { o.width } else { 0.9 };
-    let rough_width = if o.rough_width.is_finite() && o.rough_width > 0.0 { o.rough_width } else { width + 0.12 };
-
-    let rough_start = offset - rough_width / 2.0;
-    let rough_end = rough_start + rough_width;
-    let finished_start = offset - width / 2.0;
-    let finished_end = finished_start + width;
-
-    if !rough_start.is_finite() || !rough_end.is_finite() || !finished_start.is_finite() || !finished_end.is_finite() {
-        return None;
-    }
-
-    let path = w.path()?;
-    let base = w.start;
-
-    let wp = |t: f64, off: f64| -> Option<Vec2> {
-        let p = if path.is_curved() { path.point(t, off) } else { base + dir * t + perp * off };
-        if p.is_finite() { Some(p) } else { None }
-    };
-    // A line `off` from the centre line, following a curved wall.
-    let along = |t0: f64, t1: f64, off: f64| -> Option<Vec<Vec2>> {
-        if path.is_curved() {
-            let line = path.line(t0, t1, off);
-            return line.iter().all(|p| p.is_finite()).then_some(line);
-        }
-        Some(vec![wp(t0, off)?, wp(t1, off)?])
-    };
-    // The frame a leaf from `hinge` to `tip` swings in: the wall's own, or on a curved wall the
-    // one of the straight leaf between the two points. Also the leaf's length.
-    let leaf_frame = |hinge: Vec2, tip: Vec2, forward: bool, lw: f64| -> (Vec2, Vec2, f64) {
-        if !path.is_curved() {
-            return (dir, perp, lw);
-        }
-        let d = (tip - hinge).normalized() * if forward { 1.0 } else { -1.0 };
-        (d, d.perp(), hinge.dist(tip))
-    };
-
-    let mut polys: Vec<Vec<Vec2>> = Vec::new();
-
+    let frame = OpeningFrame::new(model.wall(o.host)?, o)?;
+    let mut polys: Lines = Vec::new();
     match o.kind {
-        OpeningKind::Door => {
-            let (op, leaves) = match o.opening_type() {
-                OpeningType::Door(d) => (d.operation, d.leaves.clamp(1, 4) as usize),
-                _ => (DoorOperation::Swing, 1),
-            };
-            let lw = width / leaves as f64;
-            let jambs = |polys: &mut Vec<Vec<Vec2>>| -> Option<()> {
-                polys.push(vec![wp(rough_start, -half)?, wp(rough_start, half)?]);
-                polys.push(vec![wp(rough_end, -half)?, wp(rough_end, half)?]);
-                Some(())
-            };
-            if op == DoorOperation::Shower {
-                // Frameless glass door that swings both ways: the leaf line and one
-                // quarter-circle arc on each side of the wall.
-                let (hinge_t, closed_t, start_ang) = match o.hinge {
-                    Hinge::Left => (finished_start, finished_end, 0.0),
-                    Hinge::Right => (finished_end, finished_start, PI),
-                };
-                let hinge_pt = wp(hinge_t, 0.0)?;
-                let leaf_tip = wp(closed_t, 0.0)?;
-                let (dir, perp, width) = leaf_frame(hinge_pt, leaf_tip, start_ang == 0.0, width);
-                polys.push(vec![hinge_pt, leaf_tip]);
-                let first = if start_ang == 0.0 { PI / 2.0 } else { -PI / 2.0 };
-                for sweep in [first, -first] {
-                    let mut arc: Vec<Vec2> = Vec::with_capacity(17);
-                    for i in 0..=16usize {
-                        let ang = start_ang + (i as f64 / 16.0) * sweep;
-                        let p = hinge_pt + dir * (width * ang.cos()) + perp * (width * ang.sin());
-                        if !p.is_finite() {
-                            return None;
-                        }
-                        arc.push(p);
-                    }
-                    polys.push(arc);
-                }
-            } else if op == DoorOperation::None {
-                jambs(&mut polys)?;
-            } else if op == DoorOperation::Overhead {
-                for i in 0..4usize {
-                    let off = (2.0 * i as f64 / 3.0 - 1.0) * half;
-                    polys.push(along(rough_start, rough_end, off)?);
-                }
-            } else if op == DoorOperation::Fixed {
-                if let (Some(a), Some(b)) = (wp(rough_start, -half), wp(rough_start, half)) {
-                    polys.push(vec![a, b]);
-                } else {
-                    return None;
-                }
-                if let (Some(a), Some(b)) = (wp(rough_end, -half), wp(rough_end, half)) {
-                    polys.push(vec![a, b]);
-                } else {
-                    return None;
-                }
-                polys.push(along(rough_start, rough_end, half)?);
-                polys.push(along(rough_start, rough_end, -half)?);
-                polys.push(along(finished_start, finished_end, 0.0)?);
-            } else if op == DoorOperation::Sliding {
-                jambs(&mut polys)?;
-                // Leaves overlap and alternate between two tracks.
-                let track = (half * 0.15).max(1e-4);
-                let ll = if leaves == 1 { width } else { (lw * 1.2).min(width) };
-                for i in 0..leaves {
-                    let start = if leaves == 1 { finished_start } else { finished_start + i as f64 * (width - ll) / (leaves as f64 - 1.0) };
-                    let off = if i % 2 == 0 { -track } else { track };
-                    polys.push(along(start, start + ll, off)?);
-                }
-            } else if op == DoorOperation::Pocket {
-                jambs(&mut polys)?;
-                // Leaves run into the wall beside the opening: one each side for a pair.
-                let track = (half * 0.15).max(1e-4);
-                for i in 0..leaves {
-                    let into_end = if leaves == 1 { o.hinge == Hinge::Left } else { i % 2 == 1 };
-                    let (a, b) = if into_end { (rough_end, rough_end + lw) } else { (rough_start - lw, rough_start) };
-                    let off = if i % 2 == 0 { -track } else { track };
-                    polys.push(along(a, b, off)?);
-                }
-            } else if op == DoorOperation::Bifold {
-                jambs(&mut polys)?;
-                // Zig-zag folds: two straight panels per leaf, bulging to the swing side.
-                let panels = leaves * 2;
-                let pw = width / panels as f64;
-                let bulge = half * 0.8 * if o.swing == Swing::In { 1.0 } else { -1.0 };
-                for k in 0..panels {
-                    let (o0, o1) = if k % 2 == 0 { (0.0, bulge) } else { (bulge, 0.0) };
-                    let t0 = finished_start + k as f64 * pw;
-                    polys.push(vec![wp(t0, o0)?, wp(t0 + pw, o1)?]);
-                }
-            } else {
-                // Swing and dual-swing: one arc per leaf, or per leaf and side for a dual-swing.
-                jambs(&mut polys)?;
-                let dual = op == DoorOperation::DualSwing;
-                let segs = if leaves * if dual { 2 } else { 1 } <= 4 { 16usize } else { 8 };
-                for i in 0..leaves {
-                    // Outer leaves hang from the jambs; the middle leaf of an odd count follows the hinge.
-                    let left = if i < leaves / 2 {
-                        true
-                    } else if leaves % 2 == 1 && i == leaves / 2 {
-                        o.hinge == Hinge::Left
-                    } else if leaves == 1 {
-                        o.hinge == Hinge::Left
-                    } else {
-                        false
-                    };
-                    let s0 = finished_start + i as f64 * lw;
-                    let (hinge_t, tip_t, start_ang, hs) = if left { (s0, s0 + lw, 0.0, 1.0) } else { (s0 + lw, s0, PI, -1.0) };
-                    let hinge_pt = wp(hinge_t, 0.0)?;
-                    let tip = wp(tip_t, 0.0)?;
-                    let (dir, perp, lw) = leaf_frame(hinge_pt, tip, left, lw);
-                    polys.push(vec![hinge_pt, tip]);
-                    let sides: &[f64] = if dual {
-                        &[1.0, -1.0]
-                    } else if o.swing == Swing::In {
-                        &[1.0]
-                    } else {
-                        &[-1.0]
-                    };
-                    for s in sides {
-                        polys.push(arc(hinge_pt, dir, perp, lw, start_ang, hs * s * PI / 2.0, segs)?);
-                    }
-                }
-            }
-        }
-        OpeningKind::Window => {
-            if let (Some(a), Some(b)) = (wp(rough_start, -half), wp(rough_start, half)) {
-                polys.push(vec![a, b]);
-            } else {
-                return None;
-            }
-            if let (Some(a), Some(b)) = (wp(rough_end, -half), wp(rough_end, half)) {
-                polys.push(vec![a, b]);
-            } else {
-                return None;
-            }
-            polys.push(along(rough_start, rough_end, half)?);
-            polys.push(along(rough_start, rough_end, -half)?);
-            let (op, sashes) = match o.opening_type() {
-                OpeningType::Window(w) => (w.operation, w.sashes.clamp(1, 9) as usize),
-                _ => (WindowOperation::Fixed, 1),
-            };
-            let sw = width / sashes as f64;
-            if op == WindowOperation::Slider {
-                // Every window's glass line sits on the wall centre line (phase 8 finds a window
-                // by it), so a slider's overlapping sashes are collinear segments split at their
-                // meeting points instead of two offset tracks.
-                let sl = if sashes == 1 { width } else { (sw * 1.2).min(width) };
-                let mut spans: Vec<(f64, f64)> = Vec::with_capacity(sashes);
-                for i in 0..sashes {
-                    let start = if sashes == 1 { finished_start } else { finished_start + i as f64 * (width - sl) / (sashes as f64 - 1.0) };
-                    spans.push((start, start + sl));
-                }
-                spans.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-                for (s, e) in &spans {
-                    polys.push(along(*s, *e, 0.0)?);
-                }
-            } else {
-                // One centre glass line per sash; hinged sashes also get a mullion tick between them.
-                for i in 0..sashes {
-                    let t0 = finished_start + i as f64 * sw;
-                    polys.push(along(t0, t0 + sw, 0.0)?);
-                }
-                if matches!(op, WindowOperation::Casement | WindowOperation::Awning | WindowOperation::Hopper) {
-                    for i in 1..sashes {
-                        let t = finished_start + i as f64 * sw;
-                        polys.push(vec![wp(t, -half * 0.5)?, wp(t, half * 0.5)?]);
-                    }
-                }
-            }
-            // A bay, box or bow stands out from the wall's exterior face, the RIGHT side of
-            // start → end — the opposite of the wall's left normal — so the two ends are read
-            // off that face in the reversed order, whose left normal points out of the wall,
-            // and the seat line stays on the room side.
-            if let OpeningType::Window(w) = o.opening_type() {
-                if w.projection != Projection::Flat {
-                    let a = wp(finished_end, -half)?;
-                    let b = wp(finished_start, -half)?;
-                    let seat_a = wp(finished_end, half)?;
-                    let seat_b = wp(finished_start, half)?;
-                    push_projection(&mut polys, &w, a, b, seat_a, seat_b)?;
-                }
-            }
-        }
-        OpeningKind::GarageDoor => {
-            let n = 4usize;
-            for i in 0..n {
-                let frac = if n == 1 { 0.0 } else { 2.0 * i as f64 / (n as f64 - 1.0) - 1.0 };
-                let off = frac * half;
-                polys.push(along(rough_start, rough_end, off)?);
-            }
-        }
+        OpeningKind::Door => push_door(&mut polys, o, &frame)?,
+        OpeningKind::Window => push_window(&mut polys, o, &frame)?,
+        OpeningKind::GarageDoor => frame.push_overhead(&mut polys)?,
         // A niche does not go through the wall: no plan symbol (the poché notch draws it).
         OpeningKind::Niche => return None,
-        OpeningKind::CasedOpening => {
-            if let (Some(a), Some(b)) = (wp(rough_start, -half), wp(rough_start, half)) {
-                polys.push(vec![a, b]);
-            } else {
-                return None;
-            }
-            if let (Some(a), Some(b)) = (wp(rough_end, -half), wp(rough_end, half)) {
-                polys.push(vec![a, b]);
-            } else {
-                return None;
-            }
-        }
+        OpeningKind::CasedOpening => frame.push_jambs(&mut polys)?,
     }
 
     if polys.len() > MAX_POLYLINES {
         return None;
     }
     let total_pts: usize = polys.iter().map(|p| p.len()).sum();
-    if total_pts > if path.is_curved() { MAX_CURVED_POINTS } else { MAX_POINTS } {
+    if total_pts > if frame.path.is_curved() { MAX_CURVED_POINTS } else { MAX_POINTS } {
         return None;
     }
-    for poly in &polys {
-        for p in poly {
-            if !p.is_finite() {
-                return None;
-            }
-        }
+    if polys.iter().flatten().any(|p| !p.is_finite()) {
+        return None;
     }
 
     Some(Symbol { polylines: polys, layer: o.layer.clone() })
+}
+
+/// A door's lines, by how it opens.
+fn push_door(polys: &mut Lines, o: &Opening, f: &OpeningFrame) -> Option<()> {
+    let (op, leaves) = match o.opening_type() {
+        OpeningType::Door(d) => (d.operation, d.leaves.clamp(1, 4) as usize),
+        _ => (DoorOperation::Swing, 1),
+    };
+    match op {
+        DoorOperation::Shower => push_shower_door(polys, o, f),
+        DoorOperation::None => f.push_jambs(polys),
+        DoorOperation::Overhead => f.push_overhead(polys),
+        DoorOperation::Fixed => {
+            f.push_jambs(polys)?;
+            f.push_faces(polys)?;
+            polys.push(f.along(f.finished_start, f.finished_end, 0.0)?);
+            Some(())
+        }
+        DoorOperation::Sliding => push_sliding_door(polys, f, leaves),
+        DoorOperation::Pocket => push_pocket_door(polys, o, f, leaves),
+        DoorOperation::Bifold => push_bifold_door(polys, o, f, leaves),
+        DoorOperation::Swing => push_swing_door(polys, o, f, leaves, false),
+        DoorOperation::DualSwing => push_swing_door(polys, o, f, leaves, true),
+    }
+}
+
+/// Frameless glass door that swings both ways: the leaf line and one
+/// quarter-circle arc on each side of the wall.
+fn push_shower_door(polys: &mut Lines, o: &Opening, f: &OpeningFrame) -> Option<()> {
+    let (hinge_t, closed_t, start_ang) = match o.hinge {
+        Hinge::Left => (f.finished_start, f.finished_end, 0.0),
+        Hinge::Right => (f.finished_end, f.finished_start, PI),
+    };
+    let hinge_pt = f.point(hinge_t, 0.0)?;
+    let leaf_tip = f.point(closed_t, 0.0)?;
+    let (dir, perp, width) = f.leaf_frame(hinge_pt, leaf_tip, start_ang == 0.0, f.width);
+    polys.push(vec![hinge_pt, leaf_tip]);
+    let first = if start_ang == 0.0 { PI / 2.0 } else { -PI / 2.0 };
+    for sweep in [first, -first] {
+        polys.push(arc(hinge_pt, dir, perp, width, start_ang, sweep, 16)?);
+    }
+    Some(())
+}
+
+/// Leaves that overlap and alternate between two tracks.
+fn push_sliding_door(polys: &mut Lines, f: &OpeningFrame, leaves: usize) -> Option<()> {
+    f.push_jambs(polys)?;
+    let track = (f.half * 0.15).max(1e-4);
+    let lw = f.width / leaves as f64;
+    let ll = if leaves == 1 { f.width } else { (lw * 1.2).min(f.width) };
+    for i in 0..leaves {
+        let start = if leaves == 1 { f.finished_start } else { f.finished_start + i as f64 * (f.width - ll) / (leaves as f64 - 1.0) };
+        let off = if i % 2 == 0 { -track } else { track };
+        polys.push(f.along(start, start + ll, off)?);
+    }
+    Some(())
+}
+
+/// Leaves that run into the wall beside the opening: one each side for a pair.
+fn push_pocket_door(polys: &mut Lines, o: &Opening, f: &OpeningFrame, leaves: usize) -> Option<()> {
+    f.push_jambs(polys)?;
+    let track = (f.half * 0.15).max(1e-4);
+    let lw = f.width / leaves as f64;
+    for i in 0..leaves {
+        let into_end = if leaves == 1 { o.hinge == Hinge::Left } else { i % 2 == 1 };
+        let (a, b) = if into_end { (f.rough_end, f.rough_end + lw) } else { (f.rough_start - lw, f.rough_start) };
+        let off = if i % 2 == 0 { -track } else { track };
+        polys.push(f.along(a, b, off)?);
+    }
+    Some(())
+}
+
+/// Zig-zag folds: two straight panels per leaf, bulging to the swing side.
+fn push_bifold_door(polys: &mut Lines, o: &Opening, f: &OpeningFrame, leaves: usize) -> Option<()> {
+    f.push_jambs(polys)?;
+    let panels = leaves * 2;
+    let pw = f.width / panels as f64;
+    let bulge = f.half * 0.8 * if o.swing == Swing::In { 1.0 } else { -1.0 };
+    for k in 0..panels {
+        let (o0, o1) = if k % 2 == 0 { (0.0, bulge) } else { (bulge, 0.0) };
+        let t0 = f.finished_start + k as f64 * pw;
+        polys.push(vec![f.point(t0, o0)?, f.point(t0 + pw, o1)?]);
+    }
+    Some(())
+}
+
+/// Swing and dual-swing: one arc per leaf, or per leaf and side for a dual-swing.
+fn push_swing_door(polys: &mut Lines, o: &Opening, f: &OpeningFrame, leaves: usize, dual: bool) -> Option<()> {
+    f.push_jambs(polys)?;
+    let lw = f.width / leaves as f64;
+    let segs = if leaves * if dual { 2 } else { 1 } <= 4 { 16usize } else { 8 };
+    let sides: &[f64] = if dual {
+        &[1.0, -1.0]
+    } else if o.swing == Swing::In {
+        &[1.0]
+    } else {
+        &[-1.0]
+    };
+    for i in 0..leaves {
+        // Outer leaves hang from the jambs; the middle leaf of an odd count follows the hinge.
+        let left = if leaves % 2 == 1 && i == leaves / 2 { o.hinge == Hinge::Left } else { i < leaves / 2 };
+        let s0 = f.finished_start + i as f64 * lw;
+        let (hinge_t, tip_t, start_ang, hs) = if left { (s0, s0 + lw, 0.0, 1.0) } else { (s0 + lw, s0, PI, -1.0) };
+        let hinge_pt = f.point(hinge_t, 0.0)?;
+        let tip = f.point(tip_t, 0.0)?;
+        let (dir, perp, lw) = f.leaf_frame(hinge_pt, tip, left, lw);
+        polys.push(vec![hinge_pt, tip]);
+        for s in sides {
+            polys.push(arc(hinge_pt, dir, perp, lw, start_ang, hs * s * PI / 2.0, segs)?);
+        }
+    }
+    Some(())
+}
+
+/// A window's frame, its sashes' glass lines and what projects from the wall.
+fn push_window(polys: &mut Lines, o: &Opening, f: &OpeningFrame) -> Option<()> {
+    f.push_jambs(polys)?;
+    f.push_faces(polys)?;
+    let (op, sashes) = match o.opening_type() {
+        OpeningType::Window(w) => (w.operation, w.sashes.clamp(1, 9) as usize),
+        _ => (WindowOperation::Fixed, 1),
+    };
+    if op == WindowOperation::Slider {
+        push_slider_sashes(polys, f, sashes)?;
+    } else {
+        // One centre glass line per sash; hinged sashes also get a mullion tick between them.
+        let sw = f.width / sashes as f64;
+        for i in 0..sashes {
+            let t0 = f.finished_start + i as f64 * sw;
+            polys.push(f.along(t0, t0 + sw, 0.0)?);
+        }
+        if matches!(op, WindowOperation::Casement | WindowOperation::Awning | WindowOperation::Hopper) {
+            for i in 1..sashes {
+                let t = f.finished_start + i as f64 * sw;
+                polys.push(vec![f.point(t, -f.half * 0.5)?, f.point(t, f.half * 0.5)?]);
+            }
+        }
+    }
+    // A bay, box or bow stands out from the wall's exterior face, the RIGHT side of
+    // start → end — the opposite of the wall's left normal — so the two ends are read
+    // off that face in the reversed order, whose left normal points out of the wall,
+    // and the seat line stays on the room side.
+    if let OpeningType::Window(w) = o.opening_type() {
+        if w.projection != Projection::Flat {
+            let a = f.point(f.finished_end, -f.half)?;
+            let b = f.point(f.finished_start, -f.half)?;
+            let seat_a = f.point(f.finished_end, f.half)?;
+            let seat_b = f.point(f.finished_start, f.half)?;
+            push_projection(polys, &w, a, b, seat_a, seat_b)?;
+        }
+    }
+    Some(())
+}
+
+/// A slider's glass lines. Every window's glass line sits on the wall centre line (phase 8 finds a window
+/// by it), so a slider's overlapping sashes are collinear segments split at their
+/// meeting points instead of two offset tracks.
+fn push_slider_sashes(polys: &mut Lines, f: &OpeningFrame, sashes: usize) -> Option<()> {
+    let sw = f.width / sashes as f64;
+    let sl = if sashes == 1 { f.width } else { (sw * 1.2).min(f.width) };
+    let mut spans: Vec<(f64, f64)> = Vec::with_capacity(sashes);
+    for i in 0..sashes {
+        let start = if sashes == 1 { f.finished_start } else { f.finished_start + i as f64 * (f.width - sl) / (sashes as f64 - 1.0) };
+        spans.push((start, start + sl));
+    }
+    spans.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    for (s, e) in &spans {
+        polys.push(f.along(*s, *e, 0.0)?);
+    }
+    Some(())
 }
 
 /// Merged, sorted rough (cut) spans of every opening on `host`.
