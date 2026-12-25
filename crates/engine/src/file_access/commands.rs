@@ -7,6 +7,7 @@
 
 /// Commands that read or write files, each path held to the roots where the file is touched.
 pub const FILES: &[&str] = &[
+    "render.ladder",
     "render",
     "lightfixture.edit",
     "lightfixture",
@@ -83,7 +84,6 @@ pub const REFUSED: &[(&str, &str)] = &[
     ("style.fonts", "it reads installed fonts outside the automation roots"),
     ("library.install", "it adds to the library folder, which is the server's own, and reads files there that are not held to the roots"),
     ("library.local", "it adds to the library folder, which is the server's own, and reads files there that are not held to the roots"),
-    ("render.ladder", "it writes image files into a folder that is not held to the roots"),
     ("sunstudy", "it writes image files that are not held to the roots"),
     ("drawingrecovery", "it works on the autosave folder (SAVEFILEPATH), which is the server's own"),
     ("blocklibraries", "it keeps its list of libraries in the settings folder, which is the server's own"),

@@ -221,3 +221,26 @@ fn render_writes_inside_the_write_root_only() {
     f.run(&mut s, "render", &json!({"out": inside})).unwrap();
     f.run(&mut s, "render", &json!({})).unwrap();
 }
+
+#[test]
+fn render_ladder_writes_inside_the_write_root_only() {
+    let f = Folders::new("ladder");
+    let mut s = renderer();
+    s.execute("camera", &json!({"save": "front", "azimuth": 30, "elevation": 20, "distance": 12})).unwrap();
+    for folder in f.escapes("write", "rungs") {
+        f.rejected(&mut s, "render.ladder", &json!({"camera": "front", "out": folder}));
+    }
+    nothing_outside(&f, &[]);
+    // Any one of its files may be a link leading out, and then none is written.
+    #[cfg(unix)]
+    for name in ["rung-7.png", "ladder.png"] {
+        let folder = f.base.join("write").join(name.replace('.', "-"));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(f.base.join("outside").join(name), b"kept").unwrap();
+        std::os::unix::fs::symlink(f.base.join("outside").join(name), folder.join(name)).unwrap();
+        f.rejected(&mut s, "render.ladder", &json!({"camera": "front", "out": folder.to_string_lossy()}));
+        assert_eq!(std::fs::read(f.base.join("outside").join(name)).unwrap(), b"kept");
+        assert!(!folder.join("rung-0.png").exists(), "{name}");
+    }
+    f.run(&mut s, "render.ladder", &json!({"camera": "front", "out": f.path("write/ok")})).unwrap();
+}
