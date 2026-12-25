@@ -100,6 +100,7 @@ pub mod sunstudy;
 pub mod terrain;
 pub mod terrain_modify;
 pub mod terrain_query;
+mod timber;
 pub(crate) mod title_block;
 pub mod tray;
 pub(crate) mod units;

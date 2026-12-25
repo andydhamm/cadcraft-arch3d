@@ -3,12 +3,13 @@
 use cadcraft_doc::EntityKind;
 use cadcraft_doc::arch::curve::OvalArc;
 use cadcraft_doc::arch::{
-    ArchId, ArchModel, BEAM_LAYER, Beam, MAX_BEAMS, MAX_POSTS, POST_LAYER, Post, PostShape, beam_handle, beam_label, handle_json, post_handle,
-    post_label,
+    ArchId, ArchModel, ArchShape, BEAM_LAYER, Beam, MAX_BEAMS, MAX_POSTS, POST_LAYER, Post, PostShape, beam_handle, beam_label, handle_json,
+    post_handle, post_label,
 };
 use cadcraft_geom::Vec2;
 use serde_json::{Map, Value, json};
 
+use super::timber;
 use crate::cmd::{CommandSpec, bad};
 use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
 use crate::{Result, Session};
@@ -47,21 +48,21 @@ fn point(cmd: &str, p: &Value, key: &str) -> Result<Option<Vec2>> {
     }
 }
 
-fn number(cmd: &str, p: &Value, key: &str) -> Result<Option<f64>> {
+pub(super) fn number(cmd: &str, p: &Value, key: &str) -> Result<Option<f64>> {
     match p.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(v) => v.as_f64().filter(|n| n.is_finite()).map(Some).ok_or_else(|| bad(cmd, format!("`{key}` must be a finite number"))),
     }
 }
 
-/// `material`: `None` leaves it, null clears it.
-fn material(cmd: &str, p: &Value) -> Result<Option<Option<String>>> {
-    match p.get("material") {
+/// The material key under `key`: `None` leaves it, null clears it.
+pub(super) fn material_key(cmd: &str, p: &Value, key: &str) -> Result<Option<Option<String>>> {
+    match p.get(key) {
         None => Ok(None),
         Some(Value::Null) => Ok(Some(None)),
         Some(v) => match v.as_str() {
             Some(s) if !s.trim().is_empty() && s.chars().count() <= 128 => Ok(Some(Some(s.to_string()))),
-            _ => Err(bad(cmd, "`material` must be a non-empty key of at most 128 characters")),
+            _ => Err(bad(cmd, format!("`{key}` must be a non-empty key of at most 128 characters"))),
         },
     }
 }
@@ -83,18 +84,22 @@ fn xy(p: Vec2) -> Value {
 }
 
 fn post_row(p: &Post) -> Value {
-    json!({
+    let mut row = json!({
         "id": post_label(p.id), "handle": handle_json(post_handle(p.id)), "level": p.level, "at": xy(p.at),
         "shape": p.shape, "size": p.size, "height": p.height, "rotation": p.rotation, "material": p.material, "layer": p.layer,
-    })
+    });
+    timber::post_fields(&mut row, &p.parts);
+    row
 }
 
 fn beam_row(model: &ArchModel, b: &Beam) -> Value {
-    json!({
+    let mut row = json!({
         "id": beam_label(b.id), "handle": handle_json(beam_handle(b.id)), "level": b.level, "from": xy(b.start), "to": xy(b.end),
         "curved": b.curve.is_some(), "width": b.width, "depth": b.depth, "length": b.length(), "bottom": model.beam_bottom(b),
         "restsOnPosts": b.bottom.is_none(), "material": b.material, "layer": b.layer,
-    })
+    });
+    timber::beam_fields(&mut row, &b.parts);
+    row
 }
 
 /// `arch.inspect {"posts": true, "beams": true}`: one row per object, in model order.
@@ -110,6 +115,8 @@ pub(crate) fn inspect_framing(model: &ArchModel, p: &Value, out: &mut Map<String
 /// Fill `post` from the params both `post` and `post.edit` take.
 fn post_params(cmd: &str, p: &Value, post: &mut Post) -> Result<()> {
     post.at = point(cmd, p, "at")?.unwrap_or(post.at);
+    post.height = number(cmd, p, "height")?.unwrap_or(post.height);
+    timber::post_parts(cmd, p, post)?;
     if let Some(v) = p.get("shape").filter(|v| !v.is_null()) {
         post.shape = match v.as_str() {
             Some("square") => PostShape::Square,
@@ -118,9 +125,8 @@ fn post_params(cmd: &str, p: &Value, post: &mut Post) -> Result<()> {
         };
     }
     post.size = number(cmd, p, "size")?.unwrap_or(post.size);
-    post.height = number(cmd, p, "height")?.unwrap_or(post.height);
     post.rotation = number(cmd, p, "rotation")?.unwrap_or(post.rotation);
-    if let Some(m) = material(cmd, p)? {
+    if let Some(m) = material_key(cmd, p, "material")? {
         post.material = m;
     }
     post.check().map_err(|e| bad(cmd, e))
@@ -191,9 +197,10 @@ fn beam_params(cmd: &str, p: &Value, beam: &mut Beam) -> Result<()> {
     if p.get("bottom").is_some() {
         beam.bottom = number(cmd, p, "bottom")?;
     }
-    if let Some(m) = material(cmd, p)? {
+    if let Some(m) = material_key(cmd, p, "material")? {
         beam.material = m;
     }
+    timber::beam_parts(cmd, p, beam)?;
     beam.check().map_err(|e| bad(cmd, e))
 }
 
@@ -209,6 +216,7 @@ fn run_beam(s: &mut Session, p: &Value) -> Result<Value> {
     let level = parse_level(cmd, model, p)?;
     let mut beam = Beam { level, ..Default::default() };
     beam_params(cmd, p, &mut beam)?;
+    timber::check_fit(cmd, &s.doc()?.arch, &beam)?;
     let doc = s.doc_mut()?;
     let id = doc.arch.push_beam(beam);
     doc.ensure_layer(BEAM_LAYER);
@@ -222,6 +230,7 @@ fn run_beam_edit(s: &mut Session, p: &Value) -> Result<Value> {
     let unknown = || bad(cmd, format!("unknown beam `{}`", beam_label(id)));
     let mut beam = s.doc()?.arch.beam(id).ok_or_else(unknown)?.clone();
     beam_params(cmd, p, &mut beam)?;
+    timber::check_fit(cmd, &s.doc()?.arch, &beam)?;
     let doc = s.doc_mut()?;
     *doc.arch.beams.iter_mut().find(|x| x.id == id).ok_or_else(unknown)? = beam.clone();
     doc.touch_arch();
@@ -264,9 +273,31 @@ fn typed(t: &str) -> Result<f64> {
     t.trim().parse::<f64>().ok().filter(|v| v.is_finite() && *v > 0.0).ok_or_else(|| crate::EngineError::Other("Enter a number above zero.".into()))
 }
 
+/// The styles of the post tool, and what may hang under a beam, as its prompts spell them.
+const STYLE_WORDS: [&str; 5] = ["Plain", "Craftsman", "Round", "Boxed", "PAired"];
+const UNDER_WORDS: [&str; 9] = ["None", "Segment", "Round", "Ellipse", "Tudor", "STraight", "Curved", "Bracket", "COrbel"];
+
+/// The word of `words` that `typed` names, by its capitals or in full.
+fn chosen(words: &[&'static str], typed: &str) -> Result<&'static str> {
+    let prompt = Prompt::new("", Accept::TEXT).kw(words);
+    let found = prompt.match_keyword(typed).unwrap_or_else(|| typed.trim().to_string());
+    let word = words.iter().find(|w| w.eq_ignore_ascii_case(&found)).copied();
+    word.ok_or_else(|| crate::EngineError::Other(format!("Choose one of {}.", words.join(", "))))
+}
+
+/// The object `a` with the fields of the object `b`.
+fn merged(mut a: Value, b: Value) -> Value {
+    if let (Some(a), Value::Object(b)) = (a.as_object_mut(), b) {
+        a.extend(b);
+    }
+    a
+}
+
 /// The `post` tool: every click places a post, Enter ends.
 #[derive(Default)]
 struct PostM {
+    /// The ready-made post to place, by its name.
+    style: Option<&'static str>,
     shape: PostShape,
     size: Option<f64>,
     height: Option<f64>,
@@ -279,7 +310,22 @@ impl PostM {
         let level = current_level(model);
         let d = Post::default();
         let height = self.height.unwrap_or_else(|| model.level(level).map_or(d.height, |l| l.ceiling_height));
-        Post { level, at, shape: self.shape, size: self.size.unwrap_or(d.size), height, ..d }
+        let mut post = Post { level, at, shape: self.shape, size: self.size.unwrap_or(d.size), height, ..d };
+        if self.style.is_some() {
+            // A style that does not fit is refused at the click; the preview then shows a plain post.
+            let _ = post_params("post", &self.params(&post.clone()), &mut post);
+        }
+        post
+    }
+
+    /// The command that places `post`: a style brings its own shape and, unless one was typed, size.
+    fn params(&self, post: &Post) -> Value {
+        let base = json!({ "at": xy(post.at), "height": post.height, "level": post.level });
+        let more = match self.style {
+            Some(style) => json!({ "style": style, "size": self.size }),
+            None => json!({ "size": post.size, "shape": post.shape }),
+        };
+        merged(base, more)
     }
 }
 
@@ -291,8 +337,9 @@ impl Interactive for PostM {
     fn prompt(&self, _s: &Session) -> Prompt {
         match self.ask {
             Some("Size") => Prompt::new("Enter post size", Accept::NUMBER).default(self.size.unwrap_or(Post::default().size).to_string()),
+            Some("sTyle") => Prompt::new("Enter an option", Accept::TEXT).kw(&STYLE_WORDS),
             Some(_) => Prompt::new("Enter post height", Accept::NUMBER),
-            None => Prompt::new("Specify the centre of the post", Accept::POINT).kw(&["Size", "Height", "Square", "Round"]),
+            None => Prompt::new("Specify the centre of the post", Accept::POINT).kw(&["Size", "Height", "Square", "Round", "sTyle"]),
         }
     }
 
@@ -304,6 +351,10 @@ impl Interactive for PostM {
             other => other,
         };
         match (self.ask, i) {
+            (Some("sTyle"), Input::Text(t) | Input::Keyword(t)) => {
+                self.style = Some(chosen(&STYLE_WORDS, &t)?).filter(|w| *w != "Plain");
+                self.ask = None;
+            }
             (Some(k), Input::Text(t)) => {
                 let v = Some(typed(&t)?);
                 if k == "Size" {
@@ -316,12 +367,12 @@ impl Interactive for PostM {
             (Some(_), Input::Enter) => self.ask = None,
             (None, Input::Keyword(k)) if k.eq_ignore_ascii_case("Size") => self.ask = Some("Size"),
             (None, Input::Keyword(k)) if k.eq_ignore_ascii_case("Height") => self.ask = Some("Height"),
-            (None, Input::Keyword(k)) if k.eq_ignore_ascii_case("Square") => self.shape = PostShape::Square,
-            (None, Input::Keyword(k)) if k.eq_ignore_ascii_case("Round") => self.shape = PostShape::Round,
+            (None, Input::Keyword(k)) if k.eq_ignore_ascii_case("sTyle") => self.ask = Some("sTyle"),
+            (None, Input::Keyword(k)) if k.eq_ignore_ascii_case("Square") => (self.shape, self.style) = (PostShape::Square, None),
+            (None, Input::Keyword(k)) if k.eq_ignore_ascii_case("Round") => (self.shape, self.style) = (PostShape::Round, None),
             (None, Input::Point(p)) if p.is_finite() => {
                 let post = self.post(&s.doc()?.arch, p);
-                let params = json!({ "at": xy(p), "size": post.size, "height": post.height, "shape": post.shape, "level": post.level });
-                s.execute("post", &params).map_err(retry)?;
+                s.execute("post", &self.params(&post)).map_err(retry)?;
             }
             (None, Input::Enter) => return Ok(Step::Done),
             _ => {}
@@ -334,7 +385,7 @@ impl Interactive for PostM {
         if !cursor.is_finite() {
             return Vec::new();
         }
-        outline_preview(&self.post(&doc.arch, cursor).outline())
+        self.post(&doc.arch, cursor).plan_rings().iter().flat_map(|ring| outline_preview(ring)).collect()
     }
 }
 
@@ -347,6 +398,8 @@ struct BeamM {
     through: Option<Vec2>,
     width: Option<f64>,
     depth: Option<f64>,
+    /// The arch or the braces under the next beams, by name.
+    under: Option<&'static str>,
     ask: Option<&'static str>,
 }
 
@@ -358,6 +411,7 @@ impl Interactive for BeamM {
     fn prompt(&self, _s: &Session) -> Prompt {
         let d = Beam::default();
         match self.ask {
+            Some("Under") => Prompt::new("Enter an option", Accept::TEXT).kw(&UNDER_WORDS),
             Some("Width") => Prompt::new("Enter beam width", Accept::NUMBER).default(self.width.unwrap_or(d.width).to_string()),
             Some(_) => Prompt::new("Enter beam depth", Accept::NUMBER).default(self.depth.unwrap_or(d.depth).to_string()),
             None => {
@@ -366,7 +420,7 @@ impl Interactive for BeamM {
                     (Some(_), true, None) => "Specify a point on the arc",
                     _ => "Specify the next point of the beam",
                 };
-                Prompt::new(message, Accept::POINT).kw(&["Width", "Depth", "Arc", "Line"]).base_opt(self.from)
+                Prompt::new(message, Accept::POINT).kw(&["Width", "Depth", "Arc", "Line", "Under"]).base_opt(self.from)
             }
         }
     }
@@ -379,6 +433,10 @@ impl Interactive for BeamM {
             other => other,
         };
         match (self.ask, i) {
+            (Some("Under"), Input::Text(t) | Input::Keyword(t)) => {
+                self.under = Some(chosen(&UNDER_WORDS, &t)?).filter(|w| *w != "None");
+                self.ask = None;
+            }
             (Some(k), Input::Text(t)) => {
                 let v = Some(typed(&t)?);
                 if k == "Width" {
@@ -391,6 +449,7 @@ impl Interactive for BeamM {
             (Some(_), Input::Enter) => self.ask = None,
             (None, Input::Keyword(k)) if k.eq_ignore_ascii_case("Width") => self.ask = Some("Width"),
             (None, Input::Keyword(k)) if k.eq_ignore_ascii_case("Depth") => self.ask = Some("Depth"),
+            (None, Input::Keyword(k)) if k.eq_ignore_ascii_case("Under") => self.ask = Some("Under"),
             (None, Input::Keyword(k)) if k.eq_ignore_ascii_case("Arc") => self.arc = true,
             (None, Input::Keyword(k)) if k.eq_ignore_ascii_case("Line") => (self.arc, self.through) = (false, None),
             (None, Input::Point(p)) if p.is_finite() && self.from.is_some() && self.arc && self.through.is_none() => {
@@ -405,6 +464,10 @@ impl Interactive for BeamM {
                         "depth": self.depth.unwrap_or(d.depth), "level": level });
                     if let (Some(mid), Some(map)) = (self.through, params.as_object_mut()) {
                         map.insert("through".to_string(), xy(mid));
+                    }
+                    if let Some(word) = self.under {
+                        let key = if ArchShape::parse(word).is_some() { "arch" } else { "brace" };
+                        params = merged(params, json!({ key: word }));
                     }
                     s.execute("beam", &params).map_err(retry)?;
                 }
@@ -433,21 +496,21 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("post", "Post", run_post)
             .menu(&["Architecture", "Walls", "Posts and Beams", "Post"])
-            .params("{at: [x,y], shape?: square | round, size?: m, height?: m, rotation?: degrees, material?: key, level?: name | index}")
+            .params(concat!("{at: [x,y], shape?: square | round, size?: m, height?: m, rotation?: degrees, material?: key, level?: name | index, ", timber::post_parts_doc!(), "}"))
             .interactive(|_| Ok(Box::new(PostM::default()))),
         CommandSpec::new("post.edit", "Edit Post", run_post_edit)
             .menu(&["Architecture", "Walls", "Posts and Beams", "Edit Post"])
-            .params("{id: \"pt0\", at?: [x,y], shape?: square | round, size?: m, height?: m, rotation?: degrees, material?: key | null}"),
+            .params(concat!("{id: \"pt0\", at?: [x,y], shape?: square | round, size?: m, height?: m, rotation?: degrees, material?: key | null, ", timber::post_parts_doc!(), "}")),
         CommandSpec::new("post.delete", "Delete Post", run_post_delete)
             .menu(&["Architecture", "Walls", "Posts and Beams", "Delete Post"])
             .params("{id: \"pt0\"}"),
         CommandSpec::new("beam", "Beam", run_beam)
             .menu(&["Architecture", "Walls", "Posts and Beams", "Beam"])
-            .params("{from: [x,y], to: [x,y], through?: [x,y] (an arc), width?: m, depth?: m, bottom?: m (default: on the posts), material?: key, level?: name | index}")
+            .params(concat!("{from: [x,y], to: [x,y], through?: [x,y] (an arc), width?: m, depth?: m, bottom?: m (default: on the posts), material?: key, level?: name | index, ", timber::beam_parts_doc!(), "}"))
             .interactive(|_| Ok(Box::new(BeamM::default()))),
         CommandSpec::new("beam.edit", "Edit Beam", run_beam_edit)
             .menu(&["Architecture", "Walls", "Posts and Beams", "Edit Beam"])
-            .params("{id: \"bm0\", from?: [x,y], to?: [x,y], through?: [x,y] | null, width?: m, depth?: m, bottom?: m | null, material?: key | null}"),
+            .params(concat!("{id: \"bm0\", from?: [x,y], to?: [x,y], through?: [x,y] | null, width?: m, depth?: m, bottom?: m | null, material?: key | null, ", timber::beam_parts_doc!(), "}")),
         CommandSpec::new("beam.delete", "Delete Beam", run_beam_delete)
             .menu(&["Architecture", "Walls", "Posts and Beams", "Delete Beam"])
             .params("{id: \"bm0\"}"),

@@ -522,10 +522,14 @@ pub(super) fn describe(model: &ArchModel, h: Handle) -> Option<ArchObject> {
         return make("Soffit", soffit_label(s.id), fields(s, SOFFIT, Some("soffit.edit")));
     }
     if let Some(p) = model.posts.iter().find(|p| post_handle(p.id) == h) {
-        return make("Post", post_label(p.id), fields(p, POST, Some("post.edit")));
+        let mut rows = fields(p, POST, Some("post.edit"));
+        rows.extend(super::timber_fields::post_rows(p));
+        return make("Post", post_label(p.id), rows);
     }
     if let Some(b) = model.beams.iter().find(|b| beam_handle(b.id) == h) {
-        return make("Beam", beam_label(b.id), fields(b, BEAM, Some("beam.edit")));
+        let mut rows = fields(b, BEAM, Some("beam.edit"));
+        rows.extend(super::timber_fields::beam_rows(b));
+        return make("Beam", beam_label(b.id), rows);
     }
     if let Some(d) = model.dormers.iter().find(|d| dormer_handle(d.id) == h) {
         let title = if d.kind == DormerKind::Skylight { "Skylight" } else { "Dormer" };
