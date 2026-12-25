@@ -196,16 +196,21 @@ fn stations(ring: &[Vec2], d: Vec2, spacing: f64, border: bool) -> Vec<f64> {
     (1..bays).map(|k| lo + (hi - lo) * k as f64 / bays as f64).collect()
 }
 
+/// Every edge of `rings`.
+fn edges(rings: &[Vec<Vec2>]) -> impl Iterator<Item = (Vec2, Vec2)> {
+    rings.iter().flat_map(|ring| ring.iter().copied().zip(ring.iter().copied().cycle().skip(1)))
+}
+
 /// Where the line through `o` along `d` crosses the rings, in order along it, with how far a piece
-/// ending there stops short to leave `border` clear of the wall.
-fn crossings(rings: &[Vec<Vec2>], o: Vec2, d: Vec2, border: f64) -> Vec<(f64, f64)> {
+/// ending there stops short to leave `border` clear of the wall, and which edge it crosses.
+fn crossings(rings: &[Vec<Vec2>], o: Vec2, d: Vec2, border: f64) -> Vec<(f64, f64, usize)> {
     let n = d.perp();
-    let edges = rings.iter().flat_map(|ring| ring.iter().zip(ring.iter().cycle().skip(1)));
-    let mut out: Vec<(f64, f64)> = edges
-        .filter_map(|(a, b)| {
-            let (sa, sb) = ((*a - o).dot(n), (*b - o).dot(n));
-            let slant = (*b - *a).normalized().cross(d).abs().max(0.05);
-            ((sa > 0.0) != (sb > 0.0)).then(|| ((a.lerp(*b, sa / (sa - sb)) - o).dot(d), border / slant))
+    let mut out: Vec<(f64, f64, usize)> = edges(rings)
+        .enumerate()
+        .filter_map(|(i, (a, b))| {
+            let (sa, sb) = ((a - o).dot(n), (b - o).dot(n));
+            let slant = (b - a).normalized().cross(d).abs().max(0.05);
+            ((sa > 0.0) != (sb > 0.0)).then(|| ((a.lerp(b, sa / (sa - sb)) - o).dot(d), border / slant, i))
         })
         .collect();
     out.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -213,32 +218,48 @@ fn crossings(rings: &[Vec<Vec2>], o: Vec2, d: Vec2, border: f64) -> Vec<(f64, f6
 }
 
 /// The strip of `width` along `d` round the line through `mid`, inside the room and `border` clear
-/// of its walls: one ring per stretch, its ends cut to the walls' slant.
+/// of its walls: one ring per stretch, its ends cut to the walls' slant. Beside a corner of the room
+/// the strip goes on as far as its whole width fits, and ends square.
 pub(crate) fn strips(rings: &[Vec<Vec2>], d: Vec2, mid: Vec2, width: f64, border: f64) -> Vec<Vec<Vec2>> {
     let n = d.perp();
     // Just inside the strip, so a wall along its very edge counts as beside it.
     let half = width / 2.0;
     let side = |s: f64| crossings(rings, mid + n * (s * (half - 1e-6)), d, border);
     let (right, left) = (side(-1.0), side(1.0));
-    if right.len() != left.len() {
-        return Vec::new();
-    }
     let at = |s: f64, u: f64| mid + n * (s * half) + d * u;
+    let quad = |[r0, r1, l0, l1]: [f64; 4]| (r1 - r0 > 1e-3 && l1 - l0 > 1e-3).then(|| vec![at(-1.0, r0), at(-1.0, r1), at(1.0, l1), at(1.0, l0)]);
+    let beside = |p: Vec2| (p - mid).dot(n).abs() < half - 1e-6;
+    let same = right.len() == left.len() && right.iter().zip(&left).all(|(r, l)| r.2 == l.2);
+    if same && !rings.iter().flatten().any(|p| beside(*p)) {
+        let ends = |r: &[(f64, f64, usize)], l: &[(f64, f64, usize)]| [r[0].0 + r[0].1, r[1].0 - r[1].1, l[0].0 + l[0].1, l[1].0 - l[1].1];
+        return right.chunks_exact(2).zip(left.chunks_exact(2)).filter_map(|(r, l)| quad(ends(r, l))).collect();
+    }
+    // What every wall takes of the strip's length, then the stretches between them that lie in the room.
+    let mut taken: Vec<(f64, f64)> = edges(rings).filter_map(|(a, b)| shadow((a - mid, b - mid), d, half - 1e-6, border)).collect();
+    taken.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut out = Vec::new();
-    for (r, l) in right.chunks_exact(2).zip(left.chunks_exact(2)) {
-        let (mut r0, mut r1, mut l0, mut l1) = (r[0].0 + r[0].1, r[1].0 - r[1].1, l[0].0 + l[0].1, l[1].0 - l[1].1);
-        // The sides end on two walls round a corner: the strip stops square at the nearer one.
-        if (r0 - l0).abs() > 4.0 * width {
-            (r0, l0) = (r0.max(l0), r0.max(l0));
+    let mut from = f64::NEG_INFINITY;
+    for (lo, hi) in taken {
+        if from.is_finite() && lo > from && crate::poly::region_contains(rings, mid + d * ((from + lo) / 2.0)) {
+            out.extend(quad([from, lo, from, lo]));
         }
-        if (r1 - l1).abs() > 4.0 * width {
-            (r1, l1) = (r1.min(l1), r1.min(l1));
-        }
-        if r1 - r0 > 1e-3 && l1 - l0 > 1e-3 {
-            out.push(vec![at(-1.0, r0), at(-1.0, r1), at(1.0, l1), at(1.0, l0)]);
-        }
+        from = from.max(hi);
     }
     out
+}
+
+/// The stretch along `d` that the wall from `a` to `b` takes of a strip `half` wide to each side of the origin,
+/// `border` round it included; `None` when it stands beside the strip.
+fn shadow((a, b): (Vec2, Vec2), d: Vec2, half: f64, border: f64) -> Option<(f64, f64)> {
+    let (sa, sb) = (a.dot(d.perp()), b.dot(d.perp()));
+    let (lo, hi) = (sa.min(sb), sa.max(sb));
+    if lo >= half || hi <= -half {
+        return None;
+    }
+    let along = |s: f64| if hi - lo < 1e-12 { a.dot(d) } else { a.dot(d) + (b - a).dot(d) * (s - sa) / (sb - sa) };
+    let ends = if hi - lo < 1e-9 { [a.dot(d), b.dot(d)] } else { [along(lo.max(-half)), along(hi.min(half))] };
+    let more = border / (b - a).normalized().cross(d).abs().max(0.5);
+    Some((ends[0].min(ends[1]) - more, ends[0].max(ends[1]) + more))
 }
 
 /// The part of the convex `ring` between `lo` and `hi` along `axis`.
@@ -394,5 +415,23 @@ mod tests {
         assert!(!paths.is_empty());
         let outside = |p: &Vec2| p.x > 3.0 + 1e-6 && p.y > 2.0 + 1e-6;
         assert!(boards.iter().flat_map(|b| &b.ring).chain(paths.iter().flat_map(|(p, _)| p)).all(|p| !outside(p)));
+    }
+
+    #[test]
+    fn a_strip_beside_a_corner_of_the_room_goes_on_where_it_fits() {
+        let u =
+            [(0.0, 0.0), (6.0, 0.0), (6.0, 5.0), (4.0, 5.0), (4.0, 2.0), (2.0, 2.0), (2.0, 5.0), (0.0, 5.0)].map(|(x, y)| Vec2::new(x, y)).to_vec();
+        let rings = [u];
+        for k in 0..=60 {
+            let s = 0.11 + (6.0 - 0.22) * f64::from(k) / 60.0;
+            let made = strips(&rings, Vec2::Y, Vec2::new(s, 0.0), 0.2, 0.0);
+            let long: f64 = made.iter().map(|r| extent(r, Vec2::Y).1 - extent(r, Vec2::Y).0).sum();
+            let want = if (1.9..4.1).contains(&s) { 2.0 } else { 5.0 };
+            assert!(made.len() == 1 && (long - want).abs() < 1e-3, "at {s}: {made:?}");
+        }
+        // Across it, in the arms: two stretches, or one below them.
+        assert_eq!(strips(&rings, Vec2::X, Vec2::new(0.0, 3.0), 0.2, 0.0).len(), 2);
+        assert_eq!(strips(&rings, Vec2::X, Vec2::new(0.0, 1.95), 0.2, 0.0).len(), 2, "beside the court it stands clear of its wall");
+        assert_eq!(strips(&rings, Vec2::X, Vec2::new(0.0, 1.0), 0.2, 0.0).len(), 1);
     }
 }
