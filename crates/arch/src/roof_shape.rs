@@ -67,16 +67,20 @@ fn eave_of(model: &ArchModel, level: u32, wall: ArchId) -> f64 {
     elevation(model, level) + model.wall(wall).map_or(2.7, |w| w.height)
 }
 
-/// The edge of `outline` a roof falls to: the longest one on `low`, else the longest of all.
+/// The edge of `outline` a roof falls to: the longest one on `low`, else the longest of all. Of equal ones
+/// the southernmost, then the westernmost, so the order the walls were drawn in does not matter.
 fn low_edge(outline: &Footprint, low: Option<ArchId>) -> Option<usize> {
     let longest = |on: &dyn Fn(ArchId) -> bool| {
         let edges = outline.edges.iter().enumerate().filter(|(_, e)| on(e.wall));
-        edges.fold(None, |best: Option<(usize, f64)>, (i, e)| match best {
-            Some((_, len)) if len + NEAR >= e.a.dist(e.b) => best,
-            _ => Some((i, e.a.dist(e.b))),
+        edges.fold(None, |best: Option<(usize, f64, Vec2)>, (i, e)| {
+            let (len, mid) = (e.a.dist(e.b), (e.a + e.b) / 2.0);
+            let better = |(_, l, m): (usize, f64, Vec2)| {
+                len > l + NEAR || (len > l - NEAR && (mid.y < m.y - NEAR || (mid.y < m.y + NEAR && mid.x < m.x - NEAR)))
+            };
+            if best.is_none_or(better) { Some((i, len, mid)) } else { best }
         })
     };
-    low.and_then(|w| longest(&|x| x == w)).or_else(|| longest(&|_| true)).map(|(i, _)| i)
+    low.and_then(|w| longest(&|x| x == w)).or_else(|| longest(&|_| true)).map(|(i, ..)| i)
 }
 
 /// One plane over `ring`, rising from the lowest line parallel to the edge `a`-`b`.
@@ -196,7 +200,7 @@ fn parapet_planes(outline: &Footprint, inner: &[Vec2], eave_z: f64, top: f64, p:
 }
 
 /// Which edges are end walls: both corners turn outwards and both neighbours are longer. The four equal
-/// sides of a square count two of them.
+/// sides of a square count the two that run most nearly south to north.
 fn end_edges(fp: &Footprint) -> Vec<bool> {
     let n = fp.outer.len();
     let at = |i: usize| fp.outer.get(i % n).copied().unwrap_or_default();
@@ -204,7 +208,9 @@ fn end_edges(fp: &Footprint) -> Vec<bool> {
     let convex = |i: usize| (at(i) - at(i + n - 1)).cross(at(i + 1) - at(i)) > 0.0;
     let mut ends: Vec<bool> = (0..n).map(|i| convex(i) && convex(i + 1) && len(i) + NEAR < len(i + n - 1).min(len(i + 1))).collect();
     if n == 4 && !ends.iter().any(|e| *e) {
-        ends = vec![false, true, false, true];
+        let steep = |i: usize| (at(i + 1) - at(i)).normalized().y.abs();
+        let odd = steep(1) > steep(0) - NEAR;
+        ends = vec![!odd, odd, !odd, odd];
     }
     ends
 }
