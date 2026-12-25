@@ -308,6 +308,11 @@ fn painted(model: &ArchModel, mut meshes: Vec<Mesh>) -> Vec<Mesh> {
     meshes
 }
 
+/// `room` as its 3D parts depend on it: its stored areas are worked out again after many edits and shape nothing.
+pub(crate) fn without_areas(room: &Room) -> Room {
+    Room { interior_area: 0.0, standard_area: 0.0, ..room.clone() }
+}
+
 /// `meshes` as parts of the level at `level`, whatever floor they stand on.
 fn on_level(mut meshes: Vec<Mesh>, level: f64) -> Vec<Mesh> {
     for m in &mut meshes {
@@ -840,7 +845,7 @@ impl Sections {
                 let paints = paints_under(model, &Surface::RoomFloor(room.id).object_key());
                 let level_steps = steps.entry(room.level).or_insert_with(|| floor::floor_steps(model, room.level));
                 let steps = level_steps.iter().filter(|s| s.high == room.id).copied().collect();
-                (room.id, RoomIn { room: Room { moldings: Vec::new(), ..room.clone() }, level, wells, ceiling, slab, steps, paints })
+                (room.id, RoomIn { room: Room { moldings: Vec::new(), ..without_areas(room) }, level, wells, ceiling, slab, steps, paints })
             })
             .collect();
         let rooms = parts(pr, room_items, |i| {
@@ -908,7 +913,7 @@ impl Sections {
                 let paints = paints_under(model, &Surface::RoomFloor(r.id).object_key());
                 let grade = grade.get_or_init(|| cadcraft_arch::deck::site_grade(model));
                 let frame = cadcraft_arch::deck::frame(model, r, grade);
-                (r.id, DeckIn { room: r.clone(), level: level_for(model, r.level), frame, paints })
+                (r.id, DeckIn { room: without_areas(r), level: level_for(model, r.level), frame, paints })
             })
             .collect();
         let decks = parts(pd, deck_items, |i| painted(model, crate::deck_frame::deck_meshes(&i.room, &i.level, i.frame.as_ref())));
@@ -1905,6 +1910,22 @@ mod tests {
         assert_eq!(sections.foundations.len(), 1);
         m.foundations[0].kind = FoundationKind::Stem;
         assert!(Sections::make(&m, None).rooms.iter().all(|p| !p.input.slab));
+    }
+
+    #[test]
+    fn a_room_whose_stored_area_alone_changed_is_not_built_again() {
+        use cadcraft_geom::Vec2;
+
+        let mut m = ArchModel::default();
+        m.ensure_ground_level();
+        let ring = |x: f64| [(0.0, 0.0), (4.0, 0.0), (4.0, 4.0), (0.0, 4.0)].map(|(u, v)| Vec2::new(x + u, v)).to_vec();
+        m.push_room(Room { polygon: ring(0.0), ..Default::default() });
+        m.push_room(Room { polygon: ring(5.0), room_type: RoomType::Deck, ..Default::default() });
+        let (mut cache, _) = SceneCache::new(&m);
+        cadcraft_arch::area::refresh_areas(&mut m);
+        assert!(m.rooms.iter().all(|r| r.interior_area > 15.0));
+        assert_eq!(cache.update(&m).rebuilt, 0);
+        assert_eq!(cache.scene().digest(), Scene3d::build(&m).digest());
     }
 
     #[test]

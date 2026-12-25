@@ -573,6 +573,7 @@ mod tests {
             let mut s = Session::new();
             run(&mut s, "wall", json!({ "points": [[0, 0], [6, 0], [6, 5], [0, 5]], "closed": true, "thickness": 0.2 }));
             run(&mut s, "roomdetect", json!({}));
+            run(&mut s, "roofauto", json!({}));
             run(&mut s, "tray", json!({ "polygon": [[1, 1], [5, 1], [5, 4], [1, 4], [1, 1]], "depth": 0.2 }));
             run(&mut s, "lightfixture", json!({ "path": [[1, 1], [5, 1], [5, 4], [1, 4]], "closed": true, "facing": "out" }));
             s.doc_mut().unwrap().arch.lights[0].tray = Some(ArchId(0));

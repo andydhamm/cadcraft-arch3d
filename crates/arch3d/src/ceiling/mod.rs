@@ -48,7 +48,7 @@ pub(crate) fn ceiling_input(model: &ArchModel, room: &Room, level: &Level, cuts:
     }
     let bbox = [lo[0], lo[1], hi[0], hi[1]];
     CeilingIn {
-        room: room.clone(),
+        room: crate::incremental::without_areas(room),
         level: level.clone(),
         cuts,
         roofs: model.roofs.iter().filter(|r| r.level == room.level).cloned().collect(),

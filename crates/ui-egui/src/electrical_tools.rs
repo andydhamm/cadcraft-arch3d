@@ -904,10 +904,10 @@ mod tests {
         let model = s.doc().expect("doc").arch.clone();
         let rows = level_choices(&model);
         let labels: Vec<_> = rows.iter().map(|r| r.0.as_str()).collect();
-        assert_eq!(labels, ["All levels", "Zero", "One", "Two"]);
+        assert_eq!(labels, ["All levels", "Zero", "Two", "One"], "by height, not by number");
         assert_eq!(level_selected(&model), 0);
 
-        // Select "One" (index 2 in rows, level index 1)
+        // Select "Two" (index 2 in rows)
         show_level(&mut s, &rows[2].1).expect("level.show");
         let model = s.doc().expect("doc").arch.clone();
         assert_eq!(level_selected(&model), 2);
