@@ -204,12 +204,11 @@ impl ShadowAtlas {
     fn render(&self, device: &wgpu::Device, queue: &wgpu::Queue, meshes: &GpuMeshes, jobs: &[(u32, [[f32; 4]; 4])]) {
         // The default pipeline is fragment-free (64-byte uniform); a clipped view uses the second
         // one that discards outside the box (96 bytes).
-        let clip = self.clip;
+        let clip = crate::shadow::pass_clip(meshes, self.clip);
         // Without the depth shader the maps stay cleared: nothing is shadowed.
-        let Some(depth) = crate::shadow::depth_pass(device, "render3d fixture shadow depth", clip.is_some()) else {
+        let Some(depth) = crate::shadow::depth_pass(device, "render3d fixture shadow depth", clip.is_some(), meshes.holes.as_ref()) else {
             return;
         };
-        let (bgl, pipeline) = (&depth.bgl, &depth.pipeline);
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("render3d fixture shadows") });
         for &(layer, matrix) in jobs {
             let buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -221,7 +220,7 @@ impl ShadowAtlas {
             queue.write_buffer(&buffer, 0, &crate::shadow::pass_bytes(&matrix, clip));
             let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("render3d fixture shadow bind group"),
-                layout: bgl,
+                layout: &depth.bgl,
                 entries: &[wgpu::BindGroupEntry { binding: 0, resource: buffer.as_entire_binding() }],
             });
             let target = self.texture.create_view(&wgpu::TextureViewDescriptor {
@@ -243,15 +242,7 @@ impl ShadowAtlas {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            if !meshes.draws.is_empty() {
-                pass.set_pipeline(pipeline);
-                pass.set_bind_group(0, &group, &[]);
-                pass.set_vertex_buffer(0, meshes.vertex_buffer.slice(..));
-                pass.set_index_buffer(meshes.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-                for d in meshes.draws.iter().filter(|d| d.casts_shadow) {
-                    pass.draw_indexed(d.first_index..d.first_index + d.index_count, 0, 0..1);
-                }
-            }
+            crate::shadow::draw_casters(&mut pass, &depth, &group, meshes, |d| d.casts_shadow);
         }
         queue.submit([encoder.finish()]);
     }
@@ -287,7 +278,8 @@ pub fn casts_fixture_shadow(material: &str) -> bool {
 }
 
 /// A hash of the shadow casters of `scene`: every mesh that [`casts_fixture_shadow`], its
-/// positions and indices. Equal scenes give equal keys; moving a fixture leaves it unchanged.
+/// positions and indices, and for one whose texture has holes its texture, UVs and tile. Equal
+/// scenes give equal keys; moving a fixture leaves it unchanged.
 pub fn occluder_key(scene: &Scene3d) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     for m in scene.meshes.iter().filter(|m| casts_fixture_shadow(&m.material)) {
@@ -298,6 +290,11 @@ pub fn occluder_key(scene: &Scene3d) -> u64 {
             }
         }
         m.indices.hash(&mut h);
+        if let Some(def) = scene.materials.get(&m.material).filter(|d| d.cutout || d.blend) {
+            def.texture.hash(&mut h);
+            def.blend.hash(&mut h);
+            m.uvs.iter().chain([&def.tile]).flatten().for_each(|v| v.to_bits().hash(&mut h));
+        }
     }
     h.finish()
 }

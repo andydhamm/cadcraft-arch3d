@@ -19,6 +19,19 @@ menu or tool set in the desktop app, from the app's command line, from `cadcraft
 | `wall.edit` | Edit Wall |  |
 | `wall.split` | Split Wall |  |
 | `wall.delete` | Delete Wall |  |
+| `wall.trim` | Exterior Trim |  |
+| `wall.cast` | Cast Concrete Wall |  |
+| `opening.trim` | Door and Window Trim |  |
+| `opening.frame` | Window Frame |  |
+| `room.wainscot` | Wainscot |  |
+| `framing` | Show Framing |  |
+| `post` | Post |  |
+| `post.edit` | Edit Post |  |
+| `post.delete` | Delete Post |  |
+| `beam` | Beam |  |
+| `beam.edit` | Edit Beam |  |
+| `beam.delete` | Delete Beam |  |
+| `canopy` | Canopy |  |
 
 ## Architecture › Doors and Windows
 
@@ -66,6 +79,12 @@ menu or tool set in the desktop app, from the app's command line, from `cadcraft
 | `roofauto` | Roof Automatic (Roof) | `ra` |
 | `roofplane` | Roof Plane (Roof) | `rp` |
 | `roof.delete` | Delete Roof (Roof) |  |
+| `roof.edit` | Edit Roof (Roof) |  |
+| `dormer` | Dormer |  |
+| `dormer.delete` | Delete Dormer |  |
+| `dormer.edit` | Edit Dormer |  |
+| `skylight` | Skylight |  |
+| `room.beams` | Ceiling Beams |  |
 | `soffit` | Soffit |  |
 | `soffit.delete` | Delete Soffit |  |
 | `soffit.edit` | Edit Soffit |  |
@@ -73,6 +92,7 @@ menu or tool set in the desktop app, from the app's command line, from `cadcraft
 | `tray.delete` | Delete Tray |  |
 | `tray.edit` | Edit Tray |  |
 | `wall.gable` | Gable End |  |
+| `wall.roof` | Roof at Wall |  |
 
 ## Architecture › Foundation and Deck
 

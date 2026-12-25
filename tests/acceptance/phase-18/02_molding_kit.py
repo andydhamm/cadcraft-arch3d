@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # The molding kit (the brief's "profiles are library items ... generated in Rust ... plus any closed 2D polyline"):
 # the Moldings folder of Cabinet parts lists exactly molding:base (15 x 90 mm), molding:shoe, molding:crown (100 x
-# 100 mm), molding:chair-rail and molding:casing, each kind "molding" with its profile's size [w, 1.0, h]; an icon of
+# 100 mm), molding:chair-rail, molding:casing, molding:picture-rail and molding:crown-stacked, each kind "molding" with its profile's size [w, 1.0, h]; an icon of
 # one renders deterministically and is not blank; a closed polyline drawn in the plan becomes a user molding item
 # through `library.add {"kind": "molding"}` with the polyline's bounding size, while an open polyline and a bow-tie
 # are refused; `library {"for": "room/r0/molding"}` answers the Moldings folder and a missing room is refused.
@@ -10,7 +10,8 @@
 import os, base64, hashlib
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'p18lib.inc')).read())
 
-WANT = ['molding:base', 'molding:shoe', 'molding:crown', 'molding:chair-rail', 'molding:casing']
+WANT = ['molding:base', 'molding:shoe', 'molding:crown', 'molding:chair-rail', 'molding:casing', 'molding:picture-rail',
+        'molding:crown-stacked']
 
 
 def library_items(rows):
@@ -27,7 +28,7 @@ def item_reply(rows, what):
     return hits[-1]['item']
 
 
-# 1. The five built-in profiles.
+# 1. The built-in profiles.
 rr = run_ok([cmd('library', {"chips": [{"kind": "folder", "value": "Moldings"}]}),
              cmd('library.item', {"id": "molding:base"}), cmd('library.item', {"id": "molding:crown"})], "the Moldings folder")
 items = library_items(rr)

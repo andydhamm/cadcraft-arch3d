@@ -350,6 +350,98 @@ The height must be between -3 and 3 m and below the ceiling. It is refused on a 
 and an Open Below room, where it would leave less than 1 m in a room below, and where a door raised with the floor would
 not fit under the top of its wall.
 
+## Roof styles, dormers and skylights
+
+`roofauto` makes a roof in one of ten styles over the outside walls of the top level, and `roof.edit` changes it
+later; both take the same settings, and the Properties of a selected roof show them.
+
+| `style` | The roof | Its own settings |
+| --- | --- | --- |
+| `hip` | A slope from every wall; walls marked as gables make the gables | |
+| `gable` | Gables on the end walls | |
+| `shed` | One slope over the whole building | `lowWall` |
+| `flat` | A deck with a small fall, and a parapet if you give one | `fall` (0.02), `parapet` (height above the deck), `parapetCap`, `lowWall` |
+| `gambrel` | Two slopes on each side and gables | `upperRise`, `breakHeight` |
+| `mansard` | Two slopes from every wall | `upperRise`, `breakHeight` |
+| `dutchGable` | A hip whose end slopes stop at a small upright gable | `breakHeight` |
+| `halfHip` | A gable whose peak is cut off by a small hip | `breakHeight` |
+| `arched` | A round arch between the side walls | `rise` |
+| `curved` | An S-curve from eave to ridge, or a curve through points | `rise`, or `through` as `[run, height]` pairs from the eave, which a `rise` then scales |
+
+```sh
+cargo run -q -p cadcraft-cli -- run --metric \
+  --cmd 'wall {"points":[[0,0],[12,0],[12,8],[0,8]],"closed":true,"exterior":true}' \
+  --cmd 'roofauto {"style":"flat","parapet":0.4}' \
+  --cmd 'roof.edit {"id":"r0","style":"gable","pitchRise":9,"overhang":0.4,"rafterTails":0.6,"gableTrim":"truss"}' \
+  --cmd 'dormer {"at":[4,0.8],"kind":"gable"}' \
+  --cmd 'dormer {"at":[8,0.8],"kind":"shed","width":2.4}' \
+  --cmd 'skylight {"at":[6,2]}' \
+  --cmd 'arch.inspect {"roofs":true,"dormers":true}'
+```
+
+- **One wall:** `wall.roof {"wall":"w1","roof":"halfHip"}` says what the roof does over one wall (`hip`, `gable`,
+  `shed`, `dutchGable`, `halfHip`, or `auto` for what the style says), and `pitch`, `overhang` and
+  `eaveHeight` (above the level's floor) give that wall its own; `null` clears one. The slopes still meet exactly:
+  hips and valleys move to where they cross. An own overhang or eave height needs a hip, gable, shed or flat roof.
+  `shed` marks the low wall. A wall's own setting wins over the style.
+- **A curved plane by hand:** `roofplane` with `"curve":"arc"` or `"eyebrow"` and a `rise`, or `through`, spans from the
+  `base` edge to the far side of `points`: a porch or an entry roof.
+- **A style that does not fit** is refused with the reason, and nothing changes. When a later wall edit makes the style
+  impossible, the plain roof stands in and the style comes back with the next edit that allows it.
+- **A dormer** stands in the roof plane under `at`, the middle of its front wall. Sizes: `width`, `wallHeight` (above the
+  roof at the front), `pitch` or `rise`, `overhang`, `windowWidth`, `windowHeight`. Left out, the pitch is the roof's
+  and the walls are as high as fit. It is one object: `dormer.edit`, MOVE, COPY, ERASE and undo treat it as a whole, and
+  it keeps its place when the roof is made again. Where the roof no longer has room for it, it waits as a dashed square
+  in the plan, and `arch.inspect` says why.
+- **A room under it** with `flatCeiling` off opens up into the dormer; a skylight leaves its ceiling open.
+- **Edges:** `returns` (length), `rafterTails` (spacing), `rafterEnd` (`plumb`, `taper`), `gableTrim` (`beams`, `truss`),
+  `beamSpacing`, `memberWidth`, `memberDepth` and `gutters`. Returns, tails and gable timber need an overhang.
+
+## Trim, panelling and framing
+
+All of these are under Architecture, Walls, Trim and Panelling (ceiling beams under Roof and Ceilings), in the
+Architecture tool set, and in the Properties of the selected wall, opening or room. A tool asks for a style and a
+click; Enter before the first click takes every outside wall, opening or room. As a command, `style` fills in the sizes,
+any size beside it wins, a size alone changes only that, and `"style": "none"` takes the work away.
+
+```sh
+cargo run -q -p cadcraft-cli -- run --metric \
+  --cmd 'wall {"points":[[0,0],[9,0],[9,7],[0,7]],"closed":true,"exterior":true}' \
+  --cmd 'door {"wall":"w0","offset":3}' --cmd 'window {"wall":"w0","offset":6.5,"width":1.4}' \
+  --cmd 'roomdetect {}' \
+  --cmd 'wall.trim {"style":"craftsman"}' --cmd 'opening.trim {"style":"craftsman"}' \
+  --cmd 'room.wainscot {"style":"raised","height":1.1}' --cmd 'room.beams {"style":"coffers"}' \
+  --cmd 'arch.inspect {"trim":true}'
+```
+
+- **Exterior trim** (`wall.trim`: `simple`, `craftsman`, `belted`, `slabEdge`): `corner` boards at corners that stand
+  out, a `frieze` along the top, a `waterTable` at the foot, a `belt` whose foot is at `beltAt` (a height, or `top`
+  for the top of the wall, however high that is), and a base in a second material (`baseHeight`, `baseThickness`,
+  `baseMaterial`, with a `baseCap`). The boards stand on the outside face, meet in mitres round the house and stop at
+  the casings of doors and windows. `slabEdge` is a belt of concrete that
+  stands out like the edge of a floor slab (`beltProjection`, `beltMaterial`). Curved walls take none.
+- **Door and window trim** (`opening.trim`: `flat`, `craftsman`, `classic`): boards on the faces of the wall in place of
+  the plain casing, on the `sides` you choose, with a `head` board, its `headOverhang` and `cap`, a window's `sill` and
+  `apron`, and a door's `plinth` blocks. On an arched top the board bends round it and `keystone` sets a block at the
+  crown.
+- **Arched cased openings:** `casedopening {"wall":"w0","offset":2,"top":"ellipse","topRise":0.4}`; `top` is `round`, `segment`,
+  `ellipse` or `tudor`, for windows too.
+- **Wainscot** (`room.wainscot`: `flat`, `raised`, `boardAndBatten`, `shiplap`): `height`, `panel` (the width a panel
+  comes near, or a shiplap board's height), `rail`, `thickness`, `cap`. It goes round the room between the openings and
+  under low windows.
+- **Ceiling beams** (`room.beams`: `beams`, `coffers`): `spacing`, `width`, `depth`, `direction` in degrees (the
+  room's short way when left out), and a `molding` in the coffers. The ceiling must be flat.
+- **Moldings:** `molding:picture-rail` and `molding:crown-stacked` are two more profiles for `room.moldings`.
+- **Framing** (`framing`): `{"show":"house"}` shows studs, joists and rafters in place of walls, floors, ceilings and
+  roofs, and `{"area":[[x,y], ...]}` adds a part of the plan: a wall, a floor or a roof slope whose middle lies in it
+  shows its framing, so one wing can be open and the rest finished. `walls`, `floors` and `roofs` switch each kind;
+  `studSpacing`, `joistSpacing`, `rafterSpacing`, `stock`, `joistDepth` and `rafterDepth` set the layout. A part goes
+  with the house when you move it. `{"remove":[x,y]}` puts the part under a point back, `{"show":"none"}` all of them. It is a picture of a frame, not a structural design. Plans keep showing the walls.
+- **Cast concrete** (`wall.cast`: `smooth`, `boards`): the faces show the panels of the form (`panelWidth`,
+  `panelHeight`), their `joint`s, the holes of the ties (`tieSpacing`, `tieDiameter`) and, with `boards`, the mark of
+  each form board (`boardWidth`).
+- **Thin metal frames:** `opening.frame {"style":"metal"}`, or `width`, `depth` and `material` of your own.
+
 ## Ceilings and foundations
 
 Ceilings are built from the room's rough underlying level, then optionally trimmed by a finish stack. Use
@@ -614,8 +706,8 @@ cargo run -q -p cadcraft-cli -- run --metric \
 ## Materials
 
 The `material` command assigns finishes to exterior walls, roofs, and room floors. These finishes affect the 3D
-appearance and are exported with embedded textures in GLB files. The path tracer uses each texture's mean colour
-for lighting calculations.
+appearance and are exported with embedded textures in GLB files. The path tracer and the raster view both draw the
+textures themselves, so bricks, joints and grain show in a final render and colour the light they bounce.
 
 - **Walls**: `siding` or `brick` on the exterior wall faces.
 - **Roof**: `shingles` on the roof planes.
@@ -730,7 +822,8 @@ the clicked surface; `paint.object {"item", "target", "scope"}` swaps like items
 The scope says how far a click reaches: `component` (the clicked part), `object`, `room` (every surface or like item in
 the clicked one's room that has the clicked material or item), `floor` or `plan`. Mode `paint` replaces the material;
 `blend` keeps the texture and tints it. The eyedropper picks a material up from the model for the next paint, and each
-painter click is one undo step.
+painter click is one undo step. Trim takes materials too: `room/r0/base` (`crown`, `chair`), `moldingLine/ml0`,
+`opening/o0/casing` and a cabinet's `crown`, `lightRail` and `frame` are targets like `cabinet/cb0/front`.
 
 ### The user catalog and the Trash
 
@@ -1194,6 +1287,20 @@ own). A painted drawing carries the materials it uses, so it opens the same on a
 `{"shape": square|rectangle|hexagon|plank, "layout": grid|brick|third|herringbone, "tile": [w, h], "colours":
 ["#rrggbb", ...], "grout": {"width", "colour"}}`. `arch.inspect {"materials": true}` lists the materials the drawing
 carries.
+
+A scanned material brings more images than its colour: give `texture` the colour and any of `normalMap`,
+`roughnessMap`, `metalnessMap`, `occlusionMap` and `heightMap` (PNG or JPEG paths, the same limits), and `size` the real
+width and height in metres that one repeat covers. An image takes the place of the material's one roughness or metalness
+number; a height map without a normal map gives the relief. `normalStyle` is `opengl` (the default) or `directx`, the
+way the normal map's green channel points. `grain` says whether the grain of a `wood` or `laminate` runs `across` the
+image (the default) or `up` it: doors, drawer fronts and beams then show it along their long side, cabinet sides show it
+upright. Painting the material puts every image into the drawing in one undo step, as the file it came in (images over
+2048 pixels are reduced; a drawing keeps 128 MiB of pictures, those of its furniture included, and past that makes the
+largest smaller and says so), and on furniture it is laid from the sides of a box, so a
+repeat has its real size there too. Transparent pixels of the colour image are holes that light passes through. The
+images can also come with a catalog: an item's `maps` names their files with the same keys. The path tracer draws them at
+up to 4096 pixels, the raster view at up to 1024, both at less when a scene has more than fits memory; the render reply
+then says so in `textureNote`.
 
 ```sh
 export CADCRAFT_LIBRARY_USER_DIR="$(mktemp -d)"

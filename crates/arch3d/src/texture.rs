@@ -4,7 +4,7 @@
 //! `(finish, x, y)`, with no floats in the noise, no global state and no platform dependence.
 //! Every texture is 256 x 256, opaque sRGB and tiles left/right and top/bottom.
 
-use cadcraft_doc::arch::Finish;
+use cadcraft_doc::arch::{Finish, ImageRgba};
 
 /// Width and height of every generated texture, in pixels.
 pub const TEXTURE_SIZE: u32 = 256;
@@ -284,7 +284,8 @@ fn wood_height(salt: u64, x: usize, y: usize) -> f32 {
 }
 
 /// Build a 256 x 256 tangent-space normal map for `finish` (LINEAR RGBA8,
-/// `rgb = (n * 0.5 + 0.5) * 255`, `n` unit, `n.z > 0`, tileable, same `tile` as albedo).
+/// `rgb = (n * 0.5 + 0.5) * 255`, `n` unit, `n.z > 0`, green down the image, tileable, same `tile` as
+/// albedo).
 pub fn normal_map(finish: Finish) -> Texture {
     let salt = finish_salt(finish);
     let mut h: Vec<f32> = Vec::with_capacity(N * N);
@@ -306,8 +307,9 @@ pub fn normal_map(finish: Finish) -> Texture {
             let xp = (x + 1) % N;
             let ym = (y + N - 1) % N;
             let yp = (y + 1) % N;
-            let dx = (h[y * N + xp] - h[y * N + xm]) * 2.0;
-            let dy = (h[yp * N + x] - h[ym * N + x]) * 2.0;
+            // The surface leans away from what is higher.
+            let dx = (h[y * N + xm] - h[y * N + xp]) * 2.0;
+            let dy = (h[ym * N + x] - h[yp * N + x]) * 2.0;
             let z = 1.0;
             let len = (dx * dx + dy * dy + z * z).sqrt();
             let pack = |c: f32| ((c / len * 0.5 + 0.5) * 255.0).clamp(0.0, 255.0).round() as u8;
@@ -337,6 +339,25 @@ pub fn normal_map(finish: Finish) -> Texture {
         rgba[last + 3] = rgba[first + 3];
     }
     Texture { finish, width: TEXTURE_SIZE, height: TEXTURE_SIZE, rgba, tile: tile_size(finish) }
+}
+
+/// The tangent-space normal map of a height picture (light = high, its red channel read), whose
+/// full range is `depth` of the picture's width and height; it repeats, and its green points up.
+pub fn normal_from_height(height: &ImageRgba, depth: [f32; 2]) -> ImageRgba {
+    let (w, h) = (height.width as usize, height.height as usize);
+    let at = |x: usize, y: usize| f32::from(height.rgba.get((y % h * w + x % w) * 4).copied().unwrap_or(0)) / 255.0;
+    // Rise over run: the picture is `w` texels across one repeat.
+    let (su, sv) = (depth[0] * w as f32 * 0.5, depth[1] * h as f32 * 0.5);
+    let mut rgba = Vec::with_capacity(w * h * 4);
+    for y in 0..h {
+        for x in 0..w {
+            let n = [(at(x + w - 1, y) - at(x + 1, y)) * su, (at(x, y + 1) - at(x, y + h - 1)) * sv, 1.0];
+            let len = (n[0] * n[0] + n[1] * n[1] + 1.0).sqrt();
+            rgba.extend(n.map(|c| ((c / len * 0.5 + 0.5) * 255.0).round().clamp(0.0, 255.0) as u8));
+            rgba.push(255);
+        }
+    }
+    ImageRgba::new(height.width, height.height, rgba)
 }
 
 /// The flat (non-normal) normal map: all pixels (128, 128, 255) = `(0, 0, 1)`.

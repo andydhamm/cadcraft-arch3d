@@ -128,6 +128,9 @@ pub struct ItemRecord {
     pub read_only: bool,
     #[serde(default, skip_serializing_if = "Option::is_none", rename = "normalMap")]
     pub normal_map: Option<String>,
+    /// The files of a scanned material beside its colour (`file`), and how to read them.
+    #[serde(default, skip_serializing_if = "cadcraft_doc::arch::MaterialMaps::is_default")]
+    pub maps: cadcraft_doc::arch::MaterialMaps,
     pub file: Option<String>,
     pub elevation: Option<f64>,
     pub cutout: Option<[f64; 2]>,
@@ -692,6 +695,7 @@ mod tests {
             catalog: "user".into(),
             read_only: false,
             normal_map: Some("x-normal.png".into()),
+            maps: Default::default(),
             file: Some("x.glb".into()),
             elevation: Some(1.2),
             cutout: Some([0.1, 0.2]),

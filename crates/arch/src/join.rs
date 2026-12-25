@@ -617,7 +617,7 @@ fn plan_end(
     }
 
     // EndToEnd (L or angled): mitre.
-    if let Some(Neighbour::EndToEnd { id: nid, .. }) = nbrs.iter().find(|n| matches!(n, Neighbour::EndToEnd { .. })) {
+    if let Some(Neighbour::EndToEnd { id: nid, end: nend }) = nbrs.iter().find(|n| matches!(n, Neighbour::EndToEnd { .. })) {
         let Some(nw) = model.walls.iter().find(|w| w.id == *nid) else {
             return Ok(EndPlan { left: raw.0, right: raw.1, join: None });
         };
@@ -632,8 +632,10 @@ fn plan_end(
             return Ok(EndPlan { left: raw.0, right: raw.1, join: None });
         };
 
-        // Interior bisector direction: between -wdir (back along this wall) and ndir (along neighbour)
-        let bisector = -wdir + ndir;
+        // Interior bisector direction: between the two walls as they leave the corner, whichever of
+        // their ends is there.
+        let leaving = |dir: Vec2, at: End| if at == End::Start { dir } else { -dir };
+        let bisector = leaving(wdir, end) + leaving(ndir, *nend);
         if bisector.len() < JOIN_EPS {
             return Ok(EndPlan { left: raw.0, right: raw.1, join: None });
         }

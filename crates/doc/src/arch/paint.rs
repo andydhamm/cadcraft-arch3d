@@ -1,6 +1,6 @@
 //! Paint: per-surface material and tint overrides, addressed by surface key.
 
-use super::{ArchId, Finish};
+use super::{ArchId, Finish, MoldingKind};
 use serde::{Deserialize, Serialize};
 
 /// A material a surface can be painted with.
@@ -90,6 +90,12 @@ pub enum CabinetPart {
     Counter,
     /// Pulls and handles.
     Pull,
+    /// The crown molding on top.
+    Crown,
+    /// The light rail below a wall cabinet.
+    LightRail,
+    /// The face frame of framed construction.
+    Frame,
 }
 
 impl CabinetPart {
@@ -99,6 +105,9 @@ impl CabinetPart {
             CabinetPart::Front => "front",
             CabinetPart::Counter => "counter",
             CabinetPart::Pull => "pull",
+            CabinetPart::Crown => "crown",
+            CabinetPart::LightRail => "lightRail",
+            CabinetPart::Frame => "frame",
         }
     }
 }
@@ -141,6 +150,17 @@ pub enum Surface {
     Backsplash(ArchId),
     /// A device plate.
     Electrical(ArchId),
+    /// A room's baseboard, crown or chair rail.
+    RoomMolding {
+        /// The room.
+        room: ArchId,
+        /// Which molding.
+        kind: MoldingKind,
+    },
+    /// A molding line of its own.
+    MoldingLine(ArchId),
+    /// The casing around a door or a window.
+    Casing(ArchId),
 }
 
 /// Parse a canonical decimal id with the given prefix letters (`w3`, no sign, no leading zeros).
@@ -172,6 +192,9 @@ impl Surface {
             Surface::Countertop(c) => format!("countertop/ct{}", c.0),
             Surface::Backsplash(b) => format!("backsplash/bs{}", b.0),
             Surface::Electrical(e) => format!("electrical/el{}", e.0),
+            Surface::RoomMolding { room, kind } => format!("room/r{}/{}", room.0, kind.key()),
+            Surface::MoldingLine(l) => format!("moldingLine/ml{}", l.0),
+            Surface::Casing(o) => format!("opening/o{}/casing", o.0),
         }
     }
 
@@ -185,7 +208,9 @@ impl Surface {
             Surface::Fixture(f) => format!("fixture/fx{}", f.0),
             Surface::Furnishing { furnishing, .. } => format!("furnishing/f{}", furnishing.0),
             Surface::Countertop(_) | Surface::Backsplash(_) => self.key(),
-            Surface::Electrical(_) => self.key(),
+            Surface::Electrical(_) | Surface::MoldingLine(_) => self.key(),
+            Surface::RoomMolding { room, .. } => format!("room/r{}", room.0),
+            Surface::Casing(o) => format!("opening/o{}", o.0),
         }
     }
 
@@ -206,7 +231,7 @@ impl Surface {
                 match *which {
                     "floor" => Some(Surface::RoomFloor(id)),
                     "ceiling" => Some(Surface::RoomCeiling(id)),
-                    _ => None,
+                    which => MoldingKind::parse(which).map(|kind| Surface::RoomMolding { room: id, kind }),
                 }
             }
             ["roof", r] => Some(Surface::Roof(ArchId(labelled(r, "r")?))),
@@ -216,6 +241,9 @@ impl Surface {
                     "front" => CabinetPart::Front,
                     "counter" => CabinetPart::Counter,
                     "pull" => CabinetPart::Pull,
+                    "crown" => CabinetPart::Crown,
+                    "lightRail" => CabinetPart::LightRail,
+                    "frame" => CabinetPart::Frame,
                     _ => return None,
                 };
                 Some(Surface::Cabinet { cabinet: ArchId(labelled(c, "cb")?), part })
@@ -225,6 +253,8 @@ impl Surface {
             ["countertop", c] => Some(Surface::Countertop(ArchId(labelled(c, "ct")?))),
             ["backsplash", b] => Some(Surface::Backsplash(ArchId(labelled(b, "bs")?))),
             ["electrical", e] => Some(Surface::Electrical(ArchId(labelled(e, "el")?))),
+            ["moldingLine", l] => Some(Surface::MoldingLine(ArchId(labelled(l, "ml")?))),
+            ["opening", o, "casing"] => Some(Surface::Casing(ArchId(labelled(o, "o")?))),
             _ => None,
         }
     }
@@ -251,6 +281,13 @@ mod tests {
             (Surface::Countertop(ArchId(0)), "countertop/ct0", "countertop/ct0"),
             (Surface::Backsplash(ArchId(2)), "backsplash/bs2", "backsplash/bs2"),
             (Surface::Electrical(ArchId(0)), "electrical/el0", "electrical/el0"),
+            (Surface::Cabinet { cabinet: ArchId(1), part: CabinetPart::Crown }, "cabinet/cb1/crown", "cabinet/cb1"),
+            (Surface::Cabinet { cabinet: ArchId(1), part: CabinetPart::LightRail }, "cabinet/cb1/lightRail", "cabinet/cb1"),
+            (Surface::Cabinet { cabinet: ArchId(1), part: CabinetPart::Frame }, "cabinet/cb1/frame", "cabinet/cb1"),
+            (Surface::RoomMolding { room: ArchId(2), kind: MoldingKind::Base }, "room/r2/base", "room/r2"),
+            (Surface::RoomMolding { room: ArchId(2), kind: MoldingKind::Crown }, "room/r2/crown", "room/r2"),
+            (Surface::MoldingLine(ArchId(4)), "moldingLine/ml4", "moldingLine/ml4"),
+            (Surface::Casing(ArchId(5)), "opening/o5/casing", "opening/o5"),
         ];
         for (s, key, obj) in all {
             assert_eq!(s.key(), key);

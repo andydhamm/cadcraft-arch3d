@@ -90,6 +90,15 @@ pub(super) fn paint_arch_build(pen: &Pen<'_>, icon: Icon, b: Color32, a: Color32
             pen.poly(&[(2.0, 14.0), (12.0, 5.0), (22.0, 14.0)], false, a);
             pen.poly(&[(5.0, 14.0), (5.0, 20.0), (19.0, 20.0), (19.0, 14.0)], false, b);
         }
+        ArchDormer => {
+            pen.poly(&[(2.0, 20.0), (12.0, 4.0), (22.0, 20.0)], false, b);
+            pen.poly(&[(7.0, 14.0), (12.0, 9.0), (17.0, 14.0)], false, a);
+            pen.rect(9.0, 14.0, 6.0, 6.0, a);
+        }
+        ArchSkylight => {
+            pen.poly(&[(2.0, 18.0), (7.0, 5.0), (22.0, 5.0), (17.0, 18.0)], true, b);
+            pen.poly(&[(8.0, 15.0), (10.5, 8.0), (16.5, 8.0), (14.0, 15.0)], true, a);
+        }
         ArchCeiling | ArchSoffit => {
             pen.rect(3.0, 4.0, 18.0, 4.0, b);
             pen.rect(7.0, 8.0, 10.0, if icon == ArchSoffit { 6.0 } else { 3.0 }, a);

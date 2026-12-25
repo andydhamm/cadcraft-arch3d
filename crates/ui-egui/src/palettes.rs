@@ -24,6 +24,7 @@ mod layer_menu_tests;
 pub mod patterns;
 /// The QuickCalc palette.
 pub mod quickcalc;
+mod timber_fields;
 
 pub(crate) type Tool = (Icon, &'static str, &'static str);
 

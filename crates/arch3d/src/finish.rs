@@ -75,11 +75,11 @@ pub(crate) fn split_side(wall: &Wall, mesh: &Mesh, side: Side) -> (Mesh, Mesh) {
 /// `wall-<finish>` and face-aligned UVs; everything else keeps the mesh's material. Without a finish
 /// (or a finish that is not a wall finish) the mesh comes back unchanged. Every triangle lands in
 /// exactly one of the two meshes.
-pub fn split_exterior_face(wall: &Wall, mesh: Mesh) -> (Mesh, Option<Mesh>) {
+pub fn split_exterior_face(wall: &Wall, outer: Side, mesh: Mesh) -> (Mesh, Option<Mesh>) {
     let Some(finish) = wall.finish.filter(|f| f.for_walls()) else {
         return (mesh, None);
     };
-    let (side, rest) = split_side(wall, &mesh, Side::Right);
+    let (side, rest) = split_side(wall, &mesh, outer);
     if side.indices.is_empty() {
         return (mesh, None);
     }
@@ -172,7 +172,7 @@ mod tests {
         assert!(total > 0);
         let mut finished = wall.clone();
         finished.finish = Some(Finish::Brick);
-        let (rest, outer) = split_exterior_face(&finished, mesh.clone());
+        let (rest, outer) = split_exterior_face(&finished, Side::Right, mesh.clone());
         let outer = outer.expect("exterior face");
         assert_eq!(rest.indices.len() / 3 + outer.indices.len() / 3, total);
         assert!(!outer.indices.is_empty());
@@ -183,10 +183,10 @@ mod tests {
         got.sort();
         assert_eq!(all, got);
         // No finish, or a roof-only finish: the mesh comes back untouched.
-        let (same, none) = split_exterior_face(wall, mesh.clone());
+        let (same, none) = split_exterior_face(wall, Side::Right, mesh.clone());
         assert!(none.is_none() && same.indices == mesh.indices && same.material == mesh.material);
         finished.finish = Some(Finish::Shingles);
-        assert!(split_exterior_face(&finished, mesh).1.is_none());
+        assert!(split_exterior_face(&finished, Side::Right, mesh).1.is_none());
     }
 
     #[test]
@@ -411,14 +411,14 @@ mod tests {
             Wall { thickness: 1e300, ..good.clone() },
         ];
         for wall in hostile {
-            let (rest, outer) = split_exterior_face(&wall, mesh.clone());
+            let (rest, outer) = split_exterior_face(&wall, Side::Right, mesh.clone());
             assert!(outer.is_none(), "a wall the splitter cannot read splits nothing");
             assert_eq!(rest.indices, mesh.indices, "the whole mesh comes back");
             assert_eq!(rest.material, mesh.material);
             assert_eq!(rest.object, mesh.object);
         }
 
-        let (rest, outer) = split_exterior_face(&good, Mesh::new("wall", ArchId(1)));
+        let (rest, outer) = split_exterior_face(&good, Side::Right, Mesh::new("wall", ArchId(1)));
         assert!(outer.is_none(), "an empty mesh has no exterior face");
         assert!(rest.indices.is_empty());
     }
@@ -437,7 +437,7 @@ mod tests {
         for finish in [Finish::Brick, Finish::Siding, Finish::Wood] {
             let mut wall = model.walls[0].clone();
             wall.finish = Some(finish);
-            let (rest, outer) = split_exterior_face(&wall, mesh.clone());
+            let (rest, outer) = split_exterior_face(&wall, Side::Right, mesh.clone());
             let outer = outer.expect("a wall finish faces a wall");
             assert_eq!(rest.indices.len() / 3 + outer.indices.len() / 3, total, "{}", finish.name());
             assert!(!outer.indices.is_empty());
@@ -580,7 +580,7 @@ mod tests {
             let mut mesh = Mesh::new("wall", ArchId(3));
             mesh.push_prism(&ring, 0.0, 2.4);
             let total = mesh.indices.len() / 3;
-            let (rest, outer) = split_exterior_face(&wall, mesh.clone());
+            let (rest, outer) = split_exterior_face(&wall, Side::Right, mesh.clone());
             let outer = outer.expect("a vertical and a diagonal wall face outwards");
             assert_eq!(rest.indices.len() / 3 + outer.indices.len() / 3, total);
             assert!(!outer.indices.is_empty());
@@ -611,7 +611,7 @@ mod tests {
         // Four coincident points: no triangle can face outwards.
         let mut collapsed = Mesh::new("wall", ArchId(4));
         collapsed.push_prism(&vec![Vec2::new(1.0, 1.0); 4], 0.0, 2.4);
-        let (rest, outer) = split_exterior_face(&wall, collapsed.clone());
+        let (rest, outer) = split_exterior_face(&wall, Side::Right, collapsed.clone());
         assert!(outer.is_none(), "a collapsed ring has no exterior face");
         assert_eq!(rest.indices, collapsed.indices);
         assert_eq!(rest.material, collapsed.material);
@@ -625,7 +625,7 @@ mod tests {
             *p = [f64::NAN as f32, 0.0, 0.0];
         }
         let total = mesh.indices.len() / 3;
-        let (rest, outer) = split_exterior_face(&wall, mesh.clone());
+        let (rest, outer) = split_exterior_face(&wall, Side::Right, mesh.clone());
         let outer = outer.expect("the rest of the box still faces outwards");
         assert_eq!(rest.indices.len() / 3 + outer.indices.len() / 3, total);
         assert_eq!(outer.object, ArchId(4));
@@ -672,7 +672,7 @@ mod tests {
         let total = mesh.indices.len() / 3;
         assert!(total > 0);
 
-        let (rest, outer) = split_exterior_face(&wall, mesh.clone());
+        let (rest, outer) = split_exterior_face(&wall, Side::Right, mesh.clone());
         let outer = outer.expect("the collinear face still faces outwards");
         assert_eq!(rest.indices.len() / 3 + outer.indices.len() / 3, total);
         assert_eq!(outer.material, "wall-brick");
@@ -709,12 +709,12 @@ mod tests {
         let ring = vec![Vec2::new(0.0, -0.1), Vec2::new(4.0, -0.1), Vec2::new(4.0, 0.1), Vec2::new(0.0, 0.1)];
         let mut mesh = Mesh::new("wall", ArchId(4));
         mesh.push_prism(&ring, 0.0, 2.4);
-        let (clean_rest, clean_outer) = split_exterior_face(&wall, mesh.clone());
+        let (clean_rest, clean_outer) = split_exterior_face(&wall, Side::Right, mesh.clone());
         let clean_outer = clean_outer.expect("the box faces outwards");
         assert_eq!(clean_rest.indices.len() / 3 + clean_outer.indices.len() / 3, mesh.indices.len() / 3);
 
         mesh.indices.extend_from_slice(&[0, 0, 0]);
-        let (rest, outer) = split_exterior_face(&wall, mesh.clone());
+        let (rest, outer) = split_exterior_face(&wall, Side::Right, mesh.clone());
         let outer = outer.expect("the box still faces outwards beside the collapsed triangle");
         assert_eq!(rest.indices.len() / 3 + outer.indices.len() / 3, mesh.indices.len() / 3, "every triangle lands once");
         assert_eq!(rest.indices.len(), clean_rest.indices.len() + 3, "the collapsed triangle stays in the rest");

@@ -30,6 +30,15 @@ pub struct Footprint {
     pub edges: Vec<FootprintEdge>,
 }
 
+impl Footprint {
+    /// The ring `outer` (counter-clockwise), its edge `i` belonging to the `i`th of `walls`.
+    pub(crate) fn of(outer: Vec<Vec2>, walls: impl Iterator<Item = ArchId>) -> Footprint {
+        let ends = outer.iter().copied().zip(outer.iter().copied().cycle().skip(1));
+        let edges = walls.zip(ends).map(|(wall, (a, b))| FootprintEdge { wall, a, b }).collect();
+        Footprint { outer, edges }
+    }
+}
+
 /// Build the outer-face footprint of `level`.
 ///
 /// Returns `None` when there are fewer than 3 exterior non-divider walls on the level,
@@ -132,7 +141,7 @@ fn footprints_of(model: &ArchModel, level: u32, eaves: bool) -> Vec<Footprint> {
         // the bounds centre cannot for concave buildings: aim at a point on the inner side.
         if let Some(ring) = walk_ring(&group_edges, centre_origin) {
             let pts: Vec<Vec2> = ring.iter().map(|e| e.a).collect();
-            let sign = if crate::poly::ring_area(&pts) >= 0.0 { 1.0 } else { -1.0 };
+            let sign = if crate::join::polygon_area(&pts) >= 0.0 { 1.0 } else { -1.0 };
             for e in &ring {
                 let d = e.b - e.a;
                 let len = d.len();
@@ -218,7 +227,7 @@ fn footprints_of(model: &ArchModel, level: u32, eaves: bool) -> Vec<Footprint> {
         Some((_, ring)) => ring,
         // Overlapping or T-joined walls leave no clean cycle: join the edge starts in angular
         // order instead (the ring is still checked for simplicity below).
-        None => match angular_ring(&edges) {
+        None => match angular_ring(&edges).filter(|_| !walls_cross(&walls)) {
             Some(ring) => ring,
             None => return Vec::new(),
         },
@@ -250,15 +259,25 @@ fn valid_footprint(mut ring: Vec<FootprintEdge>, candidates: &[&Wall]) -> Option
         return None;
     }
 
-    // Orient CCW, reversing the edge list to match.
-    let outer = crate::poly::ensure_ccw(&raw);
-    if crate::poly::ring_area(&raw) < 0.0 {
+    // Orient CCW: the points are the edges' starts, so both turn round together.
+    if crate::join::polygon_area(&raw) < 0.0 {
         ring.reverse();
         for e in &mut ring {
             std::mem::swap(&mut e.a, &mut e.b);
         }
     }
-    Some(Footprint { outer, edges: ring })
+    Some(Footprint { outer: ring.iter().map(|e| e.a).collect(), edges: ring })
+}
+
+/// Whether two of the walls cross between their ends: no outline runs along both.
+fn walls_cross(walls: &[&Wall]) -> bool {
+    let apart = |w: &Wall, o: &Wall| {
+        let d = (w.end - w.start).normalized();
+        let (a, b) = (d.cross(o.start - w.start), d.cross(o.end - w.start));
+        let clear = (w.thickness + o.thickness).max(1e-6);
+        a.min(b) > -clear || a.max(b) < clear
+    };
+    walls.iter().enumerate().any(|(i, w)| walls.iter().skip(i + 1).any(|o| !apart(w, o) && !apart(o, w)))
 }
 
 /// Fallback ring for edge sets with no connected cycle: edges ordered by the angle of their
@@ -396,7 +415,8 @@ fn outer_face_edge(ring: &[Vec2], wall: &Wall, centroid: &Vec2) -> Option<(Vec2,
             continue;
         }
         let edge_dir = edge_vec / len;
-        let parallel = edge_dir.dot(dir);
+        // The outer face runs against a wall that was drawn clockwise round the building.
+        let parallel = edge_dir.dot(dir).abs();
         let mid = Vec2::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
         let side = (mid - centre_mid).dot(outer_side);
         if parallel > 0.5 && side > 0.0 {
@@ -627,7 +647,14 @@ pub fn outset_footprint(fp: &Footprint, overhang: f64) -> Result<Footprint, Roof
 /// A `RoofDirective::Gable` wall yields a vertical face (`f64::INFINITY`). Otherwise
 /// the wall's `roof_pitch` (rise) over the roof's run, falling back to `roof.slope()`
 /// when the pitch is non-finite or the run is not positive.
-pub fn wall_slopes(model: &ArchModel, level: u32, fp: &Footprint, roof: &Roof) -> Vec<f64> {
+pub fn wall_slopes(model: &ArchModel, _level: u32, fp: &Footprint, roof: &Roof) -> Vec<f64> {
+    let gable = |edge: &FootprintEdge| model.wall(edge.wall).is_some_and(|w| w.roof_directive == RoofDirective::Gable);
+    let slopes = fp.edges.iter().zip(pitch_slopes(model, fp, roof));
+    slopes.map(|(edge, slope)| if gable(edge) { f64::INFINITY } else { slope }).collect()
+}
+
+/// The slope each edge's wall asks for, gable or not.
+pub(crate) fn pitch_slopes(model: &ArchModel, fp: &Footprint, roof: &Roof) -> Vec<f64> {
     let default_slope = roof.slope();
     fp.edges
         .iter()
@@ -635,9 +662,6 @@ pub fn wall_slopes(model: &ArchModel, level: u32, fp: &Footprint, roof: &Roof) -
             let Some(wall) = model.wall(edge.wall) else {
                 return default_slope;
             };
-            if wall.roof_directive == RoofDirective::Gable {
-                return f64::INFINITY;
-            }
             let pitch = wall.roof_pitch.unwrap_or(roof.pitch_rise);
             if pitch.is_finite() && roof.pitch_run.is_finite() && roof.pitch_run > 0.0 { pitch / roof.pitch_run } else { default_slope }
         })
@@ -708,6 +732,15 @@ pub enum RoofError {
     TooComplex,
     /// A degenerate geometry: a non-finite node, or no usable roof planes.
     Degenerate,
+    /// The roof's style does not fit the building; the reason, for the user.
+    Shape(&'static str),
+}
+
+impl RoofError {
+    /// Whether only the roof's style stands in the way.
+    pub fn is_shape(&self) -> bool {
+        matches!(self, RoofError::Shape(_))
+    }
 }
 
 impl std::fmt::Display for RoofError {
@@ -721,6 +754,7 @@ impl std::fmt::Display for RoofError {
                 RoofError::Skeleton => "the roof skeleton could not be built or failed its checks",
                 RoofError::TooComplex => "the roof has too many planes to be stored",
                 RoofError::Degenerate => "the roof geometry is degenerate",
+                RoofError::Shape(why) => why,
             }
         )
     }
@@ -758,14 +792,17 @@ fn snapped(fp: &Footprint, grid: f64) -> Footprint {
     Footprint { outer: edges.iter().map(|e| e.a).collect(), edges }
 }
 
+/// The slope of every edge of an outline.
+type Slopes<'a> = &'a dyn Fn(&Footprint) -> Vec<f64>;
+
 /// The overhung outline of `fp`, its slopes and its skeleton.
-fn skeleton_of(model: &ArchModel, level: u32, roof: &Roof, fp: &Footprint) -> Result<(Footprint, Vec<f64>, cadcraft_geom::Skeleton), RoofError> {
+fn skeleton_of(slopes: Slopes<'_>, roof: &Roof, fp: &Footprint) -> Result<(Footprint, Vec<f64>, cadcraft_geom::Skeleton), RoofError> {
     let fp = match outset_footprint(fp, roof.overhang.max(0.0)) {
         Ok(fp) => fp,
         Err(e) => return Err(e),
     };
 
-    let slopes = wall_slopes(model, level, &fp, roof);
+    let slopes = slopes(&fp);
 
     // If every edge is a gable end (infinite slope) there are no roof planes.
     if slopes.iter().all(|s| s.is_infinite()) {
@@ -816,15 +853,20 @@ pub fn roof_geometry(model: &ArchModel, level: u32, roof: &Roof) -> Result<RoofG
 
 /// [`roof_geometry`] over one building's footprint.
 fn geometry_over(model: &ArchModel, level: u32, roof: &Roof, fp: Footprint) -> Result<RoofGeom, RoofError> {
+    geometry_with(model, level, roof, fp, &|fp| wall_slopes(model, level, fp, roof))
+}
+
+/// [`geometry_over`] with the slope over each edge given by `slopes` (infinite for a gable).
+pub(crate) fn geometry_with(model: &ArchModel, level: u32, roof: &Roof, fp: Footprint, slopes: Slopes<'_>) -> Result<RoofGeom, RoofError> {
     // Points clicked on screen carry noise far below a micron, which leaves walls that should be
     // in line or parallel a hair off: the skeleton of such an outline can fail its checks. The
     // outline is then taken on a grid too fine to see.
-    let mut attempt = skeleton_of(model, level, roof, &fp);
+    let mut attempt = skeleton_of(slopes, roof, &fp);
     for grid in SNAP_GRIDS {
         if !matches!(attempt, Err(RoofError::Skeleton)) {
             break;
         }
-        attempt = skeleton_of(model, level, roof, &snapped(&fp, grid));
+        attempt = skeleton_of(slopes, roof, &snapped(&fp, grid));
     }
     let (fp, slopes, skel) = attempt?;
 
@@ -841,7 +883,7 @@ fn geometry_over(model: &ArchModel, level: u32, roof: &Roof, fp: Footprint) -> R
 }
 
 /// The roof planes over one building.
-fn planes_over(geom: &RoofGeom, roof: &Roof) -> Result<Vec<RoofPlane>, RoofError> {
+pub(crate) fn planes_over(geom: &RoofGeom, roof: &Roof) -> Result<Vec<RoofPlane>, RoofError> {
     let skel = &geom.skel;
     let fp = &geom.fp;
     let slopes = &geom.slopes;
@@ -912,28 +954,31 @@ pub fn build_roof(model: &ArchModel, level: u32, roof: &Roof) -> Result<Roof, Ro
     if !roof.pitch_rise.is_finite() || !roof.pitch_run.is_finite() || !roof.overhang.is_finite() || !roof.thickness.is_finite() {
         return Err(RoofError::Degenerate);
     }
-    let geom = roof_geometry(model, level, roof)?;
-    let mut planes = planes_over(&geom, roof)?;
+    let main = match footprint_of(model, level, true) {
+        Some(fp) if crate::roof_shape::is_shaped(model, roof, &fp) => crate::roof_shape::build(model, level, roof, &fp)?,
+        _ => {
+            let geom = roof_geometry(model, level, roof)?;
+            (planes_over(&geom, roof)?, crate::roofedge::roof_edges_geom(&geom))
+        }
+    };
+    let (mut planes, mut edges) = main;
     if planes.is_empty() {
         return Err(RoofError::Degenerate);
     }
-    if planes.len() > cadcraft_doc::MAX_ROOF_PLANES {
+    if planes.len() > cadcraft_doc::MAX_ROOF_PLANES || (shaped(&planes, roof) && edges.len() > cadcraft_doc::arch::MAX_ROOF_EDGES) {
         return Err(RoofError::TooComplex);
     }
-
-    let mut edges = crate::roofedge::roof_edges_geom(&geom);
 
     // Detached buildings on the level, each under its own planes. One that cannot be roofed, or
     // that would take the roof past its limit, is left open rather than costing the main house its
     // roof.
     for fp in footprints_of(model, level, true).into_iter().skip(1) {
-        let Ok(geom) = geometry_over(model, level, roof, fp) else { continue };
-        let Ok(more) = planes_over(&geom, roof) else { continue };
+        let Ok((more, more_edges)) = building_roof(model, level, roof, fp) else { continue };
         if planes.len() + more.len() > cadcraft_doc::MAX_ROOF_PLANES {
             continue;
         }
         planes.extend(more);
-        edges.extend(crate::roofedge::roof_edges_geom(&geom));
+        edges.extend(more_edges);
     }
 
     Ok(Roof {
@@ -949,8 +994,40 @@ pub fn build_roof(model: &ArchModel, level: u32, roof: &Roof) -> Result<Roof, Ro
         hand_edited: roof.hand_edited,
         planes,
         edges,
+        shape: roof.shape.clone(),
+        trim: roof.trim,
         ..Roof::default()
     })
+}
+
+/// Whether the style or a directive took `planes` past the plain roof.
+fn shaped(planes: &[RoofPlane], roof: &Roof) -> bool {
+    !roof.shape.is_plain() || planes.iter().any(|p| p.part != Default::default())
+}
+
+/// The planes and edges over one building.
+fn building_roof(model: &ArchModel, level: u32, roof: &Roof, fp: Footprint) -> Result<crate::roof_shape::Shaped, RoofError> {
+    if crate::roof_shape::is_shaped(model, roof, &fp) {
+        return crate::roof_shape::build(model, level, roof, &fp);
+    }
+    let geom = geometry_over(model, level, roof, fp)?;
+    Ok((planes_over(&geom, roof)?, crate::roofedge::roof_edges_geom(&geom)))
+}
+
+/// [`build_roof`], or the plain roof of the walls when only the style, or the walls' own overhangs and
+/// eave heights, do not fit the building. The style stays with the roof, so it comes back when the building allows it again.
+pub fn build_roof_or_plain(model: &ArchModel, level: u32, roof: &Roof) -> Result<Roof, RoofError> {
+    match build_roof(model, level, roof) {
+        Err(e) if e.is_shape() => {
+            let simple = Roof { shape: Default::default(), ..roof.clone() };
+            let plain = match build_roof(model, level, &simple) {
+                Err(e) if e.is_shape() => build_roof(&crate::roof_eaves::without_own(model), level, &simple)?,
+                other => other?,
+            };
+            Ok(Roof { shape: roof.shape.clone(), ..plain })
+        }
+        other => other,
+    }
 }
 
 /// The apex elevation of a single roof plane: the eave elevation plus the rise to the
@@ -967,6 +1044,9 @@ pub fn plane_apex_z(plane: &RoofPlane) -> f64 {
     let ab = b - a;
     if ab.len() < 1e-12 {
         return 0.0;
+    }
+    if plane.profile.is_some() {
+        return plane.ring.iter().filter_map(|p| crate::ceiling::underside_z_of(plane, *p)).fold(0.0, f64::max);
     }
     let run = plane.ring.iter().map(|p| (ab.cross(*p - a)).abs() / ab.len()).fold(0.0, f64::max);
     plane.eave_z + (run - plane.overhang) * plane.slope

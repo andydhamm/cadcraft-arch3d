@@ -2,7 +2,7 @@
 //! user-catalog item that `paint.material` takes at once.
 
 use cadcraft_arch::library::{Category, ItemKind, ItemRecord};
-use cadcraft_doc::arch::{MATERIAL_CLASSES, MaterialSpec, TileLayout, TilePattern, TileShape};
+use cadcraft_doc::arch::{MATERIAL_CLASSES, MATERIAL_MAP_KINDS, MaterialMaps, MaterialSpec, TileLayout, TilePattern, TileShape};
 use serde_json::{Map, Value, json};
 
 use crate::cmd::{CommandSpec, always, bad};
@@ -16,7 +16,24 @@ const FOLDER: &str = "Materials";
 const MAX_TEXTURE_BYTES: usize = 16 * 1024 * 1024;
 /// The largest texture side taken (pixels).
 const MAX_TEXTURE_SIDE: u32 = 4096;
-const KEYS: &[&str] = &["name", "class", "colour", "texture", "size", "roughness", "metalness", "transparency", "pattern"];
+const KEYS: &[&str] = &[
+    "name",
+    "class",
+    "colour",
+    "texture",
+    "size",
+    "roughness",
+    "metalness",
+    "transparency",
+    "pattern",
+    "normalStyle",
+    "grain",
+    "normalMap",
+    "roughnessMap",
+    "metalnessMap",
+    "occlusionMap",
+    "heightMap",
+];
 
 /// Command specs for `material.new`.
 pub fn specs() -> Vec<CommandSpec> {
@@ -27,7 +44,9 @@ pub fn specs() -> Vec<CommandSpec> {
             .noundo()
             .params(
                 "{name, class?, colour?: \"#rrggbb\", texture?: path | item id, size?: [w, h], roughness?, metalness?, transparency?, \
-                 pattern?: {shape, layout, tile: [w, h], colours: [\"#rrggbb\", ..], grout?: {width, colour}}}",
+                 pattern?: {shape, layout, tile: [w, h], colours: [\"#rrggbb\", ..], grout?: {width, colour}}, \
+                 normalMap?, roughnessMap?, metalnessMap?, occlusionMap?, heightMap?: path, normalStyle?: \"opengl\"|\"directx\", \
+                 grain?: \"across\"|\"up\"}",
             ),
     ]
 }
@@ -130,6 +149,36 @@ fn read_texture_file(_path: &str) -> Result<(Vec<u8>, &'static str)> {
     Err(bad(CMD, "a texture file can only be read in the desktop app; in the web build name a library material instead"))
 }
 
+/// One of two words, `first` when it is not given; true for `second`.
+fn choice(m: &Map<String, Value>, key: &str, first: &str, second: &str) -> Result<bool> {
+    match given(m, key).map(|v| v.as_str()) {
+        None => Ok(false),
+        Some(Some(w)) if w == first => Ok(false),
+        Some(Some(w)) if w == second => Ok(true),
+        Some(_) => Err(bad(CMD, format!("`{key}` must be {first} or {second}"))),
+    }
+}
+
+/// A scanned material's images beside its colour: the file names its record gets, for the item
+/// `slug`, and the files' bytes.
+fn read_maps(m: &Map<String, Value>, slug: &str) -> Result<(MaterialMaps, Vec<(String, Vec<u8>)>)> {
+    let mut maps = MaterialMaps {
+        normal_down: choice(m, "normalStyle", "opengl", "directx")?,
+        grain_up: choice(m, "grain", "across", "up")?,
+        ..Default::default()
+    };
+    let mut files = Vec::new();
+    for kind in MATERIAL_MAP_KINDS {
+        let Some(path) = given(m, kind) else { continue };
+        let path = path.as_str().ok_or_else(|| bad(CMD, format!("`{kind}` must be a path")))?;
+        let (bytes, ext) = read_texture_file(path)?;
+        let file = format!("{slug}-{}.{ext}", kind.trim_end_matches("Map"));
+        maps.set(kind, Some(file.clone()));
+        files.push((file, bytes));
+    }
+    Ok((maps, files))
+}
+
 fn run_new(s: &mut Session, p: &Value) -> Result<Value> {
     let m = p.as_object().ok_or_else(|| bad(CMD, "the parameters must be an object"))?;
     if let Some(k) = m.keys().find(|k| !KEYS.contains(&k.as_str())) {
@@ -171,6 +220,10 @@ fn run_new(s: &mut Session, p: &Value) -> Result<Value> {
     let texture = given(m, "texture").map(|t| t.as_str().ok_or_else(|| bad(CMD, "`texture` must be a path or a library item id"))).transpose()?;
     let image = texture.map(|t| texture_bytes(s, t)).transpose()?;
     let slug = unique_slug(name, &dir).map_err(|e| bad(CMD, e))?;
+    let (maps, mut files) = read_maps(m, &slug)?;
+    if !maps.is_empty() && (image.is_none() || spec.pattern.is_some()) {
+        return Err(bad(CMD, "the maps of a scanned material go with its colour image: give `texture`, and no pattern"));
+    }
     let id = format!("user:{slug}");
     let file = image.as_ref().map(|(_, ext)| format!("{slug}.{ext}"));
     if file.is_some() {
@@ -192,16 +245,22 @@ fn run_new(s: &mut Session, p: &Value) -> Result<Value> {
         file: file.clone(),
         of: Some("material".into()),
         material: Some(spec.clone()),
+        maps: maps.clone(),
         ..Default::default()
     };
-    if let (Some((bytes, _)), Some(file)) = (&image, &file) {
-        write_texture(&dir, file, bytes)?;
+    if let (Some((bytes, _)), Some(file)) = (image, file) {
+        files.push((file, bytes));
     }
-    if let Err(e) = write_user_file(&dir, &UserItemFile { record, ..Default::default() }) {
-        remove_texture(&dir, file.as_deref());
-        return Err(bad(CMD, e));
+    let written = files
+        .iter()
+        .try_for_each(|(file, bytes)| write_texture(&dir, file, bytes))
+        .and_then(|()| write_user_file(&dir, &UserItemFile { record, ..Default::default() }).map_err(|e| bad(CMD, e)));
+    if let Err(e) = written {
+        files.iter().for_each(|(file, _)| remove_texture(&dir, file));
+        return Err(e);
     }
     s.library.reload();
+    spec.maps = maps;
     Ok(json!({ "item": id, "material": super::materials_inspect::spec_json(&spec) }))
 }
 
@@ -216,10 +275,8 @@ fn write_texture(_dir: &std::path::Path, _file: &str, _bytes: &[u8]) -> Result<(
     Ok(())
 }
 
-fn remove_texture(dir: &std::path::Path, file: Option<&str>) {
-    if let Some(file) = file {
-        let _ = std::fs::remove_file(dir.join("user").join(file));
-    }
+fn remove_texture(dir: &std::path::Path, file: &str) {
+    let _ = std::fs::remove_file(dir.join("user").join(file));
 }
 
 #[cfg(test)]

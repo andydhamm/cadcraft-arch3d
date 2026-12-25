@@ -582,9 +582,11 @@ impl Trim {
             Some(_) => return Err(bad(cmd, "`grille` must be null or {across, down, part?}")),
         }
         if let Some(v) = p.get("top").filter(|v| !v.is_null()) {
-            let top = v.as_str().and_then(OpeningTop::parse).ok_or_else(|| bad(cmd, "`top` must be square, round, segment or roof"))?;
-            if top != OpeningTop::Square && kind != OpeningKind::Window {
-                return Err(bad(cmd, format!("`top` {} is for windows only", top.name())));
+            let top =
+                v.as_str().and_then(OpeningTop::parse).ok_or_else(|| bad(cmd, "`top` must be square, round, segment, ellipse, tudor or roof"))?;
+            let arched = kind == OpeningKind::CasedOpening && top != OpeningTop::Roof;
+            if top != OpeningTop::Square && kind != OpeningKind::Window && !arched {
+                return Err(bad(cmd, format!("`top` {} is for windows and cased openings only", top.name())));
             }
             t.top = Some(top);
         }
@@ -1325,7 +1327,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .params(
                 "{wall:\"w0\", offset?|point?, width?, height?, style?, mark?, operation?, projection?, sashes?, styleNumber?, \
                  projectionDepth?, sideAngle?, label?, recess?, casing?, fit?, level?, grille?: null|{across,down,part?: whole|top}, \
-                 top?: square|round|segment|roof, topRise?, roofOffset?, sillSides?|casingSides?: left|right|both|none}",
+                 top?: square|round|segment|ellipse|tudor|roof, topRise?, roofOffset?, sillSides?|casingSides?: left|right|both|none}",
             )
             .interactive(|_| Ok(Box::new(OpeningM::new(OpeningKind::Window)))),
         CommandSpec::new("garagedoor", "Garage Door", run_garagedoor)

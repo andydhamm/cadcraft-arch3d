@@ -4,8 +4,9 @@
 //! so a room takes its type's finishes when detected or retyped, and a painter's edit
 //! ([`ArchModel::paints`]) always overrides it.
 
+use crate::outer_side::OuterSides;
 use cadcraft_doc::ArchModel;
-use cadcraft_doc::arch::{Finish, RoomType, Side, Surface};
+use cadcraft_doc::arch::{Finish, RoomType, Surface};
 
 /// The finishes of one room type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,17 +30,22 @@ pub fn template(t: RoomType) -> RoomFinishes {
     RoomFinishes { floor, wall: Finish::Drywall, ceiling: Finish::Plaster }
 }
 
-/// The finish `s` shows before any paint, if it has one: the wall's own finish on its right
-/// (outer) side, else the template of the room a wall side faces; a room floor's own finish if it
+/// The finish `s` shows before any paint, if it has one: the wall's own finish on its
+/// outer side, else the template of the room a wall side faces; a room floor's own finish if it
 /// fits floors, else the template; the ceiling template; a roof's covering. Anything else, a
 /// missing object and a wall side facing no room: `None`.
 pub fn unpainted_finish(model: &ArchModel, s: &Surface) -> Option<Finish> {
+    unpainted_finish_in(model, &OuterSides::new(model), s)
+}
+
+/// [`unpainted_finish`] with the walls' `outer` sides, for many surfaces of one model.
+pub(crate) fn unpainted_finish_in(model: &ArchModel, outer: &OuterSides<'_>, s: &Surface) -> Option<Finish> {
     let room_type = |id| model.room(id).map(|r| r.room_type);
     match s {
         Surface::WallSide { wall, side } => {
             let w = model.wall(*wall)?;
-            if *side == Side::Right
-                && let Some(f) = w.finish.filter(|f| f.for_walls())
+            if let Some(f) = w.finish.filter(|f| f.for_walls())
+                && *side == outer.of_id(*wall)
             {
                 return Some(f);
             }
@@ -62,6 +68,7 @@ mod tests {
 
     use super::*;
     use cadcraft_doc::arch::ArchId;
+    use cadcraft_doc::arch::Side;
     use cadcraft_doc::{Room, Wall};
     use cadcraft_geom::Vec2;
 

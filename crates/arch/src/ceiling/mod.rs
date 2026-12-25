@@ -83,6 +83,9 @@ pub fn underside_z_of(plane: &RoofPlane, p: Vec2) -> Option<f64> {
     let normal = Vec2::new(-dir.y, dir.x);
     let v = p - a;
     let overhang = if plane.overhang.is_finite() && plane.overhang >= 0.0 { plane.overhang } else { 0.0 };
+    if plane.profile.is_some() {
+        return plane.profile_height(p).map(|h| plane.eave_z + h).filter(|u| u.is_finite());
+    }
     let u = plane.eave_z + plane.slope * ((v.x * normal.x + v.y * normal.y) - overhang);
     u.is_finite().then_some(u)
 }
@@ -99,7 +102,7 @@ fn ring_edges(ring: &[Vec2]) -> impl Iterator<Item = (Vec2, Vec2)> + '_ {
 }
 
 /// Whether `ring` holds `p`: inside it, or within [`ON_EDGE`] of one of its edges.
-fn ring_holds(ring: &[Vec2], p: Vec2) -> bool {
+pub(crate) fn ring_holds(ring: &[Vec2], p: Vec2) -> bool {
     point_in_polygon(ring, p) || ring_edges(ring).any(|(a, b)| Line::new(a, b).dist(p) <= ON_EDGE)
 }
 
@@ -110,7 +113,17 @@ pub fn roof_underside_at(model: &ArchModel, level: u32, p: Vec2) -> Option<f64> 
     if !p.is_finite() {
         return None;
     }
-    level_planes(model, level)
+    if !model.dormers.is_empty() {
+        let roofs = crate::roof_parts::ceiling_roofs(model, level, &[p]);
+        let planes = roofs.iter().flat_map(|r| &r.planes).filter(|pl| pl.ring.len() >= 3);
+        return lowest_over(planes, p);
+    }
+    lowest_over(level_planes(model, level), p)
+}
+
+/// The lowest underside over `p` among `planes`.
+fn lowest_over<'a>(planes: impl Iterator<Item = &'a RoofPlane>, p: Vec2) -> Option<f64> {
+    planes
         .filter(|pl| ring_holds(&pl.ring, p))
         .filter_map(|pl| underside_z_of(pl, p))
         .fold(None, |best: Option<f64>, u| Some(best.map_or(u, |b| b.min(u))))
@@ -148,11 +161,13 @@ fn crossing(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> Option<Vec2> {
 /// over it. The samples are the polygon's vertices, every crossing of a polygon edge with a ring
 /// edge of the level's roof planes, and every ring vertex inside the polygon (or on its
 /// boundary): the underside is planar on each plane, so its minimum over the polygon is at one
-/// of them. Returns the covered sample with the lowest [`roof_underside_at`] (`None` when no
+/// of them. Returns the covered sample with the lowest underside, as [`roof_underside_at`] has it (`None` when no
 /// sample is covered) and whether any sample is uncovered (a non-finite vertex counts as
 /// uncovered). At most [`MAX_UNDERSIDE_SAMPLES`] samples.
 pub fn lowest_underside_over(model: &ArchModel, level: u32, polygon: &[Vec2]) -> (Option<UndersideMin>, bool) {
-    let rings: Vec<&[Vec2]> = level_planes(model, level).map(|pl| pl.ring.as_slice()).collect();
+    let roofs = crate::roof_parts::ceiling_roofs(model, level, polygon);
+    let planes: Vec<&RoofPlane> = roofs.iter().flat_map(|r| &r.planes).filter(|pl| pl.ring.len() >= 3).collect();
+    let rings: Vec<&[Vec2]> = planes.iter().map(|pl| pl.ring.as_slice()).collect();
     let mut samples: Vec<Vec2> = polygon.iter().copied().take(MAX_UNDERSIDE_SAMPLES).collect();
     if polygon.len() >= 2 {
         let mut pairs = 0usize;
@@ -185,7 +200,7 @@ pub fn lowest_underside_over(model: &ArchModel, level: u32, polygon: &[Vec2]) ->
     let mut best: Option<UndersideMin> = None;
     let mut uncovered = false;
     for q in samples {
-        match roof_underside_at(model, level, q) {
+        match lowest_over(planes.iter().copied(), q).filter(|_| q.is_finite()) {
             Some(z) => {
                 if best.is_none_or(|b| z < b.z) {
                     best = Some(UndersideMin { at: q, z });

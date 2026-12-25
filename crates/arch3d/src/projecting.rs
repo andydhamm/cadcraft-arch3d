@@ -258,7 +258,7 @@ mod tests {
         // the rebuilt parts and the ones moved over still equal a full build.
         let mut next = model.clone();
         if let Some(w) = next.walls.iter_mut().find(|w| w.id == ArchId(1)) {
-            w.end = Vec2::new(9.0, 0.0);
+            (w.start, w.end) = (w.start + Vec2::new(1.0, 0.0), Vec2::new(9.0, 0.0));
         }
         cache.update(&next);
         assert_eq!(cache.scene().digest(), Scene3d::build(&next).digest(), "the incremental scene equals the full one");

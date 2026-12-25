@@ -210,6 +210,9 @@ fn run_inspect(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
     super::tray::inspect_trays(&d.arch, p, &mut out);
     super::soffit::inspect_soffits(&d.arch, p, &mut out);
     super::framing::inspect_framing(&d.arch, p, &mut out);
+    super::dormer::inspect_dormers(&d.arch, p, &mut out);
+    super::trim::inspect_trim(&d.arch, p, &mut out);
+    super::frame::inspect_frame(&d.arch, p, &mut out);
     super::countertop_inspect::inspect_countertops(&d.arch, p, &mut out);
     super::backsplash::inspect_backsplashes(&d.arch, p, &mut out);
     super::deck_inspect::inspect_decks(&d.arch, p, &mut out);
@@ -266,8 +269,17 @@ fn wall_row(d: &Drawing, w: &cadcraft_doc::arch::Wall, ring: Option<&Vec<Vec2>>,
     obj.insert("kind".to_string(), json!(w.wall_type.to_string()));
     obj.insert("level".to_string(), json!(w.base_level));
     if detail {
-        let roof = if w.roof_directive == cadcraft_doc::arch::RoofDirective::Gable { "gable" } else { "hip" };
+        use cadcraft_doc::arch::RoofDirective as Ends;
+        let roof = match w.roof_directive {
+            Ends::Auto | Ends::Valley => "hip",
+            other => other.key(),
+        };
         obj.insert("roof".to_string(), json!(roof));
+        for (key, own) in [("roofPitch", w.roof_pitch), ("roofOverhang", w.roof_overhang), ("eaveHeight", w.eave_height)] {
+            if let Some(v) = own {
+                obj.insert(key.to_string(), json!(v));
+            }
+        }
         obj.insert("topLevel".to_string(), w.top_level.map(|idx| json!(idx)).unwrap_or(Value::Null));
         insert_wall_heights(&d.arch, w, &mut obj);
     }
@@ -480,6 +492,7 @@ fn roof_row(r: &Roof) -> Value {
     obj.insert("manual".to_string(), json!(r.manual));
     obj.insert("handEdited".to_string(), json!(r.hand_edited));
     obj.insert("projectedArea".to_string(), json!(r.projected_area()));
+    super::roofstyle::shape_rows(r, &mut obj);
 
     let mut planes_json = Vec::new();
     for (idx, plane) in r.planes.iter().enumerate() {
@@ -497,6 +510,13 @@ fn roof_row(r: &Roof) -> Value {
         p_obj.insert("baseEdge".to_string(), json!(plane.base_edge));
         p_obj.insert("fasciaDepth".to_string(), json!(plane.fascia_depth));
         p_obj.insert("soffitDepth".to_string(), json!(plane.soffit_depth));
+        p_obj.insert("eaveZ".to_string(), json!(plane.eave_z));
+        if plane.part != Default::default() {
+            p_obj.insert("part".to_string(), json!(plane.part));
+        }
+        if let Some(profile) = &plane.profile {
+            p_obj.insert("profile".to_string(), json!(profile.points));
+        }
 
         planes_json.push(Value::Object(p_obj));
     }
@@ -675,8 +695,12 @@ fn inspect_furnishings(model: &ArchModel, p: &Value, out: &mut JsonMap<String, V
     if p.get("surfaces").and_then(Value::as_bool) == Some(true) {
         let list: Vec<Value> = cadcraft_arch::paint::surfaces(model)
             .iter()
-            // Device plates are listed only once painted.
-            .filter(|si| !matches!(si.surface, cadcraft_doc::arch::Surface::Electrical(_)) || model.paints.contains_key(&si.surface.key()))
+            // Device plates, moldings and casings are listed only once painted.
+            .filter(|si| {
+                use cadcraft_doc::arch::Surface;
+                let small = matches!(si.surface, Surface::Electrical(_) | Surface::RoomMolding { .. } | Surface::MoldingLine(_) | Surface::Casing(_));
+                !small || model.paints.contains_key(&si.surface.key())
+            })
             .map(|si| {
                 json!({
                     "surface": si.surface.key(),
@@ -707,6 +731,7 @@ fn roof_edge_kind_key(k: RoofEdgeKind) -> &'static str {
         RoofEdgeKind::Valley => "valley",
         RoofEdgeKind::Eave => "eave",
         RoofEdgeKind::GableEnd => "gableEnd",
+        RoofEdgeKind::Knee => "knee",
     }
 }
 

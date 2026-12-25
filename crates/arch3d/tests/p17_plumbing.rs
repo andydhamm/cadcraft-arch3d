@@ -40,5 +40,8 @@ fn house_and_window() -> ArchModel {
 #[test]
 fn golden_house_and_window_unchanged() {
     let s = Scene3d::build(&house_and_window());
-    assert_eq!(s.digest(), "a84a208baececabe");
+    // Recorded again when a window standing on the floor stopped flattening its wall, and when that wall came to end
+    // on its corners' mitres.
+    assert!(s.meshes.iter().any(|m| m.material == "wall" && m.object == ArchId(0) && m.bounds().max[2] > 2.39));
+    assert_eq!(s.digest(), "8515c7fff76a598a");
 }

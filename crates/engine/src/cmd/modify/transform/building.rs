@@ -7,7 +7,7 @@ use cadcraft_arch::opening::{check_height, validate_niche_depth, validate_placem
 use cadcraft_arch::room_follow::{bounding_walls, fills_a_face};
 use cadcraft_doc::arch as limits;
 use cadcraft_doc::arch::transform::{ObjectId, Placed, Placing};
-use cadcraft_doc::arch::{ArchId, ArchModel, FurnishingHost, OpeningKind, RoomType, arch_object, object_handle};
+use cadcraft_doc::arch::{ArchId, ArchModel, Dormer, FurnishingHost, OpeningKind, Roof, RoomType, arch_object, object_handle};
 use cadcraft_doc::{Handle, Wall};
 use cadcraft_geom::{Mat3, Vec2};
 
@@ -141,9 +141,30 @@ pub(super) fn apply(s: &mut Session, plan: &Plan, m: &Mat3, copy: bool) -> Resul
     let walls: Vec<ArchId> = plan.whole.iter().filter(|(kind, _)| *kind == "wall").map(|(_, id)| *id).collect();
     let moved = (!copy && !walls.is_empty()).then_some((walls.as_slice(), m));
     change_walls(s, moved, |model| {
-        let (along, roofs) = if copy { Default::default() } else { goes_with_walls(model, &walls) };
+        let (mut along, roofs) = if copy { Default::default() } else { goes_with_walls(model, &walls) };
+        // A roof takes the dormers in it, and a building those on it.
+        let going = |r: &Roof| roofs.contains(&r.id) || plan.names(("roof", r.id));
+        let in_going = |d: &&Dormer| {
+            let over = |r: &Roof| r.level == d.level && r.planes.iter().any(|p| cadcraft_geom::point_in_polygon(&p.ring, d.at));
+            model.roofs.iter().any(|r| going(r) && over(r))
+        };
+        let mut on_top: Vec<ArchId> = model.dormers.iter().filter(in_going).map(|d| d.id).collect();
+        if !copy {
+            on_top.extend(cadcraft_arch::dormer::on_buildings(model, &walls));
+        }
+        on_top.sort_unstable();
+        on_top.dedup();
+        along.extend(on_top.into_iter().map(|id| ("dormer", id)).filter(|o| !plan.names(*o)));
         let objs: Vec<ObjectId> = plan.whole.iter().chain(&along).copied().collect();
+        let stood: Vec<ArchId> = cadcraft_arch::dormer::standing_in(model).iter().map(|b| b.id).collect();
+        // A room between walls that all go is made again there: its beams turn with it.
+        let whole = |r: &cadcraft_doc::arch::Room| r.ceiling_beams.is_some() && bounding_walls(model, r).iter().all(|w| walls.contains(w));
+        let beamed: Vec<ArchId> =
+            if copy { Vec::new() } else { model.rooms.iter().filter(|r| fills_a_face(model, r) && whole(r)).map(|r| r.id).collect() };
         let mut done = model.transform_objects(&objs, &by, copy);
+        for c in model.rooms.iter_mut().filter(|r| beamed.contains(&r.id)).filter_map(|r| r.ceiling_beams.as_mut()) {
+            c.direction = c.direction.map(|d| m.apply_vec(Vec2::from_angle(d.to_radians())).angle().to_degrees().rem_euclid(180.0));
+        }
         // Moved with all its walls, an automatic roof is still the automatic one.
         model.roofs.iter_mut().filter(|r| roofs.contains(&r.id)).for_each(|r| r.hand_edited = false);
         if copy {
@@ -157,8 +178,27 @@ pub(super) fn apply(s: &mut Session, plan: &Plan, m: &Mat3, copy: bool) -> Resul
         }
         done.made.extend(slid);
         within_limits(model)?;
+        dormers_stand(model, plan, (&stood, &done), copy)?;
         Ok(done)
     })
+}
+
+/// Refuse a move or a copy that takes a dormer by itself to where it cannot stand, or onto one of those
+/// that `stood` before.
+fn dormers_stand(model: &ArchModel, plan: &Plan, (stood, done): (&[ArchId], &Placed), copy: bool) -> Result<()> {
+    if plan.whole.iter().any(|(kind, _)| matches!(*kind, "wall" | "roof")) {
+        return Ok(());
+    }
+    let now: Vec<ArchId> = done.made.iter().filter(|((kind, _), _)| *kind == "dormer").map(|(_, (_, id))| *id).collect();
+    if now.is_empty() {
+        return Ok(());
+    }
+    for (id, built) in cadcraft_arch::dormer::resolve(model) {
+        if let (true, Err(e)) = (now.contains(&id) || stood.contains(&id), built) {
+            return Err(bad(if copy { "copy" } else { "move" }, format!("{}: {e}", cadcraft_doc::arch::dormer_label(id))));
+        }
+    }
+    Ok(())
 }
 
 /// What stands on `walls` and goes where they go: the drawn trays of the rooms between them, and the automatic
@@ -288,6 +328,7 @@ fn within_limits(m: &ArchModel) -> Result<()> {
         ("openings", m.openings.len(), limits::MAX_OPENINGS),
         ("rooms", m.rooms.len(), limits::MAX_ROOMS),
         ("roofs", m.roofs.len(), limits::MAX_ROOFS),
+        ("dormers", m.dormers.len(), limits::MAX_DORMERS),
         ("stairs", m.stairs.len(), limits::MAX_STAIRS),
         ("railings", m.railings.len(), limits::MAX_RAILINGS),
         ("cabinets", m.cabinets.len(), limits::MAX_CABINETS),

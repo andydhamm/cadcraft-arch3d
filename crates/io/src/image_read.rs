@@ -1,6 +1,6 @@
 //! PNG and JPEG decoding to [`ImageRgba`], with deterministic down-scaling.
 
-use cadcraft_doc::arch::ImageRgba;
+use cadcraft_doc::arch::{ImageFile, ImageRgba};
 use std::io::Cursor;
 
 /// Largest accepted source side, checked from the header before decoding.
@@ -49,11 +49,67 @@ pub fn read_image(bytes: &[u8], max_side: u32) -> Result<ImageRgba, String> {
     Ok(cur)
 }
 
+/// Width and height of a PNG or JPEG from its header.
+pub fn image_size(bytes: &[u8]) -> Option<[u32; 2]> {
+    let reader = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format().ok()?;
+    reader.into_dimensions().ok().map(|(w, h)| [w, h])
+}
+
+/// A picture file of up to this many bytes is kept as it is.
+const KEEP_BYTES: usize = 768 << 10;
+
+/// A PNG or JPEG kept as a file whose longer side is at most `max_side`: the bytes as they are, or
+/// the picture reduced and written again. A large PNG is written as a JPEG when that is smaller.
+pub fn image_file(bytes: &[u8], max_side: u32) -> Result<ImageFile, String> {
+    let fits = image_size(bytes).is_some_and(|s| s[0].max(s[1]) <= max_side);
+    let kept = if fits { ImageFile::new(bytes).ok() } else { None };
+    if let Some(file) = kept.as_ref().filter(|f| f.bytes().len() <= KEEP_BYTES || f.mime() == "image/jpeg") {
+        return Ok(file.clone());
+    }
+    let written = ImageFile::of(&read_image(bytes, max_side)?);
+    match kept {
+        Some(file) if written.as_ref().map_or(true, |w| w.bytes().len() >= file.bytes().len()) => Ok(file),
+        _ => written,
+    }
+}
+
+/// `image` with every colour times its alpha (0..=1), and whether that changed anything.
+fn weighted(image: &ImageRgba) -> (Vec<[f32; 4]>, bool) {
+    let clear = image.rgba.chunks_exact(4).any(|p| p.get(3).is_some_and(|a| *a < 255));
+    let texel = |p: &[u8]| {
+        let [r, g, b, a] = [0, 1, 2, 3].map(|c| f32::from(p.get(c).copied().unwrap_or(0)));
+        let k = if clear { a / 255.0 } else { 1.0 };
+        [r * k, g * k, b * k, a]
+    };
+    (image.rgba.chunks_exact(4).map(texel).collect(), clear)
+}
+
+/// The bytes of a mean of [`weighted`] texels.
+fn unweighted(px: [f32; 4], clear: bool) -> [u8; 4] {
+    let k = if clear && px[3] > 0.0 { 255.0 / px[3] } else { 1.0 };
+    [px[0] * k, px[1] * k, px[2] * k, px[3]].map(|v| v.round().clamp(0.0, 255.0) as u8)
+}
+
 /// Average `f` x `f` blocks (partial blocks at the edges average what exists).
 fn box_reduce(src: &ImageRgba, f: u32) -> ImageRgba {
     let (sw, sh) = (src.width as usize, src.height as usize);
     let f = f as usize;
     let (nw, nh) = (sw.div_ceil(f), sh.div_ceil(f));
+    let (texels, clear) = weighted(src);
+    if clear {
+        let block = |x: usize, y: usize| {
+            let (mut sum, mut n) = ([0f32; 4], 0.0f32);
+            for sy in y * f..((y + 1) * f).min(sh) {
+                for px in texels.get(sy * sw + x * f..sy * sw + ((x + 1) * f).min(sw)).unwrap_or(&[]) {
+                    sum.iter_mut().zip(px).for_each(|(s, v)| *s += v);
+                    n += 1.0;
+                }
+            }
+            unweighted(sum.map(|s| s / n.max(1.0)), true)
+        };
+        let rgba = (0..nw * nh).flat_map(|i| block(i % nw, i / nw)).collect();
+        return ImageRgba::new(nw as u32, nh as u32, rgba);
+    }
     let mut out = vec![0u8; nw * nh * 4];
     for y in 0..nh {
         for x in 0..nw {
@@ -96,16 +152,16 @@ fn spans(i: usize, n: usize, len: usize) -> (usize, Vec<f32>) {
 /// Exact area averaging to `nw` x `nh` (separable).
 fn area_resize(src: &ImageRgba, nw: u32, nh: u32) -> ImageRgba {
     let (sw, sh, nw, nh) = (src.width as usize, src.height as usize, nw as usize, nh as usize);
+    let (texels, clear) = weighted(src);
     let mut tmp = vec![0f32; nw * sh * 4];
     for x in 0..nw {
         let (lo, ws) = spans(x, nw, sw);
         for y in 0..sh {
             let mut acc = [0f32; 4];
             for (k, w) in ws.iter().enumerate() {
-                let i = (y * sw + lo + k) * 4;
-                if let Some(px) = src.rgba.get(i..i + 4) {
+                if let Some(px) = texels.get(y * sw + lo + k) {
                     for (a, v) in acc.iter_mut().zip(px) {
-                        *a += f32::from(*v) * w;
+                        *a += v * w;
                     }
                 }
             }
@@ -128,9 +184,7 @@ fn area_resize(src: &ImageRgba, nw: u32, nh: u32) -> ImageRgba {
                 }
             }
             if let Some(dst) = out.get_mut((y * nw + x) * 4..(y * nw + x) * 4 + 4) {
-                for (d, a) in dst.iter_mut().zip(acc) {
-                    *d = a.round().clamp(0.0, 255.0) as u8;
-                }
+                dst.copy_from_slice(&unweighted(acc, clear));
             }
         }
     }
@@ -219,5 +273,14 @@ mod tests {
         assert!(read_image(&png(2, 2), 0).is_err());
         let p = png(8, 8);
         assert!(read_image(&p[..p.len() / 2], 256).is_err());
+    }
+
+    #[test]
+    fn a_reduced_leaf_has_no_dark_edge() {
+        let rgba = (0..64 * 64u32).flat_map(|i| if (i / 64 + i) % 2 == 0 { [40, 160, 40, 255] } else { [0; 4] }).collect();
+        let leaf = ImageRgba::new(64, 64, rgba);
+        for reduced in [box_reduce(&leaf, 2), area_resize(&leaf, 24, 24)] {
+            assert!(reduced.rgba.chunks_exact(4).all(|p| p[3] == 0 || p[1].abs_diff(160) <= 2), "{:?}", &reduced.rgba[..8]);
+        }
     }
 }

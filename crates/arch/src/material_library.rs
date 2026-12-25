@@ -21,6 +21,7 @@ fn material_spec(
         metalness,
         transparency,
         pattern,
+        ..Default::default()
     }
 }
 

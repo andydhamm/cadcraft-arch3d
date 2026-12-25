@@ -42,7 +42,7 @@ impl Bounds3 {
 ///
 /// Start from [`Mesh::new`] (material and owning object are the required fields) and set the
 /// vertex data with `Mesh { positions, indices, ..Mesh::new(material, object) }`.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct Mesh {
     /// World-space vertex positions (x, y, z).
     pub positions: Vec<[f32; 3]>,
@@ -60,6 +60,15 @@ pub struct Mesh {
     pub level_elevation: f64,
 }
 
+/// Two meshes of an unknown level are on the same one.
+impl PartialEq for Mesh {
+    fn eq(&self, o: &Mesh) -> bool {
+        (&self.material, self.object, &self.indices) == (&o.material, o.object, &o.indices)
+            && (&self.positions, &self.normals, &self.uvs) == (&o.positions, &o.normals, &o.uvs)
+            && (self.level_elevation == o.level_elevation || (self.level_elevation.is_nan() && o.level_elevation.is_nan()))
+    }
+}
+
 impl Mesh {
     /// Create an empty mesh.
     pub fn new(material: &str, object: ArchId) -> Self {
@@ -72,6 +81,15 @@ impl Mesh {
             object,
             level_elevation: f64::NAN,
         }
+    }
+
+    /// Add the vertices and triangles of `other`.
+    pub(crate) fn append(&mut self, other: &Mesh) {
+        let first = self.positions.len() as u32;
+        self.positions.extend_from_slice(&other.positions);
+        self.normals.extend_from_slice(&other.normals);
+        self.uvs.extend_from_slice(&other.uvs);
+        self.indices.extend(other.indices.iter().map(|i| i + first));
     }
 
     /// Number of triangles in this mesh.
@@ -1472,6 +1490,8 @@ mod tests {
     #[test]
     fn mesh_new_sets_level_elevation_to_nan() {
         let m = Mesh::new("wall", ArchId(1));
+        assert_eq!(m, m.clone(), "a mesh of an unknown level equals its copy");
+        assert_ne!(m, Mesh { level_elevation: 0.0, ..m.clone() });
         assert!(m.level_elevation.is_nan(), "Mesh::new must set level_elevation to f64::NAN");
     }
 

@@ -19,7 +19,7 @@ pub(crate) fn spec_json(m: &MaterialSpec) -> Value {
             "grout": { "width": p.grout_width, "colour": hex(p.grout_colour) },
         })
     });
-    json!({
+    let mut out = json!({
         "class": m.class,
         "colour": hex(m.colour),
         "texture": m.texture,
@@ -28,7 +28,19 @@ pub(crate) fn spec_json(m: &MaterialSpec) -> Value {
         "metalness": m.metalness,
         "transparency": m.transparency,
         "pattern": pattern,
-    })
+    });
+    for (kind, key) in m.maps.entries() {
+        if let Some(key) = key {
+            out[kind] = json!(key);
+        }
+    }
+    if m.maps.normal_map.is_some() {
+        out["normalStyle"] = json!(if m.maps.normal_down { "directx" } else { "opengl" });
+    }
+    if m.maps.grain_up {
+        out["grain"] = json!("up");
+    }
+    out
 }
 
 fn row(id: &str, m: &MaterialSpec) -> Value {

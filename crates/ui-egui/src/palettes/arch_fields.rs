@@ -6,12 +6,12 @@
 use cadcraft_doc::Handle;
 use cadcraft_doc::arch::opening_type::DoorOperation;
 use cadcraft_doc::arch::{
-    ArchModel, DoorFunction, DoorHandle, DoorHardware, ElectricalKind, Finish, FixtureKind, OpeningKind, arch_handle, backsplash_handle,
-    backsplash_label, beam_handle, beam_label, cabinet_handle, cabinet_label, countertop_handle, countertop_label, electrical_handle,
-    electrical_label, fixture_handle, fixture_label, foundation_handle, foundation_label, furnishing_handle, furnishing_label, light_handle,
-    light_label, molding_line_handle, molding_line_label, opening_handle, opening_label, plant_handle, plant_label, post_handle, post_label,
-    railing_handle, railing_label, roof_handle, roof_label, room_handle, room_label, soffit_handle, soffit_label, stair_handle, stair_label,
-    tray_handle, tray_label, wall_label,
+    ArchModel, DoorFunction, DoorHandle, DoorHardware, Dormer, DormerKind, ElectricalKind, Finish, FixtureKind, OpeningKind, arch_handle,
+    backsplash_handle, backsplash_label, beam_handle, beam_label, cabinet_handle, cabinet_label, countertop_handle, countertop_label, dormer_handle,
+    dormer_label, electrical_handle, electrical_label, fixture_handle, fixture_label, foundation_handle, foundation_label, furnishing_handle,
+    furnishing_label, light_handle, light_label, molding_line_handle, molding_line_label, opening_handle, opening_label, plant_handle, plant_label,
+    post_handle, post_label, railing_handle, railing_label, roof_handle, roof_label, room_handle, room_label, soffit_handle, soffit_label,
+    stair_handle, stair_label, tray_handle, tray_label, wall_label,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -145,6 +145,11 @@ const TRAY: &[Spec] = &[("inset", "Inset", "inset", Length), ("depth", "Depth", 
 const SOFFIT: &[Spec] = &[("bottom", "Bottom", "bottom", Length), ("depth", "Depth", "depth", Length), ("material", "Material", "material", Text)];
 const POST: &[Spec] = &[("size", "Size", "size", Length), ("height", "Height", "height", Length), ("material", "Material", "material", Text)];
 const BEAM: &[Spec] = &[("width", "Width", "width", Length), ("depth", "Depth", "depth", Length), ("material", "Material", "material", Text)];
+const DORMER: &[Spec] = &[
+    ("overhang", "Overhang", "overhang", Length),
+    ("windowWidth", "Window width", "window_width", Length),
+    ("windowHeight", "Window height", "window_height", Length),
+];
 const MOLDING: &[Spec] =
     &[("elevation", "Elevation", "elevation", Length), ("inset", "Inset", "inset", Length), ("closed", "Closed", "closed", Bool)];
 const FURNISHING: &[Spec] = &[("elevation", "Elevation", "elevation", Length)];
@@ -318,6 +323,58 @@ fn shape_rows(s: &cadcraft_doc::arch::Stair) -> Vec<ArchField> {
     rows
 }
 
+/// An automatic roof's style and the settings that style has.
+fn style_rows(model: &ArchModel, r: &cadcraft_doc::arch::Roof) -> Vec<ArchField> {
+    use cadcraft_doc::arch::RoofStyle as S;
+    const STYLES: &[&str] = &["hip", "gable", "shed", "flat", "gambrel", "mansard", "dutchGable", "halfHip", "arched", "curved"];
+    let shape = &r.shape;
+    let row = |key, label, value, input| ArchField { key, label, value, input, command: Some("roof.edit") };
+    let mut rows = vec![row("style", "Roof style", json!(shape.style.key()), Choice(STYLES))];
+    if matches!(shape.style, S::Shed | S::Flat) {
+        let walls = model.walls.iter().filter(|w| w.exterior && w.base_level == r.level).map(|w| wall_label(w.id)).collect();
+        rows.push(row("lowWall", "Low wall", json!(shape.low_wall.map(wall_label)), Input::ChoiceDynamic(walls)));
+    }
+    if shape.style == S::Flat {
+        rows.push(row("fall", "Fall", json!(shape.fall.unwrap_or(cadcraft_doc::arch::FLAT_ROOF_FALL)), Number));
+        rows.push(row("parapet", "Parapet height", json!(shape.parapet.map_or(0.0, |p| p.height)), Length));
+        if let Some(p) = shape.parapet {
+            rows.push(row("parapetCap", "Parapet cap", json!(p.cap), Length));
+        }
+    }
+    if matches!(shape.style, S::Gambrel | S::Mansard) {
+        rows.push(row("upperRise", "Upper pitch rise", json!(shape.upper_rise), Number));
+    }
+    if matches!(shape.style, S::Gambrel | S::Mansard | S::DutchGable | S::HalfHip) {
+        rows.push(row("breakHeight", "Slope changes at", json!(shape.break_height), Length));
+    }
+    if matches!(shape.style, S::Arched | S::Curved) {
+        rows.push(row("rise", "Rise to ridge", json!(shape.rise), Length));
+    }
+    let trim = &r.trim;
+    rows.push(row("returns", "Roof returns", json!(trim.returns), Length));
+    rows.push(row("rafterTails", "Rafter tail spacing", json!(trim.tails), Length));
+    rows.push(row("gableTrim", "Gable timber", json!(trim.gable.key()), Choice(&["none", "beams", "truss"])));
+    rows.push(row("gutters", "Gutters", json!(trim.gutters), Bool));
+    rows
+}
+
+/// A dormer's kind and the sizes that kind has; a skylight's width and length.
+fn dormer_rows(d: &Dormer) -> Vec<ArchField> {
+    let command = Some("dormer.edit");
+    if d.kind == DormerKind::Skylight {
+        return fields(d, &[("width", "Width", "width", Length), ("length", "Length", "window_height", Length)], command);
+    }
+    let mut rows = fields(d, &[("kind", "Kind", "kind", Choice(&["gable", "hip", "shed", "arched", "eyebrow"]))], command);
+    rows.extend(fields(d, &[("width", "Width", "width", Length)], command));
+    if d.kind != DormerKind::Eyebrow {
+        rows.extend(fields(d, &[("wallHeight", "Wall height", "wall_height", Length)], command));
+    }
+    let slope = if d.kind.is_curved() { ("rise", "Rise", "rise", Length) } else { ("pitch", "Pitch rise", "pitch", Number) };
+    rows.extend(fields(d, &[slope], command));
+    rows.extend(fields(d, DORMER, command));
+    rows
+}
+
 /// The object `h` names in `model` with its own fields, or `None` when `h` is no arch object
 /// (or one the Properties palette has no rows for).
 pub(super) fn describe(model: &ArchModel, h: Handle) -> Option<ArchObject> {
@@ -326,6 +383,12 @@ pub(super) fn describe(model: &ArchModel, h: Handle) -> Option<ArchObject> {
         let mut f = fields(w, WALL, Some("wall.edit"));
         if let Some(field) = f.iter_mut().find(|field| field.key == "gable") {
             field.command = Some("wall.gable");
+        }
+        if w.exterior && !w.divider {
+            let ends = Choice(&["auto", "hip", "gable", "shed", "dutchGable", "halfHip"]);
+            let command = Some("wall.roof");
+            f.push(ArchField { key: "roof", label: "Roof at this wall", value: json!(w.roof_directive.key()), input: ends, command });
+            f.push(ArchField { key: "pitch", label: "Roof pitch at this wall", value: json!(w.roof_pitch), input: Number, command });
         }
         // A room divider has no type.
         if !w.divider {
@@ -337,6 +400,7 @@ pub(super) fn describe(model: &ArchModel, h: Handle) -> Option<ArchObject> {
                 command: Some("wall.edit"),
             });
         }
+        f.extend(super::timber_fields::wall_rows(w));
         return make("Wall", wall_label(w.id), f);
     }
     if let Some(o) = model.openings.iter().find(|o| opening_handle(o.id) == h) {
@@ -352,6 +416,7 @@ pub(super) fn describe(model: &ArchModel, h: Handle) -> Option<ArchObject> {
         if o.kind == OpeningKind::Door && o.door_type().is_some_and(|d| d.operation == DoorOperation::Swing) {
             f.extend(door_hardware_rows(o));
         }
+        f.extend(super::timber_fields::opening_rows(o));
         return make(title, opening_label(o.id), f);
     }
     if let Some(r) = model.rooms.iter().find(|r| room_handle(r.id) == h) {
@@ -371,10 +436,15 @@ pub(super) fn describe(model: &ArchModel, h: Handle) -> Option<ArchObject> {
             command: Some("material"),
         });
 
+        f.extend(super::timber_fields::room_rows(r));
         return make("Room", room_label(r.id), f);
     }
     if let Some(r) = model.roofs.iter().find(|r| roof_handle(r.id) == h) {
-        return make("Roof", roof_label(r.id), fields(r, ROOF, None));
+        // A roof drawn or edited by hand has no walls to be made from again.
+        let command = (!r.manual && !r.hand_edited).then_some("roof.edit");
+        let mut rows = if command.is_some() { style_rows(model, r) } else { Vec::new() };
+        rows.extend(fields(r, ROOF, command));
+        return make("Roof", roof_label(r.id), rows);
     }
     if let Some(s) = model.stairs.iter().find(|s| stair_handle(s.id) == h) {
         let mut f = shape_rows(s);
@@ -455,10 +525,18 @@ pub(super) fn describe(model: &ArchModel, h: Handle) -> Option<ArchObject> {
         return make("Soffit", soffit_label(s.id), fields(s, SOFFIT, Some("soffit.edit")));
     }
     if let Some(p) = model.posts.iter().find(|p| post_handle(p.id) == h) {
-        return make("Post", post_label(p.id), fields(p, POST, Some("post.edit")));
+        let mut rows = fields(p, POST, Some("post.edit"));
+        rows.extend(super::timber_fields::post_rows(p));
+        return make("Post", post_label(p.id), rows);
     }
     if let Some(b) = model.beams.iter().find(|b| beam_handle(b.id) == h) {
-        return make("Beam", beam_label(b.id), fields(b, BEAM, Some("beam.edit")));
+        let mut rows = fields(b, BEAM, Some("beam.edit"));
+        rows.extend(super::timber_fields::beam_rows(b));
+        return make("Beam", beam_label(b.id), rows);
+    }
+    if let Some(d) = model.dormers.iter().find(|d| dormer_handle(d.id) == h) {
+        let title = if d.kind == DormerKind::Skylight { "Skylight" } else { "Dormer" };
+        return make(title, dormer_label(d.id), dormer_rows(d));
     }
     if let Some(m) = model.molding_lines.iter().find(|m| molding_line_handle(m.id) == h) {
         return make("Molding Line", molding_line_label(m.id), fields(m, MOLDING, Some("moldingline.edit")));
@@ -499,6 +577,9 @@ pub(super) fn edit_call(obj: &ArchObject, key: &str, value: Value) -> Option<(&'
     if cmd == "wall.gable" {
         return Some((cmd, json!({ "wall": obj.id, "gable": value })));
     }
+    if cmd == "wall.roof" {
+        return Some((cmd, json!({ "wall": obj.id, key: value })));
+    }
     if cmd == "material" && key == "floorFinish" {
         // `material` takes the target as its key (`rooms`: the ids) and the finish name.
         return Some((cmd, json!({ "rooms": [obj.id], "finish": value })));
@@ -512,7 +593,9 @@ pub(super) fn edit_call(obj: &ArchObject, key: &str, value: Value) -> Option<(&'
         payload.insert(key.to_string(), whole_number(value.clone()));
         return Some((cmd, json!({ "id": obj.id, "hardware": Value::Object(payload) })));
     }
-    Some((cmd, json!({ "id": obj.id, key: value })))
+    // A key may name its part before a colon.
+    let param = key.rsplit(':').next().unwrap_or(key);
+    Some((cmd, json!({ "id": obj.id, param: value })))
 }
 
 /// Draws `obj`'s rows; returns the command call an edit made.
@@ -617,7 +700,8 @@ mod tests {
         for key in ["handle", "function", "deadbolt", "hinges", "finish"] {
             assert!(door.fields.iter().any(|f| f.key == key), "{key} is a hardware row of a hinged door");
         }
-        assert!(door.fields.iter().all(|f| f.command == Some("opening.edit")));
+        // The rows of its trim and frame name their part before a colon and have commands of their own.
+        assert!(door.fields.iter().filter(|f| !f.key.contains(':')).all(|f| f.command == Some("opening.edit")));
 
         let window = object(&app, cadcraft_doc::arch::opening_handle(ArchId(1)));
         assert_eq!(window.title, "Window");
@@ -889,7 +973,7 @@ mod tests {
         assert_eq!(obj.title, "Wall");
         assert_eq!(obj.id, "w0");
         let editable: Vec<&str> = obj.fields.iter().filter_map(|f| f.command.map(|_| f.key)).collect();
-        assert_eq!(editable, ["thickness", "height", "exterior", "toCeiling", "gable", "type"]);
+        assert_eq!(editable, ["thickness", "height", "exterior", "toCeiling", "gable", "roof", "pitch", "type", "trim:style", "cast:style"]);
         for f in obj.fields.iter().filter(|f| f.command.is_none()) {
             assert!(edit_call(&obj, f.key, json!(1)).is_none(), "the read-only row {} queues nothing", f.key);
         }

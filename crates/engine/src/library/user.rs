@@ -485,7 +485,11 @@ pub(crate) fn place_group(s: &mut Session, item: &ItemRecord, at: Vec2, rotation
         return Err(EngineError::Other(format!("user item `{}` has no objects", item.id)));
     }
 
-    Ok(json!({ "furnishings": furnishings, "cabinets": cabinets, "fixtures": fixtures, "handles": handles }))
+    let mut out = json!({ "furnishings": furnishings, "cabinets": cabinets, "fixtures": fixtures, "handles": handles });
+    if let Some(note) = doc.arch.fit_images(cadcraft_doc::arch::MAX_IMAGE_FILES_BYTES) {
+        out["note"] = json!(note);
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

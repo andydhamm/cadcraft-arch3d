@@ -124,7 +124,9 @@ pub(crate) fn listing(lib: &Library, q: &Query) -> Value {
 fn surface_exists(m: &ArchModel, s: &Surface) -> bool {
     match s {
         Surface::WallSide { wall, .. } => m.wall(*wall).is_some(),
-        Surface::RoomFloor(r) | Surface::RoomCeiling(r) => m.room(*r).is_some(),
+        Surface::RoomFloor(r) | Surface::RoomCeiling(r) | Surface::RoomMolding { room: r, .. } => m.room(*r).is_some(),
+        Surface::MoldingLine(l) => m.molding_line(*l).is_some(),
+        Surface::Casing(o) => m.openings.iter().any(|x| x.id == *o),
         Surface::Roof(r) => m.roof(*r).is_some(),
         Surface::Cabinet { cabinet, .. } => m.cabinets.iter().any(|c| c.id == *cabinet),
         Surface::Fixture(f) => m.fixtures.iter().any(|x| x.id == *f),

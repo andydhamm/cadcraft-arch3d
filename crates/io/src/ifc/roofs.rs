@@ -42,7 +42,69 @@ pub(super) fn emit(ctx: &mut Ctx) {
                 parts.push(part(ctx, "IfcCovering", &format!("{kind}/{n}"), &format!("roof-r{n}-{kind}"), slot, z0, &meshes, "CLADDING"));
             }
         }
+        // Parapets and the upright gables of a Dutch gable, then the parapets' capping.
+        let parapet = ctx.model.roof(id).is_some_and(|r| r.shape.parapet.is_some());
+        for (i, mesh) in ctx.pieces.get("roofwall", id).to_vec().into_iter().enumerate() {
+            let kind = if parapet { "PARAPET" } else { "NOTDEFINED" };
+            parts.push(part(ctx, "IfcWall", &format!("roofwall/{n}/{i}"), &format!("roof-r{n}-wall-{i}"), slot, z0, &[mesh], kind));
+        }
+        let caps = ctx.pieces.get("roofcap", id).to_vec();
+        if !caps.is_empty() {
+            parts.push(part(ctx, "IfcCovering", &format!("roofcap/{n}"), &format!("roof-r{n}-cap"), slot, z0, &caps, "CLADDING"));
+        }
+        for (i, mesh) in ctx.pieces.get("rooftrim", id).to_vec().into_iter().enumerate() {
+            let name = format!("roof-r{n}-{}", mesh.material.trim_start_matches("fascia-"));
+            parts.push(part(ctx, "IfcMember", &format!("rooftrim/{n}/{i}"), &name, slot, z0, &[mesh], "NOTDEFINED"));
+        }
+        for (i, mesh) in ctx.pieces.get("roofframe", id).to_vec().into_iter().enumerate() {
+            let name = crate::glb::board_name(&mesh.material, id).unwrap_or_default();
+            // The pieces beside a skylight are doubled rafters, not studs.
+            let ty = Some(super::boards::member_type(&mesh.material)).filter(|t| *t != "STUD").unwrap_or("RAFTER");
+            parts.push(part(ctx, "IfcMember", &format!("roofframe/{n}/{i}"), &name, slot, z0, &[mesh], ty));
+        }
         ctx.rel("IfcRelAggregates", &format!("rel/aggregates/roof/{n}"), vec![P::Ref(roof), P::refs(&parts)]);
+    }
+    dormers(ctx);
+}
+
+/// One `IfcRoof` (key `dormer/<n>`, name `dormer-dm<n>`) per dormer that stands, aggregating its roof
+/// (`IfcSlab`), its walls (`IfcWall`) and its window (`IfcWindow`); a skylight is an `IfcWindow` of its own.
+fn dormers(ctx: &mut Ctx) {
+    let model = ctx.model;
+    for d in &model.dormers {
+        let n = d.id.0;
+        let slot = ctx.storey_for(d.level);
+        let z0 = ctx.storeys.get(slot).map_or(0.0, |s| s.elevation);
+        let [roof, walls, window] = ["dormerroof", "dormerwall", "dormerwindow"].map(|k| ctx.pieces.get(k, d.id).to_vec());
+        let size = |ctx: &mut Ctx, name: &str, key: &str, meshes: &[&cadcraft_arch3d::Mesh], contained: bool| {
+            let numbers = [P::Null, P::Real(d.window_height), P::Real(if d.kind.key() == "skylight" { d.width } else { d.window_width })];
+            let mut tail: Vec<P> = numbers.to_vec();
+            tail.extend([P::Enum(if contained { "SKYLIGHT" } else { "WINDOW" }), P::Enum("NOTDEFINED"), P::Null]);
+            if contained {
+                return ctx.element("IfcWindow", key, name, slot, meshes, tail);
+            }
+            let placement = ctx.placement_in_storey(slot);
+            let body = ctx.body(meshes, z0).map_or(P::Null, P::Ref);
+            let mut params = vec![P::str(global_id(key)), P::Null, P::str(name), P::Null, P::Null, P::Ref(placement), body];
+            params.extend(tail);
+            ctx.w.add("IfcWindow", params)
+        };
+        if roof.is_empty() {
+            if !window.is_empty() {
+                size(ctx, &format!("skylight-dm{n}"), &format!("dormer/{n}"), &window, true);
+            }
+            continue;
+        }
+        let whole = ctx.element("IfcRoof", &format!("dormer/{n}"), &format!("dormer-dm{n}"), slot, &[], vec![P::Null, P::Enum("NOTDEFINED")]);
+        let mut parts = vec![part(ctx, "IfcSlab", &format!("dormerroof/{n}"), &format!("dormer-dm{n}-roof"), slot, z0, &roof, "ROOF")];
+        for (i, mesh) in walls.into_iter().enumerate() {
+            let (key, name) = (format!("dormerwall/{n}/{i}"), format!("dormer-dm{n}-wall-{i}"));
+            parts.push(part(ctx, "IfcWall", &key, &name, slot, z0, &[mesh], "SOLIDWALL"));
+        }
+        if !window.is_empty() {
+            parts.push(size(ctx, &format!("dormer-dm{n}-window"), &format!("dormerwindow/{n}"), &window, false));
+        }
+        ctx.rel("IfcRelAggregates", &format!("rel/aggregates/dormer/{n}"), vec![P::Ref(whole), P::refs(&parts)]);
     }
 }
 
@@ -83,6 +145,24 @@ mod tests {
         roof.planes.push(plane(8.0, 4.0));
         m.push_roof(roof);
         write_model(&m, &Scene3d::build(&m), &IfcOptions::default())
+    }
+
+    #[test]
+    fn a_dormer_is_a_roof_with_its_walls_and_window() {
+        use cadcraft_doc::arch::{Dormer, DormerKind};
+        let mut m = ArchModel::default();
+        let long = RoofPlane { slope: 1.0, overhang: 0.0, ..plane(0.0, 6.0) };
+        m.push_roof(Roof { planes: vec![long], fascia: false, soffit: false, ..Roof::default() });
+        m.push_dormer(Dormer { at: Vec2::new(3.0, 1.0), ..Dormer::default() });
+        m.push_dormer(Dormer { at: Vec2::new(8.0, 1.0), ..Dormer::of(DormerKind::Skylight) });
+        let scene = Scene3d::build(&m);
+        let text = write_model(&m, &scene, &IfcOptions::default());
+        assert_eq!((text.matches("=IFCROOF(").count(), text.matches("=IFCWALL(").count(), text.matches("=IFCWINDOW(").count()), (2, 3, 2), "{text}");
+        assert!(text.contains(",.SKYLIGHT.,.NOTDEFINED.,$);") && text.contains(",.WINDOW.,.NOTDEFINED.,$);"), "{text}");
+        let names = crate::glb::node_names(&scene);
+        for name in ["dormer-dm0", "dormer-dm0-wall-2", "dormer-dm0-glass", "dormer-dm1-frame"] {
+            assert!(names.iter().any(|n| n == name), "{name}: {names:?}");
+        }
     }
 
     #[test]

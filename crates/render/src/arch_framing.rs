@@ -1,4 +1,4 @@
-//! Posts and beams in the plan: each post's cross-section filled (`S-COLS`), each beam's
+//! Posts and beams in the plan: each post's shafts filled inside its pier (`S-COLS`), each beam's
 //! footprint dashed (`S-BEAM`), tagged with their handles.
 
 use cadcraft_color::Color;
@@ -37,13 +37,18 @@ pub(crate) fn push_framing(d: &Drawing, list: &mut DisplayList, plotting: bool) 
         }
         let ink = ink_of(d, &p.layer);
         let transparency = layer_transparency(d, &p.layer);
-        let ring = p.outline();
-        push_fill(list, post_handle(p.id), &ink, &ring, transparency);
-        let mut closed = ring;
-        if let Some(first) = closed.first().copied() {
-            closed.push(first);
+        // A pier is drawn as its outline round the filled shafts.
+        let open = usize::from(p.parts.pier.is_some());
+        for (i, ring) in p.plan_rings().into_iter().enumerate() {
+            if i >= open {
+                push_fill(list, post_handle(p.id), &ink, &ring, transparency);
+            }
+            let mut closed = ring;
+            if let Some(first) = closed.first().copied() {
+                closed.push(first);
+            }
+            push_polyline_with_transparency(list, post_handle(p.id), &ink, &closed, transparency);
         }
-        push_polyline_with_transparency(list, post_handle(p.id), &ink, &closed, transparency);
     }
 }
 

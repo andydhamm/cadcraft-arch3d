@@ -26,6 +26,8 @@ pub enum PlanLineKind {
     Hip,
     Valley,
     GableEnd,
+    /// The slope of a gambrel or mansard roof changes here.
+    Knee,
     Eave,
     Rake,
     SlopeArrow,
@@ -49,6 +51,7 @@ impl PlanLineKind {
             PlanLineKind::Hip => "hip",
             PlanLineKind::Valley => "valley",
             PlanLineKind::GableEnd => "gableEnd",
+            PlanLineKind::Knee => "knee",
             PlanLineKind::Eave => "eave",
             PlanLineKind::Rake => "rake",
             PlanLineKind::SlopeArrow => "slopeArrow",

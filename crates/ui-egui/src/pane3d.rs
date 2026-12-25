@@ -2737,6 +2737,10 @@ pub fn surface_of(
         match s {
             Surface::Countertop(c) if model.countertop(c).is_some() => return Some(s),
             Surface::Backsplash(b) if model.backsplash(b).is_some() => return Some(s),
+            Surface::Cabinet { cabinet, .. } if model.cabinets.iter().any(|c| c.id == cabinet) => return Some(s),
+            Surface::RoomMolding { room, .. } if model.room(room).is_some() => return Some(s),
+            Surface::MoldingLine(l) if model.molding_line(l).is_some() => return Some(s),
+            Surface::Casing(o) if model.openings.iter().any(|x| x.id == o) => return Some(s),
             _ => {}
         }
     }
@@ -2746,7 +2750,19 @@ pub fn surface_of(
     if material == "backsplash" {
         return model.backsplash(object).map(|_| Surface::Backsplash(object));
     }
-    if material == "glass-wall" || material.starts_with("molding-") {
+    if let Some(rest) = material.strip_prefix("molding-room-") {
+        let kind = rest.split('-').next().and_then(cadcraft_doc::arch::MoldingKind::parse)?;
+        return model.room(object).map(|_| Surface::RoomMolding { room: object, kind });
+    }
+    if material == "molding-line" {
+        return model.molding_line(object).map(|_| Surface::MoldingLine(object));
+    }
+    if part == "casing" {
+        return model.openings.iter().find(|o| o.id == object).map(|_| Surface::Casing(object));
+    }
+    // Boards and framing carry a material of their own, not the paint of what stands behind them.
+    let boards = ["molding-", "wall-trim", "frame-", "wainscot", "ceiling-beam"];
+    if material == "glass-wall" || boards.iter().any(|b| material.starts_with(b)) {
         return None;
     }
     match part {
@@ -2771,6 +2787,12 @@ pub fn surface_of(
                 CabinetPart::Front
             } else if material == "counter" || material.starts_with("counter-") {
                 CabinetPart::Counter
+            } else if material == "cabinet-crown" {
+                CabinetPart::Crown
+            } else if material == "cabinet-lightrail" {
+                CabinetPart::LightRail
+            } else if material == "cabinet-frame" {
+                CabinetPart::Frame
             } else {
                 CabinetPart::Carcass
             };
@@ -2885,6 +2907,26 @@ mod tests {
         assert_eq!(surface_of(&m, cadcraft_doc::ArchId(9), "backsplash", "backsplash", n), None);
         assert_eq!(surface_of(&m, ct, "glass", "glass-wall", n), None);
         assert_eq!(surface_of(&m, ct, "molding", "molding-room-base-0", n), None);
+    }
+
+    /// Boards carry a material of their own: a click on one never paints the wall or the ceiling behind it. The skin
+    /// of a cast wall is the wall's side.
+    #[test]
+    fn a_click_on_a_board_paints_nothing_behind_it() {
+        use cadcraft_doc::arch::{Side, Surface};
+        let model = single_wall();
+        let w = model.walls[0].id;
+        let left = [0.0, 1.0, 0.0];
+        for board in ["wall-trim-frieze", "wall-trim-base:finish:brick", "frame-stud", "frame-plate:finish:wood", "wainscot-panel"] {
+            assert_eq!(surface_of(&model, w, "wall", board, left), None, "{board}");
+        }
+        assert_eq!(surface_of(&model, w, "wall", "wall-cast:finish:concrete", left), Some(Surface::WallSide { wall: w, side: Side::Left }));
+        let mut m = cadcraft_doc::ArchModel::default();
+        let room = m.push_room(Default::default());
+        assert_eq!(surface_of(&m, room, "ceiling", "ceiling-beam:finish:wood", [0.0, 0.0, -1.0]), None);
+        assert_eq!(surface_of(&m, room, "ceiling", "ceiling-beam-molding", [0.0, 0.0, -1.0]), None);
+        assert_eq!(surface_of(&m, room, "floor", "frame-joist", [0.0, 0.0, 1.0]), None);
+        assert!(surface_of(&m, room, "ceiling", "ceiling", [0.0, 0.0, -1.0]).is_some());
     }
 
     #[test]

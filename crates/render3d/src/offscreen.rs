@@ -374,7 +374,7 @@ impl Offscreen {
             // The texture array follows the scene's texture keys; the draws' layers index into it.
             self.gpu.prepare_textures(&self.device, &self.queue, scene);
             // The ground quad, then the horizon plane (never in `scene.meshes`), are extra draws.
-            let uploaded = if ground || scene.horizon.is_some() {
+            let mut uploaded = if ground || scene.horizon.is_some() {
                 let mut extended = scene.clone();
                 if ground {
                     extended.meshes.push(crate::shadow::ground_mesh(&scene.bounds));
@@ -386,6 +386,7 @@ impl Offscreen {
             } else {
                 upload(&self.device, scene)
             };
+            uploaded.holes = crate::shadow::Holes::of(&self.device, &self.gpu, &uploaded.draws);
             self.meshes = Some(((scene_key, ground), uploaded));
             self.uploads += 1;
         }
@@ -781,6 +782,11 @@ impl Offscreen {
         let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("render3d") });
         self.encode_with(&mut encoder, scene, scene_key, camera, light, opts);
         self.queue.submit([encoder.finish()]);
+    }
+
+    /// What a render says when the scene's images are drawn smaller than they are for want of memory.
+    pub fn texture_note(&self) -> Option<&str> {
+        self.gpu.texture_note()
     }
 
     /// Read the colour target back as tight RGBA8 rows (sRGB-encoded, as stored). Waits at

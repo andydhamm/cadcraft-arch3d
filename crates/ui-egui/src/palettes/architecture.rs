@@ -13,6 +13,8 @@ pub const ARCHITECTURE: &[(&str, &[Tool], &[Tool])] = &[
             (Icon::ArchDetect, "archdetect", "Detect from Linework"),
             (Icon::ArchPost, "post", "Post"),
             (Icon::ArchBeam, "beam", "Beam"),
+            (Icon::ArchSplit, "wall.trim", "Exterior Trim"),
+            (Icon::ArchWall, "framing", "Show Framing"),
         ],
     ),
     (
@@ -23,7 +25,12 @@ pub const ARCHITECTURE: &[(&str, &[Tool], &[Tool])] = &[
             (Icon::ArchGarage, "garagedoor", "Garage Door"),
             (Icon::ArchCased, "casedopening", "Cased Opening"),
         ],
-        &[(Icon::ArchOpening, "opening.edit", "Edit Opening"), (Icon::ArchMove, "arch.opening.move", "Move Opening")],
+        &[
+            (Icon::ArchOpening, "opening.edit", "Edit Opening"),
+            (Icon::ArchMove, "arch.opening.move", "Move Opening"),
+            (Icon::ArchCased, "opening.trim", "Door and Window Trim"),
+            (Icon::ArchWindow, "opening.frame", "Window Frame"),
+        ],
     ),
     (
         "Rooms and Levels",
@@ -33,15 +40,26 @@ pub const ARCHITECTURE: &[(&str, &[Tool], &[Tool])] = &[
             (Icon::ArchLabel, "room.label", "Room Label"),
             (Icon::ArchLevels, "level.show", "Show Level"),
             (Icon::ArchMolding, "room.moldings", "Room Moldings"),
+            (Icon::ArchMolding, "room.wainscot", "Wainscot"),
         ],
     ),
     ("Stairs and Railings", &[(Icon::ArchStair, "stair", "Stair"), (Icon::ArchRailing, "railing", "Railing")], &[]),
     (
         "Roof and Ceilings",
         &[(Icon::ArchRoof, "roofauto", "Roof Automatic"), (Icon::ArchRoof, "roofplane", "Roof Plane")],
-        &[(Icon::ArchCeiling, "tray", "Tray Ceiling"), (Icon::ArchSoffit, "soffit", "Soffit")],
+        &[
+            (Icon::ArchCeiling, "tray", "Tray Ceiling"),
+            (Icon::ArchSoffit, "soffit", "Soffit"),
+            (Icon::ArchBeam, "room.beams", "Ceiling Beams"),
+            (Icon::ArchDormer, "dormer", "Dormer"),
+            (Icon::ArchSkylight, "skylight", "Skylight"),
+        ],
     ),
-    ("Foundation and Deck", &[(Icon::ArchFoundation, "foundation", "Foundation"), (Icon::ArchDeck, "deck", "Deck")], &[]),
+    (
+        "Foundation and Deck",
+        &[(Icon::ArchFoundation, "foundation", "Foundation"), (Icon::ArchDeck, "deck", "Deck")],
+        &[(Icon::ArchWall, "wall.cast", "Cast Concrete Wall"), (Icon::ArchSoffit, "canopy", "Canopy")],
+    ),
     (
         "Kitchen and Bath",
         &[(Icon::ArchCabinet, "cabinet", "Cabinet"), (Icon::ArchCountertop, "countertop", "Countertop"), (Icon::ArchFixture, "fixture", "Fixture")],

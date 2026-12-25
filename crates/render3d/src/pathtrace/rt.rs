@@ -1,7 +1,7 @@
 //! Ray-query acceleration structure build (BLAS + TLAS) for the [`PathOptions::rt`] traversal.
 
 use super::device::ComputeGpu;
-use super::scene_gpu::GpuScene;
+use super::scene_gpu::{GpuScene, MAT_CUTOUT};
 
 use wgpu::util::DeviceExt;
 
@@ -24,20 +24,24 @@ impl RqBuild {
         }
         let d = &gpu.device;
 
-        // Three vertices per triangle (v0, v0 + e1, v0 + e2), unindexed.
-        let mut positions: Vec<f32> = Vec::with_capacity(scene.tris.len().checked_mul(9)?);
-        for tri in &scene.tris {
-            for k in 0..3 {
-                for a in 0..3 {
-                    let v = match k {
-                        0 => tri.v0[a],
-                        1 => tri.v0[a] + tri.e1[a],
-                        _ => tri.v0[a] + tri.e2[a],
-                    };
-                    if !v.is_finite() {
-                        return None;
+        // Three vertices per triangle (v0, v0 + e1, v0 + e2), unindexed. A scene with holes has two
+        // geometries of every triangle, so a primitive index is always the triangle's: the first,
+        // opaque, has the triangles with holes shrunk to a point no ray hits, the second, which asks
+        // the shader, the others.
+        let holes = scene.tris.iter().any(|t| t.flags & MAT_CUTOUT != 0);
+        let mut positions: Vec<f32> = Vec::with_capacity(scene.tris.len().checked_mul(if holes { 18 } else { 9 })?);
+        for with_holes in [false, true].into_iter().take(1 + usize::from(holes)) {
+            for tri in &scene.tris {
+                let shown = (tri.flags & MAT_CUTOUT != 0) == with_holes;
+                let zero = [0.0; 3];
+                for edge in [&zero, &tri.e1, &tri.e2].map(|e| if shown { e } else { &zero }) {
+                    for a in 0..3 {
+                        let v = tri.v0[a] + edge[a];
+                        if !v.is_finite() {
+                            return None;
+                        }
+                        positions.push(v);
                     }
-                    positions.push(v);
                 }
             }
         }
@@ -49,20 +53,24 @@ impl RqBuild {
             usage: wgpu::BufferUsages::BLAS_INPUT | wgpu::BufferUsages::STORAGE,
         });
 
-        let size = wgpu::BlasTriangleGeometrySizeDescriptor {
+        let size = |flags| wgpu::BlasTriangleGeometrySizeDescriptor {
             vertex_format: wgpu::VertexFormat::Float32x3,
             vertex_count,
             index_format: None,
             index_count: None,
-            flags: wgpu::AccelerationStructureGeometryFlags::OPAQUE,
+            flags,
         };
+        let mut sizes = vec![size(wgpu::AccelerationStructureGeometryFlags::OPAQUE)];
+        if holes {
+            sizes.push(size(wgpu::AccelerationStructureGeometryFlags::empty()));
+        }
         let blas = d.create_blas(
             &wgpu::CreateBlasDescriptor {
                 label: Some("pt rq blas"),
                 flags: wgpu::AccelerationStructureFlags::PREFER_FAST_TRACE,
                 update_mode: wgpu::AccelerationStructureUpdateMode::Build,
             },
-            wgpu::BlasGeometrySizeDescriptors::Triangles { descriptors: vec![size.clone()] },
+            wgpu::BlasGeometrySizeDescriptors::Triangles { descriptors: sizes.clone() },
         );
         let mut tlas = d.create_tlas(&wgpu::CreateTlasDescriptor {
             label: Some("pt rq tlas"),
@@ -74,16 +82,22 @@ impl RqBuild {
 
         let entry = wgpu::BlasBuildEntry {
             blas: &blas,
-            geometry: wgpu::BlasGeometries::TriangleGeometries(vec![wgpu::BlasTriangleGeometry {
-                size: &size,
-                vertex_buffer: &vertex_buffer,
-                first_vertex: 0,
-                vertex_stride: 12,
-                index_buffer: None,
-                first_index: None,
-                transform_buffer: None,
-                transform_buffer_offset: None,
-            }]),
+            geometry: wgpu::BlasGeometries::TriangleGeometries(
+                sizes
+                    .iter()
+                    .zip([0, vertex_count])
+                    .map(|(size, first_vertex)| wgpu::BlasTriangleGeometry {
+                        size,
+                        vertex_buffer: &vertex_buffer,
+                        first_vertex,
+                        vertex_stride: 12,
+                        index_buffer: None,
+                        first_index: None,
+                        transform_buffer: None,
+                        transform_buffer_offset: None,
+                    })
+                    .collect(),
+            ),
         };
         let mut enc = d.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("pt rq build") });
         enc.build_acceleration_structures([&entry], [&tlas]);

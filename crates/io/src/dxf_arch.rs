@@ -59,11 +59,13 @@ pub(crate) const ARCH_SECT_MCUT_LAYER: &str = "A-SECT-MCUT";
 /// Layer for generated dimension linework and text.
 pub(crate) const ARCH_ANNO_DIMS_LAYER: &str = "A-ANNO-DIMS";
 
-/// Rejects payloads larger than this before they are even parsed: the limit every CADCraft XRECORD reader shares
-/// (`xrecord_text` stops collecting there too). A furnished drawing carries its symbols' meshes and library images
-/// here, so the payload grows with what is placed; the phase-14 demo house wrote 9.6 MB, and the 8 MiB this used to be
-/// reopened it with no architectural model at all.
-const MAX_ARCH_PAYLOAD: usize = crate::dxf_ext::MAX_PAYLOAD;
+/// Rejects payloads larger than this before they are even parsed. A furnished drawing carries its symbols' meshes and
+/// the pictures of its materials and symbols here: the pictures alone may take 171 MiB of text
+/// ([`cadcraft_doc::arch::MAX_IMAGE_FILES_BYTES`]). [`arch_text`] never writes a longer one.
+pub(crate) const MAX_ARCH_PAYLOAD: usize = 512 << 20;
+
+/// The longest text [`arch_text`] writes: the reader counts a little more once it is escaped.
+const MAX_ARCH_TEXT: usize = MAX_ARCH_PAYLOAD / 16 * 15;
 
 /// The record serialized into the `CADCRAFT_ARCH` XRECORD.
 ///
@@ -97,13 +99,52 @@ fn camera_ok(c: &cadcraft_doc::arch::Camera3d, top: bool) -> bool {
 /// (nothing to write); otherwise the escaped, chunked payload, exactly like
 /// [`dxf_ext::constraint_chunks`](crate::dxf_ext).
 pub(crate) fn arch_chunks(m: &ArchModel) -> Option<Vec<String>> {
+    arch_text(m, MAX_ARCH_TEXT).ok().flatten().map(|(json, _)| crate::dxf_ext::json_chunks(&json))
+}
+
+/// The record's text for `m`, at most `longest` bytes, and a note when pictures were made smaller for
+/// it; `Ok(None)` when there is nothing to write, `Err` when it does not fit even with small
+/// pictures. Pictures nothing shows are left out.
+fn arch_text(m: &ArchModel, longest: usize) -> Result<Option<(String, Option<String>)>, String> {
     // `ArchModel::is_empty` does not look at material specs, which are drawing data too.
     if m.is_empty() && m.materials.is_empty() {
-        return None;
+        return Ok(None);
     }
-    let version = 9;
-    let json = serde_json::to_string(&Payload { version, model: m.clone() }).ok()?;
-    Some(crate::dxf_ext::json_chunks(&json))
+    let mut model = m.clone();
+    model.drop_unused_images();
+    let mut most = cadcraft_doc::arch::MAX_IMAGE_FILES_BYTES;
+    let mut note = model.fit_images(most);
+    loop {
+        let payload = Payload { version: 9, model };
+        let json = serde_json::to_string(&payload).map_err(|e| e.to_string())?;
+        if json.len() <= longest {
+            return Ok(Some((json, note)));
+        }
+        model = payload.model;
+        most = most.min(model.image_bytes()) / 2;
+        match model.fit_images(most) {
+            Some(n) => note = Some(n),
+            None => {
+                return Err(format!(
+                    "the building's objects take {} MiB of the file, more than the {} MiB a drawing holds",
+                    json.len() >> 20,
+                    longest >> 20
+                ));
+            }
+        }
+    }
+}
+
+/// What saving `m` changes in it, to be told to whoever saves; `Err` when it cannot be saved.
+pub(crate) fn save_note(m: &ArchModel) -> Result<Option<String>, String> {
+    // Only a model that may be too large is worth writing twice.
+    let floats: usize = m.symbols.values().flat_map(|s| &s.parts).map(|p| p.positions.len() * 8 + p.indices.len()).sum();
+    let raw: usize = m.images.values().chain(m.symbols.values().flat_map(|s| &s.textures)).map(|i| i.rgba.len()).sum();
+    let guess = m.image_bytes() / 3 * 4 + floats * 12 + raw * 4;
+    if m.image_bytes() <= cadcraft_doc::arch::MAX_IMAGE_FILES_BYTES && guess < MAX_ARCH_TEXT / 2 {
+        return Ok(None);
+    }
+    Ok(arch_text(m, MAX_ARCH_TEXT)?.and_then(|(_, note)| note))
 }
 
 /// Gives every untyped door, garage door, cased opening and window the type its style names in
@@ -151,6 +192,14 @@ pub fn type_openings(model: &mut ArchModel) -> Vec<String> {
         }
     }
     notes
+}
+
+/// Why [`parse_arch`] refused `text`, for the person who opened the file.
+pub(crate) fn refusal(text: &str) -> String {
+    let why = if text.len() > MAX_ARCH_PAYLOAD { "it is too large" } else { "it is damaged, or a newer version wrote it" };
+    format!(
+        "THE BUILDING MODEL OF THIS DRAWING WAS NOT READ: {why}. Only its plan lines are shown; saving over this file loses the walls, rooms and furnishings"
+    )
 }
 
 /// Parse an architectural XRECORD payload; `None` when it is not a payload we understand.
@@ -222,6 +271,9 @@ pub(crate) fn parse_arch(text: &str) -> Option<ArchModel> {
         return None;
     }
     if model.roofs.len() > cadcraft_doc::arch::MAX_ROOFS {
+        return None;
+    }
+    if model.dormers.len() > cadcraft_doc::arch::MAX_DORMERS {
         return None;
     }
     if model.stairs.len() > cadcraft_doc::arch::MAX_STAIRS {
@@ -536,42 +588,39 @@ pub(crate) fn proxy_room_polylines(m: &ArchModel) -> Vec<Vec<Tag>> {
 }
 
 /// The DXF groups (after the common entity groups) of one open LWPOLYLINE per non-eave roof edge
-/// (ridge, hip, valley, gable end). Eave edges and edges with non-finite endpoints are skipped.
+/// (ridge, hip, valley, gable end), and one per line of a dormer or skylight. Eave edges and edges with non-finite endpoints are skipped.
 /// Output is capped at [`cadcraft_doc::arch::MAX_ROOFS`] roofs and [`cadcraft_doc::arch::MAX_ROOF_EDGES`]
 /// edges per roof.
 pub(crate) fn proxy_roof_polylines(m: &ArchModel) -> Vec<Vec<Tag>> {
+    use cadcraft_doc::arch::{MAX_ROOF_EDGES, MAX_ROOFS, RoofEdge, RoofEdgeKind, dormer_label, roof_label};
     if m.roofs.is_empty() {
         return Vec::new();
     }
-    m.roofs
-        .iter()
-        .take(cadcraft_doc::arch::MAX_ROOFS)
-        .flat_map(|roof| {
-            roof.edges
-                .iter()
-                .take(cadcraft_doc::arch::MAX_ROOF_EDGES)
-                .filter_map(|e| {
-                    if e.kind == cadcraft_doc::arch::RoofEdgeKind::Eave {
-                        return None;
-                    }
-                    if !e.a.is_finite() || !e.b.is_finite() {
-                        return None;
-                    }
-                    let mut t = Vec::new();
-                    t.push(Tag::i(90, 2));
-                    t.push(Tag::i(70, 0)); // open
-                    t.push(Tag::f(10, e.a.x));
-                    t.push(Tag::f(20, e.a.y));
-                    t.push(Tag::f(10, e.b.x));
-                    t.push(Tag::f(20, e.b.y));
-                    t.push(Tag::s(1001, crate::dxf_ext::APP));
-                    t.push(Tag::s(1000, ARCH_ROOF_MARKER));
-                    t.push(Tag::s(1000, cadcraft_doc::arch::roof_label(roof.id)));
-                    Some(t)
-                })
-                .collect::<Vec<_>>()
-        })
-        .collect()
+    let line = |e: &RoofEdge, label: String| {
+        if !e.a.is_finite() || !e.b.is_finite() {
+            return None;
+        }
+        let mut t = Vec::new();
+        t.push(Tag::i(90, 2));
+        t.push(Tag::i(70, 0)); // open
+        t.push(Tag::f(10, e.a.x));
+        t.push(Tag::f(20, e.a.y));
+        t.push(Tag::f(10, e.b.x));
+        t.push(Tag::f(20, e.b.y));
+        t.push(Tag::s(1001, crate::dxf_ext::APP));
+        t.push(Tag::s(1000, ARCH_ROOF_MARKER));
+        t.push(Tag::s(1000, label));
+        Some(t)
+    };
+    let mut out: Vec<Vec<Tag>> = Vec::new();
+    for roof in m.roofs.iter().take(MAX_ROOFS) {
+        let edges = roof.edges.iter().take(MAX_ROOF_EDGES).filter(|e| e.kind != RoofEdgeKind::Eave);
+        out.extend(edges.filter_map(|e| line(e, roof_label(roof.id))));
+    }
+    for d in cadcraft_arch::dormer::standing_in(m) {
+        out.extend(d.lines().iter().filter_map(|e| line(e, dormer_label(d.id))));
+    }
+    out
 }
 
 #[cfg(test)]
@@ -754,6 +803,41 @@ mod tests {
         assert!(parse_arch(r#"{"version": 9, "model": { "walls": [] }}"#).is_some());
         assert!(parse_arch(r#"{"version": 0, "model": { "walls": [] }}"#).is_none());
         assert!(parse_arch(r#"{"version": 8, "model": { "walls": [] }}"#).is_some());
+    }
+
+    /// The text is never longer than the reader takes: pictures give way, and a model that is too
+    /// large without them is refused instead of written.
+    #[test]
+    fn the_writer_stays_inside_the_readers_limit() {
+        use cadcraft_doc::arch::{ImageFile, ImageRgba, SymbolMesh};
+        let picture = ImageFile::of(&ImageRgba::new(
+            256,
+            256,
+            (0..256 * 256 * 4u32).map(|i| if i % 4 == 3 { 255 } else { (i.wrapping_mul(i) / 7) as u8 }).collect(),
+        ));
+        let mut m = ArchModel::default();
+        m.symbols.insert("prop".into(), SymbolMesh { image_files: vec![picture.expect("a picture"); 4], ..Default::default() });
+        m.push_furnishing(cadcraft_doc::arch::Furnishing { symbol: "prop".into(), ..Default::default() });
+        let (full, note) = arch_text(&m, usize::MAX).ok().flatten().expect("text");
+        assert!(note.is_none());
+        let (less, note) = arch_text(&m, full.len() / 2).ok().flatten().expect("text");
+        assert!(less.len() <= full.len() / 2 && note.is_some());
+        assert_eq!(parse_arch(&less).expect("reads").symbols["prop"].image_files.len(), 4);
+        assert!(arch_text(&m, 100).is_err());
+        assert_eq!(save_note(&m), Ok(None));
+    }
+
+    /// A record that cannot be read is said so, first thing.
+    #[test]
+    fn a_refused_model_is_said_loudly() {
+        let mut d = cadcraft_doc::Drawing::blank_metric();
+        d.arch.push_wall(cadcraft_doc::Wall { end: cadcraft_geom::Vec2::new(4.0, 0.0), thickness: 0.2, height: 2.4, ..Default::default() });
+        let good = String::from_utf8(crate::write(&d, "a.dxf").expect("dxf")).expect("text");
+        assert!(crate::read(good.as_bytes(), "a.dxf").expect("reads").read_notes.iter().all(|n| !n.contains("WAS NOT READ")));
+        let bad = good.replacen("{\"version\":9", "{\"version\":99", 1);
+        assert_ne!(good, bad);
+        let back = crate::read(bad.as_bytes(), "a.dxf").expect("reads");
+        assert!(back.arch.walls.is_empty() && back.read_notes.iter().any(|n| n.contains("WAS NOT READ")), "{:?}", back.read_notes);
     }
 
     #[test]
@@ -1847,6 +1931,25 @@ mod tests {
         assert!(parsed.roofs.is_empty(), "a v3 file predates roofs");
         // v6 is now the current version and should be accepted, not rejected.
         assert!(parse_arch(r#"{"version": 6, "model": {"walls": []}}"#).is_some());
+    }
+
+    #[test]
+    fn styled_roofs_and_dormers_round_trip_exactly() {
+        use cadcraft_doc::arch::{Dormer, Parapet, PlanePart, RoofProfile, RoofShape, RoofStyle};
+        let mut d = drawing_with_roof();
+        let ring = vec![Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), Vec2::new(10.0, 6.0), Vec2::new(0.0, 6.0)];
+        let slope = RoofPlane { ring, slope: 1.0, base_edge: [0.0, 0.0, 10.0, 0.0], thickness: 0.2, eave_z: 2.4, ..RoofPlane::default() };
+        let profile = Some(RoofProfile { points: vec![[0.0, 0.0], [1.0, 2.0]], smooth: true });
+        d.arch.roofs[0].planes = vec![slope.clone(), RoofPlane { profile, part: PlanePart::Parapet, ..slope }];
+        let parapet = Some(Parapet { height: 0.4, cap: 0.0 });
+        d.arch.roofs[0].shape = RoofShape { style: RoofStyle::Flat, parapet, fall: Some(0.01), ..Default::default() };
+        d.arch.push_dormer(Dormer { at: Vec2::new(5.0, 1.0), ..Default::default() });
+        let text = write_dxf(&d);
+        assert!(text.contains("dm0"), "the dormer's lines are drawn");
+        let back = read_dxf(text.as_bytes()).unwrap();
+        assert_eq!(back.arch.roofs, d.arch.roofs);
+        assert_eq!((&back.arch.dormers, back.arch.next_dormer_id), (&d.arch.dormers, 1));
+        assert_eq!(back.model.len(), d.model.len(), "no line of it stays as linework");
     }
 
     #[test]

@@ -1,9 +1,10 @@
 //! Checking a whole [`ArchModel`], and repairing what can be repaired.
 
 use super::{
-    ArchModel, Look, MAX_CABINETS, MAX_CAMERAS, MAX_FIXTURES, MAX_OPENINGS, MAX_RAILINGS, MAX_ROOF_EDGES, MAX_ROOF_PLANES, MAX_ROOFS, MAX_ROOMS,
-    MAX_SCHEDULES, MAX_SHEETS, MAX_STAIRS, MAX_SUN_ANGLES, MAX_VIEW_NOTES, MAX_VIEWS, MAX_WALLS, MIN_OPENING_WIDTH, MIN_WALL_LENGTH,
-    MIN_WALL_THICKNESS, RailingHost, RoomType, is_builtin_wall_type, repair_plan_views, validate_note, validate_schedule, validate_sheet,
+    ArchModel, CeilingBeams, Look, MAX_CABINETS, MAX_CAMERAS, MAX_FIXTURES, MAX_OPENINGS, MAX_RAILINGS, MAX_ROOF_EDGES, MAX_ROOF_PLANES, MAX_ROOFS,
+    MAX_ROOMS, MAX_SCHEDULES, MAX_SHEETS, MAX_STAIRS, MAX_SUN_ANGLES, MAX_VIEW_NOTES, MAX_VIEWS, MAX_WALLS, MIN_OPENING_WIDTH, MIN_WALL_LENGTH,
+    MIN_WALL_THICKNESS, OpeningTrim, RailingHost, RoomType, Wainscot, WallTrim, is_builtin_wall_type, repair_plan_views, validate_note,
+    validate_schedule, validate_sheet,
 };
 
 /// The values met more than once, each once, in the order of their second appearance.
@@ -40,12 +41,15 @@ impl ArchModel {
     ///   its kind (skipped when the in-use ids reach [`u32::MAX`]).
     pub fn validate(&mut self) -> Vec<String> {
         let mut messages = self.validate_framing();
+        self.repair_trim(&mut messages);
         self.repair_look(&mut messages);
+        self.repair_roof_curves(&mut messages);
         self.check_walls(&mut messages);
         self.check_openings(&mut messages);
         self.repair_floor_heights(&mut messages);
         self.check_rooms(&mut messages);
         self.check_roofs(&mut messages);
+        self.check_dormers(&mut messages);
         self.check_stairs(&mut messages);
         self.check_railings(&mut messages);
         self.check_cameras(&mut messages);
@@ -55,6 +59,41 @@ impl ArchModel {
         self.repair_sheets(&mut messages);
         messages.extend(repair_plan_views(self));
         messages
+    }
+
+    /// Trim, panelling and ceiling beams with unusable numbers, dropped from the object they are on.
+    fn repair_trim(&mut self, messages: &mut Vec<String>) {
+        if let Some(Err(e)) = self.frame.as_ref().map(super::FrameSettings::check) {
+            self.frame = None;
+            messages.push(format!("framing settings dropped: {e}"));
+        }
+        let mut drop = |label: String, what: &str, e: String| messages.push(format!("{label}: {what} dropped: {e}"));
+        for w in &mut self.walls {
+            if let Some(Err(e)) = w.trim.as_ref().map(WallTrim::check) {
+                w.trim = None;
+                drop(super::wall_label(w.id), "trim", e);
+            }
+            if let Some(Err(e)) = w.cast.as_ref().map(super::CastFace::check) {
+                w.cast = None;
+                drop(super::wall_label(w.id), "concrete face", e);
+            }
+        }
+        for o in &mut self.openings {
+            if let Some(Err(e)) = o.trim.as_ref().map(OpeningTrim::check) {
+                o.trim = None;
+                drop(super::opening_label(o.id), "trim", e);
+            }
+        }
+        for r in &mut self.rooms {
+            if let Some(Err(e)) = r.wainscot.as_ref().map(Wainscot::check) {
+                r.wainscot = None;
+                drop(super::room_label(r.id), "wainscot", e);
+            }
+            if let Some(Err(e)) = r.ceiling_beams.as_ref().map(CeilingBeams::check) {
+                r.ceiling_beams = None;
+                drop(super::room_label(r.id), "ceiling beams", e);
+            }
+        }
     }
 
     /// The render look (reset when invalid) and the sun angles (invalid, repeated and extra ones dropped).
@@ -262,6 +301,10 @@ impl ArchModel {
                 messages.push(format!("{}: pitch run {} must be positive", id, r.pitch_run));
             }
 
+            if let Err(e) = r.shape.check().and_then(|()| r.trim.check()) {
+                messages.push(format!("{}: {e}", id));
+            }
+
             if r.planes.len() > MAX_ROOF_PLANES {
                 messages.push(format!("{}: {} planes, max {MAX_ROOF_PLANES}", id, r.planes.len()));
             }
@@ -285,6 +328,18 @@ impl ArchModel {
 
         for id in repeated(self.roofs.iter().map(|x| x.id)) {
             messages.push(format!("duplicate roof id {}", id));
+        }
+    }
+
+    /// A plane with a curve that cannot be used, or one with too many points, goes on straight.
+    fn repair_roof_curves(&mut self, messages: &mut Vec<String>) {
+        for r in &mut self.roofs {
+            for (i, p) in r.planes.iter_mut().enumerate() {
+                if p.profile.as_ref().is_some_and(|f| !f.is_valid()) {
+                    messages.push(format!("roof {}: plane {} had an unusable profile, taken off", r.id, i));
+                    p.profile = None;
+                }
+            }
         }
     }
 
@@ -423,6 +478,7 @@ impl ArchModel {
                 self.stale_next_id("next_opening_id", self.next_opening_id, self.openings.iter().map(|x| x.id.0).max()),
                 self.stale_next_id("next_room_id", self.next_room_id, self.rooms.iter().map(|x| x.id.0).max()),
                 self.stale_next_id("next_roof_id", self.next_roof_id, self.roofs.iter().map(|x| x.id.0).max()),
+                self.stale_next_id("next_dormer_id", self.next_dormer_id, self.dormers.iter().map(|x| x.id.0).max()),
                 self.stale_next_id("next_stair_id", self.next_stair_id, self.stairs.iter().map(|x| x.id.0).max()),
                 self.stale_next_id("next_railing_id", self.next_railing_id, self.railings.iter().map(|x| x.id.0).max()),
                 self.stale_next_id("next_view_id", self.next_view_id, self.views.iter().map(|x| x.id.0).max()),

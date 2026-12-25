@@ -1,4 +1,4 @@
-use super::arch_fields::{Input, describe, display, edit_call};
+use super::arch_fields::{ArchObject, Input, describe, display, edit_call};
 use crate::{CadApp, Services};
 use cadcraft_doc::arch::{
     ArchModel, Finish, RoofDirective, arch_handle, backsplash_handle, cabinet_handle, countertop_handle, electrical_handle, fixture_handle,
@@ -580,4 +580,41 @@ fn the_floor_finish_display_shows_the_finish_name() {
     let finish_field = obj.fields.iter().find(|f| f.key == "floorFinish").unwrap();
     let shown = display(finish_field, 2, 3);
     assert_eq!(shown, floor.name());
+}
+
+/// A roof made from its walls shows its style with that style's own settings, and a choice in the row makes
+/// the roof again; one drawn by hand shows its sizes only.
+#[test]
+fn an_automatic_roof_is_edited_in_properties() {
+    let mut app = CadApp::new(Session::default(), Services::default());
+    app.run("wall", json!({ "points": [[0, 0], [10, 0], [10, 8], [0, 8]], "closed": true, "exterior": true })).unwrap();
+    app.run("roofauto", json!({ "style": "flat" })).unwrap();
+    let roof = |app: &CadApp| describe(&app.session.doc().unwrap().arch, cadcraft_doc::arch::roof_handle(ArchId(0))).unwrap();
+    let keys = |o: &ArchObject| o.fields.iter().filter(|f| f.command.is_some()).map(|f| f.key).collect::<Vec<_>>();
+    assert!(["style", "lowWall", "fall", "parapet", "pitchRise", "overhang"].iter().all(|k| keys(&roof(&app)).contains(k)));
+    let (cmd, params) = edit_call(&roof(&app), "style", json!("mansard")).unwrap();
+    assert_eq!((cmd, &params), ("roof.edit", &json!({ "id": "r0", "style": "mansard" })));
+    app.run(cmd, params).unwrap();
+    let now = keys(&roof(&app));
+    assert!(now.contains(&"upperRise") && now.contains(&"breakHeight") && !now.contains(&"parapet"), "{now:?}");
+    app.run("roofplane", json!({ "points": [[20, 0], [24, 0], [24, 3], [20, 3]], "base": [20, 0, 24, 0] })).unwrap();
+    let drawn = describe(&app.session.doc().unwrap().arch, cadcraft_doc::arch::roof_handle(ArchId(1))).unwrap();
+    assert!(keys(&drawn).is_empty() && drawn.fields.iter().any(|f| f.key == "thickness"));
+}
+
+#[test]
+fn a_dormer_and_a_skylight_show_the_sizes_they_have() {
+    let mut app = CadApp::new(Session::default(), Services::default());
+    app.run("wall", json!({ "points": [[0, 0], [12, 0], [12, 8], [0, 8]], "closed": true, "exterior": true })).unwrap();
+    app.run("roofauto", json!({ "style": "gable", "pitchRise": 9 })).unwrap();
+    app.run("dormer", json!({ "at": [4, 0.8], "kind": "shed" })).unwrap();
+    app.run("skylight", json!({ "at": [8, 2] })).unwrap();
+    let show = |app: &CadApp, id: u32| describe(&app.session.doc().unwrap().arch, cadcraft_doc::arch::dormer_handle(ArchId(id))).unwrap();
+    assert_eq!((show(&app, 0).title, show(&app, 1).title), ("Dormer", "Skylight"));
+    let (cmd, params) = edit_call(&show(&app, 1), "length", json!(1.5)).unwrap();
+    app.run(cmd, params).unwrap();
+    assert_eq!(app.session.doc().unwrap().arch.dormers[1].window_height, 1.5);
+    let (cmd, params) = edit_call(&show(&app, 0), "kind", json!("hip")).unwrap();
+    app.run(cmd, params).unwrap();
+    assert!(show(&app, 0).fields.iter().any(|f| f.key == "pitch" && f.command == Some("dormer.edit")));
 }

@@ -6,8 +6,13 @@
 #![forbid(unsafe_code)]
 
 use crate::mesh::Mesh;
+use crate::planar::{PlaneZ, push_between, split_by_level, underside_plane};
+use crate::roof_skin::{CAP, ROOF_WALL, Skin};
+use crate::roof_solid;
+use cadcraft_arch::dormer::Built;
+use cadcraft_arch::roof_shape::{gable_faces, shared};
 use cadcraft_doc::ArchId;
-use cadcraft_doc::arch::{Roof, RoofPlane};
+use cadcraft_doc::arch::{PlanePart, Roof, RoofPlane};
 use cadcraft_geom::{Vec2, Vec3};
 
 fn dist_to_base_edge_line(plane: &RoofPlane, p: Vec2) -> f64 {
@@ -33,6 +38,9 @@ fn dist_to_base_edge_line(plane: &RoofPlane, p: Vec2) -> f64 {
 /// `eave_z + slope * (dist_to_base_edge_line(p) - overhang)`. `overhang` is
 /// treated as zero when it is non-finite or negative.
 pub fn underside_z(plane: &RoofPlane, eave_z: f64, p: Vec2) -> f64 {
+    if plane.profile.is_some() {
+        return eave_z + plane.profile_height(p).unwrap_or(0.0);
+    }
     let overhang = if plane.overhang.is_finite() && plane.overhang >= 0.0 { plane.overhang } else { 0.0 };
     eave_z + plane.slope * (dist_to_base_edge_line(plane, p) - overhang)
 }
@@ -52,6 +60,13 @@ pub fn roof_plane_mesh(plane: &RoofPlane, eave_z: f64, material: &str, id: ArchI
     }
     if !plane.ring.iter().all(|p| p.is_finite()) || !eave_z.is_finite() || !plane.slope.is_finite() || !plane.thickness.is_finite() {
         return None;
+    }
+
+    if plane.profile.is_some() {
+        return roof_solid::profiled(plane, eave_z, material, id);
+    }
+    if !roof_solid::fans(&plane.ring) {
+        return roof_solid::straight(plane, &[], eave_z, material, id);
     }
 
     // Base edge line: p0 -> p1
@@ -275,12 +290,12 @@ pub fn fascia_mesh(plane: &RoofPlane, eave_z: f64, depth: f64, id: ArchId) -> Op
 
     let indices = vec![
         // Front (Outer)
-        0, 1, 5, 0, 5, 4, // Back (Inner)
-        3, 7, 6, 3, 6, 2, // Left
-        0, 4, 7, 0, 7, 3, // Right
-        1, 2, 6, 1, 6, 5, // Top
-        0, 3, 2, 0, 2, 1, // Bottom
-        4, 5, 6, 4, 6, 7,
+        0, 5, 1, 0, 4, 5, // Back (Inner)
+        3, 6, 7, 3, 2, 6, // Left
+        0, 7, 4, 0, 3, 7, // Right
+        1, 6, 2, 1, 5, 6, // Top
+        0, 1, 2, 0, 2, 3, // Bottom
+        4, 6, 5, 4, 7, 6,
     ];
 
     mesh.positions = positions;
@@ -373,6 +388,11 @@ pub fn soffit_mesh(plane: &RoofPlane, eave_z: f64, depth: f64, id: ArchId) -> Op
     Some(mesh)
 }
 
+/// Thickness of the upright wall of a Dutch gable, metres.
+const GABLET_WALL: f64 = 0.1;
+/// Thickness of the boards along the edge of a curved roof, metres.
+const EDGE_BOARD: f64 = 0.03;
+
 /// Generate all meshes for a roof.
 ///
 /// Emits one solid mesh per valid plane with material `"roof"`. When `roof.fascia`
@@ -381,33 +401,119 @@ pub fn soffit_mesh(plane: &RoofPlane, eave_z: f64, depth: f64, id: ArchId) -> Op
 /// `plane.fascia_depth` / `plane.soffit_depth`, defaulting to 0.1 m when zero.
 /// Degenerate or non-finite planes are silently skipped.
 pub fn roof_meshes(roof: &Roof, eave_z: f64) -> Vec<Mesh> {
+    roof_meshes_with(roof, eave_z, &Skin::default(), &[])
+}
+
+/// [`roof_meshes`] with what the wall below is covered with, for parapets and upright gables, and the
+/// dormers and skylights that cut the roof.
+pub(crate) fn roof_meshes_with(roof: &Roof, eave_z: f64, wall: &Skin, cuts: &[Built]) -> Vec<Mesh> {
     let mut meshes = Vec::new();
 
-    for plane in &roof.planes {
+    for (i, plane) in roof.planes.iter().enumerate() {
         // A plane carries its own eave height (set by the command for manual roofs); fall back to
         // the level-derived `eave_z` only when it is not finite.
         let ez = if plane.eave_z.is_finite() { plane.eave_z } else { eave_z };
-
-        if let Some(m) = roof_plane_mesh(plane, ez, "roof", roof.id) {
-            meshes.push(crate::finish::cover_roof(m, roof.covering));
+        if !plane.is_covering() {
+            let made = roof_plane_mesh(plane, ez, CAP, roof.id);
+            meshes.extend(made.map(|m| if plane.part == PlanePart::Parapet { wall.dress(m, ROOF_WALL) } else { m }));
+            continue;
         }
 
-        if roof.fascia {
-            let fd = if plane.fascia_depth > 0.0 { plane.fascia_depth } else { 0.1 };
-            if let Some(m) = fascia_mesh(plane, ez, fd, roof.id) {
-                meshes.push(m);
+        let cuts: Vec<&Built> = cuts.iter().filter(|b| b.plane == i).collect();
+        let whole = || roof_plane_mesh(plane, ez, "roof", roof.id);
+        if let Some(m) = if cuts.is_empty() { whole() } else { cut_plane(plane, ez, roof.id, &cuts).or_else(whole) } {
+            meshes.push(if plane.profile.is_some() { cover_curved(m, roof) } else { crate::finish::cover_roof(m, roof.covering) });
+        }
+        // A curve has boards along all its open edges; a deck shows its own edge.
+        if plane.profile.as_ref().is_some_and(|p| p.smooth) {
+            if roof.fascia {
+                meshes.extend(edge_boards(roof, i, ez));
             }
+            continue;
         }
-
-        if roof.soffit {
-            let sd = if plane.soffit_depth > 0.0 { plane.soffit_depth } else { 0.1 };
-            if let Some(m) = soffit_mesh(plane, ez, sd, roof.id) {
-                meshes.push(m);
+        // Rafter tails show under an open eave.
+        if plane.part != PlanePart::Deck && !(roof.trim.tails > 0.0) {
+            for eave in eaves(plane) {
+                meshes.extend(boards(roof, &eave, ez));
             }
         }
     }
+    meshes.extend(gablet_walls(roof, wall));
+    meshes.extend(crate::roof_trim::trim_meshes(roof));
 
     meshes
+}
+
+/// `plane` with the holes of `cuts`, and what stays of it in them under the dormers' eaves.
+fn cut_plane(plane: &RoofPlane, eave_z: f64, id: ArchId, cuts: &[&Built]) -> Option<Mesh> {
+    let holes: Vec<Vec<Vec2>> = cuts.iter().map(|b| b.hole.clone()).collect();
+    let mut mesh = roof_solid::straight(plane, &holes, eave_z, "roof", id)?;
+    for b in cuts {
+        for r in &b.rest {
+            let ring: Vec<Vec2> = r.ring.iter().map(|p| b.frame.world(*p)).collect();
+            push_between(&mut mesh, &ring, &[], crate::dormer::plane_of(&b.frame, &r.under), crate::dormer::plane_of(&b.frame, &r.top));
+        }
+    }
+    Some(mesh)
+}
+
+/// `plane` once for every stretch of eave it has, with that stretch as its base edge. A plain slope has its whole
+/// base edge.
+pub(crate) fn eaves(plane: &RoofPlane) -> Vec<RoofPlane> {
+    if !matches!(plane.part, PlanePart::Skirt | PlanePart::Shed) {
+        return vec![plane.clone()];
+    }
+    let stretches = cadcraft_arch::roof_parts::eave_stretches(plane);
+    stretches.into_iter().map(|base_edge| RoofPlane { base_edge, ..plane.clone() }).collect()
+}
+
+/// The fascia and the soffit along the base edge of `plane`.
+fn boards(roof: &Roof, plane: &RoofPlane, eave_z: f64) -> Vec<Mesh> {
+    let depth = |d: f64| if d > 0.0 { d } else { 0.1 };
+    let fascia = roof.fascia.then(|| fascia_mesh(plane, eave_z, depth(plane.fascia_depth), roof.id)).flatten();
+    let soffit = roof.soffit.then(|| soffit_mesh(plane, eave_z, depth(plane.soffit_depth), roof.id)).flatten();
+    fascia.into_iter().chain(soffit).collect()
+}
+
+/// A curved plane under the roof's covering: its own shading and its texture run stay.
+fn cover_curved(mut mesh: Mesh, roof: &Roof) -> Mesh {
+    let Some(f) = roof.covering.filter(|f| f.for_roofs()) else { return mesh };
+    let [u, v] = crate::texture::texture(f).tile;
+    for uv in &mut mesh.uvs {
+        *uv = [uv[0] / u as f32, uv[1] / v as f32];
+    }
+    mesh.material = format!("roof-{}", f.name());
+    mesh
+}
+
+/// The boards under the edges of curved plane `i` that no other plane of the roof has.
+fn edge_boards(roof: &Roof, i: usize, eave_z: f64) -> Vec<Mesh> {
+    let Some(plane) = roof.planes.get(i) else { return Vec::new() };
+    let depth = if plane.fascia_depth > 0.0 { plane.fascia_depth } else { 0.1 };
+    let edges = plane.ring.iter().copied().zip(plane.ring.iter().copied().cycle().skip(1));
+    let open = edges.filter(|(a, b)| {
+        let others = roof.planes.iter().enumerate().filter(|(j, _)| *j != i);
+        !others.into_iter().any(|(_, o)| shared(&[*a, *b], &o.ring).next().is_some())
+    });
+    open.filter_map(|e| roof_solid::board(plane, e, (depth, EDGE_BOARD), eave_z, roof.id)).collect()
+}
+
+/// The upright walls between the end slope of a Dutch gable and the slopes beside it.
+fn gablet_walls(roof: &Roof, wall: &Skin) -> Vec<Mesh> {
+    let mut out: Vec<Mesh> = Vec::new();
+    for f in gable_faces(&roof.planes) {
+        let Some(above) = roof.planes.get(f.plane) else { continue };
+        let Some(top) = underside_plane(above) else { continue };
+        let back = -(f.b - f.a).normalized().perp() * GABLET_WALL;
+        let band = split_by_level(&[f.a, f.a + back, f.b + back, f.b], top, f.z).1;
+        let mut mesh = Mesh::new(ROOF_WALL, roof.id);
+        mesh.level_elevation = above.eave_z;
+        push_between(&mut mesh, &band, &[], PlaneZ::flat(f.z), top);
+        if !mesh.indices.is_empty() {
+            out.push(wall.dress(mesh, ROOF_WALL));
+        }
+    }
+    out
 }
 
 #[cfg(test)]

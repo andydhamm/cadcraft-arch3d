@@ -61,6 +61,6 @@ fn mesh_shader_lighting_formula() {
 #[test]
 fn mesh_shader_returns_opaque_color() {
     let src = shader_source();
-    // Opaque by default (alpha 1.0); only glass (alpha < 1) blends.
-    assert!(src.contains("s.alpha = clamp(p.alpha, 0.0, 1.0);"), "fragment shader must return the material alpha");
+    // Opaque by default (both alphas 1.0); only glass (alpha < 1) and a sheer picture blend.
+    assert!(src.contains("s.alpha = clamp(p.alpha * base.a, 0.0, 1.0);"), "fragment shader must return the material alpha");
 }

@@ -184,6 +184,8 @@ pub enum Icon {
     ArchStair,
     ArchRailing,
     ArchRoof,
+    ArchDormer,
+    ArchSkylight,
     ArchCeiling,
     ArchSoffit,
     ArchPost,

@@ -687,6 +687,15 @@ pub fn entry_record_with_defaults(v: &Value, catalog: &str, top_licence: Option<
             ext => return Err(format!("unsupported normal map type `.{}`", ext.chars().take(16).collect::<String>())),
         }
     }
+    for (kind, map) in r.maps.entries() {
+        let Some(map) = map else { continue };
+        if !safe_relative(map) {
+            return Err(format!("`{kind}` must be a plain relative path inside the catalog's folder"));
+        }
+        if !matches!(extension(map).as_str(), "png" | "jpg" | "jpeg") {
+            return Err(format!("`{kind}` must be a PNG or JPEG image"));
+        }
+    }
     r.kind = match (extension(&file).as_str(), Category::parse(&r.category)) {
         ("glb", _) => ItemKind::Symbol,
         ("png" | "jpg" | "jpeg", Some(Category::Materials)) => ItemKind::Material,
@@ -878,7 +887,7 @@ mod native {
         let entries = info.items;
 
         let mut skipped = Vec::new();
-        let mut accepted: Vec<(Value, String, Vec<u8>, Option<String>, Option<Vec<u8>>)> = Vec::new();
+        let mut accepted: Vec<(Value, ItemFiles)> = Vec::new();
         let mut ids = BTreeSet::new();
         let mut licences = std::collections::BTreeMap::<String, usize>::new();
         for (i, v) in entries.iter().enumerate() {
@@ -893,17 +902,18 @@ mod native {
                     return Err("the file is not in the folder".into());
                 }
                 let data = read_item_file(&path)?;
-                let normal_data = if let Some(normal) = r.normal_map.as_deref() {
-                    let normal_path = join_relative(&from, normal);
-                    if !regular_file(&normal_path) {
-                        return Err("the normal map is not in the folder".into());
+                let mut files: ItemFiles = Vec::new();
+                let maps = r.maps.entries().into_iter().filter_map(|(_, map)| map);
+                for map in r.normal_map.as_deref().into_iter().chain(maps) {
+                    let path = join_relative(&from, map);
+                    if !regular_file(&path) {
+                        let what = if Some(map) == r.normal_map.as_deref() { "the normal map" } else { map };
+                        return Err(format!("{what} is not in the folder"));
                     }
-                    let bytes = read_item_file(&normal_path)?;
+                    let bytes = read_item_file(&path)?;
                     (io.read_image)(&bytes, 1024)?;
-                    Some(bytes)
-                } else {
-                    None
-                };
+                    files.push((map.to_string(), bytes));
+                }
                 match r.kind {
                     ItemKind::Symbol => {
                         let mesh = (io.read_glb)(&data)?;
@@ -919,10 +929,11 @@ mod native {
                     }
                 }
                 *licences.entry(r.licence.clone()).or_insert(0) += 1;
-                Ok((file, data, r.normal_map, normal_data))
+                files.push((file, data));
+                Ok(files)
             });
             match checked {
-                Ok((file, data, normal_map, normal_data)) => accepted.push((v.clone(), file, data, normal_map, normal_data)),
+                Ok(files) => accepted.push((v.clone(), files)),
                 Err(reason) => skipped.push(Skipped::new(label, reason)),
             }
         }
@@ -957,32 +968,27 @@ mod native {
         Ok(Installed { catalog, items: accepted.len(), licences, version: info.version, skipped })
     }
 
+    /// An entry's files, by their path in the catalog's folder.
+    type ItemFiles = Vec<(String, Vec<u8>)>;
+
     /// The accepted entries' files and a catalog.json listing just them, in a fresh folder.
     fn write_catalog(
         dir: &Path,
-        accepted: &[(Value, String, Vec<u8>, Option<String>, Option<Vec<u8>>)],
+        accepted: &[(Value, ItemFiles)],
         name: Option<&str>,
         source: Option<&str>,
         licence: Option<&str>,
         version: u64,
     ) -> Result<(), String> {
         std::fs::create_dir(dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
-        for (_, file, data, normal_map, normal_data) in accepted {
+        for (file, data) in accepted.iter().flat_map(|(_, files)| files) {
             let path = join_relative(dir, file);
             if let Some(parent) = path.parent() {
                 std::fs::create_dir_all(parent).map_err(|e| format!("cannot make {}: {e}", parent.display()))?;
             }
             std::fs::write(&path, data).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
-            if let Some(normal_map) = normal_map {
-                let normal_path = join_relative(dir, normal_map);
-                if let Some(parent) = normal_path.parent() {
-                    std::fs::create_dir_all(parent).map_err(|e| format!("cannot make {}: {e}", parent.display()))?;
-                }
-                let bytes = normal_data.as_ref().ok_or_else(|| format!("the normal map {} is missing", normal_map))?;
-                std::fs::write(&normal_path, bytes).map_err(|e| format!("cannot write {}: {e}", normal_path.display()))?;
-            }
         }
-        let items: Vec<Value> = accepted.iter().map(|(v, _, _, _, _)| v.clone()).collect();
+        let items: Vec<Value> = accepted.iter().map(|(v, _)| v.clone()).collect();
         let mut catalog = serde_json::Map::new();
         catalog.insert("version".to_string(), serde_json::Value::from(version));
         if let Some(name) = name.filter(|n| !n.trim().is_empty()) {
@@ -1404,11 +1410,22 @@ mod tests {
     }
 
     #[test]
-    fn five_builtin_moldings_in_the_moldings_folder() {
+    fn builtin_moldings_in_the_moldings_folder() {
         let items = builtin_items();
         let moldings: Vec<&ItemRecord> = items.iter().filter(|r| r.kind == ItemKind::Molding).collect();
         let ids: Vec<&str> = moldings.iter().map(|r| r.id.as_str()).collect();
-        assert_eq!(ids, ["molding:base", "molding:shoe", "molding:crown", "molding:chair-rail", "molding:casing"]);
+        assert_eq!(
+            ids,
+            [
+                "molding:base",
+                "molding:shoe",
+                "molding:crown",
+                "molding:chair-rail",
+                "molding:casing",
+                "molding:picture-rail",
+                "molding:crown-stacked"
+            ]
+        );
         for r in &moldings {
             assert_eq!((r.category.as_str(), r.folder.as_str(), r.symbol_type.as_str()), ("Cabinet parts", "Moldings", "molding"));
             assert!(r.keywords.contains(&"molding".to_string()) && r.read_only);
@@ -1558,6 +1575,32 @@ mod tests {
         assert_eq!(done2.items, 0);
         assert_eq!(done2.skipped.len(), 1);
         assert!(done2.skipped[0].reason.contains("normal map"));
+    }
+
+    #[test]
+    fn install_copies_the_maps_of_a_scanned_material() {
+        crate::library::testing::install_io();
+        let dir = crate::temp_dir::TempDir::new("library-install-maps");
+        let catalog = dir.join("catalog");
+        std::fs::create_dir_all(catalog.join("maps")).unwrap();
+        for (file, value) in [("oak.png", 200u8), ("maps/rough.png", 90), ("maps/height.png", 30)] {
+            std::fs::write(catalog.join(file), cadcraft_io::png::encode_rgba8(8, 8, &[value; 8 * 8 * 4]).unwrap()).unwrap();
+        }
+        let item = |id: &str, maps: Value| json!({"id": id, "name": id, "category": "Materials", "folder": "Images", "file": "oak.png", "maps": maps, "source": "me", "licence": "CC0-1.0"});
+        let items = json!([
+            item("x:oak", json!({"roughnessMap": "maps/rough.png", "heightMap": "maps/height.png", "grainUp": true})),
+            item("x:gone", json!({"metalnessMap": "maps/none.png"})),
+            item("x:out", json!({"occlusionMap": "../oak.png"})),
+            item("x:type", json!({"normalMap": "maps/oak.tga"})),
+        ]);
+        std::fs::write(catalog.join("catalog.json"), serde_json::to_vec(&json!({"version": 1, "items": items})).unwrap()).unwrap();
+        let mut lib = crate::library::Library::with_user_dir(Some(dir.to_path_buf()));
+        let done = lib.install(&catalog).unwrap();
+        assert_eq!((done.items, done.skipped.len()), (1, 3));
+        let (files, maps) = lib.material_files("x:oak", [1.0, 0.5]).unwrap();
+        let keys: Vec<&str> = files.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(keys, ["x:oak", "x:oak:roughness", "x:oak:height", "x:oak:normal"]);
+        assert!(maps.grain_up && maps.roughness_map.as_deref() == Some("x:oak:roughness") && maps.metalness_map.is_none());
     }
 
     #[test]

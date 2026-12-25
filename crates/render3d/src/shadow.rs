@@ -6,8 +6,9 @@
 //! fragments that lie behind the stored depth with ambient light only. The map is read with
 //! `textureSampleCompareLevel`, because GLSL ES 3.00 (WebGL2) cannot load a depth texture.
 
-use crate::pipeline::{DEPTH_FORMAT, GpuMeshes, GpuPipeline, vertex_layout};
+use crate::pipeline::{DEPTH_FORMAT, Draw, GpuMeshes, GpuPipeline, vertex_layout};
 use crate::types::{ArchId, Bounds3, Mesh};
+use wgpu::util::DeviceExt;
 
 /// Edge length of the shadow map in texels.
 pub const SHADOW_SIZE: u32 = 1024;
@@ -49,6 +50,32 @@ struct VOut { @builtin(position) pos: vec4<f32>, @location(0) wpos: vec3<f32> };
 }
 ";
 
+/// WGSL of the depth pass of the draws with holes ([`Holes`]): the clipped pass, and a fragment of a
+/// hole (its colour layer under half alpha) is discarded too, so light falls through.
+pub(crate) const DEPTH_HOLES_SHADER: &str = "
+struct Light { vp: mat4x4<f32>, clip_min: vec4<f32>, clip_max: vec4<f32> };
+// x and y = repeats per UV unit, z = the layer of the colour array.
+struct Holes { place: vec4<f32> };
+@group(0) @binding(0) var<uniform> light: Light;
+@group(1) @binding(0) var mat_tex: texture_2d_array<f32>;
+@group(1) @binding(1) var mat_samp: sampler;
+@group(2) @binding(0) var<uniform> holes: Holes;
+struct VOut { @builtin(position) pos: vec4<f32>, @location(0) wpos: vec3<f32>, @location(1) uv: vec2<f32> };
+@vertex fn vs(@location(0) pos: vec3<f32>, @location(2) uv: vec2<f32>) -> VOut {
+    var o: VOut;
+    o.pos = light.vp * vec4<f32>(pos, 1.0);
+    o.wpos = pos;
+    o.uv = uv * holes.place.xy;
+    return o;
+}
+@fragment fn fs(v: VOut) {
+    let alpha = textureSample(mat_tex, mat_samp, v.uv, i32(holes.place.z)).a;
+    if (alpha < 0.5 || any(v.wpos < light.clip_min.xyz) || any(v.wpos > light.clip_max.xyz)) {
+        discard;
+    }
+}
+";
+
 /// The uniform of a clipped depth pass: the light matrix, then the clip box (96 bytes).
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -78,12 +105,110 @@ pub(crate) fn pass_bytes(matrix: &[[f32; 4]; 4], clip: Option<[[f32; 3]; 2]>) ->
 pub(crate) struct DepthPass {
     pub bgl: wgpu::BindGroupLayout,
     pub pipeline: wgpu::RenderPipeline,
+    /// The pipeline of the draws with holes.
+    pub holes: Option<wgpu::RenderPipeline>,
     /// Size in bytes of the uniform the pass reads.
     pub uniform_size: u64,
 }
 
-/// Build the depth pass `label` (clipped or not); `None` when its shader cannot be made.
-pub(crate) fn depth_pass(device: &wgpu::Device, label: &str, clipped: bool) -> Option<DepthPass> {
+/// What a depth pass needs to draw the meshes whose texture has holes: the material textures and,
+/// per such draw, where its texels are.
+pub(crate) struct Holes {
+    texture_layout: wgpu::BindGroupLayout,
+    textures: wgpu::BindGroup,
+    place_layout: wgpu::BindGroupLayout,
+    places: wgpu::BindGroup,
+    stride: u32,
+}
+
+impl Holes {
+    /// The holes of `draws`, whose layers are in `gpu`'s arrays; `None` when no draw has any.
+    pub fn of(device: &wgpu::Device, gpu: &GpuPipeline, draws: &[Draw]) -> Option<Holes> {
+        const SIZE: u64 = 16;
+        let stride = crate::pipeline::stride_for(u64::from(device.limits().min_uniform_buffer_offset_alignment));
+        let mut bytes = Vec::new();
+        for d in draws.iter().filter(|d| d.cutout) {
+            let per = d.tile.map(|t| if t.is_finite() && t > 0.0 && (1.0 / t).is_finite() { 1.0 / t } else { 1.0 });
+            let at = bytes.len();
+            bytes.extend_from_slice(bytemuck::bytes_of(&[per[0], per[1], d.layer as f32, 0.0]));
+            bytes.resize(at + stride as usize, 0u8);
+        }
+        if bytes.is_empty() {
+            return None;
+        }
+        let place_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("render3d shadow holes"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: true,
+                    min_binding_size: std::num::NonZero::new(SIZE),
+                },
+                count: None,
+            }],
+        });
+        let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("render3d shadow holes"),
+            contents: &bytes,
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let places = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("render3d shadow holes"),
+            layout: &place_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding { buffer: &buffer, offset: 0, size: std::num::NonZero::new(SIZE) }),
+            }],
+        });
+        Some(Holes {
+            texture_layout: gpu.tex_bgl.clone(),
+            textures: gpu.tex_bind_group.clone(),
+            place_layout,
+            places,
+            stride: u32::try_from(stride).ok()?,
+        })
+    }
+}
+
+/// The clip box a depth pass over `meshes` runs with: the view's, or, when some draws have holes
+/// (their pipeline always clips), one that keeps everything.
+pub(crate) fn pass_clip(meshes: &GpuMeshes, clip: Option<[[f32; 3]; 2]>) -> Option<[[f32; 3]; 2]> {
+    clip.or_else(|| meshes.holes.as_ref().map(|_| [[f32::MIN; 3], [f32::MAX; 3]]))
+}
+
+/// Draw the meshes of `meshes` that `casts` picks into a depth pass whose group 0 is `group`.
+pub(crate) fn draw_casters(
+    pass: &mut wgpu::RenderPass<'_>,
+    depth: &DepthPass,
+    group: &wgpu::BindGroup,
+    meshes: &GpuMeshes,
+    casts: impl Fn(&Draw) -> bool,
+) {
+    if meshes.draws.is_empty() {
+        return;
+    }
+    pass.set_pipeline(&depth.pipeline);
+    pass.set_bind_group(0, group, &[]);
+    pass.set_vertex_buffer(0, meshes.vertex_buffer.slice(..));
+    pass.set_index_buffer(meshes.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+    let with_holes = depth.holes.as_ref().zip(meshes.holes.as_ref());
+    for d in meshes.draws.iter().filter(|d| casts(d) && !(d.cutout && with_holes.is_some())) {
+        pass.draw_indexed(d.first_index..d.first_index + d.index_count, 0, 0..1);
+    }
+    let Some((pipeline, holes)) = with_holes else { return };
+    pass.set_pipeline(pipeline);
+    pass.set_bind_group(1, &holes.textures, &[]);
+    for (i, d) in (0u32..).zip(meshes.draws.iter().filter(|d| d.cutout)).filter(|(_, d)| casts(d)) {
+        pass.set_bind_group(2, &holes.places, &[i * holes.stride]);
+        pass.draw_indexed(d.first_index..d.first_index + d.index_count, 0, 0..1);
+    }
+}
+
+/// Build the depth pass `label` (clipped or not) and, for `holes`, the pipeline of the draws that
+/// have them (which needs `clipped`); `None` when its shader cannot be made.
+pub(crate) fn depth_pass(device: &wgpu::Device, label: &str, clipped: bool, holes: Option<&Holes>) -> Option<DepthPass> {
     let uniform_size: u64 = if clipped { 96 } else { 64 };
     let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some(label),
@@ -98,10 +223,28 @@ pub(crate) fn depth_pass(device: &wgpu::Device, label: &str, clipped: bool) -> O
             count: None,
         }],
     });
-    let module = crate::shader_registry::module(device, if clipped { "shadow-depth-clip" } else { "shadow-depth" })?;
-    let layout =
-        device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some(label), bind_group_layouts: &[Some(&bgl)], immediate_size: 0 });
-    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+    let pipeline = depth_pipeline(device, label, if clipped { "shadow-depth-clip" } else { "shadow-depth" }, &[Some(&bgl)], clipped)?;
+    let holes = match holes.filter(|_| clipped) {
+        Some(h) => {
+            let groups = [Some(&bgl), Some(&h.texture_layout), Some(&h.place_layout)];
+            Some(depth_pipeline(device, label, "shadow-depth-holes", &groups, true)?)
+        }
+        None => None,
+    };
+    Some(DepthPass { bgl, pipeline, holes, uniform_size })
+}
+
+/// A depth-only pipeline of the registry's shader `shader`, with its fragment stage when `fragment`.
+fn depth_pipeline(
+    device: &wgpu::Device,
+    label: &str,
+    shader: &str,
+    groups: &[Option<&wgpu::BindGroupLayout>],
+    fragment: bool,
+) -> Option<wgpu::RenderPipeline> {
+    let module = crate::shader_registry::module(device, shader)?;
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some(label), bind_group_layouts: groups, immediate_size: 0 });
+    Some(device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(label),
         layout: Some(&layout),
         vertex: wgpu::VertexState {
@@ -120,7 +263,7 @@ pub(crate) fn depth_pass(device: &wgpu::Device, label: &str, clipped: bool) -> O
             bias: wgpu::DepthBiasState::default(),
         }),
         multisample: wgpu::MultisampleState { count: 1, mask: !0, alpha_to_coverage_enabled: false },
-        fragment: clipped.then(|| wgpu::FragmentState {
+        fragment: fragment.then(|| wgpu::FragmentState {
             module: &module,
             entry_point: Some("fs"),
             targets: &[],
@@ -128,8 +271,7 @@ pub(crate) fn depth_pass(device: &wgpu::Device, label: &str, clipped: bool) -> O
         }),
         multiview_mask: None,
         cache: None,
-    });
-    Some(DepthPass { bgl, pipeline, uniform_size })
+    }))
 }
 
 /// Shadow lookup appended to the mesh shader, cut before the mesh `fs` (so `shade_parts` and the
@@ -147,7 +289,8 @@ struct ShadowU { vp: mat4x4<f32>, params: vec4<f32> };
         return vec4<f32>(s.direct, s.alpha);
     }
     var direct = s.direct;
-    let lc = sh.vp * vec4<f32>(v.wpos, 1.0);
+    let at = off_the_face(sh.vp, f32(textureDimensions(shadow_tex).x), sh.params.x, v.wpos, face_normal(v.wpos));
+    let lc = sh.vp * vec4<f32>(at, 1.0);
     let ndc = lc.xyz / lc.w;
     let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
     if (uv.x >= 0.0 && uv.x < 1.0 && uv.y >= 0.0 && uv.y < 1.0 && ndc.z >= 0.0 && ndc.z <= 1.0) {
@@ -156,7 +299,7 @@ struct ShadowU { vp: mat4x4<f32>, params: vec4<f32> };
             direct = vec3<f32>(0.0);
         }
     }
-    return vec4<f32>(finish_color(direct + base_ambient(s.albedo, s.metallic, s.n)), s.alpha);
+    return vec4<f32>(finish_color(direct + base_ambient(s.albedo, s.metallic, s.n) * s.occlusion), s.alpha);
 }
 ";
 
@@ -430,7 +573,8 @@ pub fn build_clipped(
     });
 
     // The depth pass has its own group so the map is never bound while it is the attachment.
-    let depth = depth_pass(device, "render3d shadow depth", clip.is_some())?;
+    let clip = pass_clip(meshes, clip);
+    let depth = depth_pass(device, "render3d shadow depth", clip.is_some(), meshes.holes.as_ref())?;
     let pass_buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("render3d shadow pass uniform"),
         size: depth.uniform_size,
@@ -443,7 +587,6 @@ pub fn build_clipped(
         layout: &depth.bgl,
         entries: &[wgpu::BindGroupEntry { binding: 0, resource: pass_buffer.as_entire_binding() }],
     });
-    let pipeline = depth.pipeline;
 
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("render3d shadow") });
     {
@@ -459,15 +602,7 @@ pub fn build_clipped(
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        if !meshes.draws.is_empty() {
-            pass.set_pipeline(&pipeline);
-            pass.set_bind_group(0, &pass_group, &[]);
-            pass.set_vertex_buffer(0, meshes.vertex_buffer.slice(..));
-            pass.set_index_buffer(meshes.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-            for d in meshes.draws.iter().filter(|d| !d.is_blended()) {
-                pass.draw_indexed(d.first_index..d.first_index + d.index_count, 0, 0..1);
-            }
-        }
+        draw_casters(&mut pass, &depth, &pass_group, meshes, |d| !d.is_blended());
     }
     queue.submit([encoder.finish()]);
 
@@ -774,6 +909,40 @@ mod tests {
         s.meshes.push(cuboid("wall", [0.0, 0.0, 0.0], [10.0, 8.0, 2.4]));
         s.bounds = Bounds3::new([0.0, 0.0, 0.0], [10.0, 8.0, 2.4]);
         s
+    }
+
+    /// A post on wide ground, its two sunny faces seen from the front: no spot of them is in the post's own
+    /// shadow, however large the texels of a map that takes in all the ground.
+    #[test]
+    fn a_post_on_wide_ground_casts_no_shadow_on_its_own_sunny_side() {
+        use crate::camera::{Camera, Orbit};
+        use cadcraft_geom::Vec3;
+        let Some((device, queue)) = crate::gputest::shared_device() else { return };
+        let mut s = Scene3d::default();
+        s.meshes.push(cuboid("wall", [-0.4, -0.4, 0.0], [0.4, 0.4, 2.0]));
+        s.meshes.push(cuboid("wall", [-45.0, -45.0, -0.4], [45.0, 45.0, -0.2]));
+        s.bounds = Bounds3::new([-45.0, -45.0, -0.4], [45.0, 45.0, 2.0]);
+        let size = (128, 128);
+        let mut off = Offscreen::with_device(device, queue, size);
+        for elevation in [20.0f32, 40.0, 65.0] {
+            for azimuth in [-60.0f32, -25.0, 10.0, 45.0] {
+                let (e, a) = (elevation.to_radians(), azimuth.to_radians());
+                let light = crate::light::Light::new([a.sin() * e.cos(), -a.cos() * e.cos(), e.sin()], 0.1);
+                // Only the south face, from close by.
+                let camera = Camera::Orbit(Orbit::new(Vec3::new(0.0, -0.4, 1.0), 180.0, 0.0, 0.9, 40.0));
+                let mut draw = |shadow: bool| {
+                    let map = shadow.then(|| off.build_shadow(&s, 1, &light, false).expect("shadow map"));
+                    off.render_with(&s, 1, &camera, &light, &crate::offscreen::RenderOptions { shadow: map.as_ref(), ..Default::default() });
+                    off.read_rgba().expect("readback")
+                };
+                let (with, without) = (draw(true), draw(false));
+                // The face fills the picture's middle and the sun is on it.
+                let middle = without[(size.0 as usize * 64 + 64) * 4];
+                assert!(middle > 60, "sun {elevation} up, {azimuth} round: {middle}");
+                let darker = with.chunks_exact(4).zip(without.chunks_exact(4)).filter(|(a, b)| a[0] < b[0].saturating_sub(4)).count();
+                assert_eq!(darker, 0, "sun {elevation} up, {azimuth} round: spots of shadow");
+            }
+        }
     }
 
     /// Mean ground brightness (north, south) of the house, top-down, for a sun due south at

@@ -24,6 +24,8 @@ pub mod lights;
 pub mod lit;
 pub mod lit_frame;
 pub mod look;
+#[cfg(test)]
+mod material_maps_tests;
 pub mod offscreen;
 pub mod pathtrace;
 pub mod pipeline;
@@ -31,6 +33,7 @@ pub mod sh;
 pub mod shader_registry;
 pub mod shadow;
 pub mod shadow_atlas;
+pub(crate) mod texels;
 pub mod textures;
 pub mod types;
 pub mod tza;

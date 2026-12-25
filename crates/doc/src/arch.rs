@@ -15,12 +15,16 @@ pub mod ceiling;
 pub mod countertop;
 pub mod curve;
 pub mod detail;
+pub mod dormer;
 pub mod electrical;
 pub mod finish;
 pub mod foundation;
+pub mod frame;
 pub mod framing;
 pub mod furnishing;
 pub mod hardware;
+mod image_budget;
+pub mod image_file;
 pub mod levels;
 pub mod light;
 pub mod look;
@@ -31,9 +35,13 @@ pub mod paint;
 pub mod photo;
 pub mod planview;
 pub mod remove;
+pub mod roof_shape;
+pub mod roof_trim;
 pub mod sheet;
 pub mod site;
+pub mod timber;
 pub mod transform;
+pub mod trim;
 mod validate;
 pub use autodim::*;
 pub use backdrop::*;
@@ -41,12 +49,16 @@ pub use casework::*;
 pub use ceiling::*;
 pub use countertop::*;
 pub use detail::*;
+pub use dormer::*;
 pub use electrical::*;
 pub use finish::*;
 pub use foundation::*;
+pub use frame::*;
 pub use framing::*;
 pub use furnishing::*;
 pub use hardware::*;
+pub use image_budget::*;
+pub use image_file::*;
 pub use levels::*;
 pub use light::*;
 pub use look::*;
@@ -58,8 +70,12 @@ pub use paint::*;
 pub use photo::*;
 pub use planview::*;
 pub use remove::*;
+pub use roof_shape::*;
+pub use roof_trim::*;
 pub use sheet::*;
 pub use site::*;
+pub use timber::*;
+pub use trim::*;
 
 /// A stable identifier for an architectural object.
 ///
@@ -191,6 +207,7 @@ pub fn part_handle(id: ArchId, part: &str) -> Handle {
         "fixture" => fixture_handle(id),
         "column" => post_handle(id),
         "girder" => beam_handle(id),
+        "dormer" => dormer_handle(id),
         _ => arch_handle(id),
     }
 }
@@ -349,6 +366,8 @@ pub enum ArchKind {
     Post,
     /// A beam (`bm{n}`).
     Beam,
+    /// A dormer or a skylight (`dm{n}`).
+    Dormer,
 }
 
 impl ArchKind {
@@ -369,6 +388,7 @@ impl ArchKind {
             "fixture" => ArchKind::Fixture,
             "column" => ArchKind::Post,
             "girder" => ArchKind::Beam,
+            "dormer" => ArchKind::Dormer,
             _ => ArchKind::Wall,
         }
     }
@@ -393,6 +413,7 @@ impl ArchKind {
             ArchKind::Fixture => "fixture",
             ArchKind::Post => "post",
             ArchKind::Beam => "beam",
+            ArchKind::Dormer => "dormer",
         }
     }
 
@@ -416,6 +437,7 @@ impl ArchKind {
             ArchKind::Fixture => fixture_handle(id),
             ArchKind::Post => post_handle(id),
             ArchKind::Beam => beam_handle(id),
+            ArchKind::Dormer => dormer_handle(id),
         }
     }
 
@@ -439,6 +461,7 @@ impl ArchKind {
             ArchKind::Fixture => fixture_label(id),
             ArchKind::Post => post_label(id),
             ArchKind::Beam => beam_label(id),
+            ArchKind::Dormer => dormer_label(id),
         }
     }
 }
@@ -538,9 +561,8 @@ pub struct Wall {
     /// `None` = [`DEFAULT_RETAINING_FOOTING`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub footing: Option<f64>,
-    /// Finish of the wall's EXTERIOR face: the face on the right of start->end, i.e. the side of
-    /// its first layer band in `arch::wall::wall_layer_polygons` (outside for a counter-clockwise
-    /// ring).
+    /// Finish of the wall's EXTERIOR face: the side `arch::outer_side` finds outside the building,
+    /// and the right of start->end for a wall that has no outside.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finish: Option<Finish>,
     /// Optional split: a lower wall section with a distinct upper type (e.g. a pony wall).
@@ -549,6 +571,12 @@ pub struct Wall {
     /// The circle or oval arc the wall follows between its ends; `None` is a straight wall.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub curve: Option<curve::WallCurve>,
+    /// The boards on its outside and the base below them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trim: Option<WallTrim>,
+    /// The marks of its form on a cast concrete wall.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cast: Option<CastFace>,
 }
 
 /// A split wall: a lower wall section with a glass or solid upper section.
@@ -610,6 +638,8 @@ impl Wall {
             finish: None,
             split: None,
             curve: None,
+            trim: None,
+            cast: None,
         }
     }
 
@@ -683,6 +713,8 @@ impl Default for Wall {
             finish: None,
             split: None,
             curve: None,
+            trim: None,
+            cast: None,
         }
     }
 }
@@ -891,6 +923,12 @@ pub struct Opening {
     /// Free-text label shown on the opening's plan symbol and schedules.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    /// The boards round it, in place of the plain casing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trim: Option<OpeningTrim>,
+    /// The material key of its frame, sashes, bars and leaf rails, if not the default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame_material: Option<String>,
 }
 
 impl Default for Opening {
@@ -932,6 +970,8 @@ impl Default for Opening {
             door_type: None,
             window_type: None,
             label: None,
+            trim: None,
+            frame_material: None,
         }
     }
 }
@@ -990,6 +1030,8 @@ impl Opening {
             door_type: None,
             window_type: None,
             label: None,
+            trim: None,
+            frame_material: None,
         }
     }
 }
@@ -1178,6 +1220,12 @@ pub struct Room {
     /// Moldings on the room's walls.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub moldings: Vec<RoomMolding>,
+    /// Panelling on its walls.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wainscot: Option<Wainscot>,
+    /// Beams under its ceiling.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ceiling_beams: Option<CeilingBeams>,
 }
 
 impl Default for Room {
@@ -1201,6 +1249,8 @@ impl Default for Room {
             deck_boards: None,
             deck_rails: Vec::new(),
             moldings: Vec::new(),
+            wainscot: None,
+            ceiling_beams: None,
         }
     }
 }
@@ -1247,6 +1297,12 @@ pub enum RoofDirective {
     Gable,
     /// Valley where two gable roofs meet.
     Valley,
+    /// The low wall of a shed roof: one slope rises from it over the whole building.
+    Shed,
+    /// A hip whose slope stops at a small upright gable.
+    DutchGable,
+    /// A gable whose peak is cut off by a small hip.
+    HalfHip,
 }
 
 /// Classification of a roof edge.
@@ -1264,6 +1320,8 @@ pub enum RoofEdgeKind {
     Valley,
     /// A vertical gable end face edge.
     GableEnd,
+    /// The line where the slope of a gambrel or mansard roof changes.
+    Knee,
 }
 
 /// A single roof plane: its footprint ring, slope, and dimensions.
@@ -1293,6 +1351,12 @@ pub struct RoofPlane {
     /// Soffit depth at this plane, in metres (0.0 = none). Kept numeric so the 3D
     /// builder can emit a soffit of the correct thickness.
     pub soffit_depth: f64,
+    /// Bends or breaks the slope; `slope` is then that of its first stretch, or the mean of a curve.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile: Option<RoofProfile>,
+    /// What the plane is.
+    #[serde(skip_serializing_if = "PlanePart::is_slope")]
+    pub part: PlanePart,
 }
 
 /// A classified edge of a roof (eave, ridge, hip, valley, gable end).
@@ -1338,6 +1402,12 @@ pub struct Roof {
     /// The covering of the roof planes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub covering: Option<Finish>,
+    /// The style an automatic roof is generated in, with its settings.
+    #[serde(default, skip_serializing_if = "RoofShape::is_plain")]
+    pub shape: RoofShape,
+    /// What dresses its edges.
+    #[serde(default, skip_serializing_if = "RoofTrim::is_plain")]
+    pub trim: RoofTrim,
 }
 
 /// An architectural stair.
@@ -1534,6 +1604,8 @@ impl Default for Roof {
             planes: Vec::new(),
             edges: Vec::new(),
             covering: None,
+            shape: RoofShape::default(),
+            trim: RoofTrim::default(),
         }
     }
 }
@@ -2163,6 +2235,10 @@ pub struct ArchModel {
     /// Library material and backdrop images by item id.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub images: std::collections::BTreeMap<String, ImageRgba>,
+    /// The images of scanned materials by key, as the files they came in ([`MaterialSpec`]'s maps name
+    /// them; a key here comes before the same key of `images`).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub image_files: std::collections::BTreeMap<String, ImageFile>,
     /// HDR environment images keyed by library item id.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub hdr_images: std::collections::BTreeMap<String, ImageRgbe>,
@@ -2210,6 +2286,14 @@ pub struct ArchModel {
     pub beams: Vec<Beam>,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub next_beam_id: u32,
+    // Dormers and skylights, skipped when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dormers: Vec<Dormer>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub next_dormer_id: u32,
+    /// The framing shown in place of the finish, and where.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<FrameSettings>,
     // Phase 18: countertops, backsplashes and molding lines, skipped when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub countertops: Vec<Countertop>,
@@ -2279,6 +2363,7 @@ impl Default for ArchModel {
             next_furnishing_id: 0,
             symbols: Default::default(),
             images: Default::default(),
+            image_files: Default::default(),
             hdr_images: Default::default(),
             sheet_images: Default::default(),
             paints: Default::default(),
@@ -2297,6 +2382,9 @@ impl Default for ArchModel {
             next_post_id: 0,
             beams: Vec::new(),
             next_beam_id: 0,
+            dormers: Vec::new(),
+            next_dormer_id: 0,
+            frame: None,
             countertops: Vec::new(),
             next_countertop_id: 0,
             backsplashes: Vec::new(),
@@ -2418,6 +2506,7 @@ impl ArchModel {
             && self.furnishings.is_empty()
             && self.symbols.is_empty()
             && self.images.is_empty()
+            && self.image_files.is_empty()
             && self.hdr_images.is_empty()
             && self.sheet_images.is_empty()
             && self.paints.is_empty()
@@ -2430,6 +2519,8 @@ impl ArchModel {
             && self.foundations.is_empty()
             && self.posts.is_empty()
             && self.beams.is_empty()
+            && self.dormers.is_empty()
+            && self.frame.is_none()
             && self.countertops.is_empty()
             && self.backsplashes.is_empty()
             && self.molding_lines.is_empty()

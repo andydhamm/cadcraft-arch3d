@@ -57,6 +57,26 @@ pub fn region_perimeter(outer: &[Vec2], holes: &[Vec<Vec2>]) -> f64 {
     total
 }
 
+/// The middle of the area of `ring`; the mean of its corners when it has none.
+pub fn centre(ring: &[Vec2]) -> Vec2 {
+    let Some(&o) = ring.first() else { return Vec2::ZERO };
+    let (mut sum, mut twice) = (Vec2::ZERO, 0.0);
+    for (a, b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+        let (a, b) = (*a - o, *b - o);
+        let c = a.cross(b);
+        sum = sum + (a + b) * c;
+        twice += c;
+    }
+    if twice.abs() > 1e-12 { o + sum / (3.0 * twice) } else { ring.iter().fold(Vec2::ZERO, |s, p| s + *p) / ring.len() as f64 }
+}
+
+/// Whether `p` lies inside the region of `rings` (an outline and the holes in it), by crossings.
+pub fn region_contains(rings: &[Vec<Vec2>], p: Vec2) -> bool {
+    let edges = rings.iter().flat_map(|r| r.iter().zip(r.iter().cycle().skip(1)));
+    let right = |(a, b): &(&Vec2, &Vec2)| (a.y > p.y) != (b.y > p.y) && p.x < a.x + (b.x - a.x) * (p.y - a.y) / (b.y - a.y);
+    edges.filter(right).count() % 2 == 1
+}
+
 /// Return `pts` oriented counter-clockwise.
 ///
 /// If the signed area is already non-negative, the ring is returned unchanged; otherwise it is

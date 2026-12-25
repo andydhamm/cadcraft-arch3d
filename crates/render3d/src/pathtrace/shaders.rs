@@ -7,6 +7,7 @@
 use super::device::ComputeGpu;
 
 pub const COMMON_WGSL: &str = include_str!("../shaders/pt/common.wgsl");
+pub const MAPS_WGSL: &str = include_str!("../shaders/pt/maps.wgsl");
 pub const TRAVERSE_WGSL: &str = include_str!("../shaders/pt/traverse.wgsl");
 pub const BSDF_WGSL: &str = include_str!("../shaders/pt/bsdf.wgsl");
 pub const LIGHTS_WGSL: &str = include_str!("../shaders/pt/lights.wgsl");
@@ -33,6 +34,7 @@ pub fn kernel_source() -> String {
     let spec = super::spec_albedo::spec_albedo_wgsl();
     [
         COMMON_WGSL,
+        MAPS_WGSL,
         TRAVERSE_WGSL,
         spec.as_str(),
         HOOKS_BEFORE_BSDF.join("\n").as_str(),
@@ -56,6 +58,7 @@ pub fn rq_kernel_source() -> String {
     [
         directives.join("\n").as_str(),
         COMMON_WGSL,
+        MAPS_WGSL,
         traversal.as_str(),
         spec.as_str(),
         HOOKS_BEFORE_BSDF.join("\n").as_str(),
@@ -71,7 +74,8 @@ pub fn rq_kernel_source() -> String {
 #[derive(Debug)]
 pub struct PtPipelines {
     /// Group 0 of the kernel: frame (uniform), nodes, tris, materials, lights, ies (read-only
-    /// storage), accum, aov (read-write), probes (read-only) — bindings 0..=8.
+    /// storage), accum, aov (read-write), probes (read-only) — bindings 0..=8; the material
+    /// images' two texture arrays and their sampler — 9..=11.
     pub kernel_layout: wgpu::BindGroupLayout,
     pub trace: wgpu::ComputePipeline,
     pub irradiance: wgpu::ComputePipeline,
@@ -90,7 +94,7 @@ pub struct PtPipelines {
 pub struct RqPtPipelines {
     /// The two-group layout shared by all rq pipelines (group 0 = kernel buffers, group 1 = TLAS).
     pub rq_pipeline_layout: wgpu::PipelineLayout,
-    /// Group 0: the nine kernel buffers.
+    /// Group 0: the nine kernel buffers and the material images.
     pub kernel_bind_group_layout: wgpu::BindGroupLayout,
     /// Group 1: the TLAS.
     pub acc_bind_group_layout: wgpu::BindGroupLayout,
@@ -110,6 +114,25 @@ fn entry(binding: u32, ty: wgpu::BufferBindingType) -> wgpu::BindGroupLayoutEntr
 
 fn layout(device: &wgpu::Device, label: &str, kinds: &[wgpu::BufferBindingType]) -> wgpu::BindGroupLayout {
     let entries: Vec<_> = kinds.iter().enumerate().map(|(k, ty)| entry(k as u32, *ty)).collect();
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(label), entries: &entries })
+}
+
+/// Group 0 of both kernels ([`PtPipelines::kernel_layout`]).
+fn kernel_bind_group_layout(device: &wgpu::Device, label: &str) -> wgpu::BindGroupLayout {
+    let kinds = [UNIFORM, READ, READ, READ, READ, READ, WRITE, WRITE, READ];
+    let mut entries: Vec<_> = kinds.iter().enumerate().map(|(k, ty)| entry(k as u32, *ty)).collect();
+    let array = wgpu::BindingType::Texture {
+        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+        view_dimension: wgpu::TextureViewDimension::D2Array,
+        multisampled: false,
+    };
+    let sampler = wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering);
+    entries.extend([(9, array), (10, array), (11, sampler)].map(|(binding, ty)| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::COMPUTE,
+        ty,
+        count: None,
+    }));
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(label), entries: &entries })
 }
 
@@ -148,7 +171,7 @@ impl PtPipelines {
     pub fn new(gpu: &ComputeGpu, cache: Option<&wgpu::PipelineCache>) -> Result<PtPipelines, String> {
         let device = &gpu.device;
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let kernel_layout = layout(device, "pt kernel", &[UNIFORM, READ, READ, READ, READ, READ, WRITE, WRITE, READ]);
+        let kernel_layout = kernel_bind_group_layout(device, "pt kernel");
         let resolve_layout = layout(device, "pt resolve", &[UNIFORM, READ, WRITE]);
         let denoise_layout = layout(device, "pt denoise", &[UNIFORM, READ, READ, WRITE]);
         let module = |label: &str| crate::shader_registry::module(device, label).ok_or_else(|| format!("the {label} shader cannot be made"));
@@ -209,7 +232,7 @@ impl RqPtPipelines {
 pub fn build_rq_pipelines(gpu: &ComputeGpu, cache: Option<&wgpu::PipelineCache>) -> Result<RqPtPipelines, String> {
     let device = &gpu.device;
     let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-    let kernel_layout = layout(device, "pt rq kernel", &[UNIFORM, READ, READ, READ, READ, READ, WRITE, WRITE, READ]);
+    let kernel_layout = kernel_bind_group_layout(device, "pt rq kernel");
     let acc_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("pt rq acc"), entries: &[acc_layout_entry()] });
     let rq_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("pt rq"),

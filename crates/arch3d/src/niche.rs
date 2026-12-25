@@ -4,14 +4,13 @@ use std::collections::BTreeMap;
 
 use cadcraft_arch::opening::is_shower;
 use cadcraft_doc::arch::paint::{MaterialRef, Side};
-use cadcraft_doc::arch::{ArchModel, Finish, Hinge, ImageRgba, Opening, OpeningKind};
+use cadcraft_doc::arch::{ArchModel, Hinge, Opening, OpeningKind};
 use cadcraft_doc::{ArchId, Wall};
 use cadcraft_geom::Vec2;
 
 use crate::Scene3d;
 use crate::mesh::Mesh;
 use crate::paint::ref_def;
-use crate::texture::texture;
 
 /// Thickness of a shower door's glass leaf, in metres.
 const SHOWER_LEAF: f64 = 0.008;
@@ -159,20 +158,7 @@ pub fn niche_materials(model: &ArchModel, scene: &mut Scene3d) {
             continue;
         };
         let def = ref_def(model, &m);
-        if let Some(key) = def.texture.clone()
-            && !scene.textures.contains_key(&key)
-        {
-            if let Some(f) = key.strip_prefix("finish:").and_then(Finish::parse) {
-                let t = texture(f);
-                let mut img = ImageRgba::default();
-                img.width = t.width;
-                img.height = t.height;
-                img.rgba = t.rgba;
-                scene.textures.insert(key, img);
-            } else if let Some(img) = key.strip_prefix("item:").and_then(|id| model.images.get(id)) {
-                scene.textures.insert(key, img.clone());
-            }
-        }
+        crate::paint::add_images(model, scene, &def);
         scene.materials.insert(format!("niche-back:o{}", o.id.0), def);
     }
 }

@@ -72,7 +72,7 @@ impl Placing {
         if self.changes_side(was, now) {
             o.swing = if o.swing == Swing::In { Swing::Out } else { Swing::In };
             o.face = o.face.map(|s| if s == Side::Left { Side::Right } else { Side::Left });
-            for sides in [&mut o.sill_sides, &mut o.casing_sides] {
+            for sides in [&mut o.sill_sides, &mut o.casing_sides].into_iter().chain(o.trim.as_mut().map(|t| &mut t.sides)) {
                 std::mem::swap(&mut sides.left, &mut sides.right);
             }
         }
@@ -113,7 +113,7 @@ impl Placed {
 }
 
 /// Kinds in the order they are done: what others hang from comes first.
-const ORDER: [&str; 17] = [
+const ORDER: [&str; 18] = [
     "wall",
     "opening",
     "electrical",
@@ -121,6 +121,7 @@ const ORDER: [&str; 17] = [
     "stair",
     "railing",
     "roof",
+    "dormer",
     "tray",
     "cabinet",
     "fixture",
@@ -160,6 +161,7 @@ impl ArchModel {
     pub fn transform_objects(&mut self, objs: &[ObjectId], by: &Placing, copy: bool) -> Placed {
         let mut all: BTreeSet<ObjectId> = objs.iter().copied().filter(|(kind, id)| self.object_layer(kind, *id).is_some()).collect();
         self.add_dependents(&mut all, copy);
+        let areas = if copy { Vec::new() } else { self.frame_areas_with(&all) };
         let mut out = Placed::default();
         let mut now: HashMap<ObjectId, ArchId> = HashMap::new();
         for kind in ORDER {
@@ -177,7 +179,28 @@ impl ArchModel {
         if copy {
             self.copy_paint(&now);
         }
+        for i in areas {
+            if let Some(a) = self.frame.as_mut().and_then(|f| f.areas.get_mut(i)) {
+                by.points(&mut a.ring);
+            }
+        }
         out
+    }
+
+    /// The areas (by index) that show the framing of what is in `all`: every wall they hold is, or, in an area that
+    /// holds none, the walls go round it.
+    fn frame_areas_with(&self, all: &BTreeSet<ObjectId>) -> Vec<usize> {
+        let areas = self.frame.iter().flat_map(|f| &f.areas).enumerate();
+        let goes = |a: &super::FrameArea| {
+            let held: Vec<&super::Wall> = self.walls.iter().filter(|w| a.holds(w.base_level, w.start.mid(w.end))).collect();
+            if !held.is_empty() {
+                return held.iter().all(|w| all.contains(&("wall", w.id)));
+            }
+            let mut round = cadcraft_geom::Bounds2::EMPTY;
+            self.walls.iter().filter(|w| all.contains(&("wall", w.id))).for_each(|w| [w.start, w.end].iter().for_each(|p| round.add(*p)));
+            a.ring.iter().all(|p| round.contains(*p))
+        };
+        areas.filter(|(_, a)| goes(a)).map(|(i, _)| i).collect()
     }
 
     fn push_plant(&mut self, mut p: super::Plant) -> ArchId {
@@ -284,7 +307,9 @@ impl ArchModel {
             "roof" => place!(self, roofs, push_roof, id, copy, |r: &mut super::Roof| {
                 by.roof(r);
                 r.hand_edited = !r.manual;
-                r.planes.iter_mut().for_each(|p| p.eave_wall = p.eave_wall.and_then(|w| if copy { new("wall", w) } else { Some(w) }));
+                let onto = |w: Option<ArchId>| w.and_then(|w| if copy { new("wall", w) } else { Some(w) });
+                r.planes.iter_mut().for_each(|p| p.eave_wall = onto(p.eave_wall));
+                r.shape.low_wall = onto(r.shape.low_wall);
             }),
             "tray" => {
                 let room = new("room", self.tray(id)?.room);
@@ -346,6 +371,7 @@ impl ArchModel {
                 l.rotation = by.degrees(l.rotation);
                 l.tray = l.tray.and_then(|t| if copy { new("tray", t) } else { Some(t) });
             }),
+            "dormer" => place!(self, dormers, push_dormer, id, copy, |d: &mut super::Dormer| by.at(&mut d.at)),
             "plant" => place!(self, plants, push_plant, id, copy, |p: &mut super::Plant| by.at(&mut p.position)),
             "moldingline" => place!(self, molding_lines, push_molding_line, id, copy, |l: &mut super::MoldingLine| {
                 by.points(&mut l.points);
@@ -382,6 +408,9 @@ impl ArchModel {
             r.holes.retain(|h| !wells.iter().any(|w| same_corners(w, h)));
             r.holes.iter_mut().for_each(|h| by.outline(h));
             r.deck_boards = r.deck_boards.map(|a| by.degrees(a).rem_euclid(180.0));
+            if let Some(c) = &mut r.ceiling_beams {
+                c.direction = c.direction.map(|a| by.degrees(a).rem_euclid(180.0));
+            }
         });
         if open {
             self.move_well(level, (!copy).then_some(was.as_slice()), made);
@@ -468,6 +497,9 @@ impl ArchModel {
                     Surface::Countertop(c) => Surface::Countertop(new("countertop", c)?),
                     Surface::Backsplash(b) => Surface::Backsplash(new("backsplash", b)?),
                     Surface::Electrical(e) => Surface::Electrical(new("electrical", e)?),
+                    Surface::RoomMolding { room, kind } => Surface::RoomMolding { room: new("room", room)?, kind },
+                    Surface::MoldingLine(l) => Surface::MoldingLine(new("moldingline", l)?),
+                    Surface::Casing(o) => Surface::Casing(new("opening", o)?),
                     Surface::Furnishing { .. } => return None,
                 };
                 Some((surface.key(), paint.clone()))

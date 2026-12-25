@@ -50,6 +50,9 @@ fn pattern_name_of_mesh(mesh: &Mesh, model: &ArchModel) -> Option<(String, Strin
         let finish = material.strip_prefix("finish:")?;
         return Some((finish.to_string(), material));
     }
+    if let Some(key) = crate::roof_skin::covering_of(m) {
+        return Some((key.strip_prefix("finish:")?.to_string(), key.to_string()));
+    }
     if let Some(rest) = m.strip_prefix("wall-") {
         return Some((rest.to_string(), format!("finish:{rest}")));
     }

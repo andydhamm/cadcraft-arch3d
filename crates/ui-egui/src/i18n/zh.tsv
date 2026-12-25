@@ -1802,3 +1802,122 @@ menu	View	视图
 	Look from the left (west)	从左侧（西）查看
 	Look from the right (east)	从右侧（东）查看
 	Top	顶
+	Edit Roof	编辑屋顶
+	Roof at Wall	墙上屋顶形式
+	Enter roof style	输入屋顶样式
+	Enter parapet height, 0 for none	输入女儿墙高度，0 表示没有
+	Enter rise from eave to ridge	输入从檐口到屋脊的高度
+	Enter height above the eave where the slope changes	输入坡度变化处高出檐口的高度
+	Press Enter to rebuild the roof	按 Enter 重建屋顶
+	Roof style	屋顶样式
+	Low wall	低侧墙
+	Fall	排水坡度
+	Parapet height	女儿墙高度
+	Parapet cap	女儿墙压顶
+	Upper pitch rise	上坡坡度
+	Slope changes at	坡度变化高度
+	Rise to ridge	至屋脊高度
+	Roof at this wall	此墙的屋顶形式
+	Roof pitch at this wall	此墙的屋顶坡度
+	Enter height of the curve	输入曲线高度
+	Dormer	老虎窗
+	Skylight	天窗
+	Edit Dormer	编辑老虎窗
+	Delete Dormer	删除老虎窗
+	Specify the front of the dormer on the roof	在屋顶上指定老虎窗的正面位置
+	Specify the lower edge of the skylight on the roof	在屋顶上指定天窗的下边缘
+	Enter width	输入宽度
+	Wall height	墙高
+	Rise	矢高
+	Pitch rise	坡度升高
+	Window width	窗宽
+	Window height	窗高
+	Roof returns	檐口转折
+	Rafter tail spacing	椽尾间距
+	Gable timber	山墙木构
+	Gutters	檐沟
+	Post style	柱样式
+	Size at the top	顶部尺寸
+	Base trim height	柱脚线高度
+	Capital height	柱头高度
+	Second post at	第二根柱间距
+	Pier height	柱墩高度
+	Trim projection	线脚出挑
+	Trim material	线脚材质
+	Pier width	柱墩宽度
+	Pier cap	柱墩压顶
+	Cap overhang	压顶出挑
+	Pier material	柱墩材质
+	Cap material	压顶材质
+	Beam ends	梁端形式
+	End overhang	梁端出挑
+	Arch below	梁下拱
+	Braces	斜撑
+	Arch rise	拱高
+	Arch depth	拱厚
+	Open corners	镂空拱角
+	Keystone width	拱心石宽度
+	Arch material	拱材质
+	Keystone material	拱心石材质
+	Brace reach	斜撑水平长度
+	Brace drop	斜撑竖向长度
+	Brace thickness	斜撑厚度
+	Brace width	斜撑宽度
+	Brace material	斜撑材质
+	Exterior trim	外墙线条
+	Corner boards	转角板
+	Frieze board	檐壁板
+	Water table	防水线板
+	Belt course	腰线
+	Belt course at	腰线高度
+	Belt projection	腰线出挑
+	Wall base height	墙裙高度
+	Wall base material	墙裙材质
+	Cast concrete	现浇混凝土
+	Form board width	模板条宽度
+	Form panel width	模板宽度
+	Form panel height	模板高度
+	Tie hole spacing	对拉孔间距
+	Trim style	门窗套样式
+	Trim on	门窗套位置
+	Trim width	门窗套宽度
+	Head board height	门窗头板高度
+	Head cap	门窗头压顶
+	Sill board	窗台板
+	Apron height	窗台裙板高度
+	Plinth height	柱脚块高度
+	Frame width	框宽
+	Frame depth	框深
+	Frame material	框材质
+	Wainscot	护墙板
+	Wainscot height	护墙板高度
+	Panel width	面板宽度
+	Wainscot material	护墙板材质
+	Ceiling beams	天花梁
+	Beam spacing	梁间距
+	Beam width	梁宽
+	Beam depth	梁高
+	Beam material	梁材质
+	Exterior Trim	外墙线条
+	Door and Window Trim	门窗套
+	Ceiling Beams	天花梁
+	Trim and Panelling	线条与护墙
+	Show Framing	显示构架
+	Cast Concrete Wall	现浇混凝土墙
+	Window Frame	窗框
+	Canopy	雨篷
+	Pick a wall, or press Enter for every outside wall	选取一面墙，或按 Enter 应用于所有外墙
+	Pick a door or a window, or press Enter for all of them	选取门或窗，或按 Enter 应用于全部
+	Pick a point inside a room, or press Enter for all rooms	在房间内选取一点，或按 Enter 应用于所有房间
+	Pick a wall	选取一面墙
+	Pick the next wall	选取下一面墙
+	Pick the next door or window	选取下一个门或窗
+	Pick a window, or press Enter for every window	选取窗，或按 Enter 应用于所有窗
+	Pick the next window	选取下一个窗
+	Pick a point inside the area to put back	在要恢复饰面的部分内选取一点
+	Pick a point inside the next room	在下一个房间内选取一点
+	Pick the first corner of the part to show without its finish	选取要去除饰面显示部分的第一个角点
+	Specify the next corner	指定下一个角点
+	Specify the next corner, or press Enter to close the area	指定下一个角点，或按 Enter 闭合区域
+	Picture rail	挂镜线
+	Stacked crown	组合顶角线

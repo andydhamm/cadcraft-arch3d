@@ -38,6 +38,7 @@ impl ArchModel {
         self.foundations.iter_mut().for_each(|x| f(&mut x.level));
         self.posts.iter_mut().for_each(|x| f(&mut x.level));
         self.beams.iter_mut().for_each(|x| f(&mut x.level));
+        self.dormers.iter_mut().for_each(|x| f(&mut x.level));
         self.countertops.iter_mut().for_each(|x| f(&mut x.level));
         self.backsplashes.iter_mut().for_each(|x| f(&mut x.level));
         self.molding_lines.iter_mut().for_each(|x| f(&mut x.level));
@@ -134,7 +135,7 @@ impl ArchModel {
         let built = self.walls.len() + self.openings.len() + self.rooms.len() + self.roofs.len() + self.stairs.len() + self.railings.len();
         let fitted = self.cabinets.len() + self.fixtures.len() + self.furnishings.len() + self.countertops.len() + self.backsplashes.len();
         let wired = self.lights.len() + self.electrical.len() + self.connections.len();
-        let framed = self.trays.len() + self.soffits.len() + self.foundations.len() + self.posts.len() + self.beams.len();
+        let framed = self.trays.len() + self.soffits.len() + self.foundations.len() + self.posts.len() + self.beams.len() + self.dormers.len();
         built + fitted + wired + framed + self.molding_lines.len()
     }
 
@@ -235,6 +236,7 @@ impl ArchModel {
         self.foundations.retain(|x| x.level != index);
         self.posts.retain(|x| x.level != index);
         self.beams.retain(|x| x.level != index);
+        self.dormers.retain(|x| x.level != index);
         self.countertops.retain(|x| x.level != index);
         self.backsplashes.retain(|x| x.level != index);
         self.molding_lines.retain(|x| x.level != index);
