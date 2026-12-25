@@ -287,12 +287,6 @@ fn moon_dir_for(model: &cadcraft_engine::doc::arch::ArchModel, look: &Look) -> O
     if matches!(eff, Some(cadcraft_engine::doc::arch::Backdrop::Hdri { .. })) { None } else { cadcraft_arch3d::sky::moon_dir(model, &look.sky.moon) }
 }
 
-/// `<out without .png>-spp<n>.png`.
-fn snapshot_path(out: &std::path::Path, spp: u32) -> std::path::PathBuf {
-    let stem = out.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    out.with_file_name(format!("{stem}-spp{spp}.png"))
-}
-
 fn write_png(out: &std::path::Path, png: &[u8]) -> Result<(), String> {
     if let Some(dir) = out.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir).map_err(|e| format!("can't create {}: {e}", dir.display()))?;
@@ -472,7 +466,7 @@ fn render_one(req: &RenderRequest) -> Result<Value, String> {
                     let file = match &req.out {
                         Some(out) => {
                             let img = cadcraft_render3d::offscreen::encode_png(req.size.0, req.size.1, pixels).map_err(gpu)?;
-                            let path = snapshot_path(out, *spp);
+                            let path = cadcraft_engine::snapshot_path(out, *spp);
                             write_png(&path, &img)?;
                             Some(path.display().to_string())
                         }
@@ -2128,13 +2122,13 @@ mod tests {
     #[test]
     fn snapshot_path_handles_paths_without_stem() {
         let out = std::path::Path::new("/tmp/render.png");
-        assert_eq!(snapshot_path(out, 16), std::path::Path::new("/tmp/render-spp16.png"));
+        assert_eq!(cadcraft_engine::snapshot_path(out, 16), std::path::Path::new("/tmp/render-spp16.png"));
 
         let out2 = std::path::Path::new("/tmp/nostem");
-        assert_eq!(snapshot_path(out2, 32), std::path::Path::new("/tmp/nostem-spp32.png"));
+        assert_eq!(cadcraft_engine::snapshot_path(out2, 32), std::path::Path::new("/tmp/nostem-spp32.png"));
 
         let out3 = std::path::Path::new("file.PNG");
-        assert_eq!(snapshot_path(out3, 64), std::path::Path::new("file-spp64.png"));
+        assert_eq!(cadcraft_engine::snapshot_path(out3, 64), std::path::Path::new("file-spp64.png"));
     }
 
     #[test]

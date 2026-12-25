@@ -262,6 +262,7 @@ fn run_backdrop(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
                 (None, Some(path)) => {
                     #[cfg(not(target_arch = "wasm32"))]
                     {
+                        crate::file_access::check_read(path).map_err(|e| bad("backdrop", e))?;
                         let bytes = std::fs::read(path).map_err(|e| bad("backdrop", format!("`file` `{path}`: {e}")))?;
                         (Path::new(path).file_stem().and_then(|s| s.to_str()).unwrap_or("hdr").to_string(), bytes)
                     }

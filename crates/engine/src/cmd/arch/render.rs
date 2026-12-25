@@ -6,7 +6,7 @@
 //! Filled here: the hook types, [`set_render_hooks`], [`render_hooks`], [`stats`]. The command
 //! itself is filled by `p10-cmd-render` (spec stub below).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use cadcraft_arch::site::true_to_drawing;
@@ -601,6 +601,21 @@ fn camera_from_params<'a>(v: Option<&Value>, doc: &'a Drawing) -> Result<(Option
     }
 }
 
+/// The image kept at `spp` samples beside `out`: `<out without extension>-spp<n>.png`.
+pub fn snapshot_path(out: &Path, spp: u32) -> PathBuf {
+    let stem = out.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    out.with_file_name(format!("{stem}-spp{spp}.png"))
+}
+
+/// Hold every file a render writes to the automation roots, before anything renders.
+fn check_outputs(out: Option<&Path>, snapshots: &[u32], linear: Option<&Path>) -> Result<(), EngineError> {
+    let stills = out.into_iter().flat_map(|out| snapshots.iter().map(move |spp| snapshot_path(out, *spp)));
+    for file in out.into_iter().chain(linear).map(Path::to_path_buf).chain(stills) {
+        crate::file_access::check_write(&file).map_err(|e| bad("render", e))?;
+    }
+    Ok(())
+}
+
 /// Read a `render`'s params into a request: the camera, the effective look (the saved camera's or
 /// the drawing's, then this render's own look keys), its sun direction and the legacy sun choice.
 pub(crate) fn build_request<'a>(doc: &'a Drawing, params: &Value) -> Result<RenderRequest<'a>, EngineError> {
@@ -628,6 +643,7 @@ pub(crate) fn build_request<'a>(doc: &'a Drawing, params: &Value) -> Result<Rend
         (final_render, final_mode) = (true, FinalMode::Path);
     }
     let linear = render_photo::parse_pfm(params)?;
+    check_outputs(out.as_deref(), &path.snapshots, linear.as_ref().map(|(file, _)| file.as_path()))?;
     let calibrate = render_photo::parse_calibrate(params)?;
     let sun_dir = effective_sun_dir(&doc.arch, &look, explicit);
     let sun = if !look.sun.on {

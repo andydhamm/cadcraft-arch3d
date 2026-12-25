@@ -1,5 +1,8 @@
 //! Architecture command group.
-use crate::cmd::CommandSpec;
+use cadcraft_doc::arch::ArchId;
+use serde_json::Value;
+
+use crate::cmd::{CommandSpec, bad};
 
 pub use cadcraft_doc::arch::{MAX_WALLS, MIN_WALL_LENGTH, MIN_WALL_THICKNESS};
 
@@ -119,6 +122,21 @@ pub(crate) fn wall_layers(exterior: bool) -> Vec<(String, f64)> {
     }
 }
 
+/// The room a `room` or room `id` parameter names: a label such as `"r12"` (either case, the `r`
+/// optional, spaces allowed) or a whole number. Whether the room exists is
+/// for the caller to check.
+pub(crate) fn parse_room_id(cmd: &str, v: &Value) -> crate::Result<ArchId> {
+    let id = match v {
+        Value::Number(n) => n.as_f64().filter(|f| *f >= 0.0 && f.fract() == 0.0 && *f <= f64::from(u32::MAX)).map(|f| f as u32),
+        Value::String(s) => {
+            let s = s.trim();
+            s.strip_prefix(['r', 'R']).unwrap_or(s).trim().parse::<u32>().ok()
+        }
+        _ => None,
+    };
+    id.map(ArchId).ok_or_else(|| bad(cmd, format!("unknown room {v}: give a room label such as \"r0\", or its number")))
+}
+
 /// Command specs for the architecture module.
 pub fn specs() -> Vec<CommandSpec> {
     let mut v = Vec::new();
@@ -192,4 +210,51 @@ pub fn specs() -> Vec<CommandSpec> {
     v.extend(schedule::specs());
     v.extend(title_block::specs());
     v
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::panic)]
+mod room_id_tests {
+    use serde_json::{Value, json};
+
+    use crate::Session;
+
+    fn room_session() -> Session {
+        let mut s = Session::new();
+        s.execute("wall", &json!({"points": [[0.0, 0.0], [4.0, 0.0], [4.0, 3.0], [0.0, 3.0], [0.0, 0.0]]})).unwrap();
+        s.execute("roomdetect", &json!({})).unwrap();
+        // A tray needs a roof over it.
+        s.execute("roofauto", &json!({})).unwrap();
+        s
+    }
+
+    /// The four commands that take a room read it the same way.
+    #[test]
+    fn every_command_reads_a_room_the_same_way() {
+        let commands: [(&str, &str, Value); 4] = [
+            ("room", "id", json!({"name": "Den"})),
+            ("tray", "room", json!({"inset": 0.3, "depth": 0.1})),
+            ("outlets.auto", "room", json!({"dryRun": true})),
+            ("lightfixture", "room", json!({"rows": 1, "cols": 1})),
+        ];
+        for (command, key, base) in commands {
+            let run = |room: &Value| {
+                let mut params = base.clone();
+                params[key] = room.clone();
+                room_session().execute(command, &params)
+            };
+            for room in [json!("r0"), json!("R0"), json!(" r 0 "), json!("0"), json!(0), json!(0.0)] {
+                if let Err(e) = run(&room) {
+                    panic!("{command} {room}: {e}");
+                }
+            }
+            for room in [json!("x0"), json!("r"), json!("r-1"), json!("kitchen"), json!(-1), json!(0.5), json!(true), json!("")] {
+                let e = run(&room).expect_err(&format!("{command} took {room}")).to_string();
+                assert!(e.contains("room"), "{command} {room}: {e}");
+            }
+            // A number is a whole label, never one with its first character dropped.
+            let e = run(&json!("10")).expect_err(command).to_string();
+            assert!(e.contains("10"), "{command}: {e}");
+        }
+    }
 }
