@@ -552,6 +552,11 @@ fn overlap(p: Vec2, q: Vec2, r: Vec2, s: Vec2) -> Option<(Vec2, Vec2)> {
     (hi - lo > 1e-5).then(|| (p + dir * lo, p + dir * hi))
 }
 
+/// Height of a slope at `p` over its own eave: the skeleton lets all eaves start at one height.
+fn over_eave(plane: &RoofPlane, p: Vec2) -> Option<f64> {
+    Some(underside_z_of(plane, p)? - plane.eave_z)
+}
+
 const NOT_CLOSED: RoofError = RoofError::Shape("the slopes beside this wall do not close over it: a Dutch gable needs the end of a hip");
 
 /// Whether `slopes`, carried on over `above`, make a whole roof there: along its border each goes on from its own
@@ -566,7 +571,7 @@ fn closes_over(above: &[Vec2], slopes: &[RoofPlane], far: impl Fn(Vec2) -> f64) 
             for (p, q) in shared(&whole, &own.ring).filter(|(p, q)| (*q - *p).dot(b - a) > 0.0) {
                 let lowest_is_own = |t: f64| {
                     let at = p + (q - p) * t;
-                    let z = |s: &RoofPlane| underside_z_of(s, at).unwrap_or(f64::INFINITY);
+                    let z = |s: &RoofPlane| over_eave(s, at).unwrap_or(f64::INFINITY);
                     slopes.iter().all(|s| z(s) > z(own) - NEAR)
                 };
                 if ![0.02, 0.5, 0.98].into_iter().all(lowest_is_own) {
@@ -613,7 +618,7 @@ fn dutch_gable(geom: &RoofGeom, roof: &Roof, i: usize, planes: &mut [RoofPlane])
         let Some(own) = slopes.get(n) else { continue };
         let mut part = above.clone();
         for (_, other) in slopes.iter().enumerate().filter(|(m, _)| *m != n) {
-            part = clip(&part, |p| underside_z_of(other, p).unwrap_or(0.0) - underside_z_of(own, p).unwrap_or(0.0));
+            part = clip(&part, |p| over_eave(other, p).unwrap_or(0.0) - over_eave(own, p).unwrap_or(0.0));
         }
         if part.is_empty() {
             continue;
@@ -630,6 +635,8 @@ fn dutch_gable(geom: &RoofGeom, roof: &Roof, i: usize, planes: &mut [RoofPlane])
     }
     Ok(())
 }
+
+const NO_HALF_HIP: RoofError = RoofError::Shape("a half hip needs a gable with a ridge: this wall has none");
 
 /// A small hip over the gable of edge `i`, from a height up to the ridge.
 fn half_hip(model: &ArchModel, geom: &RoofGeom, roof: &Roof, i: usize, planes: &mut Vec<RoofPlane>) -> Result<(), RoofError> {
@@ -672,10 +679,10 @@ fn half_hip(model: &ArchModel, geom: &RoofGeom, roof: &Roof, i: usize, planes: &
             return Err(RoofError::Shape("the half hip runs past the end of the ridge: start it higher or make it steeper"));
         }
         kept.push((j, clip(&p.ring, |q| -over(p, q))));
-        ring = if ring.is_empty() { cut } else { join_rings(&ring, &cut).ok_or(RoofError::Skeleton)? };
+        ring = if ring.is_empty() { cut } else { join_rings(&ring, &cut).ok_or(NO_HALF_HIP)? };
     }
     if ring.is_empty() || kept.iter().any(|(_, r)| r.is_empty()) {
-        return Err(RoofError::Degenerate);
+        return Err(NO_HALF_HIP);
     }
     for (j, r) in kept {
         if let Some(p) = planes.get_mut(j) {

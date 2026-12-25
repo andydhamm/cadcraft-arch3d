@@ -105,11 +105,15 @@ fn faults(m: &ArchModel) -> Vec<String> {
 /// Corners of a wall above the top of the roof.
 fn pokes(m: &ArchModel, x: &Mesh) -> Option<String> {
     let strips: Vec<_> = m.roofs[0].planes.iter().filter(|p| p.is_covering()).flat_map(cadcraft_arch::roof_parts::strips).collect();
-    x.positions.iter().find_map(|q| {
-        let p = Vec2::new(q[0].into(), q[1].into());
+    let top_over = |p: Vec2| {
         let over = strips.iter().filter(|r| point_in_polygon(&r.ring, p));
         let tops = over.filter_map(|r| cadcraft_arch::ceiling::underside_z_of(r, p).map(|z| z + r.thickness * r.slope.hypot(1.0)));
-        let top = tops.fold(f64::INFINITY, f64::min);
+        tops.fold(f64::INFINITY, f64::min)
+    };
+    x.positions.iter().find_map(|q| {
+        // Where a high plane ends over a low one the wall goes up to the high one.
+        let round = [(0.0, 0.0), (1e-3, 0.0), (-1e-3, 0.0), (0.0, 1e-3), (0.0, -1e-3)];
+        let top = round.map(|(dx, dy)| top_over(Vec2::new(f64::from(q[0]) + dx, f64::from(q[1]) + dy))).into_iter().fold(f64::NEG_INFINITY, f64::max);
         (f64::from(q[2]) > top + 2e-3).then(|| format!("wall {:?} pokes out at {q:?}, the roof's top is {top:.3}", x.object))
     })
 }
@@ -167,6 +171,88 @@ fn ways() -> impl Iterator<Item = (f64, bool)> {
     [(0.0, false), (0.3, false), (0.0, true), (0.3, true)].into_iter()
 }
 
+#[test]
+fn every_style_is_sound_over_every_plan() {
+    let mut all = Vec::new();
+    let mut built = 0;
+    for (name, plan) in PLANS {
+        for (turn, back) in ways() {
+            for style in RoofStyle::ALL {
+                for overhang in [0.0, 0.5] {
+                    for parapet in [None, Some(Parapet::default())] {
+                        let mut m = walls(plan, turn, back, 0.2);
+                        let mut roof = seed(style, style.default_rise(), overhang);
+                        roof.shape.parapet = parapet.filter(|_| style == RoofStyle::Flat);
+                        let Ok(roof) = build_roof(&m, 0, &roof) else { continue };
+                        m.push_roof(roof);
+                        built += 1;
+                        report(&format!("{name} {style:?} over {overhang} turned {turn} back {back}"), &faults(&m), &mut all);
+                    }
+                }
+            }
+        }
+    }
+    assert!(all.is_empty(), "{} of {built}:\n{}", all.len(), all.join("\n"));
+    assert!(built > 700, "{built}");
+}
+
+/// Each wall in turn with each end of its own; what cannot be built is refused as a matter of shape.
+#[test]
+fn every_end_on_every_wall_is_sound_or_refused() {
+    use RoofDirective as D;
+    let mut all = Vec::new();
+    let mut built = 0;
+    for (name, plan) in PLANS {
+        for (turn, back) in ways() {
+            for others in [RoofStyle::Hip, RoofStyle::Gable] {
+                for (wall, end) in (0..plan.len()).flat_map(|w| [D::Gable, D::DutchGable, D::HalfHip, D::Shed].map(|d| (w, d))) {
+                    let mut m = walls(plan, turn, back, 0.2);
+                    m.walls[wall].roof_directive = end;
+                    let tag = format!("{name} {others:?} {end:?} on w{wall} turned {turn} back {back}");
+                    match build_roof(&m, 0, &seed(others, 6.0, 0.4)) {
+                        Ok(roof) => {
+                            m.push_roof(roof);
+                            built += 1;
+                            report(&tag, &faults(&m), &mut all);
+                        }
+                        Err(RoofError::Shape(_)) => {}
+                        Err(e) => all.push(format!("{tag}: {e:?}")),
+                    }
+                }
+            }
+        }
+    }
+    assert!(all.is_empty(), "{} of {built}:\n{}", all.len(), all.join("\n"));
+    assert!(built > 500, "{built}");
+}
+
+/// A mix of ends round every plan.
+#[test]
+fn mixed_ends_are_sound_or_refused() {
+    use RoofDirective as D;
+    let mut r = 777u64;
+    let mut next = |n: u64| {
+        r ^= r << 13;
+        r ^= r >> 7;
+        r ^= r << 17;
+        r % n
+    };
+    let mut all = Vec::new();
+    for _ in 0..400 {
+        let (name, plan) = PLANS[next(7) as usize];
+        let mut m = walls(plan, 0.0, next(2) == 1, 0.2);
+        for w in &mut m.walls {
+            w.roof_directive = [D::Auto, D::Auto, D::Gable, D::DutchGable, D::HalfHip][next(5) as usize];
+        }
+        let tag = format!("{name} {:?}", m.walls.iter().map(|w| w.roof_directive).collect::<Vec<_>>());
+        if let Ok(roof) = build_roof(&m, 0, &seed(RoofStyle::Hip, 6.0, 0.4)) {
+            m.push_roof(roof);
+            report(&tag, &faults(&m), &mut all);
+        }
+    }
+    assert!(all.is_empty(), "{}:\n{}", all.len(), all.join("\n"));
+}
+
 /// The low side of a one-slope roof may be any wall of the plan, a short one in a corner too.
 #[test]
 fn one_slope_towards_any_wall() {
@@ -202,28 +288,27 @@ fn the_high_wall_of_a_steep_shed_stays_under_the_roof() {
     assert!(all.is_empty(), "{}:\n{}", all.len(), all.join("\n"));
 }
 
-/// The dormers of a drawing are worked out once for the whole scene, not once for every room and wall.
+/// The dormers of a drawing are worked out once for the whole scene, not once for every room and wall: vaulted rooms
+/// and their walls add little to a roof full of skylights.
 #[test]
 fn many_skylights_over_many_vaulted_rooms() {
-    let mut m = walls(&[(0.0, 0.0), (160.0, 0.0), (160.0, 12.0), (0.0, 12.0)], 0.0, false, 0.2);
-    let roof = Roof { pitch_rise: 12.0, ..seed(RoofStyle::Gable, 12.0, 0.4) };
-    m.push_roof(build_roof(&m, 0, &roof).unwrap());
-    for i in 0..16 {
-        let x = 0.1 + 10.0 * f64::from(i);
-        let ring = [(x, 0.1), (x + 9.8, 0.1), (x + 9.8, 11.9), (x, 11.9)].map(|(x, y)| Vec2::new(x, y)).to_vec();
-        m.push_room(Room { flat_ceiling: false, polygon: ring, ..Room::default() });
-        m.push_wall(Wall { height: 2.4, ..Wall::new(Vec2::new(x + 9.9, 0.1), Vec2::new(x + 9.9, 11.9), 0.2) });
-    }
-    for i in 0..200 {
-        m.push_dormer(Dormer { at: Vec2::new(2.0 + 0.78 * f64::from(i), 2.0), width: 0.5, ..Dormer::of(DormerKind::Skylight) });
-    }
-    let start = std::time::Instant::now();
-    let stand = cadcraft_arch::dormer::standing_in(&m).len();
-    let once = start.elapsed();
-    let start = std::time::Instant::now();
-    let scene = Scene3d::build(&m);
-    let whole = start.elapsed();
-    assert!(stand > 190 && !scene.meshes.is_empty());
-    let limit = once * 8 + std::time::Duration::from_secs(2);
-    assert!(whole < limit, "{whole:?} for the scene, {once:?} for the dormers");
+    let time = |rooms: i32| {
+        let mut m = walls(&[(0.0, 0.0), (160.0, 0.0), (160.0, 12.0), (0.0, 12.0)], 0.0, false, 0.2);
+        m.push_roof(build_roof(&m, 0, &seed(RoofStyle::Gable, 12.0, 0.4)).unwrap());
+        for i in 0..rooms {
+            let x = 0.1 + 10.0 * f64::from(i);
+            let ring = [(x, 0.1), (x + 9.8, 0.1), (x + 9.8, 11.9), (x, 11.9)].map(|(x, y)| Vec2::new(x, y)).to_vec();
+            m.push_room(Room { flat_ceiling: false, polygon: ring, ..Room::default() });
+            m.push_wall(Wall { height: 2.4, ..Wall::new(Vec2::new(x + 9.9, 0.1), Vec2::new(x + 9.9, 11.9), 0.2) });
+        }
+        for i in 0..200 {
+            m.push_dormer(Dormer { at: Vec2::new(2.0 + 0.78 * f64::from(i), 2.0), width: 0.5, ..Dormer::of(DormerKind::Skylight) });
+        }
+        assert!(cadcraft_arch::dormer::standing_in(&m).len() > 190);
+        let start = std::time::Instant::now();
+        assert!(!Scene3d::build(&m).meshes.is_empty());
+        start.elapsed()
+    };
+    let (roof, whole) = (time(0), time(16));
+    assert!(whole < roof * 2 + std::time::Duration::from_millis(800), "{whole:?} with 16 rooms, {roof:?} without");
 }

@@ -70,7 +70,7 @@ pub(crate) fn rise_input(model: &ArchModel, wall: &Wall, shape: Option<&WallShap
         return None;
     }
 
-    let planes: Vec<(Vec<Vec2>, PlaneZ)> = cadcraft_arch::roof_parts::ceiling_roofs(model, wall.base_level)
+    let planes: Vec<(Vec<Vec2>, PlaneZ)> = cadcraft_arch::roof_parts::ceiling_roofs(model, wall.base_level, &polygon)
         .iter()
         .flat_map(|roof| {
             roof.planes.iter().filter_map(|plane| {

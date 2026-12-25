@@ -1,5 +1,5 @@
-//! The top of a wall under a slope that rises towards the outside: the high wall of a shed, a gable wall along a
-//! ridge. The wall's profile is level across its thickness and stops where it would run into the roof; a wedge
+//! The top of a wall under a roof that is higher over its outer face: the high wall of a shed, a gable wall along
+//! a ridge. The wall's profile is level across its thickness and stops where it would run into the roof; a wedge
 //! goes on from there up to the roof's underside.
 
 use cadcraft_doc::{ArchModel, Wall};
@@ -26,11 +26,8 @@ pub(crate) fn wedges(model: &ArchModel, wall: &Wall, base: f64, (top, out): (&[V
     let along = (wall.end - wall.start).normalized();
     let line = |ring: &[Vec2]| [Polyline::from_points(ring, true)];
     let planes = model.roofs.iter().filter(|r| crate::wall_reaches_level(wall, r.level)).flat_map(|r| &r.planes);
-    let rising: Vec<(&[Vec2], PlaneZ)> = planes
-        .filter(|p| p.is_covering() && p.ring.len() >= 3)
-        .filter_map(|p| underside_plane(p).map(|z| (p.ring.as_slice(), z)))
-        .filter(|(_, z)| z.a * out.x + z.b * out.y > 1e-6)
-        .collect();
+    let slopes: Vec<(&[Vec2], PlaneZ)> =
+        planes.filter(|p| p.is_covering() && p.ring.len() >= 3).filter_map(|p| underside_plane(p).map(|z| (p.ring.as_slice(), z))).collect();
     let mut made = Vec::new();
     for w in top.windows(2) {
         let [p, q] = *w else { continue };
@@ -42,13 +39,15 @@ pub(crate) fn wedges(model: &ArchModel, wall: &Wall, base: f64, (top, out): (&[V
         let strip = [a - half, b - half, b + half, a + half];
         let rise = (q.y - p.y) / (q.x - p.x);
         let from = PlaneZ::new(along.x * rise, along.y * rise, base + p.y - rise * along.dot(a));
-        for (ring, to) in &rising {
+        for (ring, to) in &slopes {
             let Ok(parts) = boolean_regions(&line(&strip), &line(ring), BoolOp::Intersect) else { continue };
             for part in parts {
                 let part: Vec<Vec2> = part.vertices.iter().map(|v| v.p).collect();
                 let gap = PlaneZ::new(to.a - from.a, to.b - from.b, to.c - from.c);
                 let (_, over) = split_by_level(&part, gap, 0.0);
-                if over.iter().any(|p| gap.z_at(*p) > LEAST) {
+                // Only where the roof is higher outside: over an eave the wall ends at its outer face.
+                let outside = |p: &Vec2| (*p - wall.start).dot(out) > wall.thickness / 2.0 - 1e-6;
+                if over.iter().any(|p| outside(p) && gap.z_at(*p) > LEAST) {
                     made.push(Wedge::new(over, from, *to));
                 }
             }

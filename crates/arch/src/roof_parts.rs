@@ -5,8 +5,6 @@
 
 use std::borrow::Cow;
 use std::cell::RefCell;
-use std::collections::BTreeMap;
-use std::sync::Arc;
 
 use cadcraft_doc::ArchModel;
 use cadcraft_doc::arch::{Dormer, PlanePart, Roof, RoofPlane};
@@ -146,21 +144,20 @@ pub fn straight(model: &ArchModel) -> Cow<'_, ArchModel> {
 }
 
 /// The roofs of `level` as a ceiling under them follows them: straight planes, open where a dormer
-/// stands, with the dormer's own roof over the opening.
+/// stands, with the dormer's own roof over the opening. Only the dormers over the box round `near` are opened:
+/// a room or a wall has nothing of the others.
 ///
-/// Every room and every wall of a level asks for them, and dormers are slow to work out, so the last answers are
-/// kept for as long as the roofs and the dormers stay the same.
-pub fn ceiling_roofs(model: &ArchModel, level: u32) -> Arc<Vec<Roof>> {
+/// Every room and every wall of a level asks for them, and dormers are slow to work out, so the last ones worked
+/// out are kept for as long as the roofs and the dormers stay the same.
+pub fn ceiling_roofs(model: &ArchModel, level: u32, near: &[Vec2]) -> Vec<Roof> {
+    if model.dormers.is_empty() {
+        return opened(model, level, &[], near);
+    }
     LAST.with_borrow_mut(|last| {
         if last.dormers != model.dormers || last.roofs != model.roofs {
-            *last = Last { roofs: model.roofs.clone(), dormers: model.dormers.clone(), ..Last::default() };
+            *last = Last { roofs: model.roofs.clone(), dormers: model.dormers.clone(), built: standing_in(model) };
         }
-        if last.dormers.is_empty() {
-            return Arc::new(opened(model, level, &[]));
-        }
-        let Last { built, levels, .. } = last;
-        let built = built.get_or_insert_with(|| standing_in(model));
-        Arc::clone(levels.entry(level).or_insert_with(|| Arc::new(opened(model, level, built))))
+        opened(model, level, &last.built, near)
     })
 }
 
@@ -168,19 +165,23 @@ thread_local! {
     static LAST: RefCell<Last> = RefCell::default();
 }
 
-/// The answers of [`ceiling_roofs`] for one set of roofs and dormers.
+/// The dormers that stand in one set of roofs.
 #[derive(Default)]
 struct Last {
     roofs: Vec<Roof>,
     dormers: Vec<Dormer>,
-    built: Option<Vec<Built>>,
-    levels: BTreeMap<u32, Arc<Vec<Roof>>>,
+    built: Vec<Built>,
 }
 
-/// The roofs of `level` in straight planes, open under the dormers in `built`.
-fn opened(model: &ArchModel, level: u32, built: &[Built]) -> Vec<Roof> {
+/// The roofs of `level` in straight planes, open under those of `built` that are over the box round `near`.
+fn opened(model: &ArchModel, level: u32, built: &[Built], near: &[Vec2]) -> Vec<Roof> {
     let mut roofs: Vec<Roof> = model.roofs.iter().filter(|r| r.level == level).cloned().collect();
-    for b in built {
+    let (lo, hi) = bounds(near);
+    let over = |b: &&Built| {
+        let (from, to) = bounds(&b.hole);
+        from.x <= hi.x && to.x >= lo.x && from.y <= hi.y && to.y >= lo.y
+    };
+    for b in built.iter().filter(over) {
         let Some(r) = roofs.iter_mut().find(|r| r.id == b.roof) else { continue };
         if let Some(p) = r.planes.get_mut(b.plane) {
             p.ring = with_hole(&p.ring, &b.inside);
@@ -191,6 +192,11 @@ fn opened(model: &ArchModel, level: u32, built: &[Built]) -> Vec<Roof> {
         r.planes = r.planes.iter().flat_map(strips).collect();
     }
     roofs
+}
+
+fn bounds(points: &[Vec2]) -> (Vec2, Vec2) {
+    let none = (Vec2::new(f64::INFINITY, f64::INFINITY), Vec2::new(f64::NEG_INFINITY, f64::NEG_INFINITY));
+    points.iter().fold(none, |(lo, hi), p| (Vec2::new(lo.x.min(p.x), lo.y.min(p.y)), Vec2::new(hi.x.max(p.x), hi.y.max(p.y))))
 }
 
 /// `ring` with the hole `inner` in it, as one ring: by even and odd crossings, as the ceilings read

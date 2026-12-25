@@ -29,7 +29,7 @@ pub(crate) struct CeilingIn {
     /// The openings of the recessed fixtures in the ceiling.
     pub cuts: Vec<Vec<Vec2>>,
     /// The roofs on the room's level, in model order.
-    pub roofs: std::sync::Arc<Vec<Roof>>,
+    pub roofs: Vec<Roof>,
     /// The room's trays, in model order.
     pub trays: Vec<Tray>,
     /// The rooms above this one whose polygons overlap the room's footprint, sorted by elevation.
@@ -51,7 +51,7 @@ pub(crate) fn ceiling_input(model: &ArchModel, room: &Room, level: &Level, cuts:
         room: crate::incremental::without_areas(room),
         level: level.clone(),
         cuts,
-        roofs: cadcraft_arch::roof_parts::ceiling_roofs(model, room.level),
+        roofs: cadcraft_arch::roof_parts::ceiling_roofs(model, room.level, &room.polygon),
         trays: model.trays.iter().filter(|t| t.room == room.id && t.level == room.level).cloned().collect(),
         above: cadcraft_arch::ceiling::overhead::rooms_above(model, room.level, bbox),
     }

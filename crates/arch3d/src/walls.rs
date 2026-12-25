@@ -19,6 +19,10 @@ const GABLE_TOP_OFFSET: f64 = 1e-4;
 /// A wall ends this far under the top of a roof it reaches into (metres).
 const UNDER_THE_TOP: f64 = 5e-3;
 
+/// How far beside a place the heights on both sides of a step are taken, and the least step (metres).
+const STEP_PROBE: f64 = 1e-4;
+const STEP: f64 = 0.01;
+
 /// A roof plane clipping the top of a wall.
 ///
 /// The roof plane is defined by its base edge in plan (the eave line) and a
@@ -498,16 +502,12 @@ pub fn roof_top_polyline_in(model: &ArchModel, fp: Option<&cadcraft_arch::roof::
     // Sample both wall faces and keep the lowest covering roof underside. At an
     // eave, the outer face remains at eave height, preventing the higher roof
     // over the inner face from stretching the wall into the roof.
-    let mut points: Vec<Vec2> = Vec::new();
-    for u in top_stations(model, wall, (dir, out), len) {
+    let height = |u: f64| -> Option<f64> {
         let mut z_best = f64::INFINITY;
         let mut covered = false;
         for side in [-1.0, 1.0] {
             let p = wall.start + dir * u + out * (wall.thickness / 2.0) * side;
-            for roof in &model.roofs {
-                if !crate::wall_reaches_level(wall, roof.level) {
-                    continue;
-                }
+            for roof in model.roofs.iter().filter(|r| crate::wall_reaches_level(wall, r.level)) {
                 for plane in &roof.planes {
                     if let Some(z) = covering_underside(plane, p) {
                         let inside = if side < 0.0 && single(plane) { plane.thickness * plane.slope.hypot(1.0) - UNDER_THE_TOP } else { 0.0 };
@@ -517,17 +517,29 @@ pub fn roof_top_polyline_in(model: &ArchModel, fp: Option<&cadcraft_arch::roof::
                 }
             }
         }
-        let v = z_best - base;
-        if covered && v.is_finite() {
-            points.push(Vec2::new(u, v));
+        (covered && z_best.is_finite()).then_some(z_best - base)
+    };
+    // The height just beside `u`, carried on to it.
+    let beside = |u: f64, step: f64| {
+        let (near, far) = (u + step, u + 2.0 * step);
+        if !(0.0..=len).contains(&far) {
+            return None;
+        }
+        Some(2.0 * height(near)? - height(far)?)
+    };
+    let mut points: Vec<Vec2> = Vec::new();
+    for u in top_stations(model, wall, (dir, out), len) {
+        let Some(v) = height(u) else { continue };
+        // Where a high plane ends over a low one the wall's top has a step.
+        match (beside(u, -STEP_PROBE), beside(u, STEP_PROBE)) {
+            (Some(left), Some(right)) if (left - right).abs() > STEP => points.extend([Vec2::new(u, left), Vec2::new(u, right)]),
+            _ => points.push(Vec2::new(u, v)),
         }
     }
-
     if points.is_empty() {
         return None;
     }
 
-    points.sort_by(|a, b| a.x.partial_cmp(&b.x).unwrap_or(std::cmp::Ordering::Equal));
     let result = whole_top(&points, len);
 
     // Return `None` if the top is unchanged (eave wall).
@@ -608,13 +620,12 @@ fn top_stations(model: &ArchModel, wall: &Wall, (dir, out): (Vec2, Vec2), len: f
                 }
             }
         }
-        // The small slope of a half hip crosses the wall's faces away from every corner.
-        if roof.planes.iter().any(|p| p.part == PlanePart::Skirt) {
-            for side in [-0.5, 0.5] {
-                let face = wall.start + out * (wall.thickness * side);
-                let rings = roof.planes.iter().filter(|p| p.is_covering());
-                us.extend(rings.flat_map(|p| face_crossings(&p.ring, face, dir)).filter(|u| (0.0..=len).contains(u)));
-            }
+        // The border of a plane can cross the wall's faces away from every corner: the small slope of a half
+        // hip, a hip over a corner that turns inwards, a ridge that runs askew.
+        for side in [-0.5, 0.5] {
+            let face = wall.start + out * (wall.thickness * side);
+            let rings = roof.planes.iter().filter(|p| p.is_covering());
+            us.extend(rings.flat_map(|p| face_crossings(&p.ring, face, dir)).filter(|u| (0.0..=len).contains(u)));
         }
     }
     us.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
@@ -650,10 +661,10 @@ fn covering_underside(plane: &cadcraft_doc::arch::RoofPlane, p: Vec2) -> Option<
     if plane.part != PlanePart::Slope {
         return cadcraft_arch::ceiling::underside_z_of(plane, p);
     }
-    // Preserve the wall clip's segment-distance behaviour for either
-    // base-edge orientation, while sharing the roof's overhang correction.
-    let outline_z = underside_z(plane, plane.eave_z, a);
-    let z_plane = outline_z + plane.slope * point_to_line_dist(p, a, b);
+    // A plane drawn by hand can have its base edge either way round. The slope goes on past the ends of its
+    // eave, beside a corner that turns inwards: the distance is from the line.
+    let off = (b - a).cross(p - a).abs() / edge_len;
+    let z_plane = underside_z(plane, plane.eave_z, a) + plane.slope * off;
     z_plane.is_finite().then_some(z_plane)
 }
 
