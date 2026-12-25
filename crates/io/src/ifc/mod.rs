@@ -12,6 +12,7 @@ mod casework;
 mod decks;
 mod electrical;
 mod foundations;
+mod framing;
 mod furnishing;
 pub mod geometry;
 pub mod guid;
@@ -74,6 +75,7 @@ pub fn write_model(model: &ArchModel, scene: &Scene3d, opts: &IfcOptions) -> Str
     slabs::emit(&mut ctx);
     decks::emit(&mut ctx);
     foundations::emit(&mut ctx);
+    framing::emit(&mut ctx);
     roofs::emit(&mut ctx);
     stairs::emit(&mut ctx);
     spaces::emit(&mut ctx);

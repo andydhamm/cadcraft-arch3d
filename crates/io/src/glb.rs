@@ -145,6 +145,8 @@ pub(crate) fn node_names(scene: &Scene3d) -> Vec<String> {
                 if i == 0 { format!("wall-{}", m.object) } else { format!("wall-{}-rise", m.object) }
             }
             mat if mat == "soffit-box" || mat.starts_with("soffit-box:") => format!("soffit-sf{}", m.object.0),
+            mat if mat == "column" || mat.starts_with("column:") => format!("post-pt{}", m.object.0),
+            mat if mat == "girder" || mat.starts_with("girder:") => format!("beam-bm{}", m.object.0),
             "foundation" => format!("foundation-fd{}-{}", m.object.0, next_index(&mut foundation_stems, m.object.0)),
             "footing" => format!("footing-fd{}-{}", m.object.0, next_index(&mut foundation_footings, m.object.0)),
             "slab" => format!("slab-r{}", m.object.0),
