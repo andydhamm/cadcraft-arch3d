@@ -938,6 +938,7 @@ impl Interactive for StairM {
 mod tests {
     use super::*;
     use crate::Session;
+    use cadcraft_arch::poly::ring_area;
     use cadcraft_doc::arch::{Room, RoomType};
     use serde_json::json;
 
