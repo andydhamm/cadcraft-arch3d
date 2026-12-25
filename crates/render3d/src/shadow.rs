@@ -289,7 +289,8 @@ struct ShadowU { vp: mat4x4<f32>, params: vec4<f32> };
         return vec4<f32>(s.direct, s.alpha);
     }
     var direct = s.direct;
-    let lc = sh.vp * vec4<f32>(v.wpos, 1.0);
+    let at = off_the_face(sh.vp, f32(textureDimensions(shadow_tex).x), sh.params.x, v.wpos, face_normal(v.wpos));
+    let lc = sh.vp * vec4<f32>(at, 1.0);
     let ndc = lc.xyz / lc.w;
     let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
     if (uv.x >= 0.0 && uv.x < 1.0 && uv.y >= 0.0 && uv.y < 1.0 && ndc.z >= 0.0 && ndc.z <= 1.0) {
@@ -928,13 +929,16 @@ mod tests {
                 let (e, a) = (elevation.to_radians(), azimuth.to_radians());
                 let light = crate::light::Light::new([a.sin() * e.cos(), -a.cos() * e.cos(), e.sin()], 0.1);
                 // Only the south face, from close by.
-                let camera = Camera::Orbit(Orbit::new(Vec3::new(0.0, -0.4, 1.0), 0.0, 0.0, 0.9, 40.0));
+                let camera = Camera::Orbit(Orbit::new(Vec3::new(0.0, -0.4, 1.0), 180.0, 0.0, 0.9, 40.0));
                 let mut draw = |shadow: bool| {
                     let map = shadow.then(|| off.build_shadow(&s, 1, &light, false).expect("shadow map"));
                     off.render_with(&s, 1, &camera, &light, &crate::offscreen::RenderOptions { shadow: map.as_ref(), ..Default::default() });
                     off.read_rgba().expect("readback")
                 };
                 let (with, without) = (draw(true), draw(false));
+                // The face fills the picture's middle and the sun is on it.
+                let middle = without[(size.0 as usize * 64 + 64) * 4];
+                assert!(middle > 60, "sun {elevation} up, {azimuth} round: {middle}");
                 let darker = with.chunks_exact(4).zip(without.chunks_exact(4)).filter(|(a, b)| a[0] < b[0].saturating_sub(4)).count();
                 assert_eq!(darker, 0, "sun {elevation} up, {azimuth} round: spots of shadow");
             }

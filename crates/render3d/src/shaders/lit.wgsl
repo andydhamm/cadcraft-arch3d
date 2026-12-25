@@ -39,8 +39,9 @@ struct LightsU {
 const LIT_PI: f32 = 3.14159265358979323846;
 
 // One when the sun reaches the fragment, zero when the stored sun depth occludes it.
-fn lit_sun_visibility(wpos: vec3<f32>) -> f32 {
-    let clip = fr.sun_vp * vec4<f32>(wpos, 1.0);
+fn lit_sun_visibility(wpos: vec3<f32>, n: vec3<f32>) -> f32 {
+    let at = off_the_face(fr.sun_vp, f32(textureDimensions(sun_map).x), fr.sun.x, wpos, n);
+    let clip = fr.sun_vp * vec4<f32>(at, 1.0);
     if (clip.w <= 0.0) {
         return 1.0;
     }
@@ -201,13 +202,14 @@ fn fixture_light(i: u32, wpos: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
 @fragment
 fn fs(v: VOut) -> @location(0) vec4<f32> {
     let s = shade_parts(v);
+    let face = face_normal(v.wpos);
     if (s.keep != 0u) {
         return vec4<f32>(s.direct, s.alpha);
     }
     let albedo = s.albedo;
     var direct = s.direct;
 
-    if (fr.sun.y > 0.5 && fr.sun.z > 0.5 && lit_sun_visibility(v.wpos) < 0.5) {
+    if (fr.sun.y > 0.5 && fr.sun.z > 0.5 && lit_sun_visibility(v.wpos, face) < 0.5) {
         direct = vec3<f32>(0.0);
     }
     var rgb = direct + lit_ambient(albedo, s.metallic, s.n) * s.occlusion;
