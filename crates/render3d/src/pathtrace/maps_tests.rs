@@ -170,7 +170,7 @@ fn a_tint_multiplies_the_texture_and_a_finish_is_drawn() {
 fn a_roughness_image_changes_the_highlight() {
     let Some(gpu) = crate::gputest::shared_compute() else { return };
     // Left half polished, right half rough, on a metal; the sun and the eye are both overhead.
-    let rough = image(256, |x, _| if x < 128 { [0, 60, 255, 255] } else { [0, 255, 255, 255] });
+    let rough = image(256, |x, _| if x < 128 { [0, 30, 255, 255] } else { [0, 255, 255, 255] });
     let def = MaterialDef {
         base_color: [0.9, 0.9, 0.9, 1.0],
         metallic: 1.0,
@@ -181,11 +181,11 @@ fn a_roughness_image_changes_the_highlight() {
         ..Default::default()
     };
     let s = scene(def, &[("r", rough)]);
-    let shot = shoot(&gpu, &s, above(6.0), &sunlit([0.0, 0.0, 1.0]), 4);
+    let shot = shoot(&gpu, &s, above(1.5), &sunlit([0.0, 0.0, 1.0]), 4);
     let (polished, dull) = (shot.light[shot.at([-0.15, 0.0, 0.0])][1], shot.light[shot.at([0.15, 0.0, 0.0])][1]);
     assert!(polished > 5.0 * dull && dull > 0.0, "polished {polished}, rough {dull}");
     // Away from the highlight it is the other way round.
-    let (polished, dull) = (shot.light[shot.at([-0.9, 0.0, 0.0])][1], shot.light[shot.at([0.9, 0.0, 0.0])][1]);
+    let (polished, dull) = (shot.light[shot.at([-0.55, 0.0, 0.0])][1], shot.light[shot.at([0.55, 0.0, 0.0])][1]);
     assert!(polished < dull, "off the highlight: polished {polished}, rough {dull}");
 }
 

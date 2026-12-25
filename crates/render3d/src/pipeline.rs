@@ -1,6 +1,6 @@
 //! GPU mesh upload and render pipeline for the 3D viewport.
 
-use crate::textures::SceneLayers;
+use crate::textures::{MaterialLayers, SceneLayers, SurfaceLayers};
 use crate::types::{MaterialDef, Scene3d};
 use std::collections::BTreeMap;
 use wgpu::util::DeviceExt;
@@ -110,7 +110,7 @@ pub struct PbrUniform {
     pub lambert_albedo: f32,
     /// Clip box maximum.
     pub clip_max: [f32; 3],
-    /// Layout padding.
+    /// Layer of the surface array (occlusion, roughness, metalness); 0 is white.
     pub _p7: f32,
 }
 /// Byte size of [`PbrUniform`].
@@ -119,6 +119,10 @@ pub const PBR_SIZE: u64 = 128;
 pub const PBR_FLAG_LAMBERT: u32 = 1;
 /// [`PbrUniform::flags`] bit: discard fragments outside `clip_min..clip_max`.
 pub const PBR_FLAG_CLIP: u32 = 2;
+/// [`PbrUniform::flags`] bit: texels of the colour layer under half alpha are holes.
+pub const PBR_FLAG_CUTOUT: u32 = 4;
+/// [`PbrUniform::flags`] bit: the normal map's green channel points up the image.
+pub const PBR_FLAG_NORMAL_UP: u32 = 8;
 
 impl PbrUniform {
     /// Build the block from a light, a draw and a style, replacing every non-finite value and
@@ -147,7 +151,7 @@ impl PbrUniform {
             style: style.min(STYLE_TECHNICAL),
             tone_map: 0,
             normal_layer: 0,
-            flags: 0,
+            flags: if draw.cutout && !(clay || technical) { PBR_FLAG_CUTOUT } else { 0 },
             camera_pos: cam,
             shadow_min: 0.0,
             shadow_max: 0.0,
@@ -168,7 +172,7 @@ impl PbrUniform {
             clip_min: [0.0; 3],
             lambert_albedo: 0.0,
             clip_max: [0.0; 3],
-            _p7: 0.0,
+            _p7: if clay || technical { 0.0 } else { draw.surface.min(crate::textures::MAX_SCENE_LAYERS) as f32 },
         }
     }
 }
@@ -283,7 +287,7 @@ pub fn material_draw(scene: &Scene3d, layers: &SceneLayers, material: &str) -> D
     if let Some(key) = def.texture.as_deref() {
         if let Some(l) = layers.layer_of(key) {
             layer = l;
-        } else if let Some(mean) = scene.textures.get(key).and_then(crate::textures::mean_linear) {
+        } else if let Some(mean) = crate::textures::mean_of(scene, key) {
             albedo = [albedo[0] * mean[0], albedo[1] * mean[1], albedo[2] * mean[2]];
         } else {
             // No texture to sample: the material's flat mean colour stands in for it.
@@ -292,7 +296,20 @@ pub fn material_draw(scene: &Scene3d, layers: &SceneLayers, material: &str) -> D
             albedo = [albedo[0] * finite(m[0]), albedo[1] * finite(m[1]), albedo[2] * finite(m[2])];
         }
     }
-    Draw { albedo, metallic, roughness, alpha, layer, tile: def.tile, ..Default::default() }
+    Draw { albedo, metallic, roughness, alpha, layer, tile: def.tile, cutout: def.cutout && layer != 0, ..Default::default() }
+}
+
+/// `draw` of `material` with its surface maps: their layer of `surfaces`, or their means in the
+/// roughness and metalness when they have none.
+fn surface_draw(scene: &Scene3d, surfaces: &SurfaceLayers, material: &str, mut draw: Draw) -> Draw {
+    let Some(def) = scene.materials.get(material) else { return draw };
+    draw.surface = surfaces.layer_of(scene, def);
+    if draw.surface == 0 {
+        let mean = |key: &Option<String>, c| key.as_deref().and_then(|k| crate::textures::mean_value(scene, k, c)).unwrap_or(1.0);
+        draw.roughness *= mean(&def.roughness_texture, 1);
+        draw.metallic *= mean(&def.metallic_texture, 2);
+    }
+    draw
 }
 
 /// The clay [`Draw`] of a mesh: [`clay_pbr`], no texture layer, tile [1, 1].
@@ -476,6 +493,10 @@ pub struct Draw {
     /// Metres per texture repeat of a [`MaterialDef`]'d mesh's face-aligned UVs ([1, 1]: the UVs
     /// are texture coordinates); carried to the shader as its inverse in `PbrUniform::_p2[2..4]`.
     pub tile: [f32; 2],
+    /// Layer of the surface array ([`crate::textures::SurfaceLayers`]); 0 is white.
+    pub surface: u32,
+    /// Texels of the layer under half alpha are holes, in the picture and in the shadows.
+    pub cutout: bool,
 }
 
 impl Default for Draw {
@@ -491,6 +512,8 @@ impl Default for Draw {
             emissive: 0.0,
             layer: 0,
             tile: [1.0, 1.0],
+            surface: 0,
+            cutout: false,
         }
     }
 }
@@ -514,6 +537,8 @@ pub struct GpuMeshes {
     pub index_count: u32,
     /// One draw per non-empty mesh, in scene order.
     pub draws: Vec<Draw>,
+    /// What the shadow passes need for the draws with holes; `None` without any.
+    pub(crate) holes: Option<crate::shadow::Holes>,
 }
 
 /// Upload a scene's meshes to GPU buffers.
@@ -527,6 +552,7 @@ pub fn upload(device: &wgpu::Device, scene: &Scene3d) -> GpuMeshes {
     // The layers the texture array has for this scene (`GpuPipeline::prepare_textures`), and each
     // material's look once (a texture's mean colour is not cheap).
     let layers = SceneLayers::of(scene);
+    let surfaces = SurfaceLayers::of(scene);
     let mut looks: BTreeMap<&str, Draw> = BTreeMap::new();
 
     for mesh in &scene.meshes {
@@ -549,7 +575,9 @@ pub fn upload(device: &wgpu::Device, scene: &Scene3d) -> GpuMeshes {
         }
         let index_count = indices.len() as u32 - first_index;
         if index_count > 0 {
-            let look = *looks.entry(mesh.material.as_str()).or_insert_with(|| material_draw(scene, &layers, &mesh.material));
+            let look = *looks
+                .entry(mesh.material.as_str())
+                .or_insert_with(|| surface_draw(scene, &surfaces, &mesh.material, material_draw(scene, &layers, &mesh.material)));
             let casts_shadow = crate::shadow_atlas::casts_fixture_shadow(&mesh.material);
             let emissive = if mesh.material.eq_ignore_ascii_case("light-lens-lit") { 1.0 } else { 0.0 };
             draws.push(Draw { first_index, index_count, casts_shadow, emissive, ..look });
@@ -579,7 +607,7 @@ pub fn upload(device: &wgpu::Device, scene: &Scene3d) -> GpuMeshes {
         usage: wgpu::BufferUsages::INDEX,
     });
 
-    GpuMeshes { vertex_buffer, index_buffer, vertex_count, index_count, draws }
+    GpuMeshes { vertex_buffer, index_buffer, vertex_count, index_count, draws, holes: None }
 }
 
 /// The blending of a mesh pipeline as the tests describe it (only the glass-house one blends).
@@ -731,10 +759,8 @@ pub struct GpuPipeline {
     pub tex_bgl: wgpu::BindGroupLayout,
     /// Group 3, bound once per pass: the array for [`GpuPipeline::texture_layers`].
     pub tex_bind_group: wgpu::BindGroup,
-    /// The scene texture layers the array holds ([`GpuPipeline::prepare_textures`]).
-    texture_layers: SceneLayers,
-    /// The normal-map layers the second array holds.
-    normal_layers: crate::textures::NormalLayers,
+    /// What the arrays hold ([`GpuPipeline::prepare_textures`]).
+    layers: MaterialLayers,
     /// How many times the array was rebuilt for a scene's textures.
     texture_builds: u64,
     pub uniform: wgpu::Buffer,
@@ -784,8 +810,7 @@ impl GpuPipeline {
             pbr_bgl,
             tex_bgl,
             tex_bind_group,
-            texture_layers: SceneLayers::default(),
-            normal_layers: crate::textures::NormalLayers::default(),
+            layers: MaterialLayers::default(),
             texture_builds: 0,
             uniform,
             bind_group,
@@ -794,27 +819,25 @@ impl GpuPipeline {
         })
     }
 
-    /// Make the texture array hold `scene`'s textures ([`SceneLayers::of`], the layers
+    /// Make the texture arrays hold `scene`'s images ([`MaterialLayers::of`], the layers
     /// [`upload`] gives its draws): rebuilt, with a new group-3 bind group, only when the scene's
     /// layered texture keys differ from the array's, never on every frame. Keys name their pixels
     /// (`sym:<content hash>:t<i>`, `finish:<f>`, `item:<id>`), so an unchanged key keeps its layer.
     /// Returns whether the array was rebuilt.
     pub fn prepare_textures(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, scene: &Scene3d) -> bool {
-        let layers = SceneLayers::of(scene);
-        let normal_layers = crate::textures::NormalLayers::of(scene);
-        if layers == self.texture_layers && normal_layers == self.normal_layers {
+        let layers = MaterialLayers::of(scene);
+        if layers == self.layers {
             return false;
         }
-        self.tex_bind_group = crate::textures::MaterialTextures::with_layers(device, queue, &self.tex_bgl, scene, &layers, &normal_layers).bind_group;
-        self.texture_layers = layers;
-        self.normal_layers = normal_layers;
+        self.tex_bind_group = crate::textures::MaterialTextures::with_layers(device, queue, &self.tex_bgl, scene, &layers).bind_group;
+        self.layers = layers;
         self.texture_builds += 1;
         true
     }
 
     /// The scene texture layers the array holds.
     pub fn texture_layers(&self) -> &SceneLayers {
-        &self.texture_layers
+        &self.layers.colour
     }
 
     /// How many times [`GpuPipeline::prepare_textures`] rebuilt the array.

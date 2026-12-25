@@ -24,6 +24,8 @@ pub mod lights;
 pub mod lit;
 pub mod lit_frame;
 pub mod look;
+#[cfg(test)]
+mod material_maps_tests;
 pub mod offscreen;
 pub mod pathtrace;
 pub mod pipeline;

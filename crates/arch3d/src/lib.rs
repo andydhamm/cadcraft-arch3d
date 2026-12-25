@@ -430,6 +430,11 @@ impl Scene3d {
         self.textures.get(key).filter(|i| i.is_valid()).map(Cow::Borrowed)
     }
 
+    /// The keys of every valid image, in order.
+    pub fn image_keys(&self) -> BTreeSet<&str> {
+        self.textures.iter().filter(|(_, i)| i.is_valid()).map(|(k, _)| k.as_str()).collect()
+    }
+
     /// Width and height of [`Scene3d::image`] without decoding it.
     pub fn image_size(&self, key: &str) -> Option<[u32; 2]> {
         self.textures.get(key).filter(|i| i.is_valid()).map(|i| [i.width, i.height])
