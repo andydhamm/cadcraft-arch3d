@@ -5,7 +5,9 @@
 // tracer's AOVs (guide[2i] albedo, guide[2i + 1] normal). A pixel whose albedo guide has w = 1 is
 // a hit; taps without a hit are skipped and a pixel without a hit is copied. A hit pixel with no
 // measured variance (w = 0) copies through unchanged: its samples were all identical, so it has no
-// noise to average out and a neighbour's noise must not leak in.
+// noise to average out and a neighbour's noise must not leak in. The exception is a hit pixel whose
+// samples all came back black: in a dim room that is a run of paths that found no light, so when most
+// of its matching neighbours are lit it is filled from them (by the guides alone, not by colour).
 
 // `guide_roughness` = 1 adds the first-hit roughness (guide[2i].w - 1) as an edge-stopping guide
 // (sigma_r) and narrows the colour sigma on glossy centre pixels; 0 is the plain filter.
@@ -57,7 +59,8 @@ fn atrous_main(@builtin(global_invocation_id) id: vec3<u32>) {
     // A pixel with no measured noise (variance 0 or non-finite) copies through unchanged:
     // its samples were all identical, so it has no noise to average out and a neighbour's
     // noise must not leak in. This must run before any tap weighting.
-    if (v0 <= 1.0e-8 || !(v0 == v0)) {
+    let hole = v0 <= 1.0e-8 && all(rgb0 == vec3<f32>(0.0));
+    if (!hole && (v0 <= 1.0e-8 || !(v0 == v0))) {
         dst[i] = vec4<f32>(rgb0, c0.w);
         return;
     }
@@ -78,6 +81,7 @@ fn atrous_main(@builtin(global_invocation_id) id: vec3<u32>) {
     var sum = vec3<f32>(0.0);
     var wsum = 0.0;
     var vsum = 0.0;
+    var dark = 0.0; // a hole's matching taps that are black too (itself included)
     for (var dy = -2; dy <= 2; dy = dy + 1) {
         let y = cy + dy * stride;
         if (y < 0 || y >= h) {
@@ -98,10 +102,15 @@ fn atrous_main(@builtin(global_invocation_id) id: vec3<u32>) {
             let da = guide[2u * j].rgb - a0;
             let cosn = dot(guide[2u * j + 1u].xyz, n0);
             let wn = select(0.0, pow(cosn, dp.sigma_n), cosn > 0.0);
-            var weight = b3(dx) * b3(dy) * exp(-(dl * dl) / (sigma_c * sigma_c * (v0 + vj) + 1.0e-8)) * wn * exp(-dot(da, da) / denom_a);
+            let wc = select(exp(-(dl * dl) / (sigma_c * sigma_c * (v0 + vj) + 1.0e-8)), 1.0, hole);
+            var weight = b3(dx) * b3(dy) * wc * wn * exp(-dot(da, da) / denom_a);
             if (guided) {
                 let dr = (guide[2u * j].w - 1.0) - r0;
                 weight = weight * exp(-(dr * dr) / denom_r);
+            }
+            if (hole && all(c == vec3<f32>(0.0))) {
+                dark = dark + weight;
+                continue;
             }
             sum = sum + weight * c;
             wsum = wsum + weight;
@@ -110,7 +119,8 @@ fn atrous_main(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     // The centre tap alone weighs b3(0)² > 0, but a degenerate (zero or non-finite) normal can
     // zero it; then the pixel has nothing to average with and stays as it is.
-    if (wsum > 0.0) {
+    // A black pixel in a black surround is black, not a hole.
+    if (wsum > 0.0 && (!hole || wsum > dark)) {
         dst[i] = vec4<f32>(sum / wsum, vsum / (wsum * wsum));
     } else {
         dst[i] = vec4<f32>(rgb0, v0);

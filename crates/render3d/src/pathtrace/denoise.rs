@@ -468,6 +468,23 @@ mod tests {
     }
 
     #[test]
+    fn a_black_hole_among_lit_neighbours_is_filled_and_real_black_stays() {
+        let Some(gpu) = compute() else { return };
+        // Noise-carrying lit wall on the left, noise-free black on the right, one hole in the lit part.
+        let color: Vec<[f32; 4]> = (0..N * N)
+            .map(|i| {
+                let (x, y) = (i % N, i / N);
+                if (x == 4 && y == 4) || x >= N / 2 { [0.0; 4] } else { [0.5, 0.5, 0.5, 0.01] }
+            })
+            .collect();
+        let aov: Vec<[f32; 4]> = (0..N * N).flat_map(|_| [[0.5, 0.5, 0.5, 1.0], [0.0, 0.0, 1.0, 1.0]]).collect();
+        let out = denoise(&gpu, &color, &aov, (N, N)).unwrap();
+        let at = |x: u32, y: u32| out[(y * N + x) as usize][0];
+        assert!((at(4, 4) - 0.5).abs() < 0.01, "the hole is filled: {}", at(4, 4));
+        assert_eq!(at(N - 1, 4), 0.0, "black far from any light stays black");
+    }
+
+    #[test]
     fn denoise_zero_variance_constant_image_is_identity() {
         // With w = 0 the colour-weight denominator is (sigma_c^2 * (0 + 0) + 1e-8) = 16e-8.
         // For a constant image every tap has dl = 0, so every weight = b3(dx)*b3(dy) * 1 * 1 * 1
