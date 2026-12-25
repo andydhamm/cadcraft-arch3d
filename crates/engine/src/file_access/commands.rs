@@ -7,6 +7,8 @@
 
 /// Commands that read or write files, each path held to the roots where the file is touched.
 pub const FILES: &[&str] = &[
+    "lightfixture.edit",
+    "lightfixture",
     "plant.species",
     "terrain",
     "backdrop",
@@ -82,8 +84,6 @@ pub const REFUSED: &[(&str, &str)] = &[
     ("library", "it reads library folders that are not held to the roots"),
     ("library.install", "it copies from a folder that is not held to the roots"),
     ("library.local", "it reads a folder that is not held to the roots"),
-    ("lightfixture", "it reads IES files that are not held to the roots"),
-    ("lightfixture.edit", "it reads IES files that are not held to the roots"),
     ("render", "it writes image files that are not held to the roots"),
     ("render.ladder", "it writes image files into a folder that is not held to the roots"),
     ("sunstudy", "it writes image files that are not held to the roots"),

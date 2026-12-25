@@ -202,6 +202,7 @@ enum IesChange {
 fn read_ies_file(cmd: &str, path: &str) -> Result<IesProfile> {
     let unreadable = |e: std::io::Error| bad(cmd, format!("could not read `{path}`: {e}"));
     let too_big = || bad(cmd, format!("IES: file over {MAX_IES_BYTES} bytes"));
+    crate::file_access::check_read(path).map_err(|e| bad(cmd, e))?;
     let meta = std::fs::metadata(path).map_err(unreadable)?;
     if meta.len() > MAX_IES_BYTES as u64 {
         return Err(too_big());

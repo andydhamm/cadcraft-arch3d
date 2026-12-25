@@ -133,3 +133,19 @@ fn plant_species_reads_its_file_inside_the_roots_only() {
         "matureSpread": 1.5, "plantedHeight": 0.5, "yearsToMature": 5.0}]);
     f.reads(&mut session(), "plant.species", "species.json", species.to_string().as_bytes(), |p| json!({"file": p}));
 }
+
+const IES: &str = "IESNA:LM-63-2002\nTILT=NONE\n1 1000 1 3 1 1 2 0 0 0\n1 1 10\n0 45 90\n0\n100 80 0\n";
+
+#[test]
+fn light_fixtures_read_ies_files_inside_the_roots_only() {
+    let f = Folders::new("ies");
+    let mut s = session();
+    f.reads(&mut s, "lightfixture", "lamp.ies", IES.as_bytes(), |p| json!({"at": [1.0, 1.0], "ies": p}));
+    f.reads(&mut s, "lightfixture.edit", "lamp.ies", IES.as_bytes(), |p| json!({"id": "lf0", "ies": p}));
+    // The grid form reads the same parameter.
+    f.run(&mut s, "wall", &json!({"points": [[0, 0], [4, 0], [4, 3], [0, 3], [0, 0]]})).unwrap();
+    f.run(&mut s, "roomdetect", &json!({})).unwrap();
+    for path in f.escapes("read", "lamp.ies") {
+        f.rejected(&mut s, "lightfixture", &json!({"room": "r0", "ies": path}));
+    }
+}
