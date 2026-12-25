@@ -218,7 +218,8 @@ Precedent: **`constraints` (L2) — data in `doc`, algorithms in a peer crate.**
 - **Openings** (`arch3d::opening_dress`): the boards of `Opening.trim` stand on the wall's face and replace the plain casing there. `opening_trim::{trim_interval, trim_height, trim_drop, trim_head}` tell moldings, wainscot and wall trim where they stop.
 - **Framing** (`ArchModel.frame`): only settings and areas are stored. An area is a ring in plan, not a list of objects, so a roof made again keeps its open slopes; it moves with the walls it holds. Wainscot and room moldings show on finished walls only; the schedule counts them all. A framed plane keeps its place in `Roof.planes` with no outline for the mesh, so dormer indices hold.
 - **Cast concrete** (`arch::cast`, `arch3d::cast`): plates with round holes on a 2 mm skin that shows in the joints. The top line comes from the wall's own mesh, so a skin follows whatever the roof does to its wall. A face has at most 4000 plates and as many ties: a larger one gets larger panels.
-- **UVs** are metres with u along the grain (`arch3d::timber`), round an arch too.
+- **UVs** are metres with u along the grain (`arch3d::timber`), round an arch too. A picture that is no wood lies upright on every face instead (`arch3d::paint::lay_board`); the renderer divides by `MaterialDef.tile`.
+- **Materials by key:** a command with a `material` or `...Material` param is registered through `engine::cmd::arch::paint::with_materials`, which copies the material and its pictures into the drawing and refuses an unknown key. `ArchModel::own_materials` lists every part that names one, so its pictures are kept.
 - Not done: glazed corners without a post; framing in plans; trim on curved walls; beams under a sloping ceiling; blocking, bracing and stairwell trimmers in the framing.
 
 ## Phase 5 — stairs, railings and decks (landed)

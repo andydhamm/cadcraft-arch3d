@@ -232,7 +232,7 @@ pub(crate) fn ground_paints(model: &ArchModel) -> Vec<(String, Paint, Option<Lay
 }
 
 /// Whether `m` shows a picture, and for a wood whether its grain runs up the picture.
-fn pictured(model: &ArchModel, m: &MaterialRef) -> Option<Option<bool>> {
+pub(crate) fn pictured(model: &ArchModel, m: &MaterialRef) -> Option<Option<bool>> {
     match m {
         MaterialRef::Finish(f) => Some((*f == Finish::Wood).then_some(false)),
         MaterialRef::Colour(_) => None,
@@ -301,9 +301,34 @@ fn painted(model: &ArchModel, paint: &Paint, surface: &Surface, mesh: Mesh) -> M
     out
 }
 
+/// Lay out the picture of a board, a piece of trim or a cast skin that names its own material. Its UVs run along its
+/// grain, in metres, which is how a wood lies; anything else lies upright on every face.
+pub(crate) fn lay_board(model: &ArchModel, mesh: &mut Mesh) {
+    let material = mesh.material.split_once(':').and_then(|(_, name)| MaterialRef::parse(name));
+    match material.and_then(|m| pictured(model, &m)) {
+        None => {}
+        Some(None) => *mesh = lay_uvs(mesh, Lay::Faces),
+        Some(Some(picture_up)) if mesh.material.contains("-molding:") => *mesh = lay_uvs(mesh, Lay::Run { picture_up }),
+        // The parts of a post, and the wedge of a keystone, lie as the post does.
+        Some(Some(picture_up)) if mesh.material.starts_with("column-") || mesh.material.contains("-key:") => {
+            *mesh = lay_uvs(mesh, Lay::Boards { up: false, picture_up })
+        }
+        Some(Some(picture_up)) => {
+            crate::uv::unmirror(mesh);
+            if picture_up {
+                // The picture's own grain runs up it: a quarter turn.
+                mesh.uvs.iter_mut().for_each(|uv| *uv = [uv[1], -uv[0]]);
+            }
+        }
+    }
+}
+
 /// Lay out the picture of a post, a beam, a soffit or a niche back that names its own material.
 fn lay_own_material(model: &ArchModel, mesh: &mut Mesh) {
     let Some((part, name)) = mesh.material.split_once(':') else { return };
+    if crate::boards::is_ours(part) {
+        return lay_board(model, mesh);
+    }
     let (material, board) = match part {
         "column" | "girder" => (MaterialRef::parse(name), true),
         "soffit-box" => (MaterialRef::parse(name), false),

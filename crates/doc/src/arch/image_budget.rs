@@ -141,7 +141,7 @@ impl ArchModel {
     }
 
     /// The ids of the library materials the paints and the objects with a material of their own show.
-    fn shown_materials(&self) -> BTreeSet<String> {
+    pub fn shown_materials(&self) -> BTreeSet<String> {
         let painted = self.paints.values().filter_map(|p| p.material.clone());
         let own = self.own_materials().into_iter();
         let own = own.filter_map(|m| MaterialRef::parse(m));

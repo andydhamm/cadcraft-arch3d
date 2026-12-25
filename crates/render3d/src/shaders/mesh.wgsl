@@ -246,7 +246,7 @@ fn shade_parts(v: VOut) -> Shade {
     // face normal turned toward the camera. arch3d's boxes share 8 corners with averaged normals,
     // which interpolate to anything across a face (speckled walls, 2026-10-25), and its winding is
     // not consistent, so neither the vertex normal nor front_facing can be trusted here.
-    let n = shading_normal(face_normal(v.wpos), v.uv, v.wpos);
+    let n = shading_normal(normalize(cross(dpdy(v.wpos), dpdx(v.wpos))), v.uv, v.wpos);
 
     // Sampled here, where the control flow is uniform.
     let base = base_albedo(v.uv);

@@ -204,7 +204,7 @@ fn dressed_beam(i: &BeamIn) -> Vec<Mesh> {
         let (lower, upper) = brace_lines(b);
         for (from, way) in [(i.clear.0, 1.0), (i.clear.1, -1.0)] {
             let at = |line: &[Vec2]| line.iter().map(|p| Vec2::new(from + way * p.x, p.y)).collect::<Vec<_>>();
-            let grain = if matches!(b.shape, BraceShape::Bracket | BraceShape::Corbel) { Grain::Straight } else { Grain::Along };
+            let grain = if matches!(b.shape, BraceShape::Bracket | BraceShape::Corbel) { Grain::Straight } else { Grain::Chord };
             let mut mesh = part("girder-brace", key, beam.id, &i.level);
             push_strip(&mut mesh, &at(&lower), &at(&upper), (-b.width / 2.0, b.width / 2.0), &frame, grain);
             out.push(mesh);
@@ -359,8 +359,16 @@ mod tests {
         };
         assert!((wide(false) - 0.36).abs() < 1e-5 && (wide(true) - 0.2).abs() < 1e-5);
         // The grain runs up the shaft, the courses of the pier lie level.
-        let axis = |m: &Mesh, k: usize| m.positions.iter().zip(&m.uvs).filter(|(p, uv)| (p[2] - uv[k]).abs() < 1e-5).count();
-        assert!(axis(shaft, 0) >= 16 && axis(&all[0], 1) >= 16);
+        let climbs = |m: &Mesh, k: usize| -> Vec<f32> {
+            let edges = m.indices.chunks_exact(3).flat_map(|t| [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])]).map(|(a, b)| (a as usize, b as usize));
+            let level = |i: usize, j: usize| m.positions[i][0].hypot(m.positions[i][1]) - m.positions[j][0].hypot(m.positions[j][1]);
+            let up = edges.filter(|(a, b)| (m.positions[*a][2] - m.positions[*b][2]).abs() > 0.5 && level(*a, *b).abs() < 0.13);
+            up.map(|(a, b)| (m.uvs[a][k] - m.uvs[b][k]) / (m.positions[a][2] - m.positions[b][2])).collect()
+        };
+        let (shaft, pier) = (climbs(shaft, 0), climbs(&all[0], 1));
+        // A metre up the tapered shaft is a hair more along its face; v runs down the bricks.
+        assert!(shaft.len() >= 8 && shaft.iter().all(|c| (c.abs() - 1.0).abs() < 0.01), "{shaft:?}");
+        assert!(pier.len() >= 8 && pier.iter().all(|c| (c + 1.0).abs() < 1e-4), "{pier:?}");
         let bricks = Scene3d::build(&m);
         assert!(bricks.materials.contains_key("column-pier:finish:brick") && bricks.textures.contains_key("finish:brick"));
     }

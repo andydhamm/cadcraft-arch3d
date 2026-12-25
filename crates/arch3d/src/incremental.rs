@@ -27,8 +27,8 @@ use cadcraft_arch::join::{WallShape, solve_joins};
 use cadcraft_arch::roof::{Footprint, level_footprint};
 use cadcraft_doc::arch::{
     Backsplash, Cabinet, CabinetKind, CabinetPart, Countertop, ElectricalDevice, Fixture, FoundationKind, Furnishing, FurnishingHost, Level,
-    LightFixture, MoldingLine, Opening, OpeningTop, Paint, Plant, PlantSpecies, Railing, Roof, Room, RoomType, SLAB_THICKNESS, Side, Stair, Surface,
-    Terrain, WallType,
+    LightFixture, MaterialRef, MoldingLine, Opening, OpeningTop, Paint, Plant, PlantSpecies, Railing, Roof, Room, RoomType, SLAB_THICKNESS, Side,
+    Stair, Surface, Terrain, WallType,
 };
 use cadcraft_doc::{ArchId, ArchModel, Wall};
 use cadcraft_geom::{Vec2, Vec3};
@@ -224,11 +224,16 @@ pub fn object_key(mesh: &Mesh) -> ObjectKey {
 /// furnishings and cabinets that use it, a changed tray for its room before and after the edit);
 /// `None` when something not owned by one object differs (levels, wall types, the site location,
 /// the plant species, a paint key that names no surface, a symbol whose content changed under the
-/// same key), and the caller rebuilds everything.
+/// same key, a material in use whose picture came, went or turned), and the caller rebuilds everything.
 ///
 /// Images, the backdrop and the defaults belong to no object: they change only the materials,
 /// textures and backdrop, which every update fills again.
 pub fn changed_objects(prev: &ArchModel, next: &ArchModel) -> Option<BTreeSet<ObjectKey>> {
+    // A material that gained or lost its picture lies differently on whatever shows it.
+    let shown = |m: &ArchModel, id: &str| crate::paint::pictured(m, &MaterialRef::Item(id.to_string()));
+    if prev.shown_materials().intersection(&next.shown_materials()).any(|id| shown(prev, id) != shown(next, id)) {
+        return None;
+    }
     if prev.levels != next.levels
         || prev.types != next.types
         || prev.site != next.site
@@ -325,6 +330,12 @@ fn paint_of(model: &ArchModel, object: &str) -> Vec<(String, Paint)> {
 /// `meshes` after [`crate::paint::apply`]: how every part builder ends.
 fn painted(model: &ArchModel, mut meshes: Vec<Mesh>) -> Vec<Mesh> {
     crate::paint::apply(model, &mut meshes);
+    meshes
+}
+
+/// `meshes` of boards or cast skins with the pictures of their materials laid out.
+fn laid(model: &ArchModel, mut meshes: Vec<Mesh>) -> Vec<Mesh> {
+    meshes.iter_mut().for_each(|m| crate::paint::lay_board(model, m));
     meshes
 }
 
@@ -492,6 +503,8 @@ struct OpeningIn {
     span: Option<(f64, f64)>,
     /// Phase 17: the host wall's roof top polyline, for an opening whose top follows the roof.
     roof_top: Option<Vec<Vec2>>,
+    /// Its casing's paint.
+    paints: Vec<(String, Paint)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -800,11 +813,7 @@ impl Sections {
             .iter()
             .map(|wall| {
                 let span = wall_span(model, wall);
-                let mut paints = paints_under(model, &Surface::WallSide { wall: wall.id, side: Side::Left }.object_key());
-                // The casings of its doors and windows are built with it.
-                for o in model.openings.iter().filter(|o| o.host == wall.id) {
-                    paints.extend(paint_of(model, &Surface::Casing(o.id).key()));
-                }
+                let paints = paints_under(model, &Surface::WallSide { wall: wall.id, side: Side::Left }.object_key());
                 let mut input = WallIn {
                     wall: wall.clone(),
                     span,
@@ -858,7 +867,7 @@ impl Sections {
         let walls = parts(pw, wall_items, |i| {
             if let (Some(frame), Some(span)) = (&i.frame, i.span) {
                 let boards = cadcraft_arch::frame::wall_frame(&i.wall, frame, span, i.roof_top.as_deref(), &i.openings);
-                return crate::boards::frame_meshes(i.wall.id, span.0, &boards);
+                return laid(model, crate::boards::frame_meshes(i.wall.id, span.0, &boards));
             }
             if let Some(twin) = crate::bend::twin(&i.wall) {
                 let shape = crate::bend::twin_shape(&twin);
@@ -874,7 +883,8 @@ impl Sections {
                 let key = cadcraft_doc::arch::Surface::WallSide { wall: i.wall.id, side }.key();
                 model.paints.contains_key(&key).then(|| format!("paint:{key}"))
             };
-            let skin = i.cast.as_ref().zip(i.span).map(|(cast, span)| crate::cast::meshes(i.wall.id, span.0, cast, &out, &paint));
+            let skin =
+                i.cast.as_ref().zip(i.span).map(|(cast, span)| crate::cast::meshes(i.wall.id, span.0, cast, &out, &paint)).map(|m| laid(model, m));
             let mut out = painted(model, out);
             for m in skin.into_iter().flatten() {
                 // The paint on the wall behind goes on over its skin.
@@ -896,7 +906,8 @@ impl Sections {
                 let raised = host.map_or(0.0, |w| floor::opening_offset(model, w, o));
                 roof_top.iter_mut().flatten().for_each(|p| p.y -= raised);
                 let span = host.and_then(|w| opening_span(model, w, o));
-                let input = OpeningIn { opening: o.clone(), host: host.cloned(), span, roof_top };
+                let paints = paint_of(model, &Surface::Casing(o.id).key());
+                let input = OpeningIn { opening: o.clone(), host: host.cloned(), span, roof_top, paints };
                 (o.id, input)
             })
             .collect();
@@ -950,7 +961,7 @@ impl Sections {
             .collect();
         let rooms = parts(pr, room_items, |i| {
             if let Some(boards) = &i.frame {
-                return crate::boards::frame_meshes(i.room.id, i.level.elevation, boards);
+                return laid(model, crate::boards::frame_meshes(i.room.id, i.level.elevation, boards));
             }
             let mut out = Vec::new();
             if i.room.room_type != RoomType::Deck {
@@ -1003,7 +1014,7 @@ impl Sections {
             let (upright, slopes) = made.partition(|m| crate::roof_skin::is_roof_wall(&m.material));
             let mut out = painted(model, slopes);
             out.extend::<Vec<Mesh>>(upright);
-            out.extend(crate::boards::frame_meshes(i.roof.id, i.eave_z, &i.frame));
+            out.extend(laid(model, crate::boards::frame_meshes(i.roof.id, i.eave_z, &i.frame)));
             out
         });
 
@@ -1147,7 +1158,7 @@ impl Sections {
         let beam_items = model.beams.iter().map(|b| (b.id, crate::framing::beam_input(model, b))).collect();
         let beams = parts(pbm, beam_items, |i| painted(model, crate::framing::beam_meshes(i)));
 
-        let boards = parts(pbd, crate::boards::inputs(model), crate::boards::meshes);
+        let boards = parts(pbd, crate::boards::inputs(model), |i| laid(model, crate::boards::meshes(i)));
 
         let room_molding_items = model
             .rooms
