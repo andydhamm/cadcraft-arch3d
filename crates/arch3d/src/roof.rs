@@ -290,12 +290,12 @@ pub fn fascia_mesh(plane: &RoofPlane, eave_z: f64, depth: f64, id: ArchId) -> Op
 
     let indices = vec![
         // Front (Outer)
-        0, 1, 5, 0, 5, 4, // Back (Inner)
-        3, 7, 6, 3, 6, 2, // Left
-        0, 4, 7, 0, 7, 3, // Right
-        1, 2, 6, 1, 6, 5, // Top
-        0, 3, 2, 0, 2, 1, // Bottom
-        4, 5, 6, 4, 6, 7,
+        0, 5, 1, 0, 4, 5, // Back (Inner)
+        3, 6, 7, 3, 2, 6, // Left
+        0, 7, 4, 0, 3, 7, // Right
+        1, 6, 2, 1, 5, 6, // Top
+        0, 1, 2, 0, 2, 3, // Bottom
+        4, 6, 5, 4, 7, 6,
     ];
 
     mesh.positions = positions;

@@ -350,6 +350,51 @@ The height must be between -3 and 3 m and below the ceiling. It is refused on a 
 and an Open Below room, where it would leave less than 1 m in a room below, and where a door raised with the floor would
 not fit under the top of its wall.
 
+## Roof styles, dormers and skylights
+
+`roofauto` makes a roof in one of ten styles over the outside walls of the top level, and `roof.edit` changes it
+later; both take the same settings, and the Properties of a selected roof show them.
+
+| `style` | The roof | Its own settings |
+| --- | --- | --- |
+| `hip` | A slope from every wall; walls marked as gables make the gables | |
+| `gable` | Gables on the end walls | |
+| `shed` | One slope over the whole building | `lowWall` |
+| `flat` | A deck with a small fall, and a parapet if you give one | `fall` (0.02), `parapet` (height above the deck), `parapetCap`, `lowWall` |
+| `gambrel` | Two slopes on each side and gables | `upperRise`, `breakHeight` |
+| `mansard` | Two slopes from every wall | `upperRise`, `breakHeight` |
+| `dutchGable` | A hip whose end slopes stop at a small upright gable | `breakHeight` |
+| `halfHip` | A gable whose peak is cut off by a small hip | `breakHeight` |
+| `arched` | A round arch between the side walls | `rise` |
+| `curved` | An S-curve from eave to ridge, or a curve through points | `rise`, or `through` as `[run, height]` pairs from the eave |
+
+```sh
+cargo run -q -p cadcraft-cli -- run --metric \
+  --cmd 'wall {"points":[[0,0],[12,0],[12,8],[0,8]],"closed":true,"exterior":true}' \
+  --cmd 'roofauto {"style":"flat","parapet":0.4}' \
+  --cmd 'roof.edit {"id":"r0","style":"gable","pitchRise":9,"overhang":0.4,"rafterTails":0.6,"gableTrim":"truss"}' \
+  --cmd 'dormer {"at":[4,0.8],"kind":"gable"}' \
+  --cmd 'dormer {"at":[8,0.8],"kind":"shed","width":2.4}' \
+  --cmd 'skylight {"at":[6,2]}' \
+  --cmd 'arch.inspect {"roofs":true,"dormers":true}'
+```
+
+- **One wall:** `wall.roof {"wall":"w1","roof":"halfHip"}` says what the roof does over one wall (`hip`, `gable`,
+  `shed`, `dutchGable`, `halfHip`, or `auto` for what the style says), and `pitch` gives that wall its own pitch.
+  `shed` marks the low wall. A wall's own setting wins over the style.
+- **A curved plane by hand:** `roofplane` with `"curve":"arc"` or `"eyebrow"` and a `rise`, or `through`, spans from the
+  `base` edge to the far side of `points`: a porch or an entry roof.
+- **A style that does not fit** is refused with the reason, and nothing changes. When a later wall edit makes the style
+  impossible, the plain roof stands in and the style comes back with the next edit that allows it.
+- **A dormer** stands in the roof plane under `at`, the middle of its front wall. Sizes: `width`, `wallHeight` (above the
+  roof at the front), `pitch` or `rise`, `overhang`, `windowWidth`, `windowHeight`. Left out, the pitch is the roof's
+  and the walls are as high as fit. It is one object: `dormer.edit`, MOVE, COPY, ERASE and undo treat it as a whole, and
+  it keeps its place when the roof is made again. Where the roof no longer has room for it, it waits as a dashed square
+  in the plan, and `arch.inspect` says why.
+- **A room under it** with `flatCeiling` off opens up into the dormer; a skylight leaves its ceiling open.
+- **Edges:** `returns` (length), `rafterTails` (spacing), `rafterEnd` (`plumb`, `taper`), `gableTrim` (`beams`, `truss`),
+  `beamSpacing`, `memberWidth`, `memberDepth` and `gutters`. Returns, tails and gable timber need an overhang.
+
 ## Ceilings and foundations
 
 Ceilings are built from the room's rough underlying level, then optionally trimmed by a finish stack. Use

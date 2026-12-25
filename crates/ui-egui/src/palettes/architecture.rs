@@ -39,7 +39,12 @@ pub const ARCHITECTURE: &[(&str, &[Tool], &[Tool])] = &[
     (
         "Roof and Ceilings",
         &[(Icon::ArchRoof, "roofauto", "Roof Automatic"), (Icon::ArchRoof, "roofplane", "Roof Plane")],
-        &[(Icon::ArchCeiling, "tray", "Tray Ceiling"), (Icon::ArchSoffit, "soffit", "Soffit")],
+        &[
+            (Icon::ArchCeiling, "tray", "Tray Ceiling"),
+            (Icon::ArchSoffit, "soffit", "Soffit"),
+            (Icon::ArchDormer, "dormer", "Dormer"),
+            (Icon::ArchSkylight, "skylight", "Skylight"),
+        ],
     ),
     ("Foundation and Deck", &[(Icon::ArchFoundation, "foundation", "Foundation"), (Icon::ArchDeck, "deck", "Deck")], &[]),
     (

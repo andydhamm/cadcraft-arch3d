@@ -16,7 +16,7 @@ model, elevations, sections and sheets. Arch objects are in metres.
 The first eight phases built the core; the table below lists what each added. Phases 9 to 31
 (terrain, lighting, exports, the library, electrical, interiors, plan views, schedules, photoreal
 stills, the Home Design workspace, the scripted guide, catalogs and opening types) are in
-[DESIGN.md](DESIGN.md), and [FEATURES.md](FEATURES.md) lists all 157 commands as they are today.
+[DESIGN.md](DESIGN.md), and [FEATURES.md](FEATURES.md) lists all 163 commands as they are today.
 
 Every command is a `CommandSpec` in `crates/engine/src/cmd/arch/` (plus the shared plot commands), reachable
 from the Architecture menu, from `execute` / `command_line` and from the CLI as
@@ -27,7 +27,7 @@ from the Architecture menu, from `execute` / `command_line` and from the CLI as
 | 1 | Walls with mitred joins, plan poché, the first 3D view, glTF export | `wall`, `arch.wall.stretch`, `arch.inspect`, `build3d`, `arch.sample`, `view3d` |
 | 2 | Openings: doors, windows, garage doors, their plan symbols and holes in the 3D walls | `door`, `window`, `garagedoor`, `arch.opening.move` |
 | 3 | Rooms, floors, ceilings and levels | `room`, `roomdetect`, `level` |
-| 4 | Automatic roofs: hips and gables over the exterior walls, with overhangs, and hand-edited roof planes | `roofauto`, `roofplane` |
+| 4 | Automatic roofs over the exterior walls: hip, gable, shed, flat with a parapet, gambrel, mansard, Dutch gable, half hip, arched and curved, with dormers and skylights, and hand-edited roof planes | `roofauto`, `roof.edit`, `wall.roof`, `roofplane`, `dormer`, `skylight` |
 | 5 | Stairs, railings and decks | `stair`, `railing`, `deck` |
 | 6 | The 3D view: sun and shadows, display styles, saved cameras, walkthrough, 3D picking | `sun`, `camera`, `walkthrough`, `pick3d` |
 | 7 | Linked elevation and section views, placed on sheets and plotted | `elevation`, `section`, `view.delete`, `viewsheet` (then `exportpdf` / `plot`) |

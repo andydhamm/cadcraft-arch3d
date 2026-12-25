@@ -1820,3 +1820,19 @@ menu	View	视图
 	Roof at this wall	此墙的屋顶形式
 	Roof pitch at this wall	此墙的屋顶坡度
 	Enter height of the curve	输入曲线高度
+	Dormer	老虎窗
+	Skylight	天窗
+	Edit Dormer	编辑老虎窗
+	Delete Dormer	删除老虎窗
+	Specify the front of the dormer on the roof	在屋顶上指定老虎窗的正面位置
+	Specify the lower edge of the skylight on the roof	在屋顶上指定天窗的下边缘
+	Enter width	输入宽度
+	Wall height	墙高
+	Rise	矢高
+	Pitch rise	坡度升高
+	Window width	窗宽
+	Window height	窗高
+	Roof returns	檐口转折
+	Rafter tail spacing	椽尾间距
+	Gable timber	山墙木构
+	Gutters	檐沟

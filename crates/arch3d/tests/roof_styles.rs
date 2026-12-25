@@ -74,7 +74,7 @@ fn walls_go_up_to_the_roof_in_every_style() {
         let scene = Scene3d::build(&m);
         for i in 0..40 {
             let t = 0.137 + 0.2417 * f64::from(i);
-            for p in [Vec2::new(t, -0.09), Vec2::new(t, 8.09), Vec2::new(-0.09, t * 0.8), Vec2::new(10.09, t * 0.8)] {
+            for p in [Vec2::new(t, -0.099), Vec2::new(t, 8.099), Vec2::new(-0.099, t * 0.8), Vec2::new(10.099, t * 0.8)] {
                 let Some(under) = cadcraft_arch::ceiling::roof_underside_at(&m, 0, p) else { panic!("{style:?}: no roof over {p:?}") };
                 let z = under - 0.02;
                 assert_eq!(part(&scene, p.x, p.y, z).as_deref(), Some("wall"), "{style:?} at {p:?}, {z}");

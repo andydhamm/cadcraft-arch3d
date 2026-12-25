@@ -6,12 +6,12 @@
 use cadcraft_doc::Handle;
 use cadcraft_doc::arch::opening_type::DoorOperation;
 use cadcraft_doc::arch::{
-    ArchModel, DoorFunction, DoorHandle, DoorHardware, ElectricalKind, Finish, FixtureKind, OpeningKind, arch_handle, backsplash_handle,
-    backsplash_label, beam_handle, beam_label, cabinet_handle, cabinet_label, countertop_handle, countertop_label, electrical_handle,
-    electrical_label, fixture_handle, fixture_label, foundation_handle, foundation_label, furnishing_handle, furnishing_label, light_handle,
-    light_label, molding_line_handle, molding_line_label, opening_handle, opening_label, plant_handle, plant_label, post_handle, post_label,
-    railing_handle, railing_label, roof_handle, roof_label, room_handle, room_label, soffit_handle, soffit_label, stair_handle, stair_label,
-    tray_handle, tray_label, wall_label,
+    ArchModel, DoorFunction, DoorHandle, DoorHardware, Dormer, DormerKind, ElectricalKind, Finish, FixtureKind, OpeningKind, arch_handle,
+    backsplash_handle, backsplash_label, beam_handle, beam_label, cabinet_handle, cabinet_label, countertop_handle, countertop_label, dormer_handle,
+    dormer_label, electrical_handle, electrical_label, fixture_handle, fixture_label, foundation_handle, foundation_label, furnishing_handle,
+    furnishing_label, light_handle, light_label, molding_line_handle, molding_line_label, opening_handle, opening_label, plant_handle, plant_label,
+    post_handle, post_label, railing_handle, railing_label, roof_handle, roof_label, room_handle, room_label, soffit_handle, soffit_label,
+    stair_handle, stair_label, tray_handle, tray_label, wall_label,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -145,6 +145,11 @@ const TRAY: &[Spec] = &[("inset", "Inset", "inset", Length), ("depth", "Depth", 
 const SOFFIT: &[Spec] = &[("bottom", "Bottom", "bottom", Length), ("depth", "Depth", "depth", Length), ("material", "Material", "material", Text)];
 const POST: &[Spec] = &[("size", "Size", "size", Length), ("height", "Height", "height", Length), ("material", "Material", "material", Text)];
 const BEAM: &[Spec] = &[("width", "Width", "width", Length), ("depth", "Depth", "depth", Length), ("material", "Material", "material", Text)];
+const DORMER: &[Spec] = &[
+    ("overhang", "Overhang", "overhang", Length),
+    ("windowWidth", "Window width", "window_width", Length),
+    ("windowHeight", "Window height", "window_height", Length),
+];
 const MOLDING: &[Spec] =
     &[("elevation", "Elevation", "elevation", Length), ("inset", "Inset", "inset", Length), ("closed", "Closed", "closed", Bool)];
 const FURNISHING: &[Spec] = &[("elevation", "Elevation", "elevation", Length)];
@@ -345,6 +350,28 @@ fn style_rows(model: &ArchModel, r: &cadcraft_doc::arch::Roof) -> Vec<ArchField>
     if matches!(shape.style, S::Arched | S::Curved) {
         rows.push(row("rise", "Rise to ridge", json!(shape.rise), Length));
     }
+    let trim = &r.trim;
+    rows.push(row("returns", "Roof returns", json!(trim.returns), Length));
+    rows.push(row("rafterTails", "Rafter tail spacing", json!(trim.tails), Length));
+    rows.push(row("gableTrim", "Gable timber", json!(trim.gable.key()), Choice(&["none", "beams", "truss"])));
+    rows.push(row("gutters", "Gutters", json!(trim.gutters), Bool));
+    rows
+}
+
+/// A dormer's kind and the sizes that kind has; a skylight's width and length.
+fn dormer_rows(d: &Dormer) -> Vec<ArchField> {
+    let command = Some("dormer.edit");
+    if d.kind == DormerKind::Skylight {
+        return fields(d, &[("width", "Width", "width", Length), ("length", "Length", "window_height", Length)], command);
+    }
+    let mut rows = fields(d, &[("kind", "Kind", "kind", Choice(&["gable", "hip", "shed", "arched", "eyebrow"]))], command);
+    rows.extend(fields(d, &[("width", "Width", "width", Length)], command));
+    if d.kind != DormerKind::Eyebrow {
+        rows.extend(fields(d, &[("wallHeight", "Wall height", "wall_height", Length)], command));
+    }
+    let slope = if d.kind.is_curved() { ("rise", "Rise", "rise", Length) } else { ("pitch", "Pitch rise", "pitch", Number) };
+    rows.extend(fields(d, &[slope], command));
+    rows.extend(fields(d, DORMER, command));
     rows
 }
 
@@ -499,6 +526,10 @@ pub(super) fn describe(model: &ArchModel, h: Handle) -> Option<ArchObject> {
     }
     if let Some(b) = model.beams.iter().find(|b| beam_handle(b.id) == h) {
         return make("Beam", beam_label(b.id), fields(b, BEAM, Some("beam.edit")));
+    }
+    if let Some(d) = model.dormers.iter().find(|d| dormer_handle(d.id) == h) {
+        let title = if d.kind == DormerKind::Skylight { "Skylight" } else { "Dormer" };
+        return make(title, dormer_label(d.id), dormer_rows(d));
     }
     if let Some(m) = model.molding_lines.iter().find(|m| molding_line_handle(m.id) == h) {
         return make("Molding Line", molding_line_label(m.id), fields(m, MOLDING, Some("moldingline.edit")));
