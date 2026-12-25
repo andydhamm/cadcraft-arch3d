@@ -218,6 +218,25 @@ fn finish_color(rgb: vec3<f32>) -> vec3<f32> {
     return rgb;
 }
 
+// The normal of the face at `wpos`, turned toward the camera. Only where control flow is uniform.
+fn face_normal(wpos: vec3<f32>) -> vec3<f32> {
+    return normalize(cross(dpdy(wpos), dpdx(wpos)));
+}
+
+// Where to look `wpos`, on a face with normal `n`, up in a shadow map of `size` texels a side seen through `vp`.
+// One texel covers a stretch of a slanting face, whose far end is deeper than the depth stored for all of it.
+// Where that is more than the depth bias makes up for, the point is moved off the face by the difference.
+fn off_the_face(vp: mat4x4<f32>, size: f32, bias: f32, wpos: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    let across = vec3<f32>(vp[0].x, vp[1].x, vp[2].x);
+    let up = vec3<f32>(vp[0].y, vp[1].y, vp[2].y);
+    let away = vec3<f32>(vp[0].z, vp[1].z, vp[2].z);
+    // Half a texel's diagonal and the bias, in metres.
+    let reach = length(vec2<f32>(1.0 / length(across), 1.0 / length(up))) / size;
+    let toward = -dot(n, normalize(away));
+    let out = 1.1 * reach * sqrt(max(1.0 - toward * toward, 0.0)) - bias / length(away) * abs(toward);
+    return wpos + n * sign(toward) * max(out, 0.0);
+}
+
 fn shade_parts(v: VOut) -> Shade {
     var s: Shade;
     if (clip_discard(v.wpos)) {

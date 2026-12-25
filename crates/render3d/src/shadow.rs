@@ -289,7 +289,8 @@ struct ShadowU { vp: mat4x4<f32>, params: vec4<f32> };
         return vec4<f32>(s.direct, s.alpha);
     }
     var direct = s.direct;
-    let lc = sh.vp * vec4<f32>(v.wpos, 1.0);
+    let at = off_the_face(sh.vp, f32(textureDimensions(shadow_tex).x), sh.params.x, v.wpos, face_normal(v.wpos));
+    let lc = sh.vp * vec4<f32>(at, 1.0);
     let ndc = lc.xyz / lc.w;
     let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
     if (uv.x >= 0.0 && uv.x < 1.0 && uv.y >= 0.0 && uv.y < 1.0 && ndc.z >= 0.0 && ndc.z <= 1.0) {
@@ -908,6 +909,40 @@ mod tests {
         s.meshes.push(cuboid("wall", [0.0, 0.0, 0.0], [10.0, 8.0, 2.4]));
         s.bounds = Bounds3::new([0.0, 0.0, 0.0], [10.0, 8.0, 2.4]);
         s
+    }
+
+    /// A post on wide ground, its two sunny faces seen from the front: no spot of them is in the post's own
+    /// shadow, however large the texels of a map that takes in all the ground.
+    #[test]
+    fn a_post_on_wide_ground_casts_no_shadow_on_its_own_sunny_side() {
+        use crate::camera::{Camera, Orbit};
+        use cadcraft_geom::Vec3;
+        let Some((device, queue)) = crate::gputest::shared_device() else { return };
+        let mut s = Scene3d::default();
+        s.meshes.push(cuboid("wall", [-0.4, -0.4, 0.0], [0.4, 0.4, 2.0]));
+        s.meshes.push(cuboid("wall", [-45.0, -45.0, -0.4], [45.0, 45.0, -0.2]));
+        s.bounds = Bounds3::new([-45.0, -45.0, -0.4], [45.0, 45.0, 2.0]);
+        let size = (128, 128);
+        let mut off = Offscreen::with_device(device, queue, size);
+        for elevation in [20.0f32, 40.0, 65.0] {
+            for azimuth in [-60.0f32, -25.0, 10.0, 45.0] {
+                let (e, a) = (elevation.to_radians(), azimuth.to_radians());
+                let light = crate::light::Light::new([a.sin() * e.cos(), -a.cos() * e.cos(), e.sin()], 0.1);
+                // Only the south face, from close by.
+                let camera = Camera::Orbit(Orbit::new(Vec3::new(0.0, -0.4, 1.0), 180.0, 0.0, 0.9, 40.0));
+                let mut draw = |shadow: bool| {
+                    let map = shadow.then(|| off.build_shadow(&s, 1, &light, false).expect("shadow map"));
+                    off.render_with(&s, 1, &camera, &light, &crate::offscreen::RenderOptions { shadow: map.as_ref(), ..Default::default() });
+                    off.read_rgba().expect("readback")
+                };
+                let (with, without) = (draw(true), draw(false));
+                // The face fills the picture's middle and the sun is on it.
+                let middle = without[(size.0 as usize * 64 + 64) * 4];
+                assert!(middle > 60, "sun {elevation} up, {azimuth} round: {middle}");
+                let darker = with.chunks_exact(4).zip(without.chunks_exact(4)).filter(|(a, b)| a[0] < b[0].saturating_sub(4)).count();
+                assert_eq!(darker, 0, "sun {elevation} up, {azimuth} round: spots of shadow");
+            }
+        }
     }
 
     /// Mean ground brightness (north, south) of the house, top-down, for a sun due south at
