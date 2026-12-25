@@ -330,12 +330,12 @@ step and read the reply in the failure message):
 
 | Group | Tools: label (`command`) |
 | --- | --- |
-| Walls | Wall (`wall`), Niche (`niche`), Split Wall (`wall.split`), Detect from Linework (`archdetect`), Post (`post`), Beam (`beam`), Canopy (`canopy`), Exterior Trim (`wall.trim`), Door and Window Trim (`opening.trim`), Wainscot (`room.wainscot`), Cast Concrete Wall (`wall.cast`), Show Framing (`framing`) |
-| Doors and Windows | Door (`door`), Window (`window`), Garage Door (`garagedoor`), Cased Opening (`casedopening`), Edit Opening (`opening.edit`), Move Opening (`arch.opening.move`) |
-| Rooms and Levels | Room (`room`), Level (`level`), Room Detect (`roomdetect`), Room Label (`room.label`), Show Level (`level.show`), Room Moldings (`room.moldings`) |
+| Walls | Wall (`wall`), Niche (`niche`), Split Wall (`wall.split`), Detect from Linework (`archdetect`), Post (`post`), Beam (`beam`), Exterior Trim (`wall.trim`), Show Framing (`framing`) |
+| Doors and Windows | Door (`door`), Window (`window`), Garage Door (`garagedoor`), Cased Opening (`casedopening`), Edit Opening (`opening.edit`), Move Opening (`arch.opening.move`), Door and Window Trim (`opening.trim`), Window Frame (`opening.frame`) |
+| Rooms and Levels | Room (`room`), Level (`level`), Room Detect (`roomdetect`), Room Label (`room.label`), Show Level (`level.show`), Room Moldings (`room.moldings`), Wainscot (`room.wainscot`) |
 | Stairs and Railings | Stair (`stair`), Railing (`railing`) |
 | Roof and Ceilings | Roof Automatic (`roofauto`), Roof Plane (`roofplane`), Tray Ceiling (`tray`), Soffit (`soffit`), Ceiling Beams (`room.beams`), Dormer (`dormer`), Skylight (`skylight`) |
-| Foundation and Deck | Foundation (`foundation`), Deck (`deck`) |
+| Foundation and Deck | Foundation (`foundation`), Deck (`deck`), Cast Concrete Wall (`wall.cast`), Canopy (`canopy`) |
 | Kitchen and Bath | Cabinet (`cabinet`), Countertop (`countertop`), Fixture (`fixture`), Fill Cabinet Run (`cabinet.fill`), Backsplash (`backsplash`) |
 | Electrical and Lighting | Light Fixture (`lightfixture`), Outlet (`outlet`), Switch (`switch`), Light Set (`lightset`), Connection (`connection`), Auto Outlets (`outlets.auto`) |
 | Site and Terrain | Site Location (`site`), Terrain (`terrain`), Plant (`plant`), Contours (`terrain.contours`), Cut and Fill (`terrain.volumes`) |

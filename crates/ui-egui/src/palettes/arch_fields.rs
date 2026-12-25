@@ -700,7 +700,8 @@ mod tests {
         for key in ["handle", "function", "deadbolt", "hinges", "finish"] {
             assert!(door.fields.iter().any(|f| f.key == key), "{key} is a hardware row of a hinged door");
         }
-        assert!(door.fields.iter().all(|f| f.command == Some("opening.edit")));
+        // The rows of its trim and frame name their part before a colon and have commands of their own.
+        assert!(door.fields.iter().filter(|f| !f.key.contains(':')).all(|f| f.command == Some("opening.edit")));
 
         let window = object(&app, cadcraft_doc::arch::opening_handle(ArchId(1)));
         assert_eq!(window.title, "Window");
@@ -972,7 +973,7 @@ mod tests {
         assert_eq!(obj.title, "Wall");
         assert_eq!(obj.id, "w0");
         let editable: Vec<&str> = obj.fields.iter().filter_map(|f| f.command.map(|_| f.key)).collect();
-        assert_eq!(editable, ["thickness", "height", "exterior", "toCeiling", "gable", "roof", "pitch", "type"]);
+        assert_eq!(editable, ["thickness", "height", "exterior", "toCeiling", "gable", "roof", "pitch", "type", "trim:style", "cast:style"]);
         for f in obj.fields.iter().filter(|f| f.command.is_none()) {
             assert!(edit_call(&obj, f.key, json!(1)).is_none(), "the read-only row {} queues nothing", f.key);
         }
