@@ -18,7 +18,7 @@ use crate::camera::{Camera, view_proj, view_proj_with_near};
 use crate::edges::{EDGE_COLOR, EdgePass};
 use crate::light::Light;
 use crate::pipeline::{
-    COLOR_FORMAT, DEPTH_FORMAT, GpuMeshes, GpuPipeline, GpuUniform, PBR_SIZE, PbrUniform, STYLE_GLASS_HOUSE, STYLE_HIDDEN_LINE, STYLE_SHADED,
+    COLOR_FORMAT, DEPTH_FORMAT, Draw, GpuMeshes, GpuPipeline, GpuUniform, PBR_SIZE, PbrUniform, STYLE_GLASS_HOUSE, STYLE_HIDDEN_LINE, STYLE_SHADED,
     STYLE_SHADED_EDGES, UNIFORM_SIZE, pbr_bind_group, uniform_stride, upload,
 };
 use crate::shadow::{ShadowMap, ShadowPipelines};
@@ -163,6 +163,59 @@ struct Slots {
     bind_group: wgpu::BindGroup,
     pbr_buffer: wgpu::Buffer,
     pbr_bind_group: wgpu::BindGroup,
+}
+
+/// The scene's meshes that have a draw, in draw order.
+fn drawn_meshes(scene: &Scene3d) -> Vec<&crate::types::Mesh> {
+    scene.meshes.iter().filter(|mesh| !mesh.positions.is_empty() && !mesh.indices.is_empty()).collect()
+}
+
+/// The draws of one frame by index: the opaque ones first, then the blended ones.
+struct DrawOrder {
+    opaque: Vec<usize>,
+    blended: Vec<usize>,
+}
+
+/// The order `draws` are drawn in. A glass house blends every mesh, far ones first, over the ground
+/// quad and the horizon plane; every other style keeps the scene's order.
+fn draw_order(scene: &Scene3d, camera: &Camera, opts: &RenderOptions, draws: &[Draw], eye: [f32; 3]) -> DrawOrder {
+    let drawn = drawn_meshes(scene);
+    // The horizon plane only matters when the horizon line can be in view: a camera looking down
+    // past half its field of view shows nothing but the site, so the plane is skipped there.
+    let horizon_in_view = {
+        let f = crate::camera::forward(camera);
+        let pitch = f.z.clamp(-1.0, 1.0).asin().to_degrees();
+        pitch + camera.fov_deg() * 0.5 > -1.0
+    };
+    let horizon_at = drawn.len() + usize::from(opts.ground);
+    if !matches!(opts.style, Style::GlassHouse) {
+        let horizon_skip = if scene.horizon.is_some() && !horizon_in_view { Some(horizon_at) } else { None };
+        let of = |blended: bool| {
+            draws.iter().enumerate().filter(|(i, d)| d.is_blended() == blended && Some(*i) != horizon_skip).map(|(i, _)| i).collect::<Vec<usize>>()
+        };
+        return DrawOrder { opaque: of(false), blended: of(true) };
+    }
+    let mut opaque = Vec::new();
+    if opts.ground && draws.len() > drawn.len() {
+        opaque.push(drawn.len());
+    }
+    // The horizon plane is opaque too, drawn after the ground quad.
+    if scene.horizon.is_some() && horizon_in_view && draws.len() > horizon_at {
+        opaque.push(horizon_at);
+    }
+    let mut translucent = Vec::new();
+    for (draw_index, mesh) in drawn.iter().enumerate() {
+        if mesh.material.eq_ignore_ascii_case("ground") {
+            continue;
+        }
+        let bounds = mesh.bounds();
+        let center = [(bounds.min[0] + bounds.max[0]) * 0.5, (bounds.min[1] + bounds.max[1]) * 0.5, (bounds.min[2] + bounds.max[2]) * 0.5];
+        let eye_f64 = [f64::from(eye[0]), f64::from(eye[1]), f64::from(eye[2])];
+        let dist_sq = (center[0] as f64 - eye_f64[0]).powi(2) + (center[1] as f64 - eye_f64[1]).powi(2) + (center[2] as f64 - eye_f64[2]).powi(2);
+        translucent.push((draw_index, dist_sq));
+    }
+    translucent.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+    DrawOrder { opaque, blended: translucent.into_iter().map(|(draw_index, _)| draw_index).collect() }
 }
 
 /// Offscreen renderer that draws a [`Scene3d`] into its own colour + depth targets.
@@ -451,13 +504,7 @@ impl Offscreen {
         opts: &RenderOptions,
     ) {
         self.ensure_meshes(scene, scene_key, opts.ground);
-        if opts.lit.is_some() && self.lit_pipelines.is_none() {
-            self.lit_pipelines = crate::lit::LitPipelines::new(&self.device, &self.gpu);
-        }
-        let lit = opts.lit.zip(self.lit_pipelines.as_ref());
-        if lit.is_none() && opts.shadow.is_some() && self.shadowed.is_none() {
-            self.shadowed = ShadowPipelines::new(&self.device, &self.gpu);
-        }
+        self.ensure_pipelines(opts);
         // The frame's look, decided once from the lit frame (the default when unlit).
         self.last_look = match opts.lit {
             Some(frame) => {
@@ -467,11 +514,65 @@ impl Offscreen {
             }
             None => crate::frame_look::FrameLook::default(),
         };
-        let Some((_, meshes)) = self.meshes.as_ref() else { return };
-        let draws = meshes.draws.len() as u64;
-        let filtered_meshes: Vec<&crate::types::Mesh> =
-            scene.meshes.iter().filter(|mesh| !mesh.positions.is_empty() && !mesh.indices.is_empty()).collect();
-        let style_is_glass_house = matches!(opts.style, Style::GlassHouse);
+        let Some(draws) = self.meshes.as_ref().map(|(_, meshes)| meshes.draws.len() as u64) else { return };
+        self.ensure_slots(draws);
+        let aspect = f64::from(self.targets.width) / f64::from(self.targets.height);
+        // A view's near clip moves the camera's near plane (camera only: shadows are unaffected).
+        let vp = match self.last_look.near {
+            Some(near) => view_proj_with_near(camera, aspect, f64::from(near)),
+            None => view_proj(camera, aspect),
+        };
+        let eye = camera.eye();
+        let eye = [eye.x as f32, eye.y as f32, eye.z as f32];
+        self.write_draw_uniforms(scene, light, opts, vp, eye);
+        let with_edges = self.prepare_edges(scene, scene_key, camera, opts, vp);
+        let with_backdrop = self.prepare_backdrop(scene, camera, opts, &vp);
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("render3d scene"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &self.targets.color_view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(CLEAR), store: wgpu::StoreOp::Store },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &self.targets.depth_view,
+                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        if with_backdrop && let Some(p) = &self.backdrop {
+            p.draw(&mut pass);
+        }
+        let (Some(slots), Some((_, meshes))) = (&self.slots, &self.meshes) else { return };
+        if meshes.draws.is_empty() {
+            return;
+        }
+        pass.set_vertex_buffer(0, meshes.vertex_buffer.slice(..));
+        pass.set_index_buffer(meshes.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+        let order = draw_order(scene, camera, opts, &meshes.draws, eye);
+        self.draw_meshes(&mut pass, slots, meshes, opts, &order);
+        if with_edges && let Some(edges) = &self.edges {
+            edges.draw(&mut pass);
+        }
+    }
+
+    /// Build the lit or the shadowed pipelines on the first frame that needs them.
+    fn ensure_pipelines(&mut self, opts: &RenderOptions) {
+        if opts.lit.is_some() && self.lit_pipelines.is_none() {
+            self.lit_pipelines = crate::lit::LitPipelines::new(&self.device, &self.gpu);
+        }
+        let lit = opts.lit.zip(self.lit_pipelines.as_ref());
+        if lit.is_none() && opts.shadow.is_some() && self.shadowed.is_none() {
+            self.shadowed = ShadowPipelines::new(&self.device, &self.gpu);
+        }
+    }
+
+    /// Make room for the uniforms of `draws` draws.
+    fn ensure_slots(&mut self, draws: u64) {
         if draws > 0 && self.slots.as_ref().is_none_or(|s| s.capacity < draws) {
             let capacity = draws.next_power_of_two();
             let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -501,61 +602,69 @@ impl Offscreen {
             let pbr_bind_group = pbr_bind_group(&self.device, &self.gpu.pbr_bgl, &pbr_buffer);
             self.slots = Some(Slots { capacity, buffer, bind_group, pbr_buffer, pbr_bind_group });
         }
-        let aspect = f64::from(self.targets.width) / f64::from(self.targets.height);
-        // A view's near clip moves the camera's near plane (camera only: shadows are unaffected).
-        let vp = match self.last_look.near {
-            Some(near) => view_proj_with_near(camera, aspect, f64::from(near)),
-            None => view_proj(camera, aspect),
-        };
+    }
+
+    /// Write the view, albedo and PBR block of every draw.
+    fn write_draw_uniforms(&self, scene: &Scene3d, light: &Light, opts: &RenderOptions, vp: [[f32; 4]; 4], eye: [f32; 3]) {
+        let (Some(slots), Some((_, meshes))) = (&self.slots, &self.meshes) else { return };
         let l = light.normalized();
-        let eye = camera.eye();
-        let eye = [eye.x as f32, eye.y as f32, eye.z as f32];
-        if let Some(slots) = &self.slots {
-            let clay = matches!(opts.style, Style::Clay);
-            let mut bytes = vec![0u8; (draws * self.stride) as usize];
-            for (i, d) in meshes.draws.iter().enumerate() {
-                let albedo = if clay { crate::pipeline::CLAY_ALBEDO } else { d.albedo };
-                let u = GpuUniform::new(vp, l.dir, l.ambient, albedo);
-                let at = i * self.stride as usize;
-                bytes[at..at + UNIFORM_SIZE as usize].copy_from_slice(bytemuck::bytes_of(&u));
-            }
-            let mut pbr_bytes = vec![0u8; bytes.len()];
-            for (i, d) in meshes.draws.iter().enumerate() {
-                let mut draw = *d;
-                if style_is_glass_house {
-                    let material = filtered_meshes.get(i).map(|mesh| mesh.material.as_str()).unwrap_or("");
-                    if !material.eq_ignore_ascii_case("ground") {
-                        draw.alpha = 0.35;
-                    }
-                }
-                let mut p = if matches!(opts.style, Style::Technical) {
-                    // Flat shading: ambient 1.0, sun 0.0
-                    let light = Light { ambient: 1.0, dir: [0.0, 0.0, 1.0], ..Default::default() };
-                    PbrUniform::new(&light, 0.0, &draw, opts.style.code(), eye)
-                } else {
-                    match lit {
-                        Some((frame, _)) => {
-                            PbrUniform::new(&Light { ambient: frame.ambient, ..l }, frame.sun_intensity, &draw, opts.style.code(), eye)
-                        }
-                        None => PbrUniform::new(&l, 1.0, &draw, opts.style.code(), eye),
-                    }
-                };
-                // Draws past the scene's meshes are the ground quad, then the horizon plane.
-                let extra = i.saturating_sub(filtered_meshes.len());
-                let material = match filtered_meshes.get(i) {
-                    Some(mesh) => mesh.material.as_str(),
-                    None if extra == usize::from(opts.ground) && scene.horizon.is_some() => "terrain",
-                    None => "ground",
-                };
-                crate::frame_look::fill_draw(&mut p, &self.last_look, scene, material);
-                let at = i * self.stride as usize;
-                pbr_bytes[at..at + PBR_SIZE as usize].copy_from_slice(bytemuck::bytes_of(&p));
-            }
-            if !bytes.is_empty() {
-                self.queue.write_buffer(&slots.buffer, 0, &bytes);
-                self.queue.write_buffer(&slots.pbr_buffer, 0, &pbr_bytes);
+        let drawn = drawn_meshes(scene);
+        let clay = matches!(opts.style, Style::Clay);
+        let mut bytes = vec![0u8; (meshes.draws.len() as u64 * self.stride) as usize];
+        for (i, d) in meshes.draws.iter().enumerate() {
+            let albedo = if clay { crate::pipeline::CLAY_ALBEDO } else { d.albedo };
+            let u = GpuUniform::new(vp, l.dir, l.ambient, albedo);
+            let at = i * self.stride as usize;
+            bytes[at..at + UNIFORM_SIZE as usize].copy_from_slice(bytemuck::bytes_of(&u));
+        }
+        let mut pbr_bytes = vec![0u8; bytes.len()];
+        for (i, d) in meshes.draws.iter().enumerate() {
+            let mut p = self.pbr_uniform(d, drawn.get(i).copied(), &l, opts, eye);
+            // Draws past the scene's meshes are the ground quad, then the horizon plane.
+            let extra = i.saturating_sub(drawn.len());
+            let material = match drawn.get(i) {
+                Some(mesh) => mesh.material.as_str(),
+                None if extra == usize::from(opts.ground) && scene.horizon.is_some() => "terrain",
+                None => "ground",
+            };
+            crate::frame_look::fill_draw(&mut p, &self.last_look, scene, material);
+            let at = i * self.stride as usize;
+            pbr_bytes[at..at + PBR_SIZE as usize].copy_from_slice(bytemuck::bytes_of(&p));
+        }
+        if !bytes.is_empty() {
+            self.queue.write_buffer(&slots.buffer, 0, &bytes);
+            self.queue.write_buffer(&slots.pbr_buffer, 0, &pbr_bytes);
+        }
+    }
+
+    /// The PBR block of draw `d` before the frame's look is filled in; `mesh` is its scene mesh
+    /// (`None` for the ground quad and the horizon plane) and `l` the normalized light.
+    fn pbr_uniform(&self, d: &Draw, mesh: Option<&crate::types::Mesh>, l: &Light, opts: &RenderOptions, eye: [f32; 3]) -> PbrUniform {
+        let mut draw = *d;
+        if matches!(opts.style, Style::GlassHouse) {
+            let material = mesh.map(|mesh| mesh.material.as_str()).unwrap_or("");
+            if !material.eq_ignore_ascii_case("ground") {
+                draw.alpha = 0.35;
             }
         }
+        if matches!(opts.style, Style::Technical) {
+            // Flat shading: ambient 1.0, sun 0.0
+            let light = Light { ambient: 1.0, dir: [0.0, 0.0, 1.0], ..Default::default() };
+            return PbrUniform::new(&light, 0.0, &draw, opts.style.code(), eye);
+        }
+        match self.lit(opts) {
+            Some((frame, _)) => PbrUniform::new(&Light { ambient: frame.ambient, ..*l }, frame.sun_intensity, &draw, opts.style.code(), eye),
+            None => PbrUniform::new(l, 1.0, &draw, opts.style.code(), eye),
+        }
+    }
+
+    /// The lit frame and its pipelines, when the frame is lit and they could be built.
+    fn lit<'a>(&'a self, opts: &RenderOptions<'a>) -> Option<(&'a crate::lit::LitFrame, &'a crate::lit::LitPipelines)> {
+        opts.lit.zip(self.lit_pipelines.as_ref())
+    }
+
+    /// Prepare the edge pass of a style that draws edges; returns whether it does.
+    fn prepare_edges(&mut self, scene: &Scene3d, scene_key: u64, camera: &Camera, opts: &RenderOptions, vp: [[f32; 4]; 4]) -> bool {
         let with_edges = matches!(opts.style, Style::ShadedEdges | Style::HiddenLine | Style::Technical);
         if with_edges && self.edges.is_none() {
             self.edges = EdgePass::new(&self.device, 1);
@@ -572,6 +681,11 @@ impl Offscreen {
             let silhouettes = matches!(opts.style, Style::Technical);
             edges.prepare(&self.device, &self.queue, scene, scene_key, vp, edge_color, view_dir, silhouettes);
         }
+        with_edges
+    }
+
+    /// Prepare the backdrop pass; returns whether the frame has one to draw.
+    fn prepare_backdrop(&mut self, scene: &Scene3d, camera: &Camera, opts: &RenderOptions, vp: &[[f32; 4]; 4]) -> bool {
         // The backdrop (every style but hidden-line) is drawn first; a missing image leaves the clear colour.
         // A visible environment of a lit frame wins over a picture: it is drawn exposed and tone
         // mapped like the surfaces. A light-only environment leaves the backdrop alone.
@@ -579,7 +693,7 @@ impl Offscreen {
             .lit
             .and_then(|frame| frame.lighting.environment.clone())
             .filter(|e| e.visible && e.is_valid() && self.last_look.tone_map != 0 && opts.style != Style::HiddenLine);
-        let with_backdrop = match (&scene.backdrop, opts.style) {
+        match (&scene.backdrop, opts.style) {
             (_, style) if opts.sky_and_ground && style != Style::HiddenLine => {
                 if self.backdrop.is_none() {
                     self.backdrop = BackdropPass::new(&self.device, &self.queue);
@@ -606,7 +720,7 @@ impl Offscreen {
                         self.last_look.exposure,
                         self.last_look.tone_map,
                         (self.targets.width, self.targets.height),
-                        &vp,
+                        vp,
                     ),
                     _ => false,
                 }
@@ -616,154 +730,42 @@ impl Offscreen {
                     self.backdrop = BackdropPass::new(&self.device, &self.queue);
                 }
                 match self.backdrop.as_mut() {
-                    Some(pass) => pass.prepare(&self.device, &self.queue, b, &scene.textures, (self.targets.width, self.targets.height), &vp),
+                    Some(pass) => pass.prepare(&self.device, &self.queue, b, &scene.textures, (self.targets.width, self.targets.height), vp),
                     None => false,
                 }
             }
             _ => false,
-        };
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("render3d scene"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &self.targets.color_view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(CLEAR), store: wgpu::StoreOp::Store },
-            })],
-            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: &self.targets.depth_view,
-                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
-                stencil_ops: None,
-            }),
-            timestamp_writes: None,
-            occlusion_query_set: None,
-            multiview_mask: None,
-        });
-        if with_backdrop && let Some(p) = &self.backdrop {
-            p.draw(&mut pass);
         }
-        let Some(slots) = &self.slots else { return };
-        if meshes.draws.is_empty() {
-            return;
-        }
-        pass.set_vertex_buffer(0, meshes.vertex_buffer.slice(..));
-        pass.set_index_buffer(meshes.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-        let shadow = if lit.is_some() { None } else { opts.shadow.zip(self.shadowed.as_ref()) };
-        // The horizon plane only matters when the horizon line can be in view: a camera looking down
-        // past half its field of view shows nothing but the site, so the plane is skipped there.
-        let horizon_in_view = {
-            let f = crate::camera::forward(camera);
-            let pitch = f.z.clamp(-1.0, 1.0).asin().to_degrees();
-            pitch + camera.fov_deg() * 0.5 > -1.0
-        };
-        let horizon_skip = if scene.horizon.is_some() && !horizon_in_view { Some(filtered_meshes.len() + usize::from(opts.ground)) } else { None };
-        let draw_indices: Vec<usize> = if style_is_glass_house {
-            let mut draw_index_by_scene_mesh = Vec::new();
-            let mut draw_index = 0usize;
-            for mesh in &scene.meshes {
-                if !mesh.positions.is_empty() && !mesh.indices.is_empty() {
-                    draw_index_by_scene_mesh.push((draw_index, mesh));
-                    draw_index += 1;
-                }
-            }
-            let ground_draw = if opts.ground && meshes.draws.len() > draw_index { Some(draw_index) } else { None };
+    }
 
-            let mut order = Vec::new();
-            if let Some(ground_draw) = ground_draw {
-                order.push(ground_draw);
-            }
-            // The horizon plane is opaque too, drawn after the ground quad.
-            let horizon_at = draw_index + usize::from(opts.ground);
-            if scene.horizon.is_some() && horizon_in_view && meshes.draws.len() > horizon_at {
-                order.push(horizon_at);
-            }
-            let mut translucent = Vec::new();
-            for (draw_index, mesh) in draw_index_by_scene_mesh {
-                if mesh.material.eq_ignore_ascii_case("ground") {
-                    continue;
-                }
-                let bounds = mesh.bounds();
-                let center = [(bounds.min[0] + bounds.max[0]) * 0.5, (bounds.min[1] + bounds.max[1]) * 0.5, (bounds.min[2] + bounds.max[2]) * 0.5];
-                let eye_f64 = [f64::from(eye[0]), f64::from(eye[1]), f64::from(eye[2])];
-                let dist_sq =
-                    (center[0] as f64 - eye_f64[0]).powi(2) + (center[1] as f64 - eye_f64[1]).powi(2) + (center[2] as f64 - eye_f64[2]).powi(2);
-                translucent.push((draw_index, dist_sq));
-            }
-            translucent.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-            order.extend(translucent.into_iter().map(|(draw_index, _)| draw_index));
-            order
-        } else {
-            (0..meshes.draws.len()).filter(|i| Some(*i) != horizon_skip).collect()
-        };
-        let draw_pipeline = |is_ground: bool| match (lit, shadow, is_ground) {
-            (Some((_, lp)), _, false) => &lp.glass,
-            (Some((_, lp)), _, true) => &lp.opaque,
-            (None, Some((_, sp)), false) => &sp.glass,
-            (None, Some((_, sp)), true) => &sp.opaque,
-            (None, None, false) => &self.gpu.glass_pipeline,
-            (None, None, true) => &self.gpu.pipeline,
-        };
+    /// Draw the meshes of `order`, list by list, with the lit, shadowed or plain pipelines.
+    fn draw_meshes(&self, pass: &mut wgpu::RenderPass<'_>, slots: &Slots, meshes: &GpuMeshes, opts: &RenderOptions, order: &DrawOrder) {
+        let lit = self.lit(opts);
+        let shadow = if lit.is_some() { None } else { opts.shadow.zip(self.shadowed.as_ref()) };
         // Group 3 (the finish textures) is the same for every pipeline and draw of the pass.
         pass.set_bind_group(3, &self.gpu.tex_bind_group, &[]);
-        if style_is_glass_house {
-            let mut scene_draw_count = 0usize;
-            for mesh in &scene.meshes {
-                if !mesh.positions.is_empty() && !mesh.indices.is_empty() {
-                    scene_draw_count += 1;
-                }
+        for (blended, list) in [(false, &order.opaque), (true, &order.blended)] {
+            let pipeline = match (lit, shadow, blended) {
+                (Some((_, lp)), _, false) => &lp.opaque,
+                (Some((_, lp)), _, true) => &lp.glass,
+                (None, Some((_, sp)), false) => &sp.opaque,
+                (None, Some((_, sp)), true) => &sp.glass,
+                (None, None, false) => &self.gpu.pipeline,
+                (None, None, true) => &self.gpu.glass_pipeline,
+            };
+            pass.set_pipeline(pipeline);
+            if let Some((frame, _)) = lit {
+                pass.set_bind_group(2, &frame.bind_group, &[]);
+            } else if let Some((map, _)) = shadow {
+                pass.set_bind_group(2, &map.bind_group, &[]);
             }
-            let ground_draw = if opts.ground && meshes.draws.len() > scene_draw_count { Some(scene_draw_count) } else { None };
-            let horizon_draw = if scene.horizon.is_some() { Some(scene_draw_count + usize::from(opts.ground)) } else { None };
-            let mut opaque = Vec::new();
-            let mut translucent = Vec::new();
-            for &i in &draw_indices {
-                if ground_draw == Some(i) || horizon_draw == Some(i) {
-                    opaque.push(i);
-                } else {
-                    translucent.push(i);
-                }
+            for &i in list {
+                let d = &meshes.draws[i];
+                let offset = [(i as u64 * self.stride) as u32];
+                pass.set_bind_group(0, &slots.bind_group, &offset);
+                pass.set_bind_group(1, &slots.pbr_bind_group, &offset);
+                pass.draw_indexed(d.first_index..d.first_index + d.index_count, 0, 0..1);
             }
-            for (pipeline, list) in [(draw_pipeline(true), &opaque as &[usize]), (draw_pipeline(false), &translucent as &[usize])] {
-                pass.set_pipeline(pipeline);
-                if let Some((frame, _)) = lit {
-                    pass.set_bind_group(2, &frame.bind_group, &[]);
-                } else if let Some((map, _)) = shadow {
-                    pass.set_bind_group(2, &map.bind_group, &[]);
-                }
-                for &i in list {
-                    let d = &meshes.draws[i];
-                    let offset = [(i as u64 * self.stride) as u32];
-                    pass.set_bind_group(0, &slots.bind_group, &offset);
-                    pass.set_bind_group(1, &slots.pbr_bind_group, &offset);
-                    pass.draw_indexed(d.first_index..d.first_index + d.index_count, 0, 0..1);
-                }
-            }
-        } else {
-            for blended in [false, true] {
-                let pipeline = match (lit, shadow, blended) {
-                    (Some((_, lp)), _, false) => &lp.opaque,
-                    (Some((_, lp)), _, true) => &lp.glass,
-                    (None, Some((_, sp)), false) => &sp.opaque,
-                    (None, Some((_, sp)), true) => &sp.glass,
-                    (None, None, false) => &self.gpu.pipeline,
-                    (None, None, true) => &self.gpu.glass_pipeline,
-                };
-                pass.set_pipeline(pipeline);
-                if let Some((frame, _)) = lit {
-                    pass.set_bind_group(2, &frame.bind_group, &[]);
-                } else if let Some((map, _)) = shadow {
-                    pass.set_bind_group(2, &map.bind_group, &[]);
-                }
-                for (i, d) in meshes.draws.iter().enumerate().filter(|(i, d)| d.is_blended() == blended && Some(*i) != horizon_skip) {
-                    let offset = [(i as u64 * self.stride) as u32];
-                    pass.set_bind_group(0, &slots.bind_group, &offset);
-                    pass.set_bind_group(1, &slots.pbr_bind_group, &offset);
-                    pass.draw_indexed(d.first_index..d.first_index + d.index_count, 0, 0..1);
-                }
-            }
-        }
-        if with_edges && let Some(edges) = &self.edges {
-            edges.draw(&mut pass);
         }
     }
 

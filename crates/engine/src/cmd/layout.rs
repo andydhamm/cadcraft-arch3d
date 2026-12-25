@@ -1189,6 +1189,63 @@ fn plot_arch_sheets(cmd: &str, d: &cadcraft_doc::Drawing, v: &Value) -> Result<V
         .collect()
 }
 
+/// `p` with `sheets` (arch sheets) turned into `layouts`; `None` when it names no sheets.
+fn sheets_as_layouts(cmd: &str, s: &Session, p: &Value) -> Result<Option<Value>> {
+    let Some(v) = p.get("sheets") else { return Ok(None) };
+    if p.get("layout").is_some() || p.get("layouts").is_some() {
+        return Err(bad(cmd, "`sheets` can't be combined with `layout` or `layouts`; give only one of them"));
+    }
+    let names = plot_arch_sheets(cmd, s.doc()?, v)?;
+    let mut q = p.clone();
+    if let Some(o) = q.as_object_mut() {
+        o.remove("sheets");
+        o.insert("layouts".into(), json!(names));
+    }
+    Ok(Some(q))
+}
+
+/// The space a plot draws: the one `layout` names, else the one its `sheets` or the session give.
+fn plot_space(cmd: &str, s: &Session, p: &Value, sheets: Option<&[String]>, is_image: bool) -> Result<Space> {
+    Ok(match str_param(p, "layout") {
+        Some(n) if n.eq_ignore_ascii_case("model") => Space::Model,
+        Some(n) => Space::Paper(layout_name(cmd, s.doc()?, n)?),
+        // A PNG or SVG holds one render: a single `layouts` entry names the sheet to draw (the PDF
+        // path resolves `layouts` itself), not whatever space the session happens to show. A
+        // `twist` comes with a Model window, so that is read as Model's when Model is plotted.
+        None => match sheets {
+            Some(names) if sent_twist(p).is_some() && names.iter().any(|n| n.eq_ignore_ascii_case("model")) => Space::Model,
+            Some([only]) if is_image => {
+                if only.eq_ignore_ascii_case("model") {
+                    Space::Model
+                } else {
+                    Space::Paper(only.clone())
+                }
+            }
+            _ => s.space(),
+        },
+    })
+}
+
+/// Refuse a plot `offset` that is not two finite millimetre values in range.
+fn check_plot_offset(cmd: &str, p: &Value) -> Result<()> {
+    let Some(raw) = p.get("offset") else { return Ok(()) };
+    let values = raw
+        .as_array()
+        .filter(|values| values.len() == 2)
+        .ok_or_else(|| bad(cmd, "`offset` must contain exactly two finite millimetre values within ±100000"))?;
+    let x = values.first().and_then(Value::as_f64);
+    let y = values.get(1).and_then(Value::as_f64);
+    if !x.zip(y).is_some_and(|(x, y)| {
+        x.is_finite()
+            && y.is_finite()
+            && x.abs() <= cadcraft_render::paper::MAX_PLOT_OFFSET_MM
+            && y.abs() <= cadcraft_render::paper::MAX_PLOT_OFFSET_MM
+    }) {
+        return Err(bad(cmd, "`offset` must contain exactly two finite millimetre values within ±100000"));
+    }
+    Ok(())
+}
+
 /// PLOT / EXPORTPDF. Besides the page setup overrides, the plotter takes `layouts?: [name |
 /// "Model"] | "all"` (several sheets in one PDF, one page each, labelled with the layout names),
 /// `layers?: bool` (drawing layers as PDF layers, default on), `offLayers?: bool` (layers that
@@ -1196,23 +1253,8 @@ fn plot_arch_sheets(cmd: &str, d: &cadcraft_doc::Drawing, v: &Value) -> Result<V
 fn run_plot(s: &mut Session, p: &Value, cmd: &str) -> Result<Value> {
     let hook = io().and_then(|h| h.plot).ok_or_else(|| bad(cmd, "plotting is not available in this build"))?;
     // `sheets` (arch sheets) becomes `layouts`, so PDF output, page labels and the image rule follow.
-    let with_sheets;
-    let p = match p.get("sheets") {
-        Some(v) => {
-            if p.get("layout").is_some() || p.get("layouts").is_some() {
-                return Err(bad(cmd, "`sheets` can't be combined with `layout` or `layouts`; give only one of them"));
-            }
-            let names = plot_arch_sheets(cmd, s.doc()?, v)?;
-            let mut q = p.clone();
-            if let Some(o) = q.as_object_mut() {
-                o.remove("sheets");
-                o.insert("layouts".into(), json!(names));
-            }
-            with_sheets = q;
-            &with_sheets
-        }
-        None => p,
-    };
+    let with_sheets = sheets_as_layouts(cmd, s, p)?;
+    let p = with_sheets.as_ref().unwrap_or(p);
     // Checked here for a clear error; the plotter resolves the names the same way.
     let sheets = p.get("layouts").map(|v| plot_sheets(cmd, s.doc()?, v)).transpose()?;
 
@@ -1230,41 +1272,9 @@ fn run_plot(s: &mut Session, p: &Value, cmd: &str) -> Result<Value> {
     // A printer always takes the PDF, whatever `output` says.
     let is_image =
         printer.is_none() && p.get("output").and_then(Value::as_str).is_some_and(|o| o.eq_ignore_ascii_case("png") || o.eq_ignore_ascii_case("svg"));
-    let space = match str_param(p, "layout") {
-        Some(n) if n.eq_ignore_ascii_case("model") => Space::Model,
-        Some(n) => Space::Paper(layout_name(cmd, s.doc()?, n)?),
-        // A PNG or SVG holds one render: a single `layouts` entry names the sheet to draw (the PDF
-        // path resolves `layouts` itself), not whatever space the session happens to show. A
-        // `twist` comes with a Model window, so that is read as Model's when Model is plotted.
-        None => match sheets.as_deref() {
-            Some(names) if sent_twist(p).is_some() && names.iter().any(|n| n.eq_ignore_ascii_case("model")) => Space::Model,
-            Some([only]) if is_image => {
-                if only.eq_ignore_ascii_case("model") {
-                    Space::Model
-                } else {
-                    Space::Paper(only.clone())
-                }
-            }
-            _ => s.space(),
-        },
-    };
+    let space = plot_space(cmd, s, p, sheets.as_deref(), is_image)?;
     let mut opts = if p.is_object() { p.clone() } else { json!({}) };
-    if let Some(raw) = p.get("offset") {
-        let values = raw
-            .as_array()
-            .filter(|values| values.len() == 2)
-            .ok_or_else(|| bad(cmd, "`offset` must contain exactly two finite millimetre values within ±100000"))?;
-        let x = values.first().and_then(Value::as_f64);
-        let y = values.get(1).and_then(Value::as_f64);
-        if !x.zip(y).is_some_and(|(x, y)| {
-            x.is_finite()
-                && y.is_finite()
-                && x.abs() <= cadcraft_render::paper::MAX_PLOT_OFFSET_MM
-                && y.abs() <= cadcraft_render::paper::MAX_PLOT_OFFSET_MM
-        }) {
-            return Err(bad(cmd, "`offset` must contain exactly two finite millimetre values within ±100000"));
-        }
-    }
+    check_plot_offset(cmd, p)?;
     // A printer takes the PDF (before the output's own checks: an SVG asked for is not what prints).
     if printer.is_some()
         && let Some(o) = opts.as_object_mut()

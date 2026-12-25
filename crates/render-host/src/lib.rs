@@ -461,30 +461,11 @@ fn render_one(req: &RenderRequest) -> Result<Value, String> {
                 exposure_info = Some(exposure_keys(st.exposure, path_mode, opts.tone_map, path_manual));
                 path_info.insert("pipelineCache".into(), json!(outcome.name()));
                 path_info.insert("radiance".into(), st.radiance.map_or(Value::Null, |r| json!({ "min": r.min, "max": r.max, "mean": r.mean })));
-                let mut snaps = Vec::new();
-                for (spp, pixels) in &st.snapshots {
-                    let file = match &req.out {
-                        Some(out) => {
-                            let img = cadcraft_render3d::offscreen::encode_png(req.size.0, req.size.1, pixels).map_err(gpu)?;
-                            let path = cadcraft_engine::snapshot_path(out, *spp);
-                            write_png(&path, &img)?;
-                            Some(path.display().to_string())
-                        }
-                        None => None,
-                    };
-                    snaps.push(json!({ "spp": spp, "out": file }));
-                }
-                path_info.insert("snapshots".into(), Value::Array(snaps));
+                path_info.insert("snapshots".into(), Value::Array(write_snapshots(req, &st.snapshots)?));
                 path_info.extend(crate::photo::path_keys(&st, compute.as_ref()));
                 if let Some((path, stage)) = &req.linear {
-                    let written = match crate::photo::pfm_bytes(&st, req.size) {
-                        Some(bytes) => {
-                            write_png(path, &bytes)?;
-                            Some(path.as_path())
-                        }
-                        None => None,
-                    };
-                    pfm_info = Some(crate::photo::pfm_keys(written, *stage));
+                    let written = write_linear(path, &st, req.size)?;
+                    pfm_info = Some(crate::photo::pfm_keys(written.then_some(path.as_path()), *stage));
                 }
             }
             (_, fallback) => {
@@ -529,34 +510,7 @@ fn render_one(req: &RenderRequest) -> Result<Value, String> {
         exposure_keys(f.exposure, mode, if f.tone_map == 0 { tone_code(look.tone_map) } else { f.tone_map }, manual)
     });
 
-    // Visibility is read from the filtered scene, ignoring hits the clip box or near clip remove.
-    // When ground is drawn, the ground mesh (and horizon plane) are not in scene.meshes, so we
-    // build a temporary scene clone including them for picking, ensuring ground samples are visible.
-    let pick_scene: Option<Scene3d> = if req.ground && !req.samples.is_empty() {
-        let mut s = scene.clone();
-        s.meshes.push(cadcraft_render3d::shadow::ground_mesh(&scene.bounds));
-        if let Some(ref horizon) = scene.horizon {
-            s.meshes.push(horizon.clone());
-        }
-        Some(s)
-    } else {
-        None
-    };
-
-    let (bvh, pick_target) = if let Some(ref s) = pick_scene {
-        (Bvh::build(s), s)
-    } else if !req.samples.is_empty() {
-        (Bvh::build(scene), scene)
-    } else {
-        // No samples, no BVH needed.
-        (Bvh::default(), scene)
-    };
-
-    let samples: Vec<Value> = if !req.samples.is_empty() {
-        req.samples.iter().take(MAX_SAMPLES).map(|p| sample(pick_target, &bvh, &filter, &camera, &lens, size, &rgba, *p)).collect()
-    } else {
-        Vec::new()
-    };
+    let samples = visible_samples(req, scene, &filter, &camera, &lens, size, &rgba);
     let mut reply = json!({
         "ok": true,
         "out": req.out.as_ref().map(|p| p.display().to_string()),
@@ -585,6 +539,65 @@ fn render_one(req: &RenderRequest) -> Result<Value, String> {
         }
     }
     Ok(reply)
+}
+
+/// Write the path tracer's snapshots next to the request's file, when it has one; returns their rows.
+fn write_snapshots(req: &RenderRequest, snapshots: &[(u32, Vec<u8>)]) -> Result<Vec<Value>, String> {
+    let mut snaps = Vec::new();
+    for (spp, pixels) in snapshots {
+        let file = match &req.out {
+            Some(out) => {
+                let img = cadcraft_render3d::offscreen::encode_png(req.size.0, req.size.1, pixels).map_err(gpu)?;
+                let path = cadcraft_engine::snapshot_path(out, *spp);
+                write_png(&path, &img)?;
+                Some(path.display().to_string())
+            }
+            None => None,
+        };
+        snaps.push(json!({ "spp": spp, "out": file }));
+    }
+    Ok(snaps)
+}
+
+/// Write the linear image to `path`; returns whether the path tracer kept one to write.
+fn write_linear(path: &std::path::Path, st: &cadcraft_render3d::pathtrace::PathStats, size: (u32, u32)) -> Result<bool, String> {
+    match crate::photo::pfm_bytes(st, size) {
+        Some(bytes) => {
+            write_png(path, &bytes)?;
+            Ok(true)
+        }
+        None => Ok(false),
+    }
+}
+
+/// The request's samples (none asked for: no pick tree is built).
+///
+/// Visibility is read from the filtered scene, ignoring hits the clip box or near clip remove.
+/// When ground is drawn, the ground mesh (and horizon plane) are not in scene.meshes, so we
+/// build a temporary scene clone including them for picking, ensuring ground samples are visible.
+fn visible_samples(
+    req: &RenderRequest,
+    scene: &Scene3d,
+    filter: &ViewFilter,
+    camera: &Camera,
+    lens: &LensView,
+    size: (u32, u32),
+    rgba: &[u8],
+) -> Vec<Value> {
+    if req.samples.is_empty() {
+        return Vec::new();
+    }
+    let with_ground: Option<Scene3d> = req.ground.then(|| {
+        let mut s = scene.clone();
+        s.meshes.push(cadcraft_render3d::shadow::ground_mesh(&scene.bounds));
+        if let Some(ref horizon) = scene.horizon {
+            s.meshes.push(horizon.clone());
+        }
+        s
+    });
+    let target = with_ground.as_ref().unwrap_or(scene);
+    let bvh = Bvh::build(target);
+    req.samples.iter().take(MAX_SAMPLES).map(|p| sample(target, &bvh, filter, camera, lens, size, rgba, *p)).collect()
 }
 
 /// Path-traced illuminance at the request's probes: one probe's answer is the object, several

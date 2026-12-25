@@ -345,13 +345,66 @@ fn level_for_room<'a>(room: &Value, levels: &'a [Value]) -> Option<&'a Value> {
     levels.iter().find(|l| field_text(l, "name") == field_text(room, "level") || field_text(l, "index") == field_text(room, "level"))
 }
 
-fn meets_the_brief(reply: &Value) {
-    // ---- Levels ----
-    let levels: Vec<Value> = match reply.get("levels").and_then(|v| v.as_array()) {
-        Some(a) => a.iter().cloned().collect(),
-        _ => panic!("arch.inspect reply has no `levels` array"),
-    };
+/// The rows of the reply's array `key`, which must be there.
+fn rows_of(reply: &Value, key: &str) -> Vec<Value> {
+    match reply.get(key).and_then(|v| v.as_array()) {
+        Some(a) => a.to_vec(),
+        _ => panic!("arch.inspect reply has no `{key}` array"),
+    }
+}
 
+fn meets_the_brief(reply: &Value) {
+    levels_and_stairs_meet_the_brief(reply);
+    let rooms = rows_of(reply, "rooms");
+    let count = |ty: &str| rooms.iter().filter(|r| strd(r, "type", "") == ty).count();
+    for (ty, want) in [("living", 1usize), ("kitchen", 1), ("dining", 1), ("family", 1), ("bath", 2), ("bedroom", 3)] {
+        assert_eq!(count(ty), want, "expected {} `{} ` room(s), found {}", want, ty, count(ty));
+    }
+
+    let furns = rows_of(reply, "furnishings");
+    let fixs = rows_of(reply, "fixtures");
+    // Every non-closet/openBelow room must be served by at least one furnishing or fixture row.
+    for r in rooms.iter() {
+        let ry = strd(r, "type", "");
+        if ry == "closet" || ry == "openBelow" {
+            continue;
+        }
+        let rid = room_id(r);
+        let served = !rows_for(&rid, &furns).is_empty() || !rows_for(&rid, &fixs).is_empty();
+        assert!(served, "room `{}` (type `{}`) has no furnishing or fixture row", rid, ry);
+    }
+
+    kitchen_is_equipped(&rooms, &furns, &fixs);
+    baths_and_bedrooms_are_equipped(&rooms, &furns, &fixs);
+
+    // ---- Surfaces ----
+    if let Some(surf) = reply.get("surfaces").and_then(|v| v.as_array()) {
+        for r in surf.iter() {
+            let material = strd(r, "material", "");
+            assert!(!material.starts_with("default:"), "surface `{}` still has the default material `{}`", strd(r, "surface", ""), material,);
+        }
+    }
+
+    rooms_are_lit(reply, &rooms);
+
+    // ---- Outlet gaps ----
+    if let Some(gaps) = reply.get("outletGaps").and_then(|v| v.as_array()) {
+        for g in gaps.iter() {
+            let max_gap = num(g, "maxGap");
+            assert!(max_gap <= 1.8 + 1.0e-6, "outlet gap in `{}` maxGap {} exceeds 1.8", field_text(g, "room"), max_gap,);
+            if let Some(counter) = g.get("counter").filter(|c| !c.is_null()) {
+                let spacing = num(counter, "maxSpacing");
+                assert!(spacing <= 1.2 + 1.0e-6, "outlet gap in `{}` counter maxSpacing {} exceeds 1.2", field_text(g, "room"), spacing,);
+            }
+        }
+    }
+
+    site_meets_the_brief(reply);
+}
+
+/// Two floors and a landing between them, joined by stairs.
+fn levels_and_stairs_meet_the_brief(reply: &Value) {
+    let levels = rows_of(reply, "levels");
     let landing = levels.iter().find(|l| strd(l, "kind", "") == "landing").expect("no level of kind `landing`");
     let floors: Vec<&Value> = levels.iter().filter(|l| strd(l, "kind", "") == "floor").collect();
     assert_eq!(floors.len(), 2, "expected exactly two `floor` levels, found {}", floors.len());
@@ -378,11 +431,7 @@ fn meets_the_brief(reply: &Value) {
     let area = num(reply, "aboveGradeArea");
     assert!(area >= 371.6, "aboveGradeArea {} is below 371.6", area);
 
-    // ---- Stairs ----
-    let stairs: Vec<&Value> = match reply.get("stairs").and_then(|v| v.as_array()) {
-        Some(a) => a.iter().collect(),
-        _ => panic!("arch.inspect reply has no `stairs` array"),
-    };
+    let stairs = rows_of(reply, "stairs");
     let landing_idx = level_index(landing, &levels);
     let lower_idx = level_index(lower, &levels);
     let upper_idx = level_index(upper, &levels);
@@ -394,53 +443,27 @@ fn meets_the_brief(reply: &Value) {
     });
     assert!(up_stair, "no stair from landing (idx {}) to main (idx {})", landing_idx, upper_idx);
     assert!(down_stair, "no stair from lower (idx {}) to landing (idx {})", lower_idx, landing_idx);
+}
 
-    // ---- Rooms ----
-    let rooms: Vec<&Value> = match reply.get("rooms").and_then(|v| v.as_array()) {
-        Some(a) => a.iter().collect(),
-        _ => panic!("arch.inspect reply has no `rooms` array"),
-    };
-    let count = |ty: &str| rooms.iter().filter(|r| strd(r, "type", "") == ty).count();
-    for (ty, want) in [("living", 1usize), ("kitchen", 1), ("dining", 1), ("family", 1), ("bath", 2), ("bedroom", 3)] {
-        assert_eq!(count(ty), want, "expected {} `{} ` room(s), found {}", want, ty, count(ty));
-    }
-
-    let furns: Vec<Value> = match reply.get("furnishings").and_then(|v| v.as_array()) {
-        Some(a) => a.iter().cloned().collect(),
-        _ => panic!("arch.inspect reply has no `furnishings` array"),
-    };
-    let fixs: Vec<Value> = match reply.get("fixtures").and_then(|v| v.as_array()) {
-        Some(a) => a.iter().cloned().collect(),
-        _ => panic!("arch.inspect reply has no `fixtures` array"),
-    };
-    // Every non-closet/openBelow room must be served by at least one furnishing or fixture row.
-    for r in rooms.iter() {
-        let ry = strd(r, "type", "");
-        if ry == "closet" || ry == "openBelow" {
-            continue;
-        }
-        let rid = room_id(r);
-        let served = !rows_for(&rid, &furns).is_empty() || !rows_for(&rid, &fixs).is_empty();
-        assert!(served, "room `{}` (type `{}`) has no furnishing or fixture row", rid, ry);
-    }
-
-    // ---- Kitchen coverage ----
+fn kitchen_is_equipped(rooms: &[Value], furns: &[Value], fixs: &[Value]) {
     if let Some(kit) = rooms.iter().find(|r| strd(r, "type", "") == "kitchen") {
         let rid = room_id(kit);
-        let furn_rows = rows_for(&rid, &furns);
-        let fix_rows = rows_for(&rid, &fixs);
+        let furn_rows = rows_for(&rid, furns);
+        let fix_rows = rows_for(&rid, fixs);
         let rows: Vec<&Value> = furn_rows.into_iter().chain(fix_rows).collect();
         assert!(rows.iter().any(|r| row_text(r).contains("range") || row_text(r).contains("cooktop")), "kitchen `{}` lacks a range|cooktop row", rid);
         assert!(rows.iter().any(|r| row_text(r).contains("refrigerator")), "kitchen `{}` lacks a refrigerator row", rid);
         assert!(rows.iter().any(|r| row_text(r).contains("sink")), "kitchen `{}` lacks a sink row", rid);
         assert!(rows.iter().any(|r| row_text(r).contains("dishwasher")), "kitchen `{}` lacks a dishwasher row", rid);
     }
+}
 
+fn baths_and_bedrooms_are_equipped(rooms: &[Value], furns: &[Value], fixs: &[Value]) {
     // ---- Bath coverage ----
     for b in rooms.iter().filter(|r| strd(r, "type", "") == "bath") {
         let rid = room_id(b);
-        let furn_rows = rows_for(&rid, &furns);
-        let fix_rows = rows_for(&rid, &fixs);
+        let furn_rows = rows_for(&rid, furns);
+        let fix_rows = rows_for(&rid, fixs);
         let rows: Vec<&Value> = furn_rows.into_iter().chain(fix_rows).collect();
         assert!(rows.iter().any(|r| row_text(r).contains("toilet")), "bath `{}` lacks a toilet row", rid);
         assert!(rows.iter().any(|r| row_text(r).contains("sink") || row_text(r).contains("lavatory")), "bath `{}` lacks a sink|lavatory row", rid);
@@ -454,33 +477,18 @@ fn meets_the_brief(reply: &Value) {
     // ---- Bedroom coverage ----
     for b in rooms.iter().filter(|r| strd(r, "type", "") == "bedroom") {
         let rid = room_id(b);
-        let furn_rows = rows_for(&rid, &furns);
-        let fix_rows = rows_for(&rid, &fixs);
+        let furn_rows = rows_for(&rid, furns);
+        let fix_rows = rows_for(&rid, fixs);
         let rows: Vec<&Value> = furn_rows.into_iter().chain(fix_rows).collect();
         assert!(rows.iter().any(|r| row_text(r).contains("bed")), "bedroom `{}` lacks a bed item", rid);
     }
+}
 
-    // ---- Surfaces ----
-    if let Some(surf) = reply.get("surfaces").and_then(|v| v.as_array()) {
-        for r in surf.iter() {
-            let material = strd(r, "material", "");
-            assert!(!material.starts_with("default:"), "surface `{}` still has the default material `{}`", strd(r, "surface", ""), material,);
-        }
-    }
-
-    // ---- Lights / devices / circuits ----
-    let lights: Vec<&Value> = match reply.get("lights").and_then(|v| v.as_array()) {
-        Some(a) => a.iter().collect(),
-        _ => panic!("arch.inspect reply has no `lights` array"),
-    };
-    let devices: Vec<&Value> = match reply.get("electrical").and_then(|v| v.as_array()) {
-        Some(a) => a.iter().collect(),
-        _ => panic!("arch.inspect reply has no `electrical` array"),
-    };
-    let circuits: Vec<&Value> = match reply.get("circuits").and_then(|v| v.as_array()) {
-        Some(a) => a.iter().collect(),
-        _ => panic!("arch.inspect reply has no `circuits` array"),
-    };
+/// Every room but a closet or an open-below has a light on a circuit and an E-LITE device.
+fn rooms_are_lit(reply: &Value, rooms: &[Value]) {
+    let lights = rows_of(reply, "lights");
+    let devices = rows_of(reply, "electrical");
+    let circuits = rows_of(reply, "circuits");
     let all_circuit_lights: HashSet<String> = circuits
         .iter()
         .flat_map(|c| c.get("lights").and_then(|v| v.as_array()).into_iter().flatten())
@@ -502,20 +510,9 @@ fn meets_the_brief(reply: &Value) {
         let room_lights: HashSet<String> = lights.iter().filter(|l| field_text(l, "room") == rid).map(|l| field_text(l, "id")).collect();
         assert!(room_lights.iter().any(|id| all_circuit_lights.contains(id)), "none of room `{}`'s lights appear in a circuits row", rid);
     }
+}
 
-    // ---- Outlet gaps ----
-    if let Some(gaps) = reply.get("outletGaps").and_then(|v| v.as_array()) {
-        for g in gaps.iter() {
-            let max_gap = num(g, "maxGap");
-            assert!(max_gap <= 1.8 + 1.0e-6, "outlet gap in `{}` maxGap {} exceeds 1.8", field_text(g, "room"), max_gap,);
-            if let Some(counter) = g.get("counter").filter(|c| !c.is_null()) {
-                let spacing = num(counter, "maxSpacing");
-                assert!(spacing <= 1.2 + 1.0e-6, "outlet gap in `{}` counter maxSpacing {} exceeds 1.2", field_text(g, "room"), spacing,);
-            }
-        }
-    }
-
-    // ---- Site ----
+fn site_meets_the_brief(reply: &Value) {
     let site = reply.get("site");
     assert!(site.is_some(), "arch.inspect reply has no `site`");
     let paths = site.as_ref().expect("no `site`").get("paths");

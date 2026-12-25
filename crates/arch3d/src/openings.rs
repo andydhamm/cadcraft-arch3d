@@ -551,327 +551,57 @@ pub fn opening_meshes_with(walls: &BTreeMap<ArchId, &Wall>, o: &Opening, span: O
     let projecting_spec = projecting.as_ref().map(|(spec, _)| spec);
     let (shaped_meshes, shaped_header) = shaped_init.unzip();
     let shaped_header = shaped_header.flatten();
-    let mut meshes: BTreeMap<String, Mesh> = shaped_meshes.unwrap_or_default();
-    let mut push_box = |material: &str, a: Vec2, b: Vec2, z0: f64, z1: f64, depth: f64| {
-        if depth <= 0.0 {
-            return;
-        }
-        let dir = b - a;
-        let len = dir.len();
-        if len < 1e-9 || (z1 - z0).abs() < 1e-9 {
-            return;
-        }
-        let d = dir / len;
-        let n = Vec2::new(-d.y, d.x);
-        let half = depth / 2.0;
-        let p0 = a + n * half;
-        let p1 = a - n * half;
-        let p2 = b - n * half;
-        let p3 = b + n * half;
-        let mesh = meshes.entry(material.to_string()).or_insert_with(|| Mesh::new(material, o.id));
-        mesh.push_prism(&[p0, p1, p2, p3], z0, z1);
-    };
-
-    let w = o.width;
-    let h = o.height;
-    let sill_h = o.sill;
-    let fw = o.frame_width;
-    let fd = o.frame_depth;
-    let cw = o.casing_width;
-    let cd = o.casing_depth;
-    let sd = o.sill_depth;
-    let wall_t = wall.thickness;
-
-    // The opening top is clamped to the host wall span top so the frame,
-    // casing, glass and leaf can never rise above the wall top and push the
-    // scene envelope out of the host wall.
-    let frame_z0 = base + sill_h;
-    let frame_z1 = (base + sill_h + h).min(top);
-
-    let is_window = matches!(o.kind, OpeningKind::Window);
-    let kind_prefix = if is_window {
+    let kind_prefix = if kind_is_window {
         "window"
     } else if matches!(o.kind, OpeningKind::GarageDoor) {
         "garage"
     } else {
         "door"
     };
-
-    // Frame: left jamb (a shaped top builds jambs and head in `shaped_parts`)
-    let jamb_off = band_offset(o.recess - wall_t / 2.0 + fd / 2.0, fd, wall_t);
-    if !shaped {
-        push_box(
-            &format!("{}-frame", kind_prefix),
-            center + dir * (-w / 2.0 - fw / 2.0) + normal * jamb_off,
-            center + dir * (-w / 2.0 + fw / 2.0) + normal * jamb_off,
-            frame_z0,
-            frame_z1,
-            fd,
-        );
-
-        // Frame: right jamb
-        push_box(
-            &format!("{}-frame", kind_prefix),
-            center + dir * (w / 2.0 - fw / 2.0) + normal * jamb_off,
-            center + dir * (w / 2.0 + fw / 2.0) + normal * jamb_off,
-            frame_z0,
-            frame_z1,
-            fd,
-        );
-
-        // Frame: head
-        let head_off = band_offset(o.recess - wall_t / 2.0 + fd / 2.0, fw, wall_t);
-        push_box(
-            &format!("{}-frame", kind_prefix),
-            center + dir * (-w / 2.0) + normal * head_off,
-            center + dir * (w / 2.0) + normal * head_off,
-            frame_z1 - fw,
-            frame_z1,
-            fw,
-        );
+    let mut boxes = OpeningBoxes {
+        o,
+        kind_prefix,
+        center,
+        dir,
+        normal,
+        base,
+        top,
+        wall_t: wall.thickness,
+        // The opening top is clamped to the host wall span top so the frame,
+        // casing, glass and leaf can never rise above the wall top and push the
+        // scene envelope out of the host wall.
+        frame_z0: base + o.sill,
+        frame_z1: (base + o.sill + o.height).min(top),
+        meshes: shaped_meshes.unwrap_or_default(),
+    };
+    boxes.push_frame(shaped);
+    if o.casing_width > 0.0 && !shaped {
+        boxes.push_casings();
     }
-
-    // Frame: sill (none under an opening one walks through with no door in it)
-    let sill_off = band_offset(o.recess - wall_t / 2.0 + fd / 2.0, fw, wall_t);
-    if !open_passage(o) {
-        push_box(
-            &format!("{}-frame", kind_prefix),
-            center + dir * (-w / 2.0) + normal * sill_off,
-            center + dir * (w / 2.0) + normal * sill_off,
-            frame_z0,
-            frame_z0 + fw,
-            fw,
-        );
-    }
-
-    // Casing and sill can be switched off per side: right side is the default,
-    // mirror-left is the opposite side of the wall centre plane.
-    if cw > 0.0 && !shaped {
-        let mut push_side_casing = |side: OpeningSides, mat: &str| {
-            let side_off = if side.left {
-                band_offset(o.recess + wall_t / 2.0 - cd / 2.0, cd, wall_t)
-            } else {
-                band_offset(o.recess - wall_t / 2.0 + cd / 2.0, cd, wall_t)
-            };
-            push_box(
-                mat,
-                center + dir * (-w / 2.0 - fw / 2.0 - cw) + normal * side_off,
-                center + dir * (-w / 2.0 - fw / 2.0) + normal * side_off,
-                frame_z0,
-                frame_z1,
-                cd,
-            );
-            push_box(
-                mat,
-                center + dir * (w / 2.0 + fw / 2.0) + normal * side_off,
-                center + dir * (w / 2.0 + fw / 2.0 + cw) + normal * side_off,
-                frame_z0,
-                frame_z1,
-                cd,
-            );
-            let casing_head_off = if side.left {
-                band_offset(o.recess + wall_t / 2.0 - cw / 2.0, cw, wall_t)
-            } else {
-                band_offset(o.recess - wall_t / 2.0 + cw / 2.0, cw, wall_t)
-            };
-            push_box(
-                mat,
-                center + dir * (-w / 2.0 - fw / 2.0) + normal * casing_head_off,
-                center + dir * (w / 2.0 + fw / 2.0) + normal * casing_head_off,
-                frame_z1 - cw,
-                frame_z1,
-                cw,
-            );
-        };
-
-        if o.casing_sides.right {
-            let mat = if o.casing_sides.left { format!("{}-casing-right", kind_prefix) } else { format!("{}-casing", kind_prefix) };
-            push_side_casing(OpeningSides::RIGHT, &mat);
-        }
-        if o.casing_sides.left {
-            let mat = if o.casing_sides.right { format!("{}-casing-left", kind_prefix) } else { format!("{}-casing-left", kind_prefix) };
-            push_side_casing(OpeningSides { left: true, ..OpeningSides::NONE }, &mat);
-        }
-    }
-
-    // Grilles and glass: the bars sit in the same glass plane and are inserted
-    // before the glass mesh so a probe on the glass centre reports the grille. A projecting
-    // window's glass, frames, seat and roof are built by `crate::projecting`; its flat wall-plane
-    // glass and sash members are left out.
+    // A projecting window's glass, frames, seat and roof are built by `crate::projecting`; its flat
+    // wall-plane glass and sash members are left out.
     if has_glass(o) && !shaped && projecting_spec.is_none() {
-        let (glass_rect, glass_off) = flat_glass(o, wall_t, base, top);
-        // A glass rectangle with a non-finite number or no extent glazes nothing: `sash::build`
-        // refuses it and `push_box` rejects a zero-length pane, so a hostile opening does no sash or
-        // grille work for it at all rather than walking panels and bars that can only be thrown
-        // away. An over-sized frame can invert the fallback rectangle instead of emptying it, and
-        // that square fallback still gets the unit's glass.
-        let glazable = [glass_rect.u0, glass_rect.u1, glass_rect.z0, glass_rect.z1].iter().all(|v| v.is_finite())
-            && (glass_rect.u1 - glass_rect.u0).abs() > 1e-9
-            && (glass_rect.z1 - glass_rect.z0).abs() > 1e-9;
-        if !glazable {
-        } else if matches!(o.kind, OpeningKind::Window) {
-            let (sash_boxes, _) = crate::sash::build(o, &glass_rect, kind_prefix, glass_off);
-            for b in &sash_boxes {
-                push_box(&b.material, center + dir * b.u0 + normal * b.off, center + dir * b.u1 + normal * b.off, b.z0, b.z1, b.depth);
-            }
-            // A glass rectangle too small for the sash members (a very narrow window, or an
-            // over-sized frame on the square fallback) still gets the unit's glass, so the mesh and
-            // [`glass_plane`] agree.
-            if !sash_boxes.iter().any(|b| b.material.ends_with("-glass")) {
-                push_box(
-                    &format!("{}-glass", kind_prefix),
-                    center + dir * glass_rect.u0 + normal * glass_off,
-                    center + dir * glass_rect.u1 + normal * glass_off,
-                    glass_rect.z0,
-                    glass_rect.z1,
-                    GLASS_T,
-                );
-            }
-        } else {
-            if o.grille.is_some() {
-                for [u0, u1, z0, z1] in grille_bars(o, &glass_rect) {
-                    push_box(
-                        &format!("{}-grille", kind_prefix),
-                        center + dir * u0 + normal * glass_off,
-                        center + dir * u1 + normal * glass_off,
-                        z0,
-                        z1,
-                        0.02,
-                    );
-                }
-            }
-            push_box(
-                &format!("{}-glass", kind_prefix),
-                center + dir * glass_rect.u0 + normal * glass_off,
-                center + dir * glass_rect.u1 + normal * glass_off,
-                glass_rect.z0,
-                glass_rect.z1,
-                GLASS_T,
-            );
-        }
+        boxes.push_flat_glass();
     }
-
     // Garage doors use phase 31 sectional panels; other openings keep the generic leaf solids.
     let mut extra_leaf_meshes: Vec<Mesh> = Vec::new();
     if matches!(o.kind, OpeningKind::GarageDoor) {
-        if let Some(dt) = o.door_type() {
-            let leaf_depth = 0.045;
-            let leaf_off = band_offset(o.recess - wall_t / 2.0 + leaf_depth / 2.0, leaf_depth, wall_t);
-            let frame = LeafFrame::new(
-                Vec3::new(center.x + normal.x * leaf_off, center.y + normal.y * leaf_off, frame_z0),
-                dir,
-                normal,
-                w,
-                frame_z1 - frame_z0,
-                leaf_depth,
-            );
-            extra_leaf_meshes.extend(garage_leaf_meshes(&frame, dt.leaf, o.id).into_iter().map(|(_, mesh)| mesh));
-        }
+        extra_leaf_meshes = boxes.garage_leaves();
     } else {
-        // Every leaf box is built by `leaf::leaf_meshes`. A panelled leaf gets its recessed
-        // fields on both faces; every other leaf kind is built as the plain leaf box that
-        // `opening_parts` reports, so probes and solid counts stay unchanged. One call per leaf
-        // box — hinged, dual-swing, pocket, bifold and slider leaves alike — all under the
-        // opening's own leaf material and id. A fixed glazed door keeps its plain stiles and
-        // rails. The leaf's own pane is not taken: the opening builds its glass above.
-        let parts = leaf_parts(o, wall_t, frame_z0, frame_z1);
-        if o.door_type().is_some_and(|dt| dt.operation == DoorOperation::Fixed) {
-            for p in &parts {
-                push_box(
-                    &format!("{}-leaf", kind_prefix),
-                    center + dir * p.u0 + normal * p.off,
-                    center + dir * p.u1 + normal * p.off,
-                    p.z0,
-                    p.z1,
-                    p.depth,
-                );
-            }
-        } else if o.kind != OpeningKind::Window && has_glass(o) {
-            // A glazed, half-glazed or shower leaf is solid only round its glass: stiles and rails
-            // (none for a frameless shower leaf) with the pane the opening builds showing through
-            // the hole. A whole slab here would hide the pane inside it and block its light.
-            let (glass, _) = flat_glass(o, wall_t, base, top);
-            let stile = if o.door_type().is_some_and(|dt| dt.operation == DoorOperation::Shower) { 0.0 } else { GLAZED_STILE };
-            let leaf_mat = format!("{}-leaf", kind_prefix);
-            for p in &parts {
-                for (u0, u1, z0, z1) in leaf_around_glass(p, &glass, stile) {
-                    push_box(&leaf_mat, center + dir * u0 + normal * p.off, center + dir * u1 + normal * p.off, z0, z1, p.depth);
-                }
-            }
-        } else {
-            let leaf_mat = format!("{}-leaf", kind_prefix);
-            // Only a panelled leaf changes the wood mesh. A slab keeps the plain leaf box for probes
-            // and solid counts; a glazed leaf is built above, round the glass the opening builds.
-            let leaf_kind = o.door_type().map_or(LeafKind::None, |dt| match dt.leaf {
-                LeafKind::Panelled => LeafKind::Panelled,
-                _ => LeafKind::Slab,
-            });
-            let mut wood = Mesh::new(&leaf_mat, o.id);
-            for frame in leaf_frames(center, dir, normal, &parts) {
-                for (material, mesh) in crate::leaf::leaf_meshes(&frame, leaf_kind, &kind_prefix, o.id.0) {
-                    if material == leaf_mat {
-                        merge_mesh(&mut wood, &mesh);
-                    }
-                }
-            }
-            meshes.insert(leaf_mat, wood);
-        }
+        boxes.push_leaves();
     }
-
     // Exterior sill (for windows) or sill on selected side(s). A projection carries its own sill
     // band under its panels, so the wall plane's sill is left out for one.
-    if is_window && sd > 0.0 && projecting_spec.is_none() {
-        let right_off = band_offset(o.recess - wall_t / 2.0, 0.04, wall_t);
-        let left_off = band_offset(o.recess + wall_t / 2.0, 0.04, wall_t);
-        let mut side_sill = |side: &str, off: f64, material: &str| {
-            let s_a = center + dir * (-w / 2.0 - fw / 2.0 - sd) + normal * off;
-            let s_b = center + dir * (w / 2.0 + fw / 2.0 + sd) + normal * off;
-            let sill_bottom = (frame_z0 - 0.02).max(base);
-            if let Some(mesh) = box_between(s_a, s_b, sill_bottom, frame_z0, 0.04, material, o.id) {
-                meshes.insert(material.to_string(), mesh);
-            }
-            let _ = side;
-        };
-        if o.sill_sides.right {
-            let mat = if o.sill_sides.left { format!("{}-sill-right", kind_prefix) } else { format!("{}-sill", kind_prefix) };
-            side_sill("right", right_off, &mat);
-        }
-        if o.sill_sides.left {
-            let mat = format!("{}-sill-left", kind_prefix);
-            side_sill("left", left_off, &mat);
-        }
+    if kind_is_window && o.sill_depth > 0.0 && projecting_spec.is_none() {
+        boxes.insert_sills();
     }
-
-    // Header: a lintel centred on the wall centre plane, `HEADER_INSET` inside
-    // both wall faces so an elevation hides it behind the wall above the
-    // opening; clipped to stay inside the host wall span.
     // A shaped top puts the header on the rough top at the centre; a roof top gets none.
-    let header_h = 0.2;
-    let header_z0 = if shaped { shaped_header } else { Some(frame_z1) };
-    let header_top = header_z0.map_or(f64::NEG_INFINITY, |z| (z + header_h).min(top));
-    let frame_z1 = header_z0.unwrap_or(frame_z1);
-    if header_z0.is_some() && header_top > frame_z1 + 1e-9 {
-        let header_depth = if wall_t > 4.0 * HEADER_INSET { wall_t - 2.0 * HEADER_INSET } else { wall_t / 2.0 };
-        let header_off = band_offset(0.0, header_depth, wall_t);
-        let h_a = center + dir * (-w / 2.0 - fw) + normal * header_off;
-        let h_b = center + dir * (w / 2.0 + fw) + normal * header_off;
-        let header_mat = format!("{}-header", kind_prefix);
-        if let Some(mesh) = box_between(h_a, h_b, frame_z1, header_top, header_depth, &header_mat, o.id) {
-            meshes.insert(header_mat, mesh);
-        }
+    let header_z0 = if shaped { shaped_header } else { Some(boxes.frame_z1) };
+    if let Some(z0) = header_z0 {
+        boxes.insert_header(z0);
     }
 
-    let mut ordered: Vec<Mesh> = meshes.into_values().collect();
-    ordered.sort_by(|a, b| {
-        let ra = part_rank(&a.material);
-        let rb = part_rank(&b.material);
-        ra.cmp(&rb).then_with(|| a.material.cmp(&b.material))
-    });
-    let leaf_rank = part_rank("garage-leaf");
-    if !extra_leaf_meshes.is_empty() {
-        let insert_at = ordered.iter().position(|m| part_rank(&m.material) > leaf_rank).unwrap_or(ordered.len());
-        ordered.splice(insert_at..insert_at, extra_leaf_meshes);
-    }
+    let mut ordered = in_part_order(boxes.meshes, extra_leaf_meshes);
     // A projection's own solids: panels, seat board, sill band and roof, all closed prisms tagged
     // with the opening's id, so a probe reads their parts from their materials.
     if let Some((_spec, meshes)) = projecting {
@@ -886,6 +616,269 @@ pub fn opening_meshes_with(walls: &BTreeMap<ArchId, &Wall>, o: &Opening, span: O
     // not see a partial opening whose hostile or overflowing sash box was silently kept.
     ordered.retain(|m| !m.positions.is_empty() && crate::mesh_is_finite(m));
     ordered
+}
+
+/// The meshes sorted by [`part_rank`] and material, with the garage leaf panels after the other leaves.
+fn in_part_order(meshes: BTreeMap<String, Mesh>, extra_leaf_meshes: Vec<Mesh>) -> Vec<Mesh> {
+    let mut ordered: Vec<Mesh> = meshes.into_values().collect();
+    ordered.sort_by(|a, b| {
+        let ra = part_rank(&a.material);
+        let rb = part_rank(&b.material);
+        ra.cmp(&rb).then_with(|| a.material.cmp(&b.material))
+    });
+    let leaf_rank = part_rank("garage-leaf");
+    if !extra_leaf_meshes.is_empty() {
+        let insert_at = ordered.iter().position(|m| part_rank(&m.material) > leaf_rank).unwrap_or(ordered.len());
+        ordered.splice(insert_at..insert_at, extra_leaf_meshes);
+    }
+    ordered
+}
+
+/// The component boxes of one opening while [`opening_meshes_with`] collects them: where the opening
+/// stands in its wall, and the meshes so far by material.
+struct OpeningBoxes<'a> {
+    o: &'a Opening,
+    /// `window`, `garage` or `door`: the first part of every material name.
+    kind_prefix: &'static str,
+    /// The opening's centre on the wall centre plane.
+    center: Vec2,
+    /// Along the wall.
+    dir: Vec2,
+    /// Across the wall, to its left.
+    normal: Vec2,
+    /// The host wall's span.
+    base: f64,
+    top: f64,
+    wall_t: f64,
+    /// The frame's bottom and top.
+    frame_z0: f64,
+    frame_z1: f64,
+    meshes: BTreeMap<String, Mesh>,
+}
+
+impl OpeningBoxes<'_> {
+    /// The plan point `u` along the wall from the opening's centre and `off` from the wall's centre plane.
+    fn at(&self, u: f64, off: f64) -> Vec2 {
+        self.center + self.dir * u + self.normal * off
+    }
+
+    /// Add the box over `u` (along the wall) and `z`, `depth` thick round `off`, to its material's mesh.
+    fn push_box(&mut self, material: &str, u: [f64; 2], off: f64, z: [f64; 2], depth: f64) {
+        if depth <= 0.0 {
+            return;
+        }
+        let (a, b) = (self.at(u[0], off), self.at(u[1], off));
+        let dir = b - a;
+        let len = dir.len();
+        if len < 1e-9 || (z[1] - z[0]).abs() < 1e-9 {
+            return;
+        }
+        let d = dir / len;
+        let n = Vec2::new(-d.y, d.x);
+        let half = depth / 2.0;
+        let p0 = a + n * half;
+        let p1 = a - n * half;
+        let p2 = b - n * half;
+        let p3 = b + n * half;
+        let id = self.o.id;
+        let mesh = self.meshes.entry(material.to_string()).or_insert_with(|| Mesh::new(material, id));
+        mesh.push_prism(&[p0, p1, p2, p3], z[0], z[1]);
+    }
+
+    /// The frame's jambs, head and sill. A shaped top builds jambs and head in [`shaped_parts`].
+    fn push_frame(&mut self, shaped: bool) {
+        let (o, wall_t, z0, z1) = (self.o, self.wall_t, self.frame_z0, self.frame_z1);
+        let (w, fw, fd) = (o.width, o.frame_width, o.frame_depth);
+        let mat = format!("{}-frame", self.kind_prefix);
+        if !shaped {
+            let jamb_off = band_offset(o.recess - wall_t / 2.0 + fd / 2.0, fd, wall_t);
+            self.push_box(&mat, [-w / 2.0 - fw / 2.0, -w / 2.0 + fw / 2.0], jamb_off, [z0, z1], fd);
+            self.push_box(&mat, [w / 2.0 - fw / 2.0, w / 2.0 + fw / 2.0], jamb_off, [z0, z1], fd);
+            let head_off = band_offset(o.recess - wall_t / 2.0 + fd / 2.0, fw, wall_t);
+            self.push_box(&mat, [-w / 2.0, w / 2.0], head_off, [z1 - fw, z1], fw);
+        }
+        // No sill under an opening one walks through with no door in it.
+        if !open_passage(o) {
+            let sill_off = band_offset(o.recess - wall_t / 2.0 + fd / 2.0, fw, wall_t);
+            self.push_box(&mat, [-w / 2.0, w / 2.0], sill_off, [z0, z0 + fw], fw);
+        }
+    }
+
+    /// The casing, which can be switched off per side: right side is the default, mirror-left is the
+    /// opposite side of the wall centre plane.
+    fn push_casings(&mut self) {
+        let sides = self.o.casing_sides;
+        if sides.right {
+            let mat = if sides.left { format!("{}-casing-right", self.kind_prefix) } else { format!("{}-casing", self.kind_prefix) };
+            self.push_side_casing(false, &mat);
+        }
+        if sides.left {
+            self.push_side_casing(true, &format!("{}-casing-left", self.kind_prefix));
+        }
+    }
+
+    /// The two upright casings and the head casing on one side of the wall.
+    fn push_side_casing(&mut self, left: bool, mat: &str) {
+        let (o, wall_t, z0, z1) = (self.o, self.wall_t, self.frame_z0, self.frame_z1);
+        let (w, fw, cw, cd) = (o.width, o.frame_width, o.casing_width, o.casing_depth);
+        let off_for = |depth: f64| {
+            if left {
+                band_offset(o.recess + wall_t / 2.0 - depth / 2.0, depth, wall_t)
+            } else {
+                band_offset(o.recess - wall_t / 2.0 + depth / 2.0, depth, wall_t)
+            }
+        };
+        let side_off = off_for(cd);
+        self.push_box(mat, [-w / 2.0 - fw / 2.0 - cw, -w / 2.0 - fw / 2.0], side_off, [z0, z1], cd);
+        self.push_box(mat, [w / 2.0 + fw / 2.0, w / 2.0 + fw / 2.0 + cw], side_off, [z0, z1], cd);
+        self.push_box(mat, [-w / 2.0 - fw / 2.0, w / 2.0 + fw / 2.0], off_for(cw), [z1 - cw, z1], cw);
+    }
+
+    /// Grilles and glass in the wall plane: the bars sit in the same glass plane and are inserted
+    /// before the glass mesh so a probe on the glass centre reports the grille.
+    fn push_flat_glass(&mut self) {
+        let o = self.o;
+        let (glass_rect, glass_off) = flat_glass(o, self.wall_t, self.base, self.top);
+        // A glass rectangle with a non-finite number or no extent glazes nothing: `sash::build`
+        // refuses it and `push_box` rejects a zero-length pane, so a hostile opening does no sash or
+        // grille work for it at all rather than walking panels and bars that can only be thrown
+        // away. An over-sized frame can invert the fallback rectangle instead of emptying it, and
+        // that square fallback still gets the unit's glass.
+        let glazable = [glass_rect.u0, glass_rect.u1, glass_rect.z0, glass_rect.z1].iter().all(|v| v.is_finite())
+            && (glass_rect.u1 - glass_rect.u0).abs() > 1e-9
+            && (glass_rect.z1 - glass_rect.z0).abs() > 1e-9;
+        if !glazable {
+            return;
+        }
+        let glass_mat = format!("{}-glass", self.kind_prefix);
+        let (glass_u, glass_z) = ([glass_rect.u0, glass_rect.u1], [glass_rect.z0, glass_rect.z1]);
+        if matches!(o.kind, OpeningKind::Window) {
+            let (sash_boxes, _) = crate::sash::build(o, &glass_rect, self.kind_prefix, glass_off);
+            for b in &sash_boxes {
+                self.push_box(&b.material, [b.u0, b.u1], b.off, [b.z0, b.z1], b.depth);
+            }
+            // A glass rectangle too small for the sash members (a very narrow window, or an
+            // over-sized frame on the square fallback) still gets the unit's glass, so the mesh and
+            // [`glass_plane`] agree.
+            if !sash_boxes.iter().any(|b| b.material.ends_with("-glass")) {
+                self.push_box(&glass_mat, glass_u, glass_off, glass_z, GLASS_T);
+            }
+        } else {
+            if o.grille.is_some() {
+                let grille_mat = format!("{}-grille", self.kind_prefix);
+                for [u0, u1, z0, z1] in grille_bars(o, &glass_rect) {
+                    self.push_box(&grille_mat, [u0, u1], glass_off, [z0, z1], 0.02);
+                }
+            }
+            self.push_box(&glass_mat, glass_u, glass_off, glass_z, GLASS_T);
+        }
+    }
+
+    /// The sectional panels of a garage door's leaf.
+    fn garage_leaves(&self) -> Vec<Mesh> {
+        let o = self.o;
+        let Some(dt) = o.door_type() else { return Vec::new() };
+        let leaf_depth = 0.045;
+        let leaf_off = band_offset(o.recess - self.wall_t / 2.0 + leaf_depth / 2.0, leaf_depth, self.wall_t);
+        let frame = LeafFrame::new(
+            Vec3::new(self.center.x + self.normal.x * leaf_off, self.center.y + self.normal.y * leaf_off, self.frame_z0),
+            self.dir,
+            self.normal,
+            o.width,
+            self.frame_z1 - self.frame_z0,
+            leaf_depth,
+        );
+        garage_leaf_meshes(&frame, dt.leaf, o.id).into_iter().map(|(_, mesh)| mesh).collect()
+    }
+
+    /// The leaves of every opening but a garage door.
+    ///
+    /// Every leaf box is built by `leaf::leaf_meshes`. A panelled leaf gets its recessed
+    /// fields on both faces; every other leaf kind is built as the plain leaf box that
+    /// `opening_parts` reports, so probes and solid counts stay unchanged. One call per leaf
+    /// box — hinged, dual-swing, pocket, bifold and slider leaves alike — all under the
+    /// opening's own leaf material and id. A fixed glazed door keeps its plain stiles and
+    /// rails. The leaf's own pane is not taken: the opening builds its glass above.
+    fn push_leaves(&mut self) {
+        let o = self.o;
+        let parts = leaf_parts(o, self.wall_t, self.frame_z0, self.frame_z1);
+        let leaf_mat = format!("{}-leaf", self.kind_prefix);
+        if o.door_type().is_some_and(|dt| dt.operation == DoorOperation::Fixed) {
+            for p in &parts {
+                self.push_box(&leaf_mat, [p.u0, p.u1], p.off, [p.z0, p.z1], p.depth);
+            }
+        } else if o.kind != OpeningKind::Window && has_glass(o) {
+            // A glazed, half-glazed or shower leaf is solid only round its glass: stiles and rails
+            // (none for a frameless shower leaf) with the pane the opening builds showing through
+            // the hole. A whole slab here would hide the pane inside it and block its light.
+            let (glass, _) = flat_glass(o, self.wall_t, self.base, self.top);
+            let stile = if o.door_type().is_some_and(|dt| dt.operation == DoorOperation::Shower) { 0.0 } else { GLAZED_STILE };
+            for p in &parts {
+                for (u0, u1, z0, z1) in leaf_around_glass(p, &glass, stile) {
+                    self.push_box(&leaf_mat, [u0, u1], p.off, [z0, z1], p.depth);
+                }
+            }
+        } else {
+            // Only a panelled leaf changes the wood mesh. A slab keeps the plain leaf box for probes
+            // and solid counts; a glazed leaf is built above, round the glass the opening builds.
+            let leaf_kind = o.door_type().map_or(LeafKind::None, |dt| match dt.leaf {
+                LeafKind::Panelled => LeafKind::Panelled,
+                _ => LeafKind::Slab,
+            });
+            let mut wood = Mesh::new(&leaf_mat, o.id);
+            for frame in leaf_frames(self.center, self.dir, self.normal, &parts) {
+                for (material, mesh) in crate::leaf::leaf_meshes(&frame, leaf_kind, self.kind_prefix, o.id.0) {
+                    if material == leaf_mat {
+                        merge_mesh(&mut wood, &mesh);
+                    }
+                }
+            }
+            self.meshes.insert(leaf_mat, wood);
+        }
+    }
+
+    /// The sill boards on the selected sides of the wall.
+    fn insert_sills(&mut self) {
+        let (o, wall_t) = (self.o, self.wall_t);
+        if o.sill_sides.right {
+            let mat = if o.sill_sides.left { format!("{}-sill-right", self.kind_prefix) } else { format!("{}-sill", self.kind_prefix) };
+            self.insert_sill(band_offset(o.recess - wall_t / 2.0, 0.04, wall_t), mat);
+        }
+        if o.sill_sides.left {
+            let mat = format!("{}-sill-left", self.kind_prefix);
+            self.insert_sill(band_offset(o.recess + wall_t / 2.0, 0.04, wall_t), mat);
+        }
+    }
+
+    /// One sill board at `off` from the wall's centre plane.
+    fn insert_sill(&mut self, off: f64, material: String) {
+        let (w, fw, sd) = (self.o.width, self.o.frame_width, self.o.sill_depth);
+        let s_a = self.at(-w / 2.0 - fw / 2.0 - sd, off);
+        let s_b = self.at(w / 2.0 + fw / 2.0 + sd, off);
+        let sill_bottom = (self.frame_z0 - 0.02).max(self.base);
+        if let Some(mesh) = box_between(s_a, s_b, sill_bottom, self.frame_z0, 0.04, &material, self.o.id) {
+            self.meshes.insert(material, mesh);
+        }
+    }
+
+    /// Header: a lintel from `z0` centred on the wall centre plane, `HEADER_INSET` inside
+    /// both wall faces so an elevation hides it behind the wall above the
+    /// opening; clipped to stay inside the host wall span.
+    fn insert_header(&mut self, z0: f64) {
+        let header_h = 0.2;
+        let header_top = (z0 + header_h).min(self.top);
+        if header_top > z0 + 1e-9 {
+            let (w, fw, wall_t) = (self.o.width, self.o.frame_width, self.wall_t);
+            let header_depth = if wall_t > 4.0 * HEADER_INSET { wall_t - 2.0 * HEADER_INSET } else { wall_t / 2.0 };
+            let header_off = band_offset(0.0, header_depth, wall_t);
+            let h_a = self.at(-w / 2.0 - fw, header_off);
+            let h_b = self.at(w / 2.0 + fw, header_off);
+            let header_mat = format!("{}-header", self.kind_prefix);
+            if let Some(mesh) = box_between(h_a, h_b, z0, header_top, header_depth, &header_mat, self.o.id) {
+                self.meshes.insert(header_mat, mesh);
+            }
+        }
+    }
 }
 
 /// The sort rank of an opening mesh by its material: the frame, sashes and mullions first, then

@@ -31,7 +31,34 @@ pub fn sweep(profile: &[[f64; 2]], path: &[Vec2], z: &[f64], closed: bool, side:
     if path.iter().any(|p| !p.is_finite()) || z.iter().any(|v| !v.is_finite()) {
         return None;
     }
-    // Drop consecutive duplicates (and a closing point equal to the first).
+    let (pts, zs) = distinct_points(path, z, closed);
+    let n = pts.len();
+    if n < if closed { 3 } else { 2 } {
+        return None;
+    }
+    let (dirs, lens) = path_segments(&pts, closed)?;
+    let mut cum: Vec<f64> = Vec::with_capacity(n + 1);
+    let mut acc = 0.0;
+    cum.push(0.0);
+    for l in &lens {
+        acc += l;
+        cum.push(acc);
+    }
+    let frames = mitre_frames(&dirs, n, closed)?;
+    let sign = if side >= 0.0 { 1.0 } else { -1.0 };
+    let run = SweepRun { profile, pts, zs, dirs, cum, frames, sign };
+
+    let mut mesh = Mesh::new(material, object);
+    run.push_sides(&mut mesh)?;
+    if !closed {
+        run.push_caps(&mut mesh)?;
+    }
+    Some(mesh)
+}
+
+/// The path and its heights without consecutive duplicates (and without a closing point equal to
+/// the first).
+fn distinct_points(path: &[Vec2], z: &[f64], closed: bool) -> (Vec<Vec2>, Vec<f64>) {
     let mut pts: Vec<Vec2> = Vec::with_capacity(path.len());
     let mut zs: Vec<f64> = Vec::with_capacity(path.len());
     for (p, &h) in path.iter().zip(z) {
@@ -51,13 +78,14 @@ pub fn sweep(profile: &[[f64; 2]], path: &[Vec2], z: &[f64], closed: bool, side:
             }
         }
     }
-    let n = pts.len();
-    if n < if closed { 3 } else { 2 } {
-        return None;
-    }
-    let seg_count = if closed { n } else { n - 1 };
+    (pts, zs)
+}
 
-    // Segment directions, left normals, lengths and the distance along the path at each vertex.
+/// The unit direction and the length of every segment of the path; `None` for a segment without a
+/// usable length.
+fn path_segments(pts: &[Vec2], closed: bool) -> Option<(Vec<[f64; 2]>, Vec<f64>)> {
+    let n = pts.len();
+    let seg_count = if closed { n } else { n - 1 };
     let mut dirs: Vec<[f64; 2]> = Vec::with_capacity(seg_count);
     let mut lens: Vec<f64> = Vec::with_capacity(seg_count);
     for i in 0..seg_count {
@@ -71,31 +99,30 @@ pub fn sweep(profile: &[[f64; 2]], path: &[Vec2], z: &[f64], closed: bool, side:
         dirs.push([dx / l, dy / l]);
         lens.push(l);
     }
-    let normal_of = |i: usize| -> Option<[f64; 2]> {
-        let d = dirs.get(i)?;
-        Some([-d[1], d[0]])
-    };
-    let mut cum: Vec<f64> = Vec::with_capacity(n + 1);
-    let mut acc = 0.0;
-    cum.push(0.0);
-    for l in &lens {
-        acc += l;
-        cum.push(acc);
-    }
+    Some((dirs, lens))
+}
 
-    // Frames: mitre direction and scale at every vertex.
+/// The left normal of segment `i`.
+fn left_normal(dirs: &[[f64; 2]], i: usize) -> Option<[f64; 2]> {
+    let d = dirs.get(i)?;
+    Some([-d[1], d[0]])
+}
+
+/// The mitre direction and scale at each of the `n` path vertices; `None` when a mitre is too sharp.
+fn mitre_frames(dirs: &[[f64; 2]], n: usize, closed: bool) -> Option<Vec<([f64; 2], f64)>> {
+    let seg_count = dirs.len();
     let mut frames: Vec<([f64; 2], f64)> = Vec::with_capacity(n);
     for k in 0..n {
         let (n_in, n_out) = if closed {
-            (normal_of((k + seg_count - 1) % seg_count)?, normal_of(k % seg_count)?)
+            (left_normal(dirs, (k + seg_count - 1) % seg_count)?, left_normal(dirs, k % seg_count)?)
         } else if k == 0 {
-            let q = normal_of(0)?;
+            let q = left_normal(dirs, 0)?;
             (q, q)
         } else if k == n - 1 {
-            let q = normal_of(k - 1)?;
+            let q = left_normal(dirs, k - 1)?;
             (q, q)
         } else {
-            (normal_of(k - 1)?, normal_of(k)?)
+            (left_normal(dirs, k - 1)?, left_normal(dirs, k)?)
         };
         let sum = [n_in[0] + n_out[0], n_in[1] + n_out[1]];
         let sl = sum[0].hypot(sum[1]);
@@ -109,63 +136,84 @@ pub fn sweep(profile: &[[f64; 2]], path: &[Vec2], z: &[f64], closed: bool, side:
         }
         frames.push((m, 1.0 / dot));
     }
+    Some(frames)
+}
 
-    let sign = if side >= 0.0 { 1.0 } else { -1.0 };
-    let pc = profile.len();
-    let pos = |k: usize, j: usize| -> Option<[f64; 3]> {
-        let p = pts.get(k)?;
-        let (m, s) = frames.get(k)?;
-        let q = profile.get(j)?;
-        let off = sign * q[0] * s;
-        Some([p.x + m[0] * off, p.y + m[1] * off, zs.get(k)? + q[1]])
-    };
+/// A checked sweep, ready to be meshed: the distinct path points and their heights, the segment
+/// directions, the distance along the path at each vertex and the mitre at each vertex.
+struct SweepRun<'a> {
+    profile: &'a [[f64; 2]],
+    pts: Vec<Vec2>,
+    zs: Vec<f64>,
+    dirs: Vec<[f64; 2]>,
+    cum: Vec<f64>,
+    frames: Vec<([f64; 2], f64)>,
+    /// 1 when the profile's x goes to the left of travel, -1 to the right.
+    sign: f64,
+}
 
-    let mut mesh = Mesh::new(material, object);
-    for i in 0..seg_count {
-        let (k0, k1) = (i, (i + 1) % n);
-        let nseg = normal_of(i)?;
-        let (u0, u1) = (*cum.get(i)?, *cum.get(i + 1)?);
-        for j in 0..pc {
-            let j1 = (j + 1) % pc;
-            let (pa, pb) = (profile.get(j)?, profile.get(j1)?);
-            let (dx, dy) = (pb[0] - pa[0], pb[1] - pa[1]);
-            let el = dx.hypot(dy);
-            if !(el > 0.0) {
-                continue;
-            }
-            // Outward from the (counter-clockwise) profile: to the right of the edge.
-            let (ox, oy) = (dy / el, -dx / el);
-            let nrm = [ox * sign * nseg[0], ox * sign * nseg[1], oy];
-            let corners = [(pos(k0, j)?, u0, pa[1]), (pos(k1, j)?, u1, pa[1]), (pos(k1, j1)?, u1, pb[1]), (pos(k0, j1)?, u0, pb[1])];
-            let base = mesh.positions.len() as u32;
-            for (p, u, v) in corners {
-                push_vertex(&mut mesh, p, nrm, u, v);
-            }
-            push_tri(&mut mesh, [base, base + 1, base + 2], nrm);
-            push_tri(&mut mesh, [base, base + 2, base + 3], nrm);
-        }
+impl SweepRun<'_> {
+    /// Profile point `j` carried to path vertex `k`.
+    fn pos(&self, k: usize, j: usize) -> Option<[f64; 3]> {
+        let p = self.pts.get(k)?;
+        let (m, s) = self.frames.get(k)?;
+        let q = self.profile.get(j)?;
+        let off = self.sign * q[0] * s;
+        Some([p.x + m[0] * off, p.y + m[1] * off, self.zs.get(k)? + q[1]])
     }
 
-    if !closed {
-        let ring: Vec<Vec2> = profile.iter().map(|q| Vec2::new(q[0], q[1])).collect();
+    /// One quad per path segment and profile edge.
+    fn push_sides(&self, mesh: &mut Mesh) -> Option<()> {
+        let (n, pc) = (self.pts.len(), self.profile.len());
+        for i in 0..self.dirs.len() {
+            let (k0, k1) = (i, (i + 1) % n);
+            let nseg = left_normal(&self.dirs, i)?;
+            let (u0, u1) = (*self.cum.get(i)?, *self.cum.get(i + 1)?);
+            for j in 0..pc {
+                let j1 = (j + 1) % pc;
+                let (pa, pb) = (self.profile.get(j)?, self.profile.get(j1)?);
+                let (dx, dy) = (pb[0] - pa[0], pb[1] - pa[1]);
+                let el = dx.hypot(dy);
+                if !(el > 0.0) {
+                    continue;
+                }
+                // Outward from the (counter-clockwise) profile: to the right of the edge.
+                let (ox, oy) = (dy / el, -dx / el);
+                let nrm = [ox * self.sign * nseg[0], ox * self.sign * nseg[1], oy];
+                let corners =
+                    [(self.pos(k0, j)?, u0, pa[1]), (self.pos(k1, j)?, u1, pa[1]), (self.pos(k1, j1)?, u1, pb[1]), (self.pos(k0, j1)?, u0, pb[1])];
+                let base = mesh.positions.len() as u32;
+                for (p, u, v) in corners {
+                    push_vertex(mesh, p, nrm, u, v);
+                }
+                push_tri(mesh, [base, base + 1, base + 2], nrm);
+                push_tri(mesh, [base, base + 2, base + 3], nrm);
+            }
+        }
+        Some(())
+    }
+
+    /// The two end caps of an open path.
+    fn push_caps(&self, mesh: &mut Mesh) -> Option<()> {
+        let ring: Vec<Vec2> = self.profile.iter().map(|q| Vec2::new(q[0], q[1])).collect();
         let tris = triangulate(&ring);
         if tris.is_empty() {
             return None;
         }
-        let first = dirs.first()?;
-        let last = dirs.last()?;
-        for (k, nrm) in [(0usize, [-first[0], -first[1], 0.0]), (n - 1, [last[0], last[1], 0.0])] {
+        let first = self.dirs.first()?;
+        let last = self.dirs.last()?;
+        for (k, nrm) in [(0usize, [-first[0], -first[1], 0.0]), (self.pts.len() - 1, [last[0], last[1], 0.0])] {
             let base = mesh.positions.len() as u32;
-            let u = *cum.get(k)?;
-            for (j, q) in profile.iter().enumerate() {
-                push_vertex(&mut mesh, pos(k, j)?, nrm, u, q[1]);
+            let u = *self.cum.get(k)?;
+            for (j, q) in self.profile.iter().enumerate() {
+                push_vertex(mesh, self.pos(k, j)?, nrm, u, q[1]);
             }
             for t in &tris {
-                push_tri(&mut mesh, [base + t[0], base + t[1], base + t[2]], nrm);
+                push_tri(mesh, [base + t[0], base + t[1], base + t[2]], nrm);
             }
         }
+        Some(())
     }
-    Some(mesh)
 }
 
 /// Append one vertex.
