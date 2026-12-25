@@ -142,7 +142,9 @@ fn dedup_pts(raw: Vec<Vec2>, eps: f64) -> Vec<Vec2> {
     });
     let mut out: Vec<Vec2> = Vec::with_capacity(pts.len());
     for &p in &pts {
-        if out.is_empty() || out.last().map_or(false, |q| p.dist(*q) > eps) {
+        // Every point within `eps` in x, not only the last: points sharing an x to the last bit
+        // or two sort by it first, with others of nearly the same x between them.
+        if !out.iter().rev().take_while(|q| p.x - q.x <= eps).any(|q| p.dist(*q) <= eps) {
             out.push(p);
         }
     }
@@ -1231,5 +1233,17 @@ mod tests {
         let pts = pad_slope_points(&surf, region, &mut plenty);
         assert!(!pts.is_empty(), "a sloped site with a pad has slope points");
         assert!(pts.iter().all(|p| p.is_finite()), "every slope point is finite");
+    }
+}
+
+#[cfg(test)]
+mod dedup_tests {
+    use super::*;
+
+    #[test]
+    fn coincident_points_are_one_whatever_sorts_between_them() {
+        let x = -0.1;
+        let raw = vec![Vec2::new(x - 1e-15, 16.1), Vec2::new(x - 5e-16, 3.0), Vec2::new(x, 16.1)];
+        assert_eq!(dedup_pts(raw, DEDUP_EPS).len(), 2);
     }
 }

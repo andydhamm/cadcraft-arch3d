@@ -210,7 +210,7 @@
   {"cmd": "plant", "params": {"species": "Common Lilac", "at": [42, 5], "age": 3}},
   {"cmd": "camera", "params": {"save": "Front", "kind": "full", "eye": [13, -24, 4.5], "target": [13, 4, 2.0], "fov": 60}},
   {"cmd": "camera", "params": {"save": "Back", "kind": "full", "eye": [13, 26, 1.6], "target": [13, 16, 1.05], "fov": 60}},
-  {"cmd": "camera", "params": {"save": "Kitchen", "kind": "full", "eye": [12.0, 1.5, 3.1], "target": [15.0, 12.0, 2.4], "fov": 70}},
+  {"cmd": "camera", "params": {"save": "Kitchen", "kind": "full", "eye": [16.4, 6.2, 3.2], "target": [11.0, 11.6, 2.3], "fov": 70}},
   {"cmd": "camera", "params": {"save": "Living", "kind": "full", "eye": [22, 2.5, 3.1], "target": [22, 10, 2.3], "fov": 70}},
   {"cmd": "paint.material", "params": {"material": "#b08050", "target": "room/r15/floor", "scope": "plan"}},
   {"cmd": "paint.material", "params": {"material": "#f4f4f0", "target": "room/r15/ceiling", "scope": "plan"}},

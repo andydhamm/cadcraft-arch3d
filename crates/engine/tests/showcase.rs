@@ -1515,3 +1515,138 @@ fn the_showcase_has_kitchen_cabinets() {
     assert!(base >= 3, "at least 3 base cabinets");
     assert!(wall >= 2, "at least 2 wall cabinets");
 }
+
+/// The entry wall (`w1`, from the Lower floor to Main's ceiling) keeps its whole outer face except
+/// the front door's rough opening. A wall whose top lost its far end left a hole above the door.
+#[test]
+fn the_entry_wall_face_has_no_hole_but_the_door() {
+    install_io();
+    let script = std::fs::read_to_string(script_path()).expect("showcase script");
+    let mut session = Session::new();
+    session.new_drawing(true);
+    replay(&script, &mut session);
+    let model = &session.doc().expect("doc").arch;
+    let wall = model.wall(cadcraft_doc::ArchId(1)).expect("w1");
+    let (base, top) = cadcraft_arch3d::wall_span(model, wall).expect("span");
+    let doors: Vec<_> = model.openings.iter().filter(|o| o.host == wall.id).collect();
+    assert_eq!(doors.len(), 1, "w1 holds the front door only");
+    let door = doors[0];
+    let allowance = cadcraft_arch::opening::cut_allowance(door);
+    let hole = (door.width + allowance) * (door.height + allowance);
+    let expected = (wall.end.x - wall.start.x) * (top - base) - hole;
+
+    let scene = cadcraft_arch3d::build(model);
+    let outer = wall.start.y - wall.thickness / 2.0;
+    let mut area = 0.0;
+    for mesh in scene.meshes.iter().filter(|m| m.material == "wall" && m.object == wall.id || m.material.starts_with("paint:wall/w1/")) {
+        for tri in mesh.indices.chunks_exact(3) {
+            let [a, b, c] = [0, 1, 2].map(|i| mesh.positions[tri[i] as usize].map(f64::from));
+            if [a, b, c].iter().all(|p| (p[1] - outer).abs() < 1e-3) {
+                area += ((b[0] - a[0]) * (c[2] - a[2]) - (c[0] - a[0]) * (b[2] - a[2])).abs() / 2.0;
+            }
+        }
+    }
+    assert!((area - expected).abs() < 0.25, "outer face of w1: {area} m2, expected about {expected} (span {base}..{top}, door sill {})", door.sill);
+}
+
+/// Every deck post of the showcase reaches the ground as it is drawn under it.
+#[test]
+fn the_deck_posts_reach_the_drawn_ground() {
+    install_io();
+    let script = std::fs::read_to_string(script_path()).expect("showcase script");
+    let mut session = Session::new();
+    session.new_drawing(true);
+    replay(&script, &mut session);
+    let scene = cadcraft_arch3d::build(&session.doc().expect("doc").arch);
+    // The highest point of the drawn ground above or below (x, y).
+    let ground = |x: f64, y: f64| {
+        let mut best: Option<f64> = None;
+        for mesh in scene.meshes.iter().filter(|m| m.material.starts_with("terrain") || m.material.starts_with("path-")) {
+            for tri in mesh.indices.chunks_exact(3) {
+                let [a, b, c] = [0, 1, 2].map(|i| mesh.positions[tri[i] as usize].map(f64::from));
+                let det = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
+                if det.abs() < 1e-12 {
+                    continue;
+                }
+                let u = ((x - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (y - a[1])) / det;
+                let v = ((b[0] - a[0]) * (y - a[1]) - (x - a[0]) * (b[1] - a[1])) / det;
+                if u >= -1e-6 && v >= -1e-6 && u + v <= 1.0 + 1e-6 {
+                    let z = a[2] + u * (b[2] - a[2]) + v * (c[2] - a[2]);
+                    best = Some(best.map_or(z, |h| h.max(z)));
+                }
+            }
+        }
+        best
+    };
+    let posts: Vec<_> = scene.meshes.iter().filter(|m| m.material == "deck-post").collect();
+    assert!(!posts.is_empty(), "the showcase deck has posts");
+    for post in posts {
+        let n = post.positions.len() as f64;
+        let x = post.positions.iter().map(|p| f64::from(p[0])).sum::<f64>() / n;
+        let y = post.positions.iter().map(|p| f64::from(p[1])).sum::<f64>() / n;
+        let foot = post.positions.iter().map(|p| f64::from(p[2])).fold(f64::INFINITY, f64::min);
+        let top = post.positions.iter().map(|p| f64::from(p[2])).fold(f64::NEG_INFINITY, f64::max);
+        let z = ground(x, y).expect("ground under the post");
+        assert!(foot <= z + 0.02, "post at ({x:.2},{y:.2}) starts at {foot:.3}, {:.3} m above the ground at {z:.3}", foot - z);
+    }
+}
+
+/// The showcase's kitchen cameras see into the kitchen: nothing stands close in front of them.
+#[test]
+fn the_kitchen_cameras_are_not_blocked() {
+    install_io();
+    let script = std::fs::read_to_string(script_path()).expect("showcase script");
+    let mut session = Session::new();
+    session.new_drawing(true);
+    replay(&script, &mut session);
+    let scene = cadcraft_arch3d::build(&session.doc().expect("doc").arch);
+    let v3 = |v: &Value| [0, 1, 2].map(|i| v.get(i).and_then(Value::as_f64).unwrap_or(f64::NAN));
+    let sub = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let cross = |a: [f64; 3], b: [f64; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    // The distance along the unit ray to the nearest surface.
+    let hit = |eye: [f64; 3], dir: [f64; 3]| {
+        let mut near = f64::INFINITY;
+        for mesh in &scene.meshes {
+            for tri in mesh.indices.chunks_exact(3) {
+                let [a, b, c] = [0, 1, 2].map(|i| mesh.positions[tri[i] as usize].map(f64::from));
+                let (e1, e2) = (sub(b, a), sub(c, a));
+                let p = cross(dir, e2);
+                let det = dot(e1, p);
+                if det.abs() < 1e-12 {
+                    continue;
+                }
+                let s = sub(eye, a);
+                let q = cross(s, e1);
+                let (u, v, t) = (dot(s, p) / det, dot(dir, q) / det, dot(e2, q) / det);
+                if u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t > 1e-6 {
+                    near = near.min(t);
+                }
+            }
+        }
+        near
+    };
+    let mut cameras = 0;
+    for name in ["bilevel.json", "phase-22-showcase.json"] {
+        let text = std::fs::read_to_string(script_path().with_file_name(name)).expect("script");
+        let steps: Vec<ScriptStep> = serde_json::from_str(&text).expect("steps");
+        for step in steps.iter().filter(|s| s.cmd == "camera" && strd(&s.params, "save", "").starts_with("Kitchen")) {
+            cameras += 1;
+            let eye = v3(&step.params["eye"]);
+            let ahead = sub(v3(&step.params["target"]), eye);
+            let flat = (ahead[0] * ahead[0] + ahead[1] * ahead[1]).sqrt();
+            let side = [-ahead[1] / flat, ahead[0] / flat, 0.0];
+            let len = dot(ahead, ahead).sqrt();
+            // The middle of the picture: 17 degrees to each side, 8 up and down.
+            for across in [-0.3, -0.15, 0.0, 0.15, 0.3] {
+                for up in [-0.14, 0.0, 0.14] {
+                    let d = [0, 1, 2].map(|i| ahead[i] / len + side[i] * across + if i == 2 { up } else { 0.0 });
+                    let n = dot(d, d).sqrt();
+                    let t = hit(eye, d.map(|c| c / n));
+                    assert!(t > 2.0, "{name}: a surface {t:.2} m in front of the camera at {across} across, {up} up");
+                }
+            }
+        }
+    }
+    assert_eq!(cameras, 2, "one kitchen camera in each script");
+}
