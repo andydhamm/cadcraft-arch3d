@@ -272,26 +272,59 @@ fn curve_param(p: &Value) -> Result<Option<Span>> {
     }
 }
 
-/// Give plane `id` another curve: `{edit: "r0p0", curve, rise}` or `{edit: "r0p0", through}`.
-fn edit_curve(s: &mut Session, id: &str, curve: &Span) -> Result<Value> {
+/// The depths given with a curve for a plane there is: thickness, fascia and soffit.
+fn depths(p: &Value) -> Result<[Option<f64>; 3]> {
+    if p.get("pitchRise").or(p.get("pitchRun")).is_some_and(|v| !v.is_null()) {
+        return Err(bad("roofplane", "a curve has no pitch: leave out `pitchRise` and `pitchRun`"));
+    }
+    let read = |key: &str| match p.get(key).filter(|v| !v.is_null()) {
+        None => Ok(None),
+        Some(v) => {
+            let depth = depth_param(v).filter(|d| d.is_finite() && *d >= 0.0);
+            depth.map(Some).ok_or_else(|| bad("roofplane", format!("`{key}` must be 0 or more")))
+        }
+    };
+    Ok([read("thickness")?, read("fascia")?, read("soffit")?])
+}
+
+/// Give plane `id` another curve: `{edit: "r0p0", curve, rise}` or `{edit: "r0p0", through}`, and the depths of `p`.
+/// The curve spans the plane from edge to edge, with the overhang, and keeps its height over the wall.
+fn edit_curve(s: &mut Session, id: &str, curve: &Span, p: &Value) -> Result<Value> {
+    let [thickness, fascia, soffit] = depths(p)?;
     let missing = || bad("roofplane", format!("roof plane {id} not found"));
-    let (r, p) = parse_roof_plane_id(id).ok_or_else(missing)?;
+    let (r, index) = parse_roof_plane_id(id).ok_or_else(missing)?;
     let arch = &s.doc()?.arch;
-    let old = arch.roofs.get(r).and_then(|r| r.planes.get(p)).ok_or_else(missing)?;
+    let old = arch.roofs.get(r).and_then(|r| r.planes.get(index)).ok_or_else(missing)?;
     if !old.is_covering() {
         return Err(bad("roofplane", "a parapet has no curve"));
     }
-    let far = old.ring.iter().filter_map(|q| old.distance(*q)).fold(0.0, f64::max);
-    let made = curved_plane(curve, far)?;
-    let plane = RoofPlane { slope: made.slope, profile: made.profile, ..old.clone() };
+    let far = |plane: &RoofPlane| plane.ring.iter().filter_map(|q| plane.distance(*q)).fold(0.0, |a: f64, d| if d.abs() > a.abs() { d } else { a });
+    let [x0, y0, x1, y1] = old.base_edge;
+    let base_edge = if far(old) < 0.0 { [x1, y1, x0, y0] } else { old.base_edge };
+    let mut plane = RoofPlane { base_edge, ..old.clone() };
+    let made = curved_plane(curve, far(&plane))?;
+    plane.slope = made.slope;
+    plane.profile = made.profile.map(|mut f| {
+        // A profile is measured from the eave line over the wall.
+        let over = plane.eave_offset();
+        let eave = f.height(over).unwrap_or(0.0);
+        f.points.iter_mut().for_each(|q| *q = [q[0] - over, q[1] - eave]);
+        f
+    });
+    plane.thickness = thickness.unwrap_or(plane.thickness);
+    plane.fascia_depth = fascia.unwrap_or(plane.fascia_depth);
+    plane.soffit_depth = soffit.unwrap_or(plane.soffit_depth);
     let area = plane.projected_area;
     let mut roof = arch.roofs.get(r).ok_or_else(missing)?.clone();
-    if let Some(slot) = roof.planes.get_mut(p) {
+    if let Some(slot) = roof.planes.get_mut(index) {
         *slot = plane;
     }
+    roof.thickness = thickness.unwrap_or(roof.thickness);
+    roof.fascia = fascia.map_or(roof.fascia, |v| v > 0.0);
+    roof.soffit = soffit.map_or(roof.soffit, |v| v > 0.0);
     roof.hand_edited = true;
     super::roofstyle::replace_roof(s.doc_mut()?, roof);
-    Ok(serde_json::json!({ "handles": [format!("r{r}")], "plane": p, "projectedArea": area }))
+    Ok(serde_json::json!({ "handles": [format!("r{r}")], "plane": index, "projectedArea": area }))
 }
 
 /// Edit an existing roof plane.
@@ -404,7 +437,7 @@ pub fn run_roofplane(s: &mut Session, p: &Value) -> Result<Value> {
     let curve = curve_param(p)?;
     if let Some(edit_id) = p.get("edit").and_then(Value::as_str) {
         if let Some(curve) = curve {
-            return edit_curve(s, edit_id, &curve);
+            return edit_curve(s, edit_id, &curve, p);
         }
         let pitch_rise = p.get("pitchRise").and_then(Value::as_f64);
         let pitch_run = p.get("pitchRun").and_then(Value::as_f64);
@@ -712,6 +745,51 @@ mod tests {
 
     fn click(s: &mut Session, x: f64, y: f64) {
         s.input(Input::Point(Vec2::new(x, y))).unwrap();
+    }
+
+    /// The underside of plane `r0p0` over `x`, `y`.
+    fn under(s: &Session, x: f64, y: f64) -> f64 {
+        let p = &s.doc().unwrap().arch.roofs[0].planes[0];
+        cadcraft_arch::ceiling::underside_z_of(p, Vec2::new(x, y)).unwrap()
+    }
+
+    /// An arch given to a plane with an overhang spans the whole plane, level at both of its edges, and keeps its
+    /// height over the wall.
+    #[test]
+    fn a_curve_on_a_plane_with_an_overhang_spans_all_of_it() {
+        let mut s = Session::new();
+        s.execute("wall", &json!({"points": [[0, 0], [10, 0], [10, 6], [0, 6]], "closed": true, "thickness": 0.2, "exterior": true})).unwrap();
+        s.execute("roofauto", &json!({"style": "shed", "overhang": 1.0})).unwrap();
+        let wall = under(&s, 5.0, -0.1);
+        s.execute("roofplane", &json!({"edit": "r0p0", "curve": "arc", "rise": 1.0})).unwrap();
+        let (low, high) = (under(&s, 5.0, -1.1), under(&s, 5.0, 7.1));
+        assert!((low - high).abs() < 1e-9, "{low} {high}");
+        assert!((under(&s, 5.0, 3.0) - low - 1.0).abs() < 1e-9, "{}", under(&s, 5.0, 3.0));
+        assert!((under(&s, 5.0, -0.1) - wall).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_plane_with_its_base_the_other_way_round_takes_a_curve() {
+        let mut s = Session::new();
+        s.execute("roofplane", &json!({"points": [[0, 0], [3, 0], [3, 2], [0, 2]], "base": [0, 0, 0, 2]})).unwrap();
+        s.execute("roofplane", &json!({"edit": "r0p0", "curve": "arc", "rise": 0.5})).unwrap();
+        let ends = (under(&s, 0.0, 1.0), under(&s, 3.0, 1.0));
+        assert!((ends.0 - ends.1).abs() < 1e-9 && (under(&s, 1.5, 1.0) - ends.0 - 0.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_other_settings_given_with_a_curve_are_taken_or_refused() {
+        let mut s = Session::new();
+        s.execute("roofplane", &json!({"points": [[0, 0], [3, 0], [3, 2], [0, 2]], "base": [0, 0, 3, 0]})).unwrap();
+        s.execute("roofplane", &json!({"edit": "r0p0", "curve": "arc", "rise": 0.5, "thickness": 0.4, "fascia": 0.33, "soffit": 0})).unwrap();
+        let roof = s.doc().unwrap().arch.roofs[0].clone();
+        assert_eq!((roof.thickness, roof.planes[0].thickness, roof.planes[0].fascia_depth, roof.fascia, roof.soffit), (0.4, 0.4, 0.33, true, false));
+        for bad in [json!({"pitchRise": 3}), json!({"pitchRun": 10}), json!({"thickness": -1.0}), json!({"fascia": "wide"})] {
+            let mut p = bad.clone();
+            (p["edit"], p["curve"], p["rise"]) = (json!("r0p0"), json!("arc"), json!(0.4));
+            assert!(s.execute("roofplane", &p).is_err(), "{bad}");
+            assert_eq!(s.doc().unwrap().arch.roofs[0], roof, "{bad}");
+        }
     }
 
     /// An entry roof 3 m wide over a 2 m deep porch: the arch spans from the first eave to the far side.
