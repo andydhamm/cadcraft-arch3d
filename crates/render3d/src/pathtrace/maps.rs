@@ -111,8 +111,8 @@ pub struct MapPlan {
     pub colour_edge: u32,
     pub data_edge: u32,
     materials: BTreeMap<String, MaterialMaps>,
-    /// The edge the images would have filled.
-    natural: u32,
+    /// The edges the colour and the data images would have filled.
+    natural: [u32; 2],
     /// Images left out because the arrays are full.
     pub dropped: usize,
 }
@@ -151,7 +151,7 @@ impl MapPlan {
                 plan.materials.insert(name.to_string(), maps);
             }
         }
-        plan.natural = colour_natural.max(data_natural);
+        plan.natural = [colour_natural, data_natural];
         plan.colour_edge = colour_natural.min(budget.max_edge);
         plan.data_edge = data_natural.min(budget.max_edge);
         plan.fit(budget);
@@ -254,12 +254,16 @@ impl MapPlan {
 
     /// What the render reply says when the images were not drawn in full.
     pub fn note(&self) -> Option<String> {
-        let edge = self.colour_edge.max(self.data_edge);
         if self.dropped > 0 {
             return Some(format!("{} material images past the {} the renderer holds are drawn as their mean", self.dropped, self.layers()));
         }
-        (!self.is_empty() && edge < self.natural)
-            .then(|| format!("material images are drawn at {edge} pixels instead of {} to fit memory", self.natural))
+        // An array without layers has no images to shrink.
+        let arrays = [(self.colour.len(), self.colour_edge), (self.data.len(), self.data_edge)];
+        let (_, (_, edge), natural) = (arrays.into_iter().zip(self.natural))
+            .filter(|((layers, edge), natural)| *layers > 0 && edge < natural)
+            .map(|(a, n)| (n / a.1.max(1), a, n))
+            .max()?;
+        Some(format!("material images are drawn at {edge} pixels instead of {natural} to fit memory"))
     }
 
     /// The levels of colour layer `i`.
