@@ -43,7 +43,7 @@ const TOOLBAR: &[&[(Icon, &str, &str, Option<&str>)]] = &[
         (Icon::Area, "area", "Area", None),
         (Icon::ParallelCheck, "parallel.check", "Check Parallel", None),
     ],
-    &[(Icon::Help, "ui.dialog.about", "Help", None)],
+    &[(Icon::Search, "ui.dialog.toolsearch", "Tool Search", Some("Cmd+Shift+F")), (Icon::Help, "ui.dialog.about", "Help", None)],
 ];
 
 /// Height of the macOS integrated title row (#161): the standard 28 pt title-bar band AppKit centres the traffic
@@ -102,7 +102,10 @@ pub fn title_and_toolbar(app: &mut CadApp, ui: &mut egui::Ui) {
             let size = 26.0;
             let mut clicked = None;
             let widths: Vec<_> = TOOLBAR.iter().map(|group| group.len() as f32 * (size + 6.0) - 6.0).collect();
-            let available = (row.right() - 12.0 - x).max(0.0);
+            // The floor control keeps its place at the right end, unless the row has no room for both.
+            let floor = crate::floor_control::wanted(app) && row.right() - x > crate::floor_control::WIDTH + 24.0 + MORE_WIDTH;
+            let right = row.right() - 12.0 - if floor { crate::floor_control::WIDTH + 12.0 } else { 0.0 };
+            let available = (right - x).max(0.0);
             let items: Vec<_> = widths.iter().enumerate().map(|(i, w)| FitItem::new(*w, i as u16, FitKeep::Free)).collect();
             let fit = craft_behavior::fit::fit_items(&items, available, 24.0, 24.0, MORE_WIDTH);
             if !fit.overflow.is_empty() && available < MORE_WIDTH {
@@ -135,8 +138,9 @@ pub fn title_and_toolbar(app: &mut CadApp, ui: &mut egui::Ui) {
                         ui.painter().rect_filled(br, 3.0, t.control_hover.gamma_multiply(0.6));
                     }
                     icons::paint(ui.painter(), br.shrink(4.0), *icon, false);
-                    let tip = match shortcut {
-                        Some(sc) => format!("{} ({})", crate::i18n::t(label), crate::menus::shortcut_label(sc, mac)),
+                    // The key that runs it now: the user's own, or the built-in one.
+                    let tip = match crate::keys::shown(&app.ui.shortcuts, cmd, *shortcut) {
+                        Some(sc) => format!("{} ({})", crate::i18n::t(label), crate::menus::shortcut_label(&sc, mac)),
                         None => crate::i18n::t(label).to_string(),
                     };
                     icons::describe_control(ui, &resp, &tip, None, false);
@@ -177,6 +181,9 @@ pub fn title_and_toolbar(app: &mut CadApp, ui: &mut egui::Ui) {
             }
             if let Some(c) = clicked {
                 app.start(c);
+            }
+            if floor {
+                crate::floor_control::show(app, ui, Rect::from_min_max(pos2(right + 12.0, row.top()), pos2(row.right() - 12.0, row.bottom())));
             }
         }
     });
@@ -719,6 +726,11 @@ pub fn status_bar(app: &mut CadApp, ui: &mut egui::Ui) {
         let before_mode = coord_right;
         coord_right = layout_mode_button(app, ui, &p, &t, coord_right, r.center().y);
         items.push(("layoutmode".into(), Rect::from_min_max(pos2(coord_right + 10.0, r.center().y - 9.0), pos2(before_mode, r.center().y + 9.0))));
+        if crate::floor_control::wanted(app) {
+            let before = coord_right;
+            coord_right = crate::floor_control::status(app, ui, coord_right, r.center().y);
+            items.push(("level".into(), Rect::from_min_max(pos2(coord_right + 6.0, r.center().y - 9.0), pos2(before - 8.0, r.center().y + 9.0))));
+        }
         // Layout tabs: Model, "+", then the layouts that fit before the right-hand controls (the
         // current one always); the layout list reaches the rest.
         let mut tabs: Vec<String> = vec!["Model".into()];

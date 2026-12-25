@@ -761,8 +761,10 @@ impl Session {
             if !self.views_deferred {
                 cmd::arch::views::refresh_views(self);
             }
-            cmd::arch::schedule::refresh_schedules(self);
+            // The sheet index lists the sheets there are now.
             cmd::arch::sheets::prune_sheets(self);
+            cmd::arch::schedule::refresh_schedules(self);
+            cmd::arch::sheets::fit_index_views(self);
         }
         cmd::groups::after_command(self, before);
         cmd::constraints::after_command(self, before, ok);

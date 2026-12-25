@@ -29,6 +29,9 @@ pub fn to_file_value(ui: &UiState) -> Result<Value, String> {
     if ui.collapsed_groups.len() > 64 || ui.collapsed_groups.iter().any(|name| name.len() > 256) {
         return Err("collapsedGroups exceeds the workspace size limit".into());
     }
+    if ui.hidden_tools.len() > 1024 || ui.hidden_tools.iter().any(|tool| tool.len() > 256) {
+        return Err("hiddenTools exceeds the workspace size limit".into());
+    }
     if ui.history_lines > 12 {
         return Err("historyLines must be between 0 and 12".into());
     }
@@ -53,6 +56,9 @@ pub fn to_file_value(ui: &UiState) -> Result<Value, String> {
     }});
     if let (Some(saved), Some(fields)) = (&ui.inactive, file.get_mut("workspace").and_then(Value::as_object_mut)) {
         fields.insert("inactiveWorkspace".into(), saved.to_json());
+    }
+    if let (false, Some(fields)) = (ui.hidden_tools.is_empty(), file.get_mut("workspace").and_then(Value::as_object_mut)) {
+        fields.insert("hiddenTools".into(), json!(ui.hidden_tools));
     }
     Ok(file)
 }
@@ -308,6 +314,18 @@ mod tests {
 
         let err = to_file_value(&ui).unwrap_err();
         assert!(err.contains("toolsetTab"), "Expected error about toolsetTab in inactive workspace, got: {err}");
+    }
+
+    /// Tools taken out of the Tool Sets palette stay out after a restart; a file that hides none has no field for it.
+    #[test]
+    fn workspace_file_keeps_the_hidden_tools() {
+        let mut ui = UiState::default();
+        assert!(to_file_value(&ui).expect("saves")["workspace"].get("hiddenTools").is_none());
+        ui.hidden_tools = vec!["line".into(), "wall".into()];
+        let back = from_file_value(&to_file_value(&ui).expect("saves")).expect("loads");
+        assert_eq!(back.hidden_tools, ["line", "wall"]);
+        ui.hidden_tools = vec!["x".repeat(300)];
+        assert!(to_file_value(&ui).is_err(), "a name past the limit");
     }
 
     #[test]

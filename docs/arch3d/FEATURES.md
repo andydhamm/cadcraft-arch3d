@@ -38,6 +38,8 @@ menu or tool set in the desktop app, from the app's command line, from `cadcraft
 | `level.edit` | Edit Level |  |
 | `level.delete` | Delete Level |  |
 | `level.show` | Show Level |  |
+| `level.up` | Up One Level |  |
+| `level.down` | Down One Level |  |
 | `moldingline` | Molding Line |  |
 | `moldingline.delete` | Delete Molding Line |  |
 | `moldingline.edit` | Edit Molding Line |  |
@@ -155,6 +157,7 @@ menu or tool set in the desktop app, from the app's command line, from `cadcraft
 | Command | Name | Aliases |
 |---|---|---|
 | `elevation` | Elevation | `elev` |
+| `elevations` | All Elevations |  |
 | `planview` | New Plan View (Plan Views) |  |
 | `planview.close` | Close Plan View (Plan Views) |  |
 | `planview.delete` | Delete Plan View (Plan Views) |  |

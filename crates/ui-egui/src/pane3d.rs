@@ -945,8 +945,18 @@ impl Pane3d {
         if !self.auto_fit {
             return;
         }
+        // One fixed pose (from the south-west, looking down a little) so the view never jumps between edits;
+        // only the distance is searched.
+        if self.frame_from(&bounds, 215.0, 25.0) {
+            self.loaded_camera = None;
+        }
+    }
+
+    /// Orbit `bounds` from this azimuth and elevation (degrees), at the least distance that shows all of it.
+    /// False before the first draw, when the picture's size is not known.
+    fn frame_from(&mut self, bounds: &cadcraft_arch3d::Bounds3, azimuth: f64, elevation: f64) -> bool {
         let Some(rect) = self.last_rect else {
-            return;
+            return false;
         };
         let centre = cadcraft_geom::Vec3::new(
             (bounds.min[0] + bounds.max[0]) * 0.5,
@@ -956,9 +966,7 @@ impl Pane3d {
         let ppp = if self.ppp.is_finite() && self.ppp > 0.0 { self.ppp } else { 1.0 };
         let size = ((rect.width() * ppp).round().max(1.0) as u32, (rect.height() * ppp).round().max(1.0) as u32);
         let max_pixel = [size.0 as f64, size.1 as f64];
-        // One fixed pose (from the south-west, looking down a little) so the view never jumps between edits;
-        // only the distance is searched. The margin is twice what the acceptance check asks for.
-        let (azimuth, elevation) = (215.0, 25.0);
+        // The margin is twice what the acceptance check asks for.
         let margin = 0.08;
         let inset = [max_pixel[0] * margin, max_pixel[1] * margin];
         let mut lo = cadcraft_render3d::camera::MIN_DISTANCE;
@@ -966,7 +974,7 @@ impl Pane3d {
         for _ in 0..64 {
             let mid = (lo + hi) * 0.5;
             let orbit = cadcraft_render3d::camera::Orbit::new(centre, azimuth, elevation, mid, 45.0);
-            let projected = cadcraft_arch3d::camera::projected_bounds(&cadcraft_render3d::Camera::Orbit(orbit), &bounds, size);
+            let projected = cadcraft_arch3d::camera::projected_bounds(&cadcraft_render3d::Camera::Orbit(orbit), bounds, size);
             let fits = projected[0] as f64 >= inset[0]
                 && projected[1] as f64 >= inset[1]
                 && projected[2] as f64 <= max_pixel[0] - inset[0]
@@ -977,14 +985,21 @@ impl Pane3d {
                 lo = mid;
             }
         }
-        let distance = hi;
-        let orbit = cadcraft_render3d::camera::Orbit::new(centre, azimuth, elevation, distance.max(cadcraft_render3d::camera::MIN_DISTANCE), 45.0);
+        let distance = hi.max(cadcraft_render3d::camera::MIN_DISTANCE);
         self.full = None;
         self.orbit_target = Some(centre);
         self.orbit_fov = None;
-        self.loaded_camera = None;
-        self.orbit = Orbit { azimuth: orbit.azimuth.to_radians(), elevation: orbit.elevation.to_radians(), distance: orbit.distance };
-        self.orbit_target = Some(centre);
+        self.orbit = Orbit { azimuth: azimuth.to_radians(), elevation: elevation.to_radians(), distance };
+        true
+    }
+
+    /// Show the whole model from `side`. A loaded camera stays loaded, so Reset camera goes back to it.
+    pub fn look_from(&mut self, side: Side) {
+        let Some(bounds) = self.base.as_ref().or(self.scene.as_ref()).map(|s| s.bounds) else { return };
+        let (azimuth, elevation) = side.angles();
+        if self.frame_from(&bounds, azimuth, elevation) {
+            self.reset_auto_fit_after_manual_camera_change();
+        }
     }
 
     /// The full camera, creating it from the current view when the pane is still orbiting.
@@ -1511,6 +1526,10 @@ fn quick_row(ui: &mut egui::Ui, pane: &mut Pane3d) {
     if reset.clicked() {
         pane.set_auto_fit(false);
         if let Some(cmd) = pane.reset_camera_command() {
+            if cmd.0 == "camera.reset" {
+                // Loaded again even when the camera itself has not changed: the view may have been turned.
+                pane.loaded_camera = None;
+            }
             pane.look_cmds.push(cmd);
         }
     }
@@ -1744,6 +1763,73 @@ fn look_row(ui: &mut egui::Ui, pane: &mut Pane3d) {
     });
 }
 
+/// A side the 3D view can look from. The front is the south side, as in the elevations.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    Top,
+    Front,
+    Back,
+    Left,
+    Right,
+}
+
+impl Side {
+    pub const ALL: [Side; 5] = [Side::Top, Side::Front, Side::Back, Side::Left, Side::Right];
+
+    /// The button's text and its tooltip.
+    pub fn labels(self) -> (&'static str, &'static str) {
+        match self {
+            Side::Top => ("Top", "Look from the top"),
+            Side::Front => ("Front", "Look from the front (south)"),
+            Side::Back => ("Rear", "Look from the rear (north)"),
+            Side::Left => ("Left", "Look from the left (west)"),
+            Side::Right => ("Right", "Look from the right (east)"),
+        }
+    }
+
+    /// Azimuth and elevation of the eye, in degrees. The top view keeps north up.
+    fn angles(self) -> (f64, f64) {
+        match self {
+            Side::Top => (180.0, 89.0),
+            Side::Front => (180.0, 0.0),
+            Side::Back => (0.0, 0.0),
+            Side::Left => (270.0, 0.0),
+            Side::Right => (90.0, 0.0),
+        }
+    }
+}
+
+/// The view direction buttons, over the top right corner of the picture. A picture too small for them has none.
+fn side_buttons(ui: &mut egui::Ui, pane: &mut Pane3d, picture: egui::Rect) {
+    // In a narrow panel the picture runs on past what is seen of it.
+    let picture = picture.intersect(ui.clip_rect());
+    let (gap, pad) = (4.0, ui.spacing().button_padding.x);
+    let font = egui::TextStyle::Small.resolve(ui.style());
+    let texts = Side::ALL.map(|side| {
+        let galley = ui.painter().layout_no_wrap(crate::i18n::t(side.labels().0).to_owned(), font.clone(), ui.visuals().text_color());
+        (side, galley)
+    });
+    let height = texts.iter().map(|(_, g)| g.size().y).fold(0.0, f32::max) + 6.0;
+    let width: f32 = texts.iter().map(|(_, g)| g.size().x + 2.0 * pad + gap).sum();
+    if picture.width() < width + 40.0 || picture.height() < 6.0 * height {
+        return;
+    }
+    let mut x = picture.right() - 4.0 - width;
+    for (side, galley) in texts {
+        let rect = egui::Rect::from_min_size(egui::pos2(x, picture.top() + 8.0), egui::vec2(galley.size().x + 2.0 * pad, height));
+        x = rect.right() + gap;
+        let (label, tip) = side.labels();
+        let response = ui.interact(rect, ui.scope_id().with(("look_from", label)), egui::Sense::click());
+        let look = ui.style().interact(&response);
+        ui.painter().rect_filled(rect, 3.0, look.weak_bg_fill.gamma_multiply(0.85));
+        ui.painter().galley(rect.center() - galley.size() * 0.5, galley, look.text_color());
+        crate::icons::describe_control(ui, &response, crate::i18n::t(tip), None, false);
+        if response.on_hover_text(crate::i18n::t(tip)).clicked() {
+            pane.look_from(side);
+        }
+    }
+}
+
 /// Draw the 3D pane content into `ui`.
 ///
 /// When no GPU adapter is available or no scene has been built, a text placeholder is
@@ -1960,6 +2046,9 @@ fn draw_picture(
         finalize,
     };
     ui.painter().add(egui_wgpu::Callback::new_paint_callback(rect, callback));
+    if !blank {
+        side_buttons(ui, pane, rect);
+    }
 }
 
 /// Ask for a file and write the finished still there as PNG.
@@ -6446,6 +6535,72 @@ mod tests {
             assert!(row2.iter().all(|r| r.max.x <= width), "row two fits {width}");
             assert!(row2[0].min.y > style_ys[0], "row two is below row one");
         }
+    }
+
+    /// The view direction buttons lie on the picture, take no control row, and each turns the view to its side with
+    /// the whole model in the picture. A picture too narrow for them has none.
+    #[test]
+    fn view3d_direction_buttons_look_from_each_side() {
+        let mut h = narrow_harness(480.0);
+        h.run();
+        let picture = h.state().picture_rect().expect("a picture");
+        for side in Side::ALL {
+            let tip = side.labels().1;
+            assert!(picture.contains_rect(h.get_by_label(tip).rect()), "{tip} is on the picture");
+            h.get_by_label(tip).click();
+            h.run();
+            let pane = h.state();
+            let (azimuth, elevation) = side.angles();
+            assert!((pane.orbit.azimuth.to_degrees() - azimuth).abs() < 1e-6, "{tip}: {}", pane.orbit.azimuth.to_degrees());
+            assert!((pane.orbit.elevation.to_degrees() - elevation).abs() < 1e-6, "{tip}");
+            assert!(!pane.auto_fit(), "{tip}: the view stays when the model changes");
+            let bounds = pane.base.as_ref().or(pane.scene.as_ref()).expect("a scene").bounds;
+            let size = (picture.width() as u32, picture.height() as u32);
+            let seen = cadcraft_arch3d::camera::projected_bounds(&pane.camera(), &bounds, size);
+            assert!(seen[0] >= 0.0 && seen[1] >= 0.0 && seen[2] <= picture.width() && seen[3] <= picture.height(), "{tip}: {seen:?}");
+        }
+        assert_eq!(h.state().control_rows(), 2);
+        let narrow = narrow_harness(160.0);
+        assert!(narrow.query_by_label(Side::Top.labels().1).is_none());
+    }
+
+    /// Reset camera goes back to the saved camera after a side button, though the camera itself has not changed.
+    #[test]
+    fn reset_camera_goes_back_after_a_look_from_a_side() {
+        let mut session = cadcraft_engine::Session::new();
+        session.doc_mut().expect("a drawing").arch = house();
+        session.execute("camera", &json!({ "save": "a", "kind": "orbit", "azimuth": 35, "elevation": 30, "distance": 25 })).expect("saved");
+        session.execute("camera", &json!({ "use": "a" })).expect("in use");
+        let mut h = narrow_harness(480.0);
+        let sync = |pane: &mut Pane3d, s: &cadcraft_engine::Session| pane.load_active_camera(&s.doc().expect("a drawing").arch);
+        sync(h.state_mut(), &session);
+        h.run();
+        h.get_by_label(Side::Top.labels().1).click();
+        h.run();
+        assert!((h.state().orbit.elevation.to_degrees() - 89.0).abs() < 1e-6);
+        h.get_by_label("Reset camera").click();
+        h.run();
+        apply_look(h.state_mut(), &mut session);
+        sync(h.state_mut(), &session);
+        let orbit = h.state().orbit;
+        assert!((orbit.azimuth.to_degrees() - 35.0).abs() < 1e-6 && (orbit.elevation.to_degrees() - 30.0).abs() < 1e-6, "{orbit:?}");
+    }
+
+    /// From the front the model's west side is on the left, and from the top north is up.
+    #[test]
+    fn view_directions_are_the_right_way_round() {
+        let pixel = |side: Side, p: [f64; 3]| {
+            let (azimuth, elevation) = side.angles();
+            let camera = cadcraft_render3d::Camera::Orbit(cadcraft_render3d::camera::Orbit::at_origin(azimuth, elevation, 20.0, 45.0));
+            cadcraft_arch3d::camera::project_point(&camera, (400, 400), p).expect("in front of the eye")
+        };
+        let (west, east, south, north) = ([-3.0, 0.0, 0.0], [3.0, 0.0, 0.0], [0.0, -3.0, 0.0], [0.0, 3.0, 0.0]);
+        assert!(pixel(Side::Front, west)[0] < pixel(Side::Front, east)[0]);
+        assert!(pixel(Side::Back, east)[0] < pixel(Side::Back, west)[0]);
+        assert!(pixel(Side::Left, north)[0] < pixel(Side::Left, south)[0]);
+        assert!(pixel(Side::Right, south)[0] < pixel(Side::Right, north)[0]);
+        assert!(pixel(Side::Top, west)[0] < pixel(Side::Top, east)[0]);
+        assert!(pixel(Side::Top, north)[1] < pixel(Side::Top, south)[1]);
     }
 
     #[test]
