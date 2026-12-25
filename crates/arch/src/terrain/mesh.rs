@@ -6,6 +6,7 @@ use std::cmp::Ordering;
 use std::f64::consts::PI;
 
 use crate::poly::offset_polygon;
+use cadcraft_doc::arch::ModifierKind;
 use cadcraft_geom::{Vec2, Vec3, point_in_polygon};
 
 use super::TerrainError;
@@ -169,11 +170,11 @@ fn pad_slope_points(surf: &SiteSurface, region: &PadRegion, budget: &mut usize) 
     let Some((mut lo, mut hi)) = surf.original().elevation_range() else { return out };
     for m in surf.modifiers() {
         match &m.kind {
-            cadcraft_doc::arch::ModifierKind::Flat { elevation, .. } if elevation.is_finite() => {
+            ModifierKind::Flat { elevation, .. } if elevation.is_finite() => {
                 lo = lo.min(*elevation);
                 hi = hi.max(*elevation);
             }
-            cadcraft_doc::arch::ModifierKind::Hill { height, .. } if height.is_finite() => {
+            ModifierKind::Hill { height, .. } if height.is_finite() => {
                 hi += height.max(0.0);
                 lo += height.min(0.0);
             }
@@ -207,118 +208,105 @@ fn pad_slope_points(surf: &SiteSurface, region: &PadRegion, budget: &mut usize) 
     out
 }
 
-/// Build the site mesh of `surf`.
-pub fn site_mesh(surf: &SiteSurface) -> Result<SiteMesh, TerrainError> {
-    let boundary = surf.boundary().to_vec();
-    if boundary.len() < 3 {
-        return Err(TerrainError("boundary needs 3+ points".into()));
-    }
-    let original = surf.original();
+/// Add the finite points of `ring`.
+fn push_finite(out: &mut Vec<Vec2>, ring: &[Vec2]) {
+    out.extend(ring.iter().copied().filter(|p| p.is_finite()));
+}
 
-    // --- 1. Raw points ---
+/// Add the edge `a`-`b` when it is finite and has a length.
+fn push_edge(out: &mut Vec<[Vec2; 2]>, a: Vec2, b: Vec2) {
+    if a.is_finite() && b.is_finite() && a.dist(b) > 1e-12 {
+        out.push([a, b]);
+    }
+}
+
+/// Add the edges of the closed `ring`.
+fn push_ring_edges(out: &mut Vec<[Vec2; 2]>, ring: &[Vec2]) {
+    for i in 0..ring.len() {
+        push_edge(out, ring[i], ring[(i + 1) % ring.len()]);
+    }
+}
+
+/// `ring` grown by `margin`, when there is a margin.
+fn margin_ring(ring: &[Vec2], margin: f64) -> Option<Vec<Vec2>> {
+    if margin.is_finite() && margin > 0.0 { offset_polygon(ring, &vec![margin; ring.len()], true) } else { None }
+}
+
+/// The ring round a pad where its flat apron meets the slope.
+fn pad_margin_ring(region: &PadRegion) -> Option<Vec<Vec2>> {
+    if region.kind == PadKind::Pad { margin_ring(&region.ring, region.margin) } else { None }
+}
+
+/// Rings a hill is sampled on, and points on each.
+const HILL_RINGS: usize = 6;
+const HILL_RING_POINTS: usize = 24;
+
+/// Point `j` of ring `k` of a hill.
+fn hill_point(center: Vec2, radius: f64, k: usize, j: usize) -> Vec2 {
+    let r = radius * (k as f64) / HILL_RINGS as f64;
+    let theta = 2.0 * PI * j as f64 / HILL_RING_POINTS as f64;
+    Vec2::new(center.x + r * theta.cos(), center.y + r * theta.sin())
+}
+
+/// Every point the mesh needs a vertex at, before clipping: the used vertices of the original TIN, the
+/// boundary, the modifiers, the pads with their slopes, and the breaklines.
+fn raw_points(surf: &SiteSurface, boundary: &[Vec2]) -> Vec<Vec2> {
+    let original = surf.original();
     let mut raw_pts: Vec<Vec2> = Vec::new();
 
     // Original TIN vertices used by a triangle.
     for tri in &original.triangles {
         for &i in tri {
             if let Some(p) = original.points.get(i) {
-                if p.x.is_finite() && p.y.is_finite() {
-                    raw_pts.push(Vec2::new(p.x, p.y));
-                }
+                push_finite(&mut raw_pts, &[Vec2::new(p.x, p.y)]);
             }
         }
     }
 
-    // Boundary.
-    for &p in &boundary {
-        if p.is_finite() {
-            raw_pts.push(p);
-        }
-    }
+    push_finite(&mut raw_pts, boundary);
 
-    // Modifier points.
     for m in surf.modifiers() {
         match &m.kind {
-            cadcraft_doc::arch::ModifierKind::Flat { polygon, margin, .. } => {
-                for &p in polygon {
-                    if p.is_finite() {
-                        raw_pts.push(p);
-                    }
-                }
-                if margin.is_finite() && *margin > 0.0 {
-                    if let Some(ring) = offset_polygon(polygon, &vec![*margin; polygon.len()], true) {
-                        for &p in &ring {
-                            if p.is_finite() {
-                                raw_pts.push(p);
-                            }
-                        }
-                    }
+            ModifierKind::Flat { polygon, margin, .. } => {
+                push_finite(&mut raw_pts, polygon);
+                if let Some(ring) = margin_ring(polygon, *margin) {
+                    push_finite(&mut raw_pts, &ring);
                 }
             }
-            cadcraft_doc::arch::ModifierKind::Path { polygon, .. } => {
-                for &p in polygon {
-                    if p.is_finite() {
-                        raw_pts.push(p);
-                    }
-                }
-            }
-            cadcraft_doc::arch::ModifierKind::Hill { center, radius, .. } => {
+            ModifierKind::Path { polygon, .. } => push_finite(&mut raw_pts, polygon),
+            ModifierKind::Hill { center, radius, .. } => {
                 if center.is_finite() && radius.is_finite() && *radius > 0.0 {
                     raw_pts.push(*center);
-                    for k in 1..=6 {
-                        let r = radius * (k as f64) / 6.0;
-                        for j in 0..24 {
-                            let theta = 2.0 * PI * j as f64 / 24.0;
-                            let p = Vec2::new(center.x + r * theta.cos(), center.y + r * theta.sin());
-                            raw_pts.push(p);
-                        }
+                    for k in 1..=HILL_RINGS {
+                        raw_pts.extend((0..HILL_RING_POINTS).map(|j| hill_point(*center, *radius, k, j)));
                     }
                 }
             }
         }
     }
 
-    // Pad points.
     let mut slope_budget = MAX_PAD_SLOPE_POINTS;
     for region in surf.pads() {
-        for &p in &region.ring {
-            if p.is_finite() {
-                raw_pts.push(p);
-            }
-        }
-        if region.kind == PadKind::Pad && region.margin.is_finite() && region.margin > 0.0 {
-            if let Some(ring) = offset_polygon(&region.ring, &vec![region.margin; region.ring.len()], true) {
-                for &p in &ring {
-                    if p.is_finite() {
-                        raw_pts.push(p);
-                    }
-                }
-            }
+        push_finite(&mut raw_pts, &region.ring);
+        if let Some(ring) = pad_margin_ring(region) {
+            push_finite(&mut raw_pts, &ring);
         }
         raw_pts.extend(pad_slope_points(surf, region, &mut slope_budget));
     }
 
-    // Breakline endpoints.
     for seg in surf.breaklines() {
-        if seg[0].is_finite() {
-            raw_pts.push(seg[0]);
-        }
-        if seg[1].is_finite() {
-            raw_pts.push(seg[1]);
-        }
+        push_finite(&mut raw_pts, &seg[..]);
     }
+    raw_pts
+}
 
-    // --- 2. Raw constraint segments (before clipping) ---
+/// Every segment the mesh needs an edge on, before clipping: the boundary, the original TIN's edges, the
+/// modifiers' rings, the pads' rings and margins, and the breaklines.
+fn raw_constraints(surf: &SiteSurface, boundary: &[Vec2]) -> Vec<[Vec2; 2]> {
+    let original = surf.original();
     let mut raw_constraints: Vec<[Vec2; 2]> = Vec::new();
 
-    // Boundary edges.
-    for i in 0..boundary.len() {
-        let a = boundary[i];
-        let b = boundary[(i + 1) % boundary.len()];
-        if a.is_finite() && b.is_finite() && a.dist(b) > 1e-12 {
-            raw_constraints.push([a, b]);
-        }
-    }
+    push_ring_edges(&mut raw_constraints, boundary);
 
     // Original TIN triangle edges.
     for tri in &original.triangles {
@@ -327,57 +315,25 @@ pub fn site_mesh(surf: &SiteSurface) -> Result<SiteMesh, TerrainError> {
             let pa = original.points.get(ia).map(|p| Vec2::new(p.x, p.y));
             let pb = original.points.get(ib).map(|p| Vec2::new(p.x, p.y));
             if let (Some(a), Some(b)) = (pa, pb) {
-                if a.is_finite() && b.is_finite() && a.dist(b) > 1e-12 {
-                    raw_constraints.push([a, b]);
-                }
+                push_edge(&mut raw_constraints, a, b);
             }
         }
     }
 
-    // Modifier edges.
     for m in surf.modifiers() {
         match &m.kind {
-            cadcraft_doc::arch::ModifierKind::Flat { polygon, margin, .. } => {
-                for i in 0..polygon.len() {
-                    let a = polygon[i];
-                    let b = polygon[(i + 1) % polygon.len()];
-                    if a.is_finite() && b.is_finite() && a.dist(b) > 1e-12 {
-                        raw_constraints.push([a, b]);
-                    }
-                }
-                if margin.is_finite() && *margin > 0.0 {
-                    if let Some(ring) = offset_polygon(polygon, &vec![*margin; polygon.len()], true) {
-                        for i in 0..ring.len() {
-                            let a = ring[i];
-                            let b = ring[(i + 1) % ring.len()];
-                            if a.is_finite() && b.is_finite() && a.dist(b) > 1e-12 {
-                                raw_constraints.push([a, b]);
-                            }
-                        }
-                    }
+            ModifierKind::Flat { polygon, margin, .. } => {
+                push_ring_edges(&mut raw_constraints, polygon);
+                if let Some(ring) = margin_ring(polygon, *margin) {
+                    push_ring_edges(&mut raw_constraints, &ring);
                 }
             }
-            cadcraft_doc::arch::ModifierKind::Path { polygon, .. } => {
-                for i in 0..polygon.len() {
-                    let a = polygon[i];
-                    let b = polygon[(i + 1) % polygon.len()];
-                    if a.is_finite() && b.is_finite() && a.dist(b) > 1e-12 {
-                        raw_constraints.push([a, b]);
-                    }
-                }
-            }
-            cadcraft_doc::arch::ModifierKind::Hill { center, radius, .. } => {
+            ModifierKind::Path { polygon, .. } => push_ring_edges(&mut raw_constraints, polygon),
+            ModifierKind::Hill { center, radius, .. } => {
                 if center.is_finite() && radius.is_finite() && *radius > 0.0 {
-                    for k in 1..=6 {
-                        let r = radius * (k as f64) / 6.0;
-                        for j in 0..24 {
-                            let theta = 2.0 * PI * j as f64 / 24.0;
-                            let a = Vec2::new(center.x + r * theta.cos(), center.y + r * theta.sin());
-                            let theta_next = 2.0 * PI * (j as f64 + 1.0) / 24.0;
-                            let b = Vec2::new(center.x + r * theta_next.cos(), center.y + r * theta_next.sin());
-                            if a.is_finite() && b.is_finite() && a.dist(b) > 1e-12 {
-                                raw_constraints.push([a, b]);
-                            }
+                    for k in 1..=HILL_RINGS {
+                        for j in 0..HILL_RING_POINTS {
+                            push_edge(&mut raw_constraints, hill_point(*center, *radius, k, j), hill_point(*center, *radius, k, j + 1));
                         }
                     }
                 }
@@ -385,28 +341,31 @@ pub fn site_mesh(surf: &SiteSurface) -> Result<SiteMesh, TerrainError> {
         }
     }
 
-    // Pad ring edges, and a pad's margin ring (where the flat apron meets the slope).
     for region in surf.pads() {
-        let margin_ring = (region.kind == PadKind::Pad && region.margin.is_finite() && region.margin > 0.0)
-            .then(|| offset_polygon(&region.ring, &vec![region.margin; region.ring.len()], true))
-            .flatten();
-        for ring in std::iter::once(&region.ring).chain(margin_ring.as_ref()) {
-            for i in 0..ring.len() {
-                let a = ring[i];
-                let b = ring[(i + 1) % ring.len()];
-                if a.is_finite() && b.is_finite() && a.dist(b) > 1e-12 {
-                    raw_constraints.push([a, b]);
-                }
-            }
+        push_ring_edges(&mut raw_constraints, &region.ring);
+        if let Some(ring) = pad_margin_ring(region) {
+            push_ring_edges(&mut raw_constraints, &ring);
         }
     }
 
-    // Breakline edges.
     for seg in surf.breaklines() {
-        if seg[0].is_finite() && seg[1].is_finite() && seg[0].dist(seg[1]) > 1e-12 {
-            raw_constraints.push([seg[0], seg[1]]);
-        }
+        push_edge(&mut raw_constraints, seg[0], seg[1]);
     }
+    raw_constraints
+}
+
+/// Build the site mesh of `surf`.
+pub fn site_mesh(surf: &SiteSurface) -> Result<SiteMesh, TerrainError> {
+    let boundary = surf.boundary().to_vec();
+    if boundary.len() < 3 {
+        return Err(TerrainError("boundary needs 3+ points".into()));
+    }
+
+    // --- 1. Raw points ---
+    let mut raw_pts = raw_points(surf, &boundary);
+
+    // --- 2. Raw constraint segments (before clipping) ---
+    let raw_constraints = raw_constraints(surf, &boundary);
 
     // --- 3. Clip raw constraints to the boundary ---
     let mut clipped_constraints: Vec<[Vec2; 2]> = Vec::new();
