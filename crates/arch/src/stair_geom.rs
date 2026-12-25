@@ -114,6 +114,9 @@ impl FlightLine {
     /// The plan points of the line from `(u0, t0)` to `(u1, t1)`: its two ends when the flight is
     /// straight, sampled along the arc when it is curved.
     pub fn line(&self, u0: f64, t0: f64, u1: f64, t1: f64) -> Vec<Vec2> {
+        if !self.is_curved() {
+            return vec![self.at(u0, t0), self.at(u1, t1)];
+        }
         let turn = (self.turned(u1) - self.turned(u0)).abs();
         let steps = if turn.is_finite() { (turn / ARC_STEP).ceil().clamp(1.0, 180.0) as usize } else { 1 };
         (0..=steps)
@@ -373,6 +376,17 @@ mod tests {
         let (u, t) = l.local(p);
         assert!((u - 1.3).abs() < 1e-12 && (t + 0.4).abs() < 1e-12);
         assert_eq!(l.base, 1.0);
+    }
+
+    #[test]
+    fn a_curved_flight_maps_there_and_back_either_way_over_a_long_sweep() {
+        for turn in [1.0, -1.0] {
+            let l = Flight::new(&Stair { turn_radius: turn, run: 5.5, ..stair() }, 0.0).unwrap().line;
+            for (u, t) in [(0.0, 0.4), (2.75, 0.0), (5.4, -0.4)] {
+                let (u2, t2) = l.local(l.at(u, t));
+                assert!((u - u2).abs() < 1e-9 && (t - t2).abs() < 1e-9, "{turn} {u} {t}: {u2} {t2}");
+            }
+        }
     }
 
     #[test]

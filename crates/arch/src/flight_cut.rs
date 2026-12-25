@@ -191,6 +191,20 @@ mod tests {
     }
 
     #[test]
+    fn a_wall_under_a_curved_flight_is_cut_where_the_arc_passes() {
+        let mut m = ArchModel::default();
+        m.levels = vec![Level { index: 0, elevation: 0.0, ..Level::default() }, Level { index: 1, elevation: 2.7, ..Level::default() }];
+        // Radius 3 to the left from the origin along +x: the quarter point is near (3, 3).
+        m.push_stair(Stair { turn_radius: 3.0, run: 6.0, treads: 15, tread_depth: 0.4, ..Stair::default() });
+        let across = Wall { start: Vec2::new(1.0, 2.0), end: Vec2::new(5.0, 2.0), thickness: 0.1, height: 2.7, ..Wall::default() };
+        let cuts = flight_cuts(&m, &across);
+        assert_eq!(cuts.len(), 1, "{cuts:?}");
+        let (first, last) = (cuts[0].top.first().map(|p| p.x), cuts[0].top.last().map(|p| p.x));
+        // At y = 2 the ring of radii 2.5 to 3.5 about (0, 3) spans x = 2.29 to 3.35.
+        assert!(first.is_some_and(|w| (w - 1.29).abs() < 0.06) && last.is_some_and(|w| (w - 2.35).abs() < 0.06), "{first:?} {last:?}");
+    }
+
+    #[test]
     fn clip_slab_cases() {
         // d > 0: a=0, d=2, h=1 -> the slab |2s| <= 1 gives s in [-0.5, 0.5], clipped to [0, 0.5].
         let (mut lo, mut hi) = (0.0f64, 1.0f64);
