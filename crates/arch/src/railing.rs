@@ -299,9 +299,9 @@ fn abs_area(poly: &[Vec2]) -> f64 {
 }
 
 /// The surface `r` stands on, from its host: a deck room, a side of a stair's flight, else the floor
-/// of its level.
+/// beside it.
 pub fn rail_surface(model: &ArchModel, r: &Railing) -> RailSurface {
-    let flat = || RailSurface::Flat { z: model.level(r.level).map_or(0.0, |l| l.elevation) };
+    let flat = || RailSurface::Flat { z: crate::floor::level_floor(model, r.level) + crate::floor::offset_beside(model, r.level, &r.path) };
     match r.host {
         RailingHost::Deck => {
             let room = r.follows.and_then(|id| model.room(id));

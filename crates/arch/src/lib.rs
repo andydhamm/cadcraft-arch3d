@@ -46,6 +46,7 @@ pub use drive::{translate_object, translate_wall};
 pub mod electrical;
 pub mod flat;
 pub mod flight_cut;
+pub mod floor;
 pub mod foundation;
 pub mod furnishing;
 pub mod grade;

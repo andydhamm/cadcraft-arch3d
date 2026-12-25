@@ -150,7 +150,7 @@ pub fn segments(model: &ArchModel, b: &Backsplash) -> Vec<BacksplashSegment> {
     }
     let all = countertop::outlines(model);
     for o in outlines_of(model, b, &all) {
-        let floor = model.level(o.level).map_or(0.0, |l| l.elevation);
+        let floor = crate::floor::level_floor(model, o.level) + crate::floor::counter_offset(model, o);
         if !floor.is_finite() || !o.top.is_finite() {
             continue;
         }
@@ -198,7 +198,7 @@ pub fn segments(model: &ArchModel, b: &Backsplash) -> Vec<BacksplashSegment> {
     out
 }
 
-/// Split `span` of an edge into `(from, to, top)` pieces; `base` is the counter top and the level floor.
+/// Split `span` of an edge into `(from, to, top)` pieces; `base` is the counter top and the floor under it.
 fn tops(
     model: &ArchModel,
     b: &Backsplash,
@@ -212,7 +212,7 @@ fn tops(
         let mid = pa + e * ((s0 + s1) / 2.0);
         let probe = mid + e.perp() * ROOM_PROBE;
         return match ceiling_at(model, o.level, probe) {
-            Some(h) => vec![(s0, s1, floor + h)],
+            Some(h) => vec![(s0, s1, crate::floor::level_floor(model, o.level) + h)],
             None => Vec::new(),
         };
     }
