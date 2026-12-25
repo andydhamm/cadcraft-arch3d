@@ -7,7 +7,7 @@ use cadcraft_arch::opening::{check_height, validate_niche_depth, validate_placem
 use cadcraft_arch::room_follow::{bounding_walls, fills_a_face};
 use cadcraft_doc::arch as limits;
 use cadcraft_doc::arch::transform::{ObjectId, Placed, Placing};
-use cadcraft_doc::arch::{ArchId, ArchModel, FurnishingHost, OpeningKind, RoomType, arch_object, object_handle};
+use cadcraft_doc::arch::{ArchId, ArchModel, Dormer, FurnishingHost, OpeningKind, Roof, RoomType, arch_object, object_handle};
 use cadcraft_doc::{Handle, Wall};
 use cadcraft_geom::{Mat3, Vec2};
 
@@ -142,10 +142,19 @@ pub(super) fn apply(s: &mut Session, plan: &Plan, m: &Mat3, copy: bool) -> Resul
     let moved = (!copy && !walls.is_empty()).then_some((walls.as_slice(), m));
     change_walls(s, moved, |model| {
         let (mut along, roofs) = if copy { Default::default() } else { goes_with_walls(model, &walls) };
-        // A roof takes the dormers standing in it.
-        let going = |id: ArchId| roofs.contains(&id) || plan.names(("roof", id));
-        let on_top = cadcraft_arch::dormer::standing_in(model).into_iter().filter(|b| going(b.roof)).map(|b| ("dormer", b.id));
-        along.extend(on_top.filter(|o| !plan.names(*o)));
+        // A roof takes the dormers in it, and a building those on it.
+        let going = |r: &Roof| roofs.contains(&r.id) || plan.names(("roof", r.id));
+        let in_going = |d: &&Dormer| {
+            let over = |r: &Roof| r.level == d.level && r.planes.iter().any(|p| cadcraft_geom::point_in_polygon(&p.ring, d.at));
+            model.roofs.iter().any(|r| going(r) && over(r))
+        };
+        let mut on_top: Vec<ArchId> = model.dormers.iter().filter(in_going).map(|d| d.id).collect();
+        if !copy {
+            on_top.extend(cadcraft_arch::dormer::on_buildings(model, &walls));
+        }
+        on_top.sort_unstable();
+        on_top.dedup();
+        along.extend(on_top.into_iter().map(|id| ("dormer", id)).filter(|o| !plan.names(*o)));
         let objs: Vec<ObjectId> = plan.whole.iter().chain(&along).copied().collect();
         let stood: Vec<ArchId> = cadcraft_arch::dormer::standing_in(model).iter().map(|b| b.id).collect();
         let mut done = model.transform_objects(&objs, &by, copy);

@@ -9,8 +9,8 @@
 
 use cadcraft_doc::ArchModel;
 use cadcraft_doc::arch::{ArchId, Dormer, DormerKind, PlanePart, Roof, RoofEdge, RoofEdgeKind, RoofPlane, dormer_label};
-use cadcraft_geom::Vec2;
 use cadcraft_geom::bool2d::{BoolOp, boolean_regions};
+use cadcraft_geom::{Vec2, point_in_polygon};
 
 use crate::roof_shape::{clean, clip, edge_between, shared};
 
@@ -210,6 +210,37 @@ fn shape_of(d: &Dormer, eave: f64) -> Result<Shape, String> {
             Ok(curve((0..=STRIPS).map(wave).collect()))
         }
     }
+}
+
+/// The dormers over the buildings that stand on `walls` alone, whether they stand or wait for a roof they fit: those
+/// within reach of the outline of a building all of whose outside walls are among `walls`.
+pub fn on_buildings(model: &ArchModel, walls: &[ArchId]) -> Vec<ArchId> {
+    let mut out = Vec::new();
+    let mut levels: Vec<u32> = model.dormers.iter().map(|d| d.level).collect();
+    levels.sort_unstable();
+    levels.dedup();
+    for level in levels {
+        let whole = crate::roof::outer_footprints(model, level).into_iter().filter(|fp| fp.edges.iter().all(|e| walls.contains(&e.wall)));
+        for fp in whole {
+            let on = model.dormers.iter().filter(|d| d.level == level && within_reach(model, level, &fp.outer, d.at));
+            out.extend(on.map(|d| d.id));
+        }
+    }
+    out
+}
+
+/// Whether `at` lies in `outline` or under the overhang of its roof.
+fn within_reach(model: &ArchModel, level: u32, outline: &[Vec2], at: Vec2) -> bool {
+    let reach = model.roofs.iter().filter(|r| r.level == level).map(|r| r.overhang).fold(0.0, f64::max);
+    let ends = outline.iter().zip(outline.iter().cycle().skip(1));
+    point_in_polygon(outline, at) || ends.map(|(a, b)| crate::poly::point_segment_dist(at, *a, *b)).any(|d| d <= reach)
+}
+
+/// Whether a roof of the dormer's level, or a building one could stand on, is under `d`.
+pub fn has_place(model: &ArchModel, d: &Dormer) -> bool {
+    let roofed = model.roofs.iter().filter(|r| r.level == d.level).flat_map(|r| &r.planes).any(|p| point_in_polygon(&p.ring, d.at));
+    let housed = || crate::roof::outer_footprints(model, d.level).iter().any(|fp| within_reach(model, d.level, &fp.outer, d.at));
+    roofed || housed()
 }
 
 /// Work out dormer `d` over the roof under it, without looking at other dormers.
