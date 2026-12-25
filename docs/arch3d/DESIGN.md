@@ -206,6 +206,7 @@ Precedent: **`constraints` (L2) — data in `doc`, algorithms in a peer crate.**
 - **Direction:** a roof is the same whichever way round its walls were drawn. `poly::ring_area` is always positive; use `join::polygon_area` for the direction of a ring.
 - **Openings at the edges of a wall** (`arch3d::wall_cuts`): an opening that reaches the top, the bottom or an end of its wall is taken out of the wall's outline, which can leave several pieces or none.
 - **Wall tops** follow the roof's underside at the lower of the two faces. Where the roof is higher outside, a wedge (`arch3d::wall_wedge`) goes on up to it.
+- **Wall ends:** `wall_ends` ends both faces of every wall on the mitre `join::solve_joins` gives them, with openings or a sloping top as without.
 - **Trim** (`Roof.trim`, `arch3d::roof_trim`): returns, rafter tails, beam ends or a truss, gutters.
 - Numbers: over the 10 x 8 m house, gambrel 24/12 to 2.0 then 6/12: knee at 4.4, ridge 5.95; Dutch gable at 1.0: end slope to 3.4, ridge 6.2 long; half hip at 1.0: ridge 6.0; flat with a 0.4 parapet: top 0.4 above the deck's high side at 2.556 plus its thickness.
 - Not done: dormers in a curved, gambrel or mansard plane; one gambrel wall beside a plain one; an arch over a building of several widths; mitred gutter corners and downspouts.

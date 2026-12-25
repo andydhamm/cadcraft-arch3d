@@ -802,7 +802,7 @@ impl Sections {
                             }
                         });
                         input.roof_top = roof_top_polyline_in(&straight, fp.as_ref(), wall, base, top);
-                        input.wedges = walls::wedges_in(&straight, fp.as_ref(), wall, base, input.roof_top.as_deref());
+                        input.wedges = walls::wedges_in(&straight, fp.as_ref(), (wall, input.shape.as_ref()), base, input.roof_top.as_deref());
                     }
                 }
                 input.rise = crate::wall_rise::rise_input(model, wall, input.shape.as_ref(), span, input.roof_top.is_some());

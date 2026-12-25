@@ -8,6 +8,7 @@ use cadcraft_geom::{Polyline, Vec2};
 
 use crate::mesh::Mesh;
 use crate::planar::{PlaneZ, push_between, split_by_level, underside_plane};
+use crate::wall_ends::Ends;
 
 /// A wedge lower than this at its highest is not built (metres).
 const LEAST: f64 = 2e-3;
@@ -22,7 +23,7 @@ pub(crate) struct Wedge {
 
 /// The wedges on `wall`, whose top is `top` along its centre line, above `base`. `out` points to its outer side.
 /// The roofs of `model` are in straight planes.
-pub(crate) fn wedges(model: &ArchModel, wall: &Wall, base: f64, (top, out): (&[Vec2], Vec2)) -> Vec<Wedge> {
+pub(crate) fn wedges(model: &ArchModel, (wall, ends): (&Wall, Option<Ends>), base: f64, (top, out): (&[Vec2], Vec2)) -> Vec<Wedge> {
     let along = (wall.end - wall.start).normalized();
     let line = |ring: &[Vec2]| [Polyline::from_points(ring, true)];
     let planes = model.roofs.iter().filter(|r| crate::wall_reaches_level(wall, r.level)).flat_map(|r| &r.planes);
@@ -34,9 +35,22 @@ pub(crate) fn wedges(model: &ArchModel, wall: &Wall, base: f64, (top, out): (&[V
         if q.x - p.x < 1e-6 {
             continue;
         }
-        let half = out * (wall.thickness / 2.0);
-        let (a, b) = (wall.start + along * p.x, wall.start + along * q.x);
-        let strip = [a - half, b - half, b + half, a + half];
+        let half = wall.thickness / 2.0;
+        let a = wall.start + along * p.x;
+        // The corner of the strip at `u`, on the inner or the outer face: the wall's own end at its ends.
+        let corner = |u: f64, side: f64| {
+            let off = side * half * out.dot(along.perp()).signum();
+            let (start, end) = ends.map_or((0.0, wall.length()), |e| e.at(off));
+            let to = if u < 1e-6 {
+                start
+            } else if u > wall.length() - 1e-6 {
+                end
+            } else {
+                u.clamp(start.min(end), end.max(start))
+            };
+            wall.start + along * to + along.perp() * off
+        };
+        let strip = [corner(p.x, -1.0), corner(q.x, -1.0), corner(q.x, 1.0), corner(p.x, 1.0)];
         let rise = (q.y - p.y) / (q.x - p.x);
         let from = PlaneZ::new(along.x * rise, along.y * rise, base + p.y - rise * along.dot(a));
         for (ring, to) in &slopes {

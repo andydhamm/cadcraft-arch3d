@@ -73,6 +73,7 @@ pub mod view_filter;
 pub mod views;
 pub(crate) mod wall_cuts;
 mod wall_drop;
+mod wall_ends;
 pub(crate) mod wall_rise;
 mod wall_wedge;
 pub mod walls;
@@ -600,7 +601,7 @@ fn single_wall_mesh(model: &ArchModel, wall: &Wall, shape: Option<&cadcraft_arch
     if roof_top.is_some() {
         let fp = cadcraft_arch::roof::level_footprint(model, wall.base_level);
         let straight = cadcraft_arch::roof_parts::straight(model);
-        wall_wedge::push(&mut mesh, &walls::wedges_in(&straight, fp.as_ref(), wall, base, roof_top.as_deref()));
+        wall_wedge::push(&mut mesh, &walls::wedges_in(&straight, fp.as_ref(), (wall, shape), base, roof_top.as_deref()));
     }
     mesh.level_elevation = base;
     Some(mesh)

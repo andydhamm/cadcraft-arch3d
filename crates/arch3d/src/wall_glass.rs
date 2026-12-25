@@ -65,7 +65,8 @@ fn upper_mesh(i: &WallIn, floor: f64, base: f64, top: f64, upper: &str) -> Optio
     let refs: Vec<&Opening> = clipped.iter().collect();
     let profile = crate::walls::elevation_profile(&shape, &i.wall, base, top, i.clip.as_ref(), i.roof_top.as_deref(), &refs)?;
     let frame = cadcraft_doc::arch::Wall { start: shape.centre.0, end: shape.centre.1, thickness, ..Default::default() };
-    crate::walls::profile_prism(&profile.outer, &profile.holes, &frame, base, upper, shape.id)
+    let ends = i.shape.as_ref().and_then(crate::wall_ends::Ends::of);
+    crate::walls::mitred_prism((&profile.outer, &profile.holes), &frame, ends.as_ref(), base, upper, shape.id)
 }
 
 /// The meshes of a glass (or glass-split) wall, or `None` for an ordinary wall, which then builds

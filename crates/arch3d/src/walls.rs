@@ -2,6 +2,7 @@
 
 use crate::mesh::Mesh;
 use crate::roof::underside_z;
+use crate::wall_ends::{self, Ends, Top};
 use crate::wall_wedge::Wedge;
 
 use cadcraft_arch::join::WallShape;
@@ -418,7 +419,7 @@ pub fn extrude_wall_profile(shape: &WallShape, profile: WallProfile, base: f64, 
         mesh.push_prism(&shape.polygon, base, base + height);
         (mesh.triangle_count() > 0).then(|| mesh)
     } else {
-        profile_prism(&profile.outer, &profile.holes, &wall, base, material, shape.id)
+        mitred_prism((&profile.outer, &profile.holes), &wall, Ends::of(shape).as_ref(), base, material, shape.id)
     }
 }
 
@@ -548,10 +549,17 @@ pub fn roof_top_polyline_in(model: &ArchModel, fp: Option<&cadcraft_arch::roof::
 }
 
 /// The wedges between the wall's `top` ([`roof_top_polyline_in`]) and a roof rising towards the outside.
-pub(crate) fn wedges_in(model: &ArchModel, fp: Option<&cadcraft_arch::roof::Footprint>, wall: &Wall, base: f64, top: Option<&[Vec2]>) -> Vec<Wedge> {
+pub(crate) fn wedges_in(
+    model: &ArchModel,
+    fp: Option<&cadcraft_arch::roof::Footprint>,
+    (wall, shape): (&Wall, Option<&WallShape>),
+    base: f64,
+    top: Option<&[Vec2]>,
+) -> Vec<Wedge> {
     let edges: Vec<_> = fp.into_iter().flat_map(|f| &f.edges).filter(|e| e.wall == wall.id).collect();
     let Some(top) = top.filter(|_| !edges.is_empty() && wall.length() > 1e-9) else { return Vec::new() };
-    outward_direction(model, wall, &edges).map_or_else(Vec::new, |out| crate::wall_wedge::wedges(model, wall, base, (top, out)))
+    outward_direction(model, wall, &edges)
+        .map_or_else(Vec::new, |out| crate::wall_wedge::wedges(model, (wall, shape.and_then(Ends::of)), base, (top, out)))
 }
 
 /// The unit normal of the wall towards its outer side: towards the middle of its footprint
@@ -715,6 +723,18 @@ fn on_segment(p: Vec2, a: Vec2, b: Vec2) -> bool {
 /// face normals and normalised (zero -> [0,0,1]); UVs are world box mapping
 /// `[x, z]`. Returns `None` when the prism has no triangles.
 pub(crate) fn profile_prism(outer: &[Vec2], holes: &[Vec<Vec2>], wall: &Wall, base: f64, material: &str, id: ArchId) -> Option<Mesh> {
+    mitred_prism((outer, holes), wall, None, base, material, id)
+}
+
+/// [`profile_prism`] with the wall's faces ending where `ends` says.
+pub(crate) fn mitred_prism(
+    (outer, holes): (&[Vec2], &[Vec<Vec2>]),
+    wall: &Wall,
+    ends: Option<&Ends>,
+    base: f64,
+    material: &str,
+    id: ArchId,
+) -> Option<Mesh> {
     let dx = wall.end.x - wall.start.x;
     let dy = wall.end.y - wall.start.y;
     let len = (dx * dx + dy * dy).sqrt();
@@ -773,12 +793,12 @@ pub(crate) fn profile_prism(outer: &[Vec2], holes: &[Vec<Vec2>], wall: &Wall, ba
     }
 
     // Transform positions to world space.
+    let top = Top::of(outer);
     for i in 0..mesh.positions.len() {
-        let u = mesh.positions[i][0] as f64;
-        let v = mesh.positions[i][1] as f64;
-        let t = mesh.positions[i][2] as f64;
-        let x = wall.start.x + u * dir.x + (t - 0.5) * wall.thickness * perp.x;
-        let y = wall.start.y + u * dir.y + (t - 0.5) * wall.thickness * perp.y;
+        let off = (mesh.positions[i][2] as f64 - 0.5) * wall.thickness;
+        let (u, v) = wall_ends::place(ends, &top, (mesh.positions[i][0] as f64, mesh.positions[i][1] as f64), off);
+        let x = wall.start.x + u * dir.x + off * perp.x;
+        let y = wall.start.y + u * dir.y + off * perp.y;
         let z = base + v;
         mesh.positions[i] = [x as f32, y as f32, z as f32];
     }
@@ -837,7 +857,7 @@ pub(crate) fn profile_prism(outer: &[Vec2], holes: &[Vec<Vec2>], wall: &Wall, ba
 /// [`profile_prism`], making it suitable for walls whose top follows a roof plane
 /// with more than four profile points.
 pub fn extrude_profile_slab(shape: &WallShape, profile: &WallProfile, base: f64, wall: &Wall, material: &str) -> Option<Mesh> {
-    profile_prism(&profile.outer, &profile.holes, wall, base, material, shape.id)
+    mitred_prism((&profile.outer, &profile.holes), wall, Ends::of(shape).as_ref(), base, material, shape.id)
 }
 
 fn point_to_line_dist(p: Vec2, a: Vec2, b: Vec2) -> f64 {
