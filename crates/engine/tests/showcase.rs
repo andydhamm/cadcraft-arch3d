@@ -1548,3 +1548,45 @@ fn the_entry_wall_face_has_no_hole_but_the_door() {
     }
     assert!((area - expected).abs() < 0.25, "outer face of w1: {area} m2, expected about {expected} (span {base}..{top}, door sill {})", door.sill);
 }
+
+/// Every deck post of the showcase reaches the ground as it is drawn under it.
+#[test]
+fn the_deck_posts_reach_the_drawn_ground() {
+    install_io();
+    let script = std::fs::read_to_string(script_path()).expect("showcase script");
+    let mut session = Session::new();
+    session.new_drawing(true);
+    replay(&script, &mut session);
+    let scene = cadcraft_arch3d::build(&session.doc().expect("doc").arch);
+    // The highest point of the drawn ground above or below (x, y).
+    let ground = |x: f64, y: f64| {
+        let mut best: Option<f64> = None;
+        for mesh in scene.meshes.iter().filter(|m| m.material.starts_with("terrain") || m.material.starts_with("path-")) {
+            for tri in mesh.indices.chunks_exact(3) {
+                let [a, b, c] = [0, 1, 2].map(|i| mesh.positions[tri[i] as usize].map(f64::from));
+                let det = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
+                if det.abs() < 1e-12 {
+                    continue;
+                }
+                let u = ((x - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (y - a[1])) / det;
+                let v = ((b[0] - a[0]) * (y - a[1]) - (x - a[0]) * (b[1] - a[1])) / det;
+                if u >= -1e-6 && v >= -1e-6 && u + v <= 1.0 + 1e-6 {
+                    let z = a[2] + u * (b[2] - a[2]) + v * (c[2] - a[2]);
+                    best = Some(best.map_or(z, |h| h.max(z)));
+                }
+            }
+        }
+        best
+    };
+    let posts: Vec<_> = scene.meshes.iter().filter(|m| m.material == "deck-post").collect();
+    assert!(!posts.is_empty(), "the showcase deck has posts");
+    for post in posts {
+        let n = post.positions.len() as f64;
+        let x = post.positions.iter().map(|p| f64::from(p[0])).sum::<f64>() / n;
+        let y = post.positions.iter().map(|p| f64::from(p[1])).sum::<f64>() / n;
+        let foot = post.positions.iter().map(|p| f64::from(p[2])).fold(f64::INFINITY, f64::min);
+        let top = post.positions.iter().map(|p| f64::from(p[2])).fold(f64::NEG_INFINITY, f64::max);
+        let z = ground(x, y).expect("ground under the post");
+        assert!(foot <= z + 0.02, "post at ({x:.2},{y:.2}) starts at {foot:.3}, {:.3} m above the ground at {z:.3}", foot - z);
+    }
+}
