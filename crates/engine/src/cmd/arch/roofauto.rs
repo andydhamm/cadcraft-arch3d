@@ -1,12 +1,12 @@
 //! The `roofauto` command: generate automatic roofs from walls.
 
-use super::roofstyle::{refusal, shape_params, trim_params};
+use super::roofstyle::{OwnEaves, own_eaves, refusal, shape_params, trim_params};
 use crate::cmd::{CommandSpec, bad, f64_or, str_param};
 use crate::{Accept, EngineError, Input, Interactive, Prompt, Result, Session, Step};
 use cadcraft_arch::roof::{build_roof, build_roof_or_plain, top_level};
 use cadcraft_doc::{
     Drawing,
-    arch::{ArchId, Parapet, Roof, RoofDirective, RoofShape, RoofStyle},
+    arch::{ArchId, Parapet, Roof, RoofDirective, RoofShape, RoofStyle, Wall},
 };
 use serde_json::{Value, json};
 
@@ -259,6 +259,25 @@ impl Interactive for RoofAutoM {
     }
 }
 
+/// Change what the roof does over wall `id` and make the automatic roofs again; how many there were. Refused, with
+/// nothing changed, when a roof that wall stands under cannot be made so.
+pub(super) fn change_end(s: &mut Session, id: ArchId, change: impl Fn(&mut Wall)) -> Result<usize> {
+    let model = &s.doc()?.arch;
+    let mut trial = model.clone();
+    trial.walls.iter_mut().filter(|w| w.id == id).for_each(change);
+    let over = |r: &&Roof| !r.manual && !r.hand_edited && super::delete::outside_walls(model, r.level).0.contains(&id);
+    let mut levels = Vec::new();
+    for roof in trial.roofs.iter().filter(over) {
+        build_roof(&trial, roof.level, roof).map_err(refusal)?;
+        levels.push(roof.level);
+    }
+    let doc = s.doc_mut()?;
+    doc.arch = trial;
+    let rebuilt = refresh_auto_roofs_on(doc, |l| levels.contains(&l));
+    doc.touch_arch();
+    Ok(rebuilt)
+}
+
 /// Run `wall.gable`: set one wall's roof directive and rebuild the automatic roofs with it.
 fn run_wall_gable(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "wall.gable";
@@ -273,11 +292,11 @@ fn run_wall_gable(s: &mut Session, p: &Value) -> Result<Value> {
     let gable_val = obj.get("gable").ok_or_else(|| bad(cmd, "`gable` is required"))?;
     let gable = gable_val.as_bool().ok_or_else(|| bad(cmd, "`gable` must be true or false"))?;
 
-    let mut doc = s.doc_mut()?;
-    let wall = doc.arch.walls.iter_mut().find(|w| w.id == id).ok_or_else(|| bad(cmd, format!("wall `{id_str}` not found")))?;
-    wall.roof_directive = if gable { RoofDirective::Gable } else { RoofDirective::Hip };
-    let rebuilt = refresh_auto_roofs(&mut doc);
-    doc.touch_arch();
+    let directive = if gable { RoofDirective::Gable } else { RoofDirective::Hip };
+    if s.doc()?.arch.wall(id).is_none() {
+        return Err(bad(cmd, format!("wall `{id_str}` not found")));
+    }
+    let rebuilt = change_end(s, id, |w| w.roof_directive = directive)?;
     Ok(json!({"wall": cadcraft_doc::arch::wall_label(id), "roof": if gable { "gable" } else { "hip" }, "roofsRebuilt": rebuilt}))
 }
 
@@ -313,7 +332,6 @@ fn run_roofauto(s: &mut Session, p: &Value) -> Result<Value> {
     let level_name = str_param(p, "level").map(|s| s.to_string());
 
     // Parse per-wall directives
-    // (wall_id, directive, pitch, overhang, eave_height)
     let mut directives: Vec<WallEnd> = Vec::new();
     if let Some(walls_val) = p.get("walls") {
         if let Some(arr) = walls_val.as_array() {
@@ -331,10 +349,9 @@ fn run_roofauto(s: &mut Session, p: &Value) -> Result<Value> {
                 let directive = RoofDirective::parse(directive_str).ok_or_else(|| bad(cmd, format!("unknown directive `{directive_str}`")))?;
 
                 let w_pitch = w.get("pitch").and_then(Value::as_f64).filter(|v| v.is_finite());
-                let w_overhang = w.get("overhang").and_then(Value::as_f64).filter(|v| v.is_finite());
-                let w_eave = w.get("eaveHeight").and_then(Value::as_f64).filter(|v| v.is_finite());
+                let eaves = own_eaves(cmd, w)?;
 
-                directives.push((wall_id, directive, w_pitch, w_overhang, w_eave));
+                directives.push((wall_id, directive, w_pitch, eaves));
             }
         }
     }
@@ -419,23 +436,18 @@ fn run_roofauto(s: &mut Session, p: &Value) -> Result<Value> {
     }))
 }
 
-/// What the roof does over one wall: `(wall, directive, pitch, overhang, eave height)`.
-type WallEnd = (ArchId, RoofDirective, Option<f64>, Option<f64>, Option<f64>);
+/// What the roof does over one wall: `(wall, directive, pitch, eaves)`.
+type WallEnd = (ArchId, RoofDirective, Option<f64>, OwnEaves);
 
 /// Write what `ends` says on its walls, where every later rebuild reads it.
 fn apply_ends(model: &mut cadcraft_doc::arch::ArchModel, ends: &[WallEnd]) {
-    for (wall_id, directive, w_pitch, w_overhang, w_eave) in ends {
+    for (wall_id, directive, w_pitch, eaves) in ends {
         if let Some(wall) = model.walls.iter_mut().find(|w| w.id == *wall_id) {
             wall.roof_directive = *directive;
             if let Some(p) = w_pitch {
                 wall.roof_pitch = Some(*p);
             }
-            if let Some(o) = w_overhang {
-                wall.roof_overhang = Some(*o);
-            }
-            if let Some(e) = w_eave {
-                wall.eave_height = Some(*e);
-            }
+            eaves.apply(wall);
         }
     }
 }

@@ -69,15 +69,20 @@ fn every_style_is_closed_solids_turned_outwards() {
 /// roof's underside.
 #[test]
 fn walls_go_up_to_the_roof_in_every_style() {
-    for m in styles() {
+    for mut m in styles() {
+        // Without an overhang the board under the eave stands in front of the wall.
+        m.roofs[0].fascia = false;
         let style = m.roofs[0].shape.style;
         let scene = Scene3d::build(&m);
         for i in 0..40 {
             let t = 0.137 + 0.2417 * f64::from(i);
-            for p in [Vec2::new(t, -0.099), Vec2::new(t, 8.099), Vec2::new(-0.099, t * 0.8), Vec2::new(10.099, t * 0.8)] {
-                let Some(under) = cadcraft_arch::ceiling::roof_underside_at(&m, 0, p) else { panic!("{style:?}: no roof over {p:?}") };
-                let z = under - 0.02;
-                assert_eq!(part(&scene, p.x, p.y, z).as_deref(), Some("wall"), "{style:?} at {p:?}, {z}");
+            let (u, v) = (t, t * 0.8);
+            // On the outer face, and 1 mm behind it.
+            let faces = [((u, -0.1), (u, -0.099)), ((u, 8.1), (u, 8.099)), ((-0.1, v), (-0.099, v)), ((10.1, v), (10.099, v))];
+            for ((x, y), (px, py)) in faces {
+                let face = Vec2::new(x, y);
+                let Some(under) = cadcraft_arch::ceiling::roof_underside_at(&m, 0, face) else { panic!("{style:?}: no roof over {face:?}") };
+                assert_eq!(part(&scene, px, py, under - 0.02).as_deref(), Some("wall"), "{style:?} at {face:?} under {under}");
             }
         }
     }
@@ -197,4 +202,17 @@ fn trim_hangs_under_the_edges() {
     let gutters = one(&with(RoofTrim { gutters: true, ..Default::default() }), "fascia-gutter");
     let g = gutters.bounds();
     assert!((g.min[1] + 0.72).abs() < 1e-5 && (g.max[1] - 8.72).abs() < 1e-5 && (g.max[2] - 2.15).abs() < 1e-5, "{g:?}");
+}
+
+/// The deck's low edge lies on the wall's inner face there: the wall under the parapet keeps its height.
+#[test]
+fn walls_stand_under_a_parapet_on_every_side() {
+    let parapet = Some(Parapet { height: 0.4, cap: 0.05 });
+    let s = Scene3d::build(&house(6.0, 0.0, RoofShape { style: RoofStyle::Flat, parapet, ..Default::default() }));
+    let walls: Vec<&Mesh> = s.meshes.iter().filter(|x| x.material == "wall").collect();
+    assert_eq!(walls.len(), 4);
+    assert!(walls.iter().all(|w| w.bounds().min[2].abs() < 1e-6 && (w.bounds().max[2] - 2.4).abs() < 1e-5));
+    // The four mitred walls fill the ring between the faces.
+    let all: f64 = walls.iter().map(|w| volume(w)).sum();
+    assert!((all - 2.4 * (10.2 * 8.2 - 9.8 * 7.8)).abs() < 1e-3, "{all}");
 }

@@ -30,6 +30,15 @@ pub struct Footprint {
     pub edges: Vec<FootprintEdge>,
 }
 
+impl Footprint {
+    /// The ring `outer` (counter-clockwise), its edge `i` belonging to the `i`th of `walls`.
+    pub(crate) fn of(outer: Vec<Vec2>, walls: impl Iterator<Item = ArchId>) -> Footprint {
+        let ends = outer.iter().copied().zip(outer.iter().copied().cycle().skip(1));
+        let edges = walls.zip(ends).map(|(wall, (a, b))| FootprintEdge { wall, a, b }).collect();
+        Footprint { outer, edges }
+    }
+}
+
 /// Build the outer-face footprint of `level`.
 ///
 /// Returns `None` when there are fewer than 3 exterior non-divider walls on the level,
@@ -132,7 +141,7 @@ fn footprints_of(model: &ArchModel, level: u32, eaves: bool) -> Vec<Footprint> {
         // the bounds centre cannot for concave buildings: aim at a point on the inner side.
         if let Some(ring) = walk_ring(&group_edges, centre_origin) {
             let pts: Vec<Vec2> = ring.iter().map(|e| e.a).collect();
-            let sign = if crate::poly::ring_area(&pts) >= 0.0 { 1.0 } else { -1.0 };
+            let sign = if crate::join::polygon_area(&pts) >= 0.0 { 1.0 } else { -1.0 };
             for e in &ring {
                 let d = e.b - e.a;
                 let len = d.len();
@@ -218,7 +227,7 @@ fn footprints_of(model: &ArchModel, level: u32, eaves: bool) -> Vec<Footprint> {
         Some((_, ring)) => ring,
         // Overlapping or T-joined walls leave no clean cycle: join the edge starts in angular
         // order instead (the ring is still checked for simplicity below).
-        None => match angular_ring(&edges) {
+        None => match angular_ring(&edges).filter(|_| !walls_cross(&walls)) {
             Some(ring) => ring,
             None => return Vec::new(),
         },
@@ -250,15 +259,25 @@ fn valid_footprint(mut ring: Vec<FootprintEdge>, candidates: &[&Wall]) -> Option
         return None;
     }
 
-    // Orient CCW, reversing the edge list to match.
-    let outer = crate::poly::ensure_ccw(&raw);
-    if crate::poly::ring_area(&raw) < 0.0 {
+    // Orient CCW: the points are the edges' starts, so both turn round together.
+    if crate::join::polygon_area(&raw) < 0.0 {
         ring.reverse();
         for e in &mut ring {
             std::mem::swap(&mut e.a, &mut e.b);
         }
     }
-    Some(Footprint { outer, edges: ring })
+    Some(Footprint { outer: ring.iter().map(|e| e.a).collect(), edges: ring })
+}
+
+/// Whether two of the walls cross between their ends: no outline runs along both.
+fn walls_cross(walls: &[&Wall]) -> bool {
+    let apart = |w: &Wall, o: &Wall| {
+        let d = (w.end - w.start).normalized();
+        let (a, b) = (d.cross(o.start - w.start), d.cross(o.end - w.start));
+        let clear = (w.thickness + o.thickness).max(1e-6);
+        a.min(b) > -clear || a.max(b) < clear
+    };
+    walls.iter().enumerate().any(|(i, w)| walls.iter().skip(i + 1).any(|o| !apart(w, o) && !apart(o, w)))
 }
 
 /// Fallback ring for edge sets with no connected cycle: edges ordered by the angle of their
@@ -396,7 +415,8 @@ fn outer_face_edge(ring: &[Vec2], wall: &Wall, centroid: &Vec2) -> Option<(Vec2,
             continue;
         }
         let edge_dir = edge_vec / len;
-        let parallel = edge_dir.dot(dir);
+        // The outer face runs against a wall that was drawn clockwise round the building.
+        let parallel = edge_dir.dot(dir).abs();
         let mid = Vec2::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
         let side = (mid - centre_mid).dot(outer_side);
         if parallel > 0.5 && side > 0.0 {
@@ -994,12 +1014,16 @@ fn building_roof(model: &ArchModel, level: u32, roof: &Roof, fp: Footprint) -> R
     Ok((planes_over(&geom, roof)?, crate::roofedge::roof_edges_geom(&geom)))
 }
 
-/// [`build_roof`], or the plain roof of the walls when only the style does not fit the building. The
-/// style stays with the roof, so it comes back when the building allows it again.
+/// [`build_roof`], or the plain roof of the walls when only the style, or the walls' own overhangs and
+/// eave heights, do not fit the building. The style stays with the roof, so it comes back when the building allows it again.
 pub fn build_roof_or_plain(model: &ArchModel, level: u32, roof: &Roof) -> Result<Roof, RoofError> {
     match build_roof(model, level, roof) {
         Err(e) if e.is_shape() => {
-            let plain = build_roof(model, level, &Roof { shape: Default::default(), ..roof.clone() })?;
+            let simple = Roof { shape: Default::default(), ..roof.clone() };
+            let plain = match build_roof(model, level, &simple) {
+                Err(e) if e.is_shape() => build_roof(&crate::roof_eaves::without_own(model), level, &simple)?,
+                other => other?,
+            };
             Ok(Roof { shape: roof.shape.clone(), ..plain })
         }
         other => other,

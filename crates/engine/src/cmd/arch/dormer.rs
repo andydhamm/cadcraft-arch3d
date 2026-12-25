@@ -401,6 +401,77 @@ mod tests {
         resolve(&arch(s)).iter().map(|(_, b)| b.is_ok()).collect()
     }
 
+    /// Two houses under one automatic roof, a dormer on each.
+    fn two_houses() -> Session {
+        let mut s = house();
+        run(
+            &mut s,
+            "wall",
+            json!({"points": [[20.0, 0.0], [32.0, 0.0], [32.0, 8.0], [20.0, 8.0]], "closed": true, "thickness": 0.2, "exterior": true}),
+        );
+        run(&mut s, "dormer", json!({"at": [6.0, 0.8]}));
+        run(&mut s, "dormer", json!({"at": [26.0, 0.8]}));
+        assert_eq!(built(&s), [true, true]);
+        s
+    }
+
+    fn handles(s: &Session, from: usize, to: usize) -> Vec<String> {
+        arch(s).walls[from..to].iter().map(|w| cadcraft_doc::arch::arch_handle(w.id).hex()).collect()
+    }
+
+    #[test]
+    fn a_dormer_goes_with_its_own_building() {
+        let mut s = two_houses();
+        let second = handles(&s, 4, 8);
+        run(&mut s, "move", json!({"handles": second, "from": [0.0, 0.0], "to": [3.0, 15.0]}));
+        assert!(arch(&s).dormers[0].at.near(Vec2::new(6.0, 0.8), 1e-9));
+        assert!(arch(&s).dormers[1].at.near(Vec2::new(29.0, 15.8), 1e-9), "{:?}", arch(&s).dormers[1].at);
+        assert_eq!(built(&s), [true, true]);
+        run(&mut s, "undo", json!({}));
+        run(&mut s, "erase", json!({"handles": second}));
+        assert_eq!(arch(&s).dormers.iter().map(|d| d.id.0).collect::<Vec<_>>(), [0]);
+        assert_eq!(built(&s), [true]);
+        run(&mut s, "undo", json!({}));
+        // Wall by wall it goes with the last of them.
+        for w in 4..8 {
+            run(&mut s, "wall.delete", json!({"id": format!("w{w}")}));
+        }
+        assert_eq!(arch(&s).dormers.iter().map(|d| d.id.0).collect::<Vec<_>>(), [0]);
+    }
+
+    #[test]
+    fn a_waiting_dormer_moves_with_the_house() {
+        let mut s = house();
+        run(&mut s, "dormer", json!({"at": [6.0, 0.8]}));
+        run(&mut s, "roof.edit", json!({"id": "r0", "pitchRise": 0.3}));
+        assert_eq!(built(&s), [false]);
+        let all = handles(&s, 0, 4);
+        run(&mut s, "move", json!({"handles": all, "from": [0.0, 0.0], "to": [30.0, 0.0]}));
+        run(&mut s, "roof.edit", json!({"id": "r0", "pitchRise": 9}));
+        assert!(arch(&s).dormers[0].at.near(Vec2::new(36.0, 0.8), 1e-9));
+        assert_eq!(built(&s), [true]);
+    }
+
+    #[test]
+    fn a_level_goes_with_its_dormers() {
+        let mut s = house();
+        run(&mut s, "dormer", json!({"at": [6.0, 0.8]}));
+        run(&mut s, "level", json!({"above": 0, "name": "Up"}));
+        run(
+            &mut s,
+            "wall",
+            json!({"points": [[0.0, 0.0], [12.0, 0.0], [12.0, 8.0], [0.0, 8.0]], "closed": true, "thickness": 0.2, "exterior": true, "level": "Up"}),
+        );
+        run(&mut s, "roofauto", json!({"level": "Up", "style": "gable", "pitchRise": 9}));
+        run(&mut s, "dormer", json!({"at": [4.0, 0.8], "level": "Up"}));
+        let (before, up) = (arch(&s), arch(&s).levels.iter().find(|l| l.name == "Up").map(|l| l.index));
+        assert!(before.dormers.len() == 2 && Some(before.dormers[1].level) == up);
+        run(&mut s, "level.delete", json!({"level": "Up"}));
+        assert_eq!(arch(&s).dormers.iter().map(|d| d.id.0).collect::<Vec<_>>(), [0]);
+        run(&mut s, "undo", json!({}));
+        assert_eq!(arch(&s), before);
+    }
+
     #[test]
     fn one_command_puts_a_dormer_of_every_kind_on_the_roof() {
         for kind in DormerKind::ALL {

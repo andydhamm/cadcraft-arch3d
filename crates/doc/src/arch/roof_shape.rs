@@ -181,6 +181,8 @@ pub const FLAT_ROOF_FALL: f64 = 0.02;
 
 /// Most points a roof curve goes through.
 pub const MAX_ROOF_CURVE_POINTS: usize = 32;
+/// Most points of a plane's stored profile; the longest one a command makes has half as many.
+pub const MAX_ROOF_PROFILE_POINTS: usize = 512;
 
 impl RoofShape {
     /// Whether the roof has nothing but its walls' pitches and directives.
@@ -255,9 +257,11 @@ impl RoofProfile {
         z.is_finite().then_some(z)
     }
 
-    /// Whether the points can be a profile: two or more, finite, the distances rising.
+    /// Whether the points can be a profile: from two to [`MAX_ROOF_PROFILE_POINTS`], finite, the distances rising.
     pub fn is_valid(&self) -> bool {
-        self.points.len() >= 2 && self.points.iter().flatten().all(|v| v.is_finite()) && self.points.windows(2).all(|w| w[1][0] > w[0][0])
+        (2..=MAX_ROOF_PROFILE_POINTS).contains(&self.points.len())
+            && self.points.iter().flatten().all(|v| v.is_finite())
+            && self.points.windows(2).all(|w| w[1][0] > w[0][0])
     }
 }
 
@@ -270,7 +274,8 @@ pub enum PlanePart {
     Slope,
     /// One slope over the whole building, with an eave.
     Shed,
-    /// The end slope under a Dutch gable, or the small one of a half hip.
+    /// A slope that may reach its eave on part of it only: the end slope under a Dutch gable, the small one
+    /// of a half hip, and any slope of a roof whose walls have overhangs or eave heights of their own.
     Skirt,
     /// The deck of a flat roof.
     Deck,

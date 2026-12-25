@@ -463,6 +463,22 @@ mod tests {
         assert!(!dir.join("foo.svg").exists());
     }
 
+    /// `plain-roofs.dxf` was saved before roofs had styles, trim or dormers: an L-shaped house under an automatic
+    /// roof with one gable, and a roof plane drawn by hand. `plain-roofs-saved.dxf` is what the same version made of
+    /// it, opened and saved again; that has to stay the same byte for byte.
+    #[test]
+    fn a_drawing_from_before_roof_styles_is_saved_byte_for_byte() {
+        let old = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/roofs/plain-roofs.dxf");
+        let new = scratch_dir("plain-roofs").join("again.dxf");
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        assert_eq!(run(["run", old, "--save", new.to_str().unwrap()], &mut out, &mut err), 0, "{}", String::from_utf8_lossy(&err));
+        let old = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/roofs/plain-roofs-saved.dxf");
+        let (old, new) = (std::fs::read(old).unwrap(), std::fs::read(&new).unwrap());
+        let first = old.iter().zip(&new).position(|(a, b)| a != b);
+        assert!(old == new, "{} bytes became {}, the first change at {first:?}", old.len(), new.len());
+        assert!(cadcraft_io::read(&new, "again.dxf").unwrap().arch.roofs.len() == 2);
+    }
+
     #[test]
     fn commands_file_runs_entries_in_order_and_round_trips_more_than_sixty_entities() {
         let dir = scratch_dir("commands-file");

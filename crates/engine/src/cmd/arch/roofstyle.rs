@@ -4,11 +4,11 @@
 use cadcraft_arch::roof::{RoofError, build_roof};
 use cadcraft_doc::Drawing;
 use cadcraft_doc::arch::{
-    ArchId, ArchModel, GableTrim, Parapet, Roof, RoofDirective, RoofShape, RoofStyle, RoofTrim, TailEnd, roof_label, wall_label,
+    ArchId, ArchModel, GableTrim, Parapet, Roof, RoofDirective, RoofShape, RoofStyle, RoofTrim, TailEnd, Wall, roof_label, wall_label,
 };
 use serde_json::{Map, Value, json};
 
-use super::roofauto::refresh_auto_roofs;
+use super::roofauto::change_end;
 use crate::cmd::{CommandSpec, bad};
 use crate::{EngineError, Result, Session};
 
@@ -19,7 +19,7 @@ pub fn specs() -> Vec<CommandSpec> {
         ),
         CommandSpec::new("wall.roof", "Roof at Wall", run_wall_roof)
             .menu(&["Architecture", "Roof and Ceilings", "Roof at Wall"])
-            .params("{wall: \"w1\", roof: auto|hip|gable|valley|shed|dutchGable|halfHip, pitch?}"),
+            .params("{wall: \"w1\", roof?: auto|hip|gable|valley|shed|dutchGable|halfHip, pitch?, overhang?, eaveHeight?}"),
     ]
 }
 
@@ -96,6 +96,10 @@ pub(super) fn shape_params(cmd: &str, model: &ArchModel, p: &Value, shape: &Roof
     setting(cmd, p, "fall", &mut out.fall)?;
     if let Some(v) = p.get("through") {
         out.through = if v.is_null() { Vec::new() } else { through(cmd, v)? };
+        // New points come with their own height; a rise scales them.
+        if p.get("rise").is_none() {
+            out.rise = None;
+        }
     }
     // 0 takes the parapet away; a cap alone changes the one there is.
     let mut height = out.parapet.map(|w| w.height);
@@ -243,12 +247,37 @@ pub(super) fn replace_roof(doc: &mut Drawing, roof: Roof) {
     doc.touch_arch();
 }
 
-/// Run `wall.roof`: what the roof does over one wall. An automatic roof that cannot be made so is refused
-/// and nothing changes.
+/// A wall's own overhang and eave height as parameters give them: left out keeps one, null clears it.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct OwnEaves {
+    overhang: Option<Option<f64>>,
+    height: Option<Option<f64>>,
+}
+
+impl OwnEaves {
+    pub(super) fn apply(&self, wall: &mut Wall) {
+        wall.roof_overhang = self.overhang.unwrap_or(wall.roof_overhang);
+        wall.eave_height = self.height.unwrap_or(wall.eave_height);
+    }
+}
+
+/// `overhang` and `eaveHeight` (above the level's floor) of one wall in `p`.
+pub(super) fn own_eaves(cmd: &str, p: &Value) -> Result<OwnEaves> {
+    let read = |key: &str, lo: f64, hi: f64| -> Result<Option<Option<f64>>> {
+        let v = number(cmd, p, key)?;
+        if v.is_some_and(|v| !(lo..=hi).contains(&v)) {
+            return Err(bad(cmd, format!("a wall's `{key}` must be between {lo} and {hi}")));
+        }
+        Ok(p.get(key).map(|_| v))
+    };
+    Ok(OwnEaves { overhang: read("overhang", 0.0, 5.0)?, height: read("eaveHeight", 0.1, 50.0)? })
+}
+
+/// Run `wall.roof`: what the roof does over one wall.
 fn run_wall_roof(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "wall.roof";
     let obj = p.as_object().ok_or_else(|| bad(cmd, "parameters must be an object"))?;
-    if let Some(k) = obj.keys().find(|k| !["wall", "roof", "pitch"].contains(&k.as_str())) {
+    if let Some(k) = obj.keys().find(|k| !["wall", "roof", "pitch", "overhang", "eaveHeight"].contains(&k.as_str())) {
         return Err(bad(cmd, format!("unknown parameter `{k}`")));
     }
     let model = &s.doc()?.arch;
@@ -264,26 +293,19 @@ fn run_wall_roof(s: &mut Session, p: &Value) -> Result<Value> {
     if pitch.is_some_and(|v| v < 0.0) {
         return Err(bad(cmd, "`pitch` must be 0 or more"));
     }
-    if directive.is_none() && p.get("pitch").is_none() {
-        return Err(bad(cmd, "give `roof` or `pitch`"));
+    let eaves = own_eaves(cmd, p)?;
+    if obj.len() < 2 {
+        return Err(bad(cmd, "give `roof`, `pitch`, `overhang` or `eaveHeight`"));
     }
-    let mut trial = model.clone();
-    for w in trial.walls.iter_mut().filter(|w| w.id == id) {
+    let pitched = p.get("pitch").is_some();
+    let rebuilt = change_end(s, id, |w| {
         w.roof_directive = directive.unwrap_or(w.roof_directive);
-        if p.get("pitch").is_some() {
+        if pitched {
             w.roof_pitch = pitch;
         }
-    }
-    for roof in trial.roofs.iter().filter(|r| !r.manual && !r.hand_edited) {
-        if let Err(e @ RoofError::Shape(_)) = build_roof(&trial, roof.level, roof) {
-            return Err(refusal(e));
-        }
-    }
-    let doc = s.doc_mut()?;
-    doc.arch = trial;
-    let rebuilt = refresh_auto_roofs(doc);
-    doc.touch_arch();
-    let now = doc.arch.wall(id).map_or("auto", |w| w.roof_directive.key());
+        eaves.apply(w);
+    })?;
+    let now = s.doc()?.arch.wall(id).map_or("auto", |w| w.roof_directive.key());
     Ok(json!({ "wall": wall_label(id), "roof": now, "roofsRebuilt": rebuilt }))
 }
 
@@ -303,6 +325,46 @@ mod tests {
 
     fn roof(s: &Session) -> Roof {
         s.doc().unwrap().arch.roofs[0].clone()
+    }
+
+    /// With all four walls gables there is nothing for a roof to stand on: the last one is refused, by both
+    /// commands that set it.
+    #[test]
+    fn an_end_that_leaves_no_roof_is_refused() {
+        for (cmd, gable) in [("wall.roof", json!({"roof": "gable"})), ("wall.gable", json!({"gable": true}))] {
+            let mut s = house();
+            s.execute("roofauto", &json!({"overhang": 0.3, "pitchRise": 9})).unwrap();
+            s.execute("dormer", &json!({"at": [5.0, 0.8]})).unwrap();
+            for w in 0..4 {
+                let mut p = gable.clone();
+                p["wall"] = json!(format!("w{w}"));
+                let before = s.doc().unwrap().arch.clone();
+                let steps = s.state().unwrap().undo.len();
+                let r = s.execute(cmd, &p);
+                assert_eq!(r.is_ok(), w < 3, "{cmd} w{w}: {r:?}");
+                if w == 3 {
+                    assert_eq!(s.doc().unwrap().arch, before, "{cmd}");
+                    assert_eq!(s.state().unwrap().undo.len(), steps);
+                }
+            }
+            assert_eq!(s.doc().unwrap().arch.roofs.len(), 1);
+        }
+    }
+
+    #[test]
+    fn the_rise_of_a_roof_through_points_does_something() {
+        let mut s = house();
+        s.execute("roofauto", &json!({"style": "curved", "through": [[0.0, 0.0], [2.0, 1.5], [4.0, 1.8]]})).unwrap();
+        let crown = |s: &Session| {
+            let points = roof(s).planes[0].profile.clone().unwrap().points;
+            points.iter().map(|p| p[1]).fold(0.0, f64::max)
+        };
+        assert!((crown(&s) - 1.8).abs() < 1e-9);
+        s.execute("roof.edit", &json!({"id": "r0", "rise": 3.5})).unwrap();
+        assert!((crown(&s) - 3.5).abs() < 1e-9, "{}", crown(&s));
+        // Other points come with their own height.
+        s.execute("roof.edit", &json!({"id": "r0", "through": [[0.0, 0.0], [4.0, 1.2]]})).unwrap();
+        assert!((crown(&s) - 1.2).abs() < 1e-9);
     }
 
     #[test]
@@ -380,6 +442,30 @@ mod tests {
         assert_eq!((t.returns, t.tails, t.gable, t.gutters), (0.6, 0.6, GableTrim::Truss, true));
         let rows = s.execute("arch.inspect", &json!({"roofs": true})).unwrap();
         assert_eq!(rows["roofs"][0]["gableTrim"], "truss");
+    }
+
+    #[test]
+    fn a_wall_takes_its_own_overhang_and_eave_height() {
+        let mut s = house();
+        s.execute("roofauto", &json!({"overhang": 0.4, "walls": [{"wall": "w0", "directive": "auto", "overhang": 1.0}]})).unwrap();
+        let area = |s: &Session| roof(s).planes.iter().map(|p| p.projected_area).sum::<f64>();
+        assert!((area(&s) - 11.0 * (8.2 + 1.4)).abs() < 1e-6, "{}", area(&s));
+        s.execute("wall.roof", &json!({"wall": "w0", "overhang": null, "eaveHeight": 3.0})).unwrap();
+        assert!((area(&s) - 11.0 * 9.0).abs() < 1e-6, "{}", area(&s));
+        assert!(roof(&s).planes.iter().any(|p| p.eave_wall == Some(ArchId(0)) && (p.eave_z - 3.0).abs() < 1e-9));
+        let rows = s.execute("arch.inspect", &json!({"walls": true})).unwrap();
+        assert_eq!((&rows["walls"][0]["eaveHeight"], &rows["walls"][0]["roofOverhang"]), (&json!(3.0), &Value::Null));
+        // A rebuild keeps it, and null gives the plain roof back.
+        s.execute("wall.edit", &json!({"id": "w2", "thickness": 0.2})).unwrap();
+        assert!(roof(&s).planes.iter().any(|p| (p.eave_z - 3.0).abs() < 1e-9));
+        s.execute("wall.roof", &json!({"wall": "w0", "eaveHeight": null})).unwrap();
+        assert!(roof(&s).planes.iter().all(|p| p.part == Default::default()));
+        let before = s.doc().unwrap().arch.clone();
+        for bad in [json!({"wall": "w0", "overhang": -1.0}), json!({"wall": "w0", "overhang": 9.0}), json!({"wall": "w0", "eaveHeight": "x"})] {
+            assert!(s.execute("wall.roof", &bad).is_err(), "{bad}");
+            assert_eq!(s.doc().unwrap().arch, before);
+        }
+        assert!(s.execute("roofauto", &json!({"walls": [{"wall": "w0", "eaveHeight": -2.0}]})).is_err());
     }
 
     #[test]

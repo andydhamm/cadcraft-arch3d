@@ -2,6 +2,7 @@
 
 use crate::mesh::Mesh;
 use crate::roof::underside_z;
+use crate::wall_wedge::Wedge;
 
 use cadcraft_arch::join::WallShape;
 use cadcraft_doc::ArchId;
@@ -14,6 +15,13 @@ const HOLE_INSET: f64 = 1e-3;
 /// Small offset added to the gable wall top so it extends slightly above the roof
 /// underside, ensuring the wall is probeable at the ridge.
 const GABLE_TOP_OFFSET: f64 = 1e-4;
+
+/// A wall ends this far under the top of a roof it reaches into (metres).
+const UNDER_THE_TOP: f64 = 5e-3;
+
+/// How far beside a place the heights on both sides of a step are taken, and the least step (metres).
+const STEP_PROBE: f64 = 1e-4;
+const STEP: f64 = 0.01;
 
 /// A roof plane clipping the top of a wall.
 ///
@@ -42,6 +50,13 @@ pub struct WallProfile {
     pub outer: Vec<Vec2>,
     /// Holes in the profile (CW).
     pub holes: Vec<Vec<Vec2>>,
+}
+
+impl WallProfile {
+    /// A profile without holes.
+    pub(crate) fn of(outer: Vec<Vec2>) -> WallProfile {
+        WallProfile { outer, holes: Vec::new() }
+    }
 }
 
 /// Extrude a wall shape into a 3D mesh prism.
@@ -181,6 +196,16 @@ fn arched_notch(outer: &mut Vec<Vec2>, o: &Opening) {
     // Up its left side, over the arch and down its right.
     let path = std::iter::once(left).chain(hole.iter().skip(2).rev().copied()).chain(std::iter::once(right));
     outer.splice(at + 1..at + 1, path);
+}
+
+/// Whether the rough head of `op` stays under the top of `outer`, a wall `len` long. One that reaches it is no
+/// notch: `wall_cuts` opens the wall there.
+fn head_inside(op: &Opening, outer: &[Vec2], len: f64) -> bool {
+    let allowance = cadcraft_arch::opening::cut_allowance(op);
+    let (half, head) = ((op.width + allowance) / 2.0, op.sill + op.height + allowance);
+    let (u0, u1) = ((op.offset - half).max(0.0) + 1e-6, (op.offset + half).min(len) - 1e-6);
+    let under = |u: f64| point_in_polygon(outer, Vec2::new(u, head + HOLE_INSET));
+    under(u0) && under(u1) && !outer.iter().any(|p| p.y > 1e-9 && p.y <= head && p.x > u0 && p.x < u1)
 }
 
 fn bottom_door_notches(openings: &[&Opening], base: f64, len: f64) -> Vec<(f64, f64, f64)> {
@@ -360,7 +385,8 @@ pub fn elevation_profile(
     // bottom, so the profile's `v` is the sill itself whatever the absolute elevation `base` is.
     // Subtracting `base` here put the hole `base` too low on every level not at elevation 0.
     let base = 0.0;
-    let notches = bottom_door_notches(openings, base, len);
+    let below_top: Vec<&Opening> = openings.iter().copied().filter(|op| head_inside(op, &outer, len)).collect();
+    let notches = bottom_door_notches(&below_top, base, len);
     let mut outer = if notches.is_empty() { outer } else { outer_with_bottom_door_notches(&outer, len, &notches) };
     openings.iter().filter(|o| arched_to_floor(o)).for_each(|o| arched_notch(&mut outer, o));
     let door_holes: Vec<&Opening> = openings
@@ -395,16 +421,18 @@ pub fn extrude_wall_profile(shape: &WallShape, profile: WallProfile, base: f64, 
     }
     let wall = Wall { start: shape.centre.0, end: shape.centre.1, thickness: thickness, ..Default::default() };
 
-    // Fast path only for a true axis-aligned rectangle: 4 points, both bottom vertices at
-    // v = 0, and both top vertices at the same v.  Any other shape (sloped quad, pentagon,
+    // Fast path only for a true axis-aligned rectangle over the whole wall: 4 points, both bottom
+    // vertices at v = 0 at the wall's ends, and both top vertices at the same v.  Any other shape (sloped quad, pentagon,
     // …) goes through the general `profile_prism` path.
     let is_rect = profile.outer.len() == 4
         && profile.outer[0].y.abs() < 1e-9
         && profile.outer[1].y.abs() < 1e-9
+        && profile.outer[0].x < 1e-9
+        && profile.outer[1].x > len - 1e-9
         && (profile.outer[2].y - profile.outer[3].y).abs() < 1e-9;
 
     if is_rect && profile.holes.is_empty() {
-        let height = profile.outer[1].y;
+        let height = profile.outer[2].y;
         let mut mesh = Mesh::new(material, shape.id);
         mesh.level_elevation = base;
         mesh.push_prism(&shape.polygon, base, base + height);
@@ -412,6 +440,25 @@ pub fn extrude_wall_profile(shape: &WallShape, profile: WallProfile, base: f64, 
     } else {
         profile_prism(&profile.outer, &profile.holes, &wall, base, material, shape.id)
     }
+}
+
+/// The wall `profile` stands for with the `openings` that reach its edges cut out of it, extruded: every piece
+/// they leave in one mesh. `None` when they take the whole wall. `roof_top` is the wall's top under a roof.
+pub(crate) fn solid(
+    shape: &WallShape,
+    profile: WallProfile,
+    openings: &[&Opening],
+    base: f64,
+    (wall, roof_top): (&Wall, Option<&[Vec2]>),
+) -> Option<Mesh> {
+    let made = crate::wall_cuts::pieces(profile, openings, roof_top).into_iter().filter_map(|piece| match roof_top {
+        Some(_) => extrude_profile_slab(shape, &piece, base, wall, "wall"),
+        None => extrude_wall_profile(shape, piece, base, "wall"),
+    });
+    made.reduce(|mut all, piece| {
+        all.append(&piece);
+        all
+    })
 }
 
 /// `points` (sorted by `u`) as the top of a wall `len` long: from end to end, without the points that
@@ -468,41 +515,51 @@ pub fn roof_top_polyline_in(model: &ArchModel, fp: Option<&cadcraft_arch::roof::
 
     let out = outward_direction(model, wall, &edges)?;
     // One slope over the whole building rises towards the outside of its high wall: there the outer
-    // face says how high the wall goes, and the wall's inner edge ends inside the roof's thickness.
+    // face says how high the wall goes, and the wall's inner edge ends inside the roof's thickness,
+    // or just under its top where the roof is too thin for that.
     let single = |plane: &cadcraft_doc::arch::RoofPlane| matches!(plane.part, PlanePart::Shed | PlanePart::Deck);
 
     // Sample both wall faces and keep the lowest covering roof underside. At an
     // eave, the outer face remains at eave height, preventing the higher roof
     // over the inner face from stretching the wall into the roof.
-    let mut points: Vec<Vec2> = Vec::new();
-    for u in top_stations(model, wall, (dir, out), len) {
+    let height = |u: f64| -> Option<f64> {
         let mut z_best = f64::INFINITY;
         let mut covered = false;
         for side in [-1.0, 1.0] {
             let p = wall.start + dir * u + out * (wall.thickness / 2.0) * side;
-            for roof in &model.roofs {
-                if !crate::wall_reaches_level(wall, roof.level) {
-                    continue;
-                }
-                for plane in roof.planes.iter().filter(|q| side > 0.0 || !single(q)) {
+            for roof in model.roofs.iter().filter(|r| crate::wall_reaches_level(wall, r.level)) {
+                for plane in &roof.planes {
                     if let Some(z) = covering_underside(plane, p) {
-                        z_best = z_best.min(z);
-                        covered = true;
+                        let inside = if side < 0.0 && single(plane) { plane.thickness * plane.slope.hypot(1.0) - UNDER_THE_TOP } else { 0.0 };
+                        z_best = z_best.min(z + inside.max(0.0));
+                        covered = covered || side > 0.0 || !single(plane);
                     }
                 }
             }
         }
-        let v = z_best - base;
-        if covered && v.is_finite() {
-            points.push(Vec2::new(u, v));
+        (covered && z_best.is_finite()).then_some(z_best - base)
+    };
+    // The height just beside `u`, carried on to it.
+    let beside = |u: f64, step: f64| {
+        let (near, far) = (u + step, u + 2.0 * step);
+        if !(0.0..=len).contains(&far) {
+            return None;
+        }
+        Some(2.0 * height(near)? - height(far)?)
+    };
+    let mut points: Vec<Vec2> = Vec::new();
+    for u in top_stations(model, wall, (dir, out), len) {
+        let Some(v) = height(u) else { continue };
+        // Where a high plane ends over a low one the wall's top has a step.
+        match (beside(u, -STEP_PROBE), beside(u, STEP_PROBE)) {
+            (Some(left), Some(right)) if (left - right).abs() > STEP => points.extend([Vec2::new(u, left), Vec2::new(u, right)]),
+            _ => points.push(Vec2::new(u, v)),
         }
     }
-
     if points.is_empty() {
         return None;
     }
 
-    points.sort_by(|a, b| a.x.partial_cmp(&b.x).unwrap_or(std::cmp::Ordering::Equal));
     let result = whole_top(&points, len);
 
     // Return `None` if the top is unchanged (eave wall).
@@ -510,7 +567,14 @@ pub fn roof_top_polyline_in(model: &ArchModel, fp: Option<&cadcraft_arch::roof::
     if result.iter().any(|p| (p.y - top_v).abs() > 1e-9) { Some(result) } else { None }
 }
 
-/// The unit direction from the wall's middle to its outer side: towards the middle of its footprint
+/// The wedges between the wall's `top` ([`roof_top_polyline_in`]) and a roof rising towards the outside.
+pub(crate) fn wedges_in(model: &ArchModel, fp: Option<&cadcraft_arch::roof::Footprint>, wall: &Wall, base: f64, top: Option<&[Vec2]>) -> Vec<Wedge> {
+    let edges: Vec<_> = fp.into_iter().flat_map(|f| &f.edges).filter(|e| e.wall == wall.id).collect();
+    let Some(top) = top.filter(|_| !edges.is_empty() && wall.length() > 1e-9) else { return Vec::new() };
+    outward_direction(model, wall, &edges).map_or_else(Vec::new, |out| crate::wall_wedge::wedges(model, wall, base, (top, out)))
+}
+
+/// The unit normal of the wall towards its outer side: towards the middle of its footprint
 /// `edges`, or towards the roof's middle when the edges lie on the wall's own centre line.
 fn outward_direction(model: &ArchModel, wall: &Wall, edges: &[&cadcraft_arch::roof::FootprintEdge]) -> Option<Vec2> {
     // Midpoint of the footprint edges: average of all `a`/`b` points.
@@ -548,7 +612,14 @@ fn outward_direction(model: &ArchModel, wall: &Wall, edges: &[&cadcraft_arch::ro
             return None;
         }
     }
-    Some(Vec2::new(out_vec.x / out_len, out_vec.y / out_len))
+    // The footprint's edge can be off the middle of its wall along it, at a corner that turns inwards: only the
+    // side it lies on counts.
+    let normal = (wall.end - wall.start).normalized().perp();
+    let side = normal.dot(out_vec);
+    if side.abs() < 1e-9 * out_len {
+        return Some(out_vec / out_len);
+    }
+    Some(if side > 0.0 { normal } else { -normal })
 }
 
 /// The distances along the wall where its top can change: both ends and every roof plane corner
@@ -569,13 +640,12 @@ fn top_stations(model: &ArchModel, wall: &Wall, (dir, out): (Vec2, Vec2), len: f
                 }
             }
         }
-        // The small slope of a half hip crosses the wall's faces away from every corner.
-        if roof.planes.iter().any(|p| p.part == PlanePart::Skirt) {
-            for side in [-0.5, 0.5] {
-                let face = wall.start + out * (wall.thickness * side);
-                let rings = roof.planes.iter().filter(|p| p.is_covering());
-                us.extend(rings.flat_map(|p| face_crossings(&p.ring, face, dir)).filter(|u| (0.0..=len).contains(u)));
-            }
+        // The border of a plane can cross the wall's faces away from every corner: the small slope of a half
+        // hip, a hip over a corner that turns inwards, a ridge that runs askew.
+        for side in [-0.5, 0.5] {
+            let face = wall.start + out * (wall.thickness * side);
+            let rings = roof.planes.iter().filter(|p| p.is_covering());
+            us.extend(rings.flat_map(|p| face_crossings(&p.ring, face, dir)).filter(|u| (0.0..=len).contains(u)));
         }
     }
     us.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
@@ -611,10 +681,10 @@ fn covering_underside(plane: &cadcraft_doc::arch::RoofPlane, p: Vec2) -> Option<
     if plane.part != PlanePart::Slope {
         return cadcraft_arch::ceiling::underside_z_of(plane, p);
     }
-    // Preserve the wall clip's segment-distance behaviour for either
-    // base-edge orientation, while sharing the roof's overhang correction.
-    let outline_z = underside_z(plane, plane.eave_z, a);
-    let z_plane = outline_z + plane.slope * point_to_line_dist(p, a, b);
+    // A plane drawn by hand can have its base edge either way round. The slope goes on past the ends of its
+    // eave, beside a corner that turns inwards: the distance is from the line.
+    let off = (b - a).cross(p - a).abs() / edge_len;
+    let z_plane = underside_z(plane, plane.eave_z, a) + plane.slope * off;
     z_plane.is_finite().then_some(z_plane)
 }
 

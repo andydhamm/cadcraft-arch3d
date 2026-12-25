@@ -64,7 +64,6 @@ fn upper_mesh(i: &WallIn, floor: f64, base: f64, top: f64, upper: &str) -> Optio
     let clipped = segment_openings(i, base - floor, top - floor);
     let refs: Vec<&Opening> = clipped.iter().collect();
     let profile = crate::walls::elevation_profile(&shape, &i.wall, base, top, i.clip.as_ref(), i.roof_top.as_deref(), &refs)?;
-    // Not `extrude_wall_profile`: its rectangle fast path is left as it was for ordinary walls.
     let frame = cadcraft_doc::arch::Wall { start: shape.centre.0, end: shape.centre.1, thickness, ..Default::default() };
     crate::walls::profile_prism(&profile.outer, &profile.holes, &frame, base, upper, shape.id)
 }
@@ -82,6 +81,7 @@ pub(crate) fn wall_meshes(i: &WallIn) -> Option<Vec<Mesh>> {
 
     let Some(split) = split else {
         let mut mesh = wall_base_mesh_span(i, i.span?)?;
+        crate::wall_wedge::push(&mut mesh, &i.wedges);
         mesh.material = "glass-wall".to_string();
         return Some(vec![mesh]);
     };
@@ -106,7 +106,8 @@ pub(crate) fn wall_meshes(i: &WallIn) -> Option<Vec<Mesh>> {
     }
 
     let upper = if is_glass_type(&split.upper) { "glass-wall" } else { "wall" };
-    if let Some(mesh) = upper_mesh(i, base, lower_top, top, upper) {
+    if let Some(mut mesh) = upper_mesh(i, base, lower_top, top, upper) {
+        crate::wall_wedge::push(&mut mesh, &i.wedges);
         out.push(mesh);
     }
     if out.is_empty() { None } else { Some(out) }

@@ -43,8 +43,12 @@ fn eaves(roof: &Roof) -> Vec<Eave<'_>> {
     let slopes = roof.planes.iter().filter(|p| matches!(p.part, PlanePart::Slope | PlanePart::Shed | PlanePart::Skirt));
     let straight = slopes.filter(|p| p.profile.as_ref().is_none_or(|f| !f.smooth) && p.slope.is_finite());
     straight
-        .filter_map(|plane| {
-            let [x0, y0, x1, y1] = plane.base_edge;
+        .flat_map(|plane| {
+            let whole = matches!(plane.part, PlanePart::Slope);
+            let edges = if whole { vec![plane.base_edge] } else { cadcraft_arch::roof_parts::eave_stretches(plane) };
+            edges.into_iter().map(move |edge| (plane, edge))
+        })
+        .filter_map(|(plane, [x0, y0, x1, y1])| {
             let (a, b) = (Vec2::new(x0, y0), Vec2::new(x1, y1));
             let along = (b - a).normalized();
             let corner = |p: Vec2| plane.ring.iter().any(|q| q.near(p, 1e-6));

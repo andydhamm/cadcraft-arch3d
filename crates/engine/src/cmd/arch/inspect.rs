@@ -275,6 +275,11 @@ fn wall_row(d: &Drawing, w: &cadcraft_doc::arch::Wall, ring: Option<&Vec<Vec2>>,
             other => other.key(),
         };
         obj.insert("roof".to_string(), json!(roof));
+        for (key, own) in [("roofPitch", w.roof_pitch), ("roofOverhang", w.roof_overhang), ("eaveHeight", w.eave_height)] {
+            if let Some(v) = own {
+                obj.insert(key.to_string(), json!(v));
+            }
+        }
         obj.insert("topLevel".to_string(), w.top_level.map(|idx| json!(idx)).unwrap_or(Value::Null));
         insert_wall_heights(&d.arch, w, &mut obj);
     }

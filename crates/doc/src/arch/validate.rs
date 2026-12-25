@@ -43,6 +43,7 @@ impl ArchModel {
         let mut messages = self.validate_framing();
         self.repair_trim(&mut messages);
         self.repair_look(&mut messages);
+        self.repair_roof_curves(&mut messages);
         self.check_walls(&mut messages);
         self.check_openings(&mut messages);
         self.repair_floor_heights(&mut messages);
@@ -316,9 +317,6 @@ impl ArchModel {
                 if !p.slope.is_finite() || !p.projected_area.is_finite() || !p.thickness.is_finite() || !p.overhang.is_finite() {
                     messages.push(format!("{}: plane {} has non-finite value", id, i));
                 }
-                if p.profile.as_ref().is_some_and(|f| !f.is_valid()) {
-                    messages.push(format!("{}: plane {} has an unusable profile", id, i));
-                }
             }
 
             for (i, e) in r.edges.iter().enumerate() {
@@ -330,6 +328,18 @@ impl ArchModel {
 
         for id in repeated(self.roofs.iter().map(|x| x.id)) {
             messages.push(format!("duplicate roof id {}", id));
+        }
+    }
+
+    /// A plane with a curve that cannot be used, or one with too many points, goes on straight.
+    fn repair_roof_curves(&mut self, messages: &mut Vec<String>) {
+        for r in &mut self.roofs {
+            for (i, p) in r.planes.iter_mut().enumerate() {
+                if p.profile.as_ref().is_some_and(|f| !f.is_valid()) {
+                    messages.push(format!("roof {}: plane {} had an unusable profile, taken off", r.id, i));
+                    p.profile = None;
+                }
+            }
         }
     }
 

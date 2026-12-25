@@ -35,7 +35,7 @@ use cadcraft_geom::{Vec2, Vec3};
 
 use crate::mesh::{Bounds3, Mesh};
 use crate::probe::part_of;
-use crate::walls::{RoofClip, elevation_profile, extrude_profile_slab, extrude_wall_profile, roof_top_polyline_in};
+use crate::walls::{RoofClip, elevation_profile, roof_top_polyline_in};
 use crate::{
     Scene3d, casework, fill_materials, find_roof_clip, fixture, floors, furnishing, level_for, light, mesh_is_finite, opening_span, openings,
     railing, raw_wall_mesh, site, stairs, wall_drop, wall_span, walls, well_holes_for,
@@ -461,6 +461,8 @@ pub(crate) struct WallIn {
     pub(crate) openings: Vec<Opening>,
     pub(crate) clip: Option<RoofClip>,
     pub(crate) roof_top: Option<Vec<Vec2>>,
+    /// What the wall has over that top, under a roof rising towards the outside.
+    pub(crate) wedges: Vec<crate::wall_wedge::Wedge>,
     /// Phase 16: the part of the wall rising to a vaulted ceiling over its room, if any.
     pub(crate) rise: Option<crate::wall_rise::RiseIn>,
     pub(crate) paints: Vec<(String, Paint)>,
@@ -793,6 +795,7 @@ impl Sections {
                     openings: Vec::new(),
                     clip: None,
                     roof_top: None,
+                    wedges: Vec::new(),
                     rise: None,
                     paints,
                     flight_cuts: Vec::new(),
@@ -820,6 +823,7 @@ impl Sections {
                             }
                         });
                         input.roof_top = roof_top_polyline_in(&straight, fp.as_ref(), wall, base, top);
+                        input.wedges = walls::wedges_in(&straight, fp.as_ref(), wall, base, input.roof_top.as_deref());
                     }
                 }
                 input.rise = crate::wall_rise::rise_input(model, wall, input.shape.as_ref(), span, input.roof_top.is_some());
@@ -834,7 +838,8 @@ impl Sections {
             }
             if let Some(twin) = crate::bend::twin(&i.wall) {
                 let shape = crate::bend::twin_shape(&twin);
-                let straight = WallIn { wall: twin, shape, clip: None, roof_top: None, rise: None, flight_cuts: Vec::new(), ..i.clone() };
+                let straight =
+                    WallIn { wall: twin, shape, clip: None, roof_top: None, wedges: Vec::new(), rise: None, flight_cuts: Vec::new(), ..i.clone() };
                 return painted(model, wall_mesh(&straight)).into_iter().map(|m| crate::bend::bend(&i.wall, i.shape.as_ref(), m)).collect();
             }
             let mut out = wall_mesh(i);
@@ -1445,9 +1450,12 @@ fn wall_mesh(i: &WallIn) -> Vec<Mesh> {
     if let Some(m) = crate::wall_glass::wall_meshes(i) {
         return m;
     }
-    let Some(mut mesh) = wall_base_mesh(i) else {
+    // Openings can take all of the wall under its wedges.
+    let bare = || i.span.filter(|_| !i.wedges.is_empty()).map(|(base, _)| Mesh { level_elevation: base, ..Mesh::new("wall", i.wall.id) });
+    let Some(mut mesh) = wall_base_mesh(i).or_else(bare) else {
         return Vec::new();
     };
+    crate::wall_wedge::push(&mut mesh, &i.wedges);
     // The niche's back block becomes part of the wall mesh, so finishes and paints split it too.
     if let Some(span) = i.span {
         crate::niche::add_back_blocks(&mut mesh, &i.wall, &i.openings, span);
@@ -1480,13 +1488,10 @@ pub(crate) fn wall_base_mesh_span(i: &WallIn, span: (f64, f64)) -> Option<Mesh> 
     let mesh = if !plain || (deep.is_none() && i.shape.is_some()) {
         let shape = i.shape.as_ref()?;
         let mut profile = elevation_profile(shape, &i.wall, base, top, i.clip.as_ref(), i.roof_top.as_deref(), &openings)?;
+        let reaching = crate::wall_cuts::reaching(&profile, &openings, i.roof_top.as_deref());
         crate::flight_cut::apply(&mut profile, &i.flight_cuts, base);
         wall_drop::apply(&mut profile, &i.floor);
-        if i.roof_top.is_some() {
-            extrude_profile_slab(shape, &profile, base, &i.wall, "wall")
-        } else {
-            extrude_wall_profile(shape, profile, base, "wall")
-        }
+        walls::solid(shape, profile, &reaching, base, (&i.wall, i.roof_top.as_deref()))
     } else {
         match &i.shape {
             Some(shape) => walls::extrude_wall(shape, top - bottom, bottom, "wall"),
