@@ -6555,7 +6555,43 @@ mod tests {
         assert!(g.done.is_none(), "night drops the still");
     }
 
+    #[test]
+    fn a_scene_the_card_has_no_room_for_leaves_word_and_the_next_one_draws() {
+        let Some((device, queue)) = test_device() else { return };
+        let most = usize::try_from(device.limits().max_buffer_size.min(1 << 28)).unwrap_or(0);
+        if device.limits().max_buffer_size > 1 << 28 {
+            return;
+        }
+        let size = (64u32, 48u32);
+        let mut rig = Rig::new(device, queue, size);
+        let mut pane = Pane3d::new();
+        pane.available = true;
+        assert!(pane.sync(1, Some(&house())));
+        let whole = callback_for(&pane, size);
+        let mut big = cadcraft_render3d::Mesh::new("terrain", cadcraft_doc::ArchId(0));
+        big.positions = vec![[0.0; 3]; most / 32 + 1];
+        big.indices = vec![0, 1, 2];
+        let scene = cadcraft_render3d::Scene3d { meshes: vec![big], ..Default::default() };
+        rig.frame(&Pane3dCallback { scene: Arc::new(scene), key: whole.key ^ 1, ..callback_for(&pane, size) });
+        let why = lock_final(&pane.finalize).view_error.clone();
+        assert!(why.is_some_and(|w| w.contains("too big") && w.contains("1 x terrain")));
+        rig.frame(&whole);
+        assert_eq!(lock_final(&pane.finalize).view_error, None);
+        let px = rig.pixels();
+        assert!(px.chunks_exact(4).any(|p| p != &px[..4]), "the house is drawn again");
+    }
+
     use egui_kittest::kittest::Queryable;
+
+    #[test]
+    fn why_the_scene_is_not_in_the_view_is_written_over_it() {
+        let mut h = narrow_harness(900.0);
+        assert!(h.query_by_label_contains("too big").is_none());
+        lock_final(&h.state().finalize).view_error = Some("the scene is too big for this graphics card".into());
+        h.run();
+        let words = h.get_by_label_contains("too big").rect();
+        assert!(h.state().last_rect.is_some_and(|r| r.contains_rect(words)), "{words:?}");
+    }
 
     /// The house pane in a kittest harness drawing the real pane UI. The accessibility check is
     /// off: the sun's date and time entries (phase 9) have no accessible name yet.
