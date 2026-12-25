@@ -846,10 +846,9 @@ impl Sections {
             if let Some(rise) = &i.rise {
                 out.extend(crate::wall_rise::rise_meshes(&i.wall, rise));
             }
+            let skin = i.cast.as_ref().zip(i.span).map(|(cast, span)| crate::cast::meshes(i.wall.id, span.0, cast, &out));
             let mut out = painted(model, out);
-            if let (Some(cast), Some(span)) = (&i.cast, i.span) {
-                out.extend(crate::cast::meshes(i.wall.id, span.0, cast));
-            }
+            out.extend(skin.into_iter().flatten());
             out
         });
 

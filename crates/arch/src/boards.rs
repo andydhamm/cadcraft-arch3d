@@ -66,7 +66,7 @@ impl Patch {
 }
 
 /// The height at `u` of the piece of `line` (left to right) that runs over `mid`; level past its ends.
-fn height_on(line: &[Vec2], mid: f64, u: f64) -> Option<f64> {
+pub fn height_on(line: &[Vec2], mid: f64, u: f64) -> Option<f64> {
     let run = line.windows(2).find(|w| w[0].x <= mid && mid <= w[1].x && w[1].x - w[0].x > 1e-12);
     match run {
         Some(w) => Some(w[0].y + (w[1].y - w[0].y) * (u - w[0].x) / (w[1].x - w[0].x)),

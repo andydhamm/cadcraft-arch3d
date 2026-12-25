@@ -4,7 +4,7 @@
 use cadcraft_doc::arch::{ArchId, ArchModel, CastFace, CastForm, Side, Wall};
 use cadcraft_geom::Vec2;
 
-use crate::boards::{Face, Hole, Patch, between_lines, openings_on, outlines};
+use crate::boards::{Face, Hole, Patch, Span, between_lines, openings_on, outlines};
 use crate::join::WallShape;
 use crate::molding_runs::wall_z_span;
 
@@ -38,22 +38,91 @@ impl Plate {
         Plate { patch, outline, ..Plate::new(patch, depth) }
     }
 
-    /// What `openings` leave of the rectangle `r`, close along their curved heads.
-    fn cut(r: Patch, openings: &[Hole], depth: (f64, f64)) -> Vec<Plate> {
-        let mut out: Vec<Plate> = r.minus(&Hole::patches(openings)).into_iter().map(|r| Plate::new(r, depth)).collect();
+    /// What `openings` leave of the rectangle `r` under the line `top`, close along their curved heads, with the
+    /// `ties` (and the radius of their holes) that find room in it.
+    fn cut(r: Patch, (ties, radius): (&[Vec2], f64), openings: &[Hole], top: &[Vec2], depth: (f64, f64)) -> Vec<Plate> {
+        let bend = |spans: &[Span]| outlines(spans).into_iter().map(move |o| Plate::bent(o, depth)).collect::<Vec<_>>();
+        let mut out: Vec<Plate> = Vec::new();
+        for q in r.minus(&Hole::patches(openings)) {
+            let clear = |p: &&Vec2| p.x - radius > q.u0 && p.x + radius < q.u1 && p.y - radius > q.z0 && p.y + radius < q.z1;
+            let whole = Plate { holes: ties.iter().filter(clear).copied().collect(), ..Plate::new(q, depth) };
+            let spans = between_lines(q, &[], top);
+            let full = |s: &Span| s.top.0.min(s.top.1) > q.z1 - 1e-6;
+            if top.is_empty() || (spans.iter().all(full) && spans.iter().map(|s| s.u.1 - s.u.0).sum::<f64>() > q.u1 - q.u0 - 1e-5) {
+                out.push(whole);
+                continue;
+            }
+            for cell in one_hole_each(whole) {
+                for mut p in bend(&between_lines(cell.patch, &[], top)) {
+                    let inside =
+                        |c: &&Vec2| (0..12).all(|k| cadcraft_geom::point_in_polygon(&p.outline, Vec2::polar(**c, radius, f64::from(k) * 0.5236)));
+                    p.holes = cell.holes.iter().filter(inside).copied().collect();
+                    out.push(p);
+                }
+            }
+        }
         for (part, hole) in Hole::corners(r, openings) {
-            out.extend(outlines(&between_lines(part, &hole.head, &[])).into_iter().map(|o| Plate::bent(o, depth)));
+            out.extend(bend(&between_lines(part, &hole.head, top)));
         }
         out
     }
+}
+
+/// `p` cut halfway between its holes until each piece has one at most.
+pub fn one_hole_each(p: Plate) -> Vec<Plate> {
+    let mut out = Vec::new();
+    let mut todo = vec![p];
+    while let Some(p) = todo.pop() {
+        let first = p.holes.first().copied();
+        let off = |v: &&Vec2| first.is_some_and(|f| (v.x - f.x).abs().max((v.y - f.y).abs()) > 1e-6);
+        let (Some(first), Some(next)) = (first, p.holes.iter().find(off).copied()) else {
+            out.push(p);
+            continue;
+        };
+        let (q, mid) = (p.patch, first.mid(next));
+        let (low, high): (Patch, Patch) = if (first.x - next.x).abs() > (first.y - next.y).abs() {
+            (Patch { u1: mid.x, ..q }, Patch { u0: mid.x, ..q })
+        } else {
+            (Patch { z1: mid.y, ..q }, Patch { z0: mid.y, ..q })
+        };
+        for r in [low, high] {
+            let within = |h: &&Vec2| h.x > r.u0 && h.x < r.u1 && h.y > r.z0 && h.y < r.z1;
+            todo.push(Plate { holes: p.holes.iter().filter(within).copied().collect(), ..Plate::new(r, p.depth) });
+        }
+    }
+    out
 }
 
 /// The plates of one face of a wall.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CastSide {
     pub face: Face,
+    /// The plates up to a level top.
     pub plates: Vec<Plate>,
     pub hole: f64,
+    /// Which face of the wall it is; `None` for a free end or a step in its thickness.
+    pub side: Option<Side>,
+    form: CastFace,
+    wall: ArchId,
+    whole: Patch,
+    openings: Vec<Hole>,
+}
+
+impl CastSide {
+    /// The plates under `top`, the line along the face the wall really goes up to. The panels go on over the level
+    /// top in the same steps.
+    pub fn under(&self, top: &[Vec2]) -> Vec<Plate> {
+        let level = top.iter().all(|p| (p.y - self.whole.z1).abs() < 1e-3);
+        if level { self.plates.clone() } else { self.laid(top) }
+    }
+
+    fn laid(&self, top: &[Vec2]) -> Vec<Plate> {
+        if self.side.is_some() {
+            return plates(self, top);
+        }
+        let high = top.iter().map(|p| p.y).fold(self.whole.z1, f64::max);
+        Plate::cut(Patch { z1: high, ..self.whole }, (&[], 0.0), &[], top, (0.0, SKIN + self.form.depth))
+    }
 }
 
 /// Everything the cast skin of one wall is built from.
@@ -125,7 +194,13 @@ pub fn cast_wall(model: &ArchModel, w: &Wall, shape: &WallShape) -> Option<CastW
     let mut out = CastWall { material: c.material.clone(), ..Default::default() };
     let depth = SKIN + c.depth;
     let mut steps = Vec::new();
-    let plain = |face: Face, wide: f64| CastSide { face, plates: vec![Plate::new(Patch::new(0.0, wide, foot, top), (0.0, depth))], hole: 0.0 };
+    let made = |face: Face, side: Option<Side>, wide: f64, openings: Vec<Hole>| {
+        let (whole, hole) = (Patch::new(0.0, wide, foot, top), if side.is_some() { c.tie_diameter / 2.0 } else { 0.0 });
+        let mut out = CastSide { face, hole, side, form: c.clone(), wall: w.id, whole, openings, ..Default::default() };
+        out.plates = out.laid(&[]);
+        out
+    };
+    let plain = |face: Face, wide: f64| made(face, None, wide, Vec::new());
     for side in [Side::Right, Side::Left].into_iter().filter(|s| cast_on(w, *s).is_some()) {
         let Some((lo, hi)) = reach(w, shape, side) else { continue };
         let out_of = if side == Side::Left { dir.perp() } else { -dir.perp() };
@@ -145,8 +220,7 @@ pub fn cast_wall(model: &ArchModel, w: &Wall, shape: &WallShape) -> Option<CastW
             }
         }
         let holes = openings_on(model, w, side, face.a, dir);
-        let plates = plates(c, w.id, Patch::new(0.0, hi - lo, foot, top), &holes);
-        out.sides.push(CastSide { face, plates, hole: c.tie_diameter / 2.0 });
+        out.sides.push(made(face, Some(side), hi - lo, holes));
     }
     out.sides.extend(steps);
     // A free end is cast like the faces, across both skins.
@@ -203,16 +277,34 @@ fn sized(c: &CastFace, long: f64, high: f64) -> CastFace {
     c
 }
 
-fn plates(c: &CastFace, id: ArchId, whole: Patch, openings: &[Hole]) -> Vec<Plate> {
-    let c = &sized(c, whole.u1 - whole.u0, whole.z1 - whole.z0);
+/// [`even`] from `from` to `to`, going on over it in the same steps up to `high`.
+fn rows(from: f64, to: f64, high: f64, size: f64) -> Vec<(f64, f64)> {
+    let mut out = even(from, to, size);
+    let step = out.first().map_or(size, |r| r.1 - r.0).max(1e-3);
+    while let Some(last) = out.last_mut().filter(|r| r.1 < high - 1e-9) {
+        // What is left over is no row of its own when it is low.
+        let next = last.1 + step;
+        if high - last.1 < step * 0.2 {
+            last.1 = high;
+        } else {
+            let from = last.1;
+            out.push((from, next.min(high)));
+        }
+    }
+    out
+}
+
+fn plates(s: &CastSide, top: &[Vec2]) -> Vec<Plate> {
+    let whole = Patch { z1: top.iter().map(|p| p.y).fold(s.whole.z1, f64::max), ..s.whole };
+    let c = &sized(&s.form, whole.u1 - whole.u0, whole.z1 - whole.z0);
     // The skin covers the wall from edge to edge.
-    let mut out = Plate::cut(whole, openings, (0.0, SKIN));
+    let mut out = Plate::cut(whole, (&[], 0.0), &s.openings, top, (0.0, SKIN));
     let gap = c.joint / 2.0;
     let boards = match c.form {
-        CastForm::Boards => even(whole.z0, whole.z1, c.board),
+        CastForm::Boards => rows(whole.z0, s.whole.z1, whole.z1, c.board),
         CastForm::Smooth => vec![(whole.z0, whole.z1)],
     };
-    for (z0, z1) in even(whole.z0, whole.z1, c.panel_height) {
+    for (z0, z1) in rows(whole.z0, s.whole.z1, whole.z1, c.panel_height) {
         for (u0, u1) in even(whole.u0, whole.u1, c.panel_width) {
             // No joint at the ends of the wall, its foot and its top.
             let inner = |v: f64, edge: f64, d: f64| if (v - edge).abs() < 1e-9 { v } else { v + d };
@@ -223,18 +315,11 @@ fn plates(c: &CastFace, id: ArchId, whole: Patch, openings: &[Hole]) -> Vec<Plat
                 if strip.z1 - strip.z0 < 1e-3 {
                     continue;
                 }
-                let thick = c.depth - if c.form == CastForm::Boards { RELIEF.min(c.depth / 2.0) * mark(id, k) } else { 0.0 };
+                let thick = c.depth - if c.form == CastForm::Boards { RELIEF.min(c.depth / 2.0) * mark(s.wall, k) } else { 0.0 };
                 // A tie comes through the middle of its board.
                 let on = |p: &Vec2| Vec2::new(p.x, if c.form == CastForm::Boards && (*b0..*b1).contains(&p.y) { (b0 + b1) / 2.0 } else { p.y });
-                let r = c.tie_diameter / 2.0 + 0.004;
-                for mut plate in Plate::cut(strip, openings, (SKIN, SKIN + thick)) {
-                    let q = plate.patch;
-                    let clear = |p: &Vec2| p.x - r > q.u0 && p.x + r < q.u1 && p.y - r > q.z0 && p.y + r < q.z1;
-                    if plate.outline.is_empty() {
-                        plate.holes = ties.iter().map(on).filter(clear).collect();
-                    }
-                    out.push(plate);
-                }
+                let ties: Vec<Vec2> = ties.iter().map(on).collect();
+                out.extend(Plate::cut(strip, (&ties, c.tie_diameter / 2.0 + 0.004), &s.openings, top, (SKIN, SKIN + thick)));
             }
         }
     }

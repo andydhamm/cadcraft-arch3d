@@ -1,8 +1,8 @@
 //! The mesh of a cast concrete wall's skin ([`cadcraft_arch::cast`]): plates with round holes on its
 //! faces and free ends, and a lid. One closed solid per plate, all in the mesh `wall-cast`.
 
-use cadcraft_arch::boards::{Face, Patch};
-use cadcraft_arch::cast::{CastWall, Plate, SKIN};
+use cadcraft_arch::boards::{Face, height_on};
+use cadcraft_arch::cast::{CastSide, CastWall, Plate, SKIN, one_hole_each};
 use cadcraft_doc::arch::ArchId;
 use cadcraft_geom::Vec2;
 
@@ -14,12 +14,16 @@ use crate::timber::{along_axis, push_stack};
 /// Sides of a tie hole.
 const ROUND: usize = 12;
 
-pub(crate) fn meshes(id: ArchId, level: f64, cast: &CastWall) -> Vec<Mesh> {
+/// The skin of a wall whose own meshes are `wall`: it goes up as far as they do.
+pub(crate) fn meshes(id: ArchId, level: f64, cast: &CastWall, wall: &[Mesh]) -> Vec<Mesh> {
     let mut mesh = Mesh::new(&named("wall-cast", Some(cast.material.as_deref().unwrap_or("finish:concrete"))), id);
     mesh.level_elevation = level;
+    let tops: Vec<(&CastSide, Vec<Vec2>)> = cast.sides.iter().filter(|s| s.side.is_some()).map(|s| (s, top_line(wall, &s.face))).collect();
     for side in &cast.sides {
+        let own = tops.iter().find(|(s, _)| s.side == side.side).map(|(_, line)| line.clone());
+        let line = own.or_else(|| end_line(&side.face, tops.first()?)).unwrap_or_default();
         let mut one = Mesh::new("", id);
-        for p in side.plates.iter().flat_map(|p| one_hole_each(p.clone())) {
+        for p in side.under(&line).into_iter().flat_map(one_hole_each) {
             push_plate(&mut one, &side.face, &p, side.hole);
         }
         let dir = side.face.dir();
@@ -32,33 +36,54 @@ pub(crate) fn meshes(id: ArchId, level: f64, cast: &CastWall) -> Vec<Mesh> {
     if mesh.indices.is_empty() || !crate::mesh_is_finite(&mesh) { Vec::new() } else { vec![mesh] }
 }
 
-/// `p` cut halfway between its holes until each piece has one at most.
-fn one_hole_each(p: Plate) -> Vec<Plate> {
-    let mut out = Vec::new();
-    let mut todo = vec![p];
-    while let Some(p) = todo.pop() {
-        let Some(first) = p.holes.first().copied() else {
-            out.push(p);
-            continue;
-        };
-        let q = p.patch;
-        let off = |v: &&Vec2| (v.x - first.x).abs().max((v.y - first.y).abs()) > 1e-6;
-        let Some(next) = p.holes.iter().find(off).copied() else {
-            out.push(p);
-            continue;
-        };
-        let mid = first.mid(next);
-        let (low, high): (Patch, Patch) = if (first.x - next.x).abs() > (first.y - next.y).abs() {
-            (Patch { u1: mid.x, ..q }, Patch { u0: mid.x, ..q })
-        } else {
-            (Patch { z1: mid.y, ..q }, Patch { z0: mid.y, ..q })
-        };
-        let within = |r: Patch| p.holes.iter().filter(|h| h.x > r.u0 && h.x < r.u1 && h.y > r.z0 && h.y < r.z1).copied().collect::<Vec<_>>();
-        for r in [low, high] {
-            todo.push(Plate { patch: r, holes: within(r), depth: p.depth, ..Default::default() });
+/// How high the end `face` of a wall goes, as a level line: as high as the wall's side beside it is there.
+fn end_line(face: &Face, (side, line): &(&CastSide, Vec<Vec2>)) -> Option<Vec<Vec2>> {
+    let u = (face.a - side.face.a).dot(side.face.dir()).clamp(0.0, side.face.len());
+    let mid = u.clamp(1e-6, (side.face.len() - 1e-6).max(1e-6));
+    height_on(line, mid, mid).map(|h| vec![Vec2::new(0.0, h), Vec2::new(face.len(), h)])
+}
+
+/// The highest line of `wall` on `face`, along it and up, from left to right. Empty when nothing of the wall lies on
+/// the face.
+fn top_line(wall: &[Mesh], face: &Face) -> Vec<Vec2> {
+    let dir = face.dir();
+    let mut tris: Vec<[Vec2; 3]> = Vec::new();
+    for m in wall {
+        for t in m.indices.chunks_exact(3) {
+            let at = |i: u32| m.positions.get(i as usize).map(|p| (Vec2::new(f64::from(p[0]), f64::from(p[1])) - face.a, f64::from(p[2])));
+            let (Some(a), Some(b), Some(c)) = (at(t[0]), at(t[1]), at(t[2])) else { continue };
+            if [a, b, c].iter().all(|(p, _)| p.dot(face.out).abs() < 1e-3) {
+                tris.push([a, b, c].map(|(p, z)| Vec2::new(p.dot(dir), z)));
+            }
         }
     }
-    out
+    let mut at: Vec<f64> = tris.iter().flatten().map(|p| p.x).collect();
+    at.sort_by(f64::total_cmp);
+    at.dedup_by(|a, b| (*a - *b).abs() < 1e-4);
+    let mut line: Vec<Vec2> = Vec::new();
+    for w in at.windows(2) {
+        let mid = (w[0] + w[1]) / 2.0;
+        // The highest edge over the middle of the stretch runs on to both its ends.
+        let edges = tris.iter().flat_map(|t| [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])]);
+        let over = edges.map(|(a, b)| if a.x < b.x { (a, b) } else { (b, a) }).filter(|(a, b)| a.x < mid && b.x > mid);
+        let on = |(a, b): (Vec2, Vec2), u: f64| a.y + (b.y - a.y) * (u - a.x) / (b.x - a.x);
+        if let Some(top) = over.max_by(|p, q| on(*p, mid).total_cmp(&on(*q, mid))) {
+            line.extend([Vec2::new(w[0], on(top, w[0])), Vec2::new(w[1], on(top, w[1]))]);
+        }
+    }
+    // Where the wall stops at the middle of a corner, a falling top falls on to the end of the face.
+    let on_from = |p: Vec2, q: Vec2, u: f64| Vec2::new(u, p.y + ((q.y - p.y) / (q.x - p.x).abs().max(1e-9) * (u - p.x).abs()).min(0.0));
+    if let [p, q, ..] = line.as_slice()
+        && p.x > 1e-3
+    {
+        line.insert(0, on_from(*p, *p + (*p - *q), 0.0));
+    }
+    if let [.., q, p] = line.as_slice()
+        && p.x < face.len() - 1e-3
+    {
+        line.push(on_from(*p, *p + (*p - *q), face.len()));
+    }
+    line
 }
 
 /// The corners of a circle of radius `r` round `c`, clockwise.
