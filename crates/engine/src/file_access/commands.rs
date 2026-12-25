@@ -7,6 +7,7 @@
 
 /// Commands that read or write files, each path held to the roots where the file is touched.
 pub const FILES: &[&str] = &[
+    "terrain",
     "backdrop",
     "-hatch",
     "-linetype",
@@ -86,7 +87,6 @@ pub const REFUSED: &[(&str, &str)] = &[
     ("render", "it writes image files that are not held to the roots"),
     ("render.ladder", "it writes image files into a folder that is not held to the roots"),
     ("sunstudy", "it writes image files that are not held to the roots"),
-    ("terrain", "it reads CSV files that are not held to the roots"),
     ("drawingrecovery", "it works on the autosave folder (SAVEFILEPATH), which is the server's own"),
     ("blocklibraries", "it keeps its list of libraries in the settings folder, which is the server's own"),
 ];

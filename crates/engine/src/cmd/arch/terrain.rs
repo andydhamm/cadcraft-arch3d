@@ -171,6 +171,7 @@ fn run_terrain(s: &mut Session, params: &Value) -> Result<Value> {
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(v) = obj.get("csv") {
         let path = v.as_str().ok_or_else(|| bad(cmd, "`csv` must be a path string"))?;
+        crate::file_access::check_read(path).map_err(|e| bad(cmd, e))?;
         let text = std::fs::read_to_string(path).map_err(|e| bad(cmd, format!("could not read `{path}`: {e}")))?;
         let parsed = cadcraft_arch::terrain::csv::parse_points_csv(&text, offset).map_err(|e| bad(cmd, e.to_string()))?;
         points.extend(parsed);

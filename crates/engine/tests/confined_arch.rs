@@ -113,3 +113,15 @@ fn look_runs_and_takes_no_file() {
         assert!(f.run(&mut s, "look", &Value::Object(params)).unwrap_err().contains("unknown key"), "{key}");
     }
 }
+
+#[test]
+fn terrain_reads_its_csv_inside_the_roots_only() {
+    let f = Folders::new("terrain");
+    f.reads(
+        &mut session(),
+        "terrain",
+        "ground.csv",
+        b"1,1,0.5\n2,2,0.7\n",
+        |p| json!({"boundary": [[0, 0], [10, 0], [10, 10], [0, 10]], "elevation": 0.0, "csv": p}),
+    );
+}
