@@ -194,7 +194,7 @@ mod tests {
             let s = p.size();
             assert!((s[0] - size[0]).abs() < 1e-9 && (s[1] - size[1]).abs() < 1e-9, "{id}: {s:?}");
         }
-        assert_eq!(BUILTIN.len(), 5);
+        assert_eq!(BUILTIN.len(), 7);
         for (id, _) in BUILTIN {
             assert!(builtin_profile(id).is_some());
         }

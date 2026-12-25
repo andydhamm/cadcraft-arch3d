@@ -1404,11 +1404,22 @@ mod tests {
     }
 
     #[test]
-    fn five_builtin_moldings_in_the_moldings_folder() {
+    fn builtin_moldings_in_the_moldings_folder() {
         let items = builtin_items();
         let moldings: Vec<&ItemRecord> = items.iter().filter(|r| r.kind == ItemKind::Molding).collect();
         let ids: Vec<&str> = moldings.iter().map(|r| r.id.as_str()).collect();
-        assert_eq!(ids, ["molding:base", "molding:shoe", "molding:crown", "molding:chair-rail", "molding:casing"]);
+        assert_eq!(
+            ids,
+            [
+                "molding:base",
+                "molding:shoe",
+                "molding:crown",
+                "molding:chair-rail",
+                "molding:casing",
+                "molding:picture-rail",
+                "molding:crown-stacked"
+            ]
+        );
         for r in &moldings {
             assert_eq!((r.category.as_str(), r.folder.as_str(), r.symbol_type.as_str()), ("Cabinet parts", "Moldings", "molding"));
             assert!(r.keywords.contains(&"molding".to_string()) && r.read_only);

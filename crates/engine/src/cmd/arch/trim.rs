@@ -553,7 +553,7 @@ pub fn specs() -> Vec<CommandSpec> {
                  waterTable?: m, belt?: m, beltAt?: m, material?: key | null, baseHeight?: m (0: none), baseThickness?: m, baseCap?: m, \
                  capOverhang?: m, baseMaterial?: key | null, capMaterial?: key | null}",
             )
-            .interactive(tool("wall.trim", Pick::Wall, &["None", "Simple", "Craftsman", "Belted"], "Craftsman")),
+            .interactive(|_| tool("wall.trim", Pick::Wall, &["None", "Simple", "Craftsman", "Belted"], "Craftsman")),
         CommandSpec::new("opening.trim", "Door and Window Trim", run_opening_trim)
             .menu(&["Architecture", "Walls", "Trim and Panelling", "Door and Window Trim"])
             .params(
@@ -561,21 +561,21 @@ pub fn specs() -> Vec<CommandSpec> {
                  width?: m, thickness?: m, head?: m, headOverhang?: m, cap?: m, sill?: m, projection?: m, apron?: m, plinth?: m, keystone?: m, \
                  material?: key | null}",
             )
-            .interactive(tool("opening.trim", Pick::Opening, &["None", "Flat", "CRaftsman", "Classic"], "CRaftsman")),
+            .interactive(|_| tool("opening.trim", Pick::Opening, &["None", "Flat", "CRaftsman", "Classic"], "CRaftsman")),
         CommandSpec::new("room.wainscot", "Wainscot", run_wainscot)
             .menu(&["Architecture", "Walls", "Trim and Panelling", "Wainscot"])
             .params(
                 "{rooms?: all | [ids], style?: none | flat | raised | boardAndBatten | shiplap, height?: m, panel?: m, rail?: m, thickness?: m, \
                  cap?: m, material?: key | null}",
             )
-            .interactive(tool("room.wainscot", Pick::Room, &["None", "Flat", "Raised", "BoardAndBatten", "Shiplap"], "Flat")),
+            .interactive(|_| tool("room.wainscot", Pick::Room, &["None", "Flat", "Raised", "BoardAndBatten", "Shiplap"], "Flat")),
         CommandSpec::new("room.beams", "Ceiling Beams", run_ceiling_beams)
             .menu(&["Architecture", "Roof and Ceilings", "Ceiling Beams"])
             .params(
                 "{rooms?: all | [ids], style?: none | beams | coffers, spacing?: m, width?: m, depth?: m, direction?: degrees | null, molding?: m, \
                  material?: key | null}",
             )
-            .interactive(tool("room.beams", Pick::Room, &["None", "Beams", "Coffers"], "Beams")),
+            .interactive(|_| tool("room.beams", Pick::Room, &["None", "Beams", "Coffers"], "Beams")),
     ]
 }
 
