@@ -208,7 +208,7 @@ fn pt_shading_normal(tri: u32, n: vec3<f32>, u: f32, v: f32) -> vec3<f32> {
     if ((frame.flags & FRAME_NORMAL_MAPS) == 0u) {
         return n;
     }
-    let t = pt_face;
+    let t = shaded_tri(tri);
     if (t._pad == 0u || t._pad + 5u > arrayLength(&ies)) {
         return n;
     }
@@ -304,9 +304,8 @@ fn path_radiance(o_in: vec3<f32>, d_in: vec3<f32>, start_depth: u32, mode_in: u3
         }
         width = width + spread * h.t;
         pt_cone = width;
-        pt_face = standing_tri(h.tri, h.copy);
-        pt_copy = h.copy;
-        let tri = pt_face;
+        shade_tri(h.tri, h.copy);
+        let tri = shaded_tri(h.tri);
         var n = tri.n;
         if (dot(n, d) > 0.0) {
             n = -n;
@@ -314,7 +313,7 @@ fn path_radiance(o_in: vec3<f32>, d_in: vec3<f32>, start_depth: u32, mode_in: u3
         n = pt_shading_normal(h.tri, n, h.u, h.v);
         let p = o + d * h.t;
         n = pt_round_edge(h.tri, n, p);
-        let m = pt_vary(pt_textured(materials[tri.material], h.u, h.v), p);
+        let m = pt_vary(pt_textured(materials[tri.material], h.tri, h.u, h.v), p);
         if (depth == 0u) {
             res.albedo = m.albedo;
             res.normal = n;

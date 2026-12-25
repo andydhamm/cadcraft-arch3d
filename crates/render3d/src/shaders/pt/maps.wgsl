@@ -84,9 +84,9 @@ fn cut_out(tri: u32, copy: u32, u: f32, v: f32) -> bool {
     return alpha < 0.5;
 }
 
-// Material `m` of the triangle being shaded at barycentrics (u, v), with its images in place of their means.
-fn pt_textured(m: Material, u: f32, v: f32) -> Material {
-    let t = pt_face;
+// Material `m` of triangle `tri`, the one being shaded, at barycentrics (u, v), with its images in place of their means.
+fn pt_textured(m: Material, tri: u32, u: f32, v: f32) -> Material {
+    let t = shaded_tri(tri);
     if (t._pad == 0u || (frame.flags & FRAME_LAMBERT) != 0u) {
         return m;
     }

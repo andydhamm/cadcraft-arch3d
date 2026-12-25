@@ -77,6 +77,22 @@ fn standing_tri(tri: u32, k: u32) -> Tri {
     return t;
 }
 
-// The triangle being shaded, in the scene, and the copy it belongs to.
+// In a scene with copies, the triangle being shaded as it stands in the scene, and its copy.
 var<private> pt_face: Tri;
 var<private> pt_copy: u32;
+
+// Begin to shade triangle `tri` of copy `k`.
+fn shade_tri(tri: u32, k: u32) {
+    if (HAS_COPIES) {
+        pt_face = standing_tri(tri, k);
+        pt_copy = k;
+    }
+}
+
+// The triangle being shaded, `tri`, as it stands in the scene.
+fn shaded_tri(tri: u32) -> Tri {
+    if (HAS_COPIES) {
+        return pt_face;
+    }
+    return tris[tri];
+}

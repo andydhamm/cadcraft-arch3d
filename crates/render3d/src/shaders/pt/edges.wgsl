@@ -26,7 +26,7 @@ fn pt_round_edge(tri: u32, n: vec3<f32>, p: vec3<f32>) -> vec3<f32> {
     if ((frame.photo.x & PHOTO_EDGES) == 0u) {
         return n;
     }
-    let t = pt_face;
+    let t = shaded_tri(tri);
     var radius = frame.photo_f.x;
     if (radius < 0.0) {
         radius = materials[t.material].edge_radius;
