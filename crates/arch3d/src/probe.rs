@@ -86,6 +86,12 @@ pub fn part_of(mesh: &Mesh) -> &'static str {
     // Phase 16: slab floors, foundations and interior soffits (`soffit-box`, `soffit-box:<material>`).
     // The roof's own soffit (`soffit`, and any other `soffit-…`) stays part of the roof.
     let kind = |p: &str| m == p || m.strip_prefix(p).is_some_and(|r| r.starts_with('-'));
+    if kind("column") || m.starts_with("column:") {
+        return "column";
+    }
+    if kind("girder") || m.starts_with("girder:") {
+        return "girder";
+    }
     if kind("slab") {
         return "slab";
     }
@@ -409,6 +415,8 @@ fn phase14_label(mesh: &Mesh, m: &str) -> Option<String> {
         "furnishing" => Some(cadcraft_doc::arch::furnishing_label(mesh.object)),
         "pull" => Some(cadcraft_doc::arch::cabinet_label(mesh.object)),
         "soffit" => Some(cadcraft_doc::arch::soffit_label(mesh.object)),
+        "column" => Some(cadcraft_doc::arch::post_label(mesh.object)),
+        "girder" => Some(cadcraft_doc::arch::beam_label(mesh.object)),
         "foundation" | "footing" => Some(cadcraft_doc::arch::foundation_label(mesh.object)),
         "slab" => Some(cadcraft_doc::arch::room_label(mesh.object)),
         _ => m.strip_prefix("paint:").and_then(Surface::parse).map(|s| match s {
