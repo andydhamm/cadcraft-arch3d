@@ -1,0 +1,102 @@
+//! The architecture commands that name files, under the automation roots. A test binary of its
+//! own: the render hook is process-wide and the first one installed stays.
+#![allow(clippy::unwrap_used, clippy::panic)]
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use cadcraft_engine::Session;
+use cadcraft_engine::file_access::{AutomationRoots, confine};
+use serde_json::{Value, json};
+
+/// A read root, a write root and a folder outside both, with links in the roots that lead out.
+struct Folders {
+    base: PathBuf,
+    roots: Arc<AutomationRoots>,
+}
+
+impl Folders {
+    fn new(name: &str) -> Self {
+        let base = std::env::temp_dir().join(format!("cc-confined-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        for dir in ["read", "write", "outside"] {
+            std::fs::create_dir_all(base.join(dir)).unwrap();
+        }
+        let roots = AutomationRoots::new(Some(&base.join("read")), Some(&base.join("write"))).unwrap().unwrap();
+        Folders { base, roots }
+    }
+
+    fn path(&self, rest: &str) -> String {
+        self.base.join(rest).to_string_lossy().into_owned()
+    }
+
+    /// Ways to name `outside/<file>` from a root: outright, with `..`, through a linked file and
+    /// through a linked folder.
+    fn escapes(&self, root: &str, file: &str) -> Vec<String> {
+        let mut all = vec![self.path(&format!("outside/{file}")), self.path(&format!("{root}/../outside/{file}"))];
+        #[cfg(unix)]
+        {
+            let target = self.base.join("outside").join(file);
+            if target.exists() {
+                let link = self.base.join(root).join(format!("link-{file}"));
+                let _ = std::fs::remove_file(&link);
+                std::os::unix::fs::symlink(&target, &link).unwrap();
+                all.push(link.to_string_lossy().into_owned());
+            }
+            let folder = self.base.join(root).join("way-out");
+            let _ = std::fs::remove_file(&folder);
+            std::os::unix::fs::symlink(self.base.join("outside"), &folder).unwrap();
+            all.push(self.path(&format!("{root}/way-out/{file}")));
+        }
+        all
+    }
+
+    fn run(&self, s: &mut Session, command: &str, params: &Value) -> Result<Value, String> {
+        confine(Some(&self.roots), || s.execute(command, params).map_err(|e| e.to_string()))
+    }
+
+    fn rejected(&self, s: &mut Session, command: &str, params: &Value) {
+        match self.run(s, command, params) {
+            Ok(v) => panic!("{command} {params} ran: {v}"),
+            Err(e) => assert!(e.contains("automation path rejected"), "{command} {params}: {e}"),
+        }
+    }
+
+    /// `command` runs on a file inside a root and on none outside them.
+    fn reads(&self, s: &mut Session, command: &str, file: &str, text: &[u8], params: impl Fn(&str) -> Value) {
+        std::fs::write(self.base.join("outside").join(file), text).unwrap();
+        std::fs::write(self.base.join("read").join(file), text).unwrap();
+        for path in self.escapes("read", file) {
+            self.rejected(s, command, &params(&path));
+        }
+        let inside = params(&self.path(&format!("read/{file}")));
+        if let Err(e) = self.run(s, command, &inside) {
+            panic!("{command} {inside}: {e}");
+        }
+    }
+}
+
+impl Drop for Folders {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.base);
+    }
+}
+
+fn session() -> Session {
+    let mut s = Session::new();
+    s.new_drawing(true);
+    s
+}
+
+/// A 1 x 1 Radiance picture.
+fn hdr() -> Vec<u8> {
+    let mut bytes = b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 1\n".to_vec();
+    bytes.extend([128, 128, 128, 129]);
+    bytes
+}
+
+#[test]
+fn backdrop_reads_its_hdr_file_inside_the_roots_only() {
+    let f = Folders::new("backdrop");
+    f.reads(&mut session(), "backdrop", "sky.hdr", &hdr(), |p| json!({"kind": "hdri", "file": p}));
+}

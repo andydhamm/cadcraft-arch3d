@@ -7,6 +7,7 @@
 
 /// Commands that read or write files, each path held to the roots where the file is touched.
 pub const FILES: &[&str] = &[
+    "backdrop",
     "-hatch",
     "-linetype",
     "-pagesetup",
@@ -100,7 +101,6 @@ pub const NO_FILES: &[&str] = &[
     "arch.sample",
     "arch.wall.move",
     "arch.wall.stretch",
-    "backdrop",
     "backsplash",
     "backsplash.delete",
     "backsplash.edit",
