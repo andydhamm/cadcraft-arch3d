@@ -300,9 +300,14 @@ pub fn roof_frame(model: &ArchModel, roof: &Roof) -> Vec<Board> {
     let shown = planes_of(model, roof);
     let Some(f) = settings(model).filter(|_| !shown.is_empty()) else { return Vec::new() };
     let mut out = Vec::new();
-    let planes: Vec<RoofPlane> = shown.iter().filter_map(|i| roof.planes.get(*i)).flat_map(crate::roof_parts::strips).collect();
-    for p in &planes {
-        rafters(&mut out, p, f);
+    let cuts: Vec<crate::dormer::Built> = crate::dormer::standing_in(model).into_iter().filter(|b| b.roof == roof.id).collect();
+    let mut planes: Vec<RoofPlane> = Vec::new();
+    for (i, p) in shown.iter().filter_map(|i| Some((*i, roof.planes.get(*i)?))) {
+        let holes: Vec<&[Vec2]> = cuts.iter().filter(|b| b.plane == i).map(|b| b.hole.as_slice()).collect();
+        for p in crate::roof_parts::strips(p) {
+            rafters(&mut out, &p, f, &holes);
+            planes.push(p);
+        }
     }
     for e in &roof.edges {
         let part = match e.kind {
@@ -344,7 +349,8 @@ fn depth_of(p: &RoofPlane, f: &FrameSettings) -> f64 {
     f.rafter_depth.min(p.thickness) * p.slope.hypot(1.0)
 }
 
-fn rafters(out: &mut Vec<Board>, p: &RoofPlane, f: &FrameSettings) {
+/// The rafters of `p`, with the headers and the trimmers that carry them round the `holes` in it.
+fn rafters(out: &mut Vec<Board>, p: &RoofPlane, f: &FrameSettings, holes: &[&[Vec2]]) {
     let [x0, y0, x1, y1] = p.base_edge;
     let eave = (Vec2::new(x1, y1) - Vec2::new(x0, y0)).normalized();
     let up = eave.perp();
@@ -355,22 +361,69 @@ fn rafters(out: &mut Vec<Board>, p: &RoofPlane, f: &FrameSettings) {
     }
     let slope = uphill - at;
     let plane = |z: f64| [up.x * slope, up.y * slope, z];
-    let (lo, hi) = crate::panelling::extent(&p.ring, eave);
-    let bays = (((hi - lo - f.stock) / f.rafter_spacing).round().max(1.0) as usize).min(MOST);
-    let gap = (hi - lo - f.stock - 2e-3) / bays as f64;
+    let mut push = |part: &'static str, ring: Vec<Vec2>, along: Vec2| {
+        let foot = ring.iter().map(|q| at + slope * q.dot(up)).fold(f64::INFINITY, f64::min);
+        out.push(Board {
+            part,
+            ring,
+            z: (foot, foot + deep),
+            along,
+            tilt: Some([plane(at), plane(at + deep)]),
+            material: f.material.clone(),
+            ..Default::default()
+        });
+    };
+    let on_plane = |s: f64| strips(std::slice::from_ref(&p.ring), up, eave * s, f.stock, f.stock / 2.0);
+    let (w, extent) = (f.stock, crate::panelling::extent);
+    let (lo, hi) = extent(&p.ring, eave);
+    // Every hole along the eave and up the slope. Holes that share a trimmer are framed as one.
+    let mut wells: Vec<Patch> = Vec::new();
+    for hole in holes {
+        let ((u0, u1), (z0, z1)) = (extent(hole, eave), extent(hole, up));
+        let mut well = Patch::new(u0, u1, z0, z1);
+        wells.retain(|o| {
+            let apart = o.u1 + 2.0 * w <= well.u0 || o.u0 >= well.u1 + 2.0 * w || o.z1 + 2.0 * w <= well.z0 || o.z0 >= well.z1 + 2.0 * w;
+            if !apart {
+                well = Patch::new(well.u0.min(o.u0), well.u1.max(o.u1), well.z0.min(o.z0), well.z1.max(o.z1));
+            }
+            apart
+        });
+        wells.push(well);
+    }
+    // `ring`, a piece along the slope from `s` to `t`, without what lies in a well or its headers.
+    let clear = |ring: Vec<Vec2>, (s, t): (f64, f64)| {
+        let mut parts = vec![ring];
+        for h in wells.iter().filter(|h| s < h.u1 - 1e-6 && t > h.u0 + 1e-6) {
+            let cut = |r: &Vec<Vec2>| [(f64::NEG_INFINITY, h.z0 - w), (h.z1 + w, f64::INFINITY)].map(|(a, b)| crate::panelling::between(r, up, a, b));
+            parts = parts.iter().flat_map(cut).filter(|r| r.len() >= 3).collect();
+        }
+        parts
+    };
+    let mut beside: Vec<(f64, f64)> = Vec::new();
+    for h in &wells {
+        for s in [h.u0 - w, h.u1] {
+            beside.push((s, s + w));
+            for ring in on_plane(s + w / 2.0).into_iter().flat_map(|r| clear(r, (s, s + w))) {
+                push("trimmer", ring, up);
+            }
+        }
+        for z in [h.z0 - w, h.z1] {
+            let ring = [(h.u0, z), (h.u1, z), (h.u1, z + w), (h.u0, z + w)].map(|(u, v)| eave * u + up * v).to_vec();
+            if ring.iter().all(|q| cadcraft_geom::point_in_polygon(&p.ring, *q)) {
+                push("header", ring, eave);
+            }
+        }
+    }
+    let bays = (((hi - lo - w) / f.rafter_spacing).round().max(1.0) as usize).min(MOST);
+    let gap = (hi - lo - w - 2e-3) / bays as f64;
     for k in 0..=bays {
-        let mid = eave * (lo + 1e-3 + f.stock / 2.0 + gap * k as f64);
-        for ring in strips(std::slice::from_ref(&p.ring), up, mid, f.stock, f.stock / 2.0) {
-            let foot = ring.iter().map(|q| at + slope * q.dot(up)).fold(f64::INFINITY, f64::min);
-            out.push(Board {
-                part: "rafter",
-                ring,
-                z: (foot, foot + deep),
-                along: up,
-                tilt: Some([plane(at), plane(at + deep)]),
-                material: f.material.clone(),
-                ..Default::default()
-            });
+        let s = lo + 1e-3 + gap * k as f64;
+        // A trimmer stands in for a rafter in the same place.
+        if beside.iter().any(|(a, b)| s < b - 1e-6 && s + w > a + 1e-6) {
+            continue;
+        }
+        for ring in on_plane(s + w / 2.0).into_iter().flat_map(|r| clear(r, (s, s + w))) {
+            push("rafter", ring, up);
         }
     }
 }

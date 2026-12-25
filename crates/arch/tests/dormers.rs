@@ -191,3 +191,42 @@ fn a_dormer_that_does_not_fit_says_why_and_stays() {
     two.dormers[1].at.x = 9.0;
     assert_eq!(standing_in(&two).len(), 2);
 }
+
+#[test]
+fn the_rafters_stop_at_headers_round_a_skylight_and_a_dormer() {
+    use cadcraft_arch::boards::Board;
+    for kind in [DormerKind::Skylight, DormerKind::Gable, DormerKind::Shed] {
+        let mut m = house();
+        m.frame = Some(cadcraft_doc::arch::FrameSettings { whole: true, ..Default::default() });
+        let whole = cadcraft_arch::frame::roof_frame(&m, &m.roofs[0]);
+        m.push_dormer(dormer(kind));
+        let hole = standing_in(&m)[0].hole.clone();
+        let boards = cadcraft_arch::frame::roof_frame(&m, &m.roofs[0]);
+        let box_of = |ring: &[Vec2]| {
+            let far = v(f64::INFINITY, f64::INFINITY);
+            ring.iter().fold((far, -far), |(a, b), p| (v(a.x.min(p.x), a.y.min(p.y)), v(b.x.max(p.x), b.y.max(p.y))))
+        };
+        let (lo, hi) = box_of(&hole);
+        let overlap = |b: &Board, lo: Vec2, hi: Vec2| {
+            let (a, c) = box_of(&b.ring);
+            a.x < hi.x - 1e-6 && c.x > lo.x + 1e-6 && a.y < hi.y - 1e-6 && c.y > lo.y + 1e-6
+        };
+        assert!(whole.iter().any(|b| overlap(b, lo, hi)));
+        let through: Vec<&Board> = boards.iter().filter(|b| b.part != "ridge" && overlap(b, lo, hi)).collect();
+        assert!(through.is_empty(), "{kind:?}: {through:?}");
+        let count = |part: &str| boards.iter().filter(|b| b.part == part).count();
+        assert_eq!((count("header"), count("trimmer")), (2, 2), "{kind:?}");
+        for h in boards.iter().filter(|b| b.part == "header") {
+            let (a, b) = box_of(&h.ring);
+            assert!(near(a.x, lo.x) && near(b.x, hi.x) && (near(a.y, hi.y) || near(b.y, lo.y)), "{kind:?}: {a:?} {b:?}");
+        }
+        // Below the hole and above it the rafters stand where they stood.
+        let feet = |boards: &[Board]| boards.iter().filter(|b| b.part == "rafter" && box_of(&b.ring).0.y < 0.0).count();
+        assert!(feet(&whole) - feet(&boards) <= 2, "at most those the trimmers stand in for");
+        for (i, a) in boards.iter().enumerate() {
+            let (p, q) = box_of(&a.ring);
+            let on = |b: &&Board| ["rafter", "header", "trimmer"].contains(&b.part);
+            assert!(!boards[i + 1..].iter().filter(on).any(|b| on(&a) && overlap(b, p, q)), "{kind:?}: {a:?} runs into another");
+        }
+    }
+}

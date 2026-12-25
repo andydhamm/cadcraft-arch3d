@@ -263,7 +263,7 @@ fn shadow((a, b): (Vec2, Vec2), d: Vec2, half: f64, border: f64) -> Option<(f64,
 }
 
 /// The part of the convex `ring` between `lo` and `hi` along `axis`.
-fn between(ring: &[Vec2], axis: Vec2, lo: f64, hi: f64) -> Vec<Vec2> {
+pub(crate) fn between(ring: &[Vec2], axis: Vec2, lo: f64, hi: f64) -> Vec<Vec2> {
     let cut = |ring: Vec<Vec2>, keep: &dyn Fn(Vec2) -> f64| {
         let mut out: Vec<Vec2> = Vec::new();
         for (p, q) in ring.iter().zip(ring.iter().cycle().skip(1)) {
