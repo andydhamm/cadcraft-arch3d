@@ -3,7 +3,7 @@
 use crate::ceiling::finished_ceiling_in;
 use crate::join::polygon_area;
 use crate::molding_wrap;
-use cadcraft_doc::arch::{ArchModel, MoldingKind, MoldingProfile, Room, RoomMolding, Wall};
+use cadcraft_doc::arch::{ArchModel, MoldingKind, MoldingProfile, Room, RoomMolding, Side, Wall};
 use cadcraft_geom::Vec2;
 
 /// One continuous run of a room molding along the surface its back is fixed to.
@@ -76,6 +76,9 @@ fn band_on_solid(model: &ArchModel, w: &Wall, band: (f64, f64)) -> bool {
     }
 }
 
+/// An unblocked piece of a ring's edge: (t_start, t_end, edge index), t in metres along the edge.
+type Piece = (f64, f64, usize);
+
 /// The molding runs of `room`.
 pub fn room_runs(model: &ArchModel, room: &Room) -> Vec<MoldingRun> {
     let mut runs = Vec::new();
@@ -106,196 +109,11 @@ pub fn room_runs(model: &ArchModel, room: &Room) -> Vec<MoldingRun> {
         };
         let band = (z0, z0 + h);
 
-        // Build rings: room polygon CCW, holes CW
-        let mut rings: Vec<(Vec<Vec2>, bool)> = Vec::new();
-        let mut room_poly = room.polygon.clone();
-        if !room_poly.is_empty() {
-            // Ensure CCW
-            if polygon_area(&room_poly) < 0.0 {
-                room_poly.reverse();
-            }
-            rings.push((room_poly, true));
-        }
-        for hole in &room.holes {
-            let mut h = hole.clone();
-            if h.len() >= 3 {
-                // Ensure CW
-                if polygon_area(&h) > 0.0 {
-                    h.reverse();
-                }
-                rings.push((h, false));
-            }
-        }
-
-        // Process each ring
-        // Per ring: the ring and its unblocked pieces (t_start, t_end, edge_idx).
-        let mut ring_sets: Vec<(Vec<Vec2>, Vec<(f64, f64, usize)>)> = Vec::new();
-
-        for (ring, _) in rings {
-            if ring.len() < 3 {
-                continue;
-            }
-            let mut pieces: Vec<(f64, f64, usize)> = Vec::new(); // (t_start, t_end, edge_idx)
-
-            let n = ring.len();
-            for ei in 0..n {
-                let a = ring[ei];
-                let b = ring[(ei + 1) % n];
-                let edge_vec = b - a;
-                let l = edge_vec.len();
-                if l <= 1e-9 {
-                    continue;
-                }
-                let unit = edge_vec / l;
-                let mid = (a + b) * 0.5;
-
-                // Find matching wall face
-                let mut matched_wall: Option<&Wall> = None;
-                let mut matched_side = cadcraft_doc::arch::Side::Right;
-
-                for w in &model.walls {
-                    if w.divider || w.thickness <= 0.0 || !w.thickness.is_finite() {
-                        continue;
-                    }
-                    // Check level
-                    let on_level = if w.base_level == room.level {
-                        true
-                    } else if w.top_level.is_some() {
-                        if let Some(level) = model.level(room.level) { w.spans_level(level, &model.levels) } else { false }
-                    } else {
-                        false
-                    };
-                    if !on_level {
-                        continue;
-                    }
-                    // Check parallel
-                    let wall_dir = (w.end - w.start).normalized();
-                    if !wall_dir.is_finite() {
-                        continue;
-                    }
-                    let cross = unit.x * wall_dir.y - unit.y * wall_dir.x;
-                    if cross.abs() > 1e-6 {
-                        continue;
-                    }
-
-                    // Check face line proximity
-                    // The room polygon edge lies on the wall face.
-                    // Wall face lines are offset from centerline by thickness/2.
-                    // We check if the edge midpoint is close to either face line.
-                    let left_normal = Vec2::new(-wall_dir.y, wall_dir.x);
-                    let t = w.thickness / 2.0;
-
-                    // Project midpoint onto wall normal to find distance from centerline
-                    let rel_mid = mid - w.start;
-                    let dist_from_center = rel_mid.dot(left_normal);
-
-                    // Determine which face is closer
-                    let dist_right = (dist_from_center + t).abs();
-                    let dist_left = (dist_from_center - t).abs();
-
-                    let (side, dist) = if dist_right <= dist_left {
-                        (cadcraft_doc::arch::Side::Right, dist_right)
-                    } else {
-                        (cadcraft_doc::arch::Side::Left, dist_left)
-                    };
-
-                    if dist > 1e-4 {
-                        continue;
-                    }
-
-                    // Check extent overlap
-                    let wall_len = (w.end - w.start).len();
-                    let edge_t0 = (a - w.start).dot(wall_dir);
-                    let edge_t1 = (b - w.start).dot(wall_dir);
-                    let edge_min = edge_t0.min(edge_t1);
-                    let edge_max = edge_t0.max(edge_t1);
-
-                    // Allow slight tolerance for joins
-                    if edge_max < -1e-4 || edge_min > wall_len + 1e-4 {
-                        continue;
-                    }
-
-                    matched_wall = Some(w);
-                    matched_side = side;
-                    break;
-                }
-
-                let Some(w) = matched_wall else {
-                    continue;
-                };
-
-                // Check if wall carries this band
-                if !face_carries(model, w, band) {
-                    continue;
-                }
-
-                // Compute blocked intervals from openings
-                let mut blocked: Vec<(f64, f64)> = Vec::new();
-                let wall_bottom = wall_z_span(model, w).map(|(b, _)| b).unwrap_or(e);
-
-                for o in &model.openings {
-                    if o.host != w.id {
-                        continue;
-                    }
-                    let Some((s0, s1)) = crate::opening_trim::trim_interval(model, o, matched_side) else {
-                        continue;
-                    };
-                    let sill = o.sill;
-                    let th = crate::opening_trim::trim_height(o, matched_side);
-                    let o_bottom = wall_bottom + sill;
-                    let o_top = o_bottom + th;
-                    // Check vertical overlap
-                    if o_top <= band.0 + 1e-9 || o_bottom >= band.1 - 1e-9 {
-                        continue;
-                    }
-                    // Map s to edge parameter t
-                    let wall_dir = (w.end - w.start).normalized();
-                    if !wall_dir.is_finite() {
-                        continue;
-                    }
-                    let wall_pt0 = w.start + wall_dir * s0;
-                    let wall_pt1 = w.start + wall_dir * s1;
-                    let t0 = (wall_pt0 - a).dot(unit);
-                    let t1 = (wall_pt1 - a).dot(unit);
-                    let mut bs = t0.min(t1);
-                    let mut be = t0.max(t1);
-                    bs = bs.clamp(0.0, l);
-                    be = be.clamp(0.0, l);
-                    if be > bs + 1e-9 {
-                        blocked.push((bs, be));
-                    }
-                }
-
-                // Merge blocked intervals
-                blocked.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-                let mut merged: Vec<(f64, f64)> = Vec::new();
-                for (s, e) in blocked {
-                    if let Some(last) = merged.last_mut() {
-                        if s <= last.1 + 1e-9 {
-                            last.1 = last.1.max(e);
-                        } else {
-                            merged.push((s, e));
-                        }
-                    } else {
-                        merged.push((s, e));
-                    }
-                }
-
-                // Compute unblocked pieces
-                let mut prev = 0.0;
-                for (s, e) in &merged {
-                    if *s > prev + 1e-9 {
-                        pieces.push((prev, *s, ei));
-                    }
-                    prev = *e;
-                }
-                if prev < l - 1e-9 {
-                    pieces.push((prev, l, ei));
-                }
-            }
-
+        // Per ring: the ring and its unblocked pieces.
+        let mut ring_sets: Vec<(Vec<Vec2>, Vec<Piece>)> = Vec::new();
+        for ring in room_rings(room) {
+            let pieces = ring_pieces(model, room, &ring, band, e);
             if !pieces.is_empty() {
-                pieces.sort_by(|a, b| a.2.cmp(&b.2).then(a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal)));
                 ring_sets.push((ring, pieces));
             }
         }
@@ -303,31 +121,9 @@ pub fn room_runs(model: &ArchModel, room: &Room) -> Vec<MoldingRun> {
         let soffits = if molding.kind == MoldingKind::Crown { molding_wrap::room_soffits(model, room) } else { Vec::new() };
         if !soffits.is_empty() {
             let soffit_rings: Vec<Vec<Vec2>> = soffits.iter().map(|(r, _)| r.clone()).collect();
-            let mut segments: Vec<(Vec2, Vec2)> = Vec::new();
-            for (ring, pieces) in &ring_sets {
-                let n = ring.len();
-                for &(t0, t1, ei) in pieces {
-                    let (Some(&a), Some(&b)) = (ring.get(ei), ring.get((ei + 1) % n)) else {
-                        continue;
-                    };
-                    let l = a.dist(b);
-                    if l <= 1e-9 || !l.is_finite() {
-                        continue;
-                    }
-                    let unit = (b - a) / l;
-                    let (p0, p1) = (a + unit * t0, a + unit * t1);
-                    for (s, e) in molding_wrap::clip_outside(p0, p1, &soffit_rings) {
-                        let (ts, te) = (t0 + s, t0 + e);
-                        let start = if ts <= 1e-9 { a } else { a + unit * ts };
-                        let end = if te >= l - 1e-9 { b } else { a + unit * te };
-                        if segments.len() < 4096 {
-                            segments.push((start, end));
-                        }
-                    }
-                }
-            }
+            let mut segments = segments_outside(&ring_sets, &soffit_rings);
             segments.extend(molding_wrap::soffit_segments(room, &soffits));
-            segments.truncate(4096);
+            segments.truncate(MAX_RUN_POINTS);
             for (path, closed) in molding_wrap::chain(&segments) {
                 if path.len() >= 2 {
                     let z = vec![z0; path.len()];
@@ -348,19 +144,224 @@ pub fn room_runs(model: &ArchModel, room: &Room) -> Vec<MoldingRun> {
             }
         }
 
-        // Cap path points
-        let mut total_pts: usize = 0;
-        for r in &mut runs {
-            total_pts += r.path.len();
-            if total_pts > 4096 {
-                r.path.truncate(4096);
-                r.z.truncate(4096);
-                break;
-            }
-        }
+        cap_path_points(&mut runs);
     }
 
     runs
+}
+
+/// Most points in the paths of a room's runs.
+const MAX_RUN_POINTS: usize = 4096;
+
+/// Cut the first run that takes the path points past the cap.
+fn cap_path_points(runs: &mut [MoldingRun]) {
+    let mut total_pts: usize = 0;
+    for r in runs {
+        total_pts += r.path.len();
+        if total_pts > MAX_RUN_POINTS {
+            r.path.truncate(MAX_RUN_POINTS);
+            r.z.truncate(MAX_RUN_POINTS);
+            break;
+        }
+    }
+}
+
+/// The room's rings of three points or more: the polygon counter-clockwise, then the holes clockwise.
+fn room_rings(room: &Room) -> Vec<Vec<Vec2>> {
+    let mut rings: Vec<Vec<Vec2>> = Vec::new();
+    if room.polygon.len() >= 3 {
+        let mut ring = room.polygon.clone();
+        if polygon_area(&ring) < 0.0 {
+            ring.reverse();
+        }
+        rings.push(ring);
+    }
+    for hole in room.holes.iter().filter(|h| h.len() >= 3) {
+        let mut ring = hole.clone();
+        if polygon_area(&ring) > 0.0 {
+            ring.reverse();
+        }
+        rings.push(ring);
+    }
+    rings
+}
+
+/// One edge of a room ring, along the wall face it lies on.
+struct RingEdge {
+    a: Vec2,
+    b: Vec2,
+    unit: Vec2,
+    len: f64,
+}
+
+/// The pieces of `ring` where a wall carries `band` and no opening's trim is in the way, in ring order.
+/// `floor` is the elevation of the room's level.
+fn ring_pieces(model: &ArchModel, room: &Room, ring: &[Vec2], band: (f64, f64), floor: f64) -> Vec<Piece> {
+    let mut pieces: Vec<Piece> = Vec::new();
+    let n = ring.len();
+    for ei in 0..n {
+        let a = ring[ei];
+        let b = ring[(ei + 1) % n];
+        let edge_vec = b - a;
+        let len = edge_vec.len();
+        if len <= 1e-9 {
+            continue;
+        }
+        let edge = RingEdge { a, b, unit: edge_vec / len, len };
+        let Some((w, side)) = model.walls.iter().find_map(|w| wall_side_on_edge(model, room, w, &edge).map(|side| (w, side))) else {
+            continue;
+        };
+        if !face_carries(model, w, band) {
+            continue;
+        }
+        let blocked = blocked_spans(model, w, side, &edge, band, floor);
+
+        let mut prev = 0.0;
+        for (s, e) in merge_spans(blocked) {
+            if s > prev + 1e-9 {
+                pieces.push((prev, s, ei));
+            }
+            prev = e;
+        }
+        if prev < len - 1e-9 {
+            pieces.push((prev, len, ei));
+        }
+    }
+    pieces.sort_by(|a, b| a.2.cmp(&b.2).then(a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal)));
+    pieces
+}
+
+/// The side of wall `w` whose face `edge` lies on, when the wall is on the room's level and does.
+fn wall_side_on_edge(model: &ArchModel, room: &Room, w: &Wall, edge: &RingEdge) -> Option<Side> {
+    if w.divider || w.thickness <= 0.0 || !w.thickness.is_finite() {
+        return None;
+    }
+    let on_level =
+        w.base_level == room.level || (w.top_level.is_some() && model.level(room.level).is_some_and(|level| w.spans_level(level, &model.levels)));
+    if !on_level {
+        return None;
+    }
+    // Check parallel
+    let wall_dir = (w.end - w.start).normalized();
+    if !wall_dir.is_finite() {
+        return None;
+    }
+    let cross = edge.unit.x * wall_dir.y - edge.unit.y * wall_dir.x;
+    if cross.abs() > 1e-6 {
+        return None;
+    }
+
+    // Check face line proximity
+    // The room polygon edge lies on the wall face.
+    // Wall face lines are offset from centerline by thickness/2.
+    // We check if the edge midpoint is close to either face line.
+    let left_normal = Vec2::new(-wall_dir.y, wall_dir.x);
+    let t = w.thickness / 2.0;
+
+    // Project midpoint onto wall normal to find distance from centerline
+    let mid = (edge.a + edge.b) * 0.5;
+    let rel_mid = mid - w.start;
+    let dist_from_center = rel_mid.dot(left_normal);
+
+    // Determine which face is closer
+    let dist_right = (dist_from_center + t).abs();
+    let dist_left = (dist_from_center - t).abs();
+    let (side, dist) = if dist_right <= dist_left { (Side::Right, dist_right) } else { (Side::Left, dist_left) };
+    if dist > 1e-4 {
+        return None;
+    }
+
+    // Check extent overlap
+    let wall_len = (w.end - w.start).len();
+    let edge_t0 = (edge.a - w.start).dot(wall_dir);
+    let edge_t1 = (edge.b - w.start).dot(wall_dir);
+    let edge_min = edge_t0.min(edge_t1);
+    let edge_max = edge_t0.max(edge_t1);
+
+    // Allow slight tolerance for joins
+    if edge_max < -1e-4 || edge_min > wall_len + 1e-4 {
+        return None;
+    }
+    Some(side)
+}
+
+/// The spans of `edge` that the trims of `w`'s openings on `side` take out of `band`.
+/// `floor` stands in for the bottom of a wall that has none.
+fn blocked_spans(model: &ArchModel, w: &Wall, side: Side, edge: &RingEdge, band: (f64, f64), floor: f64) -> Vec<(f64, f64)> {
+    let mut blocked: Vec<(f64, f64)> = Vec::new();
+    let wall_bottom = wall_z_span(model, w).map(|(b, _)| b).unwrap_or(floor);
+    let wall_dir = (w.end - w.start).normalized();
+    if !wall_dir.is_finite() {
+        return blocked;
+    }
+
+    for o in &model.openings {
+        if o.host != w.id {
+            continue;
+        }
+        let Some((s0, s1)) = crate::opening_trim::trim_interval(model, o, side) else {
+            continue;
+        };
+        let th = crate::opening_trim::trim_height(o, side);
+        let o_bottom = wall_bottom + o.sill;
+        let o_top = o_bottom + th;
+        // Check vertical overlap
+        if o_top <= band.0 + 1e-9 || o_bottom >= band.1 - 1e-9 {
+            continue;
+        }
+        // Map s to edge parameter t
+        let wall_pt0 = w.start + wall_dir * s0;
+        let wall_pt1 = w.start + wall_dir * s1;
+        let t0 = (wall_pt0 - edge.a).dot(edge.unit);
+        let t1 = (wall_pt1 - edge.a).dot(edge.unit);
+        let bs = t0.min(t1).clamp(0.0, edge.len);
+        let be = t0.max(t1).clamp(0.0, edge.len);
+        if be > bs + 1e-9 {
+            blocked.push((bs, be));
+        }
+    }
+    blocked
+}
+
+/// `spans` in order, those that touch or overlap made one.
+fn merge_spans(mut spans: Vec<(f64, f64)>) -> Vec<(f64, f64)> {
+    spans.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    let mut merged: Vec<(f64, f64)> = Vec::new();
+    for (s, e) in spans {
+        match merged.last_mut() {
+            Some(last) if s <= last.1 + 1e-9 => last.1 = last.1.max(e),
+            _ => merged.push((s, e)),
+        }
+    }
+    merged
+}
+
+/// The pieces as plan segments, cut where they run under a soffit.
+fn segments_outside(ring_sets: &[(Vec<Vec2>, Vec<Piece>)], soffit_rings: &[Vec<Vec2>]) -> Vec<(Vec2, Vec2)> {
+    let mut segments: Vec<(Vec2, Vec2)> = Vec::new();
+    for (ring, pieces) in ring_sets {
+        let n = ring.len();
+        for &(t0, t1, ei) in pieces {
+            let (Some(&a), Some(&b)) = (ring.get(ei), ring.get((ei + 1) % n)) else {
+                continue;
+            };
+            let l = a.dist(b);
+            if l <= 1e-9 || !l.is_finite() {
+                continue;
+            }
+            let unit = (b - a) / l;
+            let (p0, p1) = (a + unit * t0, a + unit * t1);
+            for (s, e) in molding_wrap::clip_outside(p0, p1, soffit_rings) {
+                let (ts, te) = (t0 + s, t0 + e);
+                let start = if ts <= 1e-9 { a } else { a + unit * ts };
+                let end = if te >= l - 1e-9 { b } else { a + unit * te };
+                if segments.len() < MAX_RUN_POINTS {
+                    segments.push((start, end));
+                }
+            }
+        }
+    }
+    segments
 }
 
 /// Helper to process pieces for a single ring (non-crown logic).
