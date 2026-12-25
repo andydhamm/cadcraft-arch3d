@@ -1,0 +1,427 @@
+//! The copies in a scene: which placed objects are one geometry in several places.
+//!
+//! [`Scene3d::meshes`] holds every placed object in full, in scene space: probes, picks, digests and
+//! exports read it as it stands. A furnishing's meshes also say what they were made from
+//! ([`CopyOf`]), and [`Copies::of`] finds the objects of one symbol whose meshes really are one
+//! geometry moved, turned, scaled or mirrored. Whoever pays for every triangle (a graphics card, a
+//! tree of triangles) keeps that geometry once and a [`Place`] for each copy.
+//!
+//! [`CopyOf`] is a hint and is checked: an object counts as a copy only when its triangles and
+//! texture coordinates are the source's and every corner of it lies where its place puts the
+//! source's, within [`off_by`] (a few steps of a 32-bit float).
+
+use std::collections::BTreeMap;
+use std::ops::Range;
+use std::sync::Arc;
+
+use crate::{Mesh, Scene3d};
+
+/// The rows of an affine map from a symbol's own space to the scene.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Place(pub [[f64; 4]; 3]);
+
+impl Place {
+    /// Where a mesh of the scene itself stands.
+    pub const IDENTITY: Place = Place([[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]]);
+
+    /// The point `p` of the symbol in the scene.
+    pub fn point(&self, p: [f64; 3]) -> [f64; 3] {
+        self.0.map(|r| r[0] * p[0] + r[1] * p[1] + r[2] * p[2] + r[3])
+    }
+
+    /// The direction (and length) `v` of the symbol in the scene.
+    pub fn vector(&self, v: [f64; 3]) -> [f64; 3] {
+        self.0.map(|r| r[0] * v[0] + r[1] * v[1] + r[2] * v[2])
+    }
+
+    /// The map back; `None` for one that flattens or is not finite.
+    pub fn inverse(&self) -> Option<Place> {
+        let [a, b, c] = self.0;
+        let cross = |p: [f64; 4], q: [f64; 4]| [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
+        let (bc, ca, ab) = (cross(b, c), cross(c, a), cross(a, b));
+        let det = a[0] * bc[0] + a[1] * bc[1] + a[2] * bc[2];
+        let row = |k: usize| {
+            let r = [bc[k] / det, ca[k] / det, ab[k] / det];
+            [r[0], r[1], r[2], -(r[0] * a[3] + r[1] * b[3] + r[2] * c[3])]
+        };
+        let out = [row(0), row(1), row(2)];
+        out.iter().flatten().all(|v| v.is_finite()).then_some(Place(out))
+    }
+
+    /// This map after `first`.
+    pub fn after(&self, first: &Place) -> Place {
+        let column = |k: usize| [first.0[0][k], first.0[1][k], first.0[2][k]];
+        let (x, y, z, o) = (self.vector(column(0)), self.vector(column(1)), self.vector(column(2)), self.point(column(3)));
+        Place([0, 1, 2].map(|r| [x[r], y[r], z[r], o[r]]))
+    }
+
+    /// Whether it turns a right hand into a left one.
+    pub fn mirrors(&self) -> bool {
+        let [a, b, c] = self.0;
+        a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0]) < 0.0
+    }
+
+    /// The rows as a graphics card takes them.
+    pub fn rows(&self) -> [[f32; 4]; 3] {
+        self.0.map(|r| r.map(|v| v as f32))
+    }
+
+    /// The shortest length a unit vector along an axis of the symbol gets.
+    fn shortest(&self) -> f64 {
+        let axis = |k: usize| self.0.iter().map(|r| r[k] * r[k]).sum::<f64>().sqrt();
+        axis(0).min(axis(1)).min(axis(2))
+    }
+}
+
+/// What a placed symbol is a copy of, and where it stands.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Placed {
+    /// The symbol's key in the model.
+    pub symbol: String,
+    /// The symbol's space in the scene.
+    pub place: Place,
+}
+
+impl Placed {
+    pub fn new(symbol: &str, place: Place) -> Self {
+        Placed { symbol: symbol.to_owned(), place }
+    }
+}
+
+/// A mesh made from part `part` of a placed symbol. The meshes of one object share their `placed`.
+#[derive(Clone, Debug)]
+pub struct CopyOf {
+    pub placed: Arc<Placed>,
+    pub part: u32,
+}
+
+impl CopyOf {
+    pub fn new(placed: Arc<Placed>, part: u32) -> Self {
+        CopyOf { placed, part }
+    }
+}
+
+/// One part of a shared geometry in the symbol's own space, wound as the symbol is.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Shape {
+    pub positions: Vec<[f32; 3]>,
+    pub normals: Vec<[f32; 3]>,
+    pub uvs: Vec<[f32; 2]>,
+    pub indices: Vec<u32>,
+}
+
+/// A geometry with several copies in the scene.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Source {
+    /// Its parts, in the order of each copy's meshes.
+    pub parts: Vec<Shape>,
+    /// The first of its copies in [`Copies::copies`].
+    pub first: usize,
+}
+
+impl Source {
+    /// The triangles of all its parts.
+    pub fn triangles(&self) -> usize {
+        self.parts.iter().map(|p| p.indices.len() / 3).sum()
+    }
+}
+
+/// One copy of a source.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Copy {
+    /// Its place in [`Copies::sources`].
+    pub source: usize,
+    /// Its meshes in [`Scene3d::meshes`], one for each part of the source.
+    pub meshes: Range<usize>,
+    pub place: Place,
+}
+
+/// The shared geometries of a scene and their copies, in the scene's order.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Copies {
+    pub sources: Vec<Source>,
+    pub copies: Vec<Copy>,
+    /// The copy each mesh of the scene belongs to.
+    of_mesh: Vec<Option<usize>>,
+}
+
+/// A geometry is shared when that saves at least this many triangles. A scene of a few pieces of
+/// furniture is far below it and drawn as it stands.
+pub const WORTH_SHARING: usize = 100_000;
+
+/// How far a corner of a copy may lie from where its place puts the source's (m), for coordinates up to
+/// `largest`: about eight steps of a 32-bit float that size.
+pub fn off_by(largest: f64) -> f64 {
+    8.0 * f64::from(f32::EPSILON) * largest.max(0.125)
+}
+
+/// One object of the scene that says it was made from a symbol.
+struct Object {
+    placed: Arc<Placed>,
+    meshes: Range<usize>,
+}
+
+/// What objects must have in common before their corners are compared: the symbol, and each part's
+/// number, corners and indices.
+type Kind = (String, Vec<(u32, usize, usize)>);
+
+/// The objects of the scene by kind, in the scene's order.
+fn objects(scene: &Scene3d) -> BTreeMap<Kind, Vec<Object>> {
+    let mut out: BTreeMap<Kind, Vec<Object>> = BTreeMap::new();
+    let mut at = 0;
+    while let Some(mesh) = scene.meshes.get(at) {
+        let Some(copy) = &mesh.copy_of else {
+            at += 1;
+            continue;
+        };
+        let same = |m: &&Mesh| m.copy_of.as_ref().is_some_and(|c| Arc::ptr_eq(&c.placed, &copy.placed));
+        let run: Vec<&Mesh> = scene.meshes.iter().skip(at).take_while(same).collect();
+        let kind = run.iter().filter_map(|m| Some((m.copy_of.as_ref()?.part, m.positions.len(), m.indices.len()))).collect();
+        let object = Object { placed: copy.placed.clone(), meshes: at..at + run.len() };
+        out.entry((copy.placed.symbol.clone(), kind)).or_default().push(object);
+        at += run.len();
+    }
+    out
+}
+
+/// The largest coordinate of `meshes`, infinite when one is not finite.
+fn largest(meshes: &[Mesh]) -> f64 {
+    let all = meshes.iter().flat_map(|m| m.positions.iter().flatten());
+    all.fold(0.0f64, |most, v| if v.is_finite() { most.max(f64::from(v.abs())) } else { f64::INFINITY })
+}
+
+/// `indices` with every triangle wound the other way when `turned`.
+fn wound(indices: &[u32], turned: bool) -> Vec<u32> {
+    let mut out = indices.to_vec();
+    if turned {
+        out.as_chunks_mut::<3>().0.iter_mut().for_each(|t| t.swap(1, 2));
+    }
+    out
+}
+
+/// `meshes`, which stand at `place`, in the symbol's own space.
+fn shapes(meshes: &[Mesh], place: &Place) -> Option<Vec<Shape>> {
+    let back = place.inverse()?;
+    // A normal goes back through the transpose of the way there.
+    let [a, b, c] = place.0;
+    let normal = |n: &[f32; 3]| {
+        let n = n.map(f64::from);
+        let v = [0, 1, 2].map(|k| a[k] * n[0] + b[k] * n[1] + c[k] * n[2]);
+        let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        if len > 0.0 { v.map(|x| (x / len) as f32) } else { [0.0, 0.0, 1.0] }
+    };
+    let shape = |m: &Mesh| Shape {
+        positions: m.positions.iter().map(|p| back.point(p.map(f64::from)).map(|v| v as f32)).collect(),
+        normals: m.normals.iter().map(normal).collect(),
+        uvs: m.uvs.clone(),
+        indices: wound(&m.indices, place.mirrors()),
+    };
+    Some(meshes.iter().map(shape).collect())
+}
+
+/// Whether `mesh`, whose coordinates reach `largest`, is `shape` at `place`.
+fn is_copy(mesh: &Mesh, shape: &Shape, place: &Place, largest: f64) -> bool {
+    let turned = place.mirrors();
+    let same_triangle = |(a, b): (&[u32; 3], &[u32; 3])| if turned { [a[0], a[2], a[1]] == *b } else { a == b };
+    let (own, theirs) = (mesh.indices.as_chunks::<3>(), shape.indices.as_chunks::<3>());
+    let rows = Place(place.rows().map(|r| r.map(f64::from)));
+    let near = off_by(largest);
+    let placed = |(p, q): (&[f32; 3], &[f32; 3])| {
+        let at = rows.point(q.map(f64::from));
+        (0..3).all(|k| (at[k] - f64::from(p[k])).abs() <= near)
+    };
+    mesh.uvs == shape.uvs
+        && own.0.len() == theirs.0.len()
+        && own.0.iter().zip(theirs.0).all(same_triangle)
+        && mesh.positions.len() == shape.positions.len()
+        && mesh.positions.iter().zip(&shape.positions).all(placed)
+}
+
+impl Copies {
+    /// The copies of `scene` whose sharing saves at least `worth` triangles a source ([`WORTH_SHARING`]).
+    pub fn of(scene: &Scene3d, worth: usize) -> Copies {
+        let mut found: Vec<(Vec<Shape>, Vec<(Range<usize>, Place)>)> = Vec::new();
+        for ((_, kind), list) in objects(scene) {
+            let triangles: usize = kind.iter().map(|(_, _, indices)| indices / 3).sum();
+            let saves = |n: usize| n > 1 && (n - 1).saturating_mul(triangles) >= worth.max(1);
+            if !saves(list.len()) {
+                continue;
+            }
+            let parts = |o: &Object| scene.meshes.get(o.meshes.clone()).unwrap_or(&[]);
+            let reach: Vec<f64> = list.iter().map(|o| largest(parts(o))).collect();
+            // The source is taken from the copy whose rounding is the least in the symbol's space.
+            let rounding = |i: &usize| reach.get(*i).zip(list.get(*i)).map_or(f64::INFINITY, |(r, o)| r / o.placed.place.shortest());
+            let best = (0..list.len()).min_by(|a, b| rounding(a).total_cmp(&rounding(b))).filter(|i| rounding(i).is_finite());
+            let Some(source) = best.and_then(|i| list.get(i)).and_then(|o| shapes(parts(o), &o.placed.place)) else { continue };
+            let is_one = |(o, reach): &(&Object, &f64)| parts(o).iter().zip(&source).all(|(m, s)| is_copy(m, s, &o.placed.place, **reach));
+            let copies: Vec<_> = list.iter().zip(&reach).filter(is_one).map(|(o, _)| (o.meshes.clone(), o.placed.place)).collect();
+            if saves(copies.len()) {
+                found.push((source, copies));
+            }
+        }
+        // By where they first stand in the scene, whatever their symbols are called.
+        found.sort_by_key(|(_, copies)| copies.first().map_or(0, |(m, _)| m.start));
+        let mut out = Copies { of_mesh: vec![None; scene.meshes.len()], ..Default::default() };
+        for (parts, copies) in found {
+            let source = out.sources.len();
+            out.sources.push(Source { parts, first: out.copies.len() });
+            for (meshes, place) in copies {
+                if let Some(slots) = out.of_mesh.get_mut(meshes.clone()) {
+                    slots.fill(Some(out.copies.len()));
+                }
+                out.copies.push(Copy { source, meshes, place });
+            }
+        }
+        out
+    }
+
+    /// The copy mesh `mesh` of the scene belongs to, and the part of its source it is.
+    pub fn of_mesh(&self, mesh: usize) -> Option<(usize, usize)> {
+        let copy = self.of_mesh.get(mesh).copied().flatten()?;
+        Some((copy, mesh - self.copies.get(copy)?.meshes.start))
+    }
+
+    /// The triangles that must be kept for mesh `i`, `mesh`, of the scene: none for a copy but the
+    /// first of its source.
+    pub fn kept_triangles(&self, i: usize, mesh: &Mesh) -> usize {
+        self.kept(i, mesh.triangle_count())
+    }
+
+    /// `n` for a mesh that is kept, 0 for a further copy.
+    pub fn kept(&self, i: usize, n: usize) -> usize {
+        let further =
+            self.of_mesh(i).is_some_and(|(copy, _)| self.copies.get(copy).and_then(|c| self.sources.get(c.source)).is_some_and(|s| s.first != copy));
+        if further { 0 } else { n }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cadcraft_doc::arch::{Furnishing, MaterialRef, Paint, SymbolMesh, SymbolPart};
+    use cadcraft_doc::{ArchId, ArchModel};
+
+    /// A lopsided tetrahedron, so that no turn or mirror image of it is itself.
+    fn part(shift: f32) -> SymbolPart {
+        let s = shift;
+        SymbolPart {
+            positions: vec![[s, 0.0, 0.0], [s + 1.0, 0.1, 0.0], [s, 0.7, 0.0], [s + 0.2, 0.2, 1.3]],
+            normals: vec![[0.0, 0.0, -1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            uvs: vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [0.5, 0.5]],
+            indices: vec![0, 2, 1, 0, 1, 3, 1, 2, 3, 2, 0, 3],
+            ..Default::default()
+        }
+    }
+
+    fn placed(id: u32, at: [f64; 2], rotation: f64, size: [f64; 3], mirrored: bool) -> Furnishing {
+        Furnishing { id: ArchId(id), symbol: "s".into(), at, rotation, size, mirrored, ..Default::default() }
+    }
+
+    fn model(furnishings: Vec<Furnishing>) -> ArchModel {
+        let mut m = ArchModel { furnishings, ..Default::default() };
+        m.symbols.insert("s".into(), SymbolMesh { parts: vec![part(0.0), part(1.5)], ..Default::default() });
+        m
+    }
+
+    fn garden() -> ArchModel {
+        model(vec![
+            placed(0, [40.0, -3.0], 12.0, [2.7, 0.7, 1.3], false),
+            placed(1, [1.0, 2.0], 0.0, [2.7, 0.7, 1.3], true),
+            placed(2, [-9.0, 200.0], 77.0, [1.0, 1.4, 5.0], false),
+            placed(3, [3.0, 3.0], -30.0, [5.4, 1.4, 2.6], true),
+        ])
+    }
+
+    #[test]
+    fn a_place_and_its_inverse_undo_each_other() {
+        let p = Place([[0.0, -2.0, 0.0, 5.0], [3.0, 0.0, 0.0, -1.0], [0.0, 0.0, 0.5, 2.0]]);
+        let back = p.inverse().unwrap();
+        for q in [[1.0, 2.0, 3.0], [-4.0, 0.5, 0.0]] {
+            let r = back.point(p.point(q));
+            assert!((0..3).all(|k| (r[k] - q[k]).abs() < 1e-12), "{r:?}");
+            let through = p.after(&back).point(q);
+            assert!((0..3).all(|k| (through[k] - q[k]).abs() < 1e-12), "{through:?}");
+        }
+        assert!(!p.mirrors() && Place([[-1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]]).mirrors());
+        assert_eq!(Place([[1.0, 0.0, 0.0, 0.0], [2.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]]).inverse(), None);
+    }
+
+    #[test]
+    fn copies_of_a_symbol_are_found_wherever_and_however_they_stand() {
+        let scene = Scene3d::build(&garden());
+        let c = Copies::of(&scene, 1);
+        assert_eq!((c.sources.len(), c.copies.len()), (1, 4));
+        assert_eq!(c.sources[0].triangles(), 8);
+        // The source at each place is the scene's own mesh, corner by corner and wound alike.
+        for copy in &c.copies {
+            assert_eq!(copy.meshes.len(), 2);
+            for (mesh, shape) in scene.meshes[copy.meshes.clone()].iter().zip(&c.sources[0].parts) {
+                for (p, q) in mesh.positions.iter().zip(&shape.positions) {
+                    let at = copy.place.point(q.map(f64::from));
+                    assert!((0..3).all(|k| (at[k] - f64::from(p[k])).abs() < off_by(200.0)), "{at:?} {p:?}");
+                }
+                assert_eq!(wound(&shape.indices, copy.place.mirrors()), mesh.indices);
+            }
+        }
+        assert_eq!(c.of_mesh(3), Some((1, 1)));
+        let kept: usize = scene.meshes.iter().enumerate().map(|(i, m)| c.kept_triangles(i, m)).sum();
+        assert_eq!(kept, 8);
+    }
+
+    #[test]
+    fn a_few_triangles_are_not_worth_sharing_and_one_object_has_no_copy() {
+        let scene = Scene3d::build(&garden());
+        assert_eq!(Copies::of(&scene, 24).copies.len(), 4);
+        assert!(Copies::of(&scene, 25).copies.is_empty());
+        let one = Scene3d::build(&model(vec![placed(0, [0.0; 2], 0.0, [1.0; 3], false)]));
+        assert!(Copies::of(&one, 0).copies.is_empty());
+        assert_eq!(Copies::of(&one, 0).of_mesh(0), None);
+    }
+
+    #[test]
+    fn an_object_that_was_changed_is_no_copy() {
+        let whole = Scene3d::build(&garden());
+        let changes: [fn(&mut Mesh); 4] =
+            [|m| m.positions[1][0] += 0.01, |m| m.uvs[0] = [0.5, 0.0], |m| m.indices.swap(0, 1), |m| m.positions[2][1] = f32::NAN];
+        for change in changes {
+            let mut scene = whole.clone();
+            change(&mut scene.meshes[5]);
+            let c = Copies::of(&scene, 1);
+            assert_eq!(c.copies.len(), 3);
+            assert!(c.of_mesh(4).is_none() && c.of_mesh(5).is_none() && c.of_mesh(6).is_some());
+        }
+        // One that lost a part is another kind of object.
+        let mut scene = whole;
+        scene.meshes.remove(2);
+        assert_eq!(Copies::of(&scene, 1).copies.len(), 3);
+    }
+
+    #[test]
+    fn a_painted_copy_is_still_one_unless_a_picture_is_laid_on_it() {
+        let mut m = garden();
+        let colour = Paint { material: Some(MaterialRef::Colour([200, 30, 30])), ..Default::default() };
+        m.paints.insert("furnishing/f1/0".into(), colour);
+        let scene = Scene3d::build(&m);
+        assert!(scene.meshes.iter().any(|x| x.material == "paint:furnishing/f1/0"));
+        assert_eq!(Copies::of(&scene, 1).copies.len(), 4);
+        let brick = Paint { material: Some(MaterialRef::Finish(cadcraft_doc::arch::Finish::Brick)), ..Default::default() };
+        m.paints.insert("furnishing/f1/0".into(), brick);
+        let c = Copies::of(&Scene3d::build(&m), 1);
+        assert_eq!(c.copies.len(), 3);
+        assert!(c.of_mesh(2).is_none() && c.of_mesh(3).is_none());
+    }
+
+    #[test]
+    fn sharing_leaves_the_scene_as_it_was() {
+        let m = garden();
+        let scene = Scene3d::build(&m);
+        let mut bare = scene.clone();
+        bare.meshes.iter_mut().for_each(|x| x.copy_of = None);
+        assert_eq!((scene.digest(), &scene.meshes), (bare.digest(), &bare.meshes));
+        let mut moved = m.clone();
+        moved.furnishings[2].at = [0.0, 0.0];
+        let (mut cache, _) = crate::SceneCache::new(&m);
+        cache.update(&moved);
+        assert_eq!(Copies::of(cache.scene(), 1), Copies::of(&Scene3d::build(&moved), 1));
+    }
+}

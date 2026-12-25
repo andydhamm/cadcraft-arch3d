@@ -103,6 +103,8 @@ pub(crate) fn watch_loss(device: &wgpu::Device) {
 /// Why `device` can do no more work, when it was lost.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn lost(device: &wgpu::Device) -> Option<String> {
+    // The news of a loss waits for a poll.
+    let _ = device.poll(wgpu::PollType::Poll);
     let why = lost_devices().iter().find(|(d, _)| d == device).map(|(_, why)| why.clone())?;
     Some(format!("the graphics card stopped working during the render ({}); the next render starts it again", why.trim_end_matches([' ', ':'])))
 }

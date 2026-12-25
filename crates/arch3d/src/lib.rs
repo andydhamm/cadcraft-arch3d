@@ -17,6 +17,7 @@ pub mod camera;
 pub mod casework;
 pub(crate) mod cast;
 pub(crate) mod ceiling;
+pub mod copies;
 pub mod countertop;
 pub(crate) mod deck_frame;
 pub mod door_hardware;

@@ -107,13 +107,14 @@ fn corners_of<T: Copy>(all: &[T], t: &[u32]) -> Option<[T; 3]> {
 
 /// `mesh` with UVs in metres laid as `lay` says, every triangle with its own three vertices.
 pub fn lay_uvs(mesh: &Mesh, lay: Lay) -> Mesh {
-    match lay {
+    let laid = match lay {
         Lay::Faces => face_uvs(mesh, [1.0, 1.0]),
         Lay::Boards { up, picture_up } => board_uvs(mesh, up, picture_up),
         Lay::Run { picture_up } => run_uvs(mesh, picture_up),
         Lay::Ground { origin } => ground_uvs(mesh, origin),
         Lay::Box { rotation } => box_uvs(mesh, rotation),
-    }
+    };
+    Mesh { copy_of: None, ..laid }
 }
 
 fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
