@@ -933,4 +933,78 @@ mod tests {
         let missing = unpainted_def(&model, None, &Surface::Electrical(ArchId(9)));
         assert_eq!(missing.base_color, default_colour("electrical"));
     }
+
+    /// How far one metre along world direction `d` moves (u, v) of the picture, over the triangle
+    /// edges of mesh `name` that run along `d`; the largest of each.
+    fn per_metre(scene: &Scene3d, name: &str, d: [f32; 3]) -> [f32; 2] {
+        let mut best = [0.0f32; 2];
+        for m in scene.meshes.iter().filter(|m| m.material == name) {
+            for t in m.indices.chunks_exact(3) {
+                for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                    let (a, b) = (a as usize, b as usize);
+                    let e = [0, 1, 2].map(|k| m.positions[b][k] - m.positions[a][k]);
+                    let along = e[0] * d[0] + e[1] * d[1] + e[2] * d[2];
+                    let len = (e[0] * e[0] + e[1] * e[1] + e[2] * e[2]).sqrt();
+                    if len < 0.05 || (len - along.abs()).abs() > 1e-5 {
+                        continue;
+                    }
+                    for k in 0..2 {
+                        best[k] = best[k].max((m.uvs[b][k] - m.uvs[a][k]).abs() / len);
+                    }
+                }
+            }
+        }
+        best
+    }
+
+    #[test]
+    fn wood_runs_along_doors_posts_and_countertops_at_its_real_size() {
+        use cadcraft_doc::arch::{Countertop, Post};
+        let mut model = ArchModel::default();
+        model.images.insert("oak".to_string(), red_image());
+        model
+            .materials
+            .insert("oak".to_string(), MaterialSpec { class: "wood".into(), texture: Some("oak".into()), size: [1.0, 1.0], ..Default::default() });
+        let oak = || Some(MaterialRef::Item("oak".to_string()));
+        // One door, taller than it is wide, facing along y.
+        model.push_cabinet(Cabinet { width: 0.4, depth: 0.6, height: 0.9, doors: 1, drawers: 0, ..Default::default() });
+        model.push_countertop(Countertop {
+            polygon: [[2.0, 0.0], [5.0, 0.0], [5.0, 0.6], [2.0, 0.6]].map(|p| Vec2::new(p[0], p[1])).to_vec(),
+            ..Default::default()
+        });
+        model.push_post(Post { material: Some("item:oak".into()), ..Default::default() });
+        paint(&mut model, "cabinet/cb0/front", oak(), None);
+        paint(&mut model, "countertop/ct0", oak(), None);
+        let scene = Scene3d::build(&model);
+        let near = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).abs() < 0.01 && (a[1] - b[1]).abs() < 0.01;
+        let up = per_metre(&scene, "paint:cabinet/cb0/front", [0.0, 0.0, 1.0]);
+        assert!(near(up, [1.0, 0.0]), "a door's grain stands up: {up:?}");
+        let along = per_metre(&scene, "paint:countertop/ct0", [1.0, 0.0, 0.0]);
+        assert!(near(along, [1.0, 0.0]), "a countertop's grain runs along it: {along:?}");
+        let post = scene.meshes.iter().find(|m| m.material.starts_with("column:")).map(|m| m.material.clone()).expect("a post");
+        let up = per_metre(&scene, &post, [0.0, 0.0, 1.0]);
+        assert!(near(up, [1.0, 0.0]), "a post's grain stands up: {up:?}");
+        assert!(scene.image("item:oak").is_some());
+    }
+
+    #[test]
+    fn furniture_without_uvs_takes_a_picture_at_its_real_size() {
+        let mut model = ArchModel::default();
+        model.images.insert("tweed".to_string(), red_image());
+        model.materials.insert("tweed".to_string(), MaterialSpec { texture: Some("tweed".into()), size: [0.25, 0.25], ..Default::default() });
+        // A 1 m cube of a symbol 0.5 m wide, no UVs, turned 30 degrees.
+        let mut cube = Mesh::new("cube", ArchId(0));
+        cube.push_prism(&[[-0.25, -0.25], [0.25, -0.25], [0.25, 0.25], [-0.25, 0.25]].map(|p| Vec2::new(p[0], p[1])), 0.0, 0.5);
+        let part = SymbolPart { positions: cube.positions, normals: cube.normals, indices: cube.indices, ..Default::default() };
+        model.symbols.insert("cube".into(), SymbolMesh { key: "cube".into(), parts: vec![part], ..Default::default() });
+        model.push_furnishing(Furnishing { symbol: "cube".into(), size: [1.0; 3], rotation: 30.0, ..Default::default() });
+        paint(&mut model, "furnishing/f0/0", Some(MaterialRef::Item("tweed".to_string())), None);
+        let scene = Scene3d::build(&model);
+        let (s, c) = 30f32.to_radians().sin_cos();
+        for d in [[c, s, 0.0], [-s, c, 0.0], [0.0, 0.0, 1.0]] {
+            let [u, v] = per_metre(&scene, "paint:furnishing/f0/0", d);
+            assert!((u.max(v) - 1.0).abs() < 1e-3, "{d:?}: a metre is {u} by {v} m of the picture");
+        }
+        assert_eq!(scene.materials["paint:furnishing/f0/0"].tile, [0.25, 0.25]);
+    }
 }

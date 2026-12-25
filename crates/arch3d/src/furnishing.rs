@@ -304,7 +304,9 @@ fn with_part_images(scene: &mut Scene3d, key: &str, symbol: &SymbolMesh, part: &
 /// One [`MaterialDef`] per part of `symbol`, named by `name(key, part)`, and the textures they use.
 fn add_part_materials(scene: &mut Scene3d, key: &str, symbol: &SymbolMesh, name: fn(&str, usize) -> String) {
     for (i, part) in symbol.parts.iter().enumerate() {
-        let texture = part.texture.and_then(|t| {
+        // The small texture is not needed beside the image in full.
+        let full = part.images.colour.and_then(|i| symbol.image_files.get(usize::try_from(i).ok()?)).is_some_and(|f| f.is_valid());
+        let texture = part.texture.filter(|_| !full).and_then(|t| {
             let t = usize::try_from(t).ok()?;
             let image = symbol.textures.get(t).filter(|image| image.is_valid())?;
             let texture_key = symbol_texture(key, t);
