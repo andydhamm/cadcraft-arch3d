@@ -100,7 +100,8 @@ mod tests {
             |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
         for events in [vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)]] {
             let input = egui::RawInput { events, screen_rect: Some(screen), ..Default::default() };
-            let _ = ctx.run_ui(input, |ui| show(app, ui, Rect::from_min_size(pos2(100.0, 10.0), vec2(WIDTH, 34.0))));
+            let shown = ctx.run_ui(input, |ui| show(app, ui, Rect::from_min_size(pos2(100.0, 10.0), vec2(WIDTH, 34.0))));
+            { shown }.textures_delta.clear();
         }
     }
 

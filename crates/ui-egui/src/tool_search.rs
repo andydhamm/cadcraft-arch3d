@@ -217,7 +217,7 @@ mod tests {
     fn frame(app: &mut CadApp, ctx: &egui::Context, events: Vec<egui::Event>) {
         let input =
             egui::RawInput { events, screen_rect: Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), vec2(1200.0, 800.0))), ..Default::default() };
-        let _ = ctx.run_ui(input, |ui| crate::dialogs::show(app, ui.ctx()));
+        ctx.run_ui(input, |ui| crate::dialogs::show(app, ui.ctx())).textures_delta.clear();
     }
 
     fn press(key: Key) -> Vec<egui::Event> {

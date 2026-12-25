@@ -1786,6 +1786,8 @@ impl Side {
 
 /// The view direction buttons, over the top right corner of the picture. A picture too small for them has none.
 fn side_buttons(ui: &mut egui::Ui, pane: &mut Pane3d, picture: egui::Rect) {
+    // In a narrow panel the picture runs on past what is seen of it.
+    let picture = picture.intersect(ui.clip_rect());
     let (gap, pad) = (4.0, ui.spacing().button_padding.x);
     let font = egui::TextStyle::Small.resolve(ui.style());
     let texts = Side::ALL.map(|side| {
@@ -6553,8 +6555,7 @@ mod tests {
         let pixel = |side: Side, p: [f64; 3]| {
             let (azimuth, elevation) = side.angles();
             let camera = cadcraft_render3d::Camera::Orbit(cadcraft_render3d::camera::Orbit::at_origin(azimuth, elevation, 20.0, 45.0));
-            let b = cadcraft_arch3d::camera::projected_bounds(&camera, &cadcraft_arch3d::Bounds3::new(p, p), (400, 400));
-            [b[0], b[1]]
+            cadcraft_arch3d::camera::project_point(&camera, (400, 400), p).expect("in front of the eye")
         };
         let (west, east, south, north) = ([-3.0, 0.0, 0.0], [3.0, 0.0, 0.0], [0.0, -3.0, 0.0], [0.0, 3.0, 0.0]);
         assert!(pixel(Side::Front, west)[0] < pixel(Side::Front, east)[0]);
