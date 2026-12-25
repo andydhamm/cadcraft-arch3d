@@ -351,6 +351,8 @@ pub struct Pane3d {
     env_built: Option<(bool, String, String)>,
     /// Counts environment rebuilds, so the lighting cache notices a new one.
     env_gen: u64,
+    /// The environment of an HDRI backdrop and what it was made from.
+    hdri: Option<HdriEnv>,
     /// Finalize Render state shared with the paint callback.
     finalize: Arc<std::sync::Mutex<FinalUi>>,
     /// The painter tool armed in the pane ([`PaintTool::Off`]: clicks select).
@@ -478,6 +480,34 @@ pub struct Click {
     pub level: f64,
 }
 
+/// The environment an HDRI backdrop gives the live view. Making one reads half a million pixels, so it is
+/// kept while the backdrop and its image stay as they are, whatever else is edited.
+#[derive(Debug)]
+struct HdriEnv {
+    backdrop: cadcraft_doc::arch::Backdrop,
+    image: cadcraft_doc::arch::ImageRgbe,
+    detail: Option<u64>,
+    environment: Arc<cadcraft_render3d::Environment>,
+}
+
+impl HdriEnv {
+    /// The environment of the HDRI backdrop `look` or else `m` has, `last` when it still is that; `None`
+    /// without one, or when its image is gone.
+    fn of(last: Option<Self>, m: &cadcraft_doc::ArchModel, look: &cadcraft_doc::arch::Look) -> Option<Self> {
+        use cadcraft_doc::arch::Backdrop;
+        let hdri = |b: &&Backdrop| matches!(b, Backdrop::Hdri { .. });
+        let backdrop = look.backdrop.as_ref().filter(hdri).or(m.backdrop.as_ref().filter(hdri))?;
+        let Backdrop::Hdri { image: id, .. } = backdrop else { return None };
+        let image = m.hdr_images.get(id)?;
+        let detail = m.image_files.get(&cadcraft_doc::arch::sky_detail_key(id)).map(|f| f.stamp());
+        if let Some(last) = last.filter(|l| l.backdrop == *backdrop && l.detail == detail && l.image == *image) {
+            return Some(last);
+        }
+        let environment = Arc::new(cadcraft_render3d::environment::hdri_environment(m, look).filter(|e| e.is_valid())?);
+        Some(HdriEnv { backdrop: backdrop.clone(), image: image.clone(), detail, environment })
+    }
+}
+
 impl Pane3d {
     /// New pane with a default orbit and no scene built yet.
     pub fn new() -> Self {
@@ -529,6 +559,7 @@ impl Pane3d {
             environment_for: None,
             env_built: None,
             env_gen: 0,
+            hdri: None,
             finalize: Arc::default(),
             default_sky: false,
             tool: PaintTool::Off,
@@ -684,6 +715,7 @@ impl Pane3d {
         // background actually *draws* (the `sky_and_ground` flag), so the env still "follows the
         // look" and stays attached to the Lighting for IBL.
         if let (look, Ok(sun_dir)) = self.look_and_sun() {
+            self.hdri = HdriEnv::of(self.hdri.take(), m, &look);
             let eff_sky = match backdrop {
                 Some(cadcraft_doc::arch::Backdrop::Sky) => true,
                 None => self.default_sky,
@@ -727,7 +759,9 @@ impl Pane3d {
                         l.sun_shadow = false;
                     }
                     l.meter_night = true;
-                    if self.environment_for.as_ref() == Some(&(self.env_look(&look), sun_dir)) {
+                    if let Some(hdri) = &self.hdri {
+                        l.environment = Some(hdri.environment.clone());
+                    } else if self.environment_for.as_ref() == Some(&(self.env_look(&look), sun_dir)) {
                         l.environment = self.environment.clone();
                     }
                     self.lighting = l;
@@ -1296,6 +1330,7 @@ impl Pane3d {
                 self.moon_dir = None;
                 self.environment = None;
                 self.environment_for = None;
+                self.hdri = None;
                 self.env_built = None;
                 self.base = None;
                 self.base_ptr = None;
@@ -2892,6 +2927,40 @@ mod tests {
         assert_eq!(K::Countertop.handle(id), a::countertop_handle(id));
         assert_eq!(K::Backsplash.handle(id), a::backsplash_handle(id));
         assert_ne!(K::Countertop.handle(id), K::Cabinet.handle(id));
+    }
+
+    /// The live view shows an HDRI backdrop and is lit by it, as `render` is, and an edit of the drawing
+    /// does not make it again.
+    #[test]
+    fn the_live_view_shows_an_hdri_and_is_lit_by_it() {
+        let Some((device, queue)) = test_device() else { return };
+        let size = (320u32, 240u32);
+        let mut arch = house();
+        let key = "polyhaven:kloofendal-puresky";
+        let rgbe = [40u8, 200, 60, 129].repeat(8 * 4);
+        arch.hdr_images.insert(key.into(), cadcraft_doc::arch::ImageRgbe { width: 8, height: 4, rgbe, ..Default::default() });
+        arch.backdrop = Some(cadcraft_doc::arch::Backdrop::Hdri { image: key.into(), intensity: 1.0, rotation: 0.0, horizon: 0.0 });
+        let mut pane = Pane3d::new();
+        pane.set_last_rect(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(size.0 as f32, size.1 as f32)));
+        assert!(pane.sync(1, Some(&arch)));
+        let made = pane.lighting().environment.expect("the HDRI");
+        assert_eq!(*made, cadcraft_render3d::environment_for(&arch, &arch.look, None).map(|e| (*e).clone()).expect("a render has it"));
+        let mut rig = Rig::new(device, queue, size);
+        let mut cb = callback_for(&pane, size);
+        cb.lighting = pane.lighting();
+        rig.frame(&cb);
+        let px = rig.pixels();
+        assert!(px[1] > 80 && px[1] > px[0] && px[1] > px[2], "the first pixel is the green sky: {:?}", &px[..4]);
+
+        arch.walls.pop();
+        assert!(pane.sync(2, Some(&arch)));
+        assert!(Arc::ptr_eq(&made, &pane.lighting().environment.expect("still there")), "an edit keeps it");
+        arch.backdrop = Some(cadcraft_doc::arch::Backdrop::Hdri { image: key.into(), intensity: 1.0, rotation: 90.0, horizon: 0.0 });
+        assert!(pane.sync(3, Some(&arch)));
+        assert_eq!(pane.lighting().environment.map(|e| e.rotation_deg), Some(90.0));
+        arch.backdrop = None;
+        assert!(pane.sync(4, Some(&arch)));
+        assert_ne!(pane.lighting().environment.map(|e| e.rotation_deg), Some(90.0), "it goes with the backdrop");
     }
 
     #[test]
