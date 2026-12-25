@@ -283,12 +283,13 @@ pub fn toggle_view(session: &mut Session, tools: &mut ElectricalTools) -> Result
     Ok(r)
 }
 
-/// The rows of the level picker: the label and the `level.show` parameter, "All levels" first.
+/// The rows of the level picker: the label and the `level.show` parameter, "All levels" first, then the levels
+/// from the lowest up.
 /// Unnamed levels (typically the default ground level) are omitted from the picker.
 pub fn level_choices(model: &ArchModel) -> Vec<(String, Value)> {
     let mut rows = vec![("All levels".to_string(), json!("all"))];
     let mut levels: Vec<_> = model.levels.iter().filter(|l| !l.name.is_empty()).collect();
-    levels.sort_by_key(|l| l.index);
+    levels.sort_by(|a, b| a.elevation.total_cmp(&b.elevation).then(a.index.cmp(&b.index)));
     for l in levels {
         let label = l.name.clone();
         rows.push((label, json!(l.index)));

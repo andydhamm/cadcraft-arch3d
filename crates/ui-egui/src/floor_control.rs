@@ -74,13 +74,14 @@ pub fn show(app: &mut CadApp, ui: &mut egui::Ui, r: Rect) {
 
 /// The level's name for the status bar, right-aligned to `right`; the x where it starts.
 pub fn status(app: &CadApp, ui: &egui::Ui, right: f32, mid: f32) -> f32 {
-    let Some(name) =
-        app.session.doc().ok().map(|d| (level_choices(&d.arch), level_selected(&d.arch))).and_then(|(rows, at)| rows.into_iter().nth(at))
-    else {
+    let Some(name) = app.session.doc().ok().map(|d| (level_choices(&d.arch), level_selected(&d.arch))).and_then(|(rows, at)| {
+        // A level's own name is shown as it was typed.
+        rows.into_iter().nth(at).map(|(name, _)| if at == 0 { crate::i18n::t(&name).to_string() } else { name })
+    }) else {
         return right;
     };
     let t = crate::theme::Tokens::get();
-    let text = format!("{}: {}", crate::i18n::t("Level"), crate::i18n::t(&name.0));
+    let text = format!("{}: {}", crate::i18n::t("Level"), name);
     let (galley, _) = crate::chrome::elided(ui.painter(), &text, crate::theme::body(), t.text, 150.0);
     let at = Align2::RIGHT_CENTER.anchor_size(pos2(right - 8.0, mid), galley.size());
     ui.painter().galley(at.min, galley, t.text);
@@ -121,5 +122,18 @@ mod tests {
         assert_eq!(shown(&app), Some(1), "the top level");
         click(&mut app, &ctx, down);
         assert_eq!(shown(&app), Some(0));
+    }
+
+    #[test]
+    fn the_list_goes_from_the_lowest_level_up() {
+        let mut app = CadApp::new(Session::new(), crate::Services::default());
+        app.run("wall", json!({ "points": [[0, 0], [5, 0]], "level": 0 })).unwrap();
+        app.run("level", json!({ "above": 0 })).unwrap();
+        app.run("level", json!({ "name": "Basement", "elevation": -2.7 })).unwrap();
+        let m = &app.session.doc().unwrap().arch;
+        let rows = level_choices(m);
+        let floor = |v: &serde_json::Value| m.levels.iter().find(|l| json!(l.index) == *v).unwrap().elevation;
+        let heights: Vec<f64> = rows.iter().skip(1).map(|(_, v)| floor(v)).collect();
+        assert!(rows.iter().any(|(n, _)| n == "Basement") && heights.windows(2).all(|w| w[0] < w[1]), "{rows:?}");
     }
 }

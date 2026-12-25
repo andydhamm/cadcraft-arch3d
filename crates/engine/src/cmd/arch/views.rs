@@ -14,7 +14,7 @@ use cadcraft_doc::{ArchId, EntityKind, Line};
 use cadcraft_geom::Vec2;
 
 use cadcraft_doc::arch::{
-    ArchKind, ArchModel, ArchView, DimKind, NoteKind, ViewKind, handle_json, note_label, room_label, view_handle, view_label, wall_label,
+    ArchKind, ArchModel, ArchView, DimKind, MAX_VIEWS, NoteKind, ViewKind, handle_json, note_label, room_label, view_handle, view_label, wall_label,
 };
 
 use crate::cmd::{CommandSpec, bad};
@@ -94,7 +94,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .interactive(|_| Ok(Box::new(ElevationM::default()))),
         CommandSpec::new("elevations", "All Elevations", run_elevations)
             .menu(&["Architecture", "Views and Sheets", "All Elevations"])
-            .params("{scale?, dimensions?, depth?} (makes the outside elevations the drawing does not have yet)"),
+            .params("{scale?, dimensions?} (makes the outside elevations the drawing does not have yet)"),
         CommandSpec::new("section", "Section", run_section)
             .menu(&["Architecture", "Views and Sheets", "Section"])
             .alias(&["sect"])
@@ -316,6 +316,9 @@ fn run_elevation(s: &mut Session, p: &Value) -> Result<Value> {
     create(s, CMD, v, &["A-ELEV"])
 }
 
+/// The space round the elevations [`run_elevations`] makes, for their dimensions and titles (m).
+const ELEVATION_GAP: f64 = 5.0;
+
 /// Make the elevation of each side that has none, one above the other below the plan.
 fn run_elevations(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "elevations";
@@ -326,9 +329,6 @@ fn run_elevations(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let left = corners.iter().map(|p| p.x).fold(f64::INFINITY, f64::min);
     let below = corners.iter().map(|p| p.y).chain(m.views.iter().map(|v| v.insert[1])).fold(f64::INFINITY, f64::min);
-    // Room for the walls, a roof as high as the storeys, and the dimensions.
-    let (lo, hi) = m.levels.iter().fold((0.0f64, 3.0f64), |(lo, hi), l| (lo.min(l.elevation), hi.max(l.elevation + l.ceiling_height)));
-    let step = ((hi - lo) * 2.0 + 3.0).max(15.0);
     let looks_so = |look: [f64; 2]| {
         let outside = |v: &&ArchView| v.kind == ViewKind::Elevation && v.room.is_none();
         m.views.iter().filter(outside).any(|v| (v.look[0] - look[0]).hypot(v.look[1] - look[1]) < 1e-6)
@@ -338,15 +338,26 @@ fn run_elevations(s: &mut Session, p: &Value) -> Result<Value> {
         .filter(|(_, look)| !looks_so(*look))
         .map(|(side, _)| side)
         .collect();
+    if m.views.len() + sides.len() > MAX_VIEWS {
+        return Err(bad(CMD, format!("a drawing holds at most {MAX_VIEWS} views")));
+    }
     let mut made = Vec::new();
-    for (i, side) in sides.iter().enumerate() {
-        let mut one = json!({ "side": side, "insert": [left, below - step * (i as f64 + 1.0)] });
-        for key in ["scale", "dimensions", "depth"] {
+    let mut top = below - ELEVATION_GAP;
+    for side in &sides {
+        let mut one = json!({ "side": side, "insert": [left, top] });
+        for key in ["scale", "dimensions"] {
             if let Some(v) = present(p, key) {
                 one[key] = v.clone();
             }
         }
         made.push(run_elevation(s, &one)?);
+        // Drawn up from its insert point: move it down by its own height, under the one before.
+        if let Some(v) = s.doc_mut()?.arch.views.last_mut()
+            && let Some([_, y0, _, y1]) = v.bounds()
+        {
+            v.insert[1] -= y1 - top;
+            top -= y1 - y0 + ELEVATION_GAP;
+        }
     }
     if made.is_empty() {
         s.echo("The drawing has all four elevations.".to_string());
@@ -726,6 +737,34 @@ mod tests {
     use super::*;
     use cadcraft_doc::arch::{ArchId, Corner, NoteAttach, ViewGeometry, ViewLabel, ViewLine, ViewNote, ViewPatternLine};
 
+    /// No view is drawn over another, with room for a title between them.
+    fn apart(views: &[ArchView]) {
+        for (i, a) in views.iter().enumerate() {
+            for b in views.iter().skip(i + 1) {
+                let ([ax0, ay0, ax1, ay1], [bx0, by0, bx1, by1]) = (a.bounds().unwrap(), b.bounds().unwrap());
+                assert!(ax1 < bx0 || bx1 < ax0 || ay1 + 3.0 < by0 || by1 + 3.0 < ay0, "{} and {}", a.name, b.name);
+            }
+        }
+    }
+
+    #[test]
+    fn all_elevations_stay_apart_under_a_tall_roof_and_come_all_or_none() {
+        let mut s = Session::new();
+        let run = |s: &mut Session, cmd: &str, p: Value| s.execute(cmd, &p).unwrap_or_else(|e| panic!("{cmd}: {e}"));
+        run(&mut s, "wall", json!({ "points": [[0, 0], [30, 0], [30, 30], [0, 30]], "closed": true }));
+        run(&mut s, "roofauto", json!({ "pitchRise": 12, "pitchRun": 12 }));
+        run(&mut s, "elevations", json!({}));
+        let views = s.doc().unwrap().arch.views.clone();
+        assert!(views.iter().all(|v| v.bounds().is_some_and(|b| b[3] - b[1] > 15.0 && b[3] < 0.0)), "tall, and below the plan");
+        apart(&views);
+        run(&mut s, "undo", json!({}));
+        while s.doc().unwrap().arch.views.len() < MAX_VIEWS - 2 {
+            run(&mut s, "section", json!({ "from": [1, 5], "to": [2, 5], "insert": [100, 0] }));
+        }
+        assert!(s.execute("elevations", &json!({})).is_err());
+        assert_eq!(s.doc().unwrap().arch.views.len(), MAX_VIEWS - 2);
+    }
+
     #[test]
     fn all_elevations_makes_the_missing_sides_in_one_undo_step_and_none_twice() {
         let mut s = Session::new();
@@ -738,7 +777,8 @@ mod tests {
         assert_eq!(r["views"].as_array().unwrap().len(), 3);
         let views = s.doc().unwrap().arch.views.clone();
         assert_eq!(views.len(), 4);
-        assert!(views[1..].iter().all(|v| v.insert[1] < -20.0 && v.scale == 100.0), "clear of the plan");
+        assert!(views.iter().skip(1).all(|v| v.insert[1] < -20.0 && v.scale == 100.0), "clear of the plan");
+        apart(&views);
         let mut names: Vec<_> = views.iter().map(|v| v.name.clone()).collect();
         names.sort();
         assert_eq!(names, ["East Elevation", "North Elevation", "South Elevation", "West Elevation"]);

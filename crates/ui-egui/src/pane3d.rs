@@ -1515,6 +1515,10 @@ fn quick_row(ui: &mut egui::Ui, pane: &mut Pane3d) {
     if reset.clicked() {
         pane.set_auto_fit(false);
         if let Some(cmd) = pane.reset_camera_command() {
+            if cmd.0 == "camera.reset" {
+                // Loaded again even when the camera itself has not changed: the view may have been turned.
+                pane.loaded_camera = None;
+            }
             pane.look_cmds.push(cmd);
         }
     }
@@ -6547,6 +6551,28 @@ mod tests {
         assert_eq!(h.state().control_rows(), 2);
         let narrow = narrow_harness(160.0);
         assert!(narrow.query_by_label(Side::Top.labels().1).is_none());
+    }
+
+    /// Reset camera goes back to the saved camera after a side button, though the camera itself has not changed.
+    #[test]
+    fn reset_camera_goes_back_after_a_look_from_a_side() {
+        let mut session = cadcraft_engine::Session::new();
+        session.doc_mut().expect("a drawing").arch = house();
+        session.execute("camera", &json!({ "save": "a", "kind": "orbit", "azimuth": 35, "elevation": 30, "distance": 25 })).expect("saved");
+        session.execute("camera", &json!({ "use": "a" })).expect("in use");
+        let mut h = narrow_harness(480.0);
+        let sync = |pane: &mut Pane3d, s: &cadcraft_engine::Session| pane.load_active_camera(&s.doc().expect("a drawing").arch);
+        sync(h.state_mut(), &session);
+        h.run();
+        h.get_by_label(Side::Top.labels().1).click();
+        h.run();
+        assert!((h.state().orbit.elevation.to_degrees() - 89.0).abs() < 1e-6);
+        h.get_by_label("Reset camera").click();
+        h.run();
+        apply_look(h.state_mut(), &mut session);
+        sync(h.state_mut(), &session);
+        let orbit = h.state().orbit;
+        assert!((orbit.azimuth.to_degrees() - 35.0).abs() < 1e-6 && (orbit.elevation.to_degrees() - 30.0).abs() < 1e-6, "{orbit:?}");
     }
 
     /// From the front the model's west side is on the left, and from the top north is up.

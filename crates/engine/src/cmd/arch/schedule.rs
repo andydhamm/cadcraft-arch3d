@@ -612,6 +612,44 @@ mod tests {
         row.iter().map(|c| c.text.clone()).collect()
     }
 
+    /// The viewport of an index on a sheet shows all of it, also after more sheets and without a deleted one.
+    #[test]
+    fn a_sheet_index_on_a_sheet_is_shown_whole() {
+        let mut s = Session::new();
+        let mut run = |cmd: &str, p: Value| s.execute(cmd, &p).unwrap_or_else(|e| panic!("{cmd}: {e}"));
+        run("wall", json!({ "points": [[0, 0], [5, 0], [5, 5], [0, 5]], "closed": true }));
+        run("elevation", json!({ "side": "south" }));
+        run("schedule", json!({ "kind": "sheet", "at": [0, -15] }));
+        run("sheet", json!({ "name": "Cover", "views": [{ "view": "sc0", "scale": 50 }] }));
+        let whole = |s: &Session, rows: usize| {
+            let d = s.doc().unwrap();
+            let h = schedule_table(d, "sc0").unwrap();
+            let EntityKind::Table(t) = &d.entity(h).unwrap().kind else { panic!("a table") };
+            assert_eq!(t.cells.len(), rows + 2, "title, header and the sheets");
+            let table = cadcraft_doc::entity_bounds(d, d.entity(h).unwrap(), 0);
+            let views: Vec<_> = d
+                .layout("Cover")
+                .unwrap()
+                .entities
+                .iter()
+                .filter_map(|e| if let EntityKind::Viewport(v) = &e.kind { Some(v.clone()) } else { None })
+                .collect();
+            let v = views.iter().find(|v| v.locked).unwrap();
+            let half = Vec2::new(v.view_height * v.width / v.height, v.view_height) * 0.5;
+            assert!(v.view_center.x - half.x <= table.min.x && v.view_center.x + half.x >= table.max.x, "{v:?} {table:?}");
+            assert!(v.view_center.y - half.y <= table.min.y && v.view_center.y + half.y >= table.max.y, "{v:?} {table:?}");
+            assert!((v.height / v.view_height - 1000.0 / 50.0 / cadcraft_render::paper::paper_unit_mm(d)).abs() < 1e-6, "still 1:50");
+        };
+        whole(&s, 1);
+        s.execute("sheet", &json!({ "name": "A2", "title": "A long title for a sheet of elevations", "views": [{ "view": "v0", "scale": 100 }] }))
+            .unwrap();
+        whole(&s, 2);
+        s.execute("layout.delete", &json!({ "name": "A2" })).unwrap();
+        whole(&s, 1);
+        s.undo().unwrap();
+        whole(&s, 2);
+    }
+
     #[test]
     fn a_sheet_index_lists_the_sheets_and_follows_them() {
         let mut s = Session::new();

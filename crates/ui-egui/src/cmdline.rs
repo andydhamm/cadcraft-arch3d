@@ -668,6 +668,8 @@ pub fn keyboard(app: &mut CadApp, ctx: &egui::Context) {
             egui::Event::Ime(_) => {}
             egui::Event::Key { key, pressed: true, repeat, modifiers, .. } => match key {
                 Key::Enter => submit(app),
+                // Tool Search only closes: the command under it goes on, and the selection stays.
+                Key::Escape if app.ui.dialog.as_deref() == Some("toolsearch") => {}
                 // A held Esc's repeats reach no one: the window's cancel comes once per press.
                 // Asked at the key: an Enter before it in the same pass can open a dialog that reads Esc.
                 Key::Escape => {
@@ -760,7 +762,7 @@ pub fn escape(app: &mut CadApp) {
 
 /// The app's dialogs that close (or cancel what they show) on Esc, each through
 /// `framework::escape_pressed`. The others (Find, Layers, ...) leave Esc to the drawing.
-const DIALOGS_TAKING_ESC: [&str; 5] = ["hatch", "wblock", "preview", "pdfimport", "stylesmanager"];
+const DIALOGS_TAKING_ESC: [&str; 6] = ["hatch", "wblock", "preview", "pdfimport", "stylesmanager", "toolsearch"];
 
 /// Whether something other than the command line reads an Esc as things are now: a modal, menu
 /// or popup, a widget other than the drawing that has the keyboard, the shortcut editor while it
@@ -2301,6 +2303,27 @@ mod dyn_tab_tests {
             c => egui::Event::Text(c.to_string()),
         };
         text.chars().map(event).collect()
+    }
+
+    /// Esc over an open Tool Search closes it and leaves the command under it and the selection alone.
+    #[test]
+    fn escape_in_tool_search_does_not_cancel_the_command() {
+        let mut app = CadApp::new(cadcraft_engine::Session::new(), crate::Services::default());
+        app.start("line");
+        assert!(app.session.prompting());
+        app.ui.dialog = Some("toolsearch".into());
+        let esc = || egui::RawInput {
+            events: vec![egui::Event::Key { key: Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }],
+            ..Default::default()
+        };
+        let ctx = egui::Context::default();
+        let mut out = ctx.run_ui(esc(), |ui| keyboard(&mut app, ui.ctx()));
+        out.textures_delta.clear();
+        assert!(app.session.prompting(), "the line goes on");
+        app.ui.dialog = None;
+        let mut out = ctx.run_ui(esc(), |ui| keyboard(&mut app, ui.ctx()));
+        out.textures_delta.clear();
+        assert!(!app.session.prompting(), "without the search Esc cancels as ever");
     }
 
     #[test]

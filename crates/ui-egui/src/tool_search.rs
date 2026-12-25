@@ -103,14 +103,18 @@ struct State {
     typed: String,
     chosen: usize,
     tools: std::sync::Arc<Vec<Found>>,
+    /// The pass it was last drawn in: after a gap (another dialog took its place) it opens afresh.
+    pass: u64,
 }
 
 /// The Tool Search window. Up and Down choose, Enter or a click runs, Esc closes.
 pub fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
     let id = egui::Id::unique("Tool Search");
-    let kept: Option<State> = ctx.data(|d| d.get_temp(id));
+    let pass = ctx.cumulative_pass_nr();
+    let kept: Option<State> = ctx.data(|d| d.get_temp(id)).filter(|s: &State| pass <= s.pass + 1);
     let first = kept.is_none();
     let mut state = kept.unwrap_or_else(|| State { tools: std::sync::Arc::new(tools(app)), ..State::default() });
+    state.pass = pass;
     let mut run = None;
     let mut close = ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
     let (up, down) = ctx.input_mut(|i| (i.consume_key(Modifiers::NONE, Key::ArrowUp), i.consume_key(Modifiers::NONE, Key::ArrowDown)));
@@ -242,5 +246,23 @@ mod tests {
         assert_eq!(app.ui.dialog.as_deref(), Some("toolsearch"), "nothing typed runs nothing");
         frame(&mut app, &ctx, press(Key::Escape));
         assert_eq!(app.ui.dialog, None);
+    }
+
+    #[test]
+    fn after_another_dialog_took_its_place_it_opens_empty_and_with_the_keyboard() {
+        let (mut app, ctx) = (CadApp::new(cadcraft_engine::Session::new(), crate::Services::default()), egui::Context::default());
+        app.start("ui.dialog.toolsearch");
+        frame(&mut app, &ctx, vec![]);
+        frame(&mut app, &ctx, vec![egui::Event::Text("wall".into())]);
+        app.ui.dialog = None;
+        for _ in 0..3 {
+            frame(&mut app, &ctx, vec![]);
+        }
+        app.start("ui.dialog.toolsearch");
+        frame(&mut app, &ctx, vec![]);
+        assert!(ctx.memory(|m| m.focused()).is_some(), "the field has the keyboard");
+        frame(&mut app, &ctx, vec![egui::Event::Text("x".into())]);
+        let state: State = ctx.data(|d| d.get_temp(egui::Id::unique("Tool Search"))).unwrap();
+        assert_eq!(state.typed, "x");
     }
 }
