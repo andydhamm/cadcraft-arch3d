@@ -1,12 +1,13 @@
-//! Stair flights and landings as closed solid meshes.
+//! One flight and the landing at its top as closed solid meshes; a stair that turns is built by
+//! [`crate::stair_parts`].
 //!
 //! The flight profile is built in flight coordinates (`u` along travel, `v` up),
 //! then extruded across the stair width and transformed into world space by the
 //! stored `direction` and `start` point.
 
 use cadcraft_doc::Wall;
-use cadcraft_doc::arch::Stair;
 use cadcraft_doc::arch::curve::{MAX_SWEEP, OvalArc};
+use cadcraft_doc::arch::{Stair, StairShape};
 use cadcraft_geom::Vec2;
 
 /// Build a single closed solid for the stair flight.
@@ -61,7 +62,7 @@ pub(crate) fn curved(s: &Stair) -> Option<(Stair, Wall)> {
     if !wall.set_arc(&arc) {
         return None;
     }
-    Some((Stair { start: Vec2::ZERO, direction: 0.0, turn_radius: 0.0, ..s.clone() }, wall))
+    Some((Stair { start: Vec2::ZERO, direction: 0.0, turn_radius: 0.0, shape: StairShape::Straight, ..s.clone() }, wall))
 }
 
 /// Build a landing slab at the top of the flight.

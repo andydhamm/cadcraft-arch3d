@@ -188,8 +188,8 @@ pub(crate) fn arch_pick(model: &cadcraft_doc::arch::ArchModel, p: cadcraft_geom:
         }
     }
     for s in &model.stairs {
-        if let Some(fl) = cadcraft_arch::stair_geom::flight(model, s) {
-            offer(&fl.footprint(), ids::stair_handle(s.id));
+        if let Some(parts) = cadcraft_arch::stair_layout::stair_parts(model, s) {
+            offer(&parts.outline(), ids::stair_handle(s.id));
         }
     }
     for l in &model.lights {

@@ -129,6 +129,25 @@ mod tests {
     }
 
     #[test]
+    fn a_turned_stairs_body_has_its_shape() {
+        use cadcraft_doc::arch::StairTurn;
+        // The far reach of each body in y: the L climbs away to the right, the U comes back beside itself.
+        for (shape, least) in [(StairShape::L, -0.5 - 7.0 * 0.254), (StairShape::U, -1.6)] {
+            let mut m = ArchModel::default();
+            m.push_stair(Stair { shape, turn: StairTurn::Right, ..Stair::default() });
+            let scene = Scene3d::build(&m);
+            let triangles: usize = scene.meshes.iter().filter(|x| x.material.starts_with("stair-")).map(|x| x.indices.len() / 3).sum();
+            let text = write_model(&m, &scene, &IfcOptions::default());
+            let list = text.lines().find(|l| l.contains("=IFCCARTESIANPOINTLIST3D(")).expect("a body");
+            let points = list.split_once("((").and_then(|(_, t)| t.split_once("))")).map(|(t, _)| t).expect("points");
+            let y = points.split("),(").filter_map(|p| p.split(',').nth(1)?.parse::<f64>().ok()).fold(f64::INFINITY, f64::min);
+            assert!((y - least).abs() < 1e-3, "{shape:?}: {y}");
+            let set = text.lines().find(|l| l.contains("=IFCTRIANGULATEDFACESET(")).expect("one face set");
+            assert_eq!(set.matches("),(").count() + 1, triangles);
+        }
+    }
+
+    #[test]
     fn empty_model_exports_no_stairs_or_railings() {
         let m = ArchModel::default();
         let scene = Scene3d::build(&m);

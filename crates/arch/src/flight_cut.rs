@@ -1,10 +1,12 @@
 //! Where a stair flight cuts the underside of a wall above it.
 //!
 //! A wall that runs under a flight stops at the flight's underside (`Stair.underside` below the
-//! line through the tread nosings, measured vertically), built like a gable clip: a polyline over
-//! the wall's length that the 3D builder takes the minimum with the wall's top.
+//! line through the tread nosings, measured vertically), and one under a landing at the landing's,
+//! built like a gable clip: a polyline over the wall's length that the 3D builder takes the minimum
+//! with the wall's top.
 
-use crate::stair_geom::{self, NOSING};
+use crate::stair_geom::{Flight, NOSING};
+use crate::stair_layout::{Landing, stair_parts};
 use crate::{ArchId, ArchModel, Wall};
 use cadcraft_geom::Vec2;
 
@@ -37,14 +39,47 @@ fn clip_slab(a: f64, d: f64, h: f64, lo: &mut f64, hi: &mut f64) -> bool {
     *lo <= *hi
 }
 
-/// The flights that cut `wall` from above, in stair order (at most [`MAX_CUTS_PER_WALL`]).
+/// A wall as the cuts read it.
+struct Under<'a> {
+    wall: &'a Wall,
+    /// Its length in plan.
+    len: f64,
+    /// Its top (absolute).
+    top: f64,
+}
+
+impl Under<'_> {
+    /// The cut over `[w0, w1]` between two absolute heights, `None` where the wall is lower anyway.
+    fn cut(&self, stair: ArchId, top: Vec<Vec2>) -> Option<FlightCut> {
+        top.iter().any(|p| p.y < self.top).then_some(FlightCut { stair, top })
+    }
+}
+
+/// Whether a wall over a stretch of a flight, given its least and most `u`, stands beside the
+/// flight rather than under it.
+struct Ends {
+    /// The flight starts from the wall's own floor.
+    foot: bool,
+    /// The flight arrives at a floor the wall spans to.
+    head: bool,
+    /// Half the wall's thickness.
+    reach: f64,
+}
+
+impl Ends {
+    fn beside(&self, f: &Flight, u_min: f64, u_max: f64) -> bool {
+        (self.foot && u_max <= self.reach) || (self.head && u_min >= f.line.run - self.reach)
+    }
+}
+
+/// The flights and landings that cut `wall` from above, in stair order (at most
+/// [`MAX_CUTS_PER_WALL`]).
 pub fn flight_cuts(model: &ArchModel, wall: &Wall) -> Vec<FlightCut> {
     let mut out = Vec::new();
     if wall.divider || !(wall.start.is_finite() && wall.end.is_finite()) {
         return out;
     }
-    let d = wall.end - wall.start;
-    let len = d.len();
+    let len = (wall.end - wall.start).len();
     if !(len.is_finite() && len >= 1e-6) {
         return out;
     }
@@ -52,71 +87,100 @@ pub fn flight_cuts(model: &ArchModel, wall: &Wall) -> Vec<FlightCut> {
     if !top.is_finite() {
         return out;
     }
+    let under = Under { wall, len, top };
     for s in &model.stairs {
         if out.len() >= MAX_CUTS_PER_WALL {
             break;
         }
-        let Some(f) = stair_geom::flight(model, s) else { continue };
+        let Some(parts) = stair_parts(model, s) else { continue };
         let on_level = wall.base_level == s.from_level || model.level(s.from_level).is_some_and(|l| wall.spans_level(l, &model.levels));
         if !on_level {
             continue;
         }
-        // A wall the flight only starts from, or arrives at on the floor it spans to, is beside the
-        // flight, not under it: cutting it there opens it from the floor to its top.
-        let reach = wall.thickness / 2.0 + 1e-6;
+        // A wall the stair only starts from, or arrives at on the floor it spans to, is beside the
+        // stair, not under it: cutting it there opens it from the floor to its top.
         let arrives = model.level(s.to_level).is_some_and(|l| wall.spans_level(l, &model.levels));
-        let beside = |u_min: f64, u_max: f64| u_max <= reach || (arrives && u_min >= f.line.run - reach);
-        if f.line.is_curved() {
-            curved_cuts(&f, s.id, wall, len, top, &beside, &mut out);
-            continue;
-        }
-        // The wall's centre line in flight coordinates.
-        let (u0, t0) = f.local(wall.start);
-        let (u1, t1) = f.local(wall.end);
-        let (du, dt) = (u1 - u0, t1 - t0);
-        if ![u0, t0, du, dt].iter().all(|v| v.is_finite()) {
-            continue;
-        }
-        let (mut lo, mut hi) = (0.0f64, 1.0f64);
-        let mid_u = (f.line.run - NOSING) / 2.0;
-        let half_u = (f.line.run + NOSING) / 2.0;
-        if !(clip_slab(u0 - mid_u, du, half_u, &mut lo, &mut hi) && clip_slab(t0, dt, f.width / 2.0, &mut lo, &mut hi)) {
-            continue;
-        }
-        let (w0, w1) = (lo * len, hi * len);
-        if !(w0.is_finite() && w1.is_finite()) || w1 - w0 < 1e-6 {
-            continue;
-        }
-        let (ua, ub) = (u0 + du * (w0 / len), u0 + du * (w1 / len));
-        if beside(ua.min(ub), ua.max(ub)) {
-            continue;
-        }
-        let uv = |w: f64| f.underside_v(u0 + du * (w / len));
-        let (a, b) = (uv(w0), uv(w1));
-        if !(a.is_finite() && b.is_finite()) {
-            continue;
-        }
-        let base = f.line.base;
-        let z = |v: f64| base + v.max(MIN_CUT_HEIGHT);
-        let mut pts = vec![Vec2::new(w0, z(a))];
-        if (a - MIN_CUT_HEIGHT) * (b - MIN_CUT_HEIGHT) < 0.0 {
-            let wb = w0 + (w1 - w0) * (a - MIN_CUT_HEIGHT) / (a - b);
-            if wb > w0 && wb < w1 {
-                pts.push(Vec2::new(wb, base + MIN_CUT_HEIGHT));
+        let last = parts.flights.len().saturating_sub(1);
+        for (i, f) in parts.flights.iter().enumerate() {
+            let ends = Ends { foot: i == 0, head: arrives && i == last, reach: wall.thickness / 2.0 + 1e-6 };
+            if f.line.is_curved() {
+                curved_cuts(f, s.id, &under, &|lo, hi| ends.beside(f, lo, hi), &mut out);
+            } else {
+                out.extend(straight_cut(f, s.id, &under, &ends, parts.base));
             }
         }
-        pts.push(Vec2::new(w1, z(b)));
-        if pts.iter().all(|p| p.y >= top) {
-            continue;
-        }
-        out.push(FlightCut { stair: s.id, top: pts });
+        out.extend(parts.landings.iter().filter_map(|l| landing_cut(l, s.id, &under, parts.base)));
+        out.truncate(MAX_CUTS_PER_WALL);
     }
     out
 }
 
+/// The cut of a straight flight; `floor` is the elevation of the stair's from-level.
+fn straight_cut(f: &Flight, stair: ArchId, under: &Under, ends: &Ends, floor: f64) -> Option<FlightCut> {
+    let len = under.len;
+    // The wall's centre line in flight coordinates.
+    let (u0, t0) = f.local(under.wall.start);
+    let (u1, t1) = f.local(under.wall.end);
+    let (du, dt) = (u1 - u0, t1 - t0);
+    if ![u0, t0, du, dt].iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    let (mut lo, mut hi) = (0.0f64, 1.0f64);
+    // An upper flight hangs from its landing's edge; its first nosing is over the landing.
+    let first = if ends.foot { NOSING } else { 0.0 };
+    let mid_u = (f.line.run - first) / 2.0;
+    let half_u = (f.line.run + first) / 2.0;
+    if !(clip_slab(u0 - mid_u, du, half_u, &mut lo, &mut hi) && clip_slab(t0, dt, f.width / 2.0, &mut lo, &mut hi)) {
+        return None;
+    }
+    let (w0, w1) = (lo * len, hi * len);
+    if !(w0.is_finite() && w1.is_finite()) || w1 - w0 < 1e-6 {
+        return None;
+    }
+    let (ua, ub) = (u0 + du * (w0 / len), u0 + du * (w1 / len));
+    if ends.beside(f, ua.min(ub), ua.max(ub)) {
+        return None;
+    }
+    let uv = |w: f64| f.underside_v(u0 + du * (w / len));
+    let (a, b) = (uv(w0), uv(w1));
+    if !(a.is_finite() && b.is_finite()) {
+        return None;
+    }
+    // The least height the wall keeps, measured from the flight's own floor.
+    let base = f.line.base;
+    let least = floor - base + MIN_CUT_HEIGHT;
+    let z = |v: f64| base + v.max(least);
+    let mut pts = vec![Vec2::new(w0, z(a))];
+    if (a - least) * (b - least) < 0.0 {
+        let wb = w0 + (w1 - w0) * (a - least) / (a - b);
+        if wb > w0 && wb < w1 {
+            pts.push(Vec2::new(wb, base + least));
+        }
+    }
+    pts.push(Vec2::new(w1, z(b)));
+    under.cut(stair, pts)
+}
+
+/// The cut of a landing: level at its underside; `floor` is the elevation of the from-level.
+fn landing_cut(l: &Landing, stair: ArchId, under: &Under, floor: f64) -> Option<FlightCut> {
+    let (u0, t0) = l.line.local(under.wall.start);
+    let (u1, t1) = l.line.local(under.wall.end);
+    let (mut lo, mut hi) = (0.0f64, 1.0f64);
+    let mut within = |a: f64, b: f64, (least, most): (f64, f64)| clip_slab(a - (least + most) / 2.0, b - a, (most - least) / 2.0, &mut lo, &mut hi);
+    if !(within(u0, u1, l.u) && within(t0, t1, l.t)) {
+        return None;
+    }
+    let (w0, w1, z) = (lo * under.len, hi * under.len, l.bottom().max(floor + MIN_CUT_HEIGHT));
+    if !(w0.is_finite() && w1.is_finite() && z.is_finite()) || w1 - w0 < 1e-6 {
+        return None;
+    }
+    under.cut(stair, vec![Vec2::new(w0, z), Vec2::new(w1, z)])
+}
+
 /// The cuts of a curved flight: the wall is walked in short steps, one cut for every stretch of it
 /// that lies under the flight and is not `beside` it (given the stretch's least and most `u`).
-fn curved_cuts(f: &stair_geom::Flight, stair: ArchId, wall: &Wall, len: f64, top: f64, beside: &dyn Fn(f64, f64) -> bool, out: &mut Vec<FlightCut>) {
+fn curved_cuts(f: &Flight, stair: ArchId, under: &Under, beside: &dyn Fn(f64, f64) -> bool, out: &mut Vec<FlightCut>) {
+    let (wall, len, top) = (under.wall, under.len, under.top);
     let steps = (len / 0.05).ceil().clamp(1.0, 4000.0) as usize;
     // Points of the stretch as (w, u, z).
     let mut run: Vec<(f64, f64, f64)> = Vec::new();
@@ -142,6 +206,8 @@ fn curved_cuts(f: &stair_geom::Flight, stair: ArchId, wall: &Wall, len: f64, top
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
+
     use super::*;
     use cadcraft_doc::arch::{Level, Stair};
 
@@ -188,6 +254,37 @@ mod tests {
         m.stairs[0].turn_radius = 6.0;
         assert!(flight_cuts(&m, &at(1.0)).is_empty());
         assert_eq!(flight_cuts(&m, &at(1.5)).len(), 1);
+    }
+
+    #[test]
+    fn a_wall_under_a_landing_and_an_upper_flight_is_cut() {
+        use cadcraft_doc::arch::StairShape;
+        let mut m = model();
+        m.stairs[0].shape = StairShape::L;
+        // Flight 1 runs x 1 to 2.778 at y 0.55 to 1.45, the landing on to 3.678 at 1.35, flight 2 up +y.
+        let wall = |a: (f64, f64), b: (f64, f64)| Wall {
+            start: Vec2::new(a.0, a.1),
+            end: Vec2::new(b.0, b.1),
+            thickness: 0.1,
+            height: 2.7,
+            ..Default::default()
+        };
+        let along = flight_cuts(&m, &wall((0.0, 1.0), (6.0, 1.0)));
+        assert_eq!(along.len(), 2, "the flight and the landing: {along:?}");
+        let (flight, landing) = (&along[0].top, &along[1].top);
+        assert!((landing[0].x - 2.778).abs() < 1e-9 && (landing[1].x - 3.678).abs() < 1e-9, "{landing:?}");
+        assert!((landing[0].y - landing[1].y).abs() < 1e-12);
+        let end = flight.last().unwrap();
+        assert!((end.x - landing[0].x).abs() < 1e-9 && (end.y - landing[0].y).abs() < 1e-9, "the underside runs on: {along:?}");
+        // Across the second flight, a metre up from the landing's side.
+        let across = flight_cuts(&m, &wall((2.0, 2.45), (6.0, 2.45)));
+        assert_eq!(across.len(), 1);
+        let f = stair_parts(&m, &m.stairs[0]).unwrap().flights[1];
+        assert!((across[0].top[0].y - (1.35 + f.underside_v(1.0))).abs() < 1e-9, "{across:?}");
+        // A wall just past the landing's side is under the second flight's foot, not beside it.
+        assert_eq!(flight_cuts(&m, &wall((2.0, 1.46), (6.0, 1.46))).len(), 1);
+        // The far side of the landing has nothing over it.
+        assert!(flight_cuts(&m, &wall((3.8, 0.0), (3.8, 3.0))).is_empty());
     }
 
     #[test]

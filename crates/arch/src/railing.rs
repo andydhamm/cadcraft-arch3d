@@ -5,6 +5,7 @@
 
 use crate::deck::{DECK_BOARD, DECK_JOIST_DEPTH};
 use crate::stair_geom::FlightLine;
+use crate::stair_layout::{StairPart, StairParts, stair_parts};
 use crate::{ArchId, ArchModel};
 use cadcraft_doc::Railing;
 use cadcraft_doc::arch::{RailingHost, RoomType};
@@ -244,6 +245,11 @@ pub enum RailSurface {
         /// The flight the railing climbs.
         line: FlightLine,
     },
+    /// The side of an L or U stair: flights and landings in turn.
+    Turned {
+        /// The stair's parts.
+        parts: StairParts,
+    },
 }
 
 fn point_on_polygon_outline(poly: &[Vec2], p: Vec2, tol: f64) -> bool {
@@ -315,9 +321,10 @@ pub fn rail_surface(model: &ArchModel, r: &Railing) -> RailSurface {
             }
         }
         RailingHost::StairLeft | RailingHost::StairRight => {
-            let flight = r.follows.and_then(|id| model.stair(id)).and_then(|s| crate::stair_geom::flight(model, s));
-            match flight {
-                Some(f) => RailSurface::Flight { line: f.line },
+            let parts = r.follows.and_then(|id| model.stair(id)).and_then(|s| stair_parts(model, s));
+            match parts {
+                Some(parts) if parts.turns() => RailSurface::Turned { parts },
+                Some(parts) => parts.first().map_or_else(flat, |f| RailSurface::Flight { line: f.line }),
                 None => flat(),
             }
         }
@@ -326,6 +333,17 @@ pub fn rail_surface(model: &ArchModel, r: &Railing) -> RailSurface {
 }
 
 impl RailSurface {
+    /// The one part a straight stretch of railing from `a` to `b` stands on: the flight or the
+    /// landing under its middle, else the whole surface.
+    pub fn along(&self, a: Vec2, b: Vec2) -> RailSurface {
+        let RailSurface::Turned { parts } = self else { return self.clone() };
+        match parts.part_at((a + b) / 2.0) {
+            Some(StairPart::Flight(f)) => RailSurface::Flight { line: f.line },
+            Some(StairPart::Landing(l)) => RailSurface::Flat { z: l.top },
+            None => RailSurface::Flat { z: parts.base },
+        }
+    }
+
     /// The height a handrail or post top follows at plan point `p`.
     pub fn walk_z(&self, p: Vec2) -> f64 {
         match self {
@@ -335,6 +353,7 @@ impl RailSurface {
                 let u = line.local(p).0.clamp(0.0, line.run.max(0.0));
                 line.base + line.nosing_v(u)
             }
+            RailSurface::Turned { .. } => self.along(p, p).walk_z(p),
         }
     }
 
@@ -347,6 +366,7 @@ impl RailSurface {
                 let u = line.local(p).0.clamp(0.0, line.run.max(0.0));
                 line.base + line.surface_v(u)
             }
+            RailSurface::Turned { .. } => self.along(p, p).post_bottom(p),
         }
     }
 }
@@ -403,6 +423,21 @@ mod surface_tests {
         assert!((top - 0.9).abs() < 1e-12 && (post_bottom - 0.691).abs() < 1e-9);
         assert_eq!(s.walk_z(Vec2::new(3.0, 9.0)), top);
         assert_eq!(s.post_bottom(Vec2::new(3.0, 9.0)), post_bottom);
+    }
+
+    #[test]
+    fn a_turned_stairs_rail_climbs_each_flight_and_runs_level_on_the_landing() {
+        let (mut m, id) = (model(), ArchId(0));
+        m.stairs[0].shape = cadcraft_doc::arch::StairShape::L;
+        let s = rail_surface(&m, &Railing { host: RailingHost::StairLeft, follows: Some(id), ..Railing::default() });
+        let RailSurface::Turned { parts } = &s else { panic!("{s:?}") };
+        let (a, b, l) = (parts.flights[0], parts.flights[1], parts.landings[0]);
+        assert_eq!(s.along(a.at(0.0, 0.4), a.at(a.line.run, 0.4)), RailSurface::Flight { line: a.line });
+        assert_eq!(s.along(b.at(0.0, 0.4), b.at(b.line.run, 0.4)), RailSurface::Flight { line: b.line });
+        assert_eq!(s.along(l.centre(), l.centre()), RailSurface::Flat { z: l.top });
+        assert!((s.walk_z(l.centre()) - l.top).abs() < 1e-12 && (s.post_bottom(l.centre()) - l.top).abs() < 1e-12);
+        let top = b.at(b.line.run, 0.0);
+        assert!((s.post_bottom(top) - (b.line.base + b.line.rise)).abs() < 1e-9);
     }
 
     #[test]

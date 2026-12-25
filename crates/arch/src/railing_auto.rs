@@ -3,6 +3,7 @@
 //! touched.
 
 use crate::stair::{GUARD_HEIGHT, MAX_RISER, MIN_TREAD, plan_stair};
+use crate::stair_layout::{StairParts, TURN_GAP};
 use cadcraft_doc::arch::{MAX_RAILINGS, RailSetting, Railing, RailingHost, RailingStyle};
 use cadcraft_doc::{ArchId, ArchModel};
 use cadcraft_geom::Vec2;
@@ -73,6 +74,10 @@ fn stair_railings(model: &ArchModel, id: ArchId) -> Vec<Railing> {
         return Vec::new();
     }
 
+    if let Some(parts) = crate::stair_layout::stair_parts(model, stair).filter(|p| p.turns()) {
+        return turned_railings(model, stair, &parts);
+    }
+
     // Determine which sides are against walls
     let against = stair_sides_against_walls(model, stair);
 
@@ -126,6 +131,45 @@ fn stair_railings(model: &ArchModel, id: ArchId) -> Vec<Railing> {
         });
     }
 
+    rails
+}
+
+/// The automatic railings of an L or U stair: along each side, over its flights and landing, one
+/// railing for every stretch that is not against a wall.
+fn turned_railings(model: &ArchModel, stair: &cadcraft_doc::arch::Stair, parts: &StairParts) -> Vec<Railing> {
+    let sides = [(RailingHost::StairLeft, stair.rail_left, -0.045), (RailingHost::StairRight, stair.rail_right, 0.045)];
+    let mut rails = Vec::new();
+    for (host, setting, inset) in sides {
+        let line = parts.side_line(host == RailingHost::StairLeft);
+        let mut paths: Vec<Vec<Vec2>> = Vec::new();
+        let mut open = false;
+        for (a, b) in line.iter().zip(line.iter().skip(1)) {
+            let want = match setting {
+                RailSetting::On => true,
+                RailSetting::Off => false,
+                RailSetting::Auto => !segment_against(model, stair.from_level, *a, *b),
+            };
+            match paths.last_mut().filter(|_| open && want) {
+                Some(path) => path.push(*b),
+                None if want => paths.push(vec![*a, *b]),
+                None => {}
+            }
+            open = want;
+        }
+        // The gap between two flights that both stand against a wall needs no railing of its own.
+        paths.retain(|p| crate::railing::path_length(p) > TURN_GAP + 1e-6);
+        rails.extend(paths.into_iter().map(|path| Railing {
+            path,
+            level: stair.from_level,
+            height: GUARD_HEIGHT,
+            follows: Some(stair.id),
+            host,
+            auto: true,
+            inset,
+            layer: "A-RAIL".into(),
+            ..Railing::default()
+        }));
+    }
     rails
 }
 
@@ -279,8 +323,11 @@ fn side_against(model: &ArchModel, stair: &cadcraft_doc::arch::Stair, t: f64) ->
     if stair.turn_radius != 0.0 {
         return false;
     }
-    let s0 = stair_point(stair, 0.0, t);
-    let s1 = stair_point(stair, stair.run, t);
+    segment_against(model, stair.from_level, stair_point(stair, 0.0, t), stair_point(stair, stair.run, t))
+}
+
+/// Whether the plan line from `s0` to `s1` lies against the face of a wall on `level_index`.
+fn segment_against(model: &ArchModel, level_index: u32, s0: Vec2, s1: Vec2) -> bool {
     let d = s1 - s0;
     let len = d.len();
     if !(s0.is_finite() && s1.is_finite() && len.is_finite() && len > 1e-9) {
@@ -288,12 +335,12 @@ fn side_against(model: &ArchModel, stair: &cadcraft_doc::arch::Stair, t: f64) ->
     }
     let dir = d / len;
     let normal = dir.perp();
-    let level = model.level(stair.from_level);
+    let level = model.level(level_index);
     for w in &model.walls {
         if w.divider {
             continue;
         }
-        if !(w.base_level == stair.from_level || level.is_some_and(|l| w.spans_level(l, &model.levels))) {
+        if !(w.base_level == level_index || level.is_some_and(|l| w.spans_level(l, &model.levels))) {
             continue;
         }
         let Some(faces) = crate::join::face_lines(w) else { continue };
@@ -343,6 +390,47 @@ mod tests {
         assert!(m.railings.iter().any(|r| r.follows == Some(ArchId(1))));
         regenerate(&mut m, RailHostRef::Deck(ArchId(0)));
         assert_eq!(m.railings.len(), 3);
+    }
+
+    /// An L or U stair from (0, 0) along +x: its landing starts at x = 1.778.
+    fn turned(shape: cadcraft_doc::arch::StairShape) -> cadcraft_doc::arch::Stair {
+        cadcraft_doc::arch::Stair { shape, ..Default::default() }
+    }
+
+    fn paths(m: &ArchModel, host: RailingHost) -> Vec<Vec<Vec2>> {
+        auto_railings(m, RailHostRef::Stair(ArchId(0))).into_iter().filter(|r| r.host == host).map(|r| r.path).collect()
+    }
+
+    #[test]
+    fn an_open_turned_stair_has_one_railing_down_each_side() {
+        for (shape, inner, outer) in [(cadcraft_doc::arch::StairShape::L, 3, 5), (cadcraft_doc::arch::StairShape::U, 4, 6)] {
+            let mut m = ArchModel::default();
+            m.push_stair(turned(shape));
+            let (left, right) = (paths(&m, RailingHost::StairLeft), paths(&m, RailingHost::StairRight));
+            assert_eq!((left.len(), right.len()), (1, 1));
+            assert_eq!((left[0].len(), right[0].len()), (inner, outer), "a corner post wherever a part ends");
+            m.stairs[0].rail_right = RailSetting::Off;
+            assert_eq!(auto_railings(&m, RailHostRef::Stair(ArchId(0))).len(), 1);
+        }
+    }
+
+    #[test]
+    fn a_wall_takes_the_railing_off_the_part_it_stands_against() {
+        let mut m = ArchModel::default();
+        m.push_stair(turned(cadcraft_doc::arch::StairShape::L));
+        let wall = |a: (f64, f64), b: (f64, f64)| cadcraft_doc::Wall::new(Vec2::new(a.0, a.1), Vec2::new(b.0, b.1), 0.2);
+        // Along the landing's far edge and the second flight: only the landing's near edge and the
+        // first flight are left open.
+        m.push_wall(wall((2.878, -2.0), (2.878, 4.0)));
+        let right = paths(&m, RailingHost::StairRight);
+        assert_eq!(right.len(), 1);
+        assert_eq!(right[0].len(), 3, "{right:?}");
+        // With the outer corner walled in there is none, and the inner side keeps its own.
+        m.push_wall(wall((-1.0, -0.6), (2.978, -0.6)));
+        assert!(paths(&m, RailingHost::StairRight).is_empty());
+        assert_eq!(paths(&m, RailingHost::StairLeft).len(), 1);
+        m.stairs[0].rail_right = RailSetting::On;
+        assert_eq!(paths(&m, RailingHost::StairRight).len(), 1, "on beats the wall");
     }
 
     #[test]
