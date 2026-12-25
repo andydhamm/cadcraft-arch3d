@@ -1,0 +1,493 @@
+//! MOVE, COPY, ROTATE and MIRROR of the objects of a building: walls, openings, rooms, roofs, stairs,
+//! cabinets and the rest of the arch data. Posts, beams and furnishings have their own.
+
+use std::collections::HashSet;
+
+use cadcraft_arch::opening::{check_height, validate_placement};
+use cadcraft_arch::room_follow::{bounding_walls, fills_a_face};
+use cadcraft_doc::arch as limits;
+use cadcraft_doc::arch::transform::{ObjectId, Placed, Placing};
+use cadcraft_doc::arch::{ArchId, ArchModel, FurnishingHost, RoomType, arch_object, object_handle};
+use cadcraft_doc::{Handle, Wall};
+use cadcraft_geom::{Mat3, Vec2};
+
+use crate::cmd::arch::delete::on_locked_layer;
+use crate::cmd::arch::wall_edit::change_walls;
+use crate::cmd::bad;
+use crate::{Result, Session};
+
+/// How far beside a wall's centre line a moved door, window or device may land and still go on that
+/// wall, beyond half the wall's thickness, in metres.
+const REACH: f64 = 0.3;
+/// The same for the wall it was on already.
+const HOST_REACH: f64 = 1.0;
+
+/// What a transform of a selection does with the building objects in it.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Plan {
+    /// Objects that go as they are.
+    whole: Vec<ObjectId>,
+    /// Openings and devices without their wall: they slide along it, or go to another one.
+    sliding: Vec<ObjectId>,
+    /// Objects that only follow something else, which is not going with them.
+    left: Vec<ObjectId>,
+}
+
+impl Plan {
+    pub(super) fn of(s: &Session, hs: &[Handle], copy: bool) -> Result<Plan> {
+        let d = s.doc()?;
+        let mut seen = HashSet::new();
+        let objs: Vec<ObjectId> = hs
+            .iter()
+            .filter_map(|h| arch_object(*h))
+            .filter(|o| !matches!(o.kind, "post" | "beam" | "furnishing"))
+            .map(|o| (o.kind, o.id))
+            .filter(|(kind, id)| d.arch.object_layer(kind, *id).is_some() && (copy || !on_locked_layer(d, kind, *id)) && seen.insert((*kind, *id)))
+            .collect();
+        let mut plan = Plan::default();
+        for o in &objs {
+            match place_of(&d.arch, &objs, *o, copy) {
+                Go::Whole => plan.whole.push(*o),
+                Go::Slide => plan.sliding.push(*o),
+                Go::Along => {}
+                Go::Stay => plan.left.push(*o),
+            }
+        }
+        Ok(plan)
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.whole.is_empty() && self.sliding.is_empty()
+    }
+
+    /// Whether the selection itself named `o` (and not something on it).
+    pub(super) fn names(&self, o: ObjectId) -> bool {
+        self.whole.contains(&o) || self.sliding.contains(&o)
+    }
+
+    /// The furnishings that go with the objects: those set in, on or against them.
+    pub(super) fn furnishings(&self, s: &Session) -> Result<Vec<ArchId>> {
+        Ok(s.doc()?.arch.furnishings_on(&self.whole))
+    }
+
+    /// The handles of the objects left out.
+    pub(super) fn left_out(&self) -> impl Iterator<Item = Handle> + '_ {
+        self.left.iter().filter_map(|(kind, id)| object_handle(kind, *id))
+    }
+}
+
+enum Go {
+    Whole,
+    Slide,
+    /// With another object of the selection.
+    Along,
+    Stay,
+}
+
+fn place_of(m: &ArchModel, objs: &[ObjectId], (kind, id): ObjectId, copy: bool) -> Go {
+    let has = |kind: &'static str, id: ArchId| objs.contains(&(kind, id));
+    let with = |kind, id| if has(kind, id) { Go::Along } else { Go::Stay };
+    match kind {
+        "opening" | "electrical" => {
+            let on = if kind == "opening" { m.opening(id).map(|o| o.host) } else { m.electrical.iter().find(|e| e.id == id).map(|e| e.wall) };
+            if on.is_some_and(|w| has("wall", w)) { Go::Along } else { Go::Slide }
+        }
+        "room" => {
+            let Some(room) = m.room(id) else { return Go::Stay };
+            if let Some(stair) = m.stairs.iter().find(|s| s.well_room == Some(id)) {
+                return with("stair", stair.id);
+            }
+            // Walls carry the rooms between them; a copy of the walls has no rooms yet.
+            if copy || room.room_type == RoomType::OpenBelow || !fills_a_face(m, room) {
+                return Go::Whole;
+            }
+            if bounding_walls(m, room).iter().all(|w| has("wall", *w)) { Go::Along } else { Go::Stay }
+        }
+        "roof" => {
+            let Some(roof) = m.roofs.iter().find(|r| r.id == id) else { return Go::Stay };
+            let own = roof.manual || roof.hand_edited;
+            let walls_go = m.walls.iter().any(|w| w.base_level == roof.level && has("wall", w.id));
+            if !own && walls_go { Go::Along } else { Go::Whole }
+        }
+        "railing" => match m.railings.iter().find(|r| r.id == id).and_then(|r| m.railing_host(r)) {
+            Some((kind, host)) => with(kind, host),
+            None => Go::Whole,
+        },
+        "tray" if copy => m.tray(id).map_or(Go::Stay, |t| with("room", t.room)),
+        "tray" => match m.tray(id) {
+            Some(t) if has("room", t.room) => Go::Along,
+            Some(t) if t.polygon.is_empty() => Go::Stay,
+            _ => Go::Whole,
+        },
+        "backsplash" | "connection" | "foundation" | "terrain" | "terrain.modifier" => Go::Stay,
+        "view" if copy => Go::Stay,
+        _ => Go::Whole,
+    }
+}
+
+/// Transform (or copy) the objects of `plan` by `m`, as one change of the model; what each became.
+pub(super) fn apply(s: &mut Session, plan: &Plan, m: &Mat3, copy: bool) -> Result<Placed> {
+    let by = Placing::new(m).ok_or_else(|| bad("move", "building parts keep their size: change it with the part's own edit command"))?;
+    let walls: Vec<ArchId> = plan.whole.iter().filter(|(kind, _)| *kind == "wall").map(|(_, id)| *id).collect();
+    let moved = (!copy && !walls.is_empty()).then_some((walls.as_slice(), m));
+    change_walls(s, moved, |model| {
+        let mut done = model.transform_objects(&plan.whole, &by, copy);
+        let slid = plan.sliding.iter().map(|o| Ok((*o, slide(model, *o, m, &by, copy)?))).collect::<Result<Vec<_>>>()?;
+        for (_, (kind, id)) in &slid {
+            if *kind == "opening" {
+                settle(model, *id)?;
+            }
+        }
+        done.made.extend(slid);
+        within_limits(model)?;
+        Ok(done)
+    })
+}
+
+/// The wall on the level of `host` a point goes on, how far along it, and which way the wall runs
+/// there: `host` when the point is still near it, else the nearest wall it lies on.
+fn wall_under(model: &ArchModel, host: &Wall, p: Vec2) -> Option<(ArchId, f64, Vec2)> {
+    let on = |w: &Wall, reach: f64| {
+        let path = w.path()?;
+        let (u, _) = path.project(p);
+        let (q, dir) = path.at(u);
+        (q.dist(p) <= reach).then_some((q.dist(p), w.id, u, dir))
+    };
+    let own = on(host, HOST_REACH);
+    let others = model.walls.iter().filter(|w| w.id != host.id && !w.divider && w.base_level == host.base_level);
+    let nearest = others.filter_map(|w| on(w, w.thickness / 2.0 + REACH)).min_by(|a, b| a.0.total_cmp(&b.0));
+    let best = match (own, nearest) {
+        (Some(own), Some(other)) if other.0 + 1e-6 < own.0 && own.0 > host.thickness / 2.0 => other,
+        (Some(own), _) => own,
+        (None, other) => other?,
+    };
+    Some((best.1, best.2, best.3))
+}
+
+/// Move or copy an opening or a device to where `m` takes it on a wall.
+fn slide(model: &mut ArchModel, (kind, id): ObjectId, m: &Mat3, by: &Placing, copy: bool) -> Result<ObjectId> {
+    let label = object_handle(kind, id).and_then(arch_object).map_or_else(String::new, |o| o.label);
+    let gone = || bad("move", format!("{label} has no wall"));
+    let (host, offset) = match kind {
+        "opening" => model.opening(id).map(|o| (o.host, o.offset)),
+        _ => model.electrical.iter().find(|e| e.id == id).map(|e| (e.wall, e.offset)),
+    }
+    .ok_or_else(gone)?;
+    let wall = model.wall(host).ok_or_else(gone)?;
+    let (at, was) = wall.path().ok_or_else(gone)?.at(offset);
+    let (to, u, now) =
+        wall_under(model, wall, m.apply(at)).ok_or_else(|| bad("move", format!("{label} needs a wall: there is none where it would go")))?;
+    if kind == "opening" {
+        let mut o = model.opening(id).ok_or_else(gone)?.clone();
+        (o.host, o.offset) = (to, u);
+        by.opening(&mut o, was, now);
+        if copy {
+            o.mull_group = None;
+            return Ok((kind, model.push_opening(o)));
+        }
+        model.openings.iter_mut().filter(|x| x.id == id).for_each(|x| *x = o.clone());
+    } else {
+        let mut e = model.electrical.iter().find(|e| e.id == id).ok_or_else(gone)?.clone();
+        (e.wall, e.offset, e.side) = (to, u, by.wall_side(e.side, was, now));
+        if copy {
+            return Ok((kind, model.push_electrical(e)));
+        }
+        model.electrical.iter_mut().filter(|x| x.id == id).for_each(|x| *x = e.clone());
+    }
+    Ok((kind, id))
+}
+
+/// Set opening `id` on its wall, or say why it does not fit there.
+fn settle(model: &mut ArchModel, id: ArchId) -> Result<()> {
+    let Some(o) = model.opening(id) else { return Ok(()) };
+    let height = check_height(model, o);
+    let offset = validate_placement(model, o.host, o.offset, o.width, o.sill, height, o.kind, &o.opening_type(), Some(id))
+        .map_err(|e| bad("move", format!("o{} does not fit w{} there: {}", id.0, o.host.0, e.0)))?;
+    model.openings.iter_mut().filter(|o| o.id == id).for_each(|o| o.offset = offset);
+    Ok(())
+}
+
+/// Put furnishings back on what they were on, when that went with them. `moved` has each furnishing, the
+/// one it became and what it was on.
+pub(super) fn keep_hosts(m: &mut ArchModel, moved: &[(ArchId, ArchId, FurnishingHost)], placed: &Placed) {
+    let became = |id: ArchId| moved.iter().find(|(was, ..)| *was == id).map(|(_, now, _)| *now);
+    for (_, now, host) in moved {
+        let host = match *host {
+            FurnishingHost::None => None,
+            FurnishingHost::Wall { wall } => placed.of("wall", wall).map(|wall| FurnishingHost::Wall { wall }),
+            FurnishingHost::Cabinet { cabinet } => placed.of("cabinet", cabinet).map(|cabinet| FurnishingHost::Cabinet { cabinet }),
+            FurnishingHost::Sink { furnishing } => became(furnishing).map(|furnishing| FurnishingHost::Sink { furnishing }),
+            FurnishingHost::Gap { left, right } => {
+                // The neighbours of a gap are cabinets.
+                placed.of("cabinet", left).zip(placed.of("cabinet", right)).map(|(left, right)| FurnishingHost::Gap { left, right })
+            }
+        };
+        if let Some(f) = host.and_then(|h| m.furnishing_mut(*now).map(|f| (f, h))) {
+            f.0.host = f.1;
+        }
+    }
+}
+
+/// Refuse a copy that takes the drawing past a kind's limit.
+fn within_limits(m: &ArchModel) -> Result<()> {
+    let counts = [
+        ("walls", m.walls.len(), limits::MAX_WALLS),
+        ("openings", m.openings.len(), limits::MAX_OPENINGS),
+        ("rooms", m.rooms.len(), limits::MAX_ROOMS),
+        ("roofs", m.roofs.len(), limits::MAX_ROOFS),
+        ("stairs", m.stairs.len(), limits::MAX_STAIRS),
+        ("railings", m.railings.len(), limits::MAX_RAILINGS),
+        ("cabinets", m.cabinets.len(), limits::MAX_CABINETS),
+        ("fixtures", m.fixtures.len(), limits::MAX_FIXTURES),
+        ("countertops", m.countertops.len(), limits::MAX_COUNTERTOPS),
+        ("backsplashes", m.backsplashes.len(), limits::MAX_BACKSPLASHES),
+        ("soffits", m.soffits.len(), limits::MAX_SOFFITS),
+        ("trays", m.trays.len(), limits::MAX_TRAYS),
+        ("light fixtures", m.lights.len(), limits::MAX_LIGHT_FIXTURES),
+        ("electrical devices", m.electrical.len(), limits::MAX_ELECTRICAL),
+        ("plants", m.plants.len(), limits::MAX_PLANTS),
+        ("molding lines", m.molding_lines.len(), limits::MAX_MOLDING_LINES),
+    ];
+    match counts.iter().find(|(_, n, max)| n > max) {
+        Some((what, _, max)) => Err(bad("copy", format!("at most {max} {what} are allowed"))),
+        None => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::panic)]
+
+    use cadcraft_arch::casework_symbol::{cabinet_symbol_in, fixture_symbol};
+    use cadcraft_arch::{stair_symbol::stair_symbol, symbol::opening_symbol, wall::wall_layer_polygons};
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    fn run(s: &mut Session, cmd: &str, p: Value) -> Value {
+        s.execute(cmd, &p).unwrap_or_else(|e| panic!("{cmd} {p}: {e}"))
+    }
+
+    fn arch(s: &Session) -> ArchModel {
+        s.doc().unwrap().arch.clone()
+    }
+
+    fn handle(kind: &str, id: u32) -> String {
+        object_handle(kind, ArchId(id)).unwrap().hex()
+    }
+
+    fn all(m: &ArchModel) -> Vec<String> {
+        let kinds: [(&str, Vec<ArchId>); 14] = [
+            ("wall", m.walls.iter().map(|x| x.id).collect()),
+            ("opening", m.openings.iter().map(|x| x.id).collect()),
+            ("room", m.rooms.iter().map(|x| x.id).collect()),
+            ("roof", m.roofs.iter().map(|x| x.id).collect()),
+            ("stair", m.stairs.iter().map(|x| x.id).collect()),
+            ("railing", m.railings.iter().map(|x| x.id).collect()),
+            ("cabinet", m.cabinets.iter().map(|x| x.id).collect()),
+            ("fixture", m.fixtures.iter().map(|x| x.id).collect()),
+            ("countertop", m.countertops.iter().map(|x| x.id).collect()),
+            ("electrical", m.electrical.iter().map(|x| x.id).collect()),
+            ("lightfixture", m.lights.iter().map(|x| x.id).collect()),
+            ("plant", m.plants.iter().map(|x| x.id).collect()),
+            ("moldingline", m.molding_lines.iter().map(|x| x.id).collect()),
+            ("soffit", m.soffits.iter().map(|x| x.id).collect()),
+        ];
+        kinds.iter().flat_map(|(kind, ids)| ids.iter().map(|id| handle(kind, id.0))).collect()
+    }
+
+    /// Two floors with rooms, a door, windows, devices, a stair, cabinets, a fixture, a countertop, a light, a
+    /// plant, a moulding, a soffit, a deck and a roof.
+    fn house() -> Session {
+        let mut s = Session::new();
+        let ring = [[0, 0], [10, 0], [10, 8], [0, 8]];
+        run(&mut s, "wall", json!({ "points": ring, "closed": true, "thickness": 0.2, "level": 0 }));
+        run(&mut s, "level", json!({ "above": 0 }));
+        run(&mut s, "wall", json!({ "points": ring, "closed": true, "thickness": 0.2, "level": 1 }));
+        run(&mut s, "wall", json!({ "points": [[6, 0], [6, 8]], "thickness": 0.1, "level": 0 }));
+        run(&mut s, "wall", json!({ "points": [[12, 0], [15, 0]], "arc": { "through": [13.5, 1.0] }, "thickness": 0.1, "level": 0 }));
+        run(&mut s, "door", json!({ "wall": "w8", "offset": 2.0, "width": 0.9, "height": 2.1, "swing": "out" }));
+        run(&mut s, "window", json!({ "wall": "w0", "offset": 2.0, "width": 1.0, "height": 1.2 }));
+        run(&mut s, "roomdetect", json!({}));
+        run(&mut s, "room", json!({ "id": "r0", "name": "Study" }));
+        run(&mut s, "outlet", json!({ "kind": "duplex", "wall": "w8", "offset": 6.0, "side": "left" }));
+        run(&mut s, "stair", json!({ "start": [1.0, 2.0], "direction": 0.0, "width": 0.9, "fromLevel": 0, "toLevel": 1 }));
+        run(&mut s, "cabinet", json!({ "kind": "base", "wall": "w1", "offset": 3.0, "width": 0.9 }));
+        run(&mut s, "fixture", json!({ "kind": "toilet", "wall": "w1", "offset": 6.0 }));
+        run(&mut s, "countertop", json!({ "polygon": [[7, 5], [9, 5], [9, 5.6], [7.5, 5.6]], "elevation": 0.9, "thickness": 0.04 }));
+        run(&mut s, "lightfixture", json!({ "at": [3.0, 5.0] }));
+        run(&mut s, "plant", json!({ "species": "Red maple", "at": [-4.0, 3.0] }));
+        run(&mut s, "moldingline", json!({ "points": [[7, 1], [9, 1], [9, 2]], "elevation": 1.0, "inset": 0.05 }));
+        run(&mut s, "soffit", json!({ "polygon": [[7, 6], [9, 6], [9, 7]], "depth": 0.3 }));
+        run(&mut s, "deck", json!({ "points": [[2, -4], [6, -4], [6, -1], [2, -1]], "height": 0.3 }));
+        run(&mut s, "roofauto", json!({ "level": 1 }));
+        s
+    }
+
+    /// Every plan point the model draws, by what draws it.
+    fn drawn(m: &ArchModel) -> Vec<(String, Vec2)> {
+        let mut out: Vec<(String, Vec2)> = Vec::new();
+        let mut add = |what: String, lines: Vec<Vec<Vec2>>| out.extend(lines.into_iter().flatten().map(|p| (what.clone(), p)));
+        for w in &m.walls {
+            for (band, ring) in wall_layer_polygons(w) {
+                add(format!("wall {band}"), vec![ring]);
+            }
+        }
+        m.openings.iter().for_each(|o| add("opening".into(), opening_symbol(m, o).map(|s| s.polylines).unwrap_or_default()));
+        m.electrical.iter().for_each(|e| add("device".into(), vec![vec![cadcraft_arch::electrical::place_device(m, e).unwrap().at]]));
+        for r in &m.rooms {
+            add(format!("room {} {:?}", r.name, r.room_type), vec![r.polygon.clone()]);
+            add(format!("holes {}", r.name), r.holes.clone());
+        }
+        for s in &m.stairs {
+            let lines = stair_symbol(m, s, Some(0)).unwrap().lines;
+            add("stair".into(), lines.into_iter().filter(|l| l.role != cadcraft_arch::stair_symbol::SymbolRole::Break).map(|l| l.points).collect());
+            add("well".into(), vec![s.well.clone()]);
+        }
+        m.railings.iter().for_each(|r| add("railing".into(), vec![r.path.clone()]));
+        m.cabinets.iter().for_each(|c| add("cabinet".into(), cabinet_symbol_in(m, c)));
+        m.fixtures.iter().for_each(|f| add("fixture".into(), fixture_symbol(f)));
+        m.countertops.iter().for_each(|c| add("countertop".into(), vec![c.polygon.clone()]));
+        m.lights.iter().for_each(|l| add("light".into(), vec![vec![l.position]]));
+        m.plants.iter().for_each(|p| add("plant".into(), vec![vec![p.position]]));
+        m.molding_lines.iter().for_each(|l| add("molding".into(), vec![l.points.clone()]));
+        m.soffits.iter().for_each(|x| add("soffit".into(), vec![x.polygon.clone()]));
+        for p in m.roofs.iter().flat_map(|r| &r.planes) {
+            add("roof".into(), vec![p.ring.clone()]);
+        }
+        out
+    }
+
+    /// Every point of `was`, taken by `m`, is drawn in `now` by the same kind of thing.
+    fn assert_went(was: &ArchModel, now: &ArchModel, m: &Mat3) {
+        let now = drawn(now);
+        for (what, p) in drawn(was) {
+            let q = m.apply(p);
+            assert!(now.iter().any(|(w, r)| *w == what && r.dist(q) < 1e-6), "{what} at {p:?} is not at {q:?}");
+        }
+    }
+
+    #[test]
+    fn a_whole_house_moves_turns_and_mirrors_with_everything_in_it() {
+        let c = Vec2::new(3.0, -2.0);
+        for (cmd, p, m) in [
+            ("move", json!({ "delta": [25.0, 4.0] }), Mat3::translate(Vec2::new(25.0, 4.0))),
+            ("move", json!({ "delta": [4.0, 0.5] }), Mat3::translate(Vec2::new(4.0, 0.5))),
+            ("rotate", json!({ "base": [3.0, -2.0], "angle": 30.0 }), Mat3::rotate_about(c, 30f64.to_radians())),
+            ("mirror", json!({ "p1": [3.0, -2.0], "p2": [4.0, 1.0], "erase": true }), Mat3::mirror(c, Vec2::new(4.0, 1.0))),
+        ] {
+            let mut s = house();
+            let was = arch(&s);
+            let mut p = p;
+            p["handles"] = json!(all(&was));
+            run(&mut s, cmd, p);
+            let mut now = arch(&s);
+            assert_went(&was, &now, &m);
+            assert_went(&now, &was, &m.inverse().unwrap());
+            assert_eq!(now.validate(), was.clone().validate(), "{cmd}");
+            let names = |m: &ArchModel| m.rooms.iter().map(|r| (r.id, r.name.clone())).collect::<Vec<_>>();
+            assert_eq!(names(&now), names(&was), "{cmd}");
+            run(&mut s, "undo", json!({}));
+            assert_eq!(arch(&s), was, "{cmd}: one undo step");
+        }
+    }
+
+    #[test]
+    fn a_copy_of_a_house_is_a_second_whole_house() {
+        let mut s = house();
+        run(&mut s, "paint.material", json!({ "material": "#c04020", "target": "wall/w1/left", "scope": "component" }));
+        let was = arch(&s);
+        run(&mut s, "copy", json!({ "handles": all(&was), "delta": [40.0, 0.0] }));
+        let mut now = arch(&s);
+        assert_went(&was, &now, &Mat3::translate(Vec2::new(40.0, 0.0)));
+        assert_went(&was, &now, &Mat3::translate(Vec2::ZERO));
+        for (what, a, b) in [
+            ("walls", was.walls.len(), now.walls.len()),
+            ("openings", was.openings.len(), now.openings.len()),
+            ("devices", was.electrical.len(), now.electrical.len()),
+            ("rooms", was.rooms.len(), now.rooms.len()),
+            ("stairs", was.stairs.len(), now.stairs.len()),
+            ("railings", was.railings.len(), now.railings.len()),
+            ("cabinets", was.cabinets.len(), now.cabinets.len()),
+        ] {
+            assert_eq!(b, 2 * a, "{what}");
+        }
+        assert_eq!(now.roofs.len(), was.roofs.len(), "the automatic roof covers both houses");
+        assert_eq!(now.paints.len(), 2 * was.paints.len());
+        assert_eq!(now.stairs[1].well_room, Some(now.rooms.iter().filter(|r| r.room_type == RoomType::OpenBelow).nth(1).unwrap().id));
+        assert_eq!(now.validate(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_door_slides_along_its_wall_goes_to_another_and_is_refused_without_one() {
+        let mut s = house();
+        let door = |s: &Session| arch(s).openings[0].clone();
+        run(&mut s, "move", json!({ "handles": [handle("opening", 0)], "delta": [0.4, 1.0] }));
+        assert_eq!(door(&s).host, ArchId(8));
+        assert!((door(&s).offset - 3.0).abs() < 1e-9);
+        // Onto the long wall at the back.
+        run(&mut s, "move", json!({ "handles": [handle("opening", 0)], "delta": [-3.0, 5.0] }));
+        assert_eq!(door(&s).host, ArchId(2));
+        assert!((door(&s).offset - 7.0).abs() < 1e-9, "{}", door(&s).offset);
+        let was = arch(&s);
+        for (delta, why) in [(json!([0.0, -20.0]), "needs a wall"), (json!([-2.8, 0.0]), "does not fit")] {
+            let e = s.execute("move", &json!({ "handles": [handle("opening", 0)], "delta": delta })).expect_err("refused").to_string();
+            assert!(e.contains(why), "{e}");
+            assert_eq!(arch(&s), was);
+        }
+        let n = run(&mut s, "copy", json!({ "handles": [handle("opening", 0)], "delta": [2.0, 0.0] }));
+        assert_eq!(n["handles"].as_array().unwrap().len(), 1);
+        assert_eq!(arch(&s).openings.len(), was.openings.len() + 1);
+    }
+
+    #[test]
+    fn a_wall_moved_alone_takes_its_door_and_the_rooms_beside_it_follow() {
+        let mut s = house();
+        let was = arch(&s);
+        run(&mut s, "move", json!({ "handles": [handle("wall", 8), handle("opening", 0)], "delta": [1.0, 0.0] }));
+        let now = arch(&s);
+        assert_eq!(now.openings[0], was.openings[0], "the door is where it was on its wall");
+        let study = |m: &ArchModel| m.rooms.iter().find(|r| r.name == "Study").unwrap().interior_area;
+        assert!(((study(&now) - study(&was)).abs() - 7.8).abs() < 1e-6, "{} then {}", study(&was), study(&now));
+    }
+
+    #[test]
+    fn a_sink_stays_in_its_cabinet() {
+        let mut s = house();
+        let sink = {
+            let m = &mut s.doc_mut().unwrap().arch;
+            let mut f = cadcraft_doc::arch::Furnishing { symbol: "sym".into(), name: "Sink".into(), ..Default::default() };
+            f.host = FurnishingHost::Cabinet { cabinet: ArchId(0) };
+            m.push_furnishing(f)
+        };
+        run(&mut s, "move", json!({ "handles": [handle("cabinet", 0)], "delta": [0.0, 1.0] }));
+        let f = arch(&s).furnishing(sink).unwrap().clone();
+        assert_eq!((f.at, f.host), ([0.0, 1.0], FurnishingHost::Cabinet { cabinet: ArchId(0) }));
+        run(&mut s, "copy", json!({ "handles": [handle("cabinet", 0)], "delta": [0.0, 1.0] }));
+        assert_eq!(
+            arch(&s).furnishings.iter().map(|f| f.host.clone()).collect::<Vec<_>>(),
+            [0, 1].map(|c| FurnishingHost::Cabinet { cabinet: ArchId(c) })
+        );
+    }
+
+    #[test]
+    fn what_only_follows_stays_and_is_told_and_nothing_is_scaled() {
+        let mut s = house();
+        let was = arch(&s);
+        let study = was.rooms.iter().find(|r| r.name == "Study").unwrap().id.0;
+        let h = handle("room", study);
+        let r = run(&mut s, "move", json!({ "handles": [h.clone()], "delta": [1.0, 0.0] }));
+        assert_eq!((&r["moved"], &r["skipped"]), (&json!(0), &json!([h])));
+        assert_eq!(arch(&s), was, "a room between walls goes with its walls");
+        let e = s.execute("scale", &json!({ "handles": [handle("wall", 0)], "base": [0, 0], "factor": 2.0 })).expect_err("refused").to_string();
+        assert!(e.contains("keep their size"), "{e}");
+        assert_eq!(arch(&s), was);
+        // A roof moved by hand is no longer the automatic one.
+        run(&mut s, "move", json!({ "handles": [handle("roof", 0)], "delta": [1.0, 0.0] }));
+        assert!(arch(&s).roofs[0].hand_edited);
+        s.doc_mut().unwrap().layers.iter_mut().filter(|l| l.name == "A-WALL").for_each(|l| l.locked = true);
+        let was = arch(&s);
+        run(&mut s, "move", json!({ "handles": [handle("wall", 0)], "delta": [1.0, 0.0] }));
+        assert_eq!(arch(&s), was, "a locked layer stays");
+    }
+}

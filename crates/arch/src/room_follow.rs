@@ -23,6 +23,11 @@ pub fn same_ring(a: &[Vec2], b: &[Vec2]) -> bool {
     n > 2 && n == b.len() && (0..n).any(|s| turned(s, false) || turned(s, true))
 }
 
+/// Whether `room` fills a face of the walls on its level (Room Detect made it, or could have).
+pub fn fills_a_face(model: &ArchModel, room: &Room) -> bool {
+    detect_rooms_at_level(model, room.level).iter().any(|f| same_ring(&f.polygon, &room.polygon))
+}
+
 /// The walls whose faces `room`'s outline runs along.
 pub fn bounding_walls(model: &ArchModel, room: &Room) -> Vec<ArchId> {
     let n = room.polygon.len();

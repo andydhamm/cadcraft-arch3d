@@ -1,5 +1,8 @@
 use cadcraft_doc::EntityKind;
-use cadcraft_doc::arch::{ArchId, Furnishing, FurnishingHost, MAX_FURNISHINGS, Surface, furnishing_handle, furnishing_id_of_handle};
+use cadcraft_doc::arch::transform::Placed;
+use cadcraft_doc::arch::{
+    ArchId, Furnishing, FurnishingHost, MAX_FURNISHINGS, Surface, arch_object, furnishing_handle, furnishing_id_of_handle, object_handle,
+};
 use cadcraft_geom::{Vec2, Vec3};
 
 use super::{Entity, Handle, Mat3, Result, Session, Value, bad, bool_or, erase_kept, f64_req, json, point_param, point_req, targets};
@@ -29,12 +32,20 @@ fn apply_transform(s: &mut Session, hs: &[Handle], m: &Mat3, copy: bool, edit: i
     // and is allowed. Preflight, so a mixed selection changes nothing.
     crate::image_lock::refuse_moved(s, hs, copy)?;
     refuse_ole_frames(s, hs, m, copy)?;
-    let furnishings = furnishings_of(s, hs)?;
+    let building = building::Plan::of(s, hs, copy)?;
+    let mut furnishings = furnishings_of(s, hs)?;
+    for id in building.furnishings(s)? {
+        if !furnishings.iter().any(|(_, have)| *have == id) {
+            furnishings.push((furnishing_handle(id), id));
+        }
+    }
     if copy {
         room_for_furnishings(s, furnishings.len())?;
     }
     let framing = framing::of(s, hs, copy)?;
-    let ordinary: Vec<Handle> = hs.iter().copied().filter(|h| !framing.contains(h) && !furnishings.iter().any(|(fh, _)| fh == h)).collect();
+    let ordinary: Vec<Handle> = hs.iter().copied().filter(|h| arch_object(*h).is_none()).collect();
+    // First, since it may refuse: nothing has changed yet.
+    let placed = if building.is_empty() { Placed::default() } else { building::apply(s, &building, m, copy)? };
     let mut out = if ordinary.is_empty() {
         Vec::new()
     } else {
@@ -47,6 +58,7 @@ fn apply_transform(s: &mut Session, hs: &[Handle], m: &Mat3, copy: bool, edit: i
     if !framing.is_empty() {
         out.extend(framing::apply(s, &framing, m, copy)?);
     }
+    out.extend(placed.made.iter().filter(|(was, _)| building.names(*was)).filter_map(|(_, (kind, id))| object_handle(kind, *id)));
     if furnishings.is_empty() {
         return Ok(out);
     }
@@ -54,6 +66,7 @@ fn apply_transform(s: &mut Session, hs: &[Handle], m: &Mat3, copy: bool, edit: i
     let turn = m.rotation().to_degrees();
     let mirror = m.is_mirroring();
     let d = s.doc_mut()?;
+    let mut hosts: Vec<(ArchId, ArchId, FurnishingHost)> = Vec::new();
     for (_, id) in furnishings {
         let Some(f) = d.arch.furnishing(id).cloned() else { continue };
         let p = m.apply(Vec2::new(f.at[0], f.at[1]));
@@ -72,11 +85,13 @@ fn apply_transform(s: &mut Session, hs: &[Handle], m: &Mat3, copy: bool, edit: i
                 })
                 .collect();
             let nid = d.arch.push_furnishing(fresh);
+            hosts.push((id, nid, f.host));
             for (part, paint) in paints {
                 d.arch.paints.insert(Surface::Furnishing { furnishing: nid, part }.key(), paint);
             }
             out.push(furnishing_handle(nid));
         } else if let Some(f) = d.arch.furnishing_mut(id) {
+            hosts.push((id, id, f.host.clone()));
             f.at = at;
             f.rotation = rotation;
             f.mirrored = mirrored;
@@ -84,6 +99,7 @@ fn apply_transform(s: &mut Session, hs: &[Handle], m: &Mat3, copy: bool, edit: i
             out.push(furnishing_handle(id));
         }
     }
+    building::keep_hosts(&mut d.arch, &hosts, &placed);
     d.touch_arch();
     Ok(out)
 }
@@ -276,6 +292,9 @@ pub(crate) fn scale_entities(s: &mut Session, hs: &[Handle], base: Vec3, f: f64,
     if hs.iter().any(|h| cadcraft_doc::arch::is_post_handle(*h) || cadcraft_doc::arch::is_beam_handle(*h)) {
         return Err(bad("scale", "size a post or a beam with post.edit or beam.edit"));
     }
+    if hs.iter().any(|h| arch_object(*h).is_some()) {
+        return Err(bad("scale", "building parts keep their size: change it with the part's own edit command"));
+    }
     let m = Mat3::scale_about(base.xy(), f);
     crate::image_lock::refuse_moved(s, hs, copy)?;
     refuse_ole_frames(s, hs, &m, copy)?;
@@ -297,11 +316,14 @@ pub(crate) fn scale_entities(s: &mut Session, hs: &[Handle], base: Vec3, f: f64,
 }
 
 /// The objects among `hs`, each once, that a transform cannot move (a 3D solid or proxy object
-/// kept only as the tags read from the file): they are left out of every transform and its count.
+/// kept only as the tags read from the file, or a part of a building that only follows another): they
+/// are left out of every transform and its count.
 pub(crate) fn skipped(s: &Session, hs: &[Handle]) -> Vec<Handle> {
     let Ok(d) = s.doc() else { return Vec::new() };
     let mut seen = std::collections::HashSet::new();
-    hs.iter().copied().filter(|h| d.entity(*h).is_some_and(|e| !e.kind.transforms()) && seen.insert(*h)).collect()
+    let mut out: Vec<Handle> = hs.iter().copied().filter(|h| d.entity(*h).is_some_and(|e| !e.kind.transforms()) && seen.insert(*h)).collect();
+    out.extend(building::Plan::of(s, hs, false).iter().flat_map(|p| p.left_out().collect::<Vec<_>>()));
+    out
 }
 
 /// The `skipped` answer of a transform command: the handles of the objects it left out.
@@ -570,6 +592,7 @@ pub(super) fn run_mirror(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({ "handles": r.iter().map(|h| h.hex()).collect::<Vec<_>>(), "skipped": skipped_json(s, &hs) }))
 }
 
+mod building;
 mod framing;
 
 #[cfg(test)]

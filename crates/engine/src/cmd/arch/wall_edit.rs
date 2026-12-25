@@ -32,7 +32,7 @@ pub fn specs() -> Vec<CommandSpec> {
 /// Change the walls with `f`, in one undo step, or leave the drawing as it was when `f` refuses.
 /// The rooms round the walls follow them, and so do the automatic roofs of the levels whose outside
 /// walls changed and still close. `moved` is what [`rooms_follow`] takes.
-pub(super) fn change_walls<T>(s: &mut Session, moved: Option<(&[ArchId], &Mat3)>, f: impl FnOnce(&mut ArchModel) -> Result<T>) -> Result<T> {
+pub(crate) fn change_walls<T>(s: &mut Session, moved: Option<(&[ArchId], &Mat3)>, f: impl FnOnce(&mut ArchModel) -> Result<T>) -> Result<T> {
     let before = s.doc()?.arch.clone();
     let mut after = before.clone();
     let out = f(&mut after)?;

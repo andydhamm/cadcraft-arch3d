@@ -45,6 +45,11 @@ fn layer_of<'a>(m: &'a ArchModel, kind: &str, id: ArchId) -> Option<&'a str> {
     furnishing.or_else(|| m.object_layer(kind, id))
 }
 
+/// Whether the object `id` of `kind` draws on a locked layer.
+pub(crate) fn on_locked_layer(d: &Drawing, kind: &str, id: ArchId) -> bool {
+    layer_of(&d.arch, kind, id).is_some_and(|layer| locked(d, layer))
+}
+
 fn locked(d: &Drawing, layer: &str) -> bool {
     d.layer(layer).is_some_and(|l| l.locked)
 }

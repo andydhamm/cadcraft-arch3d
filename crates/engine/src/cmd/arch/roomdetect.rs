@@ -460,7 +460,7 @@ mod tests {
         assert_eq!((rooms.len(), rooms[0].id), (2, cadcraft_doc::ArchId(0)));
         assert_ne!(rooms[1].id, rooms[0].id);
         assert!(rooms.iter().all(|r| r.name == "Kitchen" && r.floor_height == Some(0.1)));
-        assert_eq!(s.doc().unwrap().arch.validate(), Vec::<String>::new());
+        assert_eq!(s.doc_mut().unwrap().arch.validate(), Vec::<String>::new());
     }
 
     #[test]
