@@ -60,8 +60,15 @@ The server waits up to 60 s for the app to answer a request. After that it repli
 - `{"id": …, "ok": false, "error": "timeout", "state": "not-run"}`: the app had not started the request.
   It is cancelled and will never run, so sending it again is safe.
 - `{"id": …, "ok": false, "error": "timeout", "state": "may-have-run"}`: the app had already started it.
-  It may still finish and change the drawing, and its late result is discarded. Inspect the drawing
-  (`drawing.inspect`) before sending it again.
+  It may still change the drawing. The server discards the late reply. Wait for the operation
+  to finish and check the affected state in the same drawing and space before retrying.
+  A `drawing.inspect` summary alone cannot tell you whether a MOVE ran. Pass
+  `{"entities": true}` to `drawing.inspect` and compare the affected handles' geometry with
+  the original positions. To search beyond the first page, call `engine.execute` with
+  `{"command": "entities", "params": {"offset": 0, "limit": 200}}`. Increase `offset` by
+  `returned` until you find the handles or reach `count`. Stop on an empty page.
+  For a layer change, pass `{"layers": true}` to `drawing.inspect`.
+  If you cannot establish that the edit did not run, do not repeat it.
 
 The table below describes top-level control-protocol methods: names for the request's `method`
 field. `engine.commands` returns a separate command catalog, not a list of additional methods.
@@ -77,9 +84,9 @@ field. `engine.commands` returns a separate command catalog, not a list of addit
 | `view3d.blank` | `{on}` | While on, the 3D panel draws its frame without the scene's meshes (no opaque, glass, line or shadow draw; backdrop, horizon and tone mapping stay) and holds the exposure of the last normal frame. Answers `{on}`. Not saved; off after a restart. Picking is unaffected. |
 | `engine.execute` | `{command, params}` | Run any command with JSON parameters. Never opens a dialog. `command` is an alias of this method, with the same parameters and result. |
 | `engine.commands` | | Every command: id, label, menu path, shortcut, aliases, params doc, enabled. |
-| `drawing.inspect` | `{entities?, limit?}` | Drawing summary (counts, extents, layers, styles, blocks, layouts, selection, undo, and what reading the file left out: `skipped` records by section, `readNotes` in words) and entities with handles and geometry. |
-| `ui.inspect` | | UI state, canvas rect, view, cursor and snap, performance counters (`uiFrames`, `passIndex` included); `closePrompt`: the drawing a "Save changes?" prompt is asking about (null when none); and actual egui keyboard focus (`focus.id`, `focus.label`, `focus.role`).; `pixelsPerPoint`; `pointer`: where egui holds the pointer, in points, or null. |
-| `ui.elements` | `{label?, role?, focused?, in?}` | Every widget of the latest UI frame, from egui's AccessKit tree (the tree a screen reader and the kittest UI tests read), plus any recorded widget the tree has no node for. `label` matches exactly, as the guide steps and kittest match it (the value of a text label, else the widget's label); `role` is the AccessKit role with a lower-case first letter (`button`, `tab`, `label`, `textInput`); `in` keeps the entries whose centre is inside a region (a dock panel's tab label, `menu`, `command line`, `status bar`) and refuses a region that isn't shown. Entries come in tree order. Each has its egui `id`, `label`, `role`, `value`, rectangle `[x,y,width,height]`, `enabled`, `selected`, `focused`, `panel` (the region its centre is in, or null) and `visible` (that centre is inside the window and a region). The tree is kept only while the control port or the agent link is on. |
+| `drawing.inspect` | `{entities?, layers?, linetypes?, textStyles?, dimStyles?, blocks?, layouts?, limit?}` | Drawing summary (counts by type, extents, numbers of layers/styles/blocks/layouts, current layer, selection, view, undo, and what reading the file left out: `skipped` records by section, `readNotes` in words). `entities: true` adds up to `limit` entities (default 200) with handles and geometry; `layers: true`, `linetypes: true`, `textStyles: true`, `dimStyles: true`, `blocks: true`, `layouts: true` each add that full list. |
+| `ui.inspect` | | UI state, canvas rect, view, cursor and snap, performance counters (`uiFrames`, `passIndex` included); `closePrompt`: the drawing a "Save changes?" prompt is asking about (null when none); and actual egui keyboard focus (`focus.id`, `focus.label`, `focus.role`). |
+| `ui.elements` | `{label?, role?, focused?}` | Observed toolbar, tab, drafting and layer-palette controls from the latest UI frame. Filters match exactly. Each entry has its real egui `id`, label, role, rectangle `[x,y,width,height]`, enabled/visible/selected state and current focus. |
 | `ui.menu.list` / `ui.menu.invoke` | `{command}` | The menu tree; invoke an item like a click (interactive). |
 | `ui.pointer` | `{x, y, space?: "world"\|"screen", button?, action?: "click"\|"move"}` | Click in the drawing area (world coordinates by default). Right button = Enter. |
 | `ui.click` / `ui.move` | `{x, y, button?, shift?, ctrl?}` | Real egui pointer events in screen points (reach every widget). |

@@ -2074,7 +2074,35 @@ pub(super) fn tags_kept_for(
     let group_dict = w.h();
     let layout_dict = w.h();
     let table_style_dict = w.h();
-    let xrecords = app_xrecords(d, contexts, &mut w, &mut cx);
+    // CADCraft data in XRECORDs of the named object dictionary: (key, handle, text chunks).
+    let mut xrecords: Vec<(String, String, Vec<String>)> = Vec::new();
+    // The drawing's own next handle: table records and objects are numbered above it, so
+    // reading it back (instead of $HANDSEED) keeps their handles across saves (#495).
+    xrecords.push((dxf_ext::HANDSEED_KEY.into(), w.h(), vec![format!("{:X}", d.handseed)]));
+    if let Some(name) = d.header.get("CMLEADERSTYLE").and_then(HVal::as_str) {
+        xrecords.push((dxf_ext::MLEADER_STYLE_KEY.into(), w.h(), vec![name.to_string()]));
+    }
+    // Only a file that holds the styles all the same says where they came from (an autosave).
+    let older_styles = old_visual_styles && version >= Version::R2013 && d.foreign.older_styles;
+    xrecords.extend(older_styles.then(|| (dxf_ext::OLDER_STYLES_KEY.into(), w.h(), vec!["1".into()])));
+    let ucs_name = model_ucs(d).name;
+    if !ucs_name.is_empty() {
+        xrecords.push((dxf_ext::UCS_NAME_KEY.into(), w.h(), vec![ucs_name]));
+    }
+    if let Some(chunks) = dxf_ext::constraint_chunks(&d.constraints, &d.parametric) {
+        xrecords.push((dxf_ext::CONSTRAINTS_KEY.into(), w.h(), chunks));
+    }
+    // Saved layer states: AutoCAD's dictionary holds those it can, CADCraft's record the others.
+    cx.layer_states = crate::dxf_layer_states::Plan::new(&d.layer_states, || w.h());
+    if let Some(chunks) = dxf_ext::layer_state_chunks(&crate::dxf_layer_states::own(&d.layer_states)) {
+        xrecords.push((dxf_ext::LAYER_STATES_KEY.into(), w.h(), chunks));
+    }
+    for (n, chunks) in dxf_ext::plot_style_records(&d.plot_style_tables).into_iter().enumerate() {
+        xrecords.push((dxf_ext::plot_styles_key(n + 1), w.h(), chunks));
+    }
+    if let Some(chunks) = dxf_ext::anno_chunks(d, contexts) {
+        xrecords.push((dxf_ext::ANNOTATION_KEY.into(), w.h(), chunks));
+    }
     // The annotation scale list: the ACAD_SCALELIST dictionary of SCALE objects.
     let scale_dict = w.h();
     // Only a drawing that holds WIPEOUTFRAME (set, or read from a file) gets the object. The DXF
