@@ -26,6 +26,23 @@ const HOUSE: &[(f64, f64)] = &[(0.0, 0.0), (10.0, 0.0), (10.0, 8.0), (0.0, 8.0)]
 const T: &[(f64, f64)] = &[(0.0, 0.0), (14.0, 0.0), (14.0, 6.0), (10.0, 6.0), (10.0, 11.0), (4.0, 11.0), (4.0, 6.0), (0.0, 6.0)];
 
 #[test]
+fn the_usual_arch_fits_any_overhang() {
+    for width in [3.0, 4.0, 5.0, 6.0, 7.4, 8.0, 12.0] {
+        for overhang in [0.0, 0.3, 0.5, 1.0] {
+            let mut m = walls(&[(0.0, 0.0), (14.0, 0.0), (14.0, width), (0.0, width)]);
+            let roof = build_roof(&m, 0, &seed(RoofStyle::Arched, overhang)).unwrap_or_else(|e| panic!("{width} wide, {overhang} out: {e}"));
+            m.push_roof(roof);
+            let crown = roof_underside_at(&m, 0, Vec2::new(7.0, width / 2.0)).unwrap() - 2.4;
+            assert!(crown > 0.1 * width && crown <= 0.3 * width + 0.07, "{width} wide, {overhang} out: {crown}");
+        }
+    }
+    // Where it fitted before it is as it was.
+    let mut m = walls(HOUSE);
+    m.push_roof(build_roof(&m, 0, &seed(RoofStyle::Arched, 0.3)).unwrap());
+    assert!((roof_underside_at(&m, 0, Vec2::new(5.0, 4.0)).unwrap() - 2.4 - 0.6 * 4.1).abs() < 1e-9);
+}
+
+#[test]
 fn the_rise_scales_a_roof_drawn_through_points() {
     let shape = RoofShape { style: RoofStyle::Curved, through: vec![[0.0, 0.0], [2.0, 1.5], [4.0, 1.8]], ..Default::default() };
     let at = |rise: Option<f64>, y: f64| {

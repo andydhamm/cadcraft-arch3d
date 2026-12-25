@@ -282,7 +282,7 @@ fn profile_planes(roof: &Roof, planes: &mut [RoofPlane]) -> Result<(), RoofError
         return Err(RoofError::Shape("a curved roof needs a building of one width"));
     }
     let profile = match roof.shape.style {
-        RoofStyle::Arched => arch_profile(far, roof.shape.rise.unwrap_or(far * 0.6), overhang)?,
+        RoofStyle::Arched => arch_profile(far, roof.shape.rise.unwrap_or_else(|| usual_rise(far, overhang)), overhang)?,
         RoofStyle::Curved if roof.shape.through.is_empty() => wave_profile(far, roof.shape.rise.unwrap_or(far * 0.5), overhang),
         RoofStyle::Curved => curve_through(&raised(&roof.shape), far, overhang)?,
         _ => broken_profile(roof, far, overhang)?,
@@ -323,6 +323,18 @@ fn broken_profile(roof: &Roof, far: f64, overhang: f64) -> Result<RoofProfile, R
     }
     let points = vec![[-overhang.max(0.1), -overhang.max(0.1) * lower], [run, height], [far, height + upper * (far - run)]];
     Ok(RoofProfile { points, smooth: false })
+}
+
+/// The rise of an arch when none is given: 0.6 of half its span, or as much as lets the round go on over the
+/// overhang.
+fn usual_rise(far: f64, overhang: f64) -> f64 {
+    let usual = far * 0.6;
+    if far + overhang <= (far * far + usual * usual) / (2.0 * usual) {
+        return usual;
+    }
+    // The circle's radius has to reach the end of the overhang, and a little more so that it does not end upright.
+    let radius = (far + overhang) * 1.02;
+    radius - (radius * radius - far * far).max(0.0).sqrt()
 }
 
 /// A round arch rising `rise` from the eave to its crown at `far`, going on over the overhang.
