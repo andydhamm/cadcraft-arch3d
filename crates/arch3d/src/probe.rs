@@ -29,6 +29,8 @@ fn opening_extra_part(m: &str) -> Option<&'static str> {
         Some("sash")
     } else if word("mullion") {
         Some("mullion")
+    } else if word("trim") {
+        Some("casing")
     } else if window && word("seat") {
         Some("seat")
     } else if window && word("headboard") {
@@ -45,7 +47,13 @@ fn opening_extra_part(m: &str) -> Option<&'static str> {
 /// Performs a case-insensitive substring match against a fixed priority
 /// list. Unrecognised materials map to `"wall"`.
 pub fn part_of(mesh: &Mesh) -> &'static str {
-    let m = mesh.material.to_lowercase();
+    let mut m = mesh.material.to_lowercase();
+    // The material after a part's name could hold any word.
+    if ["window-", "door-", "garage-", "wall-cast", "wall-trim-", "wainscot-"].iter().any(|p| m.starts_with(p))
+        && let Some(end) = m.find(':')
+    {
+        m.truncate(end);
+    }
     // Phase 14 first: a symbol key or a surface key could hold any word.
     if m.starts_with("sym:") {
         return "furnishing";
@@ -67,6 +75,15 @@ pub fn part_of(mesh: &Mesh) -> &'static str {
     }
     if let Some(key) = m.strip_prefix("paint:") {
         return Surface::parse(key).map_or("wall", |s| unpainted_part(&s));
+    }
+    // Framing shown in place of a finish belongs to what it frames.
+    if let Some(rest) = m.strip_prefix("frame-") {
+        return match rest.split(':').next().unwrap_or(rest) {
+            "joist" => "joist",
+            "rim" => "rim",
+            "rafter" | "ridge" | "hip" | "valley" | "purlin" => "roof",
+            _ => "wall",
+        };
     }
     // Phase 31: sash, mullion, seat, headboard and bay roof meshes of an opening.
     if let Some(part) = opening_extra_part(&m) {
@@ -111,8 +128,11 @@ pub fn part_of(mesh: &Mesh) -> &'static str {
     if m.starts_with("glass-wall") {
         return "glass";
     }
-    if m.starts_with("molding-") {
+    if m.starts_with("molding-") || m.starts_with("wainscot-") {
         return "molding";
+    }
+    if m.starts_with("ceiling-beam") {
+        return "ceiling";
     }
     if m == "countertop" || m.starts_with("countertop-") {
         return "counter";
@@ -327,7 +347,7 @@ pub fn mesh_label(mesh: &Mesh) -> String {
         Some(cadcraft_doc::arch::roof_label(mesh.object))
     } else if m.starts_with("glass-wall") || m.starts_with("niche-back") {
         Some(cadcraft_doc::arch::wall_label(mesh.object))
-    } else if m.starts_with("molding-room-") {
+    } else if m.starts_with("molding-room-") || m.starts_with("wainscot-") {
         Some(cadcraft_doc::arch::room_label(mesh.object))
     } else if m.starts_with("molding-line") {
         Some(cadcraft_doc::arch::molding_line_label(mesh.object))
@@ -409,7 +429,7 @@ pub fn arch_kind(mesh: &Mesh) -> cadcraft_doc::arch::ArchKind {
         ArchKind::Dormer
     } else if m.starts_with("glass-wall") || m.starts_with("niche-back") {
         ArchKind::Wall
-    } else if m.starts_with("molding-room-") {
+    } else if m.starts_with("molding-room-") || m.starts_with("wainscot-") {
         ArchKind::Room
     } else if m.starts_with("molding-line") {
         ArchKind::MoldingLine

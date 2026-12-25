@@ -20,6 +20,7 @@ pub use cadcraft_doc::{
 pub mod area;
 pub mod autodim;
 pub mod backsplash;
+pub mod boards;
 pub mod cabinet_hardware;
 pub mod casework;
 pub mod casework_corner;
@@ -30,6 +31,7 @@ pub mod casework_mark;
 pub mod casework_molding;
 pub mod casework_shelves;
 pub mod casework_symbol;
+pub mod cast;
 pub mod ceiling;
 pub mod connections;
 pub mod countertop;
@@ -44,11 +46,14 @@ pub mod drag_place;
 pub mod drag_wall;
 pub mod drive;
 pub use drive::{translate_object, translate_wall};
+#[cfg(test)]
+mod drawn;
 pub mod electrical;
 pub mod flat;
 pub mod flight_cut;
 pub mod floor;
 pub mod foundation;
+pub mod frame;
 pub mod furnishing;
 pub mod grade;
 pub mod graph;
@@ -71,6 +76,7 @@ pub mod opening_trim;
 pub mod outer_side;
 pub mod outlets;
 pub mod paint;
+pub mod panelling;
 pub mod plan;
 pub mod plant;
 pub mod poly;
@@ -95,7 +101,9 @@ pub mod stair_well;
 pub mod sun;
 pub mod symbol;
 pub mod terrain;
+pub mod timber;
 pub mod wall;
+pub mod wall_trim;
 
 #[cfg(test)]
 mod tests {

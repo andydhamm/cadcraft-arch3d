@@ -27,6 +27,9 @@ pub(crate) fn kind_of(material: &str) -> &'static str {
             },
         };
     }
+    if let Some(kind) = timber_kind(material) {
+        return kind;
+    }
     match material {
         "wall" => "wall",
         "floor" => "floor",
@@ -35,8 +38,6 @@ pub(crate) fn kind_of(material: &str) -> &'static str {
         "foundation" => "foundation",
         "footing" => "footing",
         m if m == "soffit-box" || m.starts_with("soffit-box:") => "isoffit",
-        m if m == "column" || m.starts_with("column:") => "post",
-        m if m == "girder" || m.starts_with("girder:") => "beam",
         "roof" => "roof",
         "fascia-cap" => "roofcap",
         m if m.starts_with("fascia-") => "rooftrim",
@@ -75,6 +76,27 @@ pub(crate) fn kind_of(material: &str) -> &'static str {
         m if m.starts_with("electrical:") => "electrical",
         _ => "other",
     }
+}
+
+/// The kind of a post's, a beam's, a framing member's or a board's material, by what it starts with.
+fn timber_kind(material: &str) -> Option<&'static str> {
+    const KINDS: [(&str, &str); 14] = [
+        ("column", "post"),
+        ("girder", "beam"),
+        ("frame-joist", "floorframe"),
+        ("frame-rim", "floorframe"),
+        ("frame-rafter", "roofframe"),
+        ("frame-ridge", "roofframe"),
+        ("frame-hip", "roofframe"),
+        ("frame-valley", "roofframe"),
+        ("frame-purlin", "roofframe"),
+        ("frame-", "wallframe"),
+        ("wall-trim-", "walltrim"),
+        ("wall-cast", "walltrim"),
+        ("wainscot-", "wainscot"),
+        ("ceiling-beam", "ceilingbeam"),
+    ];
+    KINDS.iter().find(|(start, _)| material.starts_with(start)).map(|(_, kind)| *kind)
 }
 
 /// The scene's meshes by (kind, object), in scene order.

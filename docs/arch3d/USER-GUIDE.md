@@ -397,6 +397,51 @@ cargo run -q -p cadcraft-cli -- run --metric \
 - **Edges:** `returns` (length), `rafterTails` (spacing), `rafterEnd` (`plumb`, `taper`), `gableTrim` (`beams`, `truss`),
   `beamSpacing`, `memberWidth`, `memberDepth` and `gutters`. Returns, tails and gable timber need an overhang.
 
+## Trim, panelling and framing
+
+All of these are under Architecture, Walls, Trim and Panelling (ceiling beams under Roof and Ceilings), in the
+Architecture tool set, and in the Properties of the selected wall, opening or room. A tool asks for a style and a
+click; Enter before the first click takes every outside wall, opening or room. As a command, `style` fills in the sizes,
+any size beside it wins, a size alone changes only that, and `"style": "none"` takes the work away.
+
+```sh
+cargo run -q -p cadcraft-cli -- run --metric \
+  --cmd 'wall {"points":[[0,0],[9,0],[9,7],[0,7]],"closed":true,"exterior":true}' \
+  --cmd 'door {"wall":"w0","offset":3}' --cmd 'window {"wall":"w0","offset":6.5,"width":1.4}' \
+  --cmd 'roomdetect {}' \
+  --cmd 'wall.trim {"style":"craftsman"}' --cmd 'opening.trim {"style":"craftsman"}' \
+  --cmd 'room.wainscot {"style":"raised","height":1.1}' --cmd 'room.beams {"style":"coffers"}' \
+  --cmd 'arch.inspect {"trim":true}'
+```
+
+- **Exterior trim** (`wall.trim`: `simple`, `craftsman`, `belted`, `slabEdge`): `corner` boards at corners that stand
+  out, a `frieze` along the top, a `waterTable` at the foot, a `belt` whose foot is at `beltAt` (a height, or `top`
+  for the top of the wall, however high that is), and a base in a second material (`baseHeight`, `baseThickness`,
+  `baseMaterial`, with a `baseCap`). The boards stand on the outside face, meet in mitres round the house and stop at
+  the casings of doors and windows. `slabEdge` is a belt of concrete that
+  stands out like the edge of a floor slab (`beltProjection`, `beltMaterial`). Curved walls take none.
+- **Door and window trim** (`opening.trim`: `flat`, `craftsman`, `classic`): boards on the faces of the wall in place of
+  the plain casing, on the `sides` you choose, with a `head` board, its `headOverhang` and `cap`, a window's `sill` and
+  `apron`, and a door's `plinth` blocks. On an arched top the board bends round it and `keystone` sets a block at the
+  crown.
+- **Arched cased openings:** `casedopening {"wall":"w0","offset":2,"top":"ellipse","topRise":0.4}`; `top` is `round`, `segment`,
+  `ellipse` or `tudor`, for windows too.
+- **Wainscot** (`room.wainscot`: `flat`, `raised`, `boardAndBatten`, `shiplap`): `height`, `panel` (the width a panel
+  comes near, or a shiplap board's height), `rail`, `thickness`, `cap`. It goes round the room between the openings and
+  under low windows.
+- **Ceiling beams** (`room.beams`: `beams`, `coffers`): `spacing`, `width`, `depth`, `direction` in degrees (the
+  room's short way when left out), and a `molding` in the coffers. The ceiling must be flat.
+- **Moldings:** `molding:picture-rail` and `molding:crown-stacked` are two more profiles for `room.moldings`.
+- **Framing** (`framing`): `{"show":"house"}` shows studs, joists and rafters in place of walls, floors, ceilings and
+  roofs, and `{"area":[[x,y], ...]}` adds a part of the plan: a wall, a floor or a roof slope whose middle lies in it
+  shows its framing, so one wing can be open and the rest finished. `walls`, `floors` and `roofs` switch each kind;
+  `studSpacing`, `joistSpacing`, `rafterSpacing`, `stock`, `joistDepth` and `rafterDepth` set the layout. A part goes
+  with the house when you move it. `{"remove":[x,y]}` puts the part under a point back, `{"show":"none"}` all of them. It is a picture of a frame, not a structural design. Plans keep showing the walls.
+- **Cast concrete** (`wall.cast`: `smooth`, `boards`): the faces show the panels of the form (`panelWidth`,
+  `panelHeight`), their `joint`s, the holes of the ties (`tieSpacing`, `tieDiameter`) and, with `boards`, the mark of
+  each form board (`boardWidth`).
+- **Thin metal frames:** `opening.frame {"style":"metal"}`, or `width`, `depth` and `material` of your own.
+
 ## Ceilings and foundations
 
 Ceilings are built from the room's rough underlying level, then optionally trimmed by a finish stack. Use

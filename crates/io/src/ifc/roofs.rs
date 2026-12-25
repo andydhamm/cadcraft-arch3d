@@ -56,6 +56,12 @@ pub(super) fn emit(ctx: &mut Ctx) {
             let name = format!("roof-r{n}-{}", mesh.material.trim_start_matches("fascia-"));
             parts.push(part(ctx, "IfcMember", &format!("rooftrim/{n}/{i}"), &name, slot, z0, &[mesh], "NOTDEFINED"));
         }
+        for (i, mesh) in ctx.pieces.get("roofframe", id).to_vec().into_iter().enumerate() {
+            let name = crate::glb::board_name(&mesh.material, id).unwrap_or_default();
+            // The pieces beside a skylight are doubled rafters, not studs.
+            let ty = Some(super::boards::member_type(&mesh.material)).filter(|t| *t != "STUD").unwrap_or("RAFTER");
+            parts.push(part(ctx, "IfcMember", &format!("roofframe/{n}/{i}"), &name, slot, z0, &[mesh], ty));
+        }
         ctx.rel("IfcRelAggregates", &format!("rel/aggregates/roof/{n}"), vec![P::Ref(roof), P::refs(&parts)]);
     }
     dormers(ctx);

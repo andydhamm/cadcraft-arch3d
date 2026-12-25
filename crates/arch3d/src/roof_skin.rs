@@ -4,7 +4,7 @@
 //! Such a mesh is named after its part, with the material behind it after a colon
 //! (`wall-roof:finish:siding`), and [`materials`] gives every such name its definition.
 
-use cadcraft_doc::arch::{Finish, ImageRgba, MaterialRef, Surface};
+use cadcraft_doc::arch::{Finish, MaterialRef, Surface};
 use cadcraft_doc::{ArchId, ArchModel, Roof};
 
 use crate::mesh::Mesh;
@@ -43,7 +43,15 @@ impl Skin {
     /// The outside of `wall`.
     pub(crate) fn of_wall(model: &ArchModel, wall: Option<ArchId>) -> Skin {
         let Some(w) = wall.and_then(|id| model.wall(id)) else { return Skin::default() };
-        Skin::of(model, &Surface::WallSide { wall: w.id, side: cadcraft_arch::outer_side::outer_side(model, w) }, w.finish.filter(|f| f.for_walls()))
+        let side = cadcraft_arch::outer_side::outer_side(model, w);
+        let surface = Surface::WallSide { wall: w.id, side };
+        // A cast wall goes on in its own concrete.
+        if let Some(cast) = w.cast.as_ref().filter(|c| if side == cadcraft_doc::arch::Side::Left { c.sides.left } else { c.sides.right }) {
+            let material = cast.material.as_deref().and_then(MaterialRef::parse).unwrap_or(MaterialRef::Finish(Finish::Concrete));
+            let tile = paint::ref_def(model, &material).tile.map(f64::from);
+            return Skin { material: Some(material), tint: None, tile };
+        }
+        Skin::of(model, &surface, w.finish.filter(|f| f.for_walls()))
     }
 
     /// The covering of `roof`.
@@ -109,35 +117,9 @@ pub(crate) fn materials(model: &ArchModel, scene: &mut Scene3d) {
     names.dedup();
     for name in names {
         let Some(def) = definition(model, &name) else { continue };
-        for key in [&def.texture, &def.normal_texture].into_iter().flatten() {
-            if !scene.textures.contains_key(key)
-                && let Some(image) = image_of(model, key)
-            {
-                scene.textures.insert(key.clone(), image);
-            }
-        }
+        paint::add_images(model, scene, &def);
         scene.materials.insert(name, def);
     }
-}
-
-/// The picture a material names: a built-in finish, its bumps, or one the drawing carries.
-fn image_of(model: &ArchModel, key: &str) -> Option<ImageRgba> {
-    let finish = |t: crate::texture::Texture| {
-        let mut image = ImageRgba::default();
-        (image.width, image.height, image.rgba) = (t.width, t.height, t.rgba);
-        image
-    };
-    if let Some(rest) = key.strip_prefix("finish:") {
-        return match rest.strip_suffix(":normal") {
-            Some(f) => Finish::parse(f).map(crate::texture::normal_map).map(finish),
-            None => Finish::parse(rest).map(crate::texture::texture).map(finish),
-        };
-    }
-    if let Some(hash) = key.strip_prefix("pattern:") {
-        let patterns = model.materials.values().filter_map(|s| s.pattern.as_ref());
-        return patterns.clone().find(|p| crate::texture_pattern::pattern_key(p) == hash).map(crate::texture_pattern::pattern_image);
-    }
-    model.images.get(key.strip_prefix("item:").unwrap_or(key)).cloned()
 }
 
 /// Whether the lower-case material `m` is part of a dormer or a skylight.

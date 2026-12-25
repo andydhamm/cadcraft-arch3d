@@ -155,8 +155,8 @@ pub(crate) fn node_names(scene: &Scene3d) -> Vec<String> {
                 if i == 0 { format!("wall-{}", m.object) } else { format!("wall-{}-rise", m.object) }
             }
             mat if mat == "soffit-box" || mat.starts_with("soffit-box:") => format!("soffit-sf{}", m.object.0),
-            mat if mat == "column" || mat.starts_with("column:") => format!("post-pt{}", m.object.0),
-            mat if mat == "girder" || mat.starts_with("girder:") => format!("beam-bm{}", m.object.0),
+            mat if mat.starts_with("column") => format!("post-pt{}{}", m.object.0, part_suffix(mat, "column")),
+            mat if mat.starts_with("girder") => format!("beam-bm{}{}", m.object.0, part_suffix(mat, "girder")),
             "foundation" => format!("foundation-fd{}-{}", m.object.0, next_index(&mut foundation_stems, m.object.0)),
             "footing" => format!("footing-fd{}-{}", m.object.0, next_index(&mut foundation_footings, m.object.0)),
             "slab" => format!("slab-r{}", m.object.0),
@@ -218,11 +218,45 @@ pub(crate) fn node_names(scene: &Scene3d) -> Vec<String> {
             mat if mat.starts_with("opening-hardware:") => format!("door-hardware-o{}", m.object.0),
             mat if mat.starts_with("fixture-") => format!("fixture-fx{}", m.object.0),
             mat if mat.starts_with("electrical:") => format!("electrical-el{}", m.object.0),
-            _ => format!("{}-o{}", m.material, m.object.0),
+            mat => board_name(mat, m.object).unwrap_or_else(|| format!("{mat}-o{}", m.object.0)),
         };
         names.push(name);
     }
     names
+}
+
+/// The node name of a board of a wall, an opening, a room or its ceiling, without its material:
+/// `wall-w0-trim-frieze`, `door-trim-left-o0`, `wainscot-r0-rail`, `ceiling-r0-beam`,
+/// `roof-r0-frame-rafter`.
+pub(crate) fn board_name(material: &str, object: cadcraft_doc::ArchId) -> Option<String> {
+    let part = material.split(':').next()?;
+    if let Some(rest) = part.strip_prefix("frame-") {
+        let of = match rest {
+            "joist" | "rim" => format!("floor-r{}", object.0),
+            "rafter" | "ridge" | "hip" | "valley" | "purlin" => format!("roof-r{}", object.0),
+            _ => format!("wall-w{}", object.0),
+        };
+        return Some(format!("{of}-frame-{rest}"));
+    }
+    if let Some(rest) = part.strip_prefix("wall-trim-") {
+        return Some(format!("wall-w{}-trim-{rest}", object.0));
+    }
+    if let Some(rest) = part.strip_prefix("wainscot-") {
+        return Some(format!("wainscot-r{}-{rest}", object.0));
+    }
+    if let Some(rest) = part.strip_prefix("ceiling-beam") {
+        return Some(format!("ceiling-r{}-beam{rest}", object.0));
+    }
+    if part == "wall-cast" {
+        return Some(format!("wall-w{}-cast", object.0));
+    }
+    let of_opening = ["window-", "door-", "garage-"].iter().any(|p| part.starts_with(p));
+    of_opening.then(|| format!("{part}-o{}", object.0))
+}
+
+/// `-pier` for `column-pier:<material>`: the part a post's or a beam's mesh names after `base`.
+fn part_suffix<'a>(material: &'a str, base: &str) -> &'a str {
+    material.strip_prefix(base).and_then(|rest| rest.split(':').next()).unwrap_or("")
 }
 
 /// The running 0-based index of `key`'s next mesh in `counts`.
@@ -239,7 +273,8 @@ const NODE_KEY_SEP: char = '\u{1}';
 /// Whether a mesh of `material` joins the other meshes of its node: a furnishing's parts (`sym:`, its paints) and a
 /// cabinet's pulls (`pull:`, `paint:cabinet/cb<n>/pull`), and (phase 17) the parts of a stair (`stair-…`), of a railing
 /// (`railing-…`) and of one deck-structure kind (`deck-ledger`, `-joist`, `-rim`, `-beam`, `-post`, `-footing`). The
-/// bare legacy `stair` / `railing` and the boards `deck` keep a node per mesh.
+/// bare legacy `stair` / `railing` and the boards `deck` keep a node per mesh. The like parts of one post or beam
+/// (`column-…`, `girder-…`) are one node each too.
 pub(crate) fn shares_a_node(material: &str) -> bool {
     material.starts_with("stair-")
         || material.starts_with("railing-")
@@ -249,6 +284,8 @@ pub(crate) fn shares_a_node(material: &str) -> bool {
         || material.starts_with("paint:furnishing/")
         || (material.starts_with("paint:cabinet/") && material.ends_with("/pull"))
         || material == "light-strip"
+        || material.starts_with("column")
+        || material.starts_with("girder")
 }
 
 fn paint_node_name(material: &str, object: cadcraft_doc::ArchId) -> String {

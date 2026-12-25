@@ -8,6 +8,7 @@
 //! and fixtures), furnishings (library items, phase 14), electrical (outlets and switches,
 //! phase 15).
 
+mod boards;
 mod casework;
 mod decks;
 mod electrical;
@@ -82,6 +83,7 @@ pub fn write_model(model: &ArchModel, scene: &Scene3d, opts: &IfcOptions) -> Str
     site::emit(&mut ctx);
     lights::emit(&mut ctx);
     moldings::emit(&mut ctx);
+    boards::emit(&mut ctx);
     casework::emit(&mut ctx);
     furnishing::emit(&mut ctx);
     electrical::emit(&mut ctx);

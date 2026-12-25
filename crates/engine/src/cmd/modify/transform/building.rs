@@ -157,7 +157,14 @@ pub(super) fn apply(s: &mut Session, plan: &Plan, m: &Mat3, copy: bool) -> Resul
         along.extend(on_top.into_iter().map(|id| ("dormer", id)).filter(|o| !plan.names(*o)));
         let objs: Vec<ObjectId> = plan.whole.iter().chain(&along).copied().collect();
         let stood: Vec<ArchId> = cadcraft_arch::dormer::standing_in(model).iter().map(|b| b.id).collect();
+        // A room between walls that all go is made again there: its beams turn with it.
+        let whole = |r: &cadcraft_doc::arch::Room| r.ceiling_beams.is_some() && bounding_walls(model, r).iter().all(|w| walls.contains(w));
+        let beamed: Vec<ArchId> =
+            if copy { Vec::new() } else { model.rooms.iter().filter(|r| fills_a_face(model, r) && whole(r)).map(|r| r.id).collect() };
         let mut done = model.transform_objects(&objs, &by, copy);
+        for c in model.rooms.iter_mut().filter(|r| beamed.contains(&r.id)).filter_map(|r| r.ceiling_beams.as_mut()) {
+            c.direction = c.direction.map(|d| m.apply_vec(Vec2::from_angle(d.to_radians())).angle().to_degrees().rem_euclid(180.0));
+        }
         // Moved with all its walls, an automatic roof is still the automatic one.
         model.roofs.iter_mut().filter(|r| roofs.contains(&r.id)).for_each(|r| r.hand_edited = false);
         if copy {

@@ -72,7 +72,7 @@ impl Placing {
         if self.changes_side(was, now) {
             o.swing = if o.swing == Swing::In { Swing::Out } else { Swing::In };
             o.face = o.face.map(|s| if s == Side::Left { Side::Right } else { Side::Left });
-            for sides in [&mut o.sill_sides, &mut o.casing_sides] {
+            for sides in [&mut o.sill_sides, &mut o.casing_sides].into_iter().chain(o.trim.as_mut().map(|t| &mut t.sides)) {
                 std::mem::swap(&mut sides.left, &mut sides.right);
             }
         }
@@ -161,6 +161,7 @@ impl ArchModel {
     pub fn transform_objects(&mut self, objs: &[ObjectId], by: &Placing, copy: bool) -> Placed {
         let mut all: BTreeSet<ObjectId> = objs.iter().copied().filter(|(kind, id)| self.object_layer(kind, *id).is_some()).collect();
         self.add_dependents(&mut all, copy);
+        let areas = if copy { Vec::new() } else { self.frame_areas_with(&all) };
         let mut out = Placed::default();
         let mut now: HashMap<ObjectId, ArchId> = HashMap::new();
         for kind in ORDER {
@@ -178,7 +179,28 @@ impl ArchModel {
         if copy {
             self.copy_paint(&now);
         }
+        for i in areas {
+            if let Some(a) = self.frame.as_mut().and_then(|f| f.areas.get_mut(i)) {
+                by.points(&mut a.ring);
+            }
+        }
         out
+    }
+
+    /// The areas (by index) that show the framing of what is in `all`: every wall they hold is, or, in an area that
+    /// holds none, the walls go round it.
+    fn frame_areas_with(&self, all: &BTreeSet<ObjectId>) -> Vec<usize> {
+        let areas = self.frame.iter().flat_map(|f| &f.areas).enumerate();
+        let goes = |a: &super::FrameArea| {
+            let held: Vec<&super::Wall> = self.walls.iter().filter(|w| a.holds(w.base_level, w.start.mid(w.end))).collect();
+            if !held.is_empty() {
+                return held.iter().all(|w| all.contains(&("wall", w.id)));
+            }
+            let mut round = cadcraft_geom::Bounds2::EMPTY;
+            self.walls.iter().filter(|w| all.contains(&("wall", w.id))).for_each(|w| [w.start, w.end].iter().for_each(|p| round.add(*p)));
+            a.ring.iter().all(|p| round.contains(*p))
+        };
+        areas.filter(|(_, a)| goes(a)).map(|(i, _)| i).collect()
     }
 
     fn push_plant(&mut self, mut p: super::Plant) -> ArchId {
@@ -386,6 +408,9 @@ impl ArchModel {
             r.holes.retain(|h| !wells.iter().any(|w| same_corners(w, h)));
             r.holes.iter_mut().for_each(|h| by.outline(h));
             r.deck_boards = r.deck_boards.map(|a| by.degrees(a).rem_euclid(180.0));
+            if let Some(c) = &mut r.ceiling_beams {
+                c.direction = c.direction.map(|a| by.degrees(a).rem_euclid(180.0));
+            }
         });
         if open {
             self.move_well(level, (!copy).then_some(was.as_slice()), made);

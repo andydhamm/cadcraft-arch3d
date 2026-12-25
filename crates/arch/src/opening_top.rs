@@ -1,10 +1,10 @@
-//! Shaped window tops: outlines and validation.
+//! Shaped tops of windows and cased openings: outlines and validation.
 //!
 //! Coordinates are the host wall's profile measured from the wall's bottom: `u` along the wall
 //! from its start, `v = z - base`. Outlines are counter-clockwise polygons.
 
 use crate::opening::ROUGH_ALLOWANCE;
-use cadcraft_doc::arch::{Opening, OpeningTop};
+use cadcraft_doc::arch::{ArchShape, Opening, OpeningTop};
 use cadcraft_geom::Vec2;
 use std::f64::consts::PI;
 
@@ -80,6 +80,16 @@ fn arched(c: f64, v0: f64, a: f64, cy: f64, rad: f64) -> Option<Vec<Vec2>> {
     Some(out)
 }
 
+/// The outline of an elliptic or four-centred top, `grow` larger on every side but the foot.
+fn curved(o: &Opening, v0: f64, grow: f64) -> Option<Vec<Vec2>> {
+    let shape = if o.top == OpeningTop::Tudor { ArchShape::Tudor } else { ArchShape::Ellipse };
+    let (half, spring) = (o.width / 2.0 + grow, v0 + o.height - o.top_rise);
+    let curve = crate::timber::arch_curve(shape, 2.0 * half, o.top_rise + grow)?;
+    let mut out = vec![Vec2::new(o.offset - half, v0), Vec2::new(o.offset + half, v0)];
+    out.extend(curve.iter().rev().map(|p| Vec2::new(o.offset + p.x, spring + p.y)));
+    Some(out)
+}
+
 fn finite(poly: Vec<Vec2>) -> Option<Vec<Vec2>> {
     poly.iter().all(|p| p.x.is_finite() && p.y.is_finite()).then_some(poly)
 }
@@ -112,9 +122,29 @@ pub fn finished_outline(o: &Opening, v0: f64, roof_top: Option<&[Vec2]>) -> Opti
             let big = (w * w / 4.0 + r * r) / (2.0 * r);
             arched(c, v0, w / 2.0, vs + r - big, big)?
         }
+        OpeningTop::Ellipse | OpeningTop::Tudor => curved(o, v0, 0.0)?,
         OpeningTop::Roof => roof_outline(o, v0, roof_top, w / 2.0, ROUGH_ALLOWANCE)?,
     };
     finite(poly)
+}
+
+/// `arch`, which runs from its right foot over the crown to its left, moved `by` outwards; its feet
+/// move level, onto the lines of the side boards.
+pub fn around(arch: &[Vec2], by: f64) -> Vec<Vec2> {
+    let last = arch.len().saturating_sub(1);
+    let at = |k: usize| arch.get(k.min(last)).copied().unwrap_or_default();
+    (0..arch.len())
+        .map(|k| match k {
+            0 => at(0) + Vec2::new(by, 0.0),
+            k if k == last => at(k) - Vec2::new(by, 0.0),
+            k => {
+                // Square to the middle of the bend, as far out as keeps both sides `by` away.
+                let (d0, d1) = ((at(k) - at(k - 1)).normalized(), (at(k + 1) - at(k)).normalized());
+                let mid = -(d0 + d1).normalized().perp();
+                at(k) + mid * (by / mid.dot(-d0.perp()).max(0.5))
+            }
+        })
+        .collect()
 }
 
 /// The rough (cut) outline of an opening whose lower edge is at `v0`. See [`finished_outline`].
@@ -146,6 +176,7 @@ pub fn rough_outline(o: &Opening, v0: f64, roof_top: Option<&[Vec2]>) -> Option<
             let big = (w * w / 4.0 + r * r) / (2.0 * r);
             arched(c, v0, w / 2.0 + R2, vs + r - big, big + R2)?
         }
+        OpeningTop::Ellipse | OpeningTop::Tudor => curved(o, v0, R2)?,
         OpeningTop::Roof => roof_outline(o, v0, roof_top, w / 2.0 + R2, 0.0)?,
     };
     finite(poly)
@@ -185,9 +216,9 @@ pub fn validate(o: &mut Opening, roof_top: Option<&[Vec2]>) -> Result<(), String
                 Err("a round top needs a height of at least width/2 + 0.1".into())
             }
         }
-        OpeningTop::Segment => {
+        OpeningTop::Segment | OpeningTop::Ellipse | OpeningTop::Tudor => {
             if !o.top_rise.is_finite() {
-                return Err("the segment rise must be finite".into());
+                return Err(format!("the {} rise must be finite", o.top.name()));
             }
             if o.top_rise <= 0.0 {
                 o.top_rise = o.width / 6.0;
@@ -196,7 +227,7 @@ pub fn validate(o: &mut Opening, roof_top: Option<&[Vec2]>) -> Result<(), String
             if r > 0.0 && r <= o.width / 2.0 + 1e-9 && r <= o.height - 0.1 + 1e-9 {
                 Ok(())
             } else {
-                Err("a segment top needs 0 < rise <= width/2 and rise <= height - 0.1".into())
+                Err(format!("a {} top needs 0 < rise <= width/2 and rise <= height - 0.1", o.top.name()))
             }
         }
         OpeningTop::Roof => {

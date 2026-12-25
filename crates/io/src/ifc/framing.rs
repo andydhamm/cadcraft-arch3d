@@ -46,4 +46,22 @@ mod tests {
         assert_eq!((text.matches("=IFCCOLUMN(").count(), text.matches("=IFCBEAM(").count()), (2, 1));
         assert_eq!(crate::glb::node_names(&scene), ["post-pt0", "post-pt1", "beam-bm0"]);
     }
+
+    #[test]
+    fn the_parts_of_a_post_and_a_beam_stay_one_element_with_a_name_each() {
+        use cadcraft_doc::arch::{BeamArch, BeamParts, Pier, PostParts};
+        let mut m = ArchModel::default();
+        let parts = PostParts { pier: Some(Pier::default()), pair: 0.3, ..Default::default() };
+        for x in [0.0, 3.0] {
+            m.push_post(Post { at: Vec2::new(x, 0.0), parts: parts.clone(), ..Post::default() });
+        }
+        let parts = BeamParts { arch: Some(BeamArch { keystone: 0.2, ..Default::default() }), ..Default::default() };
+        m.push_beam(Beam { end: Vec2::new(3.0, 0.0), parts, ..Beam::default() });
+        let scene = Scene3d::build(&m);
+        let text = write_model(&m, &scene, &IfcOptions::default());
+        assert_eq!((text.matches("=IFCCOLUMN(").count(), text.matches("=IFCBEAM(").count()), (2, 1));
+        let names = crate::glb::node_names(&scene);
+        assert_eq!(names[..4], ["post-pt0-pier", "post-pt0-cap", "post-pt0", "post-pt0"]);
+        assert_eq!(names[8..], ["beam-bm0", "beam-bm0-arch", "beam-bm0-key"]);
+    }
 }

@@ -400,6 +400,7 @@ pub(super) fn describe(model: &ArchModel, h: Handle) -> Option<ArchObject> {
                 command: Some("wall.edit"),
             });
         }
+        f.extend(super::timber_fields::wall_rows(w));
         return make("Wall", wall_label(w.id), f);
     }
     if let Some(o) = model.openings.iter().find(|o| opening_handle(o.id) == h) {
@@ -415,6 +416,7 @@ pub(super) fn describe(model: &ArchModel, h: Handle) -> Option<ArchObject> {
         if o.kind == OpeningKind::Door && o.door_type().is_some_and(|d| d.operation == DoorOperation::Swing) {
             f.extend(door_hardware_rows(o));
         }
+        f.extend(super::timber_fields::opening_rows(o));
         return make(title, opening_label(o.id), f);
     }
     if let Some(r) = model.rooms.iter().find(|r| room_handle(r.id) == h) {
@@ -434,6 +436,7 @@ pub(super) fn describe(model: &ArchModel, h: Handle) -> Option<ArchObject> {
             command: Some("material"),
         });
 
+        f.extend(super::timber_fields::room_rows(r));
         return make("Room", room_label(r.id), f);
     }
     if let Some(r) = model.roofs.iter().find(|r| roof_handle(r.id) == h) {
@@ -522,10 +525,14 @@ pub(super) fn describe(model: &ArchModel, h: Handle) -> Option<ArchObject> {
         return make("Soffit", soffit_label(s.id), fields(s, SOFFIT, Some("soffit.edit")));
     }
     if let Some(p) = model.posts.iter().find(|p| post_handle(p.id) == h) {
-        return make("Post", post_label(p.id), fields(p, POST, Some("post.edit")));
+        let mut rows = fields(p, POST, Some("post.edit"));
+        rows.extend(super::timber_fields::post_rows(p));
+        return make("Post", post_label(p.id), rows);
     }
     if let Some(b) = model.beams.iter().find(|b| beam_handle(b.id) == h) {
-        return make("Beam", beam_label(b.id), fields(b, BEAM, Some("beam.edit")));
+        let mut rows = fields(b, BEAM, Some("beam.edit"));
+        rows.extend(super::timber_fields::beam_rows(b));
+        return make("Beam", beam_label(b.id), rows);
     }
     if let Some(d) = model.dormers.iter().find(|d| dormer_handle(d.id) == h) {
         let title = if d.kind == DormerKind::Skylight { "Skylight" } else { "Dormer" };
@@ -586,7 +593,9 @@ pub(super) fn edit_call(obj: &ArchObject, key: &str, value: Value) -> Option<(&'
         payload.insert(key.to_string(), whole_number(value.clone()));
         return Some((cmd, json!({ "id": obj.id, "hardware": Value::Object(payload) })));
     }
-    Some((cmd, json!({ "id": obj.id, key: value })))
+    // A key may name its part before a colon.
+    let param = key.rsplit(':').next().unwrap_or(key);
+    Some((cmd, json!({ "id": obj.id, param: value })))
 }
 
 /// Draws `obj`'s rows; returns the command call an edit made.
@@ -691,7 +700,8 @@ mod tests {
         for key in ["handle", "function", "deadbolt", "hinges", "finish"] {
             assert!(door.fields.iter().any(|f| f.key == key), "{key} is a hardware row of a hinged door");
         }
-        assert!(door.fields.iter().all(|f| f.command == Some("opening.edit")));
+        // The rows of its trim and frame name their part before a colon and have commands of their own.
+        assert!(door.fields.iter().filter(|f| !f.key.contains(':')).all(|f| f.command == Some("opening.edit")));
 
         let window = object(&app, cadcraft_doc::arch::opening_handle(ArchId(1)));
         assert_eq!(window.title, "Window");
@@ -963,7 +973,7 @@ mod tests {
         assert_eq!(obj.title, "Wall");
         assert_eq!(obj.id, "w0");
         let editable: Vec<&str> = obj.fields.iter().filter_map(|f| f.command.map(|_| f.key)).collect();
-        assert_eq!(editable, ["thickness", "height", "exterior", "toCeiling", "gable", "roof", "pitch", "type"]);
+        assert_eq!(editable, ["thickness", "height", "exterior", "toCeiling", "gable", "roof", "pitch", "type", "trim:style", "cast:style"]);
         for f in obj.fields.iter().filter(|f| f.command.is_none()) {
             assert!(edit_call(&obj, f.key, json!(1)).is_none(), "the read-only row {} queues nothing", f.key);
         }

@@ -2194,3 +2194,88 @@
 	Rafter tail spacing	Крок кінців крокв
 	Gable timber	Деревина фронтону
 	Gutters	Ринви
+	Post style	Стиль стовпа
+	Size at the top	Розмір угорі
+	Base trim height	Висота бази
+	Capital height	Висота капітелі
+	Second post at	Другий стовп на відстані
+	Pier height	Висота тумби
+	Trim projection	Виступ оздоблення
+	Trim material	Матеріал оздоблення
+	Pier width	Ширина тумби
+	Pier cap	Плита тумби
+	Cap overhang	Виступ плити
+	Pier material	Матеріал тумби
+	Cap material	Матеріал плити
+	Beam ends	Кінці балки
+	End overhang	Виліт кінців
+	Arch below	Арка під балкою
+	Braces	Підкоси
+	Arch rise	Підйом арки
+	Arch depth	Товщина арки
+	Open corners	Відкриті кути
+	Keystone width	Ширина замкового каменя
+	Arch material	Матеріал арки
+	Keystone material	Матеріал замкового каменя
+	Brace reach	Виліт підкоса
+	Brace drop	Спуск підкоса
+	Brace thickness	Товщина підкоса
+	Brace width	Ширина підкоса
+	Brace material	Матеріал підкоса
+	Exterior trim	Зовнішнє оздоблення
+	Corner boards	Кутові дошки
+	Frieze board	Фризова дошка
+	Water table	Відлив
+	Belt course	Поясок
+	Belt course at	Поясок на висоті
+	Belt projection	Виступ пояска
+	Wall base height	Висота цоколя стіни
+	Wall base material	Матеріал цоколя
+	Cast concrete	Монолітний бетон
+	Form board width	Ширина дошки опалубки
+	Form panel width	Ширина щита опалубки
+	Form panel height	Висота щита опалубки
+	Tie hole spacing	Крок отворів від стяжок
+	Trim style	Стиль наличника
+	Trim on	Наличник на боці
+	Trim width	Ширина наличника
+	Head board height	Висота верхньої дошки
+	Head cap	Карниз наличника
+	Sill board	Підвіконна дошка
+	Apron height	Висота підвіконної накладки
+	Plinth height	Висота плінтусного блока
+	Frame width	Ширина рами
+	Frame depth	Глибина рами
+	Frame material	Матеріал рами
+	Wainscot	Стінова панель
+	Wainscot height	Висота панелі
+	Panel width	Ширина панелі
+	Wainscot material	Матеріал панелі
+	Ceiling beams	Балки стелі
+	Beam spacing	Крок балок
+	Beam width	Ширина балки
+	Beam depth	Висота балки
+	Beam material	Матеріал балки
+	Exterior Trim	Зовнішнє оздоблення
+	Door and Window Trim	Наличники дверей і вікон
+	Ceiling Beams	Балки стелі
+	Trim and Panelling	Оздоблення та панелі
+	Show Framing	Показати каркас
+	Cast Concrete Wall	Монолітна бетонна стіна
+	Window Frame	Рама вікна
+	Canopy	Козирок
+	Pick a wall, or press Enter for every outside wall	Вкажіть стіну або натисніть Enter для всіх зовнішніх стін
+	Pick a door or a window, or press Enter for all of them	Вкажіть двері або вікно чи натисніть Enter для всіх
+	Pick a point inside a room, or press Enter for all rooms	Вкажіть точку всередині кімнати або натисніть Enter для всіх кімнат
+	Pick a wall	Вкажіть стіну
+	Pick the next wall	Вкажіть наступну стіну
+	Pick the next door or window	Вкажіть наступні двері або вікно
+	Pick a window, or press Enter for every window	Вкажіть вікно або натисніть Enter для всіх вікон
+	Pick the next window	Вкажіть наступне вікно
+	Pick a point inside the area to put back	Вкажіть точку всередині частини, якій повернути оздоблення
+	Pick a point inside the next room	Вкажіть точку всередині наступної кімнати
+	Pick the first corner of the part to show without its finish	Вкажіть перший кут частини, яку показати без оздоблення
+	Specify the next corner	Вкажіть наступний кут
+	Specify the next corner, or press Enter to close the area	Вкажіть наступний кут або натисніть Enter, щоб замкнути область
+	Picture rail	Рейка для картин
+	Stacked crown	Складений карниз

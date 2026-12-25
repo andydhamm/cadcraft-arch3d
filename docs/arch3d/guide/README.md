@@ -330,12 +330,12 @@ step and read the reply in the failure message):
 
 | Group | Tools: label (`command`) |
 | --- | --- |
-| Walls | Wall (`wall`), Niche (`niche`), Split Wall (`wall.split`), Detect from Linework (`archdetect`), Post (`post`), Beam (`beam`) |
-| Doors and Windows | Door (`door`), Window (`window`), Garage Door (`garagedoor`), Cased Opening (`casedopening`), Edit Opening (`opening.edit`), Move Opening (`arch.opening.move`) |
-| Rooms and Levels | Room (`room`), Level (`level`), Room Detect (`roomdetect`), Room Label (`room.label`), Show Level (`level.show`), Room Moldings (`room.moldings`) |
+| Walls | Wall (`wall`), Niche (`niche`), Split Wall (`wall.split`), Detect from Linework (`archdetect`), Post (`post`), Beam (`beam`), Exterior Trim (`wall.trim`), Show Framing (`framing`) |
+| Doors and Windows | Door (`door`), Window (`window`), Garage Door (`garagedoor`), Cased Opening (`casedopening`), Edit Opening (`opening.edit`), Move Opening (`arch.opening.move`), Door and Window Trim (`opening.trim`), Window Frame (`opening.frame`) |
+| Rooms and Levels | Room (`room`), Level (`level`), Room Detect (`roomdetect`), Room Label (`room.label`), Show Level (`level.show`), Room Moldings (`room.moldings`), Wainscot (`room.wainscot`) |
 | Stairs and Railings | Stair (`stair`), Railing (`railing`) |
-| Roof and Ceilings | Roof Automatic (`roofauto`), Roof Plane (`roofplane`), Tray Ceiling (`tray`), Soffit (`soffit`), Dormer (`dormer`), Skylight (`skylight`) |
-| Foundation and Deck | Foundation (`foundation`), Deck (`deck`) |
+| Roof and Ceilings | Roof Automatic (`roofauto`), Roof Plane (`roofplane`), Tray Ceiling (`tray`), Soffit (`soffit`), Ceiling Beams (`room.beams`), Dormer (`dormer`), Skylight (`skylight`) |
+| Foundation and Deck | Foundation (`foundation`), Deck (`deck`), Cast Concrete Wall (`wall.cast`), Canopy (`canopy`) |
 | Kitchen and Bath | Cabinet (`cabinet`), Countertop (`countertop`), Fixture (`fixture`), Fill Cabinet Run (`cabinet.fill`), Backsplash (`backsplash`) |
 | Electrical and Lighting | Light Fixture (`lightfixture`), Outlet (`outlet`), Switch (`switch`), Light Set (`lightset`), Connection (`connection`), Auto Outlets (`outlets.auto`) |
 | Site and Terrain | Site Location (`site`), Terrain (`terrain`), Plant (`plant`), Contours (`terrain.contours`), Cut and Fill (`terrain.volumes`) |
@@ -349,14 +349,50 @@ below the fold of the tool set needs a scroll before its label can be reached.
 ## Posts and beams
 
 `post` (**Post**) places a post with every click; `Size`, `Height`, `Square` and `Round` change the next
-one.
+one, and `sTyle` gives a ready-made one.
 A post stands on the plan's level and is as tall as its ceiling unless a height is given.
+
+| `style` | The post |
+| --- | --- |
+| `craftsman` | A square shaft, wider at the foot, on a brick pier with a concrete cap |
+| `round` | A round shaft, thinner at the top, with a base and a capital |
+| `boxed` | A square shaft with a base and a capital |
+| `paired` | Two shafts on one pier |
+| `plain` | The plain post again |
+
+A style only fills in sizes and materials; each can be given or changed on its own: `topSize`, `base`,
+`capital`, `projection`, `trimMaterial`, `pair` (between two shafts), `pierHeight` (0 for no pier),
+`pierWidth`, `pierCap`, `capOverhang`, `pierMaterial`, `capMaterial`, and `material` for the shaft.
 
 `beam` (**Beam**) chains beams from click to click; a click on a post means its centre. `Arc` asks for
 a point on the arc before each end, and `Line` goes back to straight (`through` in the command).
 `Width` and `Depth` change the next one. A beam rests on the posts under its ends (on the taller
 one when they differ); with no post there its top is at the level's ceiling. `beam.edit` with
 `bottom` sets the height of its underside, and `"bottom": null` puts it back on the posts.
+
+`Under` hangs something below the next beams, between the faces of their posts:
+
+- **An arch** (`arch`: `segment`, `round`, `ellipse`, `tudor`), solid up to the beam or, with `archOpen`, a bent
+  timber. `archRise`, `archDepth` (over the crown), `archWidth`, `keystone`, and a material for the arch and for the
+  keystone. A round arch rises by half its width.
+- **Braces** in both corners (`brace`: `straight`, `curved`, `bracket`, `corbel`) with `braceReach` along the beam,
+  `braceDrop` down the post, `braceSize`, `braceWidth` and `braceMaterial`.
+
+`ends` cuts both ends of a beam (`square`, `bevel`, `cloudLift`, `scroll`), and `overhang` runs it on past its posts.
+A porch front:
+
+```sh
+cargo run -q -p cadcraft-cli -- run --metric \
+  --cmd 'post {"at":[0,0],"style":"craftsman"}' --cmd 'post {"at":[3.6,0],"style":"craftsman"}' \
+  --cmd 'beam {"from":[0,0],"to":[3.6,0],"depth":0.3,"overhang":0.4,"ends":"cloudLift","arch":"segment","archRise":0.35}' \
+  --cmd 'arch.inspect {"posts":true,"beams":true}'
+```
+
+A beam curved in plan takes no shaped ends, arch or braces. An arch or a brace that does not fit between the posts or
+under the beam is refused.
+
+`canopy` puts a slab out of a wall with nothing under it: `{"wall": "w0", "width": 3, "projection": 1.5, "height":
+2.4}`. It is a wide beam of concrete, so `beam.edit` changes it.
 
 Both are in the menu under Architecture, Walls, Posts and Beams, with Edit and Delete entries
 (`post.edit`, `post.delete`, `beam.edit`, `beam.delete`); Move, Copy, Rotate, Mirror and Erase work

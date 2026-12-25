@@ -81,6 +81,16 @@ type Piece = (f64, f64, usize);
 
 /// The molding runs of `room`.
 pub fn room_runs(model: &ArchModel, room: &Room) -> Vec<MoldingRun> {
+    runs_on(model, room, &|_| true)
+}
+
+/// Those of [`room_runs`] that show: on a wall that shows its studs nothing does.
+pub fn shown_runs(model: &ArchModel, room: &Room) -> Vec<MoldingRun> {
+    runs_on(model, room, &|w| crate::frame::of_wall(model, w).is_none())
+}
+
+/// The runs on the walls that are `finished`.
+fn runs_on(model: &ArchModel, room: &Room, finished: &dyn Fn(&Wall) -> bool) -> Vec<MoldingRun> {
     let mut runs = Vec::new();
     let Some(level) = model.level(room.level) else {
         return runs;
@@ -111,7 +121,7 @@ pub fn room_runs(model: &ArchModel, room: &Room) -> Vec<MoldingRun> {
         // Per ring: the ring and its unblocked pieces.
         let mut ring_sets: Vec<(Vec<Vec2>, Vec<Piece>)> = Vec::new();
         for ring in room_rings(room) {
-            let pieces = ring_pieces(model, room, &ring, band, e);
+            let pieces = ring_pieces(model, room, &ring, (band, e), finished);
             if !pieces.is_empty() {
                 ring_sets.push((ring, pieces));
             }
@@ -166,7 +176,7 @@ fn cap_path_points(runs: &mut [MoldingRun]) {
 }
 
 /// The room's rings of three points or more: the polygon counter-clockwise, then the holes clockwise.
-fn room_rings(room: &Room) -> Vec<Vec<Vec2>> {
+pub(crate) fn room_rings(room: &Room) -> Vec<Vec<Vec2>> {
     let mut rings: Vec<Vec<Vec2>> = Vec::new();
     if room.polygon.len() >= 3 {
         let mut ring = room.polygon.clone();
@@ -195,7 +205,7 @@ struct RingEdge {
 
 /// The pieces of `ring` where a wall carries `band` and no opening's trim is in the way, in ring order.
 /// `floor` is the elevation of the room's level.
-fn ring_pieces(model: &ArchModel, room: &Room, ring: &[Vec2], band: (f64, f64), floor: f64) -> Vec<Piece> {
+fn ring_pieces(model: &ArchModel, room: &Room, ring: &[Vec2], (band, floor): ((f64, f64), f64), finished: &dyn Fn(&Wall) -> bool) -> Vec<Piece> {
     let mut pieces: Vec<Piece> = Vec::new();
     let n = ring.len();
     for ei in 0..n {
@@ -210,7 +220,7 @@ fn ring_pieces(model: &ArchModel, room: &Room, ring: &[Vec2], band: (f64, f64), 
         let Some((w, side)) = model.walls.iter().find_map(|w| wall_side_on_edge(model, room, w, &edge).map(|side| (w, side))) else {
             continue;
         };
-        if !face_carries(model, w, band) {
+        if !face_carries(model, w, band) || !finished(w) {
             continue;
         }
         let blocked = blocked_spans(model, w, side, &edge, band, floor);
@@ -228,6 +238,20 @@ fn ring_pieces(model: &ArchModel, room: &Room, ring: &[Vec2], band: (f64, f64), 
     }
     pieces.sort_by(|a, b| a.2.cmp(&b.2).then(a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal)));
     pieces
+}
+
+/// The edges of `ring` that lie on a wall, by index, with that wall and the side of it they lie on.
+/// A glass wall carries nothing.
+pub(crate) fn room_faces<'a>(model: &'a ArchModel, room: &Room, ring: &[Vec2]) -> Vec<(usize, &'a Wall, Side)> {
+    let n = ring.len();
+    let face = |i: usize| {
+        let (a, b) = (*ring.get(i)?, *ring.get((i + 1) % n)?);
+        let len = a.dist(b);
+        let edge = (len > 1e-6).then(|| RingEdge { a, b, unit: (b - a) / len, len })?;
+        let on = |w: &'a Wall| wall_side_on_edge(model, room, w, &edge).filter(|_| !w.is_glass()).map(|side| (i, w, side));
+        model.walls.iter().find_map(on)
+    };
+    (0..n).filter_map(face).collect()
 }
 
 /// The side of wall `w` whose face `edge` lies on, when the wall is on the room's level and does.
@@ -304,6 +328,8 @@ fn blocked_spans(model: &ArchModel, w: &Wall, side: Side, edge: &RingEdge, band:
         let th = crate::opening_trim::trim_height(o, side);
         let o_bottom = wall_bottom + crate::floor::opening_offset(model, w, o) + o.sill;
         let o_top = o_bottom + th;
+        // A dressed window's sill board and apron stand below its sill.
+        let o_bottom = o_bottom - crate::opening_trim::trim_drop(o, side);
         // Check vertical overlap
         if o_top <= band.0 + 1e-9 || o_bottom >= band.1 - 1e-9 {
             continue;
@@ -644,6 +670,14 @@ mod tests {
         // Chair: 14.0 - 0.96 (door) - 1.26 (window trim)
         assert!((base_len - (14.0 - 0.96)).abs() < 0.01);
         assert!((chair_len - (14.0 - 0.96 - 1.26)).abs() < 0.01);
+
+        // A window higher up whose sill board and apron reach down to 0.93: the rail stops at them.
+        let trim = cadcraft_doc::arch::OpeningTrim { width: 0.1, sill: 0.03, apron: 0.09, ..Default::default() };
+        model.openings[1].sill = 1.05;
+        model.openings[1].trim = Some(trim);
+        let chair_len: f64 = room_runs(&model, &room).iter().filter(|r| r.kind == MoldingKind::Chair).map(|r| run_length(r)).sum();
+        let open = crate::opening_trim::trim_interval(&model, &model.openings[1], Side::Left).map_or(0.0, |(a, b)| b - a);
+        assert!(open > 1.26 && (chair_len - (14.0 - 0.96 - open)).abs() < 0.01, "{chair_len}");
     }
 
     #[test]

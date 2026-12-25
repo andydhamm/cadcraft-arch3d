@@ -180,6 +180,25 @@ fn wholly_inside(inner: &[Vec2], outer: &[Vec2], inset: f64) -> bool {
         && !outer.iter().any(|&q| inside(q, inner))
 }
 
+/// Whether `o` is a cased opening down to the floor with an arched top.
+fn arched_to_floor(o: &Opening) -> bool {
+    o.kind == OpeningKind::CasedOpening && !matches!(o.top, OpeningTop::Square | OpeningTop::Roof) && o.sill.abs() <= 1e-9
+}
+
+/// Cut the rough outline of `o` out of the foot of `outer`, when it stands clear of its sides and top.
+fn arched_notch(outer: &mut Vec<Vec2>, o: &Opening) {
+    let Some(hole) = cadcraft_arch::opening_top::rough_outline(o, 0.0, None) else { return };
+    let (Some(left), Some(right)) = (hole.first().copied(), hole.get(1).copied()) else { return };
+    let foot = |a: &Vec2, b: &Vec2| a.y.abs() < 1e-9 && b.y.abs() < 1e-9 && a.x < left.x - 1e-6 && b.x > right.x + 1e-6;
+    let Some(at) = outer.iter().zip(outer.iter().cycle().skip(1)).position(|(a, b)| foot(a, b)) else { return };
+    if !hole.iter().skip(2).all(|p| wholly_inside(&[*p, *p + Vec2::new(1e-7, 0.0), *p + Vec2::new(0.0, 1e-7)], outer, HOLE_INSET)) {
+        return;
+    }
+    // Up its left side, over the arch and down its right.
+    let path = std::iter::once(left).chain(hole.iter().skip(2).rev().copied()).chain(std::iter::once(right));
+    outer.splice(at + 1..at + 1, path);
+}
+
 /// Whether the rough head of `op` stays under the top of `outer`, a wall `len` long. One that reaches it is no
 /// notch: `wall_cuts` opens the wall there.
 fn head_inside(op: &Opening, outer: &[Vec2], len: f64) -> bool {
@@ -196,7 +215,7 @@ fn bottom_door_notches(openings: &[&Opening], base: f64, len: f64) -> Vec<(f64, 
         if !matches!(op.kind, OpeningKind::Door | OpeningKind::GarageDoor | OpeningKind::CasedOpening) {
             continue;
         }
-        if op.sill.abs() > 1e-9 {
+        if op.sill.abs() > 1e-9 || arched_to_floor(op) {
             continue;
         }
 
@@ -369,7 +388,8 @@ pub fn elevation_profile(
     let base = 0.0;
     let below_top: Vec<&Opening> = openings.iter().copied().filter(|op| head_inside(op, &outer, len)).collect();
     let notches = bottom_door_notches(&below_top, base, len);
-    let outer = if notches.is_empty() { outer } else { outer_with_bottom_door_notches(&outer, len, &notches) };
+    let mut outer = if notches.is_empty() { outer } else { outer_with_bottom_door_notches(&outer, len, &notches) };
+    openings.iter().filter(|o| arched_to_floor(o)).for_each(|o| arched_notch(&mut outer, o));
     let door_holes: Vec<&Opening> = openings
         .iter()
         .copied()

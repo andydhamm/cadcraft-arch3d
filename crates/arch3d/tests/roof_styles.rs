@@ -216,3 +216,52 @@ fn walls_stand_under_a_parapet_on_every_side() {
     let all: f64 = walls.iter().map(|w| volume(w)).sum();
     assert!((all - 2.4 * (10.2 * 8.2 - 9.8 * 7.8)).abs() < 1e-3, "{all}");
 }
+
+/// Whether a face of `m` that looks along `axis` (0 for x, 1 for y) covers `at` between `near` and `far` on that axis.
+fn covers(m: &Mesh, axis: usize, (near, far): (f64, f64), at: Vec2) -> bool {
+    m.indices.chunks(3).any(|t| {
+        let p: Vec<[f64; 3]> = t.iter().map(|i| m.positions[*i as usize].map(f64::from)).collect();
+        let level = p.iter().all(|q| q[axis] >= near && q[axis] <= far && (q[axis] - p[0][axis]).abs() < 1e-6);
+        let ring: Vec<Vec2> = p.iter().map(|q| Vec2::new(q[1 - axis], q[2])).collect();
+        level && cadcraft_geom::point_in_polygon(&ring, at)
+    })
+}
+
+#[test]
+fn a_cast_skin_goes_up_to_the_roof_in_every_style() {
+    use cadcraft_doc::arch::{CastFace, CastForm};
+    for (k, mut m) in styles().into_iter().enumerate() {
+        let style = m.roofs[0].shape.style;
+        let form = if k % 2 == 0 { CastForm::Smooth } else { CastForm::Boards };
+        for (i, w) in m.walls.iter_mut().enumerate() {
+            w.cast = Some(CastFace { form, joint: 0.0, tie_spacing: 0.0, ..Default::default() });
+            // Drawn either way round.
+            if (i + k) % 3 == 0 {
+                std::mem::swap(&mut w.start, &mut w.end);
+            }
+        }
+        let scene = Scene3d::build(&m);
+        let skins: Vec<&Mesh> = scene.meshes.iter().filter(|x| x.material.starts_with("wall-cast")).collect();
+        assert_eq!(skins.len(), 4, "{style:?}");
+        for s in &skins {
+            assert!(s.is_manifold() && volume(s) > 0.0, "{style:?}");
+        }
+        for i in 0..40 {
+            let t = 0.137 + 0.2417 * f64::from(i);
+            let (u, v) = (t, t * 0.8);
+            for (axis, x, y, out) in [(1, u, -0.1, -1.0), (1, u, 8.1, 1.0), (0, -0.1, v, -1.0), (0, 10.1, v, 1.0)] {
+                let under = cadcraft_arch::ceiling::roof_underside_at(&m, 0, Vec2::new(x, y)).unwrap();
+                let (from, along) = if axis == 1 { (y, x) } else { (x, y) };
+                let depth = [from + out * 0.004, from + out * 0.05];
+                let depth = (depth[0].min(depth[1]), depth[0].max(depth[1]));
+                let on = |z: f64| skins.iter().any(|s| covers(s, axis, depth, Vec2::new(along, z)));
+                assert!(on(under - 0.02) && on(under * 0.71), "{style:?} at {x} {y} under {under}");
+                assert!(!on(under + 0.02), "{style:?} at {x} {y}: it stands over the roof's underside at {under}");
+            }
+        }
+        let mut cache = SceneCache::new(&m).0;
+        m.walls[1].cast = None;
+        cache.update(&m);
+        assert_eq!(cache.scene().digest(), Scene3d::build(&m).digest(), "{style:?}");
+    }
+}

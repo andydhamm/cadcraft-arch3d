@@ -211,6 +211,16 @@ Precedent: **`constraints` (L2) — data in `doc`, algorithms in a peer crate.**
 - Numbers: over the 10 x 8 m house, gambrel 24/12 to 2.0 then 6/12: knee at 4.4, ridge 5.95; Dutch gable at 1.0: end slope to 3.4, ridge 6.2 long; half hip at 1.0: ridge 6.0; flat with a 0.4 parapet: top 0.4 above the deck's high side at 2.556 plus its thickness.
 - Not done: dormers in a curved, gambrel or mansard plane; one gambrel wall beside a plain one; an arch over a building of several widths; mitred gutter corners and downspouts.
 
+### Woodwork, framing and cast concrete
+
+- **Posts and beams** (`doc::arch::timber`): `Post.parts` holds the pier, the taper, the trim and the pair, `Beam.parts` the shaped ends, the arch and the braces; both are skipped when plain. `arch::timber` has the arch curves (the four-centred one is two arcs a side, solved for a pointed crown) and the clear width between the posts' faces. Meshes `column-pier | -cap | -trim`, `girder-arch | -key | -brace`.
+- **Boards** (`arch::boards`): one upright prism on a face, mitred at the face's ends. `wall_trim` lays them along the straight sides of each building's outline (`wall_trim::outside` tells which face that is, however the wall was drawn), `panelling` round a room's walls and over its ceiling, `frame` inside the walls, floors and roofs; a tilted board has a foot and a top plane. `arch3d::boards` makes the meshes; the material follows the part in the name after a colon and `boards::materials` defines it.
+- **Openings** (`arch3d::opening_dress`): the boards of `Opening.trim` stand on the wall's face and replace the plain casing there. `opening_trim::{trim_interval, trim_height, trim_drop, trim_head}` tell moldings, wainscot and wall trim where they stop.
+- **Framing** (`ArchModel.frame`): only settings and areas are stored. An area is a ring in plan, not a list of objects, so a roof made again keeps its open slopes; it moves with the walls it holds. Wainscot and room moldings show on finished walls only; the schedule counts them all. A framed plane keeps its place in `Roof.planes` with no outline for the mesh, so dormer indices hold.
+- **Cast concrete** (`arch::cast`, `arch3d::cast`): plates with round holes on a 2 mm skin that shows in the joints. The top line comes from the wall's own mesh, so a skin follows whatever the roof does to its wall. A face has at most 4000 plates and as many ties: a larger one gets larger panels.
+- **UVs** are metres with u along the grain (`arch3d::timber`), round an arch too.
+- Not done: glazed corners without a post; framing in plans; trim on curved walls; beams under a sloping ceiling; blocking, bracing and stairwell trimmers in the framing.
+
 ## Phase 5 — stairs, railings and decks (landed)
 
 - `plan_stair` (closest to 168.75 mm under `MAX_RISER 0.196`; `MIN_TREAD 0.254`; `MIN_HEADROOM 2.032`), `headroom_ok`, `well_start`, `flight_polygon`, `well_polygon`, `well_guard_path`; railing limits (`GUARD_HEIGHT 0.914`, handrail 0.864–0.965, `MAX_BALUSTER_GAP 0.1016`).

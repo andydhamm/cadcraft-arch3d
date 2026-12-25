@@ -5,6 +5,7 @@
 //! joins or roof footprints.
 
 use super::curve::WallCurve;
+use super::timber::{BeamParts, PostParts};
 use super::{ArchId, ArchModel, Wall};
 use crate::Handle;
 use cadcraft_geom::Vec2;
@@ -61,6 +62,9 @@ pub struct Post {
     /// The material key of its faces, if not the default.
     pub material: Option<String>,
     pub layer: String,
+    /// The pier, trim and taper it has beyond a plain prism.
+    #[serde(skip_serializing_if = "PostParts::is_plain")]
+    pub parts: PostParts,
 }
 
 impl Default for Post {
@@ -75,6 +79,7 @@ impl Default for Post {
             rotation: 0.0,
             material: None,
             layer: POST_LAYER.to_string(),
+            parts: PostParts::default(),
         }
     }
 }
@@ -88,7 +93,42 @@ impl Post {
         if !self.rotation.is_finite() {
             return Err("`rotation` must be a finite angle".to_string());
         }
-        Ok(())
+        if self.parts.is_plain() { Ok(()) } else { self.parts.check(self.size, self.height) }
+    }
+
+    /// The unit vector its paired shafts stand along.
+    pub fn axis(&self) -> Vec2 {
+        let (sin, cos) = self.rotation.to_radians().sin_cos();
+        Vec2::new(cos, sin)
+    }
+
+    /// The centres of its shafts: one, or two a pair apart.
+    pub fn shafts(&self) -> Vec<Vec2> {
+        let half = self.axis() * (self.parts.pair / 2.0);
+        if self.parts.pair > 0.0 { vec![self.at - half, self.at + half] } else { vec![self.at] }
+    }
+
+    /// Its footprint in plan: the pier, if it has one, then each shaft.
+    pub fn plan_rings(&self) -> Vec<Vec<Vec2>> {
+        let pier = self.parts.pier.as_ref().map(|p| self.pier_ring(p.width / 2.0));
+        let shaft = |at| Post { at, ..self.clone() }.outline();
+        pier.into_iter().chain(self.shafts().into_iter().map(shaft)).collect()
+    }
+
+    /// The rectangle `half` to each side of its shafts, counter-clockwise.
+    pub fn pier_ring(&self, half: f64) -> Vec<Vec2> {
+        let u = self.axis();
+        let (a, b) = (u * (half + self.parts.pair / 2.0), u.perp() * half);
+        vec![self.at - a - b, self.at + a - b, self.at + a + b, self.at - a + b]
+    }
+
+    /// How far the head of its shafts reaches from its centre along the unit vector `dir`.
+    pub fn head_reach(&self, dir: Vec2) -> f64 {
+        let u = self.axis();
+        let (along, across) = (u.dot(dir).abs(), u.perp().dot(dir).abs());
+        let half = if self.parts.top_size > 0.0 { self.parts.top_size } else { self.size } / 2.0;
+        let own = if self.shape == PostShape::Round { half } else { half * (along + across) };
+        self.parts.pair / 2.0 * along + own
     }
 
     /// The corners of the cross-section in plan, counter-clockwise.
@@ -105,7 +145,7 @@ impl Post {
 
     /// Whether `p` lies on the post's cross-section (a circle round its corners).
     pub fn covers(&self, p: Vec2) -> bool {
-        self.at.dist(p) <= self.size * std::f64::consts::FRAC_1_SQRT_2 + 0.01
+        self.at.dist(p) <= self.size * std::f64::consts::FRAC_1_SQRT_2 + self.parts.pair / 2.0 + 0.01
     }
 }
 
@@ -127,6 +167,9 @@ pub struct Beam {
     /// The material key of its faces, if not the default.
     pub material: Option<String>,
     pub layer: String,
+    /// The shaped ends, the arch and the braces it has beyond a plain prism.
+    #[serde(skip_serializing_if = "BeamParts::is_plain")]
+    pub parts: BeamParts,
 }
 
 impl Default for Beam {
@@ -142,6 +185,7 @@ impl Default for Beam {
             bottom: None,
             material: None,
             layer: BEAM_LAYER.to_string(),
+            parts: BeamParts::default(),
         }
     }
 }
@@ -162,6 +206,7 @@ impl Beam {
             }
             check_range("length", self.length(), BEAM_LENGTH)?;
         }
+        self.parts.check(self.curve.is_some())?;
         match self.bottom {
             Some(z) => check_range("bottom", z, (-POST_HEIGHT.1, POST_HEIGHT.1)),
             None => Ok(()),
@@ -189,7 +234,8 @@ impl Beam {
             return Vec::new();
         }
         let n = dir.perp() * (self.width / 2.0);
-        vec![self.start - n, self.end - n, self.end + n, self.start + n]
+        let (a, b) = (self.start - dir * self.parts.overhang, self.end + dir * self.parts.overhang);
+        vec![a - n, b - n, b + n, a + n]
     }
 }
 

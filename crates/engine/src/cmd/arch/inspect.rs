@@ -211,6 +211,8 @@ fn run_inspect(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
     super::soffit::inspect_soffits(&d.arch, p, &mut out);
     super::framing::inspect_framing(&d.arch, p, &mut out);
     super::dormer::inspect_dormers(&d.arch, p, &mut out);
+    super::trim::inspect_trim(&d.arch, p, &mut out);
+    super::frame::inspect_frame(&d.arch, p, &mut out);
     super::countertop_inspect::inspect_countertops(&d.arch, p, &mut out);
     super::backsplash::inspect_backsplashes(&d.arch, p, &mut out);
     super::deck_inspect::inspect_decks(&d.arch, p, &mut out);
