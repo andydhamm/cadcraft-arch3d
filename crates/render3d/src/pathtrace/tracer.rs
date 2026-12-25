@@ -10,7 +10,7 @@ use super::passes::{Card, ImageTile, Passes};
 use super::rt::RqBuild;
 use super::scene_gpu::{
     FRAME_CLIP, FRAME_FURNACE, FRAME_GROUND, FRAME_MOON, FRAME_SKY, FRAME_SUN, FRAME_SUN_NO_SHADOW, GpuFrame, GpuProbe, GpuScene, PHOTO_ADAPTIVE,
-    PHOTO_CLAMP, build_with,
+    PHOTO_CLAMP, build_fitting,
 };
 use super::shaders::{PtPipelines, RqPtPipelines};
 use super::{DAY_EXPOSURE, Exposure, MAX_SNAPSHOTS, MAX_SPP, SKY_HORIZON_NITS, SKY_ZENITH_NITS};
@@ -167,7 +167,7 @@ impl PathTracer {
     /// Start a still of `scene` from `camera` at `size` pixels, lit by `lighting` (its sun, or
     /// night) and the scene's lights. `Err` when the size is outside 1..=the device's largest
     /// buffer, the options are out of range, the scene does not fit the device
-    /// (`scene_gpu::fits`, or its memory runs out), or the pipelines do not build. `cache`: the
+    /// (`scene_gpu::build_fitting`, or its memory runs out), or the pipelines do not build. `cache`: the
     /// pipeline cache to build with (see `super::cache`).
     #[allow(clippy::too_many_arguments)]
     pub fn new(
@@ -237,10 +237,9 @@ impl PathTracer {
         }
 
         let copies = Copies::of(scene, opts.worth_sharing);
-        super::scene_gpu::fits(scene, &copies, &gpu.device.limits())?;
         let [images, sky] = MapBudget::of(gpu).shared(lighting.environment.as_deref());
         let MappedScene { gpu: mut gpu_scene, mut maps, edge: texture_edge, note: texture_note } =
-            MappedScene::build(gpu, scene, ground, opts.furnace, images, &copies);
+            MappedScene::build(gpu, scene, ground, opts.furnace, images, &copies)?;
         let mut material_flags = 0;
         if opts.furnace.is_none() {
             let names = super::scene_gpu::material_names(scene, ground);
@@ -351,6 +350,7 @@ impl PathTracer {
         super::lens::fill_frame(&mut frame, lighting, camera, size);
         super::edge_table::fill(&mut gpu_scene, &mut frame, opts);
         frame.photo[0] |= material_flags;
+        gpu_scene.fits(scene, &d.limits())?;
         let buffers = SceneBuffers { maps, ..upload_scene(gpu, &gpu_scene) };
 
         Ok(PathTracer {
@@ -1112,10 +1112,9 @@ fn irradiance_at(
     }
 
     let copies = Copies::of(scene, opts.worth_sharing);
-    super::scene_gpu::fits(scene, &copies, &gpu.device.limits())?;
     // Light at a point needs no fine detail: small images keep the colour of the bounce and the holes.
     let budget = MapBudget::of(gpu).at_most(PROBE_TEXTURE_EDGE);
-    let MappedScene { gpu: mut gpu_scene, maps, .. } = MappedScene::build(gpu, scene, ground, opts.furnace, budget, &copies);
+    let MappedScene { gpu: mut gpu_scene, maps, .. } = MappedScene::build(gpu, scene, ground, opts.furnace, budget, &copies)?;
     if opts.furnace.is_none() {
         if let Some(a) = lambert_albedo(lighting, opts) {
             super::scene_gpu::apply_lambert(&mut gpu_scene, a);
@@ -1128,6 +1127,7 @@ fn irradiance_at(
         lit.tex = gpu_scene.tex;
         lit.flags |= super::scene_gpu::FRAME_NORMAL_MAPS;
     }
+    gpu_scene.fits(scene, &gpu.device.limits())?;
     let buffers = SceneBuffers { maps, ..upload_scene(gpu, &gpu_scene) };
     let pipelines = PtPipelines::shared(gpu, None)?;
     let pipeline = if gpu_scene.copies.is_empty() { pipelines.irradiance.clone() } else { pipelines.for_copies(gpu, None, "irradiance_main")? };
@@ -1277,11 +1277,22 @@ pub(super) struct MappedScene {
 }
 
 impl MappedScene {
-    /// Build `scene` ([`build_with`]) with its images, the geometry of `copies` held once. A furnace has none; images the device has
-    /// no room for leave their materials' mean colour, roughness and metalness.
-    pub fn build(gpu: &ComputeGpu, scene: &Scene3d, ground: bool, furnace: Option<super::Furnace>, budget: MapBudget, copies: &Copies) -> Self {
-        let bare =
-            |note| MappedScene { gpu: build_with(scene, ground, furnace, &MapPlan::default(), copies), maps: MapTextures::none(gpu), edge: 0, note };
+    /// Build `scene` ([`build_fitting`]) with its images, the geometry of `copies` held once; an error in
+    /// words when the device has no room for it. A furnace has no images; those the device has no room
+    /// for leave their materials' mean colour, roughness and metalness.
+    pub fn build(
+        gpu: &ComputeGpu,
+        scene: &Scene3d,
+        ground: bool,
+        furnace: Option<super::Furnace>,
+        budget: MapBudget,
+        copies: &Copies,
+    ) -> Result<Self, String> {
+        let limits = gpu.device.limits();
+        let bare = |note| {
+            let built = build_fitting(scene, ground, furnace, &MapPlan::default(), copies, &limits)?;
+            Ok(MappedScene { gpu: built, maps: MapTextures::none(gpu), edge: 0, note })
+        };
         if furnace.is_some() {
             return bare(None);
         }
@@ -1289,12 +1300,12 @@ impl MappedScene {
         if plan.is_empty() {
             return bare(plan.note());
         }
-        let mapped = build_with(scene, ground, None, &plan, copies);
+        let mapped = build_fitting(scene, ground, None, &plan, copies, &limits)?;
         if mapped.tex[3] == 0 && !mapped.tris.is_empty() {
             return bare(Some("the scene has too many textured triangles: its material images are drawn as their mean".into()));
         }
         match MapTextures::upload(gpu, scene, &mut plan) {
-            Some(maps) => MappedScene { gpu: mapped, maps, edge: plan.colour_edge.max(plan.data_edge), note: plan.note() },
+            Some(maps) => Ok(MappedScene { gpu: mapped, maps, edge: plan.colour_edge.max(plan.data_edge), note: plan.note() }),
             None => bare(Some("the device has no memory for material images: they are drawn as their mean".into())),
         }
     }

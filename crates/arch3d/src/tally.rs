@@ -16,6 +16,8 @@ pub struct Contributor {
     pub count: usize,
     /// The triangles they take together.
     pub triangles: usize,
+    /// Some of them take none of their own: they are copies of another.
+    pub shared: bool,
 }
 
 fn kind_name(kind: ObjectKind) -> &'static str {
@@ -50,16 +52,20 @@ impl Scene3d {
     /// by name. `triangles` says what a mesh, the `i`th of [`Scene3d::meshes`], takes.
     pub fn largest(&self, most: usize, triangles: impl Fn(usize, &Mesh) -> usize) -> Vec<Contributor> {
         let items: BTreeMap<ArchId, &str> = self.furnishing_boxes.iter().filter(|b| !b.name.is_empty()).map(|b| (b.id, b.name.as_str())).collect();
-        let mut found: BTreeMap<&str, (BTreeSet<ArchId>, usize)> = BTreeMap::new();
+        let mut found: BTreeMap<&str, (BTreeSet<ArchId>, usize, bool)> = BTreeMap::new();
         for (i, mesh) in self.meshes.iter().enumerate() {
             let key = object_key(mesh);
             let item = items.get(&key.id).filter(|_| key.kind == ObjectKind::Furnishing);
-            let (ids, sum) = found.entry(item.copied().unwrap_or(kind_name(key.kind))).or_default();
+            let (ids, sum, shared) = found.entry(item.copied().unwrap_or(kind_name(key.kind))).or_default();
             ids.insert(key.id);
-            *sum = sum.saturating_add(triangles(i, mesh));
+            let takes = triangles(i, mesh);
+            *sum = sum.saturating_add(takes);
+            *shared |= takes == 0 && mesh.triangle_count() > 0;
         }
-        let mut out: Vec<Contributor> =
-            found.into_iter().map(|(name, (ids, triangles))| Contributor { name: name.to_owned(), count: ids.len(), triangles }).collect();
+        let mut out: Vec<Contributor> = found
+            .into_iter()
+            .map(|(name, (ids, triangles, shared))| Contributor { name: name.to_owned(), count: ids.len(), triangles, shared })
+            .collect();
         out.sort_by(|a, b| b.triangles.cmp(&a.triangles).then_with(|| a.name.cmp(&b.name)));
         out.truncate(most);
         out
@@ -95,7 +101,7 @@ mod tests {
         model.push_wall(wall);
         let scene = Scene3d::build(&model);
         let all = scene.largest(9, |_, m| m.triangle_count());
-        assert_eq!(all[0], Contributor { name: "Fir".into(), count: 3, triangles: 300 });
+        assert_eq!(all[0], Contributor { name: "Fir".into(), count: 3, triangles: 300, shared: false });
         assert!(all.iter().any(|c| c.name == "wall" && c.count == 1));
         assert!(all.iter().any(|c| c.name == "Chair" && c.triangles == 6));
         assert!(all.is_sorted_by_key(|c| std::cmp::Reverse(c.triangles)));

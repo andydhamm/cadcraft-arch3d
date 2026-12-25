@@ -248,7 +248,7 @@ fn rays_pass_through_the_holes_of_a_lattice() {
     for gpu in devices() {
         for cutout in [true, false] {
             let s = lattice(cutout);
-            let m = MappedScene::build(&gpu, &s, false, None, MapBudget::of(&gpu), &Default::default());
+            let m = MappedScene::build(&gpu, &s, false, None, MapBudget::of(&gpu), &Default::default()).unwrap();
             let frame = GpuFrame { tex: m.gpu.tex, ..Default::default() };
             // x = -0.9 is a stripe, x = -0.6 a hole.
             let down = |x: f32, limit: f32| GpuProbe { point: [x, 0.1, 2.0], _a: limit, normal: [0.0, 0.0, -1.0], ..Default::default() };
@@ -305,7 +305,7 @@ fn a_small_budget_shrinks_the_images_and_says_so() {
     // No layer left: the material keeps its mean, and the note counts it.
     let none = MapPlan::of(&s, names(), MapBudget { max_layers: 0, ..all });
     assert!(none.is_empty() && none.dropped == 1);
-    let mapped = MappedScene::build(&gpu, &s, false, None, MapBudget { max_layers: 0, ..all }, &Default::default());
+    let mapped = MappedScene::build(&gpu, &s, false, None, MapBudget { max_layers: 0, ..all }, &Default::default()).unwrap();
     assert_eq!(mapped.gpu.tex, [0; 4]);
     assert!(mapped.note.is_some_and(|n| n.contains("mean")));
     let mean = crate::textures::mean_linear(&s.textures["t"]).unwrap();

@@ -2,6 +2,8 @@
 //! were lost ([`lost`]), and the words for a scene that does not fit ([`too_big`]).
 
 use crate::types::{Mesh, Scene3d};
+use cadcraft_arch3d::copies::{Copies, WORTH_SHARING};
+use cadcraft_arch3d::tally::Contributor;
 
 /// An error a device raised.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -17,7 +19,13 @@ impl Fault {
     pub fn explain(&self, scene: Option<&Scene3d>) -> String {
         match self {
             Fault::Memory => {
-                let most = scene.map_or_else(|| ASK_LESS.into(), |s| most_of(s, |_, m| m.triangle_count()));
+                let most = scene.map_or_else(
+                    || ASK_LESS.into(),
+                    |s| {
+                        let copies = Copies::of(s, WORTH_SHARING);
+                        most_of(s, |i, m| copies.kept_triangles(i, m))
+                    },
+                );
                 format!("the graphics card has no memory left for this picture. {most}")
             }
             Fault::Other(e) => format!("the graphics card reported an error: {}", e.trim()),
@@ -122,6 +130,22 @@ pub(crate) fn size(bytes: u64) -> String {
     if mb < 1000.0 { format!("{mb:.0} MB") } else { format!("{:.1} GB", mb / 1000.0) }
 }
 
+/// Two sizes in words that tell them apart.
+fn sizes(more: u64, less: u64) -> [String; 2] {
+    let plain = [size(more), size(less)];
+    if plain[0] != plain[1] {
+        return plain;
+    }
+    let exact = |bytes: u64| usize::try_from(bytes).map_or_else(|_| size(bytes), |n| format!("{} bytes", thousands(n)));
+    [exact(more), exact(less)]
+}
+
+/// That `what` of a scene takes `need` bytes, more than the `most` of one buffer.
+pub(crate) fn no_piece(what: &str, need: u64, most: u64) -> String {
+    let [need, most] = sizes(need, most);
+    format!("its {what} take {need} and one piece of the card's memory holds at most {most}")
+}
+
 /// `n` with a comma between the thousands.
 pub(crate) fn thousands(n: usize) -> String {
     let digits = n.to_string();
@@ -140,16 +164,21 @@ const ASK_LESS: &str = "Draw a smaller picture or a simpler scene.";
 
 /// The three things of `scene` that take the most `triangles`, as a sentence, and what to do.
 fn most_of(scene: &Scene3d, triangles: impl Fn(usize, &Mesh) -> usize) -> String {
-    let list: Vec<String> = scene
-        .largest(3, triangles)
-        .iter()
-        .filter(|c| c.triangles > 0)
-        .map(|c| format!("{} x {} ({} triangles)", c.count, c.name, thousands(c.triangles)))
-        .collect();
-    if list.is_empty() {
+    let found: Vec<Contributor> = scene.largest(3, triangles).into_iter().filter(|c| c.triangles > 0).collect();
+    if found.is_empty() {
         return ASK_LESS.into();
     }
-    format!("The most of it: {}. Take some of them out or use simpler models.", list.join(", "))
+    let words = |c: &Contributor| {
+        let held = if c.shared { ", held once for their copies" } else { "" };
+        format!("{} x {} ({} triangles{held})", c.count, c.name, thousands(c.triangles))
+    };
+    // Taking out one of many copies frees next to nothing.
+    let what_to_do = if found.iter().any(|c| c.shared) {
+        "Use simpler models, or fewer different ones: a copy more or less makes no difference"
+    } else {
+        "Take some of them out or use simpler models"
+    };
+    format!("The most of it: {}. {what_to_do}.", found.iter().map(words).collect::<Vec<_>>().join(", "))
 }
 
 /// The error of a scene that does not fit: `why` (what it needs and what there is) and what in it is
@@ -167,6 +196,19 @@ mod tests {
     fn sizes_and_counts_read_well() {
         assert_eq!([size(268_435_456), size(438_681_600), size(2_147_483_648)], ["268 MB", "439 MB", "2.1 GB"]);
         assert_eq!([thousands(0), thousands(999), thousands(1000), thousands(8_030_656)], ["0", "999", "1,000", "8,030,656"]);
+        assert_eq!(sizes(438_681_600, 268_435_456), ["439 MB", "268 MB"]);
+        assert_eq!(sizes(268_435_488, 268_435_456), ["268,435,488 bytes", "268,435,456 bytes"], "sizes that round alike are told apart");
+    }
+
+    #[test]
+    fn copies_held_once_are_not_to_be_thinned_out() {
+        let scene = crate::copies_tests::garden(60);
+        let copies = Copies::of(&scene, 1);
+        let said = too_big(&scene, "why", |i, m| copies.kept_triangles(i, m));
+        assert!(said.contains("10 x Bush (136 triangles, held once for their copies)"), "{said}");
+        assert!(said.contains("simpler models") && !said.contains("some of them out"), "{said}");
+        let said = too_big(&scene, "why", |_, m| m.triangle_count());
+        assert!(said.contains("10 x Bush (1,360 triangles)") && said.contains("some of them out"), "{said}");
     }
 
     #[test]

@@ -233,6 +233,27 @@ mod path {
         }
     }
 
+    #[test]
+    fn what_is_weighed_is_what_is_held() {
+        use crate::pathtrace::scene_gpu::{GpuTri, build_fitting};
+        let mut scene = garden(60);
+        let size = std::mem::size_of::<GpuTri>() as u64;
+        // Room for 200 triangles and the plan's own: one bush of 136 fits, two do not.
+        let limits = wgpu::Limits { max_storage_buffer_binding_size: 200 * size, ..Default::default() };
+        let build = |scene: &Scene3d| build_fitting(scene, false, None, &MapPlan::default(), &Copies::of(scene, 1), &limits);
+        let one = build(&scene).unwrap();
+        assert_eq!((one.tris.len(), one.kept.iter().sum::<usize>()), (136, 136));
+        // Bushes with panes for leaves carry other flags, so theirs is a geometry of its own.
+        for m in scene.meshes.iter_mut().filter(|m| m.object.0 >= 7 && m.material.ends_with(":1")) {
+            m.material = "glass".into();
+        }
+        let why = build(&scene).unwrap_err();
+        assert!(why.starts_with("the scene is too big") && why.contains("triangles take"), "{why}");
+        assert!(why.contains("10 x Bush (272 triangles, held once for their copies)"), "{why}");
+        let all = build_with(&scene, false, None, &MapPlan::default(), &Copies::of(&scene, 1));
+        assert_eq!((all.tris.len(), all.shared.len()), (272, 2));
+    }
+
     /// Five wavy panels 0.48 m wide of 28,800 triangles each, 4 mm a side, whose symbol is drawn at `unit`
     /// to the metre.
     fn fine_panels(unit: f64) -> Scene3d {

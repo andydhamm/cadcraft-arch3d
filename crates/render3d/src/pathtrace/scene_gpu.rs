@@ -20,7 +20,7 @@
 
 use super::Furnace;
 use super::maps::{MapPlan, RECORD_FLOATS};
-use crate::faults::{size, thousands, too_big};
+use crate::faults::{no_piece, thousands, too_big};
 use crate::pipeline::material_pbr;
 use crate::types::{Mesh, Scene3d};
 use bytemuck::{Pod, Zeroable};
@@ -262,6 +262,8 @@ pub struct GpuScene {
     /// The copies in order of their numbers: the place in `shared` of their geometry and the rows of
     /// the map from its space to the scene.
     pub copies: Vec<(usize, [[f32; 4]; 3])>,
+    /// The triangles held for each mesh of the scene, for the words of an error.
+    pub kept: Vec<usize>,
 }
 
 /// `rgb / luminance(rgb)`, or white for a black or non-finite colour.
@@ -451,20 +453,38 @@ const GROUND_HALF_SIDE: f32 = 100.0;
 /// Deepest tree the traversal stack allows; a node at this depth is a leaf whatever it holds.
 const MAX_BVH_DEPTH: u32 = 64;
 
-/// Whether the path tracer takes `scene`, the geometry of its `copies` held once, on a device of `limits`; an error in words when it does not.
-pub fn fits(scene: &Scene3d, copies: &Copies, limits: &wgpu::Limits) -> Result<(), String> {
-    let own = scene.meshes.iter().enumerate().map(|(i, m)| copies.kept_triangles(i, m)).sum::<usize>();
-    let triangles = own + scene.horizon.as_ref().map_or(0, Mesh::triangle_count);
+/// Whether a device of `limits` takes the triangles of `scene`: `kept` says how many are held for each
+/// mesh ([`Blocks::kept`]). An error in words when it does not.
+fn fits(scene: &Scene3d, kept: &[usize], limits: &wgpu::Limits) -> Result<(), String> {
+    let triangles = kept.iter().sum::<usize>() + scene.horizon.as_ref().map_or(0, Mesh::triangle_count);
     let piece = limits.max_buffer_size.min(u64::from(limits.max_storage_buffer_binding_size));
     let need = triangles as u64 * std::mem::size_of::<GpuTri>() as u64;
     let why = if triangles > MAX_GPU_TRIANGLES {
         format!("it has {} triangles and the path tracer takes at most {}", thousands(triangles), thousands(MAX_GPU_TRIANGLES))
     } else if need > piece {
-        format!("its triangles take {} and one piece of its memory holds at most {}", size(need), size(piece))
+        no_piece("triangles", need, piece)
     } else {
         return Ok(());
     };
-    Err(too_big(scene, &why, |i, m| copies.kept_triangles(i, m)))
+    Err(too_big(scene, &why, |i, _| kept.get(i).copied().unwrap_or(0)))
+}
+
+impl GpuScene {
+    /// Whether a device of `limits` takes the buffers as they are, built for `scene`; an error in words
+    /// when it does not.
+    pub fn fits(&self, scene: &Scene3d, limits: &wgpu::Limits) -> Result<(), String> {
+        let piece = limits.max_buffer_size.min(u64::from(limits.max_storage_buffer_binding_size));
+        let sizes = [
+            ("tree", std::mem::size_of_val(&self.nodes[..])),
+            ("triangles", std::mem::size_of_val(&self.tris[..])),
+            ("materials", std::mem::size_of_val(&self.materials[..])),
+            ("picture coordinates", std::mem::size_of_val(&self.ies[..])),
+        ];
+        match sizes.into_iter().find(|(_, bytes)| *bytes as u64 > piece) {
+            Some((what, bytes)) => Err(too_big(scene, &no_piece(what, bytes as u64, piece), |i, _| self.kept.get(i).copied().unwrap_or(0))),
+            None => Ok(()),
+        }
+    }
 }
 
 /// Build the buffers for `scene` (its meshes, lights and `ground`, a 200 m square at z = 0 with
@@ -472,15 +492,40 @@ pub fn fits(scene: &Scene3d, copies: &Copies, limits: &wgpu::Limits) -> Result<(
 /// IES tables packed in light order, a table shared by several lights once). `furnace`: every
 /// material diffuse with its albedo and emission, no lights. Triangles with a non-finite corner,
 /// an index out of range or a zero area are skipped. The tree is empty (no nodes) for a scene without
-/// triangles. Ask [`fits`] first.
+/// triangles.
 pub fn build_gpu_scene(scene: &Scene3d, ground: bool, furnace: Option<Furnace>) -> GpuScene {
     build_with(scene, ground, furnace, &MapPlan::default(), &Copies::default())
 }
 
+/// [`build_fitting`] for a device without limits.
+pub fn build_with(scene: &Scene3d, ground: bool, furnace: Option<Furnace>, plan: &MapPlan, copies: &Copies) -> GpuScene {
+    // Without limits there is no scene that does not fit.
+    build(scene, ground, furnace, plan, copies, None).unwrap_or_default()
+}
+
 /// [`build_gpu_scene`] with the geometry of `copies` held once, for a scene whose material images are the
 /// layers of `plan`: their triangles carry UVs and each material a record of its layers. `tex[3]` is 0
-/// when the UVs do not fit the aux buffer; the scene then has no images.
-pub fn build_with(scene: &Scene3d, ground: bool, furnace: Option<Furnace>, plan: &MapPlan, copies: &Copies) -> GpuScene {
+/// when the UVs do not fit the aux buffer; the scene then has no images. An error in words for a scene a
+/// device of `limits` does not take, before its triangles are made.
+pub fn build_fitting(
+    scene: &Scene3d,
+    ground: bool,
+    furnace: Option<Furnace>,
+    plan: &MapPlan,
+    copies: &Copies,
+    limits: &wgpu::Limits,
+) -> Result<GpuScene, String> {
+    build(scene, ground, furnace, plan, copies, Some(limits))
+}
+
+fn build(
+    scene: &Scene3d,
+    ground: bool,
+    furnace: Option<Furnace>,
+    plan: &MapPlan,
+    copies: &Copies,
+    limits: Option<&wgpu::Limits>,
+) -> Result<GpuScene, String> {
     // One look-up per material name (a texture's mean is not cheap); the result is the same.
     let mut by_name: BTreeMap<&str, GpuMaterial> = BTreeMap::new();
     let mut materials: Vec<GpuMaterial> =
@@ -520,8 +565,14 @@ pub fn build_with(scene: &Scene3d, ground: bool, furnace: Option<Furnace>, plan:
         .collect();
     let mut uvs: Vec<f32> = Vec::new();
     let blocks = Blocks::of(copies, &materials, &mesh_maps);
+    let kept = blocks.kept(scene, copies);
+    if let Some(limits) = limits {
+        fits(scene, &kept, limits)?;
+    }
     let own = |i: usize| copies.of_mesh(i).is_none();
-    let Some(mut tris) = collect_triangles(scene, ground, &materials, &mesh_maps, &mut uvs, own) else { return GpuScene::default() };
+    let Some(mut tris) = collect_triangles(scene, ground, &materials, &mesh_maps, &mut uvs, own) else {
+        return Err("the scene has too many parts".into());
+    };
     let mut shared: Vec<Vec<GpuTri>> = blocks.list.iter().map(|b| b.triangles(copies, &mut uvs)).collect();
     let (lights, mut ies) = if furnace.is_some() { (Vec::new(), Vec::new()) } else { pack_lights(&scene.lights) };
     // Append the UVs and the texels after the IES tables; a table that would not fit the 32-bit
@@ -560,7 +611,7 @@ pub fn build_with(scene: &Scene3d, ground: bool, furnace: Option<Furnace>, plan:
     let placed = blocks.place(scene, copies);
     let Forest { nodes, tris, shared } = plant(&tris, &shared, &placed);
     let copies = placed.iter().map(|p| (p.block, p.place.rows())).collect();
-    GpuScene { nodes, tris, materials, lights, ies, tex, shared, copies }
+    Ok(GpuScene { nodes, tris, materials, lights, ies, tex, shared, copies, kept })
 }
 
 /// The meshes that carry a material of their own, each with its material's index: the scene's in
@@ -945,6 +996,15 @@ impl Blocks {
             }));
         }
         Blocks { list, of_copy }
+    }
+
+    /// The triangles held for each mesh of the scene: none for a copy but the first of its block.
+    fn kept(&self, scene: &Scene3d, copies: &Copies) -> Vec<usize> {
+        let mut seen = vec![false; self.list.len()];
+        let mut first = |block: &usize| seen.get_mut(*block).is_none_or(|s| !std::mem::replace(s, true));
+        let firsts: Vec<bool> = self.of_copy.iter().map(&mut first).collect();
+        let held = |i: usize| copies.of_mesh(i).is_none_or(|(copy, _)| firsts.get(copy).copied().unwrap_or(true));
+        scene.meshes.iter().enumerate().map(|(i, m)| if held(i) { m.triangle_count() } else { 0 }).collect()
     }
 
     fn place(&self, scene: &Scene3d, copies: &Copies) -> Vec<PlacedCopy> {

@@ -610,8 +610,7 @@ fn fits(scene: &Scene3d, extra: &[Mesh], copies: &Copies, most: u64) -> Result<(
         return Ok(());
     }
     let what = if vertices >= indices { "corners" } else { "triangles" };
-    let why = format!("its {what} take {} and one piece of its memory holds at most {}", faults::size(need), faults::size(most));
-    Err(faults::too_big(scene, &why, |i, m| copies.kept_triangles(i, m)))
+    Err(faults::too_big(scene, &faults::no_piece(what, need, most), |i, m| copies.kept_triangles(i, m)))
 }
 
 /// The vertices and indices of a scene, packed.
