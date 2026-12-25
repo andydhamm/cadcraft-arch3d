@@ -100,3 +100,16 @@ fn backdrop_reads_its_hdr_file_inside_the_roots_only() {
     let f = Folders::new("backdrop");
     f.reads(&mut session(), "backdrop", "sky.hdr", &hdr(), |p| json!({"kind": "hdri", "file": p}));
 }
+
+/// `look` takes no file: a backdrop or a path among its keys is refused as unknown.
+#[test]
+fn look_runs_and_takes_no_file() {
+    let f = Folders::new("look");
+    let mut s = session();
+    f.run(&mut s, "look", &json!({"sky": true})).unwrap();
+    for key in ["backdrop", "file", "out"] {
+        let mut params = serde_json::Map::new();
+        params.insert(key.to_string(), json!(f.path("outside/x")));
+        assert!(f.run(&mut s, "look", &Value::Object(params)).unwrap_err().contains("unknown key"), "{key}");
+    }
+}
