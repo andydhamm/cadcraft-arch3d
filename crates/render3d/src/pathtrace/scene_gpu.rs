@@ -1148,34 +1148,42 @@ mod tests {
     #[test]
     fn gpu_frame_layout_matches_wgsl() {
         // Field offsets, in the order the WGSL `Frame` declares them.
-        assert_eq!(std::mem::offset_of!(GpuFrame, inv_view_proj), 0);
-        assert_eq!(std::mem::offset_of!(GpuFrame, eye), 64);
-        assert_eq!(std::mem::offset_of!(GpuFrame, size), 80);
-        assert_eq!(std::mem::offset_of!(GpuFrame, sample_base), 88);
-        assert_eq!(std::mem::offset_of!(GpuFrame, seed), 92);
-        assert_eq!(std::mem::offset_of!(GpuFrame, bounces), 96);
-        assert_eq!(std::mem::offset_of!(GpuFrame, light_count), 100);
-        assert_eq!(std::mem::offset_of!(GpuFrame, flags), 104);
-        assert_eq!(std::mem::offset_of!(GpuFrame, spp_this_pass), 108);
-        assert_eq!(std::mem::offset_of!(GpuFrame, sun_dir), 112);
-        assert_eq!(std::mem::offset_of!(GpuFrame, sun_rgb), 128);
-        assert_eq!(std::mem::offset_of!(GpuFrame, sky_zenith), 144);
-        assert_eq!(std::mem::offset_of!(GpuFrame, sky_horizon), 160);
-        assert_eq!(std::mem::offset_of!(GpuFrame, furnace), 176);
-        assert_eq!(std::mem::offset_of!(GpuFrame, probe_count), 192);
-        assert_eq!(std::mem::offset_of!(GpuFrame, env), 208);
-        assert_eq!(std::mem::offset_of!(GpuFrame, env_aux), 224);
-        assert_eq!(std::mem::offset_of!(GpuFrame, env_params), 240);
-        assert_eq!(std::mem::offset_of!(GpuFrame, moon_dir), 256);
-        assert_eq!(std::mem::offset_of!(GpuFrame, moon_rgb), 272);
-        assert_eq!(std::mem::offset_of!(GpuFrame, clip_min), 288);
-        assert_eq!(std::mem::offset_of!(GpuFrame, clip_max), 304);
-        assert_eq!(std::mem::offset_of!(GpuFrame, view), 320);
-        assert_eq!(std::mem::offset_of!(GpuFrame, tex), 336);
-        assert_eq!(std::mem::offset_of!(GpuFrame, look), 352);
-        assert_eq!(std::mem::offset_of!(GpuFrame, photo), 368);
+        let offsets = [
+            ("inv_view_proj", std::mem::offset_of!(GpuFrame, inv_view_proj), 0),
+            ("eye", std::mem::offset_of!(GpuFrame, eye), 64),
+            ("size", std::mem::offset_of!(GpuFrame, size), 80),
+            ("sample_base", std::mem::offset_of!(GpuFrame, sample_base), 88),
+            ("seed", std::mem::offset_of!(GpuFrame, seed), 92),
+            ("bounces", std::mem::offset_of!(GpuFrame, bounces), 96),
+            ("light_count", std::mem::offset_of!(GpuFrame, light_count), 100),
+            ("flags", std::mem::offset_of!(GpuFrame, flags), 104),
+            ("spp_this_pass", std::mem::offset_of!(GpuFrame, spp_this_pass), 108),
+            ("sun_dir", std::mem::offset_of!(GpuFrame, sun_dir), 112),
+            ("sun_rgb", std::mem::offset_of!(GpuFrame, sun_rgb), 128),
+            ("sky_zenith", std::mem::offset_of!(GpuFrame, sky_zenith), 144),
+            ("sky_horizon", std::mem::offset_of!(GpuFrame, sky_horizon), 160),
+            ("furnace", std::mem::offset_of!(GpuFrame, furnace), 176),
+            ("probe_count", std::mem::offset_of!(GpuFrame, probe_count), 192),
+            ("env", std::mem::offset_of!(GpuFrame, env), 208),
+            ("env_aux", std::mem::offset_of!(GpuFrame, env_aux), 224),
+            ("env_params", std::mem::offset_of!(GpuFrame, env_params), 240),
+            ("moon_dir", std::mem::offset_of!(GpuFrame, moon_dir), 256),
+            ("moon_rgb", std::mem::offset_of!(GpuFrame, moon_rgb), 272),
+            ("clip_min", std::mem::offset_of!(GpuFrame, clip_min), 288),
+            ("clip_max", std::mem::offset_of!(GpuFrame, clip_max), 304),
+            ("view", std::mem::offset_of!(GpuFrame, view), 320),
+            ("tex", std::mem::offset_of!(GpuFrame, tex), 336),
+            ("look", std::mem::offset_of!(GpuFrame, look), 352),
+            ("photo", std::mem::offset_of!(GpuFrame, photo), 368),
+        ];
+        for (field, at, want) in offsets {
+            assert_eq!(at, want, "offset of {field}");
+        }
         assert_eq!(std::mem::size_of::<GpuFrame>(), 480);
+    }
 
+    #[test]
+    fn gpu_frame_flags_are_distinct_bits() {
         // The six new flag bits have their reserved values and all ten bits are distinct.
         assert_eq!((FRAME_ENV, FRAME_MOON, FRAME_CLIP, FRAME_SUN_NO_SHADOW, FRAME_NORMAL_MAPS, FRAME_LAMBERT), (16, 32, 64, 128, 256, 512));
         let bits = [
@@ -1196,7 +1204,10 @@ mod tests {
                 assert_ne!(bits[a], bits[b], "frame flags equal");
             }
         }
+    }
 
+    #[test]
+    fn wgsl_frame_declares_the_same_fields_and_flags() {
         let wgsl = include_str!("../shaders/pt/common.wgsl");
         // The ten new fields, in the same order as the WGSL `Frame`.
         let fields = [
