@@ -2,6 +2,7 @@
 
 use crate::mesh::Mesh;
 use crate::roof::underside_z;
+use crate::wall_wedge::Wedge;
 
 use cadcraft_arch::join::WallShape;
 use cadcraft_doc::ArchId;
@@ -14,6 +15,9 @@ const HOLE_INSET: f64 = 1e-3;
 /// Small offset added to the gable wall top so it extends slightly above the roof
 /// underside, ensuring the wall is probeable at the ridge.
 const GABLE_TOP_OFFSET: f64 = 1e-4;
+
+/// A wall ends this far under the top of a roof it reaches into (metres).
+const UNDER_THE_TOP: f64 = 5e-3;
 
 /// A roof plane clipping the top of a wall.
 ///
@@ -487,7 +491,8 @@ pub fn roof_top_polyline_in(model: &ArchModel, fp: Option<&cadcraft_arch::roof::
 
     let out = outward_direction(model, wall, &edges)?;
     // One slope over the whole building rises towards the outside of its high wall: there the outer
-    // face says how high the wall goes, and the wall's inner edge ends inside the roof's thickness.
+    // face says how high the wall goes, and the wall's inner edge ends inside the roof's thickness,
+    // or just under its top where the roof is too thin for that.
     let single = |plane: &cadcraft_doc::arch::RoofPlane| matches!(plane.part, PlanePart::Shed | PlanePart::Deck);
 
     // Sample both wall faces and keep the lowest covering roof underside. At an
@@ -503,10 +508,11 @@ pub fn roof_top_polyline_in(model: &ArchModel, fp: Option<&cadcraft_arch::roof::
                 if !crate::wall_reaches_level(wall, roof.level) {
                     continue;
                 }
-                for plane in roof.planes.iter().filter(|q| side > 0.0 || !single(q)) {
+                for plane in &roof.planes {
                     if let Some(z) = covering_underside(plane, p) {
-                        z_best = z_best.min(z);
-                        covered = true;
+                        let inside = if side < 0.0 && single(plane) { plane.thickness * plane.slope.hypot(1.0) - UNDER_THE_TOP } else { 0.0 };
+                        z_best = z_best.min(z + inside.max(0.0));
+                        covered = covered || side > 0.0 || !single(plane);
                     }
                 }
             }
@@ -529,7 +535,14 @@ pub fn roof_top_polyline_in(model: &ArchModel, fp: Option<&cadcraft_arch::roof::
     if result.iter().any(|p| (p.y - top_v).abs() > 1e-9) { Some(result) } else { None }
 }
 
-/// The unit direction from the wall's middle to its outer side: towards the middle of its footprint
+/// The wedges between the wall's `top` ([`roof_top_polyline_in`]) and a roof rising towards the outside.
+pub(crate) fn wedges_in(model: &ArchModel, fp: Option<&cadcraft_arch::roof::Footprint>, wall: &Wall, base: f64, top: Option<&[Vec2]>) -> Vec<Wedge> {
+    let edges: Vec<_> = fp.into_iter().flat_map(|f| &f.edges).filter(|e| e.wall == wall.id).collect();
+    let Some(top) = top.filter(|_| !edges.is_empty() && wall.length() > 1e-9) else { return Vec::new() };
+    outward_direction(model, wall, &edges).map_or_else(Vec::new, |out| crate::wall_wedge::wedges(model, wall, base, (top, out)))
+}
+
+/// The unit normal of the wall towards its outer side: towards the middle of its footprint
 /// `edges`, or towards the roof's middle when the edges lie on the wall's own centre line.
 fn outward_direction(model: &ArchModel, wall: &Wall, edges: &[&cadcraft_arch::roof::FootprintEdge]) -> Option<Vec2> {
     // Midpoint of the footprint edges: average of all `a`/`b` points.
@@ -567,7 +580,14 @@ fn outward_direction(model: &ArchModel, wall: &Wall, edges: &[&cadcraft_arch::ro
             return None;
         }
     }
-    Some(Vec2::new(out_vec.x / out_len, out_vec.y / out_len))
+    // The footprint's edge can be off the middle of its wall along it, at a corner that turns inwards: only the
+    // side it lies on counts.
+    let normal = (wall.end - wall.start).normalized().perp();
+    let side = normal.dot(out_vec);
+    if side.abs() < 1e-9 * out_len {
+        return Some(out_vec / out_len);
+    }
+    Some(if side > 0.0 { normal } else { -normal })
 }
 
 /// The distances along the wall where its top can change: both ends and every roof plane corner

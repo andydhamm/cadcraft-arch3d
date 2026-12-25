@@ -74,6 +74,7 @@ pub mod views;
 pub(crate) mod wall_cuts;
 mod wall_drop;
 pub(crate) mod wall_rise;
+mod wall_wedge;
 pub mod walls;
 
 pub use crate::electrical::PlateBox;
@@ -596,6 +597,11 @@ fn single_wall_mesh(model: &ArchModel, wall: &Wall, shape: Option<&cadcraft_arch
             None => raw_wall_mesh(wall, base, top, wall.id),
         }
     }?;
+    if roof_top.is_some() {
+        let fp = cadcraft_arch::roof::level_footprint(model, wall.base_level);
+        let straight = cadcraft_arch::roof_parts::straight(model);
+        wall_wedge::push(&mut mesh, &walls::wedges_in(&straight, fp.as_ref(), wall, base, roof_top.as_deref()));
+    }
     mesh.level_elevation = base;
     Some(mesh)
 }

@@ -81,6 +81,7 @@ pub(crate) fn wall_meshes(i: &WallIn) -> Option<Vec<Mesh>> {
 
     let Some(split) = split else {
         let mut mesh = wall_base_mesh_span(i, i.span?)?;
+        crate::wall_wedge::push(&mut mesh, &i.wedges);
         mesh.material = "glass-wall".to_string();
         return Some(vec![mesh]);
     };
@@ -105,7 +106,8 @@ pub(crate) fn wall_meshes(i: &WallIn) -> Option<Vec<Mesh>> {
     }
 
     let upper = if is_glass_type(&split.upper) { "glass-wall" } else { "wall" };
-    if let Some(mesh) = upper_mesh(i, base, lower_top, top, upper) {
+    if let Some(mut mesh) = upper_mesh(i, base, lower_top, top, upper) {
+        crate::wall_wedge::push(&mut mesh, &i.wedges);
         out.push(mesh);
     }
     if out.is_empty() { None } else { Some(out) }

@@ -184,3 +184,20 @@ fn one_slope_towards_any_wall() {
     }
     assert!(all.is_empty(), "{}:\n{}", all.len(), all.join("\n"));
 }
+
+/// The high wall of a steep shed ends under the roof all through its thickness, and meets it outside.
+#[test]
+fn the_high_wall_of_a_steep_shed_stays_under_the_roof() {
+    let mut all = Vec::new();
+    for (rise, wall, slab) in [(12.0, 0.35, 0.2), (12.0, 0.2, 0.1), (6.0, 0.3, 0.1), (9.0, 0.4, 0.2), (24.0, 0.4, 0.05)] {
+        for (name, plan) in [PLANS[0], PLANS[2], PLANS[6]] {
+            for (turn, back) in ways() {
+                let mut m = walls(plan, turn, back, wall);
+                let roof = Roof { thickness: slab, ..seed(RoofStyle::Shed, rise, 0.3) };
+                m.push_roof(build_roof(&m, 0, &roof).unwrap());
+                report(&format!("{name} {rise}/12, wall {wall}, roof {slab}, turned {turn} back {back}"), &faults(&m), &mut all);
+            }
+        }
+    }
+    assert!(all.is_empty(), "{}:\n{}", all.len(), all.join("\n"));
+}

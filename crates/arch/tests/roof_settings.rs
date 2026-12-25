@@ -40,7 +40,7 @@ fn a_dutch_gable_is_refused_where_nothing_closes_over_it() {
     assert!(refused(with(T, &[(0, D::DutchGable)])), "the long back wall of a T");
     let ends = with(HOUSE, &[(1, D::DutchGable), (3, D::DutchGable)]).unwrap();
     assert_eq!(ends.planes.len(), 4);
-    assert!(with(T, &[(5, D::DutchGable)]).is_ok(), "the end of the stem");
+    assert!(with(T, &[(4, D::DutchGable)]).is_ok(), "the end of the stem");
 }
 
 #[test]
