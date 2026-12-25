@@ -122,8 +122,8 @@ mod tests {
             elevation: 3.0,
             underside: 2.7,
             polygon: polygon.clone(),
-            holes: Vec::new(),
             open: *open,
+            ..Default::default()
         });
         let i = CeilingIn { above: above.collect(), ..CeilingIn::default() };
         apply(&i, vec![Piece::new(rect(0.0, 0.0, 10.0, 8.0), Vec::new(), PlaneZ::flat(2.4))])
