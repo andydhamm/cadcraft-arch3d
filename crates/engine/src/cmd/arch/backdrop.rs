@@ -10,7 +10,7 @@ use serde_json::{Map, Value, json};
 use crate::{
     EngineError, Session,
     cmd::{CommandSpec, bad},
-    prompt::{Accept, Input, Interactive, Prompt, Step},
+    prompt::{Accept, Input, Interactive, Picker, Prompt, Step},
 };
 
 const KEYS: &[&str] = &["kind", "colour", "top", "bottom", "item", "file", "projection", "intensity", "brightness", "rotation", "horizon"];
@@ -25,9 +25,45 @@ pub fn specs() -> Vec<CommandSpec> {
     ]
 }
 
-/// Interactive backdrop tool: pick Sky, Color, or a library backdrop.
+/// Interactive backdrop tool: Sky, Color, a picture file, or any backdrop of the library.
 #[derive(Debug, Default)]
-struct BackdropM {}
+struct BackdropM {
+    /// The HDR picture file is asked for.
+    file: bool,
+}
+
+/// Most library backdrops the tool offers; the Library has the rest.
+const MAX_OFFERED: usize = 40;
+
+/// The library's backdrops that are pictures: their names and what `backdrop` calls them.
+fn offered(s: &Session) -> Vec<(String, Value)> {
+    let picture = |i: &&cadcraft_arch::library::ItemRecord| i.kind == ItemKind::Backdrop && i.file.is_some();
+    let mut out: Vec<(String, Value)> = s
+        .library
+        .items()
+        .iter()
+        .filter(picture)
+        .map(|i| {
+            let hdr = i.file.as_deref().is_some_and(|f| f.to_ascii_lowercase().ends_with(".hdr"));
+            (i.name.clone(), json!({"kind": if hdr { "hdri" } else { "image" }, "item": i.id}))
+        })
+        .collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out.dedup_by(|a, b| a.0 == b.0);
+    out.truncate(MAX_OFFERED);
+    out
+}
+
+/// Run `backdrop` for the tool; a refusal is said and leaves the prompt.
+fn set_and_finish(s: &mut Session, params: &Value) -> Step {
+    match s.execute("backdrop", params) {
+        Ok(_) => Step::Done,
+        Err(e) => {
+            s.echo(e.to_string());
+            Step::Continue
+        }
+    }
+}
 
 impl Interactive for BackdropM {
     fn name(&self) -> &'static str {
@@ -35,40 +71,29 @@ impl Interactive for BackdropM {
     }
 
     fn prompt(&self, s: &Session) -> Prompt {
-        let mut keywords = vec!["Sky".to_string(), "Color".to_string()];
-        // Offer library backdrop image items by name.
-        let ids = ["own:backdrop-sky"];
-        for id in ids {
-            if let Some(item) = s.library.item(id) {
-                if item.kind == ItemKind::Backdrop {
-                    keywords.push(item.name.clone());
-                }
-            }
+        if self.file {
+            return Prompt::new("HDR picture file (.hdr)", Accept::TEXT).picker(Picker::HdrFile);
         }
         let mut p = Prompt::new("Backdrop: pick", Accept::TEXT);
-        p.keywords = keywords;
+        p.keywords = ["Sky", "Color", "File"].map(String::from).into_iter().chain(offered(s).into_iter().map(|(name, _)| name)).collect();
         p
     }
 
     fn input(&mut self, s: &mut Session, i: Input) -> Result<Step, EngineError> {
         match i {
-            Input::Keyword(k) => {
-                let params = if k == "Sky" {
-                    json!({"kind": "sky"})
-                } else if k == "Color" {
-                    json!({"kind": "colour", "colour": "#000000"})
-                } else {
-                    // Resolve by name against known library backdrop items.
-                    let ids = ["own:backdrop-sky"];
-                    let item = ids.iter().find_map(|id| s.library.item(id).filter(|i| i.name == k && i.kind == ItemKind::Backdrop));
-                    match item {
-                        Some(i) => json!({"kind": "image", "item": i.id}),
-                        None => return Ok(Step::Continue),
-                    }
-                };
-                let _ = s.execute("backdrop", &params);
-                Ok(Step::Done)
-            }
+            Input::Text(path) if self.file => Ok(set_and_finish(s, &json!({"kind": "hdri", "file": path.trim().trim_matches('"')}))),
+            Input::Keyword(k) => match k.as_str() {
+                "Sky" => Ok(set_and_finish(s, &json!({"kind": "sky"}))),
+                "Color" => Ok(set_and_finish(s, &json!({"kind": "colour", "colour": "#000000"}))),
+                "File" => {
+                    self.file = true;
+                    Ok(Step::Continue)
+                }
+                name => Ok(match offered(s).into_iter().find(|(n, _)| n == name) {
+                    Some((_, params)) => set_and_finish(s, &params),
+                    None => Step::Continue,
+                }),
+            },
             Input::Enter => Ok(Step::Done),
             _ => Ok(Step::Continue),
         }
@@ -495,6 +520,40 @@ mod tests {
         assert_eq!(back.arch.image_files[&sky_detail_key("sky")].size, [2048, 1024]);
         s.execute("backdrop", &json!({"kind": "sky"})).unwrap();
         assert!(s.doc().unwrap().arch.image_files.is_empty());
+    }
+
+    /// The tool offers a file and every backdrop there is, and says why one is refused.
+    #[test]
+    fn the_backdrop_tool_takes_a_file_or_any_library_backdrop() {
+        let dir = crate::temp_dir::TempDir::new("backdrop-tool");
+        let mut s = crate::library::testing::session(&dir.join("user"));
+        let skies = dir.join("skies");
+        std::fs::create_dir_all(&skies).unwrap();
+        std::fs::write(skies.join("evening.hdr"), hdr_bytes()).unwrap();
+        s.execute("library.local", &json!({"path": skies.to_string_lossy(), "licence": "CC0-1.0", "category": "Backdrops"})).unwrap();
+        let of = |s: &Session| s.doc().unwrap().arch.backdrop.clone();
+        let keywords = |s: &mut Session| {
+            s.start("backdrop").unwrap();
+            s.current_prompt().unwrap().keywords
+        };
+        let all = keywords(&mut s);
+        assert_eq!(all[..3], ["Sky", "Color", "File"]);
+        for name in ["evening", "Partly cloudy sky (HDR)"] {
+            assert!(all.iter().any(|k| k == name), "{name} in {all:?}");
+        }
+        s.input(Input::Keyword("evening".into())).unwrap();
+        assert!(matches!(of(&s), Some(Backdrop::Hdri { image, .. }) if image == "local:evening"));
+        assert!(s.current_prompt().is_none());
+
+        keywords(&mut s);
+        s.input(Input::Keyword("File".into())).unwrap();
+        assert_eq!(s.current_prompt().and_then(|p| p.picker), Some(Picker::HdrFile));
+        s.input(Input::Text(dir.join("nowhere.hdr").to_string_lossy().into())).unwrap();
+        assert!(s.log.last().is_some_and(|l| l.contains("nowhere.hdr")), "{:?}", s.log.last());
+        assert!(s.current_prompt().is_some(), "another file can be given");
+        s.input(Input::Text(skies.join("evening.hdr").to_string_lossy().into())).unwrap();
+        assert!(matches!(of(&s), Some(Backdrop::Hdri { image, .. }) if image == "evening"));
+        assert!(s.current_prompt().is_none());
     }
 
     /// What a value of 1 stands for is told by the values or by the user, and said in the reply.

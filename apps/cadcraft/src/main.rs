@@ -270,6 +270,7 @@ fn services() -> Services {
         pick_pgp: Some(Box::new(|dir: Option<&str>| {
             file_dialog(&Pick::Pgp(dir.unwrap_or_default().into())).pick_file().map(|p| p.to_string_lossy().to_string())
         })),
+        pick_hdr: Some(Box::new(|| file_dialog(&Pick::Hdr).pick_file().map(|p| p.to_string_lossy().to_string()))),
         open_folder: Some(Box::new(|dir: &str| open_folder(dir).map_err(Into::into))),
         // Set in `main` once the Nightly session record exists.
         at_exit: None,
@@ -315,6 +316,7 @@ fn filters(pick: &Pick) -> Vec<(&'static str, Vec<&'static str>)> {
         }
         Pick::Lisp(_) => vec![(i18n::t("AutoLISP (LSP)"), vec!["lsp"]), (i18n::t("All files"), vec!["*"])],
         Pick::Pgp(_) => vec![(i18n::t("Alias files (PGP)"), vec!["pgp"])],
+        Pick::Hdr => vec![("Radiance (HDR)", vec!["hdr"]), (i18n::t("All files"), vec!["*"])],
     }
 }
 
