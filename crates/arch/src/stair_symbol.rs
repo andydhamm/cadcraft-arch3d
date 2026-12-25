@@ -92,7 +92,7 @@ impl StairSymbol {
         if !(u0.is_finite() && u1.is_finite()) || (u1 - u0).abs() < 1e-9 {
             return;
         }
-        self.line(SymbolRole::Arrow, false, vec![f.at(u0, 0.0), f.at(u1, 0.0)]);
+        self.line(SymbolRole::Arrow, false, f.line.line(u0, 0.0, u1, 0.0));
         let back = if u1 > u0 { -1.0 } else { 1.0 };
         let (c, s) = (std::f64::consts::FRAC_PI_6.cos() * HEAD, std::f64::consts::FRAC_PI_6.sin() * HEAD);
         for side in [-1.0, 1.0] {
@@ -145,15 +145,15 @@ fn lower(f: &Flight, s: &Stair) -> StairSymbol {
     if broken {
         let us = f.nosing_u(solid_n);
         let (ua, ub) = (us + 0.2 * l.tread, us + 0.8 * l.tread);
-        sym.line(SymbolRole::Break, false, vec![f.at(ua, -w), f.at(ub, w)]);
-        sym.line(SymbolRole::Side, false, vec![f.at(-NOSING, -w), f.at(ua, -w)]);
-        sym.line(SymbolRole::Side, true, vec![f.at(ua, -w), f.at(run, -w)]);
-        sym.line(SymbolRole::Side, false, vec![f.at(-NOSING, w), f.at(ub, w)]);
-        sym.line(SymbolRole::Side, true, vec![f.at(ub, w), f.at(run, w)]);
+        sym.line(SymbolRole::Break, false, f.line.line(ua, -w, ub, w));
+        sym.line(SymbolRole::Side, false, f.line.line(-NOSING, -w, ua, -w));
+        sym.line(SymbolRole::Side, true, f.line.line(ua, -w, run, -w));
+        sym.line(SymbolRole::Side, false, f.line.line(-NOSING, w, ub, w));
+        sym.line(SymbolRole::Side, true, f.line.line(ub, w, run, w));
         shaft_end = us + 0.5 * l.tread;
     } else {
-        sym.line(SymbolRole::Side, false, vec![f.at(-NOSING, -w), f.at(run, -w)]);
-        sym.line(SymbolRole::Side, false, vec![f.at(-NOSING, w), f.at(run, w)]);
+        sym.line(SymbolRole::Side, false, f.line.line(-NOSING, -w, run, -w));
+        sym.line(SymbolRole::Side, false, f.line.line(-NOSING, w, run, w));
     }
     sym.arrow(f, -NOSING + 0.1, shaft_end);
     sym.label = label("UP", f, s, -NOSING - LABEL_GAP);
@@ -171,8 +171,8 @@ fn upper(f: &Flight, s: &Stair, well: Option<Vec<Vec2>>) -> StairSymbol {
         }
     }
     if u_w < l.run {
-        sym.line(SymbolRole::Side, false, vec![f.at(u_w, -w), f.at(l.run, -w)]);
-        sym.line(SymbolRole::Side, false, vec![f.at(u_w, w), f.at(l.run, w)]);
+        sym.line(SymbolRole::Side, false, f.line.line(u_w, -w, l.run, -w));
+        sym.line(SymbolRole::Side, false, f.line.line(u_w, w, l.run, w));
     }
     if let Some(ring) = well {
         sym.line(SymbolRole::Well, false, ring);
@@ -186,7 +186,12 @@ fn upper(f: &Flight, s: &Stair, well: Option<Vec<Vec2>>) -> StairSymbol {
 
 fn label(text: &str, f: &Flight, s: &Stair, u: f64) -> Option<SymbolLabel> {
     let at = f.at(u, 0.0);
-    (at.is_finite() && s.direction.is_finite()).then(|| SymbolLabel { text: text.into(), at, angle: s.direction, height: LABEL_HEIGHT })
+    (at.is_finite() && s.direction.is_finite()).then(|| SymbolLabel {
+        text: text.into(),
+        at,
+        angle: s.direction + f.line.turned(u),
+        height: LABEL_HEIGHT,
+    })
 }
 
 #[cfg(test)]

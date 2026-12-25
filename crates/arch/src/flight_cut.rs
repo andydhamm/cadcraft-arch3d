@@ -61,6 +61,10 @@ pub fn flight_cuts(model: &ArchModel, wall: &Wall) -> Vec<FlightCut> {
         if !on_level {
             continue;
         }
+        if f.line.is_curved() {
+            curved_cuts(&f, s.id, wall, len, top, &mut out);
+            continue;
+        }
         // The wall's centre line in flight coordinates.
         let (u0, t0) = f.local(wall.start);
         let (u1, t1) = f.local(wall.end);
@@ -99,6 +103,30 @@ pub fn flight_cuts(model: &ArchModel, wall: &Wall) -> Vec<FlightCut> {
         out.push(FlightCut { stair: s.id, top: pts });
     }
     out
+}
+
+/// The cuts of a curved flight: the wall is walked in short steps, one cut for every stretch of it
+/// that lies under the flight.
+fn curved_cuts(f: &stair_geom::Flight, stair: ArchId, wall: &Wall, len: f64, top: f64, out: &mut Vec<FlightCut>) {
+    let steps = (len / 0.05).ceil().clamp(1.0, 4000.0) as usize;
+    let mut run: Vec<Vec2> = Vec::new();
+    let mut finish = |run: &mut Vec<Vec2>| {
+        let pts = std::mem::take(run);
+        if pts.len() >= 2 && pts.iter().any(|p| p.y < top) && out.len() < MAX_CUTS_PER_WALL {
+            out.push(FlightCut { stair, top: pts });
+        }
+    };
+    for i in 0..=steps {
+        let w = len * i as f64 / steps as f64;
+        let (u, t) = f.local(wall.start + (wall.end - wall.start) * (w / len));
+        let v = f.underside_v(u);
+        if u >= -NOSING && u <= f.line.run && t.abs() <= f.width / 2.0 && v.is_finite() {
+            run.push(Vec2::new(w, f.line.base + v.max(MIN_CUT_HEIGHT)));
+        } else {
+            finish(&mut run);
+        }
+    }
+    finish(&mut run);
 }
 
 #[cfg(test)]
@@ -175,5 +203,19 @@ mod tests {
         let m = model();
         let w = Wall { start: Vec2::new(3.0, 0.0), end: Vec2::new(3.0, 3.0), thickness: 0.1, height: 2.7, divider: true, ..Default::default() };
         assert!(flight_cuts(&m, &w).is_empty());
+    }
+
+    #[test]
+    fn a_wall_under_a_curved_flight_is_cut_where_the_arc_passes() {
+        let mut m = ArchModel::default();
+        m.levels = vec![Level { index: 0, elevation: 0.0, ..Level::default() }, Level { index: 1, elevation: 2.7, ..Level::default() }];
+        // Radius 3 to the left from the origin along +x: the quarter point is near (3, 3).
+        m.push_stair(Stair { turn_radius: 3.0, run: 6.0, treads: 15, tread_depth: 0.4, ..Stair::default() });
+        let across = Wall { start: Vec2::new(1.0, 2.0), end: Vec2::new(5.0, 2.0), thickness: 0.1, height: 2.7, ..Wall::default() };
+        let cuts = flight_cuts(&m, &across);
+        assert_eq!(cuts.len(), 1, "{cuts:?}");
+        let (first, last) = (cuts[0].top.first().map(|p| p.x), cuts[0].top.last().map(|p| p.x));
+        // At y = 2 the ring of radii 2.5 to 3.5 about (0, 3) spans x = 2.29 to 3.35.
+        assert!(first.is_some_and(|w| (w - 1.29).abs() < 0.06) && last.is_some_and(|w| (w - 2.35).abs() < 0.06), "{first:?} {last:?}");
     }
 }

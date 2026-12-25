@@ -19,6 +19,11 @@
 //!   lower.elevation`.
 //! - `shape`: optional, `straight|l|u` (case-insensitive, default
 //!   `straight`); only straight flights are meshed (phase-5 gap note).
+//! - `arc`: optional, makes the flight follow a circle tangent to `direction` at `start`:
+//!   `{"through": [x,y]}` (a point on the curve) or `{"radius": r}` (metres at the centre line,
+//!   positive turns left). Treads are sectors with `tread` measured on the centre line. Refused
+//!   when the radius is not over half the width, the inner going is under `MIN_INNER_GOING`, the
+//!   flight would nearly close on itself, or `shape` is not straight.
 //! - `tread` / `maxRiser` / `minTread`: optional positive metres; default to
 //!   `MIN_TREAD` / `MAX_RISER` / `MIN_TREAD`.
 //!
@@ -46,7 +51,7 @@ use std::f64::consts::PI;
 
 use cadcraft_arch::poly::ring_area;
 use cadcraft_arch::railing_auto::{RailHostRef, regenerate};
-use cadcraft_arch::stair::{GUARD_HEIGHT, MAX_RISER, MIN_HEADROOM, MIN_TREAD, plan_stair, well_guard_path, well_polygon};
+use cadcraft_arch::stair::{GUARD_HEIGHT, MAX_RISER, MIN_HEADROOM, MIN_TREAD, check_arc, plan_stair, radius_through, well_guard_path, well_polygon};
 use cadcraft_doc::arch::{
     MAX_UNDERSIDE, MIN_UNDERSIDE, RailSetting, Railing, RailingHost, Room, RoomType, Stair, StairShape, Stringers, stair_handle,
 };
@@ -69,7 +74,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .alias(&["st"])
             .params(
                 "{start:[x,y], direction:deg, width?, fromLevel?|toLevel?|rise?, shape?, tread?, maxRiser?, minTread?, openRisers?, \
-                 stringers?: two|centre|none, underside?, railLeft?|railRight?: auto|on|off, planCut?}",
+                 arc?: {through:[x,y]}|{radius}, stringers?: two|centre|none, underside?, railLeft?|railRight?: auto|on|off, planCut?}",
             )
             .interactive(|_| Ok(Box::new(StairM::default()))),
         CommandSpec::new("stair.edit", "Edit Stair", run_stair_edit)
@@ -269,6 +274,25 @@ fn parse_stair_shape(s: &str) -> Option<StairShape> {
     }
 }
 
+/// The signed radius `arc` asks of `stair`, already checked against its width and treads.
+fn arc_radius(a: &Value, stair: &Stair) -> Result<f64> {
+    if stair.shape != StairShape::Straight {
+        return Err(bad("stair", "`arc` makes one curved flight; leave `shape` straight"));
+    }
+    let given = |key: &str| a.get(key).filter(|v| !v.is_null());
+    let radius = match (given("radius"), given("through")) {
+        (Some(r), None) => r.as_f64().ok_or_else(|| bad("stair", "`arc.radius` must be a number"))?,
+        (None, Some(_)) => {
+            let through = point_req("stair", a, "through")?;
+            radius_through(stair.start, stair.direction, through)
+                .ok_or_else(|| bad("stair", "the point on the curve lies straight ahead of the start"))?
+        }
+        _ => return Err(bad("stair", "`arc` is {through: [x, y]} or {radius: r}")),
+    };
+    check_arc(radius, stair.width, stair.tread_depth, stair.run).map_err(|e| bad("stair", e))?;
+    Ok(radius)
+}
+
 /// Run the `stair` command from JSON parameters. Programmatic calls never open
 /// dialogs.
 fn run_stair(s: &mut Session, p: &Value) -> Result<Value> {
@@ -391,6 +415,9 @@ fn run_stair(s: &mut Session, p: &Value) -> Result<Value> {
         ..Stair::default()
     };
     detail.apply(&mut stair);
+    if let Some(a) = p.get("arc").filter(|v| !v.is_null()) {
+        stair.turn_radius = arc_radius(a, &stair)?;
+    }
     let slab_underside = to_level.elevation - to_level.structure;
     // Levels are ordered by elevation above, so the upper level is always
     // higher; riser tops are counted from the lower level's elevation.
@@ -473,6 +500,7 @@ enum StairStage {
     Width,
     From,
     To,
+    Arc,
 }
 
 /// Interactive `stair` machine: collect the start point, then direction,
@@ -485,11 +513,24 @@ pub struct StairM {
     from_level: Option<String>,
     to_level: Option<String>,
     base: Option<Vec2>,
+    /// The [Arc] option was picked; `through` is the point on the curve once given.
+    arc: bool,
+    through: Option<Vec2>,
 }
 
 impl Default for StairM {
     fn default() -> Self {
-        Self { stage: StairStage::Start, start: None, direction: None, width: None, from_level: None, to_level: None, base: None }
+        Self {
+            stage: StairStage::Start,
+            start: None,
+            direction: None,
+            width: None,
+            from_level: None,
+            to_level: None,
+            base: None,
+            arc: false,
+            through: None,
+        }
     }
 }
 
@@ -542,6 +583,9 @@ impl StairM {
         }
         m.insert("fromLevel".into(), json!(self.from_level.clone().unwrap_or_else(|| default_from.clone())));
         m.insert("toLevel".into(), json!(self.to_level.clone().unwrap_or(default_to)));
+        if let Some(p) = self.through {
+            m.insert("arc".into(), json!({ "through": [p.x, p.y] }));
+        }
         s.execute("stair", &Value::Object(m)).map(|_| Step::Done)
     }
 
@@ -557,6 +601,14 @@ impl StairM {
             }
             "to" => {
                 self.stage = StairStage::To;
+                Step::Continue
+            }
+            "arc" => {
+                // The curve starts along the direction of travel, so that is asked first.
+                self.arc = true;
+                if self.direction.is_some() {
+                    self.stage = StairStage::Arc;
+                }
                 Step::Continue
             }
             _ => Step::Continue,
@@ -590,7 +642,7 @@ impl Interactive for StairM {
         match self.stage {
             StairStage::Start => Prompt::new("Specify start point:", Accept::POINT).base_opt(self.base),
             StairStage::Direction => Prompt::new("Specify direction", Accept { point: true, number: false, text: true, select: false, enter: true })
-                .kw(&["Width", "From", "To"])
+                .kw(&["Width", "From", "To", "Arc"])
                 .base_opt(self.base),
             StairStage::Width => {
                 Prompt::new("Specify width in metres", Accept { point: false, number: true, text: true, select: false, enter: true })
@@ -598,6 +650,7 @@ impl Interactive for StairM {
             }
             StairStage::From => self.prompt_for_levels(s, "from"),
             StairStage::To => self.prompt_for_levels(s, "to"),
+            StairStage::Arc => Prompt::new("Specify a point on the curve:", Accept::POINT).base_opt(self.base),
         }
     }
 
@@ -614,7 +667,7 @@ impl Interactive for StairM {
                     self.stage = StairStage::Direction;
                     Ok(Step::Continue)
                 }
-                StairStage::Start => Ok(Step::Continue),
+                StairStage::Start | StairStage::Arc => Ok(Step::Continue),
             },
             Input::Point(pt) => match self.stage {
                 StairStage::Start => {
@@ -640,9 +693,19 @@ impl Interactive for StairM {
                     }
                     let degrees = dy.atan2(dx).to_degrees();
                     self.direction = Some(degrees.rem_euclid(360.0));
+                    if self.arc {
+                        self.stage = StairStage::Arc;
+                    }
                     Ok(Step::Continue)
                 }
                 StairStage::Width | StairStage::From | StairStage::To => Ok(Step::Continue),
+                StairStage::Arc => {
+                    if !pt.is_finite() {
+                        return Ok(Step::Continue);
+                    }
+                    self.through = Some(pt);
+                    self.finish(s)
+                }
             },
             Input::Text(text) => {
                 let value = text.trim();
@@ -674,12 +737,12 @@ impl Interactive for StairM {
                     }
                     StairStage::Direction => {
                         let lower = value.to_ascii_lowercase();
-                        if lower == "width" || lower == "from" || lower == "to" {
+                        if lower == "width" || lower == "from" || lower == "to" || lower == "arc" {
                             return Ok(self.set_keyword_prompt(&lower));
                         }
                         Ok(Step::Continue)
                     }
-                    StairStage::Start => Ok(Step::Continue),
+                    StairStage::Start | StairStage::Arc => Ok(Step::Continue),
                 }
             }
             Input::Keyword(key) => {
@@ -693,7 +756,7 @@ impl Interactive for StairM {
                         if lower == "cancel" {
                             return Ok(Step::Cancel);
                         }
-                        if lower == "width" || lower == "from" || lower == "to" {
+                        if lower == "width" || lower == "from" || lower == "to" || lower == "arc" {
                             return Ok(self.set_keyword_prompt(&lower));
                         }
                         Ok(Step::Continue)
@@ -719,7 +782,7 @@ impl Interactive for StairM {
                         self.stage = StairStage::Direction;
                         Ok(Step::Continue)
                     }
-                    StairStage::Start => Ok(Step::Continue),
+                    StairStage::Start | StairStage::Arc => Ok(Step::Continue),
                 }
             }
             _ => Ok(Step::Continue),
@@ -743,6 +806,66 @@ mod tests {
         let mut s = new_session();
         let _ = s.execute("level", &json!({"above": 0}));
         s
+    }
+
+    #[test]
+    fn a_curved_flight_has_sector_treads_in_plan_3d_well_and_dxf() {
+        let mut s = two_level_session();
+        // Radius 3 to the left, setting off along +x: the centre is (0, 3).
+        s.execute("stair", &json!({"start": [0.0, 0.0], "direction": 0.0, "width": 1.2, "arc": {"radius": 3.0}})).unwrap();
+        let d = s.doc().unwrap();
+        let st = d.arch.stairs[0].clone();
+        assert_eq!(st.turn_radius, 3.0);
+        let center = Vec2::new(0.0, 3.0);
+        let in_ring = |p: Vec2| (2.39..3.61).contains(&p.dist(center));
+        assert!(st.well.len() > 4 && st.well.iter().all(|p| in_ring(*p)), "{:?}", st.well);
+        let sym = cadcraft_arch::stair_symbol::stair_symbol(&d.arch, &st, Some(0)).unwrap();
+        assert!(sym.lines.iter().flat_map(|l| &l.points).all(|p| in_ring(*p)));
+        let scene = cadcraft_arch3d::Scene3d::build(&d.arch);
+        let treads: Vec<_> = scene.meshes.iter().filter(|m| m.material == "stair-tread").collect();
+        assert_eq!(treads.len(), st.treads);
+        for m in scene.meshes.iter().filter(|m| m.material.starts_with("stair-") && m.material != "stair-landing") {
+            assert!(m.is_manifold(), "{}", m.material);
+            assert!(m.positions.iter().all(|p| in_ring(Vec2::new(p[0].into(), p[1].into()))), "{}", m.material);
+        }
+        // Each side has a railing whose every point follows its side of the flight.
+        for (r, radius) in d.arch.railings.iter().filter(|r| r.auto).zip([2.4, 3.6]) {
+            assert!(r.path.len() > 6 && r.path.iter().all(|p| (p.dist(center) - radius).abs() < 1e-9), "{:?}", r.path);
+        }
+        let rows = s.execute("arch.inspect", &json!({"stairs": true})).unwrap();
+        let arc = &rows["stairs"][0]["arc"];
+        assert_eq!(arc["radius"], json!(3.0));
+        assert!((arc["innerGoing"].as_f64().unwrap() - st.tread_depth * 0.8).abs() < 1e-9);
+        let back = cadcraft_io::read_dxf(cadcraft_io::write_dxf(s.doc().unwrap()).as_bytes()).unwrap();
+        assert_eq!(back.arch.stairs, s.doc().unwrap().arch.stairs);
+    }
+
+    #[test]
+    fn an_arc_too_tight_for_its_treads_or_width_is_refused_and_writes_nothing() {
+        let mut s = two_level_session();
+        for (arc, says) in [
+            (json!({"radius": 0.4}), "half the width"),
+            (json!({"radius": -1.0}), "inner edge"),
+            (json!({"through": [3.0, 0.0]}), "straight ahead"),
+            (json!({"radius": 0.0}), "half the width"),
+        ] {
+            let e = s.execute("stair", &json!({"start": [0.0, 0.0], "direction": 0.0, "arc": arc})).unwrap_err();
+            assert!(e.to_string().contains(says), "{e}");
+        }
+        assert!(s.doc().unwrap().arch.stairs.is_empty());
+    }
+
+    #[test]
+    fn stair_tool_arc_takes_a_direction_then_a_point_on_the_curve() {
+        let mut s = two_level_session();
+        s.start("stair").unwrap();
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        s.input(Input::Keyword("Arc".to_string())).unwrap();
+        s.input(Input::Point(Vec2::new(1.0, 0.0))).unwrap();
+        // A quarter of the circle of radius 3 to the right of the start.
+        s.input(Input::Point(Vec2::new(3.0, -3.0))).unwrap();
+        let st = &s.doc().unwrap().arch.stairs[0];
+        assert!((st.turn_radius + 3.0).abs() < 1e-9, "{}", st.turn_radius);
     }
 
     #[test]

@@ -87,7 +87,7 @@ fn stair_railings(model: &ArchModel, id: ArchId) -> Vec<Railing> {
 
     if want_left {
         let t = stair.width / 2.0;
-        let path = vec![stair_point(stair, 0.0, t), stair_point(stair, plan.run, t)];
+        let path = side_path(stair, plan.run, t);
         rails.push(Railing {
             path,
             level: stair.from_level,
@@ -111,7 +111,7 @@ fn stair_railings(model: &ArchModel, id: ArchId) -> Vec<Railing> {
 
     if want_right {
         let t = -stair.width / 2.0;
-        let path = vec![stair_point(stair, 0.0, t), stair_point(stair, plan.run, t)];
+        let path = side_path(stair, plan.run, t);
         rails.push(Railing {
             path,
             level: stair.from_level,
@@ -254,6 +254,18 @@ fn stair_point(stair: &cadcraft_doc::arch::Stair, u: f64, t: f64) -> Vec2 {
     stair.start + dir * u + left * t
 }
 
+/// The railing path along the flight side at offset `t`. Posts stand at every point, so an arc
+/// takes a point about every half metre and at least every 10 degrees.
+fn side_path(stair: &cadcraft_doc::arch::Stair, run: f64, t: f64) -> Vec<Vec2> {
+    let line = crate::stair_geom::FlightLine::plan(stair, run);
+    if !line.is_curved() {
+        return vec![stair_point(stair, 0.0, t), stair_point(stair, run, t)];
+    }
+    let length = run * ((line.turn - t) / line.turn).abs();
+    let bays = (length / 0.5).ceil().max((line.turned(run).abs() / 10f64.to_radians()).ceil()).clamp(1.0, 256.0) as usize;
+    (0..=bays).map(|i| line.at(run * i as f64 / bays as f64, t)).collect()
+}
+
 /// Determine which sides of a stair are against walls: a wall face parallel to the side line,
 /// within 0.05 m of it, and overlapping at least half of its length.
 /// Returns [left_against, right_against].
@@ -264,6 +276,9 @@ fn stair_sides_against_walls(model: &ArchModel, stair: &cadcraft_doc::arch::Stai
 
 /// Whether the side line of the flight at offset `t` lies against a wall face.
 fn side_against(model: &ArchModel, stair: &cadcraft_doc::arch::Stair, t: f64) -> bool {
+    if stair.turn_radius != 0.0 {
+        return false;
+    }
     let s0 = stair_point(stair, 0.0, t);
     let s1 = stair_point(stair, stair.run, t);
     let d = s1 - s0;
