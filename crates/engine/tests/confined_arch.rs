@@ -5,8 +5,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use cadcraft_engine::Session;
 use cadcraft_engine::file_access::{AutomationRoots, confine};
+use cadcraft_engine::{RenderHooks, RenderRequest, RenderStats, Session, set_render_hooks};
 use serde_json::{Value, json};
 
 /// A read root, a write root and a folder outside both, with links in the roots that lead out.
@@ -168,4 +168,56 @@ fn library_searches_confined_but_adds_no_folder() {
     {
         assert!(f.run(&mut s, command, &params).unwrap_err().contains("automation command refused"), "{command}");
     }
+}
+
+/// Writes a small picture wherever it is told to, as a renderer would.
+fn fake_render(req: &RenderRequest) -> Result<Value, String> {
+    if let Some(out) = &req.out {
+        let png = cadcraft_io::png::encode_rgba8(1, 1, &[0, 0, 0, 255]).map_err(|e| e.to_string())?;
+        std::fs::write(out, png).map_err(|e| e.to_string())?;
+    }
+    Ok(json!({}))
+}
+
+fn stats() -> RenderStats {
+    RenderStats::default()
+}
+
+fn renderer() -> Session {
+    set_render_hooks(RenderHooks::new(fake_render, stats));
+    let mut s = session();
+    s.execute("wall", &json!({"points": [[0, 0], [4, 0]]})).unwrap();
+    s
+}
+
+/// Nothing may appear outside the roots.
+fn nothing_outside(f: &Folders, kept: &[&str]) {
+    let found: Vec<String> =
+        std::fs::read_dir(f.base.join("outside")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    assert!(found.iter().all(|n| kept.contains(&n.as_str())), "{found:?}");
+}
+
+#[test]
+fn render_writes_inside_the_write_root_only() {
+    let f = Folders::new("render");
+    let mut s = renderer();
+    std::fs::write(f.base.join("outside/a.png"), b"kept").unwrap();
+    let inside = f.path("write/a.png");
+    for path in f.escapes("write", "a.png") {
+        f.rejected(&mut s, "render", &json!({"out": path}));
+        f.rejected(&mut s, "render", &json!({"out": inside, "pfm": path}));
+        f.rejected(&mut s, "render", &json!({"pfm": path}));
+    }
+    // The read root grants no writes.
+    f.rejected(&mut s, "render", &json!({"out": f.path("read/a.png")}));
+    // A snapshot's name is made from `out`, and may itself be a link leading out.
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(f.base.join("outside/a.png"), f.base.join("write/a-spp1.png")).unwrap();
+        f.rejected(&mut s, "render", &json!({"out": inside, "snapshots": [1]}));
+    }
+    assert_eq!(std::fs::read(f.base.join("outside/a.png")).unwrap(), b"kept");
+    nothing_outside(&f, &["a.png"]);
+    f.run(&mut s, "render", &json!({"out": inside})).unwrap();
+    f.run(&mut s, "render", &json!({})).unwrap();
 }
