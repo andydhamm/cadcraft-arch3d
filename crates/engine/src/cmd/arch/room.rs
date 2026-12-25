@@ -11,9 +11,12 @@
 //!   Unknown values are refused (never coerced to `Other`).
 //! - `level`: optional, a level's name or its numeric index; absent means index 0.
 //!   Unknown names/indices are refused (never a silent default).
-//! - `ceiling` / `floor`: optional positive heights, stored as the room's
-//!   ceiling height / floor height. The ceiling height is the room's ROUGH ceiling
-//!   (the underside of the structure above, from the level's floor).
+//! - `ceiling`: optional positive height, stored as the room's ceiling height: its ROUGH
+//!   ceiling (the underside of the structure above, from the level's floor).
+//! - `floor`: optional height of the room's floor above its level's floor, negative for a
+//!   sunken room. Refused out of range, at or above the ceiling, on a porch, a deck or an
+//!   Open Below room, where it would leave too little height in a room below, and where a
+//!   door raised with it would reach over its wall (`cadcraft_arch::floor`).
 //! - `flatCeiling`: optional `true` (the default: a flat ceiling) or `false` (under a
 //!   roof the ceiling follows the roof's underside: a cathedral or vaulted ceiling).
 //!   Any other JSON value is refused.
@@ -33,8 +36,8 @@
 //!   `null` clears it, a number sets it); all are validated before the model is
 //!   written, and an edit with none of them is refused. An edit that raises a flat
 //!   ceiling (or turns `flatCeiling` on) is refused above the roof underside; one that
-//!   keeps or lowers it never is. The level's ceiling-hung items are re-seated after
-//!   the edit. Areas are refreshed by the area pass.
+//!   keeps or lowers it never is. The level's ceiling-hung items, and with `floor` those of
+//!   the levels below, are re-seated after the edit. Areas are refreshed by the area pass.
 //!
 //! Returns `{"id": "r0", "handle": "...", "type": ..., "interiorArea": n,
 //! "standardArea": n, "flatCeiling": bool, "ceilingStack": [{name, material,
@@ -242,6 +245,60 @@ fn edit_height_param(p: &Value, key: &str) -> Result<Option<Option<f64>>> {
     }
 }
 
+/// `floor` on create: absent and `null` are `None`; any finite number is a height (its range is
+/// [`cadcraft_arch::floor::check`]'s); anything else is refused.
+fn floor_param(p: &Value) -> Result<Option<f64>> {
+    match p.get("floor") {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => match v.as_f64().filter(|h| h.is_finite()) {
+            Some(h) => Ok(Some(h)),
+            None => Err(bad("room", format!("`floor` must be a height in metres above the level's floor, negative for a sunken room, got `{v}`"))),
+        },
+    }
+}
+
+/// Refuse `room`'s floor height where [`cadcraft_arch::floor::check`] does, or where it would push a
+/// door over the top of its wall. `index` is where the room is in `arch` (the end for a new one).
+fn guard_floor_height(arch: &cadcraft_doc::arch::ArchModel, index: usize, room: &Room) -> Result<()> {
+    cadcraft_arch::floor::check(arch, room).map_err(|m| bad("room", m))?;
+    if cadcraft_arch::floor::room_offset(room) <= 0.0 {
+        return Ok(());
+    }
+    let mut after = arch.clone();
+    match after.rooms.get_mut(index) {
+        Some(r) => *r = room.clone(),
+        None => after.rooms.push(room.clone()),
+    }
+    guard_doors(arch, &after, "room")
+}
+
+/// Refuse a change from `before` to `after` that leaves a door standing on a floor too high for its wall.
+pub(crate) fn guard_doors(before: &cadcraft_doc::arch::ArchModel, after: &cadcraft_doc::arch::ArchModel, cmd: &str) -> Result<()> {
+    let over = cadcraft_arch::floor::doors_over_walls(after);
+    if over.is_empty() {
+        return Ok(());
+    }
+    let was = cadcraft_arch::floor::doors_over_walls(before);
+    match over.iter().find(|id| !was.contains(id)) {
+        Some(id) => Err(bad(cmd, format!("on its floor, door {} would reach over the top of its wall", cadcraft_doc::arch::opening_label(*id)))),
+        None => Ok(()),
+    }
+}
+
+/// Refuse a door that would reach over the top of its wall from the floor it stands on.
+pub(crate) fn guard_door(arch: &cadcraft_doc::arch::ArchModel, o: &cadcraft_doc::arch::Opening, cmd: &str) -> Result<()> {
+    if cadcraft_arch::floor::over_its_wall(arch, o) {
+        return Err(bad(cmd, "on the raised floor beside it, the door would reach over the top of its wall: make it lower"));
+    }
+    Ok(())
+}
+
+/// The ceiling-hung items of the levels below `level`.
+fn seated_below(arch: &cadcraft_doc::arch::ArchModel, level: u32) -> Vec<ArchId> {
+    let z = cadcraft_arch::floor::level_floor(arch, level);
+    arch.levels.iter().filter(|l| l.elevation < z).flat_map(|l| seated_ceiling_items(arch, l.index)).collect()
+}
+
 /// The ceiling stack as reply JSON: `[{name, material, thickness}]`, `material` null for an air gap.
 pub(crate) fn ceiling_stack_json(stack: &[CeilingLayer]) -> Value {
     Value::Array(stack.iter().map(|l| json!({ "name": l.name, "material": l.material, "thickness": l.thickness })).collect())
@@ -285,7 +342,7 @@ fn run_room(s: &mut Session, p: &Value) -> Result<Value> {
             },
         };
         let ceiling = edit_height_param(p, "ceiling")?;
-        let floor = edit_height_param(p, "floor")?;
+        let floor = if p.get("floor").is_some() { Some(floor_param(p)?) } else { None };
         let flat = flat_ceiling_param(p)?;
         let ceiling_stack = ceiling_stack_param(p)?;
 
@@ -330,7 +387,15 @@ fn run_room(s: &mut Session, p: &Value) -> Result<Value> {
                     vault::check_flat_ceiling(arch, &edited, z).map_err(|m| bad("room", m))?;
                 }
             }
-            let seated = seated_ceiling_items(arch, edited.level);
+            // An edit that touches neither the floor nor the ceiling is not checked, so a room can
+            // always be renamed.
+            if floor.is_some() || ceiling.is_some() || edited.ceiling_stack != stored.ceiling_stack {
+                guard_floor_height(arch, idx, &edited)?;
+            }
+            let mut seated = seated_ceiling_items(arch, edited.level);
+            if floor.is_some() {
+                seated.extend(seated_below(arch, edited.level));
+            }
             (idx, edited, seated)
         };
 
@@ -405,9 +470,9 @@ fn run_room(s: &mut Session, p: &Value) -> Result<Value> {
         },
     };
 
-    // --- Ceiling / floor: optional, positive, finite (refused otherwise) ---
+    // --- Ceiling: optional, positive, finite (refused otherwise); floor: optional, finite ---
     let ceiling = size_param("room", p, "ceiling", false)?;
-    let floor = size_param("room", p, "floor", false)?;
+    let floor = floor_param(p)?;
     let flat_ceiling = flat_ceiling_param(p)?.unwrap_or(true);
     let ceiling_stack = ceiling_stack_param(p)?.unwrap_or_default();
 
@@ -440,15 +505,12 @@ fn run_room(s: &mut Session, p: &Value) -> Result<Value> {
     let standard_area = cadcraft_arch::area::standard_area(arch, &room);
     room.standard_area = standard_area;
     guard_flat_ceiling(arch, &room)?;
+    guard_floor_height(arch, arch.rooms.len(), &room)?;
     let stack_json = ceiling_stack_json(&room.ceiling_stack);
     let d = s.doc_mut()?;
     let room_level = room.level;
-    let level_elev = d.arch.level(room_level).map(|l| l.elevation).unwrap_or(0.0);
-    let seated_before = if room.room_type == RoomType::OpenBelow {
-        d.arch.levels.iter().filter(|l| l.elevation < level_elev).flat_map(|l| seated_ceiling_items(&d.arch, l.index)).collect::<Vec<_>>()
-    } else {
-        Vec::new()
-    };
+    let changes_below = room.room_type == RoomType::OpenBelow || cadcraft_arch::floor::room_offset(&room) < 0.0;
+    let seated_before = if changes_below { seated_below(&d.arch, room_level) } else { Vec::new() };
     let new_poly = room.polygon.clone();
     let id = d.arch.push_room(room);
     if room_type == RoomType::OpenBelow {
@@ -1449,20 +1511,109 @@ mod tests {
         assert_eq!(s.doc().unwrap().arch.rooms[0].name, "");
     }
 
-    /// The edit path validates `floor` the same way as `ceiling`: positive,
-    /// finite, a number.
+    /// The edit path takes a floor above, at or below the level's, and refuses anything that is
+    /// not a height in range.
     #[test]
     fn room_edit_rejects_a_bad_floor() {
         let mut s = new_session();
         let _ = s.execute("room", &json!({ "points": square_points() })).unwrap();
-        for f in [json!(0.0), json!(-1.0), json!("thick"), json!(true)] {
+        for f in [json!(-3.1), json!(3.1), json!(2.4), json!("thick"), json!(true)] {
             let r = s.execute("room", &json!({ "id": "r0", "floor": f }));
             assert!(matches!(r, Err(EngineError::BadParams { cmd: _, msg: _ })));
             assert_eq!(s.doc().unwrap().arch.rooms[0].floor_height, None);
         }
+        for f in [0.0, -1.0] {
+            s.execute("room", &json!({ "id": "r0", "floor": f })).unwrap();
+            assert_eq!(s.doc().unwrap().arch.rooms[0].floor_height, Some(f));
+        }
         let r = s.execute("room", &json!({ "id": "r0", "floor": 0.2 })).unwrap();
         assert_eq!(s.doc().unwrap().arch.rooms[0].floor_height, Some(0.2));
         assert_eq!(r["interiorArea"].as_f64().unwrap(), 9.0);
+    }
+
+    fn refusal(s: &mut Session, p: Value) -> String {
+        let before = s.doc().unwrap().arch.clone();
+        let e = s.execute("room", &p).unwrap_err().to_string();
+        assert_eq!(s.doc().unwrap().arch, before, "a refused edit changes nothing");
+        e
+    }
+
+    /// A 10 x 4 m house: a living room (r0) and a kitchen (r1) with a door (o0) between them.
+    fn two_room_house() -> Session {
+        let mut s = new_session();
+        s.execute("wall", &json!({ "points": [[0, 0], [10, 0], [10, 4], [0, 4], [0, 0]], "thickness": 0.2, "exterior": true })).unwrap();
+        s.execute("wall", &json!({ "points": [[5, 0], [5, 4]], "thickness": 0.1 })).unwrap();
+        s.execute("door", &json!({ "wall": "w4", "offset": 2, "width": 0.9, "height": 2.0 })).unwrap();
+        for (name, x0, x1) in [("Living", 0.1, 4.95), ("Kitchen", 5.05, 9.9)] {
+            let points = json!([[x0, 0.1], [x1, 0.1], [x1, 3.9], [x0, 3.9], [x0, 0.1]]);
+            s.execute("room", &json!({ "points": points, "name": name })).unwrap();
+        }
+        s
+    }
+
+    #[test]
+    fn a_sunken_room_builds_lower_and_one_undo_brings_it_back() {
+        let mut s = two_room_house();
+        let digest = |s: &Session| cadcraft_arch3d::Scene3d::build(&s.doc().unwrap().arch).digest();
+        let level = digest(&s);
+        s.execute("room", &json!({ "id": "r0", "floor": -0.4 })).unwrap();
+        assert!(cadcraft_arch3d::Scene3d::build(&s.doc().unwrap().arch).bounds.min[2] < -0.69, "the slab goes down");
+        let row = s.execute("arch.inspect", &json!({ "rooms": true })).unwrap();
+        assert_eq!(row["rooms"][0]["floorHeight"], -0.4);
+        assert!(row["rooms"][1].get("floorHeight").is_none());
+        s.undo().unwrap();
+        assert_eq!(digest(&s), level);
+        assert_eq!(s.doc().unwrap().arch.rooms[0].floor_height, None);
+        // A new room takes a height below the level's floor too.
+        let ring = json!([[20, 0], [24, 0], [24, 4], [20, 4], [20, 0]]);
+        s.execute("room", &json!({ "points": ring, "type": "garage", "floor": -0.15 })).unwrap();
+        assert_eq!(s.doc().unwrap().arch.rooms.last().unwrap().floor_height, Some(-0.15));
+    }
+
+    #[test]
+    fn a_floor_height_that_cannot_be_built_is_refused_with_the_reason() {
+        let mut s = two_room_house();
+        let e = refusal(&mut s, json!({ "id": "r0", "floor": 2.4 }));
+        assert!(e.contains("must be below the room's ceiling at 2.40 m"), "{e}");
+        let e = refusal(&mut s, json!({ "id": "r0", "floor": -3.5 }));
+        assert!(e.contains("from -3 to 3 m"), "{e}");
+        let e = refusal(&mut s, json!({ "id": "r0", "floor": "deep" }));
+        assert!(e.contains("negative for a sunken room"), "{e}");
+        let e = refusal(&mut s, json!({ "id": "r0", "type": "deck", "floor": -0.2 }));
+        assert!(e.contains("no floor height of their own"), "{e}");
+        // 2.0 m of door and its allowance fit a 2.7 m wall on a floor 0.2 up, not on one 0.8 up.
+        let e = refusal(&mut s, json!({ "id": "r0", "floor": 0.8 }));
+        assert!(e.contains("door o0 would reach over the top of its wall"), "{e}");
+        s.execute("room", &json!({ "id": "r0", "floor": 0.2 })).unwrap();
+        // The ceiling cannot come down to the floor either, and a rename is never checked.
+        let e = refusal(&mut s, json!({ "id": "r0", "ceiling": 0.2 }));
+        assert!(e.contains("must be below"), "{e}");
+        // Nor can a door be made, moved or grown over its wall on that floor, or the ceiling come down on it.
+        s.execute("room", &json!({ "id": "r0", "floor": 0.5 })).unwrap();
+        let before = s.doc().unwrap().arch.clone();
+        for (cmd, p) in
+            [("door", json!({ "wall": "w0", "offset": 2.0, "width": 0.9, "height": 2.2 })), ("opening.edit", json!({ "id": "o0", "height": 2.3 }))]
+        {
+            let e = s.execute(cmd, &p).unwrap_err().to_string();
+            assert!(e.contains("over the top of its wall"), "{cmd}: {e}");
+            assert_eq!(s.doc().unwrap().arch, before, "{cmd}");
+        }
+        s.execute("door", &json!({ "wall": "w0", "offset": 7.0, "width": 0.9, "height": 2.2 })).unwrap();
+        let e = s.execute("arch.opening.move", &json!({ "opening": "o1", "offset": 2.0 })).unwrap_err().to_string();
+        assert!(e.contains("over the top of its wall"), "{e}");
+        s.doc_mut().unwrap().arch.rooms[0].floor_height = Some(9.0);
+        s.execute("room", &json!({ "id": "r0", "name": "Hall" })).unwrap();
+    }
+
+    #[test]
+    fn the_camera_and_the_counter_heights_follow_the_floor() {
+        let mut s = two_room_house();
+        s.execute("room", &json!({ "id": "r0", "floor": -0.4 })).unwrap();
+        s.execute("cabinet", &json!({ "kind": "base", "at": [2.0, 3.9], "rotation": 180 })).unwrap();
+        s.execute("cabinet", &json!({ "kind": "base", "at": [7.0, 3.9], "rotation": 180 })).unwrap();
+        let out = s.execute("arch.inspect", &json!({ "cabinets": true })).unwrap();
+        let top = |i: usize| out["cabinets"][i]["counterTop"].as_f64().unwrap();
+        assert!((top(1) - top(0) - 0.4).abs() < 1e-9, "{} {}", top(0), top(1));
     }
 
     /// Editing a room's properties does not change its polygon, level, or holes.

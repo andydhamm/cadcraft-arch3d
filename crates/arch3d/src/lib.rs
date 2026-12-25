@@ -67,6 +67,7 @@ pub mod texture_pattern;
 pub mod uv;
 pub mod view_filter;
 pub mod views;
+pub(crate) mod wall_drop;
 pub(crate) mod wall_rise;
 pub mod walls;
 
@@ -151,7 +152,8 @@ fn raw_wall_mesh(wall: &Wall, base: f64, top: f64, object: ArchId) -> Option<Mes
 
 /// The vertical span `(base, top)` for a wall, derived from its level.
 ///
-/// `base` is the level's `elevation`; `top` is `base + (ceiling_height if
+/// `base` is the level's `elevation`, also for a wall that reaches down to a sunken floor beside it
+/// ([`cadcraft_arch::floor::wall_drops`]); `top` is `base + (ceiling_height if
 /// `to_ceiling` else `height)`. Returns `None` when the span is degenerate
 /// (non-finite, or `top <= base`) — such walls are skipped.
 pub fn wall_span(model: &ArchModel, w: &Wall) -> Option<(f64, f64)> {
@@ -184,6 +186,14 @@ pub fn wall_span(model: &ArchModel, w: &Wall) -> Option<(f64, f64)> {
         return None;
     }
     Some((base, top))
+}
+
+/// The span opening `o` of `w` is built in: the wall's, its bottom moved to the floor the opening
+/// stands on ([`cadcraft_arch::floor::opening_offset`]). The opening's sill is measured from it.
+pub fn opening_span(model: &ArchModel, w: &Wall, o: &Opening) -> Option<(f64, f64)> {
+    let (base, top) = wall_span(model, w)?;
+    let base = base + cadcraft_arch::floor::opening_offset(model, w, o);
+    (top > base).then_some((base, top))
 }
 
 /// Whether `w` counts as standing on `level` for the roof: it starts there, or spans up to that
@@ -562,13 +572,16 @@ fn dirty_wall_meshes(model: &ArchModel, dirty: &BTreeSet<ArchId>, prev: &Scene3d
 /// a span or a solid. `shape` is its joined plan shape, when the join solver made one.
 fn single_wall_mesh(model: &ArchModel, wall: &Wall, shape: Option<&cadcraft_arch::join::WallShape>) -> Option<Mesh> {
     let (base, top) = wall_span(model, wall)?;
-    let openings: Vec<&Opening> = model.openings.iter().filter(|o| o.host == wall.id).collect();
+    let mut openings: Vec<Opening> = model.openings.iter().filter(|o| o.host == wall.id).cloned().collect();
+    let floor = wall_drop::wall_floor(model, wall, &mut openings);
+    let openings: Vec<&Opening> = openings.iter().filter(|o| !wall_drop::is_sunk(o)).collect();
     let clip = find_roof_clip(model, wall);
     let roof_top = roof_top_polyline(model, wall, base, top);
 
-    let mut mesh = if !openings.is_empty() || clip.is_some() || roof_top.is_some() {
+    let mut mesh = if !openings.is_empty() || clip.is_some() || roof_top.is_some() || !floor.drops.is_empty() {
         let shape = shape?;
-        let profile = elevation_profile(shape, wall, base, top, clip.as_ref(), roof_top.as_deref(), &openings)?;
+        let mut profile = elevation_profile(shape, wall, base, top, clip.as_ref(), roof_top.as_deref(), &openings)?;
+        wall_drop::apply(&mut profile, &floor);
         if roof_top.is_some() {
             extrude_profile_slab(shape, &profile, base, wall, "wall")
         } else {
@@ -604,7 +617,7 @@ impl DirtyParts<'_> {
         let mut built = 0;
         let wall_map: BTreeMap<ArchId, &Wall> = self.model.walls.iter().map(|w| (w.id, w)).collect();
         for opening in &self.model.openings {
-            let span = wall_map.get(&opening.host).and_then(|w| wall_span(self.model, w));
+            let span = wall_map.get(&opening.host).and_then(|w| opening_span(self.model, w, opening));
             if self.dirty.contains(&opening.id) {
                 let o_meshes: Vec<Mesh> =
                     openings::opening_meshes(&wall_map, opening, span).into_iter().filter(|m| !m.positions.is_empty()).collect();
@@ -699,7 +712,12 @@ impl DirtyParts<'_> {
         for stair in &self.model.stairs {
             let stair_meshes: Vec<Mesh> = if self.dirty.contains(&stair.id) {
                 let base = level_for(self.model, stair.from_level).elevation;
-                stairs::stair_mesh(stair, base).into_iter().chain(stairs::landing_mesh(stair, base)).collect()
+                if cadcraft_arch::stair_layout::risers_before_landing(stair).is_some() {
+                    let against = cadcraft_arch::stair_geom::sides_against_walls(self.model, stair);
+                    stair_parts::stair_meshes(stair, base, &against)
+                } else {
+                    stairs::stair_mesh(stair, base).into_iter().chain(stairs::landing_mesh(stair, base)).collect()
+                }
             } else {
                 self.reused(stair.id)
             };

@@ -47,6 +47,20 @@ pub struct StairPlan {
     pub landing_depth: f64,
 }
 
+impl StairPlan {
+    /// The plan `s` was laid out with, as stored on it.
+    pub fn of(s: &cadcraft_doc::arch::Stair) -> StairPlan {
+        StairPlan {
+            risers: s.risers,
+            riser_height: s.riser_height,
+            treads: s.treads,
+            tread_depth: s.tread_depth,
+            run: s.run,
+            landing_depth: s.landing_depth,
+        }
+    }
+}
+
 /// Compute the stair flight plan.
 ///
 /// Picks the riser count `n` that minimises `|rise/n − TARGET_RISER|`

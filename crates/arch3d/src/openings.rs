@@ -471,7 +471,7 @@ pub fn glass_plane(model: &ArchModel, o: &Opening) -> Option<GlassPlane> {
     }
     let dir = d.normalized();
     let normal = Vec2::new(-dir.y, dir.x);
-    let (base, top) = crate::wall_span(model, wall).unwrap_or((0.0, wall.height));
+    let (base, top) = crate::opening_span(model, wall, o).unwrap_or((0.0, wall.height));
     let (rect, glass_off) = flat_glass(o, wall.thickness, base, top);
     let (mut bottom, mut gtop) = (rect.z0, rect.z1);
     if o.top != OpeningTop::Square {

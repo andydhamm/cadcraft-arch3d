@@ -12,7 +12,7 @@ point filters, typed snap overrides), the common running snaps, polar/ortho, Pol
 tracking, Dynamic Input (pointer boxes, grip dimensional input, DYNPROMPT), hot-grip options with
 several hot grips, shortcut menus and the palettes are real, and so are the Extension, Parallel and
 Apparent Intersection snaps (#379). Selection cycling landed (#1143). Missing: lasso selection, grip hover menus,
-multifunctional grips on dimensions and text, workspaces and the navigation bar. The 48% and the area
+multifunctional grips on dimensions and text, workspaces of your own and the navigation bar. The 48% and the area
 percentages below are from 2026-10-11 and were not re-measured. Remaining: **≈ 110–170 Opus 5.5 hours**.
 
 ## How this was measured
@@ -167,12 +167,12 @@ dimensions are edited).
 | Properties Inspector, Quick Properties | yes | yes (every control acts or is visibly unavailable, #182); block references show read-only Position X/Y/Z from their stored insertion point; coordinate editing is still missing; numeric fields take feet and inches and show lengths in the drawing's units (#870) |
 | Layer Properties Manager (filters, states, VP overrides) | yes | yes |
 | Blocks palette, Content | yes | Blocks window (click to insert, #28) |
-| Status bar toggles | ~25 | most toggles; Annotation Visibility and Workspace do nothing |
+| Status bar toggles | ~25 | most toggles; the Workspace icon does nothing, the switcher beside it does |
 | ViewCube | interactive 3D | clickable for 2D (Top/Home → extents); dragging does nothing (#7) |
 | Navigation bar, SteeringWheels | yes | no |
-| Workspaces | Drafting & Annotation, 3D Modeling | no |
+| Workspaces | Drafting & Annotation, 3D Modeling | two built in, Home Design and Drafting, each with its own layout; no workspaces of your own |
 | Browser panel layout storage | not applicable | Versioned, validated panel placement and visibility saved through the browser host; floating palettes remain embedded. Requires available browser storage and a completed host save; named workspaces and drawing persistence are separate. |
-| Options / Preferences dialog | many tabs | **no** (issue #23) |
+| Options / Preferences dialog | many tabs | yes, with fewer settings |
 | Customisation (CUI, aliases editor, tool palettes) | yes | Command Aliases dialog (ALIASEDIT, #1381); no CUI or tool palettes |
 | Themes | Dark, Light | Dark, Light, System (#179) |
 | Accessibility | VoiceOver basics | AccessKit through eframe; screen-reader coverage untested; magnifier issue #39; animation effects follow the OS setting (View ▸ Accessibility ▸ Animation Effects: System, On, Off) |

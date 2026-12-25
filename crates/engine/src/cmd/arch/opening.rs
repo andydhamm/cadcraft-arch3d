@@ -625,11 +625,11 @@ impl Trim {
 }
 
 /// Check an opening's shaped top against its host wall and the roof over it, setting a roof top's
-/// height. The outline starts at `o.sill` measured from the wall's bottom, so no base offset is
-/// passed. Also called by `arch.opening.move`.
+/// height. The outline starts at `o.sill` measured from the wall's bottom, so only the floor it stands on
+/// is taken into account. Also called by `arch.opening.move`.
 pub(crate) fn validate_top(arch: &ArchModel, o: &mut Opening) -> Result<(), String> {
     let wall = arch.wall(o.host).ok_or_else(|| format!("no wall {}", o.host))?;
-    let (base, top) = cadcraft_arch3d::wall_span(arch, wall).unwrap_or((0.0, wall.height));
+    let (base, top) = cadcraft_arch3d::opening_span(arch, wall, o).unwrap_or((0.0, wall.height));
     let roof_top = if o.top == OpeningTop::Roof { cadcraft_arch3d::walls::roof_top_polyline(arch, wall, base, top) } else { None };
     cadcraft_arch::opening_top::validate(o, roof_top.as_deref())
 }
@@ -998,6 +998,7 @@ fn place_from_params(cmd: &'static str, kind: OpeningKind, s: &mut Session, p: &
         // Frameless: the plan gap is the exact cut (place_opening wrote size + ROUGH_ALLOWANCE).
         (placed.rough_width, placed.rough_height) = (placed.width, placed.height);
     }
+    super::room::guard_door(&d.arch, &placed, cmd)?;
     let placed_width = placed.width;
     let resized = (placed_width - requested_width).abs() > 1e-9;
 
@@ -1147,6 +1148,9 @@ pub(crate) fn run_opening_move(s: &mut Session, p: &Value) -> Result<Value, Engi
         clone.offset = new_offset;
         validate_top(&d.arch, &mut clone).map_err(|e| crate::cmd::bad(cmd, e))?;
     }
+
+    clone.offset = new_offset;
+    super::room::guard_door(&d.arch, &clone, cmd)?;
 
     // 5. Write the new offset back through the index (there is no setter).
     if let Some(i) = d.arch.opening_index(id) {

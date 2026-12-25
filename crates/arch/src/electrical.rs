@@ -107,13 +107,14 @@ pub fn place_device(model: &ArchModel, d: &ElectricalDevice) -> Result<DevicePla
         }
     }
 
+    let floor = level.elevation + device_room(model, d).and_then(|id| model.room(id)).map_or(0.0, crate::floor::room_offset);
     let z = if d.counter {
-        level.elevation + counter_top(model, at, d.level).ok_or_else(|| "counter with no counter in front".to_string())?
+        floor + counter_top(model, at, d.level).ok_or_else(|| "counter with no counter in front".to_string())?
     } else {
-        level.elevation + d.height
+        floor + d.height
     };
 
-    if z > level.elevation + wall.height || z < level.elevation {
+    if z > level.elevation + wall.height || z < floor {
         return Err("plate is outside the wall bounds".to_string());
     }
 

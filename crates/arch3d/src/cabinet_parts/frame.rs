@@ -5,7 +5,7 @@ use cadcraft_doc::ArchModel;
 use cadcraft_doc::arch::{Cabinet, Construction, FrontMount, Fronts};
 
 use crate::Mesh;
-use crate::casework::{Frame, level_elevation};
+use crate::casework::{Frame, cabinet_floor};
 
 /// Width of a face-frame member (m).
 const FRAME: f64 = 0.038;
@@ -24,7 +24,7 @@ pub fn frame_meshes(model: &ArchModel, c: &Cabinet) -> Vec<Mesh> {
     if !framed && !inset {
         return Vec::new();
     }
-    let floor = level_elevation(model, c.level);
+    let floor = cabinet_floor(model, c);
     let toe = if c.toe_kick { 0.1 } else { 0.0 };
     let (z0, z1) = (floor + c.elevation + toe, floor + c.elevation + c.height);
     let half = c.width / 2.0;

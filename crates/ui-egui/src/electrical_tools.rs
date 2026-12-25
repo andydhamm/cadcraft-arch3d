@@ -283,12 +283,13 @@ pub fn toggle_view(session: &mut Session, tools: &mut ElectricalTools) -> Result
     Ok(r)
 }
 
-/// The rows of the level picker: the label and the `level.show` parameter, "All levels" first.
+/// The rows of the level picker: the label and the `level.show` parameter, "All levels" first, then the levels
+/// from the lowest up.
 /// Unnamed levels (typically the default ground level) are omitted from the picker.
 pub fn level_choices(model: &ArchModel) -> Vec<(String, Value)> {
     let mut rows = vec![("All levels".to_string(), json!("all"))];
     let mut levels: Vec<_> = model.levels.iter().filter(|l| !l.name.is_empty()).collect();
-    levels.sort_by_key(|l| l.index);
+    levels.sort_by(|a, b| a.elevation.total_cmp(&b.elevation).then(a.index.cmp(&b.index)));
     for l in levels {
         let label = l.name.clone();
         rows.push((label, json!(l.index)));
@@ -903,10 +904,10 @@ mod tests {
         let model = s.doc().expect("doc").arch.clone();
         let rows = level_choices(&model);
         let labels: Vec<_> = rows.iter().map(|r| r.0.as_str()).collect();
-        assert_eq!(labels, ["All levels", "Zero", "One", "Two"]);
+        assert_eq!(labels, ["All levels", "Zero", "Two", "One"], "by height, not by number");
         assert_eq!(level_selected(&model), 0);
 
-        // Select "One" (index 2 in rows, level index 1)
+        // Select "Two" (index 2 in rows)
         show_level(&mut s, &rows[2].1).expect("level.show");
         let model = s.doc().expect("doc").arch.clone();
         assert_eq!(level_selected(&model), 2);

@@ -129,9 +129,43 @@ fn editing_an_arch_field_in_properties_runs_the_kind_edit_command() {
     // One undo step restores it.
     app.run("undo", json!({})).unwrap();
     assert!((app.session.doc().unwrap().arch.openings[0].width - before).abs() < 1e-9);
-    // A wall has no edit command: its rows are read-only and make no call.
-    let wall = describe(&app.session.doc().unwrap().arch, arch_handle(ArchId(0))).unwrap();
-    assert!(edit_call(&wall, "thickness", json!(0.3)).is_none());
+    // A wall's rows run wall.edit.
+    for (key, value) in
+        [("thickness", json!(0.3)), ("height", json!(3.1)), ("type", json!("Interior")), ("exterior", json!(true)), ("toCeiling", json!(true))]
+    {
+        let wall = describe(&app.session.doc().unwrap().arch, arch_handle(ArchId(0))).unwrap();
+        let (cmd, params) = edit_call(&wall, key, value.clone()).unwrap_or_else(|| panic!("{key} has no command"));
+        assert_eq!((cmd, &params), ("wall.edit", &json!({ "id": "w0", key: value })));
+        app.run(cmd, params).unwrap();
+        let now = describe(&app.session.doc().unwrap().arch, arch_handle(ArchId(0))).unwrap();
+        let shown = now.fields.iter().find(|f| f.key == key).unwrap().value.clone();
+        assert!(shown == value || shown.as_str().zip(value.as_str()).is_some_and(|(a, b)| a.eq_ignore_ascii_case(b)), "{key}: {shown}");
+    }
+}
+
+#[test]
+fn a_stairs_shape_turn_and_split_are_edited_in_properties() {
+    let mut app = CadApp::new(Session::default(), Services::default());
+    app.run("stair", json!({ "start": [2, 2], "direction": 0, "rise": 2.7 })).unwrap();
+    let stair = |app: &CadApp| describe(&app.session.doc().unwrap().arch, stair_handle(ArchId(0))).unwrap();
+    let value = |app: &CadApp, key: &str| stair(app).fields.iter().find(|f| f.key == key).map(|f| f.value.clone());
+    assert_eq!((value(&app, "shape"), value(&app, "turn"), value(&app, "split")), (Some(json!("straight")), None, None));
+    for (key, given) in [("shape", json!("u")), ("turn", json!("right")), ("split", json!(6.0))] {
+        let (cmd, params) = edit_call(&stair(&app), key, given).expect("the row is editable");
+        assert_eq!(cmd, "stair.edit");
+        app.run(cmd, params).unwrap();
+        assert_eq!(value(&app, "split"), Some(if key == "split" { json!(6) } else { json!(8) }), "the row shows the split in use");
+    }
+    assert_eq!((value(&app, "shape"), value(&app, "turn")), (Some(json!("u")), Some(json!("right"))));
+    for (key, given) in [("width", json!(1.2)), ("tread", json!(0.3)), ("risers", json!(18.0))] {
+        let (cmd, params) = edit_call(&stair(&app), key, given.clone()).expect("the row is editable");
+        app.run(cmd, params).unwrap();
+        assert_eq!(value(&app, key).and_then(|v| v.as_f64()), given.as_f64(), "{key}");
+    }
+    // A curved stair has one flight, so no shape to choose.
+    app.run("stair", json!({ "start": [2, 9], "direction": 0, "rise": 2.7, "arc": { "radius": 3.0 } })).unwrap();
+    let curved = describe(&app.session.doc().unwrap().arch, stair_handle(ArchId(1))).unwrap();
+    assert!(curved.fields.iter().all(|f| f.key != "shape"));
 }
 
 #[test]

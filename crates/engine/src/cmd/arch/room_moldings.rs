@@ -329,25 +329,6 @@ fn run_room_moldings(s: &mut Session, p: &Value) -> Result<Value> {
     }))
 }
 
-/// Inherit moldings from an old room to a new room if the new room has none.
-pub(crate) fn inherit(new: &mut Room, old: &[Room]) {
-    if !new.moldings.is_empty() {
-        return;
-    }
-    let Some(pt) = cadcraft_arch::label::label_point(&new.polygon, &new.holes) else {
-        return;
-    };
-    for o in old {
-        if o.level != new.level {
-            continue;
-        }
-        if cadcraft_geom::point_in_polygon(&o.polygon, pt) && !o.holes.iter().any(|h| cadcraft_geom::point_in_polygon(h, pt)) {
-            new.moldings = o.moldings.clone();
-            break;
-        }
-    }
-}
-
 /// Inspect room moldings and opening trims.
 pub(crate) fn inspect_moldings(model: &ArchModel, p: &Value, out: &mut JsonMap<String, Value>) {
     if p.get("moldings").and_then(Value::as_bool) == Some(true) {

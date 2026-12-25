@@ -34,10 +34,10 @@ fn prism_into(m: &mut Mesh, i: &FoundationIn, ring: &[Vec2], z0: f64, z1: f64) {
 /// The thickened edges of a slab foundation.
 pub fn meshes(i: &FoundationIn) -> Vec<Mesh> {
     let mut out = Vec::new();
-    for w in &i.walls {
+    for (w, sunk) in &i.pieces() {
         if w.basement {
             // Basement walls on a slab level get only a footing (no stem).
-            if let Some(f) = basement_footing(i, w) {
+            if let Some(f) = basement_footing(i, w, *sunk) {
                 out.push(f);
             }
         } else {
@@ -48,7 +48,7 @@ pub fn meshes(i: &FoundationIn) -> Vec<Mesh> {
             // the edge strip under the wall crosses that top, the shared face and the wall strip's
             // top (odd, inside).
             let mut mesh = Mesh::new("footing", i.foundation.id);
-            let e = i.level.elevation;
+            let e = i.level.elevation - sunk;
             let edge_ring = [w.a, w.b, w.b + w.inward * EDGE_WIDTH, w.a + w.inward * EDGE_WIDTH];
             prism_into(&mut mesh, i, &edge_ring, e - 0.3, e - 0.1);
             let wall_ring = [w.a, w.b, w.b + w.inward * w.thickness, w.a + w.inward * w.thickness];

@@ -1,6 +1,6 @@
 //! Molding lines in the plan: each line's inset path on `A-FLOR-TRIM`, tagged with its handle.
 
-use cadcraft_arch::molding_line::line_run_at;
+use cadcraft_arch::molding_line::line_run;
 use cadcraft_color::Color;
 use cadcraft_doc::Drawing;
 use cadcraft_doc::arch::{MOLDING_LAYER, molding_line_handle};
@@ -20,7 +20,7 @@ pub(crate) fn push_molding_lines(d: &Drawing, list: &mut DisplayList, plotting: 
         if !on_shown_level(d, line.level) {
             continue;
         }
-        let Some(run) = line_run_at(line, d.arch.level(line.level).map_or(0.0, |level| level.elevation)) else {
+        let Some(run) = line_run(&d.arch, line) else {
             continue;
         };
         if run.path.len() < 2 || !run.path.iter().all(|p| p.is_finite()) {

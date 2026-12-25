@@ -193,27 +193,23 @@ fn run_roomdetect(s: &mut Session, p: &Value) -> Result<Value> {
         let count = detected.len();
 
         for mut r in detected {
-            if r.floor_finish.is_none() {
-                if let Some(pt) = cadcraft_arch::label::label_point(&r.polygon, &r.holes) {
-                    r.floor_finish = old_rooms
-                        .iter()
-                        .filter(|o| o.level == r.level)
-                        .find(|o| cadcraft_geom::point_in_polygon(&o.polygon, pt) && !o.holes.iter().any(|h| cadcraft_geom::point_in_polygon(h, pt)))
-                        .and_then(|o| o.floor_finish);
-                }
-            }
+            let mut kept = false;
+            // The room that was there stays the same room, with its new outline; when a wall cut it in
+            // two, the first part keeps its id and both keep everything else.
             if let Some(pt) = cadcraft_arch::label::label_point(&r.polygon, &r.holes)
                 && let Some(o) = old_rooms
                     .iter()
                     .filter(|o| o.level == r.level)
                     .find(|o| cadcraft_geom::point_in_polygon(&o.polygon, pt) && !o.holes.iter().any(|h| cadcraft_geom::point_in_polygon(h, pt)))
             {
-                r.flat_ceiling = o.flat_ceiling;
-                r.ceiling_stack = o.ceiling_stack.clone();
-                r.label_area = o.label_area;
+                r = cadcraft_arch::Room { polygon: r.polygon, holes: r.holes, interior_area: r.interior_area, ..o.clone() };
+                kept = d.arch.room(o.id).is_none();
             }
-            super::room_moldings::inherit(&mut r, &old_rooms);
-            d.arch.push_room(r);
+            if kept {
+                d.arch.rooms.push(r);
+            } else {
+                d.arch.push_room(r);
+            }
         }
 
         for kept in &kept_open_below {
@@ -444,6 +440,29 @@ mod tests {
     }
 
     /// Re-detecting rooms keeps each room's floor finish; fresh rooms have none.
+    #[test]
+    fn roomdetect_keeps_each_room_itself() {
+        let mut s = Session::new();
+        build_test_wall(&mut s);
+        s.execute("roomdetect", &json!({})).unwrap();
+        s.execute("room", &json!({ "id": "r0", "name": "Kitchen", "type": "kitchen", "ceiling": 3.0, "floor": 0.1 })).unwrap();
+        s.execute("roomdetect", &json!({})).unwrap();
+        let same = |s: &Session| {
+            let r = s.doc().unwrap().arch.rooms[0].clone();
+            (r.id, r.name, r.room_type, r.ceiling_height, r.floor_height)
+        };
+        let want = (cadcraft_doc::ArchId(0), "Kitchen".to_string(), RoomType::Kitchen, Some(3.0), Some(0.1));
+        assert_eq!(same(&s), want);
+        // A wall across it makes two kitchens; the first keeps the id.
+        s.execute("wall", &json!({ "points": [[4.0, 0.0], [4.0, 8.0]], "thickness": 0.1 })).unwrap();
+        s.execute("roomdetect", &json!({})).unwrap();
+        let rooms = &s.doc().unwrap().arch.rooms;
+        assert_eq!((rooms.len(), rooms[0].id), (2, cadcraft_doc::ArchId(0)));
+        assert_ne!(rooms[1].id, rooms[0].id);
+        assert!(rooms.iter().all(|r| r.name == "Kitchen" && r.floor_height == Some(0.1)));
+        assert_eq!(s.doc_mut().unwrap().arch.validate(), Vec::<String>::new());
+    }
+
     #[test]
     fn roomdetect_keeps_a_rooms_floor_finish() {
         use cadcraft_doc::arch::Finish;

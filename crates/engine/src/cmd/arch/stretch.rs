@@ -9,6 +9,7 @@ use cadcraft_geom::Vec2;
 use serde_json::{Value, json};
 
 use crate::cmd::arch::MIN_WALL_LENGTH;
+use crate::cmd::arch::wall_edit::change_walls;
 use crate::cmd::{CommandSpec, bad, f64_req, point_req, str_param};
 use crate::{EngineError, Result, Session};
 
@@ -165,9 +166,11 @@ pub(crate) fn run_move(s: &mut Session, p: &Value) -> Result<Value> {
         (arch, moved)
     };
 
-    let d = s.doc_mut()?;
-    d.arch = arch_after;
-    d.touch_arch();
+    change_walls(s, None, |m| {
+        *m = arch_after;
+        Ok(())
+    })?;
+    let d = s.doc()?;
     let (start, end) = d.arch.wall(id).map(|w| (w.start, w.end)).unwrap_or((Vec2::ZERO, Vec2::ZERO));
     Ok(json!({
         "wall": id.to_string(),
@@ -236,9 +239,11 @@ pub(crate) fn run_stretch(s: &mut Session, p: &Value) -> Result<Value> {
     };
 
     // All checks passed — commit to the live document.
-    let d = s.doc_mut()?;
-    d.arch = arch_after;
-    d.touch_arch();
+    change_walls(s, None, |m| {
+        *m = arch_after;
+        Ok(())
+    })?;
+    let d = s.doc()?;
 
     Ok(json!({
         "moved": moved.iter().map(|m| format!("w{}", m.0)).collect::<Vec<String>>(),

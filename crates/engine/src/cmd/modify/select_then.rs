@@ -289,7 +289,7 @@ impl SelectThen {
                 let p = if let Input::Point(p) = i { p } else { base };
                 let step = if fit { (p - base) * (1.0 / f64::from(n - 1)) } else { p - base };
                 self.copy_array = CopyArray::Off;
-                say_skipped(s, &self.objs);
+                say_skipped(s, &self.objs, true);
                 let mut made = Vec::new();
                 for k in 1..n {
                     match transform_entities_quiet(s, &self.objs, &Mat3::translate(step * f64::from(k)), true) {
@@ -309,6 +309,7 @@ impl SelectThen {
             }
             (CopyArray::Off, Input::Keyword(kw)) if kw == "Undo" => {
                 if let Some(last) = self.copies.pop() {
+                    crate::cmd::arch::delete::erase(s, &last)?;
                     let d = s.doc_mut()?;
                     for h in last {
                         d.remove_entity(h);

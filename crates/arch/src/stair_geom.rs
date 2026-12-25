@@ -1,4 +1,5 @@
 //! Stair flight geometry shared by every stair consumer (3D builder, railings, walls).
+//! [`crate::stair_layout`] says which flights and landings a stair is made of.
 //!
 //! Flight coordinates: `u` along `direction` from `start`, `t` across (positive to the LEFT of
 //! travel), `v` up from the from-level elevation. `start` is the centre of the bottom nosing line.
@@ -177,8 +178,8 @@ pub struct Flight {
 }
 
 impl Flight {
-    /// The flight of `s` standing on a from-level at elevation `base`; `None` for a stair that
-    /// cannot be built (non-finite or non-positive numbers).
+    /// The one flight `s` would be without a turn, standing on a from-level at elevation `base`;
+    /// `None` for a stair that cannot be built (non-finite or non-positive numbers).
     pub fn new(s: &Stair, base: f64) -> Option<Flight> {
         let ok = s.start.is_finite()
             && s.direction.is_finite()
@@ -257,14 +258,14 @@ impl Flight {
     }
 }
 
-/// The flight of `s` in `model` (base = the from-level's elevation, 0 when missing).
-pub fn flight(model: &ArchModel, s: &Stair) -> Option<Flight> {
-    Flight::new(s, model.level(s.from_level).map_or(0.0, |l| l.elevation))
+/// Which sides of each flight of `s` lie against a wall: `[left (+t), right (-t)]`, in climbing
+/// order; empty for a stair that cannot be built.
+pub fn sides_against_walls(model: &ArchModel, s: &Stair) -> Vec<[bool; 2]> {
+    let parts = crate::stair_layout::stair_parts(model, s);
+    parts.iter().flat_map(|p| &p.flights).map(|f| flight_against_walls(model, s, f)).collect()
 }
 
-/// Which sides of the flight lie against a wall: `[left (+t), right (-t)]`.
-pub fn sides_against_walls(model: &ArchModel, s: &Stair) -> [bool; 2] {
-    let Some(f) = flight(model, s) else { return [false, false] };
+fn flight_against_walls(model: &ArchModel, s: &Stair, f: &Flight) -> [bool; 2] {
     let level = model.level(s.from_level);
     let h = f.width / 2.0;
     let mut out = [false, false];
@@ -435,11 +436,22 @@ mod tests {
         let m = house();
         let mut s = stair();
         s.start = Vec2::new(2.0, 0.6);
-        assert_eq!(super::sides_against_walls(&m, &s), [false, true]);
+        assert_eq!(super::sides_against_walls(&m, &s), [[false, true]]);
         s.start = Vec2::new(2.0, 1.0);
-        assert_eq!(super::sides_against_walls(&m, &s), [false, false]);
+        assert_eq!(super::sides_against_walls(&m, &s), [[false, false]]);
         s.width = f64::NAN;
-        assert_eq!(super::sides_against_walls(&m, &s), [false, false]);
+        assert!(super::sides_against_walls(&m, &s).is_empty());
+    }
+
+    #[test]
+    fn each_flight_of_a_turned_stair_is_against_its_own_wall() {
+        use cadcraft_doc::arch::StairShape;
+        // Up along the south wall, then along the east one: 7 treads and the landing end at x = 9.9.
+        let start = Vec2::new(9.9 - 1.0 - 7.0 * 0.254, 0.6);
+        let s = Stair { start, ..stair() }.with_shape(StairShape::L);
+        assert_eq!(super::sides_against_walls(&house(), &s), [[false, true], [false, true]]);
+        let s = s.with_shape(StairShape::U);
+        assert_eq!(super::sides_against_walls(&house(), &s), [[false, true], [false, false]]);
     }
 
     #[test]

@@ -1187,6 +1187,55 @@ pub(crate) fn prune_sheets(s: &mut Session) {
     }
 }
 
+/// Keep the viewports that show a sheet index as large as the index, which grows with every sheet, the one it is
+/// on included. The top left corner stays on the paper, and the view's title stays under it.
+pub(crate) fn fit_index_views(s: &mut Session) {
+    let Ok(d) = s.doc() else { return };
+    let mut fits: Vec<(String, u32, Bounds2, [f64; 2], [f64; 2])> = Vec::new();
+    for sheet in &d.arch.sheets {
+        for v in &sheet.views {
+            let SheetSource::Schedule { id } = &v.source else { continue };
+            let index = d.arch.schedule(*id).is_some_and(|x| x.kind == cadcraft_doc::arch::ScheduleKind::Sheet);
+            let frame = if index && v.scale > 0.0 { frame_of(d, &v.source) } else { Bounds2::EMPTY };
+            if frame.is_empty() {
+                continue;
+            }
+            let k = 1000.0 / v.scale;
+            let size = [frame.width() * k, frame.height() * k];
+            if (size[0] - v.size[0]).abs() > 1e-6 || (size[1] - v.size[1]).abs() > 1e-6 {
+                let at = [v.at[0] + (size[0] - v.size[0]) / 2.0, v.at[1] - (size[1] - v.size[1]) / 2.0];
+                fits.push((sheet.name.clone(), v.number, frame, at, size));
+            }
+        }
+    }
+    if fits.is_empty() {
+        return;
+    }
+    let unit = paper_unit(d);
+    let Ok(d) = s.doc_mut() else { return };
+    for (name, number, frame, at, size) in fits {
+        for (h, role, n) in linked(d, &name, &name) {
+            if n != number {
+                continue;
+            }
+            let _ = d.modify_entity(h, |e| match &mut e.kind {
+                EntityKind::Viewport(v) if role == LINK_SHEET_VIEW => {
+                    (v.center.x, v.center.y) = (at[0] / unit, at[1] / unit);
+                    (v.width, v.height) = (size[0] / unit, size[1] / unit);
+                    (v.view_center.x, v.view_center.y) = (frame.center().x, frame.center().y);
+                    v.view_height = frame.height();
+                }
+                EntityKind::Text(t) if role == LINK_VIEW_TITLE => t.insert.y = (at[1] - size[1] / 2.0 - TITLE_DROP_MM) / unit,
+                _ => {}
+            });
+        }
+        let view = d.arch.sheets.iter_mut().filter(|x| x.name == name).flat_map(|x| &mut x.views).find(|v| v.number == number);
+        if let Some(v) = view {
+            (v.at, v.size) = (at, size);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]

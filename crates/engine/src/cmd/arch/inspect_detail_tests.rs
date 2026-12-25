@@ -144,3 +144,22 @@ fn decks_rows_stub_has_the_row_shape() {
         assert!(d[k].as_array().is_some_and(|a| !a.is_empty()), "{k}");
     }
 }
+
+#[test]
+fn a_turned_stairs_row_reports_its_landing_and_flights() {
+    use cadcraft_doc::arch::{StairShape, StairTurn};
+    let mut s = with_model(|m| {
+        m.push_stair(Stair::default());
+        m.push_stair(Stair { turn: StairTurn::Right, split: Some(6), ..Stair::default() }.with_shape(StairShape::L));
+    });
+    let v = inspect(&mut s, json!({"stairs": true}));
+    assert!(v["stairs"][0].get("landings").is_none() && v["stairs"][0].get("turn").is_none(), "a straight stair has none");
+    let st = &v["stairs"][1];
+    assert_eq!((&st["shape"], &st["turn"], &st["split"]), (&json!("l"), &json!("right"), &json!(6)));
+    assert_eq!(st["landings"].as_array().map(Vec::len), Some(1));
+    assert!(st["landings"][0]["elevation"].as_f64().is_some_and(|z| (z - 6.0 * 0.16875).abs() < 1e-9));
+    let flights = st["flights"].as_array().cloned().unwrap_or_default();
+    let risers: Vec<_> = flights.iter().filter_map(|f| f["risers"].as_u64()).collect();
+    assert_eq!(risers, [6, 10]);
+    assert!(flights[1]["direction"].as_f64().is_some_and(|a| (a - 270.0).abs() < 1e-9), "{flights:?}");
+}

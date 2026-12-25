@@ -45,6 +45,11 @@ fn layer_of<'a>(m: &'a ArchModel, kind: &str, id: ArchId) -> Option<&'a str> {
     furnishing.or_else(|| m.object_layer(kind, id))
 }
 
+/// Whether the object `id` of `kind` draws on a locked layer.
+pub(crate) fn on_locked_layer(d: &Drawing, kind: &str, id: ArchId) -> bool {
+    layer_of(&d.arch, kind, id).is_some_and(|layer| locked(d, layer))
+}
+
 fn locked(d: &Drawing, layer: &str) -> bool {
     d.layer(layer).is_some_and(|l| l.locked)
 }
@@ -61,7 +66,7 @@ pub(super) fn with_ceilings<T>(s: &mut Session, f: impl FnOnce(&mut Drawing) -> 
 }
 
 /// The outside walls standing on `level`, and those of them round a closed outline.
-fn outside_walls(m: &ArchModel, level: u32) -> (HashSet<ArchId>, HashSet<ArchId>) {
+pub(crate) fn outside_walls(m: &ArchModel, level: u32) -> (HashSet<ArchId>, HashSet<ArchId>) {
     let standing = m.walls.iter().filter(|w| w.exterior && !w.divider && cadcraft_arch::room::wall_on_level(m, w, level));
     let outline = cadcraft_arch::roof::level_footprint(m, level).into_iter().flat_map(|f| f.edges);
     (standing.map(|w| w.id).collect(), outline.map(|e| e.wall).collect())

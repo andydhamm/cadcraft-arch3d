@@ -59,7 +59,7 @@ pub(crate) fn arraypath(
     if mats.iter().any(|m| !cadcraft_doc::ole_frame_accepts(m)) && crate::cmd::modify::holds_ole_frame(s, &objs, true)? {
         return Err(crate::cmd::modify::ole_refusal());
     }
-    crate::cmd::modify::say_skipped(s, &objs);
+    crate::cmd::modify::say_skipped(s, &objs, true);
     let pairs = crate::cmd::modify::clip_pairs(s, &objs);
     let mut out = Vec::new();
     for m in &mats {

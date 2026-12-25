@@ -33,7 +33,7 @@ fn room_type_long_name(t: RoomType) -> &'static str {
     }
 }
 
-/// One `IfcSpace` per room: the space's body is the room polygon extruded to the ceiling, the
+/// One `IfcSpace` per room: the space's body is the room polygon from its floor to the ceiling, the
 /// long name is the room type, and the areas (interior and standard) are exposed through a
 /// `CADCraft_RoomAreas` property set and a `Qto_SpaceBaseQuantities` element quantity.
 pub(super) fn emit(ctx: &mut Ctx) {
@@ -59,8 +59,9 @@ pub(super) fn emit(ctx: &mut Ctx) {
         // ObjectPlacement, Representation) + IfcSpace (LongName, [Type fields]).
         let placement = ctx.placement_in_storey(slot);
         let params = if has_body {
-            let z0 = room.floor_height.unwrap_or(0.0);
-            let z1 = z0 + room.ceiling_height.unwrap_or(level.ceiling_height);
+            // Both from the level's floor.
+            let z0 = cadcraft_arch::floor::room_offset(room);
+            let z1 = room.ceiling_height.unwrap_or(level.ceiling_height);
             let mut mesh = Mesh::default();
             mesh.material = "space".into();
             mesh.object = room.id;
@@ -257,8 +258,9 @@ mod tests {
         let mut m = room_model();
         m.rooms[0].floor_height = Some(0.5);
         let text = write_model(&m, &Scene3d::build(&m), &IfcOptions::default());
-        // z0 = 0.5, z1 = 0.5 + 2.55 = 3.05
-        assert!(text.contains("3.05"), "ceiling z 3.05 not found: {text}");
+        // From 0.5 to the ceiling, 2.55 above the level's floor.
+        assert!(text.contains(",0.5)") && text.contains(",2.55)"), "{text}");
+        assert!(!text.contains("3.05"), "the ceiling height is not measured from the raised floor: {text}");
     }
 
     #[test]

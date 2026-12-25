@@ -61,7 +61,7 @@ pub fn validate(l: &MoldingLine) -> Result<(), String> {
     Ok(())
 }
 
-/// Resolved run of a molding line at world `level_elevation`.
+/// Resolved run of a molding line measured from a floor at world `level_elevation` ([`line_floor`]).
 pub fn line_run_at(l: &MoldingLine, level_elevation: f64) -> Option<MoldingRun> {
     if validate(l).is_err() {
         return None;
@@ -85,8 +85,12 @@ pub fn line_run_at(l: &MoldingLine, level_elevation: f64) -> Option<MoldingRun> 
 
 /// Resolved run of `l` on `model`'s `l.level`.
 pub fn line_run(model: &ArchModel, l: &MoldingLine) -> Option<MoldingRun> {
-    let level_elevation = model.level(l.level).map_or(0.0, |level| level.elevation);
-    line_run_at(l, level_elevation)
+    line_run_at(l, line_floor(model, l))
+}
+
+/// The floor `l`'s elevation is measured from: the higher of the floors beside its path.
+pub fn line_floor(model: &ArchModel, l: &MoldingLine) -> f64 {
+    crate::floor::level_floor(model, l.level) + crate::floor::offset_beside(model, l.level, &l.points)
 }
 
 fn drop_consecutive_duplicates(mut pts: Vec<Vec2>, closed: bool) -> Vec<Vec2> {

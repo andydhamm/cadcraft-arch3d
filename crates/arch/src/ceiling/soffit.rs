@@ -112,7 +112,9 @@ pub fn soffit_ring(model: &ArchModel, s: &Soffit) -> Option<Vec<Vec2>> {
                 }
                 let Some(dir) = crate::wall::wall_dir(w) else { continue };
                 let angle = dir.y.atan2(dir.x).to_degrees();
-                if (cab.rotation - angle).abs() > 1e-6 && (cab.rotation - (angle + 180.0)).abs() > 1e-6 {
+                // Along the wall, whichever way each of the two runs.
+                let off = (cab.rotation - angle).rem_euclid(180.0);
+                if off.min(180.0 - off) > 1e-6 {
                     continue;
                 }
                 let left = dir.perp();
@@ -181,7 +183,7 @@ pub fn soffit_ring(model: &ArchModel, s: &Soffit) -> Option<Vec<Vec2>> {
 }
 
 /// The bottom (absolute z) of `s`. Over-cabinets: level elevation + max(cabinet
-/// elevation + height). `bottom`: level elevation + bottom. `depth`: min finished
+/// floor + elevation + height). `bottom`: level elevation + bottom. `depth`: min finished
 /// ceiling (over ring vertices and the interior point) minus depth.
 pub fn soffit_bottom(model: &ArchModel, s: &Soffit) -> Option<f64> {
     let level_z = model.levels.get(s.level as usize).map_or(0.0, |l| l.elevation);
@@ -189,7 +191,7 @@ pub fn soffit_bottom(model: &ArchModel, s: &Soffit) -> Option<f64> {
         let mut z_max = f64::NEG_INFINITY;
         for cid in &s.over {
             let cab = model.cabinets.iter().find(|c| c.id == *cid)?;
-            z_max = z_max.max(cab.elevation + cab.height);
+            z_max = z_max.max(crate::floor::cabinet_offset(model, cab) + cab.elevation + cab.height);
         }
         return Some(level_z + z_max);
     }

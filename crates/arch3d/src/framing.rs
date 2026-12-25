@@ -14,6 +14,8 @@ use crate::planar::{PlaneZ, push_between};
 pub(crate) struct PostIn {
     pub post: Post,
     pub level: Level,
+    /// The floor under it, above the level's. The post's height is its top above the level's floor.
+    pub floor: f64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -25,7 +27,7 @@ pub(crate) struct BeamIn {
 }
 
 pub(crate) fn post_input(model: &ArchModel, p: &Post) -> PostIn {
-    PostIn { post: p.clone(), level: crate::level_for(model, p.level) }
+    PostIn { post: p.clone(), level: crate::level_for(model, p.level), floor: cadcraft_arch::floor::offset_at(model, p.level, p.at) }
 }
 
 pub(crate) fn beam_input(model: &ArchModel, b: &Beam) -> BeamIn {
@@ -44,11 +46,12 @@ fn prism(mut mesh: Mesh, level: &Level, ring: &[Vec2], from: f64, height: f64) -
 }
 
 pub(crate) fn post_meshes(i: &PostIn) -> Vec<Mesh> {
-    if i.post.check().is_err() {
+    let height = i.post.height - i.floor;
+    if i.post.check().is_err() || height <= 0.0 {
         return Vec::new();
     }
     let mesh = Mesh::new(&material_of("column", i.post.material.as_deref()), i.post.id);
-    prism(mesh, &i.level, &i.post.outline(), 0.0, i.post.height)
+    prism(mesh, &i.level, &i.post.outline(), i.floor, height)
 }
 
 pub(crate) fn beam_meshes(i: &BeamIn) -> Vec<Mesh> {

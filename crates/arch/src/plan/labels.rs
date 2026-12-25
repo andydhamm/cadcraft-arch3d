@@ -74,12 +74,16 @@ fn room_lines(model: &ArchModel, r: &Room, show: RoomLabelShow) -> Vec<(PlanLabe
     {
         lines.push((PlanLabelKind::RoomCeiling, t, DETAIL_HEIGHT));
     }
+    let floor = crate::floor::room_offset(r);
+    if show.ceiling && usable && floor != 0.0 {
+        lines.push((PlanLabelKind::RoomFloor, format!("Floor {floor:+.2}"), DETAIL_HEIGHT));
+    }
     lines
 }
 
 /// Room labels on `level` (every room when `None`): per room the name (or `r<id>` when
 /// unnamed), area (interior or standard per the room), dimensions and finished ceiling height,
-/// each when its flag is on. The name alone sits at the polygon's vertex average; a block of
+/// each when its flag is on, and with the ceiling a floor height other than 0. The name alone sits at the polygon's vertex average; a block of
 /// several lines is centred on a point inside the room that keeps out of its holes and, with the
 /// ceiling shown, out of its top-level trays (whose own height labels sit at the room's centre).
 pub fn room_labels(model: &ArchModel, level: Option<u32>, show: RoomLabelShow, out: &mut PlanAnnotation) {
