@@ -76,6 +76,8 @@ pub enum ScheduleKind {
     Electrical,
     /// Plumbing, appliance and mechanical fixtures.
     Fixture,
+    /// The sheets of the set: a sheet index.
+    Sheet,
 }
 
 impl ScheduleKind {
@@ -88,6 +90,7 @@ impl ScheduleKind {
             ScheduleKind::Room => "room",
             ScheduleKind::Electrical => "electrical",
             ScheduleKind::Fixture => "fixture",
+            ScheduleKind::Sheet => "sheet",
         }
     }
 
@@ -100,6 +103,7 @@ impl ScheduleKind {
             "room" => Some(ScheduleKind::Room),
             "electrical" => Some(ScheduleKind::Electrical),
             "fixture" => Some(ScheduleKind::Fixture),
+            "sheet" => Some(ScheduleKind::Sheet),
             _ => None,
         }
     }
@@ -802,7 +806,7 @@ mod tests {
     fn the_new_schedule_kinds_round_trip_through_json() {
         assert_eq!(ScheduleKind::Electrical.key(), "electrical");
         assert_eq!(ScheduleKind::Fixture.key(), "fixture");
-        for k in [ScheduleKind::Electrical, ScheduleKind::Fixture] {
+        for k in [ScheduleKind::Electrical, ScheduleKind::Fixture, ScheduleKind::Sheet] {
             assert_eq!(ScheduleKind::from_key(k.key()), Some(k));
         }
         let s = Schedule {

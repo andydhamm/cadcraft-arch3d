@@ -527,7 +527,31 @@ pub fn specs() -> Vec<CommandSpec> {
             .menu(&["Architecture", "Rooms and Levels", "Show Level"])
             .params("{level: name|index|\"all\", keepView?: bool (default false: the plan view of that level becomes active)}")
             .interactive(|_| Ok(Box::new(ShowLevelM))),
+        CommandSpec::new("level.up", "Up One Level", |s, _| step_level(s, true)).menu(&["Architecture", "Rooms and Levels", "Up One Level"]),
+        CommandSpec::new("level.down", "Down One Level", |s, _| step_level(s, false)).menu(&["Architecture", "Rooms and Levels", "Down One Level"]),
     ]
+}
+
+/// The level `level.up` or `level.down` goes to: the next one by height. With every level shown it is the
+/// ground level, the one nearest height 0. `None` at the top, at the bottom and with no levels.
+pub fn next_level(arch: &cadcraft_doc::arch::ArchModel, up: bool) -> Option<u32> {
+    let mut by_height: Vec<_> = arch.levels.iter().collect();
+    by_height.sort_by(|a, b| a.elevation.total_cmp(&b.elevation).then(a.index.cmp(&b.index)));
+    let Some(at) = arch.plan_level.and_then(|shown| by_height.iter().position(|l| l.index == shown)) else {
+        return by_height.iter().min_by(|a, b| a.elevation.abs().total_cmp(&b.elevation.abs())).map(|l| l.index);
+    };
+    let next = if up { at.checked_add(1) } else { at.checked_sub(1) };
+    next.and_then(|i| by_height.get(i)).map(|l| l.index)
+}
+
+fn step_level(s: &mut Session, up: bool) -> Result<Value, EngineError> {
+    match next_level(&s.doc()?.arch, up) {
+        Some(level) => run_level_show(s, &json!({ "level": level })),
+        None => {
+            s.echo(if up { "This is the top level." } else { "This is the bottom level." }.to_string());
+            Ok(json!({ "level": s.doc()?.arch.plan_level }))
+        }
+    }
 }
 
 fn run_level_edit(s: &mut Session, p: &Value) -> Result<Value, crate::EngineError> {
@@ -1827,6 +1851,47 @@ mod tests {
 
         assert_eq!(r["planView"], "Upper B");
         assert_eq!(s.doc().unwrap().arch.active_plan_view.as_deref(), Some("Upper B"));
+    }
+}
+
+#[cfg(test)]
+mod step_tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    #[test]
+    fn up_and_down_go_by_height_and_stop_at_the_ends() {
+        let mut s = Session::new();
+        s.execute("level", &json!({ "above": 0 })).unwrap();
+        s.execute("level", &json!({ "below": 0 })).unwrap();
+        let shown = |s: &Session| {
+            let m = &s.doc().unwrap().arch;
+            m.plan_level.and_then(|i| m.level(i)).map(|l| l.elevation)
+        };
+        s.execute("level.show", &json!({ "level": "all" })).unwrap();
+        s.execute("level.up", &json!({})).unwrap();
+        assert_eq!(shown(&s), Some(0.0), "from every level to the ground level");
+        s.execute("level.up", &json!({})).unwrap();
+        let top = shown(&s).unwrap();
+        assert!(top > 0.0);
+        let before = s.doc().unwrap().clone();
+        s.execute("level.up", &json!({})).unwrap();
+        assert_eq!(shown(&s), Some(top));
+        assert_eq!(s.doc().unwrap().arch, before.arch);
+        s.execute("level.down", &json!({})).unwrap();
+        s.execute("level.down", &json!({})).unwrap();
+        assert!(shown(&s).unwrap() < 0.0);
+        s.execute("level.down", &json!({})).unwrap();
+        assert!(shown(&s).unwrap() < 0.0);
+    }
+
+    #[test]
+    fn a_drawing_without_levels_has_nowhere_to_go() {
+        let mut s = Session::new();
+        s.doc_mut().unwrap().arch.levels.clear();
+        assert_eq!(next_level(&s.doc().unwrap().arch, true), None);
+        assert!(s.execute("level.down", &json!({})).is_ok());
     }
 }
 

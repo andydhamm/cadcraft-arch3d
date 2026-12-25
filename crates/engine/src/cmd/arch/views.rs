@@ -92,6 +92,9 @@ pub fn specs() -> Vec<CommandSpec> {
             .alias(&["elev"])
             .params("{side?: south|north|east|west, look?: [dx,dy], name?, insert?: [x,y], scale?, scope?: [[x0,y0],[x1,y1]], dimensions?: bool, room?: \"r0\"|name, level?: name|index, wall?: \"w5\"}")
             .interactive(|_| Ok(Box::new(ElevationM::default()))),
+        CommandSpec::new("elevations", "All Elevations", run_elevations)
+            .menu(&["Architecture", "Views and Sheets", "All Elevations"])
+            .params("{scale?, dimensions?, depth?} (makes the outside elevations the drawing does not have yet)"),
         CommandSpec::new("section", "Section", run_section)
             .menu(&["Architecture", "Views and Sheets", "Section"])
             .alias(&["sect"])
@@ -311,6 +314,44 @@ fn run_elevation(s: &mut Session, p: &Value) -> Result<Value> {
     };
     common(CMD, p, &mut v)?;
     create(s, CMD, v, &["A-ELEV"])
+}
+
+/// Make the elevation of each side that has none, one above the other below the plan.
+fn run_elevations(s: &mut Session, p: &Value) -> Result<Value> {
+    const CMD: &str = "elevations";
+    let m = &s.doc()?.arch;
+    let corners: Vec<Vec2> = m.walls.iter().flat_map(|w| [w.start, w.end]).filter(|p| p.is_finite()).collect();
+    if corners.is_empty() {
+        return Err(bad(CMD, "there are no walls to look at"));
+    }
+    let left = corners.iter().map(|p| p.x).fold(f64::INFINITY, f64::min);
+    let below = corners.iter().map(|p| p.y).chain(m.views.iter().map(|v| v.insert[1])).fold(f64::INFINITY, f64::min);
+    // Room for the walls, a roof as high as the storeys, and the dimensions.
+    let (lo, hi) = m.levels.iter().fold((0.0f64, 3.0f64), |(lo, hi), l| (lo.min(l.elevation), hi.max(l.elevation + l.ceiling_height)));
+    let step = ((hi - lo) * 2.0 + 3.0).max(15.0);
+    let looks_so = |look: [f64; 2]| {
+        let outside = |v: &&ArchView| v.kind == ViewKind::Elevation && v.room.is_none();
+        m.views.iter().filter(outside).any(|v| (v.look[0] - look[0]).hypot(v.look[1] - look[1]) < 1e-6)
+    };
+    let sides: Vec<&str> = [("south", [0.0, 1.0]), ("east", [-1.0, 0.0]), ("north", [0.0, -1.0]), ("west", [1.0, 0.0])]
+        .into_iter()
+        .filter(|(_, look)| !looks_so(*look))
+        .map(|(side, _)| side)
+        .collect();
+    let mut made = Vec::new();
+    for (i, side) in sides.iter().enumerate() {
+        let mut one = json!({ "side": side, "insert": [left, below - step * (i as f64 + 1.0)] });
+        for key in ["scale", "dimensions", "depth"] {
+            if let Some(v) = present(p, key) {
+                one[key] = v.clone();
+            }
+        }
+        made.push(run_elevation(s, &one)?);
+    }
+    if made.is_empty() {
+        s.echo("The drawing has all four elevations.".to_string());
+    }
+    Ok(json!({ "views": made }))
 }
 
 fn run_section(s: &mut Session, p: &Value) -> Result<Value> {
@@ -684,6 +725,28 @@ pub(crate) fn views_json(arch: &ArchModel) -> Value {
 mod tests {
     use super::*;
     use cadcraft_doc::arch::{ArchId, Corner, NoteAttach, ViewGeometry, ViewLabel, ViewLine, ViewNote, ViewPatternLine};
+
+    #[test]
+    fn all_elevations_makes_the_missing_sides_in_one_undo_step_and_none_twice() {
+        let mut s = Session::new();
+        let run = |s: &mut Session, cmd: &str, p: Value| s.execute(cmd, &p).unwrap_or_else(|e| panic!("{cmd}: {e}"));
+        assert!(s.execute("elevations", &json!({})).is_err(), "nothing to look at");
+        run(&mut s, "wall", json!({ "points": [[2, -20], [12, -20], [12, -8], [2, -8]], "closed": true }));
+        run(&mut s, "elevation", json!({ "side": "north" }));
+        let was = s.doc().unwrap().arch.views.clone();
+        let r = run(&mut s, "elevations", json!({ "scale": 100 }));
+        assert_eq!(r["views"].as_array().unwrap().len(), 3);
+        let views = s.doc().unwrap().arch.views.clone();
+        assert_eq!(views.len(), 4);
+        assert!(views[1..].iter().all(|v| v.insert[1] < -20.0 && v.scale == 100.0), "clear of the plan");
+        let mut names: Vec<_> = views.iter().map(|v| v.name.clone()).collect();
+        names.sort();
+        assert_eq!(names, ["East Elevation", "North Elevation", "South Elevation", "West Elevation"]);
+        run(&mut s, "elevations", json!({}));
+        assert_eq!(s.doc().unwrap().arch.views.len(), 4);
+        run(&mut s, "undo", json!({}));
+        assert_eq!(s.doc().unwrap().arch.views, was);
+    }
 
     #[test]
     fn inspect_views_report_the_new_lists() {

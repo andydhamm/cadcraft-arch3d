@@ -471,6 +471,7 @@ fn default_name(kind: ScheduleKind) -> String {
         ScheduleKind::Room => "Room Finish Schedule".to_string(),
         ScheduleKind::Electrical => "Electrical Schedule".to_string(),
         ScheduleKind::Fixture => "Fixture Schedule".to_string(),
+        ScheduleKind::Sheet => "Sheet Index".to_string(),
     }
 }
 
@@ -487,13 +488,14 @@ fn parse_schedule_id(s: &str) -> Result<ArchId> {
 }
 
 /// The kind keywords of the interactive `schedule` prompt.
-const KINDS: [(&str, ScheduleKind); 6] = [
+const KINDS: [(&str, ScheduleKind); 7] = [
     ("Door", ScheduleKind::Door),
     ("Window", ScheduleKind::Window),
     ("Cabinet", ScheduleKind::Cabinet),
     ("Room", ScheduleKind::Room),
     ("Electrical", ScheduleKind::Electrical),
     ("Fixture", ScheduleKind::Fixture),
+    ("Sheet", ScheduleKind::Sheet),
 ];
 
 /// Interactive `schedule` machine: a keyword picks what is scheduled (default doors), a click
@@ -568,7 +570,7 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("schedule", "Schedule", run_schedule)
             .menu(&["Architecture", "Dimensions and Schedules", "Schedule"])
-            .params("{kind: door|window|cabinet|room|electrical|fixture, columns?: [...], name?: string, at?: [x,y], level?: name|index|all, group?: none|type}")
+            .params("{kind: door|window|cabinet|room|electrical|fixture|sheet, columns?: [...], name?: string, at?: [x,y], level?: name|index|all, group?: none|type}")
             .interactive(|_| Ok(Box::new(ScheduleM::default()))),
         CommandSpec::new("schedule.edit", "Edit Schedule", run_schedule_edit)
             .menu(&["Architecture", "Dimensions and Schedules", "Edit Schedule"])
@@ -608,6 +610,24 @@ mod tests {
         let Some(cadcraft_doc::EntityKind::Table(table)) = preview.first() else { panic!("the tool previewed no table") };
         let Some(row) = table.cells.get(1) else { panic!("the preview table has no header row") };
         row.iter().map(|c| c.text.clone()).collect()
+    }
+
+    #[test]
+    fn a_sheet_index_lists_the_sheets_and_follows_them() {
+        let mut s = Session::new();
+        let mut run = |cmd: &str, p: Value| s.execute(cmd, &p).unwrap_or_else(|e| panic!("{cmd}: {e}"));
+        run("wall", json!({ "points": [[0, 0], [5, 0]] }));
+        run("sheet", json!({ "name": "A1", "number": "A1", "title": "Plans", "views": [] }));
+        run("layout.set", json!({ "name": "Model" }));
+        run("schedule", json!({ "kind": "sheet", "at": [0, -5] }));
+        run("sheet", json!({ "name": "A2", "number": "A2", "title": "Elevations", "views": [] }));
+        run("layout.set", json!({ "name": "Model" }));
+        let d = s.doc().unwrap();
+        let table = schedule_table(d, "sc0").and_then(|h| d.entity(h).cloned()).unwrap();
+        let text = format!("{:?}", table.kind);
+        for want in ["Sheet Index", "A1", "Plans", "A2", "Elevations"] {
+            assert!(text.contains(want), "{want} is not in the table");
+        }
     }
 
     #[test]

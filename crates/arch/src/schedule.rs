@@ -262,6 +262,7 @@ pub fn rows(model: &ArchModel, s: &Schedule) -> Vec<ScheduleRow> {
             ScheduleKind::Room => room_rows(model, s),
             ScheduleKind::Electrical => electrical_rows(model, s),
             ScheduleKind::Fixture => fixture_rows(model, s),
+            ScheduleKind::Sheet => sheet_rows(model, s),
         }
     };
     rows.truncate(cadcraft_doc::arch::MAX_SCHEDULE_ROWS);
@@ -406,6 +407,24 @@ fn room_rows(model: &ArchModel, s: &Schedule) -> Vec<ScheduleRow> {
         rows.push(ScheduleRow { number: room_label(room.id), count: 1, members: vec![room_label(room.id)], cells });
     }
     rows
+}
+
+/// A row for each sheet, in the order of the set. Its count is the views on it; a sheet has no level.
+fn sheet_rows(model: &ArchModel, s: &Schedule) -> Vec<ScheduleRow> {
+    let cell = |sheet: &cadcraft_doc::arch::Sheet, col: &str| match col {
+        "number" => sheet.number.clone(),
+        "title" => sheet.title.clone(),
+        "size" => sheet.size.clone(),
+        "count" => sheet.views.len().to_string(),
+        _ => String::new(),
+    };
+    let row = |sheet: &cadcraft_doc::arch::Sheet| ScheduleRow {
+        number: sheet.number.clone(),
+        count: 1,
+        members: vec![sheet.name.clone()],
+        cells: s.columns.iter().map(|col| cell(sheet, col)).collect(),
+    };
+    model.sheets.iter().map(row).collect()
 }
 
 /// The rows of the electrical devices, one per group of identical ones.
@@ -626,8 +645,8 @@ fn type_rows(model: &ArchModel, s: &Schedule) -> Vec<ScheduleRow> {
         ScheduleKind::Door => door_list(model, s),
         ScheduleKind::Window => window_list(model, s),
         ScheduleKind::Cabinet => cabinet_list(model, s),
-        // Rooms, devices and fixtures have no type mark to group by.
-        ScheduleKind::Room | ScheduleKind::Electrical | ScheduleKind::Fixture => return Vec::new(),
+        // Rooms, devices, fixtures and sheets have no type mark to group by.
+        ScheduleKind::Room | ScheduleKind::Electrical | ScheduleKind::Fixture | ScheduleKind::Sheet => return Vec::new(),
     };
     rows_from_items(items, &s.columns)
 }
@@ -641,6 +660,7 @@ pub fn columns(kind: ScheduleKind) -> &'static [&'static str] {
         ScheduleKind::Room => &["name", "number", "level", "floor", "walls", "ceiling", "area", "ceilingHeight"],
         ScheduleKind::Electrical => &["number", "count", "kind", "style", "gangs", "ports", "height", "level"],
         ScheduleKind::Fixture => &["number", "count", "kind", "width", "depth", "height", "level"],
+        ScheduleKind::Sheet => &["number", "title", "size", "count"],
     }
 }
 
@@ -653,6 +673,7 @@ pub fn default_columns(kind: ScheduleKind) -> &'static [&'static str] {
         ScheduleKind::Room => &["name", "floor", "walls", "ceiling", "area"],
         ScheduleKind::Electrical => &["number", "count", "kind", "style", "gangs", "height"],
         ScheduleKind::Fixture => &["number", "count", "kind", "width", "depth", "height"],
+        ScheduleKind::Sheet => &["number", "title"],
     }
 }
 
@@ -695,6 +716,8 @@ pub fn column_title(key: &str) -> &'static str {
         "type" => "Type",
         "gangs" => "Gangs",
         "ports" => "Ports",
+        "title" => "Title",
+        "size" => "Size",
         _ => "",
     }
 }
