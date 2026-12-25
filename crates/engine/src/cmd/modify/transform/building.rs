@@ -393,7 +393,8 @@ mod tests {
             add(format!("holes {}", r.name), r.holes.clone());
         }
         for s in &m.stairs {
-            add("stair".into(), vec![cadcraft_arch::stair_geom::flight(m, s).unwrap().footprint()]);
+            let parts = cadcraft_arch::stair_layout::stair_parts(m, s).unwrap();
+            add("stair".into(), parts.flights.iter().map(|f| f.footprint().to_vec()).chain([parts.outline()]).collect());
             add("well".into(), vec![s.well.clone()]);
         }
         m.railings.iter().for_each(|r| add("railing".into(), vec![r.path.clone()]));
@@ -705,6 +706,36 @@ mod tests {
         assert!(e.contains("niche"), "{e}");
         let e = s.execute("wall.edit", &json!({ "id": "w0", "thickness": 0.1 })).expect_err("too thin").to_string();
         assert!(e.contains("niche"), "{e}");
+        assert_eq!(arch(&s), was);
+    }
+
+    #[test]
+    fn a_stair_with_a_landing_moves_turns_and_mirrors_with_its_house() {
+        for (shape, turn) in [("l", "left"), ("l", "right"), ("u", "left"), ("u", "right")] {
+            for (cmd, p, m) in [
+                ("rotate", json!({ "base": [3.0, -2.0], "angle": 30.0 }), Mat3::rotate_about(Vec2::new(3.0, -2.0), 30f64.to_radians())),
+                ("mirror", json!({ "p1": [3.0, -2.0], "p2": [4.0, 1.0], "erase": true }), Mat3::mirror(Vec2::new(3.0, -2.0), Vec2::new(4.0, 1.0))),
+            ] {
+                let mut s = house();
+                run(&mut s, "stair.edit", json!({ "id": "s0", "shape": shape, "turn": turn, "split": 6 }));
+                let was = arch(&s);
+                let mut p = p;
+                p["handles"] = json!(all(&was));
+                run(&mut s, cmd, p);
+                assert_went(&was, &arch(&s), &m);
+                assert_went(&arch(&s), &was, &m.inverse().unwrap());
+            }
+        }
+    }
+
+    #[test]
+    fn a_wall_is_not_made_too_low_for_a_door_on_a_raised_floor() {
+        let mut s = house();
+        run(&mut s, "room", json!({ "id": "r0", "floor": 0.3 }));
+        run(&mut s, "room", json!({ "id": "r1", "floor": 0.3 }));
+        let was = arch(&s);
+        let e = s.execute("wall.edit", &json!({ "id": "w8", "height": 2.3 })).expect_err("too low").to_string();
+        assert!(e.contains("door o0"), "{e}");
         assert_eq!(arch(&s), was);
     }
 }

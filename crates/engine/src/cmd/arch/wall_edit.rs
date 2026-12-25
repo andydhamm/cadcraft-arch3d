@@ -37,6 +37,8 @@ pub(crate) fn change_walls<T>(s: &mut Session, moved: Option<(&[ArchId], &Mat3)>
     let before = s.doc()?.arch.clone();
     let mut after = before.clone();
     let out = f(&mut after)?;
+    rooms_follow(&mut after, &before, moved);
+    super::room::guard_doors(&before, &after, "wall")?;
     let outside = |m: &ArchModel, level: u32| -> Vec<Wall> {
         let (ids, _) = outside_walls(m, level);
         m.walls.iter().filter(|w| ids.contains(&w.id)).cloned().collect()
@@ -48,7 +50,6 @@ pub(crate) fn change_walls<T>(s: &mut Session, moved: Option<(&[ArchId], &Mat3)>
     });
     with_ceilings(s, |d| {
         d.arch = after;
-        rooms_follow(&mut d.arch, &before, moved);
         refresh_auto_roofs_on(d, |l| levels.contains(&l));
     })?;
     Ok(out)

@@ -1041,6 +1041,14 @@ pub enum StairTurn {
 }
 
 impl StairTurn {
+    /// The other way.
+    pub fn opposite(self) -> StairTurn {
+        match self {
+            StairTurn::Left => StairTurn::Right,
+            StairTurn::Right => StairTurn::Left,
+        }
+    }
+
     /// The lower-case name commands and replies use.
     pub fn name(self) -> &'static str {
         match self {

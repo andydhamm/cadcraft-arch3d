@@ -401,6 +401,9 @@ impl ArchModel {
             by.outline(&mut s.well);
             if by.mirror {
                 s.turn_radius = if s.turn_radius == 0.0 { 0.0 } else { -s.turn_radius };
+                if s.shape != super::StairShape::Straight {
+                    s.turn = s.turn.opposite();
+                }
                 std::mem::swap(&mut s.rail_left, &mut s.rail_right);
             }
         })?;
