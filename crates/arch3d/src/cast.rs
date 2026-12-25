@@ -1,7 +1,7 @@
 //! The mesh of a cast concrete wall's skin ([`cadcraft_arch::cast`]): plates with round holes on its
 //! faces and free ends, and a lid. One closed solid per plate, all in the mesh `wall-cast`.
 
-use cadcraft_arch::boards::Face;
+use cadcraft_arch::boards::{Face, Patch};
 use cadcraft_arch::cast::{CastWall, Plate, SKIN};
 use cadcraft_doc::arch::ArchId;
 use cadcraft_geom::Vec2;
@@ -19,8 +19,8 @@ pub(crate) fn meshes(id: ArchId, level: f64, cast: &CastWall) -> Vec<Mesh> {
     mesh.level_elevation = level;
     for side in &cast.sides {
         let mut one = Mesh::new("", id);
-        for p in &side.plates {
-            push_plate(&mut one, &side.face, p, side.hole);
+        for p in side.plates.iter().flat_map(|p| one_hole_each(p.clone())) {
+            push_plate(&mut one, &side.face, &p, side.hole);
         }
         let dir = side.face.dir();
         along_axis(&mut one, [dir.x, dir.y, 0.0]);
@@ -30,6 +30,35 @@ pub(crate) fn meshes(id: ArchId, level: f64, cast: &CastWall) -> Vec<Mesh> {
         push_stack(&mut mesh, &[(ring.clone(), *z), (ring.clone(), z + SKIN)], false, false);
     }
     if mesh.indices.is_empty() || !crate::mesh_is_finite(&mesh) { Vec::new() } else { vec![mesh] }
+}
+
+/// `p` cut halfway between its holes until each piece has one at most.
+fn one_hole_each(p: Plate) -> Vec<Plate> {
+    let mut out = Vec::new();
+    let mut todo = vec![p];
+    while let Some(p) = todo.pop() {
+        let Some(first) = p.holes.first().copied() else {
+            out.push(p);
+            continue;
+        };
+        let q = p.patch;
+        let off = |v: &&Vec2| (v.x - first.x).abs().max((v.y - first.y).abs()) > 1e-6;
+        let Some(next) = p.holes.iter().find(off).copied() else {
+            out.push(p);
+            continue;
+        };
+        let mid = first.mid(next);
+        let (low, high): (Patch, Patch) = if (first.x - next.x).abs() > (first.y - next.y).abs() {
+            (Patch { u1: mid.x, ..q }, Patch { u0: mid.x, ..q })
+        } else {
+            (Patch { z1: mid.y, ..q }, Patch { z0: mid.y, ..q })
+        };
+        let within = |r: Patch| p.holes.iter().filter(|h| h.x > r.u0 && h.x < r.u1 && h.y > r.z0 && h.y < r.z1).copied().collect::<Vec<_>>();
+        for r in [low, high] {
+            todo.push(Plate { patch: r, holes: within(r), ..p });
+        }
+    }
+    out
 }
 
 /// The corners of a circle of radius `r` round `c`, clockwise.
@@ -121,7 +150,8 @@ mod tests {
             let cast: Vec<&Mesh> = scene.meshes.iter().filter(|m| m.material.starts_with("wall-cast")).collect();
             assert_eq!(cast.len(), 4);
             for c in &cast {
-                assert!(c.is_manifold() && normals_agree(c) && volume(c) > 0.0, "{form:?}");
+                assert!(c.is_manifold(), "{form:?}");
+                assert!(normals_agree(c) && volume(c) > 0.0, "{form:?}");
                 assert_eq!((crate::object_key(c).kind, c.material.as_str()), (crate::ObjectKind::Wall, "wall-cast:finish:concrete"));
             }
             let b = cast[0].bounds();

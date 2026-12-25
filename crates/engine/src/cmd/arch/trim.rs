@@ -558,10 +558,12 @@ impl Interactive for TrimM {
     }
 }
 
+/// The tool of `command`: what its clicks pick, its styles as keywords, and the one it starts with.
+pub(super) fn tool(command: &'static str, pick: Pick, words: &'static [&'static str], style: &'static str) -> Result<Box<dyn Interactive>> {
+    Ok(Box::new(TrimM { command, pick, words, style, picked: 0 }))
+}
+
 pub fn specs() -> Vec<CommandSpec> {
-    let tool = |command, pick, words, style| {
-        move |_: &mut Session| -> Result<Box<dyn Interactive>> { Ok(Box::new(TrimM { command, pick, words, style, picked: 0 })) }
-    };
     vec![
         CommandSpec::new("wall.trim", "Exterior Trim", run_wall_trim)
             .menu(&["Architecture", "Walls", "Trim and Panelling", "Exterior Trim"])
