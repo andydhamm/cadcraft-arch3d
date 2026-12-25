@@ -1219,12 +1219,14 @@ impl Pane3d {
                     }
                     let mesh_count = scene.meshes.len();
                     let has_content = !scene.meshes.is_empty();
-                    self.base = Some(Arc::new(scene));
-                    self.base_ptr = Some(Arc::as_ptr(self.base.as_ref().unwrap()) as usize);
+                    let scene = Arc::new(scene);
+                    let bounds = scene.bounds;
+                    self.base_ptr = Some(Arc::as_ptr(&scene) as usize);
+                    self.base = Some(scene);
                     self.base_state = Some(base_state);
                     if has_content {
                         if self.auto_fit && self.last_rect.is_some() {
-                            self.auto_fit_scene(self.base.as_ref().unwrap().bounds);
+                            self.auto_fit_scene(bounds);
                         }
                     } else {
                         // The next content, from empty, frames the camera again.
