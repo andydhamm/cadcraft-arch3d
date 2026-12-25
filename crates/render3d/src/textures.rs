@@ -354,7 +354,7 @@ fn normal_levels(scene: &Scene3d, layers: &NormalLayers, i: u32) -> Vec<Vec<u8>>
     let finish = i.checked_sub(1).and_then(|f| Finish::ALL.get(f)).filter(|f| has_relief(**f));
     let image = || {
         let key = i.checked_sub(LAYERS as usize).and_then(|k| layers.keys.get(k))?;
-        scene.image(key).map(|image| texels::resample_to(&image, edge, Texel::Data))
+        scene.image(key).map(|image| texels::resample_normals(&image, edge))
     };
     let base = finish.map(|f| finish_layer(cadcraft_arch3d::texture::normal_map(*f), edge, Texel::Data)).or_else(image);
     texels::mip_chain(base.unwrap_or_else(|| FLAT_NORMAL.repeat((edge * edge) as usize)), edge, Texel::Data)

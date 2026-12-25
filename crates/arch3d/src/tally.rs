@@ -27,6 +27,7 @@ fn kind_name(kind: ObjectKind) -> &'static str {
         ObjectKind::Stair => "stair",
         ObjectKind::Railing => "railing",
         ObjectKind::Terrain => "terrain",
+        ObjectKind::Path => "path",
         ObjectKind::Plant => "plant",
         ObjectKind::Light => "light",
         ObjectKind::Cabinet => "cabinet",

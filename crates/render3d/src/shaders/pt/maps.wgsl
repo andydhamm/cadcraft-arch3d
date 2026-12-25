@@ -84,6 +84,16 @@ fn cut_out(tri: u32, copy: u32, u: f32, v: f32) -> bool {
     return alpha < 0.5;
 }
 
+// The roughness of a surface whose normal map averages to `nt` here, its texels' directions cancelling
+// one another: what they spread is added to what the surface scatters itself (a von Mises-Fisher lobe
+// as wide as the mean is short). A map seen texel by texel is as long as one and changes nothing.
+fn spread_roughness(rough: f32, nt: vec3<f32>, strength: f32) -> f32 {
+    // Stored bytes and blending between like texels shorten a normal by less than this.
+    let r = min(length(nt) + 0.01, 1.0);
+    let spread = 2.0 * (1.0 - r * r) / max(r * (3.0 - r * r), 1.0e-4) * strength * strength;
+    return sqrt(sqrt(min(rough * rough * rough * rough + spread, 1.0)));
+}
+
 // Material `m` of triangle `tri`, the one being shaded, at barycentrics (u, v), with its images in place of their means.
 fn pt_textured(m: Material, tri: u32, u: f32, v: f32) -> Material {
     let t = shaded_tri(tri);
@@ -104,6 +114,10 @@ fn pt_textured(m: Material, tri: u32, u: f32, v: f32) -> Material {
         let texel = textureSampleLevel(map_data, map_samp, uv, map_layer(at + 2u), map_level(t, textureDimensions(map_data).x));
         r.roughness = clamp(ies[at + 7u] * texel.g, 0.0, 1.0);
         r.metallic = clamp(ies[at + 8u] * texel.b, 0.0, 1.0);
+    }
+    if (map_layer(at + 1u) >= 0) {
+        let texel = textureSampleLevel(map_data, map_samp, uv, map_layer(at + 1u), map_level(t, textureDimensions(map_data).x));
+        r.roughness = spread_roughness(r.roughness, texel.xyz * 2.0 - vec3<f32>(1.0), abs(ies[at + 9u]));
     }
     return r;
 }

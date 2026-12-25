@@ -382,3 +382,28 @@ fn painted_ground_shows_its_picture_across_the_site_a_path_and_the_horizon() {
         }
     }
 }
+
+/// Seen from far, bumps too small to see make a surface rougher and not a mirror; a flat map changes nothing.
+#[test]
+fn bumps_too_far_to_see_roughen_the_surface() {
+    let Some(gpu) = crate::gputest::shared_compute() else { return };
+    let bumps = image(64, |x, y| if (x / 2 + y / 2) % 2 == 0 { [218, 128, 218, 255] } else { [37, 128, 218, 255] });
+    let metal = |normal: Option<&str>| MaterialDef {
+        base_color: [0.02, 0.02, 0.02, 1.0],
+        metallic: 1.0,
+        roughness: 0.3,
+        normal_texture: normal.map(String::from),
+        tile: [0.02, 0.02],
+        ..Default::default()
+    };
+    let images = || vec![("bumps:normal", bumps.clone()), ("flat:normal", image(64, |_, _| [128, 128, 255, 255]))];
+    let seen = |normal: Option<&str>| {
+        let s = scene(metal(normal), &images());
+        let shot = shoot(&gpu, &s, above(4.0), &sunlit([0.0, 0.0, 1.0]), 64);
+        shot.light[shot.at([0.0, 0.0, 0.0])][1]
+    };
+    let (none, flat, rough) = (seen(None), seen(Some("flat:normal")), seen(Some("bumps:normal")));
+    assert!((flat / none - 1.0).abs() < 0.02, "a flat map: {flat} for {none}");
+    assert!(rough < 0.5 * none, "bumps: {rough}, and {none} without them");
+    assert!(rough > 0.0);
+}

@@ -353,3 +353,31 @@ fn a_fine_picture_on_far_ground_is_its_mean_and_does_not_flicker() {
         assert!((a / mean - 1.0).abs() < 0.1 && (a - b).abs() / mean < 0.1, "{a} and {b} by a mean of {mean}");
     }
 }
+
+/// Seen from far, bumps too small to see make a surface rougher and not a mirror; a flat map changes nothing.
+#[test]
+fn bumps_too_far_to_see_roughen_the_surface() {
+    let Some(mut r) = renderer() else { return };
+    let bumps = image(64, |x, y| if (x / 2 + y / 2) % 2 == 0 { [218, 128, 218, 255] } else { [37, 128, 218, 255] });
+    let metal = |normal: Option<&str>| MaterialDef {
+        base_color: [0.02, 0.02, 0.02, 1.0],
+        metallic: 1.0,
+        roughness: 0.3,
+        normal_texture: normal.map(String::from),
+        tile: [0.02, 0.02],
+        ..Default::default()
+    };
+    let images = || vec![("bumps:normal", bumps.clone()), ("flat:normal", image(64, |_, _| [128, 128, 255, 255]))];
+    let mut key = 40;
+    let mut seen = |normal: Option<&str>| {
+        key += 1;
+        let s = scene(vec![plate("mat", 1, 1.0, 0.0)], metal(normal), images());
+        let lighting = Lighting { sun: Some(sun(UP)), sun_shadow: false, exposure: 1.0e-5, ..Lighting::default() };
+        let frame = r.lit_frame(&s, key, [0.0, 0.0, 9.0], &lighting, false).expect("a lit frame");
+        Shot::of(&mut r, &s, key, above(4.0), &sun(UP), &RenderOptions { lit: Some(&frame), ..Default::default() }).at([0.0; 3])[1]
+    };
+    let (none, flat, rough) = (seen(None), seen(Some("flat:normal")), seen(Some("bumps:normal")));
+    assert!((flat / none - 1.0).abs() < 0.02, "a flat map: {flat} for {none}");
+    assert!(rough < 0.5 * none, "bumps: {rough}, and {none} without them");
+    assert!(rough > 0.0);
+}

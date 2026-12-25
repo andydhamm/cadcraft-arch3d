@@ -146,6 +146,9 @@ impl Environment {
     }
 }
 
+/// The luminance of the sun's disc (cd/m²): nothing in a sky is brighter, whatever a damaged pixel says.
+const SUN_DISC: f32 = 2.0e9;
+
 /// An environment built from the effective HDRI backdrop (the look's if it is one, else the
 /// model's if it is one): its stored image, intensity, rotation and horizon; visible and
 /// daylight, its texels in nits ([`cadcraft_arch::hdr::reading`]). `None` when neither backdrop is an HDRI or its
@@ -163,7 +166,7 @@ pub fn hdri_environment(model: &ArchModel, look: &Look) -> Option<Environment> {
     };
     let img = model.hdr_images.get(image).filter(|i| i.is_valid())?;
     let nits = cadcraft_arch::hdr::reading(image, img).nits as f32;
-    let rgb: Vec<[f32; 3]> = img.to_rgb().iter().map(|c| [c[0] as f32, c[1] as f32, c[2] as f32].map(|v| v * nits)).collect();
+    let rgb: Vec<[f32; 3]> = img.to_rgb().iter().map(|c| [c[0] as f32, c[1] as f32, c[2] as f32].map(|v| (v * nits).min(SUN_DISC))).collect();
     let mut e = Environment {
         width: img.width,
         height: img.height,

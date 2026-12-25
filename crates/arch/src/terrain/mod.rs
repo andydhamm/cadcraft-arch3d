@@ -8,6 +8,7 @@ pub mod csv;
 pub mod mesh;
 pub mod pad;
 pub mod retaining;
+pub mod stand;
 pub mod surface;
 pub mod volume;
 

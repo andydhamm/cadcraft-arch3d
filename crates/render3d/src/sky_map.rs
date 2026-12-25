@@ -49,9 +49,23 @@ pub(crate) fn levels(env: &Environment) -> Arc<SkyLevels> {
     made
 }
 
+/// Texels of the picture of `env`: its detail's when that is finer.
+fn natural(env: &Environment) -> [u32; 2] {
+    env.detail.as_ref().map(|f| f.size).filter(|s| s[0] > env.width && s[1] > env.height).unwrap_or([env.width, env.height])
+}
+
+/// Bytes the picture of `env` takes with its mips.
+pub(crate) fn bytes(env: &Environment) -> u64 {
+    bytes_of(std::iter::successors(Some(natural(env)), |s| (*s != [1, 1]).then(|| half(*s))))
+}
+
+fn bytes_of(sizes: impl Iterator<Item = [u32; 2]>) -> u64 {
+    sizes.map(|s| u64::from(s[0]) * u64::from(s[1]) * 4).sum()
+}
+
 /// `env`'s texels at the size of its detail picture, which multiplies them.
 fn detailed(env: &Environment) -> Option<([u32; 2], Vec<[f32; 3]>)> {
-    let picture = env.detail.as_ref().filter(|f| f.size[0] > env.width && f.size[1] > env.height)?.decode()?;
+    let picture = env.detail.as_ref().filter(|f| f.size == natural(env) && f.size != [env.width, env.height])?.decode()?;
     let ratios: [f32; 256] = std::array::from_fn(|i| detail_ratio(u8::try_from(i).unwrap_or(128)));
     let ratio = |b: u8| ratios.get(usize::from(b)).copied().unwrap_or(1.0);
     let at = |x: usize, y: usize| env.rgb.get(y * env.width as usize + x).copied().unwrap_or_default();
@@ -72,10 +86,24 @@ fn mix(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
     [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
 }
 
+/// The nits a texel of 1 stands for: the brightest value fits, but not at the cost of the middle of
+/// the sky, which one absurd pixel would push below what a texel can tell from black.
+fn scale_of(texels: &[[f32; 3]]) -> f32 {
+    let mut light: Vec<f32> = texels.iter().map(|c| c.iter().copied().fold(0.0, f32::max)).filter(|v| *v > 0.0).collect();
+    let top = light.iter().copied().fold(0.0f32, f32::max);
+    let at = light.len() / 2;
+    if light.is_empty() {
+        return 1.0;
+    }
+    let (_, middle, _) = light.select_nth_unstable_by(at, f32::total_cmp);
+    (top / TOP).min(*middle * 4096.0).max(f32::MIN_POSITIVE)
+}
+
 fn make(env: &Environment, key: u64) -> SkyLevels {
     let (size, mut texels) = detailed(env).unwrap_or_else(|| ([env.width, env.height], env.rgb.clone()));
-    let top = texels.iter().flatten().copied().fold(0.0f32, f32::max);
-    let scale = if top > 0.0 { top / TOP } else { 1.0 };
+    let scale = scale_of(&texels);
+    // What is past the brightest a texel holds is that bright, in the mips too.
+    texels.iter_mut().flatten().for_each(|v| *v = v.min(TOP * scale));
     let mut levels = Vec::new();
     let mut now = size;
     loop {
@@ -146,7 +174,7 @@ impl SkyTexture {
     fn of(device: &wgpu::Device, queue: &wgpu::Queue, picture: &SkyLevels, max_bytes: u64, less: usize) -> Option<Self> {
         let side = device.limits().max_texture_dimension_2d;
         let sizes: Vec<[u32; 2]> = std::iter::successors(Some(picture.size), |s| Some(half(*s))).take(picture.levels.len()).collect();
-        let bytes = |from: usize| sizes.iter().skip(from).map(|s| u64::from(s[0]) * u64::from(s[1]) * 4).sum::<u64>();
+        let bytes = |from: usize| bytes_of(sizes.iter().skip(from).copied());
         let first = (0..sizes.len()).find(|i| sizes.get(*i).is_some_and(|s| s.iter().all(|s| *s <= side)) && bytes(*i) <= max_bytes)? + less;
         let size = *sizes.get(first)?;
         let mips = (sizes.len() - first) as u32;
@@ -173,7 +201,7 @@ impl SkyTexture {
 
     /// What to say when `env` is finer than this texture.
     pub fn note(&self, env: &Environment) -> Option<String> {
-        let full = env.detail.as_ref().map_or(env.width, |f| f.size[0].max(env.width));
+        let full = natural(env)[0];
         (self.size[0] < full).then(|| format!("the sky is drawn at {} pixels instead of {full} to fit memory", self.size[0]))
     }
 }

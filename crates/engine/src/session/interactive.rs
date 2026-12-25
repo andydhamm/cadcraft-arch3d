@@ -747,7 +747,7 @@ impl Session {
 
     /// The post-command passes, in order, run after every command — by [`Session::execute`] and
     /// when an interactive command finishes — so their edits land in the command's own undo step:
-    /// group membership is pruned, constraints are inferred, purged and re-solved, and
+    /// what stands on the terrain follows it, group membership is pruned, constraints are inferred, purged and re-solved, and
     /// associative dimensions, hatches and room labels follow their sources. A new pass is added here, once.
     ///
     /// `before` is the drawing the command started from; `uid` (when known) is the document it
@@ -758,6 +758,7 @@ impl Session {
         #[cfg(test)]
         crate::guard::tests::panic_if_armed();
         if ok {
+            cmd::arch::furnish::settle(self, before);
             if !self.views_deferred {
                 cmd::arch::views::refresh_views(self);
             }

@@ -54,6 +54,7 @@ pub enum ObjectKind {
     Roof,
     Stair,
     Railing,
+    /// The terrain (`t0`).
     Terrain,
     Plant,
     Light,
@@ -79,6 +80,8 @@ pub enum ObjectKind {
     Backsplash,
     /// Phase 18: a molding line (`ml{n}`).
     MoldingLine,
+    /// A path on the terrain, by its modifier's id (`tm{n}`).
+    Path,
 }
 
 impl ObjectKind {
@@ -92,7 +95,8 @@ impl ObjectKind {
             ObjectKind::Roof => a::roof_label(id),
             ObjectKind::Stair => a::stair_label(id),
             ObjectKind::Railing => a::railing_label(id),
-            ObjectKind::Terrain => a::terrain_label(Some(id.0)),
+            ObjectKind::Terrain => a::terrain_label(None),
+            ObjectKind::Path => a::terrain_label(Some(id.0)),
             ObjectKind::Plant => a::plant_label(id),
             ObjectKind::Light => a::light_label(id),
             ObjectKind::Cabinet => a::cabinet_label(id),
@@ -114,7 +118,9 @@ impl ObjectKind {
     pub fn handle(self, id: ArchId) -> cadcraft_doc::Handle {
         use cadcraft_doc::arch as a;
         match self {
-            ObjectKind::Wall | ObjectKind::Terrain => a::arch_handle(id),
+            ObjectKind::Wall => a::arch_handle(id),
+            ObjectKind::Terrain => a::terrain_handle(None),
+            ObjectKind::Path => a::terrain_handle(Some(id.0)),
             ObjectKind::Opening => a::opening_handle(id),
             ObjectKind::Room => a::room_handle(id),
             ObjectKind::Roof => a::roof_handle(id),
@@ -141,11 +147,14 @@ impl ObjectKind {
     fn from_part(part: &str) -> ObjectKind {
         match part {
             "floor" | "ceiling" | "deck" | "slab" | "ledger" | "joist" | "rim" | "beam" => ObjectKind::Room,
-            "glass" | "frame" | "casing" | "leaf" | "sill" | "header" | "grille" | "sash" | "mullion" | "seat" | "headboard" => ObjectKind::Opening,
+            "glass" | "frame" | "casing" | "leaf" | "sill" | "header" | "grille" | "sash" | "mullion" | "seat" | "headboard" | "hardware" => {
+                ObjectKind::Opening
+            }
             "roof" => ObjectKind::Roof,
             "stair" | "tread" | "riser" | "stringer" | "skirt" => ObjectKind::Stair,
             "railing" | "post" => ObjectKind::Railing,
-            "terrain" | "path" => ObjectKind::Terrain,
+            "terrain" => ObjectKind::Terrain,
+            "path" => ObjectKind::Path,
             "plant" => ObjectKind::Plant,
             "light" => ObjectKind::Light,
             "cabinet" | "counter" | "pull" | "hinge" | "latch" => ObjectKind::Cabinet,
@@ -310,7 +319,7 @@ fn surface_owner(surface: &Surface) -> ObjectKey {
         Surface::Backsplash(b) => (ObjectKind::Backsplash, *b),
         Surface::Electrical(e) => (ObjectKind::Electrical, *e),
         Surface::Terrain => (ObjectKind::Terrain, ArchId(0)),
-        Surface::Path(id) => (ObjectKind::Terrain, ArchId(*id)),
+        Surface::Path(id) => (ObjectKind::Path, ArchId(*id)),
     };
     ObjectKey { kind, id }
 }
@@ -1579,7 +1588,12 @@ fn fnv1a(bytes: &[u8], mut hash: u64) -> u64 {
 fn mesh_digest(mesh: &Mesh) -> u64 {
     let mut hash = fnv1a(mesh.material.as_bytes(), FNV_OFFSET_BASIS);
     hash = fnv1a(&mesh.object.0.to_le_bytes(), hash);
-    hash = fnv1a(&[object_key(mesh).kind as u8], hash);
+    // A path counts as terrain here, as it does in the digests written down so far.
+    let kind = match object_key(mesh).kind {
+        ObjectKind::Path => ObjectKind::Terrain,
+        kind => kind,
+    };
+    hash = fnv1a(&[kind as u8], hash);
     for v in mesh.positions.iter().chain(&mesh.normals).flatten() {
         hash = fnv1a(&v.to_bits().to_le_bytes(), hash);
     }
@@ -1812,8 +1826,8 @@ mod tests {
         let id = ArchId(4);
         assert_eq!(ObjectKind::Wall.label(id), a::wall_label(id));
         assert_eq!(ObjectKind::Wall.handle(id), a::arch_handle(id));
-        assert_eq!(ObjectKind::Terrain.label(id), a::terrain_label(Some(4)));
-        assert_eq!(ObjectKind::Terrain.handle(id), a::arch_handle(id));
+        assert_eq!((ObjectKind::Terrain.label(id), ObjectKind::Terrain.handle(id)), ("t0".into(), a::terrain_handle(None)));
+        assert_eq!((ObjectKind::Path.label(id), ObjectKind::Path.handle(id)), ("tm4".into(), a::terrain_handle(Some(4))));
         assert_eq!(ObjectKind::Opening.handle(id), a::opening_handle(id));
         assert_eq!(ObjectKind::Cabinet.label(id), a::cabinet_label(id));
         assert_eq!(ObjectKind::Cabinet.handle(id), a::cabinet_handle(id));
@@ -1832,6 +1846,8 @@ mod tests {
             ObjectKind::Roof,
             ObjectKind::Stair,
             ObjectKind::Railing,
+            ObjectKind::Terrain,
+            ObjectKind::Path,
             ObjectKind::Plant,
             ObjectKind::Light,
             ObjectKind::Cabinet,

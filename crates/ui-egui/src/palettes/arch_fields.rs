@@ -152,7 +152,7 @@ const DORMER: &[Spec] = &[
 ];
 const MOLDING: &[Spec] =
     &[("elevation", "Elevation", "elevation", Length), ("inset", "Inset", "inset", Length), ("closed", "Closed", "closed", Bool)];
-const FURNISHING: &[Spec] = &[("elevation", "Elevation", "elevation", Length)];
+const FURNISHING: &[Spec] = &[("elevation", "Elevation", "elevation", Length), ("onTerrain", "On the terrain", "onTerrain", Bool)];
 const FURNISHING_FACTS: &[Spec] = &[("name", "Name", "name", Text), ("category", "Category", "category", Text)];
 const PLANT: &[Spec] = &[("species", "Species", "species", Text), ("age", "Age", "age", Number), ("name", "Name", "name", Text)];
 

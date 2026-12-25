@@ -496,7 +496,15 @@ are part of the environment. `{"kind": "sky"}` gives the analytic clear sky that
 8192 pixels may be given (`"file"` or a library item): the drawing keeps a map of 1024 pixels that lights the scene and
 the detail of up to 4096 pixels as an ordinary picture of a few MB, so the clouds behind the model are sharp in the 3D
 view and in the final render. Past the drawing's budget for pictures the detail is halved, and the reply says so.
-Set the backdrop again to give an older drawing the detail. `lightset` stores named
+Set the backdrop again to give an older drawing the detail. In the window, the Backdrop tool's File option asks for the
+picture and its other options are the library's backdrops; `library.local` takes a folder of `.hdr` files into the library.
+
+A `.hdr` file does not say how bright its values are. Where the middle of the sky is near 1, as in almost every file, it is
+taken as a clear day's (2760 cd/m²); a sky of 50 or more is read as cd/m², and so is a chart of a few flat colours. The
+reply's `sky` says which (`relative`, `calibrated`, `chart`, or `given` with `brightness`) and how bright the middle of the sky is. `"brightness"` sets
+that in cd/m² for any file, and `intensity` multiplies it. A dusk picture needs all of it said, since the camera would
+otherwise expose it like a day: `backdrop {"kind": "hdri", "file": "dusk.hdr", "brightness": 60}` with a low, weak sun and
+a dusk's exposure, `render {..., "sun": {"azimuth": 250, "elevation": 2, "intensity": 300}, "exposure": {"ev100": 9}}`. `lightset` stores named
 lighting groups so a camera can say `"lightSet": "Evening"` while the same drawing keeps `"Day"` as its all-off
 reference; a render can also take a temporary `lightSet` without changing the model. For interior scenes, the
 same pattern applies to lineal strips: `lightfixture {"type": "LED strip", "under": [...]}` is a cabinet strip,
@@ -826,7 +834,9 @@ depends on its placement and what you clicked:
 
 `"elevation"` sets the height above the level's floor. In a drawing with a terrain it may be negative, for ground lower
 than the floor. `"onTerrain": true` stands furniture on the ground at the point instead, on top of a path that lies
-there; where there is no terrain the command says so. Parametric plants stand on the ground without it.
+there; where there is no terrain the command says so. It goes on standing there: moved or copied, or with the ground
+changed under it, it takes the new height. `furnishing.edit` takes `onTerrain` too, and a typed `elevation` ends it.
+Parametric plants stand on the ground without it.
 
 Afterwards size, elevation, rotation and materials edit in place, and furnishings move, copy, reflect and centre like
 other objects.

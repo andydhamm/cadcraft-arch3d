@@ -136,6 +136,10 @@ pub struct Furnishing {
     pub rotation: f64,
     /// Bottom above the level's floor.
     pub elevation: f64,
+    /// It stands on the terrain (or a path on it): its elevation follows the ground when it is moved or
+    /// the ground is changed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub on_terrain: bool,
     /// Width x, depth y, height z (local).
     pub size: [f64; 3],
     /// Mirrored left-right.
