@@ -240,6 +240,30 @@ fn draw_order(scene: &Scene3d, camera: &Camera, opts: &RenderOptions, draws: &[D
     DrawOrder { opaque, blended: translucent.into_iter().map(|(draw_index, _)| draw_index).collect() }
 }
 
+/// A scene that could not be uploaded.
+struct Refusal {
+    key: (u64, bool),
+    why: String,
+    /// When to try again and the pause before that; `None` for a scene that is too big for the device.
+    again: Option<(std::time::Instant, Duration)>,
+}
+
+impl Refusal {
+    /// The pauses between tries double from a second to this.
+    const LONGEST: Duration = Duration::from_secs(30);
+
+    /// A refusal for a passing fault, `last` the pause before the try that raised it. The first try
+    /// after the fault waits for nothing but the next frame.
+    fn passing(key: (u64, bool), why: String, last: Option<Duration>) -> Self {
+        let pause = last.map_or(Duration::ZERO, |p| (p * 2).clamp(Duration::from_secs(1), Self::LONGEST));
+        Refusal { key, why, again: Some((std::time::Instant::now() + pause, pause)) }
+    }
+
+    fn is_due(&self) -> bool {
+        self.again.is_some_and(|(at, _)| at <= std::time::Instant::now())
+    }
+}
+
 /// Offscreen renderer that draws a [`Scene3d`] into its own colour + depth targets.
 pub struct Offscreen {
     pub(crate) device: wgpu::Device,
@@ -249,8 +273,8 @@ pub struct Offscreen {
     stride: u64,
     slots: Option<Slots>,
     pub(crate) meshes: Option<((u64, bool), GpuMeshes)>,
-    /// Why the scene of this key and ground is not resident ([`Offscreen::problem`]).
-    refused: Option<((u64, bool), String)>,
+    /// Why the scene of some key and ground is not resident ([`Offscreen::problem`]).
+    refused: Option<Refusal>,
     /// The copies in the scene that is resident.
     copies: Copies,
     /// The triangles sharing a geometry must save ([`Copies::of`]).
@@ -409,12 +433,12 @@ impl Offscreen {
     fn ensure_meshes(&mut self, scene: &Scene3d, scene_key: u64, ground: bool) {
         let key = (scene_key, ground);
         let resident = self.meshes.as_ref().is_some_and(|(k, _)| *k == key);
-        if resident || self.refused.as_ref().is_some_and(|(k, _)| *k == key) {
+        let before = self.refused.take_if(|r| r.key != key || r.is_due());
+        if resident || self.refused.is_some() {
             return;
         }
         // The old scene's memory is free for the new one.
         self.meshes = None;
-        self.refused = None;
         // The texture array follows the scene's texture keys; the draws' layers index into it.
         self.gpu.prepare_textures(&self.device, &self.queue, scene);
         // The ground quad, then the horizon plane (never in `scene.meshes`), are extra draws.
@@ -426,21 +450,31 @@ impl Offscreen {
             m.holes = crate::shadow::Holes::of(&self.device, &self.gpu, &m.draws);
             m
         });
-        let fault = watch.end().map(|f| f.explain(Some(scene)));
-        match (made, fault) {
+        match (made, watch.end()) {
             (Ok(uploaded), None) => {
                 self.meshes = Some((key, uploaded));
                 self.copies = copies;
                 self.uploads += 1;
             }
-            (Err(why), _) | (_, Some(why)) => self.refused = Some((key, why)),
+            // Too big it stays; what else went wrong may have passed.
+            (Err(why), _) => self.refused = Some(Refusal { key, why, again: None }),
+            (_, Some(fault)) => {
+                let last = before.filter(|r| r.key == key).and_then(|r| r.again).map(|(_, pause)| pause);
+                self.refused = Some(Refusal::passing(key, fault.explain(Some(scene)), last));
+            }
         }
+    }
+
+    /// How long until drawing the refused scene again may succeed: the device had no memory for it, which
+    /// can pass. `None` when no scene was refused, or it is too big whatever the device is busy with.
+    pub fn try_again_in(&self) -> Option<Duration> {
+        self.refused.as_ref().and_then(|r| r.again).map(|(at, _)| at.saturating_duration_since(std::time::Instant::now()))
     }
 
     /// Why the last scene is not in the picture, in words: it does not fit the device, or the device
     /// was lost. The picture then holds nothing but the clear colour.
     pub fn problem(&self) -> Option<String> {
-        self.refused.as_ref().map(|(_, why)| why.clone()).or_else(|| crate::faults::lost(&self.device))
+        self.refused.as_ref().map(|r| r.why.clone()).or_else(|| crate::faults::lost(&self.device))
     }
 
     /// How many shadow maps this renderer has built: sun maps ([`Offscreen::build_shadow`]) plus
@@ -1586,3 +1620,22 @@ mod offscreen_behavior_tests {
 #[cfg(test)]
 #[path = "offscreen_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod refusal_tests {
+    use super::*;
+
+    #[test]
+    fn a_passing_fault_is_tried_again_with_longer_and_longer_pauses() {
+        let mut r = Refusal::passing((1, false), "full".into(), None);
+        assert!(r.is_due(), "the next frame tries");
+        let mut pauses = Vec::new();
+        for _ in 0..8 {
+            r = Refusal::passing(r.key, r.why, r.again.map(|(_, p)| p));
+            assert!(!r.is_due());
+            pauses.extend(r.again.map(|(_, p)| p.as_secs()));
+        }
+        assert_eq!(pauses, [1, 2, 4, 8, 16, 30, 30, 30]);
+        assert!(!Refusal { again: None, ..r }.is_due(), "a scene that is too big is not tried again");
+    }
+}

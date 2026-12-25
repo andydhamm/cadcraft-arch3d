@@ -136,6 +136,8 @@ struct FinalUi {
     error: Option<String>,
     /// Why the scene is not in the view (it does not fit the graphics card).
     view_error: Option<String>,
+    /// How long until the view tries the scene again: the card was full, which can pass.
+    view_retry: Option<std::time::Duration>,
     /// The scene key the pane last asked another frame for, to show what `view_error` became.
     view_key: u64,
     /// The view the running render was started for.
@@ -162,6 +164,7 @@ impl Default for FinalUi {
             progress: None,
             error: None,
             view_error: None,
+            view_retry: None,
             view_key: 0,
             started: None,
             done: None,
@@ -2081,6 +2084,10 @@ fn draw_picture(
         if std::mem::replace(&mut f.view_key, key) != key {
             ui.ctx().request_repaint();
         }
+        // A card that was full is asked again after a while, whether anything moves or not.
+        if let Some(pause) = f.view_retry {
+            ui.ctx().request_repaint_after(pause);
+        }
         f.view_error.clone()
     };
     let callback = Pane3dCallback {
@@ -2335,7 +2342,12 @@ impl egui_wgpu::CallbackTrait for Pane3dCallback {
         {
             lighting.exposure = held;
         }
+        let refused = off.problem().is_some();
         let frame = off.lit_frame(&self.scene, self.key, [eye.x, eye.y, eye.z], &lighting, false);
+        // The frame of a scene that fits by now shows it.
+        if refused && off.problem().is_none() {
+            res.drawn = None;
+        }
         // Redraw only when something visible changed; an idle pane costs one textured triangle.
         let state: ViewState = (self.key, (w, h), vp, self.style, lighting, frame.as_ref().map_or(0, |f| f.lights));
         if res.drawn != Some(state.clone()) {
@@ -2357,12 +2369,13 @@ impl egui_wgpu::CallbackTrait for Pane3dCallback {
             res.draws += 1;
         }
         drop(frame);
-        let view_error = off.problem();
+        let (view_error, view_retry) = (off.problem(), off.try_again_in());
 
         // Finalize Render: a view change drops the still and cancels a running render.
         let mut ui_state = lock_final(&self.finalize);
         ui_state.observe(&state);
         ui_state.view_error = view_error;
+        ui_state.view_retry = view_retry;
         if res.final_image.as_ref().is_some_and(|(s, _)| *s != state) {
             res.final_image = None;
         }
