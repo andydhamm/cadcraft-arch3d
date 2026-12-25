@@ -1,7 +1,8 @@
 //! Everything in an [`ArchModel`] that names a level, and keeping it right when one is put in or
 //! taken out.
 
-use super::{ArchId, ArchModel, LevelKind, SheetSource};
+use super::{ArchId, ArchModel, Camera3d, CameraKind, LevelKind, SheetSource};
+use cadcraft_geom::{Vec2, point_in_polygon};
 
 /// What [`ArchModel::remove_level`] did.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -40,7 +41,10 @@ impl ArchModel {
         self.countertops.iter_mut().for_each(|x| f(&mut x.level));
         self.backsplashes.iter_mut().for_each(|x| f(&mut x.level));
         self.molding_lines.iter_mut().for_each(|x| f(&mut x.level));
-        self.cameras.iter_mut().filter_map(|x| x.level.as_mut()).for_each(&mut *f);
+        for c in &mut self.cameras {
+            c.level.iter_mut().for_each(&mut *f);
+            c.saved.iter_mut().filter_map(|s| s.level.as_mut()).for_each(&mut *f);
+        }
         self.views.iter_mut().filter_map(|x| x.level.as_mut()).for_each(&mut *f);
         self.schedules.iter_mut().filter_map(|x| x.level.as_mut()).for_each(&mut *f);
         self.plan_level.iter_mut().for_each(&mut *f);
@@ -70,15 +74,20 @@ impl ArchModel {
 
     /// Remove the level `index` and everything on it, with the stairs that reach or pass it, and
     /// renumber the levels after it. When a floor above the ground goes from under others they
-    /// come down into its place; a basement or a landing leaves the others where they are. A wall
-    /// that rises through the level from below loses that stretch, with the openings in it. The
+    /// come down into its place, landings and cameras in their rooms included; a basement, a landing
+    /// or one of two floors side by side leaves the others where they are. A wall that rises through
+    /// the level from below loses that stretch, with the openings in it. The
     /// last level is replaced by an empty one. `None` when there is no such level.
     pub fn remove_level(&mut self, index: u32) -> Option<GoneWithLevel> {
         let level = self.level(index)?.clone();
-        let next = self.levels.iter().map(|l| l.elevation).filter(|z| *z > level.elevation + 1e-9).min_by(f64::total_cmp);
-        let stacked = level.kind == LevelKind::Floor && level.elevation > -1e-9;
+        // Floors only: a landing part way up to the next floor is no floor to come down from.
+        let floors = || self.levels.iter().filter(|l| l.index != index && l.kind == LevelKind::Floor).map(|l| l.elevation);
+        let next = floors().filter(|z| *z > level.elevation + 1e-9).min_by(f64::total_cmp);
+        let beside = floors().any(|z| (z - level.elevation).abs() <= 1e-9);
+        let stacked = level.kind == LevelKind::Floor && level.elevation > -1e-9 && !beside;
         let lowered = next.filter(|_| stacked).map_or(0.0, |z| z - level.elevation);
         let had = self.object_count();
+        self.move_cameras(index, level.elevation, lowered);
 
         self.shorten_walls(index, lowered);
         let elevation = |m: &Self, i: u32| m.level(i).map_or(f64::NAN, |l| l.elevation);
@@ -134,7 +143,7 @@ impl ArchModel {
     fn shorten_walls(&mut self, index: u32, lowered: f64) {
         let Some(level) = self.level(index).cloned() else { return };
         let z = level.elevation;
-        let end = z + if lowered > 0.0 { lowered } else { level.floor_to_floor() };
+        let end = z + lowered;
         let mut openings = std::mem::take(&mut self.openings);
         let mut walls = std::mem::take(&mut self.walls);
         let below = |base: f64| {
@@ -143,14 +152,31 @@ impl ArchModel {
         };
         for w in walls.iter_mut().filter(|w| w.base_level != index) {
             let (bottom, top) = (w.bottom_z(&self.levels), w.top_z(&self.levels));
-            let Some(last) = w.top_level.and_then(|t| self.level(t)).filter(|_| bottom < z && top > z) else { continue };
-            let new_top = if last.index == index {
-                let Some(now) = below(bottom) else { continue };
-                w.top_level = (now.index != w.base_level).then_some(now.index);
-                now.elevation + now.ceiling_height
-            } else {
-                top - lowered
+            if bottom >= z || top <= z + 1e-9 {
+                continue;
+            }
+            let new_top = match w.top_level.and_then(|t| self.level(t)) {
+                Some(last) if last.index == index => {
+                    let Some(now) = below(bottom) else { continue };
+                    w.top_level = (now.index != w.base_level).then_some(now.index);
+                    now.elevation + now.ceiling_height
+                }
+                // Up to the ceiling of a level that stays where it is.
+                Some(last) if last.elevation < z => top,
+                Some(_) => top - lowered,
+                // A tall wall of its own height.
+                None if lowered > 0.0 => {
+                    if top >= end {
+                        top - lowered
+                    } else {
+                        z
+                    }
+                }
+                None => top,
             };
+            if (new_top - top).abs() < 1e-9 {
+                continue;
+            }
             w.height = new_top - bottom;
             openings.retain_mut(|o| {
                 let middle = bottom + o.sill + o.height / 2.0;
@@ -161,6 +187,31 @@ impl ArchModel {
             });
         }
         (self.walls, self.openings) = (walls, openings);
+    }
+
+    /// The level whose room the eye of a walk-in camera stands in.
+    fn camera_level(&self, c: &Camera3d) -> Option<u32> {
+        let (eye, z) = (c.eye.filter(|_| c.kind == CameraKind::Full)?, c.eye_height?);
+        let under = self.levels.iter().filter(|l| l.elevation <= z + 1e-9).max_by(|a, b| a.elevation.total_cmp(&b.elevation))?;
+        let at = Vec2::new(eye[0], eye[1]);
+        self.rooms.iter().any(|r| r.level == under.index && point_in_polygon(&r.polygon, at)).then_some(under.index)
+    }
+
+    /// Drop the cameras standing in a room of the level `index`, and take those in rooms above it
+    /// down by `lowered`. Cameras outside stay.
+    fn move_cameras(&mut self, index: u32, z: f64, lowered: f64) {
+        let floors: Vec<Option<u32>> = self.cameras.iter().map(|c| self.camera_level(c)).collect();
+        let above: Vec<bool> = floors.iter().map(|f| f.and_then(|f| self.level(f)).is_some_and(|l| l.elevation > z + 1e-9)).collect();
+        for (c, _) in self.cameras.iter_mut().zip(&above).filter(|(_, up)| **up) {
+            for c in [Some(&mut c.eye_height), c.saved.as_mut().map(|s| &mut s.eye_height)].into_iter().flatten().flatten() {
+                *c -= lowered;
+            }
+            for t in [c.target.as_mut(), c.saved.as_mut().and_then(|s| s.target.as_mut())].into_iter().flatten() {
+                t[2] -= lowered;
+            }
+        }
+        let gone: Vec<String> = self.cameras.iter().zip(&floors).filter(|(_, f)| **f == Some(index)).map(|(c, _)| c.name.clone()).collect();
+        gone.iter().for_each(|name| drop(self.remove_camera(name)));
     }
 
     /// Drop what stands on the level `index` and nothing else holds: all but walls, rooms, stairs

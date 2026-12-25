@@ -613,7 +613,8 @@ fn run_level_delete(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
     };
     let level = arch.levels.get(at).cloned().ok_or_else(|| bad(CMD, "there is no level to delete"))?;
     let on = |l: Option<u32>| l == Some(level.index);
-    let shown = arch.plan_level.is_some();
+    // What the plan shows after: the same level as before, or the one below the level that goes.
+    let shown = arch.plan_level.map(|l| if l < level.index { l } else { l.saturating_sub(1) });
     let dims = arch.auto_dims.iter().any(|d| on(Some(d.level)));
     let views: Vec<String> = arch.plan_views.iter().filter(|v| on(v.level)).map(|v| v.name.clone()).collect();
     let schedules: Vec<_> = arch.schedules.iter().filter(|c| on(c.level)).map(|c| cadcraft_doc::arch::schedule_label(c.id)).collect();
@@ -633,7 +634,7 @@ fn run_level_delete(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
         cadcraft_arch::area::refresh_areas(&mut d.arch);
         gone
     })?;
-    if let Some(now) = s.doc()?.arch.plan_level.filter(|_| shown) {
+    if let Some(now) = shown {
         run_level_show(s, &json!({ "level": now }))?;
     }
     s.set_selection(Vec::new());
@@ -1941,6 +1942,51 @@ mod delete_tests {
         assert_eq!(sills, [0.9, 3.6], "the middle window goes and the top one comes down");
         assert_eq!(m.openings[1].offset, 7.0);
         assert_eq!(m.validate(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn the_level_below_is_shown_whichever_tabs_are_open() {
+        let mut s = tower();
+        for l in [0, 2, 1] {
+            run(&mut s, "level.show", json!({ "level": l }));
+        }
+        run(&mut s, "level.delete", json!({}));
+        assert_eq!(arch(&s).plan_level, Some(0));
+        run(&mut s, "level.show", json!({ "level": 1 }));
+        run(&mut s, "level.delete", json!({ "level": 0 }));
+        assert_eq!(arch(&s).plan_level, Some(0), "the shown floor is still shown under its new number");
+    }
+
+    #[test]
+    fn a_landing_neither_sets_the_drop_nor_takes_windows_with_it() {
+        let mut s = Session::new();
+        for (name, z, kind) in [("Two", 2.7, "floor"), ("Three", 5.4, "floor"), ("Half", 4.05, "landing")] {
+            run(&mut s, "level", json!({ "name": name, "elevation": z, "kind": kind }));
+        }
+        run(&mut s, "wall", json!({ "points": [[0, 0], [10, 0]], "level": 0, "topLevel": 2 }));
+        run(&mut s, "wall", json!({ "points": [[0, 5], [10, 5]], "level": 0, "height": 7.0 }));
+        run(&mut s, "window", json!({ "wall": "w0", "offset": 2.0, "width": 1.0, "height": 1.2, "sill": 4.2 }));
+        let was = arch(&s);
+        run(&mut s, "level.delete", json!({ "level": "Half" }));
+        assert_eq!((arch(&s).openings, arch(&s).walls), (was.openings, was.walls), "nothing of the wall went");
+        run(&mut s, "undo", json!({}));
+        run(&mut s, "level.delete", json!({ "level": "Two" }));
+        let m = arch(&s);
+        let z: Vec<_> = m.levels.iter().map(|l| (l.elevation * 100.0).round()).collect();
+        assert_eq!(z, [0.0, 270.0, 135.0], "the top floor comes down a whole floor and the landing with it");
+        assert!((m.walls[1].height - 4.3).abs() < 1e-9, "a tall wall loses the floor's height");
+    }
+
+    #[test]
+    fn cameras_in_rooms_follow_their_floor() {
+        let mut s = tower();
+        for (name, z) in [("low", 1.6), ("mid", 4.3), ("top", 7.0)] {
+            run(&mut s, "camera", json!({ "save": name, "kind": "full", "eye": [5, 4], "eyeHeight": z, "target": [5, 7, z] }));
+        }
+        run(&mut s, "camera", json!({ "save": "out", "kind": "full", "eye": [50, 4], "eyeHeight": 7.0, "target": [5, 4, 3] }));
+        run(&mut s, "level.delete", json!({ "level": 1 }));
+        let heights: Vec<_> = arch(&s).cameras.iter().map(|c| (c.name.clone(), (c.eye_height.unwrap() * 10.0).round())).collect();
+        assert_eq!(heights, [("low".to_string(), 16.0), ("top".to_string(), 43.0), ("out".to_string(), 70.0)]);
     }
 
     #[test]
