@@ -689,6 +689,7 @@ fn run_electrical_delete(s: &mut Session, params: &Value) -> Result<Value> {
         doc.arch.connections.retain(|c| c.from != id);
     }
     doc.arch.electrical.remove(idx);
+    doc.arch.paints.remove(&cadcraft_doc::arch::Surface::Electrical(id).key());
     Ok(json!({ "deleted": electrical_label(id) }))
 }
 

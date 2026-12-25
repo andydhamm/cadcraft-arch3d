@@ -298,6 +298,9 @@ fn run_delete(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(cmd, format!("unknown countertop `{}`", countertop_label(id))));
     }
     let doc = s.doc_mut()?;
+    // The cabinets it held get their automatic counter back, and its backsplash follows that one.
+    let held = doc.arch.countertop(id).and_then(|c| c.cabinets.first().copied());
+    doc.arch.move_backsplashes(cadcraft_doc::arch::CounterRef::Countertop(id), held.map(cadcraft_doc::arch::CounterRef::Cabinet));
     doc.arch.countertops.retain(|c| c.id != id);
     doc.arch.paints.remove(&format!("countertop/{}", countertop_label(id)));
     doc.touch_arch();

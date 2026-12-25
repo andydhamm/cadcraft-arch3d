@@ -4,11 +4,12 @@
 use std::collections::HashSet;
 
 use super::{
-    ARCH_HANDLE_BASE, ArchId, ArchModel, FurnishingHost, OPENING_HANDLE_OFFSET, RailingHost, RoomType, Surface, TERRAIN_HANDLE_OFFSET,
-    is_terrain_handle, terrain_label, wall_label,
+    ARCH_HANDLE_BASE, ArchId, ArchModel, CabinetKind, CounterRef, FurnishingHost, OPENING_HANDLE_OFFSET, RailingHost, RoomType, Surface,
+    TERRAIN_HANDLE_OFFSET, is_terrain_handle, terrain_label, wall_label,
 };
 use crate::Handle;
 use crate::arch as a;
+use cadcraft_geom::Vec2;
 
 /// An architectural object named by its proxy handle.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -85,27 +86,29 @@ fn take<T>(rows: &mut Vec<T>, id: fn(&T) -> ArchId, gone: impl Fn(&T) -> bool) -
 }
 
 impl ArchModel {
-    /// The layer of the object `id` of `kind` (see [`ArchObject::kind`]), empty for a kind whose
-    /// objects name none; `None` when the model has no such object.
+    /// The layer the object `id` of `kind` (see [`ArchObject::kind`]) draws on, empty when the model
+    /// does not say (a furnishing's follows its symbol); `None` when there is no such object.
     pub fn object_layer(&self, kind: &str, id: ArchId) -> Option<&str> {
-        let bare = |found: bool| found.then_some("");
+        let on = |found: bool, layer| found.then_some(layer);
         match kind {
             "wall" => self.wall(id).map(|_| "A-WALL"),
             "opening" => self.opening(id).map(|x| x.layer.as_str()),
-            "room" => bare(self.room(id).is_some()),
-            "roof" => bare(self.roofs.iter().any(|x| x.id == id)),
+            "room" => on(self.room(id).is_some(), "A-ROOM"),
+            "roof" => on(self.roofs.iter().any(|x| x.id == id), "A-ROOF"),
             "stair" => self.stair(id).map(|x| x.layer.as_str()),
             "railing" => self.railings.iter().find(|x| x.id == id).map(|x| x.layer.as_str()),
             "view" => self.views.iter().find(|x| x.id == id).map(|x| x.layer.as_str()),
-            "terrain" => bare(self.terrain.is_some()),
-            "terrain.modifier" => bare(self.terrain.as_ref().is_some_and(|t| t.modifiers.iter().any(|m| m.id == id.0))),
-            "plant" => bare(self.plants.iter().any(|x| x.id == id)),
-            "lightfixture" => bare(self.lights.iter().any(|x| x.id == id)),
-            "cabinet" => bare(self.cabinets.iter().any(|x| x.id == id)),
-            "fixture" => bare(self.fixtures.iter().any(|x| x.id == id)),
-            "furnishing" => bare(self.furnishing(id).is_some()),
-            "electrical" => bare(self.electrical.iter().any(|x| x.id == id)),
-            "connection" => bare(self.connections.iter().any(|x| x.id == id)),
+            "terrain" => on(self.terrain.is_some(), "C-TOPO-BNDY"),
+            "terrain.modifier" => on(self.terrain.as_ref().is_some_and(|t| t.modifiers.iter().any(|m| m.id == id.0)), "C-TOPO-GRAD"),
+            "plant" => on(self.plants.iter().any(|x| x.id == id), "L-PLNT"),
+            "lightfixture" => on(self.lights.iter().any(|x| x.id == id), "E-LITE"),
+            "cabinet" => {
+                self.cabinets.iter().find(|x| x.id == id).map(|x| if x.kind == CabinetKind::Wall { "A-FLOR-CASE-UPPR" } else { "A-FLOR-CASE" })
+            }
+            "fixture" => self.fixtures.iter().find(|x| x.id == id).map(|x| x.kind.layer()),
+            "furnishing" => on(self.furnishing(id).is_some(), ""),
+            "electrical" => self.electrical.iter().find(|x| x.id == id).map(|x| x.kind.layer()),
+            "connection" => on(self.connections.iter().any(|x| x.id == id), "E-LITE"),
             "tray" => self.tray(id).map(|x| x.layer.as_str()),
             "soffit" => self.soffit(id).map(|x| x.layer.as_str()),
             "foundation" => self.foundation(id).map(|x| x.layer.as_str()),
@@ -186,17 +189,51 @@ impl ArchModel {
         !take(&mut self.roofs, |r| r.id, |r| r.id == id).is_empty()
     }
 
-    /// Remove a stair by id, with the railings that follow it and the open-below room over its
-    /// well. Returns true if it was found.
+    /// Remove a stair by id, with the railings that follow it, the open-below room over its well
+    /// and the hole the well cut in the floor there. Returns true if it was found.
     pub fn remove_stair(&mut self, id: ArchId) -> bool {
-        let well = self.stair(id).and_then(|s| s.well_room);
-        if take(&mut self.stairs, |s| s.id, |s| s.id == id).is_empty() {
-            return false;
+        let Some(at) = self.stairs.iter().position(|s| s.id == id) else { return false };
+        let stair = self.stairs.remove(at);
+        let well = stair.well_room;
+        let on_well = |p: &Vec2| stair.well.iter().any(|q| q.dist(*p) < 1e-6);
+        for r in self.rooms.iter_mut().filter(|r| r.level == stair.to_level) {
+            r.holes.retain(|h| h.len() != stair.well.len() || !h.iter().all(on_well));
         }
         self.railings.retain(|r| r.host == RailingHost::Deck || r.follows != Some(id));
         if let Some(room) = well.filter(|r| self.room(*r).is_some_and(|r| r.room_type == RoomType::OpenBelow)) {
             self.remove_room(room);
         }
+        true
+    }
+
+    /// Point the backsplashes that follow the counter `was` at `now`; with none, they go.
+    pub fn move_backsplashes(&mut self, was: CounterRef, now: Option<CounterRef>) {
+        match now {
+            Some(now) => self.backsplashes.iter_mut().filter(|b| b.counter == Some(was)).for_each(|b| b.counter = Some(now)),
+            None => self.backsplashes.retain(|b| b.counter != Some(was)),
+        }
+    }
+
+    /// Remove a cabinet by id, with its paint. Countertops and soffits over it let go of it, and a
+    /// furnishing set in or against it stays where it is, free standing. Its backsplash is the
+    /// caller's to move ([`ArchModel::move_backsplashes`]). Returns true if it was found.
+    pub fn remove_cabinet(&mut self, id: ArchId) -> bool {
+        if take(&mut self.cabinets, |c| c.id, |c| c.id == id).is_empty() {
+            return false;
+        }
+        self.countertops.iter_mut().for_each(|c| c.cabinets.retain(|x| *x != id));
+        self.soffits.iter_mut().for_each(|s| s.over.retain(|x| *x != id));
+        for f in &mut self.furnishings {
+            let gone = match f.host {
+                FurnishingHost::Cabinet { cabinet } => cabinet == id,
+                FurnishingHost::Gap { left, right } => left == id || right == id,
+                _ => false,
+            };
+            if gone {
+                f.host = FurnishingHost::None;
+            }
+        }
+        self.drop_paint(&format!("cabinet/{}", a::cabinet_label(id)));
         true
     }
 
