@@ -46,6 +46,7 @@ pub mod settings_dir;
 pub mod snap;
 pub mod spatial;
 pub mod sysvars;
+pub mod tool_search;
 pub mod ucs;
 pub mod undoctl;
 pub mod units;
