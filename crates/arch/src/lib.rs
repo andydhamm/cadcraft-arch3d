@@ -93,6 +93,7 @@ pub mod stair_well;
 pub mod sun;
 pub mod symbol;
 pub mod terrain;
+pub mod timber;
 pub mod wall;
 
 #[cfg(test)]

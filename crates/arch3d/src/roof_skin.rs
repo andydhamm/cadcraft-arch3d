@@ -114,7 +114,7 @@ pub(crate) fn materials(model: &ArchModel, scene: &mut Scene3d) {
 }
 
 /// The picture a material names: a built-in finish, its bumps, or one the drawing carries.
-fn image_of(model: &ArchModel, key: &str) -> Option<ImageRgba> {
+pub(crate) fn image_of(model: &ArchModel, key: &str) -> Option<ImageRgba> {
     let finish = |t: crate::texture::Texture| {
         let mut image = ImageRgba::default();
         (image.width, image.height, image.rgba) = (t.width, t.height, t.rgba);

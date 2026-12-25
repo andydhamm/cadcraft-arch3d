@@ -47,7 +47,7 @@ pub(crate) fn proxy_ceiling_entities(m: &ArchModel) -> Vec<(String, String, Vec<
         if out.len() >= MAX_CEILING_PROXIES {
             return out;
         }
-        if let Some(mut tags) = closed_polyline(&p.outline()) {
+        for mut tags in p.plan_rings().iter().filter_map(|ring| closed_polyline(ring)) {
             tags.retain(|t| t.code != 6);
             out.push(("LWPOLYLINE".into(), POST_LAYER.into(), tags));
         }

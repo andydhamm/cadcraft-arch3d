@@ -155,8 +155,8 @@ pub(crate) fn node_names(scene: &Scene3d) -> Vec<String> {
                 if i == 0 { format!("wall-{}", m.object) } else { format!("wall-{}-rise", m.object) }
             }
             mat if mat == "soffit-box" || mat.starts_with("soffit-box:") => format!("soffit-sf{}", m.object.0),
-            mat if mat == "column" || mat.starts_with("column:") => format!("post-pt{}", m.object.0),
-            mat if mat == "girder" || mat.starts_with("girder:") => format!("beam-bm{}", m.object.0),
+            mat if mat.starts_with("column") => format!("post-pt{}{}", m.object.0, part_suffix(mat, "column")),
+            mat if mat.starts_with("girder") => format!("beam-bm{}{}", m.object.0, part_suffix(mat, "girder")),
             "foundation" => format!("foundation-fd{}-{}", m.object.0, next_index(&mut foundation_stems, m.object.0)),
             "footing" => format!("footing-fd{}-{}", m.object.0, next_index(&mut foundation_footings, m.object.0)),
             "slab" => format!("slab-r{}", m.object.0),
@@ -225,6 +225,11 @@ pub(crate) fn node_names(scene: &Scene3d) -> Vec<String> {
     names
 }
 
+/// `-pier` for `column-pier:<material>`: the part a post's or a beam's mesh names after `base`.
+fn part_suffix<'a>(material: &'a str, base: &str) -> &'a str {
+    material.strip_prefix(base).and_then(|rest| rest.split(':').next()).unwrap_or("")
+}
+
 /// The running 0-based index of `key`'s next mesh in `counts`.
 fn next_index(counts: &mut HashMap<u32, u32>, key: u32) -> u32 {
     let n = counts.entry(key).or_insert(0);
@@ -239,7 +244,8 @@ const NODE_KEY_SEP: char = '\u{1}';
 /// Whether a mesh of `material` joins the other meshes of its node: a furnishing's parts (`sym:`, its paints) and a
 /// cabinet's pulls (`pull:`, `paint:cabinet/cb<n>/pull`), and (phase 17) the parts of a stair (`stair-…`), of a railing
 /// (`railing-…`) and of one deck-structure kind (`deck-ledger`, `-joist`, `-rim`, `-beam`, `-post`, `-footing`). The
-/// bare legacy `stair` / `railing` and the boards `deck` keep a node per mesh.
+/// bare legacy `stair` / `railing` and the boards `deck` keep a node per mesh. The like parts of one post or beam
+/// (`column-…`, `girder-…`) are one node each too.
 pub(crate) fn shares_a_node(material: &str) -> bool {
     material.starts_with("stair-")
         || material.starts_with("railing-")
@@ -249,6 +255,8 @@ pub(crate) fn shares_a_node(material: &str) -> bool {
         || material.starts_with("paint:furnishing/")
         || (material.starts_with("paint:cabinet/") && material.ends_with("/pull"))
         || material == "light-strip"
+        || material.starts_with("column")
+        || material.starts_with("girder")
 }
 
 fn paint_node_name(material: &str, object: cadcraft_doc::ArchId) -> String {

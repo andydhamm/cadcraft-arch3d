@@ -36,6 +36,7 @@ pub mod roof_shape;
 pub mod roof_trim;
 pub mod sheet;
 pub mod site;
+pub mod timber;
 pub mod transform;
 mod validate;
 pub use autodim::*;
@@ -66,6 +67,7 @@ pub use roof_shape::*;
 pub use roof_trim::*;
 pub use sheet::*;
 pub use site::*;
+pub use timber::*;
 
 /// A stable identifier for an architectural object.
 ///
