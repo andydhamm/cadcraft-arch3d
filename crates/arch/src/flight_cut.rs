@@ -61,6 +61,10 @@ pub fn flight_cuts(model: &ArchModel, wall: &Wall) -> Vec<FlightCut> {
         if !on_level {
             continue;
         }
+        if f.line.is_curved() {
+            curved_cuts(&f, s.id, wall, len, top, &mut out);
+            continue;
+        }
         // The wall's centre line in flight coordinates.
         let (u0, t0) = f.local(wall.start);
         let (u1, t1) = f.local(wall.end);
@@ -99,6 +103,30 @@ pub fn flight_cuts(model: &ArchModel, wall: &Wall) -> Vec<FlightCut> {
         out.push(FlightCut { stair: s.id, top: pts });
     }
     out
+}
+
+/// The cuts of a curved flight: the wall is walked in short steps, one cut for every stretch of it
+/// that lies under the flight.
+fn curved_cuts(f: &stair_geom::Flight, stair: ArchId, wall: &Wall, len: f64, top: f64, out: &mut Vec<FlightCut>) {
+    let steps = (len / 0.05).ceil().clamp(1.0, 4000.0) as usize;
+    let mut run: Vec<Vec2> = Vec::new();
+    let mut finish = |run: &mut Vec<Vec2>| {
+        let pts = std::mem::take(run);
+        if pts.len() >= 2 && pts.iter().any(|p| p.y < top) && out.len() < MAX_CUTS_PER_WALL {
+            out.push(FlightCut { stair, top: pts });
+        }
+    };
+    for i in 0..=steps {
+        let w = len * i as f64 / steps as f64;
+        let (u, t) = f.local(wall.start + (wall.end - wall.start) * (w / len));
+        let v = f.underside_v(u);
+        if u >= -NOSING && u <= f.line.run && t.abs() <= f.width / 2.0 && v.is_finite() {
+            run.push(Vec2::new(w, f.line.base + v.max(MIN_CUT_HEIGHT)));
+        } else {
+            finish(&mut run);
+        }
+    }
+    finish(&mut run);
 }
 
 #[cfg(test)]

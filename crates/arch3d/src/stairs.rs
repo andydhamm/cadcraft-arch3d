@@ -4,7 +4,9 @@
 //! then extruded across the stair width and transformed into world space by the
 //! stored `direction` and `start` point.
 
+use cadcraft_doc::Wall;
 use cadcraft_doc::arch::Stair;
+use cadcraft_doc::arch::curve::{MAX_SWEEP, OvalArc};
 use cadcraft_geom::Vec2;
 
 /// Build a single closed solid for the stair flight.
@@ -13,6 +15,10 @@ use cadcraft_geom::Vec2;
 /// flight coordinates and whose depth spans the full stair width. Returns `None`
 /// when the input is non-finite or degenerate.
 pub fn stair_mesh(s: &Stair, base: f64) -> Option<crate::mesh::Mesh> {
+    if s.turn_radius != 0.0 {
+        let (twin, arc) = curved(s)?;
+        return stair_mesh(&twin, base).map(|m| crate::bend::bend(&arc, None, m));
+    }
     let ring = drop_collinear(&stair_profile(s)?);
     if !base.is_finite() {
         return None;
@@ -40,11 +46,33 @@ pub fn stair_mesh(s: &Stair, base: f64) -> Option<crate::mesh::Mesh> {
     Some(mesh)
 }
 
+/// A curved flight as [`crate::bend`] takes it: the straight twin laid along +x from the origin,
+/// and a curved wall along the flight's centre line to carry it onto. `None` for a straight
+/// flight or an arc that cannot be built.
+pub(crate) fn curved(s: &Stair) -> Option<(Stair, Wall)> {
+    let radius = s.turn_radius;
+    let sweep = s.run / radius;
+    if radius == 0.0 || !sweep.is_finite() || sweep.abs() > MAX_SWEEP || radius.abs() <= s.width / 2.0 {
+        return None;
+    }
+    let center = s.start + Vec2::from_angle(s.direction).perp() * radius;
+    let mut wall = Wall { thickness: s.width, ..Wall::default() };
+    let arc = OvalArc { center, axis: s.start - center, ratio: 1.0, start: 0.0, sweep };
+    if !wall.set_arc(&arc) {
+        return None;
+    }
+    Some((Stair { start: Vec2::ZERO, direction: 0.0, turn_radius: 0.0, ..s.clone() }, wall))
+}
+
 /// Build a landing slab at the top of the flight.
 ///
 /// The slab is a single closed solid in plan, `landing_depth` by `width`, with a
 /// thickness of 0.05 and its top surface at `base + rise`.
 pub fn landing_mesh(s: &Stair, base: f64) -> Option<crate::mesh::Mesh> {
+    if s.turn_radius != 0.0 {
+        let (twin, arc) = curved(s)?;
+        return landing_mesh(&twin, base).map(|m| crate::bend::bend(&arc, None, m));
+    }
     if !stair_valid(s) || !base.is_finite() {
         return None;
     }

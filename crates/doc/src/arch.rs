@@ -1323,6 +1323,15 @@ pub struct Stair {
     /// Plan cut height above the stair's from-level floor (metres).
     #[serde(default = "default_plan_cut", skip_serializing_if = "is_default_plan_cut")]
     pub plan_cut: f64,
+    /// Radius of a curved flight's centre line: positive turns left (counter-clockwise), negative
+    /// right, 0 is a straight flight. The circle is tangent to `direction` at `start`, and
+    /// `tread_depth` and `run` are measured along it.
+    #[serde(default, skip_serializing_if = "is_zero_radius")]
+    pub turn_radius: f64,
+}
+
+fn is_zero_radius(r: &f64) -> bool {
+    *r == 0.0
 }
 
 impl Default for Stair {
@@ -1351,6 +1360,7 @@ impl Default for Stair {
             rail_left: RailSetting::Auto,
             rail_right: RailSetting::Auto,
             plan_cut: DEFAULT_PLAN_CUT,
+            turn_radius: 0.0,
         }
     }
 }
