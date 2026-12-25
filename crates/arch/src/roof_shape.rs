@@ -390,6 +390,33 @@ pub fn curve_through(through: &[[f64; 2]], far: f64, overhang: f64) -> Result<Ro
     if profile.is_valid() { Ok(profile) } else { Err(unusable) }
 }
 
+/// A curve from one edge of a roof to the other.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Span {
+    /// A round arch of this rise.
+    Arc(f64),
+    /// Level at both edges and at the crown, of this rise: an eyebrow.
+    Eyebrow(f64),
+    /// Through these points, `[run, height]` from the first edge, the run stretched to the other edge.
+    Through(Vec<[f64; 2]>),
+}
+
+impl Span {
+    /// The profile across `width` metres.
+    pub fn profile(&self, width: f64) -> Result<RoofProfile, RoofError> {
+        let half = match self {
+            Span::Arc(rise) => arch_profile(width / 2.0, *rise, 0.0)?,
+            Span::Eyebrow(rise) if *rise > NEAR && *rise <= width => wave_profile(width / 2.0, *rise, 0.0),
+            Span::Eyebrow(_) => return Err(RoofError::Shape("the rise of an eyebrow must be above 0 and at most its width")),
+            Span::Through(points) => return curve_through(points, width, 0.0),
+        };
+        let mut points = half.points;
+        let back: Vec<[f64; 2]> = points.iter().rev().skip(1).map(|p| [width - p[0], p[1]]).collect();
+        points.extend(back);
+        Ok(RoofProfile { points, smooth: true })
+    }
+}
+
 /// The part of `ring` where `side` (linear over the plan) is not negative.
 pub(crate) fn clip(ring: &[Vec2], side: impl Fn(Vec2) -> f64) -> Vec<Vec2> {
     let snap = |v: f64| if v.abs() < 1e-9 { 0.0 } else { v };

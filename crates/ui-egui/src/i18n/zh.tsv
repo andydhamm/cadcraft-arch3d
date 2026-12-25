@@ -1802,3 +1802,21 @@ menu	View	视图
 	Look from the left (west)	从左侧（西）查看
 	Look from the right (east)	从右侧（东）查看
 	Top	顶
+	Edit Roof	编辑屋顶
+	Roof at Wall	墙上屋顶形式
+	Enter roof style	输入屋顶样式
+	Enter parapet height, 0 for none	输入女儿墙高度，0 表示没有
+	Enter rise from eave to ridge	输入从檐口到屋脊的高度
+	Enter height above the eave where the slope changes	输入坡度变化处高出檐口的高度
+	Press Enter to rebuild the roof	按 Enter 重建屋顶
+	Roof style	屋顶样式
+	Low wall	低侧墙
+	Fall	排水坡度
+	Parapet height	女儿墙高度
+	Parapet cap	女儿墙压顶
+	Upper pitch rise	上坡坡度
+	Slope changes at	坡度变化高度
+	Rise to ridge	至屋脊高度
+	Roof at this wall	此墙的屋顶形式
+	Roof pitch at this wall	此墙的屋顶坡度
+	Enter height of the curve	输入曲线高度

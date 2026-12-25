@@ -46,7 +46,7 @@ fn wall_param(cmd: &str, model: &ArchModel, p: &Value, key: &str) -> Result<Opti
     id.map(Some).ok_or_else(|| bad(cmd, format!("`{key}`: wall {v} not found")))
 }
 
-fn through(cmd: &str, v: &Value) -> Result<Vec<[f64; 2]>> {
+pub(super) fn through(cmd: &str, v: &Value) -> Result<Vec<[f64; 2]>> {
     let pair = |v: &Value| {
         let [x, z] = v.as_array()?.as_slice() else { return None };
         Some([x.as_f64()?, z.as_f64()?])
