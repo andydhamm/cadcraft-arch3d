@@ -700,8 +700,11 @@ pub(crate) fn finish_reply(reply: &mut serde_json::Value, request: &RenderReques
         m.insert("look".to_string(), describe_look(&request.look));
         m.insert("sunDir".to_string(), request.sun_dir.map_or(Value::Null, |d| json!(d)));
         m.insert("albedo".to_string(), request.albedo.map_or(Value::Null, |a| json!(a)));
-        if let Some(w) = super::backdrop::hdri_warning(&request.drawing.arch, request.look.backdrop.as_ref()) {
-            m.insert("warnings".to_string(), json!([w]));
+        let arch = &request.drawing.arch;
+        let hdri = super::backdrop::hdri_warning(arch, request.look.backdrop.as_ref());
+        let warnings: Vec<String> = hdri.into_iter().chain(cadcraft_arch3d::site::terrain_fault(arch)).collect();
+        if !warnings.is_empty() {
+            m.insert("warnings".to_string(), json!(warnings));
         }
     }
 }
@@ -781,6 +784,25 @@ mod tests {
         assert_eq!(fixed.exposure, Some(0.5));
         let err = parse_path_params(&json!({"exposure": 0.0})).unwrap_err().to_string();
         assert!(err.contains("`exposure` must be \"auto\" or a positive number"), "{err}");
+    }
+
+    #[test]
+    fn a_terrain_that_cannot_be_drawn_is_reported_by_render_and_build3d() {
+        let ring = |points: &[[f64; 2]]| points.iter().map(|p| cadcraft_geom::Vec2::new(p[0], p[1])).collect::<Vec<_>>();
+        let mut s = Session::new();
+        for (boundary, fault) in [(ring(&[[0.0, 0.0], [9.0, 0.0], [9.0, 9.0], [0.0, 9.0]]), false), (ring(&[[0.0, 0.0], [9.0, 0.0]]), true)] {
+            let d = s.doc_mut().unwrap();
+            d.arch.terrain = Some(cadcraft_doc::arch::Terrain { boundary, ..Default::default() });
+            d.touch_arch();
+            let d = s.doc().unwrap();
+            let r = RenderRequest::new(d, None, (8, 8), None, false, SunChoice::Default, "shaded".into(), false, 8, Vec::new());
+            let mut reply = json!({});
+            finish_reply(&mut reply, &r);
+            for reply in [reply, s.execute("build3d", &json!({})).unwrap()] {
+                let w = reply.pointer("/warnings/0").and_then(Value::as_str).unwrap_or_default();
+                assert_eq!(w.starts_with("The terrain is not drawn: "), fault, "{reply}");
+            }
+        }
     }
 
     #[test]
