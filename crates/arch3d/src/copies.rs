@@ -61,6 +61,15 @@ impl Place {
         a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0]) < 0.0
     }
 
+    /// Whether the two differ by a turn, a mirror image and a move alone: what is as long, and meets at
+    /// the same angle, at one is so at the other.
+    pub fn same_size(&self, other: &Place) -> bool {
+        let gram = |p: &Place, i: usize, j: usize| p.0.iter().map(|r| r[i] * r[j]).sum::<f64>();
+        let pairs = [(0, 0), (1, 1), (2, 2), (0, 1), (0, 2), (1, 2)];
+        let most = pairs.map(|(i, j)| gram(self, i, j).abs()).into_iter().fold(0.0, f64::max);
+        pairs.iter().all(|&(i, j)| (gram(self, i, j) - gram(other, i, j)).abs() <= 1e-9 * most)
+    }
+
     /// The rows as a graphics card takes them.
     pub fn rows(&self) -> [[f32; 4]; 3] {
         self.0.map(|r| r.map(|v| v as f32))

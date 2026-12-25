@@ -45,6 +45,8 @@ pub mod unet;
 pub mod warp;
 
 #[cfg(test)]
+mod copies_tests;
+#[cfg(test)]
 pub(crate) mod gputest;
 
 #[cfg(test)]

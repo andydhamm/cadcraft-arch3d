@@ -23,6 +23,7 @@ use crate::pipeline::{
 };
 use crate::shadow::{ShadowMap, ShadowPipelines};
 use crate::types::Scene3d;
+use cadcraft_arch3d::copies::{Copies, WORTH_SHARING};
 use image::ImageEncoder;
 
 /// Background of every render, linear (the sRGB target stores about `(39, 44, 52)`). Dark
@@ -250,6 +251,10 @@ pub struct Offscreen {
     pub(crate) meshes: Option<((u64, bool), GpuMeshes)>,
     /// Why the scene of this key and ground is not resident ([`Offscreen::problem`]).
     refused: Option<((u64, bool), String)>,
+    /// The copies in the scene that is resident.
+    copies: Copies,
+    /// The triangles sharing a geometry must save ([`Copies::of`]).
+    pub(crate) worth_sharing: usize,
     edges: Option<EdgePass>,
     pub(crate) backdrop: Option<BackdropPass>,
     shadowed: Option<ShadowPipelines>,
@@ -347,6 +352,8 @@ impl Offscreen {
             slots: None,
             meshes: None,
             refused: None,
+            copies: Copies::default(),
+            worth_sharing: WORTH_SHARING,
             edges: None,
             backdrop: None,
             shadowed: None,
@@ -414,7 +421,8 @@ impl Offscreen {
         let mut extra: Vec<_> = ground.then(|| crate::shadow::ground_mesh(&scene.bounds)).into_iter().collect();
         extra.extend(scene.horizon.clone());
         let watch = crate::faults::Watch::on(&self.device);
-        let made = upload(&self.device, scene, &extra).map(|mut m| {
+        let copies = Copies::of(scene, self.worth_sharing);
+        let made = upload(&self.device, scene, &extra, &copies).map(|mut m| {
             m.holes = crate::shadow::Holes::of(&self.device, &self.gpu, &m.draws);
             m
         });
@@ -422,6 +430,7 @@ impl Offscreen {
         match (made, fault) {
             (Ok(uploaded), None) => {
                 self.meshes = Some((key, uploaded));
+                self.copies = copies;
                 self.uploads += 1;
             }
             (Err(why), _) | (_, Some(why)) => self.refused = Some((key, why)),
@@ -582,8 +591,7 @@ impl Offscreen {
         if meshes.draws.is_empty() {
             return;
         }
-        pass.set_vertex_buffer(0, meshes.vertex_buffer.slice(..));
-        pass.set_index_buffer(meshes.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+        meshes.bind(&mut pass);
         let order = draw_order(scene, camera, opts, &meshes.draws, eye);
         self.draw_meshes(&mut pass, slots, meshes, opts, &order);
         if with_edges && let Some(edges) = &self.edges {
@@ -709,7 +717,7 @@ impl Offscreen {
                 if l.is_finite() && l > 1e-12 { [(d[0] / l) as f32, (d[1] / l) as f32, (d[2] / l) as f32] } else { [0.0; 3] }
             };
             let silhouettes = matches!(opts.style, Style::Technical);
-            edges.prepare(&self.device, &self.queue, scene, scene_key, vp, edge_color, view_dir, silhouettes);
+            edges.prepare(&self.device, &self.queue, (scene, &self.copies), scene_key, vp, edge_color, view_dir, silhouettes);
         }
         with_edges
     }
@@ -794,7 +802,7 @@ impl Offscreen {
                 let offset = [(i as u64 * self.stride) as u32];
                 pass.set_bind_group(0, &slots.bind_group, &offset);
                 pass.set_bind_group(1, &slots.pbr_bind_group, &offset);
-                pass.draw_indexed(d.first_index..d.first_index + d.index_count, 0, 0..1);
+                meshes.draw(pass, d);
             }
         }
     }

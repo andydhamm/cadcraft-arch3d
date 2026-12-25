@@ -4,6 +4,7 @@ use crate::faults;
 use crate::faults::Filled;
 use crate::textures::{MaterialLayers, SceneLayers, SurfaceLayers};
 use crate::types::{MaterialDef, Mesh, Scene3d};
+use cadcraft_arch3d::copies::{Copies, Place};
 use std::collections::BTreeMap;
 
 /// Depth format used by the 3D viewport.
@@ -478,6 +479,16 @@ pub fn vertex_layout() -> wgpu::VertexBufferLayout<'static> {
     wgpu::VertexBufferLayout { attributes: &ATTRS, array_stride: 32, step_mode: wgpu::VertexStepMode::Vertex }
 }
 
+/// Where a draw's vertices stand: the rows of an affine map to the scene, one for each instance.
+pub fn place_layout() -> wgpu::VertexBufferLayout<'static> {
+    const ATTRS: [wgpu::VertexAttribute; 3] = wgpu::vertex_attr_array![
+        3 => Float32x4,
+        4 => Float32x4,
+        5 => Float32x4,
+    ];
+    wgpu::VertexBufferLayout { attributes: &ATTRS, array_stride: 48, step_mode: wgpu::VertexStepMode::Instance }
+}
+
 /// One indexed draw: a mesh's index range and its albedo.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Draw {
@@ -485,6 +496,8 @@ pub struct Draw {
     pub first_index: u32,
     /// Number of indices (a multiple of three).
     pub index_count: u32,
+    /// Where it stands, a row of [`GpuMeshes::places`]; 0 is the scene's own space.
+    pub place: u32,
     /// Linear albedo from [`material_albedo`].
     pub albedo: [f32; 3],
     /// 0 dielectric … 1 metal, from [`material_pbr`].
@@ -518,6 +531,7 @@ impl Default for Draw {
         Draw {
             first_index: 0,
             index_count: 0,
+            place: 0,
             albedo: [0.75; 3],
             metallic: 0.0,
             roughness: 0.5,
@@ -546,9 +560,11 @@ pub struct GpuMeshes {
     pub vertex_buffer: wgpu::Buffer,
     /// Index buffer: u32 indices.
     pub index_buffer: wgpu::Buffer,
-    /// Total vertex count across all meshes.
+    /// The places of the draws ([`place_layout`]).
+    pub places: wgpu::Buffer,
+    /// Vertices held: those of the copies of one geometry once.
     pub vertex_count: u32,
-    /// Total index count across all meshes.
+    /// Indices held, as `vertex_count`.
     pub index_count: u32,
     /// One draw per non-empty mesh, in scene order.
     pub draws: Vec<Draw>,
@@ -556,18 +572,37 @@ pub struct GpuMeshes {
     pub(crate) holes: Option<crate::shadow::Holes>,
 }
 
+impl GpuMeshes {
+    /// Bind the vertices, places and indices of every draw to `pass`.
+    pub(crate) fn bind(&self, pass: &mut wgpu::RenderPass<'_>) {
+        pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
+        pass.set_vertex_buffer(1, self.places.slice(..));
+        pass.set_index_buffer(self.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+    }
+
+    /// Draw `d`, after [`GpuMeshes::bind`]. WebGL2 knows no first instance, so the place is bound.
+    pub(crate) fn draw(&self, pass: &mut wgpu::RenderPass<'_>, d: &Draw) {
+        let at = u64::from(d.place) * place_layout().array_stride;
+        pass.set_vertex_buffer(1, self.places.slice(at..at + place_layout().array_stride));
+        pass.draw_indexed(d.first_index..d.first_index + d.index_count, 0, 0..1);
+    }
+}
+
 /// [`upload`] of a scene that fits, for tests.
 #[cfg(test)]
 pub fn uploaded(device: &wgpu::Device, scene: &Scene3d) -> GpuMeshes {
-    upload(device, scene, &[]).unwrap()
+    upload(device, scene, &[], &Copies::default()).unwrap()
 }
 
-/// Whether the buffers of `scene` and `extra` fit pieces of `most` bytes each; an error in words when
-/// they do not.
-fn fits(scene: &Scene3d, extra: &[Mesh], most: u64) -> Result<(), String> {
-    let all = || scene.meshes.iter().chain(extra);
-    let vertices = all().map(|m| m.positions.len() as u64).sum::<u64>() * vertex_layout().array_stride;
-    let indices = all().map(|m| m.indices.len() as u64).sum::<u64>() * 4;
+/// Whether the buffers of `scene`, its `copies` shared, and `extra` fit pieces of `most` bytes each; an
+/// error in words when they do not.
+fn fits(scene: &Scene3d, extra: &[Mesh], copies: &Copies, most: u64) -> Result<(), String> {
+    let sum = |of: fn(&Mesh) -> usize| {
+        let own = scene.meshes.iter().enumerate().map(|(i, m)| copies.kept(i, of(m)) as u64);
+        own.sum::<u64>() + extra.iter().map(|m| of(m) as u64).sum::<u64>()
+    };
+    let vertices = sum(|m| m.positions.len()) * vertex_layout().array_stride;
+    let indices = sum(|m| m.indices.len()) * 4;
     let need = vertices.max(indices);
     // An index is 32 bits wide, whatever the card takes.
     let most = most.min(u64::from(u32::MAX));
@@ -576,54 +611,70 @@ fn fits(scene: &Scene3d, extra: &[Mesh], most: u64) -> Result<(), String> {
     }
     let what = if vertices >= indices { "corners" } else { "triangles" };
     let why = format!("its {what} take {} and one piece of its memory holds at most {}", faults::size(need), faults::size(most));
-    Err(faults::too_big(scene, &why, |_, m| m.triangle_count()))
+    Err(faults::too_big(scene, &why, |i, m| copies.kept_triangles(i, m)))
 }
 
-/// Upload the meshes of `scene`, then `extra` (the ground and the horizon), to GPU buffers; an error in
-/// words when they do not fit the device.
+/// The vertices and indices of a scene, packed.
+#[derive(Default)]
+struct Packed {
+    vertices: Vec<f32>,
+    indices: Vec<u32>,
+}
+
+impl Packed {
+    /// Append a mesh; the range of its indices. Triangles that point past its vertices are dropped
+    /// instead of reading another mesh's.
+    fn push(&mut self, positions: &[[f32; 3]], normals: &[[f32; 3]], uvs: &[[f32; 2]], indices: &[u32]) -> (u32, u32) {
+        let base = (self.vertices.len() / 8) as u32;
+        for (i, position) in positions.iter().enumerate() {
+            self.vertices.extend_from_slice(position);
+            self.vertices.extend_from_slice(&normals.get(i).copied().unwrap_or([0.0, 0.0, 1.0]));
+            self.vertices.extend_from_slice(&uvs.get(i).copied().unwrap_or([0.0, 0.0]));
+        }
+        let n = positions.len() as u32;
+        let first = self.indices.len() as u32;
+        for tri in indices.chunks_exact(3).filter(|t| t.iter().all(|&i| i < n)) {
+            self.indices.extend(tri.iter().map(|&i| i + base));
+        }
+        (first, self.indices.len() as u32 - first)
+    }
+}
+
+/// Upload the meshes of `scene`, then `extra` (the ground and the horizon), to GPU buffers, the geometry
+/// `copies` share once; an error in words when they do not fit the device.
 ///
 /// Packs eight `f32`s per vertex (position, normal, UV) with a 32-byte stride.
-pub fn upload(device: &wgpu::Device, scene: &Scene3d, extra: &[Mesh]) -> Result<GpuMeshes, String> {
-    fits(scene, extra, device.limits().max_buffer_size)?;
-    let mut vertices: Vec<f32> = Vec::new();
-    let mut indices: Vec<u32> = Vec::new();
-    let mut vertex_offset: u32 = 0;
+pub fn upload(device: &wgpu::Device, scene: &Scene3d, extra: &[Mesh], copies: &Copies) -> Result<GpuMeshes, String> {
+    fits(scene, extra, copies, device.limits().max_buffer_size)?;
+    let mut packed = Packed::default();
     let mut draws = Vec::new();
+    let mut places = vec![Place::IDENTITY.rows()];
+    places.extend(copies.copies.iter().map(|c| c.place.rows()));
+    let sources: Vec<Vec<(u32, u32)>> =
+        copies.sources.iter().map(|s| s.parts.iter().map(|p| packed.push(&p.positions, &p.normals, &p.uvs, &p.indices)).collect()).collect();
     // The layers the texture array has for this scene (`GpuPipeline::prepare_textures`), and each
     // material's look once (a texture's mean colour is not cheap).
     let layers = SceneLayers::of(scene);
     let surfaces = SurfaceLayers::of(scene);
     let mut looks: BTreeMap<&str, Draw> = BTreeMap::new();
 
-    for mesh in scene.meshes.iter().chain(extra) {
-        for i in 0..mesh.positions.len() {
-            let position = mesh.positions.get(i).copied().unwrap_or([0.0, 0.0, 0.0]);
-            let normal = mesh.normals.get(i).copied().unwrap_or([0.0, 0.0, 1.0]);
-            let uv = mesh.uvs.get(i).copied().unwrap_or([0.0, 0.0]);
-            vertices.extend_from_slice(&position);
-            vertices.extend_from_slice(&normal);
-            vertices.extend_from_slice(&uv);
-        }
-
-        // Drop triangles that point past this mesh's vertices instead of reading another mesh's.
-        let n = mesh.positions.len() as u32;
-        let first_index = indices.len() as u32;
-        for tri in mesh.indices.chunks_exact(3) {
-            if tri.iter().all(|&i| i < n) {
-                indices.extend(tri.iter().map(|&i| i + vertex_offset));
-            }
-        }
-        let index_count = indices.len() as u32 - first_index;
+    for (i, mesh) in scene.meshes.iter().chain(extra).enumerate() {
+        let shared = copies.of_mesh(i).and_then(|(copy, part)| {
+            let range = sources.get(copies.copies.get(copy)?.source)?.get(part)?;
+            Some((*range, copy as u32 + 1))
+        });
+        let ((first_index, index_count), place) =
+            shared.unwrap_or_else(|| (packed.push(&mesh.positions, &mesh.normals, &mesh.uvs, &mesh.indices), 0));
         if index_count > 0 {
             let look = *looks
                 .entry(mesh.material.as_str())
                 .or_insert_with(|| surface_draw(scene, &surfaces, &mesh.material, material_draw(scene, &layers, &mesh.material)));
             let casts_shadow = crate::shadow_atlas::casts_fixture_shadow(&mesh.material);
             let emissive = if mesh.material.eq_ignore_ascii_case("light-lens-lit") { 1.0 } else { 0.0 };
-            draws.push(Draw { first_index, index_count, casts_shadow: casts_shadow && look.casts_shadow, emissive, ..look });
+            draws.push(Draw { first_index, index_count, place, casts_shadow: casts_shadow && look.casts_shadow, emissive, ..look });
         }
-        vertex_offset += n;
     }
+    let Packed { mut vertices, mut indices } = packed;
     let vertex_count = (vertices.len() / 8) as u32;
     let index_count = indices.len() as u32;
     // wgpu refuses zero-sized vertex and index buffers on some backends; an empty scene keeps a
@@ -646,8 +697,13 @@ pub fn upload(device: &wgpu::Device, scene: &Scene3d, extra: &[Mesh]) -> Result<
         contents: bytemuck::cast_slice(&indices),
         usage: wgpu::BufferUsages::INDEX,
     });
+    let places = device.filled(&wgpu::util::BufferInitDescriptor {
+        label: Some("render3d places"),
+        contents: bytemuck::cast_slice(&places),
+        usage: wgpu::BufferUsages::VERTEX,
+    });
 
-    Ok(GpuMeshes { vertex_buffer, index_buffer, vertex_count, index_count, draws, holes: None })
+    Ok(GpuMeshes { vertex_buffer, index_buffer, places, vertex_count, index_count, draws, holes: None })
 }
 
 /// The blending of a mesh pipeline as the tests describe it (only the glass-house one blends).
@@ -746,7 +802,7 @@ fn create_all(device: &wgpu::Device, sample_count: u32) -> Option<Built> {
             vertex: wgpu::VertexState {
                 module: &module,
                 entry_point: Some("vs"),
-                buffers: &[Some(vertex_layout())],
+                buffers: &[Some(vertex_layout()), Some(place_layout())],
                 compilation_options: Default::default(),
             },
             // Two-sided: arch3d's caps and slabs are not all wound outward, and the shader flips

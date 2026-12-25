@@ -133,6 +133,7 @@ impl FinalRender {
         if target.size() != target_size {
             return failed(size, "the render target could not be created");
         }
+        target.worth_sharing = off.worth_sharing;
         target.lit_pipelines = crate::lit::LitPipelines::new(&off.device, &target.gpu);
         if target.lit_pipelines.is_none() {
             return failed(size, "the lit pipelines are not available");

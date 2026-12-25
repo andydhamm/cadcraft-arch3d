@@ -7,7 +7,7 @@
 //! `p10-r3d-lit-pipeline`: [`LitPipelines::new`] (and `shaders/lit.wgsl`).
 
 use crate::lights::{FRAME_UNIFORM_SIZE, LIGHTS_UNIFORM_SIZE};
-use crate::pipeline::{COLOR_FORMAT, DEPTH_FORMAT, GpuPipeline, vertex_layout};
+use crate::pipeline::{COLOR_FORMAT, DEPTH_FORMAT, GpuPipeline, place_layout, vertex_layout};
 use crate::shadow::ShadowMap;
 
 /// How a lit frame shades.
@@ -240,7 +240,7 @@ fn lit_render_pipeline(
             module: shader,
             entry_point: Some("vs"),
             compilation_options: Default::default(),
-            buffers: &[Some(vertex_layout())],
+            buffers: &[Some(vertex_layout()), Some(place_layout())],
         },
         fragment: Some(wgpu::FragmentState { module: shader, entry_point: Some("fs"), compilation_options: Default::default(), targets: &targets }),
         // Two-sided, matching the phase-6 and shadowed main passes.

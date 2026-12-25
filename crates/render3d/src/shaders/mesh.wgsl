@@ -108,12 +108,21 @@ const GLASS_ALPHA: f32 = 0.35;
 struct VIn  { @location(0) pos: vec3<f32>, @location(1) nrm: vec3<f32>, @location(2) uv: vec2<f32> };
 struct VOut { @builtin(position) clip: vec4<f32>, @location(0) nrm: vec3<f32>, @location(1) uv: vec2<f32>, @location(2) wpos: vec3<f32> };
 
-@vertex fn vs(v: VIn) -> VOut {
+// Where the draw stands (pipeline.rs `place_layout`): the rows of a map to the scene.
+struct Place { @location(3) x: vec4<f32>, @location(4) y: vec4<f32>, @location(5) z: vec4<f32> };
+fn standing(at: Place, v: vec3<f32>) -> vec3<f32> {
+    let q = vec4<f32>(v, 1.0);
+    return vec3<f32>(dot(at.x, q), dot(at.y, q), dot(at.z, q));
+}
+
+@vertex fn vs(v: VIn, at: Place) -> VOut {
     var o: VOut;
-    o.clip = u.view_proj * vec4<f32>(v.pos, 1.0);
+    let pos = standing(at, v.pos);
+    o.clip = u.view_proj * vec4<f32>(pos, 1.0);
+    // No shader reads it (arch3d's vertex normals are not trusted): it stays in the mesh's own space.
     o.nrm  = v.nrm;
     o.uv   = v.uv;
-    o.wpos = v.pos;
+    o.wpos = pos;
     return o;
 }
 

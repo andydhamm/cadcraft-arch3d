@@ -3,9 +3,10 @@
 
 use crate::faults::Filled;
 use cadcraft_arch3d::Scene3d;
-use cadcraft_arch3d::edges::{CREASE_DEG, EdgeKind, EdgeSet, scene_edge_set, scene_feature_edges};
+use cadcraft_arch3d::copies::{Copies, Place};
+use cadcraft_arch3d::edges::{CREASE_DEG, EdgeKind, EdgeSet, FeatureEdge, scene_edge_set, scene_feature_edges, shared_edge_sets};
 
-use crate::pipeline::{COLOR_FORMAT, DEPTH_FORMAT, valid_sample_count};
+use crate::pipeline::{COLOR_FORMAT, DEPTH_FORMAT, place_layout, valid_sample_count};
 
 /// WGSL source of the line pipeline.
 pub(crate) const SHADER: &str = include_str!("shaders/line.wgsl");
@@ -38,21 +39,58 @@ pub fn edge_lines(scene: &Scene3d) -> Vec<[f32; 3]> {
     out
 }
 
+/// The two points of each edge.
+fn line_points<'a>(edges: impl IntoIterator<Item = &'a FeatureEdge>) -> Vec<[f32; 3]> {
+    edges.into_iter().flat_map(|e| [e.a, e.b]).map(|p| p.map(|v| v as f32)).collect()
+}
+
 /// Line-list vertices of an [`EdgeSet`]: its fixed edges plus the silhouettes seen along `view_dir`.
 fn set_lines(set: &EdgeSet, view_dir: [f32; 3]) -> Vec<[f32; 3]> {
-    let sil = set.silhouettes(view_dir.map(f64::from));
-    let mut out = Vec::with_capacity(set.fixed.len().saturating_add(sil.len()).saturating_mul(2));
-    for e in set.fixed.iter().chain(sil.iter()) {
-        for p in [e.a, e.b] {
-            out.push([p[0] as f32, p[1] as f32, p[2] as f32]);
-        }
+    line_points(set.fixed.iter().chain(&set.silhouettes(view_dir.map(f64::from))))
+}
+
+/// The silhouettes of `set` at `place`, seen along `view_dir`, as line-list vertices in the scene.
+fn silhouettes_at(set: &EdgeSet, place: &Place, view_dir: [f32; 3]) -> Vec<[f32; 3]> {
+    // Which side of a face looks along a direction is asked where the face was measured.
+    let Some(back) = place.inverse() else { return Vec::new() };
+    let mut seen = set.silhouettes(back.vector(view_dir.map(f64::from)));
+    if *place != Place::IDENTITY {
+        seen.iter_mut().for_each(|e| (e.a, e.b) = (place.point(e.a), place.point(e.b)));
     }
-    out
+    line_points(&seen)
 }
 
 /// Line-list vertices including silhouette edges for the given view direction.
 pub fn edge_lines_with_view(scene: &Scene3d, view_dir: [f32; 3]) -> Vec<[f32; 3]> {
     set_lines(&scene_edge_set(scene, CREASE_DEG), view_dir)
+}
+
+/// Lines on the card, drawn at each of `count` places.
+struct Lines {
+    /// The points (two a line), in as many buffers as the device's largest one makes them.
+    buffers: Vec<(wgpu::Buffer, u32)>,
+    places: wgpu::Buffer,
+    count: u32,
+}
+
+impl Lines {
+    fn new(device: &wgpu::Device, lines: &[[f32; 3]], places: &[Place]) -> Self {
+        let rows: Vec<_> = places.iter().map(Place::rows).collect();
+        let places = device.filled(&wgpu::util::BufferInitDescriptor {
+            label: Some("render3d edge places"),
+            contents: bytemuck::cast_slice(&rows),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        Lines { buffers: line_buffers(device, lines, device.limits().max_buffer_size), places, count: rows.len() as u32 }
+    }
+
+    fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+        pass.set_vertex_buffer(1, self.places.slice(..));
+        for (buffer, points) in &self.buffers {
+            pass.set_vertex_buffer(0, buffer.slice(..));
+            pass.draw(0..*points, 0..self.count);
+        }
+    }
 }
 
 /// `lines` (two points a line) in vertex buffers of at most `most` bytes, each with its point count.
@@ -75,12 +113,10 @@ pub struct EdgePass {
     pipeline: wgpu::RenderPipeline,
     uniform: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
-    /// The scene key and its lines, in as many buffers as the device's largest one makes them.
-    vertices: Option<(u64, Vec<(wgpu::Buffer, u32)>)>,
-    /// The welded edges of the resident scene, keyed by scene key.
-    set: Option<(u64, EdgeSet)>,
-    /// The view direction of the uploaded silhouettes (`None` when none are drawn).
-    uploaded_dir: Option<[f32; 3]>,
+    /// The scene key, the welded edges of its scene and their fixed lines.
+    resident: Option<(u64, Vec<(EdgeSet, Vec<Place>)>, Vec<Lines>)>,
+    /// The silhouettes and the view direction they were found for (`None` when none are drawn).
+    silhouettes: Option<([f32; 3], Lines)>,
 }
 
 impl EdgePass {
@@ -113,7 +149,10 @@ impl EdgePass {
             vertex: wgpu::VertexState {
                 module: &module,
                 entry_point: Some("vs"),
-                buffers: &[Some(wgpu::VertexBufferLayout { array_stride: 12, step_mode: wgpu::VertexStepMode::Vertex, attributes: &attrs })],
+                buffers: &[
+                    Some(wgpu::VertexBufferLayout { array_stride: 12, step_mode: wgpu::VertexStepMode::Vertex, attributes: &attrs }),
+                    Some(place_layout()),
+                ],
                 compilation_options: Default::default(),
             },
             primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::LineList, cull_mode: None, ..Default::default() },
@@ -145,53 +184,48 @@ impl EdgePass {
             layout: &bgl,
             entries: &[wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() }],
         });
-        Some(EdgePass { pipeline, uniform, bind_group, vertices: None, set: None, uploaded_dir: None })
+        Some(EdgePass { pipeline, uniform, bind_group, resident: None, silhouettes: None })
     }
 
-    /// Upload the edge lines of `scene` unless `scene_key` (and, with `silhouettes`, the view direction) is
-    /// already resident, and write the uniform for this frame. The scene is welded once per key; a moving
-    /// view only re-classifies the smooth edges.
+    /// Upload the edge lines of `scene` (its `copies` once) unless `scene_key` is already resident, with
+    /// `silhouettes` those seen along `view_dir` unless they are, and write the uniform for this frame.
+    /// The scene is welded once per key; a moving view only re-classifies the smooth edges.
     #[allow(clippy::too_many_arguments)]
     pub fn prepare(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        scene: &Scene3d,
+        (scene, copies): (&Scene3d, &Copies),
         scene_key: u64,
         view_proj: [[f32; 4]; 4],
         color: [f32; 4],
         view_dir: [f32; 3],
         silhouettes: bool,
     ) {
-        let key_changed = self.vertices.as_ref().is_none_or(|(k, _)| *k != scene_key);
-        let dir = silhouettes.then_some(view_dir);
-        let dir_moved = match (dir, self.uploaded_dir) {
-            (Some(a), Some(b)) => a.iter().zip(b.iter()).any(|(x, y)| (x - y).abs() > 1e-4),
-            (a, b) => a.is_some() != b.is_some(),
-        };
-        if key_changed || dir_moved {
-            if self.set.as_ref().is_none_or(|(k, _)| *k != scene_key) {
-                self.set = Some((scene_key, scene_edge_set(scene, CREASE_DEG)));
-            }
-            let lines = match &self.set {
-                Some((_, set)) => set_lines(set, dir.unwrap_or([0.0; 3])),
-                None => Vec::new(),
-            };
-            self.vertices = Some((scene_key, line_buffers(device, &lines, device.limits().max_buffer_size)));
-            self.uploaded_dir = dir;
+        if self.resident.as_ref().is_none_or(|(k, ..)| *k != scene_key) {
+            let mut sets = shared_edge_sets(scene, CREASE_DEG, copies);
+            let mut fixed = |(set, places): &mut (EdgeSet, Vec<Place>)| Lines::new(device, &line_points(&std::mem::take(&mut set.fixed)), places);
+            let fixed = sets.iter_mut().map(&mut fixed).collect();
+            self.resident = Some((scene_key, sets, fixed));
+            self.silhouettes = None;
+        }
+        let near = |a: &[f32; 3], b: &[f32; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() <= 1e-4);
+        if !silhouettes {
+            self.silhouettes = None;
+        } else if self.silhouettes.as_ref().is_none_or(|(d, _)| !near(d, &view_dir)) {
+            let sets = self.resident.iter().flat_map(|(_, sets, _)| sets);
+            let seen: Vec<_> = sets.flat_map(|(set, places)| places.iter().flat_map(|p| silhouettes_at(set, p, view_dir))).collect();
+            self.silhouettes = Some((view_dir, Lines::new(device, &seen, &[Place::IDENTITY])));
         }
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&LineUniform { view_proj, color }));
     }
 
     /// Draw the resident lines into `pass` (which must match the sample count and depth format).
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
-        let Some((_, buffers)) = &self.vertices else { return };
+        let Some((_, _, fixed)) = &self.resident else { return };
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.bind_group, &[]);
-        for (buffer, count) in buffers {
-            pass.set_vertex_buffer(0, buffer.slice(..));
-            pass.draw(0..*count, 0..1);
-        }
+        fixed.iter().chain(self.silhouettes.as_ref().map(|(_, lines)| lines)).for_each(|lines| lines.draw(pass));
     }
 }
 

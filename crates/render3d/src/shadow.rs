@@ -7,7 +7,7 @@
 //! `textureSampleCompareLevel`, because GLSL ES 3.00 (WebGL2) cannot load a depth texture.
 
 use crate::faults::Filled;
-use crate::pipeline::{DEPTH_FORMAT, Draw, GpuMeshes, GpuPipeline, vertex_layout};
+use crate::pipeline::{DEPTH_FORMAT, Draw, GpuMeshes, GpuPipeline, place_layout, vertex_layout};
 use crate::types::{ArchId, Bounds3, Mesh};
 
 /// Edge length of the shadow map in texels.
@@ -26,7 +26,14 @@ pub const GROUND_OBJECT: ArchId = ArchId(u32::MAX);
 pub(crate) const DEPTH_SHADER: &str = "
 struct Light { vp: mat4x4<f32> };
 @group(0) @binding(0) var<uniform> light: Light;
-@vertex fn vs(@location(0) pos: vec3<f32>) -> @builtin(position) vec4<f32> {
+// Where the draw stands (pipeline.rs `place_layout`): the rows of a map to the scene.
+struct Place { @location(3) x: vec4<f32>, @location(4) y: vec4<f32>, @location(5) z: vec4<f32> };
+fn standing(at: Place, v: vec3<f32>) -> vec3<f32> {
+    let q = vec4<f32>(v, 1.0);
+    return vec3<f32>(dot(at.x, q), dot(at.y, q), dot(at.z, q));
+}
+@vertex fn vs(@location(0) own: vec3<f32>, at: Place) -> @builtin(position) vec4<f32> {
+    let pos = standing(at, own);
     return light.vp * vec4<f32>(pos, 1.0);
 }
 ";
@@ -37,7 +44,14 @@ pub(crate) const DEPTH_CLIP_SHADER: &str = "
 struct Light { vp: mat4x4<f32>, clip_min: vec4<f32>, clip_max: vec4<f32> };
 @group(0) @binding(0) var<uniform> light: Light;
 struct VOut { @builtin(position) pos: vec4<f32>, @location(0) wpos: vec3<f32> };
-@vertex fn vs(@location(0) pos: vec3<f32>) -> VOut {
+// Where the draw stands (pipeline.rs `place_layout`): the rows of a map to the scene.
+struct Place { @location(3) x: vec4<f32>, @location(4) y: vec4<f32>, @location(5) z: vec4<f32> };
+fn standing(at: Place, v: vec3<f32>) -> vec3<f32> {
+    let q = vec4<f32>(v, 1.0);
+    return vec3<f32>(dot(at.x, q), dot(at.y, q), dot(at.z, q));
+}
+@vertex fn vs(@location(0) own: vec3<f32>, at: Place) -> VOut {
+    let pos = standing(at, own);
     var o: VOut;
     o.pos = light.vp * vec4<f32>(pos, 1.0);
     o.wpos = pos;
@@ -61,7 +75,14 @@ struct Holes { place: vec4<f32> };
 @group(1) @binding(1) var mat_samp: sampler;
 @group(2) @binding(0) var<uniform> holes: Holes;
 struct VOut { @builtin(position) pos: vec4<f32>, @location(0) wpos: vec3<f32>, @location(1) uv: vec2<f32> };
-@vertex fn vs(@location(0) pos: vec3<f32>, @location(2) uv: vec2<f32>) -> VOut {
+// Where the draw stands (pipeline.rs `place_layout`): the rows of a map to the scene.
+struct Place { @location(3) x: vec4<f32>, @location(4) y: vec4<f32>, @location(5) z: vec4<f32> };
+fn standing(at: Place, v: vec3<f32>) -> vec3<f32> {
+    let q = vec4<f32>(v, 1.0);
+    return vec3<f32>(dot(at.x, q), dot(at.y, q), dot(at.z, q));
+}
+@vertex fn vs(@location(0) own: vec3<f32>, at: Place, @location(2) uv: vec2<f32>) -> VOut {
+    let pos = standing(at, own);
     var o: VOut;
     o.pos = light.vp * vec4<f32>(pos, 1.0);
     o.wpos = pos;
@@ -191,18 +212,17 @@ pub(crate) fn draw_casters(
     }
     pass.set_pipeline(&depth.pipeline);
     pass.set_bind_group(0, group, &[]);
-    pass.set_vertex_buffer(0, meshes.vertex_buffer.slice(..));
-    pass.set_index_buffer(meshes.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+    meshes.bind(pass);
     let with_holes = depth.holes.as_ref().zip(meshes.holes.as_ref());
     for d in meshes.draws.iter().filter(|d| casts(d) && !(d.cutout && with_holes.is_some())) {
-        pass.draw_indexed(d.first_index..d.first_index + d.index_count, 0, 0..1);
+        meshes.draw(pass, d);
     }
     let Some((pipeline, holes)) = with_holes else { return };
     pass.set_pipeline(pipeline);
     pass.set_bind_group(1, &holes.textures, &[]);
     for (i, d) in (0u32..).zip(meshes.draws.iter().filter(|d| d.cutout)).filter(|(_, d)| casts(d)) {
         pass.set_bind_group(2, &holes.places, &[i * holes.stride]);
-        pass.draw_indexed(d.first_index..d.first_index + d.index_count, 0, 0..1);
+        meshes.draw(pass, d);
     }
 }
 
@@ -250,7 +270,7 @@ fn depth_pipeline(
         vertex: wgpu::VertexState {
             module: &module,
             entry_point: Some("vs"),
-            buffers: &[Some(vertex_layout())],
+            buffers: &[Some(vertex_layout()), Some(place_layout())],
             compilation_options: Default::default(),
         },
         // No culling: arch3d's winding is not consistent, and front faces must cast too.
@@ -409,7 +429,7 @@ impl ShadowPipelines {
                 vertex: wgpu::VertexState {
                     module: &module,
                     entry_point: Some("vs"),
-                    buffers: &[Some(vertex_layout())],
+                    buffers: &[Some(vertex_layout()), Some(place_layout())],
                     compilation_options: Default::default(),
                 },
                 primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleList, cull_mode: None, ..Default::default() },
