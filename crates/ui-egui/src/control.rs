@@ -284,7 +284,11 @@ const METHODS: &[(&str, &str, &str)] = &[
     ),
     ("engine.execute", "{command, params}", "Run any command with JSON parameters. Never opens a dialog."),
     ("engine.commands", "", "Every command: id, label, menu path, shortcut, aliases, params doc, enabled."),
-    ("drawing.inspect", "{entities?, limit?}", "Drawing summary and entities with handles and geometry."),
+    (
+        "drawing.inspect",
+        "{entities?, layers?, linetypes?, textStyles?, dimStyles?, blocks?, layouts?, limit?}",
+        "Drawing summary; entities and each full list only when asked.",
+    ),
     (
         "ui.inspect",
         "",

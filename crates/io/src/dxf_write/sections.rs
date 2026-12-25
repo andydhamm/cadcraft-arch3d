@@ -1555,7 +1555,6 @@ fn annotative_dimension_blocks(
     Some(names)
 }
 
-/// The dimensions' anonymous blocks, and the blocks of each annotative dimension by scale (from
 /// The scales annotative text, MText and dimensions support that the drawing's scale list lacks
 /// (each context names its SCALE object, so they are added to the list written).
 fn missing_anno_scales(d: &Drawing, all_spaces: &[&EntityStore]) -> Vec<cadcraft_doc::AnnoScale> {
@@ -1594,7 +1593,8 @@ fn plan_anno_contexts(
     }
 }
 
-/// AutoCAD 2008, the 2007 format: `contexts`).
+/// The dimensions' anonymous blocks, and the blocks of each annotative dimension by scale when
+/// annotation scale contexts are written (AutoCAD 2008, the 2007 format).
 fn dimension_block_definitions(
     d: &Drawing,
     all_spaces: &[&EntityStore],
@@ -2078,9 +2078,6 @@ pub(super) fn tags_kept_for(
     let layout_dict = w.h();
     let table_style_dict = w.h();
     let mut xrecords = app_xrecords(d, contexts, old_visual_styles, version, &mut w, &mut cx);
-    // Only a file that holds the styles all the same says where they came from (an autosave).
-    let older_styles = old_visual_styles && version >= Version::R2013 && d.foreign.older_styles;
-    xrecords.extend(older_styles.then(|| (dxf_ext::OLDER_STYLES_KEY.into(), w.h(), vec!["1".into()])));
     // The annotation scale list: the ACAD_SCALELIST dictionary of SCALE objects.
     let scale_dict = w.h();
     // Only a drawing that holds WIPEOUTFRAME (set, or read from a file) gets the object. The DXF
