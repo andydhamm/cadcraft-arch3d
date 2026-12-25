@@ -691,9 +691,9 @@ mod tests {
         assert_eq!(opening_offset(&m, wall(&m, 0), &window), 0.0);
         // Too high for the wall: the door goes up only as far as it fits, and is reported.
         m.rooms[0].floor_height = Some(1.0);
-        assert_eq!(door_without_headroom(&m), Some(ArchId(0)));
+        assert_eq!(doors_over_walls(&m), [ArchId(0)]);
         assert!(door(&m) < 0.4 && door(&m) >= 0.0);
-        assert_eq!(door_without_headroom(&two_rooms(Some(0.2))), None);
+        assert!(doors_over_walls(&two_rooms(Some(0.2))).is_empty());
     }
 
     #[test]
