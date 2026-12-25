@@ -21,7 +21,7 @@ use serde_json::{Map, Value, json};
 
 use crate::cmd::{CommandSpec, bad};
 use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
-use crate::{Result, Session};
+use crate::{EngineError, Result, Session};
 use cadcraft_geom::Vec2;
 
 /// The scopes, as the parameters spell them.
@@ -113,6 +113,19 @@ impl Resolved {
     fn plain(material: MaterialRef) -> Self {
         Resolved { material, mean: [0; 3], image: None, normal: None, files: Vec::new(), spec: None }
     }
+
+    /// Put its spec and all its pictures into the drawing.
+    fn store(self, arch: &mut ArchModel) {
+        arch.image_files.extend(self.files);
+        if let Some((id, spec)) = self.spec {
+            // The texture key the spec names holds the same image the item loaded.
+            if let (Some(key), Some((_, img))) = (&spec.texture, &self.image) {
+                arch.images.insert(key.clone(), img.clone());
+            }
+            arch.materials.insert(id, spec);
+        }
+        arch.images.extend(self.image.into_iter().chain(self.normal));
+    }
 }
 
 fn finish_mean(f: Finish) -> [u8; 3] {
@@ -189,6 +202,39 @@ fn resolve_material(s: &mut Session, raw: &str) -> Result<Resolved> {
     }
 }
 
+/// Run `run`, a command that takes material keys under its params named `material` or `...Material`, with those
+/// materials copied into the drawing as painting does. An unknown one refuses the command.
+pub(super) fn with_materials(cmd: &str, s: &mut Session, p: &Value, run: impl FnOnce(&mut Session, &Value) -> Result<Value>) -> Result<Value> {
+    let mut p = p.clone();
+    let mut kept = Vec::new();
+    let entries = p.as_object_mut().into_iter().flatten().filter(|(k, _)| *k == "material" || k.ends_with("Material"));
+    for (key, v) in entries {
+        // What is no key at all is for the command to refuse.
+        let Some(MaterialRef::Item(id)) = v.as_str().and_then(MaterialRef::parse) else { continue };
+        match resolve_material(s, &id) {
+            Ok(r) => {
+                *v = json!(r.material.key());
+                kept.push(r);
+            }
+            // A drawing keeps its materials when the library has lost them.
+            Err(_) if s.doc().is_ok_and(|d| d.arch.materials.contains_key(&id)) => {}
+            Err(EngineError::BadParams { msg, .. }) => return Err(bad(cmd, format!("`{key}`: {msg}"))),
+            Err(e) => return Err(e),
+        }
+    }
+    let mut out = run(s, &p)?;
+    if !kept.is_empty() {
+        let d = s.doc_mut()?;
+        kept.into_iter().for_each(|r| r.store(&mut d.arch));
+        let note = d.arch.fit_images(MAX_IMAGE_FILES_BYTES);
+        d.touch_arch();
+        if let (Some(note), Some(o)) = (note, out.as_object_mut()) {
+            o.insert("note".to_string(), json!(note));
+        }
+    }
+    Ok(out)
+}
+
 fn run_material(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "paint.material";
     let m = object(CMD, p)?;
@@ -227,20 +273,7 @@ fn run_material(s: &mut Session, p: &Value) -> Result<Value> {
         }
     }
     if uses_image {
-        d.arch.image_files.extend(res.files);
-        if let Some((id, spec)) = res.spec {
-            // The texture key the spec names holds the same image the item loaded.
-            if let (Some(key), Some((_, img))) = (&spec.texture, &res.image) {
-                d.arch.images.insert(key.clone(), img.clone());
-            }
-            d.arch.materials.insert(id, spec);
-        }
-        if let Some((id, img)) = res.image {
-            d.arch.images.insert(id, img);
-        }
-        if let Some((id, img)) = res.normal {
-            d.arch.images.insert(id, img);
-        }
+        res.store(&mut d.arch);
     }
     let note = d.arch.fit_images(MAX_IMAGE_FILES_BYTES);
     d.touch_arch();
@@ -1645,6 +1678,61 @@ mod tests {
         // Blending stores no spec.
         run(&mut s, "paint.material", json!({"material": "material:metal-brass", "target": "wall/w1/right", "scope": "component", "mode": "blend"}));
         assert!(!s.doc().unwrap().arch.materials.contains_key("material:metal-brass"));
+    }
+
+    /// Every command that takes a material key puts the material into the drawing, in its own undo step.
+    #[test]
+    fn a_material_given_to_a_part_comes_into_the_drawing() {
+        let dir = TempDir::new("paint-parts");
+        let mut s = setup(&dir);
+        s.execute("window", &json!({ "wall": "w0", "offset": 2.0, "width": 0.9, "height": 1.0, "sill": 1.0 })).unwrap();
+        let id = "material:stone-granite";
+        let post = json!({ "at": [1, 1], "style": "craftsman" });
+        let beam = json!({ "from": [0, 9], "to": [4, 9], "arch": "segment", "archRise": 0.3, "keystone": 0.15 });
+        let braced = json!({ "from": [0, 9], "to": [4, 9], "brace": "curved" });
+        let cases = [
+            ("wall.trim", "material", json!({ "style": "craftsman" })),
+            ("wall.trim", "baseMaterial", json!({ "style": "craftsman" })),
+            ("wall.trim", "capMaterial", json!({ "style": "craftsman" })),
+            ("wall.trim", "beltMaterial", json!({ "style": "slabEdge" })),
+            ("opening.trim", "material", json!({ "style": "craftsman" })),
+            ("wall.cast", "material", json!({ "style": "smooth" })),
+            ("opening.frame", "material", json!({ "style": "metal" })),
+            ("canopy", "material", json!({ "wall": "w0", "projection": 0.5 })),
+            ("framing", "material", json!({ "show": "house" })),
+            ("post", "material", post.clone()),
+            ("post", "trimMaterial", post.clone()),
+            ("post", "pierMaterial", post.clone()),
+            ("post", "capMaterial", post),
+            ("beam", "material", beam.clone()),
+            ("beam", "archMaterial", beam.clone()),
+            ("beam", "keystoneMaterial", beam),
+            ("beam", "braceMaterial", braced),
+        ];
+        let undoes = |s: &mut Session, bare: &ArchModel, what: &str| {
+            s.execute("undo", &json!({})).unwrap();
+            assert_eq!(&s.doc().unwrap().arch, bare, "{what}: one step");
+        };
+        for (cmd, key, params) in cases {
+            let what = format!("{cmd} {key}");
+            let bare = s.doc().unwrap().arch.clone();
+            let with = |word: &str| {
+                let mut p = params.clone();
+                p[key] = json!(word);
+                p
+            };
+            assert!(s.execute(cmd, &with("user:nothing-like-it")).is_err(), "{what}");
+            assert_eq!(s.doc().unwrap().arch, bare, "{what}: refused without a change");
+            // The key, and the word of its class.
+            for word in [id, "stone"] {
+                s.execute(cmd, &with(word)).unwrap_or_else(|e| panic!("{what}: {e}"));
+                let m = &s.doc().unwrap().arch;
+                assert_eq!(m.materials.get(id), s.library.material_spec(id).as_ref(), "{what}");
+                assert!(m.images.contains_key(id) || m.image_files.contains_key(id), "{what}: its picture");
+                assert!(serde_json::to_string(m).unwrap().contains(&format!(":\"item:{id}\"")), "{what}");
+                undoes(&mut s, &bare, &what);
+            }
+        }
     }
 
     #[test]

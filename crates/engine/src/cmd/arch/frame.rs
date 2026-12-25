@@ -1,6 +1,7 @@
 //! `framing`: shows the studs, joists and rafters of the whole house, or of the part inside an
 //! area, in place of the finish, and sets how they are laid out.
 
+use super::paint::with_materials;
 use cadcraft_doc::EntityKind;
 use cadcraft_doc::arch::{ArchModel, FrameArea, FrameSettings, MAX_FRAME_AREA_POINTS};
 use cadcraft_geom::Vec2;
@@ -192,7 +193,7 @@ impl Interactive for FrameM {
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
-        CommandSpec::new(CMD, "Show Framing", run)
+        CommandSpec::new(CMD, "Show Framing", |s, p| with_materials(CMD, s, p, run))
             .menu(&["Architecture", "Walls", "Show Framing"])
             .params(
                 "{show?: house | areas | none, area?: [[x,y], ...] (adds a part of the plan), remove?: [x,y] (puts back the part there), level?: index, walls?: bool, floors?: bool, roofs?: bool, \

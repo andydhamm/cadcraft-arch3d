@@ -6,6 +6,7 @@
 //! comes from the cabinets' tops. Every change reseats the ceiling items on the level
 //! (`seated_ceiling_items` before, `reseat` after) so lights and furnishings follow the underside.
 
+use super::paint::with_materials;
 use cadcraft_arch::ceiling::soffit::{interior_point, snap_rect, soffit_bottom, soffit_ring, validate};
 use cadcraft_arch::ceiling::{finished_ceiling_at, reseat, room_at_point, seated_ceiling_items};
 use cadcraft_doc::EntityKind;
@@ -197,11 +198,11 @@ impl Interactive for SoffitM {
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
-        CommandSpec::new("soffit", "Soffit", run_soffit)
+        CommandSpec::new("soffit", "Soffit", |s, p| with_materials("soffit", s, p, run_soffit))
             .menu(&["Architecture", "Roof and Ceilings", "Soffit"])
             .params("{rect: [[x0,y0],[x1,y1]] | polygon: [[x,y],...] | over: [\"cb3\",...], bottom?: m | depth?: m, material?: key, level?: name | index}")
             .interactive(|_| Ok(Box::new(SoffitM::default()))),
-        CommandSpec::new("soffit.edit", "Edit Soffit", run_soffit_edit)
+        CommandSpec::new("soffit.edit", "Edit Soffit", |s, p| with_materials("soffit.edit", s, p, run_soffit_edit))
             .menu(&["Architecture", "Roof and Ceilings", "Edit Soffit"])
             .params("{id: \"sf0\", rect?: [[x0,y0],[x1,y1]] | polygon?: [[x,y],...], bottom?: m | depth?: m, material?: key | null}"),
         CommandSpec::new("soffit.delete", "Delete Soffit", run_soffit_delete)

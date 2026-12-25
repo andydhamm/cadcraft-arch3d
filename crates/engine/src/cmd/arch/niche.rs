@@ -5,6 +5,7 @@
 //! is centred there, on the side of the wall the click is nearer to) and one Enter; the click
 //! finishes through the JSON form.
 
+use super::paint::with_materials;
 use serde_json::{Value, json};
 
 use crate::EngineError;
@@ -361,7 +362,7 @@ impl Interactive for NicheM {
 /// Command specs for the niche module.
 pub fn specs() -> Vec<CommandSpec> {
     vec![
-        CommandSpec::new("niche", "Niche", run_niche)
+        CommandSpec::new("niche", "Niche", |s, p| with_materials("niche", s, p, run_niche))
             .menu(&["Architecture", "Walls", "Niche"])
             .params("{wall:\"w2\", offset?|point?, width?: 0.6, height?: 0.9, sill?: 1.0, depth?: 0.1, face?: left|right, material?, level?}")
             .interactive(|_| Ok(Box::new(NicheM::default()))),

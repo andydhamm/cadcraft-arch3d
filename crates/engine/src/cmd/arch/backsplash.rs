@@ -3,6 +3,7 @@
 //! height, a thickness); its segments are recomputed from the model by `cadcraft_arch::backsplash`.
 //! Interactively `backsplash` is one click on a counter and one Enter, finished through the JSON form.
 
+use super::paint::with_materials;
 use cadcraft_arch::backsplash::segments;
 use cadcraft_arch::countertop::{self, CounterKey};
 use cadcraft_arch::paint::effective_material;
@@ -27,11 +28,11 @@ const HEIGHT_RANGE: std::ops::RangeInclusive<f64> = 0.05..=2.0;
 /// The command specs of this module.
 pub fn specs() -> Vec<CommandSpec> {
     vec![
-        CommandSpec::new("backsplash", "Backsplash", run_backsplash)
+        CommandSpec::new("backsplash", "Backsplash", |s, p| with_materials("backsplash", s, p, run_backsplash))
             .menu(&["Architecture", "Kitchen and Bath", "Backsplash"])
             .params("{run: \"cb0\" | \"ct0\"} | {wall: \"w0\", level?: name|index}, plus height?: 0.45 (0.05..2), top?: \"ceiling\", material?: key")
             .interactive(|_| Ok(Box::new(BacksplashM::default()))),
-        CommandSpec::new("backsplash.edit", "Edit Backsplash", run_edit)
+        CommandSpec::new("backsplash.edit", "Edit Backsplash", |s, p| with_materials("backsplash.edit", s, p, run_edit))
             .menu(&["Architecture", "Kitchen and Bath", "Edit Backsplash"])
             .params("{id: \"bs0\", height?: m, top?: \"ceiling\" | \"auto\", material?: key | null}"),
         CommandSpec::new("backsplash.delete", "Delete Backsplash", run_delete)

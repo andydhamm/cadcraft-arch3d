@@ -1,6 +1,7 @@
 //! `wall.trim`, `opening.trim`, `room.wainscot` and `room.beams`: the boards on walls, round
 //! openings and under ceilings, set on several objects at once, and their `arch.inspect` rows.
 
+use super::paint::with_materials;
 use cadcraft_arch::boards::Board;
 use cadcraft_doc::EntityKind;
 use cadcraft_doc::arch::{
@@ -580,7 +581,7 @@ pub(super) fn tool(command: &'static str, pick: Pick, words: &'static [&'static 
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
-        CommandSpec::new("wall.trim", "Exterior Trim", run_wall_trim)
+        CommandSpec::new("wall.trim", "Exterior Trim", |s, p| with_materials("wall.trim", s, p, run_wall_trim))
             .menu(&["Architecture", "Walls", "Trim and Panelling", "Exterior Trim"])
             .params(
                 "{walls?: all (every outside wall) | [ids], style?: none | simple | craftsman | belted | slabEdge, thickness?: m, corner?: m, frieze?: m, \
@@ -588,7 +589,7 @@ pub fn specs() -> Vec<CommandSpec> {
                  capOverhang?: m, baseMaterial?: key | null, capMaterial?: key | null}",
             )
             .interactive(|_| tool("wall.trim", Pick::Wall, &["None", "Simple", "Craftsman", "Belted", "SLabEdge"], "Craftsman")),
-        CommandSpec::new("opening.trim", "Door and Window Trim", run_opening_trim)
+        CommandSpec::new("opening.trim", "Door and Window Trim", |s, p| with_materials("opening.trim", s, p, run_opening_trim))
             .menu(&["Architecture", "Walls", "Trim and Panelling", "Door and Window Trim"])
             .params(
                 "{openings?: all | doors | windows | [ids], style?: none | flat | craftsman | classic, sides?: outside | inside | left | right | both | none, \
@@ -596,14 +597,14 @@ pub fn specs() -> Vec<CommandSpec> {
                  material?: key | null}",
             )
             .interactive(|_| tool("opening.trim", Pick::Opening, &["None", "Flat", "CRaftsman", "Classic"], "CRaftsman")),
-        CommandSpec::new("room.wainscot", "Wainscot", run_wainscot)
+        CommandSpec::new("room.wainscot", "Wainscot", |s, p| with_materials("room.wainscot", s, p, run_wainscot))
             .menu(&["Architecture", "Walls", "Trim and Panelling", "Wainscot"])
             .params(
                 "{rooms?: all | [ids], style?: none | flat | raised | boardAndBatten | shiplap, height?: m, panel?: m, rail?: m, thickness?: m, \
                  cap?: m, material?: key | null}",
             )
             .interactive(|_| tool("room.wainscot", Pick::Room, &["None", "Flat", "Raised", "BoardAndBatten", "Shiplap"], "Flat")),
-        CommandSpec::new("room.beams", "Ceiling Beams", run_ceiling_beams)
+        CommandSpec::new("room.beams", "Ceiling Beams", |s, p| with_materials("room.beams", s, p, run_ceiling_beams))
             .menu(&["Architecture", "Roof and Ceilings", "Ceiling Beams"])
             .params(
                 "{rooms?: all | [ids], style?: none | beams | coffers, spacing?: m, width?: m, depth?: m, direction?: degrees | null, molding?: m, \
