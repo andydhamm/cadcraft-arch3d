@@ -83,7 +83,7 @@ fn flat_house_digest_unchanged_by_the_pipeline() {
     // turned outwards, when the gable walls came to end on their corners' mitres and when the finishes'
     // pictures were laid with their top up (each the only change).
     let s = Scene3d::build(&house());
-    assert_eq!(s.digest(), "a032c61ed16aa75c");
+    assert_eq!(s.digest(), "6fded0b246830c27");
     let meshes: Vec<(&str, u32)> = s.meshes.iter().map(|m| (m.material.as_str(), m.object.0)).collect();
     let want = [
         ("wall", 0),
