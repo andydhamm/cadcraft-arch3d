@@ -46,6 +46,8 @@ pub mod drag_place;
 pub mod drag_wall;
 pub mod drive;
 pub use drive::{translate_object, translate_wall};
+#[cfg(test)]
+mod drawn;
 pub mod electrical;
 pub mod flat;
 pub mod flight_cut;

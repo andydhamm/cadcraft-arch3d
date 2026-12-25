@@ -2,30 +2,32 @@
 //! that stand out of a wall with nothing under them.
 
 use cadcraft_doc::arch::{
-    ArchId, ArchModel, BEAM_LAYER, Beam, CastFace, CastForm, FRAMING_SECTION, MAX_BEAMS, Opening, OpeningKind, OpeningSides, Side, Wall, beam_label,
+    ArchId, ArchModel, BEAM_LAYER, Beam, CastFace, CastForm, FRAMING_SECTION, MAX_BEAMS, Opening, OpeningKind, OpeningSides, Wall, beam_label,
     opening_label, wall_label,
 };
 use serde_json::{Value, json};
 
 use super::framing::{material_key, number};
-use super::trim::{Pick, set, set_material, style, targets, tool};
+use super::trim::{Pick, set, set_material, sides_of, style, targets, tool};
 use crate::cmd::{CommandSpec, bad};
 use crate::{Result, Session};
 
 const CAST_STYLES: [&str; 3] = ["none", "smooth", "boards"];
 
-fn cast_params(cmd: &str, p: &Value, now: Option<CastFace>) -> Result<Option<CastFace>> {
+fn cast_params(cmd: &str, p: &Value, model: &ArchModel, w: &Wall) -> Result<Option<CastFace>> {
     let named = style(cmd, p, &CAST_STYLES)?;
-    let mut c = now.unwrap_or_default();
+    let mut c = w.cast.clone().unwrap_or_default();
     match named.as_deref() {
         Some("none") => return Ok(None),
         Some("boards") => c.form = CastForm::Boards,
         Some(_) => c.form = CastForm::Smooth,
         None => {}
     }
-    if let Some(v) = p.get("sides").filter(|v| !v.is_null()) {
-        let sides = v.as_str().and_then(OpeningSides::parse).filter(|s| *s != OpeningSides::NONE);
-        c.sides = sides.ok_or_else(|| bad(cmd, "`sides` must be left, right (outside) or both"))?;
+    if let Some(sides) = sides_of(cmd, p, "sides", model, Some(w))? {
+        if sides == OpeningSides::NONE {
+            return Err(bad(cmd, "`sides` must name a face; `style` none gives a plain wall"));
+        }
+        c.sides = sides;
     }
     set(cmd, p, "boardWidth", &mut c.board)?;
     set(cmd, p, "panelWidth", &mut c.panel_width)?;
@@ -53,7 +55,7 @@ fn run_cast(s: &mut Session, p: &Value) -> Result<Value> {
         if !takes(w) {
             return Err(bad(cmd, format!("{} is curved, a glass wall or a room divider, and is not cast", wall_label(w.id))));
         }
-        made.push((w.id, cast_params(cmd, p, w.cast.clone())?));
+        made.push((w.id, cast_params(cmd, p, model, w)?));
     }
     let labels: Vec<String> = made.iter().map(|(id, _)| wall_label(*id)).collect();
     let doc = s.doc_mut()?;
@@ -140,13 +142,16 @@ fn canopy_of(cmd: &str, model: &ArchModel, p: &Value) -> Result<Beam> {
     if projection > FRAMING_SECTION.1 {
         return Err(bad(cmd, format!("`projection` must not pass {} m", FRAMING_SECTION.1)));
     }
-    let side = match p.get("side").and_then(Value::as_str).map(str::trim) {
-        None | Some("right" | "outside") => Side::Right,
-        Some("left") => Side::Left,
-        Some(_) => return Err(bad(cmd, "`side` must be left or right (outside)")),
+    let sides = match sides_of(cmd, p, "side", model, Some(wall))? {
+        None => sides_of(cmd, &json!({ "side": "outside" }), "side", model, Some(wall))?,
+        given => given,
+    };
+    let left = match sides.unwrap_or(OpeningSides::RIGHT) {
+        s if s.left != s.right => s.left,
+        _ => return Err(bad(cmd, "`side` must be outside, inside, left or right")),
     };
     let dir = (wall.end - wall.start).normalized();
-    let out = if side == Side::Left { dir.perp() } else { -dir.perp() };
+    let out = if left { dir.perp() } else { -dir.perp() };
     let mid = wall.start + dir * offset + out * (wall.thickness / 2.0 + projection / 2.0);
     let beam = Beam {
         level: wall.base_level,
@@ -181,7 +186,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("wall.cast", "Cast Concrete Wall", run_cast)
             .menu(&["Architecture", "Walls", "Trim and Panelling", "Cast Concrete Wall"])
             .params(
-                "{walls?: all (every outside wall) | [ids], style?: none | smooth | boards, sides?: left | right (outside) | both, boardWidth?: m, \
+                "{walls?: all (every outside wall) | [ids], style?: none | smooth | boards, sides?: outside | inside | left | right | both, boardWidth?: m, \
                  panelWidth?: m, panelHeight?: m, joint?: m, depth?: m, tieSpacing?: m (0: none), tieDiameter?: m, material?: key | null}",
             )
             .interactive(|_| tool("wall.cast", Pick::Wall, &["None", "Smooth", "Boards"], "Boards")),
@@ -193,7 +198,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .menu(&["Architecture", "Walls", "Posts and Beams", "Canopy"])
             .params(
                 "{wall: id, offset?: m (its middle along the wall), width?: m (default: the whole wall), projection?: m, thickness?: m, height?: m \
-                 (its underside above the floor), side?: left | right (outside), material?: key | null}",
+                 (its underside above the floor), side?: outside | inside | left | right, material?: key | null}",
             )
             .interactive(|_| tool("canopy", Pick::OneWall, &[], "")),
     ]
@@ -263,5 +268,30 @@ mod tests {
         s.input(Input::Point(Vec2::new(3.0, 0.0))).unwrap();
         s.input(Input::Enter).unwrap();
         assert_eq!(arch(&s).beams.len(), 1);
+    }
+
+    #[test]
+    fn the_outside_is_outside_whichever_way_the_walls_were_drawn() {
+        for points in [json!([[0, 0], [8, 0], [8, 6], [0, 6]]), json!([[8, 0], [0, 0], [0, 6], [8, 6]])] {
+            let mut s = Session::new();
+            s.execute("wall", &json!({ "points": points, "closed": true, "exterior": true })).unwrap();
+            let clockwise = points[0][0] == 8;
+            let wall = "w0";
+            s.execute("window", &json!({ "wall": wall, "offset": 4.0, "width": 1.0, "height": 1.2, "sill": 0.9 })).unwrap();
+            s.execute("wall.cast", &json!({ "style": "smooth", "sides": "outside" })).unwrap();
+            s.execute("opening.trim", &json!({ "sides": "outside" })).unwrap();
+            s.execute("canopy", &json!({ "wall": wall })).unwrap();
+            s.execute("canopy", &json!({ "wall": wall, "side": "inside", "projection": 0.5 })).unwrap();
+            let m = arch(&s);
+            let out = OpeningSides { left: clockwise, right: !clockwise, ..OpeningSides::NONE };
+            assert!(m.walls.iter().all(|w| w.cast.as_ref().is_some_and(|c| c.sides == out)), "clockwise: {clockwise}");
+            assert_eq!(m.openings[0].trim.as_ref().map(|t| t.sides), Some(out));
+            assert!(m.beams[0].outline().iter().all(|p| p.y < 0.0) && m.beams[1].outline().iter().all(|p| p.y > 0.0));
+            s.execute("opening.trim", &json!({ "sides": "inside" })).unwrap();
+            assert_eq!(arch(&s).openings[0].trim.as_ref().map(|t| t.sides.left), Some(!clockwise));
+            // A face can still be named by the wall itself.
+            s.execute("wall.cast", &json!({ "sides": "right" })).unwrap();
+            assert!(arch(&s).walls.iter().all(|w| w.cast.as_ref().is_some_and(|c| c.sides == OpeningSides::RIGHT)));
+        }
     }
 }

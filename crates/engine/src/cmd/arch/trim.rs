@@ -4,8 +4,8 @@
 use cadcraft_arch::boards::Board;
 use cadcraft_doc::EntityKind;
 use cadcraft_doc::arch::{
-    ArchId, ArchModel, CeilingBeamLayout, CeilingBeams, Opening, OpeningKind, OpeningSides, OpeningTop, OpeningTrim, Room, Wainscot, WainscotStyle,
-    Wall, WallBase, WallTrim, opening_label, room_label, wall_label,
+    ArchId, ArchModel, CeilingBeamLayout, CeilingBeams, Opening, OpeningKind, OpeningSides, OpeningTop, OpeningTrim, Room, Side, Wainscot,
+    WainscotStyle, Wall, WallBase, WallTrim, opening_label, room_label, wall_label,
 };
 use cadcraft_geom::Vec2;
 use serde_json::{Map, Value, json};
@@ -14,6 +14,21 @@ use super::framing::{material_key, number};
 use crate::cmd::{CommandSpec, bad};
 use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
 use crate::{EngineError, Result, Session};
+
+/// The faces of `wall` that `key` of `p` names: `left` and `right` as the wall runs, `outside` and `inside` as its
+/// building has them. A wall of no building has its outside on its right.
+pub(super) fn sides_of(cmd: &str, p: &Value, key: &str, model: &ArchModel, wall: Option<&Wall>) -> Result<Option<OpeningSides>> {
+    let Some(v) = p.get(key).filter(|v| !v.is_null()) else { return Ok(None) };
+    let out = || wall.and_then(|w| cadcraft_arch::wall_trim::outside(model, w)).unwrap_or(Side::Right);
+    let face = |side: Side| OpeningSides { left: side == Side::Left, right: side == Side::Right, ..OpeningSides::NONE };
+    let word = v.as_str().map(|w| w.trim().to_ascii_lowercase()).unwrap_or_default();
+    let sides = match word.as_str() {
+        "outside" => Some(face(out())),
+        "inside" => Some(face(if out() == Side::Left { Side::Right } else { Side::Left })),
+        w => OpeningSides::parse(w),
+    };
+    sides.map(Some).ok_or_else(|| bad(cmd, format!("`{key}` must be outside, inside, left, right, both or none")))
+}
 
 /// The objects a command works on: the ids under `id` or the plural `key`, or every one that fits.
 pub(super) fn targets(
@@ -198,7 +213,8 @@ fn opening_style(name: &str) -> OpeningTrim {
     }
 }
 
-fn opening_params(cmd: &str, p: &Value, trim: Option<OpeningTrim>) -> Result<Option<OpeningTrim>> {
+fn opening_params(cmd: &str, p: &Value, model: &ArchModel, o: &Opening) -> Result<Option<OpeningTrim>> {
+    let trim = o.trim.clone();
     let named = style(cmd, p, &OPENING_STYLES)?;
     if named.as_deref() == Some("none") {
         return Ok(None);
@@ -210,14 +226,7 @@ fn opening_params(cmd: &str, p: &Value, trim: Option<OpeningTrim>) -> Result<Opt
         None => trim.unwrap_or_default(),
     };
     t.sides = kept.unwrap_or(t.sides);
-    if let Some(v) = p.get("sides").filter(|v| !v.is_null()) {
-        t.sides = match v.as_str().map(str::trim) {
-            Some("outside") => OpeningSides::RIGHT,
-            Some("inside") => OpeningSides::parse("left").unwrap_or_default(),
-            Some(w) => OpeningSides::parse(w).ok_or_else(|| bad(cmd, "`sides` must be left, right (outside), both or none"))?,
-            None => return Err(bad(cmd, "`sides` must be left, right (outside), both or none")),
-        };
-    }
+    t.sides = sides_of(cmd, p, "sides", model, model.wall(o.host))?.unwrap_or(t.sides);
     set(cmd, p, "width", &mut t.width)?;
     set(cmd, p, "thickness", &mut t.thickness)?;
     set(cmd, p, "head", &mut t.head)?;
@@ -248,7 +257,7 @@ fn run_opening_trim(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(cmd, "the drawing has no door or window for it"));
     }
     let find = |id: ArchId| model.openings.iter().find(|o| o.id == id);
-    let made = ids.iter().filter_map(|id| find(*id)).map(|o| Ok((o.id, opening_params(cmd, p, o.trim.clone())?))).collect::<Result<Vec<_>>>()?;
+    let made = ids.iter().filter_map(|id| find(*id)).map(|o| Ok((o.id, opening_params(cmd, p, model, o)?))).collect::<Result<Vec<_>>>()?;
     for (o, t) in made.iter().filter_map(|(id, t)| Some((find(*id)?, t.as_ref()?))) {
         if t.keystone > 0.0 && matches!(o.top, OpeningTop::Square | OpeningTop::Roof) && p.get("keystone").is_some() && ids.len() == 1 {
             return Err(bad(cmd, format!("{} has no arched top for a keystone", opening_label(o.id))));
@@ -576,7 +585,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("opening.trim", "Door and Window Trim", run_opening_trim)
             .menu(&["Architecture", "Walls", "Trim and Panelling", "Door and Window Trim"])
             .params(
-                "{openings?: all | doors | windows | [ids], style?: none | flat | craftsman | classic, sides?: left | right (outside) | both | none, \
+                "{openings?: all | doors | windows | [ids], style?: none | flat | craftsman | classic, sides?: outside | inside | left | right | both | none, \
                  width?: m, thickness?: m, head?: m, headOverhang?: m, cap?: m, sill?: m, projection?: m, apron?: m, plinth?: m, keystone?: m, \
                  material?: key | null}",
             )

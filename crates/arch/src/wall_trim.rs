@@ -39,6 +39,30 @@ pub fn wall_boards(model: &ArchModel) -> BTreeMap<ArchId, Vec<Board>> {
     out
 }
 
+/// The stretch of the side from `a` along `dir` that `wall`, its outer face on it, stands along; `None` when it
+/// stands elsewhere.
+fn along_side(wall: &Wall, a: Vec2, dir: Vec2) -> Option<(f64, f64)> {
+    let off = |p: Vec2| (p - a).dot(dir.perp()) - wall.thickness / 2.0;
+    if !(off(wall.start).abs() <= 1e-3 && off(wall.end).abs() <= 1e-3) {
+        return None;
+    }
+    let (p, q) = ((wall.start - a).dot(dir), (wall.end - a).dot(dir));
+    Some((p.min(q), p.max(q)))
+}
+
+/// The face of `w` that is outside its building, whichever way the wall was drawn; `None` for a wall that is no
+/// outside wall of one.
+pub fn outside(model: &ArchModel, w: &Wall) -> Option<Side> {
+    let way = (w.end - w.start).normalized();
+    let edges = crate::roof::outer_footprints(model, w.base_level).into_iter().flat_map(|fp| fp.edges);
+    // The outline runs with the building on its left.
+    edges.into_iter().find_map(|e| {
+        let (dir, len) = ((e.b - e.a).normalized(), e.a.dist(e.b));
+        let on = if w.is_curved() { e.wall == w.id } else { along_side(w, e.a, dir).is_some_and(|(lo, hi)| lo < len - 1e-3 && hi > 1e-3) };
+        on.then_some(if way.dot(dir) > 0.0 { Side::Right } else { Side::Left })
+    })
+}
+
 /// The trim of a wall that can carry it.
 fn trim_of(w: &Wall) -> Option<&WallTrim> {
     w.trim.as_ref().filter(|t| !t.is_empty() && t.check().is_ok() && !w.divider && !w.is_curved())
@@ -55,14 +79,8 @@ fn stretches(model: &ArchModel, level: u32) -> Vec<Stretch<'_>> {
         for (i, e) in fp.edges.iter().enumerate() {
             let (dir, len) = (way(i), e.a.dist(e.b));
             for (wall, trim) in &walls {
-                // A wall whose outer face lies on this side.
-                let off = |p: Vec2| (p - e.a).dot(dir.perp()) - wall.thickness / 2.0;
-                if off(wall.start).abs() > 1e-3 || off(wall.end).abs() > 1e-3 {
-                    continue;
-                }
-                let (p, q) = ((wall.start - e.a).dot(dir), (wall.end - e.a).dot(dir));
+                let Some((lo, hi)) = along_side(wall, e.a, dir) else { continue };
                 let reach = 2.0 * wall.thickness;
-                let (lo, hi) = (p.min(q), p.max(q));
                 let (lo, hi) = (if lo < reach { 0.0 } else { lo }, if hi > len - reach { len } else { hi });
                 if hi - lo < 1e-3 || lo > len || hi < 0.0 {
                     continue;
@@ -263,5 +281,39 @@ mod tests {
         assert_eq!(boards[&ArchId(0)].iter().filter(|b| b.part == "corner").count(), 2);
         m.walls[0].trim = Some(WallTrim::default());
         assert!(wall_boards(&m).is_empty(), "trim with no board");
+    }
+
+    /// The boards as plain numbers in one order, whatever way they were laid.
+    fn sorted(m: &ArchModel) -> Vec<String> {
+        let near = |v: f64| (v * 1e5).round() as i64;
+        let mut out: Vec<String> = Vec::new();
+        for (id, b) in wall_boards(m).iter().flat_map(|(id, v)| v.iter().map(move |b| (id, b))) {
+            let mut ring: Vec<(i64, i64)> = b.ring.iter().map(|p| (near(p.x), near(p.y))).collect();
+            ring.sort_unstable();
+            out.push(format!("{id:?} {} {ring:?} {} {} {:?}", b.part, near(b.z.0), near(b.z.1), b.material));
+        }
+        out.sort();
+        out
+    }
+
+    #[test]
+    fn a_house_has_the_same_trim_whichever_way_its_walls_were_drawn() {
+        let mut m = house(&all(), &[0, 1, 2, 3, 4, 5]);
+        m.push_opening(Opening { host: ArchId(0), offset: 3.0, width: 1.0, height: 2.1, ..Default::default() });
+        // Its casing is on both faces: the plain one names a face, not the outside.
+        m.openings[0].casing_sides = cadcraft_doc::arch::OpeningSides::BOTH;
+        let want = sorted(&m);
+        for (k, turned) in crate::drawn::every_way(&m).iter().enumerate() {
+            assert_eq!(sorted(turned), want, "way {k}");
+            for w in &turned.walls {
+                let out = if outside(turned, w) == Some(Side::Left) { 1.0 } else { -1.0 };
+                let mid = w.start.mid(w.end) + (w.end - w.start).normalized().perp() * out;
+                let ring: Vec<Vec2> = m.walls.iter().map(|w| w.start).collect();
+                assert!(!cadcraft_geom::point_in_polygon(&ring, mid), "way {k}: {:?}", w.id);
+            }
+        }
+        // A wall inside the house has no outside.
+        let id = m.push_wall(Wall { exterior: false, ..Wall::new(Vec2::new(4.0, 0.0), Vec2::new(4.0, 4.0), 0.1) });
+        assert_eq!(m.wall(id).and_then(|w| outside(&m, w)), None);
     }
 }

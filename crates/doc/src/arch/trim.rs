@@ -35,7 +35,7 @@ impl Default for WallBase {
     }
 }
 
-/// The boards on the outside of a wall (the face on the right of start to end). Each size is the
+/// The boards on the outside of a wall (of a wall of no building, on its right). Each size is the
 /// board's width, 0 for no such board.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
