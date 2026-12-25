@@ -158,6 +158,16 @@ fn clip_discard(wpos: vec3<f32>) -> bool {
     return any(wpos < p.clip_min) || any(wpos > p.clip_max);
 }
 
+// The roughness of a surface whose normal map averages to `nt` here, its texels' directions cancelling
+// one another: what they spread is added to what the surface scatters itself (a von Mises-Fisher lobe
+// as wide as the mean is short). A map seen texel by texel is as long as one and changes nothing.
+fn spread_roughness(rough: f32, nt: vec3<f32>, strength: f32) -> f32 {
+    // Stored bytes and blending between like texels shorten a normal by less than this.
+    let r = min(length(nt) + 0.01, 1.0);
+    let spread = 2.0 * (1.0 - r * r) / max(r * (3.0 - r * r), 1.0e-4) * strength * strength;
+    return sqrt(sqrt(min(rough * rough * rough * rough + spread, 1.0)));
+}
+
 // The normal after the draw's normal map (`normal_layer` is the map's array layer + 1, 0 = none, and
 // `normal_strength` scales its xy). The tangent frame is the cotangent frame of Schueler (2013) from
 // the screen derivatives of the world position and of the UVs per repeat, so it needs no vertex
@@ -252,6 +262,7 @@ fn shade_parts(v: VOut) -> Shade {
     let base = base_albedo(v.uv);
     let albedo = base.rgb;
     let surface = textureSample(surface_tex, mat_samp, tiled(v.uv), i32(p._p7)).rgb;
+    let bumps = textureSample(normal_tex, mat_samp, tiled(v.uv), i32(max(p.normal_layer, 1u)) - 1).rgb * 2.0 - vec3<f32>(1.0);
 
     // Hidden-line: faces in the clear colour, depth written; the edges come from arch3d::edges.
     if (p.style == 2u) {
@@ -281,7 +292,8 @@ fn shade_parts(v: VOut) -> Shade {
 
     let lam = lambert_on();
     let metallic = select(clamp(p.metallic * surface.b, 0.0, 1.0), 0.0, lam);
-    let rough = clamp(p.roughness * surface.g, 0.045, 1.0);
+    let own_rough = clamp(p.roughness * surface.g, 0.045, 1.0);
+    let rough = select(own_rough, spread_roughness(own_rough, bumps, p.normal_strength), p.normal_layer > 0u);
     let f0 = mix(vec3<f32>(0.04), albedo, metallic);
     let f = fresnel_schlick(vdh, f0);
     let d = distribution_ggx(ndh, rough * rough);

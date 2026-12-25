@@ -304,7 +304,7 @@ impl MapPlan {
         let edge = self.data_edge;
         let image = |key: &Option<String>| -> Option<Cow<'_, ImageRgba>> { key.as_deref().and_then(|k| scene.image(k)) };
         let base = match self.data.get(i as usize) {
-            Some(Data::Normal(key)) => scene.image(key).map(|i| texels::resample_to(&i, edge, Texel::Data)),
+            Some(Data::Normal(key)) => scene.image(key).map(|i| texels::resample_normals(&i, edge)),
             Some(Data::Surface([occlusion, rough, metal])) => Some(texels::pack_surface([image(occlusion), image(rough), image(metal)], edge)),
             None => None,
         };

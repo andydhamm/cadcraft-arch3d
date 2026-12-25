@@ -207,6 +207,22 @@ fn keep_coverage(level: &mut [u8], share: f32) {
     }
 }
 
+/// A normal map as one `edge` x `edge` layer. Its texels are made one long first, as many files are not:
+/// what a texel then lacks is what the averaging took, which the shaders read as roughness.
+pub(crate) fn resample_normals(image: &ImageRgba, edge: u32) -> Vec<u8> {
+    let mut unit = image.clone();
+    for px in unit.rgba.chunks_exact_mut(4) {
+        let n = [0, 1, 2].map(|c| px.get(c).map_or(0.0, |v| f32::from(*v) / 127.5 - 1.0));
+        let len = n.iter().map(|v| v * v).sum::<f32>().sqrt();
+        if len > 0.1 {
+            for (v, n) in px.iter_mut().zip(n) {
+                *v = ((n / len + 1.0) * 127.5).round() as u8;
+            }
+        }
+    }
+    resample_to(&unit, edge, Texel::Data)
+}
+
 /// Every mip level of a layer from its largest one, `edge` texels wide.
 pub(crate) fn mip_chain(base: Vec<u8>, edge: u32, texel: Texel) -> Vec<Vec<u8>> {
     let clear = texel != Texel::Data && base.chunks_exact(4).any(|p| p.last() == Some(&0));
