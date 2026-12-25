@@ -31,11 +31,12 @@ pub struct Watch(Vec<wgpu::ErrorScopeGuard>);
 
 impl Watch {
     pub fn on(device: &wgpu::Device) -> Self {
-        Watch([wgpu::ErrorFilter::Internal, wgpu::ErrorFilter::Validation, wgpu::ErrorFilter::OutOfMemory].map(|f| device.push_error_scope(f)).into())
+        // A browser answers after the work is done: there an error stays one of the page's.
+        let kinds = [wgpu::ErrorFilter::Internal, wgpu::ErrorFilter::Validation, wgpu::ErrorFilter::OutOfMemory];
+        Watch(kinds.into_iter().filter(|_| !cfg!(target_arch = "wasm32")).map(|f| device.push_error_scope(f)).collect())
     }
 
-    /// The first kind of error raised since, memory before the rest. A browser answers later, so
-    /// there it is always `None`.
+    /// The first kind of error raised since, memory before the rest; `None` in a browser.
     pub fn end(mut self) -> Option<Fault> {
         use futures::FutureExt;
         let mut found = None;
