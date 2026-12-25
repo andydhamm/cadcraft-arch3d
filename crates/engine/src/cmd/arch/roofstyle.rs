@@ -8,7 +8,7 @@ use cadcraft_doc::arch::{
 };
 use serde_json::{Map, Value, json};
 
-use super::roofauto::refresh_auto_roofs;
+use super::roofauto::change_end;
 use crate::cmd::{CommandSpec, bad};
 use crate::{EngineError, Result, Session};
 
@@ -273,8 +273,7 @@ pub(super) fn own_eaves(cmd: &str, p: &Value) -> Result<OwnEaves> {
     Ok(OwnEaves { overhang: read("overhang", 0.0, 5.0)?, height: read("eaveHeight", 0.1, 50.0)? })
 }
 
-/// Run `wall.roof`: what the roof does over one wall. An automatic roof that cannot be made so is refused
-/// and nothing changes.
+/// Run `wall.roof`: what the roof does over one wall.
 fn run_wall_roof(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "wall.roof";
     let obj = p.as_object().ok_or_else(|| bad(cmd, "parameters must be an object"))?;
@@ -298,24 +297,15 @@ fn run_wall_roof(s: &mut Session, p: &Value) -> Result<Value> {
     if obj.len() < 2 {
         return Err(bad(cmd, "give `roof`, `pitch`, `overhang` or `eaveHeight`"));
     }
-    let mut trial = model.clone();
-    for w in trial.walls.iter_mut().filter(|w| w.id == id) {
+    let pitched = p.get("pitch").is_some();
+    let rebuilt = change_end(s, id, |w| {
         w.roof_directive = directive.unwrap_or(w.roof_directive);
-        if p.get("pitch").is_some() {
+        if pitched {
             w.roof_pitch = pitch;
         }
         eaves.apply(w);
-    }
-    for roof in trial.roofs.iter().filter(|r| !r.manual && !r.hand_edited) {
-        if let Err(e @ RoofError::Shape(_)) = build_roof(&trial, roof.level, roof) {
-            return Err(refusal(e));
-        }
-    }
-    let doc = s.doc_mut()?;
-    doc.arch = trial;
-    let rebuilt = refresh_auto_roofs(doc);
-    doc.touch_arch();
-    let now = doc.arch.wall(id).map_or("auto", |w| w.roof_directive.key());
+    })?;
+    let now = s.doc()?.arch.wall(id).map_or("auto", |w| w.roof_directive.key());
     Ok(json!({ "wall": wall_label(id), "roof": now, "roofsRebuilt": rebuilt }))
 }
 
@@ -335,6 +325,30 @@ mod tests {
 
     fn roof(s: &Session) -> Roof {
         s.doc().unwrap().arch.roofs[0].clone()
+    }
+
+    /// With all four walls gables there is nothing for a roof to stand on: the last one is refused, by both
+    /// commands that set it.
+    #[test]
+    fn an_end_that_leaves_no_roof_is_refused() {
+        for (cmd, gable) in [("wall.roof", json!({"roof": "gable"})), ("wall.gable", json!({"gable": true}))] {
+            let mut s = house();
+            s.execute("roofauto", &json!({"overhang": 0.3, "pitchRise": 9})).unwrap();
+            s.execute("dormer", &json!({"at": [5.0, 0.8]})).unwrap();
+            for w in 0..4 {
+                let mut p = gable.clone();
+                p["wall"] = json!(format!("w{w}"));
+                let before = s.doc().unwrap().arch.clone();
+                let steps = s.state().unwrap().undo.len();
+                let r = s.execute(cmd, &p);
+                assert_eq!(r.is_ok(), w < 3, "{cmd} w{w}: {r:?}");
+                if w == 3 {
+                    assert_eq!(s.doc().unwrap().arch, before, "{cmd}");
+                    assert_eq!(s.state().unwrap().undo.len(), steps);
+                }
+            }
+            assert_eq!(s.doc().unwrap().arch.roofs.len(), 1);
+        }
     }
 
     #[test]

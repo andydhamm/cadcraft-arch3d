@@ -6,7 +6,7 @@ use crate::{Accept, EngineError, Input, Interactive, Prompt, Result, Session, St
 use cadcraft_arch::roof::{build_roof, build_roof_or_plain, top_level};
 use cadcraft_doc::{
     Drawing,
-    arch::{ArchId, Parapet, Roof, RoofDirective, RoofShape, RoofStyle},
+    arch::{ArchId, Parapet, Roof, RoofDirective, RoofShape, RoofStyle, Wall},
 };
 use serde_json::{Value, json};
 
@@ -259,6 +259,25 @@ impl Interactive for RoofAutoM {
     }
 }
 
+/// Change what the roof does over wall `id` and make the automatic roofs again; how many there were. Refused, with
+/// nothing changed, when a roof that wall stands under cannot be made so.
+pub(super) fn change_end(s: &mut Session, id: ArchId, change: impl Fn(&mut Wall)) -> Result<usize> {
+    let model = &s.doc()?.arch;
+    let mut trial = model.clone();
+    trial.walls.iter_mut().filter(|w| w.id == id).for_each(change);
+    let over = |r: &&Roof| !r.manual && !r.hand_edited && super::delete::outside_walls(model, r.level).0.contains(&id);
+    let mut levels = Vec::new();
+    for roof in trial.roofs.iter().filter(over) {
+        build_roof(&trial, roof.level, roof).map_err(refusal)?;
+        levels.push(roof.level);
+    }
+    let doc = s.doc_mut()?;
+    doc.arch = trial;
+    let rebuilt = refresh_auto_roofs_on(doc, |l| levels.contains(&l));
+    doc.touch_arch();
+    Ok(rebuilt)
+}
+
 /// Run `wall.gable`: set one wall's roof directive and rebuild the automatic roofs with it.
 fn run_wall_gable(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "wall.gable";
@@ -273,11 +292,11 @@ fn run_wall_gable(s: &mut Session, p: &Value) -> Result<Value> {
     let gable_val = obj.get("gable").ok_or_else(|| bad(cmd, "`gable` is required"))?;
     let gable = gable_val.as_bool().ok_or_else(|| bad(cmd, "`gable` must be true or false"))?;
 
-    let mut doc = s.doc_mut()?;
-    let wall = doc.arch.walls.iter_mut().find(|w| w.id == id).ok_or_else(|| bad(cmd, format!("wall `{id_str}` not found")))?;
-    wall.roof_directive = if gable { RoofDirective::Gable } else { RoofDirective::Hip };
-    let rebuilt = refresh_auto_roofs(&mut doc);
-    doc.touch_arch();
+    let directive = if gable { RoofDirective::Gable } else { RoofDirective::Hip };
+    if s.doc()?.arch.wall(id).is_none() {
+        return Err(bad(cmd, format!("wall `{id_str}` not found")));
+    }
+    let rebuilt = change_end(s, id, |w| w.roof_directive = directive)?;
     Ok(json!({"wall": cadcraft_doc::arch::wall_label(id), "roof": if gable { "gable" } else { "hip" }, "roofsRebuilt": rebuilt}))
 }
 
