@@ -57,6 +57,13 @@ pub fn region_perimeter(outer: &[Vec2], holes: &[Vec<Vec2>]) -> f64 {
     total
 }
 
+/// Whether `p` lies inside the region of `rings` (an outline and the holes in it), by crossings.
+pub fn region_contains(rings: &[Vec<Vec2>], p: Vec2) -> bool {
+    let edges = rings.iter().flat_map(|r| r.iter().zip(r.iter().cycle().skip(1)));
+    let right = |(a, b): &(&Vec2, &Vec2)| (a.y > p.y) != (b.y > p.y) && p.x < a.x + (b.x - a.x) * (p.y - a.y) / (b.y - a.y);
+    edges.filter(right).count() % 2 == 1
+}
+
 /// Return `pts` oriented counter-clockwise.
 ///
 /// If the signed area is already non-negative, the ring is returned unchanged; otherwise it is

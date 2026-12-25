@@ -1,6 +1,6 @@
 //! Opening trim widths for molding breaks (phase 18).
 
-use cadcraft_doc::arch::{ArchModel, Opening, OpeningKind, OpeningSides, Side};
+use cadcraft_doc::arch::{ArchModel, Opening, OpeningKind, OpeningTrim, Side};
 
 /// Whether the opening's casing is built on the given face of its host wall.
 ///
@@ -31,7 +31,11 @@ pub fn trim_interval(model: &ArchModel, o: &Opening, side: Side) -> Option<(f64,
         return if s0.is_finite() && s1.is_finite() { Some((s0, s1)) } else { None };
     }
     let fw = if o.frame_width.is_finite() { o.frame_width.max(0.0) } else { 0.0 };
-    let c = if casing_on_face(o, side) { o.casing_width } else { 0.0 };
+    let c = match dressed(o, side) {
+        Some(t) => t.width + if t.plinth > 0.0 { PLINTH_PROUD } else { 0.0 },
+        None if casing_on_face(o, side) => o.casing_width,
+        None => 0.0,
+    };
     let half = w / 2.0 + fw / 2.0 + c;
     let s0 = o.offset - half;
     let s1 = o.offset + half;
@@ -48,13 +52,40 @@ pub fn trim_height(o: &Opening, side: Side) -> f64 {
     if o.kind == OpeningKind::Niche {
         return o.height;
     }
+    if let Some(t) = dressed(o, side) {
+        return o.height + t.head + t.cap;
+    }
     let c = if casing_on_face(o, side) { o.casing_width } else { 0.0 };
     o.height + c
+}
+
+/// How far the trim reaches below the sill: a dressed window's sill board and apron, or the board
+/// that closes its frame at the foot.
+pub fn trim_drop(o: &Opening, side: Side) -> f64 {
+    match dressed(o, side) {
+        Some(t) if o.kind == OpeningKind::Window => {
+            if t.sill > 0.0 {
+                t.sill + t.apron
+            } else {
+                t.width
+            }
+        }
+        _ => 0.0,
+    }
+}
+
+/// How much wider and thicker a plinth block is than the board on it (m).
+pub const PLINTH_PROUD: f64 = 0.008;
+
+/// The boards that stand in place of the plain casing on `side`, when the opening has them there.
+pub fn dressed(o: &Opening, side: Side) -> Option<&OpeningTrim> {
+    o.trim.as_ref().filter(|t| o.kind != OpeningKind::Niche && t.on(side == Side::Left) && t.check().is_ok())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cadcraft_doc::arch::OpeningSides;
     use cadcraft_doc::arch::{Opening, OpeningKind, Wall};
     use cadcraft_geom::Vec2;
 

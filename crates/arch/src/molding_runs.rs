@@ -166,7 +166,7 @@ fn cap_path_points(runs: &mut [MoldingRun]) {
 }
 
 /// The room's rings of three points or more: the polygon counter-clockwise, then the holes clockwise.
-fn room_rings(room: &Room) -> Vec<Vec<Vec2>> {
+pub(crate) fn room_rings(room: &Room) -> Vec<Vec<Vec2>> {
     let mut rings: Vec<Vec<Vec2>> = Vec::new();
     if room.polygon.len() >= 3 {
         let mut ring = room.polygon.clone();
@@ -228,6 +228,20 @@ fn ring_pieces(model: &ArchModel, room: &Room, ring: &[Vec2], band: (f64, f64), 
     }
     pieces.sort_by(|a, b| a.2.cmp(&b.2).then(a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal)));
     pieces
+}
+
+/// The edges of `ring` that lie on a wall, by index, with that wall and the side of it they lie on.
+/// A glass wall carries nothing.
+pub(crate) fn room_faces<'a>(model: &'a ArchModel, room: &Room, ring: &[Vec2]) -> Vec<(usize, &'a Wall, Side)> {
+    let n = ring.len();
+    let face = |i: usize| {
+        let (a, b) = (*ring.get(i)?, *ring.get((i + 1) % n)?);
+        let len = a.dist(b);
+        let edge = (len > 1e-6).then(|| RingEdge { a, b, unit: (b - a) / len, len })?;
+        let on = |w: &'a Wall| wall_side_on_edge(model, room, w, &edge).filter(|_| !w.is_glass()).map(|side| (i, w, side));
+        model.walls.iter().find_map(on)
+    };
+    (0..n).filter_map(face).collect()
 }
 
 /// The side of wall `w` whose face `edge` lies on, when the wall is on the room's level and does.

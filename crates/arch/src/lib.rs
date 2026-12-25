@@ -20,6 +20,7 @@ pub use cadcraft_doc::{
 pub mod area;
 pub mod autodim;
 pub mod backsplash;
+pub mod boards;
 pub mod cabinet_hardware;
 pub mod casework;
 pub mod casework_corner;
@@ -70,6 +71,7 @@ pub mod opening_top;
 pub mod opening_trim;
 pub mod outlets;
 pub mod paint;
+pub mod panelling;
 pub mod plan;
 pub mod plant;
 pub mod poly;
@@ -95,6 +97,7 @@ pub mod symbol;
 pub mod terrain;
 pub mod timber;
 pub mod wall;
+pub mod wall_trim;
 
 #[cfg(test)]
 mod tests {

@@ -38,6 +38,7 @@ pub mod sheet;
 pub mod site;
 pub mod timber;
 pub mod transform;
+pub mod trim;
 mod validate;
 pub use autodim::*;
 pub use backdrop::*;
@@ -68,6 +69,7 @@ pub use roof_trim::*;
 pub use sheet::*;
 pub use site::*;
 pub use timber::*;
+pub use trim::*;
 
 /// A stable identifier for an architectural object.
 ///
@@ -564,6 +566,9 @@ pub struct Wall {
     /// The circle or oval arc the wall follows between its ends; `None` is a straight wall.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub curve: Option<curve::WallCurve>,
+    /// The boards on its outside and the base below them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trim: Option<WallTrim>,
 }
 
 /// A split wall: a lower wall section with a glass or solid upper section.
@@ -625,6 +630,7 @@ impl Wall {
             finish: None,
             split: None,
             curve: None,
+            trim: None,
         }
     }
 
@@ -698,6 +704,7 @@ impl Default for Wall {
             finish: None,
             split: None,
             curve: None,
+            trim: None,
         }
     }
 }
@@ -906,6 +913,9 @@ pub struct Opening {
     /// Free-text label shown on the opening's plan symbol and schedules.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    /// The boards round it, in place of the plain casing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trim: Option<OpeningTrim>,
 }
 
 impl Default for Opening {
@@ -947,6 +957,7 @@ impl Default for Opening {
             door_type: None,
             window_type: None,
             label: None,
+            trim: None,
         }
     }
 }
@@ -1005,6 +1016,7 @@ impl Opening {
             door_type: None,
             window_type: None,
             label: None,
+            trim: None,
         }
     }
 }
@@ -1193,6 +1205,12 @@ pub struct Room {
     /// Moldings on the room's walls.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub moldings: Vec<RoomMolding>,
+    /// Panelling on its walls.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wainscot: Option<Wainscot>,
+    /// Beams under its ceiling.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ceiling_beams: Option<CeilingBeams>,
 }
 
 impl Default for Room {
@@ -1216,6 +1234,8 @@ impl Default for Room {
             deck_boards: None,
             deck_rails: Vec::new(),
             moldings: Vec::new(),
+            wainscot: None,
+            ceiling_beams: None,
         }
     }
 }
