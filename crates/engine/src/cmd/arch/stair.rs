@@ -17,8 +17,14 @@
 //! - `rise`: optional, metres; when present must be finite and positive and is
 //!   used as given. When absent it is derived as `upper.elevation -
 //!   lower.elevation`.
-//! - `shape`: optional, `straight|l|u` (case-insensitive, default
-//!   `straight`); only straight flights are meshed (phase-5 gap note).
+//! - `shape`: optional, `straight|l|u` (case-insensitive, default `straight`). `l` climbs to a
+//!   landing, turns a quarter and climbs on; `u` turns a half and climbs back beside its first
+//!   flight. The landing is as deep as the stair is wide (or as one tread, when that is more) and
+//!   counts as one tread, so every riser stays the same height.
+//! - `turn`: optional with `l` and `u`, `left|right` (default `left`), seen walking up.
+//! - `split`: optional with `l` and `u`, how many risers come before the landing, or `half` (the
+//!   default; the odd one goes to the first flight). Refused when it leaves a flight without a
+//!   tread: it is from 2 to the number of risers less 2.
 //! - `arc`: optional, makes the flight follow a circle tangent to `direction` at `start`:
 //!   `{"through": [x,y]}` (a point on the curve) or `{"radius": r}` (metres at the centre line,
 //!   positive turns left). Treads are sectors with `tread` measured on the centre line. Refused
@@ -42,19 +48,22 @@
 //!
 //! Returns `{"id":"s0","handle":"...","risers":n,"riserHeight":h,"run":r,
 //! "well":bool,"openRisers":..,"stringers":..,"underside":..,"railLeft":..,
-//! "railRight":..,"planCut":..,"railings":[labels]}`.
+//! "railRight":..,"planCut":..,"railings":[labels]}`, and for `l` and `u` also `"shape"`, `"turn"`,
+//! `"split"` and `"landing"` (its height above the lower level).
 //!
-//! `stair.edit` changes only the detail values given on an existing stair
-//! (never its geometry) as one undo step.
+//! `stair.edit` changes only the values given on an existing stair, as one undo step: the detail
+//! values; `shape`, `turn` and `split`; and the sizes `width`, `tread`, `risers` or `maxRiser`,
+//! `rise`, `start` and `direction`. `risers` sets the count outright, `maxRiser` or `rise` works it
+//! out again. A shape or a size remakes the well, its hole, its room and its guard, and the side
+//! railings. The levels the stair joins stay.
 
 use std::f64::consts::PI;
 
-use cadcraft_arch::poly::ring_area;
 use cadcraft_arch::railing_auto::{RailHostRef, regenerate};
-use cadcraft_arch::stair::{GUARD_HEIGHT, MAX_RISER, MIN_HEADROOM, MIN_TREAD, check_arc, plan_stair, radius_through, well_guard_path, well_polygon};
-use cadcraft_doc::arch::{
-    MAX_UNDERSIDE, MIN_UNDERSIDE, RailSetting, Railing, RailingHost, Room, RoomType, Stair, StairShape, Stringers, stair_handle,
-};
+use cadcraft_arch::stair::{MAX_RISER, MIN_TREAD, check_arc, plan_stair, radius_through};
+use cadcraft_arch::stair_layout::{MIN_TURN_RISERS, StairParts, risers_before_landing};
+use cadcraft_arch::stair_well::fit_well;
+use cadcraft_doc::arch::{MAX_UNDERSIDE, MIN_UNDERSIDE, RailSetting, RailingHost, Stair, StairShape, StairTurn, Stringers, stair_handle};
 use cadcraft_doc::{ArchId, railing_label};
 use cadcraft_geom::Vec2;
 use serde_json::{Value, json};
@@ -73,19 +82,23 @@ pub fn specs() -> Vec<CommandSpec> {
             .menu(&["Architecture", "Stairs and Railings", "Stair"])
             .alias(&["st"])
             .params(
-                "{start:[x,y], direction:deg, width?, fromLevel?|toLevel?|rise?, shape?, tread?, maxRiser?, minTread?, openRisers?, \
+                "{start:[x,y], direction:deg, width?, fromLevel?|toLevel?|rise?, shape?: straight|l|u, turn?: left|right, \
+                 split?: risers before the landing|half, tread?, maxRiser?, minTread?, openRisers?, \
                  arc?: {through:[x,y]}|{radius}, stringers?: two|centre|none, underside?, railLeft?|railRight?: auto|on|off, planCut?}",
             )
             .interactive(|_| Ok(Box::new(StairM::default()))),
-        CommandSpec::new("stair.edit", "Edit Stair", run_stair_edit)
-            .menu(&["Architecture", "Stairs and Railings", "Edit Stair"])
-            .params("{id: \"s0\", openRisers?, stringers?, underside?, railLeft?, railRight?, planCut?}"),
+        CommandSpec::new("stair.edit", "Edit Stair", run_stair_edit).menu(&["Architecture", "Stairs and Railings", "Edit Stair"]).params(
+            "{id: \"s0\", width?, tread?, risers?|maxRiser?, rise?, start?: [x,y], direction?: deg, shape?: straight|l|u, turn?: left|right, \
+                 split?: risers before the landing|half, openRisers?, stringers?, underside?, railLeft?, railRight?, planCut?}",
+        ),
     ]
 }
 
 /// Plan cut height limits (metres above the from-level floor).
 const MIN_PLAN_CUT: f64 = 0.3;
 const MAX_PLAN_CUT: f64 = 3.0;
+/// The longest run of a stair's flights (metres).
+const MAX_RUN: f64 = 1000.0;
 
 /// The phase-17 detail values a `stair` or `stair.edit` call gave; `None` is absent.
 #[derive(Default)]
@@ -175,6 +188,197 @@ impl Detail {
     }
 }
 
+/// The shape values a `stair` or `stair.edit` call gave; `None` is absent.
+#[derive(Default)]
+struct ShapeEdit {
+    shape: Option<StairShape>,
+    turn: Option<StairTurn>,
+    /// `Some(None)` is `half`.
+    split: Option<Option<usize>>,
+}
+
+impl ShapeEdit {
+    fn any(&self) -> bool {
+        self.shape.is_some() || self.turn.is_some() || self.split.is_some()
+    }
+
+    /// Parse the three keys (null = absent); nothing is written.
+    fn parse(cmd: &str, p: &Value) -> Result<ShapeEdit> {
+        let present = |k: &str| p.get(k).filter(|v| !v.is_null());
+        let shape = match present("shape") {
+            None => None,
+            Some(Value::String(t)) => Some(parse_stair_shape(t).ok_or_else(|| bad(cmd, format!("shape `{t}` must be one of: straight, l or u")))?),
+            Some(_) => return Err(bad(cmd, "shape must be a string")),
+        };
+        let turn = match present("turn") {
+            None => None,
+            Some(v) => Some(v.as_str().and_then(StairTurn::parse).ok_or_else(|| bad(cmd, "`turn` must be left or right"))?),
+        };
+        let split = match present("split") {
+            None => None,
+            Some(Value::String(t)) if t.trim().eq_ignore_ascii_case("half") => Some(None),
+            Some(v) => {
+                let whole = v.as_f64().filter(|n| n.fract() == 0.0 && (0.0..=1e6).contains(n));
+                Some(Some(whole.ok_or_else(|| bad(cmd, "`split` must be a whole number of risers, or half"))? as usize))
+            }
+        };
+        Ok(ShapeEdit { shape, turn, split })
+    }
+
+    /// Set the given values on `st`, whose risers and treads are final, and its run to match.
+    /// Refused when the shape cannot be climbed; `st` is then half changed and must be dropped.
+    fn apply(&self, cmd: &str, st: &mut Stair) -> Result<()> {
+        let shape = self.shape.unwrap_or(st.shape);
+        *st = std::mem::take(st).with_shape(shape);
+        if st.shape == StairShape::Straight {
+            if self.turn.is_some() || self.split.is_some() {
+                return Err(bad(cmd, "`turn` and `split` are for a stair with a landing: give shape l or u"));
+            }
+            (st.turn, st.split) = (StairTurn::Left, None);
+            check_run(cmd, st)?;
+            if st.turn_radius != 0.0 {
+                check_arc(st.turn_radius, st.width, st.tread_depth, st.run).map_err(|e| bad(cmd, e))?;
+            }
+        } else {
+            if st.turn_radius != 0.0 {
+                return Err(bad(cmd, "a curved stair makes one flight; it cannot also turn at a landing"));
+            }
+            if st.risers < MIN_TURN_RISERS {
+                return Err(bad(
+                    cmd,
+                    format!("a stair with a landing needs at least {MIN_TURN_RISERS} risers, two in each flight; this rise takes {}", st.risers),
+                ));
+            }
+            st.turn = self.turn.unwrap_or(st.turn);
+            st.split = self.split.unwrap_or(st.split);
+            let most = st.risers - 2;
+            if let Some(n) = st.split.filter(|n| !(2..=most).contains(n)) {
+                let flight = if n < 2 { "first" } else { "second" };
+                return Err(bad(cmd, format!("`split` {n} leaves the {flight} flight without a tread; give 2 to {most}")));
+            }
+            check_run(cmd, st)?;
+            StairParts::new(st, 0.0).ok_or_else(|| bad(cmd, "no stair can be built from these numbers"))?;
+        }
+        Ok(())
+    }
+}
+
+/// `direction` in degrees counter-clockwise from +x, as the radians a stair stores: a full turn is 2π, not 0.
+fn parse_direction(cmd: &str, p: &Value) -> Result<f64> {
+    let degrees = f64_req(cmd, p, "direction")?;
+    let direction = degrees * PI / 180.0;
+    if !direction.is_finite() {
+        return Err(bad(cmd, "direction must be a finite number of degrees"));
+    }
+    let normalized = direction.rem_euclid(2.0 * PI);
+    Ok(if normalized == 0.0 && degrees != 0.0 { 2.0 * PI } else { normalized })
+}
+
+/// `width` in metres, `None` when absent.
+fn parse_width(cmd: &str, p: &Value) -> Result<Option<f64>> {
+    let Some(v) = p.get("width").filter(|v| !v.is_null()) else { return Ok(None) };
+    let width = v.as_f64().ok_or_else(|| bad(cmd, "width must be a number"))?;
+    if !(width.is_finite() && width > 0.0 && width <= 5.0) {
+        return Err(bad(cmd, format!("width {width} must be a finite number in (0, 5]")));
+    }
+    Ok(Some(width))
+}
+
+/// The size and place values a `stair.edit` call gave; `None` is absent.
+#[derive(Default)]
+struct SizeEdit {
+    start: Option<Vec2>,
+    direction: Option<f64>,
+    width: Option<f64>,
+    tread: Option<f64>,
+    risers: Option<usize>,
+    max_riser: Option<f64>,
+    rise: Option<f64>,
+}
+
+impl SizeEdit {
+    fn any(&self) -> bool {
+        self.start.is_some()
+            || self.direction.is_some()
+            || self.width.is_some()
+            || self.tread.is_some()
+            || self.risers.is_some()
+            || self.max_riser.is_some()
+            || self.rise.is_some()
+    }
+
+    /// Parse the size keys (null = absent); nothing is written.
+    fn parse(cmd: &str, p: &Value) -> Result<SizeEdit> {
+        let present = |k: &str| p.get(k).filter(|v| !v.is_null());
+        let start = match present("start") {
+            None => None,
+            Some(_) => Some(point_req(cmd, p, "start").ok().filter(|at| at.is_finite()).ok_or_else(|| bad(cmd, "start must be a finite point"))?),
+        };
+        let risers = match present("risers") {
+            None => None,
+            Some(v) => {
+                let whole = v.as_f64().filter(|n| n.fract() == 0.0 && (2.0..=1000.0).contains(n));
+                Some(whole.ok_or_else(|| bad(cmd, "`risers` must be a whole number from 2 to 1000"))? as usize)
+            }
+        };
+        let edit = SizeEdit {
+            start,
+            direction: present("direction").map(|_| parse_direction(cmd, p)).transpose()?,
+            width: parse_width(cmd, p)?,
+            tread: size_param(cmd, p, "tread", false)?,
+            risers,
+            max_riser: size_param(cmd, p, "maxRiser", false)?,
+            rise: size_param(cmd, p, "rise", false)?,
+        };
+        if edit.risers.is_some() && edit.max_riser.is_some() {
+            return Err(bad(cmd, "give `risers` or `maxRiser`, not both"));
+        }
+        Ok(edit)
+    }
+
+    /// Set the given values on `st`. Its run and the check of a curve are [`ShapeEdit::apply`]'s, which comes after.
+    fn apply(&self, cmd: &str, st: &mut Stair) -> Result<()> {
+        st.start = self.start.unwrap_or(st.start);
+        st.direction = self.direction.unwrap_or(st.direction);
+        st.width = self.width.unwrap_or(st.width);
+        st.tread_depth = self.tread.unwrap_or(st.tread_depth);
+        st.rise = self.rise.unwrap_or(st.rise);
+        // A stair made with higher risers than usual may keep them.
+        let limit = self.max_riser.unwrap_or_else(|| MAX_RISER.max(st.riser_height));
+        if let Some(n) = self.risers {
+            let height = st.rise / n as f64;
+            if height > limit + 1e-9 {
+                let least = (st.rise / limit - 1e-9).ceil();
+                return Err(bad(cmd, format!("{n} risers would be {height:.3} m high, over {limit:.3} m; give at least {least}")));
+            }
+            (st.risers, st.treads, st.riser_height) = (n, n - 1, height);
+        } else if self.max_riser.is_some() || self.rise.is_some() {
+            let plan = plan_stair(st.rise, st.width, Some(st.tread_depth), limit, MIN_TREAD)
+                .ok_or_else(|| bad(cmd, "no valid stair plan for the given rise, width and tread"))?;
+            (st.risers, st.treads, st.riser_height) = (plan.risers, plan.treads, plan.riser_height);
+        }
+        st.landing_depth = st.width.max(st.tread_depth);
+        Ok(())
+    }
+}
+
+/// Refuse a stair too long to be one (a tread depth typed in the wrong unit, or past what a drawing holds).
+fn check_run(cmd: &str, st: &Stair) -> Result<()> {
+    if st.run.is_finite() && st.run <= MAX_RUN && st.landing_depth <= MAX_RUN {
+        return Ok(());
+    }
+    Err(bad(cmd, format!("treads {} m deep make a stair over {MAX_RUN} m long", st.tread_depth)))
+}
+
+/// What a reply says of a stair's landing: nothing for a stair without one.
+fn landing_json(st: &Stair, m: &mut serde_json::Map<String, Value>) {
+    let Some(split) = risers_before_landing(st) else { return };
+    m.insert("shape".into(), json!(if st.shape == StairShape::U { "u" } else { "l" }));
+    m.insert("turn".into(), json!(st.turn.name()));
+    m.insert("split".into(), json!(split));
+    m.insert("landing".into(), json!(split as f64 * st.riser_height));
+}
+
 /// Labels of the automatic railings along a stair's flight, in model order.
 fn auto_rail_labels(arch: &cadcraft_doc::arch::ArchModel, id: ArchId) -> Vec<String> {
     arch.railings
@@ -208,29 +412,55 @@ fn parse_stair_id(cmd: &str, p: &Value) -> Result<ArchId> {
     digits.parse::<u32>().map(ArchId).map_err(|_| err())
 }
 
-/// Run `stair.edit`: change the detail values given on an existing stair.
+/// Run `stair.edit`: change the values given on an existing stair.
 fn run_stair_edit(s: &mut Session, p: &Value) -> Result<Value> {
     let id = parse_stair_id("stair.edit", p)?;
     let detail = Detail::parse("stair.edit", p)?;
-    if !detail.any() {
-        return Err(bad("stair.edit", "nothing to change: give openRisers, stringers, underside, railLeft, railRight or planCut"));
+    let shape = ShapeEdit::parse("stair.edit", p)?;
+    let size = SizeEdit::parse("stair.edit", p)?;
+    let remade = shape.any() || size.any();
+    if !detail.any() && !remade {
+        return Err(bad(
+            "stair.edit",
+            "nothing to change: give width, tread, risers, maxRiser, rise, start, direction, shape, turn, split, openRisers, \
+             stringers, underside, railLeft, railRight or planCut",
+        ));
     }
     let d = s.doc_mut()?;
-    let pos = d.arch.stair_index(id).ok_or_else(|| bad("stair.edit", format!("unknown stair `s{}`", id.0)))?;
-    let rails_changed = {
-        let st = d.arch.stairs.get_mut(pos).ok_or_else(|| bad("stair.edit", "unknown stair"))?;
-        let before = (st.rail_left, st.rail_right);
-        detail.apply(st);
-        before != (st.rail_left, st.rail_right)
-    };
+    let unknown = || bad("stair.edit", format!("unknown stair `s{}`", id.0));
+    let mut st = d.arch.stair(id).cloned().ok_or_else(unknown)?;
+    let before = (st.rail_left, st.rail_right);
+    detail.apply(&mut st);
+    if remade {
+        size.apply("stair.edit", &mut st)?;
+        shape.apply("stair.edit", &mut st)?;
+    }
+    let rails_changed = before != (st.rail_left, st.rail_right) || remade;
+    *d.arch.stairs.iter_mut().find(|x| x.id == id).ok_or_else(unknown)? = st;
+    if remade {
+        fit_well(&mut d.arch, id);
+    }
     if rails_changed {
         let made = regenerate(&mut d.arch, RailHostRef::Stair(id));
         if !made.is_empty() {
             d.ensure_layer("A-RAIL");
         }
     }
+    if remade {
+        cadcraft_arch::area::refresh_areas(&mut d.arch);
+    }
     d.touch_arch();
-    let mut m = d.arch.stairs.get(pos).map(detail_json).unwrap_or_default();
+    let st = d.arch.stair(id).ok_or_else(unknown)?;
+    let mut m = detail_json(st);
+    landing_json(st, &mut m);
+    if remade {
+        m.insert("width".into(), json!(st.width));
+        m.insert("tread".into(), json!(st.tread_depth));
+        m.insert("risers".into(), json!(st.risers));
+        m.insert("riserHeight".into(), json!(st.riser_height));
+        m.insert("run".into(), json!(st.run));
+        m.insert("well".into(), json!(!st.well.is_empty()));
+    }
     m.insert("stair".into(), json!(format!("s{}", id.0)));
     m.insert("railings".into(), json!(auto_rail_labels(&d.arch, id)));
     Ok(Value::Object(m))
@@ -302,37 +532,11 @@ fn run_stair(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad("stair", "start must be a finite point"));
     }
 
-    // --- direction: degrees CCW from +x, stored as radians ---
-    let direction_deg = f64_req("stair", p, "direction")?;
-    let direction = direction_deg * PI / 180.0;
-    if !direction.is_finite() {
-        return Err(bad("stair", "direction must be a finite number of degrees"));
-    }
-    // Normalize to (0, 2π]: a full rotation (or multiple) is stored as 2π, not 0.
-    let normalized = direction.rem_euclid(2.0 * PI);
-    let direction = if normalized == 0.0 && direction_deg != 0.0 { 2.0 * PI } else { normalized };
+    let direction = parse_direction("stair", p)?;
+    let width = parse_width("stair", p)?.unwrap_or(1.0);
 
-    // --- width: default 1.0 m, finite in (0, 5] ---
-    let width = match p.get("width") {
-        None | Some(Value::Null) => 1.0,
-        Some(v) => match v.as_f64() {
-            Some(w) => w,
-            None => return Err(bad("stair", "width must be a number")),
-        },
-    };
-    if !width.is_finite() || !(width > 0.0 && width <= 5.0) {
-        return Err(bad("stair", format!("width {width} must be a finite number in (0, 5]")));
-    }
-
-    // --- shape: straight | l | u, default straight; unknown refused ---
-    let shape = match p.get("shape") {
-        None | Some(Value::Null) => StairShape::Straight,
-        Some(Value::String(t)) => match parse_stair_shape(t) {
-            Some(sh) => sh,
-            None => return Err(bad("stair", format!("shape `{t}` must be one of: straight, l or u"))),
-        },
-        Some(_) => return Err(bad("stair", "shape must be a string")),
-    };
+    // --- shape, turn and split: unknown names refused ---
+    let shape = ShapeEdit::parse("stair", p)?;
 
     // --- phase-17 detail: validated before anything is written ---
     let detail = Detail::parse("stair", p)?;
@@ -363,7 +567,6 @@ fn run_stair(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let (from_i, to_i, from_level, to_level) =
         if second.elevation >= first.elevation { (from_i, to_i, first, second) } else { (to_i, from_i, second, first) };
-    let climbs = to_level.elevation > from_level.elevation;
 
     // --- rise: param if finite & positive, else derived (finite & positive) ---
     let rise = match p.get("rise") {
@@ -393,8 +596,6 @@ fn run_stair(s: &mut Session, p: &Value) -> Result<Value> {
         None => return Err(bad("stair", "no valid stair plan for the given rise, width and tread")),
     };
 
-    // --- well + guard, computed before any write; headroom vs the upper slab
-    // underside ---
     let mut stair = Stair {
         start,
         direction,
@@ -402,15 +603,13 @@ fn run_stair(s: &mut Session, p: &Value) -> Result<Value> {
         from_level: from_i as u32,
         to_level: to_i as u32,
         rise,
-        shape,
+        shape: shape.shape.unwrap_or_default(),
         risers: plan.risers,
         riser_height: plan.riser_height,
         tread_depth: plan.tread_depth,
         treads: plan.treads,
         run: plan.run,
         landing_depth: plan.landing_depth,
-        well: Vec::new(),
-        well_room: None,
         layer: "A-STAIR".into(),
         ..Stair::default()
     };
@@ -418,58 +617,16 @@ fn run_stair(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(a) = p.get("arc").filter(|v| !v.is_null()) {
         stair.turn_radius = arc_radius(a, &stair)?;
     }
-    let slab_underside = to_level.elevation - to_level.structure;
-    // Levels are ordered by elevation above, so the upper level is always
-    // higher; riser tops are counted from the lower level's elevation.
-    let base_z = from_level.elevation;
-    let well_poly = if climbs { well_polygon(&stair, &plan, base_z, slab_underside, MIN_HEADROOM) } else { None };
-    let has_well = well_poly.is_some();
-    let guard = well_poly.as_ref().and_then(|_| well_guard_path(&stair, &plan, base_z, slab_underside, MIN_HEADROOM));
-    let well = well_poly.unwrap_or_default();
+    check_run("stair", &stair)?;
+    if shape.any() {
+        shape.apply("stair", &mut stair)?;
+    }
+    let run = stair.run;
 
     // --- one mutation + one revision bump; never a partial write ---
-    let stair_id = d.arch.push_stair({
-        stair.well = well.clone();
-        stair
-    });
-
-    if has_well {
-        // Cut the well out of the upper room that contains it (never invent
-        // a room).
-        if let Some(c) = cadcraft_geom::polygon_centroid(&well) {
-            let target = d.arch.rooms.iter().position(|r| {
-                r.level == to_i as u32
-                    && cadcraft_geom::point_in_polygon(&r.polygon, c)
-                    && !r.holes.iter().any(|h| cadcraft_geom::point_in_polygon(h, c))
-            });
-            if let Some(room) = target.and_then(|i| d.arch.rooms.get_mut(i)) {
-                room.holes.push(well.clone());
-            }
-        }
-        // Upper-level room for the open well.
-        let mut room =
-            Room { name: "Open Below".into(), room_type: RoomType::OpenBelow, level: to_i as u32, polygon: well.clone(), ..Room::default() };
-        room.interior_area = ring_area(&well);
-        room.standard_area = cadcraft_arch::area::standard_area(&d.arch, &room);
-        let room_id = d.arch.push_room(room);
-
-        // Guard railing ringing the well, following the stair.
-        if let Some(guard) = guard {
-            d.arch.push_railing(Railing {
-                path: guard,
-                level: to_i as u32,
-                height: GUARD_HEIGHT,
-                follows: Some(stair_id),
-                layer: "A-RAIL".into(),
-                ..Railing::default()
-            });
-        }
-
-        // Link the room to the stored stair.
-        if let Some(pos) = d.arch.stair_index(stair_id) {
-            d.arch.stairs[pos].well_room = Some(room_id);
-        }
-    }
+    let stair_id = d.arch.push_stair(stair);
+    // Where the upper floor lacks headroom: the well, its hole, its room and its guard.
+    let has_well = fit_well(&mut d.arch, stair_id);
 
     // The side railings the stair should have (the well guard above stays).
     let rails = regenerate(&mut d.arch, RailHostRef::Stair(stair_id));
@@ -481,11 +638,14 @@ fn run_stair(s: &mut Session, p: &Value) -> Result<Value> {
     d.touch_arch();
 
     let mut m = d.arch.stair(stair_id).map(detail_json).unwrap_or_default();
+    if let Some(st) = d.arch.stair(stair_id) {
+        landing_json(st, &mut m);
+    }
     m.insert("id".into(), json!(format!("s{}", stair_id.0)));
     m.insert("handle".into(), json!(cadcraft_doc::arch::handle_json(stair_handle(stair_id))));
     m.insert("risers".into(), json!(plan.risers));
     m.insert("riserHeight".into(), json!(plan.riser_height));
-    m.insert("run".into(), json!(plan.run));
+    m.insert("run".into(), json!(run));
     m.insert("well".into(), json!(has_well));
     m.insert("railings".into(), json!(rails.iter().map(|r| railing_label(*r)).collect::<Vec<_>>()));
     Ok(Value::Object(m))
@@ -501,6 +661,9 @@ enum StairStage {
     From,
     To,
     Arc,
+    Shape,
+    Turn,
+    Split,
 }
 
 /// Interactive `stair` machine: collect the start point, then direction,
@@ -516,6 +679,10 @@ pub struct StairM {
     /// The [Arc] option was picked; `through` is the point on the curve once given.
     arc: bool,
     through: Option<Vec2>,
+    /// The shape, the way it turns and the risers before the landing, once given.
+    shape: Option<StairShape>,
+    turn: Option<StairTurn>,
+    split: Option<usize>,
 }
 
 impl Default for StairM {
@@ -530,6 +697,9 @@ impl Default for StairM {
             base: None,
             arc: false,
             through: None,
+            shape: None,
+            turn: None,
+            split: None,
         }
     }
 }
@@ -586,7 +756,59 @@ impl StairM {
         if let Some(p) = self.through {
             m.insert("arc".into(), json!({ "through": [p.x, p.y] }));
         }
+        if let Some(shape) = self.shape.filter(|x| *x != StairShape::Straight) {
+            m.insert("shape".into(), json!(if shape == StairShape::U { "u" } else { "l" }));
+            m.insert("turn".into(), json!(self.turn.unwrap_or_default().name()));
+            if let Some(n) = self.split {
+                m.insert("split".into(), json!(n));
+            }
+        }
         s.execute("stair", &Value::Object(m)).map(|_| Step::Done)
+    }
+
+    /// A name or a number given at the Shape, Turn or Split prompt; anything else asks again.
+    fn shape_value(&mut self, value: &str) -> Step {
+        let next = match self.stage {
+            StairStage::Shape => match parse_stair_shape(value) {
+                // A stair with a landing is not a curved one.
+                Some(shape) => {
+                    self.shape = Some(shape);
+                    (self.arc, self.through) = (false, None);
+                    if shape == StairShape::Straight { StairStage::Direction } else { StairStage::Turn }
+                }
+                None => return Step::Continue,
+            },
+            StairStage::Turn => match StairTurn::parse(value) {
+                Some(turn) => {
+                    self.turn = Some(turn);
+                    StairStage::Direction
+                }
+                None => return Step::Continue,
+            },
+            _ => {
+                let half = value.eq_ignore_ascii_case("half");
+                let given = value.parse::<f64>().ok().filter(|n| n.fract() == 0.0 && (2.0..=1e6).contains(n));
+                if !half && given.is_none() {
+                    return Step::Continue;
+                }
+                self.split = given.map(|n| n as usize);
+                StairStage::Direction
+            }
+        };
+        self.stage = next;
+        Step::Continue
+    }
+
+    /// The keywords the direction prompt offers: the turn and the split once there is a landing.
+    fn options(&self) -> &'static [&'static str] {
+        match self.shape {
+            Some(StairShape::L | StairShape::U) => &["Width", "From", "To", "Shape", "Turn", "Split", "Arc"],
+            _ => &["Width", "From", "To", "Shape", "Arc"],
+        }
+    }
+
+    fn is_option(&self, value: &str) -> bool {
+        self.options().iter().any(|o| o.eq_ignore_ascii_case(value))
     }
 
     fn set_keyword_prompt(&mut self, keyword: &str) -> Step {
@@ -603,9 +825,22 @@ impl StairM {
                 self.stage = StairStage::To;
                 Step::Continue
             }
+            "shape" => {
+                self.stage = StairStage::Shape;
+                Step::Continue
+            }
+            "turn" => {
+                self.stage = StairStage::Turn;
+                Step::Continue
+            }
+            "split" => {
+                self.stage = StairStage::Split;
+                Step::Continue
+            }
             "arc" => {
                 // The curve starts along the direction of travel, so that is asked first.
                 self.arc = true;
+                self.shape = None;
                 if self.direction.is_some() {
                     self.stage = StairStage::Arc;
                 }
@@ -642,7 +877,7 @@ impl Interactive for StairM {
         match self.stage {
             StairStage::Start => Prompt::new("Specify start point:", Accept::POINT).base_opt(self.base),
             StairStage::Direction => Prompt::new("Specify direction", Accept { point: true, number: false, text: true, select: false, enter: true })
-                .kw(&["Width", "From", "To", "Arc"])
+                .kw(self.options())
                 .base_opt(self.base),
             StairStage::Width => {
                 Prompt::new("Specify width in metres", Accept { point: false, number: true, text: true, select: false, enter: true })
@@ -651,6 +886,18 @@ impl Interactive for StairM {
             StairStage::From => self.prompt_for_levels(s, "from"),
             StairStage::To => self.prompt_for_levels(s, "to"),
             StairStage::Arc => Prompt::new("Specify a point on the curve:", Accept::POINT).base_opt(self.base),
+            StairStage::Shape => {
+                Prompt::new("Specify the stair's shape", Accept { point: false, number: false, text: true, select: false, enter: true })
+                    .kw(&["Straight", "L", "U"])
+            }
+            StairStage::Turn => {
+                Prompt::new("Specify which way it turns", Accept { point: false, number: false, text: true, select: false, enter: true })
+                    .kw(&["Left", "Right"])
+            }
+            StairStage::Split => {
+                Prompt::new("Specify risers before the landing", Accept { point: false, number: true, text: true, select: false, enter: true })
+                    .kw(&["Half"])
+            }
         }
     }
 
@@ -663,7 +910,7 @@ impl Interactive for StairM {
                     self.stage = StairStage::Direction;
                     Ok(Step::Continue)
                 }
-                StairStage::From | StairStage::To => {
+                StairStage::From | StairStage::To | StairStage::Shape | StairStage::Turn | StairStage::Split => {
                     self.stage = StairStage::Direction;
                     Ok(Step::Continue)
                 }
@@ -698,7 +945,9 @@ impl Interactive for StairM {
                     }
                     Ok(Step::Continue)
                 }
-                StairStage::Width | StairStage::From | StairStage::To => Ok(Step::Continue),
+                StairStage::Width | StairStage::From | StairStage::To | StairStage::Shape | StairStage::Turn | StairStage::Split => {
+                    Ok(Step::Continue)
+                }
                 StairStage::Arc => {
                     if !pt.is_finite() {
                         return Ok(Step::Continue);
@@ -737,11 +986,12 @@ impl Interactive for StairM {
                     }
                     StairStage::Direction => {
                         let lower = value.to_ascii_lowercase();
-                        if lower == "width" || lower == "from" || lower == "to" || lower == "arc" {
+                        if self.is_option(&lower) {
                             return Ok(self.set_keyword_prompt(&lower));
                         }
                         Ok(Step::Continue)
                     }
+                    StairStage::Shape | StairStage::Turn | StairStage::Split => Ok(self.shape_value(value)),
                     StairStage::Start | StairStage::Arc => Ok(Step::Continue),
                 }
             }
@@ -756,7 +1006,7 @@ impl Interactive for StairM {
                         if lower == "cancel" {
                             return Ok(Step::Cancel);
                         }
-                        if lower == "width" || lower == "from" || lower == "to" || lower == "arc" {
+                        if self.is_option(&lower) {
                             return Ok(self.set_keyword_prompt(&lower));
                         }
                         Ok(Step::Continue)
@@ -782,6 +1032,7 @@ impl Interactive for StairM {
                         self.stage = StairStage::Direction;
                         Ok(Step::Continue)
                     }
+                    StairStage::Shape | StairStage::Turn | StairStage::Split => Ok(self.shape_value(value)),
                     StairStage::Start | StairStage::Arc => Ok(Step::Continue),
                 }
             }
@@ -794,7 +1045,8 @@ impl Interactive for StairM {
 mod tests {
     use super::*;
     use crate::Session;
-    use cadcraft_doc::arch::RoomType;
+    use cadcraft_arch::poly::ring_area;
+    use cadcraft_doc::arch::{Room, RoomType};
     use serde_json::json;
 
     fn new_session() -> Session {
@@ -838,6 +1090,244 @@ mod tests {
         assert!((arc["innerGoing"].as_f64().unwrap() - st.tread_depth * 0.8).abs() < 1e-9);
         let back = cadcraft_io::read_dxf(cadcraft_io::write_dxf(s.doc().unwrap()).as_bytes()).unwrap();
         assert_eq!(back.arch.stairs, s.doc().unwrap().arch.stairs);
+    }
+
+    /// The one stair, and the numbers its opening is made of: holes upstairs, open rooms, guards.
+    fn opening(s: &Session) -> (Stair, Vec<Vec<Vec2>>, Vec<Room>, Vec<Vec<Vec2>>) {
+        let a = &s.doc().unwrap().arch;
+        let holes = a.rooms.iter().filter(|r| r.room_type != RoomType::OpenBelow).flat_map(|r| r.holes.clone()).collect();
+        let open = a.rooms.iter().filter(|r| r.room_type == RoomType::OpenBelow).cloned().collect();
+        let guards = a.railings.iter().filter(|r| r.host == RailingHost::Well).map(|r| r.path.clone()).collect();
+        (a.stairs[0].clone(), holes, open, guards)
+    }
+
+    #[test]
+    fn an_l_or_u_stair_is_made_with_its_landing_well_and_railings() {
+        for (shape, turn) in [("l", "left"), ("U", "right")] {
+            let mut s = two_level_session();
+            add_big_room(&mut s, 1);
+            let r = s.execute("stair", &json!({"start": [0, 0], "direction": 0, "shape": shape, "turn": turn, "split": 6})).unwrap();
+            assert_eq!((&r["shape"], &r["turn"], &r["split"]), (&json!(shape.to_lowercase()), &json!(turn), &json!(6)));
+            assert_eq!((&r["risers"], &r["well"]), (&json!(16), &json!(true)));
+            assert!((r["landing"].as_f64().unwrap() - 6.0 * 0.16875).abs() < 1e-9);
+            // The landing is one of the 15 treads, so 14 are in the flights.
+            assert!((r["run"].as_f64().unwrap() - 14.0 * 0.254).abs() < 1e-9);
+            assert_eq!(r["railings"].as_array().unwrap().len(), 2);
+            let (st, holes, open, guards) = opening(&s);
+            assert_eq!((holes, open.len(), guards.len()), (vec![st.well.clone()], 1, 1));
+            assert_eq!(open[0].polygon, st.well);
+            assert!(st.well.len() >= 6, "the well turns with the stair: {:?}", st.well);
+            let d = s.doc().unwrap();
+            let scene = cadcraft_arch3d::Scene3d::build(&d.arch);
+            assert_eq!(scene.meshes.iter().filter(|m| m.material == "stair-tread").count(), 14);
+            // The floor above is open over the landing and solid beside the stair.
+            let l = cadcraft_arch::stair_layout::stair_parts(&d.arch, &st).unwrap().landings[0];
+            let part = |p: Vec2| scene.probe(cadcraft_geom::Vec3::new(p.x, p.y, 2.6)).map(|h| h.part);
+            assert_eq!((part(l.centre()), part(Vec2::new(-1.0, 0.0)).as_deref()), (None, Some("floor")));
+            let back = cadcraft_io::read_dxf(cadcraft_io::write_dxf(d).as_bytes()).unwrap();
+            assert_eq!(back.arch.stairs, d.arch.stairs);
+        }
+    }
+
+    #[test]
+    fn a_split_that_leaves_a_flight_without_a_tread_is_refused_and_writes_nothing() {
+        let mut s = two_level_session();
+        let base = json!({"start": [0, 0], "direction": 0});
+        let with = |extra: Value| {
+            let mut p = base.clone();
+            p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            p
+        };
+        for (extra, says) in [
+            (json!({"shape": "l", "split": 1}), "first flight without a tread; give 2 to 14"),
+            (json!({"shape": "u", "split": 0}), "first flight"),
+            (json!({"shape": "u", "split": 15}), "second flight without a tread"),
+            (json!({"shape": "u", "split": 1e300}), "whole number"),
+            (json!({"shape": "l", "split": 2.5}), "whole number"),
+            (json!({"shape": "l", "split": "most"}), "whole number"),
+            (json!({"shape": "l", "turn": "up"}), "left or right"),
+            (json!({"turn": "left"}), "give shape l or u"),
+            (json!({"split": 8}), "give shape l or u"),
+            // Two and three risers cannot turn.
+            (json!({"shape": "l", "rise": 0.3}), "at least 4 risers"),
+            (json!({"shape": "u", "rise": 0.5}), "this rise takes 3"),
+            (json!({"shape": "l", "arc": {"radius": 3.0}}), "leave `shape` straight"),
+        ] {
+            let e = s.execute("stair", &with(extra.clone())).unwrap_err().to_string();
+            assert!(e.contains(says), "{extra}: {e}");
+        }
+        assert!(s.doc().unwrap().arch.stairs.is_empty());
+        for split in [json!(2), json!(14), json!("half"), Value::Null] {
+            s.execute("stair", &with(json!({"shape": "l", "split": split}))).unwrap();
+        }
+        assert_eq!(s.doc().unwrap().arch.stairs.iter().map(|x| x.split).collect::<Vec<_>>(), [Some(2), Some(14), None, None]);
+    }
+
+    #[test]
+    fn stair_edit_reshapes_the_stair_with_its_well_in_one_undo_step() {
+        let mut s = two_level_session();
+        add_big_room(&mut s, 1);
+        s.execute("stair", &json!({"start": [0, 0], "direction": 0})).unwrap();
+        let first = s.doc().unwrap().arch.clone();
+        let mut wells = vec![first.stairs[0].well.clone()];
+        for (edit, run) in [
+            (json!({"shape": "l"}), 14.0),
+            (json!({"turn": "right"}), 14.0),
+            (json!({"split": 5}), 14.0),
+            (json!({"shape": "u", "split": "half"}), 14.0),
+            (json!({"shape": "straight"}), 15.0),
+        ] {
+            let mut p = edit.clone();
+            p["id"] = json!("s0");
+            let r = s.execute("stair.edit", &p).unwrap();
+            assert!((r["run"].as_f64().unwrap() - run * 0.254).abs() < 1e-9 && r["well"] == json!(true), "{edit}: {r}");
+            let (st, holes, open, guards) = opening(&s);
+            assert_eq!((holes, open.len(), guards.len()), (vec![st.well.clone()], 1, 1), "{edit}");
+            assert_eq!(open[0].polygon, st.well, "{edit}");
+            assert!(guards[0].iter().all(|p| st.well.iter().any(|q| q.dist(*p) < 1e-9)), "{edit}: the guard stands on the well");
+            assert_ne!(wells.last(), Some(&st.well), "{edit}: the well follows");
+            wells.push(st.well);
+        }
+        let last = s.doc().unwrap().arch.clone();
+        assert_eq!((&last.stairs[0], wells.last()), (&first.stairs[0], wells.first()), "back where it began");
+        // Each edit is one step.
+        for k in (0..5).rev() {
+            assert_eq!(s.undo().unwrap(), Some("Edit Stair".to_string()));
+            assert_eq!(s.doc().unwrap().arch.stairs[0].well, wells[k]);
+        }
+        assert_eq!(s.doc().unwrap().arch, first);
+    }
+
+    #[test]
+    fn stair_edit_resizes_and_moves_the_stair_with_its_well() {
+        let mut s = two_level_session();
+        add_big_room(&mut s, 1);
+        s.execute("stair", &json!({"start": [0, 0], "direction": 0})).unwrap();
+        let first = s.doc().unwrap().arch.clone();
+        let rise = first.stairs[0].rise;
+        let edits = [
+            json!({"width": 1.4}),
+            json!({"tread": 0.3}),
+            json!({"risers": 17}),
+            json!({"start": [1, 1], "direction": 90}),
+            json!({"shape": "l", "width": 0.9}),
+            json!({"maxRiser": 0.17}),
+        ];
+        let mut wells = vec![first.stairs[0].well.clone()];
+        for edit in &edits {
+            let mut p = edit.clone();
+            p["id"] = json!("s0");
+            s.execute("stair.edit", &p).unwrap();
+            let (st, holes, open, guards) = opening(&s);
+            assert_eq!((holes, open.len(), guards.len()), (vec![st.well.clone()], 1, 1), "{edit}");
+            assert_eq!(open[0].polygon, st.well, "{edit}");
+            assert!(guards[0].iter().all(|p| st.well.iter().any(|q| q.dist(*p) < 1e-9)), "{edit}: the guard stands on the well");
+            assert!((st.riser_height * st.risers as f64 - rise).abs() < 1e-9 && st.treads == st.risers - 1, "{edit}: it still reaches the floor");
+            assert_eq!(st.landing_depth, st.width.max(st.tread_depth), "{edit}");
+            wells.push(st.well);
+        }
+        let st = s.doc().unwrap().arch.stairs[0].clone();
+        assert_eq!((st.width, st.tread_depth, st.start, st.shape), (0.9, 0.3, Vec2::new(1.0, 1.0), StairShape::L));
+        assert!((st.direction - PI / 2.0).abs() < 1e-12 && st.riser_height <= 0.17);
+        assert_eq!(st.well_room, first.stairs[0].well_room, "the opening keeps its room");
+        for k in (0..edits.len()).rev() {
+            assert_eq!(s.undo().unwrap(), Some("Edit Stair".to_string()));
+            assert_eq!(s.doc().unwrap().arch.stairs[0].well, wells[k]);
+        }
+        assert_eq!(s.doc().unwrap().arch, first);
+    }
+
+    /// The Open Below room comes before the floor's room when the stair was there first, and after Room Detect.
+    #[test]
+    fn stair_edit_cuts_the_floor_and_not_its_own_open_below_room() {
+        let mut s = two_level_session();
+        s.execute("stair", &json!({"start": [0, 0], "direction": 0})).unwrap();
+        add_big_room(&mut s, 1);
+        s.execute("stair.edit", &json!({"id": "s0", "width": 1.2})).unwrap();
+        let m = &s.doc().unwrap().arch;
+        let (st, open) = (&m.stairs[0], &m.rooms[0]);
+        assert_eq!((open.room_type, &open.polygon, open.holes.len()), (RoomType::OpenBelow, &st.well, 0));
+        assert_eq!(m.rooms[1].holes, [st.well.clone()]);
+        assert!(open.interior_area > 1.0, "{}", open.interior_area);
+    }
+
+    #[test]
+    fn stair_edit_turns_a_stored_l_stair_that_was_one_flight() {
+        let mut s = two_level_session();
+        s.execute("stair", &json!({"start": [0, 0], "direction": 0})).unwrap();
+        s.doc_mut().unwrap().arch.stairs[0].shape = StairShape::L;
+        let r = s.execute("stair.edit", &json!({"id": "s0", "openRisers": true})).unwrap();
+        assert!(r.get("landing").is_none(), "{r}");
+        let r = s.execute("stair.edit", &json!({"id": "s0", "shape": "l"})).unwrap();
+        assert!(r.get("landing").is_some() && r["run"].as_f64().is_some_and(|x| (x - 14.0 * 0.254).abs() < 1e-9), "{r}");
+    }
+
+    #[test]
+    fn stair_edit_refuses_a_size_the_stair_cannot_have() {
+        let mut s = two_level_session();
+        s.execute("stair", &json!({"start": [0, 0], "direction": 0, "arc": {"radius": 1.5}})).unwrap();
+        s.execute("stair", &json!({"start": [0, 9], "direction": 0, "shape": "l", "split": 14})).unwrap();
+        let before = s.doc().unwrap().arch.clone();
+        for (p, says) in [
+            (json!({"id": "s0", "width": 2.9}), "inner edge"),
+            (json!({"id": "s1", "width": 0}), "width"),
+            (json!({"id": "s1", "width": "wide"}), "width"),
+            (json!({"id": "s1", "tread": -1}), "tread"),
+            (json!({"id": "s1", "tread": 1e308}), "over 1000 m"),
+            (json!({"id": "s0", "tread": 1e308}), "over 1000 m"),
+            (json!({"id": "s1", "risers": 5}), "give at least"),
+            (json!({"id": "s1", "risers": 16.5}), "whole number"),
+            (json!({"id": "s1", "risers": 16, "maxRiser": 0.2}), "not both"),
+            (json!({"id": "s1", "risers": 15}), "`split` 14"),
+            (json!({"id": "s1", "start": [1]}), "start"),
+            (json!({"id": "s1", "direction": "north"}), "direction"),
+            (json!({"id": "s1", "rise": 0}), "rise"),
+        ] {
+            let e = s.execute("stair.edit", &p).unwrap_err().to_string();
+            assert!(e.contains(says), "{p}: {e}");
+        }
+        assert_eq!(s.doc().unwrap().arch, before);
+    }
+
+    #[test]
+    fn stair_edit_refuses_a_landing_the_stair_cannot_have() {
+        let mut s = two_level_session();
+        s.execute("stair", &json!({"start": [0, 0], "direction": 0, "arc": {"radius": 3.0}})).unwrap();
+        s.execute("stair", &json!({"start": [9, 0], "direction": 0, "rise": 0.5})).unwrap();
+        s.execute("stair", &json!({"start": [0, 9], "direction": 0, "shape": "l"})).unwrap();
+        let before = s.doc().unwrap().arch.clone();
+        for (p, says) in [
+            (json!({"id": "s0", "shape": "l"}), "curved"),
+            (json!({"id": "s0", "turn": "left"}), "give shape l or u"),
+            (json!({"id": "s1", "shape": "u"}), "at least 4 risers"),
+            (json!({"id": "s2", "split": 15}), "second flight"),
+            (json!({"id": "s2", "shape": "straight", "split": 4}), "give shape l or u"),
+        ] {
+            let e = s.execute("stair.edit", &p).unwrap_err().to_string();
+            assert!(e.contains(says), "{p}: {e}");
+        }
+        assert_eq!(s.doc().unwrap().arch, before);
+    }
+
+    #[test]
+    fn stair_tool_asks_for_the_shape_the_turn_and_the_split() {
+        let mut s = two_level_session();
+        s.start("stair").unwrap();
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        s.input(Input::Point(Vec2::new(1.0, 0.0))).unwrap();
+        let offers = |s: &Session, k: &str| s.current_prompt().unwrap().keywords.iter().any(|x| x == k);
+        assert!(offers(&s, "Shape") && !offers(&s, "Split"), "no landing yet");
+        s.input(Input::Keyword("Shape".to_string())).unwrap();
+        assert!(offers(&s, "L") && offers(&s, "U"));
+        s.input(Input::Keyword("U".to_string())).unwrap();
+        assert!(offers(&s, "Left") && offers(&s, "Right"));
+        s.input(Input::Keyword("Right".to_string())).unwrap();
+        s.input(Input::Keyword("Split".to_string())).unwrap();
+        s.input(Input::Text("one".to_string())).unwrap();
+        s.input(Input::Text("6".to_string())).unwrap();
+        s.input(Input::Enter).unwrap();
+        let st = &s.doc().unwrap().arch.stairs[0];
+        assert_eq!((st.shape, st.turn, st.split), (StairShape::U, StairTurn::Right, Some(6)));
     }
 
     #[test]

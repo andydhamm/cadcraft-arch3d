@@ -475,8 +475,8 @@ struct RoofIn {
 struct StairIn {
     stair: Stair,
     base: f64,
-    /// Phase 17: which sides ([left, right]) stand against a wall.
-    against: [bool; 2],
+    /// Which sides ([left, right]) of each flight stand against a wall.
+    against: Vec<[bool; 2]>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -843,7 +843,7 @@ impl Sections {
                 (s.id, StairIn { stair: s.clone(), base: level_for(model, s.from_level).elevation, against })
             })
             .collect();
-        let stairs = parts(ps, stair_items, |i| painted(model, crate::stair_parts::stair_meshes(&i.stair, i.base, i.against)));
+        let stairs = parts(ps, stair_items, |i| painted(model, crate::stair_parts::stair_meshes(&i.stair, i.base, &i.against)));
 
         let railing_items = model
             .railings
@@ -1635,7 +1635,7 @@ mod tests {
         m.push_stair(p17_stair());
         m.push_stair(Stair { start: Vec2::new(2.0, 1.0), ..p17_stair() });
         let s = Sections::make(&m, None);
-        let got: Vec<[bool; 2]> = s.stairs.iter().map(|p| p.input.against).collect();
+        let got: Vec<[bool; 2]> = s.stairs.iter().flat_map(|p| p.input.against.clone()).collect();
         assert_eq!(got, vec![[false, true], [false, false]]);
         for p in &s.stairs {
             assert_eq!(p.input.against, cadcraft_arch::stair_geom::sides_against_walls(&m, &p.input.stair));

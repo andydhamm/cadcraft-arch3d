@@ -699,7 +699,12 @@ impl DirtyParts<'_> {
         for stair in &self.model.stairs {
             let stair_meshes: Vec<Mesh> = if self.dirty.contains(&stair.id) {
                 let base = level_for(self.model, stair.from_level).elevation;
-                stairs::stair_mesh(stair, base).into_iter().chain(stairs::landing_mesh(stair, base)).collect()
+                if cadcraft_arch::stair_layout::risers_before_landing(stair).is_some() {
+                    let against = cadcraft_arch::stair_geom::sides_against_walls(self.model, stair);
+                    stair_parts::stair_meshes(stair, base, &against)
+                } else {
+                    stairs::stair_mesh(stair, base).into_iter().chain(stairs::landing_mesh(stair, base)).collect()
+                }
             } else {
                 self.reused(stair.id)
             };

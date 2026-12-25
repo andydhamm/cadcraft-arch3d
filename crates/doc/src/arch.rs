@@ -1016,7 +1016,7 @@ pub enum RoomType {
     Other,
 }
 
-/// The shape of a stair flight.
+/// The shape of a stair.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum StairShape {
@@ -1027,6 +1027,49 @@ pub enum StairShape {
     L,
     /// A U-shaped run with a landing.
     U,
+}
+
+/// Which way an L or U stair turns at its landing, seen walking up.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StairTurn {
+    /// To the left of travel.
+    #[default]
+    Left,
+    /// To the right of travel.
+    Right,
+}
+
+impl StairTurn {
+    /// The lower-case name commands and replies use.
+    pub fn name(self) -> &'static str {
+        match self {
+            StairTurn::Left => "left",
+            StairTurn::Right => "right",
+        }
+    }
+
+    /// Read a name (any case); `None` for anything else.
+    pub fn parse(s: &str) -> Option<StairTurn> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "left" => Some(StairTurn::Left),
+            "right" => Some(StairTurn::Right),
+            _ => None,
+        }
+    }
+
+    /// Whether it is the default (left).
+    pub fn is_left(&self) -> bool {
+        *self == StairTurn::Left
+    }
+
+    /// `1` to the left, `-1` to the right.
+    pub fn sign(self) -> f64 {
+        match self {
+            StairTurn::Left => 1.0,
+            StairTurn::Right => -1.0,
+        }
+    }
 }
 
 /// The style of a railing.
@@ -1315,11 +1358,12 @@ pub struct Stair {
     pub riser_height: f64,
     /// Depth of each tread.
     pub tread_depth: f64,
-    /// Number of treads.
+    /// Number of tread levels between the two floors; an L or U stair's landing is one of them.
     pub treads: usize,
-    /// Total horizontal run.
+    /// Total horizontal run of the flights (an L or U stair's landing is not in it, so a stored L or U
+    /// stair whose run is that of one flight was made before stairs could turn, and is still one flight).
     pub run: f64,
-    /// Depth of the landing (if L or U).
+    /// Depth of the landing: where the two flights of an L or U stair meet, else at the top.
     pub landing_depth: f64,
     /// Polygon defining the stair well (hole in upper floor).
     pub well: Vec<Vec2>,
@@ -1350,6 +1394,28 @@ pub struct Stair {
     /// `tread_depth` and `run` are measured along it.
     #[serde(default, skip_serializing_if = "is_zero_radius")]
     pub turn_radius: f64,
+    /// Which way an L or U stair turns at its landing.
+    #[serde(default, skip_serializing_if = "StairTurn::is_left")]
+    pub turn: StairTurn,
+    /// Risers climbed before the landing of an L or U stair; `None` is half of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub split: Option<usize>,
+}
+
+impl Stair {
+    /// This stair in another shape, with the run its flights then have.
+    pub fn with_shape(mut self, shape: StairShape) -> Stair {
+        // The landing takes the place of one tread.
+        let treads = if shape == StairShape::Straight { self.treads } else { self.risers.saturating_sub(2) };
+        self.shape = shape;
+        self.run = treads as f64 * self.tread_depth;
+        self
+    }
+
+    /// Whether the run is that of one straight flight.
+    pub fn runs_straight(&self) -> bool {
+        (self.run - self.treads as f64 * self.tread_depth).abs() < 1e-9
+    }
 }
 
 fn is_zero_radius(r: &f64) -> bool {
@@ -1383,6 +1449,8 @@ impl Default for Stair {
             rail_right: RailSetting::Auto,
             plan_cut: DEFAULT_PLAN_CUT,
             turn_radius: 0.0,
+            turn: StairTurn::Left,
+            split: None,
         }
     }
 }
@@ -5175,6 +5243,19 @@ mod tests {
         let back: Grille = serde_json::from_str(r#"{"across":3}"#).unwrap();
         assert_eq!((back.across, back.down), (3, 1));
         assert_eq!(MAX_GRILLE_LITES, 12);
+    }
+
+    #[test]
+    fn a_stair_stores_its_turn_and_split_only_when_set() {
+        let plain = serde_json::to_string(&Stair { shape: StairShape::U, ..Stair::default() }).unwrap();
+        let keys = |t: &str| (t.contains("\"turn\""), t.contains("\"split\""));
+        assert_eq!(keys(&plain), (false, false), "an old stair saves the same bytes: {plain}");
+        let set = Stair { shape: StairShape::L, turn: StairTurn::Right, split: Some(5), ..Stair::default() };
+        let text = serde_json::to_string(&set).unwrap();
+        assert_eq!(keys(&text), (true, true));
+        assert_eq!(serde_json::from_str::<Stair>(&text).unwrap(), set);
+        assert_eq!(serde_json::from_str::<Stair>(&plain).unwrap().turn, StairTurn::Left);
+        assert_eq!((StairTurn::parse(" Right "), StairTurn::parse("up")), (Some(StairTurn::Right), None));
     }
 
     #[test]

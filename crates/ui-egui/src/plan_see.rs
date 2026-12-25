@@ -62,7 +62,9 @@ fn footprint(model: &ArchModel, object: &Object) -> Option<Vec<Vec2>> {
             Some(vec![c - dir * hw - n * ht, c + dir * hw - n * ht, c + dir * hw + n * ht, c - dir * hw + n * ht])
         }
         ObjectKind::Stair => {
-            cadcraft_arch::stair_geom::flight(model, model.stairs.iter().find(|s| s.id == object.id)?).map(|f| f.footprint().to_vec())
+            // The middle of an L or U outline can be beside the stair; that of its landing cannot.
+            let parts = cadcraft_arch::stair_layout::stair_parts(model, model.stairs.iter().find(|s| s.id == object.id)?)?;
+            Some(parts.landings.first().map_or_else(|| parts.outline(), |l| l.ring()))
         }
         ObjectKind::Backsplash => {
             let bs = model.backsplashes.iter().find(|b| b.id == object.id)?;

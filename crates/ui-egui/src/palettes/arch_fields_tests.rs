@@ -144,6 +144,31 @@ fn editing_an_arch_field_in_properties_runs_the_kind_edit_command() {
 }
 
 #[test]
+fn a_stairs_shape_turn_and_split_are_edited_in_properties() {
+    let mut app = CadApp::new(Session::default(), Services::default());
+    app.run("stair", json!({ "start": [2, 2], "direction": 0, "rise": 2.7 })).unwrap();
+    let stair = |app: &CadApp| describe(&app.session.doc().unwrap().arch, stair_handle(ArchId(0))).unwrap();
+    let value = |app: &CadApp, key: &str| stair(app).fields.iter().find(|f| f.key == key).map(|f| f.value.clone());
+    assert_eq!((value(&app, "shape"), value(&app, "turn"), value(&app, "split")), (Some(json!("straight")), None, None));
+    for (key, given) in [("shape", json!("u")), ("turn", json!("right")), ("split", json!(6.0))] {
+        let (cmd, params) = edit_call(&stair(&app), key, given).expect("the row is editable");
+        assert_eq!(cmd, "stair.edit");
+        app.run(cmd, params).unwrap();
+        assert_eq!(value(&app, "split"), Some(if key == "split" { json!(6) } else { json!(8) }), "the row shows the split in use");
+    }
+    assert_eq!((value(&app, "shape"), value(&app, "turn")), (Some(json!("u")), Some(json!("right"))));
+    for (key, given) in [("width", json!(1.2)), ("tread", json!(0.3)), ("risers", json!(18.0))] {
+        let (cmd, params) = edit_call(&stair(&app), key, given.clone()).expect("the row is editable");
+        app.run(cmd, params).unwrap();
+        assert_eq!(value(&app, key).and_then(|v| v.as_f64()), given.as_f64(), "{key}");
+    }
+    // A curved stair has one flight, so no shape to choose.
+    app.run("stair", json!({ "start": [2, 9], "direction": 0, "rise": 2.7, "arc": { "radius": 3.0 } })).unwrap();
+    let curved = describe(&app.session.doc().unwrap().arch, stair_handle(ArchId(1))).unwrap();
+    assert!(curved.fields.iter().all(|f| f.key != "shape"));
+}
+
+#[test]
 fn wall_properties_show_gable_end() {
     let mut s = Session::default();
     s.execute("wall", &json!({ "points": [[0, 0], [10, 0]] })).unwrap();

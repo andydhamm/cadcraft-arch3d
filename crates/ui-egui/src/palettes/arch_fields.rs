@@ -87,16 +87,14 @@ const ROOM: &[Spec] = &[
 ];
 const DECK: &[Spec] = &[("height", "Deck height", "deck_height", Length), ("boards", "Board angle", "deck_boards", Number)];
 const STAIR: &[Spec] = &[
+    ("width", "Width", "width", Length),
+    ("tread", "Tread depth", "tread_depth", Length),
+    ("risers", "Risers", "risers", Number),
     ("openRisers", "Open risers", "open_risers", Bool),
     ("underside", "Underside", "underside", Number),
     ("planCut", "Plan cut", "plan_cut", Number),
 ];
-const STAIR_FACTS: &[Spec] = &[
-    ("width", "Width", "width", Length),
-    ("rise", "Rise", "rise", Length),
-    ("riserHeight", "Riser height", "riser_height", Length),
-    ("treadDepth", "Tread depth", "tread_depth", Length),
-];
+const STAIR_FACTS: &[Spec] = &[("rise", "Rise", "rise", Length), ("riserHeight", "Riser height", "riser_height", Length)];
 const RAILING: &[Spec] = &[
     ("height", "Height", "height", Length),
     ("thickness", "Thickness", "thickness", Length),
@@ -304,6 +302,22 @@ fn whole_number(v: Value) -> Value {
     Value::Number((f as u64).into())
 }
 
+/// A stair's shape and, when it has a landing, which way it turns and how many risers come before
+/// it. A curved stair keeps its one flight.
+fn shape_rows(s: &cadcraft_doc::arch::Stair) -> Vec<ArchField> {
+    if s.turn_radius != 0.0 {
+        return Vec::new();
+    }
+    let mut rows = fields(s, &[("shape", "Shape", "shape", Choice(&["straight", "l", "u"]))], Some("stair.edit"));
+    if let Some(split) = cadcraft_arch::stair_layout::risers_before_landing(s) {
+        let turn = Value::String(s.turn.name().to_string());
+        let command = Some("stair.edit");
+        rows.push(ArchField { key: "turn", label: "Turn", value: turn, input: Choice(&["left", "right"]), command });
+        rows.push(ArchField { key: "split", label: "Risers to landing", value: json!(split), input: Number, command });
+    }
+    rows
+}
+
 /// The object `h` names in `model` with its own fields, or `None` when `h` is no arch object
 /// (or one the Properties palette has no rows for).
 pub(super) fn describe(model: &ArchModel, h: Handle) -> Option<ArchObject> {
@@ -363,7 +377,8 @@ pub(super) fn describe(model: &ArchModel, h: Handle) -> Option<ArchObject> {
         return make("Roof", roof_label(r.id), fields(r, ROOF, None));
     }
     if let Some(s) = model.stairs.iter().find(|s| stair_handle(s.id) == h) {
-        let mut f = fields(s, STAIR, Some("stair.edit"));
+        let mut f = shape_rows(s);
+        f.extend(fields(s, STAIR, Some("stair.edit")));
         f.extend(fields(s, STAIR_FACTS, None));
         return make("Stair", stair_label(s.id), f);
     }
