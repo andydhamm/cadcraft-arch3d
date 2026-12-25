@@ -1130,7 +1130,7 @@ impl Sections {
             .filter(|r| !r.moldings.is_empty())
             .map(|r| {
                 let input =
-                    RoomMoldingIn { room: r.id, level: level_for(model, r.level).elevation, runs: cadcraft_arch::molding_runs::room_runs(model, r) };
+                    RoomMoldingIn { room: r.id, level: level_for(model, r.level).elevation, runs: cadcraft_arch::molding_runs::shown_runs(model, r) };
                 (r.id, input)
             })
             .collect();

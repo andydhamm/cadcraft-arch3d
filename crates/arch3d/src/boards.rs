@@ -54,13 +54,14 @@ pub(crate) fn inputs(model: &ArchModel) -> Vec<(ArchId, BoardsIn)> {
         let level = model.wall(id).map_or(0.0, |w| crate::level_for(model, w.base_level).elevation);
         out.push((id, BoardsIn { base: "wall-trim", object: id, level, boards, ..Default::default() }));
     }
-    for room in model.rooms.iter().filter(|r| cadcraft_arch::frame::of_room(model, r).is_none()) {
+    for room in &model.rooms {
         let level = || crate::level_for(model, room.level).elevation;
         if room.wainscot.is_some() {
             let boards = cadcraft_arch::panelling::wainscot_boards(model, room);
             out.push((room.id, BoardsIn { base: "wainscot", object: room.id, level: level(), boards, ..Default::default() }));
         }
-        if let Some(c) = &room.ceiling_beams {
+        // The ceiling goes with the floor's finish, the panels with their walls'.
+        if let Some(c) = room.ceiling_beams.as_ref().filter(|_| cadcraft_arch::frame::of_room(model, room).is_none()) {
             let (boards, paths) = cadcraft_arch::panelling::ceiling_boards(model, room);
             let molding = (c.molding, c.material.clone());
             out.push((room.id, BoardsIn { base: "ceiling-beam", object: room.id, level: level(), boards, molding, paths }));
@@ -282,6 +283,38 @@ mod tests {
         let bare = Scene3d::build(&ArchModel { frame: None, ..m.clone() });
         let roof = bare.meshes.iter().filter(|m| m.material.starts_with("roof")).map(|m| m.bounds().max[2]).fold(0.0, f64::max);
         assert!(top("frame-rafter") <= roof + 1e-4, "{} {roof}", top("frame-rafter"));
+    }
+
+    /// What stands on a wall goes with the wall's finish, not with the floor's.
+    #[test]
+    fn wainscot_and_moldings_show_on_finished_walls_only() {
+        use cadcraft_doc::arch::{FrameArea, FrameSettings, MoldingKind, RoomMolding};
+        let mut m = framed();
+        let profile = cadcraft_arch::molding_profile::default_profile(MoldingKind::Base);
+        m.rooms[0].moldings = vec![RoomMolding { kind: MoldingKind::Base, profile, ..Default::default() }];
+        let shown = |f: FrameSettings| {
+            let mut m = m.clone();
+            m.frame = Some(f);
+            let scene = Scene3d::build(&m);
+            let count = |p: &str| scene.meshes.iter().filter(|x| x.material.starts_with(p)).count() > 0;
+            (count("wainscot"), count("molding-"), count("frame-stud"), count("frame-joist"))
+        };
+        let house = || FrameSettings { whole: true, ..Default::default() };
+        assert_eq!(shown(house()), (false, false, true, true));
+        assert_eq!(shown(FrameSettings { floors: false, ..house() }), (false, false, true, false), "nothing floats before the studs");
+        assert_eq!(shown(FrameSettings { walls: false, ..house() }), (true, true, false, true), "the walls are finished");
+        // One wall shows its studs: the other three keep their panels.
+        let ring = [(-1.0, -1.0), (7.0, -1.0), (7.0, 1.0), (-1.0, 1.0)].map(|(x, y)| Vec2::new(x, y)).to_vec();
+        m.frame = Some(FrameSettings { areas: vec![FrameArea { ring, ..Default::default() }], ..Default::default() });
+        let scene = Scene3d::build(&m);
+        let low = |p: &str| scene.meshes.iter().filter(|x| x.material.starts_with(p)).map(|x| x.bounds().min[1]).fold(f64::INFINITY, f64::min);
+        assert!(low("frame-stud") < 0.1 && low("wainscot") >= -1e-6 && low("molding-") >= -1e-6, "{} {}", low("wainscot"), low("molding-"));
+        let on_south = |p: &str| {
+            let flat = |x: &Mesh| x.material.starts_with(p) && x.positions.iter().any(|q| q[1] < 0.105 && q[0] > 1.0 && q[0] < 4.0);
+            scene.meshes.iter().filter(|x| flat(x)).count()
+        };
+        assert_eq!((on_south("wainscot"), on_south("molding-")), (0, 0));
+        assert!(!cadcraft_arch::molding_runs::room_runs(&m, &m.rooms[0]).is_empty(), "the schedule still counts them");
     }
 
     #[test]

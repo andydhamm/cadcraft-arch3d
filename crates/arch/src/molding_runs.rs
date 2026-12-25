@@ -81,6 +81,16 @@ type Piece = (f64, f64, usize);
 
 /// The molding runs of `room`.
 pub fn room_runs(model: &ArchModel, room: &Room) -> Vec<MoldingRun> {
+    runs_on(model, room, &|_| true)
+}
+
+/// Those of [`room_runs`] that show: on a wall that shows its studs nothing does.
+pub fn shown_runs(model: &ArchModel, room: &Room) -> Vec<MoldingRun> {
+    runs_on(model, room, &|w| crate::frame::of_wall(model, w).is_none())
+}
+
+/// The runs on the walls that are `finished`.
+fn runs_on(model: &ArchModel, room: &Room, finished: &dyn Fn(&Wall) -> bool) -> Vec<MoldingRun> {
     let mut runs = Vec::new();
     let Some(level) = model.level(room.level) else {
         return runs;
@@ -111,7 +121,7 @@ pub fn room_runs(model: &ArchModel, room: &Room) -> Vec<MoldingRun> {
         // Per ring: the ring and its unblocked pieces.
         let mut ring_sets: Vec<(Vec<Vec2>, Vec<Piece>)> = Vec::new();
         for ring in room_rings(room) {
-            let pieces = ring_pieces(model, room, &ring, band, e);
+            let pieces = ring_pieces(model, room, &ring, (band, e), finished);
             if !pieces.is_empty() {
                 ring_sets.push((ring, pieces));
             }
@@ -195,7 +205,7 @@ struct RingEdge {
 
 /// The pieces of `ring` where a wall carries `band` and no opening's trim is in the way, in ring order.
 /// `floor` is the elevation of the room's level.
-fn ring_pieces(model: &ArchModel, room: &Room, ring: &[Vec2], band: (f64, f64), floor: f64) -> Vec<Piece> {
+fn ring_pieces(model: &ArchModel, room: &Room, ring: &[Vec2], (band, floor): ((f64, f64), f64), finished: &dyn Fn(&Wall) -> bool) -> Vec<Piece> {
     let mut pieces: Vec<Piece> = Vec::new();
     let n = ring.len();
     for ei in 0..n {
@@ -210,7 +220,7 @@ fn ring_pieces(model: &ArchModel, room: &Room, ring: &[Vec2], band: (f64, f64), 
         let Some((w, side)) = model.walls.iter().find_map(|w| wall_side_on_edge(model, room, w, &edge).map(|side| (w, side))) else {
             continue;
         };
-        if !face_carries(model, w, band) {
+        if !face_carries(model, w, band) || !finished(w) {
             continue;
         }
         let blocked = blocked_spans(model, w, side, &edge, band, floor);

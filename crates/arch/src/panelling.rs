@@ -20,7 +20,7 @@ const NOSE: f64 = 0.02;
 /// Most beams one way, and most panels along one stretch of wall.
 const MOST: f64 = 400.0;
 
-/// The boards of `room`'s wainscot, round its walls between the openings.
+/// The boards of `room`'s wainscot, round its walls between the openings. A wall that shows its studs has none.
 pub fn wainscot_boards(model: &ArchModel, room: &Room) -> Vec<Board> {
     let Some(w) = room.wainscot.as_ref().filter(|w| w.check().is_ok()) else { return Vec::new() };
     let Some(level) = model.level(room.level) else { return Vec::new() };
@@ -28,7 +28,8 @@ pub fn wainscot_boards(model: &ArchModel, room: &Room) -> Vec<Board> {
     let mut out = Vec::new();
     for ring in room_rings(room) {
         let n = ring.len();
-        let faces = room_faces(model, room, &ring);
+        let mut faces = room_faces(model, room, &ring);
+        faces.retain(|(_, w, _)| crate::frame::of_wall(model, w).is_none());
         let way = |i: usize| (ring[(i + 1) % n] - ring[i % n]).normalized();
         for (i, wall, side) in &faces {
             let i = *i;
