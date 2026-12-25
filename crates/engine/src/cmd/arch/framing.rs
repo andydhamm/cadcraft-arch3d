@@ -1,5 +1,6 @@
 //! `post`, `beam`, their `.edit` and `.delete`, and the `posts` and `beams` rows of `arch.inspect`.
 
+use super::paint::with_materials;
 use cadcraft_doc::EntityKind;
 use cadcraft_doc::arch::curve::OvalArc;
 use cadcraft_doc::arch::{
@@ -494,21 +495,21 @@ impl Interactive for BeamM {
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
-        CommandSpec::new("post", "Post", run_post)
+        CommandSpec::new("post", "Post", |s, p| with_materials("post", s, p, run_post))
             .menu(&["Architecture", "Walls", "Posts and Beams", "Post"])
             .params(concat!("{at: [x,y], shape?: square | round, size?: m, height?: m, rotation?: degrees, material?: key, level?: name | index, ", timber::post_parts_doc!(), "}"))
             .interactive(|_| Ok(Box::new(PostM::default()))),
-        CommandSpec::new("post.edit", "Edit Post", run_post_edit)
+        CommandSpec::new("post.edit", "Edit Post", |s, p| with_materials("post.edit", s, p, run_post_edit))
             .menu(&["Architecture", "Walls", "Posts and Beams", "Edit Post"])
             .params(concat!("{id: \"pt0\", at?: [x,y], shape?: square | round, size?: m, height?: m, rotation?: degrees, material?: key | null, ", timber::post_parts_doc!(), "}")),
         CommandSpec::new("post.delete", "Delete Post", run_post_delete)
             .menu(&["Architecture", "Walls", "Posts and Beams", "Delete Post"])
             .params("{id: \"pt0\"}"),
-        CommandSpec::new("beam", "Beam", run_beam)
+        CommandSpec::new("beam", "Beam", |s, p| with_materials("beam", s, p, run_beam))
             .menu(&["Architecture", "Walls", "Posts and Beams", "Beam"])
             .params(concat!("{from: [x,y], to: [x,y], through?: [x,y] (an arc), width?: m, depth?: m, bottom?: m (default: on the posts), material?: key, level?: name | index, ", timber::beam_parts_doc!(), "}"))
             .interactive(|_| Ok(Box::new(BeamM::default()))),
-        CommandSpec::new("beam.edit", "Edit Beam", run_beam_edit)
+        CommandSpec::new("beam.edit", "Edit Beam", |s, p| with_materials("beam.edit", s, p, run_beam_edit))
             .menu(&["Architecture", "Walls", "Posts and Beams", "Edit Beam"])
             .params(concat!("{id: \"bm0\", from?: [x,y], to?: [x,y], through?: [x,y] | null, width?: m, depth?: m, bottom?: m | null, material?: key | null, ", timber::beam_parts_doc!(), "}")),
         CommandSpec::new("beam.delete", "Delete Beam", run_beam_delete)

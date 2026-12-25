@@ -1,6 +1,7 @@
 //! `wall.cast`, `opening.frame` and `canopy`: cast concrete walls, thin metal frames, and slabs
 //! that stand out of a wall with nothing under them.
 
+use super::paint::with_materials;
 use cadcraft_doc::arch::{
     ArchId, ArchModel, BEAM_LAYER, Beam, CastFace, CastForm, FRAMING_SECTION, MAX_BEAMS, Opening, OpeningKind, OpeningSides, Wall, beam_label,
     opening_label, wall_label,
@@ -183,18 +184,18 @@ fn run_canopy(s: &mut Session, p: &Value) -> Result<Value> {
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
-        CommandSpec::new("wall.cast", "Cast Concrete Wall", run_cast)
+        CommandSpec::new("wall.cast", "Cast Concrete Wall", |s, p| with_materials("wall.cast", s, p, run_cast))
             .menu(&["Architecture", "Walls", "Trim and Panelling", "Cast Concrete Wall"])
             .params(
                 "{walls?: all (every outside wall) | [ids], style?: none | smooth | boards, sides?: outside | inside | left | right | both, boardWidth?: m, \
                  panelWidth?: m, panelHeight?: m, joint?: m, depth?: m, tieSpacing?: m (0: none), tieDiameter?: m, material?: key | null}",
             )
             .interactive(|_| tool("wall.cast", Pick::Wall, &["None", "Smooth", "Boards"], "Boards")),
-        CommandSpec::new("opening.frame", "Window Frame", run_frame)
+        CommandSpec::new("opening.frame", "Window Frame", |s, p| with_materials("opening.frame", s, p, run_frame))
             .menu(&["Architecture", "Walls", "Trim and Panelling", "Window Frame"])
             .params("{openings?: all (every window) | [ids], style?: none | metal, width?: m, depth?: m, material?: key | null}")
             .interactive(|_| tool("opening.frame", Pick::Window, &["None", "Metal"], "Metal")),
-        CommandSpec::new("canopy", "Canopy", run_canopy)
+        CommandSpec::new("canopy", "Canopy", |s, p| with_materials("canopy", s, p, run_canopy))
             .menu(&["Architecture", "Walls", "Posts and Beams", "Canopy"])
             .params(
                 "{wall: id, offset?: m (its middle along the wall), width?: m (default: the whole wall), projection?: m, thickness?: m, height?: m \

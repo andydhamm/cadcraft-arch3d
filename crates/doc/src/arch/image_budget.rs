@@ -94,14 +94,43 @@ impl ArchModel {
         }
     }
 
+    /// Every material an object names itself, painted or not.
+    fn own_materials(&self) -> Vec<&str> {
+        let mut out: Vec<&Option<String>> = Vec::new();
+        for p in &self.posts {
+            out.extend([&p.material, &p.parts.trim_material]);
+            out.extend(p.parts.pier.iter().flat_map(|b| [&b.material, &b.cap_material]));
+        }
+        for b in &self.beams {
+            out.push(&b.material);
+            out.extend(b.parts.arch.iter().flat_map(|a| [&a.material, &a.keystone_material]));
+            out.extend(b.parts.brace.iter().map(|k| &k.material));
+        }
+        for w in &self.walls {
+            for t in &w.trim {
+                out.extend([&t.material, &t.belt_material]);
+                out.extend(t.base.iter().flat_map(|b| [&b.material, &b.cap_material]));
+            }
+            out.extend(w.cast.iter().map(|c| &c.material));
+        }
+        for o in &self.openings {
+            out.extend([&o.material, &o.frame_material]);
+            out.extend(o.trim.iter().map(|t| &t.material));
+        }
+        for r in &self.rooms {
+            out.extend(r.wainscot.iter().map(|w| &w.material));
+            out.extend(r.ceiling_beams.iter().map(|c| &c.material));
+        }
+        out.extend(self.soffits.iter().map(|s| &s.material));
+        out.extend(self.frame.iter().map(|f| &f.material));
+        out.into_iter().filter_map(|m| m.as_deref()).collect()
+    }
+
     /// The ids of the library materials the paints and the objects with a material of their own show.
     fn shown_materials(&self) -> BTreeSet<String> {
         let painted = self.paints.values().filter_map(|p| p.material.clone());
-        let own = (self.posts.iter().map(|p| &p.material))
-            .chain(self.beams.iter().map(|b| &b.material))
-            .chain(self.soffits.iter().map(|s| &s.material))
-            .chain(self.openings.iter().map(|o| &o.material));
-        let own = own.filter_map(|m| MaterialRef::parse(m.as_deref()?));
+        let own = self.own_materials().into_iter();
+        let own = own.filter_map(|m| MaterialRef::parse(m));
         let item = |m| if let MaterialRef::Item(id) = m { Some(id) } else { None };
         painted.chain(own).filter_map(item).collect()
     }
@@ -177,5 +206,44 @@ mod tests {
         let small = ImageFile::of(&ImageRgba::new(64, 64, rgba)).unwrap().reduced(16).unwrap();
         assert_eq!(small.size, [16, 16]);
         assert!(small.decode().unwrap().rgba.chunks_exact(4).all(|p| p[1].abs_diff(160) <= 2 && p[3].abs_diff(128) <= 1));
+    }
+
+    /// Whatever part of a drawing names a material: its pictures stay.
+    #[test]
+    fn every_part_with_a_material_of_its_own_keeps_its_pictures() {
+        use super::super::{BeamArch, Brace, CastFace, CeilingBeams, FrameSettings, OpeningTrim, Pier, Wainscot, Wall, WallBase, WallTrim};
+        let count = std::cell::Cell::new(0);
+        let next = || {
+            count.set(count.get() + 1);
+            Some(format!("item:own{}", count.get()))
+        };
+        let mut m = ArchModel::default();
+        let mut post = Post { material: next(), ..Default::default() };
+        post.parts.trim_material = next();
+        post.parts.pier = Some(Pier { material: next(), cap_material: next(), ..Default::default() });
+        m.posts.push(post);
+        let mut beam = super::super::Beam { material: next(), ..Default::default() };
+        beam.parts.arch = Some(BeamArch { material: next(), keystone_material: next(), ..Default::default() });
+        beam.parts.brace = Some(Brace { material: next(), ..Default::default() });
+        m.beams.push(beam);
+        let base = Some(WallBase { material: next(), cap_material: next(), ..Default::default() });
+        let trim = Some(WallTrim { material: next(), belt_material: next(), base, ..Default::default() });
+        m.walls.push(Wall { trim, cast: Some(CastFace { material: next(), ..Default::default() }), ..Default::default() });
+        let trim = Some(OpeningTrim { material: next(), ..Default::default() });
+        m.openings.push(Opening { frame_material: next(), trim, ..Default::default() });
+        let wainscot = Some(Wainscot { material: next(), ..Default::default() });
+        m.rooms.push(super::super::Room {
+            wainscot,
+            ceiling_beams: Some(CeilingBeams { material: next(), ..Default::default() }),
+            ..Default::default()
+        });
+        m.frame = Some(FrameSettings { material: next(), ..Default::default() });
+        // Every one of them is stored, so a new place for a material belongs in this test.
+        let text = serde_json::to_string(&m).unwrap();
+        let shown = m.shown_materials();
+        assert_eq!(shown.len(), count.get());
+        for n in 1..=count.get() {
+            assert!(text.contains(&format!("item:own{n}\"")) && shown.contains(&format!("own{n}")), "{n}");
+        }
     }
 }
