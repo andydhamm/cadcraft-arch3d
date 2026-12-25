@@ -812,6 +812,10 @@ depends on its placement and what you clicked:
 - a cabinet-part item (a door style or a pull) clicked over a cabinet's front or pull swaps that style instead of
   placing anything.
 
+`"elevation"` sets the height above the level's floor. In a drawing with a terrain it may be negative, for ground lower
+than the floor. `"onTerrain": true` stands furniture on the ground at the point instead, on top of a path that lies
+there; where there is no terrain the command says so. Parametric plants stand on the ground without it.
+
 Afterwards size, elevation, rotation and materials edit in place, and furnishings move, copy, reflect and centre like
 other objects.
 
