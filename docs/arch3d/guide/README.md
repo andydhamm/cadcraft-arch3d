@@ -167,6 +167,8 @@ are keywords.
 
 - **Door, Window, Garage Door:** click a wall, then click the place on it, or Enter to use the first
   click. After the first click: [Width/Height/Sill/Hinge/Swing].
+- **Cased Opening:** an opening with no door, from the floor up. Click a wall, then the place on it,
+  or Enter. After the first click: [Width/Height/Sill/Mark].
 - **Edit Opening:** uses the selected door or window, otherwise click one; click
   [Width/Height/Sill/Swing/Style] (a window also has [Grille], a hinged door [Hardware]), type the
   value or click its keyword, Enter; Enter again ends. [Grille] asks for the bars across and then the
@@ -310,7 +312,7 @@ step and read the reply in the failure message):
 | Group | Tools: label (`command`) |
 | --- | --- |
 | Walls | Wall (`wall`), Niche (`niche`), Split Wall (`wall.split`), Detect from Linework (`archdetect`) |
-| Doors and Windows | Door (`door`), Window (`window`), Garage Door (`garagedoor`), Edit Opening (`opening.edit`), Move Opening (`arch.opening.move`) |
+| Doors and Windows | Door (`door`), Window (`window`), Garage Door (`garagedoor`), Cased Opening (`casedopening`), Edit Opening (`opening.edit`), Move Opening (`arch.opening.move`) |
 | Rooms and Levels | Room (`room`), Level (`level`), Room Detect (`roomdetect`), Room Label (`room.label`), Show Level (`level.show`), Room Moldings (`room.moldings`) |
 | Stairs and Railings | Stair (`stair`), Railing (`railing`) |
 | Roof and Ceilings | Roof Automatic (`roofauto`), Roof Plane (`roofplane`), Tray Ceiling (`tray`), Soffit (`soffit`) |

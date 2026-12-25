@@ -39,6 +39,11 @@ pub(super) fn paint_arch_plan(pen: &Pen<'_>, icon: Icon, b: Color32, a: Color32)
                 pen.c(18.0, 6.0, 2.5, a);
             }
         }
+        ArchCased => {
+            pen.l(3.0, 18.0, 7.0, 18.0);
+            pen.l(17.0, 18.0, 21.0, 18.0);
+            pen.poly(&[(7.0, 18.0), (7.0, 6.0), (17.0, 6.0), (17.0, 18.0)], false, a);
+        }
         ArchWindow => {
             pen.l(3.0, 12.0, 6.0, 12.0);
             pen.l(18.0, 12.0, 21.0, 12.0);

@@ -510,7 +510,8 @@ pub fn opening_meshes(walls: &BTreeMap<ArchId, &Wall>, o: &Opening, span: Option
 /// Whether `o` stands on the floor with no door in it: a cased opening, or the gap under a beam.
 fn open_passage(o: &Opening) -> bool {
     use cadcraft_doc::arch::opening_type::{DoorOperation, OpeningType};
-    o.sill.abs() < 1e-9 && matches!(o.opening_type(), OpeningType::Door(d) if d.operation == DoorOperation::None)
+    o.sill.abs() < 1e-9
+        && (o.kind == OpeningKind::CasedOpening || matches!(o.opening_type(), OpeningType::Door(d) if d.operation == DoorOperation::None))
 }
 
 /// [`opening_meshes`] that also knows the host wall's roof top polyline (`(w, z)` points along the

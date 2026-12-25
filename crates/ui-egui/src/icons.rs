@@ -173,6 +173,7 @@ pub enum Icon {
     ArchDoor,
     ArchWindow,
     ArchGarage,
+    ArchCased,
     ArchOpening,
     ArchMove,
     ArchRoom,

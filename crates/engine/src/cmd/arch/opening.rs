@@ -1,4 +1,4 @@
-//! JSON-only opening commands (`door`, `window`, `garagedoor`).
+//! JSON-only opening commands (`door`, `window`, `garagedoor`, `casedopening`).
 //!
 //! These commands place an [`Opening`](cadcraft_doc::arch::Opening) on an existing
 //! wall and are reachable through `Session::execute`, the MCP `execute` tool and
@@ -40,7 +40,7 @@ enum NumTarget {
     Sill,
 }
 
-/// Interactive machine shared by the `door`, `window` and `garagedoor` commands.
+/// Interactive machine shared by the `door`, `window`, `garagedoor` and `casedopening` commands.
 ///
 /// Stage 1: select a host wall (pick an arch handle, or click near a wall's centre line).
 /// Stage 2: specify the offset (as a point or number) and optionally set
@@ -76,6 +76,7 @@ impl OpeningM {
             OpeningKind::Door => "door",
             OpeningKind::Window => "window",
             OpeningKind::GarageDoor => "garagedoor",
+            OpeningKind::CasedOpening => "casedopening",
             _ => "door",
         };
         Self {
@@ -211,6 +212,12 @@ impl Interactive for OpeningM {
             };
             return Prompt::new(msg, Accept::TEXT);
         }
+        // A cased opening has no leaf, so nothing to hinge or swing.
+        if self.kind == OpeningKind::CasedOpening {
+            return Prompt::new("Specify offset or [Width/Height/Sill/Mark]:", Accept::POINT)
+                .kw(&["Width", "Height", "Sill", "Mark"])
+                .base_opt(self.host_point);
+        }
         Prompt::new("Specify offset or [Width/Height/Sill/Mark/Hinge/Swing]:", Accept::POINT)
             .kw(&["Width", "Height", "Sill", "Mark", "Hinge", "Swing"])
             .base_opt(self.host_point)
@@ -335,11 +342,11 @@ impl Interactive for OpeningM {
                         self.asking_mark = true;
                         Ok(Step::Continue)
                     }
-                    "hinge" => {
+                    "hinge" if self.kind != OpeningKind::CasedOpening => {
                         self.hinge = Self::toggle_hinge(self.hinge);
                         Ok(Step::Continue)
                     }
-                    "swing" => {
+                    "swing" if self.kind != OpeningKind::CasedOpening => {
                         self.swing = Self::toggle_swing(self.swing);
                         Ok(Step::Continue)
                     }
@@ -519,6 +526,9 @@ fn door_operation_for_command(cmd: &'static str, kind: OpeningKind, ty: &Opening
     if kind == OpeningKind::Door && d.operation == DoorOperation::Overhead {
         return Err(crate::cmd::bad(cmd, format!("digit 2 (operation) is {}; overhead is a garage door: use garagedoor", d.operation.digit())));
     }
+    if kind == OpeningKind::CasedOpening && d.operation != DoorOperation::None {
+        return Err(crate::cmd::bad(cmd, format!("digit 2 (operation) is {}; a cased opening has no door: use door", d.operation.digit())));
+    }
     if kind == OpeningKind::GarageDoor && d.operation != DoorOperation::Overhead {
         return Err(crate::cmd::bad(
             cmd,
@@ -640,6 +650,12 @@ fn place_from_params(cmd: &'static str, kind: OpeningKind, s: &mut Session, p: &
         Some(v) if !v.is_null() => return Err(crate::cmd::bad(cmd, "`hardware` belongs to doors")),
         _ => None,
     };
+    if kind == OpeningKind::CasedOpening {
+        let given = ["operation", "leaves", "leaf", "styleNumber", "hinge", "swing"].into_iter().find(|k| p.get(k).is_some_and(|v| !v.is_null()));
+        if let Some(key) = given {
+            return Err(crate::cmd::bad(cmd, format!("`{key}`: a cased opening has no door")));
+        }
+    }
     let d = s.doc_mut()?;
 
     // 1. Host wall.
@@ -664,7 +680,8 @@ fn place_from_params(cmd: &'static str, kind: OpeningKind, s: &mut Session, p: &
     // 3. Sizes with per-kind defaults.
     let (def_width, def_height, def_sill) = match kind {
         OpeningKind::Door => (0.9, 2.1, 0.0),
-        OpeningKind::Window | OpeningKind::CasedOpening => (1.2, 1.2, 0.9),
+        OpeningKind::Window => (1.2, 1.2, 0.9),
+        OpeningKind::CasedOpening => (1.2, 2.1, 0.0),
         OpeningKind::GarageDoor => (2.4, 2.1, 0.0),
         OpeningKind::Niche => (0.6, 0.9, 1.0),
     };
@@ -766,7 +783,7 @@ fn place_from_params(cmd: &'static str, kind: OpeningKind, s: &mut Session, p: &
         }
     }
 
-    if matches!(kind, OpeningKind::Window | OpeningKind::CasedOpening) {
+    if kind == OpeningKind::Window {
         if let Some(op) = enum_param(cmd, p, "operation", WindowOperation::parse, || {
             WindowOperation::ALL.iter().copied().map(WindowOperation::name).collect::<Vec<_>>()
         })? {
@@ -1025,6 +1042,10 @@ fn run_window(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
     place_from_params("window", OpeningKind::Window, s, &p)
 }
 
+fn run_casedopening(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
+    place_from_params("casedopening", OpeningKind::CasedOpening, s, p)
+}
+
 fn run_garagedoor(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
     place_from_params("garagedoor", OpeningKind::GarageDoor, s, p)
 }
@@ -1273,6 +1294,13 @@ pub fn specs() -> Vec<CommandSpec> {
                  sillSides?|casingSides?: left|right|both|none}",
             )
             .interactive(|_| Ok(Box::new(OpeningM::new(OpeningKind::GarageDoor)))),
+        CommandSpec::new("casedopening", "Cased Opening", run_casedopening)
+            .menu(&["Architecture", "Doors and Windows", "Cased Opening"])
+            .params(
+                "{wall:\"w0\", offset?|point?, width?, height?, sill?, style?: \"cased\", mark?, label?, recess?, casing?, fit?, level?, \
+                 casingSides?: left|right|both|none}",
+            )
+            .interactive(|_| Ok(Box::new(OpeningM::new(OpeningKind::CasedOpening)))),
         CommandSpec::new("arch.opening.move", "Move Opening", run_opening_move)
             .params("{opening:\"w0\", offset?|point?}")
             .interactive(|_| Ok(Box::new(MoveOpeningM::default()))),
@@ -1324,7 +1352,7 @@ mod tests {
 
     #[test]
     fn clicked_keywords_set_the_size_of_each_opening_tool() {
-        for id in ["door", "window", "garagedoor"] {
+        for id in ["door", "window", "garagedoor", "casedopening"] {
             let mut s = session_with_wall();
             s.start(id).expect("start");
             click(&mut s, 5.0, 0.0);
@@ -1336,6 +1364,27 @@ mod tests {
             let o = s.doc().expect("doc").arch.openings.first().cloned().expect("an opening");
             assert_eq!((o.width, o.height), (1.9, 1.5), "{id}");
         }
+    }
+
+    /// A cased opening stands on the floor with no door, takes no door settings and only a
+    /// no-operation mark.
+    #[test]
+    fn casedopening_places_a_floor_level_opening_without_a_door() {
+        let mut s = session_with_wall();
+        s.start("casedopening").expect("start");
+        click(&mut s, 5.0, 0.0);
+        click(&mut s, 5.0, 0.0);
+        let o = s.doc().expect("doc").arch.openings.first().cloned().expect("an opening");
+        assert_eq!(o.kind, OpeningKind::CasedOpening);
+        assert!(o.sill.abs() < 1e-9, "on the floor");
+        assert!(matches!(o.opening_type(), OpeningType::Door(d) if d.operation == DoorOperation::None && d.leaf == LeafKind::None));
+        for (key, value) in [("hinge", json!("left")), ("leaf", json!("solid")), ("operation", json!("hinged"))] {
+            let mut p = json!({"wall": "w0", "offset": 2.0});
+            p[key] = value;
+            assert!(s.execute("casedopening", &p).is_err(), "{key} is refused");
+        }
+        assert!(s.execute("casedopening", &json!({"wall": "w0", "offset": 2.0, "mark": "D111101"})).is_err());
+        assert_eq!(s.doc().expect("doc").arch.openings.len(), 1);
     }
 
     #[test]
@@ -1586,7 +1635,7 @@ mod tests {
 
     #[test]
     fn each_opening_command_is_one_undo_step() {
-        for id in ["door", "window", "garagedoor"] {
+        for id in ["door", "window", "garagedoor", "casedopening"] {
             let mut s = session_with_wall();
             let before = s.doc().expect("doc").arch.openings.len();
             s.start(id).expect("start");

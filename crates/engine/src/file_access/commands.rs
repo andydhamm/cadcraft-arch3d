@@ -122,6 +122,7 @@ pub const NO_FILES: &[&str] = &[
     "countertop.delete",
     "countertop.detach",
     "countertop.edit",
+    "casedopening",
     "deck",
     "deck.edit",
     "denoiser.info",
