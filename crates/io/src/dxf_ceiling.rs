@@ -1,4 +1,5 @@
-//! Save-time proxies for interior soffits and foundation footings (phase 16): each soffit's ring
+//! Save-time proxies for interior soffits and foundation footings (phase 16), and for posts
+//! (`S-COLS`) and beams (`S-BEAM`): each soffit's ring
 //! on `A-CLNG` and each footing outline on `S-FNDN`, dashed closed polylines, so a drawing opened
 //! elsewhere still shows them. Written only on save, dropped on read while the arch record is
 //! present (like the electrical proxies). Trays have no plan drawing until the reflected ceiling
@@ -8,7 +9,7 @@ use std::collections::BTreeSet;
 
 use cadcraft_arch::ceiling::soffit::soffit_ring;
 use cadcraft_arch::foundation::{footing_outline, foundation_walls};
-use cadcraft_doc::arch::{ArchModel, CEILING_LAYER, FOUNDATION_LAYER};
+use cadcraft_doc::arch::{ArchModel, BEAM_LAYER, CEILING_LAYER, FOUNDATION_LAYER, POST_LAYER};
 use cadcraft_geom::Vec2;
 use craft_dxf::Tag;
 
@@ -39,6 +40,24 @@ pub(crate) fn proxy_ceiling_entities(m: &ArchModel) -> Vec<(String, String, Vec<
             if let Some(tags) = closed_polyline(&footing_outline(&w)) {
                 out.push(("LWPOLYLINE".into(), FOUNDATION_LAYER.into(), tags));
             }
+        }
+    }
+    // Posts and beams: a continuous ring per post and a dashed footprint per beam.
+    for p in &m.posts {
+        if out.len() >= MAX_CEILING_PROXIES {
+            return out;
+        }
+        if let Some(mut tags) = closed_polyline(&p.outline()) {
+            tags.retain(|t| t.code != 6);
+            out.push(("LWPOLYLINE".into(), POST_LAYER.into(), tags));
+        }
+    }
+    for b in &m.beams {
+        if out.len() >= MAX_CEILING_PROXIES {
+            return out;
+        }
+        if let Some(tags) = closed_polyline(&b.outline()) {
+            out.push(("LWPOLYLINE".into(), BEAM_LAYER.into(), tags));
         }
     }
     out
@@ -72,6 +91,12 @@ pub(crate) fn proxy_layers(m: &ArchModel) -> Vec<String> {
     }
     if !m.foundations.is_empty() {
         set.insert(FOUNDATION_LAYER);
+    }
+    if !m.posts.is_empty() {
+        set.insert(POST_LAYER);
+    }
+    if !m.beams.is_empty() {
+        set.insert(BEAM_LAYER);
     }
     set.into_iter().map(String::from).collect()
 }
@@ -189,5 +214,26 @@ mod tests {
         assert_eq!(clng.len(), 1);
         // The repeated vertex should be dropped, so 4 points not 5
         assert_eq!(clng[0].2.iter().filter(|t| t.code == 10).count(), 4);
+    }
+}
+
+#[cfg(test)]
+mod framing_tests {
+    #![allow(clippy::unwrap_used)]
+
+    use cadcraft_doc::Drawing;
+    use cadcraft_doc::arch::{Beam, Post};
+    use cadcraft_geom::Vec2;
+
+    #[test]
+    fn posts_and_beams_round_trip_without_proxy_copies() {
+        let mut d = Drawing::new_metric();
+        d.arch.push_post(Post { at: Vec2::new(1.0, 2.0), height: 2.2, rotation: 30.0, ..Default::default() });
+        d.arch.push_beam(Beam { start: Vec2::new(1.0, 2.0), end: Vec2::new(4.0, 2.0), bottom: Some(2.2), ..Default::default() });
+        let text = crate::write_dxf(&d);
+        let back = crate::read_dxf(text.as_bytes()).unwrap();
+        assert_eq!((&back.arch.posts, &back.arch.beams), (&d.arch.posts, &d.arch.beams));
+        assert_eq!((back.arch.next_post_id, back.arch.next_beam_id), (1, 1));
+        assert!(back.model.is_empty(), "the save-time proxies are not read back");
     }
 }

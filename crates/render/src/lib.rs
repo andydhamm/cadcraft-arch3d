@@ -12,6 +12,7 @@ mod arch_casework;
 mod arch_ceiling;
 mod arch_electrical;
 mod arch_foundation;
+mod arch_framing;
 mod arch_furnishing;
 mod arch_light;
 mod arch_molding;
