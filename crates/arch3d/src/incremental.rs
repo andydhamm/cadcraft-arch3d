@@ -905,6 +905,7 @@ impl Sections {
                         slab,
                         steps,
                         paints,
+                        frame,
                     },
                 )
             })
