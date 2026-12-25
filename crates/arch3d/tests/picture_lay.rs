@@ -198,8 +198,12 @@ fn the_grain_runs_along_every_run_of_trim() {
         assert_eq!(a.materials, b.materials, "{what}");
         let names = |s: &Scene3d| s.meshes.iter().map(|m| m.material.clone()).collect::<Vec<_>>();
         assert_eq!(names(a), names(&b), "{what}");
-        let other = a.meshes.iter().zip(&b.meshes).find(|(a, b)| a != b).map(|(a, _)| &a.material);
-        assert_eq!(other, None, "{what}");
+        for (a, b) in a.meshes.iter().zip(&b.meshes) {
+            let sizes = |m: &cadcraft_arch3d::Mesh| (m.positions.len(), m.normals.len(), m.uvs.len(), m.indices.len());
+            assert_eq!(sizes(a), sizes(b), "{what}: {}", a.material);
+            assert!(a.normals.iter().flatten().all(|v| v.is_finite()), "{what}: {}", a.material);
+            assert_eq!(a, b, "{what}: {}", a.material);
+        }
         assert_eq!(a.digest(), b.digest(), "{what}");
     };
     let (mut cache, _) = cadcraft_arch3d::SceneCache::new(&model);
