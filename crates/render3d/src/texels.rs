@@ -94,7 +94,8 @@ fn axis_weights(o: usize, side: usize, n: usize) -> (usize, Vec<f32>) {
 }
 
 /// `image` as one `edge` x `edge` layer; white when it is not valid. A side shorter than the edge is
-/// blended up over the stored bytes, a longer one averaged down (colour in linear light).
+/// blended up over the stored bytes, a longer one averaged down (colour in linear light). A colour
+/// counts by its alpha, so what lies under transparent pixels never shows at their edge.
 pub(crate) fn resample_to(image: &ImageRgba, edge: u32, texel: Texel) -> Vec<u8> {
     let side = edge.max(1) as usize;
     if !image.is_valid() {
@@ -106,14 +107,16 @@ pub(crate) fn resample_to(image: &ImageRgba, edge: u32, texel: Texel) -> Vec<u8>
     }
     let light = texel == Texel::Colour && (w > side || h > side);
     let read = |v: u8, c: usize| if light && c < 3 { decode(v) * 255.0 } else { f32::from(v) };
+    let weighted = texel == Texel::Colour && image.rgba.chunks_exact(4).any(|p| p.get(3).is_some_and(|a| *a < 255));
     let columns: Vec<(usize, Vec<f32>)> = (0..side).map(|x| axis_weights(x, side, w)).collect();
     // Every source row at the new width, then the rows of the result from them.
     let mut rows = vec![[0f32; 4]; side * h];
     for (source, out) in image.rgba.chunks_exact(w * 4).zip(rows.chunks_exact_mut(side)) {
         for ((lo, weights), px) in columns.iter().zip(out) {
             for (texel, k) in source.chunks_exact(4).skip(*lo).zip(weights) {
+                let alpha = if weighted { texel.get(3).map_or(1.0, |a| f32::from(*a) / 255.0) } else { 1.0 };
                 for (c, (sum, v)) in px.iter_mut().zip(texel).enumerate() {
-                    *sum += read(*v, c) * k;
+                    *sum += read(*v, c) * k * if c < 3 { alpha } else { 1.0 };
                 }
             }
         }
@@ -131,7 +134,9 @@ pub(crate) fn resample_to(image: &ImageRgba, edge: u32, texel: Texel) -> Vec<u8>
             }
         }
         for px in &line {
+            let share = if weighted { (px.get(3).copied().unwrap_or(255.0) / 255.0).max(1e-6) } else { 1.0 };
             for (c, v) in px.iter().enumerate() {
+                let v = if c < 3 { v / share } else { *v };
                 out.push(if light && c < 3 { encode(v / 255.0) } else { v.round().clamp(0.0, 255.0) as u8 });
             }
         }
@@ -204,7 +209,27 @@ pub(crate) fn mip_chain(base: Vec<u8>, edge: u32, texel: Texel) -> Vec<Vec<u8>> 
         levels.push(next);
         side /= 2;
     }
+    if texel == Texel::Colour && share < 1.0 {
+        bleed(&mut levels, edge.max(1) as usize);
+    }
     levels
+}
+
+/// Give the clear texels of every level the colour around them, from the level above: the sampler
+/// blends a leaf's edge with its clear neighbours, whose own colour is often black.
+fn bleed(levels: &mut [Vec<u8>], edge: usize) {
+    for l in (1..levels.len()).rev() {
+        let (fine, coarse) = levels.split_at_mut(l);
+        let (Some(fine), Some(coarse)) = (fine.last_mut(), coarse.first()) else { return };
+        let side = (edge >> (l - 1)).max(1);
+        let above = (side / 2).max(1);
+        for (i, px) in fine.chunks_exact_mut(4).enumerate().filter(|(_, px)| px.last() == Some(&0)) {
+            let from = ((i / side / 2).min(above - 1) * above + (i % side / 2).min(above - 1)) * 4;
+            if let (Some(dst), Some(src)) = (px.get_mut(..3), coarse.get(from..from + 3)) {
+                dst.copy_from_slice(src);
+            }
+        }
+    }
 }
 
 /// One layer that packs up to three grey maps: occlusion in red, roughness in green, metalness in
@@ -374,5 +399,27 @@ mod tests {
         let mut seen = Vec::new();
         for_each_layer(21, &|l| vec![vec![l as u8]], &mut |l, levels| seen.push((l, levels[0][0])));
         assert_eq!(seen, (0..21).map(|l| (l, l as u8)).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn clear_texels_take_the_colour_around_them() {
+        let rgba: Vec<u8> = (0..8 * 8u32).flat_map(|i| if i % 8 < 3 { [40, 160, 40, 255] } else { [0; 4] }).collect();
+        let levels = mip_chain(rgba, 8, Texel::Colour);
+        for (l, level) in levels.iter().enumerate() {
+            assert!(level.chunks_exact(4).all(|p| p[1].abs_diff(160) <= 3), "level {l}: {level:?}");
+        }
+        assert_eq!(levels[0][4 * 5 + 3], 0, "and stay clear");
+    }
+
+    #[test]
+    fn a_leaf_keeps_its_colour_beside_its_transparent_pixels() {
+        // Green pixels among transparent black ones.
+        let rgba: Vec<u8> = (0..16 * 16u32).flat_map(|i| if (i / 16 + i) % 2 == 0 { [40, 160, 40, 255] } else { [0; 4] }).collect();
+        let leaf = ImageRgba::new(16, 16, rgba);
+        for edge in [4u32, 8, 32] {
+            for px in resample_to(&leaf, edge, Texel::Colour).chunks_exact(4).filter(|p| p[3] > 0) {
+                assert!(px[1].abs_diff(160) <= 2 && px[0].abs_diff(40) <= 2, "{edge}: {px:?}");
+            }
+        }
     }
 }
