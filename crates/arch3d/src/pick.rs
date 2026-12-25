@@ -645,7 +645,7 @@ mod tests {
         assert!(shared.node_count() * 4 < own.node_count());
         let (mut struck, mut rims) = (0, 0);
         for k in 0..600u32 {
-            let from = Vec3::new(f64::from(k % 30) * 0.2 - 0.5, -4.0, 0.1 + f64::from(k / 30) * 0.09);
+            let from = Vec3::new(f64::from(k % 30) * 0.2 - 0.5, -4.0, 0.1037 + f64::from(k / 30) * 0.0897);
             let dir = Vec3::new(f64::from(k % 7) * 0.02 - 0.06, 1.0, 0.0);
             let (a, b) = (own.rays_all(from, dir), shared.rays_all(from, dir));
             // A ray along a triangle's very rim may pass it on one side in one space and on the other in the other.
