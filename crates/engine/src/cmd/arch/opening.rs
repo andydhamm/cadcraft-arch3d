@@ -20,7 +20,7 @@ use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
 use cadcraft_arch::opening::{ROUGH_ALLOWANCE, min_segment, place_opening, project_to_wall, validate_placement};
 use cadcraft_doc::ArchId;
 use cadcraft_doc::arch::opening_type::{
-    DoorOperation, DoorType, LeafKind, OpeningType, ParsedMark, Projection, WindowOperation, canonical_style, default_type, door_mark,
+    DoorOperation, DoorType, LeafKind, OpeningType, ParsedMark, Projection, WindowOperation, WindowType, canonical_style, default_type, door_mark,
     location_error, parse_mark, style_names, type_for_style, window_mark,
 };
 use cadcraft_doc::arch::{
@@ -642,6 +642,241 @@ fn grille_json(g: Option<Grille>) -> Value {
     }
 }
 
+/// Refuse the door settings a cased opening cannot have.
+fn refuse_door_settings(cmd: &'static str, p: &Value) -> Result<(), EngineError> {
+    let given = ["operation", "leaves", "leaf", "styleNumber", "hinge", "swing"].into_iter().find(|k| p.get(k).is_some_and(|v| !v.is_null()));
+    match given {
+        Some(key) => Err(crate::cmd::bad(cmd, format!("`{key}`: a cased opening has no door"))),
+        None => Ok(()),
+    }
+}
+
+/// The host wall named by `wall`.
+fn host_param(cmd: &'static str, arch: &ArchModel, p: &Value) -> Result<ArchId, EngineError> {
+    let wall_s = crate::cmd::str_param(p, "wall").ok_or_else(|| crate::cmd::bad(cmd, "`wall` (string id) is required"))?;
+    let host: ArchId = parse_arch_id(wall_s, "wall").map_err(|e| crate::cmd::bad(cmd, e))?;
+    if arch.wall(host).is_none() {
+        return Err(crate::cmd::bad(cmd, format!("no wall {host}")));
+    }
+    Ok(host)
+}
+
+/// The offset along the wall: the explicit number or the projection of a point.
+fn offset_param(cmd: &'static str, arch: &ArchModel, host: ArchId, p: &Value) -> Result<f64, EngineError> {
+    if let Some(off) = p.get("offset").and_then(Value::as_f64) {
+        if !off.is_finite() {
+            return Err(crate::cmd::bad(cmd, "`offset` must be a finite number"));
+        }
+        Ok(off)
+    } else if let Some(pt) = crate::cmd::point_param(p, "point") {
+        project_to_wall(arch, host, pt).ok_or_else(|| crate::cmd::bad(cmd, "point does not project onto the wall"))
+    } else {
+        Err(crate::cmd::bad(cmd, "`offset` (number) or `point` ([x,y]) is required"))
+    }
+}
+
+/// An opening's type while its command's parameters are read.
+struct TypeChoice {
+    ty: OpeningType,
+    /// A type is stored only when the caller asked for one with `mark` or a type field.
+    /// A plain style keeps its meaning in `style`, so `Opening::opening_type()` can read the table.
+    given: bool,
+    /// A supplied mark or an explicit field may deliberately override part of a marked/default
+    /// type; table-level checks run only when neither replaced any of the type.
+    field_given: bool,
+    /// The mark of the type a supplied `mark` chose, for the reply.
+    reply_mark: Option<String>,
+}
+
+impl TypeChoice {
+    /// The table entry of `style`; an omitted style keeps the kind default `stored_style`.
+    fn from_style(cmd: &'static str, kind: OpeningKind, style: Option<&str>, stored_style: &str, width: f64) -> Result<Self, EngineError> {
+        let ty = match style {
+            Some(s) => type_for_style(kind, s, width).ok_or_else(|| crate::cmd::bad(cmd, format!("unknown style `{s}` for {kind:?}")))?,
+            None => type_for_style(kind, stored_style, width).unwrap_or_else(|| default_type(kind)),
+        };
+        Ok(TypeChoice { ty, given: false, field_given: false, reply_mark: None })
+    }
+
+    /// Take the type of `mark`, when given.
+    fn read_mark(&mut self, cmd: &'static str, kind: OpeningKind, arch: &ArchModel, host: ArchId, p: &Value) -> Result<(), EngineError> {
+        let Some(mark_value) = p.get("mark").filter(|v| !v.is_null()) else { return Ok(()) };
+        let m = mark_value.as_str().ok_or_else(|| crate::cmd::bad(cmd, "`mark` must be a string"))?;
+        let door_like = is_door_like(kind);
+        let expected = if door_like { 'D' } else { 'W' };
+        if m.chars().next() != Some(expected) {
+            return Err(mark_letter_error(cmd, m, expected, kind));
+        }
+        match parse_mark_for_command(cmd, kind, m)? {
+            ParsedMark::Door { exterior, ty: parsed } if door_like => {
+                let wall_exterior = arch.wall(host).map(|w| w.exterior).unwrap_or(false);
+                if wall_exterior != exterior {
+                    return Err(crate::cmd::bad(cmd, location_error(m, &host.to_string(), wall_exterior)));
+                }
+                if let OpeningType::Door(dt) = &mut self.ty {
+                    *dt = parsed;
+                    dt.leaves_set = true;
+                    self.reply_mark = Some(door_mark(dt, wall_exterior));
+                }
+            }
+            ParsedMark::Window { ty: parsed } if !door_like => {
+                self.reply_mark = Some(window_mark(&parsed));
+                self.ty = OpeningType::Window(parsed);
+            }
+            _ => return Err(mark_letter_error(cmd, m, expected, kind)),
+        }
+        self.given = true;
+        Ok(())
+    }
+
+    /// Change the door type with one explicit field.
+    fn set_door(&mut self, set: impl FnOnce(&mut DoorType)) {
+        if let OpeningType::Door(dt) = &mut self.ty {
+            set(dt);
+            self.given = true;
+            self.field_given = true;
+        }
+    }
+
+    /// Change the window type with one explicit field.
+    fn set_window(&mut self, set: impl FnOnce(&mut WindowType)) {
+        if let OpeningType::Window(wt) = &mut self.ty {
+            set(wt);
+            self.given = true;
+            self.field_given = true;
+        }
+    }
+
+    /// Read a door's explicit type fields.
+    fn read_door_fields(&mut self, cmd: &'static str, p: &Value) -> Result<(), EngineError> {
+        if let Some(op) =
+            enum_param(cmd, p, "operation", DoorOperation::parse, || DoorOperation::ALL.iter().copied().map(DoorOperation::name).collect::<Vec<_>>())?
+        {
+            self.set_door(|dt| dt.operation = op);
+        }
+        if let Some(n) = u8_param(cmd, p, "leaves", 0, 9)? {
+            self.set_door(|dt| (dt.leaves, dt.leaves_set) = (n, true));
+        }
+        if let Some(leaf) = enum_param(cmd, p, "leaf", LeafKind::parse, || LeafKind::ALL.iter().copied().map(LeafKind::name).collect::<Vec<_>>())? {
+            self.set_door(|dt| dt.leaf = leaf);
+        }
+        if let Some(n) = u8_param(cmd, p, "styleNumber", 1, 99)? {
+            self.set_door(|dt| dt.style_no = n);
+        }
+        Ok(())
+    }
+
+    /// Read a window's explicit type fields and check a bay against the window's `width`.
+    fn read_window_fields(&mut self, cmd: &'static str, p: &Value, width: f64) -> Result<(), EngineError> {
+        if let Some(op) = enum_param(cmd, p, "operation", WindowOperation::parse, || {
+            WindowOperation::ALL.iter().copied().map(WindowOperation::name).collect::<Vec<_>>()
+        })? {
+            self.set_window(|wt| wt.operation = op);
+        }
+        if let Some(projection) =
+            enum_param(cmd, p, "projection", Projection::parse, || Projection::ALL.iter().copied().map(Projection::name).collect::<Vec<_>>())?
+        {
+            self.set_window(|wt| wt.projection = projection);
+        }
+        if let Some(n) = u8_param(cmd, p, "sashes", 1, 9)? {
+            self.set_window(|wt| wt.sashes = n);
+        }
+        if let Some(n) = u8_param(cmd, p, "styleNumber", 1, 99)? {
+            self.set_window(|wt| wt.style_no = n);
+        }
+        if let Some(depth) = finite_param(cmd, p, "projectionDepth", 0.3, 1.2)? {
+            self.set_window(|wt| wt.projection_depth = depth);
+        }
+        if let Some(angle) = finite_param(cmd, p, "sideAngle", 30.0, 60.0)? {
+            self.set_window(|wt| wt.side_angle = angle);
+        }
+        // A bay given its own depth or side angle must leave its centre panel at least
+        // MIN_CENTRE_PANEL wide; it is refused, naming projectionDepth, instead of being clamped.
+        // The clamp in arch3d's projection_spec stays for drawings saved before types existed.
+        if p.get("projectionDepth").is_some_and(|v| !v.is_null()) || p.get("sideAngle").is_some_and(|v| !v.is_null()) {
+            if let OpeningType::Window(wt) = &self.ty {
+                if wt.projection == Projection::Bay {
+                    let spec =
+                        cadcraft_arch::projection::ProjectionSpec { depth: wt.projection_depth, side_angle: wt.side_angle, ..Default::default() };
+                    cadcraft_arch::projection::validate_projection(&spec, Vec2::new(0.0, 0.0), Vec2::new(width, 0.0))
+                        .map_err(|e| crate::cmd::bad(cmd, e.0))?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The table's own checks. A supplied mark or explicit fields override a table-level rule by
+    /// design, so they run only when neither replaced part of the type. The param parsers still
+    /// refuse malformed values and out-of-range numbers.
+    fn check(&self, cmd: &'static str) -> Result<(), EngineError> {
+        if !self.field_given && self.reply_mark.is_none() {
+            match &self.ty {
+                OpeningType::Door(d) => d.check().map_err(|e| crate::cmd::bad(cmd, e.to_string()))?,
+                OpeningType::Window(w) => w.check().map_err(|e| crate::cmd::bad(cmd, e.to_string()))?,
+                OpeningType::None => {}
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Whether openings of this kind have a door type (and a `D` mark).
+fn is_door_like(kind: OpeningKind) -> bool {
+    matches!(kind, OpeningKind::Door | OpeningKind::GarageDoor | OpeningKind::CasedOpening)
+}
+
+/// Hinge and swing (case-insensitive; unknown is a bad-params error).
+fn hinge_and_swing(cmd: &'static str, p: &Value) -> Result<(Hinge, Swing), EngineError> {
+    let mut hinge = Hinge::Left;
+    if let Some(h) = crate::cmd::str_param(p, "hinge") {
+        hinge = match h.to_ascii_lowercase().as_str() {
+            "left" => Hinge::Left,
+            "right" => Hinge::Right,
+            _ => return Err(crate::cmd::bad(cmd, format!("unknown hinge `{h}`"))),
+        };
+    }
+    let mut swing = Swing::In;
+    if let Some(sv) = crate::cmd::str_param(p, "swing") {
+        swing = match sv.to_ascii_lowercase().as_str() {
+            "in" => Swing::In,
+            "out" => Swing::Out,
+            _ => return Err(crate::cmd::bad(cmd, format!("unknown swing `{sv}`"))),
+        };
+    }
+    Ok((hinge, swing))
+}
+
+/// The stored sill of an opening whose `sill` is measured from the floor of level `lv`:
+/// `level.elevation - wall.bottom_z + sill`. The wall must span the level and the head must stay
+/// under the wall's top; `head` is the opening's height, or `None` when a roof top derives it.
+fn sill_on_level(cmd: &'static str, arch: &ArchModel, host: ArchId, lv: &Value, sill: f64, head: Option<f64>) -> Result<f64, EngineError> {
+    let (level, level_name) = if let Some(name) = lv.as_str() {
+        let level = arch.levels.iter().find(|l| l.name == name).ok_or_else(|| crate::cmd::bad(cmd, format!("unknown level `{name}`")))?;
+        (level, name.to_string())
+    } else if let Some(idx) = lv.as_u64() {
+        let level = arch.levels.get(idx as usize).ok_or_else(|| crate::cmd::bad(cmd, format!("unknown level index {idx}")))?;
+        (level, level.name.clone())
+    } else {
+        return Err(crate::cmd::bad(cmd, "`level` must be a name or index"));
+    };
+    let wall = arch.wall(host).ok_or_else(|| crate::cmd::bad(cmd, format!("no wall {host}")))?;
+    if !wall.spans_level(level, &arch.levels) {
+        return Err(crate::cmd::bad(cmd, format!("wall {host} does not span level `{level_name}`")));
+    }
+    let bottom = wall.bottom_z(&arch.levels);
+    let top = wall.top_z(&arch.levels);
+    let total = level.elevation - bottom + sill;
+    if !total.is_finite() || total < 0.0 {
+        return Err(crate::cmd::bad(cmd, format!("sill on level `{level_name}` would be below the wall bottom")));
+    }
+    // A roof top derives its own height, so the head check does not apply.
+    if head.is_some_and(|height| bottom + total + height > top + 1e-9) {
+        return Err(crate::cmd::bad(cmd, format!("opening on level `{level_name}` would rise above the top of wall {host}")));
+    }
+    Ok(total)
+}
+
 /// Place an opening on a wall from JSON parameters and return a summary.
 fn place_from_params(cmd: &'static str, kind: OpeningKind, s: &mut Session, p: &Value) -> Result<Value, EngineError> {
     let trim = Trim::parse(cmd, kind, p)?;
@@ -651,31 +886,15 @@ fn place_from_params(cmd: &'static str, kind: OpeningKind, s: &mut Session, p: &
         _ => None,
     };
     if kind == OpeningKind::CasedOpening {
-        let given = ["operation", "leaves", "leaf", "styleNumber", "hinge", "swing"].into_iter().find(|k| p.get(k).is_some_and(|v| !v.is_null()));
-        if let Some(key) = given {
-            return Err(crate::cmd::bad(cmd, format!("`{key}`: a cased opening has no door")));
-        }
+        refuse_door_settings(cmd, p)?;
     }
     let d = s.doc_mut()?;
 
     // 1. Host wall.
-    let wall_s = crate::cmd::str_param(p, "wall").ok_or_else(|| crate::cmd::bad(cmd, "`wall` (string id) is required"))?;
-    let host: ArchId = parse_arch_id(wall_s, "wall").map_err(|e| crate::cmd::bad(cmd, e))?;
-    if d.arch.wall(host).is_none() {
-        return Err(crate::cmd::bad(cmd, format!("no wall {host}")));
-    }
+    let host = host_param(cmd, &d.arch, p)?;
 
     // 2. Offset: explicit number or projection of a point.
-    let offset: f64 = if let Some(off) = p.get("offset").and_then(Value::as_f64) {
-        if !off.is_finite() {
-            return Err(crate::cmd::bad(cmd, "`offset` must be a finite number"));
-        }
-        off
-    } else if let Some(pt) = crate::cmd::point_param(p, "point") {
-        project_to_wall(&d.arch, host, pt).ok_or_else(|| crate::cmd::bad(cmd, "point does not project onto the wall"))?
-    } else {
-        return Err(crate::cmd::bad(cmd, "`offset` (number) or `point` ([x,y]) is required"));
-    };
+    let offset = offset_param(cmd, &d.arch, host, p)?;
 
     // 3. Sizes with per-kind defaults.
     let (def_width, def_height, def_sill) = match kind {
@@ -705,214 +924,34 @@ fn place_from_params(cmd: &'static str, kind: OpeningKind, s: &mut Session, p: &
     // 4. Type. The style name selects the table entry; a mark or explicit type fields then
     // override individual fields. An omitted style keeps the kind default that `Opening::new`
     // stores unless a type field changes the type.
-    let mut ty = match &style {
-        Some(s) => type_for_style(kind, s, width).ok_or_else(|| crate::cmd::bad(cmd, format!("unknown style `{s}` for {kind:?}")))?,
-        None => type_for_style(kind, &stored_style, width).unwrap_or_else(|| default_type(kind)),
-    };
-    // A type is stored only when the caller asked for one with `mark` or a type field.
-    // A plain style keeps its meaning in `style`, so `Opening::opening_type()` can read the table.
-    let mut type_param_given = false;
-    // A supplied mark or an explicit field may deliberately override part of a marked/default
-    // type; table-level checks run only when neither replaced any of the type.
-    let mut explicit_type_field_given = false;
-    let mut reply_mark_override: Option<String> = None;
-
-    if let Some(mark_value) = p.get("mark").filter(|v| !v.is_null()) {
-        let m = mark_value.as_str().ok_or_else(|| crate::cmd::bad(cmd, "`mark` must be a string"))?;
-        let door_like = matches!(kind, OpeningKind::Door | OpeningKind::GarageDoor | OpeningKind::CasedOpening);
-        let expected = if door_like { 'D' } else { 'W' };
-        if m.chars().next() != Some(expected) {
-            return Err(mark_letter_error(cmd, m, expected, kind));
-        }
-        match parse_mark_for_command(cmd, kind, m)? {
-            ParsedMark::Door { exterior, ty: parsed } if door_like => {
-                let wall_exterior = d.arch.wall(host).map(|w| w.exterior).unwrap_or(false);
-                if wall_exterior != exterior {
-                    return Err(crate::cmd::bad(cmd, location_error(m, &host.to_string(), wall_exterior)));
-                }
-                if let OpeningType::Door(dt) = &mut ty {
-                    *dt = parsed;
-                    dt.leaves_set = true;
-                }
-                if let OpeningType::Door(dt) = &ty {
-                    reply_mark_override = Some(door_mark(dt, wall_exterior));
-                }
-            }
-            ParsedMark::Window { ty: parsed } if !door_like => {
-                ty = OpeningType::Window(parsed);
-                if let OpeningType::Window(wt) = &ty {
-                    reply_mark_override = Some(window_mark(wt));
-                }
-            }
-            _ => return Err(mark_letter_error(cmd, m, expected, kind)),
-        }
-        type_param_given = true;
+    let mut choice = TypeChoice::from_style(cmd, kind, style.as_deref(), &stored_style, width)?;
+    choice.read_mark(cmd, kind, &d.arch, host, p)?;
+    if is_door_like(kind) {
+        choice.read_door_fields(cmd, p)?;
     }
-
-    if matches!(kind, OpeningKind::Door | OpeningKind::GarageDoor | OpeningKind::CasedOpening) {
-        if let Some(op) =
-            enum_param(cmd, p, "operation", DoorOperation::parse, || DoorOperation::ALL.iter().copied().map(DoorOperation::name).collect::<Vec<_>>())?
-        {
-            if let OpeningType::Door(dt) = &mut ty {
-                dt.operation = op;
-                type_param_given = true;
-                explicit_type_field_given = true;
-            }
-        }
-        if let Some(n) = u8_param(cmd, p, "leaves", 0, 9)? {
-            if let OpeningType::Door(dt) = &mut ty {
-                dt.leaves = n;
-                dt.leaves_set = true;
-                type_param_given = true;
-                explicit_type_field_given = true;
-            }
-        }
-        if let Some(leaf) = enum_param(cmd, p, "leaf", LeafKind::parse, || LeafKind::ALL.iter().copied().map(LeafKind::name).collect::<Vec<_>>())? {
-            if let OpeningType::Door(dt) = &mut ty {
-                dt.leaf = leaf;
-                type_param_given = true;
-                explicit_type_field_given = true;
-            }
-        }
-        if let Some(n) = u8_param(cmd, p, "styleNumber", 1, 99)? {
-            if let OpeningType::Door(dt) = &mut ty {
-                dt.style_no = n;
-                type_param_given = true;
-                explicit_type_field_given = true;
-            }
-        }
-    }
-
     if kind == OpeningKind::Window {
-        if let Some(op) = enum_param(cmd, p, "operation", WindowOperation::parse, || {
-            WindowOperation::ALL.iter().copied().map(WindowOperation::name).collect::<Vec<_>>()
-        })? {
-            if let OpeningType::Window(wt) = &mut ty {
-                wt.operation = op;
-                type_param_given = true;
-                explicit_type_field_given = true;
-            }
-        }
-        if let Some(projection) =
-            enum_param(cmd, p, "projection", Projection::parse, || Projection::ALL.iter().copied().map(Projection::name).collect::<Vec<_>>())?
-        {
-            if let OpeningType::Window(wt) = &mut ty {
-                wt.projection = projection;
-                type_param_given = true;
-                explicit_type_field_given = true;
-            }
-        }
-        if let Some(n) = u8_param(cmd, p, "sashes", 1, 9)? {
-            if let OpeningType::Window(wt) = &mut ty {
-                wt.sashes = n;
-                type_param_given = true;
-                explicit_type_field_given = true;
-            }
-        }
-        if let Some(n) = u8_param(cmd, p, "styleNumber", 1, 99)? {
-            if let OpeningType::Window(wt) = &mut ty {
-                wt.style_no = n;
-                type_param_given = true;
-                explicit_type_field_given = true;
-            }
-        }
-        if let Some(depth) = finite_param(cmd, p, "projectionDepth", 0.3, 1.2)? {
-            if let OpeningType::Window(wt) = &mut ty {
-                wt.projection_depth = depth;
-                type_param_given = true;
-                explicit_type_field_given = true;
-            }
-        }
-        if let Some(angle) = finite_param(cmd, p, "sideAngle", 30.0, 60.0)? {
-            if let OpeningType::Window(wt) = &mut ty {
-                wt.side_angle = angle;
-                type_param_given = true;
-                explicit_type_field_given = true;
-            }
-        }
-        // A bay given its own depth or side angle must leave its centre panel at least
-        // MIN_CENTRE_PANEL wide; it is refused, naming projectionDepth, instead of being clamped.
-        // The clamp in arch3d's projection_spec stays for drawings saved before types existed.
-        if p.get("projectionDepth").is_some_and(|v| !v.is_null()) || p.get("sideAngle").is_some_and(|v| !v.is_null()) {
-            if let OpeningType::Window(wt) = &ty {
-                if wt.projection == Projection::Bay {
-                    let spec =
-                        cadcraft_arch::projection::ProjectionSpec { depth: wt.projection_depth, side_angle: wt.side_angle, ..Default::default() };
-                    cadcraft_arch::projection::validate_projection(&spec, Vec2::new(0.0, 0.0), Vec2::new(width, 0.0))
-                        .map_err(|e| crate::cmd::bad(cmd, e.0))?;
-                }
-            }
-        }
+        choice.read_window_fields(cmd, p, width)?;
     }
 
-    door_operation_for_command(cmd, kind, &ty)?;
-    // A supplied mark or explicit fields override a table-level rule by design, so the table check
-    // runs only when neither replaced part of the type. The param parsers above still refuse
-    // malformed values and out-of-range numbers.
-    if !explicit_type_field_given && reply_mark_override.is_none() {
-        match &ty {
-            OpeningType::Door(d) => d.check().map_err(|e| crate::cmd::bad(cmd, e.to_string()))?,
-            OpeningType::Window(w) => w.check().map_err(|e| crate::cmd::bad(cmd, e.to_string()))?,
-            OpeningType::None => {}
-        }
-    }
+    door_operation_for_command(cmd, kind, &choice.ty)?;
+    choice.check(cmd)?;
     let final_style: Option<String> = if style.is_some() {
         style.map(|s| s.to_string())
-    } else if type_param_given {
-        Some(canonical_style(&ty).to_string())
+    } else if choice.given {
+        Some(canonical_style(&choice.ty).to_string())
     } else {
         None
     };
 
-    // 5. Hinge and swing (case-insensitive; unknown is a bad-params error).
-    let mut hinge = Hinge::Left;
-    if let Some(h) = crate::cmd::str_param(p, "hinge") {
-        hinge = match h.to_ascii_lowercase().as_str() {
-            "left" => Hinge::Left,
-            "right" => Hinge::Right,
-            _ => return Err(crate::cmd::bad(cmd, format!("unknown hinge `{h}`"))),
-        };
-    }
-    let mut swing = Swing::In;
-    if let Some(sv) = crate::cmd::str_param(p, "swing") {
-        swing = match sv.to_ascii_lowercase().as_str() {
-            "in" => Swing::In,
-            "out" => Swing::Out,
-            _ => return Err(crate::cmd::bad(cmd, format!("unknown swing `{sv}`"))),
-        };
-    }
+    // 5. Hinge and swing.
+    let (hinge, swing) = hinge_and_swing(cmd, p)?;
 
-    // 6. Level: the sill is measured from that level's floor, so the stored
-    // sill is `level.elevation - wall.bottom_z + sill`. The wall must span the
-    // level and the head must stay under the wall's top.
-    let mut sill = sill;
-    let level_param = p.get("level").filter(|v| !v.is_null());
-    if let Some(lv) = level_param {
-        let (level, level_name) = if let Some(name) = lv.as_str() {
-            let level = d.arch.levels.iter().find(|l| l.name == name).ok_or_else(|| crate::cmd::bad(cmd, format!("unknown level `{name}`")))?;
-            (level, name.to_string())
-        } else if let Some(idx) = lv.as_u64() {
-            let level = d.arch.levels.get(idx as usize).ok_or_else(|| crate::cmd::bad(cmd, format!("unknown level index {idx}")))?;
-            (level, level.name.clone())
-        } else {
-            return Err(crate::cmd::bad(cmd, "`level` must be a name or index"));
-        };
-        let wall = d.arch.wall(host).ok_or_else(|| crate::cmd::bad(cmd, format!("no wall {host}")))?;
-        if !wall.spans_level(level, &d.arch.levels) {
-            return Err(crate::cmd::bad(cmd, format!("wall {host} does not span level `{level_name}`")));
-        }
-        let bottom = wall.bottom_z(&d.arch.levels);
-        let top = wall.top_z(&d.arch.levels);
-        let total = level.elevation - bottom + sill;
-        if !total.is_finite() || total < 0.0 {
-            return Err(crate::cmd::bad(cmd, format!("sill on level `{level_name}` would be below the wall bottom")));
-        }
+    // 6. Level: the sill is measured from that level's floor.
+    let sill = match p.get("level").filter(|v| !v.is_null()) {
         // A roof top derives its own height, so the head check does not apply.
-        if trim.top != Some(OpeningTop::Roof) && bottom + total + height > top + 1e-9 {
-            return Err(crate::cmd::bad(cmd, format!("opening on level `{level_name}` would rise above the top of wall {host}")));
-        }
-        sill = total;
-    }
+        Some(lv) => sill_on_level(cmd, &d.arch, host, lv, sill, (trim.top != Some(OpeningTop::Roof)).then_some(height))?,
+        None => sill,
+    };
 
     let fit = crate::cmd::bool_or(p, "fit", false);
 
@@ -930,8 +969,8 @@ fn place_from_params(cmd: &'static str, kind: OpeningKind, s: &mut Session, p: &
         o.style = s;
     }
     o.label = label;
-    if type_param_given {
-        o.set_type(ty);
+    if choice.given {
+        o.set_type(choice.ty);
     }
     o.sill = sill;
     o.recess = recess;
@@ -982,7 +1021,7 @@ fn place_from_params(cmd: &'static str, kind: OpeningKind, s: &mut Session, p: &
         OpeningType::Window(wt) => (json!(wt.operation.name()), Value::Null, json!(wt.sashes), Some(window_mark(&wt))),
         OpeningType::None => (Value::Null, Value::Null, Value::Null, None),
     };
-    let mark = match reply_mark_override.or(computed_mark) {
+    let mark = match choice.reply_mark.or(computed_mark) {
         Some(m) => Value::String(m),
         None => Value::Null,
     };
