@@ -284,6 +284,7 @@ fn with_part_images(scene: &mut Scene3d, key: &str, symbol: &SymbolMesh, part: &
         Some((name, file.holes))
     };
     let images = part.images;
+    material.blend = images.blend;
     if let Some((name, holes)) = held(images.colour, "") {
         material.texture = Some(name);
         material.cutout = images.holes && holes;

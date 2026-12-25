@@ -25,6 +25,8 @@ pub struct ImageFile {
     pub mean: [u8; 3],
     /// Some pixels are more than half transparent.
     pub holes: bool,
+    /// Many pixels are partly transparent, as on a sheer curtain and not as on the rim of a leaf.
+    pub sheer: bool,
     bytes: Arc<[u8]>,
 }
 
@@ -39,6 +41,7 @@ impl ImageFile {
             size: [image.width, image.height],
             mean: image.mean_srgb(),
             holes: image.rgba.chunks_exact(4).any(|p| p.get(3).is_some_and(|a| *a < 128)),
+            sheer: image.rgba.chunks_exact(4).filter(|p| p.get(3).is_some_and(|a| (13..=242).contains(a))).count() > image.rgba.len() / 4 / 20,
             bytes: bytes.into(),
         })
     }
@@ -110,13 +113,15 @@ struct Stored {
     mean: [u8; 3],
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     holes: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    sheer: bool,
     file: String,
 }
 
 impl Serialize for ImageFile {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let file = craft_mime::base64::STANDARD.encode(&self.bytes);
-        Stored { size: self.size, mean: self.mean, holes: self.holes, file, ..Default::default() }.serialize(serializer)
+        Stored { size: self.size, mean: self.mean, holes: self.holes, sheer: self.sheer, file, ..Default::default() }.serialize(serializer)
     }
 }
 
@@ -125,7 +130,7 @@ impl<'de> Deserialize<'de> for ImageFile {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let s = Stored::deserialize(deserializer)?;
         let bytes = craft_mime::base64::STANDARD.decode(s.file.as_bytes()).unwrap_or_default();
-        Ok(ImageFile { size: s.size, mean: s.mean, holes: s.holes, bytes: bytes.into(), ..Default::default() })
+        Ok(ImageFile { size: s.size, mean: s.mean, holes: s.holes, sheer: s.sheer, bytes: bytes.into(), ..Default::default() })
     }
 }
 

@@ -339,8 +339,9 @@ fn colour_levels(scene: &Scene3d, layers: &SceneLayers, i: u32) -> Vec<Vec<u8>> 
         let key = i.checked_sub(LAYERS as usize).and_then(|k| layers.keys.get(k))?;
         scene.image(key).map(|image| texels::resample_to(&image, edge, Texel::Colour))
     };
+    let texel = i.checked_sub(LAYERS as usize).and_then(|k| layers.keys.get(k)).map_or(Texel::Colour, |k| texels::colour_texel(scene, k));
     let base = finish.or_else(image).unwrap_or_else(|| vec![255u8; (edge * edge * 4) as usize]);
-    texels::mip_chain(base, edge, Texel::Colour)
+    texels::mip_chain(base, edge, texel)
 }
 
 /// Every mip level of layer `i` of the normal array: flat, a finish's map (flat for one without

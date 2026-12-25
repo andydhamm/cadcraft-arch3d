@@ -257,3 +257,34 @@ fn a_painted_wall_shows_its_picture_the_right_way_round() {
         assert!(same_hue(shot.at(p), c), "{p:?}: {:?}, not {c:?}", shot.at(p));
     }
 }
+
+#[test]
+fn a_sheer_is_blended_by_its_alpha_and_a_leaf_is_cut() {
+    let Some(mut r) = renderer() else { return };
+    let mut key = 0;
+    let mut middle = |alpha: &dyn Fn(u32) -> u8| {
+        key += 1;
+        let file = cadcraft_doc::arch::ImageFile::of(&image(64, |x, _| [0, 0, 0, alpha(x)])).unwrap();
+        let def = MaterialDef { texture: Some("t".into()), blend: true, ..Default::default() };
+        let mut s = scene(vec![plate("floor", 2, 3.0, 0.0), plate("mat", 1, 1.0, 1.0)], def, vec![]);
+        s.image_files.insert("t".into(), file);
+        let layers = crate::textures::SceneLayers::of(&s);
+        let draw = crate::pipeline::material_draw(&s, &layers, "mat");
+        let shot = Shot::of(&mut r, &s, key, above(9.0), &sun([0.0, 0.0, 1.0]), &RenderOptions::default());
+        (shot.at([0.25, 0.25, 1.0])[1], draw.is_blended(), draw.cutout)
+    };
+    let (solid, light, half, clear) = (middle(&|_| 255), middle(&|_| 102), middle(&|_| 153), middle(&|_| 0));
+    assert!(solid.0 < 0.5 * half.0 && half.0 < 0.9 * light.0 && light.0 < 0.9 * clear.0, "{solid:?} {half:?} {light:?} {clear:?}");
+    assert!(light.1 && !light.2, "a sheer is blended");
+    // All or nothing, but for a rim: cut, so that leaves hide each other whatever their order.
+    let leaf = middle(&|x| {
+        if x < 31 {
+            0
+        } else if x == 31 {
+            100
+        } else {
+            255
+        }
+    });
+    assert!(!leaf.1 && leaf.2);
+}

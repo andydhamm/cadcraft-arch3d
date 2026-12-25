@@ -290,8 +290,9 @@ pub fn occluder_key(scene: &Scene3d) -> u64 {
             }
         }
         m.indices.hash(&mut h);
-        if let Some(def) = scene.materials.get(&m.material).filter(|d| d.cutout) {
+        if let Some(def) = scene.materials.get(&m.material).filter(|d| d.cutout || d.blend) {
             def.texture.hash(&mut h);
+            def.blend.hash(&mut h);
             m.uvs.iter().chain([&def.tile]).flatten().for_each(|v| v.to_bits().hash(&mut h));
         }
     }

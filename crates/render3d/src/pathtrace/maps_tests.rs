@@ -340,3 +340,33 @@ fn a_painted_wall_shows_its_picture_the_right_way_round() {
         assert!(crate::material_maps_tests::same_hue(got, c), "{p:?}: {got:?}, not {c:?}");
     }
 }
+
+#[test]
+fn a_sheer_lets_its_share_of_the_light_and_of_the_view_through() {
+    for gpu in devices() {
+        // A dark sheer over a floor, the sun and the camera straight above.
+        let seen = |alpha: Option<u8>, opacity: f32| {
+            let picture = image(64, move |_, _| [0, 0, 0, alpha.unwrap_or(255)]);
+            let file = cadcraft_doc::arch::ImageFile::of(&picture).unwrap();
+            let def = MaterialDef { blend: true, base_color: [1.0, 1.0, 1.0, opacity], ..textured("t") };
+            let mut s = scene(def, &[]);
+            s.image_files.insert("t".into(), file);
+            s.meshes = vec![plate("mat", 1, 1.0), plate("floor", 2, 0.0)];
+            if alpha.is_none() {
+                s.meshes.remove(0);
+            }
+            let shot = shoot(&gpu, &s, above(4.0), &sunlit([0.0, 0.0, 1.0]), 64);
+            let at = shot.at([0.0; 3]);
+            let near: Vec<f32> = (0..36).map(|i| shot.light[at + i % 6 + (i / 6) * SIZE as usize][1]).collect();
+            near.iter().sum::<f32>() / near.len() as f32
+        };
+        let open = seen(None, 1.0);
+        // What is seen of the floor is what the view and the sun both leave of it.
+        for (alpha, opacity) in [(102u8, 1.0f32), (255, 0.4), (204, 0.5)] {
+            let through = 1.0 - f32::from(alpha) / 255.0 * opacity;
+            let got = seen(Some(alpha), opacity) / open;
+            assert!((got - through * through).abs() < 0.06, "alpha {alpha} x {opacity}: {got}, not {}", through * through);
+        }
+        assert!(seen(Some(255), 1.0) < 0.05 * open);
+    }
+}

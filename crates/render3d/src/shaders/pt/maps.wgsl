@@ -1,9 +1,10 @@
 // Path tracer: the material images (pathtrace/maps.rs). A material's record in the aux buffer, at
 // frame.tex.w - 1 + index * MAP_FLOATS (frame.tex.w = 0: the scene has no images), says which
 // layers it has: [0] base colour, [1] normal map, [2] surface maps (green roughness, blue
-// metalness), each the layer + 1 or 0; [3] 1 when texels under half alpha are holes; [4..6] the
+// metalness), each the layer + 1 or 0; [3] 1 when texels under half alpha are holes, 2 when the alpha is
+// how much of the surface is seen; [4..6] the
 // colour the texture multiplies; [7] and [8] what the roughness and metalness images multiply;
-// [9] and [10] the normal map's strength along u and v. A triangle's `_pad` is the place of its
+// [9] and [10] the normal map's strength along u and v; [11] what multiplies the alpha. A triangle's `_pad` is the place of its
 // corners' UVs in the aux buffer + 1.
 //
 // A compute stage has no derivatives, so the mip level comes from the ray: `pt_cone` is the width
@@ -57,17 +58,30 @@ fn map_layer(place: u32) -> i32 {
     return i32(ies[place]) - 1;
 }
 
-// True when the ray goes through a hole of triangle `tri` at barycentrics (u, v).
+// A number in 0..1 for the point (u, v) of triangle `tri`: the same for one ray, another for the next.
+fn cut_noise(tri: u32, u: f32, v: f32) -> f32 {
+    return f32(pcg(bitcast<u32>(u) ^ pcg(bitcast<u32>(v) ^ pcg(tri ^ frame.seed))) >> 8u) / 16777216.0;
+}
+
+// True when the ray goes through triangle `tri` at barycentrics (u, v): through a hole, or through a
+// partly transparent surface, which stops as large a share of the rays as its alpha.
 fn cut_out(tri: u32, u: f32, v: f32) -> bool {
     if ((tris[tri].flags & MAT_CUTOUT) == 0u) {
         return false;
     }
     let t = tris[tri];
     let at = map_record(t.material);
-    if (at == MAP_NONE || t._pad == 0u || map_layer(at) < 0) {
+    if (at == MAP_NONE) {
         return false;
     }
-    return textureSampleLevel(map_colour, map_samp, map_uv(t, u, v), map_layer(at), 0.0).a < 0.5;
+    var alpha = 1.0;
+    if (t._pad != 0u && map_layer(at) >= 0) {
+        alpha = textureSampleLevel(map_colour, map_samp, map_uv(t, u, v), map_layer(at), 0.0).a;
+    }
+    if (ies[at + 3u] > 1.5) {
+        return cut_noise(tri, u, v) >= alpha * ies[at + 11u];
+    }
+    return alpha < 0.5;
 }
 
 // Material `m` of triangle `tri` at barycentrics (u, v), with its images in place of their means.

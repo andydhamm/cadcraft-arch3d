@@ -6,6 +6,7 @@
 //! sits in memory whole.
 
 use crate::shadow_atlas::ShadowAtlas;
+use crate::types::Scene3d;
 use cadcraft_doc::arch::ImageRgba;
 use std::borrow::Cow;
 use std::sync::OnceLock;
@@ -13,10 +14,20 @@ use std::sync::OnceLock;
 /// What the texels of a layer are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Texel {
-    /// sRGB colour with an alpha channel.
+    /// sRGB colour whose alpha is holes: the mips keep their share.
     Colour,
+    /// sRGB colour whose alpha is how much is seen: the mips average it.
+    Sheer,
     /// Plain numbers: a normal map, roughness, metalness, occlusion.
     Data,
+}
+
+/// How the colour image `key` of `scene` is read: as [`Texel::Sheer`] when a partly transparent
+/// material shows it and none cuts holes by it.
+pub(crate) fn colour_texel(scene: &Scene3d, key: &str) -> Texel {
+    let mut by = scene.materials.values().filter(|d| d.texture.as_deref() == Some(key)).peekable();
+    let sheer = by.peek().is_some() && scene.image_file(key).is_some_and(|f| f.sheer) && by.all(|d| d.blend);
+    if sheer { Texel::Sheer } else { Texel::Colour }
 }
 
 /// Linear light of every sRGB byte.
@@ -105,9 +116,9 @@ pub(crate) fn resample_to(image: &ImageRgba, edge: u32, texel: Texel) -> Vec<u8>
     if w == side && h == side {
         return image.rgba.clone();
     }
-    let light = texel == Texel::Colour && (w > side || h > side);
+    let light = texel != Texel::Data && (w > side || h > side);
     let read = |v: u8, c: usize| if light && c < 3 { decode(v) * 255.0 } else { f32::from(v) };
-    let weighted = texel == Texel::Colour && image.rgba.chunks_exact(4).any(|p| p.get(3).is_some_and(|a| *a < 255));
+    let weighted = texel != Texel::Data && image.rgba.chunks_exact(4).any(|p| p.get(3).is_some_and(|a| *a < 255));
     let columns: Vec<(usize, Vec<f32>)> = (0..side).map(|x| axis_weights(x, side, w)).collect();
     // Every source row at the new width, then the rows of the result from them.
     let mut rows = vec![[0f32; 4]; side * h];
@@ -158,7 +169,7 @@ fn halve(src: &[u8], side: usize, texel: Texel) -> Vec<u8> {
             for c in 0..3 {
                 out.push(match texel {
                     Texel::Data => ((sum(c) + 2) / 4) as u8,
-                    Texel::Colour => {
+                    Texel::Colour | Texel::Sheer => {
                         let light = |p: &&[u8]| {
                             let a = if alpha == 0 { 255 } else { p.get(3).copied().unwrap_or(0) };
                             decode(p.get(c).copied().unwrap_or(0)) * f32::from(a)
@@ -198,6 +209,7 @@ fn keep_coverage(level: &mut [u8], share: f32) {
 
 /// Every mip level of a layer from its largest one, `edge` texels wide.
 pub(crate) fn mip_chain(base: Vec<u8>, edge: u32, texel: Texel) -> Vec<Vec<u8>> {
+    let clear = texel != Texel::Data && base.chunks_exact(4).any(|p| p.last() == Some(&0));
     let share = if texel == Texel::Colour { coverage(&base) } else { 1.0 };
     let mut levels = vec![base];
     let mut side = edge.max(1) as usize;
@@ -209,7 +221,7 @@ pub(crate) fn mip_chain(base: Vec<u8>, edge: u32, texel: Texel) -> Vec<Vec<u8>> 
         levels.push(next);
         side /= 2;
     }
-    if texel == Texel::Colour && share < 1.0 {
+    if clear {
         bleed(&mut levels, edge.max(1) as usize);
     }
     levels

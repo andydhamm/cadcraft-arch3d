@@ -50,8 +50,8 @@ fn tiled(uv: vec2<f32>) -> vec2<f32> {
 }
 
 // Albedo of the draw at `uv`: the draw colour times its texture layer (`_p6.y`). A texel under half
-// alpha of a draw with holes is discarded. Samples, so call it from uniform control flow only.
-fn base_albedo(uv: vec2<f32>) -> vec3<f32> {
+// alpha of a draw with holes is discarded; `a` is the texel's alpha of a sheer draw, else 1. Samples, so call it from uniform control flow only.
+fn base_albedo(uv: vec2<f32>) -> vec4<f32> {
     let texel = textureSample(mat_tex, mat_samp, tiled(uv), i32(p._p6.y));
     if ((p.flags & 4u) != 0u && texel.a < 0.5) {
         discard;
@@ -59,7 +59,8 @@ fn base_albedo(uv: vec2<f32>) -> vec3<f32> {
     let textured = u.albedo * texel.rgb;
     // The calibration look (PBR_FLAG_LAMBERT) ignores the material and its texture; the texture is
     // still sampled above so the control flow stays uniform.
-    return select(textured, vec3<f32>(p.lambert_albedo), lambert_on());
+    let alpha = select(1.0, texel.a, (p.flags & 16u) != 0u);
+    return vec4<f32>(select(textured, vec3<f32>(p.lambert_albedo), lambert_on()), alpha);
 }
 
 // A physically scaled frame (phase 19): `tone_map` is non-zero. Zero is the unlit legacy look.
@@ -229,7 +230,8 @@ fn shade_parts(v: VOut) -> Shade {
     let n = shading_normal(normalize(cross(dpdy(v.wpos), dpdx(v.wpos))), v.uv, v.wpos);
 
     // Sampled here, where the control flow is uniform.
-    let albedo = base_albedo(v.uv);
+    let base = base_albedo(v.uv);
+    let albedo = base.rgb;
     let surface = textureSample(surface_tex, mat_samp, tiled(v.uv), i32(p._p7)).rgb;
 
     // Hidden-line: faces in the clear colour, depth written; the edges come from arch3d::edges.
@@ -274,7 +276,7 @@ fn shade_parts(v: VOut) -> Shade {
     s.albedo = albedo;
     s.metallic = metallic;
     s.n = n;
-    s.alpha = clamp(p.alpha, 0.0, 1.0);
+    s.alpha = clamp(p.alpha * base.a, 0.0, 1.0);
     s.keep = 0u;
     s.occlusion = surface.r;
     return s;

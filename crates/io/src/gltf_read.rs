@@ -214,7 +214,10 @@ struct Material {
     normal: Option<(usize, f32)>,
     surface: Option<usize>,
     occlusion: Option<usize>,
-    holes: bool,
+    /// `MASK`: texels under this alpha are holes.
+    cutoff: Option<f32>,
+    /// `BLEND`: the alpha is how much of the surface is seen.
+    blend: bool,
 }
 
 struct Reader<'a> {
@@ -222,13 +225,24 @@ struct Reader<'a> {
     bin: &'a [u8],
     textures: Vec<ImageRgba>,
     tex_map: BTreeMap<usize, u32>,
-    /// The images kept as files and where each image of the file is in them (`None`: left out).
+    /// The images kept as files and where each image of the file is in them (`None`: left out), by
+    /// its index and the bits of the alpha cutoff it was read with.
     files: Vec<ImageFile>,
-    file_map: BTreeMap<usize, Option<u32>>,
+    file_map: BTreeMap<(usize, Option<u32>), Option<u32>>,
     parts: Vec<SymbolPart>,
     tris: usize,
     verts: usize,
     visits: usize,
+}
+
+/// `image` with its alpha moved so that `cutoff` lies at half.
+fn halfway(mut image: ImageRgba, cutoff: f32) -> ImageRgba {
+    for a in image.rgba.iter_mut().skip(3).step_by(4) {
+        let v = f32::from(*a) / 255.0;
+        let moved = if v < cutoff { (v / cutoff * 0.5).min(127.0 / 255.0) } else { 0.5 + (v - cutoff) / (1.0 - cutoff).max(1e-3) * 0.5 };
+        *a = (moved * 255.0).round().clamp(0.0, 255.0) as u8;
+    }
+    image
 }
 
 impl<'a> Reader<'a> {
@@ -373,7 +387,11 @@ impl<'a> Reader<'a> {
         let mat = arr(self.json, "materials").get(mi).ok_or("material index out of range")?;
         m.metallic = 1.0;
         m.roughness = 1.0;
-        m.holes = matches!(mat.get("alphaMode").and_then(Value::as_str), Some("MASK" | "BLEND"));
+        match mat.get("alphaMode").and_then(Value::as_str) {
+            Some("MASK") => m.cutoff = Some(mat.get("alphaCutoff").and_then(Value::as_f64).filter(|c| c.is_finite()).unwrap_or(0.5) as f32),
+            Some("BLEND") => m.blend = true,
+            _ => {}
+        }
         // An image beside the colour that cannot be read is left out; the file still opens.
         m.occlusion = self.image_of(mat, "occlusionTexture").unwrap_or_default();
         if let Some(i) = self.image_of(mat, "normalTexture").unwrap_or_default() {
@@ -419,18 +437,24 @@ impl<'a> Reader<'a> {
         Ok(self.buffer_view(bv)?.0)
     }
 
-    /// Image `i` kept as a file; `None` when it cannot be read or the symbol's files are full.
-    fn file(&mut self, i: usize) -> Option<u32> {
-        if let Some(known) = self.file_map.get(&i) {
+    /// Image `i` kept as a file; `None` when it cannot be read or the symbol's files are full. With
+    /// a `cutoff` its alpha is written so that what the cutoff cuts is under half.
+    fn file(&mut self, i: usize, cutoff: Option<f32>) -> Option<u32> {
+        let cutoff = cutoff.filter(|c| *c != 0.5);
+        let place = (i, cutoff.map(f32::to_bits));
+        if let Some(known) = self.file_map.get(&place) {
             return *known;
         }
-        let file = self.image_bytes(i).ok().and_then(|b| crate::image_read::image_file(b, FILE_SIDE).ok());
+        let file = self.image_bytes(i).ok().and_then(|b| match cutoff {
+            Some(c) => ImageFile::of(&halfway(read_image(b, FILE_SIDE).ok()?, c)).ok(),
+            None => crate::image_read::image_file(b, FILE_SIDE).ok(),
+        });
         let held: usize = self.files.iter().map(|f| f.bytes().len()).sum();
         let kept = file.filter(|f| held + f.bytes().len() <= MAX_FILES_BYTES).and_then(|f| {
             self.files.push(f);
             u32::try_from(self.files.len() - 1).ok()
         });
-        self.file_map.insert(i, kept);
+        self.file_map.insert(place, kept);
         kept
     }
 
@@ -440,17 +464,17 @@ impl<'a> Reader<'a> {
         let mut images = PartImages::default();
         if let Some(i) = mat.image {
             let small = self.image_bytes(i).ok().and_then(crate::image_read::image_size).is_some_and(|s| s[0].max(s[1]) <= TEXTURE_SIDE);
-            if mat.holes || !small {
-                images.colour = self.file(i);
-                images.holes = mat.holes && images.colour.is_some();
+            if mat.cutoff.is_some() || mat.blend || !small {
+                images.colour = self.file(i, mat.cutoff);
+                images.holes = mat.cutoff.is_some() && images.colour.is_some();
             }
         }
         if let Some((i, scale)) = mat.normal {
-            images.normal = self.file(i);
+            images.normal = self.file(i, None);
             images.normal_scale = images.normal.and((scale != 1.0).then_some(scale));
         }
-        images.surface = mat.surface.and_then(|i| self.file(i));
-        images.occlusion = mat.occlusion.and_then(|i| self.file(i));
+        images.surface = mat.surface.and_then(|i| self.file(i, None));
+        images.occlusion = mat.occlusion.and_then(|i| self.file(i, None));
         images
     }
 
@@ -519,11 +543,15 @@ impl<'a> Reader<'a> {
             return Err(format!("the mesh has more than {MAX_SYMBOL_TRIANGLES} triangles"));
         }
         let mat = self.material(prim)?;
-        let texture = match (mat.image, &uvs) {
+        let mut images = if uvs.is_some() { self.part_images(&mat) } else { PartImages::default() };
+        let see_through = |i: u32| self.files.get(i as usize).and_then(ImageFile::decode).is_some_and(|p| p.rgba.chunks_exact(4).any(|p| p[3] < 255));
+        images.blend = mat.blend && (mat.base_color[3] < 1.0 || images.colour.is_some_and(see_through));
+        // The small texture stands for a colour that is not kept in full.
+        let small = mat.image.filter(|_| images.colour.is_none());
+        let texture = match (small, &uvs) {
             (Some(i), Some(_)) => Some(self.texture(i)?),
             _ => None,
         };
-        let images = if uvs.is_some() { self.part_images(&mat) } else { PartImages::default() };
         // Transform: positions by the matrix, normals by the cofactor matrix.
         let m = world;
         let a0 = [m[0], m[1], m[2]];

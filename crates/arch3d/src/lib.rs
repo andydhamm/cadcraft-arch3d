@@ -340,6 +340,8 @@ pub struct MaterialDef {
     /// Texels of `texture` with less than half alpha are holes: nothing is drawn there, and light
     /// passes.
     pub cutout: bool,
+    /// Partly transparent: `base_color[3]` times the texture's alpha is how much of it is seen.
+    pub blend: bool,
     /// The sRGB tint a paint gave (already multiplied into `base_color`).
     pub tint: Option<[u8; 3]>,
     /// The optional PBR fields (coat, anisotropy, sheen, transmission, …); all off by default.
@@ -368,6 +370,7 @@ impl Default for MaterialDef {
             metallic_texture: None,
             occlusion_texture: None,
             cutout: false,
+            blend: false,
             tint: None,
             ext: MaterialExt::default(),
             emission: 0.0,

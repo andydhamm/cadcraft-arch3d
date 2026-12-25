@@ -479,7 +479,7 @@ fn build_with(scene: &Scene3d, ground: bool, furnace: Option<Furnace>, plan: &Ma
         .enumerate()
         .map(|(mi, mesh)| {
             let images = plan.material(&mesh.material);
-            if images.is_some_and(|m| m.cutout) {
+            if images.is_some_and(|m| m.cutout || m.opacity.is_some()) {
                 materials.get_mut(mi)?.flags |= MAT_CUTOUT;
             }
             if let Some(m) = images.filter(|m| m.normal != 0) {

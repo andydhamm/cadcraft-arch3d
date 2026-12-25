@@ -292,6 +292,10 @@ pub struct PartImages {
     /// The base colour's transparent pixels are holes.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub holes: bool,
+    /// The part is partly transparent: the base colour's alpha, texture and number, is how much of
+    /// it is seen.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub blend: bool,
 }
 
 impl PartImages {

@@ -121,6 +121,8 @@ pub const PBR_FLAG_LAMBERT: u32 = 1;
 pub const PBR_FLAG_CLIP: u32 = 2;
 /// [`PbrUniform::flags`] bit: texels of the colour layer under half alpha are holes.
 pub const PBR_FLAG_CUTOUT: u32 = 4;
+/// [`PbrUniform::flags`] bit: the alpha of the colour layer is how much of the surface is seen.
+pub const PBR_FLAG_SHEER: u32 = 16;
 /// [`PbrUniform::flags`] bit: the normal map's green channel points up the image.
 pub const PBR_FLAG_NORMAL_UP: u32 = 8;
 
@@ -151,7 +153,12 @@ impl PbrUniform {
             style: style.min(STYLE_TECHNICAL),
             tone_map: 0,
             normal_layer: 0,
-            flags: if draw.cutout && !(clay || technical) { PBR_FLAG_CUTOUT } else { 0 },
+            flags: match (draw.cutout, draw.sheer) {
+                _ if clay || technical => 0,
+                (true, _) => PBR_FLAG_CUTOUT,
+                (_, true) => PBR_FLAG_SHEER,
+                _ => 0,
+            },
             camera_pos: cam,
             shadow_min: 0.0,
             shadow_max: 0.0,
@@ -296,7 +303,18 @@ pub fn material_draw(scene: &Scene3d, layers: &SceneLayers, material: &str) -> D
             albedo = [albedo[0] * finite(m[0]), albedo[1] * finite(m[1]), albedo[2] * finite(m[2])];
         }
     }
-    Draw { albedo, metallic, roughness, alpha, layer, tile: def.tile, cutout: def.cutout && layer != 0, ..Default::default() }
+    let draw = Draw { albedo, metallic, roughness, alpha, layer, tile: def.tile, ..Default::default() };
+    if !def.blend {
+        return Draw { cutout: def.cutout && layer != 0, ..draw };
+    }
+    // Leaves are often marked see-through for the rim of their holes alone: those are cut, which
+    // needs no order of drawing.
+    let opacity = if def.base_color[3].is_finite() { def.base_color[3].clamp(0.0, 1.0) } else { 1.0 };
+    let file = def.texture.as_deref().and_then(|k| scene.image_file(k));
+    if opacity >= 1.0 && file.is_some_and(|f| f.holes && !f.sheer) {
+        return Draw { cutout: layer != 0, ..draw };
+    }
+    Draw { alpha: opacity.min(0.999), sheer: layer != 0, casts_shadow: false, ..draw }
 }
 
 /// `draw` of `material` with its surface maps: their layer of `surfaces`, or their means in the
@@ -497,6 +515,8 @@ pub struct Draw {
     pub surface: u32,
     /// Texels of the layer under half alpha are holes, in the picture and in the shadows.
     pub cutout: bool,
+    /// The layer's alpha is how much of the surface is seen, times `alpha`.
+    pub sheer: bool,
 }
 
 impl Default for Draw {
@@ -514,6 +534,7 @@ impl Default for Draw {
             tile: [1.0, 1.0],
             surface: 0,
             cutout: false,
+            sheer: false,
         }
     }
 }
@@ -580,7 +601,7 @@ pub fn upload(device: &wgpu::Device, scene: &Scene3d) -> GpuMeshes {
                 .or_insert_with(|| surface_draw(scene, &surfaces, &mesh.material, material_draw(scene, &layers, &mesh.material)));
             let casts_shadow = crate::shadow_atlas::casts_fixture_shadow(&mesh.material);
             let emissive = if mesh.material.eq_ignore_ascii_case("light-lens-lit") { 1.0 } else { 0.0 };
-            draws.push(Draw { first_index, index_count, casts_shadow, emissive, ..look });
+            draws.push(Draw { first_index, index_count, casts_shadow: casts_shadow && look.casts_shadow, emissive, ..look });
         }
         vertex_offset += n;
     }

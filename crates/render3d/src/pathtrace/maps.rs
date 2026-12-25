@@ -89,6 +89,8 @@ pub struct MaterialMaps {
     pub tile: [f32; 2],
     /// Texels under half alpha are holes.
     pub cutout: bool,
+    /// How much of the surface is seen, times the texel's alpha; `None` when it is not see-through.
+    pub opacity: Option<f32>,
 }
 
 /// Floats of one material's record in the aux buffer.
@@ -99,7 +101,9 @@ impl MaterialMaps {
     pub fn record(&self) -> [f32; RECORD_FLOATS] {
         let [r, g, b] = self.tint;
         let [nu, nv] = self.normal_scale;
-        [self.colour as f32, self.normal as f32, self.surface as f32, f32::from(self.cutout), r, g, b, self.roughness, self.metallic, nu, nv, 0.0]
+        let alpha = if self.opacity.is_some() { 2.0 } else { f32::from(self.cutout) };
+        let opacity = self.opacity.unwrap_or(1.0);
+        [self.colour as f32, self.normal as f32, self.surface as f32, alpha, r, g, b, self.roughness, self.metallic, nu, nv, opacity]
     }
 }
 
@@ -188,7 +192,8 @@ impl MapPlan {
             let [_, rough, metal] = surface.map(|(edge, key)| edge.and(key));
             maps.surface = layer_of(&mut self.data, Data::Surface([None, rough, metal]), budget.max_layers, &mut self.dropped);
         }
-        if maps.colour == 0 && maps.normal == 0 && maps.surface == 0 {
+        maps.opacity = def.blend.then(|| finite(def.base_color[3], 1.0).clamp(0.0, 1.0));
+        if maps.colour == 0 && maps.normal == 0 && maps.surface == 0 && maps.opacity.is_none() {
             return None;
         }
         let (albedo, metallic, roughness, _) = crate::pipeline::material_def_pbr(def);
@@ -277,7 +282,11 @@ impl MapPlan {
             Some(Colour::Image(key)) => scene.image(key).map(|i| texels::resample_to(&i, edge, Texel::Colour)),
             None => None,
         };
-        texels::mip_chain(base.unwrap_or_else(|| white(edge)), edge, Texel::Colour)
+        let texel = match self.colour.get(i as usize) {
+            Some(Colour::Image(key)) => texels::colour_texel(scene, key),
+            _ => Texel::Colour,
+        };
+        texels::mip_chain(base.unwrap_or_else(|| white(edge)), edge, texel)
     }
 
     /// The levels of data layer `i`.

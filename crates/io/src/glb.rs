@@ -480,7 +480,7 @@ fn material_json(scene: &Scene3d, material: &str, pngs: &Pngs) -> Value {
         add_finish_textures(&mut mat, f, pngs);
     }
     // A definition with alpha below one (a material spec's transparency) blends too.
-    if is_glass || def.is_some_and(|d| d.base_color[3] < 1.0) {
+    if is_glass || def.is_some_and(|d| d.blend || d.base_color[3] < 1.0) {
         mat["alphaMode"] = json!("BLEND");
     } else if def.is_some_and(|d| d.cutout) {
         mat["alphaMode"] = json!("MASK");

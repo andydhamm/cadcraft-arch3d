@@ -69,9 +69,9 @@ fn every_map_is_written_and_read_back() {
     let symbol = cadcraft_io::gltf_read::read_glb(&glb).unwrap();
     let images = symbol.parts[0].images;
     let file = |i: Option<u32>| symbol.image_files[i.unwrap() as usize].clone();
-    // The colour in full (the small copy beside it is 256 pixels), with its hole.
+    // The colour in full, with its hole; no small copy beside it.
     assert_eq!((file(images.colour).size, file(images.colour).holes, images.holes), ([512, 512], true, true));
-    assert_eq!(symbol.textures[0].width, 256);
+    assert!(symbol.textures.is_empty() && symbol.parts[0].texture.is_none());
     let near = |a: [u8; 3], b: [u8; 3]| a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 3);
     assert!(near(file(images.normal).mean, [128, 200, 230]), "a map with its green up is written as it is");
     // Roughness in green, metalness in blue of one image as large as the larger.
@@ -110,4 +110,61 @@ fn the_obj_material_has_the_mean_of_every_map() {
     let mtl = cadcraft_io::obj::write_mtl(&scene(def(), &files()));
     let value = |key: &str| mtl.lines().find_map(|l| l.strip_prefix(key)).and_then(|v| v.trim().parse::<f32>().ok()).unwrap();
     assert!((value("Pr ") - 80.0 / 255.0).abs() < 0.02 && (value("Pm ") - 220.0 / 255.0).abs() < 0.02, "{mtl}");
+}
+
+/// `glb` with its JSON changed by `edit`.
+fn edited(glb: &[u8], edit: impl Fn(&mut Value)) -> Vec<u8> {
+    let len = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
+    let mut j = json(glb);
+    edit(&mut j);
+    let mut text = serde_json::to_vec(&j).unwrap();
+    text.resize(text.len().next_multiple_of(4), b' ');
+    let rest = &glb[20 + len..];
+    let mut out = glb[..8].to_vec();
+    out.extend(((20 + text.len() + rest.len()) as u32).to_le_bytes());
+    out.extend((text.len() as u32).to_le_bytes());
+    out.extend(&glb[16..20]);
+    out.extend(&text);
+    out.extend(rest);
+    out
+}
+
+/// A picture whose left half has alpha `a` and the rest 255.
+fn sheer(a: u8) -> ImageFile {
+    let rgba = (0..64 * 64u32).flat_map(|i| [90, 120, 150, if i % 64 < 32 { a } else { 255 }]).collect();
+    ImageFile::of(&ImageRgba::new(64, 64, rgba)).unwrap()
+}
+
+#[test]
+fn only_a_mask_cuts_and_at_its_own_cutoff() {
+    use cadcraft_doc::arch::{ArchModel, Furnishing};
+    let read = |a: u8, mode: &str, cutoff: Option<f64>| {
+        let files = [("item:x", picture(64, [90; 3], true)), ("item:y", sheer(a))];
+        let glb = cadcraft_io::glb::write(&scene(MaterialDef { texture: Some("item:y".into()), cutout: true, ..Default::default() }, &files));
+        let glb = edited(&glb, |j| {
+            j["materials"][0]["alphaMode"] = mode.into();
+            if let Some(c) = cutoff {
+                j["materials"][0]["alphaCutoff"] = c.into();
+            }
+        });
+        let symbol = cadcraft_io::gltf_read::read_glb(&glb).unwrap();
+        let mut model = ArchModel::default();
+        let key = symbol.key.clone();
+        model.symbols.insert(key.clone(), symbol);
+        model.push_furnishing(Furnishing { symbol: key.clone(), size: [1.0; 3], ..Default::default() });
+        let scene = Scene3d::build(&model);
+        let def = scene.materials[&format!("sym:{key}:0")].clone();
+        let alpha = def.texture.as_deref().and_then(|k| scene.image(k)).map(|i| [i.rgba[3], i.rgba[4 * 40 + 3]]);
+        (def.cutout, alpha)
+    };
+    // A sheer at 40 % is not cut away and keeps its alpha.
+    assert_eq!(read(102, "BLEND", None), (false, Some([102, 255])));
+    // A mask cuts what is under its own cutoff: half unless the file says so. Cut texels are under half alpha.
+    let cut = |a, c| {
+        let (cutout, alpha) = read(a, "MASK", c);
+        cutout && alpha.is_some_and(|[left, right]| left < 128 && right >= 128)
+    };
+    assert!(cut(102, None) && !cut(204, None));
+    assert!(!cut(102, Some(0.2)) && cut(204, Some(0.9)));
+    assert!(!read(102, "OPAQUE", None).0);
 }
