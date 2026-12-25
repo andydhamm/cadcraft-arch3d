@@ -1,4 +1,4 @@
-//! Molding profiles generated in Rust: the five built-in cross-sections, validation, scaling and
+//! Molding profiles generated in Rust: the seven built-in cross-sections, validation, scaling and
 //! the conversion of a drawn closed polyline into a profile.
 //!
 //! A profile is a closed counter-clockwise outline in metres: x runs out from the surface the
@@ -9,12 +9,14 @@ use cadcraft_doc::arch::{MAX_PROFILE_POINTS, MoldingKind, MoldingProfile};
 use cadcraft_geom::Vec2;
 
 /// The built-in profile ids and their display names.
-pub const BUILTIN: [(&str, &str); 5] = [
+pub const BUILTIN: [(&str, &str); 7] = [
     ("molding:base", "Base molding"),
     ("molding:shoe", "Shoe molding"),
     ("molding:crown", "Crown molding"),
     ("molding:chair-rail", "Chair rail"),
     ("molding:casing", "Casing"),
+    ("molding:picture-rail", "Picture rail"),
+    ("molding:crown-stacked", "Stacked crown"),
 ];
 
 /// Smallest width or height of a profile, metres.
@@ -49,6 +51,27 @@ pub fn builtin_profile(id: &str) -> Option<MoldingProfile> {
         ],
         "molding:chair-rail" => vec![[0.0, 0.0], [0.012, 0.0], [0.019, 0.012], [0.019, 0.052], [0.012, 0.064], [0.0, 0.064]],
         "molding:casing" => vec![[0.0, 0.0], [0.012, 0.0], [0.016, 0.008], [0.016, 0.064], [0.0, 0.064]],
+        // A rounded top standing clear of the wall, for the hooks.
+        "molding:picture-rail" => vec![
+            [0.0, 0.0],
+            [0.01, 0.0],
+            [0.014, 0.012],
+            [0.012, 0.022],
+            [0.02, 0.03],
+            [0.022, 0.038],
+            [0.02, 0.045],
+            [0.015, 0.047],
+            [0.01, 0.044],
+            [0.008, 0.038],
+            [0.0, 0.038],
+        ],
+        // A bead, a flat frieze board and a crown on it, in one piece.
+        "molding:crown-stacked" => {
+            let mut v = vec![[0.0, 0.0], [0.022, 0.0], [0.028, 0.008], [0.022, 0.016], [0.018, 0.016], [0.018, 0.13]];
+            v.extend([[0.03, 0.13], [0.038, 0.142], [0.05, 0.158], [0.072, 0.176], [0.09, 0.195], [0.098, 0.21], [0.11, 0.213], [0.11, 0.225]]);
+            v.push([0.0, 0.225]);
+            v
+        }
         _ => return None,
     };
     Some(MoldingProfile { item: id.to_string(), points, ..Default::default() })

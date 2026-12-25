@@ -12,7 +12,7 @@ use crate::molding_runs::wall_z_span;
 pub struct Board {
     /// What it is, as its mesh names it: `corner`, `frieze`, `panel` ...
     pub part: &'static str,
-    /// Its footprint in plan, counter-clockwise.
+    /// Its footprint in plan, counter-clockwise, the back's two corners first on a face's board.
     pub ring: Vec<Vec2>,
     /// Its foot and its top (absolute).
     pub z: (f64, f64),
@@ -100,6 +100,7 @@ impl Face {
         let mut ring = vec![from(depth.0), to(depth.0), to(depth.1), from(depth.1)];
         if self.out.dot(dir.perp()) < 0.0 {
             ring.reverse();
+            ring.rotate_left(2);
         }
         Board { part, ring, z: (r.z0, r.z1), along: dir, bevel: 0.0, material: material.clone() }
     }

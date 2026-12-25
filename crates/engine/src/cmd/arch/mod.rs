@@ -103,6 +103,7 @@ pub mod terrain_query;
 mod timber;
 pub(crate) mod title_block;
 pub mod tray;
+pub mod trim;
 pub(crate) mod units;
 pub mod view;
 pub mod view_notes;
@@ -179,6 +180,7 @@ pub fn specs() -> Vec<CommandSpec> {
     v.extend(roofplane::specs());
     v.extend(roofstyle::specs());
     v.extend(dormer::specs());
+    v.extend(trim::specs());
     v.extend(deck::specs());
     v.extend(library_user::specs());
     v.extend(railing::specs());

@@ -29,6 +29,8 @@ fn opening_extra_part(m: &str) -> Option<&'static str> {
         Some("sash")
     } else if word("mullion") {
         Some("mullion")
+    } else if word("trim") {
+        Some("casing")
     } else if window && word("seat") {
         Some("seat")
     } else if window && word("headboard") {
@@ -111,8 +113,11 @@ pub fn part_of(mesh: &Mesh) -> &'static str {
     if m.starts_with("glass-wall") {
         return "glass";
     }
-    if m.starts_with("molding-") {
+    if m.starts_with("molding-") || m.starts_with("wainscot-") {
         return "molding";
+    }
+    if m.starts_with("ceiling-beam") {
+        return "ceiling";
     }
     if m == "countertop" || m.starts_with("countertop-") {
         return "counter";
@@ -325,7 +330,7 @@ pub fn mesh_label(mesh: &Mesh) -> String {
         Some(cadcraft_doc::arch::roof_label(mesh.object))
     } else if m.starts_with("glass-wall") || m.starts_with("niche-back") {
         Some(cadcraft_doc::arch::wall_label(mesh.object))
-    } else if m.starts_with("molding-room-") {
+    } else if m.starts_with("molding-room-") || m.starts_with("wainscot-") {
         Some(cadcraft_doc::arch::room_label(mesh.object))
     } else if m.starts_with("molding-line") {
         Some(cadcraft_doc::arch::molding_line_label(mesh.object))
@@ -404,7 +409,7 @@ pub fn arch_kind(mesh: &Mesh) -> cadcraft_doc::arch::ArchKind {
         ArchKind::Dormer
     } else if m.starts_with("glass-wall") || m.starts_with("niche-back") {
         ArchKind::Wall
-    } else if m.starts_with("molding-room-") {
+    } else if m.starts_with("molding-room-") || m.starts_with("wainscot-") {
         ArchKind::Room
     } else if m.starts_with("molding-line") {
         ArchKind::MoldingLine

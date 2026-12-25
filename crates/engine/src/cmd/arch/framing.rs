@@ -256,7 +256,7 @@ fn snap(model: &ArchModel, p: Vec2) -> Vec2 {
     near.min_by(|a, b| a.at.dist(p).total_cmp(&b.at.dist(p))).map_or(p, |x| x.at)
 }
 
-fn outline_preview(ring: &[Vec2]) -> Vec<EntityKind> {
+pub(super) fn outline_preview(ring: &[Vec2]) -> Vec<EntityKind> {
     ring.iter().zip(ring.iter().cycle().skip(1)).map(|(a, b)| EntityKind::Line(cadcraft_doc::Line { a: a.to3(0.0), b: b.to3(0.0) })).collect()
 }
 

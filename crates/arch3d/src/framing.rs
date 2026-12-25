@@ -4,15 +4,15 @@
 //! material, so neither is taken for a deck's or a railing's posts and beams.
 
 use cadcraft_arch::timber::{arch_curve, arch_rise, clear_span};
-use cadcraft_doc::arch::{Beam, BeamArch, BeamEnd, Brace, BraceShape, Level, MaterialRef, Post, PostShape};
+use cadcraft_doc::arch::{Beam, BeamArch, BeamEnd, Brace, BraceShape, Level, Post, PostShape};
 use cadcraft_doc::{ArchId, ArchModel};
 use cadcraft_geom::Vec2;
 
+use crate::boards::named;
 use crate::mesh::Mesh;
 use crate::planar::{PlaneZ, push_between};
 use crate::solid::Frame;
 use crate::timber::{Grain, along_axis, push_stack, push_strip};
-use crate::{MaterialDef, Scene3d};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct PostIn {
@@ -41,13 +41,9 @@ pub(crate) fn beam_input(model: &ArchModel, b: &Beam) -> BeamIn {
     BeamIn { beam: b.clone(), level: crate::level_for(model, b.level), bottom: model.beam_bottom(b), clear }
 }
 
-fn material_of(base: &str, key: Option<&str>) -> String {
-    key.and_then(MaterialRef::parse).map_or_else(|| base.to_string(), |m| format!("{base}:{}", m.key()))
-}
-
 /// A mesh of the part `base` in material `key`, standing on `level`.
 fn part(base: &str, key: Option<&str>, id: ArchId, level: &Level) -> Mesh {
-    let mut mesh = Mesh::new(&material_of(base, key), id);
+    let mut mesh = Mesh::new(&named(base, key), id);
     mesh.level_elevation = level.elevation;
     mesh
 }
@@ -290,39 +286,10 @@ fn brace_lines(b: &Brace) -> (Vec<Vec2>, Vec<Vec2>) {
     }
 }
 
-/// The plain look of a part with no material of its own; `None` for the timber parts, which the
-/// renderers know by name.
-fn plain_def(base: &str) -> Option<MaterialDef> {
-    let stone = |c: [f32; 4]| Some(MaterialDef { base_color: c, roughness: 0.9, ..Default::default() });
-    match base {
-        "column-pier" => stone([0.32, 0.29, 0.26, 1.0]),
-        "column-cap" => stone([0.5, 0.49, 0.46, 1.0]),
-        _ => None,
-    }
-}
-
-/// Add the definitions, with their pictures, of the materials of the posts' and beams' parts to
-/// `scene`.
-pub(crate) fn materials(model: &ArchModel, scene: &mut Scene3d) {
-    let ours = |n: &&String| n.starts_with("column") || n.starts_with("girder");
-    let names: std::collections::BTreeSet<String> = scene.meshes.iter().map(|m| &m.material).filter(ours).cloned().collect();
-    for name in names {
-        let (base, key) = name.split_once(':').unwrap_or((&name, ""));
-        let Some(def) = MaterialRef::parse(key).map(|m| crate::paint::ref_def(model, &m)).or_else(|| plain_def(base)) else { continue };
-        for key in [&def.texture, &def.normal_texture].into_iter().flatten() {
-            if !scene.textures.contains_key(key)
-                && let Some(image) = crate::roof_skin::image_of(model, key)
-            {
-                scene.textures.insert(key.clone(), image);
-            }
-        }
-        scene.materials.insert(name, def);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Scene3d;
     use crate::incremental::SceneCache;
 
     fn z_range(meshes: &[Mesh], material: &str) -> (f32, f32) {

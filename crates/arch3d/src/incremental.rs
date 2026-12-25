@@ -194,7 +194,7 @@ pub fn object_kind_of(mesh: &Mesh) -> ObjectKind {
     // "footing" part stays a foundation's.
     if crate::roof_skin::is_dormer(&m) {
         ObjectKind::Dormer
-    } else if m.starts_with("deck-") || m.starts_with("molding-room-") {
+    } else if m.starts_with("deck-") || m.starts_with("molding-room-") || m.starts_with("wainscot-") {
         ObjectKind::Room
     } else if m.starts_with("glass-wall") || m.starts_with("niche-back") {
         ObjectKind::Wall
@@ -702,6 +702,8 @@ pub(crate) struct Sections {
     posts: Vec<Part<crate::framing::PostIn>>,
     beams: Vec<Part<crate::framing::BeamIn>>,
     dormers: Vec<Part<crate::dormer::DormerIn>>,
+    /// The trim of the walls, then the panelling and ceiling beams of the rooms.
+    boards: Vec<Part<crate::boards::BoardsIn>>,
     room_moldings: Vec<Part<RoomMoldingIn>>,
     molding_lines: Vec<Part<MoldingLineIn>>,
     countertops: Vec<Part<CountertopIn>>,
@@ -734,6 +736,7 @@ impl Sections {
             posts: ppt,
             beams: pbm,
             dormers: pdm,
+            boards: pbd,
             room_moldings: prm,
             molding_lines: pml,
             countertops: pct,
@@ -865,7 +868,18 @@ impl Sections {
                 let paints = paints_under(model, &Surface::RoomFloor(room.id).object_key());
                 let level_steps = steps.entry(room.level).or_insert_with(|| floor::floor_steps(model, room.level));
                 let steps = level_steps.iter().filter(|s| s.high == room.id).copied().collect();
-                (room.id, RoomIn { room: Room { moldings: Vec::new(), ..without_areas(room) }, level, wells, ceiling, slab, steps, paints })
+                (
+                    room.id,
+                    RoomIn {
+                        room: Room { moldings: Vec::new(), wainscot: None, ceiling_beams: None, ..without_areas(room) },
+                        level,
+                        wells,
+                        ceiling,
+                        slab,
+                        steps,
+                        paints,
+                    },
+                )
             })
             .collect();
         let rooms = parts(pr, room_items, |i| {
@@ -1055,6 +1069,8 @@ impl Sections {
         let beam_items = model.beams.iter().map(|b| (b.id, crate::framing::beam_input(model, b))).collect();
         let beams = parts(pbm, beam_items, |i| painted(model, crate::framing::beam_meshes(i)));
 
+        let boards = parts(pbd, crate::boards::inputs(model), crate::boards::meshes);
+
         let room_molding_items = model
             .rooms
             .iter()
@@ -1133,6 +1149,7 @@ impl Sections {
             posts,
             beams,
             dormers,
+            boards,
             room_moldings,
             molding_lines,
             countertops,
@@ -1172,6 +1189,7 @@ impl Sections {
             posts,
             beams,
             dormers,
+            boards,
             room_moldings,
             molding_lines,
             countertops,
@@ -1199,6 +1217,7 @@ impl Sections {
             .chain(meshes(posts))
             .chain(meshes(beams))
             .chain(meshes(dormers))
+            .chain(meshes(boards))
             .chain(meshes(room_moldings))
             .chain(meshes(molding_lines))
             .chain(meshes(countertops))
@@ -1274,6 +1293,7 @@ impl Sections {
             .chain(self.posts.iter().map(|p| &p.meshes))
             .chain(self.beams.iter().map(|p| &p.meshes))
             .chain(self.dormers.iter().map(|p| &p.meshes))
+            .chain(self.boards.iter().map(|p| &p.meshes))
             .chain(self.room_moldings.iter().map(|p| &p.meshes))
             .chain(self.molding_lines.iter().map(|p| &p.meshes))
             .chain(self.countertops.iter().map(|p| &p.meshes))
@@ -1306,6 +1326,7 @@ impl Sections {
         self.posts.iter().for_each(|p| add(p.fresh, &p.meshes));
         self.beams.iter().for_each(|p| add(p.fresh, &p.meshes));
         self.dormers.iter().for_each(|p| add(p.fresh, &p.meshes));
+        self.boards.iter().for_each(|p| add(p.fresh, &p.meshes));
         self.room_moldings.iter().for_each(|p| add(p.fresh, &p.meshes));
         self.molding_lines.iter().for_each(|p| add(p.fresh, &p.meshes));
         self.countertops.iter().for_each(|p| add(p.fresh, &p.meshes));

@@ -218,11 +218,28 @@ pub(crate) fn node_names(scene: &Scene3d) -> Vec<String> {
             mat if mat.starts_with("opening-hardware:") => format!("door-hardware-o{}", m.object.0),
             mat if mat.starts_with("fixture-") => format!("fixture-fx{}", m.object.0),
             mat if mat.starts_with("electrical:") => format!("electrical-el{}", m.object.0),
-            _ => format!("{}-o{}", m.material, m.object.0),
+            mat => board_name(mat, m.object).unwrap_or_else(|| format!("{mat}-o{}", m.object.0)),
         };
         names.push(name);
     }
     names
+}
+
+/// The node name of a board of a wall, an opening, a room or its ceiling, without its material:
+/// `wall-w0-trim-frieze`, `door-trim-left-o0`, `wainscot-r0-rail`, `ceiling-r0-beam`.
+pub(crate) fn board_name(material: &str, object: cadcraft_doc::ArchId) -> Option<String> {
+    let part = material.split(':').next()?;
+    if let Some(rest) = part.strip_prefix("wall-trim-") {
+        return Some(format!("wall-w{}-trim-{rest}", object.0));
+    }
+    if let Some(rest) = part.strip_prefix("wainscot-") {
+        return Some(format!("wainscot-r{}-{rest}", object.0));
+    }
+    if let Some(rest) = part.strip_prefix("ceiling-beam") {
+        return Some(format!("ceiling-r{}-beam{rest}", object.0));
+    }
+    let of_opening = ["window-trim-", "door-trim-", "garage-trim-"].iter().any(|p| part.starts_with(p));
+    of_opening.then(|| format!("{part}-o{}", object.0))
 }
 
 /// `-pier` for `column-pier:<material>`: the part a post's or a beam's mesh names after `base`.

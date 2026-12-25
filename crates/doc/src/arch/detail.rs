@@ -160,6 +160,10 @@ pub enum OpeningTop {
     Round,
     /// A circular segment of a set rise.
     Segment,
+    /// Half an ellipse of a set rise.
+    Ellipse,
+    /// Four-centred, of a set rise, with a low point at the crown.
+    Tudor,
     /// Follows the roof underside.
     Roof,
 }
@@ -175,6 +179,8 @@ impl OpeningTop {
             OpeningTop::Square => "square",
             OpeningTop::Round => "round",
             OpeningTop::Segment => "segment",
+            OpeningTop::Ellipse => "ellipse",
+            OpeningTop::Tudor => "tudor",
             OpeningTop::Roof => "roof",
         }
     }
@@ -184,6 +190,8 @@ impl OpeningTop {
             "square" => Some(OpeningTop::Square),
             "round" => Some(OpeningTop::Round),
             "segment" => Some(OpeningTop::Segment),
+            "ellipse" => Some(OpeningTop::Ellipse),
+            "tudor" => Some(OpeningTop::Tudor),
             "roof" => Some(OpeningTop::Roof),
             _ => None,
         }

@@ -10,6 +10,7 @@
 
 pub mod backsplash;
 pub(crate) mod bend;
+pub(crate) mod boards;
 pub mod cabinet_parts;
 pub mod calibrate;
 pub mod camera;
@@ -44,6 +45,7 @@ pub mod lens;
 pub mod light;
 pub mod material_ext;
 pub mod mesh;
+mod opening_dress;
 pub mod opening_parts;
 pub mod openings;
 pub mod pick;
@@ -385,7 +387,7 @@ pub(crate) fn fill_materials(model: &ArchModel, scene: &mut Scene3d) {
     furnishing::symbol_materials(model, scene);
     electrical::plate_materials(model, scene);
     soffit::materials(model, scene);
-    framing::materials(model, scene);
+    boards::materials(model, scene);
     roof_skin::materials(model, scene);
     paint::materials(model, scene);
     niche::niche_materials(model, scene);
