@@ -59,6 +59,29 @@ impl Drop for Watch {
     }
 }
 
+/// Buffers made with their contents.
+pub(crate) trait Filled {
+    /// A buffer of `desc`'s contents. wgpu's own `create_buffer_init` panics where the device has no
+    /// memory left or was lost; here the device's error is all that happens, for a [`Watch`] to catch.
+    fn filled(&self, desc: &wgpu::util::BufferInitDescriptor<'_>) -> wgpu::Buffer;
+}
+
+impl Filled for wgpu::Device {
+    fn filled(&self, desc: &wgpu::util::BufferInitDescriptor<'_>) -> wgpu::Buffer {
+        let len = desc.contents.len();
+        let size = (len as u64).next_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT);
+        let buffer = self.create_buffer(&wgpu::BufferDescriptor { label: desc.label, size, usage: desc.usage, mapped_at_creation: size > 0 });
+        if size > 0
+            && let Ok(mut mapped) = buffer.get_mapped_range_mut(..)
+        {
+            mapped.slice(..len).copy_from_slice(desc.contents);
+            drop(mapped);
+            buffer.unmap();
+        }
+        buffer
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 static LOST: std::sync::Mutex<Vec<(wgpu::Device, String)>> = std::sync::Mutex::new(Vec::new());
 

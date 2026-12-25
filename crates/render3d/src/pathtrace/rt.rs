@@ -3,7 +3,7 @@
 use super::device::ComputeGpu;
 use super::scene_gpu::{GpuScene, MAT_CUTOUT};
 
-use wgpu::util::DeviceExt;
+use crate::faults::Filled;
 
 /// A BLAS of every triangle plus a single-instance TLAS over it.
 pub struct RqBuild {
@@ -47,7 +47,7 @@ impl RqBuild {
         }
         let vertex_count = u32::try_from(scene.tris.len().checked_mul(3)?).ok()?;
 
-        let vertex_buffer = d.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let vertex_buffer = d.filled(&wgpu::util::BufferInitDescriptor {
             label: Some("pt rq verts"),
             contents: bytemuck::cast_slice(&positions),
             usage: wgpu::BufferUsages::BLAS_INPUT | wgpu::BufferUsages::STORAGE,

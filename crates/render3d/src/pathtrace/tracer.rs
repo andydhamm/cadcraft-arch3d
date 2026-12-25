@@ -16,14 +16,13 @@ use super::shaders::{PtPipelines, RqPtPipelines};
 use super::{DAY_EXPOSURE, Exposure, MAX_SNAPSHOTS, MAX_SPP, SKY_HORIZON_NITS, SKY_ZENITH_NITS};
 use super::{PathOptions, PathStats, PathStatus};
 use crate::camera::Camera;
-use crate::faults::{Watch, lost};
+use crate::faults::{Filled, Watch, lost};
 use crate::lit_frame::Lighting;
 use crate::types::Scene3d;
 use bytemuck::Pod;
 use cadcraft_doc::arch::ImageRgba;
 use cadcraft_doc::arch::backdrop::{Backdrop, Projection};
 use std::collections::BTreeMap;
-use wgpu::util::DeviceExt;
 
 /// Frame `photo` flag (kernel.wgsl `PHOTO_AOV_MEAN`): the guides hold sums over every sample, which
 /// `post::mean_guides` divides by the pixel's count. Set for the learned denoiser, and for the filter
@@ -409,7 +408,7 @@ impl PathTracer {
     fn trace_tile(&self, gpu: &ComputeGpu, frame: &GpuFrame, tile: ImageTile) -> Result<wgpu::SubmissionIndex, String> {
         let d = &gpu.device;
         let scope = d.push_error_scope(wgpu::ErrorFilter::Validation);
-        let frame_buf = d.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let frame_buf = d.filled(&wgpu::util::BufferInitDescriptor {
             label: Some("pt frame"),
             contents: bytemuck::bytes_of(&GpuFrame { _pad: [tile.at[0], tile.at[1], 0], ..*frame }),
             usage: wgpu::BufferUsages::UNIFORM,
@@ -707,7 +706,7 @@ impl PathTracer {
 
         // Write denoised result back into the first half of accum so resolve reads it.
         let d = &gpu.device;
-        let src = d.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let src = d.filled(&wgpu::util::BufferInitDescriptor {
             label: Some("pt denoised"),
             contents: bytemuck::cast_slice(&final_accum),
             usage: wgpu::BufferUsages::COPY_SRC,
@@ -776,7 +775,7 @@ impl PathTracer {
         let params = ResolveParams { size: [w, h], exposure, tonemap: self.frame.look[0] };
 
         let scope = d.push_error_scope(wgpu::ErrorFilter::Validation);
-        let uniform = d.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let uniform = d.filled(&wgpu::util::BufferInitDescriptor {
             label: Some("pt resolve params"),
             contents: bytemuck::bytes_of(&params),
             usage: wgpu::BufferUsages::UNIFORM,
@@ -1149,7 +1148,7 @@ fn irradiance_at(
         usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
-    let probe_buf = d.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+    let probe_buf = d.filled(&wgpu::util::BufferInitDescriptor {
         label: Some("pt irr probes"),
         contents: bytemuck::cast_slice(&gpu_probes),
         usage: wgpu::BufferUsages::STORAGE,
@@ -1172,7 +1171,7 @@ fn irradiance_at(
         };
 
         let scope = d.push_error_scope(wgpu::ErrorFilter::Validation);
-        let frame_buf = d.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let frame_buf = d.filled(&wgpu::util::BufferInitDescriptor {
             label: Some("pt irr frame"),
             contents: bytemuck::bytes_of(&frame),
             usage: wgpu::BufferUsages::UNIFORM,
@@ -1314,7 +1313,7 @@ fn pixel_ray(inv_vp: &[[f32; 4]; 4], x: u32, y: u32, w: u32, h: u32) -> [f32; 3]
 fn storage<T: Copy + Pod + Default>(d: &wgpu::Device, label: &str, items: &[T]) -> wgpu::Buffer {
     let one = [T::default()];
     let data: &[T] = if items.is_empty() { &one } else { items };
-    d.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+    d.filled(&wgpu::util::BufferInitDescriptor {
         label: Some(label),
         contents: bytemuck::cast_slice(data),
         usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
@@ -1406,7 +1405,7 @@ fn run_entry_on(
             })
         }
     };
-    let frame_buf = d.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+    let frame_buf = d.filled(&wgpu::util::BufferInitDescriptor {
         label: Some("pt frame"),
         contents: bytemuck::bytes_of(frame),
         usage: wgpu::BufferUsages::UNIFORM,

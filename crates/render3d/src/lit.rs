@@ -140,11 +140,11 @@ impl LitFrame {
         params: &LitParams,
         counts: (usize, usize),
     ) -> Self {
-        use wgpu::util::DeviceExt;
+        use crate::faults::Filled;
         let buf = |label: &str, bytes: &[u8], size: u64| {
             let mut data = bytes.to_vec();
             data.resize(size as usize, 0);
-            device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents: &data, usage: wgpu::BufferUsages::UNIFORM })
+            device.filled(&wgpu::util::BufferInitDescriptor { label: Some(label), contents: &data, usage: wgpu::BufferUsages::UNIFORM })
         };
         let frame_buf = buf("render3d lit frame", frame, FRAME_UNIFORM_SIZE);
         let lights_buf = buf("render3d lit lights", lights, LIGHTS_UNIFORM_SIZE);

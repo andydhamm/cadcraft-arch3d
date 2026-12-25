@@ -1,9 +1,9 @@
 //! Feature-edge lines drawn over the mesh for shaded-edges and hidden-line. The edges come from
 //! `arch3d::edges` (crease over 20° and boundary edges); nothing is detected in a shader.
 
+use crate::faults::Filled;
 use cadcraft_arch3d::Scene3d;
 use cadcraft_arch3d::edges::{CREASE_DEG, EdgeKind, EdgeSet, scene_edge_set, scene_feature_edges};
-use wgpu::util::DeviceExt;
 
 use crate::pipeline::{COLOR_FORMAT, DEPTH_FORMAT, valid_sample_count};
 
@@ -60,7 +60,7 @@ fn line_buffers(device: &wgpu::Device, lines: &[[f32; 3]], most: u64) -> Vec<(wg
     // 24 bytes a line; a count of points fits 32 bits.
     let points = 2 * usize::try_from((most / 24).clamp(1, u64::from(u32::MAX / 2))).unwrap_or(1);
     let buffer = |part: &[[f32; 3]]| {
-        let made = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let made = device.filled(&wgpu::util::BufferInitDescriptor {
             label: Some("render3d edge vertices"),
             contents: bytemuck::cast_slice(part),
             usage: wgpu::BufferUsages::VERTEX,

@@ -10,8 +10,8 @@
 //! variance-guided noise. Pixels with no hit (the sky) are copied and never contribute.
 
 use super::device::ComputeGpu;
+use crate::faults::Filled;
 use bytemuck::{Pod, Zeroable};
-use wgpu::util::DeviceExt;
 
 /// Passes of the filter.
 pub const ITERATIONS: u32 = 5;
@@ -142,10 +142,10 @@ pub fn denoise_guided(
     let opaque: Vec<[f32; 4]> = color.iter().map(|c| [c[0], c[1], c[2], if c[3].is_finite() && c[3] >= 0.0 { c[3] } else { 0.0 }]).collect();
     let usage = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC;
     let ping = [
-        d.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("pt denoise a"), contents: bytemuck::cast_slice(&opaque), usage }),
+        d.filled(&wgpu::util::BufferInitDescriptor { label: Some("pt denoise a"), contents: bytemuck::cast_slice(&opaque), usage }),
         d.create_buffer(&wgpu::BufferDescriptor { label: Some("pt denoise b"), size: bytes, usage, mapped_at_creation: false }),
     ];
-    let guide = d.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+    let guide = d.filled(&wgpu::util::BufferInitDescriptor {
         label: Some("pt denoise guide"),
         contents: bytemuck::cast_slice(aov),
         usage: wgpu::BufferUsages::STORAGE,
@@ -162,7 +162,7 @@ pub fn denoise_guided(
             sigma_r: SIGMA_ROUGHNESS,
             ..Default::default()
         };
-        let uniform = d.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let uniform = d.filled(&wgpu::util::BufferInitDescriptor {
             label: Some("pt denoise params"),
             contents: bytemuck::bytes_of(&params),
             usage: wgpu::BufferUsages::UNIFORM,

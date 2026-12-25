@@ -1,10 +1,10 @@
 //! GPU mesh upload and render pipeline for the 3D viewport.
 
 use crate::faults;
+use crate::faults::Filled;
 use crate::textures::{MaterialLayers, SceneLayers, SurfaceLayers};
 use crate::types::{MaterialDef, Mesh, Scene3d};
 use std::collections::BTreeMap;
-use wgpu::util::DeviceExt;
 
 /// Depth format used by the 3D viewport.
 pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -635,13 +635,13 @@ pub fn upload(device: &wgpu::Device, scene: &Scene3d, extra: &[Mesh]) -> Result<
         indices.push(0);
     }
 
-    let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+    let vertex_buffer = device.filled(&wgpu::util::BufferInitDescriptor {
         label: Some("render3d vertex buffer"),
         contents: bytemuck::cast_slice(&vertices),
         usage: wgpu::BufferUsages::VERTEX,
     });
 
-    let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+    let index_buffer = device.filled(&wgpu::util::BufferInitDescriptor {
         label: Some("render3d index buffer"),
         contents: bytemuck::cast_slice(&indices),
         usage: wgpu::BufferUsages::INDEX,
@@ -819,7 +819,7 @@ impl GpuPipeline {
         let Built { opaque, blended, bgl, pbr_bgl, tex_bgl } = create_all(device, sample_count)?;
         let tex_bind_group = crate::textures::MaterialTextures::new(device, queue, &tex_bgl).bind_group;
 
-        let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let uniform = device.filled(&wgpu::util::BufferInitDescriptor {
             label: Some("render3d uniform buffer"),
             contents: bytemuck::bytes_of(&GpuUniform::new([[0.0; 4]; 4], [0.0; 3], 0.0, [0.0; 3])),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
@@ -838,7 +838,7 @@ impl GpuPipeline {
         });
 
         let pbr = PbrUniform::new(&crate::light::Light::DEFAULT, 1.0, &Draw::default(), STYLE_SHADED, [0.0; 3]);
-        let pbr_uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let pbr_uniform = device.filled(&wgpu::util::BufferInitDescriptor {
             label: Some("render3d pbr uniform buffer"),
             contents: bytemuck::bytes_of(&pbr),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,

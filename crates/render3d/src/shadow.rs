@@ -6,9 +6,9 @@
 //! fragments that lie behind the stored depth with ambient light only. The map is read with
 //! `textureSampleCompareLevel`, because GLSL ES 3.00 (WebGL2) cannot load a depth texture.
 
+use crate::faults::Filled;
 use crate::pipeline::{DEPTH_FORMAT, Draw, GpuMeshes, GpuPipeline, vertex_layout};
 use crate::types::{ArchId, Bounds3, Mesh};
-use wgpu::util::DeviceExt;
 
 /// Edge length of the shadow map in texels.
 pub const SHADOW_SIZE: u32 = 1024;
@@ -149,7 +149,7 @@ impl Holes {
                 count: None,
             }],
         });
-        let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let buffer = device.filled(&wgpu::util::BufferInitDescriptor {
             label: Some("render3d shadow holes"),
             contents: &bytes,
             usage: wgpu::BufferUsages::UNIFORM,
