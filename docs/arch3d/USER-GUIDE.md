@@ -730,7 +730,8 @@ the clicked surface; `paint.object {"item", "target", "scope"}` swaps like items
 The scope says how far a click reaches: `component` (the clicked part), `object`, `room` (every surface or like item in
 the clicked one's room that has the clicked material or item), `floor` or `plan`. Mode `paint` replaces the material;
 `blend` keeps the texture and tints it. The eyedropper picks a material up from the model for the next paint, and each
-painter click is one undo step.
+painter click is one undo step. Trim takes materials too: `room/r0/base` (`crown`, `chair`), `moldingLine/ml0`,
+`opening/o0/casing` and a cabinet's `crown`, `lightRail` and `frame` are targets like `cabinet/cb0/front`.
 
 ### The user catalog and the Trash
 
@@ -1202,7 +1203,8 @@ number; a height map without a normal map gives the relief. `normalStyle` is `op
 way the normal map's green channel points. `grain` says whether the grain of a `wood` or `laminate` runs `across` the
 image (the default) or `up` it: doors, drawer fronts and beams then show it along their long side, cabinet sides show it
 upright. Painting the material puts every image into the drawing in one undo step, as the file it came in (images over
-2048 pixels are reduced; a drawing keeps 64 MiB of them), and on furniture it is laid from the sides of a box, so a
+2048 pixels are reduced; a drawing keeps 128 MiB of pictures, those of its furniture included, and past that makes the
+largest smaller and says so), and on furniture it is laid from the sides of a box, so a
 repeat has its real size there too. Transparent pixels of the colour image are holes that light passes through. The
 images can also come with a catalog: an item's `maps` names their files with the same keys. The path tracer draws them at
 up to 4096 pixels, the raster view at up to 1024, both at less when a scene has more than fits memory; the render reply
