@@ -69,7 +69,9 @@ pub fn flatten(model: &ArchModel) -> Flat<'_> {
     let mut next = FACET_BASE;
     for w in &model.walls {
         let Some(path) = w.path().filter(|p| p.is_curved()) else {
-            walls.push(w.clone());
+            // A curve that cannot be followed (an end that is not finite, two ends in one place) goes
+            // too: the result never has a curved wall, or solving it would flatten it again, for ever.
+            walls.push(Wall { curve: None, ..w.clone() });
             continue;
         };
         let pts = path.points();
@@ -145,6 +147,20 @@ mod tests {
         m.push_wall(bow);
         m.push_wall(Wall::new(v(0.0, 3.0), v(0.0, 0.0), 0.2));
         m
+    }
+
+    #[test]
+    fn a_curve_that_cannot_be_followed_is_dropped_and_solving_it_ends() {
+        let curve = cadcraft_doc::arch::curve::OvalArc::through(Vec2::ZERO, Vec2::new(1.0, 1.0), Vec2::new(2.0, 0.0)).and_then(|a| a.to_curve());
+        assert!(curve.is_some());
+        for (start, end) in [(Vec2::ZERO, Vec2::ZERO), (Vec2::new(f64::NAN, 0.0), Vec2::new(2.0, 0.0)), (Vec2::ZERO, Vec2::new(f64::INFINITY, 0.0))] {
+            let mut m = ArchModel::default();
+            m.push_wall(Wall { start, end, curve, ..Wall::default() });
+            m.push_wall(Wall { start: Vec2::new(0.0, 0.0), end: Vec2::new(0.0, 4.0), ..Wall::default() });
+            assert!(!has_curves(&flatten(&m).model), "{start:?} {end:?}");
+            let shapes = crate::join::solve_joins(&m);
+            assert!(shapes.iter().any(|s| s.id == m.walls[1].id), "{start:?} {end:?}: the sound wall is still solved");
+        }
     }
 
     #[test]
