@@ -318,6 +318,8 @@ fn blocked_spans(model: &ArchModel, w: &Wall, side: Side, edge: &RingEdge, band:
         let th = crate::opening_trim::trim_height(o, side);
         let o_bottom = wall_bottom + crate::floor::opening_offset(model, w, o) + o.sill;
         let o_top = o_bottom + th;
+        // A dressed window's sill board and apron stand below its sill.
+        let o_bottom = o_bottom - crate::opening_trim::trim_drop(o, side);
         // Check vertical overlap
         if o_top <= band.0 + 1e-9 || o_bottom >= band.1 - 1e-9 {
             continue;
@@ -658,6 +660,14 @@ mod tests {
         // Chair: 14.0 - 0.96 (door) - 1.26 (window trim)
         assert!((base_len - (14.0 - 0.96)).abs() < 0.01);
         assert!((chair_len - (14.0 - 0.96 - 1.26)).abs() < 0.01);
+
+        // A window higher up whose sill board and apron reach down to 0.93: the rail stops at them.
+        let trim = cadcraft_doc::arch::OpeningTrim { width: 0.1, sill: 0.03, apron: 0.09, ..Default::default() };
+        model.openings[1].sill = 1.05;
+        model.openings[1].trim = Some(trim);
+        let chair_len: f64 = room_runs(&model, &room).iter().filter(|r| r.kind == MoldingKind::Chair).map(|r| run_length(r)).sum();
+        let open = crate::opening_trim::trim_interval(&model, &model.openings[1], Side::Left).map_or(0.0, |(a, b)| b - a);
+        assert!(open > 1.26 && (chair_len - (14.0 - 0.96 - open)).abs() < 0.01, "{chair_len}");
     }
 
     #[test]
