@@ -275,3 +275,36 @@ fn a_sky_of_ones_own_renders_as_the_same_sky_from_the_library() {
         assert!((b / a - 1.0).abs() < 0.03, "{what}: {b} for {a}");
     }
 }
+
+/// One absurd pixel is only that: the rest of the sky keeps its light, at every size.
+#[test]
+fn one_absurd_pixel_leaves_the_rest_of_the_sky_alone() {
+    let mut e = environment(&hdr(64, 8.0), 0.0, 0.0);
+    let plain = levels(&e);
+    e.rgb[1000] = [1.0e30, 5.0, 5.0];
+    let odd = make(&e, 1);
+    let read = |l: &SkyLevels, i: usize| {
+        let bits = l.levels[0][i];
+        (bits >> 9 & 511) as f32 * ((bits >> 27) as f32 - 24.0).exp2() * l.scale
+    };
+    for i in [0, 500, 999, 1001, 2000] {
+        assert!((read(&odd, i) / read(&plain, i) - 1.0).abs() < 0.01, "{i}: {} for {}", read(&odd, i), read(&plain, i));
+    }
+    // A real sun fits with the sky beside it.
+    e.rgb[1000] = [6.0e4; 3];
+    let sun = make(&e, 2);
+    assert!((read(&sun, 1000) / 6.0e4 - 1.0).abs() < 0.01 && (read(&sun, 999) / read(&plain, 999) - 1.0).abs() < 0.01);
+}
+
+/// Such a pixel in a drawing's image gives no more light than the sun's disc would.
+#[test]
+fn an_absurd_pixel_of_an_hdr_image_is_no_brighter_than_the_sun() {
+    use cadcraft_doc::arch::{ArchModel, Backdrop};
+    let mut img = hdr(64, 8.0);
+    img.rgbe[4000..4004].copy_from_slice(&[255; 4]);
+    let mut model = ArchModel::default();
+    model.hdr_images.insert("sky".into(), img);
+    model.backdrop = Some(Backdrop::Hdri { image: "sky".into(), intensity: 1.0, rotation: 0.0, horizon: 0.0 });
+    let e = crate::environment_for(&model, &Look::default(), None).unwrap();
+    assert!(e.rgb.iter().flatten().all(|v| *v <= 2.0e9), "the sun's disc is the brightest thing there is");
+}

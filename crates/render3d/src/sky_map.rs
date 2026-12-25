@@ -86,10 +86,24 @@ fn mix(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
     [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
 }
 
+/// The nits a texel of 1 stands for: the brightest value fits, but not at the cost of the middle of
+/// the sky, which one absurd pixel would push below what a texel can tell from black.
+fn scale_of(texels: &[[f32; 3]]) -> f32 {
+    let mut light: Vec<f32> = texels.iter().map(|c| c.iter().copied().fold(0.0, f32::max)).filter(|v| *v > 0.0).collect();
+    let top = light.iter().copied().fold(0.0f32, f32::max);
+    let at = light.len() / 2;
+    if light.is_empty() {
+        return 1.0;
+    }
+    let (_, middle, _) = light.select_nth_unstable_by(at, f32::total_cmp);
+    (top / TOP).min(*middle * 4096.0).max(f32::MIN_POSITIVE)
+}
+
 fn make(env: &Environment, key: u64) -> SkyLevels {
     let (size, mut texels) = detailed(env).unwrap_or_else(|| ([env.width, env.height], env.rgb.clone()));
-    let top = texels.iter().flatten().copied().fold(0.0f32, f32::max);
-    let scale = if top > 0.0 { top / TOP } else { 1.0 };
+    let scale = scale_of(&texels);
+    // What is past the brightest a texel holds is that bright, in the mips too.
+    texels.iter_mut().flatten().for_each(|v| *v = v.min(TOP * scale));
     let mut levels = Vec::new();
     let mut now = size;
     loop {
