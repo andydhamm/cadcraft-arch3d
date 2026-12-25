@@ -7,8 +7,9 @@ use cadcraft_geom::Vec2;
 
 use crate::{DPrim, DisplayList, Kind, Options};
 
+use cadcraft_doc::arch::curve::WallPath;
 pub use cadcraft_doc::arch::roof_handle;
-use cadcraft_doc::arch::{railing_handle, stair_handle};
+use cadcraft_doc::arch::{Opening, OpeningKind, railing_handle, stair_handle};
 pub use cadcraft_doc::{is_arch_handle, opening_handle, room_handle};
 
 /// Stable proxy handle for an architectural object: arch objects have no entity handle, so
@@ -57,226 +58,206 @@ pub(crate) fn build_arch_with(d: &Drawing, plotting: bool, ann: &cadcraft_arch::
     let mut list = DisplayList::default();
     // Reference lines sit beneath the wall poché.
     crate::arch_plan::push_plan_lines(d, &mut list, plotting, ann, true);
-    let layer = d.layer("A-WALL").map(|l| l.color).unwrap_or(Color::Index(7));
-    let ink = crate::ink(Color::ByLayer, layer, Color::Index(7));
-
-    let shapes = cadcraft_arch::join::solve_joins(&d.arch);
-    let solved: BTreeMap<ArchId, &Vec<Vec2>> = shapes.iter().map(|s| (s.id, &s.polygon)).collect();
-
-    // Poché gaps from openings are only meaningful while the wall poché is drawn, so the
-    // whole loop is skipped when the wall's layer is off or frozen (or no-plot while plotting).
-    if !arch_layer_skipped(d, "A-WALL", plotting) {
-        let wall_t = layer_transparency(d, "A-WALL");
-        for wall in &d.arch.walls {
-            if !wall_on_shown_level(d, wall) {
-                continue;
-            }
-            if !wall.start.is_finite() || !wall.end.is_finite() {
-                continue;
-            }
-            let len = wall.start.dist(wall.end);
-            if len < 1e-12 || !len.is_finite() {
-                continue;
-            }
-            if wall.thickness <= 0.0 || !wall.thickness.is_finite() {
-                continue;
-            }
-            let half = wall.thickness / 2.0;
-            let dir = (wall.end - wall.start).normalized();
-            let perp = dir.perp();
-            let a = wall.start - perp * half;
-            let b = wall.end - perp * half;
-            let c = wall.end + perp * half;
-            let e = wall.start + perp * half;
-
-            // The raw rectangle [a,b,c,e] is finite by the guards above, but a ring from
-            // solve_joins is not guaranteed to be (hostile input). Only emit the solved ring
-            // when every vertex is a number, otherwise fall back to the raw rectangle so a
-            // bad solve never leaks non-finite vertices into the display list.
-            let ring: Vec<Vec2> = match solved.get(&wall.id) {
-                Some(r) if !r.is_empty() && r.iter().all(|p| p.is_finite()) => r.iter().map(|p| p.clone()).collect(),
-                _ => vec![a, b, c, e],
-            };
-            let curve = wall.path().filter(|p| p.is_curved());
-            // The point `u` along the wall and `n` left of its centre line.
-            let place = |u: f64, n: f64| curve.as_ref().map_or(wall.start + dir * u + perp * n, |c| c.point(u, n));
-
-            // Poché gaps: rectangular holes from openings, in wall coordinate space.
-            let gaps = cadcraft_arch::symbol::poché_gaps(&d.arch, wall.id);
-            let mut polys: Vec<Vec<Vec2>> = vec![ring.clone()];
-            for &(gs, ge) in &gaps {
-                if let Some(c) = &curve {
-                    // A hair wider than the wall, so no sliver of the faces is left across the gap.
-                    let cut = c.band(gs, ge, -half - 1e-3, half + 1e-3);
-                    if cut.iter().all(|p| p.is_finite()) {
-                        polys.push(cut);
-                    }
-                    continue;
-                }
-                let p1 = wall.start + dir * gs - perp * half;
-                let p2 = wall.start + dir * gs + perp * half;
-                let p3 = wall.start + dir * ge + perp * half;
-                let p4 = wall.start + dir * ge - perp * half;
-                if p1.is_finite() && p2.is_finite() && p3.is_finite() && p4.is_finite() {
-                    polys.push(vec![p1, p2, p3, p4]);
-                }
-            }
-
-            // Niches: a notch from the recessed face inward by the depth (even-odd fill).
-            for o in d.arch.openings.iter().filter(|o| o.host == wall.id && o.kind == cadcraft_doc::arch::OpeningKind::Niche) {
-                if !(o.depth.is_finite() && o.depth > 0.0 && o.depth < wall.thickness && o.offset.is_finite() && o.width.is_finite() && o.width > 0.0)
-                {
-                    continue;
-                }
-                // Distance from the centre line (positive to the left) to the face, extended 1e-6
-                // outside it, and to the recess bottom.
-                let sgn = if o.face == Some(cadcraft_doc::arch::paint::Side::Right) { -1.0 } else { 1.0 };
-                let n_out = sgn * (half + 1e-6);
-                let n_in = sgn * (half - o.depth);
-                let q = place;
-                let (u0, u1) = (o.offset - o.width / 2.0, o.offset + o.width / 2.0);
-                let ring_n = [q(u0, n_out), q(u1, n_out), q(u1, n_in), q(u0, n_in)];
-                if ring_n.iter().all(|p| p.is_finite()) {
-                    polys.push(ring_n.to_vec());
-                }
-            }
-
-            // Filled poché with holes (glass walls draw outline only, no fill)
-            if !wall.is_glass() {
-                let tris = crate::triangulate_evenodd(&polys);
-                if tris.len() >= 3 {
-                    let start = u32::try_from(list.tris.len()).unwrap_or(u32::MAX);
-                    for q in &tris {
-                        list.bounds.add(*q);
-                        list.tris.push(*q);
-                    }
-                    list.prims.push(DPrim {
-                        handle: arch_handle(wall.id),
-                        color: ink.rgb,
-                        aci7: ink.aci7,
-                        lw: 0.0,
-                        transparency: wall_t,
-                        kind: Kind::Tris,
-                        start,
-                        len: u32::try_from(tris.len()).unwrap_or(u32::MAX),
-                    });
-                }
-            }
-
-            // Outline
-            let mut closed = ring;
-            if !closed.is_empty() {
-                closed.push(closed[0]);
-            }
-            let start = u32::try_from(list.verts.len()).unwrap_or(u32::MAX);
-            for q in &closed {
-                list.bounds.add(*q);
-                list.verts.push(*q);
-            }
-            list.prims.push(DPrim {
-                handle: arch_handle(wall.id),
-                color: ink.rgb,
-                aci7: ink.aci7,
-                lw: 0.0,
-                transparency: wall_t,
-                kind: Kind::Polyline,
-                start,
-                len: u32::try_from(closed.len()).unwrap_or(u32::MAX),
-            });
-
-            // Gap edge outlines: one polyline per side of each cut.
-            for &(gs, ge) in &gaps {
-                let p1 = place(gs, -half);
-                let p2 = place(gs, half);
-                if p1.is_finite() && p2.is_finite() {
-                    let start = u32::try_from(list.verts.len()).unwrap_or(u32::MAX);
-                    list.bounds.add(p1);
-                    list.bounds.add(p2);
-                    list.verts.push(p1);
-                    list.verts.push(p2);
-                    list.prims.push(DPrim {
-                        handle: arch_handle(wall.id),
-                        color: ink.rgb,
-                        aci7: ink.aci7,
-                        lw: 0.0,
-                        transparency: wall_t,
-                        kind: Kind::Polyline,
-                        start,
-                        len: 2,
-                    });
-                }
-                let p3 = place(ge, -half);
-                let p4 = place(ge, half);
-                if p3.is_finite() && p4.is_finite() {
-                    let start = u32::try_from(list.verts.len()).unwrap_or(u32::MAX);
-                    list.bounds.add(p3);
-                    list.bounds.add(p4);
-                    list.verts.push(p3);
-                    list.verts.push(p4);
-                    list.prims.push(DPrim {
-                        handle: arch_handle(wall.id),
-                        color: ink.rgb,
-                        aci7: ink.aci7,
-                        lw: 0.0,
-                        transparency: wall_t,
-                        kind: Kind::Polyline,
-                        start,
-                        len: 2,
-                    });
-                }
-            }
-        }
-    }
-
-    // Opening symbols: each opening emits its generated 2D plan symbol,
-    // tagged with the opening's proxy handle so picking and selection work.
-    for o in &d.arch.openings {
-        // An opening sits on its host wall's base level.
-        let host_level = d.arch.wall(o.host).map_or(0, |w| w.base_level);
-        if !on_shown_level(d, host_level) {
-            continue;
-        }
-        if let Some(sym) = cadcraft_arch::symbol::opening_symbol(&d.arch, o) {
-            if arch_layer_skipped(d, &sym.layer, plotting) {
-                continue;
-            }
-            let all_finite = sym.polylines.iter().all(|p| p.iter().all(|pt| pt.is_finite()));
-            if !all_finite {
-                continue;
-            }
-            let sym_layer = d.layer(&sym.layer).map(|l| l.color).unwrap_or(Color::Index(7));
-            let sym_ink = crate::ink(Color::ByLayer, sym_layer, Color::Index(7));
-            let sym_t = layer_transparency(d, &sym.layer);
-            for poly in &sym.polylines {
-                if poly.len() < 2 {
-                    continue;
-                }
-                let start = u32::try_from(list.verts.len()).unwrap_or(u32::MAX);
-                for q in poly {
-                    list.bounds.add(*q);
-                    list.verts.push(*q);
-                }
-                list.prims.push(DPrim {
-                    handle: opening_handle(o.id),
-                    color: sym_ink.rgb,
-                    aci7: sym_ink.aci7,
-                    lw: 0.0,
-                    transparency: sym_t,
-                    kind: Kind::Polyline,
-                    start,
-                    len: u32::try_from(poly.len()).unwrap_or(u32::MAX),
-                });
-            }
-        }
-    }
+    push_walls(d, &mut list, plotting);
+    push_opening_symbols(d, &mut list, plotting);
 
     // Plan annotation: labels (room names and the view's extras), then the lines (roof linework
     // and the view's overlays), as `cadcraft_arch::plan::annotate` made them.
     crate::arch_plan::push_plan_labels(d, &mut list, plotting, ann);
     crate::arch_plan::push_plan_lines(d, &mut list, plotting, ann, false);
 
-    // Stair plan symbol (see cadcraft_arch::stair_symbol): nosing lines, break, arrow, label and
-    // the well, all tagged with the stair's proxy handle. Lines above the plan cut are dashed.
+    push_stairs(d, &mut list, plotting);
+    push_railings(d, &mut list, plotting);
+    push_views(d, &mut list, plotting);
+    crate::arch_site::push_site(d, &mut list, plotting);
+    crate::arch_light::push_lights(d, &mut list, plotting);
+    crate::arch_electrical::push_electrical(d, &mut list, plotting);
+    crate::arch_casework::push_casework(d, &mut list, plotting);
+    crate::arch_molding::push_molding_lines(d, &mut list, plotting);
+    crate::arch_ceiling::push_ceiling(d, &mut list, plotting);
+    crate::arch_foundation::push_foundations(d, &mut list, plotting);
+    crate::arch_furnishing::push_furnishings(d, &mut list, plotting);
+    crate::arch_framing::push_framing(d, &mut list, plotting);
+
+    list
+}
+
+/// Draw the walls' poché, each with its solved ring.
+///
+/// Poché gaps from openings are only meaningful while the wall poché is drawn, so nothing is drawn
+/// when the wall's layer is off or frozen (or no-plot while plotting).
+fn push_walls(d: &Drawing, list: &mut DisplayList, plotting: bool) {
+    if arch_layer_skipped(d, "A-WALL", plotting) {
+        return;
+    }
+    let layer = d.layer("A-WALL").map(|l| l.color).unwrap_or(Color::Index(7));
+    let ink = crate::ink(Color::ByLayer, layer, Color::Index(7));
+    let transparency = layer_transparency(d, "A-WALL");
+    let shapes = cadcraft_arch::join::solve_joins(&d.arch);
+    let solved: BTreeMap<ArchId, &Vec<Vec2>> = shapes.iter().map(|s| (s.id, &s.polygon)).collect();
+    for wall in &d.arch.walls {
+        if !wall_on_shown_level(d, wall) {
+            continue;
+        }
+        if let Some(plan) = WallPlan::of(wall) {
+            push_wall(d, list, &plan, solved.get(&wall.id).copied(), &ink, transparency);
+        }
+    }
+}
+
+/// A wall in plan: its centre line, straight or curved, and half its thickness.
+struct WallPlan<'a> {
+    wall: &'a Wall,
+    dir: Vec2,
+    perp: Vec2,
+    half: f64,
+    curve: Option<WallPath>,
+}
+
+impl<'a> WallPlan<'a> {
+    /// `None` for a wall that cannot be drawn: not finite, without length or without thickness.
+    fn of(wall: &'a Wall) -> Option<Self> {
+        if !wall.start.is_finite() || !wall.end.is_finite() {
+            return None;
+        }
+        let len = wall.start.dist(wall.end);
+        if len < 1e-12 || !len.is_finite() || wall.thickness <= 0.0 || !wall.thickness.is_finite() {
+            return None;
+        }
+        let dir = (wall.end - wall.start).normalized();
+        Some(WallPlan { wall, dir, perp: dir.perp(), half: wall.thickness / 2.0, curve: wall.path().filter(|p| p.is_curved()) })
+    }
+
+    /// The point `u` along the wall and `n` left of its centre line.
+    fn place(&self, u: f64, n: f64) -> Vec2 {
+        self.curve.as_ref().map_or(self.wall.start + self.dir * u + self.perp * n, |c| c.point(u, n))
+    }
+
+    /// The raw rectangle of the wall, before joins.
+    fn rectangle(&self) -> Vec<Vec2> {
+        let (start, end, side) = (self.wall.start, self.wall.end, self.perp * self.half);
+        vec![start - side, end - side, end + side, start + side]
+    }
+
+    /// The hole an opening from `gs` to `ge` leaves in the poché, `None` when it is not finite.
+    fn gap(&self, gs: f64, ge: f64) -> Option<Vec<Vec2>> {
+        let half = self.half;
+        let cut = if let Some(c) = &self.curve {
+            // A hair wider than the wall, so no sliver of the faces is left across the gap.
+            c.band(gs, ge, -half - 1e-3, half + 1e-3)
+        } else {
+            let at = |u: f64| self.wall.start + self.dir * u;
+            let side = self.perp * half;
+            vec![at(gs) - side, at(gs) + side, at(ge) + side, at(ge) - side]
+        };
+        cut.iter().all(|p| p.is_finite()).then_some(cut)
+    }
+
+    /// A niche's notch, from the recessed face inward by the depth. `None` when it has no usable size or
+    /// goes through the wall.
+    fn niche(&self, o: &Opening) -> Option<Vec<Vec2>> {
+        if !(o.depth.is_finite() && o.depth > 0.0 && o.depth < self.wall.thickness && o.offset.is_finite() && o.width.is_finite() && o.width > 0.0) {
+            return None;
+        }
+        // Distance from the centre line (positive to the left) to the face, extended 1e-6
+        // outside it, and to the recess bottom.
+        let sgn = if o.face == Some(cadcraft_doc::arch::paint::Side::Right) { -1.0 } else { 1.0 };
+        let n_out = sgn * (self.half + 1e-6);
+        let n_in = sgn * (self.half - o.depth);
+        let (u0, u1) = (o.offset - o.width / 2.0, o.offset + o.width / 2.0);
+        let ring = vec![self.place(u0, n_out), self.place(u1, n_out), self.place(u1, n_in), self.place(u0, n_in)];
+        ring.iter().all(|p| p.is_finite()).then_some(ring)
+    }
+}
+
+/// Draw one wall: the filled poché with its openings and niches cut out, the outline, and the edges of
+/// the gaps. `solved` is the wall's ring after joins.
+fn push_wall(d: &Drawing, list: &mut DisplayList, plan: &WallPlan, solved: Option<&Vec<Vec2>>, ink: &crate::Ink, transparency: u8) {
+    let wall = plan.wall;
+    let handle = arch_handle(wall.id);
+
+    // The raw rectangle is finite (see `WallPlan::of`), but a ring from
+    // solve_joins is not guaranteed to be (hostile input). Only emit the solved ring
+    // when every vertex is a number, otherwise fall back to the raw rectangle so a
+    // bad solve never leaks non-finite vertices into the display list.
+    let ring: Vec<Vec2> = match solved {
+        Some(r) if !r.is_empty() && r.iter().all(|p| p.is_finite()) => r.clone(),
+        _ => plan.rectangle(),
+    };
+    let gaps = cadcraft_arch::symbol::poché_gaps(&d.arch, wall.id);
+
+    // Filled poché with holes, even-odd (glass walls draw outline only, no fill)
+    if !wall.is_glass() {
+        let mut polys: Vec<Vec<Vec2>> = vec![ring.clone()];
+        polys.extend(gaps.iter().filter_map(|&(gs, ge)| plan.gap(gs, ge)));
+        let niches = d.arch.openings.iter().filter(|o| o.host == wall.id && o.kind == OpeningKind::Niche);
+        polys.extend(niches.filter_map(|o| plan.niche(o)));
+        push_tris(list, handle, ink, &crate::triangulate_evenodd(&polys), transparency);
+    }
+
+    // Outline
+    let mut closed = ring;
+    if !closed.is_empty() {
+        closed.push(closed[0]);
+    }
+    push_polyline_with_transparency(list, handle, ink, &closed, transparency);
+
+    // Gap edge outlines: one polyline per side of each cut.
+    for u in gaps.iter().flat_map(|&(gs, ge)| [gs, ge]) {
+        let edge = [plan.place(u, -plan.half), plan.place(u, plan.half)];
+        if edge.iter().all(|p| p.is_finite()) {
+            push_polyline_with_transparency(list, handle, ink, &edge, transparency);
+        }
+    }
+}
+
+/// Append one filled prim of `tris` (three points each) tagged `handle`, when there is a triangle.
+fn push_tris(list: &mut DisplayList, handle: Handle, ink: &crate::Ink, tris: &[Vec2], transparency: u8) {
+    if tris.len() < 3 {
+        return;
+    }
+    let start = u32::try_from(list.tris.len()).unwrap_or(u32::MAX);
+    for q in tris {
+        list.bounds.add(*q);
+        list.tris.push(*q);
+    }
+    list.prims.push(DPrim {
+        handle,
+        color: ink.rgb,
+        aci7: ink.aci7,
+        lw: 0.0,
+        transparency,
+        kind: Kind::Tris,
+        start,
+        len: u32::try_from(tris.len()).unwrap_or(u32::MAX),
+    });
+}
+
+/// Opening symbols: each opening emits its generated 2D plan symbol,
+/// tagged with the opening's proxy handle so picking and selection work.
+fn push_opening_symbols(d: &Drawing, list: &mut DisplayList, plotting: bool) {
+    for o in &d.arch.openings {
+        // An opening sits on its host wall's base level.
+        let host_level = d.arch.wall(o.host).map_or(0, |w| w.base_level);
+        if !on_shown_level(d, host_level) {
+            continue;
+        }
+        let Some(sym) = cadcraft_arch::symbol::opening_symbol(&d.arch, o) else { continue };
+        if arch_layer_skipped(d, &sym.layer, plotting) || !sym.polylines.iter().flatten().all(|p| p.is_finite()) {
+            continue;
+        }
+        let sym_layer = d.layer(&sym.layer).map(|l| l.color).unwrap_or(Color::Index(7));
+        let sym_ink = crate::ink(Color::ByLayer, sym_layer, Color::Index(7));
+        let sym_t = layer_transparency(d, &sym.layer);
+        for poly in sym.polylines.iter().filter(|p| p.len() >= 2) {
+            push_polyline_with_transparency(list, opening_handle(o.id), &sym_ink, poly, sym_t);
+        }
+    }
+}
+
+/// Stair plan symbol (see cadcraft_arch::stair_symbol): nosing lines, break, arrow, label and
+/// the well, all tagged with the stair's proxy handle. Lines above the plan cut are dashed.
+fn push_stairs(d: &Drawing, list: &mut DisplayList, plotting: bool) {
     for s in &d.arch.stairs {
         let layer = if s.layer.is_empty() { "A-STAIR" } else { s.layer.as_str() };
         if arch_layer_skipped(d, layer, plotting) {
@@ -290,10 +271,10 @@ pub(crate) fn build_arch_with(d: &Drawing, plotting: bool, ann: &cadcraft_arch::
         for line in &sym.lines {
             if line.dashed {
                 for seg in crate::arch_electrical::dashed_segments(d, layer, &line.points) {
-                    push_polyline_with_transparency(&mut list, handle, &stair_ink, &seg, transparency);
+                    push_polyline_with_transparency(list, handle, &stair_ink, &seg, transparency);
                 }
             } else {
-                push_polyline_with_transparency(&mut list, handle, &stair_ink, &line.points, transparency);
+                push_polyline_with_transparency(list, handle, &stair_ink, &line.points, transparency);
             }
         }
         if let Some(label) = &sym.label {
@@ -301,13 +282,15 @@ pub(crate) fn build_arch_with(d: &Drawing, plotting: bool, ann: &cadcraft_arch::
             let (sh, _) = place(&TextFont::Stroke, &label.text, &params);
             for stroke in &sh.strokes {
                 if stroke.len() >= 2 && stroke.iter().all(|p| p.is_finite()) {
-                    push_polyline_with_transparency(&mut list, handle, &stair_ink, stroke, transparency);
+                    push_polyline_with_transparency(list, handle, &stair_ink, stroke, transparency);
                 }
             }
         }
     }
+}
 
-    // Railing plan linework: each railing path as one polyline on A-RAIL.
+/// Railing plan linework: each railing path as one polyline on A-RAIL.
+fn push_railings(d: &Drawing, list: &mut DisplayList, plotting: bool) {
     if !arch_layer_skipped(d, "A-RAIL", plotting) {
         let layer_color = d.layer("A-RAIL").map(|l| l.color).unwrap_or(Color::Index(7));
         let rail_ink = crate::ink(Color::ByLayer, layer_color, Color::Index(7));
@@ -316,22 +299,9 @@ pub(crate) fn build_arch_with(d: &Drawing, plotting: bool, ann: &cadcraft_arch::
             if r.path.len() < 2 || !on_shown_level(d, r.level) || !r.path.iter().all(|p| p.is_finite()) {
                 continue;
             }
-            push_railing_symbol(&mut list, railing_handle(r.id), &rail_ink, &r.path, r.post_spacing, transparency);
+            push_railing_symbol(list, railing_handle(r.id), &rail_ink, &r.path, r.post_spacing, transparency);
         }
     }
-
-    push_views(d, &mut list, plotting);
-    crate::arch_site::push_site(d, &mut list, plotting);
-    crate::arch_light::push_lights(d, &mut list, plotting);
-    crate::arch_electrical::push_electrical(d, &mut list, plotting);
-    crate::arch_casework::push_casework(d, &mut list, plotting);
-    crate::arch_molding::push_molding_lines(d, &mut list, plotting);
-    crate::arch_ceiling::push_ceiling(d, &mut list, plotting);
-    crate::arch_foundation::push_foundations(d, &mut list, plotting);
-    crate::arch_furnishing::push_furnishings(d, &mut list, plotting);
-    crate::arch_framing::push_framing(d, &mut list, plotting);
-
-    list
 }
 
 /// Upper bound on view lines, rings and dimensions drawn per view (hostile geometry).
