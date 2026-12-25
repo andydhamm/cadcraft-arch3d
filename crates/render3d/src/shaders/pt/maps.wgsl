@@ -63,14 +63,14 @@ fn cut_noise(tri: u32, u: f32, v: f32) -> f32 {
     return f32(pcg(bitcast<u32>(u) ^ pcg(bitcast<u32>(v) ^ pcg(tri ^ frame.seed))) >> 8u) / 16777216.0;
 }
 
-// True when the ray goes through triangle `tri` at barycentrics (u, v): through a hole, or through a
+// True when the ray goes through triangle `tri` of copy `copy` at barycentrics (u, v): through a hole, or through a
 // partly transparent surface, which stops as large a share of the rays as its alpha.
-fn cut_out(tri: u32, u: f32, v: f32) -> bool {
+fn cut_out(tri: u32, copy: u32, u: f32, v: f32) -> bool {
     if ((tris[tri].flags & MAT_CUTOUT) == 0u) {
         return false;
     }
     let t = tris[tri];
-    let at = map_record(t.material);
+    let at = map_record(tri_material(tri, copy));
     if (at == MAP_NONE) {
         return false;
     }
@@ -84,9 +84,9 @@ fn cut_out(tri: u32, u: f32, v: f32) -> bool {
     return alpha < 0.5;
 }
 
-// Material `m` of triangle `tri` at barycentrics (u, v), with its images in place of their means.
-fn pt_textured(m: Material, tri: u32, u: f32, v: f32) -> Material {
-    let t = tris[tri];
+// Material `m` of the triangle being shaded at barycentrics (u, v), with its images in place of their means.
+fn pt_textured(m: Material, u: f32, v: f32) -> Material {
+    let t = pt_face;
     if (t._pad == 0u || (frame.flags & FRAME_LAMBERT) != 0u) {
         return m;
     }

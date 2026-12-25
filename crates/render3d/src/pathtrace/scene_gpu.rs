@@ -8,6 +8,11 @@
 //! `tris[left_or_first .. left_or_first + count]`. Leaves hold at most [`MAX_LEAF_TRIS`]
 //! triangles; the tree is a binned SAH split ([`SAH_BINS`] bins along the widest centroid axis).
 //!
+//! Copies: geometry several placed objects share ([`cadcraft_arch3d::copies`]) is held once, in its own
+//! space, with a subtree of its own. In the scene's tree each copy is one leaf (`count` =
+//! [`NODE_COPY`], `left_or_first` = its number from 1), and `copy_record` keeps its place in the last
+//! nodes of the buffer. A scene without copies has the plain tree.
+//!
 //! Here: the layouts, [`luminance_rgb`], [`material_for`] and [`material_for_scene`] (phase 14: a
 //! mesh's `MaterialDef`), [`build_gpu_scene`] (the triangles in
 //! scene order, one material per mesh, the lights and their IES tables, the SAH tree) and
@@ -19,12 +24,17 @@ use crate::faults::{size, thousands, too_big};
 use crate::pipeline::material_pbr;
 use crate::types::{Mesh, Scene3d};
 use bytemuck::{Pod, Zeroable};
+use cadcraft_arch3d::copies::{Copies, Place, off_by};
 use cadcraft_arch3d::light::{LightKind, SceneLight};
 use std::collections::BTreeMap;
 
 /// Most triangles a leaf holds, and the bins of the SAH split.
 pub const MAX_LEAF_TRIS: u32 = 4;
 pub const SAH_BINS: usize = 16;
+/// `GpuNode::count` of a leaf that is a copy (`pt/copies.wgsl` `COPY`).
+pub const NODE_COPY: u32 = 1 << 31;
+/// Nodes one copy's record takes.
+const RECORD_NODES: usize = 4;
 /// Most triangles the path tracer takes (a bigger scene is refused, not truncated).
 pub const MAX_GPU_TRIANGLES: usize = 8_000_000;
 
@@ -247,6 +257,11 @@ pub struct GpuScene {
     /// Where the normal maps are in `ies`, as `GpuFrame::tex`: texel offset, map edge, map count, and
     /// the place of the image records + 1. All zero without normal maps and images.
     pub tex: [u32; 4],
+    /// The triangles of each shared geometry, after the scene's own.
+    pub shared: Vec<std::ops::Range<usize>>,
+    /// The copies in order of their numbers: the place in `shared` of their geometry and the rows of
+    /// the map from its space to the scene.
+    pub copies: Vec<(usize, [[f32; 4]; 3])>,
 }
 
 /// `rgb / luminance(rgb)`, or white for a black or non-finite colour.
@@ -436,9 +451,10 @@ const GROUND_HALF_SIDE: f32 = 100.0;
 /// Deepest tree the traversal stack allows; a node at this depth is a leaf whatever it holds.
 const MAX_BVH_DEPTH: u32 = 64;
 
-/// Whether the path tracer takes `scene` on a device of `limits`; an error in words when it does not.
-pub fn fits(scene: &Scene3d, limits: &wgpu::Limits) -> Result<(), String> {
-    let triangles = scene.triangle_count() + scene.horizon.as_ref().map_or(0, Mesh::triangle_count);
+/// Whether the path tracer takes `scene`, the geometry of its `copies` held once, on a device of `limits`; an error in words when it does not.
+pub fn fits(scene: &Scene3d, copies: &Copies, limits: &wgpu::Limits) -> Result<(), String> {
+    let own = scene.meshes.iter().enumerate().map(|(i, m)| copies.kept_triangles(i, m)).sum::<usize>();
+    let triangles = own + scene.horizon.as_ref().map_or(0, Mesh::triangle_count);
     let piece = limits.max_buffer_size.min(u64::from(limits.max_storage_buffer_binding_size));
     let need = triangles as u64 * std::mem::size_of::<GpuTri>() as u64;
     let why = if triangles > MAX_GPU_TRIANGLES {
@@ -448,7 +464,7 @@ pub fn fits(scene: &Scene3d, limits: &wgpu::Limits) -> Result<(), String> {
     } else {
         return Ok(());
     };
-    Err(too_big(scene, &why, |_, m| m.triangle_count()))
+    Err(too_big(scene, &why, |i, m| copies.kept_triangles(i, m)))
 }
 
 /// Build the buffers for `scene` (its meshes, lights and `ground`, a 200 m square at z = 0 with
@@ -458,17 +474,13 @@ pub fn fits(scene: &Scene3d, limits: &wgpu::Limits) -> Result<(), String> {
 /// an index out of range or a zero area are skipped. The tree is empty (no nodes) for a scene without
 /// triangles. Ask [`fits`] first.
 pub fn build_gpu_scene(scene: &Scene3d, ground: bool, furnace: Option<Furnace>) -> GpuScene {
-    build_with(scene, ground, furnace, &MapPlan::default())
+    build_with(scene, ground, furnace, &MapPlan::default(), &Copies::default())
 }
 
-/// [`build_gpu_scene`] for a scene whose material images are the layers of `plan`: their triangles
-/// carry UVs and each material a record of its layers. `tex[3]` is 0 when the UVs do not fit the aux
-/// buffer; the scene then has no images.
-pub fn build_mapped_scene(scene: &Scene3d, ground: bool, plan: &MapPlan) -> GpuScene {
-    build_with(scene, ground, None, plan)
-}
-
-fn build_with(scene: &Scene3d, ground: bool, furnace: Option<Furnace>, plan: &MapPlan) -> GpuScene {
+/// [`build_gpu_scene`] with the geometry of `copies` held once, for a scene whose material images are the
+/// layers of `plan`: their triangles carry UVs and each material a record of its layers. `tex[3]` is 0
+/// when the UVs do not fit the aux buffer; the scene then has no images.
+pub fn build_with(scene: &Scene3d, ground: bool, furnace: Option<Furnace>, plan: &MapPlan, copies: &Copies) -> GpuScene {
     // One look-up per material name (a texture's mean is not cheap); the result is the same.
     let mut by_name: BTreeMap<&str, GpuMaterial> = BTreeMap::new();
     let mut materials: Vec<GpuMaterial> =
@@ -507,7 +519,10 @@ fn build_with(scene: &Scene3d, ground: bool, furnace: Option<Furnace>, plan: &Ma
         })
         .collect();
     let mut uvs: Vec<f32> = Vec::new();
-    let Some(mut tris) = collect_triangles(scene, ground, &materials, &mesh_maps, &mut uvs) else { return GpuScene::default() };
+    let blocks = Blocks::of(copies, &materials, &mesh_maps);
+    let own = |i: usize| copies.of_mesh(i).is_none();
+    let Some(mut tris) = collect_triangles(scene, ground, &materials, &mesh_maps, &mut uvs, own) else { return GpuScene::default() };
+    let mut shared: Vec<Vec<GpuTri>> = blocks.list.iter().map(|b| b.triangles(copies, &mut uvs)).collect();
     let (lights, mut ies) = if furnace.is_some() { (Vec::new(), Vec::new()) } else { pack_lights(&scene.lights) };
     // Append the UVs and the texels after the IES tables; a table that would not fit the 32-bit
     // offsets (or the cap) is left out, and the maps with it.
@@ -518,7 +533,7 @@ fn build_with(scene: &Scene3d, ground: bool, furnace: Option<Furnace>, plan: &Ma
     match total {
         Some(total) if !(maps.texels.is_empty() && records.is_empty()) && total <= MAX_AUX_FLOATS => {
             let base = ies.len() as u32;
-            for t in tris.iter_mut().filter(|t| t._pad != 0) {
+            for t in tris.iter_mut().chain(shared.iter_mut().flatten()).filter(|t| t._pad != 0) {
                 t._pad += base;
             }
             let texel_offset = base + uvs.len() as u32;
@@ -533,7 +548,7 @@ fn build_with(scene: &Scene3d, ground: bool, furnace: Option<Furnace>, plan: &Ma
             }
         }
         _ => {
-            for t in tris.iter_mut() {
+            for t in tris.iter_mut().chain(shared.iter_mut().flatten()) {
                 t._pad = 0;
             }
             for m in materials.iter_mut() {
@@ -542,9 +557,10 @@ fn build_with(scene: &Scene3d, ground: bool, furnace: Option<Furnace>, plan: &Ma
             }
         }
     }
-    let (nodes, order) = build_bvh(&tris);
-    let tris = order.iter().filter_map(|&i| tris.get(i as usize).copied()).collect();
-    GpuScene { nodes, tris, materials, lights, ies, tex }
+    let placed = blocks.place(scene, copies);
+    let Forest { nodes, tris, shared } = plant(&tris, &shared, &placed);
+    let copies = placed.iter().map(|p| (p.block, p.place.rows())).collect();
+    GpuScene { nodes, tris, materials, lights, ies, tex, shared, copies }
 }
 
 /// The meshes that carry a material of their own, each with its material's index: the scene's in
@@ -651,7 +667,7 @@ fn gpu_tri(v: [[f32; 3]; 3], material: u32, object: u32, flags: u32) -> Option<G
     Some(GpuTri { v0: v[0], material, e1, object, e2, flags, n, _pad: 0 })
 }
 
-/// Every valid triangle of the meshes in scene order, then the ground. `None` past 2^32 meshes.
+/// Every valid triangle of the meshes `own` picks, in scene order, then the ground. `None` past 2^32 meshes.
 ///
 /// `mesh_maps[i]` is the UV tile of mesh `i` of [`drawn`] when it takes an image: its triangles then get
 /// their three corner UVs (divided by the tile) appended to `uvs`, and `_pad` = their float index
@@ -662,13 +678,15 @@ fn collect_triangles(
     materials: &[GpuMaterial],
     mesh_maps: &[Option<[f32; 2]>],
     uvs: &mut Vec<f32>,
+    own: impl Fn(usize) -> bool,
 ) -> Option<Vec<GpuTri>> {
     let mut tris: Vec<GpuTri> = Vec::new();
-    for (mi, mesh) in scene.meshes.iter().enumerate() {
+    for (mi, mesh) in scene.meshes.iter().enumerate().filter(|(i, _)| own(*i)) {
         let material = u32::try_from(mi).ok()?;
         let flags = materials.get(mi).map_or(0, |m| m.flags);
         let tile = mesh_maps.get(mi).copied().flatten();
-        push_mesh(&mut tris, mesh, material, flags, tile.map(|t| (&mut *uvs, t)));
+        let look = Look { material, object: mesh.object.0, flags };
+        push_mesh(&mut tris, (&mesh.positions, &mesh.uvs, &mesh.indices), look, tile.map(|t| (&mut *uvs, t)));
     }
     if ground {
         let material = u32::try_from(scene.meshes.len()).ok()?;
@@ -684,21 +702,31 @@ fn collect_triangles(
         let material = u32::try_from(at).ok()?;
         let flags = materials.get(at).map_or(0, |m| m.flags);
         let tile = mesh_maps.last().copied().flatten();
-        push_mesh(&mut tris, h, material, flags, tile.map(|t| (&mut *uvs, t)));
+        let look = Look { material, object: h.object.0, flags };
+        push_mesh(&mut tris, (&h.positions, &h.uvs, &h.indices), look, tile.map(|t| (&mut *uvs, t)));
     }
     Some(tris)
 }
 
-/// Append a mesh's valid triangles.
+/// What every triangle of a mesh carries.
+#[derive(Clone, Copy)]
+struct Look {
+    material: u32,
+    object: u32,
+    flags: u32,
+}
+
+/// Append a mesh's (its corners, UVs and indices) valid triangles.
 /// With `uv` (the table and the mesh's tile) each triangle whose corners all have finite UVs
 /// appends them and records where in its `_pad`.
-fn push_mesh(tris: &mut Vec<GpuTri>, mesh: &Mesh, material: u32, flags: u32, mut uv: Option<(&mut Vec<f32>, [f32; 2])>) {
-    for g in mesh.indices.chunks_exact(3) {
-        let at = |k: usize| g.get(k).and_then(|&i| corner(mesh.positions.get(i as usize)));
+fn push_mesh(tris: &mut Vec<GpuTri>, mesh: (&[[f32; 3]], &[[f32; 2]], &[u32]), look: Look, mut uv: Option<(&mut Vec<f32>, [f32; 2])>) {
+    let (positions, uvs, indices) = mesh;
+    for g in indices.chunks_exact(3) {
+        let at = |k: usize| g.get(k).and_then(|&i| corner(positions.get(i as usize)));
         let (Some(a), Some(b), Some(c)) = (at(0), at(1), at(2)) else { continue };
-        let Some(mut tri) = gpu_tri([a, b, c], material, mesh.object.0, flags) else { continue };
+        let Some(mut tri) = gpu_tri([a, b, c], look.material, look.object, look.flags) else { continue };
         if let Some((table, tile)) = uv.as_mut() {
-            let corner_uv = |k: usize| g.get(k).and_then(|&i| mesh.uvs.get(i as usize)).copied().filter(|t| t.iter().all(|v| v.is_finite()));
+            let corner_uv = |k: usize| g.get(k).and_then(|&i| uvs.get(i as usize)).copied().filter(|t| t.iter().all(|v| v.is_finite()));
             // A triangle whose corners do not all carry a finite UV takes no UVs at all, and so does
             // one whose divided floats are still not finite (a hostile tile): the kernel would read a
             // NaN coordinate and perturb the normal with it.
@@ -863,59 +891,231 @@ fn box_area(b: &([f32; 3], [f32; 3])) -> f32 {
     2.0 * (d[0] * d[1] + d[1] * d[2] + d[2] * d[0])
 }
 
-/// The tree over `tris`: the nodes (depth first) and the triangle order the leaves index.
-fn build_bvh(tris: &[GpuTri]) -> (Vec<GpuNode>, Vec<u32>) {
-    let prims: Vec<Prim> = tris
-        .iter()
-        .map(|t| {
-            let mut b = EMPTY_BOX;
-            for c in tri_corners(t) {
-                grow(&mut b, c, c);
-            }
-            Prim { min: b.0, max: b.1, centre: [(b.0[0] + b.1[0]) * 0.5, (b.0[1] + b.1[1]) * 0.5, (b.0[2] + b.1[2]) * 0.5] }
-        })
-        .collect();
-    let mut order: Vec<u32> = (0..prims.len() as u32).collect();
-    let mut nodes = Vec::with_capacity(prims.len() / 2 + 1);
-    if !prims.is_empty() {
-        build_range(&prims, &mut order, 0, 0, &mut nodes);
-    }
-    (nodes, order)
+fn prim(min: [f32; 3], max: [f32; 3]) -> Prim {
+    Prim { min, max, centre: [0, 1, 2].map(|k| (min[k] + max[k]) * 0.5) }
 }
 
-/// Append the subtree over `order` (the triangles at global positions `first..`) to `nodes`.
-fn build_range(prims: &[Prim], order: &mut [u32], first: u32, depth: u32, nodes: &mut Vec<GpuNode>) {
-    let (mut bounds, mut centres) = (EMPTY_BOX, EMPTY_BOX);
-    for p in order.iter().filter_map(|&i| prims.get(i as usize)) {
-        grow(&mut bounds, p.min, p.max);
-        grow(&mut centres, p.centre, p.centre);
+fn tri_prim(t: &GpuTri) -> Prim {
+    let mut b = EMPTY_BOX;
+    for c in tri_corners(t) {
+        grow(&mut b, c, c);
     }
-    let index = nodes.len();
-    let n = order.len();
-    nodes.push(GpuNode { min: bounds.0, left_or_first: first, max: bounds.1, count: n as u32 });
-    if n <= MAX_LEAF_TRIS as usize || depth >= MAX_BVH_DEPTH {
-        return;
+    prim(b.0, b.1)
+}
+
+/// A geometry that is held once: a source of [`Copies`], for the copies whose triangles carry the same
+/// flags and UV tiles. (Every copy has materials of its own; what a triangle repeats of its material
+/// must be equal.)
+struct Block {
+    source: usize,
+    /// The flags and UV tile of each part.
+    parts: Vec<(u32, Option<[f32; 2]>)>,
+    /// An object id no other triangle has.
+    object: u32,
+}
+
+/// The blocks of a scene and the block of every copy.
+struct Blocks {
+    list: Vec<Block>,
+    of_copy: Vec<usize>,
+}
+
+/// A copy in the scene's tree.
+struct PlacedCopy {
+    block: usize,
+    place: Place,
+    /// The first of its materials, one for each part.
+    material: u32,
+    bounds: Prim,
+}
+
+impl Blocks {
+    fn of(copies: &Copies, materials: &[GpuMaterial], tiles: &[Option<[f32; 2]>]) -> Blocks {
+        let mut list: Vec<Block> = Vec::new();
+        let mut of_copy = Vec::with_capacity(copies.copies.len());
+        for copy in &copies.copies {
+            let part = |i: usize| (materials.get(i).map_or(0, |m| m.flags), tiles.get(i).copied().flatten());
+            let parts: Vec<_> = copy.meshes.clone().map(part).collect();
+            let known = list.iter().position(|b| b.source == copy.source && b.parts == parts);
+            of_copy.push(known.unwrap_or_else(|| {
+                // Counted down from the ground's id, past any object of a drawing.
+                let object = GROUND_OBJECT - 1 - list.len() as u32;
+                list.push(Block { source: copy.source, parts, object });
+                list.len() - 1
+            }));
+        }
+        Blocks { list, of_copy }
     }
-    let mid = split_point(prims, order, box_area(&bounds), &centres);
-    let (left, right) = order.split_at_mut(mid);
-    if let Some(node) = nodes.get_mut(index) {
-        node.count = 0;
+
+    fn place(&self, scene: &Scene3d, copies: &Copies) -> Vec<PlacedCopy> {
+        let placed = |(copy, block): (&cadcraft_arch3d::copies::Copy, &usize)| {
+            let mut b = EMPTY_BOX;
+            for p in scene.meshes.get(copy.meshes.clone()).unwrap_or(&[]).iter().flat_map(|m| &m.positions) {
+                grow(&mut b, *p, *p);
+            }
+            // The source stands within this of the scene's own corners; the ray is rounded too.
+            let reach = b.0.iter().chain(&b.1).fold(0.0f32, |m, v| m.max(v.abs()));
+            let pad = 2.0 * off_by(f64::from(reach)) as f32;
+            let bounds = prim(b.0.map(|v| v - pad), b.1.map(|v| v + pad));
+            PlacedCopy { block: *block, place: copy.place, material: copy.meshes.start as u32, bounds }
+        };
+        copies.copies.iter().zip(&self.of_copy).map(placed).collect()
     }
-    build_range(prims, left, first, depth + 1, nodes);
-    let right_index = nodes.len() as u32;
-    if let Some(node) = nodes.get_mut(index) {
-        node.left_or_first = right_index;
+}
+
+impl Block {
+    /// Its triangles in its own space, their materials counted from the first part's; their UVs go to
+    /// `uvs` as in [`collect_triangles`].
+    fn triangles(&self, copies: &Copies, uvs: &mut Vec<f32>) -> Vec<GpuTri> {
+        let mut tris = Vec::new();
+        let shapes = copies.sources.get(self.source).map_or(&[][..], |s| &s.parts);
+        for (material, (shape, (flags, tile))) in (0u32..).zip(shapes.iter().zip(&self.parts)) {
+            let look = Look { material, object: self.object, flags: *flags };
+            push_mesh(&mut tris, (&shape.positions, &shape.uvs, &shape.indices), look, tile.map(|t| (&mut *uvs, t)));
+        }
+        tris
     }
-    build_range(prims, right, first + mid as u32, depth + 1, nodes);
+}
+
+/// The nodes and triangles of a scene in the order the kernel walks them.
+struct Forest {
+    nodes: Vec<GpuNode>,
+    tris: Vec<GpuTri>,
+    /// The triangles of each block in `tris`.
+    shared: Vec<std::ops::Range<usize>>,
+}
+
+/// Nodes the kernel's stack holds (`STACK_SIZE` in `pt/common.wgsl`).
+const KERNEL_STACK: u32 = 64;
+
+/// The tree over the scene's `own` triangles and its `copies`, then a tree for each block of `shared`,
+/// then the records of the copies.
+fn plant(own: &[GpuTri], shared: &[Vec<GpuTri>], copies: &[PlacedCopy]) -> Forest {
+    if copies.is_empty() {
+        return grow_forest(own, &[], &[], u32::MAX).0;
+    }
+    // A walk stands in the scene's tree and in a block's at once: trees too deep for the stack are
+    // grown again, halved by count from a lesser depth on.
+    let mut from = 24;
+    loop {
+        let (forest, deepest) = grow_forest(own, shared, copies, from);
+        if deepest + 2 <= KERNEL_STACK || from == 0 {
+            return forest;
+        }
+        from /= 2;
+    }
+}
+
+/// [`plant`] with ranges below depth `halved_from` split in halves; also the deepest walk.
+fn grow_forest(own: &[GpuTri], shared: &[Vec<GpuTri>], copies: &[PlacedCopy], halved_from: u32) -> (Forest, u32) {
+    let mut prims: Vec<Prim> = own.iter().map(tri_prim).collect();
+    prims.extend(copies.iter().map(|c| c.bounds));
+    let mut tris: Vec<GpuTri> = Vec::with_capacity(own.len() + shared.iter().map(Vec::len).sum::<usize>());
+    let mut nodes = Vec::with_capacity(prims.len() / 2 + 1);
+    let top = grow_tree(&prims, own.len(), 0, halved_from, &mut nodes, |i| tris.extend(own.get(i as usize)));
+    let mut deepest = 0;
+    let mut roots = Vec::with_capacity(shared.len());
+    let mut ranges = Vec::with_capacity(shared.len());
+    for block in shared {
+        let prims: Vec<Prim> = block.iter().map(tri_prim).collect();
+        let first = tris.len();
+        roots.push(nodes.len() as u32);
+        deepest = grow_tree(&prims, prims.len(), first as u32, halved_from, &mut nodes, |i| tris.extend(block.get(i as usize))).max(deepest);
+        ranges.push(first..tris.len());
+    }
+    // The first copy's record is the last: the kernel counts back from the end of the buffer.
+    for c in copies.iter().rev() {
+        let (root, first) = (roots.get(c.block).copied().unwrap_or(0), ranges.get(c.block).map_or(0, |r| r.start));
+        nodes.extend(copy_record(&c.place, first as u32, root, c.material));
+    }
+    (Forest { nodes, tris, shared: ranges }, top + deepest)
+}
+
+/// The record of a copy at `place` (`pt/copies.wgsl`): the map to its geometry's space and back, the
+/// geometry's first triangle and the root of its subtree, and what its triangles' materials count from.
+fn copy_record(place: &Place, first: u32, root: u32, material: u32) -> [GpuNode; RECORD_NODES] {
+    let back = place.inverse().unwrap_or(Place::IDENTITY).rows();
+    let to = place.rows();
+    let pair =
+        |a: [f32; 4], b: [f32; 4]| GpuNode { min: [a[0], a[1], a[2]], left_or_first: a[3].to_bits(), max: [b[0], b[1], b[2]], count: b[3].to_bits() };
+    // Below MAX_GPU_TRIANGLES a triangle's number is exact as a float.
+    let last = GpuNode { min: [first as f32, 0.0, 0.0], left_or_first: root, max: [0.0; 3], count: material };
+    [pair(back[0], back[1]), pair(back[2], to[0]), pair(to[1], to[2]), last]
+}
+
+/// Append the tree over `prims` to `nodes`: the first `tris` of them are triangles, the rest copies. Every
+/// triangle is given to `keep` when a leaf takes it, and the leaves count them from `first`. The
+/// deepest node's depth. Nothing for no prims.
+fn grow_tree(prims: &[Prim], tris: usize, first: u32, halved_from: u32, nodes: &mut Vec<GpuNode>, keep: impl FnMut(u32)) -> u32 {
+    let mut order: Vec<u32> = (0..prims.len() as u32).collect();
+    let mut tree = Tree { prims, tris: tris as u32, halved_from, nodes, taken: first, keep, deepest: 0 };
+    if !order.is_empty() {
+        tree.range(&mut order, 0);
+    }
+    tree.deepest
+}
+
+/// A tree being built ([`grow_tree`]).
+struct Tree<'a, K> {
+    prims: &'a [Prim],
+    tris: u32,
+    halved_from: u32,
+    nodes: &'a mut Vec<GpuNode>,
+    /// The place of the next triangle a leaf takes.
+    taken: u32,
+    keep: K,
+    deepest: u32,
+}
+
+impl<K: FnMut(u32)> Tree<'_, K> {
+    /// Append the subtree over `order`.
+    fn range(&mut self, order: &mut [u32], depth: u32) {
+        let (mut bounds, mut centres) = (EMPTY_BOX, EMPTY_BOX);
+        for p in order.iter().filter_map(|&i| self.prims.get(i as usize)) {
+            grow(&mut bounds, p.min, p.max);
+            grow(&mut centres, p.centre, p.centre);
+        }
+        self.deepest = self.deepest.max(depth);
+        let index = self.nodes.len();
+        let n = order.len();
+        self.nodes.push(GpuNode { min: bounds.0, max: bounds.1, ..Default::default() });
+        let copies = self.prims.len() > self.tris as usize && order.iter().any(|&i| i >= self.tris);
+        let leaf = match order {
+            [i] if copies => Some((*i - self.tris + 1, NODE_COPY)),
+            _ if !copies && (n <= MAX_LEAF_TRIS as usize || depth >= MAX_BVH_DEPTH) => {
+                let first = self.taken;
+                self.taken += n as u32;
+                order.iter().for_each(|&i| (self.keep)(i));
+                Some((first, n as u32))
+            }
+            _ => None,
+        };
+        if let Some((left_or_first, count)) = leaf {
+            if let Some(node) = self.nodes.get_mut(index) {
+                (node.left_or_first, node.count) = (left_or_first, count);
+            }
+            return;
+        }
+        let area = if depth >= self.halved_from { None } else { Some(box_area(&bounds)) };
+        let mid = split_point(self.prims, order, area, &centres);
+        let (left, right) = order.split_at_mut(mid);
+        self.range(left, depth + 1);
+        let right_index = self.nodes.len() as u32;
+        if let Some(node) = self.nodes.get_mut(index) {
+            node.left_or_first = right_index;
+        }
+        self.range(right, depth + 1);
+    }
 }
 
 /// Reorder `order` so `[..mid]` is the left child and return `mid` (always `1..len`): the best
 /// binned SAH split on the widest centroid axis when it beats a leaf, else the median (a leaf
-/// never holds more than [`MAX_LEAF_TRIS`] unless the depth cap forces it).
-fn split_point(prims: &[Prim], order: &mut [u32], node_area: f32, centres: &([f32; 3], [f32; 3])) -> usize {
+/// never holds more than [`MAX_LEAF_TRIS`] unless the depth cap forces it). Always the median without a
+/// `node_area`.
+fn split_point(prims: &[Prim], order: &mut [u32], node_area: Option<f32>, centres: &([f32; 3], [f32; 3])) -> usize {
     let extent = [centres.1[0] - centres.0[0], centres.1[1] - centres.0[1], centres.1[2] - centres.0[2]];
     let axis = (0..3).fold(0, |best, k| if extent[k] > extent[best] { k } else { best });
-    if let Some(bin) = best_sah_bin(prims, order, axis, centres.0[axis], extent[axis], node_area) {
+    if let Some(bin) = node_area.and_then(|area| best_sah_bin(prims, order, axis, centres.0[axis], extent[axis], area)) {
         let bin_of = |i: &u32| prims.get(*i as usize).map_or(0, |p| bin_index(p.centre[axis], centres.0[axis], extent[axis]));
         let mid = partition(order, |i| bin_of(i) <= bin);
         if mid > 0 && mid < order.len() {
@@ -982,11 +1182,33 @@ fn best_sah_bin(prims: &[Prim], order: &[u32], axis: usize, lo: f32, extent: f32
     best.filter(|(c, _)| *c < node_area * order.len() as f32).map(|(_, i)| i)
 }
 
-/// A CPU hit: the distance along the (unit) ray and the triangle's index in `tris`.
+/// A CPU hit: the distance along the (unit) ray, the triangle's index in `tris` and the number of the
+/// copy it was hit in (0: the scene's own).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CpuHit {
     pub t: f32,
     pub tri: u32,
+    pub copy: u32,
+}
+
+/// A ray in the space of the triangles it is tested against.
+#[derive(Clone, Copy)]
+struct CpuRay {
+    origin: [f32; 3],
+    dir: [f32; 3],
+    inv: [f32; 3],
+    /// The copy whose geometry's space it is in, 0 for the scene's.
+    copy: u32,
+}
+
+impl CpuRay {
+    fn new(origin: [f32; 3], dir: [f32; 3], copy: u32) -> Self {
+        CpuRay { origin, dir, inv: dir.map(|d| 1.0 / d), copy }
+    }
+
+    fn enters(&self, node: &GpuNode, t_far: f32) -> Option<f32> {
+        box_entry(node, self.origin, self.dir, self.inv, t_far)
+    }
 }
 
 /// Hits nearer than this along a ray are the surface the ray starts on.
@@ -1061,31 +1283,46 @@ impl GpuScene {
     /// walking the BVH exactly as `pt/traverse.wgsl` does (the reference its GPU test compares
     /// with): a stack, the nearer child (by its box's entry distance) first, a slab test with the
     /// reciprocal direction and double-sided Möller–Trumbore. Ties break by the lower triangle
-    /// index. `None` for a miss, an empty scene or a hostile ray.
+    /// index. A leaf that is a copy is walked with the ray in its geometry's space. `None` for a miss, an empty scene or a hostile ray.
     pub fn trace_cpu(&self, origin: [f32; 3], dir: [f32; 3], t_max: f32) -> Option<CpuHit> {
         let finite = origin.iter().chain(&dir).all(|v| v.is_finite());
         if self.nodes.is_empty() || !finite || !(t_max > TRACE_EPS) || dir.iter().all(|v| *v == 0.0) {
             return None;
         }
-        let inv = dir.map(|d| 1.0 / d);
+        let scene_ray = CpuRay::new(origin, dir, 0);
+        let mut ray = scene_ray;
+        // The height of the stack at which the copy being walked is done.
+        let mut floor = 0;
         let mut best: Option<CpuHit> = None;
         let mut best_t = t_max;
         let mut stack = [(0u32, 0.0f32); STACK_SIZE];
-        let root = self.nodes.first().and_then(|n| box_entry(n, origin, dir, inv, best_t))?;
+        let root = self.nodes.first().and_then(|n| ray.enters(n, best_t))?;
         stack[0] = (0, root);
         let mut top = 1;
         while top > 0 {
+            if ray.copy != 0 && top == floor {
+                ray = scene_ray;
+            }
             top -= 1;
             let (index, entry) = stack[top];
             let Some(node) = self.nodes.get(index as usize) else { continue };
             if entry > best_t {
                 continue;
             }
-            if node.count > 0 {
-                self.leaf_hit(node, origin, dir, &mut best, &mut best_t);
+            if node.count == NODE_COPY {
+                let Some((root, inside)) = self.copy_ray(node.left_or_first, origin, dir) else { continue };
+                (ray, floor) = (inside, top);
+                if let Some(entry) = self.nodes.get(root as usize).and_then(|n| ray.enters(n, best_t)) {
+                    stack[top] = (root, entry);
+                    top += 1;
+                }
                 continue;
             }
-            let child = |i: u32| self.nodes.get(i as usize).and_then(|n| box_entry(n, origin, dir, inv, best_t)).map(|e| (i, e));
+            if node.count > 0 {
+                self.leaf_hit(node, &ray, &mut best, &mut best_t);
+                continue;
+            }
+            let child = |i: u32| self.nodes.get(i as usize).and_then(|n| ray.enters(n, best_t)).map(|e| (i, e));
             let (left, right) = (child(index + 1), child(node.left_or_first));
             // Far child first onto the stack, so the near one pops first.
             let pair = match (left, right) {
@@ -1103,17 +1340,26 @@ impl GpuScene {
         best
     }
 
+    /// The root of copy `k`'s subtree and the ray in its geometry's space, from the copy's record.
+    fn copy_ray(&self, k: u32, origin: [f32; 3], dir: [f32; 3]) -> Option<(u32, CpuRay)> {
+        let at = self.nodes.len().checked_sub(RECORD_NODES.checked_mul(k as usize)?)?;
+        let [a, b, .., last] = self.nodes.get(at..at + RECORD_NODES)? else { return None };
+        let rows = [(a.min, a.left_or_first), (a.max, a.count), (b.min, b.left_or_first)];
+        let map = |v: [f32; 3], w: f32| rows.map(|(r, o)| r[0] * v[0] + r[1] * v[1] + r[2] * v[2] + f32::from_bits(o) * w);
+        Some((last.left_or_first, CpuRay::new(map(origin, 1.0), map(dir, 0.0), k)))
+    }
+
     /// Test a leaf's triangles, keeping the nearest hit in `best` / `best_t`.
-    fn leaf_hit(&self, node: &GpuNode, origin: [f32; 3], dir: [f32; 3], best: &mut Option<CpuHit>, best_t: &mut f32) {
+    fn leaf_hit(&self, node: &GpuNode, ray: &CpuRay, best: &mut Option<CpuHit>, best_t: &mut f32) {
         let first = node.left_or_first as usize;
         let end = first.saturating_add(node.count as usize).min(self.tris.len());
         for index in first..end {
             let Some(tri) = self.tris.get(index) else { continue };
-            let Some(t) = tri_distance(tri, origin, dir) else { continue };
+            let Some(t) = tri_distance(tri, ray.origin, ray.dir) else { continue };
             let tied = t == *best_t && best.is_some_and(|b| (index as u32) < b.tri);
             if t > TRACE_EPS && (t < *best_t || tied) {
                 *best_t = t;
-                *best = Some(CpuHit { t, tri: index as u32 });
+                *best = Some(CpuHit { t, tri: index as u32, copy: ray.copy });
             }
         }
     }

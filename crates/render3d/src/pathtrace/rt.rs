@@ -1,37 +1,44 @@
 //! Ray-query acceleration structure build (BLAS + TLAS) for the [`PathOptions::rt`] traversal.
 
 use super::device::ComputeGpu;
-use super::scene_gpu::{GpuScene, MAT_CUTOUT};
+use super::scene_gpu::{GpuScene, GpuTri, MAT_CUTOUT};
 
 use crate::faults::Filled;
 
-/// A BLAS of every triangle plus a single-instance TLAS over it.
+/// The acceleration structures of a scene: a BLAS of its own triangles, one of each shared geometry, and
+/// a TLAS with an instance of the first and one of every copy.
 pub struct RqBuild {
-    /// The TLAS (with one instance into the BLAS) that the rq pipelines bind.
+    /// The TLAS that the rq pipelines bind. The custom data of an instance is its copy's number, 0 for
+    /// the scene's own triangles.
     pub tlas: wgpu::Tlas,
-    /// The BLAS the TLAS instance points at (kept alive for the render's lifetime).
-    pub blas: wgpu::Blas,
-    /// The vertex buffer holding the triangle vertices (kept alive).
-    pub vertex_buffer: wgpu::Buffer,
+    /// The BLASes the instances point at and the corners they were built from (kept alive for the
+    /// render's lifetime).
+    pub kept: Vec<(wgpu::Blas, wgpu::Buffer)>,
 }
 
-impl RqBuild {
-    /// Build a BLAS of every triangle in `scene` (primitive index = triangle index) and a TLAS with
-    /// one instance. Returns `None` when the scene has no triangles or a vertex is not finite.
-    pub fn build(gpu: &ComputeGpu, scene: &GpuScene) -> Option<RqBuild> {
-        if scene.tris.is_empty() {
+/// One BLAS before it is built.
+struct Bottom {
+    blas: wgpu::Blas,
+    corners: wgpu::Buffer,
+    sizes: Vec<wgpu::BlasTriangleGeometrySizeDescriptor>,
+    vertex_count: u32,
+}
+
+impl Bottom {
+    /// The BLAS of `tris` (primitive index = place in them); `None` without any, or when a corner is not
+    /// finite.
+    fn new(d: &wgpu::Device, tris: &[GpuTri]) -> Option<Bottom> {
+        if tris.is_empty() {
             return None;
         }
-        let d = &gpu.device;
-
         // Three vertices per triangle (v0, v0 + e1, v0 + e2), unindexed. A scene with holes has two
         // geometries of every triangle, so a primitive index is always the triangle's: the first,
         // opaque, has the triangles with holes shrunk to a point no ray hits, the second, which asks
         // the shader, the others.
-        let holes = scene.tris.iter().any(|t| t.flags & MAT_CUTOUT != 0);
-        let mut positions: Vec<f32> = Vec::with_capacity(scene.tris.len().checked_mul(if holes { 18 } else { 9 })?);
+        let holes = tris.iter().any(|t| t.flags & MAT_CUTOUT != 0);
+        let mut positions: Vec<f32> = Vec::with_capacity(tris.len().checked_mul(if holes { 18 } else { 9 })?);
         for with_holes in [false, true].into_iter().take(1 + usize::from(holes)) {
-            for tri in &scene.tris {
+            for tri in tris {
                 let shown = (tri.flags & MAT_CUTOUT != 0) == with_holes;
                 let zero = [0.0; 3];
                 for edge in [&zero, &tri.e1, &tri.e2].map(|e| if shown { e } else { &zero }) {
@@ -45,14 +52,12 @@ impl RqBuild {
                 }
             }
         }
-        let vertex_count = u32::try_from(scene.tris.len().checked_mul(3)?).ok()?;
-
-        let vertex_buffer = d.filled(&wgpu::util::BufferInitDescriptor {
+        let vertex_count = u32::try_from(tris.len().checked_mul(3)?).ok()?;
+        let corners = d.filled(&wgpu::util::BufferInitDescriptor {
             label: Some("pt rq verts"),
             contents: bytemuck::cast_slice(&positions),
             usage: wgpu::BufferUsages::BLAS_INPUT | wgpu::BufferUsages::STORAGE,
         });
-
         let size = |flags| wgpu::BlasTriangleGeometrySizeDescriptor {
             vertex_format: wgpu::VertexFormat::Float32x3,
             vertex_count,
@@ -72,44 +77,66 @@ impl RqBuild {
             },
             wgpu::BlasGeometrySizeDescriptors::Triangles { descriptors: sizes.clone() },
         );
+        Some(Bottom { blas, corners, sizes, vertex_count })
+    }
+
+    fn entry(&self) -> wgpu::BlasBuildEntry<'_> {
+        let geometry = |(size, first_vertex)| wgpu::BlasTriangleGeometry {
+            size,
+            vertex_buffer: &self.corners,
+            first_vertex,
+            vertex_stride: 12,
+            index_buffer: None,
+            first_index: None,
+            transform_buffer: None,
+            transform_buffer_offset: None,
+        };
+        let geometries = self.sizes.iter().zip([0, self.vertex_count]).map(geometry).collect();
+        wgpu::BlasBuildEntry { blas: &self.blas, geometry: wgpu::BlasGeometries::TriangleGeometries(geometries) }
+    }
+}
+
+impl RqBuild {
+    /// Build the structures of `scene`. Returns `None` when it has no triangles or a vertex is not finite.
+    pub fn build(gpu: &ComputeGpu, scene: &GpuScene) -> Option<RqBuild> {
+        if scene.tris.is_empty() {
+            return None;
+        }
+        let d = &gpu.device;
+        // The scene's own triangles come first.
+        let own = scene.tris.get(..scene.shared.first().map_or(scene.tris.len(), |r| r.start))?;
+        let own = if own.is_empty() { None } else { Some(Bottom::new(d, own)?) };
+        let shared: Vec<Bottom> = scene.shared.iter().map(|r| Bottom::new(d, scene.tris.get(r.clone())?)).collect::<Option<_>>()?;
+
+        const HERE: [f32; 12] = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+        let mut instances: Vec<_> = own.iter().map(|b| wgpu::TlasInstance::new(&b.blas, HERE, 0, 0xff)).collect();
+        for (k, (block, rows)) in (1u32..).zip(&scene.copies) {
+            let mut transform = HERE;
+            transform.iter_mut().zip(rows.iter().flatten()).for_each(|(t, v)| *t = *v);
+            instances.push(wgpu::TlasInstance::new(&shared.get(*block)?.blas, transform, k, 0xff));
+        }
         let mut tlas = d.create_tlas(&wgpu::CreateTlasDescriptor {
             label: Some("pt rq tlas"),
-            max_instances: 1,
+            max_instances: u32::try_from(instances.len()).ok()?,
             flags: wgpu::AccelerationStructureFlags::PREFER_FAST_TRACE,
             update_mode: wgpu::AccelerationStructureUpdateMode::Build,
         });
-        *tlas.get_mut_single(0)? = Some(wgpu::TlasInstance::new(&blas, [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0], 0, 0xff));
+        for (i, instance) in instances.into_iter().enumerate() {
+            *tlas.get_mut_single(i)? = Some(instance);
+        }
 
-        let entry = wgpu::BlasBuildEntry {
-            blas: &blas,
-            geometry: wgpu::BlasGeometries::TriangleGeometries(
-                sizes
-                    .iter()
-                    .zip([0, vertex_count])
-                    .map(|(size, first_vertex)| wgpu::BlasTriangleGeometry {
-                        size,
-                        vertex_buffer: &vertex_buffer,
-                        first_vertex,
-                        vertex_stride: 12,
-                        index_buffer: None,
-                        first_index: None,
-                        transform_buffer: None,
-                        transform_buffer_offset: None,
-                    })
-                    .collect(),
-            ),
-        };
+        let bottoms: Vec<Bottom> = own.into_iter().chain(shared).collect();
+        let entries: Vec<_> = bottoms.iter().map(Bottom::entry).collect();
         let mut enc = d.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("pt rq build") });
-        enc.build_acceleration_structures([&entry], [&tlas]);
+        enc.build_acceleration_structures(&entries, [&tlas]);
         gpu.queue.submit([enc.finish()]);
-
-        Some(RqBuild { tlas, blas, vertex_buffer })
+        drop(entries);
+        Some(RqBuild { tlas, kept: bottoms.into_iter().map(|b| (b.blas, b.corners)).collect() })
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::scene_gpu::GpuTri;
     use super::*;
     use crate::gputest::shared_compute;
 

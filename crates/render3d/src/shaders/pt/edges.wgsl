@@ -1,5 +1,5 @@
 // Path tracer (phase 22): edge rounding. pt_round_edge bends the shading normal near an edge of
-// triangle `tri` at world point p toward the neighbouring face, so a sharp edge catches a highlight.
+// triangle `tri` (the one being shaded) at world point p toward the neighbouring face, so a sharp edge catches a highlight.
 // Called in path_radiance right after pt_shading_normal.
 
 fn oct_decode_dir(word: u32) -> vec3<f32> {
@@ -26,7 +26,7 @@ fn pt_round_edge(tri: u32, n: vec3<f32>, p: vec3<f32>) -> vec3<f32> {
     if ((frame.photo.x & PHOTO_EDGES) == 0u) {
         return n;
     }
-    let t = tris[tri];
+    let t = pt_face;
     var radius = frame.photo_f.x;
     if (radius < 0.0) {
         radius = materials[t.material].edge_radius;
@@ -63,7 +63,7 @@ fn pt_round_edge(tri: u32, n: vec3<f32>, p: vec3<f32>) -> vec3<f32> {
         let t0 = clamp(d / radius, 0.0, 1.0);
         let edge_t = smoothstep(0.0, 1.0, t0);
         let n_face = n;
-        let n_nei = oct_decode_dir(entry & 0x7fffffffu);
+        let n_nei = copy_normal(pt_copy, oct_decode_dir(entry & 0x7fffffffu));
         let bis = normalize(n_face + n_nei);
         let bent = normalize(mix(bis, n_face, edge_t));
         let w = 1.0 - edge_t;

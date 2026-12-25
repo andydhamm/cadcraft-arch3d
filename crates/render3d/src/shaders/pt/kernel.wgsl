@@ -198,7 +198,7 @@ fn aux_normal(layer: u32, uv: vec2<f32>) -> vec3<f32> {
     return mix(a, b, w.y);
 }
 
-// [p19-normal-maps-render] The shading normal at barycentrics (u, v) of triangle `tri`; `n` is the
+// [p19-normal-maps-render] The shading normal at barycentrics (u, v) of triangle `tri`, the one being shaded; `n` is the
 // geometric normal facing the ray. A triangle with a normal map (`Tri._pad` = its UVs' offset in the
 // aux buffer + 1; the map is a layer of `map_data`, or its material's `_pad` = a map of the aux
 // buffer + 1) gets the UVs interpolated, a tangent frame from the edges and the UV deltas (the same
@@ -208,7 +208,7 @@ fn pt_shading_normal(tri: u32, n: vec3<f32>, u: f32, v: f32) -> vec3<f32> {
     if ((frame.flags & FRAME_NORMAL_MAPS) == 0u) {
         return n;
     }
-    let t = tris[tri];
+    let t = pt_face;
     if (t._pad == 0u || t._pad + 5u > arrayLength(&ies)) {
         return n;
     }
@@ -304,7 +304,9 @@ fn path_radiance(o_in: vec3<f32>, d_in: vec3<f32>, start_depth: u32, mode_in: u3
         }
         width = width + spread * h.t;
         pt_cone = width;
-        let tri = tris[h.tri];
+        pt_face = standing_tri(h.tri, h.copy);
+        pt_copy = h.copy;
+        let tri = pt_face;
         var n = tri.n;
         if (dot(n, d) > 0.0) {
             n = -n;
@@ -312,7 +314,7 @@ fn path_radiance(o_in: vec3<f32>, d_in: vec3<f32>, start_depth: u32, mode_in: u3
         n = pt_shading_normal(h.tri, n, h.u, h.v);
         let p = o + d * h.t;
         n = pt_round_edge(h.tri, n, p);
-        let m = pt_vary(pt_textured(materials[tri.material], h.tri, h.u, h.v), p);
+        let m = pt_vary(pt_textured(materials[tri.material], h.u, h.v), p);
         if (depth == 0u) {
             res.albedo = m.albedo;
             res.normal = n;

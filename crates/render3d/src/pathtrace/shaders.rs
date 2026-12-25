@@ -1,5 +1,5 @@
 //! The path tracer's WGSL and compute pipelines (phase 11). The kernel module is
-//! `pt/common.wgsl` + `traverse` + `bsdf` + `lights` + `kernel` (one module, entry points
+//! `pt/common.wgsl` + `copies` + `maps` + `traverse` + `bsdf` + `lights` + `kernel` (one module, entry points
 //! `trace_main`, `irradiance_main`, `traverse_test_main`); `resolve` and `denoise` are modules of
 //! their own. [`PtPipelines::new`] builds every pipeline against explicit bind-group layouts, with
 //! the device's pipeline cache when there is one, and reports WGSL validation errors as `Err`.
@@ -8,6 +8,7 @@ use super::device::ComputeGpu;
 
 pub const COMMON_WGSL: &str = include_str!("../shaders/pt/common.wgsl");
 pub const MAPS_WGSL: &str = include_str!("../shaders/pt/maps.wgsl");
+pub const COPIES_WGSL: &str = include_str!("../shaders/pt/copies.wgsl");
 pub const TRAVERSE_WGSL: &str = include_str!("../shaders/pt/traverse.wgsl");
 pub const BSDF_WGSL: &str = include_str!("../shaders/pt/bsdf.wgsl");
 pub const LIGHTS_WGSL: &str = include_str!("../shaders/pt/lights.wgsl");
@@ -34,6 +35,7 @@ pub fn kernel_source() -> String {
     let spec = super::spec_albedo::spec_albedo_wgsl();
     [
         COMMON_WGSL,
+        COPIES_WGSL,
         MAPS_WGSL,
         TRAVERSE_WGSL,
         spec.as_str(),
@@ -58,6 +60,7 @@ pub fn rq_kernel_source() -> String {
     [
         directives.join("\n").as_str(),
         COMMON_WGSL,
+        COPIES_WGSL,
         MAPS_WGSL,
         traversal.as_str(),
         spec.as_str(),

@@ -127,3 +127,135 @@ fn shared_copies_look_like_their_own_in_a_final_still() {
     let (share, most) = differing(&still(usize::MAX), &still(1), 2);
     assert!(share < 0.002, "{share} of the pixels differ, by {most} at most");
 }
+
+mod path {
+    use super::{differing, garden, garden_camera};
+    use crate::gputest::{shared_compute, shared_compute_rq};
+    use crate::light::Light;
+    use crate::lit_frame::Lighting;
+    use crate::pathtrace::maps::MapPlan;
+    use crate::pathtrace::scene_gpu::{GpuFrame, GpuProbe, GpuScene, build_with};
+    use crate::pathtrace::tracer::{run_entry, run_entry_rq, upload_scene};
+    use crate::pathtrace::{ComputeGpu, PathOptions, PathStatus, PathTracer};
+    use crate::types::Scene3d;
+    use cadcraft_arch3d::copies::{Copies, off_by};
+
+    /// Rays from all around the garden into it, a few along its axes.
+    fn rays() -> Vec<GpuProbe> {
+        let mut out = Vec::new();
+        for k in 0..2000u32 {
+            let (turn, up) = (k as f32 * 2.399_963, (k % 41) as f32 / 20.0 - 0.6);
+            let point = [6.0 * turn.cos(), 0.8 + 6.0 * turn.sin(), 1.0 + 2.0 * up];
+            let to = [(k % 23) as f32 * 0.2 - 2.2, (k % 11) as f32 * 0.16, (k % 7) as f32 * 0.2];
+            let d = [0, 1, 2].map(|i| to[i] - point[i]);
+            let len = d.iter().map(|v| v * v).sum::<f32>().sqrt();
+            out.push(GpuProbe { point, normal: d.map(|v| v / len), ..Default::default() });
+        }
+        for x in 0..12 {
+            out.push(GpuProbe { point: [x as f32 * 0.4 - 2.2, 0.0, 5.0], normal: [0.0, 0.0, -1.0], ..Default::default() });
+            out.push(GpuProbe { point: [x as f32 * 0.4 - 2.2, -5.0, 0.7], normal: [0.0, 1.0, 0.0], ..Default::default() });
+        }
+        out
+    }
+
+    /// The scene with every copy's triangles and with them held once.
+    fn both(scene: &Scene3d) -> (GpuScene, GpuScene) {
+        let build = |worth| build_with(scene, true, None, &MapPlan::default(), &Copies::of(scene, worth));
+        (build(usize::MAX), build(1))
+    }
+
+    /// The rays `hits` (distance, or below 0) answers otherwise than the plain tree does.
+    fn unlike(own: &GpuScene, hits: &[f32]) -> usize {
+        let near = 4.0 * off_by(6.0) as f32;
+        let agree = |(ray, t): (&GpuProbe, &f32)| match own.trace_cpu(ray.point, ray.normal, f32::MAX) {
+            // A grazed leaf lies nearly along the ray: a small step across it is a long one along.
+            Some(h) => (h.t - t).abs() <= near * 50.0,
+            None => *t < 0.0,
+        };
+        rays().iter().zip(hits).filter(|p| !agree(*p)).count()
+    }
+
+    #[test]
+    fn a_ray_strikes_a_shared_copy_where_it_strikes_its_own() {
+        let scene = garden(60);
+        let (own, shared) = both(&scene);
+        assert_eq!((own.copies.len(), own.shared.len()), (0, 0));
+        assert_eq!((shared.copies.len(), shared.shared.len()), (10, 1));
+        // Two of the triangles are the ground's.
+        assert_eq!(own.tris.len() - 2, 10 * (shared.tris.len() - 2));
+        assert_eq!(shared.shared[0], 2..shared.tris.len());
+        let hits: Vec<_> = rays().iter().map(|r| shared.trace_cpu(r.point, r.normal, f32::MAX)).collect();
+        let t: Vec<f32> = hits.iter().map(|h| h.map_or(-1.0, |h| h.t)).collect();
+        assert!(hits.iter().flatten().filter(|h| h.copy > 0).count() > 500);
+        assert!(unlike(&own, &t) <= 2, "{} rays of {} strike elsewhere", unlike(&own, &t), t.len());
+        // Every copy is struck, and what is struck has the copy's own material.
+        for k in 1..=10u32 {
+            assert!(hits.iter().flatten().any(|h| h.copy == k), "copy {k}");
+        }
+        for (ray, h) in rays().iter().zip(&hits).filter_map(|(r, h)| Some((r, (*h)?))).filter(|(_, h)| h.copy > 0) {
+            let Some(plain) = own.trace_cpu(ray.point, ray.normal, f32::MAX).filter(|p| (p.t - h.t).abs() < 1e-5) else { continue };
+            let base = shared.nodes[shared.nodes.len() - 4 * h.copy as usize + 3].count;
+            assert_eq!(own.tris[plain.tri as usize].material, base + shared.tris[h.tri as usize].material);
+        }
+    }
+
+    fn traced(gpu: &ComputeGpu, scene: &GpuScene, rq: bool) -> Vec<f32> {
+        let (rays, buffers) = (rays(), upload_scene(gpu, scene));
+        let frame = GpuFrame { probe_count: rays.len() as u32, ..Default::default() };
+        let run = if rq {
+            run_entry_rq(gpu, scene, &buffers, "traverse_test_main", &frame, &rays)
+        } else {
+            run_entry(gpu, &buffers, "traverse_test_main", &frame, &rays)
+        };
+        run.unwrap().iter().map(|h| h[0]).collect()
+    }
+
+    #[test]
+    fn both_kernels_strike_shared_copies_where_the_cpu_does() {
+        let scene = garden(60);
+        let (own, shared) = both(&scene);
+        if let Some(gpu) = shared_compute() {
+            let got = unlike(&own, &traced(&gpu, &shared, false));
+            assert!(got <= 2, "{got} rays strike elsewhere");
+        }
+        if let Some(gpu) = shared_compute_rq().filter(|g| g.ray_query) {
+            for s in [&own, &shared] {
+                let got = unlike(&own, &traced(&gpu, s, true));
+                assert!(got <= 6, "{got} ray queries strike elsewhere");
+            }
+        } else {
+            eprintln!("SKIP: no ray queries on this device");
+        }
+    }
+
+    fn still(gpu: &ComputeGpu, scene: &Scene3d, opts: &PathOptions) -> Vec<u8> {
+        let light = Light { dir: [0.4, -0.5, 0.77], ..Light::DEFAULT };
+        let lighting = Lighting { sun: Some(light), ..Default::default() };
+        let mut t = PathTracer::new(gpu, scene, &garden_camera(), &lighting, true, (96, 72), opts, None).unwrap();
+        loop {
+            match t.step(gpu) {
+                PathStatus::Running { .. } => {}
+                PathStatus::Done { rgba, .. } => return rgba,
+                other => panic!("{other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_path_traced_still_of_shared_copies_is_the_one_of_their_own() {
+        let scene = garden(40);
+        for rt in [false, true] {
+            let Some(gpu) = (if rt { shared_compute_rq().filter(|g| g.ray_query) } else { shared_compute() }) else { continue };
+            for edges in [cadcraft_doc::arch::EdgeMode::Off, cadcraft_doc::arch::EdgeMode::Radius(0.02)] {
+                let opts = PathOptions { spp: 16, bounces: 2, denoise: false, rt, edges, ..Default::default() };
+                let own = still(&gpu, &scene, &PathOptions { worth_sharing: usize::MAX, ..opts.clone() });
+                let shared = still(&gpu, &scene, &PathOptions { worth_sharing: 1, ..opts });
+                let (share, most) = differing(&own, &shared, 2);
+                eprintln!("rt {rt} {edges:?}: {share:.4} of the pixels differ, by {most} at most");
+                assert!(share < 0.05, "rt {rt} {edges:?}: {share} of the pixels differ, by {most} at most");
+                let mean = |p: &[u8]| p.chunks_exact(4).map(|c| c[..3].iter().map(|v| f64::from(*v)).sum::<f64>()).sum::<f64>() / p.len() as f64;
+                assert!((mean(&own) - mean(&shared)).abs() < 0.1, "{} {}", mean(&own), mean(&shared));
+            }
+        }
+    }
+}

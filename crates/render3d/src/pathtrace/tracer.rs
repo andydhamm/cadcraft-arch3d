@@ -10,7 +10,7 @@ use super::passes::{Card, ImageTile, Passes};
 use super::rt::RqBuild;
 use super::scene_gpu::{
     FRAME_CLIP, FRAME_FURNACE, FRAME_GROUND, FRAME_MOON, FRAME_SKY, FRAME_SUN, FRAME_SUN_NO_SHADOW, GpuFrame, GpuProbe, GpuScene, PHOTO_ADAPTIVE,
-    PHOTO_CLAMP, build_gpu_scene, build_mapped_scene,
+    PHOTO_CLAMP, build_with,
 };
 use super::shaders::{PtPipelines, RqPtPipelines};
 use super::{DAY_EXPOSURE, Exposure, MAX_SNAPSHOTS, MAX_SPP, SKY_HORIZON_NITS, SKY_ZENITH_NITS};
@@ -20,6 +20,7 @@ use crate::faults::{Filled, Watch, lost};
 use crate::lit_frame::Lighting;
 use crate::types::Scene3d;
 use bytemuck::Pod;
+use cadcraft_arch3d::copies::Copies;
 use cadcraft_doc::arch::ImageRgba;
 use cadcraft_doc::arch::backdrop::{Backdrop, Projection};
 use std::collections::BTreeMap;
@@ -233,10 +234,11 @@ impl PathTracer {
             }
         }
 
-        super::scene_gpu::fits(scene, &gpu.device.limits())?;
+        let copies = Copies::of(scene, opts.worth_sharing);
+        super::scene_gpu::fits(scene, &copies, &gpu.device.limits())?;
         let [images, sky] = MapBudget::of(gpu).shared(lighting.environment.is_some());
         let MappedScene { gpu: mut gpu_scene, mut maps, edge: texture_edge, note: texture_note } =
-            MappedScene::build(gpu, scene, ground, opts.furnace, images);
+            MappedScene::build(gpu, scene, ground, opts.furnace, images, &copies);
         let mut material_flags = 0;
         if opts.furnace.is_none() {
             let names = super::scene_gpu::material_names(scene, ground);
@@ -1101,10 +1103,11 @@ fn irradiance_at(
         return Err("spp must be at least 1".into());
     }
 
-    super::scene_gpu::fits(scene, &gpu.device.limits())?;
+    let copies = Copies::of(scene, opts.worth_sharing);
+    super::scene_gpu::fits(scene, &copies, &gpu.device.limits())?;
     // Light at a point needs no fine detail: small images keep the colour of the bounce and the holes.
     let budget = MapBudget::of(gpu).at_most(PROBE_TEXTURE_EDGE);
-    let MappedScene { gpu: mut gpu_scene, maps, .. } = MappedScene::build(gpu, scene, ground, opts.furnace, budget);
+    let MappedScene { gpu: mut gpu_scene, maps, .. } = MappedScene::build(gpu, scene, ground, opts.furnace, budget, &copies);
     if opts.furnace.is_none() {
         if let Some(a) = lambert_albedo(lighting, opts) {
             super::scene_gpu::apply_lambert(&mut gpu_scene, a);
@@ -1263,10 +1266,11 @@ pub(super) struct MappedScene {
 }
 
 impl MappedScene {
-    /// Build `scene` ([`build_gpu_scene`]) with its images. A furnace has none; images the device has
+    /// Build `scene` ([`build_with`]) with its images, the geometry of `copies` held once. A furnace has none; images the device has
     /// no room for leave their materials' mean colour, roughness and metalness.
-    pub fn build(gpu: &ComputeGpu, scene: &Scene3d, ground: bool, furnace: Option<super::Furnace>, budget: MapBudget) -> Self {
-        let bare = |note| MappedScene { gpu: build_gpu_scene(scene, ground, furnace), maps: MapTextures::none(gpu), edge: 0, note };
+    pub fn build(gpu: &ComputeGpu, scene: &Scene3d, ground: bool, furnace: Option<super::Furnace>, budget: MapBudget, copies: &Copies) -> Self {
+        let bare =
+            |note| MappedScene { gpu: build_with(scene, ground, furnace, &MapPlan::default(), copies), maps: MapTextures::none(gpu), edge: 0, note };
         if furnace.is_some() {
             return bare(None);
         }
@@ -1274,7 +1278,7 @@ impl MappedScene {
         if plan.is_empty() {
             return bare(plan.note());
         }
-        let mapped = build_mapped_scene(scene, ground, &plan);
+        let mapped = build_with(scene, ground, None, &plan, copies);
         if mapped.tex[3] == 0 && !mapped.tris.is_empty() {
             return bare(Some("the scene has too many textured triangles: its material images are drawn as their mean".into()));
         }
