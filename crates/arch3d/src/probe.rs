@@ -70,6 +70,15 @@ pub fn part_of(mesh: &Mesh) -> &'static str {
     if let Some(key) = m.strip_prefix("paint:") {
         return Surface::parse(key).map_or("wall", |s| unpainted_part(&s));
     }
+    // Framing shown in place of a finish belongs to what it frames.
+    if let Some(rest) = m.strip_prefix("frame-") {
+        return match rest.split(':').next().unwrap_or(rest) {
+            "joist" => "joist",
+            "rim" => "rim",
+            "rafter" | "ridge" | "hip" | "valley" | "purlin" => "roof",
+            _ => "wall",
+        };
+    }
     // Phase 31: sash, mullion, seat, headboard and bay roof meshes of an opening.
     if let Some(part) = opening_extra_part(&m) {
         return part;

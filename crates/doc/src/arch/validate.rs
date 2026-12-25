@@ -62,6 +62,10 @@ impl ArchModel {
 
     /// Trim, panelling and ceiling beams with unusable numbers, dropped from the object they are on.
     fn repair_trim(&mut self, messages: &mut Vec<String>) {
+        if let Some(Err(e)) = self.frame.as_ref().map(super::FrameSettings::check) {
+            self.frame = None;
+            messages.push(format!("framing settings dropped: {e}"));
+        }
         let mut drop = |label: String, what: &str, e: String| messages.push(format!("{label}: {what} dropped: {e}"));
         for w in &mut self.walls {
             if let Some(Err(e)) = w.trim.as_ref().map(WallTrim::check) {

@@ -19,6 +19,7 @@ pub mod dormer;
 pub mod electrical;
 pub mod finish;
 pub mod foundation;
+pub mod frame;
 pub mod framing;
 pub mod furnishing;
 pub mod hardware;
@@ -50,6 +51,7 @@ pub use dormer::*;
 pub use electrical::*;
 pub use finish::*;
 pub use foundation::*;
+pub use frame::*;
 pub use framing::*;
 pub use furnishing::*;
 pub use hardware::*;
@@ -2272,6 +2274,9 @@ pub struct ArchModel {
     pub dormers: Vec<Dormer>,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub next_dormer_id: u32,
+    /// The framing shown in place of the finish, and where.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame: Option<FrameSettings>,
     // Phase 18: countertops, backsplashes and molding lines, skipped when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub countertops: Vec<Countertop>,
@@ -2361,6 +2366,7 @@ impl Default for ArchModel {
             next_beam_id: 0,
             dormers: Vec::new(),
             next_dormer_id: 0,
+            frame: None,
             countertops: Vec::new(),
             next_countertop_id: 0,
             backsplashes: Vec::new(),
@@ -2495,6 +2501,7 @@ impl ArchModel {
             && self.posts.is_empty()
             && self.beams.is_empty()
             && self.dormers.is_empty()
+            && self.frame.is_none()
             && self.countertops.is_empty()
             && self.backsplashes.is_empty()
             && self.molding_lines.is_empty()

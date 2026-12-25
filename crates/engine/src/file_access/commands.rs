@@ -201,6 +201,7 @@ pub const NO_FILES: &[&str] = &[
     "room.beams",
     "room.wainscot",
     "opening.trim",
+    "framing",
     "wall.trim",
     "room.delete",
     "schedule",

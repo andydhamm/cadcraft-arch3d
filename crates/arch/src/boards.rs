@@ -20,6 +20,8 @@ pub struct Board {
     pub along: Vec2,
     /// How far its face draws in on all four sides from its back; 0 for a square board.
     pub bevel: f64,
+    /// The planes its foot and its top lie in, z = a x + b y + c, when they are not level at `z`.
+    pub tilt: Option<[[f64; 3]; 2]>,
     pub material: Option<String>,
 }
 
@@ -102,7 +104,7 @@ impl Face {
             ring.reverse();
             ring.rotate_left(2);
         }
-        Board { part, ring, z: (r.z0, r.z1), along: dir, bevel: 0.0, material: material.clone() }
+        Board { part, ring, z: (r.z0, r.z1), along: dir, material: material.clone(), ..Default::default() }
     }
 
     /// [`Face::board`] with its grain running up.

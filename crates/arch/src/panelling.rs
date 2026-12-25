@@ -165,18 +165,23 @@ pub fn flat_height(model: &ArchModel, room: &Room) -> Option<f64> {
     top.is_finite().then_some(top)
 }
 
-/// The way the main beams run: as set, else across the short way of the longest wall's rectangle.
+/// The way the main beams run: as set, else across the room's short way.
 fn beam_direction(ring: &[Vec2], c: &CeilingBeams) -> Vec2 {
     if let Some(d) = c.direction {
         return Vec2::from_angle(d.to_radians());
     }
+    short_way(ring)
+}
+
+/// The direction across the short way of `ring`, square to its longest edge or along it.
+pub(crate) fn short_way(ring: &[Vec2]) -> Vec2 {
     let edges = ring.iter().zip(ring.iter().cycle().skip(1)).map(|(a, b)| *b - *a);
     let long = edges.max_by(|a, b| a.len().total_cmp(&b.len())).unwrap_or(Vec2::X).normalized();
     let size = |d: Vec2| extent(ring, d).1 - extent(ring, d).0;
     if size(long) > size(long.perp()) { long.perp() } else { long }
 }
 
-fn extent(ring: &[Vec2], d: Vec2) -> (f64, f64) {
+pub(crate) fn extent(ring: &[Vec2], d: Vec2) -> (f64, f64) {
     ring.iter().map(|p| p.dot(d)).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), s| (a.min(s), b.max(s)))
 }
 
@@ -209,7 +214,7 @@ fn crossings(rings: &[Vec<Vec2>], o: Vec2, d: Vec2, border: f64) -> Vec<(f64, f6
 
 /// The strip of `width` along `d` round the line through `mid`, inside the room and `border` clear
 /// of its walls: one ring per stretch, its ends cut to the walls' slant.
-fn strips(rings: &[Vec<Vec2>], d: Vec2, mid: Vec2, width: f64, border: f64) -> Vec<Vec<Vec2>> {
+pub(crate) fn strips(rings: &[Vec<Vec2>], d: Vec2, mid: Vec2, width: f64, border: f64) -> Vec<Vec<Vec2>> {
     let n = d.perp();
     // Just inside the strip, so a wall along its very edge counts as beside it.
     let half = width / 2.0;
@@ -221,7 +226,14 @@ fn strips(rings: &[Vec<Vec2>], d: Vec2, mid: Vec2, width: f64, border: f64) -> V
     let at = |s: f64, u: f64| mid + n * (s * half) + d * u;
     let mut out = Vec::new();
     for (r, l) in right.chunks_exact(2).zip(left.chunks_exact(2)) {
-        let (r0, r1, l0, l1) = (r[0].0 + r[0].1, r[1].0 - r[1].1, l[0].0 + l[0].1, l[1].0 - l[1].1);
+        let (mut r0, mut r1, mut l0, mut l1) = (r[0].0 + r[0].1, r[1].0 - r[1].1, l[0].0 + l[0].1, l[1].0 - l[1].1);
+        // The sides end on two walls round a corner: the strip stops square at the nearer one.
+        if (r0 - l0).abs() > 4.0 * width {
+            (r0, l0) = (r0.max(l0), r0.max(l0));
+        }
+        if (r1 - l1).abs() > 4.0 * width {
+            (r1, l1) = (r1.min(l1), r1.min(l1));
+        }
         if r1 - r0 > 1e-3 && l1 - l0 > 1e-3 {
             out.push(vec![at(-1.0, r0), at(-1.0, r1), at(1.0, l1), at(1.0, l0)]);
         }

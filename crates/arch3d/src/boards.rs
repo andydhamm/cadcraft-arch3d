@@ -11,6 +11,7 @@ use cadcraft_doc::arch::{ArchId, ArchModel, MaterialRef};
 use cadcraft_geom::Vec2;
 
 use crate::mesh::Mesh;
+use crate::planar::{PlaneZ, push_between};
 use crate::timber::{along_axis, push_stack};
 use crate::{MaterialDef, Scene3d};
 
@@ -46,10 +47,14 @@ pub(crate) struct BoardsIn {
 pub(crate) fn inputs(model: &ArchModel) -> Vec<(ArchId, BoardsIn)> {
     let mut out = Vec::new();
     for (id, boards) in cadcraft_arch::wall_trim::wall_boards(model) {
+        // A wall that shows its studs has no face to trim.
+        if model.wall(id).is_some_and(|w| cadcraft_arch::frame::of_wall(model, w).is_some()) {
+            continue;
+        }
         let level = model.wall(id).map_or(0.0, |w| crate::level_for(model, w.base_level).elevation);
         out.push((id, BoardsIn { base: "wall-trim", object: id, level, boards, ..Default::default() }));
     }
-    for room in &model.rooms {
+    for room in model.rooms.iter().filter(|r| cadcraft_arch::frame::of_room(model, r).is_none()) {
         let level = || crate::level_for(model, room.level).elevation;
         if room.wainscot.is_some() {
             let boards = cadcraft_arch::panelling::wainscot_boards(model, room);
@@ -96,14 +101,25 @@ pub(crate) fn meshes(i: &BoardsIn) -> Vec<Mesh> {
         .collect()
 }
 
+/// The framing members `boards` of the wall, room or roof `object`, whose level stands at `level`.
+pub(crate) fn frame_meshes(object: ArchId, level: f64, boards: &[Board]) -> Vec<Mesh> {
+    meshes(&BoardsIn { base: "frame", object, level, boards: boards.to_vec(), ..Default::default() })
+}
+
 fn board(b: &Board, object: ArchId) -> Mesh {
     let mut mesh = Mesh::new("", object);
-    if b.bevel > 0.0 {
+    let mut rise = 0.0;
+    if let Some([foot, top]) = b.tilt {
+        let plane = |[a, b, c]: [f64; 3]| PlaneZ::new(a, b, c);
+        push_between(&mut mesh, &b.ring, &[], plane(foot), plane(top));
+        rise = top[0] * b.along.x + top[1] * b.along.y;
+    } else if b.bevel > 0.0 {
         push_field(&mut mesh, b);
     } else {
         push_stack(&mut mesh, &[(b.ring.clone(), b.z.0), (b.ring.clone(), b.z.1)], false, false);
     }
-    along_axis(&mut mesh, if b.along == Vec2::ZERO { [0.0, 0.0, 1.0] } else { [b.along.x, b.along.y, 0.0] });
+    let long = rise.hypot(1.0);
+    along_axis(&mut mesh, if b.along == Vec2::ZERO { [0.0, 0.0, 1.0] } else { [b.along.x / long, b.along.y / long, rise / long] });
     mesh
 }
 
@@ -147,7 +163,7 @@ fn push_quad(mesh: &mut Mesh, c: [[f64; 3]; 4]) {
 }
 
 /// What the names of the parts with materials of their own start with.
-const OURS: [&str; 8] = ["column", "girder", "wall-trim", "wainscot", "ceiling-beam", "window-trim", "door-trim", "garage-trim"];
+const OURS: [&str; 9] = ["column", "girder", "frame-", "wall-trim", "wainscot", "ceiling-beam", "window-trim", "door-trim", "garage-trim"];
 
 /// The look of a part with no material of its own; `None` for the timber parts, which the renderers
 /// know by name.
@@ -156,6 +172,7 @@ fn plain_def(base: &str) -> Option<MaterialDef> {
         "column-pier" | "wall-trim-base" => ([0.32, 0.29, 0.26, 1.0], 0.9),
         "column-cap" | "wall-trim-cap" => ([0.5, 0.49, 0.46, 1.0], 0.9),
         b if b.starts_with("column") || b.starts_with("girder") => return None,
+        b if b.starts_with("frame-") => ([0.62, 0.42, 0.22, 1.0], 0.7),
         b if b.starts_with("ceiling-beam") => ([0.46, 0.26, 0.12, 1.0], 0.6),
         _ => ([0.84, 0.83, 0.79, 1.0], 0.5),
     };
@@ -227,6 +244,58 @@ mod tests {
         let base: f64 = ours.iter().filter(|m| m.material.starts_with("wall-trim-base")).map(|m| volume(m)).sum();
         let ring = (5.4 + 0.16) * (4.4 + 0.16) - 5.4 * 4.4;
         assert!((base - ring * 0.84).abs() < 1e-4, "{base}");
+    }
+
+    /// The house with a gable roof on it, its framing shown.
+    fn framed() -> ArchModel {
+        let mut m = house();
+        m.walls[1].roof_directive = cadcraft_doc::arch::RoofDirective::Gable;
+        m.walls[3].roof_directive = cadcraft_doc::arch::RoofDirective::Gable;
+        m.push_opening(cadcraft_doc::arch::Opening { offset: 2.5, ..Default::default() });
+        let roof = cadcraft_arch::roof::build_roof(&m, 0, &Default::default()).expect("a roof");
+        m.roofs.push(roof);
+        m.frame = Some(cadcraft_doc::arch::FrameSettings { whole: true, ..Default::default() });
+        m
+    }
+
+    #[test]
+    fn framing_takes_the_place_of_the_finish_and_every_member_is_a_closed_solid() {
+        let m = framed();
+        let scene = Scene3d::build(&m);
+        let frame: Vec<&Mesh> = scene.meshes.iter().filter(|m| m.material.starts_with("frame-")).collect();
+        for m in &frame {
+            assert!(m.is_manifold() && normals_agree(m) && volume(m) > 0.0, "{}", m.material);
+        }
+        let kind = |name: &str| frame.iter().find(|m| m.material == name).map(|m| crate::object_key(m).kind);
+        use crate::ObjectKind::{Roof, Room, Wall};
+        for (name, want) in [("frame-stud", Wall), ("frame-header", Wall), ("frame-joist", Room), ("frame-rafter", Roof), ("frame-ridge", Roof)] {
+            assert_eq!(kind(name), Some(want), "{name}");
+        }
+        let finish = |m: &&Mesh| ["wall", "floor", "roof", "wainscot", "ceiling"].iter().any(|p| m.material.starts_with(p));
+        assert_eq!(scene.meshes.iter().find(finish).map(|m| m.material.as_str()), None);
+        assert!(scene.meshes.iter().any(|m| m.material.starts_with("door-")), "the door stays");
+        // The gable studs go up under the roof; the rafters lie inside its thickness.
+        let top = |name: &str| frame.iter().filter(|m| m.material == name).map(|m| m.bounds().max[2]).fold(0.0, f64::max);
+        assert!(top("frame-stud") > 2.6 && top("frame-stud") < top("frame-rafter"), "{} {}", top("frame-stud"), top("frame-rafter"));
+        let bare = Scene3d::build(&ArchModel { frame: None, ..m.clone() });
+        let roof = bare.meshes.iter().filter(|m| m.material.starts_with("roof")).map(|m| m.bounds().max[2]).fold(0.0, f64::max);
+        assert!(top("frame-rafter") <= roof + 1e-4, "{} {roof}", top("frame-rafter"));
+    }
+
+    #[test]
+    fn one_area_shows_one_roof_slope_and_the_cache_follows_the_switch() {
+        let mut m = framed();
+        let mut cache = SceneCache::new(&m).0;
+        let ring = [(-2.0, -2.0), (8.0, -2.0), (8.0, 1.5), (-2.0, 1.5)].map(|(x, y)| Vec2::new(x, y)).to_vec();
+        let area = cadcraft_doc::arch::FrameArea { ring, ..Default::default() };
+        m.frame = Some(cadcraft_doc::arch::FrameSettings { areas: vec![area], walls: false, floors: false, ..Default::default() });
+        cache.update(&m);
+        assert_eq!(cache.scene().digest(), Scene3d::build(&m).digest());
+        let count = |p: &str| cache.scene().meshes.iter().filter(|m| m.material.starts_with(p)).count();
+        assert_eq!((count("roof"), count("frame-rafter"), count("frame-stud")), (1, 1, 0), "one slope is open, the other covered");
+        m.frame = None;
+        cache.update(&m);
+        assert_eq!(cache.scene().digest(), Scene3d::build(&m).digest());
     }
 
     #[test]

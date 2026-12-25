@@ -56,6 +56,10 @@ pub(super) fn emit(ctx: &mut Ctx) {
             let name = format!("roof-r{n}-{}", mesh.material.trim_start_matches("fascia-"));
             parts.push(part(ctx, "IfcMember", &format!("rooftrim/{n}/{i}"), &name, slot, z0, &[mesh], "NOTDEFINED"));
         }
+        for (i, mesh) in ctx.pieces.get("roofframe", id).to_vec().into_iter().enumerate() {
+            let name = crate::glb::board_name(&mesh.material, id).unwrap_or_default();
+            parts.push(part(ctx, "IfcMember", &format!("roofframe/{n}/{i}"), &name, slot, z0, &[mesh], super::boards::member_type(&mesh.material)));
+        }
         ctx.rel("IfcRelAggregates", &format!("rel/aggregates/roof/{n}"), vec![P::Ref(roof), P::refs(&parts)]);
     }
     dormers(ctx);

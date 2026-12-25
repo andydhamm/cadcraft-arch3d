@@ -1,20 +1,39 @@
-//! The trim of walls, the panelling of rooms and the beams under ceilings.
+//! The trim of walls, the panelling of rooms, the beams under ceilings and the framing of walls and
+//! floors.
 
 use super::Ctx;
 use crate::step::P;
 
 /// Per mesh of a wall's trim or a room's wainscot one `IfcCovering` (`.CLADDING.`), per mesh of a
-/// room's ceiling beams one `IfcBeam`, each named as in glTF and placed in its object's storey.
+/// room's ceiling beams one `IfcBeam`, per kind of framing member of a wall or a floor one
+/// `IfcMember`, each named as in glTF and placed in its object's storey.
 pub(super) fn emit(ctx: &mut Ctx) {
-    let walls = ctx.model.walls.iter().map(|w| ("walltrim", w.id, w.base_level));
-    let rooms = ctx.model.rooms.iter().flat_map(|r| [("wainscot", r.id, r.level), ("ceilingbeam", r.id, r.level)]);
+    let walls = ctx.model.walls.iter().flat_map(|w| [("walltrim", w.id, w.base_level), ("wallframe", w.id, w.base_level)]);
+    let rooms = ctx.model.rooms.iter().flat_map(|r| ["wainscot", "ceilingbeam", "floorframe"].map(|k| (k, r.id, r.level)));
     for (kind, id, level) in walls.chain(rooms) {
         for (i, mesh) in ctx.pieces.get(kind, id).to_vec().into_iter().enumerate() {
             let slot = ctx.storey_for(level);
             let name = crate::glb::board_name(&mesh.material, id).unwrap_or_default();
-            let (class, ty) = if kind == "ceilingbeam" { ("IfcBeam", "BEAM") } else { ("IfcCovering", "CLADDING") };
+            let (class, ty) = match kind {
+                "ceilingbeam" => ("IfcBeam", "BEAM"),
+                "wallframe" | "floorframe" => ("IfcMember", member_type(&mesh.material)),
+                _ => ("IfcCovering", "CLADDING"),
+            };
             ctx.element(class, &format!("{kind}/{}/{i}", id.0), &name, slot, &[mesh], vec![P::Null, P::Enum(ty)]);
         }
+    }
+}
+
+/// The predefined type of the framing members in `material`.
+pub(super) fn member_type(material: &str) -> &'static str {
+    let part = material.strip_prefix("frame-").and_then(|m| m.split(':').next()).unwrap_or("");
+    match part {
+        "stud" | "trimmer" | "cripple" => "STUD",
+        "plate" => "PLATE",
+        "post" => "POST",
+        "rafter" => "RAFTER",
+        "purlin" => "PURLIN",
+        _ => "MEMBER",
     }
 }
 

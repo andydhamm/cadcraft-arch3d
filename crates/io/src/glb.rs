@@ -226,9 +226,18 @@ pub(crate) fn node_names(scene: &Scene3d) -> Vec<String> {
 }
 
 /// The node name of a board of a wall, an opening, a room or its ceiling, without its material:
-/// `wall-w0-trim-frieze`, `door-trim-left-o0`, `wainscot-r0-rail`, `ceiling-r0-beam`.
+/// `wall-w0-trim-frieze`, `door-trim-left-o0`, `wainscot-r0-rail`, `ceiling-r0-beam`,
+/// `roof-r0-frame-rafter`.
 pub(crate) fn board_name(material: &str, object: cadcraft_doc::ArchId) -> Option<String> {
     let part = material.split(':').next()?;
+    if let Some(rest) = part.strip_prefix("frame-") {
+        let of = match rest {
+            "joist" | "rim" => format!("floor-r{}", object.0),
+            "rafter" | "ridge" | "hip" | "valley" | "purlin" => format!("roof-r{}", object.0),
+            _ => format!("wall-w{}", object.0),
+        };
+        return Some(format!("{of}-frame-{rest}"));
+    }
     if let Some(rest) = part.strip_prefix("wall-trim-") {
         return Some(format!("wall-w{}-trim-{rest}", object.0));
     }

@@ -41,6 +41,7 @@ pub mod electrical;
 pub(crate) mod electrical_inspect;
 pub mod electrical_view;
 pub mod foundation;
+pub mod frame;
 pub mod framing;
 pub mod furnish;
 pub(crate) mod hardware_param;
@@ -181,6 +182,7 @@ pub fn specs() -> Vec<CommandSpec> {
     v.extend(roofstyle::specs());
     v.extend(dormer::specs());
     v.extend(trim::specs());
+    v.extend(frame::specs());
     v.extend(deck::specs());
     v.extend(library_user::specs());
     v.extend(railing::specs());

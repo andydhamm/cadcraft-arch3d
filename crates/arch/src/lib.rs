@@ -50,6 +50,7 @@ pub mod flat;
 pub mod flight_cut;
 pub mod floor;
 pub mod foundation;
+pub mod frame;
 pub mod furnishing;
 pub mod grade;
 pub mod graph;
