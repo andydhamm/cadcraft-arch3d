@@ -345,13 +345,66 @@ fn level_for_room<'a>(room: &Value, levels: &'a [Value]) -> Option<&'a Value> {
     levels.iter().find(|l| field_text(l, "name") == field_text(room, "level") || field_text(l, "index") == field_text(room, "level"))
 }
 
-fn meets_the_brief(reply: &Value) {
-    // ---- Levels ----
-    let levels: Vec<Value> = match reply.get("levels").and_then(|v| v.as_array()) {
-        Some(a) => a.iter().cloned().collect(),
-        _ => panic!("arch.inspect reply has no `levels` array"),
-    };
+/// The rows of the reply's array `key`, which must be there.
+fn rows_of(reply: &Value, key: &str) -> Vec<Value> {
+    match reply.get(key).and_then(|v| v.as_array()) {
+        Some(a) => a.to_vec(),
+        _ => panic!("arch.inspect reply has no `{key}` array"),
+    }
+}
 
+fn meets_the_brief(reply: &Value) {
+    levels_and_stairs_meet_the_brief(reply);
+    let rooms = rows_of(reply, "rooms");
+    let count = |ty: &str| rooms.iter().filter(|r| strd(r, "type", "") == ty).count();
+    for (ty, want) in [("living", 1usize), ("kitchen", 1), ("dining", 1), ("family", 1), ("bath", 2), ("bedroom", 3)] {
+        assert_eq!(count(ty), want, "expected {} `{} ` room(s), found {}", want, ty, count(ty));
+    }
+
+    let furns = rows_of(reply, "furnishings");
+    let fixs = rows_of(reply, "fixtures");
+    // Every non-closet/openBelow room must be served by at least one furnishing or fixture row.
+    for r in rooms.iter() {
+        let ry = strd(r, "type", "");
+        if ry == "closet" || ry == "openBelow" {
+            continue;
+        }
+        let rid = room_id(r);
+        let served = !rows_for(&rid, &furns).is_empty() || !rows_for(&rid, &fixs).is_empty();
+        assert!(served, "room `{}` (type `{}`) has no furnishing or fixture row", rid, ry);
+    }
+
+    kitchen_is_equipped(&rooms, &furns, &fixs);
+    baths_and_bedrooms_are_equipped(&rooms, &furns, &fixs);
+
+    // ---- Surfaces ----
+    if let Some(surf) = reply.get("surfaces").and_then(|v| v.as_array()) {
+        for r in surf.iter() {
+            let material = strd(r, "material", "");
+            assert!(!material.starts_with("default:"), "surface `{}` still has the default material `{}`", strd(r, "surface", ""), material,);
+        }
+    }
+
+    rooms_are_lit(reply, &rooms);
+
+    // ---- Outlet gaps ----
+    if let Some(gaps) = reply.get("outletGaps").and_then(|v| v.as_array()) {
+        for g in gaps.iter() {
+            let max_gap = num(g, "maxGap");
+            assert!(max_gap <= 1.8 + 1.0e-6, "outlet gap in `{}` maxGap {} exceeds 1.8", field_text(g, "room"), max_gap,);
+            if let Some(counter) = g.get("counter").filter(|c| !c.is_null()) {
+                let spacing = num(counter, "maxSpacing");
+                assert!(spacing <= 1.2 + 1.0e-6, "outlet gap in `{}` counter maxSpacing {} exceeds 1.2", field_text(g, "room"), spacing,);
+            }
+        }
+    }
+
+    site_meets_the_brief(reply);
+}
+
+/// Two floors and a landing between them, joined by stairs.
+fn levels_and_stairs_meet_the_brief(reply: &Value) {
+    let levels = rows_of(reply, "levels");
     let landing = levels.iter().find(|l| strd(l, "kind", "") == "landing").expect("no level of kind `landing`");
     let floors: Vec<&Value> = levels.iter().filter(|l| strd(l, "kind", "") == "floor").collect();
     assert_eq!(floors.len(), 2, "expected exactly two `floor` levels, found {}", floors.len());
@@ -378,11 +431,7 @@ fn meets_the_brief(reply: &Value) {
     let area = num(reply, "aboveGradeArea");
     assert!(area >= 371.6, "aboveGradeArea {} is below 371.6", area);
 
-    // ---- Stairs ----
-    let stairs: Vec<&Value> = match reply.get("stairs").and_then(|v| v.as_array()) {
-        Some(a) => a.iter().collect(),
-        _ => panic!("arch.inspect reply has no `stairs` array"),
-    };
+    let stairs = rows_of(reply, "stairs");
     let landing_idx = level_index(landing, &levels);
     let lower_idx = level_index(lower, &levels);
     let upper_idx = level_index(upper, &levels);
@@ -394,53 +443,27 @@ fn meets_the_brief(reply: &Value) {
     });
     assert!(up_stair, "no stair from landing (idx {}) to main (idx {})", landing_idx, upper_idx);
     assert!(down_stair, "no stair from lower (idx {}) to landing (idx {})", lower_idx, landing_idx);
+}
 
-    // ---- Rooms ----
-    let rooms: Vec<&Value> = match reply.get("rooms").and_then(|v| v.as_array()) {
-        Some(a) => a.iter().collect(),
-        _ => panic!("arch.inspect reply has no `rooms` array"),
-    };
-    let count = |ty: &str| rooms.iter().filter(|r| strd(r, "type", "") == ty).count();
-    for (ty, want) in [("living", 1usize), ("kitchen", 1), ("dining", 1), ("family", 1), ("bath", 2), ("bedroom", 3)] {
-        assert_eq!(count(ty), want, "expected {} `{} ` room(s), found {}", want, ty, count(ty));
-    }
-
-    let furns: Vec<Value> = match reply.get("furnishings").and_then(|v| v.as_array()) {
-        Some(a) => a.iter().cloned().collect(),
-        _ => panic!("arch.inspect reply has no `furnishings` array"),
-    };
-    let fixs: Vec<Value> = match reply.get("fixtures").and_then(|v| v.as_array()) {
-        Some(a) => a.iter().cloned().collect(),
-        _ => panic!("arch.inspect reply has no `fixtures` array"),
-    };
-    // Every non-closet/openBelow room must be served by at least one furnishing or fixture row.
-    for r in rooms.iter() {
-        let ry = strd(r, "type", "");
-        if ry == "closet" || ry == "openBelow" {
-            continue;
-        }
-        let rid = room_id(r);
-        let served = !rows_for(&rid, &furns).is_empty() || !rows_for(&rid, &fixs).is_empty();
-        assert!(served, "room `{}` (type `{}`) has no furnishing or fixture row", rid, ry);
-    }
-
-    // ---- Kitchen coverage ----
+fn kitchen_is_equipped(rooms: &[Value], furns: &[Value], fixs: &[Value]) {
     if let Some(kit) = rooms.iter().find(|r| strd(r, "type", "") == "kitchen") {
         let rid = room_id(kit);
-        let furn_rows = rows_for(&rid, &furns);
-        let fix_rows = rows_for(&rid, &fixs);
+        let furn_rows = rows_for(&rid, furns);
+        let fix_rows = rows_for(&rid, fixs);
         let rows: Vec<&Value> = furn_rows.into_iter().chain(fix_rows).collect();
         assert!(rows.iter().any(|r| row_text(r).contains("range") || row_text(r).contains("cooktop")), "kitchen `{}` lacks a range|cooktop row", rid);
         assert!(rows.iter().any(|r| row_text(r).contains("refrigerator")), "kitchen `{}` lacks a refrigerator row", rid);
         assert!(rows.iter().any(|r| row_text(r).contains("sink")), "kitchen `{}` lacks a sink row", rid);
         assert!(rows.iter().any(|r| row_text(r).contains("dishwasher")), "kitchen `{}` lacks a dishwasher row", rid);
     }
+}
 
+fn baths_and_bedrooms_are_equipped(rooms: &[Value], furns: &[Value], fixs: &[Value]) {
     // ---- Bath coverage ----
     for b in rooms.iter().filter(|r| strd(r, "type", "") == "bath") {
         let rid = room_id(b);
-        let furn_rows = rows_for(&rid, &furns);
-        let fix_rows = rows_for(&rid, &fixs);
+        let furn_rows = rows_for(&rid, furns);
+        let fix_rows = rows_for(&rid, fixs);
         let rows: Vec<&Value> = furn_rows.into_iter().chain(fix_rows).collect();
         assert!(rows.iter().any(|r| row_text(r).contains("toilet")), "bath `{}` lacks a toilet row", rid);
         assert!(rows.iter().any(|r| row_text(r).contains("sink") || row_text(r).contains("lavatory")), "bath `{}` lacks a sink|lavatory row", rid);
@@ -454,33 +477,18 @@ fn meets_the_brief(reply: &Value) {
     // ---- Bedroom coverage ----
     for b in rooms.iter().filter(|r| strd(r, "type", "") == "bedroom") {
         let rid = room_id(b);
-        let furn_rows = rows_for(&rid, &furns);
-        let fix_rows = rows_for(&rid, &fixs);
+        let furn_rows = rows_for(&rid, furns);
+        let fix_rows = rows_for(&rid, fixs);
         let rows: Vec<&Value> = furn_rows.into_iter().chain(fix_rows).collect();
         assert!(rows.iter().any(|r| row_text(r).contains("bed")), "bedroom `{}` lacks a bed item", rid);
     }
+}
 
-    // ---- Surfaces ----
-    if let Some(surf) = reply.get("surfaces").and_then(|v| v.as_array()) {
-        for r in surf.iter() {
-            let material = strd(r, "material", "");
-            assert!(!material.starts_with("default:"), "surface `{}` still has the default material `{}`", strd(r, "surface", ""), material,);
-        }
-    }
-
-    // ---- Lights / devices / circuits ----
-    let lights: Vec<&Value> = match reply.get("lights").and_then(|v| v.as_array()) {
-        Some(a) => a.iter().collect(),
-        _ => panic!("arch.inspect reply has no `lights` array"),
-    };
-    let devices: Vec<&Value> = match reply.get("electrical").and_then(|v| v.as_array()) {
-        Some(a) => a.iter().collect(),
-        _ => panic!("arch.inspect reply has no `electrical` array"),
-    };
-    let circuits: Vec<&Value> = match reply.get("circuits").and_then(|v| v.as_array()) {
-        Some(a) => a.iter().collect(),
-        _ => panic!("arch.inspect reply has no `circuits` array"),
-    };
+/// Every room but a closet or an open-below has a light on a circuit and an E-LITE device.
+fn rooms_are_lit(reply: &Value, rooms: &[Value]) {
+    let lights = rows_of(reply, "lights");
+    let devices = rows_of(reply, "electrical");
+    let circuits = rows_of(reply, "circuits");
     let all_circuit_lights: HashSet<String> = circuits
         .iter()
         .flat_map(|c| c.get("lights").and_then(|v| v.as_array()).into_iter().flatten())
@@ -502,20 +510,9 @@ fn meets_the_brief(reply: &Value) {
         let room_lights: HashSet<String> = lights.iter().filter(|l| field_text(l, "room") == rid).map(|l| field_text(l, "id")).collect();
         assert!(room_lights.iter().any(|id| all_circuit_lights.contains(id)), "none of room `{}`'s lights appear in a circuits row", rid);
     }
+}
 
-    // ---- Outlet gaps ----
-    if let Some(gaps) = reply.get("outletGaps").and_then(|v| v.as_array()) {
-        for g in gaps.iter() {
-            let max_gap = num(g, "maxGap");
-            assert!(max_gap <= 1.8 + 1.0e-6, "outlet gap in `{}` maxGap {} exceeds 1.8", field_text(g, "room"), max_gap,);
-            if let Some(counter) = g.get("counter").filter(|c| !c.is_null()) {
-                let spacing = num(counter, "maxSpacing");
-                assert!(spacing <= 1.2 + 1.0e-6, "outlet gap in `{}` counter maxSpacing {} exceeds 1.2", field_text(g, "room"), spacing,);
-            }
-        }
-    }
-
-    // ---- Site ----
+fn site_meets_the_brief(reply: &Value) {
     let site = reply.get("site");
     assert!(site.is_some(), "arch.inspect reply has no `site`");
     let paths = site.as_ref().expect("no `site`").get("paths");
@@ -1514,4 +1511,139 @@ fn the_showcase_has_kitchen_cabinets() {
     let wall = cabs.iter().filter(|c| strd(c, "kind", "") == "wall").count();
     assert!(base >= 3, "at least 3 base cabinets");
     assert!(wall >= 2, "at least 2 wall cabinets");
+}
+
+/// The entry wall (`w1`, from the Lower floor to Main's ceiling) keeps its whole outer face except
+/// the front door's rough opening. A wall whose top lost its far end left a hole above the door.
+#[test]
+fn the_entry_wall_face_has_no_hole_but_the_door() {
+    install_io();
+    let script = std::fs::read_to_string(script_path()).expect("showcase script");
+    let mut session = Session::new();
+    session.new_drawing(true);
+    replay(&script, &mut session);
+    let model = &session.doc().expect("doc").arch;
+    let wall = model.wall(cadcraft_doc::ArchId(1)).expect("w1");
+    let (base, top) = cadcraft_arch3d::wall_span(model, wall).expect("span");
+    let doors: Vec<_> = model.openings.iter().filter(|o| o.host == wall.id).collect();
+    assert_eq!(doors.len(), 1, "w1 holds the front door only");
+    let door = doors[0];
+    let allowance = cadcraft_arch::opening::cut_allowance(door);
+    let hole = (door.width + allowance) * (door.height + allowance);
+    let expected = (wall.end.x - wall.start.x) * (top - base) - hole;
+
+    let scene = cadcraft_arch3d::build(model);
+    let outer = wall.start.y - wall.thickness / 2.0;
+    let mut area = 0.0;
+    for mesh in scene.meshes.iter().filter(|m| m.material == "wall" && m.object == wall.id || m.material.starts_with("paint:wall/w1/")) {
+        for tri in mesh.indices.chunks_exact(3) {
+            let [a, b, c] = [0, 1, 2].map(|i| mesh.positions[tri[i] as usize].map(f64::from));
+            if [a, b, c].iter().all(|p| (p[1] - outer).abs() < 1e-3) {
+                area += ((b[0] - a[0]) * (c[2] - a[2]) - (c[0] - a[0]) * (b[2] - a[2])).abs() / 2.0;
+            }
+        }
+    }
+    assert!((area - expected).abs() < 0.25, "outer face of w1: {area} m2, expected about {expected} (span {base}..{top}, door sill {})", door.sill);
+}
+
+/// Every deck post of the showcase reaches the ground as it is drawn under it.
+#[test]
+fn the_deck_posts_reach_the_drawn_ground() {
+    install_io();
+    let script = std::fs::read_to_string(script_path()).expect("showcase script");
+    let mut session = Session::new();
+    session.new_drawing(true);
+    replay(&script, &mut session);
+    let scene = cadcraft_arch3d::build(&session.doc().expect("doc").arch);
+    // The highest point of the drawn ground above or below (x, y).
+    let ground = |x: f64, y: f64| {
+        let mut best: Option<f64> = None;
+        for mesh in scene.meshes.iter().filter(|m| m.material.starts_with("terrain") || m.material.starts_with("path-")) {
+            for tri in mesh.indices.chunks_exact(3) {
+                let [a, b, c] = [0, 1, 2].map(|i| mesh.positions[tri[i] as usize].map(f64::from));
+                let det = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
+                if det.abs() < 1e-12 {
+                    continue;
+                }
+                let u = ((x - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (y - a[1])) / det;
+                let v = ((b[0] - a[0]) * (y - a[1]) - (x - a[0]) * (b[1] - a[1])) / det;
+                if u >= -1e-6 && v >= -1e-6 && u + v <= 1.0 + 1e-6 {
+                    let z = a[2] + u * (b[2] - a[2]) + v * (c[2] - a[2]);
+                    best = Some(best.map_or(z, |h| h.max(z)));
+                }
+            }
+        }
+        best
+    };
+    let posts: Vec<_> = scene.meshes.iter().filter(|m| m.material == "deck-post").collect();
+    assert!(!posts.is_empty(), "the showcase deck has posts");
+    for post in posts {
+        let n = post.positions.len() as f64;
+        let x = post.positions.iter().map(|p| f64::from(p[0])).sum::<f64>() / n;
+        let y = post.positions.iter().map(|p| f64::from(p[1])).sum::<f64>() / n;
+        let foot = post.positions.iter().map(|p| f64::from(p[2])).fold(f64::INFINITY, f64::min);
+        let top = post.positions.iter().map(|p| f64::from(p[2])).fold(f64::NEG_INFINITY, f64::max);
+        let z = ground(x, y).expect("ground under the post");
+        assert!(foot <= z + 0.02, "post at ({x:.2},{y:.2}) starts at {foot:.3}, {:.3} m above the ground at {z:.3}", foot - z);
+    }
+}
+
+/// The showcase's kitchen cameras see into the kitchen: nothing stands close in front of them.
+#[test]
+fn the_kitchen_cameras_are_not_blocked() {
+    install_io();
+    let script = std::fs::read_to_string(script_path()).expect("showcase script");
+    let mut session = Session::new();
+    session.new_drawing(true);
+    replay(&script, &mut session);
+    let scene = cadcraft_arch3d::build(&session.doc().expect("doc").arch);
+    let v3 = |v: &Value| [0, 1, 2].map(|i| v.get(i).and_then(Value::as_f64).unwrap_or(f64::NAN));
+    let sub = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let cross = |a: [f64; 3], b: [f64; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    // The distance along the unit ray to the nearest surface.
+    let hit = |eye: [f64; 3], dir: [f64; 3]| {
+        let mut near = f64::INFINITY;
+        for mesh in &scene.meshes {
+            for tri in mesh.indices.chunks_exact(3) {
+                let [a, b, c] = [0, 1, 2].map(|i| mesh.positions[tri[i] as usize].map(f64::from));
+                let (e1, e2) = (sub(b, a), sub(c, a));
+                let p = cross(dir, e2);
+                let det = dot(e1, p);
+                if det.abs() < 1e-12 {
+                    continue;
+                }
+                let s = sub(eye, a);
+                let q = cross(s, e1);
+                let (u, v, t) = (dot(s, p) / det, dot(dir, q) / det, dot(e2, q) / det);
+                if u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t > 1e-6 {
+                    near = near.min(t);
+                }
+            }
+        }
+        near
+    };
+    let mut cameras = 0;
+    for name in ["bilevel.json", "phase-22-showcase.json"] {
+        let text = std::fs::read_to_string(script_path().with_file_name(name)).expect("script");
+        let steps: Vec<ScriptStep> = serde_json::from_str(&text).expect("steps");
+        for step in steps.iter().filter(|s| s.cmd == "camera" && strd(&s.params, "save", "").starts_with("Kitchen")) {
+            cameras += 1;
+            let eye = v3(&step.params["eye"]);
+            let ahead = sub(v3(&step.params["target"]), eye);
+            let flat = (ahead[0] * ahead[0] + ahead[1] * ahead[1]).sqrt();
+            let side = [-ahead[1] / flat, ahead[0] / flat, 0.0];
+            let len = dot(ahead, ahead).sqrt();
+            // The middle of the picture: 17 degrees to each side, 8 up and down.
+            for across in [-0.3, -0.15, 0.0, 0.15, 0.3] {
+                for up in [-0.14, 0.0, 0.14] {
+                    let d = [0, 1, 2].map(|i| ahead[i] / len + side[i] * across + if i == 2 { up } else { 0.0 });
+                    let n = dot(d, d).sqrt();
+                    let t = hit(eye, d.map(|c| c / n));
+                    assert!(t > 2.0, "{name}: a surface {t:.2} m in front of the camera at {across} across, {up} up");
+                }
+            }
+        }
+    }
+    assert_eq!(cameras, 2, "one kitchen camera in each script");
 }

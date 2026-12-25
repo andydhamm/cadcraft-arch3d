@@ -86,6 +86,12 @@ pub fn part_of(mesh: &Mesh) -> &'static str {
     // Phase 16: slab floors, foundations and interior soffits (`soffit-box`, `soffit-box:<material>`).
     // The roof's own soffit (`soffit`, and any other `soffit-…`) stays part of the roof.
     let kind = |p: &str| m == p || m.strip_prefix(p).is_some_and(|r| r.starts_with('-'));
+    if kind("column") || m.starts_with("column:") {
+        return "column";
+    }
+    if kind("girder") || m.starts_with("girder:") {
+        return "girder";
+    }
     if kind("slab") {
         return "slab";
     }
@@ -409,6 +415,8 @@ fn phase14_label(mesh: &Mesh, m: &str) -> Option<String> {
         "furnishing" => Some(cadcraft_doc::arch::furnishing_label(mesh.object)),
         "pull" => Some(cadcraft_doc::arch::cabinet_label(mesh.object)),
         "soffit" => Some(cadcraft_doc::arch::soffit_label(mesh.object)),
+        "column" => Some(cadcraft_doc::arch::post_label(mesh.object)),
+        "girder" => Some(cadcraft_doc::arch::beam_label(mesh.object)),
         "foundation" | "footing" => Some(cadcraft_doc::arch::foundation_label(mesh.object)),
         "slab" => Some(cadcraft_doc::arch::room_label(mesh.object)),
         _ => m.strip_prefix("paint:").and_then(Surface::parse).map(|s| match s {
@@ -443,7 +451,8 @@ pub fn mesh_level(mesh: &Mesh) -> f64 {
 /// order), since symbol meshes need not be closed; a hit is the furnishing's label, part
 /// `"furnishing"` and its level's elevation. Then `scene.meshes` in build order (furnishing parts
 /// left out), returning the first mesh for which [`probe_mesh`] is true, as a [`Hit`] with the
-/// mesh's label, part name and level elevation. First match wins; no merging or sorting.
+/// mesh's label, part name and level elevation. First match wins, the terrain asked after every other
+/// mesh; no merging or sorting.
 ///
 /// `Scene3d::probe` (in `lib.rs`) delegates to this function.
 pub fn probe(scene: &Scene3d, p: Vec3) -> Option<Hit> {
@@ -456,7 +465,9 @@ pub fn probe(scene: &Scene3d, p: Vec3) -> Option<Hit> {
     if let Some(b) = scene.electrical_boxes.iter().find(|b| b.contains(p)) {
         return Some(Hit { id: cadcraft_doc::arch::electrical_label(b.id), part: "electrical".to_string(), level: b.level });
     }
-    for mesh in &scene.meshes {
+    // The terrain is asked last: what is buried in the ground (a footing) is itself, not the soil.
+    let ground = |m: &&Mesh| part_of(m) == "terrain";
+    for mesh in scene.meshes.iter().filter(|m| !ground(m)).chain(scene.meshes.iter().filter(ground)) {
         if probe_mesh(mesh, p) && part_of(mesh) != "furnishing" && part_of(mesh) != "electrical" {
             return Some(Hit { id: mesh_label(mesh), part: part_of(mesh).to_string(), level: mesh_level(mesh) });
         }

@@ -10,6 +10,9 @@ use cadcraft_geom::Vec2;
 /// The distance in meters within which an object snaps its back to a wall face.
 pub const BACK_SNAP: f64 = 0.3;
 
+/// How far into a wall a point may round and still count as on its face, in meters.
+const ON_FACE: f64 = 1e-6;
+
 /// The result of a drop operation.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Dropped {
@@ -526,7 +529,8 @@ pub fn drop_casework_object(model: &ArchModel, level: usize, size: [f64; 2], at:
         if !wall.spans_level(current_level, levels) || wall.thickness <= 0.0 {
             continue;
         }
-        if point_in_wall(at, wall) {
+        let within = Wall { thickness: wall.thickness - 2.0 * ON_FACE, ..wall.clone() };
+        if point_in_wall(at, &within) {
             return Err(DropRefusal::InsideWall(wall.id));
         }
     }

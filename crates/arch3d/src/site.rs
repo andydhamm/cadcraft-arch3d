@@ -113,11 +113,25 @@ const LEVEL_EPS: f64 = 1e-7;
 /// Corner elevations differing by more than this on an edge make a step.
 const STEP_EPS: f64 = 1e-9;
 
+/// Why the model's terrain cannot be drawn, for the user; `None` when it can or there is none.
+/// [`site_meshes`] then has no ground and no paths.
+pub fn terrain_fault(model: &ArchModel) -> Option<String> {
+    model.terrain.as_ref()?;
+    let why = ground(model).err()?;
+    Some(format!("The terrain is not drawn: {why}."))
+}
+
+/// The site's surface mesh and its solid.
+fn ground(model: &ArchModel) -> Result<(SiteMesh, Mesh), String> {
+    let surf = SiteSurface::new(model).map_err(|e| e.to_string())?;
+    let mesh = site_mesh(&surf).map_err(|e| e.to_string())?;
+    let solid = terrain_solid(&mesh).ok_or("it has no surface")?;
+    Ok((mesh, solid))
+}
+
 fn terrain_and_paths(model: &ArchModel) -> Option<(Mesh, Vec<Mesh>)> {
     let terrain_data = model.terrain.as_ref()?;
-    let surf = SiteSurface::new(model).ok()?;
-    let mesh = site_mesh(&surf).ok()?;
-    let terrain = terrain_solid(&mesh)?;
+    let (mesh, terrain) = ground(model).ok()?;
     let mut paths = Vec::new();
     for m in &terrain_data.modifiers {
         if let ModifierKind::Path { kind, polygon, thickness, material } = &m.kind

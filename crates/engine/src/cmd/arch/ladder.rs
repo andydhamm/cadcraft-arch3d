@@ -161,6 +161,8 @@ fn run_ladder(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
     for p in &all {
         build_request(doc, p)?;
     }
+    // The rungs' own files were checked with their requests.
+    crate::file_access::check_write(out.join("ladder.png")).map_err(|e| bad("render.ladder", e))?;
     std::fs::create_dir_all(out).map_err(|e| bad("render.ladder", format!("cannot create `{}`: {e}", out.display())))?;
     let seed = params.get("seed").cloned().unwrap_or(json!(0));
     let mut rungs = Vec::new();

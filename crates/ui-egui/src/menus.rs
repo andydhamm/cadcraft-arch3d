@@ -149,6 +149,7 @@ pub const UI_COMMANDS: &[(&str, &str, &[&str], Option<&str>)] = &[
     ("ui.toggle.statusbar", "Status Bar", &["Window", "Status Bar"], None),
     ("ui.toggle.cmdline", "Command Line", &["Window", "Command Line"], Some("Cmd+9")),
     ("ui.show3d", "3D View", &["View", "3D View"], None),
+    ("ui.maximize", "Maximize Pane", &["View", "Maximize Pane"], Some("Cmd+Shift+M")),
     ("ui.toggle.viewcube", "ViewCube", &["View", "ViewCube", "On"], None),
     ("ui.toggle.ucsicon", "UCS Icon", &["View", "UCS Icon", "On"], None),
     ("ui.toggle.ucsicon.origin", "UCS Icon at Origin", &["View", "UCS Icon", "Origin"], None),
@@ -230,6 +231,9 @@ fn route_ui_subsystems(app: &mut CadApp, id: &str, params: &Value) -> Option<Res
     }
     if matches!(id, "ui.dock" | "ui.dock.reset") {
         return Some(crate::docking::command(app, id == "ui.dock.reset", params));
+    }
+    if id == "ui.maximize" {
+        return Some(crate::docking::maximize(app, params));
     }
     match id {
         "workspace" => return Some(crate::workspaces::command(app, params)),
@@ -1274,6 +1278,7 @@ pub(crate) fn builtin_shortcuts() -> Vec<(egui::KeyboardShortcut, &'static str)>
     let next_drawing = if cfg!(target_os = "macos") { Modifiers::CTRL } else { Modifiers::COMMAND };
     vec![
         (sc(cmd_shift, Key::A), "pickstyle"),
+        (sc(cmd_shift, Key::M), "ui.maximize"),
         (sc(cmd_shift, Key::Z), "redo"),
         (sc(cmd, Key::Z), "u"),
         (sc(cmd, Key::Y), "redo"),

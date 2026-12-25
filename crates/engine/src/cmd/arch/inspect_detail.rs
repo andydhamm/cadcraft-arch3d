@@ -6,6 +6,7 @@
 use cadcraft_arch::railing::{built_path, post_points};
 use cadcraft_arch3d::openings::glass_plane;
 use cadcraft_doc::arch::{ArchModel, RailingHost, RoomType, room_label, stair_label};
+use cadcraft_geom::Vec2;
 use serde_json::{Map as JsonMap, Value, json};
 
 fn finite_or(v: f64, fallback: f64) -> f64 {
@@ -68,6 +69,15 @@ pub(crate) fn inspect_details(model: &ArchModel, out: &mut JsonMap<String, Value
             obj.insert("railLeft".to_string(), json!(s.rail_left.name()));
             obj.insert("railRight".to_string(), json!(s.rail_right.name()));
             obj.insert("planCut".to_string(), json!(s.plan_cut));
+            // Only a curved flight carries `arc`: radius and sweep are signed, positive to the left.
+            if s.turn_radius != 0.0 && s.turn_radius.is_finite() {
+                let c = s.start + Vec2::from_angle(s.direction).perp() * s.turn_radius;
+                let inner = s.tread_depth * (1.0 - s.width / 2.0 / s.turn_radius.abs());
+                obj.insert(
+                    "arc".to_string(),
+                    json!({ "radius": s.turn_radius, "sweep": (s.run / s.turn_radius).to_degrees(), "center": [c.x, c.y], "innerGoing": inner }),
+                );
+            }
         }
     }
     if let Some(Value::Array(rows)) = out.get_mut("railings") {
@@ -127,7 +137,6 @@ mod tests {
     use super::*;
     use cadcraft_doc::ArchId;
     use cadcraft_doc::arch::{Opening, OpeningKind, Railing, RailingHost, RailingStyle, Room, RoomType, Stair, Wall};
-    use cadcraft_geom::Vec2;
     use serde_json::json;
 
     fn make_out(stairs: bool, railings: bool, rooms: bool, openings: bool) -> JsonMap<String, Value> {

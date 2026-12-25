@@ -319,6 +319,10 @@ fn append_arch_through(list: &mut DisplayList, d: &Drawing, vp: &cadcraft_doc::V
                 layer_of("A-STAIR")
             } else if is_railing_handle(h) {
                 layer_of("A-RAIL")
+            } else if cadcraft_doc::arch::is_post_handle(h) {
+                layer_of("S-COLS")
+            } else if cadcraft_doc::arch::is_beam_handle(h) {
+                layer_of("S-BEAM")
             } else if is_opening_handle(h) {
                 NO_LAYER
             } else {

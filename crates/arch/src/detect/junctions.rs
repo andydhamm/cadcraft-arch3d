@@ -69,174 +69,194 @@ fn shift_gaps(r: &mut WallRun, shift: f64) {
     }
 }
 
+/// A run's centre line as it was read, before the pass moves its ends.
+#[derive(Clone, Copy)]
+struct CentreLine {
+    start: Vec2,
+    end: Vec2,
+    dir: Vec2,
+    thickness: f64,
+}
+
+impl CentreLine {
+    fn of(r: &WallRun) -> Self {
+        CentreLine { start: r.start, end: r.end, dir: dir_of(r), thickness: r.thickness }
+    }
+}
+
+/// The end of a run the pass is looking at: run `i`, its start or its end.
+#[derive(Clone, Copy)]
+struct RunEnd {
+    i: usize,
+    at_start: bool,
+    line: CentreLine,
+}
+
+impl RunEnd {
+    fn pos(&self) -> Vec2 {
+        if self.at_start { self.line.start } else { self.line.end }
+    }
+
+    /// Move this end to `p`; the gaps, measured from the start, follow a moved start.
+    fn move_to(&self, runs: &mut [WallRun], p: Vec2) {
+        if self.at_start {
+            let shift = (self.pos() - p).dot(self.line.dir);
+            shift_gaps(&mut runs[self.i], shift);
+            runs[self.i].start = p;
+        } else {
+            runs[self.i].end = p;
+        }
+    }
+}
+
 pub fn snap_junctions(runs: &mut Vec<WallRun>) {
-    loop {
-        let n = runs.len();
-        let mut merged = false;
-        'outer: for i in 0..n {
-            for end_kind in ["start", "end"] {
-                let e_start = runs[i].start;
-                let e_end = runs[i].end;
-                let e_dir = dir_of(&runs[i]);
-                let e_pos = if end_kind == "start" { e_start } else { e_end };
-                let e_thickness = runs[i].thickness;
-                if e_dir == Vec2::ZERO {
+    while snap_pass(runs) {}
+}
+
+/// Snap every run end to the runs it meets. True as soon as two runs were merged into one, which
+/// ends the pass.
+fn snap_pass(runs: &mut Vec<WallRun>) -> bool {
+    let n = runs.len();
+    for i in 0..n {
+        for at_start in [true, false] {
+            let e = RunEnd { i, at_start, line: CentreLine::of(&runs[i]) };
+            if e.line.dir == Vec2::ZERO {
+                continue;
+            }
+            for j in 0..n {
+                if i == j {
                     continue;
                 }
-                for j in 0..n {
-                    if i == j {
-                        continue;
-                    }
-                    let f_start = runs[j].start;
-                    let f_end = runs[j].end;
-                    let f_dir = dir_of(&runs[j]);
-                    let f_thickness = runs[j].thickness;
-                    if f_dir == Vec2::ZERO {
-                        continue;
-                    }
-                    let angle = angle_between(e_dir, f_dir);
-                    let non_parallel = angle > ANGLE_L_T && angle < std::f64::consts::PI - ANGLE_L_T;
-
-                    if non_parallel {
-                        let mut l_matched = false;
-
-                        // L case: another run's end F is near E; move both to the shared
-                        // intersection so the two centre-line ends coincide bit-for-bit.
-                        {
-                            let tol = e_thickness.max(f_thickness) + L_TOL_EXTRA;
-                            let f_end_opt = if e_pos.near(f_start, tol) {
-                                Some(f_start)
-                            } else if e_pos.near(f_end, tol) {
-                                Some(f_end)
-                            } else {
-                                None
-                            };
-                            if let Some(f_end_pos) = f_end_opt {
-                                if let Some(p) = line_intersection(e_start, e_dir, f_start, f_dir) {
-                                    if p.near(e_pos, tol) && p.near(f_end_pos, tol) {
-                                        let move_dist = (p - e_pos).len();
-                                        if move_dist <= MAX_MOVE {
-                                            if end_kind == "start" {
-                                                let shift = (e_pos - p).dot(e_dir);
-                                                shift_gaps(&mut runs[i], shift);
-                                                runs[i].start = p;
-                                            } else {
-                                                runs[i].end = p;
-                                            }
-                                            let f_kind = if f_end_pos == f_start { "start" } else { "end" };
-                                            if f_kind == "start" {
-                                                runs[j].start = p;
-                                            } else {
-                                                runs[j].end = p;
-                                            }
-                                            add_junction_confidence(&mut runs[i]);
-                                            add_junction_confidence(&mut runs[j]);
-                                            l_matched = true;
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // T case: E sits on another run's centre line; slide E to the
-                        // intersection so the T end lands exactly on the centre line.
-                        if !l_matched {
-                            let tol = e_thickness / 2.0 + f_thickness / 2.0 + T_TOL_EXTRA;
-                            let s = (e_pos - f_start).dot(f_dir);
-                            let l = (f_end - f_start).len();
-                            let within_bounds = s >= -f_thickness / 2.0 && s <= l + f_thickness / 2.0;
-                            if point_near_line(e_pos, f_start, f_dir, tol) && within_bounds {
-                                if let Some(p) = line_intersection(e_start, e_dir, f_start, f_dir) {
-                                    if p.near(e_pos, tol) {
-                                        let move_dist = (p - e_pos).len();
-                                        if move_dist > 0.0 && move_dist <= MAX_MOVE {
-                                            if end_kind == "start" {
-                                                let shift = (e_pos - p).dot(e_dir);
-                                                shift_gaps(&mut runs[i], shift);
-                                                runs[i].start = p;
-                                            } else {
-                                                runs[i].end = p;
-                                            }
-                                            add_junction_confidence(&mut runs[i]);
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Collinear merge: f continues e's line with a small gap; splice them
-                    // into one run (gaps concatenated, evidence unioned).
-                    let angle_collin = angle_between(e_dir, f_dir);
-                    let collinear = angle_collin < ANGLE_COLLINAR || angle_collin > std::f64::consts::PI - ANGLE_COLLINAR;
-                    if collinear
-                        && e_thickness > 0.0
-                        && (e_thickness - f_thickness).abs() <= THICKNESS_REL_TOL * e_thickness
-                        && point_near_line(f_start, e_start, e_dir, OFFSET_TOL)
-                    {
-                        // f must extend e (not overlap it): the near end of f is the one
-                        // opposite to the end of e we are processing.
-                        let f_near_end = if e_pos.near(f_start, GAP_MERGE_TOL) {
-                            Some(f_start)
-                        } else if e_pos.near(f_end, GAP_MERGE_TOL) {
-                            Some(f_end)
-                        } else {
-                            None
-                        };
-                        if let Some(f_near_end) = f_near_end {
-                            let extends = if end_kind == "end" { f_near_end == f_start } else { f_near_end == f_end };
-                            if extends {
-                                let f_gaps = runs[j].gaps.clone();
-                                let f_conf = runs[j].confidence;
-                                let f_evidence = runs[j].evidence.clone();
-
-                                let mut merged_gaps;
-                                if end_kind == "end" {
-                                    let shift = (f_start - e_start).len();
-                                    merged_gaps = runs[i].gaps.clone();
-                                    for g in f_gaps.iter() {
-                                        merged_gaps.push((g.0 + shift, g.1 + shift));
-                                    }
-                                } else {
-                                    let shift = (e_start - f_start).len();
-                                    merged_gaps = f_gaps;
-                                    for g in runs[i].gaps.iter() {
-                                        merged_gaps.push((g.0 + shift, g.1 + shift));
-                                    }
-                                }
-                                runs[i].gaps = merged_gaps;
-                                runs[i].confidence = (runs[i].confidence + f_conf).min(1.0);
-                                for rule in f_evidence.rules.iter() {
-                                    if !runs[i].evidence.rules.iter().any(|r| r == rule) {
-                                        runs[i].evidence.rules.push(rule.clone());
-                                    }
-                                }
-                                for layer in f_evidence.layers.iter() {
-                                    if !runs[i].evidence.layers.iter().any(|l| l == layer) {
-                                        runs[i].evidence.layers.push(layer.clone());
-                                    }
-                                }
-                                for handle in f_evidence.handles.iter() {
-                                    if !runs[i].evidence.handles.contains(handle) {
-                                        runs[i].evidence.handles.push(*handle);
-                                    }
-                                }
-                                if end_kind == "end" {
-                                    runs[i].end = f_end;
-                                } else {
-                                    runs[i].start = f_start;
-                                }
-                                runs.remove(j);
-                                merged = true;
-                                break 'outer;
-                            }
-                        }
-                    }
+                let f = CentreLine::of(&runs[j]);
+                if f.dir == Vec2::ZERO {
+                    continue;
+                }
+                let angle = angle_between(e.line.dir, f.dir);
+                let non_parallel = angle > ANGLE_L_T && angle < std::f64::consts::PI - ANGLE_L_T;
+                if non_parallel && !snap_corner(runs, &e, j, &f) {
+                    snap_tee(runs, &e, &f);
+                }
+                if merge_collinear(runs, &e, j, &f) {
+                    return true;
                 }
             }
         }
-        if !merged {
-            break;
+    }
+    false
+}
+
+/// L case: an end of run `j` (centre line `f`) is near `e`; move both to the shared intersection so
+/// the two centre-line ends coincide bit-for-bit. True when they were moved.
+fn snap_corner(runs: &mut [WallRun], e: &RunEnd, j: usize, f: &CentreLine) -> bool {
+    let e_pos = e.pos();
+    let tol = e.line.thickness.max(f.thickness) + L_TOL_EXTRA;
+    let f_end_pos = if e_pos.near(f.start, tol) {
+        f.start
+    } else if e_pos.near(f.end, tol) {
+        f.end
+    } else {
+        return false;
+    };
+    let Some(p) = line_intersection(e.line.start, e.line.dir, f.start, f.dir) else {
+        return false;
+    };
+    if !(p.near(e_pos, tol) && p.near(f_end_pos, tol) && (p - e_pos).len() <= MAX_MOVE) {
+        return false;
+    }
+    e.move_to(runs, p);
+    if f_end_pos == f.start {
+        runs[j].start = p;
+    } else {
+        runs[j].end = p;
+    }
+    add_junction_confidence(&mut runs[e.i]);
+    add_junction_confidence(&mut runs[j]);
+    true
+}
+
+/// T case: `e` sits on another run's centre line `f`; slide it to the intersection so the T end
+/// lands exactly on the centre line.
+fn snap_tee(runs: &mut [WallRun], e: &RunEnd, f: &CentreLine) {
+    let e_pos = e.pos();
+    let tol = e.line.thickness / 2.0 + f.thickness / 2.0 + T_TOL_EXTRA;
+    let s = (e_pos - f.start).dot(f.dir);
+    let l = (f.end - f.start).len();
+    let within_bounds = s >= -f.thickness / 2.0 && s <= l + f.thickness / 2.0;
+    if !(point_near_line(e_pos, f.start, f.dir, tol) && within_bounds) {
+        return;
+    }
+    let Some(p) = line_intersection(e.line.start, e.line.dir, f.start, f.dir) else {
+        return;
+    };
+    let move_dist = (p - e_pos).len();
+    if p.near(e_pos, tol) && move_dist > 0.0 && move_dist <= MAX_MOVE {
+        e.move_to(runs, p);
+        add_junction_confidence(&mut runs[e.i]);
+    }
+}
+
+/// Collinear merge: run `j` (centre line `f`) continues `e`'s line with a small gap; splice them into
+/// one run (gaps concatenated, evidence unioned) and remove run `j`. True when they were merged.
+fn merge_collinear(runs: &mut Vec<WallRun>, e: &RunEnd, j: usize, f: &CentreLine) -> bool {
+    let angle_collin = angle_between(e.line.dir, f.dir);
+    let collinear = angle_collin < ANGLE_COLLINAR || angle_collin > std::f64::consts::PI - ANGLE_COLLINAR;
+    if !(collinear
+        && e.line.thickness > 0.0
+        && (e.line.thickness - f.thickness).abs() <= THICKNESS_REL_TOL * e.line.thickness
+        && point_near_line(f.start, e.line.start, e.line.dir, OFFSET_TOL))
+    {
+        return false;
+    }
+    // f must extend e (not overlap it): the near end of f is the one
+    // opposite to the end of e we are processing.
+    let e_pos = e.pos();
+    let f_near_end = if e_pos.near(f.start, GAP_MERGE_TOL) {
+        f.start
+    } else if e_pos.near(f.end, GAP_MERGE_TOL) {
+        f.end
+    } else {
+        return false;
+    };
+    let extends = if e.at_start { f_near_end == f.end } else { f_near_end == f.start };
+    if !extends {
+        return false;
+    }
+    let other = runs[j].clone();
+    let run = &mut runs[e.i];
+    // The gaps of the run whose start is kept stay; the other's shift by the distance between the starts.
+    let (mut merged_gaps, moved_gaps, shift) = if e.at_start {
+        (other.gaps, std::mem::take(&mut run.gaps), (e.line.start - f.start).len())
+    } else {
+        (std::mem::take(&mut run.gaps), other.gaps, (f.start - e.line.start).len())
+    };
+    merged_gaps.extend(moved_gaps.iter().map(|g| (g.0 + shift, g.1 + shift)));
+    run.gaps = merged_gaps;
+    run.confidence = (run.confidence + other.confidence).min(1.0);
+    merge_evidence(&mut run.evidence, other.evidence);
+    if e.at_start {
+        run.start = f.start;
+    } else {
+        run.end = f.end;
+    }
+    runs.remove(j);
+    true
+}
+
+/// Add to `into` what `from` holds and it does not.
+fn merge_evidence(into: &mut Evidence, from: Evidence) {
+    for rule in from.rules {
+        if !into.rules.contains(&rule) {
+            into.rules.push(rule);
+        }
+    }
+    for layer in from.layers {
+        if !into.layers.contains(&layer) {
+            into.layers.push(layer);
+        }
+    }
+    for handle in from.handles {
+        if !into.handles.contains(&handle) {
+            into.handles.push(handle);
         }
     }
 }
@@ -372,6 +392,39 @@ mod tests {
         assert_eq!(runs[0].end, Vec2::new(10.0, 0.0));
         assert!(runs[0].gaps.contains(&(1.0, 1.5)));
         assert!(runs[0].gaps.contains(&(7.0, 8.0)));
+    }
+
+    /// A merged run keeps the gaps, the confidence and the evidence of both, each rule, layer and handle once; a
+    /// run that then meets it snaps to the whole.
+    #[test]
+    fn a_merged_run_keeps_what_both_runs_were_found_by() {
+        let mut runs = vec![
+            wr(Vec2::new(0.0, 0.0), Vec2::new(5.0, 0.0), 0.2),
+            wr(Vec2::new(7.0, 0.1), Vec2::new(7.0, 4.0), 0.2),
+            wr(Vec2::new(5.005, 0.0), Vec2::new(10.0, 0.0), 0.2),
+        ];
+        let words = |w: &[&str]| w.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        runs[0].gaps = vec![(1.0, 2.0)];
+        runs[0].confidence = 0.25;
+        runs[0].evidence.layers = words(&["A"]);
+        runs[0].evidence.handles = vec![cadcraft_doc::Handle(1), cadcraft_doc::Handle(2)];
+        runs[0].evidence.rules = words(&["pair"]);
+        runs[2].gaps = vec![(0.5, 1.5)];
+        runs[2].confidence = 0.25;
+        runs[2].evidence.layers = words(&["B", "A"]);
+        runs[2].evidence.handles = vec![cadcraft_doc::Handle(2), cadcraft_doc::Handle(3)];
+        runs[2].evidence.rules = words(&["solid", "pair"]);
+        snap_junctions(&mut runs);
+
+        assert_eq!(runs.len(), 2);
+        assert_eq!((runs[0].start, runs[0].end), (Vec2::ZERO, Vec2::new(10.0, 0.0)));
+        assert_eq!(runs[0].gaps, vec![(1.0, 2.0), (5.505, 6.505)]);
+        assert_eq!(runs[0].confidence, 0.5);
+        assert_eq!(runs[0].evidence.layers, ["A", "B"]);
+        assert_eq!(runs[0].evidence.handles, [1, 2, 3].map(cadcraft_doc::Handle));
+        assert_eq!(runs[0].evidence.rules, ["pair", "solid"]);
+        assert_eq!(runs[1].start, Vec2::new(7.0, 0.0));
+        assert_eq!(runs[1].evidence.rules, ["junction"]);
     }
 
     #[test]

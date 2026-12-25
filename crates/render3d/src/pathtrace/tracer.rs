@@ -132,6 +132,7 @@ impl PathTracer {
     /// night) and the scene's lights. `Err` when the size is outside 1..=the device's largest
     /// buffer, the options are out of range, the scene has more than `MAX_GPU_TRIANGLES`, or the
     /// pipelines do not build. `cache`: the pipeline cache to build with (see `super::cache`).
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         gpu: &ComputeGpu,
         scene: &Scene3d,

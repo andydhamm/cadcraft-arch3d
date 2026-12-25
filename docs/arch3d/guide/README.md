@@ -167,6 +167,8 @@ are keywords.
 
 - **Door, Window, Garage Door:** click a wall, then click the place on it, or Enter to use the first
   click. After the first click: [Width/Height/Sill/Hinge/Swing].
+- **Cased Opening:** an opening with no door, from the floor up. Click a wall, then the place on it,
+  or Enter. After the first click: [Width/Height/Sill/Mark].
 - **Edit Opening:** uses the selected door or window, otherwise click one; click
   [Width/Height/Sill/Swing/Style] (a window also has [Grille], a hinged door [Hardware]), type the
   value or click its keyword, Enter; Enter again ends. [Grille] asks for the bars across and then the
@@ -190,7 +192,14 @@ are keywords.
 **Stairs and Railings**
 
 - **Stair:** click the start, click the direction, Enter. It goes up to the next level, so there
-  must be one. After the start: [Width/From/To].
+  must be one. After the start: [Width/From/To/Arc]. **[Arc]** makes a curved flight: click the
+  direction the flight sets off in, then click a point on the curve; the flight is built at once.
+  Treads are sectors, the going is measured on the centre line, and a curve is refused when the
+  radius is not over half the width, the treads get under 152 mm at the inner edge, or the flight
+  would turn a full circle. As a command: `stair` with `arc: {through: [x, y]}` or
+  `arc: {radius: r}` (positive turns left). Curved flights have no skirt boards and do not switch
+  their railings off beside a curved wall (set `railLeft`/`railRight`), and L and U shapes cannot
+  be curved.
 - **Railing:** click each point, then Enter or [Close]; a click on the first point also ends it.
 
 **Roof and Ceilings**
@@ -253,6 +262,8 @@ are keywords.
 - **Section:** click both ends of the cut line, click the side to look at if you want, Enter.
 - **Camera:** click where it stands, click what it looks at, Enter. [Name/Height/Lens]
 - **3D View:** runs at once; the 3D view is already part of Home Design.
+- **Maximize Pane** (View menu, Ctrl/Cmd+Shift+M, or the button in the corner of the drawing or the 3D
+  view): that one fills the panel area; run it again to get the panels back as they were.
 - **Walkthrough:** no click mode; the click is refused and the command line says why, without the
   words "invalid parameters".
 - **Sheet:** Enter. [Number/Name/Size/Scale/Views]
@@ -307,8 +318,8 @@ step and read the reply in the failure message):
 
 | Group | Tools: label (`command`) |
 | --- | --- |
-| Walls | Wall (`wall`), Niche (`niche`), Split Wall (`wall.split`), Detect from Linework (`archdetect`) |
-| Doors and Windows | Door (`door`), Window (`window`), Garage Door (`garagedoor`), Edit Opening (`opening.edit`), Move Opening (`arch.opening.move`) |
+| Walls | Wall (`wall`), Niche (`niche`), Split Wall (`wall.split`), Detect from Linework (`archdetect`), Post (`post`), Beam (`beam`) |
+| Doors and Windows | Door (`door`), Window (`window`), Garage Door (`garagedoor`), Cased Opening (`casedopening`), Edit Opening (`opening.edit`), Move Opening (`arch.opening.move`) |
 | Rooms and Levels | Room (`room`), Level (`level`), Room Detect (`roomdetect`), Room Label (`room.label`), Show Level (`level.show`), Room Moldings (`room.moldings`) |
 | Stairs and Railings | Stair (`stair`), Railing (`railing`) |
 | Roof and Ceilings | Roof Automatic (`roofauto`), Roof Plane (`roofplane`), Tray Ceiling (`tray`), Soffit (`soffit`) |
@@ -322,6 +333,23 @@ step and read the reply in the failure message):
 
 Some labels appear twice (a tool and a menu entry, for example **Window**): give `"in"`. A group
 below the fold of the tool set needs a scroll before its label can be reached.
+
+## Posts and beams
+
+`post` (**Post**) places a post with every click; `Size`, `Height`, `Square` and `Round` change the next
+one.
+A post stands on the plan's level and is as tall as its ceiling unless a height is given.
+
+`beam` (**Beam**) chains beams from click to click; a click on a post means its centre. `Arc` asks for
+a point on the arc before each end, and `Line` goes back to straight (`through` in the command).
+`Width` and `Depth` change the next one. A beam rests on the posts under its ends (on the taller
+one when they differ); with no post there its top is at the level's ceiling. `beam.edit` with
+`bottom` sets the height of its underside, and `"bottom": null` puts it back on the posts.
+
+Both are in the menu under Architecture, Walls, Posts and Beams, with Edit and Delete entries
+(`post.edit`, `post.delete`, `beam.edit`, `beam.delete`); Move, Copy, Rotate, Mirror and Erase work
+on them, and `arch.inspect` lists them with `"posts": true` and `"beams": true`. They are not walls:
+they make no rooms, joins or roof outlines.
 
 ## Finding widgets and checking pictures (phase 27)
 

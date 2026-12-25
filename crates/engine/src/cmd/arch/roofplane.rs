@@ -78,6 +78,7 @@ fn parse_roof_plane_id(id: &str) -> Option<(usize, usize)> {
 }
 
 /// Create a new roof plane from points and a base edge.
+#[allow(clippy::too_many_arguments)]
 fn create_roof_plane(
     s: &mut Session,
     mut points: Vec<Vec2>,

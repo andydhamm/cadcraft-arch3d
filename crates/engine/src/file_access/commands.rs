@@ -7,6 +7,14 @@
 
 /// Commands that read or write files, each path held to the roots where the file is touched.
 pub const FILES: &[&str] = &[
+    "sunstudy",
+    "render.ladder",
+    "render",
+    "lightfixture.edit",
+    "lightfixture",
+    "plant.species",
+    "terrain",
+    "backdrop",
     "-hatch",
     "-linetype",
     "-pagesetup",
@@ -75,24 +83,17 @@ pub const FILES: &[&str] = &[
 /// Commands that can't be held to the roots, and why.
 pub const REFUSED: &[(&str, &str)] = &[
     ("style.fonts", "it reads installed fonts outside the automation roots"),
-    ("illuminance", "it can read image and light data files that are not held to the roots"),
-    ("library", "it reads library folders that are not held to the roots"),
-    ("library.install", "it copies from a folder that is not held to the roots"),
-    ("library.local", "it reads a folder that is not held to the roots"),
-    ("lightfixture", "it reads IES files that are not held to the roots"),
-    ("lightfixture.edit", "it reads IES files that are not held to the roots"),
-    ("look", "it reads HDR image files that are not held to the roots"),
-    ("plant.species", "it reads a species file that is not held to the roots"),
-    ("render", "it writes image files that are not held to the roots"),
-    ("render.ladder", "it writes image files into a folder that is not held to the roots"),
-    ("sunstudy", "it writes image files that are not held to the roots"),
-    ("terrain", "it reads CSV files that are not held to the roots"),
+    ("library.install", "it adds to the library folder, which is the server's own, and reads files there that are not held to the roots"),
+    ("library.local", "it adds to the library folder, which is the server's own, and reads files there that are not held to the roots"),
     ("drawingrecovery", "it works on the autosave folder (SAVEFILEPATH), which is the server's own"),
     ("blocklibraries", "it keeps its list of libraries in the settings folder, which is the server's own"),
 ];
 
 /// Commands that touch no file.
 pub const NO_FILES: &[&str] = &[
+    "library",
+    "illuminance",
+    "look",
     "arch.default",
     "archdetect",
     "arch.inspect",
@@ -100,7 +101,6 @@ pub const NO_FILES: &[&str] = &[
     "arch.sample",
     "arch.wall.move",
     "arch.wall.stretch",
-    "backdrop",
     "backsplash",
     "backsplash.delete",
     "backsplash.edit",
@@ -122,6 +122,7 @@ pub const NO_FILES: &[&str] = &[
     "countertop.delete",
     "countertop.detach",
     "countertop.edit",
+    "casedopening",
     "deck",
     "deck.edit",
     "denoiser.info",
@@ -196,6 +197,12 @@ pub const NO_FILES: &[&str] = &[
     "sheet.open",
     "sheetset",
     "site",
+    "beam",
+    "beam.delete",
+    "beam.edit",
+    "post",
+    "post.delete",
+    "post.edit",
     "soffit",
     "soffit.delete",
     "soffit.edit",
@@ -692,7 +699,8 @@ mod tests {
     /// Words in a command's parameter doc that usually name a file. In these commands they don't:
     /// `array` and `arraypath` follow a path of objects, `refedit.levels` reports paths of nested
     /// references, and `blocks.reference.grips` reports a direction.
-    const NOT_FILES: &[&str] = &["array", "arraypath", "refedit.levels", "blocks.reference.grips", "railing", "terrain.modify"];
+    const NOT_FILES: &[&str] =
+        &["library", "illuminance", "look", "array", "arraypath", "refedit.levels", "blocks.reference.grips", "railing", "terrain.modify"];
 
     /// The words of a command's documentation, lower case.
     fn words(doc: &str) -> BTreeSet<String> {

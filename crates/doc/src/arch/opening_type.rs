@@ -1600,7 +1600,9 @@ mod tests {
     fn leaves_by_width_with_nan_width() {
         for op in DoorOperation::ALL {
             let n = leaves_by_width(op, f64::NAN);
-            assert!(n >= 0 && n <= 4, "{:?}: {}", op, n);
+            // Only an opening without a door has no leaf.
+            let least = u8::from(op != DoorOperation::None);
+            assert!((least..=4).contains(&n), "{op:?}: {n}");
         }
     }
 

@@ -116,18 +116,13 @@ fn run_inspect(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
     // cannot emit the acute accent).
     let poché = p.get("poché").and_then(Value::as_bool).or_else(|| p.get("poche").and_then(Value::as_bool)).unwrap_or(false);
 
-    let openings_flag = p.get("openings").and_then(Value::as_bool).unwrap_or(false);
-    let symbols_flag = p.get("symbols").and_then(Value::as_bool).unwrap_or(false);
-    let rooms_flag = p.get("rooms").and_then(Value::as_bool).unwrap_or(false);
-    let labels_flag = p.get("labels").and_then(Value::as_bool).unwrap_or(false);
-    let roofs_flag = p.get("roofs").and_then(Value::as_bool).unwrap_or(false);
-    let stairs_flag = p.get("stairs").and_then(Value::as_bool).unwrap_or(false);
-    let walls_flag = p.get("walls").and_then(Value::as_bool).unwrap_or(false);
-    let railings_flag = p.get("railings").and_then(Value::as_bool).unwrap_or(false);
-    let views_flag = p.get("views").and_then(Value::as_bool).unwrap_or(false);
-    let levels_flag = p.get("levels").and_then(Value::as_bool).unwrap_or(false);
-    let auto_dims_flag = p.get("autoDims").and_then(Value::as_bool).unwrap_or(false);
-    let cameras_flag = p.get("cameras").and_then(Value::as_bool).unwrap_or(false);
+    let flag = |key: &str| p.get(key).and_then(Value::as_bool).unwrap_or(false);
+    let openings_flag = flag("openings");
+    let symbols_flag = flag("symbols");
+    let rooms_flag = flag("rooms");
+    let labels_flag = flag("labels");
+    let walls_flag = flag("walls");
+    let levels_flag = flag("levels");
 
     let shapes = solve_joins(&d.arch);
     // `solved` maps every wall the join solver produced a ring for to that ring.
@@ -139,100 +134,7 @@ fn run_inspect(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
         solved.insert(s.id, &s.polygon);
     }
 
-    let mut walls = Vec::new();
-    for w in &d.arch.walls {
-        let mut obj = JsonMap::new();
-        if walls_flag {
-            obj.insert("id".to_string(), json!(wall_label(w.id)));
-        } else {
-            obj.insert("id".to_string(), json!(w.id));
-        }
-        obj.insert("handle".to_string(), json!(handle_json(arch_handle(w.id))));
-        obj.insert("start".to_string(), json!([w.start.x, w.start.y]));
-        obj.insert("end".to_string(), json!([w.end.x, w.end.y]));
-        if let Some(c) = w.curve.filter(|_| w.is_curved()) {
-            let arc = c.placed(w.start, w.end);
-            let radius = arc.axis.len();
-            obj.insert(
-                "curve".to_string(),
-                json!({
-                    "center": [arc.center.x, arc.center.y], "radii": [radius, radius * arc.ratio],
-                    "start": arc.start.to_degrees(), "sweep": arc.sweep.to_degrees(), "length": w.length(),
-                }),
-            );
-        }
-        obj.insert("thickness".to_string(), json!(w.thickness));
-        obj.insert("height".to_string(), json!(w.height));
-        obj.insert("exterior".to_string(), json!(w.exterior));
-        if w.retaining {
-            obj.insert("retaining".to_string(), json!(true));
-            obj.insert("freeboard".to_string(), json!(w.freeboard.unwrap_or(cadcraft_doc::arch::DEFAULT_RETAINING_FREEBOARD)));
-            obj.insert("footing".to_string(), json!(w.footing.unwrap_or(cadcraft_doc::arch::DEFAULT_RETAINING_FOOTING)));
-            if let Some((base, top)) = cadcraft_arch3d::wall_span(&d.arch, w) {
-                obj.insert("base".to_string(), json!(base));
-                obj.insert("top".to_string(), json!(top));
-            }
-        }
-        obj.insert("kind".to_string(), json!(w.wall_type.to_string()));
-        obj.insert("level".to_string(), json!(w.base_level));
-        if walls_flag {
-            let roof = if w.roof_directive == cadcraft_doc::arch::RoofDirective::Gable { "gable" } else { "hip" };
-            obj.insert("roof".to_string(), json!(roof));
-            obj.insert("topLevel".to_string(), w.top_level.map(|idx| json!(idx)).unwrap_or(Value::Null));
-            let span_valid = w.top_level.map_or(true, |idx| (idx as usize) < d.arch.levels.len());
-            if span_valid {
-                match cadcraft_arch3d::wall_span(&d.arch, w) {
-                    Some((bottom, top)) => {
-                        obj.insert("bottom".to_string(), json!(bottom));
-                        obj.insert("top".to_string(), json!(top));
-                    }
-                    None => {
-                        obj.insert("bottom".to_string(), Value::Null);
-                        obj.insert("top".to_string(), Value::Null);
-                    }
-                }
-            } else {
-                obj.insert("bottom".to_string(), Value::Null);
-                obj.insert("top".to_string(), Value::Null);
-            }
-        }
-        obj.insert("finish".to_string(), json!(w.finish.map(cadcraft_doc::arch::Finish::name)));
-
-        if poché {
-            // Use the solved ring when the solver produced a true join ring
-            // (mitred/butted, which extends or shrinks beyond the centreline
-            // along the wall direction). Isolated walls get a raw perpendicular
-            // band from the solver; for those we fall through to `raw_wall_polygon`
-            // for the full AABB poché (end-capped).
-            let mut poly_json: Vec<Value> = Vec::new();
-            if let Some(ring) = solved.get(&w.id) {
-                if ring.len() >= 3 && ring.iter().all(|p| p.is_finite()) && !solved_ring_is_band(w, ring) {
-                    poly_json.extend(ring.iter().map(|p| json!([p.x, p.y])));
-                }
-            }
-            if poly_json.is_empty() {
-                if let Some(pts) = raw_wall_polygon(w) {
-                    poly_json.extend(pts.iter().map(|p| json!([p.x, p.y])));
-                }
-            }
-            if !poly_json.is_empty() {
-                obj.insert("polygon".to_string(), Value::Array(poly_json));
-            }
-            let layers = wall_layer_polygons(w);
-            if !layers.is_empty() {
-                let layers_json: Vec<Value> = layers
-                    .iter()
-                    .map(|(name, poly)| {
-                        let poly_arr: Vec<Value> = poly.iter().map(|p| json!([p.x, p.y])).collect();
-                        json!({ "name": name, "polygon": poly_arr })
-                    })
-                    .collect();
-                obj.insert("layers".to_string(), Value::Array(layers_json));
-            }
-        }
-
-        walls.push(Value::Object(obj));
-    }
+    let walls: Vec<Value> = d.arch.walls.iter().map(|w| wall_row(d, w, solved.get(&w.id).copied(), walls_flag, poché)).collect();
 
     let joins: usize = shapes.iter().map(|s| s.joins.len()).sum();
 
@@ -243,137 +145,11 @@ fn run_inspect(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
         json!([[0.0, 0.0], [0.0, 0.0]])
     };
 
-    let levels_json = if levels_flag {
-        d.arch
-            .levels
-            .iter()
-            .map(|l| {
-                let mut row = JsonMap::new();
-                row.insert("name".to_string(), json!(l.name));
-                row.insert("elevation".to_string(), json!(l.elevation));
-                row.insert("floorToFloor".to_string(), json!(l.floor_to_floor()));
-                row.insert("ceiling".to_string(), json!(l.ceiling_height));
-                row.insert("ceilingHeight".to_string(), json!(l.ceiling_height));
-                row.insert("structure".to_string(), json!(l.structure));
-                row.insert("index".to_string(), json!(l.index));
-                row.insert("kind".to_string(), json!(level_kind_key(l.kind)));
-                row.insert("gradeClass".to_string(), json!(grade_class(&d.arch, l).key()));
-                row.insert("aboveGradeArea".to_string(), json!(level_above_grade_area(&d.arch, l)));
-                Value::Object(row)
-            })
-            .collect::<Vec<Value>>()
-    } else {
-        d.arch
-            .levels
-            .iter()
-            .map(|l| {
-                json!({
-                    "name": l.name,
-                    "elevation": l.elevation,
-                    "floorToFloor": l.floor_to_floor(),
-                    "ceiling": l.ceiling_height,
-                    "structure": l.structure,
-                })
-            })
-            .collect::<Vec<Value>>()
-    };
-
-    // Per-room objects. Read-only: no `doc_mut`, no `touch_arch`.
-    let mut room_objects = Vec::new();
-    if rooms_flag {
-        for r in &d.arch.rooms {
-            let level = d.arch.level(r.level);
-            let mut obj = JsonMap::new();
-            obj.insert("id".to_string(), json!(room_label(r.id)));
-            obj.insert("handle".to_string(), json!(handle_json(room_handle(r.id))));
-            obj.insert("name".to_string(), json!(r.name));
-            obj.insert("type".to_string(), json!(room_type_key(r.room_type)));
-            let level_name = level.map(|l| l.name.clone()).unwrap_or_default();
-            obj.insert("level".to_string(), json!(level_name));
-            obj.insert("levelIndex".to_string(), json!(level.map(|l| l.index).unwrap_or_default()));
-            obj.insert("levelName".to_string(), json!(level_name));
-            obj.insert("polygon".to_string(), json_points(&r.polygon));
-            // `holes` is the count (legacy, read by acceptance tests); `holeRings` is the ring geometry.
-            obj.insert("holes".to_string(), json!(r.holes.len()));
-            obj.insert("holeRings".to_string(), Value::Array(r.holes.iter().map(|h| json_points(h)).collect()));
-            obj.insert("interiorArea".to_string(), json!(r.interior_area));
-            obj.insert("standardArea".to_string(), json!(r.standard_area));
-            obj.insert("livingIncluded".to_string(), json!(is_living(r, level)));
-            obj.insert("ceiling".to_string(), json!(r.ceiling_height));
-            // Phase 16: flat or following the roof, the finish stack, and the rough / finished
-            // ceiling heights above the level's floor (null without a ceiling).
-            obj.insert("flatCeiling".to_string(), json!(r.flat_ceiling));
-            obj.insert("ceilingStack".to_string(), super::room::ceiling_stack_json(&r.ceiling_stack));
-            let rough =
-                cadcraft_arch::ceiling::flat_ceiling_z_with(r, level).map(|z| z - level.map_or(0.0, |l| l.elevation)).filter(|h| h.is_finite());
-            let finished = rough.map(|h| h - cadcraft_arch::ceiling::stack::thickness(&r.ceiling_stack)).filter(|h| h.is_finite());
-            obj.insert("roughCeiling".to_string(), json!(rough));
-            obj.insert("finishedCeiling".to_string(), json!(finished));
-            obj.insert("ceilingWarning".to_string(), json!(cadcraft_arch::ceiling::vault::ceiling_warning(&d.arch, r)));
-            obj.insert("labelArea".to_string(), json!(r.label_area.key()));
-            obj.insert("ceilingText".to_string(), json!(cadcraft_arch::plan::ceiling::room_ceiling_text(&d.arch, r)));
-            obj.insert("deckHeight".to_string(), json!(r.deck_height));
-            obj.insert("floorFinish".to_string(), json!(r.floor_finish.map(cadcraft_doc::arch::Finish::name)));
-            obj.insert("hasFloor".to_string(), json!(r.room_type.has_floor()));
-            let label_pt = label_point(&r.polygon, &r.holes).unwrap_or_else(|| centroid_points(&r.polygon));
-            obj.insert("label".to_string(), json!([label_pt.x, label_pt.y]));
-            if labels_flag {
-                obj.insert("labelPoint".to_string(), json!([label_pt.x, label_pt.y]));
-                obj.insert("labelText".to_string(), json!(format!("{}\n{:.2} m2", r.name, r.interior_area)));
-            }
-            room_objects.push(Value::Object(obj));
-        }
-    }
-
-    // Arch openings are reported read-only: no `doc_mut`, no `touch_arch`.
-    let mut opening_objects = Vec::new();
     let schedule_numbers = if openings_flag || p.get("cabinets").and_then(Value::as_bool) == Some(true) {
         cadcraft_arch::schedule::numbers(&d.arch)
     } else {
         std::collections::BTreeMap::new()
     };
-    if openings_flag {
-        for o in &d.arch.openings {
-            let mut obj = JsonMap::new();
-            obj.insert("id".to_string(), json!(format!("o{}", o.id.0)));
-            obj.insert("handle".to_string(), json!(handle_json(opening_handle(o.id))));
-            obj.insert("host".to_string(), json!(format!("w{}", o.host.0)));
-            obj.insert("kind".to_string(), json!(kind_label(o.kind)));
-            obj.insert("style".to_string(), json!(o.style));
-            let host_wall = d.arch.wall(o.host);
-            insert_opening_type_fields(o, host_wall.map_or(true, |w| w.exterior), &mut obj);
-            obj.insert("number".to_string(), json!(schedule_numbers.get(&(ArchKind::Opening, o.id))));
-            obj.insert("offset".to_string(), json!(o.offset));
-            obj.insert("width".to_string(), json!(o.width));
-            obj.insert("height".to_string(), json!(o.height));
-            obj.insert("sill".to_string(), json!(o.sill));
-            obj.insert(
-                "rough".to_string(),
-                json!({
-                    "width": o.rough_width,
-                    "height": o.rough_height,
-                }),
-            );
-            obj.insert("recess".to_string(), json!(o.recess));
-            obj.insert("hinge".to_string(), json!(o.hinge));
-            obj.insert("swing".to_string(), json!(o.swing));
-            obj.insert("layer".to_string(), json!(o.layer));
-            obj.insert("hardware".to_string(), door_hardware_json(&d.arch, o));
-
-            if symbols_flag {
-                if let Some(sym) = opening_symbol(&d.arch, o) {
-                    let polys: Vec<Value> =
-                        sym.polylines.iter().map(|poly| Value::Array(poly.iter().map(|pt| json!([pt.x, pt.y])).collect())).collect();
-                    obj.insert("symbol".to_string(), Value::Array(polys));
-                }
-                let start = rough_offset(o);
-                let end = start + o.rough_width;
-                obj.insert("gap".to_string(), json!([start, end]));
-            }
-
-            opening_objects.push(Value::Object(obj));
-        }
-    }
 
     let mut out = JsonMap::new();
     out.insert("walls".to_string(), Value::Array(walls));
@@ -381,164 +157,41 @@ fn run_inspect(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
     out.insert("joins".to_string(), json!(joins));
     out.insert("revision".to_string(), json!(d.arch_revision));
     out.insert("bounds".to_string(), bounds_json);
-    out.insert("levels".to_string(), Value::Array(levels_json));
+    out.insert("levels".to_string(), Value::Array(level_rows(&d.arch, levels_flag)));
     if levels_flag {
         out.insert("aboveGradeArea".to_string(), json!(above_grade_area(&d.arch)));
     }
     if openings_flag {
-        out.insert("openings".to_string(), Value::Array(opening_objects));
+        let rows = d.arch.openings.iter().map(|o| opening_row(&d.arch, o, &schedule_numbers, symbols_flag)).collect();
+        out.insert("openings".to_string(), Value::Array(rows));
     }
     if rooms_flag {
-        out.insert("rooms".to_string(), Value::Array(room_objects));
+        out.insert("rooms".to_string(), Value::Array(d.arch.rooms.iter().map(|r| room_row(&d.arch, r, labels_flag)).collect()));
     }
-
-    // Roof objects. Read-only: no `doc_mut`, no `touch_arch`.
-    let mut roof_objects = Vec::new();
-    if roofs_flag {
-        for r in &d.arch.roofs {
-            let mut obj = JsonMap::new();
-            obj.insert("id".to_string(), json!(roof_label(r.id)));
-            obj.insert("handle".to_string(), json!(handle_json(roof_handle(r.id))));
-            obj.insert("level".to_string(), json!(r.level));
-            obj.insert("pitchRise".to_string(), json!(r.pitch_rise));
-            obj.insert("pitchRun".to_string(), json!(r.pitch_run));
-            obj.insert("slope".to_string(), json!(r.slope()));
-            obj.insert("overhang".to_string(), json!(r.overhang));
-            obj.insert("thickness".to_string(), json!(r.thickness));
-            obj.insert("fascia".to_string(), json!(r.fascia));
-            obj.insert("soffit".to_string(), json!(r.soffit));
-            obj.insert("covering".to_string(), json!(r.covering.map(cadcraft_doc::arch::Finish::name)));
-            // `fascia` and `soffit` say whether the roof has them (booleans); their depths are per plane.
-            obj.insert("manual".to_string(), json!(r.manual));
-            obj.insert("handEdited".to_string(), json!(r.hand_edited));
-            obj.insert("projectedArea".to_string(), json!(r.projected_area()));
-
-            let mut planes_json = Vec::new();
-            for (idx, plane) in r.planes.iter().enumerate() {
-                let mut p_obj = JsonMap::new();
-                p_obj.insert("index".to_string(), json!(idx));
-                p_obj.insert("ring".to_string(), json_points(&plane.ring));
-                p_obj.insert("slope".to_string(), json!(plane.slope));
-                p_obj.insert("projectedArea".to_string(), json!(plane.projected_area));
-                p_obj.insert("thickness".to_string(), json!(plane.thickness));
-
-                let eave_wall_str = plane.eave_wall.map(|wid| wall_label(wid));
-                p_obj.insert("eaveWall".to_string(), json!(eave_wall_str));
-
-                // [x0, y0, x1, y1]
-                p_obj.insert("baseEdge".to_string(), json!(plane.base_edge));
-                p_obj.insert("fasciaDepth".to_string(), json!(plane.fascia_depth));
-                p_obj.insert("soffitDepth".to_string(), json!(plane.soffit_depth));
-
-                planes_json.push(Value::Object(p_obj));
-            }
-            obj.insert("planes".to_string(), Value::Array(planes_json));
-
-            let mut edges_json = Vec::new();
-            for edge in &r.edges {
-                let mut e_obj = JsonMap::new();
-                e_obj.insert("kind".to_string(), json!(roof_edge_kind_key(edge.kind)));
-                e_obj.insert("a".to_string(), json!([edge.a.x, edge.a.y]));
-                e_obj.insert("b".to_string(), json!([edge.b.x, edge.b.y]));
-                e_obj.insert("za".to_string(), json!(edge.za));
-                e_obj.insert("zb".to_string(), json!(edge.zb));
-                edges_json.push(Value::Object(e_obj));
-            }
-            obj.insert("edges".to_string(), Value::Array(edges_json));
-
-            roof_objects.push(Value::Object(obj));
-        }
-        out.insert("roofs".to_string(), Value::Array(roof_objects));
+    if flag("roofs") {
+        out.insert("roofs".to_string(), Value::Array(d.arch.roofs.iter().map(roof_row).collect()));
     }
-
-    // Stair objects. Read-only: no `doc_mut`, no `touch_arch`.
-    let mut stair_objects = Vec::new();
-    if stairs_flag {
-        for st in &d.arch.stairs {
-            let mut obj = JsonMap::new();
-            obj.insert("id".to_string(), json!(stair_label(st.id)));
-            obj.insert("handle".to_string(), json!(handle_json(stair_handle(st.id))));
-            obj.insert("start".to_string(), json!([st.start.x, st.start.y]));
-            let direction_deg = if st.direction.is_finite() { st.direction * 180.0 / PI } else { 0.0 };
-            obj.insert("direction".to_string(), json!(direction_deg));
-            obj.insert("width".to_string(), json!(st.width));
-            obj.insert("fromLevel".to_string(), json!(st.from_level));
-            obj.insert("toLevel".to_string(), json!(st.to_level));
-            obj.insert("rise".to_string(), json!(st.rise));
-            obj.insert("shape".to_string(), json!(stair_shape_key(st.shape)));
-            obj.insert("risers".to_string(), json!(st.risers));
-            obj.insert("riserHeight".to_string(), json!(st.riser_height));
-            obj.insert("treadDepth".to_string(), json!(st.tread_depth));
-            obj.insert("treads".to_string(), json!(st.treads));
-            obj.insert("run".to_string(), json!(st.run));
-            obj.insert("landingDepth".to_string(), json!(st.landing_depth));
-            obj.insert("well".to_string(), json_points(&st.well));
-            let well_room = st.well_room.map(room_label);
-            obj.insert("wellRoom".to_string(), json!(well_room));
-            stair_objects.push(Value::Object(obj));
-        }
-        out.insert("stairs".to_string(), Value::Array(stair_objects));
+    if flag("stairs") {
+        out.insert("stairs".to_string(), Value::Array(d.arch.stairs.iter().map(stair_row).collect()));
     }
-
-    // Railing objects. Read-only: no `doc_mut`, no `touch_arch`.
-    let mut railing_objects = Vec::new();
-    if railings_flag {
-        for rl in &d.arch.railings {
-            let mut obj = JsonMap::new();
-            obj.insert("id".to_string(), json!(railing_label(rl.id)));
-            obj.insert("handle".to_string(), json!(handle_json(railing_handle(rl.id))));
-            obj.insert("path".to_string(), json_points(&rl.path));
-            obj.insert("level".to_string(), json!(rl.level));
-            obj.insert("height".to_string(), json!(rl.height));
-            obj.insert("style".to_string(), json!(railing_style_key(rl.style)));
-            obj.insert("thickness".to_string(), json!(rl.thickness));
-            obj.insert("balusterGap".to_string(), json!(rl.baluster_gap));
-            let follows = rl.follows.map(stair_label);
-            obj.insert("follows".to_string(), json!(follows));
-            railing_objects.push(Value::Object(obj));
-        }
-        out.insert("railings".to_string(), Value::Array(railing_objects));
+    if flag("railings") {
+        out.insert("railings".to_string(), Value::Array(d.arch.railings.iter().map(railing_row).collect()));
     }
-
-    // Cameras (phase 19). Read-only: no `doc_mut`, no `touch_arch`.
-    if cameras_flag {
-        let mut camera_objects = Vec::new();
-        for c in &d.arch.cameras {
-            let mut obj = JsonMap::new();
-            obj.insert("name".to_string(), json!(c.name));
-            obj.insert("kind".to_string(), json!(describe_camera_kind(c.kind)));
-            obj.insert("target".to_string(), json!(c.target));
-            obj.insert("azimuth".to_string(), json!(c.azimuth_deg));
-            obj.insert("elevation".to_string(), json!(c.elevation_deg));
-            obj.insert("distance".to_string(), json!(c.distance));
-            obj.insert("eye".to_string(), json!(c.eye));
-            obj.insert("eyeHeight".to_string(), json!(c.eye_height));
-            obj.insert("fov".to_string(), json!(c.fov_deg));
-            obj.insert("level".to_string(), json!(c.level));
-            obj.insert("lowerLevels".to_string(), json!(c.lower_levels));
-            obj.insert("look".to_string(), c.look.as_ref().map_or(Value::Null, super::look::describe_look));
-            obj.insert("saved".to_string(), json!(c.saved.as_ref().map(|s| describe_camera(s))));
-            // A camera with no saved copy has nothing to match its live pose against.
-            let modified = match &c.saved {
-                Some(s) => !cameras_equal(s, c),
-                None => true,
-            };
-            obj.insert("modified".to_string(), json!(modified));
-            camera_objects.push(Value::Object(obj));
-        }
-        out.insert("cameras".to_string(), Value::Array(camera_objects));
+    // Cameras (phase 19).
+    if flag("cameras") {
+        out.insert("cameras".to_string(), Value::Array(d.arch.cameras.iter().map(camera_row).collect()));
     }
 
     // Active camera (phase 19).
     out.insert("activeCamera".to_string(), json!(&d.arch.active_camera));
 
     // Views (read-only; regenerated by the session after each command, never here).
-    if views_flag {
+    if flag("views") {
         out.insert("views".to_string(), super::views::views_json(&d.arch));
     }
 
     // Site, terrain and plants (phase 9).
-    if auto_dims_flag {
+    if flag("autoDims") {
         super::dim_inspect::inspect_auto_dims(&d, p, &mut out);
     }
     super::dim_inspect::inspect_dimensions(&d, p, &mut out);
@@ -555,6 +208,7 @@ fn run_inspect(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
     super::foundation::inspect_foundations(&d.arch, p, &mut out);
     super::tray::inspect_trays(&d.arch, p, &mut out);
     super::soffit::inspect_soffits(&d.arch, p, &mut out);
+    super::framing::inspect_framing(&d.arch, p, &mut out);
     super::countertop_inspect::inspect_countertops(&d.arch, p, &mut out);
     super::backsplash::inspect_backsplashes(&d.arch, p, &mut out);
     super::deck_inspect::inspect_decks(&d.arch, p, &mut out);
@@ -571,6 +225,358 @@ fn run_inspect(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
     super::materials_inspect::inspect_materials(&d.arch, p, &mut out);
 
     Ok(Value::Object(out))
+}
+
+/// One wall's row. `ring` is the join solver's ring of the wall, when it made one; `detail` adds the
+/// roof directive and the heights, `poché` the polygons.
+fn wall_row(d: &Drawing, w: &cadcraft_doc::arch::Wall, ring: Option<&Vec<Vec2>>, detail: bool, poché: bool) -> Value {
+    let mut obj = JsonMap::new();
+    if detail {
+        obj.insert("id".to_string(), json!(wall_label(w.id)));
+    } else {
+        obj.insert("id".to_string(), json!(w.id));
+    }
+    obj.insert("handle".to_string(), json!(handle_json(arch_handle(w.id))));
+    obj.insert("start".to_string(), json!([w.start.x, w.start.y]));
+    obj.insert("end".to_string(), json!([w.end.x, w.end.y]));
+    if let Some(c) = w.curve.filter(|_| w.is_curved()) {
+        let arc = c.placed(w.start, w.end);
+        let radius = arc.axis.len();
+        obj.insert(
+            "curve".to_string(),
+            json!({
+                "center": [arc.center.x, arc.center.y], "radii": [radius, radius * arc.ratio],
+                "start": arc.start.to_degrees(), "sweep": arc.sweep.to_degrees(), "length": w.length(),
+            }),
+        );
+    }
+    obj.insert("thickness".to_string(), json!(w.thickness));
+    obj.insert("height".to_string(), json!(w.height));
+    obj.insert("exterior".to_string(), json!(w.exterior));
+    if w.retaining {
+        obj.insert("retaining".to_string(), json!(true));
+        obj.insert("freeboard".to_string(), json!(w.freeboard.unwrap_or(cadcraft_doc::arch::DEFAULT_RETAINING_FREEBOARD)));
+        obj.insert("footing".to_string(), json!(w.footing.unwrap_or(cadcraft_doc::arch::DEFAULT_RETAINING_FOOTING)));
+        if let Some((base, top)) = cadcraft_arch3d::wall_span(&d.arch, w) {
+            obj.insert("base".to_string(), json!(base));
+            obj.insert("top".to_string(), json!(top));
+        }
+    }
+    obj.insert("kind".to_string(), json!(w.wall_type.to_string()));
+    obj.insert("level".to_string(), json!(w.base_level));
+    if detail {
+        let roof = if w.roof_directive == cadcraft_doc::arch::RoofDirective::Gable { "gable" } else { "hip" };
+        obj.insert("roof".to_string(), json!(roof));
+        obj.insert("topLevel".to_string(), w.top_level.map(|idx| json!(idx)).unwrap_or(Value::Null));
+        insert_wall_heights(&d.arch, w, &mut obj);
+    }
+    obj.insert("finish".to_string(), json!(w.finish.map(cadcraft_doc::arch::Finish::name)));
+
+    if poché {
+        insert_wall_polygons(w, ring, &mut obj);
+    }
+
+    Value::Object(obj)
+}
+
+/// Add the wall's `bottom` and `top`: null when its top level does not exist or it has no span.
+fn insert_wall_heights(arch: &ArchModel, w: &cadcraft_doc::arch::Wall, obj: &mut JsonMap<String, Value>) {
+    let span_valid = w.top_level.map_or(true, |idx| (idx as usize) < arch.levels.len());
+    if span_valid {
+        match cadcraft_arch3d::wall_span(arch, w) {
+            Some((bottom, top)) => {
+                obj.insert("bottom".to_string(), json!(bottom));
+                obj.insert("top".to_string(), json!(top));
+            }
+            None => {
+                obj.insert("bottom".to_string(), Value::Null);
+                obj.insert("top".to_string(), Value::Null);
+            }
+        }
+    } else {
+        obj.insert("bottom".to_string(), Value::Null);
+        obj.insert("top".to_string(), Value::Null);
+    }
+}
+
+/// Add the wall's plan `polygon` and its `layers`.
+fn insert_wall_polygons(w: &cadcraft_doc::arch::Wall, ring: Option<&Vec<Vec2>>, obj: &mut JsonMap<String, Value>) {
+    // Use the solved ring when the solver produced a true join ring
+    // (mitred/butted, which extends or shrinks beyond the centreline
+    // along the wall direction). Isolated walls get a raw perpendicular
+    // band from the solver; for those we fall through to `raw_wall_polygon`
+    // for the full AABB poché (end-capped).
+    let mut poly_json: Vec<Value> = Vec::new();
+    if let Some(ring) = ring {
+        if ring.len() >= 3 && ring.iter().all(|p| p.is_finite()) && !solved_ring_is_band(w, ring) {
+            poly_json.extend(ring.iter().map(|p| json!([p.x, p.y])));
+        }
+    }
+    if poly_json.is_empty() {
+        if let Some(pts) = raw_wall_polygon(w) {
+            poly_json.extend(pts.iter().map(|p| json!([p.x, p.y])));
+        }
+    }
+    if !poly_json.is_empty() {
+        obj.insert("polygon".to_string(), Value::Array(poly_json));
+    }
+    let layers = wall_layer_polygons(w);
+    if !layers.is_empty() {
+        let layers_json: Vec<Value> = layers
+            .iter()
+            .map(|(name, poly)| {
+                let poly_arr: Vec<Value> = poly.iter().map(|p| json!([p.x, p.y])).collect();
+                json!({ "name": name, "polygon": poly_arr })
+            })
+            .collect();
+        obj.insert("layers".to_string(), Value::Array(layers_json));
+    }
+}
+
+/// The level rows: all fields with `detail`, else the short form.
+fn level_rows(arch: &ArchModel, detail: bool) -> Vec<Value> {
+    if detail {
+        arch.levels
+            .iter()
+            .map(|l| {
+                let mut row = JsonMap::new();
+                row.insert("name".to_string(), json!(l.name));
+                row.insert("elevation".to_string(), json!(l.elevation));
+                row.insert("floorToFloor".to_string(), json!(l.floor_to_floor()));
+                row.insert("ceiling".to_string(), json!(l.ceiling_height));
+                row.insert("ceilingHeight".to_string(), json!(l.ceiling_height));
+                row.insert("structure".to_string(), json!(l.structure));
+                row.insert("index".to_string(), json!(l.index));
+                row.insert("kind".to_string(), json!(level_kind_key(l.kind)));
+                row.insert("gradeClass".to_string(), json!(grade_class(arch, l).key()));
+                row.insert("aboveGradeArea".to_string(), json!(level_above_grade_area(arch, l)));
+                Value::Object(row)
+            })
+            .collect::<Vec<Value>>()
+    } else {
+        arch.levels
+            .iter()
+            .map(|l| {
+                json!({
+                    "name": l.name,
+                    "elevation": l.elevation,
+                    "floorToFloor": l.floor_to_floor(),
+                    "ceiling": l.ceiling_height,
+                    "structure": l.structure,
+                })
+            })
+            .collect::<Vec<Value>>()
+    }
+}
+
+/// One room's row; `labels` adds the label's point and text.
+fn room_row(arch: &ArchModel, r: &cadcraft_doc::arch::Room, labels: bool) -> Value {
+    let level = arch.level(r.level);
+    let mut obj = JsonMap::new();
+    obj.insert("id".to_string(), json!(room_label(r.id)));
+    obj.insert("handle".to_string(), json!(handle_json(room_handle(r.id))));
+    obj.insert("name".to_string(), json!(r.name));
+    obj.insert("type".to_string(), json!(room_type_key(r.room_type)));
+    let level_name = level.map(|l| l.name.clone()).unwrap_or_default();
+    obj.insert("level".to_string(), json!(level_name));
+    obj.insert("levelIndex".to_string(), json!(level.map(|l| l.index).unwrap_or_default()));
+    obj.insert("levelName".to_string(), json!(level_name));
+    obj.insert("polygon".to_string(), json_points(&r.polygon));
+    // `holes` is the count (legacy, read by acceptance tests); `holeRings` is the ring geometry.
+    obj.insert("holes".to_string(), json!(r.holes.len()));
+    obj.insert("holeRings".to_string(), Value::Array(r.holes.iter().map(|h| json_points(h)).collect()));
+    obj.insert("interiorArea".to_string(), json!(r.interior_area));
+    obj.insert("standardArea".to_string(), json!(r.standard_area));
+    obj.insert("livingIncluded".to_string(), json!(is_living(r, level)));
+    obj.insert("ceiling".to_string(), json!(r.ceiling_height));
+    // Phase 16: flat or following the roof, the finish stack, and the rough / finished
+    // ceiling heights above the level's floor (null without a ceiling).
+    obj.insert("flatCeiling".to_string(), json!(r.flat_ceiling));
+    obj.insert("ceilingStack".to_string(), super::room::ceiling_stack_json(&r.ceiling_stack));
+    let rough = cadcraft_arch::ceiling::flat_ceiling_z_with(r, level).map(|z| z - level.map_or(0.0, |l| l.elevation)).filter(|h| h.is_finite());
+    let finished = rough.map(|h| h - cadcraft_arch::ceiling::stack::thickness(&r.ceiling_stack)).filter(|h| h.is_finite());
+    obj.insert("roughCeiling".to_string(), json!(rough));
+    obj.insert("finishedCeiling".to_string(), json!(finished));
+    obj.insert("ceilingWarning".to_string(), json!(cadcraft_arch::ceiling::vault::ceiling_warning(arch, r)));
+    obj.insert("labelArea".to_string(), json!(r.label_area.key()));
+    obj.insert("ceilingText".to_string(), json!(cadcraft_arch::plan::ceiling::room_ceiling_text(arch, r)));
+    obj.insert("deckHeight".to_string(), json!(r.deck_height));
+    obj.insert("floorFinish".to_string(), json!(r.floor_finish.map(cadcraft_doc::arch::Finish::name)));
+    obj.insert("hasFloor".to_string(), json!(r.room_type.has_floor()));
+    let label_pt = label_point(&r.polygon, &r.holes).unwrap_or_else(|| centroid_points(&r.polygon));
+    obj.insert("label".to_string(), json!([label_pt.x, label_pt.y]));
+    if labels {
+        obj.insert("labelPoint".to_string(), json!([label_pt.x, label_pt.y]));
+        obj.insert("labelText".to_string(), json!(format!("{}\n{:.2} m2", r.name, r.interior_area)));
+    }
+    Value::Object(obj)
+}
+
+/// One opening's row; `symbols` adds its plan symbol and gap.
+fn opening_row(
+    arch: &ArchModel,
+    o: &cadcraft_doc::arch::Opening,
+    schedule_numbers: &std::collections::BTreeMap<(ArchKind, ArchId), String>,
+    symbols: bool,
+) -> Value {
+    let mut obj = JsonMap::new();
+    obj.insert("id".to_string(), json!(format!("o{}", o.id.0)));
+    obj.insert("handle".to_string(), json!(handle_json(opening_handle(o.id))));
+    obj.insert("host".to_string(), json!(format!("w{}", o.host.0)));
+    obj.insert("kind".to_string(), json!(kind_label(o.kind)));
+    obj.insert("style".to_string(), json!(o.style));
+    let host_wall = arch.wall(o.host);
+    insert_opening_type_fields(o, host_wall.map_or(true, |w| w.exterior), &mut obj);
+    obj.insert("number".to_string(), json!(schedule_numbers.get(&(ArchKind::Opening, o.id))));
+    obj.insert("offset".to_string(), json!(o.offset));
+    obj.insert("width".to_string(), json!(o.width));
+    obj.insert("height".to_string(), json!(o.height));
+    obj.insert("sill".to_string(), json!(o.sill));
+    obj.insert(
+        "rough".to_string(),
+        json!({
+            "width": o.rough_width,
+            "height": o.rough_height,
+        }),
+    );
+    obj.insert("recess".to_string(), json!(o.recess));
+    obj.insert("hinge".to_string(), json!(o.hinge));
+    obj.insert("swing".to_string(), json!(o.swing));
+    obj.insert("layer".to_string(), json!(o.layer));
+    obj.insert("hardware".to_string(), door_hardware_json(arch, o));
+
+    if symbols {
+        if let Some(sym) = opening_symbol(arch, o) {
+            let polys: Vec<Value> = sym.polylines.iter().map(|poly| Value::Array(poly.iter().map(|pt| json!([pt.x, pt.y])).collect())).collect();
+            obj.insert("symbol".to_string(), Value::Array(polys));
+        }
+        let start = rough_offset(o);
+        let end = start + o.rough_width;
+        obj.insert("gap".to_string(), json!([start, end]));
+    }
+
+    Value::Object(obj)
+}
+
+/// One roof's row with its planes and edges.
+fn roof_row(r: &Roof) -> Value {
+    let mut obj = JsonMap::new();
+    obj.insert("id".to_string(), json!(roof_label(r.id)));
+    obj.insert("handle".to_string(), json!(handle_json(roof_handle(r.id))));
+    obj.insert("level".to_string(), json!(r.level));
+    obj.insert("pitchRise".to_string(), json!(r.pitch_rise));
+    obj.insert("pitchRun".to_string(), json!(r.pitch_run));
+    obj.insert("slope".to_string(), json!(r.slope()));
+    obj.insert("overhang".to_string(), json!(r.overhang));
+    obj.insert("thickness".to_string(), json!(r.thickness));
+    obj.insert("fascia".to_string(), json!(r.fascia));
+    obj.insert("soffit".to_string(), json!(r.soffit));
+    obj.insert("covering".to_string(), json!(r.covering.map(cadcraft_doc::arch::Finish::name)));
+    // `fascia` and `soffit` say whether the roof has them (booleans); their depths are per plane.
+    obj.insert("manual".to_string(), json!(r.manual));
+    obj.insert("handEdited".to_string(), json!(r.hand_edited));
+    obj.insert("projectedArea".to_string(), json!(r.projected_area()));
+
+    let mut planes_json = Vec::new();
+    for (idx, plane) in r.planes.iter().enumerate() {
+        let mut p_obj = JsonMap::new();
+        p_obj.insert("index".to_string(), json!(idx));
+        p_obj.insert("ring".to_string(), json_points(&plane.ring));
+        p_obj.insert("slope".to_string(), json!(plane.slope));
+        p_obj.insert("projectedArea".to_string(), json!(plane.projected_area));
+        p_obj.insert("thickness".to_string(), json!(plane.thickness));
+
+        let eave_wall_str = plane.eave_wall.map(|wid| wall_label(wid));
+        p_obj.insert("eaveWall".to_string(), json!(eave_wall_str));
+
+        // [x0, y0, x1, y1]
+        p_obj.insert("baseEdge".to_string(), json!(plane.base_edge));
+        p_obj.insert("fasciaDepth".to_string(), json!(plane.fascia_depth));
+        p_obj.insert("soffitDepth".to_string(), json!(plane.soffit_depth));
+
+        planes_json.push(Value::Object(p_obj));
+    }
+    obj.insert("planes".to_string(), Value::Array(planes_json));
+
+    let mut edges_json = Vec::new();
+    for edge in &r.edges {
+        let mut e_obj = JsonMap::new();
+        e_obj.insert("kind".to_string(), json!(roof_edge_kind_key(edge.kind)));
+        e_obj.insert("a".to_string(), json!([edge.a.x, edge.a.y]));
+        e_obj.insert("b".to_string(), json!([edge.b.x, edge.b.y]));
+        e_obj.insert("za".to_string(), json!(edge.za));
+        e_obj.insert("zb".to_string(), json!(edge.zb));
+        edges_json.push(Value::Object(e_obj));
+    }
+    obj.insert("edges".to_string(), Value::Array(edges_json));
+
+    Value::Object(obj)
+}
+
+/// One stair's row.
+fn stair_row(st: &Stair) -> Value {
+    let mut obj = JsonMap::new();
+    obj.insert("id".to_string(), json!(stair_label(st.id)));
+    obj.insert("handle".to_string(), json!(handle_json(stair_handle(st.id))));
+    obj.insert("start".to_string(), json!([st.start.x, st.start.y]));
+    let direction_deg = if st.direction.is_finite() { st.direction * 180.0 / PI } else { 0.0 };
+    obj.insert("direction".to_string(), json!(direction_deg));
+    obj.insert("width".to_string(), json!(st.width));
+    obj.insert("fromLevel".to_string(), json!(st.from_level));
+    obj.insert("toLevel".to_string(), json!(st.to_level));
+    obj.insert("rise".to_string(), json!(st.rise));
+    obj.insert("shape".to_string(), json!(stair_shape_key(st.shape)));
+    obj.insert("risers".to_string(), json!(st.risers));
+    obj.insert("riserHeight".to_string(), json!(st.riser_height));
+    obj.insert("treadDepth".to_string(), json!(st.tread_depth));
+    obj.insert("treads".to_string(), json!(st.treads));
+    obj.insert("run".to_string(), json!(st.run));
+    obj.insert("landingDepth".to_string(), json!(st.landing_depth));
+    obj.insert("well".to_string(), json_points(&st.well));
+    let well_room = st.well_room.map(room_label);
+    obj.insert("wellRoom".to_string(), json!(well_room));
+    Value::Object(obj)
+}
+
+/// One railing's row.
+fn railing_row(rl: &Railing) -> Value {
+    let mut obj = JsonMap::new();
+    obj.insert("id".to_string(), json!(railing_label(rl.id)));
+    obj.insert("handle".to_string(), json!(handle_json(railing_handle(rl.id))));
+    obj.insert("path".to_string(), json_points(&rl.path));
+    obj.insert("level".to_string(), json!(rl.level));
+    obj.insert("height".to_string(), json!(rl.height));
+    obj.insert("style".to_string(), json!(railing_style_key(rl.style)));
+    obj.insert("thickness".to_string(), json!(rl.thickness));
+    obj.insert("balusterGap".to_string(), json!(rl.baluster_gap));
+    let follows = rl.follows.map(stair_label);
+    obj.insert("follows".to_string(), json!(follows));
+    Value::Object(obj)
+}
+
+/// One camera's row.
+fn camera_row(c: &Camera3d) -> Value {
+    let mut obj = JsonMap::new();
+    obj.insert("name".to_string(), json!(c.name));
+    obj.insert("kind".to_string(), json!(describe_camera_kind(c.kind)));
+    obj.insert("target".to_string(), json!(c.target));
+    obj.insert("azimuth".to_string(), json!(c.azimuth_deg));
+    obj.insert("elevation".to_string(), json!(c.elevation_deg));
+    obj.insert("distance".to_string(), json!(c.distance));
+    obj.insert("eye".to_string(), json!(c.eye));
+    obj.insert("eyeHeight".to_string(), json!(c.eye_height));
+    obj.insert("fov".to_string(), json!(c.fov_deg));
+    obj.insert("level".to_string(), json!(c.level));
+    obj.insert("lowerLevels".to_string(), json!(c.lower_levels));
+    obj.insert("look".to_string(), c.look.as_ref().map_or(Value::Null, super::look::describe_look));
+    obj.insert("saved".to_string(), json!(c.saved.as_ref().map(|s| describe_camera(s))));
+    // A camera with no saved copy has nothing to match its live pose against.
+    let modified = match &c.saved {
+        Some(s) => !cameras_equal(s, c),
+        None => true,
+    };
+    obj.insert("modified".to_string(), json!(modified));
+    Value::Object(obj)
 }
 
 /// Add the cabinet-part fields (styles, pull, fronts, false front, cut-out) to the

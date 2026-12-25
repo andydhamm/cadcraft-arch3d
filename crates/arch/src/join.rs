@@ -466,6 +466,7 @@ fn centreline_box_overlaps(w: &Wall, nw: &Wall, reach: f64) -> bool {
 ///
 /// `classify` is injected so the test-only full-scan variant can be run
 /// against the same planning code.
+#[allow(clippy::too_many_arguments)]
 fn plan_end(
     w: &Wall,
     end: End,

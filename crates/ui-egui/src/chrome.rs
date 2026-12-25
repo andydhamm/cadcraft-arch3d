@@ -569,6 +569,47 @@ fn layout_mode_button(app: &mut CadApp, ui: &mut egui::Ui, p: &egui::Painter, t:
     br.left() - 10.0
 }
 
+/// The status bar's New Layout and Layout List buttons from `x` on, which moves past them. Returns the
+/// list button, which opens the layout list.
+fn layout_buttons(app: &mut CadApp, ui: &mut egui::Ui, p: &egui::Painter, r: Rect, x: &mut f32) -> Option<egui::Response> {
+    let mut list_button = None;
+    for (icon, tip) in [(Icon::Plus, "New layout"), (Icon::Menu, "Layout list")] {
+        let br = Rect::from_min_size(pos2(*x, r.top() + 4.0), vec2(18.0, 18.0));
+        let resp = ui.interact(br, ui.scope_id().with(("sb", tip)), Sense::click());
+        icons::paint(p, br.shrink(2.0), icon, false);
+        icons::describe_control(ui, &resp, tip, None, false);
+        let resp = resp.on_hover_text(crate::i18n::t(tip));
+        if icon == Icon::Plus {
+            if resp.clicked() {
+                let _ = app.run("layout.new", json!({}));
+            }
+        } else {
+            list_button = Some(resp);
+        }
+        *x += 22.0;
+    }
+    list_button
+}
+
+/// The MODEL / PAPER button of a layout, left of `rx`, and the scale and lock of its viewport. Returns
+/// the right edge left for the controls before them.
+fn space_toggle(app: &mut CadApp, ui: &mut egui::Ui, p: &egui::Painter, t: &Tokens, rx: f32, cy: f32) -> f32 {
+    let model = app.session.state().is_ok_and(|st| st.mspace.is_some());
+    let label = if model { "MODEL" } else { "PAPER" };
+    let br = Rect::from_min_max(pos2(rx - 60.0, cy - 9.0), pos2(rx - 6.0, cy + 9.0));
+    let resp = ui.interact(br, ui.scope_id().with("mspace_toggle"), Sense::click());
+    p.rect_filled(br, 3.0, if resp.hovered() { t.control_hover } else { t.toggle_on.gamma_multiply(0.25) });
+    p.text(br.center(), egui::Align2::CENTER_CENTER, crate::i18n::t(label), crate::theme::small(), t.text);
+    icons::describe_control(ui, &resp, label, None, false);
+    if resp.on_hover_text(crate::tl!("Switch between model space in a viewport and paper space")).clicked() {
+        let _ = app.run(if model { "pspace" } else { "mspace" }, json!({}));
+        app.canvas.list = None;
+    }
+    let left = br.left() - 10.0;
+    // Scale and lock of the active or selected viewport.
+    crate::vpscale::status(app, ui, left + 4.0, cy) - 10.0
+}
+
 /// Status bar: layout tabs follow the left-hand layout actions, independent of palette docking.
 /// Coordinates and drafting toggles remain on the right.
 pub fn status_bar(app: &mut CadApp, ui: &mut egui::Ui) {
@@ -584,22 +625,7 @@ pub fn status_bar(app: &mut CadApp, ui: &mut egui::Ui) {
             let left = std::time::Duration::try_from_secs_f64((5000.0 - (crate::now_ms() - at)) / 1000.0).unwrap_or_default();
             ui.ctx().request_repaint_after(left);
         }
-        let mut list_button = None;
-        for (icon, tip) in [(Icon::Plus, "New layout"), (Icon::Menu, "Layout list")] {
-            let br = Rect::from_min_size(pos2(x, r.top() + 4.0), vec2(18.0, 18.0));
-            let resp = ui.interact(br, ui.scope_id().with(("sb", tip)), Sense::click());
-            icons::paint(&p, br.shrink(2.0), icon, false);
-            icons::describe_control(ui, &resp, tip, None, false);
-            let resp = resp.on_hover_text(crate::i18n::t(tip));
-            if icon == Icon::Plus {
-                if resp.clicked() {
-                    let _ = app.run("layout.new", json!({}));
-                }
-            } else {
-                list_button = Some(resp);
-            }
-            x += 22.0;
-        }
+        let list_button = layout_buttons(app, ui, &p, r, &mut x);
 
         x += 8.0;
         // Right side: workspace selector, toggles, right-aligned.
@@ -687,20 +713,7 @@ pub fn status_bar(app: &mut CadApp, ui: &mut egui::Ui) {
             items.push(("scale".into(), Rect::from_min_max(pos2(coord_right + 6.0, r.center().y - 9.0), pos2(before_scale, r.center().y + 9.0))));
         }
         if matches!(app.session.layout_space(), cadcraft_doc::Space::Paper(_)) {
-            let model = app.session.state().is_ok_and(|st| st.mspace.is_some());
-            let label = if model { "MODEL" } else { "PAPER" };
-            let br = Rect::from_min_max(pos2(rx - 60.0, r.center().y - 9.0), pos2(rx - 6.0, r.center().y + 9.0));
-            let resp = ui.interact(br, ui.scope_id().with("mspace_toggle"), Sense::click());
-            p.rect_filled(br, 3.0, if resp.hovered() { t.control_hover } else { t.toggle_on.gamma_multiply(0.25) });
-            p.text(br.center(), egui::Align2::CENTER_CENTER, crate::i18n::t(label), crate::theme::small(), t.text);
-            icons::describe_control(ui, &resp, label, None, false);
-            if resp.on_hover_text(crate::tl!("Switch between model space in a viewport and paper space")).clicked() {
-                let _ = app.run(if model { "pspace" } else { "mspace" }, json!({}));
-                app.canvas.list = None;
-            }
-            coord_right = br.left() - 10.0;
-            // Scale and lock of the active or selected viewport.
-            coord_right = crate::vpscale::status(app, ui, coord_right + 4.0, r.center().y) - 10.0;
+            coord_right = space_toggle(app, ui, &p, &t, rx, r.center().y);
         }
         // The Layout Mode toggle, right-aligned before the annotation scale, and left of the sheet toggle in a layout.
         let before_mode = coord_right;

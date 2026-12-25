@@ -217,6 +217,7 @@ fn readable_angle(dir: Vec2) -> f64 {
 }
 
 /// `text` as stroke polylines centred on `at`.
+#[allow(clippy::too_many_arguments)]
 fn push_text(list: &mut DisplayList, handle: Handle, ink: &crate::Ink, text: &str, at: Vec2, height: f64, angle: f64, transparency: u8) {
     if !at.is_finite() || !angle.is_finite() {
         return;

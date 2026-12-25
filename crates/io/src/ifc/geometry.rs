@@ -35,6 +35,8 @@ pub(crate) fn kind_of(material: &str) -> &'static str {
         "foundation" => "foundation",
         "footing" => "footing",
         m if m == "soffit-box" || m.starts_with("soffit-box:") => "isoffit",
+        m if m == "column" || m.starts_with("column:") => "post",
+        m if m == "girder" || m.starts_with("girder:") => "beam",
         "roof" => "roof",
         "fascia" => "fascia",
         "soffit" => "soffit",

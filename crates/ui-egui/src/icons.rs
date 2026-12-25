@@ -129,6 +129,9 @@ pub enum Icon {
     Plus,
     Switcher,
     Close,
+    /// A window filling its frame, and two windows: maximize a pane, and go back.
+    Maximize,
+    Restore,
     Search,
     Menu,
     Constraint,
@@ -170,6 +173,7 @@ pub enum Icon {
     ArchDoor,
     ArchWindow,
     ArchGarage,
+    ArchCased,
     ArchOpening,
     ArchMove,
     ArchRoom,
@@ -182,6 +186,8 @@ pub enum Icon {
     ArchRoof,
     ArchCeiling,
     ArchSoffit,
+    ArchPost,
+    ArchBeam,
     ArchFoundation,
     ArchDeck,
     ArchCabinet,
@@ -1070,6 +1076,15 @@ fn paint_navigation_controls(pen: &Pen<'_>, icon: Icon, b: Color32, a: Color32, 
         Close => {
             pen.l(6.0, 6.0, 18.0, 18.0);
             pen.l(18.0, 6.0, 6.0, 18.0);
+        }
+        Maximize => {
+            pen.rect(4.0, 4.0, 16.0, 16.0, b);
+            pen.l(4.0, 8.0, 20.0, 8.0);
+        }
+        Restore => {
+            pen.rect(4.0, 9.0, 11.0, 11.0, b);
+            pen.l(9.0, 4.0, 20.0, 4.0);
+            pen.l(20.0, 4.0, 20.0, 15.0);
         }
         Search => {
             pen.c(10.0, 10.0, 6.0, b);

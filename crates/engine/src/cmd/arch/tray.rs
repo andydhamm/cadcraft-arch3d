@@ -10,6 +10,7 @@ use cadcraft_doc::arch::{
 use cadcraft_geom::{Vec2, point_in_polygon};
 use serde_json::{Map, Value, json};
 
+use super::parse_room_id;
 use crate::cmd::{CommandSpec, bad, str_param};
 use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
 use crate::{Result, Session};
@@ -189,10 +190,6 @@ fn parse_tray_id(cmd: &str, p: &Value, key: &str) -> Result<ArchId> {
     parse_id(cmd, p, key, "tr")
 }
 
-fn parse_room_id(cmd: &str, p: &Value, key: &str) -> Result<ArchId> {
-    parse_id(cmd, p, key, "r")
-}
-
 fn parse_level(cmd: &str, model: &ArchModel, v: &Value) -> Result<u32> {
     match v {
         Value::Null => Ok(0),
@@ -312,7 +309,7 @@ fn parse_create_tray(cmd: &str, model: &ArchModel, p: &Value) -> Result<Tray> {
     }
 
     if p.get("room").is_some() {
-        t.room = parse_room_id(cmd, p, "room")?;
+        t.room = parse_room_id(cmd, p.get("room").unwrap_or(&Value::Null))?;
         let room = model.room(t.room).ok_or_else(|| bad(cmd, format!("unknown room `{}`", room_label(t.room))))?;
         t.level = room.level;
         t.inset = parse_f64(cmd, p, "inset")?;

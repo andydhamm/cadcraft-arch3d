@@ -73,6 +73,7 @@ mod layout_lineweights;
 mod layout_mode;
 mod lisp_esc_at_prompt;
 mod lisp_files;
+mod maximize_pane;
 mod measure_distance_snapping;
 mod menubar_hover;
 mod menubar_toolbar;

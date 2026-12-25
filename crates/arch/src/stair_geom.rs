@@ -8,6 +8,7 @@
 use cadcraft_doc::arch::{DEFAULT_UNDERSIDE, MAX_UNDERSIDE, MIN_UNDERSIDE};
 use cadcraft_doc::{ArchModel, Level, Stair};
 use cadcraft_geom::Vec2;
+use std::f64::consts::{PI, TAU};
 
 /// Thickness of a tread board (metres).
 pub const TREAD_THICKNESS: f64 = 0.025;
@@ -32,6 +33,14 @@ pub const AGAINST_TOL: f64 = 0.03;
 /// Cap on the treads of one flight.
 pub const MAX_FLIGHT_TREADS: usize = 1024;
 
+/// The most one sampled step of a curved flight's plan lines turns, in radians.
+const ARC_STEP: f64 = PI / 45.0;
+
+/// `v` turned `a` radians counter-clockwise.
+fn rotate(v: Vec2, a: f64) -> Vec2 {
+    v * a.cos() + v.perp() * a.sin()
+}
+
 /// What a railing on a stair needs of the flight: no width, no underside.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FlightLine {
@@ -51,6 +60,8 @@ pub struct FlightLine {
     pub run: f64,
     /// Total rise.
     pub rise: f64,
+    /// Signed radius of the centre line ([`Stair::turn_radius`]); 0 is straight.
+    pub turn: f64,
 }
 
 impl FlightLine {
@@ -59,15 +70,61 @@ impl FlightLine {
         self.dir.perp()
     }
 
-    /// The plan point at `(u, t)`.
+    /// The line of `s` with `run`, for plan geometry only (no heights).
+    pub fn plan(s: &Stair, run: f64) -> FlightLine {
+        let dir = Vec2::from_angle(s.direction);
+        FlightLine { origin: s.start, dir, run, turn: s.turn_radius, ..FlightLine::default() }
+    }
+
+    /// Whether the flight follows an arc.
+    pub fn is_curved(&self) -> bool {
+        self.turn != 0.0 && self.turn.is_finite()
+    }
+
+    /// How far the direction of travel has turned at `u`, in radians.
+    pub fn turned(&self, u: f64) -> f64 {
+        if self.is_curved() { u / self.turn } else { 0.0 }
+    }
+
+    /// The plan point at `(u, t)`: `u` along the centre line, `t` to its left.
     pub fn at(&self, u: f64, t: f64) -> Vec2 {
-        self.origin + self.dir * u + self.left() * t
+        if !self.is_curved() {
+            return self.origin + self.dir * u + self.left() * t;
+        }
+        let center = self.origin + self.left() * self.turn;
+        center - rotate(self.left(), self.turned(u)) * (self.turn - t)
     }
 
     /// The `(u, t)` of a plan point.
     pub fn local(&self, p: Vec2) -> (f64, f64) {
-        let d = p - self.origin;
-        (d.dot(self.dir), d.dot(self.left()))
+        if !self.is_curved() {
+            let d = p - self.origin;
+            return (d.dot(self.dir), d.dot(self.left()));
+        }
+        let side = self.turn.signum();
+        let v = p - (self.origin + self.left() * self.turn);
+        let across = v * -side;
+        // The turn nearest the middle of the flight, so a long sweep stays in one piece.
+        let mid = self.turned(self.run / 2.0);
+        let raw = self.left().cross(across).atan2(self.left().dot(across));
+        let angle = mid + (raw - mid + PI).rem_euclid(TAU) - PI;
+        (angle * self.turn, self.turn - side * v.len())
+    }
+
+    /// The plan points of the line from `(u0, t0)` to `(u1, t1)`: its two ends when the flight is
+    /// straight, sampled along the arc when it is curved.
+    pub fn line(&self, u0: f64, t0: f64, u1: f64, t1: f64) -> Vec<Vec2> {
+        if !self.is_curved() {
+            return vec![self.at(u0, t0), self.at(u1, t1)];
+        }
+        let turn = (self.turned(u1) - self.turned(u0)).abs();
+        let steps = if turn.is_finite() { (turn / ARC_STEP).ceil().clamp(1.0, 180.0) as usize } else { 1 };
+        (0..=steps)
+            .map(|i| {
+                let f = i as f64 / steps as f64;
+                self.at(u0 + (u1 - u0) * f, t0 + (t1 - t0) * f)
+            })
+            .collect()
     }
 
     /// Front `u` of tread `k` (nosing included).
@@ -104,7 +161,7 @@ impl FlightLine {
 
 impl Default for FlightLine {
     fn default() -> Self {
-        Self { origin: Vec2::ZERO, dir: Vec2::new(1.0, 0.0), base: 0.0, riser: 0.16875, tread: 0.254, treads: 15, run: 3.81, rise: 2.7 }
+        Self { origin: Vec2::ZERO, dir: Vec2::new(1.0, 0.0), base: 0.0, riser: 0.16875, tread: 0.254, treads: 15, run: 3.81, rise: 2.7, turn: 0.0 }
     }
 }
 
@@ -135,7 +192,9 @@ impl Flight {
             && s.rise > 0.0
             && s.run.is_finite()
             && s.run >= 0.0
-            && base.is_finite();
+            && base.is_finite()
+            && s.turn_radius.is_finite()
+            && (s.turn_radius == 0.0 || s.turn_radius.abs() > s.width / 2.0);
         if !ok {
             return None;
         }
@@ -154,6 +213,7 @@ impl Flight {
             treads,
             run: s.run,
             rise: s.rise,
+            turn: s.turn_radius,
         };
         Some(Flight { line, width: s.width, underside })
     }
@@ -164,9 +224,11 @@ impl Flight {
     }
 
     /// Plan footprint, CCW: `u` in `[-NOSING, run]`, `t` in `[-width/2, width/2]`.
-    pub fn footprint(&self) -> [Vec2; 4] {
+    pub fn footprint(&self) -> Vec<Vec2> {
         let h = self.width / 2.0;
-        [self.line.at(-NOSING, -h), self.line.at(self.line.run, -h), self.line.at(self.line.run, h), self.line.at(-NOSING, h)]
+        let mut ring = self.line.line(-NOSING, -h, self.line.run, -h);
+        ring.extend(self.line.line(self.line.run, h, -NOSING, h));
+        ring
     }
 
     /// See [`FlightLine::left`].
@@ -206,6 +268,10 @@ pub fn sides_against_walls(model: &ArchModel, s: &Stair) -> [bool; 2] {
     let level = model.level(s.from_level);
     let h = f.width / 2.0;
     let mut out = [false, false];
+    // No straight face runs alongside an arc; curved walls are not matched yet.
+    if f.line.is_curved() {
+        return out;
+    }
     for w in &model.walls {
         if w.divider {
             continue;
@@ -310,6 +376,17 @@ mod tests {
         let (u, t) = l.local(p);
         assert!((u - 1.3).abs() < 1e-12 && (t + 0.4).abs() < 1e-12);
         assert_eq!(l.base, 1.0);
+    }
+
+    #[test]
+    fn a_curved_flight_maps_there_and_back_either_way_over_a_long_sweep() {
+        for turn in [1.0, -1.0] {
+            let l = Flight::new(&Stair { turn_radius: turn, run: 5.5, ..stair() }, 0.0).unwrap().line;
+            for (u, t) in [(0.0, 0.4), (2.75, 0.0), (5.4, -0.4)] {
+                let (u2, t2) = l.local(l.at(u, t));
+                assert!((u - u2).abs() < 1e-9 && (t - t2).abs() < 1e-9, "{turn} {u} {t}: {u2} {t2}");
+            }
+        }
     }
 
     #[test]

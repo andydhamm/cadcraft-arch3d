@@ -172,6 +172,7 @@ mod tests {
     use cadcraft_geom::Vec3;
     use serde_json::Value;
 
+    #[allow(clippy::too_many_arguments)]
     fn scene_light(
         id: u32,
         kind: LightKind,

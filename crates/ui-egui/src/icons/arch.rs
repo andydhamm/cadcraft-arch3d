@@ -39,6 +39,11 @@ pub(super) fn paint_arch_plan(pen: &Pen<'_>, icon: Icon, b: Color32, a: Color32)
                 pen.c(18.0, 6.0, 2.5, a);
             }
         }
+        ArchCased => {
+            pen.l(3.0, 18.0, 7.0, 18.0);
+            pen.l(17.0, 18.0, 21.0, 18.0);
+            pen.poly(&[(7.0, 18.0), (7.0, 6.0), (17.0, 6.0), (17.0, 18.0)], false, a);
+        }
         ArchWindow => {
             pen.l(3.0, 12.0, 6.0, 12.0);
             pen.l(18.0, 12.0, 21.0, 12.0);
@@ -89,6 +94,15 @@ pub(super) fn paint_arch_build(pen: &Pen<'_>, icon: Icon, b: Color32, a: Color32
             pen.rect(3.0, 4.0, 18.0, 4.0, b);
             pen.rect(7.0, 8.0, 10.0, if icon == ArchSoffit { 6.0 } else { 3.0 }, a);
             pen.l(3.0, 20.0, 21.0, 20.0);
+        }
+        ArchPost => {
+            pen.rect(9.0, 3.0, 6.0, 17.0, a);
+            pen.l(3.0, 20.0, 21.0, 20.0);
+        }
+        ArchBeam => {
+            pen.rect(3.0, 6.0, 18.0, 4.0, a);
+            pen.rect(5.0, 10.0, 3.0, 10.0, b);
+            pen.rect(16.0, 10.0, 3.0, 10.0, b);
         }
         ArchFoundation => {
             pen.l(2.0, 11.0, 22.0, 11.0);

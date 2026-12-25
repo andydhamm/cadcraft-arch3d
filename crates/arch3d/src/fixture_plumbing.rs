@@ -37,6 +37,7 @@ impl Builder {
     }
 
     /// An open-topped basin: a floor slab and four wall slabs around a well.
+    #[allow(clippy::too_many_arguments)]
     fn basin(&mut self, x0: f64, x1: f64, y0: f64, y1: f64, zb: f64, zt: f64, t: f64) {
         let t = t.min((x1 - x0) * 0.4).min((y1 - y0) * 0.4).min((zt - zb) * 0.4).max(0.0);
         self.bx(x0, x1, y0, y1, zb, zb + t);

@@ -552,12 +552,7 @@ mod tests {
             ..Railing::default()
         });
         let err = s.execute("railing", &json!({ "path": [[10.0, 2.01], [14.0, 2.01]] })).err().unwrap();
-        assert!(matches!(err, EngineError::Other(_)));
-        let msg = match err {
-            EngineError::Other(msg) => msg,
-            _ => unreachable!(),
-        };
-        assert_eq!(msg, "That deck edge already has a railing.");
+        assert!(matches!(&err, EngineError::Other(msg) if msg == "That deck edge already has a railing."), "{err}");
         assert_eq!(s.doc().unwrap().arch.railings.len(), 1);
     }
 

@@ -116,6 +116,8 @@ fn arch_kinds() -> Vec<ArchKind> {
         (a::is_tray_handle, a::TRAY_HANDLE_OFFSET, "tray", a::tray_label),
         (a::is_soffit_handle, a::SOFFIT_HANDLE_OFFSET, "soffit", a::soffit_label),
         (a::is_foundation_handle, a::FOUNDATION_HANDLE_OFFSET, "foundation", a::foundation_label),
+        (a::is_post_handle, a::POST_HANDLE_OFFSET, "post", a::post_label),
+        (a::is_beam_handle, a::BEAM_HANDLE_OFFSET, "beam", a::beam_label),
         (a::is_countertop_handle, a::COUNTERTOP_HANDLE_OFFSET, "countertop", a::countertop_label),
         (a::is_backsplash_handle, a::BACKSPLASH_HANDLE_OFFSET, "backsplash", a::backsplash_label),
         (a::is_molding_line_handle, a::MOLDING_LINE_HANDLE_OFFSET, "moldingline", a::molding_line_label),

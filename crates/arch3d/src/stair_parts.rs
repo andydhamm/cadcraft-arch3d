@@ -30,6 +30,12 @@ struct Side {
 /// that cannot be built.
 pub(crate) fn stair_meshes(stair: &Stair, base: f64, against: [bool; 2]) -> Vec<Mesh> {
     let mut out = Vec::new();
+    if stair.turn_radius != 0.0 {
+        if let Some((twin, arc)) = stairs::curved(stair) {
+            out.extend(stair_meshes(&twin, base, [false, false]).into_iter().map(|m| crate::bend::bend(&arc, None, m)));
+        }
+        return out;
+    }
     let Some(f) = Flight::new(stair, base) else { return out };
     let Some(frame) = Frame::new(stair.start, f.line.dir, base) else { return out };
     let (rh, td) = (f.line.riser, f.line.tread);

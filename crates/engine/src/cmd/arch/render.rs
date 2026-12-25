@@ -6,7 +6,7 @@
 //! Filled here: the hook types, [`set_render_hooks`], [`render_hooks`], [`stats`]. The command
 //! itself is filled by `p10-cmd-render` (spec stub below).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use cadcraft_arch::site::true_to_drawing;
@@ -173,6 +173,7 @@ impl<'a> RenderRequest<'a> {
     /// Build a request. All fields are supplied so every caller (`render`,
     /// `sunstudy`) can set each aspect. The literal below is in the struct's
     /// own declaring file, so it is exempt from the shared-struct literal rule.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         drawing: &'a Drawing,
         camera: Option<Camera>,
@@ -600,6 +601,21 @@ fn camera_from_params<'a>(v: Option<&Value>, doc: &'a Drawing) -> Result<(Option
     }
 }
 
+/// The image kept at `spp` samples beside `out`: `<out without extension>-spp<n>.png`.
+pub fn snapshot_path(out: &Path, spp: u32) -> PathBuf {
+    let stem = out.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    out.with_file_name(format!("{stem}-spp{spp}.png"))
+}
+
+/// Hold every file a render writes to the automation roots, before anything renders.
+fn check_outputs(out: Option<&Path>, snapshots: &[u32], linear: Option<&Path>) -> Result<(), EngineError> {
+    let stills = out.into_iter().flat_map(|out| snapshots.iter().map(move |spp| snapshot_path(out, *spp)));
+    for file in out.into_iter().chain(linear).map(Path::to_path_buf).chain(stills) {
+        crate::file_access::check_write(&file).map_err(|e| bad("render", e))?;
+    }
+    Ok(())
+}
+
 /// Read a `render`'s params into a request: the camera, the effective look (the saved camera's or
 /// the drawing's, then this render's own look keys), its sun direction and the legacy sun choice.
 pub(crate) fn build_request<'a>(doc: &'a Drawing, params: &Value) -> Result<RenderRequest<'a>, EngineError> {
@@ -627,6 +643,7 @@ pub(crate) fn build_request<'a>(doc: &'a Drawing, params: &Value) -> Result<Rend
         (final_render, final_mode) = (true, FinalMode::Path);
     }
     let linear = render_photo::parse_pfm(params)?;
+    check_outputs(out.as_deref(), &path.snapshots, linear.as_ref().map(|(file, _)| file.as_path()))?;
     let calibrate = render_photo::parse_calibrate(params)?;
     let sun_dir = effective_sun_dir(&doc.arch, &look, explicit);
     let sun = if !look.sun.on {
@@ -683,6 +700,12 @@ pub(crate) fn finish_reply(reply: &mut serde_json::Value, request: &RenderReques
         m.insert("look".to_string(), describe_look(&request.look));
         m.insert("sunDir".to_string(), request.sun_dir.map_or(Value::Null, |d| json!(d)));
         m.insert("albedo".to_string(), request.albedo.map_or(Value::Null, |a| json!(a)));
+        let arch = &request.drawing.arch;
+        let hdri = super::backdrop::hdri_warning(arch, request.look.backdrop.as_ref());
+        let warnings: Vec<String> = hdri.into_iter().chain(cadcraft_arch3d::site::terrain_fault(arch)).collect();
+        if !warnings.is_empty() {
+            m.insert("warnings".to_string(), json!(warnings));
+        }
     }
 }
 
@@ -696,6 +719,9 @@ fn run_render(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
     let request = build_request(doc, params)?;
     let mut reply = (hooks.render)(&request).map_err(|e| bad("render", e))?;
     finish_reply(&mut reply, &request);
+    for w in reply.get("warnings").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
+        s.echo(format!("Warning: {w}"));
+    }
     Ok(reply)
 }
 
@@ -758,6 +784,42 @@ mod tests {
         assert_eq!(fixed.exposure, Some(0.5));
         let err = parse_path_params(&json!({"exposure": 0.0})).unwrap_err().to_string();
         assert!(err.contains("`exposure` must be \"auto\" or a positive number"), "{err}");
+    }
+
+    #[test]
+    fn a_terrain_that_cannot_be_drawn_is_reported_by_render_and_build3d() {
+        let ring = |points: &[[f64; 2]]| points.iter().map(|p| cadcraft_geom::Vec2::new(p[0], p[1])).collect::<Vec<_>>();
+        let mut s = Session::new();
+        for (boundary, fault) in [(ring(&[[0.0, 0.0], [9.0, 0.0], [9.0, 9.0], [0.0, 9.0]]), false), (ring(&[[0.0, 0.0], [9.0, 0.0]]), true)] {
+            let d = s.doc_mut().unwrap();
+            d.arch.terrain = Some(cadcraft_doc::arch::Terrain { boundary, ..Default::default() });
+            d.touch_arch();
+            let d = s.doc().unwrap();
+            let r = RenderRequest::new(d, None, (8, 8), None, false, SunChoice::Default, "shaded".into(), false, 8, Vec::new());
+            let mut reply = json!({});
+            finish_reply(&mut reply, &r);
+            for reply in [reply, s.execute("build3d", &json!({})).unwrap()] {
+                let w = reply.pointer("/warnings/0").and_then(Value::as_str).unwrap_or_default();
+                assert_eq!(w.starts_with("The terrain is not drawn: "), fault, "{reply}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_missing_hdr_backdrop_is_reported_in_the_reply() {
+        let mut d = Drawing::default();
+        d.arch.backdrop = Some(cadcraft_doc::arch::Backdrop::Hdri { image: "gone".into(), intensity: 1.0, rotation: 0.0, horizon: 0.0 });
+        let r = RenderRequest::new(&d, None, (8, 8), None, false, SunChoice::Default, "shaded".into(), false, 8, Vec::new());
+        let mut reply = json!({});
+        finish_reply(&mut reply, &r);
+        let w = reply.pointer("/warnings/0").and_then(Value::as_str).unwrap_or_default();
+        assert!(w.contains("gone") && w.contains("missing"), "{reply}");
+
+        d.arch.backdrop = None;
+        let r = RenderRequest::new(&d, None, (8, 8), None, false, SunChoice::Default, "shaded".into(), false, 8, Vec::new());
+        let mut reply = json!({});
+        finish_reply(&mut reply, &r);
+        assert!(reply.get("warnings").is_none(), "{reply}");
     }
 
     #[test]
@@ -1362,8 +1424,10 @@ mod tests {
         assert!(parse_path_params(&json!({"spp": 65537})).is_err());
         assert!(parse_path_params(&json!({"bounces": 33})).is_err());
         assert!(parse_path_params(&json!({"seed": 4294967296u64})).is_err());
+    }
 
-        // Snapshots
+    #[test]
+    fn parse_path_params_snapshots() {
         let p = parse_path_params(&json!({"spp": 100, "snapshots": [1, 50, 100]})).unwrap();
         assert_eq!(p.snapshots, vec![1, 50, 100]);
 
@@ -1371,8 +1435,10 @@ mod tests {
         assert!(parse_path_params(&json!({"spp": 100, "snapshots": [50, 50]})).is_err());
         assert!(parse_path_params(&json!({"spp": 100, "snapshots": [100, 50]})).is_err());
         assert!(parse_path_params(&json!({"snapshots": (0..9).map(|i| i+1).collect::<Vec<_>>()})).is_err()); // > 8 entries
+    }
 
-        // Furnace
+    #[test]
+    fn parse_path_params_furnace() {
         let p = parse_path_params(&json!({"furnace": {"albedo": 0.5, "emission": 100.0}})).unwrap();
         assert_eq!(p.furnace, Some((0.5, 100.0)));
 

@@ -455,6 +455,7 @@ impl BackdropPass {
     /// copy (at most 1024 x 512, baked with [`Environment::radiance`], re-uploaded when `env.key`
     /// changes) drawn with the frame's `exposure` scale and `tone` code. `false` for an invalid
     /// environment.
+    #[allow(clippy::too_many_arguments)]
     pub fn prepare_environment(
         &mut self,
         device: &wgpu::Device,
@@ -1052,9 +1053,9 @@ mod tests {
     #[test]
     fn backdrop_rgb_out_of_range_rows_stay_in_range() {
         let g = Backdrop::Gradient { top: [0, 0, 0], bottom: [255, 255, 255] };
-        for (x, y) in [(u32::MAX, 0), (0, u32::MAX), (1000, 1000)] {
+        for (x, y, want) in [(u32::MAX, 0, 64), (0, u32::MAX, 255), (1000, 1000, 255)] {
             let rgb = backdrop_rgb(&g, &none(), x, y, 4, 2, [0.0, 0.0, 1.0]);
-            assert!(rgb.iter().all(|c| *c <= 255), "({x}, {y}): {rgb:?}");
+            assert_eq!(rgb, [want; 3], "({x}, {y})");
         }
         // A colour backdrop ignores the pixel entirely.
         assert_eq!(backdrop_rgb(&Backdrop::Colour { colour: [7, 8, 9] }, &none(), u32::MAX, u32::MAX, 1, 1, [0.0, 0.0, 1.0]), [7, 8, 9]);

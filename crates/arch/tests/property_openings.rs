@@ -21,6 +21,7 @@ use cadcraft_doc::arch::{Hinge, Opening, OpeningKind, Swing};
 use cadcraft_geom::Vec2;
 
 /// `validate_placement` for a style name: the type the style table gives it, else the kind's default.
+#[allow(clippy::too_many_arguments)]
 fn validate_placement(
     model: &ArchModel,
     host: ArchId,

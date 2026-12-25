@@ -1370,7 +1370,7 @@ mod tests {
         // At 90° (to the side): 0 intensity
         assert_eq!(light.intensity_toward(Vec3::new(1.0, 0.0, 0.0)), 0.0);
         // At 45°: between 0 and 1000
-        let at_45 = light.intensity_toward(Vec3::new(0.7071, 0.0, -0.7071));
+        let at_45 = light.intensity_toward(Vec3::new(std::f64::consts::FRAC_1_SQRT_2, 0.0, -std::f64::consts::FRAC_1_SQRT_2));
         assert!(at_45 > 0.0 && at_45 < 1000.0, "at 45°: {}", at_45);
         // Monotonic: 30° > 60°
         let at_30 = light.intensity_toward(Vec3::new(0.5, 0.0, -0.8660));

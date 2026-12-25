@@ -17,10 +17,13 @@ use crate::cmd::{CommandSpec, bad};
 use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
 use crate::{EngineError, Result, Session};
 
-fn parse_room_id(doc: &Drawing, raw: &Value, cmd: &str) -> Result<ArchId> {
-    let text = raw.as_str().map(str::trim).filter(|s| !s.is_empty()).ok_or_else(|| bad(cmd, "`room` must be a room label such as `r0`"))?;
-    let digits = text.strip_prefix('r').or_else(|| text.strip_prefix('R')).unwrap_or(text);
-    let id = digits.parse::<u32>().map(ArchId).map_err(|_| bad(cmd, format!("unknown room `{text}`")))?;
+fn walled_room(doc: &Drawing, raw: &Value, cmd: &str) -> Result<ArchId> {
+    // Here a room is named by its label only: a number is refused, though other commands take one.
+    if !raw.is_string() {
+        return Err(bad(cmd, "`room` must be a room label such as `r0`"));
+    }
+    let id = super::parse_room_id(cmd, raw)?;
+    let text = room_label(id);
     let room = doc.arch.room(id).ok_or_else(|| bad(cmd, format!("room `{text}` does not exist")))?;
     if !doc.arch.walls.iter().any(|wall| wall_on_level(&doc.arch, wall, room.level)) {
         return Err(bad(cmd, format!("room `{text}` has no walls on its level")));
@@ -174,7 +177,7 @@ impl Interactive for OutletsAutoM {
 fn run_outlets_auto(s: &mut Session, params: &Value) -> Result<Value> {
     let cmd = "outlets.auto";
     let room_raw = params.get("room").filter(|v| !v.is_null()).ok_or_else(|| bad(cmd, "`room` is required"))?;
-    let room = parse_room_id(s.doc()?, room_raw, cmd)?;
+    let room = walled_room(s.doc()?, room_raw, cmd)?;
     let dry_run = params.get("dryRun").and_then(Value::as_bool).unwrap_or(false);
 
     let room_def = s.doc()?.arch.room(room).cloned().ok_or_else(|| bad(cmd, format!("room `{}` does not exist", room_label(room))))?;

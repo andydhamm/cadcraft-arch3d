@@ -1896,6 +1896,43 @@ fn renamed_user_blocks(d: &Drawing, layout_names: &HashSet<String>, dim_plan: &s
     block_renames
 }
 
+/// CADCraft data in an XRECORD of the named object dictionary: (key, handle, text chunks).
+type AppXrecord = (String, String, Vec<String>);
+
+/// The XRECORDs of what the drawing holds and DXF has no object for, and the plan of its layer states.
+/// Each takes its handle here, in order. `contexts`: annotation scale contexts are written as objects.
+fn app_xrecords(d: &Drawing, contexts: bool, w: &mut W, cx: &mut Ctx) -> Vec<AppXrecord> {
+    let mut xrecords: Vec<AppXrecord> = Vec::new();
+    // The drawing's own next handle: table records and objects are numbered above it, so
+    // reading it back (instead of $HANDSEED) keeps their handles across saves (#495).
+    xrecords.push((dxf_ext::HANDSEED_KEY.into(), w.h(), vec![format!("{:X}", d.handseed)]));
+    if let Some(name) = d.header.get("CMLEADERSTYLE").and_then(HVal::as_str) {
+        xrecords.push((dxf_ext::MLEADER_STYLE_KEY.into(), w.h(), vec![name.to_string()]));
+    }
+    let ucs_name = model_ucs(d).name;
+    if !ucs_name.is_empty() {
+        xrecords.push((dxf_ext::UCS_NAME_KEY.into(), w.h(), vec![ucs_name]));
+    }
+    if let Some(chunks) = dxf_ext::constraint_chunks(&d.constraints, &d.parametric) {
+        xrecords.push((dxf_ext::CONSTRAINTS_KEY.into(), w.h(), chunks));
+    }
+    if let Some(chunks) = crate::dxf_arch::arch_chunks(&d.arch) {
+        xrecords.push((crate::dxf_arch::ARCH_KEY.into(), w.h(), chunks));
+    }
+    // Saved layer states: AutoCAD's dictionary holds those it can, CADCraft's record the others.
+    cx.layer_states = crate::dxf_layer_states::Plan::new(&d.layer_states, || w.h());
+    if let Some(chunks) = dxf_ext::layer_state_chunks(&crate::dxf_layer_states::own(&d.layer_states)) {
+        xrecords.push((dxf_ext::LAYER_STATES_KEY.into(), w.h(), chunks));
+    }
+    for (n, chunks) in dxf_ext::plot_style_records(&d.plot_style_tables).into_iter().enumerate() {
+        xrecords.push((dxf_ext::plot_styles_key(n + 1), w.h(), chunks));
+    }
+    if let Some(chunks) = dxf_ext::anno_chunks(d, contexts) {
+        xrecords.push((dxf_ext::ANNOTATION_KEY.into(), w.h(), chunks));
+    }
+    xrecords
+}
+
 /// The drawing's DXF tags, declaring `version` in `$ACADVER`, with what `target` (the version the
 /// file ends up in) has, and the foreign objects the file keeps, by their handles in the drawing.
 /// `bridge`: the text is for the DWG bridge, not a DXF file. The versions alone can't say so: an
@@ -2037,35 +2074,7 @@ pub(super) fn tags_kept_for(
     let group_dict = w.h();
     let layout_dict = w.h();
     let table_style_dict = w.h();
-    // CADCraft data in XRECORDs of the named object dictionary: (key, handle, text chunks).
-    let mut xrecords: Vec<(String, String, Vec<String>)> = Vec::new();
-    // The drawing's own next handle: table records and objects are numbered above it, so
-    // reading it back (instead of $HANDSEED) keeps their handles across saves (#495).
-    xrecords.push((dxf_ext::HANDSEED_KEY.into(), w.h(), vec![format!("{:X}", d.handseed)]));
-    if let Some(name) = d.header.get("CMLEADERSTYLE").and_then(HVal::as_str) {
-        xrecords.push((dxf_ext::MLEADER_STYLE_KEY.into(), w.h(), vec![name.to_string()]));
-    }
-    let ucs_name = model_ucs(d).name;
-    if !ucs_name.is_empty() {
-        xrecords.push((dxf_ext::UCS_NAME_KEY.into(), w.h(), vec![ucs_name]));
-    }
-    if let Some(chunks) = dxf_ext::constraint_chunks(&d.constraints, &d.parametric) {
-        xrecords.push((dxf_ext::CONSTRAINTS_KEY.into(), w.h(), chunks));
-    }
-    if let Some(chunks) = crate::dxf_arch::arch_chunks(&d.arch) {
-        xrecords.push((crate::dxf_arch::ARCH_KEY.into(), w.h(), chunks));
-    }
-    // Saved layer states: AutoCAD's dictionary holds those it can, CADCraft's record the others.
-    cx.layer_states = crate::dxf_layer_states::Plan::new(&d.layer_states, || w.h());
-    if let Some(chunks) = dxf_ext::layer_state_chunks(&crate::dxf_layer_states::own(&d.layer_states)) {
-        xrecords.push((dxf_ext::LAYER_STATES_KEY.into(), w.h(), chunks));
-    }
-    for (n, chunks) in dxf_ext::plot_style_records(&d.plot_style_tables).into_iter().enumerate() {
-        xrecords.push((dxf_ext::plot_styles_key(n + 1), w.h(), chunks));
-    }
-    if let Some(chunks) = dxf_ext::anno_chunks(d, contexts) {
-        xrecords.push((dxf_ext::ANNOTATION_KEY.into(), w.h(), chunks));
-    }
+    let xrecords = app_xrecords(d, contexts, &mut w, &mut cx);
     // The annotation scale list: the ACAD_SCALELIST dictionary of SCALE objects.
     let scale_dict = w.h();
     // Only a drawing that holds WIPEOUTFRAME (set, or read from a file) gets the object. The DXF

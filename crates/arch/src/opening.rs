@@ -127,6 +127,7 @@ pub fn spans_overlap(a0: f64, a1: f64, b0: f64, b1: f64) -> bool {
 
 /// Validate that an opening of the given size can be placed on `host` at
 /// `offset`. On success returns the clamped (on-wall) offset.
+#[allow(clippy::too_many_arguments)]
 pub fn validate_placement(
     model: &ArchModel,
     host: ArchId,
@@ -411,6 +412,7 @@ mod tests {
         super::min_segment(&ty(OpeningKind::Window, style))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn validate_placement(
         model: &ArchModel,
         host: ArchId,

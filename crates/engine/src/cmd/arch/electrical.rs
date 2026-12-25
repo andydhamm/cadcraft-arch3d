@@ -168,6 +168,7 @@ fn parse_ports(raw: Option<&Value>, kind: ElectricalKind, cmd: &str) -> Result<V
     Ok(ports)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_device(
     doc: &cadcraft_doc::Drawing,
     cmd: &str,

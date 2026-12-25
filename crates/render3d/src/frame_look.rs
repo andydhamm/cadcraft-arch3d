@@ -597,7 +597,7 @@ mod tests {
         let f = frame_look(&scene, &camera, (64, 48), &night, false, &mut meter);
         assert_eq!(f.sun_lux, 0.0);
         assert_eq!(f.tone_map, 1);
-        assert!((f.ambient_lux - 6.2832).abs() < 1e-3, "{}", f.ambient_lux);
+        assert!((f.ambient_lux - std::f32::consts::TAU).abs() < 1e-3, "{}", f.ambient_lux);
         // A legacy night keeps the 0.01 scale: the old 0.02 ambient, not metered.
         assert_eq!(f.exposure, 0.01);
         assert_eq!(f.exposure_mode, "auto");

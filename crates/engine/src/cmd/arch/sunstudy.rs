@@ -144,6 +144,11 @@ fn run(session: &mut Session, params: &Value) -> Result<Value, EngineError> {
     let mut stills: Vec<Value> = Vec::new();
     let mut count: usize = 0;
 
+    let frame = |time: &str| format!("{out}-{}.png", time.replace(':', ""));
+    for t in &times {
+        crate::file_access::check_write(frame(t)).map_err(|e| bad("sunstudy", e))?;
+    }
+
     for t in &times {
         let sun_opt = sun::sun_position(site.latitude, date, t);
         match sun_opt {
@@ -158,8 +163,7 @@ fn run(session: &mut Session, params: &Value) -> Result<Value, EngineError> {
             }
             Some(s) => {
                 let dir = true_to_drawing(Some(site), sun::sun_dir(&s));
-                let hhmm = t.replace(':', "");
-                let file_name = format!("{out}-{}.png", hhmm);
+                let file_name = frame(t);
                 let request = RenderRequest::new(
                     drawing,
                     camera.clone(),

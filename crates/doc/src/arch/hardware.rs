@@ -133,7 +133,10 @@ mod tests {
         assert!(!h.deadbolt);
         assert_eq!(h.hinges, 3);
         assert_eq!(h.finish, "satin-nickel");
+    }
 
+    #[test]
+    fn door_handle_keys_round_trip() {
         assert_eq!(DoorHandle::Knob.key(), "knob");
         assert_eq!(DoorHandle::Lever.key(), "lever");
         assert_eq!(DoorHandle::Handleset.key(), "handleset");
@@ -153,8 +156,12 @@ mod tests {
         assert_eq!(DoorFunction::parse("entry"), Some(DoorFunction::Entry));
         assert_eq!(DoorFunction::parse("dummy"), Some(DoorFunction::Dummy));
         assert_eq!(DoorFunction::parse("bogus"), None);
+    }
 
-        // serde: a complete round trip, and missing keys take the defaults.
+    #[test]
+    fn door_hardware_serde_and_finishes() {
+        // A complete round trip, and missing keys take the defaults.
+        let h = DoorHardware::default();
         let json = serde_json::to_string(&h).unwrap();
         let back: DoorHardware = serde_json::from_str(&json).unwrap();
         assert_eq!(back, h);

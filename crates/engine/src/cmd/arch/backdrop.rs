@@ -104,6 +104,17 @@ fn colour_param(obj: &Map<String, Value>, key: &str) -> Result<[u8; 3], EngineEr
     v.as_str().and_then(parse_hex).ok_or_else(|| bad("backdrop", format!("`{key}` must be \"#rrggbb\"")))
 }
 
+/// What to tell the user when the render's HDRI backdrop (the look's, else the drawing's) has no
+/// readable image in the drawing.
+pub(crate) fn hdri_warning(arch: &cadcraft_doc::arch::ArchModel, look: Option<&Backdrop>) -> Option<String> {
+    let hdri = look.filter(|b| matches!(b, Backdrop::Hdri { .. })).or(arch.backdrop.as_ref());
+    let Some(Backdrop::Hdri { image, .. }) = hdri else { return None };
+    if arch.hdr_images.get(image).is_some_and(|i| i.is_valid()) {
+        return None;
+    }
+    Some(format!("HDR backdrop `{image}` is missing or unreadable: it gives no light. Set the backdrop again to restore it."))
+}
+
 pub(crate) fn describe(b: &Backdrop) -> Value {
     match b {
         Backdrop::Colour { colour } => json!({"kind": "colour", "colour": hex(*colour)}),
@@ -251,6 +262,7 @@ fn run_backdrop(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
                 (None, Some(path)) => {
                     #[cfg(not(target_arch = "wasm32"))]
                     {
+                        crate::file_access::check_read(path).map_err(|e| bad("backdrop", e))?;
                         let bytes = std::fs::read(path).map_err(|e| bad("backdrop", format!("`file` `{path}`: {e}")))?;
                         (Path::new(path).file_stem().and_then(|s| s.to_str()).unwrap_or("hdr").to_string(), bytes)
                     }

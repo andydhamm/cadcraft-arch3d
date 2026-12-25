@@ -68,7 +68,7 @@ pub use cmd::arch::look::{effective_look, effective_sun_dir};
 /// The app's 3D renderer behind `render` and `sunstudy` (phase 10): the CLI and the desktop app install it.
 pub use cmd::arch::render::{
     FinalMode, IlluminanceRequest, LinearStageParam, PathParams, RenderHooks, RenderRequest, RenderStats, SunChoice, render_hooks, set_render_hooks,
-    stats as render_stats,
+    snapshot_path, stats as render_stats,
 };
 pub use cmd::blocks::WblockPicks;
 pub use cmd::blocks::attedit::{AttributeRow, attributes};

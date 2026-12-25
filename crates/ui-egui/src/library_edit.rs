@@ -152,13 +152,10 @@ fn number(ui: &mut egui::Ui, label: &str, v: &mut f64, speed: f64) {
 fn changes(item: &ItemRecord, st: &EditState) -> Option<Value> {
     let mut p = json!({"item": item.id});
     let mut any = false;
-    let mut blocked = false;
     let mut put = |p: &mut Value, key: &str, v: Value| {
         p[key] = v;
         any = true;
     };
-    // A number the form holds where the record has a different one it cannot write.
-    let hostile = |a: f64, b: f64| a != b && !writable(a);
     if st.name != item.name {
         put(&mut p, "name", json!(st.name));
     }
@@ -174,118 +171,126 @@ fn changes(item: &ItemRecord, st: &EditState) -> Option<Value> {
         && new != old
     {
         if new.iter().any(|v| !writable(*v)) {
-            blocked = true;
-        } else if new.iter().zip(old).any(|(a, b)| differs(*a, b)) {
+            return None;
+        }
+        if new.iter().zip(old).any(|(a, b)| differs(*a, b)) {
             put(&mut p, "size", json!(new));
         }
     }
-    match st.kind {
-        Kind::Plain => {}
-        Kind::Device => {
-            let old = item.device.clone().unwrap_or_default();
-            let mut d = json!({});
-            if st.style != old.style {
-                d["style"] = json!(st.style);
-            }
-            if st.gangs != old.gangs {
-                d["gangs"] = json!(st.gangs);
-            }
-            let ports: Vec<&str> = PORTS.iter().zip(st.ports).filter(|(_, on)| *on).map(|((_, n), _)| *n).collect();
-            if ports != old.ports.iter().map(String::as_str).collect::<Vec<_>>() {
-                d["ports"] = json!(ports);
-            }
-            if d.as_object().is_some_and(|o| !o.is_empty()) {
-                put(&mut p, "device", d);
-            }
-        }
-        Kind::Hardware => {
-            let old = item.hardware.clone().unwrap_or_default();
-            let mut h = json!({});
-            if st.finish != old.finish {
-                h["finish"] = json!(st.finish);
-            }
-            let cur = old.size.or(item.size);
-            let was = cur.map_or(0.0, |s| s[0]);
-            if hostile(st.length, was) {
-                blocked = true;
-            } else if differs(st.length, was) {
-                let [_, y, z] = cur.unwrap_or([st.length, 0.05, 0.05]);
-                // The record's other axes travel with the new length; one that is not finite
-                // (a hostile record) is not written back.
-                let y = if writable(y) { y } else { 0.05 };
-                let z = if writable(z) { z } else { 0.05 };
-                h["size"] = json!([st.length, y, z]);
-            }
-            if h.as_object().is_some_and(|o| !o.is_empty()) {
-                put(&mut p, "hardware", h);
-            }
-        }
-        Kind::Light => {
-            let mut l = json!({});
-            let old = item.light.clone().unwrap_or_default();
-            if item.light.is_none() {
-                // A lamp copy without a light record: always give it lumens and kelvin, unless the
-                // form holds a number no setting holds.
-                if !writable(st.lumens) || !writable(st.kelvin) {
-                    blocked = true;
-                } else {
-                    l["lumens"] = json!(st.lumens);
-                    l["kelvin"] = json!(st.kelvin);
-                }
-            } else {
-                if hostile(st.lumens, old.lumens) {
-                    blocked = true;
-                } else if differs(st.lumens, old.lumens) {
-                    l["lumens"] = json!(st.lumens);
-                }
-                if hostile(st.kelvin, old.kelvin) {
-                    blocked = true;
-                } else if differs(st.kelvin, old.kelvin) {
-                    l["kelvin"] = json!(st.kelvin);
-                }
-                if st.spot {
-                    let was = old.cone.unwrap_or(60.0);
-                    if hostile(st.cone, was) {
-                        blocked = true;
-                    } else if differs(st.cone, was) {
-                        l["cone"] = json!(st.cone);
-                    }
-                }
-                if st.ies != old.ies.clone().unwrap_or_default() && !st.ies.trim().is_empty() {
-                    l["ies"] = json!(st.ies.trim());
-                }
-            }
-            if l.as_object().is_some_and(|o| !o.is_empty()) {
-                put(&mut p, "light", l);
-            }
-        }
-        Kind::Material => {
-            let old = item.material.clone().unwrap_or_default();
-            let mut m = json!({});
-            if !st.colour.eq_ignore_ascii_case(&format!("#{:02x}{:02x}{:02x}", old.colour[0], old.colour[1], old.colour[2])) {
-                m["colour"] = json!(st.colour.trim());
-            }
-            for (key, new, was) in [
-                ("roughness", st.roughness, old.roughness),
-                ("metalness", st.metalness, old.metalness),
-                ("transparency", st.transparency, old.transparency),
-            ] {
-                if hostile(new, was) {
-                    blocked = true;
-                } else if differs(new, was) {
-                    m[key] = json!(new);
-                }
-            }
-            if m.as_object().is_some_and(|o| !o.is_empty()) {
-                put(&mut p, "material", m);
-            }
-        }
-    }
-    // A hostile number the user typed refuses the edit as a whole: nothing is written.
-    if blocked {
-        return None;
+    let (key, record) = match st.kind {
+        Kind::Plain => return any.then_some(p),
+        Kind::Device => ("device", device_changes(item, st)),
+        Kind::Hardware => ("hardware", hardware_changes(item, st)?),
+        Kind::Light => ("light", light_changes(item, st)?),
+        Kind::Material => ("material", material_changes(item, st)?),
+    };
+    if record.as_object().is_some_and(|o| !o.is_empty()) {
+        put(&mut p, key, record);
     }
     any.then_some(p)
+}
+
+/// Whether the form holds a number the library cannot write where the record has a different one. Such
+/// a number the user typed refuses the edit as a whole: nothing is written.
+fn hostile(a: f64, b: f64) -> bool {
+    a != b && !writable(a)
+}
+
+/// The changed fields of a device's own record.
+fn device_changes(item: &ItemRecord, st: &EditState) -> Value {
+    let old = item.device.clone().unwrap_or_default();
+    let mut d = json!({});
+    if st.style != old.style {
+        d["style"] = json!(st.style);
+    }
+    if st.gangs != old.gangs {
+        d["gangs"] = json!(st.gangs);
+    }
+    let ports: Vec<&str> = PORTS.iter().zip(st.ports).filter(|(_, on)| *on).map(|((_, n), _)| *n).collect();
+    if ports != old.ports.iter().map(String::as_str).collect::<Vec<_>>() {
+        d["ports"] = json!(ports);
+    }
+    d
+}
+
+/// The changed fields of a hardware item's own record; `None` for a hostile number.
+fn hardware_changes(item: &ItemRecord, st: &EditState) -> Option<Value> {
+    let old = item.hardware.clone().unwrap_or_default();
+    let mut h = json!({});
+    if st.finish != old.finish {
+        h["finish"] = json!(st.finish);
+    }
+    let cur = old.size.or(item.size);
+    let was = cur.map_or(0.0, |s| s[0]);
+    if hostile(st.length, was) {
+        return None;
+    } else if differs(st.length, was) {
+        let [_, y, z] = cur.unwrap_or([st.length, 0.05, 0.05]);
+        // The record's other axes travel with the new length; one that is not finite
+        // (a hostile record) is not written back.
+        let y = if writable(y) { y } else { 0.05 };
+        let z = if writable(z) { z } else { 0.05 };
+        h["size"] = json!([st.length, y, z]);
+    }
+    Some(h)
+}
+
+/// The changed fields of a light's own record; `None` for a hostile number.
+fn light_changes(item: &ItemRecord, st: &EditState) -> Option<Value> {
+    let mut l = json!({});
+    let old = item.light.clone().unwrap_or_default();
+    if item.light.is_none() {
+        // A lamp copy without a light record: always give it lumens and kelvin, unless the
+        // form holds a number no setting holds.
+        if !writable(st.lumens) || !writable(st.kelvin) {
+            return None;
+        } else {
+            l["lumens"] = json!(st.lumens);
+            l["kelvin"] = json!(st.kelvin);
+        }
+    } else {
+        if hostile(st.lumens, old.lumens) {
+            return None;
+        } else if differs(st.lumens, old.lumens) {
+            l["lumens"] = json!(st.lumens);
+        }
+        if hostile(st.kelvin, old.kelvin) {
+            return None;
+        } else if differs(st.kelvin, old.kelvin) {
+            l["kelvin"] = json!(st.kelvin);
+        }
+        if st.spot {
+            let was = old.cone.unwrap_or(60.0);
+            if hostile(st.cone, was) {
+                return None;
+            } else if differs(st.cone, was) {
+                l["cone"] = json!(st.cone);
+            }
+        }
+        if st.ies != old.ies.clone().unwrap_or_default() && !st.ies.trim().is_empty() {
+            l["ies"] = json!(st.ies.trim());
+        }
+    }
+    Some(l)
+}
+
+/// The changed fields of a material's own record; `None` for a hostile number.
+fn material_changes(item: &ItemRecord, st: &EditState) -> Option<Value> {
+    let old = item.material.clone().unwrap_or_default();
+    let mut m = json!({});
+    if !st.colour.eq_ignore_ascii_case(&format!("#{:02x}{:02x}{:02x}", old.colour[0], old.colour[1], old.colour[2])) {
+        m["colour"] = json!(st.colour.trim());
+    }
+    for (key, new, was) in
+        [("roughness", st.roughness, old.roughness), ("metalness", st.metalness, old.metalness), ("transparency", st.transparency, old.transparency)]
+    {
+        if hostile(new, was) {
+            return None;
+        } else if differs(new, was) {
+            m[key] = json!(new);
+        }
+    }
+    Some(m)
 }
 
 /// Show the edit form of `item` under the details. Save runs one `library.edit` with the fields

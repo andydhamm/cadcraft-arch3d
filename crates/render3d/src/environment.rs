@@ -140,10 +140,16 @@ impl Environment {
     }
 }
 
+/// Library images whose values are relative, with the nits their value 1.0 stands for. Any other
+/// HDR image is read as written: 1.0 is 1 nit. The bundled clear sky is about 1 across its blue,
+/// which beside a 100,000 lux sun renders black; 8000 cd/m² is a clear daylight sky. Keyed by the
+/// image's name in the drawing, so drawings that already hold it come right.
+const ITEM_NITS: [(&str, f32); 1] = [("polyhaven:kloofendal-puresky", 8000.0)];
+
 /// An environment built from the effective HDRI backdrop (the look's if it is one, else the
 /// model's if it is one): its stored image, intensity, rotation and horizon; visible and
-/// daylight. `None` when neither backdrop is an HDRI or its image is missing or invalid (the
-/// sky rules then apply).
+/// daylight, its texels in nits ([`ITEM_NITS`]). `None` when neither backdrop is an HDRI or its
+/// image is missing or invalid (the sky rules then apply).
 pub fn hdri_environment(model: &ArchModel, look: &Look) -> Option<Environment> {
     // Prefer the look's HDRI backdrop; if the look has no backdrop or it is not an HDRI,
     // fall back to the model's HDRI backdrop.
@@ -156,7 +162,8 @@ pub fn hdri_environment(model: &ArchModel, look: &Look) -> Option<Environment> {
         return None;
     };
     let img = model.hdr_images.get(image).filter(|i| i.is_valid())?;
-    let rgb: Vec<[f32; 3]> = img.to_rgb().iter().map(|c| [c[0] as f32, c[1] as f32, c[2] as f32]).collect();
+    let nits = ITEM_NITS.iter().find(|(id, _)| id == image).map_or(1.0, |(_, n)| *n);
+    let rgb: Vec<[f32; 3]> = img.to_rgb().iter().map(|c| [c[0] as f32, c[1] as f32, c[2] as f32].map(|v| v * nits)).collect();
     let mut e = Environment {
         width: img.width,
         height: img.height,
@@ -249,6 +256,14 @@ pub fn bake_sky(sun: [f64; 3], turbidity: f64, stars: bool, visible: bool) -> En
 pub fn environment_for(model: &ArchModel, look: &Look, sun_dir: Option<[f64; 3]>) -> Option<Arc<Environment>> {
     if let Some(e) = hdri_environment(model, look) {
         return e.is_valid().then(|| Arc::new(e));
+    }
+    // An HDRI backdrop whose image is gone shows the sky in its place, not a black void.
+    let named = look.backdrop.as_ref().filter(|b| matches!(b, Backdrop::Hdri { .. })).or(model.backdrop.as_ref());
+    if let Some(Backdrop::Hdri { image, .. }) = named
+        && !model.hdr_images.get(image).is_some_and(|i| i.is_valid())
+    {
+        let stand_in = Look { backdrop: Some(Backdrop::Sky), ..look.clone() };
+        return sky_environment(model, &stand_in, sun_dir).filter(|e| e.is_valid());
     }
     sky_environment(model, look, sun_dir).filter(|e| e.is_valid())
 }
@@ -837,6 +852,26 @@ mod tests {
         model.backdrop = Some(Backdrop::Hdri { image: "missing".into(), intensity: 1.0, rotation: 0.0, horizon: 0.0 });
         let look = Look::default();
         assert!(hdri_environment(&model, &look).is_none(), "missing image must return None");
+    }
+
+    #[test]
+    fn only_the_relative_library_sky_is_scaled_and_a_lost_image_falls_back_to_the_sky() {
+        use cadcraft_doc::arch::ImageRgbe;
+        let mut model = ArchModel::default();
+        let mut look = Look::default();
+        look.sky.on = true;
+        // Four texels of exactly 1.0, under a user's name and under the library sky's.
+        let rgbe = [128u8, 128, 128, 129].repeat(4);
+        for (name, nits) in [("sky", 1.0), (ITEM_NITS[0].0, ITEM_NITS[0].1)] {
+            model.hdr_images.insert(name.into(), ImageRgbe { width: 2, height: 2, rgbe: rgbe.clone(), ..Default::default() });
+            model.backdrop = Some(Backdrop::Hdri { image: name.into(), intensity: 0.5, rotation: 0.0, horizon: 0.0 });
+            let e = environment_for(&model, &look, None).expect("HDRI");
+            assert_eq!((e.rgb[0], e.intensity), ([nits; 3], 0.5), "{name}");
+        }
+
+        model.backdrop = Some(Backdrop::Hdri { image: "missing".into(), intensity: 1.0, rotation: 0.0, horizon: 0.0 });
+        let e = environment_for(&model, &look, None).expect("the sky stands in");
+        assert!(e.visible && e.rgb.iter().any(|c| c[2] > 100.0), "a lit, visible sky");
     }
 
     #[test]

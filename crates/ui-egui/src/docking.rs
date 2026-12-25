@@ -553,7 +553,102 @@ pub(crate) fn publish_visibility(app: &mut crate::CadApp, workspace: &Workspace)
     app.ui.show_three_d = workspace.layout().contains(&Panel::View3d);
 }
 
+/// `ui.maximize {pane?: "plan"|"view3d", on?: bool}`: fill the panel area with one of the two panes,
+/// or go back. The saved arrangement is not touched, so going back restores it exactly. With no
+/// `pane` it takes the one last focused or pointed at, the plan otherwise; asking for the pane that
+/// is already maximized goes back.
+pub fn maximize(app: &mut crate::CadApp, params: &Value) -> Result<Value, String> {
+    let pane = match params.get("pane") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(name)) if name == "plan" => Some(Panel::Canvas),
+        Some(Value::String(name)) if name == "view3d" => Some(Panel::View3d),
+        Some(_) => return Err(r#"ui.maximize: pane is "plan" or "view3d""#.into()),
+    };
+    let on = match params.get("on") {
+        None | Some(Value::Null) => None,
+        Some(Value::Bool(on)) => Some(*on),
+        Some(_) => return Err("ui.maximize: on is true or false".into()),
+    };
+    let current = app.dock.maximized.as_ref().map(|(panel, _)| *panel);
+    let restore = match on {
+        Some(on) => !on,
+        None => current.is_some() && (pane.is_none() || pane == current),
+    };
+    if restore {
+        app.dock.maximized = None;
+    } else {
+        sync_now(app)?;
+        let open = |panel: &Panel| app.ui.docking.layout().contains(panel);
+        let panel = pane.or(current).or(app.dock.pointed.filter(|p| open(p))).unwrap_or(Panel::Canvas);
+        if !open(&panel) {
+            return Err(crate::tl!("The 3D view is not open").to_string());
+        }
+        app.dock.maximized = Some((panel, app.ui.docking.clone()));
+    }
+    let shown = app.dock.maximized.as_ref().map(|(panel, _)| if *panel == Panel::View3d { "view3d" } else { "plan" });
+    Ok(json!({"maximized": shown}))
+}
+
+/// The button in a pane's lower right corner that maximizes it or goes back. Shown while there are
+/// two panes to choose between, or one is maximized.
+fn pane_button(app: &mut crate::CadApp, ui: &mut egui::Ui, pane: Panel, body: Rect) {
+    let maximized = app.dock.maximized.is_some();
+    if !maximized && !app.ui.docking.layout().contains(&Panel::View3d) {
+        return;
+    }
+    let (label, icon, name) = match (maximized, pane) {
+        (true, _) => (crate::tl!("Restore Panes"), crate::icons::Icon::Restore, "plan"),
+        (false, Panel::View3d) => (crate::tl!("Maximize 3D View"), crate::icons::Icon::Maximize, "view3d"),
+        (false, _) => (crate::tl!("Maximize Drawing"), crate::icons::Icon::Maximize, "plan"),
+    };
+    let tokens = crate::theme::Tokens::get();
+    let button = Rect::from_min_size(body.max - vec2(28.0, 28.0), vec2(22.0, 22.0));
+    let response = ui.interact(button, ui.scope_id().with(("pane-maximize", pane.id())), egui::Sense::click());
+    let fill = if response.hovered() || response.has_focus() { tokens.control_hover } else { tokens.chrome_dark };
+    ui.painter().rect_filled(button, 3.0, fill);
+    crate::icons::paint(ui.painter(), button.shrink(4.0), icon, false);
+    crate::icons::describe_control(ui, &response, label, None, false);
+    if response.on_hover_text(label).clicked() {
+        let params = if maximized { json!({"on": false}) } else { json!({"pane": name}) };
+        if let Err(error) = app.run("ui.maximize", params) {
+            app.set_status(error);
+        }
+    }
+}
+
+/// The maximized pane over the whole panel area, in place of the dock.
+fn show_maximized(app: &mut crate::CadApp, ui: &mut egui::Ui, pane: Panel) {
+    let area = ui.available_rect_before_wrap();
+    ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
+        ui.set_clip_rect(area.intersect(ui.clip_rect()));
+        if pane == Panel::View3d {
+            app.canvas.rect = None;
+            crate::view3d_panel::body(app, ui);
+        } else {
+            Panels { app: &mut *app, focused_windows: Vec::new(), raised: None }.plan(ui, area);
+        }
+        pane_button(app, ui, pane, area);
+    });
+    ui.expand_to_include_rect(area);
+    app.dock.rects.push((pane, area));
+}
+
+/// Remember which of the plan and the 3D view has the keyboard or the pointer, for `ui.maximize`
+/// with no pane. A menu or the command line elsewhere leaves the last one.
+fn note_pointed(app: &mut crate::CadApp, ctx: &egui::Context) {
+    let focused = ctx.memory(|memory| memory.focused()).and_then(|id| ctx.read_response(id)).map(|r| r.rect.center());
+    let hovered = ctx.input(|input| input.pointer.hover_pos());
+    let pane_at = |at: egui::Pos2| {
+        app.dock.rects.iter().find(|(panel, rect)| matches!(panel, Panel::Canvas | Panel::View3d) && rect.contains(at)).map(|(panel, _)| *panel)
+    };
+    if let Some(pane) = focused.and_then(pane_at).or_else(|| hovered.and_then(pane_at)) {
+        app.dock.pointed = Some(pane);
+    }
+}
+
 pub fn command(app: &mut crate::CadApp, reset: bool, params: &Value) -> Result<Value, String> {
+    // Arranging panels shows the arrangement.
+    app.dock.maximized = None;
     let mut workspace = app.ui.docking.clone();
     // Check for reset in params as well, in case the wrapper doesn't extract it.
     let is_reset = reset || params.get("reset").and_then(Value::as_bool).unwrap_or(false);
@@ -594,6 +689,10 @@ pub struct LiveDock {
     raise: Option<Panel>,
     /// The area the dock gave each shown panel in the last pass (`ui.inspect`'s `workspaceView`).
     pub(crate) rects: Vec<(Panel, Rect)>,
+    /// The maximized pane, and the arrangement it was maximized over: any change to that shows the panels again.
+    maximized: Option<(Panel, Workspace)>,
+    /// The plan or 3D view that last had the keyboard or the pointer.
+    pointed: Option<Panel>,
 }
 
 /// Where the dock put a panel: its group's number (panels tabbed together share one), and the window's rect when it floats.
@@ -748,6 +847,23 @@ pub fn show(app: &mut crate::CadApp, ui: &mut egui::Ui) {
     }
     app.dock.rects.clear();
     app.ui.docking = workspace.clone();
+    if let Some((pane, over)) = app.dock.maximized.clone() {
+        if over == workspace {
+            show_maximized(app, ui, pane);
+            note_pointed(app, ui.ctx());
+            // The pane's own commands may have switched a panel on or off.
+            let mut after = app.ui.docking.clone();
+            let _ = sync(&mut after, app);
+            publish_visibility(app, &after);
+            if after != over {
+                app.dock.maximized = None;
+                ui.ctx().request_repaint();
+            }
+            app.ui.docking = after;
+            return;
+        }
+        app.dock.maximized = None;
+    }
     refresh_specs(app);
     let shown = app.dock.shown(&workspace);
     // The specs leave the app while its panels borrow it, and come back with their revision.
@@ -769,6 +885,7 @@ pub fn show(app: &mut crate::CadApp, ui: &mut egui::Ui) {
         (output, panels.focused_windows)
     };
     app.dock.specs = specs;
+    note_pointed(app, ui.ctx());
     // Replace the content area rects for floating panels with their window rects, so ui.inspect
     // reports the area the dock gave the panel (the window), not just its content area.
     for window in &workspace.layout().floating {
@@ -920,7 +1037,10 @@ impl DockPanels<Panel> for Panels<'_> {
                     .auto_shrink([false, false])
                     .show(ui, |ui| crate::blocks_palette::section(app, ui));
             }
-            Panel::View3d => crate::view3d_panel::body(app, ui),
+            Panel::View3d => {
+                crate::view3d_panel::body(app, ui);
+                pane_button(app, ui, Panel::View3d, area);
+            }
         }
         self.app.dock.rects.push((*panel, area));
         let viewport = ui.ctx().viewport_id();
@@ -994,6 +1114,9 @@ impl DockPanels<Panel> for Panels<'_> {
         } else {
             self.app.canvas.rect = None;
             ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| crate::view3d_panel::body(self.app, ui));
+        }
+        if let Some(shown) = panels.get(active) {
+            pane_button(self.app, ui, *shown, body);
         }
         if let Some(panel) = activate {
             let _ = self.app.run("ui.dock", json!({"operation": "activate", "panel": panel.id()}));

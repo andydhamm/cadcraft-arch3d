@@ -69,6 +69,11 @@ fn read_resolution_line_after_blank(bytes: &[u8]) -> Result<(usize, (u32, u32)),
 
 fn decode_rle_scanlines(data: &[u8], width: usize, height: usize) -> Result<Vec<u8>, String> {
     let expected = width.checked_mul(height).and_then(|n| n.checked_mul(4)).ok_or_else(|| "HDR image is too large".to_string())?;
+    // A run packet is two bytes for at most 127 values, so a shorter payload cannot fill the
+    // image: refuse it before allocating for the size the header claims.
+    if data.len() < height.saturating_mul(4 + 8 * width.div_ceil(127)) {
+        return Err(format!("truncated HDR data: too short for {width}x{height}"));
+    }
     let mut out = vec![0u8; expected];
     let mut pos = 0usize;
     let mut out_pos = 0usize;
@@ -170,9 +175,14 @@ pub fn read_hdr(bytes: &[u8]) -> Result<ImageRgbe, String> {
         read_resolution_line_after_blank(&bytes[header_end..]).map(|(consumed, dims)| (header_end + consumed, dims))?;
     let payload = &bytes[payload_start..];
     let expected = width as usize * height as usize * 4;
-    let rgbe = if payload.len() == expected {
+    // The scanline header decides before the length does: a truncated RLE file can happen to be
+    // exactly as long as a flat one, and would then decode as noise.
+    let [hi, lo] = u16::try_from(width).map_err(|_| "HDR image is too wide".to_string())?.to_be_bytes();
+    let rgbe = if payload.starts_with(&[2, 2, hi, lo]) {
+        decode_rle_scanlines(payload, width as usize, height as usize)?
+    } else if payload.len() == expected {
         payload.to_vec()
-    } else if payload.len() >= 4 && payload[0] == 2 && payload[1] == 2 {
+    } else if payload.len() >= 4 && payload.starts_with(&[2, 2]) {
         decode_rle_scanlines(payload, width as usize, height as usize)?
     } else {
         return Err(format!("HDR payload length {} does not match {expected} bytes", payload.len()));
@@ -488,7 +498,7 @@ mod tests {
         let thumb = display_image(&img, 16);
         assert!(thumb.width <= 16);
         assert!(thumb.height <= 16);
-        assert!(thumb.rgba.iter().all(|&v| v <= 255));
+        assert!(thumb.rgba.chunks_exact(4).all(|px| px[3] == 255));
         let rgb = thumb.rgba.chunks_exact(4).map(|px| [px[0], px[1], px[2]]).collect::<Vec<_>>();
         assert!(rgb.iter().any(|px| px[0] != rgb[0][0] || px[1] != rgb[0][1] || px[2] != rgb[0][2]));
     }
@@ -551,7 +561,7 @@ mod tests {
         for base in [0.3, 0.5, 1.0, 1.6, 3.0, 6.0, 13.0] {
             let enc = encode_linear_to_rgbe([base, base * 0.6, base * 0.25]);
             let largest = [enc[0], enc[1], enc[2]].iter().copied().max().unwrap();
-            assert!(largest >= 128 && largest <= 255, "largest channel {largest} for base {base} out of band");
+            assert!(largest >= 128, "largest channel {largest} for base {base} out of band");
         }
     }
 
@@ -561,6 +571,32 @@ mod tests {
         let res = std::panic::catch_unwind(|| read_hdr(&bad));
         assert!(res.is_ok());
         assert!(read_hdr(&bad).is_err());
+    }
+
+    #[test]
+    fn hostile_hdr_is_an_error_never_a_panic_or_a_giant_allocation() {
+        let good = make_rle_hdr(16, 8, 100, 128);
+        assert!(read_hdr(&good).is_ok());
+        for len in 0..good.len() {
+            assert!(read_hdr(&good[..len]).is_err(), "truncated at {len}");
+        }
+        let with = |magic: &str, res: &str, payload: &[u8]| {
+            let mut d = format!("{magic}\nFORMAT=32-bit_rle_rgbe\n\n{res}\n").into_bytes();
+            d.extend_from_slice(payload);
+            read_hdr(&d)
+        };
+        // A few bytes claiming the largest legal image are refused before the 256 MiB buffer.
+        let err = with("#?RADIANCE", "-Y 8192 +X 8192", &[2, 2, 32, 0]).unwrap_err();
+        assert!(err.contains("too short for 8192x8192"), "{err}");
+        for res in ["-Y 4294967295 +X 4294967295", "-Y 99999999999 +X 4", "-Y 0 +X 4", "-Y -4 +X 4", "-Y NaN +X 4", "-Y 4 +X inf"] {
+            assert!(with("#?RADIANCE", res, &[0; 64]).is_err(), "{res}");
+        }
+        for magic in ["", "P6", "#?JUNK", "#?radiance"] {
+            assert!(with(magic, "-Y 1 +X 1", &[1, 1, 1, 128]).is_err(), "{magic}");
+        }
+        // RGBE has no NaN or infinity: a NaN header value is ignored and the largest texel stays finite.
+        let img = read_hdr(b"#?RADIANCE\nEXPOSURE=nan\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 1\n\xff\xff\xff\xff").unwrap();
+        assert!(img.pixel_rgb(0, 0).iter().all(|v| v.is_finite()));
     }
 
     #[test]

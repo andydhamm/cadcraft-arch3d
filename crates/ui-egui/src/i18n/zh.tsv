@@ -1756,3 +1756,24 @@ menu	View	视图
 	Save As (file picker)	另存为（选择文件）
 	Text Style Manager	文字样式管理器
 	Invert Other Layer States	反转其他图层状态
+	Post	立柱
+	Beam	梁
+	Edit Post	编辑立柱
+	Edit Beam	编辑梁
+	Delete Post	删除立柱
+	Delete Beam	删除梁
+	Posts and Beams	立柱和梁
+	Specify the centre of the post	指定立柱中心
+	Specify the start of the beam	指定梁的起点
+	Specify the next point of the beam	指定梁的下一点
+	Enter post size	输入立柱截面尺寸
+	Enter post height	输入立柱高度
+	Enter beam width	输入梁宽
+	Enter beam depth	输入梁高
+	Specify a point on the arc	指定圆弧上的一点
+	Maximize Pane	最大化窗格
+	Maximize Drawing	最大化图形
+	Maximize 3D View	最大化三维视图
+	Restore Panes	还原窗格
+	The 3D view is not open	三维视图未打开
+	Cased Opening	无门门洞

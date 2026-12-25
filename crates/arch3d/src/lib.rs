@@ -34,6 +34,7 @@ pub mod paint;
 pub mod projecting;
 
 pub mod floors;
+pub(crate) mod framing;
 pub mod hlr;
 pub mod icon;
 pub mod incremental;
@@ -369,6 +370,7 @@ pub(crate) fn fill_materials(model: &ArchModel, scene: &mut Scene3d) {
     furnishing::symbol_materials(model, scene);
     electrical::plate_materials(model, scene);
     soffit::materials(model, scene);
+    framing::materials(model, scene);
     paint::materials(model, scene);
     niche::niche_materials(model, scene);
     for o in &model.openings {
@@ -435,95 +437,7 @@ impl Scene3d {
     /// Kept for compatibility: ids are not kind-tagged here (`w3` and `o3` are both `ArchId(3)`).
     /// [`SceneCache`] is the exact incremental rebuild.
     pub fn build_dirty(model: &ArchModel, dirty: &BTreeSet<ArchId>, prev: &Scene3d) -> Scene3d {
-        let shapes = solve_joins(model);
-        let shape_by_id: BTreeMap<ArchId, usize> = shapes.iter().enumerate().map(|(i, s)| (s.id, i)).collect();
-        let mut meshes: Vec<Mesh> = Vec::with_capacity(model.walls.len());
-
-        // Determine which walls need rebuilding:
-        // 1. Walls explicitly in dirty set.
-        // 2. Walls hosting any opening in the dirty set.
-        // 3. Walls whose physical XY box overlaps a dirty wall's previous mesh box
-        //    or its new box — those walls' join geometry may have changed even when
-        //    their own data did not (e.g. a T-stem whose host wall moved).
-        let mut walls_to_rebuild: BTreeSet<ArchId> = dirty.clone();
-        for opening in &model.openings {
-            if dirty.contains(&opening.id) {
-                walls_to_rebuild.insert(opening.host);
-            }
-        }
-
-        {
-            let mut dirty_boxes: Vec<Bounds2> = Vec::new();
-            for &id in dirty.iter() {
-                if let Some(prev_mesh) = prev.mesh_for(&id) {
-                    let b = mesh_xy_bounds(prev_mesh);
-                    if !b.is_empty() {
-                        dirty_boxes.push(b);
-                    }
-                }
-                if let Some(wall) = model.walls.iter().find(|w| w.id == id) {
-                    let b = arch_wall_bounds(wall);
-                    if !b.is_empty() {
-                        dirty_boxes.push(b);
-                    }
-                }
-            }
-            for wall in &model.walls {
-                if walls_to_rebuild.contains(&wall.id) {
-                    continue;
-                }
-                let wbox = arch_wall_bounds(wall);
-                if !wbox.is_empty() && dirty_boxes.iter().any(|db| wbox.intersects(db)) {
-                    walls_to_rebuild.insert(wall.id);
-                }
-            }
-        }
-
-        for wall in &model.walls {
-            if !walls_to_rebuild.contains(&wall.id) {
-                if let Some(mesh) = prev.mesh_for(&wall.id) {
-                    meshes.push(mesh.clone());
-                    continue;
-                }
-            }
-            let Some((base, top)) = wall_span(model, wall) else {
-                continue;
-            };
-
-            let openings: Vec<&Opening> = model.openings.iter().filter(|o| o.host == wall.id).collect();
-            let clip = find_roof_clip(model, wall);
-            let roof_top = roof_top_polyline(model, wall, base, top);
-
-            let mesh = if !openings.is_empty() || clip.is_some() || roof_top.is_some() {
-                if let Some(shape) = shape_by_id.get(&wall.id).and_then(|&i| shapes.get(i)) {
-                    if let Some(profile) = elevation_profile(shape, wall, base, top, clip.as_ref(), roof_top.as_deref(), &openings) {
-                        if roof_top.is_some() {
-                            extrude_profile_slab(shape, &profile, base, wall, "wall")
-                        } else {
-                            extrude_wall_profile(shape, profile, base, "wall")
-                        }
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                }
-            } else {
-                let height = top - base;
-                match shape_by_id.get(&wall.id).and_then(|&i| shapes.get(i)) {
-                    Some(shape) => walls::extrude_wall(shape, height, base, "wall"),
-                    None => raw_wall_mesh(wall, base, top, wall.id),
-                }
-            };
-
-            if let Some(mut m) = mesh {
-                m.level_elevation = base;
-                meshes.push(m);
-            }
-        }
-
-        let mut openings_built = 0;
-        let wall_map: BTreeMap<ArchId, &Wall> = model.walls.iter().map(|w| (w.id, w)).collect();
+        let mut meshes = dirty_wall_meshes(model, dirty, prev);
         // Site meshes (terrain, paths, plants) and fixture housings are rebuilt every time, never
         // reused: their ids number apart from the building's, so grouping them by id would mix them in.
         let prev_by_object: BTreeMap<ArchId, Vec<Mesh>> = prev
@@ -534,184 +448,15 @@ impl Scene3d {
                 m.entry(mesh.object).or_default().push(mesh.clone());
                 m
             });
-        for opening in &model.openings {
-            let span = wall_map.get(&opening.host).and_then(|w| wall_span(model, w));
-            if dirty.contains(&opening.id) {
-                let o_meshes: Vec<Mesh> =
-                    openings::opening_meshes(&wall_map, opening, span).into_iter().filter(|m| !m.positions.is_empty()).collect();
-                if !o_meshes.is_empty() {
-                    openings_built += 1;
-                    meshes.extend(o_meshes);
-                }
-            } else {
-                if let Some(om) = prev_by_object.get(&opening.id) {
-                    openings_built += 1;
-                    meshes.extend(om.iter().map(|m| m.clone()));
-                }
-            }
-        }
-
-        let mut floors = 0;
-        let mut ceilings = 0;
-        for room in &model.rooms {
-            let level = level_for(model, room.level);
-            let mut needs_rebuild = dirty.contains(&room.id);
-            if !needs_rebuild {
-                for stair in &model.stairs {
-                    if !stair.well.is_empty() && stair.to_level == room.level && dirty.contains(&stair.id) {
-                        needs_rebuild = true;
-                        break;
-                    }
-                }
-            }
-            if room.room_type != cadcraft_doc::arch::RoomType::Deck {
-                if needs_rebuild {
-                    let well_holes = well_holes_for(model, room);
-                    if well_holes.is_empty() {
-                        if let Some(m) = floors::floor_slab(room, &level, "floor") {
-                            meshes.push(finish::room_floor(m, room));
-                            floors += 1;
-                        }
-                    } else {
-                        let mut clone = room.clone();
-                        clone.holes = well_holes;
-                        if let Some(m) = floors::floor_slab(&clone, &level, "floor") {
-                            meshes.push(finish::room_floor(m, room));
-                            floors += 1;
-                        }
-                    }
-                } else {
-                    if let Some(om) = prev_by_object.get(&room.id) {
-                        for m in om {
-                            if m.material == "floor" || m.material.starts_with("floor-") {
-                                meshes.push(m.clone());
-                                floors += 1;
-                            }
-                        }
-                    }
-                }
-            }
-            if let Some(m) = ceiling_for(model, room, &level) {
-                meshes.push(m);
-                ceilings += 1;
-            }
-        }
-
-        let mut roofs = 0;
-        for roof in &model.roofs {
-            let mut needs_rebuild = dirty.contains(&roof.id);
-            if !needs_rebuild {
-                for plane in &roof.planes {
-                    if let Some(eave_wall) = plane.eave_wall {
-                        if dirty.contains(&eave_wall) {
-                            needs_rebuild = true;
-                            break;
-                        }
-                    }
-                }
-            }
-
-            if needs_rebuild {
-                let level = level_for(model, roof.level);
-                let mut max_wall_height = 0.0;
-                for wall in &model.walls {
-                    if wall_reaches_level(wall, roof.level) {
-                        if let Some((_, top)) = wall_span(model, wall) {
-                            let h = top - level.elevation;
-                            if h > max_wall_height {
-                                max_wall_height = h;
-                            }
-                        }
-                    }
-                }
-                let eave_z = level.elevation + max_wall_height;
-
-                let r_meshes: Vec<Mesh> = roof_meshes(roof, eave_z).into_iter().filter(|m| !m.positions.is_empty()).collect();
-                if !r_meshes.is_empty() {
-                    roofs += 1;
-                    meshes.extend(r_meshes);
-                }
-            } else {
-                if let Some(om) = prev_by_object.get(&roof.id) {
-                    let non_empty: Vec<Mesh> = om.iter().filter(|m| !m.positions.is_empty()).cloned().collect();
-                    if !non_empty.is_empty() {
-                        roofs += 1;
-                        meshes.extend(non_empty);
-                    }
-                }
-            }
-        }
-
-        let mut stairs_count = 0;
-        for stair in &model.stairs {
-            if dirty.contains(&stair.id) {
-                let base = level_for(model, stair.from_level).elevation;
-                let mut stair_meshes: Vec<Mesh> = Vec::new();
-                if let Some(m) = stairs::stair_mesh(stair, base) {
-                    stair_meshes.push(m);
-                }
-                if let Some(m) = stairs::landing_mesh(stair, base) {
-                    stair_meshes.push(m);
-                }
-                if !stair_meshes.is_empty() {
-                    stairs_count += 1;
-                    meshes.extend(stair_meshes);
-                }
-            } else {
-                if let Some(om) = prev_by_object.get(&stair.id) {
-                    let non_empty: Vec<Mesh> = om.iter().filter(|m| !m.positions.is_empty()).cloned().collect();
-                    if !non_empty.is_empty() {
-                        stairs_count += 1;
-                        meshes.extend(non_empty);
-                    }
-                }
-            }
-        }
-
-        let mut railings_count = 0;
-        for railing in &model.railings {
-            if dirty.contains(&railing.id) {
-                let base = level_for(model, railing.level).elevation;
-                if let Some(m) = railing::railing_mesh(railing, base) {
-                    meshes.push(m);
-                    railings_count += 1;
-                }
-            } else {
-                if let Some(om) = prev_by_object.get(&railing.id) {
-                    let non_empty: Vec<Mesh> = om.iter().filter(|m| !m.positions.is_empty()).cloned().collect();
-                    if !non_empty.is_empty() {
-                        railings_count += 1;
-                        meshes.extend(non_empty);
-                    }
-                }
-            }
-        }
-
-        let mut decks_count = 0;
-        for room in &model.rooms {
-            if room.room_type != cadcraft_doc::arch::RoomType::Deck {
-                continue;
-            }
-            if dirty.contains(&room.id) {
-                let level = level_for(model, room.level);
-                let material = if room.deck_height.map_or(false, |h| h > 0.0 && h.is_finite()) { "deck" } else { "floor" };
-                if let Some(m) = floors::floor_slab(room, &level, material) {
-                    meshes.push(m);
-                    decks_count += 1;
-                    floors += 1;
-                }
-            } else {
-                if let Some(om) = prev_by_object.get(&room.id) {
-                    let deck_meshes: Vec<Mesh> =
-                        om.iter().filter(|m| (m.material == "floor" || m.material == "deck") && !m.positions.is_empty()).cloned().collect();
-                    if !deck_meshes.is_empty() {
-                        decks_count += 1;
-                        floors += 1;
-                        meshes.extend(deck_meshes);
-                    }
-                }
-            }
-        }
+        let parts = DirtyParts { model, dirty, prev_by_object };
+        let openings_built = parts.openings(&mut meshes);
+        let (mut floors, ceilings) = parts.rooms(&mut meshes);
+        let roofs = parts.roofs(&mut meshes);
+        let stairs_count = parts.stairs(&mut meshes);
+        let railings_count = parts.railings(&mut meshes);
+        let decks_count = parts.decks(&mut meshes);
+        // A deck counts as a floor too.
+        floors += decks_count;
 
         let site = site::site_meshes(model);
         let (terrain, paths, plants) = (site.terrain, site.paths, site.plants);
@@ -750,6 +495,255 @@ impl Scene3d {
             fixtures,
             ..Default::default()
         }
+    }
+}
+
+/// The walls [`Scene3d::build_dirty`] must make again:
+/// 1. Walls explicitly in dirty set.
+/// 2. Walls hosting any opening in the dirty set.
+/// 3. Walls whose physical XY box overlaps a dirty wall's previous mesh box
+///    or its new box — those walls' join geometry may have changed even when
+///    their own data did not (e.g. a T-stem whose host wall moved).
+fn walls_to_rebuild(model: &ArchModel, dirty: &BTreeSet<ArchId>, prev: &Scene3d) -> BTreeSet<ArchId> {
+    let mut walls_to_rebuild: BTreeSet<ArchId> = dirty.clone();
+    for opening in &model.openings {
+        if dirty.contains(&opening.id) {
+            walls_to_rebuild.insert(opening.host);
+        }
+    }
+
+    let mut dirty_boxes: Vec<Bounds2> = Vec::new();
+    for &id in dirty.iter() {
+        if let Some(prev_mesh) = prev.mesh_for(&id) {
+            let b = mesh_xy_bounds(prev_mesh);
+            if !b.is_empty() {
+                dirty_boxes.push(b);
+            }
+        }
+        if let Some(wall) = model.walls.iter().find(|w| w.id == id) {
+            let b = arch_wall_bounds(wall);
+            if !b.is_empty() {
+                dirty_boxes.push(b);
+            }
+        }
+    }
+    for wall in &model.walls {
+        if walls_to_rebuild.contains(&wall.id) {
+            continue;
+        }
+        let wbox = arch_wall_bounds(wall);
+        if !wbox.is_empty() && dirty_boxes.iter().any(|db| wbox.intersects(db)) {
+            walls_to_rebuild.insert(wall.id);
+        }
+    }
+    walls_to_rebuild
+}
+
+/// Every wall's mesh, in model order: made again when an edit in `dirty` touched it, else `prev`'s.
+fn dirty_wall_meshes(model: &ArchModel, dirty: &BTreeSet<ArchId>, prev: &Scene3d) -> Vec<Mesh> {
+    let shapes = solve_joins(model);
+    let shape_by_id: BTreeMap<ArchId, usize> = shapes.iter().enumerate().map(|(i, s)| (s.id, i)).collect();
+    let rebuild = walls_to_rebuild(model, dirty, prev);
+    let mut meshes: Vec<Mesh> = Vec::with_capacity(model.walls.len());
+    for wall in &model.walls {
+        if !rebuild.contains(&wall.id) {
+            if let Some(mesh) = prev.mesh_for(&wall.id) {
+                meshes.push(mesh.clone());
+                continue;
+            }
+        }
+        let shape = shape_by_id.get(&wall.id).and_then(|&i| shapes.get(i));
+        meshes.extend(single_wall_mesh(model, wall, shape));
+    }
+    meshes
+}
+
+/// The mesh of one wall with its openings cut and its top under the roof; `None` for a wall without
+/// a span or a solid. `shape` is its joined plan shape, when the join solver made one.
+fn single_wall_mesh(model: &ArchModel, wall: &Wall, shape: Option<&cadcraft_arch::join::WallShape>) -> Option<Mesh> {
+    let (base, top) = wall_span(model, wall)?;
+    let openings: Vec<&Opening> = model.openings.iter().filter(|o| o.host == wall.id).collect();
+    let clip = find_roof_clip(model, wall);
+    let roof_top = roof_top_polyline(model, wall, base, top);
+
+    let mut mesh = if !openings.is_empty() || clip.is_some() || roof_top.is_some() {
+        let shape = shape?;
+        let profile = elevation_profile(shape, wall, base, top, clip.as_ref(), roof_top.as_deref(), &openings)?;
+        if roof_top.is_some() {
+            extrude_profile_slab(shape, &profile, base, wall, "wall")
+        } else {
+            extrude_wall_profile(shape, profile, base, "wall")
+        }
+    } else {
+        match shape {
+            Some(shape) => walls::extrude_wall(shape, top - base, base, "wall"),
+            None => raw_wall_mesh(wall, base, top, wall.id),
+        }
+    }?;
+    mesh.level_elevation = base;
+    Some(mesh)
+}
+
+/// The parts of [`Scene3d::build_dirty`] after the walls: each method adds one kind's meshes, made
+/// again for the ids in `dirty` and taken from the previous scene for the others, and returns how
+/// many objects of that kind have one.
+struct DirtyParts<'a> {
+    model: &'a ArchModel,
+    dirty: &'a BTreeSet<ArchId>,
+    /// The previous scene's meshes by object id.
+    prev_by_object: BTreeMap<ArchId, Vec<Mesh>>,
+}
+
+impl DirtyParts<'_> {
+    /// The previous scene's meshes of `id` that have any geometry.
+    fn reused(&self, id: ArchId) -> Vec<Mesh> {
+        self.prev_by_object.get(&id).map(|om| om.iter().filter(|m| !m.positions.is_empty()).cloned().collect()).unwrap_or_default()
+    }
+
+    fn openings(&self, meshes: &mut Vec<Mesh>) -> usize {
+        let mut built = 0;
+        let wall_map: BTreeMap<ArchId, &Wall> = self.model.walls.iter().map(|w| (w.id, w)).collect();
+        for opening in &self.model.openings {
+            let span = wall_map.get(&opening.host).and_then(|w| wall_span(self.model, w));
+            if self.dirty.contains(&opening.id) {
+                let o_meshes: Vec<Mesh> =
+                    openings::opening_meshes(&wall_map, opening, span).into_iter().filter(|m| !m.positions.is_empty()).collect();
+                if !o_meshes.is_empty() {
+                    built += 1;
+                    meshes.extend(o_meshes);
+                }
+            } else if let Some(om) = self.prev_by_object.get(&opening.id) {
+                built += 1;
+                meshes.extend(om.iter().cloned());
+            }
+        }
+        built
+    }
+
+    /// The floors (all but the decks') and the ceilings; ceilings are always made again. Returns the
+    /// two counts.
+    fn rooms(&self, meshes: &mut Vec<Mesh>) -> (usize, usize) {
+        let (mut floors, mut ceilings) = (0, 0);
+        for room in &self.model.rooms {
+            let level = level_for(self.model, room.level);
+            if room.room_type != cadcraft_doc::arch::RoomType::Deck {
+                let made = self.room_floor(room, &level);
+                floors += made.len();
+                meshes.extend(made);
+            }
+            if let Some(m) = ceiling_for(self.model, room, &level) {
+                meshes.push(m);
+                ceilings += 1;
+            }
+        }
+        (floors, ceilings)
+    }
+
+    /// One room's floor, made again when the room or a stair whose well opens into it is dirty.
+    fn room_floor(&self, room: &cadcraft_doc::arch::Room, level: &cadcraft_doc::arch::Level) -> Vec<Mesh> {
+        let needs_rebuild = self.dirty.contains(&room.id)
+            || self.model.stairs.iter().any(|s| !s.well.is_empty() && s.to_level == room.level && self.dirty.contains(&s.id));
+        if !needs_rebuild {
+            let prev = self.prev_by_object.get(&room.id).into_iter().flatten();
+            return prev.filter(|m| m.material == "floor" || m.material.starts_with("floor-")).cloned().collect();
+        }
+        let well_holes = well_holes_for(self.model, room);
+        let slab = if well_holes.is_empty() {
+            floors::floor_slab(room, level, "floor")
+        } else {
+            let mut clone = room.clone();
+            clone.holes = well_holes;
+            floors::floor_slab(&clone, level, "floor")
+        };
+        slab.map(|m| finish::room_floor(m, room)).into_iter().collect()
+    }
+
+    fn roofs(&self, meshes: &mut Vec<Mesh>) -> usize {
+        let mut count = 0;
+        for roof in &self.model.roofs {
+            let needs_rebuild =
+                self.dirty.contains(&roof.id) || roof.planes.iter().any(|p| p.eave_wall.is_some_and(|wall| self.dirty.contains(&wall)));
+            let r_meshes: Vec<Mesh> = if needs_rebuild {
+                let eave_z = self.eave_height(roof.level);
+                roof_meshes(roof, eave_z).into_iter().filter(|m| !m.positions.is_empty()).collect()
+            } else {
+                self.reused(roof.id)
+            };
+            if !r_meshes.is_empty() {
+                count += 1;
+                meshes.extend(r_meshes);
+            }
+        }
+        count
+    }
+
+    /// The top of the tallest wall reaching level `index`.
+    fn eave_height(&self, index: u32) -> f64 {
+        let level = level_for(self.model, index);
+        let mut max_wall_height = 0.0;
+        for wall in &self.model.walls {
+            if wall_reaches_level(wall, index) {
+                if let Some((_, top)) = wall_span(self.model, wall) {
+                    let h = top - level.elevation;
+                    if h > max_wall_height {
+                        max_wall_height = h;
+                    }
+                }
+            }
+        }
+        level.elevation + max_wall_height
+    }
+
+    fn stairs(&self, meshes: &mut Vec<Mesh>) -> usize {
+        let mut count = 0;
+        for stair in &self.model.stairs {
+            let stair_meshes: Vec<Mesh> = if self.dirty.contains(&stair.id) {
+                let base = level_for(self.model, stair.from_level).elevation;
+                stairs::stair_mesh(stair, base).into_iter().chain(stairs::landing_mesh(stair, base)).collect()
+            } else {
+                self.reused(stair.id)
+            };
+            if !stair_meshes.is_empty() {
+                count += 1;
+                meshes.extend(stair_meshes);
+            }
+        }
+        count
+    }
+
+    fn railings(&self, meshes: &mut Vec<Mesh>) -> usize {
+        let mut count = 0;
+        for railing in &self.model.railings {
+            let railing_meshes: Vec<Mesh> = if self.dirty.contains(&railing.id) {
+                let base = level_for(self.model, railing.level).elevation;
+                railing::railing_mesh(railing, base).into_iter().collect()
+            } else {
+                self.reused(railing.id)
+            };
+            if !railing_meshes.is_empty() {
+                count += 1;
+                meshes.extend(railing_meshes);
+            }
+        }
+        count
+    }
+
+    fn decks(&self, meshes: &mut Vec<Mesh>) -> usize {
+        let mut count = 0;
+        for room in self.model.rooms.iter().filter(|r| r.room_type == cadcraft_doc::arch::RoomType::Deck) {
+            let deck_meshes: Vec<Mesh> = if self.dirty.contains(&room.id) {
+                let level = level_for(self.model, room.level);
+                let material = if room.deck_height.map_or(false, |h| h > 0.0 && h.is_finite()) { "deck" } else { "floor" };
+                floors::floor_slab(room, &level, material).into_iter().collect()
+            } else {
+                self.reused(room.id).into_iter().filter(|m| m.material == "floor" || m.material == "deck").collect()
+            };
+            if !deck_meshes.is_empty() {
+                count += 1;
+                meshes.extend(deck_meshes);
+            }
+        }
+        count
     }
 }
 
@@ -3862,20 +3856,19 @@ mod tests {
             ..Default::default()
         });
 
+        model.walls.push(Wall {
+            id: ArchId(2),
+            start: Vec2::new(0.0, 5.0),
+            end: Vec2::new(10.0, 5.0),
+            thickness: 0.2,
+            height: 2.5,
+            ..Default::default()
+        });
+
+        // The degenerate wall is left out, and the sound one beside it is still built.
         let scene = Scene3d::build(&model);
-        // Zero thickness walls are degenerate; they might produce empty meshes or be skipped.
-        // The spec says "Never drop a wall mesh for a non-degenerate wall".
-        // A zero-thickness wall is degenerate.
-        // However, raw_wall_mesh calculates half = 0.0, so p0==p1==p2==p3.
-        // The mesh will have zero area.
-        // mesh_is_finite checks positions.
-        // If positions are all same, it's finite.
-        // But triangle_count might be 0 or indices might be invalid if not handled.
-        // Let's see what happens.
-        // If it produces a mesh, it should be finite.
-        // If it produces no mesh, that's also acceptable for degenerate input.
-        // The key is it doesn't crash.
-        assert!(scene.mesh_for(&ArchId(1)).is_none() || scene.mesh_for(&ArchId(1)).unwrap().triangle_count() == 0);
+        assert!(scene.mesh_for(&ArchId(1)).is_none());
+        assert!(scene.mesh_for(&ArchId(2)).is_some_and(|m| m.triangle_count() > 0));
     }
 
     #[test]

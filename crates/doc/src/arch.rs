@@ -18,6 +18,7 @@ pub mod detail;
 pub mod electrical;
 pub mod finish;
 pub mod foundation;
+pub mod framing;
 pub mod furnishing;
 pub mod hardware;
 pub mod light;
@@ -30,6 +31,7 @@ pub mod photo;
 pub mod planview;
 pub mod sheet;
 pub mod site;
+mod validate;
 pub use autodim::*;
 pub use backdrop::*;
 pub use casework::*;
@@ -39,6 +41,7 @@ pub use detail::*;
 pub use electrical::*;
 pub use finish::*;
 pub use foundation::*;
+pub use framing::*;
 pub use furnishing::*;
 pub use hardware::*;
 pub use light::*;
@@ -181,6 +184,8 @@ pub fn part_handle(id: ArchId, part: &str) -> Handle {
         "light" => light_handle(id),
         "cabinet" | "counter" => cabinet_handle(id),
         "fixture" => fixture_handle(id),
+        "column" => post_handle(id),
+        "girder" => beam_handle(id),
         _ => arch_handle(id),
     }
 }
@@ -335,6 +340,10 @@ pub enum ArchKind {
     Cabinet,
     /// Phase 21: a fixture (`fx{n}`).
     Fixture,
+    /// A post (`pt{n}`).
+    Post,
+    /// A beam (`bm{n}`).
+    Beam,
 }
 
 impl ArchKind {
@@ -353,6 +362,8 @@ impl ArchKind {
             "backsplash" => ArchKind::Backsplash,
             "cabinet" | "counter" | "pull" => ArchKind::Cabinet,
             "fixture" => ArchKind::Fixture,
+            "column" => ArchKind::Post,
+            "girder" => ArchKind::Beam,
             _ => ArchKind::Wall,
         }
     }
@@ -375,6 +386,8 @@ impl ArchKind {
             ArchKind::MoldingLine => "moldingLine",
             ArchKind::Cabinet => "cabinet",
             ArchKind::Fixture => "fixture",
+            ArchKind::Post => "post",
+            ArchKind::Beam => "beam",
         }
     }
 
@@ -396,6 +409,8 @@ impl ArchKind {
             ArchKind::MoldingLine => molding_line_handle(id),
             ArchKind::Cabinet => cabinet_handle(id),
             ArchKind::Fixture => fixture_handle(id),
+            ArchKind::Post => post_handle(id),
+            ArchKind::Beam => beam_handle(id),
         }
     }
 
@@ -417,6 +432,8 @@ impl ArchKind {
             ArchKind::MoldingLine => molding_line_label(id),
             ArchKind::Cabinet => cabinet_label(id),
             ArchKind::Fixture => fixture_label(id),
+            ArchKind::Post => post_label(id),
+            ArchKind::Beam => beam_label(id),
         }
     }
 }
@@ -1323,6 +1340,15 @@ pub struct Stair {
     /// Plan cut height above the stair's from-level floor (metres).
     #[serde(default = "default_plan_cut", skip_serializing_if = "is_default_plan_cut")]
     pub plan_cut: f64,
+    /// Radius of a curved flight's centre line: positive turns left (counter-clockwise), negative
+    /// right, 0 is a straight flight. The circle is tangent to `direction` at `start`, and
+    /// `tread_depth` and `run` are measured along it.
+    #[serde(default, skip_serializing_if = "is_zero_radius")]
+    pub turn_radius: f64,
+}
+
+fn is_zero_radius(r: &f64) -> bool {
+    *r == 0.0
 }
 
 impl Default for Stair {
@@ -1351,6 +1377,7 @@ impl Default for Stair {
             rail_left: RailSetting::Auto,
             rail_right: RailSetting::Auto,
             plan_cut: DEFAULT_PLAN_CUT,
+            turn_radius: 0.0,
         }
     }
 }
@@ -1671,7 +1698,7 @@ impl ArchView {
         let v0 = g.extent[1];
         let u1 = g.extent[2];
         let v1 = g.extent[3];
-        Some([self.insert[0] + (u0 - u0), self.insert[1] + (v0 - v0), self.insert[0] + (u1 - u0), self.insert[1] + (v1 - v0)])
+        Some([self.insert[0], self.insert[1], self.insert[0] + (u1 - u0), self.insert[1] + (v1 - v0)])
     }
 
     /// Whether the generated geometry is missing or stale for the given revision.
@@ -2093,6 +2120,15 @@ pub struct ArchModel {
     pub foundations: Vec<Foundation>,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub next_foundation_id: u32,
+    // Posts and beams, skipped when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub posts: Vec<Post>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub next_post_id: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub beams: Vec<Beam>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub next_beam_id: u32,
     // Phase 18: countertops, backsplashes and molding lines, skipped when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub countertops: Vec<Countertop>,
@@ -2176,6 +2212,10 @@ impl Default for ArchModel {
             next_soffit_id: 0,
             foundations: Vec::new(),
             next_foundation_id: 0,
+            posts: Vec::new(),
+            next_post_id: 0,
+            beams: Vec::new(),
+            next_beam_id: 0,
             countertops: Vec::new(),
             next_countertop_id: 0,
             backsplashes: Vec::new(),
@@ -2307,6 +2347,8 @@ impl ArchModel {
             && self.trays.is_empty()
             && self.soffits.is_empty()
             && self.foundations.is_empty()
+            && self.posts.is_empty()
+            && self.beams.is_empty()
             && self.countertops.is_empty()
             && self.backsplashes.is_empty()
             && self.molding_lines.is_empty()
@@ -2596,6 +2638,12 @@ impl ArchModel {
         }
         for f in &mut self.foundations {
             bump(&mut f.level, first);
+        }
+        for p in &mut self.posts {
+            bump(&mut p.level, first);
+        }
+        for b in &mut self.beams {
+            bump(&mut b.level, first);
         }
         for c in &mut self.countertops {
             bump(&mut c.level, first);
@@ -2949,496 +2997,6 @@ impl ArchModel {
             }
         }
         self.hdr_images = filtered;
-    }
-
-    /// A message when `counter` is at or below the largest id already in use, or
-    /// `None` when nothing is in use or the in-use ids are at [`u32::MAX`].
-    fn stale_next_id(&self, counter_name: &str, counter: u32, max_in_use: Option<u32>) -> Option<String> {
-        let max = max_in_use?;
-        if max == u32::MAX || counter > max {
-            return None;
-        }
-        Some(format!("{}: next id {} is not above the largest id in use {}", counter_name, counter, max))
-    }
-
-    /// Validate the model, returning a list of human-readable error messages.
-    ///
-    /// Checks:
-    /// - Wall count does not exceed [`MAX_WALLS`].
-    /// - Per-wall: finite endpoints, thickness above minimum, non-zero length,
-    ///   a finite height above zero, a known wall type, and a known level.
-    /// - Per-kind id caps and no duplicate ids per kind.
-    /// - Each `next_*_id` counter is above the largest id already in use for
-    ///   its kind (skipped when the in-use ids reach [`u32::MAX`]).
-    pub fn validate(&mut self) -> Vec<String> {
-        let mut messages = Vec::new();
-
-        if let Err(e) = self.look.validate() {
-            messages.push(format!("render look reset: {e}"));
-            self.look = Look::default();
-        }
-        self.look.backdrop = None;
-        let before = self.sun_angles.len();
-        let mut seen_angles = std::collections::HashSet::new();
-        self.sun_angles.retain(|a| a.validate().is_ok() && seen_angles.insert(a.name.clone()));
-        self.sun_angles.truncate(MAX_SUN_ANGLES);
-        if self.sun_angles.len() != before {
-            messages.push(format!("{} invalid or extra sun angle(s) dropped", before - self.sun_angles.len()));
-        }
-
-        if self.walls.len() > MAX_WALLS {
-            messages.push(format!("model has {} walls, max {MAX_WALLS}", self.walls.len()));
-        }
-
-        for w in &self.walls {
-            let id = format!("{}", w.id);
-
-            if !w.start.is_finite() || !w.end.is_finite() {
-                messages.push(format!("{}: non-finite endpoints", id));
-                continue;
-            }
-
-            if !w.thickness.is_finite() || !(w.thickness > MIN_WALL_THICKNESS) {
-                messages.push(format!("{}: thickness {} below minimum {}", id, w.thickness, MIN_WALL_THICKNESS));
-            }
-
-            let length = w.start.dist(w.end);
-            if !(length > MIN_WALL_LENGTH) {
-                messages.push(format!("{}: zero or near-zero length", id));
-            }
-
-            if !w.height.is_finite() || w.height.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
-                messages.push(format!("{}: invalid height {} (must be finite and > 0)", id, w.height));
-            }
-
-            if !w.wall_type.is_empty() && !is_builtin_wall_type(&w.wall_type) && self.wall_type(&w.wall_type).is_none() {
-                messages.push(format!("{}: unknown wall type `{}`", id, w.wall_type));
-            }
-
-            if self.level(w.base_level).is_none() {
-                messages.push(format!("{}: unknown level {}", id, w.base_level));
-            }
-        }
-
-        // Duplicate ids, one message each, in first-appearance order (walk the
-        // walls twice: mark ids seen twice, then emit in wall order).
-        let mut seen = std::collections::HashSet::new();
-        let mut dupes = std::collections::HashSet::new();
-        for w in &self.walls {
-            if !seen.insert(w.id) {
-                dupes.insert(w.id);
-            }
-        }
-        for w in &self.walls {
-            if dupes.remove(&w.id) {
-                messages.push(format!("duplicate wall id {}", w.id));
-            }
-        }
-
-        if self.openings.len() > MAX_OPENINGS {
-            messages.push(format!("model has {} openings, max {MAX_OPENINGS}", self.openings.len()));
-        }
-
-        for o in &self.openings {
-            let id = format!("{}", o.id);
-
-            if !o.offset.is_finite()
-                || !o.width.is_finite()
-                || !o.height.is_finite()
-                || !o.sill.is_finite()
-                || !o.recess.is_finite()
-                || !o.frame_width.is_finite()
-                || !o.frame_depth.is_finite()
-                || !o.casing_width.is_finite()
-                || !o.casing_depth.is_finite()
-                || !o.sill_depth.is_finite()
-                || !o.rough_width.is_finite()
-                || !o.rough_height.is_finite()
-                || !o.swing_angle.is_finite()
-                || !o.percent_open.is_finite()
-            {
-                messages.push(format!("{}: non-finite numeric value", id));
-                continue;
-            }
-
-            if !(o.width >= MIN_OPENING_WIDTH) {
-                messages.push(format!("{}: width {} below minimum {}", id, o.width, MIN_OPENING_WIDTH));
-            }
-
-            if o.sill < 0.0 {
-                messages.push(format!("{}: negative sill {}", id, o.sill));
-            }
-
-            if let Some(host) = self.wall(o.host) {
-                if o.sill + o.height > host.height {
-                    messages.push(format!("{}: sill+height {} exceeds wall height {}", id, o.sill + o.height, host.height));
-                }
-            } else {
-                messages.push(format!("{}: unknown host wall {}", id, o.host));
-                continue;
-            }
-
-            if o.rough_width < o.width {
-                messages.push(format!("{}: rough width {} below finished width {}", id, o.rough_width, o.width));
-            }
-
-            if o.rough_height < o.height {
-                messages.push(format!("{}: rough height {} below finished height {}", id, o.rough_height, o.height));
-            }
-        }
-
-        let mut seen_op = std::collections::HashSet::new();
-        let mut dupe_ops = Vec::new();
-        for o in &self.openings {
-            if seen_op.contains(&o.id) {
-                if !dupe_ops.contains(&o.id) {
-                    dupe_ops.push(o.id);
-                }
-            } else {
-                seen_op.insert(o.id);
-            }
-        }
-        for id in &dupe_ops {
-            messages.push(format!("duplicate opening id {}", id));
-        }
-
-        if self.rooms.len() > MAX_ROOMS {
-            messages.push(format!("model has {} rooms, max {MAX_ROOMS}", self.rooms.len()));
-        }
-
-        for r in &self.rooms {
-            let id = format!("{}", r.id);
-            if r.polygon.len() < 3 {
-                messages.push(format!("{}: outer polygon has {} vertices (<3)", id, r.polygon.len()));
-            }
-            for p in &r.polygon {
-                if !p.is_finite() {
-                    messages.push(format!("{}: non-finite polygon point", id));
-                    break;
-                }
-            }
-            for hole in &r.holes {
-                if hole.len() < 3 {
-                    messages.push(format!("{}: hole has {} vertices (<3)", id, hole.len()));
-                }
-                for p in hole {
-                    if !p.is_finite() {
-                        messages.push(format!("{}: non-finite hole point", id));
-                        break;
-                    }
-                }
-            }
-            if !r.interior_area.is_finite() || r.interior_area < 0.0 {
-                messages.push(format!("{}: invalid interior area {}", id, r.interior_area));
-            }
-            if !r.standard_area.is_finite() || r.standard_area < 0.0 {
-                messages.push(format!("{}: invalid standard area {}", id, r.standard_area));
-            }
-            if self.level(r.level).is_none() {
-                messages.push(format!("{}: unknown level {}", id, r.level));
-            }
-        }
-
-        let mut seen_room = std::collections::HashSet::new();
-        let mut dupe_rooms = Vec::new();
-        for r in &self.rooms {
-            if seen_room.contains(&r.id) {
-                if !dupe_rooms.contains(&r.id) {
-                    dupe_rooms.push(r.id);
-                }
-            } else {
-                seen_room.insert(r.id);
-            }
-        }
-        for id in &dupe_rooms {
-            messages.push(format!("duplicate room id {}", id));
-        }
-
-        if self.roofs.len() > MAX_ROOFS {
-            messages.push(format!("model has {} roofs, max {MAX_ROOFS}", self.roofs.len()));
-        }
-
-        for r in &self.roofs {
-            let id = format!("{}", r.id);
-
-            if !r.pitch_rise.is_finite() || !r.pitch_run.is_finite() || !r.overhang.is_finite() || !r.thickness.is_finite() {
-                messages.push(format!("{}: non-finite numeric value", id));
-                continue;
-            }
-
-            if r.pitch_run <= 0.0 {
-                messages.push(format!("{}: pitch run {} must be positive", id, r.pitch_run));
-            }
-
-            if r.planes.len() > MAX_ROOF_PLANES {
-                messages.push(format!("{}: {} planes, max {MAX_ROOF_PLANES}", id, r.planes.len()));
-            }
-
-            if r.edges.len() > MAX_ROOF_EDGES {
-                messages.push(format!("{}: {} edges, max {MAX_ROOF_EDGES}", id, r.edges.len()));
-            }
-
-            for (i, p) in r.planes.iter().enumerate() {
-                if !p.slope.is_finite() || !p.projected_area.is_finite() || !p.thickness.is_finite() || !p.overhang.is_finite() {
-                    messages.push(format!("{}: plane {} has non-finite value", id, i));
-                }
-            }
-
-            for (i, e) in r.edges.iter().enumerate() {
-                if !e.a.is_finite() || !e.b.is_finite() || !e.za.is_finite() || !e.zb.is_finite() {
-                    messages.push(format!("{}: edge {} has non-finite value", id, i));
-                }
-            }
-        }
-
-        let mut seen_roof = std::collections::HashSet::new();
-        let mut dupe_roofs = Vec::new();
-        for r in &self.roofs {
-            if seen_roof.contains(&r.id) {
-                if !dupe_roofs.contains(&r.id) {
-                    dupe_roofs.push(r.id);
-                }
-            } else {
-                seen_roof.insert(r.id);
-            }
-        }
-        for id in &dupe_roofs {
-            messages.push(format!("duplicate roof id {}", id));
-        }
-
-        if self.stairs.len() > MAX_STAIRS {
-            messages.push(format!("model has {} stairs, max {MAX_STAIRS}", self.stairs.len()));
-        }
-
-        for s in &self.stairs {
-            let id = format!("{}", s.id);
-            if !s.start.is_finite()
-                || !s.direction.is_finite()
-                || !s.width.is_finite()
-                || !s.rise.is_finite()
-                || !s.riser_height.is_finite()
-                || !s.tread_depth.is_finite()
-                || !s.run.is_finite()
-                || !s.landing_depth.is_finite()
-            {
-                messages.push(format!("{}: non-finite numeric value", id));
-            }
-            if s.width <= 0.0 {
-                messages.push(format!("{}: width {} must be positive", id, s.width));
-            }
-            if s.risers == 0 {
-                messages.push(format!("{}: risers must be > 0", id));
-            }
-            if s.riser_height <= 0.0 {
-                messages.push(format!("{}: riser height {} must be positive", id, s.riser_height));
-            }
-            if s.tread_depth <= 0.0 {
-                messages.push(format!("{}: tread depth {} must be positive", id, s.tread_depth));
-            }
-            if self.level(s.from_level).is_none() {
-                messages.push(format!("{}: unknown from_level {}", id, s.from_level));
-            }
-            if self.level(s.to_level).is_none() {
-                messages.push(format!("{}: unknown to_level {}", id, s.to_level));
-            }
-            for p in &s.well {
-                if !p.is_finite() {
-                    messages.push(format!("{}: non-finite well point", id));
-                    break;
-                }
-            }
-            if !s.well.is_empty() && s.well.len() < 3 {
-                messages.push(format!("{}: well has {} vertices (<3)", id, s.well.len()));
-            }
-            if let Some(room_id) = s.well_room {
-                if self.room(room_id).is_none() {
-                    messages.push(format!("{}: unknown well_room {}", id, room_id));
-                }
-            }
-        }
-
-        let mut seen_stair = std::collections::HashSet::new();
-        let mut dupe_stairs = Vec::new();
-        for s in &self.stairs {
-            if seen_stair.contains(&s.id) {
-                if !dupe_stairs.contains(&s.id) {
-                    dupe_stairs.push(s.id);
-                }
-            } else {
-                seen_stair.insert(s.id);
-            }
-        }
-        for id in &dupe_stairs {
-            messages.push(format!("duplicate stair id {}", id));
-        }
-
-        if self.railings.len() > MAX_RAILINGS {
-            messages.push(format!("model has {} railings, max {MAX_RAILINGS}", self.railings.len()));
-        }
-
-        for r in &self.railings {
-            let id = format!("{}", r.id);
-            if !r.height.is_finite() || !r.thickness.is_finite() || !r.baluster_gap.is_finite() || !r.post_spacing.is_finite() {
-                messages.push(format!("{}: non-finite numeric value", id));
-            }
-            if r.height <= 0.0 {
-                messages.push(format!("{}: height {} must be positive", id, r.height));
-            }
-            if self.level(r.level).is_none() {
-                messages.push(format!("{}: unknown level {}", id, r.level));
-            }
-            for p in &r.path {
-                if !p.is_finite() {
-                    messages.push(format!("{}: non-finite path point", id));
-                    break;
-                }
-            }
-            if !r.path.is_empty() && r.path.len() < 2 {
-                messages.push(format!("{}: path has {} vertices (<2)", id, r.path.len()));
-            }
-            if r.thickness <= 0.0 {
-                messages.push(format!("{}: thickness {} must be positive", id, r.thickness));
-            }
-            if r.post_spacing <= 0.0 {
-                messages.push(format!("{}: post spacing {} must be positive", id, r.post_spacing));
-            }
-            if let Some(host_id) = r.follows {
-                if r.host == RailingHost::Deck {
-                    if !self.room(host_id).is_some_and(|rm| rm.room_type == RoomType::Deck) {
-                        messages.push(format!("{}: unknown follows deck {}", id, host_id));
-                    }
-                } else if self.stair(host_id).is_none() {
-                    messages.push(format!("{}: unknown follows stair {}", id, host_id));
-                }
-            }
-        }
-
-        let mut seen_railing = std::collections::HashSet::new();
-        let mut dupe_railings = Vec::new();
-        for r in &self.railings {
-            if seen_railing.contains(&r.id) {
-                if !dupe_railings.contains(&r.id) {
-                    dupe_railings.push(r.id);
-                }
-            } else {
-                seen_railing.insert(r.id);
-            }
-        }
-        for id in &dupe_railings {
-            messages.push(format!("duplicate railing id {}", id));
-        }
-
-        // Deserialization bypasses set_camera(), so apply the same checks here.
-        if self.cameras.len() > MAX_CAMERAS {
-            messages.push(format!("model has {} cameras, max {MAX_CAMERAS}", self.cameras.len()));
-        }
-
-        let mut seen_camera = std::collections::HashSet::new();
-        let mut dupe_cameras = Vec::new();
-        for c in &self.cameras {
-            if c.name.trim().is_empty() {
-                messages.push(format!("camera `{}`: empty name", c.name));
-            }
-            if !Self::camera_is_finite(c) {
-                messages.push(format!("camera `{}`: non-finite numeric value", c.name));
-            }
-            if seen_camera.contains(&c.name) {
-                if !dupe_cameras.contains(&c.name) {
-                    dupe_cameras.push(c.name.clone());
-                }
-            } else {
-                seen_camera.insert(c.name.clone());
-            }
-        }
-        for name in &dupe_cameras {
-            messages.push(format!("duplicate camera name `{name}`"));
-        }
-
-        // Stale id counters: the next id to assign must be above every id in use.
-        if let Some(msg) = self.stale_next_id("next_id", self.next_id, self.walls.iter().map(|w| w.id.0).max()) {
-            messages.push(msg);
-        }
-        if let Some(msg) = self.stale_next_id("next_opening_id", self.next_opening_id, self.openings.iter().map(|o| o.id.0).max()) {
-            messages.push(msg);
-        }
-        if let Some(msg) = self.stale_next_id("next_room_id", self.next_room_id, self.rooms.iter().map(|r| r.id.0).max()) {
-            messages.push(msg);
-        }
-        if let Some(msg) = self.stale_next_id("next_roof_id", self.next_roof_id, self.roofs.iter().map(|r| r.id.0).max()) {
-            messages.push(msg);
-        }
-        if let Some(msg) = self.stale_next_id("next_stair_id", self.next_stair_id, self.stairs.iter().map(|s| s.id.0).max()) {
-            messages.push(msg);
-        }
-        if let Some(msg) = self.stale_next_id("next_railing_id", self.next_railing_id, self.railings.iter().map(|r| r.id.0).max()) {
-            messages.push(msg);
-        }
-        if let Some(msg) = self.stale_next_id("next_view_id", self.next_view_id, self.views.iter().map(|v| v.id.0).max()) {
-            messages.push(msg);
-        }
-        if self.cabinets.len() > MAX_CABINETS {
-            messages.push(format!("model has {} cabinets, max {MAX_CABINETS}", self.cabinets.len()));
-        }
-        if self.fixtures.len() > MAX_FIXTURES {
-            messages.push(format!("model has {} fixtures, max {MAX_FIXTURES}", self.fixtures.len()));
-        }
-        if let Some(msg) = self.stale_next_id("next_cabinet_id", self.next_cabinet_id, self.cabinets.iter().map(|c| c.id.0).max()) {
-            messages.push(msg);
-        }
-        if let Some(msg) = self.stale_next_id("next_fixture_id", self.next_fixture_id, self.fixtures.iter().map(|f| f.id.0).max()) {
-            messages.push(msg);
-        }
-
-        // Validate views and drop invalid ones or those past the cap.
-        if self.views.len() > MAX_VIEWS {
-            messages.push(format!("model has {} views, max {MAX_VIEWS}", self.views.len()));
-            self.views.truncate(MAX_VIEWS);
-        }
-        let mut valid_views = Vec::new();
-        for mut v in self.views.drain(..) {
-            let notes_before = v.notes.len();
-            v.notes.truncate(MAX_VIEW_NOTES);
-            v.notes.retain(|n| validate_note(n).is_ok());
-            if v.notes.len() != notes_before {
-                messages.push(format!("view `{}`: {} invalid or extra note(s) dropped", v.name, notes_before - v.notes.len()));
-            }
-            if v.validate().is_ok() {
-                valid_views.push(v);
-            } else {
-                messages.push(format!("view `{}`: invalid definition", v.name));
-            }
-        }
-        self.views = valid_views;
-
-        // Schedules and sheets: drop invalid, repeated and extra ones.
-        let level_count = self.levels.len();
-        let before = self.schedules.len();
-        let mut seen_ids = std::collections::BTreeSet::new();
-        let mut seen_names = std::collections::BTreeSet::new();
-        self.schedules
-            .retain(|s| validate_schedule(s, level_count).is_ok() && seen_ids.insert(s.id) && seen_names.insert(s.name.trim().to_lowercase()));
-        self.schedules.truncate(MAX_SCHEDULES);
-        if self.schedules.len() != before {
-            messages.push(format!("{} invalid or repeated schedule(s) dropped", before - self.schedules.len()));
-        }
-        if let Some(msg) = self.stale_next_id("next_schedule_id", self.next_schedule_id, self.schedules.iter().map(|s| s.id.0).max()) {
-            messages.push(msg);
-        }
-        let before = self.sheets.len();
-        let mut seen_names = std::collections::BTreeSet::new();
-        let mut seen_numbers = std::collections::BTreeSet::new();
-        self.sheets.retain(|s| {
-            validate_sheet(s, level_count).is_ok()
-                && seen_names.insert(s.name.trim().to_lowercase())
-                && seen_numbers.insert(s.number.trim().to_lowercase())
-        });
-        self.sheets.truncate(MAX_SHEETS);
-        if self.sheets.len() != before {
-            messages.push(format!("{} invalid or repeated sheet(s) dropped", before - self.sheets.len()));
-        }
-
-        messages.extend(repair_plan_views(self));
-        messages
     }
 }
 

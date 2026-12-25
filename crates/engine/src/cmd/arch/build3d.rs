@@ -120,6 +120,10 @@ fn run_build3d(s: &mut Session, params: &Value) -> crate::Result<Value> {
             .collect();
         obj.insert("ceiling".to_string(), Value::Array(zs));
     }
+    if let (Some(fault), Value::Object(obj)) = (cadcraft_arch3d::site::terrain_fault(&arch_model), &mut reply) {
+        s.echo(format!("Warning: {fault}"));
+        obj.insert("warnings".to_string(), json!([fault]));
+    }
     if show_digest {
         if let serde_json::Value::Object(ref mut obj) = reply {
             obj.insert("digest".to_string(), serde_json::Value::String(scene.digest()));
@@ -1032,7 +1036,7 @@ mod tests {
         let r = s.execute("build3d", &json!({})).unwrap();
         assert_eq!(r["stairs"].as_u64(), Some(1), "expected 1 stair");
         // Railings count should be non-negative
-        assert!(r["railings"].as_u64().unwrap_or(0) >= 0, "railings count should be non-negative");
+        assert_eq!(r["railings"].as_u64(), Some(0), "a stair added to the model by hand has no railings");
     }
 
     /// An empty scene must report zero stairs, railings, and decks.

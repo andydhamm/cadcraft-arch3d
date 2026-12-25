@@ -421,7 +421,7 @@ pub fn roof_top_polyline(model: &ArchModel, wall: &Wall, base: f64, top: f64) ->
     if model.roofs.is_empty() {
         return None;
     }
-    roof_top_polyline_in(model, cadcraft_arch::roof::outer_footprint(model, wall.base_level).as_ref(), wall, base, top)
+    roof_top_polyline_in(model, cadcraft_arch::roof::level_footprint(model, wall.base_level).as_ref(), wall, base, top)
 }
 
 /// [`roof_top_polyline`] with the outer footprint of the wall's level already made (`fp`), so a
@@ -444,10 +444,54 @@ pub fn roof_top_polyline_in(model: &ArchModel, fp: Option<&cadcraft_arch::roof::
     }
     let dir = Vec2::new(dx / len, dy / len);
 
+    let out = outward_direction(model, wall, &edges)?;
+
+    // Sample both wall faces and keep the lowest covering roof underside. At an
+    // eave, the outer face remains at eave height, preventing the higher roof
+    // over the inner face from stretching the wall into the roof.
+    let mut points: Vec<Vec2> = Vec::new();
+    for u in top_stations(model, wall, dir, len) {
+        let mut z_best = f64::INFINITY;
+        let mut covered = false;
+        for side in [-1.0, 1.0] {
+            let p = wall.start + dir * u + out * (wall.thickness / 2.0) * side;
+            for roof in &model.roofs {
+                if !crate::wall_reaches_level(wall, roof.level) {
+                    continue;
+                }
+                for plane in &roof.planes {
+                    if let Some(z) = covering_underside(plane, p) {
+                        z_best = z_best.min(z);
+                        covered = true;
+                    }
+                }
+            }
+        }
+        let v = z_best - base;
+        if covered && v.is_finite() {
+            points.push(Vec2::new(u, v));
+        }
+    }
+
+    if points.is_empty() {
+        return None;
+    }
+
+    points.sort_by(|a, b| a.x.partial_cmp(&b.x).unwrap_or(std::cmp::Ordering::Equal));
+    let result = whole_top(&points, len);
+
+    // Return `None` if the top is unchanged (eave wall).
+    let top_v = top - base;
+    if result.iter().any(|p| (p.y - top_v).abs() > 1e-9) { Some(result) } else { None }
+}
+
+/// The unit direction from the wall's middle to its outer side: towards the middle of its footprint
+/// `edges`, or towards the roof's middle when the edges lie on the wall's own centre line.
+fn outward_direction(model: &ArchModel, wall: &Wall, edges: &[&cadcraft_arch::roof::FootprintEdge]) -> Option<Vec2> {
     // Midpoint of the footprint edges: average of all `a`/`b` points.
     let mut sum_x = 0.0;
     let mut sum_y = 0.0;
-    for e in &edges {
+    for e in edges {
         sum_x += e.a.x + e.b.x;
         sum_y += e.a.y + e.b.y;
     }
@@ -479,8 +523,12 @@ pub fn roof_top_polyline_in(model: &ArchModel, fp: Option<&cadcraft_arch::roof::
             return None;
         }
     }
-    let out = Vec2::new(out_vec.x / out_len, out_vec.y / out_len);
+    Some(Vec2::new(out_vec.x / out_len, out_vec.y / out_len))
+}
 
+/// The distances along the wall where its top can change: both ends and every roof plane corner
+/// projected onto the wall, sorted and distinct.
+fn top_stations(model: &ArchModel, wall: &Wall, dir: Vec2, len: f64) -> Vec<f64> {
     // Candidate `u` values: 0, len, and each roof plane ring vertex projected.
     let mut us: Vec<f64> = vec![0.0, len];
     for roof in &model.roofs {
@@ -504,104 +552,61 @@ pub fn roof_top_polyline_in(model: &ArchModel, fp: Option<&cadcraft_arch::roof::
             unique_us.push(u);
         }
     }
+    unique_us
+}
 
-    // Sample both wall faces and keep the lowest covering roof underside. At an
-    // eave, the outer face remains at eave height, preventing the higher roof
-    // over the inner face from stretching the wall into the roof.
-    let mut points: Vec<Vec2> = Vec::new();
-    for &u in &unique_us {
-        let mut z_best = f64::INFINITY;
-        let mut covered = false;
-        for side in [-1.0, 1.0] {
-            let p = wall.start + dir * u + out * (wall.thickness / 2.0) * side;
-            for roof in &model.roofs {
-                if !crate::wall_reaches_level(wall, roof.level) {
-                    continue;
-                }
-                for plane in &roof.planes {
-                    let a = Vec2::new(plane.base_edge[0], plane.base_edge[1]);
-                    let b = Vec2::new(plane.base_edge[2], plane.base_edge[3]);
-                    let edge_len = ((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y)).sqrt();
-                    if edge_len < 1e-12 || plane.ring.len() < 3 {
-                        continue;
-                    }
-                    let mut is_covered = point_in_polygon(&plane.ring, p);
-                    if !is_covered {
-                        let mut cx = 0.0;
-                        let mut cy = 0.0;
-                        for q in &plane.ring {
-                            cx += q.x;
-                            cy += q.y;
-                        }
-                        let c = Vec2::new(cx / plane.ring.len() as f64, cy / plane.ring.len() as f64);
-                        let to_c = c - p;
-                        let to_c_len = (to_c.x * to_c.x + to_c.y * to_c.y).sqrt();
-                        if to_c_len >= 1e-12 {
-                            let nudged = p + to_c / to_c_len * 1e-6;
-                            is_covered = point_in_polygon(&plane.ring, nudged);
-                        }
-                    }
-                    if !is_covered {
-                        is_covered = plane.ring.windows(2).any(|w| {
-                            let a = w[0];
-                            let b = w[1];
-                            let dx = b.x - a.x;
-                            let dy = b.y - a.y;
-                            let len_sq = dx * dx + dy * dy;
-                            if len_sq < 1e-12 {
-                                return false;
-                            }
-                            let t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / len_sq;
-                            let t = t.clamp(0.0, 1.0);
-                            let closest = Vec2::new(a.x + t * dx, a.y + t * dy);
-                            let d2 = (p.x - closest.x) * (p.x - closest.x) + (p.y - closest.y) * (p.y - closest.y);
-                            d2 <= 1e-12
-                        }) || (plane.ring.len() >= 2 && {
-                            let a = plane.ring[0];
-                            let b = plane.ring[plane.ring.len() - 1];
-                            let dx = b.x - a.x;
-                            let dy = b.y - a.y;
-                            let len_sq = dx * dx + dy * dy;
-                            if len_sq < 1e-12 {
-                                false
-                            } else {
-                                let t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / len_sq;
-                                let t = t.clamp(0.0, 1.0);
-                                let closest = Vec2::new(a.x + t * dx, a.y + t * dy);
-                                let d2 = (p.x - closest.x) * (p.x - closest.x) + (p.y - closest.y) * (p.y - closest.y);
-                                d2 <= 1e-12
-                            }
-                        });
-                    }
-                    if is_covered {
-                        // Preserve the wall clip's segment-distance behaviour for either
-                        // base-edge orientation, while sharing the roof's overhang correction.
-                        let outline_z = underside_z(plane, plane.eave_z, a);
-                        let z_plane = outline_z + plane.slope * point_to_line_dist(p, a, b);
-                        if z_plane.is_finite() {
-                            z_best = z_best.min(z_plane);
-                            covered = true;
-                        }
-                    }
-                }
-            }
-        }
-        let v = z_best - base;
-        if covered && v.is_finite() {
-            points.push(Vec2::new(u, v));
-        }
-    }
-
-    if points.is_empty() {
+/// The height of the roof plane's underside over `p`, or `None` when the plane does not cover `p`.
+fn covering_underside(plane: &cadcraft_doc::arch::RoofPlane, p: Vec2) -> Option<f64> {
+    let a = Vec2::new(plane.base_edge[0], plane.base_edge[1]);
+    let b = Vec2::new(plane.base_edge[2], plane.base_edge[3]);
+    let edge_len = ((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y)).sqrt();
+    if edge_len < 1e-12 || plane.ring.len() < 3 || !ring_covers(&plane.ring, p) {
         return None;
     }
+    // Preserve the wall clip's segment-distance behaviour for either
+    // base-edge orientation, while sharing the roof's overhang correction.
+    let outline_z = underside_z(plane, plane.eave_z, a);
+    let z_plane = outline_z + plane.slope * point_to_line_dist(p, a, b);
+    z_plane.is_finite().then_some(z_plane)
+}
 
-    points.sort_by(|a, b| a.x.partial_cmp(&b.x).unwrap_or(std::cmp::Ordering::Equal));
-    let result = whole_top(&points, len);
+/// Whether `p` is inside `ring` (three points or more), just outside it (it is inside after a nudge
+/// towards the middle) or on its border.
+fn ring_covers(ring: &[Vec2], p: Vec2) -> bool {
+    if point_in_polygon(ring, p) {
+        return true;
+    }
+    let mut cx = 0.0;
+    let mut cy = 0.0;
+    for q in ring {
+        cx += q.x;
+        cy += q.y;
+    }
+    let c = Vec2::new(cx / ring.len() as f64, cy / ring.len() as f64);
+    let to_c = c - p;
+    let to_c_len = (to_c.x * to_c.x + to_c.y * to_c.y).sqrt();
+    if to_c_len >= 1e-12 {
+        let nudged = p + to_c / to_c_len * 1e-6;
+        if point_in_polygon(ring, nudged) {
+            return true;
+        }
+    }
+    ring.windows(2).any(|w| on_segment(p, w[0], w[1])) || on_segment(p, ring[0], ring[ring.len() - 1])
+}
 
-    // Return `None` if the top is unchanged (eave wall).
-    let top_v = top - base;
-    if result.iter().any(|p| (p.y - top_v).abs() > 1e-9) { Some(result) } else { None }
+/// Whether `p` lies on the segment `a`-`b` (never on one without a length).
+fn on_segment(p: Vec2, a: Vec2, b: Vec2) -> bool {
+    let dx = b.x - a.x;
+    let dy = b.y - a.y;
+    let len_sq = dx * dx + dy * dy;
+    if len_sq < 1e-12 {
+        return false;
+    }
+    let t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / len_sq;
+    let t = t.clamp(0.0, 1.0);
+    let closest = Vec2::new(a.x + t * dx, a.y + t * dy);
+    let d2 = (p.x - closest.x) * (p.x - closest.x) + (p.y - closest.y) * (p.y - closest.y);
+    d2 <= 1e-12
 }
 
 /// Extrude a profile into a closed solid: build the prism in profile space

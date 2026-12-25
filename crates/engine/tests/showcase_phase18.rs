@@ -784,7 +784,7 @@ fn names_id_handles_various_cases() {
 fn field_handles_various_value_types() {
     assert_eq!(field(&serde_json::json!({"x": "hello"}), "x"), "hello");
     assert_eq!(field(&serde_json::json!({"x": 42}), "x"), "42");
-    assert_eq!(field(&serde_json::json!({"x": 3.14}), "x"), "3.14");
+    assert_eq!(field(&serde_json::json!({"x": 3.25}), "x"), "3.25");
     assert_eq!(field(&serde_json::json!({"x": true}), "x"), "true");
     assert_eq!(field(&serde_json::json!({"x": false}), "x"), "false");
     assert_eq!(field(&serde_json::json!({"x": null}), "x"), "-");

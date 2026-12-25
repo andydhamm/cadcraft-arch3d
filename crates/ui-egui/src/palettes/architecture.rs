@@ -8,11 +8,21 @@ pub const ARCHITECTURE: &[(&str, &[Tool], &[Tool])] = &[
     (
         "Walls",
         &[(Icon::ArchWall, "wall", "Wall"), (Icon::ArchNiche, "niche", "Niche")],
-        &[(Icon::ArchSplit, "wall.split", "Split Wall"), (Icon::ArchDetect, "archdetect", "Detect from Linework")],
+        &[
+            (Icon::ArchSplit, "wall.split", "Split Wall"),
+            (Icon::ArchDetect, "archdetect", "Detect from Linework"),
+            (Icon::ArchPost, "post", "Post"),
+            (Icon::ArchBeam, "beam", "Beam"),
+        ],
     ),
     (
         "Doors and Windows",
-        &[(Icon::ArchDoor, "door", "Door"), (Icon::ArchWindow, "window", "Window"), (Icon::ArchGarage, "garagedoor", "Garage Door")],
+        &[
+            (Icon::ArchDoor, "door", "Door"),
+            (Icon::ArchWindow, "window", "Window"),
+            (Icon::ArchGarage, "garagedoor", "Garage Door"),
+            (Icon::ArchCased, "casedopening", "Cased Opening"),
+        ],
         &[(Icon::ArchOpening, "opening.edit", "Edit Opening"), (Icon::ArchMove, "arch.opening.move", "Move Opening")],
     ),
     (
@@ -326,7 +336,7 @@ mod tests {
     #[test]
     fn the_tab_offers_the_opening_and_casework_tools() {
         let commands: Vec<&str> = ARCHITECTURE.iter().flat_map(|(_, large, small)| large.iter().chain(small.iter()).map(|(_, id, _)| *id)).collect();
-        for id in ["door", "window", "garagedoor", "opening.edit", "cabinet", "niche"] {
+        for id in ["door", "window", "garagedoor", "casedopening", "opening.edit", "cabinet", "niche"] {
             assert!(commands.contains(&id), "the tab offers {id}");
         }
     }

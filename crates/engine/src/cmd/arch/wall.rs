@@ -3486,7 +3486,7 @@ mod tests {
 mod menu_group_tests {
     #[test]
     fn wall_opening_room_commands_sit_in_their_menu_groups() {
-        let table: [(&str, &[&str]); 18] = [
+        let table: [(&str, &[&str]); 19] = [
             ("wall", &["Architecture", "Walls", "Wall"]),
             ("arch.wall.stretch", &["Architecture", "Walls", "Stretch Wall"]),
             ("wall.split", &["Architecture", "Walls", "Split Wall"]),
@@ -3494,6 +3494,7 @@ mod menu_group_tests {
             ("door", &["Architecture", "Doors and Windows", "Door"]),
             ("window", &["Architecture", "Doors and Windows", "Window"]),
             ("garagedoor", &["Architecture", "Doors and Windows", "Garage Door"]),
+            ("casedopening", &["Architecture", "Doors and Windows", "Cased Opening"]),
             ("opening.edit", &["Architecture", "Doors and Windows", "Edit Opening"]),
             ("room", &["Architecture", "Rooms and Levels", "Room"]),
             ("roomdetect", &["Architecture", "Rooms and Levels", "Room Detect"]),
@@ -3526,6 +3527,7 @@ mod menu_group_tests {
             ("door", &["Architecture", "Doors and Windows", "Door"]),
             ("window", &["Architecture", "Doors and Windows", "Window"]),
             ("garagedoor", &["Architecture", "Doors and Windows", "Garage Door"]),
+            ("casedopening", &["Architecture", "Doors and Windows", "Cased Opening"]),
             ("opening.edit", &["Architecture", "Doors and Windows", "Edit Opening"]),
             ("room", &["Architecture", "Rooms and Levels", "Room"]),
             ("roomdetect", &["Architecture", "Rooms and Levels", "Room Detect"]),

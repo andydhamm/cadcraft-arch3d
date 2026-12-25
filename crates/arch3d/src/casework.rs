@@ -25,6 +25,7 @@ fn rect_ring(position: Vec2, rotation_deg: f64, x0: f64, x1: f64, y0: f64, y1: f
     ]
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn push_box(mesh: &mut Mesh, position: Vec2, rotation_deg: f64, x0: f64, x1: f64, y0: f64, y1: f64, z0: f64, z1: f64) {
     if !(x0.is_finite() && x1.is_finite() && y0.is_finite() && y1.is_finite() && z0.is_finite() && z1.is_finite()) {
         return;
@@ -361,6 +362,7 @@ pub(crate) fn run_counter(model: &ArchModel, run: &CounterRun) -> Option<Mesh> {
     (!mesh.indices.is_empty()).then_some(mesh)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn push_rect(mesh: &mut Mesh, position: Vec2, rotation_deg: f64, x0: f64, x1: f64, y0: f64, y1: f64, z0: f64, z1: f64) {
     push_box(mesh, position, rotation_deg, x0, x1, y0, y1, z0, z1);
 }
