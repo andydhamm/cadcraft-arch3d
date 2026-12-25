@@ -48,6 +48,9 @@ pub(super) fn apply(s: &mut Session, hs: &[Handle], m: &Mat3, copy: bool) -> Res
             }
         } else if let Some(mut b) = beam_id_of_handle(*h).and_then(|id| d.arch.beam(id).cloned()) {
             (b.start, b.end) = (m.apply(b.start), m.apply(b.end));
+            if mirror {
+                b.curve = b.curve.map(|c| c.mirrored());
+            }
             b.check().map_err(|e| bad("move", e))?;
             if copy {
                 out.push(beam_handle(d.arch.push_beam(b)));

@@ -228,12 +228,20 @@ mod framing_tests {
     #[test]
     fn posts_and_beams_round_trip_without_proxy_copies() {
         let mut d = Drawing::new_metric();
-        d.arch.push_post(Post { at: Vec2::new(1.0, 2.0), height: 2.2, rotation: 30.0, ..Default::default() });
+        d.arch.push_post(Post {
+            at: Vec2::new(1.0, 2.0),
+            shape: cadcraft_doc::arch::PostShape::Round,
+            height: 2.2,
+            rotation: 30.0,
+            ..Default::default()
+        });
         d.arch.push_beam(Beam { start: Vec2::new(1.0, 2.0), end: Vec2::new(4.0, 2.0), bottom: Some(2.2), ..Default::default() });
+        let arc = cadcraft_doc::arch::OvalArc::through(Vec2::ZERO, Vec2::new(1.0, 1.0), Vec2::new(2.0, 0.0)).and_then(|a| a.to_curve());
+        d.arch.push_beam(Beam { start: Vec2::ZERO, end: Vec2::new(2.0, 0.0), curve: arc, ..Default::default() });
         let text = crate::write_dxf(&d);
         let back = crate::read_dxf(text.as_bytes()).unwrap();
         assert_eq!((&back.arch.posts, &back.arch.beams), (&d.arch.posts, &d.arch.beams));
-        assert_eq!((back.arch.next_post_id, back.arch.next_beam_id), (1, 1));
+        assert_eq!((back.arch.next_post_id, back.arch.next_beam_id), (1, 2));
         assert!(back.model.is_empty(), "the save-time proxies are not read back");
     }
 }

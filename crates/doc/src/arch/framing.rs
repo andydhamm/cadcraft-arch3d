@@ -4,7 +4,8 @@
 //! `crates/render` and the commands in `crates/engine`. They are not walls: they make no rooms,
 //! joins or roof footprints.
 
-use super::{ArchId, ArchModel};
+use super::curve::WallCurve;
+use super::{ArchId, ArchModel, Wall};
 use crate::Handle;
 use cadcraft_geom::Vec2;
 use serde::{Deserialize, Serialize};
@@ -30,7 +31,19 @@ pub const BEAM_LENGTH: (f64, f64) = (0.01, 1000.0);
 /// Furthest a post or a beam end may be from the origin, in plan and in height (m).
 const MAX_AT: f64 = 1e6;
 
-/// A square post standing on a level's floor.
+/// The cross-section of a post.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PostShape {
+    #[default]
+    Square,
+    Round,
+}
+
+/// Sides of a round post's outline.
+const ROUND_SIDES: u32 = 32;
+
+/// A square or round post standing on a level's floor.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Post {
@@ -38,7 +51,8 @@ pub struct Post {
     pub level: u32,
     /// The centre of the post in plan.
     pub at: Vec2,
-    /// The side of its cross-section (m).
+    pub shape: PostShape,
+    /// The side of its cross-section, or its diameter when round (m).
     pub size: f64,
     /// Its height above the level's floor (m).
     pub height: f64,
@@ -51,7 +65,17 @@ pub struct Post {
 
 impl Default for Post {
     fn default() -> Self {
-        Post { id: ArchId(0), level: 0, at: Vec2::ZERO, size: 0.14, height: 2.4, rotation: 0.0, material: None, layer: POST_LAYER.to_string() }
+        Post {
+            id: ArchId(0),
+            level: 0,
+            at: Vec2::ZERO,
+            shape: PostShape::Square,
+            size: 0.14,
+            height: 2.4,
+            rotation: 0.0,
+            material: None,
+            layer: POST_LAYER.to_string(),
+        }
     }
 }
 
@@ -72,6 +96,10 @@ impl Post {
         let (sin, cos) = self.rotation.to_radians().sin_cos();
         let u = Vec2::new(cos, sin) * (self.size / 2.0);
         let v = u.perp();
+        if self.shape == PostShape::Round {
+            let turn = |i: u32| (std::f64::consts::TAU * f64::from(i) / f64::from(ROUND_SIDES)).sin_cos();
+            return (0..ROUND_SIDES).map(turn).map(|(s, c)| self.at + u * c + v * s).collect();
+        }
         vec![self.at - u - v, self.at + u - v, self.at + u + v, self.at - u + v]
     }
 
@@ -81,7 +109,7 @@ impl Post {
     }
 }
 
-/// A beam: straight between two points in plan.
+/// A beam between two points in plan: straight, or following an arc.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Beam {
@@ -89,6 +117,9 @@ pub struct Beam {
     pub level: u32,
     pub start: Vec2,
     pub end: Vec2,
+    /// The arc it follows, in the frame of its ends; `None` is straight.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub curve: Option<WallCurve>,
     pub width: f64,
     pub depth: f64,
     /// The height of its underside above the level's floor (m); `None` rests it on the posts.
@@ -105,6 +136,7 @@ impl Default for Beam {
             level: 0,
             start: Vec2::ZERO,
             end: Vec2::new(1.0, 0.0),
+            curve: None,
             width: 0.14,
             depth: 0.24,
             bottom: None,
@@ -122,14 +154,35 @@ impl Beam {
         check_range("width", self.width, FRAMING_SECTION)?;
         check_range("depth", self.depth, FRAMING_SECTION)?;
         check_range("length", self.start.dist(self.end), BEAM_LENGTH)?;
+        if let Some(c) = self.curve {
+            let arc = c.is_valid().then(|| c.placed(self.start, self.end));
+            if arc.is_none_or(|a| !(a.min_radius() > self.width / 2.0)) {
+                return Err("the arc is unusable or tighter than the beam is wide".to_string());
+            }
+            check_range("length", self.length(), BEAM_LENGTH)?;
+        }
         match self.bottom {
             Some(z) => check_range("bottom", z, (-POST_HEIGHT.1, POST_HEIGHT.1)),
             None => Ok(()),
         }
     }
 
+    /// The beam as a wall, for the curve's geometry.
+    fn as_wall(&self) -> Wall {
+        Wall { curve: self.curve, ..Wall::new(self.start, self.end, self.width) }
+    }
+
+    /// Length along the centre line.
+    pub fn length(&self) -> f64 {
+        if self.curve.is_some() { self.as_wall().length() } else { self.start.dist(self.end) }
+    }
+
     /// The beam's footprint in plan, counter-clockwise; empty when its ends coincide.
     pub fn outline(&self) -> Vec<Vec2> {
+        if self.curve.is_some() {
+            let half = self.width / 2.0;
+            return self.as_wall().path().map_or_else(Vec::new, |p| p.band(0.0, p.length(), -half, half));
+        }
         let dir = (self.end - self.start).normalized();
         if !dir.is_finite() || dir == Vec2::ZERO {
             return Vec::new();
@@ -330,6 +383,19 @@ mod tests {
         let mut with = m.clone();
         with.push_beam(Beam::default());
         assert!(!with.is_empty());
+    }
+
+    #[test]
+    fn a_round_post_and_an_arc_beam_have_round_outlines() {
+        let round = Post { shape: PostShape::Round, size: 0.2, ..Default::default() };
+        assert!(round.outline().iter().all(|p| (p.dist(round.at) - 0.1).abs() < 1e-9));
+        assert!(round.outline().len() > 8);
+        let (a, b) = (Vec2::ZERO, Vec2::new(2.0, 0.0));
+        let arc = super::super::curve::OvalArc::through(a, Vec2::new(1.0, 1.0), b).and_then(|arc| arc.to_curve());
+        let beam = Beam { start: a, end: b, curve: arc, ..Default::default() };
+        assert!(beam.check().is_ok() && (beam.length() - std::f64::consts::PI).abs() < 1e-3, "{}", beam.length());
+        assert!(beam.outline().iter().any(|p| p.y > 1.0));
+        assert!(Beam { width: 2.5, ..beam }.check().is_err(), "wider than the arc's diameter");
     }
 
     #[test]

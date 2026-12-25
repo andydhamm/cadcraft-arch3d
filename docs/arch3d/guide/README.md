@@ -325,10 +325,12 @@ below the fold of the tool set needs a scroll before its label can be reached.
 
 ## Posts and beams
 
-`post` (**Post**) places a square post with every click; `Size` and `Height` change the next one.
+`post` (**Post**) places a post with every click; `Size`, `Height`, `Square` and `Round` change the next
+one.
 A post stands on the plan's level and is as tall as its ceiling unless a height is given.
 
-`beam` (**Beam**) chains straight beams from click to click; a click on a post means its centre.
+`beam` (**Beam**) chains beams from click to click; a click on a post means its centre. `Arc` asks for
+a point on the arc before each end, and `Line` goes back to straight (`through` in the command).
 `Width` and `Depth` change the next one. A beam rests on the posts under its ends (on the taller
 one when they differ); with no post there its top is at the level's ceiling. `beam.edit` with
 `bottom` sets the height of its underside, and `"bottom": null` puts it back on the posts.

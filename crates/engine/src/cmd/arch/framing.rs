@@ -2,7 +2,8 @@
 
 use cadcraft_doc::EntityKind;
 use cadcraft_doc::arch::{
-    ArchId, ArchModel, BEAM_LAYER, Beam, MAX_BEAMS, MAX_POSTS, POST_LAYER, Post, beam_handle, beam_label, handle_json, post_handle, post_label,
+    ArchId, ArchModel, BEAM_LAYER, Beam, MAX_BEAMS, MAX_POSTS, OvalArc, POST_LAYER, Post, PostShape, beam_handle, beam_label, handle_json,
+    post_handle, post_label,
 };
 use cadcraft_geom::Vec2;
 use serde_json::{Map, Value, json};
@@ -83,14 +84,14 @@ fn xy(p: Vec2) -> Value {
 fn post_row(p: &Post) -> Value {
     json!({
         "id": post_label(p.id), "handle": handle_json(post_handle(p.id)), "level": p.level, "at": xy(p.at),
-        "size": p.size, "height": p.height, "rotation": p.rotation, "material": p.material, "layer": p.layer,
+        "shape": p.shape, "size": p.size, "height": p.height, "rotation": p.rotation, "material": p.material, "layer": p.layer,
     })
 }
 
 fn beam_row(model: &ArchModel, b: &Beam) -> Value {
     json!({
         "id": beam_label(b.id), "handle": handle_json(beam_handle(b.id)), "level": b.level, "from": xy(b.start), "to": xy(b.end),
-        "width": b.width, "depth": b.depth, "length": b.start.dist(b.end), "bottom": model.beam_bottom(b),
+        "curved": b.curve.is_some(), "width": b.width, "depth": b.depth, "length": b.length(), "bottom": model.beam_bottom(b),
         "restsOnPosts": b.bottom.is_none(), "material": b.material, "layer": b.layer,
     })
 }
@@ -108,6 +109,13 @@ pub(crate) fn inspect_framing(model: &ArchModel, p: &Value, out: &mut Map<String
 /// Fill `post` from the params both `post` and `post.edit` take.
 fn post_params(cmd: &str, p: &Value, post: &mut Post) -> Result<()> {
     post.at = point(cmd, p, "at")?.unwrap_or(post.at);
+    if let Some(v) = p.get("shape").filter(|v| !v.is_null()) {
+        post.shape = match v.as_str() {
+            Some("square") => PostShape::Square,
+            Some("round") => PostShape::Round,
+            _ => return Err(bad(cmd, "`shape` must be \"square\" or \"round\"")),
+        };
+    }
     post.size = number(cmd, p, "size")?.unwrap_or(post.size);
     post.height = number(cmd, p, "height")?.unwrap_or(post.height);
     post.rotation = number(cmd, p, "rotation")?.unwrap_or(post.rotation);
@@ -167,6 +175,16 @@ fn beam_params(cmd: &str, p: &Value, beam: &mut Beam) -> Result<()> {
     beam.start = point(cmd, p, "from")?.unwrap_or(beam.start);
     beam.end = point(cmd, p, "to")?.unwrap_or(beam.end);
     beam.width = number(cmd, p, "width")?.unwrap_or(beam.width);
+    // `through`: a third point of the arc; null straightens the beam.
+    if p.get("through").is_some() {
+        beam.curve = match point(cmd, p, "through")? {
+            None => None,
+            Some(mid) => {
+                let arc = OvalArc::through(beam.start, mid, beam.end).and_then(|a| a.to_curve());
+                Some(arc.ok_or_else(|| bad(cmd, "`from`, `through` and `to` must not be in a line"))?)
+            }
+        };
+    }
     beam.depth = number(cmd, p, "depth")?.unwrap_or(beam.depth);
     // Null sets the beam back to resting on its posts.
     if p.get("bottom").is_some() {
@@ -248,6 +266,7 @@ fn typed(t: &str) -> Result<f64> {
 /// The `post` tool: every click places a post, Enter ends.
 #[derive(Default)]
 struct PostM {
+    shape: PostShape,
     size: Option<f64>,
     height: Option<f64>,
     /// The keyword whose value is being typed.
@@ -259,7 +278,7 @@ impl PostM {
         let level = current_level(model);
         let d = Post::default();
         let height = self.height.unwrap_or_else(|| model.level(level).map_or(d.height, |l| l.ceiling_height));
-        Post { level, at, size: self.size.unwrap_or(d.size), height, ..d }
+        Post { level, at, shape: self.shape, size: self.size.unwrap_or(d.size), height, ..d }
     }
 }
 
@@ -272,7 +291,7 @@ impl Interactive for PostM {
         match self.ask {
             Some("Size") => Prompt::new("Enter post size", Accept::NUMBER).default(self.size.unwrap_or(Post::default().size).to_string()),
             Some(_) => Prompt::new("Enter post height", Accept::NUMBER),
-            None => Prompt::new("Specify the centre of the post", Accept::POINT).kw(&["Size", "Height"]),
+            None => Prompt::new("Specify the centre of the post", Accept::POINT).kw(&["Size", "Height", "Square", "Round"]),
         }
     }
 
@@ -296,9 +315,11 @@ impl Interactive for PostM {
             (Some(_), Input::Enter) => self.ask = None,
             (None, Input::Keyword(k)) if k.eq_ignore_ascii_case("Size") => self.ask = Some("Size"),
             (None, Input::Keyword(k)) if k.eq_ignore_ascii_case("Height") => self.ask = Some("Height"),
+            (None, Input::Keyword(k)) if k.eq_ignore_ascii_case("Square") => self.shape = PostShape::Square,
+            (None, Input::Keyword(k)) if k.eq_ignore_ascii_case("Round") => self.shape = PostShape::Round,
             (None, Input::Point(p)) if p.is_finite() => {
                 let post = self.post(&s.doc()?.arch, p);
-                let params = json!({ "at": xy(p), "size": post.size, "height": post.height, "level": post.level });
+                let params = json!({ "at": xy(p), "size": post.size, "height": post.height, "shape": post.shape, "level": post.level });
                 s.execute("post", &params).map_err(retry)?;
             }
             (None, Input::Enter) => return Ok(Step::Done),
@@ -320,6 +341,9 @@ impl Interactive for PostM {
 #[derive(Default)]
 struct BeamM {
     from: Option<Vec2>,
+    /// The next beam is an arc: its middle point is being asked for, or has been given.
+    arc: bool,
+    through: Option<Vec2>,
     width: Option<f64>,
     depth: Option<f64>,
     ask: Option<&'static str>,
@@ -336,8 +360,12 @@ impl Interactive for BeamM {
             Some("Width") => Prompt::new("Enter beam width", Accept::NUMBER).default(self.width.unwrap_or(d.width).to_string()),
             Some(_) => Prompt::new("Enter beam depth", Accept::NUMBER).default(self.depth.unwrap_or(d.depth).to_string()),
             None => {
-                let message = if self.from.is_none() { "Specify the start of the beam" } else { "Specify the next point of the beam" };
-                Prompt::new(message, Accept::POINT).kw(&["Width", "Depth"]).base_opt(self.from)
+                let message = match (self.from, self.arc, self.through) {
+                    (None, ..) => "Specify the start of the beam",
+                    (Some(_), true, None) => "Specify a point on the arc",
+                    _ => "Specify the next point of the beam",
+                };
+                Prompt::new(message, Accept::POINT).kw(&["Width", "Depth", "Arc", "Line"]).base_opt(self.from)
             }
         }
     }
@@ -362,16 +390,25 @@ impl Interactive for BeamM {
             (Some(_), Input::Enter) => self.ask = None,
             (None, Input::Keyword(k)) if k.eq_ignore_ascii_case("Width") => self.ask = Some("Width"),
             (None, Input::Keyword(k)) if k.eq_ignore_ascii_case("Depth") => self.ask = Some("Depth"),
+            (None, Input::Keyword(k)) if k.eq_ignore_ascii_case("Arc") => self.arc = true,
+            (None, Input::Keyword(k)) if k.eq_ignore_ascii_case("Line") => (self.arc, self.through) = (false, None),
+            (None, Input::Point(p)) if p.is_finite() && self.from.is_some() && self.arc && self.through.is_none() => {
+                self.through = Some(p);
+            }
             (None, Input::Point(p)) if p.is_finite() => {
                 let p = snap(&s.doc()?.arch, p);
                 if let Some(from) = self.from {
                     let d = Beam::default();
                     let level = current_level(&s.doc()?.arch);
-                    let params = json!({ "from": xy(from), "to": xy(p), "width": self.width.unwrap_or(d.width),
+                    let mut params = json!({ "from": xy(from), "to": xy(p), "width": self.width.unwrap_or(d.width),
                         "depth": self.depth.unwrap_or(d.depth), "level": level });
+                    if let (Some(mid), Some(map)) = (self.through, params.as_object_mut()) {
+                        map.insert("through".to_string(), xy(mid));
+                    }
                     s.execute("beam", &params).map_err(retry)?;
                 }
                 self.from = Some(p);
+                self.through = None;
             }
             (None, Input::Enter) => return Ok(Step::Done),
             _ => {}
@@ -385,7 +422,9 @@ impl Interactive for BeamM {
             return Vec::new();
         }
         let width = self.width.unwrap_or(Beam::default().width);
-        outline_preview(&Beam { start, end: snap(&doc.arch, cursor), width, ..Default::default() }.outline())
+        let end = snap(&doc.arch, cursor);
+        let curve = self.through.and_then(|mid| OvalArc::through(start, mid, end)).and_then(|a| a.to_curve());
+        outline_preview(&Beam { start, end, curve, width, ..Default::default() }.outline())
     }
 }
 
@@ -393,21 +432,21 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("post", "Post", run_post)
             .menu(&["Architecture", "Walls", "Posts and Beams", "Post"])
-            .params("{at: [x,y], size?: m, height?: m, rotation?: degrees, material?: key, level?: name | index}")
+            .params("{at: [x,y], shape?: square | round, size?: m, height?: m, rotation?: degrees, material?: key, level?: name | index}")
             .interactive(|_| Ok(Box::new(PostM::default()))),
         CommandSpec::new("post.edit", "Edit Post", run_post_edit)
             .menu(&["Architecture", "Walls", "Posts and Beams", "Edit Post"])
-            .params("{id: \"pt0\", at?: [x,y], size?: m, height?: m, rotation?: degrees, material?: key | null}"),
+            .params("{id: \"pt0\", at?: [x,y], shape?: square | round, size?: m, height?: m, rotation?: degrees, material?: key | null}"),
         CommandSpec::new("post.delete", "Delete Post", run_post_delete)
             .menu(&["Architecture", "Walls", "Posts and Beams", "Delete Post"])
             .params("{id: \"pt0\"}"),
         CommandSpec::new("beam", "Beam", run_beam)
             .menu(&["Architecture", "Walls", "Posts and Beams", "Beam"])
-            .params("{from: [x,y], to: [x,y], width?: m, depth?: m, bottom?: m (default: on the posts), material?: key, level?: name | index}")
+            .params("{from: [x,y], to: [x,y], through?: [x,y] (an arc), width?: m, depth?: m, bottom?: m (default: on the posts), material?: key, level?: name | index}")
             .interactive(|_| Ok(Box::new(BeamM::default()))),
         CommandSpec::new("beam.edit", "Edit Beam", run_beam_edit)
             .menu(&["Architecture", "Walls", "Posts and Beams", "Edit Beam"])
-            .params("{id: \"bm0\", from?: [x,y], to?: [x,y], width?: m, depth?: m, bottom?: m | null, material?: key | null}"),
+            .params("{id: \"bm0\", from?: [x,y], to?: [x,y], through?: [x,y] | null, width?: m, depth?: m, bottom?: m | null, material?: key | null}"),
         CommandSpec::new("beam.delete", "Delete Beam", run_beam_delete)
             .menu(&["Architecture", "Walls", "Posts and Beams", "Delete Beam"])
             .params("{id: \"bm0\"}"),
@@ -445,6 +484,31 @@ mod tests {
         assert_eq!(v["beams"][1]["to"], json!([6.0, 0.0]));
         assert_eq!(v["beams"][0]["bottom"], v["posts"][0]["height"]);
         assert!(s.doc().unwrap().arch.walls.is_empty() && s.doc().unwrap().arch.rooms.is_empty());
+    }
+
+    #[test]
+    fn the_tools_place_round_posts_and_arc_beams() {
+        let mut s = Session::new();
+        s.start("post").unwrap();
+        s.input(Input::Text("Round".into())).unwrap();
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        s.input(Input::Enter).unwrap();
+        s.start("beam").unwrap();
+        s.input(Input::Point(Vec2::new(0.0, 0.0))).unwrap();
+        s.input(Input::Text("Arc".into())).unwrap();
+        s.input(Input::Point(Vec2::new(1.0, 1.0))).unwrap();
+        s.input(Input::Point(Vec2::new(2.0, 0.0))).unwrap();
+        s.input(Input::Enter).unwrap();
+        let v = inspect(&mut s);
+        assert_eq!(v["posts"][0]["shape"], "round");
+        assert_eq!(v["beams"][0]["curved"], true);
+        // Mirroring keeps the arc on the mirrored side.
+        let h = beam_handle(ArchId(0)).hex();
+        s.execute("mirror", &json!({ "handles": [h], "p1": [0.0, 0.0], "p2": [1.0, 0.0], "erase": true })).unwrap();
+        let ring = s.doc().unwrap().arch.beams[0].outline();
+        assert!(ring.iter().all(|p| p.y < 0.2) && ring.iter().any(|p| p.y < -0.9), "{ring:?}");
+        s.execute("beam.edit", &json!({ "id": "bm0", "through": null })).unwrap();
+        assert_eq!(inspect(&mut s)["beams"][0]["curved"], false);
     }
 
     #[test]
