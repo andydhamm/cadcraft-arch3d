@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 
+use cadcraft_doc::Handle;
 use cadcraft_doc::arch::{
     ArchModel, Furnishing, Placement, RoofEdgeKind, Room, RoomType, Soffit, Tray, TraySides, furnishing_handle, room_handle, soffit_handle,
     tray_handle,
@@ -144,7 +145,7 @@ fn tray_height_text(model: &ArchModel, room: &Room, tray: &Tray, base: f64) -> O
 }
 
 /// The reflected ceiling plan's annotation (tray outlines and heights, vault lines, ceiling
-/// items, soffits).
+/// items, soffits). It ends at the first line or label the annotation refuses.
 pub fn ceiling_plan(model: &ArchModel, level: Option<u32>, out: &mut PlanAnnotation) {
     for room in &model.rooms {
         if !room.room_type.has_ceiling() || level.is_some_and(|l| room.level != l) {
@@ -158,96 +159,114 @@ pub fn ceiling_plan(model: &ArchModel, level: Option<u32>, out: &mut PlanAnnotat
         if !base.is_finite() {
             continue;
         }
-
-        for tray in &model.trays {
-            if tray.room != room.id || tray.level != room.level {
-                continue;
-            }
-            let Ok(ring) = outline(model, tray) else { continue };
-            if ring.len() < 3 || !ring.iter().all(|p| p.is_finite()) {
-                continue;
-            }
-            for (a, b) in ring_edges(&ring) {
-                if !out.push_line(PlanLine::new(tray_layer(tray), PlanLineKind::TrayOutline, a, b, tray_handle(tray.id))) {
-                    return;
-                }
-            }
-            if matches!(tray.sides, TraySides::Pitched(..)) {
-                if let Ok(top) = top_ring(model, tray) {
-                    if top.len() >= 3 && top.iter().all(|p| p.is_finite()) {
-                        for (a, b) in ring_edges(&top) {
-                            if !out.push_line(PlanLine::new(tray_layer(tray), PlanLineKind::TrayTop, a, b, tray_handle(tray.id))) {
-                                return;
-                            }
-                        }
-                    }
-                }
-            }
-            let Some(text) = tray_height_text(model, room, tray, base) else { continue };
-            let at = tray_label_point(model, tray);
-            if at == Vec2::ZERO && ring.iter().all(|v| *v != Vec2::ZERO) {
-                continue;
-            }
-            if !out.push_label(PlanLabel::new("A-CLNG-ANNO", PlanLabelKind::TrayHeight, text, at, 0.18, tray_handle(tray.id))) {
-                return;
-            }
-        }
-
-        if !room.flat_ceiling {
-            let anchor = ring_label_point(&room.polygon, &room.holes).unwrap_or_else(|| {
-                let n = room.polygon.len() as f64;
-                Vec2::new(room.polygon.iter().map(|p| p.x).sum::<f64>() / n, room.polygon.iter().map(|p| p.y).sum::<f64>() / n)
-            });
-            let some = roof_underside_at(model, room.level, anchor).is_some();
-            if some {
-                let holes = room.holes.clone();
-                for roof in &model.roofs {
-                    if roof.level != room.level {
-                        continue;
-                    }
-                    for edge in &roof.edges {
-                        if !matches!(edge.kind, RoofEdgeKind::Ridge | RoofEdgeKind::Hip | RoofEdgeKind::Valley) {
-                            continue;
-                        }
-                        for (a, b) in clipped_segment(&room.polygon, &holes, edge.a, edge.b) {
-                            if !out.push_line(PlanLine::new("A-CLNG", PlanLineKind::VaultLine, a, b, room_handle(room.id))) {
-                                return;
-                            }
-                        }
-                    }
-                }
-            }
+        if !draw_trays(model, room, base, out) || !draw_vault_lines(model, room, out) {
+            return;
         }
     }
 
     // Soffits and ceiling items belong to the level, not to a room: drawn once per call.
+    if draw_soffits(model, level, out) {
+        draw_ceiling_items(model, level, out);
+    }
+}
+
+/// Whether `ring` can be drawn: three points or more, all finite.
+fn is_drawable(ring: &[Vec2]) -> bool {
+    ring.len() >= 3 && ring.iter().all(|p| p.is_finite())
+}
+
+/// Draw the edges of `ring`. `false` when a line was refused.
+fn push_ring(out: &mut PlanAnnotation, ring: &[Vec2], layer: &str, kind: PlanLineKind, handle: Handle) -> bool {
+    ring_edges(ring).all(|(a, b)| out.push_line(PlanLine::new(layer, kind, a, b, handle)))
+}
+
+/// The room's trays: outline, a pitched tray's top ring, and height above the floor, `base` being the
+/// ceiling's. `false` when a line or label was refused.
+fn draw_trays(model: &ArchModel, room: &Room, base: f64, out: &mut PlanAnnotation) -> bool {
+    for tray in &model.trays {
+        if tray.room != room.id || tray.level != room.level {
+            continue;
+        }
+        let Ok(ring) = outline(model, tray) else { continue };
+        if !is_drawable(&ring) {
+            continue;
+        }
+        if !push_ring(out, &ring, tray_layer(tray), PlanLineKind::TrayOutline, tray_handle(tray.id)) {
+            return false;
+        }
+        if matches!(tray.sides, TraySides::Pitched(..)) {
+            if let Ok(top) = top_ring(model, tray) {
+                if is_drawable(&top) && !push_ring(out, &top, tray_layer(tray), PlanLineKind::TrayTop, tray_handle(tray.id)) {
+                    return false;
+                }
+            }
+        }
+        let Some(text) = tray_height_text(model, room, tray, base) else { continue };
+        let at = tray_label_point(model, tray);
+        if at == Vec2::ZERO && ring.iter().all(|v| *v != Vec2::ZERO) {
+            continue;
+        }
+        if !out.push_label(PlanLabel::new("A-CLNG-ANNO", PlanLabelKind::TrayHeight, text, at, 0.18, tray_handle(tray.id))) {
+            return false;
+        }
+    }
+    true
+}
+
+/// The ridges, hips and valleys over a vaulted room under a roof, cut to the room. `false` when a line
+/// was refused.
+fn draw_vault_lines(model: &ArchModel, room: &Room, out: &mut PlanAnnotation) -> bool {
+    if room.flat_ceiling {
+        return true;
+    }
+    let anchor = ring_label_point(&room.polygon, &room.holes).unwrap_or_else(|| {
+        let n = room.polygon.len() as f64;
+        Vec2::new(room.polygon.iter().map(|p| p.x).sum::<f64>() / n, room.polygon.iter().map(|p| p.y).sum::<f64>() / n)
+    });
+    if roof_underside_at(model, room.level, anchor).is_none() {
+        return true;
+    }
+    for roof in &model.roofs {
+        if roof.level != room.level {
+            continue;
+        }
+        for edge in &roof.edges {
+            if !matches!(edge.kind, RoofEdgeKind::Ridge | RoofEdgeKind::Hip | RoofEdgeKind::Valley) {
+                continue;
+            }
+            for (a, b) in clipped_segment(&room.polygon, &room.holes, edge.a, edge.b) {
+                if !out.push_line(PlanLine::new("A-CLNG", PlanLineKind::VaultLine, a, b, room_handle(room.id))) {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
+/// The soffits of the shown level. `false` when a line was refused.
+fn draw_soffits(model: &ArchModel, level: Option<u32>, out: &mut PlanAnnotation) -> bool {
     for soffit in &model.soffits {
         if level.is_some_and(|l| soffit.level != l) {
             continue;
         }
         let Some(ring) = crate::ceiling::soffit::soffit_ring(model, soffit) else { continue };
-        if ring.len() < 3 || !ring.iter().all(|p| p.is_finite()) {
-            continue;
-        }
-        for (a, b) in ring_edges(&ring) {
-            if !out.push_line(PlanLine::new(soffit_layer(soffit), PlanLineKind::Soffit, a, b, soffit_handle(soffit.id))) {
-                return;
-            }
+        if is_drawable(&ring) && !push_ring(out, &ring, soffit_layer(soffit), PlanLineKind::Soffit, soffit_handle(soffit.id)) {
+            return false;
         }
     }
+    true
+}
 
+/// The ceiling furnishings of the shown level, up to the first line that is refused.
+fn draw_ceiling_items(model: &ArchModel, level: Option<u32>, out: &mut PlanAnnotation) {
     for furnishing in &model.furnishings {
         if furnishing.placement != Placement::Ceiling || level.is_some_and(|l| furnishing.level != l) {
             continue;
         }
         let ring = plan_outline(model, furnishing);
-        if ring.len() < 3 || !ring.iter().all(|p| p.is_finite()) {
-            continue;
-        }
-        for (a, b) in ring_edges(&ring) {
-            if !out.push_line(PlanLine::new("A-CLNG", PlanLineKind::CeilingItem, a, b, furnishing_handle(furnishing.id))) {
-                return;
-            }
+        if is_drawable(&ring) && !push_ring(out, &ring, "A-CLNG", PlanLineKind::CeilingItem, furnishing_handle(furnishing.id)) {
+            return;
         }
     }
 }
