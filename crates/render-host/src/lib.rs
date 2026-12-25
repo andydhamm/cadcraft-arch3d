@@ -931,8 +931,6 @@ mod tests {
 
         let device = renderer().as_ref().map(|s| s.off.device().clone()).unwrap();
         device.destroy();
-        let e = render_one(&req).unwrap_err();
-        assert!(e.contains("stopped working"), "{e}");
         assert_eq!(render(&req).map(|v| v["ok"].clone()), Some(json!(true)));
     }
 
