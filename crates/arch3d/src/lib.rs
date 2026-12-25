@@ -3862,20 +3862,19 @@ mod tests {
             ..Default::default()
         });
 
+        model.walls.push(Wall {
+            id: ArchId(2),
+            start: Vec2::new(0.0, 5.0),
+            end: Vec2::new(10.0, 5.0),
+            thickness: 0.2,
+            height: 2.5,
+            ..Default::default()
+        });
+
+        // The degenerate wall is left out, and the sound one beside it is still built.
         let scene = Scene3d::build(&model);
-        // Zero thickness walls are degenerate; they might produce empty meshes or be skipped.
-        // The spec says "Never drop a wall mesh for a non-degenerate wall".
-        // A zero-thickness wall is degenerate.
-        // However, raw_wall_mesh calculates half = 0.0, so p0==p1==p2==p3.
-        // The mesh will have zero area.
-        // mesh_is_finite checks positions.
-        // If positions are all same, it's finite.
-        // But triangle_count might be 0 or indices might be invalid if not handled.
-        // Let's see what happens.
-        // If it produces a mesh, it should be finite.
-        // If it produces no mesh, that's also acceptable for degenerate input.
-        // The key is it doesn't crash.
-        assert!(scene.mesh_for(&ArchId(1)).is_none() || scene.mesh_for(&ArchId(1)).unwrap().triangle_count() == 0);
+        assert!(scene.mesh_for(&ArchId(1)).is_none());
+        assert!(scene.mesh_for(&ArchId(2)).is_some_and(|m| m.triangle_count() > 0));
     }
 
     #[test]

@@ -184,24 +184,17 @@ mod tests {
         };
         let polys = wall_layer_polygons(&w);
         assert_eq!(polys.len(), 3);
-        // Each band's thickness = distance between its two parallel edges.
+        // Each band's thickness = distance between its two long edges.
+        let perp = (w.end - w.start).normalized().perp();
+        let mut sum = 0.0;
         for (name, pts) in &polys {
-            let dir = (w.end - w.start).normalized();
-            let perp = dir.perp();
-            // The band spans from outer edge to inner edge; its thickness is the
-            // perpendicular distance between the two long edges.
-            let a = pts[0];
-            let b = pts[1];
-            let c = pts[2];
-            let d = pts[3];
-            // Width of the band = |perp component of (a - d)|.
-            let width = (a - d).dot(perp).abs();
+            let width = (pts[0] - pts[3]).dot(perp).abs();
             let expected = w.layers.iter().find(|(n, _)| n == name).map(|(_, t)| *t).unwrap();
             assert!((width - expected).abs() < 1e-9, "band {name}: {width} != {expected}");
+            sum += width;
         }
-        // Sum of band thicknesses = wall thickness.
-        let sum: f64 = w.layers.iter().map(|(_, t)| t).sum();
-        assert!((sum - w.thickness).abs() < 1e-9);
+        // The bands drawn (not just the thicknesses asked for) fill the wall.
+        assert!((sum - w.thickness).abs() < 1e-9, "{sum}");
     }
 
     #[test]

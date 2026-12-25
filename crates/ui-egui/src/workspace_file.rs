@@ -336,16 +336,14 @@ mod tests {
         let mut ui = UiState::default();
         ui.workspace = WorkspaceKind::HomeDesign;
         let mut inactive = Arrangement::default_for(WorkspaceKind::Drafting);
-        // A valid round trip with the inactive workspace kept.
-        let mut ui = UiState::default();
-        ui.workspace = WorkspaceKind::HomeDesign;
-        let inactive = Arrangement::default_for(WorkspaceKind::Drafting);
-        ui.inactive = Some(inactive);
+        ui.inactive = Some(inactive.clone());
+        to_file_value(&ui).expect("a valid inactive arrangement saves");
 
-        let value = to_file_value(&ui).expect("valid inactive saves");
-        let back = from_file_value(&value).expect("valid inactive loads");
-        assert!(back.inactive.is_some());
-        assert_eq!(back.workspace, WorkspaceKind::HomeDesign);
+        // A parked layout with no document view must not be written out.
+        inactive.docking = crate::docking::Workspace::new(craft_behavior::dock::Layout::new(None, Vec::new()));
+        ui.inactive = Some(inactive);
+        let err = to_file_value(&ui).unwrap_err();
+        assert!(err.contains("document view"), "{err}");
     }
 
     /// A hand-edited or older `inactiveWorkspace` is read but not trusted: its tab, history length
