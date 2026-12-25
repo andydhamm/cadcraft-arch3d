@@ -75,10 +75,14 @@ impl Place {
         self.0.map(|r| r.map(|v| v as f32))
     }
 
-    /// The shortest length a unit vector along an axis of the symbol gets.
-    fn shortest(&self) -> f64 {
-        let axis = |k: usize| self.0.iter().map(|r| r[k] * r[k]).sum::<f64>().sqrt();
-        axis(0).min(axis(1)).min(axis(2))
+    /// The lengths unit vectors along the axes of the symbol get.
+    fn lengths(&self) -> [f64; 3] {
+        [0, 1, 2].map(|k| self.0.iter().map(|r| r[k] * r[k]).sum::<f64>().sqrt())
+    }
+
+    /// This map from a space whose unit is `1 / size` of the one it is from.
+    fn from_size(&self, size: f64) -> Place {
+        Place(self.0.map(|r| [r[0] / size, r[1] / size, r[2] / size, r[3]]))
     }
 }
 
@@ -110,7 +114,10 @@ impl CopyOf {
     }
 }
 
-/// One part of a shared geometry in the symbol's own space, wound as the symbol is.
+/// One part of a shared geometry in its own space: the symbol's, sized as the largest of the copies
+/// stands in the scene, and wound as the symbol is. A symbol may be drawn in millimetres or in miles;
+/// what is measured in metres (the least triangle a ray finds, how near two corners are one) holds here
+/// as it does in the scene.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shape {
     pub positions: Vec<[f32; 3]>,
@@ -142,6 +149,7 @@ pub struct Copy {
     pub source: usize,
     /// Its meshes in [`Scene3d::meshes`], one for each part of the source.
     pub meshes: Range<usize>,
+    /// The map from its source's space to the scene; it makes nothing longer.
     pub place: Place,
 }
 
@@ -208,7 +216,7 @@ fn wound(indices: &[u32], turned: bool) -> Vec<u32> {
     out
 }
 
-/// `meshes`, which stand at `place`, in the symbol's own space.
+/// `meshes`, which stand at `place`, in the space it is a map from.
 fn shapes(meshes: &[Mesh], place: &Place) -> Option<Vec<Shape>> {
     let back = place.inverse()?;
     // A normal goes back through the transpose of the way there.
@@ -257,13 +265,20 @@ impl Copies {
                 continue;
             }
             let parts = |o: &Object| scene.meshes.get(o.meshes.clone()).unwrap_or(&[]);
+            let size = list.iter().flat_map(|o| o.placed.place.lengths()).fold(0.0, f64::max);
+            if !(size.is_finite() && size > 0.0) {
+                continue;
+            }
+            let place = |o: &Object| o.placed.place.from_size(size);
             let reach: Vec<f64> = list.iter().map(|o| largest(parts(o))).collect();
-            // The source is taken from the copy whose rounding is the least in the symbol's space.
-            let rounding = |i: &usize| reach.get(*i).zip(list.get(*i)).map_or(f64::INFINITY, |(r, o)| r / o.placed.place.shortest());
+            // The source is taken from the copy whose rounding is the least in the shared space.
+            let rounding = |i: &usize| {
+                reach.get(*i).zip(list.get(*i)).map_or(f64::INFINITY, |(r, o)| r / place(o).lengths().into_iter().fold(f64::INFINITY, f64::min))
+            };
             let best = (0..list.len()).min_by(|a, b| rounding(a).total_cmp(&rounding(b))).filter(|i| rounding(i).is_finite());
-            let Some(source) = best.and_then(|i| list.get(i)).and_then(|o| shapes(parts(o), &o.placed.place)) else { continue };
-            let is_one = |(o, reach): &(&Object, &f64)| parts(o).iter().zip(&source).all(|(m, s)| is_copy(m, s, &o.placed.place, **reach));
-            let copies: Vec<_> = list.iter().zip(&reach).filter(is_one).map(|(o, _)| (o.meshes.clone(), o.placed.place)).collect();
+            let Some(source) = best.and_then(|i| list.get(i)).and_then(|o| shapes(parts(o), &place(o))) else { continue };
+            let is_one = |(o, reach): &(&Object, &f64)| parts(o).iter().zip(&source).all(|(m, s)| is_copy(m, s, &place(o), **reach));
+            let copies: Vec<_> = list.iter().zip(&reach).filter(is_one).map(|(o, _)| (o.meshes.clone(), place(o))).collect();
             if saves(copies.len()) {
                 found.push((source, copies));
             }
@@ -432,5 +447,24 @@ mod tests {
         let (mut cache, _) = crate::SceneCache::new(&m);
         cache.update(&moved);
         assert_eq!(Copies::of(cache.scene(), 1), Copies::of(&Scene3d::build(&moved), 1));
+    }
+
+    #[test]
+    fn a_geometry_is_held_in_metres_whatever_unit_its_symbol_is_drawn_in() {
+        for unit in [1.0f32, 1000.0, 39.37, 0.001] {
+            let mut m = garden();
+            for part in m.symbols.get_mut("s").unwrap().parts.iter_mut() {
+                part.positions.iter_mut().flatten().for_each(|v| *v *= unit);
+            }
+            let scene = Scene3d::build(&m);
+            let c = Copies::of(&scene, 1);
+            assert_eq!(c.copies.len(), 4, "unit {unit}");
+            // The longest copy is 5.4 m; along that axis the geometry is as long as it.
+            let xs = c.sources[0].parts.iter().flat_map(|p| &p.positions).map(|p| p[0]);
+            let long = xs.clone().fold(f32::MIN, f32::max) - xs.fold(f32::MAX, f32::min);
+            assert!(long >= 5.39, "unit {unit}: {long}");
+            let longest = c.copies.iter().flat_map(|c| c.place.lengths()).fold(0.0, f64::max);
+            assert!((longest - 1.0).abs() < 1e-9, "unit {unit}: {longest}");
+        }
     }
 }

@@ -200,12 +200,17 @@ mod path {
     }
 
     fn traced(gpu: &ComputeGpu, scene: &GpuScene, rq: bool) -> Vec<f32> {
-        let (rays, buffers) = (rays(), upload_scene(gpu, scene));
+        traced_rays(gpu, scene, rq, &rays())
+    }
+
+    /// The distance each of `rays` goes in a kernel, or below 0.
+    fn traced_rays(gpu: &ComputeGpu, scene: &GpuScene, rq: bool, rays: &[GpuProbe]) -> Vec<f32> {
+        let buffers = upload_scene(gpu, scene);
         let frame = GpuFrame { probe_count: rays.len() as u32, ..Default::default() };
         let run = if rq {
-            run_entry_rq(gpu, scene, &buffers, "traverse_test_main", &frame, &rays)
+            run_entry_rq(gpu, scene, &buffers, "traverse_test_main", &frame, rays)
         } else {
-            run_entry(gpu, &buffers, "traverse_test_main", &frame, &rays)
+            run_entry(gpu, &buffers, "traverse_test_main", &frame, rays)
         };
         run.unwrap().iter().map(|h| h[0]).collect()
     }
@@ -225,6 +230,65 @@ mod path {
             }
         } else {
             eprintln!("SKIP: no ray queries on this device");
+        }
+    }
+
+    /// Five wavy panels 0.48 m wide of 28,800 triangles each, 4 mm a side, whose symbol is drawn at `unit`
+    /// to the metre.
+    fn fine_panels(unit: f64) -> Scene3d {
+        use cadcraft_doc::arch::{Furnishing, SymbolMesh, SymbolPart};
+        let n = 120u32;
+        let mut part = SymbolPart { name: "p".into(), base_color: [0.8, 0.3, 0.2, 1.0], ..Default::default() };
+        for k in 0..(n + 1) * (n + 1) {
+            let (x, z) = (f64::from(k % (n + 1)) / f64::from(n) - 0.5, f64::from(k / (n + 1)) / f64::from(n));
+            part.positions.push([x * 0.48, 0.02 * (x * 40.0).sin(), z * 0.48].map(|v| (v * unit) as f32));
+            part.normals.push([0.0, -1.0, 0.0]);
+            part.uvs.push([0.0, 0.0]);
+            if k % (n + 1) < n && k / (n + 1) < n {
+                part.indices.extend([k, k + 1, k + n + 2, k, k + n + 2, k + n + 1]);
+            }
+        }
+        let symbol = SymbolMesh { key: "s".into(), parts: vec![part], ..Default::default() };
+        let size = symbol.extents().map(|v| v / unit);
+        let mut m = cadcraft_doc::ArchModel::default();
+        m.symbols.insert("s".into(), symbol);
+        for k in 0..5u32 {
+            let at = [f64::from(k) * 0.55 - 1.1, 0.0];
+            let id = cadcraft_doc::ArchId(k);
+            m.furnishings.push(Furnishing { id, symbol: "s".into(), at, rotation: f64::from(k) * 9.0, size, ..Default::default() });
+        }
+        Scene3d::build(&m)
+    }
+
+    #[test]
+    fn a_finely_meshed_symbol_loses_nothing_whatever_unit_it_is_drawn_in() {
+        use cadcraft_arch3d::pick::Bvh;
+        use cadcraft_geom::Vec3;
+        let d = Vec3::new(0.05, 1.0, 0.01);
+        let d = d * (1.0 / d.len());
+        let rays: Vec<GpuProbe> = (0..2000u32)
+            .map(|k| {
+                let point = [(k % 100) as f32 * 0.027 - 1.35, -2.0, (k / 100) as f32 * 0.0234 + 0.003];
+                GpuProbe { point, normal: [d.x as f32, d.y as f32, d.z as f32], ..Default::default() }
+            })
+            .collect();
+        for unit in [1.0, 0.1, 0.01, 0.001, 39.37, 1000.0] {
+            let scene = fine_panels(unit);
+            let (own, shared) = both(&scene);
+            assert_eq!(shared.copies.len(), 5, "unit {unit}");
+            assert_eq!(shared.tris.len() - 2, 28_800, "unit {unit}: no triangle is too small to keep");
+            let strikes = |g: &GpuScene| rays.iter().filter(|r| r.normal[1] > 0.0 && g.trace_cpu(r.point, r.normal, 2.5).is_some()).count();
+            let (a, b) = (strikes(&own), strikes(&shared));
+            assert!(a > 1500 && a.abs_diff(b) <= 2, "unit {unit}: {a} rays strike the panels and {b} the shared one");
+            let (pa, pb) = (Bvh::sharing(&scene, usize::MAX), Bvh::sharing(&scene, 1));
+            let picks =
+                |t: &Bvh| rays.iter().filter(|r| t.ray(Vec3::new(r.point[0].into(), r.point[1].into(), r.point[2].into()), d, 2.5).is_some()).count();
+            assert!(picks(&pa).abs_diff(picks(&pb)) <= 2, "unit {unit}: {} picks and {}", picks(&pa), picks(&pb));
+            for (gpu, rq) in [(shared_compute(), false), (shared_compute_rq().filter(|g| g.ray_query), true)] {
+                let Some(gpu) = gpu else { continue };
+                let struck = traced_rays(&gpu, &shared, rq, &rays).iter().filter(|t| (0.0..2.5).contains(*t)).count();
+                assert!(struck.abs_diff(a) <= 2, "unit {unit}, ray queries {rq}: {struck} rays strike, not {a}");
+            }
         }
     }
 
