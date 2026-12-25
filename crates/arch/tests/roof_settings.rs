@@ -26,6 +26,20 @@ const HOUSE: &[(f64, f64)] = &[(0.0, 0.0), (10.0, 0.0), (10.0, 8.0), (0.0, 8.0)]
 const T: &[(f64, f64)] = &[(0.0, 0.0), (14.0, 0.0), (14.0, 6.0), (10.0, 6.0), (10.0, 11.0), (4.0, 11.0), (4.0, 6.0), (0.0, 6.0)];
 
 #[test]
+fn the_rise_scales_a_roof_drawn_through_points() {
+    let shape = RoofShape { style: RoofStyle::Curved, through: vec![[0.0, 0.0], [2.0, 1.5], [4.0, 1.8]], ..Default::default() };
+    let at = |rise: Option<f64>, y: f64| {
+        let mut m = walls(HOUSE);
+        let roof = Roof { shape: RoofShape { rise, ..shape.clone() }, ..seed(RoofStyle::Curved, 0.0) };
+        m.push_roof(build_roof(&m, 0, &roof).unwrap());
+        roof_underside_at(&m, 0, Vec2::new(5.0, y)).unwrap() - 2.4
+    };
+    assert!((at(None, 4.0) - 1.8).abs() < 1e-9);
+    assert!((at(Some(3.6), 4.0) - 3.6).abs() < 1e-9);
+    assert!((at(Some(3.6), 1.5) - 2.0 * at(None, 1.5)).abs() < 1e-9, "the whole curve, not only the crown");
+}
+
+#[test]
 fn a_stored_curve_has_an_end() {
     let points = |n: usize| RoofProfile { points: (0..n).map(|i| [i as f64 * 0.01, 1.0]).collect(), smooth: true };
     assert!(points(MAX_ROOF_PROFILE_POINTS).is_valid());

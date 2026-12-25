@@ -366,7 +366,7 @@ later; both take the same settings, and the Properties of a selected roof show t
 | `dutchGable` | A hip whose end slopes stop at a small upright gable | `breakHeight` |
 | `halfHip` | A gable whose peak is cut off by a small hip | `breakHeight` |
 | `arched` | A round arch between the side walls | `rise` |
-| `curved` | An S-curve from eave to ridge, or a curve through points | `rise`, or `through` as `[run, height]` pairs from the eave |
+| `curved` | An S-curve from eave to ridge, or a curve through points | `rise`, or `through` as `[run, height]` pairs from the eave, which a `rise` then scales |
 
 ```sh
 cargo run -q -p cadcraft-cli -- run --metric \

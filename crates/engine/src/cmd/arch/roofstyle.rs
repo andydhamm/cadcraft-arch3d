@@ -96,6 +96,10 @@ pub(super) fn shape_params(cmd: &str, model: &ArchModel, p: &Value, shape: &Roof
     setting(cmd, p, "fall", &mut out.fall)?;
     if let Some(v) = p.get("through") {
         out.through = if v.is_null() { Vec::new() } else { through(cmd, v)? };
+        // New points come with their own height; a rise scales them.
+        if p.get("rise").is_none() {
+            out.rise = None;
+        }
     }
     // 0 takes the parapet away; a cap alone changes the one there is.
     let mut height = out.parapet.map(|w| w.height);
@@ -331,6 +335,22 @@ mod tests {
 
     fn roof(s: &Session) -> Roof {
         s.doc().unwrap().arch.roofs[0].clone()
+    }
+
+    #[test]
+    fn the_rise_of_a_roof_through_points_does_something() {
+        let mut s = house();
+        s.execute("roofauto", &json!({"style": "curved", "through": [[0.0, 0.0], [2.0, 1.5], [4.0, 1.8]]})).unwrap();
+        let crown = |s: &Session| {
+            let points = roof(s).planes[0].profile.clone().unwrap().points;
+            points.iter().map(|p| p[1]).fold(0.0, f64::max)
+        };
+        assert!((crown(&s) - 1.8).abs() < 1e-9);
+        s.execute("roof.edit", &json!({"id": "r0", "rise": 3.5})).unwrap();
+        assert!((crown(&s) - 3.5).abs() < 1e-9, "{}", crown(&s));
+        // Other points come with their own height.
+        s.execute("roof.edit", &json!({"id": "r0", "through": [[0.0, 0.0], [4.0, 1.2]]})).unwrap();
+        assert!((crown(&s) - 1.2).abs() < 1e-9);
     }
 
     #[test]

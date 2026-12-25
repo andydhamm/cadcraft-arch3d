@@ -8,7 +8,7 @@
 use crate::ceiling::underside_z_of;
 use crate::roof::{Footprint, RoofError, RoofGeom, geometry_with, planes_over};
 use crate::roof_eaves::{eave_at, has_own, outline, overhang_at};
-use cadcraft_doc::arch::{FLAT_ROOF_FALL, Parapet, PlanePart, RoofProfile, RoofStyle};
+use cadcraft_doc::arch::{FLAT_ROOF_FALL, Parapet, PlanePart, RoofProfile, RoofShape, RoofStyle};
 use cadcraft_doc::{ArchId, ArchModel, Roof, RoofDirective, RoofEdge, RoofEdgeKind, RoofPlane};
 use cadcraft_geom::bool2d::{BoolOp, boolean_regions};
 use cadcraft_geom::{Polyline, Vec2};
@@ -284,7 +284,7 @@ fn profile_planes(roof: &Roof, planes: &mut [RoofPlane]) -> Result<(), RoofError
     let profile = match roof.shape.style {
         RoofStyle::Arched => arch_profile(far, roof.shape.rise.unwrap_or(far * 0.6), overhang)?,
         RoofStyle::Curved if roof.shape.through.is_empty() => wave_profile(far, roof.shape.rise.unwrap_or(far * 0.5), overhang),
-        RoofStyle::Curved => curve_through(&roof.shape.through, far, overhang)?,
+        RoofStyle::Curved => curve_through(&raised(&roof.shape), far, overhang)?,
         _ => broken_profile(roof, far, overhang)?,
     };
     let first = profile.points.first().copied().zip(profile.points.get(1).copied());
@@ -297,6 +297,14 @@ fn profile_planes(roof: &Roof, planes: &mut [RoofPlane]) -> Result<(), RoofError
         p.profile = Some(profile.clone());
     }
     Ok(())
+}
+
+/// The points a curved roof goes through, their heights scaled to the rise it has been given.
+fn raised(shape: &RoofShape) -> Vec<[f64; 2]> {
+    let eave = shape.through.first().filter(|p| p[0] == 0.0).map_or(0.0, |p| p[1]);
+    let crown = shape.through.iter().map(|p| p[1] - eave).fold(0.0, f64::max);
+    let scale = shape.rise.filter(|_| crown > NEAR).map_or(1.0, |rise| rise / crown);
+    shape.through.iter().map(|p| [p[0], (p[1] - eave) * scale]).collect()
 }
 
 /// The two slopes of a gambrel or mansard roof reaching `far` from the eave.
