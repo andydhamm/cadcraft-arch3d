@@ -224,6 +224,15 @@ mod tests {
     }
 
     #[test]
+    fn every_kind_of_object_has_a_delete_command() {
+        let kinds: Vec<_> = (0..32).filter_map(|n| arch_object(Handle(cadcraft_doc::ARCH_HANDLE_BASE + n * 0x8000))).map(|o| o.kind).collect();
+        assert!(kinds.len() > 20, "{kinds:?}");
+        for kind in kinds {
+            assert!(find_command(&format!("{kind}.delete")).is_some(), "{kind} can be made but not deleted");
+        }
+    }
+
+    #[test]
     fn erase_and_the_delete_key_take_every_kind() {
         for key in [false, true] {
             let mut s = house();
