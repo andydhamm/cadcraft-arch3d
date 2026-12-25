@@ -975,6 +975,7 @@ pub fn build_roof(model: &ArchModel, level: u32, roof: &Roof) -> Result<Roof, Ro
         planes,
         edges,
         shape: roof.shape.clone(),
+        trim: roof.trim,
         ..Roof::default()
     })
 }

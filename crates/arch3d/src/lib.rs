@@ -56,6 +56,7 @@ pub mod ray;
 pub mod roof;
 mod roof_skin;
 mod roof_solid;
+mod roof_trim;
 pub mod sash;
 pub mod section;
 pub mod site;

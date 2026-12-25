@@ -120,7 +120,7 @@ impl Dormer {
             DormerKind::Gable | DormerKind::Hip => d,
             DormerKind::Shed => Dormer { width: 2.4, wall_height: 1.4, pitch: 2.0, window_width: 1.6, ..d },
             DormerKind::Arched => Dormer { rise: 0.5, overhang: 0.05, ..d },
-            DormerKind::Eyebrow => Dormer { width: 3.0, wall_height: 0.0, rise: 0.8, overhang: 0.15, window_width: 0.8, window_height: 0.3, ..d },
+            DormerKind::Eyebrow => Dormer { width: 3.6, wall_height: 0.0, rise: 0.9, overhang: 0.15, window_width: 0.8, window_height: 0.3, ..d },
             DormerKind::Skylight => Dormer { width: 0.8, wall_height: 0.0, overhang: 0.0, window_width: 0.0, window_height: 1.2, ..d },
         }
     }

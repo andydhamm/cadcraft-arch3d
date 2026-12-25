@@ -435,6 +435,11 @@ pub(crate) fn roof_meshes_with(roof: &Roof, eave_z: f64, wall: &Skin, cuts: &[Bu
             continue;
         }
 
+        // Rafter tails show under an open eave.
+        if roof.trim.tails > 0.0 {
+            continue;
+        }
+
         if roof.fascia {
             let fd = if plane.fascia_depth > 0.0 { plane.fascia_depth } else { 0.1 };
             if let Some(m) = fascia_mesh(plane, ez, fd, roof.id) {
@@ -450,6 +455,7 @@ pub(crate) fn roof_meshes_with(roof: &Roof, eave_z: f64, wall: &Skin, cuts: &[Bu
         }
     }
     meshes.extend(gablet_walls(roof, wall));
+    meshes.extend(crate::roof_trim::trim_meshes(roof));
 
     meshes
 }

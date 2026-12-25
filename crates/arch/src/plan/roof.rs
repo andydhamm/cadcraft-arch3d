@@ -1,6 +1,6 @@
 //! Roof plan linework for the plan annotation pipeline.
 
-use cadcraft_doc::arch::{ArchModel, PlanePart, Roof, RoofEdgeKind, RoofPlane, roof_handle};
+use cadcraft_doc::arch::{ArchModel, PlanePart, Roof, RoofEdgeKind, RoofPlane, dormer_handle, roof_handle};
 use cadcraft_geom::Vec2;
 
 use super::{PlanAnnotation, PlanLabel, PlanLabelKind, PlanLine, PlanLineKind};
@@ -34,15 +34,47 @@ fn edge_on_base_line(plane: &RoofPlane, a: Vec2, b: Vec2, tol: f64) -> bool {
 pub fn roof_edges(model: &ArchModel, out: &mut PlanAnnotation) {
     for roof in &model.roofs {
         for edge in &roof.edges {
-            let kind = match edge.kind {
-                RoofEdgeKind::Eave => continue,
-                RoofEdgeKind::Ridge => PlanLineKind::Ridge,
-                RoofEdgeKind::Hip => PlanLineKind::Hip,
-                RoofEdgeKind::Valley => PlanLineKind::Valley,
-                RoofEdgeKind::GableEnd => PlanLineKind::GableEnd,
-                RoofEdgeKind::Knee => PlanLineKind::Knee,
-            };
-            out.push_line(PlanLine::new("A-ROOF", kind, edge.a, edge.b, roof_handle(roof.id)));
+            if edge.kind != RoofEdgeKind::Eave {
+                out.push_line(PlanLine::new("A-ROOF", line_kind(edge.kind), edge.a, edge.b, roof_handle(roof.id)));
+            }
+        }
+    }
+    dormer_lines(model, out);
+}
+
+fn line_kind(kind: RoofEdgeKind) -> PlanLineKind {
+    match kind {
+        RoofEdgeKind::Eave => PlanLineKind::Eave,
+        RoofEdgeKind::Ridge => PlanLineKind::Ridge,
+        RoofEdgeKind::Hip => PlanLineKind::Hip,
+        RoofEdgeKind::Valley => PlanLineKind::Valley,
+        RoofEdgeKind::GableEnd => PlanLineKind::GableEnd,
+        RoofEdgeKind::Knee => PlanLineKind::Knee,
+    }
+}
+
+/// Every dormer's outline, ridge, hips and valleys, and a skylight's frame, on the dormer's layer and
+/// with its handle. One that does not stand is a dashed square in its place, so it can still be picked.
+fn dormer_lines(model: &ArchModel, out: &mut PlanAnnotation) {
+    if model.dormers.is_empty() {
+        return;
+    }
+    for (d, (_, built)) in model.dormers.iter().zip(crate::dormer::resolve(model)) {
+        let handle = dormer_handle(d.id);
+        match built {
+            Ok(b) => {
+                for e in b.lines() {
+                    out.push_line(PlanLine::new(&d.layer, line_kind(e.kind), e.a, e.b, handle));
+                }
+            }
+            Err(_) => {
+                let half = d.width.clamp(0.2, 30.0) / 2.0;
+                let corner = |x: f64, y: f64| d.at + Vec2::new(x * half, y * half);
+                let square = [corner(-1.0, -1.0), corner(1.0, -1.0), corner(1.0, 1.0), corner(-1.0, 1.0)];
+                for (a, b) in square.iter().zip(square.iter().cycle().skip(1)) {
+                    out.push_line(PlanLine::new(&d.layer, PlanLineKind::Eave, *a, *b, handle).dashed());
+                }
+            }
         }
     }
 }
@@ -228,6 +260,26 @@ mod tests {
         assert_eq!(out.lines[0].handle, roof_handle(r0));
         assert_eq!(out.lines[3].handle, roof_handle(r1));
         assert!(out.labels.is_empty());
+    }
+
+    #[test]
+    fn a_dormer_draws_its_ridge_valleys_and_outline_under_its_own_handle() {
+        use cadcraft_doc::arch::Dormer;
+        let mut m = ArchModel::default();
+        let mut plane = roof_plane(&[(0.0, 0.0), (10.0, 0.0), (10.0, 6.0), (0.0, 6.0)], 1.0, [0.0, 0.0, 10.0, 0.0], 0.0);
+        plane.thickness = 0.2;
+        m.push_roof(Roof { planes: vec![plane], ..Roof::default() });
+        m.push_dormer(Dormer { at: Vec2::new(5.0, 1.0), ..Dormer::default() });
+        let count = |m: &ArchModel, kind| {
+            let mut out = PlanAnnotation::default();
+            roof_edges(m, &mut out);
+            assert!(out.lines.iter().all(|l| l.handle == dormer_handle(ArchId(0)) && l.layer == "A-ROOF"));
+            out.lines.iter().filter(|l| l.kind == kind).count()
+        };
+        assert_eq!([PlanLineKind::Ridge, PlanLineKind::Valley, PlanLineKind::Eave].map(|k| count(&m, k)), [1, 2, 4]);
+        // Off the roof it stays as a dashed square.
+        m.dormers[0].at.x = 40.0;
+        assert_eq!([PlanLineKind::Ridge, PlanLineKind::Eave].map(|k| count(&m, k)), [0, 4]);
     }
 
     #[test]

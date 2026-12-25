@@ -3,7 +3,9 @@
 
 use cadcraft_arch::roof::{RoofError, build_roof};
 use cadcraft_doc::Drawing;
-use cadcraft_doc::arch::{ArchId, ArchModel, Parapet, Roof, RoofDirective, RoofShape, RoofStyle, roof_label, wall_label};
+use cadcraft_doc::arch::{
+    ArchId, ArchModel, GableTrim, Parapet, Roof, RoofDirective, RoofShape, RoofStyle, RoofTrim, TailEnd, roof_label, wall_label,
+};
 use serde_json::{Map, Value, json};
 
 use super::roofauto::refresh_auto_roofs;
@@ -13,7 +15,7 @@ use crate::{EngineError, Result, Session};
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("roof.edit", "Edit Roof", run_roof_edit).menu(&["Architecture", "Roof and Ceilings", "Roof", "Edit"]).params(
-            "{id, style?, pitchRise?, pitchRun?, overhang?, thickness?, fascia?, soffit?, lowWall?, upperRise?, breakHeight?, rise?, through?: [[run, height]], fall?, parapet?, parapetCap?}",
+            "{id, style?, pitchRise?, pitchRun?, overhang?, thickness?, fascia?, soffit?, lowWall?, upperRise?, breakHeight?, rise?, through?: [[run, height]], fall?, parapet?, parapetCap?, returns?, rafterTails?, rafterEnd?: plumb|taper, gableTrim?: none|beams|truss, beamSpacing?, memberWidth?, memberDepth?, gutters?}",
         ),
         CommandSpec::new("wall.roof", "Roof at Wall", run_wall_roof)
             .menu(&["Architecture", "Roof and Ceilings", "Roof at Wall"])
@@ -22,7 +24,25 @@ pub fn specs() -> Vec<CommandSpec> {
 }
 
 /// The parameters of a roof's style, for a command that takes them beside its own.
-pub(super) const STYLE_KEYS: [&str; 9] = ["style", "lowWall", "upperRise", "breakHeight", "rise", "through", "fall", "parapet", "parapetCap"];
+pub(super) const STYLE_KEYS: [&str; 17] = [
+    "style",
+    "lowWall",
+    "upperRise",
+    "breakHeight",
+    "rise",
+    "through",
+    "fall",
+    "parapet",
+    "parapetCap",
+    "returns",
+    "rafterTails",
+    "rafterEnd",
+    "gableTrim",
+    "beamSpacing",
+    "memberWidth",
+    "memberDepth",
+    "gutters",
+];
 
 fn number(cmd: &str, p: &Value, key: &str) -> Result<Option<f64>> {
     match p.get(key) {
@@ -86,6 +106,33 @@ pub(super) fn shape_params(cmd: &str, model: &ArchModel, p: &Value, shape: &Roof
     Ok(out)
 }
 
+/// `trim` with the parameters of `p` that dress the roof's edges.
+pub(super) fn trim_params(cmd: &str, p: &Value, trim: &RoofTrim) -> Result<RoofTrim> {
+    let mut out = *trim;
+    let slots = [
+        ("returns", &mut out.returns),
+        ("rafterTails", &mut out.tails),
+        ("beamSpacing", &mut out.beam_spacing),
+        ("memberWidth", &mut out.width),
+        ("memberDepth", &mut out.depth),
+    ];
+    for (key, slot) in slots {
+        *slot = number(cmd, p, key)?.unwrap_or(*slot);
+    }
+    let word = |key: &str| p.get(key).filter(|v| !v.is_null()).map(|v| v.as_str().unwrap_or_default().to_string());
+    if let Some(w) = word("rafterEnd") {
+        out.tail_end = TailEnd::parse(&w).ok_or_else(|| bad(cmd, "`rafterEnd` must be plumb or taper"))?;
+    }
+    if let Some(w) = word("gableTrim") {
+        out.gable = GableTrim::parse(&w).ok_or_else(|| bad(cmd, "`gableTrim` must be none, beams or truss"))?;
+    }
+    if let Some(v) = p.get("gutters").filter(|v| !v.is_null()) {
+        out.gutters = v.as_bool().ok_or_else(|| bad(cmd, "`gutters` must be true or false"))?;
+    }
+    out.check().map_err(|e| bad(cmd, e))?;
+    Ok(out)
+}
+
 /// The sentence a failed roof build is refused with.
 pub(super) fn refusal(e: RoofError) -> EngineError {
     match e {
@@ -95,7 +142,8 @@ pub(super) fn refusal(e: RoofError) -> EngineError {
 }
 
 /// The style and its settings as `arch.inspect` lists them.
-pub(super) fn shape_rows(shape: &RoofShape, out: &mut Map<String, Value>) {
+pub(super) fn shape_rows(roof: &Roof, out: &mut Map<String, Value>) {
+    let (shape, trim) = (&roof.shape, &roof.trim);
     out.insert("style".to_string(), json!(shape.style.key()));
     let mut add = |key: &str, v: Value| {
         if !v.is_null() {
@@ -109,6 +157,16 @@ pub(super) fn shape_rows(shape: &RoofShape, out: &mut Map<String, Value>) {
     add("fall", json!(shape.fall));
     add("parapet", json!(shape.parapet.map(|p| p.height)));
     add("parapetCap", json!(shape.parapet.map(|p| p.cap)));
+    if !trim.is_plain() {
+        add("returns", json!(trim.returns));
+        add("rafterTails", json!(trim.tails));
+        add("rafterEnd", json!(trim.tail_end.key()));
+        add("gableTrim", json!(trim.gable.key()));
+        add("beamSpacing", json!(trim.beam_spacing));
+        add("memberWidth", json!(trim.width));
+        add("memberDepth", json!(trim.depth));
+        add("gutters", json!(trim.gutters));
+    }
     add("through", if shape.through.is_empty() { Value::Null } else { json!(shape.through) });
 }
 
@@ -163,6 +221,7 @@ fn run_roof_edit(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let mut roof = Roof { planes: Vec::new(), edges: Vec::new(), ..old.clone() };
     roof.shape = shape_params(cmd, model, p, &old.shape)?;
+    roof.trim = trim_params(cmd, p, &old.trim)?;
     if roof.shape.style != old.shape.style {
         roof.pitch_rise = roof.shape.style.default_rise() * roof.pitch_run / 12.0;
     }
@@ -293,6 +352,9 @@ mod tests {
             ("roof.edit", json!({"id": "r0", "through": [[1.0]]})),
             ("roof.edit", json!({"id": "r0", "through": [[2.0, 1.0], [1.0, 1.0]]})),
             ("roof.edit", json!({"rise": 1.0})),
+            ("roof.edit", json!({"id": "r0", "gableTrim": "gold"})),
+            ("roof.edit", json!({"id": "r0", "rafterTails": 0.01})),
+            ("roof.edit", json!({"id": "r0", "gutters": 1})),
             ("roof.edit", json!([1])),
             ("roofauto", json!({"style": "gambrel", "upperRise": 30.0})),
             ("roofauto", json!({"style": "shed", "lowWall": "w77"})),
@@ -305,6 +367,19 @@ mod tests {
             assert!(s.execute(cmd, &p).is_err(), "{cmd} {p}");
             assert_eq!(s.doc().unwrap().arch, before, "{cmd} {p}");
         }
+    }
+
+    #[test]
+    fn the_dressing_of_the_edges_is_set_and_kept() {
+        let mut s = house();
+        s.execute("roofauto", &json!({"style": "gable", "overhang": 0.4, "returns": 0.6, "rafterTails": 0.6})).unwrap();
+        s.execute("roof.edit", &json!({"id": "r0", "gableTrim": "truss", "gutters": true})).unwrap();
+        s.execute("wall.edit", &json!({"id": "w0", "height": 2.8})).unwrap();
+        s.execute("roofauto", &json!({"overhang": 0.5})).unwrap();
+        let t = roof(&s).trim;
+        assert_eq!((t.returns, t.tails, t.gable, t.gutters), (0.6, 0.6, GableTrim::Truss, true));
+        let rows = s.execute("arch.inspect", &json!({"roofs": true})).unwrap();
+        assert_eq!(rows["roofs"][0]["gableTrim"], "truss");
     }
 
     #[test]

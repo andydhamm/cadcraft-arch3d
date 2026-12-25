@@ -101,11 +101,11 @@ fn hip_shed_and_arched_dormers_join_where_the_heights_agree() {
 #[test]
 fn an_eyebrow_rises_out_of_the_roof() {
     let b = made(DormerKind::Eyebrow);
-    // It starts at the main roof's height at its two ends and is 0.8 up in the middle.
+    // It starts at the main roof's height at its two ends and is 0.9 up in the middle.
     let valleys: Vec<_> = b.lines().into_iter().filter(|e| e.kind == RoofEdgeKind::Valley).collect();
     let top = valleys.iter().map(|e| e.a.y.max(e.b.y)).fold(0.0, f64::max);
     let foot = valleys.iter().map(|e| e.a.y.min(e.b.y)).fold(9.0, f64::min);
-    assert!(near(top, 1.8) && near(foot, 1.0), "{foot} {top}");
+    assert!(near(top, 1.9) && near(foot, 1.0), "{foot} {top}");
     assert!(b.cheeks.is_empty() && b.front.is_some());
 }
 

@@ -263,7 +263,7 @@ impl ArchModel {
                 messages.push(format!("{}: pitch run {} must be positive", id, r.pitch_run));
             }
 
-            if let Err(e) = r.shape.check() {
+            if let Err(e) = r.shape.check().and_then(|()| r.trim.check()) {
                 messages.push(format!("{}: {e}", id));
             }
 

@@ -84,6 +84,11 @@ fn fitted(model: &ArchModel, mut d: Dormer, p: &Value) -> std::result::Result<Do
         Ok(_) => return Ok(d),
         Err(e) => e,
     };
+    if d.kind == DormerKind::Eyebrow && !given("windowHeight") {
+        // A low wave has room for a low window, or for none.
+        let low = [0.2, 0.0].map(|window_height| Dormer { window_height, ..d.clone() });
+        return low.into_iter().find(|d| stands(model, d).is_ok()).ok_or(first);
+    }
     if d.kind == DormerKind::Skylight || d.kind == DormerKind::Eyebrow || given("wallHeight") {
         return Err(first);
     }

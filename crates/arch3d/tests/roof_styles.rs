@@ -146,3 +146,55 @@ fn the_cache_equals_a_full_build_through_every_change_of_style() {
         }
     }
 }
+
+/// Returns, rafter tails, gable timber and gutters hang under the roof: closed solids of the size asked for,
+/// none of them inside the roof or the walls.
+#[test]
+fn trim_hangs_under_the_edges() {
+    use cadcraft_doc::arch::{GableTrim, RoofTrim, TailEnd};
+    let shape = RoofShape { style: RoofStyle::Gable, ..Default::default() };
+    let with = |trim: RoofTrim| {
+        let mut m = house(6.0, 0.5, shape.clone());
+        m.roofs[0].trim = trim;
+        Scene3d::build(&m)
+    };
+    let one = |s: &Scene3d, name: &str| {
+        let found: Vec<&Mesh> = s.meshes.iter().filter(|x| x.material == name).collect();
+        assert_eq!(found.len(), 1, "{name}");
+        assert!(found[0].is_manifold() && volume(found[0]) > 0.0, "{name}");
+        found[0].clone()
+    };
+    let plain = with(RoofTrim::default());
+    assert!(!plain.meshes.iter().any(|x| x.material.starts_with("fascia-")));
+
+    // Tails every 0.6 m along both 11.2 m eaves, 0.5 m long, square to the slope 0.14 deep.
+    let trim = RoofTrim { tails: 0.6, width: 0.1, depth: 0.14, ..Default::default() };
+    let s = with(trim);
+    let tails = one(&s, "fascia-tails");
+    let each = 0.1 * 0.48 * 0.14 * 1.25f64.sqrt();
+    assert!((volume(&tails) / each - 34.0).abs() < 1e-2, "{}", volume(&tails) / each);
+    assert!(!s.meshes.iter().any(|x| matches!(x.material.as_str(), "fascia" | "soffit")), "the eaves are open");
+    let taper = one(&with(RoofTrim { tail_end: TailEnd::Taper, ..trim }), "fascia-tails");
+    assert!((volume(&taper) / volume(&tails) - 0.75).abs() < 1e-3);
+
+    // A return turns 0.6 m onto each end of both gables, under the edge that is 0.5 wide.
+    let returns = one(&with(RoofTrim { returns: 0.6, ..Default::default() }), "fascia-returns");
+    let b = returns.bounds();
+    // The eave's underside lies at 2.4 - 0.25 at the outline, the boards 0.1 lower.
+    assert!((b.min[2] - 2.05).abs() < 1e-5 && (b.max[2] - 2.4).abs() < 1e-5, "{b:?}");
+    let ends = returns.positions.iter().all(|p| p[0] < 0.0 || p[0] > 10.0);
+    let feet = returns.positions.iter().all(|p| p[1] < 0.51 || p[1] > 7.49);
+    assert!(ends && feet);
+
+    // A truss in each peak, and beam ends up each slope.
+    let truss = one(&with(RoofTrim { gable: GableTrim::Truss, ..Default::default() }), "fascia-timber");
+    let top = 2.4 + 0.5 * 4.1;
+    assert!((truss.bounds().max[2] - top).abs() < 1e-5 && truss.bounds().min[2] > 3.0);
+    assert!(truss.positions.iter().all(|p| p[0] < -0.1 || p[0] > 10.1), "it stands clear of the wall");
+    let beams = one(&with(RoofTrim { gable: GableTrim::Beams, beam_spacing: 1.0, ..Default::default() }), "fascia-timber");
+    assert!(beams.bounds().max[2] < top && beams.bounds().min[2] > 2.2);
+
+    let gutters = one(&with(RoofTrim { gutters: true, ..Default::default() }), "fascia-gutter");
+    let g = gutters.bounds();
+    assert!((g.min[1] + 0.72).abs() < 1e-5 && (g.max[1] - 8.72).abs() < 1e-5 && (g.max[2] - 2.15).abs() < 1e-5, "{g:?}");
+}

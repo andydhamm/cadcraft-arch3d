@@ -33,6 +33,7 @@ pub mod photo;
 pub mod planview;
 pub mod remove;
 pub mod roof_shape;
+pub mod roof_trim;
 pub mod sheet;
 pub mod site;
 pub mod transform;
@@ -62,6 +63,7 @@ pub use photo::*;
 pub use planview::*;
 pub use remove::*;
 pub use roof_shape::*;
+pub use roof_trim::*;
 pub use sheet::*;
 pub use site::*;
 
@@ -1366,6 +1368,9 @@ pub struct Roof {
     /// The style an automatic roof is generated in, with its settings.
     #[serde(default, skip_serializing_if = "RoofShape::is_plain")]
     pub shape: RoofShape,
+    /// What dresses its edges.
+    #[serde(default, skip_serializing_if = "RoofTrim::is_plain")]
+    pub trim: RoofTrim,
 }
 
 /// An architectural stair.
@@ -1563,6 +1568,7 @@ impl Default for Roof {
             edges: Vec::new(),
             covering: None,
             shape: RoofShape::default(),
+            trim: RoofTrim::default(),
         }
     }
 }

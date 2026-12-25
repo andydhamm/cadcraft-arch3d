@@ -224,6 +224,9 @@ pub(crate) fn parse_arch(text: &str) -> Option<ArchModel> {
     if model.roofs.len() > cadcraft_doc::arch::MAX_ROOFS {
         return None;
     }
+    if model.dormers.len() > cadcraft_doc::arch::MAX_DORMERS {
+        return None;
+    }
     if model.stairs.len() > cadcraft_doc::arch::MAX_STAIRS {
         return None;
     }
@@ -536,42 +539,39 @@ pub(crate) fn proxy_room_polylines(m: &ArchModel) -> Vec<Vec<Tag>> {
 }
 
 /// The DXF groups (after the common entity groups) of one open LWPOLYLINE per non-eave roof edge
-/// (ridge, hip, valley, gable end). Eave edges and edges with non-finite endpoints are skipped.
+/// (ridge, hip, valley, gable end), and one per line of a dormer or skylight. Eave edges and edges with non-finite endpoints are skipped.
 /// Output is capped at [`cadcraft_doc::arch::MAX_ROOFS`] roofs and [`cadcraft_doc::arch::MAX_ROOF_EDGES`]
 /// edges per roof.
 pub(crate) fn proxy_roof_polylines(m: &ArchModel) -> Vec<Vec<Tag>> {
+    use cadcraft_doc::arch::{MAX_ROOF_EDGES, MAX_ROOFS, RoofEdge, RoofEdgeKind, dormer_label, roof_label};
     if m.roofs.is_empty() {
         return Vec::new();
     }
-    m.roofs
-        .iter()
-        .take(cadcraft_doc::arch::MAX_ROOFS)
-        .flat_map(|roof| {
-            roof.edges
-                .iter()
-                .take(cadcraft_doc::arch::MAX_ROOF_EDGES)
-                .filter_map(|e| {
-                    if e.kind == cadcraft_doc::arch::RoofEdgeKind::Eave {
-                        return None;
-                    }
-                    if !e.a.is_finite() || !e.b.is_finite() {
-                        return None;
-                    }
-                    let mut t = Vec::new();
-                    t.push(Tag::i(90, 2));
-                    t.push(Tag::i(70, 0)); // open
-                    t.push(Tag::f(10, e.a.x));
-                    t.push(Tag::f(20, e.a.y));
-                    t.push(Tag::f(10, e.b.x));
-                    t.push(Tag::f(20, e.b.y));
-                    t.push(Tag::s(1001, crate::dxf_ext::APP));
-                    t.push(Tag::s(1000, ARCH_ROOF_MARKER));
-                    t.push(Tag::s(1000, cadcraft_doc::arch::roof_label(roof.id)));
-                    Some(t)
-                })
-                .collect::<Vec<_>>()
-        })
-        .collect()
+    let line = |e: &RoofEdge, label: String| {
+        if !e.a.is_finite() || !e.b.is_finite() {
+            return None;
+        }
+        let mut t = Vec::new();
+        t.push(Tag::i(90, 2));
+        t.push(Tag::i(70, 0)); // open
+        t.push(Tag::f(10, e.a.x));
+        t.push(Tag::f(20, e.a.y));
+        t.push(Tag::f(10, e.b.x));
+        t.push(Tag::f(20, e.b.y));
+        t.push(Tag::s(1001, crate::dxf_ext::APP));
+        t.push(Tag::s(1000, ARCH_ROOF_MARKER));
+        t.push(Tag::s(1000, label));
+        Some(t)
+    };
+    let mut out: Vec<Vec<Tag>> = Vec::new();
+    for roof in m.roofs.iter().take(MAX_ROOFS) {
+        let edges = roof.edges.iter().take(MAX_ROOF_EDGES).filter(|e| e.kind != RoofEdgeKind::Eave);
+        out.extend(edges.filter_map(|e| line(e, roof_label(roof.id))));
+    }
+    for d in cadcraft_arch::dormer::standing_in(m) {
+        out.extend(d.lines().iter().filter_map(|e| line(e, dormer_label(d.id))));
+    }
+    out
 }
 
 #[cfg(test)]
@@ -1847,6 +1847,25 @@ mod tests {
         assert!(parsed.roofs.is_empty(), "a v3 file predates roofs");
         // v6 is now the current version and should be accepted, not rejected.
         assert!(parse_arch(r#"{"version": 6, "model": {"walls": []}}"#).is_some());
+    }
+
+    #[test]
+    fn styled_roofs_and_dormers_round_trip_exactly() {
+        use cadcraft_doc::arch::{Dormer, Parapet, PlanePart, RoofProfile, RoofShape, RoofStyle};
+        let mut d = drawing_with_roof();
+        let ring = vec![Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), Vec2::new(10.0, 6.0), Vec2::new(0.0, 6.0)];
+        let slope = RoofPlane { ring, slope: 1.0, base_edge: [0.0, 0.0, 10.0, 0.0], thickness: 0.2, eave_z: 2.4, ..RoofPlane::default() };
+        let profile = Some(RoofProfile { points: vec![[0.0, 0.0], [1.0, 2.0]], smooth: true });
+        d.arch.roofs[0].planes = vec![slope.clone(), RoofPlane { profile, part: PlanePart::Parapet, ..slope }];
+        let parapet = Some(Parapet { height: 0.4, cap: 0.0 });
+        d.arch.roofs[0].shape = RoofShape { style: RoofStyle::Flat, parapet, fall: Some(0.01), ..Default::default() };
+        d.arch.push_dormer(Dormer { at: Vec2::new(5.0, 1.0), ..Default::default() });
+        let text = write_dxf(&d);
+        assert!(text.contains("dm0"), "the dormer's lines are drawn");
+        let back = read_dxf(text.as_bytes()).unwrap();
+        assert_eq!(back.arch.roofs, d.arch.roofs);
+        assert_eq!((&back.arch.dormers, back.arch.next_dormer_id), (&d.arch.dormers, 1));
+        assert_eq!(back.model.len(), d.model.len(), "no line of it stays as linework");
     }
 
     #[test]

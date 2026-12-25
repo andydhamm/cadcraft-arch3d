@@ -1,6 +1,6 @@
 //! The `roofauto` command: generate automatic roofs from walls.
 
-use super::roofstyle::{refusal, shape_params};
+use super::roofstyle::{refusal, shape_params, trim_params};
 use crate::cmd::{CommandSpec, bad, f64_or, str_param};
 use crate::{Accept, EngineError, Input, Interactive, Prompt, Result, Session, Step};
 use cadcraft_arch::roof::{build_roof, build_roof_or_plain, top_level};
@@ -15,7 +15,7 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![CommandSpec::new("roofauto", "Roof Automatic", run_roofauto)
         .menu(&["Architecture", "Roof and Ceilings", "Roof", "Automatic"])
         .alias(&["ra"])
-        .params("{pitchRise?, pitchRun?, overhang?, thickness?, fascia?, soffit?, level?, walls?: [{wall, directive, pitch?, overhang?, eaveHeight?}], style?: hip|gable|shed|flat|gambrel|mansard|dutchGable|halfHip|arched|curved, lowWall?, upperRise?, breakHeight?, rise?, through?: [[run, height]], fall?, parapet?, parapetCap?}")
+        .params("{pitchRise?, pitchRun?, overhang?, thickness?, fascia?, soffit?, level?, walls?: [{wall, directive, pitch?, overhang?, eaveHeight?}], style?: hip|gable|shed|flat|gambrel|mansard|dutchGable|halfHip|arched|curved, lowWall?, upperRise?, breakHeight?, rise?, through?: [[run, height]], fall?, parapet?, parapetCap?, returns?, rafterTails?, rafterEnd?: plumb|taper, gableTrim?: none|beams|truss, beamSpacing?, memberWidth?, memberDepth?, gutters?}")
         .interactive(|_| Ok(Box::new(RoofAutoM::default()))),
     CommandSpec::new("wall.gable", "Gable End", run_wall_gable)
         .menu(&["Architecture", "Roof and Ceilings", "Gable End"])
@@ -286,7 +286,9 @@ fn run_roofauto(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "roofauto";
 
     // Parse and validate parameters
-    let shape = shape_params(cmd, &s.doc()?.arch, p, &stored_shape(s, p)?)?;
+    let kept = stored_roof(s, p)?;
+    let shape = shape_params(cmd, &s.doc()?.arch, p, &kept.shape)?;
+    let trim = trim_params(cmd, p, &kept.trim)?;
     let pitch_run = f64_or(p, "pitchRun", 12.0);
     let pitch_rise = f64_or(p, "pitchRise", shape.style.default_rise() * pitch_run / 12.0);
     let overhang = f64_or(p, "overhang", 0.0);
@@ -361,6 +363,7 @@ fn run_roofauto(s: &mut Session, p: &Value) -> Result<Value> {
         fascia,
         soffit,
         shape,
+        trim,
         ..Default::default()
     };
 
@@ -437,15 +440,14 @@ fn apply_ends(model: &mut cadcraft_doc::arch::ArchModel, ends: &[WallEnd]) {
     }
 }
 
-/// The style of the automatic roof `p` rebuilds, which stays unless `p` names another.
-fn stored_shape(s: &Session, p: &Value) -> Result<RoofShape> {
+/// The automatic roof `p` rebuilds: its style and its trim stay unless `p` names others.
+fn stored_roof(s: &Session, p: &Value) -> Result<Roof> {
     let arch = &s.doc()?.arch;
     let level = match str_param(p, "level") {
         Some(name) => arch.levels.iter().find(|l| l.name == name).map(|l| l.index),
         None => Some(top_level(arch)),
     };
-    let roof = arch.roofs.iter().find(|r| Some(r.level) == level && !r.manual && !r.hand_edited);
-    Ok(roof.map(|r| r.shape.clone()).unwrap_or_default())
+    Ok(arch.roofs.iter().find(|r| Some(r.level) == level && !r.manual && !r.hand_edited).cloned().unwrap_or_default())
 }
 
 /// Rebuild every automatic roof from the model's current walls.

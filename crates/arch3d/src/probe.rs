@@ -321,7 +321,7 @@ pub fn mesh_label(mesh: &Mesh) -> String {
     // foundation's), railing parts to the railing and stair parts to the stair.
     let phase17 = if crate::roof_skin::is_dormer(&m) {
         Some(cadcraft_doc::arch::dormer_label(mesh.object))
-    } else if crate::roof_skin::is_roof_wall(&m) || m == crate::roof_skin::CAP {
+    } else if crate::roof_skin::is_roof_wall(&m) || m.starts_with("fascia-") {
         Some(cadcraft_doc::arch::roof_label(mesh.object))
     } else if m.starts_with("glass-wall") || m.starts_with("niche-back") {
         Some(cadcraft_doc::arch::wall_label(mesh.object))

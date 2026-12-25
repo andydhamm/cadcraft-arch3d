@@ -485,7 +485,7 @@ fn roof_row(r: &Roof) -> Value {
     obj.insert("manual".to_string(), json!(r.manual));
     obj.insert("handEdited".to_string(), json!(r.hand_edited));
     obj.insert("projectedArea".to_string(), json!(r.projected_area()));
-    super::roofstyle::shape_rows(&r.shape, &mut obj);
+    super::roofstyle::shape_rows(r, &mut obj);
 
     let mut planes_json = Vec::new();
     for (idx, plane) in r.planes.iter().enumerate() {
