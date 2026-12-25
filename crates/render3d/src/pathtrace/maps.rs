@@ -52,10 +52,11 @@ impl MapBudget {
         }
     }
 
-    /// The shares of the material images and of a sky's picture: an eighth is the sky's when there is one.
-    pub fn shared(self, sky: bool) -> [Self; 2] {
-        let part = self.max_bytes / 8;
-        [MapBudget { max_bytes: self.max_bytes - if sky { part } else { 0 }, ..self }, MapBudget { max_bytes: part, ..self }]
+    /// The shares of the material images and of the picture of the sky `env`: what that takes, at most
+    /// an eighth.
+    pub fn shared(self, env: Option<&Environment>) -> [Self; 2] {
+        let part = env.map_or(0, |e| crate::sky_map::bytes(e).min(self.max_bytes / 8));
+        [MapBudget { max_bytes: self.max_bytes - part, ..self }, MapBudget { max_bytes: part, ..self }]
     }
 
     /// The same budget with layers of at most `edge` texels.

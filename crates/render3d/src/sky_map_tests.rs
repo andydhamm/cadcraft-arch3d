@@ -239,6 +239,10 @@ fn a_sky_past_its_share_of_memory_is_halved_and_says_so() {
     assert_eq!(tight.note(&e).unwrap(), "the sky is drawn at 2048 pixels instead of 4096 to fit memory");
     assert_eq!(SkyTexture::upload(&gpu.device, &gpu.queue, &e, 12 << 20, 1).unwrap().size, [1024, 512]);
     assert!(SkyTexture::upload(&gpu.device, &gpu.queue, &e, 0, 0).is_none());
+    // What it takes is what is kept for it, and no more.
+    assert_eq!(SkyTexture::upload(&gpu.device, &gpu.queue, &e, bytes(&e), 0).unwrap().size, [4096, 2048]);
+    let small = environment(&hdr(64, 8.0), 0.0, 0.0);
+    assert!(bytes(&small) < 64 * 32 * 4 * 3 / 2);
 }
 
 /// The bundled sky given as a file of its own shows and lights as the library's item does.

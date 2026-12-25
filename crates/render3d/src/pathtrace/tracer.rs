@@ -218,7 +218,7 @@ impl PathTracer {
             }
         }
 
-        let [images, sky] = MapBudget::of(gpu).shared(lighting.environment.is_some());
+        let [images, sky] = MapBudget::of(gpu).shared(lighting.environment.as_deref());
         let MappedScene { gpu: mut gpu_scene, mut maps, edge: texture_edge, note: texture_note } =
             MappedScene::build(gpu, scene, ground, opts.furnace, images);
         let mut material_flags = 0;

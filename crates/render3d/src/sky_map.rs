@@ -49,9 +49,23 @@ pub(crate) fn levels(env: &Environment) -> Arc<SkyLevels> {
     made
 }
 
+/// Texels of the picture of `env`: its detail's when that is finer.
+fn natural(env: &Environment) -> [u32; 2] {
+    env.detail.as_ref().map(|f| f.size).filter(|s| s[0] > env.width && s[1] > env.height).unwrap_or([env.width, env.height])
+}
+
+/// Bytes the picture of `env` takes with its mips.
+pub(crate) fn bytes(env: &Environment) -> u64 {
+    bytes_of(std::iter::successors(Some(natural(env)), |s| (*s != [1, 1]).then(|| half(*s))))
+}
+
+fn bytes_of(sizes: impl Iterator<Item = [u32; 2]>) -> u64 {
+    sizes.map(|s| u64::from(s[0]) * u64::from(s[1]) * 4).sum()
+}
+
 /// `env`'s texels at the size of its detail picture, which multiplies them.
 fn detailed(env: &Environment) -> Option<([u32; 2], Vec<[f32; 3]>)> {
-    let picture = env.detail.as_ref().filter(|f| f.size[0] > env.width && f.size[1] > env.height)?.decode()?;
+    let picture = env.detail.as_ref().filter(|f| f.size == natural(env) && f.size != [env.width, env.height])?.decode()?;
     let ratios: [f32; 256] = std::array::from_fn(|i| detail_ratio(u8::try_from(i).unwrap_or(128)));
     let ratio = |b: u8| ratios.get(usize::from(b)).copied().unwrap_or(1.0);
     let at = |x: usize, y: usize| env.rgb.get(y * env.width as usize + x).copied().unwrap_or_default();
@@ -146,7 +160,7 @@ impl SkyTexture {
     fn of(device: &wgpu::Device, queue: &wgpu::Queue, picture: &SkyLevels, max_bytes: u64, less: usize) -> Option<Self> {
         let side = device.limits().max_texture_dimension_2d;
         let sizes: Vec<[u32; 2]> = std::iter::successors(Some(picture.size), |s| Some(half(*s))).take(picture.levels.len()).collect();
-        let bytes = |from: usize| sizes.iter().skip(from).map(|s| u64::from(s[0]) * u64::from(s[1]) * 4).sum::<u64>();
+        let bytes = |from: usize| bytes_of(sizes.iter().skip(from).copied());
         let first = (0..sizes.len()).find(|i| sizes.get(*i).is_some_and(|s| s.iter().all(|s| *s <= side)) && bytes(*i) <= max_bytes)? + less;
         let size = *sizes.get(first)?;
         let mips = (sizes.len() - first) as u32;
@@ -173,7 +187,7 @@ impl SkyTexture {
 
     /// What to say when `env` is finer than this texture.
     pub fn note(&self, env: &Environment) -> Option<String> {
-        let full = env.detail.as_ref().map_or(env.width, |f| f.size[0].max(env.width));
+        let full = natural(env)[0];
         (self.size[0] < full).then(|| format!("the sky is drawn at {} pixels instead of {full} to fit memory", self.size[0]))
     }
 }
