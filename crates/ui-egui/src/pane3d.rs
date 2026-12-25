@@ -1766,7 +1766,7 @@ impl Side {
         match self {
             Side::Top => ("Top", "Look from the top"),
             Side::Front => ("Front", "Look from the front (south)"),
-            Side::Back => ("Back", "Look from the back (north)"),
+            Side::Back => ("Rear", "Look from the rear (north)"),
             Side::Left => ("Left", "Look from the left (west)"),
             Side::Right => ("Right", "Look from the right (east)"),
         }

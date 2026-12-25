@@ -1785,3 +1785,17 @@ menu	View	视图
 	Restore Panes	还原窗格
 	The 3D view is not open	三维视图未打开
 	Cased Opening	无门门洞
+	All Elevations	全部立面图
+	Up One Level	上一楼层
+	Down One Level	下一楼层
+	Tool Search	工具搜索
+	Type part of a tool's name	输入工具名称的一部分
+	No tool has that name.	没有该名称的工具。
+	Front	前
+	Rear	后
+	Look from the top	从上方查看
+	Look from the front (south)	从前方（南）查看
+	Look from the rear (north)	从后方（北）查看
+	Look from the left (west)	从左侧（西）查看
+	Look from the right (east)	从右侧（东）查看
+	Top	顶
