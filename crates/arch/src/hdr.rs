@@ -175,9 +175,14 @@ pub fn read_hdr(bytes: &[u8]) -> Result<ImageRgbe, String> {
         read_resolution_line_after_blank(&bytes[header_end..]).map(|(consumed, dims)| (header_end + consumed, dims))?;
     let payload = &bytes[payload_start..];
     let expected = width as usize * height as usize * 4;
-    let rgbe = if payload.len() == expected {
+    // The scanline header decides before the length does: a truncated RLE file can happen to be
+    // exactly as long as a flat one, and would then decode as noise.
+    let [hi, lo] = u16::try_from(width).map_err(|_| "HDR image is too wide".to_string())?.to_be_bytes();
+    let rgbe = if payload.starts_with(&[2, 2, hi, lo]) {
+        decode_rle_scanlines(payload, width as usize, height as usize)?
+    } else if payload.len() == expected {
         payload.to_vec()
-    } else if payload.len() >= 4 && payload[0] == 2 && payload[1] == 2 {
+    } else if payload.len() >= 4 && payload.starts_with(&[2, 2]) {
         decode_rle_scanlines(payload, width as usize, height as usize)?
     } else {
         return Err(format!("HDR payload length {} does not match {expected} bytes", payload.len()));
