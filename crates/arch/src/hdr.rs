@@ -1,4 +1,4 @@
-use cadcraft_doc::arch::{ImageRgba, ImageRgbe};
+use cadcraft_doc::arch::{ImageFile, ImageRgba, ImageRgbe, between_texels, detail_byte};
 
 const MAX_RADIANCE_DIM: u32 = 8192;
 const MAX_HDR_BYTES: usize = 64 * 1024 * 1024;
@@ -229,6 +229,51 @@ pub fn fit(img: &ImageRgbe, max_w: u32, max_h: u32) -> ImageRgbe {
         }
     }
     ImageRgbe { width: target_w, height: target_h, rgbe: out, ..Default::default() }
+}
+
+/// The largest HDR image that lights a scene and is stored whole.
+const LIGHT_SIZE: [u32; 2] = [1024, 512];
+/// The largest detail picture kept of a finer one.
+const DETAIL_SIZE: [u32; 2] = [4096, 2048];
+
+/// `img` as a drawing holds it: small enough to light with, and the detail of a finer source as an
+/// ordinary picture ([`cadcraft_doc::arch::sky_detail_key`]), halved until it can be stored.
+pub fn stored(img: &ImageRgbe) -> (ImageRgbe, Option<ImageFile>) {
+    let light = fit(img, LIGHT_SIZE[0], LIGHT_SIZE[1]);
+    if light.width == img.width && light.height == img.height {
+        return (light, None);
+    }
+    let mut size = DETAIL_SIZE;
+    while size[0] > light.width {
+        let picture = detail(&fit(img, size[0], size[1]), &light);
+        if let Ok(file) = ImageFile::of(&picture) {
+            return (light, Some(file));
+        }
+        size = size.map(|s| s / 2);
+    }
+    (light, None)
+}
+
+/// How much brighter or darker each pixel of `fine` is than `light` seen smoothly.
+fn detail(fine: &ImageRgbe, light: &ImageRgbe) -> ImageRgba {
+    let small: Vec<[f32; 3]> = light.to_rgb().iter().map(|c| c.map(|v| v as f32)).collect();
+    let columns: Vec<_> = (0..fine.width).map(|x| between_texels((x as f32 + 0.5) / fine.width as f32, light.width, true)).collect();
+    let mut rgba = Vec::with_capacity(fine.rgbe.len());
+    for y in 0..fine.height {
+        let (y0, y1, ty) = between_texels((y as f32 + 0.5) / fine.height as f32, light.height, false);
+        for (x, &(x0, x1, tx)) in (0..).zip(&columns) {
+            let at = |x: usize, y: usize| small.get(y * light.width as usize + x).copied().unwrap_or_default();
+            let (a, b, c, d) = (at(x0, y0), at(x1, y0), at(x0, y1), at(x1, y1));
+            let full = fine.pixel_rgb(x, y);
+            for (k, full) in full.into_iter().enumerate() {
+                let mix = |a: [f32; 3], b: [f32; 3]| a[k] + (b[k] - a[k]) * tx;
+                let smooth = mix(a, b) + (mix(c, d) - mix(a, b)) * ty;
+                rgba.push(if smooth > 0.0 { detail_byte(full as f32 / smooth) } else { 128 });
+            }
+            rgba.push(255);
+        }
+    }
+    ImageRgba::new(fine.width, fine.height, rgba)
 }
 
 /// A filmic tone curve (the Narkowicz fit to the ACES reference transform): maps scene-linear

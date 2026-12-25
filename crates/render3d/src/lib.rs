@@ -33,6 +33,7 @@ pub mod sh;
 pub mod shader_registry;
 pub mod shadow;
 pub mod shadow_atlas;
+mod sky_map;
 pub(crate) mod texels;
 pub mod textures;
 pub mod types;

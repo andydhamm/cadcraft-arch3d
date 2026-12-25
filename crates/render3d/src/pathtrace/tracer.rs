@@ -218,8 +218,9 @@ impl PathTracer {
             }
         }
 
-        let MappedScene { gpu: mut gpu_scene, maps, edge: texture_edge, note: texture_note } =
-            MappedScene::build(gpu, scene, ground, opts.furnace, MapBudget::of(gpu));
+        let [images, sky] = MapBudget::of(gpu).shared(lighting.environment.is_some());
+        let MappedScene { gpu: mut gpu_scene, mut maps, edge: texture_edge, note: texture_note } =
+            MappedScene::build(gpu, scene, ground, opts.furnace, images);
         let mut material_flags = 0;
         if opts.furnace.is_none() {
             let names = super::scene_gpu::material_names(scene, ground);
@@ -320,6 +321,8 @@ impl PathTracer {
             frame.tex = gpu_scene.tex;
             frame.flags |= super::scene_gpu::FRAME_NORMAL_MAPS;
         }
+        let sky_note = maps.bind_sky(gpu, &mut frame, lighting.environment.as_deref(), sky);
+        let texture_note = [texture_note, sky_note].into_iter().flatten().reduce(|a, b| format!("{a}; {b}"));
         let env_visible = lighting.environment.as_ref().is_some_and(|e| e.visible && e.is_valid())
             && frame.flags & super::scene_gpu::FRAME_ENV != 0
             && frame.env[3] & 2 != 0;
@@ -912,8 +915,8 @@ fn frame_sun(frame: &mut GpuFrame, lighting: &Lighting) {
 
 /// Environment map: appends the baked radiance and CDFs to `aux` and records `env` (the radiance
 /// offset, width, height, then flags 1 plus 2 when visible),`env_aux` (marginal and conditional offsets),
-/// `env_params.x` (total weight) and `FRAME_ENV`, clearing `FRAME_SKY` (the map replaces the
-/// gradient). Does nothing without a usable environment or in the furnace.
+/// `env_params.x` (total weight) and `FRAME_ENV` ([`MapTextures::bind_sky`] fills the rest), clearing
+/// `FRAME_SKY` (the map replaces the gradient). Does nothing without a usable environment or in the furnace.
 pub(super) fn frame_environment(frame: &mut GpuFrame, aux: &mut Vec<f32>, lighting: &Lighting) {
     if frame.flags & FRAME_FURNACE != 0 {
         return;
@@ -1191,6 +1194,7 @@ impl SceneBuffers {
             wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(&self.maps.colour) },
             wgpu::BindGroupEntry { binding: 10, resource: wgpu::BindingResource::TextureView(&self.maps.data) },
             wgpu::BindGroupEntry { binding: 11, resource: wgpu::BindingResource::Sampler(&self.maps.sampler) },
+            wgpu::BindGroupEntry { binding: 12, resource: wgpu::BindingResource::TextureView(&self.maps.sky) },
         ]);
         d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some(label), layout, entries: &entries })
     }

@@ -127,7 +127,12 @@ fn kernel_bind_group_layout(device: &wgpu::Device, label: &str) -> wgpu::BindGro
         multisampled: false,
     };
     let sampler = wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering);
-    entries.extend([(9, array), (10, array), (11, sampler)].map(|(binding, ty)| wgpu::BindGroupLayoutEntry {
+    let sky = wgpu::BindingType::Texture {
+        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+        view_dimension: wgpu::TextureViewDimension::D2,
+        multisampled: false,
+    };
+    entries.extend([(9, array), (10, array), (11, sampler), (12, sky)].map(|(binding, ty)| wgpu::BindGroupLayoutEntry {
         binding,
         visibility: wgpu::ShaderStages::COMPUTE,
         ty,

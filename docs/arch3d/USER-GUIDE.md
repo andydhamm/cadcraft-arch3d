@@ -492,7 +492,11 @@ also override it with `{"sun": {"azimuth": 300, "elevation": -3}}`.
 
 `backdrop` selects the sky or HDRI that fills the background behind the model, and its intensity and rotation
 are part of the environment. `{"kind": "sky"}` gives the analytic clear sky that follows the sun (day, twilight from 0 to -6 degrees, night with a moon); `{"kind": "hdri", "item":
-"polyhaven:kloofendal-puresky", "rotation": 25, "horizon": 5}` uses the sample HDRI. `lightset` stores named
+"polyhaven:kloofendal-puresky", "rotation": 25, "horizon": 5}` uses the sample HDRI. A Radiance `.hdr` picture of up to
+8192 pixels may be given (`"file"` or a library item): the drawing keeps a map of 1024 pixels that lights the scene and
+the detail of up to 4096 pixels as an ordinary picture of a few MB, so the clouds behind the model are sharp in the 3D
+view and in the final render. Past the drawing's budget for pictures the detail is halved, and the reply says so.
+Set the backdrop again to give an older drawing the detail. `lightset` stores named
 lighting groups so a camera can say `"lightSet": "Evening"` while the same drawing keeps `"Day"` as its all-off
 reference; a render can also take a temporary `lightSet` without changing the model. For interior scenes, the
 same pattern applies to lineal strips: `lightfixture {"type": "LED strip", "under": [...]}` is a cabinet strip,

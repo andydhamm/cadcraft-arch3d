@@ -53,6 +53,44 @@ impl ImageRgbe {
     }
 }
 
+/// The [`super::ArchModel::image_files`] key of the fine detail of HDR image `image`.
+///
+/// The drawing holds an HDR image at up to 1024 x 512: what lights the scene. A larger source also
+/// leaves an ordinary picture that says how each of its pixels differs from the small image seen
+/// smoothly ([`detail_byte`]); together they are the source again, for a few MB.
+pub fn sky_detail_key(image: &str) -> String {
+    format!("{image}:hdr-detail")
+}
+
+/// The most a detail picture brightens or darkens the small image (stops).
+const DETAIL_STOPS: f32 = 4.0;
+
+/// The byte that stands for `ratio`, a pixel's light over the small image's there: 128 for 1, steps
+/// that are finest there, up to 4 stops either way.
+pub fn detail_byte(ratio: f32) -> u8 {
+    if !(ratio.is_finite() && ratio > 0.0) {
+        return if ratio > 0.0 { 255 } else { 1 };
+    }
+    let stops = (ratio.log2() / DETAIL_STOPS).clamp(-1.0, 1.0);
+    (128.0 + 127.0 * stops.abs().sqrt().copysign(stops)).round() as u8
+}
+
+/// The ratio [`detail_byte`] wrote as `byte`.
+pub fn detail_ratio(byte: u8) -> f32 {
+    let x = (f32::from(byte) - 128.0) / 127.0;
+    (DETAIL_STOPS * (x * x).copysign(x)).clamp(-DETAIL_STOPS, DETAIL_STOPS).exp2()
+}
+
+/// Where the texel centres of a map `n` wide lie around share `at` (0..1) of its width: the two texels
+/// (which wrap round or stop at the ends) and how far `at` is from the first to the second.
+pub fn between_texels(at: f32, n: u32, wrap: bool) -> (usize, usize, f32) {
+    let n = i64::from(n.max(1));
+    let x = at * n as f32 - 0.5;
+    let first = x.floor();
+    let index = |i: i64| if wrap { i.rem_euclid(n) } else { i.clamp(0, n - 1) } as usize;
+    (index(first as i64), index(first as i64 + 1), x - first)
+}
+
 /// Serde helper: the RGBE bytes as a lower-case hex string. Bad hex or an odd length reads as no bytes, which
 /// [`ImageRgbe::is_valid`] refuses.
 mod rgbe_hex {

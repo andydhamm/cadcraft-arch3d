@@ -12,6 +12,9 @@
 //! a layer here.
 
 use super::device::ComputeGpu;
+use super::scene_gpu::GpuFrame;
+use crate::environment::Environment;
+use crate::sky_map::SkyTexture;
 use crate::texels::{self, ArrayShape, Texel};
 use crate::types::{MaterialDef, Scene3d};
 use cadcraft_doc::arch::{Finish, ImageRgba};
@@ -47,6 +50,12 @@ impl MapBudget {
             max_layers: MAX_LAYERS.min(limits.max_texture_array_layers),
             max_bytes: MAX_BYTES,
         }
+    }
+
+    /// The shares of the material images and of a sky's picture: an eighth is the sky's when there is one.
+    pub fn shared(self, sky: bool) -> [Self; 2] {
+        let part = self.max_bytes / 8;
+        [MapBudget { max_bytes: self.max_bytes - if sky { part } else { 0 }, ..self }, MapBudget { max_bytes: part, ..self }]
     }
 
     /// The same budget with layers of at most `edge` texels.
@@ -311,6 +320,8 @@ pub struct MapTextures {
     pub colour: wgpu::TextureView,
     pub data: wgpu::TextureView,
     pub sampler: wgpu::Sampler,
+    /// The sky as it is seen (`sky_map`); one texel without one.
+    pub sky: wgpu::TextureView,
 }
 
 impl MapTextures {
@@ -331,7 +342,39 @@ impl MapTextures {
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
             ..Default::default()
         });
-        MapTextures { colour: texels::array_view(colour), data: texels::array_view(data), sampler }
+        let sky = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("pt no sky"),
+            size: wgpu::Extent3d::default(),
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        MapTextures { colour: texels::array_view(colour), data: texels::array_view(data), sampler, sky: sky.create_view(&Default::default()) }
+    }
+
+    /// Bind the picture of the sky `env` for the frame lit by it: within `budget`, halved while the
+    /// device has no room. Says when it is smaller than its source; without room for any the kernel
+    /// shows the table its light is sampled from.
+    pub fn bind_sky(&mut self, gpu: &ComputeGpu, frame: &mut GpuFrame, env: Option<&Environment>, budget: MapBudget) -> Option<String> {
+        let env = env.filter(|_| frame.flags & super::scene_gpu::FRAME_ENV != 0)?;
+        for less in 0..12 {
+            let memory = gpu.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+            let valid = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+            let made = SkyTexture::upload(&gpu.device, &gpu.queue, env, budget.max_bytes, less);
+            let failed = [futures::executor::block_on(valid.pop()), futures::executor::block_on(memory.pop())].into_iter().flatten().next();
+            let Some(sky) = made else { break };
+            if failed.is_none() {
+                frame.env_aux[2] = 1;
+                frame.env_params[1..].copy_from_slice(&[env.rotation_deg.to_radians(), env.horizon_deg.to_radians(), sky.scale * env.intensity]);
+                let note = sky.note(env);
+                self.sky = sky.view;
+                return note;
+            }
+        }
+        Some("the device has no memory for the sky's picture: it is drawn as the map that lights the scene".into())
     }
 
     /// The arrays of `plan`, whose edges shrink while the device has no room for them. `None` when

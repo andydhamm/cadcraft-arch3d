@@ -7,7 +7,7 @@
 //! `visible` means the environment also paints the picture background (a Sky/HDRI backdrop)
 //! as well as lighting; otherwise it is light only.
 
-use cadcraft_doc::arch::{ArchModel, Backdrop, Look};
+use cadcraft_doc::arch::{ArchModel, Backdrop, ImageFile, Look, sky_detail_key};
 use std::sync::Arc;
 
 /// An equirect environment map the path tracer importance-samples.
@@ -29,6 +29,9 @@ pub struct Environment {
     pub visible: bool,
     /// The environment is daylight (exposure treats it like a sun).
     pub daylight: bool,
+    /// How a finer source differs from the map ([`cadcraft_doc::arch::detail_ratio`]): what the sky
+    /// itself shows, not the light it gives.
+    pub detail: Option<ImageFile>,
     /// Fingerprint of the map (set by the producer; see `compute_key`).
     pub key: u64,
 }
@@ -123,6 +126,9 @@ impl Environment {
         push(self.horizon_deg.to_bits() as u64);
         push(u64::from(self.visible));
         push(u64::from(self.daylight));
+        if let Some(d) = &self.detail {
+            push(d.stamp());
+        }
         for c in &self.rgb {
             for v in c {
                 push(v.to_bits() as u64);
@@ -173,6 +179,7 @@ pub fn hdri_environment(model: &ArchModel, look: &Look) -> Option<Environment> {
         horizon_deg: *horizon as f32,
         visible: true,
         daylight: true,
+        detail: model.image_files.get(&sky_detail_key(image)).filter(|f| f.is_valid()).cloned(),
         key: 0,
     };
     e.key = e.compute_key();

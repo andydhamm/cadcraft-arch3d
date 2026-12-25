@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const MAX_IMAGE_FILES_BYTES: usize = 128 << 20;
 
 /// The sides pictures are reduced to, one after the other, until the drawing fits.
-const SIDES: [u32; 5] = [1024, 512, 256, 128, 64];
+const SIDES: [u32; 6] = [2048, 1024, 512, 256, 128, 64];
 
 /// Where a picture file is kept.
 #[derive(Clone)]
@@ -33,9 +33,23 @@ impl ArchModel {
         // A picture is kept under its item's id, and its maps under `id:<kind>`.
         let kept = |key: &str| {
             let maps_of = |id: &String| key.strip_prefix(id.as_str()).is_some_and(|rest| rest.is_empty() || rest.starts_with(':'));
-            named.contains(key) || shown.iter().any(maps_of)
+            named.contains(key) || shown.iter().any(maps_of) || self.is_sky(key)
         };
         let gone: Vec<String> = self.image_files.keys().filter(|k| !kept(k)).cloned().collect();
+        for key in gone {
+            self.image_files.remove(&key);
+        }
+    }
+
+    /// Whether `key` is the detail of an HDR image the drawing holds.
+    fn is_sky(&self, key: &str) -> bool {
+        self.hdr_images.keys().any(|id| super::sky_detail_key(id) == key)
+    }
+
+    /// Forget the detail pictures of HDR images that are gone.
+    pub(super) fn drop_unused_skies(&mut self) {
+        let end = super::sky_detail_key("");
+        let gone: Vec<String> = self.image_files.keys().filter(|k| k.ends_with(&end) && !self.is_sky(k)).cloned().collect();
         for key in gone {
             self.image_files.remove(&key);
         }
@@ -71,7 +85,7 @@ impl ArchModel {
         let count = touched.len();
         (count > 0).then(|| {
             let (before, held) = (before.div_ceil(1 << 20), held.div_ceil(1 << 20));
-            format!("{count} pictures of materials and furnishings were made smaller to keep the drawing's pictures at {held} MiB (they took {before} MiB)")
+            format!("{count} pictures of materials, furnishings and the sky were made smaller to keep the drawing's pictures at {held} MiB (they took {before} MiB)")
         })
     }
 

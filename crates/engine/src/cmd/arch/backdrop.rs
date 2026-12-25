@@ -2,9 +2,9 @@
 
 use std::path::Path;
 
-use cadcraft_arch::hdr::{display_image, read_hdr};
+use cadcraft_arch::hdr::{display_image, read_hdr, stored};
 use cadcraft_arch::library::ItemKind;
-use cadcraft_doc::arch::{Backdrop, MAX_HDR_BYTES, MAX_HDR_IMAGES, Projection};
+use cadcraft_doc::arch::{Backdrop, MAX_HDR_BYTES, MAX_HDR_IMAGES, MAX_IMAGE_FILES_BYTES, Projection, sky_detail_key};
 use serde_json::{Map, Value, json};
 
 use crate::{
@@ -20,7 +20,7 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("backdrop", "Backdrop", run_backdrop)
             .menu(&["Architecture", "Render", "Backdrop"])
-            .params("{kind?: colour|gradient|image|sky|none, colour?, top?, bottom?, item?, projection?: flat|equirect}")
+            .params("{kind?: colour|gradient|image|hdri|sky|none, colour?, top?, bottom?, item?, file? (hdri), projection?: flat|equirect, intensity?, rotation?, horizon?}")
             .interactive(|_| Ok(Box::new(BackdropM::default()))),
     ]
 }
@@ -275,13 +275,14 @@ fn run_backdrop(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
                 (None, None) => return Err(bad("backdrop", "one of `item` or `file` is required")),
             };
             let img = read_hdr(&bytes).map_err(|e| bad("backdrop", format!("`{key}`: {e}")))?;
-            if !img.is_valid() {
+            let (light, detail) = stored(&img);
+            if !light.is_valid() {
                 return Err(bad("backdrop", format!("`{key}` is not a valid HDR image")));
             }
             let intensity = intensity_param(obj)?.unwrap_or(1.0);
             let rotation = rotation_param(obj)?.unwrap_or(0.0);
             let horizon = horizon_param(obj, "horizon")?.unwrap_or(0.0);
-            hdr_image = Some((key.clone(), img.clone()));
+            hdr_image = Some((key.clone(), light, detail));
             image = Some((key.clone(), display_image(&img, 1024)));
             Some(Backdrop::Hdri { image: key, intensity, rotation, horizon })
         }
@@ -294,7 +295,9 @@ fn run_backdrop(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
     if let Some((id, img)) = image {
         d.arch.images.insert(id.clone(), img);
     }
-    if let Some((id, img)) = hdr_image {
+    if let Some((id, img, detail)) = hdr_image {
+        d.arch.image_files.remove(&sky_detail_key(&id));
+        d.arch.image_files.extend(detail.map(|file| (sky_detail_key(&id), file)));
         d.arch.hdr_images.insert(id, img);
     }
     d.arch.backdrop = new;
@@ -312,8 +315,13 @@ fn run_backdrop(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
         "image" | "hdri" | "sky" => d.arch.backdrop.as_ref().map_or(Value::Null, describe),
         _ => json!({"kind": "none"}),
     };
+    let note = d.arch.fit_images(MAX_IMAGE_FILES_BYTES);
     d.touch_arch();
-    Ok(json!({ "backdrop": reply }))
+    let mut out = json!({ "backdrop": reply });
+    if let Some(note) = note {
+        out["note"] = json!(note);
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -426,12 +434,43 @@ mod tests {
     }
 
     fn hdr_bytes() -> Vec<u8> {
-        let width = 4u32;
-        let height = 2u32;
+        hdr_of(4, 2)
+    }
+
+    fn hdr_of(width: u32, height: u32) -> Vec<u8> {
         let mut out = format!("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y {height} +X {width}\n").into_bytes();
         let pixel = [0x80, 0x80, 0x80, 0x80];
         out.extend(std::iter::repeat(pixel).take((width * height) as usize).flatten());
         out
+    }
+
+    /// A 4096 pixel sky is held as the small map that lights the scene and an ordinary picture of its
+    /// detail; both are saved, and go with the backdrop.
+    #[test]
+    fn a_large_hdri_keeps_its_detail_beside_the_small_map() {
+        let dir = crate::temp_dir::TempDir::new("hdri-detail");
+        let mut s = crate::library::testing::session(&dir);
+        let mut keep = |width: u32, name: &str| {
+            let file = dir.join(name);
+            std::fs::write(&file, hdr_of(width, width / 2)).unwrap();
+            s.execute("backdrop", &json!({"kind": "hdri", "file": file.to_string_lossy().to_string()})).unwrap();
+            s.doc().unwrap().arch.clone()
+        };
+        let arch = keep(4096, "sky.hdr");
+        assert_eq!((arch.hdr_images["sky"].width, arch.hdr_images["sky"].height), (1024, 512));
+        let detail = &arch.image_files[&sky_detail_key("sky")];
+        assert_eq!(detail.size, [4096, 2048]);
+        assert!(detail.decode().unwrap().rgba.chunks_exact(4).all(|p| p == [128, 128, 128, 255]), "an even sky has no detail");
+        // The same name with a small source: the old detail is not its.
+        let arch = keep(1024, "sky.hdr");
+        assert!(arch.image_files.is_empty() && arch.hdr_images["sky"].width == 1024);
+        keep(2048, "sky.hdr");
+        let doc = s.doc().unwrap();
+        let back = cadcraft_io::read_dxf(cadcraft_io::write_dxf(doc).as_bytes()).unwrap();
+        assert_eq!(back.arch.image_files, doc.arch.image_files);
+        assert_eq!(back.arch.image_files[&sky_detail_key("sky")].size, [2048, 1024]);
+        s.execute("backdrop", &json!({"kind": "sky"})).unwrap();
+        assert!(s.doc().unwrap().arch.image_files.is_empty());
     }
 
     #[test]
