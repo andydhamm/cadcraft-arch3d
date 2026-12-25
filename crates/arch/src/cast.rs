@@ -54,8 +54,11 @@ impl Plate {
             }
             for cell in one_hole_each(whole) {
                 for mut p in bend(&between_lines(cell.patch, &[], top)) {
-                    let inside =
-                        |c: &&Vec2| (0..12).all(|k| cadcraft_geom::point_in_polygon(&p.outline, Vec2::polar(**c, radius, f64::from(k) * 0.5236)));
+                    let inside = |c: &&Vec2| {
+                        (0..12).all(|k| {
+                            cadcraft_geom::point_in_polygon(&p.outline, Vec2::polar(**c, radius, f64::from(k) * std::f64::consts::FRAC_PI_6))
+                        })
+                    };
                     p.holes = cell.holes.iter().filter(inside).copied().collect();
                     out.push(p);
                 }
