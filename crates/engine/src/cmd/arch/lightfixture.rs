@@ -9,10 +9,12 @@ use cadcraft_arch::room::room_at;
 use cadcraft_doc::arch::{
     ArchId, CabinetKind, FixtureShape, IesProfile, LightFixture, LightKind, LightMount, MAX_AREA_SIDE, MAX_FIXTURE_GRID, MAX_IES_BYTES,
     MAX_LIGHT_FIXTURES, MAX_LUMENS_PER_METRE, MAX_STRIP_LENGTH, MAX_STRIP_POINTS, MIN_AREA_SIDE, StripFacing, handle_json, light_handle, light_label,
+    room_label,
 };
 use cadcraft_geom::{PolyVertex, Vec2};
 use serde_json::{Value, json};
 
+use super::parse_room_id;
 use crate::cmd::helpers::lwpoly;
 use crate::cmd::{CommandSpec, bad, point_req, str_param};
 use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
@@ -71,15 +73,6 @@ fn parse_light_id(label: &str) -> Option<ArchId> {
         .or_else(|| text.strip_prefix('l'))
         .or_else(|| text.strip_prefix('L'))
         .unwrap_or(text);
-    digits.parse::<u32>().ok().map(ArchId)
-}
-
-fn parse_room_id(label: &str) -> Option<ArchId> {
-    let text = label.trim();
-    if text.is_empty() {
-        return None;
-    }
-    let digits = text.strip_prefix('r').or_else(|| text.strip_prefix('R')).unwrap_or(text);
     digits.parse::<u32>().ok().map(ArchId)
 }
 
@@ -344,8 +337,9 @@ fn run_lightfixture(session: &mut Session, params: &Value) -> Result<Value> {
         return Ok(json!({ "lights": [light_label(id)], "handles": [handle] }));
     }
 
-    let room_label = str_param(params, "room").ok_or_else(|| bad("lightfixture", "`room` is required"))?;
-    let room_id = parse_room_id(room_label).ok_or_else(|| bad("lightfixture", format!("unknown room `{room_label}`")))?;
+    let room_raw = params.get("room").filter(|v| !v.is_null()).ok_or_else(|| bad("lightfixture", "`room` is required"))?;
+    let room_id = parse_room_id("lightfixture", room_raw)?;
+    let room_label = room_label(room_id);
     if !doc.arch.rooms.iter().any(|r| r.id == room_id) {
         return Err(bad("lightfixture", format!("unknown room `{room_label}`")));
     }
@@ -559,9 +553,9 @@ fn plan_under(doc: &cadcraft_doc::Drawing, value: &Value) -> Result<StripPlan> {
 /// facing out, hung `height` (default ceiling - 0.05).
 fn plan_room(doc: &cadcraft_doc::Drawing, params: &Value) -> Result<StripPlan> {
     let cmd = "lightfixture";
-    let label = str_param(params, "room").ok_or_else(|| bad(cmd, "`room` must be a room id"))?;
-    let room =
-        parse_room_id(label).and_then(|id| doc.arch.rooms.iter().find(|r| r.id == id)).ok_or_else(|| bad(cmd, format!("unknown room `{label}`")))?;
+    let id = parse_room_id(cmd, params.get("room").unwrap_or(&Value::Null))?;
+    let label = room_label(id);
+    let room = doc.arch.rooms.iter().find(|r| r.id == id).ok_or_else(|| bad(cmd, format!("unknown room `{}`", room_label(id))))?;
     let inset = finite_param(cmd, params, "inset")?.ok_or_else(|| bad(cmd, "`inset` is required with `room`"))?;
     if inset <= 0.0 {
         return Err(bad(cmd, format!("`inset` must be greater than 0 m; got {inset}")));

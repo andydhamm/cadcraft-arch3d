@@ -41,14 +41,13 @@
 //! thickness}]}` for create; `{"id": "r0", "name": ..., "type": ...,
 //! "interiorArea": n, "standardArea": n, "flatCeiling", "ceilingStack"}` for edit.
 
-use std::str::FromStr;
-
 use cadcraft_arch::ceiling::{flat_ceiling_z_with, reseat, seated_ceiling_items, stack, vault};
 use cadcraft_arch::poly::{ensure_ccw, is_simple, region_area, ring_area};
 use cadcraft_doc::arch::{ArchId, CeilingLayer, MAX_ROOMS, MIN_ROOM_AREA, Room, RoomType};
 use cadcraft_geom::Vec2;
 use serde_json::{Value, json};
 
+use super::parse_room_id;
 use crate::cmd::{CommandSpec, bad, distinct_points, points_param, size_param, str_param};
 use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
 use crate::{EngineError, Result, Session};
@@ -120,31 +119,6 @@ fn find_room_level(arch: &cadcraft_doc::arch::ArchModel, ref_val: &str) -> Resul
         return Ok(i);
     }
     Err(bad("room", format!("unknown level `{ref_val}`")))
-}
-
-/// Parse an id for the edit path: a string like `"r12"` (case-insensitive, the
-/// leading `r`/`R` is stripped) or a plain non-negative integer. Anything else
-/// (fractional, negative, non-finite, or not a number) is `None`.
-fn parse_room_id(v: &Value) -> Option<ArchId> {
-    let n64 = match v {
-        Value::Number(n) => {
-            let f = n.as_f64()?;
-            if !(f.is_finite() && f >= 0.0 && (f % 1.0) == 0.0 && f <= u32::MAX as f64) {
-                return None;
-            }
-            f as u64
-        }
-        Value::String(s) => {
-            let s = s.trim();
-            if s.is_empty() {
-                return None;
-            }
-            let digits = if s.starts_with('r') || s.starts_with('R') { &s[1..] } else { s };
-            u64::from_str(digits.trim()).ok()?
-        }
-        _ => return None,
-    };
-    u32::try_from(n64).ok().map(ArchId)
 }
 
 /// The lowerCamelCase key of a [`RoomType`], matching the JSON output names
@@ -301,7 +275,7 @@ fn run_room(s: &mut Session, p: &Value) -> Result<Value> {
     // revision is touched exactly once. ---
     if let Some(id_val) = p.get("id") {
         let label = id_val.to_string();
-        let id = parse_room_id(id_val).ok_or_else(|| bad("room", format!("no such room `{label}`")))?;
+        let id = parse_room_id("room", id_val)?;
         let name = str_param(p, "name").map(|t| t.to_string());
         let room_type = match str_param(p, "type") {
             None => None,
