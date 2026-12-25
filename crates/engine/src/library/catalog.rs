@@ -1567,6 +1567,32 @@ mod tests {
     }
 
     #[test]
+    fn install_copies_the_maps_of_a_scanned_material() {
+        crate::library::testing::install_io();
+        let dir = crate::temp_dir::TempDir::new("library-install-maps");
+        let catalog = dir.join("catalog");
+        std::fs::create_dir_all(catalog.join("maps")).unwrap();
+        for (file, value) in [("oak.png", 200u8), ("maps/rough.png", 90), ("maps/height.png", 30)] {
+            std::fs::write(catalog.join(file), cadcraft_io::png::encode_rgba8(8, 8, &[value; 8 * 8 * 4]).unwrap()).unwrap();
+        }
+        let item = |id: &str, maps: Value| json!({"id": id, "name": id, "category": "Materials", "folder": "Images", "file": "oak.png", "maps": maps, "source": "me", "licence": "CC0-1.0"});
+        let items = json!([
+            item("x:oak", json!({"roughnessMap": "maps/rough.png", "heightMap": "maps/height.png", "grainUp": true})),
+            item("x:gone", json!({"metalnessMap": "maps/none.png"})),
+            item("x:out", json!({"occlusionMap": "../oak.png"})),
+            item("x:type", json!({"normalMap": "maps/oak.tga"})),
+        ]);
+        std::fs::write(catalog.join("catalog.json"), serde_json::to_vec(&json!({"version": 1, "items": items})).unwrap()).unwrap();
+        let mut lib = crate::library::Library::with_user_dir(Some(dir.to_path_buf()));
+        let done = lib.install(&catalog).unwrap();
+        assert_eq!((done.items, done.skipped.len()), (1, 3));
+        let (files, maps) = lib.material_files("x:oak", [1.0, 0.5]).unwrap();
+        let keys: Vec<&str> = files.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(keys, ["x:oak", "x:oak:roughness", "x:oak:height", "x:oak:normal"]);
+        assert!(maps.grain_up && maps.roughness_map.as_deref() == Some("x:oak:roughness") && maps.metalness_map.is_none());
+    }
+
+    #[test]
     fn entry_record_rejects_hostile_normal_map() {
         let base = json!({"id": "a", "name": "A", "category": "Materials", "licence": "CC0-1.0", "source": "me", "file": "a.png"});
         // Empty normal map.
