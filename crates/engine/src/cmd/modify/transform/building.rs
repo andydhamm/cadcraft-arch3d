@@ -572,7 +572,7 @@ mod tests {
             let mut s = Session::new();
             run(&mut s, "wall", json!({ "points": [[0, 0], [6, 0], [6, 5], [0, 5]], "closed": true, "thickness": 0.2 }));
             run(&mut s, "roomdetect", json!({}));
-            run(&mut s, "tray", json!({ "polygon": [[1, 1], [5, 1], [5, 4], [1, 4]], "depth": 0.2 }));
+            run(&mut s, "tray", json!({ "polygon": [[1, 1], [5, 1], [5, 4], [1, 4], [1, 1]], "depth": 0.2 }));
             run(&mut s, "lightfixture", json!({ "path": [[1, 1], [5, 1], [5, 4], [1, 4]], "closed": true, "facing": "out" }));
             s.doc_mut().unwrap().arch.lights[0].tray = Some(ArchId(0));
             let was = arch(&s);
@@ -644,8 +644,9 @@ mod tests {
     #[test]
     fn a_soffit_over_cabinets_goes_only_with_them_and_turns_with_them() {
         let mut s = Session::new();
-        run(&mut s, "wall", json!({ "points": [[0, 0], [0, 5]], "thickness": 0.2 }));
-        run(&mut s, "cabinet", json!({ "kind": "wall", "wall": "w0", "offset": 2.0, "width": 0.9 }));
+        run(&mut s, "wall", json!({ "points": [[0, 0], [6, 0], [6, 5], [0, 5]], "closed": true, "thickness": 0.2 }));
+        run(&mut s, "roomdetect", json!({}));
+        run(&mut s, "cabinet", json!({ "kind": "wall", "wall": "w1", "offset": 2.0, "width": 0.9 }));
         run(&mut s, "soffit", json!({ "over": ["cb0"] }));
         let was = arch(&s);
         let sf = handle("soffit", 0);
@@ -655,7 +656,7 @@ mod tests {
             assert_eq!(arch(&s), was, "{cmd}");
         }
         let ring = |m: &ArchModel| cadcraft_arch::ceiling::soffit::soffit_ring(m, &m.soffits[0]).expect("an outline");
-        let all = json!([handle("wall", 0), handle("cabinet", 0), sf]);
+        let all = json!([handle("wall", 0), handle("wall", 1), handle("wall", 2), handle("wall", 3), handle("cabinet", 0), sf]);
         for angle in [180.0, 90.0, 90.0, 37.0] {
             let before = arch(&s);
             run(&mut s, "rotate", json!({ "handles": all, "base": [0, 0], "angle": angle }));
