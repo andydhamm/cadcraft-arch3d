@@ -47,7 +47,13 @@ fn opening_extra_part(m: &str) -> Option<&'static str> {
 /// Performs a case-insensitive substring match against a fixed priority
 /// list. Unrecognised materials map to `"wall"`.
 pub fn part_of(mesh: &Mesh) -> &'static str {
-    let m = mesh.material.to_lowercase();
+    let mut m = mesh.material.to_lowercase();
+    // The material after a part's name could hold any word.
+    if ["window-", "door-", "garage-", "wall-cast", "wall-trim-", "wainscot-"].iter().any(|p| m.starts_with(p))
+        && let Some(end) = m.find(':')
+    {
+        m.truncate(end);
+    }
     // Phase 14 first: a symbol key or a surface key could hold any word.
     if m.starts_with("sym:") {
         return "furnishing";

@@ -51,13 +51,30 @@ pub struct WallTrim {
     /// A board across the wall, its foot `belt_at` above the wall's.
     pub belt: f64,
     pub belt_at: f64,
+    /// How much further the belt stands out than the other boards, as the edge of a floor slab does (m).
+    #[serde(skip_serializing_if = "super::is_zero_f64")]
+    pub belt_projection: f64,
+    /// The belt's own material, when it is not that of the boards.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub belt_material: Option<String>,
     pub material: Option<String>,
     pub base: Option<WallBase>,
 }
 
 impl Default for WallTrim {
     fn default() -> Self {
-        WallTrim { thickness: 0.025, corner: 0.0, frieze: 0.0, water_table: 0.0, belt: 0.0, belt_at: 0.0, material: None, base: None }
+        WallTrim {
+            thickness: 0.025,
+            corner: 0.0,
+            frieze: 0.0,
+            water_table: 0.0,
+            belt: 0.0,
+            belt_at: 0.0,
+            belt_projection: 0.0,
+            belt_material: None,
+            material: None,
+            base: None,
+        }
     }
 }
 
@@ -73,6 +90,7 @@ impl WallTrim {
             within(name, v, 0.0, MAX_BOARD)?;
         }
         within("beltAt", self.belt_at, 0.0, 100.0)?;
+        within("beltProjection", self.belt_projection, 0.0, 3.0)?;
         if let Some(b) = &self.base {
             within("baseHeight", b.height, 0.02, 20.0)?;
             within("baseThickness", b.thickness, 0.002, MAX_PROUD)?;
@@ -83,6 +101,69 @@ impl WallTrim {
             }
         }
         Ok(())
+    }
+}
+
+/// What the form of a cast concrete wall was made of.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CastForm {
+    /// Smooth sheets.
+    #[default]
+    Smooth,
+    /// Level boards, each leaving its mark.
+    Boards,
+}
+
+/// A wall of cast concrete: its faces show the panels of the form, their joints and the tie holes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CastFace {
+    pub form: CastForm,
+    /// The faces of the wall that show it.
+    pub sides: OpeningSides,
+    /// Height of a form board (m).
+    pub board: f64,
+    /// The size a panel comes near (m).
+    pub panel_width: f64,
+    pub panel_height: f64,
+    /// Width of the joints between the panels, and their depth, which is the ties' too (m).
+    pub joint: f64,
+    pub depth: f64,
+    /// Distance between tie holes (m); 0 for none.
+    pub tie_spacing: f64,
+    pub tie_diameter: f64,
+    pub material: Option<String>,
+}
+
+impl Default for CastFace {
+    fn default() -> Self {
+        CastFace {
+            form: CastForm::Smooth,
+            sides: OpeningSides::BOTH,
+            board: 0.14,
+            panel_width: 2.4,
+            panel_height: 1.2,
+            joint: 0.01,
+            depth: 0.012,
+            tie_spacing: 0.6,
+            tie_diameter: 0.03,
+            material: None,
+        }
+    }
+}
+
+impl CastFace {
+    pub fn check(&self) -> Result<(), String> {
+        within("board", self.board, 0.05, 1.0)?;
+        within("panelWidth", self.panel_width, 0.3, 12.0)?;
+        within("panelHeight", self.panel_height, 0.3, 12.0)?;
+        within("joint", self.joint, 0.0, 0.05)?;
+        within("depth", self.depth, 0.003, 0.05)?;
+        if self.tie_spacing != 0.0 {
+            within("tieSpacing", self.tie_spacing, 0.2, 5.0)?;
+        }
+        within("tieDiameter", self.tie_diameter, 0.005, 0.1)
     }
 }
 

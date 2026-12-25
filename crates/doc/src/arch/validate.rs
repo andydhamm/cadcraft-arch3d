@@ -72,6 +72,10 @@ impl ArchModel {
                 w.trim = None;
                 drop(super::wall_label(w.id), "trim", e);
             }
+            if let Some(Err(e)) = w.cast.as_ref().map(super::CastFace::check) {
+                w.cast = None;
+                drop(super::wall_label(w.id), "concrete face", e);
+            }
         }
         for o in &mut self.openings {
             if let Some(Err(e)) = o.trim.as_ref().map(OpeningTrim::check) {

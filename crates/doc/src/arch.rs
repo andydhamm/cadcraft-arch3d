@@ -571,6 +571,9 @@ pub struct Wall {
     /// The boards on its outside and the base below them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trim: Option<WallTrim>,
+    /// The marks of its form on a cast concrete wall.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cast: Option<CastFace>,
 }
 
 /// A split wall: a lower wall section with a glass or solid upper section.
@@ -633,6 +636,7 @@ impl Wall {
             split: None,
             curve: None,
             trim: None,
+            cast: None,
         }
     }
 
@@ -707,6 +711,7 @@ impl Default for Wall {
             split: None,
             curve: None,
             trim: None,
+            cast: None,
         }
     }
 }
@@ -918,6 +923,9 @@ pub struct Opening {
     /// The boards round it, in place of the plain casing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trim: Option<OpeningTrim>,
+    /// The material key of its frame, sashes, bars and leaf rails, if not the default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame_material: Option<String>,
 }
 
 impl Default for Opening {
@@ -960,6 +968,7 @@ impl Default for Opening {
             window_type: None,
             label: None,
             trim: None,
+            frame_material: None,
         }
     }
 }
@@ -1019,6 +1028,7 @@ impl Opening {
             window_type: None,
             label: None,
             trim: None,
+            frame_material: None,
         }
     }
 }

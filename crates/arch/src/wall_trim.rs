@@ -132,7 +132,7 @@ fn bands(model: &ArchModel, s: &Stretch) -> Option<(Vec<Band>, (f64, f64))> {
     }
     let belt = foot + t.belt_at;
     if t.belt > 0.0 && belt >= low - 1e-9 && belt + t.belt <= high + 1e-9 {
-        out.push(("belt", belt, belt + t.belt, t.thickness));
+        out.push(("belt", belt, belt + t.belt, t.thickness + t.belt_projection));
     }
     Some((out, (low, high)))
 }
@@ -165,10 +165,11 @@ fn boards_of(model: &ArchModel, s: &Stretch, all: &[Stretch]) -> Vec<Board> {
         let (part, z0, z1, thick) = *band;
         let meets = |k: usize| others.get(k).and_then(Option::as_ref).is_some_and(|o| o.iter().any(|b| same(b, band)));
         let f = Face { mitre: [0, 1].map(|k| if meets(k) { mitre_to(k).unwrap_or(0.0) } else { 0.0 }), ..face };
-        let inset = |k: usize| if part == "belt" && has_corner(k) { corner } else { 0.0 };
+        let inset = |k: usize| if part == "belt" && s.trim.belt_projection == 0.0 && has_corner(k) { corner } else { 0.0 };
         let material = match (part, &s.trim.base) {
             ("base", Some(b)) => &b.material,
             ("cap", Some(b)) => &b.cap_material,
+            ("belt", _) if s.trim.belt_material.is_some() => &s.trim.belt_material,
             _ => &s.trim.material,
         };
         for r in Patch::new(inset(0), len - inset(1), z0, z1).minus(&holes) {

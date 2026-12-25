@@ -31,6 +31,7 @@ pub mod casework_mark;
 pub mod casework_molding;
 pub mod casework_shelves;
 pub mod casework_symbol;
+pub mod cast;
 pub mod ceiling;
 pub mod connections;
 pub mod countertop;

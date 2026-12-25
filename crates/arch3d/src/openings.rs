@@ -643,6 +643,17 @@ pub fn opening_meshes_with(walls: &BTreeMap<ArchId, &Wall>, o: &Opening, span: O
     // boxes overlap, so merging them would break the probe's crossing parity.
     ordered.extend(crate::door_hardware::hardware_meshes(wall, o, base));
 
+    // A frame in a material of its own carries it in the names of its parts.
+    if o.frame_material.is_some() {
+        for m in &mut ordered {
+            let rest = m.material.split_once('-').map_or("", |(_, r)| r);
+            if ["frame", "sash", "mullion", "grille"].iter().any(|p| rest.starts_with(p)) {
+                m.material = crate::boards::named(&m.material, o.frame_material.as_deref());
+                *m = crate::uv::face_uvs(m, [1.0, 1.0]);
+            }
+        }
+    }
+
     // Keep every consumer on the same finite component set. Full and incremental scene builds
     // filter after construction, but direct mesh producers (views, probes and save catch-up) must
     // not see a partial opening whose hostile or overflowing sash box was silently kept.

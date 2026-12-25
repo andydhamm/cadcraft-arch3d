@@ -15,6 +15,7 @@ pub mod cabinet_parts;
 pub mod calibrate;
 pub mod camera;
 pub mod casework;
+pub(crate) mod cast;
 pub(crate) mod ceiling;
 pub mod countertop;
 pub(crate) mod deck_frame;

@@ -163,7 +163,7 @@ fn push_quad(mesh: &mut Mesh, c: [[f64; 3]; 4]) {
 }
 
 /// What the names of the parts with materials of their own start with.
-const OURS: [&str; 9] = ["column", "girder", "frame-", "wall-trim", "wainscot", "ceiling-beam", "window-trim", "door-trim", "garage-trim"];
+const OURS: [&str; 10] = ["column", "girder", "frame-", "wall-cast", "window-", "door-", "garage-", "wall-trim", "wainscot", "ceiling-beam"];
 
 /// The look of a part with no material of its own; `None` for the timber parts, which the renderers
 /// know by name.
@@ -172,6 +172,8 @@ fn plain_def(base: &str) -> Option<MaterialDef> {
         "column-pier" | "wall-trim-base" => ([0.32, 0.29, 0.26, 1.0], 0.9),
         "column-cap" | "wall-trim-cap" => ([0.5, 0.49, 0.46, 1.0], 0.9),
         b if b.starts_with("column") || b.starts_with("girder") => return None,
+        // A door's or a window's own parts keep the looks the renderers give them by name.
+        b if ["window-", "door-", "garage-"].iter().any(|p| b.starts_with(p)) && !b.contains("-trim-") => return None,
         b if b.starts_with("frame-") => ([0.62, 0.42, 0.22, 1.0], 0.7),
         b if b.starts_with("ceiling-beam") => ([0.46, 0.26, 0.12, 1.0], 0.6),
         _ => ([0.84, 0.83, 0.79, 1.0], 0.5),

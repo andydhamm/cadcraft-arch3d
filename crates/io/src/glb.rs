@@ -247,7 +247,10 @@ pub(crate) fn board_name(material: &str, object: cadcraft_doc::ArchId) -> Option
     if let Some(rest) = part.strip_prefix("ceiling-beam") {
         return Some(format!("ceiling-r{}-beam{rest}", object.0));
     }
-    let of_opening = ["window-trim-", "door-trim-", "garage-trim-"].iter().any(|p| part.starts_with(p));
+    if part == "wall-cast" {
+        return Some(format!("wall-w{}-cast", object.0));
+    }
+    let of_opening = ["window-", "door-", "garage-"].iter().any(|p| part.starts_with(p));
     of_opening.then(|| format!("{part}-o{}", object.0))
 }
 

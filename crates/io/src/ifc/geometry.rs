@@ -55,7 +55,7 @@ pub(crate) fn kind_of(material: &str) -> &'static str {
         m if m.starts_with("frame-joist") || m.starts_with("frame-rim") => "floorframe",
         m if ["frame-rafter", "frame-ridge", "frame-hip", "frame-valley", "frame-purlin"].iter().any(|p| m.starts_with(p)) => "roofframe",
         m if m.starts_with("frame-") => "wallframe",
-        m if m.starts_with("wall-trim-") => "walltrim",
+        m if m.starts_with("wall-trim-") || m.starts_with("wall-cast") => "walltrim",
         m if m.starts_with("wainscot-") => "wainscot",
         m if m.starts_with("ceiling-beam") => "ceilingbeam",
         "molding-line" => "moldingline",

@@ -470,6 +470,8 @@ pub(crate) struct WallIn {
     pub(crate) floor: wall_drop::WallFloor,
     /// How its framing is laid out, when that shows in place of the wall.
     pub(crate) frame: Option<cadcraft_arch::frame::WallFrame>,
+    /// The panels of a cast concrete wall.
+    pub(crate) cast: Option<cadcraft_arch::cast::CastWall>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -796,11 +798,15 @@ impl Sections {
                     flight_cuts: Vec::new(),
                     floor: wall_drop::WallFloor::default(),
                     frame: cadcraft_arch::frame::WallFrame::of(model, wall),
+                    cast: None,
                 };
                 if let Some((base, top)) = span {
                     input.flight_cuts = cadcraft_arch::flight_cut::flight_cuts(model, wall);
                     input.flight_cuts.extend(floor::sunken_cuts(model, wall));
                     input.shape = shape_by_id.get(&wall.id).and_then(|&i| shapes.get(i)).cloned();
+                    if wall.cast.is_some() && input.frame.is_none() {
+                        input.cast = input.shape.as_ref().and_then(|s| cadcraft_arch::cast::cast_wall(model, wall, s));
+                    }
                     input.openings = hosted.get(&wall.id).cloned().unwrap_or_default();
                     input.floor = wall_drop::wall_floor(model, wall, &mut input.openings);
                     input.clip = find_roof_clip(model, wall);
@@ -835,7 +841,11 @@ impl Sections {
             if let Some(rise) = &i.rise {
                 out.extend(crate::wall_rise::rise_meshes(&i.wall, rise));
             }
-            painted(model, out)
+            let mut out = painted(model, out);
+            if let (Some(cast), Some(span)) = (&i.cast, i.span) {
+                out.extend(crate::cast::meshes(i.wall.id, span.0, cast));
+            }
+            out
         });
 
         let opening_items = model
