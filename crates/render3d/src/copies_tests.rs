@@ -238,7 +238,7 @@ mod path {
         use crate::pathtrace::scene_gpu::{GpuTri, build_fitting};
         let mut scene = garden(60);
         let size = std::mem::size_of::<GpuTri>() as u64;
-        // Room for 200 triangles and the plan's own: one bush of 136 fits, two do not.
+        // Room for 200 triangles: one bush of 136 fits, two do not.
         let limits = wgpu::Limits { max_storage_buffer_binding_size: 200 * size, ..Default::default() };
         let build = |scene: &Scene3d| build_fitting(scene, false, None, &MapPlan::default(), &Copies::of(scene, 1), &limits);
         let one = build(&scene).unwrap();
@@ -249,7 +249,8 @@ mod path {
         }
         let why = build(&scene).unwrap_err();
         assert!(why.starts_with("the scene is too big") && why.contains("triangles take"), "{why}");
-        assert!(why.contains("10 x Bush (272 triangles, held once for their copies)"), "{why}");
+        // 272 triangles, among which the panes count as openings.
+        assert!(why.contains("take 17,408 bytes") && why.contains("10 x Bush (152 triangles, held once for their copies)"), "{why}");
         let all = build_with(&scene, false, None, &MapPlan::default(), &Copies::of(&scene, 1));
         assert_eq!((all.tris.len(), all.shared.len()), (272, 2));
     }
