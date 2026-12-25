@@ -1,0 +1,300 @@
+//! Deleting architectural objects: `wall.delete`, `opening.delete`, `room.delete`, `roof.delete`,
+//! `stair.delete`, `railing.delete` and `plant.delete`, and what ERASE and the Delete key do to a
+//! selected object of any kind.
+
+use std::collections::HashSet;
+
+use cadcraft_arch::ceiling::{reseat, seated_ceiling_items};
+use cadcraft_doc::arch::{ArchId, ArchModel, arch_object, backsplash_label, electrical_label, opening_label};
+use cadcraft_doc::{Drawing, Handle};
+use serde_json::{Value, json};
+
+use super::roofauto::refresh_auto_roofs;
+use crate::cmd::{CommandSpec, bad, distinct, find_command};
+use crate::{Result, Session};
+
+/// The object `cmd` (`wall.delete`) names: `id` as a label or a number, else the one selected
+/// object of its kind. Errors when the drawing has no such object, or its layer is locked.
+fn named(s: &Session, cmd: &str, prefix: &str, p: &Value) -> Result<ArchId> {
+    let kind = cmd.split('.').next().unwrap_or(cmd);
+    let id = match p.get("id").filter(|v| !v.is_null()) {
+        Some(v) => {
+            let text = v.as_str().map_or_else(|| v.to_string(), |t| t.trim().to_ascii_lowercase());
+            let digits = text.strip_prefix(prefix).unwrap_or(&text);
+            digits.parse().map(ArchId).map_err(|_| bad(cmd, format!("unknown {kind} {v}: give a label such as \"{prefix}0\"")))?
+        }
+        None => {
+            let mut found = s.selection().into_iter().filter_map(arch_object).filter(|o| o.kind == kind);
+            match (found.next(), found.next()) {
+                (Some(o), None) => o.id,
+                _ => return Err(bad(cmd, format!("select one {kind}, or give its `id` (\"{prefix}0\")"))),
+            }
+        }
+    };
+    let d = s.doc()?;
+    let layer = d.arch.object_layer(kind, id).ok_or_else(|| bad(cmd, format!("unknown {kind} `{prefix}{}`", id.0)))?;
+    if locked(d, layer) {
+        return Err(bad(cmd, format!("layer {layer} is locked")));
+    }
+    Ok(id)
+}
+
+fn locked(d: &Drawing, layer: &str) -> bool {
+    d.layer(layer).is_some_and(|l| l.locked)
+}
+
+/// Change the model with `f`, keeping what hangs from a ceiling on it.
+fn with_ceilings<T>(s: &mut Session, f: impl FnOnce(&mut Drawing) -> T) -> Result<T> {
+    let d = s.doc_mut()?;
+    let levels: Vec<u32> = d.arch.levels.iter().map(|l| l.index).collect();
+    let seated: Vec<ArchId> = levels.iter().flat_map(|l| seated_ceiling_items(&d.arch, *l)).collect();
+    let out = f(d);
+    reseat(&mut d.arch, &seated);
+    d.touch_arch();
+    Ok(out)
+}
+
+/// The walls round the outline of a building, on each level with an automatic roof.
+fn outlines(m: &ArchModel) -> Vec<(u32, HashSet<ArchId>)> {
+    let auto = m.roofs.iter().filter(|r| !r.manual && !r.hand_edited).map(|r| r.level);
+    auto.map(|l| (l, cadcraft_arch::roof::level_footprint(m, l).into_iter().flat_map(|f| f.edges).map(|e| e.wall).collect())).collect()
+}
+
+/// Delete `ids` and what is on them. An automatic roof follows when every outline it covers is
+/// whole or gone; one with a wall missing keeps its roof, which the next wall drawn there rebuilds.
+fn delete_walls(s: &mut Session, ids: &[ArchId]) -> Result<Value> {
+    let gone = with_ceilings(s, |d| {
+        let before = outlines(&d.arch);
+        let gone = d.arch.remove_walls(ids);
+        let round = |sets: &[(u32, HashSet<ArchId>)]| sets.iter().any(|(_, w)| ids.iter().any(|id| w.contains(id)));
+        let after = outlines(&d.arch);
+        let whole = before.iter().zip(&after).all(|((_, was), (_, is))| was.iter().all(|w| ids.contains(w) || is.contains(w)));
+        if round(&before) && whole {
+            refresh_auto_roofs(d);
+        }
+        gone
+    })?;
+    let list = |ids: &[ArchId], label: fn(ArchId) -> String| ids.iter().map(|id| label(*id)).collect::<Vec<_>>();
+    Ok(json!({
+        "openings": list(&gone.openings, opening_label),
+        "electrical": list(&gone.electrical, electrical_label),
+        "backsplashes": list(&gone.backsplashes, backsplash_label),
+    }))
+}
+
+fn run_wall_delete(s: &mut Session, p: &Value) -> Result<Value> {
+    let id = named(s, "wall.delete", "w", p)?;
+    let mut reply = delete_walls(s, &[id])?;
+    reply["deleted"] = json!(cadcraft_doc::wall_label(id));
+    Ok(reply)
+}
+
+/// The run function of a delete command that takes one object out of the model.
+macro_rules! run_delete {
+    ($name:ident, $cmd:literal, $prefix:literal, $remove:expr) => {
+        fn $name(s: &mut Session, p: &Value) -> Result<Value> {
+            let id = named(s, $cmd, $prefix, p)?;
+            with_ceilings(s, |d| $remove(&mut d.arch, id))?;
+            Ok(json!({ "deleted": format!("{}{}", $prefix, id.0) }))
+        }
+    };
+}
+
+run_delete!(run_opening_delete, "opening.delete", "o", ArchModel::remove_opening);
+run_delete!(run_room_delete, "room.delete", "r", ArchModel::remove_room);
+run_delete!(run_roof_delete, "roof.delete", "r", ArchModel::remove_roof);
+run_delete!(run_stair_delete, "stair.delete", "s", ArchModel::remove_stair);
+run_delete!(run_railing_delete, "railing.delete", "ra", ArchModel::remove_railing);
+run_delete!(run_plant_delete, "plant.delete", "pl", |m: &mut ArchModel, id| m.plants.retain(|x| x.id != id));
+
+/// Delete the architectural objects among `hs`, each through its kind's own delete command, and
+/// return how many went. Handles of anything else, and objects on a locked layer, are left alone.
+pub(crate) fn erase(s: &mut Session, hs: &[Handle]) -> Result<usize> {
+    let d = s.doc()?;
+    let mut found: Vec<_> = distinct(hs.iter().copied()).into_iter().filter_map(arch_object).collect();
+    found.retain(|o| d.arch.object_layer(o.kind, o.id).is_some_and(|layer| !locked(d, layer)));
+    // Walls go together: a roof is rebuilt once, from the walls that are left.
+    let walls: Vec<ArchId> = found.iter().filter(|o| o.kind == "wall").map(|o| o.id).collect();
+    if !walls.is_empty() {
+        delete_walls(s, &walls)?;
+    }
+    for o in &found {
+        // Gone already when it was on something deleted before it.
+        if s.doc()?.arch.object_layer(o.kind, o.id).is_none() {
+            continue;
+        }
+        let (cmd, params) = match o.kind {
+            "terrain.modifier" => ("terrain.modify".to_string(), json!({ "delete": o.label })),
+            kind => (format!("{kind}.delete"), json!({ "id": o.label })),
+        };
+        let spec = find_command(&cmd).ok_or_else(|| bad("erase", format!("{cmd} is not a command")))?;
+        (spec.run)(s, &params)?;
+    }
+    if !found.is_empty() {
+        s.doc_mut()?.touch_arch();
+    }
+    Ok(found.len())
+}
+
+pub fn specs() -> Vec<CommandSpec> {
+    vec![
+        CommandSpec::new("wall.delete", "Delete Wall", run_wall_delete)
+            .menu(&["Architecture", "Walls", "Delete Wall"])
+            .params("{id?: \"w0\"} (default: the selected wall; its openings and electrical devices go with it)"),
+        CommandSpec::new("opening.delete", "Delete Opening", run_opening_delete)
+            .menu(&["Architecture", "Doors and Windows", "Delete Opening"])
+            .params("{id?: \"o0\"} (default: the selected opening)"),
+        CommandSpec::new("room.delete", "Delete Room", run_room_delete)
+            .menu(&["Architecture", "Rooms and Levels", "Delete Room"])
+            .params("{id?: \"r0\"} (default: the selected room or deck)"),
+        CommandSpec::new("roof.delete", "Delete Roof", run_roof_delete)
+            .menu(&["Architecture", "Roof and Ceilings", "Roof", "Delete Roof"])
+            .params("{id?: \"r0\"} (default: the selected roof)"),
+        CommandSpec::new("stair.delete", "Delete Stair", run_stair_delete)
+            .menu(&["Architecture", "Stairs and Railings", "Delete Stair"])
+            .params("{id?: \"s0\"} (default: the selected stair; its railings and well go with it)"),
+        CommandSpec::new("railing.delete", "Delete Railing", run_railing_delete)
+            .menu(&["Architecture", "Stairs and Railings", "Delete Railing"])
+            .params("{id?: \"ra0\"} (default: the selected railing)"),
+        CommandSpec::new("plant.delete", "Delete Plant", run_plant_delete)
+            .menu(&["Architecture", "Site and Terrain", "Delete Plant"])
+            .params("{id?: \"pl0\"} (default: the selected plant)"),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::panic)]
+
+    use cadcraft_doc::arch::{arch_handle, handle_json, opening_handle, roof_handle, room_handle, stair_handle, terrain_handle};
+
+    use super::*;
+
+    fn run(s: &mut Session, cmd: &str, p: Value) -> Value {
+        s.execute(cmd, &p).unwrap_or_else(|e| panic!("{cmd} {p}: {e}"))
+    }
+
+    fn arch(s: &Session) -> ArchModel {
+        s.doc().unwrap().arch.clone()
+    }
+
+    fn rect(s: &mut Session, x: f64, w: f64) {
+        run(s, "wall", json!({ "points": [[x, 0], [x + w, 0], [x + w, 8], [x, 8]], "closed": true, "thickness": 0.2, "exterior": true }));
+    }
+
+    /// A 10 by 8 house: walls w0-w3, w4 across it with a door, an outlet and a switch, a window in w0.
+    fn house() -> Session {
+        let mut s = Session::new();
+        rect(&mut s, 0.0, 10.0);
+        run(&mut s, "wall", json!({ "points": [[5, 0], [5, 8]], "thickness": 0.1 }));
+        run(&mut s, "door", json!({ "wall": "w4", "offset": 4.0, "width": 0.9 }));
+        run(&mut s, "window", json!({ "wall": "w0", "offset": 2.0, "width": 1.0, "height": 1.2 }));
+        run(&mut s, "roomdetect", json!({}));
+        run(&mut s, "outlet", json!({ "kind": "duplex", "wall": "w4", "offset": 1.0, "side": "left" }));
+        run(&mut s, "roofauto", json!({}));
+        s
+    }
+
+    #[test]
+    fn a_wall_goes_with_what_is_on_it_and_comes_back_with_undo() {
+        let mut s = house();
+        let was = arch(&s);
+        assert_eq!((was.walls.len(), was.openings.len(), was.electrical.len()), (5, 2, 1));
+        let r = run(&mut s, "wall.delete", json!({ "id": "w4" }));
+        assert_eq!(r, json!({ "deleted": "w4", "openings": ["o0"], "electrical": ["el0"], "backsplashes": [] }));
+        let mut now = arch(&s);
+        assert_eq!((now.walls.len(), now.openings.len(), now.electrical.len()), (4, 1, 0));
+        assert_eq!(now.validate(), Vec::<String>::new());
+        assert_eq!(now.roofs, was.roofs, "an inside wall carries no roof");
+        run(&mut s, "undo", json!({}));
+        assert_eq!(arch(&s), was, "one undo step");
+    }
+
+    #[test]
+    fn erase_and_the_delete_key_take_every_kind() {
+        for key in [false, true] {
+            let mut s = house();
+            run(&mut s, "post", json!({ "at": [20, 0] }));
+            run(&mut s, "plant", json!({ "species": "Colorado Blue Spruce", "at": [20, 5] }));
+            run(&mut s, "terrain", json!({ "boundary": [[-20, -20], [40, -20], [40, 40], [-20, 40]] }));
+            run(&mut s, "terrain.modify", json!({ "hill": { "center": [30, 30], "height": 1, "radius": 4 } }));
+            let line = run(&mut s, "line", json!({ "points": [[30, 0], [31, 0]] }))["handles"][0].as_str().and_then(Handle::parse_hex).unwrap();
+            let m = arch(&s);
+            let mut hs = vec![line, terrain_handle(None), arch_handle(ArchId(4)), opening_handle(ArchId(0)), opening_handle(ArchId(1))];
+            hs.extend([room_handle(m.rooms[0].id), roof_handle(m.roofs[0].id)]);
+            hs.extend([cadcraft_doc::arch::post_handle(ArchId(0)), cadcraft_doc::arch::plant_handle(ArchId(0))]);
+            let n = if key {
+                s.set_selection(hs.clone());
+                run(&mut s, "erase.selection", json!({}))
+            } else {
+                run(&mut s, "erase", json!({ "handles": hs.iter().map(|h| h.hex()).collect::<Vec<_>>() }))
+            };
+            assert_eq!(n["erased"], hs.len(), "the door counts too, though it went with its wall");
+            let mut now = arch(&s);
+            assert_eq!((now.walls.len(), now.openings.len(), now.rooms.len(), now.roofs.len()), (4, 0, m.rooms.len() - 1, 0));
+            assert!(now.posts.is_empty() && now.plants.is_empty() && now.terrain.is_none());
+            assert_eq!(now.validate(), Vec::<String>::new());
+            assert!(s.selection().is_empty());
+            run(&mut s, "undo", json!({}));
+            assert_eq!(arch(&s), m, "one undo step");
+        }
+    }
+
+    #[test]
+    fn erase_takes_the_handles_the_commands_report() {
+        let mut s = house();
+        let h = handle_json(arch_handle(ArchId(4)));
+        assert_eq!(h, "a0000004");
+        assert_eq!(run(&mut s, "erase", json!({ "handles": [h] }))["erased"], 1);
+        assert!(arch(&s).wall(ArchId(4)).is_none());
+    }
+
+    #[test]
+    fn an_automatic_roof_follows_whole_outlines_only() {
+        let mut s = Session::new();
+        rect(&mut s, 0.0, 10.0);
+        rect(&mut s, 20.0, 6.0);
+        run(&mut s, "roofauto", json!({}));
+        let area = |s: &Session| arch(s).roofs.iter().flat_map(|r| r.planes.clone()).map(|p| p.projected_area).sum::<f64>();
+        let both = area(&s);
+        // One wall of the house: the outline is open, and the roof stays as it was.
+        run(&mut s, "wall.delete", json!({ "id": "w1" }));
+        assert!((area(&s) - both).abs() < 1e-9);
+        run(&mut s, "undo", json!({}));
+        // The whole second building: its roof goes, the house's stays.
+        run(&mut s, "erase", json!({ "handles": (4..8).map(|n| arch_handle(ArchId(n)).hex()).collect::<Vec<_>>() }));
+        assert!(area(&s) > 80.0 && area(&s) < both - 40.0, "{} of {both}", area(&s));
+    }
+
+    #[test]
+    fn a_stair_takes_its_railings_and_well() {
+        let mut s = Session::new();
+        rect(&mut s, 0.0, 10.0);
+        run(&mut s, "level", json!({ "above": 0 }));
+        let was = arch(&s);
+        run(&mut s, "stair", json!({ "start": [2, 4], "direction": 0.0, "fromLevel": 0, "toLevel": 1 }));
+        assert!(!arch(&s).railings.is_empty() && arch(&s).rooms.len() > was.rooms.len());
+        s.set_selection(vec![stair_handle(ArchId(0))]);
+        run(&mut s, "stair.delete", json!({}));
+        let now = arch(&s);
+        assert!(now.stairs.is_empty() && now.railings.is_empty());
+        assert_eq!(now.rooms, was.rooms);
+    }
+
+    #[test]
+    fn a_missing_or_locked_object_is_refused_without_an_undo_step() {
+        let mut s = house();
+        let was = arch(&s);
+        for (cmd, id) in [("wall.delete", "w99"), ("wall.delete", "x"), ("opening.delete", "o9"), ("room.delete", "r9"), ("roof.delete", "r9")] {
+            assert!(s.execute(cmd, &json!({ "id": id })).is_err(), "{cmd} {id}");
+        }
+        for cmd in ["wall.delete", "stair.delete", "railing.delete", "plant.delete"] {
+            assert!(s.execute(cmd, &json!({})).is_err(), "{cmd} with nothing selected");
+        }
+        s.doc_mut().unwrap().ensure_layer("A-WALL");
+        s.doc_mut().unwrap().layer_mut("A-WALL").unwrap().locked = true;
+        assert!(s.execute("wall.delete", &json!({ "id": "w4" })).is_err());
+        assert_eq!(run(&mut s, "erase", json!({ "handles": [arch_handle(ArchId(4)).hex()] }))["erased"], 0);
+        assert_eq!(arch(&s), was);
+    }
+}

@@ -351,6 +351,20 @@ Both are in the menu under Architecture, Walls, Posts and Beams, with Edit and D
 on them, and `arch.inspect` lists them with `"posts": true` and `"beams": true`. They are not walls:
 they make no rooms, joins or roof outlines.
 
+## Deleting
+
+Select an object and press Delete, use Erase, or pick Delete from its right-click menu. This works for
+walls, doors and windows, rooms and decks, roofs, stairs, railings, plants, and everything else the
+Architecture menu makes. The commands are `wall.delete`, `opening.delete`, `room.delete`,
+`roof.delete`, `stair.delete`, `railing.delete`, `plant.delete` and so on; each takes an `id`, or the
+selected object without one. Undo brings it all back in one step.
+
+- A wall takes its doors, windows, niches, outlets, switches and backsplashes with it. The rooms beside it
+  stay as they are until Room Detect runs again.
+- An automatic roof follows when a whole building goes. While a building's outline has a wall missing the
+  roof stays as it was.
+- A stair takes its railings and the open well above it. A deck takes the railings on its edges.
+
 ## Finding widgets and checking pictures (phase 27)
 
 **The label rule.** A `label` step counts only widgets that are visible: drawn this frame, with the centre of

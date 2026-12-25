@@ -1,4 +1,4 @@
-//! MOVE, COPY, ROTATE, MIRROR and ERASE of posts and beams, which are arch data rather than
+//! MOVE, COPY, ROTATE and MIRROR of posts and beams, which are arch data rather than
 //! entities.
 
 use cadcraft_doc::Handle;
@@ -62,17 +62,4 @@ pub(super) fn apply(s: &mut Session, hs: &[Handle], m: &Mat3, copy: bool) -> Res
     }
     d.touch_arch();
     Ok(out)
-}
-
-/// Delete the posts and beams among `hs`; returns how many went.
-pub(super) fn erase(s: &mut Session, hs: &[Handle]) -> Result<usize> {
-    let found = of(s, hs, false)?;
-    if found.is_empty() {
-        return Ok(0);
-    }
-    let d = s.doc_mut()?;
-    d.arch.posts.retain(|p| !found.contains(&post_handle(p.id)));
-    d.arch.beams.retain(|b| !found.contains(&beam_handle(b.id)));
-    d.touch_arch();
-    Ok(found.len())
 }
