@@ -13,6 +13,12 @@ pub const ARCHITECTURE: &[(&str, &[Tool], &[Tool])] = &[
             (Icon::ArchDetect, "archdetect", "Detect from Linework"),
             (Icon::ArchPost, "post", "Post"),
             (Icon::ArchBeam, "beam", "Beam"),
+            (Icon::ArchBeam, "canopy", "Canopy"),
+            (Icon::ArchSplit, "wall.trim", "Exterior Trim"),
+            (Icon::ArchOpening, "opening.trim", "Door and Window Trim"),
+            (Icon::ArchMolding, "room.wainscot", "Wainscot"),
+            (Icon::ArchWall, "wall.cast", "Cast Concrete Wall"),
+            (Icon::ArchWall, "framing", "Show Framing"),
         ],
     ),
     (
@@ -42,6 +48,7 @@ pub const ARCHITECTURE: &[(&str, &[Tool], &[Tool])] = &[
         &[
             (Icon::ArchCeiling, "tray", "Tray Ceiling"),
             (Icon::ArchSoffit, "soffit", "Soffit"),
+            (Icon::ArchBeam, "room.beams", "Ceiling Beams"),
             (Icon::ArchDormer, "dormer", "Dormer"),
             (Icon::ArchSkylight, "skylight", "Skylight"),
         ],

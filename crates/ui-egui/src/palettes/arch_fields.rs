@@ -400,6 +400,7 @@ pub(super) fn describe(model: &ArchModel, h: Handle) -> Option<ArchObject> {
                 command: Some("wall.edit"),
             });
         }
+        f.extend(super::timber_fields::wall_rows(w));
         return make("Wall", wall_label(w.id), f);
     }
     if let Some(o) = model.openings.iter().find(|o| opening_handle(o.id) == h) {
@@ -415,6 +416,7 @@ pub(super) fn describe(model: &ArchModel, h: Handle) -> Option<ArchObject> {
         if o.kind == OpeningKind::Door && o.door_type().is_some_and(|d| d.operation == DoorOperation::Swing) {
             f.extend(door_hardware_rows(o));
         }
+        f.extend(super::timber_fields::opening_rows(o));
         return make(title, opening_label(o.id), f);
     }
     if let Some(r) = model.rooms.iter().find(|r| room_handle(r.id) == h) {
@@ -434,6 +436,7 @@ pub(super) fn describe(model: &ArchModel, h: Handle) -> Option<ArchObject> {
             command: Some("material"),
         });
 
+        f.extend(super::timber_fields::room_rows(r));
         return make("Room", room_label(r.id), f);
     }
     if let Some(r) = model.roofs.iter().find(|r| roof_handle(r.id) == h) {
@@ -590,7 +593,9 @@ pub(super) fn edit_call(obj: &ArchObject, key: &str, value: Value) -> Option<(&'
         payload.insert(key.to_string(), whole_number(value.clone()));
         return Some((cmd, json!({ "id": obj.id, "hardware": Value::Object(payload) })));
     }
-    Some((cmd, json!({ "id": obj.id, key: value })))
+    // A key may name its part before a colon.
+    let param = key.rsplit(':').next().unwrap_or(key);
+    Some((cmd, json!({ "id": obj.id, param: value })))
 }
 
 /// Draws `obj`'s rows; returns the command call an edit made.
