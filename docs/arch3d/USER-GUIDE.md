@@ -607,6 +607,14 @@ The `render` command (CLI flags or the engine JSON) accepts these Finalize param
 The reply keys are `final`, `spp`, `bounces`, `seed`, `denoised`, `rt`, `pipeline_cache`, `radiance`,
 `path_traces`, and `snapshots`.
 
+### Large scenes
+
+Copies of one library item share its triangles on the graphics card, in the 3D view and in the path tracer, however each
+is placed, turned, sized, mirrored or painted (a painted picture is laid out for each copy, which then keeps its own).
+So a garden costs its different plants, not their number. A scene that is still too big for the card is an error that
+says what it needs, what the card has, and which items take the most; the drawing stays as it is, and the 3D view shows
+the same words. Fewer different models, or simpler ones, make it fit.
+
 ### Pipeline cache
 
 Compiled shaders are cached per adapter and driver under `CADCRAFT_PIPELINE_CACHE_DIR` (default: the XDG cache
