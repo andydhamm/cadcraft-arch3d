@@ -200,12 +200,7 @@ pub fn sky_environment(model: &ArchModel, look: &Look, sun_dir: Option<[f64; 3]>
     if !look.sky.on {
         return None;
     }
-    // An HDRI backdrop whose image is gone shows the sky in its place, not a black void.
-    let lost_hdri = match look.backdrop.as_ref().filter(|b| matches!(b, Backdrop::Hdri { .. })).or(model.backdrop.as_ref()) {
-        Some(Backdrop::Hdri { image, .. }) => !model.hdr_images.get(image).is_some_and(|i| i.is_valid()),
-        _ => false,
-    };
-    let visible = lost_hdri || matches!(look.backdrop.as_ref(), Some(Backdrop::Sky)) || matches!(model.backdrop.as_ref(), Some(Backdrop::Sky));
+    let visible = matches!(look.backdrop.as_ref(), Some(Backdrop::Sky)) || matches!(model.backdrop.as_ref(), Some(Backdrop::Sky));
     if !visible {
         return None;
     }
@@ -261,6 +256,14 @@ pub fn bake_sky(sun: [f64; 3], turbidity: f64, stars: bool, visible: bool) -> En
 pub fn environment_for(model: &ArchModel, look: &Look, sun_dir: Option<[f64; 3]>) -> Option<Arc<Environment>> {
     if let Some(e) = hdri_environment(model, look) {
         return e.is_valid().then(|| Arc::new(e));
+    }
+    // An HDRI backdrop whose image is gone shows the sky in its place, not a black void.
+    let named = look.backdrop.as_ref().filter(|b| matches!(b, Backdrop::Hdri { .. })).or(model.backdrop.as_ref());
+    if let Some(Backdrop::Hdri { image, .. }) = named
+        && !model.hdr_images.get(image).is_some_and(|i| i.is_valid())
+    {
+        let stand_in = Look { backdrop: Some(Backdrop::Sky), ..look.clone() };
+        return sky_environment(model, &stand_in, sun_dir).filter(|e| e.is_valid());
     }
     sky_environment(model, look, sun_dir).filter(|e| e.is_valid())
 }
