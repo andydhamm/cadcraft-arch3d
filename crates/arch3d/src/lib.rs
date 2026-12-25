@@ -71,7 +71,8 @@ pub mod texture_pattern;
 pub mod uv;
 pub mod view_filter;
 pub mod views;
-pub(crate) mod wall_drop;
+pub(crate) mod wall_cuts;
+mod wall_drop;
 pub(crate) mod wall_rise;
 pub mod walls;
 
@@ -85,7 +86,7 @@ pub use cadcraft_doc::ArchId;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::roof::roof_meshes;
-use crate::walls::{RoofClip, WallProfile, elevation_profile, extrude_profile_slab, extrude_wall_profile, roof_top_polyline};
+use crate::walls::{RoofClip, WallProfile, elevation_profile, roof_top_polyline};
 use cadcraft_arch::join::solve_joins;
 use cadcraft_arch::wall::wall_bounds as arch_wall_bounds;
 use cadcraft_doc::arch::{Backdrop, ImageRgba, Opening};
@@ -586,14 +587,9 @@ fn single_wall_mesh(model: &ArchModel, wall: &Wall, shape: Option<&cadcraft_arch
     let mut mesh = if !openings.is_empty() || clip.is_some() || roof_top.is_some() || !floor.drops.is_empty() {
         let shape = shape?;
         let mut profile = elevation_profile(shape, wall, base, top, clip.as_ref(), roof_top.as_deref(), &openings)?;
+        let reaching = wall_cuts::reaching(&profile, &openings, roof_top.as_deref());
         wall_drop::apply(&mut profile, &floor);
-        if roof_top.is_some() {
-            extrude_profile_slab(shape, &profile, base, wall, "wall")
-        } else if let Some(height) = walls::level_height(&profile).filter(|_| openings.is_empty()) {
-            walls::extrude_wall(shape, height, base, "wall")
-        } else {
-            extrude_wall_profile(shape, profile, base, "wall")
-        }
+        walls::solid(shape, profile, &reaching, base, (wall, roof_top.as_deref()))
     } else {
         match shape {
             Some(shape) => walls::extrude_wall(shape, top - base, base, "wall"),

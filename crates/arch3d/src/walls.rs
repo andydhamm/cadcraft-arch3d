@@ -44,6 +44,13 @@ pub struct WallProfile {
     pub holes: Vec<Vec<Vec2>>,
 }
 
+impl WallProfile {
+    /// A profile without holes.
+    pub(crate) fn of(outer: Vec<Vec2>) -> WallProfile {
+        WallProfile { outer, holes: Vec::new() }
+    }
+}
+
 /// Extrude a wall shape into a 3D mesh prism.
 ///
 /// The shape's plan polygon is extruded from `level_elevation` to
@@ -162,6 +169,16 @@ fn wholly_inside(inner: &[Vec2], outer: &[Vec2], inset: f64) -> bool {
     inner.iter().all(|&p| inside(p, outer) && outer_edges.iter().all(|&(a, b)| dist(p, a, b) > inset))
         && !edges(inner).iter().any(|&e| outer_edges.iter().any(|&f| crosses(e, f)))
         && !outer.iter().any(|&q| inside(q, inner))
+}
+
+/// Whether the rough head of `op` stays under the top of `outer`, a wall `len` long. One that reaches it is no
+/// notch: `wall_cuts` opens the wall there.
+fn head_inside(op: &Opening, outer: &[Vec2], len: f64) -> bool {
+    let allowance = cadcraft_arch::opening::cut_allowance(op);
+    let (half, head) = ((op.width + allowance) / 2.0, op.sill + op.height + allowance);
+    let (u0, u1) = ((op.offset - half).max(0.0) + 1e-6, (op.offset + half).min(len) - 1e-6);
+    let under = |u: f64| point_in_polygon(outer, Vec2::new(u, head + HOLE_INSET));
+    under(u0) && under(u1) && !outer.iter().any(|p| p.y > 1e-9 && p.y <= head && p.x > u0 && p.x < u1)
 }
 
 fn bottom_door_notches(openings: &[&Opening], base: f64, len: f64) -> Vec<(f64, f64, f64)> {
@@ -341,7 +358,8 @@ pub fn elevation_profile(
     // bottom, so the profile's `v` is the sill itself whatever the absolute elevation `base` is.
     // Subtracting `base` here put the hole `base` too low on every level not at elevation 0.
     let base = 0.0;
-    let notches = bottom_door_notches(openings, base, len);
+    let below_top: Vec<&Opening> = openings.iter().copied().filter(|op| head_inside(op, &outer, len)).collect();
+    let notches = bottom_door_notches(&below_top, base, len);
     let outer = if notches.is_empty() { outer } else { outer_with_bottom_door_notches(&outer, len, &notches) };
     let door_holes: Vec<&Opening> = openings
         .iter()
@@ -375,16 +393,18 @@ pub fn extrude_wall_profile(shape: &WallShape, profile: WallProfile, base: f64, 
     }
     let wall = Wall { start: shape.centre.0, end: shape.centre.1, thickness: thickness, ..Default::default() };
 
-    // Fast path only for a true axis-aligned rectangle: 4 points, both bottom vertices at
-    // v = 0, and both top vertices at the same v.  Any other shape (sloped quad, pentagon,
+    // Fast path only for a true axis-aligned rectangle over the whole wall: 4 points, both bottom
+    // vertices at v = 0 at the wall's ends, and both top vertices at the same v.  Any other shape (sloped quad, pentagon,
     // …) goes through the general `profile_prism` path.
     let is_rect = profile.outer.len() == 4
         && profile.outer[0].y.abs() < 1e-9
         && profile.outer[1].y.abs() < 1e-9
+        && profile.outer[0].x < 1e-9
+        && profile.outer[1].x > len - 1e-9
         && (profile.outer[2].y - profile.outer[3].y).abs() < 1e-9;
 
     if is_rect && profile.holes.is_empty() {
-        let height = profile.outer[1].y;
+        let height = profile.outer[2].y;
         let mut mesh = Mesh::new(material, shape.id);
         mesh.level_elevation = base;
         mesh.push_prism(&shape.polygon, base, base + height);
@@ -394,11 +414,23 @@ pub fn extrude_wall_profile(shape: &WallShape, profile: WallProfile, base: f64, 
     }
 }
 
-/// The height of a profile that is a plain rectangle standing on `v = 0`.
-pub(crate) fn level_height(profile: &WallProfile) -> Option<f64> {
-    let [a, b, c, d] = profile.outer.as_slice() else { return None };
-    let level = a.y.abs() < 1e-9 && b.y.abs() < 1e-9 && (c.y - d.y).abs() < 1e-9;
-    (level && profile.holes.is_empty()).then_some(c.y)
+/// The wall `profile` stands for with the `openings` that reach its edges cut out of it, extruded: every piece
+/// they leave in one mesh. `None` when they take the whole wall. `roof_top` is the wall's top under a roof.
+pub(crate) fn solid(
+    shape: &WallShape,
+    profile: WallProfile,
+    openings: &[&Opening],
+    base: f64,
+    (wall, roof_top): (&Wall, Option<&[Vec2]>),
+) -> Option<Mesh> {
+    let made = crate::wall_cuts::pieces(profile, openings, roof_top).into_iter().filter_map(|piece| match roof_top {
+        Some(_) => extrude_profile_slab(shape, &piece, base, wall, "wall"),
+        None => extrude_wall_profile(shape, piece, base, "wall"),
+    });
+    made.reduce(|mut all, piece| {
+        all.append(&piece);
+        all
+    })
 }
 
 /// `points` (sorted by `u`) as the top of a wall `len` long: from end to end, without the points that

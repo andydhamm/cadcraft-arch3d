@@ -169,7 +169,7 @@ pub fn validate_placement(
         }
     }
 
-    if !wall.height.is_finite() || sill + height > wall.height {
+    if !wall.height.is_finite() || sill + height > wall.height + EPS {
         return Err(PlacementError(format!("sill+height {} exceeds wall height {}", sill + height, wall.height)));
     }
 
