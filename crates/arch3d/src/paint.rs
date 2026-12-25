@@ -9,7 +9,7 @@
 
 use cadcraft_doc::ArchModel;
 use cadcraft_doc::arch::paint::{CabinetPart, MaterialRef, Paint, Side, Surface};
-use cadcraft_doc::arch::{Finish, ImageRgba, MaterialSpec};
+use cadcraft_doc::arch::{Finish, ImageRgba, MaterialSpec, MoldingKind};
 
 use crate::furnishing::{pull_material, symbol_material};
 use crate::texture::{mean_linear, texture};
@@ -59,6 +59,8 @@ fn part_name(surface: &Surface) -> &'static str {
         Surface::Countertop(_) => "counter",
         Surface::Backsplash(_) => "backsplash",
         Surface::Electrical(_) => "electrical",
+        Surface::RoomMolding { .. } | Surface::MoldingLine(_) => "molding",
+        Surface::Casing(_) => "casing",
     }
 }
 
@@ -227,7 +229,12 @@ fn lay_of(model: &ArchModel, paint: &Paint, surface: &Surface) -> Option<Lay> {
     };
     let boards = |up: bool| grain.map_or(Lay::Faces, |picture_up| Lay::Boards { up, picture_up });
     Some(match surface {
-        Surface::Cabinet { part: CabinetPart::Front | CabinetPart::Counter, .. } | Surface::Countertop(_) => boards(false),
+        Surface::Cabinet { part: CabinetPart::Front | CabinetPart::Counter | CabinetPart::Frame, .. }
+        | Surface::Countertop(_)
+        | Surface::Casing(_) => boards(false),
+        Surface::Cabinet { part: CabinetPart::Crown | CabinetPart::LightRail, .. } | Surface::RoomMolding { .. } | Surface::MoldingLine(_) => {
+            Lay::Run { picture_up: grain == Some(true) }
+        }
         Surface::Cabinet { part: CabinetPart::Carcass, .. } => boards(true),
         Surface::Cabinet { cabinet, part: CabinetPart::Pull } => {
             Lay::Box { rotation: model.cabinets.iter().find(|c| c.id == *cabinet).map_or(0.0, |c| c.rotation) }
@@ -305,6 +312,19 @@ fn surface_of(mesh: &Mesh) -> Option<Surface> {
         Some(Surface::Cabinet { cabinet: id, part: CabinetPart::Carcass })
     } else if m == "cabinet-front" {
         Some(Surface::Cabinet { cabinet: id, part: CabinetPart::Front })
+    } else if m == "cabinet-crown" {
+        Some(Surface::Cabinet { cabinet: id, part: CabinetPart::Crown })
+    } else if m == "cabinet-lightrail" {
+        Some(Surface::Cabinet { cabinet: id, part: CabinetPart::LightRail })
+    } else if m == "cabinet-frame" {
+        Some(Surface::Cabinet { cabinet: id, part: CabinetPart::Frame })
+    } else if let Some(rest) = m.strip_prefix("molding-room-") {
+        let kind = rest.split('-').next().and_then(MoldingKind::parse)?;
+        Some(Surface::RoomMolding { room: id, kind })
+    } else if m == "molding-line" {
+        Some(Surface::MoldingLine(id))
+    } else if m.strip_prefix("door-").or_else(|| m.strip_prefix("window-")).is_some_and(|r| r == "casing" || r.starts_with("casing-")) {
+        Some(Surface::Casing(id))
     } else if m == "backsplash" {
         Some(Surface::Backsplash(id))
     } else if m == "countertop" || m == "countertop-waterfall" {

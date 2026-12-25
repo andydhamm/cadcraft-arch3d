@@ -2737,6 +2737,10 @@ pub fn surface_of(
         match s {
             Surface::Countertop(c) if model.countertop(c).is_some() => return Some(s),
             Surface::Backsplash(b) if model.backsplash(b).is_some() => return Some(s),
+            Surface::Cabinet { cabinet, .. } if model.cabinets.iter().any(|c| c.id == cabinet) => return Some(s),
+            Surface::RoomMolding { room, .. } if model.room(room).is_some() => return Some(s),
+            Surface::MoldingLine(l) if model.molding_line(l).is_some() => return Some(s),
+            Surface::Casing(o) if model.openings.iter().any(|x| x.id == o) => return Some(s),
             _ => {}
         }
     }
@@ -2745,6 +2749,16 @@ pub fn surface_of(
     }
     if material == "backsplash" {
         return model.backsplash(object).map(|_| Surface::Backsplash(object));
+    }
+    if let Some(rest) = material.strip_prefix("molding-room-") {
+        let kind = rest.split('-').next().and_then(cadcraft_doc::arch::MoldingKind::parse)?;
+        return model.room(object).map(|_| Surface::RoomMolding { room: object, kind });
+    }
+    if material == "molding-line" {
+        return model.molding_line(object).map(|_| Surface::MoldingLine(object));
+    }
+    if part == "casing" {
+        return model.openings.iter().find(|o| o.id == object).map(|_| Surface::Casing(object));
     }
     if material == "glass-wall" || material.starts_with("molding-") {
         return None;
@@ -2771,6 +2785,12 @@ pub fn surface_of(
                 CabinetPart::Front
             } else if material == "counter" || material.starts_with("counter-") {
                 CabinetPart::Counter
+            } else if material == "cabinet-crown" {
+                CabinetPart::Crown
+            } else if material == "cabinet-lightrail" {
+                CabinetPart::LightRail
+            } else if material == "cabinet-frame" {
+                CabinetPart::Frame
             } else {
                 CabinetPart::Carcass
             };

@@ -182,6 +182,8 @@ pub fn object_kind_of(mesh: &Mesh) -> ObjectKind {
         match s {
             Surface::Countertop(_) => return ObjectKind::Countertop,
             Surface::Backsplash(_) => return ObjectKind::Backsplash,
+            Surface::RoomMolding { .. } => return ObjectKind::Room,
+            Surface::MoldingLine(_) => return ObjectKind::MoldingLine,
             _ => {}
         }
     }
@@ -278,7 +280,9 @@ pub fn changed_objects(prev: &ArchModel, next: &ArchModel) -> Option<BTreeSet<Ob
 fn surface_owner(surface: &Surface) -> ObjectKey {
     let (kind, id) = match surface {
         Surface::WallSide { wall, .. } => (ObjectKind::Wall, *wall),
-        Surface::RoomFloor(r) | Surface::RoomCeiling(r) => (ObjectKind::Room, *r),
+        Surface::RoomFloor(r) | Surface::RoomCeiling(r) | Surface::RoomMolding { room: r, .. } => (ObjectKind::Room, *r),
+        Surface::MoldingLine(l) => (ObjectKind::MoldingLine, *l),
+        Surface::Casing(o) => (ObjectKind::Opening, *o),
         Surface::Roof(r) => (ObjectKind::Roof, *r),
         Surface::Cabinet { cabinet, .. } => (ObjectKind::Cabinet, *cabinet),
         Surface::Fixture(f) => (ObjectKind::Fixture, *f),
@@ -639,6 +643,7 @@ struct RoomMoldingIn {
     /// The elevation of the room's level.
     level: f64,
     runs: Vec<cadcraft_arch::molding_runs::MoldingRun>,
+    paints: Vec<(String, Paint)>,
 }
 
 /// Phase 18: one molding line.
@@ -647,6 +652,7 @@ struct MoldingLineIn {
     line: MoldingLine,
     /// The elevation of the floor it is measured from.
     floor: f64,
+    paints: Vec<(String, Paint)>,
 }
 
 /// Phase 18: one countertop with its custom outline.
@@ -752,7 +758,11 @@ impl Sections {
             .iter()
             .map(|wall| {
                 let span = wall_span(model, wall);
-                let paints = paints_under(model, &Surface::WallSide { wall: wall.id, side: Side::Left }.object_key());
+                let mut paints = paints_under(model, &Surface::WallSide { wall: wall.id, side: Side::Left }.object_key());
+                // The casings of its doors and windows are built with it.
+                for o in model.openings.iter().filter(|o| o.host == wall.id) {
+                    paints.extend(paint_of(model, &Surface::Casing(o.id).key()));
+                }
                 let mut input = WallIn {
                     wall: wall.clone(),
                     span,
@@ -1020,22 +1030,26 @@ impl Sections {
             .iter()
             .filter(|r| !r.moldings.is_empty())
             .map(|r| {
-                let input =
-                    RoomMoldingIn { room: r.id, level: level_for(model, r.level).elevation, runs: cadcraft_arch::molding_runs::room_runs(model, r) };
+                let input = RoomMoldingIn {
+                    room: r.id,
+                    level: level_for(model, r.level).elevation,
+                    runs: cadcraft_arch::molding_runs::room_runs(model, r),
+                    paints: paints_under(model, &Surface::RoomFloor(r.id).object_key()),
+                };
                 (r.id, input)
             })
             .collect();
-        let room_moldings = parts(prm, room_molding_items, |i| crate::molding::room::room_molding_meshes(i.room, i.level, &i.runs));
+        let room_moldings = parts(prm, room_molding_items, |i| painted(model, crate::molding::room::room_molding_meshes(i.room, i.level, &i.runs)));
 
         let molding_line_items = model
             .molding_lines
             .iter()
             .map(|l| {
                 let floor = level_for(model, l.level).elevation + floor::offset_beside(model, l.level, &l.points);
-                (l.id, MoldingLineIn { line: l.clone(), floor })
+                (l.id, MoldingLineIn { line: l.clone(), floor, paints: paint_of(model, &Surface::MoldingLine(l.id).key()) })
             })
             .collect();
-        let molding_lines = parts(pml, molding_line_items, |i| crate::molding::line::line_meshes(&i.line, i.floor));
+        let molding_lines = parts(pml, molding_line_items, |i| painted(model, crate::molding::line::line_meshes(&i.line, i.floor)));
 
         let countertop_items = model
             .countertops

@@ -6,8 +6,8 @@ use cadcraft_arch3d::Scene3d;
 use cadcraft_doc::ArchId;
 use cadcraft_doc::arch::curve::WallCurve;
 use cadcraft_doc::arch::{
-    ArchModel, Cabinet, Countertop, Fixture, Furnishing, ImageRgba, MaterialRef, MaterialSpec, Paint, Post, Roof, RoofPlane, Room, SymbolMesh,
-    SymbolPart, Wall,
+    ArchModel, Cabinet, CabinetKind, CabinetMolding, Construction, Countertop, Fixture, Furnishing, ImageRgba, MaterialRef, MaterialSpec,
+    MoldingKind, MoldingLine, MoldingProfile, Opening, OpeningKind, Paint, Post, Roof, RoofPlane, Room, RoomMolding, SymbolMesh, SymbolPart, Wall,
 };
 use cadcraft_geom::Vec2;
 
@@ -32,7 +32,7 @@ fn model(class: &str) -> (ArchModel, Vec<String>) {
         vec![wall(0, [0.0, 0.0], [6.0, 0.0]), wall(1, [6.0, 0.0], [6.0, 4.0]), wall(2, [6.0, 4.0], [0.0, 4.0]), wall(3, [0.0, 4.0], [0.0, 0.0])];
     let arc = WallCurve { center: [12.0, 0.0], axis: [2.0, 0.0], ratio: 1.0, start: 0.0, sweep: std::f64::consts::FRAC_PI_2 };
     m.walls.push(Wall { curve: Some(arc), ..wall(4, [14.0, 0.0], [12.0, 2.0]) });
-    m.rooms.push(Room { id: ArchId(0), polygon: corners([0.0, 0.0], 4.0, 3.0), ..Default::default() });
+    m.rooms.push(Room { id: ArchId(0), polygon: corners([0.1, 0.1], 5.8, 3.8), ..Default::default() });
     let plane = |ring: Vec<Vec2>, base_edge: [f64; 4]| RoofPlane {
         ring,
         slope: 0.5,
@@ -63,6 +63,25 @@ fn model(class: &str) -> (ArchModel, Vec<String>) {
     m.symbols.insert("cube".into(), SymbolMesh { key: "cube".into(), parts: vec![part], ..Default::default() });
     m.push_furnishing(Furnishing { symbol: "cube".into(), size: [1.0; 3], rotation: 30.0, ..Default::default() });
     m.push_post(Post { material: Some("item:m".into()), ..Default::default() });
+    // Trim: a baseboard, a molding line, a window's casing, and a framed cabinet with crown and light rail.
+    let square = |w: f64, h: f64| MoldingProfile { points: vec![[0.0, 0.0], [w, 0.0], [w, h], [0.0, h]], ..Default::default() };
+    m.rooms[0].moldings.push(RoomMolding { kind: MoldingKind::Base, profile: square(0.015, 0.1), ..Default::default() });
+    m.push_molding_line(MoldingLine { profile: square(0.02, 0.06), points: corners([20.0, 0.0], 2.0, 1.0), ..Default::default() });
+    let trim = || Some(CabinetMolding { profile: square(0.03, 0.05), ..Default::default() });
+    m.push_cabinet(Cabinet {
+        kind: CabinetKind::Wall,
+        position: Vec2::new(0.0, 12.0),
+        width: 0.8,
+        depth: 0.35,
+        height: 0.8,
+        elevation: 1.4,
+        doors: 2,
+        construction: Construction::Framed,
+        crown: trim(),
+        light_rail: trim(),
+        ..Default::default()
+    });
+    m.push_opening(Opening::new(ArchId(0), 2.0, 1.0, 1.2, OpeningKind::Window));
     let mut keys: Vec<String> = (0..5).flat_map(|w| [format!("wall/w{w}/left"), format!("wall/w{w}/right")]).collect();
     keys.extend(
         [
@@ -75,6 +94,12 @@ fn model(class: &str) -> (ArchModel, Vec<String>) {
             "countertop/ct0",
             "fixture/fx0",
             "furnishing/f0/0",
+            "room/r0/base",
+            "moldingLine/ml0",
+            "cabinet/cb1/crown",
+            "cabinet/cb1/lightRail",
+            "cabinet/cb1/frame",
+            "opening/o0/casing",
         ]
         .map(String::from),
     );
@@ -142,4 +167,50 @@ fn a_library_normal_map_points_its_green_up() {
     let scene = Scene3d::build(&model);
     let def = &scene.materials["paint:wall/w0/left"];
     assert_eq!((def.normal_texture.as_deref(), def.normal_up), (Some("m:normal"), true));
+}
+
+#[test]
+fn the_grain_runs_along_every_run_of_trim() {
+    let (model, _) = model("wood");
+    let scene = Scene3d::build(&model);
+    for key in ["room/r0/base", "moldingLine/ml0", "cabinet/cb1/crown", "cabinet/cb1/lightRail"] {
+        let mut runs = 0;
+        for m in scene.meshes.iter().filter(|m| m.material == format!("paint:{key}")) {
+            for t in m.indices.chunks_exact(3) {
+                for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                    let (a, b) = (a as usize, b as usize);
+                    let e = [0, 1, 2].map(|c| f64::from(m.positions[b][c] - m.positions[a][c]));
+                    let level = e[2].abs() < 1e-6 && (e[0].abs() < 1e-6 || e[1].abs() < 1e-6);
+                    let len = e[0].hypot(e[1]);
+                    if level && len > 0.2 {
+                        // A metre along the run is a metre of the picture's width.
+                        assert!((f64::from(m.uvs[b][0] - m.uvs[a][0]).abs() / len - 1.0).abs() < 1e-3, "{key}: {e:?}");
+                        runs += 1;
+                    }
+                }
+            }
+        }
+        assert!(runs > 0, "{key} has runs");
+    }
+    // A cached scene repaints its trim.
+    let same = |cache: &cadcraft_arch3d::SceneCache, model: &ArchModel, what: &str| {
+        let (a, b) = (cache.scene(), Scene3d::build(model));
+        assert_eq!(a.materials, b.materials, "{what}");
+        let names = |s: &Scene3d| s.meshes.iter().map(|m| m.material.clone()).collect::<Vec<_>>();
+        assert_eq!(names(a), names(&b), "{what}");
+        let other = a.meshes.iter().zip(&b.meshes).find(|(a, b)| a != b).map(|(a, _)| &a.material);
+        assert_eq!(other, None, "{what}");
+        assert_eq!(a.digest(), b.digest(), "{what}");
+    };
+    let (mut cache, _) = cadcraft_arch3d::SceneCache::new(&model);
+    same(&cache, &model, "at first");
+    let mut next = model.clone();
+    for key in ["room/r0/base", "moldingLine/ml0", "opening/o0/casing", "cabinet/cb1/crown"] {
+        next.paints.insert(key.into(), Paint { material: Some(MaterialRef::Colour([9, 9, 9])), ..Default::default() });
+        cache.update(&next);
+        same(&cache, &next, key);
+        next.paints.remove(key);
+        cache.update(&next);
+        same(&cache, &next, key);
+    }
 }

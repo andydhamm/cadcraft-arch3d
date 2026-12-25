@@ -4,7 +4,7 @@
 //! construction (model order) or sorted by surface key, never by hash order.
 
 use cadcraft_doc::ArchModel;
-use cadcraft_doc::arch::{ArchId, CabinetPart, Finish, Side, Surface};
+use cadcraft_doc::arch::{ArchId, CabinetPart, Finish, MoldingKind, Side, Surface};
 use cadcraft_geom::{Vec2, point_in_polygon};
 
 /// How far outside a wall face the room probe point is moved.
@@ -120,6 +120,7 @@ fn unpainted(model: &ArchModel, s: &Surface) -> String {
                 CabinetPart::Front => format!("frontstyle:{}", c.map(|c| c.door_style.name()).unwrap_or("slab")),
                 CabinetPart::Counter => default("counter"),
                 CabinetPart::Pull => format!("item:{}", c.and_then(|c| c.pull.as_deref()).unwrap_or("")),
+                CabinetPart::Crown | CabinetPart::LightRail | CabinetPart::Frame => default("cabinet"),
             }
         }
         Surface::Fixture(_) => default("fixture"),
@@ -130,6 +131,8 @@ fn unpainted(model: &ArchModel, s: &Surface) -> String {
         Surface::Countertop(_) => default("counter"),
         Surface::Backsplash(_) => default("backsplash"),
         Surface::Electrical(_) => default("electrical"),
+        Surface::RoomMolding { .. } | Surface::MoldingLine(_) => default("molding"),
+        Surface::Casing(_) => default("casing"),
     }
 }
 
@@ -159,6 +162,8 @@ pub fn surfaces(model: &ArchModel) -> Vec<SurfaceInfo> {
     for r in &model.rooms {
         out.push(info(model, Surface::RoomFloor(r.id), Some(r.id), r.level));
         out.push(info(model, Surface::RoomCeiling(r.id), Some(r.id), r.level));
+        let kinds: std::collections::BTreeSet<MoldingKind> = r.moldings.iter().map(|m| m.kind).collect();
+        out.extend(kinds.into_iter().map(|kind| info(model, Surface::RoomMolding { room: r.id, kind }, Some(r.id), r.level)));
     }
     for r in &model.roofs {
         out.push(info(model, Surface::Roof(r.id), None, r.level));
@@ -173,6 +178,12 @@ pub fn surfaces(model: &ArchModel) -> Vec<SurfaceInfo> {
         if c.pull.is_some() {
             parts.push(CabinetPart::Pull);
         }
+        let extra = [
+            (CabinetPart::Crown, c.crown.is_some()),
+            (CabinetPart::LightRail, c.light_rail.is_some()),
+            (CabinetPart::Frame, c.construction == cadcraft_doc::arch::Construction::Framed),
+        ];
+        parts.extend(extra.into_iter().filter(|(_, has)| *has).map(|(part, _)| part));
         for part in parts {
             out.push(info(model, Surface::Cabinet { cabinet: c.id, part }, room, c.level));
         }
@@ -206,6 +217,14 @@ pub fn surfaces(model: &ArchModel) -> Vec<SurfaceInfo> {
     for e in &model.electrical {
         let room = device_room(model, e);
         out.push(info(model, Surface::Electrical(e.id), room, e.level));
+    }
+    for l in &model.molding_lines {
+        let room = l.points.first().and_then(|p| room_at(model, l.level, *p));
+        out.push(info(model, Surface::MoldingLine(l.id), room, l.level));
+    }
+    for o in model.openings.iter().filter(|o| o.casing_width > 0.0) {
+        let level = model.wall(o.host).map_or(0, |w| w.base_level);
+        out.push(info(model, Surface::Casing(o.id), None, level));
     }
     out
 }

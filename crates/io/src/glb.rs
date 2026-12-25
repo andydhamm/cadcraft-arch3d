@@ -260,6 +260,9 @@ fn paint_node_name(material: &str, object: cadcraft_doc::ArchId) -> String {
                 cadcraft_doc::arch::CabinetPart::Front => format!("{base}-front"),
                 cadcraft_doc::arch::CabinetPart::Counter => format!("{base}-counter"),
                 cadcraft_doc::arch::CabinetPart::Pull => format!("{base}-pull"),
+                cadcraft_doc::arch::CabinetPart::Crown => format!("{base}-crown"),
+                cadcraft_doc::arch::CabinetPart::LightRail => format!("{base}-lightrail"),
+                cadcraft_doc::arch::CabinetPart::Frame => format!("{base}-frame"),
             }
         }
         cadcraft_doc::arch::Surface::Fixture(fx) => format!("fixture-fx{}", fx.0),
@@ -267,6 +270,9 @@ fn paint_node_name(material: &str, object: cadcraft_doc::ArchId) -> String {
         cadcraft_doc::arch::Surface::Countertop(c) => format!("countertop-ct{}", c.0),
         cadcraft_doc::arch::Surface::Backsplash(b) => format!("backsplash-bs{}", b.0),
         cadcraft_doc::arch::Surface::Electrical(e) => format!("electrical-el{}", e.0),
+        cadcraft_doc::arch::Surface::RoomMolding { room, kind } => format!("molding-r{}-{}", room.0, kind.key()),
+        cadcraft_doc::arch::Surface::MoldingLine(l) => format!("molding-ml{}", l.0),
+        cadcraft_doc::arch::Surface::Casing(o) => format!("casing-o{}", o.0),
     }
 }
 

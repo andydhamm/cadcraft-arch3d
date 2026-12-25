@@ -111,7 +111,9 @@ fn parse_target(model: &ArchModel, target: &str) -> Result<Target, String> {
         let surface = Surface::parse(target).ok_or_else(unknown)?;
         let found = match &surface {
             Surface::WallSide { wall, .. } => exists(model, ObjectKind::Wall, *wall),
-            Surface::RoomFloor(r) | Surface::RoomCeiling(r) => exists(model, ObjectKind::Room, *r),
+            Surface::RoomFloor(r) | Surface::RoomCeiling(r) | Surface::RoomMolding { room: r, .. } => exists(model, ObjectKind::Room, *r),
+            Surface::MoldingLine(l) => exists(model, ObjectKind::MoldingLine, *l),
+            Surface::Casing(o) => exists(model, ObjectKind::Opening, *o),
             Surface::Roof(r) => exists(model, ObjectKind::Roof, *r),
             Surface::Cabinet { cabinet, .. } => exists(model, ObjectKind::Cabinet, *cabinet),
             Surface::Fixture(f) => exists(model, ObjectKind::Fixture, *f),

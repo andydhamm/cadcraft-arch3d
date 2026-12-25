@@ -58,6 +58,12 @@ pub enum Lay {
         /// The picture's own grain runs up it and not across it.
         picture_up: bool,
     },
+    /// Along a run of trim that turns its corners: u runs along each face's own length, as the grain
+    /// of a baseboard does.
+    Run {
+        /// The picture's own grain runs up it and not across it.
+        picture_up: bool,
+    },
     /// From the six sides of a box turned `rotation` degrees: for shapes whose faces turn little by
     /// little (a sofa, a sink), where a frame of each face's own would tear the picture.
     Box {
@@ -71,6 +77,7 @@ pub fn lay_uvs(mesh: &Mesh, lay: Lay) -> Mesh {
     match lay {
         Lay::Faces => face_uvs(mesh, [1.0, 1.0]),
         Lay::Boards { up, picture_up } => board_uvs(mesh, up, picture_up),
+        Lay::Run { picture_up } => run_uvs(mesh, picture_up),
         Lay::Box { rotation } => box_uvs(mesh, rotation),
     }
 }
@@ -197,9 +204,50 @@ fn board_uvs(mesh: &Mesh, up: bool, picture_up: bool) -> Mesh {
                 along = [-n[1] / l, n[0] / l, 0.0];
             }
         }
-        // The grain runs to the picture's right, or up it; v is down.
-        let across = dot(p, cross(along, n));
-        if picture_up { [across, -dot(p, along)] } else { [dot(p, along), across] }
+        grained(p, n, along, picture_up)
+    })
+}
+
+/// The UVs of `p` on a face of normal `n` whose grain runs along `along`: to the picture's right, or
+/// up it; v is down.
+fn grained(p: [f64; 3], n: [f64; 3], along: [f64; 3], picture_up: bool) -> [f64; 2] {
+    let across = dot(p, cross(along, n));
+    if picture_up { [across, -dot(p, along)] } else { [dot(p, along), across] }
+}
+
+/// The level direction of a face of normal `n`; `None` for a flat one.
+fn level_of(n: [f64; 3]) -> Option<[f64; 3]> {
+    let l = n[0].hypot(n[1]);
+    (l > 0.05).then(|| [-n[1] / l, n[0] / l, 0.0])
+}
+
+/// The way a run goes on its flat triangle `t`: along its longest edge that a steep face beside it,
+/// one of the directions `ways`, runs along too. The edges across a mitre and a diagonal do not.
+fn flat_way(mesh: &Mesh, t: &[u32], ways: &[[f64; 3]]) -> [f64; 3] {
+    let at = |k: usize| t.get(k % 3).and_then(|&i| mesh.positions.get(i as usize)).map_or([0.0; 3], |p| p.map(f64::from));
+    let mut best = ([1.0, 0.0, 0.0], 0.0);
+    for k in 0..3 {
+        let (a, b) = (at(k), at(k + 1));
+        let e = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        let len = dot(e, e).sqrt();
+        if let Some(way) = ways.iter().find(|w| dot(e, **w).abs() > 0.99999 * len).filter(|_| len > best.1) {
+            best = (*way, len);
+        }
+    }
+    best.0
+}
+
+fn run_uvs(mesh: &Mesh, picture_up: bool) -> Mesh {
+    let faces: Vec<&[u32]> = mesh.indices.chunks_exact(3).collect();
+    let mut ways: Vec<[f64; 3]> = Vec::new();
+    for way in faces.iter().filter_map(|t| level_of(normal_of(mesh, t)?)) {
+        if !ways.iter().any(|w| dot(*w, way).abs() > 0.99999) {
+            ways.push(way);
+        }
+    }
+    unshared(mesh, |k, n, p| {
+        let along = level_of(n).unwrap_or_else(|| faces.get(k).map_or([1.0, 0.0, 0.0], |t| flat_way(mesh, t, &ways)));
+        grained(p, n, along, picture_up)
     })
 }
 

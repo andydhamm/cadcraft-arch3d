@@ -21,7 +21,7 @@ pub const MAX_PROFILE_POINTS: usize = 256;
 pub const MOLDING_LAYER: &str = "A-FLOR-TRIM";
 
 /// Where a room molding sits.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum MoldingKind {
     /// At the floor.
