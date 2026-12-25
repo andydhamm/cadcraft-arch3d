@@ -156,7 +156,9 @@ mod tests {
             }
             let b = cast[0].bounds();
             let out = 0.1 + SKIN + CastFace::default().depth;
-            assert!((b.min[0] + out).abs() < 1e-5 && (b.max[0] - 6.0 - out).abs() < 1e-5, "{b:?}");
+            // The deepest form board takes a few millimetres off the thickest plate.
+            let give = if form == CastForm::Boards { 0.005 } else { 1e-5 };
+            assert!((b.min[0] + out).abs() < give && (b.max[0] - 6.0 - out).abs() < give && b.min[0] > -out - 1e-5, "{b:?}");
             // A tie hole is as deep as the panel: the skin behind it shows.
             let front = cast[0].positions.iter().filter(|p| f64::from(p[1]) < -0.1 - SKIN - 1e-4).count();
             assert!(front > 100);

@@ -72,7 +72,7 @@ impl Placing {
         if self.changes_side(was, now) {
             o.swing = if o.swing == Swing::In { Swing::Out } else { Swing::In };
             o.face = o.face.map(|s| if s == Side::Left { Side::Right } else { Side::Left });
-            for sides in [&mut o.sill_sides, &mut o.casing_sides] {
+            for sides in [&mut o.sill_sides, &mut o.casing_sides].into_iter().chain(o.trim.as_mut().map(|t| &mut t.sides)) {
                 std::mem::swap(&mut sides.left, &mut sides.right);
             }
         }
@@ -386,6 +386,9 @@ impl ArchModel {
             r.holes.retain(|h| !wells.iter().any(|w| same_corners(w, h)));
             r.holes.iter_mut().for_each(|h| by.outline(h));
             r.deck_boards = r.deck_boards.map(|a| by.degrees(a).rem_euclid(180.0));
+            if let Some(c) = &mut r.ceiling_beams {
+                c.direction = c.direction.map(|a| by.degrees(a).rem_euclid(180.0));
+            }
         });
         if open {
             self.move_well(level, (!copy).then_some(was.as_slice()), made);

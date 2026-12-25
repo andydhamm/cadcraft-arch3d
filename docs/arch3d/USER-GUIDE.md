@@ -421,7 +421,7 @@ cargo run -q -p cadcraft-cli -- run --metric \
   the plain casing, on the `sides` you choose, with a `head` board, its `headOverhang` and `cap`, a window's `sill` and
   `apron`, and a door's `plinth` blocks. On an arched top the board bends round it and `keystone` sets a block at the
   crown.
-- **Arched cased openings:** `door {"style":"cased","top":"ellipse","topRise":0.4}`; `top` is `round`, `segment`,
+- **Arched cased openings:** `casedopening {"wall":"w0","offset":2,"top":"ellipse","topRise":0.4}`; `top` is `round`, `segment`,
   `ellipse` or `tudor`, for windows too.
 - **Wainscot** (`room.wainscot`: `flat`, `raised`, `boardAndBatten`, `shiplap`): `height`, `panel` (the width a panel
   comes near, or a shiplap board's height), `rail`, `thickness`, `cap`. It goes round the room between the openings and

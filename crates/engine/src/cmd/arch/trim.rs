@@ -668,6 +668,32 @@ mod tests {
     }
 
     #[test]
+    fn a_house_turned_a_quarter_keeps_its_woodwork_the_same_way_round() {
+        let mut s = house();
+        s.execute("wall.trim", &json!({ "style": "craftsman" })).unwrap();
+        s.execute("opening.trim", &json!({ "sides": "outside", "style": "classic" })).unwrap();
+        s.execute("room.beams", &json!({ "style": "beams", "direction": 0 })).unwrap();
+        let boards = |s: &Session| {
+            let m = arch(s);
+            let all: Vec<Board> = cadcraft_arch::wall_trim::wall_boards(&m).into_values().flatten().collect();
+            let beams: usize = m.rooms.iter().map(|r| cadcraft_arch::panelling::ceiling_boards(&m, r).0.len()).sum();
+            (all.len(), all.iter().map(|b| cadcraft_arch::poly::ring_area(&b.ring) * (b.z.1 - b.z.0)).sum::<f64>(), beams)
+        };
+        let before = boards(&s);
+        let m = arch(&s);
+        let mut hs: Vec<String> = m.walls.iter().map(|w| cadcraft_doc::arch::arch_handle(w.id).hex()).collect();
+        hs.extend(m.rooms.iter().map(|r| cadcraft_doc::arch::room_handle(r.id).hex()));
+        s.execute("rotate", &json!({ "handles": hs, "base": [0, 0], "angle": 90 })).unwrap();
+        let after = boards(&s);
+        assert_eq!((before.0, before.2), (after.0, after.2));
+        assert!((before.1 - after.1).abs() < 1e-6, "{before:?} {after:?}");
+        assert!(arch(&s).rooms.iter().all(|r| r.ceiling_beams.as_ref().and_then(|c| c.direction).is_some_and(|d| (d - 90.0).abs() < 1e-6)));
+        s.execute("mirror", &json!({ "handles": hs, "p1": [0, 0], "p2": [0, 1], "erase": true })).unwrap();
+        assert!((before.1 - boards(&s).1).abs() < 1e-6);
+        assert!(arch(&s).openings.iter().all(|o| o.trim.as_ref().is_some_and(|t| t.sides == OpeningSides::RIGHT)));
+    }
+
+    #[test]
     fn a_slab_edge_runs_along_the_top_of_the_walls() {
         let mut s = house();
         s.execute("wall.trim", &json!({ "style": "slabEdge" })).unwrap();
@@ -675,7 +701,7 @@ mod tests {
         let boards = cadcraft_arch::wall_trim::wall_boards(&m);
         let belts: Vec<_> = boards.values().flatten().collect();
         assert_eq!(belts.len(), 4);
-        let top = m.levels[0].ceiling_height.min(m.walls[0].height);
+        let top = cadcraft_arch::molding_runs::wall_z_span(&m, &m.walls[0]).unwrap().1;
         assert!(belts.iter().all(|b| (b.z.1 - top).abs() < 1e-9 && b.material.as_deref() == Some("finish:concrete")));
     }
 
@@ -712,7 +738,7 @@ mod tests {
     fn a_cased_opening_takes_an_arched_top() {
         let mut s = house();
         for (offset, top) in [(1.0, "round"), (3.0, "ellipse"), (5.0, "tudor")] {
-            s.execute("door", &json!({ "wall": "w4", "offset": offset, "style": "cased", "width": 1.2, "top": top, "topRise": 0.4 })).unwrap();
+            s.execute("casedopening", &json!({ "wall": "w4", "offset": offset, "width": 1.2, "top": top, "topRise": 0.4 })).unwrap();
         }
         assert!(s.execute("door", &json!({ "wall": "w2", "offset": 3.0, "top": "tudor" })).is_err(), "a door with a leaf does not");
         s.execute("opening.trim", &json!({ "openings": ["o3"], "keystone": 0.12 })).unwrap();
