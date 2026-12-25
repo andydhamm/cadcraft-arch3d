@@ -1,10 +1,10 @@
 # arch3d build status
 
-Updated 2026-12-25 00:45 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
+Updated 2026-12-25 01:00 UTC. This page and the card in the README are regenerated every 15 minutes from the swarm's own dashboard.
 
-**Phase 32 of 32: Phase 32 — 17 of 18 segments merged**
+**Phase 32 of 32: Phase 32 — 18 of 18 segments merged**
 
-20,862 workspace tests passing at the last merge · 2204 segments merged in all · 0 of 15 seats working
+21,945 workspace tests passing at the last merge · 2205 segments merged in all · 0 of 15 seats working
 
 ## Phases
 
@@ -42,20 +42,18 @@ Updated 2026-12-25 00:45 UTC. This page and the card in the README are regenerat
 | 29 | Every picture shows its subject | done | 13 / 13 | 65.8 h |
 | 30 | The catalogs: real pictures, real choices, your own items | done | 12 / 12 | 86.2 h |
 | 31 | Doors, windows and cabinets know what they are | done | 15 / 15 | 49.7 h |
-| 32 | Phase 32 | pending | — | 133.2 h so far · expected done Dec 25 00:51–Jan 16 09:00 UTC |
+| 32 | Phase 32 | pending | — | 133.4 h so far · expected done Dec 25 01:00–Jan 19 14:14 UTC |
 
 ## Phase 32 segments
 
-17 merged, 4 abandoned, 1 merging
+18 merged, 4 abandoned
 
-| Segment | What | State | Seat |
-|---|---|---|---|
-| `upstream-sync-a585e52b6` | merge upstream upstream/main up to a585e52b6 (32 commits) | merging | tturbo-mac |
 
 ## Recent merges
 
 | When (UTC) | Segment | Result | Workspace tests | Seat |
 |---|---|---|---|---|
+| Dec 25 00:59 | `upstream-sync-a585e52b6` | merged | 21,945 pass | tturbo-mac |
 | Dec 22 21:23 | `upstream-sync-196052f7d` | merged | 20,862 pass | qwen4-ws1 |
 | Dec 22 19:00 | `upstream-sync-e114cfc77` | merged | 20,811 pass | tturbo-mac |
 | Dec 22 17:48 | `upstream-sync-c9c800c1e` | merged | 20,755 pass | qwen4-ws1 |
@@ -67,7 +65,6 @@ Updated 2026-12-25 00:45 UTC. This page and the card in the README are regenerat
 | Dec 21 09:55 | `upstream-sync-d35777f3c` | merged | 20,077 pass | qwen4-ws1 |
 | Dec 21 01:33 | `upstream-sync-1d0540683` | merged | 20,022 pass | qwen4-ws1 |
 | Dec 21 00:25 | `upstream-sync-f083756c6` | merged | 19,995 pass | darwin-ws3 |
-| Dec 20 23:04 | `upstream-sync-fe68c1b83` | merged | 19,963 pass | darwin-ws3 |
 
 ## Seats active in the last hour
 
