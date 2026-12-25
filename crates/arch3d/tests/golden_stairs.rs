@@ -382,7 +382,8 @@ fn stair_with_minimal_rise() {
     model.push_stair(stair);
 
     let scene = build(&model);
-    assert_eq!(scene.stairs, 1);
+    // One riser and no tread is the step up to the floor above, not a flight.
+    assert_no_stair(&scene);
     // Riser height should be within IRC max
     assert!(riser_height <= 0.196 + TOL);
 }
