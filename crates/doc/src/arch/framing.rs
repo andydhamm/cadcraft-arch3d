@@ -156,7 +156,8 @@ impl Beam {
         check_range("length", self.start.dist(self.end), BEAM_LENGTH)?;
         if let Some(c) = self.curve {
             let arc = c.is_valid().then(|| c.placed(self.start, self.end));
-            if arc.is_none_or(|a| !(a.min_radius() > self.width / 2.0)) {
+            let radius = arc.map(|a| a.min_radius()).filter(|r| r.is_finite());
+            if radius.is_none_or(|r| r <= self.width / 2.0) {
                 return Err("the arc is unusable or tighter than the beam is wide".to_string());
             }
             check_range("length", self.length(), BEAM_LENGTH)?;
