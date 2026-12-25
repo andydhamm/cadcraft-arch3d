@@ -83,10 +83,11 @@ pub struct StairParts {
 }
 
 /// How many risers `s` climbs before its landing; `None` when it has none (a straight or curved
-/// stair, or one with fewer than [`MIN_TURN_RISERS`]). A stored split that would leave a flight
+/// stair, one with fewer than [`MIN_TURN_RISERS`], or one stored as an L or U when those were still
+/// built as one flight, which keeps its well and railings until it is edited). A stored split that would leave a flight
 /// without a tread is moved to the nearest one that does not.
 pub fn risers_before_landing(s: &Stair) -> Option<usize> {
-    if s.shape == StairShape::Straight || s.turn_radius != 0.0 || s.risers < MIN_TURN_RISERS {
+    if s.shape == StairShape::Straight || s.turn_radius != 0.0 || s.risers < MIN_TURN_RISERS || s.runs_straight() {
         return None;
     }
     // An odd riser goes to the first flight, so a U stair does not run back past its own foot.
@@ -287,7 +288,7 @@ mod tests {
 
     /// 16 risers of 0.16875 over 2.7, treads of 0.25, 1 m wide, from (2, 1) along +x.
     fn stair(shape: StairShape, turn: StairTurn) -> Stair {
-        Stair { start: Vec2::new(2.0, 1.0), shape, turn, tread_depth: 0.25, landing_depth: 1.0, ..Stair::default() }
+        Stair { start: Vec2::new(2.0, 1.0), turn, tread_depth: 0.25, landing_depth: 1.0, ..Stair::default() }.with_shape(shape)
     }
 
     fn near(a: Vec2, x: f64, y: f64) -> bool {
@@ -296,6 +297,16 @@ mod tests {
 
     fn area(ring: &[Vec2]) -> f64 {
         crate::join::polygon_area(ring)
+    }
+
+    #[test]
+    fn a_stored_l_or_u_stair_made_as_one_flight_stays_one() {
+        for shape in [StairShape::L, StairShape::U] {
+            let old = Stair { shape, ..Stair::default() };
+            assert_eq!(risers_before_landing(&old), None);
+            assert_eq!(StairParts::new(&old, 0.0), StairParts::new(&Stair::default(), 0.0));
+            assert_eq!(StairParts::new(&old.with_shape(shape), 0.0).unwrap().flights.len(), 2);
+        }
     }
 
     #[test]

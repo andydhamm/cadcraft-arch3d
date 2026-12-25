@@ -394,7 +394,7 @@ mod tests {
 
     /// An L or U stair from (0, 0) along +x: its landing starts at x = 1.778.
     fn turned(shape: cadcraft_doc::arch::StairShape) -> cadcraft_doc::arch::Stair {
-        cadcraft_doc::arch::Stair { shape, ..Default::default() }
+        cadcraft_doc::arch::Stair::default().with_shape(shape)
     }
 
     fn paths(m: &ArchModel, host: RailingHost) -> Vec<Vec<Vec2>> {

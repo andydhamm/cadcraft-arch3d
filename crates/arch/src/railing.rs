@@ -428,7 +428,7 @@ mod surface_tests {
     #[test]
     fn a_turned_stairs_rail_climbs_each_flight_and_runs_level_on_the_landing() {
         let (mut m, id) = (model(), ArchId(0));
-        m.stairs[0].shape = cadcraft_doc::arch::StairShape::L;
+        m.stairs[0] = m.stairs[0].clone().with_shape(cadcraft_doc::arch::StairShape::L);
         let s = rail_surface(&m, &Railing { host: RailingHost::StairLeft, follows: Some(id), ..Railing::default() });
         let RailSurface::Turned { parts } = &s else { panic!("{s:?}") };
         let (a, b, l) = (parts.flights[0], parts.flights[1], parts.landings[0]);

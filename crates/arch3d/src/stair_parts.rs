@@ -385,7 +385,7 @@ mod tests {
     }
 
     fn turned(shape: StairShape, turn: StairTurn) -> Stair {
-        Stair { shape, turn, ..phase5_stair() }
+        Stair { turn, ..phase5_stair() }.with_shape(shape)
     }
 
     /// Lowest and highest z of every mesh of `material`.

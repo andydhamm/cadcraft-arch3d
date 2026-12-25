@@ -498,7 +498,7 @@ mod tests {
 
     /// An L or U stair of the phase-5 size with its landing at riser 8, seen on the lower level.
     fn turned(shape: StairShape, turn: StairTurn, plan_cut: f64) -> (Stair, StairParts, StairSymbol) {
-        let (m, s) = model(Stair { shape, turn, plan_cut, well: Vec::new(), ..phase5() });
+        let (m, s) = model(Stair { turn, plan_cut, well: Vec::new(), ..phase5() }.with_shape(shape));
         let sym = stair_symbol(&m, &s, Some(0)).unwrap();
         (s.clone(), stair_parts(&m, &s).unwrap(), sym)
     }

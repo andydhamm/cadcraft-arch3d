@@ -260,7 +260,7 @@ mod tests {
     fn a_wall_under_a_landing_and_an_upper_flight_is_cut() {
         use cadcraft_doc::arch::StairShape;
         let mut m = model();
-        m.stairs[0].shape = StairShape::L;
+        m.stairs[0] = m.stairs[0].clone().with_shape(StairShape::L);
         // Flight 1 runs x 1 to 2.778 at y 0.55 to 1.45, the landing on to 3.678 at 1.35, flight 2 up +y.
         let wall = |a: (f64, f64), b: (f64, f64)| Wall {
             start: Vec2::new(a.0, a.1),

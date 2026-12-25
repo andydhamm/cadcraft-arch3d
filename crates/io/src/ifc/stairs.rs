@@ -134,7 +134,7 @@ mod tests {
         // The far reach of each body in y: the L climbs away to the right, the U comes back beside itself.
         for (shape, least) in [(StairShape::L, -0.5 - 7.0 * 0.254), (StairShape::U, -1.6)] {
             let mut m = ArchModel::default();
-            m.push_stair(Stair { shape, turn: StairTurn::Right, ..Stair::default() });
+            m.push_stair(Stair { turn: StairTurn::Right, ..Stair::default() }.with_shape(shape));
             let scene = Scene3d::build(&m);
             let triangles: usize = scene.meshes.iter().filter(|x| x.material.starts_with("stair-")).map(|x| x.indices.len() / 3).sum();
             let text = write_model(&m, &scene, &IfcOptions::default());

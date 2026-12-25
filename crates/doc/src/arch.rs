@@ -1359,7 +1359,8 @@ pub struct Stair {
     pub tread_depth: f64,
     /// Number of tread levels between the two floors; an L or U stair's landing is one of them.
     pub treads: usize,
-    /// Total horizontal run of the flights (an L or U stair's landing is not in it).
+    /// Total horizontal run of the flights (an L or U stair's landing is not in it, so a stored L or U
+    /// stair whose run is that of one flight was made before stairs could turn, and is still one flight).
     pub run: f64,
     /// Depth of the landing: where the two flights of an L or U stair meet, else at the top.
     pub landing_depth: f64,
@@ -1398,6 +1399,22 @@ pub struct Stair {
     /// Risers climbed before the landing of an L or U stair; `None` is half of them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub split: Option<usize>,
+}
+
+impl Stair {
+    /// This stair in another shape, with the run its flights then have.
+    pub fn with_shape(mut self, shape: StairShape) -> Stair {
+        // The landing takes the place of one tread.
+        let treads = if shape == StairShape::Straight { self.treads } else { self.risers.saturating_sub(2) };
+        self.shape = shape;
+        self.run = treads as f64 * self.tread_depth;
+        self
+    }
+
+    /// Whether the run is that of one straight flight.
+    pub fn runs_straight(&self) -> bool {
+        (self.run - self.treads as f64 * self.tread_depth).abs() < 1e-9
+    }
 }
 
 fn is_zero_radius(r: &f64) -> bool {

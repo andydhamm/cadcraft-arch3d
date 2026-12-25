@@ -474,7 +474,7 @@ mod tests {
         use cadcraft_arch::stair_layout::StairParts;
         use cadcraft_doc::arch::{Stair, StairShape};
         for shape in [StairShape::L, StairShape::U] {
-            let parts = StairParts::new(&Stair { shape, ..Stair::default() }, 0.0).expect("parts");
+            let parts = StairParts::new(&Stair::default().with_shape(shape), 0.0).expect("parts");
             for left in [true, false] {
                 let path = parts.side_line(left);
                 let corners = path.len();

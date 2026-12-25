@@ -150,7 +150,7 @@ fn a_turned_stairs_row_reports_its_landing_and_flights() {
     use cadcraft_doc::arch::{StairShape, StairTurn};
     let mut s = with_model(|m| {
         m.push_stair(Stair::default());
-        m.push_stair(Stair { shape: StairShape::L, turn: StairTurn::Right, split: Some(6), ..Stair::default() });
+        m.push_stair(Stair { turn: StairTurn::Right, split: Some(6), ..Stair::default() }.with_shape(StairShape::L));
     });
     let v = inspect(&mut s, json!({"stairs": true}));
     assert!(v["stairs"][0].get("landings").is_none() && v["stairs"][0].get("turn").is_none(), "a straight stair has none");

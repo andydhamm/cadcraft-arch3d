@@ -97,6 +97,8 @@ pub fn specs() -> Vec<CommandSpec> {
 /// Plan cut height limits (metres above the from-level floor).
 const MIN_PLAN_CUT: f64 = 0.3;
 const MAX_PLAN_CUT: f64 = 3.0;
+/// The longest run of a stair's flights (metres).
+const MAX_RUN: f64 = 1000.0;
 
 /// The phase-17 detail values a `stair` or `stair.edit` call gave; `None` is absent.
 #[derive(Default)]
@@ -226,13 +228,13 @@ impl ShapeEdit {
     /// Set the given values on `st`, whose risers and treads are final, and its run to match.
     /// Refused when the shape cannot be climbed; `st` is then half changed and must be dropped.
     fn apply(&self, cmd: &str, st: &mut Stair) -> Result<()> {
-        st.shape = self.shape.unwrap_or(st.shape);
+        *st = std::mem::take(st).with_shape(self.shape.unwrap_or(st.shape));
         if st.shape == StairShape::Straight {
             if self.turn.is_some() || self.split.is_some() {
                 return Err(bad(cmd, "`turn` and `split` are for a stair with a landing: give shape l or u"));
             }
             (st.turn, st.split) = (StairTurn::Left, None);
-            st.run = st.treads as f64 * st.tread_depth;
+            check_run(cmd, st)?;
             if st.turn_radius != 0.0 {
                 check_arc(st.turn_radius, st.width, st.tread_depth, st.run).map_err(|e| bad(cmd, e))?;
             }
@@ -253,7 +255,8 @@ impl ShapeEdit {
                 let flight = if n < 2 { "first" } else { "second" };
                 return Err(bad(cmd, format!("`split` {n} leaves the {flight} flight without a tread; give 2 to {most}")));
             }
-            st.run = StairParts::new(st, 0.0).ok_or_else(|| bad(cmd, "no stair can be built from these numbers"))?.run();
+            check_run(cmd, st)?;
+            StairParts::new(st, 0.0).ok_or_else(|| bad(cmd, "no stair can be built from these numbers"))?;
         }
         Ok(())
     }
@@ -356,6 +359,14 @@ impl SizeEdit {
         st.landing_depth = st.width.max(st.tread_depth);
         Ok(())
     }
+}
+
+/// Refuse a stair too long to be one (a tread depth typed in the wrong unit, or past what a drawing holds).
+fn check_run(cmd: &str, st: &Stair) -> Result<()> {
+    if st.run.is_finite() && st.run <= MAX_RUN && st.landing_depth <= MAX_RUN {
+        return Ok(());
+    }
+    Err(bad(cmd, format!("treads {} m deep make a stair over {MAX_RUN} m long", st.tread_depth)))
 }
 
 /// What a reply says of a stair's landing: nothing for a stair without one.
@@ -605,6 +616,7 @@ fn run_stair(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(a) = p.get("arc").filter(|v| !v.is_null()) {
         stair.turn_radius = arc_radius(a, &stair)?;
     }
+    check_run("stair", &stair)?;
     if shape.any() {
         shape.apply("stair", &mut stair)?;
     }
@@ -1224,6 +1236,31 @@ mod tests {
         assert_eq!(s.doc().unwrap().arch, first);
     }
 
+    /// The Open Below room comes before the floor's room when the stair was there first, and after Room Detect.
+    #[test]
+    fn stair_edit_cuts_the_floor_and_not_its_own_open_below_room() {
+        let mut s = two_level_session();
+        s.execute("stair", &json!({"start": [0, 0], "direction": 0})).unwrap();
+        add_big_room(&mut s, 1);
+        s.execute("stair.edit", &json!({"id": "s0", "width": 1.2})).unwrap();
+        let m = &s.doc().unwrap().arch;
+        let (st, open) = (&m.stairs[0], &m.rooms[0]);
+        assert_eq!((open.room_type, &open.polygon, open.holes.len()), (RoomType::OpenBelow, &st.well, 0));
+        assert_eq!(m.rooms[1].holes, [st.well.clone()]);
+        assert!(open.interior_area > 1.0, "{}", open.interior_area);
+    }
+
+    #[test]
+    fn stair_edit_turns_a_stored_l_stair_that_was_one_flight() {
+        let mut s = two_level_session();
+        s.execute("stair", &json!({"start": [0, 0], "direction": 0})).unwrap();
+        s.doc_mut().unwrap().arch.stairs[0].shape = StairShape::L;
+        let r = s.execute("stair.edit", &json!({"id": "s0", "openRisers": true})).unwrap();
+        assert!(r.get("landing").is_none(), "{r}");
+        let r = s.execute("stair.edit", &json!({"id": "s0", "shape": "l"})).unwrap();
+        assert!(r.get("landing").is_some() && r["run"].as_f64().is_some_and(|x| (x - 14.0 * 0.254).abs() < 1e-9), "{r}");
+    }
+
     #[test]
     fn stair_edit_refuses_a_size_the_stair_cannot_have() {
         let mut s = two_level_session();
@@ -1235,6 +1272,8 @@ mod tests {
             (json!({"id": "s1", "width": 0}), "width"),
             (json!({"id": "s1", "width": "wide"}), "width"),
             (json!({"id": "s1", "tread": -1}), "tread"),
+            (json!({"id": "s1", "tread": 1e308}), "over 1000 m"),
+            (json!({"id": "s0", "tread": 1e308}), "over 1000 m"),
             (json!({"id": "s1", "risers": 5}), "give at least"),
             (json!({"id": "s1", "risers": 16.5}), "whole number"),
             (json!({"id": "s1", "risers": 16, "maxRiser": 0.2}), "not both"),

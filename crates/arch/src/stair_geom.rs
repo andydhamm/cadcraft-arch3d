@@ -448,9 +448,9 @@ mod tests {
         use cadcraft_doc::arch::StairShape;
         // Up along the south wall, then along the east one: 7 treads and the landing end at x = 9.9.
         let start = Vec2::new(9.9 - 1.0 - 7.0 * 0.254, 0.6);
-        let s = Stair { start, shape: StairShape::L, ..stair() };
+        let s = Stair { start, ..stair() }.with_shape(StairShape::L);
         assert_eq!(super::sides_against_walls(&house(), &s), [[false, true], [false, true]]);
-        let s = Stair { shape: StairShape::U, ..s };
+        let s = s.with_shape(StairShape::U);
         assert_eq!(super::sides_against_walls(&house(), &s), [[false, true], [false, false]]);
     }
 

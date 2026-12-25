@@ -108,11 +108,15 @@ fn drop_holes(model: &mut ArchModel, s: &Stair) {
     }
 }
 
-/// Cut `ring` out of the room on `level` that holds it; no room is made to hold it.
+/// Cut `ring` out of the room on `level` that holds it; no room is made to hold it. An Open Below
+/// room, the well's own among them, is an opening itself.
 fn cut_hole(model: &mut ArchModel, level: u32, ring: &[Vec2]) {
     let Some(at) = inner_point(ring) else { return };
     let holds = |r: &&mut Room| {
-        r.level == level && cadcraft_geom::point_in_polygon(&r.polygon, at) && !r.holes.iter().any(|h| cadcraft_geom::point_in_polygon(h, at))
+        r.level == level
+            && r.room_type != RoomType::OpenBelow
+            && cadcraft_geom::point_in_polygon(&r.polygon, at)
+            && !r.holes.iter().any(|h| cadcraft_geom::point_in_polygon(h, at))
     };
     if let Some(room) = model.rooms.iter_mut().find(holds) {
         room.holes.push(ring.to_vec());
@@ -149,7 +153,7 @@ mod tests {
     }
 
     fn stair(shape: StairShape) -> Stair {
-        Stair { shape, landing_depth: 1.0, ..Stair::default() }
+        Stair { landing_depth: 1.0, ..Stair::default() }.with_shape(shape)
     }
 
     fn has(ring: &[Vec2], x: f64, y: f64) -> bool {
@@ -217,7 +221,7 @@ mod tests {
         // What was deleted stays deleted.
         m.remove_room(room);
         m.railings.clear();
-        m.stairs[0].shape = StairShape::U;
+        m.stairs[0] = m.stairs[0].clone().with_shape(StairShape::U);
         assert!(fit_well(&mut m, id));
         assert!(m.railings.is_empty() && m.stairs[0].well_room.is_none());
         // With headroom to spare there is no well, and nothing of it is left.
