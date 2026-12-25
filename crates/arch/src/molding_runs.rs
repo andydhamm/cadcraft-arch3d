@@ -3,12 +3,8 @@
 use crate::ceiling::finished_ceiling_in;
 use crate::join::polygon_area;
 use crate::molding_wrap;
-use cadcraft_doc::arch::{ArchModel, MoldingKind, MoldingProfile, Room, RoomMolding, TraySides, Wall};
+use cadcraft_doc::arch::{ArchModel, MoldingKind, MoldingProfile, Room, RoomMolding, Wall};
 use cadcraft_geom::Vec2;
-
-/// The width of a tray's side band (phase 16 builds a 0.02 m `ceiling` band just inside the
-/// tray outline; the crown's back sits on the band's inner face, not the outline itself).
-const TRAY_SIDE: f64 = 0.02;
 
 /// One continuous run of a room molding along the surface its back is fixed to.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -343,54 +339,11 @@ pub fn room_runs(model: &ArchModel, room: &Room) -> Vec<MoldingRun> {
                 process_ring_pieces(&mut runs, ring, pieces, molding, idx, z0);
             }
         }
-        // Tray crown runs (crown only)
+        // Tray crown runs (crown only), round each tray's top ring: a nested tray's is inset from
+        // its parent's, a pitched tray's from its own foot.
         if molding.kind == MoldingKind::Crown {
-            for tray in &model.trays {
-                if tray.room != room.id {
-                    continue;
-                }
-                // Get the tray outline: use the polygon if given, else inset the room by tray.inset
-                let outline = if tray.polygon.is_empty() {
-                    let regions = cadcraft_geom::skeleton::inset(&room.polygon, &room.holes, tray.inset).ok();
-                    let Some(regions) = regions else {
-                        continue;
-                    };
-                    if regions.len() != 1 {
-                        continue;
-                    }
-                    regions[0].outer.clone()
-                } else {
-                    tray.polygon.clone()
-                };
-
-                // For vertical sides in flat ceiling rooms, inset by TRAY_SIDE to get the crown path
-                let path = if let TraySides::Vertical = tray.sides {
-                    let regions = cadcraft_geom::skeleton::inset(&outline, &[], TRAY_SIDE).ok();
-                    let Some(regions) = regions else {
-                        continue;
-                    };
-                    if regions.len() != 1 {
-                        continue;
-                    }
-                    regions[0].outer.clone()
-                } else {
-                    outline
-                };
-
-                // Ensure CCW
-                let mut path = path;
-                if polygon_area(&path) < 0.0 {
-                    path.reverse();
-                }
-
-                // Compute z for each vertex: finished ceiling at the point - offset - profile height
-                let n = path.len();
-                let mut z = Vec::with_capacity(n);
-                for p in &path {
-                    let zc = finished_ceiling_in(model, room, *p).unwrap_or(e + ceiling_h);
-                    z.push(zc - molding.offset - h);
-                }
-
+            for (path, top) in molding_wrap::tray_paths(model, room) {
+                let z = vec![top - molding.offset - h; path.len()];
                 runs.push(MoldingRun { kind: molding.kind, index: idx, profile: molding.profile.clone(), path, z, closed: true, side: 1.0 });
             }
         }
@@ -1196,6 +1149,53 @@ mod tests {
         let p = &soffit_run.path;
         assert_eq!(p.len(), 4);
         assert!(crate::join::polygon_area(p) < 0.0);
+    }
+
+    #[test]
+    fn nested_and_pitched_tray_crowns_follow_their_own_top_rings() {
+        use cadcraft_doc::ArchId;
+        use cadcraft_doc::arch::{Tray, TraySides};
+        let mut model = ArchModel::default();
+        model.levels.push(Level { index: 0, name: "Level 1".into(), elevation: 0.0, ceiling_height: 2.4, structure: 0.3, ..Default::default() });
+        let room_poly = vec![Vec2::new(0.05, 0.05), Vec2::new(4.05, 0.05), Vec2::new(4.05, 3.05), Vec2::new(0.05, 3.05)];
+        let room = Room {
+            polygon: room_poly,
+            room_type: RoomType::Living,
+            level: 0,
+            ceiling_height: Some(2.4),
+            moldings: vec![RoomMolding {
+                kind: MoldingKind::Crown,
+                profile: crate::molding_profile::default_profile(MoldingKind::Crown),
+                offset: 0.0,
+                ..Default::default()
+            }],
+            ..Room::default()
+        };
+        model.push_room(room.clone());
+
+        let _w0 = model.push_wall(Wall { start: Vec2::new(0.0, 0.0), end: Vec2::new(4.1, 0.0), thickness: 0.1, ..Wall::default() });
+        let _w1 = model.push_wall(Wall { start: Vec2::new(4.1, 0.0), end: Vec2::new(4.1, 3.1), thickness: 0.1, ..Wall::default() });
+        let _w2 = model.push_wall(Wall { start: Vec2::new(4.1, 3.1), end: Vec2::new(0.0, 3.1), thickness: 0.1, ..Wall::default() });
+        let _w3 = model.push_wall(Wall { start: Vec2::new(0.0, 3.1), end: Vec2::new(0.0, 0.0), thickness: 0.1, ..Wall::default() });
+
+        let pitched = Tray { id: ArchId(90), room: room.id, level: 0, inset: 0.4, depth: 0.2, sides: TraySides::Pitched(45.0), ..Tray::default() };
+        let nested = Tray { id: ArchId(91), room: room.id, level: 0, inset: 0.3, depth: 0.1, parent: Some(pitched.id), ..Tray::default() };
+        model.trays.push(pitched);
+        model.trays.push(nested);
+
+        let runs = room_runs(&model, &room);
+        let lefts: Vec<(f64, f64)> = runs
+            .iter()
+            .filter(|r| r.kind == MoldingKind::Crown)
+            .skip(1)
+            .map(|r| (r.path.iter().map(|p| p.x).fold(f64::INFINITY, f64::min), r.z.first().copied().unwrap_or(f64::NAN)))
+            .collect();
+        assert_eq!(lefts.len(), 2, "{lefts:?}");
+        // The pitched tray's top ring is its depth further in than its foot (45 degrees).
+        assert!(lefts[0].0 > 0.05 + 0.4 + 0.19, "{lefts:?}");
+        // The nested tray is inset from its parent, not from the room, and sits above it.
+        assert!(lefts[1].0 > lefts[0].0 + 0.1, "{lefts:?}");
+        assert!(lefts[1].1 > lefts[0].1 + 0.05, "{lefts:?}");
     }
 
     #[test]
