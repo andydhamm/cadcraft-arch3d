@@ -18,6 +18,7 @@ pub mod detail;
 pub mod electrical;
 pub mod finish;
 pub mod foundation;
+pub mod framing;
 pub mod furnishing;
 pub mod hardware;
 pub mod light;
@@ -39,6 +40,7 @@ pub use detail::*;
 pub use electrical::*;
 pub use finish::*;
 pub use foundation::*;
+pub use framing::*;
 pub use furnishing::*;
 pub use hardware::*;
 pub use light::*;
@@ -181,6 +183,8 @@ pub fn part_handle(id: ArchId, part: &str) -> Handle {
         "light" => light_handle(id),
         "cabinet" | "counter" => cabinet_handle(id),
         "fixture" => fixture_handle(id),
+        "column" => post_handle(id),
+        "girder" => beam_handle(id),
         _ => arch_handle(id),
     }
 }
@@ -335,6 +339,10 @@ pub enum ArchKind {
     Cabinet,
     /// Phase 21: a fixture (`fx{n}`).
     Fixture,
+    /// A post (`pt{n}`).
+    Post,
+    /// A beam (`bm{n}`).
+    Beam,
 }
 
 impl ArchKind {
@@ -353,6 +361,8 @@ impl ArchKind {
             "backsplash" => ArchKind::Backsplash,
             "cabinet" | "counter" | "pull" => ArchKind::Cabinet,
             "fixture" => ArchKind::Fixture,
+            "column" => ArchKind::Post,
+            "girder" => ArchKind::Beam,
             _ => ArchKind::Wall,
         }
     }
@@ -375,6 +385,8 @@ impl ArchKind {
             ArchKind::MoldingLine => "moldingLine",
             ArchKind::Cabinet => "cabinet",
             ArchKind::Fixture => "fixture",
+            ArchKind::Post => "post",
+            ArchKind::Beam => "beam",
         }
     }
 
@@ -396,6 +408,8 @@ impl ArchKind {
             ArchKind::MoldingLine => molding_line_handle(id),
             ArchKind::Cabinet => cabinet_handle(id),
             ArchKind::Fixture => fixture_handle(id),
+            ArchKind::Post => post_handle(id),
+            ArchKind::Beam => beam_handle(id),
         }
     }
 
@@ -417,6 +431,8 @@ impl ArchKind {
             ArchKind::MoldingLine => molding_line_label(id),
             ArchKind::Cabinet => cabinet_label(id),
             ArchKind::Fixture => fixture_label(id),
+            ArchKind::Post => post_label(id),
+            ArchKind::Beam => beam_label(id),
         }
     }
 }
@@ -2093,6 +2109,15 @@ pub struct ArchModel {
     pub foundations: Vec<Foundation>,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub next_foundation_id: u32,
+    // Posts and beams, skipped when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub posts: Vec<Post>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub next_post_id: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub beams: Vec<Beam>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub next_beam_id: u32,
     // Phase 18: countertops, backsplashes and molding lines, skipped when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub countertops: Vec<Countertop>,
@@ -2176,6 +2201,10 @@ impl Default for ArchModel {
             next_soffit_id: 0,
             foundations: Vec::new(),
             next_foundation_id: 0,
+            posts: Vec::new(),
+            next_post_id: 0,
+            beams: Vec::new(),
+            next_beam_id: 0,
             countertops: Vec::new(),
             next_countertop_id: 0,
             backsplashes: Vec::new(),
@@ -2307,6 +2336,8 @@ impl ArchModel {
             && self.trays.is_empty()
             && self.soffits.is_empty()
             && self.foundations.is_empty()
+            && self.posts.is_empty()
+            && self.beams.is_empty()
             && self.countertops.is_empty()
             && self.backsplashes.is_empty()
             && self.molding_lines.is_empty()
@@ -2596,6 +2627,12 @@ impl ArchModel {
         }
         for f in &mut self.foundations {
             bump(&mut f.level, first);
+        }
+        for p in &mut self.posts {
+            bump(&mut p.level, first);
+        }
+        for b in &mut self.beams {
+            bump(&mut b.level, first);
         }
         for c in &mut self.countertops {
             bump(&mut c.level, first);
@@ -2971,7 +3008,7 @@ impl ArchModel {
     /// - Each `next_*_id` counter is above the largest id already in use for
     ///   its kind (skipped when the in-use ids reach [`u32::MAX`]).
     pub fn validate(&mut self) -> Vec<String> {
-        let mut messages = Vec::new();
+        let mut messages = self.validate_framing();
 
         if let Err(e) = self.look.validate() {
             messages.push(format!("render look reset: {e}"));

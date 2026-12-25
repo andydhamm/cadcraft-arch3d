@@ -2118,3 +2118,18 @@
 	Save...	Зберегти...
 	Binary DXF	Двійковий DXF
 	An export of the drawing as shown: the drawing keeps its own file.	Експорт креслення як воно показане: креслення зберігає власний файл.
+	Post	Стовп
+	Beam	Балка
+	Edit Post	Редагувати стовп
+	Edit Beam	Редагувати балку
+	Delete Post	Видалити стовп
+	Delete Beam	Видалити балку
+	Posts and Beams	Стовпи та балки
+	Specify the centre of the post	Вкажіть центр стовпа
+	Specify the start of the beam	Вкажіть початок балки
+	Specify the next point of the beam	Вкажіть наступну точку балки
+	Enter post size	Введіть розмір стовпа
+	Enter post height	Введіть висоту стовпа
+	Enter beam width	Введіть ширину балки
+	Enter beam depth	Введіть висоту перерізу балки
+	Specify a point on the arc	Вкажіть точку на дузі

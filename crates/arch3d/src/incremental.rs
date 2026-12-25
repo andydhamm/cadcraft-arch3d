@@ -66,6 +66,10 @@ pub enum ObjectKind {
     Soffit,
     /// Phase 16: a foundation's stem walls, footings and slab edges (`fd{n}`).
     Foundation,
+    /// A post (`pt{n}`).
+    Post,
+    /// A beam (`bm{n}`).
+    Beam,
     /// Phase 18: a countertop (`ct{n}`).
     Countertop,
     /// Phase 18: a backsplash (`bs{n}`).
@@ -94,6 +98,8 @@ impl ObjectKind {
             ObjectKind::Electrical => a::electrical_label(id),
             ObjectKind::Soffit => a::soffit_label(id),
             ObjectKind::Foundation => a::foundation_label(id),
+            ObjectKind::Post => a::post_label(id),
+            ObjectKind::Beam => a::beam_label(id),
             ObjectKind::Countertop => a::countertop_label(id),
             ObjectKind::Backsplash => a::backsplash_label(id),
             ObjectKind::MoldingLine => a::molding_line_label(id),
@@ -118,6 +124,8 @@ impl ObjectKind {
             ObjectKind::Electrical => a::electrical_handle(id),
             ObjectKind::Soffit => a::soffit_handle(id),
             ObjectKind::Foundation => a::foundation_handle(id),
+            ObjectKind::Post => a::post_handle(id),
+            ObjectKind::Beam => a::beam_handle(id),
             ObjectKind::Countertop => a::countertop_handle(id),
             ObjectKind::Backsplash => a::backsplash_handle(id),
             ObjectKind::MoldingLine => a::molding_line_handle(id),
@@ -141,6 +149,8 @@ impl ObjectKind {
             "electrical" => ObjectKind::Electrical,
             "soffit" => ObjectKind::Soffit,
             "foundation" | "footing" => ObjectKind::Foundation,
+            "column" => ObjectKind::Post,
+            "girder" => ObjectKind::Beam,
             "backsplash" => ObjectKind::Backsplash,
             _ => ObjectKind::Wall,
         }
@@ -231,6 +241,8 @@ pub fn changed_objects(prev: &ArchModel, next: &ArchModel) -> Option<BTreeSet<Ob
     diff(&prev.electrical, &next.electrical, |d| d.id, ObjectKind::Electrical, &mut changes);
     diff(&prev.soffits, &next.soffits, |s| s.id, ObjectKind::Soffit, &mut changes);
     diff(&prev.foundations, &next.foundations, |f| f.id, ObjectKind::Foundation, &mut changes);
+    diff(&prev.posts, &next.posts, |p| p.id, ObjectKind::Post, &mut changes);
+    diff(&prev.beams, &next.beams, |b| b.id, ObjectKind::Beam, &mut changes);
     diff(&prev.countertops, &next.countertops, |c| c.id, ObjectKind::Countertop, &mut changes);
     diff(&prev.backsplashes, &next.backsplashes, |b| b.id, ObjectKind::Backsplash, &mut changes);
     diff(&prev.molding_lines, &next.molding_lines, |l| l.id, ObjectKind::MoldingLine, &mut changes);
@@ -648,6 +660,8 @@ pub(crate) struct Sections {
     electrical: Vec<Part<ElectricalIn>>,
     soffits: Vec<Part<crate::soffit::SoffitIn>>,
     foundations: Vec<Part<crate::foundation::FoundationIn>>,
+    posts: Vec<Part<crate::framing::PostIn>>,
+    beams: Vec<Part<crate::framing::BeamIn>>,
     room_moldings: Vec<Part<RoomMoldingIn>>,
     molding_lines: Vec<Part<MoldingLineIn>>,
     countertops: Vec<Part<CountertopIn>>,
@@ -677,6 +691,8 @@ impl Sections {
             electrical: pel,
             soffits: psf,
             foundations: pfd,
+            posts: ppt,
+            beams: pbm,
             room_moldings: prm,
             molding_lines: pml,
             countertops: pct,
@@ -941,6 +957,11 @@ impl Sections {
         let foundation_items = model.foundations.iter().map(|f| (f.id, crate::foundation::foundation_input(model, f))).collect();
         let foundations = parts(pfd, foundation_items, |i| painted(model, crate::foundation::foundation_meshes(i)));
 
+        let post_items = model.posts.iter().map(|p| (p.id, crate::framing::post_input(model, p))).collect();
+        let posts = parts(ppt, post_items, |i| painted(model, crate::framing::post_meshes(i)));
+        let beam_items = model.beams.iter().map(|b| (b.id, crate::framing::beam_input(model, b))).collect();
+        let beams = parts(pbm, beam_items, |i| painted(model, crate::framing::beam_meshes(i)));
+
         let room_molding_items = model
             .rooms
             .iter()
@@ -1006,6 +1027,8 @@ impl Sections {
             electrical,
             soffits,
             foundations,
+            posts,
+            beams,
             room_moldings,
             molding_lines,
             countertops,
@@ -1042,6 +1065,8 @@ impl Sections {
             electrical,
             soffits,
             foundations,
+            posts,
+            beams,
             room_moldings,
             molding_lines,
             countertops,
@@ -1066,6 +1091,8 @@ impl Sections {
             .chain(meshes(electrical))
             .chain(meshes(soffits))
             .chain(meshes(foundations))
+            .chain(meshes(posts))
+            .chain(meshes(beams))
             .chain(meshes(room_moldings))
             .chain(meshes(molding_lines))
             .chain(meshes(countertops))
@@ -1134,6 +1161,8 @@ impl Sections {
             .chain(self.electrical.iter().map(|p| &p.meshes))
             .chain(self.soffits.iter().map(|p| &p.meshes))
             .chain(self.foundations.iter().map(|p| &p.meshes))
+            .chain(self.posts.iter().map(|p| &p.meshes))
+            .chain(self.beams.iter().map(|p| &p.meshes))
             .chain(self.room_moldings.iter().map(|p| &p.meshes))
             .chain(self.molding_lines.iter().map(|p| &p.meshes))
             .chain(self.countertops.iter().map(|p| &p.meshes))
@@ -1163,6 +1192,8 @@ impl Sections {
         self.electrical.iter().for_each(|p| add(p.fresh, &p.meshes));
         self.soffits.iter().for_each(|p| add(p.fresh, &p.meshes));
         self.foundations.iter().for_each(|p| add(p.fresh, &p.meshes));
+        self.posts.iter().for_each(|p| add(p.fresh, &p.meshes));
+        self.beams.iter().for_each(|p| add(p.fresh, &p.meshes));
         self.room_moldings.iter().for_each(|p| add(p.fresh, &p.meshes));
         self.molding_lines.iter().for_each(|p| add(p.fresh, &p.meshes));
         self.countertops.iter().for_each(|p| add(p.fresh, &p.meshes));
@@ -1572,6 +1603,8 @@ mod tests {
             ObjectKind::Electrical,
             ObjectKind::Soffit,
             ObjectKind::Foundation,
+            ObjectKind::Post,
+            ObjectKind::Beam,
             ObjectKind::Countertop,
             ObjectKind::Backsplash,
             ObjectKind::MoldingLine,

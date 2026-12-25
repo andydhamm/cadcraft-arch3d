@@ -8,7 +8,12 @@ pub const ARCHITECTURE: &[(&str, &[Tool], &[Tool])] = &[
     (
         "Walls",
         &[(Icon::ArchWall, "wall", "Wall"), (Icon::ArchNiche, "niche", "Niche")],
-        &[(Icon::ArchSplit, "wall.split", "Split Wall"), (Icon::ArchDetect, "archdetect", "Detect from Linework")],
+        &[
+            (Icon::ArchSplit, "wall.split", "Split Wall"),
+            (Icon::ArchDetect, "archdetect", "Detect from Linework"),
+            (Icon::ArchPost, "post", "Post"),
+            (Icon::ArchBeam, "beam", "Beam"),
+        ],
     ),
     (
         "Doors and Windows",

@@ -34,6 +34,7 @@ pub mod paint;
 pub mod projecting;
 
 pub mod floors;
+pub(crate) mod framing;
 pub mod hlr;
 pub mod icon;
 pub mod incremental;
@@ -369,6 +370,7 @@ pub(crate) fn fill_materials(model: &ArchModel, scene: &mut Scene3d) {
     furnishing::symbol_materials(model, scene);
     electrical::plate_materials(model, scene);
     soffit::materials(model, scene);
+    framing::materials(model, scene);
     paint::materials(model, scene);
     niche::niche_materials(model, scene);
     for o in &model.openings {

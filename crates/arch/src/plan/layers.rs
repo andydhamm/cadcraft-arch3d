@@ -60,6 +60,12 @@ pub fn layers_in_use(model: &ArchModel, kind: PlanKind) -> Vec<String> {
     for f in &model.foundations {
         add(&f.layer);
     }
+    for p in &model.posts {
+        add(&p.layer);
+    }
+    for b in &model.beams {
+        add(&b.layer);
+    }
     if model.terrain.is_some() {
         for n in ["C-TOPO-BNDY", "C-TOPO-MINR", "C-TOPO-MAJR", "C-TOPO-TEXT", "C-TOPO-GRAD", "C-ROAD"] {
             add(n);

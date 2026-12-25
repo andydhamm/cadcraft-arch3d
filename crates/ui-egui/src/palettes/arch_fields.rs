@@ -7,10 +7,11 @@ use cadcraft_doc::Handle;
 use cadcraft_doc::arch::opening_type::DoorOperation;
 use cadcraft_doc::arch::{
     ArchModel, DoorFunction, DoorHandle, DoorHardware, ElectricalKind, Finish, FixtureKind, OpeningKind, arch_handle, backsplash_handle,
-    backsplash_label, cabinet_handle, cabinet_label, countertop_handle, countertop_label, electrical_handle, electrical_label, fixture_handle,
-    fixture_label, foundation_handle, foundation_label, furnishing_handle, furnishing_label, light_handle, light_label, molding_line_handle,
-    molding_line_label, opening_handle, opening_label, plant_handle, plant_label, railing_handle, railing_label, roof_handle, roof_label,
-    room_handle, room_label, soffit_handle, soffit_label, stair_handle, stair_label, tray_handle, tray_label, wall_label,
+    backsplash_label, beam_handle, beam_label, cabinet_handle, cabinet_label, countertop_handle, countertop_label, electrical_handle,
+    electrical_label, fixture_handle, fixture_label, foundation_handle, foundation_label, furnishing_handle, furnishing_label, light_handle,
+    light_label, molding_line_handle, molding_line_label, opening_handle, opening_label, plant_handle, plant_label, post_handle, post_label,
+    railing_handle, railing_label, roof_handle, roof_label, room_handle, room_label, soffit_handle, soffit_label, stair_handle, stair_label,
+    tray_handle, tray_label, wall_label,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -145,6 +146,8 @@ const LIGHT: &[Spec] = &[
 ];
 const TRAY: &[Spec] = &[("inset", "Inset", "inset", Length), ("depth", "Depth", "depth", Length)];
 const SOFFIT: &[Spec] = &[("bottom", "Bottom", "bottom", Length), ("depth", "Depth", "depth", Length), ("material", "Material", "material", Text)];
+const POST: &[Spec] = &[("size", "Size", "size", Length), ("height", "Height", "height", Length), ("material", "Material", "material", Text)];
+const BEAM: &[Spec] = &[("width", "Width", "width", Length), ("depth", "Depth", "depth", Length), ("material", "Material", "material", Text)];
 const MOLDING: &[Spec] =
     &[("elevation", "Elevation", "elevation", Length), ("inset", "Inset", "inset", Length), ("closed", "Closed", "closed", Bool)];
 const FURNISHING: &[Spec] = &[("elevation", "Elevation", "elevation", Length)];
@@ -416,6 +419,12 @@ pub(super) fn describe(model: &ArchModel, h: Handle) -> Option<ArchObject> {
     }
     if let Some(s) = model.soffits.iter().find(|s| soffit_handle(s.id) == h) {
         return make("Soffit", soffit_label(s.id), fields(s, SOFFIT, Some("soffit.edit")));
+    }
+    if let Some(p) = model.posts.iter().find(|p| post_handle(p.id) == h) {
+        return make("Post", post_label(p.id), fields(p, POST, Some("post.edit")));
+    }
+    if let Some(b) = model.beams.iter().find(|b| beam_handle(b.id) == h) {
+        return make("Beam", beam_label(b.id), fields(b, BEAM, Some("beam.edit")));
     }
     if let Some(m) = model.molding_lines.iter().find(|m| molding_line_handle(m.id) == h) {
         return make("Molding Line", molding_line_label(m.id), fields(m, MOLDING, Some("moldingline.edit")));

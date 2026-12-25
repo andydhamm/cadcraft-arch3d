@@ -329,6 +329,7 @@ pub(crate) fn build_arch_with(d: &Drawing, plotting: bool, ann: &cadcraft_arch::
     crate::arch_ceiling::push_ceiling(d, &mut list, plotting);
     crate::arch_foundation::push_foundations(d, &mut list, plotting);
     crate::arch_furnishing::push_furnishings(d, &mut list, plotting);
+    crate::arch_framing::push_framing(d, &mut list, plotting);
 
     list
 }
