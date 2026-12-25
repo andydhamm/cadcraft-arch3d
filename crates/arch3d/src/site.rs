@@ -194,13 +194,16 @@ fn terrain_and_paths(model: &ArchModel) -> Option<(Mesh, Vec<Mesh>)> {
     let terrain_data = model.terrain.as_ref()?;
     let (mesh, terrain) = ground(model).ok()?;
     let mut paths = Vec::new();
-    for m in &terrain_data.modifiers {
+    // Where paths cross, the later one lies there and the earlier one stops at it.
+    let mut covered = vec![false; mesh.triangles.len()];
+    for m in terrain_data.modifiers.iter().rev() {
         if let ModifierKind::Path { kind, polygon, thickness, material } = &m.kind
-            && let Some(p) = path_mesh(&mesh, polygon, *thickness, &format!("path-{}-{}", kind.name(), material), m.id)
+            && let Some(p) = path_mesh(&mesh, polygon, *thickness, &format!("path-{}-{}", kind.name(), material), m.id, &mut covered)
         {
             paths.push(p);
         }
     }
+    paths.reverse();
     Some((terrain, paths))
 }
 
@@ -411,9 +414,9 @@ fn terrain_solid(m: &SiteMesh) -> Option<Mesh> {
     Some(mesh)
 }
 
-/// One path: the surface triangles inside `polygon`, lifted by `thickness`, with sides and an
-/// underside on the surface.
-fn path_mesh(m: &SiteMesh, polygon: &[Vec2], thickness: f64, material: &str, id: u32) -> Option<Mesh> {
+/// One path: the surface triangles inside `polygon` that are not `covered` by another, lifted by
+/// `thickness`, with sides and an underside on the surface. Its triangles are then covered.
+fn path_mesh(m: &SiteMesh, polygon: &[Vec2], thickness: f64, material: &str, id: u32, covered: &mut [bool]) -> Option<Mesh> {
     if !thickness.is_finite() || thickness <= 0.0 || polygon.len() < 3 || polygon.len() > MAX_RING_POINTS {
         return None;
     }
@@ -421,12 +424,14 @@ fn path_mesh(m: &SiteMesh, polygon: &[Vec2], thickness: f64, material: &str, id:
         return None;
     }
     let mut patch: Vec<Tri> = Vec::new();
-    for t in 0..m.triangles.len() {
+    let mut own = Vec::new();
+    for t in (0..m.triangles.len()).filter(|t| covered.get(*t) == Some(&false)) {
         let (idx, z) = corners(m, t)?;
         let (a, b, c) = (xy(m, *idx.first()?)?, xy(m, *idx.get(1)?)?, xy(m, *idx.get(2)?)?);
         let centroid = Vec2::new((a.x + b.x + c.x) / 3.0, (a.y + b.y + c.y) / 3.0);
         if point_in_polygon(polygon, centroid) {
             patch.push((idx, z));
+            own.push(t);
         }
     }
     if patch.is_empty() {
@@ -476,6 +481,11 @@ fn path_mesh(m: &SiteMesh, polygon: &[Vec2], thickness: f64, material: &str, id:
                 }
                 Some(_) => {}
             }
+        }
+    }
+    for t in own {
+        if let Some(c) = covered.get_mut(t) {
+            *c = true;
         }
     }
     Some(mesh)

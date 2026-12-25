@@ -210,3 +210,44 @@ fn a_cached_scene_follows_the_ground() {
         assert!(m.paints.is_empty());
     });
 }
+
+/// Where two paths cross, only the later one is there, whatever their thickness: no two faces share a place.
+#[test]
+fn a_later_path_covers_an_earlier_one() {
+    let ring = |x0: f64, y0: f64, x1: f64, y1: f64| vec![Vec2::new(x0, y0), Vec2::new(x1, y0), Vec2::new(x1, y1), Vec2::new(x0, y1)];
+    for (first, second) in [(0.1, 0.1), (0.1, 0.05), (0.05, 0.1)] {
+        let mut m = site([0.0, 0.0]);
+        let path = |id, polygon, thickness| TerrainModifier {
+            id,
+            kind: ModifierKind::Path { kind: PathKind::Sidewalk, polygon, thickness, material: "concrete".into() },
+        };
+        let t = m.terrain.as_mut().unwrap();
+        t.modifiers = vec![path(0, ring(10.0, 20.0, 40.0, 24.0), first), path(1, ring(20.0, 10.0, 24.0, 40.0), second)];
+        let scene = Scene3d::build(&m);
+        // The area of the tops inside the plan rectangle, seen from above.
+        let top = |id: u32, inside: [f64; 4]| -> f64 {
+            let path = scene.meshes.iter().filter(|m| m.material.starts_with("path-") && m.object.0 == id);
+            let middle = |p: &[[f64; 3]; 3], c: usize| (p[0][c] + p[1][c] + p[2][c]) / 3.0;
+            let within = |p: &[[f64; 3]; 3]| (inside[0]..inside[2]).contains(&middle(p, 0)) && (inside[1]..inside[3]).contains(&middle(p, 1));
+            let area = |p: [[f64; 3]; 3]| ((p[1][0] - p[0][0]) * (p[2][1] - p[0][1]) - (p[2][0] - p[0][0]) * (p[1][1] - p[0][1])).abs() / 2.0;
+            path.flat_map(triangles).filter(|t| t.2 > 0.5 && within(&t.0)).map(|t| area(t.0)).sum()
+        };
+        let crossing = [20.0, 20.0, 24.0, 24.0];
+        assert!(top(0, crossing) < 1e-6, "{first} {second}: the earlier path stops at the crossing: {}", top(0, crossing));
+        assert!((top(1, crossing) - 16.0).abs() < 1e-3, "{first} {second}: the later one lies there: {}", top(1, crossing));
+        assert!((top(0, [0.0, 0.0, 80.0, 80.0]) - (120.0 - 16.0)).abs() < 1e-3, "{first} {second}: the rest of it stays");
+        // Each is still a closed solid.
+        for id in [0, 1] {
+            let path = scene.meshes.iter().find(|m| m.material.starts_with("path-") && m.object.0 == id).unwrap();
+            let mut edges = std::collections::HashMap::new();
+            let at = |i: u32| path.positions[i as usize].map(f32::to_bits);
+            for t in path.indices.chunks_exact(3) {
+                for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                    *edges.entry((at(a), at(b))).or_insert(0i32) += 1;
+                    *edges.entry((at(b), at(a))).or_insert(0i32) -= 1;
+                }
+            }
+            assert!(edges.values().all(|n| *n == 0), "{first} {second}: path {id} is closed");
+        }
+    }
+}
