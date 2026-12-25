@@ -105,6 +105,7 @@ pub mod view;
 pub mod view_notes;
 pub mod views;
 pub mod wall;
+pub mod wall_edit;
 pub mod wall_split;
 
 /// Default layered wall band thicknesses for the given wall side.
@@ -142,6 +143,7 @@ pub(crate) fn parse_room_id(cmd: &str, v: &Value) -> crate::Result<ArchId> {
 pub fn specs() -> Vec<CommandSpec> {
     let mut v = Vec::new();
     v.extend(wall::specs());
+    v.extend(wall_edit::specs());
     v.extend(wall_split::specs());
     v.extend(delete::specs());
     v.extend(opening::specs());

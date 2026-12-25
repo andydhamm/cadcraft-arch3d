@@ -17,7 +17,7 @@ pub fn specs() -> Vec<CommandSpec> {
     ]
 }
 
-fn wall_type_default(model: &ArchModel, name: &str) -> Option<(String, bool, f64)> {
+pub(super) fn wall_type_default(model: &ArchModel, name: &str) -> Option<(String, bool, f64)> {
     let key = name.trim();
     if key.is_empty() {
         return None;
