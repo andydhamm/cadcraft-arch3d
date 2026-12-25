@@ -552,7 +552,7 @@ pub fn check(model: &ArchModel, room: &Room) -> Result<(), String> {
     let bottom = underside(model, room);
     let reaches = |r: &&Room| {
         r.level != room.level && r.room_type.has_ceiling() && level_floor(model, r.level) < level_floor(model, room.level) - SAME && {
-            bottom < room_floor(model, r) + MIN_CLEAR && overlap(room, r)
+            bottom < room_floor(model, r) + MIN_CLEAR && share_plan(room, r)
         }
     };
     if h < 0.0
@@ -565,7 +565,7 @@ pub fn check(model: &ArchModel, room: &Room) -> Result<(), String> {
 }
 
 /// Whether two rooms cover a common part of the plan (more than a shared edge).
-fn overlap(a: &Room, b: &Room) -> bool {
+fn share_plan(a: &Room, b: &Room) -> bool {
     let inside = |a: &Room, b: &Room| interior_point(&a.polygon).is_some_and(|p| holds(b, p));
     // Edges that cross, each with its ends clearly on either side of the other.
     let apart = |p: Vec2, q: Vec2, c: Vec2, d: Vec2| {
