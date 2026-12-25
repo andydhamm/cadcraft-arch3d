@@ -16,7 +16,7 @@ use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
 use crate::{EngineError, Result, Session};
 
 /// The objects a command works on: the ids under `id` or the plural `key`, or every one that fits.
-fn targets(
+pub(super) fn targets(
     cmd: &str,
     p: &Value,
     key: &str,
@@ -45,12 +45,12 @@ fn targets(
     Ok((out, true))
 }
 
-fn set(cmd: &str, p: &Value, key: &str, slot: &mut f64) -> Result<()> {
+pub(super) fn set(cmd: &str, p: &Value, key: &str, slot: &mut f64) -> Result<()> {
     *slot = number(cmd, p, key)?.unwrap_or(*slot);
     Ok(())
 }
 
-fn set_material(cmd: &str, p: &Value, key: &str, slot: &mut Option<String>) -> Result<()> {
+pub(super) fn set_material(cmd: &str, p: &Value, key: &str, slot: &mut Option<String>) -> Result<()> {
     if let Some(m) = material_key(cmd, p, key)? {
         *slot = m;
     }
@@ -58,7 +58,7 @@ fn set_material(cmd: &str, p: &Value, key: &str, slot: &mut Option<String>) -> R
 }
 
 /// The `style` given, in lower case; an error when it is not one of `words`.
-fn style(cmd: &str, p: &Value, words: &[&str]) -> Result<Option<String>> {
+pub(super) fn style(cmd: &str, p: &Value, words: &[&str]) -> Result<Option<String>> {
     match p.get("style").filter(|v| !v.is_null()) {
         None => Ok(None),
         Some(v) => match v.as_str().and_then(|s| words.iter().find(|w| w.eq_ignore_ascii_case(s.trim()))) {
@@ -73,7 +73,7 @@ fn names_only(p: &Value, key: &str) -> bool {
     p.as_object().is_none_or(|m| m.keys().all(|k| k == key || k == "id"))
 }
 
-const WALL_STYLES: [&str; 4] = ["none", "simple", "craftsman", "belted"];
+const WALL_STYLES: [&str; 5] = ["none", "simple", "craftsman", "belted", "slabEdge"];
 
 fn wall_style(name: &str) -> Option<WallTrim> {
     let base = WallBase { material: Some("finish:brick".into()), cap_material: Some("finish:concrete".into()), ..Default::default() };
@@ -81,12 +81,17 @@ fn wall_style(name: &str) -> Option<WallTrim> {
         "simple" => Some(WallTrim { corner: 0.1, frieze: 0.15, ..Default::default() }),
         "craftsman" => Some(WallTrim { corner: 0.14, frieze: 0.24, water_table: 0.14, base: Some(base), ..Default::default() }),
         "belted" => Some(WallTrim { corner: 0.12, frieze: 0.2, water_table: 0.2, belt: 0.14, belt_at: 1.2, ..Default::default() }),
+        // The edge of a concrete floor slab along the top of the wall.
+        "slabedge" => {
+            let concrete = Some("finish:concrete".to_string());
+            Some(WallTrim { belt: 0.3, belt_at: f64::NAN, belt_projection: 0.2, belt_material: concrete, ..Default::default() })
+        }
         _ => None,
     }
 }
 
 /// `trim` with the params applied; `None` leaves the wall bare.
-fn wall_params(cmd: &str, p: &Value, trim: Option<WallTrim>) -> Result<Option<WallTrim>> {
+fn wall_params(cmd: &str, p: &Value, trim: Option<WallTrim>, high: f64) -> Result<Option<WallTrim>> {
     let named = style(cmd, p, &WALL_STYLES)?;
     if named.as_deref() == Some("none") {
         return Ok(None);
@@ -103,6 +108,11 @@ fn wall_params(cmd: &str, p: &Value, trim: Option<WallTrim>) -> Result<Option<Wa
     set(cmd, p, "waterTable", &mut t.water_table)?;
     set(cmd, p, "belt", &mut t.belt)?;
     set(cmd, p, "beltAt", &mut t.belt_at)?;
+    if t.belt_at.is_nan() {
+        t.belt_at = (high - t.belt).max(0.0);
+    }
+    set(cmd, p, "beltProjection", &mut t.belt_projection)?;
+    set_material(cmd, p, "beltMaterial", &mut t.belt_material)?;
     set_material(cmd, p, "material", &mut t.material)?;
     const BASE: [&str; 6] = ["baseHeight", "baseThickness", "baseCap", "capOverhang", "baseMaterial", "capMaterial"];
     if number(cmd, p, "baseHeight")? == Some(0.0) {
@@ -149,7 +159,8 @@ fn run_wall_trim(s: &mut Session, p: &Value) -> Result<Value> {
     let mut made = Vec::with_capacity(ids.len());
     for id in ids {
         let Some(w) = model.wall(id) else { continue };
-        let trim = wall_params(cmd, p, w.trim.clone())?;
+        let high = cadcraft_arch::molding_runs::wall_z_span(model, w).map_or(0.0, |(foot, top)| top - foot);
+        let trim = wall_params(cmd, p, w.trim.clone(), high)?;
         if let Some(t) = &trim {
             check_wall(cmd, model, w, t)?;
         }
@@ -422,8 +433,10 @@ pub(crate) fn inspect_trim(model: &ArchModel, p: &Value, out: &mut Map<String, V
 
 /// What a trim tool's clicks pick.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Pick {
+pub(super) enum Pick {
     Wall,
+    /// One wall, passed as `wall`; there is no "all".
+    OneWall,
     Opening,
     Room,
 }
@@ -447,7 +460,7 @@ impl TrimM {
         let off = |w: &Wall| cadcraft_arch::poly::point_segment_dist(p, w.start, w.end);
         match self.pick {
             Pick::Room => cadcraft_arch::room::room_at(model, level, p),
-            Pick::Wall => {
+            Pick::Wall | Pick::OneWall => {
                 let near = model.walls.iter().filter(on).filter(|w| off(w) <= w.thickness / 2.0 + 0.1);
                 near.min_by(|a, b| off(a).total_cmp(&off(b))).map(|w| w.id)
             }
@@ -468,11 +481,13 @@ impl TrimM {
     fn run(&self, s: &mut Session, id: Option<ArchId>) -> Result<()> {
         let (key, label): (&str, fn(ArchId) -> String) = match self.pick {
             Pick::Wall => ("walls", wall_label),
+            Pick::OneWall => ("wall", wall_label),
             Pick::Opening => ("openings", opening_label),
             Pick::Room => ("rooms", room_label),
         };
         let which = id.map_or_else(|| json!("all"), |id| json!([label(id)]));
-        s.execute(self.command, &json!({ key: which, "style": self.style })).map(|_| ()).map_err(|e| match e {
+        let params = if self.words.is_empty() { json!({ key: which }) } else { json!({ key: which, "style": self.style }) };
+        s.execute(self.command, &params).map(|_| ()).map_err(|e| match e {
             EngineError::BadParams { msg, .. } => EngineError::Other(msg),
             other => other,
         })
@@ -489,11 +504,13 @@ impl Interactive for TrimM {
             (Pick::Wall, 0) => "Pick a wall, or press Enter for every outside wall",
             (Pick::Opening, 0) => "Pick a door or a window, or press Enter for all of them",
             (Pick::Room, 0) => "Pick a point inside a room, or press Enter for all rooms",
-            (Pick::Wall, _) => "Pick the next wall",
+            (Pick::OneWall, 0) => "Pick a wall",
+            (Pick::Wall | Pick::OneWall, _) => "Pick the next wall",
             (Pick::Opening, _) => "Pick the next door or window",
             (Pick::Room, _) => "Pick a point inside the next room",
         };
-        Prompt::new(message, Accept::POINT).kw(self.words).default(self.style.to_string())
+        let prompt = Prompt::new(message, Accept::POINT);
+        if self.words.is_empty() { prompt } else { prompt.kw(self.words).default(self.style.to_string()) }
     }
 
     fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
@@ -504,7 +521,7 @@ impl Interactive for TrimM {
         };
         match i {
             Input::Cancel => return Ok(Step::Cancel),
-            Input::Enter if self.picked > 0 => return Ok(Step::Done),
+            Input::Enter if self.picked > 0 || self.pick == Pick::OneWall => return Ok(Step::Done),
             Input::Enter => {
                 self.run(s, None)?;
                 return Ok(Step::Done);
@@ -529,7 +546,7 @@ impl Interactive for TrimM {
         let Some(id) = Some(cursor).filter(|c| c.is_finite()).and_then(|c| self.under(&d.arch, c)) else { return Vec::new() };
         let ring = match self.pick {
             Pick::Room => d.arch.rooms.iter().find(|r| r.id == id).map(|r| r.polygon.clone()),
-            Pick::Wall => d.arch.wall(id).and_then(cadcraft_arch::wall::wall_ring),
+            Pick::Wall | Pick::OneWall => d.arch.wall(id).and_then(cadcraft_arch::wall::wall_ring),
             Pick::Opening => d.arch.openings.iter().find(|o| o.id == id).and_then(|o| {
                 let w = d.arch.wall(o.host)?;
                 let dir = (w.end - w.start).normalized();
@@ -549,11 +566,11 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("wall.trim", "Exterior Trim", run_wall_trim)
             .menu(&["Architecture", "Walls", "Trim and Panelling", "Exterior Trim"])
             .params(
-                "{walls?: all (every outside wall) | [ids], style?: none | simple | craftsman | belted, thickness?: m, corner?: m, frieze?: m, \
-                 waterTable?: m, belt?: m, beltAt?: m, material?: key | null, baseHeight?: m (0: none), baseThickness?: m, baseCap?: m, \
+                "{walls?: all (every outside wall) | [ids], style?: none | simple | craftsman | belted | slabEdge, thickness?: m, corner?: m, frieze?: m, \
+                 waterTable?: m, belt?: m, beltAt?: m, beltProjection?: m, beltMaterial?: key | null, material?: key | null, baseHeight?: m (0: none), baseThickness?: m, baseCap?: m, \
                  capOverhang?: m, baseMaterial?: key | null, capMaterial?: key | null}",
             )
-            .interactive(|_| tool("wall.trim", Pick::Wall, &["None", "Simple", "Craftsman", "Belted"], "Craftsman")),
+            .interactive(|_| tool("wall.trim", Pick::Wall, &["None", "Simple", "Craftsman", "Belted", "SLabEdge"], "Craftsman")),
         CommandSpec::new("opening.trim", "Door and Window Trim", run_opening_trim)
             .menu(&["Architecture", "Walls", "Trim and Panelling", "Door and Window Trim"])
             .params(
@@ -646,6 +663,18 @@ mod tests {
             assert!(s.execute(cmd, &p).is_err(), "{cmd} {p}");
             assert_eq!(arch(&s), before, "{cmd} {p}");
         }
+    }
+
+    #[test]
+    fn a_slab_edge_runs_along_the_top_of_the_walls() {
+        let mut s = house();
+        s.execute("wall.trim", &json!({ "style": "slabEdge" })).unwrap();
+        let m = arch(&s);
+        let boards = cadcraft_arch::wall_trim::wall_boards(&m);
+        let belts: Vec<_> = boards.values().flatten().collect();
+        assert_eq!(belts.len(), 4);
+        let top = m.levels[0].ceiling_height.min(m.walls[0].height);
+        assert!(belts.iter().all(|b| (b.z.1 - top).abs() < 1e-9 && b.material.as_deref() == Some("finish:concrete")));
     }
 
     #[test]

@@ -63,6 +63,7 @@ pub mod look;
 pub mod material;
 pub mod material_new;
 mod materials_inspect;
+pub mod modern;
 pub mod moldingline;
 pub mod niche;
 pub mod opening;
@@ -183,6 +184,7 @@ pub fn specs() -> Vec<CommandSpec> {
     v.extend(dormer::specs());
     v.extend(trim::specs());
     v.extend(frame::specs());
+    v.extend(modern::specs());
     v.extend(deck::specs());
     v.extend(library_user::specs());
     v.extend(railing::specs());
