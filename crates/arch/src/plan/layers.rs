@@ -42,6 +42,9 @@ pub fn layers_in_use(model: &ArchModel, kind: PlanKind) -> Vec<String> {
     if !model.roofs.is_empty() {
         add("A-ROOF");
     }
+    for d in &model.dormers {
+        add(&d.layer);
+    }
     if !model.stairs.is_empty() {
         add("A-STAIR");
     }

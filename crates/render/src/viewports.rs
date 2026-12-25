@@ -323,6 +323,8 @@ fn append_arch_through(list: &mut DisplayList, d: &Drawing, vp: &cadcraft_doc::V
                 layer_of("S-COLS")
             } else if cadcraft_doc::arch::is_beam_handle(h) {
                 layer_of("S-BEAM")
+            } else if cadcraft_doc::arch::is_dormer_handle(h) {
+                layer_of(cadcraft_doc::arch::DORMER_LAYER)
             } else if is_opening_handle(h) {
                 NO_LAYER
             } else {

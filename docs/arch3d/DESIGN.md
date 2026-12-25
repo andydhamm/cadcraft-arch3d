@@ -51,7 +51,7 @@ Precedent: **`constraints` (L2) — data in `doc`, algorithms in a peer crate.**
 7. **Incremental rebuild first-class:** `arch_revision` + per-object inputs (decision 33).
 8. **Never crash, always deterministic:** caps, `get()`, checked arithmetic, property/fuzz tests.
 9. **Additive to AutoCAD parity**; arch commands are new ids under `Architecture`.
-10. **Proxy handles, not entities:** `ARCH_HANDLE_BASE = 0xFFFF_FFFF_0000_0000` + kind offset + id. Offsets: walls `+0`, openings `+0x8000`, rooms `+0x10000`, roofs `+0x18000`, stairs `+0x20000`, railings `+0x28000`, views `+0x30000`, terrain `+0x38000`, plants `+0x40000`, light fixtures `+0x48000`, cabinets `+0x50000`, fixtures `+0x58000`, furnishings `+0x60000`, electrical `+0x68000`, connections `+0x70000`, trays `+0x78000`, soffits `+0x80000`, foundations `+0x88000`; phase 18: countertops `+0xC0000`, backsplashes `+0xC8000`, molding lines `+0xD0000`. Phases 19 to 26 add no offset. JSON spells every handle one way (`handle_json`). `grips.rs::arch_id_from_handle` is the single disambiguator.
+10. **Proxy handles, not entities:** `ARCH_HANDLE_BASE = 0xFFFF_FFFF_0000_0000` + kind offset + id. Offsets: walls `+0`, openings `+0x8000`, rooms `+0x10000`, roofs `+0x18000`, stairs `+0x20000`, railings `+0x28000`, views `+0x30000`, terrain `+0x38000`, plants `+0x40000`, light fixtures `+0x48000`, cabinets `+0x50000`, fixtures `+0x58000`, furnishings `+0x60000`, electrical `+0x68000`, connections `+0x70000`, trays `+0x78000`, soffits `+0x80000`, foundations `+0x88000`; phase 18: countertops `+0xC0000`, backsplashes `+0xC8000`, molding lines `+0xD0000`. Phases 19 to 26 add no offset. Dormers and skylights: `+0xA0000`. JSON spells every handle one way (`handle_json`). `grips.rs::arch_id_from_handle` is the single disambiguator.
 11. **Rough vs finished separate** (`ROUGH_ALLOWANCE` one constant).
 12. **Placement limits, area rules and code limits are data in `arch`**, so commands/CLI/MCP/`ARCHDETECT` agree. Commands validate through these and **refuse — never clamp**.
 13. **Shared structs** are built outside their declaring file only as `Type{required,..Default::default()}` or via a constructor; `cargo xtask literals` enforces it.
@@ -193,7 +193,23 @@ Precedent: **`constraints` (L2) — data in `doc`, algorithms in a peer crate.**
 - Wall-to-roof clipping and opening holes on the wall's elevation profile (`mesh::push_profile_prism`), no CSG. One `underside_z` serves the roof solid, fascia, soffit and the wall-top clip.
 - Numbers: hip 6/12 ridge x 4…6 at z 4.45; 4/12 3.766667; 12/12 6.5; two gables ridge −0.1…10.1; overhang 0.5 → 103.04 m²; L one valley, T two.
 - Property tests on the invariants. Checks 01–11 PASS.
-- Gaps: dormers, crickets, Dutch/half-hip, returns, skylights, gutters, interactive plane joining, per-plane material.
+- Gaps: crickets, interactive plane joining, per-plane material.
+
+### Roof styles, dormers and trim
+
+- **Styles** (`arch::roof_shape`): `Roof.shape` holds the style and its settings. A hip, a gable and what a wall's directive says come from the skeleton. A Dutch gable cuts its end slope at a height and gives the rest to the slopes beside it; a half hip cuts the peak off the two slopes of a gable. A shed or flat roof is one plane over the outline. The planes always partition the outline, so every reader of a roof works unchanged.
+- **Profiles:** a gambrel, mansard, arched or curved plane is one `RoofPlane` with a `RoofProfile` (`[distance from the eave line, height]`). `arch::roof_parts` gives walls, ceilings and labels the same plane in straight strips; `arch3d::roof_solid` makes one closed solid whose top lies the roof's thickness above, square to each stretch.
+- **Parapets** are planes with a `part`: `parapet` is the solid from the eave to its top, `cap` its capping. Walls stop level at the eave under them.
+- **A style that does not fit** (`RoofError::Shape`) refuses the command; a rebuild after a wall edit falls back to the plain roof and keeps the style (`build_roof_or_plain`).
+- **Dormers** (`ArchModel.dormers`, `dm<n>`, handles `+0xA0000`): stored as a place and sizes, worked out by `arch::dormer` on every read. The dormer's roof has the main roof's height in the vertical, so undersides and tops of the two meet in one plan line and a cut down that line leaves no gap and no overlap. The main plane gets a hole; under the dormer's eaves it goes on as wedges up to the dormer's underside. A dormer that cannot stand stays in the drawing with its reason.
+- **Per-wall eaves** (`arch::roof_eaves`): a wall's `roof_overhang` and `eave_height`. Each edge is carried out along its own slope to the lowest eave line, the skeleton is made there, and the planes are trimmed to the real overhangs, so hips and valleys lie where the slopes meet. Hip, gable, shed and flat roofs take them; the other styles refuse.
+- **Direction:** a roof is the same whichever way round its walls were drawn. `poly::ring_area` is always positive; use `join::polygon_area` for the direction of a ring.
+- **Openings at the edges of a wall** (`arch3d::wall_cuts`): an opening that reaches the top, the bottom or an end of its wall is taken out of the wall's outline, which can leave several pieces or none.
+- **Wall tops** follow the roof's underside at the lower of the two faces. Where the roof is higher outside, a wedge (`arch3d::wall_wedge`) goes on up to it.
+- **Wall ends:** `wall_ends` ends both faces of every wall on the mitre `join::solve_joins` gives them, with openings or a sloping top as without.
+- **Trim** (`Roof.trim`, `arch3d::roof_trim`): returns, rafter tails, beam ends or a truss, gutters.
+- Numbers: over the 10 x 8 m house, gambrel 24/12 to 2.0 then 6/12: knee at 4.4, ridge 5.95; Dutch gable at 1.0: end slope to 3.4, ridge 6.2 long; half hip at 1.0: ridge 6.0; flat with a 0.4 parapet: top 0.4 above the deck's high side at 2.556 plus its thickness.
+- Not done: dormers in a curved, gambrel or mansard plane; one gambrel wall beside a plain one; an arch over a building of several widths; mitred gutter corners and downspouts.
 
 ## Phase 5 — stairs, railings and decks (landed)
 
@@ -265,6 +281,7 @@ Precedent: **`constraints` (L2) — data in `doc`, algorithms in a peer crate.**
 ## Phase 13 — polish (landed)
 
 - **Finishes:** `Finish` on walls (exterior face), roofs, floors; `material`; 256² procedural textures in `arch3d::texture`.
+- **Outside of a wall:** `arch::outer_side` finds it from the building's outline (then from the rooms, for a courtyard), not from the way the wall was drawn; a wall without an outside has its right side. The wall's finish is on that side. Paints are stored per side and stay on theirs.
 - **Casework:** `Cabinet` (base, wall, tall; counter at 0.914), `Fixture` (eight kinds); plan symbols; IFC classes.
 - **Incremental rebuild** (decision 33): `SceneCache`, `ObjectKey`, `Scene3d::digest`; `build3d {incremental}`.
 - **Benchmark house:** `arch.sample {house}` (310 walls, 160 openings, 108 rooms): full build 16.8 ms, median update 11.4 ms with 13 objects rebuilt.
@@ -352,7 +369,7 @@ Phase-1 house, walls 2.4, 6/12 gable roof with gables on x = 0 and x = 10 (under
 - **Roof top** at y = 1.5 in the x = 0 gable, sill 1.2: top 3.05 at y = 1.5 and 2.825 at y = 1.05; no wall at (0,1.5,3.0), wall at (0,1.05,2.9).
 
 ### Phase-17 gaps
-- **Out of scope by the brief:** winders, curved, spiral and wrapped stairs, flights of different widths, starter and flared treads, horizontal and cable rails, deck border and transition boards, dormers, shed roofs.
+- **Out of scope by the brief:** winders, curved, spiral and wrapped stairs, flights of different widths, starter and flared treads, horizontal and cable rails, deck border and transition boards, dormers and shed roofs (both came later, see phase 4).
 - **`ifc_step_grammar.rs` has no counts for `IfcMember`, `IfcColumn`, `IfcRailing` or `IfcFooting`.**
 - **Stair shapes:** L and U stairs have a square-cornered landing and two flights of one width; no winders, no third flight.
 - **Roof-top windows** keep their stored height after a roof re-pitch until placed or moved again.
@@ -707,7 +724,7 @@ The operator built the phase-26 guide and looked at all 109 pictures: 25 do not 
 - **3D pane:** clip-box face handles dragged in the viewport; a light-set chooser; sun lux, shadows, stars and moon controls; aperture, focus and film controls; tests that click the look-row widgets; axis names on the clip fields; a fit that chooses its pose for long models.
 - **3D view and rendering:** SSAO/TAA/cascaded and soft shadows in the raster; shadows from strip lights in the raster; specular environment reflection in the raster; raster window glass opaque; textures in the path tracer; shaded icons; upscaling; volumetrics and caustics.
 - **Walls and openings:** arc walls and their openings; main-layer joins and the standard-area basis; `reversed`; curtain walls; opening sub-items (mullions, jambs, hardware, display states); door classification; bay, box and bow geometry.
-- **Roofs:** dormers, crickets, roof returns, skylights, gutters, shed roofs, valley flashing; interactive roof-plane joining; dynamic roof topology; Gable End on several selected walls.
+- **Roofs:** crickets, valley flashing, downspouts, dormers in curved and two-slope planes; interactive roof-plane joining; dynamic roof topology; Gable End on several selected walls.
 - **Stairs:** winders, curved and spiral stairs, ramps; winders at an L or U turn; a third flight; flights of different widths; starter treads; grips.
 - **Railings and decks:** horizontal and cable rails, goosenecks; deck border and transition boards; railings re-decided when walls move; grips.
 - **Ceilings:** manual ceiling planes, barrel and shelf ceilings.

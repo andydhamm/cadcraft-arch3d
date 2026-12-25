@@ -18,6 +18,7 @@ pub(crate) mod ceiling;
 pub mod countertop;
 pub(crate) mod deck_frame;
 pub mod door_hardware;
+mod dormer;
 pub mod edges;
 pub mod electrical;
 pub mod finish;
@@ -53,6 +54,9 @@ pub mod railing;
 pub mod railing_parts;
 pub mod ray;
 pub mod roof;
+mod roof_skin;
+mod roof_solid;
+mod roof_trim;
 pub mod sash;
 pub mod section;
 pub mod site;
@@ -67,8 +71,11 @@ pub mod texture_pattern;
 pub mod uv;
 pub mod view_filter;
 pub mod views;
-pub(crate) mod wall_drop;
+pub(crate) mod wall_cuts;
+mod wall_drop;
+mod wall_ends;
 pub(crate) mod wall_rise;
+mod wall_wedge;
 pub mod walls;
 
 pub use crate::electrical::PlateBox;
@@ -81,7 +88,7 @@ pub use cadcraft_doc::ArchId;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::roof::roof_meshes;
-use crate::walls::{RoofClip, WallProfile, elevation_profile, extrude_profile_slab, extrude_wall_profile, roof_top_polyline};
+use crate::walls::{RoofClip, WallProfile, elevation_profile, roof_top_polyline};
 use cadcraft_arch::join::solve_joins;
 use cadcraft_arch::wall::wall_bounds as arch_wall_bounds;
 use cadcraft_doc::arch::{Backdrop, ImageRgba, Opening};
@@ -381,6 +388,7 @@ pub(crate) fn fill_materials(model: &ArchModel, scene: &mut Scene3d) {
     electrical::plate_materials(model, scene);
     soffit::materials(model, scene);
     framing::materials(model, scene);
+    roof_skin::materials(model, scene);
     paint::materials(model, scene);
     niche::niche_materials(model, scene);
     for o in &model.openings {
@@ -581,18 +589,20 @@ fn single_wall_mesh(model: &ArchModel, wall: &Wall, shape: Option<&cadcraft_arch
     let mut mesh = if !openings.is_empty() || clip.is_some() || roof_top.is_some() || !floor.drops.is_empty() {
         let shape = shape?;
         let mut profile = elevation_profile(shape, wall, base, top, clip.as_ref(), roof_top.as_deref(), &openings)?;
+        let reaching = wall_cuts::reaching(&profile, &openings, roof_top.as_deref());
         wall_drop::apply(&mut profile, &floor);
-        if roof_top.is_some() {
-            extrude_profile_slab(shape, &profile, base, wall, "wall")
-        } else {
-            extrude_wall_profile(shape, profile, base, "wall")
-        }
+        walls::solid(shape, profile, &reaching, base, (wall, roof_top.as_deref()))
     } else {
         match shape {
             Some(shape) => walls::extrude_wall(shape, top - base, base, "wall"),
             None => raw_wall_mesh(wall, base, top, wall.id),
         }
     }?;
+    if roof_top.is_some() {
+        let fp = cadcraft_arch::roof::level_footprint(model, wall.base_level);
+        let straight = cadcraft_arch::roof_parts::straight(model);
+        wall_wedge::push(&mut mesh, &walls::wedges_in(&straight, fp.as_ref(), (wall, shape), base, roof_top.as_deref()));
+    }
     mesh.level_elevation = base;
     Some(mesh)
 }

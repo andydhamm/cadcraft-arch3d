@@ -74,6 +74,15 @@ impl Mesh {
         }
     }
 
+    /// Add the vertices and triangles of `other`.
+    pub(crate) fn append(&mut self, other: &Mesh) {
+        let first = self.positions.len() as u32;
+        self.positions.extend_from_slice(&other.positions);
+        self.normals.extend_from_slice(&other.normals);
+        self.uvs.extend_from_slice(&other.uvs);
+        self.indices.extend(other.indices.iter().map(|i| i + first));
+    }
+
     /// Number of triangles in this mesh.
     pub fn triangle_count(&self) -> usize {
         self.indices.len() / 3

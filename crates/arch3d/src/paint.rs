@@ -172,6 +172,13 @@ fn tile_of(model: &ArchModel, paint: &Paint, surface: &Surface) -> [f64; 2] {
 
 /// Split `side` of `wall` out of `mesh` when that side is painted, pushing the paint mesh to
 /// `out`; returns the rest.
+/// The side of `wall` a mesh on one of its faces is on.
+fn side_with(wall: &cadcraft_doc::arch::Wall, mesh: &Mesh) -> Side {
+    let left = (wall.end - wall.start).perp();
+    let across = |p: &[f32; 3]| (cadcraft_geom::Vec2::new(f64::from(p[0]), f64::from(p[1])) - wall.start).dot(left);
+    if mesh.positions.iter().map(across).sum::<f64>() > 0.0 { Side::Left } else { Side::Right }
+}
+
 fn paint_side(model: &ArchModel, wall: &cadcraft_doc::arch::Wall, mesh: Mesh, side: Side, out: &mut Vec<Mesh>) -> Mesh {
     let surface = Surface::WallSide { wall: wall.id, side };
     let Some(paint) = model.paints.get(&surface.key()) else {
@@ -240,8 +247,8 @@ pub fn apply(model: &ArchModel, meshes: &mut Vec<Mesh>) {
                 out.push(rest);
             }
             Some(wall) if mesh.material.starts_with("wall-") => {
-                // The finish's exterior face (the right side): the paint replaces it.
-                let key = Surface::WallSide { wall: wall.id, side: Side::Right }.key();
+                // The finish's exterior face: the paint of that side replaces it.
+                let key = Surface::WallSide { wall: wall.id, side: side_with(wall, &mesh) }.key();
                 if model.paints.contains_key(&key) {
                     mesh.material = format!("paint:{key}");
                 }

@@ -211,9 +211,15 @@ are keywords.
 **Roof and Ceilings**
 
 - **Roof Automatic:** runs at once. If the automatic roof already exists, Enter rebuilds it.
-  [Pitch/Overhang]
+  [Pitch/Overhang/Style], and with the style chosen the setting it adds: the parapet of a flat roof, the
+  rise of an arched or curved one, or the height where the slope of a gambrel, mansard, Dutch gable or
+  half hip changes.
 - **Roof Plane:** click both ends of the eave, click the side the plane rises to, Enter. With the
-  side prompt: [Pitch/Overhang].
+  side prompt: [Pitch/Overhang/Arch/Eyebrow]. An arch or an eyebrow spans from the eave to the side
+  you click.
+- **Dormer:** each click on a sloping roof places one, the click at the middle of its front wall; Enter ends.
+  [Gable/Hip/Shed/Arched/Eyebrow/Width]
+- **Skylight:** each click places one, the click at the middle of its lower edge; Enter ends. [Width]
 - **Tray Ceiling:** click inside a room; the tray is made at once. Before the click:
   [Inset/Drop/Sides].
 - **Soffit:** click the start, click the end, Enter. [Depth/Drop]
@@ -328,7 +334,7 @@ step and read the reply in the failure message):
 | Doors and Windows | Door (`door`), Window (`window`), Garage Door (`garagedoor`), Cased Opening (`casedopening`), Edit Opening (`opening.edit`), Move Opening (`arch.opening.move`) |
 | Rooms and Levels | Room (`room`), Level (`level`), Room Detect (`roomdetect`), Room Label (`room.label`), Show Level (`level.show`), Room Moldings (`room.moldings`) |
 | Stairs and Railings | Stair (`stair`), Railing (`railing`) |
-| Roof and Ceilings | Roof Automatic (`roofauto`), Roof Plane (`roofplane`), Tray Ceiling (`tray`), Soffit (`soffit`) |
+| Roof and Ceilings | Roof Automatic (`roofauto`), Roof Plane (`roofplane`), Tray Ceiling (`tray`), Soffit (`soffit`), Dormer (`dormer`), Skylight (`skylight`) |
 | Foundation and Deck | Foundation (`foundation`), Deck (`deck`) |
 | Kitchen and Bath | Cabinet (`cabinet`), Countertop (`countertop`), Fixture (`fixture`), Fill Cabinet Run (`cabinet.fill`), Backsplash (`backsplash`) |
 | Electrical and Lighting | Light Fixture (`lightfixture`), Outlet (`outlet`), Switch (`switch`), Light Set (`lightset`), Connection (`connection`), Auto Outlets (`outlets.auto`) |

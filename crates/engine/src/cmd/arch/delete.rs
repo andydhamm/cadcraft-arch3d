@@ -5,6 +5,7 @@
 use std::collections::HashSet;
 
 use cadcraft_arch::ceiling::{reseat, seated_ceiling_items};
+use cadcraft_arch::dormer::has_place;
 use cadcraft_doc::arch::{ArchId, ArchModel, arch_object, backsplash_label, electrical_label, opening_label};
 use cadcraft_doc::{Drawing, Handle};
 use serde_json::{Value, json};
@@ -79,12 +80,16 @@ fn delete_walls(s: &mut Session, ids: &[ArchId]) -> Result<Value> {
     let gone = with_ceilings(s, |d| {
         let mut levels: Vec<u32> = d.arch.roofs.iter().map(|r| r.level).collect();
         levels.retain(|l| ids.iter().any(|id| outside_walls(&d.arch, *l).0.contains(id)));
+        let placed: Vec<ArchId> = d.arch.dormers.iter().filter(|x| has_place(&d.arch, x)).map(|x| x.id).collect();
         let gone = d.arch.remove_walls(ids);
         levels.retain(|l| {
             let (standing, outline) = outside_walls(&d.arch, *l);
             standing.is_subset(&outline)
         });
         refresh_auto_roofs_on(d, |l| levels.contains(&l));
+        // A dormer goes with the roof and the building it was on.
+        let lost: Vec<ArchId> = d.arch.dormers.iter().filter(|x| placed.contains(&x.id) && !has_place(&d.arch, x)).map(|x| x.id).collect();
+        d.arch.dormers.retain(|x| !lost.contains(&x.id));
         gone
     })?;
     let list = |ids: &[ArchId], label: fn(ArchId) -> String| ids.iter().map(|id| label(*id)).collect::<Vec<_>>();

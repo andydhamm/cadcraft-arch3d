@@ -1,6 +1,6 @@
 //! Roof plan linework for the plan annotation pipeline.
 
-use cadcraft_doc::arch::{ArchModel, RoofEdgeKind, RoofPlane, roof_handle};
+use cadcraft_doc::arch::{ArchModel, PlanePart, Roof, RoofEdgeKind, RoofPlane, dormer_handle, roof_handle};
 use cadcraft_geom::Vec2;
 
 use super::{PlanAnnotation, PlanLabel, PlanLabelKind, PlanLine, PlanLineKind};
@@ -34,15 +34,73 @@ fn edge_on_base_line(plane: &RoofPlane, a: Vec2, b: Vec2, tol: f64) -> bool {
 pub fn roof_edges(model: &ArchModel, out: &mut PlanAnnotation) {
     for roof in &model.roofs {
         for edge in &roof.edges {
-            let kind = match edge.kind {
-                RoofEdgeKind::Eave => continue,
-                RoofEdgeKind::Ridge => PlanLineKind::Ridge,
-                RoofEdgeKind::Hip => PlanLineKind::Hip,
-                RoofEdgeKind::Valley => PlanLineKind::Valley,
-                RoofEdgeKind::GableEnd => PlanLineKind::GableEnd,
-            };
-            out.push_line(PlanLine::new("A-ROOF", kind, edge.a, edge.b, roof_handle(roof.id)));
+            if edge.kind != RoofEdgeKind::Eave {
+                out.push_line(PlanLine::new("A-ROOF", line_kind(edge.kind), edge.a, edge.b, roof_handle(roof.id)));
+            }
         }
+    }
+    dormer_lines(model, out);
+}
+
+fn line_kind(kind: RoofEdgeKind) -> PlanLineKind {
+    match kind {
+        RoofEdgeKind::Eave => PlanLineKind::Eave,
+        RoofEdgeKind::Ridge => PlanLineKind::Ridge,
+        RoofEdgeKind::Hip => PlanLineKind::Hip,
+        RoofEdgeKind::Valley => PlanLineKind::Valley,
+        RoofEdgeKind::GableEnd => PlanLineKind::GableEnd,
+        RoofEdgeKind::Knee => PlanLineKind::Knee,
+    }
+}
+
+/// Every dormer's outline, ridge, hips and valleys, and a skylight's frame, on the dormer's layer and
+/// with its handle. One that does not stand is a dashed square in its place, so it can still be picked.
+fn dormer_lines(model: &ArchModel, out: &mut PlanAnnotation) {
+    if model.dormers.is_empty() {
+        return;
+    }
+    for (d, (_, built)) in model.dormers.iter().zip(crate::dormer::resolve(model)) {
+        let handle = dormer_handle(d.id);
+        match built {
+            Ok(b) => {
+                for e in b.lines() {
+                    out.push_line(PlanLine::new(&d.layer, line_kind(e.kind), e.a, e.b, handle));
+                }
+            }
+            Err(_) => {
+                let half = d.width.clamp(0.2, 30.0) / 2.0;
+                let corner = |x: f64, y: f64| d.at + Vec2::new(x * half, y * half);
+                let square = [corner(-1.0, -1.0), corner(1.0, -1.0), corner(1.0, 1.0), corner(-1.0, 1.0)];
+                for (a, b) in square.iter().zip(square.iter().cycle().skip(1)) {
+                    out.push_line(PlanLine::new(&d.layer, PlanLineKind::Eave, *a, *b, handle).dashed());
+                }
+            }
+        }
+    }
+}
+
+/// The outline of a roof generated in a style: its eave edges are the whole outline, and a parapet shows
+/// both its faces.
+fn shaped_outline(roof: &Roof, out: &mut PlanAnnotation) {
+    let handle = roof_handle(roof.id);
+    for e in roof.edges.iter().filter(|e| e.kind == RoofEdgeKind::Eave) {
+        let eave = roof.planes.iter().any(|p| p.is_covering() && edge_on_base_line(p, e.a, e.b, 1e-6));
+        let kind = if eave { PlanLineKind::Eave } else { PlanLineKind::Rake };
+        out.push_line(PlanLine::new("A-ROOF-OTLN", kind, e.a, e.b, handle));
+    }
+    for p in roof.planes.iter().filter(|p| p.part == PlanePart::Parapet) {
+        if let [_, _, c, d] = p.ring.as_slice() {
+            out.push_line(PlanLine::new("A-ROOF-OTLN", PlanLineKind::Rake, *c, *d, handle));
+        }
+    }
+}
+
+/// The straight stretches of `plane` that get a pitch label: none for a curve.
+fn labelled(plane: &RoofPlane) -> Vec<RoofPlane> {
+    match &plane.profile {
+        None if plane.is_covering() => vec![plane.clone()],
+        Some(p) if !p.smooth => crate::roof_parts::strips(plane),
+        _ => Vec::new(),
     }
 }
 
@@ -50,101 +108,118 @@ pub fn roof_edges(model: &ArchModel, out: &mut PlanAnnotation) {
 pub fn roof_plan(model: &ArchModel, out: &mut PlanAnnotation) {
     for roof in &model.roofs {
         let roof_handle_id = roof_handle(roof.id);
-        let mut ring_edges: Vec<(Vec2, Vec2, usize)> = Vec::new();
-        let mut max_coord = 0.0f64;
-        for (plane_index, plane) in roof.planes.iter().enumerate() {
-            if plane.ring.len() < 3 || !plane.ring.iter().all(|p| p.is_finite()) {
-                continue;
-            }
-            for i in 0..plane.ring.len() {
-                let a = plane.ring[i];
-                let b = plane.ring[(i + 1) % plane.ring.len()];
-                if !a.is_finite() || !b.is_finite() {
-                    continue;
-                }
-                // The pairwise match below is quadratic: bound it for hostile drawings.
-                if ring_edges.len() >= 4096 {
-                    break;
-                }
-                max_coord = max_coord.max(a.x.abs().max(a.y.abs()).max(b.x.abs().max(b.y.abs())));
-                ring_edges.push((a, b, plane_index));
-            }
-        }
-        let tol = 1e-6 * (1.0 + max_coord);
-        let mut shared = vec![false; ring_edges.len()];
-        for i in 0..ring_edges.len() {
-            let (a, b, pi) = ring_edges[i];
-            for j in (i + 1)..ring_edges.len() {
-                let (c, d, pj) = ring_edges[j];
-                if pi == pj {
-                    continue;
-                }
-                if edge_matches(a, b, c, d, tol) {
-                    shared[i] = true;
-                    shared[j] = true;
-                }
-            }
-        }
-        for (index, (a, b, plane_index)) in ring_edges.iter().copied().enumerate() {
-            if shared[index] {
-                continue;
-            }
-            let Some(plane) = roof.planes.get(plane_index) else {
-                continue;
-            };
-            let kind = if edge_on_base_line(plane, a, b, 1e-6) { PlanLineKind::Eave } else { PlanLineKind::Rake };
-            out.push_line(PlanLine::new("A-ROOF-OTLN", kind, a, b, roof_handle_id));
+        let shaped = !roof.shape.is_plain() || roof.planes.iter().any(|p| p.part != PlanePart::Slope);
+        if shaped && !roof.manual {
+            shaped_outline(roof, out);
+        } else {
+            unshared_edges(roof, out);
         }
 
-        for plane in &roof.planes {
-            if plane.ring.len() < 3 || !plane.ring.iter().all(|p| p.is_finite()) || !plane.slope.is_finite() || plane.slope <= 0.0 {
-                continue;
-            }
-            let Some(text) = super::pitch_text(plane.slope) else {
-                continue;
-            };
-            let Some(label_at) = crate::label::label_point(&plane.ring, &[]) else {
-                continue;
-            };
-            out.push_label(PlanLabel::new("A-ROOF-ANNO", PlanLabelKind::Pitch, text, label_at, 0.2, roof_handle_id));
-
-            let [x0, y0, x1, y1] = plane.base_edge;
-            if ![x0, y0, x1, y1].iter().all(|v| v.is_finite()) {
-                continue;
-            }
-            let base_a = Vec2::new(x0, y0);
-            let base_dir = Vec2::new(x1 - x0, y1 - y0);
-            let base_len = base_dir.len();
-            if !base_len.is_finite() || base_len < 1e-12 {
-                continue;
-            }
-            let dir = base_dir / base_len;
-            let left = Vec2::new(-dir.y, dir.x);
-            let mut highest = plane.ring[0];
-            let mut highest_dist = f64::NEG_INFINITY;
-            for &p in &plane.ring {
-                let d = (p - base_a).dot(left);
-                if d > highest_dist {
-                    highest = p;
-                    highest_dist = d;
-                }
-            }
-            let down = if (highest - base_a).dot(left) >= 0.0 { -left } else { left };
-            let down = if down.len() > 1e-12 { down / down.len() } else { Vec2::ZERO };
-            if down == Vec2::ZERO {
-                continue;
-            }
-            let shaft_a = label_at + down * 0.25;
-            let shaft_b = label_at + down * 0.85;
-            out.push_line(PlanLine::new("A-ROOF-ANNO", PlanLineKind::SlopeArrow, shaft_a, shaft_b, roof_handle_id));
-            let tip = label_at + down * 0.85;
-            let head_len = 0.15;
-            let head_left = (Vec2::ZERO - down).rotate(-std::f64::consts::FRAC_PI_6) * head_len;
-            let head_right = (Vec2::ZERO - down).rotate(std::f64::consts::FRAC_PI_6) * head_len;
-            out.push_line(PlanLine::new("A-ROOF-ANNO", PlanLineKind::SlopeArrowHead, tip, tip + head_left, roof_handle_id));
-            out.push_line(PlanLine::new("A-ROOF-ANNO", PlanLineKind::SlopeArrowHead, tip, tip + head_right, roof_handle_id));
+        let straight: Vec<RoofPlane> = roof.planes.iter().flat_map(labelled).collect();
+        for plane in &straight {
+            pitch_label(plane, roof_handle_id, out);
         }
     }
+}
+
+/// The edges of a roof's planes that no other plane has, as eaves or rakes.
+fn unshared_edges(roof: &Roof, out: &mut PlanAnnotation) {
+    let roof_handle_id = roof_handle(roof.id);
+    let mut ring_edges: Vec<(Vec2, Vec2, usize)> = Vec::new();
+    let mut max_coord = 0.0f64;
+    for (plane_index, plane) in roof.planes.iter().enumerate() {
+        if plane.ring.len() < 3 || !plane.ring.iter().all(|p| p.is_finite()) {
+            continue;
+        }
+        for i in 0..plane.ring.len() {
+            let a = plane.ring[i];
+            let b = plane.ring[(i + 1) % plane.ring.len()];
+            if !a.is_finite() || !b.is_finite() {
+                continue;
+            }
+            // The pairwise match below is quadratic: bound it for hostile drawings.
+            if ring_edges.len() >= 4096 {
+                break;
+            }
+            max_coord = max_coord.max(a.x.abs().max(a.y.abs()).max(b.x.abs().max(b.y.abs())));
+            ring_edges.push((a, b, plane_index));
+        }
+    }
+    let tol = 1e-6 * (1.0 + max_coord);
+    let mut shared = vec![false; ring_edges.len()];
+    for i in 0..ring_edges.len() {
+        let (a, b, pi) = ring_edges[i];
+        for j in (i + 1)..ring_edges.len() {
+            let (c, d, pj) = ring_edges[j];
+            if pi == pj {
+                continue;
+            }
+            if edge_matches(a, b, c, d, tol) {
+                shared[i] = true;
+                shared[j] = true;
+            }
+        }
+    }
+    for (index, (a, b, plane_index)) in ring_edges.iter().copied().enumerate() {
+        if shared[index] {
+            continue;
+        }
+        let Some(plane) = roof.planes.get(plane_index) else {
+            continue;
+        };
+        let kind = if edge_on_base_line(plane, a, b, 1e-6) { PlanLineKind::Eave } else { PlanLineKind::Rake };
+        out.push_line(PlanLine::new("A-ROOF-OTLN", kind, a, b, roof_handle_id));
+    }
+}
+
+/// The pitch of a straight plane beside an arrow down its slope.
+fn pitch_label(plane: &RoofPlane, roof_handle_id: cadcraft_doc::Handle, out: &mut PlanAnnotation) {
+    if plane.ring.len() < 3 || !plane.ring.iter().all(|p| p.is_finite()) || !plane.slope.is_finite() || plane.slope <= 0.0 {
+        return;
+    }
+    let Some(text) = super::pitch_text(plane.slope) else {
+        return;
+    };
+    let Some(label_at) = crate::label::label_point(&plane.ring, &[]) else {
+        return;
+    };
+    out.push_label(PlanLabel::new("A-ROOF-ANNO", PlanLabelKind::Pitch, text, label_at, 0.2, roof_handle_id));
+
+    let [x0, y0, x1, y1] = plane.base_edge;
+    if ![x0, y0, x1, y1].iter().all(|v| v.is_finite()) {
+        return;
+    }
+    let base_a = Vec2::new(x0, y0);
+    let base_dir = Vec2::new(x1 - x0, y1 - y0);
+    let base_len = base_dir.len();
+    if !base_len.is_finite() || base_len < 1e-12 {
+        return;
+    }
+    let dir = base_dir / base_len;
+    let left = Vec2::new(-dir.y, dir.x);
+    let mut highest = plane.ring[0];
+    let mut highest_dist = f64::NEG_INFINITY;
+    for &p in &plane.ring {
+        let d = (p - base_a).dot(left);
+        if d > highest_dist {
+            highest = p;
+            highest_dist = d;
+        }
+    }
+    let down = if (highest - base_a).dot(left) >= 0.0 { -left } else { left };
+    let down = if down.len() > 1e-12 { down / down.len() } else { Vec2::ZERO };
+    if down == Vec2::ZERO {
+        return;
+    }
+    let shaft_a = label_at + down * 0.25;
+    let shaft_b = label_at + down * 0.85;
+    out.push_line(PlanLine::new("A-ROOF-ANNO", PlanLineKind::SlopeArrow, shaft_a, shaft_b, roof_handle_id));
+    let tip = label_at + down * 0.85;
+    let head_len = 0.15;
+    let head_left = (Vec2::ZERO - down).rotate(-std::f64::consts::FRAC_PI_6) * head_len;
+    let head_right = (Vec2::ZERO - down).rotate(std::f64::consts::FRAC_PI_6) * head_len;
+    out.push_line(PlanLine::new("A-ROOF-ANNO", PlanLineKind::SlopeArrowHead, tip, tip + head_left, roof_handle_id));
+    out.push_line(PlanLine::new("A-ROOF-ANNO", PlanLineKind::SlopeArrowHead, tip, tip + head_right, roof_handle_id));
 }
 
 #[cfg(test)]
@@ -185,6 +260,26 @@ mod tests {
         assert_eq!(out.lines[0].handle, roof_handle(r0));
         assert_eq!(out.lines[3].handle, roof_handle(r1));
         assert!(out.labels.is_empty());
+    }
+
+    #[test]
+    fn a_dormer_draws_its_ridge_valleys_and_outline_under_its_own_handle() {
+        use cadcraft_doc::arch::Dormer;
+        let mut m = ArchModel::default();
+        let mut plane = roof_plane(&[(0.0, 0.0), (10.0, 0.0), (10.0, 6.0), (0.0, 6.0)], 1.0, [0.0, 0.0, 10.0, 0.0], 0.0);
+        plane.thickness = 0.2;
+        m.push_roof(Roof { planes: vec![plane], ..Roof::default() });
+        m.push_dormer(Dormer { at: Vec2::new(5.0, 1.0), ..Dormer::default() });
+        let count = |m: &ArchModel, kind| {
+            let mut out = PlanAnnotation::default();
+            roof_edges(m, &mut out);
+            assert!(out.lines.iter().all(|l| l.handle == dormer_handle(ArchId(0)) && l.layer == "A-ROOF"));
+            out.lines.iter().filter(|l| l.kind == kind).count()
+        };
+        assert_eq!([PlanLineKind::Ridge, PlanLineKind::Valley, PlanLineKind::Eave].map(|k| count(&m, k)), [1, 2, 4]);
+        // Off the roof it stays as a dashed square.
+        m.dormers[0].at.x = 40.0;
+        assert_eq!([PlanLineKind::Ridge, PlanLineKind::Eave].map(|k| count(&m, k)), [0, 4]);
     }
 
     #[test]

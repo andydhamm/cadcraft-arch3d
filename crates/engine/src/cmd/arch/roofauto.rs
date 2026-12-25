@@ -1,11 +1,12 @@
 //! The `roofauto` command: generate automatic roofs from walls.
 
+use super::roofstyle::{OwnEaves, own_eaves, refusal, shape_params, trim_params};
 use crate::cmd::{CommandSpec, bad, f64_or, str_param};
 use crate::{Accept, EngineError, Input, Interactive, Prompt, Result, Session, Step};
-use cadcraft_arch::roof::{build_roof, top_level};
+use cadcraft_arch::roof::{build_roof, build_roof_or_plain, top_level};
 use cadcraft_doc::{
     Drawing,
-    arch::{ArchId, Roof, RoofDirective},
+    arch::{ArchId, Parapet, Roof, RoofDirective, RoofShape, RoofStyle, Wall},
 };
 use serde_json::{Value, json};
 
@@ -14,7 +15,7 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![CommandSpec::new("roofauto", "Roof Automatic", run_roofauto)
         .menu(&["Architecture", "Roof and Ceilings", "Roof", "Automatic"])
         .alias(&["ra"])
-        .params("{pitchRise?, pitchRun?, overhang?, thickness?, fascia?, soffit?, level?, walls?: [{wall, directive, pitch?, overhang?, eaveHeight?}]}")
+        .params("{pitchRise?, pitchRun?, overhang?, thickness?, fascia?, soffit?, level?, walls?: [{wall, directive, pitch?, overhang?, eaveHeight?}], style?: hip|gable|shed|flat|gambrel|mansard|dutchGable|halfHip|arched|curved, lowWall?, upperRise?, breakHeight?, rise?, through?: [[run, height]], fall?, parapet?, parapetCap?, returns?, rafterTails?, rafterEnd?: plumb|taper, gableTrim?: none|beams|truss, beamSpacing?, memberWidth?, memberDepth?, gutters?}")
         .interactive(|_| Ok(Box::new(RoofAutoM::default()))),
     CommandSpec::new("wall.gable", "Gable End", run_wall_gable)
         .menu(&["Architecture", "Roof and Ceilings", "Gable End"])
@@ -22,13 +23,15 @@ pub fn specs() -> Vec<CommandSpec> {
 }
 
 /// Interactive `roofauto` machine. With no automatic roof on the top level the click builds one at
-/// once with the stored defaults and finishes in `begin`; with one, it offers `Pitch` and
-/// `Overhang` (each a typed value, default the current one) and Enter rebuilds.
+/// once with the stored defaults and finishes in `begin`; with one, it offers `Pitch`, `Overhang`
+/// (each a typed value, default the current one), `Style` and what the style adds, and Enter rebuilds.
 #[derive(Default)]
 pub struct RoofAutoM {
     /// Pitch rise per 12 of run, once typed.
     rise: Option<f64>,
     overhang: Option<f64>,
+    /// The style, once chosen, with the settings typed since.
+    shape: Option<RoofShape>,
     /// The option waiting for its typed value.
     asking: Option<Ask>,
 }
@@ -37,6 +40,64 @@ pub struct RoofAutoM {
 enum Ask {
     Pitch,
     Overhang,
+    Style,
+    Parapet,
+    Crown,
+    Break,
+}
+
+/// The styles as the prompt offers them.
+const STYLE_WORDS: [&str; 10] = ["Hip", "Gable", "Shed", "Flat", "gaMbrel", "maNsard", "Dutch", "haLfhip", "Arched", "Curved"];
+
+impl RoofAutoM {
+    fn shape(&self, s: &Session) -> RoofShape {
+        self.shape.clone().or_else(|| existing_auto(s).map(|r| r.shape)).unwrap_or_default()
+    }
+
+    /// The setting the chosen style adds to the prompt.
+    fn extra(&self, s: &Session) -> Option<(&'static str, Ask)> {
+        match self.shape(s).style {
+            RoofStyle::Flat => Some(("paRapet", Ask::Parapet)),
+            RoofStyle::Arched | RoofStyle::Curved => Some(("Rise", Ask::Crown)),
+            RoofStyle::Gambrel | RoofStyle::Mansard | RoofStyle::DutchGable | RoofStyle::HalfHip => Some(("Break", Ask::Break)),
+            _ => None,
+        }
+    }
+
+    /// Rise per 12: typed, else the chosen style's own, else the roof's.
+    fn rise_now(&self, s: &Session, cur: &Roof) -> f64 {
+        let chosen = self.shape(s).style;
+        let own = if chosen == cur.shape.style { rise_per_12(cur) } else { chosen.default_rise() };
+        self.rise.unwrap_or(own)
+    }
+
+    fn choose_style(&mut self, s: &Session, word: &str) -> Result<()> {
+        let prompt = Prompt::new("", Accept::TEXT).kw(&STYLE_WORDS);
+        let at = prompt.match_keyword(word).and_then(|k| STYLE_WORDS.iter().position(|w| *w == k));
+        let style = at.and_then(|i| RoofStyle::ALL.get(i).copied()).or_else(|| RoofStyle::parse(word));
+        let style = style.ok_or_else(|| EngineError::Other("Choose one of the roof styles.".into()))?;
+        let now = self.shape(s);
+        self.shape = Some(if now.style == style { now } else { RoofShape { style, ..Default::default() } });
+        self.asking = None;
+        Ok(())
+    }
+
+    /// Take the typed number `n` for the option being asked.
+    fn take(&mut self, s: &Session, ask: Ask, n: f64) {
+        let mut shape = self.shape(s);
+        match ask {
+            Ask::Pitch => self.rise = Some(n),
+            Ask::Overhang => self.overhang = Some(n),
+            Ask::Parapet => shape.parapet = (n != 0.0).then(|| Parapet { height: n, ..shape.parapet.unwrap_or_default() }),
+            Ask::Crown => shape.rise = Some(n),
+            Ask::Break => shape.break_height = Some(n),
+            Ask::Style => {}
+        }
+        if !matches!(ask, Ask::Pitch | Ask::Overhang) {
+            self.shape = Some(shape);
+        }
+        self.asking = None;
+    }
 }
 
 /// The automatic roof on the level a click builds on, if any.
@@ -109,9 +170,19 @@ impl Interactive for RoofAutoM {
     fn prompt(&self, s: &Session) -> Prompt {
         let cur = existing_auto(s).unwrap_or_default();
         match self.asking {
-            Some(Ask::Pitch) => Prompt::new(format!("Enter pitch rise per 12 of run <{}>:", self.rise.unwrap_or(rise_per_12(&cur))), Accept::TEXT),
+            Some(Ask::Pitch) => Prompt::new(format!("Enter pitch rise per 12 of run <{}>:", self.rise_now(s, &cur)), Accept::TEXT),
             Some(Ask::Overhang) => Prompt::new(format!("Enter overhang <{}>:", self.overhang.unwrap_or(cur.overhang)), Accept::TEXT),
-            None => Prompt::new("Press Enter to rebuild the roof or [Pitch/Overhang]:", Accept::TEXT).kw(&["Pitch", "Overhang"]),
+            Some(Ask::Style) => Prompt::new("Enter roof style", Accept::TEXT).kw(&STYLE_WORDS).default(self.shape(s).style.key()),
+            Some(Ask::Parapet) => {
+                Prompt::new("Enter parapet height, 0 for none", Accept::TEXT).default(self.shape(s).parapet.map_or(0.0, |p| p.height).to_string())
+            }
+            Some(Ask::Crown) => Prompt::new("Enter rise from eave to ridge", Accept::TEXT),
+            Some(Ask::Break) => Prompt::new("Enter height above the eave where the slope changes", Accept::TEXT),
+            None => {
+                let mut words = vec!["Pitch", "Overhang", "Style"];
+                words.extend(self.extra(s).map(|(w, _)| w));
+                Prompt::new("Press Enter to rebuild the roof", Accept::TEXT).kw(&words)
+            }
         }
     }
 
@@ -119,15 +190,21 @@ impl Interactive for RoofAutoM {
         match i {
             Input::Cancel => Ok(Step::Cancel),
             Input::Keyword(k) | Input::Text(k) if self.asking.is_none() && !k.trim().is_empty() => {
-                match k.trim().to_ascii_lowercase().as_str() {
-                    "pitch" | "p" => self.asking = Some(Ask::Pitch),
-                    "overhang" | "o" => self.asking = Some(Ask::Overhang),
-                    _ => return Err(EngineError::Other("Choose Pitch or Overhang, or press Enter.".into())),
-                }
+                let word = self.prompt(s).match_keyword(&k);
+                let extra = self.extra(s).filter(|(w, _)| word.as_deref() == Some(*w)).map(|(_, ask)| ask);
+                self.asking = Some(match word.as_deref() {
+                    Some("Pitch") => Ask::Pitch,
+                    Some("Overhang") => Ask::Overhang,
+                    Some("Style") => Ask::Style,
+                    _ => extra.ok_or_else(|| EngineError::Other("Choose one of the options, or press Enter.".into()))?,
+                });
+                Ok(Step::Continue)
+            }
+            Input::Keyword(k) | Input::Text(k) if self.asking == Some(Ask::Style) && !k.trim().is_empty() => {
+                self.choose_style(s, k.trim())?;
                 Ok(Step::Continue)
             }
             Input::Text(t) if self.asking.is_some() => {
-                let ask = self.asking;
                 let v = t.trim();
                 if v.is_empty() {
                     self.asking = None;
@@ -139,10 +216,8 @@ impl Interactive for RoofAutoM {
                     s.echo("Enter a number.");
                     return Ok(Step::Continue);
                 };
-                self.asking = None;
-                match ask {
-                    Some(Ask::Pitch) => self.rise = Some(n),
-                    _ => self.overhang = Some(n),
+                if let Some(ask) = self.asking {
+                    self.take(s, ask, n);
                 }
                 Ok(Step::Continue)
             }
@@ -152,7 +227,8 @@ impl Interactive for RoofAutoM {
                 }
                 let cur = existing_auto(s).unwrap_or_default();
                 let run = if cur.pitch_run.is_finite() && cur.pitch_run > 0.0 { cur.pitch_run } else { 12.0 };
-                let rise12 = self.rise.unwrap_or(rise_per_12(&cur));
+                let rise12 = self.rise_now(s, &cur);
+                let shape = self.shape(s);
                 let params = json!({
                     "pitchRise": rise12 * run / 12.0,
                     "pitchRun": run,
@@ -160,6 +236,10 @@ impl Interactive for RoofAutoM {
                     "thickness": cur.thickness,
                     "fascia": cur.fascia,
                     "soffit": cur.soffit,
+                    "style": shape.style.key(),
+                    "parapet": shape.parapet.map_or(0.0, |p| p.height),
+                    "rise": shape.rise,
+                    "breakHeight": shape.break_height,
                 });
                 let r = match s.execute("roofauto", &params) {
                     Ok(r) => r,
@@ -179,6 +259,25 @@ impl Interactive for RoofAutoM {
     }
 }
 
+/// Change what the roof does over wall `id` and make the automatic roofs again; how many there were. Refused, with
+/// nothing changed, when a roof that wall stands under cannot be made so.
+pub(super) fn change_end(s: &mut Session, id: ArchId, change: impl Fn(&mut Wall)) -> Result<usize> {
+    let model = &s.doc()?.arch;
+    let mut trial = model.clone();
+    trial.walls.iter_mut().filter(|w| w.id == id).for_each(change);
+    let over = |r: &&Roof| !r.manual && !r.hand_edited && super::delete::outside_walls(model, r.level).0.contains(&id);
+    let mut levels = Vec::new();
+    for roof in trial.roofs.iter().filter(over) {
+        build_roof(&trial, roof.level, roof).map_err(refusal)?;
+        levels.push(roof.level);
+    }
+    let doc = s.doc_mut()?;
+    doc.arch = trial;
+    let rebuilt = refresh_auto_roofs_on(doc, |l| levels.contains(&l));
+    doc.touch_arch();
+    Ok(rebuilt)
+}
+
 /// Run `wall.gable`: set one wall's roof directive and rebuild the automatic roofs with it.
 fn run_wall_gable(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "wall.gable";
@@ -193,11 +292,11 @@ fn run_wall_gable(s: &mut Session, p: &Value) -> Result<Value> {
     let gable_val = obj.get("gable").ok_or_else(|| bad(cmd, "`gable` is required"))?;
     let gable = gable_val.as_bool().ok_or_else(|| bad(cmd, "`gable` must be true or false"))?;
 
-    let mut doc = s.doc_mut()?;
-    let wall = doc.arch.walls.iter_mut().find(|w| w.id == id).ok_or_else(|| bad(cmd, format!("wall `{id_str}` not found")))?;
-    wall.roof_directive = if gable { RoofDirective::Gable } else { RoofDirective::Hip };
-    let rebuilt = refresh_auto_roofs(&mut doc);
-    doc.touch_arch();
+    let directive = if gable { RoofDirective::Gable } else { RoofDirective::Hip };
+    if s.doc()?.arch.wall(id).is_none() {
+        return Err(bad(cmd, format!("wall `{id_str}` not found")));
+    }
+    let rebuilt = change_end(s, id, |w| w.roof_directive = directive)?;
     Ok(json!({"wall": cadcraft_doc::arch::wall_label(id), "roof": if gable { "gable" } else { "hip" }, "roofsRebuilt": rebuilt}))
 }
 
@@ -206,8 +305,11 @@ fn run_roofauto(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "roofauto";
 
     // Parse and validate parameters
-    let pitch_rise = f64_or(p, "pitchRise", 6.0);
+    let kept = stored_roof(s, p)?;
+    let shape = shape_params(cmd, &s.doc()?.arch, p, &kept.shape)?;
+    let trim = trim_params(cmd, p, &kept.trim)?;
     let pitch_run = f64_or(p, "pitchRun", 12.0);
+    let pitch_rise = f64_or(p, "pitchRise", shape.style.default_rise() * pitch_run / 12.0);
     let overhang = f64_or(p, "overhang", 0.0);
     let thickness = f64_or(p, "thickness", 0.2);
     let fascia = p.get("fascia").and_then(Value::as_bool).unwrap_or(true);
@@ -230,8 +332,7 @@ fn run_roofauto(s: &mut Session, p: &Value) -> Result<Value> {
     let level_name = str_param(p, "level").map(|s| s.to_string());
 
     // Parse per-wall directives
-    // (wall_id, directive, pitch, overhang, eave_height)
-    let mut directives = Vec::new();
+    let mut directives: Vec<WallEnd> = Vec::new();
     if let Some(walls_val) = p.get("walls") {
         if let Some(arr) = walls_val.as_array() {
             for w in arr {
@@ -245,19 +346,12 @@ fn run_roofauto(s: &mut Session, p: &Value) -> Result<Value> {
                 }
 
                 let directive_str = w.get("directive").and_then(Value::as_str).unwrap_or("auto");
-                let directive = match directive_str {
-                    "auto" => RoofDirective::Auto,
-                    "hip" => RoofDirective::Hip,
-                    "gable" => RoofDirective::Gable,
-                    "valley" => RoofDirective::Valley,
-                    _ => return Err(bad(cmd, format!("unknown directive `{directive_str}`"))),
-                };
+                let directive = RoofDirective::parse(directive_str).ok_or_else(|| bad(cmd, format!("unknown directive `{directive_str}`")))?;
 
                 let w_pitch = w.get("pitch").and_then(Value::as_f64).filter(|v| v.is_finite());
-                let w_overhang = w.get("overhang").and_then(Value::as_f64).filter(|v| v.is_finite());
-                let w_eave = w.get("eaveHeight").and_then(Value::as_f64).filter(|v| v.is_finite());
+                let eaves = own_eaves(cmd, w)?;
 
-                directives.push((wall_id, directive, w_pitch, w_overhang, w_eave));
+                directives.push((wall_id, directive, w_pitch, eaves));
             }
         }
     }
@@ -273,20 +367,7 @@ fn run_roofauto(s: &mut Session, p: &Value) -> Result<Value> {
     let mut model = s.doc()?.arch.clone();
 
     // Apply directives to walls in the model copy
-    for (wall_id, directive, w_pitch, w_overhang, w_eave) in &directives {
-        if let Some(wall) = model.walls.iter_mut().find(|w| w.id == *wall_id) {
-            wall.roof_directive = *directive;
-            if let Some(p) = w_pitch {
-                wall.roof_pitch = Some(*p);
-            }
-            if let Some(o) = w_overhang {
-                wall.roof_overhang = Some(*o);
-            }
-            if let Some(e) = w_eave {
-                wall.eave_height = Some(*e);
-            }
-        }
-    }
+    apply_ends(&mut model, &directives);
 
     // Construct a temporary Roof object for build_roof
     let temp_roof = Roof {
@@ -298,13 +379,12 @@ fn run_roofauto(s: &mut Session, p: &Value) -> Result<Value> {
         thickness,
         fascia,
         soffit,
+        shape,
+        trim,
         ..Default::default()
     };
 
-    let built_roof = match build_roof(&model, target_level, &temp_roof) {
-        Ok(r) => r,
-        Err(e) => return Err(EngineError::Other(format!("roof build failed: {e:?}"))),
-    };
+    let built_roof = build_roof(&model, target_level, &temp_roof).map_err(refusal)?;
 
     // Apply to document
     let mut doc = s.doc_mut()?;
@@ -339,6 +419,7 @@ fn run_roofauto(s: &mut Session, p: &Value) -> Result<Value> {
         rebuilt = true;
     }
 
+    apply_ends(&mut doc.arch, &directives);
     cadcraft_arch::ceiling::reseat(&mut doc.arch, &seated);
     doc.touch_arch();
 
@@ -353,6 +434,32 @@ fn run_roofauto(s: &mut Session, p: &Value) -> Result<Value> {
         "projectedArea": projected_area,
         "rebuilt": rebuilt
     }))
+}
+
+/// What the roof does over one wall: `(wall, directive, pitch, eaves)`.
+type WallEnd = (ArchId, RoofDirective, Option<f64>, OwnEaves);
+
+/// Write what `ends` says on its walls, where every later rebuild reads it.
+fn apply_ends(model: &mut cadcraft_doc::arch::ArchModel, ends: &[WallEnd]) {
+    for (wall_id, directive, w_pitch, eaves) in ends {
+        if let Some(wall) = model.walls.iter_mut().find(|w| w.id == *wall_id) {
+            wall.roof_directive = *directive;
+            if let Some(p) = w_pitch {
+                wall.roof_pitch = Some(*p);
+            }
+            eaves.apply(wall);
+        }
+    }
+}
+
+/// The automatic roof `p` rebuilds: its style and its trim stay unless `p` names others.
+fn stored_roof(s: &Session, p: &Value) -> Result<Roof> {
+    let arch = &s.doc()?.arch;
+    let level = match str_param(p, "level") {
+        Some(name) => arch.levels.iter().find(|l| l.name == name).map(|l| l.index),
+        None => Some(top_level(arch)),
+    };
+    Ok(arch.roofs.iter().find(|r| Some(r.level) == level && !r.manual && !r.hand_edited).cloned().unwrap_or_default())
 }
 
 /// Rebuild every automatic roof from the model's current walls.
@@ -383,7 +490,7 @@ pub(crate) fn refresh_auto_roofs_on(d: &mut Drawing, on: impl Fn(u32) -> bool) -
             kept.push(roof.clone());
             continue;
         }
-        match build_roof(&d.arch, roof.level, roof) {
+        match build_roof_or_plain(&d.arch, roof.level, roof) {
             Ok(mut new_roof) => {
                 new_roof.covering = roof.covering;
                 kept.push(new_roof);

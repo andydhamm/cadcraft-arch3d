@@ -66,6 +66,11 @@ menu or tool set in the desktop app, from the app's command line, from `cadcraft
 | `roofauto` | Roof Automatic (Roof) | `ra` |
 | `roofplane` | Roof Plane (Roof) | `rp` |
 | `roof.delete` | Delete Roof (Roof) |  |
+| `roof.edit` | Edit Roof (Roof) |  |
+| `dormer` | Dormer |  |
+| `dormer.delete` | Delete Dormer |  |
+| `dormer.edit` | Edit Dormer |  |
+| `skylight` | Skylight |  |
 | `soffit` | Soffit |  |
 | `soffit.delete` | Delete Soffit |  |
 | `soffit.edit` | Edit Soffit |  |
@@ -73,6 +78,7 @@ menu or tool set in the desktop app, from the app's command line, from `cadcraft
 | `tray.delete` | Delete Tray |  |
 | `tray.edit` | Edit Tray |  |
 | `wall.gable` | Gable End |  |
+| `wall.roof` | Roof at Wall |  |
 
 ## Architecture › Foundation and Deck
 

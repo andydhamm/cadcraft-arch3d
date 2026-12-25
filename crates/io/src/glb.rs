@@ -117,6 +117,7 @@ pub(crate) fn node_names(scene: &Scene3d) -> Vec<String> {
     let mut foundation_stems: HashMap<u32, u32> = HashMap::new();
     let mut foundation_footings: HashMap<u32, u32> = HashMap::new();
     let mut wall_bodies: HashMap<u32, u32> = HashMap::new();
+    let (mut roof_caps, mut roof_walls, mut dormer_walls) = (HashMap::new(), HashMap::new(), HashMap::new());
     let mut names = Vec::new();
     for m in scene.meshes.iter().filter(|m| !m.positions.is_empty()) {
         let name = match m.material.as_str() {
@@ -138,6 +139,15 @@ pub(crate) fn node_names(scene: &Scene3d) -> Vec<String> {
                 format!("roof-r{}p{}", m.object.0, plane)
             }
             "fascia" => format!("roof-r{}-fascia", m.object.0),
+            "fascia-cap" => format!("roof-r{}-cap-{}", m.object.0, next_index(&mut roof_caps, m.object.0)),
+            mat if mat.starts_with("fascia-") => format!("roof-r{}-{}", m.object.0, mat.trim_start_matches("fascia-")),
+            mat if mat == "wall-roof" || mat.starts_with("wall-roof:") => {
+                format!("roof-r{}-wall-{}", m.object.0, next_index(&mut roof_walls, m.object.0))
+            }
+            mat if mat.starts_with("roof-dormer") => format!("dormer-dm{}", m.object.0),
+            mat if mat.starts_with("wall-dormer") => format!("dormer-dm{}-wall-{}", m.object.0, next_index(&mut dormer_walls, m.object.0)),
+            "window-frame-dormer" => format!("dormer-dm{}-frame", m.object.0),
+            "window-glass-dormer" => format!("dormer-dm{}-glass", m.object.0),
             "soffit" => format!("roof-r{}-soffit", m.object.0),
             "wall" => {
                 // A vault's rise is a second plain wall mesh of the same wall.
@@ -354,7 +364,7 @@ impl Pngs {
 /// The glTF material `material` of `scene`, without its extensions.
 fn material_json(scene: &Scene3d, material: &str, pngs: &Pngs) -> Value {
     let def = scene.materials.get(material);
-    let is_roof = material == "roof" || material == "window-roof";
+    let is_roof = matches!(material, "roof" | "window-roof" | "roof-dormer");
     let rgb = base_color_for(material);
     let is_glass = material.contains("glass");
     let mut mat = json!({
@@ -737,7 +747,7 @@ fn base_factor(base: [f32; 4], tint: [f32; 4]) -> [f64; 4] {
 /// Linear 0..=1 RGBA of material `name`, as the GLB's base colour factor shows it (roof albedo,
 /// glass at 0.35 alpha).
 pub(crate) fn material_rgba(name: &str) -> [f64; 4] {
-    if name == "roof" || name == "window-roof" {
+    if matches!(name, "roof" | "window-roof" | "roof-dormer") {
         return [ROOF_ALBEDO[0], ROOF_ALBEDO[1], ROOF_ALBEDO[2], 1.0];
     }
     let rgb = base_color_for(name);

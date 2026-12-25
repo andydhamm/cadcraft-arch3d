@@ -41,11 +41,13 @@ impl ArchModel {
     pub fn validate(&mut self) -> Vec<String> {
         let mut messages = self.validate_framing();
         self.repair_look(&mut messages);
+        self.repair_roof_curves(&mut messages);
         self.check_walls(&mut messages);
         self.check_openings(&mut messages);
         self.repair_floor_heights(&mut messages);
         self.check_rooms(&mut messages);
         self.check_roofs(&mut messages);
+        self.check_dormers(&mut messages);
         self.check_stairs(&mut messages);
         self.check_railings(&mut messages);
         self.check_cameras(&mut messages);
@@ -262,6 +264,10 @@ impl ArchModel {
                 messages.push(format!("{}: pitch run {} must be positive", id, r.pitch_run));
             }
 
+            if let Err(e) = r.shape.check().and_then(|()| r.trim.check()) {
+                messages.push(format!("{}: {e}", id));
+            }
+
             if r.planes.len() > MAX_ROOF_PLANES {
                 messages.push(format!("{}: {} planes, max {MAX_ROOF_PLANES}", id, r.planes.len()));
             }
@@ -285,6 +291,18 @@ impl ArchModel {
 
         for id in repeated(self.roofs.iter().map(|x| x.id)) {
             messages.push(format!("duplicate roof id {}", id));
+        }
+    }
+
+    /// A plane with a curve that cannot be used, or one with too many points, goes on straight.
+    fn repair_roof_curves(&mut self, messages: &mut Vec<String>) {
+        for r in &mut self.roofs {
+            for (i, p) in r.planes.iter_mut().enumerate() {
+                if p.profile.as_ref().is_some_and(|f| !f.is_valid()) {
+                    messages.push(format!("roof {}: plane {} had an unusable profile, taken off", r.id, i));
+                    p.profile = None;
+                }
+            }
         }
     }
 
@@ -423,6 +441,7 @@ impl ArchModel {
                 self.stale_next_id("next_opening_id", self.next_opening_id, self.openings.iter().map(|x| x.id.0).max()),
                 self.stale_next_id("next_room_id", self.next_room_id, self.rooms.iter().map(|x| x.id.0).max()),
                 self.stale_next_id("next_roof_id", self.next_roof_id, self.roofs.iter().map(|x| x.id.0).max()),
+                self.stale_next_id("next_dormer_id", self.next_dormer_id, self.dormers.iter().map(|x| x.id.0).max()),
                 self.stale_next_id("next_stair_id", self.next_stair_id, self.stairs.iter().map(|x| x.id.0).max()),
                 self.stale_next_id("next_railing_id", self.next_railing_id, self.railings.iter().map(|x| x.id.0).max()),
                 self.stale_next_id("next_view_id", self.next_view_id, self.views.iter().map(|x| x.id.0).max()),

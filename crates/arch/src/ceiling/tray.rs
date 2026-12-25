@@ -99,57 +99,8 @@ struct UndersideMin {
 }
 
 fn lowest_underside_over(model: &ArchModel, level: u32, polygon: &[Vec2]) -> (Option<UndersideMin>, bool) {
-    let rings: Vec<&[Vec2]> = model
-        .roofs
-        .iter()
-        .filter(|r| r.level == level)
-        .flat_map(|r| r.planes.iter())
-        .filter(|pl| pl.ring.len() >= 3)
-        .map(|pl| pl.ring.as_slice())
-        .collect();
-    let mut samples: Vec<Vec2> = polygon.iter().copied().collect();
-    if polygon.len() >= 2 {
-        let mut pairs = 0usize;
-        'edges: for (a, b) in ring_edges(polygon) {
-            for ring in &rings {
-                for (c, d) in ring_edges(ring) {
-                    pairs += 1;
-                    if samples.len() >= 100_000 || pairs > 4_000_000 {
-                        break 'edges;
-                    }
-                    if let Some(x) = crossing(a, b, c, d) {
-                        samples.push(x);
-                    }
-                }
-            }
-        }
-    }
-    if polygon.len() >= 3 {
-        'rings: for ring in &rings {
-            for &v in ring.iter() {
-                if samples.len() >= 100_000 {
-                    break 'rings;
-                }
-                if v.is_finite() && ring_holds(polygon, v) {
-                    samples.push(v);
-                }
-            }
-        }
-    }
-
-    let mut best: Option<UndersideMin> = None;
-    let mut uncovered = false;
-    for q in samples {
-        match crate::ceiling::roof_underside_at(model, level, q) {
-            Some(z) => {
-                if best.is_none_or(|b| z < b.z) {
-                    best = Some(UndersideMin { at: q, z });
-                }
-            }
-            None => uncovered = true,
-        }
-    }
-    (best, uncovered)
+    let (lowest, uncovered) = crate::ceiling::lowest_underside_over(model, level, polygon);
+    (lowest.map(|m| UndersideMin { at: m.at, z: m.z }), uncovered)
 }
 
 fn base_ring_in_inner(room: &Room, trays: &[Tray], t: &Tray, depth: usize, seen: &mut HashSet<ArchId>) -> Option<Vec<Vec2>> {

@@ -2162,3 +2162,35 @@
 	Look from the rear (north)	Вигляд ззаду (з півночі)
 	Look from the left (west)	Вигляд зліва (із заходу)
 	Look from the right (east)	Вигляд справа (зі сходу)
+	Edit Roof	Редагувати дах
+	Roof at Wall	Дах над стіною
+	Enter roof style	Введіть стиль даху
+	Enter parapet height, 0 for none	Введіть висоту парапету, 0 — без нього
+	Enter rise from eave to ridge	Введіть висоту від карниза до гребеня
+	Enter height above the eave where the slope changes	Введіть висоту над карнизом, де змінюється ухил
+	Press Enter to rebuild the roof	Натисніть Enter, щоб перебудувати дах
+	Roof style	Стиль даху
+	Low wall	Нижня стіна
+	Fall	Ухил стоку
+	Parapet height	Висота парапету
+	Parapet cap	Покриття парапету
+	Upper pitch rise	Підйом верхнього схилу
+	Slope changes at	Злам схилу на висоті
+	Rise to ridge	Висота до гребеня
+	Roof at this wall	Дах над цією стіною
+	Roof pitch at this wall	Ухил даху над цією стіною
+	Enter height of the curve	Введіть висоту кривої
+	Dormer	Мансардне вікно
+	Skylight	Мансардний люк
+	Edit Dormer	Редагувати мансардне вікно
+	Delete Dormer	Видалити мансардне вікно
+	Specify the front of the dormer on the roof	Вкажіть на даху місце передньої стінки мансардного вікна
+	Specify the lower edge of the skylight on the roof	Вкажіть на даху нижній край люка
+	Enter width	Введіть ширину
+	Wall height	Висота стінки
+	Window width	Ширина вікна
+	Window height	Висота вікна
+	Roof returns	Завороти карниза
+	Rafter tail spacing	Крок кінців крокв
+	Gable timber	Деревина фронтону
+	Gutters	Ринви

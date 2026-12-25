@@ -1530,7 +1530,9 @@ fn the_entry_wall_face_has_no_hole_but_the_door() {
     let door = doors[0];
     let allowance = cadcraft_arch::opening::cut_allowance(door);
     let hole = (door.width + allowance) * (door.height + allowance);
-    let expected = (wall.end.x - wall.start.x) * (top - base) - hole;
+    // The outer face runs to the mitres of the wall's corners.
+    let ring = cadcraft_arch::join::solve_joins(model).into_iter().find(|s| s.id == wall.id).expect("w1's ring").polygon;
+    let expected = ring[0].dist(ring[1]) * (top - base) - hole;
 
     let scene = cadcraft_arch3d::build(model);
     let outer = wall.start.y - wall.thickness / 2.0;
