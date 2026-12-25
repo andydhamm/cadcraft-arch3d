@@ -6,7 +6,7 @@ use cadcraft_arch3d::Scene3d;
 use cadcraft_doc::ArchId;
 use cadcraft_doc::arch::curve::WallCurve;
 use cadcraft_doc::arch::{
-    ArchModel, Cabinet, CabinetKind, CabinetMolding, Construction, Countertop, Fixture, Furnishing, ImageRgba, MaterialRef, MaterialSpec,
+    ArchModel, Cabinet, CabinetKind, CabinetMolding, Construction, Countertop, Fixture, Furnishing, ImageRgba, Level, MaterialRef, MaterialSpec,
     MoldingKind, MoldingLine, MoldingProfile, Opening, OpeningKind, Paint, Post, Roof, RoofPlane, Room, RoomMolding, SymbolMesh, SymbolPart, Wall,
 };
 use cadcraft_geom::Vec2;
@@ -18,6 +18,7 @@ fn corners(at: [f64; 2], w: f64, d: f64) -> Vec<Vec2> {
 /// One of everything, all painted with material `m`.
 fn model(class: &str) -> (ArchModel, Vec<String>) {
     let mut m = ArchModel::default();
+    m.levels.push(Level { index: 0, ..Default::default() });
     m.images.insert("m".into(), ImageRgba::new(2, 2, [[255u8, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255], [255, 255, 0, 255]].concat()));
     m.materials.insert("m".into(), MaterialSpec { class: class.into(), texture: Some("m".into()), ..Default::default() });
     let wall = |id: u32, a: [f64; 2], b: [f64; 2]| Wall {
@@ -217,4 +218,18 @@ fn the_grain_runs_along_every_run_of_trim() {
         cache.update(&next);
         same(&cache, &next, key);
     }
+    // A material that gets its picture under the same paint is laid out again.
+    next.materials.insert("m".into(), MaterialSpec { colour: [90; 3], ..Default::default() });
+    cache.update(&next);
+    same(&cache, &next, "a plain material");
+    next.materials.clone_from(&model.materials);
+    cache.update(&next);
+    same(&cache, &next, "its picture again");
+    // So it is when only the image comes later.
+    let image = next.images.remove("m").unwrap();
+    cache.update(&next);
+    same(&cache, &next, "without its image");
+    next.images.insert("m".into(), image);
+    cache.update(&next);
+    same(&cache, &next, "its image again");
 }

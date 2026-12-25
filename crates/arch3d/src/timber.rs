@@ -15,6 +15,8 @@ const SMOOTH: f64 = 0.9;
 /// Which way u runs on a strip.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Grain {
+    /// Straight on from one end of the piece to the other, as in a brace sawn out of one board.
+    Chord,
     /// Along the strip, round its bends.
     #[default]
     Along,
@@ -64,6 +66,7 @@ pub(crate) fn push_strip(mesh: &mut Mesh, lower: &[Vec2], upper: &[Vec2], (t0, t
         let mid = |k: usize| lower[k].lerp(upper[k], 0.5);
         way[i] = way[i - 1] + mid(i).dist(mid(i - 1));
     }
+    let chord = (lower[n - 1].lerp(upper[n - 1], 0.5) - lower[0].lerp(upper[0], 0.5)).normalized();
     let left = frame.left();
     let side = [left.x as f32, left.y as f32, 0.0];
     let mut put = |mesh: &mut Mesh, p: Vec2, t: f64, normal: [f32; 3], uv: [f64; 2]| {
@@ -75,7 +78,11 @@ pub(crate) fn push_strip(mesh: &mut Mesh, lower: &[Vec2], upper: &[Vec2], (t0, t
     for (t, normal, out) in [(t0, side.map(|v| -v), true), (t1, side, false)] {
         let base = mesh.positions.len() as u32;
         for (i, (l, u)) in lower.iter().zip(upper).enumerate() {
-            let uv = |p: &Vec2, across: f64| if grain == Grain::Along { [way[i], across] } else { [p.x, p.y] };
+            let uv = |p: &Vec2, across: f64| match grain {
+                Grain::Along => [way[i], across],
+                Grain::Chord => [p.dot(chord), chord.cross(*p)],
+                Grain::Straight => [p.x, p.y],
+            };
             put(mesh, *l, t, normal, uv(l, 0.0));
             put(mesh, *u, t, normal, uv(u, l.dist(*u)));
         }
@@ -104,8 +111,15 @@ pub(crate) fn push_strip(mesh: &mut Mesh, lower: &[Vec2], upper: &[Vec2], (t0, t
             quad(mesh, [p[0], p[1]], normals, [[w[0], t0], [w[1], t0], [w[1], t1], [w[0], t1]]);
         }
     };
-    along(mesh, &mut quad, lower.to_vec(), way.clone());
-    along(mesh, &mut quad, upper.iter().rev().copied().collect(), way.iter().rev().copied().collect());
+    // Each edge is measured along itself: round a bend the outer one is longer.
+    let measured = |line: &[Vec2]| {
+        let mut at = vec![0.0; line.len()];
+        (1..line.len()).for_each(|i| at[i] = at[i - 1] + line[i].dist(line[i - 1]));
+        at
+    };
+    let back = |at: Vec<f64>| at.into_iter().rev().collect();
+    along(mesh, &mut quad, lower.to_vec(), measured(lower));
+    along(mesh, &mut quad, upper.iter().rev().copied().collect(), back(measured(upper)));
     // The two ends of the piece.
     for (a, b) in [(lower[n - 1], upper[n - 1]), (upper[0], lower[0])] {
         let d = (b - a).normalized();
@@ -194,15 +208,20 @@ fn normal(out: Vec2, rise: f64, lean: f64) -> [f32; 3] {
 }
 
 /// Texture coordinates in metres for a straight piece along the unit vector `axis`: u along it, v
-/// across it on each face, and the end faces as they lie.
+/// across it on each face, down from u as in a picture, and the end faces as they lie.
 pub(crate) fn along_axis(mesh: &mut Mesh, axis: [f64; 3]) {
     let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     for ((p, n), uv) in mesh.positions.iter().zip(&mesh.normals).zip(mesh.uvs.iter_mut()) {
         let (p, n) = (p.map(f64::from), n.map(f64::from));
         let end = dot(n, axis).abs() > 0.9;
         // On an end face any two directions across the piece do.
-        let u = if end { if axis[2].abs() > 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 0.0, 1.0] } } else { axis };
-        let v = [n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0]];
+        let way = if end { if axis[2].abs() > 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 0.0, 1.0] } } else { axis };
+        // On a slanting face, along the slant.
+        let lean = dot(way, n);
+        let u = [0, 1, 2].map(|k| way[k] - lean * n[k]);
+        let long = dot(u, u).sqrt().max(1e-9);
+        let u = u.map(|c| c / long);
+        let v = [u[1] * n[2] - u[2] * n[1], u[2] * n[0] - u[0] * n[2], u[0] * n[1] - u[1] * n[0]];
         *uv = [dot(p, u) as f32, dot(p, v) as f32];
     }
 }
@@ -248,7 +267,14 @@ pub(crate) mod tests {
         let half_ring = std::f64::consts::PI / 2.0 * (1.44 - 1.0) * 0.2;
         assert!((volume(&m) - half_ring).abs() < 1e-3, "{} {half_ring}", volume(&m));
         let longest = m.uvs.iter().fold(0.0f32, |a, uv| a.max(uv[0]));
-        assert!((f64::from(longest) - std::f64::consts::PI * 1.1).abs() < 5e-3, "metres along the middle of the arch: {longest}");
+        assert!((f64::from(longest) - std::f64::consts::PI * 1.2).abs() < 5e-3, "metres along the outer edge: {longest}");
+        let side = m
+            .uvs
+            .iter()
+            .zip(&m.normals)
+            .filter(|(_, n)| (f64::from(n[0]) * frame.left().x + f64::from(n[1]) * frame.left().y).abs() > 0.999)
+            .fold(0.0f32, |a, (uv, _)| a.max(uv[0]));
+        assert!((f64::from(side) - std::f64::consts::PI * 1.1).abs() < 5e-3, "metres along the middle on the arch's face: {side}");
         // The lines the other way round make the same solid.
         let mut swapped = Mesh::new("t", ArchId(0));
         push_strip(&mut swapped, &outer, &inner, (-0.1, 0.1), &frame, Grain::Straight);

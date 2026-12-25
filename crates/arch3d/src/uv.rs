@@ -72,6 +72,32 @@ pub enum Lay {
     },
 }
 
+/// Turn v round on the faces of `mesh` that show their picture mirrored. Every face has its own vertices.
+pub(crate) fn unmirror(mesh: &mut Mesh) {
+    let mut turn = vec![false; mesh.uvs.len()];
+    for t in mesh.indices.chunks_exact(3) {
+        let (Some(n), Some(uv)) = (normal_of(mesh, t), corners_of(&mesh.uvs, t)) else { continue };
+        let Some(p) = corners_of(&mesh.positions, t) else { continue };
+        let d = |k: usize| [uv[k][0] - uv[0][0], uv[k][1] - uv[0][1]].map(f64::from);
+        let e = |k: usize| [0, 1, 2].map(|c| f64::from(p[k][c]) - f64::from(p[0][c]));
+        // Seen from the front, u and v (which runs down) turn the other way round than the corners do.
+        let round = dot(cross(e(1), e(2)), n);
+        if (d(1)[0] * d(2)[1] - d(2)[0] * d(1)[1]) * round > 0.0 {
+            for i in t {
+                if let Some(v) = turn.get_mut(*i as usize) {
+                    *v = true;
+                }
+            }
+        }
+    }
+    mesh.uvs.iter_mut().zip(turn).filter(|(_, t)| *t).for_each(|(uv, _)| uv[1] = -uv[1]);
+}
+
+fn corners_of<T: Copy>(all: &[T], t: &[u32]) -> Option<[T; 3]> {
+    let at = |k: usize| all.get(*t.get(k)? as usize).copied();
+    Some([at(0)?, at(1)?, at(2)?])
+}
+
 /// `mesh` with UVs in metres laid as `lay` says, every triangle with its own three vertices.
 pub fn lay_uvs(mesh: &Mesh, lay: Lay) -> Mesh {
     match lay {

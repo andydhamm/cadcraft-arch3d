@@ -25,8 +25,6 @@ pub(crate) const CAP: &str = "fascia-cap";
 pub(crate) struct Skin {
     material: Option<MaterialRef>,
     tint: Option<[u8; 3]>,
-    /// Metres one repeat of the material covers.
-    tile: [f64; 2],
 }
 
 impl Skin {
@@ -36,8 +34,7 @@ impl Skin {
             Some(p) => (p.material.clone().or(own), p.tint),
             None => (own, None),
         };
-        let tile = material.as_ref().map_or([1.0, 1.0], |m| paint::ref_def(model, m).tile.map(f64::from));
-        Skin { material, tint, tile }
+        Skin { material, tint }
     }
 
     /// The outside of `wall`.
@@ -48,8 +45,7 @@ impl Skin {
         // A cast wall goes on in its own concrete.
         if let Some(cast) = w.cast.as_ref().filter(|c| if side == cadcraft_doc::arch::Side::Left { c.sides.left } else { c.sides.right }) {
             let material = cast.material.as_deref().and_then(MaterialRef::parse).unwrap_or(MaterialRef::Finish(Finish::Concrete));
-            let tile = paint::ref_def(model, &material).tile.map(f64::from);
-            return Skin { material: Some(material), tint: None, tile };
+            return Skin { material: Some(material), tint: None };
         }
         Skin::of(model, &surface, w.finish.filter(|f| f.for_walls()))
     }
@@ -69,9 +65,9 @@ impl Skin {
         }
     }
 
-    /// `mesh` as the part `base` under this covering.
+    /// `mesh` as the part `base` under this covering, its picture in metres: the renderer divides by the repeat.
     pub(crate) fn dress(&self, mesh: Mesh, base: &str) -> Mesh {
-        let mut out = if self.material.is_some() { face_uvs(&mesh, self.tile) } else { mesh };
+        let mut out = if self.material.is_some() { face_uvs(&mesh, [1.0, 1.0]) } else { mesh };
         out.material = self.name(base);
         out
     }

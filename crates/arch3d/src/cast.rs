@@ -31,7 +31,11 @@ pub(crate) fn meshes(id: ArchId, level: f64, cast: &CastWall, wall: &[Mesh], pai
         let dir = side.face.dir();
         along_axis(&mut one, [dir.x, dir.y, 0.0]);
         match side.side.and_then(paint) {
-            Some(name) => out.push(Mesh { positions: one.positions, normals: one.normals, uvs: one.uvs, indices: one.indices, ..new(&name) }),
+            Some(name) => {
+                // As the paint on the wall lies.
+                let one = crate::uv::face_uvs(&one, [1.0, 1.0]);
+                out.push(Mesh { positions: one.positions, normals: one.normals, uvs: one.uvs, indices: one.indices, ..new(&name) });
+            }
             None => crate::boards::append(&mut mesh, one),
         }
     }
