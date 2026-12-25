@@ -851,6 +851,28 @@ mod tests {
         assert!(rows(&model, &grouped(ScheduleKind::Cabinet)).is_empty(), "a non-finite cabinet size was listed");
     }
 
+    /// A column its kind does not have reads empty in an ungrouped schedule, even when the opening has a value
+    /// for it: a door's sill, a window's swing.
+    #[test]
+    fn a_column_of_another_kind_reads_empty() {
+        let mut model = ArchModel::default();
+        model.levels.push(Level { index: 0, name: "Ground".into(), ..Level::default() });
+        model.walls.push(Wall { id: ArchId(1), base_level: 0, ..Wall::default() });
+        opening_with_id(&mut model, 0, 1, 0.9, 2.1, 0.25, OpeningKind::Door, "hinged");
+        opening_with_id(&mut model, 1, 1, 1.2, 1.1, 0.75, OpeningKind::Window, "casement");
+        model.openings[1].hardware = Some(DoorHardware::default());
+        cabinet_with_id(&mut model, 0, 0, CabinetKind::Base, 0.6, 0.5, 0.8, Fronts::Doors, 2, 1);
+        let cells = |kind: ScheduleKind, columns: &[&str]| {
+            let columns = columns.iter().map(|c| c.to_string()).collect();
+            let rows = rows(&model, &Schedule { kind, columns, ..Schedule::default() });
+            assert_eq!(rows.len(), 1, "{kind:?}");
+            rows[0].cells.clone()
+        };
+        assert_eq!(cells(ScheduleKind::Door, &["width", "sill", "height", "doors", "bogus", "style"]), ["0.900", "", "2.100", "", "", "hinged"]);
+        assert_eq!(cells(ScheduleKind::Window, &["kind", "sill", "swing", "hardware", "style"]), ["", "0.750", "", "", "casement"]);
+        assert_eq!(cells(ScheduleKind::Cabinet, &["depth", "sill", "drawers", "style", "doors"]), ["0.500", "", "1", "", "2"]);
+    }
+
     /// Grouped rows follow the schedule's level filter, and order by each mark's lowest member id —
     /// never by the mark string, which would put `hinged` before `sliding` here.
     #[test]

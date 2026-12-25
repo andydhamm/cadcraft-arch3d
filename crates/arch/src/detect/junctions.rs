@@ -374,6 +374,39 @@ mod tests {
         assert!(runs[0].gaps.contains(&(7.0, 8.0)));
     }
 
+    /// A merged run keeps the gaps, the confidence and the evidence of both, each rule, layer and handle once; a
+    /// run that then meets it snaps to the whole.
+    #[test]
+    fn a_merged_run_keeps_what_both_runs_were_found_by() {
+        let mut runs = vec![
+            wr(Vec2::new(0.0, 0.0), Vec2::new(5.0, 0.0), 0.2),
+            wr(Vec2::new(7.0, 0.1), Vec2::new(7.0, 4.0), 0.2),
+            wr(Vec2::new(5.005, 0.0), Vec2::new(10.0, 0.0), 0.2),
+        ];
+        let words = |w: &[&str]| w.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        runs[0].gaps = vec![(1.0, 2.0)];
+        runs[0].confidence = 0.25;
+        runs[0].evidence.layers = words(&["A"]);
+        runs[0].evidence.handles = vec![cadcraft_doc::Handle(1), cadcraft_doc::Handle(2)];
+        runs[0].evidence.rules = words(&["pair"]);
+        runs[2].gaps = vec![(0.5, 1.5)];
+        runs[2].confidence = 0.25;
+        runs[2].evidence.layers = words(&["B", "A"]);
+        runs[2].evidence.handles = vec![cadcraft_doc::Handle(2), cadcraft_doc::Handle(3)];
+        runs[2].evidence.rules = words(&["solid", "pair"]);
+        snap_junctions(&mut runs);
+
+        assert_eq!(runs.len(), 2);
+        assert_eq!((runs[0].start, runs[0].end), (Vec2::ZERO, Vec2::new(10.0, 0.0)));
+        assert_eq!(runs[0].gaps, vec![(1.0, 2.0), (5.505, 6.505)]);
+        assert_eq!(runs[0].confidence, 0.5);
+        assert_eq!(runs[0].evidence.layers, ["A", "B"]);
+        assert_eq!(runs[0].evidence.handles, [1, 2, 3].map(cadcraft_doc::Handle));
+        assert_eq!(runs[0].evidence.rules, ["pair", "solid"]);
+        assert_eq!(runs[1].start, Vec2::new(7.0, 0.0));
+        assert_eq!(runs[1].evidence.rules, ["junction"]);
+    }
+
     #[test]
     fn an_end_moves_at_most_zero_point_six_metres() {
         let mut runs = vec![wr(Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), 0.2), wr(Vec2::new(10.7, 0.0), Vec2::new(10.7, 10.0), 0.2)];
