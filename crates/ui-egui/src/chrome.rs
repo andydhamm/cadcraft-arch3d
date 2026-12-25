@@ -138,8 +138,9 @@ pub fn title_and_toolbar(app: &mut CadApp, ui: &mut egui::Ui) {
                         ui.painter().rect_filled(br, 3.0, t.control_hover.gamma_multiply(0.6));
                     }
                     icons::paint(ui.painter(), br.shrink(4.0), *icon, false);
-                    let tip = match shortcut {
-                        Some(sc) => format!("{} ({})", crate::i18n::t(label), crate::menus::shortcut_label(sc, mac)),
+                    // The key that runs it now: the user's own, or the built-in one.
+                    let tip = match crate::keys::shown(&app.ui.shortcuts, cmd, *shortcut) {
+                        Some(sc) => format!("{} ({})", crate::i18n::t(label), crate::menus::shortcut_label(&sc, mac)),
                         None => crate::i18n::t(label).to_string(),
                     };
                     icons::describe_control(ui, &resp, &tip, None, false);

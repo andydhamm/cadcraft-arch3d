@@ -691,8 +691,10 @@ fn run_ui_command_inner(app: &mut CadApp, id: &str, params: &Value) -> Option<Re
             let (menu, theme, interface_language, save_format) = (app.ui.in_window_menu, app.ui.theme, app.ui.interface_language, app.ui.save_format);
             let (animations, save_version) = (app.ui.animations, std::mem::take(&mut app.ui.save_version));
             let system_cursor = app.system_cursor_default;
-            // The user's shortcuts and import folder are preferences, not palette layout.
-            let (shortcuts, last_pgp_dir) = (std::mem::take(&mut app.ui.shortcuts), app.ui.last_pgp_dir.take());
+            // The workspace stays, and so does the other one's layout. The user's shortcuts, folders, recent files and
+            // hatch patterns are preferences, not palette layout.
+            let (workspace, inactive) = (app.ui.workspace, app.ui.inactive.take());
+            let old = std::mem::take(&mut app.ui);
             app.ui = crate::UiState {
                 in_window_menu: menu,
                 theme,
@@ -701,10 +703,18 @@ fn run_ui_command_inner(app: &mut CadApp, id: &str, params: &Value) -> Option<Re
                 save_format,
                 save_version,
                 system_cursor,
-                shortcuts,
-                last_pgp_dir,
+                system_title_bar: old.system_title_bar,
+                shortcuts: old.shortcuts,
+                last_pgp_dir: old.last_pgp_dir,
+                last_lisp_dir: old.last_lisp_dir,
+                recent_files: old.recent_files,
+                hatch_patterns: old.hatch_patterns,
                 ..Default::default()
             };
+            match workspace {
+                crate::workspaces::WorkspaceKind::HomeDesign => crate::workspaces::enter_home_design(&mut app.ui, inactive),
+                crate::workspaces::WorkspaceKind::Drafting => (app.ui.workspace, app.ui.inactive) = (workspace, inactive),
+            }
             Ok(Value::Null)
         }
         "ui.start" => {

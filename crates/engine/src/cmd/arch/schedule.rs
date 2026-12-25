@@ -616,11 +616,12 @@ mod tests {
     fn a_sheet_index_lists_the_sheets_and_follows_them() {
         let mut s = Session::new();
         let mut run = |cmd: &str, p: Value| s.execute(cmd, &p).unwrap_or_else(|e| panic!("{cmd}: {e}"));
-        run("wall", json!({ "points": [[0, 0], [5, 0]] }));
-        run("sheet", json!({ "name": "A1", "number": "A1", "title": "Plans", "views": [] }));
+        run("wall", json!({ "points": [[0, 0], [5, 0], [5, 5], [0, 5]], "closed": true }));
+        run("elevation", json!({ "side": "south" }));
+        run("sheet", json!({ "name": "A1", "number": "A1", "title": "Plans", "views": [{ "view": "v0", "scale": 100 }] }));
         run("layout.set", json!({ "name": "Model" }));
         run("schedule", json!({ "kind": "sheet", "at": [0, -5] }));
-        run("sheet", json!({ "name": "A2", "number": "A2", "title": "Elevations", "views": [] }));
+        run("sheet", json!({ "name": "A2", "number": "A2", "title": "Elevations", "views": [{ "view": "v0", "scale": 100 }] }));
         run("layout.set", json!({ "name": "Model" }));
         let d = s.doc().unwrap();
         let table = schedule_table(d, "sc0").and_then(|h| d.entity(h).cloned()).unwrap();
