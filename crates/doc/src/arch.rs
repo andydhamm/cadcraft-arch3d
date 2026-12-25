@@ -1697,7 +1697,7 @@ impl ArchView {
         let v0 = g.extent[1];
         let u1 = g.extent[2];
         let v1 = g.extent[3];
-        Some([self.insert[0] + (u0 - u0), self.insert[1] + (v0 - v0), self.insert[0] + (u1 - u0), self.insert[1] + (v1 - v0)])
+        Some([self.insert[0], self.insert[1], self.insert[0] + (u1 - u0), self.insert[1] + (v1 - v0)])
     }
 
     /// Whether the generated geometry is missing or stale for the given revision.
