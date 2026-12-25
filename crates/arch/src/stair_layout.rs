@@ -295,7 +295,7 @@ mod tests {
     }
 
     fn area(ring: &[Vec2]) -> f64 {
-        crate::poly::polygon_area(ring)
+        crate::join::polygon_area(ring)
     }
 
     #[test]

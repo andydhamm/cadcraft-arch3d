@@ -850,7 +850,10 @@ cargo run -q -p cadcraft-cli -- run --metric \
 
 A `stair` stands on its well: it runs between two levels, cuts the floor above and draws the full plan symbol, the
 treads with the UP arrow on the lower level and the DN arrow on the upper one, and the break line where the flight
-passes through the cut plane. `deck {points, height?, name?, level?, boards?, rails?}` raises a closed outline to
+passes through the cut plane. `shape` `l` or `u` puts a landing in it, with `turn` (`left` or `right`) and `split` (the
+risers before the landing, half by default); the landing counts as one tread, so all risers stay equal.
+`stair.edit {id, shape?, turn?, split?}` changes them later and moves the well, its guard and the railings along.
+`deck {points, height?, name?, level?, boards?, rails?}` raises a closed outline to
 `height`, boards it (`boards` is the board direction in degrees) and frames it: a ledger on the house wall, joists,
 a beam and posts, with rails on the open edges (`rails`: `auto`, `on`, `off` or one value per edge).
 `railing {path, level?, height?, style?, thickness?, postSpacing?, inset?}` runs a rail along a path in `panel` or
