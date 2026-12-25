@@ -1,10 +1,10 @@
 # Parity checklist
 
-> **Generated:** 2026-12-22 by `cargo xtask parity`. Do not edit by hand.
+> **Generated:** 2026-12-25 by `cargo xtask parity`. Do not edit by hand.
 
 Menu-breadth parity: a reference menu item counts as covered when a CADCraft command is registered under the same menu label. It measures breadth, not depth; see [target-app-parity.md](target-app-parity.md) for the weighted assessment.
 
-**Menu breadth: 306 / 491 items (62%)** · 506 registered commands.
+**Menu breadth: 307 / 505 items (61%)** · 686 registered commands.
 
 | Menu | Items | Covered | % |
 |---|---|---|---|
@@ -15,12 +15,13 @@ Menu-breadth parity: a reference menu item counts as covered when a CADCraft com
 | Format | 27 | 26 | 96% |
 | Tools | 85 | 71 | 84% |
 | Draw | 87 | 56 | 64% |
+| Architecture | 14 | 1 | 7% |
 | Dimension | 28 | 28 | 100% |
 | Modify | 113 | 54 | 48% |
 | Window | 22 | 3 | 14% |
 | Help | 8 | 0 | 0% |
 
-**Headless ([RFC-0052](https://github.com/storytold/craft-contrib/blob/main/rfcs/0052-headless-reach.md)): 306 yes, 185 no (window 32, os 6, engine-gap 147), 0 partial, 0 unknown.**
+**Headless ([RFC-0052](https://github.com/storytold/craft-contrib/blob/main/rfcs/0052-headless-reach.md)): 307 yes, 185 no (window 32, os 6, engine-gap 147), 0 partial, 13 unknown.**
 
 A covered item is `headless: yes`: the command that covers it is in the engine registry that `cadcraft-cli` and the MCP server load. An item not covered carries its hand mark from `HEADLESS` in `xtask/src/parity.rs`, or `unknown`.
 
@@ -125,6 +126,19 @@ A covered item is `headless: yes`: the command that covers it is in the engine r
 - Draw > 3D Modeling > Meshes > Meshes, Edge Surface: headless: no, reach: engine-gap (3D solid and surface creation could be commands)
 - Draw > 3D Modeling > Setup > Drawing: headless: no, reach: engine-gap (3D solid and surface creation could be commands)
 - Draw > 3D Modeling > Setup > Profile: headless: no, reach: engine-gap (3D solid and surface creation could be commands)
+- Architecture > Walls: headless: unknown
+- Architecture > Doors and Windows: headless: unknown
+- Architecture > Rooms and Levels: headless: unknown
+- Architecture > Stairs and Railings: headless: unknown
+- Architecture > Roof and Ceilings: headless: unknown
+- Architecture > Foundation and Deck: headless: unknown
+- Architecture > Kitchen and Bath: headless: unknown
+- Architecture > Electrical and Lighting: headless: unknown
+- Architecture > Site and Terrain: headless: unknown
+- Architecture > Dimensions and Schedules: headless: unknown
+- Architecture > Views and Sheets: headless: unknown
+- Architecture > Render: headless: unknown
+- Architecture > Detect: headless: unknown
 - Modify > Object > External Reference > Frame: headless: no, reach: engine-gap (the frame setting could be a command)
 - Modify > Object > Image > Adjust...: headless: no, reach: engine-gap (image settings could be commands)
 - Modify > Object > Image > Quality: headless: no, reach: engine-gap (image settings could be commands)
