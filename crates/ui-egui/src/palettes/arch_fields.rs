@@ -69,7 +69,6 @@ const WALL: &[Spec] = &[
     ("thickness", "Thickness", "thickness", Length),
     ("height", "Height", "height", Length),
     ("exterior", "Exterior", "exterior", Bool),
-    ("type", "Wall type", "wall_type", Text),
     ("toCeiling", "To ceiling", "to_ceiling", Bool),
     ("gable", "Gable End", "roof_directive", Bool),
 ];
@@ -172,6 +171,17 @@ fn fields<T: Serialize>(obj: &T, specs: &[Spec], command: Option<&'static str>) 
 /// The floor finishes the `material` command accepts for a room, in `Finish::ALL` order.
 fn floor_materials() -> Vec<String> {
     Finish::ALL.iter().copied().filter(|f| f.for_floors()).map(|f| f.name().to_string()).collect()
+}
+
+/// The wall types `wall.edit` takes: the built-in ones, then the drawing's own.
+fn wall_types(model: &ArchModel) -> Vec<String> {
+    let mut names: Vec<String> = ["Exterior", "Interior", "Knee", "Railing", "Retaining", "Glass"].map(String::from).to_vec();
+    for t in &model.types {
+        if !names.iter().any(|n| n.eq_ignore_ascii_case(&t.name)) {
+            names.push(t.name.clone());
+        }
+    }
+    names
 }
 
 fn hardware_finishes() -> Vec<String> {
@@ -299,10 +309,19 @@ fn whole_number(v: Value) -> Value {
 pub(super) fn describe(model: &ArchModel, h: Handle) -> Option<ArchObject> {
     let make = |title, id: String, f: Vec<ArchField>| Some(ArchObject { title, id, fields: f });
     if let Some(w) = model.walls.iter().find(|w| arch_handle(w.id) == h) {
-        let mut f = fields(w, WALL, None);
+        let mut f = fields(w, WALL, Some("wall.edit"));
         if let Some(field) = f.iter_mut().find(|field| field.key == "gable") {
-            // The directive stays as the model stores it; only the edit command is added.
             field.command = Some("wall.gable");
+        }
+        // A room divider has no type.
+        if !w.divider {
+            f.push(ArchField {
+                key: "type",
+                label: "Wall type",
+                value: Value::String(w.wall_type.clone()),
+                input: Input::ChoiceDynamic(wall_types(model)),
+                command: Some("wall.edit"),
+            });
         }
         return make("Wall", wall_label(w.id), f);
     }
@@ -845,19 +864,22 @@ mod tests {
         assert_eq!(display(&row("on", json!(1), Bool), 2, 3), "1", "a switch holding a number shows the number");
     }
 
-    /// The wall's rows are all read-only but the Gable End toggle, so an edit of any other key
-    /// queues no command: a field with no edit command is read-only, never written by the palette.
+    /// The wall's size and type rows run `wall.edit` and its Gable End toggle runs `wall.gable`. Its
+    /// other rows are read-only: a field with no edit command queues nothing.
     #[test]
-    fn the_walls_only_editable_row_is_the_gable_toggle() {
+    fn the_walls_size_type_and_gable_rows_are_editable() {
         let mut app = CadApp::new(Session::new(), crate::Services::default());
         app.run("wall", json!({ "points": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]], "closed": true })).expect("a wall");
         let obj = object(&app, cadcraft_doc::arch::arch_handle(ArchId(0)));
         assert_eq!(obj.title, "Wall");
         assert_eq!(obj.id, "w0");
         let editable: Vec<&str> = obj.fields.iter().filter_map(|f| f.command.map(|_| f.key)).collect();
-        assert_eq!(editable, ["gable"], "only the Gable End toggle is editable");
-        assert!(edit_call(&obj, "thickness", json!(0.2)).is_none(), "a read-only row queues nothing");
-        assert!(edit_call(&obj, "toCeiling", json!(true)).is_none(), "a read-only switch queues nothing");
+        assert_eq!(editable, ["thickness", "height", "exterior", "toCeiling", "gable", "type"]);
+        for f in obj.fields.iter().filter(|f| f.command.is_none()) {
+            assert!(edit_call(&obj, f.key, json!(1)).is_none(), "the read-only row {} queues nothing", f.key);
+        }
+        assert_eq!(edit_call(&obj, "thickness", json!(0.2)), Some(("wall.edit", json!({ "id": "w0", "thickness": 0.2 }))));
+        assert_eq!(edit_call(&obj, "toCeiling", json!(true)), Some(("wall.edit", json!({ "id": "w0", "toCeiling": true }))));
         let (cmd, params) = edit_call(&obj, "gable", json!(true)).expect("the gable edits");
         assert_eq!(cmd, "wall.gable");
         assert_eq!(params, json!({ "wall": "w0", "gable": true }), "the toggle's own parameters");

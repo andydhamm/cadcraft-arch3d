@@ -993,10 +993,10 @@ mod arch_tests {
         let gable: Vec<String> = ids.iter().filter(|id| op(id, "gable")).cloned().collect();
         assert_eq!(gable, vec![format!("{ARCH}gable:wall:w0")], "the wall's gable entry names it: {ids:?}");
         assert!(ids.contains(&format!("{ARCH}delete:wall:w0")), "the wall can be deleted: {ids:?}");
-        // The wall registers no `wall.edit`, and it is neither saved as the drawing's default nor
-        // placed from the library: an entry whose kind does not support it is left out, never
-        // shown disabled (the spec).
-        for absent in ["edit", "default", "replace", "hardware"] {
+        assert!(ids.contains(&format!("{ARCH}edit:wall:w0")), "the wall can be edited: {ids:?}");
+        // A wall is neither saved as the drawing's default nor placed from the library: an entry
+        // whose kind does not support it is left out, never shown disabled (the spec).
+        for absent in ["default", "replace", "hardware"] {
             assert!(!ids.iter().any(|id| op(id, absent)), "the wall has no {absent} entry: {ids:?}");
         }
     }
@@ -1050,8 +1050,9 @@ mod arch_tests {
                 _ => None,
             })
             .collect();
-        // The base handle is wall w0, whose entries are its Gable End toggle and Delete.
-        assert_eq!(ids, vec![format!("{ARCH}gable:wall:w0"), format!("{ARCH}delete:wall:w0")], "the base handle's entries: {ids:?}");
+        // The base handle is wall w0, whose entries are Edit, its Gable End toggle and Delete.
+        let want = ["edit", "gable", "delete"].map(|op| format!("{ARCH}{op}:wall:w0"));
+        assert_eq!(ids, want, "the base handle's entries: {ids:?}");
     }
 
     /// The spec: an entry a kind does not support is left out, never shown disabled. So every item of

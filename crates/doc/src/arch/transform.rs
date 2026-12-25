@@ -1,0 +1,532 @@
+//! Moving, turning, mirroring and copying the objects of an [`ArchModel`] in plan.
+
+use std::collections::{BTreeSet, HashMap};
+
+use super::{ArchId, ArchModel, CounterRef, ElectricalDevice, FurnishingHost, Hinge, Opening, RailingHost, RoomType, Surface, Swing};
+use super::{electrical::WallSide, paint::Side};
+use cadcraft_geom::{Mat3, Vec2};
+
+/// An object by kind (as [`super::ArchObject::kind`] spells it) and id.
+pub type ObjectId = (&'static str, ArchId);
+
+/// A rigid transform of the plan, with what turned things need of it.
+#[derive(Clone, Copy, Debug)]
+pub struct Placing {
+    m: Mat3,
+    /// The angle of the image of the x axis, in degrees.
+    turn: f64,
+    mirror: bool,
+}
+
+impl Placing {
+    /// `None` when `m` changes sizes: building parts keep theirs.
+    pub fn new(m: &Mat3) -> Option<Placing> {
+        let (x, y) = (m.apply_vec(Vec2::new(1.0, 0.0)), m.apply_vec(Vec2::new(0.0, 1.0)));
+        let rigid = (x.len() - 1.0).abs() < 1e-9 && (y.len() - 1.0).abs() < 1e-9 && x.dot(y).abs() < 1e-9 && m.apply(Vec2::ZERO).is_finite();
+        rigid.then(|| Placing { m: *m, turn: m.rotation().to_degrees(), mirror: m.is_mirroring() })
+    }
+
+    fn at(&self, p: &mut Vec2) {
+        *p = self.m.apply(*p);
+    }
+
+    fn points(&self, ps: &mut [Vec2]) {
+        ps.iter_mut().for_each(|p| self.at(p));
+    }
+
+    /// The image of a direction given in degrees.
+    fn degrees(&self, a: f64) -> f64 {
+        let r = if self.mirror { self.turn - a } else { a + self.turn }.rem_euclid(360.0);
+        if r.is_finite() && r < 360.0 { r + 0.0 } else { 0.0 }
+    }
+
+    /// The image of the direction of a width axis whose depth axis is a quarter turn on from it: the
+    /// depth goes where the transform takes it, and the width stays a quarter turn before it.
+    fn width_axis(&self, a: f64) -> f64 {
+        self.degrees(if self.mirror { a + 180.0 } else { a })
+    }
+
+    /// A closed outline and what is stored for each of its edges (vertex `i` to `i + 1`). A mirrored
+    /// outline runs the other way round, so it still turns the way it did.
+    fn ring<T: Clone + Default>(&self, ring: &mut [Vec2], edges: &mut Vec<T>) {
+        self.points(ring);
+        if self.mirror {
+            ring.reverse();
+            if !edges.is_empty() {
+                let n = ring.len();
+                *edges = (0..n).map(|k| edges.get((2 * n - 2 - k) % n).cloned().unwrap_or_default()).collect();
+            }
+        }
+    }
+
+    fn outline(&self, ring: &mut [Vec2]) {
+        self.ring::<()>(ring, &mut Vec::new());
+    }
+
+    /// Turn `o`'s hand to a wall that ran along `was` and now runs along `now`: the hinge stays at
+    /// the jamb and the swing on the side the transform takes them to.
+    pub fn opening(&self, o: &mut Opening, was: Vec2, now: Vec2) {
+        if self.runs_back(was, now) {
+            o.hinge = if o.hinge == Hinge::Left { Hinge::Right } else { Hinge::Left };
+        }
+        if self.changes_side(was, now) {
+            o.swing = if o.swing == Swing::In { Swing::Out } else { Swing::In };
+            o.face = o.face.map(|s| if s == Side::Left { Side::Right } else { Side::Left });
+            for sides in [&mut o.sill_sides, &mut o.casing_sides] {
+                std::mem::swap(&mut sides.left, &mut sides.right);
+            }
+        }
+    }
+
+    /// The side of a wall along `now` a device on `side` of a wall along `was` comes to.
+    pub fn wall_side(&self, side: WallSide, was: Vec2, now: Vec2) -> WallSide {
+        match (self.changes_side(was, now), side) {
+            (false, side) => side,
+            (true, WallSide::Left) => WallSide::Right,
+            (true, WallSide::Right) => WallSide::Left,
+        }
+    }
+
+    fn runs_back(&self, was: Vec2, now: Vec2) -> bool {
+        self.m.apply_vec(was).dot(now) < 0.0
+    }
+
+    fn changes_side(&self, was: Vec2, now: Vec2) -> bool {
+        self.m.apply_vec(was.perp()).dot(now.perp()) < 0.0
+    }
+}
+
+/// What a transform did.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Placed {
+    /// Each object with the one it became: itself, or its copy.
+    pub made: Vec<(ObjectId, ObjectId)>,
+    /// Objects that only go where what they belong to goes.
+    pub left: Vec<ObjectId>,
+}
+
+impl Placed {
+    /// What the object `id` of `kind` became.
+    pub fn of(&self, kind: &str, id: ArchId) -> Option<ArchId> {
+        self.made.iter().find(|((k, i), _)| *k == kind && *i == id).map(|(_, (_, now))| *now)
+    }
+}
+
+/// Kinds in the order they are done: what others hang from comes first.
+const ORDER: [&str; 17] = [
+    "wall",
+    "opening",
+    "electrical",
+    "room",
+    "stair",
+    "railing",
+    "roof",
+    "tray",
+    "cabinet",
+    "fixture",
+    "countertop",
+    "backsplash",
+    "soffit",
+    "lightfixture",
+    "plant",
+    "moldingline",
+    "view",
+];
+
+/// Edit the row `$id` of `$rows` in place, or push a changed copy with `$push`; the id it has now.
+macro_rules! place {
+    ($model:expr, $rows:ident, $push:ident, $id:expr, $copy:expr, $change:expr) => {{
+        let mut row = $model.$rows.iter().find(|x| x.id == $id)?.clone();
+        #[allow(clippy::redundant_closure_call)]
+        $change(&mut row);
+        if $copy {
+            Some($model.$push(row))
+        } else {
+            let slot = $model.$rows.iter_mut().find(|x| x.id == $id)?;
+            *slot = row;
+            Some($id)
+        }
+    }};
+}
+
+impl ArchModel {
+    /// Transform, or copy, the objects `objs`, with everything on them: a wall takes its openings and
+    /// devices, a stair its railings and well, a deck its railings, a room its trays with their strip
+    /// lights, cabinets the countertop and soffit made over them. A copy has its original's paint.
+    ///
+    /// Left alone and told in [`Placed::left`]: openings and devices whose wall is not among `objs` (they
+    /// can only slide along a wall), and what follows from other things (connections, foundations, an
+    /// Open Below room under a stair, a railing on a stair or deck).
+    pub fn transform_objects(&mut self, objs: &[ObjectId], by: &Placing, copy: bool) -> Placed {
+        let mut all: BTreeSet<ObjectId> = objs.iter().copied().filter(|(kind, id)| self.object_layer(kind, *id).is_some()).collect();
+        self.add_dependents(&mut all, copy);
+        let mut out = Placed::default();
+        let mut now: HashMap<ObjectId, ArchId> = HashMap::new();
+        for kind in ORDER {
+            for (_, id) in all.iter().filter(|(k, _)| *k == kind) {
+                match self.place_one(kind, *id, by, copy, &now) {
+                    Some(new) => {
+                        now.insert((kind, *id), new);
+                        out.made.push(((kind, *id), (kind, new)));
+                    }
+                    None => out.left.push((kind, *id)),
+                }
+            }
+        }
+        out.left.extend(all.iter().filter(|(k, _)| !ORDER.contains(k)));
+        if copy {
+            self.copy_paint(&now);
+        }
+        out
+    }
+
+    fn push_plant(&mut self, mut p: super::Plant) -> ArchId {
+        p.id = ArchId(self.next_plant_id);
+        self.next_plant_id = self.next_plant_id.saturating_add(1);
+        let id = p.id;
+        self.plants.push(p);
+        id
+    }
+
+    fn push_light(&mut self, mut l: super::LightFixture) -> ArchId {
+        l.id = ArchId(self.next_light_id);
+        self.next_light_id = self.next_light_id.saturating_add(1);
+        let id = l.id;
+        self.lights.push(l);
+        id
+    }
+
+    /// Add to `all` what goes along with the objects in it.
+    fn add_dependents(&self, all: &mut BTreeSet<ObjectId>, copy: bool) {
+        let has = |all: &BTreeSet<ObjectId>, kind, id| all.contains(&(kind, id));
+        let mut more: Vec<ObjectId> = Vec::new();
+        more.extend(self.openings.iter().filter(|o| has(all, "wall", o.host)).map(|o| ("opening", o.id)));
+        more.extend(self.electrical.iter().filter(|e| has(all, "wall", e.wall)).map(|e| ("electrical", e.id)));
+        more.extend(self.railings.iter().filter(|r| self.railing_host(r).is_some_and(|h| all.contains(&h))).map(|r| ("railing", r.id)));
+        more.extend(self.trays.iter().filter(|t| has(all, "room", t.room)).map(|t| ("tray", t.id)));
+        let over = |ids: &[ArchId]| !ids.is_empty() && ids.iter().all(|c| has(all, "cabinet", *c));
+        more.extend(self.countertops.iter().filter(|c| over(&c.cabinets)).map(|c| ("countertop", c.id)));
+        more.extend(self.soffits.iter().filter(|s| over(&s.over)).map(|s| ("soffit", s.id)));
+        all.extend(more);
+        let strips: Vec<ObjectId> =
+            self.lights.iter().filter(|l| l.tray.is_some_and(|t| has(all, "tray", t))).map(|l| ("lightfixture", l.id)).collect();
+        all.extend(strips);
+        if copy {
+            let copied = |b: &super::Backsplash| {
+                let counter = match b.counter {
+                    Some(CounterRef::Cabinet(id)) => has(all, "cabinet", id),
+                    Some(CounterRef::Countertop(id)) => has(all, "countertop", id),
+                    None => false,
+                };
+                counter && b.wall.is_none_or(|w| has(all, "wall", w))
+            };
+            let splashes: Vec<ObjectId> = self.backsplashes.iter().filter(|b| copied(b)).map(|b| ("backsplash", b.id)).collect();
+            all.extend(splashes);
+        }
+    }
+
+    /// The stair or deck a railing belongs to.
+    pub fn railing_host(&self, r: &super::Railing) -> Option<ObjectId> {
+        let kind = if r.host == RailingHost::Deck { "room" } else { "stair" };
+        r.follows.map(|id| (kind, id)).filter(|(kind, id)| self.object_layer(kind, *id).is_some())
+    }
+
+    /// Transform or copy one object; `None` when it cannot go by itself. `now` has what was done before it.
+    fn place_one(&mut self, kind: &str, id: ArchId, by: &Placing, copy: bool, now: &HashMap<ObjectId, ArchId>) -> Option<ArchId> {
+        let new = |kind: &'static str, id: ArchId| now.get(&(kind, id)).copied();
+        match kind {
+            "wall" => place!(self, walls, push_wall, id, copy, |w: &mut super::Wall| by.wall(w)),
+            "opening" => {
+                let o = self.opening(id)?;
+                let (host, long) = (new("wall", o.host)?, self.wall(o.host)?.length());
+                place!(self, openings, push_opening, id, copy, |o: &mut Opening| {
+                    o.host = host;
+                    if by.mirror {
+                        o.offset = long - o.offset;
+                        o.hinge = if o.hinge == Hinge::Left { Hinge::Right } else { Hinge::Left };
+                    }
+                    if copy {
+                        o.mull_group = o.mull_group.and_then(|g| new("opening", g));
+                    }
+                })
+            }
+            "electrical" => {
+                let wall = self.electrical.iter().find(|e| e.id == id)?.wall;
+                let (host, long) = (new("wall", wall)?, self.wall(wall)?.length());
+                place!(self, electrical, push_electrical, id, copy, |e: &mut ElectricalDevice| {
+                    e.wall = host;
+                    if by.mirror {
+                        e.offset = long - e.offset;
+                    }
+                })
+            }
+            "room" => self.place_room(id, by, copy),
+            "stair" => self.place_stair(id, by, copy),
+            "railing" => {
+                let r = self.railings.iter().find(|r| r.id == id)?;
+                let host = match self.railing_host(r) {
+                    Some((kind, host)) => Some(new(kind, host)?),
+                    None => None,
+                };
+                place!(self, railings, push_railing, id, copy, |r: &mut super::Railing| {
+                    by.points(&mut r.path);
+                    r.follows = host.or(r.follows);
+                    if by.mirror {
+                        r.inset = -r.inset;
+                        r.host = match r.host {
+                            RailingHost::StairLeft => RailingHost::StairRight,
+                            RailingHost::StairRight => RailingHost::StairLeft,
+                            other => other,
+                        };
+                    }
+                })
+            }
+            "roof" => place!(self, roofs, push_roof, id, copy, |r: &mut super::Roof| {
+                by.roof(r);
+                r.hand_edited = !r.manual;
+                r.planes.iter_mut().for_each(|p| p.eave_wall = p.eave_wall.and_then(|w| if copy { new("wall", w) } else { Some(w) }));
+            }),
+            "tray" => {
+                let room = new("room", self.tray(id)?.room);
+                if copy && room.is_none() {
+                    return None;
+                }
+                place!(self, trays, push_tray, id, copy, |t: &mut super::Tray| {
+                    by.outline(&mut t.polygon);
+                    t.room = room.unwrap_or(t.room);
+                    t.parent = t.parent.and_then(|p| if copy { new("tray", p) } else { Some(p) });
+                })
+            }
+            _ => self.place_free(kind, id, by, copy, now),
+        }
+    }
+
+    /// [`ArchModel::place_one`] for the kinds that stand by themselves.
+    fn place_free(&mut self, kind: &str, id: ArchId, by: &Placing, copy: bool, now: &HashMap<ObjectId, ArchId>) -> Option<ArchId> {
+        let new = |kind: &'static str, id: ArchId| now.get(&(kind, id)).copied();
+        let mapped = |ids: &mut Vec<ArchId>| {
+            if copy {
+                *ids = ids.iter().filter_map(|c| new("cabinet", *c)).collect();
+            }
+        };
+        match kind {
+            "cabinet" => place!(self, cabinets, push_cabinet, id, copy, |c: &mut super::Cabinet| {
+                by.at(&mut c.position);
+                c.rotation = by.width_axis(c.rotation);
+            }),
+            "fixture" => place!(self, fixtures, push_fixture, id, copy, |f: &mut super::Fixture| {
+                by.at(&mut f.position);
+                f.rotation = by.width_axis(f.rotation);
+            }),
+            "countertop" => place!(self, countertops, push_countertop, id, copy, |c: &mut super::Countertop| {
+                by.ring(&mut c.polygon, &mut c.edges);
+                mapped(&mut c.cabinets);
+            }),
+            "backsplash" if copy => {
+                let counter = match self.backsplash(id)?.counter? {
+                    CounterRef::Cabinet(c) => CounterRef::Cabinet(new("cabinet", c)?),
+                    CounterRef::Countertop(c) => CounterRef::Countertop(new("countertop", c)?),
+                };
+                place!(self, backsplashes, push_backsplash, id, copy, |b: &mut super::Backsplash| {
+                    b.counter = Some(counter);
+                    b.wall = b.wall.and_then(|w| new("wall", w));
+                })
+            }
+            "soffit" => place!(self, soffits, push_soffit, id, copy, |s: &mut super::Soffit| {
+                by.outline(&mut s.polygon);
+                mapped(&mut s.over);
+            }),
+            "lightfixture" => place!(self, lights, push_light, id, copy, |l: &mut super::LightFixture| {
+                by.at(&mut l.position);
+                by.points(&mut l.path);
+                if by.mirror {
+                    // A strip shines to the right of the way it runs.
+                    l.path.reverse();
+                }
+                l.rotation = by.degrees(l.rotation);
+                l.tray = l.tray.and_then(|t| if copy { new("tray", t) } else { Some(t) });
+            }),
+            "plant" => place!(self, plants, push_plant, id, copy, |p: &mut super::Plant| by.at(&mut p.position)),
+            "moldingline" => place!(self, molding_lines, push_molding_line, id, copy, |l: &mut super::MoldingLine| {
+                by.points(&mut l.points);
+                if by.mirror {
+                    (l.inset, l.flip) = (-l.inset, !l.flip);
+                }
+            }),
+            // The drawing of an elevation or section moves to another place on the sheet of the plan; it
+            // still looks the same way.
+            "view" if !copy => {
+                let v = self.views.iter_mut().find(|v| v.id == id)?;
+                let mut at = Vec2::new(v.insert[0], v.insert[1]);
+                by.at(&mut at);
+                v.insert = [at.x, at.y];
+                Some(id)
+            }
+            _ => None,
+        }
+    }
+
+    /// The Open Below room a stair keeps goes with the stair.
+    fn place_room(&mut self, id: ArchId, by: &Placing, copy: bool) -> Option<ArchId> {
+        if self.stairs.iter().any(|s| s.well_room == Some(id)) {
+            return None;
+        }
+        let room = self.room(id)?;
+        let (level, was) = (room.level, room.polygon.clone());
+        let open = room.room_type == RoomType::OpenBelow;
+        let wells: Vec<Vec<Vec2>> =
+            self.rooms.iter().filter(|r| r.level == level && r.room_type == RoomType::OpenBelow).map(|r| r.polygon.clone()).collect();
+        let made = place!(self, rooms, push_room, id, copy, |r: &mut super::Room| {
+            by.ring(&mut r.polygon, &mut r.deck_rails);
+            // A hole of a well stays with the well.
+            r.holes.retain(|h| !wells.iter().any(|w| same_corners(w, h)));
+            r.holes.iter_mut().for_each(|h| by.outline(h));
+            r.deck_boards = r.deck_boards.map(|a| by.degrees(a).rem_euclid(180.0));
+        });
+        if open {
+            self.move_well(level, (!copy).then_some(was.as_slice()), made);
+        } else if !copy {
+            self.cut_wells(level);
+        }
+        made
+    }
+
+    fn place_stair(&mut self, id: ArchId, by: &Placing, copy: bool) -> Option<ArchId> {
+        let stair = self.stair(id)?;
+        let (level, was, below) = (stair.to_level, stair.well.clone(), stair.well_room);
+        let made = place!(self, stairs, push_stair, id, copy, |s: &mut super::Stair| {
+            by.at(&mut s.start);
+            let direction = by.degrees(s.direction.to_degrees()).to_radians();
+            s.direction = direction;
+            by.outline(&mut s.well);
+            if by.mirror {
+                s.turn_radius = if s.turn_radius == 0.0 { 0.0 } else { -s.turn_radius };
+                std::mem::swap(&mut s.rail_left, &mut s.rail_right);
+            }
+        })?;
+        let Some(room) = below.and_then(|r| self.room(r).cloned()) else { return Some(made) };
+        let mut room = room;
+        by.outline(&mut room.polygon);
+        let room_id = if copy {
+            let new = self.push_room(room);
+            self.stairs.iter_mut().filter(|s| s.id == made).for_each(|s| s.well_room = Some(new));
+            new
+        } else {
+            let id = room.id;
+            self.rooms.iter_mut().filter(|r| r.id == id).for_each(|r| *r = room.clone());
+            id
+        };
+        self.move_well(level, (!copy).then_some(was.as_slice()), Some(room_id));
+        Some(made)
+    }
+
+    /// Close the hole `was` in the rooms of `level` and cut the outline of the Open Below room `now`
+    /// out of the room it lies in.
+    fn move_well(&mut self, level: u32, was: Option<&[Vec2]>, now: Option<ArchId>) {
+        if let Some(was) = was {
+            self.rooms.iter_mut().filter(|r| r.level == level).for_each(|r| r.holes.retain(|h| !same_corners(h, was)));
+        }
+        if now.is_some() {
+            self.cut_wells(level);
+        }
+    }
+
+    /// Cut every Open Below room of `level` out of the room it lies in.
+    fn cut_wells(&mut self, level: u32) {
+        let wells: Vec<Vec<Vec2>> =
+            self.rooms.iter().filter(|r| r.level == level && r.room_type == RoomType::OpenBelow).map(|r| r.polygon.clone()).collect();
+        for well in wells {
+            let Some(p) = cadcraft_geom::region::interior_point(&well) else { continue };
+            let holds = |r: &super::Room| {
+                r.level == level && r.room_type != RoomType::OpenBelow && r.polygon.len() > 2 && cadcraft_geom::point_in_polygon(&r.polygon, p)
+            };
+            if let Some(r) = self.rooms.iter_mut().find(|r| holds(r))
+                && !r.holes.iter().any(|h| same_corners(h, &well) || cadcraft_geom::point_in_polygon(h, p))
+            {
+                r.holes.push(well);
+            }
+        }
+    }
+
+    /// Give the copies in `now` their originals' paint.
+    fn copy_paint(&mut self, now: &HashMap<ObjectId, ArchId>) {
+        let new = |kind: &'static str, id: ArchId| now.get(&(kind, id)).copied();
+        let copies: Vec<(String, super::Paint)> = self
+            .paints
+            .iter()
+            .filter_map(|(key, paint)| {
+                let surface = match Surface::parse(key)? {
+                    Surface::WallSide { wall, side } => Surface::WallSide { wall: new("wall", wall)?, side },
+                    Surface::RoomFloor(r) => Surface::RoomFloor(new("room", r)?),
+                    Surface::RoomCeiling(r) => Surface::RoomCeiling(new("room", r)?),
+                    Surface::Roof(r) => Surface::Roof(new("roof", r)?),
+                    Surface::Cabinet { cabinet, part } => Surface::Cabinet { cabinet: new("cabinet", cabinet)?, part },
+                    Surface::Fixture(f) => Surface::Fixture(new("fixture", f)?),
+                    Surface::Countertop(c) => Surface::Countertop(new("countertop", c)?),
+                    Surface::Backsplash(b) => Surface::Backsplash(new("backsplash", b)?),
+                    Surface::Electrical(e) => Surface::Electrical(new("electrical", e)?),
+                    Surface::Furnishing { .. } => return None,
+                };
+                Some((surface.key(), paint.clone()))
+            })
+            .collect();
+        self.paints.extend(copies);
+    }
+
+    /// The furnishings set in, on or against the objects `objs` (a sink in a cabinet, a picture on a wall).
+    pub fn furnishings_on(&self, objs: &[ObjectId]) -> Vec<ArchId> {
+        let mut on: Vec<ArchId> = Vec::new();
+        let has = |kind, id: ArchId| objs.contains(&(kind, id));
+        for f in &self.furnishings {
+            if match f.host {
+                FurnishingHost::Wall { wall } => has("wall", wall),
+                FurnishingHost::Cabinet { cabinet } => has("cabinet", cabinet),
+                FurnishingHost::Gap { left, right } => has("cabinet", left) && has("cabinet", right),
+                _ => false,
+            } {
+                on.push(f.id);
+            }
+        }
+        // A faucet goes with its sink.
+        let sinks = on.clone();
+        on.extend(
+            self.furnishings.iter().filter(|f| matches!(f.host, FurnishingHost::Sink { furnishing } if sinks.contains(&furnishing))).map(|f| f.id),
+        );
+        on
+    }
+}
+
+fn same_corners(a: &[Vec2], b: &[Vec2]) -> bool {
+    a.len() == b.len() && a.iter().all(|p| b.iter().any(|q| q.near(*p, 1e-6)))
+}
+
+impl Placing {
+    /// A mirrored wall runs the other way, so its outside face and every "left" stay what they were.
+    fn wall(&self, w: &mut super::Wall) {
+        self.at(&mut w.start);
+        self.at(&mut w.end);
+        if self.mirror {
+            std::mem::swap(&mut w.start, &mut w.end);
+            std::mem::swap(&mut w.join_start, &mut w.join_end);
+            w.curve = w.curve.map(|c| c.mirrored().reversed());
+        }
+    }
+
+    fn roof(&self, r: &mut super::Roof) {
+        for p in &mut r.planes {
+            self.outline(&mut p.ring);
+            let [ax, ay, bx, by] = p.base_edge;
+            let (mut a, mut b) = (Vec2::new(ax, ay), Vec2::new(bx, by));
+            self.at(&mut a);
+            self.at(&mut b);
+            if self.mirror {
+                std::mem::swap(&mut a, &mut b);
+            }
+            p.base_edge = [a.x, a.y, b.x, b.y];
+        }
+        for e in &mut r.edges {
+            self.at(&mut e.a);
+            self.at(&mut e.b);
+        }
+    }
+}

@@ -16,6 +16,7 @@ menu or tool set in the desktop app, from the app's command line, from `cadcraft
 | `arch.wall.stretch` | Stretch Wall |  |
 | `niche` | Niche |  |
 | `wall` | Wall | `wal` |
+| `wall.edit` | Edit Wall |  |
 | `wall.split` | Split Wall |  |
 | `wall.delete` | Delete Wall |  |
 

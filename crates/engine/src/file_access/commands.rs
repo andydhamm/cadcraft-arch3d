@@ -236,6 +236,7 @@ pub const NO_FILES: &[&str] = &[
     "wall",
     "wall.gable",
     "wall.delete",
+    "wall.edit",
     "wall.split",
     "window",
     "railing",

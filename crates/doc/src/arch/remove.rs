@@ -67,6 +67,16 @@ pub fn arch_object(h: Handle) -> Option<ArchObject> {
     Some(ArchObject { kind, id, label: label(id) })
 }
 
+/// The proxy handle of the object `id` of `kind` (see [`ArchObject::kind`]); `None` for an unknown kind.
+pub fn object_handle(kind: &str, id: ArchId) -> Option<Handle> {
+    match kind {
+        "wall" => Some(a::arch_handle(id)),
+        "terrain" => Some(a::terrain_handle(None)),
+        "terrain.modifier" => Some(a::terrain_handle(Some(id.0))),
+        _ => KINDS.iter().find(|(_, _, k, _)| *k == kind).map(|(_, offset, ..)| Handle(ARCH_HANDLE_BASE + offset + u64::from(id.0))),
+    }
+}
+
 /// What went with the walls [`ArchModel::remove_walls`] took.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GoneWithWalls {
@@ -256,10 +266,14 @@ mod tests {
         assert_eq!(name(arch_handle(ArchId(3))), ("wall", "w3".to_string()));
         assert_eq!(name(terrain_handle(None)), ("terrain", "t0".to_string()));
         assert_eq!(name(terrain_handle(Some(2))), ("terrain.modifier", "tm2".to_string()));
+        assert_eq!(object_handle("wall", ArchId(3)), Some(arch_handle(ArchId(3))));
+        assert_eq!(object_handle("terrain.modifier", ArchId(2)), Some(terrain_handle(Some(2))));
+        assert_eq!(object_handle("cheese", ArchId(2)), None);
         for (is, offset, kind, label) in KINDS {
             let h = Handle(ARCH_HANDLE_BASE + offset + 7);
             assert!(is(h), "{kind}");
             assert_eq!(name(h), (kind, label(ArchId(7))));
+            assert_eq!(object_handle(kind, ArchId(7)), Some(h));
             assert_eq!(name(Handle(ARCH_HANDLE_BASE + offset)), (kind, label(ArchId(0))));
             let below = arch_object(Handle(ARCH_HANDLE_BASE + offset - 1));
             assert!(below.is_none_or(|o| o.kind != kind), "{kind} reaches below its offset");
