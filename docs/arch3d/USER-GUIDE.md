@@ -852,7 +852,8 @@ A `stair` stands on its well: it runs between two levels, cuts the floor above a
 treads with the UP arrow on the lower level and the DN arrow on the upper one, and the break line where the flight
 passes through the cut plane. `shape` `l` or `u` puts a landing in it, with `turn` (`left` or `right`) and `split` (the
 risers before the landing, half by default); the landing counts as one tread, so all risers stay equal.
-`stair.edit {id, shape?, turn?, split?}` changes them later and moves the well, its guard and the railings along.
+`stair.edit` changes a placed stair: `shape`, `turn` and `split`, and also `width`, `tread`, `risers`, `rise`, `start`
+and `direction`. The well, its guard and the railings follow.
 `deck {points, height?, name?, level?, boards?, rails?}` raises a closed outline to
 `height`, boards it (`boards` is the board direction in degrees) and frames it: a ledger on the house wall, joists,
 a beam and posts, with rails on the open edges (`rails`: `auto`, `on`, `off` or one value per edge).

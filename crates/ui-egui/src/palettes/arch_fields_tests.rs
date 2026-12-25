@@ -148,6 +148,11 @@ fn a_stairs_shape_turn_and_split_are_edited_in_properties() {
         assert_eq!(value(&app, "split"), Some(if key == "split" { json!(6) } else { json!(8) }), "the row shows the split in use");
     }
     assert_eq!((value(&app, "shape"), value(&app, "turn")), (Some(json!("u")), Some(json!("right"))));
+    for (key, given) in [("width", json!(1.2)), ("tread", json!(0.3)), ("risers", json!(18.0))] {
+        let (cmd, params) = edit_call(&stair(&app), key, given.clone()).expect("the row is editable");
+        app.run(cmd, params).unwrap();
+        assert_eq!(value(&app, key).and_then(|v| v.as_f64()), given.as_f64(), "{key}");
+    }
     // A curved stair has one flight, so no shape to choose.
     app.run("stair", json!({ "start": [2, 9], "direction": 0, "rise": 2.7, "arc": { "radius": 3.0 } })).unwrap();
     let curved = describe(&app.session.doc().unwrap().arch, stair_handle(ArchId(1))).unwrap();

@@ -196,7 +196,8 @@ are keywords.
   [Left/Right] makes a stair with a landing: it climbs, turns a quarter (L) or a half (U) at the
   landing and climbs on. [Split] says how many risers come before the landing (half when you do not
   say); each flight needs at least two. The well above, its guard and the side railings follow the
-  turn. Change the shape, the turn and the split later in Properties or with `stair.edit`. As a
+  turn. Change the shape, the turn, the split, the width, the tread depth and the number of
+  risers later in Properties or with `stair.edit`, which also takes `start` and `direction`. As a
   command: `stair` with `shape: "l"|"u"`, `turn: "left"|"right"`, `split: n`. **[Arc]** makes a curved flight: click the
   direction the flight sets off in, then click a point on the curve; the flight is built at once.
   Treads are sectors, the going is measured on the centre line, and a curve is refused when the

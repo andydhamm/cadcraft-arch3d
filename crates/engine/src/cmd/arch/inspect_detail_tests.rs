@@ -161,5 +161,5 @@ fn a_turned_stairs_row_reports_its_landing_and_flights() {
     let flights = st["flights"].as_array().cloned().unwrap_or_default();
     let risers: Vec<_> = flights.iter().filter_map(|f| f["risers"].as_u64()).collect();
     assert_eq!(risers, [6, 10]);
-    assert!(flights[1]["direction"].as_f64().is_some_and(|a| (a + 90.0).abs() < 1e-9), "{flights:?}");
+    assert!(flights[1]["direction"].as_f64().is_some_and(|a| (a - 270.0).abs() < 1e-9), "{flights:?}");
 }

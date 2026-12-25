@@ -88,16 +88,14 @@ const ROOM: &[Spec] = &[
 ];
 const DECK: &[Spec] = &[("height", "Deck height", "deck_height", Length), ("boards", "Board angle", "deck_boards", Number)];
 const STAIR: &[Spec] = &[
+    ("width", "Width", "width", Length),
+    ("tread", "Tread depth", "tread_depth", Length),
+    ("risers", "Risers", "risers", Number),
     ("openRisers", "Open risers", "open_risers", Bool),
     ("underside", "Underside", "underside", Number),
     ("planCut", "Plan cut", "plan_cut", Number),
 ];
-const STAIR_FACTS: &[Spec] = &[
-    ("width", "Width", "width", Length),
-    ("rise", "Rise", "rise", Length),
-    ("riserHeight", "Riser height", "riser_height", Length),
-    ("treadDepth", "Tread depth", "tread_depth", Length),
-];
+const STAIR_FACTS: &[Spec] = &[("rise", "Rise", "rise", Length), ("riserHeight", "Riser height", "riser_height", Length)];
 const RAILING: &[Spec] = &[
     ("height", "Height", "height", Length),
     ("thickness", "Thickness", "thickness", Length),

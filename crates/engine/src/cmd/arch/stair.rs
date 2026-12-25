@@ -52,8 +52,10 @@
 //! `"split"` and `"landing"` (its height above the lower level).
 //!
 //! `stair.edit` changes only the values given on an existing stair, as one undo step: the detail
-//! values, and `shape`, `turn` and `split`. Those three remake the well, its hole, its room and its
-//! guard, and the side railings.
+//! values; `shape`, `turn` and `split`; and the sizes `width`, `tread`, `risers` or `maxRiser`,
+//! `rise`, `start` and `direction`. `risers` sets the count outright, `maxRiser` or `rise` works it
+//! out again. A shape or a size remakes the well, its hole, its room and its guard, and the side
+//! railings. The levels the stair joins stay.
 
 use std::f64::consts::PI;
 
@@ -85,9 +87,10 @@ pub fn specs() -> Vec<CommandSpec> {
                  arc?: {through:[x,y]}|{radius}, stringers?: two|centre|none, underside?, railLeft?|railRight?: auto|on|off, planCut?}",
             )
             .interactive(|_| Ok(Box::new(StairM::default()))),
-        CommandSpec::new("stair.edit", "Edit Stair", run_stair_edit)
-            .menu(&["Architecture", "Stairs and Railings", "Edit Stair"])
-            .params("{id: \"s0\", shape?: straight|l|u, turn?: left|right, split?: risers before the landing|half, openRisers?, stringers?, underside?, railLeft?, railRight?, planCut?}"),
+        CommandSpec::new("stair.edit", "Edit Stair", run_stair_edit).menu(&["Architecture", "Stairs and Railings", "Edit Stair"]).params(
+            "{id: \"s0\", width?, tread?, risers?|maxRiser?, rise?, start?: [x,y], direction?: deg, shape?: straight|l|u, turn?: left|right, \
+                 split?: risers before the landing|half, openRisers?, stringers?, underside?, railLeft?, railRight?, planCut?}",
+        ),
     ]
 }
 
@@ -230,6 +233,9 @@ impl ShapeEdit {
             }
             (st.turn, st.split) = (StairTurn::Left, None);
             st.run = st.treads as f64 * st.tread_depth;
+            if st.turn_radius != 0.0 {
+                check_arc(st.turn_radius, st.width, st.tread_depth, st.run).map_err(|e| bad(cmd, e))?;
+            }
         } else {
             if st.turn_radius != 0.0 {
                 return Err(bad(cmd, "a curved stair makes one flight; it cannot also turn at a landing"));
@@ -249,6 +255,105 @@ impl ShapeEdit {
             }
             st.run = StairParts::new(st, 0.0).ok_or_else(|| bad(cmd, "no stair can be built from these numbers"))?.run();
         }
+        Ok(())
+    }
+}
+
+/// `direction` in degrees counter-clockwise from +x, as the radians a stair stores: a full turn is 2π, not 0.
+fn parse_direction(cmd: &str, p: &Value) -> Result<f64> {
+    let degrees = f64_req(cmd, p, "direction")?;
+    let direction = degrees * PI / 180.0;
+    if !direction.is_finite() {
+        return Err(bad(cmd, "direction must be a finite number of degrees"));
+    }
+    let normalized = direction.rem_euclid(2.0 * PI);
+    Ok(if normalized == 0.0 && degrees != 0.0 { 2.0 * PI } else { normalized })
+}
+
+/// `width` in metres, `None` when absent.
+fn parse_width(cmd: &str, p: &Value) -> Result<Option<f64>> {
+    let Some(v) = p.get("width").filter(|v| !v.is_null()) else { return Ok(None) };
+    let width = v.as_f64().ok_or_else(|| bad(cmd, "width must be a number"))?;
+    if !(width.is_finite() && width > 0.0 && width <= 5.0) {
+        return Err(bad(cmd, format!("width {width} must be a finite number in (0, 5]")));
+    }
+    Ok(Some(width))
+}
+
+/// The size and place values a `stair.edit` call gave; `None` is absent.
+#[derive(Default)]
+struct SizeEdit {
+    start: Option<Vec2>,
+    direction: Option<f64>,
+    width: Option<f64>,
+    tread: Option<f64>,
+    risers: Option<usize>,
+    max_riser: Option<f64>,
+    rise: Option<f64>,
+}
+
+impl SizeEdit {
+    fn any(&self) -> bool {
+        self.start.is_some()
+            || self.direction.is_some()
+            || self.width.is_some()
+            || self.tread.is_some()
+            || self.risers.is_some()
+            || self.max_riser.is_some()
+            || self.rise.is_some()
+    }
+
+    /// Parse the size keys (null = absent); nothing is written.
+    fn parse(cmd: &str, p: &Value) -> Result<SizeEdit> {
+        let present = |k: &str| p.get(k).filter(|v| !v.is_null());
+        let start = match present("start") {
+            None => None,
+            Some(_) => Some(point_req(cmd, p, "start").ok().filter(|at| at.is_finite()).ok_or_else(|| bad(cmd, "start must be a finite point"))?),
+        };
+        let risers = match present("risers") {
+            None => None,
+            Some(v) => {
+                let whole = v.as_f64().filter(|n| n.fract() == 0.0 && (2.0..=1000.0).contains(n));
+                Some(whole.ok_or_else(|| bad(cmd, "`risers` must be a whole number from 2 to 1000"))? as usize)
+            }
+        };
+        let edit = SizeEdit {
+            start,
+            direction: present("direction").map(|_| parse_direction(cmd, p)).transpose()?,
+            width: parse_width(cmd, p)?,
+            tread: size_param(cmd, p, "tread", false)?,
+            risers,
+            max_riser: size_param(cmd, p, "maxRiser", false)?,
+            rise: size_param(cmd, p, "rise", false)?,
+        };
+        if edit.risers.is_some() && edit.max_riser.is_some() {
+            return Err(bad(cmd, "give `risers` or `maxRiser`, not both"));
+        }
+        Ok(edit)
+    }
+
+    /// Set the given values on `st`. Its run and the check of a curve are [`ShapeEdit::apply`]'s, which comes after.
+    fn apply(&self, cmd: &str, st: &mut Stair) -> Result<()> {
+        st.start = self.start.unwrap_or(st.start);
+        st.direction = self.direction.unwrap_or(st.direction);
+        st.width = self.width.unwrap_or(st.width);
+        st.tread_depth = self.tread.unwrap_or(st.tread_depth);
+        st.rise = self.rise.unwrap_or(st.rise);
+        // A stair made with higher risers than usual may keep them.
+        let limit = self.max_riser.unwrap_or_else(|| MAX_RISER.max(st.riser_height));
+        if let Some(n) = self.risers {
+            let height = st.rise / n as f64;
+            if height > limit + 1e-9 {
+                let least = (st.rise / limit - 1e-9).ceil();
+                return Err(bad(cmd, format!("{n} risers would be {height:.3} m high, over {limit:.3} m; give at least {least}")));
+            }
+            (st.risers, st.treads, st.riser_height) = (n, n - 1, height);
+        } else if self.max_riser.is_some() || self.rise.is_some() {
+            let plan = plan_stair(st.rise, st.width, Some(st.tread_depth), limit, MIN_TREAD)
+                .ok_or_else(|| bad(cmd, "no valid stair plan for the given rise, width and tread"))?;
+            (st.risers, st.treads, st.riser_height) = (plan.risers, plan.treads, plan.riser_height);
+        }
+        st.landing_depth = st.width.max(st.tread_depth);
         Ok(())
     }
 }
@@ -300,10 +405,13 @@ fn run_stair_edit(s: &mut Session, p: &Value) -> Result<Value> {
     let id = parse_stair_id("stair.edit", p)?;
     let detail = Detail::parse("stair.edit", p)?;
     let shape = ShapeEdit::parse("stair.edit", p)?;
-    if !detail.any() && !shape.any() {
+    let size = SizeEdit::parse("stair.edit", p)?;
+    let remade = shape.any() || size.any();
+    if !detail.any() && !remade {
         return Err(bad(
             "stair.edit",
-            "nothing to change: give shape, turn, split, openRisers, stringers, underside, railLeft, railRight or planCut",
+            "nothing to change: give width, tread, risers, maxRiser, rise, start, direction, shape, turn, split, openRisers, \
+             stringers, underside, railLeft, railRight or planCut",
         ));
     }
     let d = s.doc_mut()?;
@@ -311,12 +419,13 @@ fn run_stair_edit(s: &mut Session, p: &Value) -> Result<Value> {
     let mut st = d.arch.stair(id).cloned().ok_or_else(unknown)?;
     let before = (st.rail_left, st.rail_right);
     detail.apply(&mut st);
-    if shape.any() {
+    if remade {
+        size.apply("stair.edit", &mut st)?;
         shape.apply("stair.edit", &mut st)?;
     }
-    let rails_changed = before != (st.rail_left, st.rail_right) || shape.any();
+    let rails_changed = before != (st.rail_left, st.rail_right) || remade;
     *d.arch.stairs.iter_mut().find(|x| x.id == id).ok_or_else(unknown)? = st;
-    if shape.any() {
+    if remade {
         fit_well(&mut d.arch, id);
     }
     if rails_changed {
@@ -325,14 +434,18 @@ fn run_stair_edit(s: &mut Session, p: &Value) -> Result<Value> {
             d.ensure_layer("A-RAIL");
         }
     }
-    if shape.any() {
+    if remade {
         cadcraft_arch::area::refresh_areas(&mut d.arch);
     }
     d.touch_arch();
     let st = d.arch.stair(id).ok_or_else(unknown)?;
     let mut m = detail_json(st);
     landing_json(st, &mut m);
-    if shape.any() {
+    if remade {
+        m.insert("width".into(), json!(st.width));
+        m.insert("tread".into(), json!(st.tread_depth));
+        m.insert("risers".into(), json!(st.risers));
+        m.insert("riserHeight".into(), json!(st.riser_height));
         m.insert("run".into(), json!(st.run));
         m.insert("well".into(), json!(!st.well.is_empty()));
     }
@@ -407,27 +520,8 @@ fn run_stair(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad("stair", "start must be a finite point"));
     }
 
-    // --- direction: degrees CCW from +x, stored as radians ---
-    let direction_deg = f64_req("stair", p, "direction")?;
-    let direction = direction_deg * PI / 180.0;
-    if !direction.is_finite() {
-        return Err(bad("stair", "direction must be a finite number of degrees"));
-    }
-    // Normalize to (0, 2π]: a full rotation (or multiple) is stored as 2π, not 0.
-    let normalized = direction.rem_euclid(2.0 * PI);
-    let direction = if normalized == 0.0 && direction_deg != 0.0 { 2.0 * PI } else { normalized };
-
-    // --- width: default 1.0 m, finite in (0, 5] ---
-    let width = match p.get("width") {
-        None | Some(Value::Null) => 1.0,
-        Some(v) => match v.as_f64() {
-            Some(w) => w,
-            None => return Err(bad("stair", "width must be a number")),
-        },
-    };
-    if !width.is_finite() || !(width > 0.0 && width <= 5.0) {
-        return Err(bad("stair", format!("width {width} must be a finite number in (0, 5]")));
-    }
+    let direction = parse_direction("stair", p)?;
+    let width = parse_width("stair", p)?.unwrap_or(1.0);
 
     // --- shape, turn and split: unknown names refused ---
     let shape = ShapeEdit::parse("stair", p)?;
@@ -1089,6 +1183,70 @@ mod tests {
             assert_eq!(s.doc().unwrap().arch.stairs[0].well, wells[k]);
         }
         assert_eq!(s.doc().unwrap().arch, first);
+    }
+
+    #[test]
+    fn stair_edit_resizes_and_moves_the_stair_with_its_well() {
+        let mut s = two_level_session();
+        add_big_room(&mut s, 1);
+        s.execute("stair", &json!({"start": [0, 0], "direction": 0})).unwrap();
+        let first = s.doc().unwrap().arch.clone();
+        let rise = first.stairs[0].rise;
+        let edits = [
+            json!({"width": 1.4}),
+            json!({"tread": 0.3}),
+            json!({"risers": 17}),
+            json!({"start": [1, 1], "direction": 90}),
+            json!({"shape": "l", "width": 0.9}),
+            json!({"maxRiser": 0.17}),
+        ];
+        let mut wells = vec![first.stairs[0].well.clone()];
+        for edit in &edits {
+            let mut p = edit.clone();
+            p["id"] = json!("s0");
+            s.execute("stair.edit", &p).unwrap();
+            let (st, holes, open, guards) = opening(&s);
+            assert_eq!((holes, open.len(), guards.len()), (vec![st.well.clone()], 1, 1), "{edit}");
+            assert_eq!(open[0].polygon, st.well, "{edit}");
+            assert!(guards[0].iter().all(|p| st.well.iter().any(|q| q.dist(*p) < 1e-9)), "{edit}: the guard stands on the well");
+            assert!((st.riser_height * st.risers as f64 - rise).abs() < 1e-9 && st.treads == st.risers - 1, "{edit}: it still reaches the floor");
+            assert_eq!(st.landing_depth, st.width.max(st.tread_depth), "{edit}");
+            wells.push(st.well);
+        }
+        let st = s.doc().unwrap().arch.stairs[0].clone();
+        assert_eq!((st.width, st.tread_depth, st.start, st.shape), (0.9, 0.3, Vec2::new(1.0, 1.0), StairShape::L));
+        assert!((st.direction - PI / 2.0).abs() < 1e-12 && st.riser_height <= 0.17);
+        assert_eq!(st.well_room, first.stairs[0].well_room, "the opening keeps its room");
+        for k in (0..edits.len()).rev() {
+            assert_eq!(s.undo().unwrap(), Some("Edit Stair".to_string()));
+            assert_eq!(s.doc().unwrap().arch.stairs[0].well, wells[k]);
+        }
+        assert_eq!(s.doc().unwrap().arch, first);
+    }
+
+    #[test]
+    fn stair_edit_refuses_a_size_the_stair_cannot_have() {
+        let mut s = two_level_session();
+        s.execute("stair", &json!({"start": [0, 0], "direction": 0, "arc": {"radius": 1.5}})).unwrap();
+        s.execute("stair", &json!({"start": [0, 9], "direction": 0, "shape": "l", "split": 14})).unwrap();
+        let before = s.doc().unwrap().arch.clone();
+        for (p, says) in [
+            (json!({"id": "s0", "width": 2.9}), "inner edge"),
+            (json!({"id": "s1", "width": 0}), "width"),
+            (json!({"id": "s1", "width": "wide"}), "width"),
+            (json!({"id": "s1", "tread": -1}), "tread"),
+            (json!({"id": "s1", "risers": 5}), "give at least"),
+            (json!({"id": "s1", "risers": 16.5}), "whole number"),
+            (json!({"id": "s1", "risers": 16, "maxRiser": 0.2}), "not both"),
+            (json!({"id": "s1", "risers": 15}), "`split` 14"),
+            (json!({"id": "s1", "start": [1]}), "start"),
+            (json!({"id": "s1", "direction": "north"}), "direction"),
+            (json!({"id": "s1", "rise": 0}), "rise"),
+        ] {
+            let e = s.execute("stair.edit", &p).unwrap_err().to_string();
+            assert!(e.contains(says), "{p}: {e}");
+        }
+        assert_eq!(s.doc().unwrap().arch, before);
     }
 
     #[test]
