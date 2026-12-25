@@ -228,7 +228,7 @@ mod room_id_tests {
         s
     }
 
-    /// The four commands that take a room read it the same way.
+    /// The four commands that take a room read it the same way, but `outlets.auto` takes no number.
     #[test]
     fn every_command_reads_a_room_the_same_way() {
         let commands: [(&str, &str, Value); 4] = [
@@ -244,6 +244,10 @@ mod room_id_tests {
                 room_session().execute(command, &params)
             };
             for room in [json!("r0"), json!("R0"), json!(" r 0 "), json!("0"), json!(0), json!(0.0)] {
+                if command == "outlets.auto" && room.is_number() {
+                    assert!(run(&room).is_err(), "{command} took {room}");
+                    continue;
+                }
                 if let Err(e) = run(&room) {
                     panic!("{command} {room}: {e}");
                 }

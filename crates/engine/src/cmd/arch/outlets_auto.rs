@@ -18,6 +18,10 @@ use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
 use crate::{EngineError, Result, Session};
 
 fn walled_room(doc: &Drawing, raw: &Value, cmd: &str) -> Result<ArchId> {
+    // Here a room is named by its label only: a number is refused, though other commands take one.
+    if !raw.is_string() {
+        return Err(bad(cmd, "`room` must be a room label such as `r0`"));
+    }
     let id = super::parse_room_id(cmd, raw)?;
     let text = room_label(id);
     let room = doc.arch.room(id).ok_or_else(|| bad(cmd, format!("room `{text}` does not exist")))?;
@@ -327,7 +331,7 @@ mod tests {
     fn non_string_room_is_refused() {
         let mut s = Session::new();
         s.doc_mut().unwrap().arch = room64();
-        let result = s.execute("outlets.auto", &json!({ "room": [0] }));
+        let result = s.execute("outlets.auto", &json!({ "room": 0 }));
         assert!(result.is_err());
     }
 
