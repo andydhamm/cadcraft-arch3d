@@ -354,7 +354,9 @@ pub fn apply(model: &ArchModel, meshes: &mut Vec<Mesh>) {
             }
             _ => {
                 let surface = surface_of(&mesh);
-                let paint = surface.as_ref().and_then(|s| model.paints.get(&s.key()));
+                // A countertop's meshes keep their names under a paint without a material or a tint.
+                let says = |p: &&Paint| !matches!(surface, Some(Surface::Countertop(_))) || p.material.is_some() || p.tint.is_some();
+                let paint = surface.as_ref().and_then(|s| model.paints.get(&s.key())).filter(says);
                 out.push(match surface.as_ref().zip(paint) {
                     Some((surface, paint)) => painted(model, paint, surface, mesh),
                     None => mesh,
