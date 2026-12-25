@@ -265,7 +265,7 @@ mod tests {
         let mut m = ArchModel::default();
         m.levels = (0..2).map(|i| Level { index: i, name: format!("L{i}"), elevation: 2.7 * f64::from(i), ..Default::default() }).collect();
         let source = SheetSource::Plan { view: "Floor".into(), level: Some(1) };
-        let view = SheetView { number: 1, source, scale: 50.0, at: [0.0, 0.0], size: [100.0, 100.0] };
+        let view = SheetView { number: 1, source, ..Default::default() };
         m.sheets.push(Sheet { views: vec![view], ..Default::default() });
         let level = |m: &ArchModel| match &m.sheets[0].views[0].source {
             SheetSource::Plan { level, .. } => *level,
