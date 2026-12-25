@@ -406,3 +406,24 @@ fn a_window_is_clear_and_mirrors_the_sky() {
     let (straight, slanting) = (seen(black, 1, 89.0), seen(black, 1, 12.0));
     assert!(straight[1] > 0.01 && slanting[1] > 2.0 * straight[1], "the sky in the pane: {straight:?}, at a grazing angle {slanting:?}");
 }
+
+/// Under a ceiling the sky gives a little light almost without its colour; without one, all of it.
+#[test]
+fn a_room_is_not_lit_by_the_whole_sky() {
+    let Some(mut r) = renderer() else { return };
+    let env = std::sync::Arc::new(crate::environment::Environment::uniform([2000.0, 4000.0, 10_000.0], 32, 16));
+    let mut key = 80;
+    let mut floor = |roofed: bool| {
+        key += 1;
+        let mut meshes = vec![plate("mat", 1, 3.0, 0.0)];
+        meshes.extend(roofed.then(|| plate("ceiling", 1, 3.0, 2.7)));
+        let s = scene(meshes, MaterialDef { base_color: [0.5, 0.5, 0.5, 1.0], roughness: 1.0, ..Default::default() }, vec![]);
+        let lighting = Lighting { sun: None, environment: Some(env.clone()), exposure: 1.0e-4, ..Lighting::default() };
+        let frame = r.lit_frame(&s, key, [0.0, 0.0, 1.0], &lighting, false).expect("a lit frame");
+        let camera = Camera::Orbit(Orbit::at_origin(0.0, 20.0, 2.0, 45.0));
+        Shot::of(&mut r, &s, key, camera, &sun(UP), &RenderOptions { lit: Some(&frame), ..Default::default() }).at([0.0; 3])
+    };
+    let (open, room) = (floor(false), floor(true));
+    assert!(open[2] > 3.0 * open[0], "outdoors is sky blue: {open:?}");
+    assert!(room[2] < 2.0 * room[0] && room[0] > 0.01, "the room is not: {room:?}");
+}

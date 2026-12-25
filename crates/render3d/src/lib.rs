@@ -18,6 +18,7 @@ pub mod exposure;
 pub mod film;
 pub mod final_render;
 pub mod frame_look;
+pub mod indoors;
 pub mod lens;
 pub mod light;
 pub mod lights;

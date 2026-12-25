@@ -325,6 +325,7 @@ fn advance(off: &mut Offscreen, job: &mut Job, size: (u32, u32)) -> Result<Optio
             &crate::lights::pack_lights(&job.scene.lights, &job.drawn, &job.slots),
             job.atlas.view(),
             &params,
+            &crate::indoors::Indoors::of(&job.scene, crate::frame_look::look_clip(&job.lighting.look)),
             (job.drawn.len(), job.slots.len()),
         );
         // The frame's look (exposure, tone map, ambient) comes from the lighting, as in the pane.
