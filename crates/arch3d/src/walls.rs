@@ -394,6 +394,13 @@ pub fn extrude_wall_profile(shape: &WallShape, profile: WallProfile, base: f64, 
     }
 }
 
+/// The height of a profile that is a plain rectangle standing on `v = 0`.
+pub(crate) fn level_height(profile: &WallProfile) -> Option<f64> {
+    let [a, b, c, d] = profile.outer.as_slice() else { return None };
+    let level = a.y.abs() < 1e-9 && b.y.abs() < 1e-9 && (c.y - d.y).abs() < 1e-9;
+    (level && profile.holes.is_empty()).then_some(c.y)
+}
+
 /// `points` (sorted by `u`) as the top of a wall `len` long: from end to end, without the points that
 /// lie on the line between their neighbours. An end no roof covers keeps the height nearest to it.
 fn whole_top(points: &[Vec2], len: f64) -> Vec<Vec2> {

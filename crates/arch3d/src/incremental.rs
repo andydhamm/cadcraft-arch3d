@@ -1424,6 +1424,8 @@ pub(crate) fn wall_base_mesh_span(i: &WallIn, span: (f64, f64)) -> Option<Mesh> 
         wall_drop::apply(&mut profile, &i.floor);
         if i.roof_top.is_some() {
             extrude_profile_slab(shape, &profile, base, &i.wall, "wall")
+        } else if let Some(height) = walls::level_height(&profile).filter(|_| openings.is_empty()) {
+            walls::extrude_wall(shape, height, base, "wall")
         } else {
             extrude_wall_profile(shape, profile, base, "wall")
         }

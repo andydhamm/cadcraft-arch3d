@@ -589,6 +589,8 @@ fn single_wall_mesh(model: &ArchModel, wall: &Wall, shape: Option<&cadcraft_arch
         wall_drop::apply(&mut profile, &floor);
         if roof_top.is_some() {
             extrude_profile_slab(shape, &profile, base, wall, "wall")
+        } else if let Some(height) = walls::level_height(&profile).filter(|_| openings.is_empty()) {
+            walls::extrude_wall(shape, height, base, "wall")
         } else {
             extrude_wall_profile(shape, profile, base, "wall")
         }
