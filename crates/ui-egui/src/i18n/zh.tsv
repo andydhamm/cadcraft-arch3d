@@ -1762,6 +1762,13 @@ menu	View	视图
 	Edit Beam	编辑梁
 	Delete Post	删除立柱
 	Delete Beam	删除梁
+	Delete Wall	删除墙
+	Delete Opening	删除开口
+	Delete Room	删除房间
+	Delete Roof	删除屋顶
+	Delete Stair	删除楼梯
+	Delete Railing	删除栏杆
+	Delete Plant	删除植物
 	Posts and Beams	立柱和梁
 	Specify the centre of the post	指定立柱中心
 	Specify the start of the beam	指定梁的起点

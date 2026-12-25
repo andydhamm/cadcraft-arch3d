@@ -476,8 +476,8 @@ pub(crate) fn keep_read_records(d: &mut cadcraft_doc::Drawing, picked: ReadRecor
 pub(super) fn erase(s: &mut Session, hs: &[Handle]) -> Result<usize> {
     let d = s.doc()?;
     let free: Vec<Handle> = hs.iter().copied().filter(|h| !d.entity(*h).and_then(|e| d.layer(&e.common.layer)).is_some_and(|l| l.locked)).collect();
-    let framing = framing::erase(s, &free)?;
-    let n = erase_kept(s, &free)? + framing;
+    let arch = crate::cmd::arch::delete::erase(s, &free)?;
+    let n = erase_kept(s, &free)? + arch;
     s.set_selection(Vec::new());
     Ok(n)
 }

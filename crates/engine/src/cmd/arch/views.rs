@@ -544,7 +544,8 @@ impl Interactive for SectionM {
 
 fn run_view_delete(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "view.delete";
-    let label = present(p, "view").and_then(Value::as_str).ok_or_else(|| bad(CMD, "`view` (such as \"v0\") is required"))?;
+    let label =
+        present(p, "view").or_else(|| present(p, "id")).and_then(Value::as_str).ok_or_else(|| bad(CMD, "`view` (such as \"v0\") is required"))?;
     let id = s.doc()?.arch.view_by_label(label).map(|v| v.id).ok_or_else(|| bad(CMD, format!("no view `{label}`")))?;
     s.doc_mut()?.arch.remove_view(id);
     Ok(json!({ "deleted": label }))

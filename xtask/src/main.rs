@@ -22,6 +22,7 @@ commands:
   assets          check that every icon/image/font/asset is attributed in ATTRIBUTION.md
   layers          enforce the crate dependency layering (plan/architecture.md §3)
   literals        fail when a shared arch/3D struct is built with an exhaustive struct literal outside its declaring file
+  clippy          the clippy errors of the whole workspace, its warnings left out (ci checks those too)
   wasm            cargo check --target wasm32-unknown-unknown for the wasm-safe crates
   test            cargo nextest run (cargo test without nextest) plus the doctests
   i18n            print the strings each interface language shows in English (never fails)
@@ -45,6 +46,7 @@ fn main() -> ExitCode {
         Some("assets") => assets::run(&root()),
         Some("layers") => cmd_layers(),
         Some("literals") => literals::run(&root()),
+        Some("clippy") => cmd_clippy(),
         Some("wasm") => cmd_wasm(),
         Some("test") => cmd_test(),
         Some("i18n") => cmd_i18n(),
@@ -142,6 +144,14 @@ fn wasm_set() -> Result<Vec<String>, String> {
         })
         .map(|c| c.name)
         .collect())
+}
+
+/// The lints that are errors (denied in Cargo.toml, in a crate's own attributes or by clippy itself) over
+/// every target. `-A warnings` silences only what is a warning, so an error is not lost among thousands.
+fn cmd_clippy() -> Result<(), String> {
+    let mut c = cargo();
+    c.args(["clippy", "--workspace", "--all-targets", "--locked", "--quiet", "--", "-A", "warnings"]);
+    run(c, "cargo clippy --workspace --all-targets --locked --quiet -- -A warnings")
 }
 
 fn cmd_wasm() -> Result<(), String> {

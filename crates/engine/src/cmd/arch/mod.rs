@@ -32,6 +32,7 @@ mod countertop_inspect;
 pub mod deck;
 mod deck_inspect;
 pub(crate) mod defaults;
+pub(crate) mod delete;
 pub mod denoiser;
 pub(crate) mod dim_inspect;
 pub mod dimdrive;
@@ -142,6 +143,7 @@ pub fn specs() -> Vec<CommandSpec> {
     let mut v = Vec::new();
     v.extend(wall::specs());
     v.extend(wall_split::specs());
+    v.extend(delete::specs());
     v.extend(opening::specs());
     v.extend(niche::specs());
     v.extend(opening_edit::specs());

@@ -365,6 +365,11 @@ fn run_roofauto(s: &mut Session, p: &Value) -> Result<Value> {
 ///
 /// Returns the number of roofs that were rebuilt.
 pub fn refresh_auto_roofs(d: &mut Drawing) -> usize {
+    refresh_auto_roofs_on(d, |_| true)
+}
+
+/// [`refresh_auto_roofs`] for the levels `on` accepts; the other levels' roofs stay as they are.
+pub(crate) fn refresh_auto_roofs_on(d: &mut Drawing, on: impl Fn(u32) -> bool) -> usize {
     let mut rebuilt = 0usize;
     let mut kept: Vec<Roof> = Vec::with_capacity(d.arch.roofs.len());
     let mut levels: Vec<u32> = d.arch.roofs.iter().map(|r| r.level).collect();
@@ -373,7 +378,7 @@ pub fn refresh_auto_roofs(d: &mut Drawing) -> usize {
     let seated: Vec<ArchId> = levels.iter().flat_map(|l| cadcraft_arch::ceiling::seated_ceiling_items(&d.arch, *l)).collect();
 
     for roof in d.arch.roofs.iter() {
-        if roof.manual || roof.hand_edited {
+        if roof.manual || roof.hand_edited || !on(roof.level) {
             // Manual and hand-edited roofs are left untouched.
             kept.push(roof.clone());
             continue;

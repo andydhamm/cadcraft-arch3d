@@ -1020,6 +1020,22 @@ fn plan_click_on_a_door_selects_the_door() {
     assert_eq!(app.session.selection(), vec![cadcraft_doc::arch::opening_handle(cadcraft_doc::ArchId(0))]);
 }
 
+/// The Delete key (`erase.selection`) takes a clicked door, then a clicked wall with the window in it.
+#[test]
+fn a_clicked_door_or_wall_goes_with_the_delete_key() {
+    let (mut app, xf, ctx) = square_house();
+    app.session.execute("door", &serde_json::json!({"wall": "w0", "offset": 4.0, "width": 0.9, "height": 2.1})).unwrap();
+    app.session.execute("window", &serde_json::json!({"wall": "w1", "offset": 2.0, "width": 1.0, "height": 1.2})).unwrap();
+    let left = |app: &CadApp| app.session.doc().map(|d| (d.arch.walls.len(), d.arch.openings.len())).unwrap();
+    plan_click(&mut app, &xf, &ctx, (12.0, 5.0), false);
+    app.run("erase.selection", serde_json::json!({})).unwrap();
+    assert_eq!(left(&app), (4, 1));
+    plan_click(&mut app, &xf, &ctx, (16.0, 11.0), false);
+    app.run("erase.selection", serde_json::json!({})).unwrap();
+    assert_eq!(left(&app), (3, 0));
+    assert!(app.session.selection().is_empty());
+}
+
 /// A click on empty space clears an arch selection.
 #[test]
 fn plan_click_on_empty_space_clears_an_arch_selection() {

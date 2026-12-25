@@ -29,6 +29,7 @@ pub mod opening_type;
 pub mod paint;
 pub mod photo;
 pub mod planview;
+pub mod remove;
 pub mod sheet;
 pub mod site;
 mod validate;
@@ -53,6 +54,7 @@ pub use opening_type::{DOOR_LEAF_GAP, DoorOperation, DoorType, LeafKind, Opening
 pub use paint::*;
 pub use photo::*;
 pub use planview::*;
+pub use remove::*;
 pub use sheet::*;
 pub use site::*;
 
@@ -2550,16 +2552,6 @@ impl ArchModel {
         v
     }
 
-    /// Remove an opening by id. Returns true if it was found.
-    pub fn remove_opening(&mut self, id: ArchId) -> bool {
-        if let Some(pos) = self.openings.iter().position(|o| o.id == id) {
-            self.openings.remove(pos);
-            true
-        } else {
-            false
-        }
-    }
-
     /// Look up a level by index.
     pub fn level(&self, index: u32) -> Option<&Level> {
         self.levels.iter().find(|l| l.index == index)
@@ -2676,16 +2668,6 @@ impl ArchModel {
     /// The index of a room by id, or `None` if not found.
     pub fn room_index(&self, id: ArchId) -> Option<usize> {
         self.rooms.iter().position(|r| r.id == id)
-    }
-
-    /// Remove a room by id. Returns true if it was found.
-    pub fn remove_room(&mut self, id: ArchId) -> bool {
-        if let Some(pos) = self.rooms.iter().position(|r| r.id == id) {
-            self.rooms.remove(pos);
-            true
-        } else {
-            false
-        }
     }
 
     /// Iterate over all room ids.

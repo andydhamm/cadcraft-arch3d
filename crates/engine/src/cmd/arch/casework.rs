@@ -492,8 +492,13 @@ fn run_cabinet_delete(session: &mut Session, params: &Value) -> Result<Value> {
     let raw = text(CMD, params, "id")?.ok_or_else(|| bad(CMD, "`id` is required"))?;
     let id = parse_id(raw, "cb").ok_or_else(|| bad(CMD, format!("unknown cabinet `{raw}`")))?;
     let mut d = session.doc_mut()?;
-    let idx = d.arch.cabinets.iter().position(|c| c.id == id).ok_or_else(|| bad(CMD, format!("unknown cabinet `{raw}`")))?;
-    d.arch.cabinets.remove(idx);
+    // Its backsplash goes on with the rest of the counter's run.
+    let run = cadcraft_arch::countertop::auto_outlines(&d.arch).into_iter().find(|o| o.cabinets.contains(&id));
+    let mate = run.and_then(|o| o.cabinets.into_iter().find(|c| *c != id));
+    if !d.arch.remove_cabinet(id) {
+        return Err(bad(CMD, format!("unknown cabinet `{raw}`")));
+    }
+    d.arch.move_backsplashes(cadcraft_doc::arch::CounterRef::Cabinet(id), mate.map(cadcraft_doc::arch::CounterRef::Cabinet));
     d.touch_arch();
     Ok(json!({ "deleted": cabinet_label(id) }))
 }

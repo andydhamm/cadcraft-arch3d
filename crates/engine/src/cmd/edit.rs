@@ -560,7 +560,8 @@ fn run_pasteorig(s: &mut Session, _p: &Value) -> Result<Value> {
 fn run_clear(s: &mut Session, _p: &Value) -> Result<Value> {
     let mut hs = s.selection();
     hs.retain(|h| !super::curves::is_locked(s, *h));
-    let n = super::modify::erase_kept(s, &hs)?;
+    let arch = super::arch::delete::erase(s, &hs)?;
+    let n = super::modify::erase_kept(s, &hs)? + arch;
     s.set_selection(Vec::new());
     Ok(json!({ "erased": n }))
 }

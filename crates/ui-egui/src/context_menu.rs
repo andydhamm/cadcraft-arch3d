@@ -95,56 +95,11 @@ fn push(groups: &mut Vec<Vec<Entry>>, group: Vec<Entry>) {
 /// The id prefix of the arch object entries: `arch:<op>:<command prefix>:<arch id>`.
 pub const ARCH: &str = "arch:";
 
-type ArchKind = (fn(cadcraft_doc::Handle) -> bool, u64, &'static str, fn(cadcraft_doc::ArchId) -> String);
-
-/// The arch object kinds by handle range: its test, range offset, command prefix and label.
-fn arch_kinds() -> Vec<ArchKind> {
-    use cadcraft_doc::arch as a;
-    vec![
-        (a::is_opening_handle, a::OPENING_HANDLE_OFFSET, "opening", a::opening_label),
-        (a::is_room_handle, a::ROOM_HANDLE_OFFSET, "room", a::room_label),
-        (a::is_roof_handle, a::ROOF_HANDLE_OFFSET, "roof", a::roof_label),
-        (a::is_stair_handle, a::STAIR_HANDLE_OFFSET, "stair", a::stair_label),
-        (a::is_railing_handle, a::RAILING_HANDLE_OFFSET, "railing", a::railing_label),
-        (a::is_plant_handle, a::PLANT_HANDLE_OFFSET, "plant", a::plant_label),
-        (a::is_light_handle, a::LIGHT_HANDLE_OFFSET, "lightfixture", a::light_label),
-        (a::is_cabinet_handle, a::CABINET_HANDLE_OFFSET, "cabinet", a::cabinet_label),
-        (a::is_fixture_handle, a::FIXTURE_HANDLE_OFFSET, "fixture", a::fixture_label),
-        (a::is_furnishing_handle, a::FURNISHING_HANDLE_OFFSET, "furnishing", a::furnishing_label),
-        (a::is_electrical_handle, a::ELECTRICAL_HANDLE_OFFSET, "electrical", a::electrical_label),
-        (a::is_connection_handle, a::CONNECTION_HANDLE_OFFSET, "connection", a::connection_label),
-        (a::is_tray_handle, a::TRAY_HANDLE_OFFSET, "tray", a::tray_label),
-        (a::is_soffit_handle, a::SOFFIT_HANDLE_OFFSET, "soffit", a::soffit_label),
-        (a::is_foundation_handle, a::FOUNDATION_HANDLE_OFFSET, "foundation", a::foundation_label),
-        (a::is_post_handle, a::POST_HANDLE_OFFSET, "post", a::post_label),
-        (a::is_beam_handle, a::BEAM_HANDLE_OFFSET, "beam", a::beam_label),
-        (a::is_countertop_handle, a::COUNTERTOP_HANDLE_OFFSET, "countertop", a::countertop_label),
-        (a::is_backsplash_handle, a::BACKSPLASH_HANDLE_OFFSET, "backsplash", a::backsplash_label),
-        (a::is_molding_line_handle, a::MOLDING_LINE_HANDLE_OFFSET, "moldingline", a::molding_line_label),
-    ]
-}
-
-/// The command prefix and arch id (`cb0`, `f1`..) of the arch object behind proxy handle `h`.
-fn arch_object(h: cadcraft_doc::Handle) -> Option<(&'static str, String)> {
-    use cadcraft_doc::arch as a;
-    let id_of = |offset: u64| {
-        let id = h.0.checked_sub(a::ARCH_HANDLE_BASE)?.checked_sub(offset)?;
-        u32::try_from(id).ok().map(cadcraft_doc::ArchId)
-    };
-    for (is, offset, prefix, label) in arch_kinds() {
-        if is(h) {
-            return id_of(offset).map(|id| (prefix, label(id)));
-        }
-    }
-    let wall = h.0.checked_sub(a::ARCH_HANDLE_BASE).filter(|n| *n < a::OPENING_HANDLE_OFFSET)?;
-    Some(("wall", a::wall_label(cadcraft_doc::ArchId(u32::try_from(wall).ok()?))))
-}
-
 /// The one selected arch object as (command prefix, arch id); `None` for no selection, several
 /// objects or a drawing entity.
 fn selected_arch(app: &CadApp) -> Option<(&'static str, String)> {
     match app.session.selection().as_slice() {
-        [h] => arch_object(*h),
+        [h] => cadcraft_doc::arch::arch_object(*h).map(|o| (o.kind, o.label)),
         _ => None,
     }
 }
@@ -1037,10 +992,11 @@ mod arch_tests {
         // A wall's Gable End is its own entry, and it names the wall.
         let gable: Vec<String> = ids.iter().filter(|id| op(id, "gable")).cloned().collect();
         assert_eq!(gable, vec![format!("{ARCH}gable:wall:w0")], "the wall's gable entry names it: {ids:?}");
-        // The wall registers no `wall.edit` and no `wall.delete`, and it is neither saved as the
-        // drawing's default nor placed from the library: an entry whose kind does not support it is
-        // left out, never shown disabled (the spec).
-        for absent in ["edit", "delete", "default", "replace", "hardware"] {
+        assert!(ids.contains(&format!("{ARCH}delete:wall:w0")), "the wall can be deleted: {ids:?}");
+        // The wall registers no `wall.edit`, and it is neither saved as the drawing's default nor
+        // placed from the library: an entry whose kind does not support it is left out, never
+        // shown disabled (the spec).
+        for absent in ["edit", "default", "replace", "hardware"] {
             assert!(!ids.iter().any(|id| op(id, absent)), "the wall has no {absent} entry: {ids:?}");
         }
     }
@@ -1079,13 +1035,13 @@ mod arch_tests {
             cadcraft_doc::Handle(0),
         ];
         for h in outside {
-            assert!(arch_object(h).is_none(), "no arch object for {h:?}");
+            assert!(cadcraft_doc::arch::arch_object(h).is_none(), "no arch object for {h:?}");
             app.session.set_selection(vec![h]);
             assert!(arch_entries(&app).is_empty(), "no arch entries for {h:?}");
         }
         // The base handle itself is a wall, and is the one of these that is.
         let wall = cadcraft_doc::Handle(base);
-        assert_eq!(arch_object(wall), Some(("wall", "w0".to_string())));
+        assert_eq!(cadcraft_doc::arch::arch_object(wall).map(|o| (o.kind, o.label)), Some(("wall", "w0".to_string())));
         app.session.set_selection(vec![wall]);
         let ids: Vec<String> = arch_entries(&app)
             .into_iter()
@@ -1094,32 +1050,8 @@ mod arch_tests {
                 _ => None,
             })
             .collect();
-        // The base handle is wall w0, and the wall's one entry is its Gable End toggle.
-        assert_eq!(ids, vec![format!("{ARCH}gable:wall:w0")], "the base handle's entries: {ids:?}");
-    }
-
-    /// Every arch kind is resolved at its own handle offset, and the wall owns the whole range below
-    /// the first kind's offset. A handle one below an offset belongs to the kind below it.
-    #[test]
-    fn arch_object_resolves_every_kind_at_its_own_handle_offset() {
-        use cadcraft_doc::arch as a;
-        let kinds = arch_kinds();
-        assert!(!kinds.is_empty(), "the table names the arch kinds");
-        for (is, offset, prefix, label) in &kinds {
-            let h = cadcraft_doc::Handle(a::ARCH_HANDLE_BASE + offset);
-            assert!(is(h), "{prefix} must own its base handle");
-            assert_eq!(arch_object(h), Some((*prefix, label(cadcraft_doc::ArchId(0)))), "{prefix} at {h:?}");
-            if *offset > 0 {
-                let below = cadcraft_doc::Handle(a::ARCH_HANDLE_BASE + (offset - 1));
-                assert_ne!(arch_object(below).map(|(p, _)| p), Some(*prefix), "{prefix} reaches below its offset");
-            }
-        }
-        // The wall is everything from the base up to the first kind's offset.
-        assert_eq!(arch_object(cadcraft_doc::Handle(a::ARCH_HANDLE_BASE)).map(|(p, _)| p), Some("wall"));
-        let first = kinds.first().expect("a kind").1;
-        assert!(first > 0, "the first kind sits above the wall's range: {first:#x}");
-        let last = cadcraft_doc::Handle(a::ARCH_HANDLE_BASE + first - 1);
-        assert_eq!(arch_object(last).map(|(p, _)| p), Some("wall"), "{last:?} is the wall's last handle");
+        // The base handle is wall w0, whose entries are its Gable End toggle and Delete.
+        assert_eq!(ids, vec![format!("{ARCH}gable:wall:w0"), format!("{ARCH}delete:wall:w0")], "the base handle's entries: {ids:?}");
     }
 
     /// The spec: an entry a kind does not support is left out, never shown disabled. So every item of
