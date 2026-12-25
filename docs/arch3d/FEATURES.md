@@ -17,6 +17,7 @@ menu or tool set in the desktop app, from the app's command line, from `cadcraft
 | `niche` | Niche |  |
 | `wall` | Wall | `wal` |
 | `wall.split` | Split Wall |  |
+| `wall.delete` | Delete Wall |  |
 
 ## Architecture › Doors and Windows
 
@@ -25,6 +26,7 @@ menu or tool set in the desktop app, from the app's command line, from `cadcraft
 | `door` | Door | `dr` |
 | `garagedoor` | Garage Door | `gd` |
 | `opening.edit` | Edit Opening |  |
+| `opening.delete` | Delete Opening |  |
 | `window` | Window | `wn` |
 
 ## Architecture › Rooms and Levels
@@ -40,6 +42,7 @@ menu or tool set in the desktop app, from the app's command line, from `cadcraft
 | `room` | Room | `rm` |
 | `room.label` | Room Label |  |
 | `room.moldings` | Room Moldings |  |
+| `room.delete` | Delete Room |  |
 | `roomdetect` | Room Detect | `rd` |
 
 ## Architecture › Stairs and Railings
@@ -47,8 +50,10 @@ menu or tool set in the desktop app, from the app's command line, from `cadcraft
 | Command | Name | Aliases |
 |---|---|---|
 | `railing` | Railing | `rl` |
+| `railing.delete` | Delete Railing |  |
 | `stair` | Stair | `st` |
 | `stair.edit` | Edit Stair |  |
+| `stair.delete` | Delete Stair |  |
 
 ## Architecture › Roof and Ceilings
 
@@ -56,6 +61,7 @@ menu or tool set in the desktop app, from the app's command line, from `cadcraft
 |---|---|---|
 | `roofauto` | Roof Automatic (Roof) | `ra` |
 | `roofplane` | Roof Plane (Roof) | `rp` |
+| `roof.delete` | Delete Roof (Roof) |  |
 | `soffit` | Soffit |  |
 | `soffit.delete` | Delete Soffit |  |
 | `soffit.edit` | Edit Soffit |  |
@@ -122,6 +128,7 @@ menu or tool set in the desktop app, from the app's command line, from `cadcraft
 |---|---|---|
 | `plant` | Plant |  |
 | `plant.edit` | Edit Plant |  |
+| `plant.delete` | Delete Plant |  |
 | `site` | Site Location |  |
 | `terrain` | Terrain |  |
 | `terrain.contours` | Contours |  |
