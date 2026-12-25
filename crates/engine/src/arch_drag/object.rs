@@ -1,5 +1,5 @@
 use cadcraft_arch::casework_symbol::{cabinet_symbol_in, fixture_symbol};
-use cadcraft_arch::drag_place::{drop_object, snap_angle};
+use cadcraft_arch::drag_place::{drop_casework_object, drop_object, snap_angle};
 use cadcraft_arch::furnishing::plan_outline;
 use cadcraft_arch::plant::{plan_symbol, plant_size};
 use cadcraft_doc::Drawing;
@@ -318,11 +318,12 @@ pub(super) fn preview(d: &Drawing, target: &DragTarget, press: Vec2, pointer: Ve
             if !at.is_finite() || !item.rotation.is_finite() {
                 return refused_preview();
             }
-            match drop_object(&d.arch, item.level as usize, [item.width, item.depth], at, item.rotation) {
+            match drop_casework_object(&d.arch, item.level as usize, [item.width, item.depth], at, item.rotation) {
                 Ok(result) => {
                     let mut payload = Map::new();
                     payload.insert("id".to_string(), Value::String(target.id.clone()));
                     payload.insert("at".to_string(), json!([result.at.x, result.at.y]));
+                    payload.insert("level".to_string(), json!(item.level));
                     payload.insert("rotation".to_string(), finite_json(result.rotation));
                     return DragPreview {
                         values: json!({ "id": target.id, "at": [result.at.x, result.at.y], "rotation": result.rotation }),
@@ -348,6 +349,7 @@ pub(super) fn preview(d: &Drawing, target: &DragTarget, press: Vec2, pointer: Ve
             let mut payload = Map::new();
             payload.insert("id".to_string(), Value::String(target.id.clone()));
             payload.insert("at".to_string(), json!([at.x, at.y]));
+            payload.insert("level".to_string(), json!(item.level));
             payload.insert("rotation".to_string(), finite_json(item.rotation));
             return DragPreview {
                 values: json!({ "id": target.id, "at": [at.x, at.y], "rotation": item.rotation }),
@@ -385,11 +387,12 @@ pub(super) fn preview(d: &Drawing, target: &DragTarget, press: Vec2, pointer: Ve
             if !at.is_finite() || !item.rotation.is_finite() {
                 return refused_preview();
             }
-            match drop_object(&d.arch, item.level as usize, [item.width, item.depth], at, item.rotation) {
+            match drop_casework_object(&d.arch, item.level as usize, [item.width, item.depth], at, item.rotation) {
                 Ok(result) => {
                     let mut payload = Map::new();
                     payload.insert("id".to_string(), Value::String(target.id.clone()));
                     payload.insert("at".to_string(), json!([result.at.x, result.at.y]));
+                    payload.insert("level".to_string(), json!(item.level));
                     payload.insert("rotation".to_string(), finite_json(result.rotation));
                     return DragPreview {
                         values: json!({ "id": target.id, "at": [result.at.x, result.at.y], "rotation": result.rotation }),
@@ -415,6 +418,7 @@ pub(super) fn preview(d: &Drawing, target: &DragTarget, press: Vec2, pointer: Ve
             let mut payload = Map::new();
             payload.insert("id".to_string(), Value::String(target.id.clone()));
             payload.insert("at".to_string(), json!([at.x, at.y]));
+            payload.insert("level".to_string(), json!(item.level));
             payload.insert("rotation".to_string(), finite_json(item.rotation));
             return DragPreview {
                 values: json!({ "id": target.id, "at": [at.x, at.y], "rotation": item.rotation }),
@@ -455,6 +459,76 @@ mod tests {
     use crate::Session;
     use crate::arch_drag::{DragKind, DragPart, DragTarget};
     use cadcraft_doc::arch::{cabinet_label, furnishing_label, plant_label};
+
+    /// Drag the object by `delta` from its stored point and run what the drag commits.
+    fn drag(s: &mut Session, kind: DragKind, delta: Vec2) -> (Vec2, f64, u32) {
+        let d = s.doc().unwrap();
+        let (id, from) = match kind {
+            DragKind::Cabinet => (cadcraft_doc::arch::cabinet_label(d.arch.cabinets[0].id), d.arch.cabinets[0].position),
+            _ => (cadcraft_doc::arch::fixture_label(d.arch.fixtures[0].id), d.arch.fixtures[0].position),
+        };
+        let p = preview(d, &DragTarget { id, kind, part: DragPart::Body }, from, from + delta, 0.01);
+        assert_eq!(p.refused, None, "drag from {from:?} by {delta:?}");
+        let (cmd, params) = p.commit.expect("commit");
+        s.execute(&cmd, &params).expect("commit runs");
+        let d = s.doc().unwrap();
+        match kind {
+            DragKind::Cabinet => (d.arch.cabinets[0].position, d.arch.cabinets[0].rotation, d.arch.cabinets[0].level),
+            _ => (d.arch.fixtures[0].position, d.arch.fixtures[0].rotation, d.arch.fixtures[0].level),
+        }
+    }
+
+    /// Cabinets and fixtures store the middle of their back edge and face local +y. Dropped by a
+    /// wall they put their back on the face and look away from the wall, on either face of an
+    /// inside wall and inside an outside one, and they can then be slid along it.
+    #[test]
+    fn arch_drag_casework_backs_onto_a_wall_and_slides_along_it() {
+        // Outside walls of a 6 m x 6 m shell, at an angle so no coordinate is round, and one
+        // inside wall across the middle. `out` is along the shell's own y axis.
+        for degrees in [0.0_f64, 33.0] {
+            let along = Vec2::from_angle(degrees.to_radians());
+            let out = Vec2::new(-along.y, along.x);
+            let at = |x: f64, y: f64| along * x + out * y;
+            let xy = |p: Vec2| [p.x, p.y];
+            for (kind, command, name) in [(DragKind::Cabinet, "cabinet", "base"), (DragKind::Fixture, "fixture", "toilet")] {
+                // (wall centre line's y, the side of it the object is on)
+                for (line, side) in [(0.0, 1.0), (0.0, -1.0), (-3.0, 1.0)] {
+                    let mut s = Session::new();
+                    let shell = [at(0.0, -3.0), at(6.0, -3.0), at(6.0, 3.0), at(0.0, 3.0), at(0.0, -3.0)].map(xy);
+                    s.execute("wall", &json!({ "points": shell })).expect("shell");
+                    s.execute("wall", &json!({ "points": [xy(at(0.0, 0.0)), xy(at(6.0, 0.0))] })).expect("inside wall");
+                    let start = at(2.0, line + side * 1.5);
+                    s.execute(command, &json!({ "kind": name, "at": xy(start) })).expect("object");
+
+                    let half = s.doc().unwrap().arch.walls[if line == 0.0 { 4 } else { 0 }].thickness / 2.0;
+                    let face = line + side * half;
+                    let near = at(2.0, face + side * 0.1);
+                    let (pos, rot, _) = drag(&mut s, kind, near - start);
+                    assert!((pos - at(2.0, face)).len() < 1e-6, "{command} {degrees} {line} {side}: {pos:?}");
+                    let front = Vec2::from_angle((rot + 90.0).to_radians());
+                    assert!((front - out * side).len() < 1e-6, "{command} {degrees} {line} {side}: rotation {rot}");
+
+                    let (pos, again, _) = drag(&mut s, kind, along * 1.3);
+                    assert!((pos - at(3.3, face)).len() < 1e-6, "slid {command} {degrees} {line} {side}: {pos:?}");
+                    assert!((again - rot).abs() < 1e-6);
+                }
+            }
+        }
+    }
+
+    /// The commit of a drag keeps the object on its level.
+    #[test]
+    fn arch_drag_casework_stays_on_its_level() {
+        for (kind, command, name) in [(DragKind::Cabinet, "cabinet", "base"), (DragKind::Fixture, "fixture", "toilet")] {
+            let mut s = Session::new();
+            s.execute("level", &json!({ "name": "Ground", "elevation": 0.0 })).expect("ground");
+            s.execute("level", &json!({ "name": "Upper", "elevation": 3.0 })).expect("upper");
+            s.execute(command, &json!({ "kind": name, "at": [1.0, 1.0], "level": 1 })).expect("object");
+            let (pos, _, level) = drag(&mut s, kind, Vec2::new(0.5, 0.0));
+            assert_eq!(level, 1, "{command}");
+            assert!((pos - Vec2::new(1.5, 1.0)).len() < 1e-6, "{command}: {pos:?}");
+        }
+    }
 
     fn sample_session() -> Session {
         crate::library::testing::install_io();
