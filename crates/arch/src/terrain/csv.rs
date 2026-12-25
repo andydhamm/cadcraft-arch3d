@@ -151,7 +151,7 @@ mod tests {
     fn csv_parses_negative_and_scientific() {
         let p = parse_points_csv("-1.5,2e3,3.25", None).unwrap_or_default();
         assert_eq!(p.len(), 1);
-        assert_eq!(p[0], Vec3::new(-1.5, 2000.0, 3.14));
+        assert_eq!(p[0], Vec3::new(-1.5, 2000.0, 3.25));
     }
 
     #[test]
