@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use cadcraft_arch::hdr::{display_image, read_hdr, stored};
+use cadcraft_arch::hdr::{display_image, read_hdr, reading, stored};
 use cadcraft_arch::library::ItemKind;
 use cadcraft_doc::arch::{Backdrop, MAX_HDR_BYTES, MAX_HDR_IMAGES, MAX_IMAGE_FILES_BYTES, Projection, sky_detail_key};
 use serde_json::{Map, Value, json};
@@ -13,14 +13,14 @@ use crate::{
     prompt::{Accept, Input, Interactive, Prompt, Step},
 };
 
-const KEYS: &[&str] = &["kind", "colour", "top", "bottom", "item", "file", "projection", "intensity", "rotation", "horizon"];
+const KEYS: &[&str] = &["kind", "colour", "top", "bottom", "item", "file", "projection", "intensity", "brightness", "rotation", "horizon"];
 
 /// `backdrop` command spec.
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("backdrop", "Backdrop", run_backdrop)
             .menu(&["Architecture", "Render", "Backdrop"])
-            .params("{kind?: colour|gradient|image|hdri|sky|none, colour?, top?, bottom?, item?, file? (hdri), projection?: flat|equirect, intensity?, rotation?, horizon?}")
+            .params("{kind?: colour|gradient|image|hdri|sky|none, colour?, top?, bottom?, item?, file? (hdri), projection?: flat|equirect, intensity?, brightness?: cd/m² of the middle of the sky (hdri), rotation?, horizon?}")
             .interactive(|_| Ok(Box::new(BackdropM::default()))),
     ]
 }
@@ -146,6 +146,17 @@ fn horizon_param(obj: &Map<String, Value>, key: &str) -> Result<Option<f64>, Eng
     Ok(Some(n))
 }
 
+/// The luminance the middle of an HDR sky is to have (cd/m²).
+fn brightness_param(obj: &Map<String, Value>) -> Result<Option<f64>, EngineError> {
+    match obj.get("brightness") {
+        None => Ok(None),
+        Some(v) => match v.as_f64() {
+            Some(n) if (1e-4..=1e6).contains(&n) => Ok(Some(n)),
+            _ => Err(bad("backdrop", "`brightness` must be a number between 0.0001 and 1000000 cd/m²")),
+        },
+    }
+}
+
 fn intensity_param(obj: &Map<String, Value>) -> Result<Option<f64>, EngineError> {
     let Some(v) = obj.get("intensity") else {
         return Ok(None);
@@ -202,7 +213,7 @@ fn run_backdrop(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
         "colour" => &["kind", "colour"],
         "gradient" => &["kind", "top", "bottom"],
         "image" => &["kind", "item", "projection", "horizon"],
-        "hdri" => &["kind", "file", "item", "intensity", "rotation", "horizon"],
+        "hdri" => &["kind", "file", "item", "intensity", "brightness", "rotation", "horizon"],
         "sky" | "none" => &["kind"],
         _ => return Err(bad("backdrop", "`kind` must be colour, gradient, image, hdri, sky or none")),
     };
@@ -275,9 +286,16 @@ fn run_backdrop(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
                 (None, None) => return Err(bad("backdrop", "one of `item` or `file` is required")),
             };
             let img = read_hdr(&bytes).map_err(|e| bad("backdrop", format!("`{key}`: {e}")))?;
-            let (light, detail) = stored(&img);
+            let (mut light, detail) = stored(&img);
             if !light.is_valid() {
                 return Err(bad("backdrop", format!("`{key}` is not a valid HDR image")));
+            }
+            if let Some(brightness) = brightness_param(obj)? {
+                let middle = reading(&key, &light).middle;
+                if middle <= 0.0 {
+                    return Err(bad("backdrop", format!("`{key}` has a black sky: `brightness` cannot scale it")));
+                }
+                light.nits = Some(brightness / middle);
             }
             let intensity = intensity_param(obj)?.unwrap_or(1.0);
             let rotation = rotation_param(obj)?.unwrap_or(0.0);
@@ -318,6 +336,12 @@ fn run_backdrop(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
     let note = d.arch.fit_images(MAX_IMAGE_FILES_BYTES);
     d.touch_arch();
     let mut out = json!({ "backdrop": reply });
+    if let Some(Backdrop::Hdri { image, .. }) = &d.arch.backdrop
+        && let Some(img) = d.arch.hdr_images.get(image)
+    {
+        let r = reading(image, img);
+        out["sky"] = json!({ "values": r.values, "brightness": r.middle * r.nits, "nitsPerUnit": r.nits });
+    }
     if let Some(note) = note {
         out["note"] = json!(note);
     }
@@ -471,6 +495,35 @@ mod tests {
         assert_eq!(back.arch.image_files[&sky_detail_key("sky")].size, [2048, 1024]);
         s.execute("backdrop", &json!({"kind": "sky"})).unwrap();
         assert!(s.doc().unwrap().arch.image_files.is_empty());
+    }
+
+    /// What a value of 1 stands for is told by the values or by the user, and said in the reply.
+    #[test]
+    fn the_reply_says_how_bright_the_sky_is_and_brightness_sets_it() {
+        let dir = crate::temp_dir::TempDir::new("hdri-brightness");
+        let mut s = crate::library::testing::session(&dir);
+        let item = "polyhaven:kloofendal-puresky";
+        let bytes = s.library.file_bytes(item).unwrap();
+        let file = dir.join("copy.hdr");
+        std::fs::write(&file, bytes).unwrap();
+        let file = file.to_string_lossy().to_string();
+        let mut sky = |p: Value| s.execute("backdrop", &p).unwrap()["sky"].clone();
+        let (stock, own) = (sky(json!({"kind": "hdri", "item": item})), sky(json!({"kind": "hdri", "file": file})));
+        assert_eq!((stock["values"].clone(), stock["nitsPerUnit"].clone()), (json!("relative"), json!(8000.0)));
+        assert_eq!(own["values"], "relative");
+        let near = |v: &Value, want: f64| assert!((v.as_f64().unwrap() / want - 1.0).abs() < 0.01, "{v}, not {want}");
+        near(&own["nitsPerUnit"], 8000.0);
+        let dusk = sky(json!({"kind": "hdri", "file": file, "brightness": 40}));
+        assert_eq!(dusk["values"], "given");
+        near(&dusk["brightness"], 40.0);
+        for bad in [json!(0), json!(-1), json!("dim"), json!(null), json!(1e9)] {
+            assert!(s.execute("backdrop", &json!({"kind": "hdri", "file": file, "brightness": bad})).is_err());
+        }
+        let doc = s.doc().unwrap();
+        let back = cadcraft_io::read_dxf(cadcraft_io::write_dxf(doc).as_bytes()).unwrap();
+        assert_eq!(back.arch.hdr_images, doc.arch.hdr_images, "the brightness is saved");
+        assert!(back.arch.hdr_images["copy"].nits.is_some());
+        assert!(s.execute("backdrop", &json!({"kind": "sky", "brightness": 40})).is_err(), "only an HDR image takes it");
     }
 
     #[test]

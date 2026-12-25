@@ -827,6 +827,81 @@ mod tests {
         assert_eq!(save_note(&m), Ok(None));
     }
 
+    /// Near the budget for pictures, whatever comes in which order: what the drawing shows is made
+    /// smaller and never left out, whoever is told so, and it is all there after saving.
+    #[test]
+    fn a_full_drawing_keeps_its_sky_and_every_picture_in_use() {
+        use cadcraft_doc::arch::{Backdrop, ImageFile, ImageRgba, ImageRgbe, MaterialRef, MaterialSpec, Paint, SymbolMesh, Terrain, sky_detail_key};
+        let picture = |side: u32, seed: u32| {
+            let noise = |i: u32| if i % 4 == 3 { 255 } else { (i.wrapping_mul(i + seed) / 7) as u8 };
+            ImageFile::of(&ImageRgba::new(side, side, (0..side * side * 4).map(noise).collect())).expect("a picture")
+        };
+        let light = ImageRgbe { width: 64, height: 32, rgbe: (0..64 * 32u32).flat_map(|i| [i as u8, 90, 200, 128]).collect(), ..Default::default() };
+        type Step<'a> = (&'a str, Box<dyn Fn(&mut ArchModel) + 'a>);
+        let material = |id: &'static str, key: &'static str, seed: u32| -> Step {
+            let (colour, normal) = (picture(256, seed), picture(256, seed + 1));
+            let add = move |m: &mut ArchModel| {
+                m.image_files.insert(id.into(), colour.clone());
+                m.image_files.insert(format!("{id}:normal"), normal.clone());
+                m.materials.insert(id.into(), MaterialSpec { texture: Some(id.into()), ..Default::default() });
+                m.paints.insert(key.into(), Paint { material: Some(MaterialRef::Item(id.into())), ..Default::default() });
+            };
+            (id, Box::new(add))
+        };
+        let (detail, prop) = (picture(512, 5), picture(256, 9));
+        let sky: Step = (
+            "sky",
+            Box::new(|m: &mut ArchModel| {
+                m.hdr_images.insert("sky".into(), light.clone());
+                m.image_files.insert(sky_detail_key("sky"), detail.clone());
+                m.backdrop = Some(Backdrop::Hdri { image: "sky".into(), intensity: 1.0, rotation: 0.0, horizon: 0.0 });
+                m.prune_hdr_images();
+            }),
+        );
+        let plant: Step = (
+            "plant",
+            Box::new(|m: &mut ArchModel| {
+                m.symbols.insert("prop".into(), SymbolMesh { image_files: vec![prop.clone()], ..Default::default() });
+                m.push_furnishing(cadcraft_doc::arch::Furnishing { symbol: "prop".into(), ..Default::default() });
+            }),
+        );
+        let steps = [material("grass", "terrain/t0", 1), material("stone", "terrain/tm0", 3), sky, plant];
+        let whole = {
+            let mut m = ArchModel::default();
+            steps.iter().for_each(|(_, add)| add(&mut m));
+            m.image_bytes()
+        };
+        for first in 0..4 {
+            for second in 0..4 {
+                for third in 0..4 {
+                    let last = 6usize.wrapping_sub(first + second + third);
+                    if first == second || second == third || first == third || last > 3 {
+                        continue;
+                    }
+                    let mut m = ArchModel { terrain: Some(Terrain::default()), ..Default::default() };
+                    let mut notes = 0;
+                    let order = [first, second, third, last].map(|i| &steps[i]);
+                    for (_, add) in order {
+                        add(&mut m);
+                        notes += usize::from(m.fit_images(whole / 3).is_some());
+                    }
+                    let said = order.map(|(name, _)| *name);
+                    assert!(notes > 0 && m.image_bytes() <= whole / 3, "{said:?}: what was made smaller is said");
+                    let all = ["grass", "grass:normal", "stone", "stone:normal", "sky:hdr-detail"];
+                    for limit in [usize::MAX, arch_text(&m, usize::MAX).ok().flatten().expect("text").0.len() * 2 / 3] {
+                        let (text, _) = arch_text(&m, limit).ok().flatten().expect("text");
+                        let back = parse_arch(&text).expect("reads");
+                        for key in all {
+                            assert!(back.image_files.get(key).is_some_and(|f| f.decode().is_some()), "{said:?} within {limit}: {key} is gone");
+                        }
+                        assert_eq!(back.hdr_images.get("sky"), Some(&light), "{said:?}: the light of the sky");
+                        assert!(back.symbols["prop"].image_files[0].decode().is_some(), "{said:?}");
+                    }
+                }
+            }
+        }
+    }
+
     /// A record that cannot be read is said so, first thing.
     #[test]
     fn a_refused_model_is_said_loudly() {

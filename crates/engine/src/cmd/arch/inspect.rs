@@ -695,11 +695,19 @@ fn inspect_furnishings(model: &ArchModel, p: &Value, out: &mut JsonMap<String, V
     if p.get("surfaces").and_then(Value::as_bool) == Some(true) {
         let list: Vec<Value> = cadcraft_arch::paint::surfaces(model)
             .iter()
-            // Device plates, moldings and casings are listed only once painted.
+            // Device plates, moldings, casings and the ground are listed only once painted.
             .filter(|si| {
                 use cadcraft_doc::arch::Surface;
-                let small = matches!(si.surface, Surface::Electrical(_) | Surface::RoomMolding { .. } | Surface::MoldingLine(_) | Surface::Casing(_));
-                !small || model.paints.contains_key(&si.surface.key())
+                let once_painted = matches!(
+                    si.surface,
+                    Surface::Electrical(_)
+                        | Surface::RoomMolding { .. }
+                        | Surface::MoldingLine(_)
+                        | Surface::Casing(_)
+                        | Surface::Terrain
+                        | Surface::Path(_)
+                );
+                !once_painted || model.paints.contains_key(&si.surface.key())
             })
             .map(|si| {
                 json!({

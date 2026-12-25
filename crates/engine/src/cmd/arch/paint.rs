@@ -2089,6 +2089,10 @@ mod tests {
         let hill = s.execute("paint.material", &json!({"material": "brick", "target": "terrain/tm0", "scope": "component"}));
         assert!(hill.unwrap_err().to_string().contains("no such surface"), "a hill is part of the ground");
 
+        // Listed like plates and moldings: once painted.
+        let listed = run(&mut s, "arch.inspect", json!({ "surfaces": true }));
+        assert!(!listed["surfaces"].as_array().unwrap().iter().any(|x| x["surface"].as_str().unwrap().starts_with("terrain/")));
+
         let before = s.doc().unwrap().arch.clone();
         paint(&mut s, "#336633", "terrain/t0", "component");
         run(&mut s, "undo", json!({}));

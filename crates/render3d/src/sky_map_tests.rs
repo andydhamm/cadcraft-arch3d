@@ -66,8 +66,12 @@ fn camera(az: f64, fov: f64) -> Camera {
 }
 
 fn traced(gpu: &crate::pathtrace::ComputeGpu, light: &Lighting, camera: &Camera) -> (Vec<u8>, Option<String>) {
+    traced_at(gpu, light, camera, 1.0 / 1.2)
+}
+
+fn traced_at(gpu: &crate::pathtrace::ComputeGpu, light: &Lighting, camera: &Camera, exposure: f32) -> (Vec<u8>, Option<String>) {
     let tone_map = crate::exposure::TONE_NONE;
-    let opts = PathOptions { spp: 16, denoise: false, exposure: Exposure::Fixed(1.0 / 1.2), tone_map, ..PathOptions::default() };
+    let opts = PathOptions { spp: 16, denoise: false, exposure: Exposure::Fixed(exposure), tone_map, ..PathOptions::default() };
     let mut t = PathTracer::new(gpu, &Scene3d::default(), camera, light, false, (W, H), &opts, None).unwrap();
     loop {
         match t.step(gpu) {
@@ -235,4 +239,35 @@ fn a_sky_past_its_share_of_memory_is_halved_and_says_so() {
     assert_eq!(tight.note(&e).unwrap(), "the sky is drawn at 2048 pixels instead of 4096 to fit memory");
     assert_eq!(SkyTexture::upload(&gpu.device, &gpu.queue, &e, 12 << 20, 1).unwrap().size, [1024, 512]);
     assert!(SkyTexture::upload(&gpu.device, &gpu.queue, &e, 0, 0).is_none());
+}
+
+/// The bundled sky given as a file of its own shows and lights as the library's item does.
+#[test]
+fn a_sky_of_ones_own_renders_as_the_same_sky_from_the_library() {
+    use cadcraft_doc::arch::{ArchModel, Backdrop};
+    let (Some(gpu), Some(mut raster)) = (crate::gputest::shared_compute(), raster()) else { return };
+    let img =
+        cadcraft_arch::hdr::read_hdr(include_bytes!("../../../assets/library/sample/hdri/kloofendal_48d_partly_cloudy_puresky_1k.hdr")).unwrap();
+    let mut look = Look { exposure: ExposureSetting::Manual { ev100: 14.0 }, tone_map: ToneMap::None, ..Look::default() };
+    look.sky.on = false;
+    let mut under = |id: &str| {
+        let mut model = ArchModel::default();
+        model.hdr_images.insert(id.into(), img.clone());
+        model.backdrop = Some(Backdrop::Hdri { image: id.into(), intensity: 1.0, rotation: 0.0, horizon: 0.0 });
+        let environment = crate::environment_for(&model, &look, None);
+        assert!(environment.is_some());
+        let light = Lighting { sun: None, look: look.clone(), environment, ..Lighting::default() };
+        let view = green(&shown(&mut raster, &camera(60.0, 50.0), &light));
+        let (still, _) = traced_at(&gpu, &light, &camera(60.0, 50.0), crate::exposure::ev100_scale(14.0));
+        let still = green(&still);
+        let probes = [[[0.0, 0.0, 0.0], [0.0, 0.0, 1.0]]];
+        let opts = PathOptions { spp: 256, bounces: 0, ..PathOptions::default() };
+        let lux = crate::pathtrace::irradiance(&gpu, &Scene3d::default(), &light, false, &probes, &opts).unwrap()[0][1];
+        [view.iter().sum::<f32>() / view.len() as f32, still.iter().sum::<f32>() / still.len() as f32, lux]
+    };
+    let (item, own) = (under("polyhaven:kloofendal-puresky"), under("my sky"));
+    assert!(item[0] > 0.05 && item[1] > 0.05 && item[2] > 1000.0, "a day sky at a day's exposure: {item:?}");
+    for (what, (a, b)) in ["the view", "the still", "the light"].iter().zip(item.iter().zip(&own)) {
+        assert!((b / a - 1.0).abs() < 0.03, "{what}: {b} for {a}");
+    }
 }

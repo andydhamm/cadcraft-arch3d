@@ -231,6 +231,63 @@ pub fn fit(img: &ImageRgbe, max_w: u32, max_h: u32) -> ImageRgbe {
     ImageRgbe { width: target_w, height: target_h, rgbe: out, ..Default::default() }
 }
 
+/// The bundled library sky is read at 8000 cd/m² a unit, whatever else is known of it.
+pub const ITEM_NITS: [(&str, f64); 1] = [("polyhaven:kloofendal-puresky", 8000.0)];
+
+/// The luminance given to the middle of a sky whose values are relative (cd/m²): a clear day, as the
+/// bundled sky has it.
+pub const DAY_SKY: f64 = 2760.0;
+
+/// A sky whose middle is at least this bright holds cd/m²: relative values are about 1.
+const CALIBRATED_FROM: f64 = 50.0;
+
+/// A map with no more colours than this is a chart of flat patches and not a picture of a sky.
+const CHART_COLOURS: usize = 64;
+
+/// What the values of an HDR image stand for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Reading {
+    /// cd/m² of a value of 1.
+    pub nits: f64,
+    /// The median luminance of the image's upper half, in its own values.
+    pub middle: f64,
+    /// `given` (the user said how bright it is), `relative` (its middle is taken as a clear day's),
+    /// `calibrated` or `chart` (both read as cd/m²).
+    pub values: &'static str,
+}
+
+/// How the values of `img`, the HDR image `id`, are read. A `.hdr` file does not say what a value of
+/// 1 is, and almost all are scaled so that the sky is about 1.
+pub fn reading(id: &str, img: &ImageRgbe) -> Reading {
+    let half = (img.rgbe.len() / 8 * 4).max(4).min(img.rgbe.len());
+    let sky = img.rgbe.get(..half).unwrap_or_default();
+    let mut light: Vec<f64> = sky
+        .chunks_exact(4)
+        .map(|p| {
+            let [r, g, b] = decode_rgbe([p[0], p[1], p[2], p[3]]);
+            0.2126 * r + 0.7152 * g + 0.0722 * b
+        })
+        .collect();
+    let at = light.len() / 2;
+    let middle = if light.is_empty() { 0.0 } else { *light.select_nth_unstable_by(at, f64::total_cmp).1 };
+    let read = |nits, values| Reading { nits, middle, values };
+    if let Some(nits) = img.nits.filter(|n| n.is_finite() && *n > 0.0) {
+        return read(nits, "given");
+    }
+    if let Some((_, nits)) = ITEM_NITS.iter().find(|(item, _)| *item == id) {
+        return read(*nits, "relative");
+    }
+    let mut colours = std::collections::HashSet::new();
+    let picture = sky.chunks_exact(4).any(|p| colours.insert(p) && colours.len() > CHART_COLOURS);
+    if !picture || middle <= 0.0 {
+        read(1.0, "chart")
+    } else if middle >= CALIBRATED_FROM {
+        read(1.0, "calibrated")
+    } else {
+        read(DAY_SKY / middle, "relative")
+    }
+}
+
 /// The largest HDR image that lights a scene and is stored whole.
 const LIGHT_SIZE: [u32; 2] = [1024, 512];
 /// The largest detail picture kept of a finer one.
@@ -835,5 +892,67 @@ mod tests {
         let fit_img = fit(&img, 100, 100);
         assert_eq!(fit_img.width, 1);
         assert_eq!(fit_img.height, 100);
+    }
+
+    /// A map 64 x 32 of a sky of many colours whose middle is about `middle`, with a sun, over dark ground.
+    fn sky(middle: f64) -> ImageRgbe {
+        let px = |i: u32| {
+            let light = if i == 70 {
+                9000.0
+            } else if i >= 64 * 16 {
+                0.01
+            } else {
+                0.5 + f64::from(i * 37 % 1000) / 1000.0
+            };
+            encode_linear_to_rgbe([light * 0.8, light, light * 1.3].map(|v| v * middle))
+        };
+        ImageRgbe { width: 64, height: 32, rgbe: (0..64 * 32).flat_map(px).collect(), ..Default::default() }
+    }
+
+    #[test]
+    fn a_sky_of_relative_values_is_a_clear_day() {
+        for middle in [0.01, 0.35, 0.8, 5.0] {
+            let r = reading("mine", &sky(middle));
+            assert_eq!(r.values, "relative");
+            assert!((r.middle / middle - 1.0).abs() < 0.1, "{middle}: {r:?}");
+            assert!((r.nits * r.middle / DAY_SKY - 1.0).abs() < 1e-9, "{middle}: {r:?}");
+        }
+    }
+
+    #[test]
+    fn calibrated_skies_charts_and_the_bundled_sky_are_read_as_they_were() {
+        let r = reading("mine", &sky(3000.0));
+        assert_eq!((r.nits, r.values), (1.0, "calibrated"));
+        let even = ImageRgbe { width: 4, height: 2, rgbe: [128, 128, 128, 129].repeat(8), ..Default::default() };
+        assert_eq!((reading("mine", &even).nits, reading("mine", &even).values), (1.0, "chart"));
+        let two = ImageRgbe {
+            width: 32,
+            height: 16,
+            rgbe: [[128, 0, 0, 129].repeat(16), [0, 0, 128, 129].repeat(16)].concat().repeat(16),
+            ..Default::default()
+        };
+        assert_eq!((reading("mine", &two).nits, reading("mine", &two).values), (1.0, "chart"));
+        for img in [sky(0.35), sky(3000.0), even] {
+            assert_eq!(reading(ITEM_NITS[0].0, &img).nits, 8000.0);
+        }
+        assert_eq!(reading("mine", &ImageRgbe::default()).nits, 1.0, "no pixels");
+    }
+
+    #[test]
+    fn a_said_brightness_wins_over_what_the_values_look_like() {
+        for middle in [0.35, 3000.0] {
+            let r = reading("mine", &ImageRgbe { nits: Some(40.0), ..sky(middle) });
+            assert_eq!((r.nits, r.values), (40.0, "given"));
+        }
+        assert_eq!(reading("mine", &ImageRgbe { nits: Some(f64::NAN), ..sky(3000.0) }).values, "calibrated", "a damaged number is no number");
+    }
+
+    /// The bundled sky as a user's own file is the bundled sky.
+    #[test]
+    fn the_bundled_sky_as_a_file_is_as_bright_as_the_item() {
+        let img = read_hdr(include_bytes!("../../../assets/library/sample/hdri/kloofendal_48d_partly_cloudy_puresky_1k.hdr")).unwrap();
+        let r = reading("copy", &img);
+        assert_eq!(r.values, "relative");
+        assert!((r.nits / 8000.0 - 1.0).abs() < 0.01, "{r:?}");
     }
 }
