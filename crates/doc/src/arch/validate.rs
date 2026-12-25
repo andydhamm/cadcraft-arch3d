@@ -43,6 +43,7 @@ impl ArchModel {
         self.repair_look(&mut messages);
         self.check_walls(&mut messages);
         self.check_openings(&mut messages);
+        self.repair_floor_heights(&mut messages);
         self.check_rooms(&mut messages);
         self.check_roofs(&mut messages);
         self.check_stairs(&mut messages);
@@ -180,6 +181,22 @@ impl ArchModel {
 
         for id in repeated(self.openings.iter().map(|x| x.id)) {
             messages.push(format!("duplicate opening id {}", id));
+        }
+    }
+
+    /// Drop a room's floor height that is no number, or at or above the room's ceiling: no such floor can be built.
+    fn repair_floor_heights(&mut self, messages: &mut Vec<String>) {
+        for i in 0..self.rooms.len() {
+            let Some(r) = self.rooms.get(i) else { continue };
+            let Some(h) = r.floor_height else { continue };
+            let ceiling = r.ceiling_height.or_else(|| self.level(r.level).map(|l| l.ceiling_height)).filter(|c| c.is_finite() && *c > 0.0);
+            if h.is_finite() && ceiling.is_none_or(|c| h < c) {
+                continue;
+            }
+            messages.push(format!("{}: floor height {h} dropped (it is not below the ceiling)", r.id));
+            if let Some(r) = self.rooms.get_mut(i) {
+                r.floor_height = None;
+            }
         }
     }
 
@@ -484,5 +501,22 @@ impl ArchModel {
         if self.sheets.len() != before {
             messages.push(format!("{} invalid or repeated sheet(s) dropped", before - self.sheets.len()));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::arch::Room;
+
+    #[test]
+    fn a_floor_height_at_or_over_the_ceiling_is_dropped_on_load() {
+        let mut m = ArchModel::default();
+        for (h, ceiling) in [(0.3, None), (-0.4, None), (2.8, None), (2.8, Some(3.2)), (f64::NAN, None)] {
+            m.push_room(Room { floor_height: Some(h), ceiling_height: ceiling, ..Room::default() });
+        }
+        let said = m.validate().iter().filter(|t| t.contains("floor height")).count();
+        assert_eq!(said, 2);
+        assert_eq!(m.rooms.iter().map(|r| r.floor_height).collect::<Vec<_>>(), [Some(0.3), Some(-0.4), None, Some(2.8), None]);
     }
 }

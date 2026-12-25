@@ -3,6 +3,7 @@
 
 use crate::{Mesh, Scene3d};
 use cadcraft_arch::ceiling::finished_ceiling_in;
+use cadcraft_arch::floor::{level_floor, room_floor};
 use cadcraft_arch::interior::{face_of, ring_contains};
 use cadcraft_doc::arch::ArchView;
 use cadcraft_doc::{ArchId, ArchModel, Room};
@@ -54,11 +55,6 @@ fn vertex(m: &Mesh, i: u32) -> Option<[f64; 3]> {
     Some([f64::from(p[0]), f64::from(p[1]), f64::from(p[2])])
 }
 
-/// The room's level elevation (0 when the level is not in the model).
-fn floor_z(model: &ArchModel, room: &Room) -> f64 {
-    model.level(room.level).map_or(0.0, |l| l.elevation)
-}
-
 /// The room point of a view: the stored one, else the vertex average of the room's polygon.
 fn point_of(view: &ArchView, room: &Room) -> Vec2 {
     if let Some(p) = view.room_point {
@@ -72,7 +68,7 @@ fn point_of(view: &ArchView, room: &Room) -> Vec2 {
 /// The finished ceiling height (absolute z) the box reaches: the room point's, or for a vaulted room the highest
 /// over the room point and the polygon's vertices pulled toward it.
 fn ceiling_z(model: &ArchModel, room: &Room, at: Vec2) -> f64 {
-    let fallback = floor_z(model, room) + room.ceiling_height.or_else(|| model.level(room.level).map(|l| l.ceiling_height)).unwrap_or(2.4);
+    let fallback = level_floor(model, room.level) + room.ceiling_height.or_else(|| model.level(room.level).map(|l| l.ceiling_height)).unwrap_or(2.4);
     let mut best = finished_ceiling_in(model, room, at);
     if !room.flat_ceiling {
         for v in &room.polygon {
@@ -108,7 +104,8 @@ pub(crate) fn restrict(model: &ArchModel, scene: &Scene3d, view: &ArchView) -> R
     }
     let d1 = d_of(face.a) + 1e-6;
     let at = point_of(view, room);
-    let z0 = floor_z(model, room);
+    let level = level_floor(model, room.level);
+    let z0 = room_floor(model, room);
     let z1 = ceiling_z(model, room, at);
     if ![u0, u1, d0, d1, z0, z1].iter().all(|v| v.is_finite()) {
         return Err(format!("the room of {} has no usable extent", view.name));
@@ -126,7 +123,7 @@ pub(crate) fn restrict(model: &ArchModel, scene: &Scene3d, view: &ArchView) -> R
     // floor and the ceiling.
     let level_ok = |m: &Mesh| {
         if m.level_elevation.is_finite() {
-            (m.level_elevation - z0).abs() <= PLANE_TOL
+            (m.level_elevation - level).abs() <= PLANE_TOL
         } else {
             let lo = m.bounds().min[2];
             lo.is_finite() && lo >= z0 - PLANE_TOL && lo < z1

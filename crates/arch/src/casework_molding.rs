@@ -106,7 +106,7 @@ fn molding_run(model: &ArchModel, c: &Cabinet, crown: bool) -> Option<MoldingRun
         local.push(Vec2::new(hw, 0.0));
     }
     let path: Vec<Vec2> = local.iter().map(|p| c.position + rotate(*p, c.rotation)).collect();
-    let base = level_elevation(model, c.level) + c.elevation;
+    let base = level_elevation(model, c.level) + crate::floor::cabinet_offset(model, c) + c.elevation;
     let z0 = if crown { base + c.height } else { base - h };
     if !z0.is_finite() || path.iter().any(|p| !p.is_finite()) {
         return None;

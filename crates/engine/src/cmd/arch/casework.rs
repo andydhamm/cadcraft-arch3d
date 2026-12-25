@@ -604,8 +604,9 @@ fn run_fixture_types(_: &mut Session, _: &Value) -> Result<Value> {
 
 // ---------- arch.inspect ----------
 
-fn level_elevation(model: &ArchModel, level: u32) -> f64 {
-    model.level(level).map_or(0.0, |l| l.elevation)
+/// The elevation of the floor `c` stands on.
+fn cabinet_floor(model: &ArchModel, c: &cadcraft_doc::arch::Cabinet) -> f64 {
+    cadcraft_arch::floor::level_floor(model, c.level) + cadcraft_arch::floor::cabinet_offset(model, c)
 }
 
 /// Add `cabinets` and `fixtures` to `out` when `p` asks for them. Read-only.
@@ -615,8 +616,7 @@ pub(crate) fn inspect_casework(model: &ArchModel, p: &Value, out: &mut Map<Strin
             .cabinets
             .iter()
             .map(|c| {
-                let top = (c.counter && c.kind != CabinetKind::Wall)
-                    .then(|| level_elevation(model, c.level) + c.elevation + c.height + c.counter_thickness);
+                let top = (c.counter && c.kind != CabinetKind::Wall).then(|| cabinet_floor(model, c) + c.elevation + c.height + c.counter_thickness);
                 let host = cadcraft_arch::casework::host_wall(model, c);
                 json!({
                     "wall": host.map_or(Value::Null, |(id, _, _)| Value::String(wall_label(id))),

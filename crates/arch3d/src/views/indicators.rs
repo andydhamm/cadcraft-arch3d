@@ -86,7 +86,7 @@ pub(crate) fn opening_box(model: &ArchModel, o: &Opening, ov: Option<&OrthoView>
         return None;
     }
     let off = wall.thickness / 2.0 + lift;
-    let bottom = wall.bottom_z(&model.levels) + o.sill;
+    let bottom = wall.bottom_z(&model.levels) + cadcraft_arch::floor::opening_offset(model, wall, o) + o.sill;
     Some(OpeningBox {
         origin: [sx + face[0] * off, sy + face[1] * off, 0.0],
         along,
@@ -218,7 +218,7 @@ impl FrontFrame {
         let r = c.rotation.to_radians();
         let width_dir = [r.cos(), r.sin()];
         let front = [-r.sin(), r.cos()];
-        let floor = level_by_index(&model.levels, c.level).map_or(0.0, |l| l.elevation);
+        let floor = level_by_index(&model.levels, c.level).map_or(0.0, |l| l.elevation) + cadcraft_arch::floor::cabinet_offset(model, c);
         Some(FrontFrame { centre: [c.position.x, c.position.y], width_dir, front, depth: c.depth, floor })
     }
 

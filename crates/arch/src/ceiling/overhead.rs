@@ -21,7 +21,7 @@ pub struct AboveRoom {
     pub level: u32,
     /// Its level's elevation.
     pub elevation: f64,
-    /// The underside of its floor: elevation - structure.
+    /// The underside of its floor: elevation - structure, lower under a sunken floor.
     pub underside: f64,
     /// Its outline.
     pub polygon: Vec<Vec2>,
@@ -95,7 +95,7 @@ pub fn rooms_above(model: &ArchModel, level: u32, bbox: [f64; 4]) -> Vec<AboveRo
                 room: r.id,
                 level: r.level,
                 elevation: l.elevation,
-                underside: l.elevation - l.structure,
+                underside: crate::floor::underside(model, r),
                 polygon: r.polygon.clone(),
                 holes: r.holes.clone(),
                 open: r.room_type == RoomType::OpenBelow,

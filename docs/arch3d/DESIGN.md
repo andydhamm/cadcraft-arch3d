@@ -1060,3 +1060,25 @@ unit's centre; each edit is one statement and passes on the old single pane too)
   gained `section_13_breaks`; `parse_arch` keeps a v2 payload's openings again (`version < 2`, broken since 55dc0bb8f).
 - Still open: dual-swing leaves follow the width like swing (not stated by the brief); box and bow projections are
   clamped, not refused; guide section 13's 41 steps. This was the brief's last phase.
+
+## Room floor heights
+
+- `Room.floor_height` is read in one place, `cadcraft_arch::floor`. A consumer asks it for the floor under a point, a
+  cabinet, a fixture, a furnishing, a light, a counter or a line, and never adds the field itself. A room type that takes
+  no floor height (porch, deck, Open Below) and a model without any answer 0, so such a model builds the same bytes.
+- `Mesh.level_elevation` stays the level's elevation on a sunken floor and everything on it: it says which level a mesh
+  belongs to, not how high it is.
+- Walls: `floor::wall_drops` gives the stretches of a wall that go below its level's floor, from the room edges on the
+  wall. A stretch beside no room that is 0.6 m or shorter (a corner, the end of another wall) takes its neighbours' depth.
+  `arch3d::wall_drop` moves the bottom edge of the wall's profile, so the wall stays one closed solid. A door whose sill
+  is above the wall's new bottom is a hole, and the wall under it is the face of the step.
+- `wall_span` keeps the level's floor as its base. `opening_span` is the span an opening is built in, its base on the
+  floor the opening stands on.
+- Rooms that meet with no wall: the edge of the higher floor's slab is the step, and `floors::add_step_faces` closes a
+  step deeper than the slab.
+- A sunken floor over a room: `overhead` gives its real underside, so the ceiling below follows; `wall_drops` go down to
+  that underside, and `floor::sunken_cuts` cuts the walls below there with the stair flights' cut.
+- Foundations and terrain: a stem and its footing go down with a wall that goes deeper than the floor structure, a slab's
+  edge goes down with the slab, and the ground is cut under a sunken floor.
+- Open: stairs start and end on the level's floor, not on a room's own; a wall that goes down along part of its length
+  loses the mitre of its joined outline, as every wall with an opening does.

@@ -14,7 +14,13 @@ fn project_u(point: [f64; 2], look: [f64; 2]) -> f64 {
     point[0] * look[1] - point[1] * look[0]
 }
 
+/// The elevation of the floor of the room the view looks from.
 fn floor_elevation(model: &ArchModel, view: &ArchView) -> f64 {
+    let room = super::interior::resolve_room(model, view).and_then(|id| model.room(id));
+    level_elevation(model, view) + room.map_or(0.0, cadcraft_arch::floor::room_offset)
+}
+
+fn level_elevation(model: &ArchModel, view: &ArchView) -> f64 {
     if let Some(level) = view.level {
         return model
             .levels
@@ -139,7 +145,7 @@ pub(crate) fn interior_dims(model: &ArchModel, view: &ArchView, sc: &Scene3d, _o
             let run_left = run.first().map(|item| item.0).unwrap_or(f64::NAN);
             let run_right = run.last().map(|item| item.1).unwrap_or(f64::NAN);
             let band_top = run.iter().map(|item| item.3.elevation + item.3.height).fold(f64::NEG_INFINITY, f64::max);
-            let base_y = if is_lower { floor - super::DIM_OFFSET } else { band_top + super::DIM_OFFSET };
+            let base_y = if is_lower { floor - super::DIM_OFFSET } else { floor + band_top + super::DIM_OFFSET };
             for item in run.iter() {
                 push_width_dim(dims, item.0, item.1, base_y, item.2);
             }

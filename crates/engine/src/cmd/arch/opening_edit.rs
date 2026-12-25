@@ -353,6 +353,7 @@ fn run_opening_edit(s: &mut Session, p: &Value) -> Result<Value, crate::EngineEr
         let check_h = cadcraft_arch::opening::check_height(&d.arch, &edited);
         validate_placement(&d.arch, host, edited.offset, edited.width, edited.sill, check_h, edited.kind, &edited.opening_type(), Some(id))
             .map_err(|e| bad(CMD, e.to_string()))?;
+        super::room::guard_door(&d.arch, &edited, CMD)?;
 
         edited
     };

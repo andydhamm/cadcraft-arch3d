@@ -7,7 +7,7 @@ use cadcraft_doc::ArchModel;
 use cadcraft_doc::arch::Cabinet;
 
 use crate::Mesh;
-use crate::casework::{level_elevation, push_box, run_counter};
+use crate::casework::{cabinet_floor, level_elevation, push_box, run_counter};
 
 /// The counter meshes of `c`: the counter of its run when it owns the run (the cabinet with the
 /// lowest u), a lone counter for a counter cabinet in no run, and nothing for a cabinet a custom
@@ -20,17 +20,17 @@ pub fn counter_meshes(model: &ArchModel, c: &Cabinet, runs: &[CounterRun]) -> Ve
         && let Some(o) = merged_outline_of(model, c)
     {
         if o.key == Some(CounterKey::Auto(c.id)) {
-            let level = level_elevation(model, c.level);
+            let floor = cabinet_floor(model, c);
             let mut counter = Mesh::new("counter", c.id);
-            counter.level_elevation = level;
-            counter.push_prism_with_holes(&o.ring, &o.holes, level + o.top - o.thickness, level + o.top);
+            counter.level_elevation = level_elevation(model, c.level);
+            counter.push_prism_with_holes(&o.ring, &o.holes, floor + o.top - o.thickness, floor + o.top);
             if !counter.indices.is_empty() {
                 meshes.push(counter);
             }
         }
         return meshes;
     }
-    let level_z = level_elevation(model, c.level) + c.elevation;
+    let level_z = cabinet_floor(model, c) + c.elevation;
     let run = runs.iter().find(|r| r.cabinets.contains(&c.id));
     match run {
         Some(run) => {

@@ -127,7 +127,7 @@ pub fn mesh(model: &ArchModel, f: &Fixture) -> Option<Mesh> {
     {
         return None;
     }
-    let floor = crate::casework::level_elevation(model, f.level);
+    let floor = crate::casework::fixture_floor(model, f);
     let z0 = floor + f.elevation;
     let z1 = z0 + h;
     let (x0, x1) = (-w / 2.0, w / 2.0);
@@ -190,7 +190,7 @@ pub fn mesh(model: &ArchModel, f: &Fixture) -> Option<Mesh> {
         _ => return None,
     }
 
-    b.mesh.level_elevation = floor;
+    b.mesh.level_elevation = crate::casework::level_elevation(model, f.level);
     Some(b.mesh)
 }
 

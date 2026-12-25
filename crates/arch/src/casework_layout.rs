@@ -258,8 +258,14 @@ fn lines(model: &ArchModel, ok: impl Fn(&Cabinet, &Cabinet) -> bool, pre: impl F
 /// Counter runs: touching (or bridged) in-line base cabinets with a matching counter.
 pub fn counter_runs(model: &ArchModel) -> Vec<CounterRun> {
     let top = |c: &Cabinet| c.elevation + c.height;
+    // The floor under each cabinet, when some floor is off its level's: a counter does not go down a step.
+    let uneven = model.rooms.iter().any(|r| crate::floor::room_offset(r) != 0.0);
+    let floors: std::collections::HashMap<ArchId, f64> =
+        model.cabinets.iter().filter(|_| uneven).map(|c| (c.id, crate::floor::cabinet_offset(model, c))).collect();
+    let floor = |c: &Cabinet| floors.get(&c.id).copied().unwrap_or(0.0);
     let ok = |a: &Cabinet, b: &Cabinet| {
         (top(a) - top(b)).abs() <= EPS
+            && (floor(a) - floor(b)).abs() <= EPS
             && (a.counter_thickness - b.counter_thickness).abs() <= EPS
             && (a.counter_overhang - b.counter_overhang).abs() <= EPS
     };
@@ -667,6 +673,17 @@ mod tests {
         let m = model(vec![c0, c1]);
         let runs = counter_runs(&m);
         assert_eq!(runs.len(), 2, "different overhangs should split runs");
+    }
+
+    #[test]
+    fn counter_runs_do_not_join_over_a_step_in_the_floor() {
+        let mut m = crate::floor::fixtures::divided(Some(-0.4));
+        for x in [4.7, 5.3] {
+            m.push_cabinet(Cabinet { position: Vec2::new(x, 3.9), rotation: 180.0, width: 0.6, depth: 0.6, ..Cabinet::default() });
+        }
+        assert_eq!(counter_runs(&m).len(), 2);
+        m.rooms[0].floor_height = None;
+        assert_eq!(counter_runs(&m).len(), 1);
     }
 
     #[test]

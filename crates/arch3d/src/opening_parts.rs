@@ -60,7 +60,7 @@ pub fn panes(model: &ArchModel, o: &Opening) -> Vec<Pane> {
     }
     let dir = d.normalized();
     let normal = Vec2::new(-dir.y, dir.x);
-    let (base, top) = crate::wall_span(model, wall).unwrap_or((0.0, wall.height));
+    let (base, top) = crate::opening_span(model, wall, o).unwrap_or((0.0, wall.height));
     // A projecting window's glass is built outside the wall, one solid per panel (`crate::projecting`),
     // so its panes are the projection's panels and not the flat sash rectangles below.
     if matches!(o.kind, OpeningKind::Window) {
@@ -253,7 +253,7 @@ pub fn leaf_boxes(model: &ArchModel, o: &Opening) -> Vec<LeafBox> {
     }
     let dir = d.normalized();
     let normal = Vec2::new(-dir.y, dir.x);
-    let (base, top) = crate::wall_span(model, wall).unwrap_or((0.0, wall.height));
+    let (base, top) = crate::opening_span(model, wall, o).unwrap_or((0.0, wall.height));
     let frame_z0 = base + o.sill;
     let frame_z1 = (base + o.sill + o.height).min(top);
     let centre = wall.start + dir * o.offset;

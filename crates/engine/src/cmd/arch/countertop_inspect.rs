@@ -39,7 +39,7 @@ fn row(model: &ArchModel, o: &countertop::CounterOutline) -> Value {
             }))
         })
         .collect();
-    let base = model.level(o.level).map_or(0.0, |l| l.elevation);
+    let base = cadcraft_arch::floor::level_floor(model, o.level) + cadcraft_arch::floor::counter_offset(model, o);
     json!({
         "id": id, "auto": auto, "handle": handle, "level": o.level,
         "cabinets": o.cabinets.iter().map(|c| cabinet_label(*c)).collect::<Vec<_>>(),

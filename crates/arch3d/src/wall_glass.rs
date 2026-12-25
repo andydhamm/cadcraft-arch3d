@@ -44,6 +44,8 @@ fn clipped_opening(op: &Opening, base: f64, top: f64) -> Option<Opening> {
 fn segment_openings<'a>(i: &'a WallIn, base: f64, top: f64) -> Vec<Opening> {
     i.openings
         .iter()
+        // The lower part is opened down to a sunken floor by `wall_drop`, not here.
+        .filter(|op| base > 0.0 || !crate::wall_drop::is_sunk(op))
         .filter_map(|op| {
             let start = op.sill;
             let end = op.sill + op.height;

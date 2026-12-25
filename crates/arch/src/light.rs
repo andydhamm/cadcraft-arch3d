@@ -402,13 +402,13 @@ pub fn strip_samples(model: &ArchModel, f: &LightFixture) -> Vec<(Vec3, Vec3, f6
     out
 }
 
-/// A strip's z: level elevation + height (the room ceiling under the midpoint when no height).
+/// A strip's z: the floor it is measured from + height (the room ceiling under the midpoint when no height).
 fn strip_height(model: &ArchModel, f: &LightFixture) -> Option<f64> {
     let level = model.levels.iter().rev().find(|l| l.index == f.level).or_else(|| model.levels.last());
     let elevation = level.map(|l| l.elevation).unwrap_or(0.0);
     let ceiling = level.map(|l| l.ceiling_height).unwrap_or(2.4);
     let z = match f.height {
-        Some(h) => elevation + h,
+        Some(h) => elevation + crate::floor::light_offset(model, f) + h,
         None => {
             let mut c = ceiling;
             for room in &model.rooms {
@@ -549,7 +549,7 @@ pub fn light_point(model: &ArchModel, f: &LightFixture) -> Option<Vec3> {
         return None;
     }
 
-    Some(Vec3::new(f.position.x, f.position.y, elevation + height))
+    Some(Vec3::new(f.position.x, f.position.y, elevation + crate::floor::light_offset(model, f) + height))
 }
 
 /// Unit direction a spot points: `tilt` degrees below the horizontal along `rotation` (90 =

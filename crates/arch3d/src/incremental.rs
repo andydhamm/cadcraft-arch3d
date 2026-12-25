@@ -22,6 +22,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadcraft_arch::casework_layout::counter_runs;
+use cadcraft_arch::floor;
 use cadcraft_arch::join::{WallShape, solve_joins};
 use cadcraft_arch::roof::{Footprint, level_footprint};
 use cadcraft_doc::arch::{
@@ -36,8 +37,8 @@ use crate::mesh::{Bounds3, Mesh};
 use crate::probe::part_of;
 use crate::walls::{RoofClip, elevation_profile, extrude_profile_slab, extrude_wall_profile, roof_top_polyline_in};
 use crate::{
-    Scene3d, casework, fill_materials, find_roof_clip, fixture, floors, furnishing, level_for, light, mesh_is_finite, openings, railing,
-    raw_wall_mesh, site, stairs, wall_span, walls, well_holes_for,
+    Scene3d, casework, fill_materials, find_roof_clip, fixture, floors, furnishing, level_for, light, mesh_is_finite, opening_span, openings,
+    railing, raw_wall_mesh, site, stairs, wall_drop, wall_span, walls, well_holes_for,
 };
 
 const FNV_OFFSET_BASIS: u64 = 0xcbf29ce484222325;
@@ -307,6 +308,14 @@ fn painted(model: &ArchModel, mut meshes: Vec<Mesh>) -> Vec<Mesh> {
     meshes
 }
 
+/// `meshes` as parts of the level at `level`, whatever floor they stand on.
+fn on_level(mut meshes: Vec<Mesh>, level: f64) -> Vec<Mesh> {
+    for m in &mut meshes {
+        m.level_elevation = level;
+    }
+    meshes
+}
+
 /// Add to `out` every id of `kind` whose objects differ between `prev` and `next` (all objects
 /// with that id, in order, so duplicate ids compare too).
 fn diff<T: PartialEq>(prev: &[T], next: &[T], id: impl Fn(&T) -> ArchId, kind: ObjectKind, out: &mut BTreeSet<ObjectKey>) {
@@ -439,6 +448,8 @@ pub(crate) struct WallIn {
     pub(crate) paints: Vec<(String, Paint)>,
     /// Phase 17: where a stair's flight cuts the wall's top (empty for most walls).
     pub(crate) flight_cuts: Vec<cadcraft_arch::flight_cut::FlightCut>,
+    /// Where the wall reaches down to a sunken floor, and the doors standing on one.
+    pub(crate) floor: wall_drop::WallFloor,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -461,6 +472,8 @@ struct RoomIn {
     ceiling: crate::ceiling::CeilingIn,
     /// Phase 16: whether its level stands on a slab foundation (its floor is the slab).
     slab: bool,
+    /// The steps down from its floor to a room beside it with no wall between.
+    steps: Vec<floor::FloorStep>,
     paints: Vec<(String, Paint)>,
 }
 
@@ -566,6 +579,8 @@ impl CabinetNeighbour {
 struct CabinetIn {
     cabinet: Cabinet,
     level: Level,
+    /// The floor under it, above the level's.
+    floor: f64,
     paints: Vec<(String, Paint)>,
     /// Projections of the other cabinets of its kind group on its level (base cabinets for a base
     /// cabinet, wall and tall cabinets for a wall or tall one): counter runs, corners, fillers and
@@ -584,6 +599,8 @@ struct CabinetIn {
 struct CaseworkFixtureIn {
     fixture: Fixture,
     level: Level,
+    /// The floor under it, above the level's.
+    floor: f64,
     paints: Vec<(String, Paint)>,
 }
 
@@ -591,6 +608,8 @@ struct CaseworkFixtureIn {
 struct FurnishingIn {
     furnishing: Furnishing,
     level: Level,
+    /// The floor under it, above the level's.
+    floor: f64,
     paints: Vec<(String, Paint)>,
     /// Whether the model has the symbol (`furnishing.symbol` names its content): a missing one
     /// builds a box.
@@ -621,7 +640,8 @@ struct RoomMoldingIn {
 #[derive(Clone, Debug, PartialEq)]
 struct MoldingLineIn {
     line: MoldingLine,
-    level: f64,
+    /// The elevation of the floor it is measured from.
+    floor: f64,
 }
 
 /// Phase 18: one countertop with its custom outline.
@@ -630,6 +650,8 @@ struct CountertopIn {
     outline: Option<cadcraft_arch::countertop::CounterOutline>,
     countertop: Countertop,
     level: f64,
+    /// The elevation of the floor under it.
+    floor: f64,
     paints: Vec<(String, Paint)>,
 }
 
@@ -736,11 +758,14 @@ impl Sections {
                     rise: None,
                     paints,
                     flight_cuts: Vec::new(),
+                    floor: wall_drop::WallFloor::default(),
                 };
                 if let Some((base, top)) = span {
                     input.flight_cuts = cadcraft_arch::flight_cut::flight_cuts(model, wall);
+                    input.flight_cuts.extend(floor::sunken_cuts(model, wall));
                     input.shape = shape_by_id.get(&wall.id).and_then(|&i| shapes.get(i)).cloned();
                     input.openings = hosted.get(&wall.id).cloned().unwrap_or_default();
+                    input.floor = wall_drop::wall_floor(model, wall, &mut input.openings);
                     input.clip = find_roof_clip(model, wall);
                     if !model.roofs.is_empty() {
                         let level = wall.base_level;
@@ -777,15 +802,23 @@ impl Sections {
             .iter()
             .map(|o| {
                 let host = wall_map.get(&o.host).copied();
-                let roof_top = if o.top == OpeningTop::Roof { roof_tops.get(&o.host).cloned().flatten() } else { None };
-                let input = OpeningIn { opening: o.clone(), host: host.cloned(), span: host.and_then(|w| wall_span(model, w)), roof_top };
+                let mut roof_top = if o.top == OpeningTop::Roof { roof_tops.get(&o.host).cloned().flatten() } else { None };
+                // The roof top is measured from the bottom of the opening's span.
+                let raised = host.map_or(0.0, |w| floor::opening_offset(model, w, o));
+                roof_top.iter_mut().flatten().for_each(|p| p.y -= raised);
+                let span = host.and_then(|w| opening_span(model, w, o));
+                let input = OpeningIn { opening: o.clone(), host: host.cloned(), span, roof_top };
                 (o.id, input)
             })
             .collect();
         let openings = parts(po, opening_items, |i| {
             let twin = i.host.as_ref().and_then(crate::bend::twin);
             let map: BTreeMap<ArchId, &Wall> = twin.iter().chain(i.host.iter().filter(|_| twin.is_none())).map(|w| (i.opening.host, w)).collect();
-            let made = openings::opening_meshes_with(&map, &i.opening, i.span, i.roof_top.as_deref());
+            let mut made = openings::opening_meshes_with(&map, &i.opening, i.span, i.roof_top.as_deref());
+            if let Some(level) = i.host.as_ref().map(|w| w.bottom_z(&model.levels)) {
+                // The hardware is placed from the floor the door stands on, which may be off the level's.
+                made.iter_mut().filter(|m| m.level_elevation.is_finite()).for_each(|m| m.level_elevation = level);
+            }
             let made = painted(model, made.into_iter().filter(|m| !m.positions.is_empty()).collect());
             match i.host.as_ref().filter(|_| twin.is_some()) {
                 Some(host) => made.into_iter().map(|m| crate::bend::bend(host, None, m)).collect(),
@@ -793,6 +826,8 @@ impl Sections {
             }
         });
 
+        // The steps between rooms that meet with no wall, per level.
+        let mut steps: BTreeMap<u32, Vec<floor::FloorStep>> = BTreeMap::new();
         let room_items: Vec<(ArchId, RoomIn)> = model
             .rooms
             .iter()
@@ -803,7 +838,9 @@ impl Sections {
                 let ceiling = crate::ceiling::ceiling_input(model, room, &level, cuts);
                 let slab = model.foundations.iter().any(|f| f.kind == FoundationKind::Slab && f.level == room.level);
                 let paints = paints_under(model, &Surface::RoomFloor(room.id).object_key());
-                (room.id, RoomIn { room: Room { moldings: Vec::new(), ..room.clone() }, level, wells, ceiling, slab, paints })
+                let level_steps = steps.entry(room.level).or_insert_with(|| floor::floor_steps(model, room.level));
+                let steps = level_steps.iter().filter(|s| s.high == room.id).copied().collect();
+                (room.id, RoomIn { room: Room { moldings: Vec::new(), ..room.clone() }, level, wells, ceiling, slab, steps, paints })
             })
             .collect();
         let rooms = parts(pr, room_items, |i| {
@@ -812,12 +849,13 @@ impl Sections {
                 let mut floor = i.room.clone();
                 floor.holes = i.wells.clone();
                 // On a slab foundation the floor structure is the slab.
-                let slab = if i.slab {
-                    floors::floor_slab(&floor, &Level { structure: SLAB_THICKNESS, ..i.level.clone() }, "slab")
-                } else {
-                    floors::floor_slab(&floor, &i.level, "floor")
-                };
-                out.extend(slab.map(|m| crate::finish::room_floor(m, &i.room)));
+                let structure = if i.slab { SLAB_THICKNESS } else { i.level.structure };
+                let level = Level { structure, ..i.level.clone() };
+                let slab = floors::floor_slab(&floor, &level, if i.slab { "slab" } else { "floor" });
+                out.extend(slab.map(|mut m| {
+                    floors::add_step_faces(&mut m, &i.steps, &level);
+                    crate::finish::room_floor(m, &i.room)
+                }));
             }
             out.extend(crate::ceiling::ceiling_meshes(&i.ceiling));
             painted(model, out)
@@ -850,7 +888,15 @@ impl Sections {
             .iter()
             .map(|r| (r.id, RailingIn { railing: r.clone(), surface: cadcraft_arch::railing::rail_surface(model, r) }))
             .collect();
-        let railings = parts(pl, railing_items, |i| painted(model, crate::railing_parts::railing_meshes(&i.railing, &i.surface)));
+        let railings = parts(pl, railing_items, |i| {
+            let mut meshes = crate::railing_parts::railing_meshes(&i.railing, &i.surface);
+            if matches!(i.surface, cadcraft_arch::railing::RailSurface::Flat { .. }) {
+                // It may stand on a floor off its level's.
+                let level = cadcraft_arch::floor::level_floor(model, i.railing.level);
+                meshes.iter_mut().for_each(|m| m.level_elevation = level);
+            }
+            painted(model, meshes)
+        });
 
         // The site grade under the decks, worked out once and only when a deck exists.
         let grade = std::cell::OnceCell::new();
@@ -898,6 +944,7 @@ impl Sections {
                     claimed,
                     cabinet: c.clone(),
                     level: level_for(model, c.level),
+                    floor: floor::cabinet_offset(model, c),
                     paints: paints_under(model, &Surface::Cabinet { cabinet: c.id, part: CabinetPart::Carcass }.object_key()),
                     neighbours,
                     hosted,
@@ -916,7 +963,7 @@ impl Sections {
             .iter()
             .map(|f| {
                 let paints = paint_of(model, &Surface::Fixture(f.id).object_key());
-                (f.id, CaseworkFixtureIn { fixture: f.clone(), level: level_for(model, f.level), paints })
+                (f.id, CaseworkFixtureIn { fixture: f.clone(), level: level_for(model, f.level), floor: floor::fixture_offset(model, f), paints })
             })
             .collect();
         let casework_fixtures = parts(pfx, casework_fixture_items, |i| painted(model, vec![casework::fixture_mesh(model, &i.fixture)]));
@@ -928,6 +975,7 @@ impl Sections {
                 let input = FurnishingIn {
                     furnishing: f.clone(),
                     level: level_for(model, f.level),
+                    floor: floor::furnishing_offset(model, f),
                     paints: paints_under(model, &Surface::Furnishing { furnishing: f.id, part: 0 }.object_key()),
                     has_symbol: model.symbols.contains_key(&f.symbol),
                 };
@@ -974,25 +1022,35 @@ impl Sections {
             .collect();
         let room_moldings = parts(prm, room_molding_items, |i| crate::molding::room::room_molding_meshes(i.room, i.level, &i.runs));
 
-        let molding_line_items =
-            model.molding_lines.iter().map(|l| (l.id, MoldingLineIn { line: l.clone(), level: level_for(model, l.level).elevation })).collect();
-        let molding_lines = parts(pml, molding_line_items, |i| crate::molding::line::line_meshes(&i.line, i.level));
+        let molding_line_items = model
+            .molding_lines
+            .iter()
+            .map(|l| {
+                let floor = level_for(model, l.level).elevation + floor::offset_beside(model, l.level, &l.points);
+                (l.id, MoldingLineIn { line: l.clone(), floor })
+            })
+            .collect();
+        let molding_lines = parts(pml, molding_line_items, |i| crate::molding::line::line_meshes(&i.line, i.floor));
 
         let countertop_items = model
             .countertops
             .iter()
             .map(|ct| {
+                let outline = cadcraft_arch::countertop::custom_outline(model, ct);
+                let level = level_for(model, ct.level).elevation;
                 let input = CountertopIn {
-                    outline: cadcraft_arch::countertop::custom_outline(model, ct),
+                    floor: level + outline.as_ref().map_or(0.0, |o| floor::counter_offset(model, o)),
+                    outline,
                     countertop: ct.clone(),
-                    level: level_for(model, ct.level).elevation,
+                    level,
                     paints: paint_of(model, &Surface::Countertop(ct.id).object_key()),
                 };
                 (ct.id, input)
             })
             .collect();
-        let countertops =
-            parts(pct, countertop_items, |i| painted(model, crate::countertop::countertop_meshes(&i.countertop, i.outline.as_ref(), i.level)));
+        let countertops = parts(pct, countertop_items, |i| {
+            painted(model, on_level(crate::countertop::countertop_meshes(&i.countertop, i.outline.as_ref(), i.floor), i.level))
+        });
 
         let backsplash_items = model
             .backsplashes
@@ -1128,7 +1186,11 @@ impl Sections {
                 .furnishings
                 .iter()
                 .filter(|p| !p.meshes.is_empty())
-                .filter_map(|p| furnishing::placed_box(&p.input.furnishing, p.input.level.elevation))
+                .filter_map(|p| {
+                    let level = p.input.level.elevation;
+                    let on_floor = furnishing::placed_box(&p.input.furnishing, level + p.input.floor)?;
+                    Some(furnishing::FurnishingBox { level, ..on_floor })
+                })
                 .collect(),
             electrical: made(&self.electrical),
             electrical_boxes: self
@@ -1294,11 +1356,16 @@ fn wall_base_mesh(i: &WallIn) -> Option<Mesh> {
 /// The wall's whole mesh between `span` = (base, top), flight cuts included.
 pub(crate) fn wall_base_mesh_span(i: &WallIn, span: (f64, f64)) -> Option<Mesh> {
     let (base, top) = span;
-    let openings: Vec<&Opening> = i.openings.iter().collect();
-    let mesh = if !openings.is_empty() || i.clip.is_some() || i.roof_top.is_some() || !i.flight_cuts.is_empty() {
+    let openings: Vec<&Opening> = i.openings.iter().filter(|o| !wall_drop::is_sunk(o)).collect();
+    // A plain wall that goes down evenly keeps its joined outline.
+    let plain = openings.is_empty() && i.clip.is_none() && i.roof_top.is_none() && i.flight_cuts.is_empty();
+    let deep = if i.floor.drops.is_empty() { Some(0.0) } else { i.floor.whole(i.wall.length()) };
+    let bottom = base - if plain { deep.unwrap_or(i.floor.deepest()) } else { 0.0 };
+    let mesh = if !plain || (deep.is_none() && i.shape.is_some()) {
         let shape = i.shape.as_ref()?;
         let mut profile = elevation_profile(shape, &i.wall, base, top, i.clip.as_ref(), i.roof_top.as_deref(), &openings)?;
         crate::flight_cut::apply(&mut profile, &i.flight_cuts, base);
+        wall_drop::apply(&mut profile, &i.floor);
         if i.roof_top.is_some() {
             extrude_profile_slab(shape, &profile, base, &i.wall, "wall")
         } else {
@@ -1306,8 +1373,8 @@ pub(crate) fn wall_base_mesh_span(i: &WallIn, span: (f64, f64)) -> Option<Mesh> 
         }
     } else {
         match &i.shape {
-            Some(shape) => walls::extrude_wall(shape, top - base, base, "wall"),
-            None => raw_wall_mesh(&i.wall, base, top, i.wall.id),
+            Some(shape) => walls::extrude_wall(shape, top - bottom, bottom, "wall"),
+            None => raw_wall_mesh(&i.wall, bottom, top, i.wall.id),
         }
     };
     mesh.map(|mut m| {

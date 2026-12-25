@@ -103,8 +103,7 @@ pub fn room_runs(model: &ArchModel, room: &Room) -> Vec<MoldingRun> {
         }
 
         let z0 = match molding.kind {
-            MoldingKind::Base => e + molding.offset,
-            MoldingKind::Chair => e + molding.offset,
+            MoldingKind::Base | MoldingKind::Chair => e + crate::floor::room_offset(room) + molding.offset,
             MoldingKind::Crown => e + ceiling_h - molding.offset - h,
         };
         let band = (z0, z0 + h);
@@ -303,7 +302,7 @@ fn blocked_spans(model: &ArchModel, w: &Wall, side: Side, edge: &RingEdge, band:
             continue;
         };
         let th = crate::opening_trim::trim_height(o, side);
-        let o_bottom = wall_bottom + o.sill;
+        let o_bottom = wall_bottom + crate::floor::opening_offset(model, w, o) + o.sill;
         let o_top = o_bottom + th;
         // Check vertical overlap
         if o_top <= band.0 + 1e-9 || o_bottom >= band.1 - 1e-9 {
