@@ -149,3 +149,10 @@ fn light_fixtures_read_ies_files_inside_the_roots_only() {
         f.rejected(&mut s, "lightfixture", &json!({"room": "r0", "ies": path}));
     }
 }
+
+/// `illuminance` takes no file; the `path` in its parameters is the path tracer.
+#[test]
+fn illuminance_runs_confined() {
+    let f = Folders::new("illuminance");
+    f.run(&mut session(), "illuminance", &json!({"point": [1.0, 1.0, 0.0]})).unwrap();
+}
