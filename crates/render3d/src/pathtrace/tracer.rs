@@ -24,7 +24,8 @@ use std::collections::BTreeMap;
 use wgpu::util::DeviceExt;
 
 /// Frame `photo` flag (kernel.wgsl `PHOTO_AOV_MEAN`): the guides hold sums over every sample, which
-/// `post::mean_guides` divides by the pixel's count. Set only for the learned denoiser.
+/// `post::mean_guides` divides by the pixel's count. Set for the learned denoiser, and for the filter
+/// when the scene has images: a pixel on the edge of a joint is then guided by both its colours.
 pub(super) const PHOTO_AOV_MEAN: u32 = 512;
 
 /// A path-traced still in progress.
@@ -272,7 +273,8 @@ impl PathTracer {
         if opts.adaptive {
             frame.photo[0] |= PHOTO_ADAPTIVE;
         }
-        if opts.denoise && opts.denoise_mode == cadcraft_doc::arch::DenoiseMode::Learned {
+        let filtered_images = opts.denoise_mode == cadcraft_doc::arch::DenoiseMode::Filter && gpu_scene.tex[3] > 0;
+        if opts.denoise && (opts.denoise_mode == cadcraft_doc::arch::DenoiseMode::Learned || filtered_images) {
             frame.photo[0] |= PHOTO_AOV_MEAN;
         }
         if let Some(f) = opts.furnace {
@@ -494,7 +496,7 @@ impl PathTracer {
         };
         let accum: Vec<[f32; 4]> = bytemuck::cast_slice(&accum_data).to_vec();
         let mut aov: Vec<[f32; 4]> = bytemuck::cast_slice(&aov_data).to_vec();
-        if self.opts.denoise && self.opts.denoise_mode == cadcraft_doc::arch::DenoiseMode::Learned {
+        if self.frame.photo[0] & PHOTO_AOV_MEAN != 0 {
             let counts: Vec<f32> = accum[..pixels].iter().map(|p| p[3]).collect();
             super::post::mean_guides(&mut aov, &counts);
         }
@@ -590,7 +592,13 @@ impl PathTracer {
             &accum,
             || {
                 let data = self.read_buffer(gpu, &self.aov, aov_bytes)?;
-                Ok(bytemuck::cast_slice::<u8, [f32; 4]>(&data).to_vec())
+                let mut aov = bytemuck::cast_slice::<u8, [f32; 4]>(&data).to_vec();
+                // `finish_linear` divides the learned denoiser's sums itself.
+                if self.frame.photo[0] & PHOTO_AOV_MEAN != 0 && self.opts.denoise_mode == cadcraft_doc::arch::DenoiseMode::Filter {
+                    let counts: Vec<f32> = accum.iter().take(aov.len() / 2).map(|p| p[3]).collect();
+                    super::post::mean_guides(&mut aov, &counts);
+                }
+                Ok(aov)
             },
             exposure,
             &mut stats,

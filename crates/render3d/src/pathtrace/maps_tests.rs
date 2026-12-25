@@ -133,6 +133,28 @@ fn a_checker_shows_its_two_colours_where_they_are() {
 }
 
 #[test]
+fn the_filter_is_guided_by_the_mean_colour_of_a_pixel() {
+    let run = |scene: &Scene3d, denoise: bool| {
+        let gpu = devices().into_iter().next()?;
+        let opts = PathOptions { spp: 8, bounces: 0, denoise, rt: false, ..PathOptions::default() };
+        let mut t = PathTracer::new(&gpu, scene, &above(3.0), &sunlit([0.0, 0.0, -1.0]), false, (SIZE, SIZE), &opts, None).unwrap();
+        while let PathStatus::Running { .. } = t.step(&gpu) {}
+        t.aov_snapshot(&gpu)
+    };
+    let centre = 2 * (SIZE as usize / 2 * SIZE as usize + SIZE as usize / 2);
+    let checked = scene(textured("c"), &[("c", checker(256))]);
+    let Some((sums, first)) = run(&checked, true).zip(run(&checked, false)) else { return };
+    // Without a filter the first sample's; with it the sum of all of them, so an edge has both colours.
+    let light = |p: &[f32; 4]| p[0] + p[1] + p[2];
+    assert!(sums.chunks(2).zip(first.chunks(2)).any(|(s, f)| (light(&s[0]) / 8.0 - light(&f[0])).abs() < 1e-3 && light(&f[0]) > 0.0));
+    assert!(sums.chunks(2).any(|s| s[0][0] > 0.8 && s[0][2] > 0.8), "a pixel with some of each");
+    // A plain scene keeps its guides.
+    let plain = scene(MaterialDef { roughness: 1.0, ..Default::default() }, &[]);
+    let (with, without) = (run(&plain, true).unwrap(), run(&plain, false).unwrap());
+    assert_eq!(with[centre], without[centre]);
+}
+
+#[test]
 fn a_far_checker_is_its_mean_and_gives_as_much_light() {
     let Some(gpu) = crate::gputest::shared_compute() else { return };
     // 1 cm squares seen from 4 m on 48 pixels: about seven squares to a pixel.
