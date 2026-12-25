@@ -312,6 +312,23 @@ fn a_small_budget_shrinks_the_images_and_says_so() {
     assert_eq!(mapped.gpu.materials[0].albedo, mean);
 }
 
+#[test]
+fn a_mirrored_picture_keeps_its_relief() {
+    let Some(gpu) = crate::gputest::shared_compute() else { return };
+    let light = |mirrored: bool, sun: f32| {
+        let def = MaterialDef { normal_texture: Some("n:normal".into()), base_color: [0.5; 4], roughness: 1.0, ..Default::default() };
+        let mut s = scene(def, &[("n:normal", image(512, |_, _| [218, 128, 218, 255]))]);
+        for uv in s.meshes[0].uvs.iter_mut().filter(|_| mirrored) {
+            uv[0] = -uv[0];
+        }
+        let shot = shoot(&gpu, &s, above(4.0), &sunlit([sun, 0.0, 0.8]), 2);
+        shot.light[shot.at([0.0; 3])][1]
+    };
+    // The map leans along +u, which a mirrored picture has on the other side.
+    assert!(light(false, 0.6) > 1.5 * light(false, -0.6));
+    assert!(light(true, -0.6) > 1.5 * light(true, 0.6), "{} {}", light(true, -0.6), light(true, 0.6));
+}
+
 /// A picture of four colours, seen from the front of a painted wall.
 #[test]
 fn a_painted_wall_shows_its_picture_the_right_way_round() {

@@ -235,9 +235,8 @@ fn pt_shading_normal(tri: u32, n: vec3<f32>, u: f32, v: f32) -> vec3<f32> {
     if (!(longest > 1.0e-12)) {
         return n;
     }
-    // The frame's own normal: the winding normal turned by the sign of the UV mapping.
-    let frame_n = select(-t.n, t.n, det > 0.0);
-    var mapped = tangent / longest * nt.x + bitangent / longest * nt.y + frame_n * nt.z;
+    // The relief stands toward the viewer whichever way the picture lies on the face.
+    var mapped = tangent / longest * nt.x + bitangent / longest * nt.y + n * nt.z;
     if (!(dot(mapped, mapped) > 1.0e-12)) {
         return n;
     }
