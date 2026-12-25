@@ -39,6 +39,25 @@ pub fn outer_footprint(model: &ArchModel, level: u32) -> Option<Footprint> {
     footprint_of(model, level, false)
 }
 
+/// The outer-face footprints of every building on `level`, the largest first (it is
+/// [`outer_footprint`]'s): detached buildings such as a garage or a pool house follow it.
+pub fn outer_footprints(model: &ArchModel, level: u32) -> Vec<Footprint> {
+    footprints_of(model, level, false)
+}
+
+/// The edges of every building's footprint on `level` under one roof, for looking up the edges of a
+/// wall; `outer` is the largest building's ring.
+pub fn level_footprint(model: &ArchModel, level: u32) -> Option<Footprint> {
+    let mut all = outer_footprints(model, level).into_iter();
+    let mut main = all.next()?;
+    main.edges.extend(all.flat_map(|fp| fp.edges));
+    Some(main)
+}
+
+/// The least floor a detached ring of outside walls needs to count as a building of its own, in
+/// square metres; a smaller one is a planter or a chimney.
+const MIN_BUILDING: f64 = 4.0;
+
 /// Whether `w` is an eave wall of `level`'s roof: a wall standing on the level, or one whose
 /// top is the level's ceiling. A wall spanning past the level is not.
 fn is_eave_wall(model: &ArchModel, w: &Wall, level: u32) -> bool {
@@ -50,14 +69,20 @@ fn is_eave_wall(model: &ArchModel, w: &Wall, level: u32) -> bool {
 
 /// The footprint ring of `level`; with `eaves` only walls that carry the level's roof count.
 fn footprint_of(model: &ArchModel, level: u32, eaves: bool) -> Option<Footprint> {
+    footprints_of(model, level, eaves).into_iter().next()
+}
+
+/// [`footprint_of`] for every building on the level, the largest first. Empty when the largest has
+/// no valid ring; a smaller one without one is left out.
+fn footprints_of(model: &ArchModel, level: u32, eaves: bool) -> Vec<Footprint> {
     // A curved wall goes round the footprint as its facets, all of them that wall's edges.
     if crate::flat::has_curves(model) {
         let flat = crate::flat::flatten(model);
-        let mut fp = footprint_of(&flat.model, level, eaves)?;
-        for e in &mut fp.edges {
+        let mut fps = footprints_of(&flat.model, level, eaves);
+        for e in fps.iter_mut().flat_map(|fp| &mut fp.edges) {
             e.wall = flat.wall_of(e.wall);
         }
-        return Some(fp);
+        return fps;
     }
     let on = |w: &Wall| if eaves { is_eave_wall(model, w, level) } else { crate::room::wall_on_level(model, w, level) };
     // 1. Exterior, non-divider walls on the level.
@@ -80,7 +105,7 @@ fn footprint_of(model: &ArchModel, level: u32, eaves: bool) -> Option<Footprint>
     let covered_ids: Vec<ArchId> = all.iter().filter(|w| all.iter().any(|o| o.id != w.id && covered(w, o))).map(|w| w.id).collect();
     candidates.retain(|w| !covered_ids.contains(&w.id));
     if candidates.len() < 3 {
-        return None;
+        return Vec::new();
     }
 
     // 2. Centre-line graph: give each connected building its own centroid (centre of its bounds).
@@ -165,12 +190,12 @@ fn footprint_of(model: &ArchModel, level: u32, eaves: bool) -> Option<Footprint>
         edges.push(FootprintEdge { wall: wall.id, a, b });
     }
     if edges.len() < 3 {
-        return None;
+        return Vec::new();
     }
 
-    // 5. Candidate rings, one per connected component; keep the largest.
+    // 5. Candidate rings, one per connected component, the largest first.
     let origin = ring_origin(&edges);
-    let mut best: Option<(f64, Vec<FootprintEdge>)> = None;
+    let mut rings: Vec<(f64, Vec<FootprintEdge>)> = Vec::new();
     for group in components(&edges, origin) {
         let mut group_edges: Vec<FootprintEdge> = group.iter().filter_map(|&i| edges.get(i).cloned()).collect();
         prune_spurs(&mut group_edges, origin);
@@ -183,25 +208,37 @@ fn footprint_of(model: &ArchModel, level: u32, eaves: bool) -> Option<Footprint>
         }
         let pts: Vec<Vec2> = ring.iter().map(|e| e.a).collect();
         let area = crate::poly::ring_area(&pts).abs();
-        if !area.is_finite() {
-            continue;
-        }
-        let better = match &best {
-            None => true,
-            Some((ba, br)) => area > *ba || (area == *ba && ring.len() > br.len()),
-        };
-        if better {
-            best = Some((area, ring));
+        if area.is_finite() {
+            rings.push((area, ring));
         }
     }
-    let (_, mut ring) = match best {
-        Some(b) => b,
+    rings.sort_by(|(a, r), (b, q)| b.total_cmp(a).then(q.len().cmp(&r.len())));
+    let mut rings = rings.into_iter();
+    let main = match rings.next() {
+        Some((_, ring)) => ring,
         // Overlapping or T-joined walls leave no clean cycle: join the edge starts in angular
         // order instead (the ring is still checked for simplicity below).
-        None => (0.0, angular_ring(&edges)?),
+        None => match angular_ring(&edges) {
+            Some(ring) => ring,
+            None => return Vec::new(),
+        },
     };
+    let Some(main) = valid_footprint(main, &candidates) else { return Vec::new() };
+    let mut found = vec![main];
+    for (_, ring) in rings.filter(|(area, _)| *area >= MIN_BUILDING) {
+        let Some(fp) = valid_footprint(ring, &candidates) else { continue };
+        // A ring inside another is its courtyard, not a building beside it.
+        let apart = |o: &Footprint| !fp.outer.iter().any(|p| ring_contains(&o.outer, *p)) && !o.outer.iter().any(|p| ring_contains(&fp.outer, *p));
+        if found.iter().all(apart) {
+            found.push(fp);
+        }
+    }
+    found
+}
 
-    // 6. Validate the ring.
+/// `ring` as a footprint when it is simple, bounded and no candidate wall runs through it;
+/// counter-clockwise.
+fn valid_footprint(mut ring: Vec<FootprintEdge>, candidates: &[&Wall]) -> Option<Footprint> {
     let raw: Vec<Vec2> = ring.iter().map(|e| e.a).collect();
     if raw.len() > 256 || raw.iter().any(|p| !p.is_finite()) || !crate::poly::is_simple(&raw) {
         return None;
@@ -213,7 +250,7 @@ fn footprint_of(model: &ArchModel, level: u32, eaves: bool) -> Option<Footprint>
         return None;
     }
 
-    // 7. Orient CCW, reversing the edge list to match.
+    // Orient CCW, reversing the edge list to match.
     let outer = crate::poly::ensure_ccw(&raw);
     if crate::poly::ring_area(&raw) < 0.0 {
         ring.reverse();
@@ -774,6 +811,11 @@ pub fn roof_geometry(model: &ArchModel, level: u32, roof: &Roof) -> Result<RoofG
             return Err(RoofError::BadFootprint);
         }
     };
+    geometry_over(model, level, roof, fp)
+}
+
+/// [`roof_geometry`] over one building's footprint.
+fn geometry_over(model: &ArchModel, level: u32, roof: &Roof, fp: Footprint) -> Result<RoofGeom, RoofError> {
     // Points clicked on screen carry noise far below a micron, which leaves walls that should be
     // in line or parallel a hair off: the skeleton of such an outline can fail its checks. The
     // outline is then taken on a grid too fine to see.
@@ -798,18 +840,8 @@ pub fn roof_geometry(model: &ArchModel, level: u32, roof: &Roof) -> Result<RoofG
     Ok(RoofGeom { skel, fp, slopes, eave_z })
 }
 
-/// Build a complete [`Roof`] for `level` from `model` and the seed `roof`.
-///
-/// Never returns a partial roof: on any failure it returns the corresponding
-/// [`RoofError`] and the caller keeps the previous roof. The plane `edges` are left
-/// empty (a later segment classifies them).
-pub fn build_roof(model: &ArchModel, level: u32, roof: &Roof) -> Result<Roof, RoofError> {
-    // A roof parameter that is not a finite number would leak a non-finite plane into
-    // the model, so reject it up front.
-    if !roof.pitch_rise.is_finite() || !roof.pitch_run.is_finite() || !roof.overhang.is_finite() || !roof.thickness.is_finite() {
-        return Err(RoofError::Degenerate);
-    }
-    let geom = roof_geometry(model, level, roof)?;
+/// The roof planes over one building.
+fn planes_over(geom: &RoofGeom, roof: &Roof) -> Result<Vec<RoofPlane>, RoofError> {
     let skel = &geom.skel;
     let fp = &geom.fp;
     let slopes = &geom.slopes;
@@ -865,6 +897,23 @@ pub fn build_roof(model: &ArchModel, level: u32, roof: &Roof) -> Result<Roof, Ro
         });
     }
 
+    Ok(planes)
+}
+
+/// Build a complete [`Roof`] for `level` from `model` and the seed `roof`: the planes over its
+/// largest building, then those over the buildings detached from it.
+///
+/// Never returns a partial roof: on any failure it returns the corresponding
+/// [`RoofError`] and the caller keeps the previous roof. The plane `edges` are left
+/// empty (a later segment classifies them).
+pub fn build_roof(model: &ArchModel, level: u32, roof: &Roof) -> Result<Roof, RoofError> {
+    // A roof parameter that is not a finite number would leak a non-finite plane into
+    // the model, so reject it up front.
+    if !roof.pitch_rise.is_finite() || !roof.pitch_run.is_finite() || !roof.overhang.is_finite() || !roof.thickness.is_finite() {
+        return Err(RoofError::Degenerate);
+    }
+    let geom = roof_geometry(model, level, roof)?;
+    let mut planes = planes_over(&geom, roof)?;
     if planes.is_empty() {
         return Err(RoofError::Degenerate);
     }
@@ -872,7 +921,20 @@ pub fn build_roof(model: &ArchModel, level: u32, roof: &Roof) -> Result<Roof, Ro
         return Err(RoofError::TooComplex);
     }
 
-    let edges = crate::roofedge::roof_edges_geom(&geom);
+    let mut edges = crate::roofedge::roof_edges_geom(&geom);
+
+    // Detached buildings on the level, each under its own planes. One that cannot be roofed, or
+    // that would take the roof past its limit, is left open rather than costing the main house its
+    // roof.
+    for fp in footprints_of(model, level, true).into_iter().skip(1) {
+        let Ok(geom) = geometry_over(model, level, roof, fp) else { continue };
+        let Ok(more) = planes_over(&geom, roof) else { continue };
+        if planes.len() + more.len() > cadcraft_doc::MAX_ROOF_PLANES {
+            continue;
+        }
+        planes.extend(more);
+        edges.extend(crate::roofedge::roof_edges_geom(&geom));
+    }
 
     Ok(Roof {
         id: roof.id,
@@ -1391,6 +1453,38 @@ mod tests {
     }
 
     /// A fixture roof: no overhang, no thickness, default 6/12 pitch.
+    /// A closed ring of outside walls round (x0, y0)-(x1, y1).
+    fn house_at(m: &mut ArchModel, x0: f64, y0: f64, x1: f64, y1: f64) {
+        let c = [Vec2::new(x0, y0), Vec2::new(x1, y0), Vec2::new(x1, y1), Vec2::new(x0, y1)];
+        for i in 0..4 {
+            m.push_wall(Wall { start: c[i], end: c[(i + 1) % 4], thickness: 0.2, height: 2.7, exterior: true, ..Default::default() });
+        }
+    }
+
+    #[test]
+    fn detached_buildings_get_a_roof_each() {
+        let mut m = ArchModel::default();
+        house_at(&mut m, 0.0, 0.0, 12.0, 8.0);
+        let alone = build_roof(&m, 0, &test_roof()).unwrap();
+        house_at(&mut m, 20.0, 0.0, 26.0, 6.0); // a garage
+        house_at(&mut m, 40.0, 0.0, 41.0, 1.0); // a planter
+        house_at(&mut m, 5.0, 3.0, 8.0, 5.5); // rooms built as outside walls: a courtyard
+        let level = outer_footprints(&m, 0);
+        // The ring inside the house runs through it, so the house keeps the rule it had.
+        assert!(level.is_empty() || level.len() == 2, "{}", level.len());
+        m.walls.truncate(12);
+        assert_eq!(outer_footprints(&m, 0).len(), 2);
+        let both = build_roof(&m, 0, &test_roof()).unwrap();
+        assert_eq!(both.planes.len(), alone.planes.len() + 4);
+        assert_eq!(both.planes[..alone.planes.len()], alone.planes[..], "the house keeps its roof");
+        let over = |x: f64, y: f64| both.planes.iter().any(|p| ring_contains(&p.ring, Vec2::new(x, y)));
+        assert!(over(23.0, 2.9) && !over(16.0, 3.0) && !over(40.5, 0.4));
+        // A wall of the garage finds its own eave edge.
+        let garage = m.walls[4].id;
+        assert!(level_footprint(&m, 0).unwrap().edges.iter().any(|e| e.wall == garage));
+        assert!(outer_footprint(&m, 0).unwrap().edges.iter().all(|e| e.wall != garage));
+    }
+
     fn test_roof() -> Roof {
         Roof { overhang: 0.0, thickness: 0.0, ..Roof::default() }
     }
