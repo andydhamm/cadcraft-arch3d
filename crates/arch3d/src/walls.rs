@@ -421,7 +421,7 @@ pub fn roof_top_polyline(model: &ArchModel, wall: &Wall, base: f64, top: f64) ->
     if model.roofs.is_empty() {
         return None;
     }
-    roof_top_polyline_in(model, cadcraft_arch::roof::outer_footprint(model, wall.base_level).as_ref(), wall, base, top)
+    roof_top_polyline_in(model, cadcraft_arch::roof::level_footprint(model, wall.base_level).as_ref(), wall, base, top)
 }
 
 /// [`roof_top_polyline`] with the outer footprint of the wall's level already made (`fp`), so a

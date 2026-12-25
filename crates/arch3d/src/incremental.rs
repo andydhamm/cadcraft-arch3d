@@ -23,7 +23,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadcraft_arch::casework_layout::counter_runs;
 use cadcraft_arch::join::{WallShape, solve_joins};
-use cadcraft_arch::roof::{Footprint, outer_footprint};
+use cadcraft_arch::roof::{Footprint, level_footprint};
 use cadcraft_doc::arch::{
     Backsplash, Cabinet, CabinetKind, CabinetPart, Countertop, ElectricalDevice, Fixture, FoundationKind, Furnishing, FurnishingHost, Level,
     LightFixture, MoldingLine, Opening, OpeningTop, Paint, Plant, PlantSpecies, Railing, Roof, Room, RoomType, SLAB_THICKNESS, Side, Stair, Surface,
@@ -732,7 +732,7 @@ impl Sections {
                             let on_level: Vec<Wall> = model.walls.iter().filter(|w| w.base_level == level).cloned().collect();
                             match old_footprints.remove(&level) {
                                 Some((walls, fp)) if walls == on_level => (walls, fp),
-                                _ => (on_level, outer_footprint(model, level)),
+                                _ => (on_level, level_footprint(model, level)),
                             }
                         });
                         input.roof_top = roof_top_polyline_in(model, fp.as_ref(), wall, base, top);
