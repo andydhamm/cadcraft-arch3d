@@ -12,7 +12,7 @@ use crate::molding_runs::wall_z_span;
 const RELIEF: f64 = 0.005;
 /// Thickness of the skin behind the panels, which shows in the joints and the tie holes (m).
 pub const SKIN: f64 = 0.002;
-/// Most plates on one wall.
+/// Most plates, and most tie holes, on one face of a wall. A larger wall has larger panels.
 const MOST: usize = 4000;
 
 /// One plate on a face: a rectangle with round holes, between two depths out of the wall.
@@ -124,6 +124,7 @@ pub fn cast_wall(model: &ArchModel, w: &Wall, shape: &WallShape) -> Option<CastW
     let dir = (w.end - w.start).normalized();
     let mut out = CastWall { material: c.material.clone(), ..Default::default() };
     let depth = SKIN + c.depth;
+    let mut steps = Vec::new();
     let plain = |face: Face, wide: f64| CastSide { face, plates: vec![Plate::new(Patch::new(0.0, wide, foot, top), (0.0, depth))], hole: 0.0 };
     for side in [Side::Right, Side::Left].into_iter().filter(|s| cast_on(w, *s).is_some()) {
         let Some((lo, hi)) = reach(w, shape, side) else { continue };
@@ -140,15 +141,14 @@ pub fn cast_wall(model: &ArchModel, w: &Wall, shape: &WallShape) -> Option<CastW
             let (near, far) = (n.wall.thickness / 2.0 + n.depth, w.thickness / 2.0 + depth);
             if (n.angle - std::f64::consts::PI).abs() < 0.1 && n.wall.thickness < w.thickness - 1e-6 && far > near {
                 face.mitre[slot] = 0.0;
-                out.sides.push(plain(Face { a: p + out_of * near, b: p + out_of * far, out: back, ..Default::default() }, far - near));
+                steps.push(plain(Face { a: p + out_of * near, b: p + out_of * far, out: back, ..Default::default() }, far - near));
             }
         }
         let holes = openings_on(model, w, side, face.a, dir);
         let plates = plates(c, w.id, Patch::new(0.0, hi - lo, foot, top), &holes);
         out.sides.push(CastSide { face, plates, hole: c.tie_diameter / 2.0 });
     }
-    // The two faces come first.
-    out.sides.sort_by_key(|s| s.face.len() < w.thickness);
+    out.sides.extend(steps);
     // A free end is cast like the faces, across both skins.
     let skin = |side: Side| if cast_on(w, side).is_some() { depth } else { 0.0 };
     for (end, back) in [(w.start, -dir), (w.end, dir)] {
@@ -177,11 +177,34 @@ fn mark(id: ArchId, n: usize) -> f64 {
 
 /// `from`..`to` cut into even lengths near `size`.
 fn even(from: f64, to: f64, size: f64) -> Vec<(f64, f64)> {
-    let n = ((to - from) / size).round().clamp(1.0, 500.0);
+    let n = ((to - from) / size).round().clamp(1.0, MOST as f64);
     (0..n as usize).map(|k| (from + (to - from) * k as f64 / n, from + (to - from) * (k as f64 + 1.0) / n)).collect()
 }
 
+/// `c` with its panels, form boards and ties far enough apart for a face of `long` by `high` to stay within
+/// the limit.
+fn sized(c: &CastFace, long: f64, high: f64) -> CastFace {
+    let mut c = c.clone();
+    let count = |of: f64, size: f64| (of / size).round().max(1.0);
+    let strips = |c: &CastFace| count(high, c.panel_height) + if c.form == CastForm::Boards { count(high, c.board) } else { 0.0 };
+    while count(long, c.panel_width) * strips(&c) > MOST as f64 * 0.9 {
+        (c.panel_width, c.panel_height, c.board) = (c.panel_width * 1.25, c.panel_height * 1.25, c.board * 1.25);
+    }
+    let ties = |c: &CastFace| {
+        let (cols, rows) = (count(long, c.panel_width), count(high, c.panel_height));
+        cols * count(long / cols, c.tie_spacing) * rows * count(high / rows, c.tie_spacing)
+    };
+    while c.tie_spacing > 0.0 && ties(&c) > MOST as f64 {
+        c.tie_spacing *= 1.25;
+        if c.tie_spacing > long.max(high) {
+            c.tie_spacing = 0.0;
+        }
+    }
+    c
+}
+
 fn plates(c: &CastFace, id: ArchId, whole: Patch, openings: &[Hole]) -> Vec<Plate> {
+    let c = &sized(c, whole.u1 - whole.u0, whole.z1 - whole.z0);
     // The skin covers the wall from edge to edge.
     let mut out = Plate::cut(whole, openings, (0.0, SKIN));
     let gap = c.joint / 2.0;
@@ -197,7 +220,7 @@ fn plates(c: &CastFace, id: ArchId, whole: Patch, openings: &[Hole]) -> Vec<Plat
             let ties = if c.tie_spacing > 0.0 { ties(c, (u0, u1), (z0, z1)) } else { Vec::new() };
             for (k, (b0, b1)) in boards.iter().enumerate() {
                 let strip = Patch::new(panel.u0, panel.u1, panel.z0.max(*b0), panel.z1.min(*b1));
-                if strip.z1 - strip.z0 < 1e-3 || out.len() > MOST {
+                if strip.z1 - strip.z0 < 1e-3 {
                     continue;
                 }
                 let thick = c.depth - if c.form == CastForm::Boards { RELIEF.min(c.depth / 2.0) * mark(id, k) } else { 0.0 };
@@ -355,6 +378,24 @@ mod tests {
                 assert!(s.face.out.near(Vec2::new(-1.0, 0.0), 1e-9) && (s.face.len() - 0.1).abs() < 1e-9 && (s.face.a.x - 4.8).abs() < 1e-9);
             }
             assert_eq!(cast(&m, 0).sides.len(), 3);
+        }
+    }
+
+    #[test]
+    fn a_wall_of_any_size_has_no_more_plates_than_the_limit() {
+        for (len, height) in [(300.0, 300.0), (3000.0, 9.0), (3000.0, 3000.0)] {
+            let mut m = wall(CastForm::Boards);
+            m.walls[0].end.x = len;
+            m.walls[0].height = height;
+            m.walls[0].cast.as_mut().expect("cast").tie_spacing = 0.3;
+            let c = cast(&m, 0);
+            let plates: usize = c.sides.iter().map(|s| s.plates.len()).sum();
+            let ties: usize = c.sides.iter().flat_map(|s| &s.plates).map(|p| p.holes.len()).sum();
+            assert!(plates > 100 && plates <= 2 * MOST && ties <= 2 * MOST, "{len} x {height}: {plates} plates, {ties} ties");
+            // The panels still cover the whole face.
+            let area = |p: &Plate| (p.patch.u1 - p.patch.u0) * (p.patch.z1 - p.patch.z0);
+            let covered: f64 = c.sides[0].plates.iter().filter(|p| p.depth.0 > 0.0).map(area).sum();
+            assert!(covered > 0.98 * len * height, "{covered}");
         }
     }
 }
