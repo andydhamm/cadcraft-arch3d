@@ -1,9 +1,10 @@
 //! `post`, `beam`, their `.edit` and `.delete`, and the `posts` and `beams` rows of `arch.inspect`.
 
 use cadcraft_doc::EntityKind;
+use cadcraft_doc::arch::curve::OvalArc;
 use cadcraft_doc::arch::{
-    ArchId, ArchModel, BEAM_LAYER, Beam, MAX_BEAMS, MAX_POSTS, OvalArc, POST_LAYER, Post, PostShape, beam_handle, beam_label, handle_json,
-    post_handle, post_label,
+    ArchId, ArchModel, BEAM_LAYER, Beam, MAX_BEAMS, MAX_POSTS, POST_LAYER, Post, PostShape, beam_handle, beam_label, handle_json, post_handle,
+    post_label,
 };
 use cadcraft_geom::Vec2;
 use serde_json::{Map, Value, json};

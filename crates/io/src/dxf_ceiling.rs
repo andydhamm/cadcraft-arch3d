@@ -236,7 +236,7 @@ mod framing_tests {
             ..Default::default()
         });
         d.arch.push_beam(Beam { start: Vec2::new(1.0, 2.0), end: Vec2::new(4.0, 2.0), bottom: Some(2.2), ..Default::default() });
-        let arc = cadcraft_doc::arch::OvalArc::through(Vec2::ZERO, Vec2::new(1.0, 1.0), Vec2::new(2.0, 0.0)).and_then(|a| a.to_curve());
+        let arc = cadcraft_doc::arch::curve::OvalArc::through(Vec2::ZERO, Vec2::new(1.0, 1.0), Vec2::new(2.0, 0.0)).and_then(|a| a.to_curve());
         d.arch.push_beam(Beam { start: Vec2::ZERO, end: Vec2::new(2.0, 0.0), curve: arc, ..Default::default() });
         let text = crate::write_dxf(&d);
         let back = crate::read_dxf(text.as_bytes()).unwrap();
