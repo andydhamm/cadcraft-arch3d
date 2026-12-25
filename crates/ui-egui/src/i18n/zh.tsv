@@ -1912,6 +1912,9 @@ menu	View	视图
 	Pick a wall	选取一面墙
 	Pick the next wall	选取下一面墙
 	Pick the next door or window	选取下一个门或窗
+	Pick a window, or press Enter for every window	选取窗，或按 Enter 应用于所有窗
+	Pick the next window	选取下一个窗
+	Pick a point inside the area to put back	在要恢复饰面的部分内选取一点
 	Pick a point inside the next room	在下一个房间内选取一点
 	Pick the first corner of the part to show without its finish	选取要去除饰面显示部分的第一个角点
 	Specify the next corner	指定下一个角点

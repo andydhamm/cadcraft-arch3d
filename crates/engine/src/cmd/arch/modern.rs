@@ -193,7 +193,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("opening.frame", "Window Frame", run_frame)
             .menu(&["Architecture", "Walls", "Trim and Panelling", "Window Frame"])
             .params("{openings?: all (every window) | [ids], style?: none | metal, width?: m, depth?: m, material?: key | null}")
-            .interactive(|_| tool("opening.frame", Pick::Opening, &["None", "Metal"], "Metal")),
+            .interactive(|_| tool("opening.frame", Pick::Window, &["None", "Metal"], "Metal")),
         CommandSpec::new("canopy", "Canopy", run_canopy)
             .menu(&["Architecture", "Walls", "Posts and Beams", "Canopy"])
             .params(
@@ -293,5 +293,24 @@ mod tests {
             s.execute("wall.cast", &json!({ "sides": "right" })).unwrap();
             assert!(arch(&s).walls.iter().all(|w| w.cast.as_ref().is_some_and(|c| c.sides == OpeningSides::RIGHT)));
         }
+    }
+
+    #[test]
+    fn the_window_frame_tool_asks_for_windows_and_takes_no_door() {
+        let mut s = house();
+        s.execute("door", &json!({ "wall": "w2", "offset": 4.0 })).unwrap();
+        s.start("opening.frame").unwrap();
+        assert_eq!(s.current_prompt().unwrap().message, "Pick a window, or press Enter for every window");
+        s.input(Input::Point(Vec2::new(4.0, 6.0))).unwrap();
+        assert!(arch(&s).openings.iter().all(|o| o.frame_material.is_none()), "a door is passed over");
+        s.input(Input::Point(Vec2::new(4.0, 0.0))).unwrap();
+        assert_eq!(s.current_prompt().unwrap().message, "Pick the next window");
+        s.input(Input::Enter).unwrap();
+        let framed = |s: &Session| arch(s).openings.iter().map(|o| o.frame_material.is_some()).collect::<Vec<_>>();
+        assert_eq!(framed(&s), [true, false]);
+        s.execute("undo", &json!({})).unwrap();
+        s.start("opening.frame").unwrap();
+        s.input(Input::Enter).unwrap();
+        assert_eq!(framed(&s), [true, false]);
     }
 }

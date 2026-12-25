@@ -448,6 +448,8 @@ pub(super) enum Pick {
     /// One wall, passed as `wall`; there is no "all".
     OneWall,
     Opening,
+    /// Windows only.
+    Window,
     Room,
 }
 
@@ -474,7 +476,8 @@ impl TrimM {
                 let near = model.walls.iter().filter(on).filter(|w| off(w) <= w.thickness / 2.0 + 0.1);
                 near.min_by(|a, b| off(a).total_cmp(&off(b))).map(|w| w.id)
             }
-            Pick::Opening => {
+            Pick::Opening | Pick::Window => {
+                let fits = |o: &&Opening| self.pick == Pick::Opening || o.kind == OpeningKind::Window;
                 let at = |o: &Opening| {
                     let w = model.walls.iter().filter(on).find(|w| w.id == o.host)?;
                     let d = p - (w.start + (w.end - w.start).normalized() * o.offset);
@@ -482,7 +485,7 @@ impl TrimM {
                     let across = d.cross((w.end - w.start).normalized()).abs();
                     (along <= o.width / 2.0 + 0.1 && across <= w.thickness / 2.0 + 0.3).then_some(d.len())
                 };
-                let near = model.openings.iter().filter_map(|o| Some((at(o)?, o.id)));
+                let near = model.openings.iter().filter(fits).filter_map(|o| Some((at(o)?, o.id)));
                 near.min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, id)| id)
             }
         }
@@ -492,7 +495,7 @@ impl TrimM {
         let (key, label): (&str, fn(ArchId) -> String) = match self.pick {
             Pick::Wall => ("walls", wall_label),
             Pick::OneWall => ("wall", wall_label),
-            Pick::Opening => ("openings", opening_label),
+            Pick::Opening | Pick::Window => ("openings", opening_label),
             Pick::Room => ("rooms", room_label),
         };
         let which = id.map_or_else(|| json!("all"), |id| json!([label(id)]));
@@ -517,6 +520,8 @@ impl Interactive for TrimM {
             (Pick::OneWall, 0) => "Pick a wall",
             (Pick::Wall | Pick::OneWall, _) => "Pick the next wall",
             (Pick::Opening, _) => "Pick the next door or window",
+            (Pick::Window, 0) => "Pick a window, or press Enter for every window",
+            (Pick::Window, _) => "Pick the next window",
             (Pick::Room, _) => "Pick a point inside the next room",
         };
         let prompt = Prompt::new(message, Accept::POINT);
@@ -557,7 +562,7 @@ impl Interactive for TrimM {
         let ring = match self.pick {
             Pick::Room => d.arch.rooms.iter().find(|r| r.id == id).map(|r| r.polygon.clone()),
             Pick::Wall | Pick::OneWall => d.arch.wall(id).and_then(cadcraft_arch::wall::wall_ring),
-            Pick::Opening => d.arch.openings.iter().find(|o| o.id == id).and_then(|o| {
+            Pick::Opening | Pick::Window => d.arch.openings.iter().find(|o| o.id == id).and_then(|o| {
                 let w = d.arch.wall(o.host)?;
                 let dir = (w.end - w.start).normalized();
                 let (c, a, b) = (w.start + dir * o.offset, dir * (o.width / 2.0), dir.perp() * (w.thickness / 2.0));
