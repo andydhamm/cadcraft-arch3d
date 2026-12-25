@@ -21,6 +21,7 @@ pub mod foundation;
 pub mod framing;
 pub mod furnishing;
 pub mod hardware;
+pub mod levels;
 pub mod light;
 pub mod look;
 pub mod material_spec;
@@ -45,6 +46,7 @@ pub use foundation::*;
 pub use framing::*;
 pub use furnishing::*;
 pub use hardware::*;
+pub use levels::*;
 pub use light::*;
 pub use look::*;
 pub use material_spec::*;
@@ -2555,100 +2557,6 @@ impl ArchModel {
     /// Look up a level by index.
     pub fn level(&self, index: u32) -> Option<&Level> {
         self.levels.iter().find(|l| l.index == index)
-    }
-
-    /// Add one to every reference to a level whose index is `first` or higher: each level's own
-    /// `index` and every object, view, sheet and camera that names a level. Call it before a new
-    /// level is inserted at `first`, so everything stays on the level it was on.
-    pub fn shift_level_refs_from(&mut self, first: u32) {
-        fn bump(i: &mut u32, first: u32) {
-            if *i >= first {
-                *i = i.saturating_add(1);
-            }
-        }
-        fn bump_opt(i: &mut Option<u32>, first: u32) {
-            if let Some(i) = i {
-                bump(i, first);
-            }
-        }
-        for l in &mut self.levels {
-            bump(&mut l.index, first);
-        }
-        for w in &mut self.walls {
-            bump(&mut w.base_level, first);
-            bump_opt(&mut w.top_level, first);
-        }
-        for r in &mut self.rooms {
-            bump(&mut r.level, first);
-        }
-        for r in &mut self.roofs {
-            bump(&mut r.level, first);
-        }
-        for st in &mut self.stairs {
-            bump(&mut st.from_level, first);
-            bump(&mut st.to_level, first);
-        }
-        for r in &mut self.railings {
-            bump(&mut r.level, first);
-        }
-        for c in &mut self.cameras {
-            bump_opt(&mut c.level, first);
-        }
-        for a in &mut self.auto_dims {
-            bump(&mut a.level, first);
-        }
-        bump_opt(&mut self.plan_level, first);
-        for v in &mut self.plan_views {
-            bump_opt(&mut v.level, first);
-            if let Some(reference) = &mut v.reference {
-                bump(&mut reference.level, first);
-            }
-        }
-        for v in &mut self.views {
-            bump_opt(&mut v.level, first);
-        }
-        for l in &mut self.lights {
-            bump(&mut l.level, first);
-        }
-        for e in &mut self.electrical {
-            bump(&mut e.level, first);
-        }
-        for c in &mut self.cabinets {
-            bump(&mut c.level, first);
-        }
-        for f in &mut self.fixtures {
-            bump(&mut f.level, first);
-        }
-        for f in &mut self.furnishings {
-            bump(&mut f.level, first);
-        }
-        for t in &mut self.trays {
-            bump(&mut t.level, first);
-        }
-        for t in &mut self.soffits {
-            bump(&mut t.level, first);
-        }
-        for f in &mut self.foundations {
-            bump(&mut f.level, first);
-        }
-        for p in &mut self.posts {
-            bump(&mut p.level, first);
-        }
-        for b in &mut self.beams {
-            bump(&mut b.level, first);
-        }
-        for c in &mut self.countertops {
-            bump(&mut c.level, first);
-        }
-        for b in &mut self.backsplashes {
-            bump(&mut b.level, first);
-        }
-        for m in &mut self.molding_lines {
-            bump(&mut m.level, first);
-        }
-        for sc in &mut self.schedules {
-            bump_opt(&mut sc.level, first);
-        }
     }
 
     /// Add a room and return its new id.

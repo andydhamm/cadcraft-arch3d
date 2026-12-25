@@ -562,7 +562,7 @@ fn reactivate(d: &mut Drawing, was_active: bool) {
     }
 }
 
-fn run_delete(s: &mut Session, p: &Value) -> Result<Value> {
+pub(super) fn run_delete(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "planview.delete";
     let m = object(CMD, "", p, &["name"])?;
     let name = required_name(CMD, m, "name")?;

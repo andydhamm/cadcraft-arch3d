@@ -35,6 +35,7 @@ menu or tool set in the desktop app, from the app's command line, from `cadcraft
 |---|---|---|
 | `level` | Level |  |
 | `level.edit` | Edit Level |  |
+| `level.delete` | Delete Level |  |
 | `level.show` | Show Level |  |
 | `moldingline` | Molding Line |  |
 | `moldingline.delete` | Delete Molding Line |  |

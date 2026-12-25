@@ -371,7 +371,7 @@ fn reply(doc: &Drawing, level: u32) -> Value {
     json!({ "level": level, "rows": list, "dimensions": count })
 }
 
-fn run_dimauto(s: &mut Session, p: &Value) -> Result<Value> {
+pub(super) fn run_dimauto(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "dimauto";
     if s.doc()?.arch.levels.is_empty() {
         return Err(bad(cmd, "`level`: no such level"));
