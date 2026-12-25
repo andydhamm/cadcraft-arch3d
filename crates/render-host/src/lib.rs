@@ -630,6 +630,7 @@ fn illuminance_one(req: &IlluminanceRequest) -> Result<Value, String> {
 /// Pixel `x` spans `[x, x + 1)` in `project_point`'s coordinates, and the visibility ray goes
 /// through `p`'s exact projection: a ray through a pixel's corner misses `p` by centimetres
 /// where the surface is seen at a grazing angle.
+#[allow(clippy::too_many_arguments)]
 fn sample(scene: &Scene3d, bvh: &Bvh, filter: &ViewFilter, camera: &Camera, lens: &LensView, size: (u32, u32), rgba: &[u8], p: [f64; 3]) -> Value {
     let pixel = project_point_lens(camera, lens, size, p).and_then(|px| {
         let (x, y) = (px[0].floor(), px[1].floor());

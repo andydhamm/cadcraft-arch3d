@@ -883,7 +883,7 @@ mod tests {
     fn stride_covers_the_pbr_block() {
         for align in [1u64, 16, 64, 256] {
             let stride = stride_for(align);
-            assert!(stride >= PBR_SIZE && stride >= UNIFORM_SIZE, "align {align}: {stride}");
+            assert!(stride >= PBR_SIZE.max(UNIFORM_SIZE), "align {align}: {stride}");
             assert_eq!(stride % align, 0);
         }
         assert_eq!(stride_for(64), 128);

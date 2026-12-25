@@ -1032,7 +1032,7 @@ mod tests {
         let r = s.execute("build3d", &json!({})).unwrap();
         assert_eq!(r["stairs"].as_u64(), Some(1), "expected 1 stair");
         // Railings count should be non-negative
-        assert!(r["railings"].as_u64().unwrap_or(0) >= 0, "railings count should be non-negative");
+        assert_eq!(r["railings"].as_u64(), Some(0), "a stair added to the model by hand has no railings");
     }
 
     /// An empty scene must report zero stairs, railings, and decks.

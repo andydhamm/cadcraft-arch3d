@@ -129,6 +129,7 @@ pub struct LitFrame {
 impl LitFrame {
     /// Upload the two uniforms and bind them with the sun map (`None`: a 1×1 placeholder) and the
     /// fixture atlas view.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         device: &wgpu::Device,
         layout: &wgpu::BindGroupLayout,

@@ -73,6 +73,7 @@ fn srgb_u8(v: f32) -> u8 {
 /// denoiser needs them. Sets `stats.denoised`, `denoiser`, `denoise_fallback` and `denoise_seconds`.
 /// `Err` carries a message for a failed render. A learned request that cannot run falls back to
 /// the filter and says why in `stats.denoise_fallback`.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn finish_linear(
     gpu: &super::device::ComputeGpu,
     opts: &PathOptions,

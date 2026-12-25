@@ -1180,6 +1180,6 @@ mod tests {
         let rgba = vec![200u8; 64];
         let out = downsample(&rgba, 4, (2, 2), 0).expect("a zero scale still answers");
         assert_eq!(out.len(), 2 * 2 * 4);
-        assert!(out.iter().all(|&c| c <= 255), "{out:?}");
+        assert!(out.iter().all(|&c| c == 0), "nothing was sampled: {out:?}");
     }
 }

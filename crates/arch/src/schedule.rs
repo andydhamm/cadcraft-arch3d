@@ -1157,12 +1157,14 @@ mod tests {
         assert_eq!(material_name(""), "");
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn opening_with_id(model: &mut ArchModel, id: u32, host: u32, width: f64, height: f64, sill: f64, kind: OpeningKind, style: &str) -> ArchId {
         let id = ArchId(id);
         model.openings.push(Opening { id, host: ArchId(host), width, height, sill, kind, style: style.to_string(), ..Opening::default() });
         id
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn cabinet_with_id(
         model: &mut ArchModel,
         id: u32,

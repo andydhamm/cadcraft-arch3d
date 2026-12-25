@@ -488,7 +488,7 @@ mod tests {
         let thumb = display_image(&img, 16);
         assert!(thumb.width <= 16);
         assert!(thumb.height <= 16);
-        assert!(thumb.rgba.iter().all(|&v| v <= 255));
+        assert!(thumb.rgba.chunks_exact(4).all(|px| px[3] == 255));
         let rgb = thumb.rgba.chunks_exact(4).map(|px| [px[0], px[1], px[2]]).collect::<Vec<_>>();
         assert!(rgb.iter().any(|px| px[0] != rgb[0][0] || px[1] != rgb[0][1] || px[2] != rgb[0][2]));
     }
@@ -551,7 +551,7 @@ mod tests {
         for base in [0.3, 0.5, 1.0, 1.6, 3.0, 6.0, 13.0] {
             let enc = encode_linear_to_rgbe([base, base * 0.6, base * 0.25]);
             let largest = [enc[0], enc[1], enc[2]].iter().copied().max().unwrap();
-            assert!(largest >= 128 && largest <= 255, "largest channel {largest} for base {base} out of band");
+            assert!(largest >= 128, "largest channel {largest} for base {base} out of band");
         }
     }
 

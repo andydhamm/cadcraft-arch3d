@@ -297,6 +297,7 @@ fn push_decorator_receptacles(mesh: &mut Mesh, center: Vec2, place: &cadcraft_ar
 ///
 /// The jacks stay inside the plate: the row spacing shrinks when there are so many of
 /// them that a 25 mm stack would run past the plate's top or bottom edge.
+#[allow(clippy::too_many_arguments)]
 fn build_port_features(
     mesh: &mut Mesh,
     gangs: u8,

@@ -356,8 +356,8 @@ mod tests {
     #[test]
     fn sky_is_rotationally_symmetric_around_sun_at_zenith() {
         let sun = [0.0, 0.0, 1.0];
-        let v1 = [0.7071, 0.0, 0.7071];
-        let v2 = [0.0, 0.7071, 0.7071];
+        let v1 = [std::f64::consts::FRAC_1_SQRT_2, 0.0, std::f64::consts::FRAC_1_SQRT_2];
+        let v2 = [0.0, std::f64::consts::FRAC_1_SQRT_2, std::f64::consts::FRAC_1_SQRT_2];
         let c1 = sky_radiance(v1, sun, 3.0);
         let c2 = sky_radiance(v2, sun, 3.0);
         for i in 0..3 {
@@ -444,7 +444,7 @@ mod tests {
         // Two different suns must give different illuminances;
         // the one-entry cache must not return the wrong value.
         let sun1 = [0.0, 0.0, 1.0]; // Zenith
-        let sun2 = [0.7071, 0.0, 0.7071]; // 45 degrees
+        let sun2 = [std::f64::consts::FRAC_1_SQRT_2, 0.0, std::f64::consts::FRAC_1_SQRT_2]; // 45 degrees
         let e1 = horizontal_illuminance(sun1, 1.0, 3.0);
         let e2 = horizontal_illuminance(sun2, 1.0, 3.0);
         assert_ne!(e1, e2, "different suns must give different illuminances");

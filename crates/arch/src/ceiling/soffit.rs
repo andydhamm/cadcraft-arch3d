@@ -471,6 +471,7 @@ mod tests {
         m
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn make_cabinet(
         id: u32,
         wall_id: u32,

@@ -116,6 +116,7 @@ impl ShadowAtlas {
     /// slots. `occluders` is [`occluder_key`] of the scene `meshes` were uploaded from; `far` is
     /// the far plane for every map (the caller passes the distance across the scene bounds).
     /// Lights no longer shadowed lose their slot; layers are reused.
+    #[allow(clippy::too_many_arguments)]
     pub fn update(
         &mut self,
         device: &wgpu::Device,

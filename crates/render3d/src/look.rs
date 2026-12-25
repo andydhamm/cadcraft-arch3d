@@ -272,7 +272,7 @@ mod tests {
             assert!(l.sun.is_none(), "{dir:?} must be night");
             assert!(!l.sun_shadow, "{dir:?} casts no shadow map");
         }
-        let up = lighting_for(&Look::default(), Some([0.5, -0.5, 0.7071]), 4);
+        let up = lighting_for(&Look::default(), Some([0.5, -0.5, std::f64::consts::FRAC_1_SQRT_2]), 4);
         assert!(up.sun.is_some() && up.sun_shadow, "a finite direction above the horizon is a sun");
     }
 

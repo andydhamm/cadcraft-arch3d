@@ -19,6 +19,13 @@ fn assert_probe(scene: &Scene3d, x: f64, y: f64, z: f64, expected_part: Option<&
     }
 }
 
+/// A stair that cannot be built leaves nothing behind: no count, no mesh, no number that is not finite.
+fn assert_no_stair(scene: &cadcraft_arch3d::Scene3d) {
+    assert_eq!(scene.stairs, 0);
+    assert!(!scene.meshes.iter().any(|m| m.material.starts_with("stair")));
+    assert!(scene.meshes.iter().flat_map(|m| &m.positions).flatten().all(|v| v.is_finite()));
+}
+
 #[test]
 fn golden_stair_geometry() {
     let mut model = ArchModel::default();
@@ -215,7 +222,7 @@ fn stair_with_nan_inputs() {
     // Should not panic with NaN inputs
     let scene = build(&model);
     // Scene should still be valid (may have 0 stairs if NaN causes rejection)
-    assert!(scene.stairs >= 0);
+    assert_no_stair(&scene);
 }
 
 #[test]
@@ -348,7 +355,7 @@ fn stair_with_zero_width() {
 
     // Zero-width stair should not panic; may produce no geometry
     let scene = build(&model);
-    assert!(scene.stairs >= 0);
+    assert_no_stair(&scene);
 }
 
 #[test]
@@ -375,7 +382,7 @@ fn stair_with_minimal_rise() {
     model.push_stair(stair);
 
     let scene = build(&model);
-    assert!(scene.stairs >= 0);
+    assert_eq!(scene.stairs, 1);
     // Riser height should be within IRC max
     assert!(riser_height <= 0.196 + TOL);
 }
@@ -426,7 +433,7 @@ fn stair_with_nan_rise() {
 
     // Should not panic with NaN rise
     let scene = build(&model);
-    assert!(scene.stairs >= 0);
+    assert_no_stair(&scene);
 }
 
 #[test]

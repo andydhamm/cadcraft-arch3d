@@ -359,8 +359,8 @@ mod tests {
 
     #[test]
     fn num_returns_zero_for_missing_or_non_finite() {
-        let c = json!({"value": 3.14});
-        assert_eq!(num(&c, "value"), 3.14);
+        let c = json!({"value": 3.25});
+        assert_eq!(num(&c, "value"), 3.25);
         assert_eq!(num(&c, "missing"), 0.0);
         assert_eq!(num(&json!({"value": null}), "value"), 0.0);
         assert_eq!(num(&json!({"value": "text"}), "value"), 0.0);
