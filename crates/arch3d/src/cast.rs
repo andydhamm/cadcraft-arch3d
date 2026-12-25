@@ -166,6 +166,21 @@ mod tests {
     }
 
     #[test]
+    fn a_parapet_on_a_cast_wall_is_concrete_too() {
+        let mut m = house(CastForm::Boards);
+        let shape = cadcraft_doc::arch::RoofShape {
+            style: cadcraft_doc::arch::RoofStyle::Flat,
+            parapet: Some(cadcraft_doc::arch::Parapet { height: 0.4, ..Default::default() }),
+            ..Default::default()
+        };
+        let roof = cadcraft_doc::arch::Roof { shape, overhang: 0.0, ..Default::default() };
+        m.roofs.push(cadcraft_arch::roof::build_roof(&m, 0, &roof).expect("a flat roof"));
+        let scene = Scene3d::build(&m);
+        let walls: Vec<&str> = scene.meshes.iter().map(|m| m.material.as_str()).filter(|n| n.starts_with("wall-roof")).collect();
+        assert!(!walls.is_empty() && walls.iter().all(|n| *n == "wall-roof:finish:concrete"), "{walls:?}");
+    }
+
+    #[test]
     fn the_cache_follows_a_new_form_and_a_bare_wall_beside() {
         let mut m = house(CastForm::Smooth);
         let mut cache = SceneCache::new(&m).0;

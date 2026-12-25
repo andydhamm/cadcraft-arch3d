@@ -43,7 +43,14 @@ impl Skin {
     /// The outside of `wall`.
     pub(crate) fn of_wall(model: &ArchModel, wall: Option<ArchId>) -> Skin {
         let Some(w) = wall.and_then(|id| model.wall(id)) else { return Skin::default() };
-        Skin::of(model, &Surface::WallSide { wall: w.id, side: Side::Right }, w.finish.filter(|f| f.for_walls()))
+        let surface = Surface::WallSide { wall: w.id, side: Side::Right };
+        // A cast wall goes on in its own concrete.
+        if let Some(cast) = w.cast.as_ref().filter(|c| c.sides.right) {
+            let material = cast.material.as_deref().and_then(MaterialRef::parse).unwrap_or(MaterialRef::Finish(Finish::Concrete));
+            let tile = paint::ref_def(model, &material).tile.map(f64::from);
+            return Skin { material: Some(material), tint: None, tile };
+        }
+        Skin::of(model, &surface, w.finish.filter(|f| f.for_walls()))
     }
 
     /// The covering of `roof`.
