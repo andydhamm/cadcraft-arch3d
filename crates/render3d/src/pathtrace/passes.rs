@@ -111,7 +111,7 @@ impl Passes {
     /// Trace tiles of a pass of `spp` samples a pixel for about [`STEP`] seconds, and wait for all of
     /// them. True when the pass is done; the next call then begins another.
     pub(super) fn run<C: Card>(&mut self, card: &mut C, spp: u32) -> Result<bool, String> {
-        let begun = card.now();
+        let mut begun = card.now();
         let mut ended = begun;
         let mut queued: VecDeque<(C::Mark, f64, ImageTile)> = VecDeque::new();
         loop {
@@ -124,6 +124,10 @@ impl Passes {
                 let now = card.now();
                 let pixels = u64::from(tile.size[0]) * u64::from(tile.size[1]);
                 self.traced += pixels;
+                if !self.warm {
+                    // The set-up the first tile pays for is not the step's.
+                    begun = now;
+                }
                 self.learn(pixels * u64::from(spp), now - sent.max(ended));
                 ended = now;
             }

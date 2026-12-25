@@ -842,7 +842,7 @@ impl PathTracer {
 
     /// The image so far (resolved, not denoised), for the pane while it refines.
     pub fn preview(&self, gpu: &ComputeGpu) -> Option<(u32, u32, Vec<u8>)> {
-        if self.spp_done == 0 {
+        if self.spp_done == 0 && self.passes.share() == 0.0 {
             return None;
         }
         let rgba = self.resolve(gpu)?;
