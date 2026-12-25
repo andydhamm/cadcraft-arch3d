@@ -431,26 +431,10 @@ pub(crate) fn roof_meshes_with(roof: &Roof, eave_z: f64, wall: &Skin, cuts: &[Bu
             }
             continue;
         }
-        if plane.part == PlanePart::Deck || !has_eave(plane) {
-            continue;
-        }
-
         // Rafter tails show under an open eave.
-        if roof.trim.tails > 0.0 {
-            continue;
-        }
-
-        if roof.fascia {
-            let fd = if plane.fascia_depth > 0.0 { plane.fascia_depth } else { 0.1 };
-            if let Some(m) = fascia_mesh(plane, ez, fd, roof.id) {
-                meshes.push(m);
-            }
-        }
-
-        if roof.soffit {
-            let sd = if plane.soffit_depth > 0.0 { plane.soffit_depth } else { 0.1 };
-            if let Some(m) = soffit_mesh(plane, ez, sd, roof.id) {
-                meshes.push(m);
+        if plane.part != PlanePart::Deck && !(roof.trim.tails > 0.0) {
+            for eave in eaves(plane) {
+                meshes.extend(boards(roof, &eave, ez));
             }
         }
     }
@@ -473,14 +457,22 @@ fn cut_plane(plane: &RoofPlane, eave_z: f64, id: ArchId, cuts: &[&Built]) -> Opt
     Some(mesh)
 }
 
-/// Whether the plane's own outline still reaches its base edge: the small slope of a half hip starts
-/// above the middle of it.
-fn has_eave(plane: &RoofPlane) -> bool {
-    if plane.part != PlanePart::Skirt {
-        return true;
+/// `plane` once for every stretch of eave it has, with that stretch as its base edge. A plain slope has its whole
+/// base edge.
+pub(crate) fn eaves(plane: &RoofPlane) -> Vec<RoofPlane> {
+    if !matches!(plane.part, PlanePart::Skirt | PlanePart::Shed) {
+        return vec![plane.clone()];
     }
-    let ends = [(plane.base_edge[0], plane.base_edge[1]), (plane.base_edge[2], plane.base_edge[3])];
-    ends.iter().all(|(x, y)| plane.ring.iter().any(|p| p.near(Vec2::new(*x, *y), 1e-6)))
+    let stretches = cadcraft_arch::roof_parts::eave_stretches(plane);
+    stretches.into_iter().map(|base_edge| RoofPlane { base_edge, ..plane.clone() }).collect()
+}
+
+/// The fascia and the soffit along the base edge of `plane`.
+fn boards(roof: &Roof, plane: &RoofPlane, eave_z: f64) -> Vec<Mesh> {
+    let depth = |d: f64| if d > 0.0 { d } else { 0.1 };
+    let fascia = roof.fascia.then(|| fascia_mesh(plane, eave_z, depth(plane.fascia_depth), roof.id)).flatten();
+    let soffit = roof.soffit.then(|| soffit_mesh(plane, eave_z, depth(plane.soffit_depth), roof.id)).flatten();
+    fascia.into_iter().chain(soffit).collect()
 }
 
 /// A curved plane under the roof's covering: its own shading and its texture run stay.

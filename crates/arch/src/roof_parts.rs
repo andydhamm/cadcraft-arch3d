@@ -120,6 +120,16 @@ pub fn part_where(ring: &[Vec2], side: impl Fn(Vec2) -> f64) -> Vec<Vec<Vec2>> {
     out
 }
 
+/// The stretches of a plane's base edge its outline lies on, each running with the slope on its left. A slope over
+/// a plan with a corner cut out can have several, or none.
+pub fn eave_stretches(plane: &RoofPlane) -> Vec<[f64; 4]> {
+    let [x0, y0, x1, y1] = plane.base_edge;
+    let base = [Vec2::new(x0, y0), Vec2::new(x1, y1)];
+    let dir = base[1] - base[0];
+    let on = crate::roof_shape::shared(&base, &plane.ring).filter(|(p, q)| (*q - *p).dot(dir) > 0.0);
+    on.map(|(p, q)| [p.x, p.y, q.x, q.y]).collect()
+}
+
 /// `model` with every plane that has a profile in straight strips; borrowed when there is none.
 pub fn straight(model: &ArchModel) -> Cow<'_, ArchModel> {
     if !model.roofs.iter().any(|r| r.planes.iter().any(|p| p.profile.is_some())) {

@@ -87,15 +87,14 @@ fn single_plane(ring: &[Vec2], a: Vec2, b: Vec2, slope: f64) -> Option<RoofPlane
     if !lowest.is_finite() {
         return None;
     }
-    // The eave is that edge where it lies on the line, else the line past the whole ring.
-    let (from, to) = if lowest > -NEAR {
-        (0.0, a.dist(b))
-    } else {
-        let along = ring.iter().map(|p| (*p - a).dot(dir));
-        along.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), u| (lo.min(u), hi.max(u)))
-    };
     let base = a + up * lowest.min(0.0);
-    let (p, q) = (base + dir * from, base + dir * to);
+    let along = ring.iter().map(|p| (*p - base).dot(dir));
+    let (from, to) = along.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), u| (lo.min(u), hi.max(u)));
+    let line = [base + dir * from, base + dir * to];
+    // The eave runs from the first to the last of the outline that lies on that line; a corner alone has none.
+    let on = shared(&line, ring).flat_map(|(p, q)| [(p - base).dot(dir), (q - base).dot(dir)]);
+    let (first, last) = on.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), u| (lo.min(u), hi.max(u)));
+    let [p, q] = if first < last { [base + dir * first, base + dir * last] } else { line };
     Some(RoofPlane {
         ring: ring.to_vec(),
         slope,
