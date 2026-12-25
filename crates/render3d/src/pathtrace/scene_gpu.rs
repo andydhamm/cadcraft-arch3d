@@ -473,10 +473,7 @@ fn build_with(scene: &Scene3d, ground: bool, furnace: Option<Furnace>, plan: &Ma
     // The normal-mapped meshes: the map each takes (a layer of the maps below) and its UV tile. A
     // furnace is pure diffuse: no maps.
     let mut maps = NormalMaps::default();
-    let mesh_maps: Vec<Option<[f32; 2]>> = scene
-        .meshes
-        .iter()
-        .enumerate()
+    let mesh_maps: Vec<Option<[f32; 2]>> = drawn(scene, ground)
         .map(|(mi, mesh)| {
             let images = plan.material(&mesh.material);
             if images.is_some_and(|m| m.cutout || m.opacity.is_some()) {
@@ -500,7 +497,7 @@ fn build_with(scene: &Scene3d, ground: bool, furnace: Option<Furnace>, plan: &Ma
     // offsets (or the cap) is left out, and the maps with it.
     let mut tex = [0u32; 4];
     let texel_words = maps.texels.len();
-    let records: Vec<f32> = if plan.is_empty() { Vec::new() } else { image_records(scene, materials.len(), plan) };
+    let records: Vec<f32> = if plan.is_empty() { Vec::new() } else { image_records(scene, ground, materials.len(), plan) };
     let total = [uvs.len(), texel_words, records.len()].iter().try_fold(ies.len(), |n, k| n.checked_add(*k));
     match total {
         Some(total) if !(maps.texels.is_empty() && records.is_empty()) && total <= MAX_AUX_FLOATS => {
@@ -534,11 +531,19 @@ fn build_with(scene: &Scene3d, ground: bool, furnace: Option<Furnace>, plan: &Ma
     GpuScene { nodes, tris, materials, lights, ies, tex }
 }
 
-/// One image record per material: the meshes' in order, zeros for the ground and the horizon.
-fn image_records(scene: &Scene3d, materials: usize, plan: &MapPlan) -> Vec<f32> {
+/// The meshes that carry a material of their own, each with its material's index: the scene's in
+/// order, then the horizon plane, past the ground quad.
+fn drawn(scene: &Scene3d, ground: bool) -> impl Iterator<Item = (usize, &Mesh)> {
+    let horizon = scene.meshes.len() + usize::from(ground);
+    scene.meshes.iter().enumerate().chain(scene.horizon.iter().map(move |h| (horizon, h)))
+}
+
+/// One image record per material, at the material's index; zeros for the ground.
+fn image_records(scene: &Scene3d, ground: bool, materials: usize, plan: &MapPlan) -> Vec<f32> {
     let mut records = vec![0.0; materials * RECORD_FLOATS];
-    for (record, mesh) in records.chunks_exact_mut(RECORD_FLOATS).zip(&scene.meshes) {
-        if let Some(m) = plan.material(&mesh.material) {
+    for (at, mesh) in drawn(scene, ground) {
+        let record = records.chunks_exact_mut(RECORD_FLOATS).nth(at);
+        if let (Some(record), Some(m)) = (record, plan.material(&mesh.material)) {
             record.copy_from_slice(&m.record());
         }
     }
@@ -632,7 +637,7 @@ fn gpu_tri(v: [[f32; 3]; 3], material: u32, object: u32, flags: u32) -> Option<G
 
 /// Every valid triangle of the meshes in scene order, then the ground. `None` past the cap.
 ///
-/// `mesh_maps[i]` is the UV tile of mesh `i` when it takes a normal map: its triangles then get
+/// `mesh_maps[i]` is the UV tile of mesh `i` of [`drawn`] when it takes an image: its triangles then get
 /// their three corner UVs (divided by the tile) appended to `uvs`, and `_pad` = their float index
 /// in `uvs` + 1 (0 = none; the caller adds the table's offset in the aux buffer).
 fn collect_triangles(
@@ -667,7 +672,8 @@ fn collect_triangles(
         let at = scene.meshes.len() + usize::from(ground);
         let material = u32::try_from(at).ok()?;
         let flags = materials.get(at).map_or(0, |m| m.flags);
-        if !push_mesh(&mut tris, h, material, flags, None) {
+        let tile = mesh_maps.last().copied().flatten();
+        if !push_mesh(&mut tris, h, material, flags, tile.map(|t| (&mut *uvs, t))) {
             return None;
         }
     }

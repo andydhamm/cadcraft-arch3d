@@ -829,6 +829,11 @@ the clicked one's room that has the clicked material or item), `floor` or `plan`
 painter click is one undo step. Trim takes materials too: `room/r0/base` (`crown`, `chair`), `moldingLine/ml0`,
 `opening/o0/casing` and a cabinet's `crown`, `lightRail` and `frame` are targets like `cabinet/cb0/front`.
 
+The ground takes materials as well: `terrain/t0` is the terrain, out to the horizon, and `terrain/tm1` the path, driveway
+or sidewalk with that label. The picture lies flat as seen from above, true to size, and runs on over slopes and from the
+site to the horizon: `paint.material {"material": "brick", "target": "terrain/tm1", "scope": "component"}`. Deleting the
+terrain or a path takes its paint with it.
+
 ### The user catalog and the Trash
 
 `library.add {"objects": [...], "name", "insertionPoint"?}` turns objects you built into a user item that places as a

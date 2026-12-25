@@ -370,3 +370,15 @@ fn a_sheer_lets_its_share_of_the_light_and_of_the_view_through() {
         assert!(seen(Some(255), 1.0) < 0.05 * open);
     }
 }
+
+#[test]
+fn painted_ground_shows_its_picture_across_the_site_a_path_and_the_horizon() {
+    let (s, camera, points) = crate::material_maps_tests::pictured_ground();
+    for gpu in devices() {
+        let shot = shoot(&gpu, &s, camera, &sunlit([0.0, 0.0, 1.0]), 4);
+        for (p, c) in &points {
+            let got = shot.albedo[shot.at(*p)];
+            assert!(crate::material_maps_tests::same_hue(got, *c), "{p:?}: {got:?}, not {c:?}");
+        }
+    }
+}

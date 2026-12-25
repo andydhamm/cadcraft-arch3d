@@ -2778,6 +2778,8 @@ pub fn surface_of(
         }
         "floor" => model.room(object).map(|_| Surface::RoomFloor(object)),
         "ceiling" => model.room(object).map(|_| Surface::RoomCeiling(object)),
+        "terrain" => model.terrain.as_ref().map(|_| Surface::Terrain),
+        "path" => cadcraft_arch::paint::path_material(model, object.0).map(|_| Surface::Path(object.0)),
         "roof" => model.roof(object).map(|_| Surface::Roof(object)),
         "cabinet" | "counter" | "pull" => {
             model.cabinets.iter().find(|c| c.id == object)?;
@@ -2886,6 +2888,24 @@ mod tests {
         assert_eq!(K::Countertop.handle(id), a::countertop_handle(id));
         assert_eq!(K::Backsplash.handle(id), a::backsplash_handle(id));
         assert_ne!(K::Countertop.handle(id), K::Cabinet.handle(id));
+    }
+
+    #[test]
+    fn a_click_on_the_ground_or_a_path_is_its_surface() {
+        use cadcraft_doc::ArchId;
+        use cadcraft_doc::arch::{ModifierKind, PathKind, Surface, Terrain, TerrainModifier};
+        let mut m = cadcraft_doc::ArchModel::default();
+        let up = [0.0, 0.0, 1.0];
+        assert_eq!(surface_of(&m, ArchId(0), "terrain", "terrain", up), None, "no terrain");
+        let kind = ModifierKind::Path { kind: PathKind::Road, polygon: Vec::new(), thickness: 0.1, material: "asphalt".into() };
+        m.terrain = Some(Terrain { modifiers: vec![TerrainModifier { id: 4, kind }], ..Default::default() });
+        for material in ["terrain", "paint:terrain/t0"] {
+            assert_eq!(surface_of(&m, ArchId(0), "terrain", material, up), Some(Surface::Terrain));
+        }
+        for material in ["path-road-asphalt", "paint:terrain/tm4"] {
+            assert_eq!(surface_of(&m, ArchId(4), "path", material, up), Some(Surface::Path(4)));
+        }
+        assert_eq!(surface_of(&m, ArchId(5), "path", "path-road-asphalt", up), None, "a path that is gone");
     }
 
     #[test]

@@ -249,3 +249,47 @@ fn a_painted_wall_exports_its_picture_the_right_way_round() {
     }
     assert!(seen >= 4, "{seen} triangles");
 }
+
+/// A square site with a sidewalk, both painted with a picture.
+fn painted_site() -> cadcraft_doc::ArchModel {
+    use cadcraft_doc::arch::{MaterialRef, MaterialSpec, ModifierKind, Paint, PathKind, Terrain, TerrainModifier};
+    let ring = |x: f64, w: f64| [[x, 0.0], [x + w, 0.0], [x + w, 10.0], [x, 10.0]].map(|p| cadcraft_geom::Vec2::new(p[0], p[1])).to_vec();
+    let mut m = cadcraft_doc::ArchModel::default();
+    m.images.insert("m".into(), ImageRgba::new(2, 2, [90u8, 140, 60, 255].repeat(4)));
+    m.materials.insert("m".into(), MaterialSpec { texture: Some("m".into()), size: [2.0, 2.0], ..Default::default() });
+    let kind = ModifierKind::Path { kind: PathKind::Sidewalk, polygon: ring(4.0, 2.0), thickness: 0.1, material: "concrete".into() };
+    m.terrain = Some(Terrain { boundary: ring(0.0, 10.0), modifiers: vec![TerrainModifier { id: 2, kind }], ..Default::default() });
+    for key in ["terrain/t0", "terrain/tm2"] {
+        m.paints.insert(key.into(), Paint { material: Some(MaterialRef::Item("m".into())), ..Default::default() });
+    }
+    m
+}
+
+#[test]
+fn painted_ground_goes_out_with_its_picture() {
+    let scene = Scene3d::build(&painted_site());
+    let j = json(&cadcraft_io::glb::write(&scene));
+    for name in ["terrain", "path-tm2"] {
+        let node = j["nodes"].as_array().unwrap().iter().find(|n| n["name"] == name).unwrap_or_else(|| panic!("{name}"));
+        let mesh = &j["meshes"][node["mesh"].as_u64().unwrap() as usize]["primitives"][0];
+        assert!(mesh["attributes"]["TEXCOORD_0"].is_u64(), "{name} has UVs");
+        let material = &j["materials"][mesh["material"].as_u64().unwrap() as usize];
+        assert!(material["pbrMetallicRoughness"]["baseColorTexture"].is_object(), "{name}: {material}");
+    }
+}
+
+#[test]
+fn painted_ground_keeps_its_place_in_ifc() {
+    let model = painted_site();
+    let mut plain = model.clone();
+    plain.paints.clear();
+    let elements = |m: &cadcraft_doc::ArchModel| {
+        let text = cadcraft_io::ifc::write_model(m, &Scene3d::build(m), &cadcraft_io::ifc::IfcOptions::from_env("x"));
+        let of = |l: &&str| l.contains("IFCGEOGRAPHICELEMENT");
+        let name = |l: &str| l.split('\'').nth(3).unwrap_or_default().to_string();
+        text.lines().filter(of).map(name).collect::<Vec<_>>()
+    };
+    let names = elements(&model);
+    assert_eq!(names, elements(&plain));
+    assert!(names.contains(&"terrain".to_string()) && names.contains(&"sidewalk-tm2".to_string()), "{names:?}");
+}

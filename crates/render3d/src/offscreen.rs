@@ -625,8 +625,7 @@ impl Offscreen {
             let extra = i.saturating_sub(drawn.len());
             let material = match drawn.get(i) {
                 Some(mesh) => mesh.material.as_str(),
-                None if extra == usize::from(opts.ground) && scene.horizon.is_some() => "terrain",
-                None => "ground",
+                None => scene.horizon.as_ref().filter(|_| extra == usize::from(opts.ground)).map_or("ground", |h| h.material.as_str()),
             };
             crate::frame_look::fill_draw(&mut p, &self.last_look, scene, material);
             let at = i * self.stride as usize;

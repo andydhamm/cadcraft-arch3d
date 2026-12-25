@@ -4,8 +4,8 @@
 use std::collections::HashSet;
 
 use super::{
-    ARCH_HANDLE_BASE, ArchId, ArchModel, CabinetKind, CounterRef, FurnishingHost, OPENING_HANDLE_OFFSET, RailingHost, RoomType, Surface,
-    TERRAIN_HANDLE_OFFSET, is_terrain_handle, terrain_label, wall_label,
+    ARCH_HANDLE_BASE, ArchId, ArchModel, CabinetKind, CounterRef, FurnishingHost, ModifierKind, OPENING_HANDLE_OFFSET, RailingHost, RoomType,
+    Surface, TERRAIN_HANDLE_OFFSET, is_terrain_handle, terrain_label, wall_label,
 };
 use crate::Handle;
 use crate::arch as a;
@@ -136,6 +136,18 @@ impl ArchModel {
     /// Drop the paint of the object whose surface keys start with `object` (`wall/w3`).
     fn drop_paint(&mut self, object: &str) {
         self.paints.retain(|key, _| key.strip_prefix(object).is_none_or(|rest| !(rest.is_empty() || rest.starts_with('/'))));
+    }
+
+    /// Drop the paint of a terrain or a path that is no longer there.
+    pub fn prune_ground_paint(&mut self) {
+        let terrain = self.terrain.as_ref();
+        let path = |id: u32| terrain.is_some_and(|t| t.modifiers.iter().any(|m| m.id == id && matches!(m.kind, ModifierKind::Path { .. })));
+        let here = |key: &str| match Surface::parse(key) {
+            Some(Surface::Terrain) => terrain.is_some(),
+            Some(Surface::Path(id)) => path(id),
+            _ => true,
+        };
+        self.paints.retain(|key, _| here(key));
     }
 
     /// Remove the walls `ids` with what is on them: openings, electrical devices (and the
@@ -305,5 +317,23 @@ mod tests {
         m.remove_walls(&[ArchId(1)]);
         m.remove_roof(ArchId(1));
         assert_eq!(m.paints.keys().collect::<Vec<_>>(), ["room/r1/floor", "wall/w10/left"]);
+    }
+
+    #[test]
+    fn ground_paint_goes_with_the_terrain_and_its_paths() {
+        let path = |id| a::TerrainModifier {
+            id,
+            kind: ModifierKind::Path { kind: a::PathKind::Road, polygon: Vec::new(), thickness: 0.1, material: "gravel".into() },
+        };
+        let hill = a::TerrainModifier { id: 3, kind: ModifierKind::Hill { center: Vec2::ZERO, height: 1.0, radius: 1.0 } };
+        let mut m = ArchModel { terrain: Some(a::Terrain { modifiers: vec![path(1), path(12), hill], ..Default::default() }), ..Default::default() };
+        for key in ["terrain/t0", "terrain/tm1", "terrain/tm12", "terrain/tm2", "terrain/tm3", "wall/w1/left"] {
+            m.paints.insert(key.into(), Paint::default());
+        }
+        m.prune_ground_paint();
+        assert_eq!(m.paints.keys().collect::<Vec<_>>(), ["terrain/t0", "terrain/tm1", "terrain/tm12", "wall/w1/left"], "a hill has no surface");
+        m.terrain = None;
+        m.prune_ground_paint();
+        assert_eq!(m.paints.keys().collect::<Vec<_>>(), ["wall/w1/left"]);
     }
 }

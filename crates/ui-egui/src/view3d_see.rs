@@ -121,6 +121,8 @@ fn parse_target(model: &ArchModel, target: &str) -> Result<Target, String> {
             Surface::Countertop(c) => exists(model, ObjectKind::Countertop, *c),
             Surface::Backsplash(b) => exists(model, ObjectKind::Backsplash, *b),
             Surface::Electrical(e) => exists(model, ObjectKind::Electrical, *e),
+            Surface::Terrain => model.terrain.is_some(),
+            Surface::Path(id) => cadcraft_arch::paint::path_material(model, *id).is_some(),
         };
         return found.then_some(Target::Surface(surface)).ok_or_else(unknown);
     }

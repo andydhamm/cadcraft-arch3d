@@ -1217,7 +1217,7 @@ impl MappedScene {
         if furnace.is_some() {
             return bare(None);
         }
-        let mut plan = MapPlan::of(scene, scene.meshes.iter().map(|m| m.material.as_str()), budget);
+        let mut plan = MapPlan::of(scene, scene.meshes.iter().chain(&scene.horizon).map(|m| m.material.as_str()), budget);
         if plan.is_empty() {
             return bare(plan.note());
         }

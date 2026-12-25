@@ -288,3 +288,68 @@ fn a_sheer_is_blended_by_its_alpha_and_a_leaf_is_cut() {
     });
     assert!(!leaf.1 && leaf.2);
 }
+
+/// A 20 m site whose ground shows a picture of four colours, 4 m a repeat, with a painted path over
+/// part of it, a camera that sees the site's edge and the horizon plane behind it, and what is where.
+pub(crate) fn pictured_ground() -> (Scene3d, Camera, Vec<([f32; 3], [f32; 3])>) {
+    use cadcraft_doc::arch::{ArchModel, MaterialRef, MaterialSpec, ModifierKind, Paint, PathKind, Terrain, TerrainModifier};
+    use cadcraft_geom::Vec2;
+    let (red, green, blue, white) = ([230, 10, 10, 255], [10, 230, 10, 255], [10, 10, 230, 255], [230, 230, 230, 255]);
+    let mut m = ArchModel::default();
+    m.images.insert("m".into(), image(64, |x, y| [[red, green], [blue, white]][usize::from(y >= 32)][usize::from(x >= 32)]));
+    m.materials.insert("m".into(), MaterialSpec { texture: Some("m".into()), size: [4.0, 4.0], roughness: 1.0, ..Default::default() });
+    let ring = |a: f64, b: f64, c: f64, d: f64| vec![Vec2::new(a, b), Vec2::new(c, b), Vec2::new(c, d), Vec2::new(a, d)];
+    let path = ModifierKind::Path { kind: PathKind::Road, polygon: ring(12.0, 0.0, 16.0, 20.0), thickness: 0.05, material: "gravel".into() };
+    m.terrain = Some(Terrain { boundary: ring(0.0, 0.0, 20.0, 20.0), modifiers: vec![TerrainModifier { id: 0, kind: path }], ..Default::default() });
+    for key in ["terrain/t0", "terrain/tm0"] {
+        m.paints.insert(key.into(), Paint { material: Some(MaterialRef::Item("m".into())), ..Default::default() });
+    }
+    let camera = Camera::Full(cadcraft_arch3d::camera::FullCamera::new(Vec3::new(18.0, -10.0, 6.0), Vec3::new(18.0, 3.0, 0.0), 50.0));
+    let linear = |c: [u8; 4]| [decode(c[0]), decode(c[1]), decode(c[2])];
+    // Every fourth metre from the plan's origin the picture starts again; its top is to the north.
+    let mut points = Vec::new();
+    for x in [13.0, 17.0, 21.0] {
+        for (dx, y, c) in [(0.0, 3.0, red), (2.0, 3.0, green), (0.0, 1.0, blue), (2.0, 1.0, white)] {
+            points.push(([x + dx, y, 0.0], linear(c)));
+        }
+    }
+    (Scene3d::build(&m), camera, points)
+}
+
+#[test]
+fn painted_ground_shows_its_picture_across_the_site_a_path_and_the_horizon() {
+    let Some(mut r) = renderer() else { return };
+    let (s, camera, points) = pictured_ground();
+    assert!(s.horizon.is_some());
+    let shot = Shot::of(&mut r, &s, 1, camera, &sun([0.0, 0.0, 1.0]), &RenderOptions::default());
+    for (p, c) in points {
+        assert!(same_hue(shot.at(p), c), "{p:?}: {:?}, not {c:?}", shot.at(p));
+    }
+}
+
+#[test]
+fn a_fine_picture_on_far_ground_is_its_mean_and_does_not_flicker() {
+    use cadcraft_doc::arch::{ArchModel, MaterialRef, MaterialSpec, Paint, Terrain};
+    let Some(mut r) = renderer() else { return };
+    let mut m = ArchModel::default();
+    m.images.insert("m".into(), image(64, |x, y| if (x / 8 + y / 8) % 2 == 0 { [240, 240, 240, 255] } else { [5, 5, 5, 255] }));
+    m.materials.insert("m".into(), MaterialSpec { texture: Some("m".into()), size: [0.5, 0.5], roughness: 1.0, ..Default::default() });
+    let boundary = [[0.0, 0.0], [80.0, 0.0], [80.0, 80.0], [0.0, 80.0]].map(|[x, y]| cadcraft_geom::Vec2::new(x, y)).to_vec();
+    m.terrain = Some(Terrain { boundary, ..Default::default() });
+    m.paints.insert("terrain/t0".into(), Paint { material: Some(MaterialRef::Item("m".into())), ..Default::default() });
+    let s = Scene3d::build(&m);
+    let mut key = 0;
+    let mut row = |shift: f64| {
+        key += 1;
+        let eye = Vec3::new(40.0 + shift, 1.0, 6.0);
+        let camera = Camera::Full(cadcraft_arch3d::camera::FullCamera::new(eye, Vec3::new(40.0 + shift, 60.0, 0.0), 40.0));
+        let shot = Shot::of(&mut r, &s, key, camera, &sun([0.0, 0.0, 1.0]), &RenderOptions::default());
+        // The site's far end and the plane beyond it.
+        [55.0, 65.0, 95.0].iter().flat_map(|y| (0..24).map(move |i| [34.0 + 0.5 * i as f32, *y, 0.0])).map(|p| shot.at(p)[0]).collect::<Vec<f32>>()
+    };
+    let (a, b) = (row(0.0), row(0.09));
+    let mean = a.iter().sum::<f32>() / a.len() as f32;
+    for (a, b) in a.iter().zip(&b) {
+        assert!((a / mean - 1.0).abs() < 0.1 && (a - b).abs() / mean < 0.1, "{a} and {b} by a mean of {mean}");
+    }
+}

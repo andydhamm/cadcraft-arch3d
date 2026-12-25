@@ -2073,4 +2073,46 @@ mod tests {
         assert!(material(&s, "electrical/el1").is_none(), "the paint is undone");
         assert!(s.doc().unwrap().arch.materials.is_empty(), "the spec is undone with the paint");
     }
+
+    #[test]
+    fn the_ground_and_its_paths_are_painted_picked_and_deleted() {
+        let dir = TempDir::new("paint-ground");
+        let mut s = setup(&dir);
+        let none = s.execute("paint.material", &json!({"material": "brick", "target": "terrain/t0", "scope": "component"}));
+        assert!(none.unwrap_err().to_string().contains("no such surface"), "without a terrain there is no surface");
+        run(&mut s, "terrain", json!({ "boundary": [[-20, -20], [40, -20], [40, 40], [-20, 40]] }));
+        run(&mut s, "terrain.modify", json!({ "hill": { "center": [30, 30], "height": 1, "radius": 5 } }));
+        for x in [-10, -15] {
+            run(&mut s, "terrain.modify", json!({ "path": { "kind": "driveway", "polyline": [[x, -10], [x, 10]], "width": 3 } }));
+        }
+        assert_eq!(run(&mut s, "paint.pick", json!({ "target": "terrain/tm1" }))["material"], "default:path-concrete");
+        let hill = s.execute("paint.material", &json!({"material": "brick", "target": "terrain/tm0", "scope": "component"}));
+        assert!(hill.unwrap_err().to_string().contains("no such surface"), "a hill is part of the ground");
+
+        let before = s.doc().unwrap().arch.clone();
+        paint(&mut s, "#336633", "terrain/t0", "component");
+        run(&mut s, "undo", json!({}));
+        assert_eq!(s.doc().unwrap().arch, before, "undone");
+        run(&mut s, "redo", json!({}));
+        assert_eq!(run(&mut s, "paint.pick", json!({ "target": "terrain/t0" }))["material"], "colour:#336633");
+        // Like paths are painted together, the ground is not.
+        let r = paint(&mut s, "brick", "terrain/tm1", "plan");
+        assert_eq!(r["painted"], json!(["terrain/tm1", "terrain/tm2"]), "{r}");
+        let listed = run(&mut s, "arch.inspect", json!({ "surfaces": true }));
+        let of = |key: &str| listed["surfaces"].as_array().unwrap().iter().find(|x| x["surface"] == key).map(|x| x["material"].clone());
+        assert_eq!((of("terrain/t0"), of("terrain/tm2")), (Some(json!("colour:#336633")), Some(json!("finish:brick"))));
+        assert_eq!(of("terrain/tm0"), None);
+
+        // Saved and opened again.
+        let back = cadcraft_io::read_dxf(cadcraft_io::write_dxf(s.doc().unwrap()).as_bytes()).unwrap();
+        assert_eq!(back.arch.paints, s.doc().unwrap().arch.paints);
+
+        run(&mut s, "terrain.modify", json!({ "delete": "tm1" }));
+        let keys = |s: &Session| s.doc().unwrap().arch.paints.keys().cloned().collect::<Vec<_>>();
+        assert_eq!(keys(&s), ["terrain/t0", "terrain/tm2"]);
+        run(&mut s, "terrain.delete", json!({}));
+        assert!(keys(&s).is_empty());
+        run(&mut s, "undo", json!({}));
+        assert_eq!(keys(&s), ["terrain/t0", "terrain/tm2"], "undo brings the paint back with the ground");
+    }
 }

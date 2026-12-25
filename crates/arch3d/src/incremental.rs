@@ -268,7 +268,8 @@ pub fn changed_objects(prev: &ArchModel, next: &ArchModel) -> Option<BTreeSet<Ob
             changes.insert(ObjectKey { kind: ObjectKind::Room, id: t.room });
         }
     }
-    if prev.terrain != next.terrain {
+    // An edited material moves the ground's picture without a change of the paint.
+    if prev.terrain != next.terrain || crate::paint::ground_paints(prev) != crate::paint::ground_paints(next) {
         changes.insert(ObjectKey { kind: ObjectKind::Terrain, id: ArchId(0) });
     }
     for key in prev.paints.keys().chain(next.paints.keys()) {
@@ -303,6 +304,8 @@ fn surface_owner(surface: &Surface) -> ObjectKey {
         Surface::Countertop(c) => (ObjectKind::Countertop, *c),
         Surface::Backsplash(b) => (ObjectKind::Backsplash, *b),
         Surface::Electrical(e) => (ObjectKind::Electrical, *e),
+        Surface::Terrain => (ObjectKind::Terrain, ArchId(0)),
+        Surface::Path(id) => (ObjectKind::Terrain, ArchId(*id)),
     };
     ObjectKey { kind, id }
 }
@@ -555,6 +558,8 @@ struct SiteIn {
     species: Vec<PlantSpecies>,
     breaklines: Vec<[Vec2; 2]>,
     pads: Vec<cadcraft_arch::terrain::pad::PadRegion>,
+    /// The paint of the terrain and the paths, and how each picture lies.
+    paints: Vec<(String, Paint, Option<crate::uv::Lay>)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1048,6 +1053,7 @@ impl Sections {
             species: model.plant_species.clone(),
             breaklines: model.walls.iter().filter(|w| w.retaining).map(|w| [w.start, w.end]).collect(),
             pads: if model.terrain.is_some() { cadcraft_arch::terrain::pad::pad_regions(model) } else { Vec::new() },
+            paints: crate::paint::ground_paints(model),
         };
         let site = parts(pt, vec![(ArchId(0), site_in)], |_| painted(model, site::site_meshes(model).meshes));
 
@@ -1319,8 +1325,8 @@ impl Sections {
             stairs: made(&self.stairs),
             railings: made(&self.railings),
             decks,
-            terrain: site_meshes.clone().filter(|m| m.material == "terrain").count(),
-            paths: site_meshes.clone().filter(|m| m.material.starts_with("path-")).count(),
+            terrain: site_meshes.clone().filter(|m| crate::site::is_terrain_material(&m.material)).count(),
+            paths: site_meshes.clone().filter(|m| crate::site::is_path_material(&m.material)).count(),
             plants: site_meshes.filter(|m| m.material.starts_with("plant-")).map(|m| m.object).collect::<BTreeSet<_>>().len(),
             lights: light::scene_lights(model),
             fixtures: fixture_ids.len(),

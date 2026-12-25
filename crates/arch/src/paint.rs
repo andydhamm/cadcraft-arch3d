@@ -5,7 +5,7 @@
 
 use crate::outer_side::OuterSides;
 use cadcraft_doc::ArchModel;
-use cadcraft_doc::arch::{ArchId, CabinetPart, Finish, MoldingKind, Side, Surface};
+use cadcraft_doc::arch::{ArchId, CabinetPart, Finish, ModifierKind, MoldingKind, Side, Surface};
 use cadcraft_geom::{Vec2, point_in_polygon};
 
 /// How far outside a wall face the room probe point is moved.
@@ -98,6 +98,14 @@ pub fn device_room(model: &ArchModel, e: &cadcraft_doc::arch::ElectricalDevice) 
     crate::electrical::device_room(model, e)
 }
 
+/// The surface material of the path with modifier id `id` (`asphalt`, `concrete`, ...).
+pub fn path_material(model: &ArchModel, id: u32) -> Option<&str> {
+    model.terrain.as_ref()?.modifiers.iter().find(|m| m.id == id).and_then(|m| match &m.kind {
+        ModifierKind::Path { material, .. } => Some(material.as_str()),
+        _ => None,
+    })
+}
+
 /// The material a surface has before any paint.
 fn unpainted(model: &ArchModel, outer: &OuterSides<'_>, s: &Surface) -> String {
     let finish = |f: Finish| format!("finish:{}", f.name());
@@ -134,6 +142,8 @@ fn unpainted(model: &ArchModel, outer: &OuterSides<'_>, s: &Surface) -> String {
         Surface::Electrical(_) => default("electrical"),
         Surface::RoomMolding { .. } | Surface::MoldingLine(_) => default("molding"),
         Surface::Casing(_) => default("casing"),
+        Surface::Terrain => default("terrain"),
+        Surface::Path(id) => default(&format!("path-{}", path_material(model, *id).unwrap_or("concrete"))),
     }
 }
 
@@ -232,6 +242,11 @@ pub fn surfaces(model: &ArchModel) -> Vec<SurfaceInfo> {
     for o in model.openings.iter().filter(|o| o.casing_width > 0.0) {
         let level = model.wall(o.host).map_or(0, |w| w.base_level);
         out.push(info(on, Surface::Casing(o.id), None, level));
+    }
+    if let Some(t) = &model.terrain {
+        out.push(info(on, Surface::Terrain, None, 0));
+        let paths = t.modifiers.iter().filter(|m| matches!(m.kind, ModifierKind::Path { .. }));
+        out.extend(paths.map(|m| info(on, Surface::Path(m.id), None, 0)));
     }
     out
 }

@@ -500,7 +500,8 @@ impl ArchModel {
                     Surface::RoomMolding { room, kind } => Surface::RoomMolding { room: new("room", room)?, kind },
                     Surface::MoldingLine(l) => Surface::MoldingLine(new("moldingline", l)?),
                     Surface::Casing(o) => Surface::Casing(new("opening", o)?),
-                    Surface::Furnishing { .. } => return None,
+                    // The site is one and is never copied.
+                    Surface::Furnishing { .. } | Surface::Terrain | Surface::Path(_) => return None,
                 };
                 Some((surface.key(), paint.clone()))
             })

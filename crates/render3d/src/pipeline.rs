@@ -420,18 +420,11 @@ fn is_bare_opening_prefix(m: &str) -> bool {
 /// the last word), plants and fixture housings, so the site no longer renders grey.
 fn site_or_light_albedo(m: &str) -> Option<[f32; 3]> {
     if m == "terrain" {
-        return Some([0.33, 0.45, 0.22]);
+        return Some(cadcraft_arch3d::site::GRASS);
     }
     if let Some(rest) = m.strip_prefix("path-") {
         let surface = rest.rsplit('-').next().unwrap_or(rest);
-        return Some(match surface {
-            "asphalt" => [0.18, 0.18, 0.19],
-            "concrete" => [0.62, 0.61, 0.58],
-            "gravel" => [0.52, 0.48, 0.42],
-            "pavers" => [0.55, 0.40, 0.32],
-            "brick" => [0.55, 0.27, 0.20],
-            _ => [0.50, 0.50, 0.50],
-        });
+        return Some(cadcraft_arch3d::site::path_colour(surface));
     }
     if m.starts_with("plant-trunk") {
         return Some([0.35, 0.24, 0.15]);

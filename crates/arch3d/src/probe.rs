@@ -246,6 +246,8 @@ fn unpainted_part(surface: &Surface) -> &'static str {
         Surface::Electrical(_) => "electrical",
         Surface::RoomMolding { .. } | Surface::MoldingLine(_) => "molding",
         Surface::Casing(_) => "casing",
+        Surface::Terrain => "terrain",
+        Surface::Path(_) => "path",
     }
 }
 
@@ -461,6 +463,8 @@ fn phase14_label(mesh: &Mesh, m: &str) -> Option<String> {
             Surface::RoomFloor(_) | Surface::RoomCeiling(_) | Surface::RoomMolding { .. } => cadcraft_doc::arch::room_label(mesh.object),
             Surface::MoldingLine(_) => cadcraft_doc::arch::molding_line_label(mesh.object),
             Surface::Casing(_) => cadcraft_doc::arch::opening_label(mesh.object),
+            Surface::Terrain => cadcraft_doc::arch::terrain_label(None),
+            Surface::Path(id) => cadcraft_doc::arch::terrain_label(Some(id)),
             Surface::Roof(_) => cadcraft_doc::arch::roof_label(mesh.object),
             Surface::Cabinet { .. } => cadcraft_doc::arch::cabinet_label(mesh.object),
             Surface::Fixture(_) => cadcraft_doc::arch::fixture_label(mesh.object),

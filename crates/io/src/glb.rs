@@ -320,6 +320,8 @@ fn paint_node_name(material: &str, object: cadcraft_doc::ArchId) -> String {
         cadcraft_doc::arch::Surface::RoomMolding { room, kind } => format!("molding-r{}-{}", room.0, kind.key()),
         cadcraft_doc::arch::Surface::MoldingLine(l) => format!("molding-ml{}", l.0),
         cadcraft_doc::arch::Surface::Casing(o) => format!("casing-o{}", o.0),
+        cadcraft_doc::arch::Surface::Terrain => "terrain".to_string(),
+        cadcraft_doc::arch::Surface::Path(id) => format!("path-tm{id}"),
     }
 }
 
@@ -1106,6 +1108,8 @@ mod tests {
     #[test]
     #[test]
     fn paint_node_names_for_countertop_and_backsplash() {
+        assert_eq!(paint_node_name("paint:terrain/t0", ArchId(0)), "terrain");
+        assert_eq!(paint_node_name("paint:terrain/tm3", ArchId(3)), "path-tm3");
         assert_eq!(paint_node_name("paint:countertop/ct3", ArchId(3)), "countertop-ct3");
         assert_eq!(paint_node_name("paint:backsplash/bs2", ArchId(2)), "backsplash-bs2");
     }

@@ -413,6 +413,7 @@ fn run_delete(s: &mut Session, _params: &Value) -> Result<Value> {
     }
     let d = s.doc_mut()?;
     d.arch.terrain = None;
+    d.arch.prune_ground_paint();
     d.touch_arch();
     Ok(json!({ "deleted": "t0" }))
 }

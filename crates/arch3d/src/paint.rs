@@ -61,6 +61,8 @@ fn part_name(surface: &Surface) -> &'static str {
         Surface::Electrical(_) => "electrical",
         Surface::RoomMolding { .. } | Surface::MoldingLine(_) => "molding",
         Surface::Casing(_) => "casing",
+        Surface::Terrain => "terrain",
+        Surface::Path(_) => "path",
     }
 }
 
@@ -198,9 +200,35 @@ fn unpainted_def(model: &ArchModel, scene: Option<&Scene3d>, surface: &Surface) 
             model.cabinets.iter().find(|c| c.id == *cabinet).and_then(|c| c.pull_symbol.as_deref()).and_then(|key| from_scene(pull_material(key, 0)))
         }
         Surface::Electrical(id) => model.electrical.iter().find(|d| d.id == *id).and_then(|d| from_scene(crate::electrical::plate_material(d.kind))),
+        Surface::Terrain => Some(ground_def(crate::site::GRASS, 0.95)),
+        Surface::Path(id) => cadcraft_arch::paint::path_material(model, *id).map(|m| ground_def(crate::site::path_colour(m), 0.9)),
         _ => None,
     };
     found.unwrap_or_else(|| MaterialDef { base_color: default_colour(part_name(surface)), ..Default::default() })
+}
+
+fn ground_def([r, g, b]: [f32; 3], roughness: f32) -> MaterialDef {
+    MaterialDef { base_color: [r, g, b, 1.0], roughness, ..Default::default() }
+}
+
+/// Where the ground's pictures start: at the terrain's corner, moved to a whole number of repeats
+/// from the plan's origin, so that a picture lies the same on the terrain and on its paths.
+fn ground_origin(model: &ArchModel, tile: [f32; 2]) -> [f64; 2] {
+    let boundary = model.terrain.as_ref().map_or(&[][..], |t| &t.boundary);
+    let least = |of: fn(&cadcraft_geom::Vec2) -> f64| boundary.iter().map(of).filter(|v| v.is_finite()).reduce(f64::min).unwrap_or(0.0);
+    let start = |at: f64, tile: f32| {
+        let tile = if tile.is_finite() && tile > 0.0 { f64::from(tile) } else { 1.0 };
+        (at / tile).floor() * tile
+    };
+    [start(least(|p| p.x), tile[0]), start(least(|p| p.y), tile[1])]
+}
+
+/// The paints of the terrain and its paths and how their pictures lie: what the ground's meshes are
+/// made from besides the site.
+pub(crate) fn ground_paints(model: &ArchModel) -> Vec<(String, Paint, Option<Lay>)> {
+    const GROUND: &str = "terrain/";
+    let on_ground = model.paints.range(GROUND.to_string()..).take_while(|(k, _)| k.starts_with(GROUND));
+    on_ground.map(|(k, p)| (k.clone(), p.clone(), Surface::parse(k).and_then(|s| lay_of(model, p, &s)))).collect()
 }
 
 /// Whether `m` shows a picture, and for a wood whether its grain runs up the picture.
@@ -239,6 +267,9 @@ fn lay_of(model: &ArchModel, paint: &Paint, surface: &Surface) -> Option<Lay> {
         Surface::Cabinet { cabinet, part: CabinetPart::Pull } => {
             Lay::Box { rotation: model.cabinets.iter().find(|c| c.id == *cabinet).map_or(0.0, |c| c.rotation) }
         }
+        Surface::Terrain | Surface::Path(_) => {
+            Lay::Ground { origin: ground_origin(model, paint.material.as_ref().map_or(TILE_DEFAULT, |m| ref_def(model, m).tile)) }
+        }
         Surface::Fixture(id) => Lay::Box { rotation: model.fixtures.iter().find(|f| f.id == *id).map_or(0.0, |f| f.rotation) },
         Surface::Furnishing { furnishing, .. } => {
             Lay::Box { rotation: model.furnishings.iter().find(|f| f.id == *furnishing).map_or(0.0, |f| f.rotation) }
@@ -250,6 +281,14 @@ fn lay_of(model: &ArchModel, paint: &Paint, surface: &Surface) -> Option<Lay> {
         | Surface::Backsplash(_)
         | Surface::Electrical(_) => Lay::Faces,
     })
+}
+
+/// The horizon plane `mesh` in the terrain's paint, its picture lying as on the terrain.
+pub(crate) fn painted_horizon(model: &ArchModel, mesh: Mesh) -> Mesh {
+    match model.paints.get(&Surface::Terrain.key()) {
+        Some(paint) => painted(model, paint, &Surface::Terrain, mesh),
+        None => mesh,
+    }
 }
 
 /// `mesh` as the painted mesh of `surface`, its picture laid out in metres.
@@ -330,6 +369,10 @@ fn surface_of(mesh: &Mesh) -> Option<Surface> {
         Some(Surface::RoomMolding { room: id, kind })
     } else if m == "molding-line" {
         Some(Surface::MoldingLine(id))
+    } else if m == "terrain" {
+        Some(Surface::Terrain)
+    } else if m.starts_with("path-") {
+        Some(Surface::Path(id.0))
     } else if m.strip_prefix("door-").or_else(|| m.strip_prefix("window-")).is_some_and(|r| r == "casing" || r.starts_with("casing-")) {
         Some(Surface::Casing(id))
     } else if m == "backsplash" {
@@ -435,7 +478,8 @@ pub(crate) fn add_images(model: &ArchModel, scene: &mut Scene3d, def: &MaterialD
 
 /// Add the [`MaterialDef`] (and images) of every `paint:` mesh in `scene`.
 pub fn materials(model: &ArchModel, scene: &mut Scene3d) {
-    let mut names: Vec<String> = scene.meshes.iter().filter(|m| m.material.starts_with("paint:")).map(|m| m.material.clone()).collect();
+    let meshes = scene.meshes.iter().chain(&scene.horizon);
+    let mut names: Vec<String> = meshes.filter(|m| m.material.starts_with("paint:")).map(|m| m.material.clone()).collect();
     names.sort_unstable();
     names.dedup();
     for name in names {

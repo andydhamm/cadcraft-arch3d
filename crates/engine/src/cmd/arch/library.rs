@@ -134,6 +134,8 @@ fn surface_exists(m: &ArchModel, s: &Surface) -> bool {
         Surface::Countertop(c) => m.countertop(*c).is_some(),
         Surface::Backsplash(b) => m.backsplash(*b).is_some(),
         Surface::Electrical(e) => m.electrical.iter().any(|d| d.id == *e),
+        Surface::Terrain => m.terrain.is_some(),
+        Surface::Path(id) => cadcraft_arch::paint::path_material(m, *id).is_some(),
     }
 }
 
