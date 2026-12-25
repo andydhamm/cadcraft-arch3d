@@ -69,6 +69,13 @@ impl Skin {
     }
 }
 
+/// The material key in the name of a part of a roof or a dormer that carries a covering.
+pub(crate) fn covering_of(name: &str) -> Option<&str> {
+    let (base, rest) = name.split_once(':')?;
+    let key = rest.split_once('|').map_or(rest, |(key, _)| key);
+    (matches!(base, ROOF_WALL | DORMER_WALL | DORMER_ROOF) && !key.is_empty()).then_some(key)
+}
+
 /// The definition of the mesh name `name`, when it carries a covering.
 fn definition(model: &ArchModel, name: &str) -> Option<MaterialDef> {
     let (base, rest) = name.split_once(':')?;

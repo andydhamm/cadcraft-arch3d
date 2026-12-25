@@ -161,7 +161,7 @@ fn crossing(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> Option<Vec2> {
 /// over it. The samples are the polygon's vertices, every crossing of a polygon edge with a ring
 /// edge of the level's roof planes, and every ring vertex inside the polygon (or on its
 /// boundary): the underside is planar on each plane, so its minimum over the polygon is at one
-/// of them. Returns the covered sample with the lowest [`roof_underside_at`] (`None` when no
+/// of them. Returns the covered sample with the lowest underside, as [`roof_underside_at`] has it (`None` when no
 /// sample is covered) and whether any sample is uncovered (a non-finite vertex counts as
 /// uncovered). At most [`MAX_UNDERSIDE_SAMPLES`] samples.
 pub fn lowest_underside_over(model: &ArchModel, level: u32, polygon: &[Vec2]) -> (Option<UndersideMin>, bool) {
@@ -200,7 +200,7 @@ pub fn lowest_underside_over(model: &ArchModel, level: u32, polygon: &[Vec2]) ->
     let mut best: Option<UndersideMin> = None;
     let mut uncovered = false;
     for q in samples {
-        match roof_underside_at(model, level, q) {
+        match lowest_over(planes.iter(), q).filter(|_| q.is_finite()) {
             Some(z) => {
                 if best.is_none_or(|b| z < b.z) {
                     best = Some(UndersideMin { at: q, z });

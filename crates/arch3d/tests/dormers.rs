@@ -204,3 +204,58 @@ fn the_cache_equals_a_full_build_through_every_edit() {
     m.dormers.clear();
     check(&m, "delete");
 }
+
+/// The front of the house shows the dormer's ridge end, front wall and window; a cut through it shows its
+/// roof slab over the opening.
+#[test]
+fn elevations_and_sections_show_a_dormer() {
+    use cadcraft_arch3d::hlr::{OrthoView, visible_lines};
+    use cadcraft_arch3d::section::{Plane, section_view};
+    use cadcraft_doc::arch::ArchKind;
+    let m = with(DormerKind::Gable);
+    let scene = Scene3d::build(&m);
+    let lift = 0.25 * 2f64.sqrt();
+    let (eave, ridge) = (3.5 + lift + 0.8, 3.5 + lift + 0.8 + 0.5);
+    let front = visible_lines(&scene, &OrthoView::elevation([0.0, 1.0]).unwrap());
+    let own: Vec<_> = front.iter().filter(|l| l.kind == ArchKind::Dormer).collect();
+    let points = || own.iter().flat_map(|l| [l.a, l.b]);
+    let top = points().map(|p| p[1]).fold(f64::MIN, f64::max);
+    assert!((top - (ridge + lift)).abs() < 2e-3, "{top} for the ridge at {ridge}");
+    assert!(points().all(|p| (4.0..8.0).contains(&p[0]) && p[1] > 3.4), "it stays over its place on the roof");
+    // The glass sits in the front wall, under the eave.
+    assert!(points().any(|p| (p[0] - 6.0).abs() < 1.0 && p[1] < eave - 0.05), "the window shows");
+
+    // Looking east at the cut x = 6, down the middle of the window.
+    let cut = section_view(&scene, &Plane::new([6.01, 0.0, 0.0], [1.0, 0.0, 0.0]).unwrap(), [0.0, 0.0, 1.0]).unwrap().cut;
+    let slab = cut.rings.iter().filter(|r| r.kind == ArchKind::Dormer && r.material == "roof-dormer").collect::<Vec<_>>();
+    assert_eq!(slab.len(), 1, "one roof over the opening");
+    let main: f64 = cut.rings.iter().filter(|r| r.material == "roof").map(|r| r.signed_area()).sum();
+    let whole = section_view(&Scene3d::build(&house()), &Plane::new([6.01, 0.0, 0.0], [1.0, 0.0, 0.0]).unwrap(), [0.0, 0.0, 1.0]).unwrap().cut;
+    let before: f64 = whole.rings.iter().filter(|r| r.material == "roof").map(|r| r.signed_area()).sum();
+    assert!(main < before - 0.3, "the main roof is open under it: {main} of {before}");
+}
+
+/// Siding on the wall below and shingles on the main roof are drawn on the dormer and on a parapet too.
+#[test]
+fn elevations_draw_the_covering_of_a_dormer_and_a_parapet() {
+    use cadcraft_arch3d::views::generate;
+    use cadcraft_doc::arch::{ArchKind, ArchView, Parapet, ViewKind};
+    let south = ArchView { kind: ViewKind::Elevation, look: [0.0, 1.0], layer: "A-ELEV".into(), ..Default::default() };
+    let drawn = |m: &ArchModel, kind: ArchKind| {
+        let v = generate(m, &Scene3d::build(m), &south, 1);
+        assert!(v.error.is_none());
+        v.patterns.iter().filter(|p| p.kind == kind).count()
+    };
+    let mut m = with(DormerKind::Gable);
+    assert_eq!(drawn(&m, ArchKind::Dormer), 0);
+    m.walls[0].finish = Some(Finish::Siding);
+    assert!(drawn(&m, ArchKind::Dormer) > 4);
+
+    let mut flat = house();
+    let shape = RoofShape { style: RoofStyle::Flat, parapet: Some(Parapet { height: 0.6, cap: 0.0 }), ..Default::default() };
+    let seed = Roof { shape, ..Roof::default() };
+    flat.roofs[0] = cadcraft_arch::roof::build_roof(&flat, 0, &seed).unwrap();
+    assert_eq!(drawn(&flat, ArchKind::Roof), 0);
+    flat.walls[0].finish = Some(Finish::Siding);
+    assert!(drawn(&flat, ArchKind::Roof) > 2);
+}
