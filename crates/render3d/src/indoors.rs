@@ -12,8 +12,9 @@ pub const MAX_EDGES: usize = 512;
 pub const ROOMS_UNIFORM_SIZE: u64 = 16 * (1 + 2 * MAX_ROOMS + MAX_EDGES) as u64;
 /// How far a room reaches into the walls around it, so that what stands in a thin wall is indoors.
 const INTO_WALLS: f32 = 0.10;
-/// The share of the sky's light that reaches a surface in a room.
-pub const SHARE: f32 = 0.05;
+/// The share of the sky's light that reaches a surface in a room, with what walls and floors pass on of
+/// it and of the sun, which the raster view does not follow.
+pub const SHARE: f32 = 0.2;
 
 /// The rooms of a scene that have a ceiling.
 #[derive(Clone, Debug, Default, PartialEq)]

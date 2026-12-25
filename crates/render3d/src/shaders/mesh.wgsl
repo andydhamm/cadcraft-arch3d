@@ -252,12 +252,12 @@ fn glass_on() -> bool {
 }
 
 // One of the two faces of a pane of clear double glazing: `shine` (what the lamps and the sun mirror in
-// it) and the sky it mirrors, over what is behind it. Straight on the pane passes 0.8 of that and mirrors
-// 0.14, at a grazing angle it is a mirror. `sky` is the radiance from where the mirrored ray goes.
+// it) and the sky it mirrors, over what is behind it. Straight on the pane passes 0.74 of that and mirrors
+// 0.14, at a grazing angle it is a mirror. Real glazing passes 0.8: the rest tells a pane from a hole. `sky` is the radiance from where the mirrored ray goes.
 fn clear_glass(shine: vec3<f32>, sky: vec3<f32>, n: vec3<f32>, wpos: vec3<f32>) -> vec4<f32> {
     let c = clamp(dot(n, normalize(p.camera_pos - wpos)), 0.0, 1.0);
     let mirrored = 0.14 + 0.86 * pow(1.0 - c, 5.0);
-    let through = sqrt(max(1.0 - mirrored, 0.0) * 0.93);
+    let through = sqrt(max(1.0 - mirrored, 0.0) * 0.86);
     let light = clamp(finish_color(shine + sky * (mirrored / (1.0 + through))), vec3<f32>(0.0), vec3<f32>(1.0));
     // The blending multiplies by alpha, which a glint brighter than that raises.
     let alpha = max(1.0 - through, max(light.r, max(light.g, light.b)));

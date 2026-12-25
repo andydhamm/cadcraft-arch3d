@@ -180,7 +180,7 @@ impl Meter {
                         let inside = rooms.is_some_and(|r| r.holds([off.x as f32, off.y as f32, off.z as f32]));
                         // As `room_light` in lit.wgsl.
                         let (toward, share) = if inside {
-                            ([0.0, 0.0, 1.0], f64::from(crate::indoors::SHARE) * (1.0 + 0.25 * n.z))
+                            ([0.0, 0.0, 1.0], f64::from(crate::indoors::SHARE) * (1.0 + 0.15 * n.z))
                         } else {
                             ([n.x as f32, n.y as f32, n.z as f32], 1.0)
                         };

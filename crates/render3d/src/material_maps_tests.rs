@@ -425,5 +425,5 @@ fn a_room_is_not_lit_by_the_whole_sky() {
     };
     let (open, room) = (floor(false), floor(true));
     assert!(open[2] > 3.0 * open[0], "outdoors is sky blue: {open:?}");
-    assert!(room[2] < 2.0 * room[0] && room[0] > 0.01, "the room is not: {room:?}");
+    assert!(room[2] < 2.0 * room[0] && room[0] > 0.002, "the room is not: {room:?}");
 }

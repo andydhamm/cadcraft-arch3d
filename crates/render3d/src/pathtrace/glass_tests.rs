@@ -71,10 +71,11 @@ fn a_window_passes_what_clear_double_glazing_does() {
 /// The sky lights a floor under glass once: through its light samples and the scattered rays together.
 #[test]
 fn the_sky_through_glass_is_counted_once() {
-    let env =
-        std::sync::Arc::new(crate::environment::Environment { visible: false, ..crate::environment::Environment::uniform([1000.0; 3], 32, 16) });
-    let sky = Lighting { environment: Some(env), ..Lighting::default() };
-    let sky = Lighting { sun: None, ..sky };
+    // White above the horizon and black below it.
+    let mut env = crate::environment::Environment { visible: false, ..crate::environment::Environment::uniform([1000.0; 3], 32, 16) };
+    env.rgb.iter_mut().skip(32 * 8).for_each(|p| *p = [0.0; 3]);
+    env.key = env.compute_key();
+    let sky = Lighting { sun: None, environment: Some(std::sync::Arc::new(env)), ..Lighting::default() };
     let Some(open) = shoot(&scene(&[]), &sky, 1, 256) else { return };
     let covered = shoot(&scene(&[1.0]), &sky, 1, 1024).unwrap();
     let share = centre(&covered)[1] / centre(&open)[1];

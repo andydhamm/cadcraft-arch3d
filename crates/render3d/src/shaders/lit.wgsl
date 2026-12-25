@@ -81,7 +81,7 @@ fn indoors(p: vec3<f32>) -> bool {
 fn room_light(n: vec3<f32>) -> vec3<f32> {
     let e = max(sh_irradiance(vec3<f32>(0.0, 0.0, 1.0)), vec3<f32>(0.0));
     let grey = dot(e, vec3<f32>(0.2126, 0.7152, 0.0722));
-    return mix(vec3<f32>(grey), e, 0.2) * (rm.head.y * (1.0 + 0.25 * n.z));
+    return mix(vec3<f32>(grey), e, 0.2) * (rm.head.y * (1.0 + 0.15 * n.z));
 }
 
 const LIT_PI: f32 = 3.14159265358979323846;
@@ -261,8 +261,9 @@ fn fs(v: VOut) -> @location(0) vec4<f32> {
     if (fr.sun.y > 0.5 && fr.sun.z > 0.5 && lit_sun_visibility(v.wpos, face) < 0.5) {
         direct = vec3<f32>(0.0);
     }
-    // Just off the face, on the side that is seen. A glass house shows all rooms at once.
-    let inside = p.style != 3u && indoors(v.wpos + face * 0.05);
+    // Just off the face, on the side that is seen; a pane sits deep in its wall. A glass house shows all
+    // rooms at once.
+    let inside = p.style != 3u && indoors(v.wpos + face * select(0.05, 0.3, glass_on()));
     if (glass_on()) {
         let r = reflect(normalize(v.wpos - p.camera_pos), s.n);
         let around = select(max(sh_irradiance(r), vec3<f32>(0.0)), room_light(r), inside);
