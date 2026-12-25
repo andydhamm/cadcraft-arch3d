@@ -259,7 +259,7 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::panic)]
 
     use cadcraft_arch::casework_symbol::{cabinet_symbol_in, fixture_symbol};
-    use cadcraft_arch::{stair_symbol::stair_symbol, symbol::opening_symbol, wall::wall_layer_polygons};
+    use cadcraft_arch::{symbol::opening_symbol, wall::wall_layer_polygons};
     use serde_json::{Value, json};
 
     use super::*;
@@ -316,10 +316,10 @@ mod tests {
         run(&mut s, "fixture", json!({ "kind": "toilet", "wall": "w1", "offset": 6.0 }));
         run(&mut s, "countertop", json!({ "polygon": [[7, 5], [9, 5], [9, 5.6], [7.5, 5.6]], "elevation": 0.9, "thickness": 0.04 }));
         run(&mut s, "lightfixture", json!({ "at": [3.0, 5.0] }));
-        run(&mut s, "plant", json!({ "species": "Red maple", "at": [-4.0, 3.0] }));
+        run(&mut s, "plant", json!({ "species": "Sugar Maple", "at": [-4.0, 3.0] }));
         run(&mut s, "moldingline", json!({ "points": [[7, 1], [9, 1], [9, 2]], "elevation": 1.0, "inset": 0.05 }));
         run(&mut s, "soffit", json!({ "polygon": [[7, 6], [9, 6], [9, 7]], "depth": 0.3 }));
-        run(&mut s, "deck", json!({ "points": [[2, -4], [6, -4], [6, -1], [2, -1]], "height": 0.3 }));
+        run(&mut s, "deck", json!({ "points": [[2, -4], [6, -4], [6, -1], [2, -1], [2, -4]], "height": 0.3 }));
         run(&mut s, "roofauto", json!({ "level": 1 }));
         s
     }
@@ -340,8 +340,7 @@ mod tests {
             add(format!("holes {}", r.name), r.holes.clone());
         }
         for s in &m.stairs {
-            let lines = stair_symbol(m, s, Some(0)).unwrap().lines;
-            add("stair".into(), lines.into_iter().filter(|l| l.role != cadcraft_arch::stair_symbol::SymbolRole::Break).map(|l| l.points).collect());
+            add("stair".into(), vec![cadcraft_arch::stair_geom::flight(m, s).unwrap().footprint()]);
             add("well".into(), vec![s.well.clone()]);
         }
         m.railings.iter().for_each(|r| add("railing".into(), vec![r.path.clone()]));

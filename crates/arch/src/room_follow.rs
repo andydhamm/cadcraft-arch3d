@@ -111,8 +111,9 @@ fn follow_on(model: &mut ArchModel, before: &ArchModel, level: u32, moved: Optio
         rooms_done.push(id);
         faces_done.push(i);
         let (Some(face), Some(room)) = (now.get(i), model.rooms.iter_mut().find(|r| r.id == id)) else { continue };
-        // The holes stair wells cut are the stairs', not the walls'.
-        let mut holes: Vec<Vec<Vec2>> = room.holes.iter().filter(|h| wells.iter().any(|w| same_ring(w, h))).cloned().collect();
+        // The holes of stair wells are the wells', wherever they are now, not the walls'.
+        let in_face = |w: &&Vec<Vec2>| cadcraft_geom::region::interior_point(w).is_some_and(|p| point_in_polygon(&face.polygon, p));
+        let mut holes: Vec<Vec<Vec2>> = wells.iter().filter(in_face).cloned().collect();
         holes.extend(face.holes.iter().filter(|h| !wells.iter().any(|w| same_ring(w, h))).cloned());
         if !same_ring(&room.polygon, &face.polygon) {
             room.polygon = face.polygon.clone();

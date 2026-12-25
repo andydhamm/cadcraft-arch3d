@@ -930,8 +930,14 @@ mod tests {
                 assert!(q[0] >= -7.9 - 1e-3 && q[0] <= -0.1 + 1e-3 && q[1] >= -1e-3 && q[1] <= 2.4 + 1e-3, "{q:?}");
             }
         }
-        // Re-detecting renumbers the rooms; the view follows.
+        // Detecting again keeps the room.
         let old = v.room;
+        assert!(run(&mut s, "roomdetect", json!({})).is_ok());
+        assert_eq!(s.doc().map(|d| d.arch.views[0].room).unwrap_or_default(), old);
+        // Rooms made anew have other numbers; the view follows.
+        if let Ok(d) = s.doc_mut() {
+            d.arch.rooms.clear();
+        }
         assert!(run(&mut s, "roomdetect", json!({})).is_ok());
         let arch = s.doc().map(|d| d.arch.clone()).unwrap_or_default();
         let v = arch.views.first().cloned().unwrap_or_default();

@@ -14,7 +14,7 @@ use super::delete::{outside_walls, with_ceilings};
 use super::roofauto::refresh_auto_roofs_on;
 use super::wall::{MIN_INSIDE_RADIUS, resolve_level};
 use super::wall_split::wall_type_default;
-use super::{MIN_WALL_THICKNESS, wall_layers};
+use super::{DEFAULT_EXT_THICKNESS, DEFAULT_INT_THICKNESS, MIN_WALL_THICKNESS, wall_layers};
 use crate::cmd::{CommandSpec, bad};
 use crate::{Result, Session};
 
@@ -109,7 +109,13 @@ impl Edit {
         let kind = match given("type") {
             None => None,
             Some(v) => {
-                let found = v.as_str().and_then(|name| wall_type_default(m, name));
+                // The two everyday types are as thick as the Wall tool draws them.
+                let drawn = |(name, exterior, own): (String, bool, f64)| match name.to_ascii_lowercase().as_str() {
+                    "exterior" => (name, exterior, DEFAULT_EXT_THICKNESS),
+                    "interior" => (name, exterior, DEFAULT_INT_THICKNESS),
+                    _ => (name, exterior, own),
+                };
+                let found = v.as_str().and_then(|name| wall_type_default(m, name)).map(drawn);
                 Some(found.ok_or_else(|| bad(CMD, format!("unknown wall type {v}")))?)
             }
         };
@@ -305,7 +311,7 @@ mod tests {
     #[test]
     fn thickness_changes_the_bands_the_rooms_and_what_stands_on_the_wall_in_one_undo_step() {
         let mut s = house();
-        run(&mut s, "cabinet", json!({ "kind": "base", "position": [5.05, 2.0], "rotation": 270, "width": 0.6 }));
+        run(&mut s, "cabinet", json!({ "kind": "base", "at": [5.05, 2.0], "rotation": 270, "width": 0.6 }));
         let was = arch(&s);
         let r = run(&mut s, "wall.edit", json!({ "id": "w4", "thickness": 0.3 }));
         assert_eq!(r["walls"][0]["thickness"], json!(0.3));
@@ -418,7 +424,7 @@ mod tests {
         let mut change: Vec<f64> = now.rooms.iter().zip(&was.rooms).map(|(a, b)| a.interior_area - b.interior_area).collect();
         change.sort_by(f64::total_cmp);
         assert!((change[0] + 7.8).abs() < 1e-6 && (change[1] - 7.8).abs() < 1e-6, "{change:?}");
-        run(&mut s, "arch.wall.move", json!({ "wall": "w1", "distance": -1.0 }));
+        run(&mut s, "arch.wall.move", json!({ "wall": "w1", "distance": 1.0 }));
         let area = |m: &ArchModel| m.roofs[0].planes.iter().map(|p| p.projected_area).sum::<f64>();
         assert!((area(&arch(&s)) - area(&was)).abs() > 5.0, "the roof stayed");
         assert_eq!(arch(&s).rooms[0].name, "Study");
