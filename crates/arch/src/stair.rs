@@ -8,6 +8,8 @@
 //! coordinates is extruded across the width — the same trick used for walls.
 //! No CSG.
 
+use crate::stair_geom::FlightLine;
+use cadcraft_doc::arch::curve::MAX_SWEEP;
 use cadcraft_geom::Vec2;
 
 /// Maximum allowable riser height (IRC §R311.7.2.1).
@@ -143,14 +145,55 @@ pub fn flight_polygon(s: &cadcraft_doc::arch::Stair, p: &StairPlan) -> Vec<Vec2>
     if !s.start.is_finite() || !s.direction.is_finite() || !s.width.is_finite() || !p.run.is_finite() || s.width < 0.0 || p.run < 0.0 {
         return Vec::new();
     }
-    let dir = Vec2::from_angle(s.direction);
-    let perp = Vec2::new(-dir.y, dir.x);
+    let line = FlightLine::plan(s, p.run);
     let half = s.width / 2.0;
-    let near_lo = s.start - perp * half;
-    let near_hi = s.start + perp * half;
-    let far_hi = s.start + dir * p.run + perp * half;
-    let far_lo = s.start + dir * p.run - perp * half;
-    crate::poly::ensure_ccw(&[near_lo, near_hi, far_hi, far_lo])
+    let mut ring = line.line(0.0, half, p.run, half);
+    ring.extend(line.line(p.run, -half, 0.0, -half));
+    // Start the ring at the right-hand start corner.
+    ring.rotate_right(1);
+    crate::poly::ensure_ccw(&ring)
+}
+
+/// The narrowest a curved flight's tread may be at its inner edge (metres).
+pub const MIN_INNER_GOING: f64 = 0.152;
+
+/// The signed radius of the circle tangent to `direction` (radians) at `start` that passes through
+/// `through`: positive turns left. `None` when the point lies on the start's own line.
+pub fn radius_through(start: Vec2, direction: f64, through: Vec2) -> Option<f64> {
+    let d = through - start;
+    let across = d.dot(Vec2::from_angle(direction).perp());
+    if !across.is_finite() || across.abs() < 1e-6 {
+        return None;
+    }
+    let radius = d.dot(d) / (2.0 * across);
+    radius.is_finite().then_some(radius)
+}
+
+/// Why a flight `width` wide with `tread` goings over `run` cannot follow a centre line of
+/// `radius`; `Ok` when it can.
+pub fn check_arc(radius: f64, width: f64, tread: f64, run: f64) -> Result<(), String> {
+    let r = radius.abs();
+    let half = width / 2.0;
+    if !r.is_finite() {
+        return Err("the arc's radius must be a finite number".into());
+    }
+    if r <= half {
+        return Err(format!("the arc's radius {r:.3} m must be more than half the width ({half:.3} m)"));
+    }
+    let inner = tread * (r - half) / r;
+    if inner < MIN_INNER_GOING {
+        let least = if tread > MIN_INNER_GOING {
+            format!("; the radius must be at least {:.3} m", half * tread / (tread - MIN_INNER_GOING) + 0.0005)
+        } else {
+            String::new()
+        };
+        return Err(format!("the treads would be {inner:.3} m at the inner edge, under {MIN_INNER_GOING} m{least}"));
+    }
+    let sweep = run / r;
+    if !sweep.is_finite() || sweep > MAX_SWEEP {
+        return Err(format!("the flight would turn {:.0} degrees, over {:.0}; use a larger radius", sweep.to_degrees(), MAX_SWEEP.to_degrees()));
+    }
+    Ok(())
 }
 
 /// Smallest riser index `i` with `base_z + i * riser_height > slab_underside -
@@ -207,14 +250,11 @@ pub fn well_polygon(s: &cadcraft_doc::arch::Stair, p: &StairPlan, base_z: f64, s
     if p.run - start < 1e-9 {
         return None;
     }
-    let dir = Vec2::from_angle(s.direction);
-    let perp = Vec2::new(-dir.y, dir.x);
+    let line = FlightLine::plan(s, p.run);
     let half = s.width / 2.0;
-    let near_lo = s.start + dir * start - perp * half;
-    let near_hi = s.start + dir * start + perp * half;
-    let far_hi = s.start + dir * p.run + perp * half;
-    let far_lo = s.start + dir * p.run - perp * half;
-    Some(crate::poly::ensure_ccw(&[near_lo, near_hi, far_hi, far_lo]))
+    let mut ring = line.line(start, -half, p.run, -half);
+    ring.extend(line.line(p.run, half, start, half));
+    Some(crate::poly::ensure_ccw(&ring))
 }
 
 /// Guard path ringing the well: an open polyline of three sides (the two long
@@ -230,17 +270,13 @@ pub fn well_guard_path(s: &cadcraft_doc::arch::Stair, p: &StairPlan, base_z: f64
     if p.run - start < 1e-9 {
         return None;
     }
-    let dir = Vec2::from_angle(s.direction);
-    let perp = Vec2::new(-dir.y, dir.x);
+    let line = FlightLine::plan(s, p.run);
     let half = s.width / 2.0;
-    let near_lo = s.start + dir * start - perp * half;
-    let near_hi = s.start + dir * start + perp * half;
-    let far_hi = s.start + dir * p.run + perp * half;
-    let far_lo = s.start + dir * p.run - perp * half;
-    // Three consecutive sides of the well rectangle: far_hi -> near_hi ->
-    // near_lo -> far_lo. The side joining the two arrival corners (far_lo ->
-    // far_hi) is omitted, leaving the arrival end open.
-    Some(vec![far_hi, near_hi, near_lo, far_lo])
+    // far left, back along the left side, across the near end, out along the right side; the side
+    // joining the two arrival corners is omitted, leaving the arrival end open.
+    let mut path = line.line(p.run, half, start, half);
+    path.extend(line.line(start, -half, p.run, -half));
+    Some(path)
 }
 
 #[cfg(test)]

@@ -192,7 +192,14 @@ are keywords.
 **Stairs and Railings**
 
 - **Stair:** click the start, click the direction, Enter. It goes up to the next level, so there
-  must be one. After the start: [Width/From/To].
+  must be one. After the start: [Width/From/To/Arc]. **[Arc]** makes a curved flight: click the
+  direction the flight sets off in, then click a point on the curve; the flight is built at once.
+  Treads are sectors, the going is measured on the centre line, and a curve is refused when the
+  radius is not over half the width, the treads get under 152 mm at the inner edge, or the flight
+  would turn a full circle. As a command: `stair` with `arc: {through: [x, y]}` or
+  `arc: {radius: r}` (positive turns left). Curved flights have no skirt boards and do not switch
+  their railings off beside a curved wall (set `railLeft`/`railRight`), and L and U shapes cannot
+  be curved.
 - **Railing:** click each point, then Enter or [Close]; a click on the first point also ends it.
 
 **Roof and Ceilings**
