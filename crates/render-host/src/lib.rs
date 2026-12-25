@@ -529,6 +529,11 @@ fn render_one(req: &RenderRequest) -> Result<Value, String> {
         "filter": { "hidden": filter.hidden.len(), "clip": filter.clip.is_some(), "nearClip": filter.near },
     });
     if let Some(map) = reply.as_object_mut() {
+        if final_mode != Some("path")
+            && let Some(note) = off.texture_note()
+        {
+            map.insert("textureNote".into(), json!(note));
+        }
         map.extend(path_info);
         map.extend(exposure_info);
         map.insert("photo".into(), crate::photo::photo_value(&req.photo, opts.bounces, lighting.sun_disc_deg));

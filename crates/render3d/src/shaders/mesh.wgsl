@@ -19,7 +19,7 @@ struct PbrUniforms {
     style:         u32,         // offset 32: 0 shaded, 1 shaded-edges, 2 hidden-line, 3 glass-house
     tone_map:      u32,         // offset 36
     normal_layer:  u32,         // offset 40
-    flags:         u32,         // offset 44: 1 lambert, 2 clip
+    flags:         u32,         // offset 44: 1 lambert, 2 clip, 4 holes, 8 normal map with green up
     camera_pos:    vec3<f32>,   // offset 48
     shadow_min:    f32,         // offset 60
     shadow_max:    f32,         // offset 64
@@ -30,7 +30,7 @@ struct PbrUniforms {
     clip_min:      vec3<f32>,   // offset 96
     lambert_albedo: f32,        // offset 108
     clip_max:      vec3<f32>,   // offset 112
-    _p7:           f32,         // offset 124 -> total 128 bytes
+    _p7:           f32,         // offset 124, layer of the surface array -> total 128 bytes
 };
 @group(1) @binding(1) var<uniform> p: PbrUniforms;
 
@@ -40,16 +40,27 @@ struct PbrUniforms {
 @group(3) @binding(1) var mat_samp: sampler;
 // The tangent-space normal maps (LINEAR): layer 0 flat, then the finishes', then the scene's.
 @group(3) @binding(2) var normal_tex: texture_2d_array<f32>;
+// Occlusion (red), roughness (green) and metalness (blue): layer 0 white, then the scene's.
+@group(3) @binding(3) var surface_tex: texture_2d_array<f32>;
 
-// Albedo of the draw at `uv`: the draw colour times its texture layer (`_p6.y`), the UVs divided by
-// the draw's tile (`_p6.zw` holds 1 / tile; [1, 1] multiplies them by exactly one, and a zeroed
-// block counts as [1, 1]). Samples, so call it from uniform control flow only.
-fn base_albedo(uv: vec2<f32>) -> vec3<f32> {
-    let per_repeat = select(vec2<f32>(1.0), p._p6.zw, p._p6.zw > vec2<f32>(0.0));
-    let textured = u.albedo * textureSample(mat_tex, mat_samp, uv * per_repeat, i32(p._p6.y)).rgb;
+// `uv` divided by the draw's tile (`_p6.zw` holds 1 / tile; [1, 1] multiplies it by exactly one, and
+// a zeroed block counts as [1, 1]).
+fn tiled(uv: vec2<f32>) -> vec2<f32> {
+    return uv * select(vec2<f32>(1.0), p._p6.zw, p._p6.zw > vec2<f32>(0.0));
+}
+
+// Albedo of the draw at `uv`: the draw colour times its texture layer (`_p6.y`). A texel under half
+// alpha of a draw with holes is discarded; `a` is the texel's alpha of a sheer draw, else 1. Samples, so call it from uniform control flow only.
+fn base_albedo(uv: vec2<f32>) -> vec4<f32> {
+    let texel = textureSample(mat_tex, mat_samp, tiled(uv), i32(p._p6.y));
+    if ((p.flags & 4u) != 0u && texel.a < 0.5) {
+        discard;
+    }
+    let textured = u.albedo * texel.rgb;
     // The calibration look (PBR_FLAG_LAMBERT) ignores the material and its texture; the texture is
     // still sampled above so the control flow stays uniform.
-    return select(textured, vec3<f32>(p.lambert_albedo), lambert_on());
+    let alpha = select(1.0, texel.a, (p.flags & 16u) != 0u);
+    return vec4<f32>(select(textured, vec3<f32>(p.lambert_albedo), lambert_on()), alpha);
 }
 
 // A physically scaled frame (phase 19): `tone_map` is non-zero. Zero is the unlit legacy look.
@@ -128,7 +139,7 @@ fn fresnel_schlick(vdh: f32, f0: vec3<f32>) -> vec3<f32> {
 
 // What the fragment stage computed before ambient and the final colour step: the sun's share
 // (`direct`), the material at the fragment and the shading normal. `keep` = 1 when `direct` is a
-// display colour that no lighting changes (hidden-line).
+// display colour that no lighting changes (hidden-line). `occlusion` dims the ambient light only.
 struct Shade {
     direct: vec3<f32>,
     albedo: vec3<f32>,
@@ -136,6 +147,7 @@ struct Shade {
     n: vec3<f32>,
     alpha: f32,
     keep: u32,
+    occlusion: f32,
 };
 
 // True when the draw has a clip box (flag 2) and the fragment lies outside it (the box is inclusive).
@@ -152,21 +164,22 @@ fn clip_discard(wpos: vec3<f32>) -> bool {
 // tangents (arch3d's vertex normals are not trusted). The map is sampled whatever the draw, in
 // uniform control flow, and only then selected. Without a map `n` is returned unchanged.
 fn shading_normal(n: vec3<f32>, uv: vec2<f32>, wpos: vec3<f32>) -> vec3<f32> {
-    let per_repeat = select(vec2<f32>(1.0), p._p6.zw, p._p6.zw > vec2<f32>(0.0));
-    let st = uv * per_repeat;
+    let st = tiled(uv);
     let layer = i32(max(p.normal_layer, 1u)) - 1;
     let texel = textureSample(normal_tex, mat_samp, st, layer).rgb;
     let dp1 = dpdx(wpos);
     let dp2 = dpdy(wpos);
     let duv1 = dpdx(st);
     let duv2 = dpdy(st);
-    let dp2perp = cross(dp2, n);
-    let dp1perp = cross(n, dp1);
+    // The screen's y runs down, so dp1, dp2 and n are a left-handed frame: the products are turned.
+    let dp2perp = cross(n, dp2);
+    let dp1perp = cross(dp1, n);
     let t = dp2perp * duv1.x + dp1perp * duv2.x;
     let b = dp2perp * duv1.y + dp1perp * duv2.y;
     let invmax = inverseSqrt(max(max(dot(t, t), dot(b, b)), 1e-30));
     var nt = texel * 2.0 - vec3<f32>(1.0);
-    nt = vec3<f32>(nt.xy * p.normal_strength, nt.z);
+    let up = select(1.0, -1.0, (p.flags & 8u) != 0u);
+    nt = vec3<f32>(nt.x * p.normal_strength, nt.y * p.normal_strength * up, nt.z);
     let nt_len = length(nt);
     let mapped_world = normalize(t * invmax * nt.x + b * invmax * nt.y + n * nt.z);
     var mapped = mapped_world;
@@ -216,6 +229,11 @@ fn shade_parts(v: VOut) -> Shade {
     // not consistent, so neither the vertex normal nor front_facing can be trusted here.
     let n = shading_normal(normalize(cross(dpdy(v.wpos), dpdx(v.wpos))), v.uv, v.wpos);
 
+    // Sampled here, where the control flow is uniform.
+    let base = base_albedo(v.uv);
+    let albedo = base.rgb;
+    let surface = textureSample(surface_tex, mat_samp, tiled(v.uv), i32(p._p7)).rgb;
+
     // Hidden-line: faces in the clear colour, depth written; the edges come from arch3d::edges.
     if (p.style == 2u) {
         s.direct = CLEAR_COLOR;
@@ -224,16 +242,16 @@ fn shade_parts(v: VOut) -> Shade {
         s.n = n;
         s.alpha = 1.0;
         s.keep = 1u;
+        s.occlusion = 1.0;
         return s;
     }
 
-    let albedo = base_albedo(v.uv);
     let l = normalize(p.light_dir);
     var vdir = n;
     let to_eye = p.camera_pos - v.wpos;
     // Matte dielectrics keep a per-face constant view direction so a planar face is one colour
     // (the perspective view vector would otherwise shift the faint specular by a level or two).
-    if (dot(to_eye, to_eye) > 1e-12 && (p.metallic > 0.01 || p.alpha < 1.0)) {
+    if (dot(to_eye, to_eye) > 1e-12 && (p.metallic > 0.01 || p.alpha < 1.0 || p._p7 > 0.0)) {
         vdir = normalize(to_eye);
     }
     let h = normalize(l + vdir);
@@ -243,8 +261,8 @@ fn shade_parts(v: VOut) -> Shade {
     let vdh = max(dot(vdir, h), 0.0);
 
     let lam = lambert_on();
-    let metallic = select(clamp(p.metallic, 0.0, 1.0), 0.0, lam);
-    let rough = clamp(p.roughness, 0.045, 1.0);
+    let metallic = select(clamp(p.metallic * surface.b, 0.0, 1.0), 0.0, lam);
+    let rough = clamp(p.roughness * surface.g, 0.045, 1.0);
     let f0 = mix(vec3<f32>(0.04), albedo, metallic);
     let f = fresnel_schlick(vdh, f0);
     let d = distribution_ggx(ndh, rough * rough);
@@ -258,8 +276,9 @@ fn shade_parts(v: VOut) -> Shade {
     s.albedo = albedo;
     s.metallic = metallic;
     s.n = n;
-    s.alpha = clamp(p.alpha, 0.0, 1.0);
+    s.alpha = clamp(p.alpha * base.a, 0.0, 1.0);
     s.keep = 0u;
+    s.occlusion = surface.r;
     return s;
 }
 
@@ -268,5 +287,5 @@ fn shade_parts(v: VOut) -> Shade {
     if (s.keep != 0u) {
         return vec4<f32>(s.direct, s.alpha);
     }
-    return vec4<f32>(finish_color(s.direct + base_ambient(s.albedo, s.metallic, s.n)), s.alpha);
+    return vec4<f32>(finish_color(s.direct + base_ambient(s.albedo, s.metallic, s.n) * s.occlusion), s.alpha);
 }

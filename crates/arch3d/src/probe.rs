@@ -216,14 +216,16 @@ fn unpainted_part(surface: &Surface) -> &'static str {
         Surface::RoomFloor(_) => "floor",
         Surface::RoomCeiling(_) => "ceiling",
         Surface::Roof(_) => "roof",
-        Surface::Cabinet { part: CabinetPart::Carcass | CabinetPart::Front, .. } => "cabinet",
         Surface::Cabinet { part: CabinetPart::Counter, .. } => "counter",
         Surface::Cabinet { part: CabinetPart::Pull, .. } => "pull",
+        Surface::Cabinet { .. } => "cabinet",
         Surface::Fixture(_) => "fixture",
         Surface::Furnishing { .. } => "furnishing",
         Surface::Countertop(_) => "counter",
         Surface::Backsplash(_) => "backsplash",
         Surface::Electrical(_) => "electrical",
+        Surface::RoomMolding { .. } | Surface::MoldingLine(_) => "molding",
+        Surface::Casing(_) => "casing",
     }
 }
 
@@ -397,6 +399,9 @@ pub fn arch_kind(mesh: &Mesh) -> cadcraft_doc::arch::ArchKind {
         match s {
             Surface::Countertop(_) => return ArchKind::Countertop,
             Surface::Backsplash(_) => return ArchKind::Backsplash,
+            Surface::RoomMolding { .. } => return ArchKind::Room,
+            Surface::MoldingLine(_) => return ArchKind::MoldingLine,
+            Surface::Casing(_) => return ArchKind::Opening,
             _ => {}
         }
     }
@@ -433,7 +438,9 @@ fn phase14_label(mesh: &Mesh, m: &str) -> Option<String> {
         "slab" => Some(cadcraft_doc::arch::room_label(mesh.object)),
         _ => m.strip_prefix("paint:").and_then(Surface::parse).map(|s| match s {
             Surface::WallSide { .. } => cadcraft_doc::arch::wall_label(mesh.object),
-            Surface::RoomFloor(_) | Surface::RoomCeiling(_) => cadcraft_doc::arch::room_label(mesh.object),
+            Surface::RoomFloor(_) | Surface::RoomCeiling(_) | Surface::RoomMolding { .. } => cadcraft_doc::arch::room_label(mesh.object),
+            Surface::MoldingLine(_) => cadcraft_doc::arch::molding_line_label(mesh.object),
+            Surface::Casing(_) => cadcraft_doc::arch::opening_label(mesh.object),
             Surface::Roof(_) => cadcraft_doc::arch::roof_label(mesh.object),
             Surface::Cabinet { .. } => cadcraft_doc::arch::cabinet_label(mesh.object),
             Surface::Fixture(_) => cadcraft_doc::arch::fixture_label(mesh.object),

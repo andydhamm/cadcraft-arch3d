@@ -37,8 +37,9 @@ fn scene_is_empty() -> bool {
 }
 
 // The nearest triangle hit by o + t·d (unit d) with PT_EPS < t < t_max; t = -1 for a miss. Barycentrics
-// u, v of the hit (the weights of v0 + e1 and v0 + e2, as tri_hit's). The BLAS is opaque, so one
-// rayQueryProceed commits the closest hit; equal distances may resolve to either triangle.
+// u, v of the hit (the weights of v0 + e1 and v0 + e2, as tri_hit's). Opaque
+// triangles commit by themselves, those of a material with holes only where cut_out says so; equal
+// distances may resolve to either triangle.
 fn trace(o: vec3<f32>, d: vec3<f32>, t_max: f32) -> Hit {
     var h: Hit;
     h.t = -1.0;
@@ -52,7 +53,13 @@ fn trace(o: vec3<f32>, d: vec3<f32>, t_max: f32) -> Hit {
     var rq: ray_query;
     for (var k = 0u; k < 32u; k = k + 1u) {
         rayQueryInitialize(&rq, acc, RayDesc(RAY_FLAG_NONE, 0xFFu, t_min, t_max, o, d));
-        while (rayQueryProceed(&rq)) {}
+        while (rayQueryProceed(&rq)) {
+            // Only the triangles with holes stop here (rt.rs makes the rest opaque).
+            let c = rayQueryGetCandidateIntersection(&rq);
+            if (c.kind == RAY_QUERY_INTERSECTION_TRIANGLE && !cut_out(c.primitive_index, c.barycentrics.x, c.barycentrics.y)) {
+                rayQueryConfirmIntersection(&rq);
+            }
+        }
         let hit = rayQueryGetCommittedIntersection(&rq);
         if (hit.kind != RAY_QUERY_INTERSECTION_TRIANGLE) {
             return h;

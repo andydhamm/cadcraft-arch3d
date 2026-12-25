@@ -33,6 +33,8 @@ const MAT_THIN: u32 = 16u;
 const MAT_EXT: u32 = 32u;
 // [p22] Rough or thin transmission (bsdf_trans.wgsl).
 const MAT_TRANS: u32 = 64u;
+// The material's base colour image has holes (maps.wgsl `cut_out`).
+const MAT_CUTOUT: u32 = 128u;
 
 const LIGHT_POINT: u32 = 0u;
 const LIGHT_SPOT: u32 = 1u;
@@ -87,8 +89,9 @@ struct Frame {
     sky_horizon: vec4<f32>,
     furnace: vec4<f32>,
     probe_count: u32,
-    _p0: u32,
-    _p1: u32,
+    // The corner of the tile `trace_main` works on.
+    tile_x: u32,
+    tile_y: u32,
     _p2: u32,
     env: vec4<u32>,
     env_aux: vec4<u32>,
@@ -98,6 +101,8 @@ struct Frame {
     clip_min: vec4<f32>,
     clip_max: vec4<f32>,
     view: vec4<f32>,
+    // Normal maps in the aux buffer: texel offset, map edge, map count; w = the place of the
+    // materials' image records in the aux buffer + 1 (maps.wgsl), 0 without images.
     tex: vec4<u32>,
     look: vec4<u32>,
     // [p22] x = PHOTO_* flags, y = edge table offset in the aux buffer, z = triangles in the edge

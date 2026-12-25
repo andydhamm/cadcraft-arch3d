@@ -201,6 +201,20 @@ class PackageToolTests(unittest.TestCase):
         self.assertEqual((self.out / "test-cc" / "a.glb").read_bytes(), b"glb-bytes")
         self.assertEqual((self.out / "test-cc" / "maps" / "a.png").read_bytes(), b"png-bytes")
 
+    def test_the_maps_of_a_scanned_material_are_copied_or_refused(self):
+        self.make_file("a.png", b"colour")
+        self.make_file("maps/r.png", b"roughness")
+        self.write_catalog(
+            [
+                {"id": "a", "file": "a.png", "maps": {"roughnessMap": "maps/r.png", "grainUp": True}, "licence": "CC-BY-4.0"},
+                {"id": "b", "file": "a.png", "maps": {"heightMap": "maps/h.png"}, "licence": "CC-BY-4.0"},
+            ]
+        )
+        self.assertEqual(self.run_tool(), 0)
+        self.assertEqual((self.out / "test-cc" / "maps" / "r.png").read_bytes(), b"roughness")
+        refused = self.read_json(self.out / "refused.json")
+        self.assertEqual([(r["id"], r["reason"]) for r in refused], [("b", "heightMap is missing")])
+
     def test_zip_byte_identical(self):
         self.make_file("a.glb", b"glb-bytes")
         self.make_file("b.glb", b"other")

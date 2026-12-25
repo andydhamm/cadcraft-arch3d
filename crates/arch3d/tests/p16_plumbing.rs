@@ -79,8 +79,9 @@ fn signature(s: &Scene3d) -> (String, Vec<(String, u32)>, [usize; 7]) {
 #[test]
 fn flat_house_digest_unchanged_by_the_pipeline() {
     // Measured on op/next before phase 16, re-recorded when phase 17 framed the deck and again
-    // when phase 18 gave the room floors their room-type finish and when the fascia boards' faces were
-    // turned outwards (each the only change), and when the gable walls came to end on their corners' mitres.
+    // when phase 18 gave the room floors their room-type finish, when the fascia boards' faces were
+    // turned outwards, when the gable walls came to end on their corners' mitres and when the finishes'
+    // pictures were laid with their top up (each the only change).
     let s = Scene3d::build(&house());
     assert_eq!(s.digest(), "a032c61ed16aa75c");
     let meshes: Vec<(&str, u32)> = s.meshes.iter().map(|m| (m.material.as_str(), m.object.0)).collect();

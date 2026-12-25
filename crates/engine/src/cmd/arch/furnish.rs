@@ -537,8 +537,9 @@ fn place_symbol(s: &mut Session, item: &ItemRecord, req: &Request) -> Result<Val
             {
                 c.sink_base = true;
             }
+            let note = d.arch.fit_images(cadcraft_doc::arch::MAX_IMAGE_FILES_BYTES);
             d.touch_arch();
-            Ok(json!({
+            let mut out = json!({
                 "furnishing": furnishing_label(id),
                 // The object handle every command takes (`handle_json`'s short spelling is not one).
                 "handle": furnishing_handle(id).hex(),
@@ -547,7 +548,11 @@ fn place_symbol(s: &mut Session, item: &ItemRecord, req: &Request) -> Result<Val
                 "rotation": rotation,
                 "elevation": elevation,
                 "size": size,
-            }))
+            });
+            if let Some(note) = note {
+                out["note"] = json!(note);
+            }
+            Ok(out)
         }
         PlaceOutcome::Swap { cabinet, part: CabinetPart::Pull } if doc.arch.cabinets.iter().any(|c| c.id == cabinet) => {
             let key = mesh.key.clone();

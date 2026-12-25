@@ -265,6 +265,44 @@ pub struct SymbolPart {
     pub roughness: f32,
     /// Index into `SymbolMesh.textures`.
     pub texture: Option<u32>,
+    /// Its images in full, when the file had more than a small colour texture.
+    #[serde(default, skip_serializing_if = "PartImages::is_empty")]
+    pub images: PartImages,
+}
+
+/// The images of a symbol part, each an index into [`SymbolMesh::image_files`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PartImages {
+    /// Base colour; it comes before `SymbolPart::texture`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub colour: Option<u32>,
+    /// Tangent-space normal map, green up.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub normal: Option<u32>,
+    /// Strength of the normal map; `None` is 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub normal_scale: Option<f32>,
+    /// Roughness (green) and metalness (blue), times the part's numbers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub surface: Option<u32>,
+    /// Ambient occlusion (red).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub occlusion: Option<u32>,
+    /// The base colour's transparent pixels are holes.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub holes: bool,
+    /// The part is partly transparent: the base colour's alpha, texture and number, is how much of
+    /// it is seen.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub blend: bool,
+}
+
+impl PartImages {
+    /// Whether the part has none.
+    pub fn is_empty(&self) -> bool {
+        *self == PartImages::default()
+    }
 }
 
 impl SymbolPart {
@@ -283,12 +321,15 @@ pub struct SymbolMesh {
     pub parts: Vec<SymbolPart>,
     /// Textures the parts refer to.
     pub textures: Vec<ImageRgba>,
+    /// The files [`SymbolPart::images`] refer to.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub image_files: Vec<super::ImageFile>,
 }
 
 impl SymbolMesh {
     /// A symbol mesh from its key, parts and textures.
     pub fn new(key: String, parts: Vec<SymbolPart>, textures: Vec<ImageRgba>) -> Self {
-        SymbolMesh { key, parts, textures }
+        SymbolMesh { key, parts, textures, ..Default::default() }
     }
 
     /// Max minus min over all parts; zeros when empty.
@@ -369,7 +410,7 @@ mod tests {
         assert_eq!(empty.extents(), [0.0; 3]);
         assert_eq!(empty.triangles(), 0);
         let part = SymbolPart { positions: vec![[-1.0, -0.5, 0.0], [1.0, 0.5, 2.0], [0.0, 0.0, 1.0]], indices: vec![0, 1, 2], ..Default::default() };
-        let m = SymbolMesh { key: "k".into(), parts: vec![part.clone(), part], textures: vec![] };
+        let m = SymbolMesh { key: "k".into(), parts: vec![part.clone(), part], ..Default::default() };
         assert_eq!(m.extents(), [2.0, 1.0, 2.0]);
         assert_eq!(m.triangles(), 2);
         let img = ImageRgba { width: 2, height: 1, rgba: vec![0, 0, 0, 255, 255, 100, 50, 255] };
@@ -481,13 +522,13 @@ mod tests {
     #[test]
     fn symbol_extents_single_point_and_negative() {
         let single =
-            SymbolMesh { key: "k".into(), parts: vec![SymbolPart { positions: vec![[1.0, 2.0, 3.0]], ..Default::default() }], textures: vec![] };
+            SymbolMesh { key: "k".into(), parts: vec![SymbolPart { positions: vec![[1.0, 2.0, 3.0]], ..Default::default() }], ..Default::default() };
         assert_eq!(single.extents(), [0.0, 0.0, 0.0]);
 
         let neg = SymbolMesh {
             key: "k".into(),
             parts: vec![SymbolPart { positions: vec![[-1.0, -2.0, 0.0], [1.0, 2.0, 3.0]], ..Default::default() }],
-            textures: vec![],
+            ..Default::default()
         };
         assert_eq!(neg.extents(), [2.0, 4.0, 3.0]);
     }
@@ -501,7 +542,7 @@ mod tests {
                 indices: vec![0, 1, 2, 2, 3],
                 ..Default::default()
             }],
-            textures: vec![],
+            ..Default::default()
         };
         assert_eq!(m.triangles(), 1);
     }

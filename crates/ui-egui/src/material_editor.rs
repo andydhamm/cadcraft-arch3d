@@ -213,6 +213,7 @@ impl MaterialEditor {
             metalness: self.metalness,
             transparency: self.transparency,
             pattern,
+            ..Default::default()
         }
     }
 

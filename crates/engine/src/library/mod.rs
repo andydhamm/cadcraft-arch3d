@@ -28,7 +28,7 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use cadcraft_arch::library::{Category, Chip, ChipKind, FilterHistory, ItemKind, ItemRecord, Query};
-use cadcraft_doc::arch::{ImageRgba, MAX_SYMBOL_TRIANGLES, MaterialSpec, SymbolMesh};
+use cadcraft_doc::arch::{ImageFile, ImageRgba, MAX_SYMBOL_TRIANGLES, MaterialMaps, MaterialSpec, SymbolMesh};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -56,6 +56,25 @@ pub fn set_library_io(io: LibraryIo) {
 /// The installed file readers, if any.
 pub fn library_io() -> Option<&'static LibraryIo> {
     IO.get()
+}
+
+/// Longest side of a picture that a drawing keeps as plain pixels.
+const SMALL_IMAGE: u32 = 256;
+/// Longest side of a picture file a drawing keeps.
+const PICTURE_SIDE: u32 = 2048;
+/// A picture file larger than this is written again as a JPEG.
+const PICTURE_BYTES: usize = 4 << 20;
+
+/// `bytes` as a picture file for the drawing: as they are when they are small enough, else reduced
+/// to [`PICTURE_SIDE`] and written again.
+fn picture_file(io: &LibraryIo, bytes: &[u8]) -> Result<ImageFile, String> {
+    if bytes.len() <= PICTURE_BYTES
+        && let Ok(file) = ImageFile::new(bytes)
+        && file.size.iter().all(|s| *s <= PICTURE_SIDE)
+    {
+        return Ok(file);
+    }
+    ImageFile::of(&(io.read_image)(bytes, PICTURE_SIDE)?)
 }
 
 /// What a build without the readers says when one is needed.
@@ -555,11 +574,16 @@ impl Library {
     /// respects the same catalogue and licence rules as [`Library::file_bytes`].
     pub fn normal_map_bytes(&self, id: &str) -> Result<Option<Vec<u8>>, String> {
         let r = self.item(id).ok_or_else(|| format!("no library item `{id}`"))?;
-        let Some(file) = r.normal_map.as_deref().filter(|f| !f.is_empty()) else {
-            return Ok(None);
-        };
+        match r.normal_map.as_deref().filter(|f| !f.is_empty()) {
+            Some(file) => self.companion(r, file),
+            None => Ok(None),
+        }
+    }
+
+    /// The file `file` that belongs to `r` beside its own; `None` for a built-in item.
+    fn companion(&self, r: &ItemRecord, file: &str) -> Result<Option<Vec<u8>>, String> {
         if r.licence.trim().is_empty() {
-            return Err(format!("`{id}` has no licence, so it never loads"));
+            return Err(format!("`{}` has no licence, so it never loads", r.id));
         }
         match r.catalog.as_str() {
             "builtin" => Ok(None),
@@ -573,6 +597,51 @@ impl Library {
             }
             other => self.dir_file(r, other, Some(file)).map(Some),
         }
+    }
+
+    /// Every file of `r` that can be read, by its name in the record.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn item_files(&self, r: &ItemRecord) -> Vec<(String, Vec<u8>)> {
+        let maps = r.maps.entries().into_iter().filter_map(|(_, file)| file).chain(r.normal_map.as_deref());
+        let own = r.file.as_deref().and_then(|f| Some((f.to_string(), self.file_bytes(&r.id).ok()?)));
+        let maps = maps.filter_map(|f| Some((f.to_string(), self.companion(r, f).ok()??)));
+        own.into_iter().chain(maps).filter(|(f, _)| catalog::safe_relative(f)).collect()
+    }
+
+    /// The pictures of material item `id` as files the drawing keeps: its colour under `id` and,
+    /// for a scanned material, every map under `id:<kind>`, with the map keys the material's spec
+    /// gets. A height map without a normal map gives one. Empty for a material without a file or
+    /// whose colour is a small image and all it has ([`Library::image`] serves it).
+    pub fn material_files(&self, id: &str, size: [f64; 2]) -> Result<(Vec<(String, ImageFile)>, MaterialMaps), String> {
+        let r = self.item(id).ok_or_else(|| format!("no library item `{id}`"))?;
+        let mut keys = MaterialMaps::default();
+        if r.file.is_none() {
+            return Ok((Vec::new(), keys));
+        }
+        let io = library_io().ok_or(NO_READERS)?;
+        let mut files = vec![(id.to_string(), picture_file(io, &self.file_bytes(id)?)?)];
+        if r.maps.is_empty() {
+            files.retain(|(_, f)| f.size.iter().any(|s| *s > SMALL_IMAGE));
+            return Ok((files, keys));
+        }
+        (keys.normal_down, keys.grain_up) = (r.maps.normal_down, r.maps.grain_up);
+        for (kind, file) in r.maps.entries() {
+            let Some(bytes) = file.map(|f| self.companion(r, f)).transpose()?.flatten() else { continue };
+            let key = format!("{id}:{}", kind.trim_end_matches("Map"));
+            files.push((key.clone(), picture_file(io, &bytes).map_err(|e| format!("`{id}`'s {kind}: {e}"))?));
+            keys.set(kind, Some(key));
+        }
+        if let (None, Some(height)) = (&keys.normal_map, &keys.height_map) {
+            let picture = files.iter().find(|(k, _)| k == height).and_then(|(_, f)| f.decode()).ok_or("the height map cannot be read")?;
+            // The relief of a tile, a board or a brick: about a fiftieth of the shorter repeat.
+            let depth = size[0].min(size[1]) * 0.02;
+            let normal = cadcraft_arch3d::texture::normal_from_height(&picture, [(depth / size[0]) as f32, (depth / size[1]) as f32]);
+            let key = format!("{id}:normal");
+            files.push((key.clone(), ImageFile::of(&normal)?));
+            keys.normal_map = Some(key);
+            keys.normal_down = false;
+        }
+        Ok((files, keys))
     }
 
     #[cfg(not(target_arch = "wasm32"))]

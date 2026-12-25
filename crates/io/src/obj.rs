@@ -88,7 +88,8 @@ fn write_mesh(out: &mut String, m: &Mesh, base: usize) {
 /// The MTL text for `scene`: one material per distinct mesh material, in first-use order. A
 /// material defined in `scene.materials` (phase 14: symbol parts, paints) shows its base colour as
 /// sRGB, or, when textured, its texture's mean colour times its tint; a finish its texture's mean
-/// colour; anything else its phase-12 colour. No texture maps.
+/// colour; anything else its phase-12 colour. No texture maps (a file of its own holds each image);
+/// a scanned material's mean roughness and metalness are its `Pr` and `Pm`.
 pub fn write_mtl(scene: &Scene3d) -> String {
     let mut out = String::from("# CADCraft arch3d\n");
     let mut seen: Vec<&str> = Vec::new();
@@ -109,8 +110,22 @@ pub fn write_mtl(scene: &Scene3d) -> String {
         let _ = writeln!(out, "Kd {} {} {}", num(c[0] as f32), num(c[1] as f32), num(c[2] as f32));
         let _ = writeln!(out, "d {}", num(c[3] as f32));
         let _ = writeln!(out, "illum 2");
+        if let Some([roughness, metalness]) = scene.materials.get(&m.material).and_then(|def| scanned_surface(scene, def)) {
+            let _ = writeln!(out, "Pr {}", num(roughness));
+            let _ = writeln!(out, "Pm {}", num(metalness));
+        }
     }
     out
+}
+
+/// Mean roughness and metalness of a material with images of them; `None` for any other.
+fn scanned_surface(scene: &Scene3d, def: &MaterialDef) -> Option<[f32; 2]> {
+    let mean = |key: &Option<String>, c: usize| {
+        let v = scene.image_file(key.as_deref()?)?.mean.get(c).copied()?;
+        Some(f32::from(v) / 255.0)
+    };
+    let (r, m) = (mean(&def.roughness_texture, 1), mean(&def.metallic_texture, 2));
+    (r.is_some() || m.is_some()).then(|| [def.roughness * r.unwrap_or(1.0), def.metallic * m.unwrap_or(1.0)])
 }
 
 /// The sRGB colour (0..=1) and alpha of a [`MaterialDef`]: its texture's mean colour times its
@@ -118,8 +133,11 @@ pub fn write_mtl(scene: &Scene3d) -> String {
 /// sRGB.
 fn defined_rgba(scene: &Scene3d, def: &MaterialDef) -> [f64; 4] {
     let alpha = unit(f64::from(def.base_color[3]));
-    if let Some(image) = def.texture.as_ref().and_then(|key| scene.textures.get(key)) {
-        let mean = image.mean_srgb();
+    let mean = def.texture.as_ref().and_then(|key| match scene.image_file(key) {
+        Some(file) => Some(file.mean),
+        None => scene.textures.get(key).map(|i| i.mean_srgb()),
+    });
+    if let Some(mean) = mean {
         let tint = def.tint.unwrap_or([255; 3]);
         let c = |k: usize| f64::from(mean[k]) / 255.0 * (f64::from(tint[k]) / 255.0);
         return [c(0), c(1), c(2), alpha];

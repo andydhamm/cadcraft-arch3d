@@ -15,7 +15,7 @@ use std::collections::hash_map::Entry;
 use cadcraft_arch3d::{MaterialDef, Mesh, Scene3d, texture};
 use cadcraft_color::{Color, Rgb};
 use cadcraft_doc::Drawing;
-use cadcraft_doc::arch::Finish;
+use cadcraft_doc::arch::{Finish, ImageFile, ImageRgba};
 use serde_json::{Value, json};
 
 use super::glb_ext;
@@ -270,6 +270,9 @@ fn paint_node_name(material: &str, object: cadcraft_doc::ArchId) -> String {
                 cadcraft_doc::arch::CabinetPart::Front => format!("{base}-front"),
                 cadcraft_doc::arch::CabinetPart::Counter => format!("{base}-counter"),
                 cadcraft_doc::arch::CabinetPart::Pull => format!("{base}-pull"),
+                cadcraft_doc::arch::CabinetPart::Crown => format!("{base}-crown"),
+                cadcraft_doc::arch::CabinetPart::LightRail => format!("{base}-lightrail"),
+                cadcraft_doc::arch::CabinetPart::Frame => format!("{base}-frame"),
             }
         }
         cadcraft_doc::arch::Surface::Fixture(fx) => format!("fixture-fx{}", fx.0),
@@ -277,6 +280,9 @@ fn paint_node_name(material: &str, object: cadcraft_doc::ArchId) -> String {
         cadcraft_doc::arch::Surface::Countertop(c) => format!("countertop-ct{}", c.0),
         cadcraft_doc::arch::Surface::Backsplash(b) => format!("backsplash-bs{}", b.0),
         cadcraft_doc::arch::Surface::Electrical(e) => format!("electrical-el{}", e.0),
+        cadcraft_doc::arch::Surface::RoomMolding { room, kind } => format!("molding-r{}-{}", room.0, kind.key()),
+        cadcraft_doc::arch::Surface::MoldingLine(l) => format!("molding-ml{}", l.0),
+        cadcraft_doc::arch::Surface::Casing(o) => format!("casing-o{}", o.0),
     }
 }
 
@@ -308,11 +314,11 @@ fn uv_for_mesh(m: &Mesh, scene: &Scene3d) -> Vec<[f32; 2]> {
     m.uvs.iter().map(|uv| [uv[0] * factor_u, uv[1] * factor_v]).collect()
 }
 
-/// The PNG images to embed, each key once, in the order they were first needed.
+/// The images to embed, each key once, in the order they were first needed.
 #[derive(Default)]
 struct Pngs {
-    /// Name and file bytes.
-    files: Vec<(String, Vec<u8>)>,
+    /// Name, file bytes and MIME type.
+    files: Vec<(String, Vec<u8>, &'static str)>,
     /// The place in `files` by key: a scene texture's key, or `finish:<name>` and `finish:<name>:normal`.
     index: HashMap<String, u32>,
 }
@@ -328,7 +334,8 @@ impl Pngs {
                     pngs.add(format!("finish:{}", f.name()), bytes, f.name().to_string());
                 }
                 if matches!(f, Finish::Brick | Finish::Siding | Finish::Shingles | Finish::Wood) {
-                    let nt = texture::normal_map(f);
+                    let mut nt = texture::normal_map(f);
+                    turn_green(&mut nt.rgba);
                     if let Ok(bytes) = crate::png::encode_rgba8(nt.width, nt.height, &nt.rgba) {
                         pngs.add(format!("finish:{}:normal", f.name()), bytes, format!("{}-normal", f.name()));
                     }
@@ -336,28 +343,121 @@ impl Pngs {
             }
         }
         for def in meshes.iter().filter_map(|m| scene.materials.get(&m.material)) {
-            for key in [&def.texture, &def.normal_texture].into_iter().flatten() {
+            for key in [&def.texture, &def.occlusion_texture].into_iter().flatten() {
                 pngs.add_scene_texture(scene, key);
             }
+            pngs.add_normal(scene, def);
+            pngs.add_surface(scene, def);
         }
         pngs
     }
 
     fn add(&mut self, key: String, bytes: Vec<u8>, name: String) {
+        self.add_file(key, bytes, name, "image/png");
+    }
+
+    fn add_file(&mut self, key: String, bytes: Vec<u8>, name: String, mime: &'static str) {
         if let Entry::Vacant(slot) = self.index.entry(key) {
             slot.insert(self.files.len() as u32);
-            self.files.push((name, bytes));
+            self.files.push((name, bytes, mime));
+        }
+    }
+
+    /// The normal map of `def`. glTF wants its green up: a finish's map and a scanned one that point
+    /// it down are written turned.
+    fn add_normal(&mut self, scene: &Scene3d, def: &MaterialDef) {
+        let Some(key) = &def.normal_texture else { return };
+        if key.starts_with("finish:") {
+            if let Some(mut image) = scene.image(key).map(|i| i.into_owned()) {
+                turn_green(&mut image.rgba);
+                if let Ok(bytes) = crate::png::encode_rgba8(image.width, image.height, &image.rgba) {
+                    self.add(key.clone(), bytes, texture_image_name(key));
+                }
+            }
+            return;
+        }
+        let Some(place) = normal_key(scene, def).filter(|p| p != key) else { return self.add_scene_texture(scene, key) };
+        if self.index.contains_key(&place) {
+            return;
+        }
+        if let Some(mut image) = scene.image(key).map(|i| i.into_owned()) {
+            turn_green(&mut image.rgba);
+            if let Ok(file) = ImageFile::of(&image) {
+                self.add_file(place, file.bytes().to_vec(), texture_image_name(key), file.mime());
+            }
+        }
+    }
+
+    /// The metallic-roughness image of `def`: roughness in green, metalness in blue. One image that
+    /// already serves is written as it is, else the two are put together.
+    fn add_surface(&mut self, scene: &Scene3d, def: &MaterialDef) {
+        let Some(place) = surface_key(def) else { return };
+        if Some(&place) == def.roughness_texture.as_ref() {
+            return self.add_scene_texture(scene, &place);
+        }
+        if self.index.contains_key(&place) {
+            return;
+        }
+        let maps =
+            [None, def.roughness_texture.as_deref().and_then(|k| scene.image(k)), def.metallic_texture.as_deref().and_then(|k| scene.image(k))];
+        let size = maps.iter().flatten().fold([0, 0], |s, i| [i.width.max(s[0]), i.height.max(s[1])]);
+        let mut out = ImageRgba::new(size[0], size[1], vec![255; size[0] as usize * size[1] as usize * 4]);
+        for (c, image) in maps.iter().enumerate() {
+            let Some(image) = image else { continue };
+            for (i, px) in (0u32..).zip(out.rgba.chunks_exact_mut(4)) {
+                let (x, y) = (i % size[0] * image.width / size[0], i / size[0] * image.height / size[1]);
+                let at = (y as usize * image.width as usize + x as usize) * 4 + c;
+                if let (Some(d), Some(s)) = (px.get_mut(c), image.rgba.get(at)) {
+                    *d = *s;
+                }
+            }
+        }
+        if let Ok(file) = ImageFile::of(&out) {
+            let name = def.roughness_texture.as_deref().or(def.metallic_texture.as_deref()).map(texture_image_name).unwrap_or_default();
+            self.add_file(place, file.bytes().to_vec(), format!("{name}-surface"), file.mime());
         }
     }
 
     fn add_scene_texture(&mut self, scene: &Scene3d, key: &str) {
-        if let Some(image) = scene.textures.get(key)
+        if let Some(file) = scene.image_file(key) {
+            if !self.index.contains_key(key) {
+                self.add_file(key.to_string(), file.bytes().to_vec(), texture_image_name(key), file.mime());
+            }
+        } else if let Some(image) = scene.textures.get(key)
             && image.is_valid()
             && !self.index.contains_key(key)
             && let Ok(bytes) = crate::png::encode_rgba8(image.width, image.height, &image.rgba)
         {
             self.add(key.to_string(), bytes, texture_image_name(key));
         }
+    }
+}
+
+/// Turn the green channel of a normal map over: down the image to up it, or back.
+fn turn_green(rgba: &mut [u8]) {
+    for px in rgba.chunks_exact_mut(4) {
+        if let Some(green) = px.get_mut(1) {
+            *green = 255 - *green;
+        }
+    }
+}
+
+/// The place in [`Pngs`] of the normal map of `def`: its key, or another for a scanned map (a
+/// picture file) that has to be turned.
+fn normal_key(scene: &Scene3d, def: &MaterialDef) -> Option<String> {
+    let key = def.normal_texture.as_ref()?;
+    let turned = !def.normal_up && scene.image_file(key).is_some();
+    Some(if turned { format!("{key}:up") } else { key.clone() })
+}
+
+/// The place in [`Pngs`] of the metallic-roughness image of `def`: the roughness image itself when
+/// it is the metalness image too, or when the material is no metal at all.
+fn surface_key(def: &MaterialDef) -> Option<String> {
+    match (&def.roughness_texture, &def.metallic_texture) {
+        (None, None) => None,
+        (Some(r), Some(m)) if r == m => Some(r.clone()),
+        (Some(r), None) if def.metallic == 0.0 => Some(r.clone()),
+        (r, m) => Some(format!("surface:{}:{}", r.as_deref().unwrap_or(""), m.as_deref().unwrap_or(""))),
     }
 }
 
@@ -396,8 +496,10 @@ fn material_json(scene: &Scene3d, material: &str, pngs: &Pngs) -> Value {
         add_finish_textures(&mut mat, f, pngs);
     }
     // A definition with alpha below one (a material spec's transparency) blends too.
-    if is_glass || def.is_some_and(|d| d.base_color[3] < 1.0) {
+    if is_glass || def.is_some_and(|d| d.blend || d.base_color[3] < 1.0) {
         mat["alphaMode"] = json!("BLEND");
+    } else if def.is_some_and(|d| d.cutout) {
+        mat["alphaMode"] = json!("MASK");
     }
     mat
 }
@@ -405,8 +507,6 @@ fn material_json(scene: &Scene3d, material: &str, pngs: &Pngs) -> Value {
 /// Put the textures of a material definition on `mat`; its flat base colour then goes.
 fn add_definition_textures(mat: &mut Value, scene: &Scene3d, d: &MaterialDef, pngs: &Pngs) {
     if let Some(tex) = &d.texture
-        && let Some(image) = scene.textures.get(tex)
-        && image.is_valid()
         && let Some(index) = pngs.index.get(tex)
     {
         mat["pbrMetallicRoughness"] = json!({
@@ -416,11 +516,13 @@ fn add_definition_textures(mat: &mut Value, scene: &Scene3d, d: &MaterialDef, pn
             "roughnessFactor": d.roughness as f64,
         });
     }
-    if let Some(tex) = &d.normal_texture
-        && let Some(image) = scene.textures.get(tex)
-        && image.is_valid()
-        && let Some(index) = pngs.index.get(tex)
-    {
+    if let Some(index) = surface_key(d).and_then(|k| pngs.index.get(&k)) {
+        mat["pbrMetallicRoughness"]["metallicRoughnessTexture"] = json!({ "index": *index });
+    }
+    if let Some(index) = d.occlusion_texture.as_ref().and_then(|k| pngs.index.get(k)) {
+        mat["occlusionTexture"] = json!({ "index": *index });
+    }
+    if let Some(index) = normal_key(scene, d).and_then(|k| pngs.index.get(&k)) {
         let mut normal = json!({ "index": *index });
         if d.normal_scale != 1.0 {
             normal["scale"] = json!(d.normal_scale as f64);
@@ -648,9 +750,9 @@ fn build_bin(scene: &Scene3d) -> (String, Vec<u8>) {
 
     let mut images: Vec<Value> = Vec::new();
     let mut textures: Vec<Value> = Vec::new();
-    for (name, png) in &pngs.files {
-        let view = buffers.image(png);
-        images.push(json!({ "bufferView": view, "mimeType": "image/png", "name": name }));
+    for (name, file, mime) in &pngs.files {
+        let view = buffers.image(file);
+        images.push(json!({ "bufferView": view, "mimeType": mime, "name": name }));
         textures.push(json!({ "sampler": 0, "source": images.len() - 1, "name": name }));
     }
 

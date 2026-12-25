@@ -39,6 +39,10 @@ fn shadow_depth_clip_source() -> String {
     crate::shadow::DEPTH_CLIP_SHADER.to_string()
 }
 
+fn shadow_depth_holes_source() -> String {
+    crate::shadow::DEPTH_HOLES_SHADER.to_string()
+}
+
 fn backdrop_source() -> String {
     format!("{}\n{}", crate::exposure::TONEMAP_WGSL, crate::backdrop::SHADER)
 }
@@ -108,6 +112,7 @@ static SHADERS: &[PipelineShader] = &[
     PipelineShader { label: "lit-mesh", source: lit_mesh_source, vertex: &["vs"], fragment: &["fs"], compute: &[] },
     PipelineShader { label: "shadow-depth", source: shadow_depth_source, vertex: &["vs"], fragment: &[], compute: &[] },
     PipelineShader { label: "shadow-depth-clip", source: shadow_depth_clip_source, vertex: &["vs"], fragment: &["fs"], compute: &[] },
+    PipelineShader { label: "shadow-depth-holes", source: shadow_depth_holes_source, vertex: &["vs"], fragment: &["fs"], compute: &[] },
     PipelineShader { label: "backdrop", source: backdrop_source, vertex: &["vs"], fragment: &["fs"], compute: &[] },
     PipelineShader { label: "line", source: line_source, vertex: &["vs"], fragment: &["fs"], compute: &[] },
     PipelineShader { label: "warp", source: warp_source, vertex: &["vs_main"], fragment: &["fs_main"], compute: &[] },
@@ -170,7 +175,8 @@ mod tests {
     /// entry point) must be one of them, so a new raster shader is a deliberate act.
     #[test]
     fn the_pinned_raster_labels_are_the_registered_ones() {
-        const RASTER: [&str; 9] = ["mesh", "mesh-shadow", "lit-mesh", "shadow-depth", "shadow-depth-clip", "backdrop", "line", "warp", "blit"];
+        const RASTER: [&str; 10] =
+            ["mesh", "mesh-shadow", "lit-mesh", "shadow-depth", "shadow-depth-clip", "shadow-depth-holes", "backdrop", "line", "warp", "blit"];
         for label in RASTER {
             let s = find(label).unwrap_or_else(|| panic!("{label} is not registered"));
             assert!(!(s.vertex.is_empty() && s.fragment.is_empty()), "{label} has no raster entry point");

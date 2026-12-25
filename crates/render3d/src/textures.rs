@@ -1,22 +1,26 @@
-//! The material textures of the mesh pipelines: one `texture_2d_array` bound as group 3.
+//! The material textures of the mesh pipelines: three `texture_2d_array`s and their sampler, bound
+//! as group 3.
 //!
-//! Layer 0 is white (every untextured mesh samples it, so its image is unchanged); layers 1..=4 are
-//! [`cadcraft_arch3d::texture::texture`] for [`Finish::ALL`] in order (phase 13). Phase 14 adds one
-//! layer per [`Scene3d::textures`] key in key order ([`SceneLayers`]), each image resampled
-//! bilinearly to 256 x 256 ([`resample`]), at most [`MAX_SCENE_LAYERS`] of them; a texture past
-//! those draws as its mean colour ([`mean_linear`]). The chain of mip levels is built on the CPU
-//! with a box filter, and one sampler repeats, filters linearly and blends mips. The array is
-//! rebuilt only when the scene's set of texture keys changes
+//! The colour array (sRGB): layer 0 is white (every untextured mesh samples it, so its image is
+//! unchanged); layers 1..[`LAYERS`] are [`cadcraft_arch3d::texture::texture`] for [`Finish::ALL`] in
+//! order; then one layer per image of the scene in key order ([`SceneLayers`]), at most
+//! [`MAX_SCENE_LAYERS`] of them; a texture past those draws as its mean colour ([`mean_linear`]).
+//! The normal array (linear, binding 2, [`NormalLayers`]) holds the tangent-space normal maps: layer
+//! 0 flat (128, 128, 255), then one per finish, then the scene's `:normal` images. The surface array
+//! (linear, binding 3, [`SurfaceLayers`]) packs occlusion, roughness and metalness into red, green
+//! and blue: layer 0 white (a factor of one), then one layer per combination the materials use.
+//!
+//! Every layer of an array has the array's edge: 256 texels, or as many as the scene's largest
+//! image of that kind has, up to [`MAX_EDGE`] and [`MAX_ARRAY_BYTES`]. The mips are made on the CPU
+//! (colour in linear light); one sampler repeats, blends mips and filters anisotropically where the
+//! device can. The arrays are rebuilt only when the scene's images or their edges change
 //! ([`crate::pipeline::GpuPipeline::prepare_textures`]).
-//!
-//! A second array in LINEAR `Rgba8Unorm` (binding 2, [`NormalLayers`]) holds the tangent-space normal
-//! maps: layer 0 flat (128, 128, 255), then one per finish, then the scene's `:normal` textures
-//! (phase 19).
 
-use crate::types::Scene3d;
+use crate::texels::{self, ArrayShape, Texel};
+use crate::types::{MaterialDef, Scene3d};
 use cadcraft_arch3d::texture::{TEXTURE_SIZE, texture};
 use cadcraft_doc::arch::{Finish, ImageRgba};
-use wgpu::util::DeviceExt;
+use std::collections::BTreeSet;
 
 /// Layers of the phase-13 array: white plus one per finish. A scene's textures follow them.
 pub const LAYERS: u32 = 1 + Finish::ALL.len() as u32;
@@ -24,7 +28,13 @@ pub const LAYERS: u32 = 1 + Finish::ALL.len() as u32;
 pub const MAX_SCENE_LAYERS: u32 = 256 - LAYERS;
 /// Most layers the array holds.
 pub const MAX_LAYERS: u32 = LAYERS + MAX_SCENE_LAYERS;
-/// Mip levels of every layer (256 down to 1).
+/// Largest edge of a layer in the raster view.
+pub const MAX_EDGE: u32 = 1024;
+/// Most memory the three arrays take together; past it the largest halves its edge.
+pub const MAX_ARRAYS_BYTES: u64 = if cfg!(target_arch = "wasm32") { 128 << 20 } else { 512 << 20 };
+/// Most memory one array takes with its mips; past it the edge halves.
+pub const MAX_ARRAY_BYTES: u64 = if cfg!(target_arch = "wasm32") { 96 << 20 } else { 384 << 20 };
+/// Mip levels of a 256 texel layer.
 pub const MIP_LEVELS: u32 = TEXTURE_SIZE.ilog2() + 1;
 /// Texture format of the array.
 pub const TEXTURE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
@@ -49,19 +59,56 @@ pub fn layer_for(material: &str) -> u32 {
     finish_of(material).and_then(|f| Finish::ALL.iter().position(|a| *a == f)).map_or(0, |i| i as u32 + 1)
 }
 
-/// The scene textures that have a layer of the array: the keys of [`Scene3d::textures`] whose image
-/// is valid ([`ImageRgba::is_valid`]), in key order, at most [`MAX_SCENE_LAYERS`]. Key `i` is layer
-/// [`LAYERS`] + `i`. Two scenes with equal `SceneLayers` share one array.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// The edge of an array of `layers` whose largest scene image fills `natural` texels: at least the
+/// finishes' 256.
+fn array_edge(natural: u32, layers: u32) -> u32 {
+    texels::fit_edge(natural.max(TEXTURE_SIZE), layers, MAX_EDGE, MAX_ARRAY_BYTES).max(TEXTURE_SIZE)
+}
+
+/// The largest natural edge of the images `keys` of `scene`.
+fn natural_edge<'a>(scene: &Scene3d, keys: impl Iterator<Item = &'a str>) -> u32 {
+    keys.filter_map(|k| scene.image_size(k)).map(texels::natural_edge).max().unwrap_or(1)
+}
+
+/// The images of `scene` that are read as numbers and not as colour.
+fn data_keys(scene: &Scene3d) -> BTreeSet<&str> {
+    let maps = scene.materials.values().flat_map(|d| [&d.roughness_texture, &d.metallic_texture, &d.occlusion_texture]);
+    maps.filter_map(Option::as_deref).collect()
+}
+
+/// The scene images that have a layer of the colour array: the keys of [`Scene3d::image_keys`] that
+/// are not normal, roughness, metalness or occlusion maps, in key order, at most
+/// [`MAX_SCENE_LAYERS`]. Key `i` is layer [`LAYERS`] + `i`. Two scenes with equal `SceneLayers` share
+/// one array.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SceneLayers {
     keys: Vec<String>,
+    edge: u32,
+}
+
+impl Default for SceneLayers {
+    /// No scene layers, 256 texels.
+    fn default() -> Self {
+        SceneLayers { keys: Vec::new(), edge: TEXTURE_SIZE }
+    }
 }
 
 impl SceneLayers {
     /// The layered texture keys of `scene`.
     pub fn of(scene: &Scene3d) -> Self {
-        let keys = scene.textures.iter().filter(|(_, image)| image.is_valid()).take(MAX_SCENE_LAYERS as usize).map(|(key, _)| key.clone()).collect();
-        SceneLayers { keys }
+        let data = data_keys(scene);
+        let colour: BTreeSet<&str> = scene.materials.values().filter_map(|d| d.texture.as_deref()).collect();
+        let shown = |k: &&str| colour.contains(k) || !(is_normal_name(k) || data.contains(k));
+        let keys: Vec<String> = scene.image_keys().into_iter().filter(shown).take(MAX_SCENE_LAYERS as usize).map(str::to_string).collect();
+        // Only what a material shows sets the edge: a panorama backdrop is not a material.
+        let natural = natural_edge(scene, keys.iter().map(String::as_str).filter(|k| colour.contains(k)));
+        let edge = array_edge(natural, LAYERS + keys.len() as u32);
+        SceneLayers { keys, edge }
+    }
+
+    /// Texels a side of every layer.
+    pub fn edge(&self) -> u32 {
+        self.edge
     }
 
     /// The keys, in layer order.
@@ -92,10 +139,10 @@ pub fn has_relief(finish: Finish) -> bool {
     matches!(finish, Finish::Brick | Finish::Siding | Finish::Shingles | Finish::Wood)
 }
 
-/// Whether `key` names a scene normal map (`"<name>:normal"`) whose image is valid. A key with no
-/// name before `:normal` (":normal") names nothing: it takes no layer and moves no other key's.
-fn is_normal_key(key: &str, image: &ImageRgba) -> bool {
-    key.strip_suffix(":normal").is_some_and(|name| !name.is_empty()) && image.is_valid()
+/// Whether `key` names a scene normal map (`"<name>:normal"`). A key with no name before `:normal`
+/// (":normal") names nothing: it takes no layer and moves no other key's.
+fn is_normal_name(key: &str) -> bool {
+    key.strip_suffix(":normal").is_some_and(|name| !name.is_empty())
 }
 
 /// The finish a built-in normal-map key (`"finish:<name>:normal"`) belongs to.
@@ -106,22 +153,31 @@ fn finish_of_normal_key(key: &str) -> Option<Finish> {
 /// The scene's `":normal"` textures that have a layer of the normal array: the valid ones, in key
 /// order, at most [`MAX_SCENE_LAYERS`]. Key `i` is layer [`LAYERS`] + `i`; layer 0 is flat and layers
 /// 1..[`LAYERS`] are the finishes' own maps. Two scenes with equal `NormalLayers` share one array.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NormalLayers {
     keys: Vec<String>,
+    edge: u32,
+}
+
+impl Default for NormalLayers {
+    /// No scene layers, 256 texels.
+    fn default() -> Self {
+        NormalLayers { keys: Vec::new(), edge: TEXTURE_SIZE }
+    }
 }
 
 impl NormalLayers {
     /// The layered normal-map keys of `scene`.
     pub fn of(scene: &Scene3d) -> Self {
-        let keys = scene
-            .textures
-            .iter()
-            .filter(|(key, image)| is_normal_key(key, image))
-            .take(MAX_SCENE_LAYERS as usize)
-            .map(|(key, _)| key.clone())
-            .collect();
-        NormalLayers { keys }
+        let keys: Vec<String> =
+            scene.image_keys().into_iter().filter(|k| is_normal_name(k)).take(MAX_SCENE_LAYERS as usize).map(str::to_string).collect();
+        let edge = array_edge(natural_edge(scene, keys.iter().map(String::as_str)), LAYERS + keys.len() as u32);
+        NormalLayers { keys, edge }
+    }
+
+    /// Texels a side of every layer.
+    pub fn edge(&self) -> u32 {
+        self.edge
     }
 
     /// The keys, in layer order.
@@ -142,11 +198,11 @@ pub fn normal_layer_of_key(scene: &Scene3d, key: &str) -> Option<u32> {
     if let Some(f) = finish_of_normal_key(key) {
         return Finish::ALL.iter().position(|a| *a == f).map(|i| i as u32 + 1);
     }
-    let image = scene.textures.get(key)?;
-    if !is_normal_key(key, image) {
+    if !is_normal_name(key) {
         return None;
     }
-    let before = scene.textures.iter().take_while(|(k, _)| k.as_str() < key).filter(|(k, i)| is_normal_key(k, i)).count();
+    scene.image_size(key)?;
+    let before = scene.image_keys().into_iter().take_while(|k| *k < key).filter(|k| is_normal_name(k)).count();
     (before < MAX_SCENE_LAYERS as usize).then(|| LAYERS + before as u32)
 }
 
@@ -160,6 +216,62 @@ pub fn normal_layer_for(scene: &Scene3d, material: &str) -> Option<(u32, f32)> {
     }
     let f = finish_of(material).filter(|f| has_relief(*f))?;
     Finish::ALL.iter().position(|a| *a == f).map(|i| (i as u32 + 1, 1.0))
+}
+
+/// The occlusion, roughness and metalness images of one surface layer.
+type SurfaceKeys = [Option<String>; 3];
+
+/// The surface maps of `def` that `scene` holds; `None` without any.
+fn surface_keys(scene: &Scene3d, def: &MaterialDef) -> Option<SurfaceKeys> {
+    let held = |k: &Option<String>| k.clone().filter(|k| scene.image_size(k).is_some());
+    let keys = [held(&def.occlusion_texture), held(&def.roughness_texture), held(&def.metallic_texture)];
+    keys.iter().any(Option::is_some).then_some(keys)
+}
+
+/// The packed occlusion, roughness and metalness layers of a scene, in order; combination `i` is
+/// layer `i` + 1, layer 0 is white. At most [`MAX_SCENE_LAYERS`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SurfaceLayers {
+    maps: Vec<SurfaceKeys>,
+    edge: u32,
+}
+
+impl Default for SurfaceLayers {
+    /// The white layer alone, one texel: without surface maps the array costs nothing.
+    fn default() -> Self {
+        SurfaceLayers { maps: Vec::new(), edge: 1 }
+    }
+}
+
+impl SurfaceLayers {
+    /// The combinations the materials of `scene` use.
+    pub fn of(scene: &Scene3d) -> Self {
+        let all: BTreeSet<SurfaceKeys> = scene.materials.values().filter_map(|d| surface_keys(scene, d)).collect();
+        let maps: Vec<SurfaceKeys> = all.into_iter().take(MAX_SCENE_LAYERS as usize).collect();
+        let natural = natural_edge(scene, maps.iter().flatten().flatten().map(String::as_str));
+        let edge = texels::fit_edge(natural, 1 + maps.len() as u32, MAX_EDGE, MAX_ARRAY_BYTES);
+        SurfaceLayers { maps, edge }
+    }
+
+    /// The layer of `def`'s maps; 0 (white) without any, or when the array is full.
+    pub fn layer_of(&self, scene: &Scene3d, def: &MaterialDef) -> u32 {
+        let found = surface_keys(scene, def).and_then(|k| self.maps.iter().position(|m| *m == k));
+        found.and_then(|i| u32::try_from(i + 1).ok()).unwrap_or(0)
+    }
+
+    /// Layers of the array.
+    pub fn layer_count(&self) -> u32 {
+        1 + self.maps.len() as u32
+    }
+
+    /// The levels of layer `i`.
+    fn levels(&self, scene: &Scene3d, i: u32) -> Vec<Vec<u8>> {
+        let none = [None, None, None];
+        let maps = (i as usize).checked_sub(1).and_then(|i| self.maps.get(i)).unwrap_or(&none);
+        let [o, r, m] = maps;
+        let base = texels::pack_surface([o, r, m].map(|k| k.as_deref().and_then(|k| scene.image(k))), self.edge);
+        texels::mip_chain(base, self.edge, Texel::Data)
+    }
 }
 
 /// sRGB byte to linear light.
@@ -178,7 +290,7 @@ pub fn mean_linear(image: &ImageRgba) -> Option<[f32; 3]> {
     let mut n = 0u64;
     for px in image.rgba.as_chunks::<4>().0 {
         for (s, v) in sum.iter_mut().zip(px) {
-            *s += f64::from(srgb_to_linear(*v));
+            *s += f64::from(crate::texels::decode(*v));
         }
         n += 1;
     }
@@ -189,195 +301,207 @@ pub fn mean_linear(image: &ImageRgba) -> Option<[f32; 3]> {
     Some([(sum[0] / n) as f32, (sum[1] / n) as f32, (sum[2] / n) as f32])
 }
 
-/// `image` as one 256 x 256 layer: bilinear over the sRGB bytes, texel centres aligned, edges
-/// clamped; an image already 256 x 256 is copied as it is, and an invalid one is white.
+/// The mean linear colour of the image `key` of `scene`; `None` without a valid one.
+pub fn mean_of(scene: &Scene3d, key: &str) -> Option<[f32; 3]> {
+    match scene.image_file(key) {
+        Some(file) => Some(file.mean.map(srgb_to_linear)),
+        None => mean_linear(&*scene.image(key)?),
+    }
+}
+
+/// The mean of channel `c` of the image `key` of `scene`, 0..=1; `None` without a valid one.
+pub fn mean_value(scene: &Scene3d, key: &str, c: usize) -> Option<f32> {
+    if let Some(file) = scene.image_file(key) {
+        return file.mean.get(c).map(|v| f32::from(*v) / 255.0);
+    }
+    let image = scene.image(key)?;
+    let sum: u64 = image.rgba.iter().skip(c).step_by(4).map(|v| u64::from(*v)).sum();
+    Some((sum as f64 / (255.0 * f64::from(image.width) * f64::from(image.height))) as f32)
+}
+
+/// `image` as one 256 x 256 layer: bilinear over the stored bytes, texel centres aligned, edges
+/// clamped, and averaged down when it is larger; an image already 256 x 256 is copied as it is, and
+/// an invalid one is white.
 pub fn resample(image: &ImageRgba) -> Vec<u8> {
-    let side = TEXTURE_SIZE as usize;
-    if !image.is_valid() {
-        return vec![255u8; side * side * 4];
-    }
-    let (w, h) = (image.width as usize, image.height as usize);
-    if w == side && h == side {
-        return image.rgba.clone();
-    }
-    let texel = |x: usize, y: usize, c: usize| f32::from(image.rgba.get((y * w + x) * 4 + c).copied().unwrap_or(0));
-    // Source coordinate of output texel `o` along an axis of `n` source texels: the lower texel and
-    // the weight of the upper one.
-    let source = |o: usize, n: usize| -> (usize, usize, f32) {
-        let s = ((o as f32 + 0.5) * n as f32 / side as f32 - 0.5).clamp(0.0, (n - 1) as f32);
-        let lo = s.floor() as usize;
-        let hi = (lo + 1).min(n - 1);
-        (lo, hi, s - lo as f32)
+    crate::texels::resample_to(image, TEXTURE_SIZE, crate::texels::Texel::Data)
+}
+
+/// A finish image at `edge` texels.
+fn finish_layer(t: cadcraft_arch3d::texture::Texture, edge: u32, texel: Texel) -> Vec<u8> {
+    if t.width == edge { t.rgba } else { texels::resample_to(&ImageRgba::new(t.width, t.height, t.rgba), edge, texel) }
+}
+
+/// Every mip level of layer `i` of the colour array: white, a finish or an image of `scene` (white
+/// when the scene no longer has it).
+fn colour_levels(scene: &Scene3d, layers: &SceneLayers, i: u32) -> Vec<Vec<u8>> {
+    let edge = layers.edge;
+    let i = i as usize;
+    let finish = i.checked_sub(1).and_then(|f| Finish::ALL.get(f)).map(|f| finish_layer(texture(*f), edge, Texel::Colour));
+    let image = || {
+        let key = i.checked_sub(LAYERS as usize).and_then(|k| layers.keys.get(k))?;
+        scene.image(key).map(|image| texels::resample_to(&image, edge, Texel::Colour))
     };
-    let columns: Vec<(usize, usize, f32)> = (0..side).map(|x| source(x, w)).collect();
-    let mut out = Vec::with_capacity(side * side * 4);
-    for y in 0..side {
-        let (y0, y1, fy) = source(y, h);
-        for &(x0, x1, fx) in &columns {
-            for c in 0..4 {
-                let top = texel(x0, y0, c) * (1.0 - fx) + texel(x1, y0, c) * fx;
-                let bottom = texel(x0, y1, c) * (1.0 - fx) + texel(x1, y1, c) * fx;
-                out.push((top * (1.0 - fy) + bottom * fy).round().clamp(0.0, 255.0) as u8);
-            }
-        }
-    }
-    out
+    let texel = i.checked_sub(LAYERS as usize).and_then(|k| layers.keys.get(k)).map_or(Texel::Colour, |k| texels::colour_texel(scene, k));
+    let base = finish.or_else(image).unwrap_or_else(|| vec![255u8; (edge * edge * 4) as usize]);
+    texels::mip_chain(base, edge, texel)
 }
 
-/// The next mip level of an RGBA8 image of side `side` (box filter over 2 x 2 texels).
-fn downsample(src: &[u8], side: usize) -> Vec<u8> {
-    let half = (side / 2).max(1);
-    let mut out = Vec::with_capacity(half * half * 4);
-    for y in 0..half {
-        for x in 0..half {
-            for c in 0..4 {
-                let mut sum = 0u32;
-                for (dy, dx) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
-                    let (sy, sx) = ((2 * y + dy).min(side - 1), (2 * x + dx).min(side - 1));
-                    sum += u32::from(src.get((sy * side + sx) * 4 + c).copied().unwrap_or(0));
-                }
-                out.push(((sum + 2) / 4) as u8);
-            }
-        }
-    }
-    out
+/// Every mip level of layer `i` of the normal array: flat, a finish's map (flat for one without
+/// relief) or an image of `scene` (flat when the scene no longer has it).
+fn normal_levels(scene: &Scene3d, layers: &NormalLayers, i: u32) -> Vec<Vec<u8>> {
+    let edge = layers.edge;
+    let i = i as usize;
+    let finish = i.checked_sub(1).and_then(|f| Finish::ALL.get(f)).filter(|f| has_relief(**f));
+    let image = || {
+        let key = i.checked_sub(LAYERS as usize).and_then(|k| layers.keys.get(k))?;
+        scene.image(key).map(|image| texels::resample_to(&image, edge, Texel::Data))
+    };
+    let base = finish.map(|f| finish_layer(cadcraft_arch3d::texture::normal_map(*f), edge, Texel::Data)).or_else(image);
+    texels::mip_chain(base.unwrap_or_else(|| FLAT_NORMAL.repeat((edge * edge) as usize)), edge, Texel::Data)
 }
 
-/// All mip levels of one layer, level 0 first.
-fn mip_chain(base: Vec<u8>) -> Vec<Vec<u8>> {
-    let mut levels = vec![base];
-    let mut side = TEXTURE_SIZE as usize;
-    while side > 1 {
-        let next = downsample(levels.last().map_or(&[][..], |l| l.as_slice()), side);
-        levels.push(next);
-        side /= 2;
-    }
-    levels
-}
-
-/// The phase-13 texel data in `LayerMajor` order: for each layer, its mips from the largest down.
+/// The colour array's texels without scene images, layer by layer, each layer's mips from the
+/// largest down.
 pub fn array_data() -> Vec<u8> {
     scene_array_data(&Scene3d::default(), &SceneLayers::default())
 }
 
-/// [`array_data`] followed by the layers of `layers`: each key's image of `scene` [`resample`]d
-/// (white when the scene no longer has it), with its mips.
+/// [`array_data`] with the layers of `layers` after it.
 pub fn scene_array_data(scene: &Scene3d, layers: &SceneLayers) -> Vec<u8> {
-    let side = TEXTURE_SIZE as usize;
-    let white = || vec![255u8; side * side * 4];
-    let mut all = vec![white()];
-    all.extend(Finish::ALL.iter().map(|f| texture(*f).rgba));
-    all.extend(layers.keys().iter().map(|key| scene.textures.get(key).map_or_else(white, resample)));
-    all.into_iter().flat_map(mip_chain).flatten().collect()
+    (0..layers.layer_count()).flat_map(|i| colour_levels(scene, layers, i)).flatten().collect()
 }
 
-/// The normal array's texel data in `LayerMajor` order: layer 0 flat, one map per finish (flat for
-/// the finishes without relief), then each of `layers`' images [`resample`]d (flat when the scene
-/// no longer has it), every layer with its mips (box filtered).
+/// The normal array's texels, in the order of [`array_data`].
 pub fn normal_array_data(scene: &Scene3d, layers: &NormalLayers) -> Vec<u8> {
-    let side = TEXTURE_SIZE as usize;
-    let flat = || FLAT_NORMAL.repeat(side * side);
-    let mut all = vec![flat()];
-    all.extend(Finish::ALL.iter().map(|f| if has_relief(*f) { cadcraft_arch3d::texture::normal_map(*f).rgba } else { flat() }));
-    all.extend(layers.keys().iter().map(|key| scene.textures.get(key).filter(|i| i.is_valid()).map_or_else(flat, resample)));
-    all.into_iter().flat_map(mip_chain).flatten().collect()
+    (0..layers.layer_count()).flat_map(|i| normal_levels(scene, layers, i)).flatten().collect()
 }
 
-/// Layout of group 3: the texture array (binding 0), its sampler (binding 1) and the linear
-/// normal-map array (binding 2, sampled with the same sampler).
+/// Layout of group 3: the colour array (binding 0), the sampler (binding 1), the normal-map array
+/// (binding 2) and the surface array (binding 3).
 pub fn bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    let array = wgpu::BindingType::Texture {
+        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+        view_dimension: wgpu::TextureViewDimension::D2Array,
+        multisampled: false,
+    };
+    let sampler = wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering);
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("render3d material textures layout"),
-        entries: &[
-            wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                    view_dimension: wgpu::TextureViewDimension::D2Array,
-                    multisampled: false,
-                },
-                count: None,
-            },
-            wgpu::BindGroupLayoutEntry {
-                binding: 1,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                count: None,
-            },
-            wgpu::BindGroupLayoutEntry {
-                binding: 2,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                    view_dimension: wgpu::TextureViewDimension::D2Array,
-                    multisampled: false,
-                },
-                count: None,
-            },
-        ],
+        entries: &[(0, array), (1, sampler), (2, array), (3, array)].map(|(binding, ty)| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty,
+            count: None,
+        }),
     })
 }
 
-/// The uploaded array and the group-3 bind group over it and its sampler.
+/// What the three arrays hold.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MaterialLayers {
+    pub colour: SceneLayers,
+    pub normal: NormalLayers,
+    pub surface: SurfaceLayers,
+    /// Tells the picture files apart that take the same places: two scenes with equal
+    /// `MaterialLayers` share the arrays.
+    files: u64,
+}
+
+impl MaterialLayers {
+    /// The layers of `scene`, within [`MAX_ARRAYS_BYTES`].
+    pub fn of(scene: &Scene3d) -> Self {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut files = DefaultHasher::new();
+        for (key, file) in &scene.image_files {
+            (key, file.stamp(), texels::colour_texel(scene, key) == Texel::Sheer).hash(&mut files);
+        }
+        let files = if scene.image_files.is_empty() { 0 } else { files.finish() };
+        let mut layers = MaterialLayers { colour: SceneLayers::of(scene), normal: NormalLayers::of(scene), surface: SurfaceLayers::of(scene), files };
+        while layers.bytes() > MAX_ARRAYS_BYTES && layers.shrink() {}
+        layers
+    }
+
+    /// Bytes the three arrays take with their mips.
+    pub fn bytes(&self) -> u64 {
+        self.arrays().iter().map(|(edge, layers, _)| texels::array_bytes(*edge, *layers)).sum()
+    }
+
+    /// The edge, the layers and the smallest useful edge of each array.
+    fn arrays(&self) -> [(u32, u32, u32); 3] {
+        let (c, n, s) = (&self.colour, &self.normal, &self.surface);
+        [(c.edge, c.layer_count(), 32), (n.edge, n.layer_count(), 32), (s.edge, s.layer_count(), 32)]
+    }
+
+    /// Halve the edge of the array that takes the most memory; `false` when none can give way.
+    fn shrink(&mut self) -> bool {
+        let sizes = self.arrays().map(|(edge, layers, least)| if edge > least { texels::array_bytes(edge, layers) } else { 0 });
+        let most = sizes.into_iter().max().filter(|m| *m > 0);
+        let edges = [&mut self.colour.edge, &mut self.normal.edge, &mut self.surface.edge];
+        let Some((edge, _)) = edges.into_iter().zip(sizes).find(|(_, s)| Some(*s) == most) else { return false };
+        *edge /= 2;
+        true
+    }
+
+    /// What a render says when its pictures were not drawn in full.
+    fn note(&self, scene: &Scene3d) -> Option<String> {
+        let shown = scene.materials.values().flat_map(|d| [&d.texture, &d.normal_texture, &d.roughness_texture, &d.metallic_texture]);
+        let natural = natural_edge(scene, shown.flatten().map(String::as_str)).min(MAX_EDGE);
+        let drawn = (self.colour.edge.min(self.normal.edge)).min(if self.surface.maps.is_empty() { u32::MAX } else { self.surface.edge });
+        (drawn < natural).then(|| format!("material images are drawn at {drawn} pixels instead of {natural} to fit memory"))
+    }
+}
+
+/// The uploaded arrays and the group-3 bind group over them and the sampler.
 pub struct MaterialTextures {
-    /// The array texture: [`LAYERS`] plus one layer per scene texture key.
+    /// The colour array: [`LAYERS`] plus one layer per scene texture key.
     pub texture: wgpu::Texture,
-    /// The normal-map array texture: layer 0 flat, the finishes' maps, then the scene's.
+    /// The normal-map array: layer 0 flat, the finishes' maps, then the scene's.
     pub normals: wgpu::Texture,
+    /// The occlusion, roughness and metalness array: layer 0 white, then the scene's.
+    pub surfaces: wgpu::Texture,
     /// Group 3 over the arrays and the sampler.
     pub bind_group: wgpu::BindGroup,
+    /// Said when the images are drawn smaller than they are for want of memory.
+    pub note: Option<String>,
 }
 
 impl MaterialTextures {
-    /// Upload the phase-13 array (all mips) and build the bind group over `layout`.
+    /// Upload the arrays without scene images and build the bind group over `layout`.
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, layout: &wgpu::BindGroupLayout) -> Self {
-        Self::with_layers(device, queue, layout, &Scene3d::default(), &SceneLayers::default(), &NormalLayers::default())
+        Self::with_layers(device, queue, layout, &Scene3d::default(), &MaterialLayers::default())
     }
 
-    /// [`MaterialTextures::new`] with `layers`' images of `scene` after the phase-13 layers
-    /// ([`scene_array_data`]).
-    pub fn with_layers(
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        layout: &wgpu::BindGroupLayout,
-        scene: &Scene3d,
-        layers: &SceneLayers,
-        normal_layers: &NormalLayers,
-    ) -> Self {
-        let texture = device.create_texture_with_data(
-            queue,
-            &wgpu::TextureDescriptor {
-                label: Some("render3d material textures"),
-                size: wgpu::Extent3d { width: TEXTURE_SIZE, height: TEXTURE_SIZE, depth_or_array_layers: layers.layer_count() },
-                mip_level_count: MIP_LEVELS,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: TEXTURE_FORMAT,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
-            },
-            wgpu::util::TextureDataOrder::LayerMajor,
-            &scene_array_data(scene, layers),
-        );
-        let normals = device.create_texture_with_data(
-            queue,
-            &wgpu::TextureDescriptor {
-                label: Some("render3d normal maps"),
-                size: wgpu::Extent3d { width: TEXTURE_SIZE, height: TEXTURE_SIZE, depth_or_array_layers: normal_layers.layer_count() },
-                mip_level_count: MIP_LEVELS,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: NORMAL_FORMAT,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
-            },
-            wgpu::util::TextureDataOrder::LayerMajor,
-            &normal_array_data(scene, normal_layers),
-        );
-        let normal_view =
-            normals.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
-        let view = texture.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
+    /// [`MaterialTextures::new`] with `layers`' images of `scene`, smaller while the device has no
+    /// room for them.
+    pub fn with_layers(device: &wgpu::Device, queue: &wgpu::Queue, layout: &wgpu::BindGroupLayout, scene: &Scene3d, layers: &MaterialLayers) -> Self {
+        let mut layers = layers.clone();
+        loop {
+            // A browser cannot wait for the answer; there the budget alone keeps the arrays small.
+            #[cfg(not(target_arch = "wasm32"))]
+            let scopes = (device.push_error_scope(wgpu::ErrorFilter::OutOfMemory), device.push_error_scope(wgpu::ErrorFilter::Validation));
+            let made = Self::made(device, queue, layout, scene, &layers);
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                use futures::FutureExt;
+                let (memory, valid) = scopes;
+                // Both answers are there at once; a device may be made inside an executor, where blocking panics.
+                let failed = [valid.pop().now_or_never(), memory.pop().now_or_never()].into_iter().flatten().flatten().next();
+                if failed.is_some() && layers.shrink() {
+                    continue;
+                }
+            }
+            return made;
+        }
+    }
+
+    fn made(device: &wgpu::Device, queue: &wgpu::Queue, layout: &wgpu::BindGroupLayout, scene: &Scene3d, layers: &MaterialLayers) -> Self {
+        let MaterialLayers { colour, normal, surface, .. } = layers;
+        let array = |label, format, edge, count, levels: &(dyn Fn(u32) -> Vec<Vec<u8>> + Sync)| {
+            texels::upload_array(device, queue, &ArrayShape::new(label, format, edge, count), levels)
+        };
+        let texture = array("render3d material textures", TEXTURE_FORMAT, colour.edge, colour.layer_count(), &|i| colour_levels(scene, colour, i));
+        let normals = array("render3d normal maps", NORMAL_FORMAT, normal.edge, normal.layer_count(), &|i| normal_levels(scene, normal, i));
+        let surfaces = array("render3d surface maps", NORMAL_FORMAT, surface.edge, surface.layer_count(), &|i| surface.levels(scene, i));
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("render3d material sampler"),
             address_mode_u: wgpu::AddressMode::Repeat,
@@ -386,18 +510,23 @@ impl MaterialTextures {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            // A device without anisotropic filtering takes this as 1.
+            anisotropy_clamp: 16,
             ..Default::default()
         });
+        let views = [&texture, &normals, &surfaces].map(texels::array_view);
+        let view = |i: usize| wgpu::BindingResource::TextureView(&views[i]);
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("render3d material textures group 3"),
             layout,
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
+                wgpu::BindGroupEntry { binding: 0, resource: view(0) },
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&sampler) },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&normal_view) },
+                wgpu::BindGroupEntry { binding: 2, resource: view(1) },
+                wgpu::BindGroupEntry { binding: 3, resource: view(2) },
             ],
         });
-        MaterialTextures { texture, normals, bind_group }
+        MaterialTextures { texture, normals, surfaces, bind_group, note: layers.note(scene) }
     }
 }
 
@@ -492,6 +621,36 @@ mod tests {
             let t = MaterialTextures::new(&device, &queue, &layout);
             assert_eq!((t.normals.depth_or_array_layers(), t.normals.format(), t.normals.mip_level_count()), (LAYERS, NORMAL_FORMAT, MIP_LEVELS));
         }
+    }
+
+    #[test]
+    fn the_three_arrays_share_one_budget_and_shrink_to_fit() {
+        let picture = cadcraft_doc::arch::ImageFile::of(&ImageRgba::new(1024, 1024, vec![90; 1024 * 1024 * 4])).unwrap();
+        let mut scene = Scene3d::default();
+        for i in 0..55 {
+            let keys = [format!("m{i}"), format!("m{i}:normal"), format!("m{i}:roughness")];
+            keys.iter().for_each(|k| drop(scene.image_files.insert(k.clone(), picture.clone())));
+            let [texture, normal_texture, roughness_texture] = keys.map(Some);
+            scene.materials.insert(format!("m{i}"), MaterialDef { texture, normal_texture, roughness_texture, ..Default::default() });
+        }
+        let mut layers = MaterialLayers::of(&scene);
+        let edges = |l: &MaterialLayers| {
+            [(l.colour.edge(), l.colour.layer_count()), (l.normal.edge(), l.normal.layer_count()), (l.surface.edge, l.surface.layer_count())]
+        };
+        let bytes = |l: &MaterialLayers| edges(l).iter().map(|(e, n)| texels::array_bytes(*e, *n)).sum::<u64>();
+        assert!(bytes(&layers) <= 512 << 20, "{} MiB: {:?}", bytes(&layers) >> 20, edges(&layers));
+        assert!(layers.note(&scene).is_some_and(|n| n.contains("1024")));
+        // A device without room for them gets smaller ones, down to a few texels.
+        let mut last = bytes(&layers);
+        while layers.shrink() {
+            assert!(bytes(&layers) < last);
+            last = bytes(&layers);
+        }
+        assert!(last < 1 << 20);
+        // Another picture under the same name is another array.
+        let first = MaterialLayers::of(&scene);
+        scene.image_files.insert("m0".into(), cadcraft_doc::arch::ImageFile::of(&ImageRgba::new(1024, 1024, vec![200; 1024 * 1024 * 4])).unwrap());
+        assert_ne!(MaterialLayers::of(&scene), first);
     }
 
     #[test]

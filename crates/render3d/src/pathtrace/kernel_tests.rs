@@ -241,21 +241,7 @@ fn trace_accumulates_luminance_squares_after_the_colours() {
         contents: bytemuck::cast_slice(&vec![GpuProbe::default(); 64]),
         usage: wgpu::BufferUsages::STORAGE,
     });
-    let bind = d.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("sq trace"),
-        layout: &pipelines.kernel_layout,
-        entries: &[
-            wgpu::BindGroupEntry { binding: 0, resource: frame_buf.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 1, resource: buffers.nodes.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 2, resource: buffers.tris.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 3, resource: buffers.materials.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 4, resource: buffers.lights.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 5, resource: buffers.ies.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 6, resource: accum.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 7, resource: aov.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 8, resource: probes.as_entire_binding() },
-        ],
-    });
+    let bind = buffers.bind_group(d, &pipelines.kernel_layout, "sq trace", [&frame_buf, &accum, &aov, &probes]);
     let mut enc = d.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("sq trace") });
     {
         let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("trace_main"), timestamp_writes: None });
@@ -675,21 +661,7 @@ fn run_with_aov(gpu: &ComputeGpu, scene: &GpuScene, frame: &GpuFrame) -> Vec<[f3
     // The device's own `trace_main` pipeline: the same kernel source, entry point and layout as one
     // built here, without compiling the kernel again.
     let pipeline = &pipelines.trace;
-    let bind = d.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("aov"),
-        layout: &pipelines.kernel_layout,
-        entries: &[
-            wgpu::BindGroupEntry { binding: 0, resource: frame_buf.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 1, resource: buffers.nodes.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 2, resource: buffers.tris.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 3, resource: buffers.materials.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 4, resource: buffers.lights.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 5, resource: buffers.ies.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 6, resource: accum.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 7, resource: aov.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 8, resource: probes.as_entire_binding() },
-        ],
-    });
+    let bind = buffers.bind_group(d, &pipelines.kernel_layout, "aov", [&frame_buf, &accum, &aov, &probes]);
     let mut enc = d.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("aov") });
     {
         let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("aov"), timestamp_writes: None });

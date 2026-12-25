@@ -210,7 +210,7 @@ fn fs(v: VOut) -> @location(0) vec4<f32> {
     if (fr.sun.y > 0.5 && fr.sun.z > 0.5 && lit_sun_visibility(v.wpos) < 0.5) {
         direct = vec3<f32>(0.0);
     }
-    var rgb = direct + lit_ambient(albedo, s.metallic, s.n);
+    var rgb = direct + lit_ambient(albedo, s.metallic, s.n) * s.occlusion;
 
     let n = s.n;
     let n_l = select(n, -n, dot(n, p.camera_pos - v.wpos) < 0.0);

@@ -14,7 +14,8 @@ use cadcraft_arch::paint::{Scope, effective_material, finish_fits, select, selec
 use cadcraft_arch::room::{room_at, wall_on_level};
 use cadcraft_doc::ArchModel;
 use cadcraft_doc::arch::{
-    ArchId, CabinetPart, Finish, FrontStyle, ImageRgba, MaterialRef, MaterialSpec, Paint, Side, Surface, SymbolMesh, furnishing_label,
+    ArchId, CabinetPart, Finish, FrontStyle, ImageFile, ImageRgba, MAX_IMAGE_FILES_BYTES, MaterialRef, MaterialSpec, Paint, Side, Surface,
+    SymbolMesh, furnishing_label,
 };
 use serde_json::{Map, Value, json};
 
@@ -101,8 +102,17 @@ struct Resolved {
     mean: [u8; 3],
     image: Option<(String, ImageRgba)>,
     normal: Option<(String, ImageRgba)>,
+    /// Its pictures as files: a colour too fine for `image`, and every map of a scanned material.
+    files: Vec<(String, ImageFile)>,
     /// The library item's material spec, copied into the drawing with the paint.
     spec: Option<(String, MaterialSpec)>,
+}
+
+impl Resolved {
+    /// `material` without pictures or a spec.
+    fn plain(material: MaterialRef) -> Self {
+        Resolved { material, mean: [0; 3], image: None, normal: None, files: Vec::new(), spec: None }
+    }
 }
 
 fn finish_mean(f: Finish) -> [u8; 3] {
@@ -113,8 +123,8 @@ fn resolve_material(s: &mut Session, raw: &str) -> Result<Resolved> {
     const CMD: &str = "paint.material";
     let m = MaterialRef::parse(raw).ok_or_else(|| bad(CMD, format!("`{}` is not a material", clip(raw))))?;
     match m {
-        MaterialRef::Finish(f) => Ok(Resolved { material: m, mean: finish_mean(f), image: None, normal: None, spec: None }),
-        MaterialRef::Colour(c) => Ok(Resolved { material: m, mean: c, image: None, normal: None, spec: None }),
+        MaterialRef::Finish(f) => Ok(Resolved { material: m, mean: finish_mean(f), ..Resolved::plain(MaterialRef::Finish(f)) }),
+        MaterialRef::Colour(c) => Ok(Resolved { material: m, mean: c, ..Resolved::plain(MaterialRef::Colour(c)) }),
         MaterialRef::Item(id) => {
             s.library.sync_io();
             // A library item id first, then a class word's default material.
@@ -138,7 +148,7 @@ fn resolve_material(s: &mut Session, raw: &str) -> Result<Resolved> {
                         .strip_prefix("finish:")
                         .and_then(Finish::parse)
                         .ok_or_else(|| bad(CMD, format!("`{}` is not a finish this build knows", clip(&id))))?;
-                    Ok(Resolved { material: MaterialRef::Finish(f), mean: finish_mean(f), image: None, normal: None, spec: None })
+                    Ok(Resolved { material: MaterialRef::Finish(f), mean: finish_mean(f), ..Resolved::plain(MaterialRef::Finish(f)) })
                 }
                 ItemKind::Material => {
                     let img = s.library.image(&id).map_err(|e| bad(CMD, e))?;
@@ -153,8 +163,25 @@ fn resolve_material(s: &mut Session, raw: &str) -> Result<Resolved> {
                         }
                         None => None,
                     };
-                    let spec = s.library.material_spec(&id).map(|sp| (id.clone(), sp));
-                    Ok(Resolved { material: MaterialRef::Item(id.clone()), mean: img.mean_srgb(), image: Some((id, img)), normal, spec })
+                    let scanned = !rec.maps.is_empty();
+                    // A scanned material always has a spec: it holds the keys of its images.
+                    let mut spec = s.library.material_spec(&id).or_else(|| {
+                        scanned.then(|| MaterialSpec {
+                            name: rec.name.clone(),
+                            class: cadcraft_arch::material_library::class_of_keywords(&rec.keywords).to_string(),
+                            ..Default::default()
+                        })
+                    });
+                    let size = spec.as_ref().map_or([1.0; 2], |sp| sp.size);
+                    let (files, maps) = s.library.material_files(&id, size).map_err(|e| bad(CMD, e))?;
+                    let mean = img.mean_srgb();
+                    if let Some(sp) = spec.as_mut().filter(|_| scanned) {
+                        sp.texture = Some(id.clone());
+                        sp.maps = maps;
+                    }
+                    // A scanned material's pixels live in its files alone.
+                    let image = (!scanned).then(|| (id.clone(), img));
+                    Ok(Resolved { mean, image, normal, files, spec: spec.map(|sp| (id.clone(), sp)), ..Resolved::plain(MaterialRef::Item(id)) })
                 }
                 _ => Err(bad(CMD, format!("`{}` is not a material", clip(&id)))),
             }
@@ -200,6 +227,7 @@ fn run_material(s: &mut Session, p: &Value) -> Result<Value> {
         }
     }
     if uses_image {
+        d.arch.image_files.extend(res.files);
         if let Some((id, spec)) = res.spec {
             // The texture key the spec names holds the same image the item loaded.
             if let (Some(key), Some((_, img))) = (&spec.texture, &res.image) {
@@ -214,11 +242,16 @@ fn run_material(s: &mut Session, p: &Value) -> Result<Value> {
             d.arch.images.insert(id, img);
         }
     }
+    let note = d.arch.fit_images(MAX_IMAGE_FILES_BYTES);
     d.touch_arch();
     let mut painted: Vec<String> = chosen.iter().map(Surface::key).collect();
     painted.sort();
     painted.dedup();
-    Ok(json!({ "painted": painted, "material": material_key }))
+    let mut out = json!({ "painted": painted, "material": material_key });
+    if let Some(note) = note {
+        out["note"] = json!(note);
+    }
+    Ok(out)
 }
 
 // ---- paint.object ----
@@ -948,6 +981,91 @@ mod tests {
         assert_eq!(s.doc().unwrap().arch.images.get("test-mat").map(|img| img.is_valid()), Some(true));
         assert_eq!(s.doc().unwrap().arch.images.get("test-mat:normal").map(|img| img.is_valid()), Some(true));
         assert_ne!(s.doc().unwrap().arch, before);
+    }
+
+    /// Write an `n` x `n` picture of `px` as `name` in `dir`; its path.
+    fn picture(dir: &TempDir, name: &str, n: u32, px: impl Fn(u32, u32) -> [u8; 4]) -> String {
+        let rgba: Vec<u8> = (0..n * n).flat_map(|i| px(i % n, i / n)).collect();
+        let path = dir.join(name);
+        std::fs::write(&path, cadcraft_io::png::encode_rgba8(n, n, &rgba).unwrap()).unwrap();
+        path.to_str().unwrap().to_string()
+    }
+
+    #[test]
+    fn a_scanned_material_is_painted_with_every_map_in_one_step() {
+        let dir = TempDir::new("paint-scan");
+        let mut s = setup(&dir);
+        let noise = |x: u32, y: u32| (x.wrapping_mul(97) ^ y.wrapping_mul(57)) as u8;
+        let colour = picture(&dir, "oak.png", 600, |x, y| [160 + noise(x, y) % 30, 110, 70, 255]);
+        let rough = picture(&dir, "oak-rough.png", 512, |x, _| [(x / 2) as u8, (x / 2) as u8, (x / 2) as u8, 255]);
+        let height = picture(&dir, "oak-height.png", 512, |x, _| if x % 64 < 4 { [0, 0, 0, 255] } else { [255; 4] });
+        let made = run(
+            &mut s,
+            "material.new",
+            json!({"name": "Scanned oak", "class": "wood", "size": [1.2, 0.8], "texture": colour, "roughnessMap": rough, "heightMap": height, "grain": "up"}),
+        );
+        let id = made["item"].as_str().unwrap().to_string();
+        let (before, depth) = (s.doc().unwrap().arch.clone(), undo_depth(&s));
+        for target in ["wall/w0/left", "room/r0/floor"] {
+            paint(&mut s, &id, target, "component");
+        }
+        assert_eq!(undo_depth(&s), depth + 2, "one step a paint");
+        let arch = s.doc().unwrap().arch.clone();
+        // The pictures are files under the item's keys, not pixels; the relief is made from the height.
+        assert!(!arch.images.contains_key(&id));
+        let keys: Vec<String> = arch.image_files.keys().cloned().collect();
+        assert_eq!(keys, [id.clone(), format!("{id}:height"), format!("{id}:normal"), format!("{id}:roughness")]);
+        assert_eq!(arch.image_files[&id].size, [600, 600]);
+        let maps = &arch.materials[&id].maps;
+        assert_eq!((maps.roughness_map.clone(), maps.grain_up, maps.normal_down), (Some(format!("{id}:roughness")), true, false));
+        // The scene shows all of them at the material's real size.
+        let scene = cadcraft_arch3d::Scene3d::build(&arch);
+        for name in ["paint:wall/w0/left", "paint:room/r0/floor"] {
+            let def = &scene.materials[name];
+            assert_eq!((def.tile, def.roughness, def.normal_up), ([1.2, 0.8], 1.0, true), "{name}");
+            for key in [&def.texture, &def.normal_texture, &def.roughness_texture] {
+                assert!(key.as_deref().is_some_and(|k| scene.image(k).is_some()), "{name}: {key:?}");
+            }
+            // A metre of the surface is a metre of the picture.
+            let mesh = scene.meshes.iter().find(|m| m.material == name).unwrap();
+            let edge = |a: usize, b: usize| {
+                let len = |d: Vec<f32>| d.iter().map(|v| v * v).sum::<f32>().sqrt();
+                let world = len((0..3).map(|k| mesh.positions[a][k] - mesh.positions[b][k]).collect());
+                (world, len((0..2).map(|k| mesh.uvs[a][k] - mesh.uvs[b][k]).collect()))
+            };
+            for t in mesh.indices.chunks_exact(3) {
+                let (world, uv) = edge(t[0] as usize, t[1] as usize);
+                assert!((world - uv).abs() < 2e-3 * world.max(1.0), "{name}: {world} m is {uv} m of the picture");
+            }
+        }
+        // It survives the drawing file, and one undo takes a paint and its pictures back.
+        let dxf = cadcraft_io::write(s.doc().unwrap(), "scan.dxf").unwrap();
+        let back = cadcraft_io::read(&dxf, "scan.dxf").unwrap();
+        assert_eq!(back.arch.image_files, arch.image_files);
+        assert_eq!(back.arch.materials, arch.materials);
+        run(&mut s, "undo", json!({}));
+        run(&mut s, "undo", json!({}));
+        assert_eq!(s.doc().unwrap().arch, before);
+        // Its copy in the user catalog paints the same.
+        let copy = run(&mut s, "library.copy", json!({"item": id}))["item"].as_str().unwrap().to_string();
+        paint(&mut s, &copy, "wall/w0/left", "component");
+        assert_eq!(s.doc().unwrap().arch.image_files.len(), 4);
+    }
+
+    #[test]
+    fn a_maps_mistake_is_refused_before_anything_is_written() {
+        let dir = TempDir::new("paint-scan-refused");
+        let mut s = setup(&dir);
+        let rough = picture(&dir, "r.png", 8, |_, _| [90; 4]);
+        for p in [
+            json!({"name": "A", "roughnessMap": rough}),
+            json!({"name": "A", "texture": rough, "roughnessMap": "/no/such/file.png"}),
+            json!({"name": "A", "texture": rough, "normalStyle": "sideways"}),
+            json!({"name": "A", "texture": rough, "grain": 3}),
+        ] {
+            assert!(s.execute("material.new", &p).is_err(), "{p}");
+        }
+        assert!(!dir.join("user").exists() || std::fs::read_dir(dir.join("user")).unwrap().count() == 0);
     }
 
     #[test]

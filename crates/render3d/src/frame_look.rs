@@ -14,7 +14,7 @@ use crate::camera::{Camera, ray_at};
 use crate::exposure::{backdrop_scale, daylight, exposure_scale, tone_code};
 use crate::lit_frame::Lighting;
 use crate::pathtrace::luminance;
-use crate::pipeline::{PBR_FLAG_CLIP, PBR_FLAG_LAMBERT, PbrUniform, STYLE_HIDDEN_LINE, STYLE_TECHNICAL};
+use crate::pipeline::{PBR_FLAG_CLIP, PBR_FLAG_LAMBERT, PBR_FLAG_NORMAL_UP, PbrUniform, STYLE_HIDDEN_LINE, STYLE_TECHNICAL};
 use crate::types::{ArchId, Mesh, Scene3d};
 use cadcraft_doc::arch::ExposureSetting;
 
@@ -393,6 +393,9 @@ pub fn fill_normal_map(p: &mut PbrUniform, f: &FrameLook, scene: &Scene3d, mater
         Some((layer, strength)) => {
             p.normal_layer = layer + 1;
             p.normal_strength = strength;
+            if scene.materials.get(material).is_some_and(|d| d.normal_up) {
+                p.flags |= PBR_FLAG_NORMAL_UP;
+            }
         }
         None => {
             p.normal_layer = 0;

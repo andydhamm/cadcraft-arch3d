@@ -68,7 +68,12 @@ pub(crate) fn materials(model: &ArchModel, scene: &mut Scene3d) {
     let beams = model.beams.iter().map(|b| ("girder", b.material.as_deref()));
     for (base, key) in posts.chain(beams) {
         let Some(m) = key.and_then(MaterialRef::parse) else { continue };
-        scene.materials.entry(format!("{base}:{}", m.key())).or_insert_with(|| crate::paint::ref_def(model, &m));
+        let name = format!("{base}:{}", m.key());
+        if !scene.materials.contains_key(&name) {
+            let def = crate::paint::ref_def(model, &m);
+            crate::paint::add_images(model, scene, &def);
+            scene.materials.insert(name, def);
+        }
     }
 }
 

@@ -198,6 +198,9 @@ pub fn write_recovery(d: &Drawing) -> Result<Vec<u8>> {
 pub fn write_with(d: &Drawing, name: impl AsRef<Path>, opts: &SaveOptions) -> Result<Vec<u8>> {
     let name = name.as_ref();
     let version = opts.version.unwrap_or_else(|| save_version(d));
+    if matches!(Format::from_path(name), Some(Format::Dxf | Format::Dwg)) {
+        dxf_arch::save_note(&d.arch).map_err(IoError::Format)?;
+    }
     match Format::from_path(name) {
         Some(Format::Dxf) => {
             let tags = dxf_write::tags(d, version);
@@ -299,7 +302,10 @@ pub fn write_framed_noted_with_background(
     }
     let mut notes = Vec::new();
     let (bytes, undashed) = match format {
-        Some(Format::Dxf | Format::Dwg) => (write_with(d, name, &SaveOptions::default())?, 0),
+        Some(Format::Dxf | Format::Dwg) => {
+            notes.extend(dxf_arch::save_note(&d.arch).map_err(IoError::Format)?);
+            (write_with(d, name, &SaveOptions::default())?, 0)
+        }
         Some(Format::Svg) => {
             let output = svg::render(d, &Space::Model, window, true, background);
             if !d.model.is_empty() && !output.has_geometry {

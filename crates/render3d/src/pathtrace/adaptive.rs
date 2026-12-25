@@ -205,15 +205,13 @@ impl Adaptive {
         });
         let mut enc = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("pt adaptive read") });
         enc.copy_buffer_to_buffer(buf, 0, &read, 0, size);
-        gpu.queue.submit([enc.finish()]);
+        let index = gpu.queue.submit([enc.finish()]);
         let slice = read.slice(..);
         let (tx, rx) = std::sync::mpsc::channel();
         slice.map_async(wgpu::MapMode::Read, move |r| {
             let _ = tx.send(r);
         });
-        gpu.device
-            .poll(wgpu::PollType::Wait { submission_index: None, timeout: Some(std::time::Duration::from_secs(300)) })
-            .map_err(|e| e.to_string())?;
+        super::passes::wait(&gpu.device, index, "a readback")?;
         rx.recv().map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
         let out = {
             let view = slice.get_mapped_range().map_err(|e| e.to_string())?;

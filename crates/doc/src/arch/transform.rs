@@ -472,6 +472,9 @@ impl ArchModel {
                     Surface::Countertop(c) => Surface::Countertop(new("countertop", c)?),
                     Surface::Backsplash(b) => Surface::Backsplash(new("backsplash", b)?),
                     Surface::Electrical(e) => Surface::Electrical(new("electrical", e)?),
+                    Surface::RoomMolding { room, kind } => Surface::RoomMolding { room: new("room", room)?, kind },
+                    Surface::MoldingLine(l) => Surface::MoldingLine(new("moldingline", l)?),
+                    Surface::Casing(o) => Surface::Casing(new("opening", o)?),
                     Surface::Furnishing { .. } => return None,
                 };
                 Some((surface.key(), paint.clone()))

@@ -22,6 +22,8 @@ pub mod foundation;
 pub mod framing;
 pub mod furnishing;
 pub mod hardware;
+mod image_budget;
+pub mod image_file;
 pub mod levels;
 pub mod light;
 pub mod look;
@@ -51,6 +53,8 @@ pub use foundation::*;
 pub use framing::*;
 pub use furnishing::*;
 pub use hardware::*;
+pub use image_budget::*;
+pub use image_file::*;
 pub use levels::*;
 pub use light::*;
 pub use look::*;
@@ -2197,6 +2201,10 @@ pub struct ArchModel {
     /// Library material and backdrop images by item id.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub images: std::collections::BTreeMap<String, ImageRgba>,
+    /// The images of scanned materials by key, as the files they came in ([`MaterialSpec`]'s maps name
+    /// them; a key here comes before the same key of `images`).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub image_files: std::collections::BTreeMap<String, ImageFile>,
     /// HDR environment images keyed by library item id.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub hdr_images: std::collections::BTreeMap<String, ImageRgbe>,
@@ -2318,6 +2326,7 @@ impl Default for ArchModel {
             next_furnishing_id: 0,
             symbols: Default::default(),
             images: Default::default(),
+            image_files: Default::default(),
             hdr_images: Default::default(),
             sheet_images: Default::default(),
             paints: Default::default(),
@@ -2459,6 +2468,7 @@ impl ArchModel {
             && self.furnishings.is_empty()
             && self.symbols.is_empty()
             && self.images.is_empty()
+            && self.image_files.is_empty()
             && self.hdr_images.is_empty()
             && self.sheet_images.is_empty()
             && self.paints.is_empty()
