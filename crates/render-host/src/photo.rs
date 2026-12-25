@@ -100,6 +100,12 @@ pub(crate) fn path_keys(st: &PathStats, compute: Option<&ComputeGpu>) -> Map<Str
         m.insert("denoiseFallback".into(), json!(why));
     }
     m.insert("denoiseSeconds".into(), json!(st.denoise_seconds));
+    if st.texture_edge > 0 {
+        m.insert("textureSize".into(), json!(st.texture_edge));
+    }
+    if let Some(why) = &st.texture_note {
+        m.insert("textureNote".into(), json!(why));
+    }
     m.insert("computeAdapter".into(), compute.map_or(Value::Null, |c| json!({ "name": c.info.name, "type": c.info.adapter_type })));
     m
 }

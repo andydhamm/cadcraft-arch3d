@@ -614,8 +614,8 @@ cargo run -q -p cadcraft-cli -- run --metric \
 ## Materials
 
 The `material` command assigns finishes to exterior walls, roofs, and room floors. These finishes affect the 3D
-appearance and are exported with embedded textures in GLB files. The path tracer uses each texture's mean colour
-for lighting calculations.
+appearance and are exported with embedded textures in GLB files. The path tracer and the raster view both draw the
+textures themselves, so bricks, joints and grain show in a final render and colour the light they bounce.
 
 - **Walls**: `siding` or `brick` on the exterior wall faces.
 - **Roof**: `shingles` on the roof planes.
@@ -1194,6 +1194,19 @@ own). A painted drawing carries the materials it uses, so it opens the same on a
 `{"shape": square|rectangle|hexagon|plank, "layout": grid|brick|third|herringbone, "tile": [w, h], "colours":
 ["#rrggbb", ...], "grout": {"width", "colour"}}`. `arch.inspect {"materials": true}` lists the materials the drawing
 carries.
+
+A scanned material brings more images than its colour: give `texture` the colour and any of `normalMap`,
+`roughnessMap`, `metalnessMap`, `occlusionMap` and `heightMap` (PNG or JPEG paths, the same limits), and `size` the real
+width and height in metres that one repeat covers. An image takes the place of the material's one roughness or metalness
+number; a height map without a normal map gives the relief. `normalStyle` is `opengl` (the default) or `directx`, the
+way the normal map's green channel points. `grain` says whether the grain of a `wood` or `laminate` runs `across` the
+image (the default) or `up` it: doors, drawer fronts and beams then show it along their long side, cabinet sides show it
+upright. Painting the material puts every image into the drawing in one undo step, as the file it came in (images over
+2048 pixels are reduced; a drawing keeps 64 MiB of them), and on furniture it is laid from the sides of a box, so a
+repeat has its real size there too. Transparent pixels of the colour image are holes that light passes through. The
+images can also come with a catalog: an item's `maps` names their files with the same keys. The path tracer draws them at
+up to 4096 pixels, the raster view at up to 1024, both at less when a scene has more than fits memory; the render reply
+then says so in `textureNote`.
 
 ```sh
 export CADCRAFT_LIBRARY_USER_DIR="$(mktemp -d)"

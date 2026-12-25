@@ -425,6 +425,7 @@ mod tests {
                 grout_width: 0.003,
                 grout_colour: [200, 200, 200],
             }),
+            maps: MaterialMaps { roughness_map: Some("rough".into()), grain_up: true, ..Default::default() },
         };
         let json = serde_json::to_string(&spec).unwrap();
         let back: MaterialSpec = serde_json::from_str(&json).unwrap();

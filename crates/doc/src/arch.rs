@@ -2924,10 +2924,9 @@ impl ArchModel {
         true
     }
 
-    /// Store `files` by key. When the drawing would hold more than [`MAX_IMAGE_FILES_BYTES`] the files
-    /// of materials nothing shows are dropped first; `Err`, and nothing changed, when that is not
-    /// enough.
-    pub fn store_image_files(&mut self, files: Vec<(String, ImageFile)>) -> Result<(), String> {
+    /// The drawing's image files with `files` added by key. When it would hold more than [`MAX_IMAGE_FILES_BYTES`] the files
+    /// of materials nothing shows are dropped first; `Err` when that is not enough.
+    pub fn image_files_with(&self, files: Vec<(String, ImageFile)>) -> Result<std::collections::BTreeMap<String, ImageFile>, String> {
         let mut next = self.image_files.clone();
         let new: std::collections::BTreeSet<String> = files.iter().map(|(k, _)| k.clone()).collect();
         next.extend(files);
@@ -2942,8 +2941,7 @@ impl ArchModel {
             let (held, most) = (held(&next) >> 20, MAX_IMAGE_FILES_BYTES >> 20);
             return Err(format!("the drawing's material images would take {held} MiB, more than the {most} MiB it keeps"));
         }
-        self.image_files = next;
-        Ok(())
+        Ok(next)
     }
 
     /// The names of the materials the paints and the objects with a material of their own show.

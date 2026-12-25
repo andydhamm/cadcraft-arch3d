@@ -695,6 +695,7 @@ mod tests {
             catalog: "user".into(),
             read_only: false,
             normal_map: Some("x-normal.png".into()),
+            maps: Default::default(),
             file: Some("x.glb".into()),
             elevation: Some(1.2),
             cutout: Some([0.1, 0.2]),

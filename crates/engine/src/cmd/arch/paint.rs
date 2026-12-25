@@ -207,6 +207,7 @@ fn run_material(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(CMD, format!("{} does not fit {}", f.name(), sf.key())));
     }
     let material_key = res.material.key();
+    let image_files = s.doc()?.arch.image_files_with(res.files).map_err(|e| bad(CMD, e))?;
     let d = s.doc_mut()?;
     let mut uses_image = false;
     for sf in &chosen {
@@ -226,7 +227,7 @@ fn run_material(s: &mut Session, p: &Value) -> Result<Value> {
         }
     }
     if uses_image {
-        d.arch.store_image_files(res.files).map_err(|e| bad(CMD, e))?;
+        d.arch.image_files = image_files;
         if let Some((id, spec)) = res.spec {
             // The texture key the spec names holds the same image the item loaded.
             if let (Some(key), Some((_, img))) = (&spec.texture, &res.image) {
@@ -975,6 +976,91 @@ mod tests {
         assert_eq!(s.doc().unwrap().arch.images.get("test-mat").map(|img| img.is_valid()), Some(true));
         assert_eq!(s.doc().unwrap().arch.images.get("test-mat:normal").map(|img| img.is_valid()), Some(true));
         assert_ne!(s.doc().unwrap().arch, before);
+    }
+
+    /// Write an `n` x `n` picture of `px` as `name` in `dir`; its path.
+    fn picture(dir: &TempDir, name: &str, n: u32, px: impl Fn(u32, u32) -> [u8; 4]) -> String {
+        let rgba: Vec<u8> = (0..n * n).flat_map(|i| px(i % n, i / n)).collect();
+        let path = dir.join(name);
+        std::fs::write(&path, cadcraft_io::png::encode_rgba8(n, n, &rgba).unwrap()).unwrap();
+        path.to_str().unwrap().to_string()
+    }
+
+    #[test]
+    fn a_scanned_material_is_painted_with_every_map_in_one_step() {
+        let dir = TempDir::new("paint-scan");
+        let mut s = setup(&dir);
+        let noise = |x: u32, y: u32| (x.wrapping_mul(97) ^ y.wrapping_mul(57)) as u8;
+        let colour = picture(&dir, "oak.png", 600, |x, y| [160 + noise(x, y) % 30, 110, 70, 255]);
+        let rough = picture(&dir, "oak-rough.png", 512, |x, _| [(x / 2) as u8, (x / 2) as u8, (x / 2) as u8, 255]);
+        let height = picture(&dir, "oak-height.png", 512, |x, _| if x % 64 < 4 { [0, 0, 0, 255] } else { [255; 4] });
+        let made = run(
+            &mut s,
+            "material.new",
+            json!({"name": "Scanned oak", "class": "wood", "size": [1.2, 0.8], "texture": colour, "roughnessMap": rough, "heightMap": height, "grain": "up"}),
+        );
+        let id = made["item"].as_str().unwrap().to_string();
+        let (before, depth) = (s.doc().unwrap().arch.clone(), undo_depth(&s));
+        for target in ["wall/w0/left", "room/r0/floor"] {
+            paint(&mut s, &id, target, "component");
+        }
+        assert_eq!(undo_depth(&s), depth + 2, "one step a paint");
+        let arch = s.doc().unwrap().arch.clone();
+        // The pictures are files under the item's keys, not pixels; the relief is made from the height.
+        assert!(!arch.images.contains_key(&id));
+        let keys: Vec<String> = arch.image_files.keys().cloned().collect();
+        assert_eq!(keys, [id.clone(), format!("{id}:height"), format!("{id}:normal"), format!("{id}:roughness")]);
+        assert_eq!(arch.image_files[&id].size, [600, 600]);
+        let maps = &arch.materials[&id].maps;
+        assert_eq!((maps.roughness_map.clone(), maps.grain_up, maps.normal_down), (Some(format!("{id}:roughness")), true, false));
+        // The scene shows all of them at the material's real size.
+        let scene = cadcraft_arch3d::Scene3d::build(&arch);
+        for name in ["paint:wall/w0/left", "paint:room/r0/floor"] {
+            let def = &scene.materials[name];
+            assert_eq!((def.tile, def.roughness, def.normal_up), ([1.2, 0.8], 1.0, true), "{name}");
+            for key in [&def.texture, &def.normal_texture, &def.roughness_texture] {
+                assert!(key.as_deref().is_some_and(|k| scene.image(k).is_some()), "{name}: {key:?}");
+            }
+            // A metre of the surface is a metre of the picture.
+            let mesh = scene.meshes.iter().find(|m| m.material == name).unwrap();
+            let edge = |a: usize, b: usize| {
+                let len = |d: Vec<f32>| d.iter().map(|v| v * v).sum::<f32>().sqrt();
+                let world = len((0..3).map(|k| mesh.positions[a][k] - mesh.positions[b][k]).collect());
+                (world, len((0..2).map(|k| mesh.uvs[a][k] - mesh.uvs[b][k]).collect()))
+            };
+            for t in mesh.indices.chunks_exact(3) {
+                let (world, uv) = edge(t[0] as usize, t[1] as usize);
+                assert!((world - uv).abs() < 2e-3 * world.max(1.0), "{name}: {world} m is {uv} m of the picture");
+            }
+        }
+        // It survives the drawing file, and one undo takes a paint and its pictures back.
+        let dxf = cadcraft_io::write(s.doc().unwrap(), "scan.dxf").unwrap();
+        let back = cadcraft_io::read(&dxf, "scan.dxf").unwrap();
+        assert_eq!(back.arch.image_files, arch.image_files);
+        assert_eq!(back.arch.materials, arch.materials);
+        run(&mut s, "undo", json!({}));
+        run(&mut s, "undo", json!({}));
+        assert_eq!(s.doc().unwrap().arch, before);
+        // Its copy in the user catalog paints the same.
+        let copy = run(&mut s, "library.copy", json!({"item": id}))["item"].as_str().unwrap().to_string();
+        paint(&mut s, &copy, "wall/w0/left", "component");
+        assert_eq!(s.doc().unwrap().arch.image_files.len(), 4);
+    }
+
+    #[test]
+    fn a_maps_mistake_is_refused_before_anything_is_written() {
+        let dir = TempDir::new("paint-scan-refused");
+        let mut s = setup(&dir);
+        let rough = picture(&dir, "r.png", 8, |_, _| [90; 4]);
+        for p in [
+            json!({"name": "A", "roughnessMap": rough}),
+            json!({"name": "A", "texture": rough, "roughnessMap": "/no/such/file.png"}),
+            json!({"name": "A", "texture": rough, "normalStyle": "sideways"}),
+            json!({"name": "A", "texture": rough, "grain": 3}),
+        ] {
+            assert!(s.execute("material.new", &p).is_err(), "{p}");
+        }
+        assert!(!dir.join("user").exists() || std::fs::read_dir(dir.join("user")).unwrap().count() == 0);
     }
 
     #[test]

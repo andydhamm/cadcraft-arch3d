@@ -518,13 +518,13 @@ mod tests {
     #[test]
     fn symbol_extents_single_point_and_negative() {
         let single =
-            SymbolMesh { key: "k".into(), parts: vec![SymbolPart { positions: vec![[1.0, 2.0, 3.0]], ..Default::default() }], textures: vec![] };
+            SymbolMesh { key: "k".into(), parts: vec![SymbolPart { positions: vec![[1.0, 2.0, 3.0]], ..Default::default() }], ..Default::default() };
         assert_eq!(single.extents(), [0.0, 0.0, 0.0]);
 
         let neg = SymbolMesh {
             key: "k".into(),
             parts: vec![SymbolPart { positions: vec![[-1.0, -2.0, 0.0], [1.0, 2.0, 3.0]], ..Default::default() }],
-            textures: vec![],
+            ..Default::default()
         };
         assert_eq!(neg.extents(), [2.0, 4.0, 3.0]);
     }
@@ -538,7 +538,7 @@ mod tests {
                 indices: vec![0, 1, 2, 2, 3],
                 ..Default::default()
             }],
-            textures: vec![],
+            ..Default::default()
         };
         assert_eq!(m.triangles(), 1);
     }
