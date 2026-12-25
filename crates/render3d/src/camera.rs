@@ -291,17 +291,12 @@ mod tests {
 
     #[test]
     fn orbit_fit_with_nan_bounds_is_safe() {
-        // Bounds3 with NaN components should not panic and should produce finite results if possible,
-        // or at least not crash. The implementation likely uses min/max which propagates NaN.
-        // We check that it doesn't panic and returns an Orbit with finite fields if possible,
-        // or handles it gracefully.
+        // The NaN stays in its own axis: the other axes and the distance stay usable.
         let nan_bounds = Bounds3::new([f64::NAN, 0.0, 0.0], [10.0, 10.0, 10.0]);
         let o = Orbit::fit(&nan_bounds);
-        // Depending on implementation, target might be NaN. We just ensure no panic.
-        // If the implementation sanitizes, target should be finite.
-        // Let's assume standard behavior: NaN propagates.
-        // We just verify it constructs.
-        assert!(o.distance.is_finite() || o.distance.is_nan());
+        assert!(o.target.x.is_nan(), "{o:?}");
+        assert_eq!((o.target.y, o.target.z), (5.0, 5.0), "{o:?}");
+        assert!(o.distance.is_finite() && o.distance > 0.0, "{o:?}");
     }
 
     #[test]
