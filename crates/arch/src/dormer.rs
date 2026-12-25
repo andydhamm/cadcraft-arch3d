@@ -574,10 +574,30 @@ impl Built {
     }
 }
 
-/// Whether the hole lies on the plane `ring`.
+/// Whether the hole lies on the plane `ring`; if not, where it runs off it and how far.
 fn fits(ring: &[Vec2], b: &Built) -> Result<(), String> {
-    if area_of(&b.hole, ring, BoolOp::Subtract) > 1e-6 {
-        return Err("it does not fit on the roof plane there: move it, or make it smaller, lower or flatter".to_string());
+    if area_of(&b.hole, ring, BoolOp::Subtract) <= 1e-6 {
+        return Ok(());
     }
-    Ok(())
+    let ring: Vec<Vec2> = ring.iter().map(|p| b.frame.local(*p)).collect();
+    // Where the line through `p` along one of the plan frame's axes lies on the plane.
+    let across = |p: Vec2, up: bool| {
+        let (at, on): (fn(Vec2) -> f64, fn(Vec2) -> f64) = if up { (|p| p.x, |p| p.y) } else { (|p| p.y, |p| p.x) };
+        let edges = ring.iter().zip(ring.iter().cycle().skip(1)).filter(|(a, b)| (at(**a) > at(p)) != (at(**b) > at(p)));
+        let hits = edges.map(|(a, b)| on(a.lerp(*b, (at(p) - at(*a)) / (at(*b) - at(*a)))));
+        let (lo, hi) = hits.fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| (a.min(v), b.max(v)));
+        (lo <= hi).then(|| (lo - on(p), on(p) - hi))
+    };
+    let mut worst = (1e-3, "off the slope");
+    for p in b.hole.iter().map(|p| b.frame.local(*p)) {
+        let off = match across(p, true) {
+            Some((below, above)) => [(below, "past the eave"), (above, "past the top of the slope")],
+            None => {
+                across(p, false).map_or([(0.0, ""); 2], |(left, right)| [(left, "past the side of the slope"), (right, "past the side of the slope")])
+            }
+        };
+        worst = off.into_iter().fold(worst, |w, o| if o.0 > w.0 { o } else { w });
+    }
+    let (by, whence) = worst;
+    Err(format!("it does not fit on the roof plane there: it runs {:.2} m {whence}", (by * 100.0).ceil() / 100.0))
 }
