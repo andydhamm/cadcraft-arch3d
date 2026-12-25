@@ -134,3 +134,12 @@ fn a_picture_is_upright_and_not_mirrored_on_every_painted_surface() {
         }
     }
 }
+
+#[test]
+fn a_library_normal_map_points_its_green_up() {
+    let (mut model, _) = model("other");
+    model.images.insert("m:normal".into(), ImageRgba::new(1, 1, vec![128, 200, 230, 255]));
+    let scene = Scene3d::build(&model);
+    let def = &scene.materials["paint:wall/w0/left"];
+    assert_eq!((def.normal_texture.as_deref(), def.normal_up), (Some("m:normal"), true));
+}

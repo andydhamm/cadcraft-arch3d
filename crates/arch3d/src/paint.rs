@@ -97,6 +97,8 @@ fn item_def(model: &ArchModel, id: &str, tile: [f32; 2]) -> MaterialDef {
                 base_color: [1.0; 4],
                 mean_color: [c[0], c[1], c[2], 1.0],
                 texture: Some(format!("item:{id}")),
+                // A library item's own normal map is in the glTF style, green up, as it is exported.
+                normal_up: true,
                 normal_texture: picture(model, &normal_key).map(|_| normal_key),
                 tile,
                 cutout: holes,
