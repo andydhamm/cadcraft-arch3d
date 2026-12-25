@@ -131,8 +131,9 @@ mod tests {
     #[test]
     fn a_turned_stairs_body_has_its_shape() {
         use cadcraft_doc::arch::StairTurn;
-        // The far reach of each body in y: the L climbs away to the right, the U comes back beside itself.
-        for (shape, least) in [(StairShape::L, -0.5 - 7.0 * 0.254), (StairShape::U, -1.6)] {
+        // The far reach of each body in y: the L climbs away to the right, to the back of its last riser board, and the U
+        // comes back beside itself.
+        for (shape, least) in [(StairShape::L, -0.5 - 7.0 * 0.254 - 0.019), (StairShape::U, -1.6)] {
             let mut m = ArchModel::default();
             m.push_stair(Stair { turn: StairTurn::Right, ..Stair::default() }.with_shape(shape));
             let scene = Scene3d::build(&m);
