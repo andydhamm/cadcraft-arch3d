@@ -239,7 +239,10 @@ fn run_railing(s: &mut Session, p: &Value) -> Result<Value> {
             let level_z = d.arch.level(room.level).map_or(0.0, |l| l.elevation);
             room.deck_height.map(|h| level_z + h)
         }),
-        _ => d.arch.level(level as u32).map(|l| l.elevation),
+        _ => {
+            let path = d.arch.railing(id).map_or(&[][..], |r| r.path.as_slice());
+            d.arch.level(level as u32).map(|l| l.elevation + cadcraft_arch::floor::offset_beside(&d.arch, level as u32, path))
+        }
     };
 
     Ok(json!({

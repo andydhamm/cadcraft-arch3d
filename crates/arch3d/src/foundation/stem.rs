@@ -35,24 +35,27 @@ fn stem_outline(w: &FoundationWall) -> [Vec2; 4] {
 }
 
 /// The footing under a basement wall: over [`footing_outline`] (centred under the wall's centre
-/// line), from 0.25 m below the underside of the basement's floor structure up to it.
-pub(crate) fn basement_footing(i: &FoundationIn, w: &FoundationWall) -> Option<Mesh> {
-    let top = i.level.elevation - i.level.structure;
+/// line), from 0.25 m below the underside of the basement's floor structure up to it; `sunk` is how
+/// far the floor beside it is below the level's.
+pub(crate) fn basement_footing(i: &FoundationIn, w: &FoundationWall, sunk: f64) -> Option<Mesh> {
+    let top = i.level.elevation - i.level.structure - sunk;
     prism(i, "footing", &footing_outline(w), top - FOOTING_THICKNESS, top)
 }
 
 /// The stem walls and footings of a stem foundation. A footing depth that is not finite or leaves
-/// the footing's top above the floor builds nothing on grade (the command refuses one).
+/// the footing's top above the floor builds nothing on grade (the command refuses one). Where the
+/// wall above goes deeper than the floor structure, to a sunken floor, the stem and its footing go
+/// down by the difference.
 pub fn meshes(i: &FoundationIn) -> Vec<Mesh> {
-    let e = i.level.elevation;
     let s = i.level.structure;
     let depth = i.foundation.footing_depth;
     let on_grade = depth.is_finite() && depth >= FOOTING_THICKNESS;
-    let bottom = e - depth;
     let mut out = Vec::new();
-    for w in &i.walls {
+    for (w, sunk) in &i.pieces() {
+        let e = i.level.elevation - if *sunk > s { sunk - s } else { 0.0 };
+        let bottom = e - depth;
         if w.basement {
-            out.extend(basement_footing(i, w));
+            out.extend(basement_footing(i, w, *sunk));
         } else if on_grade {
             out.extend(prism(i, "foundation", &stem_outline(w), bottom + FOOTING_THICKNESS, e - s));
             out.extend(prism(i, "footing", &footing_outline(w), bottom, bottom + FOOTING_THICKNESS));

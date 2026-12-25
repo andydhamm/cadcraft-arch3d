@@ -4,7 +4,7 @@ use cadcraft_doc::ArchModel;
 use cadcraft_doc::arch::Cabinet;
 
 use crate::Mesh;
-use crate::casework::{level_elevation, push_box};
+use crate::casework::{cabinet_floor, push_box};
 
 /// The meshes of a filler (`c.filler`): its panel and its plinth only; its crown and its run's
 /// counter come from the molding and counter parts.
@@ -12,7 +12,7 @@ pub fn filler_meshes(model: &ArchModel, c: &Cabinet) -> Vec<Mesh> {
     if !c.filler {
         return Vec::new();
     }
-    let level_z = level_elevation(model, c.level) + c.elevation;
+    let level_z = cabinet_floor(model, c) + c.elevation;
     let mut front = Mesh::new("cabinet-front", c.id);
     push_box(&mut front, c.position, c.rotation, -c.width / 2.0, c.width / 2.0, c.depth - 0.019, c.depth, level_z + 0.0, level_z + c.height);
     let mut out = Vec::new();

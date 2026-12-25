@@ -18,13 +18,7 @@ fn world_point(position: Vec2, rotation_deg: f64, local: Vec2) -> Vec2 {
 pub fn appliance_meshes(model: &ArchModel, c: &Cabinet, layout: &[FrontInfo]) -> Vec<Mesh> {
     let mut out = Vec::new();
     let mut mesh = Mesh::new("cabinet-appliance", c.id);
-    let floor = model
-        .levels
-        .iter()
-        .rev()
-        .find(|l| l.index == c.level)
-        .map(|l| l.elevation)
-        .unwrap_or_else(|| model.levels.last().map(|l| l.elevation).unwrap_or(0.0));
+    let floor = crate::casework::cabinet_floor(model, c);
     let y0 = c.depth - 0.019;
     let y1 = c.depth + 0.005;
     let mut added = false;

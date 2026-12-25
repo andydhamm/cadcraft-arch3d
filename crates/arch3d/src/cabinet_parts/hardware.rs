@@ -3,7 +3,7 @@
 //! false fronts and appliances take none.
 
 use crate::Mesh;
-use crate::casework::{Frame, level_elevation};
+use crate::casework::{Frame, cabinet_floor, level_elevation};
 use crate::furnishing::symbol_for;
 use cadcraft_arch::casework_layout::{FrontInfo, FrontKind, Hinge};
 use cadcraft_doc::arch::{Cabinet, MAX_SYMBOL_TRIANGLES, SymbolPart};
@@ -36,7 +36,7 @@ pub fn hinge_count(leaf_height: f64) -> usize {
 pub(crate) fn hardware_meshes(model: &ArchModel, c: &Cabinet, layout: &[FrontInfo]) -> Vec<Mesh> {
     let mut out = Vec::new();
     let mut budget = MAX_SYMBOL_TRIANGLES;
-    let floor = level_elevation(model, c.level);
+    let floor = cabinet_floor(model, c);
     let fr = Frame { position: c.position, rotation: c.rotation };
     let inner = crate::cabinet_parts::frame::front_plane(c).0;
     for (key, is_hinge) in [(c.hinge.as_deref(), true), (c.latch.as_deref(), false)] {
@@ -82,7 +82,7 @@ pub(crate) fn hardware_meshes(model: &ArchModel, c: &Cabinet, layout: &[FrontInf
         }
     }
     for m in &mut out {
-        m.level_elevation = floor;
+        m.level_elevation = level_elevation(model, c.level);
     }
     out
 }

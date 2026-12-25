@@ -14,7 +14,13 @@ fn project_u(point: [f64; 2], look: [f64; 2]) -> f64 {
     point[0] * look[1] - point[1] * look[0]
 }
 
+/// The elevation of the floor of the room the view looks from.
 fn floor_elevation(model: &ArchModel, view: &ArchView) -> f64 {
+    let room = super::interior::resolve_room(model, view).and_then(|id| model.room(id));
+    level_elevation(model, view) + room.map_or(0.0, cadcraft_arch::floor::room_offset)
+}
+
+fn level_elevation(model: &ArchModel, view: &ArchView) -> f64 {
     if let Some(level) = view.level {
         return model
             .levels

@@ -91,7 +91,7 @@ pub(crate) fn inspect_details(model: &ArchModel, out: &mut JsonMap<String, Value
                     let level_z = model.level(room.level).map_or(0.0, |lvl| lvl.elevation);
                     room.deck_height.map(|d| level_z + d)
                 }),
-                _ => model.level(r.level).map(|lvl| lvl.elevation),
+                _ => model.level(r.level).map(|lvl| lvl.elevation + cadcraft_arch::floor::offset_beside(model, r.level, &r.path)),
             };
             obj.insert("postSpacing".to_string(), json!(r.post_spacing));
             obj.insert("inset".to_string(), json!(r.inset));
