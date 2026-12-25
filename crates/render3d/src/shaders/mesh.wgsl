@@ -170,8 +170,9 @@ fn shading_normal(n: vec3<f32>, uv: vec2<f32>, wpos: vec3<f32>) -> vec3<f32> {
     let dp2 = dpdy(wpos);
     let duv1 = dpdx(st);
     let duv2 = dpdy(st);
-    let dp2perp = cross(dp2, n);
-    let dp1perp = cross(n, dp1);
+    // The screen's y runs down, so dp1, dp2 and n are a left-handed frame: the products are turned.
+    let dp2perp = cross(n, dp2);
+    let dp1perp = cross(dp1, n);
     let t = dp2perp * duv1.x + dp1perp * duv2.x;
     let b = dp2perp * duv1.y + dp1perp * duv2.y;
     let invmax = inverseSqrt(max(max(dot(t, t), dot(b, b)), 1e-30));

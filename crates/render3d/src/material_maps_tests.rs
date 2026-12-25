@@ -172,9 +172,10 @@ fn holes_show_what_is_behind_and_let_the_sun_through() {
     }
     let [open, solid] = &shots[..] else { panic!("two shots") };
     // Straight down: x = -0.9 is a stripe, x = -0.6 a hole over the floor.
-    assert!(open.at([-0.9, 0.0, 1.0])[1] < 0.01, "a stripe is red");
-    assert!(open.at([-0.6, 0.0, 1.0])[1] > 0.05, "a hole shows the floor");
-    assert!(solid.at([-0.6, 0.0, 1.0])[1] < 0.01, "without the flag the texel is drawn");
+    let red = |c: [f32; 3]| c[0] > 5.0 * c[1];
+    assert!(red(open.at([-0.9, 0.0, 1.0])), "a stripe is red");
+    assert!(!red(open.at([-0.6, 0.0, 1.0])), "a hole shows the floor");
+    assert!(red(solid.at([-0.6, 0.0, 1.0])), "without the flag the texel is drawn");
     // On the floor beside it, from -1.95 m: half in the sun, against all of it in the shade.
     let (lit, dark) = (open.at([-2.5, 0.0, 0.0])[1], solid.at([-1.5, 0.0, 0.0])[1]);
     assert!(lit > 1.5 * dark, "sun {lit}, shade {dark}");
@@ -219,5 +220,6 @@ fn a_normal_maps_green_points_where_it_says() {
         Shot::of(&mut r, &s, key, camera, &sun([0.0, 0.6, 0.8]), &RenderOptions { lit: Some(&frame), ..Default::default() }).at([0.0; 3])[1]
     };
     let (down, up) = (shot(false, 1), shot(true, 2));
+    // As the path tracer draws it (`a_normal_map_leans_the_surface_and_its_green_has_a_direction`).
     assert!(down > 1.5 * up, "green down {down}, green up {up}");
 }

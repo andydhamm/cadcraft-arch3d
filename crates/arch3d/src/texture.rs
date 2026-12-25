@@ -284,7 +284,8 @@ fn wood_height(salt: u64, x: usize, y: usize) -> f32 {
 }
 
 /// Build a 256 x 256 tangent-space normal map for `finish` (LINEAR RGBA8,
-/// `rgb = (n * 0.5 + 0.5) * 255`, `n` unit, `n.z > 0`, tileable, same `tile` as albedo).
+/// `rgb = (n * 0.5 + 0.5) * 255`, `n` unit, `n.z > 0`, green down the image, tileable, same `tile` as
+/// albedo).
 pub fn normal_map(finish: Finish) -> Texture {
     let salt = finish_salt(finish);
     let mut h: Vec<f32> = Vec::with_capacity(N * N);
@@ -306,8 +307,9 @@ pub fn normal_map(finish: Finish) -> Texture {
             let xp = (x + 1) % N;
             let ym = (y + N - 1) % N;
             let yp = (y + 1) % N;
-            let dx = (h[y * N + xp] - h[y * N + xm]) * 2.0;
-            let dy = (h[yp * N + x] - h[ym * N + x]) * 2.0;
+            // The surface leans away from what is higher.
+            let dx = (h[y * N + xm] - h[y * N + xp]) * 2.0;
+            let dy = (h[ym * N + x] - h[yp * N + x]) * 2.0;
             let z = 1.0;
             let len = (dx * dx + dy * dy + z * z).sqrt();
             let pack = |c: f32| ((c / len * 0.5 + 0.5) * 255.0).clamp(0.0, 255.0).round() as u8;

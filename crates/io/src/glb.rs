@@ -318,7 +318,8 @@ impl Pngs {
                     pngs.add(format!("finish:{}", f.name()), bytes, f.name().to_string());
                 }
                 if matches!(f, Finish::Brick | Finish::Siding | Finish::Shingles | Finish::Wood) {
-                    let nt = texture::normal_map(f);
+                    let mut nt = texture::normal_map(f);
+                    turn_green(&mut nt.rgba);
                     if let Ok(bytes) = crate::png::encode_rgba8(nt.width, nt.height, &nt.rgba) {
                         pngs.add(format!("finish:{}:normal", f.name()), bytes, format!("{}-normal", f.name()));
                     }
@@ -346,20 +347,25 @@ impl Pngs {
         }
     }
 
-    /// The normal map of `def`. glTF wants its green up: a scanned map that points it down is
-    /// written turned.
+    /// The normal map of `def`. glTF wants its green up: a finish's map and a scanned one that point
+    /// it down are written turned.
     fn add_normal(&mut self, scene: &Scene3d, def: &MaterialDef) {
         let Some(key) = &def.normal_texture else { return };
+        if key.starts_with("finish:") {
+            if let Some(mut image) = scene.image(key).map(|i| i.into_owned()) {
+                turn_green(&mut image.rgba);
+                if let Ok(bytes) = crate::png::encode_rgba8(image.width, image.height, &image.rgba) {
+                    self.add(key.clone(), bytes, texture_image_name(key));
+                }
+            }
+            return;
+        }
         let Some(place) = normal_key(scene, def).filter(|p| p != key) else { return self.add_scene_texture(scene, key) };
         if self.index.contains_key(&place) {
             return;
         }
         if let Some(mut image) = scene.image(key).map(|i| i.into_owned()) {
-            for px in image.rgba.chunks_exact_mut(4) {
-                if let Some(green) = px.get_mut(1) {
-                    *green = 255 - *green;
-                }
-            }
+            turn_green(&mut image.rgba);
             if let Ok(file) = ImageFile::of(&image) {
                 self.add_file(place, file.bytes().to_vec(), texture_image_name(key), file.mime());
             }
@@ -407,6 +413,15 @@ impl Pngs {
             && let Ok(bytes) = crate::png::encode_rgba8(image.width, image.height, &image.rgba)
         {
             self.add(key.to_string(), bytes, texture_image_name(key));
+        }
+    }
+}
+
+/// Turn the green channel of a normal map over: down the image to up it, or back.
+fn turn_green(rgba: &mut [u8]) {
+    for px in rgba.chunks_exact_mut(4) {
+        if let Some(green) = px.get_mut(1) {
+            *green = 255 - *green;
         }
     }
 }

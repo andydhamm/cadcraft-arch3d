@@ -368,7 +368,8 @@ pub fn material_names(scene: &Scene3d, ground: bool) -> Vec<String> {
 /// Fill the extension fields of `gpu`'s materials (`names[i]` is material `i`'s name, see
 /// [`material_names`]) from [`cadcraft_arch3d::material_ext::resolve`] and `MaterialDef::emission`.
 /// `edge_radius` and `emission` are always set; the layered model only under
-/// `opts.materials_full`; the variation only under `opts.variation`. Sets nothing for a furnace.
+/// `opts.materials_full`; the variation only under `opts.variation`, and not for a definition with a
+/// texture. Sets nothing for a furnace.
 pub fn apply_material_ext(gpu: &mut GpuScene, scene: &Scene3d, names: &[String], opts: &super::PathOptions) {
     if opts.furnace.is_some() {
         return;
@@ -407,7 +408,8 @@ pub fn apply_material_ext(gpu: &mut GpuScene, scene: &Scene3d, names: &[String],
                 m.flags |= MAT_EXT;
             }
         }
-        if opts.variation {
+        // A picture has its own variation.
+        if opts.variation && scene.materials.get(name.as_str()).is_none_or(|d| d.texture.is_none()) {
             m.var_scale = e.variation_scale;
             m.var_amount = e.variation_amount;
         }
