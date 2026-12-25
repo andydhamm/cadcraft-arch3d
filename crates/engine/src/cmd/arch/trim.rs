@@ -687,7 +687,10 @@ mod tests {
         let after = boards(&s);
         assert_eq!((before.0, before.2), (after.0, after.2));
         assert!((before.1 - after.1).abs() < 1e-6, "{before:?} {after:?}");
-        assert!(arch(&s).rooms.iter().all(|r| r.ceiling_beams.as_ref().and_then(|c| c.direction).is_some_and(|d| (d - 90.0).abs() < 1e-6)));
+        assert!(
+            arch(&s).rooms.iter().all(|r| r.ceiling_beams.as_ref().and_then(|c| c.direction).is_some_and(|d| (d - 90.0).abs() < 1e-6)),
+            "the beams turn with the room"
+        );
         s.execute("mirror", &json!({ "handles": hs, "p1": [0, 0], "p2": [0, 1], "erase": true })).unwrap();
         assert!((before.1 - boards(&s).1).abs() < 1e-6);
         assert!(arch(&s).openings.iter().all(|o| o.trim.as_ref().is_some_and(|t| t.sides == OpeningSides::RIGHT)));

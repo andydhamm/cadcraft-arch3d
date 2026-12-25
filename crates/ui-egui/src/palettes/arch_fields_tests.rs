@@ -1,4 +1,4 @@
-use super::arch_fields::{Input, describe, display, edit_call};
+use super::arch_fields::{ArchObject, Input, describe, display, edit_call};
 use crate::{CadApp, Services};
 use cadcraft_doc::arch::{
     ArchModel, Finish, RoofDirective, arch_handle, backsplash_handle, cabinet_handle, countertop_handle, electrical_handle, fixture_handle,
