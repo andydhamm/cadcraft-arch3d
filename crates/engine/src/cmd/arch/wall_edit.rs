@@ -3,9 +3,10 @@
 
 use std::collections::HashSet;
 
-use cadcraft_arch::opening::{check_height, validate_placement};
+use cadcraft_arch::opening::{check_height, validate_niche_depth, validate_placement};
+use cadcraft_arch::room::wall_on_level;
 use cadcraft_arch::room_follow::rooms_follow;
-use cadcraft_doc::arch::{ArchId, ArchModel, LightMount, Opening, arch_object, is_glass_type, wall_label};
+use cadcraft_doc::arch::{ArchId, ArchModel, FurnishingHost, LightMount, Opening, OpeningKind, arch_object, is_glass_type, wall_label};
 use cadcraft_doc::{Level, Wall};
 use cadcraft_geom::{Mat3, Vec2};
 use serde_json::{Value, json};
@@ -133,6 +134,9 @@ impl Edit {
         if e.height.is_some() && matches!(e.top, Some(Some(_))) {
             return Err(bad(CMD, "`height` cannot be given with `topLevel`"));
         }
+        if e.to_ceiling == Some(true) && matches!(e.top, Some(Some(_))) {
+            return Err(bad(CMD, "`toCeiling` cannot be given with `topLevel`"));
+        }
         if e.thickness.is_some_and(|t| t <= MIN_WALL_THICKNESS) {
             return Err(bad(CMD, format!("`thickness` must be over {MIN_WALL_THICKNESS} m")));
         }
@@ -206,6 +210,10 @@ impl Edit {
         }
         if let Some(on) = self.to_ceiling {
             out.to_ceiling = on;
+            if on {
+                // The ceiling is that of the level the wall stands on.
+                out.top_level = None;
+            }
         }
         match &self.top {
             None => {}
@@ -226,25 +234,49 @@ impl Edit {
 /// Whether `o` fits its wall in `m`.
 fn fits(m: &ArchModel, o: &Opening) -> std::result::Result<(), String> {
     let height = check_height(m, o);
-    validate_placement(m, o.host, o.offset, o.width, o.sill, height, o.kind, &o.opening_type(), Some(o.id)).map(drop).map_err(|e| e.0)
+    validate_placement(m, o.host, o.offset, o.width, o.sill, height, o.kind, &o.opening_type(), Some(o.id)).map_err(|e| e.0)?;
+    if o.kind == OpeningKind::Niche { validate_niche_depth(m, o.host, o.depth).map_err(|e| e.0) } else { Ok(()) }
 }
 
-/// Move what stands against wall `w`'s faces by `by` away from its centre line.
+/// Move what stands against wall `w`'s faces, or hangs on them, by `by` away from its centre line; what is set in
+/// a cabinet goes with it.
 fn push_out(m: &mut ArchModel, w: &Wall, by: f64) {
     let Some(path) = w.path() else { return };
     let (length, half) = (path.length(), w.thickness / 2.0);
-    let shifted = |p: Vec2| -> Option<Vec2> {
+    let out_by = |p: Vec2| {
         let (u, n) = path.project(p);
-        let on_face = u > 0.0 && u < length && (n.abs() - half).abs() <= AGAINST;
-        on_face.then(|| path.point(u, n + by * n.signum()))
+        path.point(u, n + by * n.signum()) - p
     };
-    let level = w.base_level;
-    let cabinets = m.cabinets.iter_mut().filter(|c| c.level == level).map(|c| &mut c.position);
-    let fixtures = m.fixtures.iter_mut().filter(|f| f.level == level).map(|f| &mut f.position);
-    let lights = m.lights.iter_mut().filter(|l| l.level == level && l.mount == LightMount::Wall).map(|l| &mut l.position);
-    for at in cabinets.chain(fixtures).chain(lights) {
-        if let Some(p) = shifted(*at) {
-            *at = p;
+    let against = |p: Vec2| {
+        let (u, n) = path.project(p);
+        u > 0.0 && u < length && (n.abs() - half).abs() <= AGAINST
+    };
+    let levels: Vec<u32> = m.levels.iter().map(|l| l.index).chain([w.base_level]).filter(|l| wall_on_level(m, w, *l)).collect();
+    let mut cabinets: Vec<(ArchId, Vec2)> = Vec::new();
+    for c in m.cabinets.iter_mut().filter(|c| levels.contains(&c.level) && against(c.position)) {
+        let d = out_by(c.position);
+        c.position = c.position + d;
+        cabinets.push((c.id, d));
+    }
+    let fixtures = m.fixtures.iter_mut().filter(|f| levels.contains(&f.level)).map(|f| &mut f.position);
+    let lights = m.lights.iter_mut().filter(|l| levels.contains(&l.level) && l.mount == LightMount::Wall).map(|l| &mut l.position);
+    fixtures.chain(lights).filter(|at| against(**at)).for_each(|at| *at = *at + out_by(*at));
+    let of = |moved: &[(ArchId, Vec2)], id: ArchId| moved.iter().find(|(m, _)| *m == id).map(|(_, d)| *d);
+    // A faucet is on a sink, and a sink in a cabinet: hosts first.
+    let mut set_in: Vec<(ArchId, Vec2)> = Vec::new();
+    for on_sink in [false, true] {
+        for f in &mut m.furnishings {
+            let d = match f.host {
+                FurnishingHost::Sink { furnishing } if on_sink => of(&set_in, furnishing),
+                FurnishingHost::Wall { wall } if !on_sink && wall == w.id => Some(out_by(Vec2::new(f.at[0], f.at[1]))),
+                FurnishingHost::Cabinet { cabinet } if !on_sink => of(&cabinets, cabinet),
+                FurnishingHost::Gap { left, right } if !on_sink => of(&cabinets, left).or_else(|| of(&cabinets, right)),
+                _ => None,
+            };
+            if let Some(d) = d {
+                f.at = [f.at[0] + d.x, f.at[1] + d.y];
+                set_in.push((f.id, d));
+            }
         }
     }
 }
@@ -428,5 +460,38 @@ mod tests {
         let area = |m: &ArchModel| m.roofs[0].planes.iter().map(|p| p.projected_area).sum::<f64>();
         assert!((area(&arch(&s)) - area(&was)).abs() > 5.0, "the roof stayed");
         assert_eq!(arch(&s).rooms[0].name, "Study");
+    }
+
+    #[test]
+    fn what_is_set_in_a_cabinet_or_hung_on_the_wall_goes_with_its_face() {
+        let mut s = house();
+        run(&mut s, "cabinet", json!({ "kind": "base", "at": [5.05, 2.0], "rotation": 270, "width": 0.6 }));
+        run(&mut s, "cabinet", json!({ "kind": "base", "at": [5.05, 3.4], "rotation": 270, "width": 0.6 }));
+        let mut put = |host: FurnishingHost, x: f64| {
+            let f = cadcraft_doc::arch::Furnishing { symbol: "sym".into(), name: "Set in".into(), host, at: [x, 2.0], ..Default::default() };
+            s.doc_mut().unwrap().arch.push_furnishing(f)
+        };
+        // The faucet is stored before its sink.
+        let faucet = put(FurnishingHost::Sink { furnishing: ArchId(1) }, 5.2);
+        let sink = put(FurnishingHost::Cabinet { cabinet: ArchId(0) }, 5.3);
+        let washer = put(FurnishingHost::Gap { left: ArchId(0), right: ArchId(1) }, 5.35);
+        let picture = put(FurnishingHost::Wall { wall: ArchId(4) }, 4.94);
+        let other = put(FurnishingHost::Wall { wall: ArchId(0) }, 5.1);
+        run(&mut s, "wall.edit", json!({ "id": "w4", "thickness": 0.3 }));
+        let m = arch(&s);
+        for (id, x) in [(faucet, 5.3), (sink, 5.4), (washer, 5.45), (picture, 4.84), (other, 5.1)] {
+            assert!((m.furnishing(id).unwrap().at[0] - x).abs() < 1e-9, "{id:?} at {:?}, not {x}", m.furnishing(id).unwrap().at);
+        }
+    }
+
+    #[test]
+    fn to_ceiling_takes_the_top_level_off() {
+        let mut s = house();
+        run(&mut s, "level", json!({ "above": 0 }));
+        run(&mut s, "wall.edit", json!({ "id": "w0", "topLevel": 1 }));
+        run(&mut s, "wall.edit", json!({ "id": "w0", "toCeiling": true }));
+        assert_eq!((arch(&s).walls[0].top_level, arch(&s).walls[0].to_ceiling), (None, true));
+        let e = s.execute("wall.edit", &json!({ "id": "w0", "toCeiling": true, "topLevel": 1 })).expect_err("both").to_string();
+        assert!(e.contains("toCeiling"), "{e}");
     }
 }

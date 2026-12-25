@@ -358,8 +358,10 @@ Select one or more walls and change their thickness, height, type, side or top l
 
 - A new type brings its own thickness; give `thickness` too to keep another one.
 - A height of its own ends "to ceiling" and a top level.
-- The centre line stays where it is. The rooms on both sides, cabinets, fixtures and wall lights against the
-  wall, and the automatic roof follow, here and when a wall is dragged.
+- The centre line stays where it is. The rooms on both sides, the automatic roof, and the cabinets, fixtures,
+  wall lights and furnishings against the wall follow.
+- Dragging a wall takes its doors, windows and devices, the rooms and the automatic roof along. Cabinets and
+  fixtures stay where they are.
 - A change that a door, a window, a split wall or a curve cannot take is refused and says which one.
 
 Room Detect keeps each room's name, type, heights, finishes and id. A wall drawn across a room makes two with

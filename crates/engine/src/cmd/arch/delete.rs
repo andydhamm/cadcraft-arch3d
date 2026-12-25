@@ -66,7 +66,7 @@ pub(super) fn with_ceilings<T>(s: &mut Session, f: impl FnOnce(&mut Drawing) -> 
 }
 
 /// The outside walls standing on `level`, and those of them round a closed outline.
-pub(super) fn outside_walls(m: &ArchModel, level: u32) -> (HashSet<ArchId>, HashSet<ArchId>) {
+pub(crate) fn outside_walls(m: &ArchModel, level: u32) -> (HashSet<ArchId>, HashSet<ArchId>) {
     let standing = m.walls.iter().filter(|w| w.exterior && !w.divider && cadcraft_arch::room::wall_on_level(m, w, level));
     let outline = cadcraft_arch::roof::level_footprint(m, level).into_iter().flat_map(|f| f.edges);
     (standing.map(|w| w.id).collect(), outline.map(|e| e.wall).collect())

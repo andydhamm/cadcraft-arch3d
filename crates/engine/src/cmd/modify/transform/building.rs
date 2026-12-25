@@ -3,15 +3,15 @@
 
 use std::collections::HashSet;
 
-use cadcraft_arch::opening::{check_height, validate_placement};
+use cadcraft_arch::opening::{check_height, validate_niche_depth, validate_placement};
 use cadcraft_arch::room_follow::{bounding_walls, fills_a_face};
 use cadcraft_doc::arch as limits;
 use cadcraft_doc::arch::transform::{ObjectId, Placed, Placing};
-use cadcraft_doc::arch::{ArchId, ArchModel, FurnishingHost, RoomType, arch_object, object_handle};
+use cadcraft_doc::arch::{ArchId, ArchModel, FurnishingHost, OpeningKind, RoomType, arch_object, object_handle};
 use cadcraft_doc::{Handle, Wall};
 use cadcraft_geom::{Mat3, Vec2};
 
-use crate::cmd::arch::delete::on_locked_layer;
+use crate::cmd::arch::delete::{on_locked_layer, outside_walls};
 use crate::cmd::arch::wall_edit::change_walls;
 use crate::cmd::bad;
 use crate::{Result, Session};
@@ -105,9 +105,11 @@ fn place_of(m: &ArchModel, objs: &[ObjectId], (kind, id): ObjectId, copy: bool) 
         }
         "roof" => {
             let Some(roof) = m.roofs.iter().find(|r| r.id == id) else { return Go::Stay };
-            let own = roof.manual || roof.hand_edited;
-            let walls_go = m.walls.iter().any(|w| w.base_level == roof.level && has("wall", w.id));
-            if !own && walls_go { Go::Along } else { Go::Whole }
+            // An automatic roof goes with the walls it stands on. A copy of all of them takes one of its own, which
+            // `apply` drops when the roof is remade over both outlines.
+            let outline = if roof.manual || roof.hand_edited { HashSet::new() } else { outside_walls(m, roof.level).1 };
+            let going = outline.iter().filter(|w| has("wall", **w)).count();
+            if going == 0 || (copy && going == outline.len()) { Go::Whole } else { Go::Along }
         }
         "railing" => match m.railings.iter().find(|r| r.id == id).and_then(|r| m.railing_host(r)) {
             Some((kind, host)) => with(kind, host),
@@ -115,8 +117,16 @@ fn place_of(m: &ArchModel, objs: &[ObjectId], (kind, id): ObjectId, copy: bool) 
         },
         "tray" if copy => m.tray(id).map_or(Go::Stay, |t| with("room", t.room)),
         "tray" => match m.tray(id) {
-            Some(t) if has("room", t.room) => Go::Along,
+            Some(t) if has("room", t.room) => match place_of(m, objs, ("room", t.room), copy) {
+                Go::Stay => Go::Stay,
+                _ => Go::Along,
+            },
             Some(t) if t.polygon.is_empty() => Go::Stay,
+            _ => Go::Whole,
+        },
+        // A soffit without an outline of its own is the space over its cabinets.
+        "soffit" => match m.soffits.iter().find(|s| s.id == id) {
+            Some(s) if s.polygon.is_empty() && !s.over.iter().all(|c| has("cabinet", *c)) => Go::Stay,
             _ => Go::Whole,
         },
         "backsplash" | "connection" | "foundation" | "terrain" | "terrain.modifier" => Go::Stay,
@@ -131,7 +141,14 @@ pub(super) fn apply(s: &mut Session, plan: &Plan, m: &Mat3, copy: bool) -> Resul
     let walls: Vec<ArchId> = plan.whole.iter().filter(|(kind, _)| *kind == "wall").map(|(_, id)| *id).collect();
     let moved = (!copy && !walls.is_empty()).then_some((walls.as_slice(), m));
     change_walls(s, moved, |model| {
-        let mut done = model.transform_objects(&plan.whole, &by, copy);
+        let (along, roofs) = if copy { Default::default() } else { goes_with_walls(model, &walls) };
+        let objs: Vec<ObjectId> = plan.whole.iter().chain(&along).copied().collect();
+        let mut done = model.transform_objects(&objs, &by, copy);
+        // Moved with all its walls, an automatic roof is still the automatic one.
+        model.roofs.iter_mut().filter(|r| roofs.contains(&r.id)).for_each(|r| r.hand_edited = false);
+        if copy {
+            drop_spare_roofs(model, &mut done);
+        }
         let slid = plan.sliding.iter().map(|o| Ok((*o, slide(model, *o, m, &by, copy)?))).collect::<Result<Vec<_>>>()?;
         for (_, (kind, id)) in &slid {
             if *kind == "opening" {
@@ -142,6 +159,41 @@ pub(super) fn apply(s: &mut Session, plan: &Plan, m: &Mat3, copy: bool) -> Resul
         within_limits(model)?;
         Ok(done)
     })
+}
+
+/// What stands on `walls` and goes where they go: the drawn trays of the rooms between them, and the automatic
+/// roofs whose whole outline they are. The roofs are also told by themselves.
+fn goes_with_walls(m: &ArchModel, walls: &[ArchId]) -> (Vec<ObjectId>, Vec<ArchId>) {
+    if walls.is_empty() {
+        return Default::default();
+    }
+    let room_goes = |id: ArchId| {
+        m.room(id).is_some_and(|r| {
+            let round = bounding_walls(m, r);
+            r.room_type != RoomType::OpenBelow && !round.is_empty() && round.iter().all(|w| walls.contains(w)) && fills_a_face(m, r)
+        })
+    };
+    let trays = m.trays.iter().filter(|t| !t.polygon.is_empty() && room_goes(t.room)).map(|t| ("tray", t.id));
+    let auto = m.roofs.iter().filter(|r| !r.manual && !r.hand_edited);
+    let stands = |r: &&cadcraft_doc::arch::Roof| {
+        let outline = outside_walls(m, r.level).1;
+        !outline.is_empty() && outline.iter().all(|w| walls.contains(w))
+    };
+    let roofs: Vec<ArchId> = auto.filter(stands).map(|r| r.id).collect();
+    (trays.chain(roofs.iter().map(|id| ("roof", *id))).collect(), roofs)
+}
+
+/// Take out the copies of automatic roofs on levels whose roof is remade over every outline, copied walls too.
+fn drop_spare_roofs(m: &mut ArchModel, done: &mut Placed) {
+    let remade = |m: &ArchModel, id: ArchId| {
+        m.roofs.iter().find(|r| r.id == id && !r.manual && !r.hand_edited).is_some_and(|r| {
+            let (standing, outline) = outside_walls(m, r.level);
+            standing.is_subset(&outline)
+        })
+    };
+    let spare: Vec<ArchId> = done.made.iter().filter(|((kind, was), _)| *kind == "roof" && remade(m, *was)).map(|(_, (_, now))| *now).collect();
+    m.roofs.retain(|r| !spare.contains(&r.id));
+    done.made.retain(|(_, (kind, now))| *kind != "roof" || !spare.contains(now));
 }
 
 /// The wall on the level of `host` a point goes on, how far along it, and which way the wall runs
@@ -202,6 +254,7 @@ fn settle(model: &mut ArchModel, id: ArchId) -> Result<()> {
     let Some(o) = model.opening(id) else { return Ok(()) };
     let height = check_height(model, o);
     let offset = validate_placement(model, o.host, o.offset, o.width, o.sill, height, o.kind, &o.opening_type(), Some(id))
+        .and_then(|at| if o.kind == OpeningKind::Niche { validate_niche_depth(model, o.host, o.depth).map(|()| at) } else { Ok(at) })
         .map_err(|e| bad("move", format!("o{} does not fit w{} there: {}", id.0, o.host.0, e.0)))?;
     model.openings.iter_mut().filter(|o| o.id == id).for_each(|o| o.offset = offset);
     Ok(())
@@ -488,5 +541,169 @@ mod tests {
         let was = arch(&s);
         run(&mut s, "move", json!({ "handles": [handle("wall", 0)], "delta": [1.0, 0.0] }));
         assert_eq!(arch(&s), was, "a locked layer stays");
+    }
+
+    fn furnishing(s: &mut Session, host: FurnishingHost) -> ArchId {
+        let f = cadcraft_doc::arch::Furnishing { symbol: "sym".into(), name: "Set in".into(), host, ..Default::default() };
+        s.doc_mut().unwrap().arch.push_furnishing(f)
+    }
+
+    #[test]
+    fn a_refused_copy_leaves_no_copies_behind() {
+        let mut s = Session::new();
+        run(&mut s, "wall", json!({ "points": [[0, 0], [10, 0]] }));
+        run(&mut s, "door", json!({ "wall": "w0", "offset": 2.0, "width": 0.9, "height": 2.1 }));
+        run(&mut s, "line", json!({ "points": [[0, 5], [1, 5]] }));
+        let line = s.doc().unwrap().model.handles()[0].hex();
+        let (was, steps) = (s.doc().unwrap().clone(), s.state().unwrap().undo.len());
+        let e = s.execute("copy", &json!({ "handles": [line, handle("opening", 0)], "delta": [2.0, 0.0], "count": 6 })).expect_err("too many");
+        assert!(e.to_string().contains("o"), "{e}");
+        assert_eq!(s.doc().unwrap().arch, was.arch);
+        assert_eq!(s.doc().unwrap().model.handles(), was.model.handles());
+        assert_eq!(s.state().unwrap().undo.len(), steps, "nothing to undo");
+    }
+
+    #[test]
+    fn a_drawn_tray_and_its_strip_go_with_the_walls_round_the_room() {
+        for (cmd, p, m) in [
+            ("move", json!({ "delta": [20.0, 0.0] }), Mat3::translate(Vec2::new(20.0, 0.0))),
+            ("mirror", json!({ "p1": [-1.0, 0.0], "p2": [-1.0, 1.0], "erase": true }), Mat3::mirror(Vec2::new(-1.0, 0.0), Vec2::new(-1.0, 1.0))),
+        ] {
+            let mut s = Session::new();
+            run(&mut s, "wall", json!({ "points": [[0, 0], [6, 0], [6, 5], [0, 5]], "closed": true, "thickness": 0.2 }));
+            run(&mut s, "roomdetect", json!({}));
+            run(&mut s, "tray", json!({ "polygon": [[1, 1], [5, 1], [5, 4], [1, 4]], "depth": 0.2 }));
+            run(&mut s, "lightfixture", json!({ "path": [[1, 1], [5, 1], [5, 4], [1, 4]], "closed": true, "facing": "out" }));
+            s.doc_mut().unwrap().arch.lights[0].tray = Some(ArchId(0));
+            let was = arch(&s);
+            let shines = |m: &ArchModel| cadcraft_arch::light::strip_samples(m, &m.lights[0]);
+            // With the walls alone, and with the tray, the light and the room picked too.
+            let walls: Vec<String> = (0..4).map(|w| handle("wall", w)).collect();
+            let mut more = walls.clone();
+            more.extend([handle("tray", 0), handle("lightfixture", 0), handle("room", 0)]);
+            for picked in [walls, more] {
+                let mut p = p.clone();
+                p["handles"] = json!(picked);
+                assert_eq!(run(&mut s, cmd, p)["skipped"], json!([]));
+                let now = arch(&s);
+                for q in &was.trays[0].polygon {
+                    assert!(now.trays[0].polygon.iter().any(|r| r.dist(m.apply(*q)) < 1e-9), "{cmd}: the tray is not at {:?}", m.apply(*q));
+                }
+                for (at, out, _) in shines(&was) {
+                    let (to, dir) = (m.apply(at.xy()), m.apply_vec(out.xy()));
+                    assert!(shines(&now).iter().any(|(p, n, _)| p.xy().dist(to) < 1e-6 && n.xy().dist(dir) < 1e-6), "{cmd}: strip at {to:?}");
+                }
+                assert_eq!(now.clone().validate(), was.clone().validate());
+                run(&mut s, "undo", json!({}));
+            }
+        }
+    }
+
+    #[test]
+    fn an_automatic_roof_goes_with_its_house_past_a_wall_that_stands_free() {
+        let mut s = Session::new();
+        run(&mut s, "wall", json!({ "points": [[0, 0], [10, 0], [10, 8], [0, 8]], "closed": true, "thickness": 0.2 }));
+        run(&mut s, "roofauto", json!({}));
+        run(&mut s, "wall", json!({ "points": [[14, 0], [14, 5]], "thickness": 0.2, "exterior": true }));
+        run(&mut s, "wall", json!({ "points": [[5, 0], [5, 8]], "thickness": 0.1, "exterior": false }));
+        let was = arch(&s);
+        let points = |m: &ArchModel, i: usize| -> Vec<Vec2> { m.roofs[i].planes.iter().flat_map(|p| p.ring.clone()).collect() };
+        let went = |a: &[Vec2], b: &[Vec2], by: Vec2| a.iter().all(|p| b.iter().any(|q| q.dist(*p + by) < 1e-6));
+        let house: Vec<String> = (0..4).map(|w| handle("wall", w)).chain([handle("wall", 4), handle("wall", 5), handle("roof", 0)]).collect();
+        let by = Vec2::new(20.0, 0.0);
+        run(&mut s, "move", json!({ "handles": house, "delta": [20, 0] }));
+        let now = arch(&s);
+        assert!(went(&points(&was, 0), &points(&now, 0), by) && !now.roofs[0].hand_edited, "still the automatic roof");
+        run(&mut s, "undo", json!({}));
+        run(&mut s, "copy", json!({ "handles": house, "delta": [20, 0] }));
+        let now = arch(&s);
+        assert_eq!(now.roofs.len(), 2);
+        assert!(went(&points(&was, 0), &points(&now, 1), by));
+        run(&mut s, "undo", json!({}));
+        // With an inside wall only, the roof goes by itself.
+        run(&mut s, "move", json!({ "handles": [handle("wall", 5), handle("roof", 0)], "delta": [1, 0] }));
+        assert!(went(&points(&was, 0), &points(&arch(&s), 0), Vec2::new(1.0, 0.0)));
+    }
+
+    #[test]
+    fn an_appliance_between_two_cabinets_goes_with_both() {
+        let mut s = house();
+        run(&mut s, "cabinet", json!({ "kind": "base", "at": [7.0, 7.9], "rotation": 180, "width": 0.6 }));
+        let host = FurnishingHost::Gap { left: ArchId(0), right: ArchId(1) };
+        let washer = furnishing(&mut s, host.clone());
+        run(&mut s, "move", json!({ "handles": [handle("cabinet", 0)], "delta": [0.0, 1.0] }));
+        assert_eq!(arch(&s).furnishing(washer).unwrap().at, [0.0, 0.0], "one neighbour does not take it");
+        let both = json!([handle("cabinet", 0), handle("cabinet", 1)]);
+        run(&mut s, "move", json!({ "handles": both, "delta": [0.0, 1.0] }));
+        let f = arch(&s).furnishing(washer).unwrap().clone();
+        assert_eq!((f.at, f.host), ([0.0, 1.0], host));
+        run(&mut s, "copy", json!({ "handles": both, "delta": [0.0, 1.0] }));
+        assert_eq!(arch(&s).furnishings.last().unwrap().host, FurnishingHost::Gap { left: ArchId(2), right: ArchId(3) });
+    }
+
+    #[test]
+    fn a_soffit_over_cabinets_goes_only_with_them_and_turns_with_them() {
+        let mut s = Session::new();
+        run(&mut s, "wall", json!({ "points": [[0, 0], [0, 5]], "thickness": 0.2 }));
+        run(&mut s, "cabinet", json!({ "kind": "wall", "wall": "w0", "offset": 2.0, "width": 0.9 }));
+        run(&mut s, "soffit", json!({ "over": ["cb0"] }));
+        let was = arch(&s);
+        let sf = handle("soffit", 0);
+        for cmd in ["move", "copy"] {
+            let r = run(&mut s, cmd, json!({ "handles": [sf], "delta": [1, 0] }));
+            assert_eq!(r["skipped"], json!([sf]), "{cmd}");
+            assert_eq!(arch(&s), was, "{cmd}");
+        }
+        let ring = |m: &ArchModel| cadcraft_arch::ceiling::soffit::soffit_ring(m, &m.soffits[0]).expect("an outline");
+        let all = json!([handle("wall", 0), handle("cabinet", 0), sf]);
+        for angle in [180.0, 90.0, 90.0, 37.0] {
+            let before = arch(&s);
+            run(&mut s, "rotate", json!({ "handles": all, "base": [0, 0], "angle": angle }));
+            let m = Mat3::rotate_about(Vec2::ZERO, f64::to_radians(angle));
+            for p in ring(&before) {
+                assert!(ring(&arch(&s)).iter().any(|q| q.dist(m.apply(p)) < 1e-6), "{angle}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_copy_tells_what_it_left_out_not_what_a_move_would() {
+        let mut s = house();
+        let was = arch(&s);
+        let study = handle("room", was.rooms.iter().find(|r| r.name == "Study").unwrap().id.0);
+        let r = run(&mut s, "copy", json!({ "handles": [study], "delta": [30, 0] }));
+        assert_eq!((r["handles"].as_array().map(Vec::len), &r["skipped"]), (Some(1), &json!([])));
+        run(&mut s, "elevation", json!({ "side": "south" }));
+        let view = handle("view", 0);
+        let r = run(&mut s, "copy", json!({ "handles": [view], "delta": [30, 0] }));
+        assert_eq!((&r["handles"], &r["skipped"]), (&json!([]), &json!([view])));
+    }
+
+    #[test]
+    fn undo_inside_the_copy_tool_takes_a_copied_wall_back() {
+        let mut s = Session::new();
+        run(&mut s, "wall", json!({ "points": [[0, 0], [4, 0]] }));
+        s.set_selection(vec![object_handle("wall", ArchId(0)).unwrap()]);
+        s.start("copy").unwrap();
+        for i in [Vec2::ZERO, Vec2::new(0.0, 3.0)] {
+            s.input(crate::prompt::Input::Point(i)).unwrap();
+        }
+        assert_eq!(arch(&s).walls.len(), 2);
+        s.input(crate::prompt::Input::Keyword("Undo".into())).unwrap();
+        assert_eq!(arch(&s).walls.len(), 1);
+    }
+
+    #[test]
+    fn a_niche_goes_only_on_a_wall_thick_enough() {
+        let mut s = Session::new();
+        run(&mut s, "wall", json!({ "points": [[0, 0], [6, 0]], "thickness": 0.2 }));
+        run(&mut s, "wall", json!({ "points": [[0, 2], [6, 2]], "thickness": 0.08 }));
+        run(&mut s, "niche", json!({ "wall": "w0", "offset": 3.0, "depth": 0.1 }));
+        let was = arch(&s);
+        let e = s.execute("move", &json!({ "handles": [handle("opening", 0)], "delta": [0, 2] })).expect_err("too thin").to_string();
+        assert!(e.contains("niche"), "{e}");
+        let e = s.execute("wall.edit", &json!({ "id": "w0", "thickness": 0.1 })).expect_err("too thin").to_string();
+        assert!(e.contains("niche"), "{e}");
+        assert_eq!(arch(&s), was);
     }
 }

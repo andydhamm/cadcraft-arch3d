@@ -151,8 +151,8 @@ macro_rules! place {
 
 impl ArchModel {
     /// Transform, or copy, the objects `objs`, with everything on them: a wall takes its openings and
-    /// devices, a stair its railings and well, a deck its railings, cabinets the countertop and soffit
-    /// made over them. A copy has its original's paint.
+    /// devices, a stair its railings and well, a deck its railings, a room its trays with their strip
+    /// lights, cabinets the countertop and soffit made over them. A copy has its original's paint.
     ///
     /// Left alone and told in [`Placed::left`]: openings and devices whose wall is not among `objs` (they
     /// can only slide along a wall), and what follows from other things (connections, foundations, an
@@ -208,6 +208,9 @@ impl ArchModel {
         more.extend(self.countertops.iter().filter(|c| over(&c.cabinets)).map(|c| ("countertop", c.id)));
         more.extend(self.soffits.iter().filter(|s| over(&s.over)).map(|s| ("soffit", s.id)));
         all.extend(more);
+        let strips: Vec<ObjectId> =
+            self.lights.iter().filter(|l| l.tray.is_some_and(|t| has(all, "tray", t))).map(|l| ("lightfixture", l.id)).collect();
+        all.extend(strips);
         if copy {
             let copied = |b: &super::Backsplash| {
                 let counter = match b.counter {
@@ -336,6 +339,10 @@ impl ArchModel {
             "lightfixture" => place!(self, lights, push_light, id, copy, |l: &mut super::LightFixture| {
                 by.at(&mut l.position);
                 by.points(&mut l.path);
+                if by.mirror {
+                    // A strip shines to the right of the way it runs.
+                    l.path.reverse();
+                }
                 l.rotation = by.degrees(l.rotation);
                 l.tray = l.tray.and_then(|t| if copy { new("tray", t) } else { Some(t) });
             }),
@@ -474,6 +481,7 @@ impl ArchModel {
             if match f.host {
                 FurnishingHost::Wall { wall } => has("wall", wall),
                 FurnishingHost::Cabinet { cabinet } => has("cabinet", cabinet),
+                FurnishingHost::Gap { left, right } => has("cabinet", left) && has("cabinet", right),
                 _ => false,
             } {
                 on.push(f.id);

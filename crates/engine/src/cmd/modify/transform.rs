@@ -13,8 +13,21 @@ use super::{Entity, Handle, Mat3, Result, Session, Value, bad, bool_or, erase_ke
 /// edited in the same command (so in its one undo step); the rest go through `edit_entities` as before.
 pub(crate) fn transform_entities(s: &mut Session, hs: &[Handle], m: &Mat3, copy: bool) -> Result<Vec<Handle>> {
     let done = transform_entities_quiet(s, hs, m, copy)?;
-    say_skipped(s, hs);
+    say_skipped(s, hs, copy);
     Ok(done)
+}
+
+/// Run `f`, and put the drawing back as it was when it refuses part way: a failed command keeps
+/// what it changed, and gets an undo step for it.
+pub(crate) fn all_or_nothing<T>(s: &mut Session, f: impl FnOnce(&mut Session) -> Result<T>) -> Result<T> {
+    let before = s.state()?.doc.clone();
+    let out = f(s);
+    if out.is_err()
+        && let Ok(st) = s.state_mut()
+    {
+        st.restore_drawing(before);
+    }
+    out
 }
 
 /// [`transform_entities`] without the command line note about the objects left out, for a caller
@@ -27,6 +40,10 @@ pub(crate) fn transform_entities_quiet(s: &mut Session, hs: &[Handle], m: &Mat3,
 /// same undo step) and hand the remaining ordinary entities to `edit` (which may apply the
 /// hatch fill-direction policy). Returns the handles edited or made.
 fn apply_transform(s: &mut Session, hs: &[Handle], m: &Mat3, copy: bool, edit: impl Fn(&mut Entity)) -> Result<Vec<Handle>> {
+    all_or_nothing(s, |s| transform_each(s, hs, m, copy, edit))
+}
+
+fn transform_each(s: &mut Session, hs: &[Handle], m: &Mat3, copy: bool, edit: impl Fn(&mut Entity)) -> Result<Vec<Handle>> {
     // A direct image placement edit (MOVE, ROTATE, SCALE, MIRROR, ALIGN, MOCORO and the grip
     // modes) refuses the whole edit when an image's position is locked; COPY places new objects
     // and is allowed. Preflight, so a mixed selection changes nothing.
@@ -44,7 +61,6 @@ fn apply_transform(s: &mut Session, hs: &[Handle], m: &Mat3, copy: bool, edit: i
     }
     let framing = framing::of(s, hs, copy)?;
     let ordinary: Vec<Handle> = hs.iter().copied().filter(|h| arch_object(*h).is_none()).collect();
-    // First, since it may refuse: nothing has changed yet.
     let placed = if building.is_empty() { Placed::default() } else { building::apply(s, &building, m, copy)? };
     let mut out = if ordinary.is_empty() {
         Vec::new()
@@ -279,7 +295,7 @@ pub(super) fn mirror_kind(k: &mut EntityKind, m: &Mat3) {
 /// command (its one undo step), like the move/copy/rotate paths.
 pub(super) fn mirror_entities(s: &mut Session, hs: &[Handle], m: &Mat3, copy: bool) -> Result<Vec<Handle>> {
     let done = apply_transform(s, hs, m, copy, |e| mirror_kind(&mut e.kind, m))?;
-    say_skipped(s, hs);
+    say_skipped(s, hs, copy);
     Ok(done)
 }
 
@@ -298,7 +314,7 @@ pub(crate) fn scale_entities(s: &mut Session, hs: &[Handle], base: Vec3, f: f64,
     let m = Mat3::scale_about(base.xy(), f);
     crate::image_lock::refuse_moved(s, hs, copy)?;
     refuse_ole_frames(s, hs, &m, copy)?;
-    say_skipped(s, hs);
+    say_skipped(s, hs, copy);
     let pairs = clip_pairs(s, hs);
     let originals = if copy { Some(s.state()?.doc.clone()) } else { None };
     edit_entities(s, hs, copy, &pairs, |e| {
@@ -317,23 +333,23 @@ pub(crate) fn scale_entities(s: &mut Session, hs: &[Handle], base: Vec3, f: f64,
 
 /// The objects among `hs`, each once, that a transform cannot move (a 3D solid or proxy object
 /// kept only as the tags read from the file, or a part of a building that only follows another): they
-/// are left out of every transform and its count.
-pub(crate) fn skipped(s: &Session, hs: &[Handle]) -> Vec<Handle> {
+/// are left out of every transform and its count. `copy`: a copy leaves out other parts than a move.
+pub(crate) fn skipped(s: &Session, hs: &[Handle], copy: bool) -> Vec<Handle> {
     let Ok(d) = s.doc() else { return Vec::new() };
     let mut seen = std::collections::HashSet::new();
     let mut out: Vec<Handle> = hs.iter().copied().filter(|h| d.entity(*h).is_some_and(|e| !e.kind.transforms()) && seen.insert(*h)).collect();
-    out.extend(building::Plan::of(s, hs, false).iter().flat_map(|p| p.left_out().collect::<Vec<_>>()));
+    out.extend(building::Plan::of(s, hs, copy).iter().flat_map(|p| p.left_out().collect::<Vec<_>>()));
     out
 }
 
 /// The `skipped` answer of a transform command: the handles of the objects it left out.
-pub(crate) fn skipped_json(s: &Session, hs: &[Handle]) -> Value {
-    json!(skipped(s, hs).iter().map(|h| h.hex()).collect::<Vec<_>>())
+pub(crate) fn skipped_json(s: &Session, hs: &[Handle], copy: bool) -> Value {
+    json!(skipped(s, hs, copy).iter().map(|h| h.hex()).collect::<Vec<_>>())
 }
 
 /// Tell on the command line how many of `hs` a transform leaves out ([`skipped`]).
-pub(crate) fn say_skipped(s: &mut Session, hs: &[Handle]) {
-    match skipped(s, hs).len() {
+pub(crate) fn say_skipped(s: &mut Session, hs: &[Handle], copy: bool) {
+    match skipped(s, hs, copy).len() {
         0 => {}
         1 => s.echo("1 object this command cannot work on was left out."),
         n => s.echo(format!("{n} objects this command cannot work on were left out.")),
@@ -522,8 +538,9 @@ pub(super) fn delta_of(cmd: &str, p: &Value) -> Result<Vec2> {
 pub(super) fn run_move(s: &mut Session, p: &Value) -> Result<Value> {
     let hs = targets(s, p)?;
     let d = delta_of("move", p)?;
+    let skipped = skipped_json(s, &hs, false);
     let moved = transform_entities(s, &hs, &Mat3::translate(d), false)?;
-    Ok(json!({ "moved": moved.len(), "skipped": skipped_json(s, &hs) }))
+    Ok(json!({ "moved": moved.len(), "skipped": skipped }))
 }
 
 pub(super) fn run_copy(s: &mut Session, p: &Value) -> Result<Value> {
@@ -533,20 +550,26 @@ pub(super) fn run_copy(s: &mut Session, p: &Value) -> Result<Value> {
         None => 1,
         Some(v) => v.as_u64().filter(|n| (1..=10_000).contains(n)).ok_or_else(|| bad("copy", "`count` must be an integer from 1 to 10000"))?,
     };
-    say_skipped(s, &hs);
-    let mut out = Vec::new();
-    for k in 1..=n {
-        out.extend(transform_entities_quiet(s, &hs, &Mat3::translate(d * k as f64), true)?.into_iter().map(|h| h.hex()));
-    }
-    Ok(json!({ "handles": out, "skipped": skipped_json(s, &hs) }))
+    let skipped = skipped_json(s, &hs, true);
+    say_skipped(s, &hs, true);
+    let out = all_or_nothing(s, |s| {
+        let mut out = Vec::new();
+        for k in 1..=n {
+            out.extend(transform_entities_quiet(s, &hs, &Mat3::translate(d * k as f64), true)?.into_iter().map(|h| h.hex()));
+        }
+        Ok(out)
+    })?;
+    Ok(json!({ "handles": out, "skipped": skipped }))
 }
 
 pub(super) fn run_rotate(s: &mut Session, p: &Value) -> Result<Value> {
     let hs = targets(s, p)?;
     let base = point_req("rotate", p, "base")?;
     let a = f64_req("rotate", p, "angle")?.to_radians();
-    let r = transform_entities(s, &hs, &Mat3::rotate_about(base, a), bool_or(p, "copy", false))?;
-    Ok(json!({ "handles": r.iter().map(|h| h.hex()).collect::<Vec<_>>(), "skipped": skipped_json(s, &hs) }))
+    let copy = bool_or(p, "copy", false);
+    let skipped = skipped_json(s, &hs, copy);
+    let r = transform_entities(s, &hs, &Mat3::rotate_about(base, a), copy)?;
+    Ok(json!({ "handles": r.iter().map(|h| h.hex()).collect::<Vec<_>>(), "skipped": skipped }))
 }
 
 pub(super) fn run_scale(s: &mut Session, p: &Value) -> Result<Value> {
@@ -575,8 +598,9 @@ pub(super) fn run_scale(s: &mut Session, p: &Value) -> Result<Value> {
         Some(z) => z.as_f64().map(|z| Vec3::new(base.x, base.y, z)).ok_or_else(|| bad("scale", "`base` Z must be a number"))?,
         None => at_elevation(s, base),
     };
-    let r = scale_entities(s, &hs, base, f, bool_or(p, "copy", false))?;
-    Ok(json!({ "handles": r.iter().map(|h| h.hex()).collect::<Vec<_>>(), "skipped": skipped_json(s, &hs) }))
+    let copy = bool_or(p, "copy", false);
+    let r = scale_entities(s, &hs, base, f, copy)?;
+    Ok(json!({ "handles": r.iter().map(|h| h.hex()).collect::<Vec<_>>(), "skipped": skipped_json(s, &hs, copy) }))
 }
 
 /// Validate MIRROR parameters and apply the reflection, optionally replacing the source entities.
@@ -588,8 +612,9 @@ pub(super) fn run_mirror(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad("mirror", "mirror line points coincide"));
     }
     let erase_src = bool_or(p, "erase", false);
+    let skipped = skipped_json(s, &hs, !erase_src);
     let r = mirror_entities(s, &hs, &Mat3::mirror(a, b), !erase_src)?;
-    Ok(json!({ "handles": r.iter().map(|h| h.hex()).collect::<Vec<_>>(), "skipped": skipped_json(s, &hs) }))
+    Ok(json!({ "handles": r.iter().map(|h| h.hex()).collect::<Vec<_>>(), "skipped": skipped }))
 }
 
 mod building;
