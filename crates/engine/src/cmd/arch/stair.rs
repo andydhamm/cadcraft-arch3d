@@ -228,7 +228,8 @@ impl ShapeEdit {
     /// Set the given values on `st`, whose risers and treads are final, and its run to match.
     /// Refused when the shape cannot be climbed; `st` is then half changed and must be dropped.
     fn apply(&self, cmd: &str, st: &mut Stair) -> Result<()> {
-        *st = std::mem::take(st).with_shape(self.shape.unwrap_or(st.shape));
+        let shape = self.shape.unwrap_or(st.shape);
+        *st = std::mem::take(st).with_shape(shape);
         if st.shape == StairShape::Straight {
             if self.turn.is_some() || self.split.is_some() {
                 return Err(bad(cmd, "`turn` and `split` are for a stair with a landing: give shape l or u"));

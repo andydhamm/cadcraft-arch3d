@@ -323,7 +323,8 @@ mod tests {
     fn the_flights_and_the_landing_climb_the_whole_rise() {
         for shape in [StairShape::L, StairShape::U] {
             for (risers, split) in [(16, None), (15, None), (4, None), (16, Some(2)), (16, Some(14)), (13, Some(5))] {
-                let s = Stair { risers, treads: risers - 1, riser_height: 2.7 / risers as f64, split, ..stair(shape, StairTurn::Left) };
+                let s =
+                    Stair { risers, treads: risers - 1, riser_height: 2.7 / risers as f64, split, ..stair(shape, StairTurn::Left) }.with_shape(shape);
                 let p = StairParts::new(&s, 1.0).unwrap();
                 let [a, b] = p.flights.as_slice() else { panic!("two flights: {p:?}") };
                 let l = p.landings[0];

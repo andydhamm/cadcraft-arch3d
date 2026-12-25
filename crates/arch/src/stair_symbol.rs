@@ -554,7 +554,7 @@ mod tests {
     #[test]
     fn the_upper_symbol_of_a_turned_stair_shows_what_the_well_opens() {
         for shape in [StairShape::L, StairShape::U] {
-            let (mut m, s) = model(Stair { shape, ..phase5() });
+            let (mut m, s) = model(phase5().with_shape(shape));
             let well = crate::stair_well::stair_well(&m, &s).unwrap().ring;
             m.stairs[0].well = well;
             let parts = stair_parts(&m, &s).unwrap();
