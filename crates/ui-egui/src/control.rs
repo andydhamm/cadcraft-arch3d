@@ -10,7 +10,7 @@
 //! - `view3d.see {target}`: whether a click at the target's projected centre strikes it in the 3D panel
 //! - `view3d.blank {on}`: draw the 3D panel's frame without the scene's meshes
 //! - `engine.commands`: every command with menu path, aliases, params and enablement
-//! - `drawing.inspect {entities?, limit?}`: drawing summary and entities (verifies agent work)
+//! - `drawing.inspect {entities?, layers?, …, limit?}`: drawing summary; entities and full lists opt-in (verifies agent work)
 //! - `ui.inspect`: UI state, canvas rect, view, performance
 //! - `ui.elements {label?, role?, focused?, in?}`: every widget of the last frame (egui's AccessKit
 //!   tree, [`crate::a11y_tree`]) with its panel, and actual egui focus
@@ -284,7 +284,11 @@ const METHODS: &[(&str, &str, &str)] = &[
     ),
     ("engine.execute", "{command, params}", "Run any command with JSON parameters. Never opens a dialog."),
     ("engine.commands", "", "Every command: id, label, menu path, shortcut, aliases, params doc, enabled."),
-    ("drawing.inspect", "{entities?, limit?}", "Drawing summary and entities with handles and geometry."),
+    (
+        "drawing.inspect",
+        "{entities?, layers?, linetypes?, textStyles?, dimStyles?, blocks?, layouts?, limit?}",
+        "Drawing summary; entities and each full list only when asked.",
+    ),
     (
         "ui.inspect",
         "",

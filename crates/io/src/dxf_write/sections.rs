@@ -1555,7 +1555,6 @@ fn annotative_dimension_blocks(
     Some(names)
 }
 
-/// The dimensions' anonymous blocks, and the blocks of each annotative dimension by scale (from
 /// The scales annotative text, MText and dimensions support that the drawing's scale list lacks
 /// (each context names its SCALE object, so they are added to the list written).
 fn missing_anno_scales(d: &Drawing, all_spaces: &[&EntityStore]) -> Vec<cadcraft_doc::AnnoScale> {
@@ -1594,7 +1593,8 @@ fn plan_anno_contexts(
     }
 }
 
-/// AutoCAD 2008, the 2007 format: `contexts`).
+/// The dimensions' anonymous blocks, and the blocks of each annotative dimension by scale when
+/// annotation scale contexts are written (AutoCAD 2008, the 2007 format).
 fn dimension_block_definitions(
     d: &Drawing,
     all_spaces: &[&EntityStore],
@@ -1901,7 +1901,7 @@ type AppXrecord = (String, String, Vec<String>);
 
 /// The XRECORDs of what the drawing holds and DXF has no object for, and the plan of its layer states.
 /// Each takes its handle here, in order. `contexts`: annotation scale contexts are written as objects.
-fn app_xrecords(d: &Drawing, contexts: bool, w: &mut W, cx: &mut Ctx) -> Vec<AppXrecord> {
+fn app_xrecords(d: &Drawing, contexts: bool, old_visual_styles: bool, version: Version, w: &mut W, cx: &mut Ctx) -> Vec<AppXrecord> {
     let mut xrecords: Vec<AppXrecord> = Vec::new();
     // The drawing's own next handle: table records and objects are numbered above it, so
     // reading it back (instead of $HANDSEED) keeps their handles across saves (#495).
@@ -1909,6 +1909,9 @@ fn app_xrecords(d: &Drawing, contexts: bool, w: &mut W, cx: &mut Ctx) -> Vec<App
     if let Some(name) = d.header.get("CMLEADERSTYLE").and_then(HVal::as_str) {
         xrecords.push((dxf_ext::MLEADER_STYLE_KEY.into(), w.h(), vec![name.to_string()]));
     }
+    // Only a file that holds the styles all the same says where they came from (an autosave).
+    let older_styles = old_visual_styles && version >= Version::R2013 && d.foreign.older_styles;
+    xrecords.extend(older_styles.then(|| (dxf_ext::OLDER_STYLES_KEY.into(), w.h(), vec!["1".into()])));
     let ucs_name = model_ucs(d).name;
     if !ucs_name.is_empty() {
         xrecords.push((dxf_ext::UCS_NAME_KEY.into(), w.h(), vec![ucs_name]));
@@ -2074,7 +2077,7 @@ pub(super) fn tags_kept_for(
     let group_dict = w.h();
     let layout_dict = w.h();
     let table_style_dict = w.h();
-    let xrecords = app_xrecords(d, contexts, &mut w, &mut cx);
+    let mut xrecords = app_xrecords(d, contexts, old_visual_styles, version, &mut w, &mut cx);
     // The annotation scale list: the ACAD_SCALELIST dictionary of SCALE objects.
     let scale_dict = w.h();
     // Only a drawing that holds WIPEOUTFRAME (set, or read from a file) gets the object. The DXF
