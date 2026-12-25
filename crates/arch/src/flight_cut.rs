@@ -61,8 +61,13 @@ pub fn flight_cuts(model: &ArchModel, wall: &Wall) -> Vec<FlightCut> {
         if !on_level {
             continue;
         }
+        // A wall the flight only starts from, or arrives at on the floor it spans to, is beside the
+        // flight, not under it: cutting it there opens it from the floor to its top.
+        let reach = wall.thickness / 2.0 + 1e-6;
+        let arrives = model.level(s.to_level).is_some_and(|l| wall.spans_level(l, &model.levels));
+        let beside = |u_min: f64, u_max: f64| u_max <= reach || (arrives && u_min >= f.line.run - reach);
         if f.line.is_curved() {
-            curved_cuts(&f, s.id, wall, len, top, &mut out);
+            curved_cuts(&f, s.id, wall, len, top, &beside, &mut out);
             continue;
         }
         // The wall's centre line in flight coordinates.
@@ -82,12 +87,8 @@ pub fn flight_cuts(model: &ArchModel, wall: &Wall) -> Vec<FlightCut> {
         if !(w0.is_finite() && w1.is_finite()) || w1 - w0 < 1e-6 {
             continue;
         }
-        // A wall the flight only starts from, or arrives at on the floor it spans to, is beside the
-        // flight, not under it: cutting it there opens it from the floor to its top.
         let (ua, ub) = (u0 + du * (w0 / len), u0 + du * (w1 / len));
-        let reach = wall.thickness / 2.0 + 1e-6;
-        let arrives = model.level(s.to_level).is_some_and(|l| wall.spans_level(l, &model.levels));
-        if ua.max(ub) <= reach || (arrives && ua.min(ub) >= f.line.run - reach) {
+        if beside(ua.min(ub), ua.max(ub)) {
             continue;
         }
         let uv = |w: f64| f.underside_v(u0 + du * (w / len));
@@ -114,14 +115,16 @@ pub fn flight_cuts(model: &ArchModel, wall: &Wall) -> Vec<FlightCut> {
 }
 
 /// The cuts of a curved flight: the wall is walked in short steps, one cut for every stretch of it
-/// that lies under the flight.
-fn curved_cuts(f: &stair_geom::Flight, stair: ArchId, wall: &Wall, len: f64, top: f64, out: &mut Vec<FlightCut>) {
+/// that lies under the flight and is not `beside` it (given the stretch's least and most `u`).
+fn curved_cuts(f: &stair_geom::Flight, stair: ArchId, wall: &Wall, len: f64, top: f64, beside: &dyn Fn(f64, f64) -> bool, out: &mut Vec<FlightCut>) {
     let steps = (len / 0.05).ceil().clamp(1.0, 4000.0) as usize;
-    let mut run: Vec<Vec2> = Vec::new();
-    let mut finish = |run: &mut Vec<Vec2>| {
+    // Points of the stretch as (w, u, z).
+    let mut run: Vec<(f64, f64, f64)> = Vec::new();
+    let mut finish = |run: &mut Vec<(f64, f64, f64)>| {
         let pts = std::mem::take(run);
-        if pts.len() >= 2 && pts.iter().any(|p| p.y < top) && out.len() < MAX_CUTS_PER_WALL {
-            out.push(FlightCut { stair, top: pts });
+        let (lo, hi) = pts.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| (lo.min(p.1), hi.max(p.1)));
+        if pts.len() >= 2 && pts.iter().any(|p| p.2 < top) && !beside(lo, hi) && out.len() < MAX_CUTS_PER_WALL {
+            out.push(FlightCut { stair, top: pts.iter().map(|p| Vec2::new(p.0, p.2)).collect() });
         }
     };
     for i in 0..=steps {
@@ -129,7 +132,7 @@ fn curved_cuts(f: &stair_geom::Flight, stair: ArchId, wall: &Wall, len: f64, top
         let (u, t) = f.local(wall.start + (wall.end - wall.start) * (w / len));
         let v = f.underside_v(u);
         if u >= -NOSING && u <= f.line.run && t.abs() <= f.width / 2.0 && v.is_finite() {
-            run.push(Vec2::new(w, f.line.base + v.max(MIN_CUT_HEIGHT)));
+            run.push((w, u, f.line.base + v.max(MIN_CUT_HEIGHT)));
         } else {
             finish(&mut run);
         }
@@ -176,9 +179,13 @@ mod tests {
 
     #[test]
     fn a_wall_at_the_foot_of_a_flight_is_not_cut() {
-        let m = model();
+        let mut m = model();
         let at = |x: f64| Wall { start: Vec2::new(x, 0.0), end: Vec2::new(x, 3.0), thickness: 0.2, height: 5.0, ..Default::default() };
         // The flight starts at x = 1: a wall there holds its foot, one further in runs under it.
+        assert!(flight_cuts(&m, &at(1.0)).is_empty());
+        assert_eq!(flight_cuts(&m, &at(1.5)).len(), 1);
+        // The same for a flight along an arc that sets off the same way.
+        m.stairs[0].turn_radius = 6.0;
         assert!(flight_cuts(&m, &at(1.0)).is_empty());
         assert_eq!(flight_cuts(&m, &at(1.5)).len(), 1);
     }
