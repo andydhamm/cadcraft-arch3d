@@ -223,3 +223,37 @@ fn a_normal_maps_green_points_where_it_says() {
     // As the path tracer draws it (`a_normal_map_leans_the_surface_and_its_green_has_a_direction`).
     assert!(down > 1.5 * up, "green down {down}, green up {up}");
 }
+
+/// A wall along x painted with a 2 x 2 m picture of four colours, a camera before its right face
+/// (which looks along -y), and the colour at four points of it.
+pub(crate) fn pictured_wall() -> (Scene3d, Camera, [([f32; 3], [f32; 3]); 4]) {
+    use cadcraft_doc::arch::{ArchModel, MaterialRef, MaterialSpec, Paint, Wall};
+    let (red, green, blue, white) = ([230, 10, 10, 255], [10, 230, 10, 255], [10, 10, 230, 255], [230, 230, 230, 255]);
+    let mut m = ArchModel::default();
+    m.images.insert("m".into(), image(64, |x, y| [[red, green], [blue, white]][usize::from(y >= 32)][usize::from(x >= 32)]));
+    m.materials.insert("m".into(), MaterialSpec { texture: Some("m".into()), size: [2.0, 2.0], roughness: 1.0, ..Default::default() });
+    let (start, end) = (cadcraft_geom::Vec2::new(0.0, 0.0), cadcraft_geom::Vec2::new(4.0, 0.0));
+    m.walls.push(Wall { id: ArchId(0), start, end, thickness: 0.2, height: 2.0, ..Default::default() });
+    m.paints.insert("wall/w0/right".into(), Paint { material: Some(MaterialRef::Item("m".into())), ..Default::default() });
+    let camera = Camera::Full(cadcraft_arch3d::camera::FullCamera::new(Vec3::new(3.0, -4.0, 1.0), Vec3::new(3.0, 0.0, 1.0), 45.0));
+    let linear = |c: [u8; 4]| [decode(c[0]), decode(c[1]), decode(c[2])];
+    // The picture's left edge is at x = 2 and its foot at z = 0.
+    let at = |x: f32, z: f32, c| ([x, -0.1, z], linear(c));
+    (Scene3d::build(&m), camera, [at(2.5, 1.5, red), at(3.5, 1.5, green), at(2.5, 0.5, blue), at(3.5, 0.5, white)])
+}
+
+/// Whether `got` is the colour `want` in some light: the same channels are the bright ones.
+pub(crate) fn same_hue(got: [f32; 3], want: [f32; 3]) -> bool {
+    let most = got.iter().fold(1e-6f32, |a, b| a.max(*b));
+    got.iter().zip(want).all(|(g, w)| (g / most > 0.4) == (w > 0.4))
+}
+
+#[test]
+fn a_painted_wall_shows_its_picture_the_right_way_round() {
+    let Some(mut r) = renderer() else { return };
+    let (s, camera, points) = pictured_wall();
+    let shot = Shot::of(&mut r, &s, 1, camera, &sun([0.0, -1.0, 0.2]), &RenderOptions::default());
+    for (p, c) in points {
+        assert!(same_hue(shot.at(p), c), "{p:?}: {:?}, not {c:?}", shot.at(p));
+    }
+}

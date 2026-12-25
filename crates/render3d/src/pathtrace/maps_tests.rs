@@ -311,3 +311,15 @@ fn a_small_budget_shrinks_the_images_and_says_so() {
     let mean = crate::textures::mean_linear(&s.textures["t"]).unwrap();
     assert_eq!(mapped.gpu.materials[0].albedo, mean);
 }
+
+/// A picture of four colours, seen from the front of a painted wall.
+#[test]
+fn a_painted_wall_shows_its_picture_the_right_way_round() {
+    let Some(gpu) = crate::gputest::shared_compute() else { return };
+    let (s, camera, points) = crate::material_maps_tests::pictured_wall();
+    let shot = shoot(&gpu, &s, camera, &sunlit([0.0, -1.0, 0.2]), 2);
+    for (p, c) in points {
+        let got = shot.albedo[shot.at(p)];
+        assert!(crate::material_maps_tests::same_hue(got, c), "{p:?}: {got:?}, not {c:?}");
+    }
+}

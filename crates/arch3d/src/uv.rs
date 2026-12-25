@@ -5,9 +5,10 @@ use crate::mesh::Mesh;
 /// The same triangles with every triangle given its own three vertices, its face normal on all
 /// three, and UVs from the face's own frame divided by `tile` (1.0 in UV = one texture repeat).
 ///
-/// Horizontal faces (`|n.z| > 0.999`) use `u = x, v = y`; any other face uses `t = normalise((-n.y,
-/// n.x, 0))` along the face and `b = n x t` flipped so `b.z >= 0`, `u = p.t`, `v = p.b` — on a wall
-/// u runs along the wall and v up it; on a roof plane u runs along the eave and v up the slope.
+/// An image's first row is its top, so v runs down the picture: whoever stands before the face sees
+/// it upright and not mirrored. `u = p.t` with `t = normalise((-n.y, n.x, 0))` along the face (`x` on
+/// a horizontal one, `|n.z| > 0.999`) and `v = p.(t x n)`: down a wall, down the slope of a roof,
+/// against y on a floor and along it on a ceiling.
 /// A degenerate triangle keeps `n = +z`. Triangles with out-of-range indices are dropped. Material,
 /// object and level are kept. A non-positive or non-finite `tile` component is treated as 1.
 pub fn face_uvs(mesh: &Mesh, tile: [f64; 2]) -> Mesh {
@@ -27,17 +28,10 @@ pub fn face_uvs(mesh: &Mesh, tile: [f64; 2]) -> Mesh {
         let cr = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
         let len = (cr[0] * cr[0] + cr[1] * cr[1] + cr[2] * cr[2]).sqrt();
         let n = if len.is_finite() && len > 1e-18 { [cr[0] / len, cr[1] / len, cr[2] / len] } else { [0.0, 0.0, 1.0] };
-        let (tdir, bdir) = if n[2].abs() > 0.999 {
-            ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0])
-        } else {
-            let tl = (n[0] * n[0] + n[1] * n[1]).sqrt();
-            let t = [-n[1] / tl, n[0] / tl, 0.0];
-            let mut b = [n[1] * t[2] - n[2] * t[1], n[2] * t[0] - n[0] * t[2], n[0] * t[1] - n[1] * t[0]];
-            if b[2] < 0.0 {
-                b = [-b[0], -b[1], -b[2]];
-            }
-            (t, b)
-        };
+        // Seen from the front: the picture's right along the face, its down (v) against `n x right`.
+        let tl = n[0].hypot(n[1]);
+        let tdir = if n[2].abs() > 0.999 { [1.0, 0.0, 0.0] } else { [-n[1] / tl, n[0] / tl, 0.0] };
+        let bdir = cross(tdir, n);
         let base = out.positions.len() as u32;
         for (k, p) in [a, b, c].into_iter().enumerate() {
             let u = p[0] * tdir[0] + p[1] * tdir[1] + p[2] * tdir[2];
@@ -54,7 +48,7 @@ pub fn face_uvs(mesh: &Mesh, tile: [f64; 2]) -> Mesh {
 /// How a picture lies on a painted mesh.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Lay {
-    /// Flat on every face, as [`face_uvs`]: u along the face, v up it.
+    /// Flat on every face, as [`face_uvs`]: u along the face, v down it.
     Faces,
     /// On boards: u runs along the longest side of every separate piece of the mesh (a rail, a
     /// stile, a slab), as wood grain does; `up` stands it upright on every piece instead.
@@ -122,13 +116,15 @@ fn box_uvs(mesh: &Mesh, rotation: f64) -> Mesh {
     let (sin, cos) = if rotation.is_finite() { rotation.to_radians().sin_cos() } else { (0.0, 1.0) };
     let turn = |v: [f64; 3]| [v[0] * cos + v[1] * sin, v[1] * cos - v[0] * sin, v[2]];
     unshared(mesh, |_, n, p| {
-        let (n, p) = (turn(n).map(f64::abs), turn(p));
-        if n[2] >= n[0] && n[2] >= n[1] {
-            [p[0], p[1]]
-        } else if n[0] >= n[1] {
-            [p[1], p[2]]
+        let (n, p) = (turn(n), turn(p));
+        let a = n.map(f64::abs);
+        // Each side as `face_uvs` lays a face that looks its way.
+        if a[2] >= a[0] && a[2] >= a[1] {
+            [p[0], if n[2] >= 0.0 { -p[1] } else { p[1] }]
+        } else if a[0] >= a[1] {
+            [if n[0] >= 0.0 { p[1] } else { -p[1] }, -p[2]]
         } else {
-            [p[0], p[2]]
+            [if n[1] >= 0.0 { -p[0] } else { p[0] }, -p[2]]
         }
     })
 }
@@ -201,8 +197,9 @@ fn board_uvs(mesh: &Mesh, up: bool, picture_up: bool) -> Mesh {
                 along = [-n[1] / l, n[0] / l, 0.0];
             }
         }
-        let (u, v) = (dot(p, along), dot(p, cross(n, along)));
-        if picture_up { [v, u] } else { [u, v] }
+        // The grain runs to the picture's right, or up it; v is down.
+        let across = dot(p, cross(along, n));
+        if picture_up { [across, -dot(p, along)] } else { [dot(p, along), across] }
     })
 }
 
@@ -304,7 +301,7 @@ mod tests {
         let r = face_uvs(&m, [1.0, 1.0]);
         assert!((r.normals[0][0].abs() - 1.0).abs() < 1e-5);
         for (p, uv) in r.positions.iter().zip(&r.uvs) {
-            assert!((uv[1] - p[2]).abs() < 1e-5, "v {} z {}", uv[1], p[2]);
+            assert!((uv[1] + p[2]).abs() < 1e-5, "v {} z {}", uv[1], p[2]);
         }
         assert!((span(&r, 0) - 4.0).abs() < 1e-5, "u span {}", span(&r, 0));
         let scaled = face_uvs(&m, [2.0, 1.5]);
@@ -323,7 +320,7 @@ mod tests {
         assert!((r.uvs[0][1] - r.uvs[1][1]).abs() < 1e-5);
         // A horizontal face uses x, y.
         let flat = face_uvs(&quad([[0.0, 0.0, 1.0], [2.0, 0.0, 1.0], [2.0, 3.0, 1.0], [0.0, 3.0, 1.0]]), [1.0, 1.0]);
-        assert_eq!(flat.uvs[2], [2.0, 3.0]);
+        assert_eq!(flat.uvs[2], [2.0, -3.0]);
     }
 
     #[test]
@@ -368,7 +365,7 @@ mod tests {
         // u runs along x, v runs along z.
         for (p, uv) in r.positions.iter().zip(&r.uvs) {
             assert!((uv[0] - p[0]).abs() < 1e-5, "u {} x {}", uv[0], p[0]);
-            assert!((uv[1] - p[2]).abs() < 1e-5, "v {} z {}", uv[1], p[2]);
+            assert!((uv[1] + p[2]).abs() < 1e-5, "v {} z {}", uv[1], p[2]);
         }
     }
 
@@ -410,9 +407,9 @@ mod tests {
         let r = face_uvs(&m, [1.0, 1.0]);
         assert_eq!(r.positions.len(), 3);
         assert_eq!(r.indices.len(), 3);
-        // Horizontal face: u = x, v = y.
+        // Horizontal face, seen from above: u = x, v = -y.
         assert_eq!(r.uvs[0], [0.0, 0.0]);
         assert_eq!(r.uvs[1], [1.0, 0.0]);
-        assert_eq!(r.uvs[2], [0.0, 1.0]);
+        assert_eq!(r.uvs[2], [0.0, -1.0]);
     }
 }
