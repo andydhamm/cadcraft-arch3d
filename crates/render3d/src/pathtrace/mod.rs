@@ -36,6 +36,7 @@ mod lens;
 pub mod maps;
 #[cfg(test)]
 mod maps_tests;
+mod passes;
 mod post;
 pub mod rt;
 pub mod scene_gpu;

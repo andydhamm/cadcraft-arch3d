@@ -89,8 +89,9 @@ struct Frame {
     sky_horizon: vec4<f32>,
     furnace: vec4<f32>,
     probe_count: u32,
-    _p0: u32,
-    _p1: u32,
+    // The corner of the tile `trace_main` works on.
+    tile_x: u32,
+    tile_y: u32,
     _p2: u32,
     env: vec4<u32>,
     env_aux: vec4<u32>,

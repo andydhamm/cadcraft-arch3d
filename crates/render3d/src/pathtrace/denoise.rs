@@ -190,23 +190,21 @@ pub fn denoise_guided(
         mapped_at_creation: false,
     });
     enc.copy_buffer_to_buffer(&ping[(ITERATIONS % 2) as usize], 0, &read, 0, bytes);
-    gpu.queue.submit([enc.finish()]);
+    let index = gpu.queue.submit([enc.finish()]);
     if let Some(e) = futures::executor::block_on(scope.pop()) {
         return Err(format!("denoise: {e}"));
     }
-    read_back(gpu, &read)
+    read_back(gpu, &read, index)
 }
 
-/// The contents of the `MAP_READ` buffer `read` as colours.
-fn read_back(gpu: &ComputeGpu, read: &wgpu::Buffer) -> Result<Vec<[f32; 4]>, String> {
+/// The contents of the `MAP_READ` buffer `read`, which submission `index` fills, as colours.
+fn read_back(gpu: &ComputeGpu, read: &wgpu::Buffer, index: wgpu::SubmissionIndex) -> Result<Vec<[f32; 4]>, String> {
     let slice = read.slice(..);
     let (tx, rx) = std::sync::mpsc::channel();
     slice.map_async(wgpu::MapMode::Read, move |r| {
         let _ = tx.send(r);
     });
-    gpu.device
-        .poll(wgpu::PollType::Wait { submission_index: None, timeout: Some(std::time::Duration::from_secs(300)) })
-        .map_err(|e| e.to_string())?;
+    super::passes::wait(&gpu.device, index, "the filter")?;
     rx.recv().map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
     let out: Vec<[f32; 4]> = {
         let view = slice.get_mapped_range().map_err(|e| e.to_string())?;

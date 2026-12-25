@@ -363,7 +363,8 @@ fn path_radiance(o_in: vec3<f32>, d_in: vec3<f32>, start_depth: u32, mode_in: u3
 }
 
 @compute @workgroup_size(8, 8)
-fn trace_main(@builtin(global_invocation_id) id: vec3<u32>) {
+fn trace_main(@builtin(global_invocation_id) at: vec3<u32>) {
+    let id = at.xy + vec2<u32>(frame.tile_x, frame.tile_y);
     if (id.x >= frame.size.x || id.y >= frame.size.y) {
         return;
     }

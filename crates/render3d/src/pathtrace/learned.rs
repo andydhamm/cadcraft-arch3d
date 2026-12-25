@@ -530,8 +530,8 @@ fn run_tiles(gpu: &ComputeGpu, plan: &Plan, input: &[f32], padded: (u32, u32)) -
                 pass.dispatch_workgroups(s.groups[0], s.groups[1], s.groups[2]);
             }
             enc.copy_buffer_to_buffer(&plan.out, 0, &plan.read, 0, 3 * u64::from(tw) * u64::from(th) * 4);
-            gpu.queue.submit([enc.finish()]);
-            let out = read_back(gpu, &plan.read)?;
+            let index = gpu.queue.submit([enc.finish()]);
+            let out = read_back(gpu, &plan.read, index)?;
             let first = (xi == 0, yi == 0);
             let last = (xi + 1 == xs.len(), yi + 1 == ys.len());
             for r in 0..th {
@@ -563,16 +563,14 @@ fn run_tiles(gpu: &ComputeGpu, plan: &Plan, input: &[f32], padded: (u32, u32)) -
     Ok(acc)
 }
 
-/// The floats of the `MAP_READ` buffer `read`.
-fn read_back(gpu: &ComputeGpu, read: &wgpu::Buffer) -> Result<Vec<f32>, String> {
+/// The floats of the `MAP_READ` buffer `read`, which submission `index` fills.
+fn read_back(gpu: &ComputeGpu, read: &wgpu::Buffer, index: wgpu::SubmissionIndex) -> Result<Vec<f32>, String> {
     let slice = read.slice(..);
     let (tx, rx) = std::sync::mpsc::channel();
     slice.map_async(wgpu::MapMode::Read, move |r| {
         let _ = tx.send(r);
     });
-    gpu.device
-        .poll(wgpu::PollType::Wait { submission_index: None, timeout: Some(std::time::Duration::from_secs(300)) })
-        .map_err(|e| e.to_string())?;
+    super::passes::wait(&gpu.device, index, "a piece of the denoiser")?;
     rx.recv().map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
     let out: Vec<f32> = {
         let view = slice.get_mapped_range().map_err(|e| e.to_string())?;

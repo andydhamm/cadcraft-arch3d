@@ -387,9 +387,8 @@ pub fn render_final_with(
         return Ok((render_final(off, scene, scene_key, camera, lighting, ground, size)?, None, None));
     }
     let mut render = FinalRender::start_path(compute, off, scene, scene_key, camera, lighting, ground, size, opts, cache);
-    // A path render takes spp / spp_per_step steps plus the resolve; bound it by the option caps.
-    let limit = u64::from(opts.spp) + 1000;
-    for _ in 0..limit {
+    // Every step does a piece of the work or ends the render; a slow card only takes more of them.
+    loop {
         match render.step(off) {
             FinalStatus::Running { .. } => {}
             FinalStatus::Done { width, height, rgba } => {
@@ -400,7 +399,6 @@ pub fn render_final_with(
             FinalStatus::Failed(msg) => return Err(Render3dError::Wgpu(msg)),
         }
     }
-    Err(Render3dError::Wgpu("Finalize Render did not finish".into()))
 }
 
 #[cfg(test)]
