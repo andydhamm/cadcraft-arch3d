@@ -144,6 +144,7 @@ pub const NO_FILES: &[&str] = &[
     "furnishing.edit",
     "garagedoor",
     "level",
+    "level.delete",
     "level.edit",
     "level.show",
     "library.add",

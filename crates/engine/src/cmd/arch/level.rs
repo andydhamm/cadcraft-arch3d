@@ -497,15 +497,16 @@ impl Interactive for ShowLevelM {
         }
         let Some(t) = input_text(&i).filter(|t| !t.is_empty()) else { return Ok(Step::Continue) };
         let names = Self::names(s);
-        let index = names
-            .iter()
-            .position(|n| n.eq_ignore_ascii_case(&t))
-            .or_else(|| t.parse::<usize>().ok().and_then(|n| n.checked_sub(1)).filter(|n| *n < names.len()));
-        let Some(index) = index else {
-            return Err(EngineError::Other(format!("No level '{t}'. Pick one of the listed levels.")));
-        };
+        let index = named_or_numbered(&names, &t)?;
         s.execute("level.show", &json!({ "level": index })).map(|_| Step::Done).map_err(retry)
     }
+}
+
+/// The position of the level typed at a prompt: its name, or its number counting from 1.
+fn named_or_numbered(names: &[String], t: &str) -> Result<usize, EngineError> {
+    let number = || t.parse::<usize>().ok().and_then(|n| n.checked_sub(1)).filter(|n| *n < names.len());
+    let found = names.iter().position(|n| n.eq_ignore_ascii_case(t)).or_else(number);
+    found.ok_or_else(|| EngineError::Other(format!("No level '{t}'. Pick one of the listed levels.")))
 }
 
 /// Command specs for the level module.
@@ -518,6 +519,10 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("level.edit", "Edit Level", run_level_edit)
             .menu(&["Architecture", "Rooms and Levels", "Edit Level"])
             .params("{level: name|index, elevation?, ceiling?, structure?, name?, kind?}"),
+        CommandSpec::new("level.delete", "Delete Level", run_level_delete)
+            .menu(&["Architecture", "Rooms and Levels", "Delete Level"])
+            .params("{level?: name|index (default: the shown level)} (deletes the level and everything on it)")
+            .interactive(|_| Ok(Box::new(DeleteLevelM::default()))),
         CommandSpec::new("level.show", "Show Level", run_level_show)
             .menu(&["Architecture", "Rooms and Levels", "Show Level"])
             .params("{level: name|index|\"all\", keepView?: bool (default false: the plan view of that level becomes active)}")
@@ -589,6 +594,105 @@ fn run_level_edit(s: &mut Session, p: &Value) -> Result<Value, crate::EngineErro
     let reply = level_reply(&doc.arch.levels[idx]);
     doc.touch_arch();
     Ok(reply)
+}
+
+/// The level `level.delete` takes without a `level`: the one shown in the plan, or the only one.
+fn level_to_delete(arch: &cadcraft_doc::arch::ArchModel) -> Option<usize> {
+    let shown = arch.plan_level.map(|i| i as usize).filter(|i| *i < arch.levels.len());
+    shown.or_else(|| (arch.levels.len() == 1).then_some(0))
+}
+
+/// Delete a level with everything on it: its objects, plan views, schedules, dimensions, saved
+/// views and cameras, in one undo step.
+fn run_level_delete(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
+    const CMD: &str = "level.delete";
+    let arch = &s.doc()?.arch;
+    let at = match p.get("level").filter(|v| !v.is_null()) {
+        Some(v) => find_level(arch, v)?,
+        None => level_to_delete(arch).ok_or_else(|| bad(CMD, "`level` is required: the plan shows every level"))?,
+    };
+    let level = arch.levels.get(at).cloned().ok_or_else(|| bad(CMD, "there is no level to delete"))?;
+    let on = |l: Option<u32>| l == Some(level.index);
+    let shown = arch.plan_level.is_some();
+    let dims = arch.auto_dims.iter().any(|d| on(Some(d.level)));
+    let views: Vec<String> = arch.plan_views.iter().filter(|v| on(v.level)).map(|v| v.name.clone()).collect();
+    let schedules: Vec<_> = arch.schedules.iter().filter(|c| on(c.level)).map(|c| cadcraft_doc::arch::schedule_label(c.id)).collect();
+    // These own more than their record: dimensions, a table, the open tab.
+    if dims {
+        super::autodim::run_dimauto(s, &json!({ "level": level.index, "on": false }))?;
+    }
+    for name in views {
+        super::planview::run_delete(s, &json!({ "name": name }))?;
+    }
+    for id in schedules {
+        super::schedule::run_schedule_delete(s, &json!({ "id": id }))?;
+    }
+    let gone = super::delete::with_ceilings(s, |d| {
+        let gone = d.arch.remove_level(level.index);
+        super::furnish::drop_unused_symbols(&mut d.arch);
+        cadcraft_arch::area::refresh_areas(&mut d.arch);
+        gone
+    })?;
+    if let Some(now) = s.doc()?.arch.plan_level.filter(|_| shown) {
+        run_level_show(s, &json!({ "level": now }))?;
+    }
+    s.set_selection(Vec::new());
+    let gone = gone.unwrap_or_default();
+    let left: Vec<Value> = s.doc()?.arch.levels.iter().map(level_reply).collect();
+    Ok(json!({ "deleted": level.name, "objects": gone.objects, "lowered": gone.lowered, "levels": left }))
+}
+
+/// Interactive `level.delete`: which level, when the plan shows them all, then a yes or no.
+#[derive(Default)]
+struct DeleteLevelM {
+    level: Option<usize>,
+}
+
+impl Interactive for DeleteLevelM {
+    fn name(&self) -> &'static str {
+        "level.delete"
+    }
+
+    fn begin(&mut self, s: &mut Session) -> crate::Result<Step> {
+        ensure_ground(s);
+        self.level = level_to_delete(&s.doc()?.arch);
+        Ok(Step::Continue)
+    }
+
+    fn prompt(&self, s: &Session) -> Prompt {
+        let names = ShowLevelM::names(s);
+        let accept = Accept { point: false, number: true, text: true, select: false, enter: self.level.is_some() };
+        match self.level.and_then(|i| names.get(i)) {
+            Some(name) => Prompt::new(format!("Delete \"{name}\" and everything on it?"), accept).kw(&["Yes", "No"]).default("No"),
+            None => {
+                let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+                Prompt::new("Delete which level", accept).kw(&refs)
+            }
+        }
+    }
+
+    fn input(&mut self, s: &mut Session, i: Input) -> crate::Result<Step> {
+        if matches!(i, Input::Cancel) {
+            return Ok(Step::Cancel);
+        }
+        let text = input_text(&i).unwrap_or_default();
+        let Some(level) = self.level else {
+            if !text.is_empty() {
+                self.level = Some(named_or_numbered(&ShowLevelM::names(s), &text)?);
+            }
+            return Ok(Step::Continue);
+        };
+        match text.to_ascii_lowercase().as_str() {
+            "y" | "yes" => {
+                let r = s.execute("level.delete", &json!({ "level": level })).map_err(retry)?;
+                let (name, n) = (r["deleted"].as_str().unwrap_or_default().to_string(), r["objects"].clone());
+                s.echo(format!("Deleted \"{name}\" and {n} objects on it."));
+                Ok(Step::Done)
+            }
+            "" | "n" | "no" => Ok(Step::Done),
+            _ => Ok(Step::Continue),
+        }
+    }
 }
 
 fn resolve_level_show(arch: &cadcraft_doc::arch::ArchModel, value: &Value) -> Result<Option<usize>, crate::EngineError> {
@@ -1722,5 +1826,138 @@ mod tests {
 
         assert_eq!(r["planView"], "Upper B");
         assert_eq!(s.doc().unwrap().arch.active_plan_view.as_deref(), Some("Upper B"));
+    }
+}
+
+#[cfg(test)]
+mod delete_tests {
+    #![allow(clippy::unwrap_used, clippy::panic)]
+
+    use super::*;
+    use cadcraft_doc::arch::{ArchModel, RoofPlane};
+
+    fn run(s: &mut Session, cmd: &str, p: Value) -> Value {
+        s.execute(cmd, &p).unwrap_or_else(|e| panic!("{cmd} {p}: {e}"))
+    }
+
+    fn arch(s: &Session) -> ArchModel {
+        s.doc().unwrap().arch.clone()
+    }
+
+    /// Three floors 2.7 m apart, each with four walls, a window, a room and a cabinet; a stair
+    /// between each two, dimensions on each and a roof on the top one.
+    fn tower() -> Session {
+        let mut s = Session::new();
+        run(&mut s, "level", json!({ "above": 0 }));
+        run(&mut s, "level", json!({ "above": 1 }));
+        for l in 0..3 {
+            run(
+                &mut s,
+                "wall",
+                json!({ "points": [[0, 0], [10, 0], [10, 8], [0, 8]], "closed": true, "thickness": 0.2, "exterior": true, "level": l }),
+            );
+            run(&mut s, "window", json!({ "wall": format!("w{}", l * 4), "offset": 2.0, "width": 1.0, "height": 1.2 }));
+            run(&mut s, "cabinet", json!({ "kind": "base", "wall": format!("w{}", l * 4 + 2), "offset": 2.0, "width": 0.6 }));
+        }
+        run(&mut s, "roomdetect", json!({}));
+        for l in 0..2 {
+            run(&mut s, "stair", json!({ "start": [2, 4], "direction": 0.0, "fromLevel": l, "toLevel": l + 1 }));
+        }
+        run(&mut s, "roofauto", json!({ "level": 2 }));
+        for l in 0..3 {
+            run(&mut s, "dimauto", json!({ "level": l }));
+        }
+        s
+    }
+
+    fn on_level(m: &ArchModel, l: u32) -> (usize, usize, usize) {
+        let (w, r, c) = (m.walls.iter().filter(|w| w.base_level == l), m.rooms.iter().filter(|r| r.level == l), &m.cabinets);
+        (w.count(), r.count(), c.iter().filter(|c| c.level == l).count())
+    }
+
+    #[test]
+    fn a_middle_floor_goes_with_everything_on_it_and_the_ones_above_come_down() {
+        let mut s = tower();
+        let (was, entities) = (arch(&s), s.doc().unwrap().model.iter().count());
+        let eave = |m: &ArchModel| m.roofs[0].planes.iter().map(|p: &RoofPlane| p.eave_z).fold(f64::NAN, f64::min);
+        let r = run(&mut s, "level.delete", json!({ "level": 1 }));
+        assert_eq!(r["deleted"], "Level 2");
+        assert!((r["lowered"].as_f64().unwrap() - 2.7).abs() < 1e-9);
+        let mut m = arch(&s);
+        let levels: Vec<_> = m.levels.iter().map(|l| (l.index, l.name.as_str(), (l.elevation * 10.0).round())).collect();
+        assert_eq!(levels, [(0, "Level 1", 0.0), (1, "Level 3", 27.0)]);
+        assert_eq!((m.walls.len(), m.openings.len(), m.cabinets.len(), m.auto_dims.len()), (8, 2, 2, 2));
+        assert!(m.stairs.is_empty() && m.railings.is_empty(), "both stairs reached the floor");
+        assert!(m.rooms.iter().all(|r| r.holes.is_empty() && r.level < 2), "no well is left open");
+        assert_eq!((on_level(&m, 0), on_level(&m, 1)), ((4, 1, 1), (4, 1, 1)));
+        assert!((eave(&was) - eave(&m) - 2.7).abs() < 1e-9, "the roof comes down with its floor");
+        assert!(s.doc().unwrap().model.iter().count() < entities, "the floor's dimensions are gone");
+        assert_eq!(m.validate(), Vec::<String>::new());
+        run(&mut s, "undo", json!({}));
+        assert_eq!(arch(&s), was, "one undo step");
+    }
+
+    #[test]
+    fn the_shown_floor_is_the_one_deleted_and_the_one_below_is_shown() {
+        let mut s = tower();
+        assert!(s.execute("level.delete", &json!({})).is_err(), "all levels are shown: say which");
+        run(&mut s, "level.show", json!({ "level": 2 }));
+        let r = run(&mut s, "level.delete", json!({}));
+        assert_eq!((r["deleted"].as_str(), r["lowered"].as_f64()), (Some("Level 3"), Some(0.0)));
+        let m = arch(&s);
+        assert_eq!((m.plan_level, m.levels.len(), m.roofs.len(), m.stairs.len()), (Some(1), 2, 0, 1));
+    }
+
+    #[test]
+    fn a_basement_leaves_the_house_where_it_is_and_the_last_floor_leaves_an_empty_one() {
+        let mut s = Session::new();
+        run(&mut s, "wall", json!({ "points": [[0, 0], [5, 0]] }));
+        run(&mut s, "level", json!({ "below": 0 }));
+        run(&mut s, "wall", json!({ "points": [[0, 0], [5, 0]], "level": 0 }));
+        run(&mut s, "level.delete", json!({ "level": "Basement" }));
+        let m = arch(&s);
+        assert_eq!((m.levels.len(), m.levels[0].elevation, m.walls.len(), m.walls[0].base_level), (1, 0.0, 1, 0));
+        run(&mut s, "level.delete", json!({}));
+        let m = arch(&s);
+        assert!(m.walls.is_empty());
+        assert_eq!((m.levels.len(), m.levels[0].index, m.levels[0].elevation), (1, 0, 0.0));
+    }
+
+    #[test]
+    fn a_wall_through_the_floor_loses_that_stretch() {
+        let mut s = Session::new();
+        run(&mut s, "level", json!({ "above": 0 }));
+        run(&mut s, "level", json!({ "above": 1 }));
+        run(&mut s, "wall", json!({ "points": [[0, 0], [10, 0]], "level": 0, "topLevel": 2 }));
+        run(&mut s, "wall", json!({ "points": [[0, 5], [10, 5]], "level": 0, "topLevel": 1 }));
+        for (offset, sill) in [(1.0, 0.9), (4.0, 3.6), (7.0, 6.3)] {
+            run(&mut s, "window", json!({ "wall": "w0", "offset": offset, "width": 1.0, "height": 1.0, "sill": sill }));
+        }
+        run(&mut s, "level.delete", json!({ "level": 1 }));
+        let mut m = arch(&s);
+        assert_eq!((m.walls[0].top_level, m.walls[1].top_level), (Some(1), None));
+        assert!((m.walls[0].height - 5.1).abs() < 1e-9 && (m.walls[1].height - 2.4).abs() < 1e-9);
+        let sills: Vec<f64> = m.openings.iter().map(|o| (o.sill * 10.0).round() / 10.0).collect();
+        assert_eq!(sills, [0.9, 3.6], "the middle window goes and the top one comes down");
+        assert_eq!(m.openings[1].offset, 7.0);
+        assert_eq!(m.validate(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn the_tool_asks_first() {
+        let mut s = tower();
+        run(&mut s, "level.show", json!({ "level": 1 }));
+        for (answer, left) in [("No", 3), ("Yes", 2)] {
+            s.start("level.delete").unwrap();
+            assert_eq!(s.current_prompt().unwrap().message, "Delete \"Level 2\" and everything on it?");
+            s.input(Input::Keyword(answer.into())).unwrap();
+            assert!(s.current_prompt().is_none());
+            assert_eq!(arch(&s).levels.len(), left, "{answer}");
+        }
+        run(&mut s, "level.show", json!({ "level": "all" }));
+        s.start("level.delete").unwrap();
+        s.input(Input::Keyword("Level 3".into())).unwrap();
+        s.input(Input::Enter).unwrap();
+        assert_eq!(arch(&s).levels.len(), 2, "Enter is No");
     }
 }

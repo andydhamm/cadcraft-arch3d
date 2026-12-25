@@ -16,7 +16,7 @@ model, elevations, sections and sheets. Arch objects are in metres.
 The first eight phases built the core; the table below lists what each added. Phases 9 to 31
 (terrain, lighting, exports, the library, electrical, interiors, plan views, schedules, photoreal
 stills, the Home Design workspace, the scripted guide, catalogs and opening types) are in
-[DESIGN.md](DESIGN.md), and [FEATURES.md](FEATURES.md) lists all 152 commands as they are today.
+[DESIGN.md](DESIGN.md), and [FEATURES.md](FEATURES.md) lists all 153 commands as they are today.
 
 Every command is a `CommandSpec` in `crates/engine/src/cmd/arch/` (plus the shared plot commands), reachable
 from the Architecture menu, from `execute` / `command_line` and from the CLI as

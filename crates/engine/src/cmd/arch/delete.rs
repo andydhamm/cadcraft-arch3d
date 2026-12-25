@@ -50,7 +50,7 @@ fn locked(d: &Drawing, layer: &str) -> bool {
 }
 
 /// Change the model with `f`, keeping what hangs from a ceiling on it.
-fn with_ceilings<T>(s: &mut Session, f: impl FnOnce(&mut Drawing) -> T) -> Result<T> {
+pub(super) fn with_ceilings<T>(s: &mut Session, f: impl FnOnce(&mut Drawing) -> T) -> Result<T> {
     let d = s.doc_mut()?;
     let levels: Vec<u32> = d.arch.levels.iter().map(|l| l.index).collect();
     let seated: Vec<ArchId> = levels.iter().flat_map(|l| seated_ceiling_items(&d.arch, *l)).collect();

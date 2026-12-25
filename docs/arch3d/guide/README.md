@@ -365,6 +365,12 @@ selected object without one. Undo brings it all back in one step.
   roof stays as it was.
 - A stair takes its railings and the open well above it. A deck takes the railings on its edges.
 
+**Delete Level** (`level.delete`, in the menu under Architecture, Rooms and Levels) deletes the level shown
+in the plan and everything on it, after a yes or no: its walls, rooms, stairs, cabinets, roof, plan views,
+schedules, dimensions and cameras. Stairs that reach the level go too. The floors above come down into its
+place; deleting a basement or a landing leaves the others where they are. After deleting the top floor run
+Roof Automatic for the one below. Deleting the only level leaves an empty one.
+
 ## Finding widgets and checking pictures (phase 27)
 
 **The label rule.** A `label` step counts only widgets that are visible: drawn this frame, with the centre of
