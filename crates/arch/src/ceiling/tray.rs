@@ -99,7 +99,8 @@ struct UndersideMin {
 }
 
 fn lowest_underside_over(model: &ArchModel, level: u32, polygon: &[Vec2]) -> (Option<UndersideMin>, bool) {
-    let rings: Vec<&[Vec2]> = model
+    let straight = crate::roof_parts::straight(model);
+    let rings: Vec<&[Vec2]> = straight
         .roofs
         .iter()
         .filter(|r| r.level == level)

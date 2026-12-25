@@ -76,6 +76,7 @@ pub mod render;
 pub(crate) mod render_photo;
 pub mod roofauto;
 pub mod roofplane;
+pub mod roofstyle;
 pub mod room;
 pub mod room_finish_inspect;
 pub mod room_moldings;
@@ -174,6 +175,7 @@ pub fn specs() -> Vec<CommandSpec> {
     v.extend(view_notes::specs());
     v.extend(roofauto::specs());
     v.extend(roofplane::specs());
+    v.extend(roofstyle::specs());
     v.extend(deck::specs());
     v.extend(library_user::specs());
     v.extend(railing::specs());

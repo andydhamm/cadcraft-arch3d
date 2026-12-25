@@ -120,6 +120,9 @@ pub fn part_of(mesh: &Mesh) -> &'static str {
     if m.starts_with("niche-back") {
         return "wall";
     }
+    if crate::roof_skin::is_roof_wall(&m) {
+        return "roof";
+    }
     // Phase 13: finished faces belong to their wall, roof or room.
     if m.starts_with("wall-") {
         return "wall";
@@ -313,7 +316,9 @@ pub fn mesh_label(mesh: &Mesh) -> String {
     let m = mesh.material.to_lowercase();
     // Phase 17: deck structure belongs to its deck room (before any part rule: part "footing" is a
     // foundation's), railing parts to the railing and stair parts to the stair.
-    let phase17 = if m.starts_with("glass-wall") || m.starts_with("niche-back") {
+    let phase17 = if crate::roof_skin::is_roof_wall(&m) || m == crate::roof_skin::CAP {
+        Some(cadcraft_doc::arch::roof_label(mesh.object))
+    } else if m.starts_with("glass-wall") || m.starts_with("niche-back") {
         Some(cadcraft_doc::arch::wall_label(mesh.object))
     } else if m.starts_with("molding-room-") {
         Some(cadcraft_doc::arch::room_label(mesh.object))

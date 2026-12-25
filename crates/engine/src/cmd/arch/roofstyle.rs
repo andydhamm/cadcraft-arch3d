@@ -1,0 +1,345 @@
+//! The settings of an automatic roof's style, as `roofauto` and `roof.edit` take them, `roof.edit`
+//! itself and `wall.roof`.
+
+use cadcraft_arch::roof::{RoofError, build_roof};
+use cadcraft_doc::Drawing;
+use cadcraft_doc::arch::{ArchId, ArchModel, Parapet, Roof, RoofDirective, RoofShape, RoofStyle, roof_label, wall_label};
+use serde_json::{Map, Value, json};
+
+use super::roofauto::refresh_auto_roofs;
+use crate::cmd::{CommandSpec, bad};
+use crate::{EngineError, Result, Session};
+
+pub fn specs() -> Vec<CommandSpec> {
+    vec![
+        CommandSpec::new("roof.edit", "Edit Roof", run_roof_edit).menu(&["Architecture", "Roof and Ceilings", "Roof", "Edit"]).params(
+            "{id, style?, pitchRise?, pitchRun?, overhang?, thickness?, fascia?, soffit?, lowWall?, upperRise?, breakHeight?, rise?, through?: [[run, height]], fall?, parapet?, parapetCap?}",
+        ),
+        CommandSpec::new("wall.roof", "Roof at Wall", run_wall_roof)
+            .menu(&["Architecture", "Roof and Ceilings", "Roof at Wall"])
+            .params("{wall: \"w1\", roof: auto|hip|gable|valley|shed|dutchGable|halfHip, pitch?}"),
+    ]
+}
+
+/// The parameters of a roof's style, for a command that takes them beside its own.
+pub(super) const STYLE_KEYS: [&str; 9] = ["style", "lowWall", "upperRise", "breakHeight", "rise", "through", "fall", "parapet", "parapetCap"];
+
+fn number(cmd: &str, p: &Value, key: &str) -> Result<Option<f64>> {
+    match p.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v.as_f64().filter(|n| n.is_finite()).map(Some).ok_or_else(|| bad(cmd, format!("`{key}` must be a finite number"))),
+    }
+}
+
+/// Set `slot` from parameter `key`: left out keeps it, null clears it.
+fn setting(cmd: &str, p: &Value, key: &str, slot: &mut Option<f64>) -> Result<()> {
+    if p.get(key).is_some() {
+        *slot = number(cmd, p, key)?;
+    }
+    Ok(())
+}
+
+/// The wall named by parameter `key`; null is no wall.
+fn wall_param(cmd: &str, model: &ArchModel, p: &Value, key: &str) -> Result<Option<ArchId>> {
+    let Some(v) = p.get(key).filter(|v| !v.is_null()) else { return Ok(None) };
+    let id = v.as_str().and_then(|s| s.parse::<ArchId>().ok()).filter(|id| model.wall(*id).is_some());
+    id.map(Some).ok_or_else(|| bad(cmd, format!("`{key}`: wall {v} not found")))
+}
+
+fn through(cmd: &str, v: &Value) -> Result<Vec<[f64; 2]>> {
+    let pair = |v: &Value| {
+        let [x, z] = v.as_array()?.as_slice() else { return None };
+        Some([x.as_f64()?, z.as_f64()?])
+    };
+    let points = v.as_array().map(|a| a.iter().map(pair).collect::<Option<Vec<_>>>());
+    points.flatten().ok_or_else(|| bad(cmd, "`through` must be a list of [run, height] pairs"))
+}
+
+/// `shape` with the style parameters of `p`. Another style starts from its own defaults.
+pub(super) fn shape_params(cmd: &str, model: &ArchModel, p: &Value, shape: &RoofShape) -> Result<RoofShape> {
+    let mut out = shape.clone();
+    if let Some(v) = p.get("style").filter(|v| !v.is_null()) {
+        let style = v.as_str().and_then(RoofStyle::parse).ok_or_else(|| {
+            let known: Vec<&str> = RoofStyle::ALL.iter().map(|s| s.key()).collect();
+            bad(cmd, format!("unknown roof style {v}: use {}", known.join(", ")))
+        })?;
+        if style != out.style {
+            out = RoofShape { style, ..RoofShape::default() };
+        }
+    }
+    if p.get("lowWall").is_some() {
+        out.low_wall = wall_param(cmd, model, p, "lowWall")?;
+    }
+    setting(cmd, p, "upperRise", &mut out.upper_rise)?;
+    setting(cmd, p, "breakHeight", &mut out.break_height)?;
+    setting(cmd, p, "rise", &mut out.rise)?;
+    setting(cmd, p, "fall", &mut out.fall)?;
+    if let Some(v) = p.get("through") {
+        out.through = if v.is_null() { Vec::new() } else { through(cmd, v)? };
+    }
+    // 0 takes the parapet away; a cap alone changes the one there is.
+    let mut height = out.parapet.map(|w| w.height);
+    setting(cmd, p, "parapet", &mut height)?;
+    let cap = number(cmd, p, "parapetCap")?.or(out.parapet.map(|w| w.cap)).unwrap_or(Parapet::default().cap);
+    out.parapet = height.filter(|h| *h != 0.0).map(|height| Parapet { height, cap });
+    out.check().map_err(|e| bad(cmd, e))?;
+    Ok(out)
+}
+
+/// The sentence a failed roof build is refused with.
+pub(super) fn refusal(e: RoofError) -> EngineError {
+    match e {
+        RoofError::Shape(why) => EngineError::Other(why.to_string()),
+        e => EngineError::Other(format!("roof build failed: {e:?}")),
+    }
+}
+
+/// The style and its settings as `arch.inspect` lists them.
+pub(super) fn shape_rows(shape: &RoofShape, out: &mut Map<String, Value>) {
+    out.insert("style".to_string(), json!(shape.style.key()));
+    let mut add = |key: &str, v: Value| {
+        if !v.is_null() {
+            out.insert(key.to_string(), v);
+        }
+    };
+    add("lowWall", json!(shape.low_wall.map(wall_label)));
+    add("upperRise", json!(shape.upper_rise));
+    add("breakHeight", json!(shape.break_height));
+    add("rise", json!(shape.rise));
+    add("fall", json!(shape.fall));
+    add("parapet", json!(shape.parapet.map(|p| p.height)));
+    add("parapetCap", json!(shape.parapet.map(|p| p.cap)));
+    add("through", if shape.through.is_empty() { Value::Null } else { json!(shape.through) });
+}
+
+/// The `r2` (or bare number) in `id`.
+fn roof_id(cmd: &str, p: &Value) -> Result<ArchId> {
+    let raw = match p.get("id") {
+        Some(Value::String(s)) => s.trim().to_string(),
+        Some(Value::Number(n)) => n.to_string(),
+        _ => return Err(bad(cmd, "`id` (\"r0\") is required")),
+    };
+    let digits = raw.strip_prefix(['r', 'R']).unwrap_or(&raw);
+    digits.parse::<u32>().map(ArchId).map_err(|_| bad(cmd, format!("unknown roof `{raw}`")))
+}
+
+/// `roof` with the dimensions in `p`.
+fn dimensions(cmd: &str, p: &Value, roof: &mut Roof) -> Result<()> {
+    let mut set = |key: &str, slot: &mut f64, ok: &dyn Fn(f64) -> bool, must: &str| -> Result<()> {
+        if let Some(v) = number(cmd, p, key)? {
+            if !ok(v) {
+                return Err(bad(cmd, format!("`{key}` must be {must}")));
+            }
+            *slot = v;
+        }
+        Ok(())
+    };
+    set("pitchRise", &mut roof.pitch_rise, &|v| v >= 0.0, "0 or more")?;
+    set("pitchRun", &mut roof.pitch_run, &|v| v > 0.0, "above 0")?;
+    set("overhang", &mut roof.overhang, &|v| (0.0..=5.0).contains(&v), "between 0 and 5")?;
+    set("thickness", &mut roof.thickness, &|v| v > 0.0 && v <= 2.0, "above 0 and at most 2")?;
+    for (key, slot) in [("fascia", &mut roof.fascia), ("soffit", &mut roof.soffit)] {
+        if let Some(v) = p.get(key) {
+            *slot = v.as_bool().ok_or_else(|| bad(cmd, format!("`{key}` must be true or false")))?;
+        }
+    }
+    Ok(())
+}
+
+const EDIT_KEYS: [&str; 7] = ["id", "pitchRise", "pitchRun", "overhang", "thickness", "fascia", "soffit"];
+
+/// Run `roof.edit`: change an automatic roof and generate it again.
+fn run_roof_edit(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "roof.edit";
+    let obj = p.as_object().ok_or_else(|| bad(cmd, "parameters must be an object"))?;
+    if let Some(k) = obj.keys().find(|k| !EDIT_KEYS.contains(&k.as_str()) && !STYLE_KEYS.contains(&k.as_str())) {
+        return Err(bad(cmd, format!("unknown parameter `{k}`")));
+    }
+    let id = roof_id(cmd, p)?;
+    let model = &s.doc()?.arch;
+    let old = model.roof(id).ok_or_else(|| bad(cmd, format!("roof `{}` not found", roof_label(id))))?;
+    if old.manual || old.hand_edited {
+        return Err(bad(cmd, "this roof was drawn or edited by hand: change its planes with Roof Plane"));
+    }
+    let mut roof = Roof { planes: Vec::new(), edges: Vec::new(), ..old.clone() };
+    roof.shape = shape_params(cmd, model, p, &old.shape)?;
+    if roof.shape.style != old.shape.style {
+        roof.pitch_rise = roof.shape.style.default_rise() * roof.pitch_run / 12.0;
+    }
+    dimensions(cmd, p, &mut roof)?;
+    let built = build_roof(model, roof.level, &roof).map_err(refusal)?;
+    let doc = s.doc_mut()?;
+    replace_roof(doc, Roof { covering: roof.covering, ..built });
+    let planes = doc.arch.roof(id).map_or(0, |r| r.planes.len());
+    Ok(json!({ "id": roof_label(id), "planes": planes }))
+}
+
+/// Put `roof` in the place of the one with its id, with the ceilings under it seated again.
+pub(super) fn replace_roof(doc: &mut Drawing, roof: Roof) {
+    let seated = cadcraft_arch::ceiling::seated_ceiling_items(&doc.arch, roof.level);
+    if let Some(r) = doc.arch.roofs.iter_mut().find(|r| r.id == roof.id) {
+        *r = roof;
+    }
+    cadcraft_arch::ceiling::reseat(&mut doc.arch, &seated);
+    doc.touch_arch();
+}
+
+/// Run `wall.roof`: what the roof does over one wall. An automatic roof that cannot be made so is refused
+/// and nothing changes.
+fn run_wall_roof(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = "wall.roof";
+    let obj = p.as_object().ok_or_else(|| bad(cmd, "parameters must be an object"))?;
+    if let Some(k) = obj.keys().find(|k| !["wall", "roof", "pitch"].contains(&k.as_str())) {
+        return Err(bad(cmd, format!("unknown parameter `{k}`")));
+    }
+    let model = &s.doc()?.arch;
+    let id = wall_param(cmd, model, p, "wall")?.ok_or_else(|| bad(cmd, "`wall` must be a wall id such as `w1`"))?;
+    let directive = match p.get("roof") {
+        None => None,
+        Some(v) => Some(v.as_str().and_then(RoofDirective::parse).ok_or_else(|| {
+            let known: Vec<&str> = RoofDirective::ALL.iter().map(|d| d.key()).collect();
+            bad(cmd, format!("`roof` must be one of {}", known.join(", ")))
+        })?),
+    };
+    let pitch = number(cmd, p, "pitch")?;
+    if pitch.is_some_and(|v| v < 0.0) {
+        return Err(bad(cmd, "`pitch` must be 0 or more"));
+    }
+    if directive.is_none() && p.get("pitch").is_none() {
+        return Err(bad(cmd, "give `roof` or `pitch`"));
+    }
+    let mut trial = model.clone();
+    for w in trial.walls.iter_mut().filter(|w| w.id == id) {
+        w.roof_directive = directive.unwrap_or(w.roof_directive);
+        if p.get("pitch").is_some() {
+            w.roof_pitch = pitch;
+        }
+    }
+    for roof in trial.roofs.iter().filter(|r| !r.manual && !r.hand_edited) {
+        if let Err(e @ RoofError::Shape(_)) = build_roof(&trial, roof.level, roof) {
+            return Err(refusal(e));
+        }
+    }
+    let doc = s.doc_mut()?;
+    doc.arch = trial;
+    let rebuilt = refresh_auto_roofs(doc);
+    doc.touch_arch();
+    let now = doc.arch.wall(id).map_or("auto", |w| w.roof_directive.key());
+    Ok(json!({ "wall": wall_label(id), "roof": now, "roofsRebuilt": rebuilt }))
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::panic)]
+
+    use super::*;
+    use crate::Input;
+
+    fn house() -> Session {
+        let mut s = Session::new();
+        let walls = json!({"points": [[0.0, 0.0], [10.0, 0.0], [10.0, 8.0], [0.0, 8.0]], "closed": true, "thickness": 0.2, "exterior": true});
+        s.execute("wall", &walls).unwrap();
+        s
+    }
+
+    fn roof(s: &Session) -> Roof {
+        s.doc().unwrap().arch.roofs[0].clone()
+    }
+
+    #[test]
+    fn roofauto_builds_every_style_and_keeps_it_through_a_rebuild() {
+        for style in RoofStyle::ALL {
+            let mut s = house();
+            s.execute("roofauto", &json!({"style": style.key()})).unwrap_or_else(|e| panic!("{style:?}: {e}"));
+            let made = roof(&s);
+            assert_eq!(made.shape.style, style);
+            assert!((made.pitch_rise - style.default_rise()).abs() < 1e-9);
+            s.execute("wall.edit", &json!({"id": "w0", "height": 2.8})).unwrap();
+            assert_eq!(roof(&s).shape, made.shape, "a wall edit keeps the style");
+            s.execute("roofauto", &json!({"overhang": 0.1, "pitchRise": made.pitch_rise})).unwrap();
+            assert_eq!(roof(&s).shape, made.shape, "so does roofauto without one");
+        }
+    }
+
+    #[test]
+    fn roof_edit_changes_one_setting_and_undoes_in_one_step() {
+        let mut s = house();
+        s.execute("roofauto", &json!({"style": "flat", "parapet": 0.4})).unwrap();
+        let before = roof(&s);
+        assert_eq!(before.shape.parapet, Some(Parapet { height: 0.4, cap: 0.05 }));
+        s.execute("roof.edit", &json!({"id": "r0", "parapetCap": 0.1})).unwrap();
+        assert_eq!(roof(&s).shape.parapet, Some(Parapet { height: 0.4, cap: 0.1 }));
+        s.execute("undo", &json!({})).unwrap();
+        assert_eq!(roof(&s), before);
+        s.execute("roof.edit", &json!({"id": "r0", "parapet": 0})).unwrap();
+        assert_eq!((roof(&s).shape.parapet, roof(&s).planes.len()), (None, 1));
+        // Another style forgets the settings of the last one and takes its own pitch.
+        s.execute("roof.edit", &json!({"id": "r0", "style": "gambrel"})).unwrap();
+        assert_eq!((roof(&s).planes.len(), roof(&s).pitch_rise), (2, 20.0));
+    }
+
+    #[test]
+    fn what_cannot_be_built_changes_nothing() {
+        let mut s = house();
+        s.execute("roofauto", &json!({"style": "arched", "rise": 2.0})).unwrap();
+        let before = s.doc().unwrap().arch.clone();
+        for (cmd, p) in [
+            ("roof.edit", json!({"id": "r0", "rise": 9.0})),
+            ("roof.edit", json!({"id": "r0", "style": "dome"})),
+            ("roof.edit", json!({"id": "r9", "rise": 1.0})),
+            ("roof.edit", json!({"id": "r0", "rise": "high"})),
+            ("roof.edit", json!({"id": "r0", "colour": "red"})),
+            ("roof.edit", json!({"id": "r0", "overhang": -1.0})),
+            ("roof.edit", json!({"id": "r0", "through": [[1.0]]})),
+            ("roof.edit", json!({"id": "r0", "through": [[2.0, 1.0], [1.0, 1.0]]})),
+            ("roof.edit", json!({"rise": 1.0})),
+            ("roof.edit", json!([1])),
+            ("roofauto", json!({"style": "gambrel", "upperRise": 30.0})),
+            ("roofauto", json!({"style": "shed", "lowWall": "w77"})),
+            ("wall.roof", json!({"wall": "w0"})),
+            ("wall.roof", json!({"wall": "w0", "roof": "round"})),
+            ("wall.roof", json!({"wall": "w9", "roof": "gable"})),
+            ("wall.roof", json!({"wall": "w0", "pitch": -2.0})),
+            ("wall.roof", json!({"wall": "w1", "roof": "dutchGable"})),
+        ] {
+            assert!(s.execute(cmd, &p).is_err(), "{cmd} {p}");
+            assert_eq!(s.doc().unwrap().arch, before, "{cmd} {p}");
+        }
+    }
+
+    #[test]
+    fn a_wall_takes_its_own_roof_end() {
+        let mut s = house();
+        s.execute("roofauto", &json!({})).unwrap();
+        for (key, planes) in [("dutchGable", 4), ("halfHip", 4), ("gable", 3), ("shed", 1), ("auto", 4)] {
+            let r = s.execute("wall.roof", &json!({"wall": "w1", "roof": key})).unwrap();
+            assert_eq!((r["roof"].as_str(), r["roofsRebuilt"].as_u64()), (Some(key), Some(1)));
+            assert_eq!(roof(&s).planes.len(), planes, "{key}");
+        }
+        s.execute("wall.roof", &json!({"wall": "w1", "pitch": 12.0})).unwrap();
+        assert!(roof(&s).planes.iter().any(|p| (p.slope - 1.0).abs() < 1e-9));
+        let walls = s.execute("arch.inspect", &json!({"walls": true})).unwrap();
+        assert_eq!(walls["walls"][1]["roof"], "hip");
+    }
+
+    #[test]
+    fn the_roof_tool_asks_for_a_style() {
+        let mut s = house();
+        s.execute("roofauto", &json!({})).unwrap();
+        s.start("roofauto").unwrap();
+        s.input(Input::Keyword("Style".into())).unwrap();
+        assert!(s.current_prompt().unwrap().keywords.iter().any(|k| k.eq_ignore_ascii_case("gambrel")));
+        s.input(Input::Keyword("Mansard".into())).unwrap();
+        s.input(Input::Enter).unwrap();
+        assert!(s.current_prompt().is_none());
+        assert_eq!((roof(&s).shape.style, roof(&s).pitch_rise), (RoofStyle::Mansard, 30.0));
+        // A flat roof asks how high its parapet is.
+        s.start("roofauto").unwrap();
+        s.input(Input::Text("s".into())).unwrap();
+        s.input(Input::Text("flat".into())).unwrap();
+        s.input(Input::Keyword("Parapet".into())).unwrap();
+        s.input(Input::Text("0.5".into())).unwrap();
+        s.input(Input::Enter).unwrap();
+        assert_eq!(roof(&s).shape.parapet.map(|p| p.height), Some(0.5));
+    }
+}

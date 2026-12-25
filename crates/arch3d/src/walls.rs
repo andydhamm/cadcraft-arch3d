@@ -6,7 +6,7 @@ use crate::roof::underside_z;
 use cadcraft_arch::join::WallShape;
 use cadcraft_doc::ArchId;
 use cadcraft_doc::ArchModel;
-use cadcraft_doc::arch::{Opening, OpeningKind, OpeningTop, Wall};
+use cadcraft_doc::arch::{Opening, OpeningKind, OpeningTop, PlanePart, Wall};
 use cadcraft_geom::{Vec2, point_in_polygon};
 
 const HOLE_INSET: f64 = 1e-3;
@@ -421,11 +421,13 @@ pub fn roof_top_polyline(model: &ArchModel, wall: &Wall, base: f64, top: f64) ->
     if model.roofs.is_empty() {
         return None;
     }
-    roof_top_polyline_in(model, cadcraft_arch::roof::level_footprint(model, wall.base_level).as_ref(), wall, base, top)
+    let straight = cadcraft_arch::roof_parts::straight(model);
+    roof_top_polyline_in(&straight, cadcraft_arch::roof::level_footprint(model, wall.base_level).as_ref(), wall, base, top)
 }
 
 /// [`roof_top_polyline`] with the outer footprint of the wall's level already made (`fp`), so a
-/// scene build makes it once per level instead of once per wall.
+/// scene build makes it once per level instead of once per wall. The roofs of `model` are in straight
+/// planes ([`cadcraft_arch::roof_parts::straight`]).
 pub fn roof_top_polyline_in(model: &ArchModel, fp: Option<&cadcraft_arch::roof::Footprint>, wall: &Wall, base: f64, top: f64) -> Option<Vec<Vec2>> {
     if model.roofs.is_empty() {
         return None;
@@ -445,12 +447,15 @@ pub fn roof_top_polyline_in(model: &ArchModel, fp: Option<&cadcraft_arch::roof::
     let dir = Vec2::new(dx / len, dy / len);
 
     let out = outward_direction(model, wall, &edges)?;
+    // One slope over the whole building rises towards the outside of its high wall: there the outer
+    // face says how high the wall goes, and the wall's inner edge ends inside the roof's thickness.
+    let single = |plane: &cadcraft_doc::arch::RoofPlane| matches!(plane.part, PlanePart::Shed | PlanePart::Deck);
 
     // Sample both wall faces and keep the lowest covering roof underside. At an
     // eave, the outer face remains at eave height, preventing the higher roof
     // over the inner face from stretching the wall into the roof.
     let mut points: Vec<Vec2> = Vec::new();
-    for u in top_stations(model, wall, dir, len) {
+    for u in top_stations(model, wall, (dir, out), len) {
         let mut z_best = f64::INFINITY;
         let mut covered = false;
         for side in [-1.0, 1.0] {
@@ -459,7 +464,7 @@ pub fn roof_top_polyline_in(model: &ArchModel, fp: Option<&cadcraft_arch::roof::
                 if !crate::wall_reaches_level(wall, roof.level) {
                     continue;
                 }
-                for plane in &roof.planes {
+                for plane in roof.planes.iter().filter(|q| side > 0.0 || !single(q)) {
                     if let Some(z) = covering_underside(plane, p) {
                         z_best = z_best.min(z);
                         covered = true;
@@ -528,7 +533,7 @@ fn outward_direction(model: &ArchModel, wall: &Wall, edges: &[&cadcraft_arch::ro
 
 /// The distances along the wall where its top can change: both ends and every roof plane corner
 /// projected onto the wall, sorted and distinct.
-fn top_stations(model: &ArchModel, wall: &Wall, dir: Vec2, len: f64) -> Vec<f64> {
+fn top_stations(model: &ArchModel, wall: &Wall, (dir, out): (Vec2, Vec2), len: f64) -> Vec<f64> {
     // Candidate `u` values: 0, len, and each roof plane ring vertex projected.
     let mut us: Vec<f64> = vec![0.0, len];
     for roof in &model.roofs {
@@ -544,6 +549,14 @@ fn top_stations(model: &ArchModel, wall: &Wall, dir: Vec2, len: f64) -> Vec<f64>
                 }
             }
         }
+        // The small slope of a half hip crosses the wall's faces away from every corner.
+        if roof.planes.iter().any(|p| p.part == PlanePart::Skirt) {
+            for side in [-0.5, 0.5] {
+                let face = wall.start + out * (wall.thickness * side);
+                let rings = roof.planes.iter().filter(|p| p.is_covering());
+                us.extend(rings.flat_map(|p| face_crossings(&p.ring, face, dir)).filter(|u| (0.0..=len).contains(u)));
+            }
+        }
     }
     us.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     let mut unique_us: Vec<f64> = Vec::new();
@@ -555,6 +568,18 @@ fn top_stations(model: &ArchModel, wall: &Wall, dir: Vec2, len: f64) -> Vec<f64>
     unique_us
 }
 
+/// How far along the line from `at` in direction `dir` the edges of `ring` cross it.
+fn face_crossings(ring: &[Vec2], at: Vec2, dir: Vec2) -> Vec<f64> {
+    let off = |p: Vec2| dir.cross(p - at);
+    let edges = ring.iter().zip(ring.iter().cycle().skip(1));
+    edges
+        .filter_map(|(p, q)| {
+            let (a, b) = (off(*p), off(*q));
+            ((a > 0.0) != (b > 0.0)).then(|| (*p + (*q - *p) * (a / (a - b)) - at).dot(dir))
+        })
+        .collect()
+}
+
 /// The height of the roof plane's underside over `p`, or `None` when the plane does not cover `p`.
 fn covering_underside(plane: &cadcraft_doc::arch::RoofPlane, p: Vec2) -> Option<f64> {
     let a = Vec2::new(plane.base_edge[0], plane.base_edge[1]);
@@ -562,6 +587,9 @@ fn covering_underside(plane: &cadcraft_doc::arch::RoofPlane, p: Vec2) -> Option<
     let edge_len = ((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y)).sqrt();
     if edge_len < 1e-12 || plane.ring.len() < 3 || !ring_covers(&plane.ring, p) {
         return None;
+    }
+    if plane.part != PlanePart::Slope {
+        return cadcraft_arch::ceiling::underside_z_of(plane, p);
     }
     // Preserve the wall clip's segment-distance behaviour for either
     // base-edge orientation, while sharing the roof's overhang correction.

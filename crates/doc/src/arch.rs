@@ -31,6 +31,7 @@ pub mod paint;
 pub mod photo;
 pub mod planview;
 pub mod remove;
+pub mod roof_shape;
 pub mod sheet;
 pub mod site;
 pub mod transform;
@@ -58,6 +59,7 @@ pub use paint::*;
 pub use photo::*;
 pub use planview::*;
 pub use remove::*;
+pub use roof_shape::*;
 pub use sheet::*;
 pub use site::*;
 
@@ -1247,6 +1249,12 @@ pub enum RoofDirective {
     Gable,
     /// Valley where two gable roofs meet.
     Valley,
+    /// The low wall of a shed roof: one slope rises from it over the whole building.
+    Shed,
+    /// A hip whose slope stops at a small upright gable.
+    DutchGable,
+    /// A gable whose peak is cut off by a small hip.
+    HalfHip,
 }
 
 /// Classification of a roof edge.
@@ -1264,6 +1272,8 @@ pub enum RoofEdgeKind {
     Valley,
     /// A vertical gable end face edge.
     GableEnd,
+    /// The line where the slope of a gambrel or mansard roof changes.
+    Knee,
 }
 
 /// A single roof plane: its footprint ring, slope, and dimensions.
@@ -1293,6 +1303,12 @@ pub struct RoofPlane {
     /// Soffit depth at this plane, in metres (0.0 = none). Kept numeric so the 3D
     /// builder can emit a soffit of the correct thickness.
     pub soffit_depth: f64,
+    /// Bends or breaks the slope; `slope` is then that of its first stretch, or the mean of a curve.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile: Option<RoofProfile>,
+    /// What the plane is.
+    #[serde(skip_serializing_if = "PlanePart::is_slope")]
+    pub part: PlanePart,
 }
 
 /// A classified edge of a roof (eave, ridge, hip, valley, gable end).
@@ -1338,6 +1354,9 @@ pub struct Roof {
     /// The covering of the roof planes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub covering: Option<Finish>,
+    /// The style an automatic roof is generated in, with its settings.
+    #[serde(default, skip_serializing_if = "RoofShape::is_plain")]
+    pub shape: RoofShape,
 }
 
 /// An architectural stair.
@@ -1534,6 +1553,7 @@ impl Default for Roof {
             planes: Vec::new(),
             edges: Vec::new(),
             covering: None,
+            shape: RoofShape::default(),
         }
     }
 }

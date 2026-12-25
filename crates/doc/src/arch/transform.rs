@@ -284,7 +284,9 @@ impl ArchModel {
             "roof" => place!(self, roofs, push_roof, id, copy, |r: &mut super::Roof| {
                 by.roof(r);
                 r.hand_edited = !r.manual;
-                r.planes.iter_mut().for_each(|p| p.eave_wall = p.eave_wall.and_then(|w| if copy { new("wall", w) } else { Some(w) }));
+                let onto = |w: Option<ArchId>| w.and_then(|w| if copy { new("wall", w) } else { Some(w) });
+                r.planes.iter_mut().for_each(|p| p.eave_wall = onto(p.eave_wall));
+                r.shape.low_wall = onto(r.shape.low_wall);
             }),
             "tray" => {
                 let room = new("room", self.tray(id)?.room);

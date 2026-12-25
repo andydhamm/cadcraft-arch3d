@@ -487,6 +487,8 @@ struct RoofIn {
     roof: Roof,
     eave_z: f64,
     paints: Vec<(String, Paint)>,
+    /// What the wall below is covered with, for parapets and upright gables.
+    wall: crate::roof_skin::Skin,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -744,6 +746,8 @@ impl Sections {
             hosted.entry(o.host).or_default().push(o.clone());
         }
         let mut footprints: BTreeMap<u32, (Vec<Wall>, Option<Footprint>)> = BTreeMap::new();
+        // Walls are cut to straight roof planes.
+        let straight = cadcraft_arch::roof_parts::straight(model);
 
         // Each wall's roof top, for the openings whose top follows the roof.
         let mut roof_tops: BTreeMap<ArchId, Option<Vec<Vec2>>> = BTreeMap::new();
@@ -781,7 +785,7 @@ impl Sections {
                                 _ => (on_level, level_footprint(model, level)),
                             }
                         });
-                        input.roof_top = roof_top_polyline_in(model, fp.as_ref(), wall, base, top);
+                        input.roof_top = roof_top_polyline_in(&straight, fp.as_ref(), wall, base, top);
                     }
                 }
                 input.rise = crate::wall_rise::rise_input(model, wall, input.shape.as_ref(), span, input.roof_top.is_some());
@@ -871,11 +875,20 @@ impl Sections {
             .iter()
             .map(|roof| {
                 let paints = paint_of(model, &Surface::Roof(roof.id).object_key());
-                (roof.id, RoofIn { roof: roof.clone(), eave_z: eave_z(model, roof.level), paints })
+                let below = roof.planes.iter().find_map(|p| p.eave_wall);
+                let shaped = roof.planes.iter().any(|p| p.part != Default::default());
+                let wall = if shaped { crate::roof_skin::Skin::of_wall(model, below) } else { Default::default() };
+                (roof.id, RoofIn { roof: roof.clone(), eave_z: eave_z(model, roof.level), paints, wall })
             })
             .collect();
         let roofs = parts(pf, roof_items, |i| {
-            painted(model, crate::roof::roof_meshes(&i.roof, i.eave_z).into_iter().filter(|m| !m.positions.is_empty()).collect())
+            let made = crate::roof::roof_meshes_with(&i.roof, i.eave_z, &i.wall);
+            let made = made.into_iter().filter(|m| !m.positions.is_empty());
+            // The upright parts carry the wall's covering already.
+            let (upright, slopes) = made.partition(|m| crate::roof_skin::is_roof_wall(&m.material));
+            let mut out = painted(model, slopes);
+            out.extend::<Vec<Mesh>>(upright);
+            out
         });
 
         let stair_items = model

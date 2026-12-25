@@ -53,6 +53,8 @@ pub mod railing;
 pub mod railing_parts;
 pub mod ray;
 pub mod roof;
+mod roof_skin;
+mod roof_solid;
 pub mod sash;
 pub mod section;
 pub mod site;
@@ -381,6 +383,7 @@ pub(crate) fn fill_materials(model: &ArchModel, scene: &mut Scene3d) {
     electrical::plate_materials(model, scene);
     soffit::materials(model, scene);
     framing::materials(model, scene);
+    roof_skin::materials(model, scene);
     paint::materials(model, scene);
     niche::niche_materials(model, scene);
     for o in &model.openings {

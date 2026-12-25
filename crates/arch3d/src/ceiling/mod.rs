@@ -51,7 +51,7 @@ pub(crate) fn ceiling_input(model: &ArchModel, room: &Room, level: &Level, cuts:
         room: crate::incremental::without_areas(room),
         level: level.clone(),
         cuts,
-        roofs: model.roofs.iter().filter(|r| r.level == room.level).cloned().collect(),
+        roofs: cadcraft_arch::roof_parts::ceiling_roofs(model, room.level),
         trays: model.trays.iter().filter(|t| t.room == room.id && t.level == room.level).cloned().collect(),
         above: cadcraft_arch::ceiling::overhead::rooms_above(model, room.level, bbox),
     }

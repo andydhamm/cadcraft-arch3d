@@ -1,0 +1,149 @@
+//! Roof styles in 3D: closed solids, walls that follow the roof, and a scene cache that keeps up.
+#![allow(clippy::unwrap_used, clippy::panic)]
+
+use cadcraft_arch3d::{Mesh, Scene3d, SceneCache};
+use cadcraft_doc::arch::{Parapet, RoofShape, RoofStyle};
+use cadcraft_doc::{ArchModel, Level, Roof, Room, Wall};
+use cadcraft_geom::{Vec2, Vec3};
+
+/// The 10 x 8 m house of 0.2 m walls, 2.4 m high, with one room, under a roof of `shape`.
+fn house(rise: f64, overhang: f64, shape: RoofShape) -> ArchModel {
+    let mut m = ArchModel::default();
+    m.levels.push(Level { index: 0, ceiling_height: 2.4, ..Default::default() });
+    let c = [(0.0, 0.0), (10.0, 0.0), (10.0, 8.0), (0.0, 8.0)].map(|(x, y)| Vec2::new(x, y));
+    for i in 0..4 {
+        m.push_wall(Wall { height: 2.4, exterior: true, ..Wall::new(c[i], c[(i + 1) % 4], 0.2) });
+    }
+    let inner = [(0.1, 0.1), (9.9, 0.1), (9.9, 7.9), (0.1, 7.9)].map(|(x, y)| Vec2::new(x, y)).to_vec();
+    m.push_room(Room { polygon: inner, ..Room::default() });
+    let seed = Roof { pitch_rise: rise, overhang, thickness: 0.2, shape, ..Roof::default() };
+    let roof = cadcraft_arch::roof::build_roof(&m, 0, &seed).unwrap_or_else(|e| panic!("{:?}: {e}", seed.shape));
+    m.push_roof(roof);
+    m
+}
+
+fn styles() -> Vec<ArchModel> {
+    let shape = |style| RoofShape { style, ..Default::default() };
+    let mut all: Vec<ArchModel> = RoofStyle::ALL.into_iter().map(|s| house(s.default_rise(), 0.3, shape(s))).collect();
+    let parapet = Some(Parapet { height: 0.4, cap: 0.05 });
+    all.push(house(6.0, 0.0, RoofShape { parapet, ..shape(RoofStyle::Flat) }));
+    all.push(house(6.0, 0.0, RoofShape { rise: Some(4.1), ..shape(RoofStyle::Arched) }));
+    all
+}
+
+/// The volume a closed mesh holds: negative when it is inside out.
+fn volume(m: &Mesh) -> f64 {
+    let o = m.positions[0].map(f64::from);
+    let p = |i: u32| {
+        let q = m.positions[i as usize].map(f64::from);
+        [q[0] - o[0], q[1] - o[1], q[2] - o[2]]
+    };
+    let part = |t: &[u32]| {
+        let (a, b, c) = (p(t[0]), p(t[1]), p(t[2]));
+        a[0] * (b[1] * c[2] - b[2] * c[1]) + a[1] * (b[2] * c[0] - b[0] * c[2]) + a[2] * (b[0] * c[1] - b[1] * c[0])
+    };
+    m.indices.chunks(3).map(part).sum::<f64>() / 6.0
+}
+
+fn part(s: &Scene3d, x: f64, y: f64, z: f64) -> Option<String> {
+    s.probe(Vec3::new(x, y, z)).map(|h| h.part.to_string())
+}
+
+#[test]
+fn every_style_is_closed_solids_turned_outwards() {
+    for m in styles() {
+        let style = m.roofs[0].shape.style;
+        let scene = Scene3d::build(&m);
+        let roof: Vec<&Mesh> = scene.meshes.iter().filter(|x| cadcraft_arch3d::probe::part_of(x) == "roof").collect();
+        assert!(!roof.is_empty());
+        for x in roof {
+            assert!(x.is_manifold(), "{style:?}: {} is open", x.material);
+            assert!(volume(x) > 0.0, "{style:?}: {} is inside out", x.material);
+            assert_eq!(cadcraft_arch3d::object_key(x).kind, cadcraft_arch3d::ObjectKind::Roof, "{}", x.material);
+        }
+        assert!(scene.meshes.iter().filter(|x| x.material == "wall").all(Mesh::is_manifold), "{style:?}: a wall is open");
+    }
+}
+
+/// Between the walls and the roof nothing is open: over each wall's outer face the wall goes up to the
+/// roof's underside.
+#[test]
+fn walls_go_up_to_the_roof_in_every_style() {
+    for m in styles() {
+        let style = m.roofs[0].shape.style;
+        let scene = Scene3d::build(&m);
+        for i in 0..40 {
+            let t = 0.137 + 0.2417 * f64::from(i);
+            for p in [Vec2::new(t, -0.09), Vec2::new(t, 8.09), Vec2::new(-0.09, t * 0.8), Vec2::new(10.09, t * 0.8)] {
+                let Some(under) = cadcraft_arch::ceiling::roof_underside_at(&m, 0, p) else { panic!("{style:?}: no roof over {p:?}") };
+                let z = under - 0.02;
+                assert_eq!(part(&scene, p.x, p.y, z).as_deref(), Some("wall"), "{style:?} at {p:?}, {z}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_parapet_wears_the_wall_and_stands_level() {
+    let mut m = house(6.0, 0.0, RoofShape { style: RoofStyle::Flat, parapet: Some(Parapet { height: 0.4, cap: 0.05 }), ..Default::default() });
+    for w in &mut m.walls {
+        w.finish = Some(cadcraft_doc::arch::Finish::Brick);
+    }
+    let scene = Scene3d::build(&m);
+    let walls: Vec<&Mesh> = scene.meshes.iter().filter(|x| x.material.starts_with("wall-roof")).collect();
+    assert_eq!(walls.len(), 4);
+    let def = scene.materials.get(&walls[0].material).expect("the brick's definition");
+    assert!(def.texture.as_ref().is_some_and(|t| scene.textures.contains_key(t)));
+    // 2.4 to the top: the deck's high side, its thickness and 0.4; then the cap.
+    let top = 2.4 + 0.02 * 7.8 + 0.2 * 1.0004f64.sqrt() + 0.4;
+    for w in walls {
+        let b = w.bounds();
+        assert!((b.min[2] - 2.4).abs() < 1e-5 && (b.max[2] - top).abs() < 1e-5, "{b:?}");
+    }
+    assert_eq!(part(&scene, 5.0, 0.0, top + 0.02).as_deref(), Some("roof"));
+    assert_eq!(part(&scene, 5.0, 0.0, top + 0.07), None);
+}
+
+#[test]
+fn the_dutch_gable_closes_its_gap_with_a_wall() {
+    let m = house(6.0, 0.0, RoofShape { style: RoofStyle::DutchGable, break_height: Some(1.0), ..Default::default() });
+    let scene = Scene3d::build(&m);
+    // The end slope stops at x = 8.1, 3.4 m up; the wall stands on that line up to the ridge.
+    assert_eq!(part(&scene, 8.05, 3.9, 4.2).as_deref(), Some("roof"));
+    assert_eq!(part(&scene, 8.15, 3.9, 4.2), None);
+    let gablets: f64 = scene.meshes.iter().filter(|x| x.material == "wall-roof").map(volume).sum();
+    assert!((gablets - 2.0 * 0.1 * 4.2 * 1.05 / 2.0).abs() < 1e-4, "{gablets}");
+}
+
+#[test]
+fn a_vaulted_room_follows_the_arch() {
+    let mut m = house(6.0, 0.0, RoofShape { style: RoofStyle::Arched, rise: Some(2.0), ..Default::default() });
+    m.rooms[0].flat_ceiling = false;
+    let scene = Scene3d::build(&m);
+    let ceiling: Vec<[f32; 3]> = scene.meshes.iter().filter(|x| x.material == "ceiling").flat_map(|x| x.positions.clone()).collect();
+    let high = ceiling.iter().map(|p| p[2]).fold(f32::MIN, f32::max);
+    assert!((high - 4.4).abs() < 0.03, "{high}");
+}
+
+#[test]
+fn the_cache_equals_a_full_build_through_every_change_of_style() {
+    let all = styles();
+    let (mut cache, _) = SceneCache::new(&all[0]);
+    for m in &all {
+        let mut m = m.clone();
+        for step in 0..3 {
+            match step {
+                1 => m.walls[1].finish = Some(cadcraft_doc::arch::Finish::Siding),
+                2 => m.rooms[0].flat_ceiling = false,
+                _ => {}
+            }
+            cache.update(&m);
+            assert!(
+                *cache.scene() == Scene3d { horizon: cache.scene().horizon.clone(), ..Scene3d::build(&m) },
+                "{:?} step {step}",
+                m.roofs[0].shape.style
+            );
+        }
+    }
+    assert_eq!(all[0].roofs[0].id, ArchId(0));
+}

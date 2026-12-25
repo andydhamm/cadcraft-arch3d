@@ -262,6 +262,10 @@ impl ArchModel {
                 messages.push(format!("{}: pitch run {} must be positive", id, r.pitch_run));
             }
 
+            if let Err(e) = r.shape.check() {
+                messages.push(format!("{}: {e}", id));
+            }
+
             if r.planes.len() > MAX_ROOF_PLANES {
                 messages.push(format!("{}: {} planes, max {MAX_ROOF_PLANES}", id, r.planes.len()));
             }
@@ -273,6 +277,9 @@ impl ArchModel {
             for (i, p) in r.planes.iter().enumerate() {
                 if !p.slope.is_finite() || !p.projected_area.is_finite() || !p.thickness.is_finite() || !p.overhang.is_finite() {
                     messages.push(format!("{}: plane {} has non-finite value", id, i));
+                }
+                if p.profile.as_ref().is_some_and(|f| !f.is_valid()) {
+                    messages.push(format!("{}: plane {} has an unusable profile", id, i));
                 }
             }
 

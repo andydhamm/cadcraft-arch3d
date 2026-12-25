@@ -266,7 +266,11 @@ fn wall_row(d: &Drawing, w: &cadcraft_doc::arch::Wall, ring: Option<&Vec<Vec2>>,
     obj.insert("kind".to_string(), json!(w.wall_type.to_string()));
     obj.insert("level".to_string(), json!(w.base_level));
     if detail {
-        let roof = if w.roof_directive == cadcraft_doc::arch::RoofDirective::Gable { "gable" } else { "hip" };
+        use cadcraft_doc::arch::RoofDirective as Ends;
+        let roof = match w.roof_directive {
+            Ends::Auto | Ends::Valley => "hip",
+            other => other.key(),
+        };
         obj.insert("roof".to_string(), json!(roof));
         obj.insert("topLevel".to_string(), w.top_level.map(|idx| json!(idx)).unwrap_or(Value::Null));
         insert_wall_heights(&d.arch, w, &mut obj);
@@ -480,6 +484,7 @@ fn roof_row(r: &Roof) -> Value {
     obj.insert("manual".to_string(), json!(r.manual));
     obj.insert("handEdited".to_string(), json!(r.hand_edited));
     obj.insert("projectedArea".to_string(), json!(r.projected_area()));
+    super::roofstyle::shape_rows(&r.shape, &mut obj);
 
     let mut planes_json = Vec::new();
     for (idx, plane) in r.planes.iter().enumerate() {
@@ -497,6 +502,13 @@ fn roof_row(r: &Roof) -> Value {
         p_obj.insert("baseEdge".to_string(), json!(plane.base_edge));
         p_obj.insert("fasciaDepth".to_string(), json!(plane.fascia_depth));
         p_obj.insert("soffitDepth".to_string(), json!(plane.soffit_depth));
+        p_obj.insert("eaveZ".to_string(), json!(plane.eave_z));
+        if plane.part != Default::default() {
+            p_obj.insert("part".to_string(), json!(plane.part));
+        }
+        if let Some(profile) = &plane.profile {
+            p_obj.insert("profile".to_string(), json!(profile.points));
+        }
 
         planes_json.push(Value::Object(p_obj));
     }
@@ -707,6 +719,7 @@ fn roof_edge_kind_key(k: RoofEdgeKind) -> &'static str {
         RoofEdgeKind::Valley => "valley",
         RoofEdgeKind::Eave => "eave",
         RoofEdgeKind::GableEnd => "gableEnd",
+        RoofEdgeKind::Knee => "knee",
     }
 }
 

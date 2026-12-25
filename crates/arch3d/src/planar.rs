@@ -85,6 +85,9 @@ impl Piece {
 /// [`crate::roof::underside_z`]`(plane, plane.eave_z, p)` at every `p`. `None` when a number is
 /// not finite or the base edge has no length.
 pub fn underside_plane(plane: &RoofPlane) -> Option<PlaneZ> {
+    if plane.profile.is_some() {
+        return None;
+    }
     let [x0, y0, x1, y1] = plane.base_edge;
     let (dx, dy) = (x1 - x0, y1 - y0);
     let len_sq = dx * dx + dy * dy;

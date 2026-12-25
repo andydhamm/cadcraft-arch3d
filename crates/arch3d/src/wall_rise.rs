@@ -70,10 +70,8 @@ pub(crate) fn rise_input(model: &ArchModel, wall: &Wall, shape: Option<&WallShap
         return None;
     }
 
-    let planes: Vec<(Vec<Vec2>, PlaneZ)> = model
-        .roofs
+    let planes: Vec<(Vec<Vec2>, PlaneZ)> = cadcraft_arch::roof_parts::ceiling_roofs(model, wall.base_level)
         .iter()
-        .filter(|roof| roof.level == wall.base_level)
         .flat_map(|roof| {
             roof.planes.iter().filter_map(|plane| {
                 let ring = plane.ring.clone();
