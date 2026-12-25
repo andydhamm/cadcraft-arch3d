@@ -14,7 +14,8 @@ use cadcraft_arch::paint::{Scope, effective_material, finish_fits, select, selec
 use cadcraft_arch::room::{room_at, wall_on_level};
 use cadcraft_doc::ArchModel;
 use cadcraft_doc::arch::{
-    ArchId, CabinetPart, Finish, FrontStyle, ImageFile, ImageRgba, MaterialRef, MaterialSpec, Paint, Side, Surface, SymbolMesh, furnishing_label,
+    ArchId, CabinetPart, Finish, FrontStyle, ImageFile, ImageRgba, MAX_IMAGE_FILES_BYTES, MaterialRef, MaterialSpec, Paint, Side, Surface,
+    SymbolMesh, furnishing_label,
 };
 use serde_json::{Map, Value, json};
 
@@ -207,7 +208,6 @@ fn run_material(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(CMD, format!("{} does not fit {}", f.name(), sf.key())));
     }
     let material_key = res.material.key();
-    let image_files = s.doc()?.arch.image_files_with(res.files).map_err(|e| bad(CMD, e))?;
     let d = s.doc_mut()?;
     let mut uses_image = false;
     for sf in &chosen {
@@ -227,7 +227,7 @@ fn run_material(s: &mut Session, p: &Value) -> Result<Value> {
         }
     }
     if uses_image {
-        d.arch.image_files = image_files;
+        d.arch.image_files.extend(res.files);
         if let Some((id, spec)) = res.spec {
             // The texture key the spec names holds the same image the item loaded.
             if let (Some(key), Some((_, img))) = (&spec.texture, &res.image) {
@@ -242,11 +242,16 @@ fn run_material(s: &mut Session, p: &Value) -> Result<Value> {
             d.arch.images.insert(id, img);
         }
     }
+    let note = d.arch.fit_images(MAX_IMAGE_FILES_BYTES);
     d.touch_arch();
     let mut painted: Vec<String> = chosen.iter().map(Surface::key).collect();
     painted.sort();
     painted.dedup();
-    Ok(json!({ "painted": painted, "material": material_key }))
+    let mut out = json!({ "painted": painted, "material": material_key });
+    if let Some(note) = note {
+        out["note"] = json!(note);
+    }
+    Ok(out)
 }
 
 // ---- paint.object ----

@@ -21,6 +21,7 @@ pub mod foundation;
 pub mod framing;
 pub mod furnishing;
 pub mod hardware;
+mod image_budget;
 pub mod image_file;
 pub mod levels;
 pub mod light;
@@ -48,6 +49,7 @@ pub use foundation::*;
 pub use framing::*;
 pub use furnishing::*;
 pub use hardware::*;
+pub use image_budget::*;
 pub use image_file::*;
 pub use levels::*;
 pub use light::*;
@@ -2922,39 +2924,6 @@ impl ArchModel {
         }
         self.sheet_images.insert(path.to_string(), png);
         true
-    }
-
-    /// The drawing's image files with `files` added by key. When it would hold more than [`MAX_IMAGE_FILES_BYTES`] the files
-    /// of materials nothing shows are dropped first; `Err` when that is not enough.
-    pub fn image_files_with(&self, files: Vec<(String, ImageFile)>) -> Result<std::collections::BTreeMap<String, ImageFile>, String> {
-        let mut next = self.image_files.clone();
-        let new: std::collections::BTreeSet<String> = files.iter().map(|(k, _)| k.clone()).collect();
-        next.extend(files);
-        let held = |files: &std::collections::BTreeMap<String, ImageFile>| files.values().map(|f| f.bytes().len()).sum::<usize>();
-        if held(&next) > MAX_IMAGE_FILES_BYTES {
-            let shown = self.shown_materials();
-            let used: std::collections::BTreeSet<&str> =
-                self.materials.iter().filter(|(id, _)| shown.contains(id.as_str())).flat_map(|(_, m)| m.image_keys()).collect();
-            next.retain(|key, _| new.contains(key) || used.contains(key.as_str()));
-        }
-        if held(&next) > MAX_IMAGE_FILES_BYTES {
-            let (held, most) = (held(&next) >> 20, MAX_IMAGE_FILES_BYTES >> 20);
-            return Err(format!("the drawing's material images would take {held} MiB, more than the {most} MiB it keeps"));
-        }
-        Ok(next)
-    }
-
-    /// The names of the materials the paints and the objects with a material of their own show.
-    fn shown_materials(&self) -> std::collections::BTreeSet<&str> {
-        let painted = self.paints.values().filter_map(|p| match &p.material {
-            Some(MaterialRef::Item(id)) => Some(id.as_str()),
-            _ => None,
-        });
-        let own = (self.posts.iter().map(|p| &p.material))
-            .chain(self.beams.iter().map(|b| &b.material))
-            .chain(self.soffits.iter().map(|s| &s.material))
-            .chain(self.openings.iter().map(|o| &o.material));
-        painted.chain(own.filter_map(|m| m.as_deref())).collect()
     }
 
     /// Keep only the HDR backdrop images still referenced by the current scene while enforcing

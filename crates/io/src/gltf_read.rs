@@ -16,7 +16,7 @@ const MAX_NODE_VISITS: usize = 100_000;
 const TEXTURE_SIDE: u32 = 256;
 /// Longest side of an image kept as a file.
 const FILE_SIDE: u32 = 1024;
-/// Most bytes one symbol's image files take; the images past them are left out.
+/// Most bytes one symbol's image files take; the images past them are made smaller.
 const MAX_FILES_BYTES: usize = 16 << 20;
 
 const CHUNK_JSON: u32 = 0x4E4F_534A;
@@ -450,7 +450,9 @@ impl<'a> Reader<'a> {
             None => crate::image_read::image_file(b, FILE_SIDE).ok(),
         });
         let held: usize = self.files.iter().map(|f| f.bytes().len()).sum();
-        let kept = file.filter(|f| held + f.bytes().len() <= MAX_FILES_BYTES).and_then(|f| {
+        let fits = |f: &ImageFile| held + f.bytes().len() <= MAX_FILES_BYTES;
+        let small = |f: ImageFile| if fits(&f) { Some(f) } else { [512, 256, 128, 64].iter().find_map(|s| f.reduced(*s).filter(fits)) };
+        let kept = file.and_then(small).and_then(|f| {
             self.files.push(f);
             u32::try_from(self.files.len() - 1).ok()
         });

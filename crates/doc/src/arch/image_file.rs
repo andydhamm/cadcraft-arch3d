@@ -12,9 +12,6 @@ use std::sync::Arc;
 pub const MAX_IMAGE_FILE_SIDE: u32 = 4096;
 /// Largest stored picture file (bytes).
 pub const MAX_IMAGE_FILE_BYTES: usize = 16 << 20;
-/// The most picture files a drawing keeps, all together (bytes): with the text they are written as,
-/// the architectural record stays well under the size a reader takes.
-pub const MAX_IMAGE_FILES_BYTES: usize = 64 << 20;
 
 /// A PNG or JPEG file with what can be known about it without decoding it. Clones share the bytes.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -28,6 +25,8 @@ pub struct ImageFile {
     /// Many pixels are partly transparent, as on a sheer curtain and not as on the rim of a leaf.
     pub sheer: bool,
     bytes: Arc<[u8]>,
+    /// Tells the file apart from any other ([`stamp_of`]).
+    stamp: u64,
 }
 
 impl ImageFile {
@@ -43,6 +42,7 @@ impl ImageFile {
             holes: image.rgba.chunks_exact(4).any(|p| p.get(3).is_some_and(|a| *a < 128)),
             sheer: image.rgba.chunks_exact(4).filter(|p| p.get(3).is_some_and(|a| (13..=242).contains(a))).count() > image.rgba.len() / 4 / 20,
             bytes: bytes.into(),
+            stamp: stamp_of(bytes),
         })
     }
 
@@ -61,6 +61,21 @@ impl ImageFile {
         let picture = Image::from_raw(image.width, image.height, layout, SampleType::U8, data).map_err(|e| e.to_string())?;
         let options = EncodeOptions { jpeg_quality: 94, jpeg_chroma_subsampling: false, ..Default::default() };
         ImageFile::new(&craft_image_codecs::encode(&picture, format, &options).map_err(|e| e.to_string())?)
+    }
+
+    /// The picture halved until neither side is longer than `side`, written again; `None` when it
+    /// cannot be read, already fits, or would not take fewer bytes.
+    pub fn reduced(&self, side: u32) -> Option<ImageFile> {
+        let mut image = self.decode()?;
+        while image.width.max(image.height) > side.max(1) {
+            image = halved(&image);
+        }
+        ImageFile::of(&image).ok().filter(|f| f.size != self.size && f.bytes().len() < self.bytes().len())
+    }
+
+    /// A number no other file has, for a cache of what is made from this one.
+    pub fn stamp(&self) -> u64 {
+        self.stamp
     }
 
     /// The file.
@@ -105,6 +120,36 @@ fn decode(bytes: &[u8]) -> Result<ImageRgba, String> {
     if rgba.is_valid() { Ok(rgba) } else { Err("the picture has no pixels".into()) }
 }
 
+/// `image` at half its size: the mean of each 2 x 2 block, its colour weighted by alpha.
+fn halved(image: &ImageRgba) -> ImageRgba {
+    let (w, h) = (image.width as usize, image.height as usize);
+    let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
+    let mut rgba = Vec::with_capacity(nw * nh * 4);
+    for i in 0..nw * nh {
+        let (x, y) = (i % nw * 2, i / nw * 2);
+        let mut sum = [0u32; 4];
+        for (x, y) in [(x, y), (x + 1, y), (x, y + 1), (x + 1, y + 1)] {
+            let at = (y.min(h - 1) * w + x.min(w - 1)) * 4;
+            if let Some([r, g, b, a]) = image.rgba.get(at..at + 4) {
+                let a = u32::from(*a);
+                sum = [sum[0] + u32::from(*r) * a, sum[1] + u32::from(*g) * a, sum[2] + u32::from(*b) * a, sum[3] + a];
+            }
+        }
+        let alpha = sum[3].max(1);
+        rgba.extend(
+            [(sum[0] + alpha / 2) / alpha, (sum[1] + alpha / 2) / alpha, (sum[2] + alpha / 2) / alpha, (sum[3] + 2) / 4].map(|v| v.min(255) as u8),
+        );
+    }
+    ImageRgba::new(nw as u32, nh as u32, rgba)
+}
+
+fn stamp_of(bytes: &[u8]) -> u64 {
+    use std::hash::{DefaultHasher, Hasher};
+    let mut hash = DefaultHasher::new();
+    hash.write(bytes);
+    hash.finish()
+}
+
 /// How the drawing writes a file: its bytes as base64 text.
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -130,7 +175,8 @@ impl<'de> Deserialize<'de> for ImageFile {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let s = Stored::deserialize(deserializer)?;
         let bytes = craft_mime::base64::STANDARD.decode(s.file.as_bytes()).unwrap_or_default();
-        Ok(ImageFile { size: s.size, mean: s.mean, holes: s.holes, sheer: s.sheer, bytes: bytes.into(), ..Default::default() })
+        let stamp = stamp_of(&bytes);
+        Ok(ImageFile { stamp, size: s.size, mean: s.mean, holes: s.holes, sheer: s.sheer, bytes: bytes.into(), ..Default::default() })
     }
 }
 

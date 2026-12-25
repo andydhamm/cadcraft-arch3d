@@ -168,3 +168,84 @@ fn only_a_mask_cuts_and_at_its_own_cutoff() {
     assert!(!cut(102, Some(0.2)) && cut(204, Some(0.9)));
     assert!(!read(102, "OPAQUE", None).0);
 }
+
+/// Ten furnishings with 18 MB of pictures each, and pictures nothing shows.
+#[test]
+fn a_house_full_of_scanned_props_reopens() {
+    use cadcraft_doc::arch::{ArchModel, Furnishing, MaterialRef, Paint, SymbolMesh, SymbolPart, Wall};
+    use cadcraft_geom::Vec2;
+    let mut seed = 7u32;
+    let noise: Vec<u8> = (0..1536 * 1536 * 4)
+        .map(|i| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            if i % 4 == 3 { 255 } else { (seed >> 24) as u8 }
+        })
+        .collect();
+    let heavy = ImageFile::of(&ImageRgba::new(1536, 1536, noise)).unwrap();
+    let copies = (18 << 20) / heavy.bytes().len() + 1;
+    let mut d = cadcraft_doc::Drawing::blank_metric();
+    let mut m = ArchModel::default();
+    for (id, x) in [(0, 0.0), (1, 5.0)] {
+        m.walls.push(Wall { id: ArchId(id), start: Vec2::new(x, 0.0), end: Vec2::new(x, 4.0), thickness: 0.2, height: 2.4, ..Default::default() });
+    }
+    for i in 0..10u32 {
+        let key = format!("prop{i}");
+        let part = SymbolPart { positions: vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], indices: vec![0, 1, 2], ..Default::default() };
+        m.symbols
+            .insert(key.clone(), SymbolMesh { key: key.clone(), parts: vec![part], image_files: vec![heavy.clone(); copies], ..Default::default() });
+        for _ in 0..3 {
+            m.push_furnishing(Furnishing { symbol: key.clone(), size: [1.0; 3], ..Default::default() });
+        }
+    }
+    m.image_files.insert("unused".into(), sheer(9));
+    m.image_files.insert("unused:normal".into(), sheer(9));
+    m.image_files.insert("shown".into(), sheer(200));
+    m.paints.insert("wall/w0/left".into(), Paint { material: Some(MaterialRef::Item("shown".into())), ..Default::default() });
+    m.image_files.insert("shelf".into(), sheer(100));
+    m.push_opening(cadcraft_doc::arch::Opening { material: Some("item:shelf".into()), host: ArchId(0), ..Default::default() });
+    d.arch = m;
+    let bytes = cadcraft_io::write(&d, "house.dxf").unwrap();
+    let back = cadcraft_io::read(&bytes, "house.dxf").unwrap();
+    assert_eq!((back.arch.walls.len(), back.arch.furnishings.len()), (2, 30), "{} MiB: {:?}", bytes.len() >> 20, back.read_notes);
+    // Every prop keeps every picture, some smaller; what is painted stays as it was and the rest is gone.
+    for s in back.arch.symbols.values() {
+        assert!(s.image_files.len() == copies && s.image_files.iter().all(|f| f.is_valid() && f.size[0] >= 256));
+    }
+    assert!(back.arch.image_bytes() <= cadcraft_doc::arch::MAX_IMAGE_FILES_BYTES);
+    let (_, notes) = cadcraft_io::write_framed_noted(&d, "house.dxf", None).unwrap();
+    assert!(notes.iter().any(|n| n.contains("smaller")), "{notes:?}");
+    let kept: Vec<&str> = back.arch.image_files.keys().map(String::as_str).collect();
+    assert_eq!(kept, ["shelf", "shown"]);
+    assert_eq!(
+        back.arch.image_files,
+        d.arch.image_files.iter().filter(|(k, _)| kept.contains(&k.as_str())).map(|(k, f)| (k.clone(), f.clone())).collect()
+    );
+}
+
+/// The exported file shows a painted wall's picture as the views do: in glTF, v runs down.
+#[test]
+fn a_painted_wall_exports_its_picture_the_right_way_round() {
+    use cadcraft_doc::arch::{ArchModel, MaterialRef, Paint, Wall};
+    let mut m = ArchModel::default();
+    m.images.insert("m".into(), ImageRgba::new(2, 2, vec![200; 16]));
+    let end = cadcraft_geom::Vec2::new(4.0, 0.0);
+    m.walls.push(Wall { id: ArchId(0), end, thickness: 0.2, height: 2.0, ..Default::default() });
+    for side in ["left", "right"] {
+        m.paints.insert(format!("wall/w0/{side}"), Paint { material: Some(MaterialRef::Item("m".into())), ..Default::default() });
+    }
+    let symbol = cadcraft_io::gltf_read::read_glb(&cadcraft_io::glb::write(&Scene3d::build(&m))).unwrap();
+    let mut seen = 0;
+    for part in symbol.parts.iter().filter(|p| p.texture.is_some() || p.images.colour.is_some()) {
+        for t in part.indices.chunks_exact(3) {
+            let [p, q, r] = [0, 1, 2].map(|k| part.positions[t[k] as usize]);
+            let [a, b, c] = [0, 1, 2].map(|k| part.uvs[t[k] as usize]);
+            let (e1, e2) = ([q[0] - p[0], q[1] - p[1], q[2] - p[2]], [r[0] - p[0], r[1] - p[1], r[2] - p[2]]);
+            let (d1, d2) = ([b[0] - a[0], b[1] - a[1]], [c[0] - a[0], c[1] - a[1]]);
+            let det = d1[0] * d2[1] - d2[0] * d1[1];
+            let down = (e2[2] * d1[0] - e1[2] * d2[0]) / det;
+            assert!(det < 0.0 && down < -0.9, "det {det}, v goes {down} up");
+            seen += 1;
+        }
+    }
+    assert!(seen >= 4, "{seen} triangles");
+}

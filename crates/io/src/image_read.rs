@@ -55,14 +55,22 @@ pub fn image_size(bytes: &[u8]) -> Option<[u32; 2]> {
     reader.into_dimensions().ok().map(|(w, h)| [w, h])
 }
 
+/// A picture file of up to this many bytes is kept as it is.
+const KEEP_BYTES: usize = 768 << 10;
+
 /// A PNG or JPEG kept as a file whose longer side is at most `max_side`: the bytes as they are, or
-/// the picture reduced and written again.
+/// the picture reduced and written again. A large PNG is written as a JPEG when that is smaller.
 pub fn image_file(bytes: &[u8], max_side: u32) -> Result<ImageFile, String> {
     let fits = image_size(bytes).is_some_and(|s| s[0].max(s[1]) <= max_side);
-    if fits && let Ok(file) = ImageFile::new(bytes) {
-        return Ok(file);
+    let kept = if fits { ImageFile::new(bytes).ok() } else { None };
+    if let Some(file) = kept.as_ref().filter(|f| f.bytes().len() <= KEEP_BYTES || f.mime() == "image/jpeg") {
+        return Ok(file.clone());
     }
-    ImageFile::of(&read_image(bytes, max_side)?)
+    let written = ImageFile::of(&read_image(bytes, max_side)?);
+    match kept {
+        Some(file) if written.as_ref().map_or(true, |w| w.bytes().len() >= file.bytes().len()) => Ok(file),
+        _ => written,
+    }
 }
 
 /// `image` with every colour times its alpha (0..=1), and whether that changed anything.
