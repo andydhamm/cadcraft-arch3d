@@ -306,6 +306,7 @@ fn opening_ring(w: &cadcraft_doc::Wall, o: &cadcraft_doc::arch::Opening) -> Opti
     if !w.thickness.is_finite() || w.thickness <= 0.0 {
         return None;
     }
+    let w = &*w.straight_at(o.offset);
     let dir = w.end - w.start;
     if !dir.is_finite() {
         return None;

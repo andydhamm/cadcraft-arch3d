@@ -21,6 +21,12 @@ use std::time::Duration;
 /// The longest a single request of the player may take (a screenshot has its own 8 s deadline).
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 
+/// The most frames the player waits for a labelled widget to stand still.
+const STILL_FRAMES: usize = 240;
+
+/// How long the last caption stays after the replay ended.
+const CAPTION_LINGER: Duration = Duration::from_millis(1500);
+
 /// Where a replay stands, shared by the player thread and the window.
 #[derive(Clone, Debug, Default)]
 pub struct Status {
@@ -37,6 +43,12 @@ pub struct Status {
     /// Every step's result (`{"step", "result"}`), in order.
     pub results: Vec<Value>,
     pub stopped: bool,
+    /// The steps played before this replay and the count to show them out of, when it is one part of
+    /// a longer run ([`Options::part`]).
+    pub part: Option<(usize, usize)>,
+    /// When the replay ended: its caption stays for [`CAPTION_LINGER`], so one that follows at once
+    /// takes over without a blink.
+    pub ended: Option<std::time::Instant>,
 }
 
 impl Status {
@@ -69,11 +81,24 @@ pub struct Options {
     pub out: Option<PathBuf>,
     /// The window size the section was written for (the guide's 1600 × 900).
     pub size: [f32; 2],
+    /// For a replay that is one part of a longer run: the steps played before it, and the run's step
+    /// count. The caption counts through the whole run.
+    pub part: Option<(usize, usize)>,
+    /// The caption to show until a step brings its own: the last one of the part before.
+    pub say: Option<String>,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Self { pace: Duration::from_millis(600), frame: Duration::from_millis(250), setup: true, out: None, size: [1600.0, 900.0] }
+        Self {
+            pace: Duration::from_millis(600),
+            frame: Duration::from_millis(250),
+            setup: true,
+            out: None,
+            size: [1600.0, 900.0],
+            part: None,
+            say: None,
+        }
     }
 }
 
@@ -104,6 +129,8 @@ impl Replay {
             section: section.to_owned(),
             title: title.to_owned(),
             of: steps.len(),
+            part: options.part,
+            say: options.say.clone(),
             ..Status::default()
         }));
         let stop = Arc::new(AtomicBool::new(false));
@@ -116,7 +143,7 @@ impl Replay {
                 let finished = {
                     let mut s = status2.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                     s.running = false;
-                    s.say = None;
+                    s.ended = Some(std::time::Instant::now());
                     s.clone()
                 };
                 if let Some(out) = &options.out {
@@ -152,7 +179,9 @@ impl Replay {
     pub fn caption(&self) -> Option<(usize, usize, String, String)> {
         let s = self.status.lock().ok()?;
         let say = s.say.clone()?;
-        s.running.then(|| (s.step + 1, s.of, s.title.clone(), say))
+        let shown = s.running || s.ended.is_some_and(|t| t.elapsed() < CAPTION_LINGER);
+        let (before, of) = s.part.unwrap_or((0, s.of));
+        shown.then(|| (before + s.step + 1, of, s.title.clone(), say))
     }
 }
 
@@ -289,6 +318,15 @@ impl LiveDriver {
     fn inspect(&mut self) -> Value {
         self.request("ui.inspect", json!({}))
     }
+
+    /// Where the widgets labelled `label` are in the last frame.
+    fn label_rects(&mut self, label: &str) -> Vec<egui::Rect> {
+        let reply = self.request("ui.elements", json!({"label": label}));
+        reply["result"]
+            .as_array()
+            .map(|a| a.iter().filter(|e| e["source"] == "tree").filter_map(|e| crate::regions::rect_of(&e["rect"])).collect())
+            .unwrap_or_default()
+    }
 }
 
 /// An input event as a `ui.input` entry.
@@ -344,11 +382,19 @@ impl Driver for LiveDriver {
     }
 
     fn labelled(&mut self, label: &str) -> Vec<egui::Rect> {
-        let reply = self.request("ui.elements", json!({"label": label}));
-        reply["result"]
-            .as_array()
-            .map(|a| a.iter().filter(|e| e["source"] == "tree").filter_map(|e| crate::regions::rect_of(&e["rect"])).collect())
-            .unwrap_or_default()
+        // A panel glides on for a while after a turn of the wheel: a rectangle read meanwhile is not
+        // where the click lands. Read until two frames in a row agree.
+        let mut rects = self.label_rects(label);
+        for _ in 0..STILL_FRAMES {
+            self.request("ui.wait", json!({"frames": 1}));
+            let next = self.label_rects(label);
+            let still = next == rects;
+            rects = next;
+            if still {
+                break;
+            }
+        }
+        rects
     }
 
     fn render(&mut self) -> Result<image::RgbaImage, String> {
@@ -415,6 +461,10 @@ pub fn options_of(p: &Value) -> Result<Options, String> {
             v.as_u64().filter(|n| *n <= 60_000).map(Duration::from_millis).ok_or(format!("{k} must be a whole number of milliseconds up to 60000"))
         }
     };
+    let count = |k: &str| match p.get(k) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v.as_u64().and_then(|n| usize::try_from(n).ok()).map(Some).ok_or(format!("{k} must be a whole number")),
+    };
     let defaults = Options::default();
     let out = match p.get("out").and_then(Value::as_str) {
         Some(out) => {
@@ -431,6 +481,12 @@ pub fn options_of(p: &Value) -> Result<Options, String> {
         setup: p.get("setup").and_then(Value::as_bool).unwrap_or(true),
         out,
         size: defaults.size,
+        part: match (count("before")?, count("total")?) {
+            (Some(before), Some(total)) => Some((before, total)),
+            (None, None) => None,
+            _ => return Err("`before` and `total` go together".into()),
+        },
+        say: None,
     })
 }
 
@@ -461,9 +517,69 @@ pub fn paint_caption(ctx: &egui::Context, caption: Option<(usize, usize, String,
     painter.galley(rect.min + pad, galley, t.text);
 }
 
+/// Paints a pointer where a running replay's pointer is (its events never move the system's own),
+/// with a ring while the button is down. Paint only, as the caption is.
+pub fn paint_pointer(ctx: &egui::Context) {
+    let (at, down) = ctx.input(|i| (i.pointer.latest_pos(), i.pointer.any_down()));
+    let Some(at) = at else { return };
+    let t = crate::theme::Tokens::get();
+    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("cadcraft-replay-pointer")));
+    if down {
+        painter.circle(at, 14.0, t.accent.gamma_multiply(0.25), egui::Stroke::new(2.0, t.accent));
+    }
+    let tip = |x: f32, y: f32| at + egui::vec2(x, y);
+    let outline = [tip(0.0, 0.0), tip(0.0, 17.0), tip(4.0, 13.2), tip(7.0, 19.5), tip(9.6, 18.3), tip(6.8, 12.2), tip(12.0, 12.0)];
+    // The arrow filled in three convex parts, its outline over them.
+    for part in [vec![0, 1, 2, 5], vec![0, 5, 6], vec![2, 3, 4, 5]] {
+        painter.add(egui::Shape::convex_polygon(part.iter().map(|i: &usize| outline[*i]).collect(), egui::Color32::WHITE, egui::Stroke::NONE));
+    }
+    painter.add(egui::Shape::closed_line(outline.to_vec(), egui::Stroke::new(1.2, egui::Color32::BLACK)));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_part_of_a_longer_run_counts_through_it() {
+        let options = options_of(&json!({"before": 120, "total": 3600})).unwrap();
+        assert_eq!(options.part, Some((120, 3600)));
+        assert!(options_of(&json!({"before": 120})).is_err());
+        let status = Status { step: 4, of: 9, say: Some("Click.".into()), running: true, part: options.part, ..Status::default() };
+        let (_tx, rx) = std::sync::mpsc::channel();
+        let replay = Replay { status: Arc::new(Mutex::new(status)), stop: Arc::default(), rx, roots: None, thread: None };
+        assert_eq!(replay.caption().map(|c| (c.0, c.1)), Some((125, 3600)));
+        // Ended: the caption stays a moment, then goes.
+        lock(&replay.status).running = false;
+        assert!(replay.caption().is_none());
+        lock(&replay.status).ended = Some(std::time::Instant::now());
+        assert!(replay.caption().is_some());
+    }
+
+    /// A panel that still glides: the player's label lookup answers where it comes to rest.
+    #[test]
+    fn a_label_is_read_once_it_stands_still() {
+        let (tx, rx) = std::sync::mpsc::channel::<ControlRequest>();
+        let window = std::thread::spawn(move || {
+            let mut y = 100.0_f64;
+            while let Ok(req) = rx.recv() {
+                let answer = match req.method.as_str() {
+                    "ui.elements" => json!([{"source": "tree", "rect": [8.0, y, 40.0, 40.0]}]),
+                    _ => {
+                        y = (y + 30.0).min(376.0);
+                        Value::Null
+                    }
+                };
+                let _ = req.reply.send(json!({"ok": true, "result": answer}));
+            }
+        });
+        let status = Arc::new(Mutex::new(Status::default()));
+        let mut d = LiveDriver { tx, ctx: egui::Context::default(), frame: Duration::ZERO, status, pending: Vec::new() };
+        let rects = d.labelled("Roof Automatic");
+        assert_eq!(rects, vec![egui::Rect::from_min_size(egui::pos2(8.0, 376.0), egui::vec2(40.0, 40.0))]);
+        drop(d);
+        assert!(window.join().is_ok());
+    }
 
     #[test]
     fn every_event_the_player_sends_is_one_ui_input_takes() {

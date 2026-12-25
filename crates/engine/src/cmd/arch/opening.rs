@@ -248,14 +248,10 @@ impl Interactive for OpeningM {
                 };
                 let mut best: Option<(f64, ArchId)> = None;
                 for w in &d.arch.walls {
-                    let dir = w.end - w.start;
-                    let dir_len = dir.len();
-                    if dir_len < 1e-12 {
-                        continue;
-                    }
-                    let to_pt = pt - w.start;
-                    let cross = to_pt.x * dir.y - to_pt.y * dir.x;
-                    let perp_dist = cross.abs() / dir_len;
+                    // The distance to the wall itself, not to its line: another wall in the same
+                    // line may be nearer to it by rounding alone.
+                    let Some((_, across)) = w.path().map(|path| path.project(pt)) else { continue };
+                    let perp_dist = across.abs();
                     if perp_dist <= w.thickness / 2.0 + 1e-6 && project_to_wall(&d.arch, w.id, pt).is_some() {
                         let candidate = (perp_dist, w.id);
                         if best.map_or(true, |b| candidate.0 < b.0) {
@@ -275,6 +271,8 @@ impl Interactive for OpeningM {
             }
             Input::Cancel => Ok(Step::Cancel),
             Input::Enter if self.host.is_none() => Ok(Step::Continue),
+            // A clicked keyword is the same answer as its typed word.
+            Input::Keyword(k) => self.input(s, Input::Text(k)),
 
             // --- Stage 2: offset and params ---
             Input::Point(pt) if self.host.is_some() && self.num_target.is_none() => {
@@ -1307,6 +1305,37 @@ mod tests {
 
     fn click(s: &mut Session, x: f64, y: f64) {
         s.input(Input::Point(Vec2::new(x, y))).expect("click");
+    }
+
+    #[test]
+    fn a_click_picks_the_wall_under_it_not_another_in_its_line() {
+        let mut s = Session::new();
+        for x in [0.0, 10.0, 20.0] {
+            s.execute("wall", &json!({"points": [[x, 7.7], [x + 1.7, 7.7]]})).expect("wall");
+        }
+        for (i, x) in [10.85, 20.85, 0.85].into_iter().enumerate() {
+            s.start("window").expect("start");
+            click(&mut s, x, 7.7 + 1e-8);
+            click(&mut s, x, 7.7);
+            let o = s.doc().expect("doc").arch.openings.get(i).cloned().expect("a window");
+            assert_eq!(o.host.0, (x / 10.0) as u32);
+        }
+    }
+
+    #[test]
+    fn clicked_keywords_set_the_size_of_each_opening_tool() {
+        for id in ["door", "window", "garagedoor"] {
+            let mut s = session_with_wall();
+            s.start(id).expect("start");
+            click(&mut s, 5.0, 0.0);
+            for (key, value) in [("Width", "1.9"), ("Height", "1.5")] {
+                s.input(Input::Keyword(key.into())).expect("keyword");
+                s.input(Input::Text(value.into())).expect("value");
+            }
+            click(&mut s, 5.0, 0.0);
+            let o = s.doc().expect("doc").arch.openings.first().cloned().expect("an opening");
+            assert_eq!((o.width, o.height), (1.9, 1.5), "{id}");
+        }
     }
 
     #[test]

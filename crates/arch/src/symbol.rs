@@ -39,6 +39,8 @@ pub struct Symbol {
 const PI: f64 = std::f64::consts::PI;
 const MAX_POLYLINES: usize = 64;
 const MAX_POINTS: usize = 128;
+/// The same for an opening in a curved wall, whose lines follow the curve.
+const MAX_CURVED_POINTS: usize = 4096;
 
 /// How far a projecting window's glass line sits inside its panel's outer line, in metres.
 const GLASS_SET_IN: f64 = 0.02;
@@ -132,11 +134,29 @@ pub fn opening_symbol(model: &ArchModel, o: &Opening) -> Option<Symbol> {
         return None;
     }
 
+    let path = w.path()?;
     let base = w.start;
 
     let wp = |t: f64, off: f64| -> Option<Vec2> {
-        let p = base + dir * t + perp * off;
+        let p = if path.is_curved() { path.point(t, off) } else { base + dir * t + perp * off };
         if p.is_finite() { Some(p) } else { None }
+    };
+    // A line `off` from the centre line, following a curved wall.
+    let along = |t0: f64, t1: f64, off: f64| -> Option<Vec<Vec2>> {
+        if path.is_curved() {
+            let line = path.line(t0, t1, off);
+            return line.iter().all(|p| p.is_finite()).then_some(line);
+        }
+        Some(vec![wp(t0, off)?, wp(t1, off)?])
+    };
+    // The frame a leaf from `hinge` to `tip` swings in: the wall's own, or on a curved wall the
+    // one of the straight leaf between the two points. Also the leaf's length.
+    let leaf_frame = |hinge: Vec2, tip: Vec2, forward: bool, lw: f64| -> (Vec2, Vec2, f64) {
+        if !path.is_curved() {
+            return (dir, perp, lw);
+        }
+        let d = (tip - hinge).normalized() * if forward { 1.0 } else { -1.0 };
+        (d, d.perp(), hinge.dist(tip))
     };
 
     let mut polys: Vec<Vec<Vec2>> = Vec::new();
@@ -162,6 +182,7 @@ pub fn opening_symbol(model: &ArchModel, o: &Opening) -> Option<Symbol> {
                 };
                 let hinge_pt = wp(hinge_t, 0.0)?;
                 let leaf_tip = wp(closed_t, 0.0)?;
+                let (dir, perp, width) = leaf_frame(hinge_pt, leaf_tip, start_ang == 0.0, width);
                 polys.push(vec![hinge_pt, leaf_tip]);
                 let first = if start_ang == 0.0 { PI / 2.0 } else { -PI / 2.0 };
                 for sweep in [first, -first] {
@@ -181,7 +202,7 @@ pub fn opening_symbol(model: &ArchModel, o: &Opening) -> Option<Symbol> {
             } else if op == DoorOperation::Overhead {
                 for i in 0..4usize {
                     let off = (2.0 * i as f64 / 3.0 - 1.0) * half;
-                    polys.push(vec![wp(rough_start, off)?, wp(rough_end, off)?]);
+                    polys.push(along(rough_start, rough_end, off)?);
                 }
             } else if op == DoorOperation::Fixed {
                 if let (Some(a), Some(b)) = (wp(rough_start, -half), wp(rough_start, half)) {
@@ -194,21 +215,9 @@ pub fn opening_symbol(model: &ArchModel, o: &Opening) -> Option<Symbol> {
                 } else {
                     return None;
                 }
-                if let (Some(a), Some(b)) = (wp(rough_start, half), wp(rough_end, half)) {
-                    polys.push(vec![a, b]);
-                } else {
-                    return None;
-                }
-                if let (Some(a), Some(b)) = (wp(rough_start, -half), wp(rough_end, -half)) {
-                    polys.push(vec![a, b]);
-                } else {
-                    return None;
-                }
-                if let (Some(a), Some(b)) = (wp(finished_start, 0.0), wp(finished_end, 0.0)) {
-                    polys.push(vec![a, b]);
-                } else {
-                    return None;
-                }
+                polys.push(along(rough_start, rough_end, half)?);
+                polys.push(along(rough_start, rough_end, -half)?);
+                polys.push(along(finished_start, finished_end, 0.0)?);
             } else if op == DoorOperation::Sliding {
                 jambs(&mut polys)?;
                 // Leaves overlap and alternate between two tracks.
@@ -217,7 +226,7 @@ pub fn opening_symbol(model: &ArchModel, o: &Opening) -> Option<Symbol> {
                 for i in 0..leaves {
                     let start = if leaves == 1 { finished_start } else { finished_start + i as f64 * (width - ll) / (leaves as f64 - 1.0) };
                     let off = if i % 2 == 0 { -track } else { track };
-                    polys.push(vec![wp(start, off)?, wp(start + ll, off)?]);
+                    polys.push(along(start, start + ll, off)?);
                 }
             } else if op == DoorOperation::Pocket {
                 jambs(&mut polys)?;
@@ -227,7 +236,7 @@ pub fn opening_symbol(model: &ArchModel, o: &Opening) -> Option<Symbol> {
                     let into_end = if leaves == 1 { o.hinge == Hinge::Left } else { i % 2 == 1 };
                     let (a, b) = if into_end { (rough_end, rough_end + lw) } else { (rough_start - lw, rough_start) };
                     let off = if i % 2 == 0 { -track } else { track };
-                    polys.push(vec![wp(a, off)?, wp(b, off)?]);
+                    polys.push(along(a, b, off)?);
                 }
             } else if op == DoorOperation::Bifold {
                 jambs(&mut polys)?;
@@ -259,7 +268,9 @@ pub fn opening_symbol(model: &ArchModel, o: &Opening) -> Option<Symbol> {
                     let s0 = finished_start + i as f64 * lw;
                     let (hinge_t, tip_t, start_ang, hs) = if left { (s0, s0 + lw, 0.0, 1.0) } else { (s0 + lw, s0, PI, -1.0) };
                     let hinge_pt = wp(hinge_t, 0.0)?;
-                    polys.push(vec![hinge_pt, wp(tip_t, 0.0)?]);
+                    let tip = wp(tip_t, 0.0)?;
+                    let (dir, perp, lw) = leaf_frame(hinge_pt, tip, left, lw);
+                    polys.push(vec![hinge_pt, tip]);
                     let sides: &[f64] = if dual {
                         &[1.0, -1.0]
                     } else if o.swing == Swing::In {
@@ -284,16 +295,8 @@ pub fn opening_symbol(model: &ArchModel, o: &Opening) -> Option<Symbol> {
             } else {
                 return None;
             }
-            if let (Some(a), Some(b)) = (wp(rough_start, half), wp(rough_end, half)) {
-                polys.push(vec![a, b]);
-            } else {
-                return None;
-            }
-            if let (Some(a), Some(b)) = (wp(rough_start, -half), wp(rough_end, -half)) {
-                polys.push(vec![a, b]);
-            } else {
-                return None;
-            }
+            polys.push(along(rough_start, rough_end, half)?);
+            polys.push(along(rough_start, rough_end, -half)?);
             let (op, sashes) = match o.opening_type() {
                 OpeningType::Window(w) => (w.operation, w.sashes.clamp(1, 9) as usize),
                 _ => (WindowOperation::Fixed, 1),
@@ -311,13 +314,13 @@ pub fn opening_symbol(model: &ArchModel, o: &Opening) -> Option<Symbol> {
                 }
                 spans.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
                 for (s, e) in &spans {
-                    polys.push(vec![wp(*s, 0.0)?, wp(*e, 0.0)?]);
+                    polys.push(along(*s, *e, 0.0)?);
                 }
             } else {
                 // One centre glass line per sash; hinged sashes also get a mullion tick between them.
                 for i in 0..sashes {
                     let t0 = finished_start + i as f64 * sw;
-                    polys.push(vec![wp(t0, 0.0)?, wp(t0 + sw, 0.0)?]);
+                    polys.push(along(t0, t0 + sw, 0.0)?);
                 }
                 if matches!(op, WindowOperation::Casement | WindowOperation::Awning | WindowOperation::Hopper) {
                     for i in 1..sashes {
@@ -345,11 +348,7 @@ pub fn opening_symbol(model: &ArchModel, o: &Opening) -> Option<Symbol> {
             for i in 0..n {
                 let frac = if n == 1 { 0.0 } else { 2.0 * i as f64 / (n as f64 - 1.0) - 1.0 };
                 let off = frac * half;
-                if let (Some(a), Some(b)) = (wp(rough_start, off), wp(rough_end, off)) {
-                    polys.push(vec![a, b]);
-                } else {
-                    return None;
-                }
+                polys.push(along(rough_start, rough_end, off)?);
             }
         }
         // A niche does not go through the wall: no plan symbol (the poché notch draws it).
@@ -372,7 +371,7 @@ pub fn opening_symbol(model: &ArchModel, o: &Opening) -> Option<Symbol> {
         return None;
     }
     let total_pts: usize = polys.iter().map(|p| p.len()).sum();
-    if total_pts > MAX_POINTS {
+    if total_pts > if path.is_curved() { MAX_CURVED_POINTS } else { MAX_POINTS } {
         return None;
     }
     for poly in &polys {

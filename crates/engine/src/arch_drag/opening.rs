@@ -19,12 +19,16 @@ fn parse_id(id: &str) -> Option<ArchId> {
 /// The wall's unit direction and length, or `None` for a degenerate wall.
 fn wall_axis(w: &Wall) -> Option<(Vec2, f64)> {
     let len = w.start.dist(w.end);
+    if w.is_curved() {
+        return Some(((w.end - w.start).normalized(), w.length()));
+    }
     (len.is_finite() && len > 1e-12).then(|| ((w.end - w.start) / len, len))
 }
 
 /// The opening's plan rectangle at `offset` along its wall: width along the wall, the wall's
 /// thickness across.
 fn rectangle(w: &Wall, o: &Opening, offset: f64) -> Option<Vec<Vec2>> {
+    let w = &*w.straight_at(offset);
     let (dir, _) = wall_axis(w)?;
     let normal = Vec2::new(-dir.y, dir.x);
     let c = w.start + dir * offset;
@@ -39,6 +43,7 @@ pub(super) fn hit(d: &Drawing, level: usize, p: Vec2, aperture: f64) -> Option<D
         if w.base_level as usize != level {
             return None;
         }
+        let w = &*w.straight_at(o.offset);
         let (dir, _) = wall_axis(w)?;
         let rel = p - w.start;
         let u = rel.dot(dir) - o.offset;
@@ -73,8 +78,9 @@ pub(super) fn preview(d: &Drawing, target: &DragTarget, press: Vec2, pointer: Ve
     if d.layer(&o.layer).is_some_and(|l| l.locked) {
         return sentence(LOCKED, current);
     }
-    let along = (pointer - press).dot(dir);
-    let across = (pointer - w.start).cross(dir).abs();
+    let curve = w.path().filter(|c| c.is_curved());
+    let along = curve.as_ref().map_or((pointer - press).dot(dir), |c| c.project(pointer).0 - c.project(press).0);
+    let across = curve.as_ref().map_or((pointer - w.start).cross(dir).abs(), |c| c.project(pointer).1.abs());
     let slide = match slide_opening(&d.arch, id, o.offset, along, across) {
         Ok(s) => s,
         Err(SlideRefusal::OffTheWall) => return sentence("A door or window stays in its wall.", current),

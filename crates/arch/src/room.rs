@@ -305,7 +305,15 @@ pub fn detect_rooms_at_level(model: &ArchModel, level: u32) -> Vec<Room> {
     let mut arrangements: HashMap<usize, Option<cadcraft_geom::region::Arrangement>> = HashMap::new();
     let mut accepted: HashMap<usize, Vec<usize>> = HashMap::new();
 
+    // The faces are cut out by the wall rings themselves, so a seed inside one is in a wall's body.
+    let solids: Vec<(cadcraft_geom::Bounds2, &Vec<Vec2>)> =
+        soup.iter().filter(|r| r.len() >= 4 && r.first() == r.last()).map(|r| (cadcraft_geom::Bounds2::from_points(r.iter().copied()), r)).collect();
+    let in_a_wall = |p: Vec2| solids.iter().any(|(b, r)| b.contains(p) && cadcraft_geom::point_in_polygon(r, p));
+
     for (seed, ring_idx) in &seeds {
+        if in_a_wall(*seed) {
+            continue;
+        }
         let group_idx = groups.get(*ring_idx).copied().unwrap_or(0);
         let mut already_inside = false;
         if let Some(room_ids) = accepted.get(&group_idx) {
@@ -471,6 +479,25 @@ pub fn room_at(model: &ArchModel, level: u32, p: Vec2) -> Option<ArchId> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_diagonal_wall_is_not_a_room() {
+        // A 6 x 4 house cut corner to corner: two rooms, whichever way the walls run.
+        let mut m = ArchModel::default();
+        let v = Vec2::new;
+        for (a, b) in [
+            (v(0.0, 0.0), v(6.0, 0.0)),
+            (v(6.0, 0.0), v(6.0, 4.0)),
+            (v(6.0, 4.0), v(0.0, 4.0)),
+            (v(0.0, 4.0), v(0.0, 0.0)),
+            (v(1.0, 0.0), v(5.0, 4.0)),
+        ] {
+            m.push_wall(cadcraft_doc::Wall::new(a, b, 0.2));
+        }
+        let areas: Vec<f64> = detect_rooms_at_level(&m, 0).iter().map(|r| r.interior_area).collect();
+        assert_eq!(areas.len(), 2, "{areas:?}");
+        assert!(areas.iter().all(|a| *a > 8.0), "{areas:?}");
+    }
     use cadcraft_doc::{ArchId, JoinKind, Level, Wall};
     use cadcraft_geom::Vec2;
 

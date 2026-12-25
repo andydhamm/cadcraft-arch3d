@@ -648,24 +648,31 @@ pub(crate) fn inspect_casework(model: &ArchModel, p: &Value, out: &mut Map<Strin
 // ---------- interactive ----------
 
 /// Asks for the kind, then a point; places with the defaults at rotation 0 through the JSON form.
-/// The command parameters for a click at `pt` with the interactive tool: an item clicked near a
-/// wall's left face stands against that wall (`wall` + `offset`); anywhere else it is placed free
-/// at the click.
+/// The command parameters for a click at `pt` with the interactive tool: an item clicked near
+/// either face of an interior wall, or the inside of an exterior one, stands against that face;
+/// anywhere else it is placed free at the click.
 fn click_params(doc: &Drawing, fixture: bool, kind: &str, pt: Vec2) -> Value {
     let size = if fixture {
         FIXTURE_KINDS.iter().find(|(n, _)| *n == kind).map(|(_, k)| fixture_defaults(*k)).map(|f| (f.width, f.depth))
     } else {
         CABINET_KINDS.iter().find(|(n, _)| *n == kind).map(|(_, k)| cabinet_defaults(*k)).map(|c| (c.width, c.depth))
     };
-    let mut p = if let Some((width, depth)) = size
-        && let Some((id, t, length)) = clicked_wall(doc, pt, depth)
-        && length >= width
-    {
-        let offset = t.max(width / 2.0).min(length - width / 2.0);
-        json!({ "kind": kind, "wall": wall_label(id), "offset": offset })
-    } else {
-        json!({ "kind": kind, "at": [pt.x, pt.y], "rotation": 0.0 })
-    };
+    let against = size.and_then(|(width, depth)| {
+        let c = clicked_wall(doc, pt, depth).filter(|c| c.length >= width)?;
+        let offset = c.along.max(width / 2.0).min(c.length - width / 2.0);
+        if !c.right {
+            return Some(json!({ "kind": kind, "wall": wall_label(c.id), "offset": offset }));
+        }
+        // The command's `wall` + `offset` is the left face. The right face is that place mirrored
+        // in the centre line, facing the other way.
+        let w = doc.arch.wall(c.id)?;
+        let dir = wall_dir(w)?;
+        let (pos, rotation, level) = on_wall(&doc.arch, c.id, offset, width, depth).ok()?;
+        let across = (pos - w.start).dot(dir.perp());
+        let at = pos - dir.perp() * (2.0 * across);
+        Some(json!({ "kind": kind, "at": [at.x, at.y], "rotation": (rotation + 180.0).rem_euclid(360.0), "level": level }))
+    });
+    let mut p = against.unwrap_or_else(|| json!({ "kind": kind, "at": [pt.x, pt.y], "rotation": 0.0 }));
     // The casework goes on the level the plan shows (a wall it backs onto already carries it;
     // sending it here keeps a free placement on the shown level).
     if let Some(lv) = doc.arch.plan_level {
@@ -674,9 +681,19 @@ fn click_params(doc: &Drawing, fixture: bool, kind: &str, pt: Vec2) -> Value {
     p
 }
 
-/// The wall an item `depth` deep clicked at `pt` backs onto: the one whose left face is nearest
-/// among those with `pt` in front of them. Returns `(wall, distance along it, its length)`.
-fn clicked_wall(doc: &Drawing, pt: Vec2, depth: f64) -> Option<(ArchId, f64, f64)> {
+/// A wall face a click backs an item onto.
+struct ClickedWall {
+    id: ArchId,
+    /// Distance of the click along the wall from its start.
+    along: f64,
+    length: f64,
+    /// The face on the right of the wall's direction, not the left one.
+    right: bool,
+}
+
+/// The wall face an item `depth` deep clicked at `pt` backs onto: the nearest face with `pt` in
+/// front of it.
+fn clicked_wall(doc: &Drawing, pt: Vec2, depth: f64) -> Option<ClickedWall> {
     // Back onto a wall on the level the plan shows (fall back to the first level when none shown).
     let level = doc.arch.plan_level.unwrap_or(first_level(doc));
     doc.arch
@@ -686,14 +703,17 @@ fn clicked_wall(doc: &Drawing, pt: Vec2, depth: f64) -> Option<(ArchId, f64, f64
         .filter_map(|w| {
             let dir = wall_dir(w)?;
             let length = w.start.dist(w.end);
-            let t = (pt - w.start).dot(dir);
-            let from_face = (pt - w.start).dot(dir.perp()) - w.thickness / 2.0;
+            let along = (pt - w.start).dot(dir);
+            let side = (pt - w.start).dot(dir.perp());
+            // The right face of an exterior wall is outside the house: nothing backs onto it.
+            let from_face = if w.exterior { side } else { side.abs() } - w.thickness / 2.0;
             // A click on the wall face (from_face ~ 0) backs onto it.
             // We check if the click is within the wall's extent and within the snap depth.
-            ((0.0..=length).contains(&t) && (-0.05..=depth + 0.1).contains(&from_face)).then_some((from_face, w.id, t, length))
+            ((0.0..=length).contains(&along) && (-0.05..=depth + 0.1).contains(&from_face))
+                .then_some((from_face, ClickedWall { id: w.id, along, length, right: side < 0.0 }))
         })
         .min_by(|a, b| a.0.total_cmp(&b.0))
-        .map(|(_, id, t, length)| (id, t, length))
+        .map(|(_, c)| c)
 }
 
 struct CaseworkM {
@@ -800,6 +820,23 @@ mod tests {
 
     fn cabinets(s: &Session) -> Vec<Cabinet> {
         s.doc().map(|d| d.arch.cabinets.clone()).unwrap_or_default()
+    }
+
+    #[test]
+    fn a_click_backs_an_item_onto_either_face_of_a_wall() {
+        // The wall runs along +x, 0.2 thick: its left face is y = 0.1, its right face y = -0.1.
+        for (y, rotation) in [(0.3, 0.0), (-0.3, 180.0)] {
+            let mut s = session();
+            s.doc_mut().unwrap().arch.walls[0].exterior = false;
+            let p = click_params(s.doc().unwrap(), false, "base", Vec2::new(2.0, y));
+            run(&mut s, "cabinet", p).unwrap();
+            let c = cabinets(&s).remove(0);
+            let turned = (c.rotation - rotation).rem_euclid(360.0);
+            assert!(turned < 1e-6 || turned > 360.0 - 1e-6, "rotation {} on the side y = {y}", c.rotation);
+            assert!((c.position.x - 2.0).abs() < 1e-9);
+            // The position is the middle of the item's back edge.
+            assert!((c.position.y.abs() - 0.1).abs() < 1e-9 && c.position.y * y > 0.0, "at {:?}", c.position);
+        }
     }
 
     #[test]

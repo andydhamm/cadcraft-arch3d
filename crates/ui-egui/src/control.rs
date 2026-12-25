@@ -20,7 +20,7 @@
 //! - `ui.scroll {x, y, lines?|dy?}`: wheel at a point; `ui.input {events}`: raw events
 //! - `ui.wait {frames?, idle?}`: reply after the queued input and `frames` painted frames
 //! - `ui.key {key, cmd?, shift?, alt?}`, `ui.text {text}`: synthetic keyboard input
-//! - `ui.set {...UiState fields}`, `ui.resize {width, height}`
+//! - `ui.set {...UiState fields}`, `ui.resize {width?, height?, fullscreen?}`
 //! - `ui.screenshot {path?, inline?}`: PNG of the window (inline: `pngBase64` in the reply); `ui.render {path?, width?, height?, fit?, window?,
 //!   background?, plot_style?}`: headless render of the drawing (no window needed; fits the drawing
 //!   unless `fit` is false or a `window` is given; on the dark canvas unless `background` is
@@ -311,7 +311,11 @@ const METHODS: &[(&str, &str, &str)] = &[
     ("ui.key", "{key, cmd?, shift?, alt?}", "Synthetic key press."),
     ("ui.text", "{text}", "Synthetic text input."),
     ("ui.set", "UiState fields", "Change UI state: palettes, toolbars, command line, theme…"),
-    ("ui.resize", "{width, height}", "Resize the window."),
+    (
+        "ui.resize",
+        "{width?, height?, fullscreen?}",
+        "Resize the window, or take it in or out of full screen. A full-screen window keeps its size: the interface is zoomed to that many points instead.",
+    ),
     ("ui.focus", "", "Activate the native window."),
     (
         "ui.screenshot",
@@ -329,7 +333,7 @@ const METHODS: &[(&str, &str, &str)] = &[
     ),
     (
         "guide.play",
-        "{section | path | steps, pace_ms?, frame_ms?, out?, setup?}",
+        "{section | path | steps, pace_ms?, frame_ms?, out?, setup?, before?, total?}",
         "Replay a guide section in the window, step by step, with its captions.",
     ),
     ("guide.status", "", "Where the replay stands: step, ok, failed steps."),
@@ -412,6 +416,46 @@ fn layout_json(app: &CadApp) -> Value {
         })
         .unwrap_or_default();
     json!({"name": name, "sheet": sheet.map(|sh| sh.name.clone()), "views": views})
+}
+
+/// `ui.resize`: a size in points, full screen on or off, or both.
+fn resize_request(app: &mut CadApp, ctx: &egui::Context, p: &Value) -> Outcome {
+    let f = |k: &str| p.get(k).and_then(Value::as_f64);
+    let on = p.get("fullscreen").and_then(Value::as_bool);
+    let size = match (f("width"), f("height")) {
+        (Some(w), Some(h)) => Some(egui::vec2(w as f32, h as f32)),
+        (None, None) if on.is_some() => None,
+        _ => return err("missing width/height"),
+    };
+    if let Some(on) = on {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(on));
+        if let (false, Some(scale)) = (on, app.scale_before_fit) {
+            app.options.interface_scale = scale;
+            app.scale_before_fit = None;
+        }
+    }
+    if let Some(size) = size {
+        resize(app, ctx, size);
+    }
+    ok(Value::Null)
+}
+
+/// Gives the window `size` in points. A full-screen window has the screen's size, so there the
+/// interface scale is set so that the screen measures that many points (the larger scale that still
+/// fits): a guide section written for 1600 × 900 then lands on the same places on any 16:9 screen.
+/// The user's own scale is kept for when the window leaves full screen.
+fn resize(app: &mut CadApp, ctx: &egui::Context, size: egui::Vec2) {
+    if !ctx.input(|i| i.viewport().fullscreen.unwrap_or(false)) {
+        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
+        return;
+    }
+    let screen = ctx.content_rect().size() * ctx.zoom_factor();
+    let scale = (screen.x / size.x).min(screen.y / size.y);
+    if scale.is_finite() && scale > 0.0 {
+        app.scale_before_fit.get_or_insert(app.options.interface_scale);
+        app.options.interface_scale = scale.clamp(*crate::options::INTERFACE_SCALES.start(), *crate::options::INTERFACE_SCALES.end());
+        ctx.request_repaint();
+    }
 }
 
 /// Build the `ui.inspect` snapshot: UI state and theme, animations, focus, canvas/window rects, view, cursor, snap, session summary, close prompt and performance counters.
@@ -742,11 +786,7 @@ fn handle_request(app: &mut CadApp, ctx: &egui::Context, req: &ControlRequest) -
                 Err(e) => err(e),
             }
         }
-        "ui.resize" => {
-            let (Some(w), Some(h)) = (f("width"), f("height")) else { return err("missing width/height") };
-            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(w as f32, h as f32)));
-            ok(Value::Null)
-        }
+        "ui.resize" => resize_request(app, ctx, p),
         "ui.screenshot" => {
             // Agents in the window write only in their folders (`file_access`; nothing is checked
             // for `--control`).
@@ -855,7 +895,7 @@ fn guide(app: &mut CadApp, ctx: &egui::Context, req: &ControlRequest) -> Outcome
                 Ok(section) => section,
                 Err(e) => return err(e),
             };
-            let options = if scroll_to {
+            let mut options = if scroll_to {
                 live::Options { pace: std::time::Duration::ZERO, frame: std::time::Duration::from_millis(16), ..live::Options::default() }
             } else {
                 match live::options_of(p) {
@@ -863,6 +903,9 @@ fn guide(app: &mut CadApp, ctx: &egui::Context, req: &ControlRequest) -> Outcome
                     Err(e) => return err(e),
                 }
             };
+            if options.part.is_some() {
+                options.say = app.replay.as_ref().and_then(live::Replay::caption).map(|c| c.3);
+            }
             let n = steps.len();
             let reply = req.reply.clone();
             let done = move |status: &live::Status| {
@@ -1292,6 +1335,37 @@ mod tests {
         assert_eq!(l["sheet"], "Elev", "{l}");
         assert!(l["name"].is_string(), "{l}");
         assert_eq!(l["views"], json!(["v0"]), "{l}");
+    }
+
+    /// One frame of a window of `points`, `full` screen or not, that gets `params` as `ui.resize`.
+    fn resized(app: &mut CadApp, points: egui::Vec2, full: bool, params: Value) -> Vec<egui::ViewportCommand> {
+        let ctx = egui::Context::default();
+        let mut input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, points)), ..Default::default() };
+        input.viewports.entry(egui::ViewportId::ROOT).or_default().fullscreen = Some(full);
+        let mut out = ctx.run_ui(input, |ui| {
+            let (req, _rx) = ControlRequest::new("ui.resize", params.clone());
+            let ctx = ui.ctx().clone();
+            assert!(matches!(handle(app, &ctx, &req), Outcome::Done(r) if r["ok"] == true));
+        });
+        out.textures_delta.clear();
+        out.viewport_output.get(&egui::ViewportId::ROOT).map(|v| v.commands.clone()).unwrap_or_default()
+    }
+
+    #[test]
+    fn a_full_screen_window_is_scaled_to_the_asked_size() {
+        let mut app = CadApp::new(cadcraft_engine::Session::empty(), crate::Services::default());
+        app.options.interface_scale = 1.25;
+        let size = json!({"width": 1600, "height": 900});
+        let commands = resized(&mut app, egui::vec2(2560.0, 1440.0), true, size.clone());
+        assert!((app.options.interface_scale - 1.6).abs() < 1e-4, "scale {}", app.options.interface_scale);
+        assert!(!commands.iter().any(|c| matches!(c, egui::ViewportCommand::InnerSize(_))), "{commands:?}");
+        // Out of full screen, the user's scale is back.
+        let commands = resized(&mut app, egui::vec2(1600.0, 900.0), true, json!({"fullscreen": false}));
+        assert!(commands.contains(&egui::ViewportCommand::Fullscreen(false)), "{commands:?}");
+        assert_eq!(app.options.interface_scale, 1.25);
+        let commands = resized(&mut app, egui::vec2(2560.0, 1440.0), false, size);
+        assert!(commands.contains(&egui::ViewportCommand::InnerSize(egui::vec2(1600.0, 900.0))), "{commands:?}");
+        assert_eq!(app.options.interface_scale, 1.25);
     }
 
     #[test]

@@ -87,6 +87,7 @@ pub fn arch_snap(d: &Drawing, cursor: Vec2, aperture: f64, osmode: u32) -> Optio
             let Some(wl) = walls.iter().find(|w| w.id == op.host) else {
                 continue;
             };
+            let wl = &*wl.straight_at(op.offset);
             let start = wl.start;
             let Some(dir) = wall_dir(wl) else {
                 continue;

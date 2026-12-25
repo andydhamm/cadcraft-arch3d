@@ -83,6 +83,9 @@ pub fn project_to_wall(model: &ArchModel, host: ArchId, p: Vec2) -> Option<f64> 
     if !wall.start.is_finite() || !wall.end.is_finite() {
         return None;
     }
+    if wall.is_curved() {
+        return wall.path().map(|path| path.project(p).0);
+    }
     let len = wall.start.dist(wall.end);
     if !len.is_finite() || len < 1e-12 {
         return None;
@@ -138,7 +141,7 @@ pub fn validate_placement(
     let wall = model.wall(host).ok_or_else(|| PlacementError(format!("host wall {host} not found"))).and_then(|w| {
         if w.start.is_finite() && w.end.is_finite() { Ok(w) } else { Err(PlacementError("host wall has non-finite endpoints".into())) }
     })?;
-    let len = wall.start.dist(wall.end);
+    let len = wall.length();
     if !len.is_finite() || len < 1e-12 {
         return Err(PlacementError("host wall has zero or non-finite length".into()));
     }
@@ -247,7 +250,7 @@ pub fn place_opening(model: &ArchModel, mut o: Opening, fit: bool) -> Result<Ope
         }
         Err(e) if fit => {
             let wall = model.wall(o.host).ok_or_else(|| PlacementError("host wall not found".into()))?;
-            let len = wall.start.dist(wall.end);
+            let len = wall.length();
             if !len.is_finite() || len < 1e-12 {
                 return Err(PlacementError("host wall has zero or non-finite length".into()));
             }

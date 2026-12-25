@@ -50,6 +50,15 @@ fn is_eave_wall(model: &ArchModel, w: &Wall, level: u32) -> bool {
 
 /// The footprint ring of `level`; with `eaves` only walls that carry the level's roof count.
 fn footprint_of(model: &ArchModel, level: u32, eaves: bool) -> Option<Footprint> {
+    // A curved wall goes round the footprint as its facets, all of them that wall's edges.
+    if crate::flat::has_curves(model) {
+        let flat = crate::flat::flatten(model);
+        let mut fp = footprint_of(&flat.model, level, eaves)?;
+        for e in &mut fp.edges {
+            e.wall = flat.wall_of(e.wall);
+        }
+        return Some(fp);
+    }
     let on = |w: &Wall| if eaves { is_eave_wall(model, w, level) } else { crate::room::wall_on_level(model, w, level) };
     // 1. Exterior, non-divider walls on the level.
     let mut candidates: Vec<&Wall> =
@@ -132,7 +141,9 @@ fn footprint_of(model: &ArchModel, level: u32, eaves: bool) -> Option<Footprint>
     };
     let mut pruned = model.clone();
     pruned.walls.retain(|w| {
-        on(w) && !covered_ids.contains(&w.id) && (!candidates.iter().any(|c| c.id == w.id) || live.iter().any(|e| e.wall == w.id) || along_another(w))
+        // Only the outside walls shape the outline: an inside wall that ends on one of its corners
+        // would bend the joins there.
+        candidates.iter().any(|c| c.id == w.id) && (live.iter().any(|e| e.wall == w.id) || along_another(w))
     });
     let shapes = crate::join::solve_joins(&pruned);
 
@@ -697,30 +708,22 @@ pub struct RoofGeom {
     pub eave_z: Vec<f64>,
 }
 
-/// Build the roof geometry for `level` from `model` and the seed `roof`.
-///
-/// A positive `roof.overhang` outsets the outer footprint before building the
-/// skeleton, so the planes cover the eave line plus the overhang; each plane is
-/// still attributed to the wall it sits over.
-///
-/// Returns [`RoofError::NoWalls`] when there are no exterior walls on the level,
-/// [`RoofError::BadFootprint`] when the footprint cannot be built,
-/// [`RoofError::Skeleton`] when the skeleton fails its build or invariant checks, and
-/// [`RoofError::Degenerate`] when a node is non-finite.
-pub fn roof_geometry(model: &ArchModel, level: u32, roof: &Roof) -> Result<RoofGeom, RoofError> {
-    if !roof.pitch_rise.is_finite() || !roof.pitch_run.is_finite() || !roof.overhang.is_finite() || !roof.thickness.is_finite() {
-        return Err(RoofError::Degenerate);
-    }
-    let fp = match footprint_of(model, level, true) {
-        Some(fp) => fp,
-        None => {
-            if !model.walls.iter().any(|w| w.exterior && is_eave_wall(model, w, level)) {
-                return Err(RoofError::NoWalls);
-            }
-            return Err(RoofError::BadFootprint);
-        }
-    };
-    let fp = match outset_footprint(&fp, roof.overhang.max(0.0)) {
+/// The grids (metres) an outline whose skeleton fails is tried on, finest first.
+const SNAP_GRIDS: [f64; 3] = [1e-5, 1e-4, 1e-3];
+
+/// `fp` with its points on a grid, and edges that are in line on it joined.
+fn snapped(fp: &Footprint, grid: f64) -> Footprint {
+    let on = |p: Vec2| Vec2::new((p.x / grid).round() * grid, (p.y / grid).round() * grid);
+    let mut edges: Vec<FootprintEdge> = fp.edges.iter().map(|e| FootprintEdge { wall: e.wall, a: on(e.a), b: on(e.b) }).collect();
+    edges.retain(|e| e.a.dist(e.b) > grid);
+    let origin = ring_origin(&edges);
+    merge_straight(&mut edges, origin);
+    Footprint { outer: edges.iter().map(|e| e.a).collect(), edges }
+}
+
+/// The overhung outline of `fp`, its slopes and its skeleton.
+fn skeleton_of(model: &ArchModel, level: u32, roof: &Roof, fp: &Footprint) -> Result<(Footprint, Vec<f64>, cadcraft_geom::Skeleton), RoofError> {
+    let fp = match outset_footprint(fp, roof.overhang.max(0.0)) {
         Ok(fp) => fp,
         Err(e) => return Err(e),
     };
@@ -744,6 +747,44 @@ pub fn roof_geometry(model: &ArchModel, level: u32, roof: &Roof) -> Result<RoofG
     if !cadcraft_geom::check(&skel, 1e-9).is_empty() {
         return Err(RoofError::Skeleton);
     }
+
+    Ok((fp, slopes, skel))
+}
+
+/// Build the roof geometry for `level` from `model` and the seed `roof`.
+///
+/// A positive `roof.overhang` outsets the outer footprint before building the
+/// skeleton, so the planes cover the eave line plus the overhang; each plane is
+/// still attributed to the wall it sits over.
+///
+/// Returns [`RoofError::NoWalls`] when there are no exterior walls on the level,
+/// [`RoofError::BadFootprint`] when the footprint cannot be built,
+/// [`RoofError::Skeleton`] when the skeleton fails its build or invariant checks, and
+/// [`RoofError::Degenerate`] when a node is non-finite.
+pub fn roof_geometry(model: &ArchModel, level: u32, roof: &Roof) -> Result<RoofGeom, RoofError> {
+    if !roof.pitch_rise.is_finite() || !roof.pitch_run.is_finite() || !roof.overhang.is_finite() || !roof.thickness.is_finite() {
+        return Err(RoofError::Degenerate);
+    }
+    let fp = match footprint_of(model, level, true) {
+        Some(fp) => fp,
+        None => {
+            if !model.walls.iter().any(|w| w.exterior && is_eave_wall(model, w, level)) {
+                return Err(RoofError::NoWalls);
+            }
+            return Err(RoofError::BadFootprint);
+        }
+    };
+    // Points clicked on screen carry noise far below a micron, which leaves walls that should be
+    // in line or parallel a hair off: the skeleton of such an outline can fail its checks. The
+    // outline is then taken on a grid too fine to see.
+    let mut attempt = skeleton_of(model, level, roof, &fp);
+    for grid in SNAP_GRIDS {
+        if !matches!(attempt, Err(RoofError::Skeleton)) {
+            break;
+        }
+        attempt = skeleton_of(model, level, roof, &snapped(&fp, grid));
+    }
+    let (fp, slopes, skel) = attempt?;
 
     for node in &skel.nodes {
         if !node.pos.is_finite() || !node.time.is_finite() {
@@ -883,6 +924,93 @@ pub fn projected_area_sum(roof: &Roof) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_large_house_drawn_by_mouse_is_roofed() {
+        // A 42 x 39 m house with four curved bays; each corner is a fraction of a micron off, as
+        // clicked points are.
+        let ring = [
+            (1.15, 7.3),
+            (3.25, 7.3),
+            (7.1, 7.3),
+            (13.05, 7.3),
+            (13.05, 7.7),
+            (14.75, 7.7),
+            (14.75, 6.6),
+            (18.15, 6.6),
+            (18.15, 7.7),
+            (19.9, 7.7),
+            (19.9, 7.3),
+            (24.55, 7.3),
+            (24.55, 9.55),
+            (25.35, 9.55),
+            (25.35, 11.5),
+            (24.55, 11.5),
+            (24.55, 17.0),
+            (25.45, 18.05),
+            (41.85, 18.05),
+            (41.85, 44.45),
+            (38.5, 44.45),
+            (38.5, 45.35),
+            (36.6, 45.35),
+            (36.6, 44.45),
+            (28.75, 44.45),
+            (28.75, 39.75),
+            (24.9, 39.75),
+            (24.9, 29.75),
+            (23.85, 28.75),
+            (21.25, 23.5),
+            (19.8, 22.1),
+            (18.6, 22.1),
+            (14.4, 22.1),
+            (9.65, 22.1),
+            (9.65, 26.15),
+            (8.95, 26.15),
+            (8.95, 28.5),
+            (7.3, 28.5),
+            (2.55, 28.5),
+            (1.05, 28.5),
+            (1.05, 22.2),
+            (0.0, 22.2),
+            (0.0, 11.75),
+            (1.15, 11.75),
+        ];
+        let bays = [(1, 5.175, 4.9998), (28, 20.4359, 27.172), (31, 16.5, 24.2), (37, 4.925, 31.1501)];
+        for seed in 0..6u32 {
+            let noise = |i: usize, k: f64| 3e-7 * ((i as f64 + 1.0) * k + f64::from(seed)).sin();
+            let at = |i: usize| {
+                let i = i % ring.len();
+                Vec2::new(ring[i].0 + noise(i, 12.9), ring[i].1 + noise(i, 78.2))
+            };
+            let mut m = ArchModel::default();
+            for i in 0..ring.len() {
+                let mut w = Wall::new(at(i), at(i + 1), 0.3);
+                if let Some((_, x, y)) = bays.iter().find(|b| b.0 == i) {
+                    let arc = cadcraft_doc::arch::curve::OvalArc::through(w.start, Vec2::new(*x, *y), w.end).expect("an arc");
+                    assert!(w.set_arc(&arc));
+                }
+                m.push_wall(w);
+            }
+            let roof = build_roof(&m, 0, &test_roof()).unwrap_or_else(|e| panic!("seed {seed}: {e:?}"));
+            let covered: f64 = roof.planes.iter().map(|p| p.projected_area).sum();
+            assert!((850.0..1000.0).contains(&covered), "seed {seed}: {covered}");
+        }
+    }
+
+    #[test]
+    fn an_inside_wall_on_a_jogged_corner_leaves_the_roof_whole() {
+        // The south wall steps in by 0.4 m, and an inside wall runs on in line with the step.
+        let v = Vec2::new;
+        let mut m = ArchModel::default();
+        let ring = [v(0.0, 0.0), v(4.0, 0.0), v(4.0, 0.4), v(9.0, 0.4), v(9.0, 7.0), v(0.0, 7.0)];
+        for i in 0..ring.len() {
+            m.push_wall(Wall::new(ring[i], ring[(i + 1) % ring.len()], 0.3));
+        }
+        let before = outer_footprint(&m, 0).expect("a footprint");
+        m.push_wall(Wall { exterior: false, ..Wall::new(v(4.0, 0.4), v(4.0, 7.0), 0.15) });
+        assert_eq!(outer_footprint(&m, 0).as_ref(), Some(&before));
+        assert_eq!(before.outer.len(), 6);
+    }
     use cadcraft_doc::{ArchModel, Level};
     use cadcraft_geom::Vec2;
 

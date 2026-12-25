@@ -33,8 +33,11 @@ pub(super) fn hit(d: &Drawing, level: usize, p: Vec2, _aperture: f64) -> Option<
             continue;
         }
         let dir = delta.normalized();
-        let along = (p - w.start).dot(dir);
-        let across = (p - w.start).dot(dir.perp()).abs();
+        let (along, across, len) = match w.path().filter(|c| c.is_curved()) {
+            // On a curve the distance to its nearest point says it all.
+            Some(path) => (0.0, path.project(p).1.abs(), 0.0),
+            None => ((p - w.start).dot(dir), (p - w.start).dot(dir.perp()).abs(), len),
+        };
         if along < 0.0 || along > len || across > w.thickness * 0.5 {
             continue;
         }

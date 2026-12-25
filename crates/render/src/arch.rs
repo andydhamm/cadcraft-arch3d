@@ -97,11 +97,22 @@ pub(crate) fn build_arch_with(d: &Drawing, plotting: bool, ann: &cadcraft_arch::
                 Some(r) if !r.is_empty() && r.iter().all(|p| p.is_finite()) => r.iter().map(|p| p.clone()).collect(),
                 _ => vec![a, b, c, e],
             };
+            let curve = wall.path().filter(|p| p.is_curved());
+            // The point `u` along the wall and `n` left of its centre line.
+            let place = |u: f64, n: f64| curve.as_ref().map_or(wall.start + dir * u + perp * n, |c| c.point(u, n));
 
             // Poché gaps: rectangular holes from openings, in wall coordinate space.
             let gaps = cadcraft_arch::symbol::poché_gaps(&d.arch, wall.id);
             let mut polys: Vec<Vec<Vec2>> = vec![ring.clone()];
             for &(gs, ge) in &gaps {
+                if let Some(c) = &curve {
+                    // A hair wider than the wall, so no sliver of the faces is left across the gap.
+                    let cut = c.band(gs, ge, -half - 1e-3, half + 1e-3);
+                    if cut.iter().all(|p| p.is_finite()) {
+                        polys.push(cut);
+                    }
+                    continue;
+                }
                 let p1 = wall.start + dir * gs - perp * half;
                 let p2 = wall.start + dir * gs + perp * half;
                 let p3 = wall.start + dir * ge + perp * half;
@@ -122,7 +133,7 @@ pub(crate) fn build_arch_with(d: &Drawing, plotting: bool, ann: &cadcraft_arch::
                 let sgn = if o.face == Some(cadcraft_doc::arch::paint::Side::Right) { -1.0 } else { 1.0 };
                 let n_out = sgn * (half + 1e-6);
                 let n_in = sgn * (half - o.depth);
-                let q = |u: f64, n: f64| wall.start + dir * u + perp * n;
+                let q = place;
                 let (u0, u1) = (o.offset - o.width / 2.0, o.offset + o.width / 2.0);
                 let ring_n = [q(u0, n_out), q(u1, n_out), q(u1, n_in), q(u0, n_in)];
                 if ring_n.iter().all(|p| p.is_finite()) {
@@ -175,8 +186,8 @@ pub(crate) fn build_arch_with(d: &Drawing, plotting: bool, ann: &cadcraft_arch::
 
             // Gap edge outlines: one polyline per side of each cut.
             for &(gs, ge) in &gaps {
-                let p1 = wall.start + dir * gs - perp * half;
-                let p2 = wall.start + dir * gs + perp * half;
+                let p1 = place(gs, -half);
+                let p2 = place(gs, half);
                 if p1.is_finite() && p2.is_finite() {
                     let start = u32::try_from(list.verts.len()).unwrap_or(u32::MAX);
                     list.bounds.add(p1);
@@ -194,8 +205,8 @@ pub(crate) fn build_arch_with(d: &Drawing, plotting: bool, ann: &cadcraft_arch::
                         len: 2,
                     });
                 }
-                let p3 = wall.start + dir * ge - perp * half;
-                let p4 = wall.start + dir * ge + perp * half;
+                let p3 = place(ge, -half);
+                let p4 = place(ge, half);
                 if p3.is_finite() && p4.is_finite() {
                     let start = u32::try_from(list.verts.len()).unwrap_or(u32::MAX);
                     list.bounds.add(p3);

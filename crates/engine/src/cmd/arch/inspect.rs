@@ -150,6 +150,17 @@ fn run_inspect(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
         obj.insert("handle".to_string(), json!(handle_json(arch_handle(w.id))));
         obj.insert("start".to_string(), json!([w.start.x, w.start.y]));
         obj.insert("end".to_string(), json!([w.end.x, w.end.y]));
+        if let Some(c) = w.curve.filter(|_| w.is_curved()) {
+            let arc = c.placed(w.start, w.end);
+            let radius = arc.axis.len();
+            obj.insert(
+                "curve".to_string(),
+                json!({
+                    "center": [arc.center.x, arc.center.y], "radii": [radius, radius * arc.ratio],
+                    "start": arc.start.to_degrees(), "sweep": arc.sweep.to_degrees(), "length": w.length(),
+                }),
+            );
+        }
         obj.insert("thickness".to_string(), json!(w.thickness));
         obj.insert("height".to_string(), json!(w.height));
         obj.insert("exterior".to_string(), json!(w.exterior));

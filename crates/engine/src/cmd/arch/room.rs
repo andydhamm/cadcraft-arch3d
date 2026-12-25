@@ -53,6 +53,9 @@ use crate::cmd::{CommandSpec, bad, distinct_points, points_param, size_param, st
 use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
 use crate::{EngineError, Result, Session};
 
+/// Distance (metres) within which a click on the outline's first corner is that corner.
+const CLOSE_DISTANCE: f64 = 0.1;
+
 /// Command specs for the room module.
 pub fn specs() -> Vec<CommandSpec> {
     vec![
@@ -600,7 +603,16 @@ impl RoomM {
     /// Build the JSON parameter object the JSON `room` command accepts. Only the fields the
     /// interactive form set (points) are emitted.
     fn build_params(&self, s: &Session) -> Value {
-        let points: Vec<Value> = self.pts.iter().map(|p| json!([p.x, p.y])).collect();
+        // Enter and Close close the outline themselves; a last click on the first corner (as near
+        // as a person clicks) is that corner.
+        let mut pts = self.pts.clone();
+        if let (Some(first), Some(last)) = (pts.first().copied(), pts.last().copied()) {
+            if pts.len() > 3 && last.dist(first) <= CLOSE_DISTANCE {
+                pts.pop();
+            }
+            pts.push(first);
+        }
+        let points: Vec<Value> = pts.iter().map(|p| json!([p.x, p.y])).collect();
         let mut p = json!({ "points": points });
         // The room goes on the level the plan shows (`plan_level`), when one is shown.
         if let Some(lv) = s.doc().ok().and_then(|d| d.arch.plan_level) {
@@ -619,6 +631,22 @@ mod tests {
 
     fn new_session() -> Session {
         Session::new()
+    }
+
+    #[test]
+    fn enter_and_close_finish_the_outline() {
+        for (last, answer) in [(None, Input::Enter), (None, Input::Keyword("Close".into())), (Some((0.02, -0.03)), Input::Enter)] {
+            let mut s = new_session();
+            s.start("room").unwrap();
+            for (x, y) in [(0.0, 0.0), (3.0, 0.0), (3.0, 3.0), (0.0, 3.0)].into_iter().chain(last) {
+                s.input(Input::Point(Vec2::new(x, y))).unwrap();
+            }
+            s.input(answer).unwrap();
+            let rooms = s.doc().unwrap().arch.rooms.clone();
+            assert_eq!(rooms.len(), 1);
+            assert_eq!(rooms[0].polygon.len(), 4);
+            assert!((rooms[0].interior_area - 9.0).abs() < 1e-9);
+        }
     }
 
     /// A 3 x 3 m closed square (area 9.0).
