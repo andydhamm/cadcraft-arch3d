@@ -263,6 +263,10 @@ fn over_skeleton(model: &ArchModel, level: u32, roof: &Roof, fp: &Footprint) -> 
             _ => {}
         }
     }
+    let cut = ends.iter().any(|e| matches!(e, End::DutchGable | End::HalfHip));
+    if cut && !side_by_side(&planes, &geom.fp.outer) {
+        return Err(RoofError::Shape("the roof ends chosen for these walls do not fit together"));
+    }
     let edges = plane_edges(&geom.fp, &planes);
     Ok((planes, edges))
 }
@@ -549,6 +553,44 @@ fn overlap(p: Vec2, q: Vec2, r: Vec2, s: Vec2) -> Option<(Vec2, Vec2)> {
     (hi - lo > 1e-5).then(|| (p + dir * lo, p + dir * hi))
 }
 
+const NOT_CLOSED: RoofError = RoofError::Shape("the slopes beside this wall do not close over it: a Dutch gable needs the end of a hip");
+
+/// Whether `slopes`, carried on over `above`, make a whole roof there: along its border each goes on from its own
+/// plane, and the only open side is the one it starts from, where `far` is 0.
+fn closes_over(above: &[Vec2], slopes: &[RoofPlane], far: impl Fn(Vec2) -> f64) -> bool {
+    let border = above.iter().copied().zip(above.iter().copied().cycle().skip(1));
+    let mut open = border.filter(|(a, b)| a.dist(*b) > NEAR && (far(*a).abs() > NEAR || far(*b).abs() > NEAR));
+    open.all(|(a, b)| {
+        let whole = [a, b];
+        let mut covered = 0.0;
+        for own in slopes {
+            for (p, q) in shared(&whole, &own.ring).filter(|(p, q)| (*q - *p).dot(b - a) > 0.0) {
+                let lowest_is_own = |t: f64| {
+                    let at = p + (q - p) * t;
+                    let z = |s: &RoofPlane| underside_z_of(s, at).unwrap_or(f64::INFINITY);
+                    slopes.iter().all(|s| z(s) > z(own) - NEAR)
+                };
+                if ![0.02, 0.5, 0.98].into_iter().all(lowest_is_own) {
+                    return false;
+                }
+                covered += p.dist(q);
+            }
+        }
+        (covered - a.dist(b)).abs() < 1e-4
+    })
+}
+
+/// Whether `planes` lie side by side over `outline`, none over another and nothing left out.
+fn side_by_side(planes: &[RoofPlane], outline: &[Vec2]) -> bool {
+    let line = |r: &[Vec2]| [Polyline::from_points(r, true)];
+    let over = |p: &RoofPlane, q: &RoofPlane| {
+        let both = boolean_regions(&line(&p.ring), &line(&q.ring), BoolOp::Intersect);
+        both.is_ok_and(|b| b.iter().any(|r| crate::poly::ring_area(&r.vertices.iter().map(|v| v.p).collect::<Vec<_>>()) > 1e-4))
+    };
+    let whole: f64 = planes.iter().map(|p| crate::poly::ring_area(&p.ring)).sum();
+    (whole - crate::poly::ring_area(outline)).abs() < 1e-3 && !planes.iter().enumerate().any(|(i, p)| planes.iter().skip(i + 1).any(|q| over(p, q)))
+}
+
 /// The end slope over edge `i` stops at a height; from there on the slopes beside it go up to the ridge,
 /// with an upright gable between.
 fn dutch_gable(geom: &RoofGeom, roof: &Roof, i: usize, planes: &mut [RoofPlane]) -> Result<(), RoofError> {
@@ -565,6 +607,9 @@ fn dutch_gable(geom: &RoofGeom, roof: &Roof, i: usize, planes: &mut [RoofPlane])
     let above = clip(&hip.ring, far);
     let beside: Vec<usize> = (0..planes.len()).filter(|&j| j != k && planes.get(j).is_some_and(|p| touch(&p.ring, &above))).collect();
     let slopes: Vec<RoofPlane> = beside.iter().filter_map(|&j| planes.get(j).cloned()).collect();
+    if !closes_over(&above, &slopes, far) {
+        return Err(NOT_CLOSED);
+    }
     for (n, &j) in beside.iter().enumerate() {
         let Some(own) = slopes.get(n) else { continue };
         let mut part = above.clone();
@@ -574,7 +619,7 @@ fn dutch_gable(geom: &RoofGeom, roof: &Roof, i: usize, planes: &mut [RoofPlane])
         if part.is_empty() {
             continue;
         }
-        let joined = join_rings(&own.ring, &part).ok_or(RoofError::Skeleton)?;
+        let joined = join_rings(&own.ring, &part).ok_or(NOT_CLOSED)?;
         if let Some(p) = planes.get_mut(j) {
             set_ring(p, joined);
         }

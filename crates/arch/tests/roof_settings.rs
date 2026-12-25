@@ -25,6 +25,24 @@ fn seed(style: RoofStyle, overhang: f64) -> Roof {
 const HOUSE: &[(f64, f64)] = &[(0.0, 0.0), (10.0, 0.0), (10.0, 8.0), (0.0, 8.0)];
 const T: &[(f64, f64)] = &[(0.0, 0.0), (14.0, 0.0), (14.0, 6.0), (10.0, 6.0), (10.0, 11.0), (4.0, 11.0), (4.0, 6.0), (0.0, 6.0)];
 
+/// The slopes beside the end slope have to close over it: they do on a hip's end, not on its eave.
+#[test]
+fn a_dutch_gable_is_refused_where_nothing_closes_over_it() {
+    use RoofDirective as D;
+    let with = |plan: &[(f64, f64)], ends: &[(usize, D)]| {
+        let mut m = walls(plan);
+        ends.iter().for_each(|(w, d)| m.walls[*w].roof_directive = *d);
+        build_roof(&m, 0, &seed(RoofStyle::Hip, 0.0))
+    };
+    let refused = |r: Result<Roof, RoofError>| matches!(r, Err(RoofError::Shape(_)));
+    assert!(refused(with(HOUSE, &[(0, D::DutchGable), (1, D::Gable), (3, D::Gable)])), "the eave wall of a gable house");
+    assert!(refused(with(HOUSE, &[(0, D::DutchGable), (1, D::Gable), (2, D::Gable), (3, D::Gable)])), "between gables");
+    assert!(refused(with(T, &[(0, D::DutchGable)])), "the long back wall of a T");
+    let ends = with(HOUSE, &[(1, D::DutchGable), (3, D::DutchGable)]).unwrap();
+    assert_eq!(ends.planes.len(), 4);
+    assert!(with(T, &[(5, D::DutchGable)]).is_ok(), "the end of the stem");
+}
+
 #[test]
 fn the_usual_arch_fits_any_overhang() {
     for width in [3.0, 4.0, 5.0, 6.0, 7.4, 8.0, 12.0] {
