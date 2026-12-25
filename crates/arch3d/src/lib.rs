@@ -78,6 +78,7 @@ pub use crate::material_ext::MaterialExt;
 pub use crate::mesh::{Bounds3, Mesh};
 pub use cadcraft_doc::ArchId;
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::roof::roof_meshes;
@@ -321,6 +322,21 @@ pub struct MaterialDef {
     pub normal_texture: Option<String>,
     /// Strength of the normal map in tangent space; default 1.0.
     pub normal_scale: f32,
+    /// The normal map's green channel points up the image (OpenGL and glTF maps); the built-in
+    /// finish maps point it down.
+    pub normal_up: bool,
+    /// Key into [`Scene3d::textures`] for a roughness image, read from its green channel (a grey
+    /// image has it in every channel) and multiplied by `roughness`.
+    pub roughness_texture: Option<String>,
+    /// As `roughness_texture` for metalness, read from the blue channel. One glTF
+    /// metallic-roughness image serves both.
+    pub metallic_texture: Option<String>,
+    /// An ambient-occlusion image, read from the red channel. It dims the ambient light of the
+    /// raster view; the path tracer traces that light instead.
+    pub occlusion_texture: Option<String>,
+    /// Texels of `texture` with less than half alpha are holes: nothing is drawn there, and light
+    /// passes.
+    pub cutout: bool,
     /// The sRGB tint a paint gave (already multiplied into `base_color`).
     pub tint: Option<[u8; 3]>,
     /// The optional PBR fields (coat, anisotropy, sheen, transmission, …); all off by default.
@@ -344,6 +360,11 @@ impl Default for MaterialDef {
             tile: [1.0, 1.0],
             normal_texture: None,
             normal_scale: 1.0,
+            normal_up: false,
+            roughness_texture: None,
+            metallic_texture: None,
+            occlusion_texture: None,
+            cutout: false,
             tint: None,
             ext: MaterialExt::default(),
             emission: 0.0,
@@ -404,6 +425,16 @@ fn rgb_to_linear(rgb: [u8; 3]) -> [f32; 3] {
 }
 
 impl Scene3d {
+    /// The valid image under the texture key `key`.
+    pub fn image(&self, key: &str) -> Option<Cow<'_, ImageRgba>> {
+        self.textures.get(key).filter(|i| i.is_valid()).map(Cow::Borrowed)
+    }
+
+    /// Width and height of [`Scene3d::image`] without decoding it.
+    pub fn image_size(&self, key: &str) -> Option<[u32; 2]> {
+        self.textures.get(key).filter(|i| i.is_valid()).map(|i| [i.width, i.height])
+    }
+
     /// Number of meshes in the scene.
     pub fn mesh_count(&self) -> usize {
         self.meshes.len()

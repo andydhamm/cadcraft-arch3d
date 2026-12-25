@@ -5,10 +5,11 @@
 //! same kernel.
 
 use super::device::ComputeGpu;
+use super::maps::{MapBudget, MapPlan, MapTextures};
 use super::rt::RqBuild;
 use super::scene_gpu::{
     FRAME_CLIP, FRAME_FURNACE, FRAME_GROUND, FRAME_MOON, FRAME_SKY, FRAME_SUN, FRAME_SUN_NO_SHADOW, GpuFrame, GpuProbe, GpuScene, MAX_GPU_TRIANGLES,
-    PHOTO_ADAPTIVE, PHOTO_CLAMP, build_gpu_scene,
+    PHOTO_ADAPTIVE, PHOTO_CLAMP, build_gpu_scene, build_mapped_scene,
 };
 use super::shaders::{PtPipelines, RqPtPipelines};
 use super::{DAY_EXPOSURE, Exposure, MAX_SNAPSHOTS, MAX_SPP, SKY_HORIZON_NITS, SKY_ZENITH_NITS};
@@ -185,7 +186,8 @@ impl PathTracer {
             }
         }
 
-        let mut gpu_scene = build_gpu_scene(scene, ground, opts.furnace);
+        let MappedScene { gpu: mut gpu_scene, maps, edge: texture_edge, note: texture_note } =
+            MappedScene::build(gpu, scene, ground, opts.furnace, MapBudget::of(gpu));
         let mut material_flags = 0;
         if opts.furnace.is_none() {
             let names = super::scene_gpu::material_names(scene, ground);
@@ -291,12 +293,12 @@ impl PathTracer {
         super::lens::fill_frame(&mut frame, lighting, camera, size);
         super::edge_table::fill(&mut gpu_scene, &mut frame, opts);
         frame.photo[0] |= material_flags;
-        let buffers = super::tracer::upload_scene(gpu, &gpu_scene);
+        let buffers = SceneBuffers { maps, ..upload_scene(gpu, &gpu_scene) };
 
         Ok(PathTracer {
             size,
             status: PathStatus::Running { progress: 0.0, spp: 0 },
-            stats: PathStats { rt: rq_pipelines.is_some(), rt_error, exposure, ..PathStats::default() },
+            stats: PathStats { rt: rq_pipelines.is_some(), rt_error, exposure, texture_edge, texture_note, ..PathStats::default() },
             cancelled: false,
             opts: opts.clone(),
             frame,
@@ -373,22 +375,8 @@ impl PathTracer {
         });
         let (w, h) = self.size;
         if let (Some(build), Some(rq)) = (self.rq_build.as_ref(), self.rq_pipelines.as_ref()) {
-            let kernel_entries = &[
-                wgpu::BindGroupEntry { binding: 0, resource: frame_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: self.buffers.nodes.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 2, resource: self.buffers.tris.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 3, resource: self.buffers.materials.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 4, resource: self.buffers.lights.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 5, resource: self.buffers.ies.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 6, resource: self.accum.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 7, resource: self.aov.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 8, resource: self.probes_buf.as_entire_binding() },
-            ];
-            let bind0 = d.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("pt rq trace g0"),
-                layout: &rq.kernel_bind_group_layout,
-                entries: kernel_entries,
-            });
+            let bind0 =
+                self.buffers.bind_group(d, &rq.kernel_bind_group_layout, "pt rq trace g0", [&frame_buf, &self.accum, &self.aov, &self.probes_buf]);
             let acc_entries = &[wgpu::BindGroupEntry { binding: 0, resource: build.tlas.as_binding() }];
             let bind1 =
                 d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("pt rq acc"), layout: &rq.acc_bind_group_layout, entries: acc_entries });
@@ -406,21 +394,7 @@ impl PathTracer {
                 return self.status.clone();
             }
         } else {
-            let bind = d.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("pt trace"),
-                layout: &self.pipelines.kernel_layout,
-                entries: &[
-                    wgpu::BindGroupEntry { binding: 0, resource: frame_buf.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 1, resource: self.buffers.nodes.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 2, resource: self.buffers.tris.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 3, resource: self.buffers.materials.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 4, resource: self.buffers.lights.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 5, resource: self.buffers.ies.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 6, resource: self.accum.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 7, resource: self.aov.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 8, resource: self.probes_buf.as_entire_binding() },
-                ],
-            });
+            let bind = self.buffers.bind_group(d, &self.pipelines.kernel_layout, "pt trace", [&frame_buf, &self.accum, &self.aov, &self.probes_buf]);
             let mut enc = d.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("pt trace") });
             {
                 let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("pt trace"), timestamp_writes: None });
@@ -763,6 +737,14 @@ impl PathTracer {
         Some(bytemuck::cast_slice(&data).to_vec())
     }
 
+    /// The denoiser's guides: two entries a pixel, the first hit's albedo then its normal.
+    #[cfg(test)]
+    pub(super) fn aov_snapshot(&self, gpu: &ComputeGpu) -> Option<Vec<[f32; 4]>> {
+        let bytes = (self.size.0 as usize).checked_mul(self.size.1 as usize)?.checked_mul(32)?;
+        let data = self.read_buffer(gpu, &self.aov, bytes as u64).ok()?;
+        Some(bytemuck::cast_slice(&data).to_vec())
+    }
+
     fn read_buffer(&self, gpu: &ComputeGpu, buf: &wgpu::Buffer, size: u64) -> Result<Vec<u8>, String> {
         let read = gpu.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("pt read"),
@@ -1000,7 +982,9 @@ pub fn irradiance(
         return Err("spp must be at least 1".into());
     }
 
-    let mut gpu_scene = build_gpu_scene(scene, ground, opts.furnace);
+    // Light at a point needs no fine detail: small images keep the colour of the bounce and the holes.
+    let budget = MapBudget::of(gpu).at_most(PROBE_TEXTURE_EDGE);
+    let MappedScene { gpu: mut gpu_scene, maps, .. } = MappedScene::build(gpu, scene, ground, opts.furnace, budget);
     if opts.furnace.is_none() {
         if let Some(a) = lambert_albedo(lighting, opts) {
             super::scene_gpu::apply_lambert(&mut gpu_scene, a);
@@ -1013,7 +997,7 @@ pub fn irradiance(
         lit.tex = gpu_scene.tex;
         lit.flags |= super::scene_gpu::FRAME_NORMAL_MAPS;
     }
-    let buffers = super::tracer::upload_scene(gpu, &gpu_scene);
+    let buffers = SceneBuffers { maps, ..upload_scene(gpu, &gpu_scene) };
     let pipelines = PtPipelines::shared(gpu, None)?;
 
     let gpu_probes: Vec<GpuProbe> = probes
@@ -1072,21 +1056,7 @@ pub fn irradiance(
             contents: bytemuck::bytes_of(&frame),
             usage: wgpu::BufferUsages::UNIFORM,
         });
-        let bind = d.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("pt irradiance"),
-            layout: &pipelines.kernel_layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: frame_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: buffers.nodes.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 2, resource: buffers.tris.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 3, resource: buffers.materials.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 4, resource: buffers.lights.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 5, resource: buffers.ies.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 6, resource: accum.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 7, resource: aov.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 8, resource: probe_buf.as_entire_binding() },
-            ],
-        });
+        let bind = buffers.bind_group(d, &pipelines.kernel_layout, "pt irradiance", [&frame_buf, &accum, &aov, &probe_buf]);
         let mut enc = d.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("pt irradiance") });
         {
             let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("pt irradiance"), timestamp_writes: None });
@@ -1137,6 +1107,60 @@ pub struct SceneBuffers {
     pub materials: wgpu::Buffer,
     pub lights: wgpu::Buffer,
     pub ies: wgpu::Buffer,
+    /// The material images (one white texel each without any).
+    pub maps: MapTextures,
+}
+
+impl SceneBuffers {
+    /// Group 0 of the kernel over the scene and `[frame, accum, aov, probes]`.
+    pub fn bind_group(&self, d: &wgpu::Device, layout: &wgpu::BindGroupLayout, label: &str, pass: [&wgpu::Buffer; 4]) -> wgpu::BindGroup {
+        let [frame, accum, aov, probes] = pass;
+        let buffers = [frame, &self.nodes, &self.tris, &self.materials, &self.lights, &self.ies, accum, aov, probes];
+        let mut entries: Vec<_> =
+            buffers.iter().enumerate().map(|(k, b)| wgpu::BindGroupEntry { binding: k as u32, resource: b.as_entire_binding() }).collect();
+        entries.extend([
+            wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(&self.maps.colour) },
+            wgpu::BindGroupEntry { binding: 10, resource: wgpu::BindingResource::TextureView(&self.maps.data) },
+            wgpu::BindGroupEntry { binding: 11, resource: wgpu::BindingResource::Sampler(&self.maps.sampler) },
+        ]);
+        d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some(label), layout, entries: &entries })
+    }
+}
+
+/// Largest material image the irradiance probes trace with (pixels a side).
+const PROBE_TEXTURE_EDGE: u32 = 256;
+
+/// A scene's buffers with its material images, as large as the budget and the device allow.
+pub(super) struct MappedScene {
+    pub gpu: GpuScene,
+    pub maps: MapTextures,
+    /// Pixels a side of the larger array, 0 without images.
+    pub edge: u32,
+    /// Why images are smaller than they are, or left out.
+    pub note: Option<String>,
+}
+
+impl MappedScene {
+    /// Build `scene` ([`build_gpu_scene`]) with its images. A furnace has none; images the device has
+    /// no room for leave their materials' mean colour, roughness and metalness.
+    pub fn build(gpu: &ComputeGpu, scene: &Scene3d, ground: bool, furnace: Option<super::Furnace>, budget: MapBudget) -> Self {
+        let bare = |note| MappedScene { gpu: build_gpu_scene(scene, ground, furnace), maps: MapTextures::none(gpu), edge: 0, note };
+        if furnace.is_some() {
+            return bare(None);
+        }
+        let mut plan = MapPlan::of(scene, scene.meshes.iter().map(|m| m.material.as_str()), budget);
+        if plan.is_empty() {
+            return bare(plan.note());
+        }
+        let mapped = build_mapped_scene(scene, ground, &plan);
+        if mapped.tex[3] == 0 && !mapped.tris.is_empty() {
+            return bare(Some("the scene has too many textured triangles: its material images are drawn as their mean".into()));
+        }
+        match MapTextures::upload(gpu, scene, &mut plan) {
+            Some(maps) => MappedScene { gpu: mapped, maps, edge: plan.colour_edge.max(plan.data_edge), note: plan.note() },
+            None => bare(Some("the device has no memory for material images: they are drawn as their mean".into())),
+        }
+    }
 }
 
 /// The unit camera ray through the centre of pixel (x, y) of a w x h still: the kernel's primary ray (kernel.wgsl
@@ -1174,7 +1198,7 @@ fn storage<T: Copy + Pod + Default>(d: &wgpu::Device, label: &str, items: &[T]) 
     })
 }
 
-/// Upload `scene` to `gpu`.
+/// Upload `scene` to `gpu`, without material images.
 pub fn upload_scene(gpu: &ComputeGpu, scene: &GpuScene) -> SceneBuffers {
     let d = &gpu.device;
     SceneBuffers {
@@ -1183,6 +1207,7 @@ pub fn upload_scene(gpu: &ComputeGpu, scene: &GpuScene) -> SceneBuffers {
         materials: storage(d, "pt materials", &scene.materials),
         lights: storage(d, "pt lights", &scene.lights),
         ies: storage(d, "pt ies", &scene.ies),
+        maps: MapTextures::none(gpu),
     }
 }
 
@@ -1279,21 +1304,7 @@ fn run_entry_on(
         usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
         mapped_at_creation: false,
     });
-    let bind = d.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("pt test"),
-        layout: kernel_layout,
-        entries: &[
-            wgpu::BindGroupEntry { binding: 0, resource: frame_buf.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 1, resource: buffers.nodes.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 2, resource: buffers.tris.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 3, resource: buffers.materials.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 4, resource: buffers.lights.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 5, resource: buffers.ies.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 6, resource: accum_src.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 7, resource: aov.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 8, resource: probe_buf.as_entire_binding() },
-        ],
-    });
+    let bind = buffers.bind_group(d, kernel_layout, "pt test", [&frame_buf, &accum_src, &aov, &probe_buf]);
     let mut enc = d.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("pt test") });
     {
         let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some(entry), timestamp_writes: None });

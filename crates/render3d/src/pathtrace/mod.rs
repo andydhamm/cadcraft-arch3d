@@ -33,6 +33,9 @@ mod edge_table;
 pub mod env;
 pub mod learned;
 mod lens;
+pub mod maps;
+#[cfg(test)]
+mod maps_tests;
 mod post;
 pub mod rt;
 pub mod scene_gpu;
@@ -276,6 +279,10 @@ pub struct PathStats {
     pub denoise_fallback: Option<String>,
     /// Seconds spent denoising.
     pub denoise_seconds: f32,
+    /// Pixels a side of the material images as drawn, 0 without any.
+    pub texture_edge: u32,
+    /// Why material images are drawn smaller than they are, or as their mean colour.
+    pub texture_note: Option<String>,
     /// The kept linear image (`keep_linear`), row 0 at the top.
     pub linear: Option<Vec<[f32; 3]>>,
 }
@@ -303,6 +310,8 @@ impl Default for PathStats {
             denoiser: cadcraft_doc::arch::DenoiseMode::None,
             denoise_fallback: None,
             denoise_seconds: 0.0,
+            texture_edge: 0,
+            texture_note: None,
             linear: None,
         }
     }

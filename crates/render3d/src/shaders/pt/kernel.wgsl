@@ -186,30 +186,44 @@ fn normal_texel(layer: u32, x: i32, y: i32) -> vec3<f32> {
     return c.xyz * 2.0 - vec3<f32>(1.0);
 }
 
+// The bilinear wrapped fetch of normal map `layer` of the aux buffer at `uv`.
+fn aux_normal(layer: u32, uv: vec2<f32>) -> vec3<f32> {
+    let st = uv * f32(frame.tex.y) - vec2<f32>(0.5);
+    let f = floor(st);
+    let w = st - f;
+    let x0 = i32(f.x);
+    let y0 = i32(f.y);
+    let a = mix(normal_texel(layer, x0, y0), normal_texel(layer, x0 + 1, y0), w.x);
+    let b = mix(normal_texel(layer, x0, y0 + 1), normal_texel(layer, x0 + 1, y0 + 1), w.x);
+    return mix(a, b, w.y);
+}
+
 // [p19-normal-maps-render] The shading normal at barycentrics (u, v) of triangle `tri`; `n` is the
 // geometric normal facing the ray. A triangle with a normal map (`Tri._pad` = its UVs' offset in the
-// aux buffer + 1, its material's `_pad` = the map + 1) gets the UVs interpolated, a tangent frame
-// from the edges and the UV deltas (the same frame as the raster's: dP/du and dP/dv, both scaled by
-// one over the longer), a bilinear wrapped fetch, the perturbed normal, flipped to `n`'s side. A
-// degenerate UV mapping, or no map, returns `n`.
+// aux buffer + 1; the map is a layer of `map_data`, or its material's `_pad` = a map of the aux
+// buffer + 1) gets the UVs interpolated, a tangent frame from the edges and the UV deltas (the same
+// frame as the raster's: dP/du and dP/dv, both scaled by one over the longer), the map's vector,
+// the perturbed normal, flipped to `n`'s side. A degenerate UV mapping, or no map, returns `n`.
 fn pt_shading_normal(tri: u32, n: vec3<f32>, u: f32, v: f32) -> vec3<f32> {
     if ((frame.flags & FRAME_NORMAL_MAPS) == 0u) {
         return n;
     }
     let t = tris[tri];
-    let layer1 = materials[t.material]._pad;
-    if (t._pad == 0u || layer1 == 0u || layer1 > frame.tex.z) {
+    if (t._pad == 0u || t._pad + 5u > arrayLength(&ies)) {
         return n;
     }
-    let base = t._pad - 1u;
-    if (base + 6u > arrayLength(&ies)) {
-        return n;
+    let uv = map_uv(t, u, v);
+    var nt = map_normal(t, uv);
+    if (nt.z == 0.0) {
+        let layer1 = materials[t.material]._pad;
+        if (layer1 == 0u || layer1 > frame.tex.z) {
+            return n;
+        }
+        nt = aux_normal(layer1 - 1u, uv);
     }
-    let uv0 = vec2<f32>(ies[base], ies[base + 1u]);
-    let uv1 = vec2<f32>(ies[base + 2u], ies[base + 3u]);
-    let uv2 = vec2<f32>(ies[base + 4u], ies[base + 5u]);
-    let d1 = uv1 - uv0;
-    let d2 = uv2 - uv0;
+    let uv0 = map_corner(t, 0u);
+    let d1 = map_corner(t, 1u) - uv0;
+    let d2 = map_corner(t, 2u) - uv0;
     let det = d1.x * d2.y - d2.x * d1.y;
     if (!(abs(det) > 1.0e-12)) {
         return n;
@@ -223,16 +237,6 @@ fn pt_shading_normal(tri: u32, n: vec3<f32>, u: f32, v: f32) -> vec3<f32> {
     }
     // The frame's own normal: the winding normal turned by the sign of the UV mapping.
     let frame_n = select(-t.n, t.n, det > 0.0);
-    let uv = uv0 + d1 * u + d2 * v;
-    let st = uv * f32(frame.tex.y) - vec2<f32>(0.5);
-    let f = floor(st);
-    let w = st - f;
-    let x0 = i32(f.x);
-    let y0 = i32(f.y);
-    let layer = layer1 - 1u;
-    let a = mix(normal_texel(layer, x0, y0), normal_texel(layer, x0 + 1, y0), w.x);
-    let b = mix(normal_texel(layer, x0, y0 + 1), normal_texel(layer, x0 + 1, y0 + 1), w.x);
-    let nt = mix(a, b, w.y);
     var mapped = tangent / longest * nt.x + bitangent / longest * nt.y + frame_n * nt.z;
     if (!(dot(mapped, mapped) > 1.0e-12)) {
         return n;
@@ -242,6 +246,20 @@ fn pt_shading_normal(tri: u32, n: vec3<f32>, u: f32, v: f32) -> vec3<f32> {
         mapped = -mapped;
     }
     return mapped;
+}
+
+// The angle (radians) one pixel spans, or for a path that starts on a surface a wide one.
+fn first_spread(start_depth: u32) -> f32 {
+    return select(0.25, 2.0 * frame.lens2.y / f32(max(frame.size.y, 1u)), start_depth == 0u);
+}
+
+// How wide the cone of rays is after a bounce: a direction drawn with density `pdf` stands for
+// about 1 / pdf steradians, of which a quarter of the width is blurred.
+fn bounce_spread(spread: f32, s: BsdfSample) -> f32 {
+    if (s.specular != 0u) {
+        return spread;
+    }
+    return max(spread, min(0.25 / sqrt(PT_PI * max(s.pdf, 1.0e-6)), 0.5));
 }
 
 // What a path adds up to and what its first hit looked like.
@@ -270,6 +288,9 @@ fn path_radiance(o_in: vec3<f32>, d_in: vec3<f32>, start_depth: u32, mode_in: u3
     var inside_sigma = vec3<f32>(0.0);
     let n_lights = min(arrayLength(&lights), frame.light_count);
     let sel = select(1.0 / f32(max(n_lights, 1u)), 1.0, n_lights <= ALL_LIGHTS_MAX);
+    // The cone of rays this path stands for: its width at the ray's origin and how it widens.
+    var width = 0.0;
+    var spread = first_spread(start_depth);
     for (var depth = start_depth; depth < MAX_PATH_DEPTH; depth = depth + 1u) {
         let h = trace(o, d, PT_INF);
         if (h.t >= 0.0) {
@@ -282,6 +303,8 @@ fn path_radiance(o_in: vec3<f32>, d_in: vec3<f32>, start_depth: u32, mode_in: u3
             res.radiance = res.radiance + pt_clamp(throughput * sun_disc_seen(d, depth, mode, prev_pdf), depth, &clamp_loss);
             break;
         }
+        width = width + spread * h.t;
+        pt_cone = width;
         let tri = tris[h.tri];
         var n = tri.n;
         if (dot(n, d) > 0.0) {
@@ -290,7 +313,7 @@ fn path_radiance(o_in: vec3<f32>, d_in: vec3<f32>, start_depth: u32, mode_in: u3
         n = pt_shading_normal(h.tri, n, h.u, h.v);
         let p = o + d * h.t;
         n = pt_round_edge(h.tri, n, p);
-        let m = pt_vary(materials[tri.material], p);
+        let m = pt_vary(pt_textured(materials[tri.material], h.tri, h.u, h.v), p);
         if (depth == 0u) {
             res.albedo = m.albedo;
             res.normal = n;
@@ -315,6 +338,7 @@ fn path_radiance(o_in: vec3<f32>, d_in: vec3<f32>, start_depth: u32, mode_in: u3
             break;
         }
         throughput = throughput * s.weight;
+        spread = bounce_spread(spread, s);
         inside_sigma = trans_inside_next(m, tri.n, -d, s.dir, inside_sigma);
         if (s.specular != 0u) {
             mode = AREA_SEEN;

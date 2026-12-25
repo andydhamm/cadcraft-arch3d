@@ -14,6 +14,7 @@
 //! [`GpuScene::trace_cpu`], the CPU traversal the WGSL must agree with.
 
 use super::Furnace;
+use super::maps::{MapPlan, RECORD_FLOATS};
 use crate::pipeline::material_pbr;
 use crate::types::{Mesh, Scene3d};
 use bytemuck::{Pod, Zeroable};
@@ -38,6 +39,9 @@ pub const MAT_THIN: u32 = 16;
 pub const MAT_EXT: u32 = 32;
 /// Rough or thin transmission (`pt/bsdf_trans.wgsl`) [p22].
 pub const MAT_TRANS: u32 = 64;
+
+/// The material's base colour image has holes (`pt/maps.wgsl` `cut_out`).
+pub const MAT_CUTOUT: u32 = 128;
 
 /// `GpuFrame::photo[0]` flags [p22]: which photographic features the kernel runs.
 pub const PHOTO_PANINI: u32 = 1;
@@ -199,8 +203,8 @@ pub struct GpuFrame {
     pub clip_max: [f32; 4],
     /// Camera forward (xyz, unit) and near-clip distance in metres (w) [p19-seeing-in-render].
     pub view: [f32; 4],
-    /// Normal maps in the aux buffer: texel offset, map edge, map count and one unused
-    /// [p19-normal-maps-render].
+    /// Normal maps in the aux buffer: texel offset, map edge, map count; then the place of the
+    /// materials' image records in the aux buffer + 1 (0 without images) [p19-normal-maps-render].
     pub tex: [u32; 4],
     /// Tone-curve code: x is 1 ACES (p19-exposure adds 2 Hable, 3 none).
     pub look: [u32; 4],
@@ -236,10 +240,11 @@ pub struct GpuScene {
     pub tris: Vec<GpuTri>,
     pub materials: Vec<GpuMaterial>,
     pub lights: Vec<GpuLight>,
-    /// The aux buffer: the IES tables, then the normal-mapped triangles' UVs, then the maps' texels.
+    /// The aux buffer: the IES tables, then the mapped triangles' UVs, then the finish normal maps'
+    /// texels, then one image record per material ([`super::maps::MaterialMaps::record`]).
     pub ies: Vec<f32>,
-    /// Where the normal maps are in `ies`, as `GpuFrame::tex`: texel offset, map edge, map count and
-    /// one unused. All zero without normal maps.
+    /// Where the normal maps are in `ies`, as `GpuFrame::tex`: texel offset, map edge, map count, and
+    /// the place of the image records + 1. All zero without normal maps and images.
     pub tex: [u32; 4],
 }
 
@@ -263,7 +268,7 @@ pub fn material_for(material: &str) -> GpuMaterial {
     // material, so window glass lets the sun through.
     let part = name.strip_prefix("window-").or_else(|| name.strip_prefix("door-")).filter(|p| !p.is_empty()).unwrap_or(&name);
     let (mut albedo, metallic, roughness, alpha) = material_pbr(part);
-    // The path tracer does not sample textures: a finished surface is its texture's mean colour.
+    // The mean of the finish's texture; the kernel puts the texture in its place.
     if let Some(finish) = crate::textures::finish_of(part) {
         albedo = finish_mean_linear(finish);
     }
@@ -288,15 +293,21 @@ pub fn material_for(material: &str) -> GpuMaterial {
 }
 
 /// The material of a mesh of `material` in `scene`. A key of [`Scene3d::materials`] is its
-/// `MaterialDef`: albedo = base colour (which already carries a paint's tint) x its texture's mean
-/// linear colour when it has a valid one (the path tracer samples no textures, as for the phase-13
-/// finishes), metallic and roughness as given, IOR 1.5, opaque, no flags. Every other name is
-/// [`material_for`].
+/// `MaterialDef`: base colour (which already carries a paint's tint), metalness and roughness times
+/// the means of their images when it has valid ones, IOR 1.5, opaque, no flags. Every other name is
+/// [`material_for`]. The kernel puts the images themselves in place of the means where it holds
+/// them ([`super::maps`]).
 pub fn material_for_scene(scene: &Scene3d, material: &str) -> GpuMaterial {
     let Some(def) = scene.materials.get(material) else { return material_for(material) };
-    let (mut albedo, metallic, roughness, _) = crate::pipeline::material_def_pbr(def);
-    if let Some(mean) = def.texture.as_deref().and_then(|key| scene.textures.get(key)).and_then(crate::textures::mean_linear) {
+    let (mut albedo, mut metallic, mut roughness, _) = crate::pipeline::material_def_pbr(def);
+    if let Some(mean) = def.texture.as_deref().and_then(|key| crate::textures::mean_of(scene, key)) {
         albedo = [albedo[0] * mean[0], albedo[1] * mean[1], albedo[2] * mean[2]];
+    }
+    if let Some(mean) = def.roughness_texture.as_deref().and_then(|key| crate::textures::mean_value(scene, key, 1)) {
+        roughness *= mean;
+    }
+    if let Some(mean) = def.metallic_texture.as_deref().and_then(|key| crate::textures::mean_value(scene, key, 2)) {
+        metallic *= mean;
     }
     GpuMaterial { albedo, metallic, roughness, ior: 1.5, ..Default::default() }
 }
@@ -429,6 +440,17 @@ const MAX_BVH_DEPTH: u32 = 64;
 /// an index out of range or a zero area are skipped; more than [`MAX_GPU_TRIANGLES`] gives an
 /// empty scene. The tree is empty (no nodes) for a scene without triangles.
 pub fn build_gpu_scene(scene: &Scene3d, ground: bool, furnace: Option<Furnace>) -> GpuScene {
+    build_with(scene, ground, furnace, &MapPlan::default())
+}
+
+/// [`build_gpu_scene`] for a scene whose material images are the layers of `plan`: their triangles
+/// carry UVs and each material a record of its layers. `tex[3]` is 0 when the UVs do not fit the aux
+/// buffer; the scene then has no images.
+pub fn build_mapped_scene(scene: &Scene3d, ground: bool, plan: &MapPlan) -> GpuScene {
+    build_with(scene, ground, None, plan)
+}
+
+fn build_with(scene: &Scene3d, ground: bool, furnace: Option<Furnace>, plan: &MapPlan) -> GpuScene {
     // One look-up per material name (a texture's mean is not cheap); the result is the same.
     let mut by_name: BTreeMap<&str, GpuMaterial> = BTreeMap::new();
     let mut materials: Vec<GpuMaterial> =
@@ -454,10 +476,19 @@ pub fn build_gpu_scene(scene: &Scene3d, ground: bool, furnace: Option<Furnace>) 
         .iter()
         .enumerate()
         .map(|(mi, mesh)| {
-            let (key, tile) = if furnace.is_some() { return None } else { mesh_normal_map(scene, &mesh.material)? };
-            let layer = maps.layer_of(scene, &key)?;
-            materials.get_mut(mi)?._pad = layer + 1;
-            Some(tile)
+            let images = plan.material(&mesh.material);
+            if images.is_some_and(|m| m.cutout) {
+                materials.get_mut(mi)?.flags |= MAT_CUTOUT;
+            }
+            if let Some(m) = images.filter(|m| m.normal != 0) {
+                return Some(m.tile);
+            }
+            let own = if furnace.is_some() { None } else { mesh_normal_map(scene, &mesh.material) };
+            let own = own.and_then(|(key, tile)| Some((maps.layer_of(scene, &key)?, tile)));
+            if let Some((layer, _)) = own {
+                materials.get_mut(mi)?._pad = layer + 1;
+            }
+            own.map(|(_, tile)| tile).or(images.map(|m| m.tile))
         })
         .collect();
     let mut uvs: Vec<f32> = Vec::new();
@@ -467,9 +498,10 @@ pub fn build_gpu_scene(scene: &Scene3d, ground: bool, furnace: Option<Furnace>) 
     // offsets (or the cap) is left out, and the maps with it.
     let mut tex = [0u32; 4];
     let texel_words = maps.texels.len();
-    let total = ies.len().checked_add(uvs.len()).and_then(|n| n.checked_add(texel_words));
+    let records: Vec<f32> = if plan.is_empty() { Vec::new() } else { image_records(scene, materials.len(), plan) };
+    let total = [uvs.len(), texel_words, records.len()].iter().try_fold(ies.len(), |n, k| n.checked_add(*k));
     match total {
-        Some(total) if !maps.texels.is_empty() && total <= MAX_AUX_FLOATS => {
+        Some(total) if !(maps.texels.is_empty() && records.is_empty()) && total <= MAX_AUX_FLOATS => {
             let base = ies.len() as u32;
             for t in tris.iter_mut().filter(|t| t._pad != 0) {
                 t._pad += base;
@@ -477,7 +509,13 @@ pub fn build_gpu_scene(scene: &Scene3d, ground: bool, furnace: Option<Furnace>) 
             let texel_offset = base + uvs.len() as u32;
             ies.extend_from_slice(&uvs);
             ies.extend(maps.texels.iter().map(|w| f32::from_bits(*w)));
-            tex = [texel_offset, NORMAL_MAP_EDGE, maps.count, 0];
+            if maps.count > 0 {
+                tex = [texel_offset, NORMAL_MAP_EDGE, maps.count, 0];
+            }
+            if !records.is_empty() {
+                tex[3] = ies.len() as u32 + 1;
+                ies.extend_from_slice(&records);
+            }
         }
         _ => {
             for t in tris.iter_mut() {
@@ -485,12 +523,24 @@ pub fn build_gpu_scene(scene: &Scene3d, ground: bool, furnace: Option<Furnace>) 
             }
             for m in materials.iter_mut() {
                 m._pad = 0;
+                m.flags &= !MAT_CUTOUT;
             }
         }
     }
     let (nodes, order) = build_bvh(&tris);
     let tris = order.iter().filter_map(|&i| tris.get(i as usize).copied()).collect();
     GpuScene { nodes, tris, materials, lights, ies, tex }
+}
+
+/// One image record per material: the meshes' in order, zeros for the ground and the horizon.
+fn image_records(scene: &Scene3d, materials: usize, plan: &MapPlan) -> Vec<f32> {
+    let mut records = vec![0.0; materials * RECORD_FLOATS];
+    for (record, mesh) in records.chunks_exact_mut(RECORD_FLOATS).zip(&scene.meshes) {
+        if let Some(m) = plan.material(&mesh.material) {
+            record.copy_from_slice(&m.record());
+        }
+    }
+    records
 }
 
 /// Edge of every normal map in the aux buffer (texels), `GpuFrame::tex.y`.

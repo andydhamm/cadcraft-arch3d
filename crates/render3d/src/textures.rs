@@ -178,7 +178,7 @@ pub fn mean_linear(image: &ImageRgba) -> Option<[f32; 3]> {
     let mut n = 0u64;
     for px in image.rgba.as_chunks::<4>().0 {
         for (s, v) in sum.iter_mut().zip(px) {
-            *s += f64::from(srgb_to_linear(*v));
+            *s += f64::from(crate::texels::decode(*v));
         }
         n += 1;
     }
@@ -189,39 +189,23 @@ pub fn mean_linear(image: &ImageRgba) -> Option<[f32; 3]> {
     Some([(sum[0] / n) as f32, (sum[1] / n) as f32, (sum[2] / n) as f32])
 }
 
-/// `image` as one 256 x 256 layer: bilinear over the sRGB bytes, texel centres aligned, edges
-/// clamped; an image already 256 x 256 is copied as it is, and an invalid one is white.
+/// The mean linear colour of the image `key` of `scene`; `None` without a valid one.
+pub fn mean_of(scene: &Scene3d, key: &str) -> Option<[f32; 3]> {
+    mean_linear(&*scene.image(key)?)
+}
+
+/// The mean of channel `c` of the image `key` of `scene`, 0..=1; `None` without a valid one.
+pub fn mean_value(scene: &Scene3d, key: &str, c: usize) -> Option<f32> {
+    let image = scene.image(key)?;
+    let sum: u64 = image.rgba.iter().skip(c).step_by(4).map(|v| u64::from(*v)).sum();
+    Some((sum as f64 / (255.0 * f64::from(image.width) * f64::from(image.height))) as f32)
+}
+
+/// `image` as one 256 x 256 layer: bilinear over the stored bytes, texel centres aligned, edges
+/// clamped, and averaged down when it is larger; an image already 256 x 256 is copied as it is, and
+/// an invalid one is white.
 pub fn resample(image: &ImageRgba) -> Vec<u8> {
-    let side = TEXTURE_SIZE as usize;
-    if !image.is_valid() {
-        return vec![255u8; side * side * 4];
-    }
-    let (w, h) = (image.width as usize, image.height as usize);
-    if w == side && h == side {
-        return image.rgba.clone();
-    }
-    let texel = |x: usize, y: usize, c: usize| f32::from(image.rgba.get((y * w + x) * 4 + c).copied().unwrap_or(0));
-    // Source coordinate of output texel `o` along an axis of `n` source texels: the lower texel and
-    // the weight of the upper one.
-    let source = |o: usize, n: usize| -> (usize, usize, f32) {
-        let s = ((o as f32 + 0.5) * n as f32 / side as f32 - 0.5).clamp(0.0, (n - 1) as f32);
-        let lo = s.floor() as usize;
-        let hi = (lo + 1).min(n - 1);
-        (lo, hi, s - lo as f32)
-    };
-    let columns: Vec<(usize, usize, f32)> = (0..side).map(|x| source(x, w)).collect();
-    let mut out = Vec::with_capacity(side * side * 4);
-    for y in 0..side {
-        let (y0, y1, fy) = source(y, h);
-        for &(x0, x1, fx) in &columns {
-            for c in 0..4 {
-                let top = texel(x0, y0, c) * (1.0 - fx) + texel(x1, y0, c) * fx;
-                let bottom = texel(x0, y1, c) * (1.0 - fx) + texel(x1, y1, c) * fx;
-                out.push((top * (1.0 - fy) + bottom * fy).round().clamp(0.0, 255.0) as u8);
-            }
-        }
-    }
-    out
+    crate::texels::resample_to(image, TEXTURE_SIZE, crate::texels::Texel::Data)
 }
 
 /// The next mip level of an RGBA8 image of side `side` (box filter over 2 x 2 texels).

@@ -1,0 +1,106 @@
+// Path tracer: the material images (pathtrace/maps.rs). A material's record in the aux buffer, at
+// frame.tex.w - 1 + index * MAP_FLOATS (frame.tex.w = 0: the scene has no images), says which
+// layers it has: [0] base colour, [1] normal map, [2] surface maps (green roughness, blue
+// metalness), each the layer + 1 or 0; [3] 1 when texels under half alpha are holes; [4..6] the
+// colour the texture multiplies; [7] and [8] what the roughness and metalness images multiply;
+// [9] and [10] the normal map's strength along u and v. A triangle's `_pad` is the place of its
+// corners' UVs in the aux buffer + 1.
+//
+// A compute stage has no derivatives, so the mip level comes from the ray: `pt_cone` is the width
+// of the cone of rays the path stands for where it hits (a pixel for a camera ray, wider after
+// each rough bounce), and the triangle's UVs say how many texels that covers. The width is not
+// stretched by the angle of incidence: the samples of a pixel cover that direction.
+
+@group(0) @binding(9) var map_colour: texture_2d_array<f32>;
+@group(0) @binding(10) var map_data: texture_2d_array<f32>;
+@group(0) @binding(11) var map_samp: sampler;
+
+const MAP_FLOATS: u32 = 12u;
+const MAP_NONE: u32 = 0xffffffffu;
+
+// The width of the ray's cone at the hit being shaded (m).
+var<private> pt_cone: f32;
+
+// Where material `m`'s record starts in the aux buffer, or MAP_NONE.
+fn map_record(m: u32) -> u32 {
+    if (frame.tex.w == 0u) {
+        return MAP_NONE;
+    }
+    let at = frame.tex.w - 1u + m * MAP_FLOATS;
+    return select(MAP_NONE, at, at + MAP_FLOATS <= arrayLength(&ies));
+}
+
+// UV `k` of triangle `t` (its `_pad` is not 0).
+fn map_corner(t: Tri, k: u32) -> vec2<f32> {
+    let i = t._pad - 1u + 2u * k;
+    return vec2<f32>(ies[i], ies[i + 1u]);
+}
+
+fn map_uv(t: Tri, u: f32, v: f32) -> vec2<f32> {
+    let a = map_corner(t, 0u);
+    return a + (map_corner(t, 1u) - a) * u + (map_corner(t, 2u) - a) * v;
+}
+
+// The mip level at which the ray's cone covers about two texels of a layer `edge` texels wide: the
+// samples of a pixel average the rest.
+fn map_level(t: Tri, edge: u32) -> f32 {
+    let a = map_corner(t, 0u);
+    let d1 = map_corner(t, 1u) - a;
+    let d2 = map_corner(t, 2u) - a;
+    let world = cross(t.e1, t.e2);
+    let per_metre = sqrt(abs(d1.x * d2.y - d2.x * d1.y) / max(length(world), 1.0e-20));
+    let texels = pt_cone * per_metre * f32(edge);
+    return max(log2(max(texels, 1.0e-6)) - 1.0, 0.0);
+}
+
+fn map_layer(place: u32) -> i32 {
+    return i32(ies[place]) - 1;
+}
+
+// True when the ray goes through a hole of triangle `tri` at barycentrics (u, v).
+fn cut_out(tri: u32, u: f32, v: f32) -> bool {
+    if ((tris[tri].flags & MAT_CUTOUT) == 0u) {
+        return false;
+    }
+    let t = tris[tri];
+    let at = map_record(t.material);
+    if (at == MAP_NONE || t._pad == 0u || map_layer(at) < 0) {
+        return false;
+    }
+    return textureSampleLevel(map_colour, map_samp, map_uv(t, u, v), map_layer(at), 0.0).a < 0.5;
+}
+
+// Material `m` of triangle `tri` at barycentrics (u, v), with its images in place of their means.
+fn pt_textured(m: Material, tri: u32, u: f32, v: f32) -> Material {
+    let t = tris[tri];
+    if (t._pad == 0u || (frame.flags & FRAME_LAMBERT) != 0u) {
+        return m;
+    }
+    let at = map_record(t.material);
+    if (at == MAP_NONE) {
+        return m;
+    }
+    let uv = map_uv(t, u, v);
+    var r = m;
+    if (map_layer(at) >= 0) {
+        let texel = textureSampleLevel(map_colour, map_samp, uv, map_layer(at), map_level(t, textureDimensions(map_colour).x));
+        r.albedo = clamp(vec3<f32>(ies[at + 4u], ies[at + 5u], ies[at + 6u]) * texel.rgb, vec3<f32>(0.0), vec3<f32>(1.0));
+    }
+    if (map_layer(at + 2u) >= 0) {
+        let texel = textureSampleLevel(map_data, map_samp, uv, map_layer(at + 2u), map_level(t, textureDimensions(map_data).x));
+        r.roughness = clamp(ies[at + 7u] * texel.g, 0.0, 1.0);
+        r.metallic = clamp(ies[at + 8u] * texel.b, 0.0, 1.0);
+    }
+    return r;
+}
+
+// The tangent-space normal of triangle `t`'s normal map in the data array at `uv`; z = 0 without one.
+fn map_normal(t: Tri, uv: vec2<f32>) -> vec3<f32> {
+    let at = map_record(t.material);
+    if (at == MAP_NONE || map_layer(at + 1u) < 0) {
+        return vec3<f32>(0.0);
+    }
+    let texel = textureSampleLevel(map_data, map_samp, uv, map_layer(at + 1u), map_level(t, textureDimensions(map_data).x));
+    let n = texel.xyz * 2.0 - vec3<f32>(1.0);
+    return vec3<f32>(n.x * ies[at + 9u], n.y * ies[at + 10u], max(n.z, 1.0e-3));
+}
