@@ -108,7 +108,7 @@ fn trace(o: vec3<f32>, d: vec3<f32>, t_max: f32) -> Hit {
     stack_t[0] = root;
     var top = 1u;
     while (top > 0u) {
-        if (copy != 0u && top == floor_of_copy) {
+        if (HAS_COPIES && copy != 0u && top == floor_of_copy) {
             copy = 0u;
             ro = o;
             rd = d;
@@ -121,7 +121,7 @@ fn trace(o: vec3<f32>, d: vec3<f32>, t_max: f32) -> Hit {
             continue;
         }
         let node = nodes[index];
-        if (node.count == COPY) {
+        if (HAS_COPIES && node.count == COPY) {
             copy = node.left_or_first;
             floor_of_copy = top;
             let c = copy_of(copy);

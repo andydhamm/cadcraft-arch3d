@@ -48,6 +48,8 @@ pub struct PathTracer {
     aov: wgpu::Buffer,
     probes_buf: wgpu::Buffer,
     pipelines: std::sync::Arc<PtPipelines>,
+    /// The compute kernel for this scene.
+    trace: wgpu::ComputePipeline,
     rq_build: Option<RqBuild>,
     rq_pipelines: Option<std::sync::Arc<RqPtPipelines>>,
     spp_done: u32,
@@ -258,6 +260,12 @@ impl PathTracer {
             Some(Err(e)) => (None, Some(e)),
             None => (None, None),
         };
+        // A scene with copies has a kernel of its own; the ray-query kernel serves both.
+        let trace = if gpu_scene.copies.is_empty() || rq_pipelines.is_some() {
+            pipelines.trace.clone()
+        } else {
+            pipelines.for_copies(gpu, cache, "trace_main")?
+        };
         let d = &gpu.device;
 
         let accum = d.create_buffer(&wgpu::BufferDescriptor {
@@ -362,6 +370,7 @@ impl PathTracer {
             aov,
             probes_buf,
             pipelines,
+            trace,
             rq_build,
             rq_pipelines,
             spp_done: 0,
@@ -417,8 +426,7 @@ impl PathTracer {
         });
         let storage = [&frame_buf, &self.accum, &self.aov, &self.probes_buf];
         let rq = self.rq_build.as_ref().zip(self.rq_pipelines.as_ref());
-        let (layout, pipeline) =
-            rq.map_or((&self.pipelines.kernel_layout, &self.pipelines.trace), |(_, rq)| (&rq.kernel_bind_group_layout, &rq.rq_trace));
+        let (layout, pipeline) = rq.map_or((&self.pipelines.kernel_layout, &self.trace), |(_, rq)| (&rq.kernel_bind_group_layout, &rq.rq_trace));
         let bind = self.buffers.bind_group(d, layout, "pt trace", storage);
         let acc = rq.map(|(build, rq)| {
             let entries = &[wgpu::BindGroupEntry { binding: 0, resource: build.tlas.as_binding() }];
@@ -1122,6 +1130,7 @@ fn irradiance_at(
     }
     let buffers = SceneBuffers { maps, ..upload_scene(gpu, &gpu_scene) };
     let pipelines = PtPipelines::shared(gpu, None)?;
+    let pipeline = if gpu_scene.copies.is_empty() { pipelines.irradiance.clone() } else { pipelines.for_copies(gpu, None, "irradiance_main")? };
 
     let gpu_probes: Vec<GpuProbe> = probes
         .iter()
@@ -1183,7 +1192,7 @@ fn irradiance_at(
         let mut enc = d.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("pt irradiance") });
         {
             let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("pt irradiance"), timestamp_writes: None });
-            pass.set_pipeline(&pipelines.irradiance);
+            pass.set_pipeline(&pipeline);
             pass.set_bind_group(0, &bind, &[]);
             pass.dispatch_workgroups((n as u32).div_ceil(64), 1, 1);
         }
@@ -1233,6 +1242,8 @@ pub struct SceneBuffers {
     pub ies: wgpu::Buffer,
     /// The material images (one white texel each without any).
     pub maps: MapTextures,
+    /// The scene has copies, which its kernel must know.
+    pub copies: bool,
 }
 
 impl SceneBuffers {
@@ -1334,6 +1345,7 @@ pub fn upload_scene(gpu: &ComputeGpu, scene: &GpuScene) -> SceneBuffers {
         lights: storage(d, "pt lights", &scene.lights),
         ies: storage(d, "pt ies", &scene.ies),
         maps: MapTextures::none(gpu),
+        copies: !scene.copies.is_empty(),
     }
 }
 
@@ -1389,6 +1401,7 @@ fn run_entry_on(
     let kept = kept_entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(entry).cloned();
     let fresh = kept.is_none();
     let pipeline = match kept {
+        _ if buffers.copies && rq.is_none() => pipelines.for_copies(gpu, None, entry)?,
         Some(p) => p,
         None => {
             let label = if rq.is_some() { "pt-rq-kernel" } else { "pt-kernel" };
@@ -1404,7 +1417,7 @@ fn run_entry_on(
                 layout: Some(layout),
                 module: &module,
                 entry_point: Some(entry),
-                compilation_options: Default::default(),
+                compilation_options: if rq.is_some() { super::shaders::with_copies() } else { Default::default() },
                 cache: None,
             })
         }
@@ -1453,7 +1466,7 @@ fn run_entry_on(
     if let Some(e) = futures::executor::block_on(scope.pop()) {
         return Err(e.to_string());
     }
-    if fresh {
+    if fresh && (rq.is_some() || !buffers.copies) {
         kept_entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(entry.to_string(), pipeline.clone());
     }
     let slice = read.slice(..);

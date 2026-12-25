@@ -8,6 +8,8 @@
 //   [3] min.x the first triangle, left_or_first the root of the subtree, count what is added to the
 //       materials of the triangles
 const COPY: u32 = 0x80000000u;
+// Set for a scene with copies (shaders.rs `with_copies`): the kernel of any other does without the steps.
+override HAS_COPIES: bool = false;
 
 struct Copy { back_x: vec4<f32>, back_y: vec4<f32>, back_z: vec4<f32>, to_x: vec4<f32>, to_y: vec4<f32>, to_z: vec4<f32>, first: u32, root: u32, material: u32 };
 
@@ -45,7 +47,7 @@ fn mapped(x: vec4<f32>, y: vec4<f32>, z: vec4<f32>, v: vec4<f32>) -> vec3<f32> {
 // Material of triangle `tri` of copy `k` (0: the scene's own).
 fn tri_material(tri: u32, k: u32) -> u32 {
     let own = tris[tri].material;
-    if (k == 0u) {
+    if (!HAS_COPIES || k == 0u) {
         return own;
     }
     return own + nodes[copy_place(k) + 3u].count;
@@ -53,7 +55,7 @@ fn tri_material(tri: u32, k: u32) -> u32 {
 
 // The direction `n`, square to a surface of copy `k` in its geometry's space, in the scene.
 fn copy_normal(k: u32, n: vec3<f32>) -> vec3<f32> {
-    if (k == 0u) {
+    if (!HAS_COPIES || k == 0u) {
         return n;
     }
     let c = copy_of(k);
@@ -63,7 +65,7 @@ fn copy_normal(k: u32, n: vec3<f32>) -> vec3<f32> {
 // Triangle `tri` of copy `k` (0: the scene's own) as it stands in the scene.
 fn standing_tri(tri: u32, k: u32) -> Tri {
     var t = tris[tri];
-    if (k == 0u) {
+    if (!HAS_COPIES || k == 0u) {
         return t;
     }
     let c = copy_of(k);

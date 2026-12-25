@@ -157,7 +157,42 @@ const UNIFORM: wgpu::BufferBindingType = wgpu::BufferBindingType::Uniform;
 const READ: wgpu::BufferBindingType = wgpu::BufferBindingType::Storage { read_only: true };
 const WRITE: wgpu::BufferBindingType = wgpu::BufferBindingType::Storage { read_only: false };
 
+/// How a kernel for a scene with copies is compiled (`HAS_COPIES` in `pt/copies.wgsl`).
+pub(super) fn with_copies() -> wgpu::PipelineCompilationOptions<'static> {
+    wgpu::PipelineCompilationOptions { constants: &[("HAS_COPIES", 1.0)], ..Default::default() }
+}
+
 impl PtPipelines {
+    /// The compute kernel's `entry` for a scene with copies: built the first time such a scene is drawn
+    /// and kept with the device, as [`PtPipelines::shared`].
+    pub fn for_copies(&self, gpu: &ComputeGpu, cache: Option<&wgpu::PipelineCache>, entry: &str) -> Result<wgpu::ComputePipeline, String> {
+        let mut kept = gpu.copies_pipelines.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(built) = kept.get(entry) {
+            return Ok(built.clone());
+        }
+        let device = &gpu.device;
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let module = crate::shader_registry::module(device, "pt-kernel").ok_or("the pt-kernel shader cannot be made")?;
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some(entry),
+            bind_group_layouts: &[Some(&self.kernel_layout)],
+            immediate_size: 0,
+        });
+        let built = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some(entry),
+            layout: Some(&layout),
+            module: &module,
+            entry_point: Some(entry),
+            compilation_options: with_copies(),
+            cache,
+        });
+        if let Some(e) = futures::executor::block_on(scope.pop()) {
+            return Err(e.to_string());
+        }
+        kept.insert(entry.to_string(), built.clone());
+        Ok(built)
+    }
+
     /// The pipelines of `gpu`: built on the first call and kept with the device (and its clones),
     /// so they are compiled once per device per process. A build that fails is not kept.
     ///
@@ -254,7 +289,7 @@ pub fn build_rq_pipelines(gpu: &ComputeGpu, cache: Option<&wgpu::PipelineCache>)
             layout: Some(&rq_pipeline_layout),
             module: &module,
             entry_point: Some(entry_point),
-            compilation_options: Default::default(),
+            compilation_options: with_copies(),
             cache,
         })
     };
