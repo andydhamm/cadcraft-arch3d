@@ -181,6 +181,8 @@ fn exists(model: &ArchModel, kind: ObjectKind, id: ArchId) -> bool {
         K::Electrical => model.electrical.iter().any(|x| x.id == id),
         K::Soffit => model.soffits.iter().any(|x| x.id == id),
         K::Foundation => model.foundations.iter().any(|x| x.id == id),
+        K::Post => model.posts.iter().any(|x| x.id == id),
+        K::Beam => model.beams.iter().any(|x| x.id == id),
         K::Countertop => model.countertops.iter().any(|x| x.id == id),
         K::Backsplash => model.backsplashes.iter().any(|x| x.id == id),
         K::MoldingLine => model.molding_lines.iter().any(|x| x.id == id),

@@ -182,6 +182,8 @@ pub enum Icon {
     ArchRoof,
     ArchCeiling,
     ArchSoffit,
+    ArchPost,
+    ArchBeam,
     ArchFoundation,
     ArchDeck,
     ArchCabinet,

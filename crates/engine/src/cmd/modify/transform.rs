@@ -33,7 +33,8 @@ fn apply_transform(s: &mut Session, hs: &[Handle], m: &Mat3, copy: bool, edit: i
     if copy {
         room_for_furnishings(s, furnishings.len())?;
     }
-    let ordinary: Vec<Handle> = hs.iter().copied().filter(|h| !furnishings.iter().any(|(fh, _)| fh == h)).collect();
+    let framing = framing::of(s, hs, copy)?;
+    let ordinary: Vec<Handle> = hs.iter().copied().filter(|h| !framing.contains(h) && !furnishings.iter().any(|(fh, _)| fh == h)).collect();
     let mut out = if ordinary.is_empty() {
         Vec::new()
     } else {
@@ -43,6 +44,9 @@ fn apply_transform(s: &mut Session, hs: &[Handle], m: &Mat3, copy: bool, edit: i
             e.common.transform_moves(m);
         })?
     };
+    if !framing.is_empty() {
+        out.extend(framing::apply(s, &framing, m, copy)?);
+    }
     if furnishings.is_empty() {
         return Ok(out);
     }
@@ -269,6 +273,9 @@ pub(crate) fn scale_entities(s: &mut Session, hs: &[Handle], base: Vec3, f: f64,
     if hs.iter().any(|h| cadcraft_doc::arch::is_furnishing_handle(*h)) {
         return Err(bad("scale", "scale a furnishing with furnishing.edit size"));
     }
+    if hs.iter().any(|h| cadcraft_doc::arch::is_post_handle(*h) || cadcraft_doc::arch::is_beam_handle(*h)) {
+        return Err(bad("scale", "size a post or a beam with post.edit or beam.edit"));
+    }
     let m = Mat3::scale_about(base.xy(), f);
     crate::image_lock::refuse_moved(s, hs, copy)?;
     refuse_ole_frames(s, hs, &m, copy)?;
@@ -469,7 +476,8 @@ pub(crate) fn keep_read_records(d: &mut cadcraft_doc::Drawing, picked: ReadRecor
 pub(super) fn erase(s: &mut Session, hs: &[Handle]) -> Result<usize> {
     let d = s.doc()?;
     let free: Vec<Handle> = hs.iter().copied().filter(|h| !d.entity(*h).and_then(|e| d.layer(&e.common.layer)).is_some_and(|l| l.locked)).collect();
-    let n = erase_kept(s, &free)?;
+    let framing = framing::erase(s, &free)?;
+    let n = erase_kept(s, &free)? + framing;
     s.set_selection(Vec::new());
     Ok(n)
 }
@@ -561,6 +569,8 @@ pub(super) fn run_mirror(s: &mut Session, p: &Value) -> Result<Value> {
     let r = mirror_entities(s, &hs, &Mat3::mirror(a, b), !erase_src)?;
     Ok(json!({ "handles": r.iter().map(|h| h.hex()).collect::<Vec<_>>(), "skipped": skipped_json(s, &hs) }))
 }
+
+mod framing;
 
 #[cfg(test)]
 mod tests {

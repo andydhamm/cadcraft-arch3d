@@ -307,7 +307,7 @@ step and read the reply in the failure message):
 
 | Group | Tools: label (`command`) |
 | --- | --- |
-| Walls | Wall (`wall`), Niche (`niche`), Split Wall (`wall.split`), Detect from Linework (`archdetect`) |
+| Walls | Wall (`wall`), Niche (`niche`), Split Wall (`wall.split`), Detect from Linework (`archdetect`), Post (`post`), Beam (`beam`) |
 | Doors and Windows | Door (`door`), Window (`window`), Garage Door (`garagedoor`), Edit Opening (`opening.edit`), Move Opening (`arch.opening.move`) |
 | Rooms and Levels | Room (`room`), Level (`level`), Room Detect (`roomdetect`), Room Label (`room.label`), Show Level (`level.show`), Room Moldings (`room.moldings`) |
 | Stairs and Railings | Stair (`stair`), Railing (`railing`) |
@@ -322,6 +322,21 @@ step and read the reply in the failure message):
 
 Some labels appear twice (a tool and a menu entry, for example **Window**): give `"in"`. A group
 below the fold of the tool set needs a scroll before its label can be reached.
+
+## Posts and beams
+
+`post` (**Post**) places a square post with every click; `Size` and `Height` change the next one.
+A post stands on the plan's level and is as tall as its ceiling unless a height is given.
+
+`beam` (**Beam**) chains straight beams from click to click; a click on a post means its centre.
+`Width` and `Depth` change the next one. A beam rests on the posts under its ends (on the taller
+one when they differ); with no post there its top is at the level's ceiling. `beam.edit` with
+`bottom` sets the height of its underside, and `"bottom": null` puts it back on the posts.
+
+Both are in the menu under Architecture, Walls, Posts and Beams, with Edit and Delete entries
+(`post.edit`, `post.delete`, `beam.edit`, `beam.delete`); Move, Copy, Rotate, Mirror and Erase work
+on them, and `arch.inspect` lists them with `"posts": true` and `"beams": true`. They are not walls:
+they make no rooms, joins or roof outlines.
 
 ## Finding widgets and checking pictures (phase 27)
 

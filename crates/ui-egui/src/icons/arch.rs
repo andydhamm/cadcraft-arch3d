@@ -90,6 +90,15 @@ pub(super) fn paint_arch_build(pen: &Pen<'_>, icon: Icon, b: Color32, a: Color32
             pen.rect(7.0, 8.0, 10.0, if icon == ArchSoffit { 6.0 } else { 3.0 }, a);
             pen.l(3.0, 20.0, 21.0, 20.0);
         }
+        ArchPost => {
+            pen.rect(9.0, 3.0, 6.0, 17.0, a);
+            pen.l(3.0, 20.0, 21.0, 20.0);
+        }
+        ArchBeam => {
+            pen.rect(3.0, 6.0, 18.0, 4.0, a);
+            pen.rect(5.0, 10.0, 3.0, 10.0, b);
+            pen.rect(16.0, 10.0, 3.0, 10.0, b);
+        }
         ArchFoundation => {
             pen.l(2.0, 11.0, 22.0, 11.0);
             pen.rect(5.0, 11.0, 14.0, 5.0, a);
