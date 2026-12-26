@@ -398,6 +398,17 @@ mod tests {
         assert_eq!(calls, ["let h = trace(o, d, PT_INF);", "let h = trace(ray.point, ray.normal, PT_INF);"], "the path and the traversal test");
     }
 
+    /// An element picked from a `const` array copies the whole array, for every pixel of every dispatch:
+    /// on the software adapter that was most of the time of a picture.
+    #[test]
+    fn the_kernels_tables_are_no_constants() {
+        for source in [kernel_source(), rq_kernel_source()] {
+            let tables: Vec<&str> = source.lines().filter(|l| l.starts_with("const ") && l.contains("array<")).collect();
+            assert!(tables.is_empty(), "{tables:.60?}");
+            assert_eq!(source.lines().filter(|l| l.starts_with("var<private> ") && l.contains("= array<")).count(), 5);
+        }
+    }
+
     #[test]
     fn the_kernel_source_holds_every_entry_point() {
         let src = kernel_source();
