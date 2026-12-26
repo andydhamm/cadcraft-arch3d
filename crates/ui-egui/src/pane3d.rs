@@ -295,6 +295,8 @@ pub struct Pane3d {
     pub orbit: Orbit,
     /// The shading style.
     pub style: Style3d,
+    /// The width of the button that lists the styles, while the panel is too narrow for all of theirs.
+    styles_menu: Option<f32>,
     /// The walk-through camera; `Some` replaces the orbit until [`Pane3d::use_orbit`].
     pub full: Option<cadcraft_render3d::camera::FullCamera>,
     /// Orbit target set by a loaded saved camera (`None` = the scene's centre).
@@ -553,6 +555,7 @@ impl Pane3d {
         Self {
             orbit: Orbit::default(),
             style: Style3d::default(),
+            styles_menu: None,
             full: None,
             orbit_target: None,
             orbit_fov: None,
@@ -1913,17 +1916,53 @@ pub fn draw(ui: &mut egui::Ui, pane: &mut Pane3d) {
     draw_with(ui, pane, |_| {});
 }
 
-/// A button for each style.
+/// A button for each style, in one row. Where the panel is too narrow for all of them the wheel moves the
+/// row sideways, and a menu at its end lists them.
 fn style_row(ui: &mut egui::Ui, pane: &mut Pane3d) {
     ui.horizontal(|ui| {
-        for style in Style3d::ALL {
-            let response = ui.selectable_value(&mut pane.style, style, crate::i18n::t(style.label()));
-            if response.changed() {
-                response.scroll_to_me(None);
-            }
-            pane.note_control(crate::i18n::t(style.label()), &response);
+        let gap = ui.spacing().item_spacing.x;
+        // As wide as the menu's button was; it is not there while all styles fit.
+        let menu = pane.styles_menu.map_or(0.0, |width| width + gap);
+        ui.style_mut().always_scroll_the_only_direction = true;
+        // A scroll bar would lie on the buttons and take their clicks.
+        let row = egui::ScrollArea::horizontal()
+            .id_salt("pane3d-styles")
+            .max_width((ui.available_width() - menu).max(1.0))
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+            .show(ui, |ui| ui.horizontal(|ui| style_buttons(ui, pane)));
+        if row.content_size.x <= row.inner_rect.width() + menu + 0.5 {
+            pane.styles_menu = None;
+            return;
         }
+        let list = ui.menu_button("\u{bb}", |ui| {
+            for style in Style3d::ALL {
+                if ui.selectable_value(&mut pane.style, style, crate::i18n::t(style.label())).clicked() {
+                    ui.close();
+                }
+            }
+        });
+        let button = list.response.on_hover_text(crate::i18n::t("All styles"));
+        if pane.styles_menu != Some(button.rect.width()) {
+            pane.styles_menu = Some(button.rect.width());
+            ui.ctx().request_repaint();
+        }
+        pane.note_control(crate::i18n::t("All styles"), &button);
     });
+}
+
+/// The buttons of the styles; the ones that are in view are noted as far as they are.
+fn style_buttons(ui: &mut egui::Ui, pane: &mut Pane3d) {
+    for style in Style3d::ALL {
+        let label = crate::i18n::t(style.label());
+        let response = ui.selectable_value(&mut pane.style, style, label);
+        if response.changed() {
+            response.scroll_to_me(None);
+        }
+        let seen = response.rect.intersect(ui.clip_rect());
+        if seen.width() > 0.5 * response.rect.width() {
+            pane.controls.push((label.to_owned(), seen));
+        }
+    }
 }
 
 /// [`draw`], with `extra` adding the host's own render controls to the More menu.
@@ -1931,13 +1970,7 @@ pub(crate) fn draw_with(ui: &mut egui::Ui, pane: &mut Pane3d, mut extra: impl Fn
     pane.last_rect = Some(ui.available_rect_before_wrap());
     pane.controls.clear();
     let scene = pane.scene.clone().filter(|_| pane.available && pane.has_content).map(|s| pane.tinted(&s));
-    // The styles are one row, which the wheel moves sideways where the panel is too narrow for all of
-    // them. A scroll bar would lie on the buttons and take their clicks.
-    let row = egui::ScrollArea::horizontal().id_salt("pane3d-styles");
-    ui.scope(|ui| {
-        ui.style_mut().always_scroll_the_only_direction = true;
-        row.scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| style_row(ui, pane));
-    });
+    style_row(ui, pane);
     let lighting = pane.lighting();
     let finalize = pane.finalize.clone();
     ui.horizontal(|ui| {
@@ -6888,6 +6921,28 @@ mod tests {
         button.click();
         h.run_steps(3);
         assert_eq!(h.state().style, last);
+    }
+
+    /// Where not every style is in view a menu lists them all; no control passes the panel's edge.
+    #[test]
+    fn a_menu_lists_the_styles_a_narrow_panel_hides() {
+        for (width, listed) in [(480.0, true), (1600.0, false)] {
+            let mut h = narrow_harness(width);
+            h.run();
+            let controls = h.state().controls().unwrap_or_default();
+            assert!(controls.iter().all(|(label, rect)| rect.max.x <= width + 0.5 || panic!("{label} ends at {}", rect.max.x)), "{width}");
+            assert_eq!(controls.iter().any(|(label, _)| label == "All styles"), listed, "{width}: {controls:?}");
+            let direct = controls.iter().filter(|(label, _)| Style3d::ALL.iter().any(|s| s.label() == label)).count();
+            assert_eq!(direct == Style3d::ALL.len(), !listed, "{width}: {direct} styles in view");
+            if listed {
+                h.get_by_label("\u{bb}").click();
+                h.run();
+                let entry = h.get_all_by_label("Watercolor").max_by(|a, b| a.rect().min.y.total_cmp(&b.rect().min.y));
+                entry.expect("the menu's entry").click();
+                h.run();
+                assert_eq!(h.state().style, Style3d::Watercolor);
+            }
+        }
     }
 
     #[test]

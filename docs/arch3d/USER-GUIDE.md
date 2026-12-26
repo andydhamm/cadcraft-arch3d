@@ -588,8 +588,8 @@ but the Finalize Render is a one-off, high-quality still.
 ## Styles of the 3D view
 
 The row of buttons above the 3D view chooses how the model is drawn, and so does `style` in the `render` command
-(`--style` in the command-line program). In a narrow panel, turn the wheel over the row to
-reach the last ones.
+(`--style` in the command-line program). Where the panel is too narrow for all of them, the » at the
+end of the row lists every style, and the wheel moves the row sideways.
 
 | Button | `style` | What you get |
 |---|---|---|
