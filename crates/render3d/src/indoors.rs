@@ -294,6 +294,38 @@ mod tests {
         }
     }
 
+    /// A door in a thick wall on a curve makes its passage on the curve.
+    #[test]
+    fn a_doorway_in_a_curved_wall_is_on_the_curve() {
+        use std::f64::consts::PI;
+        let on = |r: f64, a: f64| Vec2::from_angle(a) * r;
+        let arc = |r: f64| (0..=24).map(move |k| on(r, PI * f64::from(k) / 24.0));
+        let mut m = model(vec![room(1, 0, [0.0; 4]), room(2, 0, [0.0; 4])]);
+        m.rooms[0].polygon = arc(3.8).collect();
+        m.rooms[1].polygon = arc(4.2).chain([[-8.0, 0.0], [-8.0, 8.0], [8.0, 8.0], [8.0, 0.0]].map(|[x, y]| Vec2::new(x, y))).collect();
+        let mut w = Wall::new(on(4.0, 0.0), on(4.0, PI), 0.4);
+        (w.id, w.height) = (ArchId(1), 2.4);
+        let curve = cadcraft_doc::arch::curve::OvalArc::through(on(4.0, 0.0), on(4.0, PI / 2.0), on(4.0, PI)).expect("an arc");
+        assert!(w.set_arc(&curve));
+        m.walls.push(w);
+        m.openings.push(Opening {
+            id: ArchId(1),
+            host: ArchId(1),
+            offset: PI,
+            width: 0.9,
+            height: 2.0,
+            kind: OpeningKind::Door,
+            ..Default::default()
+        });
+        let rooms = rooms_of(&m);
+        for k in 0..=20 {
+            let p = on(3.7 + 0.03 * f64::from(k), PI / 4.0);
+            assert!(rooms.holds([p.x as f32, p.y as f32, 0.05]), "{} m from the middle", p.len());
+        }
+        let wall = on(4.0, PI / 2.0);
+        assert!(!rooms.holds([wall.x as f32, wall.y as f32, 1.0]), "elsewhere the wall is a wall");
+    }
+
     /// Under a sloping ceiling it is indoors as high as the ceiling is there; the roof above is outside.
     #[test]
     fn a_room_with_a_sloping_ceiling_ends_at_the_slope() {

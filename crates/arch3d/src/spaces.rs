@@ -167,6 +167,8 @@ fn passages(model: &ArchModel, rooms: &[Space]) -> Vec<Space> {
     let mut out = Vec::new();
     for o in &model.openings {
         let Some(w) = model.walls.iter().find(|w| w.id == o.host).filter(|w| w.thickness > THIN_WALL) else { continue };
+        // Where the opening is, a curved wall runs as this straight one.
+        let w = w.straight_at(o.offset);
         let along = w.end - w.start;
         if !(along.len() > 1e-6 && o.width > 0.0 && o.height > 0.0) {
             continue;
