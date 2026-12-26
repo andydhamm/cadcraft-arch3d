@@ -61,6 +61,8 @@ pub struct Meter {
     ground: Option<Mesh>,
     /// The radiance SH of the environment with this key, for the ambient term of a ray.
     sh: Option<(u64, [[f32; 3]; 9])>,
+    /// The rooms of the scene the BVH is of, for the clip box they were found with.
+    indoors: Option<(Option<[[f32; 3]; 2]>, crate::indoors::Indoors)>,
 }
 
 const GROUND: usize = usize::MAX;
@@ -75,6 +77,7 @@ impl Meter {
         }
         let mut meshes: Vec<Mesh> = Vec::new();
         self.sources.clear();
+        self.indoors = None;
         self.ground = None;
         let usable = |m: &Mesh| !m.positions.is_empty() && !m.indices.is_empty();
         let push = |source: usize, m: &Mesh, meshes: &mut Vec<Mesh>, sources: &mut Vec<usize>| {
@@ -129,6 +132,9 @@ impl Meter {
         // counting the sky SH here makes the moonlit ground under-meter (too much exposure, too low
         // an EV100) compared with the acceptance check's 22.6 scale.
         let sh = if lighting.moon.is_some() { None } else { self.sh.map(|(_, c)| c) };
+        if self.indoors.as_ref().is_none_or(|(clip, _)| *clip != f.clip) {
+            self.indoors = Some((f.clip, crate::indoors::Indoors::of(scene, f.clip)));
+        }
         let bvh = self.bvh.as_ref()?;
         let sun = lighting.sun.map(|l| {
             let d = l.normalized().dir;
@@ -169,8 +175,16 @@ impl Meter {
                 let mut irradiance = match &sh {
                     // The environment lights the surface instead of the stand-in ambient.
                     Some(sh) => {
-                        let e = crate::sh::irradiance(sh, [n.x as f32, n.y as f32, n.z as f32]);
-                        f64::from(luminance(e).max(0.0))
+                        let off = hit.point + n * 0.05;
+                        let rooms = self.indoors.as_ref().map(|(_, r)| r);
+                        let inside = rooms.is_some_and(|r| r.holds([off.x as f32, off.y as f32, off.z as f32]));
+                        // As `room_light` in lit.wgsl.
+                        let (toward, share) = if inside {
+                            ([0.0, 0.0, 1.0], f64::from(crate::indoors::SHARE) * (1.0 + 0.15 * n.z))
+                        } else {
+                            ([n.x as f32, n.y as f32, n.z as f32], 1.0)
+                        };
+                        f64::from(luminance(crate::sh::irradiance(sh, toward)).max(0.0)) * share
                     }
                     None => f64::from(f.ambient_lux),
                 };

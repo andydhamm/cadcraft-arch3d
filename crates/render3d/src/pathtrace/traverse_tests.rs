@@ -49,6 +49,17 @@ mod traverse_tests {
     use super::*;
     use crate::pathtrace::scene_gpu::material_for;
 
+    /// What `faces` faces of glass panes pass of a ray at cosine `c`: each its tint and, for the exact
+    /// reflectance F of the face, the root of (1 - F) / (1 + F), so that two are a pane with all the
+    /// reflections inside it.
+    fn passes(c: f32, faces: i32) -> [f32; 3] {
+        let glass = material_for("glass");
+        let t = (1.0 - (1.0 - c * c) / (glass.ior * glass.ior)).sqrt();
+        let (s, p) = ((c - glass.ior * t) / (c + glass.ior * t), (t - glass.ior * c) / (t + glass.ior * c));
+        let f = 0.5 * (s * s + p * p);
+        glass.albedo.map(|a| (a * glass.transmission * ((1.0 - f) / (1.0 + f)).sqrt()).powi(faces))
+    }
+
     #[test]
     fn gpu_traversal_matches_trace_cpu() {
         let Some(gpu) = crate::gputest::shared_compute() else {
@@ -98,15 +109,8 @@ mod traverse_tests {
             eprintln!("SKIP: no compute device");
             return;
         };
-        let material = material_for("glass");
-        // Single glass triangle at normal incidence: tinted once, with Fresnel (1-F)^2.
-        // F0 = 0.04 for IOR 1.5. cos_i = 1.0. F = 0.04. (1-F)^2 = 0.9216.
-        let fresnel_sq = 0.9216;
-        let expected_glass = [
-            material.albedo[0] * material.transmission * fresnel_sq,
-            material.albedo[1] * material.transmission * fresnel_sq,
-            material.albedo[2] * material.transmission * fresnel_sq,
-        ];
+        // A single glass triangle is one face of a pane.
+        let expected_glass = passes(1.0, 1);
         let glass_pane = {
             let mut m = Mesh::new("glass", ArchId(2));
             m.positions = vec![[0.0, -1.0, -1.0], [0.0, 1.0, -1.0], [0.0, 1.0, 1.0]];
@@ -257,14 +261,8 @@ mod traverse_tests {
             eprintln!("SKIP: no compute device");
             return;
         };
-        let material = material_for("glass");
-        // Prism crosses glass twice (enter, exit). Tinted once on entry with Fresnel.
-        let fresnel_sq = 0.9216;
-        let expected = [
-            material.albedo[0] * material.transmission * fresnel_sq,
-            material.albedo[1] * material.transmission * fresnel_sq,
-            material.albedo[2] * material.transmission * fresnel_sq,
-        ];
+        // The ray crosses both faces of the prism.
+        let expected = passes(1.0, 2);
         let scene = Scene3d { meshes: vec![prism("glass", 2, [0.0, -1.0, -1.0], [0.02, 1.0, 1.0])], ..Default::default() };
         let gpu_scene = build_gpu_scene(&scene, false, None);
         let buffers = upload_scene(&gpu, &gpu_scene);
@@ -280,14 +278,7 @@ mod traverse_tests {
             eprintln!("SKIP: no compute device");
             return;
         };
-        let material = material_for("glass");
-        let fresnel_sq = 0.9216;
-        let single = [
-            material.albedo[0] * material.transmission * fresnel_sq,
-            material.albedo[1] * material.transmission * fresnel_sq,
-            material.albedo[2] * material.transmission * fresnel_sq,
-        ];
-        let expected = [single[0] * single[0], single[1] * single[1], single[2] * single[2]];
+        let expected = passes(1.0, 4);
         let scene = Scene3d {
             meshes: vec![prism("glass", 2, [0.0, -1.0, -1.0], [0.02, 1.0, 1.0]), prism("glass", 3, [0.5, -1.0, -1.0], [0.52, 1.0, 1.0])],
             ..Default::default()
@@ -306,22 +297,8 @@ mod traverse_tests {
             eprintln!("SKIP: no compute device");
             return;
         };
-        let material = material_for("glass");
-        // Ray direction (0.463, 0, 0.886). Normal is (1,0,0) for the prism face at x=0.
-        // cos_i = dot(dir, normal) = 0.463.
-        // F0 = 0.04.
-        // F = 0.04 + 0.96 * (1 - 0.463)^5 = 0.04 + 0.96 * (0.537)^5.
-        // (0.537)^5 ≈ 0.0445. F ≈ 0.04 + 0.0427 = 0.0827.
-        // (1-F)^2 ≈ (0.9173)^2 ≈ 0.8414.
-        let cos_i: f32 = 0.463;
-        let f0: f32 = 0.04;
-        let f = f0 + (1.0 - f0) * (1.0 - cos_i).powi(5);
-        let fresnel_sq = (1.0 - f) * (1.0 - f);
-        let expected = [
-            material.albedo[0] * material.transmission * fresnel_sq,
-            material.albedo[1] * material.transmission * fresnel_sq,
-            material.albedo[2] * material.transmission * fresnel_sq,
-        ];
+        // The ray meets the pane at cosine 0.463.
+        let expected = passes(0.463, 2);
         let scene = Scene3d { meshes: vec![prism("glass", 2, [0.0, -1.0, -1.0], [0.02, 1.0, 1.0])], ..Default::default() };
         let gpu_scene = build_gpu_scene(&scene, false, None);
         let buffers = upload_scene(&gpu, &gpu_scene);
@@ -369,14 +346,7 @@ mod traverse_tests {
             eprintln!("SKIP: no compute device");
             return;
         };
-        let material = material_for("glass");
-        let fresnel_sq = 0.9216;
-        let single = [
-            material.albedo[0] * material.transmission * fresnel_sq,
-            material.albedo[1] * material.transmission * fresnel_sq,
-            material.albedo[2] * material.transmission * fresnel_sq,
-        ];
-        let expected = [single[0] * single[0] * single[0], single[1] * single[1] * single[1], single[2] * single[2] * single[2]];
+        let expected = passes(1.0, 6);
         let scene = Scene3d {
             meshes: vec![
                 prism("glass", 2, [0.0, -1.0, -1.0], [0.02, 1.0, 1.0]),
@@ -418,19 +388,8 @@ mod traverse_tests {
             eprintln!("SKIP: no compute device");
             return;
         };
-        let material = material_for("glass");
-        // Ray direction (0.2, 0, sqrt(1-0.04)) = (0.2, 0, 0.9798). cos_i = 0.2.
-        // F = 0.04 + 0.96 * (0.8)^5 = 0.04 + 0.96 * 0.32768 = 0.3546.
-        // (1-F)^2 = 0.4170.
-        let cos_i: f32 = 0.2;
-        let f0: f32 = 0.04;
-        let f = f0 + (1.0 - f0) * (1.0 - cos_i).powi(5);
-        let fresnel_sq = (1.0 - f) * (1.0 - f);
-        let expected = [
-            material.albedo[0] * material.transmission * fresnel_sq,
-            material.albedo[1] * material.transmission * fresnel_sq,
-            material.albedo[2] * material.transmission * fresnel_sq,
-        ];
+        // The ray meets the pane at cosine 0.2.
+        let expected = passes(0.2, 2);
         let scene = Scene3d { meshes: vec![prism("glass", 2, [0.0, -1.0, -1.0], [0.02, 1.0, 1.0])], ..Default::default() };
         let gpu_scene = build_gpu_scene(&scene, false, None);
         let buffers = upload_scene(&gpu, &gpu_scene);

@@ -28,6 +28,8 @@ pub struct LitState {
     slots: usize,
     /// The convolved SH of the environment with this key (p19-env-raster).
     sh: Option<(u64, [[f32; 3]; 9])>,
+    /// The rooms of the scene uploaded under this key, for this clip box.
+    rooms: Option<((u64, Option<[[f32; 3]; 2]>), crate::indoors::Indoors)>,
 }
 
 /// A hash of every light's shadow key and intensity.
@@ -220,6 +222,10 @@ impl Offscreen {
                 None
             }
         };
+        if self.lit_state.rooms.as_ref().is_none_or(|(k, _)| *k != (scene_key, clip)) {
+            self.lit_state.rooms = Some(((scene_key, clip), crate::indoors::Indoors::of(scene, clip)));
+        }
+        let rooms = &self.lit_state.rooms.as_ref()?.1;
         let sun_map = self.lit_state.sun_map.as_ref();
         let params = crate::lit::LitParams {
             sh,
@@ -238,6 +244,7 @@ impl Offscreen {
             &crate::lights::pack_lights(&scene.lights, drawn, &slots),
             atlas.view(),
             &params,
+            rooms,
             (drawn.len(), slots.len()),
         );
         frame.lighting = lighting.clone();

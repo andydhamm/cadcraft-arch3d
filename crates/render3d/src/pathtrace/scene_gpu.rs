@@ -275,9 +275,17 @@ pub fn luminance_rgb(rgb: [f64; 3]) -> [f32; 3] {
     [(rgb[0] / y) as f32, (rgb[1] / y) as f32, (rgb[2] / y) as f32]
 }
 
+/// The refractive index and the tint of each of the two faces of an opening's pane. The pane is one
+/// solid that stands for clear double glazing: seen straight on it passes 0.80 of the light and
+/// mirrors 0.14, as four faces of real glass do.
+const GLAZING_IOR: f32 = 1.756;
+const GLAZING_TINT: [f32; 3] = [0.961, 0.967, 0.963];
+/// The tint of a face of a single sheet (index 1.5): 0.89 passes.
+const SHEET_TINT: [f32; 3] = [0.98, 0.984, 0.981];
+
 /// The material of an arch3d mesh material name: albedo, metalness and roughness from
-/// `pipeline::material_pbr`; glass (`alpha < 1`) gets [`MAT_GLASS`], IOR 1.5 and transmission
-/// 1 − alpha; `light-lens-lit` emits [`LENS_NITS`] in its fixture's white with
+/// `pipeline::material_pbr`; glass (`alpha < 1`) is clear and gets [`MAT_GLASS`], a face's tint as
+/// its albedo and the index of double glazing in an opening, else of one sheet; `light-lens-lit` emits [`LENS_NITS`] in its fixture's white with
 /// [`MAT_EMIT_CAMERA_ONLY`]; every `light-…` material gets [`MAT_NO_SHADOW`]; `mirror…` is
 /// metallic 1, roughness 0.02, albedo 0.95. Everything else IOR 1.5, no emission.
 pub fn material_for(material: &str) -> GpuMaterial {
@@ -292,8 +300,9 @@ pub fn material_for(material: &str) -> GpuMaterial {
     }
     let mut m = GpuMaterial { albedo, metallic, roughness, ior: 1.5, ..Default::default() };
     if alpha < 1.0 {
-        m.flags |= MAT_GLASS;
-        m.transmission = (1.0 - alpha).clamp(0.0, 1.0);
+        // Double glazing in an opening, one sheet anywhere else.
+        let (tint, ior) = if part.len() < name.len() { (GLAZING_TINT, GLAZING_IOR) } else { (SHEET_TINT, 1.5) };
+        m = GpuMaterial { albedo: tint, transmission: 1.0, ior, flags: MAT_GLASS, ..m };
     }
     if name.starts_with("light-") {
         m.flags |= MAT_NO_SHADOW;
@@ -408,7 +417,11 @@ pub fn apply_material_ext(gpu: &mut GpuScene, scene: &Scene3d, names: &[String],
             m.sheen = e.sheen;
             m.sheen_roughness = e.sheen_roughness;
             m.thickness = e.thickness;
-            m.ior = e.ior;
+            m.ior = if m.flags & MAT_GLASS != 0 { m.ior } else { e.ior };
+            if m.flags & MAT_GLASS != 0 {
+                // Clear glass is what `material_for` says.
+                continue;
+            }
             if let Some(v) = e.metallic {
                 m.metallic = v;
             }
@@ -1912,7 +1925,9 @@ mod tests {
         let glass = material_for("glass");
         assert_eq!(glass.flags, MAT_GLASS);
         assert_eq!(glass.ior, 1.5);
-        assert!((glass.transmission - 0.65).abs() < 1e-6);
+        assert_eq!((glass.transmission, glass.albedo), (1.0, SHEET_TINT));
+        let pane = material_for("window-glass");
+        assert_eq!((pane.flags, pane.ior, pane.transmission, pane.albedo), (MAT_GLASS, GLAZING_IOR, 1.0, GLAZING_TINT));
         assert_eq!(glass.roughness, material_pbr("glass").2);
         let lens = material_for("light-lens-lit");
         assert_eq!(lens.flags, MAT_EMIT_CAMERA_ONLY | MAT_NO_SHADOW);

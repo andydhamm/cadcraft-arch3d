@@ -36,6 +36,54 @@ struct LightsU {
 // 3.00 has no load on a depth texture).
 @group(2) @binding(4) var shadow_cmp: sampler_comparison;
 
+// The rooms of the scene (indoors.rs): head = how many, the share of the sky's light in them, how far they
+// reach into their walls; each room's lowest and highest place, first edge and edges; its box; the edges.
+struct RoomsU {
+    head: vec4<f32>,
+    rooms: array<vec4<f32>, 64>,
+    boxes: array<vec4<f32>, 64>,
+    edges: array<vec4<f32>, 512>,
+};
+@group(2) @binding(5) var<uniform> rm: RoomsU;
+
+// True when p is in a room: under its ceiling and inside its outline or in the walls just around it.
+fn indoors(p: vec3<f32>) -> bool {
+    let count = min(u32(rm.head.x), 64u);
+    for (var i = 0u; i < count; i = i + 1u) {
+        let r = rm.rooms[i];
+        let b = rm.boxes[i];
+        if (p.z < r.x || p.z > r.y || any(p.xy < b.xy) || any(p.xy > b.zw)) {
+            continue;
+        }
+        var inside = false;
+        let first = u32(r.z);
+        let last = min(first + u32(r.w), 512u);
+        for (var k = first; k < last; k = k + 1u) {
+            let e = rm.edges[k];
+            let d = e.zw - e.xy;
+            let t = clamp(dot(p.xy - e.xy, d) / max(dot(d, d), 1e-12), 0.0, 1.0);
+            if (length(p.xy - e.xy - d * t) < rm.head.z) {
+                return true;
+            }
+            if ((e.y > p.y) != (e.w > p.y) && p.x < e.x + (p.y - e.y) / d.y * d.x) {
+                inside = !inside;
+            }
+        }
+        if (inside) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// What the environment gives a room: its share of the light on a level face outside, almost without the
+// sky's colour, a little more on what looks up than on what looks down.
+fn room_light(n: vec3<f32>) -> vec3<f32> {
+    let e = max(sh_irradiance(vec3<f32>(0.0, 0.0, 1.0)), vec3<f32>(0.0));
+    let grey = dot(e, vec3<f32>(0.2126, 0.7152, 0.0722));
+    return mix(vec3<f32>(grey), e, 0.2) * (rm.head.y * (1.0 + 0.15 * n.z));
+}
+
 const LIT_PI: f32 = 3.14159265358979323846;
 
 // One when the sun reaches the fragment, zero when the stored sun depth occludes it.
@@ -117,9 +165,10 @@ fn lit_cube_shadow(i: u32, delta: vec3<f32>) -> f32 {
 }
 
 // Hook [p19-env-raster]: the ambient term of the lit pipelines.
-fn lit_ambient(albedo: vec3<f32>, metallic: f32, n: vec3<f32>) -> vec3<f32> {
+fn lit_ambient(albedo: vec3<f32>, metallic: f32, n: vec3<f32>, inside: bool) -> vec3<f32> {
     if (physical() && fr.ext.y > 0.5) {
-        return albedo / LIT_PI * max(sh_irradiance(n), vec3<f32>(0.0)) * (1.0 - metallic * 0.5);
+        let sky = select(max(sh_irradiance(n), vec3<f32>(0.0)), room_light(n), inside);
+        return albedo / LIT_PI * sky * (1.0 - metallic * 0.5);
     }
     return base_ambient(albedo, metallic, n);
 }
@@ -212,7 +261,16 @@ fn fs(v: VOut) -> @location(0) vec4<f32> {
     if (fr.sun.y > 0.5 && fr.sun.z > 0.5 && lit_sun_visibility(v.wpos, face) < 0.5) {
         direct = vec3<f32>(0.0);
     }
-    var rgb = direct + lit_ambient(albedo, s.metallic, s.n) * s.occlusion;
+    // Just off the face, on the side that is seen; a pane sits deep in its wall. A glass house shows all
+    // rooms at once.
+    let inside = p.style != 3u && indoors(v.wpos + face * select(0.05, 0.3, glass_on()));
+    if (glass_on()) {
+        let r = reflect(normalize(v.wpos - p.camera_pos), s.n);
+        let around = select(max(sh_irradiance(r), vec3<f32>(0.0)), room_light(r), inside);
+        let sky = select(plain_sky(), around / LIT_PI, physical() && fr.ext.y > 0.5);
+        return clear_glass(direct, sky, s.n, v.wpos);
+    }
+    var rgb = direct + lit_ambient(albedo, s.metallic, s.n, inside) * s.occlusion;
 
     let n = s.n;
     let n_l = select(n, -n, dot(n, p.camera_pos - v.wpos) < 0.0);

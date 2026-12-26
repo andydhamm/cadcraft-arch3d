@@ -31,6 +31,8 @@ pub mod denoise;
 pub mod device;
 mod edge_table;
 pub mod env;
+#[cfg(test)]
+mod glass_tests;
 pub mod learned;
 mod lens;
 pub mod maps;

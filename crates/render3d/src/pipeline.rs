@@ -125,6 +125,8 @@ pub const PBR_FLAG_CLIP: u32 = 2;
 pub const PBR_FLAG_CUTOUT: u32 = 4;
 /// [`PbrUniform::flags`] bit: the alpha of the colour layer is how much of the surface is seen.
 pub const PBR_FLAG_SHEER: u32 = 16;
+/// [`PbrUniform::flags`] bit: clear glass.
+pub const PBR_FLAG_GLASS: u32 = 32;
 /// [`PbrUniform::flags`] bit: the normal map's green channel points up the image.
 pub const PBR_FLAG_NORMAL_UP: u32 = 8;
 
@@ -157,6 +159,7 @@ impl PbrUniform {
             normal_layer: 0,
             flags: match (draw.cutout, draw.sheer) {
                 _ if clay || technical => 0,
+                _ if draw.glass && matches!(style, STYLE_SHADED | STYLE_SHADED_EDGES) => PBR_FLAG_GLASS,
                 (true, _) => PBR_FLAG_CUTOUT,
                 (_, true) => PBR_FLAG_SHEER,
                 _ => 0,
@@ -289,7 +292,8 @@ pub fn clay_pbr() -> ([f32; 3], f32, f32, f32) {
 pub fn material_draw(scene: &Scene3d, layers: &SceneLayers, material: &str) -> Draw {
     let Some(def) = scene.materials.get(material) else {
         let (albedo, metallic, roughness, alpha) = material_pbr(material);
-        return Draw { albedo, metallic, roughness, alpha, layer: crate::textures::layer_for(material), ..Default::default() };
+        let glass = alpha < 1.0;
+        return Draw { albedo, metallic, roughness, alpha, layer: crate::textures::layer_for(material), glass, ..Default::default() };
     };
     let (mut albedo, metallic, roughness, alpha) = material_def_pbr(def);
     let mut layer = 0;
@@ -524,6 +528,8 @@ pub struct Draw {
     pub cutout: bool,
     /// The layer's alpha is how much of the surface is seen, times `alpha`.
     pub sheer: bool,
+    /// Clear glass: it mirrors the sky and lets what is behind it through.
+    pub glass: bool,
 }
 
 impl Default for Draw {
@@ -543,6 +549,7 @@ impl Default for Draw {
             surface: 0,
             cutout: false,
             sheer: false,
+            glass: false,
         }
     }
 }

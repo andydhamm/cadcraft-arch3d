@@ -347,7 +347,7 @@ mod tests {
         assert!(source.contains("fn moon_irradiance(o: vec3<f32>, n: vec3<f32>) -> vec3<f32>"), "moon irradiance hook missing");
         assert!(source.contains("fn pt_shading_normal(tri: u32, n: vec3<f32>, u: f32, v: f32) -> vec3<f32> {"), "normal hook missing");
         assert_eq!(source.matches("sun_visibility(o, sun.dir)").count(), 2, "sun visibility uses");
-        assert!(source.contains("env_escape(d, depth, mode, prev_pdf)"));
+        assert!(source.contains("env_escape(d, select(bounce, max(bounce, 1u), passed > 0u), mode, prev_pdf)"));
         assert!(source.contains("pt_shading_normal(h.tri, n, h.u, h.v)"));
         assert!(source.contains("camera_t_min(dir)"));
         assert!(source.contains("env_irradiance(o, n, &r)"));

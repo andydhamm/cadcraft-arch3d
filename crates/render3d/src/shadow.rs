@@ -319,6 +319,9 @@ struct ShadowU { vp: mat4x4<f32>, params: vec4<f32> };
             direct = vec3<f32>(0.0);
         }
     }
+    if (glass_on()) {
+        return clear_glass(direct, plain_sky(), s.n, v.wpos);
+    }
     return vec4<f32>(finish_color(direct + base_ambient(s.albedo, s.metallic, s.n) * s.occlusion), s.alpha);
 }
 ";

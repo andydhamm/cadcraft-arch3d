@@ -19,7 +19,7 @@ struct PbrUniforms {
     style:         u32,         // offset 32: 0 shaded, 1 shaded-edges, 2 hidden-line, 3 glass-house
     tone_map:      u32,         // offset 36
     normal_layer:  u32,         // offset 40
-    flags:         u32,         // offset 44: 1 lambert, 2 clip, 4 holes, 8 normal map with green up
+    flags:         u32,         // offset 44: 1 lambert, 2 clip, 4 holes, 8 normal map with green up, 16 sheer, 32 clear glass
     camera_pos:    vec3<f32>,   // offset 48
     shadow_min:    f32,         // offset 60
     shadow_max:    f32,         // offset 64
@@ -256,6 +256,28 @@ fn off_the_face(vp: mat4x4<f32>, size: f32, bias: f32, wpos: vec3<f32>, n: vec3<
     return wpos + n * sign(toward) * max(out, 0.0);
 }
 
+fn glass_on() -> bool {
+    return (p.flags & 32u) != 0u;
+}
+
+// One of the two faces of a pane of clear double glazing: `shine` (what the lamps and the sun mirror in
+// it) and the sky it mirrors, over what is behind it. Straight on the pane passes 0.74 of that and mirrors
+// 0.14, at a grazing angle it is a mirror. Real glazing passes 0.8: the rest tells a pane from a hole. `sky` is the radiance from where the mirrored ray goes.
+fn clear_glass(shine: vec3<f32>, sky: vec3<f32>, n: vec3<f32>, wpos: vec3<f32>) -> vec4<f32> {
+    let c = clamp(dot(n, normalize(p.camera_pos - wpos)), 0.0, 1.0);
+    let mirrored = 0.14 + 0.86 * pow(1.0 - c, 5.0);
+    let through = sqrt(max(1.0 - mirrored, 0.0) * 0.86);
+    let light = clamp(finish_color(shine + sky * (mirrored / (1.0 + through))), vec3<f32>(0.0), vec3<f32>(1.0));
+    // The blending multiplies by alpha, which a glint brighter than that raises.
+    let alpha = max(1.0 - through, max(light.r, max(light.g, light.b)));
+    return vec4<f32>(light / max(alpha, 1.0e-4), alpha);
+}
+
+// The sky a pane mirrors where the frame has no environment of its own.
+fn plain_sky() -> vec3<f32> {
+    return vec3<f32>(0.80, 0.90, 1.0) * select(1.0, p.ambient_lux / PI, physical());
+}
+
 fn shade_parts(v: VOut) -> Shade {
     var s: Shade;
     if (clip_discard(v.wpos)) {
@@ -269,7 +291,8 @@ fn shade_parts(v: VOut) -> Shade {
 
     // Sampled here, where the control flow is uniform.
     let base = base_albedo(v.uv);
-    let albedo = base.rgb;
+    // Clear glass has no colour of its own (`clear_glass`).
+    let albedo = select(base.rgb, vec3<f32>(0.0), glass_on());
     let surface = textureSample(surface_tex, mat_samp, tiled(v.uv), i32(p._p7)).rgb;
     let bumps = textureSample(normal_tex, mat_samp, tiled(v.uv), i32(max(p.normal_layer, 1u)) - 1).rgb * 2.0 - vec3<f32>(1.0);
 
@@ -326,6 +349,9 @@ fn shade_parts(v: VOut) -> Shade {
     let s = shade_parts(v);
     if (s.keep != 0u) {
         return vec4<f32>(s.direct, s.alpha);
+    }
+    if (glass_on()) {
+        return clear_glass(s.direct, plain_sky(), s.n, v.wpos);
     }
     return vec4<f32>(finish_color(s.direct + base_ambient(s.albedo, s.metallic, s.n) * s.occlusion), s.alpha);
 }

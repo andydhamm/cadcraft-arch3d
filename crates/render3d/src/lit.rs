@@ -78,6 +78,7 @@ pub fn bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
                 ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
                 count: None,
             },
+            uniform(5, crate::indoors::ROOMS_UNIFORM_SIZE),
         ],
     })
 }
@@ -138,6 +139,7 @@ impl LitFrame {
         lights: &[u8],
         atlas: &wgpu::TextureView,
         params: &LitParams,
+        rooms: &crate::indoors::Indoors,
         counts: (usize, usize),
     ) -> Self {
         use crate::faults::Filled;
@@ -148,6 +150,8 @@ impl LitFrame {
         };
         let frame_buf = buf("render3d lit frame", frame, FRAME_UNIFORM_SIZE);
         let lights_buf = buf("render3d lit lights", lights, LIGHTS_UNIFORM_SIZE);
+        let rooms: Vec<u8> = rooms.words().iter().flat_map(|w| w.to_le_bytes()).collect();
+        let rooms_buf = buf("render3d lit rooms", &rooms, crate::indoors::ROOMS_UNIFORM_SIZE);
         let placeholder = sun.is_none().then(|| placeholder_depth(device));
         let sun_view = sun.or(placeholder.as_ref()).unwrap_or(atlas);
         let sampler = crate::shadow::comparison_sampler(device);
@@ -160,6 +164,7 @@ impl LitFrame {
                 wgpu::BindGroupEntry { binding: 2, resource: lights_buf.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(atlas) },
                 wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&sampler) },
+                wgpu::BindGroupEntry { binding: 5, resource: rooms_buf.as_entire_binding() },
             ],
         });
         let finite = |v: f32, d: f32| if v.is_finite() { v } else { d };
@@ -320,7 +325,7 @@ mod tests {
             ..Default::default()
         });
         let frame_bytes = frame_uniform(None, params, 1);
-        let frame = LitFrame::new(device, layout, &frame_bytes, None, &packed, &atlas_view, params, (1, 0));
+        let frame = LitFrame::new(device, layout, &frame_bytes, None, &packed, &atlas_view, params, &Default::default(), (1, 0));
         (frame, atlas)
     }
 
@@ -496,7 +501,7 @@ mod tests {
                 ..Default::default()
             });
             let frame_bytes = frame_uniform(None, &params, 1);
-            let frame = LitFrame::new(&device, &pipelines.layout, &frame_bytes, None, &packed, &atlas_view, &params, (1, 0));
+            let frame = LitFrame::new(&device, &pipelines.layout, &frame_bytes, None, &packed, &atlas_view, &params, &Default::default(), (1, 0));
             (frame, atlas)
         };
         frame.lighting =

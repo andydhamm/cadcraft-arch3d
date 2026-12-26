@@ -167,7 +167,7 @@ fn the_nearer_of_two_boxes_wins_whatever_the_draw_order() {
     // Camera on +Y looking at the origin (azimuth 0 = north, elevation 0).
     let cam = Camera::Orbit(Orbit::at_origin(0.0, 0.0, 10.0, 45.0));
     let light = Light::new([0.0, 1.0, 0.0], 0.3);
-    let near = cuboid("glass", [-1.0, 1.0, -1.0], [1.0, 2.0, 1.0]);
+    let near = cuboid("plant-shrub", [-1.0, 1.0, -1.0], [1.0, 2.0, 1.0]);
     let far = cuboid("door", [-2.0, -3.0, -2.0], [2.0, -2.0, 2.0]);
     let mut seen = Vec::new();
     for (key, order) in [(1, vec![near.clone(), far.clone()]), (2, vec![far, near])] {
@@ -176,8 +176,8 @@ fn the_nearer_of_two_boxes_wins_whatever_the_draw_order() {
         seen.push(px(&rgba, 64, 32, 32));
     }
     assert_eq!(seen[0], seen[1], "draw order changed the visible surface: depth test missing");
-    // Glass albedo has more blue than red; the door's is the other way round.
-    assert!(seen[0][2] > seen[0][0], "the far box shows through: {:?}", seen[0]);
+    // The shrub has more green than red; the door's is the other way round.
+    assert!(seen[0][1] > seen[0][0], "the far box shows through: {:?}", seen[0]);
 }
 
 #[test]
@@ -204,7 +204,7 @@ fn a_face_seen_from_behind_is_lit_from_the_camera_side() {
 fn glass_house_blends_and_differs_from_shaded() {
     let Some(mut r) = renderer((96, 96)) else { return };
     let cam = Camera::Orbit(Orbit::at_origin(25.0, 25.0, 12.0, 45.0));
-    let scene = scene(vec![cuboid("door", [-3.0, -3.0, -1.0], [3.0, 0.0, 1.0]), cuboid("glass", [-2.0, 1.0, -1.0], [2.0, 3.0, 1.0])]);
+    let scene = scene(vec![cuboid("door", [-3.0, -3.0, -1.0], [3.0, 0.0, 1.0]), cuboid("wall", [-2.0, 1.0, -1.0], [2.0, 3.0, 1.0])]);
     r.render(&scene, 1, &cam, &Light::DEFAULT);
     let shaded = r.read_rgba().expect("readback");
     r.render_with(&scene, 2, &cam, &Light::DEFAULT, &RenderOptions { style: Style::GlassHouse, ..Default::default() });

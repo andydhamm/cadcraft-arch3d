@@ -841,7 +841,7 @@ impl PathTracer {
     /// The accumulator as it stands (radiance sums and counts, then the luminance-squared sums and
     /// hit counts), for tests that compare the means of two renders.
     #[cfg(test)]
-    pub(super) fn accum_snapshot(&self, gpu: &ComputeGpu) -> Option<Vec<[f32; 4]>> {
+    pub(crate) fn accum_snapshot(&self, gpu: &ComputeGpu) -> Option<Vec<[f32; 4]>> {
         let bytes = (self.size.0 as usize).checked_mul(self.size.1 as usize)?.checked_mul(32)?;
         let data = self.read_buffer(gpu, &self.accum, bytes as u64).ok()?;
         Some(bytemuck::cast_slice(&data).to_vec())
@@ -849,7 +849,7 @@ impl PathTracer {
 
     /// The denoiser's guides: two entries a pixel, the first hit's albedo then its normal.
     #[cfg(test)]
-    pub(super) fn aov_snapshot(&self, gpu: &ComputeGpu) -> Option<Vec<[f32; 4]>> {
+    pub(crate) fn aov_snapshot(&self, gpu: &ComputeGpu) -> Option<Vec<[f32; 4]>> {
         let bytes = (self.size.0 as usize).checked_mul(self.size.1 as usize)?.checked_mul(32)?;
         let data = self.read_buffer(gpu, &self.aov, bytes as u64).ok()?;
         Some(bytemuck::cast_slice(&data).to_vec())

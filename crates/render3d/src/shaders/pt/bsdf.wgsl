@@ -177,6 +177,14 @@ fn bsdf_glass_ior(m: Material) -> f32 {
     return select(1.5, m.ior, m.ior >= 1.0);
 }
 
+// What one face of a pane lets through of light that arrives at cosine c and goes straight on: the
+// tint, and the square root of (1 - F) / (1 + F), which is what both faces of a clear pane pass with all
+// the reflections between them. Two faces so take as much as `bsdf_sample_glass` does on average.
+fn glass_face(m: Material, c: f32) -> vec3<f32> {
+    let f = trans_fresnel(clamp(c, 0.0, 1.0), bsdf_glass_ior(m));
+    return m.albedo * (m.transmission * sqrt(max(1.0 - f, 0.0) / (1.0 + f)));
+}
+
 // Glass: exact (unpolarised) Fresnel for the index; entering when dot(n, wo) > 0, else leaving
 // (1/ior, n flipped). Reflect with probability F, else refract by Snell; total internal reflection
 // is a reflection. Weight 1 for a reflection, albedo · transmission for a refraction (radiance is

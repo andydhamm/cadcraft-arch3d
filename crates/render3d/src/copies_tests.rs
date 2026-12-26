@@ -4,10 +4,10 @@ use crate::camera::{Camera, FullCamera};
 use crate::light::Light;
 use crate::lit_frame::Lighting;
 use crate::offscreen::{Offscreen, RenderOptions, Style};
-use crate::types::{ArchId, Scene3d};
+use crate::types::{ArchId, Mesh, Scene3d};
 use cadcraft_arch3d::copies::Copies;
 use cadcraft_doc::ArchModel;
-use cadcraft_doc::arch::{Furnishing, ImageRgba, MaterialRef, Paint, SymbolMesh, SymbolPart};
+use cadcraft_doc::arch::{Furnishing, ImageRgba, MaterialRef, Paint, PartImages, SymbolMesh, SymbolPart};
 use cadcraft_geom::Vec3;
 
 /// A bush: a stem and `leaves` slanting leaves around it, whose picture has a hole in each corner.
@@ -126,6 +126,121 @@ fn shared_copies_look_like_their_own_in_a_final_still() {
     };
     let (share, most) = differing(&still(usize::MAX), &still(1), 2);
     assert!(share < 0.002, "{share} of the pixels differ, by {most} at most");
+}
+
+/// The corners and triangles of the box from `a` to `b`, closed, its faces turned outward.
+fn block(a: [f32; 3], b: [f32; 3]) -> (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<u32>) {
+    let (mut positions, mut normals, mut indices) = (Vec::new(), Vec::new(), Vec::new());
+    for axis in 0..3 {
+        for (at, out) in [(a[axis], -1.0f32), (b[axis], 1.0)] {
+            let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+            let base = positions.len() as u32;
+            for (p, q) in [(a[u], a[v]), (b[u], a[v]), (b[u], b[v]), (a[u], b[v])] {
+                let mut c = [0.0; 3];
+                (c[axis], c[u], c[v]) = (at, p, q);
+                positions.push(c);
+                let mut n = [0.0; 3];
+                n[axis] = out;
+                normals.push(n);
+            }
+            let ring = if out > 0.0 { [0, 1, 2, 0, 2, 3] } else { [0, 2, 1, 0, 3, 2] };
+            indices.extend(ring.map(|k| base + k));
+        }
+    }
+    (positions, normals, indices)
+}
+
+fn block_mesh(material: &str, object: u32, a: [f32; 3], b: [f32; 3]) -> Mesh {
+    let (positions, normals, indices) = block(a, b);
+    let uvs = vec![[0.0; 2]; positions.len()];
+    Mesh { positions, normals, uvs, indices, ..Mesh::new(material, ArchId(object)) }
+}
+
+/// `scene` in a room with a window toward the camera: a pane before it, a ceiling and a floor.
+fn behind_a_window(mut scene: Scene3d) -> Scene3d {
+    scene.meshes.push(block_mesh("window-glass", 50, [-4.0, -1.21, -0.5], [4.0, -1.2, 3.0]));
+    scene.meshes.push(block_mesh("ceiling", 51, [-4.0, -1.0, 2.9], [4.0, 3.0, 2.95]));
+    scene.meshes.push(block_mesh("floor", 51, [-4.0, -1.0, -0.02], [4.0, 3.0, 0.01]));
+    scene
+}
+
+/// Ten lanterns, turned, of three sizes and some mirrored, clear of the ground: a clear glass box, a rod
+/// in it and, over it, a shade that lets a share of the light through.
+fn lanterns(shade_alpha: f32) -> Scene3d {
+    let part = |name: &str, base_color, a, b| {
+        let (positions, normals, indices) = block(a, b);
+        SymbolPart {
+            name: name.into(),
+            roughness: 0.6,
+            base_color,
+            uvs: vec![[0.0; 2]; positions.len()],
+            positions,
+            normals,
+            indices,
+            ..Default::default()
+        }
+    };
+    let rod = part("rod", [0.8, 0.1, 0.1, 1.0], [-0.05, -0.08, 0.05], [0.05, 0.08, 0.8]);
+    let case = part("case", [1.0; 4], [-0.3, -0.2, 0.0], [0.3, 0.25, 0.9]);
+    let shade = SymbolPart {
+        images: PartImages { blend: true, ..Default::default() },
+        ..part("shade", [0.2, 0.3, 0.9, shade_alpha], [-0.35, -0.3, 0.95], [0.35, 0.3, 1.1])
+    };
+    let lantern = SymbolMesh { key: "lantern".into(), parts: vec![rod, case, shade], ..Default::default() };
+    let e = lantern.extents();
+    let mut m = ArchModel::default();
+    m.symbols.insert("lantern".into(), lantern);
+    for k in 0..10u32 {
+        let size = [[1.0, 1.0, 1.0], [1.3, 0.9, 1.1], [0.8, 0.8, 1.5]][k as usize % 3];
+        m.furnishings.push(Furnishing {
+            id: ArchId(k),
+            symbol: "lantern".into(),
+            name: "Lantern".into(),
+            at: [f64::from(k % 5) * 1.0 - 2.0, f64::from(k / 5) * 1.3],
+            rotation: f64::from(k) * 37.0,
+            size: [0, 1, 2].map(|i| e[i] * size[i]),
+            mirrored: k % 4 == 1,
+            elevation: 0.05,
+            ..Default::default()
+        });
+    }
+    let mut scene = Scene3d::build(&m);
+    for mesh in scene.meshes.iter_mut().filter(|m| m.material.ends_with(":1")) {
+        mesh.material = "glass".into();
+    }
+    scene
+}
+
+/// The view of `scene` by day under a blue sky, with a geometry shared when that saves `worth` triangles.
+fn view_by_day(scene: &Scene3d, worth: usize) -> Option<Vec<u8>> {
+    let (device, queue) = crate::gputest::shared_device()?;
+    let mut off = Offscreen::with_device(device, queue, (320, 240));
+    off.worth_sharing = worth;
+    let light = Light { dir: [0.4, -0.5, 0.77], ..Light::DEFAULT };
+    let env = std::sync::Arc::new(crate::environment::Environment::uniform([3000.0, 5000.0, 12_000.0], 32, 16));
+    let lighting = Lighting { sun: Some(light), environment: Some(env), ..Default::default() };
+    let frame = off.lit_frame(scene, 1, [1.5, -5.0, 2.2], &lighting, true).expect("a lit frame");
+    off.render_with(scene, 1, &garden_camera(), &light, &RenderOptions { lit: Some(&frame), ground: true, ..Default::default() });
+    Some(off.read_rgba().unwrap())
+}
+
+#[test]
+fn shared_copies_behind_a_window_and_of_glass_look_like_their_own() {
+    for (name, scene, copies) in [
+        ("bushes behind a window", behind_a_window(garden(60)), 10),
+        ("lanterns", lanterns(0.4), 10),
+        ("lanterns in a room", behind_a_window(lanterns(0.4)), 10),
+    ] {
+        assert_eq!(Copies::of(&scene, 1).copies.len(), copies, "{name}");
+        let (Some(own), Some(shared)) = (view_by_day(&scene, usize::MAX), view_by_day(&scene, 1)) else { return };
+        assert!(!crate::offscreen::pixels_are_uniform(&own));
+        let (share, most) = differing(&own, &shared, 2);
+        eprintln!("{name}: {share:.5} of the pixels differ, by {most} at most");
+        assert!(share < 0.002, "{name}: {share} of the pixels differ, by {most} at most");
+    }
+    // The window and the room do show: with neither, the picture is another.
+    let (Some(open), Some(room)) = (view_by_day(&garden(60), 1), view_by_day(&behind_a_window(garden(60)), 1)) else { return };
+    assert!(differing(&open, &room, 8).0 > 0.2);
 }
 
 mod path {
@@ -342,6 +457,71 @@ mod path {
                 let mean = |p: &[u8]| p.chunks_exact(4).map(|c| c[..3].iter().map(|v| f64::from(*v)).sum::<f64>()).sum::<f64>() / p.len() as f64;
                 assert!((mean(&own) - mean(&shared)).abs() < 0.1, "{} {}", mean(&own), mean(&shared));
             }
+        }
+    }
+
+    /// Mean light and the guides of the first sample, of the garden's view.
+    fn seen(gpu: &ComputeGpu, scene: &Scene3d, opts: &PathOptions) -> (Vec<[f32; 4]>, Vec<[f32; 4]>) {
+        let light = Light { dir: [0.4, -0.5, 0.77], ..Light::DEFAULT };
+        let lighting = Lighting { sun: Some(light), ..Default::default() };
+        let mut t = PathTracer::new(gpu, scene, &garden_camera(), &lighting, true, (96, 72), opts, None).unwrap();
+        while let PathStatus::Running { .. } = t.step(gpu) {}
+        let light = t.accum_snapshot(gpu).unwrap().into_iter().take(96 * 72).map(|p| p.map(|v| v / p[3])).collect();
+        (light, t.aov_snapshot(gpu).unwrap())
+    }
+
+    /// The share of pixels whose guides (albedo, roughness, normal, distance) are not the same.
+    fn other_guides(a: &[[f32; 4]], b: &[[f32; 4]]) -> f64 {
+        let near = |(p, q): (&[f32; 4], &[f32; 4])| p.iter().zip(q).all(|(x, y)| (x - y).abs() < 2e-3 * (1.0 + x.abs()));
+        let pixels = a.chunks_exact(2).zip(b.chunks_exact(2));
+        let all = pixels.len() as f64;
+        pixels.filter(|(p, q)| !p.iter().zip(q.iter()).all(near)).count() as f64 / all
+    }
+
+    #[test]
+    fn paths_through_glass_meet_shared_copies_as_their_own() {
+        use super::{behind_a_window, lanterns};
+        for rt in [false, true] {
+            let Some(gpu) = (if rt { shared_compute_rq().filter(|g| g.ray_query) } else { shared_compute() }) else { continue };
+            for (name, scene) in [
+                ("bushes behind a window", behind_a_window(garden(40))),
+                ("lanterns", lanterns(1.0)),
+                ("lanterns in a room", behind_a_window(lanterns(1.0))),
+                ("half-clear shades", lanterns(0.4)),
+            ] {
+                for edges in [cadcraft_doc::arch::EdgeMode::Off, cadcraft_doc::arch::EdgeMode::Radius(0.02)] {
+                    let opts = PathOptions { spp: 32, bounces: 2, denoise: false, rt, edges, ..Default::default() };
+                    let (own, own_guides) = seen(&gpu, &scene, &PathOptions { worth_sharing: usize::MAX, ..opts.clone() });
+                    let (shared, guides) = seen(&gpu, &scene, &PathOptions { worth_sharing: 1, ..opts });
+                    let other = other_guides(&own_guides, &guides);
+                    let mean = |p: &[[f32; 4]]| [0, 1, 2].map(|c| p.iter().map(|v| f64::from(v[c])).sum::<f64>() / p.len() as f64);
+                    let (a, b) = (mean(&own), mean(&shared));
+                    eprintln!("rt {rt} {edges:?} {name}: {other:.4} of the guides differ, mean light {a:.1?} and {b:.1?}");
+                    // Which rays a half-clear face stops is drawn by the number of its triangle.
+                    assert!(other < 0.005 || name == "half-clear shades", "rt {rt} {edges:?} {name}: {other} of the guides differ");
+                    assert!((0..3).all(|c| (a[c] - b[c]).abs() < 0.02 * a[c]), "rt {rt} {edges:?} {name}: mean light {a:?} and {b:?}");
+                }
+            }
+        }
+    }
+
+    /// What the guides show of shared copies through a pane is what they show without it.
+    #[test]
+    fn the_guides_find_a_shared_copy_behind_glass() {
+        use super::block_mesh;
+        let open = garden(40);
+        let mut glazed = garden(40);
+        glazed.meshes.push(block_mesh("window-glass", 50, [-30.0, -1.21, -30.0], [30.0, -1.2, 30.0]));
+        for rt in [false, true] {
+            let Some(gpu) = (if rt { shared_compute_rq().filter(|g| g.ray_query) } else { shared_compute() }) else { continue };
+            let opts = PathOptions { spp: 1, bounces: 1, denoise: false, rt, worth_sharing: 1, ..Default::default() };
+            let ((_, plain), (_, through)) = (seen(&gpu, &open, &opts), seen(&gpu, &glazed, &opts));
+            // Where the open view meets something behind the pane's plane; a pixel of sky shows the pane.
+            let met: Vec<usize> = (0..plain.len() / 2).filter(|i| plain[2 * i][3] > 0.0 && plain[2 * i + 1][3] > 5.0).collect();
+            assert!(met.len() > 1000, "{}", met.len());
+            let pick = |g: &[[f32; 4]]| met.iter().flat_map(|i| [g[2 * i], g[2 * i + 1]]).collect::<Vec<_>>();
+            let other = other_guides(&pick(&plain), &pick(&through));
+            assert!(other < 0.01, "rt {rt}: {other} of the guides behind the glass differ");
         }
     }
 }
