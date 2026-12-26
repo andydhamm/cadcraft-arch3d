@@ -262,7 +262,7 @@ pub(crate) mod tests {
         ensure_renderer();
         let mut s = Session::new();
         let view = cover_with_a_camera_view(&mut s);
-        s.doc_mut().unwrap().arch.sheet_images.insert("sheet-Gone-9.png".into(), "AAAA".into());
+        s.doc_mut().unwrap().arch.sheet_images.insert("sheet-Gone-9.png".into(), "AAAA".to_string());
         place_camera_image(&mut s, "Cover", "Cover", &view).unwrap().unwrap();
         let stored: Vec<String> = s.doc().unwrap().arch.sheet_images.keys().cloned().collect();
         assert_eq!(stored, ["sheet-Cover-1.png"]);

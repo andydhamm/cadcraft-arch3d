@@ -600,7 +600,7 @@ fn place_symbol(s: &mut Session, item: &ItemRecord, req: &Request) -> Result<Val
             };
             let d = s.doc_mut()?;
             d.ensure_layer(layer_for(&item.category, &item.symbol_type));
-            d.arch.symbols.entry(key).or_insert(mesh);
+            d.arch.symbols.insert_new(key, mesh);
             let id = d.arch.push_furnishing(f);
             // A sink dropped into a base cabinet's counter makes it a sink base.
             if let (Some(_), FurnishingHost::Cabinet { cabinet }) = (item.cutout, &host)
@@ -628,7 +628,7 @@ fn place_symbol(s: &mut Session, item: &ItemRecord, req: &Request) -> Result<Val
         PlaceOutcome::Swap { cabinet, part: CabinetPart::Pull } if doc.arch.cabinets.iter().any(|c| c.id == cabinet) => {
             let key = mesh.key.clone();
             let d = s.doc_mut()?;
-            d.arch.symbols.entry(key.clone()).or_insert(mesh);
+            d.arch.symbols.insert_new(key.clone(), mesh);
             let old = d.arch.cabinets.iter_mut().find(|c| c.id == cabinet).and_then(|c| {
                 c.pull = Some(item.id.clone());
                 c.pull_symbol.replace(key.clone())
@@ -2610,5 +2610,22 @@ mod tests {
         {
             assert!(refused(&mut s, cmd, p).contains("`elevation` must be between -100 and 100"));
         }
+    }
+
+    /// An undo step holds the models of the drawing, not copies of them: a garden of detailed trees would
+    /// take a hundred megabytes more with every plant.
+    #[test]
+    fn undo_steps_share_the_models_of_the_drawing() {
+        use std::sync::Arc;
+        let mut s = session();
+        run(&mut s, PLACE, json!({ "item": "armchair", "at": [5.0, 5.0] }));
+        run(&mut s, PLACE, json!({ "item": "armchair", "at": [7.0, 5.0] }));
+        run(&mut s, EDIT, json!({ "id": "f0", "rotation": 90.0 }));
+        let state = s.state().unwrap();
+        let model = |d: &cadcraft_doc::Drawing| d.arch.symbols.keys().next().cloned().and_then(|k| d.arch.symbols.shared(&k).cloned());
+        let now = model(&state.doc).unwrap();
+        let before: Vec<_> = state.undo.iter().filter_map(|u| model(&u.doc)).collect();
+        assert_eq!(before.len(), 2);
+        assert!(before.iter().all(|m| Arc::ptr_eq(m, &now)));
     }
 }

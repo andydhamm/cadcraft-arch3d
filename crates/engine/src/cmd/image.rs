@@ -294,7 +294,7 @@ fn load_ole_pictures(d: &Drawing, rasters: &mut cadcraft_doc::Rasters) -> (bool,
 
 /// Decode into `rasters` the images of `paths` the drawing itself carries (`stored`: sheets' camera images, PNG
 /// files as base64 text). Returns one message per image that could not be decoded.
-fn load_stored(paths: &[String], stored: &std::collections::BTreeMap<String, String>, rasters: &mut cadcraft_doc::Rasters) -> Vec<String> {
+fn load_stored(paths: &[String], stored: &cadcraft_doc::arch::SharedMap<String>, rasters: &mut cadcraft_doc::Rasters) -> Vec<String> {
     let mut notes = Vec::new();
     let mut kept_bytes = 0u64;
     for path in paths {
