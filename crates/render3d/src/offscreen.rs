@@ -465,6 +465,13 @@ impl Offscreen {
         }
     }
 
+    /// Act as if the device had had no memory for the scene of `scene_key` just now, for tests.
+    #[doc(hidden)]
+    pub fn refuse_for_now(&mut self, scene_key: u64, ground: bool) {
+        self.meshes = None;
+        self.refused = Some(Refusal::passing((scene_key, ground), "the graphics card is full".into(), None));
+    }
+
     /// How long until drawing the refused scene again may succeed: the device had no memory for it, which
     /// can pass. `None` when no scene was refused, or it is too big whatever the device is busy with.
     pub fn try_again_in(&self) -> Option<Duration> {
@@ -1624,6 +1631,28 @@ mod tests;
 #[cfg(test)]
 mod refusal_tests {
     use super::*;
+
+    #[test]
+    fn a_scene_a_full_card_refused_is_drawn_once_there_is_room() {
+        let Some((device, queue)) = crate::gputest::shared_device() else { return };
+        let mut off = Offscreen::with_device(device, queue, (32, 32));
+        let (scene, camera) = (crate::copies_tests::garden(20), crate::copies_tests::garden_camera());
+        off.render(&scene, 1, &camera, &Light::DEFAULT);
+        let drawn = off.read_rgba().unwrap();
+        off.refuse_for_now(1, false);
+        assert!(off.read_rgba().is_err() && off.try_again_in() == Some(Duration::ZERO));
+        off.render(&scene, 1, &camera, &Light::DEFAULT);
+        assert_eq!((off.read_rgba().unwrap(), off.try_again_in()), (drawn, None));
+        // During a pause it is left alone.
+        off.refuse_for_now(1, false);
+        let pause = Duration::from_secs(60);
+        off.refused.as_mut().unwrap().again = Some((std::time::Instant::now() + pause, pause));
+        off.render(&scene, 1, &camera, &Light::DEFAULT);
+        assert!(off.read_rgba().is_err() && off.try_again_in().is_some_and(|t| t > Duration::from_secs(30)));
+        // Another scene has its own turn.
+        off.render(&scene, 2, &camera, &Light::DEFAULT);
+        assert!(off.read_rgba().is_ok());
+    }
 
     #[test]
     fn a_passing_fault_is_tried_again_with_longer_and_longer_pauses() {

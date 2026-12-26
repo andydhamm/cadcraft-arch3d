@@ -6684,6 +6684,26 @@ mod tests {
         assert!(px.chunks_exact(4).any(|p| p != &px[..4]), "the house is drawn again");
     }
 
+    #[test]
+    fn a_scene_a_full_card_refused_is_drawn_again_though_nothing_moved() {
+        let Some((device, queue)) = test_device() else { return };
+        let size = (64u32, 48u32);
+        let mut rig = Rig::new(device, queue, size);
+        let mut pane = Pane3d::new();
+        pane.available = true;
+        assert!(pane.sync(1, Some(&house())));
+        let whole = callback_for(&pane, size);
+        rig.frame(&whole);
+        let drawn = rig.pixels();
+        // The refused frame was drawn (empty), and its view has not changed since.
+        rig.res().offscreen.as_mut().expect("renderer").refuse_for_now(whole.key, false);
+        rig.frame(&whole);
+        assert_eq!(rig.pixels(), drawn);
+        assert_eq!(rig.res().draws, 2, "the frame after the refusal draws the scene anew");
+        let f = lock_final(&pane.finalize);
+        assert_eq!((f.view_error.clone(), f.view_retry), (None, None));
+    }
+
     use egui_kittest::kittest::Queryable;
 
     #[test]
