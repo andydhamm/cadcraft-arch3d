@@ -391,6 +391,13 @@ mod tests {
         }
     }
 
+    /// A second call of `trace` in the path loop makes the kernel several times slower on some cards.
+    #[test]
+    fn a_path_is_traced_in_one_place() {
+        let calls: Vec<&str> = KERNEL_WGSL.lines().map(str::trim).filter(|l| !l.starts_with("//") && l.contains("trace(")).collect();
+        assert_eq!(calls, ["let h = trace(o, d, PT_INF);", "let h = trace(ray.point, ray.normal, PT_INF);"], "the path and the traversal test");
+    }
+
     #[test]
     fn the_kernel_source_holds_every_entry_point() {
         let src = kernel_source();
