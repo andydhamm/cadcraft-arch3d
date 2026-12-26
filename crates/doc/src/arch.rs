@@ -37,6 +37,7 @@ pub mod planview;
 pub mod remove;
 pub mod roof_shape;
 pub mod roof_trim;
+pub mod shared_map;
 pub mod sheet;
 pub mod site;
 pub mod timber;
@@ -72,6 +73,7 @@ pub use planview::*;
 pub use remove::*;
 pub use roof_shape::*;
 pub use roof_trim::*;
+pub use shared_map::SharedMap;
 pub use sheet::*;
 pub use site::*;
 pub use timber::*;
@@ -2230,22 +2232,22 @@ pub struct ArchModel {
     #[serde(default, skip_serializing_if = "is_zero")]
     pub next_furnishing_id: u32,
     /// Every symbol a furnishing or a cabinet pull uses, by key.
-    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    pub symbols: std::collections::BTreeMap<String, SymbolMesh>,
+    #[serde(default, skip_serializing_if = "SharedMap::is_empty")]
+    pub symbols: SharedMap<SymbolMesh>,
     /// Library material and backdrop images by item id.
-    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    pub images: std::collections::BTreeMap<String, ImageRgba>,
+    #[serde(default, skip_serializing_if = "SharedMap::is_empty")]
+    pub images: SharedMap<ImageRgba>,
     /// The images of scanned materials by key, as the files they came in ([`MaterialSpec`]'s maps name
     /// them; a key here comes before the same key of `images`).
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub image_files: std::collections::BTreeMap<String, ImageFile>,
     /// HDR environment images keyed by library item id.
-    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    pub hdr_images: std::collections::BTreeMap<String, ImageRgbe>,
+    #[serde(default, skip_serializing_if = "SharedMap::is_empty")]
+    pub hdr_images: SharedMap<ImageRgbe>,
     /// The rendered images of sheets' camera views, by image path: each a PNG file as base64 text. An image on a
     /// sheet names a file; these have none, so the drawing carries them ([`MAX_SHEET_IMAGE_TEXT`] in all).
-    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    pub sheet_images: std::collections::BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "SharedMap::is_empty")]
+    pub sheet_images: SharedMap<String>,
     /// Paint by surface key.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub paints: std::collections::BTreeMap<String, Paint>,
@@ -3048,13 +3050,7 @@ impl ArchModel {
                 keep_order.insert(key);
             }
         }
-        let mut filtered = std::collections::BTreeMap::new();
-        for (key, img) in self.hdr_images.iter() {
-            if keep_order.contains(key) {
-                filtered.insert(key.clone(), img.clone());
-            }
-        }
-        self.hdr_images = filtered;
+        self.hdr_images.retain(|key, _| keep_order.contains(key));
         self.drop_unused_skies();
     }
 }
