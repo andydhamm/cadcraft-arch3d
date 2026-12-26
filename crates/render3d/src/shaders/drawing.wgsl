@@ -473,7 +473,11 @@ fn leaf_lines(p: vec2<f32>, own: f32) -> f32 {
     let lifted = smoothstep(0.2, 0.36, noise(p / (13.0 * unit), 65u));
     let rim = (1.0 - smoothstep(pen, pen + 0.9 * unit, abs(union_off) * far)) * lifted;
     let inside = smoothstep(0.0, 0.25, -union_off);
-    return max(max(rim, arcs * inside * 0.65) * small, firm(own) * 0.8 * (1.0 - small));
+    // Deep in a crown, and all over a lawn, only a group of marks here and there.
+    let deep = smoothstep(0.72, 0.95, wide.a);
+    let group = smoothstep(0.54, 0.64, cloud(p / (48.0 * unit), 66u));
+    let marks = max(rim, arcs * inside * 0.65) * mix(1.0, 0.8 * group, deep);
+    return max(marks * small, firm(own) * 0.8 * (1.0 - small));
 }
 
 // The ink of a hand-drawn picture at `p`, 0..1.
