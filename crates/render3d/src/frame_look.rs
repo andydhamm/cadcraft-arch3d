@@ -89,7 +89,8 @@ impl Meter {
             sources.push(source);
         };
         for (i, m) in scene.meshes.iter().enumerate() {
-            if usable(m) && !is_light_material(&m.material) {
+            // What is seen through clear glass sets the exposure, not the glass.
+            if usable(m) && !is_light_material(&m.material) && !crate::pipeline::is_clear_glass(scene, &m.material) {
                 push(i, m, &mut meshes, &mut self.sources);
             }
         }
@@ -520,6 +521,32 @@ mod tests {
         // With nothing hit the daylight scale is the day exposure.
         let f = frame_look(&scene, &camera, (64, 48), &lighting, false, &mut meter);
         assert_eq!(f.exposure, crate::pathtrace::DAY_EXPOSURE);
+    }
+
+    /// A window in the view does not set the exposure: what is behind it does.
+    #[test]
+    fn meter_looks_through_clear_glass() {
+        let level = |material: &str, z: f32| {
+            let mut m = Mesh::new(material, ArchId(1));
+            m.positions = vec![[-50.0, -50.0, z], [50.0, -50.0, z], [50.0, 50.0, z], [-50.0, 50.0, z]];
+            m.normals = vec![[0.0, 0.0, 1.0]; 4];
+            m.uvs = vec![[0.0; 2]; 4];
+            m.indices = vec![0, 1, 2, 0, 2, 3];
+            m
+        };
+        let camera = Camera::Orbit(crate::camera::Orbit::at_origin(0.0, 80.0, 6.0, 45.0));
+        let look = FrameLook { tone_map: 1, ambient_lux: 5.0e4, ..Default::default() };
+        let metered = |glass: Option<&str>| {
+            let mut meshes = vec![level("wall", 0.0)];
+            meshes.extend(glass.map(|g| level(g, 1.0)));
+            let scene = Scene3d { meshes, ..Default::default() };
+            Meter::default().log_average(&scene, &camera, (64, 48), &Lighting::default(), false, &look).expect("a hit")
+        };
+        let open = metered(None);
+        for glass in ["window-glass", "glass-shower"] {
+            assert!((metered(Some(glass)) / open - 1.0).abs() < 1e-3, "{glass}: {} for {open}", metered(Some(glass)));
+        }
+        assert!(metered(Some("door")) < 0.8 * open);
     }
 
     #[test]

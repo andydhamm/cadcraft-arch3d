@@ -19,7 +19,7 @@ struct PbrUniforms {
     style:         u32,         // offset 32: 0 shaded, 1 shaded-edges, 2 hidden-line, 3 glass-house
     tone_map:      u32,         // offset 36
     normal_layer:  u32,         // offset 40
-    flags:         u32,         // offset 44: 1 lambert, 2 clip, 4 holes, 8 normal map with green up, 16 sheer, 32 clear glass
+    flags:         u32,         // offset 44: 1 lambert, 2 clip, 4 holes, 8 normal map with green up, 16 sheer, 32 clear glass, 64 one sheet of it
     camera_pos:    vec3<f32>,   // offset 48
     shadow_min:    f32,         // offset 60
     shadow_max:    f32,         // offset 64
@@ -262,11 +262,13 @@ fn glass_on() -> bool {
 
 // One of the two faces of a pane of clear double glazing: `shine` (what the lamps and the sun mirror in
 // it) and the sky it mirrors, over what is behind it. Straight on the pane passes 0.74 of that and mirrors
-// 0.14, at a grazing angle it is a mirror. Real glazing passes 0.8: the rest tells a pane from a hole. `sky` is the radiance from where the mirrored ray goes.
+// 0.14, at a grazing angle it is a mirror. Real glazing passes 0.8: the rest tells a pane from a hole.
+// One sheet alone passes 0.82 and mirrors 0.08. `sky` is the radiance from where the mirrored ray goes.
 fn clear_glass(shine: vec3<f32>, sky: vec3<f32>, n: vec3<f32>, wpos: vec3<f32>) -> vec4<f32> {
     let c = clamp(dot(n, normalize(p.camera_pos - wpos)), 0.0, 1.0);
-    let mirrored = 0.14 + 0.86 * pow(1.0 - c, 5.0);
-    let through = sqrt(max(1.0 - mirrored, 0.0) * 0.86);
+    let straight = select(vec2<f32>(0.14, 0.86), vec2<f32>(0.077, 0.89), (p.flags & 64u) != 0u);
+    let mirrored = straight.x + (1.0 - straight.x) * pow(1.0 - c, 5.0);
+    let through = sqrt(max(1.0 - mirrored, 0.0) * straight.y);
     let light = clamp(finish_color(shine + sky * (mirrored / (1.0 + through))), vec3<f32>(0.0), vec3<f32>(1.0));
     // The blending multiplies by alpha, which a glint brighter than that raises.
     let alpha = max(1.0 - through, max(light.r, max(light.g, light.b)));

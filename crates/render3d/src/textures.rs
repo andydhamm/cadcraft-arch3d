@@ -1095,7 +1095,9 @@ mod tests {
         for m in &scene.meshes {
             let (albedo, metallic, roughness, alpha) = crate::pipeline::material_pbr(&m.material);
             let glass = m.material == "glass";
-            let want = crate::pipeline::Draw { albedo, metallic, roughness, alpha, layer: layer_for(&m.material), glass, ..Default::default() };
+            let sheet = glass;
+            let want =
+                crate::pipeline::Draw { albedo, metallic, roughness, alpha, layer: layer_for(&m.material), glass, sheet, ..Default::default() };
             assert_eq!(material_draw(&scene, &layers, &m.material), want, "{}", m.material);
         }
         let p = crate::pipeline::PbrUniform::new(&Light::DEFAULT, 1.0, &crate::pipeline::Draw::default(), 0, [0.0; 3]);

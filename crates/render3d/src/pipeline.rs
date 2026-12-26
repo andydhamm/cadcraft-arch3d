@@ -127,6 +127,8 @@ pub const PBR_FLAG_CUTOUT: u32 = 4;
 pub const PBR_FLAG_SHEER: u32 = 16;
 /// [`PbrUniform::flags`] bit: clear glass.
 pub const PBR_FLAG_GLASS: u32 = 32;
+/// [`PbrUniform::flags`] bit: the clear glass is one sheet.
+pub const PBR_FLAG_SHEET: u32 = 64;
 /// [`PbrUniform::flags`] bit: the normal map's green channel points up the image.
 pub const PBR_FLAG_NORMAL_UP: u32 = 8;
 
@@ -159,7 +161,7 @@ impl PbrUniform {
             normal_layer: 0,
             flags: match (draw.cutout, draw.sheer) {
                 _ if clay || technical => 0,
-                _ if draw.glass && matches!(style, STYLE_SHADED | STYLE_SHADED_EDGES) => PBR_FLAG_GLASS,
+                _ if draw.glass && matches!(style, STYLE_SHADED | STYLE_SHADED_EDGES) => PBR_FLAG_GLASS | if draw.sheet { PBR_FLAG_SHEET } else { 0 },
                 (true, _) => PBR_FLAG_CUTOUT,
                 (_, true) => PBR_FLAG_SHEER,
                 _ => 0,
@@ -292,8 +294,9 @@ pub fn clay_pbr() -> ([f32; 3], f32, f32, f32) {
 pub fn material_draw(scene: &Scene3d, layers: &SceneLayers, material: &str) -> Draw {
     let Some(def) = scene.materials.get(material) else {
         let (albedo, metallic, roughness, alpha) = material_pbr(material);
-        let glass = alpha < 1.0;
-        return Draw { albedo, metallic, roughness, alpha, layer: crate::textures::layer_for(material), glass, ..Default::default() };
+        let (glass, sheet) = (alpha < 1.0, opening_part(&material.to_ascii_lowercase()).is_none());
+        let layer = crate::textures::layer_for(material);
+        return Draw { albedo, metallic, roughness, alpha, layer, glass, sheet: glass && sheet, ..Default::default() };
     };
     let (mut albedo, metallic, roughness, alpha) = material_def_pbr(def);
     let mut layer = 0;
@@ -388,6 +391,11 @@ pub fn material_albedo(material: &str) -> [f32; 3] {
         return *c;
     }
     [0.75, 0.75, 0.75]
+}
+
+/// Whether a mesh of `material` is clear glass, which shows what is behind it.
+pub(crate) fn is_clear_glass(scene: &Scene3d, material: &str) -> bool {
+    !scene.materials.contains_key(material) && material_pbr(material).3 < 1.0
 }
 
 /// Alpha of an opening's glass part (`window-glass`); below 1, so it draws in the glass pipeline.
@@ -530,6 +538,8 @@ pub struct Draw {
     pub sheer: bool,
     /// Clear glass: it mirrors the sky and lets what is behind it through.
     pub glass: bool,
+    /// The clear glass is one sheet and not an opening's double glazing.
+    pub sheet: bool,
 }
 
 impl Default for Draw {
@@ -550,6 +560,7 @@ impl Default for Draw {
             cutout: false,
             sheer: false,
             glass: false,
+            sheet: false,
         }
     }
 }
