@@ -338,7 +338,7 @@ mod path {
                 let shared = still(&gpu, &scene, &PathOptions { worth_sharing: 1, ..opts });
                 let (share, most) = differing(&own, &shared, 2);
                 eprintln!("rt {rt} {edges:?}: {share:.4} of the pixels differ, by {most} at most");
-                assert!(share < 0.05, "rt {rt} {edges:?}: {share} of the pixels differ, by {most} at most");
+                assert!(share < 0.005, "rt {rt} {edges:?}: {share} of the pixels differ, by {most} at most");
                 let mean = |p: &[u8]| p.chunks_exact(4).map(|c| c[..3].iter().map(|v| f64::from(*v)).sum::<f64>()).sum::<f64>() / p.len() as f64;
                 assert!((mean(&own) - mean(&shared)).abs() < 0.1, "{} {}", mean(&own), mean(&shared));
             }
