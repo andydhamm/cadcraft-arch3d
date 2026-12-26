@@ -2,7 +2,7 @@
 // the shaded picture, the colour of the materials and where the surfaces are (drawing_geometry.wgsl).
 // The scene's images are arrays whose layers are the same view moved by a part of a pixel, so together
 // they are one image of `grid` times the size ("fine" pixels). Every pattern is a hash of the pixel: the
-// same view is the same picture. `frame_to_dir` (warp.wgsl) is put in front of this file.
+// same view is the same picture. `frame_to_dir` (warp.wgsl) follows this file.
 
 struct Drawing {
     // The lens as warp.wgsl has it: tan_h, tan_v, tan_v of the source, shift; Panini, compression, w, h.
