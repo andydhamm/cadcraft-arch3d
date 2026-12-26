@@ -234,7 +234,7 @@ fn the_older_styles_do_not_change_after_a_drawing() {
         for drawing in DRAWINGS {
             drawn(&mut used, &scene, 1, &sunny(), &in_style(drawing));
         }
-        let mut picture = |off: &mut Offscreen| {
+        let picture = |off: &mut Offscreen| {
             if lit {
                 return drawn(off, &scene, 1, &sunny(), &in_style(style));
             }
