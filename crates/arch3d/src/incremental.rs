@@ -1338,6 +1338,7 @@ impl Sections {
         let decks = made(&self.decks);
         let scene = Scene3d {
             openings_built: made(&self.openings),
+            spaces: crate::spaces::of(model, room_meshes()),
             floors: room_meshes().filter(|m| m.material.starts_with("floor") || m.material == "slab").count() + decks,
             // One per room whose part has a ceiling mesh: stack layers and tray sides do not add any.
             ceilings: self.rooms.iter().filter(|p| p.meshes.iter().any(|m| part_of(m) == "ceiling")).count(),

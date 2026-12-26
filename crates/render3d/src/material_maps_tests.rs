@@ -417,7 +417,9 @@ fn a_room_is_not_lit_by_the_whole_sky() {
         key += 1;
         let mut meshes = vec![plate("mat", 1, 3.0, 0.0)];
         meshes.extend(roofed.then(|| plate("ceiling", 1, 3.0, 2.7)));
-        let s = scene(meshes, MaterialDef { base_color: [0.5, 0.5, 0.5, 1.0], roughness: 1.0, ..Default::default() }, vec![]);
+        let mut s = scene(meshes, MaterialDef { base_color: [0.5, 0.5, 0.5, 1.0], roughness: 1.0, ..Default::default() }, vec![]);
+        let around = [[-3.0, -3.0], [3.0, -3.0], [3.0, 3.0], [-3.0, 3.0]].map(|[x, y]| cadcraft_geom::Vec2::new(x, y));
+        s.spaces.extend(cadcraft_arch3d::spaces::Space::new(ArchId(1), &[&around], -0.1, [0.0, 0.0, 2.72]));
         let lighting = Lighting { sun: None, environment: Some(env.clone()), exposure: 1.0e-4, ..Lighting::default() };
         let frame = r.lit_frame(&s, key, [0.0, 0.0, 1.0], &lighting, false).expect("a lit frame");
         let camera = Camera::Orbit(Orbit::at_origin(0.0, 20.0, 2.0, 45.0));

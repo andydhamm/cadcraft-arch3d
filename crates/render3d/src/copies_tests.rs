@@ -160,6 +160,8 @@ fn block_mesh(material: &str, object: u32, a: [f32; 3], b: [f32; 3]) -> Mesh {
 fn behind_a_window(mut scene: Scene3d) -> Scene3d {
     scene.meshes.push(block_mesh("window-glass", 50, [-4.0, -1.21, -0.5], [4.0, -1.2, 3.0]));
     scene.meshes.push(block_mesh("ceiling", 51, [-4.0, -1.0, 2.9], [4.0, 3.0, 2.95]));
+    let around = [[-4.0, -1.0], [4.0, -1.0], [4.0, 3.0], [-4.0, 3.0]].map(|[x, y]| cadcraft_geom::Vec2::new(x, y));
+    scene.spaces.extend(cadcraft_arch3d::spaces::Space::new(ArchId(51), &[&around], -0.1, [0.0, 0.0, 2.97]));
     scene.meshes.push(block_mesh("floor", 51, [-4.0, -1.0, -0.02], [4.0, 3.0, 0.01]));
     scene
 }

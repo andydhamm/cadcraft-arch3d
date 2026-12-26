@@ -31,6 +31,7 @@ pub mod foundation;
 pub mod garage;
 pub mod molding;
 pub mod niche;
+pub mod spaces;
 pub mod wall_glass;
 
 pub mod furnishing;
@@ -316,6 +317,8 @@ pub struct Scene3d {
     /// The placed box of every plate built, in build order: [`probe::probe`] tests these instead
     /// of the plate meshes.
     pub electrical_boxes: Vec<crate::electrical::PlateBox>,
+    /// The rooms, as lighting tells them from the open air. No part of the digest.
+    pub spaces: Vec<spaces::Space>,
 }
 
 /// How a named mesh material looks (phase 14): base colour, metallic and roughness, an optional

@@ -36,28 +36,31 @@ struct LightsU {
 // 3.00 has no load on a depth texture).
 @group(2) @binding(4) var shadow_cmp: sampler_comparison;
 
-// The rooms of the scene (indoors.rs): head = how many, the share of the sky's light in them, how far they
-// reach into their walls; each room's lowest and highest place, first edge and edges; its box; the edges.
+// The spaces of the scene (indoors.rs): head = how many, the share of the sky's light in them, how far they
+// reach into their walls; each one's lowest place, first edge and edges; its box; how its ceiling rises along
+// x and y and its height at the box's first corner; the edges.
 struct RoomsU {
     head: vec4<f32>,
-    rooms: array<vec4<f32>, 64>,
-    boxes: array<vec4<f32>, 64>,
+    rooms: array<vec4<f32>, 128>,
+    boxes: array<vec4<f32>, 128>,
+    ceilings: array<vec4<f32>, 128>,
     edges: array<vec4<f32>, 512>,
 };
 @group(2) @binding(5) var<uniform> rm: RoomsU;
 
-// True when p is in a room: under its ceiling and inside its outline or in the walls just around it.
+// True when p is in a space: under its ceiling and inside its outline or in the walls just around it.
 fn indoors(p: vec3<f32>) -> bool {
-    let count = min(u32(rm.head.x), 64u);
+    let count = min(u32(rm.head.x), 128u);
     for (var i = 0u; i < count; i = i + 1u) {
         let r = rm.rooms[i];
         let b = rm.boxes[i];
-        if (p.z < r.x || p.z > r.y || any(p.xy < b.xy) || any(p.xy > b.zw)) {
+        let c = rm.ceilings[i];
+        if (p.z < r.x || any(p.xy < b.xy) || any(p.xy > b.zw) || p.z > dot(c.xy, p.xy - b.xy) + c.z) {
             continue;
         }
         var inside = false;
-        let first = u32(r.z);
-        let last = min(first + u32(r.w), 512u);
+        let first = u32(r.y);
+        let last = min(first + u32(r.z), 512u);
         for (var k = first; k < last; k = k + 1u) {
             let e = rm.edges[k];
             let d = e.zw - e.xy;
