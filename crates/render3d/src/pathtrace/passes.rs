@@ -5,29 +5,61 @@
 //! pixel is submitted tile by tile, each as large as the card has shown it does in [`TARGET`], and at
 //! most [`MOST_QUEUED`] are unfinished at any time: a wait covers one tile, and what a step reports
 //! is done.
+//!
+//! A card traces thousands of pixels at once, and a tile lasts at least as long as its longest path: one
+//! of few pixels takes as long as one that fills the card. So a tile that would last too long is given
+//! fewer samples a pixel before it is given fewer pixels, and the rest of its samples follow in further
+//! tiles of the same place. What a place costs is remembered for each band of [`BAND`] rows, so a dear
+//! one, or a tile the card was held up in, makes no other tile smaller.
 
 use std::collections::VecDeque;
 use std::time::Duration;
 
 /// Seconds one tile should take.
 const TARGET: f64 = 0.25;
+/// Seconds a tile of one sample a pixel may be expected to take before it is cut below [`FULL`] pixels.
+const LIMIT: f64 = 0.35;
 /// Seconds after which a step returns, its pass finished or not.
 const STEP: f64 = 0.25;
 /// Most tiles submitted and not yet finished: the card starts the next while the first is waited for.
 pub(super) const MOST_QUEUED: usize = 2;
-/// Pixels times samples of the first tile. The next ones double while they are quick.
-const FIRST_WORK: u64 = 1 << 12;
+/// Rows of pixels whose cost is known together: a row of the kernel's workgroups.
+const BAND: u32 = 8;
+/// Pixels that keep a card busy to the end of a tile.
+const FULL: u64 = 1 << 16;
+/// Pixels times samples of the first tile, which pays for the card's set-up.
+const FIRST_WORK: f64 = 4096.0;
 /// The most a tile takes in the whole first pass: its cheap parts (a sky) say nothing about the dear
 /// ones.
-const UNKNOWN_WORK: u64 = 1 << 16;
+const UNKNOWN_WORK: f64 = 65536.0;
+/// The most one tile's time changes the size of the next.
+const MOST_CHANGE: f64 = 4.0;
 /// How long one tile may take before the card is taken for hung.
 pub(super) const TILE_TIMEOUT: Duration = Duration::from_secs(300);
 
-/// A rectangle of the image, its corner on a multiple of eight pixels.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Some samples of every pixel of a rectangle of the image, its corner on a multiple of eight pixels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct ImageTile {
     pub at: [u32; 2],
     pub size: [u32; 2],
+    /// The first of the samples, counted from the start of the pass, and how many.
+    pub first: u32,
+    pub samples: u32,
+}
+
+impl ImageTile {
+    fn pixels(&self) -> u64 {
+        u64::from(self.size[0]) * u64::from(self.size[1])
+    }
+
+    /// Pixels times samples.
+    fn work(&self) -> u64 {
+        self.pixels() * u64::from(self.samples)
+    }
+
+    fn bands(&self) -> std::ops::Range<usize> {
+        (self.at[1] / BAND) as usize..(self.at[1] + self.size[1]).div_ceil(BAND) as usize
+    }
 }
 
 /// What traces tiles: a graphics card, or a stand-in that counts.
@@ -41,104 +73,152 @@ pub(super) trait Card {
 }
 
 /// Where a pass stands and how fast the card is.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct Passes {
     size: [u32; 2],
-    /// The corner of the next tile; a pass is over at the last row.
+    /// The corner of the next place; a pass is over at the last row.
     next: [u32; 2],
-    /// Pixels traced of the running pass.
+    /// The place being traced and how many samples of it are submitted.
+    place: Option<ImageTile>,
+    /// Pixels times samples traced of the running pass, and those it has.
     traced: u64,
-    /// Seconds per pixel and sample of the dearest tile of the last whole pass.
-    cost: Option<f64>,
-    /// The same of the running pass.
-    dearest: f64,
+    whole: u64,
+    /// Seconds per pixel and sample in each band: as the last whole pass had them (empty before the
+    /// first is done), and the dearest tile of the running pass.
+    known: Vec<f64>,
+    seen: Vec<f64>,
+    /// How many times longer than expected the last tile took, at least 1.
+    slower: f64,
     /// The first tile is done; it paid for the card's set-up.
     warm: bool,
     /// Pixels times samples of a tile of the first pass.
-    unknown: u64,
+    unknown: f64,
 }
 
 impl Passes {
     pub(super) fn new(size: (u32, u32)) -> Self {
-        Passes { size: [size.0, size.1], unknown: FIRST_WORK, ..Default::default() }
+        let bands = size.1.div_ceil(BAND) as usize;
+        Passes { size: [size.0, size.1], unknown: FIRST_WORK, slower: 1.0, seen: vec![0.0; bands], ..Default::default() }
     }
 
     /// The share of the running pass that is done, 0 between passes.
     pub(super) fn share(&self) -> f32 {
-        self.traced as f32 / (u64::from(self.size[0]) * u64::from(self.size[1])).max(1) as f32
+        self.traced as f32 / self.whole.max(1) as f32
     }
 
-    /// Pixels times samples of the next tile.
-    fn work(&self) -> u64 {
-        let known = self.cost.map(|c| c.max(self.dearest)).filter(|c| *c > 0.0);
-        match known {
-            Some(cost) => (TARGET / cost).clamp(64.0, 1e15) as u64,
-            None if self.dearest > 0.0 => ((TARGET / self.dearest).max(64.0) as u64).min(self.unknown),
-            None => self.unknown,
-        }
+    /// Seconds a pixel and sample of `band` is expected to take.
+    fn cost(&self, band: usize) -> f64 {
+        self.known.get(band).map_or(TARGET / self.unknown, |c| c * self.slower)
     }
 
-    /// The next tile of a pass of `spp` samples a pixel; `None` when the pass is all submitted.
-    fn cut(&mut self, spp: u32) -> Option<ImageTile> {
+    /// Seconds a sample of every pixel of `tile` is expected to take.
+    fn expected(&self, tile: &ImageTile) -> f64 {
+        let across = f64::from(self.size[0].min(tile.size[0]));
+        let rows = |b: usize| f64::from(BAND.min(self.size[1].saturating_sub(b as u32 * BAND)));
+        tile.bands().map(|b| self.cost(b) * across * rows(b)).sum()
+    }
+
+    /// The next place of a pass of `spp` samples a pixel: bands of rows, as many as can have all their
+    /// samples in one tile, and about [`FULL`] pixels unless these take too long for even one sample.
+    fn place(&self, spp: u32) -> Option<ImageTile> {
         let ([w, h], [x, y]) = (self.size, self.next);
         if y >= h || w == 0 {
             return None;
         }
-        let pixels = self.work() / u64::from(spp.max(1));
-        let rows = u32::try_from(pixels / u64::from(w) / 8 * 8).unwrap_or(u32::MAX).min(h - y);
-        if x == 0 && (rows >= 8 || rows == h - y) {
-            self.next = [0, y.saturating_add(rows)];
-            return Some(ImageTile { at: [0, y], size: [w, rows] });
+        let mut place = ImageTile { at: [x, y], size: [w - x, 0], ..Default::default() };
+        while x == 0 && y + place.size[1] < h {
+            let more = ImageTile { size: [w, (place.size[1] + BAND).min(h - y)], ..place };
+            let once = self.expected(&more);
+            if once > LIMIT || (place.size[1] > 0 && more.pixels() > FULL && once * f64::from(spp) > TARGET) {
+                break;
+            }
+            place = more;
         }
-        // Less than a band of eight rows: pieces of one.
-        let across = u32::try_from((pixels / 64).max(1) * 8).unwrap_or(u32::MAX).min(w - x);
-        self.next = if x + across >= w { [0, y + 8] } else { [x + across, y] };
-        Some(ImageTile { at: [x, y], size: [across, 8.min(h - y)] })
+        if place.size[1] == 0 {
+            // One sample of a band takes too long: a piece of it.
+            let across = TARGET / (self.cost((y / BAND) as usize) * f64::from(BAND * BAND));
+            place.size = [(across.clamp(1.0, 1e6) as u32 * BAND).min(w - x), BAND.min(h - y)];
+        }
+        Some(place)
     }
 
-    /// Learn from a tile of `work` pixels times samples that took `seconds`.
-    fn learn(&mut self, work: u64, seconds: f64) {
-        let whole = work * 2 >= self.work().min(UNKNOWN_WORK);
-        if seconds < TARGET / 2.0 {
-            self.unknown = (self.unknown * 2).min(UNKNOWN_WORK);
+    /// The next tile of a pass of `spp` samples a pixel; `None` when the pass is all submitted.
+    fn cut(&mut self, spp: u32) -> Option<ImageTile> {
+        let place = match self.place {
+            Some(place) => place,
+            None => {
+                let place = self.place(spp)?;
+                let [x, y] = [place.at[0] + place.size[0], place.at[1] + place.size[1]];
+                self.next = if x < self.size[0] { [x, place.at[1]] } else { [0, y] };
+                place
+            }
+        };
+        let fit = (TARGET / self.expected(&place)).clamp(1.0, 1e6) as u32;
+        let tile = ImageTile { samples: fit.min(spp - place.first), ..place };
+        let first = tile.first + tile.samples;
+        self.place = (first < spp).then_some(ImageTile { first, ..place });
+        Some(tile)
+    }
+
+    /// Learn from `tile`, which took `seconds`.
+    fn learn(&mut self, tile: &ImageTile, seconds: f64) {
+        let seconds = seconds.max(1e-9);
+        let fit = (TARGET / seconds).clamp(1.0 / MOST_CHANGE, MOST_CHANGE) * tile.work() as f64;
+        if !std::mem::replace(&mut self.warm, true) {
+            // The first tile's time holds the card's set-up: the card is this fast or faster.
+            self.unknown = self.unknown.max(fit).min(UNKNOWN_WORK);
+            return;
         }
-        // The first tile's time holds the card's set-up, and a small one's its overhead.
-        if std::mem::replace(&mut self.warm, true) && whole {
-            self.dearest = self.dearest.max(seconds / work.max(1) as f64);
+        let cost = seconds / tile.work().max(1) as f64;
+        if self.known.is_empty() {
+            self.unknown = fit.clamp(64.0, UNKNOWN_WORK);
+        } else {
+            let once = self.expected(tile) / self.slower;
+            self.slower = (seconds / (once * f64::from(tile.samples)).max(1e-12)).clamp(1.0, MOST_CHANGE);
+        }
+        for band in tile.bands() {
+            if let Some(seen) = self.seen.get_mut(band) {
+                *seen = seen.max(cost);
+            }
         }
     }
 
     /// Trace tiles of a pass of `spp` samples a pixel for about [`STEP`] seconds, and wait for all of
     /// them. True when the pass is done; the next call then begins another.
     pub(super) fn run<C: Card>(&mut self, card: &mut C, spp: u32) -> Result<bool, String> {
+        self.whole = u64::from(self.size[0]) * u64::from(self.size[1]) * u64::from(spp.max(1));
         let mut begun = card.now();
         let mut ended = begun;
         let mut queued: VecDeque<(C::Mark, f64, ImageTile)> = VecDeque::new();
         loop {
             let late = card.now() - begun >= STEP;
-            let tile = if late { None } else { self.cut(spp) };
+            let tile = if late { None } else { self.cut(spp.max(1)) };
             let room = if tile.is_some() { MOST_QUEUED - 1 } else { 0 };
             while queued.len() > room {
                 let Some((mark, sent, tile)) = queued.pop_front() else { break };
                 card.wait(mark)?;
                 let now = card.now();
-                let pixels = u64::from(tile.size[0]) * u64::from(tile.size[1]);
-                self.traced += pixels;
+                self.traced += tile.work();
                 if !self.warm {
                     // The set-up the first tile pays for is not the step's.
                     begun = now;
                 }
-                self.learn(pixels * u64::from(spp), now - sent.max(ended));
+                self.learn(&tile, now - sent.max(ended));
                 ended = now;
             }
             let Some(tile) = tile else { break };
             queued.push_back((card.submit(tile)?, card.now(), tile));
         }
-        if self.next[1] < self.size[1] {
+        if self.place.is_some() || self.next[1] < self.size[1] {
             return Ok(false);
         }
-        self.cost = Some(self.dearest).filter(|c| *c > 0.0).or(self.cost);
-        (self.next, self.traced, self.dearest) = ([0, 0], 0, 0.0);
+        // A band only the first tile was in costs what the dearest other does.
+        let dearest = self.seen.iter().copied().fold(0.0, f64::max);
+        if dearest > 0.0 {
+            self.known = self.seen.iter().map(|c| if *c > 0.0 { *c } else { dearest }).collect();
+        }
+        self.seen.iter_mut().for_each(|c| *c = 0.0);
+        (self.next, self.traced) = ([0, 0], 0);
         Ok(true)
     }
 }
@@ -154,10 +234,13 @@ mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
 
-    /// A card that takes `cost` seconds a pixel and sample, by row, and works through its queue in
-    /// order.
+    /// A card that takes `cost` seconds a pixel and sample, by row, and `path` seconds a sample for the
+    /// longest path of a tile whatever its size, and works through its queue in order.
     struct StandIn {
         cost: fn(u32) -> f64,
+        path: f64,
+        /// Tiles the card is held up in for a second.
+        held_up: Vec<usize>,
         spp: u32,
         clock: f64,
         /// When each submission will be done, and the one after the last waited for.
@@ -166,25 +249,38 @@ mod tests {
         most: usize,
         longest: f64,
         /// How often each pixel was traced.
-        traced: Vec<u8>,
+        traced: Vec<u32>,
         width: u32,
     }
 
     impl StandIn {
         fn new(size: (u32, u32), spp: u32, cost: fn(u32) -> f64) -> Self {
             let traced = vec![0; size.0 as usize * size.1 as usize];
-            StandIn { cost, spp, clock: 0.0, done_at: Vec::new(), waited: 0, most: 0, longest: 0.0, traced, width: size.0 }
+            StandIn {
+                cost,
+                path: 0.0,
+                held_up: Vec::new(),
+                spp,
+                clock: 0.0,
+                done_at: Vec::new(),
+                waited: 0,
+                most: 0,
+                longest: 0.0,
+                traced,
+                width: size.0,
+            }
         }
     }
 
     impl Card for StandIn {
         type Mark = usize;
         fn submit(&mut self, t: ImageTile) -> Result<usize, String> {
-            let mut seconds = 2e-4;
+            assert!(t.samples > 0 && t.first + t.samples <= self.spp);
+            let mut seconds = 2e-4 + self.path * f64::from(t.samples) + if self.held_up.contains(&self.done_at.len()) { 1.0 } else { 0.0 };
             for y in t.at[1]..t.at[1] + t.size[1] {
-                seconds += (self.cost)(y) * f64::from(t.size[0]) * f64::from(self.spp);
+                seconds += (self.cost)(y) * f64::from(t.size[0]) * f64::from(t.samples);
                 for x in t.at[0]..t.at[0] + t.size[0] {
-                    self.traced[(y * self.width + x) as usize] += 1;
+                    self.traced[(y * self.width + x) as usize] += t.samples;
                 }
             }
             self.longest = self.longest.max(seconds);
@@ -208,7 +304,7 @@ mod tests {
     fn two_passes(size: (u32, u32), card: &mut StandIn) -> usize {
         let mut passes = Passes::new(size);
         let mut steps = 0;
-        for pass in 1..=2u8 {
+        for pass in 1..=2 {
             loop {
                 let (before, share) = (card.clock, passes.share());
                 let done = passes.run(card, card.spp).unwrap();
@@ -220,7 +316,7 @@ mod tests {
                 }
                 assert!(passes.share() > share, "progress rises");
             }
-            assert!(card.traced.iter().all(|n| *n == pass), "every pixel once a pass");
+            assert!(card.traced.iter().all(|n| *n == pass * card.spp), "every sample of every pixel once a pass");
         }
         steps
     }
@@ -251,6 +347,22 @@ mod tests {
         let mut card = StandIn::new((64, 64), 4, |_| 2e-9);
         two_passes((64, 64), &mut card);
         assert!(card.done_at.len() <= 5, "{} submissions", card.done_at.len());
+    }
+
+    /// Small tiles waste a card: each lasts as long as its longest path.
+    #[test]
+    fn a_long_path_makes_no_tile_small() {
+        // The dear rows cost twenty times the others, and the longest path of any tile 6 ms a sample.
+        let cost = |y: u32| if (100..140).contains(&y) { 10e-6 } else { 0.5e-6 };
+        let work: f64 = (0..360).map(|y| cost(y) * 640.0 * 8.0).sum();
+        for held_up in [vec![], vec![5], vec![3, 9, 14]] {
+            let mut card = StandIn::new((640, 360), 8, cost);
+            (card.path, card.held_up) = (6e-3, held_up.clone());
+            two_passes((640, 360), &mut card);
+            let took = card.clock - held_up.len() as f64;
+            assert!(took < 1.2 * 2.0 * work, "{took} s for {} s of work, {} tiles, held up {held_up:?}", 2.0 * work, card.done_at.len());
+            assert!(card.longest < 1.0 + 0.8, "a tile of {} s", card.longest);
+        }
     }
 
     #[test]

@@ -91,7 +91,8 @@ impl Card for TraceCard<'_> {
     type Mark = wgpu::SubmissionIndex;
 
     fn submit(&mut self, tile: ImageTile) -> Result<Self::Mark, String> {
-        self.tracer.trace_tile(self.gpu, &self.frame, tile)
+        let frame = GpuFrame { sample_base: self.frame.sample_base + tile.first, spp_this_pass: tile.samples, ..self.frame };
+        self.tracer.trace_tile(self.gpu, &frame, tile)
     }
 
     fn wait(&mut self, mark: Self::Mark) -> Result<(), String> {
@@ -488,10 +489,9 @@ impl PathTracer {
             }
         };
         let step_started = std::time::Instant::now();
-        let mut passes = self.passes;
+        let mut passes = std::mem::take(&mut self.passes);
         let mut frame = self.frame;
         frame.sample_base = self.spp_done;
-        frame.spp_this_pass = this_pass;
         let ran = passes.run(&mut TraceCard { tracer: self, gpu, frame }, this_pass);
         self.passes = passes;
         self.pass_seconds += step_started.elapsed().as_secs_f32();
