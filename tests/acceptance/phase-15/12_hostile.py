@@ -22,7 +22,7 @@ H = [('outlet', {"kind": "duplex", "wall": "w0", "offset": "1"}), ('outlet', {"k
      ('level.edit', {"level": 9, "elevation": 1.0}), ('level.edit', {"level": 0, "ceiling": -2}),
      ('wall', {"points": [[0, 0], [1, 0]], "thickness": 0.1, "topLevel": "Nowhere"}),
      ('terrain.modify', {"path": {"kind": "moat", "polygon": [[0, 0], [1, 0], [1, 1]]}}),
-     ('render', {"out": "/tmp/x.png", "style": "watercolor"}), ('export', {"path": "/tmp/x.png", "view": "v9"})]
+     ('render', {"out": "/tmp/x.png", "style": "wireframe"}), ('export', {"path": "/tmp/x.png", "view": "v9"})]
 rc, rr, so, se = run(SETUP + [INSPECT15])
 before = inspected(rr)
 if len(rows_of(before, 'electrical')) != 1:
