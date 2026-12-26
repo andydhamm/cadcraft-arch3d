@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 /// A decoded Radiance RGBE image pixel buffer.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ImageRgbe {
     /// Width in pixels.
@@ -13,6 +13,10 @@ pub struct ImageRgbe {
     /// Raw RGBE scanline data: `[r, g, b, e]` per pixel (a lower-case hex string in JSON).
     #[serde(with = "rgbe_hex")]
     pub rgbe: Vec<u8>,
+    /// The cd/m² a value of 1 stands for, when it was said; else the values tell
+    /// (`cadcraft_arch::hdr::reading`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nits: Option<f64>,
 }
 
 impl ImageRgbe {
@@ -51,6 +55,44 @@ impl ImageRgbe {
         let expected = (self.width as usize).checked_mul(self.height as usize).and_then(|n| n.checked_mul(4));
         matches!(expected, Some(len) if len == self.rgbe.len()) && (1..=1024).contains(&self.width) && (1..=512).contains(&self.height)
     }
+}
+
+/// The [`super::ArchModel::image_files`] key of the fine detail of HDR image `image`.
+///
+/// The drawing holds an HDR image at up to 1024 x 512: what lights the scene. A larger source also
+/// leaves an ordinary picture that says how each of its pixels differs from the small image seen
+/// smoothly ([`detail_byte`]); together they are the source again, for a few MB.
+pub fn sky_detail_key(image: &str) -> String {
+    format!("{image}:hdr-detail")
+}
+
+/// The most a detail picture brightens or darkens the small image (stops).
+const DETAIL_STOPS: f32 = 4.0;
+
+/// The byte that stands for `ratio`, a pixel's light over the small image's there: 128 for 1, steps
+/// that are finest there, up to 4 stops either way.
+pub fn detail_byte(ratio: f32) -> u8 {
+    if !(ratio.is_finite() && ratio > 0.0) {
+        return if ratio > 0.0 { 255 } else { 1 };
+    }
+    let stops = (ratio.log2() / DETAIL_STOPS).clamp(-1.0, 1.0);
+    (128.0 + 127.0 * stops.abs().sqrt().copysign(stops)).round() as u8
+}
+
+/// The ratio [`detail_byte`] wrote as `byte`.
+pub fn detail_ratio(byte: u8) -> f32 {
+    let x = (f32::from(byte) - 128.0) / 127.0;
+    (DETAIL_STOPS * (x * x).copysign(x)).clamp(-DETAIL_STOPS, DETAIL_STOPS).exp2()
+}
+
+/// Where the texel centres of a map `n` wide lie around share `at` (0..1) of its width: the two texels
+/// (which wrap round or stop at the ends) and how far `at` is from the first to the second.
+pub fn between_texels(at: f32, n: u32, wrap: bool) -> (usize, usize, f32) {
+    let n = i64::from(n.max(1));
+    let x = at * n as f32 - 0.5;
+    let first = x.floor();
+    let index = |i: i64| if wrap { i.rem_euclid(n) } else { i.clamp(0, n - 1) } as usize;
+    (index(first as i64), index(first as i64 + 1), x - first)
 }
 
 /// Serde helper: the RGBE bytes as a lower-case hex string. Bad hex or an odd length reads as no bytes, which
@@ -180,7 +222,7 @@ mod tests {
 
     #[test]
     fn image_rgbe_hex_round_trip_and_bad_hex_is_invalid() {
-        let img = ImageRgbe { width: 2, height: 1, rgbe: vec![0x10, 0x20, 0x30, 0x80, 0x40, 0x50, 0x60, 0x81] };
+        let img = ImageRgbe { width: 2, height: 1, rgbe: vec![0x10, 0x20, 0x30, 0x80, 0x40, 0x50, 0x60, 0x81], ..Default::default() };
         let json = serde_json::to_string(&img).unwrap();
         let back: ImageRgbe = serde_json::from_str(&json).unwrap();
         assert_eq!(back.rgbe, img.rgbe);
@@ -229,11 +271,11 @@ mod tests {
 
     #[test]
     fn is_valid_rejects_zero_dimensions() {
-        let img = ImageRgbe { width: 0, height: 10, rgbe: vec![0u8; 40] };
+        let img = ImageRgbe { width: 0, height: 10, rgbe: vec![0u8; 40], ..Default::default() };
         assert!(!img.is_valid());
-        let img = ImageRgbe { width: 10, height: 0, rgbe: vec![0u8; 40] };
+        let img = ImageRgbe { width: 10, height: 0, rgbe: vec![0u8; 40], ..Default::default() };
         assert!(!img.is_valid());
-        let img = ImageRgbe { width: 0, height: 0, rgbe: vec![] };
+        let img = ImageRgbe { width: 0, height: 0, rgbe: vec![], ..Default::default() };
         assert!(!img.is_valid());
     }
 

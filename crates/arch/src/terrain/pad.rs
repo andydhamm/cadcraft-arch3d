@@ -263,6 +263,24 @@ fn side_split_rings(model: &ArchModel, level: &Level) -> Vec<Vec<Vec2>> {
     rings
 }
 
+/// Standing room under a floor (metres): one this high above the ground hangs over it.
+const HEADROOM: f64 = 2.0;
+
+/// True when the floor of `level`, its structure's underside at `under`, hangs over the ground inside
+/// `ring` and does not stand on it: there is standing room between it and both the ground there and the
+/// first floor's pad at `pad`, and no foundation is under it.
+fn hangs_over(model: &ArchModel, terrain: &Terrain, level: &Level, ring: &[Vec2], [under, pad]: [f64; 2]) -> bool {
+    if under - pad < HEADROOM || model.foundations.iter().any(|f| f.level == level.index) {
+        return false;
+    }
+    let highest = flat_ground(terrain).or_else(|| {
+        let ground = super::surface::SiteSurface::unbuilt(terrain).ok()?;
+        let places = ring.iter().copied().chain(cadcraft_geom::region::interior_point(ring));
+        places.filter_map(|p| ground.modified_at(p)).reduce(f64::max)
+    });
+    under - highest.unwrap_or(terrain.default_elevation) >= HEADROOM
+}
+
 /// The flat entry aprons outside every exterior door hosted on a wall that spans a landing.
 fn apron_regions(model: &ArchModel) -> Vec<PadRegion> {
     let mut out = Vec::new();
@@ -348,7 +366,7 @@ fn sunken_regions(model: &ArchModel, first: &Level) -> Vec<PadRegion> {
     model.rooms.iter().filter_map(region).collect()
 }
 
-/// The pad of the first floor, the pad of every side-split floor, the cut of every basement
+/// The pad of the first floor, the pad of every side-split floor on the ground, the cut of every basement
 /// level that has a footprint, the cut of every sunken floor on the ground, and the entry aprons (last, so they win over pad margins).
 pub fn pad_regions(model: &ArchModel) -> Vec<PadRegion> {
     let Some(terrain) = model.terrain.as_ref() else {
@@ -375,18 +393,18 @@ pub fn pad_regions(model: &ArchModel) -> Vec<PadRegion> {
             });
         }
 
-        // Floors above the first floor that reach past the levels below them.
+        // Floors above the first floor that stand on the ground where they reach past the levels below them.
+        let pad = finite_or(first.elevation - first.structure, first.elevation);
         let mut uppers: Vec<&Level> =
             model.levels.iter().filter(|l| l.kind == LevelKind::Floor && l.elevation.is_finite() && l.elevation > first.elevation).collect();
         uppers.sort_by_key(|l| l.index);
         for level in uppers {
+            let under = finite_or(level.elevation - level.structure, level.elevation);
             for ring in side_split_rings(model, level) {
-                regions.push(PadRegion {
-                    kind: PadKind::Pad,
-                    ring,
-                    elevation: finite_or(level.elevation - level.structure, level.elevation),
-                    margin: finite_or(terrain.pad_margin, 0.0),
-                });
+                if hangs_over(model, terrain, level, &ring, [under, pad]) {
+                    continue;
+                }
+                regions.push(PadRegion { kind: PadKind::Pad, ring, elevation: under, margin: finite_or(terrain.pad_margin, 0.0) });
             }
         }
     }
@@ -468,7 +486,7 @@ pub fn apply_pads(regions: &[PadRegion], p: Vec2, toward: Vec2, z: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cadcraft_doc::arch::{ArchModel, Level, LevelKind, Terrain, Wall};
+    use cadcraft_doc::arch::{ArchModel, Level, LevelKind, ModifierKind, Terrain, Wall};
 
     fn make_house_model() -> ArchModel {
         let mut model = ArchModel::default();
@@ -887,19 +905,52 @@ mod tests {
         ring_walls(&mut model, &[(0.0, 0.0), (10.0, 0.0), (10.0, 8.0), (0.0, 8.0)], 0, true);
         // Main: 0..14 x 0..8 (extends past Lower on the right)
         ring_walls(&mut model, &[(0.0, 0.0), (14.0, 0.0), (14.0, 8.0), (0.0, 8.0)], 1, true);
-        // Upper: 0..14 x 0..12 (extends past Main on the top)
+        // Upper: 0..14 x 0..12 (extends past Main on the top, a storey above the ground)
         ring_walls(&mut model, &[(0.0, 0.0), (14.0, 0.0), (14.0, 12.0), (0.0, 12.0)], 2, true);
 
         let regions = pad_regions(&model);
-        // Lower pad, Main side split, Upper side split
+        // Lower pad and Main's side split; Upper hangs over
         let pads: Vec<&PadRegion> = regions.iter().filter(|r| r.kind == PadKind::Pad).collect();
-        assert_eq!(pads.len(), 3, "expected 3 pads, got {}", pads.len());
+        assert_eq!(pads.len(), 2, "expected 2 pads, got {}", pads.len());
         // Main's side split should be at elevation 1.5 - 0.3 = 1.2
         let main_split = pads.iter().find(|r| (r.elevation - 1.2).abs() < 1e-9);
         assert!(main_split.is_some(), "no Main side split pad");
-        // Upper's side split should be at elevation 4.2 - 0.3 = 3.9
-        let upper_split = pads.iter().find(|r| (r.elevation - 3.9).abs() < 1e-9);
-        assert!(upper_split.is_some(), "no Upper side split pad");
+        // On ground that comes up to it there, Upper stands on it: 4.2 - 0.3 = 3.9
+        let hill = ModifierKind::Flat {
+            polygon: [(-1.0, 8.0), (15.0, 8.0), (15.0, 13.0), (-1.0, 13.0)].map(|(x, y)| Vec2::new(x, y)).into(),
+            elevation: 3.8,
+            margin: 0.0,
+        };
+        let t = model.terrain.as_mut().unwrap();
+        t.boundary = [(-20.0, -20.0), (30.0, -20.0), (30.0, 30.0), (-20.0, 30.0)].map(|(x, y)| Vec2::new(x, y)).into();
+        t.modifiers.push(cadcraft_doc::arch::TerrainModifier { id: 0, kind: hill });
+        let upper = |m: &ArchModel| pad_regions(m).iter().filter(|r| r.kind == PadKind::Pad && (r.elevation - 3.9).abs() < 1e-9).count();
+        assert_eq!(upper(&model), 1, "Upper stands on the hill");
+        // So does one with a foundation of its own.
+        model.terrain.as_mut().unwrap().modifiers.clear();
+        assert_eq!(upper(&model), 0);
+        model.foundations.push(cadcraft_doc::arch::Foundation { level: 2, ..Default::default() });
+        assert_eq!(upper(&model), 1);
+    }
+
+    /// An upper floor that juts out over the entrance leaves the ground under it as it is.
+    #[test]
+    fn a_floor_that_juts_out_does_not_raise_the_ground() {
+        let mut model = ArchModel::default();
+        let boundary = [(-30.0, -32.0), (44.0, -32.0), (44.0, 34.0), (-30.0, 34.0)].map(|(x, y)| Vec2::new(x, y)).into();
+        model.terrain = Some(Terrain { default_elevation: -0.03, boundary, ..Terrain::default() });
+        model.levels = vec![
+            Level { index: 0, name: "Ground".into(), elevation: 0.0, ..Default::default() },
+            Level { index: 1, name: "Upper".into(), elevation: 3.1, ..Default::default() },
+        ];
+        ring_walls(&mut model, &[(0.0, 0.0), (14.0, 0.0), (14.0, 8.0), (0.0, 8.0)], 0, true);
+        let alone = pad_regions(&model);
+        ring_walls(&mut model, &[(4.6, -2.2), (15.2, -2.2), (15.2, 6.2), (4.6, 6.2)], 1, true);
+        assert_eq!(pad_regions(&model), alone);
+        let surface = super::super::surface::SiteSurface::new(&model).unwrap();
+        for (x, y) in [(9.0, -1.0), (14.8, 3.0), (9.0, -3.0), (17.0, 3.0)] {
+            assert_eq!(surface.modified_at(Vec2::new(x, y)), Some(-0.03), "at {x}, {y}");
+        }
     }
 
     #[test]

@@ -331,6 +331,8 @@ pub struct Services {
     pub no_file_system: bool,
     /// Pick a `.pgp` alias file, starting in the folder given (the last import's).
     pub pick_pgp: Option<Box<dyn Fn(Option<&str>) -> Option<String>>>,
+    /// Pick a `.hdr` picture for the backdrop. Without it the tool asks for the name.
+    pub pick_hdr: Option<Box<dyn Fn() -> Option<String>>>,
     /// Show a folder in the system's file manager, creating it first if needed. `None` where
     /// there is no file manager to open (the web).
     pub open_folder: Option<Box<dyn Fn(&str) -> Result<(), Box<dyn std::error::Error>>>>,
@@ -355,6 +357,8 @@ pub enum Pick {
     PlotStyleSave(String),
     Lisp(String),
     Pgp(String),
+    /// An HDR picture for the backdrop.
+    Hdr,
 }
 
 /// Shows a file dialog without waiting for it and calls the callback (from any thread) with the
@@ -542,6 +546,8 @@ pub struct CadApp {
     pub wblock: wblock::State,
     /// A file dialog shown with [`Services::start_pick`]: its answer, and what to do with it.
     pending_pick: Option<PendingPick>,
+    /// The file dialog of the prompt that asks for an HDR picture was shown.
+    hdr_asked: bool,
     /// The startup update check and its prompt (desktop; [`updates_ui`]).
     #[cfg(not(target_arch = "wasm32"))]
     pub updates_rt: updates_ui::Runtime,
@@ -672,6 +678,7 @@ impl CadApp {
             #[cfg(not(target_arch = "wasm32"))]
             updates_rt: updates_ui::Runtime::default(),
             pending_pick: None,
+            hdr_asked: false,
             attdef: attdefdlg::State::default(),
         }
     }
@@ -740,6 +747,7 @@ impl CadApp {
             Pick::Save(_) => self.services.pick_save.is_some(),
             Pick::Lisp(_) => self.services.pick_lisp.is_some(),
             Pick::Pgp(_) => self.services.pick_pgp.is_some(),
+            Pick::Hdr => self.services.pick_hdr.is_some(),
         };
         if !available {
             return None;
@@ -774,12 +782,30 @@ impl CadApp {
             Pick::Pdf => self.services.pick_pdf.as_ref().or(self.services.pick_open.as_ref()).and_then(|f| f()),
             Pick::Save(name) => self.services.pick_save.as_ref().and_then(|f| f(name)),
             Pick::Lisp(dir) => self.services.pick_lisp.as_ref().and_then(|f| f(dir)),
+            Pick::Hdr => self.services.pick_hdr.as_ref().and_then(|f| f()),
             Pick::Pgp(dir) => self.services.pick_pgp.as_ref().and_then(|f| f(Some(dir.as_str()).filter(|d| !d.is_empty()))),
         };
         Some(match path {
             Some(path) => then(self, path),
             None => Ok(Value::Null),
         })
+    }
+
+    /// Show the file dialog once when a prompt asks for an HDR picture. Its answer is entered at that
+    /// prompt; cancelled, the name can still be typed there.
+    pub fn ask_for_hdr(&mut self) {
+        let asks = |app: &CadApp| app.session.current_prompt().is_some_and(|p| p.picker == Some(cadcraft_engine::Picker::HdrFile));
+        if !asks(self) {
+            self.hdr_asked = false;
+        } else if !self.hdr_asked {
+            self.hdr_asked = true;
+            let _ = self.pick_then(Pick::Hdr, move |app, path| {
+                if !asks(app) {
+                    return Err("The backdrop command ended before the file dialog answered; run it again.".into());
+                }
+                app.session.input(cadcraft_engine::Input::Text(path)).map(|()| Value::Null).map_err(|e| e.to_string())
+            });
+        }
     }
 
     /// A file dialog that is not shown: the reason goes to the status bar too, since a typed or
@@ -1810,6 +1836,7 @@ impl CadApp {
         updates_ui::show(self, ui.ctx());
         dialogs::show(self, ui.ctx());
         palettes::patterns::prompt_picker(self, ui.ctx());
+        self.ask_for_hdr();
         closing::prompt(self, ui.ctx());
         save_loss::prompt(self, ui.ctx());
         save_changed::prompt(self, ui.ctx());

@@ -121,6 +121,8 @@ fn parse_target(model: &ArchModel, target: &str) -> Result<Target, String> {
             Surface::Countertop(c) => exists(model, ObjectKind::Countertop, *c),
             Surface::Backsplash(b) => exists(model, ObjectKind::Backsplash, *b),
             Surface::Electrical(e) => exists(model, ObjectKind::Electrical, *e),
+            Surface::Terrain => model.terrain.is_some(),
+            Surface::Path(id) => cadcraft_arch::paint::path_material(model, *id).is_some(),
         };
         return found.then_some(Target::Surface(surface)).ok_or_else(unknown);
     }
@@ -146,6 +148,7 @@ fn parse_target(model: &ArchModel, target: &str) -> Result<Target, String> {
         K::Stair,
         K::Railing,
         K::Terrain,
+        K::Path,
         K::Plant,
         K::Light,
         K::Cabinet,
@@ -174,7 +177,8 @@ fn exists(model: &ArchModel, kind: ObjectKind, id: ArchId) -> bool {
         K::Roof => model.roofs.iter().any(|x| x.id == id),
         K::Stair => model.stairs.iter().any(|x| x.id == id),
         K::Railing => model.railings.iter().any(|x| x.id == id),
-        K::Terrain => model.terrain.as_ref().is_some_and(|t| t.modifiers.iter().any(|m| m.id == id.0)),
+        K::Terrain => model.terrain.is_some(),
+        K::Path => cadcraft_arch::paint::path_material(model, id.0).is_some(),
         K::Plant => model.plants.iter().any(|x| x.id == id),
         K::Light => model.lights.iter().any(|x| x.id == id),
         K::Cabinet => model.cabinets.iter().any(|x| x.id == id),

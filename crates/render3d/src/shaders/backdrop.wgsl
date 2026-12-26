@@ -33,16 +33,18 @@ fn to_linear(c: vec3<f32>) -> vec3<f32> {
     return select(hi, lo, s <= vec3<f32>(0.04045));
 }
 
-fn texel(ix: i32, iy: i32) -> vec3<f32> {
-    return textureLoad(img, vec2<i32>(ix, iy), 0).rgb * 255.0;
-}
-
 // Bilinear in sRGB bytes; x clamps or wraps, y clamps.
 fn sample_img(uv: vec2<f32>, wrap_x: bool) -> vec3<f32> {
-    let iw = i32(u.size.z);
-    let ih = i32(u.size.w);
-    let fx = uv.x * u.size.z - 0.5;
-    let fy = uv.y * u.size.w - 0.5;
+    return sample_level(uv, wrap_x, 0) * 255.0;
+}
+
+// Bilinear in the texels of mip level `level`.
+fn sample_level(uv: vec2<f32>, wrap_x: bool, level: i32) -> vec3<f32> {
+    let dims = vec2<i32>(textureDimensions(img, level));
+    let iw = dims.x;
+    let ih = dims.y;
+    let fx = uv.x * f32(iw) - 0.5;
+    let fy = uv.y * f32(ih) - 0.5;
     let x0f = floor(fx);
     let y0f = floor(fy);
     let tx = fx - x0f;
@@ -60,8 +62,8 @@ fn sample_img(uv: vec2<f32>, wrap_x: bool) -> vec3<f32> {
     }
     y0 = clamp(y0, 0, ih - 1);
     y1 = clamp(y1, 0, ih - 1);
-    let a = mix(texel(x0, y0), texel(x1, y0), tx);
-    let b = mix(texel(x0, y1), texel(x1, y1), tx);
+    let a = mix(textureLoad(img, vec2<i32>(x0, y0), level).rgb, textureLoad(img, vec2<i32>(x1, y0), level).rgb, tx);
+    let b = mix(textureLoad(img, vec2<i32>(x0, y1), level).rgb, textureLoad(img, vec2<i32>(x1, y1), level).rgb, tx);
     return mix(a, b, ty);
 }
 
@@ -70,17 +72,23 @@ fn fs(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     var c = u.top.rgb;
     let k = u.kind.x;
     if (k == 4u) {
-        // The environment: a world-space equirect of linear nits (size.zw texels), exposed with
-        // bottom.x and tone mapped with the code in kind.y (tonemap.wgsl is in front of this file).
+        // The environment: an equirect picture (sky_map.rs) turned by top.x about +Z and raised by
+        // top.y (radians), exposed with bottom.x and tone mapped with the code in kind.y
+        // (tonemap.wgsl is in front of this file). kind.z is the number of its mips.
         let nx = frag.x / u.size.x * 2.0 - 1.0;
         let ny = 1.0 - frag.y / u.size.y * 2.0;
         let a = u.inv_view_proj * vec4<f32>(nx, ny, 0.3, 1.0);
         let b = u.inv_view_proj * vec4<f32>(nx, ny, 0.9, 1.0);
         let d = normalize(b.xyz / b.w - a.xyz / a.w);
-        let uu = 0.5 + atan2(d.y, d.x) / (2.0 * PI);
-        let vv = 0.5 - asin(clamp(d.z, -1.0, 1.0)) / PI;
-        let nits = sample_img(vec2<f32>(uu, vv), true) / 255.0;
-        return vec4<f32>(tone_map_rgb(nits * u.bottom.x, u.kind.y), 1.0);
+        let el = clamp(asin(clamp(d.z, -1.0, 1.0)) - u.top.y, -0.5 * PI, 0.5 * PI);
+        let uv = vec2<f32>(0.5 + (atan2(d.y, d.x) - u.top.x) / (2.0 * PI), 0.5 - el / PI);
+        // How many texels a pixel covers says which mips to blend.
+        let texels = sqrt(max(dot(dpdx(d), dpdx(d)), dot(dpdy(d), dpdy(d)))) * u.size.w / PI;
+        let level = clamp(log2(max(texels, 1.0e-6)), 0.0, f32(u.kind.z - 1u));
+        let near = i32(level);
+        let far = min(near + 1, i32(u.kind.z) - 1);
+        let light = mix(sample_level(uv, true, near), sample_level(uv, true, far), fract(level));
+        return vec4<f32>(tone_map_rgb(light * u.bottom.x, u.kind.y), 1.0);
     }
     if (k == 5u) {
         // size.z is the horizon's row in pixels: sky above it, lighter toward it, ground below.

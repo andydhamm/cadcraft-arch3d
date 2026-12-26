@@ -134,6 +134,12 @@ struct FinalUi {
     progress: Option<f32>,
     /// Why the last render failed.
     error: Option<String>,
+    /// Why the scene is not in the view (it does not fit the graphics card).
+    view_error: Option<String>,
+    /// How long until the view tries the scene again: the card was full, which can pass.
+    view_retry: Option<std::time::Duration>,
+    /// The scene key the pane last asked another frame for, to show what `view_error` became.
+    view_key: u64,
     /// The view the running render was started for.
     started: Option<ViewState>,
     /// The finished still.
@@ -157,6 +163,9 @@ impl Default for FinalUi {
             cancel: false,
             progress: None,
             error: None,
+            view_error: None,
+            view_retry: None,
+            view_key: 0,
             started: None,
             done: None,
             mode: cadcraft_engine::FinalMode::default(),
@@ -351,6 +360,8 @@ pub struct Pane3d {
     env_built: Option<(bool, String, String)>,
     /// Counts environment rebuilds, so the lighting cache notices a new one.
     env_gen: u64,
+    /// The environment of an HDRI backdrop and what it was made from.
+    hdri: Option<HdriEnv>,
     /// Finalize Render state shared with the paint callback.
     finalize: Arc<std::sync::Mutex<FinalUi>>,
     /// The painter tool armed in the pane ([`PaintTool::Off`]: clicks select).
@@ -478,6 +489,34 @@ pub struct Click {
     pub level: f64,
 }
 
+/// The environment an HDRI backdrop gives the live view. Making one reads half a million pixels, so it is
+/// kept while the backdrop and its image stay as they are, whatever else is edited.
+#[derive(Debug)]
+struct HdriEnv {
+    backdrop: cadcraft_doc::arch::Backdrop,
+    image: cadcraft_doc::arch::ImageRgbe,
+    detail: Option<u64>,
+    environment: Arc<cadcraft_render3d::Environment>,
+}
+
+impl HdriEnv {
+    /// The environment of the HDRI backdrop `look` or else `m` has, `last` when it still is that; `None`
+    /// without one, or when its image is gone.
+    fn of(last: Option<Self>, m: &cadcraft_doc::ArchModel, look: &cadcraft_doc::arch::Look) -> Option<Self> {
+        use cadcraft_doc::arch::Backdrop;
+        let hdri = |b: &&Backdrop| matches!(b, Backdrop::Hdri { .. });
+        let backdrop = look.backdrop.as_ref().filter(hdri).or(m.backdrop.as_ref().filter(hdri))?;
+        let Backdrop::Hdri { image: id, .. } = backdrop else { return None };
+        let image = m.hdr_images.get(id)?;
+        let detail = m.image_files.get(&cadcraft_doc::arch::sky_detail_key(id)).map(|f| f.stamp());
+        if let Some(last) = last.filter(|l| l.backdrop == *backdrop && l.detail == detail && l.image == *image) {
+            return Some(last);
+        }
+        let environment = Arc::new(cadcraft_render3d::environment::hdri_environment(m, look).filter(|e| e.is_valid())?);
+        Some(HdriEnv { backdrop: backdrop.clone(), image: image.clone(), detail, environment })
+    }
+}
+
 impl Pane3d {
     /// New pane with a default orbit and no scene built yet.
     pub fn new() -> Self {
@@ -529,6 +568,7 @@ impl Pane3d {
             environment_for: None,
             env_built: None,
             env_gen: 0,
+            hdri: None,
             finalize: Arc::default(),
             default_sky: false,
             tool: PaintTool::Off,
@@ -684,6 +724,7 @@ impl Pane3d {
         // background actually *draws* (the `sky_and_ground` flag), so the env still "follows the
         // look" and stays attached to the Lighting for IBL.
         if let (look, Ok(sun_dir)) = self.look_and_sun() {
+            self.hdri = HdriEnv::of(self.hdri.take(), m, &look);
             let eff_sky = match backdrop {
                 Some(cadcraft_doc::arch::Backdrop::Sky) => true,
                 None => self.default_sky,
@@ -727,7 +768,9 @@ impl Pane3d {
                         l.sun_shadow = false;
                     }
                     l.meter_night = true;
-                    if self.environment_for.as_ref() == Some(&(self.env_look(&look), sun_dir)) {
+                    if let Some(hdri) = &self.hdri {
+                        l.environment = Some(hdri.environment.clone());
+                    } else if self.environment_for.as_ref() == Some(&(self.env_look(&look), sun_dir)) {
                         l.environment = self.environment.clone();
                     }
                     self.lighting = l;
@@ -1296,6 +1339,7 @@ impl Pane3d {
                 self.moon_dir = None;
                 self.environment = None;
                 self.environment_for = None;
+                self.hdri = None;
                 self.env_built = None;
                 self.base = None;
                 self.base_ptr = None;
@@ -2033,10 +2077,23 @@ fn draw_picture(
     }
     let blank = pane.blank;
     let scene = pane.frame_scene(scene);
+    let key = pane.scene_key() ^ if blank { BLANK_KEY } else { 0 };
+    let view_error = {
+        let mut f = lock_final(&finalize);
+        // The callback learns whether a new scene fits after this frame's text is laid out.
+        if std::mem::replace(&mut f.view_key, key) != key {
+            ui.ctx().request_repaint();
+        }
+        // A card that was full is asked again after a while, whether anything moves or not.
+        if let Some(pause) = f.view_retry {
+            ui.ctx().request_repaint_after(pause);
+        }
+        f.view_error.clone()
+    };
     let callback = Pane3dCallback {
         scene,
         blank,
-        key: pane.scene_key() ^ if blank { BLANK_KEY } else { 0 },
+        key,
         camera: pane.camera(),
         size,
         style: pane.style,
@@ -2046,6 +2103,10 @@ fn draw_picture(
         finalize,
     };
     ui.painter().add(egui_wgpu::Callback::new_paint_callback(rect, callback));
+    if let Some(why) = view_error {
+        let color = ui.visuals().error_fg_color;
+        ui.put(rect.shrink(24.0), egui::Label::new(egui::RichText::new(why).color(color)).wrap());
+    }
     if !blank {
         side_buttons(ui, pane, rect);
     }
@@ -2281,7 +2342,12 @@ impl egui_wgpu::CallbackTrait for Pane3dCallback {
         {
             lighting.exposure = held;
         }
+        let refused = off.problem().is_some();
         let frame = off.lit_frame(&self.scene, self.key, [eye.x, eye.y, eye.z], &lighting, false);
+        // The frame of a scene that fits by now shows it.
+        if refused && off.problem().is_none() {
+            res.drawn = None;
+        }
         // Redraw only when something visible changed; an idle pane costs one textured triangle.
         let state: ViewState = (self.key, (w, h), vp, self.style, lighting, frame.as_ref().map_or(0, |f| f.lights));
         if res.drawn != Some(state.clone()) {
@@ -2303,10 +2369,13 @@ impl egui_wgpu::CallbackTrait for Pane3dCallback {
             res.draws += 1;
         }
         drop(frame);
+        let (view_error, view_retry) = (off.problem(), off.try_again_in());
 
         // Finalize Render: a view change drops the still and cancels a running render.
         let mut ui_state = lock_final(&self.finalize);
         ui_state.observe(&state);
+        ui_state.view_error = view_error;
+        ui_state.view_retry = view_retry;
         if res.final_image.as_ref().is_some_and(|(s, _)| *s != state) {
             res.final_image = None;
         }
@@ -2321,6 +2390,10 @@ impl egui_wgpu::CallbackTrait for Pane3dCallback {
                     cadcraft_render3d::FinalRender::start(off, &self.scene, self.key, &self.camera, &self.lighting, false, (w, h))
                 }
                 cadcraft_engine::FinalMode::Path => {
+                    // A compute device that was lost is asked for again.
+                    if res.compute.iter().flatten().any(|c| cadcraft_render3d::faults::lost(&c.device).is_some()) {
+                        res.compute = None;
+                    }
                     let compute = res.compute.get_or_insert_with(request_pane_compute).as_ref();
                     let (opts, path_lighting) = &self.path;
                     let spp = opts.spp;
@@ -2572,10 +2645,14 @@ pub(crate) fn begin_replace(app: &mut crate::CadApp, label: &str) {
 pub(crate) fn finish_replace(app: &mut crate::CadApp, item: &str) -> bool {
     let Some(label) = app.pane3d.replace.take() else { return false };
     let old = app.session.doc().ok().and_then(|d| {
-        d.arch.furnishings.iter().find(|f| cadcraft_doc::arch::furnishing_label(f.id) == label).map(|f| (f.at, f.rotation, f.level, f.elevation))
+        d.arch.furnishings.iter().find(|f| cadcraft_doc::arch::furnishing_label(f.id) == label).map(|f| {
+            // On the ground the new one stands on the ground too.
+            let height = if f.on_terrain { ("onTerrain", json!(true)) } else { ("elevation", json!(f.elevation)) };
+            (f.at, f.rotation, f.level, height)
+        })
     });
-    let Some((at, rotation, level, elevation)) = old else { return true };
-    match app.run(PLACE, json!({"item": item, "at": at, "rotation": rotation, "level": level, "elevation": elevation})) {
+    let Some((at, rotation, level, (key, height))) = old else { return true };
+    match app.run(PLACE, json!({"item": item, "at": at, "rotation": rotation, "level": level, key: height})) {
         Ok(_) => {
             if let Err(e) = app.run("furnishing.delete", json!({"id": label})) {
                 app.session.echo(e);
@@ -2778,6 +2855,8 @@ pub fn surface_of(
         }
         "floor" => model.room(object).map(|_| Surface::RoomFloor(object)),
         "ceiling" => model.room(object).map(|_| Surface::RoomCeiling(object)),
+        "terrain" => model.terrain.as_ref().map(|_| Surface::Terrain),
+        "path" => cadcraft_arch::paint::path_material(model, object.0).map(|_| Surface::Path(object.0)),
         "roof" => model.roof(object).map(|_| Surface::Roof(object)),
         "cabinet" | "counter" | "pull" => {
             model.cabinets.iter().find(|c| c.id == object)?;
@@ -2886,6 +2965,75 @@ mod tests {
         assert_eq!(K::Countertop.handle(id), a::countertop_handle(id));
         assert_eq!(K::Backsplash.handle(id), a::backsplash_handle(id));
         assert_ne!(K::Countertop.handle(id), K::Cabinet.handle(id));
+    }
+
+    /// The live view shows an HDRI backdrop and is lit by it, as `render` is, and an edit of the drawing
+    /// does not make it again.
+    #[test]
+    fn the_live_view_shows_an_hdri_and_is_lit_by_it() {
+        let Some((device, queue)) = test_device() else { return };
+        let size = (320u32, 240u32);
+        let mut arch = house();
+        let key = "polyhaven:kloofendal-puresky";
+        let rgbe = [40u8, 200, 60, 129].repeat(8 * 4);
+        arch.hdr_images.insert(key.into(), cadcraft_doc::arch::ImageRgbe { width: 8, height: 4, rgbe, ..Default::default() });
+        arch.backdrop = Some(cadcraft_doc::arch::Backdrop::Hdri { image: key.into(), intensity: 1.0, rotation: 0.0, horizon: 0.0 });
+        let mut pane = Pane3d::new();
+        pane.set_last_rect(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(size.0 as f32, size.1 as f32)));
+        assert!(pane.sync(1, Some(&arch)));
+        let made = pane.lighting().environment.expect("the HDRI");
+        assert_eq!(*made, cadcraft_render3d::environment_for(&arch, &arch.look, None).map(|e| (*e).clone()).expect("a render has it"));
+        let mut rig = Rig::new(device, queue, size);
+        let mut cb = callback_for(&pane, size);
+        cb.lighting = pane.lighting();
+        rig.frame(&cb);
+        let px = rig.pixels();
+        assert!(px[1] > 80 && px[1] > px[0] && px[1] > px[2], "the first pixel is the green sky: {:?}", &px[..4]);
+
+        arch.walls.pop();
+        assert!(pane.sync(2, Some(&arch)));
+        assert!(Arc::ptr_eq(&made, &pane.lighting().environment.expect("still there")), "an edit keeps it");
+        arch.backdrop = Some(cadcraft_doc::arch::Backdrop::Hdri { image: key.into(), intensity: 1.0, rotation: 90.0, horizon: 0.0 });
+        assert!(pane.sync(3, Some(&arch)));
+        assert_eq!(pane.lighting().environment.map(|e| e.rotation_deg), Some(90.0));
+        arch.backdrop = None;
+        assert!(pane.sync(4, Some(&arch)));
+        assert_ne!(pane.lighting().environment.map(|e| e.rotation_deg), Some(90.0), "it goes with the backdrop");
+    }
+
+    #[test]
+    fn a_click_on_the_ground_selects_the_ground_and_erase_takes_only_that() {
+        let (mut pane, mut session) = house_pane();
+        let run = |s: &mut Session, c: &str, p: serde_json::Value| s.execute(c, &p).expect("runs");
+        run(&mut session, "terrain", serde_json::json!({"boundary": [[-30, -30], [30, -30], [30, 30], [-30, 30]]}));
+        let st = session.state().expect("session state");
+        pane.sync_doc(st.uid, st.doc.arch_revision, Some(&st.doc.arch));
+        let v = cadcraft_geom::Vec3::new;
+        pane.full = Some(cadcraft_render3d::camera::FullCamera::new(v(5.0, -25.0, 3.0), v(5.0, -15.0, 0.0), 45.0));
+        pane.click_pixel((200, 200), [100.0, 100.0]);
+        assert_eq!(apply_pick(&mut pane, &mut session), Some(cadcraft_doc::arch::terrain_handle(None)));
+        let walls = session.doc().expect("doc").arch.walls.len();
+        run(&mut session, "erase", serde_json::json!({}));
+        let arch = &session.doc().expect("doc").arch;
+        assert_eq!((arch.walls.len(), arch.terrain.is_some()), (walls, false));
+    }
+
+    #[test]
+    fn a_click_on_the_ground_or_a_path_is_its_surface() {
+        use cadcraft_doc::ArchId;
+        use cadcraft_doc::arch::{ModifierKind, PathKind, Surface, Terrain, TerrainModifier};
+        let mut m = cadcraft_doc::ArchModel::default();
+        let up = [0.0, 0.0, 1.0];
+        assert_eq!(surface_of(&m, ArchId(0), "terrain", "terrain", up), None, "no terrain");
+        let kind = ModifierKind::Path { kind: PathKind::Road, polygon: Vec::new(), thickness: 0.1, material: "asphalt".into() };
+        m.terrain = Some(Terrain { modifiers: vec![TerrainModifier { id: 4, kind }], ..Default::default() });
+        for material in ["terrain", "paint:terrain/t0"] {
+            assert_eq!(surface_of(&m, ArchId(0), "terrain", material, up), Some(Surface::Terrain));
+        }
+        for material in ["path-road-asphalt", "paint:terrain/tm4"] {
+            assert_eq!(surface_of(&m, ArchId(4), "path", material, up), Some(Surface::Path(4)));
+        }
+        assert_eq!(surface_of(&m, ArchId(5), "path", "path-road-asphalt", up), None, "a path that is gone");
     }
 
     #[test]
@@ -6510,7 +6658,63 @@ mod tests {
         assert!(g.done.is_none(), "night drops the still");
     }
 
+    #[test]
+    fn a_scene_the_card_has_no_room_for_leaves_word_and_the_next_one_draws() {
+        let Some((device, queue)) = test_device() else { return };
+        let most = usize::try_from(device.limits().max_buffer_size.min(1 << 28)).unwrap_or(0);
+        if device.limits().max_buffer_size > 1 << 28 {
+            return;
+        }
+        let size = (64u32, 48u32);
+        let mut rig = Rig::new(device, queue, size);
+        let mut pane = Pane3d::new();
+        pane.available = true;
+        assert!(pane.sync(1, Some(&house())));
+        let whole = callback_for(&pane, size);
+        let mut big = cadcraft_render3d::Mesh::new("terrain", cadcraft_doc::ArchId(0));
+        big.positions = vec![[0.0; 3]; most / 32 + 1];
+        big.indices = vec![0, 1, 2];
+        let scene = cadcraft_render3d::Scene3d { meshes: vec![big], ..Default::default() };
+        rig.frame(&Pane3dCallback { scene: Arc::new(scene), key: whole.key ^ 1, ..callback_for(&pane, size) });
+        let why = lock_final(&pane.finalize).view_error.clone();
+        assert!(why.is_some_and(|w| w.contains("too big") && w.contains("1 x terrain")));
+        rig.frame(&whole);
+        assert_eq!(lock_final(&pane.finalize).view_error, None);
+        let px = rig.pixels();
+        assert!(px.chunks_exact(4).any(|p| p != &px[..4]), "the house is drawn again");
+    }
+
+    #[test]
+    fn a_scene_a_full_card_refused_is_drawn_again_though_nothing_moved() {
+        let Some((device, queue)) = test_device() else { return };
+        let size = (64u32, 48u32);
+        let mut rig = Rig::new(device, queue, size);
+        let mut pane = Pane3d::new();
+        pane.available = true;
+        assert!(pane.sync(1, Some(&house())));
+        let whole = callback_for(&pane, size);
+        rig.frame(&whole);
+        let drawn = rig.pixels();
+        // The refused frame was drawn (empty), and its view has not changed since.
+        rig.res().offscreen.as_mut().expect("renderer").refuse_for_now(whole.key, false);
+        rig.frame(&whole);
+        assert_eq!(rig.pixels(), drawn);
+        assert_eq!(rig.res().draws, 2, "the frame after the refusal draws the scene anew");
+        let f = lock_final(&pane.finalize);
+        assert_eq!((f.view_error.clone(), f.view_retry), (None, None));
+    }
+
     use egui_kittest::kittest::Queryable;
+
+    #[test]
+    fn why_the_scene_is_not_in_the_view_is_written_over_it() {
+        let mut h = narrow_harness(900.0);
+        assert!(h.query_by_label_contains("too big").is_none());
+        lock_final(&h.state().finalize).view_error = Some("the scene is too big for this graphics card".into());
+        h.run();
+        let words = h.get_by_label_contains("too big").rect();
+        assert!(h.state().last_rect.is_some_and(|r| r.contains_rect(words)), "{words:?}");
+    }
 
     /// The house pane in a kittest harness drawing the real pane UI. The accessibility check is
     /// off: the sun's date and time entries (phase 9) have no accessible name yet.

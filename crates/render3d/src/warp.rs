@@ -153,7 +153,7 @@ impl WarpPass {
         size: (u32, u32),
         clear: wgpu::Color,
     ) {
-        use wgpu::util::DeviceExt;
+        use crate::faults::Filled;
         let finite = |v: f32| if v.is_finite() { v } else { 0.0 };
         let words: [f32; 12] = [
             tans.0 as f32,
@@ -170,7 +170,7 @@ impl WarpPass {
             clear.a as f32,
         ];
         let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
-        let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let uniform = device.filled(&wgpu::util::BufferInitDescriptor {
             label: Some("render3d warp uniform"),
             contents: &bytes,
             usage: wgpu::BufferUsages::UNIFORM,

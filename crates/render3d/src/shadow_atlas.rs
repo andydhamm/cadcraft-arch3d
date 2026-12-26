@@ -388,7 +388,7 @@ mod tests {
         assert!(casts_fixture_shadow("wall"));
         assert!(casts_fixture_shadow("floor"));
         if let Some((device, _queue)) = crate::gputest::shared_device() {
-            let gpu = crate::pipeline::upload(&device, &cut);
+            let gpu = crate::pipeline::uploaded(&device, &cut);
             assert_eq!(gpu.draws.iter().filter(|d| d.casts_shadow).count(), cut.meshes.len() - 1, "every draw but the ceiling casts");
         }
     }
@@ -400,7 +400,7 @@ mod tests {
             return;
         };
         let scene = floor_scene();
-        let meshes = crate::pipeline::upload(&device, &scene);
+        let meshes = crate::pipeline::uploaded(&device, &scene);
         let key = occluder_key(&scene);
         let lights = [spot(1, 0.0), spot(2, 1.0)];
         let mut atlas = ShadowAtlas::new(&device, 64);
@@ -422,7 +422,7 @@ mod tests {
             return;
         };
         let scene = floor_scene();
-        let meshes = crate::pipeline::upload(&device, &scene);
+        let meshes = crate::pipeline::uploaded(&device, &scene);
         let key = occluder_key(&scene);
         let mut lights = [spot(1, 0.0), spot(2, 1.0)];
         let mut atlas = ShadowAtlas::new(&device, 64);
@@ -439,7 +439,7 @@ mod tests {
             return;
         };
         let scene = floor_scene();
-        let meshes = crate::pipeline::upload(&device, &scene);
+        let meshes = crate::pipeline::uploaded(&device, &scene);
         let lights = [point(1), spot(2, 1.0)];
         let mut atlas = ShadowAtlas::new(&device, 32);
         let slots = atlas.update(&device, &queue, &meshes, occluder_key(&scene), &lights, &[0, 1], 20.0);
@@ -457,7 +457,7 @@ mod tests {
             return;
         };
         let scene = floor_scene();
-        let meshes = crate::pipeline::upload(&device, &scene);
+        let meshes = crate::pipeline::uploaded(&device, &scene);
         let key = occluder_key(&scene);
         let lights = [spot(1, 0.0)];
         let mut atlas = ShadowAtlas::new(&device, 64);
@@ -474,7 +474,7 @@ mod tests {
             return;
         };
         let scene = floor_scene();
-        let meshes = crate::pipeline::upload(&device, &scene);
+        let meshes = crate::pipeline::uploaded(&device, &scene);
         let lights = [spot(1, 0.0)];
         let mut atlas = ShadowAtlas::new(&device, 64);
         let slots = atlas.update(&device, &queue, &meshes, occluder_key(&scene), &lights, &[], 20.0);
@@ -490,7 +490,7 @@ mod tests {
             return;
         };
         let scene = floor_scene();
-        let meshes = crate::pipeline::upload(&device, &scene);
+        let meshes = crate::pipeline::uploaded(&device, &scene);
         let mut lights = Vec::new();
         for i in 0..100u32 {
             lights.push(spot(i, i as f64));
@@ -572,7 +572,7 @@ mod tests {
             return;
         };
         let scene = floor_scene();
-        let meshes = crate::pipeline::upload(&device, &scene);
+        let meshes = crate::pipeline::uploaded(&device, &scene);
         let key = occluder_key(&scene);
         let lights = [spot(1, 0.0), spot(2, 1.0)];
         let mut atlas = ShadowAtlas::new(&device, 64);
@@ -591,7 +591,7 @@ mod tests {
             return;
         };
         let scene = floor_scene();
-        let meshes = crate::pipeline::upload(&device, &scene);
+        let meshes = crate::pipeline::uploaded(&device, &scene);
         let wide = SceneLight { cos_outer: -1.0, ..spot(1, 0.0) };
         let lights = [wide];
         let mut atlas = ShadowAtlas::new(&device, 32);
@@ -610,7 +610,7 @@ mod tests {
         };
         let size = 64u32;
         let scene = floor_scene();
-        let meshes = crate::pipeline::upload(&device, &scene);
+        let meshes = crate::pipeline::uploaded(&device, &scene);
         let lights = [spot(1, 0.0)];
         let mut atlas = ShadowAtlas::new(&device, size);
         let slots = atlas.update(&device, &queue, &meshes, occluder_key(&scene), &lights, &[0], 20.0);

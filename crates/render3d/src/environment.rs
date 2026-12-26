@@ -7,7 +7,7 @@
 //! `visible` means the environment also paints the picture background (a Sky/HDRI backdrop)
 //! as well as lighting; otherwise it is light only.
 
-use cadcraft_doc::arch::{ArchModel, Backdrop, Look};
+use cadcraft_doc::arch::{ArchModel, Backdrop, ImageFile, Look, sky_detail_key};
 use std::sync::Arc;
 
 /// An equirect environment map the path tracer importance-samples.
@@ -29,6 +29,9 @@ pub struct Environment {
     pub visible: bool,
     /// The environment is daylight (exposure treats it like a sun).
     pub daylight: bool,
+    /// How a finer source differs from the map ([`cadcraft_doc::arch::detail_ratio`]): what the sky
+    /// itself shows, not the light it gives.
+    pub detail: Option<ImageFile>,
     /// Fingerprint of the map (set by the producer; see `compute_key`).
     pub key: u64,
 }
@@ -123,6 +126,9 @@ impl Environment {
         push(self.horizon_deg.to_bits() as u64);
         push(u64::from(self.visible));
         push(u64::from(self.daylight));
+        if let Some(d) = &self.detail {
+            push(d.stamp());
+        }
         for c in &self.rgb {
             for v in c {
                 push(v.to_bits() as u64);
@@ -140,15 +146,12 @@ impl Environment {
     }
 }
 
-/// Library images whose values are relative, with the nits their value 1.0 stands for. Any other
-/// HDR image is read as written: 1.0 is 1 nit. The bundled clear sky is about 1 across its blue,
-/// which beside a 100,000 lux sun renders black; 8000 cd/m² is a clear daylight sky. Keyed by the
-/// image's name in the drawing, so drawings that already hold it come right.
-const ITEM_NITS: [(&str, f32); 1] = [("polyhaven:kloofendal-puresky", 8000.0)];
+/// The luminance of the sun's disc (cd/m²): nothing in a sky is brighter, whatever a damaged pixel says.
+const SUN_DISC: f32 = 2.0e9;
 
 /// An environment built from the effective HDRI backdrop (the look's if it is one, else the
 /// model's if it is one): its stored image, intensity, rotation and horizon; visible and
-/// daylight, its texels in nits ([`ITEM_NITS`]). `None` when neither backdrop is an HDRI or its
+/// daylight, its texels in nits ([`cadcraft_arch::hdr::reading`]). `None` when neither backdrop is an HDRI or its
 /// image is missing or invalid (the sky rules then apply).
 pub fn hdri_environment(model: &ArchModel, look: &Look) -> Option<Environment> {
     // Prefer the look's HDRI backdrop; if the look has no backdrop or it is not an HDRI,
@@ -162,8 +165,8 @@ pub fn hdri_environment(model: &ArchModel, look: &Look) -> Option<Environment> {
         return None;
     };
     let img = model.hdr_images.get(image).filter(|i| i.is_valid())?;
-    let nits = ITEM_NITS.iter().find(|(id, _)| id == image).map_or(1.0, |(_, n)| *n);
-    let rgb: Vec<[f32; 3]> = img.to_rgb().iter().map(|c| [c[0] as f32, c[1] as f32, c[2] as f32].map(|v| v * nits)).collect();
+    let nits = cadcraft_arch::hdr::reading(image, img).nits as f32;
+    let rgb: Vec<[f32; 3]> = img.to_rgb().iter().map(|c| [c[0] as f32, c[1] as f32, c[2] as f32].map(|v| (v * nits).min(SUN_DISC))).collect();
     let mut e = Environment {
         width: img.width,
         height: img.height,
@@ -173,6 +176,7 @@ pub fn hdri_environment(model: &ArchModel, look: &Look) -> Option<Environment> {
         horizon_deg: *horizon as f32,
         visible: true,
         daylight: true,
+        detail: model.image_files.get(&sky_detail_key(image)).filter(|f| f.is_valid()).cloned(),
         key: 0,
     };
     e.key = e.compute_key();
@@ -862,7 +866,7 @@ mod tests {
         look.sky.on = true;
         // Four texels of exactly 1.0, under a user's name and under the library sky's.
         let rgbe = [128u8, 128, 128, 129].repeat(4);
-        for (name, nits) in [("sky", 1.0), (ITEM_NITS[0].0, ITEM_NITS[0].1)] {
+        for (name, nits) in [("sky", 1.0), ("polyhaven:kloofendal-puresky", 8000.0)] {
             model.hdr_images.insert(name.into(), ImageRgbe { width: 2, height: 2, rgbe: rgbe.clone(), ..Default::default() });
             model.backdrop = Some(Backdrop::Hdri { image: name.into(), intensity: 0.5, rotation: 0.0, horizon: 0.0 });
             let e = environment_for(&model, &look, None).expect("HDRI");

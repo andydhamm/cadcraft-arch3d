@@ -5,7 +5,8 @@
 //!
 //! Importance is luminance x sin(theta) (theta from the zenith) so the density over the sphere
 //! follows the radiance. The table is piecewise constant: a direction maps to one texel, and the
-//! radiance, the sampling and the pdf all read that texel.
+//! radiance, the sampling and the pdf all read that texel. What is seen of the sky itself is a picture of its
+//! own (`sky_map`).
 
 use crate::environment::Environment;
 use std::sync::Mutex;

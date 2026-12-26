@@ -7,7 +7,7 @@
 use super::Ctx;
 use crate::step::P;
 use cadcraft_arch3d::Mesh;
-use cadcraft_doc::arch::ArchModel;
+use cadcraft_doc::arch::{ArchModel, ModifierKind};
 
 /// `IfcSite`'s `RefLatitude`, `RefLongitude` and `RefElevation` from the model's site location:
 /// latitude and longitude as `IfcCompoundPlaneAngleMeasure` lists (degrees, minutes, seconds,
@@ -83,7 +83,13 @@ pub(super) fn emit(ctx: &mut Ctx) {
         let meshes = ctx.pieces.get("path", id).to_vec();
         if !meshes.is_empty() {
             let n = id.0;
-            let kind = meshes.first().map_or("path", |m| m.material.split('-').nth(1).unwrap_or("path"));
+            // A painted path's mesh is named for its paint: its kind is the modifier's.
+            let modifier = ctx.model.terrain.as_ref().and_then(|t| t.modifiers.iter().find(|m| m.id == n));
+            let named = meshes.first().and_then(|m| m.material.strip_prefix("path-")?.split('-').next());
+            let kind = match modifier.map(|m| &m.kind) {
+                Some(ModifierKind::Path { kind, .. }) => kind.name(),
+                _ => named.unwrap_or("path"),
+            };
             geographic_element(ctx, &format!("path/{n}"), &format!("{kind}-tm{n}"), P::Str("PATH".into()), &meshes, "USERDEFINED");
         }
     }

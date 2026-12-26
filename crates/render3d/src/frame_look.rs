@@ -61,6 +61,8 @@ pub struct Meter {
     ground: Option<Mesh>,
     /// The radiance SH of the environment with this key, for the ambient term of a ray.
     sh: Option<(u64, [[f32; 3]; 9])>,
+    /// The rooms of the scene the BVH is of, for the clip box they were found with.
+    indoors: Option<(Option<[[f32; 3]; 2]>, crate::indoors::Indoors)>,
 }
 
 const GROUND: usize = usize::MAX;
@@ -75,6 +77,7 @@ impl Meter {
         }
         let mut meshes: Vec<Mesh> = Vec::new();
         self.sources.clear();
+        self.indoors = None;
         self.ground = None;
         let usable = |m: &Mesh| !m.positions.is_empty() && !m.indices.is_empty();
         let push = |source: usize, m: &Mesh, meshes: &mut Vec<Mesh>, sources: &mut Vec<usize>| {
@@ -86,7 +89,8 @@ impl Meter {
             sources.push(source);
         };
         for (i, m) in scene.meshes.iter().enumerate() {
-            if usable(m) && !is_light_material(&m.material) {
+            // What is seen through clear glass sets the exposure, not the glass.
+            if usable(m) && !is_light_material(&m.material) && !crate::pipeline::is_clear_glass(scene, &m.material) {
                 push(i, m, &mut meshes, &mut self.sources);
             }
         }
@@ -129,6 +133,9 @@ impl Meter {
         // counting the sky SH here makes the moonlit ground under-meter (too much exposure, too low
         // an EV100) compared with the acceptance check's 22.6 scale.
         let sh = if lighting.moon.is_some() { None } else { self.sh.map(|(_, c)| c) };
+        if self.indoors.as_ref().is_none_or(|(clip, _)| *clip != f.clip) {
+            self.indoors = Some((f.clip, crate::indoors::Indoors::of(scene, f.clip)));
+        }
         let bvh = self.bvh.as_ref()?;
         let sun = lighting.sun.map(|l| {
             let d = l.normalized().dir;
@@ -169,8 +176,16 @@ impl Meter {
                 let mut irradiance = match &sh {
                     // The environment lights the surface instead of the stand-in ambient.
                     Some(sh) => {
-                        let e = crate::sh::irradiance(sh, [n.x as f32, n.y as f32, n.z as f32]);
-                        f64::from(luminance(e).max(0.0))
+                        let off = hit.point + n * 0.05;
+                        let rooms = self.indoors.as_ref().map(|(_, r)| r);
+                        let inside = rooms.is_some_and(|r| r.holds([off.x as f32, off.y as f32, off.z as f32]));
+                        // As `room_light` in lit.wgsl.
+                        let (toward, share) = if inside {
+                            ([0.0, 0.0, 1.0], f64::from(crate::indoors::SHARE) * (1.0 + 0.15 * n.z))
+                        } else {
+                            ([n.x as f32, n.y as f32, n.z as f32], 1.0)
+                        };
+                        f64::from(luminance(crate::sh::irradiance(sh, toward)).max(0.0)) * share
                     }
                     None => f64::from(f.ambient_lux),
                 };
@@ -506,6 +521,32 @@ mod tests {
         // With nothing hit the daylight scale is the day exposure.
         let f = frame_look(&scene, &camera, (64, 48), &lighting, false, &mut meter);
         assert_eq!(f.exposure, crate::pathtrace::DAY_EXPOSURE);
+    }
+
+    /// A window in the view does not set the exposure: what is behind it does.
+    #[test]
+    fn meter_looks_through_clear_glass() {
+        let level = |material: &str, z: f32| {
+            let mut m = Mesh::new(material, ArchId(1));
+            m.positions = vec![[-50.0, -50.0, z], [50.0, -50.0, z], [50.0, 50.0, z], [-50.0, 50.0, z]];
+            m.normals = vec![[0.0, 0.0, 1.0]; 4];
+            m.uvs = vec![[0.0; 2]; 4];
+            m.indices = vec![0, 1, 2, 0, 2, 3];
+            m
+        };
+        let camera = Camera::Orbit(crate::camera::Orbit::at_origin(0.0, 80.0, 6.0, 45.0));
+        let look = FrameLook { tone_map: 1, ambient_lux: 5.0e4, ..Default::default() };
+        let metered = |glass: Option<&str>| {
+            let mut meshes = vec![level("wall", 0.0)];
+            meshes.extend(glass.map(|g| level(g, 1.0)));
+            let scene = Scene3d { meshes, ..Default::default() };
+            Meter::default().log_average(&scene, &camera, (64, 48), &Lighting::default(), false, &look).expect("a hit")
+        };
+        let open = metered(None);
+        for glass in ["window-glass", "glass-shower"] {
+            assert!((metered(Some(glass)) / open - 1.0).abs() < 1e-3, "{glass}: {} for {open}", metered(Some(glass)));
+        }
+        assert!(metered(Some("door")) < 0.8 * open);
     }
 
     #[test]

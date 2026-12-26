@@ -354,7 +354,7 @@ fn normal_levels(scene: &Scene3d, layers: &NormalLayers, i: u32) -> Vec<Vec<u8>>
     let finish = i.checked_sub(1).and_then(|f| Finish::ALL.get(f)).filter(|f| has_relief(**f));
     let image = || {
         let key = i.checked_sub(LAYERS as usize).and_then(|k| layers.keys.get(k))?;
-        scene.image(key).map(|image| texels::resample_to(&image, edge, Texel::Data))
+        scene.image(key).map(|image| texels::resample_normals(&image, edge))
     };
     let base = finish.map(|f| finish_layer(cadcraft_arch3d::texture::normal_map(*f), edge, Texel::Data)).or_else(image);
     texels::mip_chain(base.unwrap_or_else(|| FLAT_NORMAL.repeat((edge * edge) as usize)), edge, Texel::Data)
@@ -1094,7 +1094,10 @@ mod tests {
         assert!(scene_array_data(&scene, &layers) == array_data());
         for m in &scene.meshes {
             let (albedo, metallic, roughness, alpha) = crate::pipeline::material_pbr(&m.material);
-            let want = crate::pipeline::Draw { albedo, metallic, roughness, alpha, layer: layer_for(&m.material), ..Default::default() };
+            let glass = m.material == "glass";
+            let sheet = glass;
+            let want =
+                crate::pipeline::Draw { albedo, metallic, roughness, alpha, layer: layer_for(&m.material), glass, sheet, ..Default::default() };
             assert_eq!(material_draw(&scene, &layers, &m.material), want, "{}", m.material);
         }
         let p = crate::pipeline::PbrUniform::new(&Light::DEFAULT, 1.0, &crate::pipeline::Draw::default(), 0, [0.0; 3]);

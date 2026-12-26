@@ -1,6 +1,6 @@
 //! Paint: per-surface material and tint overrides, addressed by surface key.
 
-use super::{ArchId, Finish, MoldingKind};
+use super::{ArchId, Finish, MoldingKind, terrain_label};
 use serde::{Deserialize, Serialize};
 
 /// A material a surface can be painted with.
@@ -161,6 +161,10 @@ pub enum Surface {
     MoldingLine(ArchId),
     /// The casing around a door or a window.
     Casing(ArchId),
+    /// The ground: the terrain, out to the horizon.
+    Terrain,
+    /// A road, driveway, sidewalk or other path on the terrain, by its modifier's id.
+    Path(u32),
 }
 
 /// Parse a canonical decimal id with the given prefix letters (`w3`, no sign, no leading zeros).
@@ -195,6 +199,8 @@ impl Surface {
             Surface::RoomMolding { room, kind } => format!("room/r{}/{}", room.0, kind.key()),
             Surface::MoldingLine(l) => format!("moldingLine/ml{}", l.0),
             Surface::Casing(o) => format!("opening/o{}/casing", o.0),
+            Surface::Terrain => format!("terrain/{}", terrain_label(None)),
+            Surface::Path(id) => format!("terrain/{}", terrain_label(Some(*id))),
         }
     }
 
@@ -208,7 +214,7 @@ impl Surface {
             Surface::Fixture(f) => format!("fixture/fx{}", f.0),
             Surface::Furnishing { furnishing, .. } => format!("furnishing/f{}", furnishing.0),
             Surface::Countertop(_) | Surface::Backsplash(_) => self.key(),
-            Surface::Electrical(_) | Surface::MoldingLine(_) => self.key(),
+            Surface::Electrical(_) | Surface::MoldingLine(_) | Surface::Terrain | Surface::Path(_) => self.key(),
             Surface::RoomMolding { room, .. } => format!("room/r{}", room.0),
             Surface::Casing(o) => format!("opening/o{}", o.0),
         }
@@ -254,6 +260,8 @@ impl Surface {
             ["backsplash", b] => Some(Surface::Backsplash(ArchId(labelled(b, "bs")?))),
             ["electrical", e] => Some(Surface::Electrical(ArchId(labelled(e, "el")?))),
             ["moldingLine", l] => Some(Surface::MoldingLine(ArchId(labelled(l, "ml")?))),
+            ["terrain", "t0"] => Some(Surface::Terrain),
+            ["terrain", m] => Some(Surface::Path(labelled(m, "tm")?)),
             ["opening", o, "casing"] => Some(Surface::Casing(ArchId(labelled(o, "o")?))),
             _ => None,
         }
@@ -288,6 +296,9 @@ mod tests {
             (Surface::RoomMolding { room: ArchId(2), kind: MoldingKind::Crown }, "room/r2/crown", "room/r2"),
             (Surface::MoldingLine(ArchId(4)), "moldingLine/ml4", "moldingLine/ml4"),
             (Surface::Casing(ArchId(5)), "opening/o5/casing", "opening/o5"),
+            (Surface::Terrain, "terrain/t0", "terrain/t0"),
+            (Surface::Path(0), "terrain/tm0", "terrain/tm0"),
+            (Surface::Path(12), "terrain/tm12", "terrain/tm12"),
         ];
         for (s, key, obj) in all {
             assert_eq!(s.key(), key);

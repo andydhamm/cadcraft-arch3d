@@ -492,7 +492,19 @@ also override it with `{"sun": {"azimuth": 300, "elevation": -3}}`.
 
 `backdrop` selects the sky or HDRI that fills the background behind the model, and its intensity and rotation
 are part of the environment. `{"kind": "sky"}` gives the analytic clear sky that follows the sun (day, twilight from 0 to -6 degrees, night with a moon); `{"kind": "hdri", "item":
-"polyhaven:kloofendal-puresky", "rotation": 25, "horizon": 5}` uses the sample HDRI. `lightset` stores named
+"polyhaven:kloofendal-puresky", "rotation": 25, "horizon": 5}` uses the sample HDRI. A Radiance `.hdr` picture of up to
+8192 pixels may be given (`"file"` or a library item): the drawing keeps a map of 1024 pixels that lights the scene and
+the detail of up to 4096 pixels as an ordinary picture of a few MB, so the clouds behind the model are sharp in the 3D
+view and in the final render. Past the drawing's budget for pictures the detail is halved, and the reply says so.
+Set the backdrop again to give an older drawing the detail. In the window, the Backdrop tool's File option asks for the
+picture and its other options are the library's backdrops; `library.local` takes a folder of `.hdr` files into the library.
+
+A `.hdr` file does not say how bright its values are. Where the middle of the sky is near 1, as in almost every file, it is
+taken as a clear day's (2760 cd/m²); a sky of 50 or more is read as cd/m², and so is a chart of a few flat colours. The
+reply's `sky` says which (`relative`, `calibrated`, `chart`, or `given` with `brightness`) and how bright the middle of the sky is. `"brightness"` sets
+that in cd/m² for any file, and `intensity` multiplies it. A dusk picture needs all of it said, since the camera would
+otherwise expose it like a day: `backdrop {"kind": "hdri", "file": "dusk.hdr", "brightness": 60}` with a low, weak sun and
+a dusk's exposure, `render {..., "sun": {"azimuth": 250, "elevation": 2, "intensity": 300}, "exposure": {"ev100": 9}}`. `lightset` stores named
 lighting groups so a camera can say `"lightSet": "Evening"` while the same drawing keeps `"Day"` as its all-off
 reference; a render can also take a temporary `lightSet` without changing the model. For interior scenes, the
 same pattern applies to lineal strips: `lightfixture {"type": "LED strip", "under": [...]}` is a cabinet strip,
@@ -602,6 +614,14 @@ The `render` command (CLI flags or the engine JSON) accepts these Finalize param
 
 The reply keys are `final`, `spp`, `bounces`, `seed`, `denoised`, `rt`, `pipeline_cache`, `radiance`,
 `path_traces`, and `snapshots`.
+
+### Large scenes
+
+Copies of one library item share its triangles on the graphics card, in the 3D view and in the path tracer, however each
+is placed, turned, sized, mirrored or painted (a painted picture is laid out for each copy, which then keeps its own).
+So a garden costs its different plants, not their number. A scene that is still too big for the card is an error that
+says what it needs, what the card has, and which items take the most; the drawing stays as it is, and the 3D view shows
+the same words. Fewer different models, or simpler ones, make it fit.
 
 ### Pipeline cache
 
@@ -812,6 +832,12 @@ depends on its placement and what you clicked:
 - a cabinet-part item (a door style or a pull) clicked over a cabinet's front or pull swaps that style instead of
   placing anything.
 
+`"elevation"` sets the height above the level's floor. In a drawing with a terrain it may be negative, for ground lower
+than the floor. `"onTerrain": true` stands furniture on the ground at the point instead, on top of a path that lies
+there; where there is no terrain the command says so. It goes on standing there: moved or copied, or with the ground
+changed under it, it takes the new height. `furnishing.edit` takes `onTerrain` too, and a typed `elevation` ends it.
+Parametric plants stand on the ground without it.
+
 Afterwards size, elevation, rotation and materials edit in place, and furnishings move, copy, reflect and centre like
 other objects.
 
@@ -824,6 +850,11 @@ the clicked one's room that has the clicked material or item), `floor` or `plan`
 `blend` keeps the texture and tints it. The eyedropper picks a material up from the model for the next paint, and each
 painter click is one undo step. Trim takes materials too: `room/r0/base` (`crown`, `chair`), `moldingLine/ml0`,
 `opening/o0/casing` and a cabinet's `crown`, `lightRail` and `frame` are targets like `cabinet/cb0/front`.
+
+The ground takes materials as well: `terrain/t0` is the terrain, out to the horizon, and `terrain/tm1` the path, driveway
+or sidewalk with that label. The picture lies flat as seen from above, true to size, and runs on over slopes and from the
+site to the horizon: `paint.material {"material": "brick", "target": "terrain/tm1", "scope": "component"}`. Deleting the
+terrain or a path takes its paint with it.
 
 ### The user catalog and the Trash
 

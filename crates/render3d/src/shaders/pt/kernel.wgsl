@@ -83,8 +83,9 @@ fn area_hit(l: Light, o: vec3<f32>, d: vec3<f32>, cos_l: ptr<function, f32>) -> 
 }
 
 // The radiance of the area lights a ray meets before t_hit (< 0: nothing else), weighted by `mode`.
+// `behind` is the way from the last surface that scattered to `o`: only clear glass is between.
 // prev_pdf is the BSDF pdf of the ray's direction; sel the probability a light sample picks a light.
-fn area_lights_seen(o: vec3<f32>, d: vec3<f32>, t_hit: f32, mode: u32, prev_pdf: f32, sel: f32) -> vec3<f32> {
+fn area_lights_seen(o: vec3<f32>, d: vec3<f32>, t_hit: f32, behind: f32, mode: u32, prev_pdf: f32, sel: f32) -> vec3<f32> {
     var sum = vec3<f32>(0.0);
     if (mode == AREA_SKIP) {
         return sum;
@@ -100,7 +101,7 @@ fn area_lights_seen(o: vec3<f32>, d: vec3<f32>, t_hit: f32, mode: u32, prev_pdf:
         }
         var w = 1.0;
         if (mode == AREA_MIS) {
-            let pdf_l = sel * t * t / (l.width * l.length * cos_l);
+            let pdf_l = sel * (t + behind) * (t + behind) / (l.width * l.length * cos_l);
             w = power_heuristic(prev_pdf, pdf_l);
         }
         sum = sum + l.rgb * w;
@@ -198,7 +199,7 @@ fn aux_normal(layer: u32, uv: vec2<f32>) -> vec3<f32> {
     return mix(a, b, w.y);
 }
 
-// [p19-normal-maps-render] The shading normal at barycentrics (u, v) of triangle `tri`; `n` is the
+// [p19-normal-maps-render] The shading normal at barycentrics (u, v) of triangle `tri`, the one being shaded; `n` is the
 // geometric normal facing the ray. A triangle with a normal map (`Tri._pad` = its UVs' offset in the
 // aux buffer + 1; the map is a layer of `map_data`, or its material's `_pad` = a map of the aux
 // buffer + 1) gets the UVs interpolated, a tangent frame from the edges and the UV deltas (the same
@@ -208,7 +209,7 @@ fn pt_shading_normal(tri: u32, n: vec3<f32>, u: f32, v: f32) -> vec3<f32> {
     if ((frame.flags & FRAME_NORMAL_MAPS) == 0u) {
         return n;
     }
-    let t = tris[tri];
+    let t = shaded_tri(tri);
     if (t._pad == 0u || t._pad + 5u > arrayLength(&ies)) {
         return n;
     }
@@ -261,13 +262,25 @@ fn bounce_spread(spread: f32, s: BsdfSample) -> f32 {
     return max(spread, min(0.25 / sqrt(PT_PI * max(s.pdf, 1.0e-6)), 0.5));
 }
 
-// What a path adds up to and what its first hit looked like.
+// Clear glass: what a ray only passes or mirrors in.
+fn clear_glass(m: Material) -> bool {
+    let glass = (m.flags & MAT_GLASS) != 0u && !trans_active(m);
+    return glass;
+}
+
+// Whether a path looks through the glass it starts at: not yet, it does, or it has or need not.
+const LOOK_NOT: u32 = 0u;
+const LOOK_ON: u32 = 1u;
+const LOOK_DONE: u32 = 2u;
+
+// What a path adds up to and what its first hit looked like, seen through clear glass.
 // `loss` is the luminance the firefly clamp removed (clamp.wgsl); `roughness` the first hit's.
 struct PathResult { radiance: vec3<f32>, albedo: vec3<f32>, normal: vec3<f32>, t: f32, hit: u32, loss: f32, roughness: f32 };
 
 // The radiance arriving along the ray (o, d) (unit d) of a path that has made start_depth
-// vertices; `mode` and `prev_pdf` say how its first segment treats area lights.
-fn path_radiance(o_in: vec3<f32>, d_in: vec3<f32>, start_depth: u32, mode_in: u32, prev_pdf_in: f32, r: ptr<function, Rng>) -> PathResult {
+// vertices; `mode` and `prev_pdf` say how its first segment treats area lights, and `look` LOOK_NOT that
+// the guides are wanted.
+fn path_radiance(o_in: vec3<f32>, d_in: vec3<f32>, start_depth: u32, mode_in: u32, prev_pdf_in: f32, look_in: u32, r: ptr<function, Rng>) -> PathResult {
     var res: PathResult;
     res.radiance = vec3<f32>(0.0);
     res.albedo = vec3<f32>(0.0);
@@ -287,24 +300,51 @@ fn path_radiance(o_in: vec3<f32>, d_in: vec3<f32>, start_depth: u32, mode_in: u3
     var inside_sigma = vec3<f32>(0.0);
     let n_lights = min(arrayLength(&lights), frame.light_count);
     let sel = select(1.0 / f32(max(n_lights, 1u)), 1.0, n_lights <= ALL_LIGHTS_MAX);
+    // Clear glass bends nothing: a path that goes on beyond a pane as it came still stands for what the
+    // light samples of the surface before the pane stand for, and the pane is no bounce. `aim`,
+    // `aim_mode` and `behind` are that surface's direction, mode and distance; `passed` counts the
+    // glass faces and `mirrored` says that glass, not the way straight on, has sent the path here.
+    var aim = d;
+    var aim_mode = mode;
+    var behind = 0.0;
+    var passed = 0u;
+    var mirrored = false;
+    // How far a look through the glass the path starts at has come, for the guides: straight on to the
+    // first other surface, and then the path begins again. One call of `trace` serves both: with another
+    // for the look the kernel is several times slower on some cards.
+    var look = look_in;
+    var looked = 0.0;
+    var faces = 0u;
     // The cone of rays this path stands for: its width at the ray's origin and how it widens.
     var width = 0.0;
     var spread = first_spread(start_depth);
     for (var depth = start_depth; depth < MAX_PATH_DEPTH; depth = depth + 1u) {
         let h = trace(o, d, PT_INF);
+        if (look == LOOK_ON && h.t < 0.0) {
+            // The pane itself stands against the sky.
+            look = LOOK_DONE;
+            o = o_in;
+            width = 0.0;
+            depth = start_depth - 1u;
+            continue;
+        }
+        // The bounce this is, and as which the light met on the way counts.
+        let bounce = depth - min(passed, depth);
+        let seen_as = select(bounce, max(bounce, 1u), mirrored);
         if (h.t >= 0.0) {
             throughput = throughput * exp(-inside_sigma * h.t);
         }
-        res.radiance = res.radiance + pt_clamp(throughput * area_lights_seen(o, d, h.t, mode, prev_pdf, sel), depth, &clamp_loss);
+        res.radiance = res.radiance + pt_clamp(throughput * area_lights_seen(o, d, h.t, behind, mode, prev_pdf, sel), seen_as, &clamp_loss);
         if (h.t < 0.0) {
             // The sky has no light sample, so every ray that escapes counts it.
-            res.radiance = res.radiance + pt_clamp(throughput * env_escape(d, depth, mode, prev_pdf), depth, &clamp_loss);
-            res.radiance = res.radiance + pt_clamp(throughput * sun_disc_seen(d, depth, mode, prev_pdf), depth, &clamp_loss);
+            res.radiance = res.radiance + pt_clamp(throughput * env_escape(d, select(bounce, max(bounce, 1u), passed > 0u), mode, prev_pdf), seen_as, &clamp_loss);
+            res.radiance = res.radiance + pt_clamp(throughput * sun_disc_seen(d, seen_as, mode, prev_pdf), seen_as, &clamp_loss);
             break;
         }
         width = width + spread * h.t;
         pt_cone = width;
-        let tri = tris[h.tri];
+        shade_tri(h.tri, h.copy);
+        let tri = shaded_tri(h.tri);
         var n = tri.n;
         if (dot(n, d) > 0.0) {
             n = -n;
@@ -313,23 +353,40 @@ fn path_radiance(o_in: vec3<f32>, d_in: vec3<f32>, start_depth: u32, mode_in: u3
         let p = o + d * h.t;
         n = pt_round_edge(h.tri, n, p);
         let m = pt_vary(pt_textured(materials[tri.material], h.tri, h.u, h.v), p);
+        let glass = clear_glass(m);
         if (depth == 0u) {
-            res.albedo = m.albedo;
-            res.normal = n;
-            res.t = h.t;
             res.hit = 1u;
-            res.roughness = m.roughness;
         }
-        if (depth == 0u || (m.flags & MAT_EMIT_CAMERA_ONLY) == 0u) {
-            res.radiance = res.radiance + pt_clamp(throughput * m.emission, depth, &clamp_loss);
+        if (depth == 0u && look != LOOK_DONE) {
+            if (look == LOOK_NOT || !glass) {
+                res.albedo = select(m.albedo, vec3<f32>(1.0), glass);
+                res.normal = n;
+                res.t = looked + h.t;
+                res.roughness = m.roughness;
+            }
+            if (glass || look == LOOK_ON) {
+                faces = faces + 1u;
+                look = select(LOOK_DONE, LOOK_ON, glass && faces <= 16u);
+                let step = pt_eps(p);
+                looked = select(0.0, looked + h.t + step, look == LOOK_ON);
+                o = select(o_in, p + d * step, look == LOOK_ON);
+                width = select(0.0, width, look == LOOK_ON);
+                // What the look met is no light of the path.
+                res.radiance = vec3<f32>(0.0);
+                clamp_loss = 0.0;
+                depth = start_depth - 1u;
+                continue;
+            }
         }
-        let glass = (m.flags & MAT_GLASS) != 0u && !trans_active(m);
+        if (bounce == 0u || (m.flags & MAT_EMIT_CAMERA_ONLY) == 0u) {
+            res.radiance = res.radiance + pt_clamp(throughput * m.emission, seen_as, &clamp_loss);
+        }
         // Glass and MAT_TRANS keep the true side of the surface (entering or leaving).
         let ns = select(n, tri.n, glass || trans_active(m));
         if (!glass) {
-            res.radiance = res.radiance + pt_clamp(throughput * direct_light(m, p, select(n, tri.n, trans_active(m)), -d, r), depth, &clamp_loss);
+            res.radiance = res.radiance + pt_clamp(throughput * direct_light(m, p, select(n, tri.n, trans_active(m)), -d, r), seen_as, &clamp_loss);
         }
-        if (frame.bounces == 0u) {
+        if (frame.bounces == 0u && !glass) {
             break;
         }
         let s = bsdf_sample(m, ns, -d, vec3<f32>(rand(r), rand(r), rand(r)));
@@ -339,18 +396,30 @@ fn path_radiance(o_in: vec3<f32>, d_in: vec3<f32>, start_depth: u32, mode_in: u3
         throughput = throughput * s.weight;
         spread = bounce_spread(spread, s);
         inside_sigma = trans_inside_next(m, tri.n, -d, s.dir, inside_sigma);
-        if (s.specular != 0u) {
-            mode = AREA_SEEN;
+        if (glass) {
+            passed = passed + 1u;
+            behind = behind + h.t;
+            // Inside the pane the way is bent; beyond it, it is the old one again or a mirrored one.
+            mirrored = dot(s.dir, aim) < 0.99999;
+            mode = select(aim_mode, AREA_SEEN, mirrored);
         } else {
-            mode = AREA_MIS;
-            prev_pdf = s.pdf;
+            if (s.specular != 0u) {
+                mode = AREA_SEEN;
+            } else {
+                mode = AREA_MIS;
+                prev_pdf = s.pdf;
+            }
+            aim = s.dir;
+            aim_mode = mode;
+            behind = 0.0;
+            mirrored = false;
         }
         // Step off the surface on the side the new direction leaves to, with an epsilon that scales
         // with the hit point's size so far-away horizon meshes do not self-shadow themselves.
         let off = select(tri.n, -tri.n, dot(s.dir, tri.n) < 0.0);
         o = pt_offset(p, off);
         d = s.dir;
-        if (depth >= frame.bounces) {
+        if (!glass && bounce >= frame.bounces) {
             let q = min(max(throughput.x, max(throughput.y, throughput.z)), 0.95);
             if (!(rand(r) < q)) {
                 break;
@@ -395,7 +464,7 @@ fn trace_main(@builtin(global_invocation_id) at: vec3<u32>) {
         let px = f32(id.x) + rand(&r);
         let py = f32(id.y) + rand(&r);
         let cam = camera_ray(px, py, &r);
-        let res = path_radiance(cam.o, cam.d, 0u, AREA_SEEN, 0.0, &r);
+        let res = path_radiance(cam.o, cam.d, 0u, AREA_SEEN, 0.0, select(LOOK_DONE, LOOK_NOT, aov_mean || s == 0u), &r);
         hits = hits + res.hit;
         if (finite_rgb(res.radiance)) {
             let l = dot(res.radiance, vec3<f32>(0.2126, 0.7152, 0.0722));
@@ -474,7 +543,7 @@ fn irradiance_main(@builtin(global_invocation_id) id: vec3<u32>) {
             let rad = sqrt(u1);
             let local = vec3<f32>(rad * cos(phi), rad * sin(phi), sqrt(max(0.0, 1.0 - u1)));
             let dir = normalize(onb(n) * local);
-            let res = path_radiance(o, dir, 1u, AREA_SKIP, 0.0, &r);
+            let res = path_radiance(o, dir, 1u, AREA_SKIP, 0.0, LOOK_DONE, &r);
             e = e + PT_PI * res.radiance;
         }
         if (finite_rgb(e)) {

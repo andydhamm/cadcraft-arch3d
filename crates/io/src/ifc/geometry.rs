@@ -21,6 +21,8 @@ pub(crate) fn kind_of(material: &str) -> &'static str {
         return match surface {
             cadcraft_doc::arch::Surface::Countertop(_) => "countertop",
             cadcraft_doc::arch::Surface::Backsplash(_) => "backsplash",
+            cadcraft_doc::arch::Surface::Terrain => "terrain",
+            cadcraft_doc::arch::Surface::Path(_) => "path",
             _ => match material {
                 m if m.starts_with("paint:furnishing/") => "furnishing",
                 _ => "other",

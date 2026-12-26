@@ -134,6 +134,8 @@ fn surface_exists(m: &ArchModel, s: &Surface) -> bool {
         Surface::Countertop(c) => m.countertop(*c).is_some(),
         Surface::Backsplash(b) => m.backsplash(*b).is_some(),
         Surface::Electrical(e) => m.electrical.iter().any(|d| d.id == *e),
+        Surface::Terrain => m.terrain.is_some(),
+        Surface::Path(id) => cadcraft_arch::paint::path_material(m, *id).is_some(),
     }
 }
 
@@ -304,7 +306,7 @@ fn run_install(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 /// `library.local {path, licence, category?, folder?, symbolType?, placement?, dedupe?, noRedistribution?}`:
-/// a folder of .glb files as the local catalog (native only).
+/// a folder of .glb models and .hdr skies as the local catalog (native only).
 fn run_local(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "library.local";
     let m = object(CMD, p)?;
@@ -1251,6 +1253,35 @@ mod tests {
         ] {
             assert!(s.execute("library.local", &bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn local_takes_skies_and_names_what_it_leaves_in_a_folder_of_backdrops() {
+        let dir = TempDir::new("library-local-skies");
+        let root = dir.join("skies");
+        std::fs::create_dir_all(&root).unwrap();
+        let mut hdr = b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 2 +X 4\n".to_vec();
+        hdr.extend([128u8, 128, 128, 129].repeat(8));
+        for (name, bytes) in [("noon.hdr", hdr.clone()), ("dusk.HDR", hdr), ("bad.hdr", b"junk".to_vec()), ("read me.txt", b"text".to_vec())] {
+            std::fs::write(root.join(name), bytes).unwrap();
+        }
+        let mut s = session(&dir.join("user-dir"));
+        let r = run(&mut s, "library.local", json!({"path": root.to_string_lossy(), "licence": "CC0-1.0", "category": "Backdrops"}));
+        assert_eq!(r["items"], json!(2));
+        assert_eq!(
+            r["skipped"],
+            json!([{"file": "read me.txt", "reason": "not a .hdr or .glb file"}, {"file": "bad.hdr", "reason": "bad HDR magic"}])
+        );
+        let noon = s.library.item("local:noon").cloned().unwrap();
+        assert_eq!((noon.kind, noon.category.as_str(), noon.symbol_type.as_str()), (ItemKind::Backdrop, "Backdrops", "backdrop"));
+        // It is a backdrop like the bundled one, by its command and from the library.
+        run(&mut s, "backdrop", json!({"kind": "hdri", "item": "local:noon"}));
+        run(&mut s, "library.place", json!({"item": "local:dusk", "at": [0, 0]}));
+        assert!(s.doc().unwrap().arch.hdr_images.contains_key("local:dusk"));
+        // Among models a text is no surprise, and a sky is still a backdrop.
+        let r = run(&mut s, "library.local", json!({"path": root.to_string_lossy(), "licence": "CC0-1.0", "category": "Plants"}));
+        assert_eq!((r["items"].clone(), r["skipped"].as_array().unwrap().len()), (json!(2), 1));
+        assert_eq!(s.library.item("local:noon").unwrap().category, "Backdrops");
     }
 
     #[test]

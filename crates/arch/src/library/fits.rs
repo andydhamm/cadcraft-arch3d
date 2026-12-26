@@ -25,8 +25,8 @@ pub fn query_for(target: &str) -> Option<Query> {
             };
             Some(Query { text: String::new(), chips: vec![chip], ..Default::default() })
         }
-        "wall" | "room" | "roof" => {
-            // wall/<id>/<side>, room/<id>/floor|ceiling, roof/<id>
+        "wall" | "room" | "roof" | "terrain" => {
+            // wall/<id>/<side>, room/<id>/floor|ceiling, roof/<id>, terrain/t0|tm<id>
             // All map to Materials category
             Some(Query {
                 text: String::new(),

@@ -288,3 +288,144 @@ fn a_sheer_is_blended_by_its_alpha_and_a_leaf_is_cut() {
     });
     assert!(!leaf.1 && leaf.2);
 }
+
+/// A 20 m site whose ground shows a picture of four colours, 4 m a repeat, with a painted path over
+/// part of it, a camera that sees the site's edge and the horizon plane behind it, and what is where.
+pub(crate) fn pictured_ground() -> (Scene3d, Camera, Vec<([f32; 3], [f32; 3])>) {
+    use cadcraft_doc::arch::{ArchModel, MaterialRef, MaterialSpec, ModifierKind, Paint, PathKind, Terrain, TerrainModifier};
+    use cadcraft_geom::Vec2;
+    let (red, green, blue, white) = ([230, 10, 10, 255], [10, 230, 10, 255], [10, 10, 230, 255], [230, 230, 230, 255]);
+    let mut m = ArchModel::default();
+    m.images.insert("m".into(), image(64, |x, y| [[red, green], [blue, white]][usize::from(y >= 32)][usize::from(x >= 32)]));
+    m.materials.insert("m".into(), MaterialSpec { texture: Some("m".into()), size: [4.0, 4.0], roughness: 1.0, ..Default::default() });
+    let ring = |a: f64, b: f64, c: f64, d: f64| vec![Vec2::new(a, b), Vec2::new(c, b), Vec2::new(c, d), Vec2::new(a, d)];
+    let path = ModifierKind::Path { kind: PathKind::Road, polygon: ring(12.0, 0.0, 16.0, 20.0), thickness: 0.05, material: "gravel".into() };
+    m.terrain = Some(Terrain { boundary: ring(0.0, 0.0, 20.0, 20.0), modifiers: vec![TerrainModifier { id: 0, kind: path }], ..Default::default() });
+    for key in ["terrain/t0", "terrain/tm0"] {
+        m.paints.insert(key.into(), Paint { material: Some(MaterialRef::Item("m".into())), ..Default::default() });
+    }
+    let camera = Camera::Full(cadcraft_arch3d::camera::FullCamera::new(Vec3::new(18.0, -10.0, 6.0), Vec3::new(18.0, 3.0, 0.0), 50.0));
+    let linear = |c: [u8; 4]| [decode(c[0]), decode(c[1]), decode(c[2])];
+    // Every fourth metre from the plan's origin the picture starts again; its top is to the north.
+    let mut points = Vec::new();
+    for x in [13.0, 17.0, 21.0] {
+        for (dx, y, c) in [(0.0, 3.0, red), (2.0, 3.0, green), (0.0, 1.0, blue), (2.0, 1.0, white)] {
+            points.push(([x + dx, y, 0.0], linear(c)));
+        }
+    }
+    (Scene3d::build(&m), camera, points)
+}
+
+#[test]
+fn painted_ground_shows_its_picture_across_the_site_a_path_and_the_horizon() {
+    let Some(mut r) = renderer() else { return };
+    let (s, camera, points) = pictured_ground();
+    assert!(s.horizon.is_some());
+    let shot = Shot::of(&mut r, &s, 1, camera, &sun([0.0, 0.0, 1.0]), &RenderOptions::default());
+    for (p, c) in points {
+        assert!(same_hue(shot.at(p), c), "{p:?}: {:?}, not {c:?}", shot.at(p));
+    }
+}
+
+#[test]
+fn a_fine_picture_on_far_ground_is_its_mean_and_does_not_flicker() {
+    use cadcraft_doc::arch::{ArchModel, MaterialRef, MaterialSpec, Paint, Terrain};
+    let Some(mut r) = renderer() else { return };
+    let mut m = ArchModel::default();
+    m.images.insert("m".into(), image(64, |x, y| if (x / 8 + y / 8) % 2 == 0 { [240, 240, 240, 255] } else { [5, 5, 5, 255] }));
+    m.materials.insert("m".into(), MaterialSpec { texture: Some("m".into()), size: [0.5, 0.5], roughness: 1.0, ..Default::default() });
+    let boundary = [[0.0, 0.0], [80.0, 0.0], [80.0, 80.0], [0.0, 80.0]].map(|[x, y]| cadcraft_geom::Vec2::new(x, y)).to_vec();
+    m.terrain = Some(Terrain { boundary, ..Default::default() });
+    m.paints.insert("terrain/t0".into(), Paint { material: Some(MaterialRef::Item("m".into())), ..Default::default() });
+    let s = Scene3d::build(&m);
+    let mut key = 0;
+    let mut row = |shift: f64| {
+        key += 1;
+        let eye = Vec3::new(40.0 + shift, 1.0, 6.0);
+        let camera = Camera::Full(cadcraft_arch3d::camera::FullCamera::new(eye, Vec3::new(40.0 + shift, 60.0, 0.0), 40.0));
+        let shot = Shot::of(&mut r, &s, key, camera, &sun([0.0, 0.0, 1.0]), &RenderOptions::default());
+        // The site's far end and the plane beyond it.
+        [55.0, 65.0, 95.0].iter().flat_map(|y| (0..24).map(move |i| [34.0 + 0.5 * i as f32, *y, 0.0])).map(|p| shot.at(p)[0]).collect::<Vec<f32>>()
+    };
+    let (a, b) = (row(0.0), row(0.09));
+    let mean = a.iter().sum::<f32>() / a.len() as f32;
+    for (a, b) in a.iter().zip(&b) {
+        assert!((a / mean - 1.0).abs() < 0.1 && (a - b).abs() / mean < 0.1, "{a} and {b} by a mean of {mean}");
+    }
+}
+
+/// Seen from far, bumps too small to see make a surface rougher and not a mirror; a flat map changes nothing.
+#[test]
+fn bumps_too_far_to_see_roughen_the_surface() {
+    let Some(mut r) = renderer() else { return };
+    let bumps = image(64, |x, y| if (x / 2 + y / 2) % 2 == 0 { [218, 128, 218, 255] } else { [37, 128, 218, 255] });
+    let metal = |normal: Option<&str>| MaterialDef {
+        base_color: [0.02, 0.02, 0.02, 1.0],
+        metallic: 1.0,
+        roughness: 0.3,
+        normal_texture: normal.map(String::from),
+        tile: [0.02, 0.02],
+        ..Default::default()
+    };
+    let images = || vec![("bumps:normal", bumps.clone()), ("flat:normal", image(64, |_, _| [128, 128, 255, 255]))];
+    let mut key = 40;
+    let mut seen = |normal: Option<&str>| {
+        key += 1;
+        let s = scene(vec![plate("mat", 1, 1.0, 0.0)], metal(normal), images());
+        let lighting = Lighting { sun: Some(sun(UP)), sun_shadow: false, exposure: 1.0e-5, ..Lighting::default() };
+        let frame = r.lit_frame(&s, key, [0.0, 0.0, 9.0], &lighting, false).expect("a lit frame");
+        Shot::of(&mut r, &s, key, above(4.0), &sun(UP), &RenderOptions { lit: Some(&frame), ..Default::default() }).at([0.0; 3])[1]
+    };
+    let (none, flat, rough) = (seen(None), seen(Some("flat:normal")), seen(Some("bumps:normal")));
+    assert!((flat / none - 1.0).abs() < 0.02, "a flat map: {flat} for {none}");
+    assert!(rough < 0.5 * none, "bumps: {rough}, and {none} without them");
+    assert!(rough > 0.0);
+}
+
+/// A window shows what is behind it, through a second window too, and mirrors the sky, most at a grazing angle.
+#[test]
+fn a_window_is_clear_and_mirrors_the_sky() {
+    let Some(mut r) = renderer() else { return };
+    let env = std::sync::Arc::new(crate::environment::Environment::uniform([2000.0; 3], 32, 16));
+    let mut key = 60;
+    let mut seen = |colour: [f32; 4], panes: usize, elevation: f64| {
+        key += 1;
+        let mut meshes = vec![plate("mat", 1, 3.0, 0.0)];
+        meshes.extend((0..panes * 2).map(|i| plate("window-glass", 9, 3.0, 0.2 + 0.006 * i as f32)));
+        let s = scene(meshes, MaterialDef { base_color: colour, roughness: 1.0, ..Default::default() }, vec![]);
+        let lighting = Lighting { sun: None, environment: Some(env.clone()), exposure: 2.0e-4, ..Lighting::default() };
+        let camera = Camera::Orbit(Orbit::at_origin(0.0, elevation, 4.0, 45.0));
+        let frame = r.lit_frame(&s, key, [0.0, 0.0, 9.0], &lighting, false).expect("a lit frame");
+        Shot::of(&mut r, &s, key, camera, &sun(UP), &RenderOptions { lit: Some(&frame), ..Default::default() }).at([0.0; 3])
+    };
+    let red = [0.8, 0.02, 0.02, 1.0];
+    let (open, one, two) = (seen(red, 0, 89.0), seen(red, 1, 89.0), seen(red, 2, 89.0));
+    assert!(one[0] > 0.75 * open[0] && two[0] > 0.6 * open[0], "red {} behind one pane {}, behind two {}", open[0], one[0], two[0]);
+    assert!(one[1] < 0.3 * one[0] && two[1] < 0.5 * two[0], "and still red: {one:?} {two:?}");
+    let black = [0.0, 0.0, 0.0, 1.0];
+    let (straight, slanting) = (seen(black, 1, 89.0), seen(black, 1, 12.0));
+    assert!(straight[1] > 0.01 && slanting[1] > 2.0 * straight[1], "the sky in the pane: {straight:?}, at a grazing angle {slanting:?}");
+}
+
+/// Under a ceiling the sky gives a little light almost without its colour; without one, all of it.
+#[test]
+fn a_room_is_not_lit_by_the_whole_sky() {
+    let Some(mut r) = renderer() else { return };
+    let env = std::sync::Arc::new(crate::environment::Environment::uniform([2000.0, 4000.0, 10_000.0], 32, 16));
+    let mut key = 80;
+    let mut floor = |roofed: bool| {
+        key += 1;
+        let mut meshes = vec![plate("mat", 1, 3.0, 0.0)];
+        meshes.extend(roofed.then(|| plate("ceiling", 1, 3.0, 2.7)));
+        let mut s = scene(meshes, MaterialDef { base_color: [0.5, 0.5, 0.5, 1.0], roughness: 1.0, ..Default::default() }, vec![]);
+        let around = [[-3.0, -3.0], [3.0, -3.0], [3.0, 3.0], [-3.0, 3.0]].map(|[x, y]| cadcraft_geom::Vec2::new(x, y));
+        s.spaces.extend(cadcraft_arch3d::spaces::Space::new(ArchId(1), &[&around], -0.1, [0.0, 0.0, 2.72]));
+        let lighting = Lighting { sun: None, environment: Some(env.clone()), exposure: 1.0e-4, ..Lighting::default() };
+        let frame = r.lit_frame(&s, key, [0.0, 0.0, 1.0], &lighting, false).expect("a lit frame");
+        let camera = Camera::Orbit(Orbit::at_origin(0.0, 20.0, 2.0, 45.0));
+        Shot::of(&mut r, &s, key, camera, &sun(UP), &RenderOptions { lit: Some(&frame), ..Default::default() }).at([0.0; 3])
+    };
+    let (open, room) = (floor(false), floor(true));
+    assert!(open[2] > 3.0 * open[0], "outdoors is sky blue: {open:?}");
+    assert!(room[2] < 2.0 * room[0] && room[0] > 0.002, "the room is not: {room:?}");
+}

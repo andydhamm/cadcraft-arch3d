@@ -16,6 +16,8 @@ use cadcraft_arch::casework_face::{default_face, face_box, row_heights};
 use cadcraft_arch::join::face_lines;
 use cadcraft_arch::library::place::{PlaceOutcome, PlaceRequest, place};
 use cadcraft_arch::library::{ItemKind, ItemRecord, layer_for};
+use cadcraft_arch::terrain::stand::{elevation_on, unsettled};
+use cadcraft_arch::terrain::surface::SiteSurface;
 use cadcraft_doc::Drawing;
 use cadcraft_doc::arch::{
     ArchId, ArchModel, CabinetKind, CabinetPart, FrontStyle, Furnishing, FurnishingHost, FurnishingLight, MAX_FURNISHINGS, Placement, Surface,
@@ -23,6 +25,7 @@ use cadcraft_doc::arch::{
 };
 use cadcraft_geom::{Vec2, point_in_polygon};
 use serde_json::{Map, Value, json};
+use std::sync::Arc;
 
 use crate::cmd::{CommandSpec, bad, find_command};
 use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
@@ -47,12 +50,12 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new(PLACE, "Place From Library", run_place)
             .menu(&["Architecture", "Library", "Place From Library"])
             .params(
-                "{item: \"armchair\", at: [x, y], rotation?, level?, elevation?, size?: [w, d, h], colour?, top?, bottom?, projection? (backdrop items)}",
+                "{item: \"armchair\", at: [x, y], rotation?, level?, elevation?, onTerrain?: true, size?: [w, d, h], colour?, top?, bottom?, projection? (backdrop items)}",
             )
             .interactive(|_| Ok(Box::new(PlaceM::default()))),
         CommandSpec::new(EDIT, "Edit Furnishing", run_edit)
             .menu(&["Architecture", "Library", "Edit Furnishing"])
-            .params("{id: \"f0\", at?: [x, y], rotation?, elevation?, size?: [w, d, h], mirrored?, light?: null | {kind?, lumens?, kelvin?, cone?, falloff?, on?}}"),
+            .params("{id: \"f0\", at?: [x, y], rotation?, elevation?, onTerrain?: bool, size?: [w, d, h], mirrored?, light?: null | {kind?, lumens?, kelvin?, cone?, falloff?, on?}}"),
         CommandSpec::new(DELETE, "Delete Furnishing", run_delete).menu(&["Architecture", "Library", "Delete Furnishing"]).params("{id: \"f0\"}"),
         CommandSpec::new(CENTRE, "Center Furnishing", run_centre)
             .menu(&["Architecture", "Library", "Center Furnishing"])
@@ -94,12 +97,48 @@ fn finite(cmd: &str, m: Option<&Map<String, Value>>, key: &str) -> Result<Option
     }
 }
 
-/// An optional elevation: a finite number of metres in 0..=100.
-fn elevation(cmd: &str, m: Option<&Map<String, Value>>) -> Result<Option<f64>> {
+/// An optional elevation: a finite number of metres from `least` to `most`.
+fn elevation(cmd: &str, m: Option<&Map<String, Value>>, [least, most]: [f64; 2]) -> Result<Option<f64>> {
     match finite(cmd, m, "elevation")? {
-        Some(e) if !(0.0..=MAX_ELEVATION).contains(&e) => Err(bad(cmd, format!("`elevation` must be between 0 and {MAX_ELEVATION} m; got {e}"))),
+        Some(e) if !(least..=most).contains(&e) => Err(bad(cmd, format!("`elevation` must be between {least} and {most} m; got {e}"))),
         e => Ok(e),
     }
+}
+
+/// The elevations a furnishing may be given: 0 to 100 m, below the floor only where the drawing has a
+/// terrain to be lower, and wherever one stands already.
+fn elevations(model: &ArchModel) -> [f64; 2] {
+    let least = if model.terrain.is_some() { -MAX_ELEVATION } else { 0.0 };
+    let there = model.furnishings.iter().map(|f| f.elevation).filter(|e| e.is_finite());
+    there.fold([least, MAX_ELEVATION], |[lo, hi], e| [lo.min(e), hi.max(e)])
+}
+
+/// The height above the floor of `level` of the ground at `at`.
+fn ground_at(cmd: &str, model: &ArchModel, level: u32, at: [f64; 2]) -> Result<f64> {
+    if model.terrain.is_none() {
+        return Err(bad(cmd, "there is no terrain to stand on; create one with `terrain` first"));
+    }
+    let surface = SiteSurface::new(model).map_err(|e| bad(cmd, e.0))?;
+    elevation_on(model, &surface, level, at).ok_or_else(|| bad(cmd, format!("the terrain does not reach ({}, {})", at[0], at[1])))
+}
+
+/// After a command that changed the model, what stands on the ground stands on it again.
+pub(crate) fn settle(s: &mut Session, before: Option<&Arc<Drawing>>) {
+    let (Some(before), Ok(st)) = (before, s.state_mut()) else { return };
+    if Arc::ptr_eq(before, &st.doc) || before.arch_revision == st.doc.arch_revision {
+        return;
+    }
+    let Ok(moved) = unsettled(&st.doc.arch) else { return };
+    if moved.is_empty() {
+        return;
+    }
+    let d = Arc::make_mut(&mut st.doc);
+    for (i, elevation) in moved {
+        if let Some(f) = d.arch.furnishings.get_mut(i) {
+            f.elevation = elevation;
+        }
+    }
+    d.touch_arch();
 }
 
 /// An optional plan point `[x, y]` of finite numbers within [`MAX_COORD`].
@@ -179,6 +218,8 @@ struct Request {
     rotation: Option<f64>,
     level: u32,
     elevation: Option<f64>,
+    /// Stand the item on the ground at `at`, away from walls and cabinets.
+    on_terrain: bool,
     size: Option<[f64; 3]>,
 }
 
@@ -189,7 +230,12 @@ fn run_place(s: &mut Session, p: &Value) -> Result<Value> {
     let m = object(PLACE, &p)?;
     s.library.sync_io();
     let item = s.library.item(&id).cloned().ok_or_else(|| bad(PLACE, format!("no library item `{id}`")))?;
-    if let Some(reply) = super::library_place::place(s, &item, &p)? {
+    let on_terrain = flag(PLACE, m, "onTerrain")? == Some(true);
+    if on_terrain {
+        if get(m, "elevation").is_some() {
+            return Err(bad(PLACE, "give either `elevation` or `onTerrain`"));
+        }
+    } else if let Some(reply) = super::library_place::place(s, &item, &p)? {
         return Ok(reply);
     }
     let doc = s.doc()?;
@@ -197,18 +243,36 @@ fn run_place(s: &mut Session, p: &Value) -> Result<Value> {
         at: point(PLACE, m, "at")?.ok_or_else(|| bad(PLACE, "`at` is required"))?,
         rotation: finite(PLACE, m, "rotation")?,
         level: level(PLACE, doc, m)?,
-        elevation: elevation(PLACE, m)?,
+        elevation: elevation(PLACE, m, elevations(&doc.arch))?,
+        on_terrain,
         size: size(PLACE, m)?,
     };
     // A copy of a library item places as the item it copies, under the copy's name.
     let is_copy = item.kind == ItemKind::Group && item.id.starts_with("user:");
     let resolved = resolve_copy(s, item)?;
+    if on_terrain {
+        stands_on_terrain(&resolved)?;
+    }
+    if resolved.kind != ItemKind::Symbol {
+        // A cabinet, a door or a light has no place below its floor.
+        elevation(PLACE, m, [0.0, MAX_ELEVATION])?;
+    }
     // If the item was a copy and no size was given, use the size from the resolved record
     // (which carries the copy's edited size).
     if is_copy && req.size.is_none() && matches!(resolved.kind, ItemKind::Cabinet | ItemKind::Fixture) {
         req.size = resolved.size;
     }
     place_record(s, &resolved, &req, m)
+}
+
+/// Refuse an item that cannot stand on the ground by itself: only furnishings and plants can.
+fn stands_on_terrain(item: &ItemRecord) -> Result<()> {
+    let hung = item.placement.as_deref() == Some(Placement::Ceiling.name()) || item.symbol_type == "pull";
+    match item.kind {
+        ItemKind::Symbol if !hung => Ok(()),
+        ItemKind::Plant => Ok(()),
+        _ => Err(bad(PLACE, format!("`{}` cannot stand on the terrain: only furniture and plants do", item.id))),
+    }
 }
 
 /// A user item that is a copy of another item (no stored objects, a `source_item`) as the record it
@@ -493,7 +557,13 @@ fn place_symbol(s: &mut Session, item: &ItemRecord, req: &Request) -> Result<Val
         rotation: req.rotation,
         ..Default::default()
     };
-    match place(&doc.arch, &r).map_err(|e| bad(PLACE, e))? {
+    let outcome = if req.on_terrain {
+        let elevation = ground_at(PLACE, &doc.arch, req.level, req.at)?;
+        PlaceOutcome::Place { at: req.at, rotation: req.rotation.unwrap_or(0.0), elevation, host: FurnishingHost::None }
+    } else {
+        place(&doc.arch, &r).map_err(|e| bad(PLACE, e))?
+    };
+    match outcome {
         PlaceOutcome::Place { at, rotation, elevation, host } => {
             if doc.arch.furnishings.len() >= MAX_FURNISHINGS {
                 return Err(bad(PLACE, format!("at most {MAX_FURNISHINGS} furnishings are allowed")));
@@ -514,6 +584,7 @@ fn place_symbol(s: &mut Session, item: &ItemRecord, req: &Request) -> Result<Val
                 at,
                 rotation,
                 elevation,
+                on_terrain: req.on_terrain,
                 size,
                 host: host.clone(),
                 cutout: item.cutout,
@@ -580,12 +651,16 @@ fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {
     let id = furnishing_id(EDIT, doc, text(EDIT, m, "id")?)?;
     let at = point(EDIT, m, "at")?;
     let rotation = finite(EDIT, m, "rotation")?;
-    let elevation = elevation(EDIT, m)?;
+    let elevation = elevation(EDIT, m, elevations(&doc.arch))?;
+    let on_terrain = flag(EDIT, m, "onTerrain")?;
+    if on_terrain == Some(true) && elevation.is_some() {
+        return Err(bad(EDIT, "give either `elevation` or `onTerrain`"));
+    }
     let size = size(EDIT, m)?;
     let mirrored = flag(EDIT, m, "mirrored")?;
     let light = get(m, "light");
-    if at.is_none() && rotation.is_none() && elevation.is_none() && size.is_none() && mirrored.is_none() && light.is_none() {
-        return Err(bad(EDIT, "nothing to change: give at, rotation, elevation, size, mirrored or light"));
+    if at.is_none() && rotation.is_none() && elevation.is_none() && on_terrain.is_none() && size.is_none() && mirrored.is_none() && light.is_none() {
+        return Err(bad(EDIT, "nothing to change: give at, rotation, elevation, onTerrain, size, mirrored or light"));
     }
     let mut f = doc.arch.furnishing(id).cloned().ok_or_else(|| bad(EDIT, format!("unknown furnishing `{}`", furnishing_label(id))))?;
     if let Some(l) = light {
@@ -602,7 +677,16 @@ fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {
         f.rotation = r;
     }
     if let Some(e) = elevation {
+        // A height of its own: it leaves the ground.
         f.elevation = e;
+        f.on_terrain = false;
+    }
+    if let Some(on) = on_terrain {
+        if on {
+            f.elevation = ground_at(EDIT, &doc.arch, f.level, f.at)?;
+            f.host = FurnishingHost::None;
+        }
+        f.on_terrain = on;
     }
     if let Some(sz) = size {
         f.size = sz;
@@ -2024,7 +2108,7 @@ mod tests {
         let mut s = session();
         let mut lamp = record(&s, "armchair");
         lamp.light = Some(cadcraft_arch::library::LightSettings { lumens: 1200.0, kelvin: 3000.0, ..Default::default() });
-        let req = Request { at: [2.0, 2.0], rotation: None, level: 0, elevation: None, size: None };
+        let req = Request { at: [2.0, 2.0], rotation: None, level: 0, elevation: None, on_terrain: false, size: None };
         place_symbol(&mut s, &lamp, &req).unwrap_or_else(|e| panic!("{e}"));
         let m = model(&s);
         let l = m.furnishings[0].light.clone().expect("the furnishing takes the record's light");
@@ -2401,5 +2485,130 @@ mod tests {
         // Valid kinds
         run(&mut s, EDIT, json!({ "id": "f0", "light": { "kind": "spot" } }));
         run(&mut s, EDIT, json!({ "id": "f0", "light": { "kind": "point" } }));
+    }
+
+    /// A 20 m site from height 0 at x = 0 to -4 at x = 20, with a 0.1 m path over x 8..10.
+    fn slope(s: &mut Session) {
+        let points: Vec<[f64; 3]> = vec![[0.0, 0.0, 0.0], [20.0, 0.0, -4.0], [20.0, 20.0, -4.0], [0.0, 20.0, 0.0]];
+        run(s, "terrain", json!({ "boundary": [[0, 0], [20, 0], [20, 20], [0, 20]], "points": points, "pad": false }));
+        let path = json!({ "kind": "sidewalk", "polygon": [[8, 2], [10, 2], [10, 18], [8, 18]], "thickness": 0.1 });
+        run(s, "terrain.modify", json!({ "path": path }));
+    }
+
+    #[test]
+    fn library_place_on_the_terrain_stands_on_its_surface() {
+        let mut s = session();
+        slope(&mut s);
+        let mut stand = |p: Value| {
+            let r = run(&mut s, PLACE, p);
+            r["elevation"].as_f64().unwrap()
+        };
+        near(stand(json!({ "item": "armchair", "at": [5.0, 5.0], "onTerrain": true })), -1.0, "the slope at x = 5");
+        near(stand(json!({ "item": "armchair", "at": [9.0, 5.0], "onTerrain": true })), -1.7, "on top of the path");
+        near(stand(json!({ "item": "armchair", "at": [5.0, 5.0], "onTerrain": false })), 0.0, "as without the option");
+        near(stand(json!({ "item": "armchair", "at": [5.0, 5.0] })), 0.0, "without the option");
+        // Heights count from the level's floor.
+        let d = s.doc_mut().unwrap();
+        d.arch.levels.push(cadcraft_doc::arch::Level { index: 1, name: "Up".into(), elevation: 2.7, ..Default::default() });
+        let r = run(&mut s, PLACE, json!({ "item": "armchair", "at": [5.0, 5.0], "level": 1, "onTerrain": true }));
+        near(r["elevation"].as_f64().unwrap(), -3.7, "from an upper floor");
+    }
+
+    #[test]
+    fn library_place_on_the_terrain_refuses_what_cannot_stand_there() {
+        let mut s = session();
+        let on = |item: &str, at: [f64; 2]| json!({ "item": item, "at": at, "onTerrain": true });
+        assert!(refused(&mut s, PLACE, on("armchair", [5.0, 5.0])).contains("there is no terrain"));
+        slope(&mut s);
+        for (p, want) in [
+            (on("armchair", [50.0, 5.0]), "the terrain does not reach (50, 5)"),
+            (json!({ "item": "armchair", "at": [5, 5], "onTerrain": true, "elevation": 1 }), "either `elevation` or `onTerrain`"),
+            (json!({ "item": "armchair", "at": [5, 5], "onTerrain": "yes" }), "`onTerrain` must be true or false"),
+            (on("cabinet:base", [5.0, 5.0]), "cannot stand on the terrain"),
+            (on("light-pendant", [5.0, 5.0]), "cannot stand on the terrain"),
+        ] {
+            let got = refused(&mut s, PLACE, p.clone());
+            assert!(got.contains(want), "{p}: {got}");
+        }
+        assert!(s.doc().unwrap().arch.furnishings.is_empty());
+    }
+
+    /// What was put on the ground stays on it: moved, copied, turned, or the ground changed under it, in one
+    /// undo step with that. A height of its own ends it.
+    #[test]
+    fn furniture_on_the_terrain_follows_the_ground() {
+        let mut s = session();
+        slope(&mut s);
+        run(&mut s, PLACE, json!({ "item": "armchair", "at": [5.0, 5.0], "onTerrain": true }));
+        run(&mut s, PLACE, json!({ "item": "armchair", "at": [6.0, 15.0], "elevation": -0.5 }));
+        let heights = |s: &Session| s.doc().unwrap().arch.furnishings.iter().map(|f| f.elevation).collect::<Vec<_>>();
+        let check = |s: &Session, want: &[f64], what: &str| {
+            let got = heights(s);
+            assert!(got.len() == want.len() && got.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-6), "{what}: {got:?}, not {want:?}");
+        };
+        check(&s, &[-1.0, -0.5], "placed");
+        run(&mut s, EDIT, json!({ "id": "f0", "at": [15.0, 5.0] }));
+        check(&s, &[-3.0, -0.5], "moved by its command");
+        run(&mut s, "undo", json!({}));
+        check(&s, &[-1.0, -0.5], "one undo takes the move and the height back");
+        let handle = furnishing_handle(ArchId(0)).hex();
+        run(&mut s, "move", json!({ "handles": [handle], "from": [0, 0], "to": [4, 0] }));
+        check(&s, &[-1.7, -0.5], "moved onto the path");
+        run(&mut s, "copy", json!({ "handles": [handle], "from": [0, 0], "to": [6, 0] }));
+        check(&s, &[-1.7, -0.5, -3.0], "its copy stands where it is");
+        run(&mut s, "terrain.modify", json!({ "flat": { "polygon": [[14, 4], [16, 4], [16, 6], [14, 6]], "elevation": 1.0 } }));
+        check(&s, &[-1.7, -0.5, 1.0], "the ground came up under the copy");
+        run(&mut s, "terrain.modify", json!({ "delete": "tm0" }));
+        check(&s, &[-1.8, -0.5, 1.0], "the path went");
+        run(&mut s, "level.edit", json!({ "level": 0, "elevation": 0.5 }));
+        check(&s, &[-2.3, -0.5, 0.5], "heights count from the floor");
+        run(&mut s, "level.edit", json!({ "level": 0, "elevation": 0.0 }));
+        let doc = s.doc().unwrap();
+        let back = cadcraft_io::read_dxf(cadcraft_io::write_dxf(doc).as_bytes()).unwrap();
+        assert_eq!(back.arch.furnishings, doc.arch.furnishings, "remembered in the drawing");
+        let listed = run(&mut s, "arch.inspect", json!({ "furnishings": true }));
+        assert_eq!((&listed["furnishings"][0]["onTerrain"], &listed["furnishings"][1]["onTerrain"]), (&json!(true), &Value::Null));
+
+        run(&mut s, EDIT, json!({ "id": "f0", "elevation": 0.25 }));
+        run(&mut s, EDIT, json!({ "id": "f0", "at": [2.0, 2.0] }));
+        check(&s, &[0.25, -0.5, 1.0], "a typed height ends it");
+        run(&mut s, EDIT, json!({ "id": "f0", "onTerrain": true }));
+        check(&s, &[-0.4, -0.5, 1.0], "and it can stand there again");
+        // Without a terrain it stays where it was, and what is there may be typed again.
+        run(&mut s, "terrain.delete", json!({}));
+        check(&s, &[-0.4, -0.5, 1.0], "the terrain went");
+        for (cmd, p) in [(EDIT, json!({ "id": "f1", "elevation": -0.5 })), (PLACE, json!({ "item": "armchair", "at": [1, 1], "elevation": -0.45 }))] {
+            run(&mut s, cmd, p);
+        }
+        for (cmd, p) in [(EDIT, json!({ "id": "f1", "elevation": -0.6 })), (PLACE, json!({ "item": "armchair", "at": [1, 1], "elevation": -0.6 }))] {
+            assert!(refused(&mut s, cmd, p).contains("`elevation` must be between -0.5 and 100"));
+        }
+        assert!(refused(&mut s, EDIT, json!({ "id": "f1", "onTerrain": true })).contains("there is no terrain"));
+    }
+
+    /// Ground higher than the usual limit: what stands there can be edited like anything else.
+    #[test]
+    fn furniture_on_high_ground_keeps_its_height_editable() {
+        let mut s = session();
+        run(&mut s, "terrain", json!({ "boundary": [[0, 0], [20, 0], [20, 20], [0, 20]], "elevation": 1045.0, "pad": false }));
+        run(&mut s, PLACE, json!({ "item": "armchair", "at": [5.0, 5.0], "onTerrain": true }));
+        run(&mut s, EDIT, json!({ "id": "f0", "elevation": 1045.0 }));
+        near(s.doc().unwrap().arch.furnishings[0].elevation, 1045.0, "typed");
+    }
+
+    #[test]
+    fn an_elevation_below_the_floor_needs_a_terrain() {
+        let mut s = session();
+        let p = json!({ "item": "armchair", "at": [5, 5], "elevation": -1.25 });
+        assert!(refused(&mut s, PLACE, p.clone()).contains("`elevation` must be between 0 and 100"));
+        slope(&mut s);
+        near(run(&mut s, PLACE, p)["elevation"].as_f64().unwrap(), -1.25, "below the floor");
+        run(&mut s, EDIT, json!({ "id": "f0", "elevation": -2.5 }));
+        near(s.doc().unwrap().arch.furnishings[0].elevation, -2.5, "edited");
+        for (cmd, p) in
+            [(PLACE, json!({ "item": "armchair", "at": [5, 5], "elevation": -100.5 })), (EDIT, json!({ "id": "f0", "elevation": -100.5 }))]
+        {
+            assert!(refused(&mut s, cmd, p).contains("`elevation` must be between -100 and 100"));
+        }
     }
 }

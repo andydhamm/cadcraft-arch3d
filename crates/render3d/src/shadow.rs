@@ -6,9 +6,9 @@
 //! fragments that lie behind the stored depth with ambient light only. The map is read with
 //! `textureSampleCompareLevel`, because GLSL ES 3.00 (WebGL2) cannot load a depth texture.
 
-use crate::pipeline::{DEPTH_FORMAT, Draw, GpuMeshes, GpuPipeline, vertex_layout};
+use crate::faults::Filled;
+use crate::pipeline::{DEPTH_FORMAT, Draw, GpuMeshes, GpuPipeline, place_layout, vertex_layout};
 use crate::types::{ArchId, Bounds3, Mesh};
-use wgpu::util::DeviceExt;
 
 /// Edge length of the shadow map in texels.
 pub const SHADOW_SIZE: u32 = 1024;
@@ -26,7 +26,14 @@ pub const GROUND_OBJECT: ArchId = ArchId(u32::MAX);
 pub(crate) const DEPTH_SHADER: &str = "
 struct Light { vp: mat4x4<f32> };
 @group(0) @binding(0) var<uniform> light: Light;
-@vertex fn vs(@location(0) pos: vec3<f32>) -> @builtin(position) vec4<f32> {
+// Where the draw stands (pipeline.rs `place_layout`): the rows of a map to the scene.
+struct Place { @location(3) x: vec4<f32>, @location(4) y: vec4<f32>, @location(5) z: vec4<f32> };
+fn standing(at: Place, v: vec3<f32>) -> vec3<f32> {
+    let q = vec4<f32>(v, 1.0);
+    return vec3<f32>(dot(at.x, q), dot(at.y, q), dot(at.z, q));
+}
+@vertex fn vs(@location(0) own: vec3<f32>, at: Place) -> @builtin(position) vec4<f32> {
+    let pos = standing(at, own);
     return light.vp * vec4<f32>(pos, 1.0);
 }
 ";
@@ -37,7 +44,14 @@ pub(crate) const DEPTH_CLIP_SHADER: &str = "
 struct Light { vp: mat4x4<f32>, clip_min: vec4<f32>, clip_max: vec4<f32> };
 @group(0) @binding(0) var<uniform> light: Light;
 struct VOut { @builtin(position) pos: vec4<f32>, @location(0) wpos: vec3<f32> };
-@vertex fn vs(@location(0) pos: vec3<f32>) -> VOut {
+// Where the draw stands (pipeline.rs `place_layout`): the rows of a map to the scene.
+struct Place { @location(3) x: vec4<f32>, @location(4) y: vec4<f32>, @location(5) z: vec4<f32> };
+fn standing(at: Place, v: vec3<f32>) -> vec3<f32> {
+    let q = vec4<f32>(v, 1.0);
+    return vec3<f32>(dot(at.x, q), dot(at.y, q), dot(at.z, q));
+}
+@vertex fn vs(@location(0) own: vec3<f32>, at: Place) -> VOut {
+    let pos = standing(at, own);
     var o: VOut;
     o.pos = light.vp * vec4<f32>(pos, 1.0);
     o.wpos = pos;
@@ -61,7 +75,14 @@ struct Holes { place: vec4<f32> };
 @group(1) @binding(1) var mat_samp: sampler;
 @group(2) @binding(0) var<uniform> holes: Holes;
 struct VOut { @builtin(position) pos: vec4<f32>, @location(0) wpos: vec3<f32>, @location(1) uv: vec2<f32> };
-@vertex fn vs(@location(0) pos: vec3<f32>, @location(2) uv: vec2<f32>) -> VOut {
+// Where the draw stands (pipeline.rs `place_layout`): the rows of a map to the scene.
+struct Place { @location(3) x: vec4<f32>, @location(4) y: vec4<f32>, @location(5) z: vec4<f32> };
+fn standing(at: Place, v: vec3<f32>) -> vec3<f32> {
+    let q = vec4<f32>(v, 1.0);
+    return vec3<f32>(dot(at.x, q), dot(at.y, q), dot(at.z, q));
+}
+@vertex fn vs(@location(0) own: vec3<f32>, at: Place, @location(2) uv: vec2<f32>) -> VOut {
+    let pos = standing(at, own);
     var o: VOut;
     o.pos = light.vp * vec4<f32>(pos, 1.0);
     o.wpos = pos;
@@ -149,7 +170,7 @@ impl Holes {
                 count: None,
             }],
         });
-        let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let buffer = device.filled(&wgpu::util::BufferInitDescriptor {
             label: Some("render3d shadow holes"),
             contents: &bytes,
             usage: wgpu::BufferUsages::UNIFORM,
@@ -191,18 +212,17 @@ pub(crate) fn draw_casters(
     }
     pass.set_pipeline(&depth.pipeline);
     pass.set_bind_group(0, group, &[]);
-    pass.set_vertex_buffer(0, meshes.vertex_buffer.slice(..));
-    pass.set_index_buffer(meshes.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+    meshes.bind(pass);
     let with_holes = depth.holes.as_ref().zip(meshes.holes.as_ref());
     for d in meshes.draws.iter().filter(|d| casts(d) && !(d.cutout && with_holes.is_some())) {
-        pass.draw_indexed(d.first_index..d.first_index + d.index_count, 0, 0..1);
+        meshes.draw(pass, d);
     }
     let Some((pipeline, holes)) = with_holes else { return };
     pass.set_pipeline(pipeline);
     pass.set_bind_group(1, &holes.textures, &[]);
     for (i, d) in (0u32..).zip(meshes.draws.iter().filter(|d| d.cutout)).filter(|(_, d)| casts(d)) {
         pass.set_bind_group(2, &holes.places, &[i * holes.stride]);
-        pass.draw_indexed(d.first_index..d.first_index + d.index_count, 0, 0..1);
+        meshes.draw(pass, d);
     }
 }
 
@@ -250,7 +270,7 @@ fn depth_pipeline(
         vertex: wgpu::VertexState {
             module: &module,
             entry_point: Some("vs"),
-            buffers: &[Some(vertex_layout())],
+            buffers: &[Some(vertex_layout()), Some(place_layout())],
             compilation_options: Default::default(),
         },
         // No culling: arch3d's winding is not consistent, and front faces must cast too.
@@ -298,6 +318,9 @@ struct ShadowU { vp: mat4x4<f32>, params: vec4<f32> };
         if (textureSampleCompareLevel(shadow_tex, shadow_cmp, uv, ndc.z - sh.params.x) < 0.5) {
             direct = vec3<f32>(0.0);
         }
+    }
+    if (glass_on()) {
+        return clear_glass(direct, plain_sky(), s.n, v.wpos);
     }
     return vec4<f32>(finish_color(direct + base_ambient(s.albedo, s.metallic, s.n) * s.occlusion), s.alpha);
 }
@@ -409,7 +432,7 @@ impl ShadowPipelines {
                 vertex: wgpu::VertexState {
                     module: &module,
                     entry_point: Some("vs"),
-                    buffers: &[Some(vertex_layout())],
+                    buffers: &[Some(vertex_layout()), Some(place_layout())],
                     compilation_options: Default::default(),
                 },
                 primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleList, cull_mode: None, ..Default::default() },
@@ -748,7 +771,7 @@ mod tests {
     fn shadow_map_is_built_for_a_sun_above_the_horizon() {
         let Some((device, queue)) = crate::gputest::shared_device() else { return };
         let scene = block_scene();
-        let meshes = crate::pipeline::upload(&device, &scene);
+        let meshes = crate::pipeline::uploaded(&device, &scene);
         let sm = build(&device, &queue, &meshes, sun_from_south(), &scene.bounds).expect("shadow map");
         assert_eq!(sm.size, 1024);
         assert!(sm.light_view_proj.iter().flatten().all(|v| v.is_finite()));
@@ -765,7 +788,7 @@ mod tests {
         assert!(fit([0.0, 0.0, 1.0], &Bounds3::new([f64::NAN; 3], [1.0; 3])).is_none());
         let Some((device, queue)) = crate::gputest::shared_device() else { return };
         let scene = block_scene();
-        let meshes = crate::pipeline::upload(&device, &scene);
+        let meshes = crate::pipeline::uploaded(&device, &scene);
         assert!(build(&device, &queue, &meshes, [1.0, 0.0, 0.0], &scene.bounds).is_none());
         assert!(build(&device, &queue, &meshes, [0.3, 0.3, -0.5], &scene.bounds).is_none());
         assert!(build(&device, &queue, &meshes, sun_from_south(), &Bounds3::empty()).is_none());
@@ -779,7 +802,7 @@ mod tests {
         scene.meshes.push(cuboid("floor", [-6.0, -6.0, -0.1], [6.0, 6.0, 0.0]));
         scene.meshes.push(cuboid("ceiling", [-3.0, -3.0, 2.0], [3.0, 3.0, 2.1]));
         scene.bounds = Bounds3::new([-6.0, -6.0, -0.1], [6.0, 6.0, 2.1]);
-        let meshes = crate::pipeline::upload(&device, &scene);
+        let meshes = crate::pipeline::uploaded(&device, &scene);
         let sun = [0.0, -0.1, 1.0];
         let probe = [0.0, 0.0, 0.0];
         let depth = |clip: Option<[[f32; 3]; 2]>| {
@@ -828,7 +851,7 @@ mod tests {
     fn shadow_depth_differs_between_the_north_and_south_ground() {
         let Some((device, queue)) = crate::gputest::shared_device() else { return };
         let scene = block_scene();
-        let meshes = crate::pipeline::upload(&device, &scene);
+        let meshes = crate::pipeline::uploaded(&device, &scene);
         let sm = build(&device, &queue, &meshes, sun_from_south(), &scene.bounds).expect("shadow map");
         let depths = read_depth(&device, &queue, &sm);
         assert_eq!(depths.len(), (sm.size * sm.size) as usize);
@@ -972,7 +995,7 @@ mod tests {
         let mut s = Scene3d::default();
         s.meshes.push(cuboid("wall", [100.0, 100.0, 0.0], [102.0, 102.0, 2.0]));
         s.bounds = Bounds3::new([100.0, 100.0, 0.0], [102.0, 102.0, 2.0]);
-        let meshes = crate::pipeline::upload(&device, &s);
+        let meshes = crate::pipeline::uploaded(&device, &s);
         let sm = build(&device, &queue, &meshes, sun_from_south(), &s.bounds).expect("shadow map");
         let depths = read_depth(&device, &queue, &sm);
         // Sample a point well outside the fitted region (1.2x margin on the 2 m block
@@ -987,7 +1010,7 @@ mod tests {
     fn shadow_map_with_empty_meshes() {
         let Some((device, queue)) = crate::gputest::shared_device() else { return };
         let s = Scene3d::default();
-        let meshes = crate::pipeline::upload(&device, &s);
+        let meshes = crate::pipeline::uploaded(&device, &s);
         // Empty meshes: the map should still be built (all clear depth).
         let sm = build(&device, &queue, &meshes, sun_from_south(), &s.bounds);
         // With empty bounds, fit returns None, so build returns None.
@@ -1139,7 +1162,7 @@ mod tests {
     fn depth_at_clamps_to_texture_bounds() {
         let Some((device, queue)) = crate::gputest::shared_device() else { return };
         let scene = block_scene();
-        let meshes = crate::pipeline::upload(&device, &scene);
+        let meshes = crate::pipeline::uploaded(&device, &scene);
         let sm = build(&device, &queue, &meshes, sun_from_south(), &scene.bounds).expect("shadow map");
         let depths = read_depth(&device, &queue, &sm);
         // A point far outside the fitted region should clamp to the texture edge and return 1.0.

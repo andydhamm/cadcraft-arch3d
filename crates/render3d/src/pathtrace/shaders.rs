@@ -1,5 +1,5 @@
 //! The path tracer's WGSL and compute pipelines (phase 11). The kernel module is
-//! `pt/common.wgsl` + `traverse` + `bsdf` + `lights` + `kernel` (one module, entry points
+//! `pt/common.wgsl` + `copies` + `maps` + `traverse` + `bsdf` + `lights` + `kernel` (one module, entry points
 //! `trace_main`, `irradiance_main`, `traverse_test_main`); `resolve` and `denoise` are modules of
 //! their own. [`PtPipelines::new`] builds every pipeline against explicit bind-group layouts, with
 //! the device's pipeline cache when there is one, and reports WGSL validation errors as `Err`.
@@ -8,6 +8,7 @@ use super::device::ComputeGpu;
 
 pub const COMMON_WGSL: &str = include_str!("../shaders/pt/common.wgsl");
 pub const MAPS_WGSL: &str = include_str!("../shaders/pt/maps.wgsl");
+pub const COPIES_WGSL: &str = include_str!("../shaders/pt/copies.wgsl");
 pub const TRAVERSE_WGSL: &str = include_str!("../shaders/pt/traverse.wgsl");
 pub const BSDF_WGSL: &str = include_str!("../shaders/pt/bsdf.wgsl");
 pub const LIGHTS_WGSL: &str = include_str!("../shaders/pt/lights.wgsl");
@@ -34,6 +35,7 @@ pub fn kernel_source() -> String {
     let spec = super::spec_albedo::spec_albedo_wgsl();
     [
         COMMON_WGSL,
+        COPIES_WGSL,
         MAPS_WGSL,
         TRAVERSE_WGSL,
         spec.as_str(),
@@ -58,6 +60,7 @@ pub fn rq_kernel_source() -> String {
     [
         directives.join("\n").as_str(),
         COMMON_WGSL,
+        COPIES_WGSL,
         MAPS_WGSL,
         traversal.as_str(),
         spec.as_str(),
@@ -127,7 +130,12 @@ fn kernel_bind_group_layout(device: &wgpu::Device, label: &str) -> wgpu::BindGro
         multisampled: false,
     };
     let sampler = wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering);
-    entries.extend([(9, array), (10, array), (11, sampler)].map(|(binding, ty)| wgpu::BindGroupLayoutEntry {
+    let sky = wgpu::BindingType::Texture {
+        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+        view_dimension: wgpu::TextureViewDimension::D2,
+        multisampled: false,
+    };
+    entries.extend([(9, array), (10, array), (11, sampler), (12, sky)].map(|(binding, ty)| wgpu::BindGroupLayoutEntry {
         binding,
         visibility: wgpu::ShaderStages::COMPUTE,
         ty,
@@ -149,7 +157,42 @@ const UNIFORM: wgpu::BufferBindingType = wgpu::BufferBindingType::Uniform;
 const READ: wgpu::BufferBindingType = wgpu::BufferBindingType::Storage { read_only: true };
 const WRITE: wgpu::BufferBindingType = wgpu::BufferBindingType::Storage { read_only: false };
 
+/// How a kernel for a scene with copies is compiled (`HAS_COPIES` in `pt/copies.wgsl`).
+pub(super) fn with_copies() -> wgpu::PipelineCompilationOptions<'static> {
+    wgpu::PipelineCompilationOptions { constants: &[("HAS_COPIES", 1.0)], ..Default::default() }
+}
+
 impl PtPipelines {
+    /// The compute kernel's `entry` for a scene with copies: built the first time such a scene is drawn
+    /// and kept with the device, as [`PtPipelines::shared`].
+    pub fn for_copies(&self, gpu: &ComputeGpu, cache: Option<&wgpu::PipelineCache>, entry: &str) -> Result<wgpu::ComputePipeline, String> {
+        let mut kept = gpu.copies_pipelines.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(built) = kept.get(entry) {
+            return Ok(built.clone());
+        }
+        let device = &gpu.device;
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let module = crate::shader_registry::module(device, "pt-kernel").ok_or("the pt-kernel shader cannot be made")?;
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some(entry),
+            bind_group_layouts: &[Some(&self.kernel_layout)],
+            immediate_size: 0,
+        });
+        let built = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some(entry),
+            layout: Some(&layout),
+            module: &module,
+            entry_point: Some(entry),
+            compilation_options: with_copies(),
+            cache,
+        });
+        if let Some(e) = futures::executor::block_on(scope.pop()) {
+            return Err(e.to_string());
+        }
+        kept.insert(entry.to_string(), built.clone());
+        Ok(built)
+    }
+
     /// The pipelines of `gpu`: built on the first call and kept with the device (and its clones),
     /// so they are compiled once per device per process. A build that fails is not kept.
     ///
@@ -246,7 +289,7 @@ pub fn build_rq_pipelines(gpu: &ComputeGpu, cache: Option<&wgpu::PipelineCache>)
             layout: Some(&rq_pipeline_layout),
             module: &module,
             entry_point: Some(entry_point),
-            compilation_options: Default::default(),
+            compilation_options: with_copies(),
             cache,
         })
     };
@@ -304,7 +347,7 @@ mod tests {
         assert!(source.contains("fn moon_irradiance(o: vec3<f32>, n: vec3<f32>) -> vec3<f32>"), "moon irradiance hook missing");
         assert!(source.contains("fn pt_shading_normal(tri: u32, n: vec3<f32>, u: f32, v: f32) -> vec3<f32> {"), "normal hook missing");
         assert_eq!(source.matches("sun_visibility(o, sun.dir)").count(), 2, "sun visibility uses");
-        assert!(source.contains("env_escape(d, depth, mode, prev_pdf)"));
+        assert!(source.contains("env_escape(d, select(bounce, max(bounce, 1u), passed > 0u), mode, prev_pdf)"));
         assert!(source.contains("pt_shading_normal(h.tri, n, h.u, h.v)"));
         assert!(source.contains("camera_t_min(dir)"));
         assert!(source.contains("env_irradiance(o, n, &r)"));
@@ -345,6 +388,24 @@ mod tests {
             if let Err(e) = RqPtPipelines::shared(&gpu, None) {
                 assert!(false, "the ray-query kernel with the hook files must compile: {e}");
             }
+        }
+    }
+
+    /// A second call of `trace` in the path loop makes the kernel several times slower on some cards.
+    #[test]
+    fn a_path_is_traced_in_one_place() {
+        let calls: Vec<&str> = KERNEL_WGSL.lines().map(str::trim).filter(|l| !l.starts_with("//") && l.contains("trace(")).collect();
+        assert_eq!(calls, ["let h = trace(o, d, PT_INF);", "let h = trace(ray.point, ray.normal, PT_INF);"], "the path and the traversal test");
+    }
+
+    /// An element picked from a `const` array copies the whole array, for every pixel of every dispatch:
+    /// on the software adapter that was most of the time of a picture.
+    #[test]
+    fn the_kernels_tables_are_no_constants() {
+        for source in [kernel_source(), rq_kernel_source()] {
+            let tables: Vec<&str> = source.lines().filter(|l| l.starts_with("const ") && l.contains("array<")).collect();
+            assert!(tables.is_empty(), "{tables:.60?}");
+            assert_eq!(source.lines().filter(|l| l.starts_with("var<private> ") && l.contains("= array<")).count(), 5);
         }
     }
 

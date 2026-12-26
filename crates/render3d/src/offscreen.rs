@@ -23,6 +23,7 @@ use crate::pipeline::{
 };
 use crate::shadow::{ShadowMap, ShadowPipelines};
 use crate::types::Scene3d;
+use cadcraft_arch3d::copies::{Copies, WORTH_SHARING};
 use image::ImageEncoder;
 
 /// Background of every render, linear (the sRGB target stores about `(39, 44, 52)`). Dark
@@ -75,6 +76,27 @@ pub(crate) struct Targets {
 const TECHNICAL_EDGE_COLOR: [f32; 4] = [0.012, 0.012, 0.012, 1.0];
 
 impl Targets {
+    /// A pass over the targets that begins with the clear colour and nothing in front.
+    fn clearing_pass<'e>(&self, encoder: &'e mut wgpu::CommandEncoder) -> wgpu::RenderPass<'e> {
+        encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("render3d scene"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &self.color_view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(CLEAR), store: wgpu::StoreOp::Store },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &self.depth_view,
+                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        })
+    }
+
     fn new(device: &wgpu::Device, (width, height): (u32, u32)) -> Self {
         let size = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
         let color = device.create_texture(&wgpu::TextureDescriptor {
@@ -218,6 +240,30 @@ fn draw_order(scene: &Scene3d, camera: &Camera, opts: &RenderOptions, draws: &[D
     DrawOrder { opaque, blended: translucent.into_iter().map(|(draw_index, _)| draw_index).collect() }
 }
 
+/// A scene that could not be uploaded.
+struct Refusal {
+    key: (u64, bool),
+    why: String,
+    /// When to try again and the pause before that; `None` for a scene that is too big for the device.
+    again: Option<(std::time::Instant, Duration)>,
+}
+
+impl Refusal {
+    /// The pauses between tries double from a second to this.
+    const LONGEST: Duration = Duration::from_secs(30);
+
+    /// A refusal for a passing fault, `last` the pause before the try that raised it. The first try
+    /// after the fault waits for nothing but the next frame.
+    fn passing(key: (u64, bool), why: String, last: Option<Duration>) -> Self {
+        let pause = last.map_or(Duration::ZERO, |p| (p * 2).clamp(Duration::from_secs(1), Self::LONGEST));
+        Refusal { key, why, again: Some((std::time::Instant::now() + pause, pause)) }
+    }
+
+    fn is_due(&self) -> bool {
+        self.again.is_some_and(|(at, _)| at <= std::time::Instant::now())
+    }
+}
+
 /// Offscreen renderer that draws a [`Scene3d`] into its own colour + depth targets.
 pub struct Offscreen {
     pub(crate) device: wgpu::Device,
@@ -227,6 +273,12 @@ pub struct Offscreen {
     stride: u64,
     slots: Option<Slots>,
     pub(crate) meshes: Option<((u64, bool), GpuMeshes)>,
+    /// Why the scene of some key and ground is not resident ([`Offscreen::problem`]).
+    refused: Option<Refusal>,
+    /// The copies in the scene that is resident.
+    copies: Copies,
+    /// The triangles sharing a geometry must save ([`Copies::of`]).
+    pub(crate) worth_sharing: usize,
     edges: Option<EdgePass>,
     pub(crate) backdrop: Option<BackdropPass>,
     shadowed: Option<ShadowPipelines>,
@@ -289,6 +341,11 @@ impl Offscreen {
         futures::executor::block_on(Self::new_with(&instance, choice, size))
     }
 
+    /// The device itself.
+    pub fn device(&self) -> &wgpu::Device {
+        &self.device
+    }
+
     /// The device this renderer runs on. For a renderer built with [`Offscreen::with_device`]
     /// the adapter is unknown, so the name is `unknown` and `downlevel` is whether the device's
     /// limits equal the downlevel WebGL2 limits.
@@ -318,6 +375,9 @@ impl Offscreen {
             stride,
             slots: None,
             meshes: None,
+            refused: None,
+            copies: Copies::default(),
+            worth_sharing: WORTH_SHARING,
             edges: None,
             backdrop: None,
             shadowed: None,
@@ -368,28 +428,60 @@ impl Offscreen {
         self.uploads
     }
 
-    /// Upload `scene` (plus the ground quad when `ground`) unless `scene_key` is already resident.
+    /// Upload `scene` (plus the ground quad when `ground`) unless `scene_key` is already resident. A
+    /// scene the device has no room for leaves none resident and [`Offscreen::problem`] set.
     fn ensure_meshes(&mut self, scene: &Scene3d, scene_key: u64, ground: bool) {
-        if self.meshes.as_ref().is_none_or(|(k, _)| *k != (scene_key, ground)) {
-            // The texture array follows the scene's texture keys; the draws' layers index into it.
-            self.gpu.prepare_textures(&self.device, &self.queue, scene);
-            // The ground quad, then the horizon plane (never in `scene.meshes`), are extra draws.
-            let mut uploaded = if ground || scene.horizon.is_some() {
-                let mut extended = scene.clone();
-                if ground {
-                    extended.meshes.push(crate::shadow::ground_mesh(&scene.bounds));
-                }
-                if let Some(h) = &scene.horizon {
-                    extended.meshes.push(h.clone());
-                }
-                upload(&self.device, &extended)
-            } else {
-                upload(&self.device, scene)
-            };
-            uploaded.holes = crate::shadow::Holes::of(&self.device, &self.gpu, &uploaded.draws);
-            self.meshes = Some(((scene_key, ground), uploaded));
-            self.uploads += 1;
+        let key = (scene_key, ground);
+        let resident = self.meshes.as_ref().is_some_and(|(k, _)| *k == key);
+        let before = self.refused.take_if(|r| r.key != key || r.is_due());
+        if resident || self.refused.is_some() {
+            return;
         }
+        // The old scene's memory is free for the new one.
+        self.meshes = None;
+        // The texture array follows the scene's texture keys; the draws' layers index into it.
+        self.gpu.prepare_textures(&self.device, &self.queue, scene);
+        // The ground quad, then the horizon plane (never in `scene.meshes`), are extra draws.
+        let mut extra: Vec<_> = ground.then(|| crate::shadow::ground_mesh(&scene.bounds)).into_iter().collect();
+        extra.extend(scene.horizon.clone());
+        let watch = crate::faults::Watch::on(&self.device);
+        let copies = Copies::of(scene, self.worth_sharing);
+        let made = upload(&self.device, scene, &extra, &copies).map(|mut m| {
+            m.holes = crate::shadow::Holes::of(&self.device, &self.gpu, &m.draws);
+            m
+        });
+        match (made, watch.end()) {
+            (Ok(uploaded), None) => {
+                self.meshes = Some((key, uploaded));
+                self.copies = copies;
+                self.uploads += 1;
+            }
+            // Too big it stays; what else went wrong may have passed.
+            (Err(why), _) => self.refused = Some(Refusal { key, why, again: None }),
+            (_, Some(fault)) => {
+                let last = before.filter(|r| r.key == key).and_then(|r| r.again).map(|(_, pause)| pause);
+                self.refused = Some(Refusal::passing(key, fault.explain(Some(scene)), last));
+            }
+        }
+    }
+
+    /// Act as if the device had had no memory for the scene of `scene_key` just now, for tests.
+    #[doc(hidden)]
+    pub fn refuse_for_now(&mut self, scene_key: u64, ground: bool) {
+        self.meshes = None;
+        self.refused = Some(Refusal::passing((scene_key, ground), "the graphics card is full".into(), None));
+    }
+
+    /// How long until drawing the refused scene again may succeed: the device had no memory for it, which
+    /// can pass. `None` when no scene was refused, or it is too big whatever the device is busy with.
+    pub fn try_again_in(&self) -> Option<Duration> {
+        self.refused.as_ref().and_then(|r| r.again).map(|(at, _)| at.saturating_duration_since(std::time::Instant::now()))
+    }
+
+    /// Why the last scene is not in the picture, in words: it does not fit the device, or the device
+    /// was lost. The picture then holds nothing but the clear colour.
+    pub fn problem(&self) -> Option<String> {
+        self.refused.as_ref().map(|r| r.why.clone()).or_else(|| crate::faults::lost(&self.device))
     }
 
     /// How many shadow maps this renderer has built: sun maps ([`Offscreen::build_shadow`]) plus
@@ -515,7 +607,11 @@ impl Offscreen {
             }
             None => crate::frame_look::FrameLook::default(),
         };
-        let Some(draws) = self.meshes.as_ref().map(|(_, meshes)| meshes.draws.len() as u64) else { return };
+        let Some(draws) = self.meshes.as_ref().map(|(_, meshes)| meshes.draws.len() as u64) else {
+            // No scene (`problem` says why): the last picture does not stand for this one.
+            drop(self.targets.clearing_pass(encoder));
+            return;
+        };
         self.ensure_slots(draws);
         let aspect = f64::from(self.targets.width) / f64::from(self.targets.height);
         // A view's near clip moves the camera's near plane (camera only: shadows are unaffected).
@@ -528,23 +624,7 @@ impl Offscreen {
         self.write_draw_uniforms(scene, light, opts, vp, eye);
         let with_edges = self.prepare_edges(scene, scene_key, camera, opts, vp);
         let with_backdrop = self.prepare_backdrop(scene, camera, opts, &vp);
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("render3d scene"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &self.targets.color_view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(CLEAR), store: wgpu::StoreOp::Store },
-            })],
-            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: &self.targets.depth_view,
-                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
-                stencil_ops: None,
-            }),
-            timestamp_writes: None,
-            occlusion_query_set: None,
-            multiview_mask: None,
-        });
+        let mut pass = self.targets.clearing_pass(encoder);
         if with_backdrop && let Some(p) = &self.backdrop {
             p.draw(&mut pass);
         }
@@ -552,8 +632,7 @@ impl Offscreen {
         if meshes.draws.is_empty() {
             return;
         }
-        pass.set_vertex_buffer(0, meshes.vertex_buffer.slice(..));
-        pass.set_index_buffer(meshes.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+        meshes.bind(&mut pass);
         let order = draw_order(scene, camera, opts, &meshes.draws, eye);
         self.draw_meshes(&mut pass, slots, meshes, opts, &order);
         if with_edges && let Some(edges) = &self.edges {
@@ -625,8 +704,7 @@ impl Offscreen {
             let extra = i.saturating_sub(drawn.len());
             let material = match drawn.get(i) {
                 Some(mesh) => mesh.material.as_str(),
-                None if extra == usize::from(opts.ground) && scene.horizon.is_some() => "terrain",
-                None => "ground",
+                None => scene.horizon.as_ref().filter(|_| extra == usize::from(opts.ground)).map_or("ground", |h| h.material.as_str()),
             };
             crate::frame_look::fill_draw(&mut p, &self.last_look, scene, material);
             let at = i * self.stride as usize;
@@ -680,7 +758,7 @@ impl Offscreen {
                 if l.is_finite() && l > 1e-12 { [(d[0] / l) as f32, (d[1] / l) as f32, (d[2] / l) as f32] } else { [0.0; 3] }
             };
             let silhouettes = matches!(opts.style, Style::Technical);
-            edges.prepare(&self.device, &self.queue, scene, scene_key, vp, edge_color, view_dir, silhouettes);
+            edges.prepare(&self.device, &self.queue, (scene, &self.copies), scene_key, vp, edge_color, view_dir, silhouettes);
         }
         with_edges
     }
@@ -765,7 +843,7 @@ impl Offscreen {
                 let offset = [(i as u64 * self.stride) as u32];
                 pass.set_bind_group(0, &slots.bind_group, &offset);
                 pass.set_bind_group(1, &slots.pbr_bind_group, &offset);
-                pass.draw_indexed(d.first_index..d.first_index + d.index_count, 0, 0..1);
+                meshes.draw(pass, d);
             }
         }
     }
@@ -790,8 +868,12 @@ impl Offscreen {
     }
 
     /// Read the colour target back as tight RGBA8 rows (sRGB-encoded, as stored). Waits at
-    /// most [`READBACK_TIMEOUT`]; a GPU that does not finish is an error, never a hang.
+    /// most [`READBACK_TIMEOUT`]; a GPU that does not finish is an error, never a hang, and so is a
+    /// scene that could not be drawn ([`Offscreen::problem`]).
     pub fn read_rgba(&self) -> Result<Vec<u8>, Render3dError> {
+        if let Some(why) = self.problem() {
+            return Err(Render3dError::Failed(why));
+        }
         let (width, height) = self.size();
         let row = u64::from(width) * 4;
         let align = u64::from(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
@@ -1545,3 +1627,44 @@ mod offscreen_behavior_tests {
 #[cfg(test)]
 #[path = "offscreen_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod refusal_tests {
+    use super::*;
+
+    #[test]
+    fn a_scene_a_full_card_refused_is_drawn_once_there_is_room() {
+        let Some((device, queue)) = crate::gputest::shared_device() else { return };
+        let mut off = Offscreen::with_device(device, queue, (32, 32));
+        let (scene, camera) = (crate::copies_tests::garden(20), crate::copies_tests::garden_camera());
+        off.render(&scene, 1, &camera, &Light::DEFAULT);
+        let drawn = off.read_rgba().unwrap();
+        off.refuse_for_now(1, false);
+        assert!(off.read_rgba().is_err() && off.try_again_in() == Some(Duration::ZERO));
+        off.render(&scene, 1, &camera, &Light::DEFAULT);
+        assert_eq!((off.read_rgba().unwrap(), off.try_again_in()), (drawn, None));
+        // During a pause it is left alone.
+        off.refuse_for_now(1, false);
+        let pause = Duration::from_secs(60);
+        off.refused.as_mut().unwrap().again = Some((std::time::Instant::now() + pause, pause));
+        off.render(&scene, 1, &camera, &Light::DEFAULT);
+        assert!(off.read_rgba().is_err() && off.try_again_in().is_some_and(|t| t > Duration::from_secs(30)));
+        // Another scene has its own turn.
+        off.render(&scene, 2, &camera, &Light::DEFAULT);
+        assert!(off.read_rgba().is_ok());
+    }
+
+    #[test]
+    fn a_passing_fault_is_tried_again_with_longer_and_longer_pauses() {
+        let mut r = Refusal::passing((1, false), "full".into(), None);
+        assert!(r.is_due(), "the next frame tries");
+        let mut pauses = Vec::new();
+        for _ in 0..8 {
+            r = Refusal::passing(r.key, r.why, r.again.map(|(_, p)| p));
+            assert!(!r.is_due());
+            pauses.extend(r.again.map(|(_, p)| p.as_secs()));
+        }
+        assert_eq!(pauses, [1, 2, 4, 8, 16, 30, 30, 30]);
+        assert!(!Refusal { again: None, ..r }.is_due(), "a scene that is too big is not tried again");
+    }
+}

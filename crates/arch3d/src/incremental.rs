@@ -54,6 +54,7 @@ pub enum ObjectKind {
     Roof,
     Stair,
     Railing,
+    /// The terrain (`t0`).
     Terrain,
     Plant,
     Light,
@@ -79,6 +80,8 @@ pub enum ObjectKind {
     Backsplash,
     /// Phase 18: a molding line (`ml{n}`).
     MoldingLine,
+    /// A path on the terrain, by its modifier's id (`tm{n}`).
+    Path,
 }
 
 impl ObjectKind {
@@ -92,7 +95,8 @@ impl ObjectKind {
             ObjectKind::Roof => a::roof_label(id),
             ObjectKind::Stair => a::stair_label(id),
             ObjectKind::Railing => a::railing_label(id),
-            ObjectKind::Terrain => a::terrain_label(Some(id.0)),
+            ObjectKind::Terrain => a::terrain_label(None),
+            ObjectKind::Path => a::terrain_label(Some(id.0)),
             ObjectKind::Plant => a::plant_label(id),
             ObjectKind::Light => a::light_label(id),
             ObjectKind::Cabinet => a::cabinet_label(id),
@@ -114,7 +118,9 @@ impl ObjectKind {
     pub fn handle(self, id: ArchId) -> cadcraft_doc::Handle {
         use cadcraft_doc::arch as a;
         match self {
-            ObjectKind::Wall | ObjectKind::Terrain => a::arch_handle(id),
+            ObjectKind::Wall => a::arch_handle(id),
+            ObjectKind::Terrain => a::terrain_handle(None),
+            ObjectKind::Path => a::terrain_handle(Some(id.0)),
             ObjectKind::Opening => a::opening_handle(id),
             ObjectKind::Room => a::room_handle(id),
             ObjectKind::Roof => a::roof_handle(id),
@@ -141,11 +147,14 @@ impl ObjectKind {
     fn from_part(part: &str) -> ObjectKind {
         match part {
             "floor" | "ceiling" | "deck" | "slab" | "ledger" | "joist" | "rim" | "beam" => ObjectKind::Room,
-            "glass" | "frame" | "casing" | "leaf" | "sill" | "header" | "grille" | "sash" | "mullion" | "seat" | "headboard" => ObjectKind::Opening,
+            "glass" | "frame" | "casing" | "leaf" | "sill" | "header" | "grille" | "sash" | "mullion" | "seat" | "headboard" | "hardware" => {
+                ObjectKind::Opening
+            }
             "roof" => ObjectKind::Roof,
             "stair" | "tread" | "riser" | "stringer" | "skirt" => ObjectKind::Stair,
             "railing" | "post" => ObjectKind::Railing,
-            "terrain" | "path" => ObjectKind::Terrain,
+            "terrain" => ObjectKind::Terrain,
+            "path" => ObjectKind::Path,
             "plant" => ObjectKind::Plant,
             "light" => ObjectKind::Light,
             "cabinet" | "counter" | "pull" | "hinge" | "latch" => ObjectKind::Cabinet,
@@ -273,7 +282,8 @@ pub fn changed_objects(prev: &ArchModel, next: &ArchModel) -> Option<BTreeSet<Ob
             changes.insert(ObjectKey { kind: ObjectKind::Room, id: t.room });
         }
     }
-    if prev.terrain != next.terrain {
+    // An edited material moves the ground's picture without a change of the paint.
+    if prev.terrain != next.terrain || crate::paint::ground_paints(prev) != crate::paint::ground_paints(next) {
         changes.insert(ObjectKey { kind: ObjectKind::Terrain, id: ArchId(0) });
     }
     for key in prev.paints.keys().chain(next.paints.keys()) {
@@ -308,6 +318,8 @@ fn surface_owner(surface: &Surface) -> ObjectKey {
         Surface::Countertop(c) => (ObjectKind::Countertop, *c),
         Surface::Backsplash(b) => (ObjectKind::Backsplash, *b),
         Surface::Electrical(e) => (ObjectKind::Electrical, *e),
+        Surface::Terrain => (ObjectKind::Terrain, ArchId(0)),
+        Surface::Path(id) => (ObjectKind::Path, ArchId(*id)),
     };
     ObjectKey { kind, id }
 }
@@ -431,17 +443,24 @@ fn object_keys(meshes: &[Mesh]) -> BTreeSet<ObjectKey> {
 /// One object's meshes in one section, the inputs they were made from, and whether they were made
 /// in the last build (else moved over from the one before).
 #[derive(Clone, Debug)]
-struct Part<I> {
+struct Part<I, T = ()> {
     id: ArchId,
     input: I,
     meshes: Vec<Mesh>,
+    /// What else is worked out from its inputs.
+    more: T,
     fresh: bool,
 }
 
 /// Parts for `items` (id, inputs), in their order: a part of `prev` with the same id (the n-th
 /// part with that id for its n-th item) and equal inputs is moved over, any other is made.
 fn parts<I: PartialEq>(prev: Vec<Part<I>>, items: Vec<(ArchId, I)>, make: impl Fn(&I) -> Vec<Mesh>) -> Vec<Part<I>> {
-    let mut old: BTreeMap<(ArchId, usize), Part<I>> = BTreeMap::new();
+    parts_with(prev, items, |i| (make(i), ()))
+}
+
+/// [`parts`] that keep something beside their meshes.
+fn parts_with<I: PartialEq, T>(prev: Vec<Part<I, T>>, items: Vec<(ArchId, I)>, make: impl Fn(&I) -> (Vec<Mesh>, T)) -> Vec<Part<I, T>> {
+    let mut old: BTreeMap<(ArchId, usize), Part<I, T>> = BTreeMap::new();
     let mut seen: BTreeMap<ArchId, usize> = BTreeMap::new();
     for p in prev {
         let n = seen.entry(p.id).or_insert(0);
@@ -456,10 +475,10 @@ fn parts<I: PartialEq>(prev: Vec<Part<I>>, items: Vec<(ArchId, I)>, make: impl F
             let key = (id, *n);
             *n += 1;
             match old.remove(&key) {
-                Some(p) if p.input == input => Part { id, input, meshes: p.meshes, fresh: false },
+                Some(p) if p.input == input => Part { input, fresh: false, ..p },
                 _ => {
-                    let meshes = make(&input);
-                    Part { id, input, meshes, fresh: true }
+                    let (meshes, more) = make(&input);
+                    Part { id, input, meshes, more, fresh: true }
                 }
             }
         })
@@ -568,6 +587,8 @@ struct SiteIn {
     species: Vec<PlantSpecies>,
     breaklines: Vec<[Vec2; 2]>,
     pads: Vec<cadcraft_arch::terrain::pad::PadRegion>,
+    /// The paint of the terrain and the paths, and how each picture lies.
+    paints: Vec<(String, Paint, Option<crate::uv::Lay>)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -722,7 +743,7 @@ struct BacksplashIn {
 pub(crate) struct Sections {
     walls: Vec<Part<WallIn>>,
     openings: Vec<Part<OpeningIn>>,
-    rooms: Vec<Part<RoomIn>>,
+    rooms: Vec<Part<RoomIn, Vec<crate::spaces::Space>>>,
     roofs: Vec<Part<RoofIn>>,
     stairs: Vec<Part<StairIn>>,
     railings: Vec<Part<RailingIn>>,
@@ -954,9 +975,9 @@ impl Sections {
                 )
             })
             .collect();
-        let rooms = parts(pr, room_items, |i| {
+        let rooms = parts_with(pr, room_items, |i| {
             if let Some(boards) = &i.frame {
-                return laid(model, crate::boards::frame_meshes(i.room.id, i.level.elevation, boards));
+                return (laid(model, crate::boards::frame_meshes(i.room.id, i.level.elevation, boards)), Vec::new());
             }
             let mut out = Vec::new();
             if i.room.room_type != RoomType::Deck {
@@ -972,7 +993,7 @@ impl Sections {
                 }));
             }
             out.extend(crate::ceiling::ceiling_meshes(&i.ceiling));
-            painted(model, out)
+            (painted(model, out), crate::spaces::under(&i.ceiling))
         });
 
         let roof_items = model
@@ -1059,6 +1080,7 @@ impl Sections {
             species: model.plant_species.clone(),
             breaklines: model.walls.iter().filter(|w| w.retaining).map(|w| [w.start, w.end]).collect(),
             pads: if model.terrain.is_some() { cadcraft_arch::terrain::pad::pad_regions(model) } else { Vec::new() },
+            paints: crate::paint::ground_paints(model),
         };
         let site = parts(pt, vec![(ArchId(0), site_in)], |_| painted(model, site::site_meshes(model).meshes));
 
@@ -1283,7 +1305,7 @@ impl Sections {
             backsplashes,
             ..
         } = self;
-        fn meshes<I>(list: Vec<Part<I>>) -> impl Iterator<Item = Mesh> {
+        fn meshes<I, T>(list: Vec<Part<I, T>>) -> impl Iterator<Item = Mesh> {
             list.into_iter().flat_map(|p| p.meshes)
         }
         let all = meshes(walls)
@@ -1323,6 +1345,10 @@ impl Sections {
         let decks = made(&self.decks);
         let scene = Scene3d {
             openings_built: made(&self.openings),
+            spaces: crate::spaces::of(
+                model,
+                self.rooms.iter().filter(|p| p.meshes.iter().any(|m| part_of(m) == "ceiling")).map(|p| (&p.input.room, p.more.as_slice())),
+            ),
             floors: room_meshes().filter(|m| m.material.starts_with("floor") || m.material == "slab").count() + decks,
             // One per room whose part has a ceiling mesh: stack layers and tray sides do not add any.
             ceilings: self.rooms.iter().filter(|p| p.meshes.iter().any(|m| part_of(m) == "ceiling")).count(),
@@ -1330,8 +1356,8 @@ impl Sections {
             stairs: made(&self.stairs),
             railings: made(&self.railings),
             decks,
-            terrain: site_meshes.clone().filter(|m| m.material == "terrain").count(),
-            paths: site_meshes.clone().filter(|m| m.material.starts_with("path-")).count(),
+            terrain: site_meshes.clone().filter(|m| crate::site::is_terrain_material(&m.material)).count(),
+            paths: site_meshes.clone().filter(|m| crate::site::is_path_material(&m.material)).count(),
             plants: site_meshes.filter(|m| m.material.starts_with("plant-")).map(|m| m.object).collect::<BTreeSet<_>>().len(),
             lights: light::scene_lights(model),
             fixtures: fixture_ids.len(),
@@ -1484,7 +1510,7 @@ fn with_meshes(mut scene: Scene3d, meshes: Vec<Mesh>) -> Scene3d {
 }
 
 /// How many of `list`'s objects made meshes.
-fn made<I>(list: &[Part<I>]) -> usize {
+fn made<I, T>(list: &[Part<I, T>]) -> usize {
     list.iter().filter(|p| !p.meshes.is_empty()).count()
 }
 
@@ -1573,7 +1599,12 @@ fn fnv1a(bytes: &[u8], mut hash: u64) -> u64 {
 fn mesh_digest(mesh: &Mesh) -> u64 {
     let mut hash = fnv1a(mesh.material.as_bytes(), FNV_OFFSET_BASIS);
     hash = fnv1a(&mesh.object.0.to_le_bytes(), hash);
-    hash = fnv1a(&[object_key(mesh).kind as u8], hash);
+    // A path counts as terrain here, as it does in the digests written down so far.
+    let kind = match object_key(mesh).kind {
+        ObjectKind::Path => ObjectKind::Terrain,
+        kind => kind,
+    };
+    hash = fnv1a(&[kind as u8], hash);
     for v in mesh.positions.iter().chain(&mesh.normals).flatten() {
         hash = fnv1a(&v.to_bits().to_le_bytes(), hash);
     }
@@ -1806,8 +1837,8 @@ mod tests {
         let id = ArchId(4);
         assert_eq!(ObjectKind::Wall.label(id), a::wall_label(id));
         assert_eq!(ObjectKind::Wall.handle(id), a::arch_handle(id));
-        assert_eq!(ObjectKind::Terrain.label(id), a::terrain_label(Some(4)));
-        assert_eq!(ObjectKind::Terrain.handle(id), a::arch_handle(id));
+        assert_eq!((ObjectKind::Terrain.label(id), ObjectKind::Terrain.handle(id)), ("t0".into(), a::terrain_handle(None)));
+        assert_eq!((ObjectKind::Path.label(id), ObjectKind::Path.handle(id)), ("tm4".into(), a::terrain_handle(Some(4))));
         assert_eq!(ObjectKind::Opening.handle(id), a::opening_handle(id));
         assert_eq!(ObjectKind::Cabinet.label(id), a::cabinet_label(id));
         assert_eq!(ObjectKind::Cabinet.handle(id), a::cabinet_handle(id));
@@ -1826,6 +1857,8 @@ mod tests {
             ObjectKind::Roof,
             ObjectKind::Stair,
             ObjectKind::Railing,
+            ObjectKind::Terrain,
+            ObjectKind::Path,
             ObjectKind::Plant,
             ObjectKind::Light,
             ObjectKind::Cabinet,

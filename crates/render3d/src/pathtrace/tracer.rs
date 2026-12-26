@@ -9,20 +9,21 @@ use super::maps::{MapBudget, MapPlan, MapTextures};
 use super::passes::{Card, ImageTile, Passes};
 use super::rt::RqBuild;
 use super::scene_gpu::{
-    FRAME_CLIP, FRAME_FURNACE, FRAME_GROUND, FRAME_MOON, FRAME_SKY, FRAME_SUN, FRAME_SUN_NO_SHADOW, GpuFrame, GpuProbe, GpuScene, MAX_GPU_TRIANGLES,
-    PHOTO_ADAPTIVE, PHOTO_CLAMP, build_gpu_scene, build_mapped_scene,
+    FRAME_CLIP, FRAME_FURNACE, FRAME_GROUND, FRAME_MOON, FRAME_SKY, FRAME_SUN, FRAME_SUN_NO_SHADOW, GpuFrame, GpuProbe, GpuScene, PHOTO_ADAPTIVE,
+    PHOTO_CLAMP, build_fitting,
 };
 use super::shaders::{PtPipelines, RqPtPipelines};
 use super::{DAY_EXPOSURE, Exposure, MAX_SNAPSHOTS, MAX_SPP, SKY_HORIZON_NITS, SKY_ZENITH_NITS};
 use super::{PathOptions, PathStats, PathStatus};
 use crate::camera::Camera;
+use crate::faults::{Filled, Watch, lost};
 use crate::lit_frame::Lighting;
 use crate::types::Scene3d;
 use bytemuck::Pod;
+use cadcraft_arch3d::copies::Copies;
 use cadcraft_doc::arch::ImageRgba;
 use cadcraft_doc::arch::backdrop::{Backdrop, Projection};
 use std::collections::BTreeMap;
-use wgpu::util::DeviceExt;
 
 /// Frame `photo` flag (kernel.wgsl `PHOTO_AOV_MEAN`): the guides hold sums over every sample, which
 /// `post::mean_guides` divides by the pixel's count. Set for the learned denoiser, and for the filter
@@ -47,6 +48,8 @@ pub struct PathTracer {
     aov: wgpu::Buffer,
     probes_buf: wgpu::Buffer,
     pipelines: std::sync::Arc<PtPipelines>,
+    /// The compute kernel for this scene.
+    trace: wgpu::ComputePipeline,
     rq_build: Option<RqBuild>,
     rq_pipelines: Option<std::sync::Arc<RqPtPipelines>>,
     spp_done: u32,
@@ -88,7 +91,8 @@ impl Card for TraceCard<'_> {
     type Mark = wgpu::SubmissionIndex;
 
     fn submit(&mut self, tile: ImageTile) -> Result<Self::Mark, String> {
-        self.tracer.trace_tile(self.gpu, &self.frame, tile)
+        let frame = GpuFrame { sample_base: self.frame.sample_base + tile.first, spp_this_pass: tile.samples, ..self.frame };
+        self.tracer.trace_tile(self.gpu, &frame, tile)
     }
 
     fn wait(&mut self, mark: Self::Mark) -> Result<(), String> {
@@ -163,10 +167,25 @@ impl PathTracer {
 
     /// Start a still of `scene` from `camera` at `size` pixels, lit by `lighting` (its sun, or
     /// night) and the scene's lights. `Err` when the size is outside 1..=the device's largest
-    /// buffer, the options are out of range, the scene has more than `MAX_GPU_TRIANGLES`, or the
-    /// pipelines do not build. `cache`: the pipeline cache to build with (see `super::cache`).
+    /// buffer, the options are out of range, the scene does not fit the device
+    /// (`scene_gpu::build_fitting`, or its memory runs out), or the pipelines do not build. `cache`: the
+    /// pipeline cache to build with (see `super::cache`).
     #[allow(clippy::too_many_arguments)]
     pub fn new(
+        gpu: &ComputeGpu,
+        scene: &Scene3d,
+        camera: &Camera,
+        lighting: &Lighting,
+        ground: bool,
+        size: (u32, u32),
+        opts: &PathOptions,
+        cache: Option<&wgpu::PipelineCache>,
+    ) -> Result<PathTracer, String> {
+        guarded(gpu, Some(scene), || Self::start(gpu, scene, camera, lighting, ground, size, opts, cache))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn start(
         gpu: &ComputeGpu,
         scene: &Scene3d,
         camera: &Camera,
@@ -218,8 +237,10 @@ impl PathTracer {
             }
         }
 
-        let MappedScene { gpu: mut gpu_scene, maps, edge: texture_edge, note: texture_note } =
-            MappedScene::build(gpu, scene, ground, opts.furnace, MapBudget::of(gpu));
+        let copies = Copies::of(scene, opts.worth_sharing);
+        let [images, sky] = MapBudget::of(gpu).shared(lighting.environment.as_deref());
+        let MappedScene { gpu: mut gpu_scene, mut maps, edge: texture_edge, note: texture_note } =
+            MappedScene::build(gpu, scene, ground, opts.furnace, images, &copies)?;
         let mut material_flags = 0;
         if opts.furnace.is_none() {
             let names = super::scene_gpu::material_names(scene, ground);
@@ -230,10 +251,6 @@ impl PathTracer {
                 material_flags = 0;
             }
         }
-        if gpu_scene.tris.len() > MAX_GPU_TRIANGLES {
-            return Err(format!("scene has {} triangles, more than MAX_GPU_TRIANGLES {MAX_GPU_TRIANGLES}", gpu_scene.tris.len()));
-        }
-
         let pipelines = PtPipelines::shared(gpu, cache)?;
         let rq_build = if opts.rt && gpu.ray_query { RqBuild::build(gpu, &gpu_scene) } else { None };
         // A ray-query kernel that does not build renders the compute path, and says why (rt_error): until
@@ -242,6 +259,12 @@ impl PathTracer {
             Some(Ok(p)) => (Some(p), None),
             Some(Err(e)) => (None, Some(e)),
             None => (None, None),
+        };
+        // A scene with copies has a kernel of its own; the ray-query kernel serves both.
+        let trace = if gpu_scene.copies.is_empty() || rq_pipelines.is_some() {
+            pipelines.trace.clone()
+        } else {
+            pipelines.for_copies(gpu, cache, "trace_main")?
         };
         let d = &gpu.device;
 
@@ -320,12 +343,15 @@ impl PathTracer {
             frame.tex = gpu_scene.tex;
             frame.flags |= super::scene_gpu::FRAME_NORMAL_MAPS;
         }
+        let sky_note = maps.bind_sky(gpu, &mut frame, lighting.environment.as_deref(), sky);
+        let texture_note = [texture_note, sky_note].into_iter().flatten().reduce(|a, b| format!("{a}; {b}"));
         let env_visible = lighting.environment.as_ref().is_some_and(|e| e.visible && e.is_valid())
             && frame.flags & super::scene_gpu::FRAME_ENV != 0
             && frame.env[3] & 2 != 0;
         super::lens::fill_frame(&mut frame, lighting, camera, size);
         super::edge_table::fill(&mut gpu_scene, &mut frame, opts);
         frame.photo[0] |= material_flags;
+        gpu_scene.fits(scene, &d.limits())?;
         let buffers = SceneBuffers { maps, ..upload_scene(gpu, &gpu_scene) };
 
         Ok(PathTracer {
@@ -345,6 +371,7 @@ impl PathTracer {
             aov,
             probes_buf,
             pipelines,
+            trace,
             rq_build,
             rq_pipelines,
             spp_done: 0,
@@ -359,7 +386,7 @@ impl PathTracer {
             last_pass: 1,
             warmed_up: false,
             created: std::time::Instant::now(),
-            passes: Passes::new(size),
+            passes: Passes::new(size, gpu.info.adapter_type.eq_ignore_ascii_case("cpu")),
             pass_spp: None,
             pass_seconds: 0.0,
         })
@@ -393,15 +420,14 @@ impl PathTracer {
     fn trace_tile(&self, gpu: &ComputeGpu, frame: &GpuFrame, tile: ImageTile) -> Result<wgpu::SubmissionIndex, String> {
         let d = &gpu.device;
         let scope = d.push_error_scope(wgpu::ErrorFilter::Validation);
-        let frame_buf = d.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let frame_buf = d.filled(&wgpu::util::BufferInitDescriptor {
             label: Some("pt frame"),
             contents: bytemuck::bytes_of(&GpuFrame { _pad: [tile.at[0], tile.at[1], 0], ..*frame }),
             usage: wgpu::BufferUsages::UNIFORM,
         });
         let storage = [&frame_buf, &self.accum, &self.aov, &self.probes_buf];
         let rq = self.rq_build.as_ref().zip(self.rq_pipelines.as_ref());
-        let (layout, pipeline) =
-            rq.map_or((&self.pipelines.kernel_layout, &self.pipelines.trace), |(_, rq)| (&rq.kernel_bind_group_layout, &rq.rq_trace));
+        let (layout, pipeline) = rq.map_or((&self.pipelines.kernel_layout, &self.trace), |(_, rq)| (&rq.kernel_bind_group_layout, &rq.rq_trace));
         let bind = self.buffers.bind_group(d, layout, "pt trace", storage);
         let acc = rq.map(|(build, rq)| {
             let entries = &[wgpu::BindGroupEntry { binding: 0, resource: build.tlas.as_binding() }];
@@ -426,7 +452,22 @@ impl PathTracer {
 
     /// One bounded piece of work: up to `spp_per_step` samples per pixel, or, at the target, the
     /// resolve (and denoise). After `Done`, `Cancelled` or `Failed` it keeps returning that status.
+    /// An error of the device, or its loss, is `Failed`: no picture stands for a part of the work.
     pub fn step(&mut self, gpu: &ComputeGpu) -> PathStatus {
+        if !matches!(self.status, PathStatus::Running { .. }) {
+            return self.status.clone();
+        }
+        let status = guarded(gpu, None, || match self.advance(gpu) {
+            PathStatus::Failed(why) => Err(why),
+            status => Ok(status),
+        });
+        if let Err(why) = &status {
+            self.status = PathStatus::Failed(why.clone());
+        }
+        self.status.clone()
+    }
+
+    fn advance(&mut self, gpu: &ComputeGpu) -> PathStatus {
         if self.cancelled && matches!(self.status, PathStatus::Running { .. }) {
             self.status = PathStatus::Cancelled;
             return self.status.clone();
@@ -448,10 +489,9 @@ impl PathTracer {
             }
         };
         let step_started = std::time::Instant::now();
-        let mut passes = self.passes;
+        let mut passes = std::mem::take(&mut self.passes);
         let mut frame = self.frame;
         frame.sample_base = self.spp_done;
-        frame.spp_this_pass = this_pass;
         let ran = passes.run(&mut TraceCard { tracer: self, gpu, frame }, this_pass);
         self.passes = passes;
         self.pass_seconds += step_started.elapsed().as_secs_f32();
@@ -676,7 +716,7 @@ impl PathTracer {
 
         // Write denoised result back into the first half of accum so resolve reads it.
         let d = &gpu.device;
-        let src = d.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let src = d.filled(&wgpu::util::BufferInitDescriptor {
             label: Some("pt denoised"),
             contents: bytemuck::cast_slice(&final_accum),
             usage: wgpu::BufferUsages::COPY_SRC,
@@ -745,7 +785,7 @@ impl PathTracer {
         let params = ResolveParams { size: [w, h], exposure, tonemap: self.frame.look[0] };
 
         let scope = d.push_error_scope(wgpu::ErrorFilter::Validation);
-        let uniform = d.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let uniform = d.filled(&wgpu::util::BufferInitDescriptor {
             label: Some("pt resolve params"),
             contents: bytemuck::bytes_of(&params),
             usage: wgpu::BufferUsages::UNIFORM,
@@ -801,7 +841,7 @@ impl PathTracer {
     /// The accumulator as it stands (radiance sums and counts, then the luminance-squared sums and
     /// hit counts), for tests that compare the means of two renders.
     #[cfg(test)]
-    pub(super) fn accum_snapshot(&self, gpu: &ComputeGpu) -> Option<Vec<[f32; 4]>> {
+    pub(crate) fn accum_snapshot(&self, gpu: &ComputeGpu) -> Option<Vec<[f32; 4]>> {
         let bytes = (self.size.0 as usize).checked_mul(self.size.1 as usize)?.checked_mul(32)?;
         let data = self.read_buffer(gpu, &self.accum, bytes as u64).ok()?;
         Some(bytemuck::cast_slice(&data).to_vec())
@@ -809,7 +849,7 @@ impl PathTracer {
 
     /// The denoiser's guides: two entries a pixel, the first hit's albedo then its normal.
     #[cfg(test)]
-    pub(super) fn aov_snapshot(&self, gpu: &ComputeGpu) -> Option<Vec<[f32; 4]>> {
+    pub(crate) fn aov_snapshot(&self, gpu: &ComputeGpu) -> Option<Vec<[f32; 4]>> {
         let bytes = (self.size.0 as usize).checked_mul(self.size.1 as usize)?.checked_mul(32)?;
         let data = self.read_buffer(gpu, &self.aov, bytes as u64).ok()?;
         Some(bytemuck::cast_slice(&data).to_vec())
@@ -912,8 +952,8 @@ fn frame_sun(frame: &mut GpuFrame, lighting: &Lighting) {
 
 /// Environment map: appends the baked radiance and CDFs to `aux` and records `env` (the radiance
 /// offset, width, height, then flags 1 plus 2 when visible),`env_aux` (marginal and conditional offsets),
-/// `env_params.x` (total weight) and `FRAME_ENV`, clearing `FRAME_SKY` (the map replaces the
-/// gradient). Does nothing without a usable environment or in the furnace.
+/// `env_params.x` (total weight) and `FRAME_ENV` ([`MapTextures::bind_sky`] fills the rest), clearing
+/// `FRAME_SKY` (the map replaces the gradient). Does nothing without a usable environment or in the furnace.
 pub(super) fn frame_environment(frame: &mut GpuFrame, aux: &mut Vec<f32>, lighting: &Lighting) {
     if frame.flags & FRAME_FURNACE != 0 {
         return;
@@ -1043,6 +1083,27 @@ pub fn irradiance(
     probes: &[[[f64; 3]; 2]],
     opts: &PathOptions,
 ) -> Result<Vec<[f32; 3]>, String> {
+    guarded(gpu, Some(scene), || irradiance_at(gpu, scene, lighting, ground, probes, opts))
+}
+
+/// Run `work` on `gpu`; an error the device raised meanwhile, or its loss, is the result's.
+fn guarded<T>(gpu: &ComputeGpu, scene: Option<&Scene3d>, work: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    let watch = Watch::on(&gpu.device);
+    let done = work();
+    match watch.end().map(|f| f.explain(scene)).or_else(|| lost(&gpu.device)) {
+        Some(why) => Err(why),
+        None => done,
+    }
+}
+
+fn irradiance_at(
+    gpu: &ComputeGpu,
+    scene: &Scene3d,
+    lighting: &Lighting,
+    ground: bool,
+    probes: &[[[f64; 3]; 2]],
+    opts: &PathOptions,
+) -> Result<Vec<[f32; 3]>, String> {
     if probes.len() > 4096 {
         return Err(format!("{} probes exceeds the 4096 limit", probes.len()));
     }
@@ -1050,9 +1111,10 @@ pub fn irradiance(
         return Err("spp must be at least 1".into());
     }
 
+    let copies = Copies::of(scene, opts.worth_sharing);
     // Light at a point needs no fine detail: small images keep the colour of the bounce and the holes.
     let budget = MapBudget::of(gpu).at_most(PROBE_TEXTURE_EDGE);
-    let MappedScene { gpu: mut gpu_scene, maps, .. } = MappedScene::build(gpu, scene, ground, opts.furnace, budget);
+    let MappedScene { gpu: mut gpu_scene, maps, .. } = MappedScene::build(gpu, scene, ground, opts.furnace, budget, &copies)?;
     if opts.furnace.is_none() {
         if let Some(a) = lambert_albedo(lighting, opts) {
             super::scene_gpu::apply_lambert(&mut gpu_scene, a);
@@ -1065,8 +1127,10 @@ pub fn irradiance(
         lit.tex = gpu_scene.tex;
         lit.flags |= super::scene_gpu::FRAME_NORMAL_MAPS;
     }
+    gpu_scene.fits(scene, &gpu.device.limits())?;
     let buffers = SceneBuffers { maps, ..upload_scene(gpu, &gpu_scene) };
     let pipelines = PtPipelines::shared(gpu, None)?;
+    let pipeline = if gpu_scene.copies.is_empty() { pipelines.irradiance.clone() } else { pipelines.for_copies(gpu, None, "irradiance_main")? };
 
     let gpu_probes: Vec<GpuProbe> = probes
         .iter()
@@ -1096,7 +1160,7 @@ pub fn irradiance(
         usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
-    let probe_buf = d.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+    let probe_buf = d.filled(&wgpu::util::BufferInitDescriptor {
         label: Some("pt irr probes"),
         contents: bytemuck::cast_slice(&gpu_probes),
         usage: wgpu::BufferUsages::STORAGE,
@@ -1119,7 +1183,7 @@ pub fn irradiance(
         };
 
         let scope = d.push_error_scope(wgpu::ErrorFilter::Validation);
-        let frame_buf = d.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let frame_buf = d.filled(&wgpu::util::BufferInitDescriptor {
             label: Some("pt irr frame"),
             contents: bytemuck::bytes_of(&frame),
             usage: wgpu::BufferUsages::UNIFORM,
@@ -1128,7 +1192,7 @@ pub fn irradiance(
         let mut enc = d.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("pt irradiance") });
         {
             let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("pt irradiance"), timestamp_writes: None });
-            pass.set_pipeline(&pipelines.irradiance);
+            pass.set_pipeline(&pipeline);
             pass.set_bind_group(0, &bind, &[]);
             pass.dispatch_workgroups((n as u32).div_ceil(64), 1, 1);
         }
@@ -1178,6 +1242,8 @@ pub struct SceneBuffers {
     pub ies: wgpu::Buffer,
     /// The material images (one white texel each without any).
     pub maps: MapTextures,
+    /// The scene has copies, which its kernel must know.
+    pub copies: bool,
 }
 
 impl SceneBuffers {
@@ -1191,6 +1257,7 @@ impl SceneBuffers {
             wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(&self.maps.colour) },
             wgpu::BindGroupEntry { binding: 10, resource: wgpu::BindingResource::TextureView(&self.maps.data) },
             wgpu::BindGroupEntry { binding: 11, resource: wgpu::BindingResource::Sampler(&self.maps.sampler) },
+            wgpu::BindGroupEntry { binding: 12, resource: wgpu::BindingResource::TextureView(&self.maps.sky) },
         ]);
         d.create_bind_group(&wgpu::BindGroupDescriptor { label: Some(label), layout, entries: &entries })
     }
@@ -1210,23 +1277,35 @@ pub(super) struct MappedScene {
 }
 
 impl MappedScene {
-    /// Build `scene` ([`build_gpu_scene`]) with its images. A furnace has none; images the device has
-    /// no room for leave their materials' mean colour, roughness and metalness.
-    pub fn build(gpu: &ComputeGpu, scene: &Scene3d, ground: bool, furnace: Option<super::Furnace>, budget: MapBudget) -> Self {
-        let bare = |note| MappedScene { gpu: build_gpu_scene(scene, ground, furnace), maps: MapTextures::none(gpu), edge: 0, note };
+    /// Build `scene` ([`build_fitting`]) with its images, the geometry of `copies` held once; an error in
+    /// words when the device has no room for it. A furnace has no images; those the device has no room
+    /// for leave their materials' mean colour, roughness and metalness.
+    pub fn build(
+        gpu: &ComputeGpu,
+        scene: &Scene3d,
+        ground: bool,
+        furnace: Option<super::Furnace>,
+        budget: MapBudget,
+        copies: &Copies,
+    ) -> Result<Self, String> {
+        let limits = gpu.device.limits();
+        let bare = |note| {
+            let built = build_fitting(scene, ground, furnace, &MapPlan::default(), copies, &limits)?;
+            Ok(MappedScene { gpu: built, maps: MapTextures::none(gpu), edge: 0, note })
+        };
         if furnace.is_some() {
             return bare(None);
         }
-        let mut plan = MapPlan::of(scene, scene.meshes.iter().map(|m| m.material.as_str()), budget);
+        let mut plan = MapPlan::of(scene, scene.meshes.iter().chain(&scene.horizon).map(|m| m.material.as_str()), budget);
         if plan.is_empty() {
             return bare(plan.note());
         }
-        let mapped = build_mapped_scene(scene, ground, &plan);
+        let mapped = build_fitting(scene, ground, None, &plan, copies, &limits)?;
         if mapped.tex[3] == 0 && !mapped.tris.is_empty() {
             return bare(Some("the scene has too many textured triangles: its material images are drawn as their mean".into()));
         }
         match MapTextures::upload(gpu, scene, &mut plan) {
-            Some(maps) => MappedScene { gpu: mapped, maps, edge: plan.colour_edge.max(plan.data_edge), note: plan.note() },
+            Some(maps) => Ok(MappedScene { gpu: mapped, maps, edge: plan.colour_edge.max(plan.data_edge), note: plan.note() }),
             None => bare(Some("the device has no memory for material images: they are drawn as their mean".into())),
         }
     }
@@ -1260,7 +1339,7 @@ fn pixel_ray(inv_vp: &[[f32; 4]; 4], x: u32, y: u32, w: u32, h: u32) -> [f32; 3]
 fn storage<T: Copy + Pod + Default>(d: &wgpu::Device, label: &str, items: &[T]) -> wgpu::Buffer {
     let one = [T::default()];
     let data: &[T] = if items.is_empty() { &one } else { items };
-    d.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+    d.filled(&wgpu::util::BufferInitDescriptor {
         label: Some(label),
         contents: bytemuck::cast_slice(data),
         usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
@@ -1277,6 +1356,7 @@ pub fn upload_scene(gpu: &ComputeGpu, scene: &GpuScene) -> SceneBuffers {
         lights: storage(d, "pt lights", &scene.lights),
         ies: storage(d, "pt ies", &scene.ies),
         maps: MapTextures::none(gpu),
+        copies: !scene.copies.is_empty(),
     }
 }
 
@@ -1332,6 +1412,7 @@ fn run_entry_on(
     let kept = kept_entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(entry).cloned();
     let fresh = kept.is_none();
     let pipeline = match kept {
+        _ if buffers.copies && rq.is_none() => pipelines.for_copies(gpu, None, entry)?,
         Some(p) => p,
         None => {
             let label = if rq.is_some() { "pt-rq-kernel" } else { "pt-kernel" };
@@ -1347,12 +1428,12 @@ fn run_entry_on(
                 layout: Some(layout),
                 module: &module,
                 entry_point: Some(entry),
-                compilation_options: Default::default(),
+                compilation_options: if rq.is_some() { super::shaders::with_copies() } else { Default::default() },
                 cache: None,
             })
         }
     };
-    let frame_buf = d.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+    let frame_buf = d.filled(&wgpu::util::BufferInitDescriptor {
         label: Some("pt frame"),
         contents: bytemuck::bytes_of(frame),
         usage: wgpu::BufferUsages::UNIFORM,
@@ -1396,7 +1477,7 @@ fn run_entry_on(
     if let Some(e) = futures::executor::block_on(scope.pop()) {
         return Err(e.to_string());
     }
-    if fresh {
+    if fresh && (rq.is_some() || !buffers.copies) {
         kept_entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(entry.to_string(), pipeline.clone());
     }
     let slice = read.slice(..);

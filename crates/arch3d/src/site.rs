@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use crate::Mesh;
 use cadcraft_arch::terrain::mesh::{SiteMesh, site_mesh};
 use cadcraft_arch::terrain::surface::SiteSurface;
-use cadcraft_doc::arch::{ArchId, ArchModel, MAX_RING_POINTS, ModifierKind, TERRAIN_SKIRT, Wall};
+use cadcraft_doc::arch::{ArchId, ArchModel, MAX_RING_POINTS, ModifierKind, Surface, TERRAIN_SKIRT, Wall};
 use cadcraft_geom::{Vec2, Vec3, point_in_polygon};
 
 /// Everything the site adds to a scene.
@@ -27,10 +27,38 @@ pub struct SiteMeshes {
 
 /// Whether a mesh material belongs to the site (never reused by `build_dirty`).
 pub fn is_site_material(material: &str) -> bool {
-    material == "terrain" || material.starts_with("path-") || material.starts_with("plant-")
+    is_terrain_material(material) || is_path_material(material) || material.starts_with("plant-")
+}
+
+/// Whether a mesh material is the terrain's, painted or not.
+pub fn is_terrain_material(material: &str) -> bool {
+    material == "terrain" || material == "paint:terrain/t0"
+}
+
+/// Whether a mesh material is a path's, painted or not.
+pub fn is_path_material(material: &str) -> bool {
+    material.starts_with("path-") || material.starts_with("paint:terrain/tm")
+}
+
+/// The linear colour of the unpainted terrain.
+pub const GRASS: [f32; 3] = [0.33, 0.45, 0.22];
+
+/// The linear colour of an unpainted path of `material`.
+pub fn path_colour(material: &str) -> [f32; 3] {
+    match material {
+        "asphalt" => [0.18, 0.18, 0.19],
+        "concrete" => [0.62, 0.61, 0.58],
+        "gravel" => [0.52, 0.48, 0.42],
+        "pavers" => [0.55, 0.40, 0.32],
+        "brick" => [0.55, 0.27, 0.20],
+        _ => [0.50, 0.50, 0.50],
+    }
 }
 
 const HORIZON_RADIUS: f64 = 0.95 * crate::camera::FAR_PLANE;
+
+/// How far past the terrain's box the rings of a painted horizon reach (metres).
+const HORIZON_RINGS: [f64; 3] = [40.0, 200.0, 1000.0];
 
 /// A flat slab outside the site's boundary at the mean edge elevation.
 ///
@@ -88,7 +116,40 @@ pub fn horizon_mesh(model: &ArchModel) -> Option<Mesh> {
         return None;
     }
     mesh.level_elevation = mean;
+    if model.paints.contains_key(&Surface::Terrain.key()) {
+        let ring_at = |margin: f64| {
+            let (lo, hi) = (Vec2::new(min_x - margin, min_y - margin), Vec2::new(max_x + margin, max_y + margin));
+            let inside = hi.x - lo.x < 2.0 * half_x && hi.y - lo.y < 2.0 * half_y;
+            inside.then(|| vec![lo, Vec2::new(hi.x, lo.y), hi, Vec2::new(lo.x, hi.y)])
+        };
+        let rings = HORIZON_RINGS.into_iter().filter_map(ring_at).chain([ring]).collect();
+        mesh = crate::paint::painted_horizon(model, in_rings(&mesh, terrain.boundary.clone(), rings, (z0, z1)));
+    }
     Some(mesh)
+}
+
+/// The slab `mesh` around `hole` with its top cut into `rings`, each around the one before: a picture on
+/// triangles of kilometres would swim beside the site.
+fn in_rings(mesh: &Mesh, mut hole: Vec<Vec2>, rings: Vec<Vec<Vec2>>, (z0, z1): (f64, f64)) -> Mesh {
+    let mut out = Mesh { positions: Vec::new(), normals: Vec::new(), uvs: Vec::new(), indices: Vec::new(), ..mesh.clone() };
+    add_faces(&mut out, mesh, |up| up <= 0.9);
+    for ring in rings {
+        let mut part = Mesh::new("terrain", ArchId(0));
+        part.push_prism_with_holes(&ring, &[hole], z0, z1);
+        add_faces(&mut out, &part, |up| up > 0.9);
+        hole = ring;
+    }
+    out
+}
+
+/// Add the faces of `part` to `mesh` whose normals rise as `takes` says.
+fn add_faces(mesh: &mut Mesh, part: &Mesh, takes: impl Fn(f32) -> bool) {
+    let taken = |t: &&[u32]| t.iter().all(|i| part.normals.get(*i as usize).is_some_and(|n| takes(n[2])));
+    let base = mesh.positions.len() as u32;
+    mesh.positions.extend(&part.positions);
+    mesh.normals.extend(&part.normals);
+    mesh.uvs.extend(&part.uvs);
+    mesh.indices.extend(part.indices.chunks_exact(3).filter(taken).flatten().map(|i| base + i));
 }
 
 /// The site's meshes: the terrain solid and its paths (`p9-arch3d-terrain-solid`) plus the
@@ -133,13 +194,16 @@ fn terrain_and_paths(model: &ArchModel) -> Option<(Mesh, Vec<Mesh>)> {
     let terrain_data = model.terrain.as_ref()?;
     let (mesh, terrain) = ground(model).ok()?;
     let mut paths = Vec::new();
-    for m in &terrain_data.modifiers {
+    // Where paths cross, the later one lies there and the earlier one stops at it.
+    let mut covered = vec![false; mesh.triangles.len()];
+    for m in terrain_data.modifiers.iter().rev() {
         if let ModifierKind::Path { kind, polygon, thickness, material } = &m.kind
-            && let Some(p) = path_mesh(&mesh, polygon, *thickness, &format!("path-{}-{}", kind.name(), material), m.id)
+            && let Some(p) = path_mesh(&mesh, polygon, *thickness, &format!("path-{}-{}", kind.name(), material), m.id, &mut covered)
         {
             paths.push(p);
         }
     }
+    paths.reverse();
     Some((terrain, paths))
 }
 
@@ -350,9 +414,9 @@ fn terrain_solid(m: &SiteMesh) -> Option<Mesh> {
     Some(mesh)
 }
 
-/// One path: the surface triangles inside `polygon`, lifted by `thickness`, with sides and an
-/// underside on the surface.
-fn path_mesh(m: &SiteMesh, polygon: &[Vec2], thickness: f64, material: &str, id: u32) -> Option<Mesh> {
+/// One path: the surface triangles inside `polygon` that are not `covered` by another, lifted by
+/// `thickness`, with sides and an underside on the surface. Its triangles are then covered.
+fn path_mesh(m: &SiteMesh, polygon: &[Vec2], thickness: f64, material: &str, id: u32, covered: &mut [bool]) -> Option<Mesh> {
     if !thickness.is_finite() || thickness <= 0.0 || polygon.len() < 3 || polygon.len() > MAX_RING_POINTS {
         return None;
     }
@@ -360,12 +424,14 @@ fn path_mesh(m: &SiteMesh, polygon: &[Vec2], thickness: f64, material: &str, id:
         return None;
     }
     let mut patch: Vec<Tri> = Vec::new();
-    for t in 0..m.triangles.len() {
+    let mut own = Vec::new();
+    for t in (0..m.triangles.len()).filter(|t| covered.get(*t) == Some(&false)) {
         let (idx, z) = corners(m, t)?;
         let (a, b, c) = (xy(m, *idx.first()?)?, xy(m, *idx.get(1)?)?, xy(m, *idx.get(2)?)?);
         let centroid = Vec2::new((a.x + b.x + c.x) / 3.0, (a.y + b.y + c.y) / 3.0);
         if point_in_polygon(polygon, centroid) {
             patch.push((idx, z));
+            own.push(t);
         }
     }
     if patch.is_empty() {
@@ -415,6 +481,11 @@ fn path_mesh(m: &SiteMesh, polygon: &[Vec2], thickness: f64, material: &str, id:
                 }
                 Some(_) => {}
             }
+        }
+    }
+    for t in own {
+        if let Some(c) = covered.get_mut(t) {
+            *c = true;
         }
     }
     Some(mesh)

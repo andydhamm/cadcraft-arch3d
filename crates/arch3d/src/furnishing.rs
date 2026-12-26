@@ -12,11 +12,13 @@
 //! box ([`FurnishingBox`]), since symbol meshes need not be closed.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use cadcraft_doc::arch::{Furnishing, MAX_SYMBOL_TRIANGLES, SymbolMesh, SymbolPart};
 use cadcraft_doc::{ArchId, ArchModel};
 use cadcraft_geom::{Vec2, Vec3};
 
+use crate::copies::{CopyOf, Place, Placed};
 use crate::{MaterialDef, Mesh, Scene3d, level_for};
 
 /// The material of the box that stands in for a missing symbol.
@@ -66,7 +68,10 @@ pub fn furnishing_meshes(model: &ArchModel, f: &Furnishing) -> Vec<Mesh> {
     let meshes = match symbol_for(model, &f.symbol) {
         Some(symbol) => {
             let frame = Frame::new(f, symbol.extents(), floor);
-            symbol.parts.iter().enumerate().filter_map(|(i, part)| frame.part_mesh(part, symbol_material(&f.symbol, i), f.id)).collect()
+            let placed = Arc::new(Placed::new(&f.symbol, frame.place()));
+            let copy = |i: usize| Some(CopyOf::new(placed.clone(), u32::try_from(i).ok()?));
+            let mesh = |(i, part)| Some(Mesh { copy_of: copy(i), ..frame.part_mesh(part, symbol_material(&f.symbol, i), f.id)? });
+            symbol.parts.iter().enumerate().filter_map(mesh).collect()
         }
         None => Vec::new(),
     };
@@ -109,6 +114,17 @@ impl Frame {
         };
         let (sin, cos) = f.rotation.to_radians().sin_cos();
         Frame { scale: [k(0), k(1), k(2)], mirrored: f.mirrored, sin, cos, at: f.at, elevation: f.elevation, floor }
+    }
+
+    /// [`Frame::point`] as a map.
+    fn place(&self) -> Place {
+        let [kx, ky, kz] = self.scale;
+        let kx = if self.mirrored { -kx } else { kx };
+        Place([
+            [kx * self.cos, -ky * self.sin, 0.0, self.at[0]],
+            [kx * self.sin, ky * self.cos, 0.0, self.at[1]],
+            [0.0, 0.0, kz, self.elevation + self.floor],
+        ])
     }
 
     /// A symbol vertex in plan, its z above zero (the level's floor added).
@@ -200,6 +216,8 @@ fn missing_box(f: &Furnishing, floor: f64) -> Option<Mesh> {
 pub struct FurnishingBox {
     /// The furnishing.
     pub id: ArchId,
+    /// What it is called: its name, or its item's id.
+    pub name: String,
     /// Footprint centre in plan.
     pub at: [f64; 2],
     /// Degrees counter-clockwise.
@@ -234,7 +252,9 @@ pub fn placed_box(f: &Furnishing, floor: f64) -> Option<FurnishingBox> {
     if !placeable(f) || !z0.is_finite() || !z1.is_finite() {
         return None;
     }
-    Some(FurnishingBox { id: f.id, at: f.at, rotation: f.rotation, half: [f.size[0] / 2.0, f.size[1] / 2.0], z: [z0, z1], level: floor })
+    let name = if f.name.is_empty() { &f.item } else { &f.name };
+    let half = [f.size[0] / 2.0, f.size[1] / 2.0];
+    Some(FurnishingBox { id: f.id, name: name.clone(), at: f.at, rotation: f.rotation, half, z: [z0, z1], level: floor })
 }
 
 /// The placed box of `f` in `model`, on the floor under it.

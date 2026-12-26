@@ -133,6 +133,7 @@ impl FinalRender {
         if target.size() != target_size {
             return failed(size, "the render target could not be created");
         }
+        target.worth_sharing = off.worth_sharing;
         target.lit_pipelines = crate::lit::LitPipelines::new(&off.device, &target.gpu);
         if target.lit_pipelines.is_none() {
             return failed(size, "the lit pipelines are not available");
@@ -290,7 +291,9 @@ fn advance(off: &mut Offscreen, job: &mut Job, size: (u32, u32)) -> Result<Optio
     if job.lights_done < job.drawn.len() {
         job.lights_done += 1;
         let shadowed: Vec<usize> = job.drawn.iter().take(job.lights_done).copied().collect();
-        off.uploaded(&job.scene, job.key, job.ground).ok_or("the scene could not be uploaded")?;
+        if off.uploaded(&job.scene, job.key, job.ground).is_none() {
+            return Err(off.problem().unwrap_or_else(|| "the scene could not be uploaded".into()));
+        }
         let (_, meshes) = off.meshes.as_ref().ok_or("the scene could not be uploaded")?;
         // Geometry outside the view's clip box casts no fixture shadow.
         job.atlas.set_clip(crate::frame_look::look_clip(&job.lighting.look));
@@ -325,6 +328,7 @@ fn advance(off: &mut Offscreen, job: &mut Job, size: (u32, u32)) -> Result<Optio
             &crate::lights::pack_lights(&job.scene.lights, &job.drawn, &job.slots),
             job.atlas.view(),
             &params,
+            &crate::indoors::Indoors::of(&job.scene, crate::frame_look::look_clip(&job.lighting.look)),
             (job.drawn.len(), job.slots.len()),
         );
         // The frame's look (exposure, tone map, ambient) comes from the lighting, as in the pane.
@@ -361,7 +365,7 @@ pub fn render_final(
             FinalStatus::Running { .. } => {}
             FinalStatus::Done { width, height, rgba } => return crate::offscreen::encode_png(width, height, &rgba),
             FinalStatus::Cancelled => return Err(Render3dError::Wgpu("Finalize Render was cancelled".into())),
-            FinalStatus::Failed(msg) => return Err(Render3dError::Wgpu(msg)),
+            FinalStatus::Failed(msg) => return Err(Render3dError::Failed(msg)),
         }
     }
     Err(Render3dError::Wgpu("Finalize Render did not finish".into()))
@@ -396,7 +400,7 @@ pub fn render_final_with(
                 return Ok((png, render.path_stats().cloned(), render.fallback()));
             }
             FinalStatus::Cancelled => return Err(Render3dError::Wgpu("Finalize Render was cancelled".into())),
-            FinalStatus::Failed(msg) => return Err(Render3dError::Wgpu(msg)),
+            FinalStatus::Failed(msg) => return Err(Render3dError::Failed(msg)),
         }
     }
 }

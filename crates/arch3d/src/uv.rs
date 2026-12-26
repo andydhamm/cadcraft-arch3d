@@ -64,6 +64,13 @@ pub enum Lay {
         /// The picture's own grain runs up it and not across it.
         picture_up: bool,
     },
+    /// On the ground: as seen from above on everything that looks up, whatever its slope, so the
+    /// picture runs on from triangle to triangle; as on a wall on the upright sides.
+    Ground {
+        /// The plan point where the picture starts, whose distance keeps the UVs small: a plan
+        /// coordinate of a survey is millions of metres.
+        origin: [f64; 2],
+    },
     /// From the six sides of a box turned `rotation` degrees: for shapes whose faces turn little by
     /// little (a sofa, a sink), where a frame of each face's own would tear the picture.
     Box {
@@ -100,12 +107,14 @@ fn corners_of<T: Copy>(all: &[T], t: &[u32]) -> Option<[T; 3]> {
 
 /// `mesh` with UVs in metres laid as `lay` says, every triangle with its own three vertices.
 pub fn lay_uvs(mesh: &Mesh, lay: Lay) -> Mesh {
-    match lay {
+    let laid = match lay {
         Lay::Faces => face_uvs(mesh, [1.0, 1.0]),
         Lay::Boards { up, picture_up } => board_uvs(mesh, up, picture_up),
         Lay::Run { picture_up } => run_uvs(mesh, picture_up),
+        Lay::Ground { origin } => ground_uvs(mesh, origin),
         Lay::Box { rotation } => box_uvs(mesh, rotation),
-    }
+    };
+    Mesh { copy_of: None, ..laid }
 }
 
 fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
@@ -159,6 +168,18 @@ fn box_uvs(mesh: &Mesh, rotation: f64) -> Mesh {
         } else {
             [if n[1] >= 0.0 { -p[0] } else { p[0] }, -p[2]]
         }
+    })
+}
+
+/// A face whose normal rises less than this (75 degrees of slope) is a side of the ground.
+const STEEP: f64 = 0.25;
+
+/// [`Lay::Ground`].
+fn ground_uvs(mesh: &Mesh, origin: [f64; 2]) -> Mesh {
+    unshared(mesh, |_, n, p| {
+        let p = [p[0] - origin[0], p[1] - origin[1], p[2]];
+        let l = n[0].hypot(n[1]);
+        if n[2].abs() > STEEP || l <= 0.0 { [p[0], if n[2] >= 0.0 { -p[1] } else { p[1] }] } else { [(p[1] * n[0] - p[0] * n[1]) / l, -p[2]] }
     })
 }
 

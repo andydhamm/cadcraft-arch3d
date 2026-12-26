@@ -665,7 +665,7 @@ fn inspect_furnishings(model: &ArchModel, p: &Value, out: &mut JsonMap<String, V
                     FurnishingHost::Sink { furnishing } => json!({"kind": "sink", "furnishing": furnishing_label(*furnishing)}),
                     FurnishingHost::Gap { left, right } => json!({"kind": "gap", "left": cabinet_label(*left), "right": cabinet_label(*right)}),
                 };
-                json!({
+                let mut row = json!({
                     "id": furnishing_label(f.id),
                     "handle": handle_json(furnishing_handle(f.id)),
                     "item": f.item,
@@ -687,7 +687,11 @@ fn inspect_furnishings(model: &ArchModel, p: &Value, out: &mut JsonMap<String, V
                         json!({"kind": l.kind, "lumens": l.lumens, "kelvin": l.kelvin, "cone": l.cone, "on": l.on, "at": at})
                     }),
                     "room": room_at(model, f.level, Vec2::new(f.at[0], f.at[1])).map(room_label),
-                })
+                });
+                if f.on_terrain {
+                    row["onTerrain"] = json!(true);
+                }
+                row
             })
             .collect();
         out.insert("furnishings".to_string(), Value::Array(list));
@@ -695,11 +699,19 @@ fn inspect_furnishings(model: &ArchModel, p: &Value, out: &mut JsonMap<String, V
     if p.get("surfaces").and_then(Value::as_bool) == Some(true) {
         let list: Vec<Value> = cadcraft_arch::paint::surfaces(model)
             .iter()
-            // Device plates, moldings and casings are listed only once painted.
+            // Device plates, moldings, casings and the ground are listed only once painted.
             .filter(|si| {
                 use cadcraft_doc::arch::Surface;
-                let small = matches!(si.surface, Surface::Electrical(_) | Surface::RoomMolding { .. } | Surface::MoldingLine(_) | Surface::Casing(_));
-                !small || model.paints.contains_key(&si.surface.key())
+                let once_painted = matches!(
+                    si.surface,
+                    Surface::Electrical(_)
+                        | Surface::RoomMolding { .. }
+                        | Surface::MoldingLine(_)
+                        | Surface::Casing(_)
+                        | Surface::Terrain
+                        | Surface::Path(_)
+                );
+                !once_painted || model.paints.contains_key(&si.surface.key())
             })
             .map(|si| {
                 json!({

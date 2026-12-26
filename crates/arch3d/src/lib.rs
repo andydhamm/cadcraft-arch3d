@@ -17,6 +17,7 @@ pub mod camera;
 pub mod casework;
 pub(crate) mod cast;
 pub(crate) mod ceiling;
+pub mod copies;
 pub mod countertop;
 pub(crate) mod deck_frame;
 pub mod door_hardware;
@@ -30,6 +31,7 @@ pub mod foundation;
 pub mod garage;
 pub mod molding;
 pub mod niche;
+pub mod spaces;
 pub mod wall_glass;
 
 pub mod furnishing;
@@ -69,6 +71,7 @@ pub mod solid;
 pub(crate) mod stair_parts;
 pub mod stairs;
 pub mod sweep;
+pub mod tally;
 pub mod texture;
 pub mod texture_pattern;
 pub(crate) mod timber;
@@ -314,6 +317,8 @@ pub struct Scene3d {
     /// The placed box of every plate built, in build order: [`probe::probe`] tests these instead
     /// of the plate meshes.
     pub electrical_boxes: Vec<crate::electrical::PlateBox>,
+    /// The rooms, as lighting tells them from the open air. No part of the digest.
+    pub spaces: Vec<spaces::Space>,
 }
 
 /// How a named mesh material looks (phase 14): base colour, metallic and roughness, an optional
@@ -538,6 +543,11 @@ impl Scene3d {
         meshes.extend(fixture_meshes);
         let lights = light::scene_lights(model);
 
+        let ceiled: BTreeSet<ArchId> = meshes.iter().filter(|m| probe::part_of(m) == "ceiling").map(|m| m.object).collect();
+        let in_room = |r: &cadcraft_doc::arch::Room| spaces::under(&ceiling::ceiling_input(model, r, &level_for(model, r.level), Vec::new()));
+        let under: Vec<_> = model.rooms.iter().filter(|r| ceiled.contains(&r.id)).map(|r| (r, in_room(r))).collect();
+        let spaces = spaces::of(model, under.iter().map(|(r, s)| (*r, s.as_slice())));
+
         meshes.retain(|m| !m.positions.is_empty() && mesh_is_finite(m));
 
         let bounds = match meshes.first() {
@@ -565,6 +575,7 @@ impl Scene3d {
             plants,
             lights,
             fixtures,
+            spaces,
             ..Default::default()
         }
     }

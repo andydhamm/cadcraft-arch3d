@@ -32,7 +32,7 @@ fn checker(n: u32) -> ImageRgba {
 }
 
 /// A horizontal 2 m square at height `z` with UVs in metres from its corner.
-fn plate(material: &str, object: u32, z: f32) -> Mesh {
+pub(super) fn plate(material: &str, object: u32, z: f32) -> Mesh {
     let mut m = Mesh::new(material, ArchId(object));
     for p in [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0f32]] {
         m.positions.push([p[0], p[1], z]);
@@ -52,31 +52,33 @@ fn scene(def: MaterialDef, images: &[(&str, ImageRgba)]) -> Scene3d {
 }
 
 /// The sun along `dir` alone, no sky.
-fn sunlit(dir: [f32; 3]) -> Lighting {
+pub(super) fn sunlit(dir: [f32; 3]) -> Lighting {
     let mut look = cadcraft_doc::arch::Look::default();
     look.sky.on = false;
     Lighting { sun: Some(Light { dir, ..Light::DEFAULT }), look, ..Lighting::default() }
 }
 
 /// Straight down on the plate: a pixel shows what is right under it.
-fn above(distance: f64) -> Camera {
+pub(super) fn above(distance: f64) -> Camera {
     Camera::Orbit(Orbit::at_origin(0.0, 89.9, distance, 45.0))
 }
 
-const SIZE: u32 = 48;
+pub(super) const SIZE: u32 = 48;
 
-struct Shot {
+pub(super) struct Shot {
     /// Mean radiance per pixel.
-    light: Vec<[f32; 3]>,
+    pub light: Vec<[f32; 3]>,
     /// First-hit albedo per pixel.
-    albedo: Vec<[f32; 3]>,
+    pub albedo: Vec<[f32; 3]>,
+    /// First-hit normal per pixel.
+    pub normal: Vec<[f32; 3]>,
     vp: [[f32; 4]; 4],
     stats: PathStats,
 }
 
 impl Shot {
     /// The pixel that shows world point `p`.
-    fn at(&self, p: [f32; 3]) -> usize {
+    pub fn at(&self, p: [f32; 3]) -> usize {
         let clip: Vec<f32> = (0..4).map(|r| (0..3).map(|c| self.vp[c][r] * p[c]).sum::<f32>() + self.vp[3][r]).collect();
         let x = ((clip[0] / clip[3] * 0.5 + 0.5) * SIZE as f32) as u32;
         let y = ((0.5 - clip[1] / clip[3] * 0.5) * SIZE as f32) as u32;
@@ -90,8 +92,11 @@ impl Shot {
 }
 
 fn shoot(gpu: &ComputeGpu, scene: &Scene3d, camera: Camera, lighting: &Lighting, spp: u32) -> Shot {
-    let opts = PathOptions { spp, bounces: 0, denoise: false, rt: gpu.ray_query, ..PathOptions::default() };
-    let mut t = PathTracer::new(gpu, scene, &camera, lighting, false, (SIZE, SIZE), &opts, None).unwrap();
+    shoot_with(gpu, scene, camera, lighting, &PathOptions { spp, bounces: 0, denoise: false, rt: gpu.ray_query, ..PathOptions::default() })
+}
+
+pub(super) fn shoot_with(gpu: &ComputeGpu, scene: &Scene3d, camera: Camera, lighting: &Lighting, opts: &PathOptions) -> Shot {
+    let mut t = PathTracer::new(gpu, scene, &camera, lighting, false, (SIZE, SIZE), opts, None).unwrap();
     loop {
         match t.step(gpu) {
             PathStatus::Running { .. } => {}
@@ -101,8 +106,9 @@ fn shoot(gpu: &ComputeGpu, scene: &Scene3d, camera: Camera, lighting: &Lighting,
     }
     let n = (SIZE * SIZE) as usize;
     let light = t.accum_snapshot(gpu).unwrap().iter().take(n).map(|p| [p[0] / p[3], p[1] / p[3], p[2] / p[3]]).collect();
-    let albedo = t.aov_snapshot(gpu).unwrap().chunks(2).map(|p| [p[0][0], p[0][1], p[0][2]]).collect();
-    Shot { light, albedo, vp: crate::camera::view_proj(&camera, 1.0), stats: t.stats() }
+    let guides = t.aov_snapshot(gpu).unwrap();
+    let guide = |k: usize| guides.chunks(2).map(|p| [p[k][0], p[k][1], p[k][2]]).collect();
+    Shot { light, albedo: guide(0), normal: guide(1), vp: crate::camera::view_proj(&camera, 1.0), stats: t.stats() }
 }
 
 fn textured(key: &str) -> MaterialDef {
@@ -248,7 +254,7 @@ fn rays_pass_through_the_holes_of_a_lattice() {
     for gpu in devices() {
         for cutout in [true, false] {
             let s = lattice(cutout);
-            let m = MappedScene::build(&gpu, &s, false, None, MapBudget::of(&gpu));
+            let m = MappedScene::build(&gpu, &s, false, None, MapBudget::of(&gpu), &Default::default()).unwrap();
             let frame = GpuFrame { tex: m.gpu.tex, ..Default::default() };
             // x = -0.9 is a stripe, x = -0.6 a hole.
             let down = |x: f32, limit: f32| GpuProbe { point: [x, 0.1, 2.0], _a: limit, normal: [0.0, 0.0, -1.0], ..Default::default() };
@@ -305,7 +311,7 @@ fn a_small_budget_shrinks_the_images_and_says_so() {
     // No layer left: the material keeps its mean, and the note counts it.
     let none = MapPlan::of(&s, names(), MapBudget { max_layers: 0, ..all });
     assert!(none.is_empty() && none.dropped == 1);
-    let mapped = MappedScene::build(&gpu, &s, false, None, MapBudget { max_layers: 0, ..all });
+    let mapped = MappedScene::build(&gpu, &s, false, None, MapBudget { max_layers: 0, ..all }, &Default::default()).unwrap();
     assert_eq!(mapped.gpu.tex, [0; 4]);
     assert!(mapped.note.is_some_and(|n| n.contains("mean")));
     let mean = crate::textures::mean_linear(&s.textures["t"]).unwrap();
@@ -369,4 +375,41 @@ fn a_sheer_lets_its_share_of_the_light_and_of_the_view_through() {
         }
         assert!(seen(Some(255), 1.0) < 0.05 * open);
     }
+}
+
+#[test]
+fn painted_ground_shows_its_picture_across_the_site_a_path_and_the_horizon() {
+    let (s, camera, points) = crate::material_maps_tests::pictured_ground();
+    for gpu in devices() {
+        let shot = shoot(&gpu, &s, camera, &sunlit([0.0, 0.0, 1.0]), 4);
+        for (p, c) in &points {
+            let got = shot.albedo[shot.at(*p)];
+            assert!(crate::material_maps_tests::same_hue(got, *c), "{p:?}: {got:?}, not {c:?}");
+        }
+    }
+}
+
+/// Seen from far, bumps too small to see make a surface rougher and not a mirror; a flat map changes nothing.
+#[test]
+fn bumps_too_far_to_see_roughen_the_surface() {
+    let Some(gpu) = crate::gputest::shared_compute() else { return };
+    let bumps = image(64, |x, y| if (x / 2 + y / 2) % 2 == 0 { [218, 128, 218, 255] } else { [37, 128, 218, 255] });
+    let metal = |normal: Option<&str>| MaterialDef {
+        base_color: [0.02, 0.02, 0.02, 1.0],
+        metallic: 1.0,
+        roughness: 0.3,
+        normal_texture: normal.map(String::from),
+        tile: [0.02, 0.02],
+        ..Default::default()
+    };
+    let images = || vec![("bumps:normal", bumps.clone()), ("flat:normal", image(64, |_, _| [128, 128, 255, 255]))];
+    let seen = |normal: Option<&str>| {
+        let s = scene(metal(normal), &images());
+        let shot = shoot(&gpu, &s, above(4.0), &sunlit([0.0, 0.0, 1.0]), 64);
+        shot.light[shot.at([0.0, 0.0, 0.0])][1]
+    };
+    let (none, flat, rough) = (seen(None), seen(Some("flat:normal")), seen(Some("bumps:normal")));
+    assert!((flat / none - 1.0).abs() < 0.02, "a flat map: {flat} for {none}");
+    assert!(rough < 0.5 * none, "bumps: {rough}, and {none} without them");
+    assert!(rough > 0.0);
 }

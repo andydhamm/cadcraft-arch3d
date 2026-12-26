@@ -14,6 +14,7 @@ use cadcraft_geom::Vec3;
 use cadcraft_render3d::adapter::AdapterChoice;
 use cadcraft_render3d::camera::{Camera, Orbit};
 use cadcraft_render3d::exposure::{ev100_scale, scale_ev100, tone_code, tone_name};
+use cadcraft_render3d::faults::{Watch, lost};
 use cadcraft_render3d::final_render::render_final_with;
 use cadcraft_render3d::light::Light;
 use cadcraft_render3d::lights::DEFAULT_EXPOSURE;
@@ -73,6 +74,26 @@ struct State {
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 
+/// The renderer, waited for. One whose last use ended in a panic, or whose device was lost, is gone:
+/// the next use makes another.
+fn renderer() -> std::sync::MutexGuard<'static, Option<State>> {
+    let mut guard = STATE.lock().unwrap_or_else(|poisoned| {
+        STATE.clear_poison();
+        let mut guard = poisoned.into_inner();
+        *guard = None;
+        guard
+    });
+    if guard.as_ref().is_some_and(|s| s.off.problem().is_some()) {
+        *guard = None;
+    }
+    if let Some(s) = guard.as_mut()
+        && s.compute.iter().flatten().any(|c| lost(&c.device).is_some())
+    {
+        (s.compute, s.rt_asked, s.cache, s.cache_saved) = (None, false, None, false);
+    }
+    guard
+}
+
 /// Install the renderer as the engine's render hook (idempotent: the first call wins). Every host
 /// that runs `render`, `render.ladder`, `sunstudy` or path-traced `illuminance` calls it at start:
 /// `cadcraft-cli run`, `cadcraft-cli mcp` and the desktop app.
@@ -85,7 +106,7 @@ pub fn install() {
 fn denoiser_info() -> Result<Value, String> {
     let mut info = cadcraft_render3d::tza::info();
     let (available, reason) = {
-        let mut guard = STATE.lock().map_err(|_| "renderer unavailable".to_string())?;
+        let mut guard = renderer();
         let state = ready(&mut guard, &cadcraft_engine::doc::Drawing::new_metric(), (64, 64), None)?;
         match compute_of(state, false)? {
             None => (false, "no compute shaders".to_string()),
@@ -103,7 +124,7 @@ fn denoiser_info() -> Result<Value, String> {
 }
 
 fn stats() -> RenderStats {
-    let Ok(guard) = STATE.lock() else { return RenderStats::default() };
+    let guard = renderer();
     let Some(s) = guard.as_ref() else { return RenderStats::default() };
     let mut r = RenderStats::default();
     r.shadow_maps_built = s.off.shadow_maps_built();
@@ -338,10 +359,27 @@ fn environment_cached(
     env
 }
 
+/// A still, or an error in words. Whatever the graphics card reports while it is made is the error: no
+/// picture stands for a scene that was not drawn.
 fn render_one(req: &RenderRequest) -> Result<Value, String> {
     let style = parse_style(&req.style).ok_or_else(|| format!("`{}` is not one of {}", req.style, STYLE_NAMES))?;
-    let mut guard = STATE.lock().map_err(|_| "renderer unavailable".to_string())?;
+    let mut guard = renderer();
     let state = ready(&mut guard, req.drawing, req.size, req.light_set.as_deref())?;
+    let device = state.off.device().clone();
+    let watch = Watch::on(&device);
+    let done = still(state, req, style);
+    let fault = watch.end().map(|f| f.explain(guard.as_ref().and_then(|s| s.scene.as_ref()).map(|(_, _, s)| s)));
+    match fault.or_else(|| lost(&device)) {
+        // What the renderer holds may be half made.
+        Some(why) => {
+            *guard = None;
+            Err(why)
+        }
+        None => done,
+    }
+}
+
+fn still(state: &mut State, req: &RenderRequest, style: Style) -> Result<Value, String> {
     let revision = req.drawing.arch_revision;
     let want_path = req.final_render && req.final_mode == FinalMode::Path;
     let compute = if want_path { compute_of(state, req.path.rt)? } else { None };
@@ -608,7 +646,7 @@ fn visible_samples(
 /// Path-traced illuminance at the request's probes: one probe's answer is the object, several
 /// are `{"probes": [...]}`.
 fn illuminance_one(req: &IlluminanceRequest) -> Result<Value, String> {
-    let mut guard = STATE.lock().map_err(|_| "renderer unavailable".to_string())?;
+    let mut guard = renderer();
     let state = ready(&mut guard, req.drawing, (64, 64), None)?;
     let Some(device) = compute_of(state, req.path.rt)? else {
         return Err("path-traced illuminance needs compute shaders on this GPU".into());
@@ -876,6 +914,24 @@ mod tests {
         // Start from a fresh renderer so the shadow-map counts begin at zero.
         *STATE.lock().unwrap_or_else(|e| e.into_inner()) = None;
         g
+    }
+
+    #[test]
+    fn a_panic_or_a_lost_card_does_not_end_rendering() {
+        let _g = reset();
+        let d = room();
+        let req = request(&d, None, None, false);
+        let Some(_) = render(&req) else { return };
+        let died = std::thread::spawn(|| {
+            let _held = STATE.lock();
+            panic!("a render that dies");
+        });
+        assert!(died.join().is_err() && STATE.is_poisoned());
+        assert_eq!(render(&req).map(|v| v["ok"].clone()), Some(json!(true)));
+
+        let device = renderer().as_ref().map(|s| s.off.device().clone()).unwrap();
+        device.destroy();
+        assert_eq!(render(&req).map(|v| v["ok"].clone()), Some(json!(true)));
     }
 
     #[test]

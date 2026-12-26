@@ -12,6 +12,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use crate::copies::{Copies, Copy, Place};
 use crate::{ArchId, Mesh, Scene3d};
 
 /// Faces meeting at more than this many degrees show their shared edge.
@@ -188,9 +189,33 @@ pub struct EdgeSet {
 
 /// Weld every mesh once and split its edges into the fixed feature edges and the smooth candidates for silhouettes.
 pub fn scene_edge_set(scene: &Scene3d, crease_deg: f64) -> EdgeSet {
+    edge_set(&scene.meshes, crease_deg)
+}
+
+/// The edges of a scene, those of its `copies` once: each set with the places its lines are drawn at. The
+/// first set is the scene's own; the others are the edges of one copy of a geometry, in scene space,
+/// with the moves from there to every copy of the same size (another size has other creases).
+pub fn shared_edge_sets(scene: &Scene3d, crease_deg: f64, copies: &Copies) -> Vec<(EdgeSet, Vec<Place>)> {
+    let own = scene.meshes.iter().enumerate().filter(|(i, _)| copies.of_mesh(*i).is_none()).map(|(_, m)| m);
+    let mut out = vec![(edge_set(own, crease_deg), vec![Place::IDENTITY])];
+    let mut sizes: Vec<(&Copy, Vec<Place>)> = Vec::new();
+    for copy in &copies.copies {
+        let alike = |first: &Copy| first.source == copy.source && first.place.same_size(&copy.place);
+        let known = sizes.iter_mut().find(|(first, _)| alike(first));
+        match known.and_then(|(first, places)| Some((places, first.place.inverse()?))) {
+            Some((places, back)) => places.push(copy.place.after(&back)),
+            None => sizes.push((copy, vec![Place::IDENTITY])),
+        }
+    }
+    let meshes = |c: &Copy| scene.meshes.get(c.meshes.clone()).unwrap_or(&[]);
+    out.extend(sizes.into_iter().map(|(first, places)| (edge_set(meshes(first), crease_deg), places)));
+    out
+}
+
+fn edge_set<'a>(meshes: impl IntoIterator<Item = &'a Mesh>, crease_deg: f64) -> EdgeSet {
     let cos = crease_deg.to_radians().cos();
     let mut set = EdgeSet::default();
-    for mesh in &scene.meshes {
+    for mesh in meshes {
         let w = weld(mesh);
         set.fixed.extend(welded_edges(&w, crease_deg, None, mesh.object));
         for ((i, j), ts) in edge_triangles(&w) {

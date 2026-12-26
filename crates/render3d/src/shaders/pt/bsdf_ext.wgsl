@@ -32,7 +32,8 @@
 // weight F / p_i, no eval or pdf.
 
 const EXT_SHEEN_MIN_ALPHA: f32 = 0.02;
-const EXT_SHEEN_E: array<f32, 30> = array<f32, 30>(
+// Tables are private variables, see spec_albedo.rs `spec_albedo_wgsl`.
+var<private> EXT_SHEEN_E: array<f32, 30> = array<f32, 30>(
     1.0, 0.39, 0.016, 0.0, 0.0,
     1.0, 0.50, 0.078, 0.002, 0.0,
     1.0, 0.52, 0.138, 0.009, 0.002,
@@ -40,8 +41,8 @@ const EXT_SHEEN_E: array<f32, 30> = array<f32, 30>(
     0.63, 0.46, 0.268, 0.114, 0.084,
     0.55, 0.43, 0.288, 0.168, 0.142,
 );
-const EXT_SHEEN_A: array<f32, 6> = array<f32, 6>(0.02, 0.05, 0.09, 0.25, 0.5, 1.0);
-const EXT_SHEEN_MU: array<f32, 5> = array<f32, 5>(0.05, 0.2, 0.5, 0.9, 1.0);
+var<private> EXT_SHEEN_A: array<f32, 6> = array<f32, 6>(0.02, 0.05, 0.09, 0.25, 0.5, 1.0);
+var<private> EXT_SHEEN_MU: array<f32, 5> = array<f32, 5>(0.05, 0.2, 0.5, 0.9, 1.0);
 
 // The tangent of a normal n rotated about n by rot radians: normalize(cross(z, n)), the X axis
 // when n is near +-Z.
@@ -61,25 +62,22 @@ fn ext_sheen_e(nov: f32, sheen_roughness: f32) -> f32 {
         return 1.0;
     }
     let a = clamp(sheen_roughness * sheen_roughness, EXT_SHEEN_MIN_ALPHA, 1.0);
-    var ta = EXT_SHEEN_A;
-    var tm = EXT_SHEEN_MU;
-    var tab = EXT_SHEEN_E;
     var ia = 0u;
     for (var i = 1u; i < 5u; i = i + 1u) {
-        if (a >= ta[i]) {
+        if (a >= EXT_SHEEN_A[i]) {
             ia = i;
         }
     }
     var im = 0u;
     for (var i = 1u; i < 4u; i = i + 1u) {
-        if (nov >= tm[i]) {
+        if (nov >= EXT_SHEEN_MU[i]) {
             im = i;
         }
     }
-    let fa = clamp((a - ta[ia]) / (ta[ia + 1u] - ta[ia]), 0.0, 1.0);
-    let fm = clamp((nov - tm[im]) / (tm[im + 1u] - tm[im]), 0.0, 1.0);
-    let r0 = mix(tab[ia * 5u + im], tab[ia * 5u + im + 1u], fm);
-    let r1 = mix(tab[(ia + 1u) * 5u + im], tab[(ia + 1u) * 5u + im + 1u], fm);
+    let fa = clamp((a - EXT_SHEEN_A[ia]) / (EXT_SHEEN_A[ia + 1u] - EXT_SHEEN_A[ia]), 0.0, 1.0);
+    let fm = clamp((nov - EXT_SHEEN_MU[im]) / (EXT_SHEEN_MU[im + 1u] - EXT_SHEEN_MU[im]), 0.0, 1.0);
+    let r0 = mix(EXT_SHEEN_E[ia * 5u + im], EXT_SHEEN_E[ia * 5u + im + 1u], fm);
+    let r1 = mix(EXT_SHEEN_E[(ia + 1u) * 5u + im], EXT_SHEEN_E[(ia + 1u) * 5u + im + 1u], fm);
     return min(mix(r0, r1, fa), 1.0);
 }
 

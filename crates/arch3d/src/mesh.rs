@@ -58,9 +58,11 @@ pub struct Mesh {
     pub object: ArchId,
     /// The level elevation this mesh belongs to; `f64::NAN` if unknown.
     pub level_elevation: f64,
+    /// What a placed symbol's mesh was made from, for [`crate::copies::Copies`].
+    pub copy_of: Option<crate::copies::CopyOf>,
 }
 
-/// Two meshes of an unknown level are on the same one.
+/// Two meshes of an unknown level are on the same one, and what a mesh was made from is no part of it.
 impl PartialEq for Mesh {
     fn eq(&self, o: &Mesh) -> bool {
         (&self.material, self.object, &self.indices) == (&o.material, o.object, &o.indices)
@@ -80,6 +82,7 @@ impl Mesh {
             material: material.to_string(),
             object,
             level_elevation: f64::NAN,
+            copy_of: None,
         }
     }
 

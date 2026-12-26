@@ -10,6 +10,7 @@ use cadcraft_doc::ArchId;
 use cadcraft_geom::Vec3;
 
 use crate::Scene3d;
+use crate::copies::{Copies, Copy, Place, Source, WORTH_SHARING, off_by};
 use crate::incremental::{ObjectKind, object_kind_of};
 use crate::probe::pick_part;
 
@@ -58,14 +59,37 @@ struct Node {
     right: u32,
 }
 
-/// A bounding-volume hierarchy over the triangles of a scene.
+/// A tree over triangles in one space.
 #[derive(Debug, Clone, Default)]
-pub struct Bvh {
-    /// Triangles in scene order (mesh index, then triangle index).
+struct Tree {
+    /// Triangles in order (mesh index, then triangle index).
     tris: Vec<Tri>,
     /// Permutation of `tris` indices; leaves cover contiguous slices.
     order: Vec<u32>,
     nodes: Vec<Node>,
+}
+
+/// A copy of a geometry whose tree is held once.
+#[derive(Debug, Clone)]
+struct PlacedTree {
+    /// Its place in [`Bvh::shared`].
+    tree: usize,
+    /// The map from the scene to the tree's space.
+    back: Place,
+    /// The mesh index of the tree's mesh 0.
+    first_mesh: u32,
+    /// Its box in the scene.
+    bounds: Node,
+}
+
+/// A bounding-volume hierarchy over the triangles of a scene. Geometry with many copies
+/// ([`crate::copies`]) has one tree, which every copy's rays are taken to; what such a ray strikes is
+/// where the scene's own corners are within [`off_by`].
+#[derive(Debug, Clone, Default)]
+pub struct Bvh {
+    own: Tree,
+    shared: Vec<Tree>,
+    copies: Vec<PlacedTree>,
     /// Part name, owning object and owner kind per mesh index.
     meshes: Vec<(&'static str, ArchId, ObjectKind)>,
 }
@@ -109,41 +133,189 @@ pub fn build(scene: &Scene3d) -> Bvh {
 impl Bvh {
     /// Build the tree for `scene`.
     pub fn build(scene: &Scene3d) -> Bvh {
-        let mut bvh = Bvh::default();
-        for (mi, mesh) in scene.meshes.iter().enumerate() {
-            bvh.meshes.push((pick_part(mesh), mesh.object, object_kind_of(mesh)));
-            let Ok(mesh_id) = u32::try_from(mi) else { continue };
-            for g in mesh.indices.chunks_exact(3) {
-                let at = |k: usize| g.get(k).and_then(|&i| corner(mesh.positions.get(i as usize)));
-                if let (Some(a), Some(b), Some(c)) = (at(0), at(1), at(2)) {
-                    bvh.tris.push(Tri { a, b, c, mesh: mesh_id });
+        Bvh::sharing(scene, WORTH_SHARING)
+    }
+
+    /// [`Bvh::build`] with one tree for the copies of a geometry when that saves `worth` triangles.
+    pub fn sharing(scene: &Scene3d, worth: usize) -> Bvh {
+        let found = Copies::of(scene, worth);
+        let meshes = scene.meshes.iter().map(|m| (pick_part(m), m.object, object_kind_of(m))).collect();
+        let own = scene.meshes.iter().enumerate().filter(|(i, _)| found.of_mesh(*i).is_none());
+        let own = Tree::over(own.filter_map(|(i, m)| Some((u32::try_from(i).ok()?, &m.positions[..], &m.indices[..]))));
+        let tree = |s: &Source| Tree::over((0u32..).zip(&s.parts).map(|(i, p)| (i, &p.positions[..], &p.indices[..])));
+        let shared = found.sources.iter().map(tree).collect();
+        let placed = |c: &Copy| {
+            let corners = scene.meshes.get(c.meshes.clone())?.iter().flat_map(|m| &m.positions);
+            let (mut min, mut max) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+            for p in corners {
+                for k in 0..3 {
+                    (min[k], max[k]) = (min[k].min(f64::from(p[k])), max[k].max(f64::from(p[k])));
                 }
             }
-        }
-        // Triangle indices must fit u32.
-        if bvh.tris.is_empty() || u32::try_from(bvh.tris.len()).is_err() {
-            bvh.tris.clear();
-            return bvh;
-        }
-        bvh.order = (0..bvh.tris.len() as u32).collect();
-        let n = bvh.order.len();
-        bvh.split(0, n, 0);
-        bvh
+            let pad = off_by(min.iter().chain(&max).fold(0.0, |m, v| v.abs().max(m)));
+            let bounds = Node { min: min.map(|v| v - pad), max: max.map(|v| v + pad), start: 0, count: 0, left: 0, right: 0 };
+            Some(PlacedTree { tree: c.source, back: c.place.inverse()?, first_mesh: u32::try_from(c.meshes.start).ok()?, bounds })
+        };
+        Bvh { own, shared, copies: found.copies.iter().filter_map(placed).collect(), meshes }
     }
 
     /// Whether the tree holds no triangles.
     pub fn is_empty(&self) -> bool {
-        self.tris.is_empty()
+        self.triangle_count() == 0
     }
 
-    /// Number of triangles indexed.
+    /// Number of triangles indexed, those of every copy counted.
     pub fn triangle_count(&self) -> usize {
-        self.tris.len()
+        self.own.tris.len() + self.copies.iter().filter_map(|c| self.shared.get(c.tree)).map(|t| t.tris.len()).sum::<usize>()
     }
 
     /// Number of tree nodes.
     pub fn node_count(&self) -> usize {
-        self.nodes.len()
+        self.own.nodes.len() + self.shared.iter().map(|t| t.nodes.len()).sum::<usize>()
+    }
+
+    /// Tell `strike` of every triangle the ray `o + t * d` (unit `d`) meets up to `limit`: the distance,
+    /// the mesh, and the triangle's number, which rises within a mesh. It returns the limit from there on.
+    fn strikes(&self, o: Vec3, d: Vec3, limit: f64, mut strike: impl FnMut(f64, u32, u32) -> f64) {
+        let mut limit = self.own.strikes(o, d, limit, &mut strike);
+        for c in &self.copies {
+            let Some(tree) = self.shared.get(c.tree).filter(|_| box_hit(&c.bounds, o, d, limit)) else { continue };
+            // The direction keeps the length the map gives it, so a distance is the scene's.
+            let (p, v) = (c.back.point([o.x, o.y, o.z]), c.back.vector([d.x, d.y, d.z]));
+            let mut own = |t: f64, mesh: u32, tri: u32| strike(t, c.first_mesh.saturating_add(mesh), tri);
+            limit = tree.strikes(Vec3::new(p[0], p[1], p[2]), Vec3::new(v[0], v[1], v[2]), limit, &mut own);
+        }
+    }
+
+    /// Nearest hit of the ray `origin + t * dir` with `0 < t <= max_t`.
+    ///
+    /// `dir` is normalised internally; a zero or non-finite direction, a
+    /// non-finite origin, or a non-finite / non-positive `max_t` gives `None`.
+    pub fn ray(&self, origin: Vec3, dir: Vec3, max_t: f64) -> Option<PickHit> {
+        if self.is_empty() || !origin.is_finite() || !dir.is_finite() || !max_t.is_finite() || max_t <= 0.0 {
+            return None;
+        }
+        let len = dir.len();
+        if !(len > 0.0) || !len.is_finite() {
+            return None;
+        }
+        let d = dir * (1.0 / len);
+        if !d.is_finite() {
+            return None;
+        }
+        let mut best_t = max_t;
+        let mut best: Option<(u32, u32, f64)> = None; // (mesh, triangle, t)
+        let part = |mesh: u32| self.meshes.get(mesh as usize).map_or(0, |(part, _, _)| pick_priority(part));
+        self.strikes(origin, d, max_t, |t, mesh, tri| {
+            let better = match best {
+                None => t <= best_t,
+                Some((bmesh, btri, bt)) => t < bt || (t == bt && (part(mesh), mesh, tri) < (part(bmesh), bmesh, btri)),
+            };
+            if better {
+                best_t = t;
+                best = Some((mesh, tri, t));
+            }
+            best_t
+        });
+        let (mesh, _, t) = best?;
+        let (part, object, owner) = *self.meshes.get(mesh as usize)?;
+        Some(PickHit { object, part, owner, distance: t, point: origin + d * t })
+    }
+
+    /// Every strike the ray makes, in increasing distance (then mesh) order. The far end is
+    /// `f64::MAX`, which is what [`Scene3d::pick_filtered`] needs to walk through all hits.
+    /// An empty scene or a zero / non-finite direction yields an empty list.
+    pub fn rays_all(&self, origin: Vec3, dir: Vec3) -> Vec<PickHit> {
+        if self.is_empty() || !origin.is_finite() || !dir.is_finite() {
+            return Vec::new();
+        }
+        let len = dir.len();
+        if !(len > 0.0) || !len.is_finite() {
+            return Vec::new();
+        }
+        let d = dir * (1.0 / len);
+        if !d.is_finite() {
+            return Vec::new();
+        }
+        let max_t = f64::MAX;
+        let mut hits: Vec<(f64, u32, PickHit)> = Vec::new();
+        self.strikes(origin, d, max_t, |t, mesh, _| {
+            if let Some((part, object, owner)) = self.meshes.get(mesh as usize) {
+                hits.push((t, mesh, PickHit { object: *object, part, owner: *owner, distance: t, point: origin + d * t }));
+            }
+            max_t
+        });
+        hits.sort_by(|a, b| {
+            let (t0, _, ha) = a;
+            let (t1, _, hb) = b;
+            let d = (t0 - t1).abs();
+            if d > PICK_DISTANCE_EPS {
+                return t0.partial_cmp(t1).unwrap_or(std::cmp::Ordering::Equal);
+            }
+            let p = pick_priority(ha.part);
+            let q = pick_priority(hb.part);
+            p.cmp(&q).then_with(|| a.1.cmp(&b.1)).then_with(|| ha.part.cmp(hb.part))
+        });
+        hits.into_iter().map(|(_, _, h)| h).collect()
+    }
+
+    /// The distance of the nearest strike at least `t_min` out along the ray — the hit
+    /// [`Scene3d::pick_filtered`] advances past when no accepted hit exists.
+    pub fn nearest_rejected(&self, origin: Vec3, dir: Vec3, t_min: f64) -> Option<f64> {
+        self.rays_all(origin, dir)
+            .iter()
+            .filter(|h| h.distance >= t_min)
+            .min_by(|a, b| a.distance.partial_cmp(&b.distance).unwrap_or(std::cmp::Ordering::Equal))
+            .map(|h| h.distance)
+    }
+}
+
+impl Tree {
+    /// The tree over meshes given by number, corners and indices.
+    fn over<'a>(meshes: impl Iterator<Item = (u32, &'a [[f32; 3]], &'a [u32])>) -> Tree {
+        let mut tree = Tree::default();
+        for (mesh, positions, indices) in meshes {
+            for g in indices.chunks_exact(3) {
+                let at = |k: usize| g.get(k).and_then(|&i| corner(positions.get(i as usize)));
+                if let (Some(a), Some(b), Some(c)) = (at(0), at(1), at(2)) {
+                    tree.tris.push(Tri { a, b, c, mesh });
+                }
+            }
+        }
+        // Triangle indices must fit u32.
+        if tree.tris.is_empty() || u32::try_from(tree.tris.len()).is_err() {
+            tree.tris.clear();
+            return tree;
+        }
+        tree.order = (0..tree.tris.len() as u32).collect();
+        let n = tree.order.len();
+        tree.split(0, n, 0);
+        tree
+    }
+
+    /// As [`Bvh::strikes`]; the limit it ends with.
+    fn strikes(&self, o: Vec3, d: Vec3, mut limit: f64, strike: &mut impl FnMut(f64, u32, u32) -> f64) -> f64 {
+        let mut stack: Vec<u32> = if self.nodes.is_empty() { Vec::new() } else { vec![0] };
+        while let Some(ni) = stack.pop() {
+            let Some(node) = self.nodes.get(ni as usize) else { continue };
+            if !box_hit(node, o, d, limit) {
+                continue;
+            }
+            if node.count == 0 {
+                // Push right first so the left child is visited first.
+                stack.push(node.right);
+                stack.push(node.left);
+                continue;
+            }
+            for slot in node.start..node.start.saturating_add(node.count) {
+                let Some(&ti) = self.order.get(slot as usize) else { continue };
+                let Some(tri) = self.tris.get(ti as usize) else { continue };
+                if let Some(t) = tri_hit(tri, o, d) {
+                    limit = strike(t, tri.mesh, ti);
+                }
+            }
+        }
+        limit
     }
 
     fn centroid(&self, idx: u32) -> Vec3 {
@@ -200,125 +372,6 @@ impl Bvh {
         node.left = left;
         node.right = right;
         Some(id)
-    }
-
-    /// Nearest hit of the ray `origin + t * dir` with `0 < t <= max_t`.
-    ///
-    /// `dir` is normalised internally; a zero or non-finite direction, a
-    /// non-finite origin, or a non-finite / non-positive `max_t` gives `None`.
-    pub fn ray(&self, origin: Vec3, dir: Vec3, max_t: f64) -> Option<PickHit> {
-        if self.nodes.is_empty() || !origin.is_finite() || !dir.is_finite() || !max_t.is_finite() || max_t <= 0.0 {
-            return None;
-        }
-        let len = dir.len();
-        if !(len > 0.0) || !len.is_finite() {
-            return None;
-        }
-        let d = dir * (1.0 / len);
-        if !d.is_finite() {
-            return None;
-        }
-        let mut best_t = max_t;
-        let mut best: Option<(u32, f64)> = None; // (original tri index, t)
-        let mut stack: Vec<u32> = vec![0];
-        while let Some(ni) = stack.pop() {
-            let Some(node) = self.nodes.get(ni as usize) else { continue };
-            if !box_hit(node, origin, d, best_t) {
-                continue;
-            }
-            if node.count == 0 {
-                // Push right first so the left child is visited first.
-                stack.push(node.right);
-                stack.push(node.left);
-                continue;
-            }
-            for slot in node.start..node.start.saturating_add(node.count) {
-                let Some(&ti) = self.order.get(slot as usize) else { continue };
-                let Some(tri) = self.tris.get(ti as usize) else { continue };
-                if let Some(t) = tri_hit(tri, origin, d) {
-                    let (part, _, _) = *self.meshes.get(tri.mesh as usize)?;
-                    let better = match best {
-                        None => t <= best_t,
-                        Some((bi, bt)) => {
-                            let (bpart, _, _) = *self.meshes.get(self.tris.get(bi as usize)?.mesh as usize)?;
-                            let pr = pick_priority(part);
-                            let br = pick_priority(bpart);
-                            t < bt || (t == bt && (pr < br || (pr == br && ti < bi)))
-                        }
-                    };
-                    if better {
-                        best_t = t;
-                        best = Some((ti, t));
-                    }
-                }
-            }
-        }
-        let (ti, t) = best?;
-        let tri = self.tris.get(ti as usize)?;
-        let (part, object, owner) = *self.meshes.get(tri.mesh as usize)?;
-        Some(PickHit { object, part, owner, distance: t, point: origin + d * t })
-    }
-
-    /// Every strike the ray makes, in increasing distance (then mesh) order. The far end is
-    /// `f64::MAX`, which is what [`Scene3d::pick_filtered`] needs to walk through all hits.
-    /// An empty scene or a zero / non-finite direction yields an empty list.
-    pub fn rays_all(&self, origin: Vec3, dir: Vec3) -> Vec<PickHit> {
-        if self.nodes.is_empty() || !origin.is_finite() || !dir.is_finite() {
-            return Vec::new();
-        }
-        let len = dir.len();
-        if !(len > 0.0) || !len.is_finite() {
-            return Vec::new();
-        }
-        let d = dir * (1.0 / len);
-        if !d.is_finite() {
-            return Vec::new();
-        }
-        let max_t = f64::MAX;
-        let mut hits: Vec<(f64, u32, PickHit)> = Vec::new();
-        let mut stack: Vec<u32> = vec![0];
-        while let Some(ni) = stack.pop() {
-            let Some(node) = self.nodes.get(ni as usize) else { continue };
-            if !box_hit(node, origin, d, max_t) {
-                continue;
-            }
-            if node.count == 0 {
-                // Push right first so the left child is visited first.
-                stack.push(node.right);
-                stack.push(node.left);
-                continue;
-            }
-            for slot in node.start..node.start.saturating_add(node.count) {
-                let Some(&ti) = self.order.get(slot as usize) else { continue };
-                let Some(tri) = self.tris.get(ti as usize) else { continue };
-                if let Some(t) = tri_hit(tri, origin, d) {
-                    let Some((part, object, owner)) = self.meshes.get(tri.mesh as usize) else { continue };
-                    hits.push((t, tri.mesh, PickHit { object: *object, part, owner: *owner, distance: t, point: origin + d * t }));
-                }
-            }
-        }
-        hits.sort_by(|a, b| {
-            let (t0, _, ha) = a;
-            let (t1, _, hb) = b;
-            let d = (t0 - t1).abs();
-            if d > PICK_DISTANCE_EPS {
-                return t0.partial_cmp(t1).unwrap_or(std::cmp::Ordering::Equal);
-            }
-            let p = pick_priority(ha.part);
-            let q = pick_priority(hb.part);
-            p.cmp(&q).then_with(|| a.1.cmp(&b.1)).then_with(|| ha.part.cmp(hb.part))
-        });
-        hits.into_iter().map(|(_, _, h)| h).collect()
-    }
-
-    /// The distance of the nearest strike at least `t_min` out along the ray — the hit
-    /// [`Scene3d::pick_filtered`] advances past when no accepted hit exists.
-    pub fn nearest_rejected(&self, origin: Vec3, dir: Vec3, t_min: f64) -> Option<f64> {
-        self.rays_all(origin, dir)
-            .iter()
-            .filter(|h| h.distance >= t_min)
-            .min_by(|a, b| a.distance.partial_cmp(&b.distance).unwrap_or(std::cmp::Ordering::Equal))
-            .map(|h| h.distance)
     }
 }
 
@@ -542,7 +595,7 @@ mod tests {
         }
         let bvh = Bvh::build(&Scene3d { meshes: vec![mesh], ..Default::default() });
         assert_eq!(bvh.triangle_count(), 28_800);
-        let longest = bvh.nodes.iter().map(|n| n.count as usize).max().unwrap_or(0);
+        let longest = bvh.own.nodes.iter().map(|n| n.count as usize).max().unwrap_or(0);
         assert!(longest <= LEAF_SIZE, "a leaf holds {longest} triangles");
         let hit = bvh.ray(Vec3::new(119.3, 119.6, 5.0), Vec3::new(0.0, 0.0, -1.0), 100.0);
         assert!(hit.is_some_and(|h| (h.distance - 5.0).abs() < 1e-9));
@@ -565,5 +618,49 @@ mod tests {
         let hits = bvh.rays_all(Vec3::new(0.5, 0.5, 2.0), Vec3::new(0.0, 0.0, -1.0));
         assert_eq!(hits.len(), 2);
         assert!(hits[0].distance < hits[1].distance);
+    }
+
+    #[test]
+    fn shared_copies_are_picked_as_their_own_triangles_are() {
+        use cadcraft_doc::arch::{Furnishing, SymbolMesh, SymbolPart};
+        let mut part = SymbolPart { name: "p".into(), ..Default::default() };
+        for k in 0..30u32 {
+            let (s, c) = (f64::from(k) * 2.4).sin_cos();
+            let at = |r: f64, z: f64| [(r * c) as f32, (r * s) as f32, z as f32];
+            part.positions.extend([at(0.1, 0.05 * f64::from(k)), at(0.6, 0.05 * f64::from(k)), at(0.4, 0.05 * f64::from(k) + 0.3)]);
+            part.normals.extend([[0.0, 0.0, 1.0]; 3]);
+            part.indices.extend([3 * k, 3 * k + 1, 3 * k + 2]);
+        }
+        let mut m = cadcraft_doc::ArchModel::default();
+        m.symbols.insert("s".into(), SymbolMesh { parts: vec![part.clone(), part], ..Default::default() });
+        for k in 0..6u32 {
+            let at = [f64::from(k) * 0.9, f64::from(k % 2)];
+            let (rotation, mirrored) = (f64::from(k) * 50.0, k % 3 == 0);
+            m.furnishings.push(Furnishing { id: ArchId(k), symbol: "s".into(), at, rotation, mirrored, size: [1.0, 1.2, 1.7], ..Default::default() });
+        }
+        let scene = Scene3d::build(&m);
+        let (own, shared) = (Bvh::build(&scene), Bvh::sharing(&scene, 1));
+        assert_eq!((own.copies.len(), shared.copies.len()), (0, 6));
+        assert_eq!(own.triangle_count(), shared.triangle_count());
+        assert!(shared.node_count() * 4 < own.node_count());
+        let (mut struck, mut rims) = (0, 0);
+        for k in 0..600u32 {
+            let from = Vec3::new(f64::from(k % 30) * 0.2 - 0.5, -4.0, 0.1037 + f64::from(k / 30) * 0.0897);
+            let dir = Vec3::new(f64::from(k % 7) * 0.02 - 0.06, 1.0, 0.0);
+            let (a, b) = (own.rays_all(from, dir), shared.rays_all(from, dir));
+            // A ray along a triangle's very rim may pass it on one side in one space and on the other in the other.
+            if a.len() != b.len() {
+                rims += 1;
+                continue;
+            }
+            for (p, q) in a.iter().zip(&b) {
+                assert_eq!((p.object, p.part, p.owner), (q.object, q.part, q.owner));
+                assert!((p.distance - q.distance).abs() < 1e-4, "{} {}", p.distance, q.distance);
+            }
+            let (p, q) = (own.ray(from, dir, 100.0), shared.ray(from, dir, 100.0));
+            assert_eq!(p.map(|h| h.object), q.map(|h| h.object), "ray {k}");
+            struck += usize::from(p.is_some());
+        }
+        assert!(struck > 100 && rims <= 3, "{struck} {rims}");
     }
 }

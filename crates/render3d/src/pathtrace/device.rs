@@ -32,6 +32,8 @@ pub struct ComputeGpu {
     /// binary dispatches the same few entries hundreds of times; building one for each call made
     /// the software adapter spend about 45 s a call (2026-11-24: the crate's tests ran over an hour).
     pub(crate) entry_pipelines: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, wgpu::ComputePipeline>>>,
+    /// The kernel's pipelines for scenes with copies, by entry point (`PtPipelines::for_copies`).
+    pub(crate) copies_pipelines: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, wgpu::ComputePipeline>>>,
     /// The ray-query kernel's pipelines, built on first use and shared by every clone
     /// (`RqPtPipelines::shared`); as `pipelines`, for a device with ray queries.
     pub(crate) rq_pipelines: std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<super::shaders::RqPtPipelines>>>>,
@@ -51,6 +53,7 @@ impl ComputeGpu {
             adapter_key,
             pipelines: Default::default(),
             entry_pipelines: Default::default(),
+            copies_pipelines: Default::default(),
             rq_pipelines: Default::default(),
             rq_entry_pipelines: Default::default(),
         }
@@ -151,6 +154,8 @@ pub async fn request_compute_with(instance: &wgpu::Instance, choice: AdapterChoi
         }
     })?;
     drop(turn);
+    #[cfg(not(target_arch = "wasm32"))]
+    crate::faults::watch_loss(&device);
     let a = adapter.get_info();
     let adapter_key =
         format!("{:04x}-{:04x}-{}-{}-app{}", a.vendor, a.device, key_part(&a.driver), key_part(&a.driver_info), key_part(env!("CARGO_PKG_VERSION")));
@@ -175,7 +180,10 @@ static SHARED_COMPUTE: std::sync::Mutex<Vec<((AdapterChoice, bool), ComputeGpu)>
 
 #[cfg(not(target_arch = "wasm32"))]
 fn shared_compute(choice: AdapterChoice, ray_query: bool) -> Option<ComputeGpu> {
-    SHARED_COMPUTE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().find(|(k, _)| *k == (choice, ray_query)).map(|(_, g)| g.clone())
+    let mut shared = SHARED_COMPUTE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    // As `adapter::shared_device`: a lost device is not handed out again.
+    shared.retain(|(_, g)| crate::faults::lost(&g.device).is_none());
+    shared.iter().find(|(k, _)| *k == (choice, ray_query)).map(|(_, g)| g.clone())
 }
 
 #[cfg(test)]

@@ -31,6 +31,8 @@ pub mod denoise;
 pub mod device;
 mod edge_table;
 pub mod env;
+#[cfg(test)]
+mod glass_tests;
 pub mod learned;
 mod lens;
 pub mod maps;
@@ -148,6 +150,8 @@ pub struct PathOptions {
     pub roughness_guide: bool,
     /// Keep the linear image in [`PathStats::linear`] at this stage.
     pub keep_linear: Option<LinearStage>,
+    /// The triangles sharing the geometry of copies must save (`arch3d::copies::Copies::of`).
+    pub worth_sharing: usize,
 }
 
 /// Which linear image [`PathOptions::keep_linear`] keeps.
@@ -207,6 +211,7 @@ impl Default for PathOptions {
             denoise_model: cadcraft_doc::arch::DenoiseModel::Auto,
             roughness_guide: false,
             keep_linear: None,
+            worth_sharing: cadcraft_arch3d::copies::WORTH_SHARING,
         }
     }
 }

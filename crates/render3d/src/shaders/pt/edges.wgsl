@@ -1,10 +1,11 @@
 // Path tracer (phase 22): edge rounding. pt_round_edge bends the shading normal near an edge of
-// triangle `tri` at world point p toward the neighbouring face, so a sharp edge catches a highlight.
+// triangle `tri` (the one being shaded) at world point p toward the neighbouring face, so a sharp edge catches a highlight.
 // Called in path_radiance right after pt_shading_normal.
 
 fn oct_decode_dir(word: u32) -> vec3<f32> {
-    let x = f32(i32(word & 0x7fffu)) / 32767.0;
-    let y = f32(i32((word >> 15u) & 0x7fffu)) / 32767.0;
+    // edge_table.rs `oct_encode_dir`: 15 bits a coordinate, 16383 is 0.
+    let x = f32(word & 0x7fffu) / 16383.0 - 1.0;
+    let y = f32((word >> 15u) & 0x7fffu) / 16383.0 - 1.0;
     var nx = x;
     var ny = y;
     var nz = 1.0 - abs(nx) - abs(ny);
@@ -26,7 +27,7 @@ fn pt_round_edge(tri: u32, n: vec3<f32>, p: vec3<f32>) -> vec3<f32> {
     if ((frame.photo.x & PHOTO_EDGES) == 0u) {
         return n;
     }
-    let t = tris[tri];
+    let t = shaded_tri(tri);
     var radius = frame.photo_f.x;
     if (radius < 0.0) {
         radius = materials[t.material].edge_radius;
@@ -39,6 +40,11 @@ fn pt_round_edge(tri: u32, n: vec3<f32>, p: vec3<f32>) -> vec3<f32> {
     for (var e = 0u; e < 3u; e = e + 1u) {
         let entry = bitcast<u32>(ies[frame.photo.y + tri * 3u + e]);
         if ((entry & 0x80000000u) == 0u) {
+            continue;
+        }
+        let n_nei = copy_normal(pt_copy, oct_decode_dir(entry & 0x7fffffffu));
+        // Which joints are creases (20 degrees) is asked where a copy stands: a stretched one has angles of its own.
+        if (HAS_COPIES && pt_copy != 0u && abs(dot(t.n, n_nei)) >= 0.9396926) {
             continue;
         }
         var a = t.v0;
@@ -63,7 +69,6 @@ fn pt_round_edge(tri: u32, n: vec3<f32>, p: vec3<f32>) -> vec3<f32> {
         let t0 = clamp(d / radius, 0.0, 1.0);
         let edge_t = smoothstep(0.0, 1.0, t0);
         let n_face = n;
-        let n_nei = oct_decode_dir(entry & 0x7fffffffu);
         let bis = normalize(n_face + n_nei);
         let bent = normalize(mix(bis, n_face, edge_t));
         let w = 1.0 - edge_t;

@@ -1,6 +1,7 @@
 // Path tracer: BVH traversal. Must find what GpuScene::trace_cpu finds.
 
-struct Hit { t: f32, tri: u32, u: f32, v: f32 };
+// `copy` is the copy the triangle belongs to (copies.wgsl), 0 for the scene's own.
+struct Hit { t: f32, tri: u32, u: f32, v: f32, copy: u32 };
 
 fn cross(a: vec3<f32>, b: vec3<f32>) -> vec3<f32> {
     return vec3<f32>(
@@ -68,28 +69,38 @@ fn scene_is_empty() -> bool {
 }
 
 // The nearest triangle hit by o + t·d (unit d) with PT_EPS < t < t_max; t = -1 for a miss.
-// Ties by the lower triangle index. Barycentrics u, v of the hit.
+// Ties by the lower triangle index. Barycentrics u, v of the hit. In a copy the ray is taken to the
+// geometry's space, its direction as long as the map makes it, so a distance is the same in both.
 fn trace(o: vec3<f32>, d: vec3<f32>, t_max: f32) -> Hit {
     var h: Hit;
     h.t = -1.0;
     h.tri = 0u;
     h.u = 0.0;
     h.v = 0.0;
+    h.copy = 0u;
     if (scene_is_empty()) {
         return h;
     }
     if (all(d == vec3<f32>(0.0))) {
         return h;
     }
-    let inv = vec3<f32>(1.0 / d.x, 1.0 / d.y, 1.0 / d.z);
+    let inv_scene = vec3<f32>(1.0 / d.x, 1.0 / d.y, 1.0 / d.z);
+    // The ray in the space of the subtree being walked, that subtree's copy and the height of the
+    // stack below which the scene's own tree goes on.
+    var ro = o;
+    var rd = d;
+    var inv = inv_scene;
+    var copy = 0u;
+    var floor_of_copy = 0u;
     var best_t = t_max;
     var best_tri = 0u;
     var best_u = 0.0;
     var best_v = 0.0;
+    var best_copy = 0u;
     var have_best = false;
     var stack: array<u32, STACK_SIZE>;
     var stack_t: array<f32, STACK_SIZE>;
-    let root = box_entry(nodes[0], o, d, inv, t_max);
+    let root = box_entry(nodes[0], ro, rd, inv, t_max);
     if (root < 0.0) {
         return h;
     }
@@ -97,6 +108,12 @@ fn trace(o: vec3<f32>, d: vec3<f32>, t_max: f32) -> Hit {
     stack_t[0] = root;
     var top = 1u;
     while (top > 0u) {
+        if (HAS_COPIES && copy != 0u && top == floor_of_copy) {
+            copy = 0u;
+            ro = o;
+            rd = d;
+            inv = inv_scene;
+        }
         top = top - 1u;
         let index = stack[top];
         let entry = stack_t[top];
@@ -104,27 +121,43 @@ fn trace(o: vec3<f32>, d: vec3<f32>, t_max: f32) -> Hit {
             continue;
         }
         let node = nodes[index];
+        if (HAS_COPIES && node.count == COPY) {
+            copy = node.left_or_first;
+            floor_of_copy = top;
+            let c = copy_of(copy);
+            ro = mapped(c.back_x, c.back_y, c.back_z, vec4<f32>(o, 1.0));
+            rd = mapped(c.back_x, c.back_y, c.back_z, vec4<f32>(d, 0.0));
+            inv = vec3<f32>(1.0 / rd.x, 1.0 / rd.y, 1.0 / rd.z);
+            let inside = box_entry(nodes[c.root], ro, rd, inv, best_t);
+            if (inside >= 0.0) {
+                stack[top] = c.root;
+                stack_t[top] = inside;
+                top = top + 1u;
+            }
+            continue;
+        }
         if (node.count > 0u) {
             let first = node.left_or_first;
             let end = min(node.left_or_first + node.count, arrayLength(&tris));
             for (var i = first; i < end; i = i + 1u) {
-                let hit = tri_hit(tris[i], o, d);
+                let hit = tri_hit(tris[i], ro, rd);
                 let t = hit.x;
                 // best_t starts at t_max, so a hit at or past t_max is never taken (as trace_cpu).
-                if (t > PT_EPS && (t < best_t || (have_best && abs(t - best_t) <= 1.0e-5 && i < best_tri)) && !hit_clipped(o + d * t) && !cut_out(i, hit.y, hit.z)) {
+                if (t > PT_EPS && (t < best_t || (have_best && abs(t - best_t) <= 1.0e-5 && i < best_tri)) && !hit_clipped(o + d * t) && !cut_out(i, copy, hit.y, hit.z)) {
                     best_t = t;
                     best_tri = i;
                     best_u = hit.y;
                     best_v = hit.z;
+                    best_copy = copy;
                     have_best = true;
                 }
             }
             continue;
         }
         let left_index = index + 1u;
-        let left_entry = box_entry(nodes[left_index], o, d, inv, best_t);
+        let left_entry = box_entry(nodes[left_index], ro, rd, inv, best_t);
         let right_index = node.left_or_first;
-        let right_entry = box_entry(nodes[right_index], o, d, inv, best_t);
+        let right_entry = box_entry(nodes[right_index], ro, rd, inv, best_t);
         if (left_entry >= 0.0 && right_entry >= 0.0) {
             if (left_entry <= right_entry) {
                 stack[top] = right_index;
@@ -158,12 +191,15 @@ fn trace(o: vec3<f32>, d: vec3<f32>, t_max: f32) -> Hit {
     h.tri = best_tri;
     h.u = best_u;
     h.v = best_v;
+    h.copy = best_copy;
     return h;
 }
 
-// What reaches o + t_max·d from o: 0 behind an opaque triangle, the glass tint
-// (albedo · transmission) and Fresnel transmittance at both faces, once per pane (on entering it),
-// 1 when clear. MAT_NO_SHADOW triangles (fixture housings) are skipped.
+// The faces a shadow ray passes: 32 panes, more than folded doors have.
+const VISIBILITY_HITS: u32 = 64u;
+
+// What reaches o + t_max·d from o: 0 behind an opaque triangle, `glass_face` of every glass face
+// passed, 1 when clear, and 0 where nothing is found in VISIBILITY_HITS faces. MAT_NO_SHADOW triangles (fixture housings) are skipped.
 fn visibility(o: vec3<f32>, d: vec3<f32>, t_max: f32) -> vec3<f32> {
     if (scene_is_empty()) {
         return vec3<f32>(1.0);
@@ -172,26 +208,19 @@ fn visibility(o: vec3<f32>, d: vec3<f32>, t_max: f32) -> vec3<f32> {
     var total = 0.0;
     var origin = o;
     var hits = 0u;
-    var glass_hits = 0u;
-    while (total < t_max && hits < 16u) {
+    while (total < t_max) {
+        if (hits == VISIBILITY_HITS) {
+            return vec3<f32>(0.0);
+        }
         let hit = trace(origin, d, t_max - total);
         if (hit.t < 0.0) {
             break;
         }
-        let tri = tris[hit.tri];
-        if ((tri.flags & MAT_NO_SHADOW) == 0u) {
-            if ((tri.flags & MAT_GLASS) != 0u) {
-                glass_hits = glass_hits + 1u;
-                if (glass_hits % 2u == 1u) {
-                    let material = materials[tri.material];
-                    let tint = material.albedo * material.transmission;
-                    let ior = material.ior;
-                    let f0 = ((ior - 1.0) / (ior + 1.0)) * ((ior - 1.0) / (ior + 1.0));
-                    let cos_i = abs(dot(d, tri.n));
-                    let f = f0 + (1.0 - f0) * pow(1.0 - cos_i, 5.0);
-                    let fresnel = (1.0 - f) * (1.0 - f);
-                    transmittance = transmittance * tint * fresnel;
-                }
+        let flags = tris[hit.tri].flags;
+        if ((flags & MAT_NO_SHADOW) == 0u) {
+            if ((flags & MAT_GLASS) != 0u) {
+                let tri = standing_tri(hit.tri, hit.copy);
+                transmittance = transmittance * glass_face(materials[tri.material], abs(dot(d, tri.n)));
             } else {
                 return vec3<f32>(0.0);
             }

@@ -10,6 +10,7 @@ use cadcraft_doc::arch::{Backdrop, ImageRgba, Projection};
 
 use crate::environment::Environment;
 use crate::pipeline::{COLOR_FORMAT, DEPTH_FORMAT};
+use crate::sky_map::SkyTexture;
 
 /// WGSL source of the backdrop pipeline.
 pub(crate) const SHADER: &str = include_str!("shaders/backdrop.wgsl");
@@ -19,7 +20,6 @@ pub(crate) const SHADER: &str = include_str!("shaders/backdrop.wgsl");
 pub const CLEAR_RGB: [u8; 3] = [39, 44, 52];
 
 /// The resident texture key of the baked environment.
-const ENV_KEY: &str = "environment";
 
 /// Byte size of [`BackdropUniform`].
 const UNIFORM_SIZE: u64 = 128;
@@ -290,6 +290,8 @@ pub struct BackdropPass {
     uniform: wgpu::Buffer,
     dummy: wgpu::TextureView,
     image: Option<Resident>,
+    /// The sky's picture and the environment it was made for.
+    sky: Option<(u64, SkyTexture)>,
     bind_group: Option<wgpu::BindGroup>,
     uploads: u64,
 }
@@ -380,7 +382,7 @@ impl BackdropPass {
             mapped_at_creation: false,
         });
         let dummy = make_texture(device, queue, &ImageRgba { width: 1, height: 1, rgba: vec![0, 0, 0, 255], ..Default::default() });
-        Some(BackdropPass { pipeline, bgl, uniform, dummy, image: None, bind_group: None, uploads: 0 })
+        Some(BackdropPass { pipeline, bgl, uniform, dummy, image: None, sky: None, bind_group: None, uploads: 0 })
     }
 
     /// How many image textures were uploaded (an image is uploaded once per key).
@@ -469,48 +471,19 @@ impl BackdropPass {
         if !env.is_valid() {
             return false;
         }
-        let (w, h) = (env.width.clamp(256, 1024), env.height.clamp(128, 512));
-        let print = (w, h, 0usize, env.key);
-        if self.image.as_ref().is_none_or(|r| r.key != ENV_KEY || r.print != print) {
-            let pi = std::f32::consts::PI;
-            let mut texels: Vec<f32> = Vec::with_capacity((w as usize).saturating_mul(h as usize).saturating_mul(4));
-            for j in 0..h {
-                let el = (0.5 - (j as f32 + 0.5) / h as f32) * pi;
-                for i in 0..w {
-                    let az = ((i as f32 + 0.5) / w as f32 - 0.5) * 2.0 * pi;
-                    // `prepare_environment` checked `env.is_valid()` once above.
-                    let c = env.radiance_unchecked([el.cos() * az.cos(), el.cos() * az.sin(), el.sin()]);
-                    texels.extend_from_slice(&[c[0], c[1], c[2], 1.0]);
-                }
-            }
-            let extent = wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 };
-            let tex = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("render3d backdrop environment"),
-                size: extent,
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rgba32Float,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[],
-            });
-            queue.write_texture(
-                wgpu::TexelCopyTextureInfo { texture: &tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
-                bytemuck::cast_slice(&texels),
-                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 16), rows_per_image: Some(h) },
-                extent,
-            );
-            self.image = Some(Resident { key: ENV_KEY.to_string(), print, size: (w, h), view: tex.create_view(&Default::default()) });
-            self.uploads += 1;
+        if self.sky.as_ref().is_none_or(|(key, _)| *key != env.key) {
+            let (sky, made) = SkyTexture::renewed(self.sky.take().map(|(_, sky)| sky), device, queue, env);
+            self.sky = sky.map(|sky| (env.key, sky));
+            self.uploads += u64::from(made);
         }
-        let Some(res) = &self.image else { return false };
+        let Some((_, sky)) = &self.sky else { return false };
         let scale = if exposure.is_finite() { exposure.max(0.0) } else { 0.0 };
         let u = BackdropUniform {
             inv_view_proj: invert(view_proj),
-            top: [0.0; 4],
-            bottom: [scale, 0.0, 0.0, 0.0],
-            size: [size.0 as f32, size.1 as f32, res.size.0 as f32, res.size.1 as f32],
-            kind: [4, tone, 0, 0],
+            top: [env.rotation_deg.to_radians(), env.horizon_deg.to_radians(), 0.0, 0.0],
+            bottom: [scale * sky.scale * env.intensity, 0.0, 0.0, 0.0],
+            size: [size.0 as f32, size.1 as f32, sky.size[0] as f32, sky.size[1] as f32],
+            kind: [4, tone, sky.mips, 0],
         };
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&u));
         self.bind_group = Some(device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -518,7 +491,7 @@ impl BackdropPass {
             layout: &self.bgl,
             entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: self.uniform.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&res.view) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&sky.view) },
             ],
         }));
         true

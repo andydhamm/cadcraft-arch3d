@@ -3055,6 +3055,7 @@ impl ArchModel {
             }
         }
         self.hdr_images = filtered;
+        self.drop_unused_skies();
     }
 }
 

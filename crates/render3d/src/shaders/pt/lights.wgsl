@@ -158,6 +158,12 @@ fn sun_visibility(o: vec3<f32>, d: vec3<f32>) -> vec3<f32> { if ((frame.flags & 
 // frame.env_aux.y. frame.env = (offset, width, height, flags: 1 present, 2 visible). View
 // direction d -> u = 0.5 + atan2(d.y, d.x) / 2pi, v = 0.5 - asin(d.z) / pi. The table is piecewise
 // constant, so lookup, sampling and pdf all read the same texel (EnvTable in pathtrace/env.rs).
+//
+// What is seen of the sky itself, by the camera or in a mirror, is `sky_picture` (sky_map.rs) where
+// frame.env_aux.z is 1: filtered, as fine as its source, in the map's own frame. frame.env_params.y
+// and .z turn and raise it (radians) and .w is the nits of a texel of 1.
+
+@group(0) @binding(12) var sky_picture: texture_2d<f32>;
 
 struct EnvSample { dir: vec3<f32>, li: vec3<f32>, pdf: f32 };
 
@@ -203,6 +209,19 @@ fn env_lookup(d: vec3<f32>) -> vec3<f32> {
     }
     let rc = env_row_col(d);
     return env_texel(rc.x, rc.y);
+}
+
+// The sky as it is seen toward unit d. No path that a light sample also stands for may use it: the
+// two must read the same radiance.
+fn env_seen(d: vec3<f32>) -> vec3<f32> {
+    if (frame.env_aux.z == 0u) {
+        return env_lookup(d);
+    }
+    let el = clamp(asin(clamp(d.z, -1.0, 1.0)) - frame.env_params.z, -0.5 * PT_PI, 0.5 * PT_PI);
+    // The sampler repeats: stay half a texel inside the zenith and the nadir.
+    let edge = 0.5 / f32(textureDimensions(sky_picture).y);
+    let uv = vec2<f32>(0.5 + (atan2(d.y, d.x) - frame.env_params.y) / (2.0 * PT_PI), clamp(0.5 - el / PT_PI, edge, 1.0 - edge));
+    return textureSampleLevel(sky_picture, map_samp, uv, 0.0).rgb * frame.env_params.w;
 }
 
 // The solid-angle density of sampling texel (row, col) whose centre is at v = vv.
@@ -302,18 +321,17 @@ fn env_escape(d: vec3<f32>, depth: u32, mode: u32, prev_pdf: f32) -> vec3<f32> {
     }
     if (depth == 0u) {
         if ((frame.env.w & 2u) != 0u) {
-            return env_lookup(d);
+            return env_seen(d);
         }
         return vec3<f32>(0.0);
     }
     if (mode == AREA_SKIP) {
         return vec3<f32>(0.0);
     }
-    var w = 1.0;
     if (mode == AREA_MIS) {
-        w = power_heuristic(prev_pdf, env_pdf(d));
+        return env_lookup(d) * power_heuristic(prev_pdf, env_pdf(d));
     }
-    return env_lookup(d) * w;
+    return env_seen(d);
 }
 
 // The irradiance from the environment at o facing n: one sample, cos / pdf (no MIS: the bounce that

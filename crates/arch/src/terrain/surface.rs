@@ -1,7 +1,7 @@
 //! The modified surface: the original TIN with the modifiers, the building pad and basement cuts
 //! applied, as an exact elevation function.
 
-use cadcraft_doc::arch::{ArchModel, ModifierKind, TerrainModifier};
+use cadcraft_doc::arch::{ArchModel, ModifierKind, Terrain, TerrainModifier};
 use cadcraft_geom::tin::Tin;
 use cadcraft_geom::tin_ops::TinIndex;
 use cadcraft_geom::{Vec2, point_in_polygon};
@@ -24,17 +24,15 @@ impl SiteSurface {
     /// Build the surface of `model`'s terrain; an error when there is none or it is invalid.
     pub fn new(model: &ArchModel) -> Result<SiteSurface, TerrainError> {
         let terrain = model.terrain.as_ref().ok_or_else(|| TerrainError("the drawing has no terrain".into()))?;
+        let breaklines = model.walls.iter().filter(|w| w.retaining).map(|w| [w.start, w.end]).collect();
+        Ok(SiteSurface { pads: super::pad::pad_regions(model), breaklines, ..Self::unbuilt(terrain)? })
+    }
+
+    /// The surface of `terrain` with its modifiers, before a building is put on it.
+    pub(super) fn unbuilt(terrain: &Terrain) -> Result<SiteSurface, TerrainError> {
         let original = super::original_tin(terrain)?;
         let index = TinIndex::new(&original);
-        let breaklines = model.walls.iter().filter(|w| w.retaining).map(|w| [w.start, w.end]).collect();
-        Ok(SiteSurface {
-            original,
-            boundary: terrain.boundary.clone(),
-            modifiers: terrain.modifiers.clone(),
-            pads: super::pad::pad_regions(model),
-            breaklines,
-            index,
-        })
+        Ok(SiteSurface { original, boundary: terrain.boundary.clone(), modifiers: terrain.modifiers.clone(), index, ..Default::default() })
     }
 
     /// The original TIN (clipped to the boundary).
@@ -183,7 +181,7 @@ fn inside_or_on(ring: &[Vec2], p: Vec2) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cadcraft_doc::arch::{Terrain, Wall};
+    use cadcraft_doc::arch::Wall;
     use cadcraft_geom::Vec3;
 
     fn model(modifiers: Vec<ModifierKind>) -> ArchModel {

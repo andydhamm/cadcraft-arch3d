@@ -1,9 +1,11 @@
 //! GPU mesh upload and render pipeline for the 3D viewport.
 
+use crate::faults;
+use crate::faults::Filled;
 use crate::textures::{MaterialLayers, SceneLayers, SurfaceLayers};
-use crate::types::{MaterialDef, Scene3d};
+use crate::types::{MaterialDef, Mesh, Scene3d};
+use cadcraft_arch3d::copies::{Copies, Place};
 use std::collections::BTreeMap;
-use wgpu::util::DeviceExt;
 
 /// Depth format used by the 3D viewport.
 pub const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -123,6 +125,10 @@ pub const PBR_FLAG_CLIP: u32 = 2;
 pub const PBR_FLAG_CUTOUT: u32 = 4;
 /// [`PbrUniform::flags`] bit: the alpha of the colour layer is how much of the surface is seen.
 pub const PBR_FLAG_SHEER: u32 = 16;
+/// [`PbrUniform::flags`] bit: clear glass.
+pub const PBR_FLAG_GLASS: u32 = 32;
+/// [`PbrUniform::flags`] bit: the clear glass is one sheet.
+pub const PBR_FLAG_SHEET: u32 = 64;
 /// [`PbrUniform::flags`] bit: the normal map's green channel points up the image.
 pub const PBR_FLAG_NORMAL_UP: u32 = 8;
 
@@ -155,6 +161,7 @@ impl PbrUniform {
             normal_layer: 0,
             flags: match (draw.cutout, draw.sheer) {
                 _ if clay || technical => 0,
+                _ if draw.glass && matches!(style, STYLE_SHADED | STYLE_SHADED_EDGES) => PBR_FLAG_GLASS | if draw.sheet { PBR_FLAG_SHEET } else { 0 },
                 (true, _) => PBR_FLAG_CUTOUT,
                 (_, true) => PBR_FLAG_SHEER,
                 _ => 0,
@@ -287,7 +294,9 @@ pub fn clay_pbr() -> ([f32; 3], f32, f32, f32) {
 pub fn material_draw(scene: &Scene3d, layers: &SceneLayers, material: &str) -> Draw {
     let Some(def) = scene.materials.get(material) else {
         let (albedo, metallic, roughness, alpha) = material_pbr(material);
-        return Draw { albedo, metallic, roughness, alpha, layer: crate::textures::layer_for(material), ..Default::default() };
+        let (glass, sheet) = (alpha < 1.0, opening_part(&material.to_ascii_lowercase()).is_none());
+        let layer = crate::textures::layer_for(material);
+        return Draw { albedo, metallic, roughness, alpha, layer, glass, sheet: glass && sheet, ..Default::default() };
     };
     let (mut albedo, metallic, roughness, alpha) = material_def_pbr(def);
     let mut layer = 0;
@@ -384,6 +393,11 @@ pub fn material_albedo(material: &str) -> [f32; 3] {
     [0.75, 0.75, 0.75]
 }
 
+/// Whether a mesh of `material` is clear glass, which shows what is behind it.
+pub(crate) fn is_clear_glass(scene: &Scene3d, material: &str) -> bool {
+    !scene.materials.contains_key(material) && material_pbr(material).3 < 1.0
+}
+
 /// Alpha of an opening's glass part (`window-glass`); below 1, so it draws in the glass pipeline.
 const OPENING_GLASS_ALPHA: f32 = 0.75;
 
@@ -420,18 +434,11 @@ fn is_bare_opening_prefix(m: &str) -> bool {
 /// the last word), plants and fixture housings, so the site no longer renders grey.
 fn site_or_light_albedo(m: &str) -> Option<[f32; 3]> {
     if m == "terrain" {
-        return Some([0.33, 0.45, 0.22]);
+        return Some(cadcraft_arch3d::site::GRASS);
     }
     if let Some(rest) = m.strip_prefix("path-") {
         let surface = rest.rsplit('-').next().unwrap_or(rest);
-        return Some(match surface {
-            "asphalt" => [0.18, 0.18, 0.19],
-            "concrete" => [0.62, 0.61, 0.58],
-            "gravel" => [0.52, 0.48, 0.42],
-            "pavers" => [0.55, 0.40, 0.32],
-            "brick" => [0.55, 0.27, 0.20],
-            _ => [0.50, 0.50, 0.50],
-        });
+        return Some(cadcraft_arch3d::site::path_colour(surface));
     }
     if m.starts_with("plant-trunk") {
         return Some([0.35, 0.24, 0.15]);
@@ -484,6 +491,16 @@ pub fn vertex_layout() -> wgpu::VertexBufferLayout<'static> {
     wgpu::VertexBufferLayout { attributes: &ATTRS, array_stride: 32, step_mode: wgpu::VertexStepMode::Vertex }
 }
 
+/// Where a draw's vertices stand: the rows of an affine map to the scene, one for each instance.
+pub fn place_layout() -> wgpu::VertexBufferLayout<'static> {
+    const ATTRS: [wgpu::VertexAttribute; 3] = wgpu::vertex_attr_array![
+        3 => Float32x4,
+        4 => Float32x4,
+        5 => Float32x4,
+    ];
+    wgpu::VertexBufferLayout { attributes: &ATTRS, array_stride: 48, step_mode: wgpu::VertexStepMode::Instance }
+}
+
 /// One indexed draw: a mesh's index range and its albedo.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Draw {
@@ -491,6 +508,8 @@ pub struct Draw {
     pub first_index: u32,
     /// Number of indices (a multiple of three).
     pub index_count: u32,
+    /// Where it stands, a row of [`GpuMeshes::places`]; 0 is the scene's own space.
+    pub place: u32,
     /// Linear albedo from [`material_albedo`].
     pub albedo: [f32; 3],
     /// 0 dielectric … 1 metal, from [`material_pbr`].
@@ -517,6 +536,10 @@ pub struct Draw {
     pub cutout: bool,
     /// The layer's alpha is how much of the surface is seen, times `alpha`.
     pub sheer: bool,
+    /// Clear glass: it mirrors the sky and lets what is behind it through.
+    pub glass: bool,
+    /// The clear glass is one sheet and not an opening's double glazing.
+    pub sheet: bool,
 }
 
 impl Default for Draw {
@@ -524,6 +547,7 @@ impl Default for Draw {
         Draw {
             first_index: 0,
             index_count: 0,
+            place: 0,
             albedo: [0.75; 3],
             metallic: 0.0,
             roughness: 0.5,
@@ -535,6 +559,8 @@ impl Default for Draw {
             surface: 0,
             cutout: false,
             sheer: false,
+            glass: false,
+            sheet: false,
         }
     }
 }
@@ -552,9 +578,11 @@ pub struct GpuMeshes {
     pub vertex_buffer: wgpu::Buffer,
     /// Index buffer: u32 indices.
     pub index_buffer: wgpu::Buffer,
-    /// Total vertex count across all meshes.
+    /// The places of the draws ([`place_layout`]).
+    pub places: wgpu::Buffer,
+    /// Vertices held: those of the copies of one geometry once.
     pub vertex_count: u32,
-    /// Total index count across all meshes.
+    /// Indices held, as `vertex_count`.
     pub index_count: u32,
     /// One draw per non-empty mesh, in scene order.
     pub draws: Vec<Draw>,
@@ -562,49 +590,108 @@ pub struct GpuMeshes {
     pub(crate) holes: Option<crate::shadow::Holes>,
 }
 
-/// Upload a scene's meshes to GPU buffers.
+impl GpuMeshes {
+    /// Bind the vertices, places and indices of every draw to `pass`.
+    pub(crate) fn bind(&self, pass: &mut wgpu::RenderPass<'_>) {
+        pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
+        pass.set_vertex_buffer(1, self.places.slice(..));
+        pass.set_index_buffer(self.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+    }
+
+    /// Draw `d`, after [`GpuMeshes::bind`]. WebGL2 knows no first instance, so the place is bound.
+    pub(crate) fn draw(&self, pass: &mut wgpu::RenderPass<'_>, d: &Draw) {
+        let at = u64::from(d.place) * place_layout().array_stride;
+        pass.set_vertex_buffer(1, self.places.slice(at..at + place_layout().array_stride));
+        pass.draw_indexed(d.first_index..d.first_index + d.index_count, 0, 0..1);
+    }
+}
+
+/// [`upload`] of a scene that fits, for tests.
+#[cfg(test)]
+pub fn uploaded(device: &wgpu::Device, scene: &Scene3d) -> GpuMeshes {
+    upload(device, scene, &[], &Copies::default()).unwrap()
+}
+
+/// Whether the buffers of `scene`, its `copies` shared, and `extra` fit pieces of `most` bytes each; an
+/// error in words when they do not.
+fn fits(scene: &Scene3d, extra: &[Mesh], copies: &Copies, most: u64) -> Result<(), String> {
+    let sum = |of: fn(&Mesh) -> usize| {
+        let own = scene.meshes.iter().enumerate().map(|(i, m)| copies.kept(i, of(m)) as u64);
+        own.sum::<u64>() + extra.iter().map(|m| of(m) as u64).sum::<u64>()
+    };
+    let vertices = sum(|m| m.positions.len()) * vertex_layout().array_stride;
+    let indices = sum(|m| m.indices.len()) * 4;
+    let need = vertices.max(indices);
+    // An index is 32 bits wide, whatever the card takes.
+    let most = most.min(u64::from(u32::MAX));
+    if need <= most {
+        return Ok(());
+    }
+    let what = if vertices >= indices { "corners" } else { "triangles" };
+    Err(faults::too_big(scene, &faults::no_piece(what, need, most), |i, m| copies.kept_triangles(i, m)))
+}
+
+/// The vertices and indices of a scene, packed.
+#[derive(Default)]
+struct Packed {
+    vertices: Vec<f32>,
+    indices: Vec<u32>,
+}
+
+impl Packed {
+    /// Append a mesh; the range of its indices. Triangles that point past its vertices are dropped
+    /// instead of reading another mesh's.
+    fn push(&mut self, positions: &[[f32; 3]], normals: &[[f32; 3]], uvs: &[[f32; 2]], indices: &[u32]) -> (u32, u32) {
+        let base = (self.vertices.len() / 8) as u32;
+        for (i, position) in positions.iter().enumerate() {
+            self.vertices.extend_from_slice(position);
+            self.vertices.extend_from_slice(&normals.get(i).copied().unwrap_or([0.0, 0.0, 1.0]));
+            self.vertices.extend_from_slice(&uvs.get(i).copied().unwrap_or([0.0, 0.0]));
+        }
+        let n = positions.len() as u32;
+        let first = self.indices.len() as u32;
+        for tri in indices.chunks_exact(3).filter(|t| t.iter().all(|&i| i < n)) {
+            self.indices.extend(tri.iter().map(|&i| i + base));
+        }
+        (first, self.indices.len() as u32 - first)
+    }
+}
+
+/// Upload the meshes of `scene`, then `extra` (the ground and the horizon), to GPU buffers, the geometry
+/// `copies` share once; an error in words when they do not fit the device.
 ///
 /// Packs eight `f32`s per vertex (position, normal, UV) with a 32-byte stride.
-pub fn upload(device: &wgpu::Device, scene: &Scene3d) -> GpuMeshes {
-    let mut vertices: Vec<f32> = Vec::new();
-    let mut indices: Vec<u32> = Vec::new();
-    let mut vertex_offset: u32 = 0;
+pub fn upload(device: &wgpu::Device, scene: &Scene3d, extra: &[Mesh], copies: &Copies) -> Result<GpuMeshes, String> {
+    fits(scene, extra, copies, device.limits().max_buffer_size)?;
+    let mut packed = Packed::default();
     let mut draws = Vec::new();
+    let mut places = vec![Place::IDENTITY.rows()];
+    places.extend(copies.copies.iter().map(|c| c.place.rows()));
+    let sources: Vec<Vec<(u32, u32)>> =
+        copies.sources.iter().map(|s| s.parts.iter().map(|p| packed.push(&p.positions, &p.normals, &p.uvs, &p.indices)).collect()).collect();
     // The layers the texture array has for this scene (`GpuPipeline::prepare_textures`), and each
     // material's look once (a texture's mean colour is not cheap).
     let layers = SceneLayers::of(scene);
     let surfaces = SurfaceLayers::of(scene);
     let mut looks: BTreeMap<&str, Draw> = BTreeMap::new();
 
-    for mesh in &scene.meshes {
-        for i in 0..mesh.positions.len() {
-            let position = mesh.positions.get(i).copied().unwrap_or([0.0, 0.0, 0.0]);
-            let normal = mesh.normals.get(i).copied().unwrap_or([0.0, 0.0, 1.0]);
-            let uv = mesh.uvs.get(i).copied().unwrap_or([0.0, 0.0]);
-            vertices.extend_from_slice(&position);
-            vertices.extend_from_slice(&normal);
-            vertices.extend_from_slice(&uv);
-        }
-
-        // Drop triangles that point past this mesh's vertices instead of reading another mesh's.
-        let n = mesh.positions.len() as u32;
-        let first_index = indices.len() as u32;
-        for tri in mesh.indices.chunks_exact(3) {
-            if tri.iter().all(|&i| i < n) {
-                indices.extend(tri.iter().map(|&i| i + vertex_offset));
-            }
-        }
-        let index_count = indices.len() as u32 - first_index;
+    for (i, mesh) in scene.meshes.iter().chain(extra).enumerate() {
+        let shared = copies.of_mesh(i).and_then(|(copy, part)| {
+            let range = sources.get(copies.copies.get(copy)?.source)?.get(part)?;
+            Some((*range, copy as u32 + 1))
+        });
+        let ((first_index, index_count), place) =
+            shared.unwrap_or_else(|| (packed.push(&mesh.positions, &mesh.normals, &mesh.uvs, &mesh.indices), 0));
         if index_count > 0 {
             let look = *looks
                 .entry(mesh.material.as_str())
                 .or_insert_with(|| surface_draw(scene, &surfaces, &mesh.material, material_draw(scene, &layers, &mesh.material)));
             let casts_shadow = crate::shadow_atlas::casts_fixture_shadow(&mesh.material);
             let emissive = if mesh.material.eq_ignore_ascii_case("light-lens-lit") { 1.0 } else { 0.0 };
-            draws.push(Draw { first_index, index_count, casts_shadow: casts_shadow && look.casts_shadow, emissive, ..look });
+            draws.push(Draw { first_index, index_count, place, casts_shadow: casts_shadow && look.casts_shadow, emissive, ..look });
         }
-        vertex_offset += n;
     }
+    let Packed { mut vertices, mut indices } = packed;
     let vertex_count = (vertices.len() / 8) as u32;
     let index_count = indices.len() as u32;
     // wgpu refuses zero-sized vertex and index buffers on some backends; an empty scene keeps a
@@ -616,19 +703,24 @@ pub fn upload(device: &wgpu::Device, scene: &Scene3d) -> GpuMeshes {
         indices.push(0);
     }
 
-    let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+    let vertex_buffer = device.filled(&wgpu::util::BufferInitDescriptor {
         label: Some("render3d vertex buffer"),
         contents: bytemuck::cast_slice(&vertices),
         usage: wgpu::BufferUsages::VERTEX,
     });
 
-    let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+    let index_buffer = device.filled(&wgpu::util::BufferInitDescriptor {
         label: Some("render3d index buffer"),
         contents: bytemuck::cast_slice(&indices),
         usage: wgpu::BufferUsages::INDEX,
     });
+    let places = device.filled(&wgpu::util::BufferInitDescriptor {
+        label: Some("render3d places"),
+        contents: bytemuck::cast_slice(&places),
+        usage: wgpu::BufferUsages::VERTEX,
+    });
 
-    GpuMeshes { vertex_buffer, index_buffer, vertex_count, index_count, draws, holes: None }
+    Ok(GpuMeshes { vertex_buffer, index_buffer, places, vertex_count, index_count, draws, holes: None })
 }
 
 /// The blending of a mesh pipeline as the tests describe it (only the glass-house one blends).
@@ -727,7 +819,7 @@ fn create_all(device: &wgpu::Device, sample_count: u32) -> Option<Built> {
             vertex: wgpu::VertexState {
                 module: &module,
                 entry_point: Some("vs"),
-                buffers: &[Some(vertex_layout())],
+                buffers: &[Some(vertex_layout()), Some(place_layout())],
                 compilation_options: Default::default(),
             },
             // Two-sided: arch3d's caps and slabs are not all wound outward, and the shader flips
@@ -800,7 +892,7 @@ impl GpuPipeline {
         let Built { opaque, blended, bgl, pbr_bgl, tex_bgl } = create_all(device, sample_count)?;
         let tex_bind_group = crate::textures::MaterialTextures::new(device, queue, &tex_bgl).bind_group;
 
-        let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let uniform = device.filled(&wgpu::util::BufferInitDescriptor {
             label: Some("render3d uniform buffer"),
             contents: bytemuck::bytes_of(&GpuUniform::new([[0.0; 4]; 4], [0.0; 3], 0.0, [0.0; 3])),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
@@ -819,7 +911,7 @@ impl GpuPipeline {
         });
 
         let pbr = PbrUniform::new(&crate::light::Light::DEFAULT, 1.0, &Draw::default(), STYLE_SHADED, [0.0; 3]);
-        let pbr_uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let pbr_uniform = device.filled(&wgpu::util::BufferInitDescriptor {
             label: Some("render3d pbr uniform buffer"),
             contents: bytemuck::bytes_of(&pbr),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
@@ -1095,7 +1187,7 @@ mod tests {
 
         let Some((device, _queue)) = crate::gputest::shared_device() else { return };
 
-        let meshes = upload(&device, &scene);
+        let meshes = uploaded(&device, &scene);
         assert_eq!(meshes.vertex_count, 3);
         assert_eq!(meshes.index_count, 3);
     }
@@ -1115,7 +1207,7 @@ mod tests {
 
         let Some((device, _queue)) = crate::gputest::shared_device() else { return };
 
-        let meshes = upload(&device, &scene);
+        let meshes = uploaded(&device, &scene);
         assert_eq!(meshes.vertex_count, 3);
         assert_eq!(meshes.index_count, 3);
     }
@@ -1201,7 +1293,7 @@ mod tests {
         };
         scene.meshes = vec![tri("sym:k:0"), tri("wall"), tri("paint:wall/w1/left"), tri("sym:k:0")];
         let Some((device, _queue)) = crate::gputest::shared_device() else { return };
-        let meshes = upload(&device, &scene);
+        let meshes = uploaded(&device, &scene);
         let looks: Vec<([f32; 3], f32, f32)> = meshes.draws.iter().map(|d| (d.albedo, d.metallic, d.roughness)).collect();
         let (wall, _, wall_rough, _) = material_pbr("wall");
         assert_eq!(looks, vec![([0.8, 0.1, 0.05], 0.3, 0.4), (wall, 0.0, wall_rough), ([0.2, 0.4, 0.6], 0.0, 0.8), ([0.8, 0.1, 0.05], 0.3, 0.4)]);
@@ -1302,7 +1394,7 @@ mod tests {
     fn upload_empty_scene_produces_placeholder_buffers() {
         let scene = Scene3d::default();
         let Some((device, _queue)) = crate::gputest::shared_device() else { return };
-        let meshes = upload(&device, &scene);
+        let meshes = uploaded(&device, &scene);
         // Empty scene keeps a placeholder vertex (8 floats) and one index.
         assert_eq!(meshes.vertex_count, 0);
         assert_eq!(meshes.index_count, 0);
@@ -1331,7 +1423,7 @@ mod tests {
 
         let scene = Scene3d { meshes: vec![m1, m2], ..Default::default() };
         let Some((device, _queue)) = crate::gputest::shared_device() else { return };
-        let meshes = upload(&device, &scene);
+        let meshes = uploaded(&device, &scene);
         assert_eq!(meshes.vertex_count, 6);
         assert_eq!(meshes.index_count, 6);
         assert_eq!(meshes.draws.len(), 2);
@@ -1458,7 +1550,7 @@ mod tests {
         }
         let Some((device, _queue)) = crate::gputest::shared_device() else { return };
 
-        let meshes = upload(&device, &scene);
+        let meshes = uploaded(&device, &scene);
         assert_eq!(meshes.draws.len(), 3, "one draw per mesh, in scene order");
         let want = cadcraft_arch3d::paint::default_colour("backsplash");
         let rgb: [f32; 3] = [want[0], want[1], want[2]];
@@ -1557,7 +1649,7 @@ mod tests {
         scene.meshes = vec![tri("backsplash"), tri("backsplash-bs0"), tri("wall")];
         let Some((device, _queue)) = crate::gputest::shared_device() else { return };
 
-        let meshes = upload(&device, &scene);
+        let meshes = uploaded(&device, &scene);
         assert_eq!(meshes.draws.len(), 3, "one draw per mesh, in scene order");
         assert_eq!(meshes.draws[0].albedo, [0.12, 0.18, 0.24], "the painted one keeps its definition");
         assert_eq!(meshes.draws[0].roughness, 0.3, "the painted one keeps its roughness");
@@ -1661,7 +1753,7 @@ mod tests {
 
         let Some((device, _queue)) = crate::gputest::shared_device() else { return };
 
-        let meshes = upload(&device, &scene);
+        let meshes = uploaded(&device, &scene);
         assert_eq!(meshes.vertex_count, 3);
         assert_eq!(meshes.index_count, 3);
         assert_eq!(meshes.draws.len(), 1);
@@ -1686,7 +1778,7 @@ mod tests {
 
         let Some((device, _queue)) = crate::gputest::shared_device() else { return };
 
-        let meshes = upload(&device, &scene);
+        let meshes = uploaded(&device, &scene);
         // Only the first triangle should be kept
         assert_eq!(meshes.index_count, 3);
     }
@@ -1713,7 +1805,7 @@ mod tests {
 
         let Some((device, _queue)) = crate::gputest::shared_device() else { return };
 
-        let meshes = upload(&device, &scene);
+        let meshes = uploaded(&device, &scene);
         // Only the first triangle should be kept
         assert_eq!(meshes.index_count, 3);
     }
@@ -1736,7 +1828,7 @@ mod tests {
 
         let Some((device, _queue)) = crate::gputest::shared_device() else { return };
 
-        let meshes = upload(&device, &scene);
+        let meshes = uploaded(&device, &scene);
         // Should not crash; NaN/Inf values are passed through to the GPU
         assert_eq!(meshes.vertex_count, 3);
         assert_eq!(meshes.index_count, 3);
@@ -1761,7 +1853,7 @@ mod tests {
 
         let Some((device, _queue)) = crate::gputest::shared_device() else { return };
 
-        let meshes = upload(&device, &scene);
+        let meshes = uploaded(&device, &scene);
         // Empty mesh contributes 0 vertices; mesh2 contributes 3
         assert_eq!(meshes.vertex_count, 3);
         assert_eq!(meshes.index_count, 3);
@@ -1788,7 +1880,7 @@ mod tests {
 
         let Some((device, _queue)) = crate::gputest::shared_device() else { return };
 
-        let meshes = upload(&device, &scene);
+        let meshes = uploaded(&device, &scene);
         assert_eq!(meshes.vertex_count, 3);
         assert_eq!(meshes.index_count, 3);
     }
@@ -2126,7 +2218,7 @@ mod tests {
     fn upload_empty_scene_has_placeholder_buffers() {
         let scene = Scene3d::default();
         let Some((device, _queue)) = crate::gputest::shared_device() else { return };
-        let meshes = upload(&device, &scene);
+        let meshes = uploaded(&device, &scene);
 
         // Should have placeholder buffers but zero counts
         assert_eq!(meshes.vertex_count, 0);
@@ -2158,7 +2250,7 @@ mod tests {
         let scene = Scene3d { meshes: vec![mesh], ..Default::default() };
         let Some((device, _queue)) = crate::gputest::shared_device() else { return };
 
-        let meshes = upload(&device, &scene);
+        let meshes = uploaded(&device, &scene);
 
         // Only the first triangle should be kept
         assert_eq!(meshes.index_count, 3);
@@ -2280,7 +2372,7 @@ mod tests {
         }
         let Some((device, _queue)) = crate::gputest::shared_device() else { return };
 
-        let meshes = upload(&device, &scene);
+        let meshes = uploaded(&device, &scene);
         assert_eq!(meshes.draws.len(), 5, "one draw per mesh, in scene order");
         let albedo = |i: usize| meshes.draws[i].albedo;
         assert_ne!(albedo(0), albedo(1), "the glass is not the frame");
@@ -2394,7 +2486,7 @@ mod tests {
         }
         let Some((device, _queue)) = crate::gputest::shared_device() else { return };
 
-        let meshes = upload(&device, &scene);
+        let meshes = uploaded(&device, &scene);
         assert_eq!(meshes.draws.len(), 4, "one draw per mesh, in scene order");
         for (i, name) in ["door-glass", "door-frame", "door-grille", "door-leaf"].iter().enumerate() {
             assert_eq!(meshes.draws[i].albedo, material_albedo(name), "{name}");
@@ -2562,7 +2654,7 @@ mod tests {
         }
         let Some((device, _queue)) = crate::gputest::shared_device() else { return };
 
-        let meshes = upload(&device, &scene);
+        let meshes = uploaded(&device, &scene);
         assert_eq!(meshes.draws.len(), 6, "one draw per mesh, in scene order");
         assert_eq!(meshes.draws[0].albedo, meshes.draws[3].albedo, "the window's and the door's glass");
         assert_eq!(meshes.draws[1].albedo, meshes.draws[4].albedo, "the window's and the door's frame");
@@ -2590,7 +2682,7 @@ mod tests {
         scene.meshes.push(tri("backsplash-bs0"));
         let Some((device, _queue)) = crate::gputest::shared_device() else { return };
 
-        let meshes = upload(&device, &scene);
+        let meshes = uploaded(&device, &scene);
         assert_eq!(meshes.draws.len(), 2, "the empty mesh contributes no draw");
         assert_eq!(meshes.draws[0].albedo, material_albedo("wall"), "the wall keeps its row");
         assert_eq!(meshes.draws[1].albedo, material_albedo("backsplash"), "the named backsplash keeps the row");
@@ -2625,8 +2717,8 @@ mod tests {
         scene.meshes = vec![tri("wall"), tri("backsplash"), tri("backsplash-bs0")];
         let Some((device, _queue)) = crate::gputest::shared_device() else { return };
 
-        let first = upload(&device, &scene);
-        let second = upload(&device, &scene);
+        let first = uploaded(&device, &scene);
+        let second = uploaded(&device, &scene);
         assert_eq!(first.vertex_count, second.vertex_count);
         assert_eq!(first.index_count, second.index_count);
         assert_eq!(first.draws, second.draws, "two uploads of one scene give one answer");

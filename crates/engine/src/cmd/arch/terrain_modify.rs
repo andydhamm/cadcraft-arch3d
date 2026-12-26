@@ -182,6 +182,7 @@ fn run_modify(s: &mut Session, p: &Value) -> Result<Value> {
 
     let d = s.doc_mut()?;
     d.arch.terrain = Some(new_t);
+    d.arch.prune_ground_paint();
     d.touch_arch();
     Ok(reply)
 }
