@@ -443,17 +443,24 @@ fn object_keys(meshes: &[Mesh]) -> BTreeSet<ObjectKey> {
 /// One object's meshes in one section, the inputs they were made from, and whether they were made
 /// in the last build (else moved over from the one before).
 #[derive(Clone, Debug)]
-struct Part<I> {
+struct Part<I, T = ()> {
     id: ArchId,
     input: I,
     meshes: Vec<Mesh>,
+    /// What else is worked out from its inputs.
+    more: T,
     fresh: bool,
 }
 
 /// Parts for `items` (id, inputs), in their order: a part of `prev` with the same id (the n-th
 /// part with that id for its n-th item) and equal inputs is moved over, any other is made.
 fn parts<I: PartialEq>(prev: Vec<Part<I>>, items: Vec<(ArchId, I)>, make: impl Fn(&I) -> Vec<Mesh>) -> Vec<Part<I>> {
-    let mut old: BTreeMap<(ArchId, usize), Part<I>> = BTreeMap::new();
+    parts_with(prev, items, |i| (make(i), ()))
+}
+
+/// [`parts`] that keep something beside their meshes.
+fn parts_with<I: PartialEq, T>(prev: Vec<Part<I, T>>, items: Vec<(ArchId, I)>, make: impl Fn(&I) -> (Vec<Mesh>, T)) -> Vec<Part<I, T>> {
+    let mut old: BTreeMap<(ArchId, usize), Part<I, T>> = BTreeMap::new();
     let mut seen: BTreeMap<ArchId, usize> = BTreeMap::new();
     for p in prev {
         let n = seen.entry(p.id).or_insert(0);
@@ -468,10 +475,10 @@ fn parts<I: PartialEq>(prev: Vec<Part<I>>, items: Vec<(ArchId, I)>, make: impl F
             let key = (id, *n);
             *n += 1;
             match old.remove(&key) {
-                Some(p) if p.input == input => Part { id, input, meshes: p.meshes, fresh: false },
+                Some(p) if p.input == input => Part { input, fresh: false, ..p },
                 _ => {
-                    let meshes = make(&input);
-                    Part { id, input, meshes, fresh: true }
+                    let (meshes, more) = make(&input);
+                    Part { id, input, meshes, more, fresh: true }
                 }
             }
         })
@@ -736,7 +743,7 @@ struct BacksplashIn {
 pub(crate) struct Sections {
     walls: Vec<Part<WallIn>>,
     openings: Vec<Part<OpeningIn>>,
-    rooms: Vec<Part<RoomIn>>,
+    rooms: Vec<Part<RoomIn, Vec<crate::spaces::Space>>>,
     roofs: Vec<Part<RoofIn>>,
     stairs: Vec<Part<StairIn>>,
     railings: Vec<Part<RailingIn>>,
@@ -968,9 +975,9 @@ impl Sections {
                 )
             })
             .collect();
-        let rooms = parts(pr, room_items, |i| {
+        let rooms = parts_with(pr, room_items, |i| {
             if let Some(boards) = &i.frame {
-                return laid(model, crate::boards::frame_meshes(i.room.id, i.level.elevation, boards));
+                return (laid(model, crate::boards::frame_meshes(i.room.id, i.level.elevation, boards)), Vec::new());
             }
             let mut out = Vec::new();
             if i.room.room_type != RoomType::Deck {
@@ -986,7 +993,7 @@ impl Sections {
                 }));
             }
             out.extend(crate::ceiling::ceiling_meshes(&i.ceiling));
-            painted(model, out)
+            (painted(model, out), crate::spaces::under(&i.ceiling))
         });
 
         let roof_items = model
@@ -1298,7 +1305,7 @@ impl Sections {
             backsplashes,
             ..
         } = self;
-        fn meshes<I>(list: Vec<Part<I>>) -> impl Iterator<Item = Mesh> {
+        fn meshes<I, T>(list: Vec<Part<I, T>>) -> impl Iterator<Item = Mesh> {
             list.into_iter().flat_map(|p| p.meshes)
         }
         let all = meshes(walls)
@@ -1338,7 +1345,10 @@ impl Sections {
         let decks = made(&self.decks);
         let scene = Scene3d {
             openings_built: made(&self.openings),
-            spaces: crate::spaces::of(model, room_meshes()),
+            spaces: crate::spaces::of(
+                model,
+                self.rooms.iter().filter(|p| p.meshes.iter().any(|m| part_of(m) == "ceiling")).map(|p| (&p.input.room, p.more.as_slice())),
+            ),
             floors: room_meshes().filter(|m| m.material.starts_with("floor") || m.material == "slab").count() + decks,
             // One per room whose part has a ceiling mesh: stack layers and tray sides do not add any.
             ceilings: self.rooms.iter().filter(|p| p.meshes.iter().any(|m| part_of(m) == "ceiling")).count(),
@@ -1500,7 +1510,7 @@ fn with_meshes(mut scene: Scene3d, meshes: Vec<Mesh>) -> Scene3d {
 }
 
 /// How many of `list`'s objects made meshes.
-fn made<I>(list: &[Part<I>]) -> usize {
+fn made<I, T>(list: &[Part<I, T>]) -> usize {
     list.iter().filter(|p| !p.meshes.is_empty()).count()
 }
 

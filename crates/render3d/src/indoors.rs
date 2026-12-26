@@ -188,11 +188,11 @@ mod tests {
         assert!(rooms.holds([50.0, 0.0, 1.0]) && rooms.holds([100.0, 0.0, 1.0]) && !rooms.holds([0.0, 0.0, 1.0]));
     }
 
-    /// Under a sloping ceiling it is indoors as high as the ceiling is there; the roof above is outside.
-    #[test]
-    fn a_room_with_a_sloping_ceiling_ends_at_the_slope() {
-        let mut m = model(vec![room(1, 0, [0.1, 0.1, 9.9, 7.9])]);
-        let corners = [[0.0, 0.0], [10.0, 0.0], [10.0, 8.0], [0.0, 8.0]].map(|[x, y]| Vec2::new(x, y));
+    /// A room of 10 x 8 m at `at` whose ceiling follows a gable roof, its ridge along x.
+    fn vaulted(at: [f64; 2]) -> ArchModel {
+        let on = |x: f64, y: f64| Vec2::new(at[0] + x, at[1] + y);
+        let mut m = model(vec![room(1, 0, [at[0] + 0.1, at[1] + 0.1, at[0] + 9.9, at[1] + 7.9])]);
+        let corners = [on(0.0, 0.0), on(10.0, 0.0), on(10.0, 8.0), on(0.0, 8.0)];
         for k in 0..4 {
             let mut w = Wall::new(corners[k], corners[(k + 1) % 4], 0.2);
             (w.height, w.exterior) = (2.4, true);
@@ -205,6 +205,99 @@ mod tests {
         let seed = cadcraft_doc::arch::Roof { pitch_rise: 6.0, pitch_run: 12.0, overhang: 0.5, thickness: 0.2, ..Default::default() };
         let roof = cadcraft_arch::roof::build_roof(&m, 0, &seed).expect("the gable builds");
         m.push_roof(roof);
+        m
+    }
+
+    /// What a sloping ceiling costs depends neither on its lamps nor on where the house stands, and it
+    /// takes no other room's place.
+    #[test]
+    fn lamps_and_distance_cost_a_sloping_ceiling_nothing() {
+        let build = |at: [f64; 2], lamps: u32| {
+            let mut m = vaulted(at);
+            m.rooms
+                .extend((0..4).map(|k| room(10 + k, 0, [at[0] + 20.0 + f64::from(k) * 4.0, at[1], at[0] + 23.0 + f64::from(k) * 4.0, at[1] + 3.0])));
+            for k in 0..lamps {
+                lamp(&mut m, "Recessed pot light", [at[0] + 0.9 + 2.0 * f64::from(k % 5), at[1] + 0.8 + 1.9 * f64::from(k / 5)]);
+            }
+            let scene = Scene3d::build(&m);
+            (scene.meshes.iter().filter(|m| part_of(m) == "ceiling").map(|m| m.triangle_count()).sum::<usize>(), Indoors::of(&scene, None))
+        };
+        let (bare, plain) = build([0.0, 0.0], 0);
+        assert!(plain.rooms.len() <= 6 && plain.edges.len() <= 24, "{} spaces, {} edges", plain.rooms.len(), plain.edges.len());
+        for at in [[0.0, 0.0], [500.0, 700.0], [3000.0, -5000.0], [40_000.0, 60_000.0]] {
+            for lamps in [0, 20] {
+                let (triangles, rooms) = build(at, lamps);
+                assert!(lamps == 0 || triangles > bare + 200, "the lamps do cut the ceiling");
+                assert_eq!((rooms.rooms.len(), rooms.edges.len()), (plain.rooms.len(), plain.edges.len()), "{lamps} lamps at {at:?}");
+                for k in 0..4 {
+                    assert!(
+                        rooms.holds([(at[0] + 21.5 + f64::from(k) * 4.0) as f32, (at[1] + 1.5) as f32, 1.0]),
+                        "flat room {k}, {lamps} lamps at {at:?}"
+                    );
+                }
+                // The slope rises 0.5 a metre from the walls at y 0 and 8 to the ridge at 4.
+                for (y, z, want) in [(1.0, 2.4, true), (4.0, 3.9, true), (7.0, 2.4, true), (1.0, 3.6, false), (7.0, 3.6, false), (4.0, 5.0, false)] {
+                    for x in [0.9, 2.9, 5.0] {
+                        let p = [(at[0] + x) as f32, (at[1] + y) as f32, z];
+                        assert_eq!(rooms.holds(p), want, "{x} {y} {z}, {lamps} lamps at {at:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// The room under a skylight is indoors up to the glass, whatever the skylight's size, for the edges
+    /// of the opening and of the glass.
+    #[test]
+    fn a_room_under_a_skylight_is_indoors() {
+        use cadcraft_doc::arch::{Dormer, DormerKind};
+        let plain = rooms_of(&vaulted([0.0, 0.0]));
+        for size in [0.8, 2.0] {
+            let mut m = vaulted([0.0, 0.0]);
+            m.push_dormer(Dormer {
+                at: Vec2::new(5.0, 2.0),
+                width: size,
+                window_width: size,
+                window_height: size,
+                ..Dormer::of(DormerKind::Skylight)
+            });
+            let scene = Scene3d::build(&m);
+            let glass = scene.meshes.iter().find(|m| m.material.starts_with("window-glass")).expect("the skylight's glass").bounds();
+            let rooms = Indoors::of(&scene, None);
+            assert!(rooms.edges.len() <= plain.edges.len() + 8, "{size} m: {} edges, {} without", rooms.edges.len(), plain.edges.len());
+            let [x, y, pane] = [0, 1, 2].map(|k| ((glass.min[k] + glass.max[k]) / 2.0) as f32);
+            for z in [0.05, 1.0, 2.5, pane - 0.1] {
+                assert!(rooms.holds([x, y, z]), "{size} m, at {z} of {pane}");
+            }
+            assert!(!rooms.holds([x, y, pane + 0.1]), "{size} m");
+            assert!(rooms.holds([2.0, 2.0, 3.4]) && !rooms.holds([2.0, 2.0, 3.6]), "beside it the ceiling is where it was");
+        }
+    }
+
+    /// A hole in a room under a sloping ceiling is outside it whatever its size, and what a room above
+    /// looks down through is indoors.
+    #[test]
+    fn a_real_opening_in_a_sloping_ceiling_stays() {
+        for half in [0.5, 1.5] {
+            let mut m = vaulted([0.0, 0.0]);
+            m.rooms[0].holes = vec![ring([5.0 - half, 2.0 - half, 5.0 + half, 2.0 + half])];
+            let rooms = rooms_of(&m);
+            assert!(!rooms.holds([5.0, 2.0, 1.0]) && rooms.holds([5.0, 6.0, 1.0]) && rooms.holds([2.0, 2.0, 1.0]), "a hole {half} m to each side");
+        }
+        let mut m = vaulted([0.0, 0.0]);
+        m.levels.push(Level { index: 1, elevation: 2.7, ..Default::default() });
+        m.rooms.push(room(2, 1, [3.0, 3.0, 6.0, 5.0]));
+        m.rooms[1].room_type = RoomType::OpenBelow;
+        let rooms = rooms_of(&m);
+        for k in 0..48 {
+            assert!(rooms.holds([4.5, 4.0, 0.05 + 0.1 * k as f32]), "at {}", 0.05 + 0.1 * k as f32);
+        }
+    }
+
+    /// Under a sloping ceiling it is indoors as high as the ceiling is there; the roof above is outside.
+    #[test]
+    fn a_room_with_a_sloping_ceiling_ends_at_the_slope() {
+        let mut m = vaulted([0.0, 0.0]);
         lamp(&mut m, "Recessed pot light", [5.0, 2.0]);
         let scene = Scene3d::build(&m);
         let rooms = Indoors::of(&scene, None);
