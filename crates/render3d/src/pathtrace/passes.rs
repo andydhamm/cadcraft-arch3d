@@ -6,11 +6,13 @@
 //! most [`MOST_QUEUED`] are unfinished at any time: a wait covers one tile, and what a step reports
 //! is done.
 //!
-//! A card traces thousands of pixels at once, and a tile lasts at least as long as its longest path: one
-//! of few pixels takes as long as one that fills the card. So a tile that would last too long is given
-//! fewer samples a pixel before it is given fewer pixels, and the rest of its samples follow in further
-//! tiles of the same place. What a place costs is remembered for each band of [`BAND`] rows, so a dear
-//! one, or a tile the card was held up in, makes no other tile smaller.
+//! A graphics card traces thousands of pixels at once, and a tile lasts at least as long as its longest
+//! path: one of few pixels takes as long as one that fills the card. So a tile that would last too long
+//! is given fewer samples a pixel before it is given fewer pixels, and the rest of its samples follow in
+//! further tiles of the same place. A processor that stands in for a card is full with a few pixels, and
+//! beginning a pixel can cost it as much as many samples: there a tile has all the samples of the pass and
+//! as many pixels as fit in the time. What a place costs is remembered for each band of [`BAND`] rows, so
+//! a dear one, or a tile the card was held up in, makes no other tile smaller.
 
 use std::collections::VecDeque;
 use std::time::Duration;
@@ -25,7 +27,7 @@ const STEP: f64 = 0.25;
 pub(super) const MOST_QUEUED: usize = 2;
 /// Rows of pixels whose cost is known together: a row of the kernel's workgroups.
 const BAND: u32 = 8;
-/// Pixels that keep a card busy to the end of a tile.
+/// Pixels that keep a graphics card busy to the end of a tile.
 const FULL: u64 = 1 << 16;
 /// Pixels times samples of the first tile, which pays for the card's set-up.
 const FIRST_WORK: f64 = 4096.0;
@@ -76,6 +78,8 @@ pub(super) trait Card {
 #[derive(Clone, Debug, Default)]
 pub(super) struct Passes {
     size: [u32; 2],
+    /// A processor stands in for the card.
+    processor: bool,
     /// The corner of the next place; a pass is over at the last row.
     next: [u32; 2],
     /// The place being traced and how many samples of it are submitted.
@@ -96,9 +100,10 @@ pub(super) struct Passes {
 }
 
 impl Passes {
-    pub(super) fn new(size: (u32, u32)) -> Self {
+    /// The passes of an image of `size` on a graphics card, or on a processor that stands in for one.
+    pub(super) fn new(size: (u32, u32), processor: bool) -> Self {
         let bands = size.1.div_ceil(BAND) as usize;
-        Passes { size: [size.0, size.1], unknown: FIRST_WORK, slower: 1.0, seen: vec![0.0; bands], ..Default::default() }
+        Passes { size: [size.0, size.1], processor, unknown: FIRST_WORK, slower: 1.0, seen: vec![0.0; bands], ..Default::default() }
     }
 
     /// The share of the running pass that is done, 0 between passes.
@@ -119,7 +124,8 @@ impl Passes {
     }
 
     /// The next place of a pass of `spp` samples a pixel: bands of rows, as many as can have all their
-    /// samples in one tile, and about [`FULL`] pixels unless these take too long for even one sample.
+    /// samples in one tile, and on a graphics card about [`FULL`] pixels unless these take too long for
+    /// even one sample.
     fn place(&self, spp: u32) -> Option<ImageTile> {
         let ([w, h], [x, y]) = (self.size, self.next);
         if y >= h || w == 0 {
@@ -129,14 +135,16 @@ impl Passes {
         while x == 0 && y + place.size[1] < h {
             let more = ImageTile { size: [w, (place.size[1] + BAND).min(h - y)], ..place };
             let once = self.expected(&more);
-            if once > LIMIT || (place.size[1] > 0 && more.pixels() > FULL && once * f64::from(spp) > TARGET) {
+            let enough = self.processor || (place.size[1] > 0 && more.pixels() > FULL);
+            if once > LIMIT || (enough && once * f64::from(spp) > TARGET) {
                 break;
             }
             place = more;
         }
         if place.size[1] == 0 {
-            // One sample of a band takes too long: a piece of it.
-            let across = TARGET / (self.cost((y / BAND) as usize) * f64::from(BAND * BAND));
+            // A band takes too long: a piece of it, on a card with one sample a pixel.
+            let samples = if self.processor { spp } else { 1 };
+            let across = TARGET / (self.cost((y / BAND) as usize) * f64::from(BAND * BAND * samples));
             place.size = [(across.clamp(1.0, 1e6) as u32 * BAND).min(w - x), BAND.min(h - y)];
         }
         Some(place)
@@ -235,10 +243,13 @@ mod tests {
     use super::*;
 
     /// A card that takes `cost` seconds a pixel and sample, by row, and `path` seconds a sample for the
-    /// longest path of a tile whatever its size, and works through its queue in order.
+    /// longest path of a tile whatever its size, and `entry` seconds a pixel of a tile whatever its
+    /// samples, and works through its queue in order.
     struct StandIn {
         cost: fn(u32) -> f64,
         path: f64,
+        entry: f64,
+        processor: bool,
         /// Tiles the card is held up in for a second.
         held_up: Vec<usize>,
         spp: u32,
@@ -259,6 +270,8 @@ mod tests {
             StandIn {
                 cost,
                 path: 0.0,
+                entry: 0.0,
+                processor: false,
                 held_up: Vec::new(),
                 spp,
                 clock: 0.0,
@@ -276,7 +289,10 @@ mod tests {
         type Mark = usize;
         fn submit(&mut self, t: ImageTile) -> Result<usize, String> {
             assert!(t.samples > 0 && t.first + t.samples <= self.spp);
-            let mut seconds = 2e-4 + self.path * f64::from(t.samples) + if self.held_up.contains(&self.done_at.len()) { 1.0 } else { 0.0 };
+            let mut seconds = 2e-4
+                + self.path * f64::from(t.samples)
+                + self.entry * t.pixels() as f64
+                + if self.held_up.contains(&self.done_at.len()) { 1.0 } else { 0.0 };
             for y in t.at[1]..t.at[1] + t.size[1] {
                 seconds += (self.cost)(y) * f64::from(t.size[0]) * f64::from(t.samples);
                 for x in t.at[0]..t.at[0] + t.size[0] {
@@ -302,7 +318,7 @@ mod tests {
 
     /// Two passes on `card`; the steps they took.
     fn two_passes(size: (u32, u32), card: &mut StandIn) -> usize {
-        let mut passes = Passes::new(size);
+        let mut passes = Passes::new(size, card.processor);
         let mut steps = 0;
         for pass in 1..=2 {
             loop {
@@ -365,6 +381,24 @@ mod tests {
         }
     }
 
+    /// Beginning a pixel costs a processor time in every tile, so a tile has all the samples.
+    #[test]
+    fn a_processor_gets_the_samples_of_a_pixel_at_once() {
+        for size in [(480, 320), (1200, 800), (2400, 1600)] {
+            let pixels = f64::from(size.0) * f64::from(size.1);
+            // As much for beginning as for ten samples; alone, and four times slower beside other work.
+            for load in [1.0, 4.0] {
+                let cost: fn(u32) -> f64 = if load > 1.0 { |_| 2e-6 } else { |_| 0.5e-6 };
+                let mut card = StandIn::new(size, 4, cost);
+                (card.entry, card.processor) = (5e-6 * load, true);
+                two_passes(size, &mut card);
+                let best = 2.0 * pixels * (card.entry + 4.0 * cost(0));
+                assert!(card.clock < 1.1 * best, "{size:?}, load {load}: {} s where {best} s do, {} tiles", card.clock, card.done_at.len());
+                assert!(card.longest < 1.0, "a tile of {} s", card.longest);
+            }
+        }
+    }
+
     #[test]
     fn a_failing_wait_is_an_error() {
         struct Hung;
@@ -380,6 +414,6 @@ mod tests {
                 0.0
             }
         }
-        assert_eq!(Passes::new((64, 64)).run(&mut Hung, 1), Err("hung".into()));
+        assert_eq!(Passes::new((64, 64), false).run(&mut Hung, 1), Err("hung".into()));
     }
 }

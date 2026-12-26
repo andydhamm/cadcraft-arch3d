@@ -386,7 +386,7 @@ impl PathTracer {
             last_pass: 1,
             warmed_up: false,
             created: std::time::Instant::now(),
-            passes: Passes::new(size),
+            passes: Passes::new(size, gpu.info.adapter_type.eq_ignore_ascii_case("cpu")),
             pass_spp: None,
             pass_seconds: 0.0,
         })
