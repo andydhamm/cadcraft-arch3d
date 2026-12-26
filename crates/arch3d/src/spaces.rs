@@ -192,3 +192,30 @@ fn passages(model: &ArchModel, rooms: &[Space]) -> Vec<Space> {
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Scene3d, incremental::SceneCache};
+    use cadcraft_doc::arch::{Level, LightFixture, RoomType};
+
+    /// Every way of making a scene hands down the same spaces.
+    #[test]
+    fn a_rebuilt_scene_has_the_spaces_of_a_new_one() {
+        let ring = |x: f64| [(x, 0.0), (x + 4.0, 0.0), (x + 4.0, 5.0), (x, 5.0)].map(|(x, y)| Vec2::new(x, y)).to_vec();
+        let mut m = ArchModel { levels: vec![Level::default()], ..Default::default() };
+        m.rooms = (0..3).map(|k| Room { id: ArchId(k), polygon: ring(f64::from(k) * 5.0), ..Default::default() }).collect();
+        m.rooms[2].room_type = RoomType::Deck;
+        let (mut cache, _) = SceneCache::new(&m);
+        let first = cache.scene().clone();
+        assert_eq!((first.spaces.len(), &first.spaces), (2, &Scene3d::build(&m).spaces));
+        let before = Scene3d::build(&m);
+        m.rooms[0].ceiling_height = Some(3.0);
+        m.lights.push(LightFixture::new(ArchId(0), "Recessed pot light", Vec2::new(2.0, 2.0)));
+        let full = Scene3d::build(&m);
+        assert!((full.spaces[0].ceiling[2] - 3.0 - SLACK).abs() < 1e-9);
+        cache.update(&m);
+        assert_eq!(cache.scene().spaces, full.spaces);
+        assert_eq!(Scene3d::build_dirty(&m, &BTreeSet::from([ArchId(0)]), &before).spaces, full.spaces);
+    }
+}

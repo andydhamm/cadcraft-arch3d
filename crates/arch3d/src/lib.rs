@@ -543,6 +543,11 @@ impl Scene3d {
         meshes.extend(fixture_meshes);
         let lights = light::scene_lights(model);
 
+        let ceiled: BTreeSet<ArchId> = meshes.iter().filter(|m| probe::part_of(m) == "ceiling").map(|m| m.object).collect();
+        let in_room = |r: &cadcraft_doc::arch::Room| spaces::under(&ceiling::ceiling_input(model, r, &level_for(model, r.level), Vec::new()));
+        let under: Vec<_> = model.rooms.iter().filter(|r| ceiled.contains(&r.id)).map(|r| (r, in_room(r))).collect();
+        let spaces = spaces::of(model, under.iter().map(|(r, s)| (*r, s.as_slice())));
+
         meshes.retain(|m| !m.positions.is_empty() && mesh_is_finite(m));
 
         let bounds = match meshes.first() {
@@ -570,6 +575,7 @@ impl Scene3d {
             plants,
             lights,
             fixtures,
+            spaces,
             ..Default::default()
         }
     }
