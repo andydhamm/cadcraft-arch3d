@@ -89,8 +89,11 @@ fn trace(o: vec3<f32>, d: vec3<f32>, t_max: f32) -> Hit {
     return h;
 }
 
+// The faces a shadow ray passes: 32 panes, more than folded doors have.
+const VISIBILITY_HITS: u32 = 64u;
+
 // What reaches o + t_max·d from o: 0 behind an opaque triangle, `glass_face` of every glass face
-// passed, 1 when clear. MAT_NO_SHADOW triangles (fixture housings) are skipped.
+// passed, 1 when clear, and 0 where nothing is found in VISIBILITY_HITS faces. MAT_NO_SHADOW triangles (fixture housings) are skipped.
 fn visibility(o: vec3<f32>, d: vec3<f32>, t_max: f32) -> vec3<f32> {
     if (scene_is_empty()) {
         return vec3<f32>(1.0);
@@ -99,7 +102,10 @@ fn visibility(o: vec3<f32>, d: vec3<f32>, t_max: f32) -> vec3<f32> {
     var total = 0.0;
     var origin = o;
     var hits = 0u;
-    while (total < t_max && hits < 16u) {
+    while (total < t_max) {
+        if (hits == VISIBILITY_HITS) {
+            return vec3<f32>(0.0);
+        }
         let hit = trace(origin, d, t_max - total);
         if (hit.t < 0.0) {
             break;

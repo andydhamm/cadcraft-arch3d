@@ -400,4 +400,33 @@ mod traverse_tests {
         let out = run_entry(&gpu, &buffers, "visibility_test_main", &frame, &probes).unwrap();
         assert!(out[0][0..3].iter().zip(expected).all(|(a, b)| (a - b).abs() < 1e-4), "expected {expected:?}, got {:?}", out[0]);
     }
+
+    /// Folded glass doors stay clear one behind another, and no number of panes makes a wall let light by.
+    #[test]
+    fn many_panes_in_line_never_open_a_wall() {
+        let panes = |n: usize, wall: bool| {
+            let mut meshes: Vec<Mesh> =
+                (0..n).map(|k| prism("glass", k as u32, [0.1 * k as f32, -1.0, -1.0], [0.1 * k as f32 + 0.02, 1.0, 1.0])).collect();
+            meshes.extend(wall.then(|| prism("wall", 90, [8.0, -1.0, -1.0], [8.1, 1.0, 1.0])));
+            build_gpu_scene(&Scene3d { meshes, ..Default::default() }, false, None)
+        };
+        let probes = vec![GpuProbe { point: [-2.0, 0.0, 0.0], normal: [1.0, 0.0, 0.0], _a: 20.0, ..Default::default() }];
+        let frame = GpuFrame { probe_count: 1, ..Default::default() };
+        for (gpu, rq) in [(crate::gputest::shared_compute(), false), (crate::gputest::shared_compute_rq().filter(|g| g.ray_query), true)] {
+            let Some(gpu) = gpu else { continue };
+            for (n, wall) in [(0, true), (7, true), (8, true), (12, true), (31, true), (32, true), (60, true), (12, false), (31, false), (60, false)]
+            {
+                let scene = panes(n, wall);
+                let buffers = upload_scene(&gpu, &scene);
+                let out = if rq {
+                    run_entry_rq(&gpu, &scene, &buffers, "visibility_test_main", &frame, &probes)
+                } else {
+                    run_entry(&gpu, &buffers, "visibility_test_main", &frame, &probes)
+                };
+                let want = if wall || n > 32 { [0.0; 3] } else { passes(1.0, 2 * n as i32) };
+                let got = out.unwrap()[0];
+                assert!((0..3).all(|c| (got[c] - want[c]).abs() < 1e-3), "{n} panes, wall {wall}, ray queries {rq}: {got:?}, not {want:?}");
+            }
+        }
+    }
 }
