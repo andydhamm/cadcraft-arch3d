@@ -58,12 +58,30 @@ pub enum Style3d {
     Clay,
     /// Technical line-drawing look.
     Technical,
+    /// Ink lines on white paper, as drawn by hand.
+    LineDrawing,
+    /// Flat colours in a few tones with thin outlines.
+    Vector,
+    /// Washes of colour on paper with loose lines.
+    Watercolor,
+    /// The shaded picture in two inks.
+    Duotone,
 }
 
 impl Style3d {
     /// Every style, in selector order.
-    pub const ALL: [Style3d; 6] =
-        [Style3d::Shaded, Style3d::ShadedEdges, Style3d::HiddenLine, Style3d::GlassHouse, Style3d::Clay, Style3d::Technical];
+    pub const ALL: [Style3d; 10] = [
+        Style3d::Shaded,
+        Style3d::ShadedEdges,
+        Style3d::HiddenLine,
+        Style3d::GlassHouse,
+        Style3d::Clay,
+        Style3d::Technical,
+        Style3d::LineDrawing,
+        Style3d::Vector,
+        Style3d::Watercolor,
+        Style3d::Duotone,
+    ];
 
     /// The next style in selector order, wrapping after the last.
     pub fn next(self) -> Self {
@@ -73,7 +91,11 @@ impl Style3d {
             Style3d::HiddenLine => Style3d::GlassHouse,
             Style3d::GlassHouse => Style3d::Clay,
             Style3d::Clay => Style3d::Technical,
-            Style3d::Technical => Style3d::Shaded,
+            Style3d::Technical => Style3d::LineDrawing,
+            Style3d::LineDrawing => Style3d::Vector,
+            Style3d::Vector => Style3d::Watercolor,
+            Style3d::Watercolor => Style3d::Duotone,
+            Style3d::Duotone => Style3d::Shaded,
         }
     }
 
@@ -86,6 +108,10 @@ impl Style3d {
             Style3d::GlassHouse => "Glass House",
             Style3d::Clay => "Clay",
             Style3d::Technical => "Technical",
+            Style3d::LineDrawing => "Line Drawing",
+            Style3d::Vector => "Vector",
+            Style3d::Watercolor => "Watercolor",
+            Style3d::Duotone => "Duotone",
         }
     }
 
@@ -98,6 +124,10 @@ impl Style3d {
             Style3d::GlassHouse => cadcraft_render3d::Style::GlassHouse,
             Style3d::Clay => cadcraft_render3d::Style::Clay,
             Style3d::Technical => cadcraft_render3d::Style::Technical,
+            Style3d::LineDrawing => cadcraft_render3d::Style::LineDrawing,
+            Style3d::Vector => cadcraft_render3d::Style::Vector,
+            Style3d::Watercolor => cadcraft_render3d::Style::Watercolor,
+            Style3d::Duotone => cadcraft_render3d::Style::Duotone,
         }
     }
 }
@@ -1883,16 +1913,30 @@ pub fn draw(ui: &mut egui::Ui, pane: &mut Pane3d) {
     draw_with(ui, pane, |_| {});
 }
 
+/// A button for each style.
+fn style_row(ui: &mut egui::Ui, pane: &mut Pane3d) {
+    ui.horizontal(|ui| {
+        for style in Style3d::ALL {
+            let response = ui.selectable_value(&mut pane.style, style, crate::i18n::t(style.label()));
+            if response.changed() {
+                response.scroll_to_me(None);
+            }
+            pane.note_control(crate::i18n::t(style.label()), &response);
+        }
+    });
+}
+
 /// [`draw`], with `extra` adding the host's own render controls to the More menu.
 pub(crate) fn draw_with(ui: &mut egui::Ui, pane: &mut Pane3d, mut extra: impl FnMut(&mut egui::Ui)) {
     pane.last_rect = Some(ui.available_rect_before_wrap());
     pane.controls.clear();
     let scene = pane.scene.clone().filter(|_| pane.available && pane.has_content).map(|s| pane.tinted(&s));
-    ui.horizontal(|ui| {
-        for style in Style3d::ALL {
-            let response = ui.selectable_value(&mut pane.style, style, crate::i18n::t(style.label()));
-            pane.note_control(crate::i18n::t(style.label()), &response);
-        }
+    // The styles are one row, which the wheel moves sideways where the panel is too narrow for all of
+    // them. A scroll bar would lie on the buttons and take their clicks.
+    let row = egui::ScrollArea::horizontal().id_salt("pane3d-styles");
+    ui.scope(|ui| {
+        ui.style_mut().always_scroll_the_only_direction = true;
+        row.scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| style_row(ui, pane));
     });
     let lighting = pane.lighting();
     let finalize = pane.finalize.clone();
@@ -2388,6 +2432,7 @@ impl egui_wgpu::CallbackTrait for Pane3dCallback {
             let render = match ui_state.mode {
                 cadcraft_engine::FinalMode::Raster => {
                     cadcraft_render3d::FinalRender::start(off, &self.scene, self.key, &self.camera, &self.lighting, false, (w, h))
+                        .in_style(self.style.render_style(), cadcraft_render3d::Inks::default())
                 }
                 cadcraft_engine::FinalMode::Path => {
                     // A compute device that was lost is asked for again.
@@ -4594,6 +4639,33 @@ mod tests {
         }
     }
 
+    /// The live view draws a drawing once and shows it until something changes, so its strokes stand
+    /// still, and drawing it again gives the same picture.
+    #[test]
+    fn a_drawing_stands_still_while_the_camera_does() {
+        let Some((device, queue)) = test_device() else { return };
+        let size = (320u32, 240u32);
+        let arch = house();
+        for style in Style3d::ALL.into_iter().filter(|s| s.render_style().is_drawing()) {
+            let mut pane = Pane3d::new();
+            pane.style = style;
+            pane.set_last_rect(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(size.0 as f32, size.1 as f32)));
+            assert!(pane.sync(1, Some(&arch)));
+            let mut rig = Rig::new(device.clone(), queue.clone(), size);
+            let cb = callback_for(&pane, size);
+            rig.frame(&cb);
+            let first = rig.pixels();
+            rig.frame(&cb);
+            assert_eq!(rig.res().draws, 1, "{style:?}: the second frame shows the first picture again");
+            pane.orbit.azimuth += 0.3;
+            rig.frame(&callback_for(&pane, size));
+            assert!(rig.pixels() != first, "{style:?}: a turned camera is another picture");
+            pane.orbit.azimuth -= 0.3;
+            rig.frame(&cb);
+            assert!(rig.pixels() == first, "{style:?}: back where it was, the picture is what it was");
+        }
+    }
+
     #[test]
     fn night_look_is_unchanged_by_the_default_floor() {
         if test_device().is_none() {
@@ -4621,7 +4693,7 @@ mod tests {
         let mut s = Style3d::default();
         assert_eq!(s, Style3d::Shaded);
         let mut seen = vec![s];
-        for _ in 0..5 {
+        for _ in 0..9 {
             s = s.next();
             assert!(!seen.contains(&s));
             seen.push(s);
@@ -4629,18 +4701,29 @@ mod tests {
         assert_eq!(seen, Style3d::ALL.to_vec());
         assert_eq!(s.next(), Style3d::Shaded);
         let styles: std::collections::HashSet<_> = Style3d::ALL.iter().map(|s| format!("{:?}", s.render_style())).collect();
-        assert_eq!(styles.len(), 6);
+        assert_eq!(styles.len(), 10);
     }
 
     #[test]
     fn style_selector_offers_clay_and_technical() {
         assert_eq!(
             Style3d::ALL,
-            [Style3d::Shaded, Style3d::ShadedEdges, Style3d::HiddenLine, Style3d::GlassHouse, Style3d::Clay, Style3d::Technical]
+            [
+                Style3d::Shaded,
+                Style3d::ShadedEdges,
+                Style3d::HiddenLine,
+                Style3d::GlassHouse,
+                Style3d::Clay,
+                Style3d::Technical,
+                Style3d::LineDrawing,
+                Style3d::Vector,
+                Style3d::Watercolor,
+                Style3d::Duotone
+            ]
         );
         let mut s = Style3d::Shaded;
         let mut seen = vec![s];
-        for _ in 0..5 {
+        for _ in 0..9 {
             s = s.next();
             seen.push(s);
         }
@@ -4653,16 +4736,30 @@ mod tests {
     }
 
     #[test]
-    fn style_selector_next_from_each_start_returns_after_six() {
+    fn style_selector_offers_the_drawing_styles() {
+        use cadcraft_render3d::Style;
+        let wanted =
+            [("Line Drawing", Style::LineDrawing), ("Vector", Style::Vector), ("Watercolor", Style::Watercolor), ("Duotone", Style::Duotone)];
+        let offered: Vec<_> = Style3d::ALL.iter().map(|s| (s.label(), s.render_style())).collect();
+        for style in wanted {
+            assert!(offered.contains(&style), "{style:?} is offered");
+            for (file, rows) in [("uk", include_str!("i18n/uk.tsv")), ("zh", include_str!("i18n/zh.tsv"))] {
+                assert!(rows.contains(&format!("\t{}\t", style.0)), "{file}.tsv has no row for {}", style.0);
+            }
+        }
+    }
+
+    #[test]
+    fn style_selector_next_from_each_start_returns_after_ten() {
         for start in Style3d::ALL {
             let mut s = start;
-            let mut visited = Vec::with_capacity(6);
-            for _ in 0..6 {
+            let mut visited = Vec::with_capacity(10);
+            for _ in 0..10 {
                 visited.push(s);
                 s = s.next();
             }
-            assert_eq!(s, start, "cycle from {:?} must return after six steps", start);
-            assert_eq!(visited.len(), 6);
+            assert_eq!(s, start, "cycle from {:?} must return after ten steps", start);
+            assert_eq!(visited.len(), 10);
             for other in Style3d::ALL {
                 assert!(visited.contains(&other), "cycle from {:?} missed {:?}", start, other);
             }
@@ -4682,7 +4779,7 @@ mod tests {
     fn style_selector_all_labels_distinct() {
         let all = Style3d::ALL;
         let labels: Vec<&str> = all.iter().map(|s| s.label()).collect();
-        assert_eq!(labels.len(), 6);
+        assert_eq!(labels.len(), 10);
         for i in 0..labels.len() {
             for j in (i + 1)..labels.len() {
                 assert_ne!(labels[i], labels[j], "duplicate label: {}", labels[i]);
@@ -5052,10 +5149,16 @@ mod tests {
     }
 
     /// Sky off gives the plain background in every style, not only Shaded,
-    /// Shaded Edges and Clay: the flag is style-independent in the render options.
+    /// Shaded Edges and Clay: the flag is style-independent in the render options. The plain background
+    /// of a drawing is its paper.
     #[test]
     fn sky_off_gives_plain_background_in_all_styles() {
         for style in Style3d::ALL {
+            if style.render_style().is_drawing() {
+                let Some((top, bottom)) = default_pose_bands(style, false) else { return };
+                assert!(top.iter().chain(&bottom).all(|c| *c > 215.0), "{style:?}: sky-off {top:?} and {bottom:?} must be bare paper");
+                continue;
+            }
             let Some((top, bottom)) = default_pose_bands(style, false) else { return };
             assert!(is_plain(top), "{style:?}: sky-off top {top:?} must be the plain background");
             assert!(is_plain(bottom), "{style:?}: sky-off bottom {bottom:?} must be the plain background");
@@ -6764,6 +6867,28 @@ mod tests {
         "Finalize Render",
         "Samples",
     ];
+
+    /// The last styles are beyond the edge of a narrow panel: the row scrolls to them.
+    #[test]
+    fn every_style_can_be_reached_in_a_narrow_panel() {
+        let mut h = narrow_harness(480.0);
+        let last = Style3d::Duotone;
+        assert!(h.get_by_label(last.label()).rect().min.x > 480.0, "the row is longer than the panel");
+        h.hover_at(h.get_by_label("Shaded").rect().center());
+        h.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -2000.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: egui::Modifiers::NONE,
+        });
+        h.run_steps(30);
+        let button = h.get_by_label(last.label());
+        assert!(button.rect().min.x >= 0.0 && button.rect().max.x <= 480.0, "{:?}", button.rect());
+        button.click();
+        h.run_steps(3);
+        assert_eq!(h.state().style, last);
+    }
 
     #[test]
     fn view3d_controls_take_at_most_two_rows_at_480_points() {

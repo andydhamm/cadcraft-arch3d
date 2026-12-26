@@ -51,6 +51,14 @@ fn line_source() -> String {
     crate::edges::SHADER.to_string()
 }
 
+fn drawing_source() -> String {
+    crate::drawing::source().unwrap_or_default()
+}
+
+fn drawing_geometry_source() -> String {
+    crate::drawing::geometry_source().unwrap_or_default()
+}
+
 fn warp_source() -> String {
     crate::warp::SHADER.to_string()
 }
@@ -116,6 +124,26 @@ static SHADERS: &[PipelineShader] = &[
     PipelineShader { label: "backdrop", source: backdrop_source, vertex: &["vs"], fragment: &["fs"], compute: &[] },
     PipelineShader { label: "line", source: line_source, vertex: &["vs"], fragment: &["fs"], compute: &[] },
     PipelineShader { label: "warp", source: warp_source, vertex: &["vs_main"], fragment: &["fs_main"], compute: &[] },
+    PipelineShader { label: "drawing-geometry", source: drawing_geometry_source, vertex: &["vs"], fragment: &["fs_geometry"], compute: &[] },
+    PipelineShader {
+        label: "drawing",
+        source: drawing_source,
+        vertex: &["vs"],
+        fragment: &[
+            "fs_gather",
+            "fs_ink",
+            "fs_trace",
+            "fs_busy",
+            "fs_meter",
+            "fs_wash",
+            "fs_spread",
+            "fs_line",
+            "fs_vector",
+            "fs_watercolor",
+            "fs_duotone",
+        ],
+        compute: &[],
+    },
     PipelineShader { label: "blit", source: blit_source, vertex: &["vs"], fragment: &["fs_linear", "fs_encode"], compute: &[] },
     PipelineShader {
         label: "pt-kernel",
@@ -175,8 +203,20 @@ mod tests {
     /// entry point) must be one of them, so a new raster shader is a deliberate act.
     #[test]
     fn the_pinned_raster_labels_are_the_registered_ones() {
-        const RASTER: [&str; 10] =
-            ["mesh", "mesh-shadow", "lit-mesh", "shadow-depth", "shadow-depth-clip", "shadow-depth-holes", "backdrop", "line", "warp", "blit"];
+        const RASTER: [&str; 12] = [
+            "mesh",
+            "mesh-shadow",
+            "lit-mesh",
+            "shadow-depth",
+            "shadow-depth-clip",
+            "shadow-depth-holes",
+            "backdrop",
+            "line",
+            "warp",
+            "drawing-geometry",
+            "drawing",
+            "blit",
+        ];
         for label in RASTER {
             let s = find(label).unwrap_or_else(|| panic!("{label} is not registered"));
             assert!(!(s.vertex.is_empty() && s.fragment.is_empty()), "{label} has no raster entry point");

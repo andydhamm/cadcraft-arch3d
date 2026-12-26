@@ -76,7 +76,7 @@ Useful options (`cadcraft-cli render --help` lists them all):
 | Option | What it does |
 |---|---|
 | `--camera orbit,azimuth=A,elevation=E` | Where the camera stands |
-| `--style shaded-edges` | `shaded`, `shaded-edges`, `hidden-line` or `glass-house` |
+| `--style shaded-edges` | `shaded`, `shaded-edges`, `hidden-line`, `glass-house`, `clay`, `technical`, `line-drawing`, `vector`, `watercolor` or `duotone` |
 | `--sun date=2026-06-21,time=15:00,lat=51` | Sun for shadows, in local solar time; `lat` can be left out when the drawing has a site location |
 | `--final path --spp 256` | The path tracer, with samples per pixel |
 | `--size 1920x1080` | Image size, each side up to 8192 |

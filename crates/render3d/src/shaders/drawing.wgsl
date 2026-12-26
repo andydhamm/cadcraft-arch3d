@@ -1,0 +1,779 @@
+// The drawing styles: line drawing, vector, watercolor and duotone, made in the picture's own space from
+// the shaded picture, the colour of the materials and where the surfaces are (drawing_geometry.wgsl).
+// The scene's images are arrays whose layers are the same view moved by a part of a pixel, so together
+// they are one image of `grid` times the size ("fine" pixels). Every pattern is a hash of the pixel: the
+// same view is the same picture. `frame_to_dir` (warp.wgsl) is put in front of this file.
+
+struct Drawing {
+    // The lens as warp.wgsl has it: tan_h, tan_v, tan_v of the source, shift; Panini, compression, w, h.
+    a: vec4<f32>,
+    b: vec4<f32>,
+    // x: fine pixels across a pixel in the geometry and the paint, y: in the shaded picture, z: pixels to
+    // the unit every width and pattern is measured in, w: the layer `fs_gather` writes.
+    grid: vec4<f32>,
+    // x: how much a fine pixel spans at distance one, y, z: distances where lines are dark and faint,
+    // w: 1 when something is drawn behind the model.
+    view: vec4<f32>,
+    // Toward the sun; w: 0 at night.
+    sun: vec4<f32>,
+    // The flat sky and ground of the vector style (sRGB); sky.w: the row the ground begins at.
+    sky: vec4<f32>,
+    ground: vec4<f32>,
+    // The two inks (sRGB).
+    dark: vec4<f32>,
+    paper: vec4<f32>,
+};
+@group(0) @binding(0) var<uniform> u: Drawing;
+@group(0) @binding(1) var shaded: texture_2d_array<f32>;
+@group(0) @binding(2) var paint: texture_2d_array<f32>;
+@group(0) @binding(3) var geometry: texture_2d_array<u32>;
+@group(0) @binding(4) var ink: texture_2d<f32>;
+@group(0) @binding(5) var trace: texture_2d<f32>;
+@group(0) @binding(6) var busy: texture_2d<f32>;
+@group(0) @binding(7) var wash: texture_2d<f32>;
+@group(0) @binding(8) var soft: sampler;
+@group(0) @binding(9) var meter: texture_2d<f32>;
+
+@vertex
+fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
+    let x = f32((i << 1u) & 2u);
+    let y = f32(i & 2u);
+    return vec4<f32>(x * 2.0 - 1.0, y * 2.0 - 1.0, 0.0, 1.0);
+}
+
+// ---- Colour and patterns ----
+
+fn encode(c: vec3<f32>) -> vec3<f32> {
+    let v = clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
+    return select(1.055 * pow(v, vec3<f32>(1.0 / 2.4)) - vec3<f32>(0.055), v * 12.92, v <= vec3<f32>(0.0031308));
+}
+
+fn decode(c: vec3<f32>) -> vec3<f32> {
+    let v = clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
+    return select(pow((v + vec3<f32>(0.055)) / 1.055, vec3<f32>(2.4)), v / 12.92, v <= vec3<f32>(0.04045));
+}
+
+fn luma(c: vec3<f32>) -> f32 {
+    return dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
+}
+
+fn hash(p: vec2<i32>, seed: u32) -> f32 {
+    var h = bitcast<u32>(p.x) * 374761393u + bitcast<u32>(p.y) * 668265263u + seed * 2246822519u;
+    h = (h ^ (h >> 13u)) * 1274126177u;
+    h = h ^ (h >> 16u);
+    return f32(h & 0xffffffu) / 16777215.0;
+}
+
+// Smooth noise 0..1 with one bump to a unit of `p`.
+fn noise(p: vec2<f32>, seed: u32) -> f32 {
+    let c = floor(p);
+    let i = vec2<i32>(c);
+    let f = p - c;
+    let t = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    let a = mix(hash(i, seed), hash(i + vec2<i32>(1, 0), seed), t.x);
+    let b = mix(hash(i + vec2<i32>(0, 1), seed), hash(i + vec2<i32>(1, 1), seed), t.x);
+    return mix(a, b, t.y);
+}
+
+fn cloud(p: vec2<f32>, seed: u32) -> f32 {
+    return (noise(p, seed) * 4.0 + noise(p * 2.03 + vec2<f32>(17.3, 5.1), seed + 1u) * 2.0 + noise(p * 4.1 + vec2<f32>(3.7, 29.9), seed + 2u)) / 7.0;
+}
+
+// ---- The scene's images ----
+
+struct Spot {
+    // One over the distance, 0 for the sky.
+    iz: f32,
+    n: vec3<f32>,
+    look: u32,
+    leaf: bool,
+    shadow: bool,
+    inside: bool,
+    shines: bool,
+};
+
+fn unpack_normal(q: u32) -> vec3<f32> {
+    let o = vec2<f32>(f32(q & 1023u), f32((q >> 10u) & 1023u)) / 1023.0 * 2.0 - vec2<f32>(1.0);
+    let z = 1.0 - abs(o.x) - abs(o.y);
+    let folded = (vec2<f32>(1.0) - abs(o.yx)) * select(vec2<f32>(-1.0), vec2<f32>(1.0), o >= vec2<f32>(0.0));
+    return normalize(vec3<f32>(select(o, folded, z < 0.0), z));
+}
+
+// The layer and the pixel in it of fine pixel `f`.
+fn cell(f: vec2<i32>, size: vec2<i32>, grid: i32) -> vec3<i32> {
+    let g = clamp(f, vec2<i32>(0), size * grid - vec2<i32>(1));
+    if (grid < 2) {
+        return vec3<i32>(g, 0);
+    }
+    return vec3<i32>(g >> vec2<u32>(1u), (g.x & 1) + 2 * (g.y & 1));
+}
+
+fn place(f: vec2<i32>) -> vec2<u32> {
+    let c = cell(f, vec2<i32>(textureDimensions(geometry)), i32(u.grid.x));
+    return textureLoad(geometry, c.xy, c.z, 0).xy;
+}
+
+fn spot(f: vec2<i32>) -> Spot {
+    let q = place(f);
+    var s: Spot;
+    s.iz = bitcast<f32>(q.x);
+    s.n = unpack_normal(q.y);
+    s.look = (q.y >> 20u) & 255u;
+    s.leaf = (q.y & (1u << 28u)) != 0u;
+    s.shadow = (q.y & (1u << 29u)) != 0u;
+    s.inside = (q.y & (1u << 30u)) != 0u;
+    s.shines = (q.y & (1u << 31u)) != 0u;
+    return s;
+}
+
+fn paint_at(f: vec2<i32>) -> vec3<f32> {
+    let c = cell(f, vec2<i32>(textureDimensions(paint)), i32(u.grid.x));
+    return textureLoad(paint, c.xy, c.z, 0).rgb;
+}
+
+fn shaded_at(f: vec2<i32>) -> vec3<f32> {
+    let c = cell(f, vec2<i32>(textureDimensions(shaded)), i32(u.grid.y));
+    return textureLoad(shaded, c.xy, c.z, 0).rgb;
+}
+
+struct Gathered {
+    @location(0) shaded: vec4<f32>,
+    @location(1) paint: vec4<f32>,
+    @location(2) place: vec2<u32>,
+};
+
+// The images of a frame seen through a lens that bends or shifts the picture, brought into the picture.
+@fragment
+fn fs_gather(@builtin(position) pos: vec4<f32>) -> Gathered {
+    var o: Gathered;
+    o.shaded = vec4<f32>(0.0, 0.0, 0.0, 1.0);
+    o.paint = vec4<f32>(0.0, 0.0, 0.0, 1.0);
+    o.place = vec2<u32>(0u);
+    let layer = i32(u.grid.w);
+    let grid = i32(u.grid.x);
+    let part = (vec2<f32>(f32(layer & 1), f32(layer >> 1u)) + vec2<f32>(0.5)) / f32(grid);
+    let at = (floor(pos.xy) + part) / u.b.zw;
+    let v = frame_to_dir(vec2<f32>(at.x * 2.0 - 1.0, 1.0 - at.y * 2.0));
+    if (v.z <= 1.0e-4) {
+        return o;
+    }
+    let s = vec2<f32>(v.x / v.z / u.a.x, v.y / v.z / u.a.z);
+    if (abs(s.x) > 1.0 || abs(s.y) > 1.0) {
+        return o;
+    }
+    let uv = vec2<f32>(s.x * 0.5 + 0.5, 0.5 - s.y * 0.5);
+    let size = vec2<f32>(textureDimensions(geometry));
+    let fine = uv * size * f32(grid);
+    let f = vec2<i32>(floor(fine));
+    o.paint = vec4<f32>(paint_at(f), 1.0);
+    o.shaded = vec4<f32>(shaded_at(vec2<i32>(floor(uv * size * u.grid.y))), 1.0);
+    o.place = place(f);
+    // On one face the distance is blended, or its steps would read as edges.
+    let q = fine - vec2<f32>(0.5);
+    let i = vec2<i32>(floor(q));
+    let t = q - floor(q);
+    let c00 = place(i);
+    let c10 = place(i + vec2<i32>(1, 0));
+    let c01 = place(i + vec2<i32>(0, 1));
+    let c11 = place(i + vec2<i32>(1, 1));
+    if (c00.y == c10.y && c00.y == c01.y && c00.y == c11.y && c00.y == o.place.y) {
+        let top = mix(bitcast<f32>(c00.x), bitcast<f32>(c10.x), t.x);
+        o.place.x = bitcast<u32>(mix(top, mix(bitcast<f32>(c01.x), bitcast<f32>(c11.x), t.x), t.y));
+    }
+    return o;
+}
+
+// ---- Lines ----
+
+// The lines through a fine pixel: outlines, all lines, the lines of leaves, leaves.
+fn edge_at(at: vec2<i32>) -> vec4<f32> {
+    // At the picture's own edge there is no neighbour to tell an edge by: the next pixel answers.
+    let size = vec2<i32>(textureDimensions(geometry)) * i32(u.grid.x);
+    let f = clamp(at, vec2<i32>(1), max(size - vec2<i32>(2), vec2<i32>(1)));
+    let c = spot(f);
+    var near = array<Spot, 4>(spot(f - vec2<i32>(1, 0)), spot(f + vec2<i32>(1, 0)), spot(f - vec2<i32>(0, 1)), spot(f + vec2<i32>(0, 1)));
+    let steps = abs(vec4<f32>(near[0].iz, near[1].iz, near[2].iz, near[3].iz) - vec4<f32>(c.iz));
+    let bends = abs(vec2<f32>(near[0].iz + near[1].iz, near[2].iz + near[3].iz) - vec2<f32>(2.0 * c.iz));
+    var top = c.iz;
+    var low = c.iz;
+    var fold = 0.0;
+    var leaf = c.leaf;
+    for (var i = 0; i < 4; i = i + 1) {
+        let s = near[i];
+        top = max(top, s.iz);
+        low = min(low, s.iz);
+        // A leaf in front of a wall is a leaf's line, a post in front of leaves is the post's.
+        leaf = leaf || (s.leaf && s.iz > c.iz);
+        if (s.iz > 0.0 && c.iz > 0.0) {
+            fold = max(fold, 1.0 - smoothstep(0.88, 0.955, dot(s.n, c.n)));
+            fold = max(fold, select(0.0, 0.7, s.look != c.look));
+        }
+    }
+    if (top <= 0.0) {
+        return vec4<f32>(0.0);
+    }
+    // One over the distance is linear across a flat face: what bends it is an edge. The bend is measured
+    // in the width of a pixel there and by how steeply the face falls away, the step in shares of the
+    // distance.
+    let width = top * u.view.x;
+    let slope = max(min(steps.x, steps.y), min(steps.z, steps.w)) / width;
+    let gap = smoothstep(0.8 + 0.6 * slope, 2.4 + 1.2 * slope, max(bends.x, bends.y) / width);
+    let line = max(gap, fold);
+    if (leaf) {
+        return vec4<f32>(0.0, 0.0, line, select(0.0, 1.0, c.leaf));
+    }
+    return vec4<f32>(gap * smoothstep(0.03, 0.18, (top - low) / top), line, 0.0, 0.0);
+}
+
+@fragment
+fn fs_ink(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    let g = i32(u.grid.x);
+    let p = vec2<i32>(floor(pos.xy)) * g;
+    var sum = vec4<f32>(0.0);
+    for (var y = 0; y < g; y = y + 1) {
+        for (var x = 0; x < g; x = x + 1) {
+            sum = sum + edge_at(p + vec2<i32>(x, y));
+        }
+    }
+    return sum / f32(g * g);
+}
+
+fn ink_load(p: vec2<i32>) -> f32 {
+    return textureLoad(ink, clamp(p, vec2<i32>(0), vec2<i32>(textureDimensions(ink)) - vec2<i32>(1)), 0).g;
+}
+
+// Which way the line through a pixel runs (twice its angle), how far off the pixel's middle it lies
+// (to its left, pixels) and how straight it is, from where the ink around lies.
+@fragment
+fn fs_trace(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    let p = vec2<i32>(floor(pos.xy));
+    // In the gaps of a broken line too: what is drawn is evened out along it.
+    let near = max(max(ink_load(p), ink_load(p + vec2<i32>(2, 0))), max(ink_load(p - vec2<i32>(2, 0)), max(ink_load(p + vec2<i32>(0, 2)), ink_load(p - vec2<i32>(0, 2)))));
+    if (near < 0.3) {
+        return vec4<f32>(0.5, 0.5, 0.5, 0.0);
+    }
+    var mass = 0.0;
+    var m = vec2<f32>(0.0);
+    var xx = 0.0;
+    var xy = 0.0;
+    var yy = 0.0;
+    for (var y = -3; y <= 3; y = y + 1) {
+        for (var x = -3; x <= 3; x = x + 1) {
+            let d = vec2<f32>(f32(x), f32(y));
+            let w = ink_load(p + vec2<i32>(x, y)) * max(1.0 - dot(d, d) / 14.0, 0.0);
+            mass = mass + w;
+            m = m + d * w;
+            xx = xx + w * d.x * d.x;
+            xy = xy + w * d.x * d.y;
+            yy = yy + w * d.y * d.y;
+        }
+    }
+    m = m / mass;
+    xx = xx / mass - m.x * m.x;
+    xy = xy / mass - m.x * m.y;
+    yy = yy / mass - m.y * m.y;
+    let twice = vec2<f32>(xx - yy, 2.0 * xy);
+    let spread = length(twice);
+    let c = twice / max(spread, 1.0e-6);
+    let angle = 0.5 * atan2(c.y, c.x);
+    let off = dot(m, vec2<f32>(-sin(angle), cos(angle)));
+    return vec4<f32>(c * 0.5 + vec2<f32>(0.5), clamp(off / 4.0 + 0.5, 0.0, 1.0), clamp(spread / max(xx + yy, 1.0e-6), 0.0, 1.0));
+}
+
+// How much is drawn around, an eighth of the size.
+@fragment
+fn fs_busy(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    let corner = floor(pos.xy) * 8.0;
+    var sum = vec4<f32>(0.0);
+    for (var y = 0; y < 4; y = y + 1) {
+        for (var x = 0; x < 4; x = x + 1) {
+            let at = (corner + vec2<f32>(f32(x), f32(y)) * 2.0 + vec2<f32>(1.0)) / u.b.zw;
+            sum = sum + textureSampleLevel(ink, soft, at, 0.0);
+        }
+    }
+    return sum / 16.0;
+}
+
+// How light the shaded picture is, as the eye sees it: the mean and twice the spread.
+@fragment
+fn fs_meter() -> @location(0) vec4<f32> {
+    let size = vec2<f32>(textureDimensions(geometry));
+    var sum = 0.0;
+    var squares = 0.0;
+    var count = 0.0;
+    for (var y = 0; y < 27; y = y + 1) {
+        for (var x = 0; x < 48; x = x + 1) {
+            let p = vec2<i32>((vec2<f32>(f32(x), f32(y)) + vec2<f32>(0.5)) / vec2<f32>(48.0, 27.0) * size);
+            if (u.view.w < 0.5 && place(p * i32(u.grid.x)).x == 0u) {
+                continue;
+            }
+            let l = tone_at(p * i32(u.grid.y));
+            sum = sum + l;
+            squares = squares + l * l;
+            count = count + 1.0;
+        }
+    }
+    let mean = sum / max(count, 1.0);
+    let spread = sqrt(max(squares / max(count, 1.0) - mean * mean, 0.0));
+    return vec4<f32>(mean, clamp(2.0 * spread, 0.0, 1.0), 0.0, 1.0);
+}
+
+fn busy_at(p: vec2<f32>) -> vec4<f32> {
+    let size = vec2<f32>(textureDimensions(busy)) * 8.0;
+    let d = 6.0;
+    return 0.25
+        * (textureSampleLevel(busy, soft, (p + vec2<f32>(d, d)) / size, 0.0) + textureSampleLevel(busy, soft, (p + vec2<f32>(-d, d)) / size, 0.0)
+            + textureSampleLevel(busy, soft, (p + vec2<f32>(d, -d)) / size, 0.0)
+            + textureSampleLevel(busy, soft, (p + vec2<f32>(-d, -d)) / size, 0.0));
+}
+
+fn ink_at(p: vec2<f32>) -> vec4<f32> {
+    return textureSampleLevel(ink, soft, p / u.b.zw, 0.0);
+}
+
+fn trace_at(p: vec2<f32>) -> vec4<f32> {
+    return textureLoad(trace, clamp(vec2<i32>(floor(p)), vec2<i32>(0), vec2<i32>(textureDimensions(trace)) - vec2<i32>(1)), 0);
+}
+
+fn way_of(t: vec4<f32>) -> vec2<f32> {
+    let angle = 0.5 * atan2(t.g - 0.5, t.r - 0.5);
+    return vec2<f32>(cos(angle), sin(angle));
+}
+
+// The ink at `p`, evened out along the line that runs there: a hairline that the pixels break into
+// dots is a line again.
+fn ink_along(p: vec2<f32>) -> vec4<f32> {
+    let t = textureSampleLevel(trace, soft, p / u.b.zw, 0.0);
+    let own = ink_at(p);
+    if (t.a < 0.4) {
+        return own;
+    }
+    let way = way_of(t);
+    var sum = own;
+    for (var k = 1; k <= 4; k = k + 1) {
+        let d = way * f32(k) * 1.5;
+        sum = sum + ink_at(p + d) + ink_at(p - d);
+    }
+    let off = abs(t.b - 0.5) * 4.0;
+    return mix(own, sum / 9.0, smoothstep(0.4, 0.8, t.a) * (1.0 - smoothstep(0.7, 1.3, off)));
+}
+
+// The ink within `r` pixels of `p`: a broader stroke.
+fn ink_near(p: vec2<f32>, r: f32) -> vec4<f32> {
+    let e = r * 0.7071;
+    var m = max(ink_at(p), max(ink_at(p + vec2<f32>(r, 0.0)), ink_at(p - vec2<f32>(r, 0.0))));
+    m = max(m, max(ink_at(p + vec2<f32>(0.0, r)), ink_at(p - vec2<f32>(0.0, r))));
+    m = max(m, max(ink_at(p + vec2<f32>(e, e)), ink_at(p - vec2<f32>(e, e))));
+    return max(m, max(ink_at(p + vec2<f32>(e, -e)), ink_at(p + vec2<f32>(-e, e))));
+}
+
+// How far a hand strays from a ruler at `p`, in units.
+fn stray(q: vec2<f32>, seed: u32) -> vec2<f32> {
+    let wide = vec2<f32>(noise(q / 83.0, seed), noise(q / 83.0, seed + 1u)) - vec2<f32>(0.5);
+    let fine = vec2<f32>(noise(q / 21.0, seed + 2u), noise(q / 21.0, seed + 3u)) - vec2<f32>(0.5);
+    return wide * 3.2 + fine * 0.9;
+}
+
+// The ends of straight lines drawn a little past the corner they stop at.
+fn past_the_corner(p: vec2<f32>) -> f32 {
+    let unit = u.grid.z;
+    var best = 0.0;
+    for (var ring = 1; ring <= 3; ring = ring + 1) {
+        let d = 4.0 * f32(ring) * unit;
+        let ways = 24 * ring;
+        for (var k = 0; k < ways; k = k + 1) {
+            let turn = f32(k) * 6.2831853 / f32(ways);
+            let q = floor(p + d * vec2<f32>(cos(turn), sin(turn))) + vec2<f32>(0.5);
+            let t = trace_at(q);
+            if (t.a < 0.8) {
+                continue;
+            }
+            let dir = way_of(t);
+            let on = q + vec2<f32>(-dir.y, dir.x) * (t.b - 0.5) * 4.0;
+            let r = p - on;
+            let beside = abs(dir.x * r.y - dir.y * r.x);
+            if (beside > 0.9 * unit) {
+                continue;
+            }
+            let back = dir * select(1.0, -1.0, dot(dir, r) > 0.0);
+            let goes_on = min(ink_at(on + back * 4.0 * unit).g, ink_at(on + back * 9.0 * unit).g);
+            // How far this line is overdrawn: some not at all, some as far as the last ring.
+            let reach = clamp(3.6 * hash(vec2<i32>(on / (17.0 * unit)), 71u) - f32(ring) + 0.6, 0.0, 1.0);
+            best = max(best, (1.0 - smoothstep(0.3 * unit, 0.9 * unit, beside)) * smoothstep(0.35, 0.6, goes_on) * reach);
+        }
+    }
+    return best;
+}
+
+// How dark a line at `p` is for its distance.
+fn far_off(p: vec2<f32>) -> f32 {
+    let g = i32(u.grid.x);
+    let f = vec2<i32>(floor(p)) * g;
+    var iz = max(max(spot(f).iz, spot(f + vec2<i32>(2 * g, 0)).iz), max(spot(f - vec2<i32>(2 * g, 0)).iz, spot(f + vec2<i32>(0, 2 * g)).iz));
+    iz = max(iz, spot(f - vec2<i32>(0, 2 * g)).iz);
+    if (iz <= 0.0) {
+        return 0.4;
+    }
+    return mix(1.0, 0.34, smoothstep(0.0, 1.0, log(1.0 / (iz * u.view.y)) / log(u.view.z / u.view.y)));
+}
+
+// How well a pen covers a pixel a line runs through.
+fn firm(v: f32) -> f32 {
+    return smoothstep(0.04, 0.6, v);
+}
+
+// Plants: a crown of small leaves is the outline of the puffs it is made of and the upper side of some of
+// them, larger leaves are drawn one by one.
+fn leaf_lines(p: vec2<f32>, own: f32) -> f32 {
+    let unit = u.grid.z;
+    let far = 10.0 * unit;
+    let wide = 0.2 * (busy_at(p) + busy_at(p + vec2<f32>(far, 0.0)) + busy_at(p - vec2<f32>(far, 0.0)) + busy_at(p + vec2<f32>(0.0, far))
+        + busy_at(p - vec2<f32>(0.0, far)));
+    if (wide.a <= 0.002) {
+        return 0.0;
+    }
+    let small = smoothstep(0.30, 0.50, wide.b / wide.a);
+    // Nothing is drawn over what stands before the leaves.
+    let g = i32(u.grid.x);
+    let here = spot(vec2<i32>(floor(p)) * g);
+    var leaf_iz = 0.0;
+    for (var k = 0; k < 12; k = k + 1) {
+        let turn = f32(k) * 0.5235988;
+        let s = spot(vec2<i32>(floor(p + (4.0 + 4.0 * f32(k % 3)) * unit * vec2<f32>(cos(turn), sin(turn)))) * g);
+        leaf_iz = max(leaf_iz, select(0.0, s.iz, s.leaf));
+    }
+    if (!here.leaf && here.iz > leaf_iz * 1.01) {
+        return 0.0;
+    }
+    let pen = unit * mix(0.45, 0.85, noise(p / (23.0 * unit), 60u));
+    // No two puffs are round alike.
+    let q = p / far + 0.75 * (vec2<f32>(noise(p / (8.0 * unit), 63u), noise(p / (8.0 * unit), 64u)) - vec2<f32>(0.5));
+    let home = vec2<i32>(floor(q));
+    var union_off = 1.0e3;
+    var arcs = 0.0;
+    for (var y = -2; y <= 2; y = y + 1) {
+        for (var x = -2; x <= 2; x = x + 1) {
+            let i = home + vec2<i32>(x, y);
+            let c = vec2<f32>(i) + vec2<f32>(0.15) + 0.7 * vec2<f32>(hash(i, 53u), hash(i, 54u));
+            let there = textureSampleLevel(busy, soft, c * far / (vec2<f32>(textureDimensions(busy)) * 8.0), 0.0).a;
+            if (there < 0.45) {
+                continue;
+            }
+            let r = mix(0.45, 1.05, hash(i, 55u));
+            let to = q - c;
+            let off = length(to) - r;
+            union_off = min(union_off, off);
+            // The side toward the light, up and a little to one hand.
+            let lean = 0.9 * (hash(i, 56u) - 0.5);
+            let up = dot(to / max(length(to), 1.0e-4), vec2<f32>(sin(lean), -cos(lean)));
+            let picked = select(0.0, 1.0, hash(i, 57u) > 0.8);
+            arcs = max(arcs, picked * smoothstep(0.25, 0.75, up) * (1.0 - smoothstep(0.6 * pen, 0.6 * pen + 0.9 * unit, abs(off) * far)));
+        }
+    }
+    let lifted = smoothstep(0.2, 0.36, noise(p / (13.0 * unit), 65u));
+    let rim = (1.0 - smoothstep(pen, pen + 0.9 * unit, abs(union_off) * far)) * lifted;
+    let inside = smoothstep(0.0, 0.25, -union_off);
+    return max(max(rim, arcs * inside * 0.65) * small, firm(own) * 0.8 * (1.0 - small));
+}
+
+// The ink of a hand-drawn picture at `p`, 0..1.
+fn hand_lines(p: vec2<f32>, weight: f32) -> f32 {
+    let unit = u.grid.z;
+    let q = p / unit;
+    let around = busy_at(p);
+    let first = p + stray(q, 11u) * unit;
+    let a = ink_along(first);
+    let leaves = leaf_lines(first, a.b);
+    if (around.g + leaves <= 0.0) {
+        return 0.0;
+    }
+    let calm = 1.0 - smoothstep(0.32, 0.65, around.g);
+    let second = p + stray(q + vec2<f32>(311.0, 97.0), 23u) * unit;
+    let heavy = firm(ink_near(first, 0.8 * unit * weight).r);
+    let b = ink_along(second);
+    let press = mix(0.74, 1.0, noise(q / 37.0, 31u));
+    let twice = smoothstep(0.35, 0.7, noise(q / 120.0, 41u));
+    var line = max(heavy * mix(0.55, 1.0, calm), firm(a.g) * 0.66 * mix(0.2, 1.0, calm));
+    line = max(line, max(firm(b.r) * 0.6, firm(b.g) * 0.3 * calm) * twice);
+    if (calm > 0.3 && around.g > 0.004) {
+        line = max(line, past_the_corner(first) * 0.68 * calm);
+    }
+    return clamp(max(line, leaves * 0.85) * press * far_off(first), 0.0, 1.0);
+}
+
+@fragment
+fn fs_line(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    return vec4<f32>(decode(mix(u.paper.rgb, u.dark.rgb, hand_lines(pos.xy, 1.0))), 1.0);
+}
+
+// ---- Vector ----
+
+// Which way the surface at pixel `p` faces, its facets rounded off when it is a round thing made of flat
+// pieces.
+fn rounded(p: vec2<i32>, s: Spot) -> vec3<f32> {
+    let g = i32(u.grid.x);
+    var n = s.n;
+    for (var k = 0; k < 16; k = k + 1) {
+        let turn = f32(k) * 0.7853982 + select(0.0, 0.39, k > 7);
+        let d = select(4.0, 8.0, k > 7) * u.grid.z;
+        let t = spot((p + vec2<i32>(round(d * vec2<f32>(cos(turn), sin(turn))))) * g);
+        if (t.look == s.look && t.iz > 0.0 && dot(t.n, s.n) > 0.94) {
+            n = n + t.n;
+        }
+    }
+    return normalize(n);
+}
+
+fn flat_tone(f: vec2<i32>, n: vec3<f32>, y: f32) -> vec3<f32> {
+    let s = spot(f);
+    if (s.iz <= 0.0) {
+        return select(u.sky.rgb, u.ground.rgb, y >= u.sky.w);
+    }
+    let c = pow(encode(paint_at(f)), vec3<f32>(0.84));
+    let own = clamp(mix(vec3<f32>(luma(c)), c, 1.12), vec3<f32>(0.0), vec3<f32>(1.0));
+    if (s.shines) {
+        return own;
+    }
+    // By night the lamps light the rooms.
+    let night = select(select(vec3<f32>(0.42, 0.46, 0.62), vec3<f32>(0.94, 0.91, 0.86), s.inside), vec3<f32>(1.0), u.sun.w > 0.5);
+    let facing = dot(select(s.n, n, dot(s.n, n) > 0.94), u.sun.xyz);
+    let shade = vec3<f32>(0.68, 0.70, 0.78);
+    let half_tone = vec3<f32>(0.86, 0.87, 0.90);
+    var tone = vec3<f32>(1.0);
+    if (s.leaf) {
+        // A crown of leaves in two tones that are near each other.
+        tone = select(vec3<f32>(1.0), vec3<f32>(0.84, 0.88, 0.90), facing < 0.2 || s.shadow);
+    } else if (facing < 0.12) {
+        tone = shade;
+    } else if (facing < 0.55) {
+        tone = half_tone;
+    }
+    if (s.inside) {
+        // In a room everything is out of the sun but the patches it falls on.
+        tone = mix(tone, vec3<f32>(1.0), 0.35);
+        if (u.sun.w > 0.5 && !s.shadow && facing > 0.05) {
+            tone = vec3<f32>(1.08, 1.06, 1.0);
+        }
+    } else if (s.shadow && !s.leaf) {
+        tone = shade;
+    }
+    return clamp(own * tone * night, vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+@fragment
+fn fs_vector(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    let g = i32(u.grid.x);
+    let p = vec2<i32>(floor(pos.xy)) * g;
+    let n = rounded(p / g, spot(p));
+    var c = vec3<f32>(0.0);
+    for (var y = 0; y < g; y = y + 1) {
+        for (var x = 0; x < g; x = x + 1) {
+            c = c + flat_tone(p + vec2<i32>(x, y), n, pos.y);
+        }
+    }
+    c = c / f32(g * g);
+    let around = busy_at(pos.xy);
+    let calm = 1.0 - smoothstep(0.30, 0.62, around.g);
+    let i = max(ink_near(pos.xy, max(0.4 * u.grid.z - 0.3, 0.01)), ink_along(pos.xy));
+    let leaves = i.b * 0.45 * (1.0 - smoothstep(0.12, 0.3, around.b));
+    let line = max(max(i.r * mix(0.35, 0.9, calm), i.g * 0.6 * mix(0.1, 1.0, calm)), leaves) * far_off(pos.xy);
+    return vec4<f32>(decode(mix(c, u.dark.rgb, line)), 1.0);
+}
+
+// ---- Duotone ----
+
+// The tone of the shaded picture in a fine pixel of it.
+fn tone_at(f: vec2<i32>) -> f32 {
+    return encode(vec3<f32>(luma(shaded_at(f)))).x;
+}
+
+// A lawn or a paved yard is printed even: `t` blended with what lies around it on the ground.
+fn even_ground(p: vec2<f32>, t: f32) -> f32 {
+    let to_place = i32(u.grid.x);
+    let here = spot(vec2<i32>(floor(p)) * to_place);
+    if (here.iz <= 0.0 || here.inside || here.leaf || here.n.z < 0.95) {
+        return t;
+    }
+    var sum = t;
+    var count = 1.0;
+    for (var k = 0; k < 16; k = k + 1) {
+        let turn = f32(k) * 2.3999632;
+        let q = vec2<i32>(floor(p + sqrt(f32(k) + 1.0) * 2.4 * u.grid.z * vec2<f32>(cos(turn), sin(turn))));
+        let s = spot(q * to_place);
+        if (s.look == here.look && s.n.z > 0.95 && s.shadow == here.shadow) {
+            sum = sum + tone_at(q * i32(u.grid.y));
+            count = count + 1.0;
+        }
+    }
+    return mix(t, sum / count, 0.8);
+}
+
+@fragment
+fn fs_duotone(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    let g = i32(u.grid.y);
+    let p = vec2<i32>(floor(pos.xy)) * g;
+    var t = 0.0;
+    for (var y = 0; y < g; y = y + 1) {
+        for (var x = 0; x < g; x = x + 1) {
+            let f = p + vec2<i32>(x, y);
+            var l = tone_at(f);
+            if (u.view.w < 0.5 && place(f * i32(u.grid.x) / g).x == 0u) {
+                l = 1.0;
+            }
+            t = t + l;
+        }
+    }
+    t = even_ground(pos.xy, t / f32(g * g));
+    // The tones the picture has are spread from one ink to the other, more steeply in the middle.
+    let light = textureLoad(meter, vec2<i32>(0), 0).xy;
+    let spread = max(light.y * 0.5, 0.12);
+    let low = clamp(light.x - 1.5 * spread, 0.0, 0.3);
+    let high = clamp(light.x + 1.35 * spread, 0.55, 1.0);
+    t = clamp((t - low) / (high - low), 0.0, 1.0);
+    t = mix(t, t * t * (3.0 - 2.0 * t), 0.6);
+    let i = ink_along(pos.xy);
+    let calm = 1.0 - smoothstep(0.25, 0.5, busy_at(pos.xy).g);
+    let line = max(i.r * 0.55, i.g * 0.32) * calm;
+    // Dark lines on light parts and light ones on dark.
+    t = select(t + line * 0.22, t * (1.0 - line), t > 0.18);
+    return vec4<f32>(decode(mix(u.dark.rgb, u.paper.rgb, clamp(t, 0.0, 1.0))), 1.0);
+}
+
+// ---- Watercolor ----
+
+// The colour a wash is mixed to: the material's, whose fine marks a brush leaves out, with more pigment
+// and a cooler one where it is out of the light. Alpha: 0 sky, 0.35 a surface, 0.7 level ground
+// outside, 1 leaves.
+@fragment
+fn fs_wash(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    let g = i32(u.grid.x);
+    let p = vec2<i32>(floor(pos.xy));
+    let c = shaded_at(p * i32(u.grid.y));
+    var own = vec3<f32>(0.0);
+    var kind = 0.0;
+    var solid = 0.0;
+    for (var y = 0; y < g; y = y + 1) {
+        for (var x = 0; x < g; x = x + 1) {
+            let f = p * g + vec2<i32>(x, y);
+            let s = spot(f);
+            if (s.iz > 0.0) {
+                own = own + paint_at(f);
+                solid = solid + 1.0;
+                kind = kind + select(select(0.35, 0.7, s.n.z > 0.95 && !s.inside), 1.0, s.leaf);
+            }
+        }
+    }
+    if (solid <= 0.0) {
+        return vec4<f32>(select(vec3<f32>(1.0), pow(c, vec3<f32>(0.62)), u.view.w > 0.5), 0.0);
+    }
+    own = own / solid;
+    let light = sqrt(clamp(luma(c) / max(luma(own), 0.02), 0.0, 1.0));
+    let tint = mix(vec3<f32>(0.36, 0.40, 0.52), vec3<f32>(1.0), smoothstep(0.05, 0.95, light));
+    return vec4<f32>(pow(own, vec3<f32>(0.76)) * tint, kind / f32(g * g));
+}
+
+fn wash_at(p: vec2<f32>) -> vec4<f32> {
+    return textureSampleLevel(wash, soft, p / u.b.zw, 0.0);
+}
+
+// Brush strokes: every pixel takes the calmest of eight wedges around it, which clears the small marks
+// away and keeps the borders of the areas.
+@fragment
+fn fs_spread(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    let own = wash_at(pos.xy);
+    let r = u.grid.z * mix(4.5, 7.5, smoothstep(0.75, 1.0, own.a));
+    var sum = vec4<f32>(0.0);
+    var weight = 0.0;
+    for (var k = 0; k < 8; k = k + 1) {
+        var m = own.rgb;
+        var s = own.rgb * own.rgb;
+        for (var i = 0; i < 9; i = i + 1) {
+            let turn = (f32(k) + (f32(i % 3) - 1.0) * 0.33) * 0.7853982;
+            let d = r * (f32(i / 3) + 1.0) / 3.0;
+            let c = wash_at(pos.xy + d * vec2<f32>(cos(turn), sin(turn))).rgb;
+            m = m + c;
+            s = s + c * c;
+        }
+        m = m / 10.0;
+        let v = abs(s / 10.0 - m * m);
+        let w = 1.0 / pow(1.0 + 900.0 * (v.r + v.g + v.b), 4.0);
+        sum = sum + vec4<f32>(m, 1.0) * w;
+    }
+    weight = max(sum.a, 1.0e-6);
+    return vec4<f32>(sum.rgb / weight, own.a);
+}
+
+// How much pigment gives a colour on white paper.
+fn pigment(c: vec3<f32>) -> vec3<f32> {
+    return -log(clamp(c, vec3<f32>(0.045), vec3<f32>(1.0)));
+}
+
+// How far inside the painted part of the paper `p` is, in units: the washes stop where the brush was
+// lifted, in long flat strokes, and leave the corners.
+fn painted(p: vec2<f32>) -> f32 {
+    let q = p / u.grid.z;
+    let d = min(p, u.b.zw - p) / u.grid.z;
+    let k = 46.0;
+    let edge = -k * log(exp(-d.x / k) + exp(-d.y / k));
+    // Long strokes above and below, shorter ones where they end at the sides.
+    let side = smoothstep(-60.0, 60.0, d.y - d.x);
+    let broad = (cloud(q / 120.0, 62u) - 0.5) * 60.0;
+    let long_ends = (noise(vec2<f32>(q.x / 170.0, q.y / 15.0), 61u) - 0.5) * mix(66.0, 26.0, side);
+    let short_ends = (mix(noise(vec2<f32>(q.x / 45.0, q.y / 7.0), 63u), noise(q / 21.0, 64u), side) - 0.5) * 24.0;
+    return edge - 32.0 + broad + long_ends + short_ends + (noise(q / 5.0, 67u) - 0.5) * 5.0;
+}
+
+@fragment
+fn fs_watercolor(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    let unit = u.grid.z;
+    let q = pos.xy / unit;
+    // The brush does not follow the lines closely.
+    let loose = (vec2<f32>(cloud(q / 26.0, 101u), cloud(q / 26.0, 111u)) - vec2<f32>(0.5)) * 6.0 * unit;
+    let at = pos.xy + loose;
+    let c = wash_at(at);
+    var d = pigment(c.rgb);
+    // The colour around: where an area ends its pigment gathers, and beside a darker one it runs thin.
+    var close = vec3<f32>(0.0);
+    var around = vec3<f32>(0.0);
+    for (var k = 0; k < 8; k = k + 1) {
+        let turn = f32(k) * 0.7853982;
+        let way = vec2<f32>(cos(turn), sin(turn)) * unit;
+        close = close + pigment(wash_at(at + 2.5 * way).rgb);
+        around = around + pigment(wash_at(at + 8.0 * way).rgb);
+    }
+    close = close / 8.0;
+    around = around / 8.0;
+    let rim = clamp(d - close, vec3<f32>(-0.6), vec3<f32>(0.6));
+    d = d + 1.5 * max(rim, vec3<f32>(0.0)) + 0.5 * min(rim, vec3<f32>(0.0));
+    // Here and there a wet wash runs into the next.
+    d = mix(d, around, 0.75 * smoothstep(0.60, 0.72, cloud(q / 64.0, 121u)));
+    // And here and there the brush leaves a sliver of paper along an outline.
+    let sliver = firm(ink_near(at + vec2<f32>(1.5, 1.5) * unit, 0.8 * unit).r) * smoothstep(0.50, 0.62, noise(q / 33.0, 127u));
+    d = d * (1.0 - 0.8 * sliver);
+
+    let leaf = smoothstep(0.75, 1.0, c.a);
+    let level = 1.0 - smoothstep(0.0, 0.14, abs(c.a - 0.7));
+    let sky = 1.0 - smoothstep(0.0, 0.12, c.a);
+    // Leaves in greens that change from dab to dab, a lawn in long flat strokes.
+    let dab = cloud(q / 15.0, 131u) - 0.5;
+    d = d * mix(vec3<f32>(1.0), mix(vec3<f32>(0.70, 0.66, 1.0), vec3<f32>(1.12, 0.98, 1.02), smoothstep(-0.14, 0.14, dab)), 0.8 * leaf);
+    let bow = q + vec2<f32>(0.0, 14.0 * noise(q / 210.0, 135u));
+    let stroke = noise(vec2<f32>(bow.x / 150.0, bow.y / 17.0), 137u) * 0.65 + noise(vec2<f32>(bow.x / 40.0, bow.y / 7.0), 139u) * 0.35 - 0.5;
+    d = d * (1.0 + 0.62 * stroke * level);
+    // Pools and blooms of pigment, then the grain of the paper.
+    let pool = cloud(q / 150.0, 141u) - 0.5;
+    let bloom = cloud(q / 30.0, 147u) - 0.5;
+    d = d * (0.84 + mix(0.55, 0.95, sky) * pool + 0.26 * bloom);
+    // Water keeps the darkest colours from closing up.
+    d = max(d, vec3<f32>(0.0));
+    let deep = max(d.r, max(d.g, d.b));
+    d = d * (3.0 * (1.0 - exp(-deep / 3.0)) / max(deep, 1.0e-4));
+    let grain = noise(q / 1.7, 151u) * 0.6 + noise(q / 3.4, 157u) * 0.4;
+    d = d * (1.0 + 0.30 * (grain - 0.5));
+    let inside = painted(pos.xy);
+    // The last of a wash dries into a darker line.
+    d = d * smoothstep(-1.5, 1.5, inside) * mix(0.70, 1.0, smoothstep(0.0, 130.0, inside)) * (1.0 + 0.35 * exp(-max(inside, 0.0) / 2.5));
+    let paper = decode(u.paper.rgb) * (1.0 - 0.03 * (grain - 0.35));
+    let line = hand_lines(pos.xy, 0.5) * 0.78;
+    return vec4<f32>(mix(paper * exp(-d), decode(u.dark.rgb), line), 1.0);
+}

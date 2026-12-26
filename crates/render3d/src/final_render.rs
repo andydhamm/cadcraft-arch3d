@@ -7,7 +7,7 @@
 use crate::Render3dError;
 use crate::camera::Camera;
 use crate::lit_frame::Lighting;
-use crate::offscreen::Offscreen;
+use crate::offscreen::{Offscreen, Style};
 use crate::pathtrace::{ComputeGpu, PathOptions, PathStats, PathStatus, PathTracer};
 use crate::types::Scene3d;
 use cadcraft_arch3d::light::{LightKind, SceneLight};
@@ -32,6 +32,9 @@ struct Job {
     camera: Camera,
     lighting: Lighting,
     ground: bool,
+    /// Shaded, or a drawing style and its inks.
+    style: Style,
+    inks: crate::drawing::Inks,
     /// The 2x (or 1x) target; it uploads the scene itself.
     target: Offscreen,
     atlas: crate::shadow_atlas::ShadowAtlas,
@@ -149,6 +152,8 @@ impl FinalRender {
             camera: *camera,
             lighting: lighting.clone(),
             ground,
+            style: Style::Shaded,
+            inks: Default::default(),
             target,
             atlas: crate::shadow_atlas::ShadowAtlas::new(&off.device, side),
             drawn,
@@ -168,6 +173,20 @@ impl FinalRender {
             fallback: None,
             path_stats: None,
         }
+    }
+
+    /// The same render in a drawing style ([`Style::is_drawing`]) with the two `inks` of a duotone. The
+    /// other styles are not styles of a finished still, and a path-traced one has none: they change nothing.
+    pub fn in_style(mut self, style: Style, inks: crate::drawing::Inks) -> Self {
+        if let Some(Inner::Raster(job)) = self.inner.as_mut()
+            && style.is_drawing()
+        {
+            (job.style, job.inks) = (style, inks);
+            // A drawing is smooth as it is: each of its pixels is made of finer ones already.
+            job.scale = 1;
+            job.target.resize(self.size);
+        }
+        self
     }
 
     /// Start a path-traced still. With a compute device it starts a [`PathTracer`] (an error
@@ -333,8 +352,7 @@ fn advance(off: &mut Offscreen, job: &mut Job, size: (u32, u32)) -> Result<Optio
         );
         // The frame's look (exposure, tone map, ambient) comes from the lighting, as in the pane.
         frame.lighting = job.lighting.clone();
-        let opts =
-            crate::offscreen::RenderOptions { lit: Some(&frame), ground: job.ground, style: crate::offscreen::Style::Shaded, ..Default::default() };
+        let opts = crate::offscreen::RenderOptions { lit: Some(&frame), ground: job.ground, style: job.style, inks: job.inks, ..Default::default() };
         let light = sun.unwrap_or(crate::light::Light::DEFAULT);
         job.target.render_with(&job.scene, job.key, &job.camera, &light, &opts);
         // The still was drawn on `job.target`; report its look, not the last interactive frame's.
@@ -358,7 +376,12 @@ pub fn render_final(
     ground: bool,
     size: (u32, u32),
 ) -> Result<Vec<u8>, Render3dError> {
-    let mut render = FinalRender::start(off, scene, scene_key, camera, lighting, ground, size);
+    let render = FinalRender::start(off, scene, scene_key, camera, lighting, ground, size);
+    finish_raster(off, render)
+}
+
+/// Run a raster `render` to the end and return the PNG.
+pub fn finish_raster(off: &mut Offscreen, mut render: FinalRender) -> Result<Vec<u8>, Render3dError> {
     // At most 64 lights are drawn, so this bound is never the limit.
     for _ in 0..1000 {
         match render.step(off) {

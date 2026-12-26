@@ -93,11 +93,19 @@ pub struct Placed {
     pub symbol: String,
     /// The symbol's space in the scene.
     pub place: Place,
+    /// It is one of the library's plants.
+    pub plant: bool,
 }
 
 impl Placed {
     pub fn new(symbol: &str, place: Place) -> Self {
-        Placed { symbol: symbol.to_owned(), place }
+        Placed { symbol: symbol.to_owned(), place, plant: false }
+    }
+
+    /// The same symbol as an item of the library's `category`.
+    pub fn in_category(mut self, category: &str) -> Self {
+        self.plant = category.trim().eq_ignore_ascii_case("plants");
+        self
     }
 }
 

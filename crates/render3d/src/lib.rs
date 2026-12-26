@@ -12,6 +12,7 @@
 pub mod adapter;
 pub mod backdrop;
 pub mod camera;
+pub mod drawing;
 pub mod edges;
 pub mod environment;
 pub mod exposure;
@@ -48,6 +49,8 @@ pub mod warp;
 #[cfg(test)]
 mod copies_tests;
 #[cfg(test)]
+mod drawing_tests;
+#[cfg(test)]
 pub(crate) mod gputest;
 
 #[cfg(test)]
@@ -61,8 +64,9 @@ mod tests {
 }
 
 pub use camera::{Camera, Orbit, projected_bounds, projected_scene_bounds};
+pub use drawing::Inks;
 pub use environment::{Environment, environment_for};
-pub use final_render::{FinalRender, FinalStatus, render_final};
+pub use final_render::{FinalRender, FinalStatus, finish_raster, render_final};
 pub use light::Light;
 pub use lit_frame::Lighting;
 pub use offscreen::{Offscreen, RenderOptions, Style, headless_png, render_png, render_png_with};

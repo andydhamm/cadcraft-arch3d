@@ -222,7 +222,8 @@ cargo run -q -p cadcraft-cli -- run --metric \
 
 - `--camera` takes `orbit,azimuth=A,elevation=E,distance=D[,target=x,y,z][,fov=F]` or
   `full,eye=x,y,z,target=x,y,z[,fov=F]`;
-- `--style` is `shaded` (the default), `shaded-edges`, `hidden-line` or `glass-house`;
+- `--style` is `shaded` (the default) or one of the other styles under "Styles of the 3D view"; `--inks #182a4a,#f7efdf`
+  gives the two colours of `duotone`;
 - `--sun lat=DEG,date=YYYY-MM-DD,time=solar-noon|HH:MM` lights the model from that sun and casts shadows;
 - `--ground` draws a ground plane under the model that takes the shadows;
 - `--adapter fallback` uses the software renderer, so it works on a machine without a GPU (`auto`, the default,
@@ -583,6 +584,36 @@ The interactive pane exposes the same workflow as the headless renderer: the pan
 penumbra, tone-maps the scene and stays cached until the camera or the scene changes. This adds one more step
 beyond the pane's live lighting: the sun, the fixtures and the shadow atlas are all still in the interactive view,
 but the Finalize Render is a one-off, high-quality still.
+
+## Styles of the 3D view
+
+The row of buttons above the 3D view chooses how the model is drawn, and so does `style` in the `render` command
+(`--style` in the command-line program). In a narrow panel, turn the wheel over the row to
+reach the last ones.
+
+| Button | `style` | What you get |
+|---|---|---|
+| Shaded | `shaded` | Materials under the sun and the lamps |
+| Shaded Edges | `shaded-edges` | The same with the edges drawn over it |
+| Hidden Line | `hidden-line` | Edges alone, those behind something left out |
+| Glass House | `glass-house` | Everything see-through |
+| Clay | `clay` | A plain grey model under the same light |
+| Technical | `technical` | Flat material colours with dark outlines |
+| Line Drawing | `line-drawing` | Ink on white paper as drawn by hand: outlines heavy, inner edges light, far ones faint |
+| Vector | `vector` | Each surface in the one colour of its material, in up to three flat tones, with thin outlines and a flat sun shadow |
+| Watercolor | `watercolor` | Washes of the materials' colours on paper that stays bare at the border, with loose ink lines |
+| Duotone | `duotone` | The shaded picture printed in two inks |
+
+The last four are pictures to show a client. The same view gives the same picture every time, to the last stroke, and
+they work in the live view, in a still and in a raster Finalize. The path tracer always shows materials and light: it
+takes no style, these no more than the others.
+
+`duotone` prints in deep blue on warm paper unless you name the dark ink and the paper yourself:
+
+```text
+render {"out":"front.png","camera":"front","size":[1600,900],"style":"watercolor"}
+render {"out":"poster.png","camera":"front","size":[1600,900],"style":"duotone","inks":["#5a1f2b","#fbf3e4"]}
+```
 
 ## Path-traced Finalize
 

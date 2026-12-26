@@ -104,9 +104,13 @@ pub(crate) struct RenderArgs {
     /// The image size in pixels (default 2400x1600, each side 1-8192)
     #[arg(long, value_name = "WxH", value_parser = crate::render::parse_size)]
     pub(crate) size: Option<(u32, u32)>,
-    /// Face style: shaded, shaded-edges, hidden-line or glass-house
+    /// Style: shaded, shaded-edges, hidden-line, glass-house, clay, technical, line-drawing, vector, watercolor
+    /// or duotone
     #[arg(long, value_name = "STYLE", default_value = "shaded", value_parser = parse_style_arg)]
     pub(crate) style: cadcraft_render3d::Style,
+    /// The two colours of the style duotone: the dark ink and the paper (default #182a4a,#f7efdf)
+    #[arg(long, value_name = "#RRGGBB,#RRGGBB", value_parser = parse_inks_arg)]
+    pub(crate) inks: Option<cadcraft_render3d::Inks>,
     /// Sun for shadows: `date=YYYY-MM-DD,time=solar-noon|HH:MM[,lat=DEG]`; an omitted
     /// latitude is taken from the drawing's site location
     #[arg(long, value_name = "SPEC", value_parser = parse_sun_arg)]
@@ -192,6 +196,19 @@ fn bare_final(args: &[OsString]) -> Vec<OsString> {
         }
     }
     out
+}
+
+/// `--inks`: two different colours, the dark ink and the paper.
+fn parse_inks_arg(s: &str) -> Result<cadcraft_render3d::Inks, String> {
+    let colour = |c: &str| {
+        let digits = c.trim().strip_prefix('#').filter(|d| d.len() == 6 && d.bytes().all(|b| b.is_ascii_hexdigit()))?;
+        let [_, r, g, b] = u32::from_str_radix(digits, 16).ok()?.to_be_bytes();
+        Some([r, g, b])
+    };
+    match s.split_once(',').map(|(dark, paper)| (colour(dark), colour(paper))) {
+        Some((Some(dark), Some(paper))) if dark != paper => Ok(cadcraft_render3d::Inks::new(dark, paper)),
+        _ => Err(format!("`{s}` is not two different colours like #182a4a,#f7efdf")),
+    }
 }
 
 fn parse_style_arg(s: &str) -> Result<cadcraft_render3d::Style, String> {
@@ -1528,11 +1545,35 @@ mod tests {
     }
 
     #[test]
+    fn render_args_parse_the_drawing_styles() {
+        use cadcraft_render3d::Style;
+        for (name, style) in
+            [("line-drawing", Style::LineDrawing), ("vector", Style::Vector), ("watercolor", Style::Watercolor), ("duotone", Style::Duotone)]
+        {
+            assert_eq!(render_of(&["--style", name]).ok().map(|r| (r.style, r.inks)), Some((style, None)), "{name}");
+        }
+    }
+
+    #[test]
+    fn render_args_take_two_inks() {
+        let inks = |v: &str| render_of(&["--style", "duotone", "--inks", v]).map(|r| r.inks).map_err(|e| e.to_string());
+        let wanted = cadcraft_render3d::Inks::new([16, 32, 48], [255, 238, 221]);
+        assert_eq!(inks("#102030,#ffeedd").ok().flatten(), Some(wanted));
+        for bad in ["", "#102030", "#102030,", "#102030,white", "#102030,#ffeedd,#000000", "#102030,#102030"] {
+            assert!(inks(bad).err().is_some_and(|e| e.contains("two different colours")), "{bad}");
+        }
+        for (style, fits) in [("duotone", true), ("vector", false)] {
+            let r = render_of(&["--style", style, "--inks", "#102030,#ffeedd"]).ok().map(|r| crate::render::check_flags(&r).is_ok());
+            assert_eq!(r, Some(fits), "{style}");
+        }
+    }
+
+    #[test]
     fn render_args_unknown_style_lists_all_six() {
         // An unknown style is refused and the error names all six accepted styles.
         let Err(e) = render_of(&["--style", "wireframe"]) else { panic!("--style wireframe should be refused") };
         let msg = e.to_string();
-        for name in ["shaded", "shaded-edges", "hidden-line", "glass-house", "clay", "technical"] {
+        for name in ["shaded", "shaded-edges", "hidden-line", "glass-house", "clay", "technical", "line-drawing", "vector", "watercolor", "duotone"] {
             assert!(msg.contains(name), "error `{msg}` should name `{name}`");
         }
         let Err(e) = render_of(&["--style", "Clay"]) else { panic!("--style Clay should be refused") };

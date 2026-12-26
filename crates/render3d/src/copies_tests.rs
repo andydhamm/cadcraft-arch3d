@@ -100,6 +100,10 @@ fn shared_copies_look_like_their_own_in_every_style() {
         (Style::GlassHouse, false),
         (Style::Clay, true),
         (Style::Technical, false),
+        (Style::LineDrawing, false),
+        (Style::Vector, true),
+        (Style::Watercolor, true),
+        (Style::Duotone, true),
     ] {
         let Some((own, all)) = view(&scene, usize::MAX, style, sun) else { return };
         let Some((shared, once)) = view(&scene, 1, style, sun) else { return };

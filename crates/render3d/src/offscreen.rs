@@ -68,8 +68,8 @@ pub(crate) struct Targets {
     width: u32,
     height: u32,
     color: wgpu::Texture,
-    color_view: wgpu::TextureView,
-    depth_view: wgpu::TextureView,
+    pub(crate) color_view: wgpu::TextureView,
+    pub(crate) depth_view: wgpu::TextureView,
 }
 
 /// Edge colour for technical illustration (#202020 sRGB approx linear).
@@ -77,7 +77,7 @@ const TECHNICAL_EDGE_COLOR: [f32; 4] = [0.012, 0.012, 0.012, 1.0];
 
 impl Targets {
     /// A pass over the targets that begins with the clear colour and nothing in front.
-    fn clearing_pass<'e>(&self, encoder: &'e mut wgpu::CommandEncoder) -> wgpu::RenderPass<'e> {
+    pub(crate) fn clearing_pass<'e>(&self, encoder: &'e mut wgpu::CommandEncoder) -> wgpu::RenderPass<'e> {
         encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("render3d scene"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -123,6 +123,11 @@ impl Targets {
         let depth_view = depth.create_view(&Default::default());
         Targets { width, height, color, color_view, depth_view }
     }
+
+    /// Targets that draw on `color_view`, a layer of `color`, and `depth`.
+    pub(crate) fn over((width, height): (u32, u32), color: &wgpu::Texture, color_view: wgpu::TextureView, depth: &wgpu::TextureView) -> Self {
+        Targets { width, height, color: color.clone(), color_view, depth_view: depth.clone() }
+    }
 }
 
 /// How faces are shaded (the `STYLE_*` constants of the pipeline).
@@ -143,6 +148,14 @@ pub enum Style {
     /// Flat material base colours (no lighting, no shadows) with silhouette and crease lines
     /// drawn dark over them (phase 15).
     Technical,
+    /// Ink lines on white paper, drawn as by hand; nothing is shaded ([`crate::drawing`]).
+    LineDrawing,
+    /// Every surface in the one colour of its material, in a few flat tones, with thin outlines.
+    Vector,
+    /// Washes of the materials' colours on paper that stays bare at the border, with loose lines.
+    Watercolor,
+    /// The shaded picture printed in two inks ([`RenderOptions::inks`]).
+    Duotone,
 }
 
 impl Style {
@@ -154,6 +167,8 @@ impl Style {
             Style::GlassHouse => STYLE_GLASS_HOUSE,
             Style::Clay => crate::pipeline::STYLE_CLAY,
             Style::Technical => crate::pipeline::STYLE_TECHNICAL,
+            // The model under a drawing is shaded.
+            Style::LineDrawing | Style::Vector | Style::Watercolor | Style::Duotone => STYLE_SHADED,
         }
     }
 }
@@ -176,6 +191,8 @@ pub struct RenderOptions<'a> {
     /// Draw the default sky and ground behind the model (every style but hidden-line), in place of
     /// any other backdrop or visible environment. Lighting is not affected.
     pub sky_and_ground: bool,
+    /// The two colours of [`Style::Duotone`]; no other style reads them.
+    pub inks: crate::drawing::Inks,
 }
 
 /// Per-draw uniform slots: one buffer, one bind group, addressed by dynamic offset.
@@ -187,8 +204,53 @@ struct Slots {
     pbr_bind_group: wgpu::BindGroup,
 }
 
+/// More than one picture of one frame, for the drawing styles ([`crate::drawing`]).
+pub(crate) struct Shots<'a> {
+    /// How far each view is moved, in clip space; one more view is not moved.
+    pub moves: &'a [[f32; 2]],
+    /// Tell the draws' looks apart in the uniforms, for a wash or not.
+    pub washed: bool,
+    /// Which of the scene's meshes that have a draw are leaves.
+    pub leaves: &'a [bool],
+}
+
+impl<'a> Shots<'a> {
+    pub fn new(moves: &'a [[f32; 2]], washed: bool, leaves: &'a [bool]) -> Self {
+        Shots { moves, washed, leaves }
+    }
+}
+
+/// A frame whose uniforms are written: what is left is to draw it.
+pub(crate) struct Ready {
+    order: DrawOrder,
+    with_edges: bool,
+    /// Something is drawn behind the model.
+    pub with_backdrop: bool,
+}
+
+/// The frame a picture through a lens is made from.
+pub(crate) struct SourceFrame {
+    pub size: (u32, u32),
+    pub camera: Camera,
+    /// tan_h and tan_v of the picture and tan_v of the source.
+    pub tans: (f64, f64, f64),
+}
+
+/// A number 1..=255 for each draw, the same for draws that look alike.
+fn looks_of(draws: &[Draw]) -> Vec<u32> {
+    let mut known = std::collections::BTreeMap::new();
+    draws
+        .iter()
+        .map(|d| {
+            let bits = [d.albedo[0], d.albedo[1], d.albedo[2], d.alpha, d.emissive, d.tile[0], d.tile[1]].map(f32::to_bits);
+            let next = known.len() as u32 % 255 + 1;
+            *known.entry((bits, d.layer)).or_insert(next)
+        })
+        .collect()
+}
+
 /// The scene's meshes that have a draw, in draw order.
-fn drawn_meshes(scene: &Scene3d) -> Vec<&crate::types::Mesh> {
+pub(crate) fn drawn_meshes(scene: &Scene3d) -> Vec<&crate::types::Mesh> {
     scene.meshes.iter().filter(|mesh| !mesh.positions.is_empty() && !mesh.indices.is_empty()).collect()
 }
 
@@ -268,7 +330,7 @@ impl Refusal {
 pub struct Offscreen {
     pub(crate) device: wgpu::Device,
     pub(crate) queue: wgpu::Queue,
-    targets: Targets,
+    pub(crate) targets: Targets,
     pub(crate) gpu: GpuPipeline,
     stride: u64,
     slots: Option<Slots>,
@@ -300,6 +362,8 @@ pub struct Offscreen {
     /// Phase 22: the lens warp pipeline (built on first use) and the rectilinear source frame it reads.
     warp: Option<crate::warp::WarpPass>,
     pub(crate) warp_src: Option<Targets>,
+    /// The drawing styles' pipelines and images (made on first use).
+    pub(crate) drawing: Option<crate::drawing::Drawing>,
 }
 
 impl Offscreen {
@@ -393,6 +457,7 @@ impl Offscreen {
             shadow_clip: None,
             warp: None,
             warp_src: None,
+            drawing: None,
         })
     }
 
@@ -533,6 +598,12 @@ impl Offscreen {
         light: &Light,
         opts: &RenderOptions,
     ) {
+        if opts.style.is_drawing() {
+            return self.encode_drawing(encoder, scene, scene_key, camera, light, opts);
+        }
+        if let Some(drawing) = &mut self.drawing {
+            drawing.rest();
+        }
         match opts.lit.map(|f| f.lighting.lens).filter(|l| l.warps()) {
             Some(lens) => self.encode_warped(encoder, scene, scene_key, camera, light, opts, &lens),
             None => self.encode_scene(encoder, scene, scene_key, camera, light, opts),
@@ -551,27 +622,16 @@ impl Offscreen {
         opts: &RenderOptions,
         lens: &crate::lens::LensOptions,
     ) {
-        let (w, h) = self.size();
-        let tan_v = (camera.fov_deg().to_radians() * 0.5).tan();
-        let tan_h = tan_v * f64::from(w) / f64::from(h);
-        if !(tan_v.is_finite() && tan_h.is_finite() && tan_v > 0.0 && tan_h > 0.0) {
+        let Some(frame) = self.source_frame(camera, lens) else {
             return self.encode_scene(encoder, scene, scene_key, camera, light, opts);
-        }
-        let (_, rows) = crate::warp::source_extent(lens, tan_h, tan_v, (w, h));
-        let max = self.device.limits().max_texture_dimension_2d.max(1);
-        let rows = rows.min(max).max(h);
-        // The tangent that matches the (possibly capped) height keeps the source's pixels square.
-        let tan_vs = tan_h * f64::from(rows) / f64::from(w);
-        let mut src = match self.warp_src.take() {
-            Some(t) if (t.width, t.height) == (w, rows) => t,
-            _ => Targets::new(&self.device, (w, rows)),
         };
-        let mut src_camera = *camera;
-        let fov = (2.0 * tan_vs.atan()).to_degrees();
-        match &mut src_camera {
-            Camera::Orbit(o) => o.fov_deg = fov,
-            Camera::Full(f) => f.fov_deg = fov,
-        }
+        let (tan_h, tan_v, tan_vs) = frame.tans;
+        let (w, h) = self.size();
+        let mut src = match self.warp_src.take() {
+            Some(t) if (t.width, t.height) == frame.size => t,
+            _ => Targets::new(&self.device, frame.size),
+        };
+        let src_camera = frame.camera;
         std::mem::swap(&mut self.targets, &mut src);
         self.encode_scene(encoder, scene, scene_key, &src_camera, light, opts);
         std::mem::swap(&mut self.targets, &mut src);
@@ -587,6 +647,29 @@ impl Offscreen {
         self.warp_src = Some(src);
     }
 
+    /// The rectilinear frame `lens` needs for a picture of the colour target's size; `None` for a camera
+    /// whose field of view is no number.
+    pub(crate) fn source_frame(&self, camera: &Camera, lens: &crate::lens::LensOptions) -> Option<SourceFrame> {
+        let (w, h) = self.size();
+        let tan_v = (camera.fov_deg().to_radians() * 0.5).tan();
+        let tan_h = tan_v * f64::from(w) / f64::from(h);
+        if !(tan_v.is_finite() && tan_h.is_finite() && tan_v > 0.0 && tan_h > 0.0) {
+            return None;
+        }
+        let (_, rows) = crate::warp::source_extent(lens, tan_h, tan_v, (w, h));
+        let max = self.device.limits().max_texture_dimension_2d.max(1);
+        let rows = rows.min(max).max(h);
+        // The tangent that matches the (possibly capped) height keeps the source's pixels square.
+        let tan_vs = tan_h * f64::from(rows) / f64::from(w);
+        let mut camera = *camera;
+        let fov = (2.0 * tan_vs.atan()).to_degrees();
+        match &mut camera {
+            Camera::Orbit(o) => o.fov_deg = fov,
+            Camera::Full(f) => f.fov_deg = fov,
+        }
+        Some(SourceFrame { size: (w, rows), camera, tans: (tan_h, tan_v, tan_vs) })
+    }
+
     fn encode_scene(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
@@ -596,6 +679,24 @@ impl Offscreen {
         light: &Light,
         opts: &RenderOptions,
     ) {
+        match self.prepare_scene(scene, scene_key, camera, light, opts, None) {
+            Some(ready) => self.draw_scene(encoder, &self.targets, opts, &ready, 0),
+            // No scene (`problem` says why): the last picture does not stand for this one.
+            None => drop(self.targets.clearing_pass(encoder)),
+        }
+    }
+
+    /// Upload what the frame needs and write its uniforms: one view, or those of `shots`. `None` when
+    /// the scene is not resident.
+    pub(crate) fn prepare_scene(
+        &mut self,
+        scene: &Scene3d,
+        scene_key: u64,
+        camera: &Camera,
+        light: &Light,
+        opts: &RenderOptions,
+        shots: Option<&Shots>,
+    ) -> Option<Ready> {
         self.ensure_meshes(scene, scene_key, opts.ground);
         self.ensure_pipelines(opts);
         // The frame's look, decided once from the lit frame (the default when unlit).
@@ -607,12 +708,9 @@ impl Offscreen {
             }
             None => crate::frame_look::FrameLook::default(),
         };
-        let Some(draws) = self.meshes.as_ref().map(|(_, meshes)| meshes.draws.len() as u64) else {
-            // No scene (`problem` says why): the last picture does not stand for this one.
-            drop(self.targets.clearing_pass(encoder));
-            return;
-        };
-        self.ensure_slots(draws);
+        let draws = self.meshes.as_ref().map(|(_, meshes)| meshes.draws.len() as u64)?;
+        let moves = shots.map_or(&[][..], |s| s.moves);
+        self.ensure_slots(draws * (moves.len() as u64 + 1));
         let aspect = f64::from(self.targets.width) / f64::from(self.targets.height);
         // A view's near clip moves the camera's near plane (camera only: shadows are unaffected).
         let vp = match self.last_look.near {
@@ -621,21 +719,30 @@ impl Offscreen {
         };
         let eye = camera.eye();
         let eye = [eye.x as f32, eye.y as f32, eye.z as f32];
-        self.write_draw_uniforms(scene, light, opts, vp, eye);
+        let views: Vec<_> = moves.iter().map(|by| crate::drawing::moved_view(vp, *by)).chain([vp]).collect();
+        self.write_views(light, opts, &views, shots);
+        self.write_materials(scene, light, opts, eye);
         let with_edges = self.prepare_edges(scene, scene_key, camera, opts, vp);
         let with_backdrop = self.prepare_backdrop(scene, camera, opts, &vp);
-        let mut pass = self.targets.clearing_pass(encoder);
-        if with_backdrop && let Some(p) = &self.backdrop {
+        let (_, meshes) = self.meshes.as_ref()?;
+        Some(Ready { order: draw_order(scene, camera, opts, &meshes.draws, eye), with_edges, with_backdrop })
+    }
+
+    /// Record view `view` of a prepared frame into `targets`.
+    pub(crate) fn draw_scene(&self, encoder: &mut wgpu::CommandEncoder, targets: &Targets, opts: &RenderOptions, ready: &Ready, view: usize) {
+        let mut pass = targets.clearing_pass(encoder);
+        if ready.with_backdrop
+            && let Some(p) = &self.backdrop
+        {
             p.draw(&mut pass);
         }
-        let (Some(slots), Some((_, meshes))) = (&self.slots, &self.meshes) else { return };
-        if meshes.draws.is_empty() {
+        if self.meshes.as_ref().is_none_or(|(_, meshes)| meshes.draws.is_empty()) {
             return;
         }
-        meshes.bind(&mut pass);
-        let order = draw_order(scene, camera, opts, &meshes.draws, eye);
-        self.draw_meshes(&mut pass, slots, meshes, opts, &order);
-        if with_edges && let Some(edges) = &self.edges {
+        self.draw_meshes(&mut pass, opts, ready, view);
+        if ready.with_edges
+            && let Some(edges) = &self.edges
+        {
             edges.draw(&mut pass);
         }
     }
@@ -684,20 +791,37 @@ impl Offscreen {
         }
     }
 
-    /// Write the view, albedo and PBR block of every draw.
-    fn write_draw_uniforms(&self, scene: &Scene3d, light: &Light, opts: &RenderOptions, vp: [[f32; 4]; 4], eye: [f32; 3]) {
+    /// Write the view and albedo of every draw, one view after the other.
+    fn write_views(&self, light: &Light, opts: &RenderOptions, views: &[[[f32; 4]; 4]], shots: Option<&Shots>) {
+        let (Some(slots), Some((_, meshes))) = (&self.slots, &self.meshes) else { return };
+        let l = light.normalized();
+        let clay = matches!(opts.style, Style::Clay);
+        // The geometry pass reads a draw's look, and whether it is for a wash, where nothing else looks.
+        let looks = shots.map(|s| (looks_of(&meshes.draws), if s.washed { 512 } else { 0 }));
+        let mut bytes = vec![0u8; meshes.draws.len() * views.len() * self.stride as usize];
+        for (k, vp) in views.iter().enumerate() {
+            for (i, d) in meshes.draws.iter().enumerate() {
+                let albedo = if clay { crate::pipeline::CLAY_ALBEDO } else { d.albedo };
+                let mut u = GpuUniform::new(*vp, l.dir, l.ambient, albedo);
+                if let (Some((looks, wash)), Some(shots)) = (&looks, shots) {
+                    let leaf = if shots.leaves.get(i).is_some_and(|l| *l) { 256 } else { 0 };
+                    u.pad = looks.get(i).map_or(0.0, |look| (look + leaf + wash) as f32);
+                }
+                let at = (k * meshes.draws.len() + i) * self.stride as usize;
+                bytes[at..at + UNIFORM_SIZE as usize].copy_from_slice(bytemuck::bytes_of(&u));
+            }
+        }
+        if !bytes.is_empty() {
+            self.queue.write_buffer(&slots.buffer, 0, &bytes);
+        }
+    }
+
+    /// Write the PBR block of every draw.
+    fn write_materials(&self, scene: &Scene3d, light: &Light, opts: &RenderOptions, eye: [f32; 3]) {
         let (Some(slots), Some((_, meshes))) = (&self.slots, &self.meshes) else { return };
         let l = light.normalized();
         let drawn = drawn_meshes(scene);
-        let clay = matches!(opts.style, Style::Clay);
-        let mut bytes = vec![0u8; (meshes.draws.len() as u64 * self.stride) as usize];
-        for (i, d) in meshes.draws.iter().enumerate() {
-            let albedo = if clay { crate::pipeline::CLAY_ALBEDO } else { d.albedo };
-            let u = GpuUniform::new(vp, l.dir, l.ambient, albedo);
-            let at = i * self.stride as usize;
-            bytes[at..at + UNIFORM_SIZE as usize].copy_from_slice(bytemuck::bytes_of(&u));
-        }
-        let mut pbr_bytes = vec![0u8; bytes.len()];
+        let mut pbr_bytes = vec![0u8; (meshes.draws.len() as u64 * self.stride) as usize];
         for (i, d) in meshes.draws.iter().enumerate() {
             let mut p = self.pbr_uniform(d, drawn.get(i).copied(), &l, opts, eye);
             // Draws past the scene's meshes are the ground quad, then the horizon plane.
@@ -710,8 +834,7 @@ impl Offscreen {
             let at = i * self.stride as usize;
             pbr_bytes[at..at + PBR_SIZE as usize].copy_from_slice(bytemuck::bytes_of(&p));
         }
-        if !bytes.is_empty() {
-            self.queue.write_buffer(&slots.buffer, 0, &bytes);
+        if !pbr_bytes.is_empty() {
             self.queue.write_buffer(&slots.pbr_buffer, 0, &pbr_bytes);
         }
     }
@@ -817,31 +940,41 @@ impl Offscreen {
         }
     }
 
-    /// Draw the meshes of `order`, list by list, with the lit, shadowed or plain pipelines.
-    fn draw_meshes(&self, pass: &mut wgpu::RenderPass<'_>, slots: &Slots, meshes: &GpuMeshes, opts: &RenderOptions, order: &DrawOrder) {
+    /// Draw the meshes of `ready` in view `view` with the lit, shadowed or plain pipelines.
+    fn draw_meshes(&self, pass: &mut wgpu::RenderPass<'_>, opts: &RenderOptions, ready: &Ready, view: usize) {
         let lit = self.lit(opts);
         let shadow = if lit.is_some() { None } else { opts.shadow.zip(self.shadowed.as_ref()) };
+        let (pipelines, group) = match (lit, shadow) {
+            (Some((frame, lp)), _) => ([&lp.opaque, &lp.glass], Some(&frame.bind_group)),
+            (None, Some((map, sp))) => ([&sp.opaque, &sp.glass], Some(&map.bind_group)),
+            (None, None) => ([&self.gpu.pipeline, &self.gpu.glass_pipeline], None),
+        };
+        self.draw_with(pass, ready, view, pipelines, group);
+    }
+
+    /// Draw the opaque and then the blended meshes of `ready` in view `view`, each with its own of
+    /// `pipelines` and `group` as their group 2.
+    pub(crate) fn draw_with(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        ready: &Ready,
+        view: usize,
+        pipelines: [&wgpu::RenderPipeline; 2],
+        group: Option<&wgpu::BindGroup>,
+    ) {
+        let (Some(slots), Some((_, meshes))) = (&self.slots, &self.meshes) else { return };
+        meshes.bind(pass);
         // Group 3 (the finish textures) is the same for every pipeline and draw of the pass.
         pass.set_bind_group(3, &self.gpu.tex_bind_group, &[]);
-        for (blended, list) in [(false, &order.opaque), (true, &order.blended)] {
-            let pipeline = match (lit, shadow, blended) {
-                (Some((_, lp)), _, false) => &lp.opaque,
-                (Some((_, lp)), _, true) => &lp.glass,
-                (None, Some((_, sp)), false) => &sp.opaque,
-                (None, Some((_, sp)), true) => &sp.glass,
-                (None, None, false) => &self.gpu.pipeline,
-                (None, None, true) => &self.gpu.glass_pipeline,
-            };
+        for (pipeline, list) in pipelines.into_iter().zip([&ready.order.opaque, &ready.order.blended]) {
             pass.set_pipeline(pipeline);
-            if let Some((frame, _)) = lit {
-                pass.set_bind_group(2, &frame.bind_group, &[]);
-            } else if let Some((map, _)) = shadow {
-                pass.set_bind_group(2, &map.bind_group, &[]);
+            if let Some(group) = group {
+                pass.set_bind_group(2, group, &[]);
             }
             for &i in list {
                 let d = &meshes.draws[i];
                 let offset = [(i as u64 * self.stride) as u32];
-                pass.set_bind_group(0, &slots.bind_group, &offset);
+                pass.set_bind_group(0, &slots.bind_group, &[((view * meshes.draws.len() + i) as u64 * self.stride) as u32]);
                 pass.set_bind_group(1, &slots.pbr_bind_group, &offset);
                 meshes.draw(pass, d);
             }
@@ -1010,7 +1143,7 @@ pub fn render_png(scene: &Scene3d, camera: &Camera, light: &Light, size: (u32, u
 pub fn render_png_with(scene: &Scene3d, camera: &Camera, light: &Light, size: (u32, u32), opts: &RenderOptions) -> Result<Vec<u8>, Render3dError> {
     let mut offscreen = Offscreen::create(size)?;
     let map = if opts.shadow.is_some() { offscreen.build_shadow(scene, scene.revision, light, opts.ground) } else { None };
-    let own = RenderOptions { shadow: map.as_ref(), style: opts.style, ground: opts.ground, ..Default::default() };
+    let own = RenderOptions { shadow: map.as_ref(), style: opts.style, ground: opts.ground, inks: opts.inks, ..Default::default() };
     offscreen.render_with(scene, scene.revision, camera, light, &own);
     offscreen.read_png()
 }

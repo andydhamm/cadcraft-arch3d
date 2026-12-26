@@ -114,7 +114,7 @@ fn normalise_hex(s: &str) -> String {
 }
 
 /// Parse `#` + 6 hex digits, with optional spaces between the pairs.
-fn parse_hex(s: &str) -> Option<[u8; 3]> {
+pub(super) fn parse_hex(s: &str) -> Option<[u8; 3]> {
     let h = s.strip_prefix('#')?;
     let digits: String = h.chars().filter(|c| !c.is_whitespace()).collect();
     if digits.len() != 6 || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
