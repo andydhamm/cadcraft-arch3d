@@ -326,17 +326,16 @@ mod tests {
         run(&mut s, "wall", json!({ "points": [[0, 0], [5, 0], [5, 6], [0, 6]], "closed": true, "exterior": true, "height": 2.7, "level": 1 }));
         run(&mut s, "roofauto", json!({ "level": "Upper", "style": "gable" }));
         run(&mut s, "framing", json!({ "enabled": true }));
-        let of = |s: &mut Session| {
-            let plan = run(s, "arch.inspect", json!({ "plan": true }))["plan"].clone();
+        let of = |s: &mut Session, plan: Value| {
+            let plan = run(s, "arch.inspect", json!({ "plan": plan }))["plan"].clone();
             plan["lines"].as_array().unwrap().iter().filter(|l| l["layer"] == LAYER_FRAME_ROOF).count()
         };
         run(&mut s, "framing.plan", json!({ "roof": true }));
-        let all = of(&mut s);
+        let all = of(&mut s, json!(true));
         assert!(all > 40, "{all}");
         let r = run(&mut s, "framing.plan", json!({ "roof": true, "level": "Upper" }));
         assert_eq!((&r["planView"], &r["level"]), (&json!("Upper Roof Framing Plan"), &json!(1)));
-        assert_eq!(of(&mut s), all);
-        assert_eq!(run(&mut s, "arch.inspect", json!({ "plan": "Upper Roof Framing Plan" }))["plan"]["lines"].as_array().unwrap().len(), all);
+        assert_eq!((of(&mut s, json!(true)), of(&mut s, json!("Upper Roof Framing Plan"))), (all, all));
         // The plan of its joists is another one, and a level without a roof has none.
         assert_eq!(run(&mut s, "framing.plan", json!({ "level": 1 }))["planView"], "Upper Framing Plan");
         let e = s.execute("framing.plan", &json!({ "roof": true, "level": 0 })).unwrap_err().to_string();

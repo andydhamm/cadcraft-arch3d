@@ -290,7 +290,9 @@ impl Sheet<'_> {
     fn inside(&mut self, [from, to, bottom, top]: [f64; 4], lines: &[&str], opening: ArchId) -> bool {
         let all = (2..=lines.len()).rev().map(|n| (n, 1.0));
         for (n, h) in all.chain(MARKS.map(|part| (1, part))).map(|(n, part)| (n, part * self.h)) {
-            let (room, high, pitch) = (to - from - h, top - bottom - h, h * 1.6);
+            // A small mark has less air round it.
+            let air = if h < self.h { 0.5 * h } else { h };
+            let (room, high, pitch) = (to - from - air, top - bottom - air, h * 1.6);
             let widest = lines.iter().take(n).map(|t| text_width(t, h)).fold(0.0, f64::max);
             let tall = pitch * (n as f64 - 1.0) + h;
             let upright = !(widest <= room && tall <= high);
