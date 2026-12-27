@@ -3,9 +3,9 @@
 //! finds this by itself. The rooms are the document's ([`cadcraft_arch3d::spaces`]), not guessed from
 //! what is drawn.
 
-use crate::types::Scene3d;
+use crate::types::{ArchId, Scene3d};
 use cadcraft_arch3d::probe::part_of;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The most spaces and outline edges a frame carries (`RoomsU` in lit.wgsl): within the 16 KiB every
 /// adapter gives a uniform block.
@@ -22,9 +22,9 @@ pub const SHARE: f32 = 0.2;
 /// The spaces of a scene that have a ceiling in the picture.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Indoors {
-    /// `[lowest, first edge, edges, 0]` of each space.
+    /// `[lowest, first edge, edges, the box of the whole room]` of each space.
     rooms: Vec<[f32; 4]>,
-    /// The plan box of each, `[x0, y0, x1, y1]`.
+    /// The plan box of each, `[x0, y0, x1, y1]`, then those of the rooms that are more than one space.
     boxes: Vec<[f32; 4]>,
     /// The ceiling of each: how it rises along x and y, and its height at the box's first corner.
     ceilings: Vec<[f32; 4]>,
@@ -61,12 +61,28 @@ impl Indoors {
         let area = |p: &[f64; 4]| (p[2] - p[0]) * (p[3] - p[1]);
         found.sort_by(|a, b| area(&b.1).total_cmp(&area(&a.1)));
         let mut out = Self::default();
+        // The slopes of one ceiling begin at one floor; the passages through a room's walls do not.
+        let mut whole: BTreeMap<(ArchId, u64), ([f64; 4], Vec<usize>)> = BTreeMap::new();
         for (s, plan, ceiling) in found {
             if out.rooms.len() < rooms && out.edges.len() + s.edges.len() <= edges {
-                out.rooms.push([s.low as f32, out.edges.len() as f32, s.edges.len() as f32, 0.0]);
+                let of_room = whole.entry((s.room, s.low.to_bits())).or_insert((plan, Vec::new()));
+                let [a, b] = [of_room.0, plan];
+                of_room.0 = [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])];
+                of_room.1.push(out.rooms.len());
+                out.rooms.push([s.low as f32, out.edges.len() as f32, s.edges.len() as f32, out.rooms.len() as f32]);
                 out.boxes.push(plan.map(|v| v as f32));
                 out.ceilings.push(ceiling.map(|v| v as f32));
                 out.edges.extend(s.edges.iter().map(|e| e.map(|v| v as f32)));
+            }
+        }
+        for (plan, parts) in whole.into_values().filter(|(_, parts)| parts.len() > 1) {
+            if out.boxes.len() < rooms {
+                for part in parts {
+                    if let Some(room) = out.rooms.get_mut(part) {
+                        room[3] = out.boxes.len() as f32;
+                    }
+                }
+                out.boxes.push(plan.map(|v| v as f32));
             }
         }
         out
@@ -130,6 +146,28 @@ mod tests {
 
     fn rooms_of(m: &ArchModel) -> Indoors {
         Indoors::of(&Scene3d::build(m), None)
+    }
+
+    /// The slopes of one ceiling are one room for what mirrors it; a passage through its wall is not.
+    #[test]
+    fn slopes_of_a_ceiling_share_the_box_of_their_room() {
+        let space = |room: u32, x: [f64; 2], low: f64| {
+            let edges = vec![[x[0], 0.0, x[1], 0.0], [x[1], 0.0, x[1], 4.0], [x[1], 4.0, x[0], 4.0], [x[0], 4.0, x[0], 0.0]];
+            cadcraft_arch3d::spaces::Space { room: ArchId(room), edges, low, ..Default::default() }
+        };
+        let ceiling = |id: u32| crate::types::Mesh::new("ceiling", ArchId(id));
+        let scene = Scene3d {
+            meshes: vec![ceiling(1), ceiling(2)],
+            spaces: vec![space(1, [0.0, 3.0], 0.0), space(1, [3.0, 5.0], 0.0), space(1, [5.0, 5.4], 0.85), space(2, [6.0, 7.0], 0.0)],
+            ..Default::default()
+        };
+        let rooms = Indoors::of(&scene, None);
+        let boxes: Vec<[f32; 4]> = rooms.rooms.iter().map(|r| rooms.boxes[r[3] as usize]).collect();
+        let near = |a: [f32; 4], b: [f32; 4]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-5);
+        assert_eq!((rooms.rooms.len(), rooms.boxes.len()), (4, 5));
+        assert!(near(boxes[0], [-0.1, -0.1, 5.1, 4.1]) && boxes[0] == boxes[1], "{boxes:?}");
+        assert!(near(boxes[2], [5.9, -0.1, 7.1, 4.1]) && near(boxes[3], [4.9, -0.1, 5.5, 4.1]), "{boxes:?}");
+        assert_eq!(rooms.words().len() as u64 * 4, ROOMS_UNIFORM_SIZE);
     }
 
     #[test]
