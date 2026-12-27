@@ -165,7 +165,7 @@ impl PbrUniform {
             tone_map: 0,
             normal_layer: 0,
             flags: match (draw.cutout, draw.sheer) {
-                _ if clay || technical => 0,
+                _ if clay => 0,
                 _ if draw.glass && matches!(style, STYLE_SHADED | STYLE_SHADED_EDGES) => PBR_FLAG_GLASS | if draw.sheet { PBR_FLAG_SHEET } else { 0 },
                 (true, _) => PBR_FLAG_CUTOUT,
                 (_, true) => PBR_FLAG_SHEER,
@@ -177,12 +177,13 @@ impl PbrUniform {
             exposure: 0.0,
             ambient_lux: 0.0,
             normal_strength: 0.0,
-            _p2: if clay || technical {
-                // Clay and Technical: no emissive, no texture (layer 0 is white).
+            _p2: if clay {
+                // Clay: no emissive, no texture (layer 0 is white).
                 [0.0, 0.0, 1.0, 1.0]
             } else {
                 [
-                    fin(draw.emissive, 0.0).clamp(0.0, 100.0),
+                    // Technical shines nowhere, and the shader draws the mean colour of its texture.
+                    if technical { 0.0 } else { fin(draw.emissive, 0.0).clamp(0.0, 100.0) },
                     draw.layer.min(crate::textures::MAX_LAYERS - 1) as f32,
                     per_repeat(draw.tile[0]),
                     per_repeat(draw.tile[1]),

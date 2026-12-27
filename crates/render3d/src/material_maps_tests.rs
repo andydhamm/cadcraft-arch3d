@@ -429,3 +429,40 @@ fn a_room_is_not_lit_by_the_whole_sky() {
     assert!(open[2] > 3.0 * open[0], "outdoors is sky blue: {open:?}");
     assert!(room[2] < 2.0 * room[0] && room[0] > 0.002, "the room is not: {room:?}");
 }
+
+/// The technical style gives a material that has a picture, or one of the program's patterns, the one colour of its
+/// picture seen from afar, times its own, and never white; what the picture leaves open stays open.
+#[test]
+fn the_technical_style_draws_a_picture_as_its_mean_colour() {
+    let Some(mut r) = renderer() else { return };
+    let technical = RenderOptions { style: crate::offscreen::Style::Technical, ..Default::default() };
+    // Stripes of two colours, a colour of its own over them, and holes in every second one of a third.
+    let stripes = image(64, |x, _| if x % 8 < 4 { [200, 60, 40, 255] } else { [90, 60, 40, 255] });
+    let def = MaterialDef { base_color: [0.5, 1.0, 1.0, 1.0], texture: Some("stripes".into()), tile: [0.5, 0.5], ..Default::default() };
+    let s = scene(vec![plate("mat", 1, 2.0, 0.5)], def, vec![("stripes", stripes)]);
+    let shot = Shot::of(&mut r, &s, 1, above(8.0), &Light::DEFAULT, &technical);
+    let mean = |a: u8, b: u8| (decode(a) + decode(b)) / 2.0;
+    let want = [0.5 * mean(200, 90), decode(60), decode(40)];
+    for p in [[0.0, 0.0, 0.5], [0.13, 0.4, 0.5], [-0.61, 0.8, 0.5]] {
+        let got = shot.at(p);
+        assert!((0..3).all(|k| (got[k] - want[k]).abs() < 0.02), "{got:?} at {p:?}, not {want:?}");
+    }
+
+    for (key, (material, finish)) in (10..).zip([("wall-brick", "brick"), ("roof-shingles", "shingles"), ("floor-wood", "wood")]) {
+        let finish = cadcraft_doc::arch::Finish::parse(finish).unwrap();
+        let want = cadcraft_arch3d::texture::mean_linear(&cadcraft_arch3d::texture::texture(finish));
+        let mut s = scene(vec![plate(material, 1, 2.0, 0.5)], MaterialDef::default(), Vec::new());
+        s.materials.clear();
+        let got = Shot::of(&mut r, &s, key, above(8.0), &Light::DEFAULT, &technical).at([0.3, 0.2, 0.5]);
+        assert!((0..3).all(|k| (got[k] - want[k]).abs() < 0.03), "{material}: {got:?}, not {want:?}");
+    }
+
+    let leaves = image(64, |x, _| if x < 32 { [40, 140, 40, 255] } else { [40, 140, 40, 0] });
+    let def = MaterialDef { texture: Some("leaves".into()), tile: [2.0, 2.0], cutout: true, ..Default::default() };
+    let below = plate("wall", 2, 2.0, 0.0);
+    let s = scene(vec![plate("mat", 1, 2.0, 0.5), below], def, vec![("leaves", leaves)]);
+    let shot = Shot::of(&mut r, &s, 3, above(8.0), &Light::DEFAULT, &technical);
+    let (leaf, hole) = (shot.at([-1.5, 0.2, 0.5]), shot.at([-0.5, 0.2, 0.5]));
+    assert!(leaf[1] > 2.0 * leaf[0] && leaf[1] > 0.2, "a leaf is green: {leaf:?}");
+    assert!((hole[0] - hole[1]).abs() < 0.05, "the wall shows through the hole: {hole:?}");
+}
