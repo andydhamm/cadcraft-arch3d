@@ -734,7 +734,10 @@ pub(crate) fn finish_reply(reply: &mut serde_json::Value, request: &RenderReques
         let style = request.style.as_str();
         let undrawn = m.get("finalMode").is_some_and(|mode| mode == "path") && DRAWING_STYLES.contains(&style);
         let undrawn = undrawn.then(|| format!("the path tracer draws no style, so this is not {style}: that takes `final` false or \"raster\""));
-        let warnings: Vec<String> = hdri.into_iter().chain(cadcraft_arch3d::site::terrain_fault(arch)).chain(undrawn).collect();
+        // After what the renderer has to say.
+        let warnings = m.get("warnings").and_then(Value::as_array).cloned().unwrap_or_default();
+        let told = warnings.iter().filter_map(Value::as_str).map(str::to_string);
+        let warnings: Vec<String> = told.chain(hdri).chain(cadcraft_arch3d::site::terrain_fault(arch)).chain(undrawn).collect();
         if !warnings.is_empty() {
             m.insert("warnings".to_string(), json!(warnings));
         }

@@ -204,13 +204,16 @@ impl PathTracer {
         }
         let max_dim = gpu.device.limits().max_texture_dimension_2d;
         if w > max_dim || h > max_dim {
-            return Err(format!("size {w}x{h} exceeds max_texture_dimension_2d {max_dim}"));
+            return Err(format!("a picture of {w} x {h} pixels is too large: each side has at most {max_dim}"));
         }
         let pixels = u64::from(w) * u64::from(h);
         let accum_bytes = pixels * 32;
         let max_binding = u64::from(gpu.device.limits().max_storage_buffer_binding_size);
         if accum_bytes > max_binding {
-            return Err(format!("accum buffer {accum_bytes} bytes exceeds max_storage_buffer_binding_size {max_binding}"));
+            let (asked, most) = (pixels as f64 / 1e6, (max_binding / 32) as f64 / 1e6);
+            return Err(format!(
+                "a picture of {w} x {h} is {asked:.1} million pixels; this graphics card traces at most {most:.1} million in one picture"
+            ));
         }
         if opts.spp == 0 || opts.spp > MAX_SPP {
             return Err(format!("spp {} outside 1..={MAX_SPP}", opts.spp));

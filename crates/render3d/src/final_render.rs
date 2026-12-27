@@ -116,10 +116,11 @@ fn downsample(rgba: &[u8], src_w: u32, (w, h): (u32, u32), scale: u32) -> Option
 }
 
 impl FinalRender {
-    /// Start a still of `scene` (uploaded under `scene_key`) from `camera` at `size` pixels.
+    /// Start a still of `scene` (uploaded under `scene_key`) from `camera` at `size` pixels, or as many in the
+    /// same proportions as the device's textures hold.
     pub fn start(off: &mut Offscreen, scene: &Scene3d, scene_key: u64, camera: &Camera, lighting: &Lighting, ground: bool, size: (u32, u32)) -> Self {
+        let size = crate::offscreen::fit_size(&off.device, size);
         let max = off.device.limits().max_texture_dimension_2d.max(1);
-        let size = (size.0.clamp(1, max), size.1.clamp(1, max));
         let scale = if size.0.saturating_mul(2) <= max && size.1.saturating_mul(2) <= max { 2 } else { 1 };
         let eye = camera.eye();
         // Every light is shadowed (the budget is all of them); only the 64-light draw cap remains.
@@ -189,7 +190,8 @@ impl FinalRender {
         self
     }
 
-    /// Start a path-traced still. With a compute device it starts a [`PathTracer`] (an error
+    /// Start a path-traced still, which is not held in a texture: each side may be as long as the compute
+    /// device allows (8192) and the whole as large as its buffers. With a compute device it starts a [`PathTracer`] (an error
     /// from `PathTracer::new` makes the render `Failed`); without one it starts the raster still, in the
     /// drawing style `opts` names for it, and records [`FinalRender::fallback`] = "no compute shaders".
     #[allow(clippy::too_many_arguments)]
@@ -205,8 +207,6 @@ impl FinalRender {
         opts: &PathOptions,
         cache: Option<&wgpu::PipelineCache>,
     ) -> Self {
-        let max = off.device.limits().max_texture_dimension_2d.max(1);
-        let size = (size.0.clamp(1, max), size.1.clamp(1, max));
         let Some(gpu) = compute else {
             let (style, inks) = opts.fallback_style;
             let mut r = Self::start(off, scene, scene_key, camera, lighting, ground, size).in_style(style, inks);
@@ -535,6 +535,39 @@ mod tests {
         assert!(matches!(r.step(&mut o), FinalStatus::Running { .. } | FinalStatus::Done { .. }));
     }
 
+    /// The raster device's textures are smaller than a path-traced picture may be: that one needs none.
+    #[test]
+    fn a_path_traced_still_may_be_wider_than_a_texture() {
+        let (Some(c), Some(mut o)) = (compute(), off()) else { return };
+        let wide = (o.device.limits().max_texture_dimension_2d + 552, 40);
+        let mut r = FinalRender::start_path(Some(&c), &mut o, &scene(false), 1, &camera(), &night(), false, wide, &path_opts(1), None);
+        assert_eq!(r.size(), wide);
+        loop {
+            match r.step(&mut o) {
+                FinalStatus::Running { .. } => {}
+                FinalStatus::Done { width, height, rgba } => {
+                    assert_eq!(((width, height), rgba.len()), (wide, (wide.0 * wide.1 * 4) as usize));
+                    break;
+                }
+                other => unreachable!("{other:?}"),
+            }
+        }
+        // More than the card's buffers hold is refused, and says what they do hold.
+        let r = FinalRender::start_path(Some(&c), &mut o, &scene(false), 1, &camera(), &night(), false, (8192, 8192), &path_opts(1), None);
+        assert!(matches!(&r.status, FinalStatus::Failed(why) if why.contains("million pixels")), "{:?}", r.status);
+    }
+
+    /// A picture the card's textures cannot hold keeps its shape.
+    #[test]
+    fn an_oversized_raster_still_keeps_its_proportions() {
+        let Some(mut o) = off() else { return };
+        let max = o.device.limits().max_texture_dimension_2d;
+        let r = FinalRender::start(&mut o, &scene(false), 1, &camera(), &night(), false, (max * 2, max));
+        assert_eq!(r.size(), (max, max / 2));
+        o.resize((max * 4, max));
+        assert_eq!(o.size(), (max, max / 4));
+    }
+
     #[test]
     fn cancelled_final_counts_nothing() {
         let Some(mut o) = off() else { return };
@@ -722,27 +755,18 @@ mod tests {
     }
 
     #[test]
-    fn final_path_oversized_clamped() {
+    fn final_path_larger_than_a_texture() {
         let (Some(c), Some(mut o)) = (compute(), off()) else { return };
+        // Twice as wide as the raster device's textures, which hold no path-traced picture: it is as large as asked for.
         let max = o.device.limits().max_texture_dimension_2d.max(1);
-        let mut r = FinalRender::start_path(
-            Some(&c),
-            &mut o,
-            &scene(false),
-            1,
-            &camera(),
-            &night(),
-            false,
-            (max.saturating_mul(2), max.saturating_mul(2)),
-            &path_opts(4),
-            None,
-        );
-        assert_eq!(r.size(), (max, max));
+        let size = (max * 2, max / 2);
+        let mut r = FinalRender::start_path(Some(&c), &mut o, &scene(false), 1, &camera(), &night(), false, size, &path_opts(4), None);
+        assert_eq!(r.size(), size);
         for _ in 0..200 {
             match r.step(&mut o) {
                 FinalStatus::Running { .. } => {}
                 FinalStatus::Done { width, height, .. } => {
-                    assert_eq!((width, height), (max, max));
+                    assert_eq!((width, height), size);
                     return;
                 }
                 other => assert!(false, "unexpected {other:?}"),

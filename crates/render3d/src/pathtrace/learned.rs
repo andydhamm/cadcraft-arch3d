@@ -13,8 +13,10 @@ use super::device::ComputeGpu;
 use crate::tza::{self, ModelChoice};
 use crate::unet::{self, Layer, Net};
 
-/// Pixels two neighbouring tiles share; the output is blended linearly across them.
+/// Pixels over which two neighbouring tiles are blended linearly.
 const OVERLAP: u32 = 32;
+/// Pixels at an edge between tiles whose output is not used: the network saw nothing beyond the edge.
+const MARGIN: u32 = 32;
 /// The largest tile edge (pixels).
 const MAX_TILE: u32 = 1024;
 /// The smallest tile edge tried when the frame does not fit.
@@ -460,40 +462,41 @@ impl Plan {
     }
 }
 
-/// Tile origins along a side of `total` pixels with tiles of `t`: overlapping by [`OVERLAP`], the last
-/// one flush with the end when there are only two tiles, otherwise at the regular step.
+/// The pixels at an inner edge of a tile of `t` that are not used; a tile smaller than [`MIN_TILE`] has none to spare.
+fn margin(t: u32) -> u32 {
+    if t >= MIN_TILE { MARGIN } else { 0 }
+}
+
+/// Tile origins along a side of `total` pixels with tiles of `t`: overlapping by [`OVERLAP`] and the two
+/// [`margin`]s, the last one flush with the end.
 fn starts(total: u32, t: u32) -> Vec<u32> {
     let mut v = vec![0];
     if total <= t {
         return v;
     }
-    let step = t.saturating_sub(OVERLAP).max(16);
+    let step = t.saturating_sub(OVERLAP + 2 * margin(t)).max(16);
     let mut s = step;
     while s + t < total {
         v.push(s);
         s += step;
     }
-    if v.len() == 1 {
-        v.push(total - t);
-    } else {
-        v.push(s);
-    }
+    v.push(total - t);
     v
 }
 
-/// The blend weight of position `i` along a tile of `t` pixels: a linear ramp over the overlap at each
-/// edge that has a neighbour tile, 1 elsewhere.
+/// The blend weight of position `i` along a tile of `t` pixels: at each edge that has a neighbour tile
+/// nothing over the [`margin`] and then a linear ramp over the overlap, 1 elsewhere.
 fn ramp(i: u32, t: u32, first: bool, last: bool) -> f32 {
+    let from = |edge: u32| edge.checked_sub(margin(t)).map_or(0.0, |i| (i as f32 + 0.5) / OVERLAP as f32);
     let mut w = 1.0_f32;
-    if !first && i < OVERLAP {
-        w = w.min((i as f32 + 0.5) / OVERLAP as f32);
+    if !first {
+        w = w.min(from(i));
     }
-    let from_end = t - 1 - i;
-    // For a tile that is not first, the boundary pixel (i == OVERLAP) has full weight;
-    // the right ramp starts one pixel later.
-    let right_limit = if first { OVERLAP } else { OVERLAP - 1 };
-    if !last && from_end < right_limit {
-        w = w.min((from_end as f32 + 0.5) / OVERLAP as f32);
+    // The last pixel of the ramp down is full in a tile that is not the first, so the pixel after the ramp
+    // up is full however small the tile.
+    let end = t - 1 - i;
+    if !last && (first || end + 1 != margin(t) + OVERLAP) {
+        w = w.min(from(end));
     }
     w
 }

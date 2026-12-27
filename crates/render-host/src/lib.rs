@@ -20,7 +20,7 @@ use cadcraft_render3d::light::Light;
 use cadcraft_render3d::lights::DEFAULT_EXPOSURE;
 use cadcraft_render3d::look::lighting_for;
 use cadcraft_render3d::offscreen::Style;
-use cadcraft_render3d::offscreen::{Offscreen, RenderOptions, png_rgba};
+use cadcraft_render3d::offscreen::{Offscreen, RenderOptions, fit_size, png_rgba};
 use cadcraft_render3d::pathtrace::cache;
 use cadcraft_render3d::pathtrace::{CacheOutcome, ComputeGpu, Exposure, Furnace, PathOptions, irradiance, luminance, request_compute};
 use cadcraft_render3d::{FinalRender, Inks, Lighting, Scene3d, finish_raster};
@@ -520,14 +520,17 @@ fn still(state: &mut State, req: &RenderRequest, style: Style) -> Result<Value, 
             }
         }
         let rgba = png_rgba(&png).map_err(gpu)?;
+        // Without compute shaders this is the normal picture, which has a size of its own.
+        let size = if final_mode == Some("path") { req.size } else { fit_size(off.device(), req.size) };
         // A strip counts once as a fixture and is never shadowed.
-        (rgba, req.size, scene.lights.len(), shadow_casting_lights(scene), Some(png))
+        (rgba, size, scene.lights.len(), shadow_casting_lights(scene), Some(png))
     } else if req.final_render {
         final_mode = Some("raster");
         let render = FinalRender::start(off, scene, key, &camera, &lighting, req.ground, req.size).in_style(style, inks);
+        let size = render.size();
         let png = finish_raster(off, render).map_err(gpu)?;
         let rgba = png_rgba(&png).map_err(gpu)?;
-        (rgba, req.size, scene.lights.len(), shadow_casting_lights(scene), Some(png))
+        (rgba, size, scene.lights.len(), shadow_casting_lights(scene), Some(png))
     } else {
         let frame = off.lit_frame(scene, key, [eye.x, eye.y, eye.z], &lighting, req.ground);
         let light = lighting.sun.unwrap_or(Light::DEFAULT);
@@ -582,6 +585,11 @@ fn still(state: &mut State, req: &RenderRequest, style: Style) -> Result<Value, 
         }
         map.extend(path_info);
         map.extend(exposure_info);
+        if size != req.size {
+            let (asked, made) = (format!("{} x {}", req.size.0, req.size.1), format!("{} x {}", size.0, size.1));
+            let note = format!("the normal picture is not made this large ({asked}): it is {made}. A photoreal one (final \"path\") can be larger");
+            map.insert("warnings".into(), json!([note]));
+        }
         map.insert("photo".into(), crate::photo::photo_value(&req.photo, opts.bounces, lighting.sun_disc_deg));
         if let Some(p) = pfm_info {
             map.extend(p);
@@ -974,6 +982,25 @@ mod tests {
         req.style = "clay".into();
         let Some(v) = render(&req) else { return };
         assert_eq!(v["ok"], true, "{v}");
+    }
+
+    /// A normal picture larger than the card's textures keeps its shape, and the reply says what it is.
+    #[test]
+    fn render_hook_says_when_a_picture_is_smaller_than_asked() {
+        let _g = reset();
+        let d = room();
+        for final_render in [false, true] {
+            let mut req = request(&d, None, None, final_render);
+            req.final_mode = FinalMode::Raster;
+            req.size = (8192, 512);
+            let Some(v) = render(&req) else { return };
+            let (w, h) = (v["size"][0].as_u64().unwrap(), v["size"][1].as_u64().unwrap());
+            assert!(w < 8192 && w == 16 * h, "{v}");
+            let told = v["warnings"][0].as_str().unwrap_or_default();
+            assert!(told.contains("8192 x 512") && told.contains(&format!("{w} x {h}")), "{v}");
+        }
+        let v = render(&request(&d, None, None, false)).unwrap();
+        assert!(v.get("warnings").is_none(), "{v}");
     }
 
     /// Every drawing style is a style of `render`, still and raster final alike, and none is the shaded
