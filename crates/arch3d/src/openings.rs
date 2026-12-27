@@ -288,6 +288,10 @@ pub fn grille_bars(o: &Opening, glass: &GlassRect) -> Vec<[f64; 4]> {
             bars.push([*s, *e, z - half, z + half]);
         }
     }
+    if g.top_only {
+        // The bar the upright ones end on.
+        bars.extend(segments.iter().filter(|(s, e)| s < e).map(|(s, e)| [*s, *e, pz0, (pz0 + bar).min(z1)]));
+    }
 
     // The helper is deliberately segment-based: the horizontal bars are split by
     // the vertical bars, so each box is independent and a probe counts parity.

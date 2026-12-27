@@ -113,11 +113,11 @@ fn top_part_only() {
     let vertical = bars.iter().filter(|b| (b[1] - b[0]).abs() < 0.03).collect::<Vec<_>>();
     let horizontal = bars.iter().filter(|b| (b[3] - b[2]).abs() < 0.03).collect::<Vec<_>>();
     assert_eq!(vertical.len(), 1, "2x2 top-only should have one central vertical bar");
-    assert_eq!(horizontal.len(), 2, "2x2 top-only should split the single horizontal bar into two pieces");
+    assert_eq!(horizontal.len(), 4, "2x2 top-only has a horizontal bar and the closing one, each in two pieces");
     assert!(((vertical[0][0] + vertical[0][1]) / 2.0).abs() < 1e-9, "top-part vertical bar should be centered on the window centre");
     assert!((vertical[0][2] - 1.5).abs() < 1e-9, "top-part vertical bar should start at the upper-half boundary");
     let z_centres = horizontal.iter().map(|b| (b[2] + b[3]) / 2.0).collect::<Vec<_>>();
-    assert_eq!(z_centres.len(), 2);
+    assert!(z_centres[2..].iter().all(|z| (z - 1.51).abs() < 1e-9), "the closing bar stands on the boundary: {z_centres:?}");
     assert!((z_centres[0] - 1.77).abs() < 1e-3, "horizontal top bars should be centred in the upper half");
     assert!((z_centres[1] - 1.77).abs() < 1e-3);
 }
@@ -132,11 +132,11 @@ fn top_part_grille_divides_the_upper_half_evenly() {
     let vertical = bars.iter().filter(|b| (b[1] - b[0]).abs() < 0.03).collect::<Vec<_>>();
     let horizontal = bars.iter().filter(|b| (b[3] - b[2]).abs() < 0.03).collect::<Vec<_>>();
     assert_eq!(vertical.len(), 1, "2x2 top-only should have one central vertical bar");
-    assert_eq!(horizontal.len(), 2, "2x2 top-only should split the single horizontal bar into two pieces");
+    assert_eq!(horizontal.len(), 4, "2x2 top-only has a horizontal bar and the closing one, each in two pieces");
     assert!(((vertical[0][0] + vertical[0][1]) / 2.0).abs() < 1e-9, "top-part vertical bar should be centered on the window centre");
     assert!((vertical[0][2] - 1.5).abs() < 1e-9, "top-part vertical bar should start at the upper-half boundary");
     let z_centres = horizontal.iter().map(|b| (b[2] + b[3]) / 2.0).collect::<Vec<_>>();
-    assert_eq!(z_centres.len(), 2);
+    assert!(z_centres[2..].iter().all(|z| (z - 1.51).abs() < 1e-9), "the closing bar stands on the boundary: {z_centres:?}");
     assert!((z_centres[0] - 1.77).abs() < 1e-3, "horizontal top bars should be centred in the upper half");
     assert!((z_centres[1] - 1.77).abs() < 1e-3);
 }
@@ -323,7 +323,7 @@ fn top_only_one_by_two_has_one_horizontal_bar() {
     let horizontal = bars.iter().filter(|b| (b[3] - b[2]).abs() < 0.03).count();
     let vertical = bars.iter().filter(|b| (b[1] - b[0]).abs() < 0.03).count();
     assert_eq!(vertical, 0, "1x2 top-only should have no vertical bars");
-    assert_eq!(horizontal, 1, "1x2 top-only should have one horizontal bar");
+    assert_eq!(horizontal, 2, "1x2 top-only should have one horizontal bar and the closing one");
     let z_centre = bars[0][2] + (bars[0][3] - bars[0][2]) / 2.0;
     assert!((z_centre - 0.75).abs() < 1e-9, "bar should be at z=0.75, got {}", z_centre);
 }
@@ -335,7 +335,9 @@ fn top_only_two_by_one_has_one_vertical_bar_in_upper_half() {
     let bars = grille_bars(&o, &rect);
     let vertical = bars.iter().filter(|b| (b[1] - b[0]).abs() < 0.03).count();
     let horizontal = bars.iter().filter(|b| (b[3] - b[2]).abs() < 0.03).count();
-    assert_eq!(horizontal, 0, "2x1 top-only should have no horizontal bars");
+    assert_eq!(horizontal, 2, "2x1 top-only has only the closing bar, in two pieces");
+    // The upright bar ends on it: no gap and no overlap between the three.
+    assert!(bars[1..].iter().all(|b| (b[2] - 0.5).abs() < 1e-9 && (b[1] - bars[0][0]).abs().min((b[0] - bars[0][1]).abs()) < 1e-9), "{bars:?}");
     assert_eq!(vertical, 1, "2x1 top-only should have one vertical bar");
     assert!((bars[0][2] - 0.5).abs() < 1e-9, "bar should start at z=0.5, got {}", bars[0][2]);
     assert!((bars[0][3] - 1.0).abs() < 1e-9, "bar should end at z=1.0, got {}", bars[0][3]);

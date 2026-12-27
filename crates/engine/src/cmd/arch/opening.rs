@@ -782,6 +782,7 @@ impl TypeChoice {
         }
         if let Some(n) = u8_param(cmd, p, "sashes", 1, 9)? {
             self.set_window(|wt| wt.sashes = n);
+            self.check_sashes(cmd)?;
         }
         if let Some(n) = u8_param(cmd, p, "styleNumber", 1, 99)? {
             self.set_window(|wt| wt.style_no = n);
@@ -806,6 +807,15 @@ impl TypeChoice {
             }
         }
         Ok(())
+    }
+
+    /// Refuse a number of sashes the window's operation or projection cannot have: it would be drawn
+    /// with another.
+    fn check_sashes(&self, cmd: &'static str) -> Result<(), EngineError> {
+        match &self.ty {
+            OpeningType::Window(w) => w.check().or_else(|e| if e.field == "sashes" { Err(crate::cmd::bad(cmd, e.to_string())) } else { Ok(()) }),
+            _ => Ok(()),
+        }
     }
 
     /// The table's own checks. A supplied mark or explicit fields override a table-level rule by
@@ -1501,6 +1511,46 @@ mod tests {
         assert_eq!(r["openings"][0]["operation"], "casement");
         assert_eq!(r["openings"][0]["sashes"], 3);
         assert_eq!(r["openings"][0]["sillSides"], "both");
+    }
+
+    /// The panes drawn are the sashes reported, and a number the style cannot have is refused with the reason.
+    #[test]
+    fn a_window_has_the_sashes_it_is_given_or_is_refused() {
+        let place = |style: &str, sashes: u8| {
+            let mut s = session_with_wall();
+            let p = json!({"wall": "w0", "offset": 2.3, "width": 2.1, "height": 1.45, "sill": 0.85, "style": style, "sashes": sashes});
+            s.execute("window", &p)?;
+            s.execute("arch.inspect", &json!({"openings": true})).map(|r| r["openings"][0].clone())
+        };
+        for (style, sashes) in [
+            ("slider", 3),
+            ("slider", 4),
+            ("double-hung", 2),
+            ("double-hung", 4),
+            ("casement", 3),
+            ("fixed", 3),
+            ("picture", 2),
+            ("bay", 3),
+            ("bow", 5),
+        ] {
+            let o = place(style, sashes).unwrap();
+            assert_eq!(
+                (o["sashes"].as_u64(), o["panes"].as_array().map(Vec::len)),
+                (Some(u64::from(sashes)), Some(usize::from(sashes))),
+                "{style}: {o}"
+            );
+        }
+        for (style, sashes, why) in [
+            ("double-hung", 3, "a double-hung window has an even number of sashes"),
+            ("single-hung", 1, "a single-hung window has an even number of sashes"),
+            ("slider", 1, "a slider has 2 to 4 sashes"),
+            ("slider", 5, "a slider has 2 to 4 sashes"),
+            ("bay", 4, "a bay or box window has exactly 3 sashes"),
+            ("bow", 3, "a bow window has 4 to 9 sashes"),
+        ] {
+            let e = place(style, sashes).unwrap_err().to_string();
+            assert!(e.contains(why), "{style} {sashes}: {e}");
+        }
     }
 
     /// A cased opening stands on the floor with no door, takes no door settings and only a

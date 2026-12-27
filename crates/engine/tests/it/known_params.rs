@@ -51,9 +51,14 @@ fn keys(text: &str) -> Vec<&str> {
 
 /// The command named right before the object that starts at `at`.
 fn command_before(text: &str, at: usize) -> Option<&'static str> {
-    let before = text[..at].trim_end_matches([' ', '\\', '"', '\'', ',', '\n']);
-    let start = before.rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_')).map_or(0, |i| i + 1);
-    find_command(&before[start..]).map(|c| c.id)
+    let trim = |s: &'_ str| s.trim_end_matches([' ', '\\', '"', '\'', ',', '\n']).len();
+    let mut before = &text[..trim(&text[..at])];
+    // `"run": "wall", "params": {...}`.
+    if let Some(named) = before.strip_suffix(':').and_then(|b| b[..trim(b)].strip_suffix("params")) {
+        before = &named[..trim(named)];
+    }
+    let named = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_');
+    find_command(&before[before.trim_end_matches(named).len()..]).map(|c| c.id)
 }
 
 #[test]

@@ -29,7 +29,6 @@ const ANY: &[&str] = &[
 /// Names a command reads that its `params` text does not list: older spellings, and those of the
 /// command it shares its code with.
 const MORE: &[(&str, &[&str])] = &[
-    ("-block", &["annotative"]),
     ("aiobjectscaleadd", &["add", "delete"]),
     ("aiobjectscaleremove", &["add", "delete"]),
     ("arc.csa", &["direction", "length"]),
@@ -183,7 +182,7 @@ fn closest(spec: &CommandSpec, name: &str) -> Option<&'static str> {
         let far = distance(&given, &known);
         // `ceilingHeight` for `ceiling`, `height` for `wallHeight`.
         let part = known.len().min(given.len()) >= 4 && (given.contains(&known) || known.contains(&given));
-        (part || far <= given.chars().count().max(known.chars().count()) / 3).then_some((!part, far))
+        (part || far <= given.chars().count() / 3 + 1).then_some((!part, far))
     };
     let list = family(spec.id).flat_map(|c| listed(c.params)).filter_map(|k| near(&k).map(|score| (score, k)));
     list.min().map(|(_, k)| k)
