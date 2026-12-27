@@ -6,7 +6,8 @@ use cadcraft_arch::plan::framing::NOTICE;
 use cadcraft_arch::plan::place::text_width;
 use cadcraft_arch3d::views::refresh;
 use cadcraft_doc::arch::{
-    ArchId, ArchKind, ArchModel, ArchView, FrameSettings, Level, Opening, OpeningKind, Room, RoomType, ViewGeometry, ViewKind, Wall,
+    ArchId, ArchKind, ArchModel, ArchView, FrameSettings, Level, LumberStandard, Opening, OpeningKind, Roof, RoofDirective, Room, RoomType,
+    ViewGeometry, ViewKind, Wall,
 };
 use cadcraft_geom::Vec2;
 
@@ -186,4 +187,153 @@ fn hostile_views_and_walls_never_give_a_number_that_is_none() {
         let g = m.views[0].generated.as_ref().unwrap();
         assert!(g.lines.iter().all(|l| l.a.iter().chain(&l.b).all(|v| v.is_finite())) && g.labels.iter().all(|l| l.at.iter().all(|v| v.is_finite())));
     }
+}
+
+/// 10 x 8, walls 2.4 high, under a gable roof with its ridge along x; the room under it is open to the roof.
+fn under_a_gable() -> ArchModel {
+    let mut m = ArchModel::default();
+    let c = [(0.0, 0.0), (10.0, 0.0), (10.0, 8.0), (0.0, 8.0)].map(|(x, y)| Vec2::new(x, y));
+    for k in 0..4 {
+        let roof_directive = if k % 2 == 1 { RoofDirective::Gable } else { RoofDirective::default() };
+        m.push_wall(Wall { exterior: true, height: 2.4, roof_directive, ..Wall::new(c[k], c[(k + 1) % 4], 0.2) });
+    }
+    let polygon = [(0.1, 0.1), (9.9, 0.1), (9.9, 7.9), (0.1, 7.9)].map(|(x, y)| Vec2::new(x, y)).to_vec();
+    m.push_room(Room { polygon, flat_ceiling: false, room_type: RoomType::Living, ..Default::default() });
+    let seed = Roof { pitch_rise: 8.0, pitch_run: 12.0, overhang: 0.4, thickness: 0.2, ..Default::default() };
+    let roof = cadcraft_arch::roof::build_roof(&m, 0, &seed).unwrap();
+    m.push_roof(roof);
+    m.frame = Some(FrameSettings { enabled: true, ..Default::default() });
+    m
+}
+
+#[test]
+fn a_gable_wall_with_a_header_over_its_eaves_has_one_plate_below() {
+    for (width, height, sill) in [(1.5, 1.2, 0.9), (1.8, 1.5, 0.7), (0.9, 0.9, 1.2)] {
+        let mut m = under_a_gable();
+        m.push_opening(Opening { host: ArchId(1), offset: 4.0, width, height, sill, kind: OpeningKind::Window, ..Default::default() });
+        let g = made(&mut m, wall_view(1, [-1.0, 0.0], 50.0));
+        let plates = g.labels.iter().find(|l| l.text.starts_with("Plates")).unwrap();
+        assert_eq!(plates.text, "Plates 2x6: 1 below, 2 above", "a window {width} x {height}");
+    }
+}
+
+#[test]
+fn the_distance_of_the_studs_is_the_one_they_are_laid_out_at() {
+    let mut told = 0;
+    for spacing in [0.3048, 0.4064, 0.6] {
+        for k in 0..120 {
+            // Walls of 2.4 to 9 m with one to four windows, no two alike.
+            let step = f64::from(k);
+            let length = 2.4 + (step * 0.619) % 6.6;
+            let mut m = ArchModel::default();
+            let host = m.push_wall(Wall { exterior: true, height: 2.7, ..Wall::new(Vec2::ZERO, Vec2::new(length, 0.0), 0.2) });
+            let mut at = 0.3 + (step * 0.137) % 0.4;
+            for n in 0..=(k % 4) {
+                let width = 0.6 + (step * 0.271 + f64::from(n) * 0.35) % 0.9;
+                if at + width + 0.3 > length {
+                    break;
+                }
+                let kind = OpeningKind::Window;
+                m.push_opening(Opening { host, offset: at + width / 2.0, width, height: 1.2, sill: 0.9, kind, ..Default::default() });
+                at += width + 0.2 + (step * 0.093) % 0.5;
+            }
+            let standard = LumberStandard::Metric;
+            m.frame = Some(FrameSettings { enabled: true, standard, stud_spacing: Some(spacing), ..Default::default() });
+            for look in [[0.0, 1.0], [0.0, -1.0]] {
+                let g = made(&mut m, wall_view(0, look, 50.0));
+                let studs = &g.labels.iter().find(|l| l.text.starts_with("Studs")).unwrap().text;
+                if let Some((_, gap)) = studs.split_once(" @ ") {
+                    assert_eq!(gap, format!("{:.0}", spacing * 1000.0), "a wall of {length} m with {} windows", m.openings.len());
+                    told += 1;
+                }
+            }
+        }
+    }
+    assert!(told > 700, "{told} of 720 drawings say it");
+}
+
+#[test]
+fn a_rafter_behind_a_sloped_ceiling_breaks_no_line_of_the_room() {
+    let mut m = under_a_gable();
+    let cut = |framing| ArchView { look: [0.0, 1.0], cut: Some([[-3.0, 4.2], [13.0, 4.2]]), ..section(framing, 0.0) };
+    let plain = made(&mut m, cut(false));
+    let framed = made(&mut m, cut(true));
+    let of = |g: &ViewGeometry, kind: ArchKind| g.lines.iter().filter(|l| l.kind == kind).cloned().collect::<Vec<_>>();
+    // Where the slope of the ceiling meets the wall over there.
+    let level = |g: &ViewGeometry| of(g, ArchKind::Wall).into_iter().chain(of(g, ArchKind::Room)).filter(|l| (l.a[1] - l.b[1]).abs() < 1e-6);
+    let long: Vec<_> = level(&plain).filter(|l| (l.a[0] - l.b[0]).abs() > 9.0 && l.a[1] > 2.0 && l.a[1] < 2.6).collect();
+    assert!(!long.is_empty(), "{:?}", level(&plain).collect::<Vec<_>>());
+    for l in long {
+        let same =
+            |f: &cadcraft_doc::arch::ViewLine| (f.a[1] - l.a[1]).abs() < 1e-6 && ((f.a[0] - f.b[0]).abs() - (l.a[0] - l.b[0]).abs()).abs() < 1e-6;
+        assert!(level(&framed).any(|f| same(&f)), "{l:?} is in pieces: {:?}", level(&framed).filter(|f| (f.a[1] - l.a[1]).abs() < 1e-6).count());
+    }
+    // No rafter shows in the room: they all lie over its ceiling. Cut ones show in the roof alone.
+    let ceiling = |x: f64| x > 0.2 && x < 9.8;
+    let stray = of(&framed, ArchKind::Roof).into_iter().filter(|l| ceiling(l.a[0]) && ceiling(l.b[0]) && l.a[1].max(l.b[1]) < 4.8).count();
+    let before = of(&plain, ArchKind::Roof).into_iter().filter(|l| ceiling(l.a[0]) && ceiling(l.b[0]) && l.a[1].max(l.b[1]) < 4.8).count();
+    assert_eq!(stray, before, "ends of rafters show through the ceiling or the wall");
+}
+
+#[test]
+fn the_drawing_of_a_deleted_wall_says_that_it_is_gone() {
+    let mut m = house();
+    let g = made(&mut m, wall_view(0, [0.0, 1.0], 50.0));
+    assert!(g.lines.len() > 60);
+    m.remove_walls(&[ArchId(0)]);
+    refresh(&mut m, 2);
+    let g = m.views[0].generated.as_ref().unwrap();
+    assert_eq!(g.error.as_deref(), Some("w0 is gone: this was the drawing of its frame"));
+    // Not an empty frame on the sheet: it says so there too.
+    assert!(g.lines.is_empty() && g.labels.len() == 1 && g.labels[0].text == "w0 is gone: this was the drawing of its frame");
+    assert!(g.extent[2] - g.extent[0] > 1.0 && g.extent[3] > g.extent[1]);
+}
+
+#[test]
+fn every_opening_is_marked_or_found_by_its_place_and_the_numbers_stay_near_their_studs() {
+    let mut m = house();
+    m.walls[0].end = Vec2::new(14.0, 0.0);
+    m.openings.clear();
+    let one = |offset, width, height, sill| Opening { host: ArchId(0), offset, width, height, sill, kind: OpeningKind::Window, ..Default::default() };
+    for o in [
+        one(1.2, 0.6, 0.6, 1.5),
+        one(2.0, 0.6, 0.6, 1.5),
+        one(3.6, 1.8, 1.2, 0.9),
+        one(5.6, 0.9, 2.05, 0.0),
+        one(6.4, 0.35, 2.05, 0.0),
+        one(10.0, 4.9, 2.13, 0.0),
+        one(13.2, 0.5, 0.5, 1.6),
+        one(12.8, 0.15, 0.15, 1.6),
+    ] {
+        m.push_opening(o);
+    }
+    for scale in [50.0, 100.0] {
+        let g = made(&mut m, wall_view(0, [0.0, 1.0], scale));
+        let notes: Vec<&str> = g.labels.iter().filter(|l| l.text.contains(": header")).map(|l| l.text.as_str()).collect();
+        assert_eq!(notes.len(), 8);
+        for note in &notes {
+            let name = note.split([' ', ':']).next().unwrap();
+            let named = notes.iter().filter(|n| n.split([' ', ':']).next() == Some(name) && !n.contains(" from the left")).count();
+            assert_eq!(g.labels.iter().filter(|l| l.text == name).count(), named, "1:{scale}: {note}");
+        }
+        assert!(notes.iter().filter(|n| n.contains(" from the left")).count() <= 1, "1:{scale}: {notes:?}");
+        // A line from a stud to its number is never flatter than one in four.
+        for l in &g.indicators {
+            let (across, down) = ((l.a[0] - l.b[0]).abs(), (l.a[1] - l.b[1]).abs());
+            assert!(across < 4.0 * down + 1e-9, "1:{scale}: {across} m sideways, {down} m down");
+        }
+    }
+}
+
+#[test]
+fn the_drawing_of_a_wall_gives_its_named_sizes_in_millimetres_once() {
+    let mut m = house();
+    let g = made(&mut m, wall_view(0, [0.0, 1.0], 50.0));
+    let lines: Vec<&str> = g.labels.iter().filter(|l| l.text.contains(" = ")).map(|l| l.text.as_str()).collect();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    for size in ["2x6 = 38x140", "2x8 = 38x184", "2x10 = 38x235", "LVL 1-3/4x11-7/8 = 44x302"] {
+        assert!(lines[0].contains(size), "{size} in {lines:?}");
+    }
+    m.frame.as_mut().unwrap().standard = LumberStandard::Metric;
+    assert!(made(&mut m, wall_view(0, [0.0, 1.0], 50.0)).labels.iter().all(|l| !l.text.contains(" = ")), "their names say it");
 }

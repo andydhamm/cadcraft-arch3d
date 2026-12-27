@@ -546,6 +546,26 @@ mod tests {
     }
 
     #[test]
+    fn a_framing_plan_is_stored_with_a_kind_that_programs_without_one_can_read() {
+        let mut model = super::super::ArchModel::default();
+        model.plan_views.push(PlanView { name: "Mine".into(), ..Default::default() });
+        let json = serde_json::to_value(&model).unwrap();
+        let stored = json["plan_views"].as_array().unwrap();
+        for v in stored {
+            let framing = [FRAMING_PLAN, ROOF_FRAMING_PLAN].contains(&v["name"].as_str().unwrap());
+            assert!(["floor", "reflectedCeiling", "roof"].contains(&v["kind"].as_str().unwrap()), "{v}");
+            assert_eq!(v.get("framing"), framing.then_some(&json!(true)), "{v}");
+        }
+        assert_eq!(serde_json::from_value::<super::super::ArchModel>(json).unwrap().plan_views, model.plan_views);
+        // The kind itself is read too, and a view that says nothing is a floor plan.
+        let kind = |v: serde_json::Value| serde_json::from_value::<PlanView>(v).map(|v| v.kind);
+        assert_eq!(kind(json!({ "name": "A", "kind": "framing" })).unwrap(), PlanKind::Framing);
+        assert_eq!(kind(json!({ "name": "A" })).unwrap(), PlanKind::Floor);
+        assert_eq!(kind(json!({ "name": "A", "kind": "roof", "framing": false })).unwrap(), PlanKind::Roof);
+        assert!(kind(json!({ "name": "A", "kind": "basement" })).is_err());
+    }
+
+    #[test]
     fn only_a_framing_plan_or_a_rule_that_names_the_frame_turns_its_layers_on() {
         let on = |view: &PlanView| {
             let mut layers: Vec<Layer> = FRAME_LAYERS.iter().chain(&["A-WALL"]).map(|l| Layer::new(*l)).collect();

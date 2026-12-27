@@ -320,6 +320,18 @@ mod tests {
     }
 
     #[test]
+    fn the_drawing_of_a_deleted_walls_frame_does_not_become_one_of_the_house() {
+        let mut m = ArchModel::default();
+        let wall = m.push_wall(a::Wall::new(Vec2::ZERO, Vec2::new(4.0, 0.0), 0.2));
+        let framed = a::ArchView { wall: Some(wall), framing: true, ..Default::default() };
+        let interior = a::ArchView { wall: Some(wall), kind: a::ViewKind::Interior, ..Default::default() };
+        m.views = vec![framed, interior];
+        m.remove_walls(&[wall]);
+        assert_eq!((m.views[0].framed_wall(), m.views[1].wall), (Some(wall), None));
+        assert_ne!(m.push_wall(a::Wall::new(Vec2::ZERO, Vec2::new(4.0, 0.0), 0.2)), wall, "no other wall takes its place");
+    }
+
+    #[test]
     fn ground_paint_goes_with_the_terrain_and_its_paths() {
         let path = |id| a::TerrainModifier {
             id,

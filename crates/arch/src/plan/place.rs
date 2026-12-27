@@ -26,6 +26,12 @@ pub fn text_width(text: &str, height: f64) -> f64 {
     (all - GAP).max(0.0) / 60.0 * height
 }
 
+/// How high `text` is with the strokes that reach past its letters: brackets, slashes and tails go a third of the
+/// height below the line. The same on both sides of its middle.
+pub fn text_height(text: &str, height: f64) -> f64 {
+    if text.contains(['(', ')', '/', '[', ']', '|', '$', 'g', 'j', 'p', 'q', 'y', 'Q', ';']) { height * 5.0 / 3.0 } else { height }
+}
+
 /// `rotation` turned so that text along it reads from the left or from below.
 pub fn upright(rotation: f64) -> f64 {
     let (s, c) = rotation.sin_cos();

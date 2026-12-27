@@ -1,12 +1,12 @@
 #![allow(clippy::unwrap_used)]
 
 use super::framing::{FrameParts, NOTICE, framing_plan};
-use super::place::{Drawn, Spot, text_width};
+use super::place::{Drawn, Spot, text_height, text_width};
 use super::{PlanAnnotation, PlanLabelKind, PlanLineKind};
 use crate::frame::{HouseFrame, MemberRole};
 use cadcraft_doc::arch::{
-    ArchModel, Beam, FrameSettings, LAYER_FRAME_FLOOR, LAYER_FRAME_LABEL, LAYER_FRAME_ROOF, LAYER_FRAME_WALL, Level, Opening, OpeningKind, Room,
-    RoomType, Wall, template_plan_views,
+    ArchModel, Beam, FrameSettings, LAYER_FRAME_FLOOR, LAYER_FRAME_LABEL, LAYER_FRAME_ROOF, LAYER_FRAME_WALL, Level, Opening, OpeningKind, PlanView,
+    Roof, RoofPlane, Room, RoomType, Wall, template_plan_views,
 };
 use cadcraft_geom::Vec2;
 
@@ -46,7 +46,7 @@ fn plan(m: &ArchModel, level: u32, parts: FrameParts) -> PlanAnnotation {
 /// The rectangle of each size as it is printed.
 fn texts(p: &PlanAnnotation) -> Vec<(String, Spot, bool)> {
     let of = |l: &super::PlanLabel| {
-        let spot = Spot::new(l.at, Vec2::from_angle(l.rotation), (text_width(&l.text, l.height), l.height));
+        let spot = Spot::new(l.at, Vec2::from_angle(l.rotation), (text_width(&l.text, l.height), text_height(&l.text, l.height)));
         (l.text.clone(), spot, l.masked)
     };
     p.labels.iter().map(of).collect()
@@ -202,4 +202,51 @@ fn hostile_numbers_and_an_empty_drawing_give_a_finite_plan() {
     }
     let none: Vec<_> = plan(&m, 1, ALL).lines.into_iter().filter(|l| l.layer == LAYER_FRAME_ROOF).collect();
     assert!(none.is_empty(), "there is no roof");
+}
+
+/// A flat roof of `level` over `x` and `y` with its underside at `z`.
+fn flat_roof(level: u32, (x0, x1): (f64, f64), (y0, y1): (f64, f64), z: f64) -> Roof {
+    let ring = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)].map(|(x, y)| Vec2::new(x, y)).to_vec();
+    let plane = RoofPlane { ring, base_edge: [x0, y0, x1, y0], thickness: 0.25, eave_z: z, slope: 0.02, ..Default::default() };
+    Roof { level, planes: vec![plane], ..Default::default() }
+}
+
+#[test]
+fn a_roof_over_another_hides_it_and_a_plan_of_one_level_shows_its_own_roofs_alone() {
+    let mut m = house(0.0);
+    let low = m.push_roof(flat_roof(0, (-3.0, 7.0), (0.0, 7.0), 2.7));
+    let high = m.push_roof(flat_roof(1, (2.0, 9.0), (-1.0, 5.0), 5.4));
+    let of = |p: &PlanAnnotation, roof| p.lines.iter().filter(|l| l.handle == cadcraft_doc::arch::roof_handle(roof)).cloned().collect::<Vec<_>>();
+    let roofs = FrameParts { roofs: true, labels: true, ..Default::default() };
+    let p = plan(&m, 0, roofs);
+    let under = |a: Vec2, b: Vec2| {
+        let c = a.lerp(b, 0.5);
+        c.x > 2.001 && c.y < 4.999
+    };
+    let lower = |p: &PlanAnnotation| of(p, low).into_iter().filter(|l| l.layer == LAYER_FRAME_ROOF).collect::<Vec<_>>();
+    assert!(lower(&p).len() > 40 && lower(&p).iter().all(|l| !under(l.a, l.b)), "nothing of the lower roof under the upper one");
+    let whole = |p: &PlanAnnotation, roof| of(p, roof).into_iter().map(|l| l.length()).fold(0.0, f64::max);
+    assert!(whole(&p, high) > 5.5 && (whole(&p, low) - 6.9).abs() < 0.2, "{} {}", whole(&p, high), whole(&p, low));
+    // Each size stands in its own roof, clear of the other.
+    let sizes: Vec<_> = p.labels.iter().filter(|l| l.text.contains('@')).collect();
+    assert!(
+        sizes.len() >= 2 && sizes.iter().all(|l| (l.handle == cadcraft_doc::arch::roof_handle(high)) == (l.at.x > 2.0 && l.at.y < 5.0)),
+        "{sizes:?}"
+    );
+    assert_clear(&ArchModel { walls: Vec::new(), ..m.clone() }, &p, "two roofs");
+    // The roofs of one level.
+    m.plan_views.push(PlanView { name: "Low".into(), level: Some(0), kind: cadcraft_doc::arch::PlanKind::Framing, ..Default::default() });
+    m.active_plan_view = Some("Low".into());
+    let p = framing_plan(&m, &HouseFrame::make(&m, None), Some(0), FrameParts { roof_level: Some(0), ..roofs });
+    assert!(of(&p, high).is_empty() && lower(&p).iter().any(|l| under(l.a, l.b)), "all of it, and nothing over it");
+}
+
+#[test]
+fn the_plan_gives_its_named_sizes_in_millimetres_once() {
+    let mut m = house(0.0);
+    let told = |m: &ArchModel| plan(m, 1, ALL).labels.into_iter().filter(|l| l.text.contains(" = ")).map(|l| l.text).collect::<Vec<_>>();
+    let one = told(&m);
+    assert!(one.len() == 1 && one[0].contains("2x12 = 38x286") && one[0].ends_with(" mm"), "{one:?}");
+    m.frame.as_mut().unwrap().standard = cadcraft_doc::arch::LumberStandard::Metric;
+    assert!(told(&m).is_empty(), "the names of the metric set are its millimetres");
 }

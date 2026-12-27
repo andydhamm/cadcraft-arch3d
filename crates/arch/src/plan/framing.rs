@@ -55,14 +55,22 @@ pub struct FrameParts {
     pub floors: bool,
     pub roofs: bool,
     pub labels: bool,
+    /// The level whose roofs are shown; those of every level without one.
+    pub roof_level: Option<u32>,
 }
 
 impl FrameParts {
-    pub const ALL: FrameParts = FrameParts { walls: true, floors: true, roofs: true, labels: true };
+    pub const ALL: FrameParts = FrameParts { walls: true, floors: true, roofs: true, labels: true, roof_level: None };
 
     /// The parts whose layers are `on`.
     pub fn of(on: impl Fn(&str) -> bool) -> FrameParts {
-        FrameParts { walls: on(LAYER_FRAME_WALL), floors: on(LAYER_FRAME_FLOOR), roofs: on(LAYER_FRAME_ROOF), labels: on(LAYER_FRAME_LABEL) }
+        FrameParts {
+            walls: on(LAYER_FRAME_WALL),
+            floors: on(LAYER_FRAME_FLOOR),
+            roofs: on(LAYER_FRAME_ROOF),
+            labels: on(LAYER_FRAME_LABEL),
+            roof_level: None,
+        }
     }
 
     /// The parts `view` turns on, in a drawing where they are off.
