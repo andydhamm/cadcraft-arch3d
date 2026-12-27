@@ -43,6 +43,9 @@ pub fn is_path_material(material: &str) -> bool {
 /// The linear colour of the unpainted terrain.
 pub const GRASS: [f32; 3] = [0.33, 0.45, 0.22];
 
+/// What a path can be made of by name; any other material is a paint on it.
+pub const PATH_MATERIALS: [&str; 6] = ["asphalt", "concrete", "gravel", "pavers", "brick", "mulch"];
+
 /// The linear colour of an unpainted path of `material`.
 pub fn path_colour(material: &str) -> [f32; 3] {
     match material {

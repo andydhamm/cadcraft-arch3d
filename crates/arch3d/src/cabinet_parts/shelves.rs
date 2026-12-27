@@ -21,7 +21,11 @@ pub fn open_carcass(model: &ArchModel, c: &Cabinet) -> Option<Mesh> {
     push_box(&mut carcass, c.position, c.rotation, -c.width / 2.0, -c.width / 2.0 + 0.019, y0, y1, level_z + toe, level_z + c.height);
     push_box(&mut carcass, c.position, c.rotation, c.width / 2.0 - 0.019, c.width / 2.0, y0, y1, level_z + toe, level_z + c.height);
     push_box(&mut carcass, c.position, c.rotation, -c.width / 2.0, c.width / 2.0, y0, y1, level_z + toe, level_z + toe + 0.019);
-    push_box(&mut carcass, c.position, c.rotation, -c.width / 2.0, c.width / 2.0, y0, y1, level_z + c.height - 0.019, level_z + c.height);
+    let (top, z) = ([-c.width / 2.0, y0, c.width / 2.0, y1], (level_z + c.height - 0.019, level_z + c.height));
+    match crate::casework::body_hole(model, c, top) {
+        Some((hole, bottom)) if bottom < z.1 => crate::casework::push_pierced(&mut carcass, c, top, hole, z),
+        _ => push_box(&mut carcass, c.position, c.rotation, top[0], top[2], y0, y1, z.0, z.1),
+    }
     if carcass.indices.is_empty() { None } else { Some(carcass) }
 }
 

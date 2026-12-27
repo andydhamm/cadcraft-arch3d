@@ -14,7 +14,7 @@ use cadcraft_geom::Vec2;
 
 use crate::floors;
 use crate::mesh::Mesh;
-use crate::planar::{Piece, PlaneZ};
+use crate::planar::{Piece, PlaneZ, push_between};
 
 pub(crate) mod overhead;
 pub(crate) mod stack;
@@ -28,6 +28,8 @@ pub(crate) struct CeilingIn {
     pub level: Level,
     /// The openings of the recessed fixtures in the ceiling.
     pub cuts: Vec<Vec<Vec2>>,
+    /// The openings a lamp's housing closes from above.
+    pub housings: Vec<Vec<Vec2>>,
     /// The roofs on the room's level, in model order.
     pub roofs: Vec<Roof>,
     /// The room's trays, in model order.
@@ -51,6 +53,7 @@ pub(crate) fn ceiling_input(model: &ArchModel, room: &Room, level: &Level, cuts:
         room: crate::incremental::without_areas(room),
         level: level.clone(),
         cuts,
+        housings: Vec::new(),
         roofs: cadcraft_arch::roof_parts::ceiling_roofs(model, room.level, &room.polygon),
         trays: model.trays.iter().filter(|t| t.room == room.id && t.level == room.level).cloned().collect(),
         above: cadcraft_arch::ceiling::overhead::rooms_above(model, room.level, bbox),
@@ -84,7 +87,31 @@ pub(crate) fn finished_pieces(i: &CeilingIn) -> Vec<Piece> {
 pub(crate) fn ceiling_meshes(i: &CeilingIn) -> Vec<Mesh> {
     let mut out = stack::slabs(i, &rough_pieces(i));
     out.extend(tray::side_meshes(i, stack::drop(i)));
+    out.extend(housing_covers(i));
     out
+}
+
+/// How thick the back of a recessed lamp is.
+const COVER: f64 = 0.02;
+
+/// The backs of the recessed lamps on top of the ceiling: without them the sun would shine through
+/// their openings where there is no roof above.
+fn housing_covers(i: &CeilingIn) -> Option<Mesh> {
+    let mut cover = Mesh::new("ceiling-lamp", i.room.id);
+    cover.level_elevation = i.level.elevation;
+    if i.housings.is_empty() {
+        return None;
+    }
+    let pieces = rough_pieces(i);
+    for ring in &i.housings {
+        let n = ring.len().max(1) as f64;
+        let centre = ring.iter().fold(Vec2::ZERO, |sum, p| sum + *p) * (1.0 / n);
+        let Some(piece) = pieces.iter().find(|p| cadcraft_geom::point_in_polygon(&p.outer, centre)) else { continue };
+        // A little wider than the opening, so that no light passes along its edge.
+        let ring: Vec<Vec2> = ring.iter().map(|p| centre + (*p - centre) * 1.1).collect();
+        push_between(&mut cover, &ring, &[], piece.plane, piece.plane.offset(COVER));
+    }
+    (!cover.indices.is_empty()).then_some(cover)
 }
 
 #[cfg(test)]
@@ -148,6 +175,22 @@ mod tests {
         let want = floors::ceiling_surface(room, level, "ceiling").expect("ceiling");
         let got = ceiling_meshes(&ceiling_input(&m, room, level, Vec::new()));
         assert!(got.len() == 1 && same(&got[0], &want));
+    }
+
+    /// The sun of an afternoon stands where a ray through the lamp's opening would reach the floor.
+    #[test]
+    fn a_recessed_lamp_lets_no_sun_through_the_ceiling() {
+        let m = room_with_pots(&[(2.0, 2.0)]);
+        let scene = crate::Scene3d::build(&m);
+        let up = cadcraft_geom::Vec3::new(0.0, 0.0, 1.0);
+        for off in [0.0, 0.05, 0.07] {
+            let (floor, lamp) = (cadcraft_geom::Vec3::new(3.0, 2.0, 0.001), cadcraft_geom::Vec3::new(2.0 + off, 2.0, 2.4));
+            assert_eq!(crate::light::sun_illuminance(&scene, floor, up, lamp - floor, 50_000.0, true), 0.0, "{off}");
+        }
+        let cover = scene.meshes.iter().find(|m| m.material == "ceiling-lamp").expect("the lamp's back");
+        assert!(cover.bounds().min[2] >= 2.4 - 1e-6, "above the ceiling: {:?}", cover.bounds());
+        assert_eq!(crate::probe::part_of(cover), "ceiling");
+        assert!(!crate::Scene3d::build(&room_with_pots(&[])).meshes.iter().any(|m| m.material == "ceiling-lamp"));
     }
 
     #[test]

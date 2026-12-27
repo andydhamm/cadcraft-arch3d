@@ -55,7 +55,7 @@ const MORE: &[(&str, &[&str])] = &[
     ("extend", &["mode"]),
     ("garagedoor", &["hardware", "hinge", "swing"]),
     ("gradient", &["hatch", "originMode", "scale", "style"]),
-    ("grip.move", &["base", "offset", "opening", "point"]),
+    ("grip.move", &["base", "offset", "opening"]),
     ("grip.stretch", &["offset", "opening", "point"]),
     ("hatch", &["gradient", "name"]),
     (
@@ -246,7 +246,7 @@ mod tests {
             ("wall", "Thickness", Some("thickness")),
             ("wall", "thicknes", Some("thickness")),
             ("wall", "top_level", Some("topLevel")),
-            ("dormer", "heigth", None),
+            ("dormer", "zzyzx", None),
             ("window", "widht", Some("width")),
             ("zoom.window", "p3", Some("p1")),
             ("wall", "zebra", None),

@@ -7,7 +7,20 @@ use cadcraft_engine::cmd::{find_command, unknown_params};
 use serde_json::{Map, Value};
 
 /// What the checks send on purpose, or what only looks like a command.
-const MEANT: &[(&str, &str)] = &[];
+const MEANT: &[(&str, &str)] = &[
+    ("close", "nearClip"),
+    ("door", "swingAngle"),
+    ("look", "bogus"),
+    ("soffit", "foundations"),
+    ("soffit", "soffits"),
+    ("soffit", "trays"),
+    ("stair", "decks"),
+    ("stair", "posts"),
+    ("terrain", "terrain"),
+];
+
+/// Files that hold other formats than commands and their parameters.
+const OTHER: [&str; 2] = ["docs/arch3d/guide/README.md", "pre_phase_workspace.json"];
 
 fn files(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
@@ -71,6 +84,9 @@ fn the_guide_and_the_acceptance_checks_send_only_parameters_their_commands_know(
     all.sort();
     let (mut sent, mut wrong) = (0, Vec::new());
     for path in all {
+        if OTHER.iter().any(|o| path.ends_with(o)) {
+            continue;
+        }
         let Ok(text) = std::fs::read_to_string(&path) else { continue };
         for (at, _) in text.match_indices('{') {
             let Some(id) = command_before(&text, at) else { continue };

@@ -785,7 +785,9 @@ cargo run -q -p cadcraft-cli -- render materials.dxf materials.png --adapter fal
 
 `cabinet` and `fixture` commands place kitchen and bathroom elements. Cabinets are placed with their back against
 a wall (by offset or point/rotation) and include carcass, doors, and counters. Fixtures include sinks, toilets,
-bathtubs, ranges, refrigerators, and dishwashers.
+bathtubs, ranges, refrigerators, and dishwashers. Their `offset` is the distance from the start of the wall to the
+middle of the cabinet or fixture; in a run of cabinets (`widths`) it is the middle of the first one. A sink or a hob
+from the library that is let into the counter has its room in the cabinet under it as well.
 
 - **Cabinets**: `base`, `wall`, `tall`. Base cabinets have a counter at 0.914 m.
 - **Fixtures**: `sink`, `lavatory`, `toilet`, `bathtub`, `shower`, `range`, `refrigerator`, `dishwasher`.
@@ -889,7 +891,8 @@ parts of doors and windows: `opening/o0/leaf` is the leaf of a door or the panel
 The ground takes materials as well: `terrain/t0` is the terrain, out to the horizon, and `terrain/tm1` the path, driveway
 or sidewalk with that label. The picture lies flat as seen from above, true to size, and runs on over slopes and from the
 site to the horizon: `paint.material {"material": "brick", "target": "terrain/tm1", "scope": "component"}`. Deleting the
-terrain or a path takes its paint with it.
+terrain or a path takes its paint with it. A new path takes the same materials: `terrain.modify {"path": {"kind":
+"sidewalk", "polygon": [...], "material": "brick"}}`, or a library material in place of `brick`.
 
 ### The user catalog and the Trash
 
@@ -1056,7 +1059,7 @@ a beam and posts, with rails on the open edges (`rails`: `auto`, `on`, `off` or 
 `balusters` style, with posts at `postSpacing` and the whole line `inset` from the path.
 
 Windows take a grille and a shaped top: `window {.., "grille": {"across", "down", "part"?}, "top": "round"}` divides
-the glass into `across` by `down` lights (`part` limits the grille to the `top` or `bottom` part), and `top`
+the glass into `across` by `down` lights (`"part": "top"` keeps the grille in the upper half, where a bar closes it), and `top`
 gives the head its shape. The block below makes two levels, a stair between them, a deck and two windows:
 
 ```sh

@@ -544,6 +544,7 @@ fn place_symbol(s: &mut Session, item: &ItemRecord, req: &Request) -> Result<Val
     };
     let mesh = s.library.symbol(&item.id).map_err(|e| bad(PLACE, e))?;
     let size = req.size.or(item.size).unwrap_or_else(|| mesh.extents());
+    let size = cadcraft_arch::library::placed_size(size).map_err(|e| bad(PLACE, format!("`{}`: {e}", item.id)))?;
     let doc = s.doc()?;
     // `kind` stays the default, `ItemKind::Symbol`: this is a symbol.
     let r = PlaceRequest {

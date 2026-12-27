@@ -2,12 +2,16 @@
 
 use cadcraft_arch::poly::ensure_ccw;
 use cadcraft_arch::terrain::validate_terrain;
-use cadcraft_doc::arch::{DEFAULT_PATH_THICKNESS, MAX_RING_POINTS, MAX_TERRAIN_MODIFIERS, ModifierKind, PathKind, TerrainModifier};
+use cadcraft_arch3d::site::PATH_MATERIALS;
+use cadcraft_doc::arch::{
+    DEFAULT_PATH_THICKNESS, MAX_IMAGE_FILES_BYTES, MAX_RING_POINTS, MAX_TERRAIN_MODIFIERS, ModifierKind, Paint, PathKind, Surface, TerrainModifier,
+};
 use cadcraft_geom::Vec2;
 use serde_json::{Value, json};
 
+use super::paint::{Resolved, resolve_material};
 use crate::cmd::{CommandSpec, bad, distinct_points, f64_req, point_req, points_param, size_param};
-use crate::{Result, Session};
+use crate::{EngineError, Result, Session};
 
 const CMD: &str = "terrain.modify";
 
@@ -16,7 +20,7 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new(CMD, "Terrain Modifier", run_modify)
             .menu(&["Architecture", "Site and Terrain", "Terrain Modifier"])
-            .params("{flat?: {polygon, elevation, margin?}, hill?: {center, height, radius}, valley?: {center, depth, radius}, path?: {kind: road|driveway|sidewalk, polygon? | polyline+width, thickness?, material?}, delete?: \"tm0\"}"),
+            .params("{flat?: {polygon, elevation, margin?}, hill?: {center, height, radius}, valley?: {center, depth, radius}, path?: {kind: road|driveway|sidewalk, polygon? | polyline+width, thickness?, material?: asphalt|concrete|gravel|pavers|brick|mulch | a library material, finish or \"#rrggbb\"}, delete?: \"tm0\"}"),
     ]
 }
 
@@ -103,6 +107,18 @@ fn path_kind(p: &Value) -> Result<PathKind> {
     }
 }
 
+/// The material of a new path when it is not one that paths have by name: it becomes the path's paint.
+fn path_paint(s: &mut Session, p: &Value) -> Result<Option<Resolved>> {
+    let Some(name) = p.get("path").and_then(|a| a.get("material")).and_then(Value::as_str).map(str::trim) else { return Ok(None) };
+    if name.is_empty() || PATH_MATERIALS.contains(&name) {
+        return Ok(None);
+    }
+    resolve_material(s, name).map(Some).map_err(|e| match e {
+        EngineError::BadParams { msg, .. } => bad(CMD, format!("`path.material`: {msg}; paths come in {}", PATH_MATERIALS.join(", "))),
+        e => e,
+    })
+}
+
 fn run_modify(s: &mut Session, p: &Value) -> Result<Value> {
     let keys = ["flat", "hill", "valley", "path", "delete"];
     let present: Vec<&str> = keys.iter().copied().filter(|k| p.get(*k).is_some_and(|v| !v.is_null())).collect();
@@ -112,6 +128,7 @@ fn run_modify(s: &mut Session, p: &Value) -> Result<Value> {
     let key = *key;
     let arg = p.get(key).unwrap_or(&Value::Null);
 
+    let paint = path_paint(s, p)?;
     // Read the terrain read-only so a refused call (bad kind, bad values, no
     // matching modifier) leaves no undo step.
     let doc = s.doc()?;
@@ -161,8 +178,9 @@ fn run_modify(s: &mut Session, p: &Value) -> Result<Value> {
                 };
                 let thickness = size_param(CMD, arg, "thickness", false)?.unwrap_or(kind.default_thickness());
                 let material = match arg.get("material") {
-                    None | Some(Value::Null) => kind.default_material().to_string(),
-                    Some(Value::String(m)) if !m.is_empty() => m.clone(),
+                    Some(Value::String(m)) if m.trim().is_empty() => return Err(bad(CMD, "`path.material` must be a non-empty string")),
+                    Some(Value::String(m)) if paint.is_none() => m.trim().to_string(),
+                    None | Some(Value::Null | Value::String(_)) => kind.default_material().to_string(),
                     Some(_) => return Err(bad(CMD, "`path.material` must be a non-empty string")),
                 };
                 ModifierKind::Path { kind, polygon, thickness, material }
@@ -180,9 +198,19 @@ fn run_modify(s: &mut Session, p: &Value) -> Result<Value> {
 
     validate_terrain(&new_t).map_err(|e| bad(CMD, e.to_string()))?;
 
+    let path = new_t.modifiers.last().map(|m| m.id);
+    let mut reply = reply;
     let d = s.doc_mut()?;
     d.arch.terrain = Some(new_t);
     d.arch.prune_ground_paint();
+    if let (Some(paint), Some(id)) = (paint, path) {
+        let material = Some(paint.material.clone());
+        d.arch.paints.insert(Surface::Path(id).key(), Paint { material, ..Default::default() });
+        paint.store(&mut d.arch);
+        if let Some(note) = d.arch.fit_images(MAX_IMAGE_FILES_BYTES) {
+            reply["note"] = json!(note);
+        }
+    }
     d.touch_arch();
     Ok(reply)
 }
@@ -397,6 +425,33 @@ mod tests {
             }
             k => panic!("expected a path, got {k:?}"),
         }
+    }
+
+    /// A path takes any material a paint takes, looks as if painted with it, and refuses a name that is none.
+    #[test]
+    fn a_path_takes_a_library_material_or_says_what_it_can_be() {
+        crate::library::testing::install_io();
+        let mut s = session();
+        let path = |material: &str| json!({"path": {"kind": "sidewalk", "polygon": [[0, 1], [10, 1], [10, 2], [0, 2]], "material": material}});
+        for (n, material) in ["material:wood-oak", "#c04020", "tile"].into_iter().enumerate() {
+            s.execute(CMD, &path(material)).unwrap();
+            let given = s.doc().unwrap().arch.paints.clone();
+            s.execute("paint.material", &json!({"material": material, "target": format!("terrain/tm{n}"), "scope": "component"})).unwrap();
+            assert_eq!(s.doc().unwrap().arch.paints, given, "{material}: as the painter does it");
+            assert!(given.contains_key(&format!("terrain/tm{n}")));
+        }
+        assert!(s.doc().unwrap().arch.materials.contains_key("material:wood-oak"), "the drawing keeps the material");
+        let before = s.doc().unwrap().arch.clone();
+        let e = s.execute(CMD, &path("user:nowhere")).unwrap_err().to_string();
+        assert!(e.contains("user:nowhere") && e.contains("gravel"), "{e}");
+        assert!(s.execute(CMD, &path(" ")).is_err());
+        assert_eq!(s.doc().unwrap().arch, before);
+        s.execute(CMD, &path("brick")).unwrap();
+        assert!(!s.doc().unwrap().arch.paints.contains_key("terrain/tm3"), "a path of brick needs no paint");
+        s.execute("undo", &json!({})).unwrap();
+        s.execute("undo", &json!({})).unwrap();
+        s.execute(CMD, &json!({"delete": "tm1"})).unwrap();
+        assert!(!s.doc().unwrap().arch.paints.contains_key("terrain/tm1"));
     }
 
     #[test]

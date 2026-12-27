@@ -1096,7 +1096,7 @@ mod tests {
             assert_eq!((panes.len(), count("window-glass")), (sashes as usize, sashes as usize), "{style} {sashes}");
             assert_eq!(count("window-mullion"), mullions, "{style} {sashes}");
             for (i, a) in panes.iter().enumerate() {
-                assert!((a.width - panes[0].width).abs() < MEMBER + 0.05, "{style}: equal lights: {panes:?}");
+                assert!((a.width - panes[0].width).abs() < 2.0 * MEMBER + MULLION_W, "{style}: equal lights: {panes:?}");
                 for b in &panes[i + 1..] {
                     let apart = (a.centre_u - b.centre_u).abs() >= (a.width + b.width) / 2.0
                         || (a.centre_z - b.centre_z).abs() >= (a.height + b.height) / 2.0;
@@ -1583,18 +1583,23 @@ mod tests {
         }
     }
 
-    /// A hung or sliding unit never gains a mullion no matter what the type's `sashes` says: the
-    /// split is vertical for a hung window and along the wall for a slider, both split in two.
+    /// A stored count that a hung or a sliding window cannot have is drawn as the nearest one it can: pairs of sashes
+    /// with a mullion between the pairs, or two to four sashes on their tracks with none.
     #[test]
-    fn a_hung_and_a_slider_ignore_the_sash_count_for_mullions() {
+    fn a_hung_and_a_slider_draw_only_the_sashes_they_can_have() {
         let glass = GlassRect::new(-1.2, 1.2, 0.95, 2.35);
-        for (style, op) in [("double-hung", WindowOperation::DoubleHung), ("slider", WindowOperation::Slider)] {
-            for sashes in [1u32, 3, 9] {
-                let o = window_with_sashes(style, 2.4, 1.4, 0.95, op, sashes);
-                let (boxes, panes) = crate::sash::build(&o, &glass, "window", 0.0);
-                assert_eq!(panes.len(), 2, "{style} carries two panes whatever its sash count ({sashes})");
-                assert!(!boxes.iter().any(|b| b.material == "window-mullion"), "{style} carries no mullion at {sashes} sashes");
-            }
+        for (style, op, sashes, drawn, mullions) in [
+            ("double-hung", WindowOperation::DoubleHung, 1u32, 2, 0),
+            ("double-hung", WindowOperation::DoubleHung, 3, 2, 0),
+            ("double-hung", WindowOperation::DoubleHung, 9, 8, 3),
+            ("slider", WindowOperation::Slider, 1, 2, 0),
+            ("slider", WindowOperation::Slider, 3, 3, 0),
+            ("slider", WindowOperation::Slider, 9, 4, 0),
+        ] {
+            let o = window_with_sashes(style, 2.4, 1.4, 0.95, op, sashes);
+            let (boxes, panes) = crate::sash::build(&o, &glass, "window", 0.0);
+            assert_eq!(panes.len(), drawn, "{style} {sashes}");
+            assert_eq!(boxes.iter().filter(|b| b.material == "window-mullion").count(), mullions, "{style} {sashes}");
         }
     }
 

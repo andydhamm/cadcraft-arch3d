@@ -113,7 +113,9 @@ impl Frame {
             if e.abs() < 1e-9 { 1.0 } else { f.size[i] / e }
         };
         let (sin, cos) = f.rotation.to_radians().sin_cos();
-        Frame { scale: [k(0), k(1), k(2)], mirrored: f.mirrored, sin, cos, at: f.at, elevation: f.elevation, floor }
+        // A model without a height is the top of what lies there: at the bottom it would be in the floor.
+        let top = if extents[2].abs() < 1e-9 { f.size[2] } else { 0.0 };
+        Frame { scale: [k(0), k(1), k(2)], mirrored: f.mirrored, sin, cos, at: f.at, elevation: f.elevation + top, floor }
     }
 
     /// [`Frame::point`] as a map.

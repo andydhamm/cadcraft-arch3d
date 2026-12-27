@@ -97,8 +97,8 @@ fn hex(c: [u8; 3]) -> String {
 // ---- paint.material ----
 
 /// A material resolved against the library: what to store, its mean colour and its image.
-struct Resolved {
-    material: MaterialRef,
+pub(super) struct Resolved {
+    pub(super) material: MaterialRef,
     mean: [u8; 3],
     image: Option<(String, ImageRgba)>,
     normal: Option<(String, ImageRgba)>,
@@ -115,7 +115,7 @@ impl Resolved {
     }
 
     /// Put its spec and all its pictures into the drawing.
-    fn store(self, arch: &mut ArchModel) {
+    pub(super) fn store(self, arch: &mut ArchModel) {
         arch.image_files.extend(self.files);
         if let Some((id, spec)) = self.spec {
             // The texture key the spec names holds the same image the item loaded.
@@ -132,7 +132,7 @@ fn finish_mean(f: Finish) -> [u8; 3] {
     cadcraft_arch3d::texture::mean_srgb(&cadcraft_arch3d::texture::texture(f))
 }
 
-fn resolve_material(s: &mut Session, raw: &str) -> Result<Resolved> {
+pub(super) fn resolve_material(s: &mut Session, raw: &str) -> Result<Resolved> {
     const CMD: &str = "paint.material";
     let m = MaterialRef::parse(raw).ok_or_else(|| bad(CMD, format!("`{}` is not a material", clip(raw))))?;
     match m {
@@ -339,6 +339,7 @@ fn plan_replace(s: &mut Session, id: &str, target: &Surface, chosen: &[Surface])
             fits(is_furnishing, &what)?;
             let mesh = s.library.symbol(id).map_err(|e| bad(CMD, e))?;
             let size = rec.size.unwrap_or_else(|| mesh.extents());
+            let size = cadcraft_arch::library::placed_size(size).map_err(|e| bad(CMD, format!("`{}`: {e}", clip(id))))?;
             if !size.iter().all(|v| v.is_finite() && *v > 0.0) {
                 return Err(bad(CMD, format!("`{}` has no usable size", clip(id))));
             }

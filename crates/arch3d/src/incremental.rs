@@ -951,10 +951,11 @@ impl Sections {
                 let level = level_for(model, room.level);
                 let wells = well_holes_for(model, room);
                 let mut cuts = fixture::ceiling_cutouts(model, room, &level);
+                let housings = cuts.clone();
                 if !room.flat_ceiling {
                     cuts.extend(skylight_cuts(&built_dormers, room));
                 }
-                let ceiling = crate::ceiling::ceiling_input(model, room, &level, cuts);
+                let ceiling = crate::ceiling::CeilingIn { housings, ..crate::ceiling::ceiling_input(model, room, &level, cuts) };
                 let slab = model.foundations.iter().any(|f| f.kind == FoundationKind::Slab && f.level == room.level);
                 let paints = paints_under(model, &Surface::RoomFloor(room.id).object_key());
                 let level_steps = steps.entry(room.level).or_insert_with(|| floor::floor_steps(model, room.level));

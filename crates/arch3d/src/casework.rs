@@ -5,7 +5,7 @@ use crate::furnishing::{pull_material, symbol_for};
 use cadcraft_arch::casework_layout::{CounterRun, FrontInfo, FrontKind, counter_runs, fronts};
 use cadcraft_arch::floor;
 use cadcraft_doc::ArchModel;
-use cadcraft_doc::arch::{Cabinet, Fixture, FixtureKind, FrontStyle, FurnishingHost, MAX_SYMBOL_TRIANGLES};
+use cadcraft_doc::arch::{Cabinet, Fixture, FixtureKind, FrontStyle, Furnishing, FurnishingHost, MAX_SYMBOL_TRIANGLES};
 use cadcraft_geom::Vec2;
 
 fn rotate_local(p: Vec2, deg: f64) -> Vec2 {
@@ -83,7 +83,7 @@ pub(crate) fn cabinet_meshes_in(model: &ArchModel, c: &Cabinet, runs: &[CounterR
         Some(m) => meshes.push(m),
         None => {
             let mut carcass = Mesh::new("cabinet-box", c.id);
-            push_box(&mut carcass, c.position, c.rotation, -c.width / 2.0, c.width / 2.0, 0.0, c.depth - 0.019, level_z + toe, level_z + c.height);
+            push_body(&mut carcass, model, c, [-c.width / 2.0, 0.0, c.width / 2.0, c.depth - 0.019], (level_z + toe, level_z + c.height));
             if c.toe_kick {
                 push_box(&mut carcass, c.position, c.rotation, -c.width / 2.0, c.width / 2.0, 0.0, c.depth - 0.075, level_z, level_z + 0.1);
             }
@@ -139,6 +139,53 @@ pub(crate) fn cabinet_meshes_in(model: &ArchModel, c: &Cabinet, runs: &[CounterR
     meshes.extend(crate::cabinet_parts::counter::counter_meshes(model, c, runs));
 
     meshes
+}
+
+/// The cut-out of furnishing `f` as `[u0, y0, u1, y1]` in the frame at `origin` turned `rotation`
+/// degrees; `None` without a usable one.
+fn cutout_in(f: &Furnishing, origin: Vec2, rotation: f64) -> Option<[f64; 4]> {
+    let co = f.cutout?;
+    if !(f.at.iter().chain(co.iter()).chain([&f.rotation]).all(|v| v.is_finite()) && co[0] > 0.0 && co[1] > 0.0) {
+        return None;
+    }
+    let rel = rotate_local(Vec2::new(f.at[0] - origin.x, f.at[1] - origin.y), -rotation);
+    let turned = (f.rotation - rotation).to_radians().sin().abs() > 0.5;
+    let (w, d) = if turned { (co[1], co[0]) } else { (co[0], co[1]) };
+    Some([rel.x - w / 2.0, rel.y - d / 2.0, rel.x + w / 2.0, rel.y + d / 2.0])
+}
+
+/// The least a cabinet keeps of its sides, back and bottom round what is let into it.
+const BODY_WALL: f64 = 0.01;
+
+/// The hole that the sink or the hob let into cabinet `c` needs in the box `[u0, y0, u1, y1]` of
+/// it, and how deep it goes: over all of them when there are several. `None` without any.
+pub(crate) fn body_hole(model: &ArchModel, c: &Cabinet, within: [f64; 4]) -> Option<([f64; 4], f64)> {
+    let inside = [within[0] + BODY_WALL, within[1] + BODY_WALL, within[2] - BODY_WALL, within[3] - BODY_WALL];
+    let hosted = model.furnishings.iter().filter(|f| matches!(f.host, FurnishingHost::Cabinet { cabinet } if cabinet == c.id));
+    let holes = hosted.filter_map(|f| {
+        let h = cutout_in(f, c.position, c.rotation)?;
+        let h = [h[0].max(inside[0]), h[1].max(inside[1]), h[2].min(inside[2]), h[3].min(inside[3])];
+        (h[2] - h[0] > 1e-3 && h[3] - h[1] > 1e-3 && f.elevation.is_finite()).then_some((h, f.elevation - BODY_WALL))
+    });
+    let (hole, bottom) = holes.reduce(|(a, za), (b, zb)| ([a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])], za.min(zb)))?;
+    Some((hole, cabinet_floor(model, c) + bottom))
+}
+
+/// The body of cabinet `c`, solid but for the hole of the sink in it.
+fn push_body(mesh: &mut Mesh, model: &ArchModel, c: &Cabinet, r: [f64; 4], (z0, z1): (f64, f64)) {
+    let at = |mesh: &mut Mesh, z0: f64, z1: f64| push_box(mesh, c.position, c.rotation, r[0], r[2], r[1], r[3], z0, z1);
+    let Some((hole, bottom)) = body_hole(model, c, r).filter(|(_, z)| *z < z1) else { return at(mesh, z0, z1) };
+    let bottom = bottom.max(z0 + BODY_WALL);
+    at(mesh, z0, bottom);
+    push_pierced(mesh, c, r, hole, (bottom, z1));
+}
+
+/// The box `[u0, y0, u1, y1]` of cabinet `c` between two heights with `hole` through it.
+pub(crate) fn push_pierced(mesh: &mut Mesh, c: &Cabinet, r: [f64; 4], hole: [f64; 4], (z0, z1): (f64, f64)) {
+    let ring = |r: [f64; 4]| rect_ring(c.position, c.rotation, r[0], r[2], r[1], r[3]).to_vec();
+    if z0.is_finite() && z1.is_finite() && z1 > z0 && r.iter().chain(&hole).all(|v| v.is_finite()) {
+        mesh.push_prism_with_holes(&ring(r), &[ring(hole)], z0, z1);
+    }
 }
 
 /// A cabinet's frame in plan: origin at the back edge's centre, rotated.
@@ -312,14 +359,8 @@ pub(crate) fn run_counter(model: &ArchModel, run: &CounterRun) -> Option<Mesh> {
             FurnishingHost::Gap { left, right } => run.bridged.contains(&f.id) && run.cabinets.contains(&left) && run.cabinets.contains(&right),
             FurnishingHost::None | FurnishingHost::Wall { .. } | FurnishingHost::Sink { .. } => false,
         };
-        let Some(co) = f.cutout.filter(|_| hosted) else { continue };
-        if !(f.at.iter().chain(co.iter()).chain([&f.rotation]).all(|v| v.is_finite()) && co[0] > 0.0 && co[1] > 0.0) {
-            continue;
-        }
-        let rel = rotate_local(Vec2::new(f.at[0] - run.origin.x, f.at[1] - run.origin.y), -run.rotation);
-        let turned = (f.rotation - run.rotation).to_radians().sin().abs() > 0.5;
-        let (w, d) = if turned { (co[1], co[0]) } else { (co[0], co[1]) };
-        let h = [(rel.x - w / 2.0).max(u0), (rel.y - d / 2.0).max(y0), (rel.x + w / 2.0).min(u1), (rel.y + d / 2.0).min(y1)];
+        let Some(h) = cutout_in(f, run.origin, run.rotation).filter(|_| hosted) else { continue };
+        let h = [h[0].max(u0), h[1].max(y0), h[2].min(u1), h[3].min(y1)];
         if h[2] - h[0] > 1e-6 && h[3] - h[1] > 1e-6 {
             holes.push(h);
             if holes.len() >= MAX_COUNTER_HOLES {
@@ -467,6 +508,41 @@ mod tests {
     use cadcraft_doc::ArchId;
     use cadcraft_doc::arch::{Cabinet, CabinetKind, Fixture, FixtureKind, Fronts};
     use cadcraft_geom::Vec3;
+
+    /// The bowl of a sink hangs in the cabinet: nothing of the cabinet is in it, and what is round and under it stays.
+    #[test]
+    fn a_sink_has_its_room_in_the_cabinet() {
+        for fronts in [Fronts::default(), Fronts::Open] {
+            let mut model = base_model();
+            model.cabinets.truncate(1);
+            let c = &mut model.cabinets[0];
+            (c.fronts, c.width, c.depth, c.height, c.position, c.rotation) = (fronts, 0.9, 0.6, 0.87, Vec2::new(2.0, 1.0), 180.0);
+            let solid = |m: &ArchModel, x: f64, y: f64, z: f64| {
+                let body = cabinet_meshes(m, &m.cabinets[0]).into_iter().find(|m| m.material == "cabinet-box").unwrap();
+                crate::probe::probe(&crate::Scene3d { meshes: vec![body], ..Default::default() }, Vec3::new(x, y, z)).is_some()
+            };
+            // Under the counter, in the top panel or the solid body.
+            assert!(solid(&model, 2.013, 0.707, 0.86), "{fronts:?}");
+            model.furnishings.push(Furnishing {
+                host: FurnishingHost::Cabinet { cabinet: ArchId(0) },
+                at: [2.0, 0.7],
+                elevation: 0.7,
+                size: [0.7, 0.45, 0.22],
+                cutout: Some([0.66, 0.41]),
+                ..Default::default()
+            });
+            for z in [0.72, 0.8, 0.861] {
+                assert!(!solid(&model, 2.013, 0.707, z), "{fronts:?}: the bowl is free at {z}");
+            }
+            assert!(solid(&model, 2.443, 0.707, 0.861), "{fronts:?}: beside the bowl");
+            if fronts != Fronts::Open {
+                assert!(solid(&model, 2.013, 0.707, 0.5), "under the bowl");
+            }
+            // A hob wider than the cabinet leaves it its sides.
+            model.furnishings[0].cutout = Some([3.0, 3.0]);
+            assert!(!solid(&model, 2.013, 0.707, 0.861) && solid(&model, 2.445, 0.707, 0.861), "{fronts:?}");
+        }
+    }
 
     fn base_model() -> ArchModel {
         let mut model = ArchModel::default();

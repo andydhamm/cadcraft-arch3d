@@ -1255,6 +1255,27 @@ mod tests {
         }
     }
 
+    /// A rug or a picture without a thickness lies on the floor and hangs on the wall.
+    #[test]
+    fn a_flat_model_is_placed_and_a_line_is_refused_by_name() {
+        let dir = TempDir::new("library-flat");
+        let root = dir.join("models");
+        std::fs::create_dir_all(&root).unwrap();
+        for (name, size) in [("rug", [2.0, 1.4, 0.0]), ("line", [2.0, 0.0, 0.0])] {
+            std::fs::write(root.join(format!("{name}.glb")), crate::library::testing::glb(size)).unwrap();
+        }
+        let mut s = session(&dir.join("user-dir"));
+        run(&mut s, "library.local", json!({"path": root.to_string_lossy(), "licence": "CC0-1.0"}));
+        let r = run(&mut s, "library.place", json!({"item": "local:rug", "at": [1, 1]}));
+        let [w, d, h] = [0, 1, 2].map(|i| r["size"][i].as_f64().unwrap());
+        assert!((w - 2.0).abs() < 1e-6 && (d - 1.4).abs() < 1e-6 && h > 0.0 && h < 0.01, "{r}");
+        let scene = cadcraft_arch3d::Scene3d::build(&s.doc().unwrap().arch);
+        let rug = scene.meshes.iter().find(|m| m.material.starts_with("sym:")).unwrap().bounds();
+        assert!(rug.min[2] > 0.0 && f64::from(rug.max[2]) <= h + 1e-6, "above the floor: {rug:?}");
+        let e = s.execute("library.place", &json!({"item": "local:line", "at": [1, 1]})).unwrap_err().to_string();
+        assert!(e.contains("local:line") && e.contains("no depth and no height"), "{e}");
+    }
+
     /// A folder's models are read once: not again for a new material, a second look at the folder or
     /// the next start of the program, but at once after a file has changed.
     #[test]
