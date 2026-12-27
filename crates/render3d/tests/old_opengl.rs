@@ -1,6 +1,9 @@
 //! Every style on OpenGL 3.3, which lacks what WebGL2 lacks: render targets that blend each in its own way.
 //! The other tests hold a device to WebGL2's limits, but a native device still has the rest.
 
+use std::sync::Arc;
+
+use cadcraft_arch3d::copies::{CopyOf, Place, Placed};
 use cadcraft_geom::Vec2;
 use cadcraft_render3d::faults::Watch;
 use cadcraft_render3d::lens::LensOptions;
@@ -27,6 +30,19 @@ fn block(material: &str, id: u32, lo: [f64; 3], hi: [f64; 3]) -> Mesh {
     m
 }
 
+/// A lawn of 3 m by 2 m before the wall: blades of 6 cm in rows, 2 cm apart.
+fn lawn() -> Mesh {
+    let mut m = Mesh::new("plant-crown", ArchId(4));
+    for k in 0..15_000u32 {
+        let (x, y) = (-1.5 + 0.02 * (k % 150) as f32, -3.0 + 0.02 * (k / 150) as f32);
+        m.positions.extend([[x, y, 0.0], [x + 0.008, y, 0.0], [x + 0.004, y + 0.02, 0.06]]);
+        m.normals.extend([[0.0, -1.0, 0.0]; 3]);
+        m.indices.extend([3 * k, 3 * k + 1, 3 * k + 2]);
+    }
+    m.copy_of = Some(CopyOf::new(Arc::new(Placed::new("lawn", Place::IDENTITY).in_category("Plants")), 0));
+    m
+}
+
 /// A device on OpenGL without independent blending, with WebGL2's limits; `None` where there is none.
 fn old_device() -> Option<(wgpu::Device, wgpu::Queue)> {
     let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
@@ -49,6 +65,7 @@ fn draw_every_style() {
         block("floor-wood", 1, [-4.0, -4.0, -0.1], [4.0, 4.0, 0.0]),
         block("wall", 2, [-2.0, 1.0, 0.0], [2.0, 1.2, 2.4]),
         block("window-glass", 3, [-1.0, -1.0, 0.0], [1.0, -0.95, 2.0]),
+        lawn(),
     ];
     let scene = Scene3d { meshes, bounds: Bounds3::new([-4.0, -4.0, -0.1], [4.0, 4.0, 2.4]), ..Default::default() };
     let camera = Camera::Orbit(Orbit::at_origin(-70.0, 20.0, 9.0, 45.0));
