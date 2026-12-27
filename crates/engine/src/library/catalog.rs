@@ -184,7 +184,7 @@ pub fn default_folder(category: &str, symbol_type: &str) -> String {
     folder.to_string()
 }
 
-fn content_key(bytes: &[u8]) -> (u64, usize) {
+pub(crate) fn content_key(bytes: &[u8]) -> (u64, usize) {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for b in bytes {
         hash ^= u64::from(*b);
@@ -781,6 +781,7 @@ mod native {
     };
     use crate::capped_read::read_capped;
     use crate::library::LibraryIo;
+    use crate::library::file_index::{FileFacts, FileIndex};
     use std::collections::BTreeSet;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -1005,15 +1006,27 @@ mod native {
         std::fs::write(dir.join("catalog.json"), text).map_err(|e| format!("cannot write catalog.json: {e}"))
     }
 
+    /// Read the model or the sky `path`.
+    fn read_facts(io: &LibraryIo, path: &Path) -> FileFacts {
+        let bytes = match read_item_file(path) {
+            Ok(b) => b,
+            Err(e) => return FileFacts { extents: Err(e), content: (0, 0) },
+        };
+        let sky = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("hdr"));
+        let extents = if sky { cadcraft_arch::hdr::read_hdr(&bytes).map(|_| None) } else { (io.read_glb)(&bytes).map(|m| m.extents()).map(Some) };
+        FileFacts { extents, content: content_key(&bytes) }
+    }
+
     /// The .glb and .hdr files under `root` as items of catalog `local` (see `library.local`): a
     /// sorted walk that never follows a symlink and refuses a folder of more than [`MAX_LOCAL_FILES`]
-    /// files. Each file is read; the ones that cannot be are skipped with the reason. A .hdr file is a
-    /// backdrop.
+    /// files. Each file that `known` does not hold as it is now is read; the ones that cannot be are
+    /// skipped with the reason. A .hdr file is a backdrop.
     pub fn local_items_with_options(
         io: &LibraryIo,
         root: &Path,
         licence: &str,
         opts: LocalOptions,
+        known: &mut FileIndex,
     ) -> Result<(Vec<ItemRecord>, Vec<Skipped>), String> {
         if licence.trim().is_empty() {
             return Err("empty licence refused".into());
@@ -1039,32 +1052,24 @@ mod native {
         }
         let mut seen = std::collections::BTreeMap::<(u64, usize), String>::new();
         let mut items = Vec::new();
-        for rel in files {
+        let paths: Vec<PathBuf> = files.iter().map(|rel| join_relative(root, rel)).collect();
+        let facts = known.facts(&paths, &|path| read_facts(io, path));
+        for ((rel, path), facts) in files.into_iter().zip(paths).zip(facts) {
             let parts: Vec<&str> = rel.split('/').collect();
-            let path = join_relative(root, &rel);
-            let bytes = match read_item_file(&path) {
-                Ok(b) => b,
-                Err(e) => {
-                    skipped.push(Skipped::new(rel.clone(), e));
-                    continue;
-                }
-            };
             let sky = extension(&rel) == "hdr";
-            let read = if sky { cadcraft_arch::hdr::read_hdr(&bytes).map(|_| None) } else { (io.read_glb)(&bytes).map(|m| Some(m.extents())) };
-            let extents = match read {
+            let extents = match facts.extents {
                 Ok(extents) => extents,
                 Err(e) => {
                     skipped.push(Skipped::new(rel.clone(), e));
                     continue;
                 }
             };
-            let key = content_key(&bytes);
             if opts.dedupe {
-                if let Some(first) = seen.get(&key) {
+                if let Some(first) = seen.get(&facts.content) {
                     skipped.push(Skipped::new(rel.clone(), format!("duplicate of {first}")));
                     continue;
                 }
-                seen.insert(key, rel.clone());
+                seen.insert(facts.content, rel.clone());
             }
             let file_name = parts.last().copied().unwrap_or_default();
             let stem = file_name.get(..file_name.len().saturating_sub(4)).unwrap_or(file_name).to_string();
@@ -1111,10 +1116,15 @@ mod native {
 
     /// The .glb and .hdr files under `root` as items of catalog `local` (see `library.local`): a
     /// sorted walk that never follows a symlink and refuses a folder of more than [`MAX_LOCAL_FILES`]
-    /// files. Each file is read; the ones that cannot be are skipped with the reason. A .hdr file is a
-    /// backdrop.
-    pub fn local_items(io: &LibraryIo, root: &Path, licence: &str, category: Category) -> Result<(Vec<ItemRecord>, Vec<Skipped>), String> {
-        local_items_with_options(io, root, licence, LocalOptions { category, ..Default::default() })
+    /// files. The files that cannot be read are skipped with the reason. A .hdr file is a backdrop.
+    pub fn local_items(
+        io: &LibraryIo,
+        root: &Path,
+        licence: &str,
+        category: Category,
+        known: &mut FileIndex,
+    ) -> Result<(Vec<ItemRecord>, Vec<Skipped>), String> {
+        local_items_with_options(io, root, licence, LocalOptions { category, ..Default::default() }, known)
     }
 
     fn walk(dir: &Path, rel: &mut Vec<String>, visited: &mut usize, files: &mut Vec<String>, skipped: &mut Vec<Skipped>) -> Result<(), String> {

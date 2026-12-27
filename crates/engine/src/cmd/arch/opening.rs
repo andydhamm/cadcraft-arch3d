@@ -1316,7 +1316,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .menu(&["Architecture", "Doors and Windows", "Door"])
             .alias(&["dr"])
             .params(
-                "{wall:\"w0\", offset?|point?, width?, height?, style?, mark?, operation?, leaves?, leaf?, styleNumber?, label?, \
+                "{wall:\"w0\", offset?|point?, width?, height?, sill?, style?, mark?, operation?, leaves?, leaf?, styleNumber?, label?, \
                  hinge?, swing?, recess?, casing?, fit?, level?, grille?: null|{across,down,part?: whole|top}, \
                  sillSides?|casingSides?: left|right|both|none, hardware?: null|{handle?, function?, deadbolt?, hinges?, finish?}}",
             )
@@ -1325,7 +1325,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .menu(&["Architecture", "Doors and Windows", "Window"])
             .alias(&["wn"])
             .params(
-                "{wall:\"w0\", offset?|point?, width?, height?, style?, mark?, operation?, projection?, sashes?, styleNumber?, \
+                "{wall:\"w0\", offset?|point?, width?, height?, sill?, style?, mark?, operation?, projection?, sashes?, styleNumber?, \
                  projectionDepth?, sideAngle?, label?, recess?, casing?, fit?, level?, grille?: null|{across,down,part?: whole|top}, \
                  top?: square|round|segment|ellipse|tudor|roof, topRise?, roofOffset?, sillSides?|casingSides?: left|right|both|none}",
             )
@@ -1334,7 +1334,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .menu(&["Architecture", "Doors and Windows", "Garage Door"])
             .alias(&["gd"])
             .params(
-                "{wall:\"w0\", offset?|point?, width?, height?, style?, mark?, operation?, leaves?, leaf?, styleNumber?, label?, \
+                "{wall:\"w0\", offset?|point?, width?, height?, sill?, style?, mark?, operation?, leaves?, leaf?, styleNumber?, label?, \
                  recess?, casing?, fit?, level?, grille?: null|{across,down,part?: whole|top}, \
                  sillSides?|casingSides?: left|right|both|none}",
             )
@@ -1343,7 +1343,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .menu(&["Architecture", "Doors and Windows", "Cased Opening"])
             .params(
                 "{wall:\"w0\", offset?|point?, width?, height?, sill?, style?: \"cased\", mark?, label?, recess?, casing?, fit?, level?, \
-                 casingSides?: left|right|both|none}",
+                 top?: square|round|segment|ellipse|tudor|roof, topRise?, roofOffset?, casingSides?: left|right|both|none}",
             )
             .interactive(|_| Ok(Box::new(OpeningM::new(OpeningKind::CasedOpening)))),
         CommandSpec::new("arch.opening.move", "Move Opening", run_opening_move)

@@ -18,6 +18,8 @@ pub mod builtin_devices;
 pub mod builtin_hardware;
 pub mod builtin_materials;
 pub mod catalog;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod file_index;
 pub mod molding;
 pub mod preview;
 pub mod user;
@@ -246,6 +248,22 @@ impl State {
     }
 }
 
+/// A model or a picture and where it was read.
+struct Kept<T> {
+    from: Origin,
+    value: T,
+}
+
+/// Where an item's model or picture comes from.
+#[derive(PartialEq)]
+enum Origin {
+    /// The program or the item's settings, until the catalogs are read again.
+    Settings,
+    /// A file on disk as it was.
+    #[cfg(not(target_arch = "wasm32"))]
+    File(PathBuf, file_index::FileStamp),
+}
+
 /// Every catalog's items, with tags, saved filters and the search history.
 pub struct Library {
     user_dir: Option<PathBuf>,
@@ -261,8 +279,11 @@ pub struct Library {
     user: Vec<ItemRecord>,
     /// User items added in memory ([`Library::add_user_item`]; the only store on the web).
     added: Vec<ItemRecord>,
-    symbols: BTreeMap<String, SymbolMesh>,
-    images: BTreeMap<String, ImageRgba>,
+    symbols: BTreeMap<String, Kept<SymbolMesh>>,
+    images: BTreeMap<String, Kept<ImageRgba>>,
+    /// The files of the local catalogs that need not be read again.
+    #[cfg(not(target_arch = "wasm32"))]
+    files: Option<file_index::FileIndex>,
     /// Whether the readers were installed when the catalogs were last read.
     io_seen: bool,
     /// The search history `library` pushes and Back and Forward step.
@@ -305,6 +326,8 @@ impl Library {
             added: Vec::new(),
             symbols: BTreeMap::new(),
             images: BTreeMap::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            files: None,
             io_seen: false,
             history: FilterHistory::default(),
         };
@@ -387,18 +410,38 @@ impl Library {
         Some((record, source))
     }
 
-    /// Re-read state.json and the sample, installed, local and user catalogs (the symbol and image
-    /// caches are emptied: their files may have changed).
+    /// Re-read state.json and the sample, installed, local and user catalogs. Models and pictures
+    /// whose files are as they were are kept, everything else is read again when it is asked for.
     pub fn reload(&mut self) {
         let io = library_io();
         self.io_seen = io.is_some();
         self.state = self.read_state();
         self.sample = io.map(|io| catalog::sample_items((io.sample)())).unwrap_or_default();
         self.read_dir_catalogs(io);
-        self.symbols.clear();
-        self.images.clear();
         self.rebuild();
         self.fill_material_specs();
+        self.forget_changed();
+    }
+
+    /// Drop the models and pictures read from a file that is no longer the item's, or no longer as it
+    /// was.
+    fn forget_changed(&mut self) {
+        let (mut symbols, mut images) = (std::mem::take(&mut self.symbols), std::mem::take(&mut self.images));
+        let same = |id: &str, from: &Origin| *from != Origin::Settings && self.origin(id).as_ref() == Some(from);
+        symbols.retain(|id, k| same(id, &k.from));
+        images.retain(|id, k| same(id, &k.from));
+        (self.symbols, self.images) = (symbols, images);
+    }
+
+    /// Where item `id` comes from now; `None` for a file that is gone or changed a moment ago, of
+    /// which nothing is kept.
+    fn origin(&self, id: &str) -> Option<Origin> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(path) = self.item(id).and_then(|r| self.item_path(r, &r.catalog, r.file.as_deref()).ok()) {
+            let stamp = file_index::FileStamp::settled(&path)?;
+            return Some(Origin::File(path, stamp));
+        }
+        self.item(id).map(|_| Origin::Settings)
     }
 
     /// Fill in material specs for sample/installed/user items of kind Material that lack one.
@@ -455,6 +498,8 @@ impl Library {
         self.user = catalog::user_items(&dir);
         self.locals = match io {
             Some(io) => {
+                let mut files = self.files.take().unwrap_or_else(|| file_index::FileIndex::load(&dir));
+                files.keep_under(&self.state.local.iter().map(|l| std::path::Path::new(&l.path)).collect::<Vec<_>>());
                 let mut used = BTreeSet::new();
                 for r in catalog::builtin_items()
                     .into_iter()
@@ -464,19 +509,23 @@ impl Library {
                 {
                     used.insert(r.id.clone());
                 }
-                self.state
+                let locals = self
+                    .state
                     .local
                     .iter()
                     .map(|l| {
                         let category = Category::parse(&l.category).unwrap_or(Category::Furniture);
-                        let items = catalog::local_items(io, std::path::Path::new(&l.path), &l.licence, category).map(|(items, _)| items);
+                        let items = catalog::local_items(io, std::path::Path::new(&l.path), &l.licence, category, &mut files).map(|(items, _)| items);
                         let items = items.unwrap_or_else(|e| {
                             log::warn!("library: local catalog {}: {e}", l.path);
                             Vec::new()
                         });
                         (l.path.clone(), Self::unique_local_ids(items, &mut used))
                     })
-                    .collect()
+                    .collect();
+                files.save(&dir);
+                self.files = Some(files);
+                locals
             }
             None => Vec::new(),
         };
@@ -646,17 +695,23 @@ impl Library {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn dir_file(&self, r: &ItemRecord, catalog_name: &str, file: Option<&str>) -> Result<Vec<u8>, String> {
+        catalog::read_item_file(&self.item_path(r, catalog_name, file)?)
+    }
+
+    /// Where the file `file` of `r` is.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn item_path(&self, r: &ItemRecord, catalog_name: &str, file: Option<&str>) -> Result<PathBuf, String> {
         let id = &r.id;
         if catalog_name == "local" {
-            return catalog::read_item_file(std::path::Path::new(&r.source));
+            return Ok(PathBuf::from(&r.source));
         }
         let dir = self.user_dir.as_ref().ok_or_else(|| format!("`{id}`'s catalog has no folder"))?;
         let file = file.filter(|f| catalog::safe_relative(f)).ok_or_else(|| format!("`{id}` has no file"))?;
         if let Some(name) = catalog_name.strip_prefix("installed:") {
-            return catalog::read_item_file(&catalog::join_relative(&dir.join("installed").join(name), file));
+            return Ok(catalog::join_relative(&dir.join("installed").join(name), file));
         }
         if catalog_name == "user" {
-            return catalog::read_item_file(&catalog::join_relative(&dir.join("user"), file));
+            return Ok(catalog::join_relative(&dir.join("user"), file));
         }
         Err(format!("`{id}` is in an unknown catalog"))
     }
@@ -666,14 +721,15 @@ impl Library {
         Err(format!("`{}`'s file is not available in the web build", r.id))
     }
 
-    /// The symbol mesh of item `id` (kind symbol), read once and cached by id.
+    /// The symbol mesh of item `id` (kind symbol), read once as long as its file does not change.
     pub fn symbol(&mut self, id: &str) -> Result<SymbolMesh, String> {
         if let Some(mesh) = self.hardware_symbol(id) {
             return mesh;
         }
         self.sync_io();
-        if let Some(m) = self.symbols.get(id) {
-            return Ok(m.clone());
+        let from = self.origin(id);
+        if let Some(m) = self.symbols.get(id).filter(|k| Some(&k.from) == from.as_ref()) {
+            return Ok(m.value.clone());
         }
         let r = self.item(id).ok_or_else(|| format!("no library item `{id}`"))?;
         if r.kind != ItemKind::Symbol {
@@ -685,7 +741,9 @@ impl Library {
         if mesh.triangles() > MAX_SYMBOL_TRIANGLES {
             return Err(format!("`{id}` has more than {MAX_SYMBOL_TRIANGLES} triangles"));
         }
-        self.symbols.insert(id.to_string(), mesh.clone());
+        if let Some(from) = from {
+            self.symbols.insert(id.to_string(), Kept { from, value: mesh.clone() });
+        }
         Ok(mesh)
     }
 
@@ -708,11 +766,13 @@ impl Library {
         Some(mesh.ok_or_else(|| format!("`{id}` has no hardware mesh for finish `{finish}` and this size")))
     }
 
-    /// The image of item `id` (materials at most 256 px, backdrops 1024 px), read once and cached.
+    /// The image of item `id` (materials at most 256 px, backdrops 1024 px), read once as long as its file does
+    /// not change.
     pub fn image(&mut self, id: &str) -> Result<ImageRgba, String> {
         self.sync_io();
-        if let Some(i) = self.images.get(id) {
-            return Ok(i.clone());
+        let from = self.origin(id);
+        if let Some(i) = self.images.get(id).filter(|k| Some(&k.from) == from.as_ref()) {
+            return Ok(i.value.clone());
         }
         let r = self.item(id).ok_or_else(|| format!("no library item `{id}`"))?;
         // A user copy of a material is a group whose `of` says so.
@@ -738,7 +798,9 @@ impl Library {
         if !img.is_valid() {
             return Err(format!("`{id}`'s image is not valid"));
         }
-        self.images.insert(id.to_string(), img.clone());
+        if let Some(from) = from {
+            self.images.insert(id.to_string(), Kept { from, value: img.clone() });
+        }
         Ok(img)
     }
 
@@ -871,7 +933,13 @@ impl Library {
         let root = std::fs::canonicalize(path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
         let key = root.to_str().ok_or("the folder's path is not UTF-8")?.to_string();
         let category = opts.category;
-        let (found, mut skipped) = catalog::local_items_with_options(io, &root, licence, opts.clone())?;
+        let mut files = self.files.take().unwrap_or_default();
+        let read = catalog::local_items_with_options(io, &root, licence, opts.clone(), &mut files);
+        if let Some(dir) = &self.user_dir {
+            files.save(dir);
+        }
+        self.files = Some(files);
+        let (found, skipped) = read?;
         self.locals.retain(|(p, _)| *p != key);
         let mut used = BTreeSet::new();
         for r in self.items.iter().filter(|r| r.catalog != "local") {
@@ -895,8 +963,8 @@ impl Library {
         self.write_state(st)?;
         let n = items.len();
         self.locals.push((key, items));
-        self.symbols.retain(|id, _| !id.starts_with("local:"));
         self.rebuild();
+        self.forget_changed();
         Ok((n, skipped))
     }
 
@@ -935,6 +1003,14 @@ pub(crate) mod testing {
     use super::*;
     use cadcraft_doc::arch::{SymbolPart, fnv1a64_hex};
 
+    /// How many times [`fake_glb`] has read each file's bytes.
+    static READS: std::sync::Mutex<BTreeMap<Vec<u8>, usize>> = std::sync::Mutex::new(BTreeMap::new());
+
+    /// How many times a file holding `bytes` was read.
+    pub(crate) fn reads(bytes: &[u8]) -> usize {
+        READS.lock().unwrap().get(bytes).copied().unwrap_or_default()
+    }
+
     /// Install the test readers: the real sample set, image decoder and PNG encoder, and a fake
     /// glTF reader ([`fake_glb`]).
     pub(crate) fn install_io() {
@@ -950,6 +1026,7 @@ pub(crate) mod testing {
     /// they are missing, as in the sample set's real files); anything not starting `glTF` is
     /// refused.
     pub(crate) fn fake_glb(bytes: &[u8]) -> Result<SymbolMesh, String> {
+        *READS.lock().unwrap().entry(bytes.to_vec()).or_default() += 1;
         let rest = bytes.strip_prefix(b"glTF").ok_or("not a glTF binary file (no glTF header)")?;
         let dims: Vec<f32> = std::str::from_utf8(rest).unwrap_or_default().split_whitespace().filter_map(|t| t.parse().ok()).collect();
         let [x, y, z] = match dims.as_slice() {

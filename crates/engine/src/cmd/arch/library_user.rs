@@ -427,7 +427,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .menu(&["Architecture", "Library", "User Catalog", "Add to User Catalog"])
             .enabled(always)
             .noundo()
-            .params("{objects: [\"f0\", \"cb1\"], name, insertionPoint?: [x, y]}"),
+            .params("{objects: [\"f0\", \"cb1\"], name, insertionPoint?: [x, y], kind?: \"molding\" (a closed outline)}"),
         CommandSpec::new(COPY, "Copy to User Catalog", run_copy)
             .menu(&["Architecture", "Library", "User Catalog", "Copy to User Catalog"])
             .enabled(always)

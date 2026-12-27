@@ -53,7 +53,8 @@ self-contained: it builds the house it needs and writes its outputs (DXF, PNG, P
 The command-line form is always the same:
 
 - `cargo run -q -p cadcraft-cli -- run --metric --cmd '<id> <json>' ... [--save out.dxf]` runs commands in a new
-  metric drawing, one `--cmd` per command, in order, and prints each command's JSON reply on its own line;
+  metric drawing, one `--cmd` per command, in order, and prints each command's JSON reply on its own line. A parameter
+  the command does not know is ignored: the reply's `warnings` and a line on standard error name it and the closest one;
 - `cargo run -q -p cadcraft-cli -- render IN.dxf OUT.png [options]` renders the 3D model of a saved drawing;
 - `cargo run -q -p cadcraft-cli -- convert IN.dxf OUT.glb` exports the 3D model as glTF.
 
@@ -931,7 +932,8 @@ cargo run -q -p cadcraft-cli -- run --metric \
 code. `library.install {"from": dir}` adds such a converted folder as an installed catalog (read-only; install it again
 to update it). `library.local {"path": dir, "licence", "category"?}` reads `.glb` items from a folder outside the
 repository with one licence for the whole folder, sizes from the mesh bounds and categories from folder names where it
-has them. The licence is yours to give: never commit a local catalog.
+has them. The licence is yours to give: never commit a local catalog. The folder is read once: what was learned of its
+files is kept in `local-files.json` in your library folder, and a file is read again as soon as it changes.
 
 ### A furnished house
 
@@ -1195,8 +1197,8 @@ texture) on `A-ELEV-PATT`; each cabinet run and the floor-to-ceiling height are 
 this grows the view's extent or its overall dimensions.
 
 A view note is text, a marker or a dimension attached to the view, not the model: `view.note {"view":"v6","text":
-"backsplash to ceiling","at":[u,v]}` adds one, `view.dim {"view":"v6","from":[u,v],"to":[u,v]}` adds a dimension,
-and `view.note.delete {"view":"v6","id":"n0"}` removes one. Notes live in view coordinates (u across, v up) and
+"backsplash to ceiling","at":[u,v]}` adds one, `view.dim {"view":"v6","a":[u,v],"b":[u,v]}` adds a dimension,
+and `view.note.delete {"view":"v6","note":"n0"}` removes one. Notes live in view coordinates (u across, v up) and
 survive every regeneration; a note attached to an object corner follows it, and detaches to its last position if the
 object goes. Notes change no 3D and bump no revision.
 

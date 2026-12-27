@@ -376,6 +376,7 @@ pub(crate) fn run_cmds(a: &RunArgs, io: &mut Streams) -> Result {
                 let entry_error = |source: EntryError| RunError::CommandsEntry { path: commands_path.clone(), index, source };
                 let params = fill_refs(&params, last_handle, &bindings, &mut runtime_budget).map_err(entry_error)?;
                 let r = s.execute(&id, &params)?;
+                warn_of_unknown_params(&id, &params, io);
                 let changed = if uses_active_drawing_identity(&id) { active_drawing(&s) != drawing } else { s.doc_epoch != epoch };
                 if changed {
                     last_handle = None;
@@ -485,6 +486,13 @@ fn write_results(s: &Session, a: &RunArgs, before: &[(u64, Option<View>)], io: &
     Ok(())
 }
 
+/// Say on standard error what a command ignored, where it is seen among many replies.
+fn warn_of_unknown_params(id: &str, params: &Value, io: &mut Streams) {
+    for w in cadcraft_engine::cmd::unknown_params(id, params) {
+        io.errln(format_args!("warning: {w}"));
+    }
+}
+
 /// One `--cmd` step, begun at `epoch` with `drawing` active: whether it made another drawing
 /// current, so that what was remembered of the one before is stale. A failing step leaves
 /// `last_handle` as it was.
@@ -498,6 +506,7 @@ fn cmd_step(
 ) -> Result<bool> {
     let params = fill_last(params, *last_handle).map_err(|source| RunError::CmdLast { id: id.to_string(), source })?;
     let r = s.execute(id, &params)?;
+    warn_of_unknown_params(id, &params, io);
     let changed = if uses_active_drawing_identity(id) { active_drawing(s) != drawing } else { s.doc_epoch != epoch };
     if changed {
         *last_handle = None;

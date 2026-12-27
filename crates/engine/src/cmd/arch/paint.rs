@@ -1187,9 +1187,9 @@ mod tests {
         run(&mut s, "window", json!({"wall": "w0", "offset": 2.0, "width": 1.0}));
         run(&mut s, "opening.frame", json!({"style": "metal"}));
         let pick = |s: &mut Session| run(s, "paint.pick", json!({"target": "opening/o0/frame"}))["material"].clone();
-        assert_eq!(pick(&mut s), json!("#1c1d1f"));
+        assert_eq!(pick(&mut s), json!("colour:#1c1d1f"));
         paint(&mut s, "#c04020", "opening/o0/frame", "component");
-        assert_eq!(pick(&mut s), json!("#c04020"));
+        assert_eq!(pick(&mut s), json!("colour:#c04020"));
         assert!(parts_of(&s, 0).contains(&"paint:opening/o0/frame".to_string()));
         paint(&mut s, "#1c1d1f", "opening/o0/frame", "component");
         assert!(s.doc().unwrap().arch.paints.is_empty(), "back to its own material leaves no entry");

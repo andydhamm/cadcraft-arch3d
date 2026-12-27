@@ -1255,6 +1255,60 @@ mod tests {
         }
     }
 
+    /// A folder's models are read once: not again for a new material, a second look at the folder or
+    /// the next start of the program, but at once after a file has changed.
+    #[test]
+    fn a_local_folder_is_read_once_until_a_file_changes() {
+        use crate::library::testing::{glb, reads};
+        let dir = TempDir::new("library-local-once");
+        let (user, root) = (dir.join("user-dir"), dir.join("models"));
+        std::fs::create_dir_all(&root).unwrap();
+        let (a, b, bad) = (glb([0.501, 0.4, 0.9]), glb([0.502, 0.4, 0.9]), b"no model of ours".to_vec());
+        for (name, bytes) in [("a.glb", &a), ("b.glb", &b), ("bad.glb", &bad)] {
+            std::fs::write(root.join(name), bytes).unwrap();
+        }
+        let settle = || std::thread::sleep(std::time::Duration::from_millis(40));
+        settle();
+        let mut s = session(&user);
+        let local = json!({"path": root.to_string_lossy(), "licence": "CC0-1.0"});
+        let r = run(&mut s, "library.local", local.clone());
+        assert_eq!((r["items"].as_u64(), r["skipped"].as_array().map(Vec::len)), (Some(2), Some(1)), "{r}");
+        for name in ["One", "Two"] {
+            run(&mut s, "material.new", json!({"name": name, "colour": "#112233"}));
+        }
+        assert_eq!(run(&mut s, "library.local", local.clone()), r, "a file that cannot be read is still named");
+        assert_eq!((reads(&a), reads(&b), reads(&bad)), (1, 1, 1));
+        // The model itself is read when it is placed, and stays read when the catalogs are read again.
+        run(&mut s, "library.place", json!({"item": "local:a", "at": [0, 0]}));
+        run(&mut s, "material.new", json!({"name": "Three", "colour": "#112233"}));
+        run(&mut s, "library.place", json!({"item": "local:a", "at": [2, 0]}));
+        assert_eq!((reads(&a), reads(&b)), (2, 1));
+        // Another start of the program.
+        let next = session(&user);
+        assert_eq!(next.library.item("local:b").and_then(|i| i.size), Some([0.502, 0.4, 0.9].map(|v: f32| f64::from(v / 2.0) * 2.0)));
+        assert_eq!((reads(&a), reads(&b), reads(&bad)), (2, 1, 1));
+        // A file of the same length with its old time put back is still another file.
+        let changed = glb([0.777, 0.4, 0.9]);
+        let time = std::fs::metadata(root.join("a.glb")).unwrap().modified().unwrap();
+        std::fs::write(root.join("a.glb"), &changed).unwrap();
+        #[cfg(unix)]
+        std::fs::File::options().write(true).open(root.join("a.glb")).unwrap().set_modified(time).unwrap();
+        #[cfg(not(unix))]
+        let _ = time;
+        run(&mut s, "library.place", json!({"item": "local:a", "at": [4, 0]}));
+        let placed = |s: &Session| s.doc().unwrap().arch.furnishings.last().unwrap().symbol.clone();
+        assert_eq!(placed(&s), cadcraft_doc::arch::fnv1a64_hex(&changed), "placed as it is now");
+        run(&mut s, "material.new", json!({"name": "Four", "colour": "#112233"}));
+        let width = s.library.item("local:a").and_then(|i| i.size).unwrap()[0];
+        assert!((width - 0.777).abs() < 1e-6, "{width}");
+        assert_eq!((reads(&a), reads(&b)), (2, 1));
+        // A removed file is gone, and an index of nonsense is no index.
+        std::fs::remove_file(root.join("b.glb")).unwrap();
+        std::fs::write(user.join("local-files.json"), b"{\"made_by\": 7").unwrap();
+        let last = session(&user);
+        assert!(last.library.item("local:b").is_none() && last.library.item("local:a").is_some());
+    }
+
     #[test]
     fn local_takes_skies_and_names_what_it_leaves_in_a_folder_of_backdrops() {
         let dir = TempDir::new("library-local-skies");
