@@ -274,7 +274,8 @@ fn render_path(
     size: (u32, u32),
 ) -> Result<(Vec<u8>, FinalInfo), cadcraft_render3d::Render3dError> {
     let p = a.path_params();
-    let opts = PathOptions { spp: p.spp, bounces: p.bounces, seed: p.seed, denoise: p.denoise, rt: p.rt, ..PathOptions::default() };
+    let fallback_style = (a.style, a.inks.unwrap_or_default());
+    let opts = PathOptions { spp: p.spp, bounces: p.bounces, seed: p.seed, denoise: p.denoise, rt: p.rt, fallback_style, ..PathOptions::default() };
     let compute = request_compute(a.adapter, p.rt)?;
     let mut opened = compute.as_ref().map(|c| cache::open(c, cache::cache_dir().as_deref()));
     let cache_ref = opened.as_ref().and_then(|(c, _)| c.as_ref());

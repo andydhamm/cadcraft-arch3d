@@ -7,6 +7,7 @@ use crate::light::Light;
 use crate::lit_frame::Lighting;
 use crate::offscreen::{Offscreen, RenderOptions, Style};
 use crate::types::{ArchId, Bounds3, Mesh, Scene3d};
+use cadcraft_arch3d::lens;
 use cadcraft_geom::{Vec2, Vec3};
 
 const SIZE: (u32, u32) = (240, 160);
@@ -49,11 +50,14 @@ fn renderer() -> Option<Offscreen> {
 }
 
 fn drawn(off: &mut Offscreen, scene: &Scene3d, key: u64, lighting: &Lighting, opts: &RenderOptions) -> Vec<u8> {
-    let camera = front();
+    drawn_from(off, scene, key, &front(), lighting, opts)
+}
+
+fn drawn_from(off: &mut Offscreen, scene: &Scene3d, key: u64, camera: &Camera, lighting: &Lighting, opts: &RenderOptions) -> Vec<u8> {
     let eye = camera.eye();
     let frame = off.lit_frame(scene, key, [eye.x, eye.y, eye.z], lighting, opts.ground);
     let light = lighting.sun.unwrap_or(Light::DEFAULT);
-    off.render_with(scene, key, &camera, &light, &RenderOptions { lit: frame.as_ref(), ..*opts });
+    off.render_with(scene, key, camera, &light, &RenderOptions { lit: frame.as_ref(), ..*opts });
     off.read_rgba().unwrap()
 }
 
@@ -284,6 +288,164 @@ fn a_shifted_lens_shifts_a_drawing() {
     assert!((200..SIZE.0 * SIZE.1 / 8).contains(&inked), "{inked} pixels of ink: no floor full of false lines");
 }
 
+/// The box and the side of it (its axis) seen in the middle of each pixel through `lens`; `None` for a pixel
+/// within `margin` pixels of another side or the sky.
+fn sides(boxes: &[Block], camera: &Camera, lens: &LensOptions, margin: i32) -> Vec<Option<(usize, usize)>> {
+    let view = crate::warp::lens_view(lens);
+    let (right, up, forward) = lens::camera_basis(camera);
+    let tan_v = (camera.fov_deg().to_radians() / 2.0).tan();
+    let tan_h = tan_v * f64::from(SIZE.0) / f64::from(SIZE.1);
+    let eye = camera.eye();
+    let eye = [eye.x, eye.y, eye.z];
+    let hit = |x: i32, y: i32| {
+        let n = [(f64::from(x) + 0.5) / f64::from(SIZE.0) * 2.0 - 1.0, 1.0 - (f64::from(y) + 0.5) / f64::from(SIZE.1) * 2.0];
+        let d = lens::frame_to_dir(&view, tan_h, tan_v, n);
+        let dir = [0, 1, 2].map(|k| right[k] * d[0] + up[k] * d[1] + forward[k] * d[2]);
+        let enters = boxes.iter().enumerate().filter_map(|(i, (_, _, lo, hi))| {
+            let at = |k: usize, v: f64| (v - eye[k]) / dir[k];
+            let spans = [0, 1, 2].map(|k| (at(k, lo[k]).min(at(k, hi[k])), at(k, lo[k]).max(at(k, hi[k]))));
+            let axis = (0..3).max_by(|a, b| spans[*a].0.total_cmp(&spans[*b].0))?;
+            let leaves = spans.iter().map(|s| s.1).fold(f64::INFINITY, f64::min);
+            (spans[axis].0 > 0.0 && spans[axis].0 < leaves).then_some((spans[axis].0, (i, axis)))
+        });
+        enters.min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, side)| side)
+    };
+    let (w, h) = (SIZE.0 as i32, SIZE.1 as i32);
+    // Kept where all around is the same, first along the rows, then along the columns.
+    let around = |seen: &[Option<(usize, usize)>], way: [i32; 2]| {
+        let of = |x: i32, y: i32| seen[(y.clamp(0, h - 1) * w + x.clamp(0, w - 1)) as usize];
+        let kept = |x: i32, y: i32| of(x, y).filter(|s| (-margin..=margin).all(|k| of(x + k * way[0], y + k * way[1]) == Some(*s)));
+        (0..w * h).map(|i| kept(i % w, i / w)).collect::<Vec<_>>()
+    };
+    let seen: Vec<_> = (0..w * h).map(|i| hit(i % w, i / w)).collect();
+    around(&around(&seen, [1, 0]), [0, 1])
+}
+
+/// Lenses that bend or shift the picture, each with a camera: in a room and before a house.
+fn bent_views() -> Vec<(Camera, LensOptions)> {
+    let inside = Camera::Full(FullCamera::new(Vec3::new(0.6, 0.6, 1.6), Vec3::new(3.9, 5.0, 1.2), 85.0));
+    let outside = Camera::Full(FullCamera::new(Vec3::new(-4.0, -5.0, 5.5), Vec3::new(3.0, 3.0, 1.5), 70.0));
+    let panini = |compression| LensOptions { panini: true, compression, ..Default::default() };
+    let shift = |shift| LensOptions { shift, ..Default::default() };
+    let lenses = [panini(0.2), panini(0.7), panini(1.0), LensOptions { shift: 0.1, ..panini(0.7) }, shift(0.137), shift(-0.21)];
+    [inside, outside].into_iter().flat_map(|c| lenses.map(|l| (c, l))).collect()
+}
+
+/// A box: its material, its object and two of its corners.
+type Block = (&'static str, u32, [f64; 3], [f64; 3]);
+
+/// A room of 6.4 x 5.4 m under a flat ceiling, whose other side is the roof, on a wide floor.
+const HALL: [Block; 6] = [
+    ("floor-wood", 1, [-20.0, -20.0, -0.1], [20.0, 20.0, 0.0]),
+    ("ceiling", 2, [-0.2, -0.2, 2.7], [6.6, 5.6, 2.9]),
+    ("wall", 3, [-0.2, -0.2, 0.0], [6.6, 0.0, 2.7]),
+    ("wall", 4, [-0.2, 5.4, 0.0], [6.6, 5.6, 2.7]),
+    ("wall", 5, [-0.2, 0.0, 0.0], [0.0, 5.4, 2.7]),
+    ("wall", 6, [6.4, 0.0, 0.0], [6.6, 5.4, 2.7]),
+];
+
+/// A flat face is bare paper in a line drawing and one tone in the vector style, whatever the lens.
+#[test]
+fn a_bent_picture_draws_no_lines_on_flat_faces() {
+    let Some(mut off) = renderer() else { return };
+    let meshes = HALL.iter().map(|(material, id, lo, hi)| block(material, *id, *lo, *hi)).collect();
+    let scene = Scene3d { meshes, bounds: Bounds3::new([-20.0, -20.0, -0.1], [20.0, 20.0, 2.9]), ..Default::default() };
+    for (camera, lens) in bent_views() {
+        let lighting = Lighting { lens, sun_shadow: false, ..sunny() };
+        let faces = sides(&HALL, &camera, &lens, 5);
+        let flat = faces.iter().filter(|f| f.is_some()).count();
+        assert!(flat > faces.len() / 4, "{lens:?}: {flat} pixels lie on a face");
+        let line = drawn_from(&mut off, &scene, 1, &camera, &lighting, &in_style(Style::LineDrawing));
+        let inked = colours(&line).zip(&faces).filter(|(c, f)| f.is_some() && c[0] < 250).count();
+        // A hand draws a little past a corner.
+        assert!(inked * 200 < flat, "{lens:?}: {inked} of {flat} pixels on flat faces are inked");
+        let vector = drawn_from(&mut off, &scene, 1, &camera, &lighting, &in_style(Style::Vector));
+        let mut tones: std::collections::BTreeMap<_, std::collections::BTreeMap<[u8; 3], usize>> = Default::default();
+        for (c, f) in colours(&vector).zip(&faces) {
+            if let Some(f) = f {
+                *tones.entry(*f).or_default().entry(c).or_default() += 1;
+            }
+        }
+        for (face, tones) in tones {
+            let (all, most) = (tones.values().sum::<usize>(), tones.values().max().copied().unwrap_or(0));
+            assert!((all - most) * 100 <= all, "{lens:?}: {} of {all} pixels of {face:?} are of another tone", all - most);
+        }
+    }
+}
+
+/// The row where the ground begins in column `x`: where the colour changes most from one row to the next.
+fn horizon(px: &[u8], x: u32) -> u32 {
+    let step = |y: u32| at(px, x, y).iter().zip(at(px, x, y - 1)).map(|(a, b)| u32::from(a.abs_diff(b))).sum::<u32>();
+    (1..SIZE.1).max_by_key(|y| (step(*y), std::cmp::Reverse(*y))).unwrap_or(0)
+}
+
+/// The flat ground of the vector style begins where that of the shaded picture does.
+#[test]
+fn the_flat_horizon_follows_the_lens() {
+    let Some(mut off) = renderer() else { return };
+    // Far to the side, so that the scene has something and the columns looked at have not.
+    let scene = Scene3d { meshes: vec![block("wall", 1, [-0.2, 3.0, 0.0], [0.2, 3.4, 0.4])], ..yard(vec![]) };
+    let looking = |down: f64| Camera::Full(FullCamera::new(Vec3::new(0.0, -7.0, 1.7), Vec3::new(0.0, 3.0, 1.7 - down), 45.0));
+    let shift = |shift| LensOptions { shift, ..Default::default() };
+    let panini = LensOptions { panini: true, compression: 0.7, ..Default::default() };
+    for lens in [shift(0.0), shift(0.25), shift(-0.25), panini, LensOptions { shift: 0.2, ..panini }] {
+        for (i, camera) in [looking(0.0), looking(1.0), looking(-1.2)].iter().enumerate() {
+            let lighting = Lighting { lens, ..sunny() };
+            let picture = |off: &mut Offscreen, style| {
+                drawn_from(off, &scene, 1, camera, &lighting, &RenderOptions { sky_and_ground: true, ..in_style(style) })
+            };
+            let (vector, shaded) = (picture(&mut off, Style::Vector), picture(&mut off, Style::Shaded));
+            for x in [4, 60, 180, 235] {
+                let (is, wanted) = (horizon(&vector, x), horizon(&shaded, x));
+                assert!(is.abs_diff(wanted) <= 1, "{lens:?}, camera {i}, column {x}: the ground begins at {is}, not at {wanted}");
+            }
+        }
+    }
+}
+
+/// A space over a rectangle, from the ground to `top`.
+fn space(room: u32, r: [f64; 4], top: f64) -> cadcraft_arch3d::spaces::Space {
+    let ring = [(0, 1), (2, 1), (2, 3), (0, 3)].map(|(x, y)| Vec2::new(r[x], r[y]));
+    cadcraft_arch3d::spaces::Space::new(ArchId(room), &[&ring], -0.3, [0.0, 0.0, top]).unwrap()
+}
+
+/// Through both sashes of a slider, one deeper in the wall than the other, the same shows.
+#[test]
+fn the_panes_of_a_window_are_alike_from_the_room() {
+    let Some(mut off) = renderer() else { return };
+    let mut scene = yard(vec![]);
+    scene.meshes = vec![
+        block("floor-wood", 1, [-60.0, -60.0, -0.1], [60.0, 60.0, 0.0]),
+        // A ceiling over the room on this side of the window, which is all of the scene that is seen of it.
+        block("ceiling", 7, [-3.0, -4.0, 2.7], [3.0, 0.0, 2.8]),
+        block("window-glass", 8, [-1.5, 0.04, 0.0], [0.0, 0.045, 2.6]),
+        block("window-glass", 8, [0.0, 0.17, 0.0], [1.5, 0.175, 2.6]),
+    ];
+    scene.spaces = vec![space(7, [-3.0, -4.0, 3.0, 0.0], 2.85)];
+    let from = |y: f64| Camera::Full(FullCamera::new(Vec3::new(0.0, y, 1.6), Vec3::new(0.0, 0.1, 0.9), 45.0));
+    for (y, name) in [(-3.0, "the room"), (3.2, "the street")] {
+        let px = drawn_from(&mut off, &scene, 1, &from(y), &Lighting { sun_shadow: false, ..sunny() }, &in_style(Style::Vector));
+        let (left, right) = (at(&px, 80, 120), at(&px, 160, 120));
+        assert_eq!(left, right, "seen from {name}");
+    }
+}
+
+/// The upper side of a ceiling with no roof over it is outdoors, all of it.
+#[test]
+fn the_top_of_a_bare_ceiling_is_one_tone_at_night() {
+    let Some(mut off) = renderer() else { return };
+    let top = 2.4384;
+    let mut scene = Scene3d { meshes: vec![block("ceiling", 7, [0.0, 0.0, top - 0.0127], [6.4, 5.4, top])], ..yard(vec![]) };
+    scene.spaces = vec![space(7, [0.0, 0.0, 6.4, 5.4], top + 0.05)];
+    let camera = Camera::Full(FullCamera::new(Vec3::new(3.0, 2.0, 14.0), Vec3::new(3.3, 2.7, 0.0), 45.0));
+    let night = Lighting { sun: None, ..Default::default() };
+    let px = drawn_from(&mut off, &scene, 1, &camera, &night, &in_style(Style::Vector));
+    let tones: std::collections::BTreeSet<_> = (90..150).flat_map(|x| (50..110).map(move |y| (x, y))).map(|(x, y)| at(&px, x, y)).collect();
+    assert_eq!(tones.len(), 1, "{tones:?}");
+    let [r, _, b] = tones.first().copied().unwrap_or_default();
+    assert!(b > r, "it lies in the blue of the night, not in the light of the room: {tones:?}");
+}
+
 #[test]
 fn a_raster_final_can_be_a_drawing() {
     let Some(mut off) = renderer() else { return };
@@ -299,6 +461,21 @@ fn a_raster_final_can_be_a_drawing() {
     assert!(colours(&line).all(|c| between(c, [0x20, 0x24, 0x2e], [255; 3]).0 <= 2.0));
     assert!(colours(&line).any(|c| c[0] < 120));
     assert!(still(Style::Watercolor) != shaded && still(Style::Vector) != shaded && still(Style::Duotone) != shaded);
+}
+
+/// Without compute shaders a path-traced still is a raster one, and that one has the style of the view.
+#[test]
+fn a_path_final_without_compute_keeps_the_drawing_style() {
+    let Some(mut off) = renderer() else { return };
+    let scene = yard(vec![]);
+    let inks = Inks::new([120, 10, 30], [250, 240, 90]);
+    for style in [Style::Watercolor, Style::Duotone, Style::Technical] {
+        let start = crate::FinalRender::start(&mut off, &scene, 1, &front(), &sunny(), false, SIZE).in_style(style, inks);
+        let raster = crate::finish_raster(&mut off, start).unwrap();
+        let opts = crate::pathtrace::PathOptions { fallback_style: (style, inks), ..Default::default() };
+        let path = crate::final_render::render_final_with(&mut off, None, &scene, 1, &front(), &sunny(), false, SIZE, true, &opts, None).unwrap();
+        assert!(path.0 == raster && path.2.is_some(), "{style:?}");
+    }
 }
 
 #[test]

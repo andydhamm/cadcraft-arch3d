@@ -124,7 +124,13 @@ static SHADERS: &[PipelineShader] = &[
     PipelineShader { label: "backdrop", source: backdrop_source, vertex: &["vs"], fragment: &["fs"], compute: &[] },
     PipelineShader { label: "line", source: line_source, vertex: &["vs"], fragment: &["fs"], compute: &[] },
     PipelineShader { label: "warp", source: warp_source, vertex: &["vs_main"], fragment: &["fs_main"], compute: &[] },
-    PipelineShader { label: "drawing-geometry", source: drawing_geometry_source, vertex: &["vs"], fragment: &["fs_geometry"], compute: &[] },
+    PipelineShader {
+        label: "drawing-geometry",
+        source: drawing_geometry_source,
+        vertex: &["vs"],
+        fragment: &["fs_geometry", "fs_glass"],
+        compute: &[],
+    },
     PipelineShader {
         label: "drawing",
         source: drawing_source,
