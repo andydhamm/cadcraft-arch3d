@@ -222,6 +222,45 @@ fn bsdf_sample_glass(m: Material, n: vec3<f32>, wo: vec3<f32>, u: f32) -> BsdfSa
     return s;
 }
 
+// A window pane (MAT_PANE: a slab with parallel faces), whose two faces with all the reflections between them
+// do as one what they do on average in bsdf_sample_glass: where the ray enters, it is mirrored with the
+// probability of the whole pane, or `least` if that is more, and else goes straight through both faces.
+fn bsdf_sample_pane(m: Material, n: vec3<f32>, wo: vec3<f32>, u: f32, least: f32) -> BsdfSample {
+    let ior = bsdf_glass_ior(m);
+    let cosi = dot(n, wo);
+    var s: BsdfSample;
+    s.pdf = 1.0;
+    s.specular = 1u;
+    if (cosi <= 0.0) {
+        let sin2t = ior * ior * max(0.0, 1.0 - cosi * cosi);
+        if (sin2t >= 1.0) {
+            return bsdf_sample_glass(m, n, wo, u);
+        }
+        let cost = sqrt(1.0 - sin2t);
+        s.dir = normalize((cost + ior * cosi) * n - ior * wo);
+        s.weight = glass_face(m, cost);
+        return s;
+    }
+    let mirrored = pane_mirrors(m, cosi);
+    let p = clamp(bsdf_luma(mirrored), least, 1.0);
+    if (u < p) {
+        s.dir = normalize(2.0 * cosi * n - wo);
+        s.weight = mirrored / p;
+        return s;
+    }
+    let eta = 1.0 / ior;
+    let cost = sqrt(max(0.0, 1.0 - eta * eta * (1.0 - cosi * cosi)));
+    s.dir = normalize((eta * cosi - cost) * n - eta * wo);
+    s.weight = glass_face(m, cosi) / (1.0 - p);
+    return s;
+}
+
+// The share of the light arriving at cosine c that a pane mirrors with both faces.
+fn pane_mirrors(m: Material, c: f32) -> vec3<f32> {
+    let f = trans_fresnel(clamp(c, 0.0, 1.0), bsdf_glass_ior(m));
+    return vec3<f32>(f) + m.albedo * m.albedo * (f * (1.0 - f) / (1.0 + f));
+}
+
 // Sample an incoming direction at a surface with unit shading normal n (facing wo), the unit
 // direction toward the viewer wo, and three uniform numbers u.
 fn bsdf_sample(m: Material, n: vec3<f32>, wo: vec3<f32>, u: vec3<f32>) -> BsdfSample {

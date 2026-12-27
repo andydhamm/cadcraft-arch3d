@@ -59,6 +59,8 @@ pub const MAT_GLOW: u32 = 256;
 pub const MAT_LAMP: u32 = 512;
 /// [`MAT_TRANS`] of a model or a transparent material, which needs no [`PHOTO_MATERIALS`].
 pub const MAT_FROSTED: u32 = 1024;
+/// The [`MAT_GLASS`] of a window or door: a slab whose faces are parallel.
+pub const MAT_PANE: u32 = 2048;
 
 /// `GpuFrame::photo[0]` flags [p22]: which photographic features the kernel runs.
 pub const PHOTO_PANINI: u32 = 1;
@@ -449,6 +451,12 @@ fn lens_emission(scene: &Scene3d) -> BTreeMap<u32, [f32; 3]> {
     emission
 }
 
+/// Whether `material` is the glass of an opening.
+fn is_glazing(material: &str) -> bool {
+    let name = material.to_ascii_lowercase();
+    name.starts_with("window-") || name.starts_with("door-")
+}
+
 fn is_lit_lens(material: &str) -> bool {
     material.eq_ignore_ascii_case("light-lens-lit")
 }
@@ -665,6 +673,9 @@ fn build(
     let mut by_name: BTreeMap<&str, GpuMaterial> = BTreeMap::new();
     let mut materials: Vec<GpuMaterial> =
         scene.meshes.iter().map(|m| *by_name.entry(m.material.as_str()).or_insert_with(|| material_for_scene(scene, &m.material))).collect();
+    for (m, _) in materials.iter_mut().zip(&scene.meshes).filter(|(m, mesh)| m.flags & MAT_GLASS != 0 && is_glazing(&mesh.material)) {
+        m.flags |= MAT_PANE;
+    }
     let lenses = lens_emission(scene);
     for (m, mesh) in materials.iter_mut().zip(&scene.meshes).filter(|(_, mesh)| is_lit_lens(&mesh.material)) {
         m.emission = lenses.get(&mesh.object.0).copied().unwrap_or(m.emission);

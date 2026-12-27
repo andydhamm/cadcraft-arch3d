@@ -44,6 +44,9 @@ const MAT_LAMP: u32 = 512u;
 // MAT_TRANS of a model or a transparent material, which needs no PHOTO_MATERIALS.
 const MAT_FROSTED: u32 = 1024u;
 
+// The glass of a window or door: a slab whose faces are parallel (bsdf.wgsl `bsdf_sample_pane`).
+const MAT_PANE: u32 = 2048u;
+
 // Set for a scene with glowing surfaces or shut lamps (shaders.rs `Extras`): any other does without the steps.
 override HAS_LAMPS: bool = false;
 

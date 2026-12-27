@@ -325,6 +325,14 @@ fn leaves_at(o: vec3<f32>, d: vec3<f32>) -> f32 {
     return nearest;
 }
 
+// The least share of the samples of a pixel that show what a window pane mirrors. Outdoors that is often far
+// brighter than the room behind, and the few samples the pane's own share gives it leave it grainy.
+const PANE_LEAST: f32 = 0.35;
+
+// What decides on a pixel's first pane whether a sample is mirrored: spread evenly over a pixel's samples, so
+// that as many are as should be.
+var<private> pt_split: f32;
+
 // Whether a path looks through the glass it starts at: not yet, it does, or it has or need not.
 const LOOK_NOT: u32 = 0u;
 const LOOK_ON: u32 = 1u;
@@ -385,6 +393,8 @@ fn path_radiance(o_in: vec3<f32>, d_in: vec3<f32>, start_depth: u32, mode_in: u3
     var behind = 0.0;
     var passed = 0u;
     var mirrored = false;
+    // For the guides: what the first pane mirrors of the next surface, 0 when that is not wanted.
+    var reflected = 0.0;
     // How far a look through the glass the path starts at has come, for the guides: straight on to the
     // first other surface, and then the path begins again. One call of `trace` serves both: with another
     // for the look the kernel is several times slower on some cards.
@@ -491,7 +501,23 @@ fn path_radiance(o_in: vec3<f32>, d_in: vec3<f32>, start_depth: u32, mode_in: u3
         if (frame.bounces == 0u && !glass) {
             break;
         }
-        let s = bsdf_sample(m, ns, -d, vec3<f32>(rand(r), rand(r), rand(r)));
+        if (reflected > 0.0 && !glass) {
+            res.albedo = res.albedo + m.albedo * reflected;
+            reflected = 0.0;
+        }
+        let u = vec3<f32>(rand(r), rand(r), rand(r));
+        var s: BsdfSample;
+        if (glass && (m.flags & MAT_PANE) != 0u) {
+            let first = depth == 0u;
+            s = bsdf_sample_pane(m, ns, -d, select(u.x, pt_split, first), select(0.0, PANE_LEAST, first));
+            if (first && (frame.photo.x & PHOTO_AOV_MEAN) != 0u) {
+                // The guides show the pane as the eye does, the room behind it and what it mirrors.
+                res.albedo = res.albedo * (1.0 - bsdf_luma(pane_mirrors(m, abs(dot(ns, d)))));
+                reflected = select(0.0, bsdf_luma(s.weight), dot(s.dir, ns) * dot(d, ns) < 0.0);
+            }
+        } else {
+            s = bsdf_sample(m, ns, -d, u);
+        }
         if (!(s.pdf > 0.0) || !(light_luminance(s.weight) > 0.0)) {
             break;
         }
@@ -582,6 +608,8 @@ fn trace_main(@builtin(global_invocation_id) at: vec3<u32>) {
     for (var k = 0u; k < frame.spp_this_pass; k = k + 1u) {
         let s = base + k;
         var r = rng_new(i, s, frame.seed);
+        // The golden ratio's steps from a place of the pixel's own.
+        pt_split = f32((pcg(i ^ frame.seed) + s * 2654435769u) >> 8u) * (1.0 / 16777216.0);
         let px = f32(id.x) + rand(&r);
         let py = f32(id.y) + rand(&r);
         let cam = camera_ray(px, py, &r);
