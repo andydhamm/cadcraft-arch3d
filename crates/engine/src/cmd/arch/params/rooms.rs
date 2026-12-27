@@ -112,6 +112,7 @@ pub(super) const TABLES: &[Table] = &[
             may("turn", "left|right", "way the stair turns at the landing"),
             may("split", "n|half", "risers before the landing"),
             may("tread", "m", "tread depth"),
+            may("risers", "n", "number of risers"),
             may("maxRiser", "m", "highest riser allowed"),
             may("minTread", "m", "shallowest tread allowed"),
             may("openRisers", "bool", "no riser boards"),

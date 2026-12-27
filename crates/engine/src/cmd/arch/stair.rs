@@ -307,13 +307,7 @@ impl SizeEdit {
             None => None,
             Some(_) => Some(point_req(cmd, p, "start").ok().filter(|at| at.is_finite()).ok_or_else(|| bad(cmd, "start must be a finite point"))?),
         };
-        let risers = match present("risers") {
-            None => None,
-            Some(v) => {
-                let whole = v.as_f64().filter(|n| n.fract() == 0.0 && (2.0..=1000.0).contains(n));
-                Some(whole.ok_or_else(|| bad(cmd, "`risers` must be a whole number from 2 to 1000"))? as usize)
-            }
-        };
+        let risers = risers_param(cmd, p)?;
         let edit = SizeEdit {
             start,
             direction: present("direction").map(|_| parse_direction(cmd, p)).transpose()?,
@@ -324,7 +318,7 @@ impl SizeEdit {
             rise: size_param(cmd, p, "rise", false)?,
         };
         if edit.risers.is_some() && edit.max_riser.is_some() {
-            return Err(bad(cmd, "give `risers` or `maxRiser`, not both"));
+            return Err(bad(cmd, NOT_BOTH));
         }
         Ok(edit)
     }
@@ -339,12 +333,7 @@ impl SizeEdit {
         // A stair made with higher risers than usual may keep them.
         let limit = self.max_riser.unwrap_or_else(|| MAX_RISER.max(st.riser_height));
         if let Some(n) = self.risers {
-            let height = st.rise / n as f64;
-            if height > limit + 1e-9 {
-                let least = (st.rise / limit - 1e-9).ceil();
-                return Err(bad(cmd, format!("{n} risers would be {height:.3} m high, over {limit:.3} m; give at least {least}")));
-            }
-            (st.risers, st.treads, st.riser_height) = (n, n - 1, height);
+            (st.risers, st.treads, st.riser_height) = (n, n - 1, riser_height(cmd, st.rise, n, limit)?);
         } else if self.max_riser.is_some() || self.rise.is_some() {
             let plan = plan_stair(st.rise, st.width, Some(st.tread_depth), limit, MIN_TREAD)
                 .ok_or_else(|| bad(cmd, "no valid stair plan for the given rise, width and tread"))?;
@@ -353,6 +342,25 @@ impl SizeEdit {
         st.landing_depth = st.width.max(st.tread_depth);
         Ok(())
     }
+}
+
+const NOT_BOTH: &str = "give `risers` or `maxRiser`, not both";
+
+/// The number of risers `p` asks for.
+fn risers_param(cmd: &str, p: &Value) -> Result<Option<usize>> {
+    let Some(v) = p.get("risers").filter(|v| !v.is_null()) else { return Ok(None) };
+    let whole = v.as_f64().filter(|n| n.fract() == 0.0 && (2.0..=1000.0).contains(n));
+    whole.map(|n| Some(n as usize)).ok_or_else(|| bad(cmd, "`risers` must be a whole number from 2 to 1000"))
+}
+
+/// How high each of `n` risers is; refused when that is over `limit`.
+fn riser_height(cmd: &str, rise: f64, n: usize, limit: f64) -> Result<f64> {
+    let height = rise / n as f64;
+    if height <= limit + 1e-9 {
+        return Ok(height);
+    }
+    let least = (rise / limit - 1e-9).ceil();
+    Err(bad(cmd, format!("{n} risers would be {height:.3} m high, over {limit:.3} m; give at least {least}")))
 }
 
 /// Refuse a stair too long to be one (a tread depth typed in the wrong unit, or past what a drawing holds).
@@ -547,11 +555,15 @@ fn run_stair(s: &mut Session, p: &Value) -> Result<Value> {
     let min_tread = size_param("stair", p, "minTread", false)?;
 
     // --- plan; no write on failure ---
-    let plan = plan_stair(rise, width, tread, max_riser.unwrap_or(MAX_RISER), min_tread.unwrap_or(MIN_TREAD));
-    let plan = match plan {
-        Some(pl) => pl,
-        None => return Err(bad("stair", "no valid stair plan for the given rise, width and tread")),
-    };
+    let mut plan = plan_stair(rise, width, tread, max_riser.unwrap_or(MAX_RISER), min_tread.unwrap_or(MIN_TREAD))
+        .ok_or_else(|| bad("stair", "no valid stair plan for the given rise, width and tread"))?;
+    if let Some(n) = risers_param("stair", p)? {
+        if max_riser.is_some() {
+            return Err(bad("stair", NOT_BOTH));
+        }
+        (plan.risers, plan.treads, plan.riser_height) = (n, n - 1, riser_height("stair", rise, n, MAX_RISER)?);
+        plan.run = plan.treads as f64 * plan.tread_depth;
+    }
 
     let mut stair = Stair {
         start,
@@ -1056,6 +1068,26 @@ mod tests {
         let open = a.rooms.iter().filter(|r| r.room_type == RoomType::OpenBelow).cloned().collect();
         let guards = a.railings.iter().filter(|r| r.host == RailingHost::Well).map(|r| r.path.clone()).collect();
         (a.stairs[0].clone(), holes, open, guards)
+    }
+
+    /// `risers` was dropped without a word: a stair of 14 came out with 16.
+    #[test]
+    fn a_stair_is_made_with_the_risers_it_is_given() {
+        let mut s = two_level_session();
+        let r = s.execute("stair", &json!({"start": [0, 0], "direction": 0, "risers": 14, "tread": 0.28})).unwrap();
+        assert_eq!(r["risers"], 14, "{r}");
+        assert!((r["riserHeight"].as_f64().unwrap() - 2.7 / 14.0).abs() < 1e-9 && (r["run"].as_f64().unwrap() - 13.0 * 0.28).abs() < 1e-9, "{r}");
+        for (p, why) in [
+            (json!({"risers": 5}), "give at least 14"),
+            (json!({"risers": 14.5}), "whole number"),
+            (json!({"risers": 16, "maxRiser": 0.18}), "not both"),
+        ] {
+            let mut call = json!({"start": [5, 0], "direction": 0});
+            call.as_object_mut().unwrap().extend(p.as_object().unwrap().clone());
+            let e = s.execute("stair", &call).unwrap_err().to_string();
+            assert!(e.contains(why), "{p}: {e}");
+        }
+        assert_eq!(s.doc().unwrap().arch.stairs.len(), 1);
     }
 
     #[test]
