@@ -136,7 +136,7 @@ fn panels(o: &Opening, glass: &GlassRect, glass_off: f64) -> Vec<Panel> {
 
 /// How many glass panels a window has side by side.
 ///
-/// The type's `sashes` decides it and nothing else — the glass width does not — so a one-sash
+/// The type's `sashes` ([`WindowType::lights`]) decides it and nothing else — the glass width does not — so a one-sash
 /// casement stays one panel however wide its glass is, and a wide one-sash unit is not cut in two.
 /// Read through [`Opening::opening_type`], the same accessor [`builder_operation`] uses, so a window
 /// built by a command and the same window read back from a drawing split identically, and the kind
@@ -144,8 +144,9 @@ fn panels(o: &Opening, glass: &GlassRect, glass_off: f64) -> Vec<Panel> {
 /// a hung window units of two, anything else 1 to 9. A window whose style names no operation is one
 /// plain pane.
 fn panel_count(o: &Opening) -> usize {
-    let Some(WindowType { operation, sashes, .. }) = builder_type(o) else { return 1 };
-    match operation {
+    let Some(window) = builder_type(o) else { return 1 };
+    let sashes = window.lights();
+    match window.operation {
         WindowOperation::Slider => usize::from(sashes.clamp(2, 4)),
         WindowOperation::SingleHung | WindowOperation::DoubleHung => usize::from((sashes.min(9) / 2).max(1)),
         _ => usize::from(sashes.clamp(1, 9)),
@@ -458,6 +459,7 @@ mod tests {
         let count = sashes as _;
         if let Some(w) = o.window_type.as_mut() {
             w.sashes = count;
+            w.sashes_set = true;
         }
         o
     }

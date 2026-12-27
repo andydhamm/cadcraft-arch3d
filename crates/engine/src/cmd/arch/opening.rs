@@ -723,7 +723,7 @@ impl TypeChoice {
             }
             ParsedMark::Window { ty: parsed } if !door_like => {
                 self.reply_mark = Some(window_mark(&parsed));
-                self.ty = OpeningType::Window(parsed);
+                self.ty = OpeningType::Window(WindowType { sashes_set: true, ..parsed });
             }
             _ => return Err(mark_letter_error(cmd, m, expected, kind)),
         }
@@ -773,7 +773,7 @@ impl TypeChoice {
         if let Some(op) = enum_param(cmd, p, "operation", WindowOperation::parse, || {
             WindowOperation::ALL.iter().copied().map(WindowOperation::name).collect::<Vec<_>>()
         })? {
-            self.set_window(|wt| wt.operation = op);
+            self.set_window(|wt| wt.set_operation(op));
         }
         if let Some(projection) =
             enum_param(cmd, p, "projection", Projection::parse, || Projection::ALL.iter().copied().map(Projection::name).collect::<Vec<_>>())?
@@ -781,7 +781,7 @@ impl TypeChoice {
             self.set_window(|wt| wt.projection = projection);
         }
         if let Some(n) = u8_param(cmd, p, "sashes", 1, 9)? {
-            self.set_window(|wt| wt.sashes = n);
+            self.set_window(|wt| wt.set_sashes(n));
             self.check_sashes(cmd)?;
         }
         if let Some(n) = u8_param(cmd, p, "styleNumber", 1, 99)? {
@@ -1550,6 +1550,78 @@ mod tests {
         ] {
             let e = place(style, sashes).unwrap_err().to_string();
             assert!(e.contains(why), "{style} {sashes}: {e}");
+        }
+    }
+
+    /// The sashes and the panes of opening `n`.
+    fn sashes_and_panes(s: &mut Session, n: usize) -> (u64, usize) {
+        let o = s.execute("arch.inspect", &json!({"openings": true})).unwrap()["openings"][n].clone();
+        (o["sashes"].as_u64().unwrap(), o["panes"].as_array().unwrap().len())
+    }
+
+    /// A picture or a fixed window is one light unless sashes are asked for.
+    #[test]
+    fn a_fixed_window_is_one_light_unless_it_is_given_sashes() {
+        let mut s = session_with_wall();
+        let mut n = 0;
+        let mut place = |s: &mut Session, more: Value| {
+            let mut p = json!({"wall": "w0", "offset": 1.0 + 1.5 * n as f64, "width": 1.2, "height": 1.2});
+            p.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            s.execute("window", &p).unwrap();
+            n += 1;
+            sashes_and_panes(s, n - 1)
+        };
+        assert_eq!(place(&mut s, json!({"operation": "picture"})), (1, 1));
+        assert_eq!(place(&mut s, json!({"operation": "fixed"})), (1, 1));
+        assert_eq!(place(&mut s, json!({"style": "slider", "operation": "picture"})), (1, 1));
+        assert_eq!(place(&mut s, json!({"operation": "fixed", "sashes": 3})), (3, 3));
+        assert_eq!(place(&mut s, json!({"mark": "W70201"})), (2, 2));
+        // Edited, from two sashes that were the operation's own.
+        assert_eq!(place(&mut s, json!({"style": "double-hung"})), (2, 2));
+        s.execute("opening.edit", &json!({"id": "o5", "operation": "fixed"})).unwrap();
+        assert_eq!(sashes_and_panes(&mut s, 5), (1, 1));
+        s.execute("opening.edit", &json!({"id": "o5", "sashes": 2})).unwrap();
+        assert_eq!(sashes_and_panes(&mut s, 5), (2, 2));
+        s.execute("opening.edit", &json!({"id": "o5", "operation": "picture"})).unwrap();
+        assert_eq!(sashes_and_panes(&mut s, 5), (2, 2), "divided before, divided after");
+    }
+
+    /// A drawing whose fixed windows still carry the two sashes of the style they once had shows them as it always did.
+    #[test]
+    fn a_fixed_window_of_an_older_drawing_stays_one_light() {
+        let mut s = session_with_wall();
+        for (i, op) in ["picture", "fixed"].into_iter().enumerate() {
+            s.execute("window", &json!({"wall": "w0", "offset": 2.0 + 2.0 * i as f64, "width": 1.2, "height": 1.2, "style": op})).unwrap();
+            let stored = json!({"operation": op, "projection": "flat", "sashes": 2, "style_no": 1, "projection_depth": 0.6, "side_angle": 45.0});
+            let doc = s.doc_mut().unwrap();
+            doc.arch.openings[i].window_type = Some(serde_json::from_value(stored.clone()).unwrap());
+            doc.touch_arch();
+            assert_eq!(sashes_and_panes(&mut s, i).1, 1, "{op}");
+            assert_eq!(serde_json::to_value(s.doc().unwrap().arch.openings[i].window_type).unwrap(), stored, "and is saved as it was");
+        }
+    }
+
+    /// How many sashes a bay, a box or a bow has is the projection's matter, whatever they do.
+    #[test]
+    fn a_projecting_window_takes_the_sashes_of_its_projection() {
+        let place = |more: Value| {
+            let mut s = session_with_wall();
+            let mut p = json!({"wall": "w0", "offset": 4.0, "width": 2.4, "height": 1.4});
+            p.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            s.execute("window", &p).map(|r| (sashes_and_panes(&mut s, 0), r["openings"][0]["mark"].clone()))
+        };
+        let (bay, mark) = place(json!({"style": "bay", "operation": "double-hung", "sashes": 3})).unwrap();
+        assert_eq!((bay, &mark), ((3, 3), &json!("W21301")));
+        assert_eq!(place(json!({"mark": mark})).unwrap().0, (3, 3), "its own mark is read");
+        assert_eq!(place(json!({"projection": "bay", "operation": "single-hung", "sashes": 3})).unwrap().0, (3, 3));
+        assert_eq!(place(json!({"style": "bow", "operation": "slider", "sashes": 5})).unwrap().0, (5, 5));
+        for (more, why) in [
+            (json!({"style": "bay", "operation": "double-hung", "sashes": 4}), "exactly 3 sashes"),
+            (json!({"style": "bow", "operation": "slider", "sashes": 3}), "4 to 9 sashes"),
+            (json!({"operation": "double-hung", "sashes": 3}), "an even number"),
+        ] {
+            let e = place(more).unwrap_err().to_string();
+            assert!(e.contains(why), "{e}");
         }
     }
 
