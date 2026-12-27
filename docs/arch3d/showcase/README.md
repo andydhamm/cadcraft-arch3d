@@ -42,6 +42,10 @@ The rear deck sits against the north exterior wall on the Lower level, with a cl
 
 The Main level carries the casework (base and wall cabinets with bar pulls in the kitchen), the kitchen appliances (range, refrigerator, sink, dishwasher), the baths (toilet, lavatory, bathtub) and the furnishing. The bedrooms hold furniture, not cabinets.
 
+## Materials and trim
+
+The main level is clad in white siding over a brick base, and the bay with the front door is brick to the eave. The hipped roof has shingles, fascia boards, soffits and gutters; trim boards run round the walls and the openings. Inside, the walls are drywall, the ceilings plaster and the floors wood, tile or carpet by the use of the room. The kitchen has blue-grey fronts and marble counters from the library, and the range, hood, dishwasher and refrigerator are library models.
+
 ## Ceilings and foundation
 
 - **Living** — a vaulted ceiling (its flat ceiling is switched off).
@@ -54,8 +58,8 @@ The Main level carries the casework (base and wall cabinets with bar pulls in th
 
 The script saves seven cameras: Front, Back, Kitchen and Living for the plan-style views, and **dusk**, **noon-hdri** and **overview**, each with its own look:
 
-- **dusk** — the `dusk` sun angle (azimuth 300°, elevation -5°) exposed at EV100 3, a sky backdrop and the light set Evening: the windows and the LED strips are lit.
-- **noon-hdri** — the `noon` sun angle (21 June, solar noon), the `polyhaven:kloofendal-puresky` HDRI backdrop and the light set Day; its technique path-traces by itself.
+- **dusk** — the front (south) side square on: the `dusk` sun angle (azimuth 300°, elevation -5°) exposed at EV100 3, a sky backdrop and the light set Evening: the windows and the LED strips are lit.
+- **noon-hdri** — the `noon` sun angle (21 June, solar noon), the `polyhaven:kloofendal-puresky` HDRI backdrop without the sun in the picture, EV100 14 and the light set Day; its technique path-traces by itself. The drawing styles use this camera too.
 - **overview** — a cutaway overview of the Main level under the noon sun.
 
 `phase-22-showcase.json` (replayed after `bilevel.json`; it changes nothing but cameras) saves five more, all with the `photoreal` technique, and leaves `Front` active:
@@ -64,7 +68,7 @@ The script saves seven cameras: Front, Back, Kitchen and Living for the plan-sty
 |---|---|---|
 | **Kitchen-photo** | the pose of `Kitchen` | Panini 0.7, noon sun, light set Day, auto exposure |
 | **Living-photo** | the pose of `Living` | Panini 0.7, aperture f/8, focus 6.0 m, noon sun, light set Day |
-| **Dusk-photo** | the exterior pose of `dusk` | shift 0.15, dusk sun, sky on, light set Evening, EV100 3 |
+| **Dusk-photo** | three-quarter view of the front (south) and east sides from beyond the driveway | shift 0.15, dusk sun, sky on, light set Evening, EV100 2 |
 | **Front-photo** | three-quarter view of the front (south) and west sides from the street corner | dusk sun, sky on, light set Evening, EV100 3 |
 | **Back-photo** | three-quarter view of the back (north) with the deck, from the far corner of the lot | noon sun, light set Day, auto exposure |
 
@@ -80,9 +84,11 @@ The script saves seven cameras: Front, Back, Kitchen and Living for the plan-sty
 
 ## Render gallery
 
-`tools/showcase/render_all.py` writes every image below. The committed images are refreshed by the operator with `python3 tools/showcase/render_all.py --full --out docs/arch3d/showcase/renders` (the tool sets `CADCRAFT_RENDER_ADAPTER=fallback` unless the environment already chooses a renderer; the operator selects the GPU through that variable) and may be older than the script; the manifest's `scriptSha256` says which script they show.
+`tools/showcase/render_all.py` writes every image below. The committed images are refreshed by the operator with `python3 tools/showcase/render_all.py --full --spp 1024 --out docs/arch3d/showcase/renders` (the tool sets `CADCRAFT_RENDER_ADAPTER=fallback` unless the environment already chooses a renderer; the operator selects the GPU through that variable) and may be older than the script; the manifest's `scriptSha256` says which script they show.
 
 - [Contact sheet](./renders/contact-sheet.png)
+
+The pictures of plans leave out the elevations, sections and schedules that the drawing holds beside them. The Kitchen and Living cameras are drawn in the evening by the lamps of the house, and the night picture is path-traced under a night sky.
 
 Plans
 
@@ -135,6 +141,13 @@ Look cameras
 - [Camera — dusk](./renders/camera-dusk.png)
 - [Camera — noon-hdri](./renders/camera-noon-hdri.png)
 - [Camera — overview](./renders/camera-overview.png)
+
+Drawing styles (the pose of `noon-hdri`; USER-GUIDE.md describes each)
+
+- [Line Drawing](./renders/style-line-drawing.png)
+- [Vector](./renders/style-vector.png)
+- [Watercolor](./renders/style-watercolor.png)
+- [Duotone](./renders/style-duotone.png)
 
 Night, path, clay, technical
 

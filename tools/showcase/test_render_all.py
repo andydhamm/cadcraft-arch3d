@@ -28,6 +28,7 @@ TODAY = ['plan-lower.png', 'plan-main.png', 'plan-entry.png', 'electrical-lower.
          'section-a.png', 'section-b.png', 'camera-front.png', 'camera-back.png', 'camera-kitchen.png', 'camera-living.png',
          'night.png', 'path.png', 'clay.png', 'technical.png', 'showcase.glb', 'showcase.ifc', 'showcase.obj']
 NEW = (['camera-dusk.png', 'camera-noon-hdri.png', 'camera-overview.png']
+       + [f'style-{s}.png' for s in ('line-drawing', 'vector', 'watercolor', 'duotone')]
        + [f'planview-{l}-{k}.png' for l in ('lower', 'main', 'entry') for k in ('floor', 'rcp')]
        + ['planview-roof.png', 'planview-site.png', 'interior-kitchen-west-interior.png',
           'interior-main-bath-east-interior.png', 'drawing-set.pdf']
@@ -399,6 +400,49 @@ class RenderAll(unittest.TestCase):
         full = ra.plan(LEVELS, VIEWS, SHEETS, True, with_photo=True)
         self.assertEqual([r[1] for r in full if r[1] in ra.PHOTO_KINDS],
                          ['ladder', 'ladder', 'ladder', 'photoreal', 'photoreal', 'photoreal'])
+
+    def test_a_plan_is_pictured_without_the_views_drawn_beside_it(self):
+        rows = {r[0]: r[3] for r in ra.plan(LEVELS, VIEWS, SHEETS, True, schedules=[{'id': 'sc0'}, {'kind': 'no id'}])}
+        gone = lambda f: [c[1]['id'] for c in rows[f] if c[0] in ('view.delete', 'schedule.delete')]
+        house, whole = [f'v{i}' for i in range(6)], [f'v{i}' for i in range(8)] + ['sc0']
+        for f in ('plan-main.png', 'electrical-main.png'):
+            self.assertEqual(gone(f), house, 'the house file has no interior elevations and no schedules')
+        for f in ('planview-main-floor.png', 'planview-main-rcp.png', 'planview-roof.png', 'planview-site.png'):
+            self.assertEqual(gone(f), whole)
+        for f in ('elevation-south.png', 'section-a.png', 'interior-kitchen-west-interior.png'):
+            self.assertEqual(gone(f), [])
+        self.assertTrue(all(c[-1][0] == 'export' for f, c in rows.items() if f.startswith('plan')), 'the picture comes last')
+
+    def test_rooms_are_drawn_by_their_lamps(self):
+        rows = {r[2]: r[3][0][1] for r in ra.plan(LEVELS, VIEWS, SHEETS, False) if r[1] == 'camera'}
+        for c in ('Kitchen', 'Living'):
+            self.assertEqual((rows[c]['sun'], rows[c]['lightSet']), (False, 'Evening'))
+        for c in ('Front', 'Back'):
+            self.assertEqual(sorted(rows[c]), ['camera', 'out', 'size'])
+
+    def test_the_full_gallery_path_traces_the_night(self):
+        night = lambda full: next(r[3][0][1] for r in ra.plan(LEVELS, VIEWS, SHEETS, full, spp=9) if r[1] == 'night')
+        self.assertNotIn('final', night(False))
+        self.assertIs(night(False)['sun'], False)
+        self.assertEqual((night(True)['final'], night(True)['spp'], night(True)['lightSet']), ('path', 9, 'Evening'))
+        self.assertLess(night(True)['sun']['elevation'], -6)
+
+    def test_one_picture_per_drawing_style(self):
+        styles = [r for r in ra.plan(LEVELS, VIEWS, SHEETS, True) if r[1] == 'style']
+        self.assertEqual([r[0] for r in styles], [f'style-{s}.png' for s in ('line-drawing', 'vector', 'watercolor', 'duotone')])
+        self.assertEqual([r[3][0][1]['style'] for r in styles], ['line-drawing', 'vector', 'watercolor', 'duotone'])
+        self.assertEqual({r[3][0][1]['camera'] for r in styles}, {ra.STYLE_CAMERA})
+        self.assertFalse([r for r in ra.plan(LEVELS, VIEWS, SHEETS, False) if r[1] == 'style'], 'a plain run has none')
+
+    def test_scaled_rows_keep_thin_lines(self):
+        w, h = 640, 40
+        line = [bytearray(b'\xff' * w) for _ in range(h)]
+        line[20] = bytearray(w)
+        rows = ra.scale_rows(w, h, 1, line, 320)
+        self.assertEqual((len(rows), {len(r) for r in rows}), (20, {960}))
+        self.assertEqual((set(rows[10]), set(rows[9])), ({127}, {255}), 'half of the box is black')
+        one = [bytearray([10, 20, 30, 255] * 2)]
+        self.assertEqual([bytes(r) for r in ra.scale_rows(2, 1, 4, one, 4)], [bytes([10, 20, 30] * 4)] * 2, 'enlarged, no alpha')
 
     def test_level_missing_kind_defaults_to_floor(self):
         """A level dict with a missing or falsy kind is treated as a floor."""

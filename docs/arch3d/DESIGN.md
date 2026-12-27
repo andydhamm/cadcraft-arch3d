@@ -532,9 +532,9 @@ Phase-1 house, walls 2.4, 6/12 gable roof with gables on x = 0 and x = 10 (under
 
 ### The gallery tool (decision 70)
 - `tools/showcase/render_all.py --out DIR` writes the set phase-15 check 11 has always run: a plan per level, two electrical plans, four elevations, two sections, the four saved cameras, night, path, clay, technical, the three exports, `manifest.json` and `contact-sheet.png`.
-- `--full` adds the look cameras, then one replay of the three scripts into `DIR/set.dxf` and from it the plan views, interior elevations, sheet images (plotted at 72 dpi) and `drawing-set.pdf`; since phase 22 also a replay of the house plus `phase-22-showcase.json` into `photo.dxf` and, per Photoreal camera, a ladder folder (`ladder-kitchen`, `ladder-living`, `ladder-dusk`; `render.ladder` at 640 × 400) and a 1920 × 1080 final (`photoreal-<name>.png`). `--no-set` and `--no-photo` skip those parts.
+- `--full` adds the look cameras, one picture per drawing style (`style-<name>.png`, camera `noon-hdri`), then one replay of the three scripts into `DIR/set.dxf` and from it the plan views, interior elevations, sheet images (plotted at 72 dpi) and `drawing-set.pdf`; since phase 22 also a replay of the house plus `phase-22-showcase.json` into `photo.dxf` and, per Photoreal camera, a ladder folder (`ladder-kitchen`, `ladder-living`, `ladder-dusk`; `render.ladder` at 640 × 400) and a 1920 × 1080 final (`photoreal-<name>.png`). `--no-set` and `--no-photo` skip those parts.
 - The manifest carries `scriptSha256`, `setScripts`, `drawingSet`, `sheetImages` and, when the photoreal run was made, `photoScript`, `ladders` and `photoreal`.
-- The operator refreshes the committed gallery with `python3 tools/showcase/render_all.py --full --out docs/arch3d/showcase/renders` (`CADCRAFT_RENDER_ADAPTER` chooses the renderer; the tool defaults it to `fallback`).
+- The operator refreshes the committed gallery with `python3 tools/showcase/render_all.py --full --spp 1024 --out docs/arch3d/showcase/renders` (`CADCRAFT_RENDER_ADAPTER` chooses the renderer; the tool defaults it to `fallback`).
 - **The committed gallery** (62f250d8f, 2026-12-06, at the phase-22 tip) is the full run: look cameras, plan views, interior elevations, sheet images, `drawing-set.pdf`, the three ladders and the three Photoreal finals, attributed in f3445acde.
 
 ### Demo (the showcase drawing set)
