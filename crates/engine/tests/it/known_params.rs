@@ -103,3 +103,35 @@ fn the_guide_and_the_acceptance_checks_send_only_parameters_their_commands_know(
     wrong.dedup();
     assert!(wrong.is_empty(), "{} of {sent}:\n{}", wrong.len(), wrong.join("\n"));
 }
+
+/// PLOT and EXPORTPDF hand their parameters on to the plotter, which reads more names than the
+/// commands themselves do.
+#[test]
+fn what_the_plotter_reads_is_known() {
+    let read = [
+        "text",
+        "layers",
+        "offLayers",
+        "links",
+        "plotStyleTable",
+        "compress",
+        "title",
+        "hyperlinks",
+        "portraitMedia",
+        "pages",
+        "output",
+        "resolution",
+        "modelView",
+        "background",
+    ];
+    for id in ["plot", "exportpdf"] {
+        for name in read {
+            let one = Value::Object(Map::from_iter([(name.to_string(), Value::Null)]));
+            assert_eq!(unknown_params(id, &one), Vec::<String>::new(), "{id} {name}");
+        }
+        let one = Value::Object(Map::from_iter([("resolutoin".to_string(), Value::Null)]));
+        assert_eq!(unknown_params(id, &one).len(), 1, "{id}");
+    }
+    // Refused by name when it holds a value, so a null is no news.
+    assert!(unknown_params("saveas", &serde_json::json!({"background": null})).is_empty());
+}
