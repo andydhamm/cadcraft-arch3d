@@ -175,8 +175,11 @@ fn a_wall_above_a_ceiling_is_light_down_to_the_ceiling() {
     let mut e = Environment { width: 32, height: 16, rgb: vec![[2000.0; 3]; 512], intensity: 1.0, ..Default::default() };
     e.key = e.compute_key();
     let sky = under(Arc::new(e));
-    // Near by, and from so far away that a pixel is as high as the reach of the room above its ceiling.
-    for (from, fov) in [([0.4, 0.8, 4.4], 30.0), ([1.0, -8.0, 9.0], 15.0), ([1.0, -20.0, 20.0], 12.0)] {
+    // Near by, from so far away that a pixel is as high as the reach of the room above its ceiling, and at so flat
+    // an angle that the wall shows a pixel deep through the edge of the ceiling.
+    for (from, fov) in
+        [([0.4, 0.8, 4.4], 30.0), ([1.0, -8.0, 9.0], 15.0), ([1.0, -20.0, 20.0], 12.0), ([1.0, -9.0, 4.4], 14.0), ([-9.0, -14.0, 5.0], 12.0)]
+    {
         let camera = eye(from, [0.0, 3.0, 2.8], fov);
         for (name, lighting) in [("sun", sunny(sun_at(190.0, 45.0))), ("low sun", sunny(sun_at(215.0, 25.0))), ("sky", sky.clone())] {
             let shot = Shot::of(&mut off, &scene, 1, &camera, &lighting);
