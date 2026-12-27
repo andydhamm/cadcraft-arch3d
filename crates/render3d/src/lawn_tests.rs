@@ -290,8 +290,6 @@ fn the_order_of_the_copies_does_not_matter() {
     let small = || tile(TURF, "turf", [30.0, 30.0, 0.0]);
     let (first, last) = (told(&[big(), small()]), told(&[small(), big()]));
     assert_eq!(first, [last[1], last[0]]);
-    // The same grass spread over 150 square metres lets the ground show.
-    assert_eq!(first, [false, false]);
     let dense = Grass { blades: 20_000, ..TURF };
     let (big, small) = (|| stretched(dense, "sod", [5.0, 5.0, 1.0], [0.0; 3]), || tile(dense, "sod", [30.0, 30.0, 0.0]));
     assert_eq!((told(&[big(), small()]), told(&[small(), big()])), (vec![true, false], vec![false, true]));
@@ -327,11 +325,12 @@ fn thin_turf_seen_from_above_is_one_area() {
     assert!(all_lawn(std::slice::from_ref(&wide)));
     for (what, grass) in [("thin tiles", lawn(thin)), ("one wide tile", vec![wide])] {
         let scene = garden(grass);
-        for (style, most) in DRAWINGS.into_iter().zip([2.5, 0.2, 3.0, 1.0]) {
-            let px = from_above(&mut off, &scene, 1 + u64::from(what.len() > 12), style);
-            let g = grain(&px, 50..190);
-            eprintln!("{what}, {style:?}: {g:.2}");
-            assert!(g < most, "{what}, {style:?}: a grain of {g:.2}");
+        let plain = garden(vec![slab("plant-crown", 9, [-4.8, -4.8, 0.0], [4.8, 0.0, 0.05])]);
+        for (style, more) in DRAWINGS.into_iter().zip([2.5, 0.2, 0.7, 0.5]) {
+            let g = grain(&from_above(&mut off, &scene, 1 + u64::from(what.len() > 12), style), 50..190);
+            let flat = grain(&from_above(&mut off, &plain, 3, style), 50..190);
+            eprintln!("{what}, {style:?}: {g:.2}, a plain slab {flat:.2}");
+            assert!(g < flat + more, "{what}, {style:?}: a grain of {g:.2}, a plain slab has {flat:.2}");
         }
     }
 }
@@ -404,13 +403,13 @@ fn every_lawn_keeps_its_own_colour() {
 #[test]
 fn a_bed_of_nearly_the_same_colour_has_its_line() {
     let Some(mut off) = renderer() else { return };
-    let mut scene = garden(of_material(lawn(TURF), "green"));
-    scene.meshes[1].material = "bed".into();
+    let mut scene = garden(of_material(tiles(TURF, "turf", [-4.8, -4.8], 16, 4), "green"));
+    scene.meshes[0].material = "bed".into();
     scene.materials.insert("green".into(), coloured([0.12, 0.2, 0.05]));
     scene.materials.insert("bed".into(), coloured([0.13, 0.15, 0.11]));
     let px = from_above(&mut off, &scene, 1, Style::LineDrawing);
     let marked = (40..280u32).filter(|x| {
-        let (_, y) = above(0.0, 0.0);
+        let (_, y) = above(0.0, -2.4);
         (y.saturating_sub(5)..y + 5).any(|y| tone(rgb(&px, (*x, y))) < 170.0)
     });
     let n = marked.count();

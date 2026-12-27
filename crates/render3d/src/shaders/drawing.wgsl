@@ -338,7 +338,8 @@ fn fs_mow(@builtin(position) pos: vec4<f32>) -> Mown {
     }
     // On a slope the sod can lie under the earth: seen from above a lawn then shows much of that, from the
     // side none of it.
-    let grown = lawn - blades + blades * mix(1.0, 9.0, smoothstep(0.1, 0.9, down));
+    let sod = lawn - blades;
+    let grown = sod + blades * select(1.0, mix(1.0, 9.0, smoothstep(0.1, 0.9, down)), sod < 0.5);
     let apart = length(encode(lawn_colour(most)) - encode(other.rgb / max(other.a, 1.0)));
     let rim = select(0.0, clamp(apart, 0.0, 1.0), other.a > 0.0);
     o.around = vec4<f32>(grown / (grown + other.a), dark / lawn, 0.25 + 0.75 * rim, tone / lawn);
@@ -469,9 +470,10 @@ fn lawn_at(p: vec2<f32>) -> Lawn {
         tones = tones + by_light(m.w, m.y) * select(0.0, 1.0, m.x > 0.5 && group_at(q) == group_at(p));
     }
     var light = select(vec2<f32>(own.w), tones.xy / max(tones.zw, vec2<f32>(1.0)), tones.zw > vec2<f32>(0.0));
-    // By day the sun is as bright on all of it; by night and in a room each lamp has its pool of light.
+    // By day the sun is as bright on all of it, though a room has darker corners; by night each lamp has its
+    // pool of light.
     let whole = textureLoad(turf, vec2<i32>(group_at(p), 1), 0);
-    light = mix(light, whole.xy, 0.9 * whole.zw * select(0.0, 1.0, u.sun.w > 0.5 && !here.inside));
+    light = mix(light, whole.xy, whole.zw * select(0.0, select(0.9, 0.7, here.inside), u.sun.w > 0.5));
     o.light = mix(light.x, light.y, smoothstep(0.05, 0.6, own.y));
     return o;
 }

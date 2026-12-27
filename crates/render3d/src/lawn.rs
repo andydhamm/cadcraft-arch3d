@@ -41,6 +41,8 @@ const SOD: f64 = 0.01;
 /// The part of a blade, from the ground up, that stands on the ground it belongs to; the rest may lean
 /// over a path.
 const FOOT: f64 = 0.35;
+/// The most squares of [`FOOTPRINT`] of a gap between the blades; a larger one is a hole in the lawn.
+const GAP: usize = 20;
 /// Lawns whose colours are nearer than this (the distance in sRGB, 0..=1) are of one colour.
 const ONE_COLOUR: f64 = 0.1;
 /// The most colours lawns are told apart by (`GROUPS` in `shaders/drawing.wgsl`).
@@ -257,17 +259,16 @@ fn measure(own: &[&Mesh], blades: &[bool], shape: &Shape, place: &Place, size: [
 }
 
 /// The ground under the feet of the blades as rectangles: whole squares, cut where the feet end at the
-/// rim. A square without a foot among others is ground of the lawn too.
+/// rim. A gap between them is ground of the lawn too.
 fn sod(on: &HashMap<[i32; 2], Tuft>, scale: [f64; 3]) -> Vec<[f64; 4]> {
     let mut feet: BTreeMap<[i32; 2], [f64; 4]> = on.iter().filter(|(_, t)| t.feet[0] <= t.feet[2]).map(|(s, t)| ([s[1], s[0]], t.feet)).collect();
-    let around = |[y, x]: [i32; 2]| (0..9).filter(|k| *k != 4).map(move |k| [y + k / 3 - 1, x + k % 3 - 1]);
-    let bare: HashSet<[i32; 2]> = feet.keys().flat_map(|s| around(*s)).filter(|s| !feet.contains_key(s)).collect();
     let square = |[y, x]: [i32; 2]| {
         let at = |v: i32, k: usize| (f64::from(v) - FIRST) * FOOTPRINT / scale[k];
         [at(x, 0), at(y, 1), at(x + 1, 0), at(y + 1, 1)]
     };
-    let enclosed: Vec<_> = bare.into_iter().filter(|s| around(*s).filter(|by| feet.contains_key(by)).count() >= 5).collect();
-    feet.extend(enclosed.into_iter().map(|s| (s, square(s))));
+    for gap in gaps(&feet) {
+        feet.insert(gap, square(gap));
+    }
     let mut out: Vec<[f64; 4]> = Vec::new();
     // Rows of squares, each as one rectangle as far as it is as wide.
     for ([y, x], own) in &feet {
@@ -277,6 +278,36 @@ fn sod(on: &HashMap<[i32; 2], Tuft>, scale: [f64; 3]) -> Vec<[f64; 4]> {
         match out.last_mut() {
             Some(last) if beside[0] && last[2] == part[0] && last[1] == part[1] && last[3] == part[3] => last[2] = part[2],
             _ => out.push(part),
+        }
+    }
+    out
+}
+
+/// The squares without a foot between others: with one on either side, or of a hole of up to [`GAP`] squares.
+fn gaps(feet: &BTreeMap<[i32; 2], [f64; 4]>) -> Vec<[i32; 2]> {
+    let sides = |[y, x]: [i32; 2]| [[y, x - 1], [y, x + 1], [y - 1, x], [y + 1, x]];
+    let bare = |s: &[i32; 2]| !feet.contains_key(s);
+    let mut known: HashSet<[i32; 2]> = HashSet::new();
+    let mut out = Vec::new();
+    for first in feet.keys().flat_map(|s| sides(*s)).filter(bare) {
+        let [left, right, below, above] = sides(first).map(|s| !bare(&s));
+        if !known.insert(first) {
+            continue;
+        }
+        if (left && right) || (below && above) {
+            out.push(first);
+            continue;
+        }
+        let mut hole = vec![first];
+        let mut next = 0;
+        while let Some(at) = hole.get(next).copied().filter(|_| hole.len() <= GAP) {
+            next += 1;
+            let more: Vec<_> = sides(at).into_iter().filter(|s| bare(s) && !hole.contains(s)).collect();
+            hole.extend(more);
+        }
+        if hole.len() <= GAP {
+            known.extend(&hole);
+            out.extend(hole);
         }
     }
     out
