@@ -59,14 +59,29 @@ struct RoomsU {
 // ceiling, so that the upper side of a ceiling is outdoors.
 const OFF_THE_FACE: f32 = 0.06;
 
-// The space p is in, or -1: no more than `over` above it and inside its outline or in the walls just around it.
-fn room_at(p: vec3<f32>, over: f32) -> i32 {
+// How far a space reaches above its ceiling (`SLACK` in spaces.rs).
+const ABOVE_CEILING: f32 = 0.05;
+
+// The space `q` is in as the camera sees it, or -1: under its ceiling and inside its outline or in the walls just
+// around it. What lies a little above the ceiling, no more than ABOVE_CEILING and `over`, is in the space where the
+// line of sight comes up through it, and outdoors where the camera looks down on it. From there what lies less
+// than `over` below is outdoors too.
+fn room_at(q: vec3<f32>, over: f32) -> i32 {
     let count = min(u32(rm.head.x), 128u);
+    let eye = p.camera_pos;
     for (var i = 0u; i < count; i = i + 1u) {
         let r = rm.rooms[i];
         let b = rm.boxes[i];
         let c = rm.ceilings[i];
-        if (p.z < r.x || any(p.xy < b.xy) || any(p.xy > b.zw) || p.z > dot(c.xy, p.xy - b.xy) + c.z + over) {
+        // How far the place and the camera are above the ceiling.
+        let high = q.z - dot(c.xy, q.xy - b.xy) - c.z + ABOVE_CEILING;
+        let eye_high = eye.z - dot(c.xy, eye.xy - b.xy) - c.z + ABOVE_CEILING;
+        if (q.z < r.x || high > select(ABOVE_CEILING + over, -over, eye_high > 0.0)) {
+            continue;
+        }
+        // Above it, the place in the ceiling the camera looks through counts.
+        let at = select(q.xy, mix(q.xy, eye.xy, high / max(high - eye_high, 1.0e-4)), high > 0.0 && eye_high <= 0.0);
+        if (any(at < b.xy) || any(at > b.zw)) {
             continue;
         }
         var inside = false;
@@ -75,11 +90,11 @@ fn room_at(p: vec3<f32>, over: f32) -> i32 {
         for (var k = first; k < last; k = k + 1u) {
             let e = rm.edges[k];
             let d = e.zw - e.xy;
-            let t = clamp(dot(p.xy - e.xy, d) / max(dot(d, d), 1e-12), 0.0, 1.0);
-            if (length(p.xy - e.xy - d * t) < rm.head.z) {
+            let t = clamp(dot(at - e.xy, d) / max(dot(d, d), 1e-12), 0.0, 1.0);
+            if (length(at - e.xy - d * t) < rm.head.z) {
                 return i32(i);
             }
-            if ((e.y > p.y) != (e.w > p.y) && p.x < e.x + (p.y - e.y) / d.y * d.x) {
+            if ((e.y > at.y) != (e.w > at.y) && at.x < e.x + (at.y - e.y) / d.y * d.x) {
                 inside = !inside;
             }
         }
@@ -90,8 +105,8 @@ fn room_at(p: vec3<f32>, over: f32) -> i32 {
     return -1;
 }
 
-fn indoors(p: vec3<f32>) -> bool {
-    return room_at(p, 0.0) >= 0;
+fn indoors(q: vec3<f32>) -> bool {
+    return room_at(q, 0.0) >= 0;
 }
 
 // What the environment gives a room: its share of the light on a level face outside, almost without the
@@ -143,9 +158,6 @@ fn plane_step(vp: mat4x4<f32>, size: f32, n: vec3<f32>) -> vec2<f32> {
     return vec2<f32>(-dot(n, across) / dot(across, across), dot(n, up) / dot(up, up)) * 2.0 / (size * steep);
 }
 
-// How far a space reaches above its ceiling (`SLACK` in spaces.rs).
-const ABOVE_CEILING: f32 = 0.05;
-
 // How far the ray to the sun goes from `q` to the ceiling, whose height is `ceiling`.w above its slopes along x and
 // y, when it gains `climb` on it with each metre.
 fn to_ceiling(q: vec3<f32>, ceiling: vec4<f32>, climb: f32) -> f32 {
@@ -157,7 +169,8 @@ fn to_ceiling(q: vec3<f32>, ceiling: vec4<f32>, climb: f32) -> f32 {
 // there, and what is stored is the face itself, something nearer to the sun or something farther away. Farther
 // away the face has ended: that says nothing about the light on it. So do places of the plane above the room's
 // ceiling, where the same wall may go on in the sun. What is hardly nearer, for how far off it lies, may be a
-// lit face that meets this one and counts a quarter; what is no higher than `wpos` cannot shade it.
+// lit face that meets this one and counts a quarter; what is no higher than `wpos` cannot shade it. In the rim of
+// the map, which holds only shadows of things the map was not fitted to (shadow.rs `FIT_MARGIN`), they fade.
 fn sun_share(wpos: vec3<f32>, n: vec3<f32>, room: i32) -> f32 {
     let clip = fr.sun_vp * vec4<f32>(wpos, 1.0);
     if (clip.w <= 0.0) {
@@ -168,6 +181,8 @@ fn sun_share(wpos: vec3<f32>, n: vec3<f32>, room: i32) -> f32 {
     if (any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0)) || ndc.z < 0.0 || ndc.z > 1.0) {
         return 1.0;
     }
+    let rim = min(uv, vec2<f32>(1.0) - uv);
+    let held = smoothstep(0.0, 0.07, min(rim.x, rim.y));
     let size = sun_size();
     let step = plane_step(fr.sun_vp, size, n);
     let middle = floor(uv * size) + vec2<f32>(0.5);
@@ -217,7 +232,7 @@ fn sun_share(wpos: vec3<f32>, n: vec3<f32>, room: i32) -> f32 {
         }
     }
     if (opens == 0u) {
-        return 0.0;
+        return 1.0 - held;
     }
     if (opens == counted) {
         return 1.0;
@@ -244,7 +259,7 @@ fn sun_share(wpos: vec3<f32>, n: vec3<f32>, room: i32) -> f32 {
     }
     // A texel covers a long stretch of a face the sun grazes: narrow shadows blend there instead of making a pattern.
     let half = mix(0.5, 0.2, smoothstep(0.1, 0.5, abs(dot(n, sunward))));
-    return smoothstep(0.5 - half, 0.5 + half, lit / (lit + dark));
+    return mix(1.0, smoothstep(0.5 - half, 0.5 + half, lit / (lit + dark)), held);
 }
 
 // Spot maps store non-linear depth, but their comparison is made in forward metres.
@@ -494,7 +509,7 @@ fn fs(v: VOut) -> @location(0) vec4<f32> {
     var room = -1;
     if (p.style != 3u) {
         // Fills are drawn a little farther off than they are, the ceiling at a slant most: of a wall that goes on
-        // above it a line of a pixel or two shows. It is in the room.
+        // behind it a line of a pixel or two shows. It is on the camera's side of the ceiling.
         let over = select(0.0, min(3.0 * (abs(across.z) + abs(along.z)), 0.05), abs(face.z) < 0.5);
         room = room_at(v.wpos + face * select(OFF_THE_FACE, 0.3, glass_on()), over);
     }

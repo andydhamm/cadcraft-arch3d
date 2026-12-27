@@ -346,6 +346,8 @@ pub struct Offscreen {
     shadowed: Option<ShadowPipelines>,
     pub(crate) shadows_built: u64,
     sun_texels: u32,
+    /// What can cast shadows in the scene uploaded under this key.
+    standing: Option<(u64, crate::shadow::Standing)>,
     uploads: u64,
     generation: u64,
     info: DeviceInfo,
@@ -448,6 +450,7 @@ impl Offscreen {
             shadowed: None,
             shadows_built: 0,
             sun_texels: 0,
+            standing: None,
             uploads: 0,
             generation: 1,
             info,
@@ -580,14 +583,14 @@ impl Offscreen {
         self.ensure_meshes(scene, scene_key, ground);
         let (_, meshes) = self.meshes.as_ref()?;
         let bounds = crate::shadow::receiver_bounds(&scene.bounds, ground);
+        if self.standing.as_ref().is_none_or(|(key, _)| *key != scene_key) {
+            self.standing = Some((scene_key, crate::shadow::Standing::of(scene)));
+        }
+        let standing = &self.standing.as_ref()?.1;
         // Geometry outside the view's clip box casts nothing (`shadow_clip` is set by the lit frame).
         let dir = light.normalized().dir;
-        let map = crate::shadow::Fitted::new(dir, &bounds, &crate::shadow::casters(scene, dir))?.build(
-            &self.device,
-            &self.queue,
-            meshes,
-            self.shadow_clip,
-        )?;
+        let map =
+            crate::shadow::Fitted::new(dir, &bounds, &standing.casters(scene, dir))?.build(&self.device, &self.queue, meshes, self.shadow_clip)?;
         self.shadows_built += 1;
         self.sun_texels = map.size;
         Some(map)

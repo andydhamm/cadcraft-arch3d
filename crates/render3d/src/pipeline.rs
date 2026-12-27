@@ -545,6 +545,8 @@ pub struct Draw {
     pub glass: bool,
     /// The clear glass is one sheet and not an opening's double glazing.
     pub sheet: bool,
+    /// A box around it in the scene, as `[min, max]`; for a shared geometry it may be larger than need be.
+    pub reach: [[f32; 3]; 2],
 }
 
 impl Default for Draw {
@@ -566,6 +568,7 @@ impl Default for Draw {
             sheer: false,
             glass: false,
             sheet: false,
+            reach: [[f32::MIN; 3], [f32::MAX; 3]],
         }
     }
 }
@@ -662,6 +665,25 @@ impl Packed {
     }
 }
 
+/// The box around `positions`, as `[min, max]`: turned inside out when there are none.
+pub(crate) fn reach(positions: &[[f32; 3]]) -> [[f32; 3]; 2] {
+    let wider = |[lo, hi]: [[f32; 3]; 2], p: &[f32; 3]| {
+        [[lo[0].min(p[0]), lo[1].min(p[1]), lo[2].min(p[2])], [hi[0].max(p[0]), hi[1].max(p[1]), hi[2].max(p[2])]]
+    };
+    positions.iter().fold([[f32::INFINITY; 3], [f32::NEG_INFINITY; 3]], wider)
+}
+
+/// A box around the box `own` where the map `rows` puts it.
+fn standing([lo, hi]: &[[f32; 3]; 2], rows: &[[f32; 4]; 3]) -> [[f32; 3]; 2] {
+    let end = |far: bool| {
+        rows.map(|r| {
+            let along = |k: usize| if (r[k] > 0.0) == far { r[k] * hi[k] } else { r[k] * lo[k] };
+            along(0) + along(1) + along(2) + r[3]
+        })
+    };
+    [end(false), end(true)]
+}
+
 /// Upload the meshes of `scene`, then `extra` (the ground and the horizon), to GPU buffers, the geometry
 /// `copies` share once; an error in words when they do not fit the device.
 ///
@@ -672,8 +694,11 @@ pub fn upload(device: &wgpu::Device, scene: &Scene3d, extra: &[Mesh], copies: &C
     let mut draws = Vec::new();
     let mut places = vec![Place::IDENTITY.rows()];
     places.extend(copies.copies.iter().map(|c| c.place.rows()));
-    let sources: Vec<Vec<(u32, u32)>> =
-        copies.sources.iter().map(|s| s.parts.iter().map(|p| packed.push(&p.positions, &p.normals, &p.uvs, &p.indices)).collect()).collect();
+    let sources: Vec<Vec<((u32, u32), [[f32; 3]; 2])>> = copies
+        .sources
+        .iter()
+        .map(|s| s.parts.iter().map(|p| (packed.push(&p.positions, &p.normals, &p.uvs, &p.indices), reach(&p.positions))).collect())
+        .collect();
     // The layers the texture array has for this scene (`GpuPipeline::prepare_textures`), and each
     // material's look once (a texture's mean colour is not cheap).
     let layers = SceneLayers::of(scene);
@@ -682,18 +707,19 @@ pub fn upload(device: &wgpu::Device, scene: &Scene3d, extra: &[Mesh], copies: &C
 
     for (i, mesh) in scene.meshes.iter().chain(extra).enumerate() {
         let shared = copies.of_mesh(i).and_then(|(copy, part)| {
-            let range = sources.get(copies.copies.get(copy)?.source)?.get(part)?;
-            Some((*range, copy as u32 + 1))
+            let of = copies.copies.get(copy)?;
+            let (range, own) = sources.get(of.source)?.get(part)?;
+            Some((*range, copy as u32 + 1, standing(own, &of.place.rows())))
         });
-        let ((first_index, index_count), place) =
-            shared.unwrap_or_else(|| (packed.push(&mesh.positions, &mesh.normals, &mesh.uvs, &mesh.indices), 0));
+        let ((first_index, index_count), place, reach) =
+            shared.unwrap_or_else(|| (packed.push(&mesh.positions, &mesh.normals, &mesh.uvs, &mesh.indices), 0, reach(&mesh.positions)));
         if index_count > 0 {
             let look = *looks
                 .entry(mesh.material.as_str())
                 .or_insert_with(|| surface_draw(scene, &surfaces, &mesh.material, material_draw(scene, &layers, &mesh.material)));
             let casts_shadow = crate::shadow_atlas::casts_fixture_shadow(&mesh.material);
             let emissive = if mesh.material.eq_ignore_ascii_case("light-lens-lit") { 1.0 } else { 0.0 };
-            draws.push(Draw { first_index, index_count, place, casts_shadow: casts_shadow && look.casts_shadow, emissive, ..look });
+            draws.push(Draw { first_index, index_count, place, casts_shadow: casts_shadow && look.casts_shadow, emissive, reach, ..look });
         }
     }
     let Packed { mut vertices, mut indices } = packed;
