@@ -35,8 +35,17 @@ pub struct Indoors {
 
 impl Indoors {
     /// The spaces of `scene` whose room has a ceiling in it that `clip` leaves in the picture, the largest
-    /// first where there are too many.
+    /// first where there are more than a frame carries.
     pub fn of(scene: &Scene3d, clip: Option<[[f32; 3]; 2]>) -> Self {
+        Self::at_most(scene, clip, [MAX_ROOMS, MAX_EDGES])
+    }
+
+    /// All spaces of `scene` whose room has a ceiling in it, however many: for [`Indoors::holds`], not for a frame.
+    pub fn all(scene: &Scene3d) -> Self {
+        Self::at_most(scene, None, [usize::MAX; 2])
+    }
+
+    fn at_most(scene: &Scene3d, clip: Option<[[f32; 3]; 2]>, [rooms, edges]: [usize; 2]) -> Self {
         let shows = |m: &&crate::types::Mesh| part_of(m) == "ceiling" && clip.is_none_or(|[_, hi]| f64::from(hi[2]) >= f64::from(m.bounds().min[2]));
         let ceiled: BTreeSet<_> =
             if scene.spaces.is_empty() { BTreeSet::new() } else { scene.meshes.iter().filter(shows).map(|m| m.object).collect() };
@@ -55,7 +64,7 @@ impl Indoors {
         // The slopes of one ceiling begin at one floor; the passages through a room's walls do not.
         let mut whole: BTreeMap<(ArchId, u64), ([f64; 4], Vec<usize>)> = BTreeMap::new();
         for (s, plan, ceiling) in found {
-            if out.rooms.len() < MAX_ROOMS && out.edges.len() + s.edges.len() <= MAX_EDGES {
+            if out.rooms.len() < rooms && out.edges.len() + s.edges.len() <= edges {
                 let of_room = whole.entry((s.room, s.low.to_bits())).or_insert((plan, Vec::new()));
                 let [a, b] = [of_room.0, plan];
                 of_room.0 = [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])];
@@ -67,7 +76,7 @@ impl Indoors {
             }
         }
         for (plan, parts) in whole.into_values().filter(|(_, parts)| parts.len() > 1) {
-            if out.boxes.len() < MAX_ROOMS {
+            if out.boxes.len() < rooms {
                 for part in parts {
                     if let Some(room) = out.rooms.get_mut(part) {
                         room[3] = out.boxes.len() as f32;
@@ -213,6 +222,7 @@ mod tests {
         let rooms = rooms_of(&m);
         assert_eq!(rooms.rooms.len(), MAX_ROOMS);
         assert!(rooms.holds([149.0 * 5.0 + 0.5, 2.0, 1.0]) && !rooms.holds([0.5, 2.0, 1.0]));
+        assert!(Indoors::all(&Scene3d::build(&m)).holds([0.5, 2.0, 1.0]), "without a frame to fit in, all are there");
         // Outlines past the edges a frame carries: the largest rooms stay whole.
         let round = |k: u32, r: f64| {
             (0..200).map(|i| Vec2::new(f64::from(k) * 50.0, 0.0) + Vec2::from_angle(f64::from(i) * std::f64::consts::TAU / 200.0) * r).collect()

@@ -8,7 +8,7 @@
 //   [3] min.x the first triangle, left_or_first the root of the subtree, count what is added to the
 //       materials of the triangles
 const COPY: u32 = 0x80000000u;
-// Set for a scene with copies (shaders.rs `with_copies`): the kernel of any other does without the steps.
+// Set for a scene with copies (shaders.rs `Extras`): the kernel of any other does without the steps.
 override HAS_COPIES: bool = false;
 
 struct Copy { back_x: vec4<f32>, back_y: vec4<f32>, back_z: vec4<f32>, to_x: vec4<f32>, to_y: vec4<f32>, to_z: vec4<f32>, first: u32, root: u32, material: u32 };

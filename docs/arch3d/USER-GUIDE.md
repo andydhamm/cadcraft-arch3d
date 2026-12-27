@@ -929,8 +929,8 @@ cargo run -q -p cadcraft-cli -- run --metric \
 
 `backdrop` sets what the 3D view, the raster Finalize and the path tracer show behind the model: a solid colour
 (`{"kind": "colour", "colour": "#204060"}`), a two-colour sky gradient (`{"kind": "gradient", "top", "bottom"}`), an
-image, flat or 360-degree equirectangular (`{"kind": "image", "item", "projection"}`), or none. A backdrop never lights
-the scene.
+image, flat or 360-degree equirectangular (`{"kind": "image", "item", "projection"}`), or none. It shows through window
+glass too, a little darker for the glass. A backdrop never lights the scene.
 
 ```sh
 cargo run -q -p cadcraft-cli -- run --metric \
@@ -1308,6 +1308,30 @@ Depth of field is rendered by the path tracer only.
 - `lift` (-0.5 to 0.5): added after the rest.
 
 The sun also takes `disc` (0 to 10), its angular diameter in degrees.
+
+### The view out of the windows
+
+By day the open air is ten to fifty times as bright as a lit room, so a camera exposed for the room shows white windows.
+Photographers put a grey film on the glass or blend in a second, darker picture of the view. `windowStops` does that:
+the camera sees what is behind the windows that many stops darker, 0 (off, the default) to 10, each stop half the light.
+It goes on `look`, on a `camera` or on one `render`:
+
+```text
+render {"camera":"kitchen","final":"path","exposure":{"ev100":8},"windowStops":3}
+```
+
+3 suits a room with sun or lamps in it on a clear day, 4 or 5 a dim one, 1 or 2 an overcast day or a garden in the
+shade. A rule: take the exposure the view would need outside (about EV 15 in the sun, 12 to 13 under clouds or in the
+shade), subtract the room's, and leave the view two to three stops brighter than that, as the eye expects it.
+
+The light that comes in, the room and an automatic exposure stay as they are. It works for a camera inside a room with a
+ceiling or in a bay window, and reaches everything seen through a window, a glazed or open door, a cased opening, a
+glass wall, a dormer or a skylight that leads outdoors: sky, garden and the house's own outer walls alike, and their
+image in a pane or a mirror. The shine of a window on a floor or a table top is light in the room and stays. A room or a
+closet behind an inner glass door keeps its brightness, and so does the view past an open side of a room where no wall
+stands. A picture or colour backdrop has its own brightness and is not darkened. Only the path tracer does it; the live
+view and the raster pictures do not. Where it changes nothing, from outside or in a building without a way to look out,
+the reply's `textureNote` says so.
 
 ### Render-only keys
 

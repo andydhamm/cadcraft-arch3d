@@ -157,40 +157,75 @@ const UNIFORM: wgpu::BufferBindingType = wgpu::BufferBindingType::Uniform;
 const READ: wgpu::BufferBindingType = wgpu::BufferBindingType::Storage { read_only: true };
 const WRITE: wgpu::BufferBindingType = wgpu::BufferBindingType::Storage { read_only: false };
 
-/// How a kernel for a scene with copies is compiled (`HAS_COPIES` in `pt/copies.wgsl`).
-pub(super) fn with_copies() -> wgpu::PipelineCompilationOptions<'static> {
-    wgpu::PipelineCompilationOptions { constants: &[("HAS_COPIES", 1.0)], ..Default::default() }
+/// What a kernel is compiled with besides the usual: steps that cost every picture time and few need.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct Extras {
+    /// The scene has copies (`HAS_COPIES` in `pt/copies.wgsl`).
+    pub copies: bool,
+    /// The still keeps apart what the camera sees behind clear glass (`LOOKS_OUT` in `pt/kernel.wgsl`).
+    pub looks_out: bool,
+}
+
+impl Extras {
+    /// For a scene with copies and nothing else.
+    pub const COPIES: Extras = Extras { copies: true, looks_out: false };
+
+    /// How a kernel with these is compiled.
+    pub fn options(self) -> wgpu::PipelineCompilationOptions<'static> {
+        let constants: &[(&str, f64)] = match (self.copies, self.looks_out) {
+            (false, false) => &[],
+            (true, false) => &[("HAS_COPIES", 1.0)],
+            (false, true) => &[("LOOKS_OUT", 1.0)],
+            (true, true) => &[("HAS_COPIES", 1.0), ("LOOKS_OUT", 1.0)],
+        };
+        wgpu::PipelineCompilationOptions { constants, ..Default::default() }
+    }
+}
+
+/// The kernel's `entry` with `extras`, on `layout`: the ray-query kernel where `rq`, else the compute one. Built
+/// the first time it is needed and kept with the device, as [`PtPipelines::shared`].
+fn extended(
+    gpu: &ComputeGpu,
+    cache: Option<&wgpu::PipelineCache>,
+    entry: &str,
+    extras: Extras,
+    rq: bool,
+    layout: impl FnOnce() -> wgpu::PipelineLayout,
+) -> Result<wgpu::ComputePipeline, String> {
+    let mut kept = gpu.extended_pipelines.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let key = format!("{entry} {extras:?} {rq}");
+    if let Some(built) = kept.get(&key) {
+        return Ok(built.clone());
+    }
+    let device = &gpu.device;
+    let source = if rq { "pt-rq-kernel" } else { "pt-kernel" };
+    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let module = crate::shader_registry::module(device, source).ok_or_else(|| format!("the {source} shader cannot be made"))?;
+    let built = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: Some(entry),
+        layout: Some(&layout()),
+        module: &module,
+        entry_point: Some(entry),
+        compilation_options: extras.options(),
+        cache,
+    });
+    if let Some(e) = futures::executor::block_on(scope.pop()) {
+        return Err(e.to_string());
+    }
+    kept.insert(key, built.clone());
+    Ok(built)
 }
 
 impl PtPipelines {
-    /// The compute kernel's `entry` for a scene with copies: built the first time such a scene is drawn
-    /// and kept with the device, as [`PtPipelines::shared`].
-    pub fn for_copies(&self, gpu: &ComputeGpu, cache: Option<&wgpu::PipelineCache>, entry: &str) -> Result<wgpu::ComputePipeline, String> {
-        let mut kept = gpu.copies_pipelines.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(built) = kept.get(entry) {
-            return Ok(built.clone());
-        }
-        let device = &gpu.device;
-        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let module = crate::shader_registry::module(device, "pt-kernel").ok_or("the pt-kernel shader cannot be made")?;
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some(entry),
-            bind_group_layouts: &[Some(&self.kernel_layout)],
-            immediate_size: 0,
-        });
-        let built = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some(entry),
-            layout: Some(&layout),
-            module: &module,
-            entry_point: Some(entry),
-            compilation_options: with_copies(),
-            cache,
-        });
-        if let Some(e) = futures::executor::block_on(scope.pop()) {
-            return Err(e.to_string());
-        }
-        kept.insert(entry.to_string(), built.clone());
-        Ok(built)
+    /// The compute kernel's `entry` with `extras`.
+    pub fn with(&self, gpu: &ComputeGpu, cache: Option<&wgpu::PipelineCache>, entry: &str, extras: Extras) -> Result<wgpu::ComputePipeline, String> {
+        extended(gpu, cache, entry, extras, false, || {
+            gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some(entry),
+                bind_group_layouts: &[Some(&self.kernel_layout)],
+                immediate_size: 0,
+            })
+        })
     }
 
     /// The pipelines of `gpu`: built on the first call and kept with the device (and its clones),
@@ -215,7 +250,7 @@ impl PtPipelines {
         let device = &gpu.device;
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let kernel_layout = kernel_bind_group_layout(device, "pt kernel");
-        let resolve_layout = layout(device, "pt resolve", &[UNIFORM, READ, WRITE]);
+        let resolve_layout = layout(device, "pt resolve", &[UNIFORM, READ, WRITE, READ]);
         let denoise_layout = layout(device, "pt denoise", &[UNIFORM, READ, READ, WRITE]);
         let module = |label: &str| crate::shader_registry::module(device, label).ok_or_else(|| format!("the {label} shader cannot be made"));
         let kernel = module("pt-kernel")?;
@@ -254,6 +289,11 @@ impl PtPipelines {
 }
 
 impl RqPtPipelines {
+    /// The path kernel of a still that keeps apart what the camera sees behind clear glass.
+    pub fn looking_out(&self, gpu: &ComputeGpu, cache: Option<&wgpu::PipelineCache>) -> Result<wgpu::ComputePipeline, String> {
+        extended(gpu, cache, "trace_main", Extras { looks_out: true, ..Extras::COPIES }, true, || self.rq_pipeline_layout.clone())
+    }
+
     /// The ray-query pipelines of `gpu`: built on the first call and kept with the device (and its
     /// clones), as [`PtPipelines::shared`]. A build that fails is not kept, so every call reports it.
     ///
@@ -289,7 +329,7 @@ pub fn build_rq_pipelines(gpu: &ComputeGpu, cache: Option<&wgpu::PipelineCache>)
             layout: Some(&rq_pipeline_layout),
             module: &module,
             entry_point: Some(entry_point),
-            compilation_options: with_copies(),
+            compilation_options: Extras::COPIES.options(),
             cache,
         })
     };

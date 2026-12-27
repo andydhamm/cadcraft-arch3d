@@ -31,6 +31,7 @@ pub(crate) const LOOK_KEYS: &[&str] = &[
     "aperture",
     "focus",
     "film",
+    "windowStops",
 ];
 
 /// `look` command spec.
@@ -38,7 +39,7 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("look", "Render Look", run_look)
             .menu(&["Architecture", "Render", "Render Look"])
-            .params("{technique?: standard|path|clay|technical|photoreal, exposure?: \"auto\"|{ev100: -10..24}, toneMap?: aces|hable|none, sun?: false|\"default\"|{on?, intensity?: 0..200000, shadows?, angle?: name|null}, sky?: bool|{on?, turbidity?: 1.7..10, stars?, moon?: {lux?: 0..10, azimuth?, elevation?: -90..90}}, lightSet?: name|null, cutaway?: bool, clip?: null|{min: [x,y,z], max: [x,y,z]}, nearClip?: null|metres, projection?: rectilinear|panini, compression?: 0..1, shift?: -1..1, aperture?: null|0.5..64, focus?: null|metres in (0, 10000], film?: null|photoreal|{bloom?: 0..1, bloomThreshold?: >0, vignette?: 0..1, whiteBalance?: null|1500..15000, contrast?: 0.5..2, saturation?: 0..2, lift?: -0.5..0.5}} (sun also takes disc?: 0..10 degrees)")
+            .params("{technique?: standard|path|clay|technical|photoreal, exposure?: \"auto\"|{ev100: -10..24}, toneMap?: aces|hable|none, sun?: false|\"default\"|{on?, intensity?: 0..200000, shadows?, angle?: name|null}, sky?: bool|{on?, turbidity?: 1.7..10, stars?, moon?: {lux?: 0..10, azimuth?, elevation?: -90..90}}, lightSet?: name|null, cutaway?: bool, clip?: null|{min: [x,y,z], max: [x,y,z]}, nearClip?: null|metres, projection?: rectilinear|panini, compression?: 0..1, shift?: -1..1, aperture?: null|0.5..64, focus?: null|metres in (0, 10000], film?: null|photoreal|{bloom?: 0..1, bloomThreshold?: >0, vignette?: 0..1, whiteBalance?: null|1500..15000, contrast?: 0.5..2, saturation?: 0..2, lift?: -0.5..0.5}, windowStops?: 0..10 (how much darker a camera in a room sees the open air; path tracer)} (sun also takes disc?: 0..10 degrees)")
             .interactive(|_| Ok(Box::new(LookM::default()))),
     ]
 }
@@ -62,6 +63,7 @@ enum LookState {
     Aperture,
     Focus,
     Film,
+    Windows,
     Backdrop,
 }
 
@@ -95,6 +97,7 @@ impl Interactive for LookM {
                     "Aperture".into(),
                     "Focus".into(),
                     "Film".into(),
+                    "Windows".into(),
                     "Backdrop".into(),
                 ];
                 p
@@ -167,6 +170,9 @@ impl Interactive for LookM {
                 p.keywords = vec!["none".into(), "photoreal".into()];
                 p
             }
+            LookState::Windows => {
+                Prompt::new("Stops to darken the view out of the windows (0..10, 0 = off; 3 suits a lit room by day):", Accept::TEXT)
+            }
             LookState::Backdrop => {
                 let mut p = Prompt::new("Backdrop:", Accept::TEXT);
                 p.keywords = vec!["sky".into(), "none".into()];
@@ -201,6 +207,7 @@ impl Interactive for LookM {
                             "Aperture" => LookState::Aperture,
                             "Focus" => LookState::Focus,
                             "Film" => LookState::Film,
+                            "Windows" => LookState::Windows,
                             "Backdrop" => LookState::Backdrop,
                             _ => LookState::Main,
                         };
@@ -306,6 +313,15 @@ impl Interactive for LookM {
                             Err(_) => return Ok(Step::Continue),
                         };
                         let params = json!({"compression": v});
+                        self.state = LookState::Main;
+                        s.execute("look", &params)
+                    }
+                    LookState::Windows => {
+                        let v: f64 = match t.trim().parse() {
+                            Ok(v) => v,
+                            Err(_) => return Ok(Step::Continue),
+                        };
+                        let params = json!({"windowStops": v});
                         self.state = LookState::Main;
                         s.execute("look", &params)
                     }
@@ -444,10 +460,10 @@ fn global_look(model: &ArchModel) -> Look {
     l
 }
 
-/// A look as JSON, with exactly the keys the acceptance checks compare.
+/// A look as JSON, with exactly the keys the acceptance checks compare, and `windowStops` where it is set.
 pub(crate) fn describe_look(l: &Look) -> Value {
     let enum_name = |v: Result<Value, serde_json::Error>| v.unwrap_or(Value::Null);
-    json!({
+    let mut out = json!({
         "technique": enum_name(serde_json::to_value(l.technique)),
         "exposure": match l.exposure {
             ExposureSetting::Auto => json!("auto"),
@@ -482,7 +498,11 @@ pub(crate) fn describe_look(l: &Look) -> Value {
         "cutaway": l.cutaway,
         "clip": l.clip.as_ref().map_or(Value::Null, |c| json!({"min": c.min, "max": c.max})),
         "nearClip": l.near_clip,
-    })
+    });
+    if let Some(o) = out.as_object_mut().filter(|_| l.window_stops != 0.0) {
+        o.insert("windowStops".into(), json!(l.window_stops));
+    }
+    out
 }
 
 fn parse_technique(cmd: &str, v: &Value) -> Result<Technique, EngineError> {
@@ -802,6 +822,7 @@ pub(crate) fn apply_look_params_with(
             }
             "focus" => parse_focus(cmd, v, allow_pick, &mut work)?,
             "film" => parse_film(cmd, v, &mut work)?,
+            "windowStops" => work.window_stops = num_of(cmd, "windowStops", v)?,
             "nearClip" => match v {
                 Value::Null => work.near_clip = None,
                 _ => work.near_clip = Some(num_of(cmd, "nearClip", v)?),
@@ -1191,6 +1212,34 @@ mod tests {
         assert!(s.execute("look", &json!({"film": {"bloom": 0.1, "glow": 0.5}})).is_err());
         let r = s.execute("look", &json!({"film": {"bloom": 0.1}})).unwrap();
         assert_eq!(r["look"]["film"]["bloom"], json!(0.1));
+    }
+
+    #[test]
+    fn window_stops_are_set_kept_refused_and_undone() {
+        let mut s = Session::new();
+        assert!(s.execute("look", &json!({})).unwrap()["look"].get("windowStops").is_none(), "told only where it is set");
+        s.execute("camera", &json!({"save": "outside", "azimuth": 0.0})).unwrap();
+        assert_eq!(s.execute("look", &json!({"windowStops": 3})).unwrap()["look"]["windowStops"], json!(3.0));
+        for bad in [json!(11), json!(-1), json!("dark"), json!(null), json!([1])] {
+            let e = s.execute("look", &json!({"windowStops": bad})).unwrap_err().to_string();
+            assert!(e.contains("windowStops"), "{e}");
+            assert_eq!(s.doc().unwrap().arch.look.window_stops, 3.0, "a refused call changes nothing");
+        }
+        // A camera has its own.
+        let r = s.execute("camera", &json!({"save": "inside", "azimuth": 0.0, "windowStops": 4})).unwrap();
+        let stops: Vec<Value> = r["cameras"].as_array().unwrap().iter().map(|c| c["look"]["windowStops"].clone()).collect();
+        assert_eq!(stops, [Value::Null, json!(4.0)]);
+        s.undo().unwrap();
+        s.undo().unwrap();
+        assert_eq!(s.doc().unwrap().arch.look.window_stops, 0.0);
+        s.redo().unwrap();
+        assert_eq!(s.doc().unwrap().arch.look.window_stops, 3.0);
+        // The interactive tool asks for the number, and asks again for what is not one.
+        s.start("look").unwrap();
+        s.input(Input::Keyword("Windows".to_string())).unwrap();
+        s.input(Input::Text("dark".to_string())).unwrap();
+        s.input(Input::Text("2.5".to_string())).unwrap();
+        assert_eq!(s.doc().unwrap().arch.look.window_stops, 2.5);
     }
 
     #[test]
