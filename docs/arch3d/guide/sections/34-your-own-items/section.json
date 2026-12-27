@@ -90,8 +90,8 @@
     {"label": "Floor overview", "in": "3D View", "say": "Click **Floor overview** to look down at the cabinet."},
     {"see": "cb0"},
     {"shot": "cabinet-pulls", "caption": "The cabinet wears your brass pulls."},
-    {"scroll": "Library", "to": "User catalog", "say": "Scroll the Library back up to the category tiles."},
-    {"label": "User catalog", "in": "Library", "say": "Click the **User catalog** category tile."},
+    {"label": "Duplex outlet", "in": "Library", "index": 0, "say": "In the Library, click your **Duplex outlet** tile to see its details."},
+    {"key": "Escape"},
     {"run": "library", "params": {"chips": [{"kind": "category", "value": "User catalog"}]}},
     {"expect": {"at": "/reply/items", "minLen": 3}},
     {"shot": "user-catalog", "caption": "The User catalog holds your material, outlet and pull."}
