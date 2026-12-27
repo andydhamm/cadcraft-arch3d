@@ -117,9 +117,80 @@ fn push_fill(list: &mut DisplayList, handle: cadcraft_doc::Handle, ink: &crate::
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
+
     use super::*;
     use crate::{Options, build_arch};
-    use cadcraft_doc::arch::{ArchId, Beam, Post};
+    use cadcraft_doc::arch::{ArchId, Beam, FRAMING_PLAN, FrameSettings, LAYER_FRAME_WALL, Post, Room, RoomType, arch_handle, room_handle};
+
+    /// The labels are placed by a table of widths, which must be the font's.
+    #[test]
+    fn a_text_is_as_wide_as_it_is_placed_for() {
+        let all: String = (' '..='~').filter(|c| *c != '%').collect();
+        for text in ["Joists 2x10 @ 406", "(3) LVL 1-3/4x11-7/8", "Drawing aid. Sizes are not calculated.", "", all.as_str()] {
+            let width = cadcraft_fonts::text_width(&cadcraft_fonts::TextFont::Stroke, text, 0.18, 1.0);
+            assert!((width - text_width(text, 0.18)).abs() < 1e-9, "{text}: {width} and {}", text_width(text, 0.18));
+        }
+    }
+
+    fn framed() -> Drawing {
+        let mut d = Drawing::new_metric();
+        let c = [(0.0, 0.0), (8.0, 0.0), (8.0, 6.0), (0.0, 6.0)].map(|(x, y)| Vec2::new(x, y));
+        for k in 0..4 {
+            d.arch.push_wall(Wall { exterior: k != 2, ..Wall::new(c[k], c[(k + 1) % 4], 0.2) });
+        }
+        let polygon = [(0.1, 0.1), (7.9, 0.1), (7.9, 5.9), (0.1, 5.9)].map(|(x, y)| Vec2::new(x, y)).to_vec();
+        d.arch.push_room(Room { polygon, room_type: RoomType::Living, ..Default::default() });
+        d.arch.plan_level = Some(0);
+        d
+    }
+
+    #[test]
+    fn a_plan_is_the_same_with_a_frame_until_a_layer_of_it_is_on() {
+        let mut d = framed();
+        let list = |d: &Drawing| build_arch(d, &Options::default(), false);
+        let plain = list(&d);
+        d.arch.frame = Some(FrameSettings { enabled: true, ..Default::default() });
+        // Without the layers, and with them off.
+        for _ in 0..2 {
+            let on = list(&d);
+            assert_eq!((on.prims.len(), &on.verts, &on.tris), (plain.prims.len(), &plain.verts, &plain.tris));
+            for name in cadcraft_doc::arch::FRAME_LAYERS {
+                d.ensure_layer(name);
+                d.layer_mut(name).unwrap().on = false;
+            }
+        }
+        d.layer_mut(LAYER_FRAME_WALL).unwrap().on = true;
+        let studs = |d: &Drawing| list(d).prims.iter().filter(|p| p.handle == arch_handle(ArchId(0)) && p.kind == Kind::Tris && p.aci7).count();
+        assert!(studs(&d) > 15, "each stud is a fill of its own");
+        // The wall round them is grey when it bears and has no fill when it does not.
+        let fills = |d: &Drawing, id| {
+            list(d).prims.iter().filter(|p| p.handle == arch_handle(ArchId(id)) && p.kind == Kind::Tris && p.color == SHADE).count()
+        };
+        assert_eq!((fills(&d, 0), fills(&d, 2)), (1, 0));
+        d.layer_mut(LAYER_FRAME_WALL).unwrap().plot = false;
+        let plotted = build_arch(&d, &Options::default(), true);
+        assert_eq!((plotted.prims.len(), &plotted.tris), (plain.prims.len(), &plain.tris), "a layer that is not plotted");
+    }
+
+    #[test]
+    fn the_framing_plan_draws_the_joists_and_their_sizes() {
+        let mut d = framed();
+        d.arch.frame = Some(FrameSettings { enabled: true, ..Default::default() });
+        let view = d.arch.plan_view(FRAMING_PLAN).unwrap().clone();
+        for name in cadcraft_arch::plan::layers_in_use(&d.arch, view.kind) {
+            d.ensure_layer(&name);
+        }
+        view.apply_layers(&mut d.layers);
+        d.arch.active_plan_view = Some(view.name.clone());
+        let plan = frame_plan(&d, false);
+        assert!(!plan.lines.is_empty() && !plan.labels.is_empty() && !plan.fills.is_empty());
+        let list = build_arch(&d, &Options::default(), false);
+        let on_room = list.prims.iter().filter(|p| p.handle == room_handle(ArchId(0))).count();
+        assert!(on_room > plan.lines.iter().filter(|l| l.handle == room_handle(ArchId(0))).count(), "the lines and the letters");
+        // The strokes of the letters stay within the places they were given.
+        assert!(list.verts.iter().all(|p| p.is_finite()) && list.bounds.min.y < -0.4, "the notice is under the house");
+    }
 
     #[test]
     fn posts_are_filled_and_beams_dashed_on_their_level_only() {

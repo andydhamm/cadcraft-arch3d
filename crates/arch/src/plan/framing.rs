@@ -36,6 +36,9 @@ const LEAST_ARROW: f64 = 0.8;
 const NEAR: f64 = 0.35;
 /// Places tried along a bay on each side of its middle, and bays tried for one label.
 const STEPS: i32 = 6;
+/// Places tried along a header: so far apart (m), and at most so many on each side of its middle.
+const SLIDE: f64 = 0.07;
+const MOST_SLIDES: f64 = 24.0;
 const MOST_BAYS: usize = 80;
 
 /// Which parts of the frame a plan shows.
@@ -387,7 +390,8 @@ impl Labels<'_> {
         let (n, half, reach) = (s.dir.perp(), s.width / 2.0, (s.along.1 - s.along.0) / 2.0);
         let c = s.middle();
         let sides = if outside.is_some_and(|o| o.dot(n) < 0.0) { [-n, n] } else { [n, -n] };
-        let slides: Vec<f64> = (0..=5).flat_map(|k| [k, -k]).skip(1).map(|k| reach * f64::from(k) / 5.0).collect();
+        let count = (reach / SLIDE).floor().clamp(0.0, MOST_SLIDES) as i32;
+        let slides: Vec<f64> = (0..=count).flat_map(|k| [k, -k]).skip(1).map(|k| SLIDE * f64::from(k)).collect();
         let mut spots: Vec<Spot> = Vec::new();
         for away in (0..10).map(|k| 0.05 + 0.2 * f64::from(k)) {
             for side in sides {

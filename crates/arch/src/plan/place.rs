@@ -9,14 +9,21 @@ const CELL: f64 = 1.0;
 /// A line through more cells than this is tested against every label.
 const MOST_CELLS: i64 = 4000;
 
-/// How wide `text` is when it is `height` high, or a little less: wide enough for every letter of the drafting font.
+/// How wide each character from the space to `~` is in the drafting font, in tenths of a sixth of its height.
+const WIDTHS: [u8; 95] = [
+    32, 20, 32, 42, 40, 48, 52, 20, 28, 28, 32, 52, 20, 52, 20, 44, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 20, 20, 48, 52, 48, 36, 54, 36, 42, 42,
+    42, 38, 36, 42, 44, 16, 32, 42, 34, 48, 44, 44, 42, 44, 42, 40, 32, 44, 36, 48, 40, 36, 40, 28, 28, 28, 32, 32, 20, 38, 38, 36, 38, 36, 24, 38,
+    38, 16, 20, 34, 16, 60, 38, 38, 38, 38, 26, 34, 24, 38, 32, 44, 34, 32, 34, 28, 16, 28, 48,
+];
+/// The widest letter there is, for a character without a width of its own, and the gap after each.
+const WIDEST: u8 = 60;
+const GAP: f64 = 16.0;
+
+/// How wide `text` is in the drafting font when it is `height` high.
 pub fn text_width(text: &str, height: f64) -> f64 {
-    let one = |c: char| match c {
-        'i' | 'l' | 'I' | '.' | ',' | ':' | '\'' | '|' | 'j' | '(' | ')' | 'f' | 't' => 0.74,
-        'm' | 'w' | 'M' | 'W' | '@' | '-' | '+' | '=' | '%' => 1.27,
-        _ => 1.0,
-    };
-    text.chars().map(one).sum::<f64>() * height
+    let one = |c: char| u8::try_from(c).ok().and_then(|b| WIDTHS.get(usize::from(b).checked_sub(32)?)).copied().unwrap_or(WIDEST);
+    let all: f64 = text.chars().map(|c| f64::from(one(c)) + GAP).sum();
+    (all - GAP).max(0.0) / 60.0 * height
 }
 
 /// `rotation` turned so that text along it reads from the left or from below.

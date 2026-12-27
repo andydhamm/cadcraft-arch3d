@@ -360,7 +360,7 @@ fn push_views(d: &Drawing, list: &mut DisplayList, plotting: bool) {
                 if pts.len() < 3 || pts.len() != ring.points.len() {
                     continue;
                 }
-                let tris = crate::triangulate_evenodd(std::slice::from_ref(&pts));
+                let tris = if ring.hollow { Vec::new() } else { crate::triangulate_evenodd(std::slice::from_ref(&pts)) };
                 if tris.len() >= 3 {
                     let start = u32::try_from(list.tris.len()).unwrap_or(u32::MAX);
                     for q in &tris {

@@ -175,6 +175,11 @@ fn chains(next: &BTreeMap<(u32, u32), Vec<(u32, u32)>>) -> Vec<(Vec<(u32, u32)>,
 /// lies beyond it. The cut faces hide what is behind them, as the solid's own material would. `None` when `up` is
 /// parallel to the normal or not finite.
 pub fn section_view(scene: &Scene3d, plane: &Plane, up: [f64; 3]) -> Option<SectionView> {
+    section_view_behind(scene, plane, up, Vec::new())
+}
+
+/// The same with `before`, more that hides what lies behind it.
+pub(crate) fn section_view_behind(scene: &Scene3d, plane: &Plane, up: [f64; 3], before: Vec<Cap>) -> Option<SectionView> {
     let view = OrthoView::new(plane.normal(), up)?;
     let cut = section_cut(scene, plane, &view);
     let mut by_object: BTreeMap<(ArchKind, ArchId), Vec<Vec<[f64; 2]>>> = BTreeMap::new();
@@ -182,7 +187,7 @@ pub fn section_view(scene: &Scene3d, plane: &Plane, up: [f64; 3]) -> Option<Sect
         by_object.entry((r.kind, r.object)).or_default().push(r.points.clone());
     }
     let depth = plane.offset; // the view looks along the unit normal, so a point's depth is normal · p
-    let caps: Vec<Cap> = by_object.into_values().map(|rings| Cap::new(rings, depth)).collect();
+    let caps: Vec<Cap> = by_object.into_values().map(|rings| Cap::new(rings, depth)).chain(before).collect();
     let beyond = visible_lines_beyond(scene, &view, Some(plane), &caps);
     Some(SectionView { view, cut, beyond })
 }

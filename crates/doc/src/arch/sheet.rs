@@ -492,6 +492,8 @@ pub struct ViewLabel {
     pub kind: ArchKind,
     /// Owner id.
     pub object: ArchId,
+    /// How far it is turned, counter-clockwise (radians).
+    pub rotation: f64,
 }
 
 /// [`LINK_APP`] tags: `[1001 app, 1000 role, 1000 key, 1071 number]`.

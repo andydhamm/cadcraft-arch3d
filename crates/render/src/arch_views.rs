@@ -13,8 +13,16 @@ fn placed_point(view: &cadcraft_doc::arch::ArchView, p: [f64; 2]) -> Option<Vec2
     if q.iter().all(|v| v.is_finite()) { Some(Vec2::new(q[0], q[1])) } else { None }
 }
 
-fn draw_text(list: &mut DisplayList, handle: cadcraft_doc::Handle, ink: &crate::Ink, transparency: u8, at: Vec2, text: &str, height: f64) {
-    let params = TextParams::centered(at, height, 0.0);
+fn draw_text(
+    list: &mut DisplayList,
+    handle: cadcraft_doc::Handle,
+    ink: &crate::Ink,
+    transparency: u8,
+    at: Vec2,
+    text: &str,
+    (height, rotation): (f64, f64),
+) {
+    let params = TextParams::centered(at, height, rotation);
     let (sh, _) = place(&TextFont::Stroke, text, &params);
     for stroke in &sh.strokes {
         if stroke.len() >= 2 && stroke.iter().all(|p| p.is_finite()) {
@@ -37,7 +45,7 @@ fn draw_marker(list: &mut DisplayList, handle: cadcraft_doc::Handle, ink: &crate
         push_polyline_with_transparency(list, handle, ink, &[a, b], transparency);
     }
     if !text.is_empty() {
-        draw_text(list, handle, ink, transparency, at, text, radius);
+        draw_text(list, handle, ink, transparency, at, text, (radius, 0.0));
     }
 }
 
@@ -74,7 +82,7 @@ pub(crate) fn push_view_extras(d: &Drawing, view: &cadcraft_doc::arch::ArchView,
             let Some(at) = placed_point(view, label.at) else { continue };
             let ink = layer_ink(&label.layer);
             let transparency = layer_transparency(d, &label.layer);
-            draw_text(list, handle, &ink, transparency, at, &label.text, label.height);
+            draw_text(list, handle, &ink, transparency, at, &label.text, (label.height, label.rotation));
         }
     }
 
@@ -87,7 +95,7 @@ pub(crate) fn push_view_extras(d: &Drawing, view: &cadcraft_doc::arch::ArchView,
         let ink = layer_ink(layer);
         let transparency = layer_transparency(d, layer);
         match note.kind {
-            NoteKind::Text => draw_text(list, handle, &ink, transparency, at, &note.text, note.height),
+            NoteKind::Text => draw_text(list, handle, &ink, transparency, at, &note.text, (note.height, 0.0)),
             NoteKind::Marker => {
                 if note.height <= 0.0 || !note.height.is_finite() {
                     continue;
