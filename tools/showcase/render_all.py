@@ -6,6 +6,7 @@ import argparse
 import tempfile
 import hashlib
 import json
+import operator
 import os
 import shlex
 import struct
@@ -19,6 +20,16 @@ SET_SCRIPT_NAMES = ['phase-20-showcase.json', 'phase-21-showcase.json']
 SET_SCRIPTS = [os.path.join(ROOT, 'docs', 'arch3d', 'showcase', n) for n in SET_SCRIPT_NAMES]
 CAMERAS = ['Front', 'Back', 'Kitchen', 'Living']
 LOOK_CAMERAS = ['dusk', 'noon-hdri', 'overview']
+# The raster draws no light that comes back from a wall, so a room by day is black and white. The cameras that stand
+# inside are drawn in the evening, by the lamps of the house.
+INDOOR_CAMERAS = ['Kitchen', 'Living']
+INDOOR_LOOK = {'sun': False, 'lightSet': 'Evening', 'exposure': {'ev100': 5}}
+# The night picture of the full gallery is path-traced under a night sky: the lamps shine through the windows alone.
+NIGHT_LOOK = {'sun': {'azimuth': 300, 'elevation': -10}, 'sky': {'on': True}, 'lightSet': 'Evening', 'exposure': {'ev100': -0.5},
+              'denoise': 'learned'}
+# The drawing styles, all from one camera.
+STYLES = ['line-drawing', 'vector', 'watercolor', 'duotone']
+STYLE_CAMERA = 'noon-hdri'
 # Kinds that run on set.dxf (the drawing set) rather than bilevel.dxf.
 SET_KINDS = ('planview', 'rcp', 'roofplan', 'siteplan', 'interior', 'sheet', 'drawingset')
 PLAN_LEVEL_KINDS = ('floor', 'landing')
@@ -33,6 +44,7 @@ SHEET_DEVICE, SHEET_DPI = 'Gallery PNG', 72
 PHOTO_SCRIPT_NAME = 'phase-22-showcase.json'
 PHOTO_SCRIPT = os.path.join(ROOT, 'docs', 'arch3d', 'showcase', PHOTO_SCRIPT_NAME)
 TILE_W, BAND = 320, 12
+MAX_BOX = 8
 
 
 class Step(Exception):
@@ -166,14 +178,17 @@ def read_png(path):
     return w, h, nch, rows
 
 
-def to_rgb(w, nch, row):
-    """One decoded row as flat RGB bytes."""
-    out = bytearray(w * 3)
-    for x in range(w):
-        if nch >= 3:
-            out[x * 3:x * 3 + 3] = row[x * nch:x * nch + 3]
-        else:
-            out[x * 3:x * 3 + 3] = bytes([row[x * nch]]) * 3
+def scale_rows(w, h, nch, rows, tw):
+    """The picture as RGB rows `tw` pixels wide, each pixel the mean of the box it covers (at most MAX_BOX samples a side)."""
+    th = max(1, (h * tw) // w)
+    n = min(MAX_BOX, max(1, -(-w // tw)))
+    part = lambda size, count, t, k: min(size - 1, (t * n + k) * size // (count * n))
+    picks = [operator.itemgetter(*(part(w, tw, tx, k) * nch + (c if nch >= 3 else 0) for tx in range(tw) for c in range(3)))
+             for k in range(n)]
+    out = []
+    for ty in range(th):
+        src = [rows[part(h, th, ty, k)] for k in range(n)]
+        out.append(bytearray(s // (n * n) for s in map(sum, zip(*(p(row) for row in src for p in picks)))))
     return out
 
 
@@ -192,16 +207,7 @@ def contact_sheet(out_dir, files, name='contact-sheet.png'):
     tiles = []
     for f in files:
         w, h, nch, rows = read_png(os.path.join(out_dir, f))
-        th = max(1, (h * TILE_W) // w)
-        cols_x = [min(w - 1, tx * w // TILE_W) for tx in range(TILE_W)]
-        scaled = []
-        for ty in range(th):
-            src = to_rgb(w, nch, rows[min(h - 1, ty * h // th)])
-            r = bytearray(TILE_W * 3)
-            for tx, sx in enumerate(cols_x):
-                r[tx * 3:tx * 3 + 3] = src[sx * 3:sx * 3 + 3]
-            scaled.append(r)
-        tiles.append(scaled)
+        tiles.append(scale_rows(w, h, nch, rows, TILE_W))
     if not tiles:
         raise ValueError('no images')
     cols = min(4, len(tiles))
@@ -234,15 +240,24 @@ def _level_rows(levels):
     return out
 
 
-def plan(levels, views, sheets, with_set, size=(960, 720), spp=64, with_photo=False):
+def alone(views, schedules=()):
+    """Commands that take the views and schedules off the drawing, so that a plan's picture shows the plan and not the
+    whole model space with a small plan in it. The drawing file keeps them: nothing is saved."""
+    return ([('view.delete', {'id': v['id']}) for v in views]
+            + [('schedule.delete', {'id': s['id']}) for s in schedules if isinstance(s, dict) and 'id' in s])
+
+
+def plan(levels, views, sheets, with_set, size=(960, 720), spp=64, with_photo=False, schedules=(), photo_budget=None):
     """The gallery as rows of (file, kind, view, commands), in a fixed order. Pure: it runs nothing.
 
-    `levels` are names or {name, kind} rows, `views` {name, id, kind} rows, `sheets` {number, layout} rows.
+    `levels` are names or {name, kind} rows, `views` {name, id, kind} rows, `sheets` {number, layout} rows,
+    `schedules` {id} rows.
     A command is (name, params), where a `path` or `out` param is a bare file name that `main` puts under
     the output directory. A `replay` row's commands are cadcraft-cli `run` arguments instead. Rows of
     kinds in SET_KINDS run on set.dxf, the others on bilevel.dxf; `drawingset` is the PDF, not an image.
     With `with_photo` the photoreal run (a phase-22 camera replay plus the ladders and finals) is added,
-    after the look cameras; it is what `--full` writes that `--no-photo` leaves out.
+    after the look cameras; it is what `--full` writes that `--no-photo` leaves out. `photo_budget` is the time in
+    seconds each of its pictures may take (without it a room is sampled until its noise target is met).
     """
     size = list(size)
     rows, seen = [], set()
@@ -259,20 +274,25 @@ def plan(levels, views, sheets, with_set, size=(960, 720), spp=64, with_photo=Fa
     lv_rows = _level_rows(levels)
     vws = [v for v in views if isinstance(v, dict) and isinstance(v.get('name'), str) and 'id' in v]
     by_name = {v['name']: v['id'] for v in vws}
+    # The interior elevations and the schedules are in set.dxf alone.
+    house_alone = alone([v for v in vws if v.get('kind') != 'interior'])
+    set_alone = alone(vws, schedules)
     for name, _ in lv_rows:
         f = file_name('plan', name, '.png')
-        add(f, 'plan', name, [('export', {'path': f, 'level': name})])
+        add(f, 'plan', name, house_alone + [('export', {'path': f, 'level': name})])
     for name in ELECTRICAL_LEVELS:
         f = file_name('electrical', name, '.png')
-        add(f, 'electrical', name, [('view.electrical', {}), ('export', {'path': f, 'level': name})])
+        add(f, 'electrical', name, house_alone + [('view.electrical', {}), ('export', {'path': f, 'level': name})])
     for kind, names in (('elevation', ['South', 'North', 'East', 'West']), ('section', ['Section A', 'Section B'])):
         for n in names:
             f = file_name(kind, n.replace('Section ', ''), '.png')
             add(f, kind, n, [('export', {'path': f, 'view': by_name.get(n, f'<missing view {n}>')})])
     for c in CAMERAS:
         f = file_name('camera', c, '.png')
-        add(f, 'camera', c, [('render', {'out': f, 'size': size, 'camera': c})])
-    add('night.png', 'night', 'Front', [('render', {'out': 'night.png', 'size': size, 'sun': False, 'lightSet': 'Evening', 'camera': 'Front'})])
+        look = INDOOR_LOOK if c in INDOOR_CAMERAS else {}
+        add(f, 'camera', c, [('render', {'out': f, 'size': size, 'camera': c, **look})])
+    night = {**NIGHT_LOOK, 'final': 'path', 'spp': spp} if with_set else {'sun': False, 'lightSet': 'Evening'}
+    add('night.png', 'night', 'Front', [('render', {'out': 'night.png', 'size': size, 'camera': 'Front', **night})])
     add('path.png', 'path', 'default', [('render', {'out': 'path.png', 'size': size, 'final': 'path', 'spp': spp})])
     add('clay.png', 'clay', 'default', [('render', {'out': 'clay.png', 'size': size, 'style': 'clay'})])
     add('technical.png', 'technical', 'default', [('render', {'out': 'technical.png', 'size': size, 'style': 'technical'})])
@@ -287,6 +307,9 @@ def plan(levels, views, sheets, with_set, size=(960, 720), spp=64, with_photo=Fa
         if c in ('dusk', 'noon-hdri'):
             params['spp'] = spp  # their technique path-traces by itself
         add(f, 'look', c, [('render', params)])
+    for s in STYLES:
+        f = file_name('style', s, '.png')
+        add(f, 'style', s, [('render', {'camera': STYLE_CAMERA, 'size': size, 'out': f, 'style': s})])
     # The photoreal run (phase 22) is added after the look cameras, only when `with_photo` is True
     # (i.e. `--full` without `--no-photo`): replay the house plus the phase-22 camera script into
     # photo.dxf, then, per photoreal camera, its ladder (8 rungs + a contact sheet in a folder)
@@ -294,12 +317,13 @@ def plan(levels, views, sheets, with_set, size=(960, 720), spp=64, with_photo=Fa
     if with_photo:
         replay_photo = ['--cmd-file', SCRIPT, '--cmd-file', PHOTO_SCRIPT, '--save', 'photo.dxf']
         add('photo.dxf', 'replay', 'photo', replay_photo)
+        budget = {'timeBudget': photo_budget} if photo_budget else {}
         for cam, folder in zip(PHOTO_CAMERA_NAMES, PHOTO_FOLDERS):
             ladder_dir = f'ladder-{folder}'
-            add(ladder_dir, 'ladder', cam, [('render.ladder', {'camera': cam, 'out': ladder_dir, 'size': [640, 400]})])
+            add(ladder_dir, 'ladder', cam, [('render.ladder', {'camera': cam, 'out': ladder_dir, 'size': [640, 400], **budget})])
         for cam, folder in zip(PHOTO_CAMERA_NAMES, PHOTO_FOLDERS):
             f = file_name('photoreal', folder, '.png')
-            add(f, 'photoreal', cam, [('render', {'camera': cam, 'size': [1920, 1080], 'out': f})])
+            add(f, 'photoreal', cam, [('render', {'camera': cam, 'size': [1920, 1080], 'out': f, **budget})])
     replay = ['--cmd-file', SCRIPT]
     for sp in SET_SCRIPTS:
         replay += ['--cmd-file', sp]
@@ -308,11 +332,11 @@ def plan(levels, views, sheets, with_set, size=(960, 720), spp=64, with_photo=Fa
         if kind not in PLAN_LEVEL_KINDS:
             continue
         f = file_name('planview', f'{name}-floor', '.png')
-        add(f, 'planview', f'{name} Floor Plan', [('export', {'path': f, 'planView': f'{name} Floor Plan'})])
+        add(f, 'planview', f'{name} Floor Plan', set_alone + [('export', {'path': f, 'planView': f'{name} Floor Plan'})])
         f = file_name('planview', f'{name}-rcp', '.png')
-        add(f, 'rcp', f'{name} Reflected Ceiling', [('export', {'path': f, 'planView': f'{name} Reflected Ceiling'})])
-    add('planview-roof.png', 'roofplan', 'Roof Plan', [('export', {'path': 'planview-roof.png', 'planView': 'Roof Plan'})])
-    add('planview-site.png', 'siteplan', 'Site', [('export', {'path': 'planview-site.png', 'planView': 'Site'})])
+        add(f, 'rcp', f'{name} Reflected Ceiling', set_alone + [('export', {'path': f, 'planView': f'{name} Reflected Ceiling'})])
+    add('planview-roof.png', 'roofplan', 'Roof Plan', set_alone + [('export', {'path': 'planview-roof.png', 'planView': 'Roof Plan'})])
+    add('planview-site.png', 'siteplan', 'Site', set_alone + [('export', {'path': 'planview-site.png', 'planView': 'Site'})])
     for v in vws:
         if v.get('kind') == 'interior':
             f = file_name('interior', v['name'], '.png')
@@ -362,6 +386,7 @@ def parse_args(argv):
     ap.add_argument('--full', action='store_true', help='the full gallery: also the look cameras, plan views, interior elevations, sheets and the drawing-set PDF')
     ap.add_argument('--no-set', action='store_true', help='with --full: skip it after all (a plain run never renders it)')
     ap.add_argument('--no-photo', action='store_true', help='with --full: skip the photoreal ladders and finals')
+    ap.add_argument('--photo-budget', type=int, default=None, metavar='SECONDS', help='the time each photoreal picture may take at most')
     return ap.parse_args(argv)
 
 
@@ -384,10 +409,10 @@ def main(argv):
     a = parse_args(argv)
     try:
         w, h = (int(v) for v in a.size.lower().split('x'))
-        if not (1 <= w <= 16384 and 1 <= h <= 16384) or not (1 <= a.spp <= 65536):
+        if not (1 <= w <= 16384 and 1 <= h <= 16384) or not (1 <= a.spp <= 65536) or not (a.photo_budget is None or 1 <= a.photo_budget <= 86400):
             raise ValueError
     except ValueError:
-        print("render_all: --size must be WxH (1..16384) and --spp 1..65536", file=sys.stderr)
+        print("render_all: --size must be WxH (1..16384), --spp 1..65536 and --photo-budget 1..86400", file=sys.stderr)
         return 2
     out = os.path.abspath(a.out)
     os.makedirs(out, exist_ok=True)
@@ -425,7 +450,7 @@ def main(argv):
             rs.run('replay set', [], file=False, extra=args)
             if not os.path.exists(set_dxf):
                 raise Step('replay set', 'set.dxf was not written')
-            insp = inspect_rows(rs, {"planViews": True, "views": True, "sheets": True, "levels": True, "cameras": True})
+            insp = inspect_rows(rs, {"planViews": True, "views": True, "sheets": True, "levels": True, "cameras": True, "schedules": True})
         photo_cams = set()
         if r_photo is not None:
             # The photoreal run replays the house plus the phase-22 cameras into photo.dxf.
@@ -441,6 +466,7 @@ def main(argv):
         levels = [l for l in insp.get('levels', []) if isinstance(l, dict) and isinstance(l.get('name'), str)]
         views = [v for v in insp.get('views', []) if isinstance(v, dict) and 'name' in v and 'id' in v]
         sheets = [s for s in insp.get('sheets', []) if isinstance(s, dict)]
+        schedules = [s for s in insp.get('schedules', []) if isinstance(s, dict)]
         cams = {c.get('name') for c in insp.get('cameras', []) if isinstance(c, dict)}
         pv_names = {v.get('name') for v in insp.get('planViews', []) if isinstance(v, dict)}
         if not levels:
@@ -449,7 +475,7 @@ def main(argv):
         for lv in ELECTRICAL_LEVELS:
             if lv not in {l['name'] for l in levels}:
                 raise Step(f'electrical {lv}', 'no such level')
-        rows = plan(levels, views, sheets, not skip_set, size=(w, h), spp=a.spp, with_photo=photo)
+        rows = plan(levels, views, sheets, not skip_set, size=(w, h), spp=a.spp, with_photo=photo, schedules=schedules, photo_budget=a.photo_budget)
         plot_args, plot_cmds = set_plot_run(rows)
         if plot_cmds:
             with tempfile.TemporaryDirectory() as settings:
@@ -460,8 +486,8 @@ def main(argv):
                 continue
             if kind in ('elevation', 'section') and view not in names:
                 raise Step(f'{kind} {view}', 'the drawing has no such view')
-            if kind == 'look' and view not in cams:
-                raise Step(f'camera {view}', 'the drawing has no such camera')
+            if (kind == 'look' and view not in cams) or (kind == 'style' and STYLE_CAMERA not in cams):
+                raise Step(f'{"camera" if kind == "look" else kind} {view}', 'the drawing has no such camera')
             if kind in ('planview', 'rcp', 'roofplan', 'siteplan') and view not in pv_names:
                 raise Step(f'{kind} {view}', 'the drawing has no such plan view')
             if kind in ('ladder', 'photoreal') and view not in photo_cams:

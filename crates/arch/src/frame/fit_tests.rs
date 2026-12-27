@@ -134,6 +134,19 @@ fn a_wall_is_lower_only_where_another_storey_stands_on_it() {
     assert!((4..8).all(|k| count(&frame(&m, k), Stud) >= 8));
 }
 
+/// The same where a wall of the lower storey goes up through both and on past the upper one.
+#[test]
+fn a_wall_through_both_storeys_does_not_hide_the_outline_of_the_upper_one() {
+    let mut m = part();
+    m.walls[0].top_level = Some(1);
+    let w = inside(&mut m, (0.0, 3.0), (8.0, 3.0));
+    m.walls.iter_mut().filter(|x| x.id == w).for_each(|x| x.height = 3.0);
+    let list = frame(&m, 8);
+    let under = list.iter().filter(|x| along(&m, x).0.0 < 5.0).map(|x| x.board.z.1).fold(0.0, f64::max);
+    let joists = HouseFrame::make(&m, None).joists(1).expect("joists").z.0;
+    assert!((under - joists).abs() < 1e-6 && (top_of(&list) - 3.0).abs() < 1e-6, "{under} {}", top_of(&list));
+}
+
 /// Where the top of a wall steps down both ends of the plates have a stud under them, over a window a short one.
 #[test]
 fn both_ends_of_the_plates_stand_on_something_where_the_top_steps() {
@@ -392,6 +405,27 @@ fn a_gable_has_a_stud_under_its_peak() {
     // Over a window it is a short one.
     m.push_opening(window(1, 3.5, 1.2));
     assert_eq!((under_peak(&m, Stud), under_peak(&m, Cripple)), (0, 1));
+}
+
+/// A gambrel bends on both sides of its peak too: the plates are in pieces there, with a stud under each joint.
+#[test]
+fn every_bend_of_a_wall_s_top_has_a_stud_under_it() {
+    let mut m = square();
+    let shape = RoofShape { style: RoofStyle::Gambrel, ..Default::default() };
+    let roof = crate::roof::build_roof(&m, 0, &Roof { shape, pitch_rise: 10.0, ..Default::default() }).expect("a roof");
+    m.push_roof(roof);
+    let mut seen = 0;
+    for k in 0..4 {
+        let list = on(&m, k);
+        let middle = |x: &Member| (along(&m, x).0.0 + along(&m, x).0.1) / 2.0;
+        // Where one of the upper plates ends and the next one goes on.
+        let plates: Vec<_> = of(&list, Plate).into_iter().filter(|x| x.board.z.0 > 1.0).map(|x| along(&m, x).0).collect();
+        for joint in plates.iter().map(|u| u.1).filter(|u| plates.iter().any(|v| (v.0 - u).abs() < 1e-6)) {
+            assert!(of(&list, Stud).iter().any(|x| (middle(x) - joint).abs() < 1e-3), "w{k}: none at {joint:.3}");
+            seen += 1;
+        }
+    }
+    assert!(seen >= 6, "{seen}");
 }
 
 /// An inside wall that goes on from a corner of the house ends against that corner; the corner is as it is without it.
