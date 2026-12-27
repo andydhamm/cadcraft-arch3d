@@ -55,7 +55,8 @@ fn view(eye: [f64; 3], to: [f64; 3], fov: f64) -> Camera {
 /// one looks out of the south wall, and what the tracer had to say.
 fn day(s: &Scene3d, camera: &Camera) -> Option<(Vec<[f32; 2]>, Option<String>)> {
     let gpu = shared_compute()?;
-    let opts = PathOptions { spp: 32, bounces: 2, denoise: false, rt: false, ..PathOptions::default() };
+    // A sample a pass: how many a busy card puts in one does not show in the last bits of the sums.
+    let opts = PathOptions { spp: 32, spp_per_step: 1, bounces: 2, denoise: false, rt: false, ..PathOptions::default() };
     let sky = Lighting { sun: Some(crate::Light { dir: [0.0, 0.6, 0.8], ..crate::Light::DEFAULT }), ..even_sky(8000.0, true) };
     let mut dark = sky.clone();
     dark.look.window_stops = 3.0;

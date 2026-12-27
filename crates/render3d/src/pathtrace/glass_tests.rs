@@ -194,7 +194,8 @@ fn two_rooms() -> Scene3d {
 fn window_stops_darken_the_open_air_alone() {
     let Some(gpu) = shared_compute() else { return };
     let s = two_rooms();
-    let opts = PathOptions { spp: 32, bounces: 2, denoise: false, rt: false, ..PathOptions::default() };
+    // A sample a pass: how many a busy card puts in one does not show in the last bits of the sums.
+    let opts = PathOptions { spp: 32, spp_per_step: 1, bounces: 2, denoise: false, rt: false, ..PathOptions::default() };
     let sky = Lighting { sun: Some(crate::Light { dir: [-0.6, 0.0, 0.8], ..crate::Light::DEFAULT }), ..even_sky(3000.0, true) };
     let mut dark = sky.clone();
     dark.look.window_stops = 3.0;
