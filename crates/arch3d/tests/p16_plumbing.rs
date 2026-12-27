@@ -82,7 +82,10 @@ fn flat_house_digest_unchanged_by_the_pipeline() {
     // when phase 18 gave the room floors their room-type finish, when the fascia boards' faces were
     // turned outwards, when the gable walls came to end on their corners' mitres and when the finishes'
     // pictures were laid with their top up (each the only change).
-    let s = Scene3d::build(&house());
+    // The covers of the recessed lights came later: they are looked at apart.
+    let mut s = Scene3d::build(&house());
+    let covers: Vec<_> = s.meshes.extract_if(.., |m| m.material == "ceiling-lamp").collect();
+    assert_eq!(covers.iter().map(|m| m.object.0).collect::<Vec<_>>(), [1], "one mesh for the two lights of the north-west room");
     assert_eq!(s.digest(), "6fded0b246830c27");
     let meshes: Vec<(&str, u32)> = s.meshes.iter().map(|m| (m.material.as_str(), m.object.0)).collect();
     let want = [
