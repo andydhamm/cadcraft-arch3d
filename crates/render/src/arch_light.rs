@@ -6,7 +6,7 @@ use cadcraft_doc::Drawing;
 use cadcraft_doc::arch::light_handle;
 
 use crate::DisplayList;
-use crate::arch::{arch_layer_skipped, layer_transparency, on_shown_level, push_polyline_with_transparency};
+use crate::arch::{arch_layer_skipped, layer_transparency, on_layer, on_shown_level, push_polyline_with_transparency};
 
 /// The layer fixture symbols are drawn on.
 pub(crate) const LIGHT_LAYER: &str = "E-LITE";
@@ -26,6 +26,7 @@ pub(crate) fn push_lights(d: &Drawing, list: &mut DisplayList, plotting: bool) {
             }
         }
     }
+    on_layer(d, list, plotting, LIGHT_LAYER);
 }
 
 #[cfg(test)]

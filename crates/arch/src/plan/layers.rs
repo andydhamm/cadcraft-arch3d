@@ -2,9 +2,10 @@
 //! commands that create no layer) may lack them, and a plan view's layer rules can only hide a
 //! layer that exists, so opening a view creates every one of these first.
 
-use cadcraft_doc::arch::{ArchModel, OpeningKind, Placement, PlanKind};
+use cadcraft_doc::arch::{ArchModel, FOUNDATION_LAYER, LAYER_CALLOUT, MOLDING_LAYER, OpeningKind, Placement, PlanKind};
 
 use crate::casework::{cabinet_layer, fixture_layer};
+use crate::furnishing::furnishing_layer;
 use crate::plan::tags::{LAYER_CASE_TAG, LAYER_DOOR_TAG, LAYER_WINDOW_TAG};
 use crate::site::north_arrow;
 
@@ -45,8 +46,8 @@ pub fn layers_in_use(model: &ArchModel, kind: PlanKind) -> Vec<String> {
     for d in &model.dormers {
         add(&d.layer);
     }
-    if !model.stairs.is_empty() {
-        add("A-STAIR");
+    for s in &model.stairs {
+        add(if s.layer.is_empty() { "A-STAIR" } else { &s.layer });
     }
     if !model.railings.is_empty() {
         add("A-RAIL");
@@ -61,7 +62,7 @@ pub fn layers_in_use(model: &ArchModel, kind: PlanKind) -> Vec<String> {
         add(&s.layer);
     }
     for f in &model.foundations {
-        add(&f.layer);
+        add(if f.layer.is_empty() { FOUNDATION_LAYER } else { &f.layer });
     }
     for p in &model.posts {
         add(&p.layer);
@@ -95,8 +96,27 @@ pub fn layers_in_use(model: &ArchModel, kind: PlanKind) -> Vec<String> {
     for f in &model.fixtures {
         add(fixture_layer(f.kind));
     }
+    for c in &model.countertops {
+        add(&c.layer);
+    }
+    if !model.backsplashes.is_empty() {
+        add("A-FLOR-CASE");
+    }
+    for f in &model.furnishings {
+        add(furnishing_layer(f));
+    }
+    if !model.molding_lines.is_empty() {
+        add(MOLDING_LAYER);
+    }
+    if !model.connections.is_empty() {
+        add("E-LITE");
+    }
+    // Elevations and sections lie beside the plan, and their callouts on it.
     for v in &model.views {
-        add(&v.layer);
+        v.layers().into_iter().for_each(&mut add);
+    }
+    if !model.sheets.is_empty() {
+        add(LAYER_CALLOUT);
     }
     match kind {
         PlanKind::Roof if !model.roofs.is_empty() => {

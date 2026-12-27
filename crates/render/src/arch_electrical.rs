@@ -8,7 +8,7 @@ use cadcraft_doc::arch::{connection_handle, electrical_handle};
 use cadcraft_geom::Vec2;
 
 use crate::DisplayList;
-use crate::arch::{arch_layer_skipped, layer_transparency, on_shown_level, push_polyline_with_transparency};
+use crate::arch::{arch_layer_skipped, layer_transparency, on_layer, on_shown_level, push_polyline_with_transparency};
 
 fn ink_for(d: &Drawing, layer: &str, fallback: Color) -> crate::Ink {
     crate::ink(Color::ByLayer, d.layer(layer).map(|l| l.color).unwrap_or(fallback), fallback)
@@ -68,6 +68,7 @@ pub(crate) fn push_electrical(d: &Drawing, list: &mut DisplayList, plotting: boo
                 push_polyline_with_transparency(list, electrical_handle(device.id), &ink, &fallback, transparency);
             }
         }
+        on_layer(d, list, plotting, layer);
     }
 
     let layer = "E-LITE";
@@ -108,6 +109,7 @@ pub(crate) fn push_electrical(d: &Drawing, list: &mut DisplayList, plotting: boo
             }
         }
     }
+    on_layer(d, list, plotting, layer);
 }
 
 /// The plan position of an electrical device on its host wall.

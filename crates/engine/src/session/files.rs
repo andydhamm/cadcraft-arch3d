@@ -50,6 +50,7 @@ impl Session {
         // Views read from a file carry no geometry: generate it before the drawing is stored.
         let rev = d.arch_revision;
         cadcraft_arch3d::views::refresh(&mut d.arch, rev);
+        cmd::arch::views::ensure_view_layers(&mut d);
         let mut st = DocState::new(d, title, path);
         // The first pick or snap in a large drawing found no spatial index and built it then,
         // freezing the window for a second or more: start it now, beside the rest of opening

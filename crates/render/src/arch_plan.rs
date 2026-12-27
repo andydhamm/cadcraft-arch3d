@@ -8,7 +8,7 @@ use cadcraft_fonts::{TextFont, TextParams, place};
 use cadcraft_geom::Vec2;
 
 use crate::DisplayList;
-use crate::arch::{arch_layer_skipped, layer_transparency, push_polyline_with_transparency};
+use crate::arch::{arch_layer_skipped, layer_transparency, on_layer, push_polyline_with_transparency};
 
 /// Dash length of a dashed annotation line, metres.
 const DASH: f64 = 0.15;
@@ -60,6 +60,7 @@ pub(crate) fn push_plan_lines(d: &Drawing, list: &mut DisplayList, plotting: boo
         }
         if !line.dashed || len / (DASH + GAP) > MAX_DASHES {
             push_polyline_with_transparency(list, line.handle, &ink, &[line.a, line.b], t);
+            on_layer(d, list, plotting, &line.layer);
             continue;
         }
         let dir = (line.b - line.a) * (1.0 / len);
@@ -72,6 +73,7 @@ pub(crate) fn push_plan_lines(d: &Drawing, list: &mut DisplayList, plotting: boo
             }
             s += DASH + GAP;
         }
+        on_layer(d, list, plotting, &line.layer);
     }
 }
 
@@ -90,6 +92,7 @@ pub(crate) fn push_plan_labels(d: &Drawing, list: &mut DisplayList, plotting: bo
                 push_polyline_with_transparency(list, label.handle, &ink, stroke, t);
             }
         }
+        on_layer(d, list, plotting, &label.layer);
     }
 }
 

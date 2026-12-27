@@ -74,9 +74,22 @@ pub(crate) fn ensure_plan_layers(d: &mut Drawing, v: &PlanView) {
     }
 }
 
+/// Give the layers of the elevations and sections back what the open plan view took from them: its rules hold while it
+/// is open, and the next view may say nothing of them.
+fn give_back_view_layers(d: &mut Drawing) {
+    let Some(plan) = cadcraft_arch::plan::active_view(&d.arch).cloned() else { return };
+    let names: std::collections::BTreeSet<String> = d.arch.views.iter().flat_map(|v| v.layers()).map(str::to_string).collect();
+    for name in names {
+        if let Some(l) = d.layer_mut(&name) {
+            plan.undo_on(l);
+        }
+    }
+}
+
 /// Apply `v` to the drawing: its layers, shown level, annotation defaults, and make it the active
 /// tab (opening the tab when absent). Pure on the drawing; the zoom is the session's.
 pub(crate) fn apply_plan_view(d: &mut Drawing, v: &PlanView) -> ApplyReport {
+    give_back_view_layers(d);
     ensure_plan_layers(d, v);
     v.layers.apply(&mut d.layers);
     if let Some(l) = v.level
@@ -531,6 +544,10 @@ fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {
     view.layers.name = view.name.clone();
     check(CMD, &view, d)?;
     let d = s.doc_mut()?;
+    let was_active = d.arch.active_plan_view.as_deref().is_some_and(|a| same_name(a, &old_name));
+    if was_active {
+        give_back_view_layers(d);
+    }
     if let Some(slot) = d.arch.plan_views.get_mut(index) {
         *slot = view.clone();
     }
@@ -539,7 +556,6 @@ fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {
             *t = view.name.clone();
         }
     }
-    let was_active = d.arch.active_plan_view.as_deref().is_some_and(|a| same_name(a, &old_name));
     if was_active {
         d.arch.active_plan_view = Some(view.name.clone());
         apply_plan_view(d, &view);
@@ -550,11 +566,12 @@ fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 /// After the tab `gone` left the open list: when it was active, the last remaining tab becomes
-/// active and is applied; with none left no view is active and the layers stay.
+/// active and is applied; with none left no view is active and the layers stay, but for those of the elevations.
 fn reactivate(d: &mut Drawing, was_active: bool) {
     if !was_active {
         return;
     }
+    give_back_view_layers(d);
     d.arch.active_plan_view = None;
     let next = d.arch.open_plan_views.last().and_then(|n| d.arch.plan_view(n)).cloned();
     if let Some(v) = next {
@@ -575,8 +592,11 @@ pub(super) fn run_delete(s: &mut Session, p: &Value) -> Result<Value> {
         .ok_or_else(|| bad(CMD, format!("`name`: no plan view `{}`", name.trim())))?;
     let deleted = d.arch.plan_views.get(index).map(|v| v.name.clone()).unwrap_or_default();
     let d = s.doc_mut()?;
-    d.arch.plan_views.remove(index);
     let was_active = d.arch.active_plan_view.as_deref().is_some_and(|a| same_name(a, &deleted));
+    if was_active {
+        give_back_view_layers(d);
+    }
+    d.arch.plan_views.remove(index);
     d.arch.open_plan_views.retain(|t| !same_name(t, &deleted));
     reactivate(d, was_active);
     let mut out = tabs(d);

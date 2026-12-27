@@ -6,7 +6,7 @@ use cadcraft_doc::Drawing;
 use cadcraft_doc::arch::{MOLDING_LAYER, molding_line_handle};
 
 use crate::DisplayList;
-use crate::arch::{arch_layer_skipped, layer_transparency, on_shown_level, push_polyline_with_transparency};
+use crate::arch::{arch_layer_skipped, layer_transparency, on_layer, on_shown_level, push_polyline_with_transparency};
 
 /// Append every free molding line to `list` when it belongs on the shown level.
 pub(crate) fn push_molding_lines(d: &Drawing, list: &mut DisplayList, plotting: bool) {
@@ -28,6 +28,7 @@ pub(crate) fn push_molding_lines(d: &Drawing, list: &mut DisplayList, plotting: 
         }
         push_polyline_with_transparency(list, molding_line_handle(line.id), &ink, &run.path, transparency);
     }
+    on_layer(d, list, plotting, MOLDING_LAYER);
 }
 
 #[cfg(test)]

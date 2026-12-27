@@ -4,7 +4,7 @@ use cadcraft_doc::arch::{LAYER_ELEV_PATTERN, LAYER_ELEV_SWING, NoteKind, ViewRin
 use cadcraft_fonts::{TextFont, TextParams, place};
 use cadcraft_geom::Vec2;
 
-use crate::arch::{Scale, arch_layer_skipped, layer_transparency, push_dim, push_polyline_with_transparency, push_tris};
+use crate::arch::{Scale, arch_layer_skipped, layer_transparency, on_layer, push_dim, push_polyline_with_transparency, push_tris};
 use crate::{DisplayList, Ink};
 
 const MAX_VIEW_ITEMS: usize = 100_000;
@@ -137,6 +137,7 @@ pub(crate) fn push_view_extras(d: &Drawing, view: &cadcraft_doc::arch::ArchView,
                 let (Some(a), Some(b)) = (placed_point(view, line.a), placed_point(view, line.b)) else { continue };
                 push_polyline_with_transparency(list, handle, &ink, &[a, b], transparency);
             }
+            on_layer(d, list, plotting, LAYER_ELEV_PATTERN);
         }
 
         if !arch_layer_skipped(d, cadcraft_doc::arch::LAYER_ELEV_SWING, plotting) {
@@ -146,6 +147,7 @@ pub(crate) fn push_view_extras(d: &Drawing, view: &cadcraft_doc::arch::ArchView,
                 let (Some(a), Some(b)) = (placed_point(view, line.a), placed_point(view, line.b)) else { continue };
                 push_polyline_with_transparency(list, handle, &ink, &[a, b], transparency);
             }
+            on_layer(d, list, plotting, LAYER_ELEV_SWING);
         }
 
         for label in g.labels.iter().take(MAX_VIEW_ITEMS) {
@@ -156,6 +158,7 @@ pub(crate) fn push_view_extras(d: &Drawing, view: &cadcraft_doc::arch::ArchView,
             let ink = layer_ink(&label.layer);
             let transparency = layer_transparency(d, &label.layer);
             draw_text(list, handle, &ink, transparency, at, &label.text, label.height);
+            on_layer(d, list, plotting, &label.layer);
         }
     }
 
@@ -194,8 +197,10 @@ pub(crate) fn push_view_extras(d: &Drawing, view: &cadcraft_doc::arch::ArchView,
                 let value = (at.x - b.x).hypot(at.y - b.y);
                 let text = format!("{:.0}", value * 1000.0);
                 push_dim(list, handle, &ink, transparency, k, at, b, on, &text);
+                on_layer(d, list, plotting, layer);
             }
         }
+        on_layer(d, list, plotting, layer);
     }
 }
 

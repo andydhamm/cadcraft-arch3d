@@ -258,6 +258,10 @@ pub(crate) fn build_space_within(
 fn append_arch(list: &mut DisplayList, d: &Drawing, opts: &Options, plotting: bool) {
     let src = crate::arch::build_arch(d, opts, plotting);
     let (verts, tris) = (list.verts.len() as u32, list.tris.len() as u32);
+    if plotting {
+        list.prim_layers.resize(list.prims.len(), crate::NO_LAYER);
+        list.prim_layers.extend(src.prim_layers);
+    }
     list.prims.extend(src.prims.into_iter().map(|mut p| {
         p.start += if matches!(p.kind, Kind::Tris | Kind::Mask) { tris } else { verts };
         p

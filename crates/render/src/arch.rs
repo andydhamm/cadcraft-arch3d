@@ -5,7 +5,7 @@ use cadcraft_doc::{ArchId, Drawing, Handle, Wall};
 use cadcraft_fonts::{TextFont, TextParams, place};
 use cadcraft_geom::Vec2;
 
-use crate::{DPrim, DisplayList, Kind, Options};
+use crate::{DPrim, DisplayList, Kind, NO_LAYER, Options};
 
 use cadcraft_doc::arch::curve::WallPath;
 pub use cadcraft_doc::arch::roof_handle;
@@ -63,6 +63,15 @@ impl Scale {
     pub(crate) fn for_view(self, view: &cadcraft_doc::arch::ArchView) -> (f64, f64) {
         let own = usable(1000.0 / view.scale).unwrap_or(20.0);
         (self.paper.unwrap_or(own), self.seen.unwrap_or(own))
+    }
+}
+
+/// Say that what `list` has gained since the last call lies on `layer`: a plot keeps it with each primitive, for the
+/// layers of a PDF.
+pub(crate) fn on_layer(d: &Drawing, list: &mut DisplayList, plotting: bool, layer: &str) {
+    if plotting && list.prim_layers.len() < list.prims.len() {
+        let index = d.layers.position_by_name(layer).and_then(|i| u32::try_from(i).ok());
+        list.prim_layers.resize(list.prims.len(), index.unwrap_or(NO_LAYER));
     }
 }
 
@@ -144,6 +153,7 @@ fn push_walls(d: &Drawing, list: &mut DisplayList, plotting: bool) {
             push_wall(d, list, &plan, solved.get(&wall.id).copied(), &ink, transparency);
         }
     }
+    on_layer(d, list, plotting, "A-WALL");
 }
 
 /// A wall in plan: its centre line, straight or curved, and half its thickness.
@@ -293,6 +303,7 @@ fn push_opening_symbols(d: &Drawing, list: &mut DisplayList, plotting: bool) {
         for poly in sym.polylines.iter().filter(|p| p.len() >= 2) {
             push_polyline_with_transparency(list, opening_handle(o.id), &sym_ink, poly, sym_t);
         }
+        on_layer(d, list, plotting, &sym.layer);
     }
 }
 
@@ -327,6 +338,7 @@ fn push_stairs(d: &Drawing, list: &mut DisplayList, plotting: bool) {
                 }
             }
         }
+        on_layer(d, list, plotting, layer);
     }
 }
 
@@ -342,6 +354,7 @@ fn push_railings(d: &Drawing, list: &mut DisplayList, plotting: bool) {
             }
             push_railing_symbol(list, railing_handle(r.id), &rail_ink, &r.path, r.post_spacing, transparency);
         }
+        on_layer(d, list, plotting, "A-RAIL");
     }
 }
 
@@ -381,6 +394,7 @@ fn push_views(d: &Drawing, list: &mut DisplayList, plotting: bool, scale: Scale)
                     push_polyline_with_transparency(list, handle, &ink, &[a, b], transparency);
                 }
             }
+            on_layer(d, list, plotting, &view.layer);
         }
 
         if !arch_layer_skipped(d, "A-SECT-MCUT", plotting) {
@@ -396,6 +410,7 @@ fn push_views(d: &Drawing, list: &mut DisplayList, plotting: bool, scale: Scale)
                 closed.push(closed[0]);
                 push_polyline_with_transparency(list, handle, &ink, &closed, transparency);
             }
+            on_layer(d, list, plotting, "A-SECT-MCUT");
         }
 
         if !arch_layer_skipped(d, "A-ANNO-DIMS", plotting) {
@@ -406,6 +421,7 @@ fn push_views(d: &Drawing, list: &mut DisplayList, plotting: bool, scale: Scale)
                 let (Some(a), Some(b), Some(on)) = (at(dim.a), at(dim.b), at(dim.at)) else { continue };
                 push_dim(list, handle, &ink, transparency, k, a, b, on, &dim.text);
             }
+            on_layer(d, list, plotting, "A-ANNO-DIMS");
         }
 
         crate::arch_views::push_view_extras(d, view, list, plotting, scale);

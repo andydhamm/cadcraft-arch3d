@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{LayerRule, LayerState, MAX_LAYER_PATTERN, MAX_LAYER_RULES};
+use crate::{LayerRule, LayerState, MAX_LAYER_PATTERN, MAX_LAYER_RULES, wildcard_match};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -118,6 +118,34 @@ impl Default for PlanView {
             reference: None,
             zoom: None,
         }
+    }
+}
+
+impl PlanView {
+    /// Whether opening this view turns `layer` off.
+    pub fn turns_off(&self, layer: &str) -> bool {
+        let saved = self.layers.layers.iter().find(|l| l.name.eq_ignore_ascii_case(layer));
+        let rule = || self.layers.rules.iter().rev().find(|r| wildcard_match(&r.pattern, layer));
+        saved.map_or_else(|| rule().is_some_and(|r| r.on == Some(false)), |l| !l.on)
+    }
+
+    /// The transparency that opening this view gives `layer`, when it gives it one.
+    pub fn fades(&self, layer: &str) -> Option<u8> {
+        let saved = self.layers.layers.iter().find(|l| l.name.eq_ignore_ascii_case(layer));
+        let rule = || self.layers.rules.iter().rev().find(|r| wildcard_match(&r.pattern, layer));
+        saved.map_or_else(|| rule().and_then(|r| r.transparency), |l| Some(l.transparency)).filter(|t| *t > 0)
+    }
+
+    /// Give `layer` back what opening this view took from it: whether it is on, and its transparency. Whether that was
+    /// anything.
+    pub fn undo_on(&self, layer: &mut crate::Layer) -> bool {
+        let off = !layer.on && self.turns_off(&layer.name);
+        let faded = self.fades(&layer.name) == Some(layer.transparency);
+        layer.on |= off;
+        if faded {
+            layer.transparency = 0;
+        }
+        off || faded
     }
 }
 

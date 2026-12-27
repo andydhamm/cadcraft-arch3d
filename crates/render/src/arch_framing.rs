@@ -6,7 +6,7 @@ use cadcraft_doc::Drawing;
 use cadcraft_doc::arch::{beam_handle, post_handle};
 use cadcraft_geom::Vec2;
 
-use crate::arch::{arch_layer_skipped, layer_transparency, on_shown_level, push_polyline_with_transparency};
+use crate::arch::{arch_layer_skipped, layer_transparency, on_layer, on_shown_level, push_polyline_with_transparency};
 use crate::arch_electrical::dashed_segments;
 use crate::{DPrim, DisplayList, Kind};
 
@@ -30,6 +30,7 @@ pub(crate) fn push_framing(d: &Drawing, list: &mut DisplayList, plotting: bool) 
                 push_polyline_with_transparency(list, beam_handle(b.id), &ink, &dash, layer_transparency(d, &b.layer));
             }
         }
+        on_layer(d, list, plotting, &b.layer);
     }
     for p in &d.arch.posts {
         if p.check().is_err() || !on_shown_level(d, p.level) || arch_layer_skipped(d, &p.layer, plotting) {
@@ -49,6 +50,7 @@ pub(crate) fn push_framing(d: &Drawing, list: &mut DisplayList, plotting: bool) 
             }
             push_polyline_with_transparency(list, post_handle(p.id), &ink, &closed, transparency);
         }
+        on_layer(d, list, plotting, &p.layer);
     }
 }
 

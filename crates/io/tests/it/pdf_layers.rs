@@ -104,6 +104,48 @@ fn drawing_layers_become_pdf_layers() {
     assert!(clip < first_bdc && last_emc < last_q, "marked content inside the clip's q/Q");
 }
 
+/// The model of a building behind a viewport is on the layers it is drawn on: an elevation is not on that of the walls
+/// of the plan, nor its hatches on that of its lines.
+#[test]
+fn elevations_and_lights_are_on_their_own_pdf_layers() {
+    use cadcraft_doc::arch::{ArchId, ArchView, LAYER_ELEV_PATTERN, LightFixture, ViewGeometry, ViewLine, ViewPatternLine, Wall};
+    let mut d = Drawing::new_metric();
+    d.arch.push_wall(Wall::new(Vec2::new(0.0, 0.0), Vec2::new(8.0, 0.0), 0.2));
+    d.arch.lights.push(LightFixture::new(ArchId(0), "Recessed pot light", Vec2::new(4.0, 2.0)));
+    let geometry = ViewGeometry {
+        extent: [0.0, 0.0, 8.0, 3.0],
+        lines: vec![ViewLine { a: [0.0, 0.0], b: [8.0, 0.0], ..Default::default() }],
+        patterns: vec![ViewPatternLine { a: [0.0, 1.0], b: [8.0, 1.0], ..Default::default() }],
+        ..Default::default()
+    };
+    d.arch.push_view(ArchView { name: "South".into(), insert: [0.0, -50.0], generated: Some(geometry), ..Default::default() }).unwrap();
+    for l in ["E-LITE", LAYER_ELEV_PATTERN] {
+        d.ensure_layer(l);
+    }
+    let paper = Space::Paper("Layout1".into());
+    let layers_at = |y: f64| {
+        let mut d = d.clone();
+        let vp = Viewport {
+            center: Vec3::new(100.0, 100.0, 0.0),
+            width: 180.0,
+            height: 100.0,
+            view_center: Vec2::new(4.0, y),
+            view_height: 10.0,
+            id: 2,
+            on: true,
+            ..Default::default()
+        };
+        d.add(&paper, Common::default(), EntityKind::Viewport(vp)).unwrap();
+        let mut names = ocg_names(&read(&plot(&d, &paper, &raw(json!({}))).unwrap()));
+        names.retain(|n| n != "0");
+        names
+    };
+    assert_eq!(layers_at(-48.5), ["A-ELEV", LAYER_ELEV_PATTERN]);
+    assert_eq!(layers_at(0.0), ["A-WALL", "E-LITE"]);
+    let names = ocg_names(&read(&plot(&d, &Space::Model, &raw(json!({}))).unwrap()));
+    assert!(["A-WALL", "E-LITE", "A-ELEV", LAYER_ELEV_PATTERN].iter().all(|l| names.iter().any(|n| n == l)), "{names:?}");
+}
+
 #[test]
 fn layers_that_are_off_are_included_hidden_on_request() {
     let d = layered();

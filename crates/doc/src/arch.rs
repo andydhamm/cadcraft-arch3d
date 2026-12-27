@@ -309,6 +309,10 @@ pub const MAX_VIEWS: usize = 64;
 
 /// Maximum number of lines + ring points per view geometry.
 pub const MAX_VIEW_LINES: usize = 200_000;
+/// Layer of what a section cuts.
+pub const LAYER_SECTION_CUT: &str = "A-SECT-MCUT";
+/// Layer of the dimensions of an elevation or section.
+pub const LAYER_VIEW_DIMS: &str = "A-ANNO-DIMS";
 /// Maximum HDR backdrop images a drawing keeps.
 pub const MAX_HDR_IMAGES: usize = 4;
 /// Maximum size of the raw RGBE payload a drawing keeps, in bytes.
@@ -1847,6 +1851,15 @@ impl Default for ArchView {
 }
 
 impl ArchView {
+    /// Every layer the view draws on. What it draws on a layer that the drawing lacks cannot be hidden.
+    pub fn layers(&self) -> Vec<&str> {
+        let mut out = vec![self.layer.as_str(), LAYER_VIEW_DIMS, sheet::LAYER_ELEV_SWING, sheet::LAYER_ELEV_TAG];
+        out.push(if self.kind == ViewKind::Section { LAYER_SECTION_CUT } else { sheet::LAYER_ELEV_PATTERN });
+        out.extend(self.notes.iter().map(|n| n.layer.as_str()));
+        out.retain(|n| !n.is_empty());
+        out
+    }
+
     /// Place a view-space point into model space using the generated extent.
     pub fn placed(&self, p: [f64; 2]) -> [f64; 2] {
         if let Some(g) = &self.generated {
