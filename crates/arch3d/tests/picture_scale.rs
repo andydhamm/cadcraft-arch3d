@@ -147,7 +147,7 @@ fn a_repeat_measures_what_its_material_says_on_every_part() {
         let pitched = model(class, grain_up, false);
         let mut seen = check(&Scene3d::build(&pitched), class, &bent);
         let mut framed = model(class, grain_up, false);
-        framed.frame = Some(FrameSettings { whole: true, material: key(), ..Default::default() });
+        framed.frame = Some(FrameSettings { enabled: true, whole: true, material: key(), ..Default::default() });
         seen.extend(check(&Scene3d::build(&framed), class, &bent));
         seen.extend(check(&Scene3d::build(&model(class, grain_up, true)), class, &bent));
         for part in [

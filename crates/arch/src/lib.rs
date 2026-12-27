@@ -103,6 +103,7 @@ pub mod symbol;
 pub mod terrain;
 pub mod timber;
 pub mod wall;
+pub mod wall_top;
 pub mod wall_trim;
 
 #[cfg(test)]

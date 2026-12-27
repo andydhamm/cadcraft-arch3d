@@ -23,8 +23,10 @@ menu or tool set in the desktop app, from the app's command line, from `cadcraft
 | `wall.cast` | Cast Concrete Wall |  |
 | `opening.trim` | Door and Window Trim |  |
 | `opening.frame` | Window Frame |  |
+| `opening.framing` | Opening Framing |  |
 | `room.wainscot` | Wainscot |  |
-| `framing` | Show Framing |  |
+| `framing` | Framing |  |
+| `wall.framing` | Wall Framing |  |
 | `post` | Post |  |
 | `post.edit` | Edit Post |  |
 | `post.delete` | Delete Post |  |

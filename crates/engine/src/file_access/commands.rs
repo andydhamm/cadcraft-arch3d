@@ -205,6 +205,8 @@ pub const NO_FILES: &[&str] = &[
     "canopy",
     "wall.cast",
     "framing",
+    "wall.framing",
+    "opening.framing",
     "wall.trim",
     "room.delete",
     "schedule",

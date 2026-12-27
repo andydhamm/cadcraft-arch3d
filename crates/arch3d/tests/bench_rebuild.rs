@@ -322,3 +322,98 @@ fn three_hundred_walls_incremental_edit_under_10ms() {
         assert!(times[2] < 10.0, "median one-wall update {:.2} ms (budget 10 ms)", times[2]);
     }
 }
+
+/// A long house of two storeys, rooms on both sides of a corridor: 292 walls, the lower ones up into the storey above.
+fn build_two_storeys() -> ArchModel {
+    let mut m = ArchModel::default();
+    m.levels.push(cadcraft_doc::arch::Level { index: 1, elevation: 2.7, ..Default::default() });
+    for (base_level, height) in [(0, 3.0), (1, 2.7)] {
+        let mut wall = |a: (f64, f64), b: (f64, f64), exterior: bool| {
+            let (start, end) = (Vec2::new(a.0, a.1), Vec2::new(b.0, b.1));
+            m.add_wall(Wall { start, end, thickness: if exterior { 0.2 } else { 0.1 }, height, exterior, base_level, ..Default::default() });
+        };
+        let c = [(0.0, 0.0), (108.0, 0.0), (108.0, 12.0), (0.0, 12.0)];
+        (0..4).for_each(|k| wall(c[k], c[(k + 1) % 4], true));
+        for x in (0..36).map(|k| 3.0 * f64::from(k)) {
+            wall((x, 5.0), (x + 3.0, 5.0), false);
+            wall((x, 7.0), (x + 3.0, 7.0), false);
+            if x > 0.0 {
+                wall((x, 0.0), (x, 5.0), false);
+                wall((x, 7.0), (x, 12.0), false);
+            }
+        }
+    }
+    m.frame = Some(cadcraft_doc::arch::FrameSettings { enabled: true, ..Default::default() });
+    m
+}
+
+/// 300 walls with their framing switched on (and shown or not): a full build < 50 ms, one wall changed < 5 ms, and the
+/// frame by itself < 10 ms and < 1 ms (medians of 5, release).
+#[test]
+fn three_hundred_framed_walls_stay_within_the_same_budget() {
+    use cadcraft_arch::frame::HouseFrame;
+    use cadcraft_doc::arch::FrameSettings;
+    let median = |mut run: Box<dyn FnMut() -> f64 + '_>| {
+        let mut times: Vec<f64> = (0..5).map(|_| run()).collect();
+        times.sort_by(f64::total_cmp);
+        times[2]
+    };
+    let ms = |t: Instant| t.elapsed().as_secs_f64() * 1000.0;
+    let mut model = build_300_wall_grid();
+    let mut report = Vec::new();
+    for (name, frame) in [
+        ("off", None),
+        ("on", Some(FrameSettings { enabled: true, ..Default::default() })),
+        ("shown", Some(FrameSettings { enabled: true, whole: true, ..Default::default() })),
+    ] {
+        model.frame = frame;
+        let full = median(Box::new(|| {
+            let t = Instant::now();
+            assert!(cadcraft_arch3d::build(&model).meshes.len() >= 300);
+            ms(t)
+        }));
+        let (mut cache, _) = cadcraft_arch3d::SceneCache::new(&model);
+        let mut k = 0;
+        let mut edited = model.clone();
+        let one = median(Box::new(|| {
+            k += 1;
+            edited.walls[0].end.x += if k % 2 == 0 { 0.25 } else { -0.25 };
+            let t = Instant::now();
+            let stats = cache.update(&edited);
+            let took = ms(t);
+            assert!(stats.incremental && stats.rebuilt >= 1 && stats.rebuilt * 10 <= stats.objects, "{stats:?}");
+            took
+        }));
+        assert_eq!(cache.scene().digest(), cadcraft_arch3d::build(&edited).digest());
+        report.push((name, "full", full, 50.0));
+        report.push((name, "one wall", one, 5.0));
+    }
+    let alone = median(Box::new(|| {
+        let t = Instant::now();
+        assert!(HouseFrame::make(&model, None).members().count() > 300);
+        ms(t)
+    }));
+    report.push(("frame alone", "full", alone, 10.0));
+    for (name, mut model, wall) in [("frame alone", model, 0), ("frame of two storeys alone", build_two_storeys(), 20)] {
+        let mut frame = Some(HouseFrame::make(&model, None));
+        assert!(frame.iter().all(|f| model.walls.iter().all(|w| f.wall(w.id).is_some())), "{name}");
+        let mut k = 0;
+        let one = median(Box::new(|| {
+            k += 1;
+            model.walls[wall].end.x += if k % 2 == 0 { 0.25 } else { -0.25 };
+            let old = frame.take();
+            let t = Instant::now();
+            frame = Some(HouseFrame::make(&model, old));
+            ms(t)
+        }));
+        report.push((name, "one wall", one, 1.0));
+    }
+    for (name, what, took, _) in &report {
+        println!("{name}, {what}: {took:.2} ms");
+    }
+    if !cfg!(debug_assertions) {
+        for (name, what, took, budget) in report {
+            assert!(took < budget, "{name}, {what}: {took:.2} ms (budget {budget} ms)");
+        }
+    }
+}

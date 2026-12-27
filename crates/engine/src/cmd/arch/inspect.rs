@@ -26,7 +26,7 @@ use std::f64::consts::PI;
 pub fn specs() -> Vec<CommandSpec> {
     let mut v = Vec::new();
     v.push(CommandSpec::new("arch.inspect", "Arch Inspect", run_inspect).noundo().params(
-        "{rooms?, levels?, walls?, openings?, roofs?, dormers?, stairs?, railings?, decks?, posts?, beams?, framing?, foundations?, soffits?, \
+        "{rooms?, levels?, walls?, openings?, roofs?, dormers?, stairs?, railings?, decks?, posts?, beams?, framing?, members? (each piece of the framing), foundations?, soffits?, \
                  trays?, moldings?, moldingLines?, trim?, cabinets?, fixtures?, countertops?, backsplashes?, furnishings?, symbols?, materials?, \
                  surfaces?, electrical?, lights?, lightSets?, site?, terrain?, plants?, look?, sunAngles?, cameras?, views?, planViews?, sheets?, \
                  schedules?, labels?, autoDims?, dimensions?, poché?: true to list them (`poche` is the same), plan?: true | view name}",

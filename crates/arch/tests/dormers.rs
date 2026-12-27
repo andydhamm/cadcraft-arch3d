@@ -197,11 +197,15 @@ fn the_rafters_stop_at_headers_round_a_skylight_and_a_dormer() {
     use cadcraft_arch::boards::Board;
     for kind in [DormerKind::Skylight, DormerKind::Gable, DormerKind::Shed] {
         let mut m = house();
-        m.frame = Some(cadcraft_doc::arch::FrameSettings { whole: true, ..Default::default() });
-        let whole = cadcraft_arch::frame::roof_frame(&m, &m.roofs[0]);
+        m.frame = Some(cadcraft_doc::arch::FrameSettings { enabled: true, whole: true, ..Default::default() });
+        let framed = |m: &ArchModel| -> Vec<Board> {
+            let frame = cadcraft_arch::frame::HouseFrame::make(m, None);
+            frame.roof(m.roofs[0].id).unwrap().iter().map(|x| Board { part: x.key.role.word(), ..x.board.clone() }).collect()
+        };
+        let whole = framed(&m);
         m.push_dormer(dormer(kind));
         let hole = standing_in(&m)[0].hole.clone();
-        let boards = cadcraft_arch::frame::roof_frame(&m, &m.roofs[0]);
+        let boards = framed(&m);
         let box_of = |ring: &[Vec2]| {
             let far = v(f64::INFINITY, f64::INFINITY);
             ring.iter().fold((far, -far), |(a, b), p| (v(a.x.min(p.x), a.y.min(p.y)), v(b.x.max(p.x), b.y.max(p.y))))

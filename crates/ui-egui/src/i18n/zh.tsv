@@ -1907,7 +1907,22 @@ menu	View	视图
 	Door and Window Trim	门窗套
 	Ceiling Beams	天花梁
 	Trim and Panelling	线条与护墙
-	Show Framing	显示构架
+	Framing	构架
+	Wall Framing	墙体构架
+	Opening Framing	洞口构架
+	Stud size	立柱尺寸
+	Stud spacing	立柱间距
+	Top plates	顶梁板
+	Bearing wall	承重墙
+	Corner studs	转角立柱
+	Wall junction	墙体交接
+	Blocking	横撑
+	Header size	过梁尺寸
+	Header plies	过梁层数
+	Header kind	过梁类型
+	Header side	过梁位置
+	King studs	通高立柱
+	Trimmers	托柱
 	Cast Concrete Wall	现浇混凝土墙
 	Window Frame	窗框
 	Canopy	雨篷

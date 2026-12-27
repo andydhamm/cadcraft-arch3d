@@ -30,6 +30,17 @@ pub const SLAB_EDGE_DEPTH: f64 = 0.3;
 /// The wall type a basement's exterior walls take.
 pub const CONCRETE_WALL_TYPE: &str = "Concrete 0.2";
 
+impl super::ArchModel {
+    /// Whether `w` is of a concrete wall type: one whose thickest layer is concrete.
+    pub fn is_concrete_wall(&self, w: &super::Wall) -> bool {
+        let layers = self.wall_type(&w.wall_type).map(|t| &t.layers);
+        match layers.and_then(|l| l.iter().max_by(|a, b| a.thickness.total_cmp(&b.thickness))) {
+            Some(thickest) => [&thickest.material, &thickest.name].iter().any(|n| n.eq_ignore_ascii_case("concrete")),
+            None => w.wall_type.eq_ignore_ascii_case(CONCRETE_WALL_TYPE),
+        }
+    }
+}
+
 /// The kind of foundation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

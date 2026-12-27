@@ -14,7 +14,7 @@ pub const ARCHITECTURE: &[(&str, &[Tool], &[Tool])] = &[
             (Icon::ArchPost, "post", "Post"),
             (Icon::ArchBeam, "beam", "Beam"),
             (Icon::ArchSplit, "wall.trim", "Exterior Trim"),
-            (Icon::ArchWall, "framing", "Show Framing"),
+            (Icon::ArchWall, "framing", "Framing"),
         ],
     ),
     (
@@ -58,7 +58,12 @@ pub const ARCHITECTURE: &[(&str, &[Tool], &[Tool])] = &[
     (
         "Foundation and Deck",
         &[(Icon::ArchFoundation, "foundation", "Foundation"), (Icon::ArchDeck, "deck", "Deck")],
-        &[(Icon::ArchWall, "wall.cast", "Cast Concrete Wall"), (Icon::ArchSoffit, "canopy", "Canopy")],
+        &[
+            (Icon::ArchWall, "wall.framing", "Wall Framing"),
+            (Icon::ArchCased, "opening.framing", "Opening Framing"),
+            (Icon::ArchWall, "wall.cast", "Cast Concrete Wall"),
+            (Icon::ArchSoffit, "canopy", "Canopy"),
+        ],
     ),
     (
         "Kitchen and Bath",

@@ -225,3 +225,46 @@ fn multiple_sequential_edits_stay_in_sync() {
         model = next;
     }
 }
+
+/// A house with a roof, its framing switched on, shown in part, in whole and hidden again while things change.
+#[test]
+fn a_framed_house_is_the_same_scene_after_every_change_as_built_anew() {
+    use cadcraft_doc::arch::{FrameArea, FrameSettings, LumberSize, Opening, Room, RoomType, WallFraming};
+    let at = |x: f64, y: f64| Vec2::new(x, y);
+    let square = |x0: f64, x1: f64| vec![at(x0, -1.0), at(x1, -1.0), at(x1, 7.0), at(x0, 7.0)];
+    let mut m = ArchModel::default();
+    let c = [at(0.0, 0.0), at(8.0, 0.0), at(8.0, 6.0), at(0.0, 6.0)];
+    (0..4).for_each(|i| drop(m.push_wall(Wall::new(c[i], c[(i + 1) % 4], 0.2))));
+    m.push_opening(Opening { offset: 3.0, ..Default::default() });
+    m.rooms.push(Room { polygon: vec![at(0.1, 0.1), at(7.9, 0.1), at(7.9, 5.9), at(0.1, 5.9)], room_type: RoomType::Living, ..Default::default() });
+    let roof = cadcraft_arch::roof::build_roof(&m, 0, &Default::default()).expect("a roof");
+    m.push_roof(roof);
+    let mut cache = SceneCache::new(&m).0;
+    let frame = |f: FrameSettings| move |m: &mut ArchModel| m.frame = Some(f.clone());
+    let on = || FrameSettings { enabled: true, ..Default::default() };
+    let half = FrameSettings { areas: vec![FrameArea { level: None, ring: square(-1.0, 4.5) }], ..on() };
+    let steps: Vec<Box<dyn Fn(&mut ArchModel)>> = vec![
+        Box::new(frame(on())),
+        Box::new(frame(half)),
+        Box::new(|m| m.openings[0].width = 1.4),
+        Box::new(|m| m.walls[1].start.x = 8.5),
+        Box::new(frame(FrameSettings { whole: true, ..on() })),
+        Box::new(|m| m.openings[0].offset = 2.0),
+        Box::new(|m| m.walls[2].framing = Some(Box::new(WallFraming { bearing: Some(true), ..Default::default() }))),
+        Box::new(|m| m.rooms[0].floor_height = Some(-0.2)),
+        Box::new(frame(FrameSettings { whole: true, joist: LumberSize::named("2x8"), ..on() })),
+        Box::new(|m| m.roofs[0].planes[0].thickness = 0.1),
+        Box::new(|m| drop(m.walls.remove(3))),
+        Box::new(|m| m.roofs.clear()),
+        Box::new(frame(FrameSettings { whole: true, enabled: false, ..Default::default() })),
+        Box::new(|m| m.frame = None),
+    ];
+    let mut drawn = Vec::new();
+    for (k, step) in steps.iter().enumerate() {
+        step(&mut m);
+        cache.update(&m);
+        assert_eq!(cache.scene().digest(), Scene3d::build(&m).digest(), "step {k}");
+        drawn.push(cache.scene().meshes.iter().filter(|x| x.material.starts_with("frame-")).count());
+    }
+    assert!(drawn[0] == 0 && drawn[1] > 0 && drawn[4] > drawn[3] && drawn[12..] == [0, 0], "{drawn:?}");
+}
