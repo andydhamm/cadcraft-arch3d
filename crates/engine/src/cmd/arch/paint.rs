@@ -1168,6 +1168,43 @@ mod tests {
         assert!(s.doc().unwrap().arch.paints.is_empty());
     }
 
+    /// The boards up the front of a dormer take the paint of the rakes, on a roof that has no rakes of its own too.
+    #[test]
+    fn the_rakes_of_a_dormer_on_a_hip_roof_are_painted() {
+        for (kind, rakes) in [("gable", true), ("shed", true), ("arched", true), ("eyebrow", true), ("hip", false), ("skylight", false)] {
+            let dir = TempDir::new("paint-dormer-rakes");
+            let mut s = session(&dir);
+            run(&mut s, "wall", json!({"points": [[0, 0], [12, 0], [12, 9], [0, 9]], "closed": true, "exterior": true}));
+            run(&mut s, "roofauto", json!({"style": "hip", "overhang": 0.5, "pitchRise": 9}));
+            if kind == "skylight" {
+                run(&mut s, "skylight", json!({"at": [6, 1.2]}));
+            } else {
+                run(&mut s, "dormer", json!({"at": [6, 1.2], "kind": kind}));
+            }
+            let model = &s.doc().unwrap().arch;
+            assert_eq!(cadcraft_arch::dormer::standing_in(model).len(), 1, "{kind}");
+            let bare = |s: &Session| {
+                let scene = cadcraft_arch3d::Scene3d::build(&s.doc().unwrap().arch);
+                scene.meshes.iter().filter(|m| m.material == "fascia-dormer-rake").count()
+            };
+            assert_eq!(bare(&s), usize::from(rakes), "{kind}");
+            let asked = s.execute("paint.material", &json!({"material": "#ffffff", "target": "roof/r0/rake", "scope": "component"}));
+            assert_eq!(asked.is_ok(), rakes, "{kind}: {asked:?}");
+            assert_eq!(bare(&s), 0, "{kind}");
+            if rakes {
+                s.execute("undo", &json!({})).unwrap();
+                let r = paint(&mut s, "#ffffff", "roof/r0/fascia", "object");
+                assert!(r["painted"].as_array().unwrap().contains(&json!("roof/r0/rake")), "{kind}: {r}");
+            }
+        }
+        // A roof through points that ends as high as it starts has rake boards.
+        let dir = TempDir::new("paint-curved-rakes");
+        let mut s = session(&dir);
+        run(&mut s, "wall", json!({"points": [[0, 0], [8, 0], [8, 6], [0, 6]], "closed": true, "exterior": true}));
+        run(&mut s, "roofauto", json!({"style": "curved", "overhang": 0.5, "through": [[0, 0], [2, 1.2], [4, 1.5], [6, 1], [8, 0]]}));
+        assert_eq!(paint(&mut s, "#ffffff", "roof/r0/rake", "component")["painted"], json!(["roof/r0/rake"]));
+    }
+
     #[test]
     fn paint_object_replaces_like_pulls_in_the_room() {
         let dir = TempDir::new("paint-object");

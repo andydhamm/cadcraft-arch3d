@@ -13,6 +13,9 @@ use cadcraft_doc::ArchModel;
 use cadcraft_doc::arch::{PlanePart, Roof, RoofPlane};
 use cadcraft_geom::{Vec2, point_in_polygon};
 
+use crate::mesh::triangulate_simple;
+use crate::planar::{PlaneZ, underside_plane};
+
 /// How far the covering ends past the face of a board (metres).
 pub(crate) const LIP: f64 = 0.012;
 /// Thickness of a board (metres).
@@ -21,6 +24,11 @@ pub(crate) const BOARD: f64 = 0.025;
 pub(crate) const COVER: f64 = 0.02;
 /// Shorter stretches of a side than this are no side (metres).
 const LEAST: f64 = 1e-4;
+/// A shorter stretch than this is not told apart from the rest of a side: neither the end of a wall that crosses it
+/// nor a gap in what stands against it (metres).
+const RUN: f64 = 0.35;
+/// A wall no further inside an edge than this is the one under it, whatever stands behind it (metres).
+const NEAR: f64 = 1.1;
 /// A side that rises less than this over its length is level.
 const LEVEL: f64 = 0.05;
 
@@ -43,8 +51,10 @@ pub(crate) enum Edge {
 pub(crate) struct Side {
     pub from: Vec2,
     pub edge: Edge,
-    /// How far inside the edge the wall under it starts, where one does.
+    /// How far inside the edge the wall under it starts, where one does: less than 0 where the edge lies over it.
     pub room: Option<f64>,
+    /// The top of the lower plane of the same roof that the edge ends over. No board goes through it.
+    pub floor: Option<PlaneZ>,
 }
 
 impl Side {
@@ -63,6 +73,7 @@ struct Stand {
     half: f64,
     base: f64,
     top: f64,
+    exterior: bool,
 }
 
 impl Stand {
@@ -70,6 +81,21 @@ impl Stand {
         let d = p - self.a;
         let along = d.dot(self.dir);
         along > -self.half && along < self.len + self.half && self.dir.cross(d).abs() < self.half
+    }
+
+    /// Where the line from `p` along `dir` goes into the wall and where it comes out, as far as it does.
+    fn crossed(&self, p: Vec2, dir: Vec2) -> [f64; 2] {
+        let d = p - self.a;
+        let between = |at: f64, by: f64, lo: f64, hi: f64| {
+            if by.abs() < 1e-9 {
+                return [f64::NEG_INFINITY, f64::INFINITY];
+            }
+            let (s, e) = ((lo - at) / by, (hi - at) / by);
+            [s.min(e), s.max(e)]
+        };
+        let [a, b] = between(d.dot(self.dir), dir.dot(self.dir), -self.half, self.len + self.half);
+        let [c, e] = between(self.dir.cross(d), self.dir.cross(dir), -self.half, self.half);
+        [a.max(c), b.min(e)]
     }
 }
 
@@ -80,7 +106,8 @@ fn stands(model: &ArchModel, level: u32) -> Vec<Stand> {
             let (base, top) = crate::wall_span(model, w)?;
             let len = w.start.dist(w.end);
             let sound = len.is_finite() && len > 1e-6 && w.thickness.is_finite() && w.thickness > 0.0;
-            sound.then(|| Stand { a: w.start, dir: (w.end - w.start) / len, len, half: w.thickness / 2.0, base, top })
+            let dir = (w.end - w.start) / len;
+            sound.then(|| Stand { a: w.start, dir, len, half: w.thickness / 2.0, base, top, exterior: w.exterior })
         })
         .collect()
 }
@@ -120,18 +147,68 @@ impl Around<'_> {
         [0.2, 0.5, 0.8].into_iter().filter(|t| hit(*t)).count() >= 2
     }
 
+    /// The stretches of `a`-`b`, one after the other, with whether something stands against the slab there.
+    fn stretches(&self, plane: &RoofPlane, a: Vec2, b: Vec2) -> Vec<(f64, f64, bool)> {
+        let (len, dir) = (a.dist(b), (b - a).normalized());
+        let start = a - dir.perp() * 0.03;
+        let mut cuts: Vec<f64> = self.stands.iter().map(|w| w.crossed(start, dir)).filter(|[s, e]| s < e).flatten().collect();
+        for o in &self.others {
+            for (p, q) in o.ring.iter().zip(o.ring.iter().cycle().skip(1)) {
+                let (u, v) = (dir.cross(*p - start), dir.cross(*q - start));
+                if (u < 0.0) != (v < 0.0) {
+                    cuts.push((p.lerp(*q, u / (u - v)) - start).dot(dir));
+                }
+            }
+        }
+        cuts.retain(|t| *t > LEAST && *t < len - LEAST);
+        cuts.push(len);
+        cuts.sort_by(f64::total_cmp);
+        let mut out: Vec<(f64, f64, bool)> = Vec::new();
+        let mut from = 0.0;
+        for to in cuts {
+            if to - from >= LEAST {
+                out.push((from, to, self.against(plane, a + dir * from, a + dir * to)));
+                from = to;
+            }
+        }
+        loop {
+            out.dedup_by(|next, last| {
+                let same = next.2 == last.2;
+                if same {
+                    last.1 = next.1;
+                }
+                same
+            });
+            let several = out.len() > 1;
+            let short = out.iter_mut().filter(|r| several && r.1 - r.0 < RUN).min_by(|p, q| (p.1 - p.0).total_cmp(&(q.1 - q.0)));
+            let Some(run) = short else { return out };
+            run.2 = !run.2;
+        }
+    }
+
     /// How far inside the stretch `a`-`b` the outer face of the first wall along it lies.
     fn room(&self, plane: &RoofPlane, a: Vec2, b: Vec2) -> Option<f64> {
         let (len, dir) = (a.dist(b), (b - a).normalized());
         let z = underside_z_of(plane, (a + b) * 0.5)?;
+        let inside = |p: Vec2| dir.cross(p - a);
+        let far = plane.ring.iter().map(|p| inside(*p)).fold(0.0, f64::max);
+        let near = NEAR.max(plane.eave_offset() + 0.1);
         let faces = self.stands.iter().filter(|w| w.base < z && w.dir.cross(dir).abs() < 0.01).filter_map(|w| {
             let (u, v) = ((w.a - a).dot(dir), (w.a + w.dir * w.len - a).dot(dir));
-            let face = dir.cross(w.a - a) - w.half;
-            let beside = u.max(v).min(len) - u.min(v).max(0.0);
-            (beside > 0.1 && face > -1e-3).then_some(face.max(0.0))
+            let (middle, beside) = (inside(w.a), u.max(v).min(len) - u.min(v).max(0.0));
+            let face = middle - w.half;
+            // One further in is this edge's when the roof goes on over a house behind it, and not when it stands
+            // under the other end of the roof.
+            let own = face < near || (w.exterior && middle < far / 2.0);
+            (beside > 0.1 && face > -2.0 * w.half - 1e-3 && own).then_some(face)
         });
-        faces.reduce(f64::min)
+        faces.reduce(f64::min).map(|face| if face.abs() < 1e-3 { 0.0 } else { face })
     }
+}
+
+/// The top of the straight `plane`.
+fn top_of(plane: &RoofPlane) -> Option<PlaneZ> {
+    underside_plane(&RoofPlane { ring: Vec::new(), ..plane.clone() }).map(|z| z.offset(lift(plane)))
 }
 
 /// The stretches of `a`-`b` that other planes of the roof meet, as `(from, to, room)`: no room where the slab goes
@@ -149,19 +226,26 @@ fn met(roof: &Roof, plane: &RoofPlane, a: Vec2, b: Vec2) -> Vec<(f64, f64, Optio
             let above = underside_z_of(plane, mid).zip(underside_z_of(o, mid)).is_some_and(|(z, u)| o.is_covering() && z > u + lift(o) / 2.0);
             // Over the end slope of a Dutch gable the small gable's wall stands right under the edge.
             let room = (o.part == PlanePart::Skirt).then_some(0.0);
-            out.push((s, e, above.then_some(Side { room, ..Side::default() })));
+            out.push((s, e, above.then(|| Side { room, floor: top_of(o), ..Side::default() })));
         }
     }
     out.sort_by(|x, y| x.0.total_cmp(&y.0));
     out
 }
 
+/// How far from the line of its base edge the low edge of `plane` lies: 0, but for a straight plane that falls away
+/// from its base edge.
+fn low_line(plane: &RoofPlane) -> f64 {
+    let far = plane.ring.iter().filter_map(|p| plane.distance(*p)).fold(0.0, |a: f64, d| if d.abs() > a.abs() { d } else { a });
+    if plane.profile.is_none() && plane.slope * far < -1e-9 { far } else { 0.0 }
+}
+
 /// What the stretch `a`-`b` of a border of `plane` is, when nothing goes on from it.
 fn open_edge(plane: &RoofPlane, a: Vec2, b: Vec2) -> Edge {
     let [x0, y0, x1, y1] = plane.base_edge;
     let along = (b - a).normalized().dot(Vec2::new(x1 - x0, y1 - y0).normalized()).abs();
-    let at_base = [a, b].iter().all(|p| plane.distance(*p).is_some_and(|d| d.abs() < 1e-6));
-    if at_base {
+    let low = low_line(plane);
+    if [a, b].iter().all(|p| plane.distance(*p).is_some_and(|d| (d - low).abs() < 1e-6)) {
         Edge::Eave
     } else if along > 0.999 || (plane.profile.is_none() && plane.slope.abs() * (1.0 - along * along).max(0.0).sqrt() < LEVEL) {
         Edge::Head
@@ -202,17 +286,18 @@ fn plane_sides(around: &Around<'_>, plane: &RoofPlane) -> Vec<Side> {
             let side = side.map_or(Side { from, ..Side::default() }, |side| Side { from, edge: open_edge(plane, from, to), ..side });
             out.push(side);
         };
-        let free = |s: f64, e: f64| {
-            let (p, q) = (*a + dir * s, *a + dir * e);
-            (e - s >= LEAST && !around.against(plane, p, q)).then(|| Side { room: around.room(plane, p, q), ..Side::default() })
-        };
         let mut done = 0.0;
-        for (s, e, side) in met(around.roof, plane, *a, *b) {
-            add(done, s, free(done, s));
+        // Between the planes that meet it, a side may still stand against a wall or another roof.
+        for (s, e, side) in met(around.roof, plane, *a, *b).into_iter().chain([(len, len, None)]) {
+            let p = *a + dir * done;
+            let free = if s - done < LEAST { Vec::new() } else { around.stretches(plane, p, *a + dir * s) };
+            for (u, v, against) in free {
+                let room = || around.room(plane, p + dir * u, p + dir * v);
+                add(done + u, done + v, (!against).then(|| Side { room: room(), ..Side::default() }));
+            }
             add(s.max(done), e, side);
             done = f64::max(done, e);
         }
-        add(done, len, free(done, len));
     }
     out
 }
@@ -297,7 +382,42 @@ pub(crate) fn along(ring: &[Vec2], sides: &[Side], reach: impl Fn(&Side) -> f64)
 
 /// Whether the outline has no corner that turns in.
 pub(crate) fn convex(sides: &[Side]) -> bool {
-    let n = sides.len();
-    let at = |i: usize| sides.get(i % n.max(1)).map(|s| s.from);
-    (0..n).all(|i| at(i).zip(at(i + 1)).zip(at(i + 2)).is_some_and(|((a, b), c)| (b - a).cross(c - b) > -1e-9))
+    turns_left(&sides.iter().map(|s| s.from).collect::<Vec<_>>())
+}
+
+fn turns_left(ring: &[Vec2]) -> bool {
+    let next = |k: usize| ring.iter().cycle().skip(k);
+    ring.iter().zip(next(1)).zip(next(2)).all(|((a, b), c)| (*b - *a).cross(*c - *b) > -1e-9)
+}
+
+/// `ring` less what lies in `holes`.
+pub(crate) fn less(ring: &[Vec2], holes: &[Vec<Vec2>]) -> Vec<Vec<Vec2>> {
+    let mut out = vec![ring.to_vec()];
+    for hole in holes {
+        let hole = ensure_ccw(hole);
+        let corners = |t: &[u32; 3]| t.iter().filter_map(|i| hole.get(*i as usize).copied()).collect::<Vec<Vec2>>();
+        let cells = if turns_left(&hole) { vec![hole.clone()] } else { triangulate_simple(&hole).iter().map(corners).collect() };
+        for cell in &cells {
+            out = out.iter().flat_map(|r| outside(r, cell)).collect();
+        }
+    }
+    out
+}
+
+/// `ring` less the convex `cell`; all of it, in one piece, when they do not overlap.
+fn outside(ring: &[Vec2], cell: &[Vec2]) -> Vec<Vec<Vec2>> {
+    let mut rest = vec![ring.to_vec()];
+    let mut out = Vec::new();
+    for (a, b) in cell.iter().zip(cell.iter().cycle().skip(1)) {
+        let dir = (*b - *a).normalized();
+        let inside = |p: Vec2| dir.cross(p - *a);
+        out.extend(rest.iter().flat_map(|r| part_where(r, |p| -inside(p))));
+        rest = rest.iter().flat_map(|r| part_where(r, inside)).collect();
+    }
+    let sound = |r: &Vec<Vec2>| r.len() >= 3 && cadcraft_arch::poly::ring_area(r).abs() > 1e-8;
+    if !rest.iter().any(sound) {
+        return vec![ring.to_vec()];
+    }
+    out.retain(sound);
+    out
 }

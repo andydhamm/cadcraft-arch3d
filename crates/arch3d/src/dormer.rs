@@ -96,7 +96,12 @@ fn roof(i: &DormerIn) -> Vec<Mesh> {
     })
 }
 
+/// One size of board over all the facets, so that the board over the front has no step.
 fn finished_roof(i: &DormerIn) -> Option<Vec<Mesh>> {
+    roof_board::SCALES.into_iter().find_map(|scale| finished_at(i, scale))
+}
+
+fn finished_at(i: &DormerIn, scale: f64) -> Option<Vec<Mesh>> {
     let b = &i.built;
     // The boards end flush with the slab, so that none comes through the main roof where the two meet.
     let board = |s: &Side| i.boards.as_ref().map(|_| (if s.edge == Edge::Rake { Kind::Rake } else { Kind::Fascia }, 0.0));
@@ -107,10 +112,9 @@ fn finished_roof(i: &DormerIn) -> Option<Vec<Mesh>> {
         let sides = facet_sides(b, k)?;
         let under = plane_of(&b.frame, z);
         let thickness = b.lift / under.a.hypot(under.b).hypot(1.0);
-        let made = roof_board::made(&Slab::new(&sides, Height::Plane(under), thickness), &finish)?;
+        let made = roof_board::at_scale(&Slab::new(&sides, Height::Plane(under), thickness), &finish, scale)?;
         slab.extend(made.slab);
-        soffit.extend(made.lining);
-        soffit.extend(made.sloping.into_iter().flatten());
+        soffit.extend(made.soffit.into_iter().flatten());
         for (kind, blocks) in made.boards {
             if kind == Kind::Rake { rake.extend(blocks) } else { fascia.extend(blocks) }
         }
@@ -132,6 +136,8 @@ fn facet_sides(b: &Built, k: usize) -> Option<Vec<Side>> {
     let ring = cadcraft_arch::poly::ensure_ccw(ring);
     // The walls stand at the front line, and so far from the middle.
     let half = b.front.as_ref().map_or(0.0, |f| f.outer.iter().map(|p| p.x.abs()).fold(0.0, f64::max));
+    // The board over the front of a curved roof goes on over the crown, where it is level.
+    let arched = matches!(b.kind, DormerKind::Arched | DormerKind::Eyebrow);
     let sides = ring.iter().zip(ring.iter().cycle().skip(1)).filter(|(p, q)| p.dist(**q) > 1e-6).map(|(p, q)| {
         let line = [*p, *q];
         let others = b.facets.iter().enumerate().filter(|(j, _)| *j != k);
@@ -140,7 +146,7 @@ fn facet_sides(b: &Built, k: usize) -> Option<Vec<Side>> {
         let (len, d) = (p.dist(*q), *q - *p);
         let edge = if met > len * 0.5 || !clear {
             Edge::Closed
-        } else if (z.at(*p) - z.at(*q)).abs() < 0.05 * len {
+        } else if (z.at(*p) - z.at(*q)).abs() < 0.05 * len && !(arched && d.y.abs() < 1e-6) {
             Edge::Eave
         } else {
             Edge::Rake
@@ -152,7 +158,7 @@ fn facet_sides(b: &Built, k: usize) -> Option<Vec<Side>> {
         } else {
             None
         };
-        Side { from: b.frame.world(*p), edge, room: room.filter(|r| *r >= -1e-3).map(|r| r.max(0.0)) }
+        Side { from: b.frame.world(*p), edge, room: room.filter(|r| *r >= -1e-3).map(|r| r.max(0.0)), floor: None }
     });
     Some(sides.collect())
 }

@@ -152,11 +152,13 @@ pub(super) fn dresses(p: &Value) -> bool {
 }
 
 /// What `p` asks for at the edges of `roof` that was not built, and why.
-fn not_built(p: &Value, roof: &Roof) -> Vec<String> {
-    use cadcraft_arch3d::roof::{has_straight_eave, shows_tails};
+fn not_built(p: &Value, model: &ArchModel, roof: &Roof) -> Vec<String> {
+    if !EDGE_KEYS.iter().any(|k| p.get(*k).is_some_and(|v| !v.is_null())) {
+        return Vec::new();
+    }
     let trim = &roof.trim;
+    let shown = cadcraft_arch3d::roof::trim_shown(model, roof);
     let given = |keys: &[&str]| keys.iter().any(|k| p.get(*k).is_some_and(|v| !v.is_null()));
-    let deep = roof.planes.iter().any(|q| q.eave_offset() >= 0.04);
     let mut out = Vec::new();
     let mut say = |when: bool, what: &str| {
         if when {
@@ -164,21 +166,26 @@ fn not_built(p: &Value, roof: &Roof) -> Vec<String> {
         }
     };
     let tails = trim.tails > 0.0;
-    let shown = shows_tails(roof);
-    say(given(&["rafterTails"]) && tails && !shown, "no rafter tails were built: they need a straight eave with an overhang");
-    let asked = given(&["rafterTails", "fascia", "soffit"]) && shown;
+    say(given(&["rafterTails"]) && tails && !shown.tails, "no rafter tails were built: they need a straight eave with an overhang");
+    let asked = given(&["rafterTails", "fascia", "soffit"]) && shown.tails;
     say(asked && roof.soffit, "no soffit was built: rafter tails show under open eaves");
     let bare = roof.fascia && !trim.tail_fascia;
     say(asked && bare, "no fascia was built over the ends of the rafter tails: ask for one with `\"fascia\": true`");
-    say(given(&["returns"]) && trim.returns > 0.0 && !deep, "no roof returns were built: they need an overhang");
-    say(given(&["gableTrim"]) && trim.gable != GableTrim::None && !deep, "no gable timber was built: it needs an overhang");
-    say(given(&["gutters"]) && trim.gutters && !has_straight_eave(roof), "no gutters were built: only a straight sloping roof takes them");
+    say(given(&["returns"]) && trim.returns > 0.0 && !shown.returns, "no roof returns were built: they need an open gable with an overhang");
+    let timber = given(&["gableTrim"]) && !shown.timber;
+    say(timber && trim.gable == GableTrim::Beams, "no gable timber was built: beams need an open gable with an overhang");
+    say(
+        timber && trim.gable == GableTrim::Truss,
+        "no gable timber was built: a truss needs an overhang and two like slopes that meet over the gable",
+    );
+    say(given(&["gutters"]) && trim.gutters && !shown.gutters, "no gutters were built: they need the open eave of a straight slope");
     out
 }
 
 /// `reply` with what `p` asks for that roof `id` was not given, as `warnings`.
 pub(super) fn with_not_built(s: &Session, p: &Value, id: ArchId, mut reply: Value) -> Result<Value> {
-    let notes = s.doc()?.arch.roof(id).map(|r| not_built(p, r)).unwrap_or_default();
+    let model = &s.doc()?.arch;
+    let notes = model.roof(id).map(|r| not_built(p, model, r)).unwrap_or_default();
     if !notes.is_empty() {
         reply["warnings"] = json!(notes);
     }
@@ -383,6 +390,7 @@ mod tests {
 
     use super::*;
     use crate::Input;
+    use cadcraft_geom::Vec2;
 
     fn house() -> Session {
         let mut s = Session::new();
@@ -571,6 +579,63 @@ mod tests {
         // Drawn with them in one go.
         s.execute("roofplane", &json!({"points": [[0, 9], [6, 9], [6, 12], [0, 12]], "base": [0, 9, 6, 9], "gutters": true})).unwrap();
         assert_eq!(gutters(&s), 2);
+    }
+
+    /// A roof drawn with an overhang takes rafter tails, returns and gable timber; one on the wall lines does not, and
+    /// says so.
+    #[test]
+    fn a_roof_drawn_past_its_walls_takes_the_dressing_of_its_eaves() {
+        let mut s = house();
+        for (y, side) in [(-0.1, 4.0), (8.1, 4.0)] {
+            s.start("roofplane").unwrap();
+            for p in [Vec2::new(-0.6, y), Vec2::new(10.6, y)] {
+                s.input(Input::Point(p)).unwrap();
+            }
+            s.input(Input::Keyword("Overhang".into())).unwrap();
+            s.input(Input::Text("0.5".into())).unwrap();
+            s.input(Input::Point(Vec2::new(5.0, side))).unwrap();
+            s.input(Input::Enter).unwrap();
+        }
+        let count = |s: &Session, name: &str| {
+            let scene = cadcraft_arch3d::Scene3d::build(&s.doc().unwrap().arch);
+            scene.meshes.iter().filter(|m| m.material == name).count()
+        };
+        for id in ["r0", "r1"] {
+            let all = json!({"id": id, "rafterTails": 0.6, "returns": 0.4, "gableTrim": "beams", "gutters": true, "fascia": true, "soffit": false});
+            let r = s.execute("roof.edit", &all).unwrap();
+            assert!(r.get("warnings").is_none(), "{r}");
+        }
+        for name in ["fascia-tails", "fascia-returns", "fascia-timber", "fascia-gutter"] {
+            assert_eq!(count(&s, name), 2, "{name}");
+        }
+        // A truss needs the other slope in the same roof.
+        let r = s.execute("roof.edit", &json!({"id": "r0", "gableTrim": "truss"})).unwrap();
+        assert!(r["warnings"][0].as_str().unwrap().contains("no gable timber"), "{r}");
+        // On the lines of the walls there is no overhang.
+        let mut s = house();
+        let plane =
+            json!({"points": [[0, 0], [10, 0], [10, 4], [0, 4]], "base": [0, 0, 10, 0], "rafterTails": 0.6, "returns": 0.4, "gableTrim": "beams"});
+        let r = s.execute("roofplane", &plane).unwrap();
+        assert_eq!(r["warnings"].as_array().map(Vec::len), Some(3), "{r}");
+    }
+
+    /// Gutters hang along the whole edge the base lies on; where there are none the reply says so.
+    #[test]
+    fn gutters_that_are_not_built_are_told() {
+        let mut s = Session::new();
+        let points = json!([[0, 0], [6, 0], [6, 3], [0, 3]]);
+        let r = s.execute("roofplane", &json!({"points": points, "base": [1, 0, 5, 0], "gutters": true})).unwrap();
+        assert!(r.get("warnings").is_none(), "{r}");
+        let scene = cadcraft_arch3d::Scene3d::build(&s.doc().unwrap().arch);
+        assert_eq!(scene.meshes.iter().filter(|m| m.material == "fascia-gutter").count(), 1);
+        // Against a wall that goes higher there is no eave.
+        let mut s = house();
+        s.doc_mut().unwrap().arch.walls.iter_mut().for_each(|w| w.height = 5.0);
+        let plane = json!({"points": [[1, 8.1], [9, 8.1], [9, 10], [1, 10]], "base": [1, 8.1, 9, 8.1], "gutters": true, "fascia": true});
+        s.execute("roofplane", &plane).unwrap();
+        s.doc_mut().unwrap().arch.roofs[0].planes[0].eave_z = 2.4;
+        let r = s.execute("roof.edit", &json!({"id": "r0", "soffit": false, "gutters": true})).unwrap();
+        assert!(r["warnings"][0].as_str().unwrap().contains("no gutters"), "{r}");
     }
 
     /// A depth given for the boards of one plane is that plane's; what changes nothing says so.

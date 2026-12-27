@@ -5,7 +5,7 @@
 
 use crate::outer_side::OuterSides;
 use cadcraft_doc::ArchModel;
-use cadcraft_doc::arch::{ArchId, CabinetPart, Finish, GableTrim, ModifierKind, MoldingKind, Roof, RoofPart, RoofPlane, Side, Surface};
+use cadcraft_doc::arch::{ArchId, CabinetPart, DormerKind, Finish, GableTrim, ModifierKind, MoldingKind, Roof, RoofPart, RoofPlane, Side, Surface};
 use cadcraft_geom::{Vec2, point_in_polygon};
 
 /// How far outside a wall face the room probe point is moved.
@@ -106,20 +106,27 @@ pub fn path_material(model: &ArchModel, id: u32) -> Option<&str> {
     })
 }
 
-/// The parts of the edges of `r` that take a paint.
-pub fn roof_parts(r: &Roof) -> Vec<RoofPart> {
+/// The parts of the edges of `r` and of the dormers in it that take a paint.
+pub fn roof_parts(model: &ArchModel, r: &Roof) -> Vec<RoofPart> {
     if !r.planes.iter().any(RoofPlane::is_covering) {
         return Vec::new();
     }
     let tails = r.trim.tails > 0.0;
     let has = |part: &RoofPart| match part {
         RoofPart::Fascia => r.fascia || tails || r.trim.returns > 0.0,
-        RoofPart::Rake => r.fascia && r.planes.iter().any(|p| rises_at_an_end(r, p)),
+        RoofPart::Rake => r.fascia && (r.planes.iter().any(|p| rises_at_an_end(r, p)) || dormers_have_rakes(model, r)),
         RoofPart::Soffit => r.soffit || tails,
         RoofPart::Gutter => r.trim.gutters,
         RoofPart::Timber => tails || r.trim.gable != GableTrim::None,
     };
     RoofPart::ALL.into_iter().filter(has).collect()
+}
+
+/// Whether a dormer that stands in `r` has boards up its front.
+fn dormers_have_rakes(model: &ArchModel, r: &Roof) -> bool {
+    let front = |k: DormerKind| !matches!(k, DormerKind::Hip | DormerKind::Skylight);
+    let any = model.dormers.iter().any(|d| d.level == r.level && front(d.kind));
+    any && crate::dormer::standing_in(model).iter().any(|b| b.roof == r.id && front(b.kind))
 }
 
 /// Whether `plane` has a sloping edge no other plane of its roof meets at its own height.
@@ -129,8 +136,9 @@ fn rises_at_an_end(r: &Roof, plane: &RoofPlane) -> bool {
     let along = Vec2::new(x1 - x0, y1 - y0).normalized();
     let sides = plane.ring.iter().zip(plane.ring.iter().cycle().skip(1));
     let mut sloping = sides.filter(|(a, b)| a.dist(**b) > 1e-6 && (**b - **a).normalized().dot(along).abs() < 0.999);
+    // The mean slope of a curve that comes down again is 0.
     plane.is_covering()
-        && plane.slope.abs() >= 0.05
+        && (plane.profile.is_some() || plane.slope.abs() >= 0.05)
         && sloping.any(|(a, b)| {
             let line = [*a, *b];
             let others = r.planes.iter().filter(|o| !std::ptr::eq(*o, plane) && o.is_covering());
@@ -226,7 +234,7 @@ pub fn surfaces(model: &ArchModel) -> Vec<SurfaceInfo> {
     }
     for r in &model.roofs {
         out.push(info(on, Surface::Roof(r.id), None, r.level));
-        out.extend(roof_parts(r).into_iter().map(|part| info(on, Surface::RoofPart { roof: r.id, part }, None, r.level)));
+        out.extend(roof_parts(model, r).into_iter().map(|part| info(on, Surface::RoofPart { roof: r.id, part }, None, r.level)));
     }
     let owners: Vec<ArchId> = crate::casework_layout::counter_runs(model).iter().map(|r| r.owner).collect();
     for c in &model.cabinets {

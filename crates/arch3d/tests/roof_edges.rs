@@ -2,7 +2,7 @@
 //! sheet past them, and nothing stands against a wall or another roof.
 #![allow(clippy::unwrap_used, clippy::panic)]
 
-use cadcraft_arch3d::{Mesh, Scene3d, SceneCache};
+use cadcraft_arch3d::{Bounds3, Mesh, Scene3d, SceneCache};
 use cadcraft_doc::arch::{Dormer, DormerKind, Finish, MaterialRef, Paint, Parapet, RoofPlane, RoofShape, RoofStyle, RoofTrim};
 use cadcraft_doc::{ArchId, ArchModel, Level, Roof, Wall};
 use cadcraft_geom::{Vec2, Vec3};
@@ -263,6 +263,18 @@ fn the_roofs_of_dormers_have_boards_of_the_same_paint() {
     }
 }
 
+/// The soffit goes on into the wall: ending right at its face it would leave a gap of a pixel here and there.
+#[test]
+fn the_soffit_reaches_into_the_wall() {
+    let s = Scene3d::build(&house(RoofStyle::Gable, 0.5, RoofTrim::default()));
+    let inner = |axis: usize, face: f64| {
+        let near = |p: &&[f32; 3]| (f64::from(p[axis]) - face).abs() < 0.02;
+        named(&s, "soffit").iter().flat_map(|m| &m.positions).filter(near).map(|p| f64::from(p[axis])).collect::<Vec<_>>()
+    };
+    assert!(!inner(1, -0.1).is_empty() && inner(1, -0.1).iter().all(|y| *y > -0.0999), "{:?}", inner(1, -0.1));
+    assert!(!inner(0, 10.1).is_empty() && inner(0, 10.1).iter().all(|x| *x < 10.0999), "{:?}", inner(0, 10.1));
+}
+
 /// Moving a wall away from a roof opens the edge it closed, in a cached scene too.
 #[test]
 fn the_cache_follows_what_stands_beside_a_roof() {
@@ -276,4 +288,248 @@ fn the_cache_follows_what_stands_beside_a_roof() {
     let full = Scene3d::build(&m);
     assert_eq!(cache.scene().digest(), full.digest());
     assert_eq!(named(&full, "fascia").len(), 2);
+}
+
+/// A plane drawn by hand, 0.1 thick, rising 1 in 2 from `base`.
+fn drawn(ring: &[(f64, f64)], base_edge: [f64; 4], trim: RoofTrim) -> Roof {
+    let ring = ring.iter().map(|&(x, y)| Vec2::new(x, y)).collect();
+    let plane = RoofPlane { ring, base_edge, slope: 0.5, thickness: 0.1, eave_z: 2.4, ..Default::default() };
+    Roof { manual: true, hand_edited: true, planes: vec![plane], trim, ..Default::default() }
+}
+
+/// Two planes over the lines of a 10 x 8 m house, `out` past them on every side.
+fn drawn_gable(out: f64, trim: RoofTrim) -> ArchModel {
+    let mut m = walls(&[(0.0, 0.0), (10.0, 0.0), (10.0, 8.0), (0.0, 8.0)], 2.4);
+    let (l, r, s, n) = (-out, 10.0 + out, -out, 8.0 + out);
+    m.push_roof(drawn(&[(l, s), (r, s), (r, 4.0), (l, 4.0)], [l, s, r, s], trim));
+    m.push_roof(drawn(&[(r, n), (l, n), (l, 4.0), (r, 4.0)], [r, n, l, n], trim));
+    m
+}
+
+fn bounds(s: &Scene3d, name: &str) -> Vec<Bounds3> {
+    named(s, name).iter().map(|m| m.bounds()).collect()
+}
+
+/// A roof drawn on the lines of the walls has its boards and its gutters in front of them and no soffit in the house.
+#[test]
+fn a_roof_drawn_on_the_wall_lines_is_open_from_below() {
+    let mut m = drawn_gable(0.0, RoofTrim { gutters: true, ..Default::default() });
+    m.push_dormer(Dormer { at: Vec2::new(5.0, 1.2), ..Dormer::of(DormerKind::Skylight) });
+    let s = Scene3d::build(&m);
+    sound(&s);
+    for (x, y) in [(5.0, 1.5), (2.0, 1.0), (9.0, 3.5), (5.0, 6.0)] {
+        let under = cadcraft_arch::ceiling::roof_underside_at(&m, 0, Vec2::new(x, y)).unwrap_or(2.4 + 0.5 * y);
+        assert_eq!(at(&s, x, y, under - 0.008), None, "nothing under the roof at {x} {y}");
+    }
+    let fascia = bounds(&s, "fascia");
+    assert_eq!(fascia.len(), 2);
+    assert!(fascia.iter().all(|b| b.max[1] < -0.0999 || b.min[1] > 8.0999), "inside a wall: {fascia:?}");
+    for b in bounds(&s, "fascia-rake") {
+        assert!(b.max[0] < -0.0999 || b.min[0] > 10.0999, "inside a wall: {b:?}");
+    }
+    let gutters = bounds(&s, "fascia-gutter");
+    assert_eq!(gutters.len(), 2);
+    assert!(gutters.iter().all(|b| b.max[1] < -0.0999 || b.min[1] > 8.0999), "inside a wall: {gutters:?}");
+}
+
+/// A wall under the other end of a roof is not the one under an open end, and a soffit that goes over a skylight is
+/// open there.
+#[test]
+fn a_soffit_goes_no_further_than_the_overhang() {
+    let mut m = ArchModel::default();
+    m.levels.push(Level { index: 0, ceiling_height: 2.4, ..Default::default() });
+    m.push_wall(Wall { height: 2.4, exterior: true, ..Wall::new(Vec2::new(6.0, 0.0), Vec2::new(6.0, 4.0), 0.2) });
+    m.push_roof(drawn(&[(0.0, 0.0), (6.0, 0.0), (6.0, 4.0), (0.0, 4.0)], [0.0, 0.0, 6.0, 0.0], RoofTrim::default()));
+    let s = Scene3d::build(&m);
+    sound(&s);
+    assert_eq!(at(&s, 3.0, 2.0, 2.4 + 1.0 - 0.008), None, "a roof on posts beside a wall");
+    // A porch under the end of a house's roof has one up to the house, with the skylight in it open.
+    m.walls.clear();
+    for (x, y, u, v) in [(3.0, 0.0, 10.0, 0.0), (10.0, 0.0, 10.0, 4.0), (10.0, 4.0, 3.0, 4.0), (3.0, 4.0, 3.0, 0.0)] {
+        m.push_wall(Wall { height: 2.4, exterior: true, ..Wall::new(Vec2::new(x, y), Vec2::new(u, v), 0.2) });
+    }
+    m.roofs.clear();
+    m.push_roof(drawn(&[(0.0, 0.0), (10.0, 0.0), (10.0, 4.0), (0.0, 4.0)], [0.0, 0.0, 10.0, 0.0], RoofTrim::default()));
+    m.push_dormer(Dormer { at: Vec2::new(1.5, 1.5), ..Dormer::of(DormerKind::Skylight) });
+    assert_eq!(cadcraft_arch::dormer::standing_in(&m).len(), 1);
+    let s = Scene3d::build(&m);
+    sound(&s);
+    assert_eq!(at(&s, 2.7, 2.0, 2.4 + 1.0 - 0.008), Some("soffit"));
+    assert_eq!(at(&s, 6.0, 2.0, 2.4 + 1.0 - 0.008), None, "in the house");
+    assert_eq!(at(&s, 1.5, 1.8, 2.4 + 0.9 - 0.008), None, "under the skylight");
+}
+
+/// The boards of the small gable of a Dutch gable end on the end slope.
+#[test]
+fn no_board_comes_through_the_end_slope_of_a_dutch_gable() {
+    let mut m = house(RoofStyle::DutchGable, 0.4, RoofTrim::default());
+    for depth in [0.0, 0.3] {
+        m.roofs[0].planes.iter_mut().for_each(|p| p.fascia_depth = depth);
+        let s = Scene3d::build(&m);
+        sound(&s);
+        assert_eq!(named(&s, "fascia-rake").len(), 2, "the boards are there");
+        let ends = m.roofs[0].planes.iter().filter(|p| p.part == cadcraft_doc::arch::PlanePart::Skirt);
+        assert_eq!(ends.clone().count(), 2);
+        for end in ends {
+            let lift = end.thickness * end.slope.hypot(1.0);
+            for p in named(&s, "fascia-rake").iter().flat_map(|b| &b.positions) {
+                let at = Vec2::new(f64::from(p[0]), f64::from(p[1]));
+                let Some(under) = cadcraft_arch::ceiling::underside_z_of(end, at) else { continue };
+                // The end slopes rise inwards, so each is only over its own end of the house.
+                if (at.x - 5.0) * (end.base_edge[0] - 5.0) > 0.0 {
+                    assert!(f64::from(p[2]) > under + lift - 1e-4, "{p:?} is in or under the end slope at {}", under + lift);
+                }
+            }
+        }
+    }
+}
+
+/// The board over an arched front is one kind all along the arch, in one plane.
+#[test]
+fn the_board_over_an_arched_dormer_is_a_rake_board_up_to_its_crown() {
+    let mut m = house(RoofStyle::Gable, 0.4, RoofTrim::default());
+    m.roofs[0].pitch_rise = 9.0;
+    let seed = m.roofs[0].clone();
+    m.roofs[0] = cadcraft_arch::roof::build_roof(&m, 0, &seed).unwrap();
+    for kind in [DormerKind::Arched, DormerKind::Eyebrow] {
+        m.dormers.clear();
+        m.push_dormer(Dormer { at: Vec2::new(5.0, 1.2), ..Dormer::of(kind) });
+        let s = Scene3d::build(&m);
+        for b in named(&s, "fascia-dormer") {
+            assert!(b.positions.iter().all(|p| (p[0] - 5.0).abs() > 0.5), "{kind:?}: a fascia over the front");
+        }
+        let rake = named(&s, "fascia-dormer-rake");
+        assert_eq!(rake.len(), 1, "{kind:?}");
+        // What looks to the front lies in one plane.
+        let front = rake[0].positions.iter().zip(&rake[0].normals).filter(|(_, n)| n[1] < -0.99).map(|(p, _)| p[1]);
+        let (lo, hi) = front.fold((f32::MAX, f32::MIN), |(lo, hi), y| (lo.min(y), hi.max(y)));
+        assert!(hi - lo < 1e-5, "{kind:?}: the front of the board steps from {lo} to {hi}");
+    }
+}
+
+/// The beams in a gable come out through its rake board, and a truss stands in front of it under the lip of the covering.
+#[test]
+fn gable_timber_ends_in_front_of_the_rake_board() {
+    use cadcraft_doc::arch::GableTrim;
+    for (gable, out) in [(GableTrim::Beams, 0.05), (GableTrim::Truss, 0.01)] {
+        let mut m = house(RoofStyle::Gable, 0.6, RoofTrim { gable, ..Default::default() });
+        let east = |m: &ArchModel| bounds(&Scene3d::build(m), "fascia-timber")[0].max[0];
+        let (edge, face) = (10.7, 10.7 - LIP);
+        assert!((east(&m) - face - out).abs() < 1e-5, "{gable:?} ends at {}", east(&m));
+        m.roofs[0].fascia = false;
+        assert!((east(&m) - (edge - 0.02)).abs() < 1e-5, "{gable:?} without a board");
+    }
+}
+
+/// An edge that stands against a wall for a part of its length has its board on the rest.
+#[test]
+fn a_board_starts_where_the_wall_beside_a_roof_ends() {
+    let mut m = walls(&[(0.0, 0.0), (10.0, 0.0), (10.0, 8.0), (0.0, 8.0)], 4.5);
+    for (from, to) in [(5.0, 15.0), (8.0, 15.0), (-3.0, 5.0), (-3.0, 14.0)] {
+        m.roofs.clear();
+        m.push_roof(drawn(&[(from, -2.5), (to, -2.5), (to, -0.1), (from, -0.1)], [from, -2.5, to, -2.5], RoofTrim::default()));
+        let s = Scene3d::build(&m);
+        sound(&s);
+        let z = 2.4 + 0.5 * 2.38 + 0.03;
+        for k in 0..40 {
+            let x = from + 0.05 + (to - from - 0.1) * f64::from(k) / 39.0;
+            if (x + 0.1).abs() < 0.05 || (x - 10.1).abs() < 0.05 {
+                continue;
+            }
+            let want = if (-0.1..10.1).contains(&x) { "roof" } else { "fascia" };
+            assert_eq!(at(&s, x, -0.12, z), Some(want), "the roof from {from} to {to} at {x}");
+        }
+    }
+}
+
+/// A skylight or a dormer close to the edge leaves the boards of its slope as thick as the others.
+#[test]
+fn an_opening_near_the_edge_does_not_thin_the_boards() {
+    let mut m = house(RoofStyle::Gable, 0.4, RoofTrim::default());
+    m.roofs[0].pitch_rise = 9.0;
+    let seed = m.roofs[0].clone();
+    m.roofs[0] = cadcraft_arch::roof::build_roof(&m, 0, &seed).unwrap();
+    for (kind, y) in [(DormerKind::Skylight, -0.48), (DormerKind::Skylight, -0.497), (DormerKind::Gable, -0.48)] {
+        m.dormers.clear();
+        m.push_dormer(Dormer { at: Vec2::new(5.0, y), ..Dormer::of(kind) });
+        assert_eq!(cadcraft_arch::dormer::standing_in(&m).len(), 1, "{kind:?} at {y}");
+        let s = Scene3d::build(&m);
+        sound(&s);
+        assert_eq!(named(&s, "fascia-rake").len(), 2, "{kind:?} at {y}: in one piece over the ridge");
+        let fascia = bounds(&s, "fascia");
+        assert_eq!(fascia.len(), 2, "{kind:?} at {y}");
+        assert!(fascia.iter().any(|b| (b.min[1] + 0.5 - LIP).abs() < 1e-5 && (b.max[1] + 0.5 - LIP - BOARD).abs() < 1e-5), "{fascia:?}");
+    }
+}
+
+/// A roof drawn past the walls takes everything a roof made from them does.
+#[test]
+fn a_drawn_roof_past_its_walls_takes_tails_returns_and_timber() {
+    use cadcraft_doc::arch::GableTrim;
+    let trim = RoofTrim { tails: 0.6, returns: 0.4, gable: GableTrim::Beams, gutters: true, ..Default::default() };
+    let s = Scene3d::build(&drawn_gable(0.6, trim));
+    sound(&s);
+    for name in ["fascia-tails", "fascia-returns", "fascia-timber", "fascia-gutter"] {
+        assert_eq!(named(&s, name).len(), 2, "{name}");
+    }
+    // Over the wall lines by 0.6: 0.5 past the faces of the walls.
+    let tails = bounds(&s, "fascia-tails");
+    assert!(tails.iter().any(|b| (b.min[1] + 0.58).abs() < 1e-5 && (b.max[1] + 0.1).abs() < 1e-5), "{tails:?}");
+    let timber = bounds(&s, "fascia-timber");
+    assert!(timber.iter().all(|b| b.min[0] < -0.57 && b.max[0] > 10.57), "{timber:?}");
+    // On the wall lines there is no overhang to put them under.
+    let s = Scene3d::build(&drawn_gable(0.0, trim));
+    assert!(named(&s, "fascia-tails").is_empty() && named(&s, "fascia-timber").is_empty());
+}
+
+/// The gutter hangs outside the low edge, whichever way round the base edge runs and wherever on the edge it lies.
+#[test]
+fn a_gutter_hangs_outside_the_low_edge() {
+    let ring = [(0.0, 0.0), (6.0, 0.0), (6.0, 3.0), (0.0, 3.0)];
+    let gutters = RoofTrim { gutters: true, ..Default::default() };
+    // The base edge, the slope to its left, and the low edge.
+    for (base, slope, low) in [
+        ([0.0, 0.0, 6.0, 0.0], 0.5, 0.0),
+        ([6.0, 0.0, 0.0, 0.0], -0.5, 0.0),
+        ([0.0, 3.0, 6.0, 3.0], -0.5, 3.0),
+        ([0.0, 3.0, 6.0, 3.0], 0.5, 0.0),
+        ([0.0, 0.0, 6.0, 0.0], -0.5, 3.0),
+        ([1.0, 0.0, 5.0, 0.0], 0.5, 0.0),
+        ([0.0, 0.0, 5.0, 0.0], 0.5, 0.0),
+    ] {
+        let mut roof = drawn(&ring, base, gutters);
+        roof.planes[0].slope = slope;
+        let mut m = ArchModel::default();
+        m.push_roof(roof);
+        let s = Scene3d::build(&m);
+        sound(&s);
+        let gutter = bounds(&s, "fascia-gutter");
+        assert_eq!(gutter.len(), 1, "{base:?} {slope}");
+        let (near, far) =
+            if low == 0.0 { (LIP - gutter[0].max[1], gutter[0].min[1]) } else { (gutter[0].min[1] - 3.0 + LIP, 3.0 - gutter[0].max[1]) };
+        assert!(near.abs() < 1e-5 && far < -0.1, "{base:?} {slope}: {gutter:?}");
+        assert!(gutter[0].min[0].abs() < 1e-5 && (gutter[0].max[0] - 6.0).abs() < 1e-5, "all along the edge: {gutter:?}");
+    }
+}
+
+/// The soffit under an eave corner is one piece: no face stands in it on the mitre, where it would show as a line.
+#[test]
+fn the_soffit_has_no_seam_under_an_eave_corner() {
+    for (style, depth) in [(RoofStyle::Gable, 0.0), (RoofStyle::Hip, 0.0), (RoofStyle::Hip, 0.3)] {
+        let mut m = house(style, 0.5, RoofTrim::default());
+        m.roofs[0].planes.iter_mut().for_each(|p| p.soffit_depth = depth);
+        let s = Scene3d::build(&m);
+        sound(&s);
+        let soffits = named(&s, "soffit");
+        assert!(!soffits.is_empty());
+        for m in soffits {
+            for t in m.indices.chunks(3) {
+                let on = |i: &u32| {
+                    let p = m.positions[*i as usize];
+                    ((p[0] + 0.6) - (p[1] + 0.6)).abs() < 1e-4 && p[0] < -0.05
+                };
+                assert!(!t.iter().all(on), "{style:?} {depth}: a face on the mitre");
+            }
+        }
+    }
 }

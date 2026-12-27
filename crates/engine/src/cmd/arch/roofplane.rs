@@ -314,6 +314,7 @@ fn edit_curve(s: &mut Session, id: &str, curve: &Span, p: &Value) -> Result<Valu
     plane.soffit_depth = soffit.unwrap_or(plane.soffit_depth);
     let area = plane.projected_area;
     let mut roof = arch.roof(r).ok_or_else(missing)?.clone();
+    let leaves_walls = !roof.manual && !roof.hand_edited;
     roof.trim = trim_params("roofplane", p, &roof.trim)?;
     if let Some(slot) = roof.planes.get_mut(index) {
         *slot = plane;
@@ -323,7 +324,18 @@ fn edit_curve(s: &mut Session, id: &str, curve: &Span, p: &Value) -> Result<Valu
     roof.soffit = soffit.map_or(roof.soffit, |v| v > 0.0);
     roof.hand_edited = true;
     super::roofstyle::replace_roof(s.doc_mut()?, roof);
-    with_not_built(s, p, r, serde_json::json!({ "handles": [roof_label(r)], "plane": index, "projectedArea": area }))
+    let reply = with_not_built(s, p, r, serde_json::json!({ "handles": [roof_label(r)], "plane": index, "projectedArea": area }))?;
+    Ok(if leaves_walls { off_its_walls(r, reply) } else { reply })
+}
+
+/// `reply` with the note that the automatic roof `r` is one edited by hand now.
+fn off_its_walls(r: ArchId, mut reply: Value) -> Value {
+    let note = format!("roof {} was edited by hand and no longer follows its walls", roof_label(r));
+    match reply.get_mut("warnings").and_then(Value::as_array_mut) {
+        Some(list) => list.push(note.into()),
+        None => reply["warnings"] = serde_json::json!([note]),
+    }
+    reply
 }
 
 /// What [`edit_roof_plane`] can change, for its refusal.
@@ -397,15 +409,8 @@ fn edit_roof_plane(s: &mut Session, id: &str, p: &Value) -> Result<Value> {
     // arch layers.
     doc.ensure_layer("A-ROOF");
     super::roofstyle::replace_roof(doc, roof);
-    let mut reply = with_not_built(s, p, r, serde_json::json!({ "handles": [roof_label(r)], "plane": index, "projectedArea": area }))?;
-    if leaves_walls {
-        let note = format!("roof {} was edited by hand and no longer follows its walls", roof_label(r));
-        match reply.get_mut("warnings").and_then(Value::as_array_mut) {
-            Some(list) => list.push(note.into()),
-            None => reply["warnings"] = serde_json::json!([note]),
-        }
-    }
-    Ok(reply)
+    let reply = with_not_built(s, p, r, serde_json::json!({ "handles": [roof_label(r)], "plane": index, "projectedArea": area }))?;
+    Ok(if leaves_walls { off_its_walls(r, reply) } else { reply })
 }
 
 /// Run the `roofplane` command.
@@ -526,7 +531,8 @@ fn retry(e: crate::EngineError) -> crate::EngineError {
 
 impl RoofPlaneM {
     /// The plane's ring and eave for a third point `c`: `Some((ring, base))` when `c` lies off
-    /// the eave line. The ring is the eave pushed `overhang` outward, then `run` toward `c`.
+    /// the eave line. The ring is the eave pushed `overhang` outward, then `run` toward `c`; the eave runs with the
+    /// plane on its left, so that it rises towards `c`.
     fn outline(&self, c: Vec2) -> Option<(Vec<Vec2>, (Vec2, Vec2))> {
         let (a, b) = (self.a?, self.b?);
         let ab = b - a;
@@ -540,7 +546,7 @@ impl RoofPlaneM {
         if !(d.abs() > 1e-6) {
             return None;
         }
-        let n = if d < 0.0 { n * -1.0 } else { n };
+        let (a, b, n) = if d < 0.0 { (b, a, n * -1.0) } else { (a, b, n) };
         let run = d.abs();
         let (ea, eb) = (a - n * self.overhang, b - n * self.overhang);
         Some((vec![ea, eb, b + n * run, a + n * run], (ea, eb)))
@@ -840,6 +846,32 @@ mod tests {
         let p = &doc.arch.roofs[0].planes[0];
         assert!((p.projected_area - 32.0).abs() < 1e-6, "8 wide x 4 run");
         assert!(s.current_prompt().is_none(), "the tool is finished");
+    }
+
+    /// The plane goes up towards the side clicked, whichever way round the eave was drawn.
+    #[test]
+    fn roofplane_tool_rises_to_the_side_clicked() {
+        for (from, to, side) in [(0.0, 6.0, -4.0), (6.0, 0.0, -4.0), (0.0, 6.0, 4.0), (6.0, 0.0, 4.0)] {
+            let mut s = Session::new();
+            s.start("roofplane").unwrap();
+            click(&mut s, from, 0.0);
+            click(&mut s, to, 0.0);
+            click(&mut s, 3.0, side);
+            s.input(Input::Enter).unwrap();
+            assert!((under(&s, 3.0, side) - under(&s, 3.0, 0.0) - 2.0).abs() < 1e-9, "{from} to {to}, side {side}");
+        }
+    }
+
+    /// A plane of an automatic roof that is given a curve takes the roof off its walls, and the reply says so once.
+    #[test]
+    fn a_curve_on_a_plane_of_an_automatic_roof_is_told() {
+        let mut s = Session::new();
+        s.execute("wall", &json!({"points": [[0, 0], [10, 0], [10, 6], [0, 6]], "closed": true, "thickness": 0.2, "exterior": true})).unwrap();
+        s.execute("roofauto", &json!({"style": "gable", "overhang": 0.5})).unwrap();
+        let r = s.execute("roofplane", &json!({"edit": "r0p0", "curve": "arc", "rise": 0.6})).unwrap();
+        assert!(r["warnings"][0].as_str().unwrap().contains("no longer follows its walls"), "{r}");
+        let r = s.execute("roofplane", &json!({"edit": "r0p0", "curve": "arc", "rise": 0.7})).unwrap();
+        assert!(r.get("warnings").is_none(), "{r}");
     }
 
     #[test]

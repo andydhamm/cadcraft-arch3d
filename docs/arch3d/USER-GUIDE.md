@@ -398,7 +398,7 @@ cargo run -q -p cadcraft-cli -- run --metric \
 - **Boards:** with `fascia` on, a board covers the edge of the roof on every open side: the fascia along the level edges,
   a rake board up each gable from the fascia to the ridge. The covering ends in a thin edge just past them. They hang
   0.1 m below the roof, or as deep as `roofplane {"edit":"r0p0","fascia":0.2}` says for one plane. Without an overhang
-  the boards stand in front of the wall. An edge that ends at a wall or at another roof has none, and dormers have
+  the boards stand in front of the wall. An edge has none where it ends at a wall or at another roof, and dormers have
   their own. `soffit` closes the overhang between the boards and the wall. With `"fascia": false` the covering goes
   over the edge.
 - **Rafter tails** (`rafterTails`, their spacing) leave the eaves open: no soffit and no fascia there, only the edge of the
@@ -406,9 +406,11 @@ cargo run -q -p cadcraft-cli -- run --metric \
   the ends of the tails. The reply lists what was left out under `warnings`.
 - **Other edge settings:** `returns` (length), `rafterEnd` (`plumb`, `taper`), `gableTrim` (`beams`, `truss`),
   `beamSpacing`, `memberWidth`, `memberDepth` and `gutters`, which hang on the fascia under the edge of the covering.
-  Returns, tails and gable timber need an overhang.
+  Beams come out through the rake board, and a truss stands in front of it. Returns, tails and gable timber need an
+  overhang; what could not be built is under `warnings` in the reply.
 - **A roof drawn or edited by hand** takes all of these edge settings, with `roof.edit {"id":"r1","gutters":true}`, with
-  `roofplane {"edit":"r1p0","gutters":true}` or in its Properties. Its pitch and its thickness change plane by plane with
+  `roofplane {"edit":"r1p0","gutters":true}` or in its Properties. Its overhang is how far it goes past the walls under
+  it: drawn on the lines of the walls it has none, and its boards stand in front of them. Its pitch and its thickness change plane by plane with
   `roofplane`. An automatic roof stops following its walls when a plane of it is changed; the reply says so.
 
 ## Trim, panelling and framing

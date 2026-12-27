@@ -45,7 +45,7 @@ fn model(class: &str) -> (ArchModel, Vec<String>) {
         base_edge,
         ..Default::default()
     };
-    let slope = RoofPlane { overhang: 0.3, ..plane(corners([0.0, 0.0], 6.0, 3.0), [0.0, 0.0, 6.0, 0.0]) };
+    let slope = RoofPlane { overhang: 0.3, ..plane(corners([-0.4, -0.4], 6.8, 3.4), [-0.4, -0.4, 6.4, -0.4]) };
     let trim = RoofTrim { gutters: true, gable: GableTrim::Beams, ..Default::default() };
     m.roofs.push(Roof { id: ArchId(0), planes: vec![slope], trim, ..Default::default() });
     m.push_cabinet(Cabinet {

@@ -13,8 +13,8 @@ use crate::roof_skin::{CAP, ROOF_WALL, Skin};
 use crate::roof_solid::{self, Height, RoofBlock};
 use cadcraft_arch::dormer::Built;
 use cadcraft_arch::roof_shape::gable_faces;
-use cadcraft_doc::ArchId;
 use cadcraft_doc::arch::{PlanePart, Roof, RoofPlane};
+use cadcraft_doc::{ArchId, ArchModel};
 use cadcraft_geom::{Vec2, Vec3};
 
 fn dist_to_base_edge_line(plane: &RoofPlane, p: Vec2) -> f64 {
@@ -205,14 +205,20 @@ pub fn roof_plane_mesh(plane: &RoofPlane, eave_z: f64, material: &str, id: ArchI
 /// Thickness of the upright wall of a Dutch gable, metres.
 const GABLET_WALL: f64 = 0.1;
 
-/// Whether rafter tails show under an eave of `roof`: they need an overhang on a straight slope.
-pub fn shows_tails(roof: &Roof) -> bool {
-    roof.planes.iter().any(|p| crate::roof_trim::shows_tails(roof, p))
+/// What dresses the edges of a roof in 3D, of all its [`cadcraft_doc::arch::RoofTrim`] asks for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TrimShown {
+    pub tails: bool,
+    pub returns: bool,
+    pub timber: bool,
+    pub gutters: bool,
 }
 
-/// Whether `roof` has a straight eave, the only kind that takes gutters, returns and gable timber.
-pub fn has_straight_eave(roof: &Roof) -> bool {
-    roof.planes.iter().any(crate::roof_trim::takes_trim)
+/// What of its trim `roof` shows over the walls of `model`.
+pub fn trim_shown(model: &ArchModel, roof: &Roof) -> TrimShown {
+    let meshes = crate::roof_trim::trim_meshes(roof, &roof_edge::sides(Some(model), roof));
+    let has = |name: &str| meshes.iter().any(|m| m.material == name);
+    TrimShown { tails: has("fascia-tails"), returns: has("fascia-returns"), timber: has("fascia-timber"), gutters: has("fascia-gutter") }
 }
 
 /// How far a board or a level soffit goes when its plane does not say (metres).
@@ -233,7 +239,7 @@ pub fn roof_meshes(roof: &Roof, eave_z: f64) -> Vec<Mesh> {
 /// skylights that cut the roof, and the sides of its planes.
 pub(crate) fn roof_meshes_with(roof: &Roof, eave_z: f64, wall: &Skin, cuts: &[Built], sides: &[Vec<Side>]) -> Vec<Mesh> {
     let mut meshes = Vec::new();
-    // What goes up the sloping edges, on over the ridges in one piece.
+    // The rake boards, on over the ridges in one piece, and the soffits, round the corners in one.
     let mut rising: Vec<(&str, Vec<RoofBlock>)> = Vec::new();
 
     for (i, plane) in roof.planes.iter().enumerate() {
@@ -264,13 +270,13 @@ pub(crate) fn roof_meshes_with(roof: &Roof, eave_z: f64, wall: &Skin, cuts: &[Bu
             meshes.push(if plane.profile.is_some() { cover_curved(m, roof) } else { crate::finish::cover_roof(m, roof.covering) });
         }
         let Some(made) = made.filter(|m| boarded || m.boards.is_empty()) else { continue };
-        let soffit = if crate::roof_trim::shows_tails(roof, plane) { "fascia-deck" } else { "soffit" };
+        let open = sides.get(i).is_some_and(|s| crate::roof_trim::shows_tails(roof, plane, s));
+        let soffit = if open { "fascia-deck" } else { "soffit" };
         let (rakes, boards): (Vec<_>, Vec<_>) = made.boards.into_iter().partition(|(k, _)| *k == Kind::Rake);
-        let parts = rakes.into_iter().map(|(k, b)| (k.name(), b)).chain(made.sloping.into_iter().map(|b| (soffit, b)));
+        let parts = rakes.into_iter().map(|(k, b)| (k.name(), b)).chain(made.soffit.into_iter().map(|b| (soffit, b)));
         parts.for_each(|(name, part)| join(&mut rising, name, part));
         let boards = boards.iter().filter_map(|(k, b)| roof_solid::solid(b, k.name(), roof.id));
-        let under = [&made.lining, &made.plates].into_iter().filter_map(|s| roof_solid::solid(s, soffit, roof.id));
-        meshes.extend(boards.chain(under).map(|m| Mesh { level_elevation: ez, ..m }));
+        meshes.extend(boards.map(|m| Mesh { level_elevation: ez, ..m }));
     }
     let level = roof.planes.first().map_or(eave_z, |p| if p.eave_z.is_finite() { p.eave_z } else { eave_z });
     let rising = rising.iter().filter_map(|(name, b)| roof_solid::solid(b, name, roof.id));
@@ -296,7 +302,7 @@ fn join<'a>(all: &mut Vec<(&'a str, Vec<RoofBlock>)>, name: &'a str, mut part: V
 /// The slab of `plane` with its boards and its soffit; `None` when its outline has no room for them.
 fn finished(roof: &Roof, plane: &RoofPlane, eave_z: f64, cuts: &[&Built], sides: &[Side]) -> Option<Made> {
     let size = |d: f64| if d > 0.0 { d } else { DEPTH };
-    let open = crate::roof_trim::shows_tails(roof, plane);
+    let open = crate::roof_trim::shows_tails(roof, plane, sides);
     let smooth = plane.profile.as_ref().is_some_and(|p| p.smooth);
     let board = |s: &Side| match s.edge {
         Edge::Closed => None,
@@ -316,7 +322,7 @@ fn finished(roof: &Roof, plane: &RoofPlane, eave_z: f64, cuts: &[&Built], sides:
     };
     let mut slab = Slab::new(sides, Height::under(plane, eave_z)?, plane.thickness.max(0.0));
     slab.holes = cuts.iter().map(|b| b.hole.clone()).collect();
-    slab.slope = if smooth { 0.0 } else { plane.slope };
+    slab.slope = if smooth { 0.0 } else { plane.slope.abs() };
     roof_board::made(&slab, &EdgeFinish::new(&board, &lining))
 }
 
@@ -619,8 +625,9 @@ mod tests {
 
         let meshes = roof_meshes(&roof, 2.5);
 
-        // 2 planes * 5 meshes each: roof, a fascia at the eave and at the high edge, a rake board on the open end, soffit.
-        assert_eq!(meshes.len(), 10, "expected 10 meshes for 2 planes, got {}", meshes.len());
+        // 2 planes * 4 meshes each: roof, a fascia at the eave and at the high edge, a rake board on the open end; and
+        // one soffit along both.
+        assert_eq!(meshes.len(), 9, "expected 9 meshes for 2 planes, got {}", meshes.len());
 
         // All meshes should have the roof id
         for m in &meshes {
