@@ -192,7 +192,7 @@ pub(super) fn section(model: &ArchModel, house: &HouseFrame, scene: &Scene3d, pl
     let before = |m: &&Mesh| m.positions.iter().any(|p| plane.distance([f64::from(p[0]), f64::from(p[1]), f64::from(p[2])]) < farthest);
     let finish: Vec<Mesh> = scene.meshes.iter().filter(before).cloned().collect();
     let members = Scene3d { meshes, ..Default::default() };
-    let hides = Before::new(caps, &finish);
+    let hides = Before::new(caps, &finish).flush();
     for l in visible_lines_beyond(&members, &ov, Some(plane), &hides) {
         let Some((m, _)) = l.object.0.checked_sub(TAG).and_then(|k| near.get(k as usize)) else { continue };
         lines.push(Line2 { kind: kind_of(m), object: m.key.host.id, ..l });
