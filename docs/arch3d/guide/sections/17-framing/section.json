@@ -83,6 +83,10 @@
     {"label": "Floor overview", "say": "Click **Floor overview** so the house is drawn with the foundation visible under the walls and the deck framing stays easy to read in 3D."},
     {"see": "fd0"},
     {"shot": "foundation", "caption": "The foundation under the walls is visible in the 3D view, while the deck-framed joists stay separate from the structure below."},
+    {"scroll": "Tool Sets", "to": "Room Detect", "say": "Scroll the tool set up to the Rooms and Levels group."},
+    {"label": "Room Detect", "in": "Tool Sets", "say": "Click **Room Detect**: the house gets its room, and with it a floor on joists."},
+    {"run": "arch.inspect", "params": {"framing": true}},
+    {"expect": {"at": "/reply/framing/members/joist", "min": 10}},
     {"scroll": "Tool Sets", "to": "Wall Framing Drawings", "say": "Scroll the tool set down to the Views and Sheets group."},
     {"label": "Framing Plan", "in": "Tool Sets", "say": "Click **Framing Plan**. A new tab opens over the plan: thin walls with their studs, dashed headers, and joists with their size, distance and direction."},
     {"run": "arch.inspect", "params": {"plan": true}},
@@ -107,7 +111,6 @@
     {"run": "arch.inspect", "params": {"sheets": true}},
     {"expect": {"at": "/reply/sheets/0/views", "len": 1}},
     {"label": "A-101", "say": "Click the **A-101** tab at the bottom to open the sheet."},
-    {"scroll": [600, 330], "lines": 4, "say": "Scroll over the drawing to zoom in on it."},
     {"inspect": true},
     {"expect": {"at": "/reply/layout/views", "contains": "v0"}},
     {"shot": "wall-drawing", "caption": "The studs of the front wall: the header in the window, the place of each stud under it, and the sizes in words."}

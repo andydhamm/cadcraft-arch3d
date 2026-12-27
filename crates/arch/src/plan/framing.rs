@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 
 use cadcraft_doc::arch::{
-    ArchModel, FRAME_LAYERS, LAYER_FRAME_FLOOR, LAYER_FRAME_LABEL, LAYER_FRAME_ROOF, LAYER_FRAME_WALL, LumberSize, PlanView, Wall, arch_handle,
+    ArchModel, FRAME_LAYERS, LAYER_FRAME_FLOOR, LAYER_FRAME_LABEL, LAYER_FRAME_ROOF, LAYER_FRAME_WALL, LumberSize, PlanView, Side, Wall, arch_handle,
     beam_handle, roof_handle, room_handle,
 };
 use cadcraft_doc::{Handle, Layer};
@@ -482,15 +482,17 @@ fn below(model: &ArchModel, level: Option<u32>) -> Vec<(Vec<Vec2>, Handle)> {
     walls.map(wall).chain(beams).filter(|(ring, _)| ring.len() >= 3 && ring.iter().all(|p| p.is_finite())).collect()
 }
 
-/// The way out of the house beside `p`, a point on a wall along `dir`, when one side of it has no room.
-fn outward(model: &ArchModel, level: Option<u32>, p: Vec2, dir: Vec2) -> Option<Vec2> {
-    let inside = |q: Vec2| model.rooms.iter().any(|r| level.is_none_or(|l| r.level == l) && cadcraft_geom::point_in_polygon(&r.polygon, q));
-    let n = dir.perp() * 0.5;
-    match (inside(p + n), inside(p - n)) {
-        (true, false) => Some(-n),
-        (false, true) => Some(n),
-        _ => None,
+/// The way out of the house at each outside wall of `walls`.
+fn outward<'a>(model: &ArchModel, walls: impl Iterator<Item = &'a Wall>) -> BTreeMap<Handle, Vec2> {
+    let mut footprints = BTreeMap::new();
+    let mut out = BTreeMap::new();
+    for w in walls.filter(|w| w.exterior) {
+        let footprint = footprints.entry(w.base_level).or_insert_with(|| crate::roof::level_footprint(model, w.base_level));
+        let left = (w.end - w.start).normalized().perp();
+        let side = crate::outer_side::side_of(model, footprint.as_ref(), w);
+        out.insert(arch_handle(w.id), if side == Side::Left { left } else { -left });
     }
+    out
 }
 
 /// What the plan of `level` shows of the frame `house` of `model` in the `parts` that are on. A plan of every level at
@@ -584,6 +586,7 @@ pub fn is_shaded(model: &ArchModel, w: &Wall) -> bool {
 
 /// The sizes of the headers and the ridges beside them, then those of the joists and rafters between them.
 fn size_labels(model: &ArchModel, level: Option<u32>, sticks: Vec<Stick>, labels: &mut Labels) {
+    let out = outward(model, model.walls.iter().filter(|w| on_level(model, w, level)));
     let all = bundled(sticks);
     let usual: Vec<(Framed, String)> = all.iter().filter(|((_, role, ..), _)| in_fields(*role)).map(|(k, _)| (k.0, k.2.clone())).collect();
     let mut told: Vec<(Framed, MemberRole, String)> = Vec::new();
@@ -595,8 +598,7 @@ fn size_labels(model: &ArchModel, level: Option<u32>, sticks: Vec<Stick>, labels
             let odd = s.boards > 1 || (*role == Header && !usual.contains(&(*framed, s.size.to_string())));
             let once = (*framed, *role, text.clone());
             if *framed == Framed::Wall {
-                let c = s.middle();
-                labels.beside(s, &text, outward(model, level, c, s.dir));
+                labels.beside(s, &text, out.get(&s.handle).copied());
             } else if (named || odd) && !told.contains(&once) {
                 let text = if named { format!("{} {text}", word(*role)) } else { text };
                 labels.beside(s, &text, None);
