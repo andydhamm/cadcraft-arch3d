@@ -24,8 +24,8 @@ pub struct Exit {
 
 /// How far past the outer face of the glass, or of the wall where there is none (metres).
 pub(crate) const PAST: f64 = 0.004;
-/// How far past the sides of a hole: the frame covers its edge.
-const ASIDE: f64 = 0.03;
+/// How far past the edges of a hole or a glass wall, in the solid wall round it.
+const ASIDE: f64 = 0.02;
 /// How far off a wall's face its side is looked at.
 const LOOK: f64 = 0.1;
 /// Half the thickness of an opening's pane.
@@ -155,8 +155,10 @@ impl Plan<'_> {
         let off = |p: &crate::opening_parts::Pane| (Vec2::new(p.centre[0], p.centre[1]) - middle).dot(ahead.perp()) * side + HALF_PANE;
         let face = wall.thickness / 2.0;
         let out = panes.iter().map(off).reduce(f64::max).unwrap_or(face).min(face) + PAST;
-        let half = o.width / 2.0 + ASIDE;
-        Some(along(&path, &Face { from: o.offset - half, to: o.offset + half, side, out, z: [z[0] - ASIDE, z[1] + ASIDE] }))
+        // The hole in the wall is larger than the opening, and the frame does not fill it.
+        let allowance = cadcraft_arch::opening::cut_allowance(o);
+        let half = (o.width + allowance) / 2.0 + ASIDE;
+        Some(along(&path, &Face { from: o.offset - half, to: o.offset + half, side, out, z: [z[0] - ASIDE, z[1] + allowance + ASIDE] }))
     }
 
     /// The highest place of a wall whose top follows the roof.
@@ -291,12 +293,12 @@ mod tests {
             assert_eq!(found.len(), 1, "{found:?}");
             assert!(out(&m, [2.5, 2.0, 1.5], [2.5, -3.0, 1.5]) && !out(&m, [2.5, -3.0, 1.5], [2.5, 2.0, 1.5]), "outwards only: {found:?}");
             assert!(!out(&m, [2.0, 2.0, 1.5], [8.0, 2.0, 1.5]), "the next room");
-            // Past the glass, within the wall, and over the whole hole.
+            // Past the glass, within the wall, and over the whole hole, which is 6 cm wider to each side.
             let glass = crate::opening_parts::panes(&m, &m.openings[0]);
             let last = glass.iter().map(|p| p.centre[1]).fold(f64::INFINITY, f64::min);
             let at = found[0].corner[1];
             assert!(at < last - HALF_PANE && at > -0.2 - 2.0 * PAST, "{at}, and the glass is at {last}");
-            for x in [1.9, 3.1] {
+            for x in [1.85, 3.15] {
                 assert!(out(&m, [x, -0.05, 1.5], [x, -3.0, 1.5]), "the edge of the hole at {x}");
             }
         }
