@@ -1329,8 +1329,8 @@ the normal view; a shade that is open above or below throws its shadow.
 A model's glass (`KHR_materials_transmission`, with `KHR_materials_ior` and `KHR_materials_volume`) is seen through, clear
 up to a roughness of 0.3 and frosted above; the share the factor leaves is the colour of the material. A material with
 alpha blending covers as much as its alpha says. Materials of your own do both: `transparency`, and `glow` in cd/m²
-(`material.new {"name": "Opal", "class": "glass", "colour": "#ffd0a0", "glow": 1500}`). Models placed before this was
-read from the file have to be placed again from the library.
+(`material.new {"name": "Opal", "class": "glass", "colour": "#ffd0a0", "glow": 1500}`). A drawing keeps a model as it
+was read when it was first placed there: in one saved before models could glow, they do not.
 
 ### The view out of the windows
 

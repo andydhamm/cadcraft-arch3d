@@ -345,14 +345,15 @@ fn add_part_materials(scene: &mut Scene3d, key: &str, symbol: &SymbolMesh, name:
         let defaults = MaterialDef::default();
         let finite = |v: f32, d: f32| if v.is_finite() { v } else { d };
         let base_color = [0, 1, 2, 3].map(|c| finite(part.base_color[c], defaults.base_color[c]));
+        let glows = part.glow.iter().any(|c| *c > 0.0);
         let material = MaterialDef {
             base_color,
             metallic: finite(part.metallic, defaults.metallic),
             roughness: finite(part.roughness, defaults.roughness),
             texture,
             tile: [1.0, 1.0],
-            emission: if part.glow.iter().any(|c| *c > 0.0) { GLOW_NITS } else { 0.0 },
-            emission_color: part.glow.map(|c| finite(c, 0.0).max(0.0)),
+            emission: if glows { GLOW_NITS } else { 0.0 },
+            emission_color: if glows { part.glow.map(|c| finite(c, 0.0).max(0.0)) } else { defaults.emission_color },
             see_through: part.clear.is_some(),
             ext: part.clear.map_or(defaults.ext, |c| crate::MaterialExt {
                 transmission: finite(c.share, 0.0).clamp(0.0, 1.0),
