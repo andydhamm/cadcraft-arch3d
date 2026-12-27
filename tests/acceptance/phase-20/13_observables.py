@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Observables first: every drawing carries the seven template plan views (arch.inspect {"planViews": true}: names in
+# Observables first: every drawing carries the nine template plan views (arch.inspect {"planViews": true}: names in
 # order, kinds, rules, room-label flags and annotation layers exactly as the plan defines them, any level, nothing
 # open), and arch.inspect {"plan": ...} reports the plan's annotation: with no view open it is today's plan exactly (one
 # name label per room at the vertex average of its polygon, 0.24 high on A-ROOM, and each roof's ridges and hips on
@@ -30,7 +30,7 @@ for label, rows in (("a fresh drawing", rr),
             fail(f"{label}: template {v.get('name')!r} is bound to no level, got level {v.get('level')!r}")
     if opened != [] or active is not None:
         fail(f"{label}: no plan view is open or active, got open {opened!r}, active {active!r}")
-print("ok: the seven templates with their kinds, rules, label flags and annotation layers; none open; kept by DXF")
+print("ok: the nine templates with their kinds, rules, label flags and annotation layers; none open; kept by DXF")
 
 # 2. With no view open the annotation is today's plan: room names and the roof's ridges and hips.
 rr = run_ok(HOUSE + [PV_HIP, cmd('arch.inspect', {"plan": True, "rooms": True, "roofs": True})], "arch.inspect plan")

@@ -67,8 +67,8 @@ fn a_section_has_the_finish_as_an_outline_and_the_cut_members_inside_it() {
     let g = made(&mut m, section(true, 8.4));
     assert_eq!(g.extent, plain.extent);
     let (members, finish): (Vec<_>, Vec<_>) = g.rings.iter().partition(|r| r.material.starts_with("frame-"));
-    // The same finish, but only what has no frame is still filled.
-    assert_eq!(finish.len(), plain.rings.len());
+    // The same finish but for the piece that closes the wall over the window, and only what has no frame is still filled.
+    assert_eq!(finish.len(), plain.rings.len() - 1);
     assert!(finish.iter().any(|r| r.kind == ArchKind::Wall) && finish.iter().filter(|r| r.kind == ArchKind::Wall).all(|r| r.hollow));
     // Plates and headers of the walls and joists of the floor, each a real section within what is cut there.
     let part = |name: &str| members.iter().filter(|r| r.material == format!("frame-{name}")).count();
