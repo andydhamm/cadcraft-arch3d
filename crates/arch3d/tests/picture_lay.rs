@@ -6,8 +6,9 @@ use cadcraft_arch3d::Scene3d;
 use cadcraft_doc::ArchId;
 use cadcraft_doc::arch::curve::WallCurve;
 use cadcraft_doc::arch::{
-    ArchModel, Cabinet, CabinetKind, CabinetMolding, Construction, Countertop, Fixture, Furnishing, ImageRgba, Level, MaterialRef, MaterialSpec,
-    MoldingKind, MoldingLine, MoldingProfile, Opening, OpeningKind, Paint, Post, Roof, RoofPlane, Room, RoomMolding, SymbolMesh, SymbolPart, Wall,
+    ArchModel, Cabinet, CabinetKind, CabinetMolding, Construction, Countertop, Fixture, Furnishing, GableTrim, ImageRgba, Level, MaterialRef,
+    MaterialSpec, MoldingKind, MoldingLine, MoldingProfile, Opening, OpeningKind, Paint, Post, Roof, RoofPlane, RoofTrim, Room, RoomMolding,
+    SymbolMesh, SymbolPart, Wall,
 };
 use cadcraft_geom::Vec2;
 
@@ -44,7 +45,9 @@ fn model(class: &str) -> (ArchModel, Vec<String>) {
         base_edge,
         ..Default::default()
     };
-    m.roofs.push(Roof { id: ArchId(0), planes: vec![plane(corners([0.0, 0.0], 6.0, 3.0), [0.0, 0.0, 6.0, 0.0])], ..Default::default() });
+    let slope = RoofPlane { overhang: 0.3, ..plane(corners([0.0, 0.0], 6.0, 3.0), [0.0, 0.0, 6.0, 0.0]) };
+    let trim = RoofTrim { gutters: true, gable: GableTrim::Beams, ..Default::default() };
+    m.roofs.push(Roof { id: ArchId(0), planes: vec![slope], trim, ..Default::default() });
     m.push_cabinet(Cabinet {
         width: 0.8,
         depth: 0.6,
@@ -89,6 +92,11 @@ fn model(class: &str) -> (ArchModel, Vec<String>) {
             "room/r0/floor",
             "room/r0/ceiling",
             "roof/r0",
+            "roof/r0/fascia",
+            "roof/r0/rake",
+            "roof/r0/soffit",
+            "roof/r0/gutter",
+            "roof/r0/timber",
             "cabinet/cb0/carcass",
             "cabinet/cb0/front",
             "cabinet/cb0/counter",
@@ -210,7 +218,7 @@ fn the_grain_runs_along_every_run_of_trim() {
     let (mut cache, _) = cadcraft_arch3d::SceneCache::new(&model);
     same(&cache, &model, "at first");
     let mut next = model.clone();
-    for key in ["room/r0/base", "moldingLine/ml0", "opening/o0/casing", "cabinet/cb1/crown"] {
+    for key in ["room/r0/base", "moldingLine/ml0", "opening/o0/casing", "roof/r0/fascia", "roof/r0/gutter", "cabinet/cb1/crown"] {
         next.paints.insert(key.into(), Paint { material: Some(MaterialRef::Colour([9, 9, 9])), ..Default::default() });
         cache.update(&next);
         same(&cache, &next, key);

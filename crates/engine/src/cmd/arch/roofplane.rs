@@ -2,10 +2,11 @@
 
 use cadcraft_arch::poly::is_simple;
 use cadcraft_arch::roof_shape::Span;
-use cadcraft_doc::arch::{ArchModel, Level, Roof, RoofEdge, RoofEdgeKind, RoofPlane, Wall};
+use cadcraft_doc::arch::{ArchId, ArchModel, Level, Roof, RoofEdge, RoofEdgeKind, RoofPlane, RoofTrim, Wall, roof_label};
 use cadcraft_geom::Vec2;
 use serde_json::Value;
 
+use super::roofstyle::{dresses, trim_params, with_not_built};
 use crate::Session;
 use crate::cmd::{Result, bad, f64_or, points_param};
 use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
@@ -69,13 +70,10 @@ fn depth_param(v: &Value) -> Option<f64> {
     }
 }
 
-/// Parse a roof plane ID like "r0p1" into (roof_index, plane_index).
-fn parse_roof_plane_id(id: &str) -> Option<(usize, usize)> {
-    let rest = id.strip_prefix('r')?;
-    let (r_str, p_str) = rest.split_once('p')?;
-    let r = r_str.parse::<usize>().ok()?;
-    let p = p_str.parse::<usize>().ok()?;
-    Some((r, p))
+/// The roof and the plane a name like "r0p1" stands for.
+fn parse_roof_plane_id(id: &str) -> Option<(ArchId, usize)> {
+    let (r, p) = id.strip_prefix('r')?.split_once('p')?;
+    Some((ArchId(r.parse().ok()?), p.parse().ok()?))
 }
 
 /// Create a new roof plane from points and a base edge.
@@ -294,7 +292,7 @@ fn edit_curve(s: &mut Session, id: &str, curve: &Span, p: &Value) -> Result<Valu
     let missing = || bad("roofplane", format!("roof plane {id} not found"));
     let (r, index) = parse_roof_plane_id(id).ok_or_else(missing)?;
     let arch = &s.doc()?.arch;
-    let old = arch.roofs.get(r).and_then(|r| r.planes.get(index)).ok_or_else(missing)?;
+    let old = arch.roof(r).and_then(|r| r.planes.get(index)).ok_or_else(missing)?;
     if !old.is_covering() {
         return Err(bad("roofplane", "a parapet has no curve"));
     }
@@ -315,7 +313,8 @@ fn edit_curve(s: &mut Session, id: &str, curve: &Span, p: &Value) -> Result<Valu
     plane.fascia_depth = fascia.unwrap_or(plane.fascia_depth);
     plane.soffit_depth = soffit.unwrap_or(plane.soffit_depth);
     let area = plane.projected_area;
-    let mut roof = arch.roofs.get(r).ok_or_else(missing)?.clone();
+    let mut roof = arch.roof(r).ok_or_else(missing)?.clone();
+    roof.trim = trim_params("roofplane", p, &roof.trim)?;
     if let Some(slot) = roof.planes.get_mut(index) {
         *slot = plane;
     }
@@ -324,112 +323,89 @@ fn edit_curve(s: &mut Session, id: &str, curve: &Span, p: &Value) -> Result<Valu
     roof.soffit = soffit.map_or(roof.soffit, |v| v > 0.0);
     roof.hand_edited = true;
     super::roofstyle::replace_roof(s.doc_mut()?, roof);
-    Ok(serde_json::json!({ "handles": [format!("r{r}")], "plane": index, "projectedArea": area }))
+    with_not_built(s, p, r, serde_json::json!({ "handles": [roof_label(r)], "plane": index, "projectedArea": area }))
 }
 
-/// Edit an existing roof plane.
-fn edit_roof_plane(
-    s: &mut Session,
-    id_str: &str,
-    pitch_rise: Option<f64>,
-    pitch_run: Option<f64>,
-    thickness: Option<f64>,
-    fascia: Option<f64>,
-    soffit: Option<f64>,
-) -> Result<Value> {
-    let (r_idx, p_idx) = parse_roof_plane_id(id_str).ok_or_else(|| bad("roofplane", format!("invalid roof plane id: {}", id_str)))?;
-    let curved = s.doc()?.arch.roofs.get(r_idx).and_then(|r| r.planes.get(p_idx)).is_some_and(|p| p.profile.is_some());
-    if curved && (pitch_rise.is_some() || pitch_run.is_some()) {
-        return Err(bad("roofplane", "this plane is curved: give it a `curve` and `rise`, or points to go `through`"));
-    }
+/// What [`edit_roof_plane`] can change, for its refusal.
+const EDITS: &str = "pitchRise, pitchRun, thickness, fascia, soffit, curve, through, or an edge setting such as gutters or rafterTails";
 
-    let mut doc = s.doc_mut()?;
+/// A number in `p` that must be `ok`, and not a boolean.
+fn edit_number(p: &Value, key: &str, ok: fn(f64) -> bool, must: &str) -> Result<Option<f64>> {
+    let Some(v) = p.get(key).filter(|v| !v.is_null()) else { return Ok(None) };
+    let n = v.as_f64().filter(|n| n.is_finite() && ok(*n));
+    n.map(Some).ok_or_else(|| bad("roofplane", format!("{key} must be {must}")))
+}
+
+/// Set whether the roof has a board and how deep it is on this plane from `p[key]`: a depth, or true or false.
+fn edit_depth(p: &Value, key: &str, has: &mut bool, depth: &mut f64) -> Result<()> {
+    match p.get(key).filter(|v| !v.is_null()) {
+        None => {}
+        Some(Value::Bool(on)) => *has = *on,
+        Some(_) => {
+            let d = edit_number(p, key, |d| d >= 0.0, "non-negative and finite, or true or false")?.unwrap_or(0.0);
+            *has = d > 0.0;
+            if *has {
+                *depth = d;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Change plane `id` of a roof; what dresses its edges changes for the whole roof.
+fn edit_roof_plane(s: &mut Session, id: &str, p: &Value) -> Result<Value> {
+    let (r, index) = parse_roof_plane_id(id).ok_or_else(|| bad("roofplane", format!("invalid roof plane id: {id}")))?;
+    let old = s.doc()?.arch.roof(r).ok_or_else(|| bad("roofplane", format!("roof {} not found", roof_label(r))))?;
+    let mut roof = old.clone();
+    let plane = roof.planes.get_mut(index).ok_or_else(|| bad("roofplane", format!("plane p{index} not found")))?;
+
+    let rise = edit_number(p, "pitchRise", |_| true, "finite")?;
+    let run = edit_number(p, "pitchRun", |v| v > 0.0, "positive and finite")?;
+    let thickness = edit_number(p, "thickness", |v| v >= 0.0, "non-negative and finite")?;
+    if rise.or(run).is_some() {
+        if plane.profile.is_some() {
+            return Err(bad("roofplane", "this plane is curved: give it a `curve` and `rise`, or points to go `through`"));
+        }
+        roof.pitch_rise = rise.unwrap_or(roof.pitch_rise);
+        roof.pitch_run = run.unwrap_or(roof.pitch_run);
+        let slope = roof.pitch_rise / roof.pitch_run;
+        if (plane.slope - slope).abs() > 1e-9 {
+            plane.slope = slope;
+        }
+    }
+    if let Some(v) = thickness {
+        plane.thickness = v;
+        roof.thickness = v;
+    }
+    edit_depth(p, "fascia", &mut roof.fascia, &mut plane.fascia_depth)?;
+    edit_depth(p, "soffit", &mut roof.soffit, &mut plane.soffit_depth)?;
+    let area = plane.projected_area;
+    let by_hand = roof != *old;
+    roof.trim = trim_params("roofplane", p, &roof.trim)?;
+    let named = ["pitchRise", "pitchRun", "thickness", "fascia", "soffit"].iter().any(|k| p.get(*k).is_some_and(|v| !v.is_null()));
+    if !named && !dresses(p) {
+        return Err(bad("roofplane", format!("nothing to change was given: use {EDITS}")));
+    }
+    if roof == *old {
+        return Err(bad("roofplane", format!("no changes: plane {id} already is as asked for")));
+    }
+    // The planes of an automatic roof are made from its walls until one of them is changed.
+    let leaves_walls = by_hand && !old.manual && !old.hand_edited;
+    roof.hand_edited |= by_hand;
+    let doc = s.doc_mut()?;
     // Roofs add their save-time proxy layer on first use; a fresh drawing carries no
     // arch layers.
     doc.ensure_layer("A-ROOF");
-    let arch = &mut doc.arch;
-
-    let roof_level = arch.roofs.get(r_idx).map(|r| r.level);
-    let seated = roof_level.map(|l| cadcraft_arch::ceiling::seated_ceiling_items(arch, l)).unwrap_or_default();
-    let roof = arch.roofs.get_mut(r_idx).ok_or_else(|| bad("roofplane", format!("roof r{} not found", r_idx)))?;
-
-    let plane = roof.planes.get_mut(p_idx).ok_or_else(|| bad("roofplane", format!("plane p{} not found", p_idx)))?;
-
-    let mut changed = false;
-
-    if let Some(v) = pitch_rise {
-        if !v.is_finite() {
-            return Err(bad("roofplane", "pitchRise must be finite"));
-        }
-        if roof.pitch_rise != v {
-            roof.pitch_rise = v;
-            changed = true;
+    super::roofstyle::replace_roof(doc, roof);
+    let mut reply = with_not_built(s, p, r, serde_json::json!({ "handles": [roof_label(r)], "plane": index, "projectedArea": area }))?;
+    if leaves_walls {
+        let note = format!("roof {} was edited by hand and no longer follows its walls", roof_label(r));
+        match reply.get_mut("warnings").and_then(Value::as_array_mut) {
+            Some(list) => list.push(note.into()),
+            None => reply["warnings"] = serde_json::json!([note]),
         }
     }
-    if let Some(v) = pitch_run {
-        if v <= 0.0 || !v.is_finite() {
-            return Err(bad("roofplane", "pitchRun must be positive and finite"));
-        }
-        if roof.pitch_run != v {
-            roof.pitch_run = v;
-            changed = true;
-        }
-    }
-
-    if pitch_rise.is_some() || pitch_run.is_some() {
-        let new_slope = roof.pitch_rise / roof.pitch_run;
-        if (plane.slope - new_slope).abs() > 1e-9 {
-            plane.slope = new_slope;
-            changed = true;
-        }
-    }
-
-    if let Some(v) = thickness {
-        if v < 0.0 || !v.is_finite() {
-            return Err(bad("roofplane", "thickness must be non-negative and finite"));
-        }
-        if plane.thickness != v {
-            plane.thickness = v;
-            roof.thickness = v;
-            changed = true;
-        }
-    }
-    if let Some(v) = fascia {
-        if v < 0.0 || !v.is_finite() {
-            return Err(bad("roofplane", "fascia must be non-negative and finite"));
-        }
-        let has_fascia = v > 0.0;
-        if roof.fascia != has_fascia {
-            roof.fascia = has_fascia;
-            changed = true;
-        }
-    }
-    if let Some(v) = soffit {
-        if v < 0.0 || !v.is_finite() {
-            return Err(bad("roofplane", "soffit must be non-negative and finite"));
-        }
-        let has_soffit = v > 0.0;
-        if roof.soffit != has_soffit {
-            roof.soffit = has_soffit;
-            changed = true;
-        }
-    }
-
-    if !changed {
-        return Err(bad("roofplane", "no changes specified"));
-    }
-
-    roof.hand_edited = true;
-    let projected_area = plane.projected_area;
-    cadcraft_arch::ceiling::reseat(&mut doc.arch, &seated);
-    doc.touch_arch();
-
-    let handle = format!("r{}", r_idx);
-    Ok(serde_json::json!({
-        "handles": [handle],
-        "plane": p_idx,
-        "projectedArea": projected_area
-    }))
+    Ok(reply)
 }
 
 /// Run the `roofplane` command.
@@ -439,12 +415,7 @@ pub fn run_roofplane(s: &mut Session, p: &Value) -> Result<Value> {
         if let Some(curve) = curve {
             return edit_curve(s, edit_id, &curve, p);
         }
-        let pitch_rise = p.get("pitchRise").and_then(Value::as_f64);
-        let pitch_run = p.get("pitchRun").and_then(Value::as_f64);
-        let thickness = p.get("thickness").and_then(depth_param);
-        let fascia = p.get("fascia").and_then(depth_param);
-        let soffit = p.get("soffit").and_then(depth_param);
-        return edit_roof_plane(s, edit_id, pitch_rise, pitch_run, thickness, fascia, soffit);
+        return edit_roof_plane(s, edit_id, p);
     }
 
     let points_val = p.get("points").ok_or_else(|| bad("roofplane", "`points` is required"))?;
@@ -500,7 +471,12 @@ pub fn run_roofplane(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let level = p.get("level").and_then(Value::as_u64).map(|v| v as usize);
 
-    create_roof_plane(s, points, (base_0, base_1), pitch_rise, pitch_run, thickness, fascia, soffit, level, curve)
+    let trim = trim_params("roofplane", p, &RoofTrim::default())?;
+    let reply = create_roof_plane(s, points, (base_0, base_1), pitch_rise, pitch_run, thickness, fascia, soffit, level, curve)?;
+    let Some(roof) = s.doc_mut()?.arch.roofs.last_mut() else { return Ok(reply) };
+    roof.trim = trim;
+    let id = roof.id;
+    with_not_built(s, p, id, reply)
 }
 
 /// Where the Roof Plane tool is in its prompts.
@@ -732,7 +708,7 @@ pub fn specs() -> Vec<crate::cmd::CommandSpec> {
         crate::cmd::CommandSpec::new("roofplane", "Roof Plane", run_roofplane)
             .menu(&["Architecture", "Roof and Ceilings", "Roof", "Plane"])
             .alias(&["rp"])
-            .params("{points: [[x,y],...], base: [x0,y0,x1,y1], pitchRise?, pitchRun?, thickness?, fascia?, soffit?, level?, curve?: arc|eyebrow, rise?, through?: [[run, height]]} | {edit: \"r0p1\", pitchRise?, pitchRun?, thickness?, fascia?, soffit?, curve?, rise?, through?}")
+            .params("{points: [[x,y],...], base: [x0,y0,x1,y1], pitchRise?, pitchRun?, thickness?, fascia?, soffit?, level?, curve?: arc|eyebrow, rise?, through?: [[run, height]], ..edges} | {edit: \"r0p1\", pitchRise?, pitchRun?, thickness?, fascia?, soffit?, curve?, rise?, through?, ..edges}; edges, for the whole roof: returns?, rafterTails?, rafterEnd?, gableTrim?, beamSpacing?, memberWidth?, memberDepth?, gutters?")
             .interactive(|_| Ok(Box::new(RoofPlaneM::default()))),
     ]
 }

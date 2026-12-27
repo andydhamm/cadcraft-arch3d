@@ -2,14 +2,17 @@
 //! with its window, and one closed roof over them.
 
 use cadcraft_arch::dormer::{Built, Frame, Front, Linear, Piece};
+use cadcraft_arch::roof_shape::shared;
 use cadcraft_doc::ArchModel;
-use cadcraft_doc::arch::DormerKind;
+use cadcraft_doc::arch::{DormerKind, RoofPart};
 use cadcraft_geom::Vec2;
 
 use crate::mesh::{Mesh, triangulate_simple, triangulate_with_holes};
 use crate::planar::PlaneZ;
-use crate::roof_skin::{DORMER_ROOF, DORMER_WALL, Skin};
-use crate::roof_solid::merged;
+use crate::roof_board::{self, EdgeFinish, Kind, Lining, Slab};
+use crate::roof_edge::{Edge, Side};
+use crate::roof_skin::{DORMER_FASCIA, DORMER_RAKE, DORMER_ROOF, DORMER_SOFFIT, DORMER_WALL, Skin};
+use crate::roof_solid::{self, Height, RoofBlock, merged};
 use crate::solid::{self, push_profile};
 
 /// Width and depth of the window's frame, and how far it stands in from the wall's outer face (metres).
@@ -24,15 +27,22 @@ pub(crate) struct DormerIn {
     /// The covering of the main roof, and of the outside of the wall below.
     pub roof: Skin,
     pub wall: Skin,
+    /// The paint of its fascia, its rake boards and its soffit, where the main roof has them.
+    pub boards: Option<[Skin; 2]>,
+    pub soffit: Option<Skin>,
     /// The elevation of its level.
     pub level: f64,
 }
 
 impl DormerIn {
     pub(crate) fn new(model: &ArchModel, built: &Built) -> DormerIn {
+        let roof = model.roof(built.roof);
+        let part = |r, part| Skin::of_part(model, r, part);
         DormerIn {
+            boards: roof.filter(|r| r.fascia).map(|r| [part(r, RoofPart::Fascia), part(r, RoofPart::Rake)]),
+            soffit: roof.filter(|r| r.soffit || r.trim.tails > 0.0).map(|r| part(r, RoofPart::Soffit)),
             built: built.clone(),
-            roof: model.roof(built.roof).map(|r| Skin::of_roof(model, r)).unwrap_or_default(),
+            roof: roof.map(|r| Skin::of_roof(model, r)).unwrap_or_default(),
             wall: Skin::of_wall(model, built.eave_wall),
             level: model.dormer(built.id).map_or(0.0, |d| crate::level_for(model, d.level).elevation),
         }
@@ -59,9 +69,7 @@ pub(crate) fn dormer_meshes(i: &DormerIn) -> Vec<Mesh> {
         let pane: Vec<Piece> = b.pane.iter().cloned().collect();
         out.extend(merged(&over_plan(&b.frame, &pane), "window-glass-dormer", b.id));
     } else {
-        let lifted = |z: &Linear| Linear { c: z.c + b.lift, ..*z };
-        let slabs: Vec<Piece> = b.facets.iter().map(|(ring, z)| Piece::new(ring.clone(), *z, lifted(z))).collect();
-        out.extend(merged(&over_plan(&b.frame, &slabs), DORMER_ROOF, b.id).map(|m| i.roof.dress(m, DORMER_ROOF)));
+        out.extend(roof(i));
         for left in [true, false] {
             let side: Vec<Piece> = b.cheeks.iter().filter(|c| c.ring.iter().any(|p| (p.x < 0.0) == left && p.x != 0.0)).cloned().collect();
             out.extend(merged(&over_plan(&b.frame, &side), DORMER_WALL, b.id).map(|m| i.wall.dress(m, DORMER_WALL)));
@@ -76,6 +84,77 @@ pub(crate) fn dormer_meshes(i: &DormerIn) -> Vec<Mesh> {
         m.level_elevation = i.level;
     }
     out
+}
+
+/// The dormer's roof with its boards and its soffit; the plain slab where they find no room.
+fn roof(i: &DormerIn) -> Vec<Mesh> {
+    let b = &i.built;
+    finished_roof(i).unwrap_or_else(|| {
+        let lifted = |z: &Linear| Linear { c: z.c + b.lift, ..*z };
+        let slabs: Vec<Piece> = b.facets.iter().map(|(ring, z)| Piece::new(ring.clone(), *z, lifted(z))).collect();
+        merged(&over_plan(&b.frame, &slabs), DORMER_ROOF, b.id).map(|m| i.roof.dress(m, DORMER_ROOF)).into_iter().collect()
+    })
+}
+
+fn finished_roof(i: &DormerIn) -> Option<Vec<Mesh>> {
+    let b = &i.built;
+    // The boards end flush with the slab, so that none comes through the main roof where the two meet.
+    let board = |s: &Side| i.boards.as_ref().map(|_| (if s.edge == Edge::Rake { Kind::Rake } else { Kind::Fascia }, 0.0));
+    let lining = |_: &Side| if i.soffit.is_some() { Lining::Sloped } else { Lining::None };
+    let finish = EdgeFinish::new(&board, &lining);
+    let (mut slab, mut fascia, mut rake, mut soffit): (Vec<RoofBlock>, Vec<RoofBlock>, Vec<RoofBlock>, Vec<RoofBlock>) = Default::default();
+    for (k, (_, z)) in b.facets.iter().enumerate() {
+        let sides = facet_sides(b, k)?;
+        let under = plane_of(&b.frame, z);
+        let thickness = b.lift / under.a.hypot(under.b).hypot(1.0);
+        let made = roof_board::made(&Slab::new(&sides, Height::Plane(under), thickness), &finish)?;
+        slab.extend(made.slab);
+        soffit.extend(made.lining);
+        soffit.extend(made.sloping.into_iter().flatten());
+        for (kind, blocks) in made.boards {
+            if kind == Kind::Rake { rake.extend(blocks) } else { fascia.extend(blocks) }
+        }
+    }
+    let mut out = vec![i.roof.dress(roof_solid::solid(&slab, DORMER_ROOF, b.id)?, DORMER_ROOF)];
+    let mut add = |blocks: &[RoofBlock], skin: Option<&Skin>, name: &str| {
+        out.extend(roof_solid::solid(blocks, name, b.id).zip(skin).map(|(m, skin)| skin.dress(m, name)));
+    };
+    let [level, sloping] = i.boards.as_ref().map_or([None, None], |[f, r]| [Some(f), Some(r)]);
+    add(&fascia, level, DORMER_FASCIA);
+    add(&rake, sloping, DORMER_RAKE);
+    add(&soffit, i.soffit.as_ref(), DORMER_SOFFIT);
+    Some(out)
+}
+
+/// The sides of facet `k` over the plan: closed where another facet goes on or the main roof is met.
+fn facet_sides(b: &Built, k: usize) -> Option<Vec<Side>> {
+    let (ring, z) = b.facets.get(k)?;
+    let ring = cadcraft_arch::poly::ensure_ccw(ring);
+    // The walls stand at the front line, and so far from the middle.
+    let half = b.front.as_ref().map_or(0.0, |f| f.outer.iter().map(|p| p.x.abs()).fold(0.0, f64::max));
+    let sides = ring.iter().zip(ring.iter().cycle().skip(1)).filter(|(p, q)| p.dist(**q) > 1e-6).map(|(p, q)| {
+        let line = [*p, *q];
+        let others = b.facets.iter().enumerate().filter(|(j, _)| *j != k);
+        let met: f64 = others.flat_map(|(_, (o, _))| shared(&line, o)).filter(|(r, s)| (*s - *r).dot(*q - *p) > 0.0).map(|(r, s)| r.dist(s)).sum();
+        let clear = [p, q].iter().any(|c| z.at(**c) > b.main.at(**c) + 1e-4);
+        let (len, d) = (p.dist(*q), *q - *p);
+        let edge = if met > len * 0.5 || !clear {
+            Edge::Closed
+        } else if (z.at(*p) - z.at(*q)).abs() < 0.05 * len {
+            Edge::Eave
+        } else {
+            Edge::Rake
+        };
+        let room = if d.y.abs() < 1e-6 && p.y <= 1e-6 {
+            Some(-p.y)
+        } else if d.x.abs() < 1e-6 && half > 0.0 {
+            Some(p.x.abs() - half)
+        } else {
+            None
+        };
+        Side { from: b.frame.world(*p), edge, room: room.filter(|r| *r >= -1e-3).map(|r| r.max(0.0)) }
+    });
+    Some(sides.collect())
 }
 
 /// The front wall: its outline at the outer and at the inner face, joined point to point, with the

@@ -311,7 +311,7 @@ fn surface_owner(surface: &Surface) -> ObjectKey {
         Surface::RoomFloor(r) | Surface::RoomCeiling(r) | Surface::RoomMolding { room: r, .. } => (ObjectKind::Room, *r),
         Surface::MoldingLine(l) => (ObjectKind::MoldingLine, *l),
         Surface::Casing(o) => (ObjectKind::Opening, *o),
-        Surface::Roof(r) => (ObjectKind::Roof, *r),
+        Surface::Roof(r) | Surface::RoofPart { roof: r, .. } => (ObjectKind::Roof, *r),
         Surface::Cabinet { cabinet, .. } => (ObjectKind::Cabinet, *cabinet),
         Surface::Fixture(f) => (ObjectKind::Fixture, *f),
         Surface::Furnishing { furnishing, .. } => (ObjectKind::Furnishing, *furnishing),
@@ -552,6 +552,8 @@ struct RoofIn {
     cuts: Vec<cadcraft_arch::dormer::Built>,
     /// The rafters shown in place of the planes `roof` has no outline for.
     frame: Vec<cadcraft_arch::boards::Board>,
+    /// The sides of its planes, with the walls and the other roofs along them.
+    sides: Vec<Vec<crate::roof_edge::Side>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1000,7 +1002,9 @@ impl Sections {
             .roofs
             .iter()
             .map(|roof| {
-                let paints = paint_of(model, &Surface::Roof(roof.id).object_key());
+                let key = Surface::Roof(roof.id).object_key();
+                let mut paints = paint_of(model, &key);
+                paints.extend(paints_under(model, &key));
                 let below = roof.planes.iter().find_map(|p| p.eave_wall);
                 let shaped = roof.planes.iter().any(|p| p.part != Default::default());
                 let wall = if shaped { crate::roof_skin::Skin::of_wall(model, below) } else { Default::default() };
@@ -1015,6 +1019,7 @@ impl Sections {
                     RoofIn {
                         roof: covered,
                         frame: cadcraft_arch::frame::roof_frame(model, roof),
+                        sides: crate::roof_edge::sides(Some(model), roof),
                         eave_z: eave_z(model, roof.level),
                         paints,
                         wall,
@@ -1024,7 +1029,7 @@ impl Sections {
             })
             .collect();
         let roofs = parts(pf, roof_items, |i| {
-            let made = crate::roof::roof_meshes_with(&i.roof, i.eave_z, &i.wall, &i.cuts);
+            let made = crate::roof::roof_meshes_with(&i.roof, i.eave_z, &i.wall, &i.cuts, &i.sides);
             let made = made.into_iter().filter(|m| !m.positions.is_empty());
             // The upright parts carry the wall's covering already.
             let (upright, slopes) = made.partition(|m| crate::roof_skin::is_roof_wall(&m.material));

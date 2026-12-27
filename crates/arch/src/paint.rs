@@ -5,7 +5,7 @@
 
 use crate::outer_side::OuterSides;
 use cadcraft_doc::ArchModel;
-use cadcraft_doc::arch::{ArchId, CabinetPart, Finish, ModifierKind, MoldingKind, Side, Surface};
+use cadcraft_doc::arch::{ArchId, CabinetPart, Finish, GableTrim, ModifierKind, MoldingKind, Roof, RoofPart, RoofPlane, Side, Surface};
 use cadcraft_geom::{Vec2, point_in_polygon};
 
 /// How far outside a wall face the room probe point is moved.
@@ -106,6 +106,47 @@ pub fn path_material(model: &ArchModel, id: u32) -> Option<&str> {
     })
 }
 
+/// The parts of the edges of `r` that take a paint.
+pub fn roof_parts(r: &Roof) -> Vec<RoofPart> {
+    if !r.planes.iter().any(RoofPlane::is_covering) {
+        return Vec::new();
+    }
+    let tails = r.trim.tails > 0.0;
+    let has = |part: &RoofPart| match part {
+        RoofPart::Fascia => r.fascia || tails || r.trim.returns > 0.0,
+        RoofPart::Rake => r.fascia && r.planes.iter().any(|p| rises_at_an_end(r, p)),
+        RoofPart::Soffit => r.soffit || tails,
+        RoofPart::Gutter => r.trim.gutters,
+        RoofPart::Timber => tails || r.trim.gable != GableTrim::None,
+    };
+    RoofPart::ALL.into_iter().filter(has).collect()
+}
+
+/// Whether `plane` has a sloping edge no other plane of its roof meets at its own height.
+fn rises_at_an_end(r: &Roof, plane: &RoofPlane) -> bool {
+    use crate::ceiling::underside_z_of;
+    let [x0, y0, x1, y1] = plane.base_edge;
+    let along = Vec2::new(x1 - x0, y1 - y0).normalized();
+    let sides = plane.ring.iter().zip(plane.ring.iter().cycle().skip(1));
+    let mut sloping = sides.filter(|(a, b)| a.dist(**b) > 1e-6 && (**b - **a).normalized().dot(along).abs() < 0.999);
+    plane.is_covering()
+        && plane.slope.abs() >= 0.05
+        && sloping.any(|(a, b)| {
+            let line = [*a, *b];
+            let others = r.planes.iter().filter(|o| !std::ptr::eq(*o, plane) && o.is_covering());
+            let met: f64 = others
+                .flat_map(|o| crate::roof_shape::shared(&line, &o.ring).map(move |s| (o, s)))
+                .filter(|(_, (p, q))| (*q - *p).dot(*b - *a) > 0.0)
+                .filter(|(o, (p, q))| {
+                    let mid = p.mid(*q);
+                    underside_z_of(plane, mid).zip(underside_z_of(o, mid)).is_none_or(|(z, u)| z - u < 0.1)
+                })
+                .map(|(_, (p, q))| p.dist(q))
+                .sum();
+            a.dist(*b) - met > 0.01
+        })
+}
+
 /// The material a surface has before any paint.
 fn unpainted(model: &ArchModel, outer: &OuterSides<'_>, s: &Surface) -> String {
     let finish = |f: Finish| format!("finish:{}", f.name());
@@ -132,6 +173,7 @@ fn unpainted(model: &ArchModel, outer: &OuterSides<'_>, s: &Surface) -> String {
                 CabinetPart::Crown | CabinetPart::LightRail | CabinetPart::Frame => default("cabinet"),
             }
         }
+        Surface::RoofPart { part, .. } => default(part.name()),
         Surface::Fixture(_) => default("fixture"),
         Surface::Furnishing { furnishing, part } => {
             let key = model.furnishing(*furnishing).map(|f| f.symbol.as_str()).unwrap_or("");
@@ -184,6 +226,7 @@ pub fn surfaces(model: &ArchModel) -> Vec<SurfaceInfo> {
     }
     for r in &model.roofs {
         out.push(info(on, Surface::Roof(r.id), None, r.level));
+        out.extend(roof_parts(r).into_iter().map(|part| info(on, Surface::RoofPart { roof: r.id, part }, None, r.level)));
     }
     let owners: Vec<ArchId> = crate::casework_layout::counter_runs(model).iter().map(|r| r.owner).collect();
     for c in &model.cabinets {
@@ -387,7 +430,7 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
-    use cadcraft_doc::arch::{Cabinet, Fixture, Furnishing, MaterialRef, Paint, Roof, SymbolMesh, SymbolPart};
+    use cadcraft_doc::arch::{Cabinet, Fixture, Furnishing, MaterialRef, Paint, SymbolMesh, SymbolPart};
     use cadcraft_doc::{Room, Wall};
 
     fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Vec<Vec2> {

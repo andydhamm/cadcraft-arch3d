@@ -1126,6 +1126,48 @@ mod tests {
         assert_eq!(r["material"], "finish:wood");
     }
 
+    /// The parts of a roof's edges take a paint of their own: it shows in the scene, one undo takes it back, it is
+    /// saved and loaded, and it goes when the roof goes.
+    #[test]
+    fn the_edges_of_a_roof_are_painted() {
+        let dir = TempDir::new("paint-roof-edges");
+        let mut s = session(&dir);
+        run(&mut s, "wall", json!({"points": [[0, 0], [8, 0], [8, 6], [0, 6]], "closed": true, "exterior": true}));
+        let ends = json!([{"wall": "w1", "directive": "gable"}, {"wall": "w3", "directive": "gable"}]);
+        run(&mut s, "roofauto", json!({"style": "gable", "overhang": 0.5, "gutters": true, "gableTrim": "truss", "walls": ends}));
+        let names = |s: &Session| -> Vec<String> {
+            let scene = cadcraft_arch3d::Scene3d::build(&s.doc().unwrap().arch);
+            scene.meshes.iter().map(|m| m.material.clone()).filter(|m| ["roof", "fascia", "soffit"].iter().any(|p| m.contains(p))).collect()
+        };
+        let before = s.doc().unwrap().arch.clone();
+        let r = paint(&mut s, "#ffffff", "roof/r0/fascia", "component");
+        assert_eq!(r["painted"], json!(["roof/r0/fascia"]));
+        let now = names(&s);
+        assert!(now.contains(&"paint:roof/r0/fascia".to_string()) && !now.contains(&"fascia".to_string()), "{now:?}");
+        assert!(now.contains(&"fascia-rake".to_string()) && now.contains(&"roof".to_string()), "{now:?}");
+        run(&mut s, "undo", json!({}));
+        assert_eq!(s.doc().unwrap().arch, before);
+        // The whole roof: every part it has.
+        let r = paint(&mut s, "#ffffff", "roof/r0/fascia", "object");
+        assert_eq!(r["painted"], json!(["roof/r0", "roof/r0/fascia", "roof/r0/gutter", "roof/r0/rake", "roof/r0/soffit", "roof/r0/timber"]));
+        assert!(names(&s).iter().all(|n| n.starts_with("paint:")), "{:?}", names(&s));
+        assert_eq!(run(&mut s, "paint.pick", json!({"target": "roof/r0/gutter"}))["material"], "colour:#ffffff");
+        let back = cadcraft_io::read_dxf(cadcraft_io::write_dxf(s.doc().unwrap()).as_bytes()).unwrap();
+        assert_eq!(back.arch.paints, s.doc().unwrap().arch.paints, "saved and loaded");
+        // What the roof does not have cannot be painted: a hip has no rakes.
+        s.doc_mut().unwrap().arch.paints.clear();
+        run(&mut s, "roof.edit", json!({"id": "r0", "style": "hip", "gutters": false, "gableTrim": "none"}));
+        for w in ["w1", "w3"] {
+            run(&mut s, "wall.roof", json!({"wall": w, "roof": "hip"}));
+        }
+        for gone in ["roof/r0/rake", "roof/r0/gutter", "roof/r0/timber", "roof/r9/fascia", "roof/r0/ridge"] {
+            assert!(s.execute("paint.material", &json!({"material": "wood", "target": gone, "scope": "component"})).is_err(), "{gone}");
+        }
+        paint(&mut s, "wood", "roof/r0/soffit", "component");
+        s.doc_mut().unwrap().arch.remove_roof(cadcraft_doc::ArchId(0));
+        assert!(s.doc().unwrap().arch.paints.is_empty());
+    }
+
     #[test]
     fn paint_object_replaces_like_pulls_in_the_room() {
         let dir = TempDir::new("paint-object");

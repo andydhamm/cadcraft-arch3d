@@ -59,6 +59,8 @@ pub mod railing;
 pub mod railing_parts;
 pub mod ray;
 pub mod roof;
+mod roof_board;
+mod roof_edge;
 mod roof_skin;
 mod roof_solid;
 mod roof_trim;
@@ -95,7 +97,6 @@ pub use cadcraft_doc::ArchId;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::roof::roof_meshes;
 use crate::walls::{RoofClip, WallProfile, elevation_profile, roof_top_polyline};
 use cadcraft_arch::join::solve_joins;
 use cadcraft_arch::wall::wall_bounds as arch_wall_bounds;
@@ -753,7 +754,9 @@ impl DirtyParts<'_> {
                 self.dirty.contains(&roof.id) || roof.planes.iter().any(|p| p.eave_wall.is_some_and(|wall| self.dirty.contains(&wall)));
             let r_meshes: Vec<Mesh> = if needs_rebuild {
                 let eave_z = self.eave_height(roof.level);
-                roof_meshes(roof, eave_z).into_iter().filter(|m| !m.positions.is_empty()).collect()
+                let sides = roof_edge::sides(Some(self.model), roof);
+                let made = roof::roof_meshes_with(roof, eave_z, &roof_skin::Skin::default(), &[], &sides);
+                made.into_iter().filter(|m| !m.positions.is_empty()).collect()
             } else {
                 self.reused(roof.id)
             };

@@ -112,6 +112,36 @@ impl CabinetPart {
     }
 }
 
+/// A part of what finishes the edges of a roof.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RoofPart {
+    /// The boards along the level edges, with the returns.
+    Fascia,
+    /// The boards up the sloping edges.
+    Rake,
+    /// The underside of the overhang.
+    Soffit,
+    Gutter,
+    /// Rafter tails and the timber in the gables.
+    Timber,
+}
+
+impl RoofPart {
+    pub const ALL: [RoofPart; 5] = [RoofPart::Fascia, RoofPart::Rake, RoofPart::Soffit, RoofPart::Gutter, RoofPart::Timber];
+
+    /// `fascia`, `rake`, `soffit`, `gutter` or `timber`.
+    pub fn name(self) -> &'static str {
+        match self {
+            RoofPart::Fascia => "fascia",
+            RoofPart::Rake => "rake",
+            RoofPart::Soffit => "soffit",
+            RoofPart::Gutter => "gutter",
+            RoofPart::Timber => "timber",
+        }
+    }
+}
+
 /// A paintable surface.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Surface {
@@ -126,8 +156,15 @@ pub enum Surface {
     RoomFloor(ArchId),
     /// A room's ceiling.
     RoomCeiling(ArchId),
-    /// A roof.
+    /// The covering of a roof.
     Roof(ArchId),
+    /// A part of a roof's edges.
+    RoofPart {
+        /// The roof.
+        roof: ArchId,
+        /// Which part.
+        part: RoofPart,
+    },
     /// A part of a cabinet.
     Cabinet {
         /// The cabinet.
@@ -190,6 +227,7 @@ impl Surface {
             Surface::RoomFloor(r) => format!("room/r{}/floor", r.0),
             Surface::RoomCeiling(r) => format!("room/r{}/ceiling", r.0),
             Surface::Roof(r) => format!("roof/r{}", r.0),
+            Surface::RoofPart { roof, part } => format!("roof/r{}/{}", roof.0, part.name()),
             Surface::Cabinet { cabinet, part } => format!("cabinet/cb{}/{}", cabinet.0, part.name()),
             Surface::Fixture(f) => format!("fixture/fx{}", f.0),
             Surface::Furnishing { furnishing, part } => format!("furnishing/f{}/{}", furnishing.0, part),
@@ -209,7 +247,7 @@ impl Surface {
         match self {
             Surface::WallSide { wall, .. } => format!("wall/w{}", wall.0),
             Surface::RoomFloor(r) | Surface::RoomCeiling(r) => format!("room/r{}", r.0),
-            Surface::Roof(r) => format!("roof/r{}", r.0),
+            Surface::Roof(r) | Surface::RoofPart { roof: r, .. } => format!("roof/r{}", r.0),
             Surface::Cabinet { cabinet, .. } => format!("cabinet/cb{}", cabinet.0),
             Surface::Fixture(f) => format!("fixture/fx{}", f.0),
             Surface::Furnishing { furnishing, .. } => format!("furnishing/f{}", furnishing.0),
@@ -241,6 +279,10 @@ impl Surface {
                 }
             }
             ["roof", r] => Some(Surface::Roof(ArchId(labelled(r, "r")?))),
+            ["roof", r, part] => {
+                let part = RoofPart::ALL.into_iter().find(|p| p.name() == *part)?;
+                Some(Surface::RoofPart { roof: ArchId(labelled(r, "r")?), part })
+            }
             ["cabinet", c, part] => {
                 let part = match *part {
                     "carcass" => CabinetPart::Carcass,
@@ -280,6 +322,8 @@ mod tests {
             (Surface::RoomFloor(ArchId(0)), "room/r0/floor", "room/r0"),
             (Surface::RoomCeiling(ArchId(0)), "room/r0/ceiling", "room/r0"),
             (Surface::Roof(ArchId(0)), "roof/r0", "roof/r0"),
+            (Surface::RoofPart { roof: ArchId(0), part: RoofPart::Fascia }, "roof/r0/fascia", "roof/r0"),
+            (Surface::RoofPart { roof: ArchId(12), part: RoofPart::Gutter }, "roof/r12/gutter", "roof/r12"),
             (Surface::Cabinet { cabinet: ArchId(0), part: CabinetPart::Carcass }, "cabinet/cb0/carcass", "cabinet/cb0"),
             (Surface::Cabinet { cabinet: ArchId(1), part: CabinetPart::Front }, "cabinet/cb1/front", "cabinet/cb1"),
             (Surface::Cabinet { cabinet: ArchId(1), part: CabinetPart::Counter }, "cabinet/cb1/counter", "cabinet/cb1"),

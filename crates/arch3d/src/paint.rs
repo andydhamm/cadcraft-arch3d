@@ -9,7 +9,7 @@
 
 use cadcraft_doc::ArchModel;
 use cadcraft_doc::arch::paint::{CabinetPart, MaterialRef, Paint, Side, Surface};
-use cadcraft_doc::arch::{Finish, ImageRgba, MaterialSpec, MoldingKind};
+use cadcraft_doc::arch::{Finish, ImageRgba, MaterialSpec, MoldingKind, RoofPart};
 
 use crate::furnishing::{pull_material, symbol_material};
 use crate::texture::{mean_linear, texture};
@@ -28,7 +28,8 @@ fn srgb_to_linear(c: [u8; 3]) -> [f32; 3] {
 }
 
 /// The base colour (RGBA, as the GLB writer shows it) of an unpainted `part`: `wall`, `floor`,
-/// `ceiling`, `roof`, `cabinet`, `counter`, `pull`, `fixture` or `furnishing`.
+/// `ceiling`, `roof`, `cabinet`, `counter`, `pull`, `fixture`, `furnishing`, `fascia`, `rake`, `soffit`,
+/// `gutter` or `timber`.
 pub fn default_colour(part: &str) -> [f32; 4] {
     let rgb = match part {
         "wall" | "floor" | "ceiling" => [0.85, 0.85, 0.85],
@@ -39,6 +40,8 @@ pub fn default_colour(part: &str) -> [f32; 4] {
         "pull" => [192.0 / 255.0, 192.0 / 255.0, 192.0 / 255.0],
         "backsplash" => [0.55, 0.66, 0.72],
         "fixture" => [240.0 / 255.0, 240.0 / 255.0, 240.0 / 255.0],
+        "fascia" | "rake" | "gutter" | "timber" => [0.50, 0.42, 0.34],
+        "soffit" => [0.80, 0.80, 0.76],
         _ => [0.7, 0.7, 0.7],
     };
     [rgb[0], rgb[1], rgb[2], 1.0]
@@ -51,6 +54,7 @@ fn part_name(surface: &Surface) -> &'static str {
         Surface::RoomFloor(_) => "floor",
         Surface::RoomCeiling(_) => "ceiling",
         Surface::Roof(_) => "roof",
+        Surface::RoofPart { part, .. } => part.name(),
         Surface::Cabinet { part: CabinetPart::Counter, .. } => "counter",
         Surface::Cabinet { part: CabinetPart::Pull, .. } => "pull",
         Surface::Cabinet { .. } => "cabinet",
@@ -260,6 +264,11 @@ fn lay_of(model: &ArchModel, paint: &Paint, surface: &Surface) -> Option<Lay> {
         Surface::Cabinet { part: CabinetPart::Front | CabinetPart::Counter | CabinetPart::Frame, .. }
         | Surface::Countertop(_)
         | Surface::Casing(_) => boards(false),
+        Surface::RoofPart { part: RoofPart::Timber, .. } => boards(false),
+        // Round the corners of the roof.
+        Surface::RoofPart { part: RoofPart::Fascia | RoofPart::Rake | RoofPart::Soffit, .. } => {
+            grain.map_or(Lay::Faces, |picture_up| Lay::Run { picture_up })
+        }
         Surface::Cabinet { part: CabinetPart::Crown | CabinetPart::LightRail, .. } | Surface::RoomMolding { .. } | Surface::MoldingLine(_) => {
             Lay::Run { picture_up: grain == Some(true) }
         }
@@ -278,6 +287,7 @@ fn lay_of(model: &ArchModel, paint: &Paint, surface: &Surface) -> Option<Lay> {
         | Surface::RoomFloor(_)
         | Surface::RoomCeiling(_)
         | Surface::Roof(_)
+        | Surface::RoofPart { part: RoofPart::Gutter, .. }
         | Surface::Backsplash(_)
         | Surface::Electrical(_) => Lay::Faces,
     })
@@ -368,6 +378,18 @@ fn paint_side(model: &ArchModel, wall: &cadcraft_doc::arch::Wall, mesh: Mesh, si
     rest
 }
 
+/// The paintable part of a roof's edges the mesh material `m` names.
+pub fn roof_part(m: &str) -> Option<RoofPart> {
+    match m {
+        "fascia" | "fascia-edge" | "fascia-returns" => Some(RoofPart::Fascia),
+        "fascia-rake" => Some(RoofPart::Rake),
+        "soffit" | "fascia-deck" => Some(RoofPart::Soffit),
+        "fascia-gutter" => Some(RoofPart::Gutter),
+        "fascia-tails" | "fascia-timber" => Some(RoofPart::Timber),
+        _ => None,
+    }
+}
+
 /// The surface a non-wall mesh shows.
 fn surface_of(mesh: &Mesh) -> Option<Surface> {
     let id = mesh.object;
@@ -379,6 +401,8 @@ fn surface_of(mesh: &Mesh) -> Option<Surface> {
         Some(Surface::RoomCeiling(id))
     } else if kind("roof") {
         Some(Surface::Roof(id))
+    } else if let Some(part) = roof_part(m) {
+        Some(Surface::RoofPart { roof: id, part })
     } else if m == "cabinet-box" {
         Some(Surface::Cabinet { cabinet: id, part: CabinetPart::Carcass })
     } else if m == "cabinet-front" {
