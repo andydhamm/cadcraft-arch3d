@@ -157,6 +157,8 @@ struct Notes {
     wash: [wgpu::TextureView; 2],
     /// One pixel: how light the shaded picture is and how much that varies.
     meter: wgpu::TextureView,
+    /// What `fs_mow` and `fs_turf` make; `None` when none was drawn yet.
+    lawn: Option<[wgpu::TextureView; 2]>,
 }
 
 impl Notes {
@@ -171,11 +173,19 @@ impl Notes {
             busy: flat("render3d drawing busy", NOTE_FORMAT, (size.0.div_ceil(8), size.1.div_ceil(8))),
             wash: [0, 1].map(|_| flat("render3d drawing wash", COLOR_FORMAT, washed)),
             meter: flat("render3d drawing meter", NOTE_FORMAT, (1, 1)),
+            lawn: None,
         }
+    }
+
+    /// Have, or not, the images of a lawn.
+    fn with_lawn(&mut self, device: &wgpu::Device, lawn: bool) {
+        let flat = |format, size| texture(device, "render3d drawing lawn", format, size, 1).create_view(&Default::default());
+        self.lawn = if lawn { self.lawn.take().or_else(|| Some([flat(NOTE_FORMAT, self.size), flat(COLOR_FORMAT, (2, 1))])) } else { None };
     }
 }
 
 /// What a pass reads: every picture it does not name is a stand-in.
+#[derive(Clone, Copy)]
 struct Reads<'a> {
     views: &'a [wgpu::TextureView; 3],
     ink: &'a wgpu::TextureView,
@@ -183,6 +193,7 @@ struct Reads<'a> {
     busy: &'a wgpu::TextureView,
     wash: &'a wgpu::TextureView,
     meter: &'a wgpu::TextureView,
+    lawn: [&'a wgpu::TextureView; 2],
 }
 
 /// The pipelines and images of the drawing styles, made on the first frame that needs them.
@@ -202,6 +213,8 @@ pub(crate) struct Drawing {
     watercolor: wgpu::RenderPipeline,
     duotone: wgpu::RenderPipeline,
     meter: wgpu::RenderPipeline,
+    mow: wgpu::RenderPipeline,
+    turf: wgpu::RenderPipeline,
     /// Group 2 of a frame that has no lit one.
     unlit: LitFrame,
     /// A picture of one pixel for what a pass does not read.
@@ -213,23 +226,37 @@ pub(crate) struct Drawing {
     leaves: Leaves,
 }
 
-/// Which parts of the placed symbols are leaves, each looked at once.
+/// What marks the draw of leaves, and that of the grass of a lawn (`own_paint` in
+/// `shaders/drawing_geometry.wgsl`).
+const LEAF: u32 = 256;
+const LAWN: u32 = 1024;
+
+/// Which parts of the placed symbols are leaves, each looked at once, and which of those are a lawn.
 #[derive(Default)]
 struct Leaves {
     parts: std::collections::BTreeMap<String, Vec<Option<bool>>>,
-    /// The scene the answer below is for, and its answer.
+    lawns: crate::lawn::Lawns,
+    /// The scene the marks below are for: 0, `LEAF` or `LAWN` for every mesh that has a draw.
     key: Option<u64>,
-    of_scene: Vec<bool>,
+    marks: Vec<u32>,
 }
 
 impl Leaves {
-    /// For every mesh of `scene` that has a draw, whether it is leaves.
+    /// Mark the meshes of `scene`.
     fn of(&mut self, scene: &Scene3d, scene_key: u64) {
         if self.key == Some(scene_key) {
             return;
         }
-        self.of_scene = crate::offscreen::drawn_meshes(scene).into_iter().map(|m| self.is_leaves(m)).collect();
+        let meshes = crate::offscreen::drawn_meshes(scene);
+        let leaves: Vec<bool> = meshes.iter().map(|m| self.is_leaves(m)).collect();
+        let lawn = self.lawns.of(&meshes, &leaves);
+        let mark = |(leaf, lawn)| if lawn { LAWN } else { u32::from(leaf) * LEAF };
+        self.marks = leaves.into_iter().zip(lawn).map(mark).collect();
         self.key = Some(scene_key);
+    }
+
+    fn has_lawn(&self) -> bool {
+        self.marks.contains(&LAWN)
     }
 
     /// Only a placed symbol can be leaves: nothing the program makes itself is a heap of loose sheets.
@@ -342,6 +369,8 @@ fn read_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
                 count: None,
             },
             image(9, flat, colour),
+            image(10, flat, colour),
+            image(11, flat, colour),
         ],
     })
 }
@@ -439,6 +468,8 @@ impl Drawing {
             watercolor: picture("fs_watercolor"),
             duotone: picture("fs_duotone"),
             meter: note("fs_meter"),
+            mow: note("fs_mow"),
+            turf: picture("fs_turf"),
             unlit: unlit_frame(device, lit),
             nothing: texture(device, "render3d drawing nothing", NOTE_FORMAT, (1, 1), 1).create_view(&Default::default()),
             nothing_yet: [empty(COLOR_FORMAT), empty(COLOR_FORMAT), empty(PLACE_FORMAT)],
@@ -458,7 +489,15 @@ impl Drawing {
 
     /// What a pass that reads only the scene's images `views` reads.
     fn only<'a>(&'a self, views: &'a [wgpu::TextureView; 3]) -> Reads<'a> {
-        Reads { views, ink: &self.nothing, trace: &self.nothing, busy: &self.nothing, wash: &self.nothing, meter: &self.nothing }
+        Reads {
+            views,
+            ink: &self.nothing,
+            trace: &self.nothing,
+            busy: &self.nothing,
+            wash: &self.nothing,
+            meter: &self.nothing,
+            lawn: [&self.nothing; 2],
+        }
     }
 
     fn bind(&self, device: &wgpu::Device, uniform: &wgpu::Buffer, reads: &Reads) -> wgpu::BindGroup {
@@ -466,7 +505,9 @@ impl Drawing {
         let mut entries = vec![wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() }];
         entries.extend(images.iter().zip(1..).map(|(v, binding)| wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(v) }));
         entries.push(wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::Sampler(&self.sampler) });
-        entries.push(wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(reads.meter) });
+        for (view, binding) in [reads.meter, reads.lawn[0], reads.lawn[1]].into_iter().zip(9..) {
+            entries.push(wgpu::BindGroupEntry { binding, resource: wgpu::BindingResource::TextureView(view) });
+        }
         device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("render3d drawing"), layout: &self.layout, entries: &entries })
     }
 
@@ -477,12 +518,18 @@ impl Drawing {
         let mut run = |pipeline: &wgpu::RenderPipeline, reads: &Reads, to: &wgpu::TextureView| {
             full_pass(encoder, pipeline, &self.bind(device, &uniform, reads), &[to]);
         };
-        let scene = self.only(&views.read);
+        // Without a lawn the stand-ins say that there is none.
+        let mut scene = self.only(&views.read);
+        if let Some([mown, colour]) = &notes.lawn {
+            run(&self.mow, &scene, mown);
+            run(&self.turf, &scene, colour);
+            scene.lawn = [mown, colour];
+        }
         run(&self.ink, &scene, &notes.ink);
         let inked = Reads { ink: &notes.ink, ..self.only(&self.nothing_yet) };
         run(&self.busy, &inked, &notes.busy);
         run(&self.trace, &inked, &notes.trace);
-        let mut all = Reads { views: &views.read, ink: &notes.ink, trace: &notes.trace, busy: &notes.busy, wash: &self.nothing, meter: &notes.meter };
+        let mut all = Reads { ink: &notes.ink, trace: &notes.trace, busy: &notes.busy, meter: &notes.meter, ..scene };
         if job.style.shaded_grid() > 0 {
             run(&self.meter, &scene, &notes.meter);
         }
@@ -541,6 +588,7 @@ struct Job {
     behind: bool,
     sun: [f32; 4],
     sky: [f32; 4],
+    /// Its last number is the sine of the view's rise.
     ground: [f32; 4],
     inks: Inks,
 }
@@ -685,7 +733,7 @@ impl Offscreen {
         }
         let moves = moved(source, GRID);
         let washed = opts.style == Style::Watercolor;
-        let ready = self.prepare_scene(scene, scene_key, &source_camera, light, &shaded, Some(&Shots::new(&moves, washed, &drawing.leaves.of_scene)));
+        let ready = self.prepare_scene(scene, scene_key, &source_camera, light, &shaded, Some(&Shots::new(&moves, washed, &drawing.leaves.marks)));
         if let Some(first) = views.shaded.first_mut() {
             std::mem::swap(&mut self.targets, first);
         }
@@ -709,7 +757,8 @@ impl Offscreen {
         let sun = lighting.map_or(Some(*light), |l| l.sun);
         let toward = sun.unwrap_or(Light::DEFAULT).normalized().dir;
         let eye = camera.eye();
-        let [sky, ground] = flat_background(scene, opts, &source_camera, ready.with_backdrop, sun.is_none());
+        let [sky, mut ground] = flat_background(scene, opts, &source_camera, ready.with_backdrop, sun.is_none());
+        ground[3] = crate::camera::forward(&source_camera).z as f32;
         let job = Job {
             style: opts.style,
             size,
@@ -724,6 +773,10 @@ impl Offscreen {
         };
         if drawing.notes.as_ref().is_none_or(|n| n.size != size || (washed && !n.washes)) {
             drawing.notes = Some(Notes::new(&self.device, size, washed));
+        }
+        let has_lawn = drawing.leaves.has_lawn();
+        if let Some(notes) = &mut drawing.notes {
+            notes.with_lawn(&self.device, has_lawn);
         }
         if bent.is_some() {
             let gathered = Views::keep(drawing.gathered.take(), &self.device, size, GRID * GRID);

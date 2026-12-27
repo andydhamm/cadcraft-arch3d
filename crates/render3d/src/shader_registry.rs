@@ -141,6 +141,8 @@ static SHADERS: &[PipelineShader] = &[
             "fs_trace",
             "fs_busy",
             "fs_meter",
+            "fs_mow",
+            "fs_turf",
             "fs_wash",
             "fs_spread",
             "fs_line",
