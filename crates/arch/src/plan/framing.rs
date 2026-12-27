@@ -400,10 +400,15 @@ impl Labels<'_> {
         if let Some(b) = free {
             let (from, to) = ends(&b);
             self.arrow((first.at(from, b.across), first.at(to, b.across)), [true, true], first.handle);
-        } else if b - a > LEAST_ARROW {
-            // Under the text rather than not at all.
-            let low = bay.across - bay.clear / 2.0 + HEAD * 0.4;
-            self.arrow((first.at(a, low), first.at(b, low)), [true, true], first.handle);
+            return;
+        }
+        // On one side of the text, else beside it where the bay is wide enough for both.
+        let beside = bay.across - bay.clear / 2.0 + HEAD * 0.4;
+        let one = [(a, u - half), (u + half, b)].into_iter().find(|(a, b)| b - a > LEAST_ARROW && clear(&self.pieces, *a, *b, bay.across));
+        if let Some((from, to)) = one {
+            self.arrow((first.at(from, bay.across), first.at(to, bay.across)), [true, true], first.handle);
+        } else if b - a > LEAST_ARROW && bay.across - beside > (TEXT + HEAD) / 2.0 {
+            self.arrow((first.at(a, beside), first.at(b, beside)), [true, true], first.handle);
         }
     }
 
