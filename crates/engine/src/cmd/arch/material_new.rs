@@ -49,28 +49,28 @@ fn given<'a>(m: &'a Map<String, Value>, key: &str) -> Option<&'a Value> {
 
 fn parse_pattern(v: &Value) -> Result<TilePattern> {
     let m = v.as_object().ok_or_else(|| bad(CMD, "`pattern` must be an object"))?;
-    if let Some(k) = m.keys().find(|k| !["shape", "layout", "tile", "colours", "grout"].contains(&k.as_str())) {
+    if let Some(k) = m.keys().find(|k| !["shape", "layout", "tile", "colors", "grout"].contains(&k.as_str())) {
         return Err(bad(CMD, format!("`pattern.{k}` is not a pattern key")));
     }
     let word = |key: &str| given(m, key).and_then(Value::as_str).ok_or_else(|| bad(CMD, format!("`pattern.{key}` is required")));
     let shape = TileShape::parse(word("shape")?).ok_or_else(|| bad(CMD, "`pattern.shape` is not a tile shape"))?;
     let layout = TileLayout::parse(word("layout")?).ok_or_else(|| bad(CMD, "`pattern.layout` is not a tile layout"))?;
     let tile = pair("pattern.tile", given(m, "tile").ok_or_else(|| bad(CMD, "`pattern.tile` is required"))?)?;
-    let colours = given(m, "colours")
+    let colours = given(m, "colors")
         .and_then(Value::as_array)
-        .ok_or_else(|| bad(CMD, "`pattern.colours` must be a list of #rrggbb"))?
+        .ok_or_else(|| bad(CMD, "`pattern.colors` must be a list of #rrggbb"))?
         .iter()
-        .map(|c| parse_hex("pattern.colours", c))
+        .map(|c| parse_hex("pattern.colors", c))
         .collect::<Result<Vec<_>>>()?;
     let mut pattern = TilePattern { shape, layout, tile, colours, ..TilePattern::default() };
     if let Some(g) = given(m, "grout") {
         let g = g.as_object().ok_or_else(|| bad(CMD, "`pattern.grout` must be {width, colour}"))?;
-        if let Some(k) = g.keys().find(|k| !["width", "colour"].contains(&k.as_str())) {
+        if let Some(k) = g.keys().find(|k| !["width", "color"].contains(&k.as_str())) {
             return Err(bad(CMD, format!("`pattern.grout.{k}` is not a grout key")));
         }
         pattern.grout_width = number("pattern.grout.width", given(g, "width").ok_or_else(|| bad(CMD, "`pattern.grout.width` is required"))?)?;
-        if let Some(c) = given(g, "colour") {
-            pattern.grout_colour = parse_hex("pattern.grout.colour", c)?;
+        if let Some(c) = given(g, "color") {
+            pattern.grout_colour = parse_hex("pattern.grout.color", c)?;
         }
     }
     pattern.validate().map_err(|e| bad(CMD, e))?;
@@ -163,8 +163,8 @@ fn run_new(s: &mut Session, p: &Value) -> Result<Value> {
     } else if pattern.is_some() {
         spec.class = "tile".into();
     }
-    if let Some(c) = given(m, "colour") {
-        spec.colour = parse_hex("colour", c)?;
+    if let Some(c) = given(m, "color") {
+        spec.colour = parse_hex("color", c)?;
     } else if let Some(first) = pattern.as_ref().and_then(|p| p.colours.first()) {
         spec.colour = *first;
     }
@@ -293,7 +293,7 @@ mod tests {
     fn material_new_with_a_pattern_takes_the_repeat_as_size() {
         let dir = TempDir::new("material-new-pattern");
         let mut s = session(&dir);
-        let pattern = json!({"shape": "square", "layout": "brick", "tile": [0.2, 0.1], "colours": ["#aa0000", "#00aa00"], "grout": {"width": 0.01, "colour": "#cccccc"}});
+        let pattern = json!({"shape": "square", "layout": "brick", "tile": [0.2, 0.1], "colors": ["#aa0000", "#00aa00"], "grout": {"width": 0.01, "color": "#cccccc"}});
         let r = s.execute("material.new", &json!({"name": "Brick Tile", "pattern": pattern})).unwrap();
         let spec = s.library.material_spec(r["item"].as_str().unwrap()).unwrap();
         assert_eq!(spec.class, "tile");
@@ -341,8 +341,8 @@ mod tests {
             json!({"name": "  "}),
             json!({"name": long}),
             json!({"name": "A", "class": "plastic"}),
-            json!({"name": "A", "colour": "red"}),
-            json!({"name": "A", "colour": "#12345"}),
+            json!({"name": "A", "color": "red"}),
+            json!({"name": "A", "color": "#12345"}),
             json!({"name": "A", "roughness": 1.5}),
             json!({"name": "A", "metalness": -0.1}),
             json!({"name": "A", "transparency": 0.99}),
@@ -350,9 +350,9 @@ mod tests {
             json!({"name": "A", "size": [1.0]}),
             json!({"name": "A", "texture": "/no/such/file.png"}),
             json!({"name": "A", "texture": "material:wood-oak", "bogus": 1}),
-            json!({"name": "A", "pattern": {"shape": "square", "layout": "grid", "tile": [0.1, 0.1], "colours": []}}),
-            json!({"name": "A", "pattern": {"shape": "star", "layout": "grid", "tile": [0.1, 0.1], "colours": ["#000000"]}}),
-            json!({"name": "A", "pattern": {"shape": "square", "layout": "grid", "tile": [0.1, 0.1], "colours": ["#000000"], "grout": {"width": 0.5}}}),
+            json!({"name": "A", "pattern": {"shape": "square", "layout": "grid", "tile": [0.1, 0.1], "colors": []}}),
+            json!({"name": "A", "pattern": {"shape": "star", "layout": "grid", "tile": [0.1, 0.1], "colors": ["#000000"]}}),
+            json!({"name": "A", "pattern": {"shape": "square", "layout": "grid", "tile": [0.1, 0.1], "colors": ["#000000"], "grout": {"width": 0.5}}}),
         ];
         for p in cases {
             assert!(s.execute("material.new", &p).is_err(), "{p}");
@@ -436,7 +436,7 @@ mod tests {
         let dir = TempDir::new("material-new-hex");
         let mut s = session(&dir);
         let pattern =
-            json!({"shape": "square", "layout": "grid", "tile": [0.2, 0.1], "colours": ["#AABBCC"], "grout": {"width": 0.01, "colour": "#DDEEFF"}});
+            json!({"shape": "square", "layout": "grid", "tile": [0.2, 0.1], "colors": ["#AABBCC"], "grout": {"width": 0.01, "color": "#DDEEFF"}});
         let r = s.execute("material.new", &json!({"name": "Upper Case", "color": "#AABBCC", "pattern": pattern})).unwrap();
         let id = r["item"].as_str().unwrap().to_string();
         let spec = s.library.material_spec(&id).unwrap();
@@ -470,19 +470,19 @@ mod tests {
         let mut s = session(&dir);
         let cases = [
             json!({"name": "A", "class": 5}),
-            json!({"name": "A", "colour": "#AABBCCDD"}),
-            json!({"name": "A", "colour": "#aabbcc "}),
+            json!({"name": "A", "color": "#AABBCCDD"}),
+            json!({"name": "A", "color": "#aabbcc "}),
             json!({"name": "A", "roughness": "0.5"}),
             json!({"name": "A", "size": [1.0, 1.0, 1.0]}),
             json!({"name": "A", "size": null_placeholder()}),
             json!({"name": "A", "texture": 7}),
             json!({"name": "A", "pattern": "square"}),
-            json!({"name": "A", "pattern": {"shape": null, "layout": "grid", "tile": [0.1, 0.1], "colours": ["#000000"]}}),
-            json!({"name": "A", "pattern": {"shape": "square", "layout": "grid", "tile": null, "colours": ["#000000"]}}),
-            json!({"name": "A", "pattern": {"shape": "square", "layout": "grid", "tile": [0.1, 0.1], "colours": null}}),
-            json!({"name": "A", "pattern": {"shape": "square", "layout": "grid", "tile": [0.1, 0.1], "colours": ["#1234567"]}}),
-            json!({"name": "A", "pattern": {"shape": "square", "layout": "grid", "tile": [0.1, 0.1], "colours": ["#000000"], "grout": {"width": 0.01, "colour": "#12"}}}),
-            json!({"name": "A", "pattern": {"shape": "square", "layout": "grid", "tile": [0.1, 0.1], "colours": ["#000000"], "bogus": 1}}),
+            json!({"name": "A", "pattern": {"shape": null, "layout": "grid", "tile": [0.1, 0.1], "colors": ["#000000"]}}),
+            json!({"name": "A", "pattern": {"shape": "square", "layout": "grid", "tile": null, "colors": ["#000000"]}}),
+            json!({"name": "A", "pattern": {"shape": "square", "layout": "grid", "tile": [0.1, 0.1], "colors": null}}),
+            json!({"name": "A", "pattern": {"shape": "square", "layout": "grid", "tile": [0.1, 0.1], "colors": ["#1234567"]}}),
+            json!({"name": "A", "pattern": {"shape": "square", "layout": "grid", "tile": [0.1, 0.1], "colors": ["#000000"], "grout": {"width": 0.01, "color": "#12"}}}),
+            json!({"name": "A", "pattern": {"shape": "square", "layout": "grid", "tile": [0.1, 0.1], "colors": ["#000000"], "bogus": 1}}),
         ];
         for p in cases {
             assert!(s.execute("material.new", &p).is_err(), "{p}");
@@ -551,7 +551,7 @@ mod tests {
         let mut s = session(&dir);
         let pattern = json!({
             "shape": "square", "layout": "grid", "tile": [0.3, 0.15],
-            "colours": ["#112233"], "grout": {"width": 0.005},
+            "colors": ["#112233"], "grout": {"width": 0.005},
         });
         let r = s.execute("material.new", &json!({"name": "Round Trip Tile", "pattern": pattern})).unwrap();
         let id = r["item"].as_str().unwrap().to_string();

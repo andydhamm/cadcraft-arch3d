@@ -57,6 +57,7 @@ menu or tool set in the desktop app, from the app's command line, from `cadcraft
 | `moldingline.delete` | Delete Molding Line |  |
 | `moldingline.edit` | Edit Molding Line |  |
 | `room` | Room | `rm` |
+| `room.edit` | Edit Room |  |
 | `room.label` | Room Label |  |
 | `room.moldings` | Room Moldings |  |
 | `room.delete` | Delete Room |  |
@@ -78,6 +79,7 @@ menu or tool set in the desktop app, from the app's command line, from `cadcraft
 |---|---|---|
 | `roofauto` | Roof Automatic (Roof) | `ra` |
 | `roofplane` | Roof Plane (Roof) | `rp` |
+| `roofplane.edit` | Edit Roof Plane (Roof) |  |
 | `roof.delete` | Delete Roof (Roof) |  |
 | `roof.edit` | Edit Roof (Roof) |  |
 | `dormer` | Dormer |  |
@@ -141,6 +143,8 @@ menu or tool set in the desktop app, from the app's command line, from `cadcraft
 | `lightfixture.edit` | Edit Light Fixture |  |
 | `lightfixture.types` | Light Fixture Types |  |
 | `lightset` | Light Set |  |
+| `lightset.delete` | Delete Light Set |  |
+| `lightset.list` | List Light Sets |  |
 | `outlet` | Outlet (Electrical) |  |
 | `outlets.auto` | Auto Outlets (Electrical) |  |
 | `switch` | Switch (Electrical) |  |
@@ -158,6 +162,7 @@ menu or tool set in the desktop app, from the app's command line, from `cadcraft
 | `terrain.contours` | Contours |  |
 | `terrain.delete` | Delete Terrain |  |
 | `terrain.modify` | Terrain Modifier |  |
+| `terrain.modify.delete` | Delete Terrain Modifier |  |
 | `terrain.query` | Terrain Elevation |  |
 | `terrain.volumes` | Cut and Fill |  |
 
@@ -191,7 +196,6 @@ menu or tool set in the desktop app, from the app's command line, from `cadcraft
 | `sheet.edit` | Edit Sheet |  |
 | `sheet.list` | List Sheets |  |
 | `sheet.open` | Open Sheet |  |
-| `sheetset` | Sheet Set |  |
 | `view.delete` | Delete View |  |
 | `view3d` | 3D View |  |
 | `viewsheet` | View Sheet |  |
@@ -213,6 +217,8 @@ menu or tool set in the desktop app, from the app's command line, from `cadcraft
 | `render.ladder` | Realism Ladder |  |
 | `sun` | Sun |  |
 | `sunangle` | Sun Angle |  |
+| `sunangle.delete` | Delete Sun Angle |  |
+| `sunangle.list` | List Sun Angles |  |
 | `sunstudy` | Sun Study |  |
 
 ## Architecture › Library
@@ -220,7 +226,7 @@ menu or tool set in the desktop app, from the app's command line, from `cadcraft
 | Command | Name | Aliases |
 |---|---|---|
 | `arch.default` | Set as Default |  |
-| `furnishing.centre` | Center Furnishing |  |
+| `furnishing.center` | Center Furnishing |  |
 | `furnishing.delete` | Delete Furnishing |  |
 | `furnishing.edit` | Edit Furnishing |  |
 | `library` | Library |  |
@@ -229,6 +235,8 @@ menu or tool set in the desktop app, from the app's command line, from `cadcraft
 | `library.delete` | Delete Library Item (User Catalog) |  |
 | `library.edit` | Edit Library Item (User Catalog) |  |
 | `library.filter` | Library Filters |  |
+| `library.filter.apply` | Apply Library Filter |  |
+| `library.filter.delete` | Delete Library Filter |  |
 | `library.icon` | Library Icon |  |
 | `library.install` | Install Catalog |  |
 | `library.item` | Library Item |  |
@@ -259,8 +267,11 @@ menu or tool set in the desktop app, from the app's command line, from `cadcraft
 | `arch.opening.move` | Move Opening |  |
 | `arch.sample` | Arch Sample |  |
 | `camera` | Camera |  |
+| `camera.delete` | Delete Camera |  |
+| `camera.edit` | Edit Camera |  |
+| `camera.list` | List Cameras |  |
 | `camera.orbit` | Orbit Camera |  |
 | `camera.reset` | Reset Camera |  |
-| `camera.update` | Update Camera |  |
+| `camera.use` | Use Camera |  |
 | `denoiser.info` | Denoiser Info |  |
 | `plant.species` | Plant Species |  |

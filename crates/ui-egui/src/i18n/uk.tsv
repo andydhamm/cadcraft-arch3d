@@ -1470,6 +1470,8 @@
 	Library Icon	Іконка бібліотеки
 	Tag Library Item	Позначити елемент бібліотеки
 	Library Filters	Фільтри бібліотеки
+	Apply Library Filter	Застосувати фільтр бібліотеки
+	Delete Library Filter	Видалити фільтр бібліотеки
 	Install Catalog	Встановити каталог
 	Local Catalog	Локальний каталог
 	cmd.stair	Сходи
@@ -1494,6 +1496,8 @@
 	Section	Різ
 	Sun	Сонце
 	Sun Angle	Сонечний кут
+	Delete Sun Angle	Видалити сонечний кут
+	List Sun Angles	Список сонечних кутів
 	View Sheet	Аркуш видів
 	Walkthrough	Обхід
 	cmd.room	Кімната
@@ -1654,6 +1658,7 @@
 	Terrain	Рельєф
 	Terrain Elevation	Висота рельєфу
 	Terrain Modifier	Модифікатор рельєфу
+	Delete Terrain Modifier	Видалити модифікатор рельєфу
 	cmd.lightfixture.edit	Редагувати світильник
 	cmd.terrain.contours	Контури
 	cmd.plant.species	Види рослин
@@ -1702,6 +1707,8 @@
 	Landing	Площадка
 	Laundry	Пральня
 	Light Set	Набір світильників
+	Delete Light Set	Видалити набір світильників
+	List Light Sets	Список наборів світильників
 	Outlet	Розетка
 	Planting Bed	Клумба
 	Show Level	Показати рівень
@@ -1752,6 +1759,10 @@
 	Reset Camera	Скинути камеру
 	Orbit Camera	Обертати камеру
 	Update Camera	Оновити камеру
+	Use Camera	Використати камеру
+	Edit Camera	Редагувати камеру
+	Delete Camera	Видалити камеру
+	List Cameras	Список камер
 	Plan View Tabs	Вкладки видів плану
 	Duplicate	Дублювати
 	Drive Dimension	Керувальний розмір
@@ -2132,6 +2143,7 @@
 	Edit Wall	Змінити стіну
 	Delete Opening	Видалити проріз
 	Delete Room	Видалити кімнату
+	Edit Room	Редагувати кімнату
 	Delete Roof	Видалити дах
 	Delete Stair	Видалити сходи
 	Delete Railing	Видалити огорожу
@@ -2167,6 +2179,7 @@
 	Look from the left (west)	Вигляд зліва (із заходу)
 	Look from the right (east)	Вигляд справа (зі сходу)
 	Edit Roof	Редагувати дах
+	Edit Roof Plane	Редагувати площину даху
 	Roof at Wall	Дах над стіною
 	Enter roof style	Введіть стиль даху
 	Enter parapet height, 0 for none	Введіть висоту парапету, 0 — без нього

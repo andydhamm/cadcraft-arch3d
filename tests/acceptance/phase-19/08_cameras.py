@@ -112,7 +112,7 @@ P = [6.5, 1.5, 0]
 rows = run_ok(HOUSE1 + UP + [cmd('camera', dict(OV, name="ov0", kind="overview", level=0, cutaway=True)),
                              cmd('camera', dict(OV, name="ov1", kind="overview", level=1, lowerLevels=True)),
                              cmd('camera', dict(OV, name="ov1x", kind="overview", level=1, lowerLevels=False)),
-                             render_cmd(os.path.join(tmp, 'ov0.png'), "ov0", SIZE, samples=[P]),
+                             render_cmd(os.path.join(tmp, 'ov0.png'), "ov0", SIZE, samplePoints=[P]),
                              cmd('arch.inspect', {"rooms": True})], "overview cameras")
 r = nth_render(rows, -1, "overview render")
 px = r['samples'][0].get('pixel') if r.get('samples') else None

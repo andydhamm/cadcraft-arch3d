@@ -28,7 +28,7 @@ cmds, keys = [], []
 for mode, extra in M:
     for tag, cam, k, samples in shots:
         o = os.path.join(tmp, f'{tag}-{mode}.png')
-        cmds.append(render_cmd(o, cam, SIZE, samples=samples, **PIN, **k, **extra))
+        cmds.append(render_cmd(o, cam, SIZE, samplePoints=samples, **PIN, **k, **extra))
         keys.append((mode, tag, o))
 rows, rs = rendered(SET + cmds, "seeing-in renders")
 if len(rs) != len(keys):

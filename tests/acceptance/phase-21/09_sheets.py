@@ -87,7 +87,7 @@ for s in sheets:
         fail(f"sheet {s.get('name')}'s title block: want {want}, got {tb}")
 for s in sh_list(inspected(rr, 1), 'sheets'):
     if (s.get('titleBlock') or {}).get('project') != "Renamed House":
-        fail(f"sheetset project reaches every title block: {s.get('name')} {s.get('titleBlock')}")
+        fail(f"project.info name reaches every title block: {s.get('name')} {s.get('titleBlock')}")
 att = sh_dxf_attribs(P['set.dxf'])
 for tag, vals in (('SHEETNO', {"A-101", "A-102", "A-201"}), ('PROJECT', {"Renamed House"}), ('SCALE', {"1:50"})):
     got = [v for t, v in att if t.upper() == tag]

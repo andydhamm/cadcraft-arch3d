@@ -9,17 +9,17 @@
 #
 # What the checks drive (lengths in metres, angles in degrees; ids as the replies and arch.inspect give them, never
 # hard-coded):
-#   stair {..., openRisers?: bool, stringers?: "two" | "centre" | "none", underside?: 0.25..1.0 (the flight's underside
+#   stair {..., openRisers?: bool, stringers?: "two" | "center" | "none", undersideDepth?: 0.25..1.0 (the flight's underside
 #          below the line through the nosings, measured vertically, default 0.3), railLeft?/railRight?: "auto" | "on" |
-#          "off", planCut?: 0.3..3.0 (the plan cut height above the from-level floor, default 1.2)}
-#        -> the phase-5 reply plus "openRisers", "stringers", "underside", "railLeft", "railRight", "planCut" and
+#          "off", planCutHeight?: 0.3..3.0 (the plan cut height above the from-level floor, default 1.2)}
+#        -> the phase-5 reply plus "openRisers", "stringers", "underside", "railLeft", "railRight", "planCutHeight" and
 #           "railings": [labels of the stair's automatic side railings].
-#   stair.edit {"id": "s0", openRisers?, stringers?, underside?, railLeft?, railRight?, planCut?} (at least one key; one
+#   stair.edit {"id": "s0", openRisers?, stringers?, undersideDepth?, railLeft?, railRight?, planCutHeight?} (at least one key; one
 #          undo step; the stair never moves) -> {"stair", the six values, "railings"}.
-#   deck {..., boards?: degrees (|boards| <= 360, stored in [0, 180); null = automatic, parallel to the ledger),
+#   deck {..., boardDirection?: degrees (|boardDirection| <= 360, stored in [0, 180); null = automatic, parallel to the ledger),
 #          rails?: "auto" | "on" | "off" | [one per edge of the stored ring, edge i from vertex i to i+1]}
 #        -> the phase-5 reply plus "boards", "rails", "railings".
-#   deck.edit {"id": "r3", boards?: deg | null, rails?, height?} (a Deck room only) -> {"deck", "deckHeight", "boards",
+#   deck.edit {"id": "r3", boardDirection?: deg | null, rails?, height?} (a Deck room only) -> {"deck", "deckHeight", "boards",
 #          "rails", "railings"}.
 #   railing {..., postSpacing?: 0.3..3.0 (default 1.8), inset?: |inset| <= 0.5 (horizontal, positive = left of travel)}
 #        -> the phase-5 reply plus "postSpacing", "inset", "posts": [[x, y], ...].
@@ -27,7 +27,7 @@
 #          top?: "square" | "round" | "segment" | "roof" (windows only), topRise?: m (segment), roofOffset?: 0..1
 #          (default 0.15), sillSides?/casingSides?: "left" | "right" | "both" | "none" (default right)}; door style
 #          "fixed" (a glazed leaf that does not open). Each reply entry gains "top", "grille", "sillSides", "casingSides".
-#   arch.inspect {"stairs": true} rows gain openRisers, stringers, underside, railLeft, railRight, planCut.
+#   arch.inspect {"stairs": true} rows gain openRisers, stringers, underside, railLeft, railRight, planCutHeight.
 #   arch.inspect {"railings": true} rows gain postSpacing, inset, host ("well" | "stairLeft" | "stairRight" | "deck" |
 #          null for a drawn railing), auto, posts [[x, y], ...]; "follows" is the stair label for the well guard and the
 #          stair sides, the deck room's label for a deck railing, null for a drawn railing.

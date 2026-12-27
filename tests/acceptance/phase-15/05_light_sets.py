@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Light sets: named sets of lights, each on or off with a brightness; chosen per camera (camera {"save", "lightSet"}) and per
+# Light sets: named sets of lights, each on or off with a brightness; chosen per camera (camera {"name", "lightSet"}) and per
 # render (render {"lightSet"}). A night render with a set that turns half the lights off and dims one is darker than with
 # all on; a camera's set is what a render through that camera uses.
 # needs: p15-doc-electrical, p15-arch3d-light-brightness, p15-cmd-light-sets, p15-inspect

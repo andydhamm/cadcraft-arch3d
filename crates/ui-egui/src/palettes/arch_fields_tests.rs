@@ -149,15 +149,19 @@ fn a_stairs_shape_turn_and_split_are_edited_in_properties() {
     app.run("stair", json!({ "start": [2, 2], "direction": 0, "totalRise": 2.7 })).unwrap();
     let stair = |app: &CadApp| describe(&app.session.doc().unwrap().arch, stair_handle(ArchId(0))).unwrap();
     let value = |app: &CadApp, key: &str| stair(app).fields.iter().find(|f| f.key == key).map(|f| f.value.clone());
-    assert_eq!((value(&app, "shape"), value(&app, "turn"), value(&app, "split")), (Some(json!("straight")), None, None));
-    for (key, given) in [("shape", json!("u")), ("turn", json!("right")), ("split", json!(6.0))] {
+    assert_eq!((value(&app, "shape"), value(&app, "turn"), value(&app, "risersToLanding")), (Some(json!("straight")), None, None));
+    for (key, given) in [("shape", json!("u")), ("turn", json!("right")), ("risersToLanding", json!(6.0))] {
         let (cmd, params) = edit_call(&stair(&app), key, given).expect("the row is editable");
         assert_eq!(cmd, "stair.edit");
         app.run(cmd, params).unwrap();
-        assert_eq!(value(&app, "split"), Some(if key == "split" { json!(6) } else { json!(8) }), "the row shows the split in use");
+        assert_eq!(
+            value(&app, "risersToLanding"),
+            Some(if key == "risersToLanding" { json!(6) } else { json!(8) }),
+            "the row shows the split in use"
+        );
     }
     assert_eq!((value(&app, "shape"), value(&app, "turn")), (Some(json!("u")), Some(json!("right"))));
-    for (key, given) in [("width", json!(1.2)), ("tread", json!(0.3)), ("risers", json!(18.0))] {
+    for (key, given) in [("width", json!(1.2)), ("treadDepth", json!(0.3)), ("risers", json!(18.0))] {
         let (cmd, params) = edit_call(&stair(&app), key, given.clone()).expect("the row is editable");
         app.run(cmd, params).unwrap();
         assert_eq!(value(&app, key).and_then(|v| v.as_f64()), given.as_f64(), "{key}");
@@ -180,7 +184,7 @@ fn wall_properties_show_gable_end() {
     assert_eq!(gable.value, Value::String("auto".to_string()));
     let (cmd, params) = edit_call(&wall, "gable", json!(true)).expect("gable field is editable");
     assert_eq!(cmd, "wall.gable");
-    assert_eq!(params, json!({ "wall": wall.id, "gable": true }));
+    assert_eq!(params, json!({ "id": wall.id, "gable": true }));
 }
 
 #[test]
@@ -231,7 +235,7 @@ fn editing_gable_in_properties_runs_wall_gable() {
     let obj = describe(&app.session.doc().unwrap().arch, arch_handle(ArchId(0))).unwrap();
     let (cmd, params) = edit_call(&obj, "gable", json!(true)).expect("gable is editable");
     assert_eq!(cmd, "wall.gable");
-    assert_eq!(params, json!({ "wall": obj.id, "gable": true }));
+    assert_eq!(params, json!({ "id": obj.id, "gable": true }));
     app.run(cmd, params).unwrap();
     assert!(app.session.doc().unwrap().arch.walls[0].roof_directive == RoofDirective::Gable);
 }
@@ -248,7 +252,7 @@ fn a_selected_foundation_shows_kind_and_depth_fields() {
 
     assert_eq!(obj.title, "Foundation");
 
-    let kind_field = obj.fields.iter().find(|f| f.key == "type").expect("foundation has kind field");
+    let kind_field = obj.fields.iter().find(|f| f.key == "kind").expect("foundation has kind field");
     assert_eq!(kind_field.label, "Kind");
     assert_eq!(kind_field.command, Some("foundation.edit"));
 
@@ -272,7 +276,7 @@ fn a_selected_room_shows_name_and_floor_finish_fields() {
     let name_field = obj.fields.iter().find(|f| f.key == "name").expect("room has name field");
     assert_eq!(name_field.label, "Name");
     assert_eq!(name_field.value, json!("Test Room"));
-    assert_eq!(name_field.command, Some("room"));
+    assert_eq!(name_field.command, Some("room.edit"));
 
     let finish_field = obj.fields.iter().find(|f| f.key == "floorFinish").expect("room has floor finish field");
     assert_eq!(finish_field.label, "Floor finish");
@@ -291,7 +295,7 @@ fn editing_the_room_name_field_renames_the_room() {
     let obj = describe(&d.arch, room_handle).unwrap();
 
     let (cmd, params) = edit_call(&obj, "name", json!("New Name")).expect("name is editable");
-    assert_eq!(cmd, "room");
+    assert_eq!(cmd, "room.edit");
     assert_eq!(params, json!({ "id": obj.id, "name": "New Name" }));
 
     app.run(cmd, params).unwrap();
@@ -377,10 +381,10 @@ fn editing_a_foundation_kind_and_depth_runs_foundation_edit() {
     let d = app.session.doc().unwrap();
     let obj = describe(&d.arch, foundation_handle(d.arch.foundations[0].id)).unwrap();
 
-    let (cmd, params) = edit_call(&obj, "type", json!("slab")).expect("kind is editable");
+    let (cmd, params) = edit_call(&obj, "kind", json!("slab")).expect("kind is editable");
     assert_eq!(cmd, "foundation.edit");
     assert_eq!(params["id"], obj.id);
-    assert_eq!(params["type"], "slab");
+    assert_eq!(params["kind"], "slab");
 
     let (cmd, params) = edit_call(&obj, "footingDepth", json!(1.5)).expect("depth is editable");
     assert_eq!(cmd, "foundation.edit");
@@ -591,12 +595,12 @@ fn an_automatic_roof_is_edited_in_properties() {
     app.run("roofauto", json!({ "style": "flat" })).unwrap();
     let roof = |app: &CadApp| describe(&app.session.doc().unwrap().arch, cadcraft_doc::arch::roof_handle(ArchId(0))).unwrap();
     let keys = |o: &ArchObject| o.fields.iter().filter(|f| f.command.is_some()).map(|f| f.key).collect::<Vec<_>>();
-    assert!(["style", "lowWall", "fall", "parapet", "pitchRise", "overhang"].iter().all(|k| keys(&roof(&app)).contains(k)));
+    assert!(["style", "lowWall", "fall", "parapetHeight", "pitch", "overhang"].iter().all(|k| keys(&roof(&app)).contains(k)));
     let (cmd, params) = edit_call(&roof(&app), "style", json!("mansard")).unwrap();
     assert_eq!((cmd, &params), ("roof.edit", &json!({ "id": "r0", "style": "mansard" })));
     app.run(cmd, params).unwrap();
     let now = keys(&roof(&app));
-    assert!(now.contains(&"upperRise") && now.contains(&"breakHeight") && !now.contains(&"parapet"), "{now:?}");
+    assert!(now.contains(&"upperPitch") && now.contains(&"breakHeight") && !now.contains(&"parapetHeight"), "{now:?}");
     app.run("roofplane", json!({ "polygon": [[20, 0], [24, 0], [24, 3], [20, 3]], "baseEdge": [20, 0, 24, 0] })).unwrap();
     let drawn = describe(&app.session.doc().unwrap().arch, cadcraft_doc::arch::roof_handle(ArchId(1))).unwrap();
     assert!(keys(&drawn).is_empty() && drawn.fields.iter().any(|f| f.key == "thickness"));

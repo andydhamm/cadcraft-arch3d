@@ -5,9 +5,9 @@
 # node_box, png, export, step_file, of_type, validate_glb, room_cmds, lights_of, artifact, errors, surfaces_of, furnishings_of).
 #
 # What the checks drive (lengths in metres, angles in degrees; ids as the replies give them):
-#   outlet {"kind": "duplex"|"gfci"|"240v", "wall": "w0", "offset": m | "point": [x, y], "side": "left"|"right",
+#   outlet {"kind": "duplex"|"gfci"|"240v", "wall": "w0", "offset": m | "at": [x, y], "side": "left"|"right",
 #           "height"?: m, "counter"?: true, "level"?: name|index}
-#   switch {"kind": "single-pole"|"three-way"|"dimmer", "wall", "offset" | "point", "side", "height"?, "level"?}
+#   switch {"kind": "single-pole"|"three-way"|"dimmer", "wall", "offset" | "at", "side", "height"?, "level"?}
 #        -> {"device": "el0", "handle", "kind", "layer": "E-POWR"|"E-LITE", "at": [x, y], "z", "wall", "side", "offset",
 #            "room": "r0"|null}
 #        `at` is the plate's centre on the wall face (offset along the wall from its start); `z` is absolute: the level's
@@ -22,7 +22,7 @@
 #   camera {"name": name, ..., "lightSet"?: name};  render {..., "lightSet"?: name, "style"?: ...|"clay"|"technical"}
 #   view.electrical {} -> {"layerState": "Electrical", "shown": [layers], "dimmed": [layers]}
 #   level.show {"level": name|index|"all"} -> {"shown": index|null}
-#   level {..., "elevation"?: m, "kind"?: "floor"|"landing"};  level.edit {"level", "elevation"?, "ceiling"?, "structure"?,
+#   level {..., "elevation"?: m, "kind"?: "floor"|"landing"};  level.edit {"level", "elevation"?, "ceilingHeight"?, "structureThickness"?,
 #            "name"?, "kind"?}
 #   wall {..., "level"?: name|index, "topLevel"?: name|index}  (from the level's floor to topLevel's ceiling)
 #   terrain.modify {"path": {"kind": "road"|"driveway"|"sidewalk"|"bed", ...}}

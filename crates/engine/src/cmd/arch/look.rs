@@ -524,27 +524,15 @@ fn parse_tone_map(cmd: &str, v: &Value) -> Result<ToneMap, EngineError> {
     }
 }
 
-/// `exposure`: "auto" or {ev100}; with `render`, a bare number is the phase-12 path-tracer
-/// multiplier and is left alone.
-fn parse_exposure(cmd: &str, v: &Value, render: bool, look: &mut Look) -> Result<(), EngineError> {
+/// `exposure`: "auto" or {ev100}.
+fn parse_exposure(cmd: &str, v: &Value, look: &mut Look) -> Result<(), EngineError> {
     match v {
         Value::String(s) if s == "auto" => look.exposure = ExposureSetting::Auto,
         Value::Object(o) => {
-            check_keys(cmd, "`exposure`", o, &["mode", "ev100"])?;
-            if let Some(mode) = o.get("mode") {
-                match mode.as_str() {
-                    Some("auto") => {
-                        look.exposure = ExposureSetting::Auto;
-                        return Ok(());
-                    }
-                    Some("manual") => {}
-                    _ => return Err(parse_err(cmd, "exposure.mode", mode, "\"auto\" or \"manual\"")),
-                }
-            }
+            check_keys(cmd, "`exposure`", o, &["ev100"])?;
             let ev = o.get("ev100").ok_or_else(|| bad(cmd, "`exposure` needs `ev100`"))?;
             look.exposure = ExposureSetting::Manual { ev100: num_of(cmd, "exposure.ev100", ev)? };
         }
-        Value::Number(_) if render => {}
         _ => return Err(parse_err(cmd, "exposure", v, "\"auto\" or {ev100: -10..24}")),
     }
     Ok(())
@@ -768,8 +756,7 @@ fn parse_clip(cmd: &str, v: &Value, look: &mut Look) -> Result<(), EngineError> 
 }
 
 /// Apply the look keys in `params` to `look` (all or nothing: `look` is untouched on an error).
-/// With `render` the keys are one render's own: a bare-number `exposure` is skipped (the
-/// path tracer's phase-12 multiplier), `sun: false` is the legacy night (sky off too) and a sun
+/// With `render` the keys are one render's own: `sun: false` is the legacy night (sky off too) and a sun
 /// direction (`date`+`time`, or compass `azimuth`+`elevation`) is allowed. Returns the explicit
 /// toward-sun direction, drawing space, when one was given.
 pub(crate) fn apply_look_params(
@@ -801,7 +788,7 @@ pub(crate) fn apply_look_params_with(
         let Some(v) = obj.get(*key) else { continue };
         match *key {
             "technique" => work.technique = parse_technique(cmd, v)?,
-            "exposure" => parse_exposure(cmd, v, render, &mut work)?,
+            "exposure" => parse_exposure(cmd, v, &mut work)?,
             "toneMap" => work.tone_map = parse_tone_map(cmd, v)?,
             "sun" => dir = parse_sun(cmd, model, v, render, &mut work)?,
             "sky" => parse_sky(cmd, v, &mut work)?,
@@ -998,9 +985,8 @@ mod tests {
         assert!(d.is_none());
         assert!(effective_sun_dir(&m2, &l, None).is_some_and(|d| d[2] > 0.8));
         assert!(effective_sun_dir(&m2, &l, Some([0.0, 0.0, 1.0])) == Some([0.0, 0.0, 1.0]));
-        // A bare-number exposure is the render's own legacy key.
-        let (l, _) = apply(&m, json!({"exposure": 0.5}), true).unwrap();
-        assert_eq!(l.exposure, ExposureSetting::Auto);
+        // A factor on the path tracer's exposure has a name of its own, `exposureFactor`.
+        assert!(apply(&m, json!({"exposure": 0.5}), true).is_err());
     }
 
     #[test]
@@ -1170,18 +1156,21 @@ mod tests {
     }
 
     #[test]
-    fn look_exposure_mode_forms() {
+    fn look_exposure_forms() {
         let mut s = Session::new();
-        // mode: auto
+        // auto
         let r = s.execute("look", &json!({"exposure": "auto"})).unwrap();
         assert_eq!(r["look"]["exposure"], json!("auto"));
-        // mode: manual with ev100
+        // fixed
         let r = s.execute("look", &json!({"exposure": {"ev100": 5}})).unwrap();
         assert_eq!(r["look"]["exposure"], json!({"ev100": 5.0}));
-        // invalid mode
-        assert!(s.execute("look", &json!({"exposure": {"mode": "weird"}})).is_err());
-        // missing ev100 in manual
-        assert!(s.execute("look", &json!({"exposure": {"mode": "manual"}})).is_err());
+        // `mode` is no longer taken
+        for mode in ["auto", "manual", "weird"] {
+            let exposure = json!({"mode": mode});
+            assert!(s.execute("look", &json!({ "exposure": exposure })).is_err(), "{mode}");
+        }
+        // nothing in it
+        assert!(s.execute("look", &json!({"exposure": {}})).is_err());
     }
 
     #[test]

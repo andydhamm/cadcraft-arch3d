@@ -511,7 +511,7 @@ fn user_guide_showcase_section_matches_the_script() {
         .into_iter()
         .flatten()
         .filter(|step| step.get("cmd").and_then(serde_json::Value::as_str) == Some("camera"))
-        .filter_map(|step| step.get("params")?.get("save")?.as_str())
+        .filter_map(|step| step.get("params")?.get("name")?.as_str())
         .collect();
     saved.sort_unstable();
     assert_eq!(listed, saved, "the guide's saved cameras should be the ones bilevel.json saves");
@@ -986,7 +986,9 @@ fn user_guide_exports_block_runs() {
             .execute("window", &serde_json::json!({"wall":"w2","offset":4.0,"width":1.2,"height":1.2,"sill":0.9,"style":"slider"}))
             .expect("window");
         session.execute("roomdetect", &serde_json::json!({})).expect("roomdetect");
-        session.execute("roofauto", &serde_json::json!({"pitch":6,"overhang":0.5,"walls":[{"wall":"w0","roof":"gable"},{"wall":"w2","roof":"gable"}]})).expect("roofauto");
+        session
+            .execute("roofauto", &serde_json::json!({"pitch":6,"overhang":0.5,"walls":[{"wall":"w0","roof":"gable"},{"wall":"w2","roof":"gable"}]}))
+            .expect("roofauto");
 
         // Execute the export commands from the block
         for command in &cmds {
@@ -1031,7 +1033,7 @@ fn user_guide_path_tracing_block_illuminance_point_is_220() {
         let illum_cmd = cmds.iter().find(|c| c.starts_with("illuminance ")).expect("path-tracing block should have an illuminance command");
         let json = illum_cmd.split_once(' ').unwrap().1;
         let params: serde_json::Value = serde_json::from_str(json).expect("illuminance JSON should parse");
-        let point = params.get("point").and_then(serde_json::Value::as_array).expect("illuminance should have a point array");
+        let point = params.get("at").and_then(serde_json::Value::as_array).expect("illuminance should have an `at` array");
         assert_eq!(point.len(), 3, "illuminance point should have 3 components");
         assert_eq!(point[0].as_f64(), Some(2.0), "illuminance point x should be 2.0");
         assert_eq!(point[1].as_f64(), Some(2.0), "illuminance point y should be 2.0");
@@ -1055,7 +1057,7 @@ fn user_guide_lighting_and_path_tracing_blocks_differ() {
                 if let Some(illum_cmd) = cmds.iter().find(|c| c.starts_with("illuminance ")) {
                     let json = illum_cmd.split_once(' ').unwrap().1;
                     let params: serde_json::Value = serde_json::from_str(json).expect("lighting illuminance JSON should parse");
-                    lighting_point = params.get("point").cloned();
+                    lighting_point = params.get("at").cloned();
                 }
             }
             if line.contains("LED panel") && line.contains("illuminance") {
@@ -1063,7 +1065,7 @@ fn user_guide_lighting_and_path_tracing_blocks_differ() {
                 if let Some(illum_cmd) = cmds.iter().find(|c| c.starts_with("illuminance ")) {
                     let json = illum_cmd.split_once(' ').unwrap().1;
                     let params: serde_json::Value = serde_json::from_str(json).expect("path illuminance JSON should parse");
-                    path_point = params.get("point").cloned();
+                    path_point = params.get("at").cloned();
                 }
             }
         }

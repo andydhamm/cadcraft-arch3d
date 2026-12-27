@@ -5,7 +5,7 @@
 # showcase_cmds, export_glb, luma_sd ...).
 #
 # What the checks drive (metres, degrees; `fov` is the vertical field of view as before):
-#   look keys (look, camera save / camera.update, and for one call on render and pick3d):
+#   look keys (look, camera / camera.edit, and for one call on render and pick3d):
 #     technique: photoreal (new) | projection: rectilinear | panini | compression: 0..1 (default 0.7) |
 #     shift: -1..1 (fraction of the frame height; +0.25 moves the horizon 25 % of the height DOWN the image) |
 #     aperture: null | f-number 0.5..64 | focus: null | metres (0, 10000] | {pick: [x, y]} (a pixel of `size`; resolved
@@ -34,7 +34,7 @@
 #     computeAdapter {name, type}. noise = the 95th percentile over hit pixels of
 #     sqrt(variance of the mean) / max(L, 0.05 x the frame's mean L).
 #   denoiser.info {} -> {available, reason?, models: [{name: base | small, file, bytes, sha256, tensors, encConv0: [o, i, h, w]}]}
-#   render.ladder {camera: name, out: dir, size?, spp?, seed?, noiseTarget?, timeBudget?}
+#   render.ladder {camera: name, path: dir, size?, spp?, seed?, noiseTarget?, timeBudget?}
 #     -> {rungs: [{rung, name, out, photo, look, stop, denoiser, seed, ...}], sheet, size}; files out/rung-<n>.png and
 #     out/ladder.png: 8 w wide, h + 24 high, a 24 px label band (background 24, 24, 24) on top, rung n at x = n w.
 #   Rungs (cumulative): 0 today (lens neutral) | 1 lens (the camera's) | 2 edges | 3 materials full + variation |

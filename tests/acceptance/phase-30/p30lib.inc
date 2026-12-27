@@ -16,7 +16,7 @@
 #     Built-in materials: ids material:<class>-<name>, kind 'material'; classes tile, carpet, siding, wood, laminate,
 #     concrete, stone, glass, metal (and brick, plaster, fabric, other). paint.material takes a class word (stone, glass,
 #     metal, ...) for the first built-in material of that class.
-#  3. material.new {name, class?, colour?, texture?: file path | item id, size?, roughness?, metalness?, transparency?,
+#  3. material.new {name, class?, color?, texture?: file path | item id, size?, roughness?, metalness?, transparency?,
 #        pattern?: {shape: square|rectangle|hexagon|plank, layout: grid|brick|third|herringbone, tile: [w, h],
 #        colours: ['#..', ..] (1..4), grout?: {width, colour}}} -> {item: 'user:<slug>', material: {..}}
 #     library.edit {item, material? | device? | hardware? | light? | size? ...} -> {item, ..}. Ranges: roughness and

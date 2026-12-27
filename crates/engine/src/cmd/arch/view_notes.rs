@@ -186,7 +186,7 @@ fn run_dim(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "view.dim";
     let view = fresh_view(s, CMD, p)?;
     let mut ends: Vec<([f64; 2], Option<NoteAttach>)> = Vec::new();
-    for key in ["a", "b"] {
+    for key in ["from", "to"] {
         let v = present(p, key).ok_or_else(|| bad(CMD, format!("`{key}` ([u, v] or {{object, corner}}) is required")))?;
         ends.push(match spot(CMD, key, v)? {
             Spot::Free(c) => (c, None),
@@ -194,11 +194,11 @@ fn run_dim(s: &mut Session, p: &Value) -> Result<Value> {
         });
     }
     let (Some(&(a, attach)), Some(&(b, attach_b))) = (ends.first(), ends.get(1)) else {
-        return Err(bad(CMD, "`a` and `b` are required"));
+        return Err(bad(CMD, "`from` and `to` are required"));
     };
     let value = (b[0] - a[0]).hypot(b[1] - a[1]);
     if !value.is_finite() || value < MIN_DIM {
-        return Err(bad(CMD, "`a` and `b` must be at least 1e-6 apart"));
+        return Err(bad(CMD, "`from` and `to` must be at least 1e-6 apart"));
     }
     let offset = match present(p, "offset") {
         None => 0.5,
@@ -219,7 +219,7 @@ fn run_dim(s: &mut Session, p: &Value) -> Result<Value> {
 fn run_delete(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "view.note.delete";
     let view = fresh_view(s, CMD, p)?;
-    let label = present(p, "note").and_then(Value::as_str).ok_or_else(|| bad(CMD, "`note` (such as \"n0\") is required"))?;
+    let label = present(p, "id").and_then(Value::as_str).ok_or_else(|| bad(CMD, "`id` (such as \"n0\") is required"))?;
     let note = view
         .notes
         .iter()
@@ -287,11 +287,11 @@ mod tests {
             assert!(s.execute("view.note", c).is_err(), "{c}");
         }
         let dims = [
-            json!({"view": "v0", "a": [0, 0]}),
-            json!({"view": "v0", "a": [0, 0], "b": [0, 0]}),
-            json!({"view": "v0", "a": [0, 0], "b": [1, 0], "offset": "x"}),
-            json!({"view": "v0", "a": [0, 0], "b": [f64::NAN, 0]}),
-            json!({"view": "v0", "a": [0, 0], "b": {"object": "cb4", "corner": "center"}}),
+            json!({"view": "v0", "from": [0, 0]}),
+            json!({"view": "v0", "from": [0, 0], "to": [0, 0]}),
+            json!({"view": "v0", "from": [0, 0], "to": [1, 0], "offset": "x"}),
+            json!({"view": "v0", "from": [0, 0], "to": [f64::NAN, 0]}),
+            json!({"view": "v0", "from": [0, 0], "to": {"object": "cb4", "corner": "center"}}),
         ];
         for c in &dims {
             assert!(s.execute("view.dim", c).is_err(), "{c}");

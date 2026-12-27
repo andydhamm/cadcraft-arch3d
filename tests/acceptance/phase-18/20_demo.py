@@ -74,7 +74,7 @@ def check_house(insp, what, every_room):
 steps = steps_of(DEMO)
 CAMS = [st['params']['save'] for st in steps if st['cmd'] == 'camera' and isinstance(st['params'].get('save'), str)]
 if len(CAMS) < 2:
-    fail(f"the demo saves two cameras (camera {{save: name, ...}}): {CAMS}")
+    fail(f"the demo saves two cameras (camera {{name: name, ...}}): {CAMS}")
 insp = inspected(replay_file18(DEMO, [INSPECT18], "inspect"))
 ct = check_house(insp, "the demo", True)
 moved = [e for e in ct.get('edges') or [] if e.get('waterfall') is not True and e.get('sagitta', 0) == 0]

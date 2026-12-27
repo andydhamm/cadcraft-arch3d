@@ -30,6 +30,13 @@ pub fn specs() -> Vec<CommandSpec> {
 }
 
 /// Whether `v` is a finite JSON point `[x, y, z]`.
+/// The own pitch of `w` as a rise in 12: it is stored over the run of the roof the wall is under.
+fn own_pitch(model: &ArchModel, w: &cadcraft_doc::arch::Wall) -> Option<f64> {
+    let pitch = w.roof_pitch?;
+    let over = |r: &&Roof| r.pitch_run != 12.0 && super::delete::outside_walls(model, r.level).0.contains(&w.id);
+    Some(model.roofs.iter().find(over).map_or(pitch, |r| r.in_12(pitch)))
+}
+
 fn is_finite_point(v: &Value) -> bool {
     v.as_array().is_some_and(|a| a.len() == 3 && a.iter().all(|c| c.as_f64().is_some_and(f64::is_finite)))
 }
@@ -271,7 +278,7 @@ fn wall_row(d: &Drawing, w: &cadcraft_doc::arch::Wall, ring: Option<&Vec<Vec2>>,
             other => other.key(),
         };
         obj.insert("roof".to_string(), json!(roof));
-        for (key, own) in [("roofPitch", w.roof_pitch), ("roofOverhang", w.roof_overhang), ("eaveHeight", w.eave_height)] {
+        for (key, own) in [("roofPitch", own_pitch(&d.arch, w)), ("roofOverhang", w.roof_overhang), ("eaveHeight", w.eave_height)] {
             if let Some(v) = own {
                 obj.insert(key.to_string(), json!(v));
             }

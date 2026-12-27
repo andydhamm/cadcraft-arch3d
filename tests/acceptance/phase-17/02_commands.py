@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-# Commands: every phase-17 parameter is stored, reported and saved. stair takes openRisers, stringers ("centre" and
-# "center"), underside, railLeft/railRight and planCut; stair.edit changes only the keys given and is one undo step;
-# deck takes boards (degrees, normalised into [0, 180)) and rails (one per edge); railing takes postSpacing and inset
-# (posts move left of travel); window takes grille {across, down, part}, sillSides, casingSides and top "round"; door
+# Commands: every phase-17 parameter is stored, reported and saved. stair takes openRisers, stringers ("center" and
+# "centre"), undersideDepth, railLeft/railRight and planCutHeight; stair.edit changes only the keys given and is one undo step;
+# deck takes boardDirection (degrees, normalised into [0, 180)) and rails (one per edge); railing takes postSpacing and inset
+# (posts move left of travel); window takes grille {across, down, part}, sillSides, casingSides and topShape "round"; door
 # takes style "fixed". Everything round-trips through a DXF save. Refusals: stair.edit with nothing to change,
 # deck.edit on a room that is not a deck, a door with a shaped top. A stub that ignores the parameters fails.
 # needs: p17-observables, p17-commands
@@ -12,9 +12,9 @@ exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'p17lib.inc')
 R = house_rooms()
 tmp = tempfile.mkdtemp()
 saved = os.path.join(tmp, 'p17.dxf')
-STAIR = stair_cmd(openRisers=True, stringers="centre", underside=0.4, railRight="off", planCut=1.5)
+STAIR = stair_cmd(openRisers=True, stringers="center", undersideDepth=0.4, railRight="off", planCutHeight=1.5)
 EDIT = cmd('stair.edit', {"id": "s0", "stringers": "none"})
-DECK = deck_cmd(DECK_RING, boards=120, rails=["auto", "on", "off", "auto"])
+DECK = deck_cmd(DECK_RING, boardDirection=120, rails=["auto", "on", "off", "auto"])
 RAIL = cmd('railing', {"points": [[12, 0], [16, 0]], "postSpacing": 1.0, "inset": 0.1})
 WIN = window4(grille={"across": 2, "down": 3, "part": "top"}, sillSides="both", casingSides="none")
 ROUND = cmd('window', {"wall": "w0", "offset": 3.0, "width": 0.9, "height": 1.5, "sill": 0.6, "topShape": "round"})
@@ -28,7 +28,7 @@ def check_model(insp, what):
         if s.get(key) != want:
             fail(f"{what}: stair s0 {key} is {want!r}, got {s.get(key)!r}")
     near(s.get('underside'), 0.4, 1e-9, f"{what}: s0 underside")
-    near(s.get('planCut'), 1.5, 1e-9, f"{what}: s0 planCut")
+    near(s.get('planCutHeight'), 1.5, 1e-9, f"{what}: s0 planCutHeight")
     dk = deck_room(insp)
     near(dk.get('boards'), 120.0, 1e-9, f"{what}: the deck's boards")
     if dk.get('rails') != ["auto", "on", "off", "auto"]:
@@ -62,7 +62,7 @@ rc, rr, so, se = run(SETUP + [INSPECT17], save=saved)
 if errors(se):
     fail("a set-up step is refused:\n" + '\n'.join(errors(se)))
 sr = reply_with(rr, 'risers', -1, 'stair')
-for key, want in (('openRisers', True), ('stringers', 'centre'), ('railRight', 'off'), ('railLeft', 'auto')):
+for key, want in (('openRisers', True), ('stringers', 'center'), ('railRight', 'off'), ('railLeft', 'auto')):
     if sr.get(key) != want:
         fail(f"the stair reply echoes {key} {want!r}: {json.dumps(sr)[:300]}")
 if not isinstance(sr.get('railings'), list):
@@ -88,14 +88,14 @@ rc, rr, so, se = run([INSPECT17], file=saved)
 check_model(inspected(rr), "after reopening the DXF")
 print("ok: the values round-trip through the DXF")
 
-# 3. stair.edit is one undo step: undo restores stringers "centre"; the deck edit path. (The deck's id comes from its own
+# 3. stair.edit is one undo step: undo restores stringers "center"; the deck edit path. (The deck's id comes from its own
 # reply in the same sequence: the stair's Open Below room takes an id before it.)
 D = label_of(run_ok(HOUSE2 + [STAIR, DECK], "the stair and the deck"), 'deckHeight', 'deck')
 rr = run_ok(HOUSE2 + [STAIR, EDIT, cmd('undo', {}), INSPECT17, DECK,
                       cmd('deck.edit', {"id": D, "boardDirection": 200, "rails": "off"}), INSPECT17,
                       cmd('deck.edit', {"id": D, "boardDirection": None, "height": 1.2}), INSPECT17], "stair.edit + undo, deck.edit")
 s = by_id(stairs_of(inspected(rr, 0)), 's0', 'stairs after undo')
-if s.get('stringers') != 'centre' or s.get('openRisers') is not True:
+if s.get('stringers') != 'center' or s.get('openRisers') is not True:
     fail(f"undo of stair.edit restores stringers centre and keeps the other values: {json.dumps(s)[:300]}")
 dk = deck_room(inspected(rr, 1))
 near(dk.get('boards'), 20.0, 1e-9, "deck.edit boards 200 is stored as 20 (normalised into [0, 180))")

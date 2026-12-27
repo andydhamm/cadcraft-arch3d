@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# A wall that runs under a flight stops at the flight's underside, 0.3 m (settable: the stair's `underside`) under the
+# A wall that runs under a flight stops at the flight's underside, 0.3 m (settable: the stair's `undersideDepth`) under the
 # line through the tread nosings, measured vertically, cut into its elevation profile like a gable clip. A stair
 # starting at (1,1) heading +x, 0.9 m wide (y 0.55..1.45) over a 0.1 m wall (3,0)-(3,3): at x = 3.0 (2.0 m from the
 # start, under tread 8) the nosing line is 0.16875 + 2.025 x 0.16875 / 0.254 = 1.5141, so the wall stops at 1.2141:

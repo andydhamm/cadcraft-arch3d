@@ -24,16 +24,16 @@
 #           path stills also "environment": null|{"width","height","visible"}. A pixel's linear value is
 #           luminance x 1/(1.2 2^EV100), then the tone map.
 #   illuminance {..., sun?: as render, sky?: as look} -> direct replies gain "sun" (lux) and "moon" (lux), added to "lux".
-#   sunangle {name, date, time} | {name, azimuth, elevation} (+ replace?) | {delete: name} | {list: true}
+#   sunangle {name, date, time} | {name, azimuth, elevation} (+ replace?) , sunangle.delete {name}, sunangle.list
 #        -> {"sunAngles": [{"name","date","time","azimuth","elevation","dir","sunElevation","sunAzimuth"}]}
-#   backdrop {kind: "sky"} | {kind: "hdri", file: path | item: id, intensity?: 0..100, rotation?, horizon?: -45..45} |
+#   backdrop {kind: "sky"} | {kind: "hdri", path | item: id, intensity?: 0..100, rotation?, horizon?: -45..45} |
 #            {kind: "image", item, projection: "equirect", horizon?}
-#   lightfixture {type: "LED strip", path: [[x,y],...], closed?, height?, lumensPerMetre?, kelvin?, facing?: down|out} |
+#   lightfixture {type: "LED strip", points: [[x,y],...], closed?, height?, lumensPerMeter?, kelvin?, facing?: down|out} |
 #                {type: "LED strip", under: [wall cabinet ids]} | {type: "LED strip", room, inset} |
 #                {type: "LED strip", tray, inset?}; arch.inspect lights rows of a strip: "kind": "strip", "path",
-#                "closed", "height", "lumensPerMetre", "facing", "length", "lumens", "tray"
-#   camera {save, kind?: orbit|full|overview, level?, lowerLevels?, + pose + look keys}; camera.reset {name?};
-#          camera.orbit {name?, azimuth?, elevation?, distance?}; camera.update {name?, + pose and look keys}
+#                "closed", "height", "lumensPerMeter", "facing", "length", "lumens", "tray"
+#   camera {name, kind?: orbit|full|overview, level?, lowerLevels?, + pose + look keys}; camera.reset {name?};
+#          camera.orbit {name?, azimuthBy?, elevationBy?, distanceFactor?}; camera.edit {name?, + pose and look keys}
 #   pick3d {camera: {...} | name, size, pixel, cutaway?, clip?, nearClip?} -> {"hit", "filter"}
 #   build3d -> "horizon": 0|1; probes outside the site boundary answer part "horizon".
 import math, os, json, struct, tempfile

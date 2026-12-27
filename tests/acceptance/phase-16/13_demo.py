@@ -24,7 +24,7 @@ if not isinstance(steps, list) or not steps or not all(
 CAMS = [st['params']['save'] for st in steps
         if st['cmd'] == 'camera' and isinstance(st.get('params'), dict) and isinstance(st['params'].get('save'), str)]
 if len(CAMS) < 2:
-    fail(f"the demo saves two cameras (camera {{save: name, ...}}): {CAMS}")
+    fail(f"the demo saves two cameras (camera {{name: name, ...}}): {CAMS}")
 tmp = tempfile.mkdtemp()
 
 

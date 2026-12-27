@@ -8,7 +8,7 @@
 //! window, plant, lightfixture, cabinet, fixture, backdrop) inside this one, so the whole place is
 //! one undo step. Materials and finishes are painted, never placed.
 //!
-//! `furnishing.edit`, `furnishing.delete` and `furnishing.centre` change a placed furnishing.
+//! `furnishing.edit`, `furnishing.delete` and `furnishing.center` change a placed furnishing.
 //! Every parameter is checked before anything changes: a bad one is refused, never clamped, and a
 //! refused command leaves the drawing (and the undo history) as it was.
 
@@ -35,7 +35,7 @@ use crate::{EngineError, Result, Session};
 const PLACE: &str = "library.place";
 const EDIT: &str = "furnishing.edit";
 const DELETE: &str = "furnishing.delete";
-const CENTRE: &str = "furnishing.centre";
+const CENTRE: &str = "furnishing.center";
 
 /// How far from a wall's centre line a door or window item may be dropped, and how far from a
 /// wall face a furnishing may be to centre on it.
@@ -324,14 +324,14 @@ fn built_in_name<'a>(item: &'a ItemRecord, prefix: &str) -> Result<&'a str> {
 }
 
 /// The backdrop command's parameters for a backdrop item: the built-in colour and gradient take
-/// the call's `colour` or `top` and `bottom`; image and HDR items forward the relevant projection,
+/// the call's `color` or `topColor` and `bottomColor`; image and HDR items forward the relevant projection,
 /// horizon and intensity settings.
 pub(crate) fn backdrop_params(item: &ItemRecord, m: Option<&Map<String, Value>>) -> Value {
     let is_hdr = item.file.as_deref().is_some_and(|f| f.to_ascii_lowercase().ends_with(".hdr"));
     let (mut q, forward): (Value, &[&str]) = if item.id == "backdrop:colour" {
-        (json!({ "kind": "colour" }), &["colour"])
+        (json!({ "kind": "color" }), &["color"])
     } else if item.id == "backdrop:gradient" {
-        (json!({ "kind": "gradient" }), &["top", "bottom"])
+        (json!({ "kind": "gradient" }), &["topColor", "bottomColor"])
     } else if is_hdr {
         (json!({ "kind": "hdri", "item": item.id }), &["intensity", "rotation", "horizon"])
     } else {
@@ -1522,10 +1522,13 @@ mod tests {
     #[test]
     fn backdrop_items_name_the_backdrop_kind() {
         let s = session();
-        let p = json!({ "colour": "#102030", "top": "#ffffff", "bottom": "#000000", "projection": "equirect" });
+        let p = json!({ "color": "#102030", "topColor": "#ffffff", "bottomColor": "#000000", "projection": "equirect" });
         let m = p.as_object();
-        assert_eq!(backdrop_params(&record(&s, "backdrop:colour"), m), json!({ "kind": "colour", "colour": "#102030" }));
-        assert_eq!(backdrop_params(&record(&s, "backdrop:gradient"), m), json!({ "kind": "gradient", "top": "#ffffff", "bottom": "#000000" }));
+        assert_eq!(backdrop_params(&record(&s, "backdrop:colour"), m), json!({ "kind": "color", "color": "#102030" }));
+        assert_eq!(
+            backdrop_params(&record(&s, "backdrop:gradient"), m),
+            json!({ "kind": "gradient", "topColor": "#ffffff", "bottomColor": "#000000" })
+        );
         let sky = backdrop_params(&record(&s, "own:backdrop-sky"), m);
         assert_eq!(sky, json!({ "kind": "image", "item": "own:backdrop-sky", "projection": "equirect" }));
         assert_eq!(backdrop_params(&record(&s, "own:backdrop-sky"), None), json!({ "kind": "image", "item": "own:backdrop-sky" }));

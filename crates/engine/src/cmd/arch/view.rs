@@ -28,9 +28,12 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("view3d", "3D View", run_view3d).menu(&["Architecture", "Views and Sheets", "3D View"]).noundo(),
         CommandSpec::new("camera", "Camera", run_camera).interactive(|_| Ok(Box::new(CameraM::default()))),
+        CommandSpec::new("camera.use", "Use Camera", run_camera_use),
+        CommandSpec::new("camera.delete", "Delete Camera", run_camera_delete),
+        CommandSpec::new("camera.list", "List Cameras", |s, _| cameras_json(s)).noundo(),
         CommandSpec::new("camera.reset", "Reset Camera", run_camera_reset),
         CommandSpec::new("camera.orbit", "Orbit Camera", run_camera_orbit),
-        CommandSpec::new("camera.update", "Update Camera", run_camera_update),
+        CommandSpec::new("camera.edit", "Edit Camera", run_camera_edit),
         CommandSpec::new("walkthrough", "Walkthrough", run_walkthrough).menu(&["Architecture", "Views and Sheets", "Walkthrough"]).noundo(),
     ]
 }
@@ -51,104 +54,38 @@ fn run_view3d(s: &mut Session, _params: &Value) -> Result<Value, EngineError> {
     Ok(json!({ "ok": true, "meshes": meshes, "revision": revision }))
 }
 
-/// Validate and echo the orbit camera.
-///
-/// Accepts optional `azimuth`, `elevation`, `distance` (radians / meters)
-/// and an optional `target` (`[x,y,z]`). A present, non-null field must be
-/// a finite number (`distance` in addition `> 0`), and `target` must be an
-/// array of exactly three finite numbers; otherwise a `BadParams` error is
-/// returned. Omitted or null fields take defaults (azimuth `0.0`, elevation
-/// `30`, distance `10.0`, target the origin). Returns
-/// `{"ok":true,"azimuth":..,"elevation":..,"distance":..,"target":[x,y,z]}`.
-fn run_camera(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
-    let present = |k: &str| params.get(k).is_some();
-    if present("save") {
-        return camera_save(s, params);
-    }
-    if present("use") {
-        let name = name_param(params, "use")?;
-        if s.doc()?.arch.camera_by_name(&name).is_none() {
-            return Err(bad("camera", format!("no camera named `{name}`")));
-        }
-        let doc = s.doc_mut()?;
-        doc.arch.active_camera = Some(name);
-        doc.touch_arch();
-        return cameras_json(s);
-    }
-    if present("delete") {
-        let name = name_param(params, "delete")?;
-        if s.doc()?.arch.camera_by_name(&name).is_none() {
-            return Err(bad("camera", format!("no camera named `{name}`")));
-        }
-        let doc = s.doc_mut()?;
-        doc.arch.remove_camera(&name);
-        doc.touch_arch();
-        return cameras_json(s);
-    }
-    if params.get("list").and_then(Value::as_bool) == Some(true) {
-        return cameras_json(s);
-    }
-    let azimuth = match params.get("azimuth") {
-        None | Some(Value::Null) => 0.0,
-        Some(v) => v.as_f64().filter(|n| n.is_finite()).ok_or_else(|| bad("camera", "`azimuth` must be a finite number"))?,
-    };
-    let elevation = match params.get("elevation") {
-        None | Some(Value::Null) => 30.0,
-        Some(v) => v.as_f64().filter(|n| n.is_finite()).ok_or_else(|| bad("camera", "`elevation` must be a finite number"))?,
-    };
-    let distance = match params.get("distance") {
-        None | Some(Value::Null) => 10.0,
-        Some(v) => {
-            let d = v.as_f64().filter(|n| n.is_finite()).ok_or_else(|| bad("camera", "`distance` must be a finite number"))?;
-            if d > 0.0 {
-                d
-            } else {
-                return Err(bad("camera", "`distance` must be greater than 0"));
-            }
-        }
-    };
-    let target = match params.get("target") {
-        None | Some(Value::Null) => (0.0, 0.0, 0.0),
-        Some(v) => {
-            let a = v.as_array().ok_or_else(|| bad("camera", "`target` must be an array of three numbers"))?;
-            if a.len() != 3 {
-                return Err(bad("camera", format!("`target` must have exactly 3 components (got {})", a.len())));
-            }
-            (
-                a.get(0)
-                    .and_then(Value::as_f64)
-                    .filter(|n| n.is_finite())
-                    .ok_or_else(|| bad("camera", "`target` components must be finite numbers"))?,
-                a.get(1)
-                    .and_then(Value::as_f64)
-                    .filter(|n| n.is_finite())
-                    .ok_or_else(|| bad("camera", "`target` components must be finite numbers"))?,
-                a.get(2)
-                    .and_then(Value::as_f64)
-                    .filter(|n| n.is_finite())
-                    .ok_or_else(|| bad("camera", "`target` components must be finite numbers"))?,
-            )
-        }
-    };
-
-    // The command does not store the camera (the 3D pane owns it); it only
-    // validates the parameters and echoes the result so scripts and the CLI
-    // can query it.
-
-    Ok(json!({
-        "ok": true,
-        "azimuth": azimuth,
-        "elevation": elevation,
-        "distance": distance,
-        "target": [target.0, target.1, target.2],
-    }))
+/// `camera.use {name}`: make a camera the active one.
+fn run_camera_use(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
+    let name = known_camera("camera.use", s, params)?;
+    let doc = s.doc_mut()?;
+    doc.arch.active_camera = Some(name);
+    doc.touch_arch();
+    cameras_json(s)
 }
 
-/// A required string parameter (non-empty after trimming).
-fn name_param(params: &Value, key: &str) -> Result<String, EngineError> {
-    match params.get(key).and_then(Value::as_str) {
+/// `camera.delete {name}`.
+fn run_camera_delete(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
+    let name = known_camera("camera.delete", s, params)?;
+    let doc = s.doc_mut()?;
+    doc.arch.remove_camera(&name);
+    doc.touch_arch();
+    cameras_json(s)
+}
+
+/// The camera `name` names, which must be there.
+fn known_camera(cmd: &str, s: &Session, params: &Value) -> Result<String, EngineError> {
+    let name = name_param(cmd, params)?;
+    match s.doc()?.arch.camera_by_name(&name) {
+        Some(_) => Ok(name),
+        None => Err(bad(cmd, format!("no camera named `{name}`"))),
+    }
+}
+
+/// The required `name` of a camera.
+fn name_param(cmd: &str, params: &Value) -> Result<String, EngineError> {
+    match params.get("name").and_then(Value::as_str) {
         Some(n) if !n.trim().is_empty() => Ok(n.to_string()),
-        _ => Err(bad("camera", format!("`{key}` must be a non-empty camera name"))),
+        _ => Err(bad(cmd, "`name` must be a non-empty camera name")),
     }
 }
 
@@ -172,9 +109,9 @@ fn opt_vec<const N: usize>(params: &Value, key: &str) -> Result<Option<[f64; N]>
     Ok(Some(out))
 }
 
-/// Validate and store a named camera, and make it active.
-fn camera_save(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
-    let name = name_param(params, "save")?;
+/// `camera {name}`: store a new camera and make it active; a name that is taken is refused.
+fn run_camera(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
+    let name = name_param("camera", params)?;
     let kind = match params.get("kind") {
         None | Some(Value::Null) => CameraKind::Orbit,
         Some(Value::String(k)) if k == "orbit" => CameraKind::Orbit,
@@ -323,7 +260,7 @@ fn camera_save(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
     cameras_json(s)
 }
 
-/// The pose keys `camera.update` reads.
+/// The pose keys `camera.edit` reads.
 const POSE_KEYS: &[&str] = &["target", "azimuth", "elevation", "distance", "eye", "eyeHeight", "fov", "level", "lowerLevels"];
 
 /// The camera a `camera.*` command acts on: `name`, else the active camera.
@@ -378,13 +315,13 @@ fn run_camera_reset(s: &mut Session, params: &Value) -> Result<Value, EngineErro
 fn run_camera_orbit(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
     const CMD: &str = "camera.orbit";
     let name = target_camera(CMD, s, params)?;
-    let (daz, del) = (num_key(CMD, params, "azimuth")?, num_key(CMD, params, "elevation")?);
-    let factor = match num_key(CMD, params, "distance")? {
-        Some(f) if f <= 0.0 => return Err(bad(CMD, format!("`distance` must be a factor greater than 0, not {f}"))),
+    let (daz, del) = (num_key(CMD, params, "azimuthBy")?, num_key(CMD, params, "elevationBy")?);
+    let factor = match num_key(CMD, params, "distanceFactor")? {
+        Some(f) if f <= 0.0 => return Err(bad(CMD, format!("`distanceFactor` must be greater than 0, not {f}"))),
         f => f,
     };
     if daz.is_none() && del.is_none() && factor.is_none() {
-        return Err(bad(CMD, "nothing to change: give `azimuth`, `elevation` or `distance`"));
+        return Err(bad(CMD, "nothing to change: give `azimuthBy`, `elevationBy` or `distanceFactor`"));
     }
     let Some(mut cam) = s.doc()?.arch.camera_by_name(&name).cloned() else {
         return Err(bad(CMD, format!("no camera named `{name}`")));
@@ -394,7 +331,7 @@ fn run_camera_orbit(s: &mut Session, params: &Value) -> Result<Value, EngineErro
         if n.is_finite() && n > 0.0 && n <= MAX_DISTANCE {
             Ok(n)
         } else {
-            Err(bad(CMD, format!("`distance` factor {f} takes the distance outside (0, {MAX_DISTANCE}]")))
+            Err(bad(CMD, format!("`distanceFactor` {f} takes the distance outside (0, {MAX_DISTANCE}]")))
         }
     };
     let (daz, del) = (daz.unwrap_or(0.0), del.unwrap_or(0.0));
@@ -431,10 +368,7 @@ fn run_camera_orbit(s: &mut Session, params: &Value) -> Result<Value, EngineErro
         cam.elevation_deg = Some(el.clamp(-89.0, 89.0));
         if let Some(f) = factor {
             let Some(d) = cam.distance else {
-                return Err(bad(
-                    CMD,
-                    format!("camera `{name}` has no distance yet (an overview fits it at render time): set one with camera.update"),
-                ));
+                return Err(bad(CMD, format!("camera `{name}` has no distance yet (an overview fits it at render time): set one with camera.edit")));
             };
             cam.distance = Some(scaled(d, f)?);
         }
@@ -442,14 +376,14 @@ fn run_camera_orbit(s: &mut Session, params: &Value) -> Result<Value, EngineErro
     store_camera(s, cam)
 }
 
-/// `camera.update`: apply pose and look keys to the live camera, then save the live camera.
-fn run_camera_update(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
-    const CMD: &str = "camera.update";
+/// `camera.edit`: apply pose and look keys to the live camera, then save the live camera.
+fn run_camera_edit(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
+    const CMD: &str = "camera.edit";
     let name = target_camera(CMD, s, params)?;
     if !POSE_KEYS.iter().chain(LOOK_KEYS).any(|k| params.get(*k).is_some()) {
         return Err(bad(
             CMD,
-            "nothing to update: give pose keys (target, azimuth, elevation, distance, eye, eyeHeight, fov, level, lowerLevels) or look keys",
+            "nothing to change: give pose keys (target, azimuth, elevation, distance, eye, eyeHeight, fov, level, lowerLevels) or look keys",
         ));
     }
     let doc = s.doc()?;
@@ -578,7 +512,7 @@ impl CameraM {
         let level = arch.plan_level.and_then(|i| arch.level(i)).or_else(|| arch.levels.first());
         let z = level.map_or(0.0, |l| cadcraft_arch::floor::floor_at(arch, l.index, eye)) + self.height;
         let mut params = Map::new();
-        params.insert("save".to_string(), json!(self.name.clone().unwrap_or_else(|| free_name(arch))));
+        params.insert("name".to_string(), json!(self.name.clone().unwrap_or_else(|| free_name(arch))));
         params.insert("kind".to_string(), json!("full"));
         params.insert("eye".to_string(), json!([eye.x, eye.y, z]));
         params.insert("target".to_string(), json!([target.x, target.y, z]));
@@ -944,11 +878,12 @@ mod tests {
     }
 
     #[test]
-    fn bare_camera_still_echoes_the_orbit() {
+    fn a_camera_without_a_name_is_refused() {
         let mut s = Session::new();
-        let r = s.execute("camera", &json!({ "azimuth": 2.0 })).unwrap();
-        assert_eq!(r["azimuth"], json!(2.0));
-        assert_eq!(r["distance"], json!(10.0));
+        for p in [json!({ "azimuth": 2.0 }), json!({ "name": null, "azimuth": 2.0 }), json!({ "name": " ", "azimuth": 2.0 })] {
+            let e = s.execute("camera", &p).unwrap_err().to_string();
+            assert!(e.contains("`name`"), "{p}: {e}");
+        }
         assert_eq!(cam_count(&s), 0);
     }
 
@@ -1005,43 +940,46 @@ mod tests {
         assert_eq!(r["revision"].as_u64().unwrap(), 0);
     }
 
-    /// `camera` with explicit parameters echoes them; omitted fields fall
+    /// The row `camera` replies with for a camera "c" stored with `more`.
+    fn stored(s: &mut Session, more: Value) -> Result<Value, EngineError> {
+        let mut p = json!({ "name": "c" });
+        p.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        s.execute("camera", &p).map(|r| r["cameras"][0].clone())
+    }
+
+    /// `camera` stores the parameters given; omitted fields other than `azimuth` fall
     /// back to the defaults.
     #[test]
-    fn camera_command_echoes_the_orbit() {
+    fn camera_command_stores_the_orbit() {
         let mut s = Session::new();
-        let r = s.execute("camera", &json!({ "azimuth": 1.5, "elevation": 0.3, "distance": 25.0 })).unwrap();
-        assert!(r["ok"].as_bool().unwrap());
+        let r = stored(&mut s, json!({ "azimuth": 1.5, "elevation": 0.3, "distance": 25.0 })).unwrap();
         assert_eq!(r["azimuth"].as_f64().unwrap(), 1.5);
         assert_eq!(r["elevation"].as_f64().unwrap(), 0.3);
         assert_eq!(r["distance"].as_f64().unwrap(), 25.0);
 
-        // Defaults when no parameters are given.
-        let r2 = s.execute("camera", &json!({})).unwrap();
+        // Defaults when only the azimuth is given.
+        let r2 = stored(&mut Session::new(), json!({ "azimuth": 0 })).unwrap();
         assert_eq!(r2["azimuth"].as_f64().unwrap(), 0.0);
         assert_eq!(r2["elevation"].as_f64().unwrap(), 30.0);
         assert_eq!(r2["distance"].as_f64().unwrap(), 10.0);
     }
 
-    /// The command does not mutate any stored camera state (the 3D pane owns
-    /// the orbit); it validates the request and echoes the effective orbit
-    /// back to the caller. Supplied fields are returned verbatim; omitted or
-    /// null fields fall back to the defaults (azimuth `0.0`, elevation `30`,
-    /// distance `10.0`, target the origin).
+    /// Supplied fields are stored verbatim; omitted or null fields fall back to the defaults
+    /// (elevation `30`, distance `10.0`, target the origin).
     #[test]
     fn camera_command_updates_the_orbit() {
         let mut s = Session::new();
 
-        // Supplied fields are echoed verbatim, including a three-component target.
-        let r = s.execute("camera", &json!({ "azimuth": 0.9, "elevation": 0.5, "distance": 5.0, "target": [1.0, 2.0, 3.0] })).unwrap();
-        assert!(r["ok"].as_bool().unwrap());
+        let r = stored(&mut s, json!({ "azimuth": 0.9, "elevation": 0.5, "distance": 5.0, "target": [1.0, 2.0, 3.0] })).unwrap();
         assert_eq!(r["azimuth"].as_f64().unwrap(), 0.9);
         assert_eq!(r["elevation"].as_f64().unwrap(), 0.5);
         assert_eq!(r["distance"].as_f64().unwrap(), 5.0);
         assert_eq!(r["target"], json!([1.0, 2.0, 3.0]));
 
+        assert!(stored(&mut s, json!({ "azimuth": 0.9 })).is_err(), "the name is taken");
+
         // Null fields fall back to the defaults too.
-        let r2 = s.execute("camera", &json!({ "distance": null })).unwrap();
+        let r2 = stored(&mut Session::new(), json!({ "azimuth": 0, "elevation": null, "distance": null, "target": null })).unwrap();
         assert_eq!(r2["azimuth"].as_f64().unwrap(), 0.0);
         assert_eq!(r2["elevation"].as_f64().unwrap(), 30.0);
         assert_eq!(r2["distance"].as_f64().unwrap(), 10.0);
@@ -1051,27 +989,35 @@ mod tests {
     /// `camera` rejects unusable values instead of defaulting: a non-positive or
     /// non-numeric `distance`, a non-numeric `azimuth`/`elevation`, and a
     /// `target` that is not an array of exactly three finite numbers each
-    /// return `EngineError::BadParams`. A valid three-component `target` is
-    /// echoed back.
+    /// return `EngineError::BadParams` that names the field. A valid three-component `target` is
+    /// stored.
     #[test]
     fn camera_command_rejects_unusable_values() {
         let mut s = Session::new();
-
-        for p in [
-            json!({ "distance": -5.0 }),
-            json!({ "distance": 0.0 }),
-            json!({ "azimuth": "east" }),
-            json!({ "elevation": [1] }),
-            json!({ "target": [1, 2] }),
-            json!({ "target": [1, 2, "z"] }),
+        for (key, bad) in [
+            ("distance", json!(-5.0)),
+            ("distance", json!(0.0)),
+            ("azimuth", json!("east")),
+            ("elevation", json!([1])),
+            ("target", json!([1, 2])),
+            ("target", json!([1, 2, "z"])),
         ] {
-            let r = s.execute("camera", &p);
-            assert!(matches!(r, Err(EngineError::BadParams { cmd: _, msg: _ })), "camera({p:?}) should be rejected, got {r:?}");
+            refuses(&mut s, key, bad);
         }
-
-        let r = s.execute("camera", &json!({ "target": [1.0, 2.0, 3.0] })).unwrap();
-        assert!(r["ok"].as_bool().unwrap());
+        let r = stored(&mut s, json!({ "azimuth": 0, "target": [1.0, 2.0, 3.0] })).unwrap();
         assert_eq!(r["target"], json!([1.0, 2.0, 3.0]));
+    }
+
+    /// `camera` refuses `bad` for `key` in a call that is right in all else, and stores nothing.
+    fn refuses(s: &mut Session, key: &str, bad: Value) {
+        let mut p = json!({ "azimuth": 0.5, "elevation": 0.3, "distance": 5.0, "target": [1.0, 2.0, 3.0] });
+        p[key] = bad;
+        let r = stored(s, p.clone());
+        assert!(
+            matches!(&r, Err(EngineError::BadParams { cmd: _, msg }) if msg.contains(&format!("`{key}`"))),
+            "camera({p:?}) should be rejected, got {r:?}"
+        );
+        assert_eq!(cam_count(s), 0);
     }
 
     /// Empty or oversized target arrays and non-numeric scalars (booleans,
@@ -1079,35 +1025,33 @@ mod tests {
     #[test]
     fn camera_command_rejects_malformed_targets_and_scalars() {
         let mut s = Session::new();
-
-        for p in [
-            json!({ "target": [] }),
-            json!({ "target": [1.0, 2.0, 3.0, 4.0] }),
-            json!({ "azimuth": true }),
-            json!({ "elevation": false }),
-            json!({ "distance": {} }),
-            json!({ "azimuth": "1.5" }),
+        for (key, bad) in [
+            ("target", json!([])),
+            ("target", json!([1.0, 2.0, 3.0, 4.0])),
+            ("azimuth", json!(true)),
+            ("elevation", json!(false)),
+            ("distance", json!({})),
+            ("azimuth", json!("1.5")),
         ] {
-            let r = s.execute("camera", &p);
-            assert!(matches!(r, Err(EngineError::BadParams { cmd: _, msg: _ })), "camera({p:?}) should be rejected, got {r:?}");
+            refuses(&mut s, key, bad);
         }
     }
 
-    /// Zero is valid for azimuth and elevation (but not distance); very large
-    /// finite values are accepted and echoed back.
+    /// Zero is valid for azimuth and elevation (but not distance); a very large finite azimuth is
+    /// stored, and an elevation or a distance no camera can have is refused.
     #[test]
     fn camera_command_accepts_zero_and_large_values() {
         let mut s = Session::new();
+        refuses(&mut s, "elevation", json!(1e308));
+        refuses(&mut s, "distance", json!(1e308));
 
-        let r = s.execute("camera", &json!({ "azimuth": 0.0, "elevation": 0.0, "distance": 5.0 })).unwrap();
-        assert!(r["ok"].as_bool().unwrap());
+        let r = stored(&mut s, json!({ "azimuth": 0.0, "elevation": 0.0, "distance": 5.0 })).unwrap();
         assert_eq!(r["azimuth"].as_f64().unwrap(), 0.0);
         assert_eq!(r["elevation"].as_f64().unwrap(), 0.0);
 
-        let r2 = s.execute("camera", &json!({ "azimuth": 1e308, "elevation": 1e308, "distance": 1e308 })).unwrap();
-        assert!(r2["ok"].as_bool().unwrap());
+        let r2 = stored(&mut Session::new(), json!({ "azimuth": 1e308, "distance": MAX_DISTANCE })).unwrap();
         assert_eq!(r2["azimuth"].as_f64().unwrap(), 1e308);
-        assert_eq!(r2["distance"].as_f64().unwrap(), 1e308);
+        assert_eq!(r2["distance"].as_f64().unwrap(), MAX_DISTANCE);
     }
 
     /// When any field is bad the whole call is rejected, even if the other
@@ -1115,15 +1059,10 @@ mod tests {
     #[test]
     fn camera_command_rejects_when_any_field_is_bad() {
         let mut s = Session::new();
+        refuses(&mut s, "distance", json!(-1.0));
+        refuses(&mut s, "target", json!([1.0]));
 
-        let r = s.execute("camera", &json!({ "azimuth": 0.5, "distance": -1.0 }));
-        assert!(matches!(r, Err(EngineError::BadParams { cmd: _, msg: _ })));
-
-        let r2 = s.execute("camera", &json!({ "distance": 5.0, "target": [1.0] }));
-        assert!(matches!(r2, Err(EngineError::BadParams { cmd: _, msg: _ })));
-
-        let r3 = s.execute("camera", &json!({ "azimuth": 0.5, "elevation": 0.3, "distance": 5.0, "target": [1.0, 2.0, 3.0] })).unwrap();
-        assert!(r3["ok"].as_bool().unwrap());
+        let r3 = stored(&mut s, json!({ "azimuth": 0.5, "elevation": 0.3, "distance": 5.0, "target": [1.0, 2.0, 3.0] })).unwrap();
         assert_eq!(r3["azimuth"].as_f64().unwrap(), 0.5);
         assert_eq!(r3["elevation"].as_f64().unwrap(), 0.3);
         assert_eq!(r3["distance"].as_f64().unwrap(), 5.0);
@@ -1665,7 +1604,7 @@ mod tests {
         assert!((ex - 3.0).abs() < 1e-9 && ey < 0.0, "the eye stayed due south of the target: {cam}");
     }
 
-    /// A refused `camera.update` changes nothing: the live camera is byte for byte what it was and
+    /// A refused `camera.edit` changes nothing: the live camera is byte for byte what it was and
     /// the architectural revision does not move.
     #[test]
     fn camera_update_refuses_a_bad_pose_and_changes_nothing() {
@@ -1683,7 +1622,7 @@ mod tests {
             json!({ "name": "a", "level": 0 }),
             json!({ "name": "a", "lowerLevels": true }),
         ] {
-            assert!(s.execute("camera.update", &p).is_err(), "accepted {p}");
+            assert!(s.execute("camera.edit", &p).is_err(), "accepted {p}");
         }
         let after = s.doc().unwrap().arch.camera_by_name("a").cloned();
         assert_eq!(after, before, "a refused update changes nothing");
@@ -1709,38 +1648,20 @@ mod tests {
         assert_eq!(s.state().expect("state").undo.len(), undo_before, "view3d records no undo");
     }
 
-    /// The orbit echo round-trips the extremes a drawing can carry (a huge finite angle or distance)
-    /// and refuses an unknown key; explicit nulls are the defaults again, and none of it touches the
-    /// drawing.
+    /// A camera round-trips the extremes a drawing can carry (a huge finite angle or target), and
+    /// an unknown key is refused without touching the drawing.
     #[test]
-    fn camera_echo_round_trips_extremes_and_refuses_unknown_keys() {
+    fn a_camera_round_trips_extremes_and_refuses_unknown_keys() {
         let mut s = Session::new();
         let rev = s.doc().unwrap().arch_revision;
-        let r = s
-            .execute(
-                "camera",
-                &json!({
-                    "azimuth": -1e308,
-                    "elevation": 0.0,
-                    "distance": 1e308,
-                    "target": [-1e308, 0.0, 1e308]
-                }),
-            )
-            .unwrap();
-        let e = s.execute("camera", &json!({ "azimuth": 1.0, "unknown": { "a": 1 } })).unwrap_err().to_string();
+        let e = stored(&mut s, json!({ "azimuth": 1.0, "unknown": { "a": 1 } })).unwrap_err().to_string();
         assert!(e.contains("`unknown` is not a parameter"), "{e}");
-        assert_eq!(r["ok"], json!(true));
+        assert_eq!(cam_count(&s), 0, "a refused camera is not stored");
+        assert_eq!(s.doc().unwrap().arch_revision, rev, "and does not touch the drawing");
+        let r = stored(&mut s, json!({ "azimuth": -1e308, "elevation": 0.0, "distance": 1.0, "target": [-1e308, 0.0, 1e308] })).unwrap();
         assert_eq!(r["azimuth"], json!(-1e308));
         assert_eq!(r["elevation"], json!(0.0));
-        assert_eq!(r["distance"], json!(1e308));
+        assert_eq!(r["distance"], json!(1.0));
         assert_eq!(r["target"], json!([-1e308, 0.0, 1e308]));
-
-        let d = s.execute("camera", &json!({ "azimuth": null, "elevation": null, "distance": null, "target": null })).unwrap();
-        assert_eq!(d["azimuth"], json!(0.0));
-        assert_eq!(d["elevation"], json!(30.0));
-        assert_eq!(d["distance"], json!(10.0));
-        assert_eq!(d["target"], json!([0.0, 0.0, 0.0]));
-        assert_eq!(cam_count(&s), 0, "the echo stores nothing");
-        assert_eq!(s.doc().unwrap().arch_revision, rev, "and does not touch the drawing");
     }
 }

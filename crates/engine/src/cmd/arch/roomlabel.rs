@@ -1,6 +1,6 @@
 //! The `room.label` command: choose which area a room's plan label shows.
 //!
-//! JSON parameters: `room` (`"r3"`, a leading `r` optional) and `area` (`"interior"` or
+//! JSON parameters: `id` (`"r3"`, a leading `r` optional) and `labelArea` (`"interior"` or
 //! `"standard"`), both required. Returns `{"room", "area"}`. A refused request changes nothing
 //! and pushes no undo step. The 2D plan is rebuilt on every build, so no arch revision is needed.
 //!
@@ -28,15 +28,17 @@ pub fn specs() -> Vec<CommandSpec> {
 
 fn run_room_label(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "room.label";
-    let raw = match p.get("room") {
+    let raw = match p.get("id") {
         Some(Value::String(t)) => t.trim().to_string(),
-        Some(_) => return Err(bad(CMD, "`room` must be a string like \"r1\"")),
-        None => return Err(bad(CMD, "`room` (\"r1\") is required")),
+        Some(_) => return Err(bad(CMD, "`id` must be a string like \"r1\"")),
+        None => return Err(bad(CMD, "`id` (\"r1\") is required")),
     };
-    let area = match p.get("area") {
-        Some(Value::String(t)) => LabelArea::from_key(t.trim()).ok_or_else(|| bad(CMD, format!("unknown `area` `{t}` (interior or standard)")))?,
-        Some(_) => return Err(bad(CMD, "`area` must be \"interior\" or \"standard\"")),
-        None => return Err(bad(CMD, "`area` (\"interior\" or \"standard\") is required")),
+    let area = match p.get("labelArea") {
+        Some(Value::String(t)) => {
+            LabelArea::from_key(t.trim()).ok_or_else(|| bad(CMD, format!("unknown `labelArea` `{t}` (interior or standard)")))?
+        }
+        Some(_) => return Err(bad(CMD, "`labelArea` must be \"interior\" or \"standard\"")),
+        None => return Err(bad(CMD, "`labelArea` (\"interior\" or \"standard\") is required")),
     };
     let digits = raw.get(..1).filter(|pre| pre.eq_ignore_ascii_case("r")).and_then(|_| raw.get(1..)).unwrap_or(&raw);
     let id = digits.parse::<u32>().map(ArchId).map_err(|_| bad(CMD, format!("unknown room `{raw}`")))?;

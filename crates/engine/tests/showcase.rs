@@ -1280,7 +1280,7 @@ fn the_showcase_has_its_phase16_ceilings_and_foundation() {
     assert!((num(&soffits[0], "bottomZ") - 3.634).abs() < 1e-3, "soffit bottom {}", num(&soffits[0], "bottomZ"));
     let foundations = house_rows("foundations");
     assert_eq!(foundations.len(), 1, "one foundation");
-    assert_eq!(strd(&foundations[0], "type", ""), "stem");
+    assert_eq!(strd(&foundations[0], "kind", ""), "stem");
 
     assert_eq!(probe_part(p, 5), "soffit", "(11.4, 15.75, 3.7) is in the soffit");
     for i in 6..10 {
@@ -1496,7 +1496,7 @@ fn the_showcase_has_phase16_ceilings_and_foundation() {
     assert_eq!(foundations.len(), 1, "one foundation");
 
     let foundation = &foundations[0];
-    assert_eq!(strd(foundation, "type", ""), "stem", "foundation type");
+    assert_eq!(strd(foundation, "kind", ""), "stem", "foundation kind");
 }
 
 /// The showcase house has the kitchen cabinets of its drawing set.
@@ -1629,7 +1629,7 @@ fn the_kitchen_cameras_are_not_blocked() {
     for name in ["bilevel.json", "phase-22-showcase.json"] {
         let text = std::fs::read_to_string(script_path().with_file_name(name)).expect("script");
         let steps: Vec<ScriptStep> = serde_json::from_str(&text).expect("steps");
-        for step in steps.iter().filter(|s| s.cmd == "camera" && strd(&s.params, "save", "").starts_with("Kitchen")) {
+        for step in steps.iter().filter(|s| s.cmd == "camera" && strd(&s.params, "name", "").starts_with("Kitchen")) {
             cameras += 1;
             let eye = v3(&step.params["eye"]);
             let ahead = sub(v3(&step.params["target"]), eye);

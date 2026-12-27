@@ -1,5 +1,5 @@
 //! Sheets (phase 21): `sheet`, `sheet.edit`, `sheet.delete`, `sheet.list`, `sheet.open` and
-//! `sheetset`.
+//! `project.info`.
 //!
 //! A sheet is a CADCraft layout with one locked viewport per view (a plan view, an elevation,
 //! section or interior elevation, or a schedule) at a paper scale, a title under each viewport and
@@ -58,7 +58,6 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("sheet.delete", "Delete Sheet", run_delete).menu(&["Architecture", "Views and Sheets", "Delete Sheet"]),
         CommandSpec::new("sheet.list", "List Sheets", run_list).menu(&["Architecture", "Views and Sheets", "List Sheets"]).noundo(),
         CommandSpec::new("sheet.open", "Open Sheet", run_open).menu(&["Architecture", "Views and Sheets", "Open Sheet"]).noundo(),
-        CommandSpec::new("sheetset", "Sheet Set", run_sheetset).menu(&["Architecture", "Views and Sheets", "Sheet Set"]),
     ]
 }
 
@@ -209,8 +208,7 @@ fn resolve_named(d: &Drawing, i: usize, name: &str) -> Result<Named> {
     found.pop().map(|(_, v)| v).ok_or_else(|| bad("sheet", format!("views[{i}].view: unknown view `{n}`")))
 }
 
-/// Normalise the older short forms that tolerated plain strings and a single `planView`/`view`/
-/// `camera` alongside a top-level `scale`.
+/// Normalise the older short forms that tolerated plain strings and a single `view` or `camera` alongside a top-level `scale`.
 fn normalize_view_list(cmd: &str, p: &Value) -> Result<Vec<Value>> {
     let scale = present(p, "scale").cloned();
     if let Some(list) = opt_list(cmd, p, "views")? {
@@ -239,14 +237,6 @@ fn normalize_view_list(cmd: &str, p: &Value) -> Result<Vec<Value>> {
         }
         return Ok(vec![Value::Object(obj)]);
     }
-    if let Some(v) = present(p, "planView") {
-        let mut obj = JsonMap::new();
-        obj.insert("view".to_string(), v.clone());
-        if let Some(scale) = &scale {
-            obj.insert("scale".to_string(), scale.clone());
-        }
-        return Ok(vec![Value::Object(obj)]);
-    }
     if let Some(v) = present(p, "camera") {
         let mut obj = JsonMap::new();
         obj.insert("camera".to_string(), v.clone());
@@ -257,7 +247,7 @@ fn normalize_view_list(cmd: &str, p: &Value) -> Result<Vec<Value>> {
         }
         return Ok(vec![Value::Object(obj)]);
     }
-    Err(bad(cmd, "`views` (list) is required or give a single `view`, `planView` or `camera`"))
+    Err(bad(cmd, "`views` (list) is required or give a single `view` or `camera`"))
 }
 
 /// Parse and resolve one entry of `views` / `add`.
@@ -635,7 +625,7 @@ fn make_sheet(s: &mut Session, p: &Value) -> Result<Value> {
     let number = pick_number(CMD, d, opt_str(CMD, p, "number")?, None)?;
     let title = opt_str(CMD, p, "title")?.unwrap_or_else(|| name.clone());
     check_title(CMD, &title)?;
-    let size = opt_str(CMD, p, "size")?.unwrap_or_else(|| "ARCH D".to_string());
+    let size = opt_str(CMD, p, "paper")?.unwrap_or_else(|| "ARCH D".to_string());
     let landscape = opt_bool(CMD, p, "landscape")?.unwrap_or(true);
     let (paper_name, pw, ph) = paper_dims(CMD, &size, landscape)?;
     let list = normalize_view_list(CMD, p)?;
@@ -1115,37 +1105,6 @@ fn run_open(s: &mut Session, p: &Value) -> Result<Value> {
     let layout = layout.ok_or_else(|| bad(CMD, format!("the layout of sheet `{sheet_name}` is missing")))?;
     crate::cmd::view::run_layout_set(s, &json!({"name": layout}))?;
     Ok(json!({"sheet": sheet_name, "layout": layout}))
-}
-
-// ---------- sheetset ----------
-
-fn run_sheetset(s: &mut Session, p: &Value) -> Result<Value> {
-    guarded(s, |s| {
-        const CMD: &str = "sheetset";
-        let text = |key: &str, max: usize| -> Result<Option<String>> {
-            match opt_str(CMD, p, key)? {
-                Some(t) if t.chars().count() > max || t.chars().any(char::is_control) => {
-                    Err(bad(CMD, format!("`{key}` must be at most {max} characters without control characters")))
-                }
-                other => Ok(other),
-            }
-        };
-        let project = text("project", 128)?;
-        let date = text("date", 32)?;
-        if project.is_none() && date.is_none() {
-            return Err(bad(CMD, "give `project` or `date`"));
-        }
-        let d = s.doc_mut()?;
-        if let Some(pr) = project {
-            d.arch.sheet_set.project = pr;
-        }
-        if let Some(dt) = date {
-            d.arch.sheet_set.date = dt;
-        }
-        let reply = json!({"project": d.arch.sheet_set.project, "date": d.arch.sheet_set.date});
-        super::title_block::refresh_title_blocks(s)?;
-        Ok(reply)
-    })
 }
 
 /// Drop the sheets whose layout no longer exists (a `layout.delete`). Read-only unless one goes.
@@ -1646,12 +1605,12 @@ mod tests {
     }
 
     #[test]
-    fn sheetset_updates_the_set() {
+    fn project_info_updates_the_set() {
         let mut s = house();
         let r = run(&mut s, "project.info", json!({"name": "House", "date": "2026-11-09"}));
-        assert_eq!(r, json!({"project": "House", "date": "2026-11-09"}));
+        assert_eq!(r, json!({"project": "House", "date": "2026-11-09", "number": "", "client": ""}));
         let r = run(&mut s, "project.info", json!({"name": "Other"}));
-        assert_eq!(r, json!({"project": "Other", "date": "2026-11-09"}));
+        assert_eq!(r, json!({"project": "Other", "date": "2026-11-09", "number": "", "client": ""}));
         assert_eq!(s.doc().unwrap().arch.sheet_set.project, "Other");
         refused(&mut s, "project.info", json!({}));
         refused(&mut s, "project.info", json!({"name": 5}));
@@ -1677,7 +1636,7 @@ mod tests {
         run(&mut s, "sheet", json!({"name": "Sheet A", "number": "A-1", "views": v}));
         let bad_ones = [
             json!({"name": "Bad", "views": [{"view": "Nope", "scale": "1:50"}]}),
-            json!({"name": "Bad", "size": "ARCH Z", "views": v}),
+            json!({"name": "Bad", "paper": "ARCH Z", "views": v}),
             json!({"name": "Bad", "views": [{"view": "v0", "scale": "1:0"}]}),
             json!({"name": "Bad", "views": [{"view": "v0", "scale": -50}]}),
             json!({"name": "Sheet A", "views": v}),

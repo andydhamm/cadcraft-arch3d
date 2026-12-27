@@ -1215,7 +1215,6 @@ mod menu_group_tests {
             ("sheet.delete", three(VS, "Delete Sheet")),
             ("sheet.list", three(VS, "List Sheets")),
             ("sheet.open", three(VS, "Open Sheet")),
-            ("sheetset", three(VS, "Sheet Set")),
             ("planview", vec!["Architecture", VS, "Plan Views", "New Plan View"]),
             ("planview.edit", vec!["Architecture", VS, "Plan Views", "Edit Plan View"]),
             ("planview.delete", vec!["Architecture", VS, "Plan Views", "Delete Plan View"]),
@@ -1234,12 +1233,12 @@ mod menu_group_tests {
     }
 
     #[test]
-    fn views_and_sheets_level_holds_fourteen_commands_and_the_plan_views_submenu() {
+    fn views_and_sheets_level_holds_thirteen_commands_and_the_plan_views_submenu() {
         let specs = crate::cmd::command_specs();
         let direct: Vec<_> = specs.iter().filter(|c| c.menu.len() == 3 && c.menu[0] == "Architecture" && c.menu[1] == "Views and Sheets").collect();
         let submenus: std::collections::HashSet<&'static str> =
             specs.iter().filter(|c| c.menu.len() == 4 && c.menu[0] == "Architecture" && c.menu[1] == "Views and Sheets").map(|c| c.menu[2]).collect();
-        assert_eq!(direct.len(), 14, "the Views and Sheets level should hold 14 commands");
+        assert_eq!(direct.len(), 13, "the Views and Sheets level should hold 13 commands");
         assert_eq!(submenus.len(), 1, "the Views and Sheets level should hold one submenu");
         assert!(submenus.contains("Plan Views"), "that one submenu should be Plan Views");
         assert_eq!(
@@ -1272,7 +1271,6 @@ mod menu_group_tests {
             "Delete Sheet",
             "List Sheets",
             "Open Sheet",
-            "Sheet Set",
             "Project Information",
         ]
         .iter()
@@ -1286,7 +1284,7 @@ mod menu_group_tests {
     #[test]
     fn camera_commands_carry_no_menu() {
         let specs = crate::cmd::command_specs();
-        for id in ["camera", "camera.reset", "camera.orbit", "camera.update"] {
+        for id in ["camera", "camera.use", "camera.edit", "camera.delete", "camera.list", "camera.reset", "camera.orbit"] {
             match specs.iter().find(|c| c.id == id) {
                 Some(c) => assert!(c.menu.is_empty(), "camera command {id} should carry no menu"),
                 None => assert!(false, "command {id} is missing from command specs"),

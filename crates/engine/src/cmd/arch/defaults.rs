@@ -425,7 +425,7 @@ mod tests {
             ("library.place", &["Architecture", "Library", "Place From Library"]),
             ("furnishing.edit", &["Architecture", "Library", "Edit Furnishing"]),
             ("furnishing.delete", &["Architecture", "Library", "Delete Furnishing"]),
-            ("furnishing.centre", &["Architecture", "Library", "Center Furnishing"]),
+            ("furnishing.center", &["Architecture", "Library", "Center Furnishing"]),
             ("arch.default", &["Architecture", "Library", "Set as Default"]),
             ("library.add", &["Architecture", "Library", "User Catalog", "Add to User Catalog"]),
             ("library.copy", &["Architecture", "Library", "User Catalog", "Copy to User Catalog"]),

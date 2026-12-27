@@ -37,6 +37,9 @@ pub(crate) const DEFER_SAFE: &[&str] = &[
     "cabinet.face",
     "cabinet.fill",
     "camera",
+    "camera.delete",
+    "camera.list",
+    "camera.use",
     "canopy",
     "connection",
     "countertop.detach",
@@ -53,6 +56,8 @@ pub(crate) const DEFER_SAFE: &[&str] = &[
     "lightfixture",
     "lightfixture.edit",
     "lightset",
+    "lightset.delete",
+    "lightset.list",
     "look",
     "niche",
     "opening.edit",
@@ -67,6 +72,7 @@ pub(crate) const DEFER_SAFE: &[&str] = &[
     "roofauto",
     "room",
     "room.beams",
+    "room.edit",
     "room.label",
     "room.moldings",
     "room.wainscot",
@@ -76,9 +82,12 @@ pub(crate) const DEFER_SAFE: &[&str] = &[
     "soffit.edit",
     "stair",
     "sunangle",
+    "sunangle.delete",
+    "sunangle.list",
     "switch",
     "terrain",
     "terrain.modify",
+    "terrain.modify.delete",
     "tray",
     "tray.edit",
     "wall",
@@ -151,7 +160,7 @@ fn common(cmd: &str, p: &Value, base: &mut ArchView) -> Result<()> {
     if let Some(v) = present(p, "name") {
         base.name = v.as_str().ok_or_else(|| bad(cmd, "`name` must be a string"))?.to_string();
     }
-    if let Some(i) = pair_opt(cmd, p, "insert")? {
+    if let Some(i) = pair_opt(cmd, p, "at")? {
         base.insert = i;
     }
     if let Some(sc) = num_opt(cmd, p, "scale")? {
@@ -339,7 +348,7 @@ fn run_elevations(s: &mut Session, p: &Value) -> Result<Value> {
     let mut made = Vec::new();
     let mut top = below - ELEVATION_GAP;
     for side in &sides {
-        let mut one = json!({ "side": side, "insert": [left, top] });
+        let mut one = json!({ "side": side, "at": [left, top] });
         for key in ["scale", "dimensions"] {
             if let Some(v) = present(p, key) {
                 one[key] = v.clone();
@@ -591,8 +600,7 @@ impl Interactive for SectionM {
 
 fn run_view_delete(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "view.delete";
-    let label =
-        present(p, "view").or_else(|| present(p, "id")).and_then(Value::as_str).ok_or_else(|| bad(CMD, "`view` (such as \"v0\") is required"))?;
+    let label = present(p, "id").and_then(Value::as_str).ok_or_else(|| bad(CMD, "`id` (such as \"v0\") is required"))?;
     let id = s.doc()?.arch.view_by_label(label).map(|v| v.id).ok_or_else(|| bad(CMD, format!("no view `{label}`")))?;
     s.doc_mut()?.arch.remove_view(id);
     Ok(json!({ "deleted": label }))
@@ -993,7 +1001,7 @@ mod tests {
             json!({"room": west, "side": "east", "level": 5}),
             json!({"room": west, "side": "east", "level": true}),
             json!({"room": west, "side": "east", "scale": "x"}),
-            json!({"room": west, "side": "east", "insert": [1]}),
+            json!({"room": west, "side": "east", "at": [1]}),
             json!({"room": west, "side": "east", "name": 3}),
             json!({"room": west, "side": "east", "dimensions": "yes"}),
             // The east room's outer wall w1 (x = 10) does not bound the west room.

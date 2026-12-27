@@ -18,11 +18,7 @@ fn house() -> Session {
     run(&mut s, "wall", json!({"points":[[0,0],[10,0],[10,8],[0,8],[0,0]],"thickness":0.2,"height":2.4,"exterior":true}));
     run(&mut s, "door", json!({"wall":"w0","offset":3.0,"width":0.9,"height":2.1,"style":"hinged"}));
     run(&mut s, "roomdetect", json!({}));
-    run(
-        &mut s,
-        "roofauto",
-        json!({"pitch":6,"overhang":0.5,"walls":[{"wall":"w0","roof":"gable"},{"wall":"w2","roof":"gable"}]}),
-    );
+    run(&mut s, "roofauto", json!({"pitch":6,"overhang":0.5,"walls":[{"wall":"w0","roof":"gable"},{"wall":"w2","roof":"gable"}]}));
     s
 }
 

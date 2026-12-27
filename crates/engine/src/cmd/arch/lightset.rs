@@ -19,6 +19,8 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("lightset", "Light Set", run_lightset)
             .menu(&["Architecture", "Electrical and Lighting", "Light Set"])
             .interactive(|_| Ok(Box::new(LightSetM::default()))),
+        CommandSpec::new("lightset.delete", "Delete Light Set", run_delete).menu(&["Architecture", "Electrical and Lighting", "Delete Light Set"]),
+        CommandSpec::new("lightset.list", "List Light Sets", run_list).menu(&["Architecture", "Electrical and Lighting", "List Light Sets"]).noundo(),
     ]
 }
 
@@ -182,24 +184,25 @@ pub(crate) fn light_set_json(set: &LightSet) -> Value {
     })
 }
 
+/// `lightset.list`: the light sets of the drawing.
+fn run_list(s: &mut Session, _: &Value) -> Result<Value> {
+    Ok(json!({ "ok": true, "lightSets": s.doc()?.arch.light_sets.iter().map(light_set_json).collect::<Vec<_>>() }))
+}
+
+/// `lightset.delete {name}`.
+fn run_delete(s: &mut Session, params: &Value) -> Result<Value> {
+    const CMD: &str = "lightset.delete";
+    let name = parse_name(params.get("name").unwrap_or(&Value::Null), CMD, "name")?;
+    if s.doc()?.arch.light_sets.iter().all(|set| set.name != name) {
+        return Err(bad(CMD, format!("no light set named `{name}`")));
+    }
+    let doc = s.doc_mut()?;
+    doc.arch.light_sets.retain(|set| set.name != name);
+    doc.touch_arch();
+    Ok(json!({ "deleted": name }))
+}
+
 fn run_lightset(s: &mut Session, params: &Value) -> Result<Value> {
-    if params.get("list").and_then(Value::as_bool) == Some(true) {
-        let doc = s.doc()?;
-        return Ok(json!({ "ok": true, "lightSets": doc.arch.light_sets.iter().map(light_set_json).collect::<Vec<_>>() }));
-    }
-
-    if let Some(delete_name) = params.get("delete").filter(|v| !v.is_null()) {
-        let name = parse_name(delete_name, "lightset", "delete")?;
-        let mut doc = s.doc_mut()?;
-        let before = doc.arch.light_sets.len();
-        doc.arch.light_sets.retain(|set| set.name != name);
-        if doc.arch.light_sets.len() == before {
-            return Err(bad("lightset", format!("no light set named `{name}`")));
-        }
-        doc.touch_arch();
-        return Ok(json!({ "deleted": name }));
-    }
-
     let name = params.get("name").filter(|v| !v.is_null()).ok_or_else(|| bad("lightset", "`name` is required"))?;
     let name = parse_name(name, "lightset", "name")?;
     let lights = params.get("lights").filter(|v| !v.is_null()).ok_or_else(|| bad("lightset", "`lights` is required"))?;

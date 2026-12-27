@@ -490,7 +490,7 @@ mod tests {
     }
 
     #[test]
-    fn sheetset_edit_updates_every_sheet() {
+    fn project_info_updates_every_sheet() {
         let mut s = Session::new();
         let mut d = s.doc_mut().unwrap();
         d.arch.sheet_set = SheetSet { project: "Old".to_string(), date: "Old date".to_string(), ..SheetSet::default() };

@@ -7,7 +7,7 @@
 # What the checks drive (lengths in metres, elevations absolute unless they say "above the level's floor"; ids as the
 # replies and arch.inspect give them, never hard-coded):
 #   room {..., "flatCeiling"?: bool, "ceilingStack"?: name | [{"name"?, "material": string | null, "thickness"}, ...]}
-#        A room's ceiling height (its own `ceiling`, else its level's) is its ROUGH ceiling (the underside of the structure
+#        A room's ceiling height (its own `ceilingHeight`, else its level's) is its ROUGH ceiling (the underside of the structure
 #        above). flatCeiling (default true) off: under a roof the ceiling follows the underside of the roof planes over the
 #        room (a vault). ceilingStack: finish layers top to bottom (material null = an air gap; at most 8 layers, each
 #        0.001..1 m, the top and bottom layers have a material, 1 m in all); the templates are "none", "drywall"
@@ -17,7 +17,7 @@
 #        the flat ceiling would rise above the roof underside (the error names the room); keeping or lowering one never is.
 #        The level's ceiling-hung items are re-seated. Replies gain "flatCeiling" and "ceilingStack": [{name, material,
 #        thickness}].
-#   level {"index" | "name", "ceiling"} and level.edit {"level", "ceiling"}: refused (nothing written) when raising the level's
+#   level {"name", "ceilingHeight"} and level.edit {"level", "ceilingHeight"}: refused (nothing written) when raising the level's
 #        ceiling would put a flat room ceiling that takes the level's height above the roof underside. Roof edits
 #        (roofauto, roofplane) are never refused; a flat ceiling a roof edit leaves above the underside follows the
 #        underside there and its room row carries a ceilingWarning.
@@ -29,14 +29,14 @@
 #            Part names include ceiling, floor, wall, roof, soffit (interior soffits; the roof's own soffit stays "roof"),
 #            foundation (stem walls), footing (footings and slab edges), slab (slab floors). A ceiling stack's upper layers
 #            are part "ceiling" too, and `ceilings` stays one per room.
-#   tray {"room": "r1", "inset", "depth", "sides"?: "vertical" | degrees} | {"tray": "tr0", "inset", "depth", "sides"?}
+#   tray {"room": "r1", "inset", "depth", "sideAngle"?: "vertical" | degrees} | {"tray": "tr0", "inset", "depth", "sideAngle"?}
 #            (nested inside tr0) | {"polygon": closed ring [[x, y], ...] (>= 4 points, last = first), "depth", "inset"?: 0,
 #            "sides"?, "level"?: name | index}
 #        -> {"tray": "tr0", "handle", "room", "parent": null | "tr0", "outline": [[x, y], ...], "ceiling": z}. Inside the
 #           outline (inset in from the room's walls, the parent's outline, or the drawn polygon) the ceiling is `depth`
 #           higher; pitched sides ramp up at that angle. Refused, building nothing, above the roof underside, under a level
 #           (a room on a higher level overlapping it), in a vaulted room, overlapping a sibling, or with bad numbers.
-#   tray.edit {"id", "inset"?, "depth"?, "sides"?, "polygon"?} (re-validated with its nested trays); tray.delete {"id"}
+#   tray.edit {"id", "inset"?, "depth"?, "sideAngle"?, "polygon"?} (re-validated with its nested trays); tray.delete {"id"}
 #        -> {"deleted": ["tr0", ...]} (nested trays go too). Trays draw nothing in plan in phase 16 (layer A-CLNG).
 #   soffit {"rect": [[x0, y0], [x1, y1]] | "polygon": closed ring | "over": ["cb3", ...] (wall cabinets), "bottom"?: m (above
 #            the level's floor) | "depth"?: m (below the finished ceiling), "material"?: key, "level"?: name | index}
@@ -52,7 +52,7 @@
 #           whose bottom is footingDepth below the level's floor. Slab: the floors become 0.1 m slabs with a thickened
 #           edge 0.3 m wide reaching 0.3 m below the slab's top. A basement's exterior walls take "Concrete 0.2" and a
 #           footing under the floor structure. Footings draw dashed on S-FNDN in plan and fill in sections.
-#   foundation.edit {"id", "type"?, "footingDepth"?}; foundation.delete {"id"}
+#   foundation.edit {"id", "kind"?, "footingDepth"?}; foundation.delete {"id"}
 #   arch.inspect {"rooms": true} rows gain "flatCeiling", "ceilingStack" ([{name, material, thickness}]), "roughCeiling" and
 #        "finishedCeiling" (above the level's floor; null without a ceiling) and "ceilingWarning" (string or null).
 #   arch.inspect {"trays": true} -> "trays": [{"id", "handle", "level", "room", "parent", "inset", "depth",

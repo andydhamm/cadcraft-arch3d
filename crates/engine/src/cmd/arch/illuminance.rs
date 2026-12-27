@@ -35,7 +35,7 @@ fn parse_xyz_array(value: &Value, key: &str, required: bool, cmd: &str) -> Resul
 
 fn run(session: &mut Session, params: &Value) -> Result<Value> {
     let doc = session.doc()?;
-    let point = parse_xyz_array(params, "point", true, "illuminance")?;
+    let point = parse_xyz_array(params, "at", true, "illuminance")?;
     let normal = match params.get("normal") {
         Some(v) if !v.is_null() => {
             let v = parse_xyz_array(params, "normal", true, "illuminance")?;
@@ -299,9 +299,8 @@ mod tests {
     fn the_direct_method_ignores_the_path_tracers_own_keys() {
         let mut s = fresh_session();
         let plain = s.execute("illuminance", &json!({"at": [1.0, 1.0, 0.0]})).unwrap();
-        let with = s
-            .execute("illuminance", &json!({"at": [1.0, 1.0, 0.0], "spp": 4096, "bounces": 12, "seed": 7, "denoise": false, "rt": true}))
-            .unwrap();
+        let with =
+            s.execute("illuminance", &json!({"at": [1.0, 1.0, 0.0], "spp": 4096, "bounces": 12, "seed": 7, "denoise": false, "rt": true})).unwrap();
         assert_eq!(with["direct"].as_bool(), Some(true), "{with}");
         assert!((with["lux"].as_f64().unwrap() - plain["lux"].as_f64().unwrap()).abs() < 1e-12, "{with} vs {plain}");
         assert_eq!(with["contributions"], plain["contributions"], "{with}");
@@ -475,9 +474,8 @@ mod tests {
         assert!(err.to_string().contains("`seed` must be"), "error={err}");
 
         // Path with sun object but no site → sun parse error before renderer check
-        let err = s
-            .execute("illuminance", &json!({"at": [1.0, 1.0, 0.0], "method": "path", "sun": {"date": "2026-06-21", "time": "12:00"}}))
-            .unwrap_err();
+        let err =
+            s.execute("illuminance", &json!({"at": [1.0, 1.0, 0.0], "method": "path", "sun": {"date": "2026-06-21", "time": "12:00"}})).unwrap_err();
         assert!(err.to_string().contains("sun needs a site location"), "error={err}");
     }
 

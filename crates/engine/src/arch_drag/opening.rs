@@ -132,7 +132,7 @@ mod tests {
         assert!(p.refused.is_none());
         let (cmd, params) = p.commit.expect("commit");
         assert_eq!(cmd, "arch.opening.move");
-        assert_eq!(params["opening"], "o0");
+        assert_eq!(params["id"], "o0");
         assert!((params["offset"].as_f64().unwrap_or(0.0) - 5.0).abs() < 0.06);
         assert!(p.snap.is_some());
         assert_eq!(p.outline.len(), 1);

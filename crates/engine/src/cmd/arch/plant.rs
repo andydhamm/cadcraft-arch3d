@@ -11,7 +11,7 @@ use crate::cmd::{CommandSpec, bad, point_req, str_param};
 use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
 use crate::{EngineError, Result, Session};
 
-/// Species list `add` / `file` command.
+/// Species list `add` / `path` command.
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("plant", "Plant", run_plant)
@@ -292,28 +292,24 @@ fn parse_species_object(value: &Value) -> Result<PlantSpecies> {
 
     let mature_height = value
         .get("matureHeight")
-        .or_else(|| value.get("mature_height"))
         .and_then(Value::as_f64)
         .filter(|v| v.is_finite())
         .ok_or_else(|| bad("plant.species", format!("`matureHeight` for `{name}` is required")))?;
 
     let mature_spread = value
         .get("matureSpread")
-        .or_else(|| value.get("mature_spread"))
         .and_then(Value::as_f64)
         .filter(|v| v.is_finite())
         .ok_or_else(|| bad("plant.species", format!("`matureSpread` for `{name}` is required")))?;
 
     let planted_height = value
         .get("plantedHeight")
-        .or_else(|| value.get("planted_height"))
         .and_then(Value::as_f64)
         .filter(|v| v.is_finite())
         .ok_or_else(|| bad("plant.species", format!("`plantedHeight` for `{name}` is required")))?;
 
     let years_to_mature = value
         .get("yearsToMature")
-        .or_else(|| value.get("years_to_mature"))
         .and_then(Value::as_f64)
         .filter(|v| v.is_finite())
         .ok_or_else(|| bad("plant.species", format!("`yearsToMature` for `{name}` is required")))?;
@@ -326,12 +322,12 @@ fn parse_species_object(value: &Value) -> Result<PlantSpecies> {
 
 fn read_species_file(path: &str) -> Result<Vec<PlantSpecies>> {
     if cfg!(target_arch = "wasm32") {
-        return Err(bad("plant.species", "`file` is not supported in wasm"));
+        return Err(bad("plant.species", "`path` is not supported in wasm"));
     }
     crate::file_access::check_read(path).map_err(|e| bad("plant.species", e))?;
     let text = fs::read_to_string(path).map_err(|err| bad("plant.species", format!("could not read `{path}`: {err}")))?;
     let value: Value = serde_json::from_str(&text).map_err(|err| bad("plant.species", format!("invalid species file `{path}`: {err}")))?;
-    let values = value.as_array().ok_or_else(|| bad("plant.species", format!("`file` must hold an array of species in `{path}`")))?;
+    let values = value.as_array().ok_or_else(|| bad("plant.species", format!("`path` must hold an array of species in `{path}`")))?;
     values.iter().map(parse_species_object).collect()
 }
 
@@ -362,16 +358,6 @@ fn run_plant_edit(session: &mut Session, params: &Value) -> Result<Value> {
 }
 
 fn run_plant(session: &mut Session, params: &Value) -> Result<Value> {
-    if let Some(value) = str_param(params, "delete") {
-        let label = value.trim();
-        let id = parse_plant_label(label).ok_or_else(|| bad("plant", format!("no such plant `{label}`")))?;
-        let doc = session.doc_mut()?;
-        let idx = doc.arch.plants.iter().position(|plant| plant.id == id).ok_or_else(|| bad("plant", format!("no such plant `{label}`")))?;
-        doc.arch.plants.remove(idx);
-        doc.touch_arch();
-        return Ok(json!({ "plant": format!("pl{}", id.0) }));
-    }
-
     let species_name = str_param(params, "species").map(str::trim).filter(|s| !s.is_empty()).ok_or_else(|| bad("plant", "`species` is required"))?;
 
     let model = session.doc()?.arch.clone();
@@ -432,8 +418,8 @@ fn run_species(session: &mut Session, params: &Value) -> Result<Value> {
             parsed.push(parse_species_object(value)?);
         }
     }
-    if let Some(path) = params.get("file") {
-        let path = path.as_str().ok_or_else(|| bad("plant.species", "`file` must be a path string"))?;
+    if let Some(path) = params.get("path") {
+        let path = path.as_str().ok_or_else(|| bad("plant.species", "`path` must be a path string"))?;
         parsed.extend(read_species_file(path)?);
     }
 
@@ -523,7 +509,7 @@ mod tests {
             r#"[{"name":"Saskatoon","form":"shrub","crown":"sphere","matureHeight":4.0,"matureSpread":3.0,"plantedHeight":1.0,"yearsToMature":10.0}]"#,
         )
         .unwrap();
-        let added = run_species(&mut session, &json!({"file": file.to_string_lossy().as_ref()})).unwrap();
+        let added = run_species(&mut session, &json!({"path": file.to_string_lossy().as_ref()})).unwrap();
         assert_eq!(added["added"].as_array().unwrap()[0], "Saskatoon");
 
         let err = run_species(&mut session, &json!({"add": [{"name": "Red Oak", "form": "shrub", "crown": "sphere", "matureHeight": 1.0, "matureSpread": 1.0, "plantedHeight": 0.5, "yearsToMature": 2.0}]})).unwrap_err();
@@ -547,7 +533,7 @@ mod tests {
     #[test]
     fn plant_delete_refuses_unknown_label() {
         let mut session = Session::new();
-        let err = run_plant(&mut session, &json!({"delete": "pl99"})).unwrap_err();
+        let err = session.execute("plant.delete", &json!({"id": "pl99"})).unwrap_err();
         assert!(matches!(err, crate::EngineError::BadParams { .. }));
     }
 

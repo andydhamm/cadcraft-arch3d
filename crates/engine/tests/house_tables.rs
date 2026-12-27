@@ -307,6 +307,8 @@ fn calls() -> Vec<(&'static str, Value)> {
         ("library.item", json!({"item": "fixture:toilet"})),
         ("library.tag", json!({"item": "fixture:toilet", "tag": "mine"})),
         ("library.filter", json!({"name": "chairs"})),
+        ("library.filter.apply", json!({"name": "kept"})),
+        ("library.filter.delete", json!({"name": "kept"})),
         ("library.install", json!({"path": temp().join("none").display().to_string()})),
         ("library.local", json!({"path": temp().join("none").display().to_string(), "license": "CC0-1.0"})),
         ("library.local", json!({"path": models(), "license": "CC0-1.0", "category": "Furniture"})),
@@ -627,6 +629,7 @@ fn fill_library(s: &mut Session) {
         s.execute("library.copy", &json!({"item": item})).unwrap_or_else(|e| panic!("{item}: {e}"));
     }
     s.execute("library.delete", &json!({"item": "user:armchair"})).unwrap();
+    s.execute("library.filter", &json!({"name": "kept"})).unwrap();
     copy(&now, &kept);
 }
 
@@ -697,9 +700,9 @@ fn every_name_in_a_table_is_read() {
 /// Names a command's code reads and its table leaves out on purpose, because they mean nothing there.
 const SHARED: &[(&str, &[&str])] = &[
     // One reader serves the four openings.
-    ("door", &["top", "topRise", "roofOffset"]),
+    ("door", &["topShape", "topRise", "roofOffset"]),
     ("window", &["hinge", "swing", "hardware"]),
-    ("garagedoor", &["hinge", "swing", "hardware", "top", "topRise", "roofOffset"]),
+    ("garagedoor", &["hinge", "swing", "hardware", "topShape", "topRise", "roofOffset"]),
     ("casedopening", &["hinge", "swing", "hardware", "grille", "leaf", "leaves", "operation", "sillSides", "styleNumber"]),
     // It uses the reader of a look, but a point has no lens and no film.
     (

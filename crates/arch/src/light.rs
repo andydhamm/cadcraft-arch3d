@@ -342,7 +342,7 @@ fn validate_strip(f: &LightFixture) -> Result<(), String> {
         return Err(format!("path length must be 0.05..={MAX_STRIP_LENGTH} m, got {len}"));
     }
     if !f.lumens_per_metre.is_finite() || f.lumens_per_metre < 0.0 || f.lumens_per_metre > MAX_LUMENS_PER_METRE {
-        return Err(format!("lumensPerMetre must be 0..={MAX_LUMENS_PER_METRE}, got {}", f.lumens_per_metre));
+        return Err(format!("lumensPerMeter must be 0..={MAX_LUMENS_PER_METRE}, got {}", f.lumens_per_metre));
     }
     Ok(())
 }
@@ -662,8 +662,8 @@ mod tests {
         // Refusals name the field.
         let bad = |g: LightFixture| validate_fixture(&g).err().unwrap_or_default();
         assert!(bad(LightFixture { path: vec![Vec2::new(0.0, 0.0)], ..f.clone() }).contains("path"));
-        assert!(bad(LightFixture { lumens_per_metre: -5.0, ..f.clone() }).contains("lumensPerMetre"));
-        assert!(bad(LightFixture { lumens_per_metre: 10_001.0, ..f.clone() }).contains("lumensPerMetre"));
+        assert!(bad(LightFixture { lumens_per_metre: -5.0, ..f.clone() }).contains("lumensPerMeter"));
+        assert!(bad(LightFixture { lumens_per_metre: 10_001.0, ..f.clone() }).contains("lumensPerMeter"));
         assert!(bad(LightFixture { path: vec![Vec2::new(0.0, 0.0), Vec2::new(0.005, 0.0)], ..f.clone() }).contains("0.01"));
         assert!(bad(LightFixture { path: vec![Vec2::new(0.0, 0.0), Vec2::new(f64::NAN, 0.0)], ..f.clone() }).contains("finite"));
         assert!(bad(LightFixture { path: vec![Vec2::new(0.0, 0.0), Vec2::new(101.0, 0.0)], ..f.clone() }).contains("length"));
@@ -1586,6 +1586,6 @@ mod tests {
         assert!(strip_samples(&ArchModel::default(), &dark).iter().all(|(_, _, l)| *l == 0.0));
         let over = LightFixture { lumens_per_metre: MAX_LUMENS_PER_METRE + 1.0, ..f };
         let err = validate_fixture(&over).unwrap_err();
-        assert!(err.contains("lumensPerMetre") && err.contains("10000"), "{err}");
+        assert!(err.contains("lumensPerMeter") && err.contains("10000"), "{err}");
     }
 }

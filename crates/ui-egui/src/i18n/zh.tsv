@@ -1506,6 +1506,10 @@ menu	View	视图
 	Orbit Camera	旋转相机
 	Reset Camera	重置相机
 	Update Camera	更新相机
+	Use Camera	使用相机
+	Edit Camera	编辑相机
+	Delete Camera	删除相机
+	List Cameras	列出相机
 	Contours	等高线
 	Cut and Fill	挖填方
 	Deck	平台
@@ -1548,6 +1552,8 @@ menu	View	视图
 	Library Icon	库图标
 	Tag Library Item	标记库项目
 	Library Filters	库筛选器
+	Apply Library Filter	应用库筛选器
+	Delete Library Filter	删除库筛选器
 	Install Catalog	安装目录
 	Local Catalog	本地目录
 	Render 3D	三维渲染
@@ -1571,10 +1577,13 @@ menu	View	视图
 	Move Wall	移动墙
 	Sun	太阳
 	Sun Angle	太阳角
+	Delete Sun Angle	删除太阳角
+	List Sun Angles	列出太阳角
 	Sun Study	日照分析
 	Terrain	地形
 	Terrain Elevation	地形标高
 	Terrain Modifier	地形修改器
+	Delete Terrain Modifier	删除地形修改器
 	View Sheet	视图图纸
 	Walkthrough	漫游
 	Wall	墙
@@ -1607,6 +1616,8 @@ menu	View	视图
 	Landing	平台
 	Laundry	洗衣房
 	Light Set	灯组
+	Delete Light Set	删除灯组
+	List Light Sets	列出灯组
 	Outlet	插座
 	Planting Bed	种植床
 	Show Level	显示楼层
@@ -1771,6 +1782,7 @@ menu	View	视图
 	Edit Wall	编辑墙
 	Delete Opening	删除开口
 	Delete Room	删除房间
+	Edit Room	编辑房间
 	Delete Roof	删除屋顶
 	Delete Stair	删除楼梯
 	Delete Railing	删除栏杆
@@ -1808,6 +1820,7 @@ menu	View	视图
 	Look from the right (east)	从右侧（东）查看
 	Top	顶
 	Edit Roof	编辑屋顶
+	Edit Roof Plane	编辑屋顶面
 	Roof at Wall	墙上屋顶形式
 	Enter roof style	输入屋顶样式
 	Enter parapet height, 0 for none	输入女儿墙高度，0 表示没有

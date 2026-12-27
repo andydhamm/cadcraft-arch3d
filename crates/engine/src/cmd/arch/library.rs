@@ -22,6 +22,14 @@ pub fn specs() -> Vec<CommandSpec> {
             .menu(&["Architecture", "Library", "Library Filters"])
             .enabled(always)
             .noundo(),
+        CommandSpec::new("library.filter.apply", "Apply Library Filter", run_filter_apply)
+            .menu(&["Architecture", "Library", "Apply Library Filter"])
+            .enabled(always)
+            .noundo(),
+        CommandSpec::new("library.filter.delete", "Delete Library Filter", run_filter_delete)
+            .menu(&["Architecture", "Library", "Delete Library Filter"])
+            .enabled(always)
+            .noundo(),
         CommandSpec::new("library.install", "Install Catalog", run_install)
             .menu(&["Architecture", "Library", "Install Catalog"])
             .enabled(always)
@@ -208,7 +216,7 @@ fn run_item(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "library.item";
     let m = object(CMD, p)?;
     s.library.sync_io();
-    let id = text(CMD, m, "id")?;
+    let id = text(CMD, m, "item")?;
     let r = s.library.item(id).ok_or_else(|| bad(CMD, format!("no library item `{}`", id.chars().take(256).collect::<String>())))?;
     Ok(json!({ "item": record_json(r) }))
 }
@@ -240,46 +248,52 @@ fn filters_json(lib: &Library) -> Value {
     lib.filters().iter().map(|f| json!({ "name": f.name, "query": serde_json::to_value(&f.query).unwrap_or_default() })).collect()
 }
 
-/// `library.filter {save | apply | delete: name}`; `{}` lists the saved filters.
+/// `library.filter {name}` keeps the present search under a name; `{}` lists the saved filters.
 fn run_filter(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "library.filter";
     let m = object(CMD, p)?;
     s.library.sync_io();
-    let actions: Vec<&str> = ["save", "apply", "delete"].into_iter().filter(|k| get(m, k).is_some()).collect();
-    if actions.len() > 1 {
-        return Err(bad(CMD, "give one of `save`, `apply` and `delete`"));
-    }
-    let Some(action) = actions.first().copied() else {
+    if get(m, "name").is_none() {
         return Ok(json!({ "filters": filters_json(&s.library) }));
-    };
-    let name = match get(m, action) {
-        Some(Value::String(n)) => n.as_str(),
-        _ => return Err(bad(CMD, format!("`{action}` must be a filter name"))),
-    };
-    let shown: String = name.chars().take(64).collect();
-    match action {
-        "save" => {
-            let q = s.library.history.current().cloned().unwrap_or_default();
-            s.library.save_filter(name, q).map_err(|e| bad(CMD, e))?;
-            Ok(json!({ "saved": name, "filters": filters_json(&s.library) }))
-        }
-        "apply" => {
-            let q = s.library.filter(name).cloned().ok_or_else(|| bad(CMD, format!("no saved filter `{shown}`")))?;
-            s.library.history.push(q.clone());
-            Ok(listing(&s.library, &q))
-        }
-        _ => {
-            s.library.delete_filter(name).map_err(|_| bad(CMD, format!("no saved filter `{shown}`")))?;
-            Ok(json!({ "deleted": name, "filters": filters_json(&s.library) }))
-        }
     }
+    let name = filter_name(CMD, m)?;
+    let q = s.library.history.current().cloned().unwrap_or_default();
+    s.library.save_filter(name, q).map_err(|e| bad(CMD, e))?;
+    Ok(json!({ "saved": name, "filters": filters_json(&s.library) }))
 }
 
-/// `library.install {from}`: copy a catalog folder into the user dir (native only).
+/// `library.filter.apply {name}`: search as a saved filter does.
+fn run_filter_apply(s: &mut Session, p: &Value) -> Result<Value> {
+    const CMD: &str = "library.filter.apply";
+    let name = filter_name(CMD, object(CMD, p)?)?;
+    s.library.sync_io();
+    let q = s.library.filter(name).cloned().ok_or_else(|| no_filter(CMD, name))?;
+    s.library.history.push(q.clone());
+    Ok(listing(&s.library, &q))
+}
+
+/// `library.filter.delete {name}`: forget a saved filter.
+fn run_filter_delete(s: &mut Session, p: &Value) -> Result<Value> {
+    const CMD: &str = "library.filter.delete";
+    let name = filter_name(CMD, object(CMD, p)?)?;
+    s.library.sync_io();
+    s.library.delete_filter(name).map_err(|_| no_filter(CMD, name))?;
+    Ok(json!({ "deleted": name, "filters": filters_json(&s.library) }))
+}
+
+fn filter_name<'a>(cmd: &str, m: Option<&'a Map<String, Value>>) -> Result<&'a str> {
+    get(m, "name").and_then(Value::as_str).ok_or_else(|| bad(cmd, "`name` must be a filter name"))
+}
+
+fn no_filter(cmd: &str, name: &str) -> crate::EngineError {
+    bad(cmd, format!("no saved filter `{}`", name.chars().take(64).collect::<String>()))
+}
+
+/// `library.install {path}`: copy a catalog folder into the user dir (native only).
 fn run_install(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "library.install";
     let m = object(CMD, p)?;
-    let from = text(CMD, m, "from")?;
+    let from = text(CMD, m, "path")?;
     s.library.sync_io();
     let done = s.library.install(Path::new(from)).map_err(|e| bad(CMD, e))?;
     Ok(json!({
@@ -291,18 +305,18 @@ fn run_install(s: &mut Session, p: &Value) -> Result<Value> {
     }))
 }
 
-/// `library.local {path, licence, category?, folder?, symbolType?, placement?, dedupe?, noRedistribution?}`:
+/// `library.local {path, license, category?, folder?, symbolType?, placement?, dedupe?, noRedistribution?}`:
 /// a folder of .glb models and .hdr skies as the local catalog (native only).
 fn run_local(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "library.local";
     let m = object(CMD, p)?;
     let path = text(CMD, m, "path")?;
-    let licence = match get(m, "licence") {
+    let licence = match get(m, "license") {
         Some(Value::String(l)) if !l.trim().is_empty() => l.as_str(),
-        _ => return Err(bad(CMD, "a local catalog needs a licence: `licence`, such as \"CC0-1.0\", for every file in the folder")),
+        _ => return Err(bad(CMD, "a local catalog needs a license: `license`, such as \"CC0-1.0\", for every file in the folder")),
     };
     if licence.chars().count() > 128 || licence.chars().any(char::is_control) || licence.trim() != licence {
-        return Err(bad(CMD, "`licence` must be a licence name such as \"CC0-1.0\""));
+        return Err(bad(CMD, "`license` must be a license name such as \"CC0-1.0\""));
     }
     let category = match get(m, "category") {
         None => Category::Furniture,
@@ -723,14 +737,17 @@ mod tests {
         assert_eq!(u.filters().iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["Chairs"]);
         // Unknown names and bad requests are refused.
         for bad in [
-            json!({"apply": "Nope"}),
-            json!({"delete": "Nope"}),
+            json!({"apply": "Chairs"}),
+            json!({"delete": "Chairs"}),
             json!({"name": ""}),
             json!({"name": "x".repeat(65)}),
             json!({"name": 3}),
             json!({"name": "a", "apply": "Chairs"}),
         ] {
             assert!(t.execute("library.filter", &bad).is_err(), "{bad}");
+        }
+        for cmd in ["library.filter.apply", "library.filter.delete"] {
+            assert!(t.execute(cmd, &json!({"name": "Nope"})).is_err(), "{cmd}");
         }
     }
 
@@ -1277,7 +1294,7 @@ mod tests {
         let settle = || std::thread::sleep(std::time::Duration::from_millis(40));
         settle();
         let mut s = session(&user);
-        let local = json!({"path": root.to_string_lossy(), "licence": "CC0-1.0"});
+        let local = json!({"path": root.to_string_lossy(), "license": "CC0-1.0"});
         let r = run(&mut s, "library.local", local.clone());
         assert_eq!((r["items"].as_u64(), r["skipped"].as_array().map(Vec::len)), (Some(2), Some(1)), "{r}");
         for name in ["One", "Two"] {
@@ -1359,7 +1376,7 @@ mod tests {
         }
         let mut s = session(&user);
         let options = json!({
-            "path": root.to_string_lossy(), "licence": "CC0-1.0", "category": "Appliances and plumbing fixtures", "folder": "Mine",
+            "path": root.to_string_lossy(), "license": "CC0-1.0", "category": "Appliances and plumbing fixtures", "folder": "Mine",
             "symbolType": "lamp", "placement": "ceiling", "dedupe": true, "noRedistribution": true,
         });
         run(&mut s, "library.local", options);
@@ -1409,8 +1426,8 @@ mod tests {
             f64::from(of("ceiling").min[2]) - f64::from(of("sym:").max[2])
         };
         assert!((0.0005..0.01).contains(&gap(&s)), "{}", gap(&s));
-        for change in [json!({"id": "r0", "ceiling": 2.2}), json!({"id": "r0", "ceilingStack": "suspended"})] {
-            run(&mut s, "room", change.clone());
+        for change in [json!({"id": "r0", "ceilingHeight": 2.2}), json!({"id": "r0", "ceilingStack": "suspended"})] {
+            run(&mut s, "room.edit", change.clone());
             assert!((0.0005..0.01).contains(&gap(&s)), "{change}: {}", gap(&s));
         }
     }
@@ -1619,7 +1636,7 @@ mod tests {
             json!({"path": path, "license": null}),
         ] {
             let e = s.execute("library.local", &bad).err().map(|e| e.to_string()).unwrap_or_default();
-            assert!(e.contains("needs a licence"), "{bad}: {e}");
+            assert!(e.contains("needs a license"), "{bad}: {e}");
         }
         assert!(s.library.items().iter().all(|i| i.catalog != "local"), "nothing was added");
         assert!(s.library.local_catalogs().is_empty());

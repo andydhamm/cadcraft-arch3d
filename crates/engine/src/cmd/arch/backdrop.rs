@@ -78,10 +78,10 @@ impl Interactive for BackdropM {
 
     fn input(&mut self, s: &mut Session, i: Input) -> Result<Step, EngineError> {
         match i {
-            Input::Text(path) if self.file => Ok(set_and_finish(s, &json!({"kind": "hdri", "file": path.trim().trim_matches('"')}))),
+            Input::Text(path) if self.file => Ok(set_and_finish(s, &json!({"kind": "hdri", "path": path.trim().trim_matches('"')}))),
             Input::Keyword(k) => match k.as_str() {
                 "Sky" => Ok(set_and_finish(s, &json!({"kind": "sky"}))),
-                "Color" => Ok(set_and_finish(s, &json!({"kind": "colour", "colour": "#000000"}))),
+                "Color" => Ok(set_and_finish(s, &json!({"kind": "color", "color": "#000000"}))),
                 "File" => {
                     self.file = true;
                     Ok(Step::Continue)
@@ -139,8 +139,8 @@ pub(crate) fn hdri_warning(arch: &cadcraft_doc::arch::ArchModel, look: Option<&B
 
 pub(crate) fn describe(b: &Backdrop) -> Value {
     match b {
-        Backdrop::Colour { colour } => json!({"kind": "colour", "colour": hex(*colour)}),
-        Backdrop::Gradient { top, bottom } => json!({"kind": "gradient", "top": hex(*top), "bottom": hex(*bottom)}),
+        Backdrop::Colour { colour } => json!({"kind": "color", "color": hex(*colour)}),
+        Backdrop::Gradient { top, bottom } => json!({"kind": "gradient", "topColor": hex(*top), "bottomColor": hex(*bottom)}),
         Backdrop::Image { item, projection, horizon } => {
             let mut v = json!({"kind": "image", "item": item, "projection": serde_json::to_value(projection).unwrap_or(Value::Null)});
             if *horizon != 0.0 {
@@ -170,11 +170,11 @@ fn horizon_param(obj: &Map<String, Value>, key: &str) -> Result<Option<f64>, Eng
 
 /// The luminance the middle of an HDR sky is to have (cd/m²).
 fn brightness_param(obj: &Map<String, Value>) -> Result<Option<f64>, EngineError> {
-    match obj.get("brightness") {
+    match obj.get("skyLuminance") {
         None => Ok(None),
         Some(v) => match v.as_f64() {
             Some(n) if (1e-4..=1e6).contains(&n) => Ok(Some(n)),
-            _ => Err(bad("backdrop", "`brightness` must be a number between 0.0001 and 1000000 cd/m²")),
+            _ => Err(bad("backdrop", "`skyLuminance` must be a number between 0.0001 and 1000000 cd/m²")),
         },
     }
 }
@@ -229,10 +229,10 @@ fn run_backdrop(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
         Some(_) => return Err(bad("backdrop", "`kind` must be a string")),
     };
     let allowed: &[&str] = match kind {
-        "colour" => &["kind", "colour"],
-        "gradient" => &["kind", "top", "bottom"],
+        "color" => &["kind", "color"],
+        "gradient" => &["kind", "topColor", "bottomColor"],
         "image" => &["kind", "item", "projection", "horizon"],
-        "hdri" => &["kind", "file", "item", "intensity", "brightness", "rotation", "horizon"],
+        "hdri" => &["kind", "path", "item", "intensity", "skyLuminance", "rotation", "horizon"],
         "sky" | "none" => &["kind"],
         _ => return Err(bad("backdrop", "`kind` must be colour, gradient, image, hdri, sky or none")),
     };
@@ -241,12 +241,12 @@ fn run_backdrop(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
     }
     let mut image = None;
     let mut hdr_image = None;
-    let colour_str = obj.get("colour").and_then(Value::as_str);
-    let top_str = obj.get("top").and_then(Value::as_str);
-    let bottom_str = obj.get("bottom").and_then(Value::as_str);
+    let colour_str = obj.get("color").and_then(Value::as_str);
+    let top_str = obj.get("topColor").and_then(Value::as_str);
+    let bottom_str = obj.get("bottomColor").and_then(Value::as_str);
     let new = match kind {
-        "colour" => Some(Backdrop::Colour { colour: colour_param(obj, "colour")? }),
-        "gradient" => Some(Backdrop::Gradient { top: colour_param(obj, "top")?, bottom: colour_param(obj, "bottom")? }),
+        "color" => Some(Backdrop::Colour { colour: colour_param(obj, "color")? }),
+        "gradient" => Some(Backdrop::Gradient { top: colour_param(obj, "topColor")?, bottom: colour_param(obj, "bottomColor")? }),
         "image" => {
             let item = obj
                 .get("item")
@@ -280,7 +280,7 @@ fn run_backdrop(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
         }
         "hdri" => {
             let item = obj.get("item").and_then(Value::as_str).filter(|i| !i.is_empty());
-            let file = obj.get("file").and_then(Value::as_str).filter(|f| !f.trim().is_empty());
+            let file = obj.get("path").and_then(Value::as_str).filter(|f| !f.trim().is_empty());
             let (key, bytes) = match (item, file) {
                 (Some(item), None) => {
                     let record = s.library.item(item).ok_or_else(|| bad("backdrop", format!("no library item `{item}`")))?;
@@ -293,16 +293,16 @@ fn run_backdrop(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
                     #[cfg(not(target_arch = "wasm32"))]
                     {
                         crate::file_access::check_read(path).map_err(|e| bad("backdrop", e))?;
-                        let bytes = std::fs::read(path).map_err(|e| bad("backdrop", format!("`file` `{path}`: {e}")))?;
+                        let bytes = std::fs::read(path).map_err(|e| bad("backdrop", format!("`path` `{path}`: {e}")))?;
                         (Path::new(path).file_stem().and_then(|s| s.to_str()).unwrap_or("hdr").to_string(), bytes)
                     }
                     #[cfg(target_arch = "wasm32")]
                     {
-                        return Err(bad("backdrop", "`file` is not available in the web build"));
+                        return Err(bad("backdrop", "`path` is not available in the web build"));
                     }
                 }
-                (Some(_), Some(_)) => return Err(bad("backdrop", "give only one of `item` or `file`")),
-                (None, None) => return Err(bad("backdrop", "one of `item` or `file` is required")),
+                (Some(_), Some(_)) => return Err(bad("backdrop", "give only one of `item` or `path`")),
+                (None, None) => return Err(bad("backdrop", "one of `item` or `path` is required")),
             };
             let img = read_hdr(&bytes).map_err(|e| bad("backdrop", format!("`{key}`: {e}")))?;
             let (mut light, detail) = stored(&img);
@@ -312,7 +312,7 @@ fn run_backdrop(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
             if let Some(brightness) = brightness_param(obj)? {
                 let middle = reading(&key, &light).middle;
                 if middle <= 0.0 {
-                    return Err(bad("backdrop", format!("`{key}` has a black sky: `brightness` cannot scale it")));
+                    return Err(bad("backdrop", format!("`{key}` has a black sky: `skyLuminance` cannot scale it")));
                 }
                 light.nits = Some(brightness / middle);
             }
@@ -345,9 +345,9 @@ fn run_backdrop(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
         return Err(bad("backdrop", format!("a drawing holds at most {MAX_HDR_IMAGES} HDR images ({MAX_HDR_BYTES} bytes)")));
     }
     let reply = match kind {
-        "colour" => json!({"kind": "colour", "colour": normalise_hex(colour_str.unwrap_or("#000000"))}),
+        "color" => json!({"kind": "color", "color": normalise_hex(colour_str.unwrap_or("#000000"))}),
         "gradient" => {
-            json!({"kind": "gradient", "top": normalise_hex(top_str.unwrap_or("#000000")), "bottom": normalise_hex(bottom_str.unwrap_or("#000000"))})
+            json!({"kind": "gradient", "topColor": normalise_hex(top_str.unwrap_or("#000000")), "bottomColor": normalise_hex(bottom_str.unwrap_or("#000000"))})
         }
         "image" | "hdri" | "sky" => d.arch.backdrop.as_ref().map_or(Value::Null, describe),
         _ => json!({"kind": "none"}),
@@ -359,7 +359,7 @@ fn run_backdrop(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
         && let Some(img) = d.arch.hdr_images.get(image)
     {
         let r = reading(image, img);
-        out["sky"] = json!({ "values": r.values, "brightness": r.middle * r.nits, "nitsPerUnit": r.nits });
+        out["sky"] = json!({ "values": r.values, "skyLuminance": r.middle * r.nits, "nitsPerUnit": r.nits });
     }
     if let Some(note) = note {
         out["note"] = json!(note);
@@ -381,9 +381,9 @@ mod tests {
     fn backdrop_colour_gradient_image_and_none() {
         let mut s = session();
         let r = s.execute("backdrop", &json!({"kind": "color", "color": "#C04020"})).unwrap();
-        assert_eq!(r["backdrop"], json!({"kind": "colour", "colour": "#c04020"}));
+        assert_eq!(r["backdrop"], json!({"kind": "color", "color": "#c04020"}));
         let r = s.execute("backdrop", &json!({"kind": "gradient", "topColor": "#000001", "bottomColor": "#ffffff"})).unwrap();
-        assert_eq!(r["backdrop"], json!({"kind": "gradient", "top": "#000001", "bottom": "#ffffff"}));
+        assert_eq!(r["backdrop"], json!({"kind": "gradient", "topColor": "#000001", "bottomColor": "#ffffff"}));
         let r = s.execute("backdrop", &json!({"kind": "image", "item": "own:backdrop-sky", "projection": "equirect"})).unwrap();
         assert_eq!(r["backdrop"], json!({"kind": "image", "item": "own:backdrop-sky", "projection": "equirect"}));
         let r = s.execute("backdrop", &json!({"kind": "image", "item": "own:backdrop-sky"})).unwrap();
@@ -397,20 +397,20 @@ mod tests {
         let mut s = session();
         assert_eq!(s.execute("backdrop", &json!({})).unwrap()["backdrop"], Value::Null);
         s.execute("backdrop", &json!({"kind": "color", "color": "#102030"})).unwrap();
-        assert_eq!(s.execute("backdrop", &json!({})).unwrap()["backdrop"], json!({"kind": "colour", "colour": "#102030"}));
+        assert_eq!(s.execute("backdrop", &json!({})).unwrap()["backdrop"], json!({"kind": "color", "color": "#102030"}));
     }
 
     #[test]
     fn backdrop_refuses_bad_colours_and_items() {
         let mut s = session();
         let bads = [
-            json!({"kind": "colour"}),
-            json!({"kind": "colour", "colour": "c04020"}),
-            json!({"kind": "colour", "colour": "#c0402"}),
-            json!({"kind": "colour", "colour": "#c04020f"}),
-            json!({"kind": "colour", "colour": "#gg0000"}),
-            json!({"kind": "colour", "colour": [1, 2, 3]}),
-            json!({"kind": "gradient", "top": "#000000"}),
+            json!({"kind": "color"}),
+            json!({"kind": "color", "color": "c04020"}),
+            json!({"kind": "color", "color": "#c0402"}),
+            json!({"kind": "color", "color": "#c04020f"}),
+            json!({"kind": "color", "color": "#gg0000"}),
+            json!({"kind": "color", "color": [1, 2, 3]}),
+            json!({"kind": "gradient", "topColor": "#000000"}),
             json!({"kind": "image"}),
             json!({"kind": "image", "item": "nope"}),
             json!({"kind": "image", "item": "backdrop:colour"}),
@@ -418,7 +418,7 @@ mod tests {
             json!({"kind": "image", "item": "finish:siding"}),
             json!({"kind": "image", "item": "own:backdrop-sky", "projection": "cube"}),
             json!({"kind": 5}),
-            json!({"colour": "#000000", "kind": "none"}),
+            json!({"color": "#000000", "kind": "none"}),
             json!({"bogus": 1}),
         ];
         for p in &bads {
@@ -448,27 +448,27 @@ mod tests {
     fn backdrop_uppercase_hex_normalised_to_lowercase() {
         let mut s = session();
         let r = s.execute("backdrop", &json!({"kind": "color", "color": "#FFFFFF"})).unwrap();
-        assert_eq!(r["backdrop"]["colour"], json!("#ffffff"));
+        assert_eq!(r["backdrop"]["color"], json!("#ffffff"));
         let r = s.execute("backdrop", &json!({"kind": "gradient", "topColor": "#AABBCC", "bottomColor": "#DD EE FF"})).unwrap();
-        assert_eq!(r["backdrop"]["top"], json!("#aabbcc"));
-        assert_eq!(r["backdrop"]["bottom"], json!("#ddee ff"));
+        assert_eq!(r["backdrop"]["topColor"], json!("#aabbcc"));
+        assert_eq!(r["backdrop"]["bottomColor"], json!("#ddee ff"));
     }
 
     #[test]
     fn backdrop_refuses_extra_fields_per_kind() {
         let mut s = session();
         let bads = [
-            json!({"kind": "colour", "colour": "#ffffff", "projection": "flat"}),
-            json!({"kind": "colour", "colour": "#ffffff", "item": "own:backdrop-sky"}),
-            json!({"kind": "colour", "colour": "#ffffff", "top": "#000000"}),
-            json!({"kind": "colour", "colour": "#ffffff", "bottom": "#000000"}),
-            json!({"kind": "gradient", "top": "#000000", "bottom": "#ffffff", "colour": "#808080"}),
-            json!({"kind": "gradient", "top": "#000000", "bottom": "#ffffff", "item": "own:backdrop-sky"}),
-            json!({"kind": "gradient", "top": "#000000", "bottom": "#ffffff", "projection": "flat"}),
-            json!({"kind": "image", "item": "own:backdrop-sky", "colour": "#ffffff"}),
-            json!({"kind": "image", "item": "own:backdrop-sky", "top": "#000000"}),
-            json!({"kind": "image", "item": "own:backdrop-sky", "bottom": "#ffffff"}),
-            json!({"kind": "none", "colour": "#ffffff"}),
+            json!({"kind": "color", "color": "#ffffff", "projection": "flat"}),
+            json!({"kind": "color", "color": "#ffffff", "item": "own:backdrop-sky"}),
+            json!({"kind": "color", "color": "#ffffff", "topColor": "#000000"}),
+            json!({"kind": "color", "color": "#ffffff", "bottomColor": "#000000"}),
+            json!({"kind": "gradient", "topColor": "#000000", "bottomColor": "#ffffff", "color": "#808080"}),
+            json!({"kind": "gradient", "topColor": "#000000", "bottomColor": "#ffffff", "item": "own:backdrop-sky"}),
+            json!({"kind": "gradient", "topColor": "#000000", "bottomColor": "#ffffff", "projection": "flat"}),
+            json!({"kind": "image", "item": "own:backdrop-sky", "color": "#ffffff"}),
+            json!({"kind": "image", "item": "own:backdrop-sky", "topColor": "#000000"}),
+            json!({"kind": "image", "item": "own:backdrop-sky", "bottomColor": "#ffffff"}),
+            json!({"kind": "none", "color": "#ffffff"}),
             json!({"kind": "none", "item": "own:backdrop-sky"}),
         ];
         for p in &bads {
@@ -561,14 +561,14 @@ mod tests {
         std::fs::write(&file, bytes).unwrap();
         let file = file.to_string_lossy().to_string();
         let mut sky = |p: Value| s.execute("backdrop", &p).unwrap()["sky"].clone();
-        let (stock, own) = (sky(json!({"kind": "hdri", "item": item})), sky(json!({"kind": "hdri", "file": file})));
+        let (stock, own) = (sky(json!({"kind": "hdri", "item": item})), sky(json!({"kind": "hdri", "path": file})));
         assert_eq!((stock["values"].clone(), stock["nitsPerUnit"].clone()), (json!("relative"), json!(8000.0)));
         assert_eq!(own["values"], "relative");
         let near = |v: &Value, want: f64| assert!((v.as_f64().unwrap() / want - 1.0).abs() < 0.01, "{v}, not {want}");
         near(&own["nitsPerUnit"], 8000.0);
-        let dusk = sky(json!({"kind": "hdri", "file": file, "brightness": 40}));
+        let dusk = sky(json!({"kind": "hdri", "path": file, "skyLuminance": 40}));
         assert_eq!(dusk["values"], "given");
-        near(&dusk["brightness"], 40.0);
+        near(&dusk["skyLuminance"], 40.0);
         for bad in [json!(0), json!(-1), json!("dim"), json!(null), json!(1e9)] {
             assert!(s.execute("backdrop", &json!({"kind": "hdri", "path": file, "skyLuminance": bad})).is_err());
         }
@@ -756,7 +756,7 @@ mod tests {
         assert_eq!(s.doc().unwrap().arch.backdrop, Some(Backdrop::Sky));
         assert_eq!(s.execute("backdrop", &json!({})).unwrap()["backdrop"], json!({"kind": "sky"}));
         let e = s.execute("backdrop", &json!({"kind": "sky", "color": "#000000"})).unwrap_err().to_string();
-        assert!(e.contains("`colour` does not apply to a sky backdrop"), "{e}");
+        assert!(e.contains("`color` does not apply to a sky backdrop"), "{e}");
         assert_eq!(s.doc().unwrap().arch.backdrop, Some(Backdrop::Sky));
         let e = s.execute("backdrop", &json!({"kind": "nebula"})).unwrap_err().to_string();
         assert!(e.contains("colour, gradient, image, hdri, sky or none"), "{e}");
@@ -795,7 +795,7 @@ mod tests {
     fn hdri_refuses_neither_file_nor_item() {
         let mut s = session();
         let err = s.execute("backdrop", &json!({"kind": "hdri"})).unwrap_err().to_string();
-        assert!(err.contains("one of `item` or `file` is required"), "{err}");
+        assert!(err.contains("one of `item` or `path` is required"), "{err}");
         assert!(s.doc().unwrap().arch.backdrop.is_none());
     }
 
@@ -814,7 +814,7 @@ mod tests {
             .execute("backdrop", &json!({"kind": "hdri", "path": file.to_string_lossy().to_string(), "item": "own:backdrop-sky"}))
             .unwrap_err()
             .to_string();
-        assert!(err.contains("only one of `item` or `file`"), "{err}");
+        assert!(err.contains("only one of `item` or `path`"), "{err}");
         assert!(s.doc().unwrap().arch.backdrop.is_none());
     }
 

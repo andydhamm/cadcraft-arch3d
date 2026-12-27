@@ -79,7 +79,7 @@ fit on its wall, the command line says why in a sentence and the object stays wh
 
 Every drag is also a command, so scripts and MCP agents do the same jobs without a pointer:
 `arch.opening.move`, `arch.wall.move`, `arch.wall.stretch`, `furnishing.edit`, `cabinet.edit`,
-`fixture.edit`, `plant.edit` and `camera.update`.
+`fixture.edit`, `plant.edit` and `camera.edit`.
 
 ## The house
 
@@ -117,7 +117,8 @@ camera if one is in use.
 
 `camera` saves named views in the drawing; they survive undo, redo and save. A `full` camera is an eye, a
 target and a field of view; an `orbit` camera circles a target at an azimuth, an elevation and a distance.
-`{"use":"name"}` makes a saved camera current, `{"list":true}` lists them and `{"delete":"name"}` removes one.
+`camera.use {"name":"front"}` makes a saved camera current, `camera.list` lists them and `camera.delete {"name":"front"}`
+removes one. `camera.edit` changes a saved camera and leaves the rest of it as it was.
 
 ```sh
 cargo run -q -p cadcraft-cli -- run --metric \
@@ -252,7 +253,7 @@ cargo run -q -p cadcraft-cli -- render house.dxf front.png --size 640x400 \
 
 ## Elevations and sections
 
-`elevation` and `section` make linked 2D views of the model, placed in model space at `insert`. They are
+`elevation` and `section` make linked 2D views of the model, placed in model space at `at`. They are
 views, not copies: move a window and its views follow. `elevation {"side":"south"}` looks at the south face
 (also `east`, `north`, `west`); `elevations` makes the outside elevations the drawing does not have yet, all in
 one step and lined up below the plan; `section` cuts along the line `from`–`to` and looks the way `look` points.
@@ -332,9 +333,9 @@ interactively.
 
 ## Sunken and raised rooms
 
-A room's floor can be off its level's floor. Set **Floor height** in Properties, or `floor` on the `room` command, in
+A room's floor can be off its level's floor. Set **Floor height** in Properties, or `floorHeight` on the `room` command, in
 metres above the level's floor: `room.edit {"id": "r0", "floorHeight": -0.4}` makes a sunken living room and
-`room.edit {"id": "r0", "floorHeight": 0.2}` a raised one. `"floor": null` puts it back.
+`room.edit {"id": "r0", "floorHeight": 0.2}` a raised one. `"floorHeight": null` puts it back.
 
 - The floor is built at that height with its finish. The walls round a sunken room reach down to it, a raised floor is
   solid down to the level's structure, and where two rooms meet at a room divider the step has a face.
@@ -362,9 +363,9 @@ later; both take the same settings, and the Properties of a selected roof show t
 | `hip` | A slope from every wall; walls marked as gables make the gables | |
 | `gable` | Gables on the end walls | |
 | `shed` | One slope over the whole building | `lowWall` |
-| `flat` | A deck with a small fall, and a parapet if you give one | `fall` (0.02), `parapet` (height above the deck), `parapetCap`, `lowWall` |
-| `gambrel` | Two slopes on each side and gables | `upperRise`, `breakHeight` |
-| `mansard` | Two slopes from every wall | `upperRise`, `breakHeight` |
+| `flat` | A deck with a small fall, and a parapet if you give one | `fall` (0.02), `parapetHeight` (above the deck), `parapetCapThickness`, `lowWall` |
+| `gambrel` | Two slopes on each side and gables | `upperPitch`, `breakHeight` |
+| `mansard` | Two slopes from every wall | `upperPitch`, `breakHeight` |
 | `dutchGable` | A hip whose end slopes stop at a small upright gable | `breakHeight` |
 | `halfHip` | A gable whose peak is cut off by a small hip | `breakHeight` |
 | `arched` | A round arch between the side walls | `rise` |
@@ -386,8 +387,8 @@ cargo run -q -p cadcraft-cli -- run --metric \
   `eaveHeight` (above the level's floor) give that wall its own; `null` clears one. The slopes still meet exactly:
   hips and valleys move to where they cross. An own overhang or eave height needs a hip, gable, shed or flat roof.
   `shed` marks the low wall. A wall's own setting wins over the style.
-- **A curved plane by hand:** `roofplane` with `"curve":"arc"` or `"eyebrow"` and a `rise`, or `through`, spans from the
-  `base` edge to the far side of `points`: a porch or an entry roof.
+- **A curved plane by hand:** `roofplane` with `"curve":"arc"` or `"eyebrow"` and a `rise`, or `curvePoints`, spans from the
+  `baseEdge` to the far side of `polygon`: a porch or an entry roof.
 - **A style that does not fit** is refused with the reason, and nothing changes. When a later wall edit makes the style
   impossible, the plain roof stands in and the style comes back with the next edit that allows it.
 - **A dormer** stands in the roof plane under `at`, the middle of its front wall. Sizes: `width`, `wallHeight` (above the
@@ -396,7 +397,7 @@ cargo run -q -p cadcraft-cli -- run --metric \
   it keeps its place when the roof is made again. Where the roof no longer has room for it, it waits as a dashed square
   in the plan, and `arch.inspect` says why.
 - **A room under it** with `flatCeiling` off opens up into the dormer; a skylight leaves its ceiling open.
-- **Edges:** `returns` (length), `rafterTails` (spacing), `rafterEnd` (`plumb`, `taper`), `gableTrim` (`beams`, `truss`),
+- **Edges:** `returnLength`, `rafterTailSpacing`, `rafterEnd` (`plumb`, `taper`), `gableTrim` (`beams`, `truss`),
   `beamSpacing`, `memberWidth`, `memberDepth` and `gutters`. Returns, tails and gable timber need an overhang.
 
 ## Trim, panelling and framing
@@ -416,31 +417,32 @@ cargo run -q -p cadcraft-cli -- run --metric \
   --cmd 'arch.inspect {"trim":true}'
 ```
 
-- **Exterior trim** (`wall.trim`: `simple`, `craftsman`, `belted`, `slabEdge`): `corner` boards at corners that stand
-  out, a `frieze` along the top, a `waterTable` at the foot, a `belt` whose foot is at `beltAt` (a height, or `top`
+- **Exterior trim** (`wall.trim`: `simple`, `craftsman`, `belted`, `slabEdge`): boards of `cornerWidth` at corners that
+  stand out, a frieze of `friezeHeight` along the top, a water table of `waterTableHeight` at the foot, a belt of
+  `beltHeight` whose foot is at `beltAt` (a height, or `top`
   for the top of the wall, however high that is), and a base in a second material (`baseHeight`, `baseThickness`,
-  `baseMaterial`, with a `baseCap`). The boards stand on the outside face, meet in mitres round the house and stop at
+  `baseMaterial`, with a cap of `baseCapThickness`). The boards stand on the outside face, meet in mitres round the house and stop at
   the casings of doors and windows. `slabEdge` is a belt of concrete that
   stands out like the edge of a floor slab (`beltProjection`, `beltMaterial`). Curved walls take none.
 - **Door and window trim** (`opening.trim`: `flat`, `craftsman`, `classic`): boards on the faces of the wall in place of
-  the plain casing, on the `sides` you choose, with a `head` board, its `headOverhang` and `cap`, a window's `sill` and
-  `apron`, and a door's `plinth` blocks. On an arched top the board bends round it and `keystone` sets a block at the
-  crown.
-- **Arched cased openings:** `casedopening {"wall":"w0","offset":2,"topShape":"ellipse","topRise":0.4}`; `top` is `round`, `segment`,
+  the plain casing, on the `sides` you choose, with a head board of `headBoardHeight`, its `headOverhang` and
+  `capThickness`, a window's sill (`sillThickness`) and apron (`apronHeight`), and a door's plinth blocks
+  (`plinthHeight`). On an arched top the board bends round it and `keystoneWidth` sets a block at the crown.
+- **Arched cased openings:** `casedopening {"wall":"w0","offset":2,"topShape":"ellipse","topRise":0.4}`; `topShape` is `round`, `segment`,
   `ellipse` or `tudor`, for windows too.
-- **Wainscot** (`room.wainscot`: `flat`, `raised`, `boardAndBatten`, `shiplap`): `height`, `panel` (the width a panel
-  comes near, or a shiplap board's height), `rail`, `thickness`, `cap`. It goes round the room between the openings and
+- **Wainscot** (`room.wainscot`: `flat`, `raised`, `boardAndBatten`, `shiplap`): `height`, `panelSize` (the width a panel
+  comes near, or a shiplap board's height), `railWidth`, `thickness`, `capThickness`. It goes round the room between the openings and
   under low windows.
 - **Ceiling beams** (`room.beams`: `beams`, `coffers`): `spacing`, `width`, `depth`, `direction` in degrees (the
-  room's short way when left out), and a `molding` in the coffers. The ceiling must be flat.
+  room's short way when left out), and a molding of `moldingSize` in the coffers. The ceiling must be flat.
 - **Moldings:** `molding:picture-rail` and `molding:crown-stacked` are two more profiles for `room.moldings`.
 - **Framing** (`framing`): `{"show":"house"}` shows studs, joists and rafters in place of walls, floors, ceilings and
-  roofs, and `{"area":[[x,y], ...]}` adds a part of the plan: a wall, a floor or a roof slope whose middle lies in it
+  roofs, and `{"polygon":[[x,y], ...]}` adds a part of the plan: a wall, a floor or a roof slope whose middle lies in it
   shows its framing, so one wing can be open and the rest finished. `walls`, `floors` and `roofs` switch each kind;
-  `studSpacing`, `joistSpacing`, `rafterSpacing`, `stock`, `joistDepth` and `rafterDepth` set the layout. A part goes
-  with the house when you move it. `{"remove":[x,y]}` puts the part under a point back, `{"show":"none"}` all of them. It is a picture of a frame, not a structural design. Plans keep showing the walls.
+  `studSpacing`, `joistSpacing`, `rafterSpacing`, `stockThickness`, `joistDepth` and `rafterDepth` set the layout. A part goes
+  with the house when you move it. `{"removeAt":[x,y]}` puts the part under a point back, `{"show":"none"}` all of them. It is a picture of a frame, not a structural design. Plans keep showing the walls.
 - **Cast concrete** (`wall.cast`: `smooth`, `boards`): the faces show the panels of the form (`panelWidth`,
-  `panelHeight`), their `joint`s, the holes of the ties (`tieSpacing`, `tieDiameter`) and, with `boards`, the mark of
+  `panelHeight`), their joints (`jointWidth`), the holes of the ties (`tieSpacing`, `tieDiameter`) and, with `boards`, the mark of
   each form board (`boardWidth`).
 - **Thin metal frames:** `opening.frame {"style":"metal"}`, or `width`, `depth` and `material` of your own.
 
@@ -503,7 +505,7 @@ picture and its other options are the library's backdrops; `library.local` takes
 
 A `.hdr` file does not say how bright its values are. Where the middle of the sky is near 1, as in almost every file, it is
 taken as a clear day's (2760 cd/m²); a sky of 50 or more is read as cd/m², and so is a chart of a few flat colours. The
-reply's `sky` says which (`relative`, `calibrated`, `chart`, or `given` with `brightness`) and how bright the middle of the sky is. `"brightness"` sets
+reply's `sky` says which (`relative`, `calibrated`, `chart`, or `given` with `skyLuminance`) and how bright the middle of the sky is. `"skyLuminance"` sets
 that in cd/m² for any file, and `intensity` multiplies it. A dusk picture needs all of it said, since the camera would
 otherwise expose it like a day: `backdrop {"kind": "hdri", "path": "dusk.hdr", "skyLuminance": 60}` with a low, weak sun and
 a dusk's exposure, `render {..., "sun": {"azimuth": 250, "elevation": 2, "intensity": 300}, "exposure": {"ev100": 9}}`. `lightset` stores named
@@ -515,7 +517,7 @@ same pattern applies to lineal strips: `lightfixture {"type": "LED strip", "unde
 
 `camera` saves a view with its own pose and own look. A `full` camera stores `eye`, `target` and `fov`; an
 `overview` camera stores `level`, `lowerLevels` and `cutaway` settings; `camera.reset` goes back to the saved
-state, `camera.orbit` rotates or scales the live orbit camera, and `camera.update` applies new pose or look keys
+state, `camera.orbit` rotates or scales the live orbit camera, and `camera.edit` applies new pose or look keys
 without leaving the saved version behind. `pick3d` uses the same camera parameters and a near clip or cutaway
 accepts the filter values from the final draw.
 
@@ -920,7 +922,7 @@ cargo run -q -p cadcraft-cli -- run --metric \
 ### Backdrops
 
 `backdrop` sets what the 3D view, the raster Finalize and the path tracer show behind the model: a solid colour
-(`{"kind": "colour", "colour": "#204060"}`), a two-colour sky gradient (`{"kind": "gradient", "top", "bottom"}`), an
+(`{"kind": "color", "color": "#204060"}`), a two-colour sky gradient (`{"kind": "gradient", "topColor", "bottomColor"}`), an
 image, flat or 360-degree equirectangular (`{"kind": "image", "item", "projection"}`), or none. It shows through window
 glass too, a little darker for the glass. A backdrop never lights the scene.
 
@@ -936,7 +938,7 @@ cargo run -q -p cadcraft-cli -- run --metric \
 
 `tools/library/` downloads the Sweet Home 3D CC-0 and CC-BY libraries and converts them to `.glb`, outside the Rust
 code. `library.install {"path": dir}` adds such a converted folder as an installed catalog (read-only; install it again
-to update it). `library.local {"path": dir, "licence", "category"?}` reads `.glb` items from a folder outside the
+to update it). `library.local {"path": dir, "license", "category"?}` reads `.glb` items from a folder outside the
 repository with one licence for the whole folder, sizes from the mesh bounds and categories from folder names where it
 has them. The licence is yours to give: never commit a local catalog. The folder is read once: what was learned of its
 files is kept in `local-files.json` in your library folder, and a file is read again as soon as it changes. A file that
@@ -1053,18 +1055,18 @@ cargo run -q -p cadcraft-cli -- run --metric \
 
 A `stair` stands on its well: it runs between two levels, cuts the floor above and draws the full plan symbol, the
 treads with the UP arrow on the lower level and the DN arrow on the upper one, and the break line where the flight
-passes through the cut plane. `shape` `l` or `u` puts a landing in it, with `turn` (`left` or `right`) and `split` (the
+passes through the cut plane. `shape` `l` or `u` puts a landing in it, with `turn` (`left` or `right`) and `risersToLanding` (the
 risers before the landing, half by default); the landing counts as one tread, so all risers stay equal.
-`stair.edit` changes a placed stair: `shape`, `turn` and `split`, and also `width`, `tread`, `risers`, `rise`, `start`
-and `direction`. The well, its guard and the railings follow.
-`deck {points, height?, name?, level?, boards?, rails?}` raises a closed outline to
-`height`, boards it (`boards` is the board direction in degrees) and frames it: a ledger on the house wall, joists,
+`stair.edit` changes a placed stair: `shape`, `turn` and `risersToLanding`, and also `width`, `treadDepth`, `risers`,
+`totalRise`, `start` and `direction`. The well, its guard and the railings follow.
+`deck {polygon, height?, name?, level?, boardDirection?, rails?}` raises a closed outline to
+`height`, boards it (`boardDirection` in degrees) and frames it: a ledger on the house wall, joists,
 a beam and posts, with rails on the open edges (`rails`: `auto`, `on`, `off` or one value per edge).
-`railing {path, level?, height?, style?, thickness?, postSpacing?, inset?}` runs a rail along a path in `panel` or
+`railing {points, level?, height?, style?, thickness?, postSpacing?, inset?}` runs a rail along a path in `panel` or
 `balusters` style, with posts at `postSpacing` and the whole line `inset` from the path.
 
-Windows take a grille and a shaped top: `window {.., "grille": {"across", "down", "part"?}, "top": "round"}` divides
-the glass into `across` by `down` lights (`"part": "top"` keeps the grille in the upper half, where a bar closes it), and `top`
+Windows take a grille and a shaped top: `window {.., "grille": {"across", "down", "part"?}, "topShape": "round"}` divides
+the glass into `across` by `down` lights (`"part": "top"` keeps the grille in the upper half, where a bar closes it), and `topShape`
 gives the head its shape. The block below makes two levels, a stair between them, a deck and two windows:
 
 ```sh
@@ -1224,12 +1226,12 @@ cargo run -q -p cadcraft-cli -- run --metric \
 ## Sheets
 
 A sheet is a paper-space layout with a locked viewport per view at the view's scale (one model metre is 1000/scale
-paper mm), a master title block and callout markers. `project.info {"project", "date"}` sets the project name and date
+paper mm), a master title block and callout markers. `project.info {"name", "number", "client", "date"}` sets the project name and date
 used by the title-block macros. `sheet {"name", "number", "title", ...}` makes a sheet: `"camera": name` puts a 3D
-render on it (the cover), `"planView": name` puts a phase-20 plan view on it (drawn from a copy of the drawing with
+render on it (the cover), `"view": name` puts a phase-20 plan view on it (drawn from a copy of the drawing with
 that view applied, so one sheet can show Lower and another Main whatever the session shows), and `"views": [...]`
-places elevations, sections and interior elevations. `sheet.edit` changes a sheet, `sheet.delete` removes one, and
-`sheetset` renumbers them.
+places elevations, sections and interior elevations. `sheet.edit` changes a sheet and `sheet.delete`
+removes one.
 
 The master title block is the block `ARCH-TITLE-BLOCK`, made once and never overwritten; its attribute defaults are
 macros (`%sheet_number%`, `%sheet_title%`, `%project%`, `%date%`, `%scale%`) and each sheet's INSERT holds the
@@ -1380,11 +1382,11 @@ paints the class's first material (`glass` is `material:glass-clear`, `stone` is
 `material:metal-stainless`, `laminate` is `material:laminate-grey-light`; the other classes take the first of their
 own). A painted drawing carries the materials it uses, so it opens the same on a machine without your catalog.
 
-`material.new {"name", "class"?, "colour"?, "texture"?, "size"?, "roughness"?, "metalness"?, "transparency"?,
+`material.new {"name", "class"?, "color"?, "texture"?, "size"?, "roughness"?, "metalness"?, "transparency"?,
 "pattern"?}` makes a material of your own in the user catalog (folder Materials) and replies with its id, such as
 `user:slate-grey`. `texture` is an image path or an item id (16 MiB and 4096 pixels at most). A tile pattern is
-`{"shape": square|rectangle|hexagon|plank, "layout": grid|brick|third|herringbone, "tile": [w, h], "colours":
-["#rrggbb", ...], "grout": {"width", "colour"}}`. `arch.inspect {"materials": true}` lists the materials the drawing
+`{"shape": square|rectangle|hexagon|plank, "layout": grid|brick|third|herringbone, "tile": [w, h], "colors":
+["#rrggbb", ...], "grout": {"width", "color"}}`. `arch.inspect {"materials": true}` lists the materials the drawing
 carries.
 
 A scanned material brings more images than its colour: give `texture` the colour and any of `normalMap`,
@@ -1511,7 +1513,7 @@ needs a download, so this block is text:
 library.install {"path": "/path/to/unpacked-package"}
 ```
 
-`library.local {"path", "licence", "category"?, "folder"?, "symbolType"?, "placement"?, "dedupe"?, "noRedistribution"?}`
+`library.local {"path", "license", "category"?, "folder"?, "symbolType"?, "placement"?, "dedupe"?, "noRedistribution"?}`
 reads a folder of `.glb` files under one licence. `category` files the items (Furniture by default; not User),
 `folder` names their folder, `symbolType` and `placement` set how they search and where they stand, `dedupe` drops
 items another catalog already has, and `noRedistribution` marks its items as not redistributable whatever the licence

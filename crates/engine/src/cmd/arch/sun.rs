@@ -61,7 +61,7 @@ impl SunM {
     /// whether to re-prompt the sub-prompt or stay at the main prompt.
     fn apply(&mut self, s: &mut Session, date: String, time: String) -> bool {
         let params = match s.doc().ok().and_then(|d| d.arch.site.as_ref().map(|site| site.latitude)) {
-            Some(lat) => json!({ "lat": lat, "date": date, "time": time }),
+            Some(lat) => json!({ "latitude": lat, "date": date, "time": time }),
             None => json!({ "date": date, "time": time }),
         };
         match s.execute("sun", &params) {
@@ -219,18 +219,18 @@ impl Interactive for SunM {
 
 /// Report the sun's elevation, azimuth and direction vector.
 ///
-/// `lat` is a finite number in [-90, 90]; `date` is `YYYY-MM-DD`; `time` is `solar-noon` or
+/// `latitude` is a finite number in [-90, 90]; `date` is `YYYY-MM-DD`; `time` is `solar-noon` or
 /// `HH:MM`. Anything missing or invalid is refused, never clamped. The document is not touched.
 /// Returns `{"ok":true,"elevation":deg,"azimuth":deg,"dir":[x,y,z],"lat":..,"date":..,"time":..}`.
 fn run_sun(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
     let site = s.doc()?.arch.site.clone();
-    let lat = match (params.get("lat"), &site) {
+    let lat = match (params.get("latitude"), &site) {
         (None | Some(Value::Null), Some(site)) => site.latitude,
-        (None | Some(Value::Null), None) => return Err(bad("sun", "`lat` is required when the drawing has no site location")),
-        _ => f64_req("sun", params, "lat")?,
+        (None | Some(Value::Null), None) => return Err(bad("sun", "`latitude` is required when the drawing has no site location")),
+        _ => f64_req("sun", params, "latitude")?,
     };
     if lat.abs() > 90.0 {
-        return Err(bad("sun", "`lat` must be within -90..90"));
+        return Err(bad("sun", "`latitude` must be within -90..90"));
     }
     let date = params.get("date").and_then(Value::as_str).ok_or_else(|| bad("sun", "`date` (string) is required"))?;
     let time = params.get("time").and_then(Value::as_str).ok_or_else(|| bad("sun", "`time` (solar-noon or HH:MM) is required"))?;
@@ -332,16 +332,16 @@ mod tests {
         let mut s = Session::new();
         let bads = [
             json!({ "date": "2024-06-21", "time": "12:00" }),
-            json!({ "lat": "x", "date": "2024-06-21", "time": "12:00" }),
-            json!({ "lat": 91.0, "date": "2024-06-21", "time": "12:00" }),
-            json!({ "lat": -90.5, "date": "2024-06-21", "time": "12:00" }),
-            json!({ "lat": 10.0, "time": "12:00" }),
-            json!({ "lat": 10.0, "date": 5, "time": "12:00" }),
-            json!({ "lat": 10.0, "date": "2024-13-45", "time": "12:00" }),
-            json!({ "lat": 10.0, "date": "nope", "time": "12:00" }),
-            json!({ "lat": 10.0, "date": "2024-06-21" }),
-            json!({ "lat": 10.0, "date": "2024-06-21", "time": "25:99" }),
-            json!({ "lat": 10.0, "date": "2024-06-21", "time": "noonish" }),
+            json!({ "latitude": "x", "date": "2024-06-21", "time": "12:00" }),
+            json!({ "latitude": 91.0, "date": "2024-06-21", "time": "12:00" }),
+            json!({ "latitude": -90.5, "date": "2024-06-21", "time": "12:00" }),
+            json!({ "latitude": 10.0, "time": "12:00" }),
+            json!({ "latitude": 10.0, "date": 5, "time": "12:00" }),
+            json!({ "latitude": 10.0, "date": "2024-13-45", "time": "12:00" }),
+            json!({ "latitude": 10.0, "date": "nope", "time": "12:00" }),
+            json!({ "latitude": 10.0, "date": "2024-06-21" }),
+            json!({ "latitude": 10.0, "date": "2024-06-21", "time": "25:99" }),
+            json!({ "latitude": 10.0, "date": "2024-06-21", "time": "noonish" }),
         ];
         for p in &bads {
             assert!(s.execute("sun", p).is_err(), "should refuse {p}");

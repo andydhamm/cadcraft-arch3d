@@ -114,15 +114,15 @@ fn wall_params(cmd: &str, p: &Value, trim: Option<WallTrim>) -> Result<Option<Wa
     }
     let mut t = match named.as_deref() {
         Some(name) => wall_style(name),
-        None if names_only(p, "walls") => wall_style("craftsman"),
+        None if names_only(p, "ids") => wall_style("craftsman"),
         None => trim,
     }
     .unwrap_or_default();
     set(cmd, p, "thickness", &mut t.thickness)?;
-    set(cmd, p, "corner", &mut t.corner)?;
-    set(cmd, p, "frieze", &mut t.frieze)?;
-    set(cmd, p, "waterTable", &mut t.water_table)?;
-    set(cmd, p, "belt", &mut t.belt)?;
+    set(cmd, p, "cornerWidth", &mut t.corner)?;
+    set(cmd, p, "friezeHeight", &mut t.frieze)?;
+    set(cmd, p, "waterTableHeight", &mut t.water_table)?;
+    set(cmd, p, "beltHeight", &mut t.belt)?;
     if p.get("beltAt").and_then(Value::as_str).is_some_and(|w| w.trim().eq_ignore_ascii_case("top")) {
         (t.belt_at, t.belt_at_top) = (0.0, true);
     } else if let Some(at) = number(cmd, p, "beltAt")? {
@@ -131,14 +131,14 @@ fn wall_params(cmd: &str, p: &Value, trim: Option<WallTrim>) -> Result<Option<Wa
     set(cmd, p, "beltProjection", &mut t.belt_projection)?;
     set_material(cmd, p, "beltMaterial", &mut t.belt_material)?;
     set_material(cmd, p, "material", &mut t.material)?;
-    const BASE: [&str; 6] = ["baseHeight", "baseThickness", "baseCap", "capOverhang", "baseMaterial", "capMaterial"];
+    const BASE: [&str; 6] = ["baseHeight", "baseThickness", "baseCapThickness", "capOverhang", "baseMaterial", "capMaterial"];
     if number(cmd, p, "baseHeight")? == Some(0.0) {
         t.base = None;
     } else if t.base.is_some() || BASE.iter().any(|k| p.get(*k).is_some_and(|v| !v.is_null())) {
         let b = t.base.get_or_insert_with(WallBase::default);
         set(cmd, p, "baseHeight", &mut b.height)?;
         set(cmd, p, "baseThickness", &mut b.thickness)?;
-        set(cmd, p, "baseCap", &mut b.cap)?;
+        set(cmd, p, "baseCapThickness", &mut b.cap)?;
         set(cmd, p, "capOverhang", &mut b.cap_overhang)?;
         set_material(cmd, p, "baseMaterial", &mut b.material)?;
         set_material(cmd, p, "capMaterial", &mut b.cap_material)?;
@@ -170,7 +170,7 @@ fn run_wall_trim(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "wall.trim";
     let model = &s.doc()?.arch;
     let outside = || model.walls.iter().filter(|w| w.exterior && !w.divider && !w.is_curved()).map(|w| w.id).collect();
-    let (ids, _) = targets(cmd, p, "walls", 'w', outside, |id| model.wall(id).is_some())?;
+    let (ids, _) = targets(cmd, p, "ids", 'w', outside, |id| model.wall(id).is_some())?;
     if ids.is_empty() {
         return Err(bad(cmd, "the drawing has no outside wall"));
     }
@@ -224,21 +224,21 @@ fn opening_params(cmd: &str, p: &Value, model: &ArchModel, o: &Opening) -> Resul
     let kept = trim.as_ref().map(|t| t.sides);
     let mut t = match named.as_deref() {
         Some(name) => opening_style(name),
-        None if names_only(p, "openings") => opening_style("craftsman"),
+        None if names_only(p, "ids") => opening_style("craftsman"),
         None => trim.unwrap_or_default(),
     };
     t.sides = kept.unwrap_or(t.sides);
     t.sides = sides_of(cmd, p, "sides", model, model.wall(o.host))?.unwrap_or(t.sides);
     set(cmd, p, "width", &mut t.width)?;
     set(cmd, p, "thickness", &mut t.thickness)?;
-    set(cmd, p, "head", &mut t.head)?;
+    set(cmd, p, "headBoardHeight", &mut t.head)?;
     set(cmd, p, "headOverhang", &mut t.head_overhang)?;
-    set(cmd, p, "cap", &mut t.cap)?;
-    set(cmd, p, "sill", &mut t.sill)?;
+    set(cmd, p, "capThickness", &mut t.cap)?;
+    set(cmd, p, "sillThickness", &mut t.sill)?;
     set(cmd, p, "projection", &mut t.projection)?;
-    set(cmd, p, "apron", &mut t.apron)?;
-    set(cmd, p, "plinth", &mut t.plinth)?;
-    set(cmd, p, "keystone", &mut t.keystone)?;
+    set(cmd, p, "apronHeight", &mut t.apron)?;
+    set(cmd, p, "plinthHeight", &mut t.plinth)?;
+    set(cmd, p, "keystoneWidth", &mut t.keystone)?;
     set_material(cmd, p, "material", &mut t.material)?;
     t.check().map_err(|e| bad(cmd, e))?;
     Ok((t.sides != OpeningSides::NONE).then_some(t))
@@ -248,12 +248,12 @@ fn run_opening_trim(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "opening.trim";
     let model = &s.doc()?.arch;
     let takes = |o: &Opening| o.kind != OpeningKind::Niche;
-    let word = p.get("openings").and_then(Value::as_str).map(|w| w.trim().to_ascii_lowercase());
+    let word = p.get("ids").and_then(Value::as_str).map(|w| w.trim().to_ascii_lowercase());
     let all = |fits: &dyn Fn(&Opening) -> bool| model.openings.iter().filter(|o| takes(o) && fits(o)).map(|o| o.id).collect::<Vec<_>>();
     let ids = match word.as_deref() {
         Some("windows") => all(&|o| o.kind == OpeningKind::Window),
         Some("doors") => all(&|o| o.kind != OpeningKind::Window),
-        _ => targets(cmd, p, "openings", 'o', || all(&|_| true), |id| model.openings.iter().any(|o| o.id == id && takes(o)))?.0,
+        _ => targets(cmd, p, "ids", 'o', || all(&|_| true), |id| model.openings.iter().any(|o| o.id == id && takes(o)))?.0,
     };
     if ids.is_empty() {
         return Err(bad(cmd, "the drawing has no door or window for it"));
@@ -261,7 +261,7 @@ fn run_opening_trim(s: &mut Session, p: &Value) -> Result<Value> {
     let find = |id: ArchId| model.openings.iter().find(|o| o.id == id);
     let made = ids.iter().filter_map(|id| find(*id)).map(|o| Ok((o.id, opening_params(cmd, p, model, o)?))).collect::<Result<Vec<_>>>()?;
     for (o, t) in made.iter().filter_map(|(id, t)| Some((find(*id)?, t.as_ref()?))) {
-        if t.keystone > 0.0 && matches!(o.top, OpeningTop::Square | OpeningTop::Roof) && p.get("keystone").is_some() && ids.len() == 1 {
+        if t.keystone > 0.0 && matches!(o.top, OpeningTop::Square | OpeningTop::Roof) && p.get("keystoneWidth").is_some() && ids.len() == 1 {
             return Err(bad(cmd, format!("{} has no arched top for a keystone", opening_label(o.id))));
         }
     }
@@ -280,7 +280,7 @@ fn run_opening_trim(s: &mut Session, p: &Value) -> Result<Value> {
 /// of them is passed over.
 fn rooms_for(cmd: &str, model: &ArchModel, p: &Value, fits: &dyn Fn(&Room) -> std::result::Result<(), String>) -> Result<Vec<ArchId>> {
     let all = || model.rooms.iter().filter(|r| fits(r).is_ok()).map(|r| r.id).collect();
-    let (ids, named) = targets(cmd, p, "rooms", 'r', all, |id| model.rooms.iter().any(|r| r.id == id))?;
+    let (ids, named) = targets(cmd, p, "ids", 'r', all, |id| model.rooms.iter().any(|r| r.id == id))?;
     if named {
         for r in model.rooms.iter().filter(|r| ids.contains(&r.id)) {
             fits(r).map_err(|e| bad(cmd, format!("{} {e}", room_label(r.id))))?;
@@ -309,10 +309,10 @@ fn wainscot_params(cmd: &str, p: &Value, now: Option<Wainscot>) -> Result<Option
         }
     }
     set(cmd, p, "height", &mut w.height)?;
-    set(cmd, p, "panel", &mut w.panel)?;
-    set(cmd, p, "rail", &mut w.rail)?;
+    set(cmd, p, "panelSize", &mut w.panel)?;
+    set(cmd, p, "railWidth", &mut w.rail)?;
     set(cmd, p, "thickness", &mut w.thickness)?;
-    set(cmd, p, "cap", &mut w.cap)?;
+    set(cmd, p, "capThickness", &mut w.cap)?;
     set_material(cmd, p, "material", &mut w.material)?;
     w.check().map_err(|e| bad(cmd, e))?;
     Ok(Some(w))
@@ -368,7 +368,7 @@ fn ceiling_params(cmd: &str, p: &Value, now: Option<CeilingBeams>) -> Result<Opt
     set(cmd, p, "spacing", &mut c.spacing)?;
     set(cmd, p, "width", &mut c.width)?;
     set(cmd, p, "depth", &mut c.depth)?;
-    set(cmd, p, "molding", &mut c.molding)?;
+    set(cmd, p, "moldingSize", &mut c.molding)?;
     if p.get("direction").is_some() {
         c.direction = number(cmd, p, "direction")?;
     }
@@ -494,10 +494,10 @@ impl TrimM {
 
     fn run(&self, s: &mut Session, id: Option<ArchId>) -> Result<()> {
         let (key, label): (&str, fn(ArchId) -> String) = match self.pick {
-            Pick::Wall => ("walls", wall_label),
+            Pick::Wall => ("ids", wall_label),
             Pick::OneWall => ("wall", wall_label),
-            Pick::Opening | Pick::Window => ("openings", opening_label),
-            Pick::Room => ("rooms", room_label),
+            Pick::Opening | Pick::Window => ("ids", opening_label),
+            Pick::Room => ("ids", room_label),
         };
         let which = id.map_or_else(|| json!("all"), |id| json!([label(id)]));
         let params = if self.words.is_empty() { json!({ key: which }) } else { json!({ key: which, "style": self.style }) };
@@ -741,7 +741,7 @@ mod tests {
         for (offset, top) in [(1.0, "round"), (3.0, "ellipse"), (5.0, "tudor")] {
             s.execute("casedopening", &json!({ "wall": "w4", "offset": offset, "width": 1.2, "topShape": top, "topRise": 0.4 })).unwrap();
         }
-        assert!(s.execute("door", &json!({ "wall": "w2", "offset": 3.0, "top": "tudor" })).is_err(), "a door with a leaf does not");
+        assert!(s.execute("door", &json!({ "wall": "w2", "offset": 3.0, "topShape": "tudor" })).is_err(), "a door with a leaf does not");
         s.execute("opening.trim", &json!({ "ids": ["o3"], "keystoneWidth": 0.12 })).unwrap();
         assert_eq!(arch(&s).openings[3].top, OpeningTop::Ellipse);
     }

@@ -60,7 +60,7 @@ fn named(s: &Session, p: &Value) -> Result<Vec<ArchId>> {
         text.parse().map_err(|_| bad(CMD, format!("unknown wall {v}: give a label such as \"w0\"")))
     };
     let given = |key: &str| p.get(key).filter(|v| !v.is_null());
-    let mut ids: Vec<ArchId> = match (given("ids"), given("id").or_else(|| given("wall"))) {
+    let mut ids: Vec<ArchId> = match (given("ids"), given("id")) {
         (Some(Value::Array(list)), None) => list.iter().map(read).collect::<Result<_>>()?,
         (None, Some(one)) => vec![read(one)?],
         (None, None) => s.selection().into_iter().filter_map(arch_object).filter(|o| o.kind == "wall").map(|o| o.id).collect(),

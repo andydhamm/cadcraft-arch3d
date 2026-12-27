@@ -610,7 +610,7 @@ mod tests {
         s.execute("wall", &json!({ "points": [[0, 0], [11.5, 0], [11.5, 8.5], [0, 8.5]], "closed": true, "thickness": 0.25, "exterior": true }))
             .unwrap();
         s.execute("roomdetect", &json!({})).unwrap();
-        let gables = json!([{ "wall": "w1", "directive": "gable" }, { "wall": "w3", "directive": "gable" }]);
+        let gables = json!([{ "wall": "w1", "roof": "gable" }, { "wall": "w3", "roof": "gable" }]);
         s.execute("roofauto", &json!({ "style": "gable", "pitch": 8, "overhang": 0.55, "walls": gables })).unwrap();
         let params =
             json!({ "at": [5.75, 1.5], "kind": "shed", "width": 3.6, "wallHeight": 1.0, "pitch": 3, "windowWidth": 2.4, "windowHeight": 0.7 });

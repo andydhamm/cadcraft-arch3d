@@ -85,7 +85,7 @@ def check_plan(path, what, want_dashed, want_labels):
 steps = steps_of(DEMO)
 CAMS = cameras_of(steps)
 if len(CAMS) < 2:
-    fail(f"the demo saves two cameras (camera {{save: name, ...}}): {CAMS}")
+    fail(f"the demo saves two cameras (camera {{name: name, ...}}): {CAMS}")
 insp = inspected(replay_file(DEMO, [INSPECT17], "inspect"))
 S, D = check_house(insp, "the demo", True)
 if not [o for o in openings_of(insp) if o.get('kind') == 'door' and o.get('style') == 'fixed']:

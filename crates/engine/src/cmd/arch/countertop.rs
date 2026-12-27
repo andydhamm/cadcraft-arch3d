@@ -101,7 +101,7 @@ fn reply(model: &ArchModel, id: ArchId) -> Value {
 
 fn run_detach(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "countertop.detach";
-    let cab = parse_label(cmd, "run", "cb", p.get("run"), "cabinet")?;
+    let cab = parse_label(cmd, "cabinet", "cb", p.get("cabinet"), "cabinet")?;
     let model = &s.doc()?.arch;
     let Some(c) = model.cabinets.iter().find(|c| c.id == cab) else {
         return Err(bad(cmd, format!("unknown cabinet `{}`", cabinet_label(cab))));
@@ -141,7 +141,7 @@ fn run_countertop(s: &mut Session, p: &Value) -> Result<Value> {
         None => 0,
     };
     let polygon = parse_polygon(cmd, p.get("polygon"))?;
-    let top = metres(cmd, p, "elevation")?.ok_or_else(|| bad(cmd, "`elevation` (the top above the floor, in metres) is required"))?;
+    let top = metres(cmd, p, "top")?.ok_or_else(|| bad(cmd, "`top` (its height above the floor, in metres) is required"))?;
     let thickness = metres(cmd, p, "thickness")?.ok_or_else(|| bad(cmd, "`thickness` (in metres) is required"))?;
     if model.countertops.len() >= MAX_COUNTERTOPS {
         return Err(bad(cmd, format!("a drawing holds at most {MAX_COUNTERTOPS} countertops")));
@@ -398,7 +398,7 @@ impl CounterM {
         let own = if run.thickness > 0.0 { run.thickness } else { DEFAULT_THICKNESS };
         let thickness = self.thickness.unwrap_or(own);
         let polygon: Vec<Value> = countertop::run_ring(run).iter().map(|p| json!([p.x, p.y])).collect();
-        json!({ "polygon": polygon, "elevation": run.top + thickness, "thickness": thickness, "level": run.level })
+        json!({ "polygon": polygon, "top": run.top + thickness, "thickness": thickness, "level": run.level })
     }
 
     /// Make the countertop and paint it: with the chosen material, else with the run's own counter
@@ -571,8 +571,7 @@ mod tests {
         let r = s.execute("countertop.edit", &json!({"id": "ct0", "edge": 2, "move": 0.3})).unwrap();
         assert!((r["area"].as_f64().unwrap() - (1.125 + 0.54)).abs() < 1e-9, "{r}");
         assert_eq!(undo_len(&s), n + 2);
-        let r =
-            s.execute("countertop", &json!({"polygon": [[5, 0], [6, 0], [6, 1], [5, 1], [5, 0]], "top": 0.914, "thickness": 0.03})).unwrap();
+        let r = s.execute("countertop", &json!({"polygon": [[5, 0], [6, 0], [6, 1], [5, 1], [5, 0]], "top": 0.914, "thickness": 0.03})).unwrap();
         assert_eq!(r["countertop"], "ct1");
         assert!((r["area"].as_f64().unwrap() - 1.0).abs() < 1e-9);
         assert_eq!(undo_len(&s), n + 3);
@@ -673,9 +672,8 @@ mod tests {
     fn countertop_from_scratch_claims_cabinets_under_it() {
         let mut s = island();
         assert_eq!(rows(&mut s).len(), 1);
-        let r = s
-            .execute("countertop", &json!({"polygon": [[1.0, 1.9], [4.0, 1.9], [4.0, 2.8], [1.0, 2.8]], "top": 0.914, "thickness": 0.038}))
-            .unwrap();
+        let r =
+            s.execute("countertop", &json!({"polygon": [[1.0, 1.9], [4.0, 1.9], [4.0, 2.8], [1.0, 2.8]], "top": 0.914, "thickness": 0.038})).unwrap();
         assert_eq!(r["cabinets"], json!(["cb0", "cb1"]));
         let rs = rows(&mut s);
         assert_eq!(rs.len(), 1, "the claimed cabinets lose their automatic counter: {rs:?}");
@@ -829,11 +827,8 @@ mod tests {
     fn countertop_tool_refuses_cabinet_with_custom_countertop() {
         let mut s = kitchen();
         // Create a custom countertop over the first two cabinets.
-        s.execute(
-            "countertop",
-            &json!({"polygon": [[12.0, 12.8], [13.8, 12.8], [13.8, 13.4], [12.0, 13.4]], "top": 0.914, "thickness": 0.038}),
-        )
-        .unwrap();
+        s.execute("countertop", &json!({"polygon": [[12.0, 12.8], [13.8, 12.8], [13.8, 13.4], [12.0, 13.4]], "top": 0.914, "thickness": 0.038}))
+            .unwrap();
         let before = s.doc().unwrap().clone();
         s.start("countertop").unwrap();
         click(&mut s, 12.0, 12.6);

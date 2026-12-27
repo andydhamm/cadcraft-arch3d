@@ -118,7 +118,7 @@ fn keep_openings(arch: &mut cadcraft_doc::ArchModel, old_walls: &[(ArchId, Vec2,
 /// following, in one undo step.
 fn run_move(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "arch.wall.move";
-    let wall_str = str_param(p, "wall").or_else(|| str_param(p, "id")).ok_or_else(|| bad(CMD, "`wall` (e.g. \"w1\") is required"))?;
+    let wall_str = str_param(p, "id").ok_or_else(|| bad(CMD, "`id` (e.g. \"w1\") is required"))?;
     let id: ArchId = wall_str.parse().map_err(|_| bad(CMD, format!("invalid wall id `{wall_str}`")))?;
     let distance = f64_req(CMD, p, "distance")?;
     if !on_move_step(distance) {
@@ -178,11 +178,11 @@ fn run_move(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// Run the `arch.wall.stretch` command from JSON parameters.
 fn run_stretch(s: &mut Session, p: &Value) -> Result<Value> {
-    // `wall` (or `id`) names the wall to stretch.
-    let wall_str = str_param(p, "wall").or_else(|| str_param(p, "id"));
+    // `id` names the wall to stretch.
+    let wall_str = str_param(p, "id");
     let wall_str = match wall_str {
         Some(s) => s,
-        None => return Err(bad("arch.wall.stretch", "`wall` (e.g. \"w1\") is required")),
+        None => return Err(bad("arch.wall.stretch", "`id` (e.g. \"w1\") is required")),
     };
     let id: ArchId = match wall_str.parse() {
         Ok(v) => v,
@@ -291,7 +291,7 @@ mod tests {
         let r = s.execute("arch.wall.stretch", &json!({"id": "w99", "end": "end", "to": [1.0, 1.0]}));
         assert!(matches!(r, Err(EngineError::BadParams { .. })), "unknown id should be BadParams: {:?}", r);
 
-        // Missing `wall` param.
+        // Missing `id`.
         let r = s.execute("arch.wall.stretch", &json!({"end": "end", "to": [1.0, 1.0]}));
         assert!(matches!(r, Err(EngineError::BadParams { .. })), "missing wall should be BadParams: {:?}", r);
 
@@ -701,17 +701,17 @@ mod tests {
         let undo_before = s.state().expect("state").undo.len();
         let cases = [
             json!({}),
-            json!({"wall": "w1"}),
+            json!({"id": "w1"}),
             json!({"distance": 1.0}),
-            json!({"wall": "w1", "distance": null}),
-            json!({"wall": "w1", "distance": "1"}),
-            json!({"wall": "w1", "distance": [1.0]}),
-            json!({"wall": "w1", "distance": 0.03}),
-            json!({"wall": "w99", "distance": 1.0}),
-            json!({"wall": "", "distance": 1.0}),
-            json!({"wall": 7, "distance": 1.0}),
-            json!({"wall": "w1", "distance": 1e300}),
-            json!({"wall": "w1", "distance": -1e308}),
+            json!({"id": "w1", "distance": null}),
+            json!({"id": "w1", "distance": "1"}),
+            json!({"id": "w1", "distance": [1.0]}),
+            json!({"id": "w1", "distance": 0.03}),
+            json!({"id": "w99", "distance": 1.0}),
+            json!({"id": "", "distance": 1.0}),
+            json!({"id": 7, "distance": 1.0}),
+            json!({"id": "w1", "distance": 1e300}),
+            json!({"id": "w1", "distance": -1e308}),
         ];
         for c in cases {
             let r = s.execute("arch.wall.move", &c);
@@ -721,13 +721,13 @@ mod tests {
         assert!((pt(&s, 1, true) - Vec2::ZERO).len() < 1e-9);
     }
 
-    /// The `id` parameter is an accepted alias for `wall` and must name the same wall.
+    /// The `id` parameter names the stretched wall.
     #[test]
     fn arch_wall_stretch_accepts_id_param() {
         let mut s = Session::new();
         s.execute("wall", &json!({"points": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]]})).expect("wall command");
 
-        // `id` (not `wall`) names the stretched wall.
+        // `id` names the stretched wall.
         let res = s.execute("arch.wall.stretch", &json!({"id": "w0", "end": "end", "to": [12.0, 0.0]}));
         assert!(matches!(res, Ok(_)), "id param should be accepted: {:?}", res);
 
@@ -883,7 +883,7 @@ mod tests {
         assert_eq!(s.state().expect("should have state").undo.len(), undo_before, "no new undo step for the refused stretch");
     }
 
-    /// A blank/empty `wall` id is refused (hostile input) and leaves both the model and
+    /// A blank/empty `id` is refused (hostile input) and leaves both the model and
     /// the undo history untouched.
     #[test]
     fn arch_wall_stretch_blank_wall_id_is_an_error() {

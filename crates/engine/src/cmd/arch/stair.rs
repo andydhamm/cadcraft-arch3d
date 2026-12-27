@@ -12,9 +12,9 @@
 //!   level is refused. They name the two levels the stair joins, in either
 //!   order: the pair is ordered by elevation and the stored `from_level` is
 //!   the lower, `to_level` the upper. Equal elevations (one level: a deck stair
-//!   to grade) need an explicit `rise` and cut no well. `start` is
+//!   to grade) need an explicit `totalRise` and cut no well. `start` is
 //!   the centre of the bottom nosing line on the lower level.
-//! - `rise`: optional, metres; when present must be finite and positive and is
+//! - `totalRise`: optional, metres; when present must be finite and positive and is
 //!   used as given. When absent it is derived as `upper.elevation -
 //!   lower.elevation`.
 //! - `shape`: optional, `straight|l|u` (case-insensitive, default `straight`). `l` climbs to a
@@ -22,15 +22,15 @@
 //!   flight. The landing is as deep as the stair is wide (or as one tread, when that is more) and
 //!   counts as one tread, so every riser stays the same height.
 //! - `turn`: optional with `l` and `u`, `left|right` (default `left`), seen walking up.
-//! - `split`: optional with `l` and `u`, how many risers come before the landing, or `half` (the
+//! - `risersToLanding`: optional with `l` and `u`, how many risers come before the landing, or `half` (the
 //!   default; the odd one goes to the first flight). Refused when it leaves a flight without a
 //!   tread: it is from 2 to the number of risers less 2.
 //! - `arc`: optional, makes the flight follow a circle tangent to `direction` at `start`:
 //!   `{"through": [x,y]}` (a point on the curve) or `{"radius": r}` (metres at the centre line,
-//!   positive turns left). Treads are sectors with `tread` measured on the centre line. Refused
+//!   positive turns left). Treads are sectors with `treadDepth` measured on the centre line. Refused
 //!   when the radius is not over half the width, the inner going is under `MIN_INNER_GOING`, the
 //!   flight would nearly close on itself, or `shape` is not straight.
-//! - `tread` / `maxRiser` / `minTread`: optional positive metres; default to
+//! - `treadDepth` / `maxRiserHeight` / `minTreadDepth`: optional positive metres; default to
 //!   `MIN_TREAD` / `MAX_RISER` / `MIN_TREAD`.
 //!
 //! A well is considered whenever the upper level is above the lower (never by
@@ -41,19 +41,19 @@
 //! `Open Below` room on the upper level ringed by a guard railing that follows
 //! the stair, and is cut as a hole into the upper room that contains it.
 //!
-//! - `openRisers` (bool), `stringers` (`two|centre|center|none`), `underside`
+//! - `openRisers` (bool), `stringers` (`two|center|none`), `undersideDepth`
 //!   (metres in `[MIN_UNDERSIDE, MAX_UNDERSIDE]`), `railLeft` / `railRight`
-//!   (`auto|on|off`), `planCut` (metres in `[0.3, 3.0]`): optional detail; wrong
+//!   (`auto|on|off`), `planCutHeight` (metres in `[0.3, 3.0]`): optional detail; wrong
 //!   types and out-of-range values are refused before anything is written.
 //!
 //! Returns `{"id":"s0","handle":"...","risers":n,"riserHeight":h,"run":r,
-//! "well":bool,"openRisers":..,"stringers":..,"underside":..,"railLeft":..,
-//! "railRight":..,"planCut":..,"railings":[labels]}`, and for `l` and `u` also `"shape"`, `"turn"`,
-//! `"split"` and `"landing"` (its height above the lower level).
+//! "well":bool,"openRisers":..,"stringers":..,"undersideDepth":..,"railLeft":..,
+//! "railRight":..,"planCutHeight":..,"railings":[labels]}`, and for `l` and `u` also `"shape"`, `"turn"`,
+//! `"risersToLanding"` and `"landing"` (its height above the lower level).
 //!
 //! `stair.edit` changes only the values given on an existing stair, as one undo step: the detail
-//! values; `shape`, `turn` and `split`; and the sizes `width`, `tread`, `risers` or `maxRiser`,
-//! `rise`, `start` and `direction`. `risers` sets the count outright, `maxRiser` or `rise` works it
+//! values; `shape`, `turn` and `risersToLanding`; and the sizes `width`, `treadDepth`, `risers` or `maxRiserHeight`,
+//! `totalRise`, `start` and `direction`. `risers` sets the count outright, `maxRiserHeight` or `totalRise` works it
 //! out again. A shape or a size remakes the well, its hole, its room and its guard, and the side
 //! railings. The levels the stair joins stay.
 
@@ -144,17 +144,17 @@ impl Detail {
             Some(Value::Bool(b)) => Some(*b),
             Some(_) => return Err(bad(cmd, "`openRisers` must be true or false")),
         };
-        let stringers = match name("stringers", "two, centre or none")? {
+        let stringers = match name("stringers", "two, center or none")? {
             None => None,
-            Some(t) => Some(Stringers::parse(&t).ok_or_else(|| bad(cmd, format!("`stringers` `{t}` must be two, centre or none")))?),
+            Some(t) => Some(Stringers::parse(&t).ok_or_else(|| bad(cmd, format!("`stringers` `{t}` must be two, center or none")))?),
         };
         Ok(Detail {
             open_risers,
             stringers,
-            underside: ranged("underside", MIN_UNDERSIDE, MAX_UNDERSIDE)?,
+            underside: ranged("undersideDepth", MIN_UNDERSIDE, MAX_UNDERSIDE)?,
             rail_left: rail("railLeft")?,
             rail_right: rail("railRight")?,
-            plan_cut: ranged("planCut", MIN_PLAN_CUT, MAX_PLAN_CUT)?,
+            plan_cut: ranged("planCutHeight", MIN_PLAN_CUT, MAX_PLAN_CUT)?,
         })
     }
 
@@ -207,12 +207,12 @@ impl ShapeEdit {
             None => None,
             Some(v) => Some(v.as_str().and_then(StairTurn::parse).ok_or_else(|| bad(cmd, "`turn` must be left or right"))?),
         };
-        let split = match present("split") {
+        let split = match present("risersToLanding") {
             None => None,
             Some(Value::String(t)) if t.trim().eq_ignore_ascii_case("half") => Some(None),
             Some(v) => {
                 let whole = v.as_f64().filter(|n| n.fract() == 0.0 && (0.0..=1e6).contains(n));
-                Some(Some(whole.ok_or_else(|| bad(cmd, "`split` must be a whole number of risers, or half"))? as usize))
+                Some(Some(whole.ok_or_else(|| bad(cmd, "`risersToLanding` must be a whole number of risers, or half"))? as usize))
             }
         };
         Ok(ShapeEdit { shape, turn, split })
@@ -225,7 +225,7 @@ impl ShapeEdit {
         *st = std::mem::take(st).with_shape(shape);
         if st.shape == StairShape::Straight {
             if self.turn.is_some() || self.split.is_some() {
-                return Err(bad(cmd, "`turn` and `split` are for a stair with a landing: give shape l or u"));
+                return Err(bad(cmd, "`turn` and `risersToLanding` are for a stair with a landing: give shape l or u"));
             }
             (st.turn, st.split) = (StairTurn::Left, None);
             check_run(cmd, st)?;
@@ -247,7 +247,7 @@ impl ShapeEdit {
             let most = st.risers - 2;
             if let Some(n) = st.split.filter(|n| !(2..=most).contains(n)) {
                 let flight = if n < 2 { "first" } else { "second" };
-                return Err(bad(cmd, format!("`split` {n} leaves the {flight} flight without a tread; give 2 to {most}")));
+                return Err(bad(cmd, format!("`risersToLanding` {n} leaves the {flight} flight without a tread; give 2 to {most}")));
             }
             check_run(cmd, st)?;
             StairParts::new(st, 0.0).ok_or_else(|| bad(cmd, "no stair can be built from these numbers"))?;
@@ -312,10 +312,10 @@ impl SizeEdit {
             start,
             direction: present("direction").map(|_| parse_direction(cmd, p)).transpose()?,
             width: parse_width(cmd, p)?,
-            tread: size_param(cmd, p, "tread", false)?,
+            tread: size_param(cmd, p, "treadDepth", false)?,
             risers,
-            max_riser: size_param(cmd, p, "maxRiser", false)?,
-            rise: size_param(cmd, p, "rise", false)?,
+            max_riser: size_param(cmd, p, "maxRiserHeight", false)?,
+            rise: size_param(cmd, p, "totalRise", false)?,
         };
         if edit.risers.is_some() && edit.max_riser.is_some() {
             return Err(bad(cmd, NOT_BOTH));
@@ -344,7 +344,7 @@ impl SizeEdit {
     }
 }
 
-const NOT_BOTH: &str = "give `risers` or `maxRiser`, not both";
+const NOT_BOTH: &str = "give `risers` or `maxRiserHeight`, not both";
 
 /// The number of risers `p` asks for.
 fn risers_param(cmd: &str, p: &Value) -> Result<Option<usize>> {
@@ -376,7 +376,7 @@ fn landing_json(st: &Stair, m: &mut serde_json::Map<String, Value>) {
     let Some(split) = risers_before_landing(st) else { return };
     m.insert("shape".into(), json!(if st.shape == StairShape::U { "u" } else { "l" }));
     m.insert("turn".into(), json!(st.turn.name()));
-    m.insert("split".into(), json!(split));
+    m.insert("risersToLanding".into(), json!(split));
     m.insert("landing".into(), json!(split as f64 * st.riser_height));
 }
 
@@ -394,10 +394,10 @@ fn detail_json(st: &Stair) -> serde_json::Map<String, Value> {
     let mut m = serde_json::Map::new();
     m.insert("openRisers".into(), json!(st.open_risers));
     m.insert("stringers".into(), json!(st.stringers.name()));
-    m.insert("underside".into(), json!(st.underside));
+    m.insert("undersideDepth".into(), json!(st.underside));
     m.insert("railLeft".into(), json!(st.rail_left.name()));
     m.insert("railRight".into(), json!(st.rail_right.name()));
-    m.insert("planCut".into(), json!(st.plan_cut));
+    m.insert("planCutHeight".into(), json!(st.plan_cut));
     m
 }
 
@@ -423,8 +423,8 @@ fn run_stair_edit(s: &mut Session, p: &Value) -> Result<Value> {
     if !detail.any() && !remade {
         return Err(bad(
             "stair.edit",
-            "nothing to change: give width, tread, risers, maxRiser, rise, start, direction, shape, turn, split, openRisers, \
-             stringers, underside, railLeft, railRight or planCut",
+            "nothing to change: give width, treadDepth, risers, maxRiserHeight, totalRise, start, direction, shape, turn, risersToLanding, \
+             openRisers, stringers, undersideDepth, railLeft, railRight or planCutHeight",
         ));
     }
     let d = s.doc_mut()?;
@@ -456,7 +456,7 @@ fn run_stair_edit(s: &mut Session, p: &Value) -> Result<Value> {
     landing_json(st, &mut m);
     if remade {
         m.insert("width".into(), json!(st.width));
-        m.insert("tread".into(), json!(st.tread_depth));
+        m.insert("treadDepth".into(), json!(st.tread_depth));
         m.insert("risers".into(), json!(st.risers));
         m.insert("riserHeight".into(), json!(st.riser_height));
         m.insert("run".into(), json!(st.run));
@@ -525,7 +525,7 @@ fn run_stair(s: &mut Session, p: &Value) -> Result<Value> {
     // The two levels are ordered by elevation, whichever way they were named:
     // the lower is `from_level`, the upper `to_level`. Non-finite elevations are
     // refused. Equal elevations (one level, e.g. a deck stair to grade) are a
-    // stair only with an explicit `rise` (a derived rise is then 0 and refused
+    // stair only with an explicit `totalRise` (a derived rise is then 0 and refused
     // below), and it climbs to no upper floor, so it cuts no well.
     if !(first.elevation.is_finite() && second.elevation.is_finite()) {
         return Err(bad("stair", "the two levels must have finite elevations"));
@@ -534,7 +534,7 @@ fn run_stair(s: &mut Session, p: &Value) -> Result<Value> {
         if second.elevation >= first.elevation { (from_i, to_i, first, second) } else { (to_i, from_i, second, first) };
 
     // --- rise: param if finite & positive, else derived (finite & positive) ---
-    let rise = match p.get("rise") {
+    let rise = match p.get("totalRise") {
         None | Some(Value::Null) => {
             let r = to_level.elevation - from_level.elevation;
             if r.is_finite() && r > 0.0 {
@@ -550,9 +550,9 @@ fn run_stair(s: &mut Session, p: &Value) -> Result<Value> {
     };
 
     // --- optional positive sizes; absent => default ---
-    let tread = size_param("stair", p, "tread", false)?;
-    let max_riser = size_param("stair", p, "maxRiser", false)?;
-    let min_tread = size_param("stair", p, "minTread", false)?;
+    let tread = size_param("stair", p, "treadDepth", false)?;
+    let max_riser = size_param("stair", p, "maxRiserHeight", false)?;
+    let min_tread = size_param("stair", p, "minTreadDepth", false)?;
 
     // --- plan; no write on failure ---
     let mut plan = plan_stair(rise, width, tread, max_riser.unwrap_or(MAX_RISER), min_tread.unwrap_or(MIN_TREAD))
@@ -729,7 +729,7 @@ impl StairM {
             m.insert("shape".into(), json!(if shape == StairShape::U { "u" } else { "l" }));
             m.insert("turn".into(), json!(self.turn.unwrap_or_default().name()));
             if let Some(n) = self.split {
-                m.insert("split".into(), json!(n));
+                m.insert("risersToLanding".into(), json!(n));
             }
         }
         s.execute("stair", &Value::Object(m)).map(|_| Step::Done)
@@ -1080,7 +1080,7 @@ mod tests {
         for (p, why) in [
             (json!({"risers": 5}), "give at least 14"),
             (json!({"risers": 14.5}), "whole number"),
-            (json!({"risers": 16, "maxRiser": 0.18}), "not both"),
+            (json!({"risers": 16, "maxRiserHeight": 0.18}), "not both"),
         ] {
             let mut call = json!({"start": [5, 0], "direction": 0});
             call.as_object_mut().unwrap().extend(p.as_object().unwrap().clone());
@@ -1096,7 +1096,7 @@ mod tests {
             let mut s = two_level_session();
             add_big_room(&mut s, 1);
             let r = s.execute("stair", &json!({"start": [0, 0], "direction": 0, "shape": shape, "turn": turn, "risersToLanding": 6})).unwrap();
-            assert_eq!((&r["shape"], &r["turn"], &r["split"]), (&json!(shape.to_lowercase()), &json!(turn), &json!(6)));
+            assert_eq!((&r["shape"], &r["turn"], &r["risersToLanding"]), (&json!(shape.to_lowercase()), &json!(turn), &json!(6)));
             assert_eq!((&r["risers"], &r["well"]), (&json!(16), &json!(true)));
             assert!((r["landing"].as_f64().unwrap() - 6.0 * 0.16875).abs() < 1e-9);
             // The landing is one of the 15 treads, so 14 are in the flights.
@@ -1128,18 +1128,18 @@ mod tests {
             p
         };
         for (extra, says) in [
-            (json!({"shape": "l", "split": 1}), "first flight without a tread; give 2 to 14"),
-            (json!({"shape": "u", "split": 0}), "first flight"),
-            (json!({"shape": "u", "split": 15}), "second flight without a tread"),
-            (json!({"shape": "u", "split": 1e300}), "whole number"),
-            (json!({"shape": "l", "split": 2.5}), "whole number"),
-            (json!({"shape": "l", "split": "most"}), "whole number"),
+            (json!({"shape": "l", "risersToLanding": 1}), "first flight without a tread; give 2 to 14"),
+            (json!({"shape": "u", "risersToLanding": 0}), "first flight"),
+            (json!({"shape": "u", "risersToLanding": 15}), "second flight without a tread"),
+            (json!({"shape": "u", "risersToLanding": 1e300}), "whole number"),
+            (json!({"shape": "l", "risersToLanding": 2.5}), "whole number"),
+            (json!({"shape": "l", "risersToLanding": "most"}), "whole number"),
             (json!({"shape": "l", "turn": "up"}), "left or right"),
             (json!({"turn": "left"}), "give shape l or u"),
-            (json!({"split": 8}), "give shape l or u"),
+            (json!({"risersToLanding": 8}), "give shape l or u"),
             // Two and three risers cannot turn.
-            (json!({"shape": "l", "rise": 0.3}), "at least 4 risers"),
-            (json!({"shape": "u", "rise": 0.5}), "this rise takes 3"),
+            (json!({"shape": "l", "totalRise": 0.3}), "at least 4 risers"),
+            (json!({"shape": "u", "totalRise": 0.5}), "this rise takes 3"),
             (json!({"shape": "l", "arc": {"radius": 3.0}}), "leave `shape` straight"),
         ] {
             let e = s.execute("stair", &with(extra.clone())).unwrap_err().to_string();
@@ -1147,7 +1147,7 @@ mod tests {
         }
         assert!(s.doc().unwrap().arch.stairs.is_empty());
         for split in [json!(2), json!(14), json!("half"), Value::Null] {
-            s.execute("stair", &with(json!({"shape": "l", "split": split}))).unwrap();
+            s.execute("stair", &with(json!({"shape": "l", "risersToLanding": split}))).unwrap();
         }
         assert_eq!(s.doc().unwrap().arch.stairs.iter().map(|x| x.split).collect::<Vec<_>>(), [Some(2), Some(14), None, None]);
     }
@@ -1162,8 +1162,8 @@ mod tests {
         for (edit, run) in [
             (json!({"shape": "l"}), 14.0),
             (json!({"turn": "right"}), 14.0),
-            (json!({"split": 5}), 14.0),
-            (json!({"shape": "u", "split": "half"}), 14.0),
+            (json!({"risersToLanding": 5}), 14.0),
+            (json!({"shape": "u", "risersToLanding": "half"}), 14.0),
             (json!({"shape": "straight"}), 15.0),
         ] {
             let mut p = edit.clone();
@@ -1196,11 +1196,11 @@ mod tests {
         let rise = first.stairs[0].rise;
         let edits = [
             json!({"width": 1.4}),
-            json!({"tread": 0.3}),
+            json!({"treadDepth": 0.3}),
             json!({"risers": 17}),
             json!({"start": [1, 1], "direction": 90}),
             json!({"shape": "l", "width": 0.9}),
-            json!({"maxRiser": 0.17}),
+            json!({"maxRiserHeight": 0.17}),
         ];
         let mut wells = vec![first.stairs[0].well.clone()];
         for edit in &edits {
@@ -1267,10 +1267,10 @@ mod tests {
             (json!({"id": "s1", "risers": 5}), "give at least"),
             (json!({"id": "s1", "risers": 16.5}), "whole number"),
             (json!({"id": "s1", "risers": 16, "maxRiserHeight": 0.2}), "not both"),
-            (json!({"id": "s1", "risers": 15}), "`split` 14"),
+            (json!({"id": "s1", "risers": 15}), "`risersToLanding` 14"),
             (json!({"id": "s1", "start": [1]}), "start"),
             (json!({"id": "s1", "direction": "north"}), "direction"),
-            (json!({"id": "s1", "totalRise": 0}), "rise"),
+            (json!({"id": "s1", "totalRise": 0}), "totalRise"),
         ] {
             let e = s.execute("stair.edit", &p).unwrap_err().to_string();
             assert!(e.contains(says), "{p}: {e}");
@@ -1608,16 +1608,16 @@ mod tests {
             .execute(
                 "stair",
                 &detail_stair(json!({
-                    "openRisers": true, "stringers": "Center", "underside": 0.4, "railLeft": "ON", "railRight": "off", "planCut": 1.5
+                    "openRisers": true, "stringers": "Center", "undersideDepth": 0.4, "railLeft": "ON", "railRight": "off", "planCutHeight": 1.5
                 })),
             )
             .unwrap();
         assert_eq!(r["openRisers"], json!(true));
-        assert_eq!(r["stringers"], json!("centre"));
-        assert_eq!(r["underside"], json!(0.4));
+        assert_eq!(r["stringers"], json!("center"));
+        assert_eq!(r["undersideDepth"], json!(0.4));
         assert_eq!(r["railLeft"], json!("on"));
         assert_eq!(r["railRight"], json!("off"));
-        assert_eq!(r["planCut"], json!(1.5));
+        assert_eq!(r["planCutHeight"], json!(1.5));
         assert!(r["railings"].is_array());
         let st = &s.doc().unwrap().arch.stairs[0];
         assert!(st.open_risers);
@@ -1636,14 +1636,14 @@ mod tests {
             json!({"openRisers": "yes"}),
             json!({"stringers": "three"}),
             json!({"stringers": 2}),
-            json!({"underside": 0.1}),
-            json!({"underside": 1.5}),
-            json!({"underside": "0.4"}),
+            json!({"undersideDepth": 0.1}),
+            json!({"undersideDepth": 1.5}),
+            json!({"undersideDepth": "0.4"}),
             json!({"railLeft": "maybe"}),
             json!({"railRight": true}),
-            json!({"planCut": 0.2}),
-            json!({"planCut": 3.5}),
-            json!({"planCut": 1e308}),
+            json!({"planCutHeight": 0.2}),
+            json!({"planCutHeight": 3.5}),
+            json!({"planCutHeight": 1e308}),
         ] {
             let mut s = two_level_session();
             assert!(s.execute("stair", &detail_stair(bad_params.clone())).is_err(), "{bad_params}");
@@ -1655,12 +1655,12 @@ mod tests {
     #[test]
     fn stair_edit_changes_only_given_fields_and_is_one_undo_step() {
         let mut s = two_level_session();
-        s.execute("stair", &detail_stair(json!({"openRisers": true, "stringers": "centre"}))).unwrap();
+        s.execute("stair", &detail_stair(json!({"openRisers": true, "stringers": "center"}))).unwrap();
         let r = s.execute("stair.edit", &json!({"id": "s0", "stringers": "none", "planCutHeight": 2.0})).unwrap();
         assert_eq!(r["stair"], json!("s0"));
         assert_eq!(r["stringers"], json!("none"));
         assert_eq!(r["openRisers"], json!(true));
-        assert_eq!(r["planCut"], json!(2.0));
+        assert_eq!(r["planCutHeight"], json!(2.0));
         assert!(r["railings"].is_array());
         let st = &s.doc().unwrap().arch.stairs[0];
         assert_eq!((st.stringers, st.open_risers, st.plan_cut), (Stringers::None, true, 2.0));
@@ -1885,16 +1885,16 @@ mod tests {
     #[test]
     fn stair_accepts_plan_cut_boundaries() {
         let mut s = two_level_session();
-        let r = s.execute("stair", &detail_stair(json!({ "planCut": 0.3 }))).unwrap();
-        assert_eq!(r["planCut"], json!(0.3));
+        let r = s.execute("stair", &detail_stair(json!({ "planCutHeight": 0.3 }))).unwrap();
+        assert_eq!(r["planCutHeight"], json!(0.3));
         let mut s2 = two_level_session();
-        let r2 = s2.execute("stair", &detail_stair(json!({ "planCut": 3.0 }))).unwrap();
-        assert_eq!(r2["planCut"], json!(3.0));
+        let r2 = s2.execute("stair", &detail_stair(json!({ "planCutHeight": 3.0 }))).unwrap();
+        assert_eq!(r2["planCutHeight"], json!(3.0));
         // Just outside the boundaries are refused.
         let mut s3 = two_level_session();
-        assert!(s3.execute("stair", &detail_stair(json!({ "planCut": 0.29 }))).is_err());
+        assert!(s3.execute("stair", &detail_stair(json!({ "planCutHeight": 0.29 }))).is_err());
         let mut s4 = two_level_session();
-        assert!(s4.execute("stair", &detail_stair(json!({ "planCut": 3.01 }))).is_err());
+        assert!(s4.execute("stair", &detail_stair(json!({ "planCutHeight": 3.01 }))).is_err());
     }
 
     #[test]

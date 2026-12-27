@@ -46,7 +46,7 @@ for k, v in (("closed", False), ("facing", "down")):
         fail(f"the strip's inspect row has {k} {v!r}: {s}")
 near(num(s.get('length'), 'length'), 2.0, 1e-9, "the strip's length")
 near(num(s.get('lumens'), 'lumens'), 1000.0, 1e-6, "the strip's lumens (500 lm/m x 2 m)")
-near(num(s.get('lumensPerMetre'), 'lumensPerMetre'), 500.0, 1e-9, "the strip's lumens per metre")
+near(num(s.get('lumensPerMeter'), 'lumensPerMeter'), 500.0, 1e-9, "the strip's lumens per metre")
 near(num(s.get('height'), 'height'), 2.4, 1e-9, "the strip's height")
 if [[round(num(c, 'path'), 9) for c in p] for p in s.get('path') or []] != [[1, 2], [3, 2]]:
     fail(f"the strip's path is [[1, 2], [3, 2]]: {s.get('path')}")

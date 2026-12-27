@@ -494,11 +494,7 @@ mod tests {
             s.execute("wall", cmd).unwrap();
         }
         s.execute("roomdetect", &json!({})).unwrap();
-        s.execute(
-            "roofauto",
-            &json!({"pitch": 6, "walls": [{"wall": "w1", "roof": "gable"}, {"wall": "w3", "roof": "gable"}]}),
-        )
-        .unwrap();
+        s.execute("roofauto", &json!({"pitch": 6, "walls": [{"wall": "w1", "roof": "gable"}, {"wall": "w3", "roof": "gable"}]})).unwrap();
 
         let nw_room = s
             .doc()

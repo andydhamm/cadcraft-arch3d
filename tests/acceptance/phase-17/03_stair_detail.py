@@ -3,7 +3,7 @@
 # 1..2): 15 treads 25 mm thick with a 25 mm nosing (tread 1 spans x 1.975..2.254, z 0.14375..0.16875), 16 risers 19 mm
 # thick behind the nosings, two stringers 38 mm thick on the sides whose band runs from 0.3 below the nosing line to
 # 0.05 above it (at x 2.6: z 0.284..0.634), the landing (part stair). Under the flight is air ((2.6,1.0,0.3) was solid).
-# openRisers removes every riser; stringers "centre" puts one 38 mm stringer under the middle (its top at the tread
+# openRisers removes every riser; stringers "center" puts one 38 mm stringer under the middle (its top at the tread
 # undersides) and lets the treads run full width; stringers "none" puts a 19 mm skirt only on a side against a wall.
 # A stub (the old one-piece solid) fails: no tread/riser/stringer parts, (2.6,1.0,0.3) solid, (2.1,1.9,0.16) solid.
 # needs: p17-observables, p17-commands, p17-scene-plumbing, p17-stair-flight

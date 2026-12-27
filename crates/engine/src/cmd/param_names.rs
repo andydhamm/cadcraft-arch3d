@@ -242,8 +242,8 @@ mod tests {
         let mut s = Session::new();
         s.execute("wall", &json!({"points": [[0, 0], [4, 0]]})).unwrap();
         let before = s.doc().unwrap().arch.levels.clone();
-        let e = s.execute("level.edit", &json!({"level": 0, "name": "Ground", "ceilingHeight": 2.8})).unwrap_err().to_string();
-        assert!(e.contains("`ceilingHeight` is not a parameter; did you mean `ceiling`?"), "{e}");
+        let e = s.execute("level.edit", &json!({"level": 0, "name": "Ground", "ceilingHeigth": 2.8})).unwrap_err().to_string();
+        assert!(e.contains("`ceilingHeigth` is not a parameter; did you mean `ceilingHeight`?"), "{e}");
         assert_eq!(s.doc().unwrap().arch.levels, before, "a refused command changes nothing");
         let r = s.execute("level.edit", &json!({"level": 0, "ceilingHeight": 2.6})).unwrap();
         assert!(r.get("warnings").is_none(), "{r}");

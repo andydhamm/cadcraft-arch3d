@@ -31,8 +31,8 @@ fn point(p: &Value, key: &str) -> Result<Option<Vec2>> {
 
 /// The corners under `area`, when it is given.
 fn area(p: &Value) -> Result<Option<Vec<Vec2>>> {
-    let Some(v) = p.get("area").filter(|v| !v.is_null()) else { return Ok(None) };
-    let wrong = || bad(CMD, format!("`area` must be 3 to {MAX_FRAME_AREA_POINTS} points [x, y]"));
+    let Some(v) = p.get("polygon").filter(|v| !v.is_null()) else { return Ok(None) };
+    let wrong = || bad(CMD, format!("`polygon` must be 3 to {MAX_FRAME_AREA_POINTS} points [x, y]"));
     let list = v.as_array().filter(|a| (3..=MAX_FRAME_AREA_POINTS).contains(&a.len())).ok_or_else(wrong)?;
     let point = |v: &Value| {
         let a = v.as_array().filter(|a| a.len() == 2)?;
@@ -40,7 +40,7 @@ fn area(p: &Value) -> Result<Option<Vec<Vec2>>> {
     };
     let ring = list.iter().map(point).collect::<Option<Vec<Vec2>>>().ok_or_else(wrong)?;
     if !cadcraft_arch::poly::is_simple(&ring) {
-        return Err(bad(CMD, "the border of `area` must not cross itself"));
+        return Err(bad(CMD, "the border of `polygon` must not cross itself"));
     }
     Ok(Some(ring))
 }
@@ -59,10 +59,10 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
         }
         Some(_) => return Err(bad(CMD, "`show` must be house, areas or none")),
     }
-    if let Some(at) = point(p, "remove")? {
+    if let Some(at) = point(p, "removeAt")? {
         // The last one put there is on top.
         let under = f.areas.iter().rposition(|a| cadcraft_geom::point_in_polygon(&a.ring, at));
-        f.areas.remove(under.ok_or_else(|| bad(CMD, "no area lies under `remove`"))?);
+        f.areas.remove(under.ok_or_else(|| bad(CMD, "no area lies under `removeAt`"))?);
     }
     if let Some(ring) = area(p)? {
         let level = given_level(CMD, "level", model, p)?;
@@ -77,7 +77,7 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
         ("studSpacing", &mut f.stud_spacing),
         ("joistSpacing", &mut f.joist_spacing),
         ("rafterSpacing", &mut f.rafter_spacing),
-        ("stock", &mut f.stock),
+        ("stockThickness", &mut f.stock),
         ("joistDepth", &mut f.joist_depth),
         ("rafterDepth", &mut f.rafter_depth),
     ];
@@ -110,7 +110,7 @@ fn row(model: &ArchModel) -> Value {
     json!({
         "show": if f.whole { "house" } else if f.areas.is_empty() { "none" } else { "areas" }, "areas": f.areas,
         "walls": f.walls, "floors": f.floors, "roofs": f.roofs, "studSpacing": f.stud_spacing, "joistSpacing": f.joist_spacing,
-        "rafterSpacing": f.rafter_spacing, "stock": f.stock, "joistDepth": f.joist_depth, "rafterDepth": f.rafter_depth,
+        "rafterSpacing": f.rafter_spacing, "stockThickness": f.stock, "joistDepth": f.joist_depth, "rafterDepth": f.rafter_depth,
         "material": f.material, "framedWalls": walls, "members": count,
     })
 }
@@ -168,12 +168,12 @@ impl Interactive for FrameM {
             Input::Keyword(k) if k.eq_ignore_ascii_case("House") => return Self::show(s, json!({ "show": "house" })),
             Input::Keyword(k) if k.eq_ignore_ascii_case("None") => return Self::show(s, json!({ "show": "none" })),
             Input::Keyword(k) if k.eq_ignore_ascii_case("Remove") => (self.remove, self.ring) = (true, Vec::new()),
-            Input::Point(p) if p.is_finite() && self.remove => return Self::show(s, json!({ "remove": [p.x, p.y] })),
+            Input::Point(p) if p.is_finite() && self.remove => return Self::show(s, json!({ "removeAt": [p.x, p.y] })),
             Input::Point(p) if p.is_finite() => self.ring.push(p),
             Input::Enter if self.ring.is_empty() => return Ok(Step::Done),
             Input::Enter => {
                 let area: Vec<Value> = self.ring.iter().map(|p| json!([p.x, p.y])).collect();
-                return Self::show(s, json!({ "area": area }));
+                return Self::show(s, json!({ "polygon": area }));
             }
             _ => {}
         }

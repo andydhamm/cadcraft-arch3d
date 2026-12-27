@@ -33,7 +33,7 @@ fn cast_params(cmd: &str, p: &Value, model: &ArchModel, w: &Wall) -> Result<Opti
     set(cmd, p, "boardWidth", &mut c.board)?;
     set(cmd, p, "panelWidth", &mut c.panel_width)?;
     set(cmd, p, "panelHeight", &mut c.panel_height)?;
-    set(cmd, p, "joint", &mut c.joint)?;
+    set(cmd, p, "jointWidth", &mut c.joint)?;
     set(cmd, p, "depth", &mut c.depth)?;
     set(cmd, p, "tieSpacing", &mut c.tie_spacing)?;
     set(cmd, p, "tieDiameter", &mut c.tie_diameter)?;
@@ -47,7 +47,7 @@ fn run_cast(s: &mut Session, p: &Value) -> Result<Value> {
     let model = &s.doc()?.arch;
     let takes = |w: &Wall| !w.divider && !w.is_curved() && !w.is_glass();
     let outside = || model.walls.iter().filter(|w| w.exterior && takes(w)).map(|w| w.id).collect();
-    let (ids, _) = targets(cmd, p, "walls", 'w', outside, |id| model.wall(id).is_some())?;
+    let (ids, _) = targets(cmd, p, "ids", 'w', outside, |id| model.wall(id).is_some())?;
     if ids.is_empty() {
         return Err(bad(cmd, "the drawing has no outside wall"));
     }
@@ -106,7 +106,7 @@ fn run_frame(s: &mut Session, p: &Value) -> Result<Value> {
     let model = &s.doc()?.arch;
     let takes = |o: &Opening| o.kind != OpeningKind::Niche;
     let windows = || model.openings.iter().filter(|o| o.kind == OpeningKind::Window).map(|o| o.id).collect();
-    let (ids, _) = targets(cmd, p, "openings", 'o', windows, |id| model.openings.iter().any(|o| o.id == id && takes(o)))?;
+    let (ids, _) = targets(cmd, p, "ids", 'o', windows, |id| model.openings.iter().any(|o| o.id == id && takes(o)))?;
     if ids.is_empty() {
         return Err(bad(cmd, "the drawing has no window"));
     }
@@ -136,7 +136,7 @@ fn canopy_of(cmd: &str, model: &ArchModel, p: &Value) -> Result<Beam> {
     let len = wall.start.dist(wall.end);
     let get = |key: &str, or: f64| Ok::<f64, crate::EngineError>(number(cmd, p, key)?.unwrap_or(or));
     let (offset, width) = (get("offset", len / 2.0)?, get("width", len)?);
-    let (projection, thickness, height) = (get("projection", 1.2)?, get("thickness", 0.2)?, get("height", 2.4)?);
+    let (projection, thickness, height) = (get("projection", 1.2)?, get("thickness", 0.2)?, get("bottom", 2.4)?);
     if !(width > 0.0 && offset - width / 2.0 >= -1e-6 && offset + width / 2.0 <= len + 1e-6) {
         return Err(bad(cmd, format!("the canopy must lie within {}, which is {len:.3} m long", wall_label(wall.id))));
     }

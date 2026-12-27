@@ -62,9 +62,9 @@ fn parse_side(raw: &Value, cmd: &str) -> Result<WallSide> {
 }
 
 fn parse_point(raw: &Value, cmd: &str) -> Result<Vec2> {
-    let arr = raw.as_array().filter(|v| v.len() == 2).ok_or_else(|| bad(cmd, "`point` must be an `[x, y]` array"))?;
-    let x = arr[0].as_f64().filter(|v| v.is_finite()).ok_or_else(|| bad(cmd, "`point[0]` must be a finite number"))?;
-    let y = arr[1].as_f64().filter(|v| v.is_finite()).ok_or_else(|| bad(cmd, "`point[1]` must be a finite number"))?;
+    let arr = raw.as_array().filter(|v| v.len() == 2).ok_or_else(|| bad(cmd, "`at` must be an `[x, y]` array"))?;
+    let x = arr[0].as_f64().filter(|v| v.is_finite()).ok_or_else(|| bad(cmd, "`at[0]` must be a finite number"))?;
+    let y = arr[1].as_f64().filter(|v| v.is_finite()).ok_or_else(|| bad(cmd, "`at[1]` must be a finite number"))?;
     Ok(Vec2::new(x, y))
 }
 
@@ -197,7 +197,7 @@ fn run_device(s: &mut Session, cmd: &str, kind_allowed: &[ElectricalKind], allow
     let mut off = None;
     if let Some(value) = params.get("offset") {
         off = Some(parse_offset(value, cmd)?);
-    } else if let Some(value) = params.get("point") {
+    } else if let Some(value) = params.get("at") {
         let point = parse_point(value, cmd)?;
         let wall = d.arch.wall(wall).ok_or_else(|| bad(cmd, format!("wall `{}` does not exist", wall_label(wall))))?;
         let dir = (wall.end - wall.start).normalized();
@@ -208,7 +208,7 @@ fn run_device(s: &mut Session, cmd: &str, kind_allowed: &[ElectricalKind], allow
         let projected = delta.dot(dir);
         off = Some(projected);
     }
-    let offset = off.ok_or_else(|| bad(cmd, "either `offset` or `point` is required"))?;
+    let offset = off.ok_or_else(|| bad(cmd, "either `offset` or `at` is required"))?;
     if !allow_counter && params.get("counter").is_some() {
         return Err(bad(cmd, "`counter` is only valid for outlets"));
     }

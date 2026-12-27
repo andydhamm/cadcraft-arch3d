@@ -350,26 +350,26 @@ fn parse_samples(v: Option<&Value>) -> Result<Vec<[f64; 3]>, EngineError> {
         None => Ok(Vec::new()),
         Some(Value::Array(arr)) => {
             if arr.len() > 64 {
-                return Err(bad("render", "`samples` must have at most 64 points"));
+                return Err(bad("render", "`samplePoints` must have at most 64 points"));
             }
             let mut out = Vec::with_capacity(arr.len());
             for (i, p) in arr.iter().enumerate() {
-                let inner = p.as_array().ok_or_else(|| bad("render", format!("`samples[{}]` must be [x,y,z]", i)))?;
+                let inner = p.as_array().ok_or_else(|| bad("render", format!("`samplePoints[{}]` must be [x,y,z]", i)))?;
                 if inner.len() != 3 {
-                    return Err(bad("render", format!("`samples[{}]` must be [x,y,z]", i)));
+                    return Err(bad("render", format!("`samplePoints[{}]` must be [x,y,z]", i)));
                 }
                 let f = |idx: usize| -> Result<f64, EngineError> {
                     inner
                         .get(idx)
                         .and_then(Value::as_f64)
                         .filter(|x| x.is_finite())
-                        .ok_or_else(|| bad("render", format!("`samples[{}][{}]` must be a finite number", i, idx)))
+                        .ok_or_else(|| bad("render", format!("`samplePoints[{}][{}]` must be a finite number", i, idx)))
                 };
                 out.push([f(0)?, f(1)?, f(2)?]);
             }
             Ok(out)
         }
-        _ => Err(bad("render", "`samples` must be an array of [x,y,z] points")),
+        _ => Err(bad("render", "`samplePoints` must be an array of [x,y,z] points")),
     }
 }
 
@@ -478,22 +478,17 @@ fn parse_path_params(v: &Value) -> Result<PathParams, EngineError> {
         }
     };
 
-    let exposure = match v.get("exposure") {
-        None => None,
-        Some(val) => match val {
-            // "auto" and {ev100} belong to the look (apply_look_params checks them).
-            Value::String(s) if s == "auto" => None,
-            Value::Object(_) => None,
-            Value::Number(n) => {
-                let x = n
-                    .as_f64()
-                    .filter(|v| v.is_finite() && *v > 0.0 && *v <= 1000.0)
-                    .ok_or_else(|| bad("render", "`exposure` must be \"auto\" or a positive number"))?;
-                Some(x)
-            }
-            _ => return Err(bad("render", "`exposure` must be \"auto\" or a positive number")),
-        },
-    };
+    if v.get("exposure").is_some_and(Value::is_number) {
+        return Err(bad("render", "`exposure` is \"auto\" or {ev100}: the factor is `exposureFactor` now"));
+    }
+    let exposure = v
+        .get("exposureFactor")
+        .filter(|f| !f.is_null())
+        .map(|f| {
+            let x = f.as_f64().filter(|v| v.is_finite() && *v > 0.0 && *v <= 1000.0);
+            x.ok_or_else(|| bad("render", format!("`exposureFactor` must be above 0 and at most 1000, not {f}")))
+        })
+        .transpose()?;
 
     let furnace = match v.get("furnace") {
         None => None,
@@ -648,8 +643,8 @@ pub(crate) fn build_request<'a>(doc: &'a Drawing, params: &Value) -> Result<Rend
     let mut style = parse_style(params.get("style"))?;
     let ground = params.get("ground").and_then(Value::as_bool).unwrap_or(false);
     let budget = parse_budget(params.get("budget"))?;
-    let samples = parse_samples(params.get("samples"))?;
-    let out = params.get("out").and_then(Value::as_str).map(PathBuf::from);
+    let samples = parse_samples(params.get("samplePoints"))?;
+    let out = params.get("path").and_then(Value::as_str).map(PathBuf::from);
     let mut path = parse_path_params(params)?;
 
     let mut look = effective_look(&doc.arch, saved);
@@ -807,12 +802,12 @@ mod tests {
         assert_eq!(empty.exposure, None);
         let auto = parse_path_params(&json!({"exposure": "auto"})).unwrap();
         assert_eq!(auto.exposure, None);
-        let fixed = parse_path_params(&json!({"exposure": 0.5})).unwrap();
+        let fixed = parse_path_params(&json!({"exposureFactor": 0.5})).unwrap();
         assert_eq!(fixed.exposure, Some(0.5));
         // 2 is 2.0: most callers write it without the point.
-        assert_eq!(parse_path_params(&json!({"exposure": 2})).unwrap().exposure, Some(2.0));
-        let err = parse_path_params(&json!({"exposure": 0.0})).unwrap_err().to_string();
-        assert!(err.contains("`exposure` must be \"auto\" or a positive number"), "{err}");
+        assert_eq!(parse_path_params(&json!({"exposureFactor": 2})).unwrap().exposure, Some(2.0));
+        let err = parse_path_params(&json!({"exposureFactor": 0.0})).unwrap_err().to_string();
+        assert!(err.contains("`exposureFactor` must be above 0"), "{err}");
     }
 
     #[test]
@@ -1131,11 +1126,11 @@ mod tests {
         assert_eq!(describe_look(&r.look)["exposure"], json!({"ev100": 3.0}));
         assert!(build_request(&d, &json!({"exposure": {"ev100": 99}})).is_err());
         // A bare number keeps its phase-12 meaning: the look stays automatic.
-        let r = build_request(&d, &json!({"exposure": 0.5})).unwrap();
+        let r = build_request(&d, &json!({"exposureFactor": 0.5})).unwrap();
         assert_eq!(r.path.exposure, Some(0.5));
         assert_eq!(describe_look(&r.look)["exposure"], json!("auto"));
-        let err = build_request(&d, &json!({"exposure": 0.0})).unwrap_err().to_string();
-        assert!(err.contains("`exposure` must be \"auto\" or a positive number"), "{err}");
+        let err = build_request(&d, &json!({"exposureFactor": 0.0})).unwrap_err().to_string();
+        assert!(err.contains("`exposureFactor` must be above 0"), "{err}");
     }
 
     #[test]
@@ -1314,7 +1309,7 @@ mod tests {
     #[test]
     fn build_request_reads_out_and_ground() {
         let d = Drawing::new_metric();
-        let r = build_request(&d, &json!({"out": "/tmp/test.png", "ground": true})).unwrap();
+        let r = build_request(&d, &json!({"path": "/tmp/test.png", "ground": true})).unwrap();
         assert_eq!(r.out.as_ref().map(|p| p.to_str().unwrap()), Some("/tmp/test.png"));
         assert!(r.ground);
         // Defaults when absent

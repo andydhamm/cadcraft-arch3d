@@ -187,7 +187,7 @@ fn parse_tray_id(cmd: &str, p: &Value, key: &str) -> Result<ArchId> {
 }
 
 fn parse_sides(cmd: &str, p: &Value) -> Result<TraySides> {
-    match p.get("sides") {
+    match p.get("sideAngle") {
         None | Some(Value::Null) => Ok(TraySides::Vertical),
         Some(v) => match v {
             Value::String(s) if s.trim().eq_ignore_ascii_case("vertical") => Ok(TraySides::Vertical),
@@ -195,7 +195,7 @@ fn parse_sides(cmd: &str, p: &Value) -> Result<TraySides> {
                 .as_f64()
                 .filter(|deg| deg.is_finite())
                 .map(TraySides::Pitched)
-                .ok_or_else(|| bad(cmd, "`sides` must be \"vertical\" or a finite angle in degrees")),
+                .ok_or_else(|| bad(cmd, "`sideAngle` must be \"vertical\" or a finite angle in degrees")),
         },
     }
 }
@@ -433,7 +433,7 @@ fn run_tray_edit(s: &mut Session, p: &Value) -> Result<Value> {
     if p.get("depth").filter(|v| !v.is_null()).is_some() {
         edited.depth = parse_f64(cmd, p, "depth")?;
     }
-    if p.get("sides").filter(|v| !v.is_null()).is_some() {
+    if p.get("sideAngle").filter(|v| !v.is_null()).is_some() {
         edited.sides = parse_sides(cmd, p)?;
     }
     if let Some(v) = p.get("polygon").filter(|v| !v.is_null()) {
@@ -502,11 +502,7 @@ mod tests {
         s.execute("wall", &json!({"points": [[0.0, 3.0], [10.0, 3.0]], "thickness": 0.1, "height": 2.4, "type": "interior"})).unwrap();
         s.execute("wall", &json!({"points": [[6.0, 3.0], [6.0, 8.0]], "thickness": 0.1, "height": 2.4, "type": "interior"})).unwrap();
         s.execute("roomdetect", &json!({})).unwrap();
-        s.execute(
-            "roofauto",
-            &json!({"pitch": 6, "walls": [{"wall": "w1", "roof": "gable"}, {"wall": "w3", "roof": "gable"}]}),
-        )
-        .unwrap();
+        s.execute("roofauto", &json!({"pitch": 6, "walls": [{"wall": "w1", "roof": "gable"}, {"wall": "w3", "roof": "gable"}]})).unwrap();
     }
 
     fn nw_room_id(s: &mut Session) -> String {

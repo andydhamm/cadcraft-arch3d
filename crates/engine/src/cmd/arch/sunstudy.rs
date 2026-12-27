@@ -132,7 +132,7 @@ fn run(session: &mut Session, params: &Value) -> Result<Value, EngineError> {
     let from = params.get("from").and_then(|v| v.as_str()).unwrap_or("08:00");
     let to = params.get("to").and_then(|v| v.as_str()).unwrap_or("18:00");
     let step = params.get("step").and_then(|v| v.as_str()).unwrap_or("1h");
-    let out = params.get("out").and_then(|v| v.as_str()).ok_or_else(|| bad("sunstudy", "out (dir/prefix) required"))?;
+    let out = params.get("path").and_then(|v| v.as_str()).ok_or_else(|| bad("sunstudy", "`path` (dir/prefix) required"))?;
 
     let times = study_times(from, to, step).map_err(|e| bad("sunstudy", e))?;
 

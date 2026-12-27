@@ -9,7 +9,7 @@
 #
 # What the checks drive (lengths in metres, angles in degrees; ids as the replies and arch.inspect give them, never
 # hard-coded; every command below is one undo step and is refused, changing nothing, on a bad value):
-#   room {"id", "type"}: a type change clears the room's explicit floor finish; a room's floor, wall faces and ceiling
+#   room.edit {"id", "type"}: a type change clears the room's explicit floor finish; a room's floor, wall faces and ceiling
 #        take its type's template finishes unpainted (floor: garage/porch concrete; kitchen/bath/laundry/utility/entry
 #        tile; bedroom/closet/family/openBelow carpet; living/dining/other/deck wood; walls drywall; ceilings plaster).
 #        arch.inspect rooms rows gain "typeFinishes": {"floor", "wall", "ceiling"} (finish:<name> keys).
@@ -17,7 +17,7 @@
 #        molding:chair-rail, molding:casing (category "Cabinet parts", kind "molding", size [w, 1.0, h]).
 #   library.add {"objects": [handle of a closed LWPOLYLINE], "name", "kind": "molding"} -> {"item": "user:<slug>"}.
 #   library {"for": "room/r0/molding" | "cabinet/cb0/crown" | "cabinet/cb0/lightRail" | "moldingLine/ml0"}.
-#   room.moldings {"id": "r0" | ["r0", ...] | "all", "moldings": [{"kind": "base"|"crown"|"chair", "profile"?: item,
+#   room.moldings {"ids": "r0" | ["r0", ...] | "all", "moldings": [{"kind": "base"|"crown"|"chair", "profile"?: item,
 #        "size"?: [w, h], "offset"?: m}, ...]} -> {"rooms": [...], "moldings": n}; an empty list clears.
 #   moldingline {"points": [[x, y], ...], "closed"?: false, "elevation": m (the profile's bottom above the level floor),
 #        "profile"?: item (default molding:chair-rail), "size"?, "inset"?: 0 (left of travel), "flip"?: false (profile to
@@ -36,14 +36,14 @@
 #   countertop.edit {"id", "edge": i, "move": d | "sagitta": s | "radius": R (+ "inward"?) | "profile":
 #        "square"|"eased"|"bevel"|"bullnose" | "waterfall": bool} | {"id", "top"?, "thickness"?} | {"id", "vertex": i,
 #        "to": [x, y]} -> {"countertop", "area"}; countertop.delete {"id"} -> {"deleted"}.
-#   backsplash {"counter": "cb0"|"ct0"} | {"wall": "w0", "level"?} + {"height"?: 0.45, "top"?: "ceiling", "material"?}
-#        -> {"backsplash": "bs0", "handle", "segments": n}; backsplash.edit {"id", "height"?, "top"?: "ceiling"|"auto",
+#   backsplash {"counter": "cb0"|"ct0"} | {"wall": "w0", "level"?} + {"height"?: 0.45, "toCeiling"?: bool, "material"?}
+#        -> {"backsplash": "bs0", "handle", "segments": n}; backsplash.edit {"id", "height"?, "toCeiling"?: bool,
 #        "material"?: key|null}; backsplash.delete {"id"}.
 #   wall {..., "type": "glass"} (0.01 thick, 2.0 high unless given); wall.split {"id", "height": m|null, "lower"?: type,
 #        "upper"?: type (default "Glass"), "lowerThickness"?, "upperThickness"?} -> {"wall", "split": {"height", "upper",
 #        "upperThickness"}|null, "thickness"}.
 #   door {..., "style": "shower"} (glass walls only; 0.7 x 1.9 frameless, swings both ways).
-#   niche {"wall", "offset"|"point", "width"?: 0.6, "height"?: 0.9, "sill"?: 1.0, "depth"?: 0.1, "face"?: "left"|"right",
+#   niche {"wall", "offset"|"at", "width"?: 0.6, "height"?: 0.9, "sill"?: 1.0, "depth"?: 0.1, "side"?: "left"|"right",
 #        "material"?, "level"?} -> as door: {"openings": [{"id", ...}], "revision"}; refused unless the wall is at least
 #        0.012 thicker than depth.
 #   arch.inspect keys: {"moldings": true} -> "moldings": [{"room", "index", "kind", "profile", "size", "offset", "z",

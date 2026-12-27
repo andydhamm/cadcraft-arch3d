@@ -4,7 +4,7 @@
 set -uo pipefail
 W='wall {"points":[[0,0],[10,0],[10,8],[0,8],[0,0]],"thickness":0.2,"height":2.4,"exterior":true}'
 out=$(cargo run -q -p cadcraft-cli -- run --metric \
-  --cmd 'roofauto {}' --cmd 'roofauto {"pitchRise":0,"pitchRun":0}' \
+  --cmd 'roofauto {}' --cmd 'roofauto {"pitch":-6}' \
   --cmd 'roofauto {"pitch":1e308}' --cmd 'roofauto {"overhang":-5}' \
   --cmd 'roofauto {"overhang":1e308}' --cmd 'roofauto {"walls":[{"wall":"w999","roof":"gable"}]}' \
   --cmd 'roofauto {"walls":[{"wall":"w0","roof":"bogus"}]}' \

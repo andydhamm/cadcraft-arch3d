@@ -1,7 +1,7 @@
 //! The `railing` command: create a railing along a polyline path.
 //!
 //! JSON parameters:
-//! - `path`: required, `[[x, y], ...]` — 2 to 512 finite points.
+//! - `points`: required, `[[x, y], ...]` — 2 to 512 finite points.
 //! - `level`: optional, a level's name or its numeric index; absent means index 0.
 //!   Unknown names/indices are refused (never a silent default).
 //! - `height`: optional, metres; must pass the guard-band check
@@ -72,18 +72,18 @@ fn run_railing(s: &mut Session, p: &Value) -> Result<Value> {
     let d = s.doc_mut()?;
     let arch = &d.arch;
 
-    let pts = points_param(p, "path").ok_or_else(|| bad("railing", "`path` [[x,y],...] (2 to 512 points) is required"))?;
+    let pts = points_param(p, "points").ok_or_else(|| bad("railing", "`points` [[x,y],...] (2 to 512 points) is required"))?;
     if pts.len() < 2 || pts.len() > MAX_POINTS {
-        return Err(bad("railing", format!("`path` must have 2 to {} points, got {}", MAX_POINTS, pts.len())));
+        return Err(bad("railing", format!("`points` must have 2 to {} points, got {}", MAX_POINTS, pts.len())));
     }
     for pt in &pts {
         if !pt.is_finite() {
-            return Err(bad("railing", "non-finite coordinate in `path`"));
+            return Err(bad("railing", "non-finite coordinate in `points`"));
         }
     }
     for i in 1..pts.len() {
         if pts[i].near(pts[i - 1], 1e-9) {
-            return Err(bad("railing", "consecutive points in `path` are coincident"));
+            return Err(bad("railing", "consecutive points in `points` are coincident"));
         }
     }
 
@@ -355,7 +355,7 @@ impl RailingM {
     /// fields the interactive form set (path) are emitted.
     fn build_params(&self) -> Value {
         let points: Vec<Value> = self.pts.iter().map(|p| json!([p.x, p.y])).collect();
-        json!({ "path": points })
+        json!({ "points": points })
     }
 }
 

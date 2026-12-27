@@ -422,7 +422,7 @@ impl WallM {
     }
 }
 
-/// Parse an optional retaining-wall length (`freeboard` / `footing`): finite,
+/// Parse an optional retaining-wall length (`freeboard` / `footingDepth`): finite,
 /// 0..=5 m, and only allowed on a retaining wall.
 fn retaining_length(p: &Value, key: &str, retaining: bool) -> Result<Option<f64>> {
     let Some(v) = p.get(key) else { return Ok(None) };
@@ -507,7 +507,7 @@ fn run_wall(s: &mut Session, p: &Value) -> Result<Value> {
     let has_exterior_param = p.as_object().is_some_and(|o| o.contains_key("exterior"));
     let retaining = bool_or(p, "retaining", false);
     let freeboard = retaining_length(p, "freeboard", retaining)?;
-    let footing = retaining_length(p, "footing", retaining)?;
+    let footing = retaining_length(p, "footingDepth", retaining)?;
 
     // A fresh drawing has no level yet: create level 0 only when one was named.
     if p.get("level").is_some_and(|v| !v.is_null()) && s.doc().is_ok_and(|d| d.arch.levels.is_empty()) {

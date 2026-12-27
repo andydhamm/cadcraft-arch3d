@@ -9,7 +9,7 @@
 #                                                  kelvin, cone, falloff, candela, on}]}
 #   illuminance {point, normal?} -> {"lux", "lights", "direct": true, "contributions": [{id, lux}]}
 #   build3d {probe?} -> {..., "lights", "fixtures", "shadowMapsBuilt", "finalRenders", "probe": [{id, part, level} | null]}
-#   render {out?, size?, camera?, final?, sun?: false | {date, time} | "default", style?, ground?, budget?, samples?}
+#   render {path?, size?, camera?, final?, sun?: false | {date, time} | "default", style?, ground?, budget?, samplePoints?}
 #     -> {"ok", "out", "size", "final", "lights", "drawnLights", "shadowedLights", "shadowMapsBuilt", "finalRenders",
 #         "frameShadowMaps", "samples": [{point, pixel, rgb, visible}], "device"}
 #   sunstudy {date, from, to, step, out, size?, camera?, final?, ground?} -> {"date", "stills": [{time, azimuth, elevation, file, belowHorizon}], "count"}

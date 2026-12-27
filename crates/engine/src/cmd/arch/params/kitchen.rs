@@ -100,18 +100,18 @@ pub(super) const TABLES: &[Table] = &[
         ]],
         "",
     ),
-    table("cabinet.fill", &[&[must("run", "\"cb0\"", "a cabinet of the run")]], ""),
+    table("cabinet.fill", &[&[must("id", "\"cb0\"", "a cabinet of the run")]], ""),
     table(
         "countertop",
         &[&[
             must("polygon", "[[x,y], ...]", ""),
-            must("elevation", "m", "the top above the level floor"),
+            must("top", "m", "the top above the level floor"),
             must("thickness", "m", ""),
             may("level", "name|index", ""),
         ]],
         "",
     ),
-    table("countertop.detach", &[&[must("run", "\"cb3\"", "any cabinet of the automatic counter")]], ""),
+    table("countertop.detach", &[&[must("cabinet", "\"cb3\"", "any cabinet of the automatic counter")]], ""),
     table(
         "countertop.edit",
         &[&[
@@ -134,23 +134,18 @@ pub(super) const TABLES: &[Table] = &[
     table(
         "backsplash",
         &[&[
-            may("run", "\"cb0\"|\"ct0\"", "above this counter"),
+            may("counter", "\"cb0\"|\"ct0\"", "above this counter"),
             may("wall", "\"w0\"", "the whole wall"),
             may("level", "name|index", ""),
             may("height", "m", ""),
-            may("top", "ceiling", "runs up to the ceiling"),
+            may("toCeiling", "bool", "runs up to the ceiling"),
             may("material", "key", ""),
         ]],
         "",
     ),
     table(
         "backsplash.edit",
-        &[&[
-            must("id", "\"bs0\"", ""),
-            may("height", "m", ""),
-            may("top", "\"ceiling\"|\"auto\"", "runs up to the ceiling"),
-            may("material", "key|null", ""),
-        ]],
+        &[&[must("id", "\"bs0\"", ""), may("height", "m", ""), may("toCeiling", "bool", "runs up to the ceiling"), may("material", "key|null", "")]],
         "",
     ),
     table("backsplash.delete", &[&[must("id", "\"bs0\"", "")]], ""),

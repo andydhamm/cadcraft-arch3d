@@ -2,7 +2,7 @@
 
 use super::{Param, Table, may, must, table};
 
-const EXPOSURE: &[Param] = &[may("ev100", "-10..24", ""), may("mode", "auto|manual", "")];
+const EXPOSURE: &[Param] = &[must("ev100", "-10..24", "")];
 
 const SUN: &[Param] = &[
     may("on", "bool", ""),
@@ -86,13 +86,10 @@ pub(super) const TABLES: &[Table] = &[
         "camera",
         &[
             &[
-                may("save", "name", "name of the camera to make"),
+                must("name", "text", "name of the camera to make"),
                 may("kind", "orbit|full|overview", ""),
                 may("level", "name|index", "overview: the level shown"),
                 may("lowerLevels", "bool", "also show the levels below"),
-                may("list", "true", ""),
-                may("use", "name", "name to make active"),
-                may("delete", "name", "what to delete"),
             ],
             LOOK,
             FOCUS_PICK,
@@ -101,19 +98,22 @@ pub(super) const TABLES: &[Table] = &[
         ],
         "",
     ),
+    table("camera.use", &[&[must("name", "camera", "the one to make active")]], ""),
+    table("camera.delete", &[&[must("name", "camera", "")]], ""),
+    table("camera.list", &[], ""),
     table("camera.reset", &[&[may("name", "camera", "default: the active one")]], ""),
     table(
         "camera.orbit",
         &[&[
             may("name", "camera", "default: the active one"),
-            may("azimuth", "degrees", "to turn by"),
-            may("elevation", "degrees", "to turn by, within ±89"),
-            may("distance", "factor > 0", "distance times this"),
+            may("azimuthBy", "degrees", "to turn by"),
+            may("elevationBy", "degrees", "to turn by, within ±89"),
+            may("distanceFactor", "factor > 0", "distance times this"),
         ]],
         "",
     ),
     table(
-        "camera.update",
+        "camera.edit",
         &[
             &[
                 may("name", "camera", "default: the active one"),
@@ -143,7 +143,7 @@ pub(super) const TABLES: &[Table] = &[
         "render",
         &[
             &[
-                may("out", "path", "file to write"),
+                may("path", "path", "file to write"),
                 may("size", "[w,h]", "size of the picture"),
                 may("camera", "name", "").of(&[CAMERA, VIEWPOINT]),
                 may("final", "bool|\"raster\"|\"path\"", "final quality"),
@@ -151,7 +151,7 @@ pub(super) const TABLES: &[Table] = &[
                 may("inks", "[dark, paper]", "two #rrggbb, style duotone"),
                 may("ground", "bool", "with ground"),
                 may("budget", "whole number", "tile budget"),
-                may("samples", "[[x,y,z], ...]", "points whose light is reported"),
+                may("samplePoints", "[[x,y,z], ...]", "points whose light is reported"),
                 may("spp", "1..65536", "samples per pixel"),
                 may("bounces", "0..32", "light bounces"),
                 may("seed", "0..4294967295", "random seed"),
@@ -181,7 +181,7 @@ pub(super) const TABLES: &[Table] = &[
                         may("segments", "n", "segments of the sphere"),
                         may("material", "", "").of(&[&[
                             may("color", "[r,g,b]", ""),
-                            may("metallic", "0..1", ""),
+                            may("metalness", "0..1", ""),
                             may("roughness", "0..1", ""),
                             may("emission", "factor", "own light"),
                             may("clearcoat", "0..1", ""),
@@ -206,6 +206,7 @@ pub(super) const TABLES: &[Table] = &[
                     ]]),
                 ]]),
             ],
+            &[may("exposureFactor", "factor > 0", "brighter or darker, on top of the fixed exposure")],
             LOOK,
             SUN_ONCE,
             FOCUS_PICK,
@@ -216,7 +217,7 @@ pub(super) const TABLES: &[Table] = &[
         "render.ladder",
         &[&[
             must("camera", "name", ""),
-            must("out", "folder", "where the eight pictures go"),
+            must("path", "folder", "where the eight pictures go"),
             may("size", "[w,h]", "size of the picture"),
             may("spp", "n", "samples per pixel"),
             may("seed", "whole number", "random seed"),
@@ -255,14 +256,14 @@ pub(super) const TABLES: &[Table] = &[
         "backdrop",
         &[&[
             may("kind", "colour|gradient|image|hdri|sky|none", ""),
-            may("colour", "#rrggbb", ""),
-            may("top", "#rrggbb", "upper color"),
-            may("bottom", "#rrggbb", "lower color"),
+            may("color", "#rrggbb", ""),
+            may("topColor", "#rrggbb", "upper color"),
+            may("bottomColor", "#rrggbb", "lower color"),
             may("item", "item", ""),
-            may("file", "path", "an .hdr picture"),
+            may("path", "path", "an .hdr picture"),
             may("projection", "flat|equirect", "how the picture is laid round the house"),
             may("intensity", "0..100", "a factor"),
-            may("brightness", "cd/m²", "of the middle of an hdri sky"),
+            may("skyLuminance", "cd/m²", "of the middle of an hdri sky"),
             may("rotation", "degrees", ""),
             may("horizon", "-45..45", "degrees to move the horizon"),
         ]],

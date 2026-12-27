@@ -24,7 +24,7 @@
 #        The seven templates: Working, Floor Plan, Electrical, Reflected Ceiling, Roof Plan, Kitchen & Bath, Site.
 #   view.electrical {} = open the Electrical plan view; the reply keeps phase 15's keys and adds "planView".
 #   export {"path", "planView": name} exports that view (not with "view" or "level"); the session is left alone.
-#   room.label {"room", "labelArea": "interior" | "standard"} -> {"room", "area"}
+#   room.label {"id", "labelArea": "interior" | "standard"} -> {"room", "area"}
 #   dimlinear / dimaligned: a model-space p1/p2 on a wall face, a wall centre line, an opening centre or an object edge
 #        attaches to it (Arch attachment) and follows it.
 #   dimauto {"level"?: name | index (default the shown level, else 0), "on"?: bool, "rows"?: ["openings", "walls",

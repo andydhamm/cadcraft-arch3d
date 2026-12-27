@@ -1,7 +1,7 @@
 //! The named sun angles command: store sun directions on the drawing, resolve them to
 //! compass azimuth/elevation and a drawing-space direction vector, and refuse deletes that
 //! would orphan a look (global or per-camera) still naming an angle.
-use crate::cmd::CommandSpec;
+use crate::cmd::{CommandSpec, bad};
 use crate::{EngineError, Session};
 use cadcraft_arch::site::true_to_drawing;
 use cadcraft_arch::sun::{Sun, sun_dir, sun_position};
@@ -91,7 +91,26 @@ fn list_json(s: &Session) -> Result<Value, EngineError> {
 
 /// Command specs for the sun angle module.
 pub fn specs() -> Vec<CommandSpec> {
-    vec![CommandSpec::new("sunangle", "Sun Angle", run_sunangle).menu(&["Architecture", "Render", "Sun Angle"])]
+    vec![
+        CommandSpec::new("sunangle", "Sun Angle", run_sunangle).menu(&["Architecture", "Render", "Sun Angle"]),
+        CommandSpec::new("sunangle.delete", "Delete Sun Angle", run_delete).menu(&["Architecture", "Render", "Delete Sun Angle"]),
+        CommandSpec::new("sunangle.list", "List Sun Angles", |s, _| list_json(s)).menu(&["Architecture", "Render", "List Sun Angles"]).noundo(),
+    ]
+}
+
+/// `sunangle.delete {name}`; one that a camera or the look uses stays.
+fn run_delete(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
+    const CMD: &str = "sunangle.delete";
+    let name = p.get("name").and_then(Value::as_str).map(str::trim).filter(|n| !n.is_empty()).ok_or_else(|| bad(CMD, "`name` is required"))?;
+    let arch = &s.doc()?.arch;
+    let at = arch.sun_angles.iter().position(|a| a.name == name).ok_or_else(|| bad(CMD, format!("sun angle `{name}` not found")))?;
+    if let Some(owner) = is_used(name, arch) {
+        return Err(bad(CMD, format!("sun angle `{name}` is used by {owner}")));
+    }
+    let doc = s.doc_mut()?;
+    doc.arch.sun_angles.remove(at);
+    doc.touch_arch();
+    list_json(s)
 }
 
 fn run_sunangle(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
@@ -101,30 +120,10 @@ fn run_sunangle(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
     let azimuth = p.get("azimuth").and_then(Value::as_f64);
     let elevation = p.get("elevation").and_then(Value::as_f64);
     let replace = p.get("replace").and_then(Value::as_bool).unwrap_or(false);
-    let list = p.get("list").and_then(Value::as_bool).unwrap_or(false);
-    let delete_name = p.get("delete").and_then(Value::as_str).map(str::trim);
-
-    if list {
-        return list_json(s);
-    }
-
-    if let Some(delete_name) = delete_name {
-        let mut d = s.doc_mut()?;
-        let idx = match d.arch.sun_angles.iter().position(|a| a.name == delete_name) {
-            Some(i) => i,
-            None => return Err(EngineError::Other(format!("sun angle `{delete_name}` not found"))),
-        };
-        if let Some(owner) = is_used(delete_name, &d.arch) {
-            return Err(EngineError::Other(format!("sun angle `{delete_name}` is used by {owner}")));
-        }
-        d.arch.sun_angles.remove(idx);
-        d.touch_arch();
-        return list_json(s);
-    }
 
     let name = match name {
         Some(n) if !n.is_empty() => n.to_string(),
-        _ => return Err(EngineError::Other("sunangle: `name` is required for add/replace/delete".into())),
+        _ => return Err(EngineError::Other("sunangle: `name` is required".into())),
     };
 
     let has_date_time = date.is_some() || time.is_some();

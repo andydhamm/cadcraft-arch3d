@@ -26,9 +26,9 @@ pub(super) fn post_rows(p: &Post) -> Vec<ArchField> {
     let mut list = vec![
         ("style", "Post style", style, Choice(&["plain", "craftsman", "round", "boxed", "paired"])),
         ("topSize", "Size at the top", json!(parts.top_size), Length),
-        ("base", "Base trim height", json!(parts.base), Length),
-        ("capital", "Capital height", json!(parts.capital), Length),
-        ("pair", "Second post at", json!(parts.pair), Length),
+        ("baseHeight", "Base trim height", json!(parts.base), Length),
+        ("capitalHeight", "Capital height", json!(parts.capital), Length),
+        ("pairSpacing", "Second post at", json!(parts.pair), Length),
         ("pierHeight", "Pier height", json!(parts.pier.as_ref().map_or(0.0, |p| p.height)), Length),
     ];
     if parts.base > 0.0 || parts.capital > 0.0 {
@@ -37,7 +37,7 @@ pub(super) fn post_rows(p: &Post) -> Vec<ArchField> {
     }
     if let Some(pier) = &parts.pier {
         list.push(("pierWidth", "Pier width", json!(pier.width), Length));
-        list.push(("pierCap", "Pier cap", json!(pier.cap), Length));
+        list.push(("pierCapThickness", "Pier cap", json!(pier.cap), Length));
         list.push(("capOverhang", "Cap overhang", json!(pier.cap_overhang), Length));
         list.push(("pierMaterial", "Pier material", json!(pier.material), Text));
         list.push(("capMaterial", "Cap material", json!(pier.cap_material), Text));
@@ -62,14 +62,14 @@ pub(super) fn beam_rows(b: &Beam) -> Vec<ArchField> {
         list.push(("archRise", "Arch rise", json!(a.rise), Length));
         list.push(("archDepth", "Arch depth", json!(a.depth), Length));
         list.push(("archOpen", "Open corners", json!(a.open), Bool));
-        list.push(("keystone", "Keystone width", json!(a.keystone), Length));
+        list.push(("keystoneWidth", "Keystone width", json!(a.keystone), Length));
         list.push(("archMaterial", "Arch material", json!(a.material), Text));
         list.push(("keystoneMaterial", "Keystone material", json!(a.keystone_material), Text));
     }
     if let Some(b) = &parts.brace {
         list.push(("braceReach", "Brace reach", json!(b.reach), Length));
         list.push(("braceDrop", "Brace drop", json!(b.drop), Length));
-        list.push(("braceSize", "Brace thickness", json!(b.size), Length));
+        list.push(("braceThickness", "Brace thickness", json!(b.size), Length));
         list.push(("braceWidth", "Brace width", json!(b.width), Length));
         list.push(("braceMaterial", "Brace material", json!(b.material), Text));
     }
@@ -85,10 +85,10 @@ pub(super) fn wall_rows(w: &Wall) -> Vec<ArchField> {
     const STYLES: &[&str] = &["none", "simple", "craftsman", "belted", "slabEdge"];
     let mut list = vec![("trim:style", "Exterior trim", none(w.trim.is_some()), Choice(STYLES))];
     if let Some(t) = &w.trim {
-        list.push(("trim:corner", "Corner boards", json!(t.corner), Length));
-        list.push(("trim:frieze", "Frieze board", json!(t.frieze), Length));
-        list.push(("trim:waterTable", "Water table", json!(t.water_table), Length));
-        list.push(("trim:belt", "Belt course", json!(t.belt), Length));
+        list.push(("trim:cornerWidth", "Corner boards", json!(t.corner), Length));
+        list.push(("trim:friezeHeight", "Frieze board", json!(t.frieze), Length));
+        list.push(("trim:waterTableHeight", "Water table", json!(t.water_table), Length));
+        list.push(("trim:beltHeight", "Belt course", json!(t.belt), Length));
         // A belt along the wall's top is at no height of its own.
         list.extend((!t.belt_at_top).then(|| ("trim:beltAt", "Belt course at", json!(t.belt_at), Length)));
         list.push(("trim:beltProjection", "Belt projection", json!(t.belt_projection), Length));
@@ -121,16 +121,16 @@ pub(super) fn opening_rows(o: &Opening) -> Vec<ArchField> {
     if let Some(t) = &o.trim {
         list.push(("trim:sides", "Trim on", json!(t.sides.name()), Choice(&["left", "right", "both"])));
         list.push(("trim:width", "Trim width", json!(t.width), Length));
-        list.push(("trim:head", "Head board height", json!(t.head), Length));
-        list.push(("trim:cap", "Head cap", json!(t.cap), Length));
+        list.push(("trim:headBoardHeight", "Head board height", json!(t.head), Length));
+        list.push(("trim:capThickness", "Head cap", json!(t.cap), Length));
         if o.kind == OpeningKind::Window {
-            list.push(("trim:sill", "Sill board", json!(t.sill), Length));
-            list.push(("trim:apron", "Apron height", json!(t.apron), Length));
+            list.push(("trim:sillThickness", "Sill board", json!(t.sill), Length));
+            list.push(("trim:apronHeight", "Apron height", json!(t.apron), Length));
         } else {
-            list.push(("trim:plinth", "Plinth height", json!(t.plinth), Length));
+            list.push(("trim:plinthHeight", "Plinth height", json!(t.plinth), Length));
         }
         if !o.top.is_square() {
-            list.push(("trim:keystone", "Keystone width", json!(t.keystone), Length));
+            list.push(("trim:keystoneWidth", "Keystone width", json!(t.keystone), Length));
         }
         list.push(("trim:material", "Trim material", json!(t.material), Text));
     }
@@ -152,7 +152,7 @@ pub(super) fn room_rows(r: &Room) -> Vec<ArchField> {
     let mut list = vec![("wainscot:style", "Wainscot", json!(style), Choice(&["none", "flat", "raised", "boardAndBatten", "shiplap"]))];
     if let Some(w) = &r.wainscot {
         list.push(("wainscot:height", "Wainscot height", json!(w.height), Length));
-        list.push(("wainscot:panel", "Panel width", json!(w.panel), Length));
+        list.push(("wainscot:panelSize", "Panel width", json!(w.panel), Length));
         list.push(("wainscot:material", "Wainscot material", json!(w.material), Text));
     }
     let mut out = rows("room.wainscot", list);
@@ -213,7 +213,7 @@ mod tests {
         let id = ArchId(0);
         for (h, key, value) in [
             (arch_handle(id), "trim:style", json!("craftsman")),
-            (arch_handle(id), "trim:frieze", json!(0.3)),
+            (arch_handle(id), "trim:friezeHeight", json!(0.3)),
             (arch_handle(id), "cast:style", json!("boards")),
             (opening_handle(id), "trim:style", json!("classic")),
             (opening_handle(id), "frame:width", json!(0.04)),

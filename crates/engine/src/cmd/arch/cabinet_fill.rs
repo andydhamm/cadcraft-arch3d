@@ -34,7 +34,7 @@ struct FillRunM {
 impl FillRunM {
     fn params(&self, run: cadcraft_doc::arch::ArchId) -> Value {
         let mut m = serde_json::Map::new();
-        m.insert("run".to_string(), json!(cadcraft_doc::arch::cabinet_label(run)));
+        m.insert("id".to_string(), json!(cadcraft_doc::arch::cabinet_label(run)));
         Value::Object(m)
     }
 
@@ -963,7 +963,7 @@ fn cabinet_id(doc: &Drawing, raw: &str) -> Result<cadcraft_doc::arch::ArchId> {
 }
 
 fn run_fill(s: &mut Session, p: &Value) -> Result<Value> {
-    let raw = p.get("run").and_then(Value::as_str).ok_or_else(|| bad("cabinet.fill", "`run` is required"))?;
+    let raw = p.get("id").and_then(Value::as_str).ok_or_else(|| bad("cabinet.fill", "`id` is required"))?;
     // Plan from the read-only view first: a run with nothing to fill must not become an undo step.
     let (fills, gap_rows) = {
         let doc = s.doc()?;

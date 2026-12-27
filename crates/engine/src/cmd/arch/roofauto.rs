@@ -226,12 +226,10 @@ impl Interactive for RoofAutoM {
                     return Ok(Step::Continue);
                 }
                 let cur = existing_auto(s).unwrap_or_default();
-                let run = if cur.pitch_run.is_finite() && cur.pitch_run > 0.0 { cur.pitch_run } else { 12.0 };
                 let rise12 = self.rise_now(s, &cur);
                 let shape = self.shape(s);
                 let params = json!({
-                    "pitchRise": rise12 * run / 12.0,
-                    "pitchRun": run,
+                    "pitch": rise12,
                     "overhang": self.overhang.unwrap_or(cur.overhang),
                     "thickness": cur.thickness,
                     "fascia": cur.fascia,
@@ -282,7 +280,7 @@ pub(super) fn change_end(s: &mut Session, id: ArchId, change: impl Fn(&mut Wall)
 fn run_wall_gable(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "wall.gable";
     let obj = p.as_object().ok_or_else(|| bad(cmd, "parameters must be an object"))?;
-    let id_str = obj.get("wall").and_then(Value::as_str).ok_or_else(|| bad(cmd, "`wall` must be a wall id such as `w1`"))?;
+    let id_str = obj.get("id").and_then(Value::as_str).ok_or_else(|| bad(cmd, "`id` must be a wall id such as `w1`"))?;
     let id = id_str.parse::<ArchId>().map_err(|_| bad(cmd, format!("invalid wall id `{id_str}`")))?;
 
     // Strictly require a boolean for `gable`.
@@ -302,21 +300,19 @@ fn run_roofauto(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "roofauto";
 
     // Parse and validate parameters
-    let kept = stored_roof(s, p)?;
+    let mut kept = stored_roof(s, p)?;
+    kept.restate_in_12();
     let shape = shape_params(cmd, &s.doc()?.arch, p, &kept.shape)?;
     let trim = trim_params(cmd, p, &kept.trim)?;
-    let pitch_run = f64_or(p, "pitchRun", 12.0);
-    let pitch_rise = f64_or(p, "pitchRise", shape.style.default_rise() * pitch_run / 12.0);
+    let pitch_run = 12.0;
+    let pitch_rise = f64_or(p, "pitch", shape.style.default_rise());
     let overhang = f64_or(p, "overhang", 0.0);
     let thickness = f64_or(p, "thickness", 0.2);
     let fascia = p.get("fascia").and_then(Value::as_bool).unwrap_or(true);
     let soffit = p.get("soffit").and_then(Value::as_bool).unwrap_or(true);
 
     if !pitch_rise.is_finite() || pitch_rise < 0.0 {
-        return Err(bad(cmd, "`pitchRise` must be finite and non-negative"));
-    }
-    if !pitch_run.is_finite() || pitch_run <= 0.0 {
-        return Err(bad(cmd, "`pitchRun` must be finite and positive"));
+        return Err(bad(cmd, "`pitch` must be finite and non-negative"));
     }
     if !overhang.is_finite() || overhang < 0.0 || overhang > 5.0 {
         return Err(bad(cmd, "overhang must be between 0 and 5"));
@@ -342,7 +338,7 @@ fn run_roofauto(s: &mut Session, p: &Value) -> Result<Value> {
                     return Err(bad(cmd, format!("wall `{wall_id_str}` not found")));
                 }
 
-                let directive_str = w.get("directive").and_then(Value::as_str).unwrap_or("auto");
+                let directive_str = w.get("roof").and_then(Value::as_str).unwrap_or("auto");
                 let directive = RoofDirective::parse(directive_str).ok_or_else(|| bad(cmd, format!("unknown directive `{directive_str}`")))?;
 
                 let w_pitch = w.get("pitch").and_then(Value::as_f64).filter(|v| v.is_finite());
@@ -360,6 +356,7 @@ fn run_roofauto(s: &mut Session, p: &Value) -> Result<Value> {
     let mut model = s.doc()?.arch.clone();
 
     // Apply directives to walls in the model copy
+    super::roofstyle::restate_in_12(&mut model, target_level);
     apply_ends(&mut model, &directives);
 
     // Construct a temporary Roof object for build_roof
@@ -386,6 +383,8 @@ fn run_roofauto(s: &mut Session, p: &Value) -> Result<Value> {
     doc.ensure_layer("A-ROOF");
     let mut rebuilt = false;
     let seated = cadcraft_arch::ceiling::seated_ceiling_items(&doc.arch, target_level);
+
+    super::roofstyle::restate_in_12(&mut doc.arch, target_level);
 
     // Find existing roof for this level
     let existing_idx = doc.arch.roofs.iter().position(|r| r.level == target_level);
@@ -455,7 +454,7 @@ fn stored_roof(s: &Session, p: &Value) -> Result<Roof> {
 /// Rebuild every automatic roof from the model's current walls.
 ///
 /// A roof is "automatic" when it is neither `manual` nor `hand_edited`. It is
-/// rebuilt from its stored `pitchRise`/`pitchRun`/`overhang`/`thickness` via the
+/// rebuilt from its stored rise, run, `overhang`/`thickness` via the
 /// same path `run_roofauto` uses (`build_roof`). A roof whose rebuild fails
 /// (e.g. the walls no longer close a supporting exterior footprint) is dropped
 /// rather than left half-built.
@@ -529,7 +528,7 @@ mod tests {
         assert_eq!(s.doc().unwrap().arch.roofs.len(), 1);
         assert!(!s.doc().unwrap().arch.roofs[0].planes.is_empty());
         // The JSON form is still refused for bad parameters.
-        assert!(s.execute("roofauto", &json!({"pitchRun": 0.0})).is_err());
+        assert!(s.execute("roofauto", &json!({"pitch": -1.0})).is_err());
     }
 
     #[test]
@@ -1074,12 +1073,13 @@ mod tests {
     }
 
     #[test]
-    fn roofauto_rejects_zero_pitch() {
+    fn roofauto_rejects_a_negative_pitch() {
         let mut s = new_session_with_level();
         let p = json!({
-            "pitchRun": 0.0,
+            "pitch": -1.0,
         });
-        assert!(s.execute("roofauto", &p).is_err());
+        let e = s.execute("roofauto", &p).unwrap_err().to_string();
+        assert!(e.contains("`pitch` must"), "{e}");
     }
 
     #[test]
@@ -1113,9 +1113,8 @@ mod tests {
     fn roofauto_failure_leaves_no_roof() {
         let mut s = new_session_with_level();
         let before = s.doc().unwrap().arch.roofs.len();
-        // Invalid pitch run
         let p = json!({
-            "pitchRun": -1.0,
+            "pitch": -1.0,
         });
         let _ = s.execute("roofauto", &p);
         let after = s.doc().unwrap().arch.roofs.len();
@@ -1759,7 +1758,7 @@ mod tests {
         let mut s = new_session_with_level();
         s.execute("wall", &json!({"points": [[0, 0], [10, 0], [10, 8], [0, 8], [0, 0]], "thickness": 0.2, "height": 2.4, "exterior": true})).unwrap();
         s.execute("room", &json!({"polygon": [[0.1, 0.1], [9.9, 0.1], [9.9, 2.95], [0.1, 2.95], [0.1, 0.1]]})).unwrap();
-        let gable = |rise: f64| json!({"pitchRise": rise, "pitchRun": 12, "walls": [{"wall": "w1", "directive": "gable"}, {"wall": "w3", "directive": "gable"}]});
+        let gable = |rise: f64| json!({"pitch": rise, "walls": [{"wall": "w1", "roof": "gable"}, {"wall": "w3", "roof": "gable"}]});
         s.execute("roofauto", &gable(6.0)).unwrap();
         s.execute("room.edit", &json!({"id": "r0", "flatCeiling": false})).unwrap();
         {

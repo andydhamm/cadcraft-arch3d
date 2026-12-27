@@ -64,12 +64,8 @@ fn parse_height(cmd: &str, v: &Value) -> Result<f64> {
     v.as_f64().filter(|h| h.is_finite() && HEIGHT_RANGE.contains(h)).ok_or_else(|| bad(cmd, "`height` must be a number from 0.05 to 2 metres"))
 }
 
-fn parse_top(cmd: &str, v: &Value, auto_ok: bool) -> Result<bool> {
-    match v.as_str().map(str::trim) {
-        Some(s) if s.eq_ignore_ascii_case("ceiling") => Ok(true),
-        Some(s) if auto_ok && s.eq_ignore_ascii_case("auto") => Ok(false),
-        _ => Err(bad(cmd, if auto_ok { "`top` must be \"ceiling\" or \"auto\"" } else { "`top` must be \"ceiling\"" })),
-    }
+fn parse_to_ceiling(cmd: &str, v: &Value) -> Result<bool> {
+    v.as_bool().ok_or_else(|| bad(cmd, format!("`toCeiling` must be true or false, not {v}")))
 }
 
 fn parse_material(cmd: &str, v: &Value) -> Result<MaterialRef> {
@@ -77,7 +73,7 @@ fn parse_material(cmd: &str, v: &Value) -> Result<MaterialRef> {
     raw.and_then(MaterialRef::parse).ok_or_else(|| bad(cmd, "`material` must be a finish, a library material item or a #rrggbb colour"))
 }
 
-/// What a `run` names: the counter reference and its level.
+/// What a `counter` names: the counter reference and its level.
 fn parse_run(cmd: &str, model: &ArchModel, raw: &str) -> Result<(CounterRef, u32)> {
     if let Some(id) = label_id(raw, "cb") {
         let c = model.cabinets.iter().find(|c| c.id == id).ok_or_else(|| bad(cmd, format!("unknown cabinet `{raw}`")))?;
@@ -90,16 +86,16 @@ fn parse_run(cmd: &str, model: &ArchModel, raw: &str) -> Result<(CounterRef, u32
         let ct = model.countertop(id).ok_or_else(|| bad(cmd, format!("unknown countertop `{raw}`")))?;
         return Ok((CounterRef::Countertop(id), ct.level));
     }
-    Err(bad(cmd, format!("`run` must be a cabinet (\"cb0\") or a countertop (\"ct0\"), got `{raw}`")))
+    Err(bad(cmd, format!("`counter` must be a cabinet (\"cb0\") or a countertop (\"ct0\"), got `{raw}`")))
 }
 
 fn run_backsplash(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "backsplash";
     let model = s.doc()?.arch.clone();
     let mut b = Backsplash { id: ArchId(model.next_backsplash_id), ..Default::default() };
-    match (given(p, "run"), given(p, "wall")) {
+    match (given(p, "counter"), given(p, "wall")) {
         (Some(run), None) => {
-            let (counter, level) = parse_run(CMD, &model, text(CMD, run, "run")?)?;
+            let (counter, level) = parse_run(CMD, &model, text(CMD, run, "counter")?)?;
             b.counter = Some(counter);
             b.level = level;
         }
@@ -113,13 +109,13 @@ fn run_backsplash(s: &mut Session, p: &Value) -> Result<Value> {
                 None => w.base_level,
             };
         }
-        _ => return Err(bad(CMD, "exactly one of `run` or `wall` is required")),
+        _ => return Err(bad(CMD, "exactly one of `counter` or `wall` is required")),
     }
     if let Some(v) = given(p, "height") {
         b.height = parse_height(CMD, v)?;
     }
-    if let Some(v) = given(p, "top") {
-        b.to_ceiling = parse_top(CMD, v, false)?;
+    if let Some(v) = given(p, "toCeiling") {
+        b.to_ceiling = parse_to_ceiling(CMD, v)?;
     }
     let material = given(p, "material").map(|v| parse_material(CMD, v)).transpose()?;
     if model.backsplashes.len() >= MAX_BACKSPLASHES {
@@ -205,12 +201,12 @@ impl BacksplashM {
             CounterRef::Countertop(id) => countertop_label(id),
         };
         let mut params = Map::new();
-        params.insert("run".into(), json!(run));
+        params.insert("counter".into(), json!(run));
         if let Some(h) = self.height {
             params.insert("height".into(), json!(h));
         }
         if self.to_ceiling {
-            params.insert("top".into(), json!("ceiling"));
+            params.insert("toCeiling".into(), json!(true));
         }
         if let Some(m) = &self.material {
             params.insert("material".into(), json!(m));
@@ -343,8 +339,8 @@ fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(v) = given(p, "height") {
         b.height = parse_height(CMD, v)?;
     }
-    if let Some(v) = given(p, "top") {
-        b.to_ceiling = parse_top(CMD, v, true)?;
+    if let Some(v) = given(p, "toCeiling") {
+        b.to_ceiling = parse_to_ceiling(CMD, v)?;
     }
     // `Some(None)` removes the paint, `Some(Some(m))` sets it.
     let material = match p.get("material") {
@@ -609,22 +605,22 @@ mod tests {
         let n = undo_len(&s);
         let bad_calls = [
             json!({}),
-            json!({ "run": "cb0", "wall": "w0" }),
-            json!({ "run": "cb9" }),
-            json!({ "run": "ct0" }),
-            json!({ "run": "cb3" }),
-            json!({ "run": "nonsense" }),
-            json!({ "run": 3 }),
+            json!({ "counter": "cb0", "wall": "w0" }),
+            json!({ "counter": "cb9" }),
+            json!({ "counter": "ct0" }),
+            json!({ "counter": "cb3" }),
+            json!({ "counter": "nonsense" }),
+            json!({ "counter": 3 }),
             json!({ "wall": "w9" }),
             json!({ "wall": "w0", "level": "attic" }),
-            json!({ "run": "cb0", "height": 0.04 }),
-            json!({ "run": "cb0", "height": 2.5 }),
-            json!({ "run": "cb0", "height": "tall" }),
-            json!({ "run": "cb0", "height": [0.4] }),
-            json!({ "run": "cb0", "top": "roof" }),
-            json!({ "run": "cb0", "material": "" }),
-            json!({ "run": "cb0", "material": "#12" }),
-            json!({ "run": "cb0", "material": 5 }),
+            json!({ "counter": "cb0", "height": 0.04 }),
+            json!({ "counter": "cb0", "height": 2.5 }),
+            json!({ "counter": "cb0", "height": "tall" }),
+            json!({ "counter": "cb0", "height": [0.4] }),
+            json!({ "counter": "cb0", "toCeiling": "roof" }),
+            json!({ "counter": "cb0", "material": "" }),
+            json!({ "counter": "cb0", "material": "#12" }),
+            json!({ "counter": "cb0", "material": 5 }),
         ];
         for call in &bad_calls {
             assert!(s.execute("backsplash", call).is_err(), "{call}");
@@ -644,7 +640,7 @@ mod tests {
         s.execute("backsplash", &json!({ "counter": "cb0" })).unwrap();
         let before = s.doc().unwrap().arch.clone();
         assert!(s.execute("backsplash.edit", &json!({ "id": "bs0", "height": 9.0 })).is_err());
-        assert!(s.execute("backsplash.edit", &json!({ "id": "bs0", "top": "floor" })).is_err());
+        assert!(s.execute("backsplash.edit", &json!({ "id": "bs0", "toCeiling": "floor" })).is_err());
         assert!(s.execute("backsplash.edit", &json!({ "id": "bs0", "material": "" })).is_err());
         assert_eq!(s.doc().unwrap().arch, before);
         // The cap.

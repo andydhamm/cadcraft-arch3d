@@ -28,7 +28,11 @@ impl Session {
 
     /// Run a command by id, unless the automation roots, its own state or the block editor refuse it.
     fn execute_guarded(&mut self, id: &str, params: &Value) -> Result<Value> {
-        let spec = find_command(id).ok_or_else(|| EngineError::UnknownCommand(id.to_string()))?;
+        let spec = find_command(id).ok_or_else(|| {
+            // A command that has another name now says so: "unknown command `sheetset`: now it is `project.info`".
+            let now = cmd::arch::params::renamed::command(id).map(|now| format!("`: now it is `{now}")).unwrap_or_default();
+            EngineError::UnknownCommand(format!("{id}{now}"))
+        })?;
         if let Some(why) = crate::file_access::commands::refusal(spec.id) {
             return Err(EngineError::Disabled(spec.id.into(), why));
         }

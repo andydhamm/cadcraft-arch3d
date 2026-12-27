@@ -4,7 +4,7 @@
 # The commands the checks drive (all lengths in metres):
 #   site {latitude?, longitude?, elevation?, trueNorth?, reference?: {point, easting, northing, crs}, northArrowAt?, clear?}
 #     -> {"site": null | {latitude, longitude, elevation, trueNorth, reference, northArrow: {at, direction}}}
-#   sun {lat?, date, time} -> {..., "dir": [x,y,z] toward the sun in drawing coordinates, "trueNorth": deg}
+#   sun {latitude?, date, time} -> {..., "dir": [x,y,z] toward the sun in drawing coordinates, "trueNorth": deg}
 #   terrain {boundary, elevation?, points?: [[x,y,z]], lines?: [{points, elevation, closed?}], csv?, csvText?, subtractReference?,
 #            contours?: [minor, major], pad?, padMargin?} -> {"terrain": "t0", points, lines, triangles, range: [zmin, zmax]}
 #   terrain.modify {flat|hill|valley|path|delete} -> {"modifier": "tm0"} | {"deleted": "tm0"}
@@ -12,7 +12,7 @@
 #   terrain.contours {} -> {"minor": {interval, lines: [{elevation, points, closed}]}, "major": {interval, lines: [{..., label, labelAt}]}}
 #   terrain.volumes {} -> {"cut", "fill"}
 #   plant {species, at, age?, plantedHeight?} -> {"plant": "pl0", height, spread};  plant.species {add?|file?} -> {"species": [...]}
-#   wall {..., retaining?, freeboard?, footing?};  arch.inspect {"site"|"terrain"|"plants"|"walls": true}
+#   wall {..., retaining?, freeboard?, footingDepth?};  arch.inspect {"site"|"terrain"|"plants"|"walls": true}
 #   build3d {"probe": [[x,y,z],...]} -> {..., "terrain", "paths", "plants", "probe": [{id, part, level} | null]}
 import codecs, json, math, os, re, struct, subprocess, sys, tempfile, zlib
 

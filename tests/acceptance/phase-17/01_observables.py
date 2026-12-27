@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Observables first: every phase-17 data field has its default and is reported by arch.inspect. The phase-5 stair row
-# gains openRisers false, stringers "two", underside 0.3, railLeft/railRight "auto", planCut 1.2; a drawn railing row
+# gains openRisers false, stringers "two", underside 0.3, railLeft/railRight "auto", planCutHeight 1.2; a drawn railing row
 # gains postSpacing 1.8 (the new default), inset 0, host null, auto false and its posts (ends plus equal bays at most
 # 1.8 m apart: a 5 m path gives 4 posts, bays of 1.6667); the well guard has host "well" and follows the stair; a deck
 # room row gains boards null and rails []; the phase-4 window row gains top "square", topRise 0, roofOffset 0.15,
@@ -27,8 +27,8 @@ for key, want in (('openRisers', False), ('stringers', 'two'), ('railLeft', 'aut
     if s[key] != want:
         fail(f"stair {s.get('id')}: {key} defaults to {want!r}, got {s[key]!r}")
 near(s.get('underside'), 0.3, 1e-9, "the stair's underside (default 0.3)")
-near(s.get('planCut'), 1.2, 1e-9, "the stair's planCut (default 1.2)")
-print(f"ok: stair {s['id']}: openRisers false, stringers two, underside 0.3, rails auto, planCut 1.2")
+near(s.get('planCutHeight'), 1.2, 1e-9, "the stair's planCutHeight (default 1.2)")
+print(f"ok: stair {s['id']}: openRisers false, stringers two, underside 0.3, rails auto, planCutHeight 1.2")
 
 # 2. Railings: the drawn one (host null) and the well guard (host "well", follows the stair).
 R = railings_of(insp)

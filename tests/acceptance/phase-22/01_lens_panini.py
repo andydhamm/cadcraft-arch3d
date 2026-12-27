@@ -74,8 +74,8 @@ HS = (1200, 400)
 HCAM = hcam([5.0, -6.0, 1.5], 90, 100, HS)
 P = [1.0, -0.1, 1.5]
 WIN = cmd('window', {'wall': 'w0', 'offset': 1.0, 'width': 0.9, 'sill': 0.9, 'height': 1.2})
-rows, rs = rendered(HOUSE + [WIN, render_cmd(os.path.join(tmp, 'h0.png'), HCAM, HS, samples=[P]),
-                             render_cmd(os.path.join(tmp, 'h1.png'), HCAM, HS, samples=[P], projection='panini', compression=1.0)],
+rows, rs = rendered(HOUSE + [WIN, render_cmd(os.path.join(tmp, 'h0.png'), HCAM, HS, samplePoints=[P]),
+                             render_cmd(os.path.join(tmp, 'h1.png'), HCAM, HS, samplePoints=[P], projection='panini', compression=1.0)],
                     'the house renders')
 px = []
 for r in rs:

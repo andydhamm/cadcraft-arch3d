@@ -16,7 +16,7 @@ WHITE = [1, 1, 1]
 LOBES = [('base', dict(roughness=0.5), 2),
          ('clear coat', dict(roughness=0.6, clearcoat=1.0, clearcoatRoughness=0.2), 2),
          ('sheen', dict(roughness=0.9, sheen=1.0, sheenRoughness=0.5), 2),
-         ('anisotropy', dict(metallic=1.0, roughness=0.3, anisotropy=0.8), 2),
+         ('anisotropy', dict(metalness=1.0, roughness=0.3, anisotropy=0.8), 2),
          ('rough transmission', dict(roughness=0.3, transmission=1.0, ior=1.5), 16),
          ('thin translucency', dict(roughness=0.8, transmission=0.6, thin=True), 16)]
 n = [0]
@@ -25,7 +25,7 @@ n = [0]
 def shot(size, objects, lights=None, **kw):
     n[0] += 1
     p, o = os.path.join(tmp, 'm%d.pfm' % n[0]), os.path.join(tmp, 'm%d.png' % n[0])
-    d = pt(sun={'on': False}, materials='full', exposure=0.001)
+    d = pt(sun={'on': False}, materials='full', exposureFactor=0.001)
     d.update(kw)
     return p, o, render_cmd(o, CAM, size, calibrate=calib(objects, lights), pfm=p, **d)
 
@@ -64,9 +64,9 @@ c_base = shot(B, sph(roughness=0.6), LIGHT, spp=16, bounces=0)
 c_coat = shot(B, sph(roughness=0.6, clearcoat=1.0, clearcoatRoughness=0.2), LIGHT, spp=16, bounces=0)
 s_base = shot(B, sph(roughness=0.9), LIGHT, spp=16, bounces=0)
 s_sheen = shot(B, sph(roughness=0.9, sheen=1.0, sheenRoughness=0.5), LIGHT, spp=16, bounces=0)
-a_iso = shot(B, sph(metallic=1.0, roughness=0.3), LIGHT, spp=16, bounces=0)
-a_ani = shot(B, sph(metallic=1.0, roughness=0.3, anisotropy=0.8), LIGHT, spp=16, bounces=0)
-a_basic = shot(B, sph(metallic=1.0, roughness=0.3, anisotropy=0.8), LIGHT, spp=16, bounces=0, materials='basic')
+a_iso = shot(B, sph(metalness=1.0, roughness=0.3), LIGHT, spp=16, bounces=0)
+a_ani = shot(B, sph(metalness=1.0, roughness=0.3, anisotropy=0.8), LIGHT, spp=16, bounces=0)
+a_basic = shot(B, sph(metalness=1.0, roughness=0.3, anisotropy=0.8), LIGHT, spp=16, bounces=0, materials='basic')
 t_opq = shot(B, sph(roughness=0.3) + [PANEL], None, spp=64, bounces=8)
 t_tr = shot(B, sph(roughness=0.3, transmission=1.0, ior=1.5) + [PANEL], None, spp=64, bounces=8)
 t_thin = shot(B, sph(roughness=0.8, transmission=0.6, thin=True) + [PANEL], None, spp=64, bounces=8)

@@ -1754,7 +1754,7 @@ mod tests {
         s.execute("window", &json!({ "wall": "w0", "offset": 2.0, "width": 0.9, "height": 1.0, "sill": 1.0 })).unwrap();
         let id = "material:stone-granite";
         let post = json!({ "at": [1, 1], "style": "craftsman" });
-        let beam = json!({ "from": [0, 9], "to": [4, 9], "arch": "segment", "archRise": 0.3, "keystone": 0.15 });
+        let beam = json!({ "from": [0, 9], "to": [4, 9], "arch": "segment", "archRise": 0.3, "keystoneWidth": 0.15 });
         let braced = json!({ "from": [0, 9], "to": [4, 9], "brace": "curved" });
         let cases = [
             ("wall.trim", "material", json!({ "style": "craftsman" })),

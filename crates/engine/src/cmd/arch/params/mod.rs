@@ -9,6 +9,7 @@ mod library;
 mod lights;
 mod openings;
 mod pictures;
+pub(crate) mod renamed;
 mod roofs;
 mod rooms;
 mod site;
@@ -241,8 +242,12 @@ pub(crate) fn unknown(id: &str, params: &Value) -> Vec<String> {
     let mut said: Vec<String> = Vec::new();
     let mut takes: Vec<String> = Vec::new();
     for u in &found {
-        let near = param_names::nearest(u.takes.iter().copied(), &u.name).map_or_else(|| ".".to_string(), |k| format!("; did you mean `{k}`?"));
-        said.push(format!("`{}` is not a parameter{near}", u.path));
+        if let Some(now) = renamed::now(id, &u.path) {
+            said.push(format!("`{}` {now}.", u.path));
+        } else {
+            let near = param_names::nearest(u.takes.iter().copied(), &u.name).map_or_else(|| ".".to_string(), |k| format!("; did you mean `{k}`?"));
+            said.push(format!("`{}` is not a parameter{near}", u.path));
+        }
         let whose = if u.within.is_empty() { id.to_string() } else { format!("`{}`", u.within) };
         let list = if u.takes.is_empty() { "no parameters".to_string() } else { u.takes.join(", ") };
         let line = match u.is {

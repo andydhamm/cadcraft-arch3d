@@ -67,7 +67,7 @@ fn render_cmd_json(tmp: &Path, tag: &str, mode: &str, camera: &str, angle: &str,
         Some(false) => String::from(",\"sky\":{\"stars\":false}"),
     };
     format!(
-        "render {{\"out\":\"{out}\",\"size\":[60,45],\"camera\":{camera},\"sun\":{{\"angle\":\"{angle}\"}},\"exposure\":{{\"ev100\":{ev}}},\"toneMap\":\"none\"{sky_frag}{mode_frag}}}"
+        "render {{\"path\":\"{out}\",\"size\":[60,45],\"camera\":{camera},\"sun\":{{\"angle\":\"{angle}\"}},\"exposure\":{{\"ev100\":{ev}}},\"toneMap\":\"none\"{sky_frag}{mode_frag}}}"
     )
 }
 

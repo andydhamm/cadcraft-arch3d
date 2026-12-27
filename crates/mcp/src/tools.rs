@@ -189,10 +189,10 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, args: &Value) -> Result<Value,
                 });
             }
             // 3D: route to the engine `render` command, the same path `execute` uses;
-            // `final` and `out` are the command's own params, the 2D render's are not.
+            // `final` and `path` are the command's own params, the 2D render's are not.
             let params = params_3d(&a);
             return Ok(match b.call("engine.execute", json!({"command": "render", "params": params})) {
-                Ok(v) => match v.get("out").and_then(Value::as_str) {
+                Ok(v) => match v.get("path").and_then(Value::as_str) {
                     Some(path) => match std::fs::read(path) {
                         Ok(bytes) => json!({"content": [{"type": "image", "data": base64_encode(&bytes), "mimeType": "image/png"}]}),
                         Err(_) => text(&v),
@@ -211,7 +211,7 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, args: &Value) -> Result<Value,
 }
 
 /// The 3D `render` command's parameters out of the tool's: it refuses what only this tool or the 2D render takes.
-/// `width` and `height` are its `size`, and `path` the file it writes.
+/// `width` and `height` are its `size`.
 fn params_3d(a: &Value) -> Value {
     let mut map = a.as_object().cloned().unwrap_or_default();
     for name in ["view3d", "fit", "window", "background", "plot_style"] {
@@ -219,9 +219,6 @@ fn params_3d(a: &Value) -> Value {
     }
     if let (Some(w), Some(h)) = (map.remove("width"), map.remove("height")) {
         map.entry("size").or_insert_with(|| json!([w, h]));
-    }
-    if let Some(path) = map.remove("path") {
-        map.entry("out").or_insert(path);
     }
     Value::Object(map)
 }
@@ -297,7 +294,7 @@ mod tests {
             "width": 64, "height": 32, "path": "a.png", "sun": false,
         });
         assert!(call_tool(&mut probe, "render", &every).is_ok());
-        assert_eq!(probe.calls[0].1["params"], json!({"size": [64, 32], "out": "a.png", "sun": false}));
+        assert_eq!(probe.calls[0].1["params"], json!({"size": [64, 32], "path": "a.png", "sun": false}));
         let known = cadcraft_engine::cmd::unknown_params("render", &probe.calls[0].1["params"]);
         assert!(known.is_empty(), "{known:?}");
     }

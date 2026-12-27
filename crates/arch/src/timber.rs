@@ -107,7 +107,7 @@ pub fn check_parts(model: &ArchModel, beam: &Beam) -> Result<(), String> {
             return Err(format!("the arch needs {:.3} m under the beam, which is only {below:.3} m up", a.depth + rise + LEAST_OPEN));
         }
         if a.keystone > span / 2.0 {
-            return Err("`keystone` must not pass half the arch's width".to_string());
+            return Err("`keystoneWidth` must not pass half the arch's width".to_string());
         }
     }
     if let Some(b) = &beam.parts.brace {

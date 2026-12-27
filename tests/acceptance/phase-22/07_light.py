@@ -47,7 +47,7 @@ print('ok: (a) sun disc penumbra')
 
 # (b) clamp.
 CAM = {'kind': 'full', 'eye': [0.0, -3.0, 1.0], 'target': [0.0, -1.5, 0.0], 'fov': 40}
-SCN = calib([obj('box', [0.0, 0.0, -0.05], [6.0, 6.0, 0.1], color=[0.9, 0.9, 0.9], metallic=1.0, roughness=0.15),
+SCN = calib([obj('box', [0.0, 0.0, -0.05], [6.0, 6.0, 0.1], color=[0.9, 0.9, 0.9], metalness=1.0, roughness=0.15),
              obj('sphere', [0.0, 1.5, 3.0], 0.1, color=[0, 0, 0], emission=1.0e6, segments=24)])
 q = pt(spp=64, bounces=2, sun={'on': False}, exposure={'ev100': 10})
 po, pc = os.path.join(tmp, 'open.pfm'), os.path.join(tmp, 'clamped.pfm')

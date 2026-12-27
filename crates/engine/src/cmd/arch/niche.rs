@@ -54,10 +54,10 @@ fn run_niche(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
     }
     let offset: f64 = if let Some(v) = p.get("offset").filter(|v| !v.is_null()) {
         v.as_f64().filter(|x| x.is_finite()).ok_or_else(|| bad(CMD, "`offset` must be a finite number"))?
-    } else if let Some(pt) = point_param(p, "point") {
+    } else if let Some(pt) = point_param(p, "at") {
         project_to_wall(&d.arch, host, pt).ok_or_else(|| bad(CMD, "point does not project onto the wall"))?
     } else {
-        return Err(bad(CMD, "`offset` (number) or `point` ([x,y]) is required"));
+        return Err(bad(CMD, "`offset` (number) or `at` ([x,y]) is required"));
     };
 
     let width = size_param(CMD, p, "width", false)?.unwrap_or(0.6);
@@ -66,12 +66,12 @@ fn run_niche(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
     let depth = size_param(CMD, p, "depth", false)?.unwrap_or(0.1);
 
     let wall = d.arch.wall(host).ok_or_else(|| bad(CMD, format!("no wall {host}")))?;
-    let face = match p.get("face").filter(|v| !v.is_null()) {
+    let face = match p.get("side").filter(|v| !v.is_null()) {
         None => room_side(&d.arch, wall),
         Some(v) => match v.as_str().map(|f| f.trim().to_ascii_lowercase()).as_deref() {
             Some("left") => Side::Left,
             Some("right") => Side::Right,
-            _ => return Err(bad(CMD, "`face` must be \"left\" or \"right\"")),
+            _ => return Err(bad(CMD, "`side` must be \"left\" or \"right\"")),
         },
     };
     let material = match p.get("material").filter(|v| !v.is_null()) {
@@ -250,7 +250,7 @@ impl NicheM {
             }
         }
         if let Some(side) = side {
-            m.insert("face".into(), json!(if side == Side::Left { "left" } else { "right" }));
+            m.insert("side".into(), json!(if side == Side::Left { "left" } else { "right" }));
         }
         Value::Object(m)
     }

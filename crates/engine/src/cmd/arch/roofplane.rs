@@ -11,7 +11,9 @@ use crate::Session;
 use crate::cmd::{Result, bad, f64_or, points_param};
 use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
 
-/// Height of the wall sitting under the eave `base` segment.
+const EDIT: &str = "roofplane.edit";
+
+/// Height of the wall sitting under the eave segment.
 ///
 /// A wall matches when its centre line is parallel to the base segment (cosine within
 /// 0.99) and its infinite line is within half the wall thickness plus a small tolerance
@@ -85,8 +87,7 @@ fn create_roof_plane(
     s: &mut Session,
     mut points: Vec<Vec2>,
     base: (Vec2, Vec2),
-    pitch_rise: f64,
-    pitch_run: f64,
+    pitch: f64,
     thickness: f64,
     fascia: f64,
     soffit: f64,
@@ -94,10 +95,10 @@ fn create_roof_plane(
     curve: Option<Span>,
 ) -> Result<Value> {
     if points.len() < 3 || points.len() > 256 {
-        return Err(bad("roofplane", "points must be between 3 and 256"));
+        return Err(bad("roofplane", "the points of `polygon` must be between 3 and 256"));
     }
     if !points.iter().all(|p| p.is_finite()) {
-        return Err(bad("roofplane", "points must be finite"));
+        return Err(bad("roofplane", "the points of `polygon` must be finite"));
     }
     // Closed rings commonly repeat the first vertex as the last; drop the redundant
     // trailing point before any simplicity or edge check so the ring is well formed.
@@ -105,31 +106,28 @@ fn create_roof_plane(
         points.pop();
     }
     if points.len() < 3 {
-        return Err(bad("roofplane", "points must be between 3 and 256"));
+        return Err(bad("roofplane", "the points of `polygon` must be between 3 and 256"));
     }
     if !is_simple(&points) {
         return Err(bad("roofplane", "polygon is self-crossing"));
     }
     if !base.0.is_finite() || !base.1.is_finite() {
-        return Err(bad("roofplane", "base points must be finite"));
+        return Err(bad("roofplane", "the points of `baseEdge` must be finite"));
     }
     if base.0.near(base.1, 1e-6) {
         return Err(bad("roofplane", "base edge is degenerate"));
     }
-    if pitch_run <= 0.0 || !pitch_run.is_finite() {
-        return Err(bad("roofplane", "pitchRun must be positive and finite"));
-    }
-    if !pitch_rise.is_finite() {
-        return Err(bad("roofplane", "pitchRise must be finite"));
+    if !pitch.is_finite() {
+        return Err(bad("roofplane", "`pitch` must be finite"));
     }
     if thickness < 0.0 || !thickness.is_finite() {
-        return Err(bad("roofplane", "thickness must be non-negative and finite"));
+        return Err(bad("roofplane", "`thickness` must be non-negative and finite"));
     }
     if fascia < 0.0 || !fascia.is_finite() {
-        return Err(bad("roofplane", "fascia must be non-negative and finite"));
+        return Err(bad("roofplane", "`fasciaDepth` must be non-negative and finite"));
     }
     if soffit < 0.0 || !soffit.is_finite() {
-        return Err(bad("roofplane", "soffit must be non-negative and finite"));
+        return Err(bad("roofplane", "`soffitDepth` must be non-negative and finite"));
     }
 
     // Check if base lies on one of the polygon's edges (1e-6 tolerance)
@@ -163,7 +161,7 @@ fn create_roof_plane(
         return Err(bad("roofplane", "base edge does not lie on a polygon edge"));
     }
 
-    let slope = pitch_rise / pitch_run;
+    let slope = pitch / 12.0;
 
     let mut area = 0.0;
     for i in 0..points.len() {
@@ -218,8 +216,8 @@ fn create_roof_plane(
     let roof = Roof {
         id: cadcraft_doc::ArchId(id),
         level: level_idx,
-        pitch_rise,
-        pitch_run,
+        pitch_rise: pitch,
+        pitch_run: 12.0,
         thickness,
         fascia: fascia > 0.0,
         soffit: soffit > 0.0,
@@ -250,49 +248,49 @@ fn curved_plane(curve: &Span, width: f64) -> Result<RoofPlane> {
     Ok(RoofPlane { slope: 2.0 * crown / width, profile: Some(profile), ..Default::default() })
 }
 
-/// The curve in the parameters: `curve` with its `rise`, or the points it goes `through`.
-fn curve_param(p: &Value) -> Result<Option<Span>> {
+/// The curve in the parameters: `curve` with its `rise`, or its `curvePoints`.
+fn curve_param(cmd: &str, p: &Value) -> Result<Option<Span>> {
     let given = |k: &str| p.get(k).filter(|v| !v.is_null());
-    if let Some(v) = given("through") {
-        return Ok(Some(Span::Through(super::roofstyle::through("roofplane", v)?)));
+    if let Some(v) = given("curvePoints") {
+        return Ok(Some(Span::Through(super::roofstyle::through(cmd, v)?)));
     }
     let Some(kind) = given("curve") else {
-        return if given("rise").is_some() { Err(bad("roofplane", "`rise` needs a `curve`")) } else { Ok(None) };
+        return if given("rise").is_some() { Err(bad(cmd, "`rise` needs a `curve`")) } else { Ok(None) };
     };
     let rise = given("rise").and_then(Value::as_f64).filter(|r| r.is_finite());
-    let rise = rise.ok_or_else(|| bad("roofplane", "a curve needs a finite `rise`"))?;
+    let rise = rise.ok_or_else(|| bad(cmd, "a curve needs a finite `rise`"))?;
     match kind.as_str() {
         Some("arc") => Ok(Some(Span::Arc(rise))),
         Some("eyebrow") => Ok(Some(Span::Eyebrow(rise))),
-        _ => Err(bad("roofplane", "`curve` must be \"arc\" or \"eyebrow\"")),
+        _ => Err(bad(cmd, "`curve` must be \"arc\" or \"eyebrow\"")),
     }
 }
 
 /// The depths given with a curve for a plane there is: thickness, fascia and soffit.
 fn depths(p: &Value) -> Result<[Option<f64>; 3]> {
-    if p.get("pitchRise").or(p.get("pitchRun")).is_some_and(|v| !v.is_null()) {
-        return Err(bad("roofplane", "a curve has no pitch: leave out `pitchRise` and `pitchRun`"));
+    if p.get("pitch").is_some_and(|v| !v.is_null()) {
+        return Err(bad(EDIT, "a curve has no pitch: leave out `pitch`"));
     }
     let read = |key: &str| match p.get(key).filter(|v| !v.is_null()) {
         None => Ok(None),
         Some(v) => {
             let depth = depth_param(v).filter(|d| d.is_finite() && *d >= 0.0);
-            depth.map(Some).ok_or_else(|| bad("roofplane", format!("`{key}` must be 0 or more")))
+            depth.map(Some).ok_or_else(|| bad(EDIT, format!("`{key}` must be 0 or more")))
         }
     };
-    Ok([read("thickness")?, read("fascia")?, read("soffit")?])
+    Ok([read("thickness")?, read("fasciaDepth")?, read("soffitDepth")?])
 }
 
-/// Give plane `id` another curve: `{edit: "r0p0", curve, rise}` or `{edit: "r0p0", through}`, and the depths of `p`.
+/// Give plane `id` another curve: `{id: "r0p0", curve, rise}` or `{id: "r0p0", curvePoints}`, and the depths of `p`.
 /// The curve spans the plane from edge to edge, with the overhang, and keeps its height over the wall.
 fn edit_curve(s: &mut Session, id: &str, curve: &Span, p: &Value) -> Result<Value> {
     let [thickness, fascia, soffit] = depths(p)?;
-    let missing = || bad("roofplane", format!("roof plane {id} not found"));
+    let missing = || bad(EDIT, format!("roof plane {id} not found"));
     let (r, index) = parse_roof_plane_id(id).ok_or_else(missing)?;
     let arch = &s.doc()?.arch;
     let old = arch.roofs.get(r).and_then(|r| r.planes.get(index)).ok_or_else(missing)?;
     if !old.is_covering() {
-        return Err(bad("roofplane", "a parapet has no curve"));
+        return Err(bad(EDIT, "a parapet has no curve"));
     }
     let far = |plane: &RoofPlane| plane.ring.iter().filter_map(|q| plane.distance(*q)).fold(0.0, |a: f64, d| if d.abs() > a.abs() { d } else { a });
     let [x0, y0, x1, y1] = old.base_edge;
@@ -327,16 +325,15 @@ fn edit_curve(s: &mut Session, id: &str, curve: &Span, p: &Value) -> Result<Valu
 fn edit_roof_plane(
     s: &mut Session,
     id_str: &str,
-    pitch_rise: Option<f64>,
-    pitch_run: Option<f64>,
+    pitch: Option<f64>,
     thickness: Option<f64>,
     fascia: Option<f64>,
     soffit: Option<f64>,
 ) -> Result<Value> {
-    let (r_idx, p_idx) = parse_roof_plane_id(id_str).ok_or_else(|| bad("roofplane", format!("invalid roof plane id: {}", id_str)))?;
+    let (r_idx, p_idx) = parse_roof_plane_id(id_str).ok_or_else(|| bad(EDIT, format!("invalid roof plane id: {}", id_str)))?;
     let curved = s.doc()?.arch.roofs.get(r_idx).and_then(|r| r.planes.get(p_idx)).is_some_and(|p| p.profile.is_some());
-    if curved && (pitch_rise.is_some() || pitch_run.is_some()) {
-        return Err(bad("roofplane", "this plane is curved: give it a `curve` and `rise`, or points to go `through`"));
+    if curved && pitch.is_some() {
+        return Err(bad(EDIT, "this plane is curved: give it a `curve` and `rise`, or `curvePoints`"));
     }
 
     let mut doc = s.doc_mut()?;
@@ -347,42 +344,24 @@ fn edit_roof_plane(
 
     let roof_level = arch.roofs.get(r_idx).map(|r| r.level);
     let seated = roof_level.map(|l| cadcraft_arch::ceiling::seated_ceiling_items(arch, l)).unwrap_or_default();
-    let roof = arch.roofs.get_mut(r_idx).ok_or_else(|| bad("roofplane", format!("roof r{} not found", r_idx)))?;
+    let roof = arch.roofs.get_mut(r_idx).ok_or_else(|| bad(EDIT, format!("roof r{} not found", r_idx)))?;
 
-    let plane = roof.planes.get_mut(p_idx).ok_or_else(|| bad("roofplane", format!("plane p{} not found", p_idx)))?;
+    if pitch.is_some() {
+        roof.restate_in_12();
+    }
+    let plane = roof.planes.get_mut(p_idx).ok_or_else(|| bad(EDIT, format!("plane p{} not found", p_idx)))?;
 
     let mut changed = false;
 
-    if let Some(v) = pitch_rise {
-        if !v.is_finite() {
-            return Err(bad("roofplane", "pitchRise must be finite"));
-        }
-        if roof.pitch_rise != v {
-            roof.pitch_rise = v;
-            changed = true;
-        }
-    }
-    if let Some(v) = pitch_run {
-        if v <= 0.0 || !v.is_finite() {
-            return Err(bad("roofplane", "pitchRun must be positive and finite"));
-        }
-        if roof.pitch_run != v {
-            roof.pitch_run = v;
-            changed = true;
-        }
-    }
-
-    if pitch_rise.is_some() || pitch_run.is_some() {
-        let new_slope = roof.pitch_rise / roof.pitch_run;
-        if (plane.slope - new_slope).abs() > 1e-9 {
-            plane.slope = new_slope;
-            changed = true;
-        }
+    if let Some(v) = pitch {
+        let slope = v / 12.0;
+        changed = roof.pitch_rise != v || (plane.slope - slope).abs() > 1e-9;
+        (roof.pitch_rise, plane.slope) = (v, slope);
     }
 
     if let Some(v) = thickness {
         if v < 0.0 || !v.is_finite() {
-            return Err(bad("roofplane", "thickness must be non-negative and finite"));
+            return Err(bad(EDIT, "`thickness` must be non-negative and finite"));
         }
         if plane.thickness != v {
             plane.thickness = v;
@@ -392,7 +371,7 @@ fn edit_roof_plane(
     }
     if let Some(v) = fascia {
         if v < 0.0 || !v.is_finite() {
-            return Err(bad("roofplane", "fascia must be non-negative and finite"));
+            return Err(bad(EDIT, "`fasciaDepth` must be non-negative and finite"));
         }
         let has_fascia = v > 0.0;
         if roof.fascia != has_fascia {
@@ -402,7 +381,7 @@ fn edit_roof_plane(
     }
     if let Some(v) = soffit {
         if v < 0.0 || !v.is_finite() {
-            return Err(bad("roofplane", "soffit must be non-negative and finite"));
+            return Err(bad(EDIT, "`soffitDepth` must be non-negative and finite"));
         }
         let has_soffit = v > 0.0;
         if roof.soffit != has_soffit {
@@ -412,7 +391,7 @@ fn edit_roof_plane(
     }
 
     if !changed {
-        return Err(bad("roofplane", "no changes specified"));
+        return Err(bad(EDIT, "no changes specified"));
     }
 
     roof.hand_edited = true;
@@ -428,35 +407,37 @@ fn edit_roof_plane(
     }))
 }
 
+/// Run the `roofplane.edit` command.
+fn run_roofplane_edit(s: &mut Session, p: &Value) -> Result<Value> {
+    let id = p.get("id").and_then(Value::as_str).ok_or_else(|| bad(EDIT, "`id` (\"r0p1\") is required"))?;
+    if let Some(curve) = curve_param(EDIT, p)? {
+        return edit_curve(s, id, &curve, p);
+    }
+    let number = |key: &str| match p.get(key).filter(|v| !v.is_null()) {
+        None => Ok(None),
+        Some(v) => depth_param(v).filter(|n| n.is_finite()).map(Some).ok_or_else(|| bad(EDIT, format!("`{key}` must be a finite number, not {v}"))),
+    };
+    let pitch = number("pitch")?;
+    edit_roof_plane(s, id, pitch, number("thickness")?, number("fasciaDepth")?, number("soffitDepth")?)
+}
+
 /// Run the `roofplane` command.
 fn run_roofplane(s: &mut Session, p: &Value) -> Result<Value> {
-    let curve = curve_param(p)?;
-    if let Some(edit_id) = p.get("edit").and_then(Value::as_str) {
-        if let Some(curve) = curve {
-            return edit_curve(s, edit_id, &curve, p);
-        }
-        let pitch_rise = p.get("pitchRise").and_then(Value::as_f64);
-        let pitch_run = p.get("pitchRun").and_then(Value::as_f64);
-        let thickness = p.get("thickness").and_then(depth_param);
-        let fascia = p.get("fascia").and_then(depth_param);
-        let soffit = p.get("soffit").and_then(depth_param);
-        return edit_roof_plane(s, edit_id, pitch_rise, pitch_run, thickness, fascia, soffit);
-    }
-
-    let points_val = p.get("points").ok_or_else(|| bad("roofplane", "`points` is required"))?;
-    let points_arr = points_val.as_array().ok_or_else(|| bad("roofplane", "`points` must be an array"))?;
+    let curve = curve_param("roofplane", p)?;
+    let points_val = p.get("polygon").ok_or_else(|| bad("roofplane", "`polygon` is required"))?;
+    let points_arr = points_val.as_array().ok_or_else(|| bad("roofplane", "`polygon` must be an array"))?;
     let mut points = Vec::new();
     for pt in points_arr {
-        let v = crate::cmd::point_value(pt).ok_or_else(|| bad("roofplane", "points must be finite"))?;
+        let v = crate::cmd::point_value(pt).ok_or_else(|| bad("roofplane", "the points of `polygon` must be finite"))?;
         if !v.is_finite() {
-            return Err(bad("roofplane", "points must be finite"));
+            return Err(bad("roofplane", "the points of `polygon` must be finite"));
         }
         points.push(v);
     }
 
-    let base_val = p.get("base").ok_or_else(|| bad("roofplane", "`base` is required"))?;
+    let base_val = p.get("baseEdge").ok_or_else(|| bad("roofplane", "`baseEdge` is required"))?;
 
-    let base_arr = base_val.as_array().ok_or_else(|| bad("roofplane", "`base` must be an array of two points"))?;
+    let base_arr = base_val.as_array().ok_or_else(|| bad("roofplane", "`baseEdge` must be an array of two points"))?;
 
     // Accept the flat four-number form `[x0, y0, x1, y1]` as well as the
     // two-point form `[[x0, y0], [x1, y1]]`; anything else is rejected.
@@ -470,33 +451,29 @@ fn run_roofplane(s: &mut Session, p: &Value) -> Result<Value> {
             crate::cmd::point_value(&base_arr[1]).ok_or_else(|| bad("roofplane", "invalid base point 1"))?,
         ),
         _ => {
-            return Err(bad("roofplane", "`base` must be an array of two points"));
+            return Err(bad("roofplane", "`baseEdge` must be an array of two points"));
         }
     };
 
-    let pitch_rise = match p.get("pitchRise") {
+    let pitch = match p.get("pitch") {
         None => 6.0,
-        Some(v) => v.as_f64().filter(|x| x.is_finite()).ok_or_else(|| bad("roofplane", "`pitchRise` must be a finite number"))?,
-    };
-    let pitch_run = match p.get("pitchRun") {
-        None => 12.0,
-        Some(v) => v.as_f64().filter(|x| x.is_finite()).ok_or_else(|| bad("roofplane", "`pitchRun` must be a finite number"))?,
+        Some(v) => v.as_f64().filter(|x| x.is_finite()).ok_or_else(|| bad("roofplane", "`pitch` must be a finite number"))?,
     };
     let thickness = match p.get("thickness") {
         None => 0.1,
         Some(v) => depth_param(v).ok_or_else(|| bad("roofplane", "`thickness` must be a finite number"))?,
     };
-    let fascia = match p.get("fascia") {
+    let fascia = match p.get("fasciaDepth") {
         None => 0.1,
-        Some(v) => depth_param(v).ok_or_else(|| bad("roofplane", "`fascia` must be a finite number"))?,
+        Some(v) => depth_param(v).ok_or_else(|| bad("roofplane", "`fasciaDepth` must be a finite number"))?,
     };
-    let soffit = match p.get("soffit") {
+    let soffit = match p.get("soffitDepth") {
         None => 0.1,
-        Some(v) => depth_param(v).ok_or_else(|| bad("roofplane", "`soffit` must be a finite number"))?,
+        Some(v) => depth_param(v).ok_or_else(|| bad("roofplane", "`soffitDepth` must be a finite number"))?,
     };
     let level = given_level("roofplane", "level", &s.doc()?.arch, p)?;
 
-    create_roof_plane(s, points, (base_0, base_1), pitch_rise, pitch_run, thickness, fascia, soffit, level, curve)
+    create_roof_plane(s, points, (base_0, base_1), pitch, thickness, fascia, soffit, level, curve)
 }
 
 /// Where the Roof Plane tool is in its prompts.
@@ -728,6 +705,7 @@ pub fn specs() -> Vec<crate::cmd::CommandSpec> {
             .menu(&["Architecture", "Roof and Ceilings", "Roof", "Plane"])
             .alias(&["rp"])
             .interactive(|_| Ok(Box::new(RoofPlaneM::default()))),
+        crate::cmd::CommandSpec::new(EDIT, "Edit Roof Plane", run_roofplane_edit),
     ]
 }
 
@@ -775,13 +753,14 @@ mod tests {
     fn the_other_settings_given_with_a_curve_are_taken_or_refused() {
         let mut s = Session::new();
         s.execute("roofplane", &json!({"polygon": [[0, 0], [3, 0], [3, 2], [0, 2]], "baseEdge": [0, 0, 3, 0]})).unwrap();
-        s.execute("roofplane.edit", &json!({"id": "r0p0", "curve": "arc", "rise": 0.5, "thickness": 0.4, "fasciaDepth": 0.33, "soffitDepth": 0})).unwrap();
+        s.execute("roofplane.edit", &json!({"id": "r0p0", "curve": "arc", "rise": 0.5, "thickness": 0.4, "fasciaDepth": 0.33, "soffitDepth": 0}))
+            .unwrap();
         let roof = s.doc().unwrap().arch.roofs[0].clone();
         assert_eq!((roof.thickness, roof.planes[0].thickness, roof.planes[0].fascia_depth, roof.fascia, roof.soffit), (0.4, 0.4, 0.33, true, false));
-        for bad in [json!({"pitchRise": 3}), json!({"pitchRun": 10}), json!({"thickness": -1.0}), json!({"fascia": "wide"})] {
+        for bad in [json!({"pitch": 3}), json!({"pitchRun": 10}), json!({"thickness": -1.0}), json!({"fasciaDepth": "wide"})] {
             let mut p = bad.clone();
-            (p["edit"], p["curve"], p["rise"]) = (json!("r0p0"), json!("arc"), json!(0.4));
-            assert!(s.execute("roofplane", &p).is_err(), "{bad}");
+            (p["id"], p["curve"], p["rise"]) = (json!("r0p0"), json!("arc"), json!(0.4));
+            assert!(s.execute("roofplane.edit", &p).is_err(), "{bad}");
             assert_eq!(s.doc().unwrap().arch.roofs[0], roof, "{bad}");
         }
     }
@@ -803,7 +782,7 @@ mod tests {
         for (more, at) in [
             (json!({"curve": "arc", "rise": 0.6}), [(0.0, 0.0), (1.5, 0.6), (3.0, 0.0)]),
             (json!({"curve": "eyebrow", "rise": 0.6}), [(0.0, 0.0), (0.75, 0.3), (1.5, 0.6)]),
-            (json!({"through": [[1.0, 0.5], [2.0, 0.2], [4.0, 0.0]]}), [(0.75, 0.5), (1.5, 0.2), (3.0, 0.0)]),
+            (json!({"curvePoints": [[1.0, 0.5], [2.0, 0.2], [4.0, 0.0]]}), [(0.75, 0.5), (1.5, 0.2), (3.0, 0.0)]),
         ] {
             let s = make(&more).unwrap();
             for (x, z) in at {
@@ -816,8 +795,8 @@ mod tests {
             json!({"curve": "arc", "rise": 2.0}),
             json!({"curve": "eyebrow", "rise": -1.0}),
             json!({"curve": "wave", "rise": 1.0}),
-            json!({"through": [[0.0, 0.0]]}),
-            json!({"through": "high"}),
+            json!({"curvePoints": [[0.0, 0.0]]}),
+            json!({"curvePoints": "high"}),
         ] {
             assert!(make(&bad).is_err(), "{bad}");
         }
@@ -894,10 +873,10 @@ mod tests {
     fn roofplane_makes_one_plane() {
         let mut s = Session::new();
         let params = json!({
-            "points": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
-            "base": [[0.0, 0.0], [10.0, 0.0]],
-            "pitchRise": 6.0,
-            "pitchRun": 12.0
+            "polygon": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
+            "baseEdge": [[0.0, 0.0], [10.0, 0.0]],
+            "pitch": 6.0,
+
         });
         let res = run_roofplane(&mut s, &params).unwrap();
         assert_eq!(res["handles"][0], "r0");
@@ -909,10 +888,10 @@ mod tests {
     fn roofplane_rejects_a_non_edge_base() {
         let mut s = Session::new();
         let params = json!({
-            "points": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
-            "base": [[0.0, 0.0], [5.0, 5.0]],
-            "pitchRise": 6.0,
-            "pitchRun": 12.0
+            "polygon": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
+            "baseEdge": [[0.0, 0.0], [5.0, 5.0]],
+            "pitch": 6.0,
+
         });
         let res = run_roofplane(&mut s, &params);
         assert!(res.is_err());
@@ -923,10 +902,10 @@ mod tests {
     fn roofplane_rejects_a_self_crossing_polygon() {
         let mut s = Session::new();
         let params = json!({
-            "points": [[0.0, 0.0], [10.0, 10.0], [10.0, 0.0], [0.0, 10.0]],
-            "base": [[0.0, 0.0], [10.0, 10.0]],
-            "pitchRise": 6.0,
-            "pitchRun": 12.0
+            "polygon": [[0.0, 0.0], [10.0, 10.0], [10.0, 0.0], [0.0, 10.0]],
+            "baseEdge": [[0.0, 0.0], [10.0, 10.0]],
+            "pitch": 6.0,
+
         });
         let res = run_roofplane(&mut s, &params);
         assert!(res.is_err());
@@ -943,10 +922,10 @@ mod tests {
         }
 
         let params = json!({
-            "points": pts,
-            "base": [pts[0], pts[1]],
-            "pitchRise": 6.0,
-            "pitchRun": 12.0
+            "polygon": pts,
+            "baseEdge": [pts[0], pts[1]],
+            "pitch": 6.0,
+
         });
         let res = run_roofplane(&mut s, &params);
         assert!(res.is_err());
@@ -957,10 +936,10 @@ mod tests {
     fn roofplane_rejects_degenerate_base() {
         let mut s = Session::new();
         let params = json!({
-            "points": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
-            "base": [[0.0, 0.0], [0.0, 0.0]],
-            "pitchRise": 6.0,
-            "pitchRun": 12.0
+            "polygon": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
+            "baseEdge": [[0.0, 0.0], [0.0, 0.0]],
+            "pitch": 6.0,
+
         });
         let res = run_roofplane(&mut s, &params);
         assert!(res.is_err());
@@ -971,18 +950,18 @@ mod tests {
     fn roofplane_edit_marks_hand_edited() {
         let mut s = Session::new();
         let params = json!({
-            "points": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
-            "base": [[0.0, 0.0], [10.0, 0.0]],
-            "pitchRise": 6.0,
-            "pitchRun": 12.0
+            "polygon": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
+            "baseEdge": [[0.0, 0.0], [10.0, 0.0]],
+            "pitch": 6.0,
+
         });
         run_roofplane(&mut s, &params).unwrap();
 
         let edit_params = json!({
-            "edit": "r0p0",
-            "pitchRise": 8.0
+            "id": "r0p0",
+            "pitch": 8.0
         });
-        let res = run_roofplane(&mut s, &edit_params).unwrap();
+        let res = run_roofplane_edit(&mut s, &edit_params).unwrap();
         assert_eq!(res["handles"][0], "r0");
 
         let doc = s.doc().unwrap();
@@ -994,10 +973,10 @@ mod tests {
     fn roofplane_edit_of_unknown_id_is_refused() {
         let mut s = Session::new();
         let params = json!({
-            "edit": "r99p0",
-            "pitchRise": 8.0
+            "id": "r99p0",
+            "pitch": 8.0
         });
-        let res = run_roofplane(&mut s, &params);
+        let res = run_roofplane_edit(&mut s, &params);
         assert!(res.is_err());
         assert!(res.unwrap_err().to_string().contains("not found"));
     }
@@ -1021,10 +1000,9 @@ mod tests {
     fn roofplane_rejects_nan_pitch() {
         let mut s = Session::new();
         let mut params = serde_json::Map::new();
-        params.insert("points".to_string(), json!([[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]]));
-        params.insert("base".to_string(), json!([[0.0, 0.0], [10.0, 0.0]]));
-        params.insert("pitchRise".to_string(), serde_json::Value::from(f64::NAN));
-        params.insert("pitchRun".to_string(), json!(12.0));
+        params.insert("polygon".to_string(), json!([[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]]));
+        params.insert("baseEdge".to_string(), json!([[0.0, 0.0], [10.0, 0.0]]));
+        params.insert("pitch".to_string(), serde_json::Value::from(f64::NAN));
         let params = serde_json::Value::Object(params);
         let res = run_roofplane(&mut s, &params);
         assert!(res.is_err());
@@ -1035,33 +1013,33 @@ mod tests {
     fn roofplane_rejects_zero_pitch_run() {
         let mut s = Session::new();
         let params = json!({
-            "points": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
-            "base": [[0.0, 0.0], [10.0, 0.0]],
-            "pitchRise": 6.0,
+            "polygon": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
+            "baseEdge": [[0.0, 0.0], [10.0, 0.0]],
+            "pitch": 6.0,
             "pitchRun": 0.0
         });
-        let res = run_roofplane(&mut s, &params);
+        let res = s.execute("roofplane", &params);
         assert!(res.is_err());
-        assert!(res.unwrap_err().to_string().contains("positive"));
+        assert!(res.unwrap_err().to_string().contains("`pitchRun` is gone"));
     }
 
     #[test]
     fn roofplane_edit_refuses_noop() {
         let mut s = Session::new();
         let params = json!({
-            "points": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
-            "base": [[0.0, 0.0], [10.0, 0.0]],
-            "pitchRise": 6.0,
-            "pitchRun": 12.0
+            "polygon": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
+            "baseEdge": [[0.0, 0.0], [10.0, 0.0]],
+            "pitch": 6.0,
+
         });
         run_roofplane(&mut s, &params).unwrap();
 
         let edit_params = json!({
-            "edit": "r0p0",
-            "pitchRise": 6.0,
-            "pitchRun": 12.0
+            "id": "r0p0",
+            "pitch": 6.0,
+
         });
-        let res = run_roofplane(&mut s, &edit_params);
+        let res = run_roofplane_edit(&mut s, &edit_params);
         assert!(res.is_err());
         assert!(res.unwrap_err().to_string().contains("no changes"));
     }
@@ -1070,10 +1048,10 @@ mod tests {
     fn roofplane_accepts_three_points() {
         let mut s = Session::new();
         let params = json!({
-            "points": [[0.0, 0.0], [10.0, 0.0], [0.0, 10.0]],
-            "base": [[0.0, 0.0], [10.0, 0.0]],
-            "pitchRise": 6.0,
-            "pitchRun": 12.0
+            "polygon": [[0.0, 0.0], [10.0, 0.0], [0.0, 10.0]],
+            "baseEdge": [[0.0, 0.0], [10.0, 0.0]],
+            "pitch": 6.0,
+
         });
         let res = run_roofplane(&mut s, &params).unwrap();
         assert_eq!(res["handles"][0], "r0");
@@ -1084,10 +1062,10 @@ mod tests {
     fn roofplane_base_on_last_edge() {
         let mut s = Session::new();
         let params = json!({
-            "points": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
-            "base": [[0.0, 10.0], [0.0, 0.0]],
-            "pitchRise": 6.0,
-            "pitchRun": 12.0
+            "polygon": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
+            "baseEdge": [[0.0, 10.0], [0.0, 0.0]],
+            "pitch": 6.0,
+
         });
         let res = run_roofplane(&mut s, &params).unwrap();
         assert_eq!(res["handles"][0], "r0");
@@ -1097,19 +1075,19 @@ mod tests {
     fn roofplane_edit_pitch_updates_slope() {
         let mut s = Session::new();
         let params = json!({
-            "points": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
-            "base": [[0.0, 0.0], [10.0, 0.0]],
-            "pitchRise": 6.0,
-            "pitchRun": 12.0
+            "polygon": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
+            "baseEdge": [[0.0, 0.0], [10.0, 0.0]],
+            "pitch": 6.0,
+
         });
         run_roofplane(&mut s, &params).unwrap();
 
         let edit_params = json!({
-            "edit": "r0p0",
-            "pitchRise": 12.0,
-            "pitchRun": 12.0
+            "id": "r0p0",
+            "pitch": 12.0,
+
         });
-        run_roofplane(&mut s, &edit_params).unwrap();
+        run_roofplane_edit(&mut s, &edit_params).unwrap();
 
         let doc = s.doc().unwrap();
         let roof = &doc.arch.roofs[0];
@@ -1121,10 +1099,10 @@ mod tests {
     fn roofplane_creates_roof_layer() {
         let mut s = Session::new();
         let params = json!({
-            "points": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
-            "base": [[0.0, 0.0], [10.0, 0.0]],
-            "pitchRise": 6.0,
-            "pitchRun": 12.0
+            "polygon": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
+            "baseEdge": [[0.0, 0.0], [10.0, 0.0]],
+            "pitch": 6.0,
+
         });
         run_roofplane(&mut s, &params).unwrap();
         let d = s.doc().unwrap();
@@ -1136,10 +1114,10 @@ mod tests {
     fn roofplane_rejects_negative_thickness() {
         let mut s = Session::new();
         let params = json!({
-            "points": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
-            "base": [[0.0, 0.0], [10.0, 0.0]],
-            "pitchRise": 6.0,
-            "pitchRun": 12.0,
+            "polygon": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
+            "baseEdge": [[0.0, 0.0], [10.0, 0.0]],
+            "pitch": 6.0,
+
             "thickness": -0.1
         });
         let res = run_roofplane(&mut s, &params);
@@ -1153,10 +1131,10 @@ mod tests {
     fn roofplane_accepts_a_closed_ring() {
         let mut s = Session::new();
         let params = json!({
-            "points": [[-0.1, -0.1], [10.1, -0.1], [10.1, 4.0], [-0.1, 4.0], [-0.1, -0.1]],
-            "base": [[-0.1, -0.1], [10.1, -0.1]],
-            "pitchRise": 6.0,
-            "pitchRun": 12.0,
+            "polygon": [[-0.1, -0.1], [10.1, -0.1], [10.1, 4.0], [-0.1, 4.0], [-0.1, -0.1]],
+            "baseEdge": [[-0.1, -0.1], [10.1, -0.1]],
+            "pitch": 6.0,
+
         });
         let res = run_roofplane(&mut s, &params);
         assert!(res.is_ok(), "closed ring rejected: {res:?}");
@@ -1179,12 +1157,12 @@ mod tests {
     fn roofplane_numeric_fascia_and_soffit() {
         let mut s = Session::new();
         let params = json!({
-            "points": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
-            "base": [[0.0, 0.0], [10.0, 0.0]],
-            "pitchRise": 6.0,
-            "pitchRun": 12.0,
-            "fascia": 0.2,
-            "soffit": 0.15,
+            "polygon": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
+            "baseEdge": [[0.0, 0.0], [10.0, 0.0]],
+            "pitch": 6.0,
+
+            "fasciaDepth": 0.2,
+            "soffitDepth": 0.15,
         });
         let res = run_roofplane(&mut s, &params);
         assert!(res.is_ok(), "numeric fascia/soffit rejected: {res:?}");
@@ -1199,10 +1177,10 @@ mod tests {
         let res2 = run_roofplane(
             &mut s2,
             &json!({
-                "points": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
-                "base": [[0.0, 0.0], [10.0, 0.0]],
-                "fascia": 0.0,
-                "soffit": 0.0,
+                "polygon": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
+                "baseEdge": [[0.0, 0.0], [10.0, 0.0]],
+                "fasciaDepth": 0.0,
+                "soffitDepth": 0.0,
             }),
         );
         assert!(res2.is_ok(), "zero fascia/soffit rejected: {res2:?}");
@@ -1219,12 +1197,12 @@ mod tests {
     fn roofplane_reports_the_roof_in_inspect() {
         let mut s = Session::new();
         let params = json!({
-            "points": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
-            "base": [[0.0, 0.0], [10.0, 0.0]],
-            "pitchRise": 6.0,
-            "pitchRun": 12.0,
-            "fascia": 0.2,
-            "soffit": 0.15,
+            "polygon": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
+            "baseEdge": [[0.0, 0.0], [10.0, 0.0]],
+            "pitch": 6.0,
+
+            "fasciaDepth": 0.2,
+            "soffitDepth": 0.15,
         });
         let res = run_roofplane(&mut s, &params);
         assert!(res.is_ok(), "roofplane rejected: {res:?}");
@@ -1256,10 +1234,9 @@ mod tests {
         points.as_array_mut().unwrap().push(json!([0.0, 10.0]));
 
         let mut params = serde_json::Map::new();
-        params.insert("points".to_string(), points);
-        params.insert("base".to_string(), json!([[0.0, 0.0], [10.0, 0.0]]));
-        params.insert("pitchRise".to_string(), json!(6.0));
-        params.insert("pitchRun".to_string(), json!(12.0));
+        params.insert("polygon".to_string(), points);
+        params.insert("baseEdge".to_string(), json!([[0.0, 0.0], [10.0, 0.0]]));
+        params.insert("pitch".to_string(), json!(6.0));
         let params = serde_json::Value::Object(params);
         let res = run_roofplane(&mut s, &params);
         assert!(res.is_err());
@@ -1271,19 +1248,19 @@ mod tests {
     fn roofplane_two_roofs_get_sequential_ids() {
         let mut s = Session::new();
         let params1 = json!({
-            "points": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
-            "base": [[0.0, 0.0], [10.0, 0.0]],
-            "pitchRise": 6.0,
-            "pitchRun": 12.0
+            "polygon": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
+            "baseEdge": [[0.0, 0.0], [10.0, 0.0]],
+            "pitch": 6.0,
+
         });
         let res1 = run_roofplane(&mut s, &params1).unwrap();
         assert_eq!(res1["handles"][0], "r0");
 
         let params2 = json!({
-            "points": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
-            "base": [[10.0, 0.0], [10.0, 10.0]],
-            "pitchRise": 6.0,
-            "pitchRun": 12.0
+            "polygon": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
+            "baseEdge": [[10.0, 0.0], [10.0, 10.0]],
+            "pitch": 6.0,
+
         });
         let res2 = run_roofplane(&mut s, &params2).unwrap();
         assert_eq!(res2["handles"][0], "r1");
@@ -1294,10 +1271,10 @@ mod tests {
     fn roofplane_negative_pitch_rise() {
         let mut s = Session::new();
         let params = json!({
-            "points": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
-            "base": [[0.0, 0.0], [10.0, 0.0]],
-            "pitchRise": -6.0,
-            "pitchRun": 12.0
+            "polygon": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
+            "baseEdge": [[0.0, 0.0], [10.0, 0.0]],
+            "pitch": -6.0,
+
         });
         let res = run_roofplane(&mut s, &params).unwrap();
         let doc = s.doc().unwrap();
@@ -1311,18 +1288,18 @@ mod tests {
     fn roofplane_edit_thickness_only() {
         let mut s = Session::new();
         let params = json!({
-            "points": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
-            "base": [[0.0, 0.0], [10.0, 0.0]],
-            "pitchRise": 6.0,
-            "pitchRun": 12.0
+            "polygon": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
+            "baseEdge": [[0.0, 0.0], [10.0, 0.0]],
+            "pitch": 6.0,
+
         });
         run_roofplane(&mut s, &params).unwrap();
 
         let edit_params = json!({
-            "edit": "r0p0",
+            "id": "r0p0",
             "thickness": 0.25
         });
-        run_roofplane(&mut s, &edit_params).unwrap();
+        run_roofplane_edit(&mut s, &edit_params).unwrap();
 
         let doc = s.doc().unwrap();
         let roof = &doc.arch.roofs[0];
@@ -1335,10 +1312,10 @@ mod tests {
     fn roofplane_closed_ring_three_points() {
         let mut s = Session::new();
         let params = json!({
-            "points": [[0.0, 0.0], [10.0, 0.0], [0.0, 10.0], [0.0, 0.0]],
-            "base": [[0.0, 0.0], [10.0, 0.0]],
-            "pitchRise": 6.0,
-            "pitchRun": 12.0
+            "polygon": [[0.0, 0.0], [10.0, 0.0], [0.0, 10.0], [0.0, 0.0]],
+            "baseEdge": [[0.0, 0.0], [10.0, 0.0]],
+            "pitch": 6.0,
+
         });
         let res = run_roofplane(&mut s, &params).unwrap();
         let doc = s.doc().unwrap();
@@ -1352,10 +1329,10 @@ mod tests {
     fn roofplane_huge_coordinates() {
         let mut s = Session::new();
         let params = json!({
-            "points": [[0.0, 0.0], [1e6, 0.0], [1e6, 1e6], [0.0, 1e6]],
-            "base": [[0.0, 0.0], [1e6, 0.0]],
-            "pitchRise": 6.0,
-            "pitchRun": 12.0
+            "polygon": [[0.0, 0.0], [1e6, 0.0], [1e6, 1e6], [0.0, 1e6]],
+            "baseEdge": [[0.0, 0.0], [1e6, 0.0]],
+            "pitch": 6.0,
+
         });
         let res = run_roofplane(&mut s, &params).unwrap();
         let area = res["projectedArea"].as_f64().unwrap();
@@ -1371,13 +1348,13 @@ mod tests {
     fn roofplane_accepts_a_flat_base_array() {
         let mut s = Session::new();
         let params = json!({
-            "points": [[0, 0], [6, 0], [6, 4], [0, 4], [0, 0]],
-            "base": [0, 0, 6, 0],
-            "pitchRise": 6,
-            "pitchRun": 12,
+            "polygon": [[0, 0], [6, 0], [6, 4], [0, 4], [0, 0]],
+            "baseEdge": [0, 0, 6, 0],
+            "pitch": 6,
+
             "thickness": 0.25,
-            "fascia": true,
-            "soffit": true,
+            "fasciaDepth": true,
+            "soffitDepth": true,
         });
         let res = run_roofplane(&mut s, &params);
         assert!(res.is_ok(), "flat-base roofplane rejected: {res:?}");
@@ -1407,10 +1384,10 @@ mod tests {
     fn roofplane_rejects_a_base_that_is_not_two_points_or_four_numbers() {
         let mut s = Session::new();
         let params = json!({
-            "points": [[0, 0], [6, 0], [6, 4], [0, 4]],
-            "base": [0.0, 0.0, 6.0],
-            "pitchRise": 6,
-            "pitchRun": 12,
+            "polygon": [[0, 0], [6, 0], [6, 4], [0, 4]],
+            "baseEdge": [0.0, 0.0, 6.0],
+            "pitch": 6,
+
         });
         let res = run_roofplane(&mut s, &params);
         assert!(res.is_err());
@@ -1423,10 +1400,10 @@ mod tests {
     fn roofplane_refuses_an_unknown_level() {
         let mut s = Session::new();
         let params = json!({
-            "points": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
-            "base": [[0.0, 0.0], [10.0, 0.0]],
-            "pitchRise": 6.0,
-            "pitchRun": 12.0,
+            "polygon": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
+            "baseEdge": [[0.0, 0.0], [10.0, 0.0]],
+            "pitch": 6.0,
+
             "level": 99
         });
         let e = run_roofplane(&mut s, &params).unwrap_err().to_string();
@@ -1439,21 +1416,21 @@ mod tests {
     fn roofplane_edit_accepts_boolean_fascia_and_soffit() {
         let mut s = Session::new();
         let params = json!({
-            "points": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
-            "base": [[0.0, 0.0], [10.0, 0.0]],
-            "pitchRise": 6.0,
-            "pitchRun": 12.0,
-            "fascia": true,
-            "soffit": true,
+            "polygon": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
+            "baseEdge": [[0.0, 0.0], [10.0, 0.0]],
+            "pitch": 6.0,
+
+            "fasciaDepth": true,
+            "soffitDepth": true,
         });
         run_roofplane(&mut s, &params).unwrap();
 
         let edit_params = json!({
-            "edit": "r0p0",
-            "fascia": false,
-            "soffit": false,
+            "id": "r0p0",
+            "fasciaDepth": false,
+            "soffitDepth": false,
         });
-        let res = run_roofplane(&mut s, &edit_params);
+        let res = run_roofplane_edit(&mut s, &edit_params);
         assert!(res.is_ok(), "edit with boolean fascia/soffit rejected: {res:?}");
 
         let doc = s.doc().unwrap();
@@ -1467,19 +1444,19 @@ mod tests {
     fn roofplane_edit_accepts_numeric_fascia() {
         let mut s = Session::new();
         let params = json!({
-            "points": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
-            "base": [[0.0, 0.0], [10.0, 0.0]],
-            "pitchRise": 6.0,
-            "pitchRun": 12.0,
-            "fascia": 0.0,
+            "polygon": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
+            "baseEdge": [[0.0, 0.0], [10.0, 0.0]],
+            "pitch": 6.0,
+
+            "fasciaDepth": 0.0,
         });
         run_roofplane(&mut s, &params).unwrap();
 
         let edit_params = json!({
-            "edit": "r0p0",
-            "fascia": 0.15,
+            "id": "r0p0",
+            "fasciaDepth": 0.15,
         });
-        let res = run_roofplane(&mut s, &edit_params);
+        let res = run_roofplane_edit(&mut s, &edit_params);
         assert!(res.is_ok(), "edit with numeric fascia rejected: {res:?}");
 
         let doc = s.doc().unwrap();
@@ -1498,10 +1475,9 @@ mod tests {
         base.as_array_mut().unwrap().push(json!(0.0));
 
         let mut params = serde_json::Map::new();
-        params.insert("points".to_string(), json!([[0.0, 0.0], [6.0, 0.0], [6.0, 4.0], [0.0, 4.0]]));
-        params.insert("base".to_string(), base);
-        params.insert("pitchRise".to_string(), json!(6.0));
-        params.insert("pitchRun".to_string(), json!(12.0));
+        params.insert("polygon".to_string(), json!([[0.0, 0.0], [6.0, 0.0], [6.0, 4.0], [0.0, 4.0]]));
+        params.insert("baseEdge".to_string(), base);
+        params.insert("pitch".to_string(), json!(6.0));
         let params = serde_json::Value::Object(params);
         let res = run_roofplane(&mut s, &params);
         assert!(res.is_err());
@@ -1514,10 +1490,10 @@ mod tests {
     fn roofplane_rejects_flat_base_with_non_number() {
         let mut s = Session::new();
         let params = json!({
-            "points": [[0.0, 0.0], [6.0, 0.0], [6.0, 4.0], [0.0, 4.0]],
-            "base": [0.0, "a", 6.0, 0.0],
-            "pitchRise": 6.0,
-            "pitchRun": 12.0,
+            "polygon": [[0.0, 0.0], [6.0, 0.0], [6.0, 4.0], [0.0, 4.0]],
+            "baseEdge": [0.0, "a", 6.0, 0.0],
+            "pitch": 6.0,
+
         });
         let res = run_roofplane(&mut s, &params);
         assert!(res.is_err());
@@ -1530,10 +1506,10 @@ mod tests {
     fn roofplane_accepts_boolean_thickness() {
         let mut s = Session::new();
         let params = json!({
-            "points": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
-            "base": [[0.0, 0.0], [10.0, 0.0]],
-            "pitchRise": 6.0,
-            "pitchRun": 12.0,
+            "polygon": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
+            "baseEdge": [[0.0, 0.0], [10.0, 0.0]],
+            "pitch": 6.0,
+
             "thickness": true,
         });
         let res = run_roofplane(&mut s, &params);
@@ -1544,10 +1520,10 @@ mod tests {
 
         let mut s2 = Session::new();
         let params2 = json!({
-            "points": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
-            "base": [[0.0, 0.0], [10.0, 0.0]],
-            "pitchRise": 6.0,
-            "pitchRun": 12.0,
+            "polygon": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
+            "baseEdge": [[0.0, 0.0], [10.0, 0.0]],
+            "pitch": 6.0,
+
             "thickness": false,
         });
         let res2 = run_roofplane(&mut s2, &params2);

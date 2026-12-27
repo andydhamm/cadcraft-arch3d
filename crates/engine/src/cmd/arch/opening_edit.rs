@@ -233,18 +233,18 @@ fn apply_shape_and_trim(edited: &mut Opening, p: &Value) -> Result<(), EngineErr
     if given("sillSides") && edited.kind == OpeningKind::CasedOpening {
         return Err(bad(CMD, "a cased opening has no sill"));
     }
-    if edited.kind == OpeningKind::Niche && ["top", "recess", "casing", "sillSides", "casingSides"].iter().any(|k| given(k)) {
+    if edited.kind == OpeningKind::Niche && ["topShape", "recessDepth", "casingWidth", "sillSides", "casingSides"].iter().any(|k| given(k)) {
         return Err(bad(CMD, "a niche has no head, frame or casing to edit"));
     }
     // The grille has forms of its own here.
     let mut own = p.clone();
     own.as_object_mut().map(|o| o.remove("grille"));
     super::opening::Trim::parse(CMD, edited.kind, &own)?.apply(edited);
-    if given("recess") {
-        edited.recess = size_param(CMD, p, "recess", true)?.unwrap_or(edited.recess);
+    if given("recessDepth") {
+        edited.recess = size_param(CMD, p, "recessDepth", true)?.unwrap_or(edited.recess);
     }
-    if given("casing") {
-        edited.casing_width = size_param(CMD, p, "casing", true)?.unwrap_or(edited.casing_width);
+    if given("casingWidth") {
+        edited.casing_width = size_param(CMD, p, "casingWidth", true)?.unwrap_or(edited.casing_width);
     }
     Ok(())
 }
@@ -274,11 +274,11 @@ fn run_opening_edit(s: &mut Session, p: &Value) -> Result<Value, crate::EngineEr
         "projectionDepth",
         "sideAngle",
         "hinge",
-        "top",
+        "topShape",
         "topRise",
         "roofOffset",
-        "recess",
-        "casing",
+        "recessDepth",
+        "casingWidth",
         "sillSides",
         "casingSides",
     ]
@@ -289,7 +289,7 @@ fn run_opening_edit(s: &mut Session, p: &Value) -> Result<Value, crate::EngineEr
     if !any_change && hardware.is_none() {
         return Err(bad(
             CMD,
-            "`width`, `height`, `sill`, `swing`, `style`, `hinge`, `top`, `recess`, `casing`, `grille`, `hardware`, a side or a type param is required",
+            "`width`, `height`, `sill`, `swing`, `style`, `hinge`, `topShape`, `recessDepth`, `casingWidth`, `grille`, `hardware`, a side or a type param is required",
         ));
     }
 
@@ -1007,17 +1007,19 @@ mod tests {
     fn edit_changes_all_that_a_new_opening_is_given() {
         let read = |s: &mut Session| s.execute("arch.inspect", &json!({"openings": true})).unwrap()["openings"][0].clone();
         let mut s = with_door();
-        s.execute("opening.edit", &json!({"id": "o0", "hinge": "right", "recess": 0.05, "casing": 0.12, "casingSides": "both"})).unwrap();
+        s.execute("opening.edit", &json!({"id": "o0", "hinge": "right", "recessDepth": 0.05, "casingWidth": 0.12, "casingSides": "both"})).unwrap();
         let o = read(&mut s);
         assert_eq!((&o["hinge"], &o["recess"], &o["casingSides"]), (&json!("right"), &json!(0.05), &json!("both")), "{o}");
         assert_eq!(s.doc().unwrap().arch.openings[0].casing_width, 0.12);
-        assert!(s.execute("opening.edit", &json!({"id": "o0", "top": "round"})).is_err(), "a door has no head to shape");
+        assert!(s.execute("opening.edit", &json!({"id": "o0", "topShape": "round"})).is_err(), "a door has no head to shape");
 
         let mut s = with_window();
-        s.execute("opening.edit", &json!({"id": "o0", "top": "segment", "topRise": 0.2, "sillSides": "none"})).unwrap();
+        s.execute("opening.edit", &json!({"id": "o0", "topShape": "segment", "topRise": 0.2, "sillSides": "none"})).unwrap();
         let o = read(&mut s);
         assert_eq!((&o["top"], &o["topRise"], &o["sillSides"]), (&json!("segment"), &json!(0.2), &json!("none")), "{o}");
-        for p in [json!({"topRise": 5}), json!({"hinge": "left"}), json!({"top": "roof"}), json!({"recess": -1}), json!({"casingSides": "up"})] {
+        for p in
+            [json!({"topRise": 5}), json!({"hinge": "left"}), json!({"topShape": "roof"}), json!({"recessDepth": -1}), json!({"casingSides": "up"})]
+        {
             let mut call = json!({"id": "o0"});
             call.as_object_mut().unwrap().extend(p.as_object().unwrap().clone());
             assert!(s.execute("opening.edit", &call).is_err(), "{p}");

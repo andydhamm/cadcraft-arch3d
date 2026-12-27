@@ -98,7 +98,7 @@ fn hdr() -> Vec<u8> {
 #[test]
 fn backdrop_reads_its_hdr_file_inside_the_roots_only() {
     let f = Folders::new("backdrop");
-    f.reads(&mut session(), "backdrop", "sky.hdr", &hdr(), |p| json!({"kind": "hdri", "file": p}));
+    f.reads(&mut session(), "backdrop", "sky.hdr", &hdr(), |p| json!({"kind": "hdri", "path": p}));
 }
 
 /// `look` takes no file: a backdrop or a path among its keys is refused as unknown.
@@ -131,7 +131,7 @@ fn plant_species_reads_its_file_inside_the_roots_only() {
     let f = Folders::new("species");
     let species = json!([{"name": "Test Shrub", "form": "shrub", "crown": "sphere", "matureHeight": 2.0,
         "matureSpread": 1.5, "plantedHeight": 0.5, "yearsToMature": 5.0}]);
-    f.reads(&mut session(), "plant.species", "species.json", species.to_string().as_bytes(), |p| json!({"file": p}));
+    f.reads(&mut session(), "plant.species", "species.json", species.to_string().as_bytes(), |p| json!({"path": p}));
 }
 
 const IES: &str = "IESNA:LM-63-2002\nTILT=NONE\n1 1000 1 3 1 1 2 0 0 0\n1 1 10\n0 45 90\n0\n100 80 0\n";
@@ -250,7 +250,7 @@ fn sunstudy_writes_inside_the_write_root_only() {
     let f = Folders::new("sunstudy");
     let mut s = renderer();
     s.execute("site", &json!({"latitude": 51.05, "trueNorth": 0})).unwrap();
-    let study = |out: &str| json!({"date": "2026-06-21", "from": "12:00", "to": "13:00", "step": "1h", "out": out});
+    let study = |out: &str| json!({"date": "2026-06-21", "from": "12:00", "to": "13:00", "step": "1h", "path": out});
     for prefix in f.escapes("write", "day") {
         f.rejected(&mut s, "sunstudy", &study(&prefix));
     }

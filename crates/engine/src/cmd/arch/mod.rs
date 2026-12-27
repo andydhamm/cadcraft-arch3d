@@ -249,7 +249,7 @@ mod room_id_tests {
     #[test]
     fn every_command_reads_a_room_the_same_way() {
         let commands: [(&str, &str, Value); 4] = [
-            ("room", "id", json!({"name": "Den"})),
+            ("room.edit", "id", json!({"name": "Den"})),
             ("tray", "room", json!({"inset": 0.3, "depth": 0.1})),
             ("outlets.auto", "room", json!({"dryRun": true})),
             ("lightfixture", "room", json!({"rows": 1, "cols": 1})),

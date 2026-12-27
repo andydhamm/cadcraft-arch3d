@@ -1,7 +1,7 @@
-//! The `room` command: create an architectural room from a drawn polygon.
+//! The `room` command, which creates an architectural room from a drawn polygon, and `room.edit`, which changes one.
 //!
-//! JSON parameters (create path):
-//! - `points`: required, `[[x, y], ...]` — an explicitly closed ring (the last
+//! JSON parameters of `room`:
+//! - `polygon`: required, `[[x, y], ...]` — an explicitly closed ring (the last
 //!   point repeats the first within 1e-6). After dropping the trailing duplicate,
 //!   4 or more distinct points must form a simple polygon with finite area at
 //!   least `MIN_ROOM_AREA`.
@@ -11,9 +11,9 @@
 //!   Unknown values are refused (never coerced to `Other`).
 //! - `level`: optional, a level's name or its numeric index; absent means index 0.
 //!   Unknown names/indices are refused (never a silent default).
-//! - `ceiling`: optional positive height, stored as the room's ceiling height: its ROUGH
+//! - `ceilingHeight`: optional positive height, stored as the room's ceiling height: its ROUGH
 //!   ceiling (the underside of the structure above, from the level's floor).
-//! - `floor`: optional height of the room's floor above its level's floor, negative for a
+//! - `floorHeight`: optional height of the room's floor above its level's floor, negative for a
 //!   sunken room. Refused out of range, at or above the ceiling, on a porch, a deck or an
 //!   Open Below room, where it would leave too little height in a room below, and where a
 //!   door raised with it would reach over its wall (`cadcraft_arch::floor`).
@@ -28,15 +28,15 @@
 //!   (`cadcraft_arch::ceiling::vault::check_flat_ceiling`).
 //!
 //!
-//! JSON parameters (edit path — `id` present; `points`, `level` are ignored):
+//! JSON parameters of `room.edit`:
 //! - `id`: the room to edit — `"r12"` (case-insensitive, the leading `r` may be
 //!   omitted) or a plain non-negative integer; unknown ids are refused.
-//! - `name` / `type` / `ceiling` / `floor` / `flatCeiling` / `ceilingStack`: only
-//!   keys present change (an absent `ceiling` or `floor` keeps the stored height,
+//! - `name` / `type` / `ceilingHeight` / `floorHeight` / `flatCeiling` / `ceilingStack`: only
+//!   keys present change (an absent `ceilingHeight` or `floorHeight` keeps the stored height,
 //!   `null` clears it, a number sets it); all are validated before the model is
 //!   written, and an edit with none of them is refused. An edit that raises a flat
 //!   ceiling (or turns `flatCeiling` on) is refused above the roof underside; one that
-//!   keeps or lowers it never is. The level's ceiling-hung items, and with `floor` those of
+//!   keeps or lowers it never is. The level's ceiling-hung items, and with `floorHeight` those of
 //!   the levels below, are re-seated after the edit. Areas are refreshed by the area pass.
 //!
 //! Returns `{"id": "r0", "handle": "...", "type": ..., "interiorArea": n,
@@ -66,6 +66,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .menu(&["Architecture", "Rooms and Levels", "Room"])
             .alias(&["rm"])
             .interactive(|_| Ok(Box::new(RoomM::default()))),
+        CommandSpec::new("room.edit", "Edit Room", run_room_edit).menu(&["Architecture", "Rooms and Levels", "Edit Room"]),
     ]
 }
 
@@ -217,14 +218,16 @@ fn edit_height_param(p: &Value, key: &str) -> Result<Option<Option<f64>>> {
     }
 }
 
-/// `floor` on create: absent and `null` are `None`; any finite number is a height (its range is
+/// `floorHeight` on create: absent and `null` are `None`; any finite number is a height (its range is
 /// [`cadcraft_arch::floor::check`]'s); anything else is refused.
 fn floor_param(p: &Value) -> Result<Option<f64>> {
-    match p.get("floor") {
+    match p.get("floorHeight") {
         None | Some(Value::Null) => Ok(None),
         Some(v) => match v.as_f64().filter(|h| h.is_finite()) {
             Some(h) => Ok(Some(h)),
-            None => Err(bad("room", format!("`floor` must be a height in metres above the level's floor, negative for a sunken room, got `{v}`"))),
+            None => {
+                Err(bad("room", format!("`floorHeight` must be a height in metres above the level's floor, negative for a sunken room, got `{v}`")))
+            }
         },
     }
 }
@@ -287,108 +290,108 @@ fn guard_flat_ceiling(arch: &cadcraft_doc::arch::ArchModel, room: &Room) -> Resu
     Ok(())
 }
 
+/// `room.edit`: change a room by its `id`. Every field is validated before the model is written (on a copy of the room,
+/// read through `doc()`, so a refusal leaves no undo step), only present fields are touched, and the arch revision is
+/// touched exactly once.
+fn run_room_edit(s: &mut Session, p: &Value) -> Result<Value> {
+    const CMD: &str = "room.edit";
+    let id_val = p.get("id").ok_or_else(|| bad(CMD, "`id` (\"r0\") is required"))?;
+    let label = id_val.to_string();
+    let id = parse_room_id(CMD, id_val)?;
+    let name = str_param(p, "name").map(|t| t.to_string());
+    let room_type = match str_param(p, "type") {
+        None => None,
+        Some(t) => match parse_room_type(t) {
+            Some(rt) => Some(rt),
+            None => return Err(bad(CMD, format!("unknown room type `{t}`"))),
+        },
+    };
+    let ceiling = edit_height_param(p, "ceilingHeight")?;
+    let floor = if p.get("floorHeight").is_some() { Some(floor_param(p)?) } else { None };
+    let flat = flat_ceiling_param(p)?;
+    let ceiling_stack = ceiling_stack_param(p)?;
+
+    let (idx, edited, seated) = {
+        let arch = &s.doc()?.arch;
+        let idx = arch.room_index(id).ok_or_else(|| bad(CMD, format!("no such room `{label}`")))?;
+        let stored = arch.rooms.get(idx).ok_or_else(|| bad(CMD, format!("no such room `{label}`")))?;
+        if name.is_none() && room_type.is_none() && ceiling.is_none() && floor.is_none() && flat.is_none() && ceiling_stack.is_none() {
+            return Err(bad(CMD, "nothing to change"));
+        }
+        let mut edited = stored.clone();
+        if let Some(n) = name {
+            edited.name = n;
+        }
+        if let Some(rt) = room_type {
+            if rt != edited.room_type {
+                edited.floor_finish = None;
+            }
+            edited.room_type = rt;
+        }
+        if let Some(c) = ceiling {
+            edited.ceiling_height = c;
+        }
+        if let Some(f) = floor {
+            edited.floor_height = f;
+        }
+        if let Some(f) = flat {
+            edited.flat_ceiling = f;
+        }
+        if let Some(st) = ceiling_stack {
+            edited.ceiling_stack = st;
+        }
+        // Only an edit that raises a flat ceiling is checked against the roof (turning
+        // `flatCeiling` on, a ceiling above the stored one, or a ceiling where the stored
+        // room had none), so a ceiling a roof edit left above the underside can still be
+        // renamed or lowered.
+        let new_z = if edited.flat_ceiling { flat_ceiling_z_with(&edited, arch.level(edited.level)) } else { None };
+        if let Some(z) = new_z {
+            let old_z = flat_ceiling_z_with(stored, arch.level(stored.level));
+            let raises = !stored.flat_ceiling || old_z.is_none_or(|o| z > o + 1e-9);
+            if raises {
+                vault::check_flat_ceiling(arch, &edited, z).map_err(|m| bad(CMD, m))?;
+            }
+        }
+        // An edit that touches neither the floor nor the ceiling is not checked, so a room can
+        // always be renamed.
+        if floor.is_some() || ceiling.is_some() || edited.ceiling_stack != stored.ceiling_stack {
+            guard_floor_height(arch, idx, &edited)?;
+        }
+        let mut seated = seated_ceiling_items(arch, edited.level);
+        if floor.is_some() {
+            seated.extend(seated_below(arch, edited.level));
+        }
+        (idx, edited, seated)
+    };
+
+    let d = s.doc_mut()?;
+    if let Some(r) = d.arch.rooms.get_mut(idx) {
+        *r = edited;
+    }
+    cadcraft_arch::area::refresh_areas(&mut d.arch);
+    reseat(&mut d.arch, &seated);
+    d.touch_arch();
+
+    let room = d.arch.rooms.get(idx).ok_or_else(|| bad(CMD, format!("no such room `{label}`")))?;
+    Ok(json!({
+        "id": format!("r{}", id.0),
+        "name": room.name,
+        "type": room_type_key(room.room_type),
+        "interiorArea": room.interior_area,
+        "standardArea": room.standard_area,
+        "flatCeiling": room.flat_ceiling,
+        "ceilingStack": ceiling_stack_json(&room.ceiling_stack),
+    }))
+}
+
 /// Run the `room` command from JSON parameters. Never opens a dialog.
 fn run_room(s: &mut Session, p: &Value) -> Result<Value> {
     // If a level is requested but the model has no levels yet, make sure the
-    // ground level exists so `find_room_level` can resolve index 0. This runs
-    // before the edit path and never commits on its own (no `touch_arch`), so a
-    // refused call leaves no undo step.
+    // ground level exists so `find_room_level` can resolve index 0. This never
+    // commits on its own (no `touch_arch`), so a refused call leaves no undo step.
     if p.get("level").is_some_and(|v| !v.is_null()) && s.doc().is_ok_and(|d| d.arch.levels.is_empty()) {
         let d = s.doc_mut()?;
         d.arch.ensure_ground_level();
-    }
-
-    // --- Edit path: modify an existing room by `id`. Every field is validated
-    // before the model is written (on a copy of the room, read through `doc()`, so a
-    // refusal leaves no undo step), only present fields are touched, and the arch
-    // revision is touched exactly once. ---
-    if let Some(id_val) = p.get("id") {
-        let label = id_val.to_string();
-        let id = parse_room_id("room", id_val)?;
-        let name = str_param(p, "name").map(|t| t.to_string());
-        let room_type = match str_param(p, "type") {
-            None => None,
-            Some(t) => match parse_room_type(t) {
-                Some(rt) => Some(rt),
-                None => return Err(bad("room", format!("unknown room type `{t}`"))),
-            },
-        };
-        let ceiling = edit_height_param(p, "ceiling")?;
-        let floor = if p.get("floor").is_some() { Some(floor_param(p)?) } else { None };
-        let flat = flat_ceiling_param(p)?;
-        let ceiling_stack = ceiling_stack_param(p)?;
-
-        let (idx, edited, seated) = {
-            let arch = &s.doc()?.arch;
-            let idx = arch.room_index(id).ok_or_else(|| bad("room", format!("no such room `{label}`")))?;
-            let stored = arch.rooms.get(idx).ok_or_else(|| bad("room", format!("no such room `{label}`")))?;
-            if name.is_none() && room_type.is_none() && ceiling.is_none() && floor.is_none() && flat.is_none() && ceiling_stack.is_none() {
-                return Err(bad("room", "nothing to change"));
-            }
-            let mut edited = stored.clone();
-            if let Some(n) = name {
-                edited.name = n;
-            }
-            if let Some(rt) = room_type {
-                if rt != edited.room_type {
-                    edited.floor_finish = None;
-                }
-                edited.room_type = rt;
-            }
-            if let Some(c) = ceiling {
-                edited.ceiling_height = c;
-            }
-            if let Some(f) = floor {
-                edited.floor_height = f;
-            }
-            if let Some(f) = flat {
-                edited.flat_ceiling = f;
-            }
-            if let Some(st) = ceiling_stack {
-                edited.ceiling_stack = st;
-            }
-            // Only an edit that raises a flat ceiling is checked against the roof (turning
-            // `flatCeiling` on, a ceiling above the stored one, or a ceiling where the stored
-            // room had none), so a ceiling a roof edit left above the underside can still be
-            // renamed or lowered.
-            let new_z = if edited.flat_ceiling { flat_ceiling_z_with(&edited, arch.level(edited.level)) } else { None };
-            if let Some(z) = new_z {
-                let old_z = flat_ceiling_z_with(stored, arch.level(stored.level));
-                let raises = !stored.flat_ceiling || old_z.is_none_or(|o| z > o + 1e-9);
-                if raises {
-                    vault::check_flat_ceiling(arch, &edited, z).map_err(|m| bad("room", m))?;
-                }
-            }
-            // An edit that touches neither the floor nor the ceiling is not checked, so a room can
-            // always be renamed.
-            if floor.is_some() || ceiling.is_some() || edited.ceiling_stack != stored.ceiling_stack {
-                guard_floor_height(arch, idx, &edited)?;
-            }
-            let mut seated = seated_ceiling_items(arch, edited.level);
-            if floor.is_some() {
-                seated.extend(seated_below(arch, edited.level));
-            }
-            (idx, edited, seated)
-        };
-
-        let d = s.doc_mut()?;
-        if let Some(r) = d.arch.rooms.get_mut(idx) {
-            *r = edited;
-        }
-        cadcraft_arch::area::refresh_areas(&mut d.arch);
-        reseat(&mut d.arch, &seated);
-        d.touch_arch();
-
-        let room = d.arch.rooms.get(idx).ok_or_else(|| bad("room", format!("no such room `{label}`")))?;
-        return Ok(json!({
-            "id": format!("r{}", id.0),
-            "name": room.name,
-            "type": room_type_key(room.room_type),
-            "interiorArea": room.interior_area,
-            "standardArea": room.standard_area,
-            "flatCeiling": room.flat_ceiling,
-            "ceilingStack": ceiling_stack_json(&room.ceiling_stack),
-        }));
     }
 
     let d = s.doc()?;
@@ -396,30 +399,30 @@ fn run_room(s: &mut Session, p: &Value) -> Result<Value> {
 
     // --- Points: required, distinct, explicitly closed, >= 4, finite, simple,
     // CCW-normalised, finite area above MIN_ROOM_AREA ---
-    let pts = points_param(p, "points").ok_or_else(|| bad("room", "`points` [[x,y],...] (closed ring, 4 or more) is required"))?;
+    let pts = points_param(p, "polygon").ok_or_else(|| bad("room", "`polygon` [[x,y],...] (closed ring, 4 or more) is required"))?;
     let pts = distinct_points(&pts);
     // The ring must be explicitly closed: the last point repeats the first.
     if pts.len() < 2 || !pts[pts.len() - 1].near(pts[0], 1e-6) {
-        return Err(bad("room", "points must be a closed ring: repeat the first point at the end"));
+        return Err(bad("room", "`polygon` must be a closed ring: repeat the first point at the end"));
     }
     // Drop the trailing duplicate.
     let ring: Vec<Vec2> = pts[..pts.len() - 1].to_vec();
     if ring.len() < 4 {
-        return Err(bad("room", "`points` [[x,y],...] must have 4 or more distinct points"));
+        return Err(bad("room", "`polygon` [[x,y],...] must have 4 or more distinct points"));
     }
     for pt in &ring {
         if !pt.is_finite() {
-            return Err(bad("room", "non-finite coordinate in `points`"));
+            return Err(bad("room", "non-finite coordinate in `polygon`"));
         }
     }
     if !is_simple(&ring) {
-        return Err(bad("room", "`points` do not form a simple polygon (self-intersecting or zero area)"));
+        return Err(bad("room", "`polygon` do not form a simple polygon (self-intersecting or zero area)"));
     }
     let ring = ensure_ccw(&ring);
     // Reject non-finite or too-small areas (e.g. 1e308 corners).
     let area = ring_area(&ring);
     if !area.is_finite() || area < MIN_ROOM_AREA {
-        return Err(bad("room", "`points` do not enclose a valid room area"));
+        return Err(bad("room", "`polygon` do not enclose a valid room area"));
     }
 
     // --- Level: name or index, else 0; unknown is an error, never a silent default ---
@@ -437,7 +440,7 @@ fn run_room(s: &mut Session, p: &Value) -> Result<Value> {
     };
 
     // --- Ceiling: optional, positive, finite (refused otherwise); floor: optional, finite ---
-    let ceiling = size_param("room", p, "ceiling", false)?;
+    let ceiling = size_param("room", p, "ceilingHeight", false)?;
     let floor = floor_param(p)?;
     let flat_ceiling = flat_ceiling_param(p)?.unwrap_or(true);
     let ceiling_stack = ceiling_stack_param(p)?.unwrap_or_default();
@@ -615,7 +618,7 @@ impl RoomM {
             pts.push(first);
         }
         let points: Vec<Value> = pts.iter().map(|p| json!([p.x, p.y])).collect();
-        let mut p = json!({ "points": points });
+        let mut p = json!({ "polygon": points });
         // The room goes on the level the plan shows (`plan_level`), when one is shown.
         if let Some(lv) = s.doc().ok().and_then(|d| d.arch.plan_level) {
             p["level"] = json!(lv);
@@ -899,14 +902,14 @@ mod tests {
         let mut s = new_session();
         let garbage = [
             json!({}),
-            json!({"points": "nope"}),
-            json!({"points": []}),
-            json!({"points": [[1.0, 1.0], [1.0, 1.0], [2.0, 2.0]]}),
-            json!({"points": [[f64::NAN, 0.0], [1.0, 0.0], [1.0, 1.0]]}),
-            json!({"points": [[0.0, 0.0], [2.0, 2.0], [2.0, 0.0], [0.0, 2.0]]}),
+            json!({"polygon": "nope"}),
+            json!({"polygon": []}),
+            json!({"polygon": [[1.0, 1.0], [1.0, 1.0], [2.0, 2.0]]}),
+            json!({"polygon": [[f64::NAN, 0.0], [1.0, 0.0], [1.0, 1.0]]}),
+            json!({"polygon": [[0.0, 0.0], [2.0, 2.0], [2.0, 0.0], [0.0, 2.0]]}),
             json!({"id": "r0"}),
-            json!({"points": square_points(), "level": "nope"}),
-            json!({"points": square_points(), "level": 7}),
+            json!({"polygon": square_points(), "level": "nope"}),
+            json!({"polygon": square_points(), "level": 7}),
         ];
         for g in garbage {
             let r = s.execute("room", &g);
@@ -1003,7 +1006,7 @@ mod tests {
         let _ = s.execute("room.edit", &json!({ "id": "r0", "name": "Kitchen", "type": "kitchen", "ceilingHeight": 3.0 })).unwrap();
         assert_eq!(s.doc().unwrap().arch.rooms[0].name, "Kitchen");
         // One undo brings us back to the created (pre-edit) state.
-        assert_eq!(s.undo().unwrap(), Some("Room".to_string()));
+        assert_eq!(s.undo().unwrap(), Some("Edit Room".to_string()));
         assert_eq!(s.doc().unwrap().arch.rooms.len(), 1);
         assert_eq!(s.doc().unwrap().arch.rooms[0].name, "");
         assert_eq!(s.doc().unwrap().arch.rooms[0].room_type, RoomType::Other);
@@ -1033,7 +1036,7 @@ mod tests {
 
         // The south room: 9.8 wide x 2.85 deep = 27.93 interior.
         let p = json!({
-            "points": [[0.1, 0.1], [9.9, 0.1], [9.9, 2.95], [0.1, 2.95], [0.1, 0.1]],
+            "polygon": [[0.1, 0.1], [9.9, 0.1], [9.9, 2.95], [0.1, 2.95], [0.1, 0.1]],
         });
         let r = s.execute("room", &p).unwrap();
         assert!((r["interiorArea"].as_f64().unwrap() - 27.93).abs() < 1e-3);
@@ -1500,7 +1503,7 @@ mod tests {
 
     fn refusal(s: &mut Session, p: Value) -> String {
         let before = s.doc().unwrap().arch.clone();
-        let e = s.execute("room", &p).unwrap_err().to_string();
+        let e = s.execute("room.edit", &p).unwrap_err().to_string();
         assert_eq!(s.doc().unwrap().arch, before, "a refused edit changes nothing");
         e
     }
@@ -1540,20 +1543,20 @@ mod tests {
     #[test]
     fn a_floor_height_that_cannot_be_built_is_refused_with_the_reason() {
         let mut s = two_room_house();
-        let e = refusal(&mut s, json!({ "id": "r0", "floor": 2.4 }));
+        let e = refusal(&mut s, json!({ "id": "r0", "floorHeight": 2.4 }));
         assert!(e.contains("must be below the room's ceiling at 2.40 m"), "{e}");
-        let e = refusal(&mut s, json!({ "id": "r0", "floor": -3.5 }));
+        let e = refusal(&mut s, json!({ "id": "r0", "floorHeight": -3.5 }));
         assert!(e.contains("from -3 to 3 m"), "{e}");
-        let e = refusal(&mut s, json!({ "id": "r0", "floor": "deep" }));
+        let e = refusal(&mut s, json!({ "id": "r0", "floorHeight": "deep" }));
         assert!(e.contains("negative for a sunken room"), "{e}");
-        let e = refusal(&mut s, json!({ "id": "r0", "type": "deck", "floor": -0.2 }));
+        let e = refusal(&mut s, json!({ "id": "r0", "type": "deck", "floorHeight": -0.2 }));
         assert!(e.contains("no floor height of their own"), "{e}");
         // 2.0 m of door and its allowance fit a 2.7 m wall on a floor 0.2 up, not on one 0.8 up.
-        let e = refusal(&mut s, json!({ "id": "r0", "floor": 0.8 }));
+        let e = refusal(&mut s, json!({ "id": "r0", "floorHeight": 0.8 }));
         assert!(e.contains("door o0 would reach over the top of its wall"), "{e}");
         s.execute("room.edit", &json!({ "id": "r0", "floorHeight": 0.2 })).unwrap();
         // The ceiling cannot come down to the floor either, and a rename is never checked.
-        let e = refusal(&mut s, json!({ "id": "r0", "ceiling": 0.2 }));
+        let e = refusal(&mut s, json!({ "id": "r0", "ceilingHeight": 0.2 }));
         assert!(e.contains("must be below"), "{e}");
         // Nor can a door be made, moved or grown over its wall on that floor, or the ceiling come down on it.
         s.execute("room.edit", &json!({ "id": "r0", "floorHeight": 0.5 })).unwrap();
@@ -1640,14 +1643,13 @@ mod tests {
         }
     }
 
-    /// The edit path ignores `level` and `points` (they are create-only fields).
+    /// `room.edit` changes neither the level nor the outline, and says so.
     #[test]
-    fn room_edit_ignores_level_and_points() {
+    fn room_edit_refuses_level_and_polygon() {
         let mut s = new_session();
         let _ = s.execute("room", &json!({ "polygon": square_points() })).unwrap();
-        let before_polygon = s.doc().unwrap().arch.rooms[0].polygon.clone();
-        let before_level = s.doc().unwrap().arch.rooms[0].level;
-        let r = s
+        let before = s.doc().unwrap().arch.clone();
+        let e = s
             .execute(
                 "room.edit",
                 &json!({
@@ -1657,12 +1659,10 @@ mod tests {
                     "polygon": [[0.0, 0.0], [5.0, 0.0], [5.0, 5.0], [0.0, 5.0], [0.0, 0.0]],
                 }),
             )
-            .unwrap();
-        let after = &s.doc().unwrap().arch.rooms[0];
-        assert_eq!(after.name, "Changed");
-        assert_eq!(after.level, before_level);
-        assert_eq!(after.polygon, before_polygon);
-        assert_eq!(r["name"].as_str().unwrap(), "Changed");
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("`level` is not a parameter") && e.contains("`polygon` is not a parameter"), "{e}");
+        assert_eq!(s.doc().unwrap().arch, before);
     }
 
     /// The phase-1 house's NE room alone: r0 = 6.05..9.9 x 3.05..7.9 on level 0.
@@ -1729,14 +1729,18 @@ mod tests {
             json!(null),
         ];
         for f in &bad_flags {
-            for p in [json!({ "id": "r0", "flatCeiling": f }), json!({ "polygon": square_points(), "flatCeiling": f })] {
-                let r = s.execute("room", &p);
+            for (cmd, p) in
+                [("room.edit", json!({ "id": "r0", "flatCeiling": f })), ("room", json!({ "polygon": square_points(), "flatCeiling": f }))]
+            {
+                let r = s.execute(cmd, &p);
                 assert!(matches!(r, Err(EngineError::BadParams { .. })), "{p}: {r:?}");
             }
         }
         for st in &bad_stacks {
-            for p in [json!({ "id": "r0", "ceilingStack": st }), json!({ "polygon": square_points(), "ceilingStack": st })] {
-                let r = s.execute("room", &p);
+            for (cmd, p) in
+                [("room.edit", json!({ "id": "r0", "ceilingStack": st })), ("room", json!({ "polygon": square_points(), "ceilingStack": st }))]
+            {
+                let r = s.execute(cmd, &p);
                 assert!(matches!(r, Err(EngineError::BadParams { .. })), "{p}: {r:?}");
             }
         }
@@ -1753,7 +1757,7 @@ mod tests {
         let mut s = new_session();
         s.execute("room", &json!({ "polygon": square_points(), "ceilingHeight": 3.0, "floorHeight": 0.2 })).unwrap();
         for p in [json!({ "id": "r0", "name": "Hall" }), json!({ "id": "r0", "type": "bedroom" }), json!({ "id": "r0", "flatCeiling": false })] {
-            s.execute("room", &p).unwrap();
+            s.execute("room.edit", &p).unwrap();
             let r = &s.doc().unwrap().arch.rooms[0];
             assert_eq!((r.ceiling_height, r.floor_height), (Some(3.0), Some(0.2)), "{p}");
         }

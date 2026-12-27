@@ -65,14 +65,14 @@ impl FoundationM {
         for level in &levels {
             match model.foundations.iter().find(|f| f.level == *level) {
                 Some(f) => {
-                    let mut p = json!({"id": foundation_label(f.id), "type": kind});
+                    let mut p = json!({"id": foundation_label(f.id), "kind": kind});
                     if let Some(d) = self.depth {
                         p["footingDepth"] = json!(d);
                     }
                     jobs.push(("foundation.edit", p));
                 }
                 None => {
-                    let mut p = json!({"type": kind, "level": level});
+                    let mut p = json!({"kind": kind, "level": level});
                     if let Some(d) = self.depth {
                         p["footingDepth"] = json!(d);
                     }
@@ -82,7 +82,7 @@ impl FoundationM {
         }
         if jobs.is_empty() {
             // Nothing to build under: the command's own refusal says why.
-            let mut p = json!({"type": kind});
+            let mut p = json!({"kind": kind});
             if let Some(d) = self.depth {
                 p["footingDepth"] = json!(d);
             }
@@ -173,12 +173,12 @@ fn kind_key(kind: FoundationKind) -> &'static str {
     }
 }
 
-/// `type`: "stem" or "slab" (case-insensitive).
+/// `kind`: "stem" or "slab" (case-insensitive).
 fn parse_kind(cmd: &str, v: &Value) -> Result<FoundationKind> {
     match v.as_str().map(|s| s.trim().to_ascii_lowercase()).as_deref() {
         Some("stem") => Ok(FoundationKind::Stem),
         Some("slab") => Ok(FoundationKind::Slab),
-        _ => Err(bad(cmd, format!("`type` must be \"stem\" or \"slab\", not {v}"))),
+        _ => Err(bad(cmd, format!("`kind` must be \"stem\" or \"slab\", not {v}"))),
     }
 }
 
@@ -227,7 +227,7 @@ fn check_depth(cmd: &str, model: &ArchModel, level: u32, depth: f64) -> Result<(
 
 fn run_foundation(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "foundation";
-    let kind = parse_kind(cmd, p.get("type").ok_or_else(|| bad(cmd, "`type` (\"stem\" or \"slab\") is required"))?)?;
+    let kind = parse_kind(cmd, p.get("kind").ok_or_else(|| bad(cmd, "`kind` (\"stem\" or \"slab\") is required"))?)?;
     let depth = parse_depth(cmd, p)?.unwrap_or(DEFAULT_FOOTING_DEPTH);
     let model = s.doc()?.arch.clone();
     let levels = match p.get("level").filter(|v| !v.is_null()) {
@@ -296,7 +296,7 @@ fn run_foundation(s: &mut Session, p: &Value) -> Result<Value> {
 fn run_foundation_edit(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "foundation.edit";
     let id = parse_id(cmd, p)?;
-    let kind = p.get("type").filter(|v| !v.is_null()).map(|v| parse_kind(cmd, v)).transpose()?;
+    let kind = p.get("kind").filter(|v| !v.is_null()).map(|v| parse_kind(cmd, v)).transpose()?;
     let depth = parse_depth(cmd, p)?;
     let model = s.doc()?.arch.clone();
     let current = model.foundation(id).ok_or_else(|| bad(cmd, format!("unknown foundation `{}`", foundation_label(id))))?;
@@ -336,7 +336,7 @@ fn foundation_row(model: &ArchModel, f: &Foundation) -> Value {
         "id": foundation_label(f.id),
         "handle": handle_json(foundation_handle(f.id)),
         "level": f.level,
-        "type": kind_key(f.kind),
+        "kind": kind_key(f.kind),
         "footingDepth": f.footing_depth,
         "basement": is_basement_level(model, f.level),
         "walls": foundation_walls(model, f.level).iter().map(|w| wall_label(w.wall)).collect::<Vec<_>>(),
@@ -502,7 +502,7 @@ mod tests {
         s.execute("foundation", &json!({"kind": "stem"})).unwrap();
         assert_eq!(undo_len(&s), n + 1);
         let r = s.execute("foundation.edit", &json!({"id": "fd0", "kind": "slab", "footingDepth": 1.4})).unwrap();
-        assert_eq!((r["id"].as_str(), r["type"].as_str(), r["footingDepth"].as_f64()), (Some("fd0"), Some("slab"), Some(1.4)));
+        assert_eq!((r["id"].as_str(), r["kind"].as_str(), r["footingDepth"].as_f64()), (Some("fd0"), Some("slab"), Some(1.4)));
         assert_eq!(undo_len(&s), n + 2);
         assert_eq!(s.undo().unwrap().as_deref(), Some("Edit Foundation"));
         let f = s.doc().unwrap().arch.foundations[0].clone();
@@ -624,7 +624,7 @@ mod tests {
         assert_eq!(row["id"], "fd0");
         assert_eq!(row["handle"], handle_json(foundation_handle(ArchId(0))));
         assert_eq!(row["level"], 0);
-        assert_eq!(row["type"], "stem");
+        assert_eq!(row["kind"], "stem");
         assert_eq!(row["footingDepth"], 1.2);
         assert_eq!(row["basement"], false);
         assert_eq!(strings(&row["walls"]), vec!["w0", "w1", "w2", "w3"]);

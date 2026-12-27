@@ -210,7 +210,7 @@ fn is_hex_colour(s: &str) -> bool {
     rest.len() == 6 && rest.chars().all(|c| c.is_ascii_hexdigit())
 }
 
-/// A request's `colour` may be `#rrggbb` or the record's `[r, g, b]`; the record form is
+/// A request's `color` may be `#rrggbb` or the record's `[r, g, b]`; the record form is
 /// returned, so a merged settings object always deserialises into the record.
 fn colour_to_record(colour: &Value) -> std::result::Result<Value, String> {
     match colour {
@@ -221,26 +221,39 @@ fn colour_to_record(colour: &Value) -> std::result::Result<Value, String> {
         }
         Value::Array(a) => {
             if a.len() != 3 || a.iter().any(|n| n.as_u64().is_none_or(|n| n > 255)) {
-                return Err("`colour` must be #rrggbb or [r, g, b]".to_string());
+                return Err("`color` must be #rrggbb or [r, g, b]".to_string());
             }
             Ok(colour.clone())
         }
-        _ => Err("`colour` must be #rrggbb".to_string()),
+        _ => Err("`color` must be #rrggbb".to_string()),
     }
 }
 
-/// A request's `pattern` may use the reply spelling (`#rrggbb` colours, `grout: {width, colour}`)
-/// or the record's (`[r, g, b]`, `groutWidth`, `groutColour`); it is rewritten into the latter.
+/// The settings of a material as a request names them, under the names the record on disk has, which stay: `color` is
+/// `colour` there.
+fn material_to_record(material: &mut Value) -> std::result::Result<(), String> {
+    let Some(map) = material.as_object_mut() else { return Ok(()) };
+    if let Some(color) = map.remove("color") {
+        map.insert("colour".to_string(), if color.is_null() { color } else { colour_to_record(&color)? });
+    }
+    map.get_mut("pattern").map_or(Ok(()), pattern_to_record)
+}
+
+/// A request's `pattern` (`colors` as #rrggbb or [r, g, b], `grout: {width, color}`) becomes the record's (`colours` as
+/// [r, g, b], `groutWidth`, `groutColour`).
 fn pattern_to_record(pattern: &mut Value) -> std::result::Result<(), String> {
     let Some(map) = pattern.as_object_mut() else { return Ok(()) };
+    if let Some(colors) = map.remove("colors") {
+        map.insert("colours".to_string(), colors);
+    }
     if let Some(grout) = map.remove("grout").filter(|g| !g.is_null()) {
         let Some(grout) = grout.as_object() else {
-            return Err("`pattern.grout` must be {width, colour}".to_string());
+            return Err("`pattern.grout` must be {width, color}".to_string());
         };
         for (key, value) in grout {
             let record_key = match key.as_str() {
                 "width" => "groutWidth",
-                "colour" => "groutColour",
+                "color" => "groutColour",
                 _ => return Err(format!("`pattern.grout.{key}` is not a grout key")),
             };
             map.insert(record_key.to_string(), value.clone());
@@ -274,7 +287,7 @@ fn material_checks(v: &Value) -> Option<String> {
     if let Some(colour) = v.get("colour").filter(|c| !c.is_null()) {
         let ok = colour.as_array().is_some_and(|a| a.len() == 3 && a.iter().all(|n| n.as_u64().is_some_and(|n| n <= 255)));
         if !ok {
-            return Some("`colour` must be #rrggbb or [r, g, b]".to_string());
+            return Some("`color` must be #rrggbb or [r, g, b]".to_string());
         }
     }
     None
@@ -697,14 +710,7 @@ fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {
         }
         // The request's colours may be #rrggbb; the record stores [r, g, b].
         let mut patch = patch.clone();
-        if let Some(colour) = patch.as_object_mut().and_then(|o| o.get_mut("colour")) {
-            if !colour.is_null() {
-                *colour = colour_to_record(colour).map_err(|e| bad(EDIT, e))?;
-            }
-        }
-        if let Some(pattern) = patch.as_object_mut().and_then(|o| o.get_mut("pattern")) {
-            pattern_to_record(pattern).map_err(|e| bad(EDIT, e))?;
-        }
+        material_to_record(&mut patch).map_err(|e| bad(EDIT, e))?;
         let merged = merge_settings(record_value.get("material"), &patch, MATERIAL_KEYS).map_err(|e| bad(EDIT, e))?;
         if let Some(e) = material_checks(&merged) {
             return Err(bad(EDIT, e));
@@ -1034,8 +1040,8 @@ mod tests {
         assert_eq!(copy_json(&s, &item)["material"]["colour"], json!([51, 102, 153]));
         assert!(s.execute("library.edit", &json!({"item": item, "material": {"transparency": 0.99}})).is_err());
         // A pattern is taken in the spelling the replies use.
-        let pattern = json!({"shape": "square", "layout": "grid", "tile": [0.1, 0.1], "colours": ["#336699", [1, 2, 3]],
-            "grout": {"width": 0.01, "colour": "#cccccc"}});
+        let pattern = json!({"shape": "square", "layout": "grid", "tile": [0.1, 0.1], "colors": ["#336699", [1, 2, 3]],
+            "grout": {"width": 0.01, "color": "#cccccc"}});
         let r = s.execute("library.edit", &json!({"item": item, "material": {"pattern": pattern}})).unwrap();
         assert_eq!(r["material"]["pattern"]["colours"], json!(["#336699", "#010203"]), "{r}");
         assert_eq!(r["material"]["pattern"]["grout"], json!({"width": 0.01, "colour": "#cccccc"}), "{r}");
@@ -1874,8 +1880,8 @@ mod tests {
             "shape": "square",
             "layout": "grid",
             "tile": [0.1, 0.1],
-            "colours": ["#FF0000", "#00FF00"],
-            "grout": {"width": 0.005, "colour": "#0000FF"}
+            "colors": ["#FF0000", "#00FF00"],
+            "grout": {"width": 0.005, "color": "#0000FF"}
         });
         let r = s.execute("library.edit", &json!({"item": item, "material": {"pattern": pattern}})).unwrap();
         assert_eq!(r["material"]["pattern"]["colours"], json!(["#ff0000", "#00ff00"]), "{r}");

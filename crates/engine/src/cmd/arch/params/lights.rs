@@ -19,8 +19,8 @@ const LAMP: &[Param] = &[
     may("length", "m", ""),
     may("ies", "\"file.ies\"|null", "light distribution file"),
     may("on", "bool", ""),
-    may("path", "[[x,y], ...]", "line of an LED strip"),
-    may("lumensPerMetre", "lm/m", "light output of a strip"),
+    may("points", "[[x,y], ...]", "line of an LED strip"),
+    may("lumensPerMeter", "lm/m", "light output of a strip"),
 ];
 
 pub(super) const TABLES: &[Table] = &[
@@ -47,18 +47,18 @@ pub(super) const TABLES: &[Table] = &[
     table(
         "lightset",
         &[&[
-            may("name", "text", ""),
+            must("name", "text", ""),
             may("lights", "", "state of each light").by_label(&[&[may("on", "bool", ""), may("brightness", "0..1", "dimmed to")]]),
-            may("delete", "name", "what to delete"),
-            may("list", "true", ""),
         ]],
         "",
     ),
+    table("lightset.delete", &[&[must("name", "text", "")]], ""),
+    table("lightset.list", &[], ""),
     table(
         "illuminance",
         &[
             &[
-                must("point", "[x,y,z]", "place"),
+                must("at", "[x,y,z]", "place"),
                 may("normal", "[x,y,z]", "the way the surface faces, default up"),
                 may("method", "\"direct\"|\"path\"", "way of computing"),
                 may("bounces", "0..32", "light bounces"),
@@ -73,21 +73,21 @@ pub(super) const TABLES: &[Table] = &[
         ],
         "",
     ),
-    table("sun", &[&[may("lat", "degrees", ""), must("date", "YYYY-MM-DD", ""), must("time", "HH:MM|solar-noon", "")]], ""),
+    table("sun", &[&[may("latitude", "degrees", ""), must("date", "YYYY-MM-DD", ""), must("time", "HH:MM|solar-noon", "")]], ""),
     table(
         "sunangle",
         &[&[
-            may("name", "text", ""),
+            must("name", "text", ""),
             may("date", "YYYY-MM-DD", ""),
             may("time", "HH:MM|solar-noon", ""),
             may("azimuth", "degrees", "clockwise from true north"),
             may("elevation", "degrees", "above the horizon"),
             may("replace", "bool", "replace the one with this name"),
-            may("delete", "name|label", "what to delete"),
-            may("list", "true", ""),
         ]],
         "",
     ),
+    table("sunangle.delete", &[&[must("name", "name|label", "")]], ""),
+    table("sunangle.list", &[], ""),
     table(
         "sunstudy",
         &[
@@ -96,7 +96,7 @@ pub(super) const TABLES: &[Table] = &[
                 may("from", "\"08:00\"", "first time"),
                 may("to", "\"18:00\"", "last time"),
                 may("step", "\"1h\"", "time between pictures"),
-                must("out", "\"dir/prefix\"", "where the pictures go"),
+                must("path", "\"dir/prefix\"", "where the pictures go"),
                 may("size", "[w,h]", "size of the picture"),
                 may("camera", "name", ""),
                 may("final", "bool", "final quality"),

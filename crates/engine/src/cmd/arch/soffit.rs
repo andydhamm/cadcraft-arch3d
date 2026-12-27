@@ -532,9 +532,9 @@ mod tests {
     #[test]
     fn the_bottom_of_a_soffit_is_read_as_it_is_given() {
         let mut s = Session::new();
-        s.execute("level", &json!({"name": "Upper", "elevation": 3.0, "ceiling": 2.7})).unwrap();
+        s.execute("level", &json!({"name": "Upper", "elevation": 3.0, "ceilingHeight": 2.7})).unwrap();
         s.execute("wall", &json!({"points": [[0, 0], [4, 0], [4, 4], [0, 4], [0, 0]], "level": 1})).unwrap();
-        s.execute("room", &json!({"points": [[0, 0], [4, 0], [4, 4], [0, 4], [0, 0]], "level": 1})).unwrap();
+        s.execute("room", &json!({"polygon": [[0, 0], [4, 0], [4, 4], [0, 4], [0, 0]], "level": 1})).unwrap();
         let made = s.execute("soffit", &json!({"rect": [[0.5, 0.5], [1.5, 1.5]], "bottom": 2.0, "level": 1})).unwrap();
         let row = s.execute("arch.inspect", &json!({"soffits": true})).unwrap()["soffits"][0].clone();
         for r in [&made, &row] {

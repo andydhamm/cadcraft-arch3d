@@ -283,7 +283,7 @@ def plan(levels, views, sheets, with_set, size=(960, 720), spp=64, with_photo=Fa
     # Everything below is the full gallery (`--full`): a plain run stays what phase-15 check 11 has always run.
     for c in LOOK_CAMERAS:
         f = file_name('camera', c, '.png')
-        params = {'camera': c, 'size': size, 'out': f}
+        params = {'camera': c, 'size': size, 'path': f}
         if c in ('dusk', 'noon-hdri'):
             params['spp'] = spp  # their technique path-traces by itself
         add(f, 'look', c, [('render', params)])
