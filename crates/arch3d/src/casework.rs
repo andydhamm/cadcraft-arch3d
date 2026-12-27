@@ -534,13 +534,14 @@ mod tests {
             for z in [0.72, 0.8, 0.861] {
                 assert!(!solid(&model, 2.013, 0.707, z), "{fronts:?}: the bowl is free at {z}");
             }
-            assert!(solid(&model, 2.443, 0.707, 0.861), "{fronts:?}: beside the bowl");
+            assert!(solid(&model, 2.4, 0.707, 0.861), "{fronts:?}: beside the bowl");
             if fronts != Fronts::Open {
                 assert!(solid(&model, 2.013, 0.707, 0.5), "under the bowl");
             }
             // A hob wider than the cabinet leaves it its sides.
             model.furnishings[0].cutout = Some([3.0, 3.0]);
-            assert!(!solid(&model, 2.013, 0.707, 0.861) && solid(&model, 2.445, 0.707, 0.861), "{fronts:?}");
+            assert!(!solid(&model, 2.013, 0.707, 0.861) && !solid(&model, 2.42, 0.707, 0.861), "{fronts:?}");
+            assert!(fronts == Fronts::Open || solid(&model, 2.445, 0.707, 0.861));
         }
     }
 
