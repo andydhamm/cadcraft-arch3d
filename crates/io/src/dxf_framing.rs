@@ -39,7 +39,7 @@ pub(crate) fn centred_text(text: &str, at: Vec2, height: f64, rotation: f64) -> 
 
 /// `(entity kind, layer, tags)` for all the plan of the shown level shows of the frame.
 pub(crate) fn proxy_framing_entities(d: &Drawing) -> Vec<(String, String, Vec<Tag>)> {
-    let parts = FrameParts::of(|name| d.layer(name).is_some_and(|l| l.on && !l.frozen));
+    let parts = FrameParts::of_open(&d.arch, |name| d.layer(name).is_some_and(|l| l.on && !l.frozen));
     if !parts.any() || cadcraft_arch::frame::settings(&d.arch).is_none() {
         return Vec::new();
     }

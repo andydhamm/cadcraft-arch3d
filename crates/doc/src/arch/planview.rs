@@ -53,6 +53,30 @@ impl PlanKind {
     }
 }
 
+/// How a view's kind is stored: a framing plan as a floor plan with `framing` beside it. A program that has no framing
+/// plans reads it as a floor plan; a kind it does not know would cost it the whole building.
+mod stored_kind {
+    use super::PlanKind;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    #[derive(Default, Serialize, Deserialize)]
+    #[serde(default)]
+    struct Stored {
+        kind: PlanKind,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        framing: bool,
+    }
+
+    pub fn serialize<S: Serializer>(kind: &PlanKind, s: S) -> Result<S::Ok, S::Error> {
+        let framing = *kind == PlanKind::Framing;
+        Stored { kind: if framing { PlanKind::Floor } else { *kind }, framing }.serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<PlanKind, D::Error> {
+        Stored::deserialize(d).map(|v| if v.framing { PlanKind::Framing } else { v.kind })
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AnnotationSet {
@@ -117,6 +141,7 @@ pub struct PlanView {
     pub name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub level: Option<u32>,
+    #[serde(flatten, with = "stored_kind")]
     pub kind: PlanKind,
     pub layers: LayerState,
     pub annotation: AnnotationSet,

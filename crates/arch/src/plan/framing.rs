@@ -7,13 +7,13 @@
 use std::collections::BTreeMap;
 
 use cadcraft_doc::arch::{
-    ArchModel, FRAME_LAYERS, LAYER_FRAME_FLOOR, LAYER_FRAME_LABEL, LAYER_FRAME_ROOF, LAYER_FRAME_WALL, LumberSize, PlanView, Side, Wall, arch_handle,
-    beam_handle, roof_handle, room_handle,
+    ArchId, ArchModel, FRAME_LAYERS, LAYER_FRAME_FLOOR, LAYER_FRAME_LABEL, LAYER_FRAME_ROOF, LAYER_FRAME_WALL, LumberSize, PlanView, Roof, RoofPlane,
+    Side, Wall, arch_handle, beam_handle, roof_handle, room_handle,
 };
 use cadcraft_doc::{Handle, Layer};
 use cadcraft_geom::Vec2;
 
-use super::place::{Drawn, Spot, text_width, upright};
+use super::place::{Drawn, Spot, text_height, text_width, upright};
 use super::{PlanAnnotation, PlanFill, PlanLabel, PlanLabelKind, PlanLine, PlanLineKind};
 use crate::frame::{Framed, HouseFrame, Member, MemberRole};
 
@@ -73,11 +73,17 @@ impl FrameParts {
         }
     }
 
+    /// The parts whose layers are `on` in the open plan of `model`: the roofs of its level alone when it has one.
+    pub fn of_open(model: &ArchModel, on: impl Fn(&str) -> bool) -> FrameParts {
+        FrameParts { roof_level: super::active_view(model).and_then(|v| v.level), ..FrameParts::of(on) }
+    }
+
     /// The parts `view` turns on, in a drawing where they are off.
     pub fn of_view(view: &PlanView) -> FrameParts {
         let mut layers = FRAME_LAYERS.map(|name| Layer { on: false, ..Layer::new(name) });
         view.apply_layers(&mut layers);
-        FrameParts::of(|name| layers.iter().any(|l| l.name == name && l.on && !l.frozen))
+        let on = |name: &str| layers.iter().any(|l| l.name == name && l.on && !l.frozen);
+        FrameParts { roof_level: view.level, ..FrameParts::of(on) }
     }
 
     /// Whether any piece of the frame is drawn.
@@ -367,14 +373,14 @@ impl Labels<'_> {
         });
         bays.truncate(MOST_BAYS);
         let spots = |text: &str| {
-            let width = text_width(text, TEXT) + 2.0 * ROUND;
+            let (width, height) = (text_width(text, TEXT) + 2.0 * ROUND, text_height(text, TEXT) + 0.02);
             let one = move |b: Bay| {
                 let room = (b.along.1 - b.along.0 - width - 0.1) / 2.0;
                 let centre = (b.along.0 + b.along.1) / 2.0;
                 let steps = (0..=STEPS).flat_map(|k| [k, -k]).skip(1).map(move |k| centre + room * f64::from(k) / f64::from(STEPS));
-                steps.filter(move |_| room >= 0.0).map(move |u| (b, Spot::new(first.at(u, b.across), first.dir, (width, TEXT + 0.02))))
+                steps.filter(move |_| room >= 0.0).map(move |u| (b, Spot::new(first.at(u, b.across), first.dir, (width, height))))
             };
-            bays.iter().copied().flat_map(one).collect::<Vec<_>>()
+            bays.iter().copied().filter(|b| b.clear > height).flat_map(one).collect::<Vec<_>>()
         };
         let free = |text: &str, drawn: &Drawn| spots(text).into_iter().find(|(_, s)| drawn.hits(s) == 0);
         let found = free(&long, &self.drawn).map(|f| (f, &long)).or_else(|| free(&short, &self.drawn).map(|f| (f, &short)));
@@ -442,7 +448,7 @@ impl Labels<'_> {
         let slides: Vec<f64> = (0..=count).flat_map(|k| [k, -k]).skip(1).map(|k| SLIDE * f64::from(k)).collect();
         // With space round it, else close between the lines.
         let near = |round: f64| {
-            let (width, height) = (text_width(text, TEXT) + 2.0 * round, TEXT + 2.0 * round);
+            let (width, height) = (text_width(text, TEXT) + 2.0 * round, text_height(text, TEXT) + 2.0 * round);
             let mut spots: Vec<Spot> = Vec::new();
             for away in (0..32).map(|k| 0.05 + 0.06 * f64::from(k)) {
                 for side in sides {
@@ -539,8 +545,83 @@ fn outward<'a>(model: &ArchModel, walls: impl Iterator<Item = &'a Wall>) -> BTre
     out
 }
 
+/// The names of `sizes` that do not say their millimetres, with those: `2x6 = 38x140, 2x10 = 38x235 mm`.
+pub fn named_sizes<'a>(sizes: impl Iterator<Item = &'a LumberSize>) -> Option<String> {
+    let mm = |v: f64| (v * 1000.0).round();
+    let mut told: Vec<(i64, String)> = Vec::new();
+    for s in sizes {
+        let section = format!("{}x{}", mm(s.width), mm(s.depth));
+        if let Some(name) = s.name.as_ref().filter(|n| !n.contains(&section)) {
+            let one = (mm(s.depth) as i64, format!("{name} = {section}"));
+            if !told.contains(&one) {
+                told.push(one);
+            }
+        }
+    }
+    told.sort();
+    let told: Vec<String> = told.into_iter().map(|(_, one)| one).collect();
+    (!told.is_empty()).then(|| format!("{} mm", told.join(", ")))
+}
+
+/// The planes of the roofs a plan shows. Seen from above, what lies under another roof does not show.
+struct Covers<'a>(Vec<(ArchId, &'a RoofPlane)>);
+
+impl<'a> Covers<'a> {
+    fn new(roofs: &[&'a Roof]) -> Covers<'a> {
+        let planes = |r: &&'a Roof| r.planes.iter().filter(|p| p.is_covering() && p.ring.len() >= 3).map(|p| (r.id, p)).collect::<Vec<_>>();
+        // A roof hides nothing of its own.
+        Covers(if roofs.len() > 1 { roofs.iter().flat_map(planes).collect() } else { Vec::new() })
+    }
+
+    /// The parts of the line from `a` to `b` on the member `m` that show, as shares of its length.
+    fn open(&self, m: &Member, a: Vec2, b: Vec2) -> Vec<(f64, f64)> {
+        let host = m.key.host;
+        let top = |p: Vec2| m.board.tilt.map_or(m.board.z.1, |[_, t]| t[0] * p.x + t[1] * p.y + t[2]);
+        let over = |p: &RoofPlane, q: Vec2| crate::ceiling::underside_z_of(p, q).map_or(-1.0, |z| z - top(q));
+        let others: Vec<&RoofPlane> = self.0.iter().filter(|(id, _)| host.framed == Framed::Roof && *id != host.id).map(|(_, p)| *p).collect();
+        let mut cuts = vec![0.0, 1.0];
+        let d = b - a;
+        for p in &others {
+            for (e, f) in p.ring.iter().zip(p.ring.iter().cycle().skip(1)) {
+                let across = d.cross(*f - *e);
+                if across.abs() > 1e-12 {
+                    cuts.push((*e - a).cross(*f - *e) / across);
+                }
+            }
+            // Where it comes out of the other roof.
+            let (g, h) = (over(p, a), over(p, b));
+            if (g > 0.0) != (h > 0.0) {
+                cuts.push(g / (g - h));
+            }
+        }
+        cuts.retain(|t| (0.0..=1.0).contains(t));
+        cuts.sort_by(f64::total_cmp);
+        let mut out: Vec<(f64, f64)> = Vec::new();
+        for (t0, t1) in cuts.iter().copied().zip(cuts.iter().copied().skip(1)).filter(|(t0, t1)| t1 - t0 > 1e-9) {
+            let q = a.lerp(b, (t0 + t1) / 2.0);
+            if others.iter().any(|p| over(p, q) > 0.0 && cadcraft_geom::point_in_polygon(&p.ring, q)) {
+                continue;
+            }
+            match out.last_mut().filter(|last| (last.1 - t0).abs() < 1e-9) {
+                Some(last) => last.1 = t1,
+                None => out.push((t0, t1)),
+            }
+        }
+        out
+    }
+
+    /// `s` of the member `m` as far as it shows in one piece.
+    fn stick(&self, m: &Member, mut s: Stick) -> Option<Stick> {
+        let (a, b) = (s.at(s.along.0, s.across), s.at(s.along.1, s.across));
+        let (t0, t1) = self.open(m, a, b).into_iter().max_by(|x, y| (x.1 - x.0).total_cmp(&(y.1 - y.0)))?;
+        let (from, long) = (s.along.0, s.along.1 - s.along.0);
+        s.along = (from + long * t0, from + long * t1);
+        Some(s)
+    }
+}
+
 /// What the plan of `level` shows of the frame `house` of `model` in the `parts` that are on. A plan of every level at
-/// once shows the frame of the lowest: joists of several floors over one another say nothing.
+/// once shows the frame of the lowest: joists of several floors over one another say nothing. Roofs show from above.
 pub fn framing_plan(model: &ArchModel, house: &HouseFrame, level: Option<u32>, parts: FrameParts) -> PlanAnnotation {
     let level = level.or_else(|| model.levels.iter().map(|l| l.index).min());
     let mut out = PlanAnnotation::default();
@@ -549,11 +630,13 @@ pub fn framing_plan(model: &ArchModel, house: &HouseFrame, level: Option<u32>, p
     }
     let mut drawn = Drawn::default();
     let mut sticks: Vec<Stick> = Vec::new();
+    let roofs: Vec<&Roof> = model.roofs.iter().filter(|r| parts.roofs && parts.roof_level.is_none_or(|l| r.level == l)).collect();
+    let covers = Covers::new(&roofs);
     for m in house.members() {
         let host = m.key.host;
         let here = match host.framed {
             Framed::Wall => model.wall(host.id).is_some_and(|w| on_level(model, w, level)),
-            Framed::Roof => true,
+            Framed::Roof => roofs.iter().any(|r| r.id == host.id),
             _ => level.is_none() || floor_level(model, m) == level,
         };
         let look = look(m);
@@ -563,14 +646,18 @@ pub fn framing_plan(model: &ArchModel, house: &HouseFrame, level: Option<u32>, p
         let (layer, handle, ring) = (layer_of(host.framed), handle_of(m), &m.board.ring);
         if look == Look::Cut {
             out.push_fill(PlanFill::new(layer, m.key.role, ring.clone(), handle));
-        } else {
-            for (a, b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
-                let line = PlanLine::new(layer, PlanLineKind::Member(m.key.role), *a, *b, handle);
-                out.push_line(if look == Look::Dashed { line.dashed() } else { line });
-            }
-            sticks.extend(Stick::new(m));
+            drawn.ring(ring);
+            continue;
         }
-        drawn.ring(ring);
+        for (a, b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+            for (from, to) in covers.open(m, *a, *b) {
+                let (a, b) = (a.lerp(*b, from), a.lerp(*b, to));
+                let line = PlanLine::new(layer, PlanLineKind::Member(m.key.role), a, b, handle);
+                out.push_line(if look == Look::Dashed { line.dashed() } else { line });
+                drawn.line(a, b);
+            }
+        }
+        sticks.extend(Stick::new(m).and_then(|s| covers.stick(m, s)));
     }
     let beneath = if parts.floors { below(model, level) } else { Vec::new() };
     for (ring, handle) in &beneath {
@@ -597,6 +684,7 @@ pub fn framing_plan(model: &ArchModel, house: &HouseFrame, level: Option<u32>, p
     let pieces = drawn.clone();
     crate::join::solve_joins(model).iter().filter(|s| shown(s.id)).for_each(|s| drawn.ring(&s.polygon));
     let mut labels = Labels { drawn, pieces, out: &mut out };
+    let sizes = named_sizes(sticks.iter().map(|s| &s.size));
     size_labels(model, level, sticks, &mut labels);
     if parts.floors {
         for b in beams.iter().filter(|b| b.curve.is_none() && b.check().is_ok()) {
@@ -610,6 +698,7 @@ pub fn framing_plan(model: &ArchModel, house: &HouseFrame, level: Option<u32>, p
         }
     }
     let mut notes = vec![NOTICE];
+    notes.extend(sizes.as_deref());
     if parts.walls && model.walls.iter().any(|w| on_level(model, w, level) && is_shaded(house, w)) {
         notes.push("Shaded: bearing walls.");
     }

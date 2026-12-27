@@ -110,7 +110,7 @@ pub(crate) fn inspect_plan(d: &Drawing, p: &Value, out: &mut JsonMap<String, Val
     };
     let parts = match view.filter(|_| p.get("plan").is_some_and(Value::is_string)) {
         Some(v) => FrameParts::of_view(v),
-        None => FrameParts::of(|name| d.layer(name).is_some_and(|l| l.on && !l.frozen)),
+        None => FrameParts::of_open(&d.arch, |name| d.layer(name).is_some_and(|l| l.on && !l.frozen)),
     };
     let mut a = if view.is_none() {
         let mut a = annotate(m, None, level);

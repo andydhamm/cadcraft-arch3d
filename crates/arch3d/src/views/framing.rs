@@ -2,11 +2,11 @@
 //! and the drawing of one wall's studs with their sizes and places.
 
 use super::{Plane, failed, line_order};
-use crate::hlr::{Cap, Line2, OrthoView, merge_collinear, visible_lines, visible_lines_beyond};
+use crate::hlr::{Before, Cap, Line2, OrthoView, merge_collinear, visible_lines, visible_lines_beyond};
 use crate::section::{CutRing, SectionView, section_cut, section_view_behind};
 use crate::{Mesh, Scene3d};
 use cadcraft_arch::frame::{Framed, HouseFrame, Member, MemberRole};
-use cadcraft_arch::plan::framing::NOTICE;
+use cadcraft_arch::plan::framing::{NOTICE, named_sizes};
 use cadcraft_arch::plan::place::{spread, text_width};
 use cadcraft_doc::arch::{
     ArchKind, ArchView, DimKind, HeaderKind, LAYER_ELEV_TAG, LumberSize, Opening, ViewDim, ViewGeometry, ViewKind, ViewLabel, ViewLine, ViewRing,
@@ -14,7 +14,7 @@ use cadcraft_doc::arch::{
 };
 use cadcraft_doc::{ArchId, ArchModel, Wall};
 use cadcraft_geom::Vec2;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 /// How far beyond the cut a section shows members where the house has no spacing of its own (m).
 const BEYOND: f64 = 0.65;
@@ -22,6 +22,11 @@ const BEYOND: f64 = 0.65;
 const TAG: u32 = u32::MAX / 2;
 /// The height of the sizes in the drawing of a wall, on paper (m): 3.6 mm at the view's scale, half that at twice it.
 const TEXT: f64 = 0.0036;
+/// The heights the numbers under the studs are tried at, and those of the mark in a small opening, as parts of that.
+const NUMBERS: [f64; 3] = [1.0, 0.85, 0.7];
+const MARKS: [f64; 3] = [1.0, 0.7, 0.5];
+/// The line from a stud to its number goes down at least this much for what it goes sideways.
+const STEEP: f64 = 0.35;
 
 /// The frame that views show, made once for all of them.
 #[derive(Default)]
@@ -156,10 +161,12 @@ pub(super) fn section(model: &ArchModel, house: &HouseFrame, scene: &Scene3d, pl
     };
     // The members the plane goes through, and those that begin just beyond it, with how far off that is.
     let mut near: Vec<(&Member, f64)> = Vec::new();
+    let mut farthest = reach;
     for m in house.members().filter(|m| in_scope(m)) {
         let (lo, hi) = m.board.ring.iter().map(off).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), d| (a.min(d), b.max(d)));
         if hi > 1e-6 && lo < reach {
             near.push((m, lo));
+            farthest = farthest.max(hi);
         }
     }
     let (mut rings, mut lines, mut caps): (Vec<ViewRing>, Vec<Line2>, Vec<Cap>) = (Vec::new(), Vec::new(), Vec::new());
@@ -181,18 +188,17 @@ pub(super) fn section(model: &ArchModel, house: &HouseFrame, scene: &Scene3d, pl
         }
         meshes.push(mesh);
     }
-    // The finish that stands between the cut and a member hides it.
-    let before = |m: &&Mesh| m.positions.iter().any(|p| plane.distance([f64::from(p[0]), f64::from(p[1]), f64::from(p[2])]) < reach);
-    meshes.extend(scene.meshes.iter().filter(before).cloned());
-    let seen = visible_lines_beyond(&Scene3d { meshes, ..Default::default() }, &ov, Some(plane), &caps);
-    let mut shown: BTreeSet<usize> = BTreeSet::new();
-    for l in seen {
-        let Some((k, (m, _))) = l.object.0.checked_sub(TAG).and_then(|k| Some((k as usize, near.get(k as usize)?))) else { continue };
-        shown.insert(k);
+    // The finish that stands between the cut and a member hides it, and a member what stands behind it.
+    let before = |m: &&Mesh| m.positions.iter().any(|p| plane.distance([f64::from(p[0]), f64::from(p[1]), f64::from(p[2])]) < farthest);
+    let finish: Vec<Mesh> = scene.meshes.iter().filter(before).cloned().collect();
+    let members = Scene3d { meshes, ..Default::default() };
+    let hides = Before::new(caps, &finish);
+    for l in visible_lines_beyond(&members, &ov, Some(plane), &hides) {
+        let Some((m, _)) = l.object.0.checked_sub(TAG).and_then(|k| near.get(k as usize)) else { continue };
         lines.push(Line2 { kind: kind_of(m), object: m.key.host.id, ..l });
     }
-    caps.extend(shown.iter().filter_map(|k| near.get(*k)).map(|(m, lo)| Cap::new(vec![outline(m, &ov)], depth(*lo))));
-    let SectionView { cut, beyond, .. } = section_view_behind(scene, plane, up, caps)?;
+    let hides = Before::new(hides.caps, &members.meshes);
+    let SectionView { cut, beyond, .. } = section_view_behind(scene, plane, up, hides)?;
     let floors = house.members().filter(|m| kind_of(m) == ArchKind::Room).map(|m| model.room(m.key.host.id).map(|r| r.level)).collect();
     let hollow = Hollow { model, house, floors };
     rings.extend(cut.rings.into_iter().map(|r| {
@@ -238,9 +244,9 @@ struct Sheet<'a> {
 }
 
 impl Sheet<'_> {
-    fn label(&mut self, text: String, at: [f64; 2], (kind, object): (ArchKind, ArchId), upright: bool) {
+    fn label(&mut self, text: String, (at, height): ([f64; 2], f64), (kind, object): (ArchKind, ArchId), upright: bool) {
         let rotation = if upright { std::f64::consts::FRAC_PI_2 } else { 0.0 };
-        self.labels.push(ViewLabel { text, at, height: self.h, layer: LAYER_ELEV_TAG.into(), kind, object, rotation, ..Default::default() });
+        self.labels.push(ViewLabel { text, at, height, layer: LAYER_ELEV_TAG.into(), kind, object, rotation, ..Default::default() });
     }
 
     fn mark(&mut self, a: [f64; 2], b: [f64; 2]) {
@@ -279,12 +285,14 @@ impl Sheet<'_> {
         out
     }
 
-    /// `lines` in the middle of an opening: across where they fit, else upright, else as many as do.
-    fn inside(&mut self, [from, to, bottom, top]: [f64; 4], lines: &[&str], opening: ArchId) {
-        let (room, high, pitch) = (to - from - self.h, top - bottom - self.h, self.h * 1.6);
-        for n in (1..=lines.len()).rev() {
-            let widest = lines.iter().take(n).map(|t| text_width(t, self.h)).fold(0.0, f64::max);
-            let tall = pitch * n as f64;
+    /// `lines` in the middle of an opening: across where they fit, else upright, else as many as do, the first of them
+    /// smaller where it has to be. Whether any does.
+    fn inside(&mut self, [from, to, bottom, top]: [f64; 4], lines: &[&str], opening: ArchId) -> bool {
+        let all = (2..=lines.len()).rev().map(|n| (n, 1.0));
+        for (n, h) in all.chain(MARKS.map(|part| (1, part))).map(|(n, part)| (n, part * self.h)) {
+            let (room, high, pitch) = (to - from - h, top - bottom - h, h * 1.6);
+            let widest = lines.iter().take(n).map(|t| text_width(t, h)).fold(0.0, f64::max);
+            let tall = pitch * (n as f64 - 1.0) + h;
             let upright = !(widest <= room && tall <= high);
             if upright && !(widest <= high && tall <= room) {
                 continue;
@@ -293,14 +301,16 @@ impl Sheet<'_> {
                 let down = (k as f64 - (n as f64 - 1.0) / 2.0) * pitch;
                 let (u, v) = ((from + to) / 2.0, (bottom + top) / 2.0);
                 let at = if upright { [u + down, v] } else { [u, v - down] };
-                self.label((*text).to_string(), at, (ArchKind::Opening, opening), upright);
+                self.label((*text).to_string(), (at, h), (ArchKind::Opening, opening), upright);
             }
-            return;
+            return true;
         }
+        false
     }
 
     /// Under each upright on the foot plate how far its middle is from the left end; where they stand close, the numbers
-    /// move apart. The lowest place that takes.
+    /// move apart, are smaller where that takes them far, and hang low enough to follow their lines. The lowest place
+    /// that takes.
     fn places(&mut self) -> f64 {
         let (from, _) = self.ends();
         let on_plate = |s: &&Seen| s.stands() && s.v.0 < self.base + 0.1;
@@ -308,13 +318,23 @@ impl Sheet<'_> {
         at.sort_by(f64::total_cmp);
         at.dedup_by(|b, a| *b - *a < 5e-3);
         let texts: Vec<String> = at.iter().map(|u| format!("{:.0}", (u - from) * 1000.0)).collect();
-        let longest = texts.iter().map(|t| text_width(t, self.h)).fold(0.0, f64::max);
-        let v = [0.3, 0.9, 1.9, 2.3].map(|k| self.base - k * self.h);
-        for ((u, to), text) in at.iter().zip(spread(&at, self.h * 1.35)).zip(texts) {
+        let (mut h, mut to, mut aside) = (self.h, Vec::new(), 0.0);
+        for part in NUMBERS {
+            h = part * self.h;
+            to = spread(&at, h * 1.35);
+            aside = at.iter().zip(&to).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max);
+            if aside * STEEP <= self.h {
+                break;
+            }
+        }
+        let longest = texts.iter().map(|t| text_width(t, h)).fold(0.0, f64::max);
+        let down = self.h.max(aside * STEEP);
+        let v = [0.3 * self.h, 0.9 * self.h, 0.9 * self.h + down, 1.3 * self.h + down].map(|k| self.base - k);
+        for ((u, to), text) in at.iter().zip(to).zip(texts) {
             self.mark([*u, v[0]], [*u, v[1]]);
             self.mark([*u, v[1]], [to, v[2]]);
-            let middle = v[3] - text_width(&text, self.h) / 2.0;
-            self.label(text, [to, middle], (ArchKind::Wall, self.wall), true);
+            let middle = v[3] - text_width(&text, h) / 2.0;
+            self.label(text, ([to, middle], h), (ArchKind::Wall, self.wall), true);
         }
         v[3] - longest
     }
@@ -324,28 +344,30 @@ impl Sheet<'_> {
         let (from, _) = self.ends();
         for (k, text) in lines.into_iter().enumerate() {
             let at = [from + text_width(&text, self.h) / 2.0, top - self.h * (1.0 + 1.7 * k as f64)];
-            self.label(text, at, (ArchKind::Wall, self.wall), false);
+            self.label(text, (at, self.h), (ArchKind::Wall, self.wall), false);
         }
     }
 
-    /// How the studs and the plates are, as they stand there.
-    fn lumber(&self, stud: Option<&LumberSize>) -> Vec<String> {
-        // The short ones round an opening stand on the same layout.
-        let on_layout = |s: &&Seen| matches!(s.m.key.role, MemberRole::Stud | MemberRole::Cripple);
-        let mut middles: Vec<f64> = self.seen.iter().filter(on_layout).map(Seen::middle).collect();
-        middles.sort_by(f64::total_cmp);
-        middles.dedup_by(|b, a| *b - *a < 5e-3);
-        // The distance most of them have.
-        let mut gaps: BTreeMap<i64, usize> = BTreeMap::new();
-        middles.windows(2).for_each(|w| *gaps.entry(((w[1] - w[0]) * 1000.0).round() as i64).or_default() += 1);
-        let gap = gaps.iter().max_by_key(|(gap, n)| (**n, -**gap)).filter(|(_, n)| **n > 1).map(|(gap, _)| *gap);
+    /// Whether some stud, or a short one over or under an opening, stands `spacing` or a multiple of it from an end.
+    fn laid_out_at(&self, spacing: f64) -> bool {
+        let uprights = || self.seen.iter().filter(|s| s.stands());
+        let (from, to) = uprights().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), s| (a.min(s.u.0), b.max(s.u.1)));
+        let on = |off: f64| off > spacing / 2.0 && (off / spacing - (off / spacing).round()).abs() * spacing < 2e-3;
+        let of_layout = |s: &&Seen| matches!(s.m.key.role, MemberRole::Stud | MemberRole::Cripple);
+        uprights().filter(of_layout).any(|s| on(s.middle() - from) || on(to - s.middle()))
+    }
+
+    /// How the studs, at the distance `spacing`, and the plates are, as they stand there.
+    fn lumber(&self, stud: Option<&LumberSize>, spacing: Option<f64>) -> Vec<String> {
         let mut out = Vec::new();
         if let Some(size) = stud {
-            out.push(gap.map_or_else(|| format!("Studs {size}"), |gap| format!("Studs {size} @ {gap}")));
+            let gap = spacing.filter(|v| self.laid_out_at(*v)).map(|v| format!(" @ {:.0}", v * 1000.0)).unwrap_or_default();
+            out.push(format!("Studs {size}{gap}"));
         }
+        // Under a stud lies what ends at its foot; the plates up a gable start lower than the short studs over a header.
         let plates = |s: &Seen, over: bool| {
             let on = |p: &&Seen| p.m.key.role == MemberRole::Plate && p.u.0 < s.middle() && p.u.1 > s.middle();
-            self.seen.iter().filter(on).filter(|p| if over { p.v.1 > s.v.1 } else { p.v.0 < s.v.0 + 1e-3 }).count()
+            self.seen.iter().filter(on).filter(|p| if over { p.v.1 > s.v.1 } else { p.v.1 < s.v.0 + 1e-3 }).count()
         };
         let studs = || self.seen.iter().filter(|s| s.stands());
         let count = |over: bool| studs().map(|s| plates(s, over)).max().unwrap_or(0);
@@ -371,8 +393,10 @@ fn header(house: &HouseFrame, o: &Opening) -> String {
 /// The drawing of the frame of the wall `id`: its members seen square to it, the sizes in its openings, where each stud
 /// stands under it, and the rest in words.
 pub(super) fn wall_drawing(model: &ArchModel, house: &HouseFrame, view: &ArchView, id: ArchId, revision: u64) -> ViewGeometry {
-    let Some(wall) = model.wall(id) else { return failed(revision, format!("the wall of {} is gone", view.name)) };
-    let Some(members) = house.wall(id).filter(|m| !m.is_empty()) else { return failed(revision, no_frame(model, house, wall)) };
+    let scale = if view.scale.is_finite() && view.scale > 0.0 { view.scale } else { 50.0 };
+    let none = |why: String| said(failed(revision, why), TEXT * scale, id);
+    let Some(wall) = model.wall(id) else { return none(format!("{} is gone: this was the drawing of its frame", wall_label(id))) };
+    let Some(members) = house.wall(id).filter(|m| !m.is_empty()) else { return none(no_frame(model, house, wall)) };
     let n = (wall.end - wall.start).normalized().perp();
     let look = if n.dot(Vec2::new(view.look[0], view.look[1])) < 0.0 { -n } else { n };
     let Some(ov) = OrthoView::elevation([look.x, look.y]) else { return failed(revision, "the look direction is not usable") };
@@ -386,9 +410,8 @@ pub(super) fn wall_drawing(model: &ArchModel, house: &HouseFrame, view: &ArchVie
     });
     let seen: Vec<Seen> = seen.collect();
     let base = seen.iter().map(|s| s.v.0).fold(f64::INFINITY, f64::min);
-    let scale = if view.scale.is_finite() && view.scale > 0.0 { view.scale } else { 50.0 };
     let mut sheet = Sheet { seen, h: TEXT * scale, wall: id, base, labels: Vec::new(), marks: Vec::new() };
-    let mut notes = sheet.lumber(house.stud(id));
+    let mut notes = sheet.lumber(house.stud(id), house.stud_spacing(id));
     let numbers = cadcraft_arch::schedule::numbers(model);
     let mut openings: Vec<(f64, &Opening, [f64; 2])> = model
         .openings
@@ -402,13 +425,15 @@ pub(super) fn wall_drawing(model: &ArchModel, house: &HouseFrame, view: &ArchVie
         let hole = sheet.open(middle);
         let name = numbers.get(&(ArchKind::Opening, o.id)).cloned().unwrap_or_else(|| opening_label(o.id));
         let over = header(house, o);
-        sheet.inside(hole, &[&name, &over], o.id);
         let mm = |v: f64| format!("{:.0}", v * 1000.0);
+        let marked = sheet.inside(hole, &[&name, &over], o.id);
+        let place = if marked { String::new() } else { format!(" at {} from the left", mm(middle[0] - sheet.ends().0)) };
         let up = if hole[2] - base > 1e-3 { format!(", {} up", mm(hole[2] - base)) } else { String::new() };
-        notes.push(format!("{name}: header {over}, hole {} x {}{up}", mm(hole[1] - hole[0]), mm(hole[3] - hole[2])));
+        notes.push(format!("{name}{place}: header {over}, hole {} x {}{up}", mm(hole[1] - hole[0]), mm(hole[3] - hole[2])));
     }
     let low = sheet.places();
     notes.push("Numbers: from the left end to the middle of a stud, mm".to_string());
+    notes.extend(named_sizes(members.iter().map(|m| &m.size)));
     notes.push(NOTICE.to_string());
     sheet.notes(low - sheet.h, notes);
     let (from, to) = sheet.ends();
@@ -432,6 +457,15 @@ pub(super) fn wall_drawing(model: &ArchModel, house: &HouseFrame, view: &ArchVie
         });
     }
     finish(revision, lines, sheet, dims)
+}
+
+/// The drawing that could not be made, with the reason in it `h` high: an empty one on a sheet says nothing.
+fn said(mut g: ViewGeometry, h: f64, wall: ArchId) -> ViewGeometry {
+    let text = g.error.clone().unwrap_or_default();
+    let (width, layer) = (text_width(&text, h), LAYER_ELEV_TAG.to_string());
+    g.extent = [0.0, 0.0, width, h];
+    g.labels = vec![ViewLabel { text, at: [width / 2.0, h / 2.0], height: h, layer, kind: ArchKind::Wall, object: wall, ..Default::default() }];
+    g
 }
 
 /// The drawing with the box round all of it, so that a sheet leaves room for its words.

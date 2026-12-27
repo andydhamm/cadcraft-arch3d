@@ -53,6 +53,11 @@ fn stud_of(f: &FrameSettings, layout: &FrameLayout, w: &Wall) -> Option<LumberSi
     meet::stud_size(w, asked, f.standard)
 }
 
+/// The distance between the studs `w` gets.
+fn spacing_of(layout: &FrameLayout, w: &Wall) -> f64 {
+    own(w).and_then(|f| f.stud_spacing).unwrap_or(layout.stud_spacing)
+}
+
 /// Why `w` has no studs, in one word; `None` when it has.
 pub fn unframed(model: &ArchModel, w: &Wall) -> Option<&'static str> {
     let thin = || {
@@ -284,6 +289,11 @@ impl HouseFrame {
     /// The size of the studs of the wall `id`, when it has a frame.
     pub fn stud(&self, id: ArchId) -> Option<&LumberSize> {
         self.walls.get(&id).filter(|p| p.made.bare.is_none()).map(|p| &p.input.stud)
+    }
+
+    /// The distance the studs of the wall `id` are laid out at (m), when it has a frame.
+    pub fn stud_spacing(&self, id: ArchId) -> Option<f64> {
+        self.walls.get(&id).filter(|p| p.made.bare.is_none()).map(|p| spacing_of(&self.timber.layout, &p.input.wall))
     }
 }
 

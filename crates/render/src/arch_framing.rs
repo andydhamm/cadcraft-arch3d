@@ -61,7 +61,7 @@ const SHADE: Rgb = Rgb(150, 150, 150);
 
 /// The parts of the frame whose layers are there and on.
 fn parts_on(d: &Drawing, plotting: bool) -> FrameParts {
-    FrameParts::of(|name| d.layer(name).is_some_and(|l| l.on && !l.frozen && (!plotting || l.plot)))
+    FrameParts::of_open(&d.arch, |name| d.layer(name).is_some_and(|l| l.on && !l.frozen && (!plotting || l.plot)))
 }
 
 /// Whether the plan draws walls as thin lines: in a framing plan, and wherever their studs show in them.

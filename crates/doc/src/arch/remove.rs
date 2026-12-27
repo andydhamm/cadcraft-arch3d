@@ -152,7 +152,8 @@ impl ArchModel {
 
     /// Remove the walls `ids` with what is on them: openings, electrical devices (and the
     /// connections those switches start), backsplashes and paint. A furnishing attached to one
-    /// stays where it is, free standing, and so does an interior view that looked at one.
+    /// stays where it is, free standing, and so does an interior view that looked at one. The drawing of the frame of one
+    /// keeps its wall, and says that it is gone: without one it would show the whole house.
     ///
     /// Rooms and roofs keep their shape: they are made from walls, not attached to them.
     pub fn remove_walls(&mut self, ids: &[ArchId]) -> GoneWithWalls {
@@ -170,7 +171,9 @@ impl ArchModel {
             }
         }
         for v in &mut self.views {
-            v.wall = v.wall.filter(|w| !ids.contains(w));
+            if v.framed_wall().is_none() {
+                v.wall = v.wall.filter(|w| !ids.contains(w));
+            }
         }
         for id in &ids {
             self.drop_paint(&format!("wall/{}", wall_label(*id)));

@@ -29,7 +29,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new(PLAN, "Framing Plan", run_plan)
             .menu(&["Architecture", "Views and Sheets", "Plan Views", "Framing Plan"])
-            .params("{level?: name|index (default the shown one), roof?: bool (the rafters of the roofs)}"),
+            .params("{level?: name|index (default the shown one), roof?: bool (the rafters of the roofs: of every level, or of `level` alone)}"),
         CommandSpec::new(WALLS, "Wall Framing Drawings", run_walls)
             .menu(&["Architecture", "Walls", "Wall Framing Drawings"])
             .params("{ids: [ids] | all, scale?, dimensions?} (makes the drawings of these walls' frames the drawing does not have yet)")
@@ -44,16 +44,17 @@ fn flag(cmd: &str, p: &Value, key: &str) -> Result<bool> {
     present(p, key).map_or(Ok(false), |v| v.as_bool().ok_or_else(|| bad(cmd, format!("`{key}` must be true or false"))))
 }
 
-/// The framing plan of `level`, or that of the roofs: one the drawing has, else a new one from the template.
-fn framing_view(model: &ArchModel, level: Option<u32>) -> Option<(PlanView, bool)> {
+/// The framing plan of `level`, or that of the roofs of it or of every level: one the drawing has, else a new one from
+/// the template.
+fn framing_view(model: &ArchModel, level: Option<u32>, roof: bool) -> Option<(PlanView, bool)> {
     let shows = |v: &&PlanView| {
         let parts = FrameParts::of_view(v);
-        v.kind == PlanKind::Framing && if level.is_some() { v.level == level && (parts.floors || parts.walls) } else { parts.roofs }
+        v.kind == PlanKind::Framing && v.level == level && if roof { parts.roofs } else { parts.floors || parts.walls }
     };
     if let Some(v) = model.plan_views.iter().find(shows) {
         return Some((v.clone(), false));
     }
-    let template = if level.is_some() { FRAMING_PLAN } else { ROOF_FRAMING_PLAN };
+    let template = if roof { ROOF_FRAMING_PLAN } else { FRAMING_PLAN };
     let mut view = template_plan_views().into_iter().find(|v| v.name == template)?;
     let base = level.and_then(|l| model.level(l)).map_or_else(|| template.to_string(), |l| format!("{} {template}", l.name.trim()));
     view.name = (1..=MAX_PLAN_VIEWS + 1)
@@ -66,13 +67,16 @@ fn framing_view(model: &ArchModel, level: Option<u32>) -> Option<(PlanView, bool
 
 fn run_plan(s: &mut Session, p: &Value) -> Result<Value> {
     let model = &s.doc()?.arch;
-    let level = match (flag(PLAN, p, "roof")?, present(p, "level")) {
-        (true, Some(_)) => return Err(bad(PLAN, "give `level` or `roof`, not both")),
-        (true, None) => None,
-        (false, Some(v)) => Some(level_of(PLAN, model, v)?),
-        (false, None) => Some(model.plan_level.unwrap_or(0)).filter(|l| model.level(*l).is_some()),
+    let roof = flag(PLAN, p, "roof")?;
+    let level = match present(p, "level") {
+        Some(v) => Some(level_of(PLAN, model, v)?),
+        None if roof => None,
+        None => Some(model.plan_level.unwrap_or(0)).filter(|l| model.level(*l).is_some()),
     };
-    let (view, new) = framing_view(model, level).ok_or_else(|| bad(PLAN, "no name is left for the plan"))?;
+    if let Some(l) = level.and_then(|l| model.level(l)).filter(|l| roof && !model.roofs.iter().any(|r| r.level == l.index)) {
+        return Err(bad(PLAN, format!("no roof belongs to {}: leave out `level` for the roofs of the whole house", l.name.trim())));
+    }
+    let (view, new) = framing_view(model, level, roof).ok_or_else(|| bad(PLAN, "no name is left for the plan"))?;
     if new {
         if model.plan_views.len() >= MAX_PLAN_VIEWS {
             return Err(bad(PLAN, format!("a drawing holds at most {MAX_PLAN_VIEWS} plan views")));
