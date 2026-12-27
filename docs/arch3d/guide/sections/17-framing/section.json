@@ -106,7 +106,7 @@
     {"key": "Enter", "say": "Press **Enter** to make the sheet."},
     {"run": "arch.inspect", "params": {"sheets": true}},
     {"expect": {"at": "/reply/sheets/0/views", "len": 1}},
-    {"label": "Wall w0 Framing", "say": "Click the **Wall w0 Framing** tab at the bottom to open the sheet."},
+    {"label": "A-101", "say": "Click the **A-101** tab at the bottom to open the sheet."},
     {"scroll": [600, 330], "lines": 4, "say": "Scroll over the drawing to zoom in on it."},
     {"inspect": true},
     {"expect": {"at": "/reply/layout/views", "contains": "v0"}},
