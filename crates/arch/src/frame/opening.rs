@@ -258,7 +258,9 @@ fn group(s: &mut Studs, g: &Group, left: &Beside, right: &Beside) {
         let lonely = [(left, ends.0), (right, ends.1 - w)].into_iter().filter(|(b, _)| b.lonely).map(|(_, u)| u);
         for u in shorts_over(s, lonely.collect(), ends) {
             let top = s.cut((u, u + w));
-            s.upright((MemberRole::Cripple, over), u, level, top);
+            if top.0.max(top.1) - level >= LEAST_UPRIGHT {
+                s.upright((MemberRole::Cripple, over), u, level, top);
+            }
         }
     }
     for r in &g.list {
@@ -269,11 +271,13 @@ fn group(s: &mut Studs, g: &Group, left: &Beside, right: &Beside) {
     }
 }
 
-/// Where short studs stand over a header between `ends`: at `first`, under a peak and on the wall's layout.
+/// Where short studs stand over a header between `ends`: at `first`, under a peak, on both sides of a step and on the
+/// wall's layout.
 fn shorts_over(s: &Studs, first: Vec<f64>, ends: (f64, f64)) -> Vec<f64> {
     let w = s.w;
     let mut out = first;
-    let mids = s.peaks().into_iter().chain(s.layout());
+    let steps = s.steps().into_iter().flat_map(|u| [u - w / 2.0, u + w / 2.0]);
+    let mids = s.peaks().into_iter().chain(steps).chain(s.layout());
     for u in mids.map(|m| m - w / 2.0).filter(|u| *u >= ends.0 + w && u + w <= ends.1 - w) {
         if out.iter().all(|o| (o - u).abs() >= w - 1e-6) {
             out.push(u);
@@ -496,14 +500,15 @@ fn raked_header(s: &mut Studs, r: &Rough, mut line: Vec<Vec2>, ends: (f64, f64))
 }
 
 /// Over an opening lower than its group's header at `head`: a board along its top, with short studs up to the header
-/// or to the sill of what is above it. False where the group's header is right over it.
+/// or to the sill of what is above it. False where the group's header is right over it, as over the highest one, also
+/// when that header goes up a little to the plates.
 fn above(s: &mut Studs, g: &Group, r: &Rough, head: f64) -> bool {
     let w = s.w;
     let ceiling = g.list.iter().filter(|q| q.covers(r) && q.sill >= r.head - 1e-6).map(|q| q.sill).fold(f64::INFINITY, f64::min);
     // The sill of the upper opening takes the last board's thickness.
     let top = if ceiling.is_finite() { ceiling - w } else { head };
     let place = Place::Opening(r.o.id, Around::Over);
-    if top - r.head < w - 1e-6 {
+    if top - r.head < w - 1e-6 || r.head > g.lead().head - 1e-6 {
         return false;
     }
     s.flat((MemberRole::Header, place), r.u, r.head);
