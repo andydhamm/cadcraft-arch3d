@@ -465,20 +465,20 @@ struct TrimM {
     picked: usize,
 }
 
-impl TrimM {
+impl Pick {
     /// The object of the shown level under `p`.
-    fn under(&self, model: &ArchModel, p: Vec2) -> Option<ArchId> {
+    pub(super) fn under(self, model: &ArchModel, p: Vec2) -> Option<ArchId> {
         let level = model.plan_level.unwrap_or(0);
         let on = |w: &&Wall| w.base_level == level && !w.divider;
         let off = |w: &Wall| cadcraft_arch::poly::point_segment_dist(p, w.start, w.end);
-        match self.pick {
+        match self {
             Pick::Room => cadcraft_arch::room::room_at(model, level, p),
             Pick::Wall | Pick::OneWall => {
                 let near = model.walls.iter().filter(on).filter(|w| off(w) <= w.thickness / 2.0 + 0.1);
                 near.min_by(|a, b| off(a).total_cmp(&off(b))).map(|w| w.id)
             }
             Pick::Opening | Pick::Window => {
-                let fits = |o: &&Opening| self.pick == Pick::Opening || o.kind == OpeningKind::Window;
+                let fits = |o: &&Opening| self == Pick::Opening || o.kind == OpeningKind::Window;
                 let at = |o: &Opening| {
                     let w = model.walls.iter().filter(on).find(|w| w.id == o.host)?;
                     let d = p - (w.start + (w.end - w.start).normalized() * o.offset);
@@ -492,6 +492,25 @@ impl TrimM {
         }
     }
 
+    /// The outline of what a click at `cursor` would pick.
+    pub(super) fn preview(self, s: &Session, cursor: Vec2) -> Vec<EntityKind> {
+        let Ok(d) = s.doc() else { return Vec::new() };
+        let Some(id) = Some(cursor).filter(|c| c.is_finite()).and_then(|c| self.under(&d.arch, c)) else { return Vec::new() };
+        let ring = match self {
+            Pick::Room => d.arch.rooms.iter().find(|r| r.id == id).map(|r| r.polygon.clone()),
+            Pick::Wall | Pick::OneWall => d.arch.wall(id).and_then(cadcraft_arch::wall::wall_ring),
+            Pick::Opening | Pick::Window => d.arch.openings.iter().find(|o| o.id == id).and_then(|o| {
+                let w = d.arch.wall(o.host)?;
+                let dir = (w.end - w.start).normalized();
+                let (c, a, b) = (w.start + dir * o.offset, dir * (o.width / 2.0), dir.perp() * (w.thickness / 2.0));
+                Some(vec![c - a - b, c + a - b, c + a + b, c - a + b])
+            }),
+        };
+        super::framing::outline_preview(&ring.unwrap_or_default())
+    }
+}
+
+impl TrimM {
     fn run(&self, s: &mut Session, id: Option<ArchId>) -> Result<()> {
         let (key, label): (&str, fn(ArchId) -> String) = match self.pick {
             Pick::Wall => ("walls", wall_label),
@@ -547,7 +566,7 @@ impl Interactive for TrimM {
                 self.style = word.ok_or_else(|| EngineError::Other("Choose one of the listed styles.".into()))?;
             }
             Input::Point(p) if p.is_finite() => {
-                let id = self.under(&s.doc()?.arch, p).ok_or_else(|| EngineError::Other("Nothing there takes it. Pick again.".into()))?;
+                let id = self.pick.under(&s.doc()?.arch, p).ok_or_else(|| EngineError::Other("Nothing there takes it. Pick again.".into()))?;
                 self.run(s, Some(id))?;
                 self.picked += 1;
             }
@@ -556,21 +575,8 @@ impl Interactive for TrimM {
         Ok(Step::Continue)
     }
 
-    /// The outline of what the cursor would pick.
     fn preview(&self, s: &Session, cursor: Vec2) -> Vec<EntityKind> {
-        let Ok(d) = s.doc() else { return Vec::new() };
-        let Some(id) = Some(cursor).filter(|c| c.is_finite()).and_then(|c| self.under(&d.arch, c)) else { return Vec::new() };
-        let ring = match self.pick {
-            Pick::Room => d.arch.rooms.iter().find(|r| r.id == id).map(|r| r.polygon.clone()),
-            Pick::Wall | Pick::OneWall => d.arch.wall(id).and_then(cadcraft_arch::wall::wall_ring),
-            Pick::Opening | Pick::Window => d.arch.openings.iter().find(|o| o.id == id).and_then(|o| {
-                let w = d.arch.wall(o.host)?;
-                let dir = (w.end - w.start).normalized();
-                let (c, a, b) = (w.start + dir * o.offset, dir * (o.width / 2.0), dir.perp() * (w.thickness / 2.0));
-                Some(vec![c - a - b, c + a - b, c + a + b, c - a + b])
-            }),
-        };
-        super::framing::outline_preview(&ring.unwrap_or_default())
+        self.pick.preview(s, cursor)
     }
 }
 

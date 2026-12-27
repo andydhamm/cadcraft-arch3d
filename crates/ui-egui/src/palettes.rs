@@ -18,6 +18,7 @@ mod arch_views;
 /// The Architecture tab.
 pub mod architecture;
 mod described;
+mod framing_fields;
 #[cfg(test)]
 mod layer_menu_tests;
 /// The hatch pattern picker.

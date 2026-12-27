@@ -40,23 +40,23 @@ fn point(p: &Value, key: &str) -> Result<Option<Vec2>> {
     xy.filter(|p| p.is_finite()).map(Some).ok_or_else(|| bad(CMD, format!("`{key}` must be a point [x, y]")))
 }
 
-/// The size under `key`: null goes back to the standard's.
-fn size(p: &Value, key: &str, slot: &mut Option<LumberSize>) -> Result<()> {
+/// The size under `key`: null, or a field left empty, goes back to the usual one.
+pub(super) fn size(cmd: &str, p: &Value, key: &str, slot: &mut Option<LumberSize>) -> Result<()> {
     match p.get(key) {
         None => {}
-        Some(Value::Null) => *slot = None,
+        Some(v) if v.is_null() || v.as_str().is_some_and(|t| t.trim().is_empty()) => *slot = None,
         Some(v) => {
-            let text = v.as_str().ok_or_else(|| bad(CMD, format!("`{key}` must be a size such as \"2x6\" or \"38x140\"")))?;
-            *slot = Some(LumberSize::parse(text).map_err(|e| bad(CMD, format!("`{key}`: {e}")))?);
+            let text = v.as_str().ok_or_else(|| bad(cmd, format!("`{key}` must be a size such as \"2x6\" or \"38x140\"")))?;
+            *slot = Some(LumberSize::parse(text).map_err(|e| bad(cmd, format!("`{key}`: {e}")))?);
         }
     }
     Ok(())
 }
 
 /// The distance under `key`: null goes back to the standard's.
-fn spacing(p: &Value, key: &str, slot: &mut Option<f64>) -> Result<()> {
+pub(super) fn spacing(cmd: &str, p: &Value, key: &str, slot: &mut Option<f64>) -> Result<()> {
     if p.get(key).is_some() {
-        *slot = number(CMD, p, key)?;
+        *slot = number(cmd, p, key)?;
     }
     Ok(())
 }
@@ -124,13 +124,13 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
         let standard = serde_json::from_value::<LumberStandard>(v.clone());
         f.standard = standard.map_err(|_| bad(CMD, "`standard` must be northAmerican or metric"))?;
     }
-    size(p, "exteriorStudSize", &mut f.exterior_stud)?;
-    size(p, "interiorStudSize", &mut f.interior_stud)?;
-    size(p, "joistSize", &mut f.joist)?;
-    size(p, "rafterSize", &mut f.rafter)?;
-    spacing(p, "studSpacing", &mut f.stud_spacing)?;
-    spacing(p, "joistSpacing", &mut f.joist_spacing)?;
-    spacing(p, "rafterSpacing", &mut f.rafter_spacing)?;
+    size(CMD, p, "exteriorStudSize", &mut f.exterior_stud)?;
+    size(CMD, p, "interiorStudSize", &mut f.interior_stud)?;
+    size(CMD, p, "joistSize", &mut f.joist)?;
+    size(CMD, p, "rafterSize", &mut f.rafter)?;
+    spacing(CMD, p, "studSpacing", &mut f.stud_spacing)?;
+    spacing(CMD, p, "joistSpacing", &mut f.joist_spacing)?;
+    spacing(CMD, p, "rafterSpacing", &mut f.rafter_spacing)?;
     if let Some(m) = material_key(CMD, p, "material")? {
         f.material = m;
     }
@@ -162,7 +162,7 @@ fn row(model: &ArchModel, frame: &HouseFrame) -> Map<String, Value> {
         "rafterSize": layout.rafter.to_string(), "rafterSpacing": layout.rafter_spacing, "material": f.material,
         "framedWalls": model.walls.iter().filter(|w| frame.wall(w.id).is_some()).count(),
         "shownWalls": model.walls.iter().filter(|w| wall_shows(model, w)).count(),
-        "notFramed": not_framed, "members": count,
+        "notFramed": not_framed, "notes": super::frame_parts::notes(frame, |_| true), "members": count,
     });
     match row {
         Value::Object(row) => row,
@@ -170,7 +170,7 @@ fn row(model: &ArchModel, frame: &HouseFrame) -> Map<String, Value> {
     }
 }
 
-/// `arch.inspect {"framing": true}`; with `"members": true` every member too.
+/// `arch.inspect {"framing": true}`: the same, and the walls and openings that differ from the house; with `"members": true` every member too.
 pub(crate) fn inspect_frame(model: &ArchModel, p: &Value, out: &mut Map<String, Value>) {
     let asked = |key: &str| p.get(key).and_then(Value::as_bool) == Some(true);
     if !asked("framing") {
@@ -178,6 +178,9 @@ pub(crate) fn inspect_frame(model: &ArchModel, p: &Value, out: &mut Map<String, 
     }
     let frame = HouseFrame::make(model, None);
     let mut row = row(model, &frame);
+    let (walls, openings) = super::frame_parts::own_rows(model, &frame);
+    row.insert("wallFraming".to_string(), Value::Array(walls));
+    row.insert("openingFraming".to_string(), Value::Array(openings));
     if asked("members") {
         let one = |m: &cadcraft_arch::frame::Member| json!({ "id": m.key.to_string(), "role": m.key.role.word(), "size": m.size.to_string(), "length": m.length });
         row.insert("memberList".to_string(), frame.members().take(MAX_LISTED).map(one).collect());
@@ -255,9 +258,9 @@ impl Interactive for FrameM {
 }
 
 pub fn specs() -> Vec<CommandSpec> {
-    vec![
-        CommandSpec::new(CMD, "Show Framing", |s, p| with_materials(CMD, s, p, run))
-            .menu(&["Architecture", "Walls", "Show Framing"])
+    let mut v = vec![
+        CommandSpec::new(CMD, "Framing", |s, p| with_materials(CMD, s, p, run))
+            .menu(&["Architecture", "Walls", "Framing"])
             .params(
                 "{enabled?: bool (the house has a frame), show?: house | areas | none (where it shows in place of the finish), \
                  polygon?: [[x,y], ...] (adds a part of the plan), removeAt?: [x,y] (puts back the part there), level?: index, walls?: bool, \
@@ -266,7 +269,9 @@ pub fn specs() -> Vec<CommandSpec> {
                  rafterSpacing?: m | null (null: the standard's), material?: key | null}",
             )
             .interactive(|_| Ok(Box::new(FrameM::default()))),
-    ]
+    ];
+    v.extend(super::frame_parts::specs());
+    v
 }
 
 #[cfg(test)]

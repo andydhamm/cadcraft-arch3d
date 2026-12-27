@@ -409,6 +409,7 @@ pub(super) fn describe(model: &ArchModel, h: Handle) -> Option<ArchObject> {
             });
         }
         f.extend(super::timber_fields::wall_rows(w));
+        f.extend(super::framing_fields::wall_rows(model, w));
         return make("Wall", wall_label(w.id), f);
     }
     if let Some(o) = model.openings.iter().find(|o| opening_handle(o.id) == h) {
@@ -425,6 +426,7 @@ pub(super) fn describe(model: &ArchModel, h: Handle) -> Option<ArchObject> {
             f.extend(door_hardware_rows(o));
         }
         f.extend(super::timber_fields::opening_rows(o));
+        f.extend(super::framing_fields::opening_rows(model, o));
         return make(title, opening_label(o.id), f);
     }
     if let Some(r) = model.rooms.iter().find(|r| room_handle(r.id) == h) {
