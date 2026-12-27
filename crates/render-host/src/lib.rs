@@ -595,10 +595,15 @@ fn still(state: &mut State, req: &RenderRequest, style: Style) -> Result<Value, 
         }
         map.extend(path_info);
         map.extend(exposure_info);
+        let mut warnings = Vec::new();
         if size != req.size {
             let (asked, made) = (format!("{} x {}", req.size.0, req.size.1), format!("{} x {}", size.0, size.1));
             let note = format!("the normal picture is not made this large ({asked}): it is {made}. A photoreal one (final \"path\") can be larger");
-            map.insert("warnings".into(), json!([note]));
+            warnings.push(note);
+        }
+        warnings.extend(two_suns(&lighting, req.drawing.arch.site.as_ref()));
+        if !warnings.is_empty() {
+            map.insert("warnings".into(), json!(warnings));
         }
         map.insert("photo".into(), crate::photo::photo_value(&req.photo, opts.bounces, lighting.sun_disc_deg));
         if let Some(p) = pfm_info {
@@ -608,6 +613,24 @@ fn still(state: &mut State, req: &RenderRequest, style: Style) -> Result<Value, 
         }
     }
     Ok(reply)
+}
+
+/// What to say when the sky's picture has a sun of its own beside the sun light, which so gives two shadows.
+fn two_suns(lighting: &Lighting, site: Option<&cadcraft_engine::doc::arch::SiteLocation>) -> Option<String> {
+    let light = lighting.sun?;
+    let sun = cadcraft_render3d::picture_sun::find(lighting.environment.as_deref()?)?;
+    let toward = light.normalized().dir.map(f64::from);
+    let apart = toward.iter().zip(sun.dir).map(|(a, b)| a * f64::from(b)).sum::<f64>().clamp(-1.0, 1.0).acos().to_degrees();
+    // Compass degrees of a direction of the drawing: the site's turn is what it does to north.
+    let north = cadcraft_arch::site::true_to_drawing(site, [0.0, 1.0, 0.0]);
+    let [x, y, z] = sun.dir.map(f64::from);
+    let azimuth = (x * north[1] - y * north[0]).atan2(x * north[0] + y * north[1]).to_degrees().round().rem_euclid(360.0) + 0.0;
+    let place = format!("azimuth {azimuth:.0}, elevation {:.0}", z.clamp(-1.0, 1.0).asin().to_degrees());
+    let both = if apart < 3.0 { "the sun counts twice".to_string() } else { "everything has two shadows".to_string() };
+    Some(format!(
+        "the sky picture has a sun of its own ({place}) beside the sun light: {both}. \"sky\": {{\"pictureSun\": false}} takes it out of the \
+         picture, \"sun\": false leaves it alone in the scene"
+    ))
 }
 
 /// Write the path tracer's snapshots next to the request's file, when it has one; returns their rows.
@@ -992,6 +1015,31 @@ mod tests {
         req.style = "clay".into();
         let Some(v) = render(&req) else { return };
         assert_eq!(v["ok"], true, "{v}");
+    }
+
+    /// A sky picture with a sun beside the sun light is told of, with where that sun stands by the compass.
+    #[test]
+    fn a_second_sun_is_told_of() {
+        let mut env = cadcraft_render3d::Environment::uniform([4000.0; 3], 256, 128);
+        // Toward +y, 45 degrees up.
+        for i in (31..33).flat_map(|y| (191..193).map(move |x| y * 256 + x)) {
+            env.rgb[i] = [2.0e7; 3];
+        }
+        let with = |sun: Option<Light>, env: &cadcraft_render3d::Environment| Lighting {
+            sun,
+            environment: Some(std::sync::Arc::new(env.clone())),
+            ..Lighting::default()
+        };
+        let told = two_suns(&with(Some(Light::DEFAULT), &env), None).unwrap();
+        assert!(told.contains("azimuth 0, elevation 45") && told.contains("two shadows") && told.contains("pictureSun"), "{told}");
+        let turned = cadcraft_engine::doc::arch::SiteLocation { true_north: 90.0, ..Default::default() };
+        let told = two_suns(&with(Some(Light::DEFAULT), &env), Some(&turned)).unwrap();
+        assert!(told.contains("azimuth 90,"), "{told}");
+        let same = two_suns(&with(Some(Light::new([0.0, 1.0, 1.0], 0.2)), &env), None).unwrap();
+        assert!(same.contains("counts twice"), "{same}");
+        assert_eq!(two_suns(&with(None, &env), None), None);
+        assert!(cadcraft_render3d::picture_sun::take_out(&mut env));
+        assert_eq!(two_suns(&with(Some(Light::DEFAULT), &env), None), None);
     }
 
     /// A normal picture larger than the card's textures keeps its shape, and the reply says what it is.

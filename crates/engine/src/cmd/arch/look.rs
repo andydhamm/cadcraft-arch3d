@@ -39,7 +39,7 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("look", "Render Look", run_look)
             .menu(&["Architecture", "Render", "Render Look"])
-            .params("{technique?: standard|path|clay|technical|photoreal, exposure?: \"auto\"|{ev100: -10..24}, toneMap?: aces|hable|none, sun?: false|\"default\"|{on?, intensity?: 0..200000, shadows?, angle?: name|null}, sky?: bool|{on?, turbidity?: 1.7..10, stars?, moon?: {lux?: 0..10, azimuth?, elevation?: -90..90}}, lightSet?: name|null, cutaway?: bool, clip?: null|{min: [x,y,z], max: [x,y,z]}, nearClip?: null|metres, projection?: rectilinear|panini, compression?: 0..1, shift?: -1..1, aperture?: null|0.5..64, focus?: null|metres in (0, 10000], film?: null|photoreal|{bloom?: 0..1, bloomThreshold?: >0, vignette?: 0..1, whiteBalance?: null|1500..15000, contrast?: 0.5..2, saturation?: 0..2, lift?: -0.5..0.5}, windowStops?: 0..10 (how much darker a camera in a room sees the open air; path tracer)} (sun also takes disc?: 0..10 degrees)")
+            .params("{technique?: standard|path|clay|technical|photoreal, exposure?: \"auto\"|{ev100: -10..24}, toneMap?: aces|hable|none, sun?: false|\"default\"|{on?, intensity?: 0..200000, shadows?, angle?: name|null}, sky?: bool|{on?, turbidity?: 1.7..10, stars?, pictureSun?: bool, moon?: {lux?: 0..10, azimuth?, elevation?: -90..90}}, lightSet?: name|null, cutaway?: bool, clip?: null|{min: [x,y,z], max: [x,y,z]}, nearClip?: null|metres, projection?: rectilinear|panini, compression?: 0..1, shift?: -1..1, aperture?: null|0.5..64, focus?: null|metres in (0, 10000], film?: null|photoreal|{bloom?: 0..1, bloomThreshold?: >0, vignette?: 0..1, whiteBalance?: null|1500..15000, contrast?: 0.5..2, saturation?: 0..2, lift?: -0.5..0.5}, windowStops?: 0..10 (how much darker a camera in a room sees the open air; path tracer)} (sun also takes disc?: 0..10 degrees)")
             .interactive(|_| Ok(Box::new(LookM::default()))),
     ]
 }
@@ -502,6 +502,9 @@ pub(crate) fn describe_look(l: &Look) -> Value {
     if let Some(o) = out.as_object_mut().filter(|_| l.window_stops != 0.0) {
         o.insert("windowStops".into(), json!(l.window_stops));
     }
+    if !l.sky.picture_sun {
+        out["sky"]["pictureSun"] = json!(false);
+    }
     out
 }
 
@@ -712,7 +715,7 @@ fn parse_sky(cmd: &str, v: &Value, look: &mut Look) -> Result<(), EngineError> {
     match v {
         Value::Bool(b) => look.sky.on = *b,
         Value::Object(o) => {
-            check_keys(cmd, "`sky`", o, &["on", "turbidity", "stars", "moon"])?;
+            check_keys(cmd, "`sky`", o, &["on", "turbidity", "stars", "moon", "pictureSun"])?;
             if let Some(x) = o.get("on") {
                 look.sky.on = bool_of(cmd, "sky.on", x)?;
             }
@@ -721,6 +724,9 @@ fn parse_sky(cmd: &str, v: &Value, look: &mut Look) -> Result<(), EngineError> {
             }
             if let Some(x) = o.get("stars") {
                 look.sky.stars = bool_of(cmd, "sky.stars", x)?;
+            }
+            if let Some(x) = o.get("pictureSun") {
+                look.sky.picture_sun = bool_of(cmd, "sky.pictureSun", x)?;
             }
             if let Some(m) = o.get("moon") {
                 let Value::Object(mo) = m else { return Err(parse_err(cmd, "sky.moon", m, "an object")) };
@@ -991,6 +997,7 @@ mod tests {
             json!({"sun": "off"}),
             json!({"sun": {"bogus": 1}}),
             json!({"sky": {"turbidity": 50}}),
+            json!({"sky": {"pictureSun": 1}}),
             json!({"sky": {"moon": {"lux": -1}}}),
         ] {
             assert!(apply(&m, p.clone(), true).is_err(), "should refuse {p}");
@@ -1271,6 +1278,10 @@ mod tests {
         assert_eq!(r["look"]["sky"]["on"], json!(true));
         let r = s.execute("look", &json!({"sky": false})).unwrap();
         assert_eq!(r["look"]["sky"]["on"], json!(false));
+        let r = s.execute("look", &json!({"sky": {"pictureSun": false}})).unwrap();
+        assert_eq!(r["look"]["sky"]["pictureSun"], json!(false));
+        let r = s.execute("look", &json!({"sky": {"pictureSun": true}})).unwrap();
+        assert!(r["look"]["sky"].get("pictureSun").is_none(), "{r}");
         let r = s.execute("look", &json!({"sky": {"turbidity": 5.0, "stars": true}})).unwrap();
         assert_eq!(r["look"]["sky"]["turbidity"], json!(5.0));
         assert_eq!(r["look"]["sky"]["stars"], json!(true));

@@ -3138,12 +3138,8 @@ mod tests {
         land.indices = vec![0, 1, 2, 0, 2, 3];
         let scene = Scene3d { horizon: Some(land), ..Default::default() };
         // From 30 m up the land ends 0.18 degrees below the level line: nine pixels of these.
-        let camera = Camera::Full(cadcraft_arch3d::camera::FullCamera {
-            eye: Vec3::new(0.0, 0.0, 30.0),
-            target: Vec3::new(0.0, 100.0, 30.0),
-            fov_deg: 1.0,
-            ..Default::default()
-        });
+        let (eye, target) = (Vec3::new(0.0, 0.0, 30.0), Vec3::new(0.0, 100.0, 30.0));
+        let camera = Camera::Full(cadcraft_arch3d::camera::FullCamera::new(eye, target, 1.0));
         let opts =
             PathOptions { spp: 4, bounces: 0, denoise: false, keep_linear: Some(super::super::LinearStage::Radiance), ..PathOptions::default() };
         let map = |below: f32| {

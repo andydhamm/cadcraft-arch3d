@@ -129,11 +129,18 @@ pub struct SkyLook {
     pub stars: bool,
     /// The moon.
     pub moon: MoonLook,
+    /// Whether the sun of an HDR sky picture stays in it.
+    #[serde(skip_serializing_if = "stays")]
+    pub picture_sun: bool,
+}
+
+fn stays(picture_sun: &bool) -> bool {
+    *picture_sun
 }
 
 impl Default for SkyLook {
     fn default() -> Self {
-        SkyLook { on: true, turbidity: 3.0, stars: false, moon: MoonLook::default() }
+        SkyLook { on: true, turbidity: 3.0, stars: false, moon: MoonLook::default(), picture_sun: true }
     }
 }
 

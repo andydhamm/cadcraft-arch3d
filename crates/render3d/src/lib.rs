@@ -31,6 +31,7 @@ pub mod look;
 mod material_maps_tests;
 pub mod offscreen;
 pub mod pathtrace;
+pub mod picture_sun;
 pub mod pipeline;
 pub mod sh;
 pub mod shader_registry;
