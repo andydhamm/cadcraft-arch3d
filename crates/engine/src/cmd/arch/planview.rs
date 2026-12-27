@@ -1253,6 +1253,7 @@ mod menu_group_tests {
             ("elevation", three(VS, "Elevation")),
             ("section", three(VS, "Section")),
             ("view.delete", three(VS, "Delete View")),
+            ("view.edit", three(VS, "Edit View")),
             ("viewsheet", three(VS, "View Sheet")),
             ("view3d", three(VS, "3D View")),
             ("walkthrough", three(VS, "Walkthrough")),
@@ -1268,6 +1269,7 @@ mod menu_group_tests {
             ("planview.open", vec!["Architecture", VS, "Plan Views", "Open Plan View"]),
             ("planview.close", vec!["Architecture", VS, "Plan Views", "Close Plan View"]),
             ("planview.list", vec!["Architecture", VS, "Plan Views", "List Plan Views"]),
+            ("framing.plan", vec!["Architecture", VS, "Plan Views", "Framing Plan"]),
         ];
         let specs = crate::cmd::command_specs();
         for (id, expected) in &table {
@@ -1280,12 +1282,12 @@ mod menu_group_tests {
     }
 
     #[test]
-    fn views_and_sheets_level_holds_fourteen_commands_and_the_plan_views_submenu() {
+    fn views_and_sheets_level_holds_fifteen_commands_and_the_plan_views_submenu() {
         let specs = crate::cmd::command_specs();
         let direct: Vec<_> = specs.iter().filter(|c| c.menu.len() == 3 && c.menu[0] == "Architecture" && c.menu[1] == "Views and Sheets").collect();
         let submenus: std::collections::HashSet<&'static str> =
             specs.iter().filter(|c| c.menu.len() == 4 && c.menu[0] == "Architecture" && c.menu[1] == "Views and Sheets").map(|c| c.menu[2]).collect();
-        assert_eq!(direct.len(), 14, "the Views and Sheets level should hold 14 commands");
+        assert_eq!(direct.len(), 15, "the Views and Sheets level should hold 15 commands");
         assert_eq!(submenus.len(), 1, "the Views and Sheets level should hold one submenu");
         assert!(submenus.contains("Plan Views"), "that one submenu should be Plan Views");
         assert_eq!(
@@ -1293,8 +1295,8 @@ mod menu_group_tests {
                 .iter()
                 .filter(|c| { c.menu.len() == 4 && c.menu[0] == "Architecture" && c.menu[1] == "Views and Sheets" && c.menu[2] == "Plan Views" })
                 .count(),
-            6,
-            "the Plan Views submenu should hold 6 commands"
+            7,
+            "the Plan Views submenu should hold 7 commands"
         );
         let immediate_children = direct.len() + submenus.len();
         assert!(immediate_children <= 16, "Views and Sheets must stay within its 16-child limit");
@@ -1310,6 +1312,7 @@ mod menu_group_tests {
             "All Elevations",
             "Section",
             "Delete View",
+            "Edit View",
             "View Sheet",
             "3D View",
             "Walkthrough",

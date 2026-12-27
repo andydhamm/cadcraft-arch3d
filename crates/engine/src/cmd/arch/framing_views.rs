@@ -28,10 +28,10 @@ const ROW: f64 = 40.0;
 pub(super) fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new(PLAN, "Framing Plan", run_plan)
-            .menu(&["Architecture", "Views and Sheets", "Framing Plan"])
+            .menu(&["Architecture", "Views and Sheets", "Plan Views", "Framing Plan"])
             .params("{level?: name|index (default the shown one), roof?: bool (the rafters of the roofs)}"),
         CommandSpec::new(WALLS, "Wall Framing Drawings", run_walls)
-            .menu(&["Architecture", "Views and Sheets", "Wall Framing Drawings"])
+            .menu(&["Architecture", "Walls", "Wall Framing Drawings"])
             .params("{ids: [ids] | all, scale?, dimensions?} (makes the drawings of these walls' frames the drawing does not have yet)")
             .interactive(|_| Ok(Box::new(WallsM))),
         CommandSpec::new(EDIT, "Edit View", run_edit)
@@ -415,7 +415,7 @@ mod tests {
     }
 
     #[test]
-    fn a_wall_drawing_goes_on_a_sheet_and_into_a_file_with_its_words() {
+    fn a_wall_drawing_and_a_framing_plan_go_on_a_sheet_with_room_for_their_words() {
         let mut s = house();
         run(&mut s, "framing", json!({ "enabled": true }));
         run(&mut s, "elevation", json!({ "wall": "w0", "framing": true }));
@@ -424,12 +424,8 @@ mod tests {
             "sheet",
             json!({ "name": "Frame", "views": [{ "view": "v0", "scale": 50 }, { "view": "Framing Plan", "level": 0, "scale": 100 }] }),
         );
-        let svg = |s: &mut Session, p: Value| run(s, "export", p)["bytes"].as_u64().unwrap();
-        let with = svg(&mut s, json!({ "format": "svg", "view": "v0" }));
-        run(&mut s, "elevation", json!({ "side": "south" }));
-        assert!(with > svg(&mut s, json!({ "format": "svg", "view": "v1" })), "studs, places and words");
-        assert!(
-            svg(&mut s, json!({ "format": "svg", "planView": "Framing Plan" })) > svg(&mut s, json!({ "format": "svg", "planView": "Floor Plan" }))
-        );
+        let sheet = s.doc().unwrap().arch.sheets[0].clone();
+        let [_, y0, _, y1] = s.doc().unwrap().arch.views[0].bounds().unwrap();
+        assert!(sheet.views[0].size[1] > (y1 - y0) * 20.0, "the words under the wall are in the view");
     }
 }

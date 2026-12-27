@@ -75,12 +75,13 @@ fn a_section_has_the_finish_as_an_outline_and_the_cut_members_inside_it() {
     assert!(part("plate") >= 6 && part("header") == 2 && part("sill") == 1, "{} {} {}", part("plate"), part("header"), part("sill"));
     let bounds =
         |points: &[[f64; 2]], k: usize| points.iter().map(|p| p[k]).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| (a.min(v), b.max(v)));
+    let walls: Vec<_> = finish.iter().filter(|f| f.kind == ArchKind::Wall).collect();
+    let top = walls.iter().map(|f| bounds(&f.points, 1).1).fold(0.0, f64::max);
     for r in members.iter().filter(|r| r.kind == ArchKind::Wall) {
-        assert!(r.hollow);
-        let within = |f: &&&cadcraft_doc::arch::ViewRing| {
-            (0..2).all(|k| bounds(&f.points, k).0 < bounds(&r.points, k).0 + 1e-3 && bounds(&f.points, k).1 > bounds(&r.points, k).1 - 1e-3)
-        };
-        assert!(finish.iter().filter(|f| f.kind == ArchKind::Wall).any(|f| within(&f)), "{}: {:?}", r.material, r.points);
+        // A header may reach into the gap the finish leaves round a window, never out of the wall's faces.
+        let (u, v) = (bounds(&r.points, 0), bounds(&r.points, 1));
+        let within = |f: &&cadcraft_doc::arch::ViewRing| bounds(&f.points, 0).0 < u.0 + 1e-3 && bounds(&f.points, 0).1 > u.1 - 1e-3;
+        assert!(r.hollow && walls.iter().any(|f| within(*f)) && v.0 > -1e-3 && v.1 < top + 1e-3, "{}: {:?}", r.material, r.points);
     }
     // A stud just beyond the cut stands between the plates of the back wall.
     let back = |l: &&cadcraft_doc::arch::ViewLine| (l.a[0] - l.b[0]).abs() < 1e-6 && (l.b[1] - l.a[1]).abs() > 2.0 && l.kind == ArchKind::Wall;
