@@ -135,7 +135,7 @@ fn below(model: &ArchModel, strips: &Strips, l: &Level) -> Vec<Below> {
             // Another storey that stands on it ends it there, however high it is drawn.
             let stood_on = || {
                 let over = |(o, on): &(&Wall, Vec<&Strip>)| {
-                    o.base_level == l.index && !o.divider && on.first().is_some_and(|o_at| on_it(w, (foot, top), o, o_at.heights().0).is_some())
+                    o.base_level == l.index && !o.divider && on.first().is_some_and(|o_at| on_it(w, (foot, top), o, o_at.heights().0))
                 };
                 strips.values().any(over)
             };

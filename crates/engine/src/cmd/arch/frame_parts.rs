@@ -151,10 +151,12 @@ fn wall_row(model: &ArchModel, frame: &HouseFrame, w: &Wall) -> Value {
 fn opening_row(frame: &HouseFrame, o: &Opening) -> Value {
     let own = o.framing.as_deref().cloned().unwrap_or_default();
     let round = frame.round(o);
-    let header = round.and_then(|r| r.header.as_ref());
+    let (size, plies, kind) = match round {
+        Some(r) => r.header.clone().map_or((None, None, None), |(size, kind)| (Some(size.clone()), Some(size.plies), Some(kind))),
+        None => (own.header, own.header_plies, own.header_kind),
+    };
     json!({
-        "id": opening_label(o.id), "headerSize": header.map(|(size, _)| size.clone()).or(own.header).map(|s| s.to_string()),
-        "headerPlies": header.map(|(size, _)| size.plies).or(own.header_plies), "headerKind": header.map(|(_, kind)| *kind).or(own.header_kind),
+        "id": opening_label(o.id), "headerSize": size.map(|s| s.to_string()), "headerPlies": plies, "headerKind": kind,
         "headerSide": own.header_side.unwrap_or(HeaderSide::Outside),
         "kingStuds": round.map_or(own.king_studs.unwrap_or(1), |r| r.king_studs), "trimmers": round.map_or(own.trimmers.unwrap_or(1), |r| r.trimmers),
     })
@@ -384,6 +386,23 @@ mod tests {
         let of_openings: Vec<Value> =
             house["notes"].as_array().unwrap().iter().filter(|n| n["id"].as_str().unwrap().starts_with('o')).cloned().collect();
         assert_eq!(json!(of_openings), r["notes"]);
+    }
+
+    #[test]
+    fn an_opening_without_a_header_is_not_said_to_have_one() {
+        let mut s = Session::new();
+        s.execute("wall", &json!({ "points": [[0, 0], [8, 0]], "exterior": true, "height": 2.4 })).unwrap();
+        s.execute("door", &json!({ "wall": "w0", "offset": 4.0, "height": 2.34 })).unwrap();
+        let set = json!({ "ids": ["o0"], "headerSize": "2x12", "headerPlies": 3 });
+        // Without a frame it reads back what it is set to, with one what stands there.
+        assert_eq!(s.execute(OPENING, &set).unwrap()["openings"][0]["headerSize"], "2x12");
+        s.execute("framing", &json!({ "enabled": true })).unwrap();
+        let r = s.execute(OPENING, &set).unwrap();
+        for key in ["headerSize", "headerPlies", "headerKind"] {
+            assert_eq!(r["openings"][0][key], Value::Null, "{r}");
+        }
+        assert!(r["notes"][0]["note"].as_str().unwrap().contains("has no header"), "{r}");
+        assert_eq!(arch(&s).openings[0].framing.as_ref().and_then(|f| f.header_plies), Some(3), "it is kept");
     }
 
     #[test]

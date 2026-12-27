@@ -2,7 +2,7 @@
 //! place of the finish of the whole house or of the part inside an area.
 
 use super::paint::with_materials;
-use cadcraft_arch::frame::{HouseFrame, wall_shows};
+use cadcraft_arch::frame::HouseFrame;
 use cadcraft_doc::EntityKind;
 use cadcraft_doc::arch::{ArchModel, FrameArea, FrameSettings, LumberSize, LumberStandard, MAX_FRAME_AREA_POINTS, wall_label};
 use cadcraft_geom::Vec2;
@@ -166,7 +166,7 @@ fn row(model: &ArchModel, frame: &HouseFrame) -> Map<String, Value> {
         "deckThickness": layout.deck_thickness, "floorFraming": super::frame_rooms::level_rows(model, frame),
         "rafterSize": layout.rafter.to_string(), "rafterSpacing": layout.rafter_spacing, "material": f.material,
         "framedWalls": model.walls.iter().filter(|w| frame.wall(w.id).is_some()).count(),
-        "shownWalls": model.walls.iter().filter(|w| wall_shows(model, w) && frame.wall(w.id).is_some()).count(),
+        "shownWalls": model.walls.iter().filter(|w| frame.shows(model, w)).count(),
         "notFramed": not_framed, "notes": notes, "members": count,
     });
     match row {

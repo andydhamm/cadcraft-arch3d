@@ -471,7 +471,8 @@ cargo run -q -p cadcraft-cli -- run --metric \
     over the joint of the lower ones at corners and where a wall ends on another one. At slanted corners the plates are
     cut to one another. A corner has three studs, and a wall that ends on another one has a stud on each side of it to be
     fixed to. An inside wall ends against a corner of the outside walls, also when it is in line with one of them.
-  - A wall that carries another storey ends level at that storey's foot.
+  - A wall that carries another storey ends level at that storey's foot. Where it goes on higher beside that storey, both
+    ends of its plates have a stud.
   - The hole for a door or a window is 1 cm larger than its frame at the sides and at the top. It has a stud of full height
     and a trimmer on both sides (two trimmers past 8 ft of opening in a wall that carries something), a header, a sill
     under a window, and short studs over and under. Where the header nearly reaches the plates it stands tight under
@@ -488,7 +489,7 @@ cargo run -q -p cadcraft-cli -- run --metric \
   - `ids` takes a list or `"all"`, and `null` goes back to the house's value. The two are tools too (choose what to set,
     then click walls or openings; **Wall Framing** and **Opening Framing** are in the Foundation and Deck
     group of the tool set), and the Properties of a wall and of an opening show the same values while the house
-    has a frame.
+    has a frame. What depends on the size of the opening stays empty there until you set it; the reply says what it is.
   - The reply counts the pieces by kind (`members`). `arch.inspect {"framing":true, "members":true}` lists each one with
     its size and length. Walls of concrete or glass, cast, retaining, curved and very thin, low or short walls have no studs
     and keep their finish; `notFramed` lists them with the reason. `notes` says where a size did not fit and what is there in its place.

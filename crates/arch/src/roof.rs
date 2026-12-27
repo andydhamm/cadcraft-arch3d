@@ -57,11 +57,11 @@ pub fn outer_footprints(model: &ArchModel, level: u32) -> Vec<Footprint> {
 /// The edges of every building's footprint on `level` under one roof, for looking up the edges of a
 /// wall; `outer` is the largest building's ring.
 pub fn level_footprint(model: &ArchModel, level: u32) -> Option<Footprint> {
-    joined(outer_footprints(model, level))
+    under_one_roof(outer_footprints(model, level))
 }
 
-/// The footprints of one level under one roof: the outline of the first with the edges of all.
-pub(crate) fn joined(all: Vec<Footprint>) -> Option<Footprint> {
+/// The footprints of a level's buildings as one: see [`level_footprint`].
+pub(crate) fn under_one_roof(all: Vec<Footprint>) -> Option<Footprint> {
     let mut all = all.into_iter();
     let mut main = all.next()?;
     main.edges.extend(all.flat_map(|fp| fp.edges));

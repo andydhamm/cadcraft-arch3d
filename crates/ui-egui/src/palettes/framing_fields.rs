@@ -49,7 +49,7 @@ pub(super) fn opening_rows(model: &ArchModel, o: &Opening) -> Vec<ArchField> {
             ("framing:headerKind", "Header kind", json!(own.header_kind), Choice(&["onEdge", "flat"])),
             ("framing:headerSide", "Header side", json!(own.header_side.unwrap_or(HeaderSide::Outside)), Choice(&["outside", "inside", "middle"])),
             ("framing:kingStuds", "King studs", json!(own.king_studs.unwrap_or(1)), Number),
-            ("framing:trimmers", "Trimmers", json!(own.trimmers.unwrap_or(1)), Number),
+            ("framing:trimmers", "Trimmers", json!(own.trimmers), Number),
         ],
     )
 }
@@ -94,7 +94,14 @@ mod tests {
         assert_eq!((rows(&app, wall), rows(&app, opening)), (0, 0));
         app.run("framing", json!({ "enabled": true })).unwrap();
         assert_eq!((rows(&app, wall), rows(&app, opening)), (8, 6));
+        // How many trimmers a wide opening gets depends on its size: the row says nothing it does not know.
+        let trimmers = |app: &CadApp| {
+            let fields = describe(&app.session.doc().unwrap().arch, opening).unwrap().fields;
+            fields.into_iter().find(|f| f.key == "framing:trimmers").unwrap().value
+        };
+        assert_eq!(trimmers(&app), json!(null));
         for (h, key, value) in [
+            (opening, "framing:trimmers", json!(2.0)),
             (wall, "framing:studSize", json!("2x4")),
             (wall, "framing:topPlates", json!(1.0)),
             (wall, "framing:cornerLayout", json!("twoAndClips")),
@@ -113,6 +120,7 @@ mod tests {
         };
         let (w, o) = own(&app);
         assert_eq!((w.stud.map(|s| s.to_string()).as_deref(), w.top_plates, w.blocking), (Some("2x4"), Some(1), Some(true)));
+        assert_eq!((trimmers(&app), o.trimmers), (json!(2), Some(2)));
         assert_eq!((o.header_plies, o.header_kind), (Some(3), Some(HeaderKind::Flat)));
         // The joists under a room.
         app.run("roomdetect", json!({})).unwrap();

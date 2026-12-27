@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use cadcraft_doc::arch::{ArchId, CornerLayout, JunctionLayout, LumberSize, LumberStandard, Side, Wall};
 use cadcraft_geom::Vec2;
 
-use super::storeys::{Cap, lowest};
+use super::storeys::{Cap, lowest, stands_over};
 
 /// Two walls that run alongside have no crossing: the sine of the angle between them.
 const ALONGSIDE: f64 = 0.3;
@@ -20,7 +20,7 @@ const INSIDE_COVERS: f64 = 0.01;
 const TOGETHER: f64 = 0.02;
 /// The bend up to which two walls go on in one another, as the cosine of 50 degrees.
 const GOES_ON: f64 = 0.643;
-/// A wall this much lower than another one, and not built of studs, leaves that one's frame whole (m).
+/// A wall this much lower than another one it crosses leaves that one's frame whole (m).
 const LOWER: f64 = 0.3;
 /// Two walls are square to one another when the cosine of the angle between them is under this.
 const SQUARE: f64 = 0.02;
@@ -87,6 +87,10 @@ impl Strip {
 
     fn end(&self, at_end: bool) -> Vec2 {
         self.start + self.dir * if at_end { self.len } else { 0.0 }
+    }
+
+    fn bounds(&self) -> Bounds {
+        bounds(self.start, self.end(true), self.half + TOGETHER)
     }
 
     /// The direction out of an end.
@@ -275,6 +279,8 @@ struct Meeting {
     into: Vec<usize>,
     /// Ends of other walls beside it.
     beside: Vec<(usize, bool)>,
+    /// Walls of the storey above it reaches up beside.
+    aside: Vec<usize>,
 }
 
 /// The timber and the runs of every wall of `strips`, and where their upper plates can lap; of several strips with one
@@ -287,14 +293,16 @@ pub(super) fn meetings(strips: &[Strip], caps: &BTreeMap<ArchId, Vec<Cap>>) -> (
         runs: strips.iter().map(|s| Runs { to: s.len, ..Default::default() }).collect(),
         laps: Vec::new(),
     };
-    for (i, a) in strips.iter().enumerate() {
-        for (j, _) in strips.iter().enumerate().skip(i + 1).filter(|(_, b)| near(a, b)) {
+    let boxes: Vec<_> = strips.iter().map(Strip::bounds).collect();
+    for (i, a) in boxes.iter().enumerate() {
+        for (j, _) in boxes.iter().enumerate().skip(i + 1).filter(|(_, b)| near(a, b)) {
             all.pair(i, j);
         }
     }
+    let met = std::mem::take(&mut all.met);
     for i in 0..strips.len() {
-        all.end_of(i, false);
-        all.end_of(i, true);
+        all.end_of(i, false, &met);
+        all.end_of(i, true, &met);
     }
     let mut out = BTreeMap::new();
     for (s, r) in strips.iter().zip(all.runs) {
@@ -303,12 +311,18 @@ pub(super) fn meetings(strips: &[Strip], caps: &BTreeMap<ArchId, Vec<Cap>>) -> (
     (out, all.laps)
 }
 
-/// Whether `a` and `b` can touch in plan: most walls of a house are nowhere near each other.
-fn near(a: &Strip, b: &Strip) -> bool {
-    let room = a.half + b.half + TOGETHER;
-    let apart = |p: f64, q: f64, r: f64, s: f64| p.max(q) + room < r.min(s) || r.max(s) + room < p.min(q);
-    let (p, q) = (a.end(true), b.end(true));
-    !apart(a.start.x, p.x, b.start.x, q.x) && !apart(a.start.y, p.y, b.start.y, q.y)
+/// The least and the greatest corner of the box round a wall.
+pub(super) type Bounds = (Vec2, Vec2);
+
+/// The box round the line from `p` to `q` with `room` on all its sides.
+pub(super) fn bounds(p: Vec2, q: Vec2, room: f64) -> Bounds {
+    let room = Vec2::new(room, room);
+    (Vec2::new(p.x.min(q.x), p.y.min(q.y)) - room, Vec2::new(p.x.max(q.x), p.y.max(q.y)) + room)
+}
+
+/// Whether two walls can touch in plan, by their boxes: most walls of a house are nowhere near each other.
+pub(super) fn near((a, b): &Bounds, (c, d): &Bounds) -> bool {
+    a.x <= d.x && c.x <= b.x && a.y <= d.y && c.y <= b.y
 }
 
 impl Meetings<'_> {
@@ -318,10 +332,28 @@ impl Meetings<'_> {
         if self.caps[i].is_empty() { me.z.1 } else { lowest(self.caps[i], me.z.1, me.beside(&self.strips[j])) }
     }
 
+    /// Whether `j` is a wall of the storey over `i`, which ends at its floor or a little higher: then the two do not
+    /// meet, but an end of `i` that goes higher stays clear of `j`.
+    fn is_over(&mut self, i: usize, j: usize) -> bool {
+        let (me, other) = (&self.strips[i], &self.strips[j]);
+        if !stands_over(me.z, other.z.0) {
+            return false;
+        }
+        if self.top(i, j) > other.z.0 + 0.05 {
+            for e in [false, true].into_iter().filter(|e| other.holds(me.end(*e))) {
+                self.met[i][usize::from(e)].aside.push(j);
+            }
+        }
+        true
+    }
+
     /// What two walls near each other do: end together, one runs into the other, or they cross.
     fn pair(&mut self, i: usize, j: usize) {
         let strips = self.strips;
         let (a, b) = (&strips[i], &strips[j]);
+        if self.is_over(i, j) || self.is_over(j, i) {
+            return;
+        }
         let (top_a, top_b) = (self.top(i, j), self.top(j, i));
         if top_a.min(top_b) - a.z.0.max(b.z.0) <= 0.05 {
             return;
@@ -368,7 +400,10 @@ impl Meetings<'_> {
         if let Some((low, high)) = lower {
             return self.runs[high].through.push(strips[low].id);
         }
-        self.cross(if a.order <= b.order { (i, j) } else { (j, i) });
+        // Of two framed walls a much higher one does, else what is over the lower one would be open.
+        let framed = a.order.0 && b.order.0;
+        let first = if framed && (top_a - top_b).abs() > LOWER { top_a > top_b } else { a.order <= b.order };
+        self.cross(if first { (i, j) } else { (j, i) });
     }
 
     /// The wall `first` runs on through the wall `second`.
@@ -384,13 +419,13 @@ impl Meetings<'_> {
     }
 
     /// Where the frame of `i` ends, from what its end meets; the walls it is fixed to get a joint.
-    fn end_of(&mut self, i: usize, at_end: bool) {
+    fn end_of(&mut self, i: usize, at_end: bool, all: &[[Meeting; 2]]) {
         let strips = self.strips;
         let me = &strips[i];
         if !me.order.0 {
             return;
         }
-        let met = std::mem::take(&mut self.met[i][usize::from(at_end)]);
+        let met = &all[i][usize::from(at_end)];
         // The walls it stops at.
         let mut stops: Vec<usize> = Vec::new();
         let mut reach = f64::INFINITY;
@@ -403,14 +438,23 @@ impl Meetings<'_> {
                 self.runs[j].joints.push(Joint { from, to, corner: None, ladder: me.ladder || other.ladder });
             }
         }
+        for &j in &met.aside {
+            reach = reach.min(me.reach(at_end, &strips[j], false).unwrap_or(f64::INFINITY));
+        }
+        // The walls under the storey above stand before one that reaches up beside it.
+        let aside = |k: usize, e: bool| !all[k][usize::from(e)].aside.is_empty();
         // Two walls that go on in one another stand before the others that end there.
         let mut here: Vec<(usize, bool)> = met.beside.clone();
         here.push((i, at_end));
         here.retain(|(k, _)| strips[*k].order.0);
+        if here.iter().any(|(k, e)| !aside(*k, *e)) {
+            here.retain(|(k, e)| !aside(*k, *e));
+        }
         here.sort_by_key(|(k, _)| strips[*k].order);
         let on = through(strips, &here);
         let partner = |k: usize| on.and_then(|(a, b)| if a.0 == k { Some(b) } else { (b.0 == k).then_some(a) });
-        let rank = |k: usize| (strips[k].order.0, partner(k).is_none(), strips[k].order);
+        let rank = |k: usize, e: bool| (strips[k].order.0, aside(k, e), partner(k).is_none(), strips[k].order);
+        let before: Vec<usize> = met.beside.iter().filter(|(k, f)| rank(*k, *f) < rank(i, at_end)).map(|(k, _)| *k).collect();
         let mine = partner(i);
         if let Some((k, f)) = mine {
             let half = half_way(me, at_end, &strips[k], f);
@@ -426,7 +470,7 @@ impl Meetings<'_> {
         let mut furthest: Option<f64> = None;
         for &(k, f) in met.beside.iter().filter(|(k, _)| Some(*k) != mine.map(|m| m.0)) {
             let other = &strips[k];
-            if rank(k) < rank(i) {
+            if before.contains(&k) {
                 reach = reach.min(me.reach(at_end, other, false).unwrap_or(0.0));
                 stops.push(k);
                 // Where two walls go on in one another a third one is fixed to their side, not to a corner.

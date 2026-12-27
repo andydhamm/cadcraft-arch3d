@@ -19,6 +19,8 @@ const LEAST_BAY: f64 = 0.05;
 const SQUEEZED: f64 = 0.012;
 /// The least height of an upright (m).
 pub(super) const LEAST_UPRIGHT: f64 = 0.05;
+/// The least step in a wall's top that gets a stud on both sides (m).
+const LEAST_STEP: f64 = 0.005;
 /// Below this a wall is a stub, above it one that another wall stands in the place of (m).
 const STUB: f64 = 0.5;
 
@@ -152,17 +154,22 @@ pub(super) struct Studs<'a> {
 }
 
 impl Studs<'_> {
+    /// The height of the top plates along `t`, measured upright.
+    fn plates_over(&self, t: &Top) -> f64 {
+        f64::from(self.plates) * self.w * t.slope().hypot(1.0)
+    }
+
     /// The underside of the top plates at `u`; the lower one where two slopes meet.
     pub fn under(&self, u: f64) -> f64 {
-        let plates = |t: &Top| f64::from(self.plates) * self.w * t.slope().hypot(1.0);
         let on = self.tops.iter().filter(|t| u >= t.u.0 - 1e-6 && u <= t.u.1 + 1e-6);
-        on.map(|t| t.at(u) - plates(t)).fold(f64::INFINITY, f64::min)
+        on.map(|t| t.at(u) - self.plates_over(t)).fold(f64::INFINITY, f64::min)
     }
 
     /// The least height under the top plates from `a` to `b`.
     pub fn lowest(&self, a: f64, b: f64) -> f64 {
-        let bends = self.tops.iter().flat_map(|t| [t.u.0, t.u.1]).filter(|u| *u > a && *u < b);
-        bends.chain([a, b]).map(|u| self.under(u)).fold(f64::INFINITY, f64::min)
+        let over = self.tops.iter().filter(|t| t.u.0 < b - 1e-6 && t.u.1 > a + 1e-6);
+        let least = |t: &Top| t.at(a.max(t.u.0)).min(t.at(b.min(t.u.1))) - self.plates_over(t);
+        over.map(least).fold(f64::INFINITY, f64::min)
     }
 
     /// Whether the plates over `a` to `b` are level.
@@ -172,15 +179,22 @@ impl Studs<'_> {
 
     /// Where two slopes meet at the top.
     pub fn peaks(&self) -> Vec<f64> {
-        let high = |p: &&[Top]| (p[0].z.1 - p[1].z.0).abs() < 1e-6 && p[0].slope() > 1e-3 && p[1].slope() < -1e-3;
-        self.tops.windows(2).filter(high).map(|p| p[1].u.0).collect()
+        let bend = |p: &&[Top]| (p[0].z.1 - p[1].z.0).abs() < 1e-6 && (p[0].slope() - p[1].slope()).abs() > 1e-3;
+        self.tops.windows(2).filter(bend).map(|p| p[1].u.0).collect()
+    }
+
+    /// Where the top goes up or down at once.
+    pub fn steps(&self) -> Vec<f64> {
+        let apart = |p: &&[Top]| (p[0].z.1 - p[1].z.0).abs() > LEAST_STEP;
+        self.tops.windows(2).filter(apart).map(|p| p[1].u.0).collect()
     }
 
     /// How high an upright from `a` to `b` goes under the plates, at both its sides: cut to one slope, or level
     /// where the plates bend over it.
     pub fn cut(&self, (a, b): (f64, f64)) -> (f64, f64) {
-        if self.tops.iter().any(|t| a >= t.u.0 - 1e-6 && b <= t.u.1 + 1e-6) {
-            return (self.under(a), self.under(b));
+        if let Some(t) = self.tops.iter().find(|t| a >= t.u.0 - 1e-6 && b <= t.u.1 + 1e-6) {
+            let plates = self.plates_over(t);
+            return (t.at(a) - plates, t.at(b) - plates);
         }
         let least = self.lowest(a, b);
         (least, least)
@@ -499,6 +513,13 @@ impl Studs<'_> {
         self.close_corners(run, corners);
         for u in self.peaks() {
             self.stud(MemberRole::Stud, u - w / 2.0, run);
+        }
+        for u in self.steps() {
+            // Both ends of the plates have one under them; what stands across the step goes under the lower ones.
+            for (at, out) in [(u - w, -1.0), (u, 1.0)] {
+                let across = self.full.iter().any(|s| s.0 < u - 1e-6 && s.1 > u + 1e-6);
+                self.stud(MemberRole::Stud, if across { self.beside(at, out) } else { at }, run);
+            }
         }
         for mid in self.layout() {
             let u = (mid - w / 2.0 - SQUEEZED, mid + w / 2.0 + SQUEEZED);

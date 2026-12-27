@@ -5,6 +5,7 @@ use cadcraft_doc::arch::{CeilingBeamLayout, CeilingBeams, Room, Wainscot, Wainsc
 use cadcraft_geom::Vec2;
 
 use crate::boards::{Board, Face, Hole, Patch, mitre, openings_on};
+use crate::frame::HouseFrame;
 use crate::molding_runs::{room_faces, room_rings, wall_z_span};
 
 /// Thickness of a wainscot's back as a share of its rails', and of a raised field.
@@ -20,8 +21,8 @@ const NOSE: f64 = 0.02;
 /// Most beams one way, and most panels along one stretch of wall.
 const MOST: f64 = 400.0;
 
-/// The boards of `room`'s wainscot, round its walls between the openings. A wall that shows its studs has none.
-pub fn wainscot_boards(model: &ArchModel, room: &Room) -> Vec<Board> {
+/// The boards of `room`'s wainscot, round its walls between the openings. A wall that shows its studs in `frame` has none.
+pub fn wainscot_boards(model: &ArchModel, room: &Room, frame: &HouseFrame) -> Vec<Board> {
     let Some(w) = room.wainscot.as_ref().filter(|w| w.check().is_ok()) else { return Vec::new() };
     let Some(level) = model.level(room.level) else { return Vec::new() };
     let floor = level.elevation + crate::floor::room_offset(room);
@@ -29,7 +30,7 @@ pub fn wainscot_boards(model: &ArchModel, room: &Room) -> Vec<Board> {
     for ring in room_rings(room) {
         let n = ring.len();
         let mut faces = room_faces(model, room, &ring);
-        faces.retain(|(_, w, _)| !crate::frame::wall_shows(model, w));
+        faces.retain(|(_, w, _)| !frame.shows(model, w));
         let way = |i: usize| (ring[(i + 1) % n] - ring[i % n]).normalized();
         for (i, wall, side) in &faces {
             let i = *i;
@@ -351,7 +352,7 @@ mod tests {
     fn a_wainscot_has_whole_panels_between_even_stiles_and_a_door_through_it() {
         let mut m = room((4.0, 3.0));
         m.rooms[0].wainscot = Some(Wainscot { style: WainscotStyle::Raised, height: 1.0, cap: 0.03, panel: 0.5, rail: 0.1, ..Default::default() });
-        let boards = wainscot_boards(&m, &m.rooms[0]);
+        let boards = wainscot_boards(&m, &m.rooms[0], &HouseFrame::default());
         assert!(boards.iter().all(|b| area(b) > 0.0 && b.z.0 >= 0.0 && b.z.1 <= 1.0 + 1e-9));
         let south = |part: &str| boards.iter().filter(|b| b.part == part && span(b, Vec2::Y).1 < 0.1).count();
         // (4 - 0.1) / 0.5 is near 8 panels on the long wall.
@@ -362,14 +363,14 @@ mod tests {
         assert!((area(back) - (4.0 - 0.044) * 0.044).abs() < 1e-9);
         let door = Opening { host: ArchId(0), offset: 2.1, width: 0.9, height: 2.1, kind: OpeningKind::Door, ..Default::default() };
         m.push_opening(door);
-        let cut = wainscot_boards(&m, &m.rooms[0]);
+        let cut = wainscot_boards(&m, &m.rooms[0], &HouseFrame::default());
         assert_eq!(cut.iter().filter(|b| b.part == "cap" && span(b, Vec2::Y).1 < 0.1).count(), 2);
         // A wide trim on the room's side of the wall pushes the panels back.
         let near =
             |b: &[Board]| b.iter().filter(|b| b.part == "cap" && span(b, Vec2::Y).1 < 0.1).map(|b| span(b, Vec2::X).1).fold(f64::INFINITY, f64::min);
         let before = near(&cut);
         m.openings[0].trim = Some(OpeningTrim { width: 0.14, ..Default::default() });
-        assert!((before - near(&wainscot_boards(&m, &m.rooms[0])) - 0.14).abs() < 1e-6);
+        assert!((before - near(&wainscot_boards(&m, &m.rooms[0], &HouseFrame::default())) - 0.14).abs() < 1e-6);
     }
 
     #[test]
@@ -378,11 +379,12 @@ mod tests {
         m.rooms[0].wainscot = Some(Wainscot { style: WainscotStyle::Shiplap, panel: 0.15, ..Default::default() });
         let window = |sill| Opening { host: ArchId(0), offset: 2.1, width: 1.0, height: 1.2, sill, kind: OpeningKind::Window, ..Default::default() };
         m.push_opening(window(1.2));
-        let caps = |m: &ArchModel| wainscot_boards(m, &m.rooms[0]).iter().filter(|b| b.part == "cap").count();
+        let caps = |m: &ArchModel| wainscot_boards(m, &m.rooms[0], &HouseFrame::default()).iter().filter(|b| b.part == "cap").count();
         assert_eq!(caps(&m), 4);
         m.openings[0].sill = 0.6;
         assert_eq!(caps(&m), 5);
-        let under = wainscot_boards(&m, &m.rooms[0]).iter().filter(|b| b.part == "panel" && (b.z.1 - 0.6).abs() < 1e-9).count();
+        let under =
+            wainscot_boards(&m, &m.rooms[0], &HouseFrame::default()).iter().filter(|b| b.part == "panel" && (b.z.1 - 0.6).abs() < 1e-9).count();
         assert_eq!(under, 1, "the wall under the window has boards of its own");
     }
 

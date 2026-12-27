@@ -861,7 +861,7 @@ impl Sections {
                     outer: Side::Right,
                     flight_cuts: Vec::new(),
                     floor: wall_drop::WallFloor::default(),
-                    frame: house.wall(wall.id).filter(|_| frame::wall_shows(model, wall)).cloned(),
+                    frame: house.wall(wall.id).filter(|_| house.shows(model, wall)).cloned(),
                     cast: None,
                 };
                 if let Some((base, top)) = span {
@@ -944,7 +944,7 @@ impl Sections {
                 roof_top.iter_mut().flatten().for_each(|p| p.y -= raised);
                 let span = host.and_then(|w| opening_span(model, w, o));
                 let paints = paints_under(model, &Surface::Casing(o.id).object_key());
-                let framed = host.is_some_and(|w| frame::wall_shows(model, w) && house.wall(w.id).is_some());
+                let framed = host.is_some_and(|w| house.shows(model, w));
                 let input = OpeningIn { opening: o.clone(), host: host.cloned(), span, roof_top, paints, framed };
                 (o.id, input)
             })
@@ -1209,7 +1209,7 @@ impl Sections {
         let beam_items = model.beams.iter().map(|b| (b.id, crate::framing::beam_input(model, b))).collect();
         let beams = parts(pbm, beam_items, |i| painted(model, crate::framing::beam_meshes(i)));
 
-        let mut board_items = crate::boards::inputs(model);
+        let mut board_items = crate::boards::inputs(model, &house);
         board_items.extend(crate::boards::loose_floors(model, &house));
         let boards = parts(pbd, board_items, |i| laid(model, crate::boards::meshes(i)));
 
@@ -1221,7 +1221,7 @@ impl Sections {
                 let input = RoomMoldingIn {
                     room: r.id,
                     level: level_for(model, r.level).elevation,
-                    runs: cadcraft_arch::molding_runs::shown_runs(model, r),
+                    runs: cadcraft_arch::molding_runs::shown_runs(model, r, &house),
                     paints: paints_under(model, &Surface::RoomFloor(r.id).object_key()),
                 };
                 (r.id, input)

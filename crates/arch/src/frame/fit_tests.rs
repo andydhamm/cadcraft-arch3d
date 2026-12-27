@@ -2,10 +2,14 @@
 //! beside them, plates that lap, headers in low walls, gables to their very ends.
 
 use cadcraft_doc::ArchModel;
-use cadcraft_doc::arch::{Level, Opening, OpeningKind, Roof, RoofDirective, RoofPlane, RoofShape, RoofStyle, Wall, WallFraming};
+use cadcraft_doc::arch::{
+    Level, LumberSize, LumberStandard, Opening, OpeningKind, OpeningTop, Roof, RoofDirective, RoofPlane, RoofShape, RoofStyle, Room, Wall,
+    WallFraming,
+};
 
 use super::wall_tests::{along, at, count, door, heights, inside, members, of, on, round, square, window};
 use super::{HouseFrame, Member, MemberRole};
+use crate::drawn::turned;
 use MemberRole::{Backing, Corner, Cripple, Filler, Header, King, Plate, Sill, Stud, Trimmer};
 
 /// Walls 2.4 high with an everyday door, a window and a garage door in them.
@@ -54,6 +58,30 @@ pub(super) fn storeys(height: f64, floor: f64) -> ArchModel {
     m
 }
 
+/// Two storeys with a garage beside them, its walls `height` high and its front `back` from that of the house: w0 to w3
+/// are the lower storey, w4 to w7 the upper one, w8 to w10 the garage.
+pub(super) fn garage(height: f64, back: f64, floor: f64) -> ArchModel {
+    let mut m = storeys(2.7, floor);
+    let c = [(8.0, back), (13.0, back), (13.0, back + 4.5), (8.0, back + 4.5)].map(|(x, y)| at(x, y));
+    for k in 0..3 {
+        m.push_wall(Wall { height, ..Wall::new(c[k], c[k + 1], 0.2) });
+    }
+    // The room says which side of its walls is the outer one.
+    let polygon = [(8.1, back + 0.1), (12.9, back + 0.1), (12.9, back + 4.4), (8.1, back + 4.4)].map(|(x, y)| at(x, y)).to_vec();
+    m.rooms.push(Room { polygon, ..Default::default() });
+    m
+}
+
+/// A lower storey 3.0 high with another one over its first 5 m, and a window where that ends.
+pub(super) fn part() -> ArchModel {
+    let mut m = storeys(3.0, 2.7);
+    for (k, a, b) in [(4, (0.0, 0.0), (5.0, 0.0)), (5, (5.0, 0.0), (5.0, 6.0)), (6, (5.0, 6.0), (0.0, 6.0))] {
+        (m.walls[k].start, m.walls[k].end) = (at(a.0, a.1), at(b.0, b.1));
+    }
+    m.push_opening(Opening { height: 1.0, ..window(2, 2.9, 1.4) });
+    m
+}
+
 /// Corners of 45 degrees.
 pub(super) fn bay() -> ArchModel {
     round(&[(0.0, 0.0), (3.0, 0.0), (3.9, -0.9), (5.7, -0.9), (6.6, 0.0), (10.0, 0.0), (10.0, 5.0), (0.0, 5.0)])
@@ -94,10 +122,7 @@ fn an_upper_storey_keeps_its_walls_where_the_lower_ones_reach_into_it() {
 /// The storey above covers a part of a wall: that part ends under it, the rest goes on up.
 #[test]
 fn a_wall_is_lower_only_where_another_storey_stands_on_it() {
-    let mut m = storeys(3.0, 2.7);
-    for (k, a, b) in [(4, (0.0, 0.0), (5.0, 0.0)), (5, (5.0, 0.0), (5.0, 6.0)), (6, (5.0, 6.0), (0.0, 6.0))] {
-        (m.walls[k].start, m.walls[k].end) = (at(a.0, a.1), at(b.0, b.1));
-    }
+    let m = part();
     let list = frame(&m, 0);
     let highest = |from: f64, to: f64| {
         let there = list.iter().filter(|x| along(&m, x).0.0 >= from - 1e-6 && along(&m, x).0.1 <= to + 1e-6);
@@ -107,6 +132,62 @@ fn a_wall_is_lower_only_where_another_storey_stands_on_it() {
     let joists = HouseFrame::make(&m, None).joists(1).expect("joists").z.0;
     assert!((highest(-0.1, 5.1) - joists).abs() < 1e-6 && (highest(5.1, 8.1) - 3.0).abs() < 1e-6, "{} {}", highest(-0.1, 5.1), highest(5.1, 8.1));
     assert!((4..8).all(|k| count(&frame(&m, k), Stud) >= 8));
+}
+
+/// Where the top of a wall steps down both ends of the plates have a stud under them, over a window a short one.
+#[test]
+fn both_ends_of_the_plates_stand_on_something_where_the_top_steps() {
+    let m = part();
+    // From the start of each wall.
+    for (k, step) in [(0, 5.1), (2, 2.9)] {
+        let list = frame(&m, k);
+        let upright = |x: &&Member| x.board.along == cadcraft_geom::Vec2::ZERO && x.key.role != Trimmer;
+        let ends: Vec<_> = list.iter().filter(upright).map(|x| (along(&m, x).0, x.board.z.1)).collect();
+        let high = |left: bool| {
+            let there = ends.iter().filter(|(u, _)| (if left { u.1 } else { u.0 } - step).abs() < 1e-6);
+            there.map(|(_, z)| *z).fold(0.0, f64::max)
+        };
+        let (left, right) = if k == 0 { (2.7, 3.0) } else { (3.0, 2.7) };
+        assert!((high(true) - (left - 0.076)).abs() < 1e-6 && (high(false) - (right - 0.076)).abs() < 1e-6, "w{k}: {} {}", high(true), high(false));
+    }
+}
+
+/// What stands beside a house does not change its upper storey, and gets whole plates, however high it is.
+#[test]
+fn a_garage_beside_two_storeys_has_whole_plates_and_leaves_the_upper_one_as_it_is() {
+    for floor in [2.7, 2.85] {
+        for standard in [LumberStandard::NorthAmerican, LumberStandard::Metric] {
+            let set = |mut m: ArchModel| {
+                m.frame.iter_mut().for_each(|f| f.standard = standard);
+                m
+            };
+            let alone = set(storeys(2.7, floor));
+            for height in [2.4, 2.7, 2.9, 3.0, 3.2] {
+                for back in [0.0, 0.06, 0.15, 0.5, -0.06, -0.15] {
+                    let m = set(garage(height, back, floor));
+                    for m in [turned(&m, |k| k >= 8), m] {
+                        for k in 4..8 {
+                            assert_eq!(frame(&m, k), frame(&alone, k), "{height} high, {back} back, floor {floor}: w{k}");
+                        }
+                        for (k, x) in (8..11).flat_map(|k| frame(&m, k).into_iter().map(move |x| (k, x))) {
+                            assert!(x.key.role != Plate || x.length > 4.0, "{height} high, {back} back: {} is {:.3} long in w{k}", x.key, x.length);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// An outside wall much lower than the inside wall it crosses ends on both sides of it.
+#[test]
+fn a_low_outside_wall_does_not_cut_a_high_inside_one_in_two() {
+    for height in [0.9, 2.0] {
+        let mut m = ArchModel { frame: square().frame, ..Default::default() };
+        inside(&mut m, (0.0, 0.0), (6.0, 0.0));
+        m.push_wall(Wall { height, ..Wall::new(at(3.0, -3.0), at(3.0, 3.0), 0.2) });
+        assert_eq!((count(&on(&m, 0), Plate), count(&on(&m, 1), Plate)), (3, 6), "{height}");
+    }
 }
 
 /// A garden wall of concrete runs through the house: the frame over it is one, and that is said.
@@ -156,6 +237,44 @@ fn headers_in_low_walls_are_as_deep_as_there_is_room_and_tight_under_the_plates(
     assert_eq!(garage, ["2x8"; 3]);
     assert!((top - under).abs() < 1e-6, "{top}");
     assert_eq!(sizes(2, 0.0, 3.5).0, ["2x8"; 2]);
+}
+
+/// Under a slope there is one header over an opening, also where it goes up a little to the plates.
+#[test]
+fn under_a_slope_an_opening_has_one_header_and_no_stubs_over_it() {
+    let mut m = square();
+    for i in [1, 3] {
+        m.walls[i].roof_directive = RoofDirective::Gable;
+    }
+    let roof = crate::roof::build_roof(&m, 0, &Default::default()).expect("a roof");
+    m.push_roof(roof);
+    let with = |o: Opening| {
+        let mut m = m.clone();
+        let id = m.push_opening(o);
+        let all = HouseFrame::make(&m, None);
+        let list = all.wall(m.walls[1].id).expect("framed").to_vec();
+        for x in of(&list, Cripple) {
+            assert!(x.length >= 0.05 - 1e-9, "{} is {:.3} high", x.key, x.length);
+        }
+        let said = all.round(m.openings.iter().find(|o| o.id == id).expect("there")).and_then(|r| r.header.clone());
+        (of(&list, Header).into_iter().cloned().collect::<Vec<_>>(), said)
+    };
+    for k in 0..40 {
+        let over = 0.01 * f64::from(k);
+        let (headers, _) = with(Opening { top: OpeningTop::Roof, roof_offset: over, ..window(1, 1.8, 1.2) });
+        assert!(headers.len() <= 1, "{over}: {:?}", headers.iter().map(|x| x.key.to_string()).collect::<Vec<_>>());
+        for (height, width) in [(1.5, 0.8), (1.7, 0.8), (1.9, 0.8), (1.6, 2.4)] {
+            let offset = 0.6 + width / 2.0 + over;
+            let (headers, said) = with(Opening { height, ..window(1, offset, width) });
+            let Some((size, _)) = said else { continue };
+            let same = headers.iter().all(|x| x.size == LumberSize { plies: 1, ..size.clone() });
+            assert!(
+                same && headers.len() == size.plies as usize,
+                "{height} at {offset}: {size:?} {:?}",
+                headers.iter().map(|x| x.size.to_string()).collect::<Vec<_>>()
+            );
+        }
+    }
 }
 
 /// No slot and no block of a finger's height between a header and the plates.

@@ -7,10 +7,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use cadcraft_doc::arch::{ArchId, ArchModel, FrameLayout, FrameSettings, LumberSize, LumberStandard, Opening, Roof, Room, Side, Wall, WallFraming};
+use cadcraft_doc::arch::{
+    ArchId, ArchModel, FrameLayout, FrameSettings, Level, LumberSize, LumberStandard, Opening, Roof, Room, Side, Wall, WallFraming,
+};
 use cadcraft_geom::Vec2;
 
-use crate::roof::{Footprint, joined, outer_footprints};
+use crate::roof::{Footprint, outer_footprints, under_one_roof};
 
 #[cfg(test)]
 mod fit_tests;
@@ -76,7 +78,7 @@ fn not_built_of_studs(model: &ArchModel, w: &Wall) -> Option<&'static str> {
     .find_map(|(is, why)| is.then_some(why))
 }
 
-/// Whether `w` shows its framing in place of its finish.
+/// Whether `w` is to show its framing in place of its finish; [`HouseFrame::shows`] says whether it has one to show.
 pub fn wall_shows(model: &ArchModel, w: &Wall) -> bool {
     settings(model).is_some_and(|f| f.walls && f.shows(w.base_level, w.start.lerp(w.end, 0.5))) && unframed(model, w).is_none()
 }
@@ -186,7 +188,13 @@ struct Prints {
     joined: Option<Arc<Footprint>>,
 }
 
-type Footprints = BTreeMap<u32, Prints>;
+/// Those of all levels.
+#[derive(Clone, Debug, Default)]
+struct Footprints {
+    /// The levels they were made for.
+    levels: Vec<Level>,
+    made: BTreeMap<u32, Prints>,
+}
 
 /// Where a wall without studs ends in the frame because joists lie on it.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -204,7 +212,7 @@ impl HouseFrame {
         let Some(f) = settings(model) else { return HouseFrame::default() };
         let timber = Timber { layout: f.layout(), standard: f.standard, material: f.material.clone(), joist_asked: f.joist.is_some() };
         let prev = prev.filter(|p| p.timber == timber).unwrap_or_default();
-        let mut prints = PrintsOf { model, old: prev.footprints, now: Footprints::new() };
+        let mut prints = PrintsOf::new(model, prev.footprints);
         let walls = WallAt::of(model, (f, &timber.layout), &mut prints);
         let floors = floors_of(model, &timber, (&walls, &mut prints), prev.floors);
         let (walls, cuts) = wall_inputs(model, &timber, (walls, &floors), &mut prints);
@@ -230,6 +238,11 @@ impl HouseFrame {
     /// The members of the wall `id`, when it has a frame.
     pub fn wall(&self, id: ArchId) -> Option<&Members> {
         self.walls.get(&id).filter(|p| p.made.bare.is_none()).map(|p| &p.made.members)
+    }
+
+    /// Whether the wall `w` of `model` shows its frame in place of its finish: what is on the finish goes with it.
+    pub fn shows(&self, model: &ArchModel, w: &Wall) -> bool {
+        self.wall(w.id).is_some() && wall_shows(model, w)
     }
 
     /// Why the wall `w` of the framed `model` has no studs, in one word: what [`unframed`] says, or that it is too low
@@ -357,15 +370,20 @@ struct PrintsOf<'a> {
 }
 
 impl PrintsOf<'_> {
+    fn new(model: &ArchModel, old: Footprints) -> PrintsOf<'_> {
+        PrintsOf { model, old, now: Footprints { levels: model.levels.clone(), ..Default::default() } }
+    }
+
     fn of(&mut self, level: u32) -> &Prints {
         let (model, old) = (self.model, &mut self.old);
-        self.now.entry(level).or_insert_with(|| {
+        self.now.made.entry(level).or_insert_with(|| {
             // A wall of another level can reach up into this one.
-            let walls: Vec<Wall> = model.walls.iter().filter(|w| w.base_level == level || w.top_level.is_some()).cloned().collect();
-            old.remove(&level).filter(|p| p.walls == walls).unwrap_or_else(|| {
+            let walls = || model.walls.iter().filter(|w| w.base_level == level || w.top_level.is_some());
+            let same = old.levels == model.levels;
+            old.made.remove(&level).filter(|p| same && walls().eq(&p.walls)).unwrap_or_else(|| {
                 let each = outer_footprints(model, level);
                 let floors = Arc::new(floor::outlines(model, level, &each));
-                Prints { walls, joined: joined(each).map(Arc::new), floors }
+                Prints { walls: walls().cloned().collect(), joined: under_one_roof(each).map(Arc::new), floors }
             })
         })
     }
@@ -443,7 +461,7 @@ fn wall_inputs(
         model.level(level).map(|level| storeys::FloorOver::new(level, under, plate))
     };
     let floors_over: Vec<storeys::FloorOver> = model.levels.iter().filter_map(|l| over(l.index)).collect();
-    let caps = storeys::caps(model, &spans, &floors_over);
+    let caps = storeys::caps(model, &spans, &floors_over, &mut |level| prints.of(level).floors.clone());
     let strips: Vec<meet::Strip> = walls.iter().flat_map(|w| w.strips.iter().copied()).collect();
     let (mut meetings, laps) = meet::meetings(&strips, &caps);
     let straight = crate::roof_parts::straight(model);
