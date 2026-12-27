@@ -184,8 +184,15 @@ impl<'a> Bay<'a> {
                     _ => MemberRole::Rim,
                 };
                 for ply in 0..plies(e) {
-                    let ring = along_edge(&bands, k, (ply as f64 * w, (ply + 1) as f64 * w));
-                    if let Some(ring) = ring.filter(|r| e.along != Along::Header || self.has_room(r)) {
+                    let Some(ring) = along_edge(&bands, k, (ply as f64 * w, (ply + 1) as f64 * w)) else { continue };
+                    let whole = if e.along == Along::Header { self.has_room(&ring) } else { field.solid.is_empty() || self.has_room(&ring) };
+                    let parts = match (whole, e.along) {
+                        (true, _) => vec![ring],
+                        (false, Along::Header) => Vec::new(),
+                        // A wall that runs on up through the floor stands in it.
+                        _ => self.parts_of(&ring),
+                    };
+                    for ring in parts {
                         self.plan.taken.push((ring.clone(), e.held || e.along != Along::Rim));
                         self.out.push(Piece { role, ring, along: (e.b - e.a).normalized() });
                     }
@@ -240,6 +247,17 @@ impl<'a> Bay<'a> {
         let free = self.plan.gaps(d, (s.min(t), s.max(t)));
         // A mitred end reaches past what is free over the whole width.
         free.iter().any(|g| g.from <= from + 2e-3 + (a.dot(d) - e.dot(d)).abs() && g.to >= to - 2e-3 - (b.dot(d) - c.dot(d)).abs())
+    }
+
+    /// What is left of the board `ring` beside everything that stands in the floor.
+    fn parts_of(&self, ring: &[Vec2]) -> Vec<Vec<Vec2>> {
+        let [a, b, c, e] = ring else { return Vec::new() };
+        let d = (*b - *a).normalized();
+        let (s, t) = (a.dot(d.perp()).min(c.dot(d.perp())), a.dot(d.perp()).max(c.dot(d.perp())));
+        let (from, to) = (a.dot(d).max(e.dot(d)), b.dot(d).min(c.dot(d)));
+        let at = |u: f64, v: f64| d * u + d.perp() * v;
+        let left = self.plan.gaps(d, (s, t)).into_iter().map(|g| (g.from.max(from), g.to.min(to))).filter(|(u, v)| v - u > SHORTEST);
+        left.map(|(u, v)| vec![at(u, s), at(v, s), at(v, t), at(u, t)]).collect()
     }
 
     /// A joist `mid` left of the origin in plan.
@@ -299,9 +317,9 @@ impl<'a> Bay<'a> {
         rests.windows(2).map(|w| (w[0], w[1])).collect()
     }
 
-    /// Whether joists run free further than they are meant to.
-    pub fn is_long(&self) -> bool {
-        self.longest > FREE_SPAN
+    /// How far the longest joists run free, when that is further than they are meant to.
+    pub fn too_long(&self) -> Option<f64> {
+        (self.longest > FREE_SPAN).then_some(self.longest)
     }
 
     /// The joists, with blocking over what carries them, and half way along them where `blocked` says so.

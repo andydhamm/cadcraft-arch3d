@@ -12,7 +12,7 @@ use super::{Below, FloorIn, Outline, RoomOver, Side, Without};
 use crate::frame::Timber;
 use crate::frame::meet::{INNER_COVER, Strip};
 use crate::frame::storeys::{INTO, OVER, carries, on_it, runs_on};
-use crate::roof::Footprint;
+use crate::roof::{Footprint, FootprintEdge};
 
 /// The most a wall under a floor may stand out past the one over it, or in from it, and still be under it (m).
 const OUT_OF_LINE: f64 = 0.05;
@@ -224,27 +224,48 @@ impl Site<'_> {
         let stands_on_nothing = !print.edges.iter().any(|e| !self.under((e.a, e.b), 0.2).is_empty()) && !self.crossed(&print.outer);
         let mut out = Outline { sides: Vec::new(), stem: self.stem, bare: stands_on_nothing && !self.stem };
         for e in &print.edges {
-            let Some((wall, _)) = self.strips.get(&e.wall) else {
-                out.sides.push(Side { a: e.a, b: e.b, wall: Some(e.wall), along: Along::Rim, held: true, ..Default::default() });
-                continue;
-            };
-            let passes = self.strip(e.wall, (e.a, e.b)).filter(|(.., s)| s.heights().0 < self.level.elevation - OVER);
-            if let Some((mid, half, _)) = passes {
-                // Its studs go on up past the floor.
-                out.sides.push(Side {
-                    a: e.a,
-                    b: e.b,
-                    wall: Some(e.wall),
-                    inset: mid + half,
-                    along: Along::Ledger,
-                    held: true,
-                    ..Default::default()
-                });
-                continue;
+            for (wall, a, b) in self.walls_along(e) {
+                let passes = self.strip(wall.id, (a, b)).filter(|(.., s)| s.heights().0 < self.level.elevation - OVER);
+                match passes {
+                    // Its studs go on up past the floor.
+                    Some((mid, half, _)) => {
+                        let side = Side { a, b, wall: Some(wall.id), inset: mid + half, along: Along::Ledger, held: true, ..Default::default() };
+                        out.sides.push(side);
+                    }
+                    None => self.edge(&mut out, (a, b), wall),
+                }
             }
-            self.edge(&mut out, (e.a, e.b), wall);
         }
         out
+    }
+
+    /// The walls of the level whose outer face is along the edge `e` of its outline, each with its part of the edge:
+    /// walls in one line make one edge.
+    fn walls_along(&self, e: &FootprintEdge) -> Vec<(&Wall, Vec2, Vec2)> {
+        let (len, dir) = (e.a.dist(e.b), (e.b - e.a).normalized());
+        let mut found: Vec<(f64, f64, &Wall)> = Vec::new();
+        for (w, list) in self.strips.values().filter(|(w, _)| w.exterior && on_level(w, self.level)) {
+            for (p, q) in list.iter().map(|s| s.ends()) {
+                let off = (p.mid(q) - e.a).dot(dir.perp()) - w.thickness / 2.0;
+                let (u, v) = ((p - e.a).dot(dir), (q - e.a).dot(dir));
+                let (u, v) = (u.min(v).max(0.0), u.max(v).min(len));
+                if off.abs() < 1e-3 && v - u > STRETCH.min(len * 0.9) && dir.cross((q - p).normalized()).abs() < ALONGSIDE {
+                    found.push((u, v, *w));
+                }
+            }
+        }
+        found.sort_by(|a, b| a.0.total_cmp(&b.0).then(b.1.total_cmp(&a.1)).then(a.2.id.cmp(&b.2.id)));
+        // One that begins within the one before it begins where that ends.
+        let mut out: Vec<(f64, &Wall)> = Vec::new();
+        let mut to = 0.0;
+        for (u, v, w) in found {
+            if v > to + STRETCH.min(len * 0.9) {
+                out.push((if out.is_empty() { 0.0 } else { u.max(to) }, w));
+                to = v;
+            }
+        }
+        let ends: Vec<f64> = out.iter().skip(1).map(|x| x.0).chain([len]).collect();
+        out.iter().zip(ends).map(|((u, w), v)| (*w, e.a + dir * *u, if v >= len { e.b } else { e.a + dir * v })).collect()
     }
 
     /// Whether some wall or beam under the floor runs inside `ring`.
@@ -373,6 +394,11 @@ impl Site<'_> {
         }
         out
     }
+}
+
+/// Whether `w` stands on `level` or goes past it.
+fn on_level(w: &Wall, level: &Level) -> bool {
+    !w.divider && (w.base_level == level.index || w.top_level.is_some())
 }
 
 /// Whether `w` stands on `level`.

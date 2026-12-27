@@ -30,6 +30,8 @@ pub(super) use outline::outlines;
 const FURRING: f64 = 0.089;
 /// How far joists go on past the last wall under them without a beam being asked for: 2 feet (m).
 const PAST_THE_WALL: f64 = 0.61;
+/// Joists that run free too far both ways go the long way when they run free less than this share of the other.
+const MUCH_LESS: f64 = 0.9;
 /// Two heights this near are one (m).
 const LEVEL: f64 = 0.005;
 
@@ -452,8 +454,8 @@ impl Laying<'_> {
         (field, walls)
     }
 
-    /// The way the joists of the level run: the short way, or the long one where that leaves no joist running free too
-    /// far and the short one does. Rooms framed another way change nothing in it.
+    /// The way the joists of the level run: the short way, or the long one where joists run free too far the short way
+    /// and not, or much less, the long way. Rooms framed another way change nothing in it.
     fn way(&self, level: &Part, outline: &[Edge]) -> Vec2 {
         let ring: Vec<Vec2> = outline.iter().map(|e| e.a).collect();
         let short = short_way(&ring);
@@ -462,8 +464,11 @@ impl Laying<'_> {
         }
         let long = canonical(short.perp());
         let (field, _) = self.piece(level, std::slice::from_ref(&ring), outline);
-        let far = |d: Vec2| Bay::new(&field, d, start_of(outline, d)).is_long();
-        if far(short) && !far(long) { long } else { short }
+        let far = |d: Vec2| Bay::new(&field, d, start_of(outline, d)).too_long();
+        match far(short) {
+            Some(one) if far(long).is_none_or(|other| other < one * MUCH_LESS) => long,
+            _ => short,
+        }
     }
 
     /// The boards of `part`; the joists of the level run along `usual`.
@@ -537,12 +542,12 @@ impl Laying<'_> {
         }
         for b in self.i.below.iter().filter(|b| b.concrete && !b.through) {
             let Some(size) = size.fitting(self.timber.standard, 2.0 * b.half) else { continue };
-            self.along_line(&plan, b, (b.z.1.min(z - size.width), z), &size);
+            self.along_line(&mut plan, b, (b.z.1.min(z - size.width), z), &size);
         }
     }
 
     /// Plates along the middle of `b`, as far as it lies under the floor of `plan`.
-    fn along_line(&mut self, plan: &Plan, b: &Below, z: (f64, f64), size: &LumberSize) {
+    fn along_line(&mut self, plan: &mut Plan, b: &Below, z: (f64, f64), size: &LumberSize) {
         let d = (b.b - b.a).normalized();
         let s = b.a.dot(d.perp());
         let (from, to) = (b.a.dot(d) - b.half, b.b.dot(d) + b.half);
@@ -550,20 +555,22 @@ impl Laying<'_> {
             let (u, v) = (g.from.max(from), g.to.min(to));
             if v - u > size.depth {
                 let at = |u: f64, t: f64| d * u + d.perp() * (s + t * size.depth / 2.0);
-                self.stack(&[at(u, -1.0), at(v, -1.0), at(v, 1.0), at(u, 1.0)], d, z, size);
+                let shape = vec![at(u, -1.0), at(v, -1.0), at(v, 1.0), at(u, 1.0)];
+                self.stack(&shape, d, z, size);
+                plan.taken.push((shape, true));
             }
         }
     }
 
     /// Plates on the beams under the joists that do not reach up to them, and a word about those too low for that.
     fn beams(&mut self, ring: &[Vec2], z: f64) {
-        let plan = Plan::of(sides(ring));
+        let mut plan = Plan::of(sides(ring));
         for b in self.i.below.iter().filter(|b| b.beam.is_some()) {
             let gap = z - b.z.1;
             let crosses = plan.contains(b.a.mid(b.b));
             if gap > LEVEL && gap <= FURRING + 1e-6 {
                 if let Some(size) = self.sill.fitting(self.timber.standard, 2.0 * b.half) {
-                    self.along_line(&plan, b, (b.z.1, z), &size);
+                    self.along_line(&mut plan, b, (b.z.1, z), &size);
                 }
             } else if gap > FURRING && gap < 0.3 && crosses {
                 let name = b.beam.map(beam_label).unwrap_or_default();

@@ -179,7 +179,8 @@ fn loose(name: &str, m: &ArchModel) -> Vec<String> {
     let frame = HouseFrame::make(m, None);
     let all: Vec<Member> = frame.members().cloned().collect();
     let mut out = Vec::new();
-    for x in floors(m).iter().filter(|x| x.key.role != SillPlate) {
+    // A ledger is fixed to the face of its wall.
+    for x in floors(m).iter().filter(|x| !matches!(x.key.role, SillPlate | Ledger)) {
         for (n, end) in ends(x).iter().enumerate() {
             let touches = |o: &Member| {
                 let (a, b) = (z_of(x), z_of(o));
@@ -636,4 +637,27 @@ fn studs_run_on_through_the_floor_when_asked_to() {
     let frame = HouseFrame::make(&m, None);
     assert!(frame.notes().any(|n| n.wall == m.walls[0].id && n.text.contains("do not run on")));
     assert!(!frame.wall(m.walls[4].id).expect("framed").is_empty());
+}
+
+/// A front in one line, of which the middle wall goes through both storeys: the floor hangs on a ledger there only.
+#[test]
+fn walls_in_one_line_are_looked_at_one_by_one() {
+    let corners = [(0.0, 0.0), (3.0, 0.0), (6.0, 0.0), (10.0, 0.0), (10.0, 7.0), (0.0, 7.0)];
+    let mut m = round(&corners);
+    m.levels = vec![Level { name: "Main".into(), ..Default::default() }];
+    stem(&mut m, 0);
+    let up = storey(&mut m, "Upper", 2.7, 0.3);
+    m.walls.remove(7);
+    m.walls[1].top_level = Some(up);
+    let list = floor(&m, up);
+    let along = |x: &Member| crate::panelling::extent(&x.board.ring, Vec2::X);
+    let ledger = of(&list, Ledger);
+    assert_eq!(ledger.len(), 1);
+    let (from, to) = along(ledger[0]);
+    assert!((from - 3.0).abs() < 0.2 && (to - 6.0).abs() < 0.2, "{from} {to}");
+    let front = of(&list, Rim).into_iter().filter(|x| x.board.along.y.abs() < 0.5 && crate::poly::centre(&x.board.ring).y < 0.5);
+    assert_eq!(front.count(), 2);
+    let all: Vec<Member> = HouseFrame::make(&m, None).members().cloned().collect();
+    assert_eq!((overlaps("front", &all), loose("front", &m)), (vec![], vec![]));
+    assert!(HouseFrame::make(&m, None).floor_notes().next().is_none());
 }
