@@ -187,7 +187,7 @@ fn glass_face(m: Material, c: f32) -> vec3<f32> {
 
 // Glass: exact (unpolarised) Fresnel for the index; entering when dot(n, wo) > 0, else leaving
 // (1/ior, n flipped). Reflect with probability F, else refract by Snell; total internal reflection
-// is a reflection. Weight 1 for a reflection, albedo · transmission for a refraction (radiance is
+// is a reflection; a thin sheet (MAT_THIN) is entered from both sides. Weight 1 for a reflection, albedo · transmission for a refraction (radiance is
 // not scaled by 1/eta^2).
 fn bsdf_sample_glass(m: Material, n: vec3<f32>, wo: vec3<f32>, u: f32) -> BsdfSample {
     let ior = bsdf_glass_ior(m);
@@ -197,7 +197,7 @@ fn bsdf_sample_glass(m: Material, n: vec3<f32>, wo: vec3<f32>, u: f32) -> BsdfSa
     if (cosi < 0.0) {
         nn = -n;
         cosi = -cosi;
-        eta = ior;
+        eta = select(ior, 1.0 / ior, (m.flags & MAT_THIN) != 0u);
     }
     let sin2t = eta * eta * max(0.0, 1.0 - cosi * cosi);
     var fr = 1.0;
@@ -215,10 +215,50 @@ fn bsdf_sample_glass(m: Material, n: vec3<f32>, wo: vec3<f32>, u: f32) -> BsdfSa
         s.dir = normalize(2.0 * cosi * nn - wo);
         s.weight = vec3<f32>(1.0);
     } else {
-        s.dir = normalize((eta * cosi - cost) * nn - eta * wo);
+        // A thin sheet bends nothing.
+        s.dir = select(normalize((eta * cosi - cost) * nn - eta * wo), -wo, (m.flags & MAT_THIN) != 0u);
         s.weight = m.albedo * m.transmission;
     }
     return s;
+}
+
+// A window pane (MAT_PANE: a slab with parallel faces), whose two faces with all the reflections between them
+// do as one what they do on average in bsdf_sample_glass: where the ray enters, it is mirrored with the
+// probability of the whole pane, or `least` if that is more, and else goes straight through both faces.
+fn bsdf_sample_pane(m: Material, n: vec3<f32>, wo: vec3<f32>, u: f32, least: f32) -> BsdfSample {
+    let ior = bsdf_glass_ior(m);
+    let cosi = dot(n, wo);
+    var s: BsdfSample;
+    s.pdf = 1.0;
+    s.specular = 1u;
+    if (cosi <= 0.0) {
+        let sin2t = ior * ior * max(0.0, 1.0 - cosi * cosi);
+        if (sin2t >= 1.0) {
+            return bsdf_sample_glass(m, n, wo, u);
+        }
+        let cost = sqrt(1.0 - sin2t);
+        s.dir = normalize((cost + ior * cosi) * n - ior * wo);
+        s.weight = glass_face(m, cost);
+        return s;
+    }
+    let mirrored = pane_mirrors(m, cosi);
+    let p = clamp(bsdf_luma(mirrored), least, 1.0);
+    if (u < p) {
+        s.dir = normalize(2.0 * cosi * n - wo);
+        s.weight = mirrored / p;
+        return s;
+    }
+    let eta = 1.0 / ior;
+    let cost = sqrt(max(0.0, 1.0 - eta * eta * (1.0 - cosi * cosi)));
+    s.dir = normalize((eta * cosi - cost) * n - eta * wo);
+    s.weight = glass_face(m, cosi) / (1.0 - p);
+    return s;
+}
+
+// The share of the light arriving at cosine c that a pane mirrors with both faces.
+fn pane_mirrors(m: Material, c: f32) -> vec3<f32> {
+    let f = trans_fresnel(clamp(c, 0.0, 1.0), bsdf_glass_ior(m));
+    return vec3<f32>(f) + m.albedo * m.albedo * (f * (1.0 - f) / (1.0 + f));
 }
 
 // Sample an incoming direction at a surface with unit shading normal n (facing wo), the unit

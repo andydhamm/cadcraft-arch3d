@@ -141,7 +141,7 @@ fn source_kind_word(rec: &ItemRecord) -> &'static str {
     }
 }
 
-const MATERIAL_KEYS: &[&str] = &["class", "colour", "texture", "size", "roughness", "metalness", "transparency", "pattern"];
+const MATERIAL_KEYS: &[&str] = &["class", "colour", "texture", "size", "roughness", "metalness", "transparency", "glow", "pattern"];
 const DEVICE_KEYS: &[&str] = &["style", "gangs", "ports"];
 const HARDWARE_KEYS: &[&str] = &["finish", "size"];
 const LIGHT_KEYS: &[&str] = &["kind", "lumens", "kelvin", "cone", "falloff", "ies"];
@@ -258,7 +258,9 @@ fn pattern_to_record(pattern: &mut Value) -> std::result::Result<(), String> {
 }
 
 fn material_checks(v: &Value) -> Option<String> {
-    for (key, lo, hi, integer) in [("roughness", 0.0, 1.0, false), ("metalness", 0.0, 1.0, false), ("transparency", 0.0, 0.95, false)] {
+    for (key, lo, hi, integer) in
+        [("roughness", 0.0, 1.0, false), ("metalness", 0.0, 1.0, false), ("transparency", 0.0, 0.95, false), ("glow", 0.0, 1.0e6, false)]
+    {
         if let Err(e) = number_in(v, key, lo, hi, integer) {
             return Some(e);
         }

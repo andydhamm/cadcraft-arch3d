@@ -57,10 +57,17 @@ pub fn pixels_are_uniform(rgba: &[u8]) -> bool {
     }
 }
 
-/// Clamp a requested size to at least 1 × 1 and at most the device's texture limit.
-fn clamp_size(device: &wgpu::Device, (w, h): (u32, u32)) -> (u32, u32) {
+/// A requested size of at least 1 × 1 that the device's textures hold: a larger one is made smaller in the
+/// same proportions.
+pub fn fit_size(device: &wgpu::Device, (w, h): (u32, u32)) -> (u32, u32) {
     let max = device.limits().max_texture_dimension_2d.max(1);
-    (w.clamp(1, max), h.clamp(1, max))
+    let (w, h) = (w.max(1), h.max(1));
+    let longer = w.max(h);
+    if longer <= max {
+        return (w, h);
+    }
+    let fit = |side: u32| ((f64::from(side) * f64::from(max) / f64::from(longer)).round() as u32).clamp(1, max);
+    (fit(w), fit(h))
 }
 
 /// Colour and depth attachments of one size.
@@ -430,7 +437,7 @@ impl Offscreen {
     /// A renderer on an existing device, e.g. the window's (eframe's render state); `None` when
     /// the mesh shader cannot be made.
     pub fn try_with_device(device: wgpu::Device, queue: wgpu::Queue, size: (u32, u32)) -> Option<Self> {
-        let size = clamp_size(&device, size);
+        let size = fit_size(&device, size);
         let targets = Targets::new(&device, size);
         let gpu = GpuPipeline::new(&device, &queue, 1)?;
         let stride = uniform_stride(&device);
@@ -472,10 +479,10 @@ impl Offscreen {
         (self.targets.width, self.targets.height)
     }
 
-    /// Resize the targets (clamped to 1 … the device's texture limit). Returns `true` when the
+    /// Resize the targets ([`fit_size`]). Returns `true` when the
     /// targets were recreated, so callers holding [`Offscreen::color_view`] must rebind it.
     pub fn resize(&mut self, size: (u32, u32)) -> bool {
-        let size = clamp_size(&self.device, size);
+        let size = fit_size(&self.device, size);
         if size == self.size() {
             return false;
         }

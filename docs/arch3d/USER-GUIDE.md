@@ -516,7 +516,9 @@ are part of the environment. `{"kind": "sky"}` gives the analytic clear sky that
 8192 pixels may be given (`"file"` or a library item): the drawing keeps a map of 1024 pixels that lights the scene and
 the detail of up to 4096 pixels as an ordinary picture of a few MB, so the clouds behind the model are sharp in the 3D
 view and in the final render. Past the drawing's budget for pictures the detail is halved, and the reply says so.
-Set the backdrop again to give an older drawing the detail. In the window, the Backdrop tool's File option asks for the
+Set the backdrop again to give an older drawing the detail. `horizon` raises the picture by as many degrees and shows
+what is under its own horizon: in the pictures of nothing but sky that is a smear, so leave it at 0 or below for those.
+In the window, the Backdrop tool's File option asks for the
 picture and its other options are the library's backdrops; `library.local` takes a folder of `.hdr` files into the library.
 
 A `.hdr` file does not say how bright its values are. Where the middle of the sky is near 1, as in almost every file, it is
@@ -524,7 +526,10 @@ taken as a clear day's (2760 cd/m²); a sky of 50 or more is read as cd/m², and
 reply's `sky` says which (`relative`, `calibrated`, `chart`, or `given` with `brightness`) and how bright the middle of the sky is. `"brightness"` sets
 that in cd/m² for any file, and `intensity` multiplies it. A dusk picture needs all of it said, since the camera would
 otherwise expose it like a day: `backdrop {"kind": "hdri", "file": "dusk.hdr", "brightness": 60}` with a low, weak sun and
-a dusk's exposure, `render {..., "sun": {"azimuth": 250, "elevation": 2, "intensity": 300}, "exposure": {"ev100": 9}}`. `lightset` stores named
+a dusk's exposure, `render {..., "sun": {"azimuth": 250, "elevation": 2, "intensity": 300}, "exposure": {"ev100": 9}}`. A sky with the sun in it gives a shadow
+of its own beside that of the sun light. The reply's `warnings` then say so, and where the picture's sun stands: `"sky":
+{"pictureSun": false}` on `look`, a camera or one `render` takes it out of the picture, and `"sun": {"azimuth", "elevation"}`
+with these numbers puts the sun light in its place. `lightset` stores named
 lighting groups so a camera can say `"lightSet": "Evening"` while the same drawing keeps `"Day"` as its all-off
 reference; a render can also take a temporary `lightSet` without changing the model. For interior scenes, the
 same pattern applies to lineal strips: `lightfixture {"type": "LED strip", "under": [...]}` is a cabinet strip,
@@ -1299,6 +1304,13 @@ camera {"save":"photo","kind":"full","eye":[3,-6,1.6],"target":[3,0,1.2],"fov":6
 render {"camera":"photo"}
 ```
 
+A photoreal picture may have up to 8192 pixels a side and as many in all as the graphics card holds in one piece, about 67
+million on most cards and 4 million where a processor stands in for one; a larger one is refused with the number. The
+learned denoiser works through a large picture in overlapping pieces that leave no seams. A card short of memory for it
+takes smaller pieces; where even that is too much the picture is made without it, and `denoiseFallback` says so. The normal picture ends at the
+size of the card's textures (2048 pixels a side): a larger one is made that large in the same proportions, and the reply's
+`size` and `warnings` say so.
+
 The technique turns on all eight rungs below. `render.ladder` shows them one at a time.
 
 | Rung | Name             | What it adds (cumulative)                                                        |
@@ -1332,7 +1344,7 @@ Depth of field is rendered by the path tracer only.
 
 `film` is `null`, `"photoreal"` or an object. Bloom, vignette and the grade are applied after exposure.
 
-- `bloom` (0 to 1) and `bloomThreshold` (above 0): how much light above the threshold spreads.
+- `bloom` (0 to 1) and `bloomThreshold` (above 0): how much light above the threshold spreads, as a round glow.
 - `vignette` (0 to 1): multiplies the image by `1 - v (d / d_corner)^2`, with `d` the distance from the centre.
 - `whiteBalance` is `null` or 1500 to 15000 K: divides by the colour of that temperature, normalised to green.
 - `contrast` (0.5 to 2): `(x - 0.18) contrast + 0.18`.
@@ -1340,6 +1352,28 @@ Depth of field is rendered by the path tracer only.
 - `lift` (-0.5 to 0.5): added after the rest.
 
 The sun also takes `disc` (0 to 10), its angular diameter in degrees.
+
+### Lamps and things that glow
+
+The face of a lit light fixture is as bright as its lumens spread over its size, in the colour of its `kelvin`: 300 lumens
+from a dome of 15 cm radius are a few hundred cd/m², a small downlight of 800 lumens is about 20,000. At a day's exposure
+a lamp is therefore pale, as it is in a photograph.
+
+A model (`.glb`) glows where its material has an `emissiveFactor`, with its picture and `KHR_materials_emissive_strength`
+where it has them: 1 is 1000 cd/m², about a lampshade with a lamp in it, so a flame wants a strength of 5 to 10. What
+glows lights what is around it, without a light of its own. A furnishing that has a light (`furnishing.edit {"light"}`)
+is lit by that instead: its glowing parts are then only seen, straight or through its frosted glass, and are dark while the
+light is off.
+
+The light of a lamp stands inside its model. Where the model is closed around it the light passes through the model, as in
+the normal view; a shade that is open above or below throws its shadow.
+
+A model's glass (`KHR_materials_transmission`, with `KHR_materials_ior` and `KHR_materials_volume`) is seen through, clear
+up to a roughness of 0.3 and frosted above; the share the factor leaves is the colour of the material. Metal lets no light
+through, so `metalness` takes from the transparency. A material with
+alpha blending covers as much as its alpha says. Materials of your own do both: `transparency`, and `glow` in cd/m²
+(`material.new {"name": "Opal", "class": "glass", "colour": "#ffd0a0", "glow": 1500}`). A drawing keeps a model as it
+was read when it was first placed there: in one saved before models could glow, they do not.
 
 ### The view out of the windows
 
@@ -1421,7 +1455,7 @@ paints the class's first material (`glass` is `material:glass-clear`, `stone` is
 own). A painted drawing carries the materials it uses, so it opens the same on a machine without your catalog.
 
 `material.new {"name", "class"?, "colour"?, "texture"?, "size"?, "roughness"?, "metalness"?, "transparency"?,
-"pattern"?}` makes a material of your own in the user catalog (folder Materials) and replies with its id, such as
+"glow"?, "pattern"?}` makes a material of your own in the user catalog (folder Materials) and replies with its id, such as
 `user:slate-grey`. `texture` is an image path or an item id (16 MiB and 4096 pixels at most). A tile pattern is
 `{"shape": square|rectangle|hexagon|plank, "layout": grid|brick|third|herringbone, "tile": [w, h], "colours":
 ["#rrggbb", ...], "grout": {"width", "colour"}}`. `arch.inspect {"materials": true}` lists the materials the drawing

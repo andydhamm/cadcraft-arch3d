@@ -269,9 +269,31 @@ pub struct SymbolPart {
     pub roughness: f32,
     /// Index into `SymbolMesh.textures`.
     pub texture: Option<u32>,
+    /// Light it gives off by itself (linear RGB, may be over 1), as the file's emissive factor times its strength.
+    #[serde(default, skip_serializing_if = "is_dark")]
+    pub glow: [f32; 3],
+    /// How it lets light through, when it does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clear: Option<PartGlass>,
     /// Its images in full, when the file had more than a small colour texture.
     #[serde(default, skip_serializing_if = "PartImages::is_empty")]
     pub images: PartImages,
+}
+
+fn is_dark(glow: &[f32; 3]) -> bool {
+    *glow == [0.0; 3]
+}
+
+/// What a see-through symbol part does with light.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PartGlass {
+    /// The share of the light that passes, 0 to 1.
+    pub share: f32,
+    /// Index of refraction.
+    pub ior: f32,
+    /// The part bounds a solid this thick (m); 0 is a thin sheet, which bends nothing.
+    pub thickness: f32,
 }
 
 /// The images of a symbol part, each an index into [`SymbolMesh::image_files`].
@@ -293,6 +315,9 @@ pub struct PartImages {
     /// Ambient occlusion (red).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub occlusion: Option<u32>,
+    /// What the part's glow is multiplied by.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub glow: Option<u32>,
     /// The base colour's transparent pixels are holes.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub holes: bool,

@@ -522,12 +522,14 @@ pub struct Click {
 }
 
 /// The environment an HDRI backdrop gives the live view. Making one reads half a million pixels, so it is
-/// kept while the backdrop and its image stay as they are, whatever else is edited.
+/// kept while the backdrop, its image and whether that keeps its sun stay as they are, whatever else is edited.
 #[derive(Debug)]
 struct HdriEnv {
     backdrop: cadcraft_doc::arch::Backdrop,
     image: cadcraft_doc::arch::ImageRgbe,
     detail: Option<u64>,
+    /// Whether the picture keeps its sun.
+    picture_sun: bool,
     environment: Arc<cadcraft_render3d::Environment>,
 }
 
@@ -541,11 +543,13 @@ impl HdriEnv {
         let Backdrop::Hdri { image: id, .. } = backdrop else { return None };
         let image = m.hdr_images.get(id)?;
         let detail = m.image_files.get(&cadcraft_doc::arch::sky_detail_key(id)).map(|f| f.stamp());
-        if let Some(last) = last.filter(|l| l.backdrop == *backdrop && l.detail == detail && l.image == *image) {
+        let picture_sun = look.sky.picture_sun;
+        let same = |l: &Self| l.backdrop == *backdrop && l.detail == detail && l.picture_sun == picture_sun && l.image == *image;
+        if let Some(last) = last.filter(same) {
             return Some(last);
         }
         let environment = Arc::new(cadcraft_render3d::environment::hdri_environment(m, look).filter(|e| e.is_valid())?);
-        Some(HdriEnv { backdrop: backdrop.clone(), image: image.clone(), detail, environment })
+        Some(HdriEnv { backdrop: backdrop.clone(), image: image.clone(), detail, picture_sun, environment })
     }
 }
 
@@ -1301,7 +1305,7 @@ impl Pane3d {
                     self.light_set_key = 0;
                     if let Some(set) = m.light_sets.iter().find(|set| set.name == light_set_name) {
                         if !set.name.is_empty() {
-                            scene.lights = cadcraft_arch3d::light::scene_lights_with(m, &set.lights);
+                            cadcraft_arch3d::light::set_lights(&mut scene, cadcraft_arch3d::light::scene_lights_with(m, &set.lights));
                             use std::collections::BTreeMap;
                             use std::hash::{Hash, Hasher};
                             let mut ordered = BTreeMap::new();
@@ -3086,6 +3090,26 @@ mod tests {
         arch.backdrop = None;
         assert!(pane.sync(4, Some(&arch)));
         assert_ne!(pane.lighting().environment.map(|e| e.rotation_deg), Some(90.0), "it goes with the backdrop");
+    }
+
+    /// Taking the sun out of the sky's picture, and putting it back, shows in the live view at once.
+    #[test]
+    fn the_live_view_follows_the_suns_of_a_picture() {
+        let mut arch = house();
+        let mut rgbe = [120u8, 130, 140, 129].repeat(64 * 32);
+        rgbe[(6 * 64 + 20) * 4..][..4].copy_from_slice(&[200, 200, 200, 143]);
+        arch.hdr_images.insert("sky".into(), cadcraft_doc::arch::ImageRgbe { width: 64, height: 32, rgbe, ..Default::default() });
+        arch.backdrop = Some(cadcraft_doc::arch::Backdrop::Hdri { image: "sky".into(), intensity: 1.0, rotation: 0.0, horizon: 0.0 });
+        let mut pane = Pane3d::new();
+        let mut has_sun = |revision: u64, arch: &cadcraft_doc::ArchModel| {
+            pane.sync(revision, Some(arch));
+            cadcraft_render3d::picture_sun::find(&pane.lighting().environment.expect("the HDRI")).is_some()
+        };
+        assert!(has_sun(1, &arch));
+        arch.look.sky.picture_sun = false;
+        assert!(!has_sun(2, &arch), "it is taken out");
+        arch.look.sky.picture_sun = true;
+        assert!(has_sun(3, &arch), "and put back");
     }
 
     #[test]

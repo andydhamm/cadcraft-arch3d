@@ -10,11 +10,15 @@
 //! variance-guided noise. Pixels with no hit (the sky) are copied and never contribute.
 
 use super::device::ComputeGpu;
-use crate::faults::Filled;
+use crate::faults::{Fault, Filled, as_large_as_fits, attempt};
 use bytemuck::{Pod, Zeroable};
 
 /// Passes of the filter.
 pub const ITERATIONS: u32 = 5;
+/// How far a pixel is read from: two taps of each stride.
+const REACH: u32 = 2 * ((1 << ITERATIONS) - 1);
+/// The fewest rows filtered at once.
+const LEAST_ROWS: u32 = 128;
 /// Edge-stopping width in standard deviations of the two pixels' combined variance (SVGF's
 /// `sigma_l`), with normal (cosine power) and albedo (absolute) guides.
 pub const SIGMA_COLOR: f32 = 4.0;
@@ -125,6 +129,8 @@ pub fn denoise(gpu: &ComputeGpu, color: &[[f32; 4]], aov: &[[f32; 4]], size: (u3
 /// `roughness_guide` is on: taps whose roughness differs from the centre's are weighted by
 /// exp(-Δr² / [`SIGMA_ROUGHNESS`]²), and the colour sigma shrinks to clamp(r / 0.3, 0.25, 1) of its
 /// value at glossy centres, so reflections are filtered less than diffuse walls.
+///
+/// A picture the card has no memory for is filtered in bands of rows, with the same result.
 pub fn denoise_guided(
     gpu: &ComputeGpu,
     color: &[[f32; 4]],
@@ -132,8 +138,47 @@ pub fn denoise_guided(
     size: (u32, u32),
     roughness_guide: bool,
 ) -> Result<Vec<[f32; 4]>, String> {
-    let pixels = check_inputs(gpu, color.len(), aov.len(), size)?;
+    check_inputs(gpu, color.len(), aov.len(), size)?;
     let atrous = build_pipeline(gpu)?;
+    let rows = std::iter::successors(Some(size.1), |r| (*r > LEAST_ROWS).then(|| r.div_ceil(2).max(LEAST_ROWS)));
+    as_large_as_fits(rows, |rows| attempt(&gpu.device, || in_bands(gpu, &atrous, color, aov, size, rows, roughness_guide))).map_err(|e| e.brief())
+}
+
+/// The filter over `rows` rows of the picture at a time, each band with the rows its pixels are read from.
+fn in_bands(
+    gpu: &ComputeGpu,
+    atrous: &AtrousPipeline,
+    color: &[[f32; 4]],
+    aov: &[[f32; 4]],
+    (w, h): (u32, u32),
+    rows: u32,
+    roughness_guide: bool,
+) -> Result<Vec<[f32; 4]>, String> {
+    let mut out = Vec::with_capacity(color.len());
+    let wide = w as usize;
+    for top in (0..h).step_by(rows.max(1) as usize) {
+        let end = top.saturating_add(rows).min(h);
+        let (from, to) = (top.saturating_sub(REACH), end.saturating_add(REACH).min(h));
+        let (first, last) = (from as usize * wide, to as usize * wide);
+        let (Some(colors), Some(guides)) = (color.get(first..last), aov.get(2 * first..2 * last)) else {
+            return Err("denoise: the picture is smaller than it says".to_string());
+        };
+        let band = filter(gpu, atrous, colors, guides, (w, to - from), roughness_guide)?;
+        out.extend_from_slice(band.get((top - from) as usize * wide..(end - from) as usize * wide).unwrap_or_default());
+    }
+    Ok(out)
+}
+
+/// All passes over one picture or band of it.
+fn filter(
+    gpu: &ComputeGpu,
+    atrous: &AtrousPipeline,
+    color: &[[f32; 4]],
+    aov: &[[f32; 4]],
+    size: (u32, u32),
+    roughness_guide: bool,
+) -> Result<Vec<[f32; 4]>, String> {
+    let pixels = color.len();
     let d = &gpu.device;
     let scope = d.push_error_scope(wgpu::ErrorFilter::Validation);
     let bytes = (pixels * 16) as u64;
@@ -226,6 +271,23 @@ mod tests {
     const WALL: [f32; 3] = [0.5, 0.5, 0.5];
     const UP: [f32; 3] = [0.0, 0.0, 1.0];
     const SIDE: [f32; 3] = [1.0, 0.0, 0.0];
+
+    /// Bands leave no seam: every pixel is what it is with the whole picture at once.
+    #[test]
+    fn a_picture_filtered_in_bands_is_the_same() {
+        let Some(gpu) = compute() else { return };
+        let (w, h) = (40u32, 300u32);
+        let mut noise = Noise(0x2545_f491);
+        let colors: Vec<[f32; 4]> =
+            (0..w * h).map(|i| [0.5 + 0.1 * noise.next() + (i / w) as f32 * 1e-3, 0.5, 0.4 + 0.1 * noise.next(), 0.01]).collect();
+        let aov: Vec<[f32; 4]> = (0..w * h).flat_map(|i| [[0.5, 0.5, if i / w > 140 { 0.45 } else { 0.5 }, 1.3], [0.0, 0.0, 1.0, 1.0]]).collect();
+        let atrous = build_pipeline(&gpu).unwrap();
+        let whole = in_bands(&gpu, &atrous, &colors, &aov, (w, h), h, false).unwrap();
+        assert_eq!(whole, denoise(&gpu, &colors, &aov, (w, h)).unwrap());
+        for rows in [128, 77] {
+            assert_eq!(in_bands(&gpu, &atrous, &colors, &aov, (w, h), rows, false).unwrap(), whole, "{rows} rows at a time");
+        }
+    }
 
     /// One pixel of a synthetic frame: the colour the tracer accumulated and its first-hit guides.
     #[derive(Clone, Copy)]

@@ -29,6 +29,9 @@ pub(crate) fn spec_json(m: &MaterialSpec) -> Value {
         "transparency": m.transparency,
         "pattern": pattern,
     });
+    if m.glow > 0.0 {
+        out["glow"] = json!(m.glow);
+    }
     for (kind, key) in m.maps.entries() {
         if let Some(key) = key {
             out[kind] = json!(key);

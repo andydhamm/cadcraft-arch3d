@@ -204,13 +204,16 @@ impl PathTracer {
         }
         let max_dim = gpu.device.limits().max_texture_dimension_2d;
         if w > max_dim || h > max_dim {
-            return Err(format!("size {w}x{h} exceeds max_texture_dimension_2d {max_dim}"));
+            return Err(format!("a picture of {w} x {h} pixels is too large: each side has at most {max_dim}"));
         }
         let pixels = u64::from(w) * u64::from(h);
         let accum_bytes = pixels * 32;
         let max_binding = u64::from(gpu.device.limits().max_storage_buffer_binding_size);
         if accum_bytes > max_binding {
-            return Err(format!("accum buffer {accum_bytes} bytes exceeds max_storage_buffer_binding_size {max_binding}"));
+            let (asked, most) = (pixels as f64 / 1e6, (max_binding / 32) as f64 / 1e6);
+            return Err(format!(
+                "a picture of {w} x {h} is {asked:.1} million pixels; this graphics card traces at most {most:.1} million in one picture"
+            ));
         }
         if opts.spp == 0 || opts.spp > MAX_SPP {
             return Err(format!("spp {} outside 1..={MAX_SPP}", opts.spp));
@@ -335,9 +338,10 @@ impl PathTracer {
         let windows_note = frame_windows(&mut frame, &mut gpu_scene, scene, stops, fits);
         let picture_note = frame_picture(&mut frame, scene, &gpu_scene, fits);
         // A scene with copies has a compute kernel of its own; the ray-query kernel serves both.
-        let extras = Extras { copies: !gpu_scene.copies.is_empty(), looks_out: parts(&frame) > 2, ..Default::default() };
+        let extras =
+            Extras { copies: !gpu_scene.copies.is_empty(), looks_out: parts(&frame) > 2, lamps: gpu_scene.has_lamps(), ..Default::default() };
         let trace = match &rq_pipelines {
-            Some(rq) if extras.looks_out => rq.looking_out(gpu, cache)?,
+            Some(rq) if extras.looks_out || extras.lamps => rq.with(gpu, cache, extras)?,
             Some(rq) => rq.rq_trace.clone(),
             None if extras == Extras::default() => pipelines.trace.clone(),
             None => pipelines.with(gpu, cache, "trace_main", extras)?,
@@ -358,6 +362,7 @@ impl PathTracer {
             && frame.flags & super::scene_gpu::FRAME_ENV != 0
             && frame.env[3] & 2 != 0;
         super::lens::fill_frame(&mut frame, lighting, camera, size);
+        frame.lens2[2] = land_ends_at(scene, frame.eye[2]);
         super::edge_table::fill(&mut gpu_scene, &mut frame, opts);
         frame.photo[0] |= material_flags;
         gpu_scene.fits(scene, &d.limits())?;
@@ -1108,6 +1113,16 @@ fn frame_windows(frame: &mut GpuFrame, gpu: &mut GpuScene, scene: &Scene3d, stop
     None
 }
 
+/// How far below the level line the land around the site ends for an eye at height `z`: the sine of the
+/// angle and a little more, 0 without such land or where the eye is below it.
+fn land_ends_at(scene: &Scene3d, z: f32) -> f32 {
+    let Some(land) = &scene.horizon else { return 0.0 };
+    let top = land.positions.iter().map(|p| p[2]).fold(f32::NEG_INFINITY, f32::max);
+    let reach = land.positions.iter().map(|p| p[0].abs().min(p[1].abs())).fold(0.0, f32::max);
+    let low = 1.2 * (z - top) / reach;
+    if low.is_finite() && low > 0.0 { low.min(0.1) } else { 0.0 }
+}
+
 /// Moon: set the directional moon light fields when the moon is the active directional light.
 /// A moon that is not up, not lit, or not finite sets nothing, so no NaN reaches the kernel.
 fn frame_moon(frame: &mut GpuFrame, lighting: &Lighting) {
@@ -1261,8 +1276,8 @@ fn irradiance_at(
     gpu_scene.fits(scene, &gpu.device.limits())?;
     let buffers = SceneBuffers { maps, ..upload_scene(gpu, &gpu_scene) };
     let pipelines = PtPipelines::shared(gpu, None)?;
-    let pipeline =
-        if gpu_scene.copies.is_empty() { pipelines.irradiance.clone() } else { pipelines.with(gpu, None, "irradiance_main", Extras::COPIES)? };
+    let extras = Extras { copies: !gpu_scene.copies.is_empty(), lamps: gpu_scene.has_lamps(), ..Default::default() };
+    let pipeline = if extras == Extras::default() { pipelines.irradiance.clone() } else { pipelines.with(gpu, None, "irradiance_main", extras)? };
 
     let gpu_probes: Vec<GpuProbe> = probes
         .iter()
@@ -3112,6 +3127,38 @@ mod tests {
         let mut aux = vec![];
         frame_lighting(&mut f, &mut aux, &lighting, Some(&cam), &PathOptions::default());
         assert_eq!(f.view, [0.0; 4], "NaN near clip: view must stay zero");
+    }
+
+    /// Between the end of the land, kilometres off, and the level line there is sky, no black line.
+    #[test]
+    fn no_black_line_where_the_land_ends() {
+        let Some(gpu) = compute() else { return };
+        let mut land = Mesh::new("terrain", ArchId(0));
+        land.positions = vec![[-9500.0, -9500.0, 0.0], [9500.0, -9500.0, 0.0], [9500.0, 9500.0, 0.0], [-9500.0, 9500.0, 0.0]];
+        land.indices = vec![0, 1, 2, 0, 2, 3];
+        let scene = Scene3d { horizon: Some(land), ..Default::default() };
+        // From 30 m up the land ends 0.18 degrees below the level line: nine pixels of these.
+        let (eye, target) = (Vec3::new(0.0, 0.0, 30.0), Vec3::new(0.0, 100.0, 30.0));
+        let camera = Camera::Full(cadcraft_arch3d::camera::FullCamera::new(eye, target, 1.0));
+        let opts =
+            PathOptions { spp: 4, bounces: 0, denoise: false, keep_linear: Some(super::super::LinearStage::Radiance), ..PathOptions::default() };
+        let map = |below: f32| {
+            let mut e = crate::environment::Environment::uniform([3000.0; 3], 64, 32);
+            e.rgb.iter_mut().skip(64 * 16).for_each(|c| *c = [below; 3]);
+            e.visible = true;
+            e.key = e.compute_key();
+            e
+        };
+        for environment in [None, Some(std::sync::Arc::new(map(0.0)))] {
+            let lighting = Lighting { sun: Some(crate::light::Light::DEFAULT), environment, ..Lighting::default() };
+            let mut t = PathTracer::new(&gpu, &scene, &camera, &lighting, false, (8, 48), &opts, None).unwrap();
+            while matches!(t.step(&gpu), PathStatus::Running { .. }) {}
+            let rows: Vec<f32> =
+                t.stats().linear.unwrap().chunks(8).map(|r| r.iter().map(|p| crate::pathtrace::luminance(*p)).sum::<f32>() / 8.0).collect();
+            let (sky, land) = (rows[0], rows[47]);
+            assert!(sky > 1000.0 && land > 100.0, "{rows:?}");
+            assert!(rows.iter().all(|l| *l > 0.9 * sky.min(land)), "{rows:?}");
+        }
     }
 
     #[test]

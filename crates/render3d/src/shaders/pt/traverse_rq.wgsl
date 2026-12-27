@@ -92,6 +92,9 @@ fn trace(o: vec3<f32>, d: vec3<f32>, t_max: f32) -> Hit {
 // The faces a shadow ray passes: 32 panes, more than folded doors have.
 const VISIBILITY_HITS: u32 = 64u;
 
+// How near the light a shadow ray goes to its own model lets the ray through (glow.rs); 0 for any other ray.
+var<private> pt_shell: f32;
+
 // What reaches o + t_max·d from o: 0 behind an opaque triangle, `glass_face` of every glass face
 // passed, 1 when clear, and 0 where nothing is found in VISIBILITY_HITS faces. MAT_NO_SHADOW triangles (fixture housings) are skipped.
 fn visibility(o: vec3<f32>, d: vec3<f32>, t_max: f32) -> vec3<f32> {
@@ -111,7 +114,15 @@ fn visibility(o: vec3<f32>, d: vec3<f32>, t_max: f32) -> vec3<f32> {
             break;
         }
         let flags = tris[hit.tri].flags;
-        if ((flags & MAT_NO_SHADOW) == 0u) {
+        let own = HAS_LAMPS && (flags & MAT_LAMP) != 0u && t_max - total - hit.t < pt_shell;
+        if (own) {
+            // What the shade lets through by itself is left to the paths that meet it.
+            let m = materials[tri_material(hit.tri, hit.copy)];
+            if ((m.flags & MAT_TRANS) != 0u) {
+                transmittance = transmittance * (vec3<f32>(1.0) - m.albedo * m.transmission);
+            }
+        }
+        if ((flags & MAT_NO_SHADOW) == 0u && !own) {
             if ((flags & MAT_GLASS) != 0u) {
                 let tri = standing_tri(hit.tri, hit.copy);
                 transmittance = transmittance * glass_face(materials[tri.material], abs(dot(d, tri.n)));

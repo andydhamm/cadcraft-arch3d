@@ -4,10 +4,10 @@
 
 use cadcraft_doc::arch::Film;
 
-/// The most taps one bloom pass reads per pixel.
-const MAX_TAPS: usize = 129;
+/// Box blurs that stand for one Gaussian.
+const PASSES: usize = 6;
 /// Bloom's three Gaussian widths in pixels at a 480-pixel short side.
-const BLOOM_SIGMAS: [f32; 3] = [2.0, 6.0, 18.0];
+const BLOOM_SIGMAS: [f64; 3] = [2.0, 6.0, 18.0];
 
 /// Apply the still's film to linear RGB pixels (row-major, `size.0 x size.1`) before the tone curve.
 ///
@@ -47,86 +47,90 @@ pub fn apply(film: &Film, pixels: &mut [[f32; 3]], size: (u32, u32)) {
     grade(film, pixels);
 }
 
-/// The combined bloom kernel for a frame of `short` pixels on its short side: `(offset, weight)`
-/// taps, at most [`MAX_TAPS`], weights summing to 1.
-fn bloom_kernel(short: usize) -> Vec<(i32, f32)> {
-    let scale = (short as f32 / 480.0).max(1.0e-3);
-    let widest = BLOOM_SIGMAS[2] * scale;
-    let reach = (3.0 * widest).ceil().max(1.0);
-    let half_max = ((MAX_TAPS - 1) / 2) as f32;
-    let stride = (reach / half_max).ceil().max(1.0) as i32;
-    let half = ((reach / stride as f32).floor() as i32).clamp(1, half_max as i32);
-    let mut taps = Vec::with_capacity(2 * half as usize + 1);
-    let mut total = 0.0f32;
-    for k in -half..=half {
-        let d = (k * stride) as f32;
-        let mut wt = 0.0;
-        for s in BLOOM_SIGMAS {
-            let sigma = s * scale;
-            wt += (-(d * d) / (2.0 * sigma * sigma)).exp() / sigma;
-        }
-        total += wt;
-        taps.push((k * stride, wt));
-    }
-    if total > 0.0 {
-        for t in &mut taps {
-            t.1 /= total;
-        }
-    }
-    taps
+/// The box one pass of a blur averages over: `whole` pixels to either side, and `part` of the next one out.
+#[derive(Clone, Copy)]
+struct Reach {
+    whole: usize,
+    part: f64,
 }
 
-/// One separable pass of `kernel` along `n` samples spaced `step` apart in `src`, over `lines`
-/// lines whose starts are `line_step` apart. Each source spreads its value over the taps that fall
-/// inside the frame, rescaled to sum to 1, so the pass conserves energy exactly at the borders.
-fn blur_pass(src: &[[f32; 3]], dst: &mut [[f32; 3]], kernel: &[(i32, f32)], n: usize, step: usize, lines: usize, line_step: usize) {
-    let inside: Vec<f32> = (0..n as i64)
-        .map(|i| {
-            let s: f32 = kernel.iter().filter(|(o, _)| (0..n as i64).contains(&(i + i64::from(*o)))).map(|t| t.1).sum();
-            if s > 0.0 { 1.0 / s } else { 0.0 }
-        })
-        .collect();
-    for line in 0..lines {
-        let base = line * line_step;
-        for (i, norm) in inside.iter().enumerate() {
-            let Some(v) = src.get(base + i * step) else { continue };
-            if v == &[0.0, 0.0, 0.0] {
-                continue;
-            }
-            for &(o, wt) in kernel {
-                let j = i as i64 + i64::from(o);
-                if j < 0 || j >= n as i64 {
-                    continue;
-                }
-                if let Some(d) = dst.get_mut(base + j as usize * step) {
-                    let f = wt * norm;
-                    d[0] += v[0] * f;
-                    d[1] += v[1] * f;
-                    d[2] += v[2] * f;
-                }
+impl Reach {
+    /// The box whose [`PASSES`] passes have the variance of a Gaussian of `sigma` pixels.
+    fn of(sigma: f64) -> Reach {
+        let each = sigma * sigma / PASSES as f64;
+        let whole = (0.5 * (12.0 * each + 1.0).sqrt() - 0.5).floor().max(0.0);
+        let next = (whole + 1.0) * (whole + 1.0);
+        let part = (2.0 * whole + 1.0) * (whole * (whole + 1.0) - 3.0 * each) / (6.0 * (each - next));
+        Reach { whole: whole as usize, part: part.clamp(0.0, 1.0) }
+    }
+
+    /// Blur `line` in place, one pass. Beyond its ends the line is mirrored, so no light is lost there;
+    /// `wide` is working space. The cost does not depend on the width of the box.
+    fn pass(self, line: &mut [[f32; 3]], wide: &mut Vec<[f32; 3]>) {
+        let n = line.len();
+        let margin = self.whole + 1;
+        wide.clear();
+        wide.extend((0..n + 2 * margin).map(|i| {
+            // `i - margin` in the line and its mirror image, over and over.
+            let at = (i + 2 * n * margin - margin) % (2 * n);
+            line.get(if at < n { at } else { 2 * n - 1 - at }).copied().unwrap_or_default()
+        }));
+        let total = 1.0 / (2.0 * self.whole as f64 + 1.0 + 2.0 * self.part);
+        for c in 0..3 {
+            let value = |i: usize| wide.get(i).map_or(0.0, |v| f64::from(v[c]));
+            let mut sum: f64 = (1..=2 * self.whole + 1).map(value).sum();
+            for (i, out) in line.iter_mut().enumerate() {
+                let (before, after) = (value(i), value(i + 2 * margin));
+                out[c] = ((sum + self.part * (before + after)) * total) as f32;
+                sum += after - value(i + 1);
             }
         }
     }
 }
 
+/// Blur `n` values of `pixels`, `step` apart from `from` on, with [`PASSES`] passes of `reach`.
+fn blur_line(pixels: &mut [[f32; 3]], (from, step, n): (usize, usize, usize), reach: Reach, line: &mut Vec<[f32; 3]>, wide: &mut Vec<[f32; 3]>) {
+    line.clear();
+    line.extend(pixels.iter().skip(from).step_by(step).take(n));
+    if line.iter().all(|v| *v == [0.0; 3]) {
+        return;
+    }
+    for _ in 0..PASSES {
+        reach.pass(line, wide);
+    }
+    for (p, v) in pixels.iter_mut().skip(from).step_by(step).zip(line.iter()) {
+        *p = *v;
+    }
+}
+
+/// Spread `strength` of the light above `threshold` over three Gaussians, a third of it each. Each one is
+/// blurred by itself: along rows and then columns that is round, which their sum would not be.
 fn bloom(pixels: &mut [[f32; 3]], w: usize, h: usize, strength: f32, threshold: f32) {
     let threshold = threshold.max(0.0);
+    let share = 1.0 / BLOOM_SIGMAS.len() as f32;
     let mut src = vec![[0.0f32; 3]; pixels.len()];
     for (p, s) in pixels.iter_mut().zip(src.iter_mut()) {
         for c in 0..3 {
             let excess = (p[c] - threshold).max(0.0) * strength;
             p[c] -= excess;
-            s[c] = excess;
+            s[c] = excess * share;
         }
     }
-    let kernel = bloom_kernel(w.min(h));
-    let mut tmp = vec![[0.0f32; 3]; pixels.len()];
-    blur_pass(&src, &mut tmp, &kernel, w, 1, h, w);
-    let mut out = vec![[0.0f32; 3]; pixels.len()];
-    blur_pass(&tmp, &mut out, &kernel, h, w, w, 1);
-    for (p, o) in pixels.iter_mut().zip(out) {
-        for c in 0..3 {
-            p[c] += o[c];
+    let scale = (w.min(h) as f64 / 480.0).max(1.0e-3);
+    let (mut line, mut wide) = (Vec::new(), Vec::new());
+    for sigma in BLOOM_SIGMAS {
+        let reach = Reach::of(sigma * scale);
+        let mut glow = src.clone();
+        for y in 0..h {
+            blur_line(&mut glow, (y * w, 1, w), reach, &mut line, &mut wide);
+        }
+        for x in 0..w {
+            blur_line(&mut glow, (x, w, h), reach, &mut line, &mut wide);
+        }
+        for (p, g) in pixels.iter_mut().zip(glow) {
+            for c in 0..3 {
+                p[c] += g[c];
+            }
         }
     }
 }
@@ -194,6 +198,31 @@ mod tests {
         assert!(p[32 * w + 48][0] < 80.0);
         assert!(p[32 * w + 49][0] > 0.1 + 1.0e-4, "neighbour gains light");
         assert!(p[32 * w + 54][0] > 0.1, "light reaches further out");
+    }
+
+    /// A small bright light glows round and evenly: no cross, stripes or steps, whatever the size of the frame.
+    #[test]
+    fn bloom_is_round_and_smooth() {
+        for (w, h) in [(700usize, 480usize), (1500, 1100)] {
+            let mut p = vec![[0.0f32; 3]; w * h];
+            let (cx, cy) = (w / 2, h / 2);
+            p[cy * w + cx] = [1.0e6; 3];
+            let film = Film { bloom: 0.5, bloom_threshold: 1.0, ..Film::default() };
+            apply(&film, &mut p, (w as u32, h as u32));
+            let at = |x: i32, y: i32| f64::from(p[(cy as i32 + y) as usize * w + (cx as i32 + x) as usize][0]);
+            let scale = h as f64 / 480.0;
+            // The same distance along the rows, the columns and (3, 4, 5) between them.
+            for r in [5.0, 10.0, 20.0, 30.0, 40.0].map(|r: f64| (r * scale / 5.0).round() as i32) {
+                let (row, col, between) = (at(5 * r, 0), at(0, 5 * r), at(3 * r, 4 * r));
+                assert!((row - col).abs() < 0.01 * row, "{w}x{h}, {} pixels out: {row} along the row, {col} along the column", 5 * r);
+                assert!((row - between).abs() < 0.2 * row, "{w}x{h}, {} pixels out: {row} along the row, {between} between", 5 * r);
+            }
+            // Every pixel further out along a row is a little darker than the one before.
+            for x in 1..(40.0 * scale) as i32 {
+                let (a, b) = (at(x, 0), at(x + 1, 0));
+                assert!(b < a && b > 0.4 * a, "{w}x{h}: {a} then {b} at {x}");
+            }
+        }
     }
 
     #[test]

@@ -5,7 +5,7 @@
 use std::sync::Mutex;
 
 use cadcraft_arch3d::lens::{LensView, project_point_lens, ray_at_lens};
-use cadcraft_arch3d::light::scene_lights_with;
+use cadcraft_arch3d::light::{scene_lights_with, set_lights};
 use cadcraft_arch3d::pick::Bvh;
 use cadcraft_arch3d::view_filter::ViewFilter;
 use cadcraft_engine::doc::arch::{ExposureSetting, LightSet, Look};
@@ -20,7 +20,7 @@ use cadcraft_render3d::light::Light;
 use cadcraft_render3d::lights::DEFAULT_EXPOSURE;
 use cadcraft_render3d::look::lighting_for;
 use cadcraft_render3d::offscreen::Style;
-use cadcraft_render3d::offscreen::{Offscreen, RenderOptions, png_rgba};
+use cadcraft_render3d::offscreen::{Offscreen, RenderOptions, fit_size, png_rgba};
 use cadcraft_render3d::pathtrace::cache;
 use cadcraft_render3d::pathtrace::{CacheOutcome, ComputeGpu, Exposure, Furnace, PathOptions, irradiance, luminance, request_compute};
 use cadcraft_render3d::{FinalRender, Inks, Lighting, Scene3d, finish_raster};
@@ -209,7 +209,7 @@ fn ready<'a>(
         let mut scene = cadcraft_arch3d::build(&drawing.arch);
         if let Some(set_name) = light_set {
             if let Some(set) = drawing.arch.light_sets.iter().find(|s| s.name == set_name) {
-                scene.lights = scene_lights_with(&drawing.arch, &set.lights);
+                set_lights(&mut scene, scene_lights_with(&drawing.arch, &set.lights));
             }
         }
         state.scene = Some((key, ls_key, scene));
@@ -296,6 +296,14 @@ fn software_spp(p: &PathParams, on_cpu: bool) -> u32 {
 /// The samples per pixel of a still: `software_spp`, except a rung or an adaptive render keeps its own.
 fn still_spp(req: &RenderRequest, on_cpu: bool) -> u32 {
     if crate::photo::keeps_spp(&req.photo) { req.path.spp } else { software_spp(&req.path, on_cpu) }
+}
+
+/// The scene key of `revision` with the light set `set` (its name and contents).
+fn set_scene_key(revision: u64, set: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (revision, set).hash(&mut h);
+    h.finish()
 }
 
 /// The fixtures that can cast a shadow: every light but a strip (a strip counts as one drawn light
@@ -408,7 +416,9 @@ fn still(state: &mut State, req: &RenderRequest, style: Style) -> Result<Value, 
         }
         None => {
             let (k, s) = scene.as_mut().map(|(_, k, s)| (k.clone(), s)).ok_or("renderer unavailable")?;
-            (k, revision, s)
+            // A light set lights and darkens lenses, so its scene is another.
+            let key = if k.is_empty() { revision } else { set_scene_key(revision, &k) };
+            (k, key, s)
         }
     };
     // The effective look's backdrop replaces the cached scene's (no rebuild).
@@ -435,7 +445,7 @@ fn still(state: &mut State, req: &RenderRequest, style: Style) -> Result<Value, 
         }
         let Some((_, f)) = filtered.as_mut() else { return Err("renderer unavailable".into()) };
         cadcraft_arch3d::set_backdrop(&req.drawing.arch, f, look.backdrop.as_ref());
-        (&*f, filtered_scene_key(revision, hidden_key))
+        (&*f, filtered_scene_key(base_key, hidden_key))
     };
     let moon_dir = moon_dir_for(&req.drawing.arch, &look);
     let mut lighting = lighting_for(&look, sun_dir, req.budget).with_moon(moon_dir);
@@ -520,14 +530,17 @@ fn still(state: &mut State, req: &RenderRequest, style: Style) -> Result<Value, 
             }
         }
         let rgba = png_rgba(&png).map_err(gpu)?;
+        // Without compute shaders this is the normal picture, which has a size of its own.
+        let size = if final_mode == Some("path") { req.size } else { fit_size(off.device(), req.size) };
         // A strip counts once as a fixture and is never shadowed.
-        (rgba, req.size, scene.lights.len(), shadow_casting_lights(scene), Some(png))
+        (rgba, size, scene.lights.len(), shadow_casting_lights(scene), Some(png))
     } else if req.final_render {
         final_mode = Some("raster");
         let render = FinalRender::start(off, scene, key, &camera, &lighting, req.ground, req.size).in_style(style, inks);
+        let size = render.size();
         let png = finish_raster(off, render).map_err(gpu)?;
         let rgba = png_rgba(&png).map_err(gpu)?;
-        (rgba, req.size, scene.lights.len(), shadow_casting_lights(scene), Some(png))
+        (rgba, size, scene.lights.len(), shadow_casting_lights(scene), Some(png))
     } else {
         let frame = off.lit_frame(scene, key, [eye.x, eye.y, eye.z], &lighting, req.ground);
         let light = lighting.sun.unwrap_or(Light::DEFAULT);
@@ -582,6 +595,21 @@ fn still(state: &mut State, req: &RenderRequest, style: Style) -> Result<Value, 
         }
         map.extend(path_info);
         map.extend(exposure_info);
+        let mut warnings = Vec::new();
+        if size != req.size {
+            let (asked, made) = (format!("{} x {}", req.size.0, req.size.1), format!("{} x {}", size.0, size.1));
+            let note = format!("the normal picture is not made this large ({asked}): it is {made}. A photoreal one (final \"path\") can be larger");
+            warnings.push(note);
+        }
+        if final_mode == Some("path") {
+            let undone = map.get("denoiser").is_some_and(|d| d == "none");
+            warnings.extend(map.get("denoiseFallback").filter(|_| undone).and_then(Value::as_str).map(str::to_string));
+            // The normal picture draws the shadow of the sun light only.
+            warnings.extend(two_suns(&lighting, req.drawing.arch.site.as_ref()));
+        }
+        if !warnings.is_empty() {
+            map.insert("warnings".into(), json!(warnings));
+        }
         map.insert("photo".into(), crate::photo::photo_value(&req.photo, opts.bounces, lighting.sun_disc_deg));
         if let Some(p) = pfm_info {
             map.extend(p);
@@ -590,6 +618,24 @@ fn still(state: &mut State, req: &RenderRequest, style: Style) -> Result<Value, 
         }
     }
     Ok(reply)
+}
+
+/// What to say when the sky's picture has a sun of its own beside the sun light, which so gives two shadows.
+fn two_suns(lighting: &Lighting, site: Option<&cadcraft_engine::doc::arch::SiteLocation>) -> Option<String> {
+    let light = lighting.sun?;
+    let sun = cadcraft_render3d::picture_sun::find(lighting.environment.as_deref()?)?;
+    let toward = light.normalized().dir.map(f64::from);
+    let apart = toward.iter().zip(sun.dir).map(|(a, b)| a * f64::from(b)).sum::<f64>().clamp(-1.0, 1.0).acos().to_degrees();
+    // Compass degrees of a direction of the drawing: the site's turn is what it does to north.
+    let north = cadcraft_arch::site::true_to_drawing(site, [0.0, 1.0, 0.0]);
+    let [x, y, z] = sun.dir.map(f64::from);
+    let azimuth = (x * north[1] - y * north[0]).atan2(x * north[0] + y * north[1]).to_degrees().round().rem_euclid(360.0) + 0.0;
+    let place = format!("azimuth {azimuth:.0}, elevation {:.0}", z.clamp(-1.0, 1.0).asin().to_degrees());
+    let both = if apart < 3.0 { "the sun counts twice".to_string() } else { "everything has two shadows".to_string() };
+    Some(format!(
+        "the sky picture has a sun of its own ({place}) beside the sun light: {both}. \"sky\": {{\"pictureSun\": false}} takes it out of the \
+         picture, \"sun\": false leaves it alone in the scene"
+    ))
 }
 
 /// Write the path tracer's snapshots next to the request's file, when it has one; returns their rows.
@@ -921,6 +967,8 @@ mod tests {
         let g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         // Start from a fresh renderer so the shadow-map counts begin at zero.
         *STATE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        // The tests' drawings share their revisions.
+        ENV_CACHE.lock().unwrap_or_else(|e| e.into_inner()).clear();
         g
     }
 
@@ -974,6 +1022,72 @@ mod tests {
         req.style = "clay".into();
         let Some(v) = render(&req) else { return };
         assert_eq!(v["ok"], true, "{v}");
+    }
+
+    /// A sky picture with a sun beside the sun light is told of, with where that sun stands by the compass.
+    #[test]
+    fn a_second_sun_is_told_of() {
+        let mut env = cadcraft_render3d::Environment::uniform([4000.0; 3], 256, 128);
+        // Toward +y, 45 degrees up.
+        for i in (31..33).flat_map(|y| (191..193).map(move |x| y * 256 + x)) {
+            env.rgb[i] = [2.0e7; 3];
+        }
+        let with = |sun: Option<Light>, env: &cadcraft_render3d::Environment| Lighting {
+            sun,
+            environment: Some(std::sync::Arc::new(env.clone())),
+            ..Lighting::default()
+        };
+        let told = two_suns(&with(Some(Light::DEFAULT), &env), None).unwrap();
+        assert!(told.contains("azimuth 0, elevation 45") && told.contains("two shadows") && told.contains("pictureSun"), "{told}");
+        let turned = cadcraft_engine::doc::arch::SiteLocation { true_north: 90.0, ..Default::default() };
+        let told = two_suns(&with(Some(Light::DEFAULT), &env), Some(&turned)).unwrap();
+        assert!(told.contains("azimuth 90,"), "{told}");
+        let same = two_suns(&with(Some(Light::new([0.0, 1.0, 1.0], 0.2)), &env), None).unwrap();
+        assert!(same.contains("counts twice"), "{same}");
+        assert_eq!(two_suns(&with(None, &env), None), None);
+        assert!(cadcraft_render3d::picture_sun::take_out(&mut env));
+        assert_eq!(two_suns(&with(Some(Light::DEFAULT), &env), None), None);
+    }
+
+    /// The normal picture has the sun light's shadow only: it is told of no second one.
+    #[test]
+    fn two_shadows_are_told_of_where_there_are_two() {
+        let _g = reset();
+        let mut d = room();
+        let mut rgbe = [120u8, 130, 140, 129].repeat(64 * 32);
+        rgbe[(6 * 64 + 20) * 4..][..4].copy_from_slice(&[200, 200, 200, 143]);
+        let sky = cadcraft_engine::doc::arch::ImageRgbe { width: 64, height: 32, rgbe, ..Default::default() };
+        d.arch.hdr_images.insert("sky".into(), sky);
+        d.arch.backdrop = Some(cadcraft_engine::doc::arch::Backdrop::Hdri { image: "sky".into(), intensity: 1.0, rotation: 0.0, horizon: 0.0 });
+        d.touch_arch();
+        for (final_render, mode) in [(false, FinalMode::Raster), (true, FinalMode::Raster), (true, FinalMode::Path)] {
+            let mut req = request(&d, None, None, final_render);
+            req.final_mode = mode;
+            req.size = (32, 24);
+            req.path.spp = 1;
+            let Some(v) = render(&req) else { return };
+            let told = v["warnings"].to_string().contains("two shadows");
+            assert_eq!(told, v["finalMode"] == "path", "{v}");
+        }
+    }
+
+    /// A normal picture larger than the card's textures keeps its shape, and the reply says what it is.
+    #[test]
+    fn render_hook_says_when_a_picture_is_smaller_than_asked() {
+        let _g = reset();
+        let d = room();
+        for final_render in [false, true] {
+            let mut req = request(&d, None, None, final_render);
+            req.final_mode = FinalMode::Raster;
+            req.size = (8192, 512);
+            let Some(v) = render(&req) else { return };
+            let (w, h) = (v["size"][0].as_u64().unwrap(), v["size"][1].as_u64().unwrap());
+            assert!(w < 8192 && w == 16 * h, "{v}");
+            let told = v["warnings"][0].as_str().unwrap_or_default();
+            assert!(told.contains("8192 x 512") && told.contains(&format!("{w} x {h}")), "{v}");
+        }
+        let v = render(&request(&d, None, None, false)).unwrap();
+        assert!(v.get("warnings").is_none(), "{v}");
     }
 
     /// Every drawing style is a style of `render`, still and raster final alike, and none is the shaded

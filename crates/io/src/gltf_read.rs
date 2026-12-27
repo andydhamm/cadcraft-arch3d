@@ -2,7 +2,7 @@
 //! bottom-centred [`SymbolMesh`]. No extensions, no external or data URIs.
 
 use crate::image_read::read_image;
-use cadcraft_doc::arch::{ImageFile, ImageRgba, MAX_SYMBOL_TRIANGLES, PartImages, SymbolMesh, SymbolPart, fnv1a64_hex};
+use cadcraft_doc::arch::{ImageFile, ImageRgba, MAX_SYMBOL_TRIANGLES, PartGlass, PartImages, SymbolMesh, SymbolPart, fnv1a64_hex};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -214,6 +214,10 @@ struct Material {
     normal: Option<(usize, f32)>,
     surface: Option<usize>,
     occlusion: Option<usize>,
+    /// Emissive factor times strength, and its picture.
+    glow: [f32; 3],
+    glow_image: Option<usize>,
+    clear: Option<PartGlass>,
     /// `MASK`: texels under this alpha are holes.
     cutoff: Option<f32>,
     /// `BLEND`: the alpha is how much of the surface is seen.
@@ -233,6 +237,28 @@ struct Reader<'a> {
     tris: usize,
     verts: usize,
     visits: usize,
+}
+
+/// Number `key` of extension `name` of `mat`, when it is one.
+fn extension_number(mat: &Value, name: &str, key: &str) -> Option<f64> {
+    mat.get("extensions")?.get(name)?.get(key)?.as_f64().filter(|v| v.is_finite())
+}
+
+/// The emissive factor times `KHR_materials_emissive_strength`. One that is not three finite numbers is none:
+/// the file still opens.
+fn read_glow(mat: &Value, m: &mut Material) {
+    let Ok(Some(factor)) = num_array(mat, "emissiveFactor", 3) else { return };
+    let strength = extension_number(mat, "KHR_materials_emissive_strength", "emissiveStrength").unwrap_or(1.0);
+    let glow = [0, 1, 2].map(|c| (factor.get(c).copied().unwrap_or(0.0) * strength).clamp(0.0, 1e6) as f32);
+    m.glow = glow;
+}
+
+/// `KHR_materials_transmission`, with the index of refraction and the volume that go with it. Its pictures are left out.
+fn read_glass(mat: &Value) -> Option<PartGlass> {
+    let share = extension_number(mat, "KHR_materials_transmission", "transmissionFactor")?.clamp(0.0, 1.0) as f32;
+    let ior = extension_number(mat, "KHR_materials_ior", "ior").filter(|i| *i >= 1.0).unwrap_or(1.5) as f32;
+    let thickness = extension_number(mat, "KHR_materials_volume", "thicknessFactor").unwrap_or(0.0).max(0.0) as f32;
+    (share > 0.0).then_some(PartGlass { share, ior, thickness, ..Default::default() })
 }
 
 /// `image` with its alpha moved so that `cutoff` lies at half.
@@ -398,6 +424,15 @@ impl<'a> Reader<'a> {
             let scale = mat.get("normalTexture").and_then(|t| t.get("scale")).and_then(Value::as_f64).filter(|s| s.is_finite());
             m.normal = Some((i, scale.unwrap_or(1.0) as f32));
         }
+        read_glow(mat, &mut m);
+        if m.glow != [0.0; 3] {
+            m.glow_image = self.image_of(mat, "emissiveTexture").unwrap_or_default();
+            // Without its picture nobody knows where on the part the light is.
+            if m.glow_image.is_none() && mat.get("emissiveTexture").is_some() {
+                m.glow = [0.0; 3];
+            }
+        }
+        m.clear = read_glass(mat);
         let Some(pbr) = mat.get("pbrMetallicRoughness") else { return Ok(m) };
         if let Some(c) = num_array(pbr, "baseColorFactor", 4)? {
             m.base_color = [c[0] as f32, c[1] as f32, c[2] as f32, c[3] as f32];
@@ -477,6 +512,7 @@ impl<'a> Reader<'a> {
         }
         images.surface = mat.surface.and_then(|i| self.file(i, None));
         images.occlusion = mat.occlusion.and_then(|i| self.file(i, None));
+        images.glow = mat.glow_image.and_then(|i| self.file(i, None));
         images
     }
 
@@ -605,6 +641,8 @@ impl<'a> Reader<'a> {
         part.roughness = mat.roughness;
         part.texture = texture;
         part.images = images;
+        part.glow = if mat.glow_image.is_some() && images.glow.is_none() { [0.0; 3] } else { mat.glow };
+        part.clear = mat.clear;
         self.parts.push(part);
         Ok(())
     }
@@ -800,6 +838,36 @@ mod tests {
             }
         }
         (lo, hi)
+    }
+
+    #[test]
+    fn a_glowing_and_a_clear_material_keep_what_they_do() {
+        let mut b = Builder::default();
+        let positions: Vec<u8> = [0f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0].iter().flat_map(|v| v.to_le_bytes()).collect();
+        let pos = b.acc(&positions, 5126, 3, "VEC3", json!({}));
+        let materials = json!([
+            {"emissiveFactor": [1.0, 0.5, 0.25], "extensions": {"KHR_materials_emissive_strength": {"emissiveStrength": 4.0}}},
+            {"extensions": {"KHR_materials_transmission": {"transmissionFactor": 0.55}}},
+            {"extensions": {"KHR_materials_transmission": {"transmissionFactor": 1.0}, "KHR_materials_ior": {"ior": 1.33},
+                            "KHR_materials_volume": {"thicknessFactor": 0.02}}},
+            {"emissiveFactor": [1.0, 1.0, 1.0], "emissiveTexture": {"index": 0}},
+            {"emissiveFactor": "white"},
+        ]);
+        let prims: Vec<Value> = (0..5).map(|m| json!({"attributes": {"POSITION": pos}, "material": m})).collect();
+        let file = json!({
+            "asset": {"version": "2.0"}, "buffers": [{"byteLength": b.bin.len()}], "bufferViews": b.views, "accessors": b.accessors,
+            "materials": materials, "meshes": [{"primitives": prims}], "nodes": [{"mesh": 0}], "scenes": [{"nodes": [0]}],
+        });
+        let symbol = read_glb(&glb(&file, &b.bin)).unwrap();
+        let parts: Vec<_> = symbol.parts.iter().map(|p| (p.glow, p.clear)).collect();
+        assert_eq!(parts[0], ([4.0, 2.0, 1.0], None));
+        assert_eq!(parts[1], ([0.0; 3], Some(PartGlass { share: 0.55, ior: 1.5, ..Default::default() })));
+        assert_eq!(parts[2], ([0.0; 3], Some(PartGlass { share: 1.0, ior: 1.33, thickness: 0.02, ..Default::default() })));
+        assert_eq!(parts[3], ([0.0; 3], None), "a glow whose picture is missing");
+        assert_eq!(parts[4], ([0.0; 3], None));
+        // A part without either is written as it always was.
+        let plain = serde_json::to_string(&symbol.parts[4]).unwrap();
+        assert!(!plain.contains("glow") && !plain.contains("clear"), "{plain}");
     }
 
     #[test]
