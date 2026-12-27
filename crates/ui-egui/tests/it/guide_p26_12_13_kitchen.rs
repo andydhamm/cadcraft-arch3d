@@ -645,9 +645,9 @@ fn section_17_sees_deck_before_shot() {
     let section = read_section(SECTION_17);
     let steps: Vec<Value> = section.get("steps").and_then(Value::as_array).expect("section 17 steps missing").to_vec();
 
-    let see = see_index(&steps, "r0").expect("section 17 must see r0 (deck)");
+    let see = see_index(&steps, "r1").expect("section 17 must see r1 (deck)");
     let shot = shot_index_with_caption(&steps, "deck").expect("section 17 must have a shot with 'deck' in caption");
-    assert!(see < shot, "section 17 must see r0 before the deck shot");
+    assert!(see < shot, "section 17 must see r1 before the deck shot");
 }
 
 /// Section 17 must have a `see` step for the foundation before its shot.
@@ -765,10 +765,10 @@ fn section_17_deck_see_is_after_setup_shot() {
     // Find the first shot (setup)
     let first_shot = shot_index(&steps).expect("section 17 must have a shot");
     // Find the see step for r0
-    let see_r0 = see_index(&steps, "r0").expect("section 17 must see r0");
+    let see_r1 = see_index(&steps, "r1").expect("section 17 must see r1");
 
     // The see step for the deck should come after the initial setup shot
-    assert!(see_r0 > first_shot, "section 17: see r0 must come after the initial setup shot");
+    assert!(see_r1 > first_shot, "section 17: see r1 must come after the initial setup shot");
 }
 
 /// Section 17 must not have a `see` step for `fd0` before the first shot.
@@ -818,10 +818,10 @@ fn section_17_deck_shot_is_not_first() {
     let section = read_section(SECTION_17);
     let steps: Vec<Value> = section.get("steps").and_then(Value::as_array).expect("section 17 steps missing").to_vec();
 
-    let see = see_index(&steps, "r0").expect("section 17 must see r0 (deck)");
+    let see = see_index(&steps, "r1").expect("section 17 must see r1 (deck)");
     let shot = shot_index_with_caption(&steps, "deck").expect("section 17 must have a shot with 'deck' in caption");
 
-    assert!(see < shot, "section 17 must see r0 before the deck shot");
+    assert!(see < shot, "section 17 must see r1 before the deck shot");
     assert!(shot > 0, "section 17 deck shot must not be the first step");
 }
 
@@ -873,10 +873,10 @@ fn section_17_sees_deck_framing_before_shot() {
     let steps: Vec<Value> = section.get("steps").and_then(Value::as_array).expect("section 17 steps missing").to_vec();
 
     // The deck framing is part of the deck object r0.
-    let see = see_index(&steps, "r0").expect("section 17 must see r0 (deck)");
+    let see = see_index(&steps, "r1").expect("section 17 must see r1 (deck)");
     let shot = shot_index_with_caption(&steps, "deck-framed").expect("section 17 must have a shot with 'deck-framed' in caption");
 
-    assert!(see < shot, "section 17 must see r0 before the deck-framed shot");
+    assert!(see < shot, "section 17 must see r1 before the deck-framed shot");
     assert!(shot > 0, "section 17 deck-framed shot must not be the first step");
 }
 
