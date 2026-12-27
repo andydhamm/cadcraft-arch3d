@@ -231,7 +231,8 @@ are keywords.
 - **Foundation:** Enter builds it. [Stem/Slab/Depth]
 - **Deck:** click each corner, then click the first point again, press Enter or click [Close].
 - **Wall Framing:** click what to set, then each wall, Enter to end; Enter before the first click takes all walls.
-  [Bearing/Notbearing/Blocking/Twostudcorners/Ladder/Oneplate/House]. [House] takes back what a wall has of its own.
+  [Bearing/Notbearing/Balloon/Blocking/Twostudcorners/Ladder/Oneplate/House]. [Balloon] runs the studs up through the
+  floor into the wall over them. [House] takes back what a wall has of its own.
 - **Opening Framing:** click what to set, then each door or window, Enter to end; Enter before the first click takes
   all of them. [Threeplies/Flat/Onedge/Kings/Trimmers/House]
 - **Room Framing:** click the start and the end of a line in a room: the joists under its floor run that way. Or click

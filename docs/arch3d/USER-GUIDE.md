@@ -481,31 +481,36 @@ cargo run -q -p cadcraft-cli -- run --metric \
     12 ft, then three LVL 1-3/4x11-7/8, with a filler where the studs are deeper; in inside walls it is one flat stud.
     Openings with no room between them for the studs of both share what fits; with room for one stud or none, one header
     goes over both and the highest of them says how it is made.
-  - **Floors.** The top of a floor stays where it is drawn; its joists are under it, 16 inches (0.4064 m) between their
-    middles, with rims round the edge of the floor. They lie on the plates of the walls below, on a plate on the
-    stem wall, or on beams that reach up to them. They run the short way. Where they would run free more than
-    4.9 m, an inside wall below carries them: they are cut and lapped over it, with blocking between them. An opening in
-    that wall gets a header on edge. Holes for stairs and Open Below rooms get double joists at their sides and double
-    headers at their ends. `wall.framing` with `bearing` says that a wall carries
-    the joists or that it does not. A floor on a slab or on the ground has no joists. A floor with nothing under it is
-    framed all the same, and `notes` names it, as it names a wall that stands beside the wall below.
-  - **One wall** (`wall.framing {"ids":["w0"], ...}`): `studSize`, `studSpacing`, `topPlates` (1 to 3), `bearing` (whether
-    an inside wall carries something; the program finds it out when you do not say), `cornerLayout` (`three` or
-    `twoAndClips`), `junctionLayout` (`pair`, or `ladder` for short pieces between two studs), `blocking` at half
-    height, and `balloon` for studs that run up through the floor into the wall over it; the joists then hang on a board
-    along the studs. For a corner or a junction it is enough that one of the two walls asks.
+  - **Floors.** The top of a floor stays where it is drawn; its joists are under it, 16 inches (0.4064 m) between
+    their middles, with rims round the edge of the floor. They lie on the plates of the walls below, on a plate on the
+    stem wall, or on beams that reach up to them. They run the short way, or the long way where that keeps them
+    shorter between the walls. Where they would run free more than 4.9 m, an inside wall below carries them: they are
+    cut and lapped over it, with blocking between them. An opening in that wall gets a header on edge. Holes for
+    stairs and Open Below rooms get double joists at their sides and double headers at their ends. `wall.framing` with
+    `bearing` says that a wall carries the joists or that it does not. A floor on a slab or on the ground has no
+    joists. A floor with nothing under it is framed all the same, and `notes` names it, as it names a wall that stands
+    beside the wall below.
+  - **One wall** (`wall.framing {"ids":["w0"], ...}`): `studSize`, `studSpacing`, `topPlates` (1 to 3), `bearing`
+    (whether an inside wall carries something; not said, one does where joists would run free more than 4.9 m),
+    `cornerLayout` (`three` or `twoAndClips`), `junctionLayout` (`pair`, or `ladder` for short pieces between two
+    studs), `blocking` at half height, and `balloon` for studs that run up through the floor into the wall over it;
+    the joists then hang on a board along the studs. For a corner or a junction it is enough that one of the two walls
+    asks.
   - **The floor of one room** (`room.framing {"ids":["r0"], ...}`): `joistDirection` in degrees (0 runs along x),
-    `joistSize`, `joistSpacing`, and `blocking` in the middle of the joists. A room whose joists run another way than those round it has
-    double boards at its edge.
+    `joistSize`, `joistSpacing`, and `blocking` in the middle of the joists. A room whose joists run another way than
+    those round it has double boards at its edge.
   - **One opening** (`opening.framing {"ids":["o0"], ...}`): `headerSize`, `headerPlies`, `headerKind` (`onEdge` or
     `flat`), `headerSide` (`outside`, `inside` or `middle` of the studs), `kingStuds` and `trimmers` on each side.
-  - `ids` takes a list or `"all"`, and `null` goes back to the house's value. The three are tools too (**Wall Framing**,
-    **Opening Framing** and **Room Framing** in the Foundation and Deck group of the tool set: choose what to set, then
-    click walls, openings or rooms; for the direction of joists draw a line in the room), and the Properties of a wall, an
-    opening and a room show the same values while the house has a frame. What depends on the size of the opening stays empty there until you set it; the reply says what it is.
-  - The reply counts the pieces by kind (`members`). `arch.inspect {"framing":true, "members":true}` lists each one with
-    its size and length, and `floorFraming` says for each level how its joists run and how high they are. Walls of concrete or glass, cast, retaining, curved and very thin, low or short walls have no studs
-    and keep their finish; `notFramed` lists them with the reason. `notes` says where a size did not fit and what is there in its place.
+  - `ids` takes a list or `"all"`, and `null` goes back to the house's value. The three are tools too (**Wall
+    Framing**, **Opening Framing** and **Room Framing** in the Foundation and Deck group of the tool set: choose what
+    to set, then click walls, openings or rooms; for the direction of joists draw a line in the room), and the
+    Properties of a wall, an opening and a room show the same values while the house has a frame. What depends on the
+    size of the opening stays empty there until you set it; the reply says what it is.
+  - The reply counts the pieces by kind (`members`). `arch.inspect {"framing":true, "members":true}` lists each one
+    with its size and length, and `floorFraming` says for each level how its joists run and how high they are. Walls
+    of concrete or glass, cast, retaining, curved and very thin, low or short walls have no studs and keep their
+    finish; `notFramed` lists them with the reason. `notes` says where a size did not fit and what is there in its
+    place.
   - The frame is a drawing aid. Its sizes are common starting points and are not calculated: a builder, an engineer or
     the local code has to confirm them. Plans keep showing the walls.
 - **Cast concrete** (`wall.cast`: `smooth`, `boards`): the faces show the panels of the form (`panelWidth`,
