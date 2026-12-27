@@ -68,8 +68,8 @@ var<private> sunk: f32 = 0.0;
 // The space `q` is in as the camera sees it, or -1: under its ceiling and inside its outline or in the walls just
 // around it. What lies a little above the ceiling, no more than ABOVE_CEILING and `over`, is in the space where the
 // line of sight comes up through it, and outdoors where the camera looks down on it. From there what lies less
-// than `over` below is outdoors too, as `sunk` tells.
-fn room_at(q: vec3<f32>, over: f32) -> i32 {
+// than `under` below is outdoors too, as `sunk` tells.
+fn room_at(q: vec3<f32>, over: f32, under: f32) -> i32 {
     let count = min(u32(rm.head.x), 128u);
     let eye = p.camera_pos;
     sunk = 0.0;
@@ -104,7 +104,7 @@ fn room_at(q: vec3<f32>, over: f32) -> i32 {
                 inside = !inside;
             }
         }
-        if (inside && from_above && high > -over) {
+        if (inside && from_above && high > -under) {
             sunk = max(sunk, -high);
         } else if (inside) {
             return i32(i);
@@ -114,7 +114,7 @@ fn room_at(q: vec3<f32>, over: f32) -> i32 {
 }
 
 fn indoors(q: vec3<f32>) -> bool {
-    return room_at(q, 0.0) >= 0;
+    return room_at(q, 0.0, 0.0) >= 0;
 }
 
 // What the environment gives a room: its share of the light on a level face outside, almost without the
@@ -518,8 +518,8 @@ fn fs(v: VOut) -> @location(0) vec4<f32> {
     if (p.style != 3u) {
         // Fills are drawn a little farther off than they are, the ceiling at a slant most: of a wall that goes on
         // behind it a line of a pixel or two shows. It is on the camera's side of the ceiling.
-        let over = select(0.0, min(3.0 * (abs(across.z) + abs(along.z)), 0.05), abs(face.z) < 0.5);
-        room = room_at(v.wpos + face * select(OFF_THE_FACE, 0.3, glass_on()), over);
+        let line = select(0.0, 3.0 * (abs(across.z) + abs(along.z)), abs(face.z) < 0.5);
+        room = room_at(v.wpos + face * select(OFF_THE_FACE, 0.3, glass_on()), min(line, 0.05), min(line, 0.3));
     }
     let inside = room >= 0;
     if (fr.sun.y > 0.5 && fr.sun.z > 0.5 && any(direct > vec3<f32>(0.0))) {
