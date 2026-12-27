@@ -211,6 +211,14 @@ mod tests {
         assert_eq!(kind_of("sym:missing:0"), "furnishing");
         assert_eq!(kind_of("paint:furnishing/f2/0"), "furnishing");
         assert_eq!(kind_of("something"), "other");
+        // The pieces beside a skylight are the roof's, the ones beside a door the wall's.
+        for (material, kind, name) in [
+            ("frame-trimmer", "wallframe", "wall-w2-frame-trimmer"),
+            ("frame-joist", "floorframe", "floor-r2-frame-joist"),
+            ("frame-roof-trimmer:finish:wood", "roofframe", "roof-r2-frame-trimmer"),
+        ] {
+            assert_eq!((kind_of(material), crate::glb::board_name(material, ArchId(2)).as_deref()), (kind, Some(name)));
+        }
     }
 
     #[test]

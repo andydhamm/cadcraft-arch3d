@@ -277,6 +277,7 @@ mod tests {
         for (name, want) in [("frame-stud", Wall), ("frame-header", Wall), ("frame-joist", Room), ("frame-rafter", Roof), ("frame-ridge", Roof)] {
             assert_eq!(kind(name), Some(want), "{name}");
         }
+        assert_eq!(crate::object_key(&Mesh::new("frame-roof-trimmer", ArchId(0))).kind, Roof, "beside a skylight");
         let finish = |m: &&Mesh| ["wall", "floor", "roof", "wainscot", "ceiling"].iter().any(|p| m.material.starts_with(p));
         assert_eq!(scene.meshes.iter().find(finish).map(|m| m.material.as_str()), None);
         assert!(scene.meshes.iter().any(|m| m.material.starts_with("door-")), "the door stays");
