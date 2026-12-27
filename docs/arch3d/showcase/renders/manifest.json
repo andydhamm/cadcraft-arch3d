@@ -111,6 +111,26 @@
       "view": "overview"
     },
     {
+      "file": "style-line-drawing.png",
+      "kind": "style",
+      "view": "line-drawing"
+    },
+    {
+      "file": "style-vector.png",
+      "kind": "style",
+      "view": "vector"
+    },
+    {
+      "file": "style-watercolor.png",
+      "kind": "style",
+      "view": "watercolor"
+    },
+    {
+      "file": "style-duotone.png",
+      "kind": "style",
+      "view": "duotone"
+    },
+    {
       "file": "photoreal-kitchen.png",
       "kind": "photoreal",
       "view": "Kitchen-photo"
@@ -246,20 +266,16 @@
       "view": "A-501"
     }
   ],
-  "exports": {
-    "glb": "showcase.glb",
-    "ifc": "showcase.ifc",
-    "obj": "showcase.obj"
-  },
+  "exports": {},
   "contactSheet": "contact-sheet.png",
   "technicalSkipped": false,
-  "scriptSha256": "a3429305bf0fea5bcf56700a638ceafd44165394fb10b252c6ec19357556da0f",
+  "scriptSha256": "f6e27d51d1db7171fff0a2b59b6bc1d93751084c786dd4657778ab6beedc5519",
   "setScripts": {
     "phase-20-showcase.json": "16ec1544e4d45ae7ea80a22c71ed80d1fa0bf28d5f4caec2e103be6037789a79",
-    "phase-21-showcase.json": "f2b32dec3e48be2cddaebfd42bab54a6998678115358556c482644225ec8aa34"
+    "phase-21-showcase.json": "ad39596bfb2ebeb81d15f16213069ddf9c624318c4db58d3adbb814a3a4134bb"
   },
   "drawingSet": "drawing-set.pdf",
-  "photoScript": "4778fd027654120e314d54f3b0319d3a2f4ed4f711a2aa4273141795530eea92",
+  "photoScript": "97d04eac2028468070e798ccc57e129b9d4d3875d90b63dc1165e37b0f800deb",
   "ladders": [
     "ladder-kitchen",
     "ladder-living",

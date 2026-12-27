@@ -1560,7 +1560,8 @@ fn the_deck_posts_reach_the_drawn_ground() {
     // The highest point of the drawn ground above or below (x, y).
     let ground = |x: f64, y: f64| {
         let mut best: Option<f64> = None;
-        for mesh in scene.meshes.iter().filter(|m| m.material.starts_with("terrain") || m.material.starts_with("path-")) {
+        let is_ground = |m: &str| ["terrain", "paint:terrain/", "path-"].iter().any(|p| m.starts_with(p));
+        for mesh in scene.meshes.iter().filter(|m| is_ground(&m.material)) {
             for tri in mesh.indices.chunks_exact(3) {
                 let [a, b, c] = [0, 1, 2].map(|i| mesh.positions[tri[i] as usize].map(f64::from));
                 let det = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
