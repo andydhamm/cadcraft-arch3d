@@ -144,6 +144,7 @@ pub(super) fn ensure_vp_content(app: &mut CadApp, xf_paper: &Xf, ctx: &egui::Con
             view_height: st.paper_view().height,
             plot_style_table: None,
             view: Some(area),
+            paper_mm: 0.0,
             skip_viewport: None,
             transparency,
             on_screen: true,

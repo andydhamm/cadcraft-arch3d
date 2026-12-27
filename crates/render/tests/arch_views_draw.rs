@@ -3,10 +3,10 @@
 //! proxy handle and following layer state.
 
 use cadcraft_color::{Color, Rgb};
-use cadcraft_doc::Drawing;
-use cadcraft_doc::arch::{ArchId, ArchKind, ArchView, ViewDim, ViewGeometry, ViewLine, ViewRing, view_handle};
+use cadcraft_doc::arch::{ArchId, ArchKind, ArchView, ViewDim, ViewGeometry, ViewLine, ViewPatternLine, ViewRing, view_handle};
+use cadcraft_doc::{Common, Drawing, EntityKind, Space, Viewport};
 use cadcraft_geom::Vec2;
-use cadcraft_render::{DPrim, DisplayList, Kind, Options, build_arch};
+use cadcraft_render::{DPrim, DisplayList, Kind, Options, build_arch, build_plot};
 
 /// A drawing with one view inserted at (10, 20): two lines, one 1 m square ring, one width dim.
 fn drawing(generated: bool) -> (Drawing, ArchId) {
@@ -499,4 +499,120 @@ fn a_frozen_sect_mcut_layer_hides_only_the_fill() {
         list.prims.iter().any(|p| p.handle == h && p.kind == Kind::Polyline && p.color == color_of(&d, "A-ANNO-DIMS") && p.len == 2),
         "dimension prims must still draw"
     );
+}
+
+// ---------- fills and patterns on paper ----------
+
+/// A sheet 400 mm wide with one viewport in the middle that shows `d` at 1:`n`.
+fn on_sheet(mut d: Drawing, n: f64) -> Drawing {
+    let (centre, mm) = (d.arch.views[0].bounds().map(|b| Vec2::new((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0)).unwrap(), 1000.0 / n);
+    let vp = Viewport {
+        center: Vec2::new(200.0, 150.0).to3(0.0),
+        width: 380.0,
+        height: 280.0,
+        view_center: centre,
+        view_height: 280.0 / mm,
+        id: 2,
+        on: true,
+        ..Default::default()
+    };
+    d.add(&Space::Paper("Layout1".into()), Common::default(), EntityKind::Viewport(vp)).unwrap();
+    d
+}
+
+fn plotted(d: Drawing, n: f64) -> DisplayList {
+    build_plot(&on_sheet(d, n), &Space::Paper("Layout1".into()), &Options::default())
+}
+
+/// The strokes of colour `ink` in `list`, but for the outlines, which are closed.
+fn strokes(list: &DisplayList, ink: Rgb) -> Vec<&[Vec2]> {
+    let open = |p: &&[Vec2]| p.first().zip(p.last()).is_some_and(|(a, b)| a.dist(*b) > 1e-9);
+    list.prims.iter().filter(|p| p.kind == Kind::Polyline && p.color == ink).map(|p| polyline_pts(list, p)).filter(open).collect()
+}
+
+fn cut(material: &str) -> (Drawing, ArchId) {
+    let ring = ViewRing { material: material.into(), points: vec![[0.0, 0.0], [12.0, 0.0], [12.0, 3.0], [0.0, 3.0]], ..ViewRing::default() };
+    drawing_with(ViewGeometry { extent: [0.0, 0.0, 12.0, 3.0], rings: vec![ring], ..ViewGeometry::default() })
+}
+
+/// The ground of a section is as large as the rest of the drawing: it is hatched, in squares of one size on every
+/// sheet, and not filled as a wall is.
+#[test]
+fn the_ground_of_a_section_is_hatched_on_every_sheet() {
+    for material in ["terrain", "paint:terrain/t0"] {
+        let mut runs = Vec::new();
+        for n in [50.0, 100.0, 200.0] {
+            let (d, _) = cut(material);
+            let ink = color_of(&d, "A-SECT-MCUT");
+            let list = plotted(d, n);
+            assert!(list.prims.iter().all(|p| p.kind != Kind::Tris), "{material} at 1:{n} is no solid");
+            let lines = strokes(&list, ink);
+            let length: f64 = lines.iter().map(|l| l.windows(2).map(|w| w[0].dist(w[1])).sum::<f64>()).sum();
+            let area = 12.0 * 3.0 * 1e6 / (n * n);
+            // Three strokes across half of each square, in both directions: a millimetre of line for each two of area.
+            assert!((0.2..0.7).contains(&(length / area)), "{material} at 1:{n}: {length} mm of lines on {area} mm²");
+            runs.push(lines.len());
+        }
+        assert!(runs[0] > 2 * runs[1] && runs[1] > 2 * runs[2], "the squares keep their size on paper: {runs:?}");
+    }
+    let (d, _) = cut("wall");
+    assert!(plotted(d, 100.0).prims.iter().any(|p| p.kind == Kind::Tris), "a wall is solid");
+}
+
+/// A plant or a chair that the section goes through is drawn by its outline.
+#[test]
+fn plants_and_furniture_are_not_filled_where_they_are_cut() {
+    for material in ["plant-crown", "sym:1a397490b8c5da12:0"] {
+        let (d, id) = cut(material);
+        let list = build(&d, false);
+        let own: Vec<_> = list.prims.iter().filter(|p| p.handle == view_handle(id)).collect();
+        assert!(own.len() == 1 && own[0].kind == Kind::Polyline && own[0].len == 5, "{material}: {own:?}");
+    }
+}
+
+/// The courses of a roof: 0.05 m apart on the sheet, each second one in a set of 0.1 m and so on.
+fn courses() -> Drawing {
+    let course = |k: u32| ViewPatternLine {
+        a: [0.0, 0.05 * f64::from(k)],
+        b: [12.0, 0.05 * f64::from(k)],
+        spacing: 0.05 * f64::from(1u32 << k.trailing_zeros().min(20)),
+        ..Default::default()
+    };
+    let (mut d, _) = drawing_with(ViewGeometry { extent: [0.0, 0.0, 12.0, 4.0], patterns: (1..80).map(course).collect(), ..Default::default() });
+    d.ensure_layer("A-ELEV-PATT");
+    d.layer_mut("A-ELEV-PATT").unwrap().color = Color::Index(6);
+    d
+}
+
+fn gaps(list: &DisplayList) -> Vec<f64> {
+    let mut at: Vec<f64> = strokes(list, cadcraft_color::aci_rgb(6)).iter().map(|l| l[0].y).collect();
+    at.sort_by(f64::total_cmp);
+    at.windows(2).map(|w| w[1] - w[0]).collect()
+}
+
+/// Lines of a pattern that would run together on the sheet thin out evenly.
+#[test]
+fn the_courses_of_a_roof_do_not_print_black() {
+    for (n, apart) in [(20.0, 2.5), (50.0, 2.0), (100.0, 2.0), (125.0, 1.6), (200.0, 2.0)] {
+        let gaps = gaps(&plotted(courses(), n));
+        assert!(gaps.len() >= 4, "1:{n}: {} lines", gaps.len() + 1);
+        assert!(gaps.iter().all(|g| (g - apart).abs() < 1e-6), "1:{n}: lines {gaps:?} mm apart");
+    }
+}
+
+/// On the screen, a layout and the model thin out with the zoom, and a picture of the model with its size.
+#[test]
+fn patterns_thin_out_with_the_zoom() {
+    let d = on_sheet(courses(), 50.0);
+    let sheet = |px: f64| gaps(&cadcraft_render::build(&d, &Space::Paper("Layout1".into()), &Options { min_dash: 2.0 * px, ..Default::default() }));
+    let model = |opts: Options| gaps(&cadcraft_render::build(&d, &Space::Model, &opts));
+    for px in [0.05, 0.5, 2.0] {
+        assert!(sheet(px).iter().all(|g| *g >= 1.4 && *g >= 5.0 * px - 1e-9), "{px} mm a pixel: {:?}", sheet(px));
+        let metres = px / 20.0;
+        let seen = model(Options { min_dash: 2.0 * metres, ..Default::default() });
+        assert!(seen.iter().all(|g| *g >= 5.0 * metres - 1e-9), "{metres} m a pixel: {seen:?}");
+        let picture = model(Options { paper_mm: cadcraft_render::PIXEL_MM / metres, ..Default::default() });
+        assert_eq!(picture, seen);
+    }
+    assert!(model(Options { min_dash: 0.002, ..Default::default() }).len() > 70, "close by, every course is drawn");
 }

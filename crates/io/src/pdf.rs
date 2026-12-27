@@ -696,6 +696,7 @@ fn sheet(d: &Drawing, space: &Space, o: &PdfOptions, links_to: &[(Handle, String
         view: None,
         on_screen: false,
         skip_viewport: None,
+        paper_mm: 0.0,
         cancel: None,
         clip_frames: false,
         view_twist: 0.0,
@@ -719,7 +720,8 @@ fn sheet(d: &Drawing, space: &Space, o: &PdfOptions, links_to: &[(Handle, String
     let tolerance = if tol.is_finite() && tol > 0.0 { tol } else { ropts.tolerance };
     // Relative point sizes follow the plotted window (else the extents).
     let view_height = window.map(|w| w.height()).unwrap_or(0.0);
-    let list = cadcraft_render::build_plot(d, space, &cadcraft_render::Options { tolerance, view_height, ..ropts });
+    let paper_mm = est * unit_mm;
+    let list = cadcraft_render::build_plot(d, space, &cadcraft_render::Options { tolerance, view_height, paper_mm, ..ropts });
     let b = window_bounds.unwrap_or(list.bounds);
     let s = plot_scale(&b, &sheet, fit, o.scale);
     // A layout plotted over a window is placed like model space: the window on the printable area.

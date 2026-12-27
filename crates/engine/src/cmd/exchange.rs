@@ -735,6 +735,8 @@ fn run_preview(s: &mut Session, p: &Value) -> Result<Value> {
     let mut ropts = cadcraft_render::Options {
         tolerance: if tol.is_finite() && tol > 0.0 { tol } else { 0.01 },
         min_dash: 0.0,
+        // The preview may have fewer pixels than the paper has lines.
+        paper_mm: est * sheet.unit_mm.min(px_per_paper_unit * cadcraft_render::PIXEL_MM),
         text: true,
         fill: true,
         lineweights,

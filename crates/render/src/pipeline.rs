@@ -49,6 +49,10 @@ pub struct Options {
     /// A layout viewport whose model-space contents are left out (its border is still drawn):
     /// the canvas draws the active viewport's contents itself, see [`viewport_content`].
     pub skip_viewport: Option<Handle>,
+    /// Millimetres of paper, or of the picture at 0.28 mm a pixel, for each world unit of a model space that is
+    /// plotted or exported: patterns of elevations and sections are drawn for it. 0 = not known. A layout's viewports
+    /// have scales of their own.
+    pub paper_mm: f64,
     /// Set from another thread to stop the build early (the canvas cancels a background
     /// rebuild the view no longer needs). A cancelled build returns a partial list, which the
     /// caller must discard; see [`Options::cancelled`].
@@ -85,6 +89,7 @@ impl Default for Options {
             plot_style_table: None,
             view: None,
             skip_viewport: None,
+            paper_mm: 0.0,
             transparency: false,
             on_screen: false,
             cancel: None,

@@ -1,12 +1,91 @@
 use cadcraft_color::Color;
 use cadcraft_doc::Drawing;
-use cadcraft_doc::arch::{LAYER_ELEV_PATTERN, LAYER_ELEV_SWING, NoteKind, ViewNote, view_handle};
+use cadcraft_doc::arch::{LAYER_ELEV_PATTERN, LAYER_ELEV_SWING, NoteKind, ViewRing};
 use cadcraft_fonts::{TextFont, TextParams, place};
 use cadcraft_geom::Vec2;
 
-use crate::{DisplayList, arch::arch_layer_skipped, arch::layer_transparency, arch::push_dim, arch::push_polyline_with_transparency};
+use crate::arch::{Scale, arch_layer_skipped, layer_transparency, push_dim, push_polyline_with_transparency, push_tris};
+use crate::{DisplayList, Ink};
 
 const MAX_VIEW_ITEMS: usize = 100_000;
+
+/// The least distance at which the lines of a pattern are drawn, millimetres as they are seen: closer, they run
+/// together to a black surface.
+const LEAST_SPACING_MM: f64 = 1.4;
+/// Size of the squares the ground is hatched with, millimetres on paper.
+const GROUND_SQUARE_MM: f64 = 6.0;
+
+/// What a cut through something looks like inside its outline.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum CutFill {
+    /// The building itself.
+    Solid,
+    /// The ground: hatched, for it is as large as all the rest.
+    Ground,
+    /// Plants and furniture, which are no part of the building.
+    Nothing,
+}
+
+fn cut_fill(material: &str) -> CutFill {
+    let m = material.to_ascii_lowercase();
+    let m = m.strip_prefix("paint:").unwrap_or(&m);
+    if ["terrain", "ground"].iter().any(|g| m.starts_with(g)) {
+        CutFill::Ground
+    } else if ["plant", "sym:", "furnishing"].iter().any(|g| m.starts_with(g)) {
+        CutFill::Nothing
+    } else {
+        CutFill::Solid
+    }
+}
+
+/// Fill the cut `ring`, whose corners are `pts` in the model, where a metre is `paper` millimetres on paper and is
+/// seen as `seen` millimetres.
+pub(crate) fn push_cut_fill(
+    list: &mut DisplayList,
+    handle: cadcraft_doc::Handle,
+    ink: &Ink,
+    (ring, pts): (&ViewRing, &[Vec2]),
+    transparency: u8,
+    (paper, seen): (f64, f64),
+) {
+    match cut_fill(&ring.material) {
+        CutFill::Solid => push_tris(list, handle, ink, &crate::triangulate_evenodd(&[pts.to_vec()]), transparency),
+        CutFill::Ground => {
+            for run in ground_lines(pts, GROUND_SQUARE_MM / paper, LEAST_SPACING_MM / seen) {
+                push_polyline_with_transparency(list, handle, ink, &run, transparency);
+            }
+        }
+        CutFill::Nothing => {}
+    }
+}
+
+/// The strokes of the pattern EARTH in squares of `square` metres inside `ring`; none where they would lie closer than
+/// `least`.
+fn ground_lines(ring: &[Vec2], square: f64, least: f64) -> Vec<Vec<Vec2>> {
+    let Some(pattern) = cadcraft_doc::library::pattern("EARTH") else { return Vec::new() };
+    let size = |v: f64| v.is_finite() && v > 0.0;
+    let own = pattern.lines.iter().map(|l| l.delta.1.abs()).fold(0.0, f64::max);
+    // Three strokes lie side by side in each square.
+    if !size(square) || !size(own) || square / 3.0 < least {
+        return Vec::new();
+    }
+    let hatch = cadcraft_doc::Hatch {
+        pattern: pattern.name.into(),
+        solid: false,
+        loops: Vec::new(),
+        scale: square / own,
+        angle: 0.0,
+        associative: false,
+        style: 0,
+        elevation: 0.0,
+        gradient: None,
+        origin: Vec2::ZERO,
+        background: None,
+        pattern_lines: pattern.lines,
+        pixel_size: None,
+    };
+    crate::hatch::pattern_lines_until(&Drawing::default(), &hatch, &[ring.to_vec()], 0.0, None, None).runs
+}
 
 fn placed_point(view: &cadcraft_doc::arch::ArchView, p: [f64; 2]) -> Option<Vec2> {
     let q = if view.generated.is_none() { [view.insert[0] + p[0], view.insert[1] + p[1]] } else { view.placed(p) };
@@ -41,7 +120,7 @@ fn draw_marker(list: &mut DisplayList, handle: cadcraft_doc::Handle, ink: &crate
     }
 }
 
-pub(crate) fn push_view_extras(d: &Drawing, view: &cadcraft_doc::arch::ArchView, list: &mut DisplayList, plotting: bool) {
+pub(crate) fn push_view_extras(d: &Drawing, view: &cadcraft_doc::arch::ArchView, list: &mut DisplayList, plotting: bool, scale: Scale) {
     let handle = cadcraft_doc::arch::view_handle(view.id);
     let layer_ink = |name: &str| {
         let c = d.layer(name).map(|l| l.color).unwrap_or(Color::Index(7));
@@ -52,7 +131,9 @@ pub(crate) fn push_view_extras(d: &Drawing, view: &cadcraft_doc::arch::ArchView,
         if !arch_layer_skipped(d, cadcraft_doc::arch::LAYER_ELEV_PATTERN, plotting) {
             let ink = layer_ink(cadcraft_doc::arch::LAYER_ELEV_PATTERN);
             let transparency = layer_transparency(d, cadcraft_doc::arch::LAYER_ELEV_PATTERN);
-            for line in g.patterns.iter().take(MAX_VIEW_ITEMS) {
+            let least = LEAST_SPACING_MM / scale.for_view(view).1;
+            let apart = |l: &&cadcraft_doc::arch::ViewPatternLine| l.spacing <= 0.0 || l.spacing >= least;
+            for line in g.patterns.iter().filter(apart).take(MAX_VIEW_ITEMS) {
                 let (Some(a), Some(b)) = (placed_point(view, line.a), placed_point(view, line.b)) else { continue };
                 push_polyline_with_transparency(list, handle, &ink, &[a, b], transparency);
             }

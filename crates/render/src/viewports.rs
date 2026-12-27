@@ -224,7 +224,7 @@ fn contents(b: &mut Builder, d: &Drawing, (handle, vp): (Handle, &cadcraft_doc::
             entity(&mut sub, &c, me);
         }
     }
-    append_arch_through(&mut sub.list, d, vp, &xf, b.opts, b.plotting);
+    append_arch_through(&mut sub.list, d, vp, &xf, crate::arch::Scale::of_viewport(b.opts, b.plotting, s * unit_mm, s), b.plotting);
     // Plotted text glyphs move to the layout's list; their outlines carry the glyph's index there
     // in their handle's high half until clipped (see `take_viewport_layers`).
     for t in std::mem::take(&mut sub.list.texts) {
@@ -274,11 +274,7 @@ fn seen(cull: &Cull, me: &Entity, win: &Bounds2) -> bool {
 /// Arch linework seen through `vp`: the arch display list, built with the viewport's own layer
 /// state (layers frozen in it are skipped, its layer colours applied), moved to paper by `xf`
 /// and appended to `list`. Clipping and pens follow, as for model entities.
-fn append_arch_through(list: &mut DisplayList, d: &Drawing, vp: &cadcraft_doc::Viewport, xf: &Mat3, opts: &Options, plotting: bool) {
-    let a = &d.arch;
-    if a.walls.is_empty() && a.rooms.is_empty() && a.roofs.is_empty() && a.stairs.is_empty() && a.railings.is_empty() && a.openings.is_empty() {
-        return;
-    }
+fn append_arch_through(list: &mut DisplayList, d: &Drawing, vp: &cadcraft_doc::Viewport, xf: &Mat3, scale: crate::arch::Scale, plotting: bool) {
     // Arch primitives carry no layer, so the viewport's layer overrides go on a copy of the
     // drawing (entity stores are copy-on-write, so the copy is cheap).
     let local;
@@ -301,7 +297,7 @@ fn append_arch_through(list: &mut DisplayList, d: &Drawing, vp: &cadcraft_doc::V
         local = c;
         &local
     };
-    let src = crate::arch::build_arch(dv, opts, plotting);
+    let src = crate::arch::build_arch_with(dv, plotting, &crate::arch_plan::plan_annotation(dv), scale);
     let (verts, tris) = (list.verts.len() as u32, list.tris.len() as u32);
     // Plots carry each viewport primitive's layer index in its handle's low half (see
     // `take_viewport_layers`), for PDF layers.

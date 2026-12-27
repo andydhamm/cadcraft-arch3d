@@ -279,7 +279,7 @@ mod tests {
         ann.push_line(PlanLine::new("A-WALL", PlanLineKind::Reference, Vec2::ZERO, Vec2::new(4.0, 0.0), ref_handle));
         let refs: Vec<Handle> = ann.lines.iter().filter(|l| l.kind == PlanLineKind::Reference).map(|l| l.handle).collect();
         assert!(!refs.is_empty());
-        let out = crate::arch::build_arch_with(&d, false, &ann);
+        let out = crate::arch::build_arch_with(&d, false, &ann, crate::arch::Scale::default());
         let last_ref = out.prims.iter().rposition(|p| refs.contains(&p.handle));
         let first_wall = out.prims.iter().position(|p| p.handle == crate::arch_handle(up));
         let (Some(r), Some(w)) = (last_ref, first_wall) else { panic!("missing prims") };

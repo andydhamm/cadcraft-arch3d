@@ -147,7 +147,9 @@ fn png(d: &Drawing, space: &Space, opts: &Value) -> Result<(Vec<u8>, usize, Opti
     // Chord tolerance: a fifth of a pixel.
     let tolerance = (0.2 / (k * est)).max(1e-9);
     let transparency = o.plot_transparency.unwrap_or(page.plot_transparency);
-    let mut ropts = cadcraft_render::Options { tolerance, lineweights, plot_style_table: table, transparency, ..cadcraft_render::Options::default() };
+    let paper_mm = est * sheet.unit_mm;
+    let mut ropts =
+        cadcraft_render::Options { tolerance, lineweights, plot_style_table: table, transparency, paper_mm, ..cadcraft_render::Options::default() };
     if let Some((t, c)) = twist {
         ropts.view_twist = t;
         ropts.view_center = c;
@@ -238,7 +240,9 @@ fn svg(d: &Drawing, space: &Space, opts: &Value, background: crate::svg::SvgBack
     let tolerance = (0.05 / (sheet.unit_mm * est)).max(1e-9);
     let tolerance = if tolerance.is_finite() { tolerance } else { cadcraft_render::Options::default().tolerance };
     let transparency = o.plot_transparency.unwrap_or(page.plot_transparency);
-    let mut ropts = cadcraft_render::Options { tolerance, lineweights, plot_style_table: table, transparency, ..cadcraft_render::Options::default() };
+    let paper_mm = est * sheet.unit_mm;
+    let mut ropts =
+        cadcraft_render::Options { tolerance, lineweights, plot_style_table: table, transparency, paper_mm, ..cadcraft_render::Options::default() };
     if let Some((t, c)) = twist {
         ropts.view_twist = t;
         ropts.view_center = c;
