@@ -108,7 +108,7 @@
     {"run": "arch.inspect", "params": {"sheets": true}},
     {"expect": {"at": "/reply/sheets/0/views", "len": 1}},
     {"label": "A-101", "say": "Click the **A-101** tab at the bottom to open the sheet."},
-    {"scroll": [378, 212], "lines": 14, "say": "Scroll over the drawing in the corner of the sheet to zoom in on it."},
+    {"scroll": [378, 216], "lines": 4, "say": "Scroll over the drawing in the corner of the sheet to zoom in on it."},
     {"inspect": true},
     {"expect": {"at": "/reply/layout/views", "contains": "v0"}},
     {"shot": "wall-drawing", "caption": "The studs of the front wall: the header in the window, the place of each stud under it, and the sizes in words."}
