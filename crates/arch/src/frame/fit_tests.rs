@@ -147,7 +147,9 @@ fn both_ends_of_the_plates_stand_on_something_where_the_top_steps() {
             let there = ends.iter().filter(|(u, _)| (if left { u.1 } else { u.0 } - step).abs() < 1e-6);
             there.map(|(_, z)| *z).fold(0.0, f64::max)
         };
-        let (left, right) = if k == 0 { (2.7, 3.0) } else { (3.0, 2.7) };
+        // The lower part ends at the joists of the floor over it.
+        let joists = HouseFrame::make(&m, None).joists(1).expect("joists").z.0;
+        let (left, right) = if k == 0 { (joists, 3.0) } else { (3.0, joists) };
         assert!((high(true) - (left - 0.076)).abs() < 1e-6 && (high(false) - (right - 0.076)).abs() < 1e-6, "w{k}: {} {}", high(true), high(false));
     }
 }
