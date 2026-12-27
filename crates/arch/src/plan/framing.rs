@@ -29,7 +29,7 @@ const TOUCHING: f64 = 0.1;
 const WIDEST_BAY: f64 = 1.3;
 /// The least number of joists that get a label of their own.
 const FIELD: usize = 3;
-/// The length of the head of an arrow, and the shortest arrow (m).
+/// The length of the head of an arrow, and the shortest arrow; one that a text stands in has half of it on each side (m).
 const HEAD: f64 = 0.14;
 const LEAST_ARROW: f64 = 0.8;
 /// From here on a label is tied to what it is about by a line (m).
@@ -364,7 +364,7 @@ impl Labels<'_> {
         let (a, b) = ends(&bay);
         let clear = |drawn: &Drawn, a: f64, b: f64, across: f64| {
             let spot = Spot::new(first.at((a + b) / 2.0, across), first.dir, (b - a, HEAD * 0.8));
-            b - a > HEAD * 1.5 && drawn.hits(&spot) == 0
+            b - a > LEAST_ARROW / 2.0 && drawn.hits(&spot) == 0
         };
         if clear(&self.drawn, a, u - half, bay.across) && clear(&self.drawn, u + half, b, bay.across) {
             self.arrow((first.at(a, bay.across), first.at(u - half, bay.across)), [true, false], first.handle);
