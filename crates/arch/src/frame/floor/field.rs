@@ -37,16 +37,38 @@ impl Carrier {
         Carrier { a, b, half, bears }
     }
 
-    /// Where a joist along `d` with its middle `s` left of the origin crosses it, and how far to both sides it lies on it.
-    fn crossing(&self, d: Vec2, s: f64, width: f64) -> Option<(f64, f64)> {
+    /// The same seen from joists along `d` that are `width` thick; `None` when it runs too much their way to carry them.
+    fn seen(&self, d: Vec2, width: f64) -> Option<Crossing> {
         let n = d.perp();
-        let (p, q) = (self.a.dot(n) - s, self.b.dot(n) - s);
+        let (p, q) = (self.a.dot(n), self.b.dot(n));
         let way = (self.b - self.a).normalized();
         let (sin, cos) = (way.dot(n).abs(), way.dot(d).abs());
         // At its end it carries as far as it is wide.
-        let within = p.min(q) <= self.half && p.max(q) >= -self.half;
-        let u = self.a.dot(d) + (self.b - self.a).dot(d) * (-p / (q - p)).clamp(0.0, 1.0);
-        (sin > CROSSES && within).then(|| (u, (self.half + cos * width / 2.0) / sin))
+        let across = (p.min(q) - self.half, p.max(q) + self.half);
+        let rise = (self.b - self.a).dot(d) / (q - p);
+        (sin > CROSSES).then(|| Crossing { across, from: (p, self.a.dot(d)), to: q, rise, half: (self.half + cos * width / 2.0) / sin })
+    }
+}
+
+/// A carrier as the joists cross it.
+#[derive(Clone, Copy, Debug)]
+struct Crossing {
+    /// The joists it is under, by their distance left of the origin.
+    across: (f64, f64),
+    /// One end of it, across the joists and along them, the other end across them, and how much it goes along them for
+    /// each metre across.
+    from: (f64, f64),
+    to: f64,
+    rise: f64,
+    /// How far a joist lies on it, to both sides.
+    half: f64,
+}
+
+impl Crossing {
+    /// Where the joist `s` left of the origin crosses it, and how far to both sides it lies on it.
+    fn at(&self, s: f64) -> Option<(f64, f64)> {
+        let on = || s.clamp(self.from.0.min(self.to), self.from.0.max(self.to));
+        (s >= self.across.0 && s <= self.across.1).then(|| (self.from.1 + self.rise * (on() - self.from.0), self.half))
     }
 }
 
@@ -85,6 +107,8 @@ pub(super) struct Bay<'a> {
     beside_holes: Vec<(f64, Gap)>,
     /// The middles of the joists on their layout, and what is free along each.
     lines: Vec<(f64, Vec<Gap>)>,
+    /// The carriers they cross, by their place in the field.
+    crossings: Vec<(usize, Crossing)>,
     /// Which carriers the joists rest on.
     pub bears: Vec<bool>,
     /// The longest joists run free.
@@ -103,7 +127,10 @@ impl<'a> Bay<'a> {
         let mut plan = Plan { edges: field.rings.iter().flatten().copied().collect(), ..Default::default() };
         plan.taken.extend(field.solid.iter().map(|(c, _)| (body(c), true)));
         let bears = field.carriers.iter().map(|c| c.bears == Some(true)).collect();
-        let mut bay = Bay { field, d, plan, out: Vec::new(), beside_holes: Vec::new(), lines: Vec::new(), bears, longest: 0.0, full: false };
+        let seen = |(k, c): (usize, &Carrier)| c.seen(d, field.width).filter(|_| c.bears != Some(false)).map(|x| (k, x));
+        let crossings = field.carriers.iter().enumerate().filter_map(seen).collect();
+        let mut bay =
+            Bay { field, d, plan, out: Vec::new(), beside_holes: Vec::new(), lines: Vec::new(), crossings, bears, longest: 0.0, full: false };
         bay.edges();
         bay.ledgers();
         let w = field.width;
@@ -231,9 +258,9 @@ impl<'a> Bay<'a> {
 
     /// The carriers that `count` a joist crosses in `gap`, in order: which one, where, and how far it lies on it.
     fn crossed(&self, mid: f64, gap: &Gap, count: impl Fn(usize) -> bool) -> Vec<(usize, f64, f64)> {
-        let on = |(k, c): (usize, &Carrier)| c.crossing(self.d, mid, self.field.width).map(|(u, half)| (k, u, half));
+        let on = |(k, c): &(usize, Crossing)| c.at(mid).map(|(u, half)| (*k, u, half));
         let within = |x: &(usize, f64, f64)| count(x.0) && x.1 > gap.from + 0.05 && x.1 < gap.to - 0.05;
-        let mut out: Vec<_> = self.field.carriers.iter().enumerate().filter_map(on).filter(within).collect();
+        let mut out: Vec<_> = self.crossings.iter().filter_map(on).filter(within).collect();
         out.sort_by(|a, b| a.1.total_cmp(&b.1));
         out
     }
@@ -241,34 +268,35 @@ impl<'a> Bay<'a> {
     /// Takes walls that are neither said to carry the joists nor to leave them, one by one, where a joist runs free too
     /// far without them: the one nearest to the middle.
     fn choose(&mut self) {
-        loop {
-            let mut found: Option<usize> = None;
-            let mut longest: f64 = 0.0;
-            'lines: for (mid, gaps) in &self.lines {
-                for gap in gaps {
-                    let on = self.crossed(*mid, gap, |k| self.bears[k]);
-                    let ends = [gap.held[0].then_some(gap.from), gap.held[1].then_some(gap.to)];
-                    let rests: Vec<f64> = ends[0].into_iter().chain(on.iter().map(|c| c.1)).chain(ends[1]).collect();
-                    let maybe = self.crossed(*mid, gap, |k| !self.bears[k] && self.field.carriers[k].bears.is_none());
-                    for (from, to) in rests.windows(2).map(|w| (w[0], w[1])).filter(|(a, b)| b - a > FREE_SPAN) {
-                        let off = |u: f64| (u - (from + to) / 2.0).abs();
-                        let inside = maybe.iter().filter(|c| c.1 - from >= LEAST_PIECE && to - c.1 >= LEAST_PIECE);
-                        found = inside.min_by(|a, b| off(a.1).total_cmp(&off(b.1))).map(|c| c.0);
-                        if found.is_some() {
-                            break 'lines;
-                        }
-                    }
-                    longest = rests.windows(2).map(|w| w[1] - w[0]).fold(longest, f64::max);
-                }
-            }
-            match found {
-                Some(k) => self.bears[k] = true,
-                None => {
-                    self.longest = longest;
-                    return;
-                }
+        let lines = std::mem::take(&mut self.lines);
+        for (mid, gap) in lines.iter().flat_map(|(mid, gaps)| gaps.iter().map(move |g| (*mid, g))) {
+            let all = self.crossed(mid, gap, |_| true);
+            loop {
+                let free = |from: f64, to: f64| {
+                    let off = |u: f64| (u - (from + to) / 2.0).abs();
+                    let inside = all.iter().filter(|c| !self.bears[c.0] && c.1 - from >= LEAST_PIECE && to - c.1 >= LEAST_PIECE);
+                    inside.min_by(|a, b| off(a.1).total_cmp(&off(b.1))).map(|c| c.0)
+                };
+                let spans = self.spans(gap, &all);
+                let Some(found) = spans.iter().filter(|(a, b)| b - a > FREE_SPAN).find_map(|(a, b)| free(*a, *b)) else { break };
+                self.bears[found] = true;
             }
         }
+        // A wall taken for one joist carries the others too.
+        for (mid, gap) in lines.iter().flat_map(|(mid, gaps)| gaps.iter().map(move |g| (*mid, g))) {
+            let on = self.crossed(mid, gap, |k| self.bears[k]);
+            self.longest = self.spans(gap, &on).iter().map(|(a, b)| b - a).fold(self.longest, f64::max);
+        }
+        self.lines = lines;
+    }
+
+    /// The stretches of a joist in `gap` between the places it rests on: the ends of it that do, and those of `all`
+    /// that carry it.
+    fn spans(&self, gap: &Gap, all: &[(usize, f64, f64)]) -> Vec<(f64, f64)> {
+        let ends = [gap.held[0].then_some(gap.from), gap.held[1].then_some(gap.to)];
+        let on = all.iter().filter(|c| self.bears[c.0]).map(|c| c.1);
+        let rests: Vec<f64> = ends[0].into_iter().chain(on).chain(ends[1]).collect();
+        rests.windows(2).map(|w| (w[0], w[1])).collect()
     }
 
     /// Whether joists run free further than they are meant to.
@@ -277,7 +305,7 @@ impl<'a> Bay<'a> {
     }
 
     /// The joists, with blocking over what carries them, and half way along them where `blocked` says so.
-    pub fn joists(&mut self, blocked: impl Fn(Vec2) -> bool) {
+    pub fn joists(&mut self, blocked: Option<impl Fn(Vec2) -> bool>) {
         let w = self.field.width;
         // A double joist beside a hole goes on end to end.
         for (mid, gap) in std::mem::take(&mut self.beside_holes) {
@@ -304,10 +332,8 @@ impl<'a> Bay<'a> {
         for (s, span) in &pieces {
             self.board(MemberRole::Joist, *s, *span);
         }
-        let on: Vec<Carrier> = self.field.carriers.iter().zip(on).filter(|(_, on)| *on).map(|(c, _)| *c).collect();
-        for c in on {
-            self.over(&c);
-        }
+        self.over(&on);
+        let Some(blocked) = blocked else { return };
         for (k, (s, span)) in pieces.iter().enumerate() {
             let next = pieces.iter().skip(k + 1).find(|(t, other)| *t > s + 1.5 * w && other.0.max(span.0) < other.1.min(span.1) - LEAST_PIECE);
             let Some((_, other)) = next else { continue };
@@ -349,14 +375,29 @@ impl<'a> Bay<'a> {
         (gap.from <= from + 1e-6 && gap.to >= to - 1e-6).then_some((mid, (from, to)))
     }
 
-    /// Blocking between the joists over `c`, where they cross it squarely.
-    fn over(&mut self, c: &Carrier) {
+    /// Blocking between the joists over the carriers that are `on`, where they cross them squarely.
+    fn over(&mut self, on: &[bool]) {
         let (d, n) = (self.d, self.d.perp());
-        if (c.b - c.a).normalized().dot(d).abs() > 0.02 {
-            return;
+        // Where along the joists, and from and to across them.
+        let mut rows: Vec<(f64, f64, f64)> = Vec::new();
+        for (c, _) in self.field.carriers.iter().zip(on).filter(|(_, on)| **on) {
+            if (c.b - c.a).normalized().dot(d).abs() <= 0.02 {
+                let (s, t) = (c.a.dot(n), c.b.dot(n));
+                rows.push(((c.a.dot(d) + c.b.dot(d)) / 2.0, s.min(t), s.max(t)));
+            }
         }
-        let (s, t) = (c.a.dot(n).min(c.b.dot(n)), c.a.dot(n).max(c.b.dot(n)));
-        self.fill((c.a.dot(d) + c.b.dot(d)) / 2.0, (s, t), false);
+        // Walls in one line are one row.
+        rows.sort_by(|a, b| ((a.0 * 100.0).round()).total_cmp(&(b.0 * 100.0).round()).then(a.1.total_cmp(&b.1)));
+        rows.dedup_by(|b, a| {
+            let on = (a.0 - b.0).abs() < 0.01 && b.1 <= a.2 + LEAST_PIECE;
+            if on {
+                a.2 = a.2.max(b.2);
+            }
+            on
+        });
+        for (u, s, t) in rows {
+            self.fill(u, (s, t), false);
+        }
     }
 
     /// Short pieces in the gaps between joists `u` along them, from `across.0` to `across.1` left of the origin; with

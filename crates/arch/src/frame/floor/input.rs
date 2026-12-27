@@ -196,9 +196,8 @@ impl Site<'_> {
         let dir = (b - a).normalized();
         let len = a.dist(b);
         let one = |on: &'_ Below| {
-            let way = (on.b - on.a).normalized();
             let mid = (on.a.mid(on.b) - a).dot(dir.perp());
-            if dir.cross(way).abs() > ALONGSIDE || mid + on.half < -OUT_OF_LINE || mid - on.half > thick + OUT_OF_LINE {
+            if mid + on.half < -OUT_OF_LINE || mid - on.half > thick + OUT_OF_LINE || dir.cross((on.b - on.a).normalized()).abs() > ALONGSIDE {
                 return None;
             }
             let (p, q) = ((on.a - a).dot(dir), (on.b - a).dot(dir));

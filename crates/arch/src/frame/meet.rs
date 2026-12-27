@@ -49,6 +49,8 @@ pub(super) struct Strip {
     /// Half the thickness of the wall.
     half: f64,
     z: (f64, f64),
+    /// The underside of what it stands on.
+    under: f64,
     /// Which walls run on where several meet: the lowest first.
     order: (bool, bool, i64, u32),
     /// Whether the wall asks for corners of two studs, and for ladders where walls run into each other.
@@ -82,7 +84,20 @@ impl Strip {
         let own = super::own(w);
         let clips = own.and_then(|f| f.corner) == Some(CornerLayout::TwoAndClips);
         let ladder = own.and_then(|f| f.junction) == Some(JunctionLayout::Ladder);
-        Some(Strip { id: w.id, start: w.start, dir: (w.end - w.start) / len, len, lo, hi, half: w.thickness / 2.0, z, order, clips, ladder })
+        Some(Strip {
+            id: w.id,
+            start: w.start,
+            dir: (w.end - w.start) / len,
+            len,
+            lo,
+            hi,
+            half: w.thickness / 2.0,
+            z,
+            under: z.0,
+            order,
+            clips,
+            ladder,
+        })
     }
 
     fn end(&self, at_end: bool) -> Vec2 {
@@ -107,6 +122,11 @@ impl Strip {
     pub(super) fn timber(&self) -> (Vec2, Vec2, f64) {
         let off = self.dir.perp() * ((self.lo + self.hi) / 2.0);
         (self.start + off, self.end(true) + off, (self.hi - self.lo) / 2.0)
+    }
+
+    /// The same strip on a floor whose joists have their underside at `under`.
+    pub(super) fn on(&self, under: Option<f64>) -> Strip {
+        Strip { under: under.unwrap_or(self.under), ..*self }
     }
 
     /// The same strip, standing before every other one that is built like it.
@@ -339,7 +359,7 @@ impl Meetings<'_> {
         if !stands_over(me.z, other.z.0) {
             return false;
         }
-        if self.top(i, j) > other.z.0 + 0.05 {
+        if self.top(i, j) > other.under + 0.05 {
             for e in [false, true].into_iter().filter(|e| other.holds(me.end(*e))) {
                 self.met[i][usize::from(e)].aside.push(j);
             }

@@ -207,6 +207,8 @@ struct Laying<'a> {
     /// Every board with its heights and its size.
     boards: Vec<(MemberRole, Board, LumberSize)>,
     made: FloorMade,
+    /// Only to find out which walls carry the joists: no board is laid.
+    dry: bool,
 }
 
 /// The way the joists run when nobody says, the same for every way of going round the outline.
@@ -237,17 +239,45 @@ fn direction_of(degrees: f64) -> Vec2 {
     if (turn - 90.0).abs() < 1e-9 { Vec2::Y } else { Vec2::from_angle(turn.to_radians()) }
 }
 
-/// The frame of the floor of `i`.
+impl<'a> Laying<'a> {
+    fn new(i: &'a FloorIn, timber: &'a Timber, dry: bool) -> Laying<'a> {
+        let sill = LumberSize { plies: 1, ..timber.standard.layout().exterior_stud };
+        Laying { i, timber, sill, boards: Vec::new(), made: FloorMade::default(), dry }
+    }
+
+    fn run(&mut self) {
+        let i = self.i;
+        if i.without == Without::Landing {
+            return self.note(None, None, format!("The floor of {} hangs between its walls and is not framed.", i.name));
+        }
+        i.outlines.iter().for_each(|o| self.outline(o));
+    }
+}
+
+/// `i` with the inside walls the joists rest on said, and without the others: what is left tells whether another frame
+/// is to be laid out.
+pub(super) fn settled(i: &FloorIn, timber: &Timber) -> FloorIn {
+    if i.below.is_empty() {
+        return i.clone();
+    }
+    let mut l = Laying::new(i, timber, true);
+    l.run();
+    let bears = l.made.bears;
+    let mut out = i.clone();
+    out.below.retain_mut(|b| {
+        let chosen = b.bears.is_none() && b.wall.is_some_and(|w| bears.contains(&w));
+        if chosen {
+            b.bears = Some(true);
+        }
+        chosen || b.bears == Some(true) || b.through || b.concrete
+    });
+    out
+}
+
+/// The frame of the floor of `i`, whose walls are [`settled`].
 pub(super) fn lay(i: &FloorIn, timber: &Timber) -> FloorMade {
-    let sill = LumberSize { plies: 1, ..timber.standard.layout().exterior_stud };
-    let mut l = Laying { i, timber, sill, boards: Vec::new(), made: FloorMade::default() };
-    if i.without == Without::Landing {
-        l.note(None, None, format!("The floor of {} hangs between its walls and is not framed.", i.name));
-        return l.made;
-    }
-    for o in &i.outlines {
-        l.outline(o);
-    }
+    let mut l = Laying::new(i, timber, false);
+    l.run();
     l.done()
 }
 
@@ -303,6 +333,9 @@ impl Laying<'_> {
         });
         for part in &parts {
             self.field(part, &edges, way);
+        }
+        if self.dry {
+            return;
         }
         self.sills(&points, o, j);
         self.beams(&ring, j);
@@ -440,10 +473,14 @@ impl Laying<'_> {
         let ring: Vec<Vec2> = part.rings.first().cloned().unwrap_or_default();
         let way = part.direction.map_or(usual, direction_of);
         let mut bay = Bay::new(&field, way, start_of(outline, way));
+        self.made.bears.extend(walls.iter().zip(&bay.bears).filter(|(_, b)| **b).filter_map(|(w, _)| *w));
+        if self.dry {
+            return;
+        }
         let blocked: Vec<&RoomOver> = self.i.rooms.iter().filter(|r| r.framing.as_ref().is_some_and(|f| f.blocking == Some(true))).collect();
-        bay.joists(|p| blocked.iter().any(|r| cadcraft_geom::point_in_polygon(&r.ring, p)));
-        let (out, bears, full) = (bay.out, bay.bears, bay.full);
-        self.made.bears.extend(walls.iter().zip(bears).filter(|(_, b)| *b).filter_map(|(w, _)| *w));
+        let in_one = |p: Vec2| blocked.iter().any(|r| cadcraft_geom::point_in_polygon(&r.ring, p));
+        bay.joists((!blocked.is_empty()).then_some(in_one));
+        let (out, full) = (bay.out, bay.full);
         if full {
             self.note(None, part.room, format!("The floor of {} has more joists than are drawn.", self.i.name));
         }

@@ -6,12 +6,15 @@ use cadcraft_doc::arch::{ArchId, Wall};
 use cadcraft_geom::Vec2;
 use cadcraft_geom::region::{curve_groups, outline_edges};
 
+use crate::frame::meet::{Bounds, bounds, near};
 use crate::roof::{Footprint, FootprintEdge};
 
 /// Points this near are one (m).
 const TOL: f64 = 1e-6;
 /// The least floor worth a frame (square metres).
 const LEAST_FLOOR: f64 = 0.5;
+/// How far apart the faces of two walls are at most that touch (m).
+const TOUCHES: f64 = 0.02;
 
 /// Whether every edge of `print` lies along the outer face of its wall.
 fn is_true(model: &ArchModel, print: &Footprint) -> bool {
@@ -23,26 +26,57 @@ fn is_true(model: &ArchModel, print: &Footprint) -> bool {
     })
 }
 
-/// Whether `w` is one of the outside walls of `level`.
-fn is_outer(model: &ArchModel, level: u32, w: &Wall) -> bool {
-    w.exterior && !w.divider && w.start.is_finite() && w.end.is_finite() && crate::room::wall_on_level(model, w, level)
+/// The outside walls of `level` that go round something: without those that stand free at one end, and without the
+/// ones that do when these are gone.
+fn round_something(model: &ArchModel, level: u32) -> Vec<&Wall> {
+    let on = |w: &&Wall| w.exterior && !w.divider && w.start.is_finite() && w.end.is_finite() && crate::room::wall_on_level(model, w, level);
+    let walls: Vec<&Wall> = model.walls.iter().filter(on).collect();
+    let boxes: Vec<Bounds> = walls.iter().map(|w| bounds(w.start, w.end, w.thickness / 2.0 + TOUCHES)).collect();
+    // The walls at both ends of each.
+    let at = |i: usize, p: Vec2| {
+        let touches = |j: &usize| {
+            let (w, o) = (walls[i], walls[*j]);
+            near(&boxes[i], &boxes[*j]) && crate::poly::point_segment_dist(p, o.start, o.end) < (w.thickness + o.thickness) / 2.0 + TOUCHES
+        };
+        (0..walls.len()).filter(|j| *j != i).filter(touches).collect::<Vec<usize>>()
+    };
+    let ends: Vec<[Vec<usize>; 2]> = walls.iter().enumerate().map(|(i, w)| [at(i, w.start), at(i, w.end)]).collect();
+    let mut there = vec![true; walls.len()];
+    loop {
+        let before = there.iter().filter(|t| **t).count();
+        for i in (0..walls.len()).chain((0..walls.len()).rev()) {
+            there[i] = there[i] && (walls[i].is_curved() || ends[i].iter().all(|e| e.iter().any(|j| there[*j])));
+        }
+        if there.iter().filter(|t| **t).count() == before {
+            break;
+        }
+    }
+    walls.into_iter().zip(there).filter(|(_, t)| *t).map(|(w, _)| w).collect()
+}
+
+/// Whether every one of `walls` is in one of `prints`.
+fn hold_all(prints: &[Footprint], walls: &[&Wall]) -> bool {
+    walls.iter().all(|w| prints.iter().any(|f| cadcraft_geom::point_in_polygon(&f.outer, w.start.mid(w.end))))
 }
 
 /// The outlines of the buildings of `level`, the largest first; `prints` are its footprints as the roof has them.
 pub(in crate::frame) fn outlines(model: &ArchModel, level: u32, prints: &[Footprint]) -> Vec<Footprint> {
-    if !prints.is_empty() && prints.iter().all(|p| is_true(model, p)) {
-        let walls: Vec<&Wall> = model.walls.iter().filter(|w| is_outer(model, level, w)).collect();
-        if hold_all(prints, &walls) {
-            return prints.to_vec();
-        }
+    let walls = round_something(model, level);
+    if walls.len() < 3 && !walls.iter().any(|w| w.is_curved()) {
+        return Vec::new();
     }
-    if crate::flat::has_curves(model) {
-        let flat = crate::flat::flatten(model);
-        let mut out = traced(&flat.model, level);
+    if !prints.is_empty() && prints.iter().all(|p| is_true(model, p)) && hold_all(prints, &walls) {
+        return prints.to_vec();
+    }
+    let alone =
+        ArchModel { walls: walls.into_iter().cloned().collect(), types: model.types.clone(), levels: model.levels.clone(), ..Default::default() };
+    if crate::flat::has_curves(&alone) {
+        let flat = crate::flat::flatten(&alone);
+        let mut out = traced(&flat.model);
         out.iter_mut().flat_map(|p| &mut p.edges).for_each(|e| e.wall = flat.wall_of(e.wall));
         return out;
     }
-    traced(model, level)
+    by_lines(&alone.walls).map_or_else(|| traced(&alone), |p| vec![p])
 }
 
 /// The outline of `walls` from their middle lines alone, when they make one building and each of them ends on the line
@@ -71,27 +105,9 @@ fn by_lines(walls: &[Wall]) -> Option<Footprint> {
     hold_all(std::slice::from_ref(&print), &walls.iter().collect::<Vec<_>>()).then_some(print)
 }
 
-/// Whether every one of `walls` is in one of `prints`, or stands free at one end: one outside that is fixed to others at
-/// both was left out of them.
-fn hold_all(prints: &[Footprint], walls: &[&Wall]) -> bool {
-    let free = |p: Vec2, w: &Wall| {
-        let near = |o: &Wall| crate::poly::point_segment_dist(p, o.start, o.end) < (o.thickness + w.thickness) / 2.0 + 0.02;
-        !walls.iter().any(|o| o.id != w.id && near(o))
-    };
-    let inside = |w: &Wall| prints.iter().any(|f| cadcraft_geom::point_in_polygon(&f.outer, w.start.mid(w.end)));
-    walls.iter().all(|w| inside(w) || free(w.start, w) || free(w.end, w))
-}
-
-fn traced(model: &ArchModel, level: u32) -> Vec<Footprint> {
-    let walls: Vec<Wall> = model.walls.iter().filter(|w| is_outer(model, level, w)).cloned().collect();
-    if walls.len() < 3 {
-        return Vec::new();
-    }
-    if let Some(print) = by_lines(&walls) {
-        return vec![print];
-    }
-    let alone = ArchModel { walls, types: model.types.clone(), levels: model.levels.clone(), ..Default::default() };
-    let shapes = crate::join::solve_joins(&alone);
+/// The outlines of the walls of `alone` from their bodies.
+fn traced(alone: &ArchModel) -> Vec<Footprint> {
+    let shapes = crate::join::solve_joins(alone);
     let closed = |ring: &Vec<Vec2>| ring.iter().chain(ring.first()).copied().collect::<Vec<Vec2>>();
     let rings: Vec<Vec<Vec2>> = shapes.iter().map(|s| closed(&s.polygon)).collect();
     // Most often all of it hangs together.
@@ -108,7 +124,7 @@ fn traced(model: &ArchModel, level: u32) -> Vec<Footprint> {
     let mut out: Vec<(f64, Footprint)> = Vec::new();
     for (curves, (ring, owners)) in groups {
         let owner = |k: Option<usize>| k.and_then(|k| curves.get(k)).and_then(|k| shapes.get(*k)).map_or(ArchId(u32::MAX), |s| s.id);
-        let edges = without_stubs(&alone, Footprint::of(ring, owners.into_iter().map(owner)).edges);
+        let edges = of_one_face(Footprint::of(ring, owners.into_iter().map(owner)).edges);
         let print = Footprint::of(edges.iter().map(|e| e.a).collect(), edges.iter().map(|e| e.wall));
         let area = crate::poly::ring_area(&print.outer).abs();
         // One wall round nothing has the area of its own body.
@@ -121,39 +137,22 @@ fn traced(model: &ArchModel, level: u32) -> Vec<Footprint> {
     out.into_iter().map(|(_, p)| p).collect()
 }
 
-/// `edges`, a closed ring, without the walls that stick out of it, and with the pieces of one face as one edge.
-fn without_stubs(model: &ArchModel, mut edges: Vec<FootprintEdge>) -> Vec<FootprintEdge> {
+/// `edges`, a closed ring, with the pieces of one face as one edge.
+fn of_one_face(mut edges: Vec<FootprintEdge>) -> Vec<FootprintEdge> {
     let dir = |e: &FootprintEdge| (e.b - e.a).normalized();
-    loop {
-        let n = edges.len();
-        if n < 4 {
-            return edges;
+    let mut k = 0;
+    while k < edges.len() && edges.len() > 3 {
+        let next = (k + 1) % edges.len();
+        let (p, q) = (&edges[k], &edges[next]);
+        if p.wall == q.wall && dir(p).cross(dir(q)).abs() < 1e-6 && dir(p).dot(dir(q)) > 0.0 {
+            edges[k].b = edges[next].b;
+            edges.remove(next);
+            k = k.min(edges.len() - 1);
+        } else {
+            k += 1;
         }
-        let straight = |k: usize| {
-            let (p, q) = (&edges[k], &edges[(k + 1) % n]);
-            p.wall == q.wall && dir(p).cross(dir(q)).abs() < 1e-6 && dir(p).dot(dir(q)) > 0.0
-        };
-        if let Some(k) = (0..n).find(|k| straight(*k)) {
-            let next = edges[(k + 1) % n].b;
-            edges[k].b = next;
-            edges.remove((k + 1) % n);
-            continue;
-        }
-        // Out along one face, across the end and back along the other one.
-        let stub = |k: usize| {
-            let (p, end, q) = (&edges[k], &edges[(k + 1) % n], &edges[(k + 2) % n]);
-            let thick = model.wall(end.wall).map_or(0.0, |w| w.thickness);
-            p.wall == q.wall && p.wall == end.wall && dir(p).dot(dir(q)) < -0.99 && end.a.dist(end.b) < thick * 1.5
-        };
-        let Some(k) = (0..n).find(|k| stub(*k)) else { return edges };
-        let (from, to) = (edges[k].a, edges[(k + 2) % n].b);
-        let before = edges[(k + n - 1) % n].wall;
-        let mut left: Vec<FootprintEdge> = (3..n).map(|i| edges[(k + i) % n].clone()).collect();
-        if from.dist(to) > TOL {
-            left.extend(Footprint::of(vec![from, to], std::iter::once(before)).edges);
-        }
-        edges = left;
     }
+    edges
 }
 
 #[cfg(test)]
