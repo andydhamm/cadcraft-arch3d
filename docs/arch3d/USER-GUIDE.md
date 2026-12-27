@@ -143,6 +143,9 @@ cargo run -q -p cadcraft-cli -- run --metric \
   --cmd 'planview.list {}'
 ```
 
+An open plan view sets the layers of the plan. Elevations and sections, and the sheets they are on, look the same
+whichever plan view is open.
+
 ## Dimensions
 
 Dimensions in the plan are associative: a dimension can attach each end to the building instead of to a bare point,
@@ -259,6 +262,10 @@ one step and lined up below the plan; `section` cuts along the line `from`–`to
 Views are numbered `v0`, `v1`, … in the order they are made. `arch.inspect {"views":true}` lists every view
 with its geometry and its overall width and height dimensions, and `view.delete {"view":"v4"}` removes one.
 
+What a section cuts of the building is filled, and the ground is hatched. The courses and joints of brick, siding and
+roofing thin out with the scale: at a small one only every second, fourth or eighth line is drawn, and zooming in brings
+the others back.
+
 ```sh
 cargo run -q -p cadcraft-cli -- run --metric \
   --cmd 'wall {"points":[[0,0],[10,0],[10,8],[0,8],[0,0]],"thickness":0.2,"height":2.4,"exterior":true}' \
@@ -355,7 +362,12 @@ not fit under the top of its wall.
 ## Roof styles, dormers and skylights
 
 `roofauto` makes a roof in one of ten styles over the outside walls of the top level, and `roof.edit` changes it
-later; both take the same settings, and the Properties of a selected roof show them.
+later; both take the same settings, and the Properties of a selected roof show them. `level` names another level, by
+its name or its number (`"level": 0`); a level the drawing does not have is refused.
+
+Where a higher storey stands on part of the level, the roof covers the rest and runs up against the walls of that storey,
+with no eave and no overhang there. It follows when the storey changes. A level with a storey on all of it has nothing to
+roof, and the command says so. A `shed` or `flat` roof cannot go all round a storey in the middle.
 
 | `style` | The roof | Its own settings |
 | --- | --- | --- |
@@ -669,7 +681,7 @@ end of the row lists every style, and the wheel moves the row sideways.
 | Hidden Line | `hidden-line` | Edges alone, those behind something left out |
 | Glass House | `glass-house` | Everything see-through |
 | Clay | `clay` | A plain grey model under the same light |
-| Technical | `technical` | Flat material colours with dark outlines |
+| Technical | `technical` | Flat material colours with dark outlines; a material with a picture or a pattern in its mean colour |
 | Line Drawing | `line-drawing` | Ink on white paper as drawn by hand: outlines heavy, inner edges light, far ones faint |
 | Vector | `vector` | Each surface in the one colour of its material, in up to three flat tones, with thin outlines and a flat sun shadow |
 | Watercolor | `watercolor` | Washes of the materials' colours on paper that stays bare at the border, with loose ink lines |
