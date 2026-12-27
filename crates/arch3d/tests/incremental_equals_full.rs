@@ -268,3 +268,108 @@ fn a_framed_house_is_the_same_scene_after_every_change_as_built_anew() {
     }
     assert!(drawn[0] == 0 && drawn[1] > 0 && drawn[4] > drawn[3] && drawn[12..] == [0, 0], "{drawn:?}");
 }
+
+/// Two storeys on a basement of concrete with an inside wall, stairs and beams, one of them without rooms: what is
+/// under a floor, in it and on it changes while its frame shows.
+#[test]
+fn framed_floors_are_the_same_scene_after_every_change_as_built_anew() {
+    use cadcraft_arch::frame::{Framed, of_mesh};
+    use cadcraft_doc::arch::{Beam, FrameArea, FrameSettings, Level, Room, RoomFraming, RoomType, Stair, WallFraming};
+    let at = |x: f64, y: f64| Vec2::new(x, y);
+    let rect = |x: f64, y: f64, to_x: f64, to_y: f64| vec![at(x, y), at(to_x, y), at(to_x, to_y), at(x, to_y)];
+    let mut m = ArchModel::default();
+    m.levels = [(0, 0.0), (1, 2.7), (2, 5.4)].map(|(index, elevation)| Level { index, elevation, structure: 0.3, ..Default::default() }).to_vec();
+    let c = rect(0.0, 0.0, 9.0, 7.0);
+    for base_level in 0..3 {
+        for i in 0..4 {
+            let cast = (base_level == 0).then(Default::default);
+            m.push_wall(Wall { base_level, height: 2.7, exterior: true, cast, ..Wall::new(c[i], c[(i + 1) % 4], 0.2) });
+        }
+        m.push_wall(Wall { base_level, height: 2.7, exterior: false, ..Wall::new(at(0.0, 3.0), at(9.0, 3.0), 0.12) });
+    }
+    let room = |level: u32, polygon: Vec<Vec2>, room_type: RoomType| Room { level, polygon, room_type, ..Default::default() };
+    m.push_room(room(0, rect(0.1, 0.1, 8.9, 6.9), RoomType::Living));
+    let front = m.push_room(room(1, rect(0.1, 0.1, 8.9, 2.94), RoomType::Living));
+    m.push_room(room(1, rect(0.1, 3.06, 8.9, 6.9), RoomType::Living));
+    let own = move |f: RoomFraming| {
+        move |m: &mut ArchModel| m.rooms.iter_mut().filter(|r| r.id == front).for_each(|r| r.framing = Some(Box::new(f.clone())))
+    };
+    let wall = |k: usize, f: WallFraming| move |m: &mut ArchModel| m.walls[k].framing = Some(Box::new(f.clone()));
+    let frame = |f: FrameSettings| move |m: &mut ArchModel| m.frame = Some(FrameSettings { enabled: true, ..f.clone() });
+    let whole = || FrameSettings { whole: true, ..Default::default() };
+    let part = FrameSettings { areas: vec![FrameArea { level: None, ring: rect(-1.0, 2.5, 10.0, 8.0) }], ..Default::default() };
+    let steps: Vec<Box<dyn Fn(&mut ArchModel)>> = vec![
+        Box::new(frame(Default::default())),
+        Box::new(frame(whole())),
+        Box::new(|m| {
+            drop(m.push_stair(Stair {
+                start: at(1.0, 5.0),
+                from_level: 0,
+                to_level: 1,
+                well: vec![at(1.5, 4.5), at(4.5, 4.5), at(4.5, 5.5), at(1.5, 5.5)],
+                ..Default::default()
+            }))
+        }),
+        Box::new(own(RoomFraming { joist_direction: Some(0.0), blocking: Some(true), ..Default::default() })),
+        Box::new(wall(4, WallFraming { bearing: Some(false), ..Default::default() })),
+        Box::new(|m| m.walls[4].framing = None),
+        Box::new(|m| m.walls[4].start.y = 3.6),
+        Box::new(wall(5, WallFraming { balloon: Some(true), ..Default::default() })),
+        Box::new(|m| drop(m.push_beam(Beam { start: at(0.0, 5.8), end: at(9.0, 5.8), bottom: Some(2.2), ..Default::default() }))),
+        Box::new(|m| m.levels[1].structure = 0.24),
+        Box::new(|m| m.levels[2].elevation = 5.5),
+        Box::new(frame(FrameSettings { deck_thickness: Some(0.03), joist_spacing: Some(0.6), ..whole() })),
+        Box::new(frame(part)),
+        Box::new(|m| m.rooms.truncate(2)),
+        Box::new(|m| drop(m.walls.remove(3))),
+        Box::new(frame(FrameSettings { floors: false, ..whole() })),
+        Box::new(|m| m.frame = None),
+    ];
+    let mut cache = SceneCache::new(&m).0;
+    let mut drawn = Vec::new();
+    for (k, step) in steps.iter().enumerate() {
+        let before = m.clone();
+        step(&mut m);
+        cache.update(&m);
+        assert_eq!(cache.scene().digest(), Scene3d::build(&m).digest(), "step {k}");
+        // Undone and done again it is the same too.
+        cache.update(&before);
+        assert_eq!(cache.scene().digest(), Scene3d::build(&before).digest(), "step {k} undone");
+        cache.update(&m);
+        let meshes = &cache.scene().meshes;
+        let framed = |part: Framed| meshes.iter().filter(|x| of_mesh(&x.material).is_some_and(|(p, _)| p == part)).count();
+        drawn.push((framed(Framed::Floor), framed(Framed::Level), meshes.iter().filter(|x| x.material.starts_with("ceiling")).count()));
+    }
+    assert_eq!(drawn[0], (0, 0, 3));
+    // The ceilings under framed floors go, the one of the storey without rooms has a frame of its own.
+    assert!(drawn[1].0 >= 6 && drawn[1].1 >= 2 && drawn[1].2 == 0, "{drawn:?}");
+    assert_eq!((drawn[15].0, drawn[16].0, drawn[16].1), (0, 0, 0), "{drawn:?}");
+}
+
+/// Joists lie on a wall of concrete: it is drawn up to the plate under them while their frame shows, and whole without.
+#[test]
+fn concrete_ends_under_the_joists_that_lie_on_it() {
+    use cadcraft_doc::arch::{FrameSettings, Level, Room, RoomType};
+    let at = |x: f64, y: f64| Vec2::new(x, y);
+    let mut m = ArchModel::default();
+    m.levels = [(0, 0.0), (1, 2.7)].map(|(index, elevation)| Level { index, elevation, structure: 0.3, ..Default::default() }).to_vec();
+    let c = [at(0.0, 0.0), at(6.0, 0.0), at(6.0, 5.0), at(0.0, 5.0)];
+    for (base_level, cast) in [(0, Some(Default::default())), (1, None)] {
+        for i in 0..4 {
+            m.push_wall(Wall { base_level, height: 2.7, exterior: true, cast: cast.clone(), ..Wall::new(c[i], c[(i + 1) % 4], 0.2) });
+        }
+    }
+    let polygon = vec![at(0.1, 0.1), at(5.9, 0.1), at(5.9, 4.9), at(0.1, 4.9)];
+    m.push_room(Room { level: 1, polygon, room_type: RoomType::Living, ..Default::default() });
+    let top = |m: &ArchModel| {
+        let scene = Scene3d::build(m);
+        let wall = scene.meshes.iter().filter(|x| object_key(x).kind == ObjectKind::Wall && x.object == ArchId(0));
+        wall.flat_map(|x| x.positions.iter().map(|p| p[2])).fold(f32::NEG_INFINITY, f32::max)
+    };
+    assert!((top(&m) - 2.7).abs() < 1e-4);
+    m.frame = Some(FrameSettings { enabled: true, ..Default::default() });
+    assert!((top(&m) - 2.7).abs() < 1e-4, "not shown, it changes nothing");
+    m.frame = Some(FrameSettings { enabled: true, whole: true, ..Default::default() });
+    // Under 18 mm of deck, a joist of 235 mm and a plate of 38 mm.
+    assert!((top(&m) - (2.7 - 0.018 - 0.235 - 0.038)).abs() < 1e-4, "{}", top(&m));
+}
