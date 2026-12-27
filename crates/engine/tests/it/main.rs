@@ -98,6 +98,7 @@ mod fillet_chamfer;
 mod fillet_parallel_lines;
 mod fix_holds_grips;
 mod followups_626;
+mod frame_of_samples;
 mod greek_keyboard;
 mod grip_dim_input;
 mod grip_options;

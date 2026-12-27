@@ -42,6 +42,17 @@ fn opening_extra_part(m: &str) -> Option<&'static str> {
     }
 }
 
+/// The part of a member of the framing.
+fn framing_part(material: &str) -> Option<&'static str> {
+    use cadcraft_arch::frame::{Framed, MemberRole, of_mesh};
+    of_mesh(material).map(|(framed, role)| match framed {
+        Framed::Wall => "wall",
+        Framed::Floor if role == MemberRole::Rim => "rim",
+        Framed::Floor => "joist",
+        Framed::Roof => "roof",
+    })
+}
+
 /// Classify a mesh by its material name.
 ///
 /// Performs a case-insensitive substring match against a fixed priority
@@ -77,13 +88,8 @@ pub fn part_of(mesh: &Mesh) -> &'static str {
         return Surface::parse(key).map_or("wall", |s| unpainted_part(&s));
     }
     // Framing shown in place of a finish belongs to what it frames.
-    if let Some(rest) = m.strip_prefix("frame-") {
-        return match rest.split(':').next().unwrap_or(rest) {
-            "joist" => "joist",
-            "rim" => "rim",
-            "rafter" | "ridge" | "hip" | "valley" | "purlin" => "roof",
-            _ => "wall",
-        };
+    if let Some(part) = framing_part(&m) {
+        return part;
     }
     // Phase 31: sash, mullion, seat, headboard and bay roof meshes of an opening.
     if let Some(part) = opening_extra_part(&m) {

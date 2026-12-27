@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 
 use cadcraft_arch::boards::Board;
+use cadcraft_arch::frame::{HouseFrame, Member};
 use cadcraft_doc::arch::{ArchId, ArchModel, MaterialRef};
 use cadcraft_geom::Vec2;
 
@@ -43,12 +44,12 @@ pub(crate) struct BoardsIn {
     pub paths: Vec<(Vec<Vec2>, f64)>,
 }
 
-/// The boards of the walls, then of the rooms, of `model`.
-pub(crate) fn inputs(model: &ArchModel) -> Vec<(ArchId, BoardsIn)> {
+/// The boards of the walls, then of the rooms, of `model` with the frame `house`.
+pub(crate) fn inputs(model: &ArchModel, house: &HouseFrame) -> Vec<(ArchId, BoardsIn)> {
     let mut out = Vec::new();
     for (id, boards) in cadcraft_arch::wall_trim::wall_boards(model) {
         // A wall that shows its studs has no face to trim.
-        if model.wall(id).is_some_and(|w| cadcraft_arch::frame::of_wall(model, w).is_some()) {
+        if model.wall(id).is_some_and(|w| house.shows(model, w)) {
             continue;
         }
         let level = model.wall(id).map_or(0.0, |w| crate::level_for(model, w.base_level).elevation);
@@ -57,11 +58,11 @@ pub(crate) fn inputs(model: &ArchModel) -> Vec<(ArchId, BoardsIn)> {
     for room in &model.rooms {
         let level = || crate::level_for(model, room.level).elevation;
         if room.wainscot.is_some() {
-            let boards = cadcraft_arch::panelling::wainscot_boards(model, room);
+            let boards = cadcraft_arch::panelling::wainscot_boards(model, room, house);
             out.push((room.id, BoardsIn { base: "wainscot", object: room.id, level: level(), boards, ..Default::default() }));
         }
         // The ceiling goes with the floor's finish, the panels with their walls'.
-        if let Some(c) = room.ceiling_beams.as_ref().filter(|_| cadcraft_arch::frame::of_room(model, room).is_none()) {
+        if let Some(c) = room.ceiling_beams.as_ref().filter(|_| !cadcraft_arch::frame::floor_shows(model, room)) {
             let (boards, paths) = cadcraft_arch::panelling::ceiling_boards(model, room);
             let molding = (c.molding, c.material.clone());
             out.push((room.id, BoardsIn { base: "ceiling-beam", object: room.id, level: level(), boards, molding, paths }));
@@ -102,9 +103,10 @@ pub(crate) fn meshes(i: &BoardsIn) -> Vec<Mesh> {
         .collect()
 }
 
-/// The framing members `boards` of the wall, room or roof `object`, whose level stands at `level`.
-pub(crate) fn frame_meshes(object: ArchId, level: f64, boards: &[Board]) -> Vec<Mesh> {
-    meshes(&BoardsIn { base: "frame", object, level, boards: boards.to_vec(), ..Default::default() })
+/// The framing `members` of the wall, room or roof `object`, whose level stands at `level`.
+pub(crate) fn frame_meshes(object: ArchId, level: f64, members: &[Member]) -> Vec<Mesh> {
+    let boards = members.iter().map(|m| m.board.clone()).collect();
+    meshes(&BoardsIn { base: "frame", object, level, boards, ..Default::default() })
 }
 
 fn board(b: &Board, object: ArchId) -> Mesh {
@@ -258,7 +260,7 @@ mod tests {
         m.push_opening(cadcraft_doc::arch::Opening { offset: 2.5, ..Default::default() });
         let roof = cadcraft_arch::roof::build_roof(&m, 0, &Default::default()).expect("a roof");
         m.roofs.push(roof);
-        m.frame = Some(cadcraft_doc::arch::FrameSettings { whole: true, ..Default::default() });
+        m.frame = Some(cadcraft_doc::arch::FrameSettings { enabled: true, whole: true, ..Default::default() });
         m
     }
 
@@ -275,8 +277,11 @@ mod tests {
         for (name, want) in [("frame-stud", Wall), ("frame-header", Wall), ("frame-joist", Room), ("frame-rafter", Roof), ("frame-ridge", Roof)] {
             assert_eq!(kind(name), Some(want), "{name}");
         }
+        assert_eq!(crate::object_key(&Mesh::new("frame-roof-trimmer", ArchId(0))).kind, Roof, "beside a skylight");
         let finish = |m: &&Mesh| ["wall", "floor", "roof", "wainscot", "ceiling"].iter().any(|p| m.material.starts_with(p));
         assert_eq!(scene.meshes.iter().find(finish).map(|m| m.material.as_str()), None);
+        // The piece that stands for a lintel in a finished wall gives way to the header.
+        assert!(!scene.meshes.iter().any(|m| m.material.ends_with("-header") && !m.material.starts_with("frame-")));
         assert!(scene.meshes.iter().any(|m| m.material.starts_with("door-")), "the door stays");
         // The gable studs go up under the roof; the rafters lie inside its thickness.
         let top = |name: &str| frame.iter().filter(|m| m.material == name).map(|m| m.bounds().max[2]).fold(0.0, f64::max);
@@ -300,13 +305,13 @@ mod tests {
             let count = |p: &str| scene.meshes.iter().filter(|x| x.material.starts_with(p)).count() > 0;
             (count("wainscot"), count("molding-"), count("frame-stud"), count("frame-joist"))
         };
-        let house = || FrameSettings { whole: true, ..Default::default() };
+        let house = || FrameSettings { enabled: true, whole: true, ..Default::default() };
         assert_eq!(shown(house()), (false, false, true, true));
         assert_eq!(shown(FrameSettings { floors: false, ..house() }), (false, false, true, false), "nothing floats before the studs");
         assert_eq!(shown(FrameSettings { walls: false, ..house() }), (true, true, false, true), "the walls are finished");
         // One wall shows its studs: the other three keep their panels.
         let ring = [(-1.0, -1.0), (7.0, -1.0), (7.0, 1.0), (-1.0, 1.0)].map(|(x, y)| Vec2::new(x, y)).to_vec();
-        m.frame = Some(FrameSettings { areas: vec![FrameArea { ring, ..Default::default() }], ..Default::default() });
+        m.frame = Some(FrameSettings { enabled: true, areas: vec![FrameArea { ring, ..Default::default() }], ..Default::default() });
         let scene = Scene3d::build(&m);
         let low = |p: &str| scene.meshes.iter().filter(|x| x.material.starts_with(p)).map(|x| x.bounds().min[1]).fold(f64::INFINITY, f64::min);
         assert!(low("frame-stud") < 0.1 && low("wainscot") >= -1e-6 && low("molding-") >= -1e-6, "{} {}", low("wainscot"), low("molding-"));
@@ -318,13 +323,47 @@ mod tests {
         assert!(!cadcraft_arch::molding_runs::room_runs(&m, &m.rooms[0]).is_empty(), "the schedule still counts them");
     }
 
+    /// A jog too short for studs keeps its finish: its trim, its panels and its molding stay with it.
+    #[test]
+    fn a_wall_without_room_for_studs_keeps_what_is_on_its_finish() {
+        use cadcraft_doc::arch::{FrameSettings, MoldingKind, RoomMolding};
+        let points = |c: &[(f64, f64)]| c.iter().map(|(x, y)| Vec2::new(*x, *y)).collect::<Vec<_>>();
+        let mut m = ArchModel { rooms: house().rooms, ..Default::default() };
+        let c = points(&[(-0.1, -0.1), (2.4, -0.1), (2.4, 0.0), (5.1, 0.0), (5.1, 4.1), (-0.1, 4.1)]);
+        for i in 0..6 {
+            m.push_wall(Wall { trim: house().walls[0].trim.clone(), ..Wall::new(c[i], c[(i + 1) % 6], 0.2) });
+        }
+        m.rooms[0].polygon = points(&[(0.0, 0.0), (2.3, 0.0), (2.3, 0.1), (5.0, 0.1), (5.0, 4.0), (0.0, 4.0)]);
+        let profile = cadcraft_arch::molding_profile::default_profile(MoldingKind::Base);
+        m.rooms[0].moldings = vec![RoomMolding { kind: MoldingKind::Base, profile, ..Default::default() }];
+        // What is within the jog, and what is beside another wall.
+        let on = |m: &ArchModel, p: &str| {
+            let scene = Scene3d::build(m);
+            let points = scene.meshes.iter().filter(|x| x.material.starts_with(p)).flat_map(|x| x.positions.clone()).collect::<Vec<_>>();
+            let jog = points.iter().filter(|q| (q[0] - 2.4).abs() < 0.25 && q[1] > -0.25 && q[1] < 0.15).count();
+            (jog > 0, points.len() > jog)
+        };
+        let parts = ["wall-trim-corner", "wainscot", "molding-"];
+        for p in parts {
+            assert_eq!(on(&m, p), (true, true), "{p}");
+        }
+        m.frame = Some(FrameSettings { enabled: true, whole: true, ..Default::default() });
+        for p in parts {
+            assert_eq!(on(&m, p), (true, false), "{p}");
+        }
+        let mut cache = SceneCache::new(&m).0;
+        m.walls[1].thickness = 0.15;
+        cache.update(&m);
+        assert_eq!(cache.scene().digest(), Scene3d::build(&m).digest());
+    }
+
     #[test]
     fn one_area_shows_one_roof_slope_and_the_cache_follows_the_switch() {
         let mut m = framed();
         let mut cache = SceneCache::new(&m).0;
         let ring = [(-2.0, -2.0), (8.0, -2.0), (8.0, 1.5), (-2.0, 1.5)].map(|(x, y)| Vec2::new(x, y)).to_vec();
         let area = cadcraft_doc::arch::FrameArea { ring, ..Default::default() };
-        m.frame = Some(cadcraft_doc::arch::FrameSettings { areas: vec![area], walls: false, floors: false, ..Default::default() });
+        m.frame = Some(cadcraft_doc::arch::FrameSettings { enabled: true, areas: vec![area], walls: false, floors: false, ..Default::default() });
         cache.update(&m);
         assert_eq!(cache.scene().digest(), Scene3d::build(&m).digest());
         let count = |p: &str| cache.scene().meshes.iter().filter(|m| m.material.starts_with(p)).count();

@@ -234,13 +234,14 @@ pub(crate) fn node_names(scene: &Scene3d) -> Vec<String> {
 /// `roof-r0-frame-rafter`.
 pub(crate) fn board_name(material: &str, object: cadcraft_doc::ArchId) -> Option<String> {
     let part = material.split(':').next()?;
-    if let Some(rest) = part.strip_prefix("frame-") {
-        let of = match rest {
-            "joist" | "rim" => format!("floor-r{}", object.0),
-            "rafter" | "ridge" | "hip" | "valley" | "purlin" => format!("roof-r{}", object.0),
-            _ => format!("wall-w{}", object.0),
+    if let Some((framed, role)) = cadcraft_arch::frame::of_mesh(part) {
+        use cadcraft_arch::frame::Framed;
+        let of = match framed {
+            Framed::Wall => "wall-w",
+            Framed::Floor => "floor-r",
+            Framed::Roof => "roof-r",
         };
-        return Some(format!("{of}-frame-{rest}"));
+        return Some(format!("{of}{}-frame-{}", object.0, role.word()));
     }
     if let Some(rest) = part.strip_prefix("wall-trim-") {
         return Some(format!("wall-w{}-trim-{rest}", object.0));

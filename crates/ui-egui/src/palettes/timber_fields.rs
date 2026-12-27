@@ -16,7 +16,7 @@ use super::arch_fields::{
 
 type Row = (&'static str, &'static str, Value, Input);
 
-fn rows(command: &'static str, list: Vec<Row>) -> Vec<ArchField> {
+pub(super) fn rows(command: &'static str, list: Vec<Row>) -> Vec<ArchField> {
     list.into_iter().map(|(key, label, value, input)| ArchField { key, label, value, input, command: Some(command) }).collect()
 }
 

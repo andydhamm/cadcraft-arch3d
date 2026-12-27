@@ -431,7 +431,8 @@ cargo run -q -p cadcraft-cli -- run --metric \
   --cmd 'roomdetect {}' \
   --cmd 'wall.trim {"style":"craftsman"}' --cmd 'opening.trim {"style":"craftsman"}' \
   --cmd 'room.wainscot {"style":"raised","height":1.1}' --cmd 'room.beams {"style":"coffers"}' \
-  --cmd 'arch.inspect {"trim":true}'
+  --cmd 'framing {"enabled":true}' --cmd 'opening.framing {"ids":["o1"],"headerPlies":3}' \
+  --cmd 'arch.inspect {"trim":true, "framing":true}'
 ```
 
 - **Exterior trim** (`wall.trim`: `simple`, `craftsman`, `belted`, `slabEdge`): `corner` boards at corners that stand
@@ -452,11 +453,48 @@ cargo run -q -p cadcraft-cli -- run --metric \
 - **Ceiling beams** (`room.beams`: `beams`, `coffers`): `spacing`, `width`, `depth`, `direction` in degrees (the
   room's short way when left out), and a `molding` in the coffers. The ceiling must be flat.
 - **Moldings:** `molding:picture-rail` and `molding:crown-stacked` are two more profiles for `room.moldings`.
-- **Framing** (`framing`): `{"show":"house"}` shows studs, joists and rafters in place of walls, floors, ceilings and
-  roofs, and `{"area":[[x,y], ...]}` adds a part of the plan: a wall, a floor or a roof slope whose middle lies in it
-  shows its framing, so one wing can be open and the rest finished. `walls`, `floors` and `roofs` switch each kind;
-  `studSpacing`, `joistSpacing`, `rafterSpacing`, `stock`, `joistDepth` and `rafterDepth` set the layout. A part goes
-  with the house when you move it. `{"remove":[x,y]}` puts the part under a point back, `{"show":"none"}` all of them. It is a picture of a frame, not a structural design. Plans keep showing the walls.
+- **Framing** (`framing`): `{"enabled":true}` gives the house a frame of studs, joists and rafters, and
+  `{"enabled":false}` takes it away. `{"show":"house"}` shows it in place of walls, floors, ceilings and roofs, and
+  `{"polygon":[[x,y], ...]}` adds a part of the plan: a wall, a floor or a roof slope whose middle lies in it shows its
+  framing, so one wing can be open and the rest finished. `walls`, `floors` and `roofs` switch each kind. A part goes
+  with the house when you move it. `{"removeAt":[x,y]}` puts the part under a point back, `{"show":"none"}` all of
+  them.
+  - Sizes: `standard` is `northAmerican` (the default, also in a metric drawing) or `metric`. `exteriorStudSize`,
+    `interiorStudSize`, `joistSize` and `rafterSize` take a name (`2x4` to `2x12`, `LVL 1-3/4x11-7/8`, `45x70` to
+    `45x245`, `LVL 45x300`) or thickness x depth in millimetres (`38x140`), and `studSpacing`, `joistSpacing` and
+    `rafterSpacing` a distance in metres; `null` goes back to the standard's. Joists and rafters are never deeper than
+    the floor or roof they are in.
+  - Outside walls get 2x6 studs, inside walls 2x4, 16 inches (0.4064 m) between their middles, measured from the start
+    of each wall's frame. In a wall too thin for its stud stands the deepest one that fits. The studs of an outside wall
+    stand 13 mm behind its inner face, those of an inside wall in the middle.
+  - Each wall has a plate at its foot, open at doors, and two on top, along the slope under a gable. The upper one goes on
+    over the joint of the lower ones at corners and where a wall ends on another one. At slanted corners the plates are
+    cut to one another. A corner has three studs, and a wall that ends on another one has a stud on each side of it to be
+    fixed to. An inside wall ends against a corner of the outside walls, also when it is in line with one of them.
+  - A wall that carries another storey ends level at that storey's foot. Where it goes on higher beside that storey, both
+    ends of its plates have a stud.
+  - The hole for a door or a window is 1 cm larger than its frame at the sides and at the top. It has a stud of full height
+    and a trimmer on both sides (two trimmers past 8 ft of opening in a wall that carries something), a header, a sill
+    under a window, and short studs over and under. Where the header nearly reaches the plates it stands tight under
+    them, or flat boards lie between. In outside walls the header is two 2x8 up to 4 ft of opening, two 2x10 up to 8 ft, two 2x12 up to
+    12 ft, then three LVL 1-3/4x11-7/8, with a filler where the studs are deeper; in inside walls it is one flat stud.
+    Openings with no room between them for the studs of both share what fits; with room for one stud or none, one header
+    goes over both and the highest of them says how it is made.
+  - **One wall** (`wall.framing {"ids":["w0"], ...}`): `studSize`, `studSpacing`, `topPlates` (1 to 3), `bearing` (an
+    inside wall that carries something gets headers on edge), `cornerLayout` (`three` or `twoAndClips`),
+    `junctionLayout` (`pair`, or `ladder` for short pieces between two studs) and `blocking` at half height. For a
+    corner or a junction it is enough that one of the two walls asks.
+  - **One opening** (`opening.framing {"ids":["o0"], ...}`): `headerSize`, `headerPlies`, `headerKind` (`onEdge` or
+    `flat`), `headerSide` (`outside`, `inside` or `middle` of the studs), `kingStuds` and `trimmers` on each side.
+  - `ids` takes a list or `"all"`, and `null` goes back to the house's value. The two are tools too (choose what to set,
+    then click walls or openings; **Wall Framing** and **Opening Framing** are in the Foundation and Deck
+    group of the tool set), and the Properties of a wall and of an opening show the same values while the house
+    has a frame. What depends on the size of the opening stays empty there until you set it; the reply says what it is.
+  - The reply counts the pieces by kind (`members`). `arch.inspect {"framing":true, "members":true}` lists each one with
+    its size and length. Walls of concrete or glass, cast, retaining, curved and very thin, low or short walls have no studs
+    and keep their finish; `notFramed` lists them with the reason. `notes` says where a size did not fit and what is there in its place.
+  - The frame is a drawing aid. Its sizes are common starting points and are not calculated: a builder, an engineer or
+    the local code has to confirm them. Plans keep showing the walls.
 - **Cast concrete** (`wall.cast`: `smooth`, `boards`): the faces show the panels of the form (`panelWidth`,
   `panelHeight`), their `joint`s, the holes of the ties (`tieSpacing`, `tieDiameter`) and, with `boards`, the mark of
   each form board (`boardWidth`).

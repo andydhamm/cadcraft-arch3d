@@ -77,11 +77,19 @@ impl ArchModel {
                 w.cast = None;
                 drop(super::wall_label(w.id), "concrete face", e);
             }
+            if let Some(Err(e)) = w.framing.as_ref().map(|f| f.check()) {
+                w.framing = None;
+                drop(super::wall_label(w.id), "framing", e);
+            }
         }
         for o in &mut self.openings {
             if let Some(Err(e)) = o.trim.as_ref().map(OpeningTrim::check) {
                 o.trim = None;
                 drop(super::opening_label(o.id), "trim", e);
+            }
+            if let Some(Err(e)) = o.framing.as_ref().map(|f| f.check()) {
+                o.framing = None;
+                drop(super::opening_label(o.id), "framing", e);
             }
         }
         for r in &mut self.rooms {

@@ -161,6 +161,8 @@ are keywords.
   the degrees. A door or window goes in a curved wall as in a straight one and follows the curve.
 - **Niche:** click a point on a wall, Enter. [Width/Height/Sill/Depth]
 - **Split Wall:** click the split point on a wall, Enter. [Height]
+- **Framing:** gives the house a frame and shows it. Click [House] for all of it, or click the corners of a part of
+  the plan, then Enter. [None] shows the finish again, [Remove] a click inside a part, and [Off] takes the frame away.
 - **Detect from Linework:** runs at once and opens its review.
 
 **Doors and Windows**
@@ -228,6 +230,10 @@ are keywords.
 
 - **Foundation:** Enter builds it. [Stem/Slab/Depth]
 - **Deck:** click each corner, then click the first point again, press Enter or click [Close].
+- **Wall Framing:** click what to set, then each wall, Enter to end; Enter before the first click takes all walls.
+  [Bearing/Notbearing/Blocking/Twostudcorners/Ladder/Oneplate/House]. [House] takes back what a wall has of its own.
+- **Opening Framing:** click what to set, then each door or window, Enter to end; Enter before the first click takes
+  all of them. [Threeplies/Flat/Onedge/Kings/Trimmers/House]
 
 **Kitchen and Bath**
 
@@ -330,12 +336,12 @@ step and read the reply in the failure message):
 
 | Group | Tools: label (`command`) |
 | --- | --- |
-| Walls | Wall (`wall`), Niche (`niche`), Split Wall (`wall.split`), Detect from Linework (`archdetect`), Post (`post`), Beam (`beam`), Exterior Trim (`wall.trim`), Show Framing (`framing`) |
+| Walls | Wall (`wall`), Niche (`niche`), Split Wall (`wall.split`), Detect from Linework (`archdetect`), Post (`post`), Beam (`beam`), Exterior Trim (`wall.trim`), Framing (`framing`) |
 | Doors and Windows | Door (`door`), Window (`window`), Garage Door (`garagedoor`), Cased Opening (`casedopening`), Edit Opening (`opening.edit`), Move Opening (`arch.opening.move`), Door and Window Trim (`opening.trim`), Window Frame (`opening.frame`) |
 | Rooms and Levels | Room (`room`), Level (`level`), Room Detect (`roomdetect`), Room Label (`room.label`), Show Level (`level.show`), Room Moldings (`room.moldings`), Wainscot (`room.wainscot`) |
 | Stairs and Railings | Stair (`stair`), Railing (`railing`) |
 | Roof and Ceilings | Roof Automatic (`roofauto`), Roof Plane (`roofplane`), Tray Ceiling (`tray`), Soffit (`soffit`), Ceiling Beams (`room.beams`), Dormer (`dormer`), Skylight (`skylight`) |
-| Foundation and Deck | Foundation (`foundation`), Deck (`deck`), Cast Concrete Wall (`wall.cast`), Canopy (`canopy`) |
+| Foundation and Deck | Foundation (`foundation`), Deck (`deck`), Wall Framing (`wall.framing`), Opening Framing (`opening.framing`), Cast Concrete Wall (`wall.cast`), Canopy (`canopy`) |
 | Kitchen and Bath | Cabinet (`cabinet`), Countertop (`countertop`), Fixture (`fixture`), Fill Cabinet Run (`cabinet.fill`), Backsplash (`backsplash`) |
 | Electrical and Lighting | Light Fixture (`lightfixture`), Outlet (`outlet`), Switch (`switch`), Light Set (`lightset`), Connection (`connection`), Auto Outlets (`outlets.auto`) |
 | Site and Terrain | Site Location (`site`), Terrain (`terrain`), Plant (`plant`), Contours (`terrain.contours`), Cut and Fill (`terrain.volumes`) |
