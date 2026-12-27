@@ -634,3 +634,35 @@ fn size_labels(model: &ArchModel, level: Option<u32>, sticks: Vec<Stick>, labels
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+    use cadcraft_doc::arch::{FrameSettings, Room};
+
+    /// A joist of a room, to put other boards in its place.
+    fn joist() -> Member {
+        let mut m = ArchModel::default();
+        m.push_room(Room { polygon: [(0.0, 0.0), (4.0, 0.0), (4.0, 5.0), (0.0, 5.0)].map(|(x, y)| Vec2::new(x, y)).to_vec(), ..Default::default() });
+        m.frame = Some(FrameSettings { enabled: true, ..Default::default() });
+        HouseFrame::make(&m, None).members().find(|x| x.key.role == MemberRole::Joist).unwrap().clone()
+    }
+
+    #[test]
+    fn a_plate_under_the_joists_is_not_seen_and_rooms_of_other_depths_have_their_own_size() {
+        let joist = joist();
+        let with = |x: f64, (y0, y1): (f64, f64), width: f64, z: (f64, f64)| {
+            let ring = [(x, y0), (x + width, y0), (x + width, y1), (x, y1)].map(|(x, y)| Vec2::new(x, y)).to_vec();
+            Member { board: crate::boards::Board { ring, z, along: Vec2::new(0.0, 1.0), ..Default::default() }, ..joist.clone() }
+        };
+        assert!(look(&with(0.0, (0.0, 4.0), 0.038, (2.4, 2.64))) == Look::Lines);
+        assert!(look(&with(0.0, (0.0, 4.0), 0.14, (2.4, 2.438))) == Look::Hidden);
+        // Joists side by side: 8 m long, some cut short by a hole, then those of a room 6 m deep.
+        let spans = [(0.0, 8.0), (0.0, 8.0), (3.0, 8.0), (3.0, 8.0), (0.0, 8.0), (0.7, 7.0), (0.7, 7.0), (0.7, 7.0)];
+        let sticks: Vec<Stick> = spans.iter().enumerate().filter_map(|(k, s)| Stick::new(&with(0.4 * k as f64, *s, 0.038, (2.4, 2.64)))).collect();
+        let counts: Vec<usize> = fields(&sticks).iter().map(|f| f.sticks.len()).collect();
+        assert_eq!(counts, [5, 3]);
+    }
+}

@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use cadcraft_arch::frame::HouseFrame;
 use cadcraft_color::{Color, Rgb};
 use cadcraft_doc::{ArchId, Drawing, Handle, Wall};
 use cadcraft_fonts::{TextFont, TextParams, place};
