@@ -174,7 +174,7 @@ struct Probe { point: vec3<f32>, _a: f32, normal: vec3<f32>, _b: f32 };
 // Per pixel (or per probe): the radiance sum in rgb, the sample count in w. For a pixel, the second
 // half of the buffer, accum[n + i] with n = width * height, is (luminance-squared sum, hit count,
 // clamp-loss luminance sum, adaptive state: 0 active, 1 converged). Two more parts are about
-// the camera rays that go straight on through clear glass only. PHOTO_PICTURE: the share of a picture
+// the camera rays as they go straight on, past the scene and through clear glass. PHOTO_PICTURE: the share of a picture
 // behind the scene that arrives, summed over the samples that show whether it does, their number in w.
 // PHOTO_WINDOWS: the radiance photo_f.w has taken (sum).
 @group(0) @binding(6) var<storage, read_write> accum: array<vec4<f32>>;

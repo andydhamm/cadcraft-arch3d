@@ -3,9 +3,12 @@
 //! one just past their glass, as wide as the hole and not as the glass, so what shows beside a pane
 //! is as much outside as what shows through it.
 
-use std::cell::OnceCell;
+use std::borrow::Cow;
+use std::cell::{OnceCell, RefCell};
+use std::collections::BTreeMap;
 
 use cadcraft_arch::dormer::Built;
+use cadcraft_arch::roof::Footprint;
 use cadcraft_doc::arch::curve::WallPath;
 use cadcraft_doc::arch::{ArchModel, Opening, OpeningKind, OpeningTop, Wall, is_glass_type};
 use cadcraft_geom::Vec2;
@@ -59,7 +62,7 @@ pub(crate) fn of<'a>(model: &ArchModel, rooms: &[Space], dormers: impl Iterator<
     if rooms.is_empty() {
         return Vec::new();
     }
-    let plan = Plan { model, rooms, lines: OnceCell::new() };
+    let plan = Plan { model, rooms, lines: OnceCell::new(), straight: OnceCell::new(), footprints: RefCell::default() };
     let mut out: Vec<Exit> = model.openings.iter().flat_map(|o| plan.opening(o)).collect();
     out.extend(model.walls.iter().flat_map(|w| plan.glass_wall(w)));
     out.extend(dormers.filter_map(crate::dormer::exit).filter(Exit::is_finite));
@@ -71,6 +74,9 @@ struct Plan<'a> {
     rooms: &'a [Space],
     /// The centre lines of the walls and the heights between which they stand.
     lines: OnceCell<Vec<([Vec2; 2], [f64; 2])>>,
+    /// The model with its roofs in straight planes, and the footprint of each level, for walls that follow a roof.
+    straight: OnceCell<Cow<'a, ArchModel>>,
+    footprints: RefCell<BTreeMap<u32, Option<Footprint>>>,
 }
 
 /// A face along a wall: the stretch of the wall, which side of it is outside (1 its left, -1 its right), how far
@@ -116,7 +122,7 @@ impl Plan<'_> {
         })
     }
 
-    /// Which side of `wall` is outdoors `u` along it at the height `z`, the other being indoors: 1 its left, -1 its right.
+    /// Which side of a wall is outdoors `u` along it at the height `z`, the other being indoors: 1 its left, -1 its right.
     fn open_side(&self, path: &WallPath, thickness: f64, u: f64, z: f64) -> Option<f64> {
         let indoors = |side: f64| {
             let across = path.at(u).1.perp() * side;
@@ -163,7 +169,13 @@ impl Plan<'_> {
 
     /// The highest place of a wall whose top follows the roof.
     fn wall_top(&self, wall: &Wall, base: f64, top: f64) -> f64 {
-        let line = crate::walls::roof_top_polyline(self.model, wall, base, top);
+        if self.model.roofs.is_empty() {
+            return top;
+        }
+        let straight = self.straight.get_or_init(|| cadcraft_arch::roof_parts::straight(self.model));
+        let mut footprints = self.footprints.borrow_mut();
+        let level = footprints.entry(wall.base_level).or_insert_with(|| cadcraft_arch::roof::level_footprint(self.model, wall.base_level));
+        let line = crate::walls::roof_top_polyline_in(straight, level.as_ref(), wall, base, top);
         line.iter().flatten().map(|p| base + p.y).fold(top, f64::max)
     }
 
@@ -327,6 +339,26 @@ mod tests {
                 .unwrap();
         m.walls[0] = Wall { split: Some(split), ..wall(1, [-0.1, -0.1], [10.1, -0.1]) };
         assert!(out(&m, [8.0, 2.0, 1.2], [8.0, -2.0, 1.2]) && !out(&m, [8.0, 2.0, 0.8], [8.0, -2.0, 0.8]));
+    }
+
+    /// A glass wall under a gable is an exit up to the ridge.
+    #[test]
+    fn a_glass_gable_is_an_exit_to_its_top() {
+        use cadcraft_doc::arch::{Roof, RoofDirective};
+        let mut m = house();
+        m.rooms = vec![Room { flat_ceiling: false, ..room(1, [0.0, 10.0], [0.0, 4.0]) }];
+        m.walls.pop();
+        for (k, w) in m.walls.iter_mut().enumerate() {
+            w.exterior = true;
+            if k % 2 == 1 {
+                (w.wall_type, w.thickness, w.roof_directive) = (GLASS_WALL_TYPE.into(), GLASS_THICKNESS, RoofDirective::Gable);
+            }
+        }
+        let seed = Roof { pitch_rise: 12.0, pitch_run: 12.0, overhang: 0.3, thickness: 0.2, ..Default::default() };
+        let roof = cadcraft_arch::roof::build_roof(&m, 0, &seed).unwrap();
+        m.push_roof(roof);
+        assert!(out(&m, [8.0, 2.0, 1.5], [14.0, 2.0, 5.0]), "{:?}", exits(&m));
+        assert_eq!(exits(&m).len(), 2);
     }
 
     /// A curved glass wall and a window in a curved wall have their exits on the curve.

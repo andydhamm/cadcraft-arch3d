@@ -330,10 +330,10 @@ impl PathTracer {
         } else {
             frame_lighting(&mut frame, &mut gpu_scene.ies, lighting, Some(camera), opts);
         }
-        let fits = |parts: u64| pixels * 16 * parts <= max_binding;
+        let fits = |parts: u64| accum_bytes / 2 * parts <= max_binding;
         let stops = lighting.look.window_stops;
-        let picture_note = frame_picture(&mut frame, scene, &gpu_scene, stops, fits(3));
         let windows_note = frame_windows(&mut frame, &mut gpu_scene, scene, stops, fits);
+        let picture_note = frame_picture(&mut frame, scene, &gpu_scene, fits);
         // A scene with copies has a compute kernel of its own; the ray-query kernel serves both.
         let extras = Extras { copies: !gpu_scene.copies.is_empty(), looks_out: parts(&frame) > 2, ..Default::default() };
         let trace = match &rq_pipelines {
@@ -1069,14 +1069,15 @@ fn parts(frame: &GpuFrame) -> u64 {
     2 + u64::from((frame.photo[0] & (PHOTO_PICTURE | PHOTO_WINDOWS)).count_ones())
 }
 
-/// `PHOTO_PICTURE` for a scene with a picture behind it that is seen through glass or beside what `windowStops` darkens.
-/// Without `room` for its part of the accumulator the picture shows only beside the scene, and the note says so.
-fn frame_picture(frame: &mut GpuFrame, scene: &Scene3d, gpu: &GpuScene, stops: f64, room: bool) -> Option<String> {
+/// `PHOTO_PICTURE` for a scene with a picture behind it that is seen through glass or beside what `PHOTO_WINDOWS` darkens.
+/// Where the accumulator may not have so many parts (`fits`) the picture shows only beside the scene, and the note says so.
+fn frame_picture(frame: &mut GpuFrame, scene: &Scene3d, gpu: &GpuScene, fits: impl Fn(u64) -> bool) -> Option<String> {
     let glazed = gpu.materials.iter().any(|m| m.flags & super::scene_gpu::MAT_GLASS != 0);
-    if frame.flags & FRAME_FURNACE != 0 || !(glazed || stops > 0.0) || !scene.backdrop.as_ref().is_some_and(is_picture) {
+    let darkened = frame.photo[0] & PHOTO_WINDOWS != 0;
+    if frame.flags & FRAME_FURNACE != 0 || !(glazed || darkened) || !scene.backdrop.as_ref().is_some_and(is_picture) {
         return None;
     }
-    if !room {
+    if !fits(parts(frame) + 1) {
         return Some("the image is too large to show the backdrop through glass".into());
     }
     frame.photo[0] |= PHOTO_PICTURE;
