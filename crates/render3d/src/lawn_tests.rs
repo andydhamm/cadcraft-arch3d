@@ -251,3 +251,182 @@ fn what_stands_on_a_lawn_keeps_its_lines() {
     let dark = |px: &[u8]| px.chunks_exact(4).filter(|p| p[0] < 140).count();
     assert!(dark(&with) > dark(&without) + 60, "{} against {}", dark(&with), dark(&without));
 }
+
+// ---- Lawns of every kind ----
+
+/// Rows of touching tiles of which each `size(k)` times as large as `grass` along x, y and z.
+fn field(grass: Grass, nx: u32, ny: u32, size: impl Fn(u32) -> [f64; 3]) -> Vec<Mesh> {
+    let one = |k: u32| stretched(grass, "turf", size(k), [f64::from(k % nx) * grass.side, f64::from(k / nx) * grass.side, 0.0]);
+    (0..nx * ny).map(one).collect()
+}
+
+/// A tile of `grass`, `size` times as large along x, y and z, whose corner stands at `at`.
+fn stretched(grass: Grass, symbol: &str, size: [f64; 3], at: [f64; 3]) -> Mesh {
+    let mut m = tile(grass, symbol, [0.0; 3]);
+    for p in &mut m.positions {
+        *p = [0, 1, 2].map(|k| (f64::from(p[k]) * size[k] + at[k]) as f32);
+    }
+    let place = Place([[size[0], 0.0, 0.0, at[0]], [0.0, size[1], 0.0, at[1]], [0.0, 0.0, size[2], at[2]]]);
+    m.copy_of = Some(CopyOf::new(Arc::new(Placed::new(symbol, place).in_category(grass.category)), 0));
+    m
+}
+
+/// Grass a little higher than a lawn may be is lawn where it stands among lower grass, all of it or none.
+#[test]
+fn tiles_of_uneven_height_are_one_lawn() {
+    let uneven = |k: u32| [1.0, 1.0, (0.085 + 0.03 * chance(k, 9)) / TURF.tall];
+    assert!(all_lawn(&field(TURF, 7, 7, uneven)), "heights from 8.5 to 11.5 cm");
+    assert!(no_lawn(&field(TURF, 7, 7, |_| [1.0, 1.0, 0.115 / TURF.tall])), "none of it is as low as a lawn");
+    let meadow = |k: u32| [1.0, 1.0, if k % 7 < 4 { 1.0 } else { 3.0 }];
+    let told = told(&field(TURF, 7, 7, meadow));
+    assert!(told.iter().enumerate().all(|(k, l)| *l == (k % 7 < 4)), "a meadow beside a lawn stays one: {told:?}");
+}
+
+/// What a copy is does not depend on which copies came before it.
+#[test]
+fn the_order_of_the_copies_does_not_matter() {
+    let big = || stretched(TURF, "turf", [21.0, 21.0, 1.0], [0.0, 0.0, 0.0]);
+    let small = || tile(TURF, "turf", [30.0, 30.0, 0.0]);
+    let (first, last) = (told(&[big(), small()]), told(&[small(), big()]));
+    assert_eq!(first, [last[1], last[0]]);
+    // The same grass spread over 150 square metres lets the ground show.
+    assert_eq!(first, [false, false]);
+    let dense = Grass { blades: 20_000, ..TURF };
+    let (big, small) = (|| stretched(dense, "sod", [5.0, 5.0, 1.0], [0.0; 3]), || tile(dense, "sod", [30.0, 30.0, 0.0]));
+    assert_eq!((told(&[big(), small()]), told(&[small(), big()])), (vec![true, false], vec![false, true]));
+}
+
+/// The camera six metres over the lawn: 48 pixels to the metre, (0, -2.6) in the middle of the picture.
+fn from_above(off: &mut Offscreen, scene: &Scene3d, key: u64, style: Style) -> Vec<u8> {
+    draw_from(off, scene, key, style, Vec3::new(0.0, -2.6, 6.0), Vec3::new(0.0, -2.59, 0.0))
+}
+
+/// The pixel of [`from_above`] that shows the ground at (x, y).
+fn above(x: f64, y: f64) -> (u32, u32) {
+    let scale = 120.0 / (6.0 * 22.5f64.to_radians().tan());
+    ((160.0 + x * scale) as u32, (120.0 - (y + 2.6) * scale) as u32)
+}
+
+fn rgb(px: &[u8], (x, y): (u32, u32)) -> [f64; 3] {
+    let i = ((y * SIZE.0 + x) * 4) as usize;
+    [0, 1, 2].map(|k| f64::from(px[i + k]))
+}
+
+fn tone(c: [f64; 3]) -> f64 {
+    c.iter().sum::<f64>() / 3.0
+}
+
+/// Seen from straight above thin turf is mostly earth, and still one calm area without islands.
+#[test]
+fn thin_turf_seen_from_above_is_one_area() {
+    let Some(mut off) = renderer() else { return };
+    let thin = Grass { blades: 700, ..TURF };
+    assert!(all_lawn(&lawn(thin)));
+    let wide = stretched(Grass { blades: 30_000, ..TURF }, "turf", [16.0, 8.0, 1.0], [-4.8, -4.8, 0.0]);
+    assert!(all_lawn(std::slice::from_ref(&wide)));
+    for (what, grass) in [("thin tiles", lawn(thin)), ("one wide tile", vec![wide])] {
+        let scene = garden(grass);
+        for (style, most) in DRAWINGS.into_iter().zip([2.5, 0.2, 3.0, 1.0]) {
+            let px = from_above(&mut off, &scene, 1 + u64::from(what.len() > 12), style);
+            let g = grain(&px, 50..190);
+            eprintln!("{what}, {style:?}: {g:.2}");
+            assert!(g < most, "{what}, {style:?}: a grain of {g:.2}");
+        }
+    }
+}
+
+/// The light on a lawn is that of all one sees there: from above the earth between the blades is part of it.
+#[test]
+fn a_lawn_from_above_is_as_light_as_it_was() {
+    let Some(mut off) = renderer() else { return };
+    let thin = Grass { blades: 700, ..TURF };
+    let mean = |px: &[u8]| {
+        let t = tones(px, 50..190);
+        t.iter().sum::<f64>() / t.len() as f64
+    };
+    let lawn_tone = mean(&from_above(&mut off, &garden(lawn(thin)), 1, Style::Duotone));
+    let blade_by_blade = mean(&from_above(&mut off, &garden(lawn(Grass { category: "Rugs", ..thin })), 2, Style::Duotone));
+    assert!((lawn_tone - blade_by_blade).abs() < 25.0, "{lawn_tone:.0}, blade by blade {blade_by_blade:.0}");
+}
+
+/// The shadow of a thin post lies on the lawn over its whole length.
+#[test]
+fn a_thin_post_throws_its_shadow_on_the_lawn() {
+    let Some(mut off) = renderer() else { return };
+    let mut more = lawn(TURF);
+    more.push(slab("wall", 5, [-0.05, -3.45, 0.0], [0.05, -3.35, 2.0]));
+    let scene = garden(more);
+    for (style, least) in [(Style::Vector, 12.0), (Style::Watercolor, 8.0), (Style::Duotone, 25.0)] {
+        let px = from_above(&mut off, &scene, 1, style);
+        let lit = tone(rgb(&px, above(-1.5, -2.0)));
+        // The light comes from (-0.4, -0.6, 0.69): the shadow is 2.1 m long.
+        for k in 2..8 {
+            let along = f64::from(k) * 0.2;
+            let (x, y) = above(along * 0.4 / 0.69, -3.4 + along * 0.6 / 0.69);
+            let darkest = (0..81).map(|i| tone(rgb(&px, (x + i % 9 - 4, y + i / 9 - 4)))).fold(255.0, f64::min);
+            assert!(darkest < lit - least, "{style:?}, {along:.1} m up the post: {darkest:.0} on {lit:.0}");
+        }
+    }
+}
+
+/// `meshes` in another material.
+fn of_material(mut meshes: Vec<Mesh>, material: &str) -> Vec<Mesh> {
+    meshes.iter_mut().for_each(|m| material.clone_into(&mut m.material));
+    meshes
+}
+
+fn coloured(base: [f32; 3]) -> cadcraft_arch3d::MaterialDef {
+    cadcraft_arch3d::MaterialDef { base_color: [base[0], base[1], base[2], 1.0], ..Default::default() }
+}
+
+/// Grass of two colours is two lawns, side by side or apart, and shades of one green are one.
+#[test]
+fn every_lawn_keeps_its_own_colour() {
+    let Some(mut off) = renderer() else { return };
+    let mut more = of_material(tiles(TURF, "green", [-4.8, -4.8], 8, 8), "green");
+    more.extend(of_material(tiles(TURF, "thyme", [0.0, -4.8], 8, 8), "thyme"));
+    let mut scene = garden(more);
+    scene.materials.insert("green".into(), coloured([0.12, 0.2, 0.05]));
+    scene.materials.insert("thyme".into(), coloured([0.45, 0.12, 0.5]));
+    for style in [Style::Vector, Style::Watercolor] {
+        let px = from_above(&mut off, &scene, 1, style);
+        let (left, right) = (rgb(&px, above(-1.5, -2.6)), rgb(&px, above(1.5, -2.6)));
+        assert!(left[1] > left[0] + 5.0 && left[1] > left[2] + 15.0, "{style:?}: green is {left:?}");
+        assert!(right[2] > right[1] + 15.0 && right[0] > right[1] + 10.0, "{style:?}: purple is {right:?}");
+    }
+    scene.materials.insert("thyme".into(), coloured([0.14, 0.22, 0.055]));
+    let px = from_above(&mut off, &scene, 2, Style::Vector);
+    assert_eq!(rgb(&px, above(-1.5, -2.6)), rgb(&px, above(1.5, -2.6)));
+}
+
+/// In a line drawing the rim is all that tells a bed from the lawn, however near their colours are.
+#[test]
+fn a_bed_of_nearly_the_same_colour_has_its_line() {
+    let Some(mut off) = renderer() else { return };
+    let mut scene = garden(of_material(lawn(TURF), "green"));
+    scene.meshes[1].material = "bed".into();
+    scene.materials.insert("green".into(), coloured([0.12, 0.2, 0.05]));
+    scene.materials.insert("bed".into(), coloured([0.13, 0.15, 0.11]));
+    let px = from_above(&mut off, &scene, 1, Style::LineDrawing);
+    let marked = (40..280u32).filter(|x| {
+        let (_, y) = above(0.0, 0.0);
+        (y.saturating_sub(5)..y + 5).any(|y| tone(rgb(&px, (*x, y))) < 170.0)
+    });
+    let n = marked.count();
+    assert!(n > 215, "{n} of 240 columns show the edge of the bed");
+}
+
+/// A lawn on the floor of a room is as calm as one outside.
+#[test]
+fn a_lawn_in_a_room_is_calm_too() {
+    let Some(mut off) = renderer() else { return };
+    let mut scene = garden(lawn(TURF));
+    let (a, b) = (-8.0, 8.0);
+    let edges = vec![[a, a, b, a], [b, a, b, b], [b, b, a, b], [a, b, a, a]];
+    scene.spaces.push(cadcraft_arch3d::spaces::Space { edges, low: -0.5, ceiling: [0.0, 0.0, 8.0], ..Default::default() });
+    for (style, most) in DRAWINGS.into_iter().zip([6.0, 1.0, 3.5, 1.0]) {
+        let g = grain(&draw(&mut off, &scene, 1, style), GRASS);
+        eprintln!("{style:?}: {g:.2}");
+        assert!(g < most, "{style:?}: a grain of {g:.2}");
+    }
+}
