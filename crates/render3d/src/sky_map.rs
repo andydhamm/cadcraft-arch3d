@@ -162,6 +162,15 @@ impl SkyTexture {
         Self::of(device, queue, &levels(env), max_bytes, less)
     }
 
+    /// A picture of a valid `env` of at most 512 x 256 texels, from its map alone.
+    pub fn small(device: &wgpu::Device, queue: &wgpu::Queue, env: &Environment) -> Option<Self> {
+        if !env.is_valid() {
+            return None;
+        }
+        let plain = Environment { detail: None, ..env.clone() };
+        Self::of(device, queue, &make(&plain, 0), 700_000, 0)
+    }
+
     /// This texture when it is still the picture of `env`, else a new one.
     pub fn renewed(last: Option<Self>, device: &wgpu::Device, queue: &wgpu::Queue, env: &Environment) -> (Option<Self>, bool) {
         let picture = levels(env);

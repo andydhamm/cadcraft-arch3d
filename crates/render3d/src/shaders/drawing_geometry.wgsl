@@ -21,21 +21,11 @@ fn pack_normal(n: vec3<f32>) -> u32 {
     return q.x | (q.y << 10u);
 }
 
-// The depth the plane through a point with normal `n` gains in the sun's map from one texel to the next.
-fn plane_step(vp: mat4x4<f32>, size: f32, n: vec3<f32>) -> vec2<f32> {
-    let across = vec3<f32>(vp[0].x, vp[1].x, vp[2].x);
-    let up = vec3<f32>(vp[0].y, vp[1].y, vp[2].y);
-    let away = vec3<f32>(vp[0].z, vp[1].z, vp[2].z);
-    let fall = dot(n, away) / dot(away, away);
-    let steep = select(-1.0, 1.0, fall >= 0.0) * max(abs(fall), 0.05 / length(away));
-    return vec2<f32>(-dot(n, across) / dot(across, across), dot(n, up) / dot(up, up)) * 2.0 / (size * steep);
-}
-
 // The share of the sun that reaches `wpos`, blended over the texels of the map around: cut at a half it
 // is a clean line where a single texel's answer is a staircase. With `thin` the shadow of a thing narrower
 // than that is not passed over.
 fn smooth_sun(wpos: vec3<f32>, n: vec3<f32>, thin: bool) -> f32 {
-    let size = f32(textureDimensions(sun_map).x);
+    let size = sun_size();
     let clip = fr.sun_vp * vec4<f32>(off_the_face(fr.sun_vp, size, fr.sun.x, wpos, n), 1.0);
     if (clip.w <= 0.0) {
         return 1.0;
@@ -53,7 +43,7 @@ fn smooth_sun(wpos: vec3<f32>, n: vec3<f32>, thin: bool) -> f32 {
     var few = 0.0;
     for (var k = 0; k < 5; k = k + 1) {
         let o = select(vec2<f32>(0.0), vec2<f32>(f32((k - 1) & 1), f32((k - 1) >> 1u)) * 7.0 - vec2<f32>(3.0), k > 0);
-        few = few + textureSampleCompareLevel(sun_map, shadow_cmp, (first + o + vec2<f32>(0.5)) / size, ndc.z - fr.sun.x + dot(o - part, step));
+        few = few + sun_tap(first + o + vec2<f32>(0.5), ndc.z - fr.sun.x + dot(o - part, step));
     }
     if (few < 0.5 || (few > 4.5 && !thin)) {
         return few / 5.0;
@@ -65,7 +55,7 @@ fn smooth_sun(wpos: vec3<f32>, n: vec3<f32>, thin: bool) -> f32 {
             let o = vec2<f32>(f32(x), f32(y));
             let d = o - part;
             let w = max(1.0 - dot(d, d) / 14.0, 0.0);
-            lit = lit + w * textureSampleCompareLevel(sun_map, shadow_cmp, (first + o + vec2<f32>(0.5)) / size, ndc.z - fr.sun.x + dot(d, step));
+            lit = lit + w * sun_tap(first + o + vec2<f32>(0.5), ndc.z - fr.sun.x + dot(d, step));
             sum = sum + w;
         }
     }
@@ -87,9 +77,6 @@ fn own_paint(v: VOut) -> vec4<f32> {
     return vec4<f32>(select(u.albedo * select(mean, broad, marked(512u)), vec3<f32>(1.0), p._p6.x > 0.0), seen.a * p.alpha);
 }
 
-// How far off a face the place lies that is looked up in the rooms: more than a room reaches above its
-// ceiling (spaces.rs), so that the upper side of a ceiling is outdoors.
-const OFF_THE_FACE: f32 = 0.06;
 // As high as the highest grass of a lawn stands (lawn.rs): no blade is above it.
 const OVER_A_LAWN: f32 = 0.125;
 
