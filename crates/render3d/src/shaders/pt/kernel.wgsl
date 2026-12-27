@@ -281,6 +281,24 @@ fn pt_shading_normal(tri: u32, n: vec3<f32>, u: f32, v: f32) -> vec3<f32> {
     return mapped;
 }
 
+// The shading normal `n` of a face with the normal `face`, bent back where it leans away from the viewer (toward
+// `wo`) until that just sees it: a relief looked at from a shallow angle would have black patches of what is turned
+// away and reflects nothing.
+fn seen_normal(n: vec3<f32>, face: vec3<f32>, wo: vec3<f32>) -> vec3<f32> {
+    let least = min(0.1, dot(face, wo));
+    let seen = dot(n, wo);
+    if (seen >= least) {
+        return n;
+    }
+    // The part square to the viewer keeps its direction.
+    let across = n - wo * seen;
+    let long = length(across);
+    if (!(long > 1.0e-6)) {
+        return face;
+    }
+    return across * (sqrt(1.0 - least * least) / long) + wo * least;
+}
+
 // The angle (radians) one pixel spans, or for a path that starts on a surface a wide one.
 fn first_spread(start_depth: u32) -> f32 {
     return select(0.25, 2.0 * frame.lens2.y / f32(max(frame.size.y, 1u)), start_depth == 0u);
@@ -327,7 +345,7 @@ fn leaves_at(o: vec3<f32>, d: vec3<f32>) -> f32 {
 
 // The least share of the samples of a pixel that show what a window pane mirrors. Outdoors that is often far
 // brighter than the room behind, and the few samples the pane's own share gives it leave it grainy.
-const PANE_LEAST: f32 = 0.35;
+const PANE_LEAST: f32 = 0.3;
 
 // What decides on a pixel's first pane whether a sample is mirrored: spread evenly over a pixel's samples, so
 // that as many are as should be.
@@ -445,9 +463,10 @@ fn path_radiance(o_in: vec3<f32>, d_in: vec3<f32>, start_depth: u32, mode_in: u3
         if (dot(n, d) > 0.0) {
             n = -n;
         }
+        let face = n;
         n = pt_shading_normal(h.tri, n, h.u, h.v);
         let p = o + d * h.t;
-        n = pt_round_edge(h.tri, n, p);
+        n = seen_normal(pt_round_edge(h.tri, n, p), face, -d);
         var m = pt_vary(pt_textured(materials[tri.material], h.tri, h.u, h.v), p);
         if ((m.flags & MAT_GLASS) != 0u && m.transmission > 0.0 && m.transmission < 1.0) {
             // Glass that lets through a share of the light is clear for as many of the paths.
@@ -520,6 +539,11 @@ fn path_radiance(o_in: vec3<f32>, d_in: vec3<f32>, start_depth: u32, mode_in: u3
         }
         if (!(s.pdf > 0.0) || !(light_luminance(s.weight) > 0.0)) {
             break;
+        }
+        // A leaning normal can send a path into the surface, where it is lost: such a one goes out again.
+        let below = dot(s.dir, face);
+        if (below < 0.0 && !glass && !trans_active(m)) {
+            s.dir = s.dir - face * (2.0 * below);
         }
         throughput = throughput * s.weight;
         spread = bounce_spread(spread, s);
