@@ -28,6 +28,9 @@
 // traverse_test_main: for the traversal test, probes[i] is a ray (point = origin, normal =
 // direction) and accum[i] = (t, bitcast tri, u, v) of trace(origin, dir, PT_INF).
 
+// Set for a still with PHOTO_PICTURE or PHOTO_WINDOWS (shaders.rs `Extras`): any other does without the steps.
+override LOOKS_OUT: bool = false;
+
 // Up to this many lights are all sampled at every vertex; more, and one chosen uniformly is.
 const ALL_LIGHTS_MAX: u32 = 16u;
 // Frame photo flag (tracer.rs `PHOTO_AOV_MEAN`): the guides are sums over all samples, not sample 0's.
@@ -293,9 +296,9 @@ fn path_radiance(o_in: vec3<f32>, d_in: vec3<f32>, start_depth: u32, mode_in: u3
     res.roughness = 0.0;
     res.picture = vec4<f32>(0.0);
     res.taken = vec3<f32>(0.0);
-    let picture = (frame.photo.x & PHOTO_PICTURE) != 0u;
+    let picture = LOOKS_OUT && (frame.photo.x & PHOTO_PICTURE) != 0u;
     // Whether the path has gone straight on into the open air, and what it had added up to by then.
-    let windows = (frame.photo.x & PHOTO_WINDOWS) != 0u;
+    let windows = LOOKS_OUT && (frame.photo.x & PHOTO_WINDOWS) != 0u;
     var outdoors = false;
     var indoor_light = vec3<f32>(0.0);
     // Whether glass has mirrored the path, and what the panes before here let through straight on: a
@@ -427,8 +430,8 @@ fn path_radiance(o_in: vec3<f32>, d_in: vec3<f32>, start_depth: u32, mode_in: u3
         spread = bounce_spread(spread, s);
         inside_sigma = trans_inside_next(m, tri.n, -d, s.dir, inside_sigma);
         if (glass) {
-            turned = turned || dot(s.dir, ns) * dot(d, ns) < 0.0;
             if (picture) {
+                turned = turned || dot(s.dir, ns) * dot(d, ns) < 0.0;
                 clear = clear * glass_face(m, abs(dot(aim, tri.n)));
             }
             passed = passed + 1u;
@@ -465,7 +468,7 @@ fn path_radiance(o_in: vec3<f32>, d_in: vec3<f32>, start_depth: u32, mode_in: u3
             throughput = throughput / q;
         }
     }
-    if (outdoors) {
+    if (windows && outdoors) {
         res.taken = (res.radiance - indoor_light) * frame.photo_f.w;
         res.radiance = res.radiance - res.taken;
     }
@@ -510,9 +513,13 @@ fn trace_main(@builtin(global_invocation_id) at: vec3<u32>) {
         let cam = camera_ray(px, py, &r);
         let res = path_radiance(cam.o, cam.d, 0u, AREA_SEEN, 0.0, select(LOOK_DONE, LOOK_NOT, aov_mean || s == 0u), &r);
         hits = hits + res.hit;
-        picture = picture + res.picture;
+        if (LOOKS_OUT) {
+            picture = picture + res.picture;
+        }
         if (finite_rgb(res.radiance)) {
-            taken = taken + res.taken;
+            if (LOOKS_OUT) {
+                taken = taken + res.taken;
+            }
             let l = dot(res.radiance, vec3<f32>(0.2126, 0.7152, 0.0722));
             sum = sum + res.radiance;
             sq = sq + l * l;
@@ -551,6 +558,9 @@ fn trace_main(@builtin(global_invocation_id) at: vec3<u32>) {
     accum[n_pixels + i].y = accum[n_pixels + i].y + f32(hits);
     // The luminance the firefly clamp removed (clamp.wgsl).
     accum[n_pixels + i].z = accum[n_pixels + i].z + loss;
+    if (!LOOKS_OUT) {
+        return;
+    }
     var part = 2u * n_pixels + i;
     if ((frame.photo.x & PHOTO_PICTURE) != 0u) {
         accum[part] = accum[part] + picture;

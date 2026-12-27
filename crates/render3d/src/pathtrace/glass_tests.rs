@@ -113,10 +113,13 @@ fn even_sky(radiance: f32, visible: bool) -> Lighting {
 
 /// The finished image and the exposure it was made with.
 fn finished(s: &Scene3d, camera: &Camera, lighting: &Lighting, opts: &PathOptions) -> Option<(Vec<u8>, PathStats)> {
-    let gpu = shared_compute()?;
-    let mut t = PathTracer::new(&gpu, s, camera, lighting, false, (SIZE, SIZE), opts, None).unwrap();
+    finished_on(&shared_compute()?, s, camera, lighting, opts)
+}
+
+fn finished_on(gpu: &ComputeGpu, s: &Scene3d, camera: &Camera, lighting: &Lighting, opts: &PathOptions) -> Option<(Vec<u8>, PathStats)> {
+    let mut t = PathTracer::new(gpu, s, camera, lighting, false, (SIZE, SIZE), opts, None).unwrap();
     loop {
-        match t.step(&gpu) {
+        match t.step(gpu) {
             PathStatus::Running { .. } => {}
             PathStatus::Done { rgba, .. } => return Some((rgba, t.stats())),
             other => panic!("{other:?}"),
@@ -248,4 +251,10 @@ fn window_stops_leave_a_picture_alone() {
         blue(&b, sky)
     );
     assert!(f32::from(blue(&b, board)) < 0.5 * f32::from(blue(&a, board)), "the board: {} and {}", blue(&a, board), blue(&b, board));
+    // The ray-query kernel, where the adapter has it, does the same.
+    let Some(gpu) = crate::gputest::shared_compute_rq().filter(|g| g.ray_query) else { return };
+    let (c, stats) = finished_on(&gpu, &s, &view, &dark, &PathOptions { rt: true, ..opts }).unwrap();
+    assert!(stats.rt, "{:?}", stats.rt_error);
+    let near = |y: u32| (i32::from(blue(&b, y)) - i32::from(blue(&c, y))).abs() < 20;
+    assert!(near(sky) && near(board), "{} {} and {} {}", blue(&b, sky), blue(&b, board), blue(&c, sky), blue(&c, board));
 }

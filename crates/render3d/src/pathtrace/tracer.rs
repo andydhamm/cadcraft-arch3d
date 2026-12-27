@@ -12,7 +12,7 @@ use super::scene_gpu::{
     FRAME_CLIP, FRAME_FURNACE, FRAME_GROUND, FRAME_MOON, FRAME_SKY, FRAME_SUN, FRAME_SUN_NO_SHADOW, GpuFrame, GpuProbe, GpuScene, PHOTO_ADAPTIVE,
     PHOTO_CLAMP, PHOTO_PICTURE, PHOTO_WINDOWS, build_fitting,
 };
-use super::shaders::{PtPipelines, RqPtPipelines};
+use super::shaders::{Extras, PtPipelines, RqPtPipelines};
 use super::{DAY_EXPOSURE, Exposure, MAX_SNAPSHOTS, MAX_SPP, SKY_HORIZON_NITS, SKY_ZENITH_NITS};
 use super::{PathOptions, PathStats, PathStatus};
 use crate::camera::Camera;
@@ -48,7 +48,7 @@ pub struct PathTracer {
     aov: wgpu::Buffer,
     probes_buf: wgpu::Buffer,
     pipelines: std::sync::Arc<PtPipelines>,
-    /// The compute kernel for this scene.
+    /// The kernel for this still.
     trace: wgpu::ComputePipeline,
     rq_build: Option<RqBuild>,
     rq_pipelines: Option<std::sync::Arc<RqPtPipelines>>,
@@ -261,12 +261,6 @@ impl PathTracer {
             Some(Err(e)) => (None, Some(e)),
             None => (None, None),
         };
-        // A scene with copies has a kernel of its own; the ray-query kernel serves both.
-        let trace = if gpu_scene.copies.is_empty() || rq_pipelines.is_some() {
-            pipelines.trace.clone()
-        } else {
-            pipelines.for_copies(gpu, cache, "trace_main")?
-        };
         let d = &gpu.device;
 
         let aov = d.create_buffer(&wgpu::BufferDescriptor {
@@ -335,8 +329,16 @@ impl PathTracer {
             frame_lighting(&mut frame, &mut gpu_scene.ies, lighting, Some(camera), opts);
         }
         let fits = |parts: u64| pixels * 16 * parts <= max_binding;
-        let picture_note = frame_picture(&mut frame, scene, fits(3));
+        let picture_note = frame_picture(&mut frame, scene, &gpu_scene, fits(3));
         let windows_note = frame_windows(&mut frame, &mut gpu_scene, scene, ground, lighting, fits);
+        // A scene with copies has a compute kernel of its own; the ray-query kernel serves both.
+        let extras = Extras { copies: !gpu_scene.copies.is_empty(), looks_out: parts(&frame) > 2, ..Default::default() };
+        let trace = match &rq_pipelines {
+            Some(rq) if extras.looks_out => rq.looking_out(gpu, cache)?,
+            Some(rq) => rq.rq_trace.clone(),
+            None if extras == Extras::default() => pipelines.trace.clone(),
+            None => pipelines.with(gpu, cache, "trace_main", extras)?,
+        };
         let accum = d.create_buffer(&wgpu::BufferDescriptor {
             label: Some("pt accum"),
             size: pixels * 16 * parts(&frame),
@@ -431,7 +433,7 @@ impl PathTracer {
         });
         let storage = [&frame_buf, &self.accum, &self.aov, &self.probes_buf];
         let rq = self.rq_build.as_ref().zip(self.rq_pipelines.as_ref());
-        let (layout, pipeline) = rq.map_or((&self.pipelines.kernel_layout, &self.trace), |(_, rq)| (&rq.kernel_bind_group_layout, &rq.rq_trace));
+        let layout = rq.map_or(&self.pipelines.kernel_layout, |(_, rq)| &rq.kernel_bind_group_layout);
         let bind = self.buffers.bind_group(d, layout, "pt trace", storage);
         let acc = rq.map(|(build, rq)| {
             let entries = &[wgpu::BindGroupEntry { binding: 0, resource: build.tlas.as_binding() }];
@@ -440,7 +442,7 @@ impl PathTracer {
         let mut enc = d.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("pt trace") });
         {
             let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("pt trace"), timestamp_writes: None });
-            pass.set_pipeline(pipeline);
+            pass.set_pipeline(&self.trace);
             pass.set_bind_group(0, &bind, &[]);
             if let Some(acc) = &acc {
                 pass.set_bind_group(1, acc, &[]);
@@ -1013,10 +1015,11 @@ fn parts(frame: &GpuFrame) -> u64 {
     2 + u64::from((frame.photo[0] & (PHOTO_PICTURE | PHOTO_WINDOWS)).count_ones())
 }
 
-/// `PHOTO_PICTURE` for a scene with a picture behind it. Without `room` for its part of the accumulator the
+/// `PHOTO_PICTURE` for a scene with a picture behind it and glass to see it through. Without `room` for its part of the accumulator the
 /// picture shows only beside the scene, and the note says so.
-fn frame_picture(frame: &mut GpuFrame, scene: &Scene3d, room: bool) -> Option<String> {
-    if frame.flags & FRAME_FURNACE != 0 || !scene.backdrop.as_ref().is_some_and(is_picture) {
+fn frame_picture(frame: &mut GpuFrame, scene: &Scene3d, gpu: &GpuScene, room: bool) -> Option<String> {
+    let glazed = gpu.materials.iter().any(|m| m.flags & super::scene_gpu::MAT_GLASS != 0);
+    if frame.flags & FRAME_FURNACE != 0 || !glazed || !scene.backdrop.as_ref().is_some_and(is_picture) {
         return None;
     }
     if !room {
@@ -1207,7 +1210,8 @@ fn irradiance_at(
     gpu_scene.fits(scene, &gpu.device.limits())?;
     let buffers = SceneBuffers { maps, ..upload_scene(gpu, &gpu_scene) };
     let pipelines = PtPipelines::shared(gpu, None)?;
-    let pipeline = if gpu_scene.copies.is_empty() { pipelines.irradiance.clone() } else { pipelines.for_copies(gpu, None, "irradiance_main")? };
+    let pipeline =
+        if gpu_scene.copies.is_empty() { pipelines.irradiance.clone() } else { pipelines.with(gpu, None, "irradiance_main", Extras::COPIES)? };
 
     let gpu_probes: Vec<GpuProbe> = probes
         .iter()
@@ -1489,7 +1493,7 @@ fn run_entry_on(
     let kept = kept_entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(entry).cloned();
     let fresh = kept.is_none();
     let pipeline = match kept {
-        _ if buffers.copies && rq.is_none() => pipelines.for_copies(gpu, None, entry)?,
+        _ if buffers.copies && rq.is_none() => pipelines.with(gpu, None, entry, Extras::COPIES)?,
         Some(p) => p,
         None => {
             let label = if rq.is_some() { "pt-rq-kernel" } else { "pt-kernel" };
@@ -1505,7 +1509,7 @@ fn run_entry_on(
                 layout: Some(layout),
                 module: &module,
                 entry_point: Some(entry),
-                compilation_options: if rq.is_some() { super::shaders::with_copies() } else { Default::default() },
+                compilation_options: if rq.is_some() { Extras::COPIES.options() } else { Default::default() },
                 cache: None,
             })
         }
