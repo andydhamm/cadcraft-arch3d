@@ -13,8 +13,10 @@ pub(crate) fn plan_view_drawing(d: &Drawing, e: &Entity) -> Option<Drawing> {
     }
     let sheet = d.arch.sheet(&sheet_name)?;
     let view = sheet.views.iter().find(|v| v.number == number)?;
-    let SheetSource::Plan { view: name, level } = &view.source else {
-        return None;
+    let (name, level) = match &view.source {
+        SheetSource::Plan { view: name, level } => (name, level),
+        SheetSource::View { id } => return view_layers_on(d, *id),
+        _ => return None,
     };
     let plan = d.arch.plan_view(name)?;
     let mut local = d.clone();
@@ -34,8 +36,30 @@ pub(crate) fn plan_view_drawing(d: &Drawing, e: &Entity) -> Option<Drawing> {
     Some(local)
 }
 
+/// A clone of `d` with the layers of the view `id` on that the open plan view turns off: its rules are about the plan,
+/// not about the elevations on a sheet. `None` when there is none.
+fn view_layers_on(d: &Drawing, id: cadcraft_doc::ArchId) -> Option<Drawing> {
+    use cadcraft_doc::arch::{LAYER_ELEV_PATTERN, LAYER_ELEV_SWING, LAYER_ELEV_TAG};
+    let (view, plan) = (d.arch.view(id)?, cadcraft_arch::plan::active_view(&d.arch)?);
+    let own = [view.layer.as_str(), "A-SECT-MCUT", "A-ANNO-DIMS", LAYER_ELEV_PATTERN, LAYER_ELEV_SWING, LAYER_ELEV_TAG];
+    let hidden = |name: &&str| d.layer(name).is_some_and(|l| !l.on) && plan.turns_off(name);
+    let hidden: Vec<&str> = own.into_iter().filter(hidden).collect();
+    if hidden.is_empty() {
+        return None;
+    }
+    let mut local = d.clone();
+    for name in hidden {
+        if let Some(l) = local.layer_mut(name) {
+            l.on = true;
+        }
+    }
+    Some(local)
+}
+
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::unwrap_used)]
+
     use super::*;
     use cadcraft_doc::arch::sheet::{LINK_SHEET_VIEW, SheetView, link_tags};
     use cadcraft_doc::arch::{PlanKind, PlanView, Sheet};
@@ -245,5 +269,24 @@ mod tests {
         let mut e = Entity::new(Handle(1), EntityKind::Viewport(Viewport::default()));
         e.common.xdata = link_tags(LINK_SHEET_VIEW, "S1", 99).into_iter().collect();
         assert!(plan_view_drawing(&d, &e).is_none());
+    }
+
+    #[test]
+    fn a_view_on_a_sheet_keeps_the_layers_that_the_open_plan_turns_off_and_not_those_one_turned_off() {
+        use cadcraft_doc::arch::{ArchView, ROOF_FRAMING_PLAN};
+        let mut d = Drawing::new_metric();
+        let id = d.arch.push_view(ArchView { name: "South".into(), ..Default::default() }).unwrap();
+        for l in ["A-ELEV", "A-ANNO-DIMS"] {
+            d.ensure_layer(l);
+            d.layer_mut(l).unwrap().on = false;
+        }
+        assert!(view_layers_on(&d, id).is_none(), "no plan view is open: one's own choice");
+        d.arch.active_plan_view = Some("Roof Plan".into());
+        let local = view_layers_on(&d, id).unwrap();
+        assert!(local.layer("A-ELEV").unwrap().on && local.layer("A-ANNO-DIMS").unwrap().on);
+        d.arch.active_plan_view = Some("Floor Plan".into());
+        assert!(view_layers_on(&d, id).is_none(), "that plan shows them, so one turned them off");
+        d.arch.active_plan_view = Some(ROOF_FRAMING_PLAN.into());
+        assert!(!view_layers_on(&d, id).unwrap().layer("A-ELEV").unwrap().on, "a framing plan shows the views beside it");
     }
 }

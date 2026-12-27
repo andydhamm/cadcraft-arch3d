@@ -6,13 +6,13 @@ use cadcraft_arch::plan::framing::{FrameParts, framing_plan, is_shaded};
 use cadcraft_arch::plan::place::{Spot, text_width};
 use cadcraft_arch::plan::{PlanAnnotation, active_view};
 use cadcraft_color::{Color, Rgb};
-use cadcraft_doc::arch::{PlanKind, beam_handle, post_handle};
+use cadcraft_doc::arch::{FRAME_LAYERS, LAYER_FRAME_LABEL, LAYER_FRAME_WALL, PlanKind, beam_handle, post_handle};
 use cadcraft_doc::{Drawing, Wall};
 use cadcraft_geom::Vec2;
 
 use crate::arch::{arch_layer_skipped, layer_transparency, on_shown_level, push_polyline_with_transparency};
 use crate::arch_electrical::dashed_segments;
-use crate::{DPrim, DisplayList, Kind};
+use crate::{DPrim, DisplayList, Kind, NO_LAYER};
 
 fn ink_of(d: &Drawing, layer: &str) -> crate::Ink {
     crate::ink(Color::ByLayer, d.layer(layer).map(|l| l.color).unwrap_or(Color::Index(7)), Color::Index(7))
@@ -85,11 +85,26 @@ pub(crate) fn frame_plan(d: &Drawing, plotting: bool) -> PlanAnnotation {
 
 /// Append the frame of the house: its lines and studs, then the sizes over them.
 pub(crate) fn push_frame(d: &Drawing, list: &mut DisplayList, plotting: bool) {
-    let plan = frame_plan(d, plotting);
-    crate::arch_plan::push_plan_lines(d, list, plotting, &plan, false);
+    let mut plan = frame_plan(d, plotting);
+    if plan == PlanAnnotation::default() {
+        return;
+    }
+    // A piece has the handle of its wall, room or roof: its layer goes beside it.
+    let tag = |list: &mut DisplayList, layer: &str| {
+        let index = d.layers.iter().position(|l| l.name.eq_ignore_ascii_case(layer)).and_then(|i| u32::try_from(i).ok());
+        list.prim_layers.resize(list.prims.len(), index.unwrap_or(NO_LAYER));
+    };
+    list.prim_layers.resize(list.prims.len(), NO_LAYER);
+    let lines = std::mem::take(&mut plan.lines);
+    for layer in FRAME_LAYERS {
+        let on = PlanAnnotation { lines: lines.iter().filter(|l| l.layer == layer).cloned().collect(), ..Default::default() };
+        crate::arch_plan::push_plan_lines(d, list, plotting, &on, false);
+        tag(list, layer);
+    }
     for f in &plan.fills {
         push_fill(list, f.handle, &ink_of(d, &f.layer), &f.ring, layer_transparency(d, &f.layer));
     }
+    tag(list, LAYER_FRAME_WALL);
     for l in plan.labels.iter().filter(|l| l.masked) {
         let spot = Spot::new(l.at, Vec2::from_angle(l.rotation), (text_width(&l.text, l.height), l.height * 1.2));
         let before = list.prims.len();
@@ -99,6 +114,7 @@ pub(crate) fn push_frame(d: &Drawing, list: &mut DisplayList, plotting: bool) {
         }
     }
     crate::arch_plan::push_plan_labels(d, list, plotting, &plan);
+    tag(list, LAYER_FRAME_LABEL);
 }
 
 fn push_fill(list: &mut DisplayList, handle: cadcraft_doc::Handle, ink: &crate::Ink, ring: &[Vec2], transparency: u8) {
@@ -121,7 +137,7 @@ mod tests {
 
     use super::*;
     use crate::{Options, build_arch};
-    use cadcraft_doc::arch::{ArchId, Beam, FRAMING_PLAN, FrameSettings, LAYER_FRAME_WALL, Post, Room, RoomType, arch_handle, room_handle};
+    use cadcraft_doc::arch::{ArchId, Beam, FRAMING_PLAN, FrameSettings, Post, Room, RoomType, arch_handle, room_handle};
 
     /// The labels are placed by a table of widths, which must be the font's.
     #[test]

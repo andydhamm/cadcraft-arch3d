@@ -70,6 +70,8 @@ fn studs_are_filled_headers_dashed_and_joists_double_lines_on_their_layers() {
     // Two long lines of each, a board apart.
     let (a, b) = (joists[0], joists[2]);
     assert!(a.length() > 1.0 && (a.length() - b.length()).abs() < 1e-9 && a.a.dist(b.b) < 0.1);
+    // Every level at once is the lowest: joists over joists say nothing.
+    assert_eq!(framing_plan(&m, &HouseFrame::make(&m, None), None, ALL), plan(&m, 0, ALL));
     // The walls of the other level are left out.
     assert_eq!(p.fills.len(), plan(&m, 0, ALL).fills.len());
     let none = FrameParts { labels: true, ..Default::default() };
@@ -151,6 +153,8 @@ fn the_plan_says_once_that_nothing_is_calculated_and_shows_what_carries_the_floo
     assert!(notices.iter().all(|n| p.fills.iter().flat_map(|f| &f.ring).all(|q| q.y > n.at.y + 0.2)));
     assert!(!p.lines.iter().any(|l| l.kind == PlanLineKind::Support), "walls stand over walls");
     m.push_beam(Beam { level: 0, start: Vec2::new(0.1, 2.0), end: Vec2::new(8.9, 2.0), ..Default::default() });
+    // One beside the house, under no floor of this level, is left out.
+    m.push_beam(Beam { level: 0, start: Vec2::new(12.0, 2.0), end: Vec2::new(15.0, 2.0), ..Default::default() });
     let p = plan(&m, 1, ALL);
     let under: Vec<_> = p.lines.iter().filter(|l| l.kind == PlanLineKind::Support).collect();
     assert!(under.len() == 4 && under.iter().all(|l| l.dashed && l.layer == LAYER_FRAME_FLOOR));

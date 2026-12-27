@@ -23,6 +23,7 @@ pub const NOTICE: &str = "Drawing aid. Sizes are not calculated.";
 const TEXT: f64 = 0.18;
 const NOTE_TEXT: f64 = 0.2;
 const ROUND: f64 = 0.04;
+const APART: f64 = 0.15;
 /// Pieces nearer than this stand side by side (m).
 const TOUCHING: f64 = 0.1;
 /// The greatest distance between two joists of one field (m).
@@ -295,7 +296,8 @@ struct Labels<'a> {
 
 impl Labels<'_> {
     fn label(&mut self, text: &str, spot: Spot, hits: usize, handle: Handle) {
-        self.drawn.take(&spot);
+        // Two labels in one line stay apart.
+        self.drawn.take(&Spot { width: spot.width + 2.0 * APART, ..spot });
         let label = PlanLabel::new(LAYER_FRAME_LABEL, PlanLabelKind::FrameSize, text, spot.at, TEXT, handle);
         self.out.push_label(PlanLabel { rotation: upright(spot.along.angle()), masked: hits > 0, ..label });
     }
@@ -386,14 +388,14 @@ impl Labels<'_> {
 
     /// `text` beside `s`, along it or across it, on the side `outside` first; a line ties it to `s` from further off.
     fn beside(&mut self, s: &Stick, text: &str, outside: Option<Vec2>) {
-        let (width, height) = (text_width(text, TEXT) + 2.0 * ROUND, TEXT + 0.04);
+        let (width, height) = (text_width(text, TEXT) + 2.0 * ROUND, TEXT + 2.0 * ROUND);
         let (n, half, reach) = (s.dir.perp(), s.width / 2.0, (s.along.1 - s.along.0) / 2.0);
         let c = s.middle();
         let sides = if outside.is_some_and(|o| o.dot(n) < 0.0) { [-n, n] } else { [n, -n] };
         let count = (reach / SLIDE).floor().clamp(0.0, MOST_SLIDES) as i32;
         let slides: Vec<f64> = (0..=count).flat_map(|k| [k, -k]).skip(1).map(|k| SLIDE * f64::from(k)).collect();
         let mut spots: Vec<Spot> = Vec::new();
-        for away in (0..10).map(|k| 0.05 + 0.2 * f64::from(k)) {
+        for away in (0..32).map(|k| 0.05 + 0.06 * f64::from(k)) {
             for side in sides {
                 let along = |u: &f64| Spot::new(c + s.dir * *u + side * (half + away + height / 2.0), s.dir, (width, height));
                 let across = |u: &f64| Spot::new(c + s.dir * *u + side * (half + away + width / 2.0), n, (width, height));
@@ -451,16 +453,23 @@ fn on_level(model: &ArchModel, w: &Wall, level: Option<u32>) -> bool {
 fn below(model: &ArchModel, level: Option<u32>) -> Vec<(Vec<Vec2>, Handle)> {
     let Some(under) = level.and_then(|l| l.checked_sub(1)) else { return Vec::new() };
     let here: Vec<&Wall> = model.walls.iter().filter(|w| Some(w.base_level) == level).collect();
+    let samples = |a: Vec2, b: Vec2| [0.02, 0.25, 0.5, 0.75, 0.98].map(|t| a.lerp(b, t));
+    // Only what lies under this floor, not under a lower roof beside it.
+    let under_floor = |a: Vec2, b: Vec2| {
+        let rooms = || model.rooms.iter().filter(|r| Some(r.level) == level);
+        rooms().next().is_none() || samples(a, b).iter().any(|p| rooms().any(|r| cadcraft_geom::point_in_polygon(&r.polygon, *p)))
+    };
     let covered = |a: Vec2, b: Vec2| {
         let over = |p: Vec2| here.iter().any(|w| crate::poly::point_segment_dist(p, w.start, w.end) < w.thickness);
-        [0.02, 0.25, 0.5, 0.75, 0.98].iter().all(|t| over(a.lerp(b, *t)))
+        samples(a, b).into_iter().all(over)
     };
-    let walls = model.walls.iter().filter(|w| w.base_level == under && bears(w) && !w.is_curved() && !covered(w.start, w.end));
+    let walls =
+        model.walls.iter().filter(|w| w.base_level == under && bears(w) && !w.is_curved() && !covered(w.start, w.end) && under_floor(w.start, w.end));
     let wall = |w: &Wall| {
         let side = (w.end - w.start).normalized().perp() * (w.thickness / 2.0);
         (vec![w.start - side, w.end - side, w.end + side, w.start + side], arch_handle(w.id))
     };
-    let beams = model.beams.iter().filter(|b| b.level == under).map(|b| (b.outline(), beam_handle(b.id)));
+    let beams = model.beams.iter().filter(|b| b.level == under && under_floor(b.start, b.end)).map(|b| (b.outline(), beam_handle(b.id)));
     walls.map(wall).chain(beams).filter(|(ring, _)| ring.len() >= 3 && ring.iter().all(|p| p.is_finite())).collect()
 }
 
@@ -475,8 +484,10 @@ fn outward(model: &ArchModel, level: Option<u32>, p: Vec2, dir: Vec2) -> Option<
     }
 }
 
-/// What the plan of `level` shows of the frame `house` of `model` in the `parts` that are on.
+/// What the plan of `level` shows of the frame `house` of `model` in the `parts` that are on. A plan of every level at
+/// once shows the frame of the lowest: joists of several floors over one another say nothing.
 pub fn framing_plan(model: &ArchModel, house: &HouseFrame, level: Option<u32>, parts: FrameParts) -> PlanAnnotation {
+    let level = level.or_else(|| model.levels.iter().map(|l| l.index).min());
     let mut out = PlanAnnotation::default();
     if !parts.any() {
         return out;

@@ -143,6 +143,13 @@ impl Default for PlanView {
 }
 
 impl PlanView {
+    /// Whether opening this view turns `layer` off.
+    pub fn turns_off(&self, layer: &str) -> bool {
+        let saved = self.layers.layers.iter().find(|l| l.name.eq_ignore_ascii_case(layer));
+        let rule = || self.layers.rules.iter().rev().find(|r| wildcard_match(&r.pattern, layer));
+        saved.map_or_else(|| rule().is_some_and(|r| r.on == Some(false)), |l| !l.on)
+    }
+
     /// Give `layers` the state this view keeps. Only a framing plan turns the frame of the house on by a rule for
     /// every layer: in any other view a rule or a saved layer has to name it, or it is off.
     pub fn apply_layers(&self, layers: &mut [Layer]) {
@@ -378,7 +385,8 @@ pub fn template_plan_views() -> Vec<PlanView> {
 /// A framing plan that shows `parts` in the walls, with their sizes.
 fn framing_template(name: &str, parts: &[&str]) -> PlanView {
     let on = |pattern: &str| rule(pattern, Some(true), Some(0));
-    let mut rules = vec![rule("*", Some(false), None), on("0"), on("A-WALL")];
+    // The elevations and the drawings of walls lie beside the plan.
+    let mut rules = vec![rule("*", Some(false), None), on("0"), on("A-WALL"), on("A-ELEV*"), on("A-SECT*")];
     rules.extend(parts.iter().map(|l| on(l)));
     rules.push(on(LAYER_FRAME_LABEL));
     PlanView {

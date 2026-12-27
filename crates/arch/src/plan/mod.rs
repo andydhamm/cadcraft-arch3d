@@ -282,7 +282,9 @@ pub fn annotate(model: &ArchModel, view: Option<&PlanView>, level: Option<u32>) 
     }
     labels::room_labels(model, level, view.map_or_else(RoomLabelShow::default, |v| v.labels), &mut out);
     tags::schedule_labels(model, level, view.map_or_else(RoomLabelShow::default, |v| v.labels), &mut out);
-    callouts::callouts(model, level, &mut out);
+    if kind != PlanKind::Framing {
+        callouts::callouts(model, level, &mut out);
+    }
     out
 }
 

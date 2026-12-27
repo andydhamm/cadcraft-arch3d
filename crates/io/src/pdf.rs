@@ -545,7 +545,7 @@ fn write_pdf(d: &Drawing, items: &[(Space, PdfOptions)], o: &PdfOptions, text_as
             annotations_left -= page.links.len();
             let doc = writer.document_mut();
             // Groups are added to the document, so they must exist before the page starts.
-            groups.add(doc, d, &page.layers);
+            groups.add(doc, d, &page.layers, !o.include_off_layers);
             write_page(doc, &page, &groups, &mut fonts, &mut images, o.portrait_media)?;
             undashed = undashed.saturating_add(page.list.undashed);
         }
@@ -566,15 +566,16 @@ struct Groups {
 impl Groups {
     /// Add groups for the drawing layers in `layers` that don't have one yet, named after the
     /// layer and visible when the layer is on in `d`, the drawing as given (not the copy that
-    /// turns layers that are off on to plot them).
-    fn add(&mut self, doc: &mut kr::Document, d: &Drawing, layers: &[u32]) {
+    /// turns layers that are off on to plot them). When `all_shown`, only what is on where it is drawn is plotted: a
+    /// viewport can show a layer that is off in the drawing, so every group starts visible.
+    fn add(&mut self, doc: &mut kr::Document, d: &Drawing, layers: &[u32], all_shown: bool) {
         for l in layers {
             if self.ids.len() >= MAX_LAYERS || self.ids.contains_key(l) {
                 continue;
             }
             let Some(layer) = d.layers.get(*l as usize) else { continue };
             let name: String = layer.name.chars().take(MAX_LAYER_NAME).collect();
-            let id = doc.add_optional_content_group(name, layer.on);
+            let id = doc.add_optional_content_group(name, all_shown || layer.on);
             self.ids.insert(*l, id);
         }
     }
