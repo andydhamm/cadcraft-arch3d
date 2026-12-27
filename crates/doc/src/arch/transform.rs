@@ -480,8 +480,8 @@ impl ArchModel {
         }
     }
 
-    /// Give the copies in `now` their originals' paint.
-    fn copy_paint(&mut self, now: &HashMap<ObjectId, ArchId>) {
+    /// Give the copies in `now` (by what each is a copy of) their originals' paint.
+    pub fn copy_paint(&mut self, now: &HashMap<ObjectId, ArchId>) {
         let new = |kind: &'static str, id: ArchId| now.get(&(kind, id)).copied();
         let copies: Vec<(String, super::Paint)> = self
             .paints

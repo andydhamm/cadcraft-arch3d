@@ -107,10 +107,15 @@ fn path_kind(p: &Value) -> Result<PathKind> {
     }
 }
 
+/// The path material `name` stands for, however it is written.
+fn own_material(name: &str) -> Option<&'static str> {
+    PATH_MATERIALS.into_iter().find(|m| m.eq_ignore_ascii_case(name.trim()))
+}
+
 /// The material of a new path when it is not one that paths have by name: it becomes the path's paint.
 fn path_paint(s: &mut Session, p: &Value) -> Result<Option<Resolved>> {
     let Some(name) = p.get("path").and_then(|a| a.get("material")).and_then(Value::as_str).map(str::trim) else { return Ok(None) };
-    if name.is_empty() || PATH_MATERIALS.contains(&name) {
+    if name.is_empty() || own_material(name).is_some() {
         return Ok(None);
     }
     resolve_material(s, name).map(Some).map_err(|e| match e {
@@ -179,7 +184,7 @@ fn run_modify(s: &mut Session, p: &Value) -> Result<Value> {
                 let thickness = size_param(CMD, arg, "thickness", false)?.unwrap_or(kind.default_thickness());
                 let material = match arg.get("material") {
                     Some(Value::String(m)) if m.trim().is_empty() => return Err(bad(CMD, "`path.material` must be a non-empty string")),
-                    Some(Value::String(m)) if paint.is_none() => m.trim().to_string(),
+                    Some(Value::String(m)) if paint.is_none() => own_material(m).unwrap_or(m.trim()).to_string(),
                     None | Some(Value::Null | Value::String(_)) => kind.default_material().to_string(),
                     Some(_) => return Err(bad(CMD, "`path.material` must be a non-empty string")),
                 };
@@ -452,6 +457,21 @@ mod tests {
         s.execute("undo", &json!({})).unwrap();
         s.execute(CMD, &json!({"delete": "tm1"})).unwrap();
         assert!(!s.doc().unwrap().arch.paints.contains_key("terrain/tm1"));
+    }
+
+    /// A path's own materials are found however they are written, before a library material of that name.
+    #[test]
+    fn a_path_material_may_be_written_with_capitals() {
+        crate::library::testing::install_io();
+        let mut s = session();
+        for (n, name) in ["Gravel", "PAVERS", " Concrete ", "Mulch"].into_iter().enumerate() {
+            let p = json!({"path": {"kind": "sidewalk", "polygon": [[0, 1], [10, 1], [10, 2], [0, 2]], "material": name}});
+            s.execute(CMD, &p).unwrap();
+            let arch = &s.doc().unwrap().arch;
+            let ModifierKind::Path { material, .. } = &arch.terrain.as_ref().unwrap().modifiers[n].kind else { panic!("a path") };
+            assert_eq!(*material, name.trim().to_lowercase());
+            assert!(arch.paints.is_empty(), "{name}");
+        }
     }
 
     #[test]

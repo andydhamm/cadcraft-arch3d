@@ -787,7 +787,8 @@ cargo run -q -p cadcraft-cli -- render materials.dxf materials.png --adapter fal
 a wall (by offset or point/rotation) and include carcass, doors, and counters. Fixtures include sinks, toilets,
 bathtubs, ranges, refrigerators, and dishwashers. Their `offset` is the distance from the start of the wall to the
 middle of the cabinet or fixture; in a run of cabinets (`widths`) it is the middle of the first one. A sink or a hob
-from the library that is let into the counter has its room in the cabinet under it as well.
+from the library that is let into the counter has its room in the cabinet under it as well, a corner cabinet too, and in
+the base cabinets beside it when it is wider than its own.
 
 - **Cabinets**: `base`, `wall`, `tall`. Base cabinets have a counter at 0.914 m.
 - **Fixtures**: `sink`, `lavatory`, `toilet`, `bathtub`, `shower`, `range`, `refrigerator`, `dishwasher`.
@@ -858,7 +859,7 @@ depends on its placement and what you clicked:
 
 - a floor item stands on the level's floor at the click;
 - a wall item puts its back on the nearest wall face within 0.3 m of the click;
-- a ceiling item hangs with its top at the room's ceiling;
+- a ceiling item hangs with its top at the room's ceiling, and one thinner than the drawn ceiling (20 mm) under it;
 - a sink or cooktop clicked over a base cabinet goes into it, with a counter cut-out and a false top drawer, and a
   faucet snaps to its sink's back centre;
 - an appliance such as a 0.6 m dishwasher clicked in the gap between two base cabinets takes the gap, and the counter
@@ -936,7 +937,9 @@ code. `library.install {"from": dir}` adds such a converted folder as an install
 to update it). `library.local {"path": dir, "licence", "category"?}` reads `.glb` items from a folder outside the
 repository with one licence for the whole folder, sizes from the mesh bounds and categories from folder names where it
 has them. The licence is yours to give: never commit a local catalog. The folder is read once: what was learned of its
-files is kept in `local-files.json` in your library folder, and a file is read again as soon as it changes.
+files is kept in `local-files.json` in your library folder, and a file is read again as soon as it changes. A file that
+could not be read, because a disk or a share did not answer, is tried again the next time. What you gave the folder with
+the command is remembered with it.
 
 ### A furnished house
 
@@ -1486,7 +1489,7 @@ library.install {"from": "/path/to/unpacked-package"}
 reads a folder of `.glb` files under one licence. `category` files the items (Furniture by default; not User),
 `folder` names their folder, `symbolType` and `placement` set how they search and where they stand, `dedupe` drops
 items another catalog already has, and `noRedistribution` marks its items as not redistributable whatever the licence
-says. SimHome stays a local catalog and is never committed; its converter writes outside the work tree and its folder
+says, also after the next start. SimHome stays a local catalog and is never committed; its converter writes outside the work tree and its folder
 is read like this:
 
 ```text
