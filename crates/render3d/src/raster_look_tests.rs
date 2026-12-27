@@ -156,6 +156,98 @@ fn a_wall_that_goes_on_above_the_ceiling_is_dark_below_it() {
     }
 }
 
+/// A wall stands higher than the ceiling and nothing lies on it: seen from above, the strip over the ceiling is
+/// outdoors down to its foot, in the sun and in the light of the sky.
+#[test]
+fn a_wall_above_a_ceiling_is_light_down_to_the_ceiling() {
+    let Some(mut off) = renderer() else { return };
+    let ring = [[-3.0, -3.0, 3.0, -3.0], [3.0, -3.0, 3.0, 3.0], [3.0, 3.0, -3.0, 3.0], [-3.0, 3.0, -3.0, -3.0]];
+    let meshes = vec![
+        block("terrain", 1, [-24.0, -24.0, -0.1], [24.0, 24.0, 0.0]),
+        block("wall", 2, [-3.2, 3.0, 0.0], [3.2, 3.2, 3.0]),
+        block("wall", 3, [-3.2, -3.2, 0.0], [3.2, -3.0, 3.0]),
+        block("wall", 4, [-3.2, -3.0, 0.0], [-3.0, 3.0, 3.0]),
+        block("wall", 5, [3.0, -3.0, 0.0], [3.2, 3.0, 3.0]),
+        sheet("ceiling", 6, [[-3.0, -3.0, 2.7], [3.0, -3.0, 2.7], [3.0, 3.0, 2.7], [-3.0, 3.0, 2.7]]),
+    ];
+    let room = cadcraft_arch3d::spaces::Space { room: ArchId(6), edges: ring.to_vec(), ceiling: [0.0, 0.0, 2.75], ..Default::default() };
+    let scene = Scene3d { meshes, bounds: wide(), spaces: vec![room], ..Default::default() };
+    let mut e = Environment { width: 32, height: 16, rgb: vec![[2000.0; 3]; 512], intensity: 1.0, ..Default::default() };
+    e.key = e.compute_key();
+    let sky = under(Arc::new(e));
+    // Near by, and from so far away that a pixel is as high as the reach of the room above its ceiling.
+    for (from, fov) in [([0.4, 0.8, 4.4], 30.0), ([1.0, -8.0, 9.0], 15.0), ([1.0, -20.0, 20.0], 12.0)] {
+        let camera = eye(from, [0.0, 3.0, 2.8], fov);
+        for (name, lighting) in [("sun", sunny(sun_at(190.0, 45.0))), ("low sun", sunny(sun_at(215.0, 25.0))), ("sky", sky.clone())] {
+            let shot = Shot::of(&mut off, &scene, 1, &camera, &lighting);
+            let up = shot.at([0.0, 3.0, 2.92])[1];
+            let deck = shot.at([0.0, 2.8, 2.7])[1];
+            for x in (0..40).map(|k| -0.4 + 0.02 * k as f32) {
+                let (a, b) = (shot.place([x, 3.0, 2.92]), shot.place([x, 2.8, 2.7]));
+                for t in (0..60).map(|t| t as f32 / 59.0) {
+                    let here = shot.pixel((a[0] + (b[0] - a[0]) * t) as u32, (a[1] + (b[1] - a[1]) * t) as u32)[1];
+                    assert!(
+                        here > 0.93 * up.min(deck),
+                        "{name} from {from:?}: {here} at {x}, {t} of the way down, {up} up the wall, {deck} beside it"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// A slab lies on the ground beside a house and runs on for a long way: its shadow goes with it all along.
+#[test]
+fn a_thick_path_has_its_shadow_all_along() {
+    let Some(mut off) = renderer() else { return };
+    let meshes = vec![
+        block("terrain", 1, [-24.0, -24.0, -0.1], [24.0, 24.0, 0.0]),
+        block("wall", 2, [-3.0, 0.0, 0.0], [3.0, 5.0, 2.7]),
+        block("path-driveway-concrete", 3, [-1.0, -20.0, 0.0], [1.0, -0.5, 0.25]),
+    ];
+    let scene = Scene3d { meshes, bounds: wide(), ..Default::default() };
+    // The shadow falls to the west of it, 43 cm wide.
+    let lighting = sunny(sun_at(90.0, 30.0));
+    for y in [-3.0, -6.0, -9.0, -12.0, -15.0, -18.0] {
+        let shot = Shot::of(&mut off, &scene, 1, &eye([-2.6, y, 1.8], [-1.0, y, 0.0], 50.0), &lighting);
+        let ground = shot.at([-1.8, y as f32, 0.0])[1];
+        for k in 0..20 {
+            let here = shot.at([-1.2, y as f32 - 0.5 + 0.05 * k as f32, 0.0])[1];
+            assert!(here < 0.7 * ground, "the shadow at {y}, {k}: {here}, the ground {ground}");
+        }
+    }
+}
+
+/// A thin path that runs on past the map of the sun has no shadow there; where it goes there is no end to be seen.
+#[test]
+fn a_shadow_fades_where_the_map_ends() {
+    let Some(mut off) = renderer() else { return };
+    let ends = Bounds3::new([-300.0, -300.0, -0.1], [300.0, 300.0, 3.0]);
+    let meshes = vec![
+        block("terrain", 1, [-300.0, -300.0, -0.1], [300.0, 300.0, 0.0]),
+        block("wall", 2, [-3.0, -3.0, 0.0], [3.0, 3.0, 2.7]),
+        block("path-road-asphalt", 3, [5.0, -300.0, 0.0], [9.0, 300.0, 0.1]),
+        block("wall", 4, [20.0, -3.0, 0.0], [20.2, 3.0, 2.0]),
+    ];
+    let scene = Scene3d { meshes, bounds: ends, ..Default::default() };
+    // The road's shadow is 57 cm wide, to the west of it.
+    let lighting = sunny(sun_at(90.0, 10.0));
+    let mut before: Option<f32> = None;
+    let (mut darkest, mut lightest) = (f32::MAX, 0.0f32);
+    for step in 0..60 {
+        let y = -1.0 - 0.1 * f64::from(step);
+        let shot = Shot::of(&mut off, &scene, 1, &eye([2.8, y, 2.2], [4.75, y, 0.0], 40.0), &lighting);
+        // The share of the light that is left in it.
+        let share = shot.at([4.75, y as f32, 0.0])[1] / shot.at([4.0, y as f32, 0.0])[1];
+        if let Some(b) = before {
+            assert!((share - b).abs() < 0.35, "the shadow ends at {y}: {b}, then {share}");
+        }
+        before = Some(share);
+        (darkest, lightest) = (darkest.min(share), lightest.max(share));
+    }
+    assert!(lightest > 0.95 && darkest < 0.8, "the road leaves the map in these pictures: {darkest} to {lightest}");
+}
+
 /// What a slim post does on a wide lot: its shadow is a line from its foot on, and its own side in the sun is
 /// lit.
 #[test]
