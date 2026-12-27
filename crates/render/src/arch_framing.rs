@@ -69,23 +69,25 @@ pub(crate) fn thin_walls(d: &Drawing, plotting: bool) -> bool {
     parts_on(d, plotting).walls || active_view(&d.arch).is_some_and(|v| v.kind == PlanKind::Framing)
 }
 
+/// The frame of the house when the plan shows any of it; nothing is worked out while its layers are off.
+pub(crate) fn shown_frame(d: &Drawing, plotting: bool) -> Option<HouseFrame> {
+    parts_on(d, plotting).any().then(|| HouseFrame::make(&d.arch, None))
+}
+
 /// The ink a thin wall is filled with, when it is.
-pub(crate) fn shade(d: &Drawing, wall: &Wall, plotting: bool) -> Option<crate::Ink> {
-    (parts_on(d, plotting).walls && is_shaded(&d.arch, wall)).then(|| crate::ink(Color::True(SHADE), Color::Index(7), Color::Index(7)))
+pub(crate) fn shade(d: &Drawing, house: Option<&HouseFrame>, wall: &Wall, plotting: bool) -> Option<crate::Ink> {
+    let shaded = parts_on(d, plotting).walls && house.is_some_and(|h| is_shaded(h, wall));
+    shaded.then(|| crate::ink(Color::True(SHADE), Color::Index(7), Color::Index(7)))
 }
 
 /// What the plan shows of the frame of the house; nothing, and nothing is worked out, while its layers are off.
-pub(crate) fn frame_plan(d: &Drawing, plotting: bool) -> PlanAnnotation {
-    let parts = parts_on(d, plotting);
-    if !parts.any() {
-        return PlanAnnotation::default();
-    }
-    framing_plan(&d.arch, &HouseFrame::make(&d.arch, None), d.arch.plan_level, parts)
+pub(crate) fn frame_plan(d: &Drawing, house: Option<&HouseFrame>, plotting: bool) -> PlanAnnotation {
+    house.map_or_else(PlanAnnotation::default, |h| framing_plan(&d.arch, h, d.arch.plan_level, parts_on(d, plotting)))
 }
 
 /// Append the frame of the house: its lines and studs, then the sizes over them.
-pub(crate) fn push_frame(d: &Drawing, list: &mut DisplayList, plotting: bool) {
-    let mut plan = frame_plan(d, plotting);
+pub(crate) fn push_frame(d: &Drawing, list: &mut DisplayList, plotting: bool, house: Option<&HouseFrame>) {
+    let mut plan = frame_plan(d, house, plotting);
     if plan == PlanAnnotation::default() {
         return;
     }
@@ -199,7 +201,7 @@ mod tests {
         }
         view.apply_layers(&mut d.layers);
         d.arch.active_plan_view = Some(view.name.clone());
-        let plan = frame_plan(&d, false);
+        let plan = frame_plan(&d, shown_frame(&d, false).as_ref(), false);
         assert!(!plan.lines.is_empty() && !plan.labels.is_empty() && !plan.fills.is_empty());
         let list = build_arch(&d, &Options::default(), false);
         let on_room = list.prims.iter().filter(|p| p.handle == room_handle(ArchId(0))).count();

@@ -30,6 +30,8 @@ const TOUCHING: f64 = 0.1;
 const WIDEST_BAY: f64 = 1.3;
 /// The least number of joists that get a label of their own.
 const FIELD: usize = 3;
+/// How far both ends of two joists beside each other lie apart when they are not of one field (m).
+const OTHER_ROOM: f64 = 0.3;
 /// Shorter joists get no label while longer ones of their size have one (m).
 const STUB: f64 = 0.6;
 /// The length of the head of an arrow, and the shortest arrow; one that a text stands in has half of it on each side (m).
@@ -117,6 +119,12 @@ enum Look {
     Hidden,
 }
 
+/// Whether a board of a floor lies on its broad side: a plate under the joists, hidden by them.
+fn lies_flat(m: &Member) -> bool {
+    let side = crate::panelling::extent(&m.board.ring, m.board.along.normalized().perp());
+    m.key.host.framed != Framed::Roof && side.1 - side.0 > m.board.z.1 - m.board.z.0
+}
+
 fn look(m: &Member) -> Look {
     let upright = m.board.along == Vec2::ZERO;
     match (m.key.host.framed, m.key.role) {
@@ -124,7 +132,7 @@ fn look(m: &Member) -> Look {
         (Framed::Wall, MemberRole::Header) => Look::Dashed,
         (Framed::Wall, _) if upright => Look::Cut,
         (Framed::Wall, _) => Look::Hidden,
-        _ if upright => Look::Hidden,
+        _ if upright || lies_flat(m) => Look::Hidden,
         _ => Look::Lines,
     }
 }
@@ -193,8 +201,8 @@ impl Stick {
     }
 }
 
-/// What two sticks have in common when they can be of one kind: part, role, size and direction.
-/// ... and in a roof the roof: another one can lie over it.
+/// What two sticks have in common when they can be of one kind: part, role, size, direction, and in a roof the roof,
+/// as another one can lie over it.
 type Kind = (Framed, MemberRole, String, i64, u64);
 
 fn kind(s: &Stick) -> Kind {
@@ -268,6 +276,10 @@ fn fields(list: &[Stick]) -> Vec<Field> {
             }
             let Some(along) = a.shared(b).filter(|_| gap > TOUCHING) else { continue };
             next = gap;
+            // Beside a hole one end moves. Where both do, another room begins.
+            if (a.along.0 - b.along.0).abs().min((a.along.1 - b.along.1).abs()) > OTHER_ROOM {
+                continue;
+            }
             let clear = gap - (a.width + b.width) / 2.0;
             bays.push((i, Bay { across: a.across + a.width / 2.0 + clear / 2.0, clear, gap, along }));
             let (x, y) = (root(&mut of, i), root(&mut of, j));
@@ -451,7 +463,8 @@ fn floor_level(model: &ArchModel, m: &Member) -> Option<u32> {
         let off = |l: &&cadcraft_doc::arch::Level| (l.elevation - m.board.z.1).abs();
         model.levels.iter().min_by(|a, b| off(a).total_cmp(&off(b))).map(|l| l.index)
     };
-    model.room(m.key.host.id).map(|r| r.level).or_else(near)
+    let room = if m.key.host.framed == Framed::Floor { model.room(m.key.host.id) } else { None };
+    room.map(|r| r.level).or_else(near)
 }
 
 fn on_level(model: &ArchModel, w: &Wall, level: Option<u32>) -> bool {
@@ -566,7 +579,7 @@ pub fn framing_plan(model: &ArchModel, house: &HouseFrame, level: Option<u32>, p
         }
     }
     let mut notes = vec![NOTICE];
-    if parts.walls && model.walls.iter().any(|w| on_level(model, w, level) && is_shaded(model, w)) {
+    if parts.walls && model.walls.iter().any(|w| on_level(model, w, level) && is_shaded(house, w)) {
         notes.push("Shaded: bearing walls.");
     }
     if !beneath.is_empty() {
@@ -580,8 +593,8 @@ pub fn framing_plan(model: &ArchModel, house: &HouseFrame, level: Option<u32>, p
 }
 
 /// Whether the framing plan shades `w`: a bearing wall with a frame.
-pub fn is_shaded(model: &ArchModel, w: &Wall) -> bool {
-    bears(w) && crate::frame::settings(model).is_some() && crate::frame::unframed(model, w).is_none()
+pub fn is_shaded(house: &HouseFrame, w: &Wall) -> bool {
+    bears(w) && house.wall(w.id).is_some()
 }
 
 /// The sizes of the headers and the ridges beside them, then those of the joists and rafters between them.
@@ -606,7 +619,8 @@ fn size_labels(model: &ArchModel, level: Option<u32>, sticks: Vec<Stick>, labels
             }
         }
     }
-    for list in all.iter().filter(|((_, role, ..), _)| in_fields(*role)).map(|(_, list)| list) {
+    // The pieces between joists go without a word.
+    for list in all.iter().filter(|((_, role, ..), _)| in_fields(*role) && *role != MemberRole::Blocking).map(|(_, list)| list) {
         let fields = fields(list);
         let mut any = false;
         // Stubs beside a hole are of the field they were cut from.
