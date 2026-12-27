@@ -177,15 +177,20 @@ fn a_wall_above_a_ceiling_is_light_down_to_the_ceiling() {
     let sky = under(Arc::new(e));
     // Near by, from so far away that a pixel is as high as the reach of the room above its ceiling, and at so flat
     // an angle that the wall shows a pixel deep through the edge of the ceiling.
-    for (from, fov) in
-        [([0.4, 0.8, 4.4], 30.0), ([1.0, -8.0, 9.0], 15.0), ([1.0, -20.0, 20.0], 12.0), ([1.0, -9.0, 4.4], 14.0), ([-9.0, -14.0, 5.0], 12.0)]
-    {
+    for (from, fov) in [
+        ([0.4, 0.8, 4.4], 30.0),
+        ([1.0, -8.0, 9.0], 15.0),
+        ([1.0, -20.0, 20.0], 12.0),
+        ([1.0, -9.0, 4.4], 14.0),
+        ([-9.0, -14.0, 5.0], 12.0),
+        ([-11.0, -13.0, 4.2], 60.0),
+    ] {
         let camera = eye(from, [0.0, 3.0, 2.8], fov);
         for (name, lighting) in [("sun", sunny(sun_at(190.0, 45.0))), ("low sun", sunny(sun_at(215.0, 25.0))), ("sky", sky.clone())] {
             let shot = Shot::of(&mut off, &scene, 1, &camera, &lighting);
             let up = shot.at([0.0, 3.0, 2.92])[1];
             let deck = shot.at([0.0, 2.8, 2.7])[1];
-            for x in (0..40).map(|k| -0.4 + 0.02 * k as f32) {
+            for x in (0..120).map(|k| -0.4 + k as f32 * if fov > 50.0 { 0.023 } else { 0.0066 }) {
                 let (a, b) = (shot.place([x, 3.0, 2.92]), shot.place([x, 2.8, 2.7]));
                 for t in (0..60).map(|t| t as f32 / 59.0) {
                     let here = shot.pixel((a[0] + (b[0] - a[0]) * t) as u32, (a[1] + (b[1] - a[1]) * t) as u32)[1];
