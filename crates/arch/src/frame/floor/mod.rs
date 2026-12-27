@@ -32,6 +32,8 @@ const FURRING: f64 = 0.089;
 const PAST_THE_WALL: f64 = 0.61;
 /// Joists that run free too far both ways go the long way when they run free less than this share of the other.
 const MUCH_LESS: f64 = 0.9;
+/// Studs that stand further than this past the concrete under them are named (m).
+const STANDS_PAST: f64 = 0.002;
 /// Two heights this near are one (m).
 const LEVEL: f64 = 0.005;
 
@@ -51,6 +53,8 @@ struct Side {
     concrete: Option<f64>,
     /// With nothing under it, how far the nearest wall under the floor is: inside it or, below zero, outside it.
     reach: Option<f64>,
+    /// How far the studs on it stand in past the concrete under it.
+    past: f64,
 }
 
 /// The outline of one building on a level, or of a room by itself.
@@ -489,6 +493,12 @@ impl Laying<'_> {
         if full {
             self.note(None, part.room, format!("The floor of {} has more joists than are drawn.", self.i.name));
         }
+        // A room with a hole in its middle has its joists beside that.
+        let over = |r: &RoomOver| {
+            out.iter().any(|p| (1..8).any(|k| cadcraft_geom::point_in_polygon(&r.ring, super::on_middle(&p.ring, f64::from(k) / 8.0))))
+        };
+        let inside = |r: &RoomOver| cadcraft_geom::region::interior_point(&r.ring).is_some_and(|p| cadcraft_geom::point_in_polygon(&ring, p));
+        let under: Vec<ArchId> = self.i.rooms.iter().filter(|r| inside(r) || over(r)).map(|r| r.id).collect();
         for p in out {
             self.push(p, z, &part.size);
         }
@@ -497,10 +507,9 @@ impl Laying<'_> {
             turn = 0.0;
         }
         let about = Joists { size: part.size.clone(), spacing: part.spacing, direction: turn, z };
-        let in_it = |r: &&RoomOver| cadcraft_geom::region::interior_point(&r.ring).is_some_and(|p| cadcraft_geom::point_in_polygon(&ring, p));
-        for r in self.i.rooms.iter().filter(in_it) {
-            if part.room.is_some() || !self.made.by_room.contains_key(&r.id) {
-                self.made.by_room.insert(r.id, about.clone());
+        for id in under {
+            if part.room.map_or(!self.made.by_room.contains_key(&id), |own| own == id) {
+                self.made.by_room.insert(id, about.clone());
             }
         }
         if part.room.is_none() && self.made.joists.is_none() {
@@ -598,6 +607,17 @@ impl Laying<'_> {
                 None => format!("No wall stands under {}. A beam is needed.", wall_label(wall)),
             };
             self.note(Some(wall), None, text);
+        }
+        let mut said = Vec::new();
+        for (wall, past) in o.sides.iter().filter(|s| s.past > STANDS_PAST).filter_map(|s| Some((s.wall?, s.past))) {
+            if !said.contains(&wall) {
+                said.push(wall);
+                self.note(
+                    Some(wall),
+                    None,
+                    format!("The studs of {} stand {:.0} mm in past the concrete under it.", wall_label(wall), past * 1000.0),
+                );
+            }
         }
         for r in i.rooms.iter().filter(|r| r.offset != 0.0) {
             let depth = self.made.by_room.get(&r.id).map_or(0.0, |j| j.size.depth);

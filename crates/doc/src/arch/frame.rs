@@ -500,11 +500,11 @@ mod tests {
 
     #[test]
     fn the_framing_of_one_object_is_stored_and_dropped_when_unusable() {
-        use super::super::{Opening, Room, Wall};
-        let mut m = ArchModel::default();
+        use super::super::{Level, Opening, Room, Wall};
+        let mut m = ArchModel { levels: vec![Level::default()], ..Default::default() };
         let host = m.push_wall(Wall::new(Vec2::ZERO, Vec2::new(4.0, 0.0), 0.2));
         m.push_opening(Opening { host, offset: 2.0, ..Default::default() });
-        m.rooms.push(Room { polygon: square(0.0), ..Default::default() });
+        m.push_room(Room { polygon: square(0.0), ..Default::default() });
         let plain = serde_json::to_string(&m).expect("json");
         assert!(!plain.contains("framing"), "nothing is written for a wall like the house's");
         assert_eq!(serde_json::from_str::<ArchModel>(&plain).expect("loads"), m);
@@ -514,7 +514,7 @@ mod tests {
         m.openings[0].framing = Some(Box::new(round.clone()));
         let under = RoomFraming { joist_direction: Some(90.0), joist: LumberSize::named("2x8"), blocking: Some(true), ..Default::default() };
         m.rooms[0].framing = Some(Box::new(under.clone()));
-        assert!(m.validate().is_empty());
+        assert_eq!(m.validate(), Vec::<String>::new());
         let back: ArchModel = serde_json::from_str(&serde_json::to_string(&m).expect("json")).expect("loads");
         assert_eq!(back, m);
         m.walls[0].framing = Some(Box::new(WallFraming { stud_spacing: Some(f64::NAN), ..own }));

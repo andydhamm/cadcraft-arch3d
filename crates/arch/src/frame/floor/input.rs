@@ -277,8 +277,9 @@ impl Site<'_> {
     fn edge(&self, out: &mut Outline, (a, b): (Vec2, Vec2), wall: &Wall) {
         let (len, dir) = (a.dist(b), (b - a).normalized());
         let unders = self.under((a, b), wall.thickness);
-        // From the outer face to the studs of the wall itself.
-        let own = self.strip(wall.id, (a, b)).map_or(0.0, |(mid, half, s)| if s.has_studs() { mid - half } else { 0.0 }).max(0.0);
+        // From the outer face to both faces of the studs of the wall itself.
+        let studs = self.strip(wall.id, (a, b)).filter(|(.., s)| s.has_studs()).map(|(mid, half, _)| (mid - half, mid + half));
+        let own = studs.map_or(0.0, |s| s.0).max(0.0);
         let sill = self.timber.standard.layout().exterior_stud.depth;
         let long = |s: &&Stretch| s.u.1 - s.u.0;
         let main = unders.iter().filter(|s| !s.on.through).max_by(|p, q| long(p).total_cmp(&long(q)).then(q.mid.total_cmp(&p.mid)));
@@ -308,9 +309,11 @@ impl Site<'_> {
                 None => self.stem.then_some(self.level.elevation - self.level.structure),
             };
             let held = on.is_some() || self.stem || out.bare;
+            let inner = on.filter(|s| s.on.concrete).map(|s| s.mid + s.on.half).or((on.is_none() && self.stem).then_some(STEM_THICKNESS));
+            let past = studs.zip(inner).map_or(0.0, |(s, inner)| (s.1 - inner).max(0.0));
             let (p, q) = (a + dir * u, a + dir * v);
             let reach = if held { None } else { self.reach(p.mid(q), dir.perp()) };
-            out.sides.push(Side { a: p, b: q, wall: Some(wall.id), inset, along: Along::Rim, held, concrete, reach });
+            out.sides.push(Side { a: p, b: q, wall: Some(wall.id), inset, along: Along::Rim, held, concrete, reach, past });
         }
     }
 
@@ -390,7 +393,7 @@ impl Site<'_> {
             let held = bare || !unders.is_empty();
             let along = if through { Along::Ledger } else { Along::Rim };
             let inset = if through { inset.max(0.0) } else { inset };
-            out.sides.push(Side { a, b, wall: wall.map(|(w, _)| w.id), inset, along, held, concrete, reach: None });
+            out.sides.push(Side { a, b, wall: wall.map(|(w, _)| w.id), inset, along, held, concrete, ..Default::default() });
         }
         out
     }

@@ -176,6 +176,8 @@ pub struct HouseFrame {
     footprints: Footprints,
     /// The walls without studs that end under a floor.
     cuts: BTreeMap<ArchId, Cut>,
+    /// What there is to say about the openings in them.
+    cut_notes: Vec<Note>,
 }
 
 /// The outer footprints of a level's buildings, for its walls: as the roof has them all as one, and for its floors each
@@ -230,6 +232,7 @@ impl HouseFrame {
                 Made { members: members.into_iter().collect(), planes, ..Default::default() }
             }),
             footprints: prints.now,
+            cut_notes: too_high(model, &cuts),
             cuts,
             timber,
         }
@@ -275,8 +278,7 @@ impl HouseFrame {
         // One that lies under several open rooms goes with the first of them.
         let others: Vec<&Room> = model.rooms.iter().filter(on_level).filter(|r| r.id < room.id && open(r)).collect();
         let under = |m: &&Member| {
-            let along: Vec<Vec2> =
-                (0..=8).map(|k| m.board.ring[0].mid(m.board.ring[3]).lerp(m.board.ring[1].mid(m.board.ring[2]), f64::from(k) / 8.0)).collect();
+            let along: Vec<Vec2> = (0..=8).map(|k| on_middle(&m.board.ring, f64::from(k) / 8.0)).collect();
             let lies = |r: &Room| along.iter().any(|p| cadcraft_geom::point_in_polygon(&r.polygon, *p));
             lies(room) && !others.iter().any(|r| lies(r))
         };
@@ -338,7 +340,7 @@ impl HouseFrame {
 
     /// What there is to say about the frames of the walls.
     pub fn notes(&self) -> impl Iterator<Item = &Note> {
-        self.walls.values().flat_map(|p| &p.made.notes)
+        self.walls.values().flat_map(|p| &p.made.notes).chain(&self.cut_notes)
     }
 
     /// The size of the studs of the wall `id`, when it has a frame.
@@ -443,6 +445,22 @@ impl<'a> WallAt<'a> {
         }
         out
     }
+}
+
+/// The openings that go up past the joists on their wall, in walls that have no studs.
+fn too_high(model: &ArchModel, cuts: &BTreeMap<ArchId, Cut>) -> Vec<Note> {
+    let above = |o: &&Opening| {
+        let foot = || crate::wall_top::wall_span(model, model.wall(o.host)?).map(|z| z.0);
+        cuts.get(&o.host).zip(foot()).is_some_and(|(cut, foot)| foot + o.sill + o.height > cut.top + 1e-6)
+    };
+    let note = |o: &Opening| Note::new(o.host, Some(o.id), "it reaches up into the joists over it".into());
+    if cuts.is_empty() { Vec::new() } else { model.openings.iter().filter(above).map(note).collect() }
+}
+
+/// The middle of a board from its one end, at 0, to the other, at 1.
+fn on_middle(ring: &[Vec2], t: f64) -> Vec2 {
+    let [a, b, c, d, ..] = ring else { return crate::poly::centre(ring) };
+    a.mid(*d).lerp(b.mid(*c), t)
 }
 
 /// The frame of one floor, with what it was laid out from: as it is in the model, and with its walls settled.

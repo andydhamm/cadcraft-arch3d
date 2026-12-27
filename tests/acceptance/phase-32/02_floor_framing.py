@@ -44,8 +44,8 @@ def framing_of(cmds, what):
 
 
 def of_level(f, level, role=None):
-    ids = {r['id'] for r in f['rooms'] if r['level'] == level}
-    return [m for m in f['memberList'] if m['id'].split('/')[0] in ids and '-' not in m['id'].split('/')[0] and (role is None or m['role'] == role)]
+    ids = {r['id'] for r in f['rooms'] if (r['level'] == 'Upper') == (level == 1)}
+    return [m for m in f['memberList'] if m['id'].split('/')[0] in ids and (role is None or m['role'] == role)]
 
 
 def near(a, b):
@@ -96,7 +96,7 @@ if not of_level(f, 1, 'blocking'):
 print("ok: double joists and headers round the stairs")
 
 # 4. One room of its own.
-upper = [r['id'] for r in f['rooms'] if r['level'] == 1 and r.get('type') != 'openBelow']
+upper = [r['id'] for r in f['rooms'] if r['level'] == 'Upper' and r.get('type') != 'openBelow']
 right = next(r['id'] for r in f['rooms'] if r['id'] in upper and min(p[0] for p in r['polygon']) > 6)
 own = {"joistDirection": 0, "joistSpacing": 0.3, "blocking": True}
 g = framing_of(house() + [ON, cmd('room.framing', {"ids": [right], **own}), LIST], "one room turned")

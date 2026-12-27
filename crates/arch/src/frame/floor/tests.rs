@@ -2,8 +2,8 @@
 
 use cadcraft_doc::ArchModel;
 use cadcraft_doc::arch::{
-    ArchId, Beam, CONCRETE_WALL_TYPE, Foundation, FoundationKind, FrameSettings, Level, LumberSize, LumberStandard, Room, RoomFraming, RoomType,
-    Stair, Wall, WallFraming,
+    ArchId, Beam, CONCRETE_WALL_TYPE, Foundation, FoundationKind, FrameSettings, Level, LumberSize, LumberStandard, Opening, Room, RoomFraming,
+    RoomType, Stair, Wall, WallFraming,
 };
 use cadcraft_geom::{Vec2, point_in_polygon};
 
@@ -675,4 +675,38 @@ fn walls_in_one_line_are_looked_at_one_by_one() {
     let all: Vec<Member> = HouseFrame::make(&m, None).members().cloned().collect();
     assert_eq!((overlaps("front", &all), loose("front", &m)), (vec![], vec![]));
     assert!(HouseFrame::make(&m, None).floor_notes().next().is_none());
+}
+
+/// A hole in the middle of a room leaves joists beside it only: the room's floor has a frame all the same.
+#[test]
+fn a_room_with_a_hole_in_its_middle_has_joists() {
+    let mut m = cottage();
+    // The point that stands for the room lies in the hole.
+    let hole = room(&mut m, 0, &rect(1.0, 0.1, 7.0, 5.0));
+    let open = m.rooms.iter_mut().find(|r| r.id == hole).expect("a room");
+    open.room_type = RoomType::OpenBelow;
+    let hole = open.polygon.clone();
+    let middle = cadcraft_geom::region::interior_point(&m.rooms[0].polygon).expect("a point");
+    assert!(point_in_polygon(&hole, middle));
+    let frame = HouseFrame::make(&m, None);
+    assert!(frame.joists_under(m.rooms[0].id).is_some());
+    assert!(of(frame.floor(m.rooms[0].id).expect("framed"), Joist).len() > 4);
+}
+
+#[test]
+fn studs_past_the_concrete_and_openings_up_into_the_joists_are_named() {
+    let mut m = cottage();
+    m.walls.iter_mut().for_each(|w| w.thickness = 0.25);
+    let said: Vec<String> = HouseFrame::make(&m, None).floor_notes().map(|n| n.text.clone()).collect();
+    assert_eq!(said.iter().filter(|t| t.ends_with("stand 37 mm in past the concrete under it.")).count(), 4, "{said:?}");
+    let mut m = cottage();
+    storey(&mut m, "Upper", 2.7, 0.3);
+    m.walls[0].cast = Some(Default::default());
+    let opening = |sill: f64| Opening { host: m.walls[0].id, offset: 4.0, width: 1.0, height: 1.4, sill, ..Default::default() };
+    for (sill, notes) in [(1.0, 0), (1.2, 1)] {
+        let mut m = m.clone();
+        m.push_opening(opening(sill));
+        let frame = HouseFrame::make(&m, None);
+        assert_eq!(frame.notes().filter(|n| n.opening == Some(m.openings[0].id) && n.text.contains("into the joists")).count(), notes, "{sill}");
+    }
 }

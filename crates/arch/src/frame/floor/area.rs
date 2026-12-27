@@ -107,9 +107,11 @@ pub(super) fn combined(a: &[Vec<Vec2>], b: &[Vec<Vec2>], op: BoolOp) -> Option<V
         }
     }
     let at: Vec<Option<Vec2>> = rings.iter().map(|r| interior_point(r)).collect();
+    let size = |i: &usize| polygon_area(&rings[*i]).abs();
+    // The middle of a ring can lie in one of its own holes: only a larger ring is round it.
     let around = |k: usize| {
-        let holds = |r: &Vec<Vec2>| at[k].is_some_and(|p| point_in_polygon(r, p));
-        rings.iter().enumerate().filter(|(i, r)| *i != k && holds(r)).map(|(i, _)| i).collect::<Vec<usize>>()
+        let holds = |i: &usize| size(i) > size(&k) && at[k].is_some_and(|p| point_in_polygon(&rings[*i], p));
+        (0..rings.len()).filter(|i| *i != k && holds(i)).collect::<Vec<usize>>()
     };
     // A ring in an even number of others is the outline of a piece.
     let outer: Vec<bool> = (0..rings.len()).map(|k| around(k).len() % 2 == 0).collect();
@@ -118,7 +120,6 @@ pub(super) fn combined(a: &[Vec<Vec2>], b: &[Vec<Vec2>], op: BoolOp) -> Option<V
         out.push((k, vec![turned(rings[k].clone(), true)]));
     }
     for k in (0..rings.len()).filter(|k| !outer[*k]) {
-        let size = |i: &usize| polygon_area(&rings[*i]).abs();
         let within = around(k).into_iter().filter(|i| outer[*i]).min_by(|p, q| size(p).total_cmp(&size(q)));
         if let Some(piece) = within.and_then(|i| out.iter_mut().find(|(o, _)| *o == i)) {
             piece.1.push(turned(rings[k].clone(), false));
