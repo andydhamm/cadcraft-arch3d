@@ -94,6 +94,7 @@ pub use crate::furnishing::FurnishingBox;
 pub use crate::incremental::{ObjectKey, ObjectKind, RebuildStats, SceneCache, changed_objects, object_key};
 pub use crate::material_ext::MaterialExt;
 pub use crate::mesh::{Bounds3, Mesh};
+pub use cadcraft_arch::wall_top::wall_span;
 pub use cadcraft_doc::ArchId;
 
 use std::borrow::Cow;
@@ -102,6 +103,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::walls::{RoofClip, WallProfile, elevation_profile, roof_top_polyline};
 use cadcraft_arch::join::solve_joins;
 use cadcraft_arch::wall::wall_bounds as arch_wall_bounds;
+pub(crate) use cadcraft_arch::wall_top::wall_reaches_level;
 use cadcraft_doc::arch::{Backdrop, ImageFile, ImageRgba, Opening};
 use cadcraft_doc::{ArchModel, Wall};
 use cadcraft_geom::{Bounds2, Vec2, Vec3};
@@ -168,56 +170,12 @@ fn raw_wall_mesh(wall: &Wall, base: f64, top: f64, object: ArchId) -> Option<Mes
     Some(Mesh { positions, normals, uvs, indices, ..Mesh::new("wall", object) })
 }
 
-/// The vertical span `(base, top)` for a wall, derived from its level.
-///
-/// `base` is the level's `elevation`, also for a wall that reaches down to a sunken floor beside it
-/// ([`cadcraft_arch::floor::wall_drops`]); `top` is `base + (ceiling_height if
-/// `to_ceiling` else `height)`. Returns `None` when the span is degenerate
-/// (non-finite, or `top <= base`) — such walls are skipped.
-pub fn wall_span(model: &ArchModel, w: &Wall) -> Option<(f64, f64)> {
-    // A retaining wall on a terrain follows the ground on each side (phase 9).
-    if w.retaining
-        && let Some(span) = site::retaining_span(model, w)
-    {
-        if !span.0.is_finite() || !span.1.is_finite() || span.1 <= span.0 {
-            return None;
-        }
-        return Some(span);
-    }
-    let level = model.levels.iter().rev().find(|l| l.index == w.base_level).or(model.levels.last());
-    let base = level.map(|l| l.elevation).unwrap_or(0.0);
-    let h = if w.to_ceiling { level.map(|l| l.ceiling_height).unwrap_or(w.height) } else { w.height };
-    // A spanning wall is one solid from its base level's floor to its top level's ceiling.
-    let mut top = match w.top_level.and_then(|t| model.levels.iter().rev().find(|l| l.index == t)) {
-        Some(t) => {
-            if t.index != w.base_level && t.elevation <= base {
-                return None;
-            }
-            t.elevation + t.ceiling_height
-        }
-        None => base + h,
-    };
-    if let Some(c) = cadcraft_arch::ceiling::overhead::wall_top_clip(model, w) {
-        top = top.min(c);
-    }
-    if !base.is_finite() || !top.is_finite() || top <= base {
-        return None;
-    }
-    Some((base, top))
-}
-
 /// The span opening `o` of `w` is built in: the wall's, its bottom moved to the floor the opening
 /// stands on ([`cadcraft_arch::floor::opening_offset`]). The opening's sill is measured from it.
 pub fn opening_span(model: &ArchModel, w: &Wall, o: &Opening) -> Option<(f64, f64)> {
     let (base, top) = wall_span(model, w)?;
     let base = base + cadcraft_arch::floor::opening_offset(model, w, o);
     (top > base).then_some((base, top))
-}
-
-/// Whether `w` counts as standing on `level` for the roof: it starts there, or spans up to that
-/// level's ceiling.
-pub(crate) fn wall_reaches_level(w: &Wall, level: u32) -> bool {
-    w.base_level == level || w.top_level == Some(level)
 }
 
 /// Rounded (centroid.x, centroid.y, |area|) of a ring, used to spot duplicate holes.

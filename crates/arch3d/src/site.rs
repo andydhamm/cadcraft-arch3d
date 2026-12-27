@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use crate::Mesh;
 use cadcraft_arch::terrain::mesh::{SiteMesh, site_mesh};
 use cadcraft_arch::terrain::surface::SiteSurface;
-use cadcraft_doc::arch::{ArchId, ArchModel, MAX_RING_POINTS, ModifierKind, Surface, TERRAIN_SKIRT, Wall};
+use cadcraft_doc::arch::{ArchId, ArchModel, MAX_RING_POINTS, ModifierKind, Surface, TERRAIN_SKIRT};
 use cadcraft_geom::{Vec2, Vec3, point_in_polygon};
 
 /// Everything the site adds to a scene.
@@ -493,12 +493,6 @@ fn path_mesh(m: &SiteMesh, polygon: &[Vec2], thickness: f64, material: &str, id:
         }
     }
     Some(mesh)
-}
-
-/// `(base, top)` of a retaining wall from the ground on each side, or `None` (then the wall
-/// keeps its level span).
-pub fn retaining_span(model: &ArchModel, w: &Wall) -> Option<(f64, f64)> {
-    cadcraft_arch::terrain::retaining::retaining_span(model, w)
 }
 
 #[cfg(test)]
