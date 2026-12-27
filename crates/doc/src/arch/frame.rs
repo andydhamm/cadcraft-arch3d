@@ -63,7 +63,8 @@ impl LumberStandard {
                 interior_stud: named("2x4"),
                 joist: LumberSize::new(0.038, 0.24),
                 rafter: LumberSize::new(0.038, 0.19),
-                stud_spacing: 0.4,
+                // 16 inches.
+                stud_spacing: 0.4064,
                 joist_spacing: 0.4,
                 rafter_spacing: 0.6,
             },

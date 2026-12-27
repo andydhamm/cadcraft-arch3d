@@ -25,13 +25,14 @@ pub enum LumberStandard {
 }
 
 /// The sizes with a name: the standard, the name, and thickness and depth in millimetres.
-pub const LUMBER: [(LumberStandard, &str, f64, f64); 14] = [
+pub const LUMBER: [(LumberStandard, &str, f64, f64); 15] = [
     (LumberStandard::NorthAmerican, "2x4", 38.0, 89.0),
     (LumberStandard::NorthAmerican, "2x6", 38.0, 140.0),
     (LumberStandard::NorthAmerican, "2x8", 38.0, 184.0),
     (LumberStandard::NorthAmerican, "2x10", 38.0, 235.0),
     (LumberStandard::NorthAmerican, "2x12", 38.0, 286.0),
     (LumberStandard::NorthAmerican, "LVL 1-3/4x11-7/8", 44.0, 302.0),
+    (LumberStandard::Metric, "45x70", 45.0, 70.0),
     (LumberStandard::Metric, "45x95", 45.0, 95.0),
     (LumberStandard::Metric, "45x120", 45.0, 120.0),
     (LumberStandard::Metric, "45x145", 45.0, 145.0),
@@ -55,6 +56,20 @@ pub struct LumberSize {
     /// What it is called when it has a name.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+}
+
+impl LumberStandard {
+    /// The header over an opening `width` wide in a wall that carries something, boards on edge side by side: a common
+    /// starting point, worked out from no load.
+    pub fn header(self, width: f64) -> LumberSize {
+        // Up to 4, 8 and 12 feet, and past the last of them.
+        let (bands, widest): (&[(f64, &str)], &str) = match self {
+            LumberStandard::NorthAmerican => (&[(1.22, "2x8"), (2.44, "2x10"), (3.66, "2x12")], "LVL 1-3/4x11-7/8"),
+            LumberStandard::Metric => (&[(1.2, "45x195"), (2.4, "45x220")], "LVL 45x300"),
+        };
+        let (name, plies) = bands.iter().find(|(most, _)| width <= most + 1e-6).map_or((widest, 3), |(_, name)| (*name, 2));
+        LumberSize { plies, ..LumberSize::named(name).unwrap_or_default() }
+    }
 }
 
 fn is_one(n: &u32) -> bool {
@@ -82,6 +97,17 @@ impl LumberSize {
     pub fn named(name: &str) -> Option<LumberSize> {
         let (_, name, w, d) = LUMBER.iter().find(|(_, n, ..)| plain(n) == plain(name))?;
         Some(LumberSize { name: Some((*name).to_string()), ..LumberSize::new(w / 1000.0, d / 1000.0) })
+    }
+
+    /// The board to use where at most `room` is there for its depth: this one when it fits, else the deepest plain board
+    /// of `standard` that does; `None` when there is none.
+    pub fn fitting(&self, standard: LumberStandard, room: f64) -> Option<LumberSize> {
+        if self.depth <= room + 1e-6 {
+            return Some(self.clone());
+        }
+        let boards = LUMBER.iter().filter(|(s, name, ..)| *s == standard && !name.starts_with("LVL"));
+        let deepest = boards.filter(|(.., d)| d / 1000.0 <= room + 1e-6).max_by(|a, b| a.3.total_cmp(&b.3));
+        deepest.and_then(|(_, name, ..)| LumberSize::named(name)).map(|size| LumberSize { plies: self.plies, ..size })
     }
 
     /// A size as one writes it: a name (`2x6`), or thickness and depth in millimetres (`38x140`).
@@ -141,6 +167,32 @@ mod tests {
         let own = LumberSize::parse("38 x 240").expect("a size without a name");
         assert_eq!((own.name.as_ref(), own.to_string().as_str()), (None, "38x240"));
         assert_eq!(LumberSize::parse("38.1x139.7").expect("tenths").to_string(), "38.1x139.7");
+    }
+
+    #[test]
+    fn a_board_too_deep_gives_way_to_the_deepest_one_that_fits() {
+        let size = |n: &str| LumberSize::named(n).expect("known");
+        let fit = |n: &str, standard, room| size(n).fitting(standard, room).map(|s| s.to_string());
+        use LumberStandard::{Metric, NorthAmerican};
+        assert_eq!(fit("2x6", NorthAmerican, 0.14).as_deref(), Some("2x6"));
+        assert_eq!(fit("2x6", NorthAmerican, 0.139).as_deref(), Some("2x4"));
+        assert_eq!(fit("LVL 1-3/4x11-7/8", NorthAmerican, 0.3).as_deref(), Some("2x12"));
+        assert_eq!(fit("45x145", Metric, 0.1).as_deref(), Some("45x95"));
+        assert_eq!(fit("2x6", NorthAmerican, 0.05), None);
+        assert_eq!(LumberSize { plies: 3, ..size("2x10") }.fitting(NorthAmerican, 0.2).map(|s| s.plies), Some(3));
+    }
+
+    #[test]
+    fn a_wider_opening_never_gets_a_smaller_header() {
+        for standard in [LumberStandard::NorthAmerican, LumberStandard::Metric] {
+            let sizes: Vec<LumberSize> = [0.6, 1.2, 1.8, 2.4, 3.0, 3.6, 4.9, 1e9].map(|w| standard.header(w)).to_vec();
+            assert!(sizes.windows(2).all(|w| w[1].depth >= w[0].depth && w[1].plies >= w[0].plies), "{sizes:?}");
+            assert!(sizes[0].depth < sizes[7].depth && sizes[7].plies == 3 && sizes.iter().all(|s| s.check("size").is_ok()));
+        }
+        // Four feet is the widest of the first band.
+        let first = LumberStandard::NorthAmerican.header(0.9);
+        assert_eq!(LumberStandard::NorthAmerican.header(1.2192), first);
+        assert_ne!(LumberStandard::NorthAmerican.header(1.3), first);
     }
 
     #[test]

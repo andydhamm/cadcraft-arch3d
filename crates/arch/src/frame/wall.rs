@@ -1,55 +1,20 @@
-//! The frame of a wall: studs with their plates, and round each opening a header, trimmers, a sill and cripples.
+//! The frame of a wall: studs on their layout between a foot plate and the top plates, the studs where walls meet, and
+//! blocking. What goes round an opening is in `opening`.
 
-use cadcraft_doc::arch::{ArchId, ArchModel, LumberSize, Opening, OpeningKind, Wall};
+use cadcraft_doc::arch::{ArchId, LumberSize, Opening, Wall};
 use cadcraft_geom::Vec2;
 
-use super::member::{Around, Framed, Laid, Member, MemberRole, Place};
-use super::{MOST, Timber};
+use super::meet::{Joint, Runs};
+use super::member::{Framed, Laid, Member, MemberRole, Note, Place};
+use super::{MOST, Timber, opening};
 use crate::boards::{Board, Patch};
 
-/// What covers each side of a wall's studs (m).
-const SKIN: f64 = 0.015;
-/// The least and the greatest height of a header (m).
-const HEADER: (f64, f64) = (0.14, 0.3);
-
-/// Every wall as the ends of the others find it.
-pub(super) struct Meetings<'a> {
-    walls: Vec<(&'a Wall, Vec2)>,
-}
-
-impl<'a> Meetings<'a> {
-    pub(super) fn new(model: &'a ArchModel) -> Meetings<'a> {
-        Meetings { walls: model.walls.iter().filter(|o| !o.divider).map(|o| (o, (o.end - o.start).normalized())).collect() }
-    }
-
-    /// How far the frame of `w` runs on past its start and its end: through a corner or up to the
-    /// wall it meets there.
-    pub(super) fn ends(&self, w: &Wall) -> [f64; 2] {
-        let dir = (w.end - w.start).normalized();
-        [w.start, w.end].map(|p| {
-            let mut reach = 0.0;
-            for (o, way) in &self.walls {
-                // Most walls are nowhere near.
-                let beside = |v: f64, a: f64, b: f64| v < a.min(b) - 0.03 || v > a.max(b) + 0.03;
-                if beside(p.x, o.start.x, o.end.x) || beside(p.y, o.start.y, o.end.y) || o.id == w.id || o.base_level != w.base_level {
-                    continue;
-                }
-                if way.cross(dir).abs() < 0.3 || crate::poly::point_segment_dist(p, o.start, o.end) > 0.02 {
-                    continue;
-                }
-                let half = (o.thickness / 2.0 - SKIN).max(0.0);
-                let corner = p.dist(o.start) < 0.02 || p.dist(o.end) < 0.02;
-                // One of two walls runs through their corner, the other stops at it.
-                if corner && w.id < o.id && reach >= 0.0 {
-                    reach = half;
-                } else {
-                    reach = -half;
-                }
-            }
-            reach
-        })
-    }
-}
+/// How far a stud that another wall is fixed to reaches behind that wall (m).
+const LAP: f64 = 0.012;
+/// The distance between the short pieces of a ladder (m).
+const RUNGS: f64 = 0.6;
+/// The least space between two studs that gets blocking (m).
+const LEAST_BAY: f64 = 0.05;
 
 /// Everything the frame of one wall is laid out from.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -61,198 +26,321 @@ pub(super) struct WallIn {
     pub roof_top: Option<Vec<Vec2>>,
     /// Their sills measured from its foot.
     pub openings: Vec<Opening>,
-    /// From [`Meetings::ends`].
-    pub ends: [f64; 2],
+    pub stud: LumberSize,
+    /// The two edges of its studs, left of its line.
+    pub across: (f64, f64),
+    /// Whether the outside is on its right.
+    pub outside_right: bool,
+    pub runs: Runs,
 }
 
-/// A wall's face while its members are laid out: u along it from its start, heights absolute.
-struct Studs<'a> {
-    wall: &'a Wall,
-    timber: &'a Timber,
+/// A stretch of the wall's top without a bend: along the wall, and its height at both ends.
+#[derive(Clone, Copy, Debug)]
+struct Top {
+    u: (f64, f64),
+    z: (f64, f64),
+}
+
+impl Top {
+    fn slope(&self) -> f64 {
+        (self.z.1 - self.z.0) / (self.u.1 - self.u.0)
+    }
+
+    fn at(&self, u: f64) -> f64 {
+        self.z.0 + self.slope() * (u - self.u.0)
+    }
+}
+
+/// The top of the wall of `i` over `from`..`to`: under the roof where there is one, else level.
+fn tops(i: &WallIn, from: f64, to: f64) -> Vec<Top> {
+    let level = vec![Top { u: (from, to), z: (i.span.1, i.span.1) }];
+    let line: Vec<Top> = i
+        .roof_top
+        .iter()
+        .flat_map(|line| line.windows(2))
+        .filter(|w| w[1].x - w[0].x > 1e-6)
+        .map(|w| Top { u: (w[0].x, w[1].x), z: (i.span.0 + w[0].y, i.span.0 + w[1].y) })
+        .collect();
+    let (Some(first), Some(last)) = (line.first().copied(), line.last().copied()) else { return level };
+    let mut out = Vec::with_capacity(line.len() + 2);
+    // Past its ends the wall's top goes on down with the roof, never up.
+    if from < first.u.0 - 1e-6 {
+        out.push(Top { u: (from, first.u.0), z: (first.z.0.min(first.at(from)), first.z.0) });
+    }
+    out.extend(line);
+    if to > last.u.1 + 1e-6 {
+        out.push(Top { u: (last.u.1, to), z: (last.z.1, last.z.1.min(last.at(to))) });
+    }
+    let clipped = out.into_iter().filter_map(|t| {
+        let u = (t.u.0.max(from), t.u.1.min(to));
+        (u.1 - u.0 > 1e-6).then(|| Top { u, z: (t.at(u.0), t.at(u.1)) })
+    });
+    clipped.collect()
+}
+
+/// A wall while its members are laid out: u along it from its start, heights absolute.
+pub(super) struct Studs<'a> {
+    pub i: &'a WallIn,
+    pub timber: &'a Timber,
     /// The thickness of a stud, a plate and a sill.
-    w: f64,
-    base: f64,
-    /// The underside of what the wall carries, as (u, height).
-    top: Vec<Vec2>,
+    pub w: f64,
+    pub base: f64,
+    tops: Vec<Top>,
+    /// Plates on top of the studs.
+    plates: u32,
     out: Laid,
-    /// The stretches full-height studs already stand in.
-    taken: Vec<(f64, f64)>,
+    /// The stretches full-height studs stand in.
+    full: Vec<(f64, f64)>,
+    /// The stretches without studs of the layout: openings with what stands beside them, and ladders.
+    passed: Vec<(f64, f64)>,
+    pub notes: Vec<Note>,
 }
 
 impl Studs<'_> {
-    fn height(&self, u: f64) -> f64 {
-        let at = |w: &[Vec2]| {
-            (u <= w[1].x)
-                .then(|| if w[1].x - w[0].x < 1e-9 { w[0].y.min(w[1].y) } else { w[0].y + (w[1].y - w[0].y) * (u - w[0].x) / (w[1].x - w[0].x) })
-        };
-        let (first, last) = (self.top.first().copied().unwrap_or_default(), self.top.last().copied().unwrap_or_default());
-        if u <= first.x { first.y } else { self.top.windows(2).find_map(at).unwrap_or(last.y) }
+    /// The underside of the top plates at `u`; the lower one where two slopes meet.
+    pub fn under(&self, u: f64) -> f64 {
+        let plates = |t: &Top| f64::from(self.plates) * self.w * t.slope().hypot(1.0);
+        let on = self.tops.iter().filter(|t| u >= t.u.0 - 1e-6 && u <= t.u.1 + 1e-6);
+        on.map(|t| t.at(u) - plates(t)).fold(f64::INFINITY, f64::min)
     }
 
-    /// The footprint over `u0`..`u1`, as deep as the wall's timber.
-    fn ring(&self, u0: f64, u1: f64) -> Vec<Vec2> {
-        let dir = (self.wall.end - self.wall.start).normalized();
-        let n = dir.perp() * self.half();
-        let (a, b) = (self.wall.start + dir * u0, self.wall.start + dir * u1);
-        vec![a - n, b - n, b + n, a + n]
+    /// The least height under the top plates from `a` to `b`.
+    pub fn lowest(&self, a: f64, b: f64) -> f64 {
+        let bends = self.tops.iter().flat_map(|t| [t.u.0, t.u.1]).filter(|u| *u > a && *u < b);
+        bends.chain([a, b]).map(|u| self.under(u)).fold(f64::INFINITY, f64::min)
     }
 
-    /// Half the depth of the wall's timber.
-    fn half(&self) -> f64 {
-        (self.wall.thickness / 2.0 - SKIN).max(0.02)
+    /// How high an upright from `a` to `b` goes under the plates, at both its sides: cut to one slope, or level
+    /// where the plates bend over it.
+    pub fn cut(&self, (a, b): (f64, f64)) -> (f64, f64) {
+        if self.tops.iter().any(|t| a >= t.u.0 - 1e-6 && b <= t.u.1 + 1e-6) {
+            return (self.under(a), self.under(b));
+        }
+        let least = self.lowest(a, b);
+        (least, least)
     }
 
-    /// The place of a layout member over `u`.
-    fn along((a, b): (f64, f64)) -> Place {
-        Place::Along((a + b) / 2.0)
+    /// The middles of the studs of the wall's own layout: measured from the start of its frame.
+    pub fn layout(&self) -> impl Iterator<Item = f64> + use<> {
+        let step = super::own(&self.i.wall).and_then(|f| f.stud_spacing).unwrap_or(self.timber.layout.stud_spacing);
+        let (from, to) = (self.i.runs.from, self.i.runs.to);
+        let count = (((to - from) / step.max(0.01)).floor().max(0.0) as usize).min(MOST);
+        (1..=count).map(move |k| from + step * k as f64)
     }
 
-    fn push(&mut self, (role, place): (MemberRole, Place), u: (f64, f64), foot: f64, head: (f64, f64), upright: bool) {
-        let short = if upright { head.0.min(head.1) } else { head.0 } - foot;
-        if u.1 - u.0 < 1e-3 || short < 5e-3 || self.out.len() > MOST {
+    pub fn note(&mut self, opening: Option<ArchId>, text: String) {
+        let note = Note::new(self.i.wall.id, opening, text);
+        if !self.notes.contains(&note) {
+            self.notes.push(note);
+        }
+    }
+
+    /// A piece over `u` and `across` the wall between the heights `foot` and `head`, each at its two sides.
+    pub fn piece(&mut self, (role, place): (MemberRole, Place), p: Piece) {
+        let short = (p.head.0 - p.foot.0).min(p.head.1 - p.foot.1);
+        if !(p.u.1 - p.u.0 > 1e-3 && short > 5e-3) {
             return;
         }
-        let dir = (self.wall.end - self.wall.start).normalized();
-        let mut board = Board { ring: self.ring(u.0, u.1), z: (foot, head.0), material: self.timber.material.clone(), ..Default::default() };
-        if !upright {
+        if self.out.len() >= MOST {
+            return self.note(None, format!("its frame stops at {MOST} pieces"));
+        }
+        let wall = &self.i.wall;
+        let dir = (wall.end - wall.start).normalized();
+        let at = |u: f64, v: f64| wall.start + dir * u + dir.perp() * v;
+        let (v0, v1) = p.across;
+        let ring = vec![at(p.u.0, v0), at(p.u.1, v0), at(p.u.1, v1), at(p.u.0, v1)];
+        let mut board = Board { ring, z: (p.foot.0, p.head.0), material: self.timber.material.clone(), ..Default::default() };
+        if !p.upright {
             board.along = dir;
         }
-        let rise = if (head.0 - head.1).abs() > 1e-9 { (head.1 - head.0) / (u.1 - u.0) } else { 0.0 };
-        if rise != 0.0 {
-            let plane = |z: f64, rise: f64| [dir.x * rise, dir.y * rise, z - rise * (self.wall.start.dot(dir) + u.0)];
-            board.tilt = Some(if upright { [plane(foot, 0.0), plane(head.0, rise)] } else { [plane(foot, rise), plane(head.0, rise)] });
+        let rise = |(a, b): (f64, f64)| if (b - a).abs() > 1e-9 { (b - a) / (p.u.1 - p.u.0) } else { 0.0 };
+        let (foot, head) = (rise(p.foot), rise(p.head));
+        if foot != 0.0 || head != 0.0 {
+            let plane = |z: f64, rise: f64| [dir.x * rise, dir.y * rise, z - rise * (wall.start.dot(dir) + p.u.0)];
+            board.tilt = Some([plane(p.foot.0, foot), plane(p.head.0, head)]);
         }
-        let thick = if upright { u.1 - u.0 } else { (head.0 - foot) / rise.hypot(1.0) };
-        let deep = 2.0 * self.half();
-        // A header is one solid as deep as the wall.
-        let size = if role == MemberRole::Header { LumberSize::new(deep, thick) } else { LumberSize::new(thick, deep) };
-        self.out.add(role, place, size, board);
+        self.out.add(role, place, p.size, board);
     }
 
-    /// An upright from `foot` to under the top plates.
-    fn stud(&mut self, part: (MemberRole, Place), u0: f64, foot: f64, plates: f64) {
-        let u1 = u0 + self.w;
-        let (a, b) = (self.height(u0) - plates, self.height(u1) - plates);
-        // Under a peak the shorter side counts: its top is cut level.
-        let peak = self.height((u0 + u1) / 2.0) - plates > a.max(b) + 1e-6;
-        let head = if peak { (a.min(b), a.min(b)) } else { (a, b) };
-        self.push(part, (u0, u1), foot, head, true);
-    }
-
-    fn free(&self, u0: f64, u1: f64) -> bool {
-        self.taken.iter().all(|(a, b)| u1 <= a + 1e-6 || u0 >= b - 1e-6)
-    }
-
-    fn full(&mut self, role: MemberRole, u0: f64, plates: f64) {
+    /// An upright of stud lumber.
+    pub fn upright(&mut self, part: (MemberRole, Place), u0: f64, foot: f64, head: (f64, f64)) {
         let u = (u0, u0 + self.w);
-        if self.free(u.0, u.1) {
-            self.taken.push(u);
-            self.stud((role, Self::along(u)), u0, self.base + self.w, plates);
+        self.piece(part, Piece { u, across: self.i.across, foot: (foot, foot), head, size: self.i.stud.clone(), upright: true });
+    }
+
+    /// A level piece of stud lumber lying flat on `foot`.
+    pub fn flat(&mut self, part: (MemberRole, Place), u: (f64, f64), foot: f64) {
+        let head = foot + self.w;
+        let size = self.i.stud.clone();
+        self.piece(part, Piece { u, across: self.i.across, foot: (foot, foot), head: (head, head), size, upright: false });
+    }
+
+    fn free(&self, (a, b): (f64, f64)) -> bool {
+        self.full.iter().chain(&self.passed).all(|(c, d)| b <= c + 1e-6 || a >= d - 1e-6)
+    }
+
+    /// A stud of full height from `u0` on, whatever stands there already.
+    pub fn stand(&mut self, role: MemberRole, u0: f64) {
+        let u = (u0, u0 + self.w);
+        self.full.push(u);
+        self.upright((role, along(u)), u0, self.base + self.w, self.cut(u));
+    }
+
+    /// The same where there is room for it within `run`.
+    fn stud(&mut self, role: MemberRole, u0: f64, run: (f64, f64)) {
+        let u = (u0, u0 + self.w);
+        if u.0 >= run.0 - 1e-6 && u.1 <= run.1 + 1e-6 && self.free(u) {
+            self.stand(role, u0);
+        }
+    }
+
+    pub fn pass(&mut self, u: (f64, f64)) {
+        self.passed.push(u);
+    }
+
+    /// The plates over and under `run`; the one at the foot is open at `doors`.
+    fn plates(&mut self, run: (f64, f64), doors: &[Patch]) {
+        for t in self.tops.clone() {
+            let u = (t.u.0.max(run.0), t.u.1.min(run.1));
+            let thick = self.w * t.slope().hypot(1.0);
+            for k in (0..self.plates).rev() {
+                let z = |u: f64, k: u32| t.at(u) - f64::from(k) * thick;
+                let (foot, head) = ((z(u.0, k + 1), z(u.1, k + 1)), (z(u.0, k), z(u.1, k)));
+                let size = self.i.stud.clone();
+                self.piece((MemberRole::Plate, along(u)), Piece { u, across: self.i.across, foot, head, size, upright: false });
+            }
+        }
+        for p in Patch::new(run.0, run.1, self.base, self.base + self.w).minus(doors) {
+            self.flat((MemberRole::Plate, along((p.u0, p.u1))), (p.u0, p.u1), self.base);
+        }
+    }
+
+    /// What another wall is fixed to at `j`.
+    fn joint(&mut self, j: &Joint, run: (f64, f64)) {
+        let near = [j.from + LAP - self.w, j.to - LAP];
+        if let Some(at_end) = j.corner {
+            // The stud at the very end is one side of the corner, this one the other.
+            return self.stud(MemberRole::Corner, near[usize::from(!at_end)], run);
+        }
+        if !(j.ladder && self.ladder((j.from + j.to) / 2.0, (j.to - j.from) / 2.0, run)) {
+            for (u, out) in near.into_iter().zip([-1.0, 1.0]) {
+                self.stud(MemberRole::Backing, self.beside(u, out), run);
+            }
+        }
+    }
+
+    /// `u`, or the place next to the stud that stands there already, `out` of the way.
+    fn beside(&self, u: f64, out: f64) -> f64 {
+        let there = self.full.iter().find(|s| u < s.1 - 1e-6 && u + self.w > s.0 + 1e-6);
+        there.map_or(u, |s| if out < 0.0 { s.0 - self.w } else { s.1 })
+    }
+
+    /// Short pieces behind a wall `half` to both sides of `mid`, between two studs; false where there is no room.
+    fn ladder(&mut self, mid: f64, half: f64, run: (f64, f64)) -> bool {
+        let half = half.max(0.18);
+        let whole = (mid - half - self.w, mid + half + self.w);
+        if whole.0 < run.0 - 1e-6 || whole.1 > run.1 + 1e-6 || !self.free(whole) {
+            return false;
+        }
+        self.stand(MemberRole::Backing, whole.0);
+        self.stand(MemberRole::Backing, mid + half);
+        let bay = (mid - half, mid + half);
+        self.pass(bay);
+        let top = self.lowest(bay.0, bay.1) - self.w;
+        let mut z = self.base + RUNGS;
+        while z < top && self.out.len() < MOST {
+            self.flat((MemberRole::Blocking, along(bay)), bay, z);
+            z += RUNGS;
+        }
+        true
+    }
+
+    /// A short piece half way up between every two studs with nothing but space between them.
+    fn blocking(&mut self, run: (f64, f64)) {
+        let mut studs: Vec<(f64, f64)> = self.full.iter().copied().filter(|u| u.0 >= run.0 - 1e-6 && u.1 <= run.1 + 1e-6).collect();
+        studs.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for bay in studs.windows(2).map(|w| (w[0].1, w[1].0)).filter(|b| b.1 - b.0 > LEAST_BAY) {
+            if self.passed.iter().all(|p| p.1 <= bay.0 + 1e-6 || p.0 >= bay.1 - 1e-6) {
+                let z = (self.base + self.lowest(bay.0, bay.1) - self.w) / 2.0;
+                self.flat((MemberRole::Blocking, along(bay)), bay, z);
+            }
         }
     }
 }
 
-/// The frame of the wall of `i`.
-pub(super) fn lay(i: &WallIn, timber: &Timber) -> Vec<Member> {
-    let (wall, (base, top)) = (&i.wall, i.span);
-    let layout = &timber.layout;
-    let w = if wall.exterior { layout.exterior_stud.width } else { layout.interior_stud.width };
-    let len = wall.start.dist(wall.end);
-    let (u0, u1) = (-i.ends[0], len + i.ends[1]);
-    if !(u1 - u0 > 4.0 * w && top - base > 0.3 && len.is_finite()) {
-        return Vec::new();
+/// One piece while it is laid out.
+pub(super) struct Piece {
+    pub u: (f64, f64),
+    /// Its two sides, left of the wall's line.
+    pub across: (f64, f64),
+    pub foot: (f64, f64),
+    pub head: (f64, f64),
+    pub size: LumberSize,
+    pub upright: bool,
+}
+
+/// The place of a member of the wall itself over `u`.
+fn along((a, b): (f64, f64)) -> Place {
+    Place::Along((a + b) / 2.0)
+}
+
+/// What is left of `from`..`to` between the `cuts`.
+fn pieces(from: f64, to: f64, cuts: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    let mut cuts = cuts.to_vec();
+    cuts.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut out = Vec::new();
+    let mut at = from;
+    for (a, b) in cuts {
+        out.push((at, a.min(to)));
+        at = at.max(b);
     }
-    let line: Vec<Vec2> = match i.roof_top.as_deref() {
-        Some(p) if p.len() >= 2 => p.iter().map(|p| Vec2::new(p.x, base + p.y)).collect(),
-        _ => vec![Vec2::new(u0, top), Vec2::new(u1, top)],
+    out.push((at, to));
+    out
+}
+
+/// The frame of the wall of `i`, and what there is to say about it.
+pub(super) fn lay(i: &WallIn, timber: &Timber) -> (Vec<Member>, Vec<Note>) {
+    let (base, top) = i.span;
+    let w = i.stud.width;
+    let (from, to) = (i.runs.from, i.runs.to);
+    if !(to - from > 4.0 * w && top - base > 0.3 && i.wall.start.dist(i.wall.end).is_finite()) {
+        return Default::default();
+    }
+    let own = super::own(&i.wall);
+    let mut s = Studs {
+        i,
+        timber,
+        w,
+        base,
+        tops: tops(i, from, to),
+        plates: own.and_then(|f| f.top_plates).unwrap_or(2),
+        out: Laid::new(Framed::Wall, i.wall.id),
+        full: Vec::new(),
+        passed: Vec::new(),
+        notes: Vec::new(),
     };
-    let mut s = Studs { wall, timber, w, base, top: line, out: Laid::new(Framed::Wall, wall.id), taken: Vec::new() };
-    // Two plates under whatever the wall carries, square to its slope.
-    let steep = s.top.windows(2).map(|w| ((w[1].y - w[0].y) / (w[1].x - w[0].x).max(1e-9)).abs()).fold(0.0, f64::max).min(3.0);
-    let plate = w * steep.hypot(1.0);
-    let mut breaks: Vec<f64> = std::iter::once(u0).chain(s.top.iter().map(|p| p.x).filter(|x| *x > u0 + 1e-3 && *x < u1 - 1e-3)).collect();
-    breaks.push(u1);
-    for pair in breaks.windows(2) {
-        let (a, b) = (s.height(pair[0] + 1e-9), s.height(pair[1] - 1e-9));
-        for k in [1.0, 0.0] {
-            let u = (pair[0], pair[1]);
-            s.push((MemberRole::Plate, Studs::along(u)), u, a - (k + 1.0) * plate, (a - k * plate, b - k * plate), false);
+    let asked = own.and_then(|f| f.stud.as_ref());
+    if let Some(size) = asked.filter(|a| a.depth > i.stud.depth + 1e-9) {
+        s.note(None, format!("its studs are {}: {size} does not fit in it", i.stud));
+    }
+    let openings = opening::rough(i);
+    for run in pieces(from, to, &i.runs.cuts).into_iter().filter(|r| r.1 - r.0 > 4.0 * w) {
+        let here: Vec<_> = openings.iter().filter_map(|o| o.within(run)).collect();
+        // Under a sill too low for a plate the foot is open.
+        let open = here.iter().filter(|o| o.sill < base + w - 1e-6);
+        let doors: Vec<Patch> = open.map(|o| Patch::new(o.u.0, o.u.1, base - 1.0, base + 1.0)).collect();
+        s.plates(run, &doors);
+        opening::frame(&mut s, &here, run);
+        for (u, corner) in [(run.0, i.runs.corners[0] && run.0 <= from), (run.1 - w, i.runs.corners[1] && run.1 >= to)] {
+            s.stud(if corner { MemberRole::Corner } else { MemberRole::Stud }, u, run);
+        }
+        i.runs.joints.iter().for_each(|j| s.joint(j, run));
+        for mid in s.layout() {
+            s.stud(MemberRole::Stud, mid - w / 2.0, run);
+        }
+        if own.and_then(|f| f.blocking) == Some(true) {
+            s.blocking(run);
         }
     }
-    let plates = 2.0 * plate;
-
-    let mut rough: Vec<(ArchId, [f64; 4])> = i
-        .openings
-        .iter()
-        .filter(|o| o.kind != OpeningKind::Niche)
-        .map(|o| {
-            let half = (o.width + crate::opening::cut_allowance(o)) / 2.0;
-            // One that runs on past the end of the frame is open up to it.
-            let (sill, head) = (base + o.sill, base + o.sill + o.height + crate::opening::cut_allowance(o));
-            (o.id, [(o.offset - half).max(u0), (o.offset + half).min(u1), sill, head])
-        })
-        .filter(|(_, r)| r.iter().all(|v| v.is_finite()) && r[1] - r[0] > w)
-        .collect();
-    rough.sort_by(|(_, a), (_, b)| a[0].total_cmp(&b[0]));
-    // The foot plate, open where a door stands.
-    let doors: Vec<Patch> =
-        rough.iter().filter(|(_, r)| r[2] < base + 2.0 * w).map(|(_, r)| Patch::new(r[0], r[1], base - 1.0, base + 1.0)).collect();
-    for p in Patch::new(u0, u1, base, base + w).minus(&doors) {
-        let u = (p.u0, p.u1);
-        s.push((MemberRole::Plate, Studs::along(u)), u, base, (base + w, base + w), false);
-    }
-    for (id, r) in &rough {
-        opening_frame(&mut s, *id, *r, (u0, u1), plates);
-        // The studs' layout passes over the opening itself.
-        s.taken.push((r[0] - w, r[1] + w));
-    }
-    // Two studs at each end; where the wall runs through a corner, one more to fix the other wall to.
-    for (from, way, reach) in [(u0, 1.0, i.ends[0]), (u1 - w, -1.0, i.ends[1])] {
-        s.full(MemberRole::Corner, from, plates);
-        s.full(MemberRole::Corner, from + way * w, plates);
-        if reach > w {
-            s.full(MemberRole::Corner, from + way * (2.0 * reach), plates);
-        }
-    }
-    let count = (((u1 - u0 - w) / layout.stud_spacing).floor() as usize).min(MOST);
-    for k in 1..=count {
-        s.full(MemberRole::Stud, u0 + layout.stud_spacing * k as f64, plates);
-    }
-    s.out.done()
-}
-
-/// The studs beside a rough opening `[from, to, sill, head]`, its header, its sill, and the short
-/// studs over and under them on the wall's own spacing. The frame runs between `ends`: where it ends beside the
-/// opening there is only room for one stud, or none.
-fn opening_frame(s: &mut Studs, id: ArchId, [from, to, sill, head]: [f64; 4], ends: (f64, f64), plates: f64) {
-    let w = s.w;
-    let at = |side: Around| Place::Opening(id, side);
-    let low = s.base + w;
-    let fits = |u: f64| u >= ends.0 - 1e-9 && u + w <= ends.1 + 1e-9;
-    for u in [from - 2.0 * w, to + w].into_iter().filter(|u| fits(*u)) {
-        s.full(MemberRole::Stud, u, plates);
-    }
-    let (left, right) = ((from - w).max(ends.0), (to + w).min(ends.1));
-    let under = s.height(left).min(s.height(right)) - plates;
-    let head = head.min(under);
-    for (u, side) in [(from - w, Around::Left), (to, Around::Right)].into_iter().filter(|(u, _)| fits(*u)) {
-        s.push((MemberRole::Trimmer, at(side)), (u, u + w), low, (head, head), true);
-    }
-    let deep = ((to - from) / 8.0).clamp(HEADER.0, HEADER.1).min(under - head);
-    let lintel = head + deep.max(0.0);
-    s.push((MemberRole::Header, at(Around::Over)), (left, right), head, (lintel, lintel), false);
-    let window = sill > s.base + 2.0 * w;
-    if window {
-        s.push((MemberRole::Sill, at(Around::Under)), (from, to), sill - w, (sill, sill), false);
-    }
-    let step = s.timber.layout.stud_spacing;
-    let count = (((to - from) / step).ceil() as usize).clamp(1, MOST);
-    let gap = (to - from - w) / count as f64;
-    for k in 0..=count {
-        let u = from + gap * k as f64;
-        if window {
-            s.push((MemberRole::Cripple, at(Around::Under)), (u, u + w), low, (sill - w, sill - w), true);
-        }
-        s.stud((MemberRole::Cripple, at(Around::Over)), u, lintel, plates);
-    }
+    (s.out.done(), s.notes)
 }

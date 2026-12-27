@@ -46,13 +46,21 @@ pub enum MemberRole {
     Stud,
     /// A stud of the corner where two walls meet.
     Corner,
+    /// A stud another wall is fixed to that runs into the side of this one.
+    Backing,
+    /// A stud of full height beside an opening.
+    King,
     /// Beside an opening, a skylight or a dormer: it carries the header.
     Trimmer,
     /// A short stud over or under an opening.
     Cripple,
+    /// A short piece lying between two studs.
+    Blocking,
     Plate,
     Sill,
     Header,
+    /// What makes a header as deep as its wall.
+    Filler,
     Joist,
     Rim,
     Rafter,
@@ -63,14 +71,18 @@ pub enum MemberRole {
 }
 
 /// Every role in its part of the house, with the word the names of its meshes end in.
-const PARTS: [(Framed, MemberRole, &str); 16] = [
+const PARTS: [(Framed, MemberRole, &str); 20] = [
     (Framed::Wall, MemberRole::Stud, "stud"),
     (Framed::Wall, MemberRole::Corner, "corner"),
+    (Framed::Wall, MemberRole::Backing, "backing"),
+    (Framed::Wall, MemberRole::King, "king"),
     (Framed::Wall, MemberRole::Trimmer, "trimmer"),
     (Framed::Wall, MemberRole::Cripple, "cripple"),
+    (Framed::Wall, MemberRole::Blocking, "blocking"),
     (Framed::Wall, MemberRole::Plate, "plate"),
     (Framed::Wall, MemberRole::Sill, "sill"),
     (Framed::Wall, MemberRole::Header, "header"),
+    (Framed::Wall, MemberRole::Filler, "filler"),
     (Framed::Floor, MemberRole::Joist, "joist"),
     (Framed::Floor, MemberRole::Rim, "rim"),
     (Framed::Roof, MemberRole::Rafter, "rafter"),
@@ -99,11 +111,15 @@ impl MemberRole {
         match self {
             MemberRole::Stud => "stud",
             MemberRole::Corner => "corner",
+            MemberRole::Backing => "backing",
+            MemberRole::King => "king",
             MemberRole::Trimmer => "trimmer",
             MemberRole::Cripple => "cripple",
+            MemberRole::Blocking => "blocking",
             MemberRole::Plate => "plate",
             MemberRole::Sill => "sill",
             MemberRole::Header => "header",
+            MemberRole::Filler => "filler",
             MemberRole::Joist => "joist",
             MemberRole::Rim => "rim",
             MemberRole::Rafter => "rafter",
@@ -117,15 +133,17 @@ impl MemberRole {
     /// Its predefined type as an `IfcMember`.
     pub fn ifc_type(self, framed: Framed) -> &'static str {
         match self {
-            MemberRole::Stud | MemberRole::Corner | MemberRole::Cripple => "STUD",
+            MemberRole::Stud | MemberRole::Corner | MemberRole::Backing | MemberRole::King | MemberRole::Cripple => "STUD",
             // Beside a skylight it is a doubled rafter.
             MemberRole::Trimmer if framed == Framed::Roof => "RAFTER",
             MemberRole::Trimmer => "STUD",
             MemberRole::Plate => "PLATE",
             MemberRole::Rafter => "RAFTER",
             MemberRole::Purlin => "PURLIN",
-            MemberRole::Sill
+            MemberRole::Blocking
+            | MemberRole::Sill
             | MemberRole::Header
+            | MemberRole::Filler
             | MemberRole::Joist
             | MemberRole::Rim
             | MemberRole::Ridge
@@ -212,6 +230,21 @@ fn length_of(b: &Board) -> f64 {
     let (lo, hi) = crate::panelling::extent(&b.ring, b.along);
     let rise = b.tilt.map_or(0.0, |[_, top]| top[0] * b.along.x + top[1] * b.along.y);
     (hi - lo) * rise.hypot(1.0)
+}
+
+/// Something about the frame of a wall one should know: a size that did not fit, a place without room.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Note {
+    pub wall: ArchId,
+    /// The opening it is about, when it is not the wall itself.
+    pub opening: Option<ArchId>,
+    pub text: String,
+}
+
+impl Note {
+    pub(super) fn new(wall: ArchId, opening: Option<ArchId>, text: String) -> Note {
+        Note { wall, opening, text }
+    }
 }
 
 /// The members of one object, shared by whoever draws them.
