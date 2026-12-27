@@ -561,6 +561,23 @@ mod tests {
         BTreeMap::from([(image_key(item), img)])
     }
 
+    /// None of the picture leaves a pixel alone, all of it replaces the pixel, and a part of it is added as light.
+    #[test]
+    fn a_share_of_the_picture_is_added_to_the_pixel() {
+        let b = Backdrop::Colour { colour: [200, 100, 50] };
+        let shares = [[0.0; 3], [1.0; 3], [0.5, 0.25, 0.0], [0.8, 0.8, f32::NAN]];
+        let mut rgba = [[90, 90, 90, 7]; 4].concat();
+        composite_shares(&mut rgba, 4, 1, &shares, &b, &none(), &|_, _| [0.0, 0.0, 1.0]);
+        assert_eq!(rgba[..8], [90, 90, 90, 7, 200, 100, 50, 255]);
+        let sum = |c: u8, s: f32| linear_to_srgb(srgb_to_linear(90) + s * srgb_to_linear(c));
+        assert_eq!(rgba[8..12], [sum(200, 0.5), sum(100, 0.25), 90, 255]);
+        assert_eq!(rgba[12..], [sum(200, 0.8), sum(100, 0.8), 90, 255], "a share that is no number is none");
+        let before = rgba.clone();
+        composite_shares(&mut rgba, 4, 1, &shares[..3], &b, &none(), &|_, _| [0.0, 0.0, 1.0]);
+        composite_shares(&mut rgba, 4, 1, &shares, &Backdrop::Sky, &none(), &|_, _| [0.0, 0.0, 1.0]);
+        assert_eq!(rgba, before, "too few shares and a sky change nothing");
+    }
+
     #[test]
     fn equirect_picture_horizon_extremes() {
         // Bright above the middle row, dark below.
