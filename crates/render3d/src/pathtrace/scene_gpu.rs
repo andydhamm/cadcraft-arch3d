@@ -64,6 +64,11 @@ pub const PHOTO_SUN_DISC: u32 = 32;
 pub const PHOTO_CLAMP: u32 = 64;
 pub const PHOTO_ADAPTIVE: u32 = 128;
 pub const PHOTO_SHIFT: u32 = 256;
+/// A picture stands behind the scene: the accumulator has a part for the share of it that arrives.
+pub const PHOTO_PICTURE: u32 = 1024;
+/// The camera is in a room and sees the open air darker by `photo_f[3]`: the accumulator has a part for
+/// what that takes, after the picture's.
+pub const PHOTO_WINDOWS: u32 = 2048;
 /// The triangle is single-sided (front-facing only; the normal points outward).
 pub const TRI_SINGLE_SIDED: u32 = 8;
 
@@ -220,7 +225,7 @@ pub struct GpuFrame {
     /// Tone-curve code: x is 1 ACES (p19-exposure adds 2 Hable, 3 none).
     pub look: [u32; 4],
     /// [p22] x = `PHOTO_*` flags; y = the edge table's offset in the aux buffer; z = triangles in
-    /// the edge table; w unused.
+    /// the edge table; w = the offset of the exits in the aux buffer (under [`PHOTO_WINDOWS`]).
     pub photo: [u32; 4],
     /// [p22] Panini compression, shift, aperture radius (m), focus distance (m).
     pub lens: [f32; 4],
@@ -230,7 +235,8 @@ pub struct GpuFrame {
     pub cam_right: [f32; 4],
     pub cam_up: [f32; 4],
     pub cam_fwd: [f32; 4],
-    /// [p22] Edge radius override or -1, sun disc cos half angle, clamp limit in nits, unused.
+    /// [p22] Edge radius override or -1, sun disc cos half angle, clamp limit in nits, the share of
+    /// the open air's radiance a camera in a room does not see.
     pub photo_f: [f32; 4],
 }
 
@@ -390,6 +396,25 @@ pub fn material_names(scene: &Scene3d, ground: bool) -> Vec<String> {
         names.push(h.material.clone());
     }
     names
+}
+
+/// Append `exits` to the aux buffer, for `leaves_at` in the kernel: how many there are, then a corner, the direction
+/// out, and for each of the two sides from the corner the vector whose product with a place on the face is how far along
+/// it lies, 0 to 1. Returns where they begin.
+pub fn push_exits(gpu: &mut GpuScene, exits: &[cadcraft_arch3d::exits::Exit]) -> u32 {
+    use cadcraft_geom::Vec3;
+    let vec = |[x, y, z]: [f64; 3]| Vec3::new(x, y, z);
+    let at = gpu.ies.len() as u32;
+    gpu.ies.push(exits.len() as f32);
+    for e in exits {
+        let (along, up) = (vec(e.along), vec(e.up));
+        let out = along.cross(up);
+        let size = out.dot(out).max(f64::MIN_POSITIVE);
+        for v in [vec(e.corner), out, up.cross(out) * (1.0 / size), out.cross(along) * (1.0 / size)] {
+            gpu.ies.extend([v.x as f32, v.y as f32, v.z as f32]);
+        }
+    }
+    at
 }
 
 /// Fill the extension fields of `gpu`'s materials (`names[i]` is material `i`'s name, see
@@ -1516,6 +1541,8 @@ mod tests {
             ("PHOTO_CLAMP", PHOTO_CLAMP),
             ("PHOTO_ADAPTIVE", PHOTO_ADAPTIVE),
             ("PHOTO_SHIFT", PHOTO_SHIFT),
+            ("PHOTO_PICTURE", PHOTO_PICTURE),
+            ("PHOTO_WINDOWS", PHOTO_WINDOWS),
             ("MAT_THIN", MAT_THIN),
             ("MAT_EXT", MAT_EXT),
             ("MAT_TRANS", MAT_TRANS),

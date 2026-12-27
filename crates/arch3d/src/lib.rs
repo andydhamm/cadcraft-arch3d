@@ -24,6 +24,7 @@ pub mod door_hardware;
 mod dormer;
 pub mod edges;
 pub mod electrical;
+pub mod exits;
 pub mod finish;
 pub mod fixture;
 pub(crate) mod flight_cut;
@@ -320,6 +321,10 @@ pub struct Scene3d {
     pub electrical_boxes: Vec<crate::electrical::PlateBox>,
     /// The rooms, as lighting tells them from the open air. No part of the digest.
     pub spaces: Vec<spaces::Space>,
+    /// Where one looks out of the rooms into the open air. No part of the digest.
+    pub exits: Vec<exits::Exit>,
+    /// What is indoors between a wall and the panels of a bay window, under no room's ceiling. No part of the digest.
+    pub bays: Vec<spaces::Space>,
 }
 
 /// How a named mesh material looks (phase 14): base colour, metallic and roughness, an optional
@@ -549,6 +554,7 @@ impl Scene3d {
         let in_room = |r: &cadcraft_doc::arch::Room| spaces::under(&ceiling::ceiling_input(model, r, &level_for(model, r.level), Vec::new()));
         let under: Vec<_> = model.rooms.iter().filter(|r| ceiled.contains(&r.id)).map(|r| (r, in_room(r))).collect();
         let spaces = spaces::of(model, under.iter().map(|(r, s)| (*r, s.as_slice())));
+        let exits::Outlook { exits, bays } = exits::of(model, &spaces, cadcraft_arch::dormer::standing_in(model).iter());
 
         meshes.retain(|m| !m.positions.is_empty() && mesh_is_finite(m));
 
@@ -578,6 +584,8 @@ impl Scene3d {
             lights,
             fixtures,
             spaces,
+            exits,
+            bays,
             ..Default::default()
         }
     }

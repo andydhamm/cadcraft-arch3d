@@ -9,8 +9,10 @@ use std::collections::BTreeMap;
 use cadcraft_doc::arch::{Backdrop, ImageRgba, Projection};
 
 use crate::environment::Environment;
+use crate::final_render::linear_to_srgb;
 use crate::pipeline::{COLOR_FORMAT, DEPTH_FORMAT};
 use crate::sky_map::SkyTexture;
+use crate::textures::srgb_to_linear;
 
 /// WGSL source of the backdrop pipeline.
 pub(crate) const SHADER: &str = include_str!("shaders/backdrop.wgsl");
@@ -171,26 +173,46 @@ pub fn composite_misses(
     textures: &BTreeMap<String, ImageRgba>,
     ray_of: &dyn Fn(u32, u32) -> [f32; 3],
 ) {
+    let shares: Vec<[f32; 4]> = missed.iter().map(|m| if *m { [1.0, 1.0, 1.0, 0.0] } else { [0.0, 0.0, 0.0, 1.0] }).collect();
+    composite_shares(rgba, w, h, &shares, b, textures, ray_of);
+}
+
+/// Lay the backdrop behind the pixels of `rgba` as [`composite_misses`] does, where `shares[y * w + x]` is
+/// how much of it arrives (red, green, blue) and how much of the pixel the scene covers: all of the picture replaces
+/// the pixel, a part of it, behind glass or beside an edge, is added to the light of the part that is covered.
+pub fn composite_shares(
+    rgba: &mut [u8],
+    w: u32,
+    h: u32,
+    shares: &[[f32; 4]],
+    b: &Backdrop,
+    textures: &BTreeMap<String, ImageRgba>,
+    ray_of: &dyn Fn(u32, u32) -> [f32; 3],
+) {
     // A sky or HDRI backdrop paints nothing: the path tracer's own miss radiance is the environment,
     // and camera rays that read it still count as misses.
     if matches!(b, Backdrop::Sky | Backdrop::Hdri { .. }) {
         return;
     }
     let n = (w as usize).saturating_mul(h as usize);
-    if w == 0 || h == 0 || rgba.len() != n.saturating_mul(4) || missed.len() != n {
+    if w == 0 || h == 0 || rgba.len() != n.saturating_mul(4) || shares.len() != n {
         return;
     }
     let equirect = matches!(b, Backdrop::Image { projection: Projection::Equirect, .. });
     for y in 0..h {
         for x in 0..w {
             let i = (y as usize) * (w as usize) + x as usize;
-            if !missed.get(i).copied().unwrap_or(false) {
-                continue;
-            }
+            let Some(share) = shares.get(i).filter(|s| s[3] < 1.0 || s[..3].iter().any(|v| *v > 0.0)) else { continue };
+            let covered = share[3];
             let ray = if equirect { ray_of(x, y) } else { [0.0, 0.0, 1.0] };
             let c = backdrop_rgb(b, textures, x, y, w, h, ray);
             if let Some(px) = rgba.get_mut(i * 4..i * 4 + 4) {
-                px.copy_from_slice(&[c[0], c[1], c[2], 255]);
+                for ((p, c), s) in px.iter_mut().zip(c).zip(share) {
+                    *p = if covered <= 0.0 { c } else { linear_to_srgb(covered * srgb_to_linear(*p) + s.max(0.0) * srgb_to_linear(c)) };
+                }
+                if let Some(alpha) = px.get_mut(3) {
+                    *alpha = 255;
+                }
             }
         }
     }
@@ -538,6 +560,26 @@ mod tests {
 
     fn with(item: &str, img: ImageRgba) -> BTreeMap<String, ImageRgba> {
         BTreeMap::from([(image_key(item), img)])
+    }
+
+    /// None of the picture leaves a pixel alone, all of it replaces the pixel, and a part of it is added as light to what
+    /// the scene covers.
+    #[test]
+    fn a_share_of_the_picture_is_added_to_the_pixel() {
+        let b = Backdrop::Colour { colour: [200, 100, 50] };
+        let shares = [[0.0, 0.0, 0.0, 1.0], [1.0, 1.0, 1.0, 0.0], [0.5, 0.25, 0.0, 1.0], [0.8, 0.8, f32::NAN, 1.0], [0.75, 0.75, 0.75, 0.25]];
+        let mut rgba = [[90, 90, 90, 7]; 5].concat();
+        composite_shares(&mut rgba, 5, 1, &shares, &b, &none(), &|_, _| [0.0, 0.0, 1.0]);
+        assert_eq!(rgba[..8], [90, 90, 90, 7, 200, 100, 50, 255]);
+        let sum = |c: u8, s: f32| linear_to_srgb(srgb_to_linear(90) + s * srgb_to_linear(c));
+        assert_eq!(rgba[8..12], [sum(200, 0.5), sum(100, 0.25), 90, 255]);
+        assert_eq!(rgba[12..16], [sum(200, 0.8), sum(100, 0.8), 90, 255], "a share that is no number is none");
+        let edge = |c: u8| linear_to_srgb(0.25 * srgb_to_linear(90) + 0.75 * srgb_to_linear(c));
+        assert_eq!(rgba[16..], [edge(200), edge(100), edge(50), 255], "a quarter of the pixel is the scene");
+        let before = rgba.clone();
+        composite_shares(&mut rgba, 5, 1, &shares[..3], &b, &none(), &|_, _| [0.0, 0.0, 1.0]);
+        composite_shares(&mut rgba, 5, 1, &shares, &Backdrop::Sky, &none(), &|_, _| [0.0, 0.0, 1.0]);
+        assert_eq!(rgba, before, "too few shares and a sky change nothing");
     }
 
     #[test]

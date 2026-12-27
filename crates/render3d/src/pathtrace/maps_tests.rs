@@ -73,7 +73,7 @@ pub(super) struct Shot {
     /// First-hit normal per pixel.
     pub normal: Vec<[f32; 3]>,
     vp: [[f32; 4]; 4],
-    stats: PathStats,
+    pub(super) stats: PathStats,
 }
 
 impl Shot {
