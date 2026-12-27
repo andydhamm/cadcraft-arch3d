@@ -100,11 +100,12 @@ pub fn emission_of(def: &cadcraft_arch3d::MaterialDef) -> [f32; 3] {
 }
 
 /// Say of `materials` (one a mesh of `scene`, in order) which glow, and how: a lamp's own light stands for
-/// what its glowing parts give off, so these are only seen, and one that is switched off is dark.
+/// what its glowing parts give off, so these are only seen, and one that is switched off is dark. The emitters
+/// of a calibration are left to the paths, which it measures.
 pub fn mark(scene: &Scene3d, materials: &mut [GpuMaterial]) {
     let of_symbol = |m: &Mesh| m.material.starts_with("sym:");
     for (m, mesh) in materials.iter_mut().zip(&scene.meshes) {
-        if m.emission.iter().all(|c| *c <= 0.0) || m.flags & MAT_EMIT_CAMERA_ONLY != 0 {
+        if m.emission.iter().all(|c| *c <= 0.0) || m.flags & MAT_EMIT_CAMERA_ONLY != 0 || mesh.material.starts_with("calibrate-") {
             continue;
         }
         if of_symbol(mesh) && scene.lamps_off.contains(&mesh.object) {
