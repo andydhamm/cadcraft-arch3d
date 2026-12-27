@@ -134,9 +134,59 @@ fn a_closet_behind_a_glass_door_is_indoors() {
     for (id, line) in [(5, [4.0, 5.1, 4.0, 4.55]), (6, [4.0, 4.55, 2.0, 4.55]), (7, [2.0, 4.55, 2.0, 5.1])] {
         m.walls.push(Wall { thickness: 0.1, exterior: false, ..wall(id, line) });
     }
-    m.openings.push(opening(OpeningKind::Window, "fixed", 3.1, 2.4, [0.8, 1.4]));
+    // To one side, where the door's glass does not mirror it.
+    m.openings.push(opening(OpeningKind::Window, "fixed", 5.2, 1.4, [0.8, 1.4]));
     m.openings.push(Opening { id: ArchId(2), host: ArchId(6), ..opening(OpeningKind::Door, "glass-panel", 1.0, 1.0, [0.0, 2.1]) });
     let Some((pairs, note)) = day(&on_ground(&m), &view([3.0, 1.0, 1.5], [3.0, 5.0, 1.2], 60.0)) else { return };
     assert_eq!(note, None);
     assert!(pairs.iter().any(|p| p[0] > 1.0) && pairs.iter().all(|[a, b]| a == b), "the closet and the room round it");
+}
+
+/// `m` with a wall of glass on `line` as its wall `id`.
+fn with_glass(m: &mut ArchModel, id: u32, line: [f64; 4]) {
+    let glass = cadcraft_doc::arch::GLASS_WALL_TYPE.to_string();
+    m.walls.push(Wall { wall_type: glass, thickness: cadcraft_doc::arch::GLASS_THICKNESS, ..wall(id, line) });
+}
+
+/// What glass mirrors of the open air is as dark as the view beside it: else a corner of glass has a pale ghost of
+/// the sky in each of its panes, brighter than what shows through them.
+#[test]
+fn the_sky_mirrored_in_a_corner_of_glass_is_darkened_too() {
+    let mut m = room();
+    m.walls.remove(0);
+    with_glass(&mut m, 1, [-0.1, -0.005, 6.005, -0.005]);
+    with_glass(&mut m, 2, [6.005, -0.005, 6.005, 5.1]);
+    let Some((pairs, note)) = day(&on_ground(&m), &view([3.5, 2.5, 1.5], [6.0, 0.0, 1.5], 60.0)) else { return };
+    assert_eq!(note, None);
+    let bright: Vec<_> = pairs.iter().filter(|p| p[0] > 4500.0).collect();
+    assert!(bright.len() > 1000, "{}", bright.len());
+    assert!(bright.iter().all(|[a, b]| (b / a - 0.125).abs() < 0.01), "{:?}", bright.iter().map(|[a, b]| b / a).fold(0.0, f32::max));
+}
+
+/// A mirror shows the window as dark as it is.
+#[test]
+fn a_mirror_shows_the_darkened_view() {
+    let mut m = room();
+    m.walls.push(wall(1, SOUTH));
+    m.openings.push(opening(OpeningKind::Window, "fixed", 3.1, 2.4, [0.7, 1.4]));
+    let mut s = on_ground(&m);
+    let mut mirror = Mesh::new("looking-glass", ArchId(78));
+    mirror.push_prism(&ring([1.0, 5.0], [4.9, 4.95]), 0.3, 2.2);
+    s.meshes.push(mirror);
+    s.materials.insert("looking-glass".into(), MaterialDef { base_color: [0.9, 0.9, 0.9, 1.0], metallic: 1.0, roughness: 0.0, ..matte() });
+    let Some((pairs, note)) = day(&s, &view([3.0, 2.0, 1.5], [3.0, 5.0, 1.4], 60.0)) else { return };
+    assert_eq!(note, None);
+    let bright: Vec<_> = pairs.iter().filter(|p| p[0] > 4000.0).collect();
+    assert!(bright.len() > 60, "{}", bright.len());
+    assert!(bright.iter().all(|[a, b]| (b / a - 0.125).abs() < 0.01), "{:?}", bright.iter().map(|[a, b]| b / a).fold(0.0, f32::max));
+}
+
+/// Who sits in the window seat of a bay is in the house.
+#[test]
+fn a_camera_in_a_bay_is_indoors() {
+    let mut m = room();
+    m.walls.push(wall(1, SOUTH));
+    let bay = Opening { style: "bay".into(), ..opening(OpeningKind::Window, "", 3.1, 2.8, [0.6, 1.6]) };
+    m.openings.push(bay);
+    all_darkened("from the seat", &on_ground(&m), &view([3.0, -0.4, 1.4], [3.4, -3.0, 1.3], 60.0), 100);
 }

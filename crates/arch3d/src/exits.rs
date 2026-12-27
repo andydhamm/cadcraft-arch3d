@@ -408,6 +408,107 @@ mod tests {
         assert_eq!(exits(&m).len(), 1);
     }
 
+    /// The houses of the tests with a third room over the whole length on the other side of wall 3.
+    fn three_rooms() -> ArchModel {
+        let mut m = house();
+        m.rooms.push(room(3, [0.0, 10.0], [4.2, 8.0]));
+        m.walls.extend([wall(6, [10.1, 4.1], [10.1, 8.1]), wall(7, [10.1, 8.1], [-0.1, 8.1]), wall(8, [-0.1, 8.1], [-0.1, 4.1])]);
+        m
+    }
+
+    /// Where a partition ends at the middle of an opening the rooms on its two sides count, and not the partition.
+    #[test]
+    fn a_partition_at_the_middle_of_an_opening_changes_nothing() {
+        for kind in [OpeningKind::Window, OpeningKind::CasedOpening] {
+            let mut m = house();
+            m.openings = vec![Opening { width: 5.0, ..opening(1, 5.1, kind) }];
+            for x in [2.6, 4.8, 5.2, 7.4] {
+                assert!(out(&m, [x, 2.0, 1.5], [x, -3.0, 1.5]), "outdoors from both rooms, at {x}: {:?}", exits(&m));
+            }
+            assert_eq!(exits(&m).len(), 1);
+            let mut m = three_rooms();
+            m.openings = vec![Opening { width: 3.0, ..opening(3, 5.1, kind) }];
+            assert_eq!(exits(&m), [], "from room to room");
+        }
+    }
+
+    /// One opening may lead into a room and, beside that, into the open air.
+    #[test]
+    fn an_opening_is_an_exit_where_no_room_is_behind_it() {
+        let mut m = house();
+        m.rooms.push(room(3, [0.0, 4.9], [4.2, 8.0]));
+        m.walls.extend([wall(6, [5.0, 4.1], [5.0, 8.1]), wall(7, [5.0, 8.1], [-0.1, 8.1]), wall(8, [-0.1, 8.1], [-0.1, 4.1])]);
+        m.walls.remove(4);
+        m.rooms[0] = room(1, [0.0, 10.0], [0.0, 4.0]);
+        m.rooms.remove(1);
+        m.openings = vec![Opening { width: 4.0, ..opening(3, 5.1, OpeningKind::CasedOpening) }];
+        for x in [3.1, 4.0, 4.85, 5.12, 6.0, 6.9] {
+            assert_eq!(out(&m, [x, 2.0, 1.5], [x, 7.0, 1.5]), x > 5.0, "at {x}: {:?}", exits(&m));
+        }
+    }
+
+    /// A glass wall is an exit right up to the walls that meet it, however thick, and one between rooms is none.
+    #[test]
+    fn a_glass_wall_is_an_exit_up_to_the_walls_that_meet_it() {
+        let glass = |w: &Wall| Wall { wall_type: GLASS_WALL_TYPE.into(), thickness: GLASS_THICKNESS, ..w.clone() };
+        for (partition, end) in [(0.1, 0.2), (0.3, 0.6), (0.2, 1.1)] {
+            let mut m = house();
+            m.walls[0] = glass(&m.walls[0]);
+            m.walls[4].thickness = partition;
+            (m.walls[1].thickness, m.walls[3].thickness) = (end, end);
+            m.rooms =
+                vec![room(1, [end / 2.0 - 0.1, 5.0 - partition / 2.0], [-0.1, 4.0]), room(2, [5.0 + partition / 2.0, 10.1 - end / 2.0], [-0.1, 4.0])];
+            for r in m.rooms.clone() {
+                let (a, b) = (r.polygon[0].x, r.polygon[1].x);
+                for k in 0..=200 {
+                    let x = a + 0.002 + (b - a - 0.004) * f64::from(k) / 200.0;
+                    assert!(out(&m, [x, 2.0, 1.2], [x, -2.0, 1.2]), "at {x} between {a} and {b}, walls of {partition} and {end}: {:?}", exits(&m));
+                }
+            }
+            assert_eq!(exits(&m).len(), 1);
+            let mut m = three_rooms();
+            m.walls[2] = glass(&m.walls[2]);
+            m.walls[4].thickness = partition;
+            assert_eq!(exits(&m), [], "between rooms");
+        }
+    }
+
+    /// Two rooms with walls of their own, on each other or with a gap between them: the way through both walls does
+    /// not lead outdoors. Out of a double wall one gets at its outer side.
+    #[test]
+    fn a_double_wall_has_its_exit_on_the_outside() {
+        for gap in [0.0, 0.05, 0.15] {
+            let mut m = house();
+            let x = 5.2 + gap;
+            m.rooms[1] = room(2, [x + 0.1, 10.0], [0.0, 4.0]);
+            m.walls[0].end.x = 5.0;
+            m.walls[2].start.x = 5.0;
+            m.walls.extend([wall(6, [x, 0.0], [x, 4.0]), wall(7, [x, -0.1], [10.1, -0.1]), wall(8, [10.1, 4.1], [x, 4.1])]);
+            m.openings = [5, 6].map(|host| Opening { sill: 0.0, height: 2.1, ..opening(host, 2.0, OpeningKind::CasedOpening) }).to_vec();
+            assert_eq!(exits(&m), [], "from room to room, {gap} m between the walls");
+
+            let mut m = house();
+            m.walls.push(wall(6, [-0.1, -0.3 - gap], [10.1, -0.3 - gap]));
+            m.openings = [1, 6].map(|host| opening(host, 2.6, OpeningKind::CasedOpening)).to_vec();
+            let found = exits(&m);
+            assert!(found.len() == 1 && (found[0].corner[1] + 0.4 + gap + PAST).abs() < 1e-9, "{gap} m between the walls: {found:?}");
+        }
+    }
+
+    /// What is no higher than a railing or a fence does not make a closet of the space behind an opening.
+    #[test]
+    fn a_balcony_and_a_fenced_yard_are_outdoors() {
+        for (kind, sill, height, fence) in
+            [(OpeningKind::Door, 0.0, 2.1, 1.07), (OpeningKind::Window, 0.9, 1.2, 1.8), (OpeningKind::Door, 0.0, 2.1, 2.0)]
+        {
+            let mut m = house();
+            let low = |id: u32, a: [f64; 2], b: [f64; 2]| Wall { height: fence, thickness: 0.1, ..wall(id, a, b) };
+            m.walls.extend([low(6, [1.0, 4.1], [1.0, 5.0]), low(7, [1.0, 5.0], [4.0, 5.0]), low(8, [4.0, 5.0], [4.0, 4.1])]);
+            m.openings = vec![Opening { sill, height, ..opening(3, 7.6, kind) }];
+            assert!(out(&m, [2.5, 2.0, 1.5], [2.5, 4.4, 1.5]), "{kind:?} behind {fence} m: {:?}", exits(&m));
+        }
+    }
+
     /// The panels of a bay are its exits: its seat and its frames stand before them.
     #[test]
     fn a_bay_ends_at_its_panels() {

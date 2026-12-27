@@ -160,9 +160,9 @@ fn a_picture_behind_the_scene_shows_through_glass() {
     assert!(mean(&lit) > mean(&rgba) + 0.05, "{} beside {}", mean(&lit), mean(&rgba));
 }
 
-/// Two rooms with a window between them at x = 5, one from the first into the open at x = -0.1, a bright board
-/// in front of that and `even_sky` over it.
-fn two_rooms() -> Scene3d {
+/// Two rooms with a window between them at x = 5 round y = 4, one from the first into the open at x = -0.1 round
+/// y = `out`, a bright board in front of that and `even_sky` over it.
+fn two_rooms(out: f64) -> Scene3d {
     use cadcraft_doc::arch::{ArchModel, Level, Opening, OpeningKind, Room, Wall};
     use cadcraft_geom::Vec2;
     let ring = |a: f64, b: f64| [(a, 0.0), (b, 0.0), (b, 8.0), (a, 8.0)].map(|(x, y)| Vec2::new(x, y)).to_vec();
@@ -175,9 +175,9 @@ fn two_rooms() -> Scene3d {
         let (start, end) = (Vec2::new(ax, ay), Vec2::new(bx, by));
         m.walls.push(Wall { id: ArchId(id), start, end, thickness: 0.2, height: 2.4, exterior: id != 1, ..Default::default() });
     }
-    for id in [1, 2] {
+    for (id, offset) in [(1, 4.0), (2, out)] {
         let kind = OpeningKind::Window;
-        m.openings.push(Opening { id: ArchId(id), host: ArchId(id), offset: 4.0, width: 2.0, height: 1.2, sill: 0.8, kind, ..Default::default() });
+        m.openings.push(Opening { id: ArchId(id), host: ArchId(id), offset, width: 2.0, height: 1.2, sill: 0.8, kind, ..Default::default() });
     }
     let mut s = Scene3d::build(&m);
     let mut board = Mesh::new("mat", ArchId(77));
@@ -193,7 +193,7 @@ fn two_rooms() -> Scene3d {
 #[test]
 fn window_stops_darken_the_open_air_alone() {
     let Some(gpu) = shared_compute() else { return };
-    let s = two_rooms();
+    let s = two_rooms(4.0);
     // A sample a pass: how many a busy card puts in one does not show in the last bits of the sums.
     let opts = PathOptions { spp: 32, spp_per_step: 1, bounces: 2, denoise: false, rt: false, ..PathOptions::default() };
     let sky = Lighting { sun: Some(crate::Light { dir: [-0.6, 0.0, 0.8], ..crate::Light::DEFAULT }), ..even_sky(3000.0, true) };
@@ -202,9 +202,9 @@ fn window_stops_darken_the_open_air_alone() {
     let from = |x: f64, to: f64| {
         Camera::Full(crate::camera::FullCamera::new(cadcraft_geom::Vec3::new(x, 4.0, 1.4), cadcraft_geom::Vec3::new(to, 4.0, 1.4), 80.0))
     };
-    let pair = |c: &Camera| [&sky, &dark].map(|l| super::maps_tests::shoot_with(&gpu, &s, c.clone(), l, &opts).light);
+    let pair = |s: &Scene3d, c: &Camera| [&sky, &dark].map(|l| super::maps_tests::shoot_with(&gpu, s, c.clone(), l, &opts).light);
 
-    let [a, b] = pair(&from(3.0, 0.0));
+    let [a, b] = pair(&s, &from(3.0, 0.0));
     let part = |x: u32, y: u32| {
         let i = (y * SIZE + x) as usize;
         (super::luminance(b[i]) / super::luminance(a[i]), super::luminance(a[i]))
@@ -218,10 +218,19 @@ fn window_stops_darken_the_open_air_alone() {
     assert!(a[rows(0..8)] == b[rows(0..8)] && a[rows(SIZE - 8..SIZE)] == b[rows(SIZE - 8..SIZE)], "the room");
     assert!(a[rows(SIZE - 8..SIZE)].iter().any(|p| p[1] > 1.0), "which has some light");
 
-    for (view, what) in [(from(2.0, 9.0), "the next room"), (from(-3.0, 3.0), "the room from outside")] {
-        let [a, b] = pair(&view);
+    // The window out stands where the pane between the rooms does not mirror it.
+    let aside = two_rooms(7.0);
+    let at = |x: f64| cadcraft_geom::Vec3::new(x, 5.0, 1.4);
+    let next = Camera::Full(crate::camera::FullCamera::new(at(2.0), at(9.0), 80.0));
+    for (s, view, what) in [(&aside, next, "the next room"), (&s, from(-3.0, 3.0), "the room from outside")] {
+        let [a, b] = pair(s, &view);
         assert!(a == b && a.iter().any(|p| p[1] > 1.0), "{what}");
     }
+    // Where the pane does mirror it, the image of the window is as dark as the window.
+    let [a, b] = pair(&s, &from(2.0, 9.0));
+    let taken = a.iter().zip(&b).map(|(a, b)| super::luminance(*a) - super::luminance(*b));
+    let (least, most) = taken.fold((0.0f32, 0.0f32), |(lo, hi), t| (lo.min(t), hi.max(t)));
+    assert!(least > -0.01 && (250.0..450.0).contains(&most), "0.14 of 3000 nits less an eighth: {least} to {most}");
     let auto = PathOptions { exposure: Exposure::Auto, ..opts };
     let [plain, darkened, outside] =
         [(&sky, 3.0, 0.0), (&dark, 3.0, 0.0), (&dark, -3.0, 3.0)].map(|(l, x, to)| finished(&s, &from(x, to), l, &auto).unwrap().1);
@@ -234,7 +243,7 @@ fn window_stops_darken_the_open_air_alone() {
 /// the two parts of the accumulator do not mix.
 #[test]
 fn window_stops_leave_a_picture_alone() {
-    let mut s = two_rooms();
+    let mut s = two_rooms(4.0);
     s.backdrop = Some(cadcraft_doc::arch::Backdrop::Colour { colour: [48, 96, 192] });
     let plain = even_sky(3000.0, false);
     let mut dark = plain.clone();
