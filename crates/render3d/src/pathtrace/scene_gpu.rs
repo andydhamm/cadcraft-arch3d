@@ -53,6 +53,10 @@ pub const MAT_TRANS: u32 = 64;
 
 /// The material's base colour image has holes (`pt/maps.wgsl` `cut_out`).
 pub const MAT_CUTOUT: u32 = 128;
+/// The material gives off light and is in the table of [`LIGHT_GLOW`].
+pub const MAT_GLOW: u32 = 256;
+/// A lamp's own model, shut around its light: near the light its faces let that pass ([`super::glow`]).
+pub const MAT_LAMP: u32 = 512;
 
 /// `GpuFrame::photo[0]` flags [p22]: which photographic features the kernel runs.
 pub const PHOTO_PANINI: u32 = 1;
@@ -79,6 +83,10 @@ pub const LIGHT_AREA: u32 = 2;
 /// One straight segment of a strip light: `position` = start, `axis` = unit along, `length`,
 /// `direction` = the emitting normal, `rgb` = candela per metre × colour / luminance.
 pub const LIGHT_STRIP: u32 = 3;
+
+/// Every glowing surface ([`super::glow`]): `length` = luminance times area of all, `ies_offset` and `ies_h`
+/// = where their table begins in the aux buffer and its triangles. Always the last light.
+pub const LIGHT_GLOW: u32 = 4;
 
 /// `GpuFrame::flags`.
 pub const FRAME_SUN: u32 = 1;
@@ -328,7 +336,8 @@ pub fn material_for(material: &str) -> GpuMaterial {
 /// The material of a mesh of `material` in `scene`. A key of [`Scene3d::materials`] is its
 /// `MaterialDef`: base colour (which already carries a paint's tint), metalness and roughness times
 /// the means of their images when it has valid ones, IOR 1.5, opaque, no flags. Every other name is
-/// [`material_for`]. The kernel puts the images themselves in place of the means where it holds
+/// [`material_for`]. One that lets light through ([`MaterialDef::see_through`]) is glass of its colour.
+/// The kernel puts the images themselves in place of the means where it holds
 /// them ([`super::maps`]).
 pub fn material_for_scene(scene: &Scene3d, material: &str) -> GpuMaterial {
     let Some(def) = scene.materials.get(material) else { return material_for(material) };
@@ -342,7 +351,32 @@ pub fn material_for_scene(scene: &Scene3d, material: &str) -> GpuMaterial {
     if let Some(mean) = def.metallic_texture.as_deref().and_then(|key| crate::textures::mean_value(scene, key, 2)) {
         metallic *= mean;
     }
-    GpuMaterial { albedo, metallic, roughness, ior: 1.5, ..Default::default() }
+    let mut emission = super::glow::emission_of(def);
+    if let Some(mean) = def.emission_texture.as_deref().and_then(|key| crate::textures::mean_of(scene, key)) {
+        emission = [0, 1, 2].map(|c| emission[c] * mean[c]);
+    }
+    let mut m = GpuMaterial { albedo, metallic, roughness, emission, ior: 1.5, ..Default::default() };
+    if def.see_through {
+        see_through(&mut m, &def.ext);
+    }
+    m
+}
+
+/// Rougher than this what is behind a see-through surface is no longer told apart: light passes scattered.
+const CLEAR_ROUGHNESS: f32 = 0.3;
+
+/// Let the share `ext.transmission` of the light through `m`: smooth glass, or frosted.
+fn see_through(m: &mut GpuMaterial, ext: &cadcraft_arch3d::MaterialExt) {
+    m.transmission = if ext.transmission.is_finite() { ext.transmission.clamp(0.0, 1.0) } else { 0.0 };
+    if m.transmission <= 0.0 {
+        return;
+    }
+    m.ior = ext.ior;
+    m.thickness = ext.thickness;
+    m.flags |= if m.roughness <= CLEAR_ROUGHNESS { MAT_GLASS } else { MAT_TRANS };
+    if ext.thin {
+        m.flags |= MAT_THIN;
+    }
 }
 
 /// The mean linear colour of a finish texture, computed once per finish.
@@ -421,13 +455,14 @@ fn is_lit_lens(material: &str) -> bool {
 /// Called after [`build_gpu_scene`] when the `lambert` render parameter is set, so the path
 /// tracer treats every surface as a diffuse reflector of the given albedo.
 pub fn apply_lambert(scene: &mut GpuScene, albedo: f32) {
+    scene.lights.retain(|l| l.kind != LIGHT_GLOW);
     for m in scene.materials.iter_mut() {
         m.albedo = [albedo, albedo, albedo];
         m.metallic = 0.0;
         m.roughness = 1.0;
         m.ior = 1.0;
         m.transmission = 0.0;
-        m.flags &= !(MAT_THIN | MAT_EXT | MAT_TRANS);
+        m.flags &= !(MAT_THIN | MAT_EXT | MAT_TRANS | MAT_GLOW);
         m.coat = 0.0;
         m.coat_roughness = 0.0;
         m.aniso = 0.0;
@@ -477,8 +512,8 @@ pub fn push_exits(gpu: &mut GpuScene, exits: &[cadcraft_arch3d::exits::Exit]) ->
 }
 
 /// Fill the extension fields of `gpu`'s materials (`names[i]` is material `i`'s name, see
-/// [`material_names`]) from [`cadcraft_arch3d::material_ext::resolve`] and `MaterialDef::emission`.
-/// `edge_radius` and `emission` are always set; the layered model only under
+/// [`material_names`]) from [`cadcraft_arch3d::material_ext::resolve`].
+/// `edge_radius` is always set; the layered model only under
 /// `opts.materials_full`; the variation only under `opts.variation`, and not for a definition with a
 /// texture. Sets nothing for a furnace.
 pub fn apply_material_ext(gpu: &mut GpuScene, scene: &Scene3d, names: &[String], opts: &super::PathOptions) {
@@ -488,11 +523,6 @@ pub fn apply_material_ext(gpu: &mut GpuScene, scene: &Scene3d, names: &[String],
     for (m, name) in gpu.materials.iter_mut().zip(names) {
         let e = cadcraft_arch3d::material_ext::resolve(scene, name);
         m.edge_radius = e.edge_radius.filter(|r| r.is_finite() && *r >= 0.0).unwrap_or(cadcraft_doc::arch::DEFAULT_EDGE_RADIUS as f32);
-        if let Some(def) = scene.materials.get(name.as_str()) {
-            if def.emission.is_finite() && def.emission > 0.0 {
-                m.emission = [def.emission; 3];
-            }
-        }
         if opts.materials_full {
             m.coat = e.clearcoat;
             m.coat_roughness = e.clearcoat_roughness;
@@ -567,6 +597,11 @@ fn fits(scene: &Scene3d, kept: &[usize], limits: &wgpu::Limits) -> Result<(), St
 }
 
 impl GpuScene {
+    /// Whether the kernel needs what `HAS_LAMPS` compiles in: a glowing surface, or a lamp shut in its model.
+    pub fn has_lamps(&self) -> bool {
+        self.lights.last().is_some_and(|l| l.kind == LIGHT_GLOW) || self.materials.iter().any(|m| m.flags & MAT_LAMP != 0)
+    }
+
     /// Whether a device of `limits` takes the buffers as they are, built for `scene`; an error in words
     /// when it does not.
     pub fn fits(&self, scene: &Scene3d, limits: &wgpu::Limits) -> Result<(), String> {
@@ -664,6 +699,11 @@ fn build(
             own.map(|(_, tile)| tile).or(images.map(|m| m.tile))
         })
         .collect();
+    let (mut lights, mut ies) = if furnace.is_some() { (Vec::new(), Vec::new()) } else { pack_lights(&scene.lights) };
+    if furnace.is_none() {
+        super::glow::mark(scene, &mut materials);
+        super::glow::open_shut_lamps(scene, &mut materials, &mut lights);
+    }
     let mut uvs: Vec<f32> = Vec::new();
     let blocks = Blocks::of(copies, &materials, &mesh_maps);
     let kept = blocks.kept(scene, copies);
@@ -675,7 +715,6 @@ fn build(
         return Err("the scene has too many parts".into());
     };
     let mut shared: Vec<Vec<GpuTri>> = blocks.list.iter().map(|b| b.triangles(copies, &mut uvs)).collect();
-    let (lights, mut ies) = if furnace.is_some() { (Vec::new(), Vec::new()) } else { pack_lights(&scene.lights) };
     // Append the UVs and the texels after the IES tables; a table that would not fit the 32-bit
     // offsets (or the cap) is left out, and the maps with it.
     let mut tex = [0u32; 4];
@@ -712,7 +751,11 @@ fn build(
     let placed = blocks.place(scene, copies);
     let Forest { nodes, tris, shared } = plant(&tris, &shared, &placed);
     let copies = placed.iter().map(|p| (p.block, p.place.rows())).collect();
-    Ok(GpuScene { nodes, tris, materials, lights, ies, tex, shared, copies, kept })
+    let mut gpu = GpuScene { nodes, tris, materials, lights, ies, tex, shared, copies, kept };
+    if furnace.is_none() {
+        super::glow::add_light(scene, &mut gpu);
+    }
+    Ok(gpu)
 }
 
 /// The meshes that carry a material of their own, each with its material's index: the scene's in

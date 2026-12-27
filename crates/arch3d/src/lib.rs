@@ -296,6 +296,8 @@ pub struct Scene3d {
     pub plants: usize,
     /// Phase 10: the lights of the fixtures that are on (`light::scene_lights`).
     pub lights: Vec<light::SceneLight>,
+    /// The furnishings whose own light is switched off: nothing of their models glows.
+    pub lamps_off: Vec<ArchId>,
     /// Fixture housings built (one per fixture, on or off).
     pub fixtures: usize,
     /// Phase 14: how named mesh materials look. A mesh whose `material` is a key here takes that
@@ -368,8 +370,15 @@ pub struct MaterialDef {
     pub tint: Option<[u8; 3]>,
     /// The optional PBR fields (coat, anisotropy, sheen, transmission, …); all off by default.
     pub ext: MaterialExt,
-    /// Emitted light in nits (white); 0 = not emissive.
+    /// Emitted light in nits, times `emission_color`; 0 = not emissive.
     pub emission: f32,
+    /// Its colour (linear RGB).
+    pub emission_color: [f32; 3],
+    /// Key into [`Scene3d::textures`] for a picture the emitted light is multiplied by.
+    pub emission_texture: Option<String>,
+    /// The path tracer lets the share `ext.transmission` of the light through whatever materials it is
+    /// asked for (a model's glass); without this only its layered materials do.
+    pub see_through: bool,
     /// The texture's mean colour (linear RGBA) for consumers that need one flat colour; `[1; 4]`
     /// when untextured. A textured material keeps `base_color` white so the texture is not
     /// applied twice.
@@ -396,6 +405,9 @@ impl Default for MaterialDef {
             tint: None,
             ext: MaterialExt::default(),
             emission: 0.0,
+            emission_color: [1.0; 3],
+            emission_texture: None,
+            see_through: false,
             mean_color: [1.0; 4],
         }
     }
@@ -582,6 +594,7 @@ impl Scene3d {
             paths,
             plants,
             lights,
+            lamps_off: light::lamps_off(model),
             fixtures,
             spaces,
             exits,

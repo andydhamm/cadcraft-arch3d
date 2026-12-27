@@ -234,6 +234,11 @@ pub fn set_lights(scene: &mut crate::Scene3d, lights: Vec<SceneLight>) {
     scene.lights = lights;
 }
 
+/// The furnishings of `model` whose own light is switched off, in order.
+pub fn lamps_off(model: &ArchModel) -> Vec<ArchId> {
+    model.furnishings.iter().filter(|f| f.light.as_ref().is_some_and(|l| !l.on)).map(|f| f.id).collect()
+}
+
 /// Where furnishing `f`'s light sits: the centre of its built box in x and y; for a ceiling
 /// placement 0.05 m above the box's bottom, otherwise a quarter of the height below its top (a
 /// lamp's shade). `None` without a light or when the furnishing cannot be built.

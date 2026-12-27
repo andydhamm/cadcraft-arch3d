@@ -298,8 +298,6 @@ fn still_spp(req: &RenderRequest, on_cpu: bool) -> u32 {
     if crate::photo::keeps_spp(&req.photo) { req.path.spp } else { software_spp(&req.path, on_cpu) }
 }
 
-/// The fixtures that can cast a shadow: every light but a strip (a strip counts as one drawn light
-/// and is never shadow-mapped in the raster; its shadows are the path tracer's).
 /// The scene key of `revision` with the light set `set` (its name and contents).
 fn set_scene_key(revision: u64, set: &str) -> u64 {
     use std::hash::{Hash, Hasher};
@@ -308,6 +306,8 @@ fn set_scene_key(revision: u64, set: &str) -> u64 {
     h.finish()
 }
 
+/// The fixtures that can cast a shadow: every light but a strip (a strip counts as one drawn light
+/// and is never shadow-mapped in the raster; its shadows are the path tracer's).
 fn shadow_casting_lights(scene: &Scene3d) -> usize {
     scene.lights.iter().filter(|l| l.kind != cadcraft_arch3d::light::LightKind::Strip).count()
 }

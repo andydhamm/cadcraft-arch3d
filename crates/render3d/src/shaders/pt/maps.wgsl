@@ -4,7 +4,8 @@
 // metalness), each the layer + 1 or 0; [3] 1 when texels under half alpha are holes, 2 when the alpha is
 // how much of the surface is seen; [4..6] the
 // colour the texture multiplies; [7] and [8] what the roughness and metalness images multiply;
-// [9] and [10] the normal map's strength along u and v; [11] what multiplies the alpha. A triangle's `_pad` is the place of its
+// [9] and [10] the normal map's strength along u and v; [11] what multiplies the alpha;
+// [12] the layer + 1 (or 0) of the picture of what the surface gives off and [13..15] the nits it multiplies. A triangle's `_pad` is the place of its
 // corners' UVs in the aux buffer + 1.
 //
 // A compute stage has no derivatives, so the mip level comes from the ray: `pt_cone` is the width
@@ -16,7 +17,7 @@
 @group(0) @binding(10) var map_data: texture_2d_array<f32>;
 @group(0) @binding(11) var map_samp: sampler;
 
-const MAP_FLOATS: u32 = 12u;
+const MAP_FLOATS: u32 = 16u;
 const MAP_NONE: u32 = 0xffffffffu;
 
 // The width of the ray's cone at the hit being shaded (m).
@@ -109,6 +110,10 @@ fn pt_textured(m: Material, tri: u32, u: f32, v: f32) -> Material {
     if (map_layer(at) >= 0) {
         let texel = textureSampleLevel(map_colour, map_samp, uv, map_layer(at), map_level(t, textureDimensions(map_colour).x));
         r.albedo = clamp(vec3<f32>(ies[at + 4u], ies[at + 5u], ies[at + 6u]) * texel.rgb, vec3<f32>(0.0), vec3<f32>(1.0));
+    }
+    if (HAS_LAMPS && map_layer(at + 12u) >= 0 && any(m.emission > vec3<f32>(0.0))) {
+        let texel = textureSampleLevel(map_colour, map_samp, uv, map_layer(at + 12u), map_level(t, textureDimensions(map_colour).x));
+        r.emission = vec3<f32>(ies[at + 13u], ies[at + 14u], ies[at + 15u]) * texel.rgb;
     }
     if (map_layer(at + 2u) >= 0) {
         let texel = textureSampleLevel(map_data, map_samp, uv, map_layer(at + 2u), map_level(t, textureDimensions(map_data).x));

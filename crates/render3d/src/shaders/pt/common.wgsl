@@ -36,11 +36,25 @@ const MAT_TRANS: u32 = 64u;
 // The material's base colour image has holes (maps.wgsl `cut_out`).
 const MAT_CUTOUT: u32 = 128u;
 
+// The material gives off light and is in the table of LIGHT_GLOW (glow.rs).
+const MAT_GLOW: u32 = 256u;
+// A lamp's own model, shut around its light: near the light its faces let that pass (glow.rs).
+const MAT_LAMP: u32 = 512u;
+
+// Set for a scene with glowing surfaces or shut lamps (shaders.rs `Extras`): any other does without the steps.
+override HAS_LAMPS: bool = false;
+
 const LIGHT_POINT: u32 = 0u;
 const LIGHT_SPOT: u32 = 1u;
 const LIGHT_AREA: u32 = 2u;
 // One segment of a strip: position = start, axis = unit along, length, direction = emitting normal.
 const LIGHT_STRIP: u32 = 3u;
+// Every glowing surface, always the last light: length = luminance times area of all, ies_offset and
+// ies_h = its table of triangles in the aux buffer and their number, each of GLOW_FLOATS: the share of the light
+// given off up to and with it, corner, two edges, radiance, 1 when only its front is seen (a closed body).
+const LIGHT_GLOW: u32 = 4u;
+const GLOW_FLOATS: u32 = 14u;
+const GLOW_TRIES: u32 = 8u;
 
 const FRAME_SUN: u32 = 1u;
 const FRAME_SKY: u32 = 2u;

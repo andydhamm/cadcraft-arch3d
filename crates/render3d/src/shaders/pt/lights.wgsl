@@ -27,6 +27,86 @@ fn spot_cone_factor(l: Light, c: f32) -> f32 {
     return t * t * (3.0 - 2.0 * t);
 }
 
+fn glow_vec(at: u32) -> vec3<f32> {
+    return vec3<f32>(ies[at], ies[at + 1u], ies[at + 2u]);
+}
+
+// Where the record of the triangle begins that holds the share x of the light given off, and the share
+// that ends before it.
+fn glow_find(l: Light, x: f32, before: ptr<function, f32>) -> u32 {
+    var lo = 0u;
+    var hi = max(l.ies_h, 1u) - 1u;
+    for (var k = 0u; k < 20u && lo < hi; k = k + 1u) {
+        let mid = (lo + hi) / 2u;
+        if (ies[l.ies_offset + mid * GLOW_FLOATS] > x) {
+            hi = mid;
+        } else {
+            lo = mid + 1u;
+        }
+    }
+    let at = l.ies_offset + lo * GLOW_FLOATS;
+    *before = 0.0;
+    if (lo > 0u) {
+        *before = ies[at - GLOW_FLOATS];
+    }
+    return at;
+}
+
+// A point of the glowing surfaces: of GLOW_TRIES points, a triangle as likely as it gives off light, one as
+// likely as p sees it large, so a near surface is not lost among far ones and the far side of a closed body
+// takes no samples. pdf is one try's density per solid angle, which the weight against a path that meets the
+// surface needs; li is the mean radiance of its triangle, times what makes li / pdf right for the choice.
+fn glow_sample(l: Light, p: vec3<f32>, u: vec2<f32>) -> LightSample {
+    var s: LightSample;
+    s.dir = vec3<f32>(0.0, 0.0, 1.0);
+    s.dist = 0.0;
+    s.li = vec3<f32>(0.0);
+    s.pdf = 1.0;
+    s.delta = 0u;
+    var chosen = 0u;
+    var size = 0.0;
+    var sum = 0.0;
+    var pick = pcg(bitcast<u32>(u.x) ^ pcg(bitcast<u32>(u.y)));
+    for (var k = 0u; k < GLOW_TRIES; k = k + 1u) {
+        let x = fract(u.x + f32(k) / f32(GLOW_TRIES));
+        var before = 0.0;
+        let at = glow_find(l, x, &before);
+        let r = sqrt(clamp((x - before) / max(ies[at] - before, 1.0e-9), 0.0, 1.0));
+        let v = fract(u.y + f32(k) * 0.618034);
+        let e1 = glow_vec(at + 4u);
+        let e2 = glow_vec(at + 7u);
+        let to_q = glow_vec(at + 1u) + e1 * (r * (1.0 - v)) + e2 * (r * v) - p;
+        let d2 = dot(to_q, to_q);
+        if (!(d2 > 1.0e-10)) {
+            continue;
+        }
+        let dir = to_q / sqrt(d2);
+        var cos_l = -dot(normalize(cross(e1, e2)), dir);
+        if (ies[at + 13u] == 0.0) {
+            cos_l = abs(cos_l);
+        }
+        if (!(cos_l > 1.0e-5)) {
+            continue;
+        }
+        let seen = cos_l / d2;
+        sum = sum + seen;
+        pick = pcg(pick);
+        if (f32(pick >> 8u) * (1.0 / 16777216.0) * sum < seen) {
+            chosen = at;
+            size = seen;
+            s.dir = dir;
+            s.dist = sqrt(d2);
+        }
+    }
+    if (!(size > 0.0)) {
+        return s;
+    }
+    let glow = glow_vec(chosen + 10u);
+    s.li = glow * (sum / (f32(GLOW_TRIES) * size));
+    s.pdf = light_luminance(glow) / (l.length * size);
+    return s;
+}
+
 // Sample light i from p with two uniform numbers. Point: li = rgb / d²; spot: times the cone
 // (smoothstep between cos_outer and cos_inner, as SceneLight::intensity_toward); IES: the table's
 // candela instead (ies_candela); area: a uniform point on the rectangle, li = its radiance, pdf =
@@ -45,6 +125,9 @@ fn light_sample(i: u32, p: vec3<f32>, u: vec2<f32>) -> LightSample {
         return s;
     }
     let l = lights[i];
+    if (HAS_LAMPS && l.kind == LIGHT_GLOW) {
+        return glow_sample(l, p, u);
+    }
     if (l.kind == LIGHT_STRIP) {
         // A strip segment: a point uniformly along it (u.x), on the emitting side 2 mm past the
         // centreline; the packed strip position is already nudged 7 mm clear of the 6 mm-deep

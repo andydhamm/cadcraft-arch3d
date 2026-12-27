@@ -298,6 +298,9 @@ pub fn symbol_materials(model: &ArchModel, scene: &mut Scene3d) {
     }
 }
 
+/// What a model's `emissive` of 1 gives off (nits): about a lampshade with a lamp in it.
+pub const GLOW_NITS: f32 = 1000.0;
+
 /// `material` with the images `part` has in full, their files put into the scene.
 fn with_part_images(scene: &mut Scene3d, key: &str, symbol: &SymbolMesh, part: &SymbolPart, mut material: MaterialDef) -> MaterialDef {
     let mut held = |index: Option<u32>, suffix: &str| {
@@ -323,6 +326,7 @@ fn with_part_images(scene: &mut Scene3d, key: &str, symbol: &SymbolMesh, part: &
         material.metallic_texture = Some(name);
     }
     material.occlusion_texture = held(images.occlusion, "").map(|(name, _)| name);
+    material.emission_texture = held(images.glow, ":glow").map(|(name, _)| name);
     material
 }
 
@@ -347,6 +351,16 @@ fn add_part_materials(scene: &mut Scene3d, key: &str, symbol: &SymbolMesh, name:
             roughness: finite(part.roughness, defaults.roughness),
             texture,
             tile: [1.0, 1.0],
+            emission: if part.glow.iter().any(|c| *c > 0.0) { GLOW_NITS } else { 0.0 },
+            emission_color: part.glow.map(|c| finite(c, 0.0).max(0.0)),
+            see_through: part.clear.is_some(),
+            ext: part.clear.map_or(defaults.ext, |c| crate::MaterialExt {
+                transmission: finite(c.share, 0.0).clamp(0.0, 1.0),
+                ior: finite(c.ior, defaults.ext.ior).clamp(1.0, 3.0),
+                thickness: finite(c.thickness, 0.0).max(0.0),
+                thin: c.thickness <= 0.0,
+                ..defaults.ext
+            }),
             ..defaults
         };
         let material = with_part_images(scene, key, symbol, part, material);

@@ -19,7 +19,7 @@
 // sigma = -ln(albedo) / max(thickness, 1e-3) (trans_sigma; the kernel applies it).
 
 fn trans_active(m: Material) -> bool {
-    return (frame.photo.x & PHOTO_MATERIALS) != 0u && (m.flags & MAT_TRANS) != 0u;
+    return (m.flags & MAT_TRANS) != 0u;
 }
 
 fn trans_is_thin(m: Material) -> bool {

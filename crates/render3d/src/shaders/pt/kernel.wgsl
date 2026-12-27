@@ -132,8 +132,37 @@ fn pick_lights(r: ptr<function, Rng>) -> Pick {
 }
 
 fn light_shadow_limit(light: Light, s: LightSample) -> f32 {
-    let d = select(s.dist - PT_EPS, s.dist - 0.03, light.kind == LIGHT_STRIP);
+    var d = select(s.dist - PT_EPS, s.dist - 0.03, light.kind == LIGHT_STRIP);
+    if (HAS_LAMPS && light.kind == LIGHT_GLOW) {
+        // Short of the glowing surface itself.
+        d = s.dist * 0.999 - PT_EPS;
+    }
     return max(d, 0.0);
+}
+
+// What of the sample s of `light` reaches o: the shadow ray, which a lamp's own shut model lets through.
+fn light_arrives(o: vec3<f32>, light: Light, s: LightSample) -> vec3<f32> {
+    if (HAS_LAMPS && light.kind <= LIGHT_SPOT) {
+        pt_shell = light.width;
+    }
+    let v = visibility(o, s.dir, light_shadow_limit(light, s));
+    if (HAS_LAMPS) {
+        pt_shell = 0.0;
+    }
+    return v;
+}
+
+// What the glow of a surface counts that a ray meets `dist` from the last surface that scattered, at cosine
+// cos_l: the light samples of that surface (their density prev_pdf's rival) stand for the rest.
+fn glow_weight(glow: vec3<f32>, dist: f32, cos_l: f32, mode: u32, prev_pdf: f32, sel: f32) -> f32 {
+    if (mode == AREA_SEEN) {
+        return 1.0;
+    }
+    if (mode == AREA_SKIP) {
+        return 0.0;
+    }
+    let whole = lights[max(min(arrayLength(&lights), frame.light_count), 1u) - 1u].length;
+    return power_heuristic(prev_pdf, sel * light_luminance(glow) * dist * dist / (whole * max(cos_l, 1.0e-5)));
 }
 
 // The radiance a vertex p (normal n, viewer direction wo) reflects toward wo of the light from the
@@ -153,7 +182,7 @@ fn direct_light(m: Material, p: vec3<f32>, n: vec3<f32>, wo: vec3<f32>, r: ptr<f
             continue;
         }
         let light = lights[pick.first + k];
-        let v = visibility(pt_offset(p, trans_shadow_normal(m, n, wo, s.dir)), s.dir, light_shadow_limit(light, s));
+        let v = light_arrives(pt_offset(p, trans_shadow_normal(m, n, wo, s.dir)), light, s);
         if (!(light_luminance(v) > 0.0)) {
             continue;
         }
@@ -409,7 +438,15 @@ fn path_radiance(o_in: vec3<f32>, d_in: vec3<f32>, start_depth: u32, mode_in: u3
         n = pt_shading_normal(h.tri, n, h.u, h.v);
         let p = o + d * h.t;
         n = pt_round_edge(h.tri, n, p);
-        let m = pt_vary(pt_textured(materials[tri.material], h.tri, h.u, h.v), p);
+        var m = pt_vary(pt_textured(materials[tri.material], h.tri, h.u, h.v), p);
+        if ((m.flags & MAT_GLASS) != 0u && m.transmission > 0.0 && m.transmission < 1.0) {
+            // Glass that lets through a share of the light is clear for as many of the paths.
+            if (rand(r) < m.transmission) {
+                m.transmission = 1.0;
+            } else {
+                m.flags = m.flags & ~MAT_GLASS;
+            }
+        }
         let glass = clear_glass(m);
         if (depth == 0u) {
             res.hit = 1u;
@@ -440,7 +477,11 @@ fn path_radiance(o_in: vec3<f32>, d_in: vec3<f32>, start_depth: u32, mode_in: u3
             res.picture.w = 1.0;
         }
         if (bounce == 0u || (m.flags & MAT_EMIT_CAMERA_ONLY) == 0u) {
-            res.radiance = res.radiance + pt_clamp(throughput * m.emission, seen_as, &clamp_loss);
+            var glow = m.emission;
+            if (HAS_LAMPS && (m.flags & MAT_GLOW) != 0u) {
+                glow = glow * glow_weight(glow, h.t + behind, abs(dot(d, tri.n)), mode, prev_pdf, sel);
+            }
+            res.radiance = res.radiance + pt_clamp(throughput * glow, seen_as, &clamp_loss);
         }
         // Glass and MAT_TRANS keep the true side of the surface (entering or leaving).
         let ns = select(n, tri.n, glass || trans_active(m));
@@ -624,7 +665,7 @@ fn irradiance_main(@builtin(global_invocation_id) id: vec3<u32>) {
                 continue;
             }
             let light = lights[pick.first + j];
-            let v = visibility(o, s.dir, light_shadow_limit(light, s));
+            let v = light_arrives(o, light, s);
             e = e + s.li * v * (cos_n * pick.weight / s.pdf);
         }
         let sun = sun_sample_at(&r);

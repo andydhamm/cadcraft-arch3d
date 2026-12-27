@@ -338,9 +338,10 @@ impl PathTracer {
         let windows_note = frame_windows(&mut frame, &mut gpu_scene, scene, stops, fits);
         let picture_note = frame_picture(&mut frame, scene, &gpu_scene, fits);
         // A scene with copies has a compute kernel of its own; the ray-query kernel serves both.
-        let extras = Extras { copies: !gpu_scene.copies.is_empty(), looks_out: parts(&frame) > 2, ..Default::default() };
+        let extras =
+            Extras { copies: !gpu_scene.copies.is_empty(), looks_out: parts(&frame) > 2, lamps: gpu_scene.has_lamps(), ..Default::default() };
         let trace = match &rq_pipelines {
-            Some(rq) if extras.looks_out => rq.looking_out(gpu, cache)?,
+            Some(rq) if extras.looks_out || extras.lamps => rq.with(gpu, cache, extras)?,
             Some(rq) => rq.rq_trace.clone(),
             None if extras == Extras::default() => pipelines.trace.clone(),
             None => pipelines.with(gpu, cache, "trace_main", extras)?,
@@ -1264,8 +1265,8 @@ fn irradiance_at(
     gpu_scene.fits(scene, &gpu.device.limits())?;
     let buffers = SceneBuffers { maps, ..upload_scene(gpu, &gpu_scene) };
     let pipelines = PtPipelines::shared(gpu, None)?;
-    let pipeline =
-        if gpu_scene.copies.is_empty() { pipelines.irradiance.clone() } else { pipelines.with(gpu, None, "irradiance_main", Extras::COPIES)? };
+    let extras = Extras { copies: !gpu_scene.copies.is_empty(), lamps: gpu_scene.has_lamps(), ..Default::default() };
+    let pipeline = if extras == Extras::default() { pipelines.irradiance.clone() } else { pipelines.with(gpu, None, "irradiance_main", extras)? };
 
     let gpu_probes: Vec<GpuProbe> = probes
         .iter()

@@ -187,7 +187,7 @@ fn glass_face(m: Material, c: f32) -> vec3<f32> {
 
 // Glass: exact (unpolarised) Fresnel for the index; entering when dot(n, wo) > 0, else leaving
 // (1/ior, n flipped). Reflect with probability F, else refract by Snell; total internal reflection
-// is a reflection. Weight 1 for a reflection, albedo · transmission for a refraction (radiance is
+// is a reflection; a thin sheet (MAT_THIN) is entered from both sides. Weight 1 for a reflection, albedo · transmission for a refraction (radiance is
 // not scaled by 1/eta^2).
 fn bsdf_sample_glass(m: Material, n: vec3<f32>, wo: vec3<f32>, u: f32) -> BsdfSample {
     let ior = bsdf_glass_ior(m);
@@ -197,7 +197,7 @@ fn bsdf_sample_glass(m: Material, n: vec3<f32>, wo: vec3<f32>, u: f32) -> BsdfSa
     if (cosi < 0.0) {
         nn = -n;
         cosi = -cosi;
-        eta = ior;
+        eta = select(ior, 1.0 / ior, (m.flags & MAT_THIN) != 0u);
     }
     let sin2t = eta * eta * max(0.0, 1.0 - cosi * cosi);
     var fr = 1.0;
@@ -215,7 +215,8 @@ fn bsdf_sample_glass(m: Material, n: vec3<f32>, wo: vec3<f32>, u: f32) -> BsdfSa
         s.dir = normalize(2.0 * cosi * nn - wo);
         s.weight = vec3<f32>(1.0);
     } else {
-        s.dir = normalize((eta * cosi - cost) * nn - eta * wo);
+        // A thin sheet bends nothing.
+        s.dir = select(normalize((eta * cosi - cost) * nn - eta * wo), -wo, (m.flags & MAT_THIN) != 0u);
         s.weight = m.albedo * m.transmission;
     }
     return s;
