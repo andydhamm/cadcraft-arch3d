@@ -560,8 +560,9 @@ the sky and the ground of the environment, sharper the smoother it is, in a room
 glint of each lamp that casts shadows. It does not mirror the objects around it; a path-traced still does.
 
 The sun's shadows there show things down to about a centimetre around one house. The more ground the houses, fences and
-trees of a drawing cover, the coarser they get: 2 to 3 cm for 60 m of them. The bare ground does not count. Slimmer
-things cast their full shadow in a path-traced still.
+trees of a drawing cover, the coarser they get: 2 to 3 cm for 60 m of them. Ground that lies in the sun does not count,
+nor does a long thin road, whose own shadow is left out away from the house. Slimmer things cast their full shadow in a
+path-traced still.
 
 ```sh
 cargo run -q -p cadcraft-cli -- run --metric \

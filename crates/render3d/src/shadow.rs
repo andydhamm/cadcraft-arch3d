@@ -588,9 +588,10 @@ pub fn build_clipped(
 /// The box around nothing: any other box added to it is what it becomes.
 const NOTHING: Bounds3 = Bounds3::new([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
 
-/// How many texels of the largest map the side of a path must be high for the map to take the path in. A lower
-/// one would cost the shadows of the house more than its own is worth.
-const PATH_TEXELS: f64 = 12.0;
+/// How many texels of the largest map the side of a path must be high for the map to take the path in: a driveway
+/// 10 cm thick counts as long as all of it and the house are less than 57 m wide. A lower one would cost the
+/// shadows of the house more than its own is worth.
+const PATH_TEXELS: f64 = 6.0;
 
 /// What of a scene can shade something wherever the sun is: all but the terrain and the paths on it.
 pub(crate) struct Standing {
@@ -1003,7 +1004,7 @@ mod tests {
         let house = Bounds3::new([-7.0, -7.0, -0.3], [7.0, 7.0, 3.0]);
         assert!(close(casters(&scene, sun), house), "{:?}", casters(&scene, sun));
         assert_eq!(Fitted::new(sun, &scene.bounds, &casters(&scene, sun)).expect("a fit").size, 2048);
-        for (thick, to, counts) in [(0.25, 25.0, true), (0.1, 15.0, true), (0.1, 110.0, false), (0.25, 110.0, false), (0.6, 60.0, true)] {
+        for (thick, to, counts) in [(0.1, 15.0, true), (0.1, 40.0, true), (0.1, 60.0, false), (0.25, 110.0, true), (0.05, 40.0, false)] {
             let mut with_path = scene.clone();
             with_path.meshes.push(cuboid("path-road-asphalt", [8.0, -7.0, 0.0], [to, -4.0, thick]));
             let want = if counts { Bounds3::new(house.min, [f64::from(to), 7.0, 3.0]) } else { house };
