@@ -93,7 +93,7 @@
     {"expect": {"at": "/reply/plan/kind", "equals": "framing"}},
     {"expect": {"at": "/reply/plan/fills", "minLen": 40}},
     {"expect": {"at": "/reply/plan/labels", "minLen": 3}},
-    {"see": "w0"},
+    {"see": "r1"},
     {"shot": "framing-plan", "caption": "The framing plan: shaded bearing walls with their studs, joists as double lines, and the note that no size is calculated."},
     {"label": "Wall Framing Drawings", "in": "Tool Sets", "say": "Click **Wall Framing Drawings** to draw the studs of one wall."},
     {"inspect": true},
