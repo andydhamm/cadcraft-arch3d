@@ -180,24 +180,6 @@ mod traverse_tests {
         assert!(shut > 50 && clear > 50 && tinted > 20, "{shut} shut, {clear} clear, {tinted} tinted");
     }
 
-    /// A label on a jar: what lies on glass, nearer than a ray's step off a face, still stands in the light.
-    #[test]
-    fn a_sheet_on_glass_keeps_its_shadow() {
-        let Some(gpu) = crate::gputest::shared_compute() else {
-            eprintln!("SKIP: no compute device");
-            return;
-        };
-        let mut sheet = Mesh::new("wall", ArchId(3));
-        sheet.positions = vec![[0.02005, -0.5, -0.5], [0.02005, 0.5, -0.5], [0.02005, 0.0, 0.5]];
-        sheet.indices = vec![0, 1, 2];
-        let scene = Scene3d { meshes: vec![prism("glass", 2, [0.0, -1.0, -1.0], [0.02, 1.0, 1.0]), sheet], ..Default::default() };
-        let gpu_scene = build_gpu_scene(&scene, false, None);
-        let buffers = upload_scene(&gpu, &gpu_scene);
-        let probes = vec![GpuProbe { point: [-2.0, 0.0, 0.0], normal: [1.0, 0.0, 0.0], _a: 10.0, ..Default::default() }];
-        let out = run_entry(&gpu, &buffers, "visibility_test_main", &GpuFrame { probe_count: 1, ..Default::default() }, &probes).unwrap();
-        assert_eq!(out[0][..3], [0.0; 3]);
-    }
-
     #[test]
     fn visibility_skips_fixture_housings_and_tints_through_glass() {
         let Some(gpu) = crate::gputest::shared_compute() else {

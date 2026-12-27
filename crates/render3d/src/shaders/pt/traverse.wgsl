@@ -22,10 +22,11 @@ fn inverse(d: vec3<f32>) -> vec3<f32> {
 }
 
 // Where the ray enters the node's box, 0 when it starts inside; -1 when it misses it before t_far. `inv` is
-// `inverse` of its direction. Every ray does this some hundred times: no branches, all three slabs at once.
+// `inverse` of its direction. Every ray does this some hundred times: no branches, all three slabs at once. The
+// tiny distance is lost in any other: it keeps a ray that runs in the box's far plane inside.
 fn box_entry(node: Node, origin: vec3<f32>, inv: vec3<f32>, t_far: f32) -> f32 {
     let a = (node.min - origin) * inv;
-    let b = (node.max - origin) * inv;
+    let b = (node.max - origin + 1.0e-20) * inv;
     let lo = min(a, b);
     let hi = max(a, b) * 1.0000004;
     let near = max(max(lo.x, lo.y), max(lo.z, 0.0));
