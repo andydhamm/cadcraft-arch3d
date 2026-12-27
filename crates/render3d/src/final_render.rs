@@ -549,7 +549,10 @@ mod tests {
                     assert_eq!(((width, height), rgba.len()), (wide, (wide.0 * wide.1 * 4) as usize));
                     break;
                 }
-                other => unreachable!("{other:?}"),
+                other => {
+                    assert!(false, "unexpected {other:?}");
+                    break;
+                }
             }
         }
         // More than the card's buffers hold is refused, and says what they do hold.

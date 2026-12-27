@@ -1126,3 +1126,36 @@ unit's centre; each edit is one statement and passes on the old single pane too)
   edge goes down with the slab, and the ground is cut under a sunken floor.
 - Open: stairs start and end on the level's floor, not on a room's own; a wall that goes down along part of its length
   loses the mitre of its joined outline, as every wall with an opening does.
+
+## Photoreal pictures: light, glass and large sizes
+
+- **Size.** A path-traced picture is held in buffers, not in a texture: its limit is the compute device's (8192 a side,
+  32 bytes a pixel in one storage buffer). `offscreen::fit_size` keeps the proportions of a raster picture larger than a
+  texture. `learned::starts` ends the last tile with the picture; an inner edge of a tile has 32 pixels the network's
+  output is not used of, then a ramp of 32.
+- **Bloom.** Each of the three Gaussians is blurred by itself (six box blurs along rows, then columns): the sum of
+  Gaussians is not separable and gave a cross. The cost does not depend on the width.
+- **Lit lenses.** `scene_gpu::lens_emission`: lumens / (pi x the area that shines). The lens is still seen by the camera
+  only; its light is the fixture's. `arch3d::light::set_lights` lights the lenses of a light set.
+- **Glow** (`pathtrace/glow.rs`). All glowing triangles are one light, `LIGHT_GLOW`, with a table in the aux buffer; no
+  further shadow ray and no second call of `trace`. A light sample is one of eight points, chosen by how large the
+  vertex sees it; a path that meets the surface is weighted against it. `GLOW_NITS` (1000) is what an emissive factor of 1
+  means here: the format's own unit, 1 cd/m2, would be black in any room.
+- **Shut lamps.** `glow::shell_of` tries 256 directions from the light for a way out of its own model, shell by shell (a
+  bulb in a globe). Faces nearer than the last closed shell let that light's shadow rays pass (`MAT_LAMP`, `pt_shell`).
+- `HAS_LAMPS` compiles the last two in for scenes that have them; the kernel of any other scene is the same size.
+- **Glass of models.** `MaterialDef::see_through`. Smooth: `MAT_GLASS`, a share below 1 decided path by path; rough:
+  `MAT_TRANS` with `MAT_FROSTED`, which needs no full materials. `MAT_THIN` glass bends nothing.
+- **Window panes** (`MAT_PANE`). Both faces and what is between them are one event with the mean of the two
+  (`bsdf_sample_pane`). On a pixel's first pane at least 30 % of the samples are mirrored, spread evenly over the samples.
+  The guides add what is mirrored by its share.
+- **Edges.** For the denoiser every pixel is sampled in the same places (the R3 sequence), so the coverage of an edge does
+  not vary by chance along it.
+- **Relief.** `seen_normal` bends a shading normal that faces away from the viewer back until it is just seen; a bounce
+  that a leaning normal sends into the surface is mirrored out of it.
+- **Horizon.** Between the end of the land (9.5 km) and the level line the sky's lowest row is shown (`over_horizon`).
+- **The picture's sun** (`picture_sun.rs`). A sun is over 100 times as bright as the mean sky and gives over a fifth of
+  its light. Taking it out makes 12 degrees around it no brighter than the sky beside them, in the map and its detail.
+- Open: the learned denoiser still smears small bright reflections in glass whose room is noisy. A layer of its own for
+  what the first pane mirrors, with its own guides, denoised apart, would need two more buffers and a second run of the
+  network. The normal view draws none of this section.
