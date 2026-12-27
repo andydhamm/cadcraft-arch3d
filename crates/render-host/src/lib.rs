@@ -5,7 +5,7 @@
 use std::sync::Mutex;
 
 use cadcraft_arch3d::lens::{LensView, project_point_lens, ray_at_lens};
-use cadcraft_arch3d::light::scene_lights_with;
+use cadcraft_arch3d::light::{scene_lights_with, set_lights};
 use cadcraft_arch3d::pick::Bvh;
 use cadcraft_arch3d::view_filter::ViewFilter;
 use cadcraft_engine::doc::arch::{ExposureSetting, LightSet, Look};
@@ -209,7 +209,7 @@ fn ready<'a>(
         let mut scene = cadcraft_arch3d::build(&drawing.arch);
         if let Some(set_name) = light_set {
             if let Some(set) = drawing.arch.light_sets.iter().find(|s| s.name == set_name) {
-                scene.lights = scene_lights_with(&drawing.arch, &set.lights);
+                set_lights(&mut scene, scene_lights_with(&drawing.arch, &set.lights));
             }
         }
         state.scene = Some((key, ls_key, scene));
@@ -300,6 +300,14 @@ fn still_spp(req: &RenderRequest, on_cpu: bool) -> u32 {
 
 /// The fixtures that can cast a shadow: every light but a strip (a strip counts as one drawn light
 /// and is never shadow-mapped in the raster; its shadows are the path tracer's).
+/// The scene key of `revision` with the light set `set` (its name and contents).
+fn set_scene_key(revision: u64, set: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (revision, set).hash(&mut h);
+    h.finish()
+}
+
 fn shadow_casting_lights(scene: &Scene3d) -> usize {
     scene.lights.iter().filter(|l| l.kind != cadcraft_arch3d::light::LightKind::Strip).count()
 }
@@ -408,7 +416,9 @@ fn still(state: &mut State, req: &RenderRequest, style: Style) -> Result<Value, 
         }
         None => {
             let (k, s) = scene.as_mut().map(|(_, k, s)| (k.clone(), s)).ok_or("renderer unavailable")?;
-            (k, revision, s)
+            // A light set lights and darkens lenses, so its scene is another.
+            let key = if k.is_empty() { revision } else { set_scene_key(revision, &k) };
+            (k, key, s)
         }
     };
     // The effective look's backdrop replaces the cached scene's (no rebuild).
@@ -435,7 +445,7 @@ fn still(state: &mut State, req: &RenderRequest, style: Style) -> Result<Value, 
         }
         let Some((_, f)) = filtered.as_mut() else { return Err("renderer unavailable".into()) };
         cadcraft_arch3d::set_backdrop(&req.drawing.arch, f, look.backdrop.as_ref());
-        (&*f, filtered_scene_key(revision, hidden_key))
+        (&*f, filtered_scene_key(base_key, hidden_key))
     };
     let moon_dir = moon_dir_for(&req.drawing.arch, &look);
     let mut lighting = lighting_for(&look, sun_dir, req.budget).with_moon(moon_dir);

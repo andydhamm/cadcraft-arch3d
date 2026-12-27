@@ -1301,7 +1301,7 @@ impl Pane3d {
                     self.light_set_key = 0;
                     if let Some(set) = m.light_sets.iter().find(|set| set.name == light_set_name) {
                         if !set.name.is_empty() {
-                            scene.lights = cadcraft_arch3d::light::scene_lights_with(m, &set.lights);
+                            cadcraft_arch3d::light::set_lights(&mut scene, cadcraft_arch3d::light::scene_lights_with(m, &set.lights));
                             use std::collections::BTreeMap;
                             use std::hash::{Hash, Hasher};
                             let mut ordered = BTreeMap::new();

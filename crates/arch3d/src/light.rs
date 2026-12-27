@@ -224,6 +224,16 @@ pub fn scene_lights_with(model: &ArchModel, overrides: &BTreeMap<String, LightSt
     out
 }
 
+/// Put `lights` into `scene` in place of its own, and light the lens of every fixture that is among them and
+/// of no other.
+pub fn set_lights(scene: &mut crate::Scene3d, lights: Vec<SceneLight>) {
+    let on: std::collections::BTreeSet<ArchId> = lights.iter().filter(|l| l.owner.is_none()).map(|l| l.id).collect();
+    for m in scene.meshes.iter_mut().filter(|m| m.material.starts_with("light-lens")) {
+        m.material = if on.contains(&m.object) { "light-lens-lit" } else { "light-lens" }.to_string();
+    }
+    scene.lights = lights;
+}
+
 /// Where furnishing `f`'s light sits: the centre of its built box in x and y; for a ceiling
 /// placement 0.05 m above the box's bottom, otherwise a quarter of the height below its top (a
 /// lamp's shade). `None` without a light or when the furnishing cannot be built.
@@ -556,6 +566,17 @@ mod tests {
     use super::*;
     use cadcraft_doc::arch::{LightFixture, Wall};
     use cadcraft_geom::Vec2;
+
+    #[test]
+    fn the_lenses_follow_a_light_set() {
+        let mesh = |material: &str, id: u32| crate::Mesh::new(material, ArchId(id));
+        let meshes = vec![mesh("light-lens-lit", 1), mesh("light-lens", 2), mesh("light-trim", 1), mesh("wall", 1)];
+        let mut scene = crate::Scene3d { meshes, ..Default::default() };
+        set_lights(&mut scene, vec![SceneLight { id: ArchId(2), ..Default::default() }]);
+        let names: Vec<&str> = scene.meshes.iter().map(|m| m.material.as_str()).collect();
+        assert_eq!(names, ["light-lens", "light-lens-lit", "light-trim", "wall"]);
+        assert_eq!(scene.lights.len(), 1);
+    }
 
     #[test]
     fn sun_illuminance_open_ground_and_behind_column() {
