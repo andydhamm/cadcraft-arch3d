@@ -14,6 +14,9 @@ pub const MAX_FRAME_AREAS: usize = 64;
 /// Most corners of one such area.
 pub const MAX_FRAME_AREA_POINTS: usize = 256;
 
+/// The usual thickness of the boards on the joists (m).
+const DECK: f64 = 0.018;
+
 fn is_yes(v: &bool) -> bool {
     *v
 }
@@ -39,12 +42,15 @@ impl FrameArea {
 pub struct FrameLayout {
     pub exterior_stud: LumberSize,
     pub interior_stud: LumberSize,
+    /// The deepest joist a floor gets when no size is asked for.
     pub joist: LumberSize,
     pub rafter: LumberSize,
     /// Distances between the centres of studs, joists and rafters (m).
     pub stud_spacing: f64,
     pub joist_spacing: f64,
     pub rafter_spacing: f64,
+    /// The thickness of the boards that lie on the joists (m).
+    pub deck_thickness: f64,
 }
 
 impl Default for FrameLayout {
@@ -61,21 +67,23 @@ impl LumberStandard {
             LumberStandard::NorthAmerican => FrameLayout {
                 exterior_stud: named("2x6"),
                 interior_stud: named("2x4"),
-                joist: LumberSize::new(0.038, 0.24),
+                joist: named("2x12"),
                 rafter: LumberSize::new(0.038, 0.19),
                 // 16 inches.
                 stud_spacing: 0.4064,
-                joist_spacing: 0.4,
+                joist_spacing: 0.4064,
                 rafter_spacing: 0.6,
+                deck_thickness: DECK,
             },
             LumberStandard::Metric => FrameLayout {
                 exterior_stud: named("45x145"),
                 interior_stud: named("45x95"),
-                joist: named("45x220"),
+                joist: named("45x245"),
                 rafter: named("45x195"),
                 stud_spacing: 0.6,
                 joist_spacing: 0.4,
                 rafter_spacing: 0.6,
+                deck_thickness: DECK,
             },
         }
     }
@@ -105,7 +113,8 @@ pub struct FrameSettings {
     pub exterior_stud: Option<LumberSize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub interior_stud: Option<LumberSize>,
-    /// Joists and rafters are no deeper than the floor or roof they are in.
+    /// Joists and rafters are no deeper than the floor or roof they are in. Without a size of their own, joists are the
+    /// deepest that fit.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub joist: Option<LumberSize>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -117,6 +126,9 @@ pub struct FrameSettings {
     pub joist_spacing: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rafter_spacing: Option<f64>,
+    /// The thickness of the boards on the joists (m).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deck_thickness: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub material: Option<String>,
 }
@@ -138,6 +150,7 @@ impl Default for FrameSettings {
             stud_spacing: None,
             joist_spacing: None,
             rafter_spacing: None,
+            deck_thickness: None,
             material: None,
         }
     }
@@ -162,6 +175,7 @@ struct StoredFrame {
     stud_spacing: Option<f64>,
     joist_spacing: Option<f64>,
     rafter_spacing: Option<f64>,
+    deck_thickness: Option<f64>,
     stock: Option<f64>,
     joist_depth: Option<f64>,
     rafter_depth: Option<f64>,
@@ -185,6 +199,7 @@ impl Default for StoredFrame {
             stud_spacing: None,
             joist_spacing: None,
             rafter_spacing: None,
+            deck_thickness: None,
             stock: None,
             joist_depth: None,
             rafter_depth: None,
@@ -215,6 +230,7 @@ impl From<StoredFrame> for FrameSettings {
             stud_spacing: s.stud_spacing,
             joist_spacing: s.joist_spacing,
             rafter_spacing: s.rafter_spacing,
+            deck_thickness: s.deck_thickness,
             material: s.material,
             areas: s.areas,
         }
@@ -239,6 +255,7 @@ impl FrameSettings {
             stud_spacing: self.stud_spacing.unwrap_or(base.stud_spacing),
             joist_spacing: self.joist_spacing.unwrap_or(base.joist_spacing),
             rafter_spacing: self.rafter_spacing.unwrap_or(base.rafter_spacing),
+            deck_thickness: self.deck_thickness.unwrap_or(base.deck_thickness),
         }
     }
 
@@ -246,6 +263,7 @@ impl FrameSettings {
         for (name, v) in [("studSpacing", self.stud_spacing), ("joistSpacing", self.joist_spacing), ("rafterSpacing", self.rafter_spacing)] {
             v.map_or(Ok(()), |v| spacing(name, v))?;
         }
+        self.deck_thickness.map_or(Ok(()), |v| within("deckThickness", v, 0.005, 0.1))?;
         for (name, size) in [
             ("exteriorStudSize", &self.exterior_stud),
             ("interiorStudSize", &self.interior_stud),
@@ -321,6 +339,9 @@ pub struct WallFraming {
     /// Whether the floor or the roof over it rests on it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bearing: Option<bool>,
+    /// Whether its studs run on through the floor over it, up to the top of the wall that stands on it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub balloon: Option<bool>,
 }
 
 impl WallFraming {
@@ -328,6 +349,33 @@ impl WallFraming {
         self.stud.as_ref().map_or(Ok(()), |s| s.check("studSize"))?;
         self.stud_spacing.map_or(Ok(()), |v| spacing("studSpacing", v))?;
         counted("topPlates", self.top_plates, 1..=3)
+    }
+}
+
+/// Where the joists under the floor of one room differ from the house's; what is `None` is as in the house.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RoomFraming {
+    /// The way its joists run, in degrees counter-clockwise from +x.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub joist_direction: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub joist: Option<LumberSize>,
+    /// Distance between the centres of the joists (m).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub joist_spacing: Option<f64>,
+    /// Whether short pieces stand between the joists half way along them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blocking: Option<bool>,
+}
+
+impl RoomFraming {
+    pub fn check(&self) -> Result<(), String> {
+        if self.joist_direction.is_some_and(|d| !d.is_finite()) {
+            return Err("`joistDirection` must be a finite angle".to_string());
+        }
+        self.joist.as_ref().map_or(Ok(()), |s| s.check("joistSize"))?;
+        self.joist_spacing.map_or(Ok(()), |v| spacing("joistSpacing", v))
     }
 }
 
@@ -451,11 +499,12 @@ mod tests {
     }
 
     #[test]
-    fn the_framing_of_one_wall_and_one_opening_is_stored_and_dropped_when_unusable() {
-        use super::super::{Opening, Wall};
+    fn the_framing_of_one_object_is_stored_and_dropped_when_unusable() {
+        use super::super::{Opening, Room, Wall};
         let mut m = ArchModel::default();
         let host = m.push_wall(Wall::new(Vec2::ZERO, Vec2::new(4.0, 0.0), 0.2));
         m.push_opening(Opening { host, offset: 2.0, ..Default::default() });
+        m.rooms.push(Room { polygon: square(0.0), ..Default::default() });
         let plain = serde_json::to_string(&m).expect("json");
         assert!(!plain.contains("framing"), "nothing is written for a wall like the house's");
         assert_eq!(serde_json::from_str::<ArchModel>(&plain).expect("loads"), m);
@@ -463,12 +512,15 @@ mod tests {
         let round = OpeningFraming { header_plies: Some(3), header_side: Some(HeaderSide::Outside), ..Default::default() };
         m.walls[0].framing = Some(Box::new(own.clone()));
         m.openings[0].framing = Some(Box::new(round.clone()));
+        let under = RoomFraming { joist_direction: Some(90.0), joist: LumberSize::named("2x8"), blocking: Some(true), ..Default::default() };
+        m.rooms[0].framing = Some(Box::new(under.clone()));
         assert!(m.validate().is_empty());
         let back: ArchModel = serde_json::from_str(&serde_json::to_string(&m).expect("json")).expect("loads");
         assert_eq!(back, m);
         m.walls[0].framing = Some(Box::new(WallFraming { stud_spacing: Some(f64::NAN), ..own }));
         m.openings[0].framing = Some(Box::new(OpeningFraming { trimmers: Some(u32::MAX), ..round }));
-        assert_eq!(m.validate().len(), 2);
-        assert!(m.walls[0].framing.is_none() && m.openings[0].framing.is_none());
+        m.rooms[0].framing = Some(Box::new(RoomFraming { joist_direction: Some(f64::NAN), ..under }));
+        assert_eq!(m.validate().len(), 3);
+        assert!(m.walls[0].framing.is_none() && m.openings[0].framing.is_none() && m.rooms[0].framing.is_none());
     }
 }

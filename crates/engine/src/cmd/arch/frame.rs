@@ -131,6 +131,7 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     spacing(CMD, p, "studSpacing", &mut f.stud_spacing)?;
     spacing(CMD, p, "joistSpacing", &mut f.joist_spacing)?;
     spacing(CMD, p, "rafterSpacing", &mut f.rafter_spacing)?;
+    spacing(CMD, p, "deckThickness", &mut f.deck_thickness)?;
     if let Some(m) = material_key(CMD, p, "material")? {
         f.material = m;
     }
@@ -156,11 +157,13 @@ fn row(model: &ArchModel, frame: &HouseFrame) -> Map<String, Value> {
         f.areas.iter().map(|a| json!({ "level": a.level, "polygon": a.ring.iter().map(|p| [p.x, p.y]).collect::<Vec<_>>() })).collect();
     let mut notes = super::frame_parts::stud_notes(model, frame);
     notes.extend(super::frame_parts::notes(frame, |_| true));
+    notes.extend(super::frame_rooms::notes(model, frame, |_| true));
     let row = json!({
         "enabled": f.enabled, "show": if f.whole { "house" } else if f.areas.is_empty() { "none" } else { "areas" }, "areas": areas,
         "walls": f.walls, "floors": f.floors, "roofs": f.roofs, "standard": f.standard,
         "exteriorStudSize": layout.exterior_stud.to_string(), "interiorStudSize": layout.interior_stud.to_string(),
-        "studSpacing": layout.stud_spacing, "joistSize": layout.joist.to_string(), "joistSpacing": layout.joist_spacing,
+        "studSpacing": layout.stud_spacing, "joistSize": f.joist.as_ref().map(ToString::to_string), "joistSpacing": layout.joist_spacing,
+        "deckThickness": layout.deck_thickness, "floorFraming": super::frame_rooms::level_rows(model, frame),
         "rafterSize": layout.rafter.to_string(), "rafterSpacing": layout.rafter_spacing, "material": f.material,
         "framedWalls": model.walls.iter().filter(|w| frame.wall(w.id).is_some()).count(),
         "shownWalls": model.walls.iter().filter(|w| wall_shows(model, w) && frame.wall(w.id).is_some()).count(),
@@ -183,6 +186,7 @@ pub(crate) fn inspect_frame(model: &ArchModel, p: &Value, out: &mut Map<String, 
     let (walls, openings) = super::frame_parts::own_rows(model, &frame);
     row.insert("wallFraming".to_string(), Value::Array(walls));
     row.insert("openingFraming".to_string(), Value::Array(openings));
+    row.insert("roomFraming".to_string(), Value::Array(super::frame_rooms::own_rows(model, &frame)));
     if asked("members") {
         let one = |m: &cadcraft_arch::frame::Member| json!({ "id": m.key.to_string(), "role": m.key.role.word(), "size": m.size.to_string(), "length": m.length });
         row.insert("memberList".to_string(), frame.members().take(MAX_LISTED).map(one).collect());
@@ -267,12 +271,14 @@ pub fn specs() -> Vec<CommandSpec> {
                 "{enabled?: bool (the house has a frame), show?: house | areas | none (where it shows in place of the finish), \
                  polygon?: [[x,y], ...] (adds a part of the plan), removeAt?: [x,y] (puts back the part there), level?: index, walls?: bool, \
                  floors?: bool, roofs?: bool, standard?: northAmerican | metric, exteriorStudSize?: \"2x6\" | \"38x140\" (mm) | null, \
-                 interiorStudSize?: size | null, studSpacing?: m | null, joistSize?: size | null, joistSpacing?: m | null, rafterSize?: size | null, \
+                 interiorStudSize?: size | null, studSpacing?: m | null, joistSize?: size | null (null: the deepest that fits each floor), \
+                 joistSpacing?: m | null, deckThickness?: m | null (the boards on the joists), rafterSize?: size | null, \
                  rafterSpacing?: m | null (null: the standard's), material?: key | null}",
             )
             .interactive(|_| Ok(Box::new(FrameM::default()))),
     ];
     v.extend(super::frame_parts::specs());
+    v.extend(super::frame_rooms::specs());
     v
 }
 

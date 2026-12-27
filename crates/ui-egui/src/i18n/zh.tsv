@@ -1910,6 +1910,7 @@ menu	View	视图
 	Framing	构架
 	Wall Framing	墙体构架
 	Opening Framing	洞口构架
+	Room Framing	房间楼面构架
 	Stud size	立柱尺寸
 	Stud spacing	立柱间距
 	Top plates	顶梁板
@@ -1923,6 +1924,10 @@ menu	View	视图
 	Header side	过梁位置
 	King studs	通高立柱
 	Trimmers	托柱
+	Studs through the floor	立柱贯穿楼面
+	Joist direction	搁栅方向
+	Joist size	搁栅尺寸
+	Joist spacing	搁栅间距
 	Cast Concrete Wall	现浇混凝土墙
 	Window Frame	窗框
 	Canopy	雨篷

@@ -1240,6 +1240,9 @@ pub struct Room {
     /// Beams under its ceiling.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ceiling_beams: Option<CeilingBeams>,
+    /// Where the joists under its floor differ from the house's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub framing: Option<Box<RoomFraming>>,
 }
 
 impl Default for Room {
@@ -1265,6 +1268,7 @@ impl Default for Room {
             moldings: Vec::new(),
             wainscot: None,
             ceiling_beams: None,
+            framing: None,
         }
     }
 }

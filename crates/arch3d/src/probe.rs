@@ -47,8 +47,11 @@ fn framing_part(material: &str) -> Option<&'static str> {
     use cadcraft_arch::frame::{Framed, MemberRole, of_mesh};
     of_mesh(material).map(|(framed, role)| match framed {
         Framed::Wall => "wall",
-        Framed::Floor if role == MemberRole::Rim => "rim",
-        Framed::Floor => "joist",
+        Framed::Floor | Framed::Level => match role {
+            MemberRole::Rim => "rim",
+            MemberRole::Ledger => "ledger",
+            _ => "joist",
+        },
         Framed::Roof => "roof",
     })
 }

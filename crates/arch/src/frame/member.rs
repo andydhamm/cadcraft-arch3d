@@ -15,6 +15,8 @@ pub enum Framed {
     Wall,
     /// The floor of a room.
     Floor,
+    /// The floor of a level without rooms.
+    Level,
     Roof,
 }
 
@@ -30,11 +32,12 @@ impl Host {
         Host { framed, id }
     }
 
-    /// `w0`, `r0` or `r0`: as the object is called elsewhere.
+    /// `w0`, `r0` or `r0`: as the object is called elsewhere; `level1` for a level.
     pub fn label(self) -> String {
         match self.framed {
             Framed::Wall => wall_label(self.id),
             Framed::Floor => room_label(self.id),
+            Framed::Level => format!("level{}", self.id.0),
             Framed::Roof => roof_label(self.id),
         }
     }
@@ -50,11 +53,11 @@ pub enum MemberRole {
     Backing,
     /// A stud of full height beside an opening.
     King,
-    /// Beside an opening, a skylight or a dormer: it carries the header.
+    /// Beside an opening, a hole in a floor, a skylight or a dormer: it carries the header.
     Trimmer,
     /// A short stud over or under an opening.
     Cripple,
-    /// A short piece lying between two studs.
+    /// A short piece between two studs or two joists.
     Blocking,
     Plate,
     Sill,
@@ -63,6 +66,10 @@ pub enum MemberRole {
     Filler,
     Joist,
     Rim,
+    /// A board on the face of a wall that runs on up: joists end at it.
+    Ledger,
+    /// A board lying on concrete or on a beam, under the joists.
+    SillPlate,
     Rafter,
     Ridge,
     Hip,
@@ -71,7 +78,7 @@ pub enum MemberRole {
 }
 
 /// Every role in its part of the house, with the word the names of its meshes end in.
-const PARTS: [(Framed, MemberRole, &str); 20] = [
+const PARTS: [(Framed, MemberRole, &str); 32] = [
     (Framed::Wall, MemberRole::Stud, "stud"),
     (Framed::Wall, MemberRole::Corner, "corner"),
     (Framed::Wall, MemberRole::Backing, "backing"),
@@ -85,6 +92,18 @@ const PARTS: [(Framed, MemberRole, &str); 20] = [
     (Framed::Wall, MemberRole::Filler, "filler"),
     (Framed::Floor, MemberRole::Joist, "joist"),
     (Framed::Floor, MemberRole::Rim, "rim"),
+    (Framed::Floor, MemberRole::Trimmer, "floor-trimmer"),
+    (Framed::Floor, MemberRole::Header, "floor-header"),
+    (Framed::Floor, MemberRole::Blocking, "floor-blocking"),
+    (Framed::Floor, MemberRole::Ledger, "ledger"),
+    (Framed::Floor, MemberRole::SillPlate, "sill-plate"),
+    (Framed::Level, MemberRole::Joist, "level-joist"),
+    (Framed::Level, MemberRole::Rim, "level-rim"),
+    (Framed::Level, MemberRole::Trimmer, "level-trimmer"),
+    (Framed::Level, MemberRole::Header, "level-header"),
+    (Framed::Level, MemberRole::Blocking, "level-blocking"),
+    (Framed::Level, MemberRole::Ledger, "level-ledger"),
+    (Framed::Level, MemberRole::SillPlate, "level-sill-plate"),
     (Framed::Roof, MemberRole::Rafter, "rafter"),
     (Framed::Roof, MemberRole::Trimmer, "roof-trimmer"),
     (Framed::Roof, MemberRole::Header, "roof-header"),
@@ -122,6 +141,8 @@ impl MemberRole {
             MemberRole::Filler => "filler",
             MemberRole::Joist => "joist",
             MemberRole::Rim => "rim",
+            MemberRole::Ledger => "ledger",
+            MemberRole::SillPlate => "sillPlate",
             MemberRole::Rafter => "rafter",
             MemberRole::Ridge => "ridge",
             MemberRole::Hip => "hip",
@@ -136,8 +157,10 @@ impl MemberRole {
             MemberRole::Stud | MemberRole::Corner | MemberRole::Backing | MemberRole::King | MemberRole::Cripple => "STUD",
             // Beside a skylight it is a doubled rafter.
             MemberRole::Trimmer if framed == Framed::Roof => "RAFTER",
+            // And beside a hole in a floor a doubled joist.
+            MemberRole::Trimmer if framed != Framed::Wall => "MEMBER",
             MemberRole::Trimmer => "STUD",
-            MemberRole::Plate => "PLATE",
+            MemberRole::Plate | MemberRole::SillPlate => "PLATE",
             MemberRole::Rafter => "RAFTER",
             MemberRole::Purlin => "PURLIN",
             MemberRole::Blocking
@@ -146,6 +169,7 @@ impl MemberRole {
             | MemberRole::Filler
             | MemberRole::Joist
             | MemberRole::Rim
+            | MemberRole::Ledger
             | MemberRole::Ridge
             | MemberRole::Hip
             | MemberRole::Valley => "MEMBER",

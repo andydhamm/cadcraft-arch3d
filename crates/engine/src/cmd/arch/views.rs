@@ -67,6 +67,7 @@ pub(crate) const DEFER_SAFE: &[&str] = &[
     "roofauto",
     "room",
     "room.beams",
+    "room.framing",
     "room.label",
     "room.moldings",
     "room.wainscot",

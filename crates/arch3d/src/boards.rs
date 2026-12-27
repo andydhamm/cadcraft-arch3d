@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 
 use cadcraft_arch::boards::Board;
-use cadcraft_arch::frame::Member;
+use cadcraft_arch::frame::{HouseFrame, Member};
 use cadcraft_doc::arch::{ArchId, ArchModel, MaterialRef};
 use cadcraft_geom::Vec2;
 
@@ -62,11 +62,24 @@ pub(crate) fn inputs(model: &ArchModel) -> Vec<(ArchId, BoardsIn)> {
             out.push((room.id, BoardsIn { base: "wainscot", object: room.id, level: level(), boards, ..Default::default() }));
         }
         // The ceiling goes with the floor's finish, the panels with their walls'.
-        if let Some(c) = room.ceiling_beams.as_ref().filter(|_| !cadcraft_arch::frame::floor_shows(model, room)) {
+        if let Some(c) = room.ceiling_beams.as_ref().filter(|_| !cadcraft_arch::frame::room_open(model, room)) {
             let (boards, paths) = cadcraft_arch::panelling::ceiling_boards(model, room);
             let molding = (c.molding, c.material.clone());
             out.push((room.id, BoardsIn { base: "ceiling-beam", object: room.id, level: level(), boards, molding, paths }));
         }
+    }
+    out
+}
+
+/// The floor frames of the levels without rooms that show them.
+pub(crate) fn loose_floors(model: &ArchModel, house: &HouseFrame) -> Vec<(ArchId, BoardsIn)> {
+    let mut out = Vec::new();
+    for l in &model.levels {
+        let Some(members) = house.loose_floor(l.index) else { continue };
+        let shown = |m: &&Member| cadcraft_arch::frame::level_shows(model, l.index, cadcraft_arch::poly::centre(&m.board.ring));
+        let boards: Vec<Board> = members.iter().filter(shown).map(|m| m.board.clone()).collect();
+        let object = ArchId(l.index);
+        out.push((object, BoardsIn { base: "frame", object, level: l.elevation, boards, ..Default::default() }));
     }
     out
 }

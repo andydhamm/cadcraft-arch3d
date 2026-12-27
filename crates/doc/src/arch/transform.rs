@@ -411,6 +411,9 @@ impl ArchModel {
             if let Some(c) = &mut r.ceiling_beams {
                 c.direction = c.direction.map(|a| by.degrees(a).rem_euclid(180.0));
             }
+            if let Some(f) = &mut r.framing {
+                f.joist_direction = f.joist_direction.map(|a| by.degrees(a).rem_euclid(180.0));
+            }
         });
         if open {
             self.move_well(level, (!copy).then_some(was.as_slice()), made);

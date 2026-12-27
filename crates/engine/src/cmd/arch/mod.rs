@@ -43,6 +43,7 @@ pub mod electrical_view;
 pub mod foundation;
 pub mod frame;
 mod frame_parts;
+mod frame_rooms;
 pub mod framing;
 pub mod furnish;
 pub(crate) mod hardware_param;

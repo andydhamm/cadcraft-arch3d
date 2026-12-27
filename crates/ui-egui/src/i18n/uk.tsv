@@ -2267,6 +2267,7 @@
 	Framing	Каркас
 	Wall Framing	Каркас стіни
 	Opening Framing	Каркас прорізу
+	Room Framing	Каркас підлоги кімнати
 	Stud size	Розмір стійок
 	Stud spacing	Крок стійок
 	Top plates	Верхні обв'язки
@@ -2280,6 +2281,10 @@
 	Header side	Бік перемички
 	King studs	Суцільні стійки
 	Trimmers	Опорні стійки
+	Studs through the floor	Стійки крізь перекриття
+	Joist direction	Напрям балок
+	Joist size	Розмір балок
+	Joist spacing	Крок балок
 	Cast Concrete Wall	Монолітна бетонна стіна
 	Window Frame	Рама вікна
 	Canopy	Козирок

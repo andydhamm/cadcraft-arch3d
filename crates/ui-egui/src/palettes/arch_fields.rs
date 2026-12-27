@@ -447,6 +447,7 @@ pub(super) fn describe(model: &ArchModel, h: Handle) -> Option<ArchObject> {
         });
 
         f.extend(super::timber_fields::room_rows(r));
+        f.extend(super::framing_fields::room_rows(model, r));
         return make("Room", room_label(r.id), f);
     }
     if let Some(r) = model.roofs.iter().find(|r| roof_handle(r.id) == h) {

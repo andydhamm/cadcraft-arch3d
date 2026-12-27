@@ -83,6 +83,9 @@ pub enum ObjectKind {
     MoldingLine,
     /// A path on the terrain, by its modifier's id (`tm{n}`).
     Path,
+    /// The floor frame of a level without rooms, by the level's index (`level{n}`). It is no object of the drawing: it
+    /// has no handle.
+    Level,
 }
 
 impl ObjectKind {
@@ -112,6 +115,7 @@ impl ObjectKind {
             ObjectKind::Countertop => a::countertop_label(id),
             ObjectKind::Backsplash => a::backsplash_label(id),
             ObjectKind::MoldingLine => a::molding_line_label(id),
+            ObjectKind::Level => format!("level{}", id.0),
         }
     }
 
@@ -141,6 +145,7 @@ impl ObjectKind {
             ObjectKind::Countertop => a::countertop_handle(id),
             ObjectKind::Backsplash => a::backsplash_handle(id),
             ObjectKind::MoldingLine => a::molding_line_handle(id),
+            ObjectKind::Level => cadcraft_doc::Handle(0),
         }
     }
 
@@ -204,7 +209,9 @@ pub fn object_kind_of(mesh: &Mesh) -> ObjectKind {
     }
     // Phase 17: deck structure (posts and piers too) belongs to its deck room, while phase 16's
     // "footing" part stays a foundation's.
-    if crate::roof_skin::is_dormer(&m) {
+    if m.starts_with("frame-level-") {
+        ObjectKind::Level
+    } else if crate::roof_skin::is_dormer(&m) {
         ObjectKind::Dormer
     } else if m.starts_with("deck-") || m.starts_with("molding-room-") || m.starts_with("wainscot-") {
         ObjectKind::Room
@@ -542,6 +549,8 @@ struct RoomIn {
     paints: Vec<(String, Paint)>,
     /// The joists shown in place of its floor and ceiling.
     frame: Option<Members>,
+    /// Whether its ceiling is left out because the frame of what is over it shows.
+    open: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -883,6 +892,10 @@ impl Sections {
                         input.roof_top = roof_top_polyline_in(&straight, fp.as_ref(), wall, base, top);
                         input.wedges = walls::wedges_in(&straight, fp.as_ref(), (wall, input.shape.as_ref()), base, input.roof_top.as_deref());
                     }
+                    // Joists lie on it, and it is shown up to them.
+                    if let Some(cut) = house.cut(wall.id).filter(|c| frame::level_shows(model, c.level, wall.start.lerp(wall.end, 0.5))) {
+                        (input.span, input.roof_top, input.wedges) = (Some((base, cut.top)), cut.line.clone(), Vec::new());
+                    }
                 }
                 input.rise = crate::wall_rise::rise_input(model, wall, input.shape.as_ref(), span, input.roof_top.is_some());
                 roof_tops.insert(wall.id, input.roof_top.clone());
@@ -971,12 +984,13 @@ impl Sections {
                 let slab = model.foundations.iter().any(|f| f.kind == FoundationKind::Slab && f.level == room.level);
                 let paints = paints_under(model, &Surface::RoomFloor(room.id).object_key());
                 let level_steps = steps.entry(room.level).or_insert_with(|| floor::floor_steps(model, room.level));
-                let frame = house.floor(room.id).filter(|_| frame::floor_shows(model, room)).cloned();
+                let open = frame::room_open(model, room);
+                let frame = house.floor(room.id).filter(|_| open).cloned();
                 let steps = level_steps.iter().filter(|s| s.high == room.id).copied().collect();
                 (
                     room.id,
                     RoomIn {
-                        room: Room { moldings: Vec::new(), wainscot: None, ceiling_beams: None, ..without_areas(room) },
+                        room: Room { moldings: Vec::new(), wainscot: None, ceiling_beams: None, framing: None, ..without_areas(room) },
                         level,
                         wells,
                         ceiling,
@@ -984,6 +998,7 @@ impl Sections {
                         steps,
                         paints,
                         frame,
+                        open,
                     },
                 )
             })
@@ -1004,6 +1019,9 @@ impl Sections {
                     floors::add_step_faces(&mut m, &i.steps, &level);
                     crate::finish::room_floor(m, &i.room)
                 }));
+            }
+            if i.open {
+                return (painted(model, out), Vec::new());
             }
             out.extend(crate::ceiling::ceiling_meshes(&i.ceiling));
             (painted(model, out), crate::spaces::under(&i.ceiling))
@@ -1191,7 +1209,9 @@ impl Sections {
         let beam_items = model.beams.iter().map(|b| (b.id, crate::framing::beam_input(model, b))).collect();
         let beams = parts(pbm, beam_items, |i| painted(model, crate::framing::beam_meshes(i)));
 
-        let boards = parts(pbd, crate::boards::inputs(model), |i| laid(model, crate::boards::meshes(i)));
+        let mut board_items = crate::boards::inputs(model);
+        board_items.extend(crate::boards::loose_floors(model, &house));
+        let boards = parts(pbd, board_items, |i| laid(model, crate::boards::meshes(i)));
 
         let room_molding_items = model
             .rooms

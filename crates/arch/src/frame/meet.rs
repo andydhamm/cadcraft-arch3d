@@ -12,7 +12,7 @@ use super::storeys::{Cap, lowest};
 const ALONGSIDE: f64 = 0.3;
 
 /// What covers the studs on the inner side of an outside wall, and what it has over at least on the outer one (m).
-const INNER_COVER: f64 = 0.013;
+pub(super) const INNER_COVER: f64 = 0.013;
 const OUTER_COVER: f64 = 0.01;
 /// What an inside wall has over for its two faces (m).
 const INSIDE_COVERS: f64 = 0.01;
@@ -92,6 +92,32 @@ impl Strip {
     /// The direction out of an end.
     fn out(&self, at_end: bool) -> Vec2 {
         if at_end { self.dir } else { -self.dir }
+    }
+
+    /// The two ends of the wall's line.
+    pub(super) fn ends(&self) -> (Vec2, Vec2) {
+        (self.start, self.end(true))
+    }
+
+    /// The line in the middle of the timber, and half its width.
+    pub(super) fn timber(&self) -> (Vec2, Vec2, f64) {
+        let off = self.dir.perp() * ((self.lo + self.hi) / 2.0);
+        (self.start + off, self.end(true) + off, (self.hi - self.lo) / 2.0)
+    }
+
+    /// The same strip, standing before every other one that is built like it.
+    pub(super) fn first(self) -> Strip {
+        Strip { order: (self.order.0, self.order.1, i64::MIN, self.order.3), ..self }
+    }
+
+    /// Whether it is built of studs.
+    pub(super) fn has_studs(&self) -> bool {
+        self.order.0
+    }
+
+    /// Its foot and its top.
+    pub(super) fn heights(&self) -> (f64, f64) {
+        self.z
     }
 
     fn holds(&self, p: Vec2) -> bool {
@@ -187,6 +213,33 @@ pub(super) struct Runs {
     pub open: Vec<(f64, f64)>,
     /// Low walls without studs that stand in it.
     pub through: Vec<ArchId>,
+}
+
+impl Runs {
+    /// The same seen from the other end of a wall `len` long.
+    pub(super) fn turned(self, len: f64) -> Runs {
+        let back = |(a, b): (f64, f64)| (len - b, len - a);
+        let joint = |j: Joint| {
+            let (from, to) = back((j.from, j.to));
+            Joint { from, to, corner: j.corner.map(|at_end| !at_end), ..j }
+        };
+        Runs { joints: self.joints.into_iter().map(joint).collect(), open: self.open.into_iter().map(back).collect(), ..self }
+    }
+}
+
+impl Lap {
+    /// The same with the wall `up`, `len` long, taken for the wall `under` it; `turned` when they run opposite ways.
+    pub(super) fn carried(self, (up, under): (ArchId, ArchId), len: f64, turned: bool) -> Lap {
+        let back = |(a, b): (f64, f64)| if turned { (len - b, len - a) } else { (a, b) };
+        let on = |(id, open): (ArchId, (f64, f64))| if id == up { (under, back(open)) } else { (id, open) };
+        let (over, at) = match self.at {
+            at if self.over != up => (self.over, at),
+            LapAt::End(at_end, to) if turned => (under, LapAt::End(!at_end, len - to)),
+            LapAt::Cut(a, b) => (under, LapAt::Cut(back((a, b)).0, back((a, b)).1)),
+            at => (under, at),
+        };
+        Lap { over, at, under: self.under.into_iter().map(on).collect() }
+    }
 }
 
 /// Where the upper top plate of a wall can lie on the lower one of the wall it ends at, or that runs through it.

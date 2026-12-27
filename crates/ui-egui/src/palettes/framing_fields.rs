@@ -1,8 +1,9 @@
-//! The Properties rows of the framing of a wall and round an opening, in a house that has a frame.
+//! The Properties rows of the framing of a wall, round an opening and under a room, in a house that has a frame.
 //!
 //! A row without a value of its own shows the house's, or stays empty where that depends on the size of the opening.
 
-use cadcraft_doc::arch::{ArchModel, CornerLayout, HeaderSide, JunctionLayout, Opening, Wall};
+use cadcraft_arch::frame::HouseFrame;
+use cadcraft_doc::arch::{ArchModel, CornerLayout, HeaderSide, JunctionLayout, Opening, Room, Wall};
 use serde_json::json;
 
 use super::arch_fields::{
@@ -17,6 +18,8 @@ pub(super) fn wall_rows(model: &ArchModel, w: &Wall) -> Vec<ArchField> {
     };
     let layout = f.layout();
     let own = w.framing.as_deref().cloned().unwrap_or_default();
+    // Whether joists rest on an inside wall is worked out with the floor over it.
+    let bears = own.bearing.unwrap_or_else(|| w.exterior || HouseFrame::make(model, None).bears(w.id));
     let stud = own.stud.unwrap_or(if w.exterior { layout.exterior_stud } else { layout.interior_stud });
     rows(
         "wall.framing",
@@ -24,7 +27,8 @@ pub(super) fn wall_rows(model: &ArchModel, w: &Wall) -> Vec<ArchField> {
             ("framing:studSize", "Stud size", json!(stud.to_string()), Text),
             ("framing:studSpacing", "Stud spacing", json!(own.stud_spacing.unwrap_or(layout.stud_spacing)), Length),
             ("framing:topPlates", "Top plates", json!(own.top_plates.unwrap_or(2)), Number),
-            ("framing:bearing", "Bearing wall", json!(own.bearing.unwrap_or(w.exterior)), Bool),
+            ("framing:bearing", "Bearing wall", json!(bears), Bool),
+            ("framing:balloon", "Studs through the floor", json!(own.balloon.unwrap_or(false)), Bool),
             ("framing:cornerLayout", "Corner studs", json!(own.corner.unwrap_or(CornerLayout::Three)), Choice(&["three", "twoAndClips"])),
             ("framing:junctionLayout", "Wall junction", json!(own.junction.unwrap_or(JunctionLayout::Pair)), Choice(&["pair", "ladder"])),
             ("framing:blocking", "Blocking", json!(own.blocking.unwrap_or(false)), Bool),
@@ -50,6 +54,25 @@ pub(super) fn opening_rows(model: &ArchModel, o: &Opening) -> Vec<ArchField> {
     )
 }
 
+/// The joists under the floor of `r`, where it has some.
+pub(super) fn room_rows(model: &ArchModel, r: &Room) -> Vec<ArchField> {
+    if cadcraft_arch::frame::settings(model).is_none() {
+        return Vec::new();
+    }
+    let frame = HouseFrame::make(model, None);
+    let Some(there) = frame.joists_under(r.id) else { return Vec::new() };
+    let blocking = r.framing.as_ref().and_then(|f| f.blocking).unwrap_or(false);
+    rows(
+        "room.framing",
+        vec![
+            ("framing:joistDirection", "Joist direction", json!((there.direction * 1e6).round() / 1e6), Number),
+            ("framing:joistSize", "Joist size", json!(there.size.to_string()), Text),
+            ("framing:joistSpacing", "Joist spacing", json!(there.spacing), Length),
+            ("framing:blocking", "Blocking", json!(blocking), Bool),
+        ],
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::arch_fields::{describe, edit_call};
@@ -70,7 +93,7 @@ mod tests {
         };
         assert_eq!((rows(&app, wall), rows(&app, opening)), (0, 0));
         app.run("framing", json!({ "enabled": true })).unwrap();
-        assert_eq!((rows(&app, wall), rows(&app, opening)), (7, 6));
+        assert_eq!((rows(&app, wall), rows(&app, opening)), (8, 6));
         for (h, key, value) in [
             (wall, "framing:studSize", json!("2x4")),
             (wall, "framing:topPlates", json!(1.0)),
@@ -91,6 +114,17 @@ mod tests {
         let (w, o) = own(&app);
         assert_eq!((w.stud.map(|s| s.to_string()).as_deref(), w.top_plates, w.blocking), (Some("2x4"), Some(1), Some(true)));
         assert_eq!((o.header_plies, o.header_kind), (Some(3), Some(HeaderKind::Flat)));
+        // The joists under a room.
+        app.run("roomdetect", json!({})).unwrap();
+        let room = cadcraft_doc::arch::room_handle(ArchId(0));
+        assert_eq!(rows(&app, room), 4);
+        for (key, value) in [("framing:joistDirection", json!(0.0)), ("framing:joistSize", json!("2x8")), ("framing:blocking", json!(true))] {
+            let object = describe(&app.session.doc().unwrap().arch, room).unwrap();
+            let (cmd, params) = edit_call(&object, key, value).unwrap_or_else(|| panic!("{key}"));
+            app.run(cmd, params).unwrap();
+        }
+        let under = app.session.doc().unwrap().arch.rooms[0].framing.as_deref().cloned().unwrap();
+        assert_eq!((under.joist_direction, under.joist.map(|s| s.to_string()).as_deref(), under.blocking), (Some(0.0), Some("2x8"), Some(true)));
         // A size emptied goes back to the house's.
         let object = describe(&app.session.doc().unwrap().arch, wall).unwrap();
         let (cmd, params) = edit_call(&object, "framing:studSize", json!("")).unwrap();

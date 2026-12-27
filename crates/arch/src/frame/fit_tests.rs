@@ -72,10 +72,11 @@ fn frame(m: &ArchModel, k: usize) -> Vec<Member> {
 fn an_upper_storey_keeps_its_walls_where_the_lower_ones_reach_into_it() {
     for (height, floor) in [(3.0, 2.7), (2.9, 2.7), (2.7, 2.6), (3.2, 2.7), (2.7, 2.7)] {
         let m = storeys(height, floor);
+        let joists = HouseFrame::make(&m, None).joists(1).expect("joists").z.0;
         for k in 0..4 {
             let (lower, upper) = (frame(&m, k), frame(&m, k + 4));
             assert!(count(&upper, Stud) >= 10, "{height} {floor}: w{} has {} pieces", k + 4, upper.len());
-            assert!((top_of(&lower) - floor).abs() < 1e-6, "{height} {floor}: w{k} ends at {}", top_of(&lower));
+            assert!((top_of(&lower) - joists).abs() < 1e-6, "{height} {floor}: w{k} ends at {}", top_of(&lower));
         }
     }
     // A wall through both storeys under one of the upper storey, and a concrete one.
@@ -86,7 +87,8 @@ fn an_upper_storey_keeps_its_walls_where_the_lower_ones_reach_into_it() {
     for k in [0, 4, 5, 6, 7] {
         assert!(count(&frame(&m, k), Stud) >= 10, "w{k}");
     }
-    assert!((top_of(&frame(&m, 0)) - 2.7).abs() < 1e-6);
+    let joists = HouseFrame::make(&m, None).joists(1).expect("joists").z.0;
+    assert!((top_of(&frame(&m, 0)) - joists).abs() < 1e-6);
 }
 
 /// The storey above covers a part of a wall: that part ends under it, the rest goes on up.
@@ -102,7 +104,8 @@ fn a_wall_is_lower_only_where_another_storey_stands_on_it() {
         there.map(|x| x.board.z.1).fold(f64::NEG_INFINITY, f64::max)
     };
     // The end of the upper wall is half its thickness past its line.
-    assert!((highest(-0.1, 5.1) - 2.7).abs() < 1e-6 && (highest(5.1, 8.1) - 3.0).abs() < 1e-6, "{} {}", highest(-0.1, 5.1), highest(5.1, 8.1));
+    let joists = HouseFrame::make(&m, None).joists(1).expect("joists").z.0;
+    assert!((highest(-0.1, 5.1) - joists).abs() < 1e-6 && (highest(5.1, 8.1) - 3.0).abs() < 1e-6, "{} {}", highest(-0.1, 5.1), highest(5.1, 8.1));
     assert!((4..8).all(|k| count(&frame(&m, k), Stud) >= 8));
 }
 
@@ -399,11 +402,12 @@ fn a_wall_under_another_storey_has_level_plates() {
     };
     m.push_roof(Roof { planes: vec![plane(0.6, 3.0), plane(5.4, 3.0)], ..Default::default() });
     let list = on(&m, 1);
+    let joists = HouseFrame::make(&m, None).joists(1).expect("joists").z.0;
     for x in of(&list, Plate) {
         let ends = x.board.ring.iter().map(|p| heights(&x.board, *p).1);
         let (lo, hi) = ends.fold((9.0f64, -9.0f64), |(a, b), z| (a.min(z), b.max(z)));
-        assert!(hi - lo < 1e-6 && ((hi - 3.0).abs() < 0.05 || hi < 0.05), "{}: {lo} {hi}", x.key);
+        assert!(hi - lo < 1e-6 && ((joists - hi < 0.05 && hi < joists + 1e-6) || hi < 0.05), "{}: {lo} {hi}", x.key);
     }
     let bare = of(&list, Backing);
-    assert!(bare.iter().all(|x| x.length > 2.8), "{:?}", bare.iter().map(|x| x.length).collect::<Vec<_>>());
+    assert!(bare.iter().all(|x| x.length > joists - 0.15), "{:?}", bare.iter().map(|x| x.length).collect::<Vec<_>>());
 }
