@@ -216,6 +216,30 @@ mod traverse_tests {
         }
     }
 
+    /// A model whose glass has every face twice, one for each side, tints a shadow ray like one with single faces, also
+    /// where the ray runs through the common edge of two triangles.
+    #[test]
+    fn a_glass_face_modelled_twice_tints_once() {
+        let Some(gpu) = crate::gputest::shared_compute() else {
+            eprintln!("SKIP: no compute device");
+            return;
+        };
+        let mut pane = prism("glass", 1, [0.0, -1.0, -1.0], [0.02, 1.0, 1.0]);
+        let backs: Vec<u32> = pane.indices.chunks(3).flat_map(|t| [t[0], t[2], t[1]]).collect();
+        pane.indices.extend(backs);
+        let gpu_scene = build_gpu_scene(&Scene3d { meshes: vec![pane], ..Default::default() }, false, None);
+        let buffers = upload_scene(&gpu, &gpu_scene);
+        let at = [[0.0f32, 0.0], [0.5, 0.5], [0.5, -0.5], [0.3, 0.1], [-0.2, 0.7]];
+        let probes: Vec<_> =
+            at.iter().map(|[y, z]| GpuProbe { point: [-2.0, *y, *z], normal: [1.0, 0.0, 0.0], _a: 10.0, ..Default::default() }).collect();
+        let frame = GpuFrame { probe_count: probes.len() as u32, ..Default::default() };
+        let out = run_entry(&gpu, &buffers, "visibility_test_main", &frame, &probes).unwrap();
+        let want = passes(1.0, 2);
+        for (p, seen) in probes.iter().zip(&out) {
+            assert!((0..3).all(|k| (seen[k] - want[k]).abs() < 1e-3), "{:?}: {seen:?}, not {want:?}", p.point);
+        }
+    }
+
     #[test]
     fn visibility_skips_fixture_housings_and_tints_through_glass() {
         let Some(gpu) = crate::gputest::shared_compute() else {

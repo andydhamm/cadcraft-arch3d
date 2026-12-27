@@ -72,14 +72,41 @@ fn scene_is_empty() -> bool {
 // whole kernel cost a large scene a fifth of its time.
 var<private> pt_stack: array<vec2<u32>, STACK_SIZE>;
 
-// Whether the ray only asks if anything stands in its way: the first opaque triangle found answers that,
-// however near others are.
+// A shadow ray asks what reaches it past everything in its way, in whatever order that is found: it is walked
+// once, `pt_through` takes what each face passes and an opaque one ends it.
 var<private> pt_shadow: bool;
+var<private> pt_through: vec3<f32>;
+
+// Where the last face of the shadow ray was: two triangles at one place, on both sides of their common edge or
+// a sheet modelled twice, are one face.
+var<private> pt_last: f32;
+
+// How near the light a shadow ray goes to its own model lets the ray through (glow.rs); 0 for any other ray.
+var<private> pt_shell: f32;
+
+// What triangle i of `copy` passes of a shadow ray along d that has `left` to go from there: 0 when it is
+// opaque, all of it for a fixture's housing (MAT_NO_SHADOW).
+fn face_passes(i: u32, copy: u32, d: vec3<f32>, left: f32) -> vec3<f32> {
+    let flags = tris[i].flags;
+    if (HAS_LAMPS && (flags & MAT_LAMP) != 0u && left < pt_shell) {
+        // What the shade lets through by itself is left to the paths that meet it.
+        let m = materials[tri_material(i, copy)];
+        return select(vec3<f32>(1.0), vec3<f32>(1.0) - m.albedo * m.transmission, (m.flags & MAT_TRANS) != 0u);
+    }
+    if ((flags & MAT_NO_SHADOW) != 0u) {
+        return vec3<f32>(1.0);
+    }
+    if ((flags & MAT_GLASS) == 0u) {
+        return vec3<f32>(0.0);
+    }
+    let tri = standing_tri(i, copy);
+    return glass_face(materials[tri.material], abs(dot(d, tri.n)));
+}
 
 // The nearest triangle hit by o + t·d (unit d) with PT_EPS < t < t_max; t = -1 for a miss.
 // Ties by the lower triangle index. Barycentrics u, v of the hit. In a copy the ray is taken to the
 // geometry's space, its direction as long as the map makes it, so a distance is the same in both.
-// With `pt_shadow` an opaque triangle is the answer as soon as it is found, the nearest or not.
+// With `pt_shadow` the answer is `pt_through` instead.
 fn trace(o: vec3<f32>, d: vec3<f32>, t_max: f32) -> Hit {
     var h: Hit;
     h.t = -1.0;
@@ -148,16 +175,25 @@ fn trace(o: vec3<f32>, d: vec3<f32>, t_max: f32) -> Hit {
                 let t = hit.x;
                 // best_t starts at t_max, so a hit at or past t_max is never taken (as trace_cpu).
                 if (t > PT_EPS && (t < best_t || (have_best && abs(t - best_t) <= 1.0e-5 && i < best_tri)) && !hit_clipped(o + d * t) && !cut_out(i, copy, hit.y, hit.z)) {
+                    if (pt_shadow) {
+                        let passed = face_passes(i, copy, d, t_max - t);
+                        if (all(passed == vec3<f32>(0.0))) {
+                            pt_through = passed;
+                            top = 0u;
+                            break;
+                        }
+                        if (abs(t - pt_last) > 1.0e-5) {
+                            pt_through = pt_through * passed;
+                        }
+                        pt_last = t;
+                        continue;
+                    }
                     best_t = t;
                     best_tri = i;
                     best_u = hit.y;
                     best_v = hit.z;
                     best_copy = copy;
                     have_best = true;
-                    if (pt_shadow && (tris[i].flags & (MAT_GLASS | MAT_NO_SHADOW | MAT_LAMP)) == 0u) {
-                        top = 0u;
-                        break;
-                    }
                 }
             }
             continue;
@@ -197,55 +233,15 @@ fn trace(o: vec3<f32>, d: vec3<f32>, t_max: f32) -> Hit {
     return h;
 }
 
-// The faces a shadow ray passes: 32 panes, more than folded doors have.
-const VISIBILITY_HITS: u32 = 64u;
-
-// How near the light a shadow ray goes to its own model lets the ray through (glow.rs); 0 for any other ray.
-var<private> pt_shell: f32;
-
-// What reaches o + t_max·d from o: 0 behind an opaque triangle, `glass_face` of every glass face
-// passed, 1 when clear, and 0 where nothing is found in VISIBILITY_HITS faces. MAT_NO_SHADOW triangles (fixture housings) are skipped.
+// What reaches o + t_max·d from o: 0 behind an opaque triangle, else what every face passed lets through
+// (`face_passes`), 1 when clear.
 fn visibility(o: vec3<f32>, d: vec3<f32>, t_max: f32) -> vec3<f32> {
-    if (scene_is_empty()) {
-        return vec3<f32>(1.0);
-    }
-    var transmittance = vec3<f32>(1.0);
-    var total = 0.0;
-    var origin = o;
-    var hits = 0u;
-    while (total < t_max) {
-        if (hits == VISIBILITY_HITS) {
-            return vec3<f32>(0.0);
-        }
-        pt_shadow = true;
-        let hit = trace(origin, d, t_max - total);
-        pt_shadow = false;
-        if (hit.t < 0.0) {
-            break;
-        }
-        let flags = tris[hit.tri].flags;
-        let own = HAS_LAMPS && (flags & MAT_LAMP) != 0u && t_max - total - hit.t < pt_shell;
-        if (own) {
-            // What the shade lets through by itself is left to the paths that meet it.
-            let m = materials[tri_material(hit.tri, hit.copy)];
-            if ((m.flags & MAT_TRANS) != 0u) {
-                transmittance = transmittance * (vec3<f32>(1.0) - m.albedo * m.transmission);
-            }
-        }
-        if ((flags & MAT_NO_SHADOW) == 0u && !own) {
-            if ((flags & MAT_GLASS) != 0u) {
-                let tri = standing_tri(hit.tri, hit.copy);
-                transmittance = transmittance * glass_face(materials[tri.material], abs(dot(d, tri.n)));
-            } else {
-                return vec3<f32>(0.0);
-            }
-        }
-        let step = pt_eps(o + d * total);
-        total = total + hit.t + step;
-        origin = o + d * total;
-        hits = hits + 1u;
-    }
-    return transmittance;
+    pt_through = vec3<f32>(1.0);
+    pt_last = -1.0;
+    pt_shadow = true;
+    _ = trace(o, d, t_max);
+    pt_shadow = false;
+    return pt_through;
 }
 
 @compute @workgroup_size(64)
