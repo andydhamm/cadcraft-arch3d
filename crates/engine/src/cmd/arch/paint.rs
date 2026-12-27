@@ -1126,6 +1126,75 @@ mod tests {
         assert_eq!(r["material"], "finish:wood");
     }
 
+    /// The mesh materials of opening `id`, in scene order.
+    fn parts_of(s: &Session, id: u32) -> Vec<String> {
+        let scene = cadcraft_arch3d::Scene3d::build(&s.doc().unwrap().arch);
+        let of = |m: &&cadcraft_arch3d::Mesh| {
+            let key = cadcraft_arch3d::incremental::object_key(m);
+            key.kind.label(key.id) == format!("o{id}")
+        };
+        scene.meshes.iter().filter(of).map(|m| m.material.clone()).collect()
+    }
+
+    /// The leaf and the frame of a door and the frame of a window take a paint of their own: it shows in the scene, one
+    /// undo takes it back, and it goes when the opening goes.
+    #[test]
+    fn a_door_leaf_and_a_window_frame_are_painted() {
+        let dir = TempDir::new("paint-opening");
+        let mut s = setup(&dir);
+        run(&mut s, "door", json!({"wall": "w0", "offset": 1.0}));
+        run(&mut s, "window", json!({"wall": "w0", "offset": 3.0, "style": "double-hung", "width": 1.0, "grille": {"across": 2, "down": 2}}));
+        let before = s.doc().unwrap().arch.clone();
+        let r = paint(&mut s, "#1c1d1f", "opening/o0/leaf", "component");
+        assert_eq!(r["painted"], json!(["opening/o0/leaf"]));
+        let parts = parts_of(&s, 0);
+        assert!(parts.contains(&"paint:opening/o0/leaf".to_string()) && !parts.contains(&"door-leaf".to_string()), "{parts:?}");
+        assert!(parts.contains(&"door-frame".to_string()), "the frame keeps its own look: {parts:?}");
+        let def = cadcraft_arch3d::Scene3d::build(&s.doc().unwrap().arch).materials["paint:opening/o0/leaf"].clone();
+        assert!(def.base_color[..3].iter().all(|c| *c < 0.02), "{def:?}");
+        run(&mut s, "undo", json!({}));
+        assert_eq!(s.doc().unwrap().arch, before);
+        // The frame of a window is its sashes, mullions and bars too.
+        paint(&mut s, "#1c1d1f", "opening/o1/frame", "component");
+        let parts = parts_of(&s, 1);
+        assert!(parts.contains(&"paint:opening/o1/frame".to_string()), "{parts:?}");
+        assert!(!parts.iter().any(|p| ["window-frame", "window-sash", "window-mullion", "window-grille"].contains(&p.as_str())), "{parts:?}");
+        assert!(parts.contains(&"window-glass".to_string()), "{parts:?}");
+        // Alike: both frames on the plan, but not the leaf.
+        let r = paint(&mut s, "wood", "opening/o0/frame", "plan");
+        assert_eq!(r["painted"], json!(["opening/o0/frame"]), "the window's frame no longer looks the same");
+        let r = paint(&mut s, "wood", "opening/o0/leaf", "object");
+        let painted: Vec<&str> = r["painted"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+        assert!(painted.contains(&"opening/o0/leaf") && painted.contains(&"opening/o0/frame") && !painted.iter().any(|p| p.contains("o1")), "{r}");
+        let listed = run(&mut s, "arch.inspect", json!({"surfaces": true}));
+        let keys: Vec<&str> = listed["surfaces"].as_array().unwrap().iter().filter_map(|r| r["surface"].as_str()).collect();
+        assert!(keys.contains(&"opening/o0/leaf") && keys.contains(&"opening/o1/frame"), "{keys:?}");
+        let back = cadcraft_io::read_dxf(cadcraft_io::write_dxf(s.doc().unwrap()).as_bytes()).unwrap();
+        assert_eq!(back.arch.paints, s.doc().unwrap().arch.paints, "saved and loaded");
+        // What an opening does not have cannot be painted.
+        for gone in ["opening/o1/leaf", "opening/o9/leaf", "opening/o0/hinge"] {
+            assert!(s.execute("paint.material", &json!({"material": "wood", "target": gone, "scope": "component"})).is_err(), "{gone}");
+        }
+        s.doc_mut().unwrap().arch.remove_opening(cadcraft_doc::ArchId(0));
+        assert!(!s.doc().unwrap().arch.paints.keys().any(|k| k.starts_with("opening/o0/")));
+    }
+
+    /// A frame with a material of its own (`opening.frame`) answers the eyedropper with it, and a paint goes over it.
+    #[test]
+    fn a_painted_frame_goes_over_the_frame_material() {
+        let dir = TempDir::new("paint-metal-frame");
+        let mut s = setup(&dir);
+        run(&mut s, "window", json!({"wall": "w0", "offset": 2.0, "width": 1.0}));
+        run(&mut s, "opening.frame", json!({"style": "metal"}));
+        let pick = |s: &mut Session| run(s, "paint.pick", json!({"target": "opening/o0/frame"}))["material"].clone();
+        assert_eq!(pick(&mut s), json!("#1c1d1f"));
+        paint(&mut s, "#c04020", "opening/o0/frame", "component");
+        assert_eq!(pick(&mut s), json!("#c04020"));
+        assert!(parts_of(&s, 0).contains(&"paint:opening/o0/frame".to_string()));
+        paint(&mut s, "#1c1d1f", "opening/o0/frame", "component");
+        assert!(s.doc().unwrap().arch.paints.is_empty(), "back to its own material leaves no entry");
+    }
+
     #[test]
     fn paint_object_replaces_like_pulls_in_the_room() {
         let dir = TempDir::new("paint-object");

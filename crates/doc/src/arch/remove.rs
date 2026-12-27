@@ -176,7 +176,7 @@ impl ArchModel {
             self.drop_paint(&format!("wall/{}", wall_label(*id)));
         }
         for id in &gone.openings {
-            self.drop_paint(&Surface::Casing(*id).key());
+            self.drop_paint(&Surface::Casing(*id).object_key());
         }
         for id in &gone.electrical {
             self.drop_paint(&Surface::Electrical(*id).key());
@@ -189,7 +189,7 @@ impl ArchModel {
 
     /// Remove an opening by id. Returns true if it was found.
     pub fn remove_opening(&mut self, id: ArchId) -> bool {
-        self.drop_paint(&Surface::Casing(id).key());
+        self.drop_paint(&Surface::Casing(id).object_key());
         !take(&mut self.openings, |o| o.id, |o| o.id == id).is_empty()
     }
 

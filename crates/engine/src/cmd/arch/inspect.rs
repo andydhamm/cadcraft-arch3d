@@ -708,6 +708,7 @@ fn inspect_furnishings(model: &ArchModel, p: &Value, out: &mut JsonMap<String, V
                         | Surface::RoomMolding { .. }
                         | Surface::MoldingLine(_)
                         | Surface::Casing(_)
+                        | Surface::Opening { .. }
                         | Surface::Terrain
                         | Surface::Path(_)
                 );

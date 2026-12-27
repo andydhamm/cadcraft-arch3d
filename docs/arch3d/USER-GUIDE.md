@@ -880,7 +880,10 @@ The scope says how far a click reaches: `component` (the clicked part), `object`
 the clicked one's room that has the clicked material or item), `floor` or `plan`. Mode `paint` replaces the material;
 `blend` keeps the texture and tints it. The eyedropper picks a material up from the model for the next paint, and each
 painter click is one undo step. Trim takes materials too: `room/r0/base` (`crown`, `chair`), `moldingLine/ml0`,
-`opening/o0/casing` and a cabinet's `crown`, `lightRail` and `frame` are targets like `cabinet/cb0/front`.
+`opening/o0/casing` and a cabinet's `crown`, `lightRail` and `frame` are targets like `cabinet/cb0/front`. So are the
+parts of doors and windows: `opening/o0/leaf` is the leaf of a door or the panels of a garage door, and
+`opening/o1/frame` the frame with its sashes, mullions and grille bars. A frame's paint goes over the material
+`opening.frame` gave it.
 
 The ground takes materials as well: `terrain/t0` is the terrain, out to the horizon, and `terrain/tm1` the path, driveway
 or sidewalk with that label. The picture lies flat as seen from above, true to size, and runs on over slopes and from the

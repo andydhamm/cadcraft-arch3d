@@ -23,6 +23,7 @@ pub(crate) fn kind_of(material: &str) -> &'static str {
             cadcraft_doc::arch::Surface::Backsplash(_) => "backsplash",
             cadcraft_doc::arch::Surface::Terrain => "terrain",
             cadcraft_doc::arch::Surface::Path(_) => "path",
+            cadcraft_doc::arch::Surface::Casing(_) | cadcraft_doc::arch::Surface::Opening { .. } => "opening",
             _ => match material {
                 m if m.starts_with("paint:furnishing/") => "furnishing",
                 _ => "other",
@@ -216,6 +217,9 @@ mod tests {
         assert_eq!(kind_of("paint:backsplash/bs2"), "backsplash");
         assert_eq!(kind_of("paint:furnishing/f0/0"), "furnishing");
         assert_eq!(kind_of("paint:wall/w0/left"), "other");
+        for part in ["leaf", "frame", "casing"] {
+            assert_eq!(kind_of(&format!("paint:opening/o0/{part}")), "opening", "{part}");
+        }
     }
 
     #[test]

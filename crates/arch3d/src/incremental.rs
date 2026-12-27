@@ -310,7 +310,7 @@ fn surface_owner(surface: &Surface) -> ObjectKey {
         Surface::WallSide { wall, .. } => (ObjectKind::Wall, *wall),
         Surface::RoomFloor(r) | Surface::RoomCeiling(r) | Surface::RoomMolding { room: r, .. } => (ObjectKind::Room, *r),
         Surface::MoldingLine(l) => (ObjectKind::MoldingLine, *l),
-        Surface::Casing(o) => (ObjectKind::Opening, *o),
+        Surface::Casing(o) | Surface::Opening { opening: o, .. } => (ObjectKind::Opening, *o),
         Surface::Roof(r) => (ObjectKind::Roof, *r),
         Surface::Cabinet { cabinet, .. } => (ObjectKind::Cabinet, *cabinet),
         Surface::Fixture(f) => (ObjectKind::Fixture, *f),
@@ -922,7 +922,7 @@ impl Sections {
                 let raised = host.map_or(0.0, |w| floor::opening_offset(model, w, o));
                 roof_top.iter_mut().flatten().for_each(|p| p.y -= raised);
                 let span = host.and_then(|w| opening_span(model, w, o));
-                let paints = paint_of(model, &Surface::Casing(o.id).key());
+                let paints = paints_under(model, &Surface::Casing(o.id).object_key());
                 let input = OpeningIn { opening: o.clone(), host: host.cloned(), span, roof_top, paints };
                 (o.id, input)
             })
