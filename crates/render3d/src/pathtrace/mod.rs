@@ -152,6 +152,9 @@ pub struct PathOptions {
     pub keep_linear: Option<LinearStage>,
     /// The triangles sharing the geometry of copies must save (`arch3d::copies::Copies::of`).
     pub worth_sharing: usize,
+    /// The style and the inks of the raster still that stands in where there are no compute shaders
+    /// ([`crate::FinalRender::in_style`]). A path-traced picture has no style.
+    pub fallback_style: (crate::Style, crate::Inks),
 }
 
 /// Which linear image [`PathOptions::keep_linear`] keeps.
@@ -212,6 +215,7 @@ impl Default for PathOptions {
             roughness_guide: false,
             keep_linear: None,
             worth_sharing: cadcraft_arch3d::copies::WORTH_SHARING,
+            fallback_style: Default::default(),
         }
     }
 }

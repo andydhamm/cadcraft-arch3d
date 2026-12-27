@@ -118,6 +118,13 @@ pub fn build(ui: Option<UiState>, launch: Launch, metric: bool, size: [f32; 2], 
     build_in(ui, launch, metric, size, rs, None)
 }
 
+/// The first frames, then a text cursor that does not blink (the first frame sets the app's own styles): two
+/// pictures of the same window are the same picture whenever they are taken.
+fn settle(h: &mut App) {
+    h.run_steps(3);
+    h.ctx.all_styles_mut(|style| style.visuals.text_cursor.blink = false);
+}
+
 /// A user library folder of one script run: new and empty, shared by its restarts, removed when
 /// the run ends. Every run of this process gets a folder of its own, so tests running in parallel
 /// never see each other's user items and no process-wide environment variable is touched.
@@ -238,7 +245,7 @@ pub fn build_in(
     );
     // The step player finds widgets in the app's capture of each frame's element tree.
     cadcraft_ui_egui::a11y_tree::want(&h.ctx, true);
-    h.run_steps(3);
+    settle(&mut h);
     h
 }
 
@@ -281,7 +288,7 @@ pub fn build_web_in(
     );
     // The step player finds widgets in the app's capture of each frame's element tree.
     cadcraft_ui_egui::a11y_tree::want(&h.ctx, true);
-    h.run_steps(3);
+    settle(&mut h);
     h
 }
 

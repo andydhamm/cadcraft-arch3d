@@ -222,7 +222,7 @@ impl<'a> Shots<'a> {
 
 /// A frame whose uniforms are written: what is left is to draw it.
 pub(crate) struct Ready {
-    order: DrawOrder,
+    pub(crate) order: DrawOrder,
     with_edges: bool,
     /// Something is drawn behind the model.
     pub with_backdrop: bool,
@@ -255,9 +255,9 @@ pub(crate) fn drawn_meshes(scene: &Scene3d) -> Vec<&crate::types::Mesh> {
 }
 
 /// The draws of one frame by index: the opaque ones first, then the blended ones.
-struct DrawOrder {
-    opaque: Vec<usize>,
-    blended: Vec<usize>,
+pub(crate) struct DrawOrder {
+    pub(crate) opaque: Vec<usize>,
+    pub(crate) blended: Vec<usize>,
 }
 
 /// The order `draws` are drawn in. A glass house blends every mesh, far ones first, over the ground
@@ -948,34 +948,33 @@ impl Offscreen {
     fn draw_meshes(&self, pass: &mut wgpu::RenderPass<'_>, opts: &RenderOptions, ready: &Ready, view: usize) {
         let lit = self.lit(opts);
         let shadow = if lit.is_some() { None } else { opts.shadow.zip(self.shadowed.as_ref()) };
-        let (pipelines, group) = match (lit, shadow) {
+        let ([opaque, blended], group) = match (lit, shadow) {
             (Some((frame, lp)), _) => ([&lp.opaque, &lp.glass], Some(&frame.bind_group)),
             (None, Some((map, sp))) => ([&sp.opaque, &sp.glass], Some(&map.bind_group)),
             (None, None) => ([&self.gpu.pipeline, &self.gpu.glass_pipeline], None),
         };
-        self.draw_with(pass, ready, view, pipelines, group);
+        self.draw_with(pass, view, &[(opaque, &ready.order.opaque), (blended, &ready.order.blended)], group);
     }
 
-    /// Draw the opaque and then the blended meshes of `ready` in view `view`, each with its own of
-    /// `pipelines` and `group` as their group 2.
+    /// Draw `lists` of the scene's draws in view `view`, each with its own pipeline and `group` as their
+    /// group 2.
     pub(crate) fn draw_with(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
-        ready: &Ready,
         view: usize,
-        pipelines: [&wgpu::RenderPipeline; 2],
+        lists: &[(&wgpu::RenderPipeline, &[usize])],
         group: Option<&wgpu::BindGroup>,
     ) {
         let (Some(slots), Some((_, meshes))) = (&self.slots, &self.meshes) else { return };
         meshes.bind(pass);
         // Group 3 (the finish textures) is the same for every pipeline and draw of the pass.
         pass.set_bind_group(3, &self.gpu.tex_bind_group, &[]);
-        for (pipeline, list) in pipelines.into_iter().zip([&ready.order.opaque, &ready.order.blended]) {
+        for (pipeline, list) in lists {
             pass.set_pipeline(pipeline);
             if let Some(group) = group {
                 pass.set_bind_group(2, group, &[]);
             }
-            for &i in list {
+            for &i in *list {
                 let d = &meshes.draws[i];
                 let offset = [(i as u64 * self.stride) as u32];
                 pass.set_bind_group(0, &slots.bind_group, &[((view * meshes.draws.len() + i) as u64 * self.stride) as u32]);
