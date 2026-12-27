@@ -47,17 +47,22 @@ fn random_prisms(rng: &mut Rng, count: usize) -> Scene3d {
 #[cfg(test)]
 mod traverse_tests {
     use super::*;
-    use crate::pathtrace::scene_gpu::{MAT_GLASS, MAT_NO_SHADOW, material_for};
+    use crate::pathtrace::ComputeGpu;
+    use crate::pathtrace::scene_gpu::{GpuMaterial, GpuScene, MAT_GLASS, MAT_NO_SHADOW, material_for};
 
     /// What `faces` faces of glass panes pass of a ray at cosine `c`: each its tint and, for the exact
     /// reflectance F of the face, the root of (1 - F) / (1 + F), so that two are a pane with all the
     /// reflections inside it.
     fn passes(c: f32, faces: i32) -> [f32; 3] {
-        let glass = material_for("glass");
+        face_of(&material_for("glass"), c).map(|a| a.powi(faces))
+    }
+
+    /// What one face of `glass` passes at cosine `c`.
+    fn face_of(glass: &GpuMaterial, c: f32) -> [f32; 3] {
         let t = (1.0 - (1.0 - c * c) / (glass.ior * glass.ior)).sqrt();
         let (s, p) = ((c - glass.ior * t) / (c + glass.ior * t), (t - glass.ior * c) / (t + glass.ior * c));
         let f = 0.5 * (s * s + p * p);
-        glass.albedo.map(|a| (a * glass.transmission * ((1.0 - f) / (1.0 + f)).sqrt()).powi(faces))
+        glass.albedo.map(|a| a * glass.transmission * ((1.0 - f) / (1.0 + f)).sqrt())
     }
 
     #[test]
@@ -237,6 +242,173 @@ mod traverse_tests {
         let want = passes(1.0, 2);
         for (p, seen) in probes.iter().zip(&out) {
             assert!((0..3).all(|k| (seen[k] - want[k]).abs() < 1e-3), "{:?}: {seen:?}, not {want:?}", p.point);
+        }
+    }
+
+    /// A round plate of `material` round `centre`, square to the unit vector `axis`: a fan of `cuts` triangles below and
+    /// one above, turned by `turn`, and a rim. `twice` adds every face from the other side, after all the first ones.
+    fn plate(material: &str, centre: [f32; 3], axis: [f32; 3], [radius, thick, turn]: [f32; 3], cuts: u32, twice: bool) -> Mesh {
+        let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let cross = |a: [f32; 3], b: [f32; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+        let side = cross(axis, [0.0, 1.0, 0.0]);
+        let side = side.map(|v| v / dot(side, side).sqrt());
+        let up = cross(axis, side);
+        let mut m = Mesh::new(material, ArchId(1));
+        for at in [-0.5 * thick, 0.5 * thick] {
+            m.positions.push([0, 1, 2].map(|k| centre[k] + axis[k] * at));
+            for i in 0..cuts {
+                let (s, c) = (turn + i as f32 * std::f32::consts::TAU / cuts as f32).sin_cos();
+                m.positions.push([0, 1, 2].map(|k| centre[k] + axis[k] * at + radius * (side[k] * c + up[k] * s)));
+            }
+        }
+        for i in 0..cuts {
+            let (a, b, top) = (1 + i, 1 + (i + 1) % cuts, cuts + 1);
+            m.indices.extend([0, b, a, top, top + a, top + b, a, b, top + b, a, top + b, top + a]);
+        }
+        if twice {
+            let backs: Vec<u32> = m.indices.chunks(3).flat_map(|t| [t[0], t[2], t[1]]).collect();
+            m.indices.extend(backs);
+        }
+        m
+    }
+
+    /// `n` rays through a plate round `centre`, from `away` metres before it to 5 m past it, no more than 50 degrees off
+    /// its axis and so far from its rim that they pass its two faces only.
+    fn rays_through(rng: &mut Rng, n: usize, centre: [f32; 3], axis: [f32; 3], radius: f32, away: f32) -> Vec<GpuProbe> {
+        let unit = |v: [f32; 3]| v.map(|c| c / (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt());
+        (0..n)
+            .map(|_| {
+                let off = [0; 3].map(|_| rng.between(-0.45, 0.45) * radius);
+                let along: f32 = (0..3).map(|k| off[k] * axis[k]).sum();
+                let to = [0, 1, 2].map(|k| centre[k] + off[k] - axis[k] * along);
+                let normal = unit(axis.map(|a| a + rng.between(-0.45, 0.45)));
+                GpuProbe { point: [0, 1, 2].map(|k| to[k] - normal[k] * away), normal, _a: away + 5.0, ..Default::default() }
+            })
+            .collect()
+    }
+
+    /// What reaches the end of a shadow ray, reckoned in double precision from every triangle of the scene without a
+    /// tree: faces less than 0.2 mm apart are at one place, and of those the darkest counts for each colour.
+    fn passes_all(scene: &GpuScene, ray: &GpuProbe) -> [f32; 3] {
+        let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let cross = |a: [f64; 3], b: [f64; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+        let d = ray.normal.map(f64::from);
+        let mut faces: Vec<(f64, [f32; 3])> = Vec::new();
+        for tri in &scene.tris {
+            let (e1, e2) = (tri.e1.map(f64::from), tri.e2.map(f64::from));
+            let s = [0, 1, 2].map(|k| f64::from(ray.point[k]) - f64::from(tri.v0[k]));
+            let (p, q) = (cross(d, e2), cross(s, e1));
+            let det = dot(e1, p);
+            let (u, v, t) = (dot(s, p) / det, dot(d, q) / det, dot(e2, q) / det);
+            if det.abs() < 1e-12 || u < 0.0 || v < 0.0 || u + v > 1.0 || t < 1e-4 || t >= f64::from(ray._a) {
+                continue;
+            }
+            let through = match tri.flags {
+                f if f & MAT_NO_SHADOW != 0 => [1.0; 3],
+                f if f & MAT_GLASS != 0 => face_of(&scene.materials[tri.material as usize], dot(d, tri.n.map(f64::from)).abs() as f32),
+                _ => [0.0; 3],
+            };
+            faces.push((t, through));
+        }
+        faces.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let places = faces.chunk_by(|a, b| b.0 - a.0 < 2e-4);
+        places.fold([1.0; 3], |all, place| [0, 1, 2].map(|c| all[c] * place.iter().map(|f| f.1[c]).fold(1.0, f32::min)))
+    }
+
+    /// The shadow rays `probes` through `meshes` that do not let through what `passes_all` says, and the first of them.
+    fn wrong_rays(gpu: &ComputeGpu, meshes: Vec<Mesh>, probes: &[GpuProbe]) -> (usize, String) {
+        let scene = build_gpu_scene(&Scene3d { meshes, ..Default::default() }, false, None);
+        let frame = GpuFrame { probe_count: probes.len() as u32, ..Default::default() };
+        let out = run_entry(gpu, &upload_scene(gpu, &scene), "visibility_test_main", &frame, probes).unwrap();
+        let wrong = probes.iter().zip(&out).map(|(p, got)| (p, got, passes_all(&scene, p)));
+        let wrong: Vec<_> = wrong.filter(|(_, got, want)| (0..3).any(|k| (got[k] - want[k]).abs() > 2e-3)).collect();
+        let first = wrong.first().map(|(p, got, want)| format!("{:?} along {:?}: {got:?}, not {want:?}", p.point, p.normal));
+        (wrong.len(), first.unwrap_or_default())
+    }
+
+    /// Round glass on a slant: the triangles that lie in one place are not found one after the other there, and yet count
+    /// once. A plate with every face twice, and plates that touch, each turned a little on the one below.
+    #[test]
+    fn faces_at_one_place_count_once_in_whatever_order_they_are_found() {
+        let Some(gpu) = crate::gputest::shared_compute() else {
+            eprintln!("SKIP: no compute device");
+            return;
+        };
+        let (mut rng, axis) = (Rng(11), [0.36f32, 0.48, 0.8]);
+        for at in [0.0f32, 40.0] {
+            for (count, twice) in [(1u32, false), (1, true), (2, false), (2, true), (6, false), (12, true)] {
+                for (radius, cuts) in [(0.6f32, 24u32), (0.4, 12)] {
+                    let (thick, low) = (0.01f32, [at + 0.3, at + 0.2, 1.1]);
+                    let centre = |k: f32| [0, 1, 2].map(|i| low[i] + axis[i] * thick * k);
+                    let turned = |k: u32| plate("glass", centre(k as f32), axis, [radius, thick, 0.11 * k as f32], cuts, twice);
+                    let stack = (0..count).map(turned).collect();
+                    let rays = rays_through(&mut rng, 512, centre(0.5 * (count - 1) as f32), axis, radius, 1.5);
+                    let (wrong, first) = wrong_rays(&gpu, stack, &rays);
+                    assert_eq!(wrong, 0, "{count} plates of {radius} m, {cuts} cuts, twice {twice}, at {at} m: {first}");
+                }
+            }
+        }
+    }
+
+    /// A row of folded glass doors stays clear when every face is modelled twice, and more faces than a shadow ray can
+    /// write down stop it.
+    #[test]
+    fn a_row_of_panes_modelled_twice_stays_clear() {
+        let Some(gpu) = crate::gputest::shared_compute() else {
+            eprintln!("SKIP: no compute device");
+            return;
+        };
+        let (mut rng, axis) = (Rng(14), [0.36f32, 0.48, 0.8]);
+        for (panes, clear) in [(31u32, true), (40, false)] {
+            let pane = |k: u32| plate("glass", axis.map(|a| a * 0.05 * k as f32), axis, [6.0, 0.01, 0.0], 24, true);
+            let meshes: Vec<Mesh> = (0..panes).map(pane).collect();
+            let rays = rays_through(&mut rng, 128, axis.map(|a| a * 0.025 * panes as f32), axis, 6.0, 4.0);
+            if clear {
+                let (wrong, first) = wrong_rays(&gpu, meshes, &rays);
+                assert_eq!(wrong, 0, "{panes} panes: {first}");
+            } else {
+                let scene = build_gpu_scene(&Scene3d { meshes, ..Default::default() }, false, None);
+                let frame = GpuFrame { probe_count: rays.len() as u32, ..Default::default() };
+                let out = run_entry(&gpu, &upload_scene(&gpu, &scene), "visibility_test_main", &frame, &rays).unwrap();
+                assert!(out.iter().all(|v| v[..3] == [0.0; 3]), "{panes} panes let light by");
+            }
+        }
+    }
+
+    /// A distance is the less exact the longer the ray is: a face modelled twice counts once from far away too.
+    #[test]
+    fn a_glass_face_modelled_twice_tints_a_long_ray_once() {
+        let Some(gpu) = crate::gputest::shared_compute() else {
+            eprintln!("SKIP: no compute device");
+            return;
+        };
+        let (mut rng, axis) = (Rng(12), [0.36f32, 0.48, 0.8]);
+        for centre in [[0.3f32, 0.2, 1.1], [150.0, 90.0, 6.0]] {
+            for away in [30.0f32, 100.0, 300.0] {
+                let rays = rays_through(&mut rng, 512, centre, axis, 0.6, away);
+                let (wrong, first) = wrong_rays(&gpu, vec![plate("glass", centre, axis, [0.6, 0.02, 0.0], 24, true)], &rays);
+                assert_eq!(wrong, 0, "from {away} m at {centre:?}: {first}");
+            }
+        }
+    }
+
+    /// Of faces at one place the darkest counts: a part that throws no shadow does not take away that of the glass it
+    /// lies on, and two colours give the same light whichever comes first.
+    #[test]
+    fn the_darkest_of_the_faces_at_one_place_counts() {
+        let Some(gpu) = crate::gputest::shared_compute() else {
+            eprintln!("SKIP: no compute device");
+            return;
+        };
+        let (mut rng, axis, centre) = (Rng(13), [0.36f32, 0.48, 0.8], [0.3f32, 0.2, 1.1]);
+        let rays = rays_through(&mut rng, 256, centre, axis, 0.6, 1.5);
+        let [glass, housing] = ["glass", "light-housing"].map(|m| plate(m, centre, axis, [0.6, 0.02, 0.0], 24, false));
+        let [pane, sheet] = ["window-glass", "glass"].map(|m| plate(m, centre, axis, [0.6, 0.02, 0.0], 24, false));
+        for (case, a, b) in [("a housing on glass", glass, housing), ("two kinds of glass", pane, sheet)] {
+            for meshes in [vec![a.clone(), b.clone()], vec![b, a]] {
+                let (wrong, first) = wrong_rays(&gpu, meshes, &rays);
+                assert_eq!(wrong, 0, "{case}: {first}");
+            }
         }
     }
 

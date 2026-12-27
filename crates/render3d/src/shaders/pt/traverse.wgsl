@@ -72,36 +72,47 @@ fn scene_is_empty() -> bool {
 // whole kernel cost a large scene a fifth of its time.
 var<private> pt_stack: array<vec2<u32>, STACK_SIZE>;
 
-// A shadow ray asks what reaches it past everything in its way, in whatever order that is found: it is walked
-// once, `pt_through` takes what each face passes and an opaque one ends it.
+// A shadow ray asks what reaches it past everything in its way, in whatever order that is found: it is walked once.
+// An opaque triangle ends it; every other one is only written down, and `through_places` reckons after the walk what
+// they pass. Work or a search among them within the walk can make the whole kernel a third slower.
 var<private> pt_shadow: bool;
-var<private> pt_through: vec3<f32>;
 
-// Where the last face of the shadow ray was: two triangles at one place, on both sides of their common edge or
-// a sheet modelled twice, are one face.
-var<private> pt_last: f32;
-
-// The faces the shadow ray has passed, and how many it may: 32 panes, more than folded doors have.
+// The faces the shadow ray has passed: triangle, copy, nothing, and the distance (as bits). After the walk the first
+// ones are the places: what is passed there in x, y and z.
+const FACES_HELD: u32 = 128u;
+var<private> pt_held: array<vec4<u32>, FACES_HELD>;
+// Their number, or SHUT once the ray has ended at an opaque one or has no room for more.
 var<private> pt_faces: u32;
+const SHUT: u32 = 0xffffffffu;
+
+// The places with a face that a shadow ray may pass: 32 panes, more than folded doors have.
 const VISIBILITY_HITS: u32 = 64u;
 
 // How near the light a shadow ray goes to its own model lets the ray through (glow.rs); 0 for any other ray.
 var<private> pt_shell: f32;
 
-// What triangle i of `copy` passes of a shadow ray along d that has `left` to go from there: 0 when it is
-// opaque, all of it for a fixture's housing (MAT_NO_SHADOW).
+// Is a triangle with these flags, met by a shadow ray with `left` to go, part of the lamp the ray goes to?
+fn own_lamp(flags: u32, left: f32) -> bool {
+    return HAS_LAMPS && (flags & MAT_LAMP) != 0u && left < pt_shell;
+}
+
+// Does triangle i end a shadow ray that has `left` to go from there?
+fn face_stops(i: u32, left: f32) -> bool {
+    let flags = tris[i].flags;
+    return (flags & (MAT_GLASS | MAT_NO_SHADOW)) == 0u && !own_lamp(flags, left);
+}
+
+// What triangle i of `copy`, which does not stop it, passes of a shadow ray along d that has `left` to go from there:
+// all of it for a fixture's housing (MAT_NO_SHADOW).
 fn face_passes(i: u32, copy: u32, d: vec3<f32>, left: f32) -> vec3<f32> {
     let flags = tris[i].flags;
-    if (HAS_LAMPS && (flags & MAT_LAMP) != 0u && left < pt_shell) {
+    if (own_lamp(flags, left)) {
         // What the shade lets through by itself is left to the paths that meet it.
         let m = materials[tri_material(i, copy)];
         return select(vec3<f32>(1.0), vec3<f32>(1.0) - m.albedo * m.transmission, (m.flags & MAT_TRANS) != 0u);
     }
     if ((flags & MAT_NO_SHADOW) != 0u) {
         return vec3<f32>(1.0);
-    }
-    if ((flags & MAT_GLASS) == 0u) {
-        return vec3<f32>(0.0);
     }
     let tri = standing_tri(i, copy);
     return glass_face(materials[tri.material], abs(dot(d, tri.n)));
@@ -110,7 +121,7 @@ fn face_passes(i: u32, copy: u32, d: vec3<f32>, left: f32) -> vec3<f32> {
 // The nearest triangle hit by o + t·d (unit d) with PT_EPS < t < t_max; t = -1 for a miss.
 // Ties by the lower triangle index. Barycentrics u, v of the hit. In a copy the ray is taken to the
 // geometry's space, its direction as long as the map makes it, so a distance is the same in both.
-// With `pt_shadow` the answer is `pt_through` instead.
+// With `pt_shadow` the answer is in `pt_held` and `pt_faces` instead.
 fn trace(o: vec3<f32>, d: vec3<f32>, t_max: f32) -> Hit {
     var h: Hit;
     h.t = -1.0;
@@ -180,17 +191,13 @@ fn trace(o: vec3<f32>, d: vec3<f32>, t_max: f32) -> Hit {
                 // best_t starts at t_max, so a hit at or past t_max is never taken (as trace_cpu).
                 if (t > PT_EPS && (t < best_t || (have_best && abs(t - best_t) <= 1.0e-5 && i < best_tri)) && !hit_clipped(o + d * t) && !cut_out(i, copy, hit.y, hit.z)) {
                     if (pt_shadow) {
-                        let passed = face_passes(i, copy, d, t_max - t);
-                        if (abs(t - pt_last) > 1.0e-5) {
-                            pt_through = pt_through * passed;
-                            pt_faces = pt_faces + 1u;
-                        }
-                        if (all(passed == vec3<f32>(0.0)) || pt_faces == VISIBILITY_HITS) {
-                            pt_through = vec3<f32>(0.0);
+                        if (pt_faces == FACES_HELD || face_stops(i, t_max - t)) {
+                            pt_faces = SHUT;
                             top = 0u;
                             break;
                         }
-                        pt_last = t;
+                        pt_held[pt_faces] = vec4<u32>(i, copy, 0u, bitcast<u32>(t));
+                        pt_faces = pt_faces + 1u;
                         continue;
                     }
                     best_t = t;
@@ -238,16 +245,55 @@ fn trace(o: vec3<f32>, d: vec3<f32>, t_max: f32) -> Hit {
     return h;
 }
 
-// What reaches o + t_max·d from o: 0 behind an opaque triangle, else what every face passed lets through
-// (`face_passes`), 1 when clear, and 0 after VISIBILITY_HITS faces.
+// What the faces in `pt_held` pass of the shadow ray o + t·d. Triangles at one place are one face: two at their common
+// edge, a sheet modelled twice, two bodies that touch. The darkest of them counts, for each colour. Every face is
+// compared with every place, so the answer does not hang on the order in which the walk found them.
+fn through_places(o: vec3<f32>, d: vec3<f32>, t_max: f32) -> vec3<f32> {
+    let far = max(max(abs(o.x), abs(o.y)), abs(o.z));
+    var places = 0u;
+    for (var k = 0u; k < pt_faces; k = k + 1u) {
+        let face = pt_held[k];
+        let t = bitcast<f32>(face.w);
+        // How far apart two distances to one place come out: some rounding steps of the numbers they are made of.
+        let near = 1.0e-5 + 1.0e-6 * (far + t);
+        let passed = face_passes(face.x, face.y, d, t_max - t);
+        var j = 0u;
+        while (j < places && abs(bitcast<f32>(pt_held[j].w) - t) > near) {
+            j = j + 1u;
+        }
+        // There are never more places than faces looked at, so no face is lost.
+        if (j == places) {
+            pt_held[j] = vec4<u32>(bitcast<vec3<u32>>(passed), face.w);
+            places = places + 1u;
+        } else {
+            let place = pt_held[j];
+            pt_held[j] = vec4<u32>(bitcast<vec3<u32>>(min(passed, bitcast<vec3<f32>>(place.xyz))), place.w);
+        }
+    }
+    if (places >= VISIBILITY_HITS) {
+        return vec3<f32>(0.0);
+    }
+    var through = vec3<f32>(1.0);
+    for (var k = 0u; k < places; k = k + 1u) {
+        through = through * bitcast<vec3<f32>>(pt_held[k].xyz);
+    }
+    return through;
+}
+
+// What reaches o + t_max·d from o: 0 behind an opaque triangle, else what every place passed lets through
+// (`through_places`), 1 when clear, and 0 after VISIBILITY_HITS places or FACES_HELD triangles.
 fn visibility(o: vec3<f32>, d: vec3<f32>, t_max: f32) -> vec3<f32> {
-    pt_through = vec3<f32>(1.0);
-    pt_last = -1.0;
     pt_faces = 0u;
     pt_shadow = true;
     _ = trace(o, d, t_max);
     pt_shadow = false;
-    return pt_through;
+    if (pt_faces == 0u) {
+        return vec3<f32>(1.0);
+    }
+    if (pt_faces == SHUT) {
+        return vec3<f32>(0.0);
+    }
+    return through_places(o, d, t_max);
 }
 
 @compute @workgroup_size(64)
