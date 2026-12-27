@@ -276,17 +276,17 @@ fn a_rafter_behind_a_sloped_ceiling_breaks_no_line_of_the_room() {
 }
 
 #[test]
-fn a_rafter_on_the_underside_of_the_roof_does_not_show_over_a_low_wall() {
+fn the_rafters_of_an_attic_show_over_the_flat_ceiling_under_it() {
     let mut m = under_a_gable();
-    // A flat ceiling higher than the walls: the board of its sloped edges stops short of the wall, under the bare roof.
-    (m.rooms[0].flat_ceiling, m.rooms[0].ceiling_height) = (true, Some(3.6));
+    m.rooms[0].flat_ceiling = true;
     let cut = |framing| ArchView { look: [0.0, 1.0], cut: Some([[-3.0, 4.2], [13.0, 4.2]]), ..section(framing, 0.0) };
-    let low = |g: ViewGeometry| {
-        let there = |l: &&cadcraft_doc::arch::ViewLine| l.a[0].min(l.b[0]) > 0.2 && l.a[0].max(l.b[0]) < 9.8 && l.a[1].max(l.b[1]) < 3.4;
+    // Nothing covers the underside of the roof there: each rafter over there is two long lines on it.
+    let upright = |g: ViewGeometry| {
+        let there = |l: &&cadcraft_doc::arch::ViewLine| l.a[0].min(l.b[0]) > 0.2 && l.a[0].max(l.b[0]) < 9.8 && (l.a[1] - l.b[1]).abs() > 1.0;
         g.lines.iter().filter(|l| l.kind == ArchKind::Roof).filter(there).count()
     };
-    let (plain, framed) = (low(made(&mut m, cut(false))), low(made(&mut m, cut(true))));
-    assert_eq!(framed, plain);
+    let (plain, framed) = (upright(made(&mut m, cut(false))), upright(made(&mut m, cut(true))));
+    assert!(plain == 0 && framed > 20, "{plain} {framed}");
 }
 
 #[test]

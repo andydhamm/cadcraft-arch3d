@@ -133,11 +133,6 @@ impl Tri {
         Some(Tri { p, lo, hi, wmin, area2, margin: EPS_DEPTH + EPS_SHEET * slope })
     }
 
-    /// Whether its outside is on this side: the sheet's `[u, v, depth]` turns the other way round than the model.
-    fn faces_the_viewer(&self) -> bool {
-        self.area2 > 0.0
-    }
-
     /// The part `[lo, hi]` of the sheet segment `e0 → e1` the triangle covers (closed, within [`EPS_SHEET`]).
     fn covered(&self, e0: [f64; 3], e1: [f64; 3]) -> Option<(f64, f64)> {
         let s = self.area2.signum();
@@ -354,18 +349,11 @@ pub fn visible_lines(scene: &Scene3d, view: &OrthoView) -> Vec<Line2> {
 pub(crate) struct Before<'a> {
     pub caps: Vec<Cap>,
     pub solids: &'a [Mesh],
-    /// Whether the faces of `solids` one looks at also hide a line that lies in them, such as the edge of a rafter
-    /// along the underside of its roof.
-    pub flush: bool,
 }
 
 impl<'a> Before<'a> {
     pub(crate) const fn new(caps: Vec<Cap>, solids: &'a [Mesh]) -> Self {
-        Before { caps, solids, flush: false }
-    }
-
-    pub(crate) fn flush(self) -> Self {
-        Before { flush: true, ..self }
+        Before { caps, solids }
     }
 }
 
@@ -384,8 +372,7 @@ pub(crate) fn visible_lines_beyond(scene: &Scene3d, view: &OrthoView, keep: Opti
                 None => vec![c],
                 Some(pl) => clip_triangle(c, pl),
             };
-            let covers = |t: Tri| if before.flush && !lines && t.faces_the_viewer() { Tri { margin: -t.margin, ..t } } else { t };
-            tris.extend(pieces.into_iter().filter_map(|p| Tri::new(p.map(|q| view.project(q)))).map(covers));
+            tris.extend(pieces.into_iter().filter_map(|p| Tri::new(p.map(|q| view.project(q)))));
         }
         if !lines {
             continue;
