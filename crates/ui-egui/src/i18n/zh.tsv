@@ -1923,6 +1923,14 @@ menu	View	视图
 	Header side	过梁位置
 	King studs	通高立柱
 	Trimmers	托柱
+	Framing Plan	构架平面图
+	Wall Framing Drawings	墙体构架图
+	Edit View	编辑视图
+	View name	视图名称
+	View scale	视图比例
+	View dimensions	视图尺寸
+	View framing	视图构架
+	Pick a wall to draw its frame, or press Enter for all walls	选取一面墙绘制其构架，或按 Enter 绘制所有墙体
 	Cast Concrete Wall	现浇混凝土墙
 	Window Frame	窗框
 	Canopy	雨篷

@@ -1,8 +1,9 @@
-//! The Properties rows of the framing of a wall and round an opening, in a house that has a frame.
+//! The Properties rows of the framing of a wall and round an opening, in a house that has a frame, and of the views
+//! that can show it.
 //!
 //! A row without a value of its own shows the house's, or stays empty where that depends on the size of the opening.
 
-use cadcraft_doc::arch::{ArchModel, CornerLayout, HeaderSide, JunctionLayout, Opening, Wall};
+use cadcraft_doc::arch::{ArchModel, ArchView, CornerLayout, HeaderSide, JunctionLayout, Opening, ViewKind, Wall};
 use serde_json::json;
 
 use super::arch_fields::{
@@ -50,11 +51,25 @@ pub(super) fn opening_rows(model: &ArchModel, o: &Opening) -> Vec<ArchField> {
     )
 }
 
+/// An elevation, a section or the drawing of a wall's frame.
+pub(super) fn view_rows(v: &ArchView) -> Vec<ArchField> {
+    let mut list = vec![
+        ("name", "View name", json!(v.name), Text),
+        ("scale", "View scale", json!(v.scale), Number),
+        ("dimensions", "View dimensions", json!(v.dimensions), Bool),
+    ];
+    // The view of a room shows its finish, the drawing of a wall's frame that frame.
+    if v.kind != ViewKind::Interior && v.framed_wall().is_none() {
+        list.push(("framing", "View framing", json!(v.framing), Bool));
+    }
+    rows("view.edit", list)
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::arch_fields::{describe, edit_call};
     use crate::{CadApp, Services};
-    use cadcraft_doc::arch::{ArchId, HeaderKind, arch_handle, opening_handle};
+    use cadcraft_doc::arch::{ArchId, HeaderKind, arch_handle, opening_handle, view_handle};
     use cadcraft_engine::Session;
     use serde_json::json;
 
@@ -96,5 +111,22 @@ mod tests {
         let (cmd, params) = edit_call(&object, "framing:studSize", json!("")).unwrap();
         app.run(cmd, params).unwrap();
         assert!(own(&app).0.stud.is_none());
+    }
+
+    #[test]
+    fn a_view_shows_its_frame_with_a_switch_that_the_drawing_of_a_wall_does_not_need() {
+        let mut app = CadApp::new(Session::default(), Services::default());
+        app.run("wall", json!({ "points": [[0, 0], [8, 0], [8, 6], [0, 6]], "closed": true, "exterior": true })).unwrap();
+        app.run("framing", json!({ "enabled": true })).unwrap();
+        app.run("section", json!({ "from": [4, 8], "to": [4, -2] })).unwrap();
+        app.run("elevation", json!({ "wall": "w0", "framing": true })).unwrap();
+        let view = |app: &CadApp, n| describe(&app.session.doc().unwrap().arch, view_handle(ArchId(n))).unwrap();
+        let (cmd, params) = edit_call(&view(&app, 0), "framing", json!(true)).unwrap();
+        app.run(cmd, params).unwrap();
+        assert!(app.session.doc().unwrap().arch.views[0].framing);
+        let (cmd, params) = edit_call(&view(&app, 1), "scale", json!(100.0)).unwrap();
+        app.run(cmd, params).unwrap();
+        assert_eq!(app.session.doc().unwrap().arch.views[1].scale, 100.0);
+        assert!(view(&app, 1).fields.iter().all(|f| f.key != "framing"));
     }
 }

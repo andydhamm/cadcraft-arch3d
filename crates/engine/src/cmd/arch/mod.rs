@@ -44,6 +44,7 @@ pub mod foundation;
 pub mod frame;
 mod frame_parts;
 pub mod framing;
+mod framing_views;
 pub mod furnish;
 pub(crate) mod hardware_param;
 pub mod illuminance;
@@ -219,6 +220,7 @@ pub fn specs() -> Vec<CommandSpec> {
     v.extend(foundation::specs());
     v.extend(soffit::specs());
     v.extend(framing::specs());
+    v.extend(framing_views::specs());
     v.extend(countertop::specs());
     v.extend(backsplash::specs());
     v.extend(planview::specs());
