@@ -102,9 +102,9 @@ fn face_stops(i: u32, left: f32) -> bool {
     return (flags & (MAT_GLASS | MAT_NO_SHADOW)) == 0u && !own_lamp(flags, left);
 }
 
-// What triangle i of `copy`, which does not stop it, passes of a shadow ray along d that has `left` to go from there:
-// all of it for a fixture's housing (MAT_NO_SHADOW).
-fn face_passes(i: u32, copy: u32, d: vec3<f32>, left: f32) -> vec3<f32> {
+// What triangle i of `copy`, which does not stop it, passes of a shadow ray that meets it at cosine c and has `left` to
+// go from there: all of it for a fixture's housing (MAT_NO_SHADOW).
+fn face_passes(i: u32, copy: u32, c: f32, left: f32) -> vec3<f32> {
     let flags = tris[i].flags;
     if (own_lamp(flags, left)) {
         // What the shade lets through by itself is left to the paths that meet it.
@@ -114,8 +114,7 @@ fn face_passes(i: u32, copy: u32, d: vec3<f32>, left: f32) -> vec3<f32> {
     if ((flags & MAT_NO_SHADOW) != 0u) {
         return vec3<f32>(1.0);
     }
-    let tri = standing_tri(i, copy);
-    return glass_face(materials[tri.material], abs(dot(d, tri.n)));
+    return glass_face(materials[tri_material(i, copy)], c);
 }
 
 // The nearest triangle hit by o + t·d (unit d) with PT_EPS < t < t_max; t = -1 for a miss.
@@ -247,16 +246,21 @@ fn trace(o: vec3<f32>, d: vec3<f32>, t_max: f32) -> Hit {
 
 // What the faces in `pt_held` pass of the shadow ray o + t·d. Triangles at one place are one face: two at their common
 // edge, a sheet modelled twice, two bodies that touch. The darkest of them counts, for each colour. Every face is
-// compared with every place, so the answer does not hang on the order in which the walk found them.
+// compared with every place, so it does not matter what the walk finds between two faces at one place. The order can
+// matter only for a row of faces each nearer to the next than `near` though its ends are not: it may count as one place
+// or as more.
 fn through_places(o: vec3<f32>, d: vec3<f32>, t_max: f32) -> vec3<f32> {
     let far = max(max(abs(o.x), abs(o.y)), abs(o.z));
     var places = 0u;
     for (var k = 0u; k < pt_faces; k = k + 1u) {
         let face = pt_held[k];
         let t = bitcast<f32>(face.w);
-        // How far apart two distances to one place come out: some rounding steps of the numbers they are made of.
-        let near = 1.0e-5 + 1.0e-6 * (far + t);
-        let passed = face_passes(face.x, face.y, d, t_max - t);
+        let c = abs(dot(d, copy_normal(face.y, tris[face.x].n)));
+        // How far apart two distances to one place come out: some rounding steps of the numbers they are made of, and
+        // the more the flatter the ray meets the face. Measured across the faces it is the same at any slant, so the two
+        // sides of a pane stay two.
+        let near = (1.0e-5 + 1.0e-6 * (far + t)) / max(c, 0.02);
+        let passed = face_passes(face.x, face.y, c, t_max - t);
         var j = 0u;
         while (j < places && abs(bitcast<f32>(pt_held[j].w) - t) > near) {
             j = j + 1u;

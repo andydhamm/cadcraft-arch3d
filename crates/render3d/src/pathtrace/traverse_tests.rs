@@ -392,6 +392,37 @@ mod traverse_tests {
         }
     }
 
+    /// The distance to a face is the less exact the flatter the ray meets it: 75 to 87 degrees off the axis of a plate with
+    /// every face twice, and of two that touch, the faces at one place count once as well.
+    #[test]
+    fn faces_at_one_place_count_once_for_a_ray_that_meets_them_at_a_slant() {
+        let Some(gpu) = crate::gputest::shared_compute() else {
+            eprintln!("SKIP: no compute device");
+            return;
+        };
+        // The axis of the plates and two directions in their plane.
+        let (axis, side, up) = ([0.36f32, 0.48, 0.8], [0.8f32, -0.6, 0.0], [0.48f32, 0.64, -0.6]);
+        let mut rng = Rng(15);
+        for centre in [[0.3f32, 0.2, 1.1], [40.0, 25.0, 8.0]] {
+            for (count, twice) in [(1u32, false), (1, true), (2, false), (2, true)] {
+                for away in [3.0f32, 40.0, 120.0] {
+                    let middle = |k: f32| [0, 1, 2].map(|i| centre[i] + axis[i] * 0.02 * k);
+                    let plates = (0..count).map(|k| plate("glass", middle(k as f32), axis, [3.0, 0.02, 0.11 * k as f32], 24, twice)).collect();
+                    let mut rays = rays_through(&mut rng, 512, middle(0.5 * (count - 1) as f32), axis, 2.0, 0.0);
+                    for ray in &mut rays {
+                        let (cos, (s, c)) = (rng.between(0.05, 0.26), rng.between(0.0, std::f32::consts::TAU).sin_cos());
+                        let flat = (1.0 - cos * cos).sqrt();
+                        ray.normal = [0, 1, 2].map(|k| axis[k] * cos + (side[k] * c + up[k] * s) * flat);
+                        ray.point = [0, 1, 2].map(|k| ray.point[k] - ray.normal[k] * away);
+                        ray._a = away + 5.0;
+                    }
+                    let (wrong, first) = wrong_rays(&gpu, plates, &rays);
+                    assert_eq!(wrong, 0, "{count} plates, twice {twice}, from {away} m at {centre:?}: {first}");
+                }
+            }
+        }
+    }
+
     /// Of faces at one place the darkest counts: a part that throws no shadow does not take away that of the glass it
     /// lies on, and two colours give the same light whichever comes first.
     #[test]
