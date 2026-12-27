@@ -92,7 +92,7 @@ cargo run -q -p cadcraft-cli -- run --metric \
   --cmd 'door {"wall":"w0","offset":3.0,"width":0.9,"height":2.1,"style":"hinged"}' \
   --cmd 'window {"wall":"w2","offset":4.0,"width":1.2,"height":1.2,"sill":0.9,"style":"slider"}' \
   --cmd 'roomdetect {}' \
-  --cmd 'roofauto {"pitchRise":6,"pitchRun":12,"overhang":0.5,"walls":[{"wall":"w0","directive":"gable"},{"wall":"w2","directive":"gable"}]}' \
+  --cmd 'roofauto {"pitch":6,"overhang":0.5,"walls":[{"wall":"w0","roof":"gable"},{"wall":"w2","roof":"gable"}]}' \
   --cmd 'arch.inspect {"walls":true,"openings":true,"rooms":true}' \
   --save house.dxf
 ```
@@ -104,9 +104,9 @@ cargo run -q -p cadcraft-cli -- run --metric \
 
 ```sh
 cargo run -q -p cadcraft-cli -- run --metric \
-  --cmd 'sun {"lat":51.05,"date":"2026-12-21","time":"solar-noon"}' \
-  --cmd 'sun {"lat":51.05,"date":"2026-06-21","time":"solar-noon"}' \
-  --cmd 'sun {"lat":51.05,"date":"2026-06-21","time":"06:00"}'
+  --cmd 'sun {"latitude":51.05,"date":"2026-12-21","time":"solar-noon"}' \
+  --cmd 'sun {"latitude":51.05,"date":"2026-06-21","time":"solar-noon"}' \
+  --cmd 'sun {"latitude":51.05,"date":"2026-06-21","time":"06:00"}'
 ```
 
 ## Saved cameras
@@ -122,12 +122,12 @@ target and a field of view; an `orbit` camera circles a target at an azimuth, an
 ```sh
 cargo run -q -p cadcraft-cli -- run --metric \
   --cmd 'wall {"points":[[0,0],[10,0],[10,8],[0,8],[0,0]],"thickness":0.2,"height":2.4,"exterior":true}' \
-  --cmd 'camera {"save":"front","kind":"full","eye":[3,-8,1.6],"target":[3,0,1.05],"fov":60}' \
-  --cmd 'camera {"save":"overview","kind":"orbit","azimuth":35,"elevation":30,"distance":25,"target":[5,4,1.2]}' \
-  --cmd 'camera {"list":true}' \
-  --cmd 'camera {"use":"front"}' \
-  --cmd 'camera {"delete":"overview"}' \
-  --cmd 'camera {"list":true}' \
+  --cmd 'camera {"name":"front","kind":"full","eye":[3,-8,1.6],"target":[3,0,1.05],"fov":60}' \
+  --cmd 'camera {"name":"overview","kind":"orbit","azimuth":35,"elevation":30,"distance":25,"target":[5,4,1.2]}' \
+  --cmd 'camera.list {}' \
+  --cmd 'camera.use {"name":"front"}' \
+  --cmd 'camera.delete {"name":"overview"}' \
+  --cmd 'camera.list {}' \
   --save cameras.dxf
 ```
 
@@ -187,7 +187,7 @@ cargo run -q -p cadcraft-cli -- run --metric \
   --cmd 'roomdetect {}' \
   --cmd 'dimauto {}' \
   --cmd 'arch.inspect {"autoDims": true}' \
-  --cmd 'room.label {"room": "r1", "area": "standard"}'
+  --cmd 'room.label {"id": "r1", "labelArea": "standard"}'
 ```
 
 ## Walkthrough
@@ -239,7 +239,7 @@ cargo run -q -p cadcraft-cli -- run --metric \
   --cmd 'door {"wall":"w0","offset":3.0,"width":0.9,"height":2.1,"style":"hinged"}' \
   --cmd 'window {"wall":"w2","offset":4.0,"width":1.2,"height":1.2,"sill":0.9,"style":"slider"}' \
   --cmd 'roomdetect {}' \
-  --cmd 'roofauto {"pitchRise":6,"pitchRun":12,"overhang":0.5,"walls":[{"wall":"w0","directive":"gable"},{"wall":"w2","directive":"gable"}]}' \
+  --cmd 'roofauto {"pitch":6,"overhang":0.5,"walls":[{"wall":"w0","roof":"gable"},{"wall":"w2","roof":"gable"}]}' \
   --save house.dxf
 cargo run -q -p cadcraft-cli -- render house.dxf overview.png --size 640x400 \
   --camera 'orbit,azimuth=35,elevation=30,distance=25' --style shaded-edges --adapter fallback
@@ -257,21 +257,21 @@ views, not copies: move a window and its views follow. `elevation {"side":"south
 (also `east`, `north`, `west`); `elevations` makes the outside elevations the drawing does not have yet, all in
 one step and lined up below the plan; `section` cuts along the line `from`–`to` and looks the way `look` points.
 Views are numbered `v0`, `v1`, … in the order they are made. `arch.inspect {"views":true}` lists every view
-with its geometry and its overall width and height dimensions, and `view.delete {"view":"v4"}` removes one.
+with its geometry and its overall width and height dimensions, and `view.delete {"id":"v4"}` removes one.
 
 ```sh
 cargo run -q -p cadcraft-cli -- run --metric \
   --cmd 'wall {"points":[[0,0],[10,0],[10,8],[0,8],[0,0]],"thickness":0.2,"height":2.4,"exterior":true}' \
   --cmd 'door {"wall":"w0","offset":3.0,"width":0.9,"height":2.1,"style":"hinged"}' \
   --cmd 'roomdetect {}' \
-  --cmd 'roofauto {"pitchRise":6,"pitchRun":12,"overhang":0.5,"walls":[{"wall":"w0","directive":"gable"},{"wall":"w2","directive":"gable"}]}' \
-  --cmd 'elevation {"side":"south","insert":[0,-20]}' \
-  --cmd 'elevation {"side":"east","insert":[16,-20]}' \
-  --cmd 'elevation {"side":"north","insert":[0,-32]}' \
-  --cmd 'elevation {"side":"west","insert":[16,-32]}' \
-  --cmd 'section {"from":[-1,4],"to":[11,4],"look":[0,1],"insert":[0,-40]}' \
+  --cmd 'roofauto {"pitch":6,"overhang":0.5,"walls":[{"wall":"w0","roof":"gable"},{"wall":"w2","roof":"gable"}]}' \
+  --cmd 'elevation {"side":"south","at":[0,-20]}' \
+  --cmd 'elevation {"side":"east","at":[16,-20]}' \
+  --cmd 'elevation {"side":"north","at":[0,-32]}' \
+  --cmd 'elevation {"side":"west","at":[16,-32]}' \
+  --cmd 'section {"from":[-1,4],"to":[11,4],"look":[0,1],"at":[0,-40]}' \
   --cmd 'arch.inspect {"views":true}' \
-  --cmd 'view.delete {"view":"v4"}' \
+  --cmd 'view.delete {"id":"v4"}' \
   --cmd 'arch.inspect {"views":true}' \
   --save views.dxf
 ```
@@ -288,11 +288,11 @@ cargo run -q -p cadcraft-cli -- run --metric \
   --cmd 'wall {"points":[[0,0],[10,0],[10,8],[0,8],[0,0]],"thickness":0.2,"height":2.4,"exterior":true}' \
   --cmd 'door {"wall":"w0","offset":3.0,"width":0.9,"height":2.1,"style":"hinged"}' \
   --cmd 'roomdetect {}' \
-  --cmd 'roofauto {"pitchRise":6,"pitchRun":12,"overhang":0.5,"walls":[{"wall":"w0","directive":"gable"},{"wall":"w2","directive":"gable"}]}' \
-  --cmd 'elevation {"side":"south","insert":[0,-20]}' \
-  --cmd 'elevation {"side":"east","insert":[16,-20]}' \
-  --cmd 'elevation {"side":"north","insert":[0,-32]}' \
-  --cmd 'elevation {"side":"west","insert":[16,-32]}' \
+  --cmd 'roofauto {"pitch":6,"overhang":0.5,"walls":[{"wall":"w0","roof":"gable"},{"wall":"w2","roof":"gable"}]}' \
+  --cmd 'elevation {"side":"south","at":[0,-20]}' \
+  --cmd 'elevation {"side":"east","at":[16,-20]}' \
+  --cmd 'elevation {"side":"north","at":[0,-32]}' \
+  --cmd 'elevation {"side":"west","at":[16,-32]}' \
   --cmd 'viewsheet {"name":"Elevations","views":["v0","v1","v2","v3"],"paper":"ARCH D"}' \
   --cmd 'exportpdf {"layout":"Elevations","path":"elevations.pdf"}' \
   --save sheet.dxf
@@ -333,8 +333,8 @@ interactively.
 ## Sunken and raised rooms
 
 A room's floor can be off its level's floor. Set **Floor height** in Properties, or `floor` on the `room` command, in
-metres above the level's floor: `room {"id": "r0", "floor": -0.4}` makes a sunken living room and
-`room {"id": "r0", "floor": 0.2}` a raised one. `"floor": null` puts it back.
+metres above the level's floor: `room.edit {"id": "r0", "floorHeight": -0.4}` makes a sunken living room and
+`room.edit {"id": "r0", "floorHeight": 0.2}` a raised one. `"floor": null` puts it back.
 
 - The floor is built at that height with its finish. The walls round a sunken room reach down to it, a raised floor is
   solid down to the level's structure, and where two rooms meet at a room divider the step has a face.
@@ -373,15 +373,15 @@ later; both take the same settings, and the Properties of a selected roof show t
 ```sh
 cargo run -q -p cadcraft-cli -- run --metric \
   --cmd 'wall {"points":[[0,0],[12,0],[12,8],[0,8]],"closed":true,"exterior":true}' \
-  --cmd 'roofauto {"style":"flat","parapet":0.4}' \
-  --cmd 'roof.edit {"id":"r0","style":"gable","pitchRise":9,"overhang":0.4,"rafterTails":0.6,"gableTrim":"truss"}' \
+  --cmd 'roofauto {"style":"flat","parapetHeight":0.4}' \
+  --cmd 'roof.edit {"id":"r0","style":"gable","pitch":9,"overhang":0.4,"rafterTailSpacing":0.6,"gableTrim":"truss"}' \
   --cmd 'dormer {"at":[4,0.8],"kind":"gable"}' \
   --cmd 'dormer {"at":[8,0.8],"kind":"shed","width":2.4}' \
   --cmd 'skylight {"at":[6,2]}' \
   --cmd 'arch.inspect {"roofs":true,"dormers":true}'
 ```
 
-- **One wall:** `wall.roof {"wall":"w1","roof":"halfHip"}` says what the roof does over one wall (`hip`, `gable`,
+- **One wall:** `wall.roof {"id":"w1","roof":"halfHip"}` says what the roof does over one wall (`hip`, `gable`,
   `shed`, `dutchGable`, `halfHip`, or `auto` for what the style says), and `pitch`, `overhang` and
   `eaveHeight` (above the level's floor) give that wall its own; `null` clears one. The slopes still meet exactly:
   hips and valleys move to where they cross. An own overhang or eave height needs a hip, gable, shed or flat roof.
@@ -426,7 +426,7 @@ cargo run -q -p cadcraft-cli -- run --metric \
   the plain casing, on the `sides` you choose, with a `head` board, its `headOverhang` and `cap`, a window's `sill` and
   `apron`, and a door's `plinth` blocks. On an arched top the board bends round it and `keystone` sets a block at the
   crown.
-- **Arched cased openings:** `casedopening {"wall":"w0","offset":2,"top":"ellipse","topRise":0.4}`; `top` is `round`, `segment`,
+- **Arched cased openings:** `casedopening {"wall":"w0","offset":2,"topShape":"ellipse","topRise":0.4}`; `top` is `round`, `segment`,
   `ellipse` or `tudor`, for windows too.
 - **Wainscot** (`room.wainscot`: `flat`, `raised`, `boardAndBatten`, `shiplap`): `height`, `panel` (the width a panel
   comes near, or a shiplap board's height), `rail`, `thickness`, `cap`. It goes round the room between the openings and
@@ -450,7 +450,7 @@ Ceilings are built from the room's rough underlying level, then optionally trimm
 `flatCeiling` to let a room follow the roof underside instead of a flat plane, and set `ceilingStack` to a named
 stack such as `drywall` or `suspended` to model the finished underside. The stack is top-to-bottom, and the
 finished ceiling is the rough ceiling minus the total stack thickness. Trays recess the ceiling inside a room,
-soffits create a boxed underside under cabinets or a drawn outline, and `foundation {"type":"stem"}` adds
+soffits create a boxed underside under cabinets or a drawn outline, and `foundation {"kind":"stem"}` adds
 concrete stem walls and footings beneath the level's exterior walls when no lower level exists.
 
 The phase-16 showcase in `docs/arch3d/showcase/phase-16-demo.json` builds a small house with a vaulted living
@@ -464,12 +464,12 @@ with stem foundations. The same commands can be replayed directly with the CLI a
   {"cmd": "wall", "params": {"points": [[0, 0], [12, 0], [12, 4], [12, 9], [0, 9], [0, 4], [0, 0]], "thickness": 0.2, "height": 2.4, "exterior": true}},
   {"cmd": "wall", "params": {"points": [[0, 4], [12, 4]], "thickness": 0.1, "height": 2.4, "type": "interior"}},
   {"cmd": "roomdetect", "params": {}},
-  {"cmd": "room", "params": {"points": [[0.1, 0.1], [7.95, 0.1], [7.95, 3.95], [0.1, 3.95], [0.1, 0.1]], "name": "living", "type": "living", "flatCeiling": false}},
-  {"cmd": "room", "params": {"points": [[8.05, 0.1], [11.9, 0.1], [11.9, 3.95], [8.05, 3.95], [8.05, 0.1]], "name": "utility", "type": "utility", "ceilingStack": "suspended"}},
+  {"cmd": "room", "params": {"polygon": [[0.1, 0.1], [7.95, 0.1], [7.95, 3.95], [0.1, 3.95], [0.1, 0.1]], "name": "living", "type": "living", "flatCeiling": false}},
+  {"cmd": "room", "params": {"polygon": [[8.05, 0.1], [11.9, 0.1], [11.9, 3.95], [8.05, 3.95], [8.05, 0.1]], "name": "utility", "type": "utility", "ceilingStack": "suspended"}},
   {"cmd": "tray", "params": {"polygon": [[0.1, 4.05], [5.95, 4.05], [5.95, 8.9], [0.1, 8.9], [0.1, 4.05]], "inset": 0.6, "depth": 0.3}},
   {"cmd": "soffit", "params": {"over": ["cb0", "cb1", "cb2", "cb3"]}},
-  {"cmd": "foundation", "params": {"type": "stem"}},
-  {"cmd": "camera", "params": {"save": "SouthWest", "kind": "full", "eye": [-2, -2, 5], "target": [4, 2, 1.8], "fov": 60}} 
+  {"cmd": "foundation", "params": {"kind": "stem"}},
+  {"cmd": "camera", "params": {"name": "SouthWest", "kind": "full", "eye": [-2, -2, 5], "target": [4, 2, 1.8], "fov": 60}} 
 ]
 ```
 
@@ -505,7 +505,7 @@ A `.hdr` file does not say how bright its values are. Where the middle of the sk
 taken as a clear day's (2760 cd/m²); a sky of 50 or more is read as cd/m², and so is a chart of a few flat colours. The
 reply's `sky` says which (`relative`, `calibrated`, `chart`, or `given` with `brightness`) and how bright the middle of the sky is. `"brightness"` sets
 that in cd/m² for any file, and `intensity` multiplies it. A dusk picture needs all of it said, since the camera would
-otherwise expose it like a day: `backdrop {"kind": "hdri", "file": "dusk.hdr", "brightness": 60}` with a low, weak sun and
+otherwise expose it like a day: `backdrop {"kind": "hdri", "path": "dusk.hdr", "skyLuminance": 60}` with a low, weak sun and
 a dusk's exposure, `render {..., "sun": {"azimuth": 250, "elevation": 2, "intensity": 300}, "exposure": {"ev100": 9}}`. `lightset` stores named
 lighting groups so a camera can say `"lightSet": "Evening"` while the same drawing keeps `"Day"` as its all-off
 reference; a render can also take a temporary `lightSet` without changing the model. For interior scenes, the
@@ -534,9 +534,9 @@ cargo run -q -p cadcraft-cli -- run --metric \
   --cmd 'sunangle {"name": "noon", "date": "2026-06-21", "time": "solar-noon"}' \
   --cmd 'backdrop {"kind": "sky"}' \
   --cmd 'look {"exposure": {"ev100": 4}, "sun": {"angle": "dusk"}, "lightSet": "Evening"}' \
-  --cmd 'camera {"save": "dusk", "kind": "full", "eye": [5, -18, 1.7], "target": [5, 6, 1.35], "fov": 58}' \
-  --cmd 'camera {"save": "noon-hdri", "kind": "full", "eye": [5, -18, 2.2], "target": [5, 8, 1.5], "fov": 55, "technique": "path", "sun": {"angle": "noon"}}' \
-  --cmd 'camera {"save": "overview", "kind": "overview", "level": 0, "lowerLevels": false, "cutaway": true}'
+  --cmd 'camera {"name": "dusk", "kind": "full", "eye": [5, -18, 1.7], "target": [5, 6, 1.35], "fov": 58}' \
+  --cmd 'camera {"name": "noon-hdri", "kind": "full", "eye": [5, -18, 2.2], "target": [5, 8, 1.5], "fov": 55, "technique": "path", "sun": {"angle": "noon"}}' \
+  --cmd 'camera {"name": "overview", "kind": "overview", "level": 0, "lowerLevels": false, "cutaway": true}'
 ```
 
 The 3D pane uses the same look: the active camera's own, else the drawing's. Its controls are Cutaway, Clip box,
@@ -562,13 +562,13 @@ cargo run -q -p cadcraft-cli -- run --metric \
   --cmd 'lightfixture {"room":"r0","rows":2,"cols":2}' \
   --cmd 'lightfixture.types {}' \
   --cmd 'lightfixture.edit {"id":"lf3","height":2.3}' \
-  --cmd 'illuminance {"point":[1,1,0]}' \
+  --cmd 'illuminance {"at":[1,1,0]}' \
   --save house.dxf
 cargo run -q -p cadcraft-cli -- render house.dxf night.png --night --final
 ```
 
 The 4 × 4 m room has a 2.4 m ceiling and four default pot lights at (1,1), (1,3), (3,1) and (3,3), so the
-reply to `illuminance {"point":[1,1,0]}` is about 165 lx for direct light from the nearest fixture. This is the
+reply to `illuminance {"at":[1,1,0]}` is about 165 lx for direct light from the nearest fixture. This is the
 same control value as the interactive light test and is valid for a 60° cone with 800 lm at 3000 K.
 
 The `render` command can also be used as a JSON command from the engine or as a file render from the CLI. For a
@@ -576,8 +576,8 @@ night scene the renderer uses the site and the current camera; `sunstudy` requir
 per hour from the current camera.
 
 ```text
-render {"out":"night.png","size":[1200,900],"camera":{"kind":"orbit","target":[2,2,1.2],"azimuth":215,"elevation":26,"distance":10,"fov":60},"sun":false,"final":true}
-sunstudy {"date":"2026-06-21","from":"08:00","to":"18:00","step":"1h","out":"study/house"}
+render {"path":"night.png","size":[1200,900],"camera":{"kind":"orbit","target":[2,2,1.2],"azimuth":215,"elevation":26,"distance":10,"fov":60},"sun":false,"final":true}
+sunstudy {"date":"2026-06-21","from":"08:00","to":"18:00","step":"1h","path":"study/house"}
 ```
 
 The interactive pane exposes the same workflow as the headless renderer: the pane button, `render --final`, and
@@ -614,8 +614,8 @@ and you get its picture, with a warning that the style is not used.
 `duotone` prints in deep blue on warm paper unless you name the dark ink and the paper yourself:
 
 ```text
-render {"out":"front.png","camera":"front","size":[1600,900],"style":"watercolor"}
-render {"out":"poster.png","camera":"front","size":[1600,900],"style":"duotone","inks":["#5a1f2b","#fbf3e4"]}
+render {"path":"front.png","camera":"front","size":[1600,900],"style":"watercolor"}
+render {"path":"poster.png","camera":"front","size":[1600,900],"style":"duotone","inks":["#5a1f2b","#fbf3e4"]}
 ```
 
 ## Path-traced Finalize
@@ -671,7 +671,7 @@ attach one with `lightfixture.edit {"id":"lf0","ies":"file.ies"}`.
 
 ### Path-traced illuminance
 
-`illuminance {"point":[x,y,z],"method":"path"}` returns the path-traced illuminance in lux at a point, computed
+`illuminance {"at":[x,y,z],"method":"path"}` returns the path-traced illuminance in lux at a point, computed
 with the same units and physics as the direct method but including bounced light. The direct method
 (`"method":"direct"`, the default) uses shadow rays only.
 
@@ -694,7 +694,7 @@ shown in a `text` block for reference and are not executed by the engine tests.
 ```text
 render house.dxf path.png --final path --spp 1024 --bounces 8 --seed 42 --no-denoise --rt
 render house.dxf raster.png --final raster --spp 256 --bounces 4
-illuminance {"point":[2,2,0],"method":"path"}
+illuminance {"at":[2,2,0],"method":"path"}
 ```
 
 ```sh
@@ -703,7 +703,7 @@ cargo run -q -p cadcraft-cli -- run --metric \
   --cmd 'roomdetect {}' \
   --cmd 'lightfixture {"room":"r0","rows":2,"cols":1}' \
   --cmd 'lightfixture {"room":"r0","rows":1,"cols":1,"type":"LED panel 600"}' \
-  --cmd 'illuminance {"point":[2,2,0]}' \
+  --cmd 'illuminance {"at":[2,2,0]}' \
   --save path-demo.dxf
 ```
 
@@ -749,7 +749,7 @@ cargo run -q -p cadcraft-cli -- run --metric \
   --cmd 'door {"wall":"w0","offset":3.0,"width":0.9,"height":2.1,"style":"hinged"}' \
   --cmd 'window {"wall":"w2","offset":4.0,"width":1.2,"height":1.2,"sill":0.9,"style":"slider"}' \
   --cmd 'roomdetect {}' \
-  --cmd 'roofauto {"pitchRise":6,"pitchRun":12,"overhang":0.5,"walls":[{"wall":"w0","directive":"gable"},{"wall":"w2","directive":"gable"}]}' \
+  --cmd 'roofauto {"pitch":6,"overhang":0.5,"walls":[{"wall":"w0","roof":"gable"},{"wall":"w2","roof":"gable"}]}' \
   --cmd 'export {"path":"house.ifc"}' \
   --cmd 'export {"path":"house.obj"}' \
   --cmd 'export {"path":"house.glb"}' \
@@ -773,7 +773,7 @@ cargo run -q -p cadcraft-cli -- run --metric \
   --cmd 'door {"wall":"w0","offset":3.0,"width":0.9,"height":2.1,"style":"hinged"}' \
   --cmd 'window {"wall":"w2","offset":4.0,"width":1.2,"height":1.2,"sill":0.9,"style":"slider"}' \
   --cmd 'roomdetect {}' \
-  --cmd 'roofauto {"pitchRise":6,"pitchRun":12,"overhang":0.5,"walls":[{"wall":"w0","directive":"gable"},{"wall":"w2","directive":"gable"}]}' \
+  --cmd 'roofauto {"pitch":6,"overhang":0.5,"walls":[{"wall":"w0","roof":"gable"},{"wall":"w2","roof":"gable"}]}' \
   --cmd 'material {"walls":"exterior","finish":"siding"}' \
   --cmd 'material {"walls":["w0"],"finish":"brick"}' \
   --cmd 'material {"roofs":"all","finish":"shingles"}' \
@@ -823,7 +823,7 @@ checking performance on large models.
 cargo run -q -p cadcraft-cli -- run --metric \
   --cmd 'arch.sample {"house":true}' \
   --cmd 'build3d {}' \
-  --cmd 'arch.wall.stretch {"wall":"w52","end":"end","to":[8,9.7]}' \
+  --cmd 'arch.wall.stretch {"id":"w52","end":"end","to":[8,9.7]}' \
   --cmd 'build3d {"incremental":true}' \
   --save large-model.dxf
 ```
@@ -927,15 +927,15 @@ glass too, a little darker for the glass. A backdrop never lights the scene.
 ```sh
 cargo run -q -p cadcraft-cli -- run --metric \
   --cmd 'wall {"points": [[0,0],[4,0],[4,3],[0,3],[0,0]], "thickness": 0.2, "height": 2.4, "exterior": true}' \
-  --cmd 'backdrop {"kind": "colour", "colour": "#204060"}' \
-  --cmd 'backdrop {"kind": "gradient", "top": "#87CEEB", "bottom": "#E0F0FF"}' \
+  --cmd 'backdrop {"kind": "color", "color": "#204060"}' \
+  --cmd 'backdrop {"kind": "gradient", "topColor": "#87CEEB", "bottomColor": "#E0F0FF"}' \
   --cmd 'backdrop {"kind": "none"}'
 ```
 
 ### Installing catalogs
 
 `tools/library/` downloads the Sweet Home 3D CC-0 and CC-BY libraries and converts them to `.glb`, outside the Rust
-code. `library.install {"from": dir}` adds such a converted folder as an installed catalog (read-only; install it again
+code. `library.install {"path": dir}` adds such a converted folder as an installed catalog (read-only; install it again
 to update it). `library.local {"path": dir, "licence", "category"?}` reads `.glb` items from a folder outside the
 repository with one licence for the whole folder, sizes from the mesh bounds and categories from folder names where it
 has them. The licence is yours to give: never commit a local catalog. The folder is read once: what was learned of its
@@ -963,7 +963,7 @@ cargo run -q -p cadcraft-cli -- run --metric \
   --cmd 'library.place {"item": "own:dishwasher-60", "at": [6.65, 0.4]}' \
   --cmd 'paint.material {"material": "material-oak", "target": "wall/w5/left", "scope": "room"}' \
   --cmd 'paint.material {"material": "#e8e0d0", "target": "wall/w1/left", "scope": "room"}' \
-  --cmd 'backdrop {"kind": "colour", "colour": "#204060"}' \
+  --cmd 'backdrop {"kind": "color", "color": "#204060"}' \
   --cmd 'export {"path": "library.glb"}'
 ```
 
@@ -992,7 +992,7 @@ the labels it would place. The reply names the placed devices and the largest re
 at 70% transparency. A light set is a named selection of fixtures with a state for each,
 `lightset {"name": "Evening", "lights": {"lf0": {"on": true, "brightness": 0.5}, "lf1": {"on": false}}}`; a
 `camera` saved with `"lightSet"` or a `render` given one applies it to that frame only, and the fixtures themselves
-keep their state. `lightset {"list": true}` lists the sets, `lightset {"delete": name}` removes one.
+keep their state. `lightset.list {}` lists the sets, `lightset.delete {"name": name}` removes one.
 `arch.inspect {"electrical": true}` reports the devices, the connections, the circuits with their brightness and each
 room's largest outlet gap; `{"lightSets": true}` adds the light sets and `{"lights": true}` the fixtures with their
 brightness.
@@ -1076,9 +1076,9 @@ cargo run -q -p cadcraft-cli -- run --metric \
   --cmd 'roomdetect {"level":0}' \
   --cmd 'level {"above":0}' \
   --cmd 'stair {"start":[1.0,2.0],"direction":0.0,"width":1.0,"fromLevel":0,"toLevel":1}' \
-  --cmd 'deck {"points":[[2,8.1],[7,8.1],[7,11.1],[2,11.1],[2,8.1]],"height":0.9,"name":"Rear deck","level":0}' \
+  --cmd 'deck {"polygon":[[2,8.1],[7,8.1],[7,11.1],[2,11.1],[2,8.1]],"height":0.9,"name":"Rear deck","level":0}' \
   --cmd 'window {"wall":"w0","offset":2.0,"width":1.2,"height":1.2,"sill":0.9,"grille":{"across":3,"down":2}}' \
-  --cmd 'window {"wall":"w0","offset":8.5,"width":0.9,"height":1.5,"sill":0.6,"top":"round","grille":{"across":2,"down":2,"part":"top"}}'
+  --cmd 'window {"wall":"w0","offset":8.5,"width":0.9,"height":1.5,"sill":0.6,"topShape":"round","grille":{"across":2,"down":2,"part":"top"}}'
 ```
 
 ## Interior finish
@@ -1092,8 +1092,8 @@ finish assignment.
 cargo run -q -p cadcraft-cli -- run --metric \
   --cmd 'wall {"points":[[0,0],[6,0],[6,4],[0,4],[0,0]],"thickness":0.2,"height":2.4,"exterior":true}' \
   --cmd 'roomdetect {}' \
-  --cmd 'room {"id":"r0","type":"kitchen"}' \
-  --cmd 'room.moldings {"room":"r0","moldings":[{"kind":"base"},{"kind":"crown"}]}' \
+  --cmd 'room.edit {"id":"r0","type":"kitchen"}' \
+  --cmd 'room.moldings {"id":"r0","moldings":[{"kind":"base"},{"kind":"crown"}]}' \
   --cmd 'arch.inspect {"rooms":true,"moldings":true}'
 ```
 
@@ -1113,13 +1113,13 @@ openings, while the room's finishes and moldings keep the room visually complete
 cargo run -q -p cadcraft-cli -- run --metric \
   --cmd 'wall {"points":[[0,0],[6,0],[6,4],[0,4],[0,0]],"thickness":0.2,"height":2.4,"exterior":true}' \
   --cmd 'roomdetect {}' \
-  --cmd 'room {"id":"r0","type":"kitchen"}' \
+  --cmd 'room.edit {"id":"r0","type":"kitchen"}' \
   --cmd 'cabinet {"kind":"base","wall":"w0","offset":1.0,"width":0.6,"depth":0.6,"counter":true}' \
   --cmd 'cabinet {"kind":"base","wall":"w0","offset":2.2,"width":0.8,"depth":0.6,"counter":true}' \
   --cmd 'cabinet {"kind":"wall","wall":"w0","offset":1.0,"width":0.8,"crown":"molding:crown"}' \
   --cmd 'fixture {"kind":"sink","at":[2.0,1.5]}' \
   --cmd 'fixture {"kind":"range","at":[4.3,1.5]}' \
-  --cmd 'room.moldings {"room":"r0","moldings":[{"kind":"base"},{"kind":"crown"}]}' \
+  --cmd 'room.moldings {"id":"r0","moldings":[{"kind":"base"},{"kind":"crown"}]}' \
   --cmd 'arch.inspect {"cabinets":true,"fixtures":true,"rooms":true,"moldings":true}'
 ```
 
@@ -1197,7 +1197,7 @@ cargo run -q -p cadcraft-cli -- run --metric \
 
 ## Interior elevations and view notes
 
-`elevation {"room": "Kitchen", "level": "Main", "side": "west", "insert": [x, y]}` makes an interior elevation: it
+`elevation {"room": "Kitchen", "level": "Main", "side": "west", "at": [x, y]}` makes an interior elevation: it
 looks at one wall of one room and restricts the scene to that room box. The side names the wall it faces (`north`,
 `east`, `south`, `west`); `wall` names a wall id instead. Interior elevations draw the cabinet door swings on
 `A-ELEV-SWNG`, the schedule numbers on `A-ELEV-IDEN`, and material patterns (courses and joints from the surface's
@@ -1205,8 +1205,8 @@ texture) on `A-ELEV-PATT`; each cabinet run and the floor-to-ceiling height are 
 this grows the view's extent or its overall dimensions.
 
 A view note is text, a marker or a dimension attached to the view, not the model: `view.note {"view":"v6","text":
-"backsplash to ceiling","at":[u,v]}` adds one, `view.dim {"view":"v6","a":[u,v],"b":[u,v]}` adds a dimension,
-and `view.note.delete {"view":"v6","note":"n0"}` removes one. Notes live in view coordinates (u across, v up) and
+"backsplash to ceiling","at":[u,v]}` adds one, `view.dim {"view":"v6","from":[u,v],"to":[u,v]}` adds a dimension,
+and `view.note.delete {"view":"v6","id":"n0"}` removes one. Notes live in view coordinates (u across, v up) and
 survive every regeneration; a note attached to an object corner follows it, and detaches to its last position if the
 object goes. Notes change no 3D and bump no revision.
 
@@ -1215,7 +1215,7 @@ cargo run -q -p cadcraft-cli -- run --metric \
   --cmd 'wall {"points":[[0,0],[6,0],[6,4],[0,4],[0,0]],"thickness":0.2,"height":2.4,"exterior":true}' \
   --cmd 'roomdetect {}' \
   --cmd 'cabinet {"kind":"base","wall":"w3","offset":1.0,"width":1.5}' \
-  --cmd 'elevation {"room":"r0","level":0,"side":"north","insert":[0,-12]}' \
+  --cmd 'elevation {"room":"r0","level":0,"side":"north","at":[0,-12]}' \
   --cmd 'view.note {"view":"v0","text":"base run","at":[1.0,0.9]}' \
   --cmd 'arch.inspect {"views":true}' \
   --save interior.dxf
@@ -1224,7 +1224,7 @@ cargo run -q -p cadcraft-cli -- run --metric \
 ## Sheets
 
 A sheet is a paper-space layout with a locked viewport per view at the view's scale (one model metre is 1000/scale
-paper mm), a master title block and callout markers. `sheetset {"project", "date"}` sets the project name and date
+paper mm), a master title block and callout markers. `project.info {"project", "date"}` sets the project name and date
 used by the title-block macros. `sheet {"name", "number", "title", ...}` makes a sheet: `"camera": name` puts a 3D
 render on it (the cover), `"planView": name` puts a phase-20 plan view on it (drawn from a copy of the drawing with
 that view applied, so one sheet can show Lower and another Main whatever the session shows), and `"views": [...]`
@@ -1242,8 +1242,8 @@ cargo run -q -p cadcraft-cli -- run --metric \
   --cmd 'wall {"points":[[0,0],[10,0],[10,8],[0,8],[0,0]],"thickness":0.2,"height":2.4,"exterior":true}' \
   --cmd 'door {"wall":"w0","offset":3.0,"width":0.9,"height":2.1,"style":"hinged"}' \
   --cmd 'roomdetect {}' \
-  --cmd 'elevation {"side":"south","insert":[0,-20]}' \
-  --cmd 'sheetset {"project":"Demo","date":"2026-11-09"}' \
+  --cmd 'elevation {"side":"south","at":[0,-20]}' \
+  --cmd 'project.info {"name":"Demo","date":"2026-11-09"}' \
   --cmd 'sheet {"name":"Elevations","number":"A-301","title":"Elevations","views":["v0"],"scale":100}' \
   --cmd 'plot {"sheets":"all","path":"set.pdf"}' \
   --save sheets.dxf
@@ -1255,7 +1255,7 @@ A photoreal still is a path-traced `render` with a camera that behaves like a re
 `technique: "photoreal"` and render it:
 
 ```text
-camera {"save":"photo","kind":"full","eye":[3,-6,1.6],"target":[3,0,1.2],"fov":60,"technique":"photoreal"}
+camera {"name":"photo","kind":"full","eye":[3,-6,1.6],"target":[3,0,1.2],"fov":60,"technique":"photoreal"}
 render {"camera":"photo"}
 ```
 
@@ -1351,15 +1351,15 @@ so in `denoiseFallback`.
 
 ### The ladder
 
-`render.ladder {"camera":"photo","out":"dir"}` renders the camera at each rung to `dir/rung-<n>.png` and joins them
+`render.ladder {"camera":"photo","path":"dir"}` renders the camera at each rung to `dir/rung-<n>.png` and joins them
 in `dir/ladder.png`, a labelled sheet eight images wide. It takes `size`, `spp`, `seed`, `noiseTarget` and
 `timeBudget`.
 
 ```sh
 cargo run -q -p cadcraft-cli -- run --metric \
   --cmd 'wall {"points":[[0,0],[6,0],[6,4],[0,4],[0,0]],"thickness":0.2,"height":2.4,"exterior":true}' \
-  --cmd 'camera {"save":"photo","kind":"full","eye":[3,-6,1.6],"target":[3,0,1.2],"fov":60,"technique":"photoreal"}' \
-  --cmd 'render.ladder {"camera":"photo","out":"target/guide/ladder","size":[48,32],"spp":2,"timeBudget":5}'
+  --cmd 'camera {"name":"photo","kind":"full","eye":[3,-6,1.6],"target":[3,0,1.2],"fov":60,"technique":"photoreal"}' \
+  --cmd 'render.ladder {"camera":"photo","path":"target/guide/ladder","size":[48,32],"spp":2,"timeBudget":5}'
 ```
 
 The same session is in `docs/arch3d/mcp-examples/11-photoreal.jsonl`.
@@ -1405,8 +1405,8 @@ then says so in `textureNote`.
 export CADCRAFT_LIBRARY_USER_DIR="$(mktemp -d)"
 cargo run -q -p cadcraft-cli -- run --metric \
   --cmd 'wall {"points": [[0,0],[6,0],[6,4],[0,4],[0,0]], "thickness": 0.2, "height": 2.4, "exterior": true}' \
-  --cmd 'material.new {"name": "Slate Grey", "class": "stone", "colour": "#405060", "roughness": 0.4}' \
-  --cmd 'material.new {"name": "Hall Tile", "class": "tile", "pattern": {"shape": "square", "layout": "brick", "tile": [0.2, 0.1], "colours": ["#aa0000", "#00aa00"], "grout": {"width": 0.01, "colour": "#cccccc"}}}' \
+  --cmd 'material.new {"name": "Slate Grey", "class": "stone", "color": "#405060", "roughness": 0.4}' \
+  --cmd 'material.new {"name": "Hall Tile", "class": "tile", "pattern": {"shape": "square", "layout": "brick", "tile": [0.2, 0.1], "colors": ["#aa0000", "#00aa00"], "grout": {"width": 0.01, "color": "#cccccc"}}}' \
   --cmd 'paint.material {"material": "user:slate-grey", "target": "wall/w0/left", "scope": "component"}' \
   --cmd 'paint.material {"material": "glass", "target": "wall/w1/left", "scope": "component"}' \
   --cmd 'arch.inspect {"materials": true}'
@@ -1503,12 +1503,12 @@ cargo run -q -p cadcraft-cli -- run --metric \
 ### Catalogs
 
 A catalog is a package of items. The packages come from release assets of the fork, built by the pipeline in
-`tools/library/README.md` (fetch, convert, curate, textures, package). `library.install {"from": dir}` adds an unpacked
+`tools/library/README.md` (fetch, convert, curate, textures, package). `library.install {"path": dir}` adds an unpacked
 package as a read-only catalog and replies with its items, licences and version; install again to update. Installing
 needs a download, so this block is text:
 
 ```text
-library.install {"from": "/path/to/unpacked-package"}
+library.install {"path": "/path/to/unpacked-package"}
 ```
 
 `library.local {"path", "licence", "category"?, "folder"?, "symbolType"?, "placement"?, "dedupe"?, "noRedistribution"?}`
@@ -1519,7 +1519,7 @@ says, also after the next start. SimHome stays a local catalog and is never comm
 is read like this:
 
 ```text
-library.local {"path": "/path/to/simhome-glb", "licence": "research only", "noRedistribution": true, "dedupe": true}
+library.local {"path": "/path/to/simhome-glb", "license": "research only", "noRedistribution": true, "dedupe": true}
 ```
 
 ## How a guide section is written

@@ -305,7 +305,7 @@ mod tests {
         s.execute("roomdetect", &json!({ "level": 1 })).unwrap();
         s.execute(
             "room",
-            &json!({ "points": [[6.0, 5.0], [8.0, 5.0], [8.0, 7.0], [6.0, 7.0], [6.0, 5.0]], "type": "openBelow", "level": "Level 2" }),
+            &json!({ "polygon": [[6.0, 5.0], [8.0, 5.0], [8.0, 7.0], [6.0, 7.0], [6.0, 5.0]], "type": "openBelow", "level": "Level 2" }),
         )
         .unwrap();
         s.execute("roomdetect", &json!({ "level": 1 })).unwrap();
@@ -349,12 +349,12 @@ mod tests {
         s.execute("roomdetect", &json!({ "level": 1 })).unwrap();
         s.execute(
             "room",
-            &json!({ "points": [[1.5, 1.5], [2.5, 1.5], [2.5, 2.5], [1.5, 2.5], [1.5, 1.5]], "type": "openBelow", "level": "Level 2" }),
+            &json!({ "polygon": [[1.5, 1.5], [2.5, 1.5], [2.5, 2.5], [1.5, 2.5], [1.5, 1.5]], "type": "openBelow", "level": "Level 2" }),
         )
         .unwrap();
         s.execute(
             "room",
-            &json!({ "points": [[6.0, 5.0], [7.0, 5.0], [7.0, 6.0], [6.0, 6.0], [6.0, 5.0]], "type": "openBelow", "level": "Level 2" }),
+            &json!({ "polygon": [[6.0, 5.0], [7.0, 5.0], [7.0, 6.0], [6.0, 6.0], [6.0, 5.0]], "type": "openBelow", "level": "Level 2" }),
         )
         .unwrap();
         let ids: Vec<_> = s.doc().unwrap().arch.rooms.iter().filter(|r| r.level == 1 && r.room_type == RoomType::OpenBelow).map(|r| r.id).collect();
@@ -379,9 +379,9 @@ mod tests {
             s.execute("wall", &json!({ "points": ring, "level": lvl, "thickness": 0.2, "height": 2.4, "exterior": true })).unwrap();
         }
         s.execute("roomdetect", &json!({})).unwrap();
-        s.execute("room", &json!({ "points": [[1.5, 1.5], [2.5, 1.5], [2.5, 2.5], [1.5, 2.5], [1.5, 1.5]], "type": "openBelow", "level": "1" }))
+        s.execute("room", &json!({ "polygon": [[1.5, 1.5], [2.5, 1.5], [2.5, 2.5], [1.5, 2.5], [1.5, 1.5]], "type": "openBelow", "level": "1" }))
             .unwrap();
-        s.execute("room", &json!({ "points": [[6.0, 5.0], [7.0, 5.0], [7.0, 6.0], [6.0, 6.0], [6.0, 5.0]], "type": "openBelow", "level": "2" }))
+        s.execute("room", &json!({ "polygon": [[6.0, 5.0], [7.0, 5.0], [7.0, 6.0], [6.0, 6.0], [6.0, 5.0]], "type": "openBelow", "level": "2" }))
             .unwrap();
         s.execute("roomdetect", &json!({})).unwrap();
         let d = s.doc().unwrap();
@@ -395,7 +395,7 @@ mod tests {
     #[test]
     fn roomdetect_open_below_no_host_room() {
         let mut s = Session::new();
-        s.execute("room", &json!({ "points": [[1.5, 1.5], [2.5, 1.5], [2.5, 2.5], [1.5, 2.5], [1.5, 1.5]], "type": "openBelow" })).unwrap();
+        s.execute("room", &json!({ "polygon": [[1.5, 1.5], [2.5, 1.5], [2.5, 2.5], [1.5, 2.5], [1.5, 1.5]], "type": "openBelow" })).unwrap();
         let id = s.doc().unwrap().arch.rooms[0].id;
         s.execute("roomdetect", &json!({ "level": 0 })).unwrap();
         let d = s.doc().unwrap();
@@ -408,7 +408,7 @@ mod tests {
         let mut s = Session::new();
         build_test_wall(&mut s);
         s.execute("roomdetect", &json!({})).unwrap();
-        s.execute("room", &json!({ "id": "r0", "name": "Kitchen", "type": "kitchen", "ceiling": 3.0, "floor": 0.1 })).unwrap();
+        s.execute("room.edit", &json!({ "id": "r0", "name": "Kitchen", "type": "kitchen", "ceilingHeight": 3.0, "floorHeight": 0.1 })).unwrap();
         s.execute("roomdetect", &json!({})).unwrap();
         let same = |s: &Session| {
             let r = s.doc().unwrap().arch.rooms[0].clone();
@@ -496,7 +496,7 @@ mod tests {
         s.execute("roomdetect", &json!({})).unwrap();
         s.execute(
             "roofauto",
-            &json!({"pitchRise": 6, "pitchRun": 12, "walls": [{"wall": "w1", "directive": "gable"}, {"wall": "w3", "directive": "gable"}]}),
+            &json!({"pitch": 6, "walls": [{"wall": "w1", "roof": "gable"}, {"wall": "w3", "roof": "gable"}]}),
         )
         .unwrap();
 

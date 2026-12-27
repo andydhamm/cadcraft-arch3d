@@ -296,7 +296,7 @@ mod tests {
         for c in &dims {
             assert!(s.execute("view.dim", c).is_err(), "{c}");
         }
-        assert!(s.execute("view.note.delete", &json!({"view": "v0", "note": "n3"})).is_err());
+        assert!(s.execute("view.note.delete", &json!({"view": "v0", "id": "n3"})).is_err());
         assert!(s.execute("view.note.delete", &json!({"view": "v0"})).is_err());
         assert_eq!(*s.doc().unwrap(), before);
         assert!(s.undo().unwrap().is_none(), "refusals push no undo step");
@@ -328,12 +328,12 @@ mod tests {
         let d = s
             .execute(
                 "view.dim",
-                &json!({"view": "v0", "a": {"object": "cb0", "corner": "bottomLeft"}, "b": {"object": "cb0", "corner": "bottomRight"}}),
+                &json!({"view": "v0", "from": {"object": "cb0", "corner": "bottomLeft"}, "to": {"object": "cb0", "corner": "bottomRight"}}),
             )
             .unwrap();
         assert_eq!(d["note"], "n2");
         assert!((d["value"].as_f64().unwrap() - 0.6).abs() < 1e-9);
-        assert_eq!(s.execute("view.note.delete", &json!({"view": "v0", "note": "n0"})).unwrap()["deleted"], "n0");
+        assert_eq!(s.execute("view.note.delete", &json!({"view": "v0", "id": "n0"})).unwrap()["deleted"], "n0");
         let left: Vec<String> = notes(&s).iter().map(|n| n.text.clone()).collect();
         assert_eq!(left, vec!["B".to_string(), "0.6".to_string()]);
         // Ids are never reused.
@@ -345,7 +345,7 @@ mod tests {
     fn notes_survive_a_dxf_round_trip() {
         let mut s = session();
         s.execute("view.note", &json!({"view": "v0", "text": "KEEP", "at": [-6.5, 1.5]})).unwrap();
-        s.execute("view.dim", &json!({"view": "v0", "a": {"object": "cb0", "corner": "bottomLeft"}, "b": [3.0, 0.0], "offset": 0.7})).unwrap();
+        s.execute("view.dim", &json!({"view": "v0", "from": {"object": "cb0", "corner": "bottomLeft"}, "to": [3.0, 0.0], "offset": 0.7})).unwrap();
         let text = cadcraft_io::write_dxf(s.doc().unwrap());
         let back = cadcraft_io::read_dxf(text.as_bytes()).unwrap();
         let v = &back.arch.views[0];
@@ -377,7 +377,7 @@ mod tests {
     #[test]
     fn dim_with_negative_offset() {
         let mut s = session();
-        let r = s.execute("view.dim", &json!({"view": "v0", "a": [0, 0], "b": [1, 0], "offset": -0.5})).unwrap();
+        let r = s.execute("view.dim", &json!({"view": "v0", "from": [0, 0], "to": [1, 0], "offset": -0.5})).unwrap();
         assert_eq!(r["note"], "n0");
     }
 
@@ -410,14 +410,14 @@ mod tests {
     #[test]
     fn dim_vertical() {
         let mut s = session();
-        let r = s.execute("view.dim", &json!({"view": "v0", "a": [0, 0], "b": [0, 1]})).unwrap();
+        let r = s.execute("view.dim", &json!({"view": "v0", "from": [0, 0], "to": [0, 1]})).unwrap();
         assert_eq!(r["value"], 1.0);
     }
 
     #[test]
     fn dim_with_empty_text() {
         let mut s = session();
-        let r = s.execute("view.dim", &json!({"view": "v0", "a": [0, 0], "b": [1, 0], "text": ""})).unwrap();
+        let r = s.execute("view.dim", &json!({"view": "v0", "from": [0, 0], "to": [1, 0], "text": ""})).unwrap();
         assert_eq!(r["note"], "n0");
     }
 }

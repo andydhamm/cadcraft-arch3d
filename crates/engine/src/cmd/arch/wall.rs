@@ -1417,7 +1417,7 @@ mod tests {
             "points": [[0.0, 0.0], [2.0, 0.0], [2.0, 2.0]],
             "retaining": true,
             "freeboard": 0.2,
-            "footing": 0.4,
+            "footingDepth": 0.4,
         });
         s.execute("wall", &p).unwrap();
         let d = s.doc().unwrap();
@@ -1437,7 +1437,7 @@ mod tests {
         let mut s = new_session_with_level();
         let p = json!({"points": [[0.0, 0.0], [2.0, 0.0]], "freeboard": 0.2});
         assert!(s.execute("wall", &p).is_err());
-        let p = json!({"points": [[0.0, 0.0], [2.0, 0.0]], "footing": 0.2, "retaining": false});
+        let p = json!({"points": [[0.0, 0.0], [2.0, 0.0]], "footingDepth": 0.2, "retaining": false});
         assert!(s.execute("wall", &p).is_err());
         assert!(s.doc().unwrap().arch.walls.is_empty());
     }
@@ -1446,7 +1446,7 @@ mod tests {
     fn wall_command_refuses_bad_footing() {
         let mut s = new_session_with_level();
         for bad_value in [json!(-0.1), json!(5.5), json!("x"), json!(null)] {
-            let p = json!({"points": [[0.0, 0.0], [2.0, 0.0]], "retaining": true, "footing": bad_value});
+            let p = json!({"points": [[0.0, 0.0], [2.0, 0.0]], "retaining": true, "footingDepth": bad_value});
             let r = s.execute("wall", &p);
             if bad_value.is_null() {
                 assert!(r.is_ok());
@@ -2544,7 +2544,7 @@ mod tests {
             "points": [[0.0, 0.0], [2.0, 0.0]],
             "retaining": true,
             "freeboard": 0.0,
-            "footing": 0.0,
+            "footingDepth": 0.0,
         });
         s.execute("wall", &p).unwrap();
         let d = s.doc().unwrap();
@@ -2557,7 +2557,7 @@ mod tests {
             "points": [[0.0, 1.0], [2.0, 1.0]],
             "retaining": true,
             "freeboard": 5.0,
-            "footing": 5.0,
+            "footingDepth": 5.0,
         });
         s.execute("wall", &p).unwrap();
         let d = s.doc().unwrap();
@@ -2588,14 +2588,14 @@ mod tests {
         let p = json!({
             "points": [[0.0, 0.0], [2.0, 0.0]],
             "retaining": true,
-            "footing": f64::NAN,
+            "footingDepth": f64::NAN,
         });
         assert!(s.execute("wall", &p).is_ok());
 
         let p = json!({
             "points": [[0.0, 0.0], [2.0, 0.0]],
             "retaining": true,
-            "footing": f64::INFINITY,
+            "footingDepth": f64::INFINITY,
         });
         assert!(s.execute("wall", &p).is_ok());
 
@@ -2650,7 +2650,7 @@ mod tests {
             "retaining": true,
             "divider": true,
             "freeboard": 0.1,
-            "footing": 0.2,
+            "footingDepth": 0.2,
         });
         s.execute("wall", &p).unwrap();
         let d = s.doc().unwrap();
@@ -2699,7 +2699,7 @@ mod tests {
             "closed": true,
             "retaining": true,
             "freeboard": 0.2,
-            "footing": 0.3,
+            "footingDepth": 0.3,
         });
         s.execute("wall", &p).unwrap();
         let d = s.doc().unwrap();
@@ -2741,7 +2741,7 @@ mod tests {
             "points": [[0.0, 0.0], [2.0, 0.0]],
             "retaining": true,
             "level": "basement",
-            "footing": 0.4,
+            "footingDepth": 0.4,
         });
         s.execute("wall", &p).unwrap();
         let d = s.doc().unwrap();
@@ -2763,7 +2763,7 @@ mod tests {
             "retaining": true,
             "height": 3.0,
             "freeboard": 0.2,
-            "footing": 0.3,
+            "footingDepth": 0.3,
         });
         s.execute("wall", &p).unwrap();
         let d = s.doc().unwrap();
@@ -2783,7 +2783,7 @@ mod tests {
             "retaining": true,
             "thickness": 0.3,
             "freeboard": 0.15,
-            "footing": 0.3,
+            "footingDepth": 0.3,
         });
         s.execute("wall", &p).unwrap();
         let d = s.doc().unwrap();
@@ -3188,7 +3188,7 @@ mod tests {
     #[test]
     fn glass_wall_with_retaining() {
         let mut s = new_session_with_level();
-        let p = json!({"points":[[0.0, 0.0],[2.0, 0.0]],"type":"Glass","retaining":true,"freeboard":0.2,"footing":0.3});
+        let p = json!({"points":[[0.0, 0.0],[2.0, 0.0]],"type":"Glass","retaining":true,"freeboard":0.2,"footingDepth":0.3});
         s.execute("wall", &p).unwrap();
         let d = s.doc().unwrap();
         let w = &d.arch.walls[0];

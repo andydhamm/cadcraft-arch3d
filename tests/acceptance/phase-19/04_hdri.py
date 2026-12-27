@@ -23,7 +23,7 @@ RASTERS = (('interactive', {}), ('raster', {"final": "raster"}))
 
 
 def hdri(path, **k):
-    return cmd('backdrop', dict({"kind": "hdri", "file": path}, **k))
+    return cmd('backdrop', dict({"kind": "hdri", "path": path}, **k))
 
 
 # (a) uniform 1.0, EV100 -1 and (b) intensity 2, EV100 0: the plane reads 0.8333; (e) the RLE file renders the same.
@@ -106,7 +106,7 @@ dxf = os.path.join(tmp, 'hdri.dxf')
 o1, o2 = os.path.join(tmp, 'f-raster.png'), os.path.join(tmp, 'f-path.png')
 rows = run_ok([TERRAIN, cmd('backdrop', {"kind": "hdri", "item": ITEM}),
                render_cmd(o1, SOUTH, (80, 60)), render_cmd(o2, SOUTH, (40, 30), final="path", spp=4, bounces=0),
-               cmd('backdrop', {"kind": "colour", "colour": "#204060"}), cmd('library.place', {"item": ITEM, "at": [0, 0]}),
+               cmd('backdrop', {"kind": "color", "color": "#204060"}), cmd('library.place', {"item": ITEM, "at": [0, 0]}),
                'backdrop {}', 'library {}', cmd('library.icon', {"item": ITEM})], "the sample HDRI", save=dxf)
 for o in (o1, o2):
     if luma_sd(o) < 2:

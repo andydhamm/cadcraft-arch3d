@@ -26,9 +26,9 @@ DEMO = HOUSE + [cmd('material', {"walls": "exterior", "finish": "siding"}),
 saved = os.path.join(tmp, 'demo.dxf')
 outside, kitchen = os.path.join(tmp, 'demo-exterior.png'), os.path.join(tmp, 'demo-kitchen.png')
 rc, rr, so, se = run(DEMO + [INSPECT_ALL,
-                             cmd('render', {"out": outside, "size": [800, 600], "style": "shaded",
+                             cmd('render', {"path": outside, "size": [800, 600], "style": "shaded",
                                             "camera": {"kind": "full", "eye": [-7, -11, 6], "target": [5, 4, 2.5], "fov": 55}}),
-                             cmd('render', {"out": kitchen, "size": [800, 600], "style": "shaded",
+                             cmd('render', {"path": kitchen, "size": [800, 600], "style": "shaded",
                                             "camera": {"kind": "full", "eye": [5.0, 4.0, 1.6], "target": [8.5, 7.9, 0.9], "fov": 75}})],
                      save=saved)
 if was_refused(rc, se):

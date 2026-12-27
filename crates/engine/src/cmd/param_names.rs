@@ -245,7 +245,7 @@ mod tests {
         let e = s.execute("level.edit", &json!({"level": 0, "name": "Ground", "ceilingHeight": 2.8})).unwrap_err().to_string();
         assert!(e.contains("`ceilingHeight` is not a parameter; did you mean `ceiling`?"), "{e}");
         assert_eq!(s.doc().unwrap().arch.levels, before, "a refused command changes nothing");
-        let r = s.execute("level.edit", &json!({"level": 0, "ceiling": 2.6})).unwrap();
+        let r = s.execute("level.edit", &json!({"level": 0, "ceilingHeight": 2.6})).unwrap();
         assert!(r.get("warnings").is_none(), "{r}");
         for (id, given, meant) in [
             ("wall", "Thickness", Some("thickness")),

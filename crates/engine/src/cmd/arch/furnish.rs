@@ -2538,7 +2538,7 @@ mod tests {
         check(&s, &[-1.7, -0.5, -3.0], "its copy stands where it is");
         run(&mut s, "terrain.modify", json!({ "flat": { "polygon": [[14, 4], [16, 4], [16, 6], [14, 6]], "elevation": 1.0 } }));
         check(&s, &[-1.7, -0.5, 1.0], "the ground came up under the copy");
-        run(&mut s, "terrain.modify", json!({ "delete": "tm0" }));
+        run(&mut s, "terrain.modify.delete", json!({ "id": "tm0" }));
         check(&s, &[-1.8, -0.5, 1.0], "the path went");
         run(&mut s, "level.edit", json!({ "level": 0, "elevation": 0.5 }));
         check(&s, &[-2.3, -0.5, 0.5], "heights count from the floor");

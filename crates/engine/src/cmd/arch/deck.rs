@@ -405,7 +405,7 @@ mod tests {
             .execute(
                 "deck",
                 &json!({
-                    "points": square_points(),
+                    "polygon": square_points(),
                     "height": 0.9,
                     "name": "Back Deck",
                 }),
@@ -426,17 +426,17 @@ mod tests {
         let mut s = new_session();
 
         // Bad height: 0 (must be > 0).
-        let r = s.execute("deck", &json!({ "points": square_points(), "height": 0.0 }));
+        let r = s.execute("deck", &json!({ "polygon": square_points(), "height": 0.0 }));
         assert!(matches!(r, Err(EngineError::BadParams { cmd: _, msg: _ })));
         assert_eq!(s.doc().unwrap().arch.rooms.len(), 0);
 
         // Bad height: negative.
-        let r = s.execute("deck", &json!({ "points": square_points(), "height": -1.0 }));
+        let r = s.execute("deck", &json!({ "polygon": square_points(), "height": -1.0 }));
         assert!(matches!(r, Err(EngineError::BadParams { cmd: _, msg: _ })));
         assert_eq!(s.doc().unwrap().arch.rooms.len(), 0);
 
         // Bad height: too large (>= 10).
-        let r = s.execute("deck", &json!({ "points": square_points(), "height": 11.0 }));
+        let r = s.execute("deck", &json!({ "polygon": square_points(), "height": 11.0 }));
         assert!(matches!(r, Err(EngineError::BadParams { cmd: _, msg: _ })));
         assert_eq!(s.doc().unwrap().arch.rooms.len(), 0);
 
@@ -444,7 +444,7 @@ mod tests {
         let r = s.execute(
             "deck",
             &json!({
-                "points": [[0.0, 0.0], [3.0, 0.0], [3.0, 3.0], [0.0, 3.0]],
+                "polygon": [[0.0, 0.0], [3.0, 0.0], [3.0, 3.0], [0.0, 3.0]],
             }),
         );
         assert!(matches!(r, Err(EngineError::BadParams { cmd: _, msg: _ })));
@@ -458,7 +458,7 @@ mod tests {
             .execute(
                 "deck",
                 &json!({
-                    "points": square_points(),
+                    "polygon": square_points(),
                     "level": 0,
                 }),
             )
@@ -473,7 +473,7 @@ mod tests {
         let r = s.execute(
             "deck",
             &json!({
-                "points": [[0.0, 0.0], [3.0, 0.0], [3.0, f64::NAN], [0.0, 3.0], [0.0, 0.0]],
+                "polygon": [[0.0, 0.0], [3.0, 0.0], [3.0, f64::NAN], [0.0, 3.0], [0.0, 0.0]],
             }),
         );
         assert!(matches!(r, Err(EngineError::BadParams { cmd: _, msg: _ })));
@@ -487,7 +487,7 @@ mod tests {
         let r = s.execute(
             "deck",
             &json!({
-                "points": [[0.0, 0.0], [3.0, 3.0], [0.0, 3.0], [3.0, 0.0], [0.0, 0.0]],
+                "polygon": [[0.0, 0.0], [3.0, 3.0], [0.0, 3.0], [3.0, 0.0], [0.0, 0.0]],
             }),
         );
         assert!(matches!(r, Err(EngineError::BadParams { cmd: _, msg: _ })));
@@ -501,7 +501,7 @@ mod tests {
         let r = s.execute(
             "deck",
             &json!({
-                "points": [[0.0, 0.0], [0.1, 0.0], [0.1, 0.1], [0.0, 0.1], [0.0, 0.0]],
+                "polygon": [[0.0, 0.0], [0.1, 0.0], [0.1, 0.1], [0.0, 0.1], [0.0, 0.0]],
             }),
         );
         assert!(matches!(r, Err(EngineError::BadParams { cmd: _, msg: _ })));
@@ -564,16 +564,16 @@ mod tests {
     fn deck_edit_boards_null_clears() {
         let mut s = new_session();
         s.execute("deck", &with(json!({"boards": 30}))).unwrap();
-        let r = s.execute("deck.edit", &json!({"id": "r0", "boards": 200})).unwrap();
+        let r = s.execute("deck.edit", &json!({"id": "r0", "boardDirection": 200})).unwrap();
         assert_eq!(r["boards"], json!(20.0));
         assert_eq!(r["deck"], json!("r0"));
-        let r = s.execute("deck.edit", &json!({"id": "r0", "boards": null})).unwrap();
+        let r = s.execute("deck.edit", &json!({"id": "r0", "boardDirection": null})).unwrap();
         assert!(r["boards"].is_null());
         assert_eq!(s.doc().unwrap().arch.rooms[0].deck_boards, None);
         let r = s.execute("deck.edit", &json!({"id": "r0", "rails": "on"})).unwrap();
         assert_eq!(r["rails"], json!(["on", "on", "on", "on"]));
         assert!(s.execute("deck.edit", &json!({"id": "r0"})).is_err());
-        assert!(s.execute("deck.edit", &json!({"id": "r0", "boards": 1e308})).is_err());
+        assert!(s.execute("deck.edit", &json!({"id": "r0", "boardDirection": 1e308})).is_err());
     }
 
     #[test]
@@ -591,11 +591,11 @@ mod tests {
     #[test]
     fn deck_edit_refuses_a_room_that_is_not_a_deck() {
         let mut s = new_session();
-        s.execute("room", &json!({"points": [[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0], [0.0, 0.0]]})).unwrap();
+        s.execute("room", &json!({"polygon": [[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0], [0.0, 0.0]]})).unwrap();
         let before = s.doc().unwrap().arch.rooms.clone();
         assert!(!before.is_empty());
-        assert!(s.execute("deck.edit", &json!({"id": "r0", "boards": 10})).is_err());
-        assert!(s.execute("deck.edit", &json!({"id": "r7", "boards": 10})).is_err());
+        assert!(s.execute("deck.edit", &json!({"id": "r0", "boardDirection": 10})).is_err());
+        assert!(s.execute("deck.edit", &json!({"id": "r7", "boardDirection": 10})).is_err());
         assert_eq!(s.doc().unwrap().arch.rooms, before);
     }
 
@@ -603,7 +603,7 @@ mod tests {
     fn deck_edit_is_one_undo_step() {
         let mut s = new_session();
         s.execute("deck", &with(json!({"boards": 30}))).unwrap();
-        s.execute("deck.edit", &json!({"id": "r0", "boards": 60, "rails": "off", "height": 1.5})).unwrap();
+        s.execute("deck.edit", &json!({"id": "r0", "boardDirection": 60, "rails": "off", "height": 1.5})).unwrap();
         assert_eq!(s.undo().unwrap(), Some("Edit Deck".to_string()));
         let room = &s.doc().unwrap().arch.rooms[0];
         assert_eq!((room.deck_boards, room.deck_height), (Some(30.0), Some(0.9)));
@@ -631,7 +631,7 @@ mod tests {
     fn deck_edit_with_json_number_id() {
         let mut s = new_session();
         s.execute("deck", &with(json!({}))).unwrap();
-        let r = s.execute("deck.edit", &json!({"id": 0, "boards": 45})).unwrap();
+        let r = s.execute("deck.edit", &json!({"id": 0, "boardDirection": 45})).unwrap();
         assert_eq!(r["deck"], json!("r0"));
         assert_eq!(r["boards"], json!(45.0));
         assert_eq!(s.doc().unwrap().arch.rooms[0].deck_boards, Some(45.0));

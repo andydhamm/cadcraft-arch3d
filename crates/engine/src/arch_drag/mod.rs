@@ -265,7 +265,7 @@ mod tests {
     fn arch_drag_handles_adds_active_camera_handles() {
         let mut s = Session::new();
         s.execute("wall", &json!({"points": [[0.0, 0.0], [10.0, 0.0]]})).expect("wall");
-        s.execute("camera", &json!({ "save": "c", "kind": "full", "eye": [0.0, -5.0, 1.6], "target": [0.0, 0.0, 1.6] })).expect("camera");
+        s.execute("camera", &json!({ "name": "c", "kind": "full", "eye": [0.0, -5.0, 1.6], "target": [0.0, 0.0, 1.6] })).expect("camera");
         {
             let mut d = s.doc_mut().expect("doc");
             d.arch.active_camera = Some("c".to_string());
@@ -299,7 +299,7 @@ mod tests {
     fn arch_drag_handles_show_the_active_camera_with_nothing_selected() {
         let mut s = Session::new();
         s.execute("wall", &json!({"points": [[0.0, 0.0], [10.0, 0.0]]})).expect("wall");
-        s.execute("camera", &json!({ "save": "c", "kind": "full", "eye": [0.0, -5.0, 1.6], "target": [0.0, 0.0, 1.6] })).expect("camera");
+        s.execute("camera", &json!({ "name": "c", "kind": "full", "eye": [0.0, -5.0, 1.6], "target": [0.0, 0.0, 1.6] })).expect("camera");
         {
             let mut d = s.doc_mut().expect("doc");
             d.arch.active_camera = Some("c".to_string());

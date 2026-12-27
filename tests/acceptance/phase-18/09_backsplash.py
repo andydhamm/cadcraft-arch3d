@@ -14,7 +14,7 @@ exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'p18lib.inc')
 
 BASES = cmd('cabinet', {"kind": "base", "wall": "w0", "offset": 1.0, "widths": [0.6, 0.6, 0.6]})
 WALLC = cmd('cabinet', {"kind": "wall", "wall": "w0", "offset": 1.0, "width": 0.6})
-BS = cmd('backsplash', {"run": "cb0", "material": "material-marble"})
+BS = cmd('backsplash', {"counter": "cb0", "material": "material-marble"})
 P = [[1.5, 0.005, 1.1], [1.5, 0.015, 1.1], [0.9, 0.005, 1.368], [1.5, 0.005, 1.368]]
 
 
@@ -55,7 +55,7 @@ nohit(g[3], "beside the wall cabinet at z 1.368 (top 1.364)")
 print(f"ok: {B0} tops 1.372 under the wall cabinet, 1.364 elsewhere, 10 mm thick")
 
 rr = run_ok(KITCHEN + [BASES, WALLC, BS, cmd('cabinet.edit', {"id": "cb2", "backsplash": False}), INSPECT18, probe_cmd([[2.1, 0.005, 1.1]]),
-                       cmd('backsplash.edit', {"id": B0, "top": "ceiling"}), INSPECT18, probe_cmd([[1.5, 0.005, 2.3]]),
+                       cmd('backsplash.edit', {"id": B0, "toCeiling": True}), INSPECT18, probe_cmd([[1.5, 0.005, 2.3]]),
                        cmd('cabinet.edit', {"id": "cb2", "backsplash": True}),
                        cmd('backsplash', {"wall": "w0", "height": 0.3}), INSPECT18], "per-cabinet off, to the ceiling, by wall")
 row = by_id(backsplashes_of(inspected(rr, 0)), B0, 'backsplashes')
@@ -80,6 +80,6 @@ for x, want in ((0.9, 1.372), (2.1, 1.214)):
     for t in tops_over(b1[0], x, f"wall backsplash at x = {x}"):
         near(t, want, 1e-6, f"the wall backsplash's top at x = {x}")
 refused(KITCHEN + [BASES, cmd('backsplash', {})], "backsplash with neither run nor wall")
-refused(KITCHEN + [BASES, WALLC, cmd('backsplash', {"run": "cb3"})], "a backsplash on a wall cabinet's run")
+refused(KITCHEN + [BASES, WALLC, cmd('backsplash', {"counter": "cb3"})], "a backsplash on a wall cabinet's run")
 print("ok: per-cabinet off, to the ceiling, by wall (1.372 / 1.214); refusals")
 print("PASS 09")

@@ -103,7 +103,7 @@ def look_of(r, what):
 
 
 def render_cmd(out, camera, size, **k):
-    p = {"out": out, "size": list(size)}
+    p = {"path": out, "size": list(size)}
     if camera is not None:
         p["camera"] = camera
     p.update(k)

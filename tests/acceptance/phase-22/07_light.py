@@ -16,7 +16,7 @@ XS = [0.15 - 0.06 + 0.003 * i for i in range(41)]
 
 
 def profile(disc):
-    cmds = [POLE] + [cmd('illuminance', {'point': [x, Y, 0.0], 'normal': [0, 0, 1], 'method': 'path', 'spp': 2048, 'bounces': 0, 'seed': 3,
+    cmds = [POLE] + [cmd('illuminance', {'at': [x, Y, 0.0], 'normal': [0, 0, 1], 'method': 'path', 'spp': 2048, 'bounces': 0, 'seed': 3,
                                          'sun': {'azimuth': 180, 'elevation': 30, 'disc': disc}, 'sky': False}) for x in XS]
     rows = run_ok(cmds, 'illuminance across the shadow edge (disc %g)' % disc, timeout=3000)
     lux = [num(r['lux'], 'lux') for r in rows if isinstance(r, dict) and 'lux' in r and 'method' in r]

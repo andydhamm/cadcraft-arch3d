@@ -376,7 +376,7 @@ mod tests {
         for i in materials {
             assert!(i["material"]["colour"].as_str().is_some_and(|c| c.len() == 7 && c.starts_with('#')), "{i}");
         }
-        let m = run(&mut s, "library.item", json!({"id": "material:tile-checker"}))["item"]["material"].clone();
+        let m = run(&mut s, "library.item", json!({"item": "material:tile-checker"}))["item"]["material"].clone();
         assert_eq!(m["colour"], json!("#ffffff"), "{m}");
         assert_eq!(m["pattern"]["colours"], json!(["#ffffff", "#dcdcdc"]), "{m}");
         assert_eq!(m["pattern"]["grout"]["width"], json!(0.0), "{m}");
@@ -387,9 +387,9 @@ mod tests {
         let dir = TempDir::new("library-material-no-pattern");
         let mut s = session(&dir);
         // Create a material without a pattern, then check library.item returns null for it.
-        let new = run(&mut s, "material.new", json!({"name": "Plain Red", "class": "plaster", "colour": "#ff0000"}));
+        let new = run(&mut s, "material.new", json!({"name": "Plain Red", "class": "plaster", "color": "#ff0000"}));
         let id = new["item"].as_str().unwrap().to_string();
-        let r = run(&mut s, "library.item", json!({"id": id}));
+        let r = run(&mut s, "library.item", json!({"item": id}));
         let m = r["item"]["material"].clone();
         assert!(m["pattern"].is_null(), "{m}");
         assert!(m["colour"].as_str().is_some_and(|c| c.len() == 7 && c.starts_with('#')), "{m}");
@@ -401,7 +401,7 @@ mod tests {
         let mut s = Session::new();
         let r = s.execute("library.place", &json!({"item": "chair-dining-2", "at": [0.0, 0.0]}));
         assert!(r.is_ok(), "{r:?}");
-        let item = run(&mut s, "library.item", json!({"id": "chair-dining-2"}));
+        let item = run(&mut s, "library.item", json!({"item": "chair-dining-2"}));
         assert!(item.to_string().contains("\"redistributable\":true"), "{item}");
     }
 
@@ -660,7 +660,7 @@ mod tests {
         assert_eq!(run(&mut s, "library.tag", json!({})), json!({"tags": ["Favorites", "living room"]}));
         let r = run(&mut s, "library", json!({"chips": [{"kind": "tag", "value": "Favorites"}]}));
         assert_eq!(ids(&r), ["armchair", "door:pocket"]);
-        assert_eq!(run(&mut s, "library.item", json!({"id": "armchair"}))["item"]["tags"], json!(["Favorites", "living room"]));
+        assert_eq!(run(&mut s, "library.item", json!({"item": "armchair"}))["item"]["tags"], json!(["Favorites", "living room"]));
         // Saved in state.json: a new library sees them.
         let state: Value = serde_json::from_slice(&std::fs::read(dir.join("state.json")).unwrap_or_default()).unwrap_or_default();
         assert_eq!(state["tags"]["armchair"], json!(["Favorites", "living room"]));
@@ -698,26 +698,26 @@ mod tests {
         let mut s = session(&dir);
         assert_eq!(run(&mut s, "library.filter", json!({})), json!({"filters": []}));
         run(&mut s, "library", json!({"text": "chair", "chips": [{"kind": "category", "value": "Furniture"}]}));
-        let r = run(&mut s, "library.filter", json!({"save": "Chairs"}));
+        let r = run(&mut s, "library.filter", json!({"name": "Chairs"}));
         assert_eq!(r["filters"], json!([{"name": "Chairs", "query": {"text": "chair", "chips": [{"kind": "category", "value": "Furniture"}]}}]));
         run(&mut s, "library", json!({"chips": [{"kind": "category", "value": "Plants"}]}));
-        run(&mut s, "library.filter", json!({"save": "All plants"}));
+        run(&mut s, "library.filter", json!({"name": "All plants"}));
         // Persisted: a new session reads them back, by name.
         let mut t = session(&dir);
         let listed = run(&mut t, "library.filter", json!({}));
         let names: Vec<&str> = listed["filters"].as_array().map(|a| a.iter().filter_map(|f| f["name"].as_str()).collect()).unwrap_or_default();
         assert_eq!(names, ["All plants", "Chairs"]);
-        let applied = run(&mut t, "library.filter", json!({"apply": "Chairs"}));
+        let applied = run(&mut t, "library.filter.apply", json!({"name": "Chairs"}));
         let direct = run(&mut s, "library", json!({"text": "chair", "chips": [{"kind": "category", "value": "Furniture"}]}));
         assert_eq!(applied["items"], direct["items"]);
         assert_eq!(applied["folders"], direct["folders"]);
         assert_eq!(t.library.history.current().map(|q| q.text.as_str()), Some("chair"));
         // Saving again under a name replaces it.
         run(&mut t, "library", json!({"text": "stool"}));
-        run(&mut t, "library.filter", json!({"save": "Chairs"}));
+        run(&mut t, "library.filter", json!({"name": "Chairs"}));
         assert_eq!(t.library.filter("Chairs").map(|q| q.text.as_str()), Some("stool"));
         // Delete.
-        let r = run(&mut t, "library.filter", json!({"delete": "All plants"}));
+        let r = run(&mut t, "library.filter.delete", json!({"name": "All plants"}));
         assert_eq!(r["filters"].as_array().map(Vec::len), Some(1));
         let u = Library::with_user_dir(Some(dir.to_path_buf()));
         assert_eq!(u.filters().iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["Chairs"]);
@@ -725,10 +725,10 @@ mod tests {
         for bad in [
             json!({"apply": "Nope"}),
             json!({"delete": "Nope"}),
-            json!({"save": ""}),
-            json!({"save": "x".repeat(65)}),
-            json!({"save": 3}),
-            json!({"save": "a", "apply": "Chairs"}),
+            json!({"name": ""}),
+            json!({"name": "x".repeat(65)}),
+            json!({"name": 3}),
+            json!({"name": "a", "apply": "Chairs"}),
         ] {
             assert!(t.execute("library.filter", &bad).is_err(), "{bad}");
         }
@@ -763,7 +763,7 @@ mod tests {
             &[("table-a.glb", glb([1.2, 0.8, 0.75])), ("table-b.glb", glb([2.0, 1.0, 0.75]))],
         );
         let from = src.to_string_lossy().into_owned();
-        let r = run(&mut s, "library.install", json!({"from": from}));
+        let r = run(&mut s, "library.install", json!({"path": from}));
         assert_eq!(r["catalog"], json!("installed:Nice-Tables-"));
         assert_eq!(r["items"], json!(2));
         assert_eq!(r["licences"], json!({"CC0-1.0": 2}));
@@ -788,7 +788,7 @@ mod tests {
             json!([entry("nt:table-a", "table-a.glb"), entry("nt:table-c", "table-c.glb")]),
             &[("table-a.glb", glb([1.4, 0.8, 0.75])), ("table-c.glb", glb([0.6, 0.6, 0.75]))],
         );
-        let r = run(&mut s, "library.install", json!({"from": from}));
+        let r = run(&mut s, "library.install", json!({"path": from}));
         assert_eq!(r["catalog"], json!("installed:Nice-Tables-"));
         assert_eq!(r["items"], json!(2));
         assert_eq!(r["licences"], json!({"CC0-1.0": 2}));
@@ -804,16 +804,16 @@ mod tests {
         assert_eq!(names, ["Nice-Tables-"]);
 
         // Refused: no folder, no catalog.json, a catalog of the wrong version.
-        for bad in [json!({}), json!({"from": ""}), json!({"from": 5}), json!({"from": dir.join("nowhere").to_string_lossy()})] {
+        for bad in [json!({}), json!({"path": ""}), json!({"path": 5}), json!({"path": dir.join("nowhere").to_string_lossy()})] {
             assert!(s.execute("library.install", &bad).is_err(), "{bad}");
         }
         let empty = dir.join("empty");
         let _ = std::fs::create_dir_all(&empty);
-        assert!(s.execute("library.install", &json!({"from": empty.to_string_lossy()})).is_err(), "no catalog.json");
+        assert!(s.execute("library.install", &json!({"path": empty.to_string_lossy()})).is_err(), "no catalog.json");
         let v2 = dir.join("v2");
         let _ = std::fs::create_dir_all(&v2);
         let _ = std::fs::write(v2.join("catalog.json"), r#"{"version": 2, "items": []}"#);
-        assert!(s.execute("library.install", &json!({"from": v2.to_string_lossy()})).is_err(), "version 2");
+        assert!(s.execute("library.install", &json!({"path": v2.to_string_lossy()})).is_err(), "version 2");
     }
 
     #[test]
@@ -833,7 +833,7 @@ mod tests {
         let written = std::fs::write(src.join("catalog.json"), catalog.to_string());
         assert!(written.is_ok(), "{written:?}");
 
-        let r = run(&mut s, "library.install", json!({"from": src.to_string_lossy()}));
+        let r = run(&mut s, "library.install", json!({"path": src.to_string_lossy()}));
         assert_eq!(r["items"], json!(2), "{r}");
         assert_eq!(r["licences"], json!({"CC-BY-4.0": 1, "LAL-1.3": 1}));
 
@@ -885,7 +885,7 @@ mod tests {
                    "items": [entry_without("pk:x", "x.glb", false, false), entry_without("pk:y", "y.glb", true, false)]}),
             &[("x.glb", glb([1.0, 1.0, 0.5])), ("y.glb", glb([0.8, 0.8, 0.5]))],
         );
-        let r = run(&mut s, "library.install", json!({"from": src.to_string_lossy()}));
+        let r = run(&mut s, "library.install", json!({"path": src.to_string_lossy()}));
         assert_eq!(r["items"], json!(2), "{r}");
         assert_eq!(r["licences"], json!({"CC-BY-4.0": 1, "CC0-1.0": 1}), "{r}");
         // Read back by a new session.
@@ -914,7 +914,7 @@ mod tests {
             .to_string(),
         );
         let _ = std::fs::write(root.join("z.glb"), glb([0.6, 0.6, 0.6]));
-        let r = run(&mut s, "library.install", json!({"from": root.to_string_lossy()}));
+        let r = run(&mut s, "library.install", json!({"path": root.to_string_lossy()}));
         assert_eq!(r["items"], json!(1), "{r}");
         let u = session(&user);
         let z = u.library.item("pk:z").cloned().unwrap_or_default();
@@ -937,7 +937,7 @@ mod tests {
                    "items": [entry_without("pk:good", "good.glb", false, false), odd, entry("pk:gone", "gone.glb")]}),
             &[("good.glb", glb([1.0, 1.0, 0.5]))],
         );
-        let r = run(&mut s, "library.install", json!({"from": src.to_string_lossy()}));
+        let r = run(&mut s, "library.install", json!({"path": src.to_string_lossy()}));
         assert_eq!(r["items"], json!(1), "{r}");
         assert_eq!(r["licences"], json!({"CC-BY-4.0": 1}), "{r}");
         let reasons: Vec<String> =
@@ -968,7 +968,7 @@ mod tests {
                              entry("pk:own", "own.glb")]}),
             &[("no-licence.glb", glb([1.0, 1.0, 0.5])), ("no-source.glb", glb([0.8, 0.8, 0.5])), ("own.glb", glb([0.6, 0.6, 0.6]))],
         );
-        let r = run(&mut s, "library.install", json!({"from": src.to_string_lossy()}));
+        let r = run(&mut s, "library.install", json!({"path": src.to_string_lossy()}));
         assert_eq!(r["items"], json!(1), "{r}");
         assert_eq!(r["licences"], json!({"CC0-1.0": 1}), "{r}");
         assert_eq!(
@@ -998,7 +998,7 @@ mod tests {
                    "items": [entry_without("mc:one", "one.glb", false, false)]}),
             &[("one.glb", glb([1.0, 1.0, 0.5]))],
         );
-        let r = run(&mut s, "library.install", json!({"from": src.to_string_lossy()}));
+        let r = run(&mut s, "library.install", json!({"path": src.to_string_lossy()}));
         assert_eq!(r["catalog"], json!("installed:My-Catalog--"), "{r}");
         assert_eq!(r["items"], json!(1), "{r}");
         assert_eq!(r["licences"], json!({"CC-BY-4.0": 1}), "{r}");
@@ -1036,7 +1036,7 @@ mod tests {
                              {"id": "h:abs", "name": "Abs", "category": "Furniture", "source": "s", "licence": "CC0-1.0", "file": "../hostile.glb"}]}),
             &[("odd.glb", glb([1.0, 1.0, 1.0])), ("huge.glb", glb([1.0, 1.0, 1.0]))],
         );
-        let r = run(&mut s, "library.install", json!({"from": src.to_string_lossy()}));
+        let r = run(&mut s, "library.install", json!({"path": src.to_string_lossy()}));
         assert_eq!(r["items"], json!(0), "{r}");
         assert_eq!(r["licences"], json!({}), "{r}");
         assert_eq!(r["skipped"].as_array().map(Vec::len), Some(6), "{r}");
@@ -1065,7 +1065,7 @@ mod tests {
                 ("test-mat-normal.png", cadcraft_io::png::encode_rgba8(normal.width, normal.height, &normal.rgba).unwrap()),
             ],
         );
-        let r = run(&mut s, "library.install", json!({"from": src.to_string_lossy()}));
+        let r = run(&mut s, "library.install", json!({"path": src.to_string_lossy()}));
         assert_eq!(r["items"], json!(1));
         assert_eq!(r["skipped"], json!([]));
         let installed = user.join("installed").join("mat");
@@ -1091,7 +1091,7 @@ mod tests {
             }]),
             &[("bad-mat.png", cadcraft_io::png::encode_rgba8(8, 8, &vec![255; 8 * 8 * 4]).unwrap())],
         );
-        let r = run(&mut s, "library.install", json!({"from": bad.to_string_lossy()}));
+        let r = run(&mut s, "library.install", json!({"path": bad.to_string_lossy()}));
         assert_eq!(r["items"], json!(0));
         assert_eq!(r["skipped"].as_array().map(Vec::len), Some(1));
         assert!(r["skipped"][0]["reason"].as_str().unwrap().contains("normal map"));
@@ -1128,7 +1128,7 @@ mod tests {
                 ("dup.glb", glb([1.0, 1.0, 1.0])),
             ],
         );
-        let r = run(&mut s, "library.install", json!({"from": src.to_string_lossy()}));
+        let r = run(&mut s, "library.install", json!({"path": src.to_string_lossy()}));
         assert_eq!(r["catalog"], json!("installed:mixed"));
         assert_eq!(r["items"], json!(1));
         assert_eq!(
@@ -1189,7 +1189,7 @@ mod tests {
         let r = run(
             &mut s,
             "library.local",
-            json!({"path": root.to_string_lossy(), "licence": "CC-BY-4.0", "category": "Appliances and plumbing fixtures"}),
+            json!({"path": root.to_string_lossy(), "license": "CC-BY-4.0", "category": "Appliances and plumbing fixtures"}),
         );
         assert_eq!(r["catalog"], json!("local"));
         assert_eq!(r["items"], json!(4));
@@ -1225,17 +1225,17 @@ mod tests {
         let again: Vec<_> = t.library.items().iter().filter(|i| i.catalog == "local").cloned().collect();
         assert_eq!(again, local);
         // Adding the same folder again replaces it (no duplicates).
-        let r = run(&mut s, "library.local", json!({"path": root.to_string_lossy(), "licence": "CC0-1.0"}));
+        let r = run(&mut s, "library.local", json!({"path": root.to_string_lossy(), "license": "CC0-1.0"}));
         assert_eq!(r["items"], json!(4));
         assert_eq!(s.library.local_catalogs().len(), 1);
         assert_eq!(s.library.item("local:loose").map(|i| (i.category.as_str(), i.licence.as_str())), Some(("Furniture", "CC0-1.0")));
         // Not a folder, an unknown or the User category: refused.
         for bad in [
-            json!({"path": dir.join("nowhere").to_string_lossy(), "licence": "CC0-1.0"}),
-            json!({"path": root.join("loose.GLB").to_string_lossy(), "licence": "CC0-1.0"}),
-            json!({"path": root.to_string_lossy(), "licence": "CC0-1.0", "category": "Spaceships"}),
-            json!({"path": root.to_string_lossy(), "licence": "CC0-1.0", "category": "User catalog"}),
-            json!({"licence": "CC0-1.0"}),
+            json!({"path": dir.join("nowhere").to_string_lossy(), "license": "CC0-1.0"}),
+            json!({"path": root.join("loose.GLB").to_string_lossy(), "license": "CC0-1.0"}),
+            json!({"path": root.to_string_lossy(), "license": "CC0-1.0", "category": "Spaceships"}),
+            json!({"path": root.to_string_lossy(), "license": "CC0-1.0", "category": "User catalog"}),
+            json!({"license": "CC0-1.0"}),
         ] {
             assert!(s.execute("library.local", &bad).is_err(), "{bad}");
         }
@@ -1251,7 +1251,7 @@ mod tests {
             std::fs::write(root.join(format!("{name}.glb")), crate::library::testing::glb(size)).unwrap();
         }
         let mut s = session(&dir.join("user-dir"));
-        run(&mut s, "library.local", json!({"path": root.to_string_lossy(), "licence": "CC0-1.0"}));
+        run(&mut s, "library.local", json!({"path": root.to_string_lossy(), "license": "CC0-1.0"}));
         let r = run(&mut s, "library.place", json!({"item": "local:rug", "at": [1, 1]}));
         let [w, d, h] = [0, 1, 2].map(|i| r["size"][i].as_f64().unwrap());
         assert!((w - 2.0).abs() < 1e-6 && (d - 1.4).abs() < 1e-6 && h > 0.0 && h < 0.01, "{r}");
@@ -1281,13 +1281,13 @@ mod tests {
         let r = run(&mut s, "library.local", local.clone());
         assert_eq!((r["items"].as_u64(), r["skipped"].as_array().map(Vec::len)), (Some(2), Some(1)), "{r}");
         for name in ["One", "Two"] {
-            run(&mut s, "material.new", json!({"name": name, "colour": "#112233"}));
+            run(&mut s, "material.new", json!({"name": name, "color": "#112233"}));
         }
         assert_eq!(run(&mut s, "library.local", local.clone()), r, "a file that cannot be read is still named");
         assert_eq!((reads(&a), reads(&b), reads(&bad)), (1, 1, 1));
         // The model itself is read when it is placed, and stays read when the catalogs are read again.
         run(&mut s, "library.place", json!({"item": "local:a", "at": [0, 0]}));
-        run(&mut s, "material.new", json!({"name": "Three", "colour": "#112233"}));
+        run(&mut s, "material.new", json!({"name": "Three", "color": "#112233"}));
         run(&mut s, "library.place", json!({"item": "local:a", "at": [2, 0]}));
         assert_eq!((reads(&a), reads(&b)), (2, 1));
         // Another start of the program.
@@ -1305,7 +1305,7 @@ mod tests {
         run(&mut s, "library.place", json!({"item": "local:a", "at": [4, 0]}));
         let placed = |s: &Session| s.doc().unwrap().arch.furnishings.last().unwrap().symbol.clone();
         assert_eq!(placed(&s), cadcraft_doc::arch::fnv1a64_hex(&changed), "placed as it is now");
-        run(&mut s, "material.new", json!({"name": "Four", "colour": "#112233"}));
+        run(&mut s, "material.new", json!({"name": "Four", "color": "#112233"}));
         let width = s.library.item("local:a").and_then(|i| i.size).unwrap()[0];
         assert!((width - 0.777).abs() < 1e-6, "{width}");
         assert_eq!((reads(&a), reads(&b)), (2, 1));
@@ -1326,7 +1326,7 @@ mod tests {
         std::fs::write(root.join("a.glb"), glb([0.9, 0.625, 0.914])).unwrap();
         std::fs::write(root.join("b.glb"), glb([0.4, 0.4, 0.4])).unwrap();
         let mut s = session(&dir.join("user-dir"));
-        run(&mut s, "library.local", json!({"path": root.to_string_lossy(), "licence": "CC0-1.0"}));
+        run(&mut s, "library.local", json!({"path": root.to_string_lossy(), "license": "CC0-1.0"}));
         let near = |v: &Value, want: [f64; 3]| (0..3).all(|k| (v[k].as_f64().unwrap() - want[k]).abs() < 1e-6);
         let r = run(&mut s, "library.place", json!({"item": "local:a", "at": [0, 0]}));
         assert!(near(&r["size"], [0.9, 0.625, 0.914]), "{r}");
@@ -1371,7 +1371,7 @@ mod tests {
         let want = ("Mine".to_string(), "lamp".to_string(), "ceiling".to_string(), false);
         assert_eq!(first.iter().map(seen).collect::<Vec<_>>(), [want.clone(), want]);
         // Making a material reads the catalogs again.
-        run(&mut s, "material.new", json!({"name": "One", "colour": "#112233"}));
+        run(&mut s, "material.new", json!({"name": "One", "color": "#112233"}));
         assert_eq!(local(&s), first);
         assert_eq!(local(&session(&user)), first);
         // A state written before there were options, and one with a flag nobody can read.
@@ -1401,7 +1401,7 @@ mod tests {
         let mut s = session(&dir.join("user-dir"));
         run(&mut s, "wall", json!({"points": [[0, 0], [5, 0], [5, 4], [0, 4], [0, 0]], "height": 2.4}));
         run(&mut s, "roomdetect", json!({}));
-        run(&mut s, "library.local", json!({"path": root.to_string_lossy(), "licence": "CC0-1.0", "placement": "ceiling"}));
+        run(&mut s, "library.local", json!({"path": root.to_string_lossy(), "license": "CC0-1.0", "placement": "ceiling"}));
         run(&mut s, "library.place", json!({"item": "local:rose", "at": [2, 2]}));
         let gap = |s: &Session| {
             let scene = cadcraft_arch3d::Scene3d::build(&s.doc().unwrap().arch);
@@ -1426,7 +1426,7 @@ mod tests {
             std::fs::write(root.join(name), bytes).unwrap();
         }
         let mut s = session(&dir.join("user-dir"));
-        let r = run(&mut s, "library.local", json!({"path": root.to_string_lossy(), "licence": "CC0-1.0", "category": "Backdrops"}));
+        let r = run(&mut s, "library.local", json!({"path": root.to_string_lossy(), "license": "CC0-1.0", "category": "Backdrops"}));
         assert_eq!(r["items"], json!(2));
         assert_eq!(
             r["skipped"],
@@ -1439,7 +1439,7 @@ mod tests {
         run(&mut s, "library.place", json!({"item": "local:dusk", "at": [0, 0]}));
         assert!(s.doc().unwrap().arch.hdr_images.contains_key("local:dusk"));
         // Among models a text is no surprise, and a sky is still a backdrop.
-        let r = run(&mut s, "library.local", json!({"path": root.to_string_lossy(), "licence": "CC0-1.0", "category": "Plants"}));
+        let r = run(&mut s, "library.local", json!({"path": root.to_string_lossy(), "license": "CC0-1.0", "category": "Plants"}));
         assert_eq!((r["items"].clone(), r["skipped"].as_array().unwrap().len()), (json!(2), 1));
         assert_eq!(s.library.item("local:noon").unwrap().category, "Backdrops");
     }
@@ -1454,7 +1454,7 @@ mod tests {
         let _ = std::fs::write(&path, glb([0.5, 0.5, 0.9]));
         let mut s = session(&user);
         let r =
-            run(&mut s, "library.local", json!({"path": root.to_string_lossy(), "licence": "CC0-1.0", "category": "Plants", "folder": "Kitchen"}));
+            run(&mut s, "library.local", json!({"path": root.to_string_lossy(), "license": "CC0-1.0", "category": "Plants", "folder": "Kitchen"}));
         assert_eq!(r["items"], json!(1));
         let item = s.library.item("local:Furniture/Chairs/chair").unwrap();
         assert_eq!(item.category, "Furniture");
@@ -1472,7 +1472,7 @@ mod tests {
         std::fs::write(root.join("a.glb"), &bytes).unwrap();
         std::fs::write(root.join("b.glb"), &bytes).unwrap();
         let mut s = session(&user);
-        let r = run(&mut s, "library.local", json!({"path": root.to_string_lossy(), "licence": "CC0-1.0", "dedupe": true}));
+        let r = run(&mut s, "library.local", json!({"path": root.to_string_lossy(), "license": "CC0-1.0", "dedupe": true}));
         assert_eq!(r["items"], json!(1));
         assert_eq!(r["skipped"][0]["reason"], json!("duplicate of a.glb"));
         assert!(s.library.item("local:a").is_some());
@@ -1487,7 +1487,7 @@ mod tests {
         let _ = std::fs::create_dir_all(&root);
         std::fs::write(root.join("chair.glb"), glb([0.5, 0.5, 0.9])).unwrap();
         let mut s = session(&user);
-        let _ = run(&mut s, "library.local", json!({"path": root.to_string_lossy(), "licence": "CC0-1.0", "noRedistribution": true}));
+        let _ = run(&mut s, "library.local", json!({"path": root.to_string_lossy(), "license": "CC0-1.0", "noRedistribution": true}));
         let item = s.library.item("local:chair").unwrap();
         assert!(!item.redistributable);
     }
@@ -1500,7 +1500,7 @@ mod tests {
         let _ = std::fs::create_dir_all(&root);
         std::fs::write(root.join("chair.glb"), glb([0.5, 0.5, 0.9])).unwrap();
         let mut s = session(&user);
-        let e = s.execute("library.local", &json!({"path": root.to_string_lossy(), "licence": "CC0-1.0", "category": "User catalog"}));
+        let e = s.execute("library.local", &json!({"path": root.to_string_lossy(), "license": "CC0-1.0", "category": "User catalog"}));
         assert!(e.is_err());
         let msg = e.unwrap_err().to_string();
         assert!(msg.contains("User catalog"));
@@ -1517,8 +1517,8 @@ mod tests {
         std::fs::write(root1.join("chair.glb"), glb([0.5, 0.5, 0.9])).unwrap();
         std::fs::write(root2.join("chair.glb"), glb([0.6, 0.6, 0.9])).unwrap();
         let mut s = session(&user);
-        run(&mut s, "library.local", json!({"path": root1.to_string_lossy(), "licence": "CC0-1.0"}));
-        run(&mut s, "library.local", json!({"path": root2.to_string_lossy(), "licence": "CC0-1.0"}));
+        run(&mut s, "library.local", json!({"path": root1.to_string_lossy(), "license": "CC0-1.0"}));
+        run(&mut s, "library.local", json!({"path": root2.to_string_lossy(), "license": "CC0-1.0"}));
         assert_eq!(s.library.local_catalogs().len(), 2);
         assert!(s.library.item("local:chair").is_some());
         assert!(s.library.item("local:chair-2").is_some());
@@ -1532,7 +1532,7 @@ mod tests {
         let _ = std::fs::create_dir_all(&root);
         std::fs::write(root.join("pull.glb"), glb([0.1, 0.02, 0.02])).unwrap();
         let mut s = session(&user);
-        let r = run(&mut s, "library.local", json!({"path": root.to_string_lossy(), "licence": "CC0-1.0", "symbolType": "pull"}));
+        let r = run(&mut s, "library.local", json!({"path": root.to_string_lossy(), "license": "CC0-1.0", "symbolType": "pull"}));
         assert_eq!(r["items"], json!(1));
         let item = s.library.item("local:pull").unwrap();
         assert_eq!(item.symbol_type, "pull");
@@ -1550,14 +1550,14 @@ mod tests {
         let path = root.to_string_lossy().into_owned();
 
         // Invalid placement
-        let e = s.execute("library.local", &json!({"path": path, "licence": "CC0-1.0", "placement": "orbit"}));
+        let e = s.execute("library.local", &json!({"path": path, "license": "CC0-1.0", "placement": "orbit"}));
         assert!(e.is_err(), "invalid placement accepted");
         let msg = e.unwrap_err().to_string();
         assert!(msg.contains("placement"), "{msg}");
 
         // Valid placements
         for p in ["floor", "wall", "ceiling", "counter", "in-cabinet"] {
-            let r = s.execute("library.local", &json!({"path": path, "licence": "CC0-1.0", "placement": p}));
+            let r = s.execute("library.local", &json!({"path": path, "license": "CC0-1.0", "placement": p}));
             assert!(r.is_ok(), "valid placement {p} refused: {r:?}");
         }
     }
@@ -1574,7 +1574,7 @@ mod tests {
 
         let mut s = session(&user);
         // Pass category "Furniture", but the folder is "Plants"
-        let r = run(&mut s, "library.local", json!({"path": root.to_string_lossy(), "licence": "CC0-1.0", "category": "Furniture"}));
+        let r = run(&mut s, "library.local", json!({"path": root.to_string_lossy(), "license": "CC0-1.0", "category": "Furniture"}));
         assert_eq!(r["items"], json!(1));
 
         let item = s.library.item("local:Plants/fern").unwrap();
@@ -1591,7 +1591,7 @@ mod tests {
         std::fs::write(root.join("pull.glb"), glb([0.1, 0.02, 0.02])).unwrap();
 
         let mut s = session(&user);
-        run(&mut s, "library.local", json!({"path": root.to_string_lossy(), "licence": "CC0-1.0", "symbolType": "pull"}));
+        run(&mut s, "library.local", json!({"path": root.to_string_lossy(), "license": "CC0-1.0", "symbolType": "pull"}));
 
         // Place a cabinet to attach the pull to
         run(&mut s, "wall", json!({"points": [[0.0, 0.0], [5.0, 0.0]]}));
@@ -1613,10 +1613,10 @@ mod tests {
         let path = root.to_string_lossy().into_owned();
         for bad in [
             json!({"path": path}),
-            json!({"path": path, "licence": ""}),
-            json!({"path": path, "licence": "   "}),
-            json!({"path": path, "licence": 0}),
-            json!({"path": path, "licence": null}),
+            json!({"path": path, "license": ""}),
+            json!({"path": path, "license": "   "}),
+            json!({"path": path, "license": 0}),
+            json!({"path": path, "license": null}),
         ] {
             let e = s.execute("library.local", &bad).err().map(|e| e.to_string()).unwrap_or_default();
             assert!(e.contains("needs a licence"), "{bad}: {e}");
@@ -1624,7 +1624,7 @@ mod tests {
         assert!(s.library.items().iter().all(|i| i.catalog != "local"), "nothing was added");
         assert!(s.library.local_catalogs().is_empty());
         assert!(!user.join("state.json").exists(), "nothing was remembered");
-        assert!(s.execute("library.local", &json!({"path": path, "licence": "CC0-1.0"})).is_ok());
+        assert!(s.execute("library.local", &json!({"path": path, "license": "CC0-1.0"})).is_ok());
         assert!(s.library.item("local:chair").is_some());
     }
 
@@ -1632,11 +1632,11 @@ mod tests {
     fn library_item_and_hostile_params() {
         let dir = TempDir::new("library-item");
         let mut s = session(&dir);
-        let r = run(&mut s, "library.item", json!({"id": "fixture:sink"}));
+        let r = run(&mut s, "library.item", json!({"item": "fixture:sink"}));
         assert_eq!(r["item"]["name"], json!("Sink"));
         assert_eq!(r["item"]["folder"], json!("Parametric"));
         assert_eq!(r["item"]["readOnly"], json!(true));
-        for bad in [json!({}), json!({"id": "nope"}), json!({"id": 3}), json!([])] {
+        for bad in [json!({}), json!({"item": "nope"}), json!({"item": 3}), json!([])] {
             assert!(s.execute("library.item", &bad).is_err(), "{bad}");
         }
         // The commands run without a drawing (the Start tab) and change no drawing.

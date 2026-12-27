@@ -4,8 +4,8 @@ import os
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'p7lib.inc')).read())
 WIN = 'window {"wall":"w0","offset":6.0,"width":1.2,"height":1.2,"sill":0.9,"style":"slider"}'
 _, rows, _, _ = run(HOUSE + [WIN] + ROOF + [
-    'elevation {"side":"south","insert":[0,-20]}', 'arch.inspect {"views":true}',
-    'arch.opening.move {"opening":"o1","offset":7.0}', 'arch.inspect {"views":true}',
+    'elevation {"side":"south","at":[0,-20]}', 'arch.inspect {"views":true}',
+    'arch.opening.move {"id":"o1","offset":7.0}', 'arch.inspect {"views":true}',
     'u {}', 'arch.inspect {"views":true}'])
 def span(nth, ident):
     L = [l for l in lines_of(views_of(rows, nth)[0]) if l['kind'] == 'opening' and l['id'] == ident]

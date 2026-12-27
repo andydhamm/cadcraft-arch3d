@@ -27,11 +27,11 @@ BAD_RENDER = [
 bad = [render_cmd(out, CAM, (64, 48), final='path', spp=1, **b) for b in BAD_RENDER]
 bad += [cmd('look', {'film': {'contrast': 99}}), cmd('look', {'projection': 'panini', 'compression': 7}), cmd('look', {'aperture': 0}),
         cmd('look', {'sun': {'disc': 1000}}), cmd('look', {'technique': 'hyperreal'}),
-        cmd('camera', {'save': 'c1', 'kind': 'full', 'eye': [0, -5], 'target': [0, 0, 1], 'compression': 7}),
-        cmd('camera', {'save': 'c2', 'kind': 'full', 'eye': [0, -5], 'target': [0, 0, 1], 'film': {'bloom': 9}}),
+        cmd('camera', {'name': 'c1', 'kind': 'full', 'eye': [0, -5], 'target': [0, 0, 1], 'compression': 7}),
+        cmd('camera', {'name': 'c2', 'kind': 'full', 'eye': [0, -5], 'target': [0, 0, 1], 'film': {'bloom': 9}}),
         cmd('pick3d', {'camera': CAM, 'size': [64, 48], 'pixel': [3, 3], 'projection': 'panini', 'compression': 3}),
-        cmd('render.ladder', {}), cmd('render.ladder', {'camera': 'nope', 'out': os.path.join(tmp, 'lad')}),
-        cmd('render.ladder', {'camera': 5, 'out': os.path.join(tmp, 'lad')})]
+        cmd('render.ladder', {}), cmd('render.ladder', {'camera': 'nope', 'path': os.path.join(tmp, 'lad')}),
+        cmd('render.ladder', {'camera': 5, 'path': os.path.join(tmp, 'lad')})]
 rc, rows, so, se = run(ROOM + [COLUMN] + bad + ['look {}', cmd('arch.inspect', {'cameras': True}), 'denoiser.info {}'], expect_ok=False, timeout=3000)
 errs = errors(se)
 if len(errs) < len(bad):

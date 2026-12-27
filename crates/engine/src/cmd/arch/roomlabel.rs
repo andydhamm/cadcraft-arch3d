@@ -93,9 +93,9 @@ impl RoomLabelTool {
         // Not `execute`: finishing the tool records the one undo
         // step, and `execute` would record another for each call.
         if rename {
-            run_within(s, "room", &json!({"id": room, "name": text})).map_err(retry)?;
+            run_within(s, "room.edit", &json!({"id": room, "name": text})).map_err(retry)?;
         }
-        run_within(s, "room.label", &json!({"room": room, "area": area.key()})).map_err(retry)?;
+        run_within(s, "room.label", &json!({"id": room, "labelArea": area.key()})).map_err(retry)?;
         Ok(Step::Done)
     }
 }
@@ -207,12 +207,12 @@ mod tests {
     fn room_label_sets_area_kind_one_undo_step_no_arch_revision() {
         let mut s = session();
         let (depth, rev) = (undo_len(&s), s.doc().unwrap().arch_revision);
-        let r = s.execute("room.label", &json!({"room": "r0", "area": "standard"})).unwrap();
+        let r = s.execute("room.label", &json!({"id": "r0", "labelArea": "standard"})).unwrap();
         assert_eq!(r, json!({"room": "r0", "area": "standard"}));
         assert_eq!(s.doc().unwrap().arch.rooms[0].label_area, LabelArea::Standard);
         assert_eq!(undo_len(&s), depth + 1);
         assert_eq!(s.doc().unwrap().arch_revision, rev);
-        s.execute("room.label", &json!({"room": "0", "area": "interior"})).unwrap();
+        s.execute("room.label", &json!({"id": "0", "labelArea": "interior"})).unwrap();
         assert_eq!(s.doc().unwrap().arch.rooms[0].label_area, LabelArea::Interior);
     }
 
@@ -223,14 +223,14 @@ mod tests {
         let before = s.doc().unwrap().arch.rooms.clone();
         for p in [
             json!({}),
-            json!({"room": "r0"}),
-            json!({"area": "standard"}),
-            json!({"room": "r9", "area": "standard"}),
-            json!({"room": "r0", "area": "gross"}),
-            json!({"room": 0, "area": "standard"}),
-            json!({"room": "r0", "area": 1}),
-            json!({"room": "rx", "area": "standard"}),
-            json!({"room": null, "area": null}),
+            json!({"id": "r0"}),
+            json!({"labelArea": "standard"}),
+            json!({"id": "r9", "labelArea": "standard"}),
+            json!({"id": "r0", "labelArea": "gross"}),
+            json!({"id": 0, "labelArea": "standard"}),
+            json!({"id": "r0", "labelArea": 1}),
+            json!({"id": "rx", "labelArea": "standard"}),
+            json!({"id": null, "labelArea": null}),
         ] {
             assert!(s.execute("room.label", &p).is_err(), "{p}");
         }
@@ -241,9 +241,9 @@ mod tests {
     #[test]
     fn room_label_accepts_case_insensitive_prefix_and_whitespace() {
         let mut s = session();
-        s.execute("room.label", &json!({"room": " R0 ", "area": "standard"})).unwrap();
+        s.execute("room.label", &json!({"id": " R0 ", "labelArea": "standard"})).unwrap();
         assert_eq!(s.doc().unwrap().arch.rooms[0].label_area, LabelArea::Standard);
-        s.execute("room.label", &json!({"room": "r0", "area": "interior"})).unwrap();
+        s.execute("room.label", &json!({"id": "r0", "labelArea": "interior"})).unwrap();
         assert_eq!(s.doc().unwrap().arch.rooms[0].label_area, LabelArea::Interior);
     }
 }

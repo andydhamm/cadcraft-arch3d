@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # DECK: a Deck room (floor, no ceiling) with a board surface at its own height above grade.
 set -uo pipefail
-DECK=(--cmd 'deck {"points":[[0,0],[4,0],[4,3],[0,3],[0,0]],"height":0.9,"name":"Rear deck"}')
+DECK=(--cmd 'deck {"polygon":[[0,0],[4,0],[4,3],[0,3],[0,0]],"height":0.9,"name":"Rear deck"}')
 i=$(cargo run -q -p cadcraft-cli -- run --metric "${DECK[@]}" --cmd 'arch.inspect {"rooms":true}' 2>/dev/null | tail -n 1) || { echo "FAIL: deck inspect crashed"; exit 1; }
 b=$(cargo run -q -p cadcraft-cli -- run --metric "${DECK[@]}" --cmd 'build3d {"probe":[[2,1.5,0.88],[2,1.5,2.39],[2,1.5,-0.15]]}' 2>/dev/null | tail -n 1) || { echo "FAIL: deck demo crashed"; exit 1; }
 python3 - "$i" "$b" <<'PY' || exit 1

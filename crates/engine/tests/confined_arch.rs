@@ -154,7 +154,7 @@ fn light_fixtures_read_ies_files_inside_the_roots_only() {
 #[test]
 fn illuminance_runs_confined() {
     let f = Folders::new("illuminance");
-    f.run(&mut session(), "illuminance", &json!({"point": [1.0, 1.0, 0.0]})).unwrap();
+    f.run(&mut session(), "illuminance", &json!({"at": [1.0, 1.0, 0.0]})).unwrap();
 }
 
 /// `library` only searches what the server already has; adding a folder stays refused.
@@ -164,7 +164,7 @@ fn library_searches_confined_but_adds_no_folder() {
     let mut s = session();
     f.run(&mut s, "library", &json!({"text": "chair"})).unwrap();
     for (command, params) in
-        [("library.install", json!({"from": f.path("read")})), ("library.local", json!({"path": f.path("read"), "licence": "CC0-1.0"}))]
+        [("library.install", json!({"path": f.path("read")})), ("library.local", json!({"path": f.path("read"), "license": "CC0-1.0"}))]
     {
         assert!(f.run(&mut s, command, &params).unwrap_err().contains("automation command refused"), "{command}");
     }
@@ -204,21 +204,21 @@ fn render_writes_inside_the_write_root_only() {
     std::fs::write(f.base.join("outside/a.png"), b"kept").unwrap();
     let inside = f.path("write/a.png");
     for path in f.escapes("write", "a.png") {
-        f.rejected(&mut s, "render", &json!({"out": path}));
-        f.rejected(&mut s, "render", &json!({"out": inside, "pfm": path}));
+        f.rejected(&mut s, "render", &json!({"path": path}));
+        f.rejected(&mut s, "render", &json!({"path": inside, "pfm": path}));
         f.rejected(&mut s, "render", &json!({"pfm": path}));
     }
     // The read root grants no writes.
-    f.rejected(&mut s, "render", &json!({"out": f.path("read/a.png")}));
+    f.rejected(&mut s, "render", &json!({"path": f.path("read/a.png")}));
     // A snapshot's name is made from `out`, and may itself be a link leading out.
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink(f.base.join("outside/a.png"), f.base.join("write/a-spp1.png")).unwrap();
-        f.rejected(&mut s, "render", &json!({"out": inside, "snapshots": [1]}));
+        f.rejected(&mut s, "render", &json!({"path": inside, "snapshots": [1]}));
     }
     assert_eq!(std::fs::read(f.base.join("outside/a.png")).unwrap(), b"kept");
     nothing_outside(&f, &["a.png"]);
-    f.run(&mut s, "render", &json!({"out": inside})).unwrap();
+    f.run(&mut s, "render", &json!({"path": inside})).unwrap();
     f.run(&mut s, "render", &json!({})).unwrap();
 }
 
@@ -226,9 +226,9 @@ fn render_writes_inside_the_write_root_only() {
 fn render_ladder_writes_inside_the_write_root_only() {
     let f = Folders::new("ladder");
     let mut s = renderer();
-    s.execute("camera", &json!({"save": "front", "azimuth": 30, "elevation": 20, "distance": 12})).unwrap();
+    s.execute("camera", &json!({"name": "front", "azimuth": 30, "elevation": 20, "distance": 12})).unwrap();
     for folder in f.escapes("write", "rungs") {
-        f.rejected(&mut s, "render.ladder", &json!({"camera": "front", "out": folder}));
+        f.rejected(&mut s, "render.ladder", &json!({"camera": "front", "path": folder}));
     }
     nothing_outside(&f, &[]);
     // Any one of its files may be a link leading out, and then none is written.
@@ -238,11 +238,11 @@ fn render_ladder_writes_inside_the_write_root_only() {
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(f.base.join("outside").join(name), b"kept").unwrap();
         std::os::unix::fs::symlink(f.base.join("outside").join(name), folder.join(name)).unwrap();
-        f.rejected(&mut s, "render.ladder", &json!({"camera": "front", "out": folder.to_string_lossy()}));
+        f.rejected(&mut s, "render.ladder", &json!({"camera": "front", "path": folder.to_string_lossy()}));
         assert_eq!(std::fs::read(f.base.join("outside").join(name)).unwrap(), b"kept");
         assert!(!folder.join("rung-0.png").exists(), "{name}");
     }
-    f.run(&mut s, "render.ladder", &json!({"camera": "front", "out": f.path("write/ok")})).unwrap();
+    f.run(&mut s, "render.ladder", &json!({"camera": "front", "path": f.path("write/ok")})).unwrap();
 }
 
 #[test]

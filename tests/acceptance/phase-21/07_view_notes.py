@@ -18,8 +18,8 @@ SET = HOUSE + [SH_CAB, cmd('elevation', {"room": NW, "wall": "w5"}),
                cmd('view.note', {"view": "v0", "text": "PAINT GRADE", "at": [-6.5, 1.5]}),
                cmd('view.note', {"view": "v0", "text": "BASE", "attach": {"object": "cb0", "corner": "topLeft"},
                                  "offset": [0, 0.1]}),
-               cmd('view.dim', {"view": "v0", "a": {"object": "cb0", "corner": "bottomLeft"},
-                                "b": {"object": "cb0", "corner": "bottomRight"}})]
+               cmd('view.dim', {"view": "v0", "from": {"object": "cb0", "corner": "bottomLeft"},
+                                "to": {"object": "cb0", "corner": "bottomRight"}})]
 
 
 def notes(insp, what):
@@ -53,8 +53,8 @@ if abs(num(na['DIM'].get('value'), 'dimension value') - 0.6) > SH_TOL:
 placed_ok(va, na['PAINT GRADE'], "before")
 
 # The wall moves: w5 to x = 5.5, rooms re-detected; the view regenerates and finds its room again.
-MOVE = [cmd('arch.wall.stretch', {"wall": "w5", "end": "start", "to": [5.5, 3]}),
-        cmd('arch.wall.stretch', {"wall": "w5", "end": "end", "to": [5.5, 8]}), 'roomdetect {}']
+MOVE = [cmd('arch.wall.stretch', {"id": "w5", "end": "start", "to": [5.5, 3]}),
+        cmd('arch.wall.stretch', {"id": "w5", "end": "end", "to": [5.5, 8]}), 'roomdetect {}']
 rr = sh_run_ok(SET + MOVE + [INSPECT21], "the wall move")
 insp = inspected(rr)
 vb, nb = notes(insp, "after the wall moved")

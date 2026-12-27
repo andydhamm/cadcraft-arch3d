@@ -45,7 +45,7 @@
 #           Ceiling items over a soffit hang from its underside, and moving a soffit re-seats the items under it. Drawn in
 #           plan as a dashed outline on A-CLNG.
 #   soffit.edit {"id", "rect"? | "polygon"?, "bottom"? | "depth"?, "material"?}; soffit.delete {"id"}
-#   foundation {"type": "stem" | "slab", "footingDepth"?: 1.2, "level"?: name | index}
+#   foundation {"kind": "stem" | "slab", "footingDepth"?: 1.2, "level"?: name | index}
 #        -> {"foundations": ["fd0", ...], "handles", "walls": [founded wall labels], "concrete": [walls retyped]}. One per
 #           level with exterior walls that have no level below them (updated in place when it exists). Stem: a 0.2 m
 #           concrete wall flush with the outer face from the floor structure's underside down to a 0.6 x 0.25 m footing
@@ -98,8 +98,8 @@ HOUSE = house_walls() + ['roomdetect {}']
 
 def gable(rise):
     """The phase-4 gable with another pitch rise (over a run of 12)."""
-    return cmd('roofauto', {"pitchRise": rise, "pitchRun": 12,
-                            "walls": [{"wall": "w1", "directive": "gable"}, {"wall": "w3", "directive": "gable"}]})
+    return cmd('roofauto', {"pitch": rise, 
+                            "walls": [{"wall": "w1", "roof": "gable"}, {"wall": "w3", "roof": "gable"}]})
 
 
 GABLE = gable(6)

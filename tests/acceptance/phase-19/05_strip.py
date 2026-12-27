@@ -10,7 +10,7 @@ exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'p19lib.inc')
 
 tmp = tempfile.mkdtemp()
 WANT = 500 / math.pi * (1 / (2.4 ** 2 + 1) + math.atan(1 / 2.4) / 2.4)
-STRIP = {"type": "LED strip", "path": [[1, 2], [3, 2]], "height": 2.4, "lumensPerMetre": 500, "facing": "down"}
+STRIP = {"type": "LED strip", "points": [[1, 2], [3, 2]], "height": 2.4, "lumensPerMeter": 500, "facing": "down"}
 INSPECT = cmd('arch.inspect', {"lights": True, "cabinets": True})
 
 
@@ -25,10 +25,10 @@ def length_of(path, closed):
 
 
 # (a) the brief's number, half the lumens, facing out.
-rows = run_ok(ROOM + [cmd('lightfixture', STRIP), cmd('illuminance', {"point": [2, 2, 0]}), INSPECT,
-                      cmd('lightfixture.edit', {"id": "lf0", "lumensPerMetre": 250}), cmd('illuminance', {"point": [2, 2, 0]}),
-                      cmd('lightfixture.edit', {"id": "lf0", "lumensPerMetre": 500, "facing": "out"}),
-                      cmd('illuminance', {"point": [2, 2, 0]})], "a strip light")
+rows = run_ok(ROOM + [cmd('lightfixture', STRIP), cmd('illuminance', {"at": [2, 2, 0]}), INSPECT,
+                      cmd('lightfixture.edit', {"id": "lf0", "lumensPerMeter": 250}), cmd('illuminance', {"at": [2, 2, 0]}),
+                      cmd('lightfixture.edit', {"id": "lf0", "lumensPerMeter": 500, "facing": "out"}),
+                      cmd('illuminance', {"at": [2, 2, 0]})], "a strip light")
 lx = [num(r['lux'], 'lux') for r in rows if isinstance(r, dict) and 'lux' in r and 'direct' in r]
 if len(lx) != 3:
     fail(f"three illuminance replies: {lx}")

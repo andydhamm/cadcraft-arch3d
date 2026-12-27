@@ -11,7 +11,7 @@ import os
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'p16lib.inc')).read())
 
 tmp = tempfile.mkdtemp()
-STEM = cmd('foundation', {"type": "stem"})
+STEM = cmd('foundation', {"kind": "stem"})
 
 
 def foundation_reply(rows, nth=-1):
@@ -65,7 +65,7 @@ if 'foundation' not in kinds:
 print(f"ok: the section's rings include kind foundation ({kinds})")
 
 # 4. FOUNDATION again on the level updates it in place.
-rr = run_ok(HOUSE + [STEM, cmd('foundation', {"type": "stem", "footingDepth": 1.5}),
+rr = run_ok(HOUSE + [STEM, cmd('foundation', {"kind": "stem", "footingDepth": 1.5}),
                      probe_cmd([[5, 0.25, -1.4], [5, 0.25, -1.1]]), INSPECT16], "foundation {footingDepth 1.5} on the same level")
 if foundation_reply(rr).get('foundations') != [FD]:
     fail(f"the second FOUNDATION updates {FD} in place: {json.dumps(foundation_reply(rr))[:300]}")

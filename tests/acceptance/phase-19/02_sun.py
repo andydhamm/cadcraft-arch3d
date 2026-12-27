@@ -17,7 +17,7 @@ PATH = {"method": "path", "bounces": 0, "spp": 256}
 
 
 def ill(point, sun, **k):
-    return cmd('illuminance', dict({"point": point, "sun": sun}, **NOSKY, **k))
+    return cmd('illuminance', dict({"at": point, "sun": sun}, **NOSKY, **k))
 
 
 def lux_replies(rows):
@@ -76,7 +76,7 @@ for r, (mode, shadows) in zip(rs, keys):
 
 # (d) named sun angles: list, measure, use in the look, refuse deleting one in use.
 rows = run_ok([SITE, COLUMN, cmd('sunangle', dict({"name": "noon"}, **NOON)),
-               cmd('sunangle', {"name": "low", "azimuth": 180, "elevation": 30}), cmd('sunangle', {"list": True}),
+               cmd('sunangle', {"name": "low", "azimuth": 180, "elevation": 30}), cmd('sunangle.list', {}),
                ill(P, {"angle": "low"}), cmd('look', {"sun": {"angle": "noon"}}),
                render_cmd(os.path.join(tmp, 'angle.png'), CAM, (32, 24))], "sun angles")
 lists = [r['sunAngles'] for r in rows if isinstance(r, dict) and isinstance(r.get('sunAngles'), list)]
@@ -95,9 +95,9 @@ if not (isinstance(nd, list) and isinstance(sd, list) and len(sd) == 3 and all(a
 # Every sunangle reply carries sunAngles (the definition, the list and the accepted delete; the refused delete has
 # none), so the replies are: [noon] (defined), [noon] (listed after the refusal), [] (deleted), [] (listed).
 rc, rr, so, se = run([SITE, cmd('sunangle', dict({"name": "noon"}, **NOON)), cmd('look', {"sun": {"angle": "noon"}}),
-                      cmd('sunangle', {"delete": "noon"}), cmd('sunangle', {"list": True}),
-                      cmd('look', {"sun": {"angle": None}}), cmd('sunangle', {"delete": "noon"}),
-                      cmd('sunangle', {"list": True})], expect_ok=False)
+                      cmd('sunangle.delete', {"name": "noon"}), cmd('sunangle.list', {}),
+                      cmd('look', {"sun": {"angle": None}}), cmd('sunangle.delete', {"name": "noon"}),
+                      cmd('sunangle.list', {})], expect_ok=False)
 lists = [r['sunAngles'] for r in rr if isinstance(r, dict) and isinstance(r.get('sunAngles'), list)]
 names = [[a.get('name') for a in l if isinstance(a, dict)] for l in lists]
 if not errors(se) or len(names) < 3 or names[1] != ['noon'] or names[-1] != []:

@@ -839,7 +839,7 @@ mod tests {
     #[test]
     fn camera_tool_defaults_its_name_and_eye_height() {
         let mut s = Session::new();
-        s.execute("camera", &json!({ "save": "Camera 1", "azimuth": 0.0 })).unwrap();
+        s.execute("camera", &json!({ "name": "Camera 1", "azimuth": 0.0 })).unwrap();
         click_camera(&mut s, Vec2::new(0.0, 0.0), Vec2::new(0.0, 5.0));
         let floor = s.doc().unwrap().arch.levels.first().map_or(0.0, |l| l.elevation);
         let cam = s.doc().unwrap().arch.camera_by_name("Camera 2").cloned().unwrap();
@@ -863,7 +863,7 @@ mod tests {
     #[test]
     fn camera_tool_makes_the_camera_current() {
         let mut s = Session::new();
-        s.execute("camera", &json!({ "save": "old", "azimuth": 0.0 })).unwrap();
+        s.execute("camera", &json!({ "name": "old", "azimuth": 0.0 })).unwrap();
         click_camera(&mut s, Vec2::new(12.0, 0.0), Vec2::new(12.0, 9.0));
         assert_eq!(s.doc().unwrap().arch.active_camera.as_deref(), Some("Camera 1"));
     }
@@ -871,21 +871,21 @@ mod tests {
     #[test]
     fn camera_save_list_use_and_delete() {
         let mut s = Session::new();
-        let r = s.execute("camera", &json!({ "save": "front", "azimuth": 10.0, "distance": 20.0 })).unwrap();
+        let r = s.execute("camera", &json!({ "name": "front", "azimuth": 10.0, "distance": 20.0 })).unwrap();
         assert_eq!(r["active"], json!("front"));
         assert_eq!(r["cameras"][0]["distance"], json!(20.0));
-        s.execute("camera", &json!({ "save": "plan", "kind": "full", "eye": [5.0, 5.0], "fov": 60.0 })).unwrap();
-        let l = s.execute("camera", &json!({ "list": true })).unwrap();
+        s.execute("camera", &json!({ "name": "plan", "kind": "full", "eye": [5.0, 5.0], "fov": 60.0 })).unwrap();
+        let l = s.execute("camera.list", &json!({})).unwrap();
         assert_eq!(l["cameras"].as_array().unwrap().len(), 2);
         assert_eq!(l["cameras"][1]["kind"], json!("full"));
         assert_eq!(l["active"], json!("plan"));
-        let u = s.execute("camera", &json!({ "use": "front" })).unwrap();
+        let u = s.execute("camera.use", &json!({ "name": "front" })).unwrap();
         assert_eq!(u["active"], json!("front"));
-        assert!(s.execute("camera", &json!({ "use": "nope" })).is_err());
-        let d = s.execute("camera", &json!({ "delete": "front" })).unwrap();
+        assert!(s.execute("camera.use", &json!({ "name": "nope" })).is_err());
+        let d = s.execute("camera.delete", &json!({ "name": "front" })).unwrap();
         assert_eq!(d["active"], json!(null));
         assert_eq!(cam_count(&s), 1);
-        assert!(s.execute("camera", &json!({ "delete": "front" })).is_err());
+        assert!(s.execute("camera.delete", &json!({ "name": "front" })).is_err());
         s.execute("u", &json!({})).unwrap();
         assert_eq!(cam_count(&s), 2);
     }
@@ -893,10 +893,10 @@ mod tests {
     #[test]
     fn camera_list_does_not_mutate_the_document() {
         let mut s = Session::new();
-        s.execute("camera", &json!({ "save": "a", "azimuth": 0.0 })).unwrap();
+        s.execute("camera", &json!({ "name": "a", "azimuth": 0.0 })).unwrap();
         let rev = s.doc().unwrap().arch_revision;
         let cams = s.doc().unwrap().arch.cameras.clone();
-        s.execute("camera", &json!({ "list": true })).unwrap();
+        s.execute("camera.list", &json!({})).unwrap();
         assert_eq!(s.doc().unwrap().arch_revision, rev);
         assert_eq!(s.doc().unwrap().arch.cameras, cams);
     }
@@ -912,7 +912,7 @@ mod tests {
         ));
         doc.touch_arch();
         s.execute("lightset", &json!({ "name": "night", "lights": { "lf0": { "on": false, "brightness": 0.25 } } })).unwrap();
-        s.execute("camera", &json!({ "save": "front", "azimuth": 0.0, "lightSet": "night" })).unwrap();
+        s.execute("camera", &json!({ "name": "front", "azimuth": 0.0, "lightSet": "night" })).unwrap();
         let camera = s.doc().unwrap().arch.camera_by_name("front").unwrap();
         assert_eq!(camera.light_set.as_deref(), Some("night"));
         let set = s.doc().unwrap().arch.light_sets.iter().find(|set| set.name == "night").unwrap();
@@ -922,20 +922,20 @@ mod tests {
     #[test]
     fn camera_save_refuses_duplicate_and_non_finite() {
         let mut s = Session::new();
-        s.execute("camera", &json!({ "save": "a", "azimuth": 0.0 })).unwrap();
+        s.execute("camera", &json!({ "name": "a", "azimuth": 0.0 })).unwrap();
         for p in [
-            json!({ "save": "a" }),
-            json!({ "save": "  " }),
-            json!({ "save": "b", "distance": 0.0 }),
-            json!({ "save": "b", "distance": 1e7 }),
-            json!({ "save": "b", "elevation": 90.0 }),
-            json!({ "save": "b", "fov": 180.0 }),
-            json!({ "save": "b", "fov": 0.0 }),
-            json!({ "save": "b", "azimuth": "x" }),
-            json!({ "save": "b", "target": [1.0, "nan", 0.0] }),
-            json!({ "save": "b", "kind": "full" }),
-            json!({ "save": "b", "kind": "full", "eye": [0.0, 0.0] }),
-            json!({ "save": "b", "kind": "weird" }),
+            json!({ "name": "a" }),
+            json!({ "name": "  " }),
+            json!({ "name": "b", "distance": 0.0 }),
+            json!({ "name": "b", "distance": 1e7 }),
+            json!({ "name": "b", "elevation": 90.0 }),
+            json!({ "name": "b", "fov": 180.0 }),
+            json!({ "name": "b", "fov": 0.0 }),
+            json!({ "name": "b", "azimuth": "x" }),
+            json!({ "name": "b", "target": [1.0, "nan", 0.0] }),
+            json!({ "name": "b", "kind": "full" }),
+            json!({ "name": "b", "kind": "full", "eye": [0.0, 0.0] }),
+            json!({ "name": "b", "kind": "weird" }),
         ] {
             let r = s.execute("camera", &p);
             assert!(matches!(r, Err(EngineError::BadParams { .. })), "{p:?} -> {r:?}");
@@ -1137,7 +1137,7 @@ mod tests {
             .execute(
                 "camera",
                 &json!({
-                    "save": "front",
+                    "name": "front",
                     "kind": "full",
                     "eye": [3.0, -8.0, 1.6],
                     "target": [3.0, 0.0, 1.05],
@@ -1160,7 +1160,7 @@ mod tests {
             .execute(
                 "camera",
                 &json!({
-                    "save": "front",
+                    "name": "front",
                     "kind": "full",
                     "eye": [3.0, -8.0],
                     "eyeHeight": 1.6,
@@ -1181,7 +1181,7 @@ mod tests {
         s.execute(
             "camera",
             &json!({
-                "save": "front",
+                "name": "front",
                 "kind": "full",
                 "eye": [3.0, -8.0, 1.6],
                 "target": [3.0, 0.0, 1.05]
@@ -1191,7 +1191,7 @@ mod tests {
         s.execute(
             "camera",
             &json!({
-                "save": "overview",
+                "name": "overview",
                 "kind": "orbit",
                 "azimuth": 0.0,
                 "distance": 20.0
@@ -1199,7 +1199,7 @@ mod tests {
         )
         .unwrap();
 
-        let l = s.execute("camera", &json!({ "list": true })).unwrap();
+        let l = s.execute("camera.list", &json!({})).unwrap();
         let cams = l["cameras"].as_array().unwrap();
         assert_eq!(cams.len(), 2);
 
@@ -1221,7 +1221,7 @@ mod tests {
         let r = s.execute(
             "camera",
             &json!({
-                "save": "front",
+                "name": "front",
                 "kind": "full",
                 "eye": [3.0, -8.0, 1.6],
                 "eyeHeight": 2.0
@@ -1236,8 +1236,8 @@ mod tests {
     fn camera_save_full_refuses_4_component_eye() {
         let mut s = Session::new();
         for p in [
-            json!({ "save": "a", "kind": "full", "eye": [1.0, 2.0, 3.0, 4.0] }),
-            json!({ "save": "b", "kind": "orbit", "eye": [1.0, 2.0, 3.0, 4.0] }),
+            json!({ "name": "a", "kind": "full", "eye": [1.0, 2.0, 3.0, 4.0] }),
+            json!({ "name": "b", "kind": "orbit", "eye": [1.0, 2.0, 3.0, 4.0] }),
         ] {
             let r = s.execute("camera", &p);
             assert!(matches!(r, Err(EngineError::BadParams { .. })), "{p:?} -> {r:?}");
@@ -1250,10 +1250,10 @@ mod tests {
     fn camera_save_full_refuses_null_in_eye() {
         let mut s = Session::new();
         for p in [
-            json!({ "save": "a", "kind": "full", "eye": [null, 2.0, 3.0] }),
-            json!({ "save": "b", "kind": "full", "eye": [1.0, null, 3.0] }),
-            json!({ "save": "c", "kind": "full", "eye": [1.0, 2.0, null] }),
-            json!({ "save": "d", "kind": "full", "eye": [null, 2.0] }),
+            json!({ "name": "a", "kind": "full", "eye": [null, 2.0, 3.0] }),
+            json!({ "name": "b", "kind": "full", "eye": [1.0, null, 3.0] }),
+            json!({ "name": "c", "kind": "full", "eye": [1.0, 2.0, null] }),
+            json!({ "name": "d", "kind": "full", "eye": [null, 2.0] }),
         ] {
             let r = s.execute("camera", &p);
             assert!(matches!(r, Err(EngineError::BadParams { .. })), "{p:?} -> {r:?}");
@@ -1265,7 +1265,7 @@ mod tests {
     #[test]
     fn camera_save_full_refuses_orbit_with_3d_eye() {
         let mut s = Session::new();
-        let r = s.execute("camera", &json!({ "save": "a", "kind": "orbit", "eye": [1.0, 2.0, 3.0] }));
+        let r = s.execute("camera", &json!({ "name": "a", "kind": "orbit", "eye": [1.0, 2.0, 3.0] }));
         assert!(matches!(r, Err(EngineError::BadParams { .. })), "orbit with 3D eye should be rejected");
         assert_eq!(cam_count(&s), 0);
     }
@@ -1274,7 +1274,7 @@ mod tests {
     #[test]
     fn camera_save_full_without_target_defaults_to_origin() {
         let mut s = Session::new();
-        let r = s.execute("camera", &json!({ "save": "a", "kind": "full", "eye": [3.0, -8.0, 1.6] })).unwrap();
+        let r = s.execute("camera", &json!({ "name": "a", "kind": "full", "eye": [3.0, -8.0, 1.6] })).unwrap();
         assert_eq!(r["active"], json!("a"));
         assert_eq!(r["cameras"][0]["target"], json!([0.0, 0.0, 0.0]));
         assert_eq!(r["cameras"][0]["eye"], json!([3.0, -8.0, 1.6]));
@@ -1284,10 +1284,10 @@ mod tests {
     #[test]
     fn camera_save_full_accepts_negative_and_large_eye() {
         let mut s = Session::new();
-        let r = s.execute("camera", &json!({ "save": "neg", "kind": "full", "eye": [-100.0, -200.0, -50.0] })).unwrap();
+        let r = s.execute("camera", &json!({ "name": "neg", "kind": "full", "eye": [-100.0, -200.0, -50.0] })).unwrap();
         assert_eq!(r["cameras"][0]["eye"], json!([-100.0, -200.0, -50.0]));
 
-        let r2 = s.execute("camera", &json!({ "save": "big", "kind": "full", "eye": [1e308, 1e308, 1e308] })).unwrap();
+        let r2 = s.execute("camera", &json!({ "name": "big", "kind": "full", "eye": [1e308, 1e308, 1e308] })).unwrap();
         assert_eq!(r2["cameras"][1]["eye"], json!([1e308, 1e308, 1e308]));
         assert_eq!(cam_count(&s), 2);
     }
@@ -1296,7 +1296,7 @@ mod tests {
     #[test]
     fn camera_save_can_be_undone() {
         let mut s = Session::new();
-        s.execute("camera", &json!({ "save": "a", "azimuth": 0.0, "distance": 5.0 })).unwrap();
+        s.execute("camera", &json!({ "name": "a", "azimuth": 0.0, "distance": 5.0 })).unwrap();
         assert_eq!(cam_count(&s), 1);
         s.execute("u", &json!({})).unwrap();
         assert_eq!(cam_count(&s), 0);
@@ -1318,7 +1318,7 @@ mod tests {
     #[test]
     fn orbit_camera_can_have_explicit_eye() {
         let mut s = Session::new();
-        let r = s.execute("camera", &json!({ "save": "a", "kind": "orbit", "azimuth": 0.0, "eye": [1.0, 2.0], "distance": 5.0 })).unwrap();
+        let r = s.execute("camera", &json!({ "name": "a", "kind": "orbit", "azimuth": 0.0, "eye": [1.0, 2.0], "distance": 5.0 })).unwrap();
         assert_eq!(r["active"], json!("a"));
         assert_eq!(r["cameras"][0]["eye"], json!([1.0, 2.0]));
         assert_eq!(r["cameras"][0]["kind"], json!("orbit"));
@@ -1328,10 +1328,10 @@ mod tests {
     #[test]
     fn camera_list_preserves_save_order() {
         let mut s = Session::new();
-        s.execute("camera", &json!({ "save": "first", "azimuth": 0.0 })).unwrap();
-        s.execute("camera", &json!({ "save": "second", "azimuth": 0.0 })).unwrap();
-        s.execute("camera", &json!({ "save": "third", "azimuth": 0.0 })).unwrap();
-        let l = s.execute("camera", &json!({ "list": true })).unwrap();
+        s.execute("camera", &json!({ "name": "first", "azimuth": 0.0 })).unwrap();
+        s.execute("camera", &json!({ "name": "second", "azimuth": 0.0 })).unwrap();
+        s.execute("camera", &json!({ "name": "third", "azimuth": 0.0 })).unwrap();
+        let l = s.execute("camera.list", &json!({})).unwrap();
         let names: Vec<String> = l["cameras"].as_array().unwrap().iter().map(|c| c["name"].as_str().unwrap().to_string()).collect();
         assert_eq!(names, vec!["first", "second", "third"]);
     }
@@ -1340,13 +1340,13 @@ mod tests {
     #[test]
     fn camera_use_sets_active_and_is_undone() {
         let mut s = Session::new();
-        s.execute("camera", &json!({ "save": "a", "azimuth": 0.0 })).unwrap();
-        s.execute("camera", &json!({ "save": "b", "azimuth": 0.0 })).unwrap();
+        s.execute("camera", &json!({ "name": "a", "azimuth": 0.0 })).unwrap();
+        s.execute("camera", &json!({ "name": "b", "azimuth": 0.0 })).unwrap();
         // active is now "b"
-        let u = s.execute("camera", &json!({ "use": "a" })).unwrap();
+        let u = s.execute("camera.use", &json!({ "name": "a" })).unwrap();
         assert_eq!(u["active"], json!("a"));
         s.execute("u", &json!({})).unwrap();
-        let l = s.execute("camera", &json!({ "list": true })).unwrap();
+        let l = s.execute("camera.list", &json!({})).unwrap();
         assert_eq!(l["active"], json!("b"));
     }
 
@@ -1359,7 +1359,7 @@ mod tests {
         doc.arch.look.exposure = cadcraft_doc::arch::ExposureSetting::Manual { ev100: 3.0 };
         doc.touch_arch();
         // Save a camera — it captures the global look
-        s.execute("camera", &json!({ "save": "a", "azimuth": 0.0 })).unwrap();
+        s.execute("camera", &json!({ "name": "a", "azimuth": 0.0 })).unwrap();
         // Change the global look
         let doc = s.doc_mut().unwrap();
         doc.arch.look.tone_map = cadcraft_doc::arch::ToneMap::Aces;
@@ -1375,9 +1375,9 @@ mod tests {
     #[test]
     fn orbit_changes_live_reset_restores_update_saves() {
         let mut s = Session::new();
-        s.execute("camera", &json!({ "save": "a", "azimuth": 0.0, "distance": 10.0 })).unwrap();
+        s.execute("camera", &json!({ "name": "a", "azimuth": 0.0, "distance": 10.0 })).unwrap();
         // Orbit changes the live pose
-        s.execute("camera.orbit", &json!({ "name": "a", "azimuth": 30.0 })).unwrap();
+        s.execute("camera.orbit", &json!({ "name": "a", "azimuthBy": 30.0 })).unwrap();
         let cam = s.doc().unwrap().arch.camera_by_name("a").unwrap();
         assert_eq!(cam.azimuth_deg, Some(30.0));
         // Reset restores the saved pose
@@ -1385,11 +1385,11 @@ mod tests {
         let cam = s.doc().unwrap().arch.camera_by_name("a").unwrap();
         assert_eq!(cam.azimuth_deg, Some(0.0));
         // Update applies and saves
-        s.execute("camera.update", &json!({ "name": "a", "azimuth": 45.0 })).unwrap();
+        s.execute("camera.edit", &json!({ "name": "a", "azimuth": 45.0 })).unwrap();
         let cam = s.doc().unwrap().arch.camera_by_name("a").unwrap();
         assert_eq!(cam.azimuth_deg, Some(45.0));
         // After update, reset goes to the new saved state
-        s.execute("camera.orbit", &json!({ "name": "a", "azimuth": 10.0 })).unwrap();
+        s.execute("camera.orbit", &json!({ "name": "a", "azimuthBy": 10.0 })).unwrap();
         s.execute("camera.reset", &json!({ "name": "a" })).unwrap();
         let cam = s.doc().unwrap().arch.camera_by_name("a").unwrap();
         assert_eq!(cam.azimuth_deg, Some(45.0));
@@ -1398,55 +1398,55 @@ mod tests {
     #[test]
     fn camera_update_refuses_no_keys() {
         let mut s = Session::new();
-        s.execute("camera", &json!({ "save": "a", "azimuth": 0.0 })).unwrap();
-        assert!(s.execute("camera.update", &json!({ "name": "a" })).is_err());
+        s.execute("camera", &json!({ "name": "a", "azimuth": 0.0 })).unwrap();
+        assert!(s.execute("camera.edit", &json!({ "name": "a" })).is_err());
     }
 
     #[test]
     fn camera_update_refuses_invalid_elevation() {
         let mut s = Session::new();
-        s.execute("camera", &json!({ "save": "a", "azimuth": 0.0 })).unwrap();
-        assert!(s.execute("camera.update", &json!({ "name": "a", "elevation": 90.0 })).is_err());
-        assert!(s.execute("camera.update", &json!({ "name": "a", "elevation": -90.0 })).is_err());
-        let r = s.execute("camera.update", &json!({ "name": "a", "elevation": 45.0 })).unwrap();
+        s.execute("camera", &json!({ "name": "a", "azimuth": 0.0 })).unwrap();
+        assert!(s.execute("camera.edit", &json!({ "name": "a", "elevation": 90.0 })).is_err());
+        assert!(s.execute("camera.edit", &json!({ "name": "a", "elevation": -90.0 })).is_err());
+        let r = s.execute("camera.edit", &json!({ "name": "a", "elevation": 45.0 })).unwrap();
         assert_eq!(r["cameras"][0]["elevation"], json!(45.0));
     }
 
     #[test]
     fn camera_update_refuses_invalid_distance() {
         let mut s = Session::new();
-        s.execute("camera", &json!({ "save": "a", "azimuth": 0.0 })).unwrap();
-        assert!(s.execute("camera.update", &json!({ "name": "a", "distance": 0.0 })).is_err());
-        assert!(s.execute("camera.update", &json!({ "name": "a", "distance": 2000000.0 })).is_err());
-        let r = s.execute("camera.update", &json!({ "name": "a", "distance": 50.0 })).unwrap();
+        s.execute("camera", &json!({ "name": "a", "azimuth": 0.0 })).unwrap();
+        assert!(s.execute("camera.edit", &json!({ "name": "a", "distance": 0.0 })).is_err());
+        assert!(s.execute("camera.edit", &json!({ "name": "a", "distance": 2000000.0 })).is_err());
+        let r = s.execute("camera.edit", &json!({ "name": "a", "distance": 50.0 })).unwrap();
         assert_eq!(r["cameras"][0]["distance"], json!(50.0));
     }
 
     #[test]
     fn camera_update_refuses_level_on_non_overview() {
         let mut s = Session::new();
-        s.execute("camera", &json!({ "save": "a", "azimuth": 0.0 })).unwrap();
-        assert!(s.execute("camera.update", &json!({ "name": "a", "level": 0 })).is_err());
+        s.execute("camera", &json!({ "name": "a", "azimuth": 0.0 })).unwrap();
+        assert!(s.execute("camera.edit", &json!({ "name": "a", "level": 0 })).is_err());
     }
 
     #[test]
     fn camera_update_refuses_lowerlevels_on_non_overview() {
         let mut s = Session::new();
-        s.execute("camera", &json!({ "save": "a", "azimuth": 0.0 })).unwrap();
-        assert!(s.execute("camera.update", &json!({ "name": "a", "lowerLevels": true })).is_err());
+        s.execute("camera", &json!({ "name": "a", "azimuth": 0.0 })).unwrap();
+        assert!(s.execute("camera.edit", &json!({ "name": "a", "lowerLevels": true })).is_err());
     }
 
     #[test]
     fn camera_update_refuses_eye_pick() {
         let mut s = Session::new();
-        s.execute("camera", &json!({ "save": "a", "azimuth": 0.0 })).unwrap();
-        assert!(s.execute("camera.update", &json!({ "name": "a", "focus": { "pick": [100, 100] } })).is_err());
+        s.execute("camera", &json!({ "name": "a", "azimuth": 0.0 })).unwrap();
+        assert!(s.execute("camera.edit", &json!({ "name": "a", "focus": { "pick": [100, 100] } })).is_err());
     }
 
     #[test]
     fn camera_orbit_refuses_no_deltas() {
         let mut s = Session::new();
-        s.execute("camera", &json!({ "save": "a", "azimuth": 0.0 })).unwrap();
+        s.execute("camera", &json!({ "name": "a", "azimuth": 0.0 })).unwrap();
         assert!(s.execute("camera.orbit", &json!({ "name": "a" })).is_err());
     }
 
@@ -1456,14 +1456,14 @@ mod tests {
         s.execute(
             "camera",
             &json!({
-                "save": "a",
+                "name": "a",
                 "kind": "full",
                 "eye": [3.0, -8.0, 1.6],
                 "target": [3.0, 0.0, 1.05]
             }),
         )
         .unwrap();
-        let r = s.execute("camera.orbit", &json!({ "name": "a", "azimuth": 90.0 })).unwrap();
+        let r = s.execute("camera.orbit", &json!({ "name": "a", "azimuthBy": 90.0 })).unwrap();
         let cam = &r["cameras"][0];
         assert!(cam["eye"][0] != json!(3.0) || cam["eye"][1] != json!(-8.0));
         assert_eq!(cam["target"], json!([3.0, 0.0, 1.05]));
@@ -1492,7 +1492,7 @@ mod tests {
             .execute(
                 "camera",
                 &json!({
-                    "save": "a",
+                    "name": "a",
                     "kind": "overview",
                     "level": 0
                 }),
@@ -1509,7 +1509,7 @@ mod tests {
         s.execute(
             "camera",
             &json!({
-                "save": "a",
+                "name": "a",
                 "kind": "full",
                 "eye": [3.0, -8.0, 1.6],
                 "target": [3.0, 0.0, 1.05]
@@ -1518,7 +1518,7 @@ mod tests {
         .unwrap();
         assert!(
             s.execute(
-                "camera.update",
+                "camera.edit",
                 &json!({
                     "name": "a",
                     "eye": [3.0, 0.0],
@@ -1536,7 +1536,7 @@ mod tests {
             .execute(
                 "camera",
                 &json!({
-                    "save": "a",
+                    "name": "a",
                     "azimuth": 0.0,
                     "sun": { "disc": 0.53 }
                 }),
@@ -1549,9 +1549,9 @@ mod tests {
     #[test]
     fn camera_orbit_on_overview_without_distance_refused() {
         let mut s = Session::new();
-        s.execute("camera", &json!({ "save": "o", "kind": "overview", "level": 0 })).unwrap();
+        s.execute("camera", &json!({ "name": "o", "kind": "overview", "level": 0 })).unwrap();
         // Overview cameras have no distance until camera.update sets one.
-        let r = s.execute("camera.orbit", &json!({ "name": "o", "distance": 2.0 }));
+        let r = s.execute("camera.orbit", &json!({ "name": "o", "distanceFactor": 2.0 }));
         assert!(matches!(r, Err(EngineError::BadParams { .. })), "orbit an overview without a distance must be refused");
     }
 
@@ -1571,7 +1571,7 @@ mod tests {
             .execute(
                 "camera",
                 &json!({
-                    "save": "a",
+                    "name": "a",
                     "azimuth": 359.99,
                     "elevation": 89.0,
                     "distance": 1000000.0,
@@ -1591,7 +1591,7 @@ mod tests {
     #[test]
     fn camera_save_elevation_exactly_minus_89() {
         let mut s = Session::new();
-        let r = s.execute("camera", &json!({ "save": "a", "azimuth": 0.0, "elevation": -89.0 })).unwrap();
+        let r = s.execute("camera", &json!({ "name": "a", "azimuth": 0.0, "elevation": -89.0 })).unwrap();
         let cam = &r["cameras"][0];
         assert_eq!(cam["elevation"], json!(-89.0));
     }
@@ -1605,14 +1605,14 @@ mod tests {
         doc.arch.look.tone_map = cadcraft_doc::arch::ToneMap::Hable;
         doc.arch.look.cutaway = true;
         doc.touch_arch();
-        s.execute("camera", &json!({ "save": "a", "azimuth": 0.0, "distance": 10.0 })).unwrap();
+        s.execute("camera", &json!({ "name": "a", "azimuth": 0.0, "distance": 10.0 })).unwrap();
 
         // The global look changes, and so does the live pose.
         let doc = s.doc_mut().unwrap();
         doc.arch.look.tone_map = cadcraft_doc::arch::ToneMap::Aces;
         doc.arch.look.cutaway = false;
         doc.touch_arch();
-        s.execute("camera.orbit", &json!({ "name": "a", "azimuth": 30.0 })).unwrap();
+        s.execute("camera.orbit", &json!({ "name": "a", "azimuthBy": 30.0 })).unwrap();
         let live = s.doc().unwrap().arch.camera_by_name("a").unwrap();
         assert_eq!(live.look.as_ref().map(|l| l.tone_map), Some(cadcraft_doc::arch::ToneMap::Hable));
 
@@ -1629,17 +1629,17 @@ mod tests {
     #[test]
     fn camera_orbit_refuses_hostile_deltas() {
         let mut s = Session::new();
-        s.execute("camera", &json!({ "save": "a", "azimuth": 0.0, "distance": 10.0 })).unwrap();
+        s.execute("camera", &json!({ "name": "a", "azimuth": 0.0, "distance": 10.0 })).unwrap();
         let before = s.doc().unwrap().arch.camera_by_name("a").cloned();
         for p in [
-            json!({ "name": "a", "azimuth": "east" }),
-            json!({ "name": "a", "azimuth": true }),
-            json!({ "name": "a", "elevation": [] }),
-            json!({ "name": "a", "distance": 0.0 }),
-            json!({ "name": "a", "distance": -2.0 }),
-            json!({ "name": "a", "distance": 1e308 }),
-            json!({ "name": "nope", "azimuth": 10.0 }),
-            json!({ "name": 5, "azimuth": 10.0 }),
+            json!({ "name": "a", "azimuthBy": "east" }),
+            json!({ "name": "a", "azimuthBy": true }),
+            json!({ "name": "a", "elevationBy": [] }),
+            json!({ "name": "a", "distanceFactor": 0.0 }),
+            json!({ "name": "a", "distanceFactor": -2.0 }),
+            json!({ "name": "a", "distanceFactor": 1e308 }),
+            json!({ "name": "nope", "azimuthBy": 10.0 }),
+            json!({ "name": 5, "azimuthBy": 10.0 }),
         ] {
             assert!(s.execute("camera.orbit", &p).is_err(), "accepted {p}");
         }
@@ -1652,8 +1652,8 @@ mod tests {
     #[test]
     fn camera_orbit_scales_a_full_camera_about_its_target() {
         let mut s = Session::new();
-        s.execute("camera", &json!({ "save": "a", "kind": "full", "eye": [3.0, -8.0, 1.6], "target": [3.0, 0.0, 1.05] })).unwrap();
-        let r = s.execute("camera.orbit", &json!({ "name": "a", "distance": 2.0 })).unwrap_or(Value::Null);
+        s.execute("camera", &json!({ "name": "a", "kind": "full", "eye": [3.0, -8.0, 1.6], "target": [3.0, 0.0, 1.05] })).unwrap();
+        let r = s.execute("camera.orbit", &json!({ "name": "a", "distanceFactor": 2.0 })).unwrap_or(Value::Null);
         let cam = &r["cameras"][0];
         assert_eq!(cam["target"], json!([3.0, 0.0, 1.05]), "the target does not move");
         let eye = cam["eye"].as_array().cloned().unwrap_or_default();
@@ -1670,7 +1670,7 @@ mod tests {
     #[test]
     fn camera_update_refuses_a_bad_pose_and_changes_nothing() {
         let mut s = Session::new();
-        s.execute("camera", &json!({ "save": "a", "azimuth": 0.0, "distance": 10.0 })).unwrap();
+        s.execute("camera", &json!({ "name": "a", "azimuth": 0.0, "distance": 10.0 })).unwrap();
         let before = s.doc().unwrap().arch.camera_by_name("a").cloned();
         let rev = s.doc().unwrap().arch_revision;
         for p in [

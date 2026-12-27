@@ -875,7 +875,7 @@ mod tests {
             let doc = s.doc_mut().unwrap();
             doc.arch.levels.push(Level { name: "Level 1".into(), ..Default::default() });
         }
-        let result = s.execute("level", &json!({"name": "Level 1", "ceiling": -1.0}));
+        let result = s.execute("level", &json!({"name": "Level 1", "ceilingHeight": -1.0}));
         assert!(result.is_err());
     }
 
@@ -919,7 +919,7 @@ mod tests {
             doc.arch.levels.push(Level { name: "Level 1".into(), ..Default::default() });
         }
         // Add a basement below Level 1
-        s.execute("level", &json!({"name": "Basement", "below": "Level 1", "ceiling": 2.4, "structure": 0.3})).unwrap();
+        s.execute("level", &json!({"name": "Basement", "below": "Level 1", "ceilingHeight": 2.4, "structureThickness": 0.3})).unwrap();
         // Add a level above Level 1
         s.execute("level", &json!({"above": "Level 1"})).unwrap();
 
@@ -1051,7 +1051,7 @@ mod tests {
             doc.arch.levels.push(Level { index: 1, name: "Level 2".into(), elevation: 2.7, ..Default::default() });
         }
         // Both index 0 and name "Level 2" — name should win
-        s.execute("level", &json!({"index": 0, "name": "Level 2", "ceiling": 3.0})).unwrap();
+        s.execute("level.edit", &json!({"level": 0, "name": "Level 2", "ceilingHeight": 3.0})).unwrap();
         let doc = s.doc().unwrap();
         let arch = &doc.arch;
         // Level 2 (index 1) should have ceiling 3.0, Level 1 should be unchanged
@@ -1126,7 +1126,7 @@ mod tests {
             doc.arch.levels.clear();
             doc.arch.levels.push(Level { name: "Level 1".into(), ..Default::default() });
         }
-        let result = s.execute("level", &json!({"name": "Level 1", "structure": 0.0}));
+        let result = s.execute("level", &json!({"name": "Level 1", "structureThickness": 0.0}));
         assert!(result.is_err());
     }
 
@@ -1138,7 +1138,7 @@ mod tests {
             doc.arch.levels.clear();
             doc.arch.levels.push(Level { name: "Level 1".into(), ..Default::default() });
         }
-        let _ = s.execute("level", &json!({"below": "Level 1", "ceiling": 2.0, "structure": 0.2})).unwrap();
+        let _ = s.execute("level", &json!({"below": "Level 1", "ceilingHeight": 2.0, "structureThickness": 0.2})).unwrap();
         let doc = s.doc().unwrap();
         let arch = &doc.arch;
         assert_eq!(arch.levels.len(), 2);
@@ -1161,7 +1161,7 @@ mod tests {
             doc.arch.levels.clear();
             doc.arch.levels.push(Level { name: "Level 1".into(), ..Default::default() });
         }
-        let result = s.execute("level", &json!({"index": 99, "ceiling": 3.0}));
+        let result = s.execute("level.edit", &json!({"level": 99, "ceilingHeight": 3.0}));
         assert!(result.is_err());
     }
 
@@ -1173,7 +1173,7 @@ mod tests {
             doc.arch.levels.clear();
             doc.arch.levels.push(Level { name: "Level 1".into(), ..Default::default() });
         }
-        let result = s.execute("level", &json!({"name": "Level 99", "ceiling": 3.0}));
+        let result = s.execute("level", &json!({"name": "Level 99", "ceilingHeight": 3.0}));
         assert!(result.is_err());
     }
 
@@ -1447,9 +1447,9 @@ mod tests {
 
         for params in [
             json!({"level":9,"elevation":1.0}),
-            json!({"level":0,"ceiling":-2.0}),
-            json!({"level":0,"ceiling":7.0}),
-            json!({"level":0,"structure":0.0}),
+            json!({"level":0,"ceilingHeight":-2.0}),
+            json!({"level":0,"ceilingHeight":7.0}),
+            json!({"level":0,"structureThickness":0.0}),
             json!({"level":0,"kind":"attic"}),
             json!({"level":0,"elevation":"1.5"}),
         ] {
@@ -1571,7 +1571,7 @@ mod tests {
             doc.arch.levels.push(Level { index: 0, name: "Level 1".into(), elevation: 0.0, ..Default::default() });
         }
 
-        let result = s.execute("level", &json!({"name":"Entry","elevation":1.35,"ceiling":2.2,"structure":0.2})).unwrap();
+        let result = s.execute("level", &json!({"name":"Entry","elevation":1.35,"ceilingHeight":2.2,"structureThickness":0.2})).unwrap();
         assert_eq!(result["index"], 1);
         assert_eq!(result["name"], "Entry");
         assert_eq!(result["elevation"], 1.35);
@@ -1612,12 +1612,12 @@ mod tests {
     /// 2.5 m along y = 0.1.
     fn gabled_house() -> Session {
         let mut s = Session::new();
-        s.execute("level.edit", &json!({"level": 0, "ceiling": 2.4})).ok();
+        s.execute("level.edit", &json!({"level": 0, "ceilingHeight": 2.4})).ok();
         s.execute("wall", &json!({"points": [[0, 0], [10, 0], [10, 8], [0, 8], [0, 0]], "thickness": 0.2, "height": 2.4, "exterior": true})).unwrap();
-        s.execute("room", &json!({"points": [[0.1, 0.1], [9.9, 0.1], [9.9, 2.95], [0.1, 2.95], [0.1, 0.1]]})).unwrap();
+        s.execute("room", &json!({"polygon": [[0.1, 0.1], [9.9, 0.1], [9.9, 2.95], [0.1, 2.95], [0.1, 0.1]]})).unwrap();
         s.execute(
             "roofauto",
-            &json!({"pitchRise": 6, "pitchRun": 12, "walls": [{"wall": "w1", "directive": "gable"}, {"wall": "w3", "directive": "gable"}]}),
+            &json!({"pitch": 6, "walls": [{"wall": "w1", "roof": "gable"}, {"wall": "w3", "roof": "gable"}]}),
         )
         .unwrap();
         s
@@ -1630,20 +1630,20 @@ mod tests {
     #[test]
     fn level_edit_refuses_a_ceiling_above_the_roof() {
         let mut s = gabled_house();
-        let e = s.execute("level.edit", &json!({"level": 0, "ceiling": 2.6})).unwrap_err().to_string();
+        let e = s.execute("level.edit", &json!({"level": 0, "ceilingHeight": 2.6})).unwrap_err().to_string();
         assert!(e.contains("room r") && e.contains("roof underside"), "{e}");
         assert!((ground_ceiling(&s) - 2.4).abs() < 1e-12);
-        s.execute("level.edit", &json!({"level": 0, "ceiling": 2.45})).unwrap();
+        s.execute("level.edit", &json!({"level": 0, "ceilingHeight": 2.45})).unwrap();
         assert!((ground_ceiling(&s) - 2.45).abs() < 1e-12);
     }
 
     #[test]
     fn level_command_edit_refuses_a_ceiling_above_the_roof() {
         let mut s = gabled_house();
-        let e = s.execute("level", &json!({"index": 0, "ceiling": 2.6})).unwrap_err().to_string();
+        let e = s.execute("level.edit", &json!({"level": 0, "ceilingHeight": 2.6})).unwrap_err().to_string();
         assert!(e.contains("room r") && e.contains("roof underside"), "{e}");
         assert!((ground_ceiling(&s) - 2.4).abs() < 1e-12);
-        let e = s.execute("level", &json!({"name": "Level 1", "ceiling": 2.6})).unwrap_err().to_string();
+        let e = s.execute("level", &json!({"name": "Level 1", "ceilingHeight": 2.6})).unwrap_err().to_string();
         assert!(e.contains("roof underside"), "{e}");
         assert!((ground_ceiling(&s) - 2.4).abs() < 1e-12);
     }
@@ -1653,9 +1653,9 @@ mod tests {
     fn level_ceiling_guard_skips_rooms_with_own_height() {
         let mut s = gabled_house();
         // Give room r0 its own ceiling height (2.45), so the level guard skips it.
-        s.execute("room", &json!({"id": "r0", "ceiling": 2.45})).unwrap();
+        s.execute("room.edit", &json!({"id": "r0", "ceilingHeight": 2.45})).unwrap();
         // Now raise the level ceiling to 2.6; it should be accepted because r0 has its own height.
-        s.execute("level.edit", &json!({"level": 0, "ceiling": 2.6})).unwrap();
+        s.execute("level.edit", &json!({"level": 0, "ceilingHeight": 2.6})).unwrap();
         assert!((ground_ceiling(&s) - 2.6).abs() < 1e-12);
     }
 
@@ -1663,9 +1663,9 @@ mod tests {
     #[test]
     fn level_ceiling_guard_with_no_rooms() {
         let mut s = Session::new();
-        s.execute("level.edit", &json!({"level": 0, "ceiling": 2.4})).ok();
+        s.execute("level.edit", &json!({"level": 0, "ceilingHeight": 2.4})).ok();
         // No rooms on the level; raising the ceiling should be accepted.
-        s.execute("level.edit", &json!({"level": 0, "ceiling": 3.0})).unwrap();
+        s.execute("level.edit", &json!({"level": 0, "ceilingHeight": 3.0})).unwrap();
         let doc = s.doc().unwrap();
         assert!((doc.arch.levels[0].ceiling_height - 3.0).abs() < 1e-12);
     }
@@ -1675,19 +1675,19 @@ mod tests {
     fn level_ceiling_at_underside_is_accepted() {
         let mut s = gabled_house();
         // The underside at y = 0.1 is 2.5 m. Raise the level ceiling to exactly 2.5.
-        s.execute("level.edit", &json!({"level": 0, "ceiling": 2.5})).unwrap();
+        s.execute("level.edit", &json!({"level": 0, "ceilingHeight": 2.5})).unwrap();
         assert!((ground_ceiling(&s) - 2.5).abs() < 1e-12);
     }
 
     #[test]
     fn level_ceiling_lowering_is_never_refused() {
         let mut s = gabled_house();
-        s.execute("level.edit", &json!({"level": 0, "ceiling": 2.2})).unwrap();
-        s.execute("level", &json!({"index": 0, "ceiling": 2.2})).unwrap();
+        s.execute("level.edit", &json!({"level": 0, "ceilingHeight": 2.2})).unwrap();
+        s.execute("level.edit", &json!({"level": 0, "ceilingHeight": 2.2})).unwrap();
         assert!((ground_ceiling(&s) - 2.2).abs() < 1e-12);
         // A vaulted room is never refused either.
-        s.execute("room", &json!({"id": "r0", "flatCeiling": false})).unwrap();
-        s.execute("level.edit", &json!({"level": 0, "ceiling": 3.0})).unwrap();
+        s.execute("room.edit", &json!({"id": "r0", "flatCeiling": false})).unwrap();
+        s.execute("level.edit", &json!({"level": 0, "ceilingHeight": 3.0})).unwrap();
         assert!((ground_ceiling(&s) - 3.0).abs() < 1e-12);
     }
 
@@ -2002,9 +2002,9 @@ mod delete_tests {
     fn cameras_in_rooms_follow_their_floor() {
         let mut s = tower();
         for (name, z) in [("low", 1.6), ("mid", 4.3), ("top", 7.0)] {
-            run(&mut s, "camera", json!({ "save": name, "kind": "full", "eye": [5, 4], "eyeHeight": z, "target": [5, 7, z] }));
+            run(&mut s, "camera", json!({ "name": name, "kind": "full", "eye": [5, 4], "eyeHeight": z, "target": [5, 7, z] }));
         }
-        run(&mut s, "camera", json!({ "save": "out", "kind": "full", "eye": [50, 4], "eyeHeight": 7.0, "target": [5, 4, 3] }));
+        run(&mut s, "camera", json!({ "name": "out", "kind": "full", "eye": [50, 4], "eyeHeight": 7.0, "target": [5, 4, 3] }));
         run(&mut s, "level.delete", json!({ "level": 1 }));
         let heights: Vec<_> = arch(&s).cameras.iter().map(|c| (c.name.clone(), (c.eye_height.unwrap() * 10.0).round())).collect();
         assert_eq!(heights, [("low".to_string(), 16.0), ("top".to_string(), 43.0), ("out".to_string(), 70.0)]);

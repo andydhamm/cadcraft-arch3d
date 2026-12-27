@@ -723,7 +723,7 @@ fn see_with_click_clicks_the_pick_point() {
         {"run": "home.new"},
         {"run": "wall", "params": {"points": [[0, 0], [8, 0], [8, 8], [0, 8], [0, 0]]}},
         {"run": "roomdetect"},
-        {"run": "camera", "params": {"save": "Inside", "kind": "full", "eye": [4, 0.5, 1.6], "target": [4, 8, 1.6]}},
+        {"run": "camera", "params": {"name": "Inside", "kind": "full", "eye": [4, 0.5, 1.6], "target": [4, 8, 1.6]}},
         {"key": "Escape"},
         {"key": "Escape"},
         {"control": "cmdline.input", "params": {"text": "paint.material"}},

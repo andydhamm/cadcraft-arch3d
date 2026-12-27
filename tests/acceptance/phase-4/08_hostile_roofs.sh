@@ -5,19 +5,19 @@ set -uo pipefail
 W='wall {"points":[[0,0],[10,0],[10,8],[0,8],[0,0]],"thickness":0.2,"height":2.4,"exterior":true}'
 out=$(cargo run -q -p cadcraft-cli -- run --metric \
   --cmd 'roofauto {}' --cmd 'roofauto {"pitchRise":0,"pitchRun":0}' \
-  --cmd 'roofauto {"pitchRise":1e308,"pitchRun":12}' --cmd 'roofauto {"overhang":-5}' \
-  --cmd 'roofauto {"overhang":1e308}' --cmd 'roofauto {"walls":[{"wall":"w999","directive":"gable"}]}' \
-  --cmd 'roofauto {"walls":[{"wall":"w0","directive":"bogus"}]}' \
-  --cmd 'roofplane {"points":[[0,0],[1,0],[1,1]]}' --cmd 'roofplane {"points":[]}' \
-  --cmd 'roofplane {"points":[[0,0],[4,0],[4,4],[0,4]],"base":[0,0,0,0],"pitchRise":6,"pitchRun":12}' \
-  --cmd 'roofplane {"points":[[0,0],[4,0],[4,4],[0,4]],"base":[9,9,9,9],"pitchRise":6,"pitchRun":12}' \
+  --cmd 'roofauto {"pitch":1e308}' --cmd 'roofauto {"overhang":-5}' \
+  --cmd 'roofauto {"overhang":1e308}' --cmd 'roofauto {"walls":[{"wall":"w999","roof":"gable"}]}' \
+  --cmd 'roofauto {"walls":[{"wall":"w0","roof":"bogus"}]}' \
+  --cmd 'roofplane {"polygon":[[0,0],[1,0],[1,1]]}' --cmd 'roofplane {"polygon":[]}' \
+  --cmd 'roofplane {"polygon":[[0,0],[4,0],[4,4],[0,4]],"baseEdge":[0,0,0,0],"pitch":6}' \
+  --cmd 'roofplane {"polygon":[[0,0],[4,0],[4,4],[0,4]],"baseEdge":[9,9,9,9],"pitch":6}' \
   --cmd 'arch.inspect {"roofs":true}' 2>/dev/null | tail -n 1) || { echo "FAIL: hostile roof run crashed"; exit 1; }
 python3 - "$out" <<'PY' || exit 1
 import json,sys
 assert json.loads(sys.argv[1]).get("roofs",[])==[], f"failed roof calls must add nothing: {sys.argv[1]}"
 PY
 L='wall {"points":[[0,0],[10,0],[10,8],[6,8],[6,12],[0,12],[0,0]],"thickness":0.2,"height":2.4,"exterior":true}'
-o=$(cargo run -q -p cadcraft-cli -- run --metric --cmd "$L" --cmd 'roofauto {"pitchRise":6,"pitchRun":12}' --cmd 'arch.inspect {"roofs":true}' 2>/dev/null | tail -n 1) || { echo "FAIL: L roof crashed"; exit 1; }
+o=$(cargo run -q -p cadcraft-cli -- run --metric --cmd "$L" --cmd 'roofauto {"pitch":6}' --cmd 'arch.inspect {"roofs":true}' 2>/dev/null | tail -n 1) || { echo "FAIL: L roof crashed"; exit 1; }
 python3 - "$o" <<'PY' || exit 1
 import json,sys
 R=json.loads(sys.argv[1])["roofs"]
@@ -27,7 +27,7 @@ v=[e for e in r["edges"] if e["kind"]=="valley"]
 assert len(v)==1, f"an L footprint has one valley, got {len(v)}: {v}"
 PY
 T='wall {"points":[[0,0],[12,0],[12,4],[8,4],[8,8],[4,8],[4,4],[0,4],[0,0]],"thickness":0.2,"height":2.4,"exterior":true}'
-o=$(cargo run -q -p cadcraft-cli -- run --metric --cmd "$T" --cmd 'roofauto {"pitchRise":6,"pitchRun":12}' --cmd 'arch.inspect {"roofs":true}' 2>/dev/null | tail -n 1) || { echo "FAIL: T roof crashed"; exit 1; }
+o=$(cargo run -q -p cadcraft-cli -- run --metric --cmd "$T" --cmd 'roofauto {"pitch":6}' --cmd 'arch.inspect {"roofs":true}' 2>/dev/null | tail -n 1) || { echo "FAIL: T roof crashed"; exit 1; }
 python3 - "$o" <<'PY' || exit 1
 import json,sys
 r=json.loads(sys.argv[1])["roofs"][0]
@@ -37,7 +37,7 @@ PY
 o=$(cargo run -q -p cadcraft-cli -- run --metric \
   --cmd 'wall {"points":[[0,0],[8,0],[8,8],[0,8],[0,0]],"thickness":0.2,"height":2.4,"exterior":true}' \
   --cmd 'wall {"points":[[4,-2],[4,10]],"thickness":0.2,"height":2.4,"exterior":true}' \
-  --cmd 'roofauto {"pitchRise":6,"pitchRun":12}' --cmd 'arch.inspect {"roofs":true}' 2>/dev/null | tail -n 1) || { echo "FAIL: crossing run crashed"; exit 1; }
+  --cmd 'roofauto {"pitch":6}' --cmd 'arch.inspect {"roofs":true}' 2>/dev/null | tail -n 1) || { echo "FAIL: crossing run crashed"; exit 1; }
 python3 - "$o" <<'PY' || exit 1
 import json,sys
 assert json.loads(sys.argv[1]).get("roofs",[])==[], f"a bad footprint must build no roof: {sys.argv[1]}"

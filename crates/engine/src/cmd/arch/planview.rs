@@ -732,7 +732,7 @@ mod tests {
     #[test]
     fn open_creates_the_annotation_layer_and_the_arch_layers_first() {
         let mut s = session_with_house();
-        s.execute("stair", &json!({ "start": [1, 1], "direction": 0, "width": 0.9, "rise": 2.7 })).unwrap();
+        s.execute("stair", &json!({ "start": [1, 1], "direction": 0, "width": 0.9, "totalRise": 2.7 })).unwrap();
         s.execute(
             "planview",
             &json!({

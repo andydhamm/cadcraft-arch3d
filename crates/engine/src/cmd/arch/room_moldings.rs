@@ -532,7 +532,7 @@ mod tests {
         s.execute(
             "room.moldings",
             &json!({
-                "room": "all",
+                "ids": "all",
                 "moldings": [{"kind": "base"}]
             }),
         )
@@ -552,12 +552,12 @@ mod tests {
         let before = s.execute("arch.inspect", &json!({"moldings": true})).unwrap();
 
         let nine = (0..9).map(|_| json!({ "kind": "base" })).collect::<Vec<_>>();
-        let res = s.execute("room.moldings", &json!({ "room": "r0", "moldings": nine }));
+        let res = s.execute("room.moldings", &json!({ "id": "r0", "moldings": nine }));
         assert!(res.is_err(), "{res:?}");
         assert_eq!(s.execute("arch.inspect", &json!({"moldings": true})).unwrap(), before);
 
         let eight = (0..8).map(|_| json!({ "kind": "base" })).collect::<Vec<_>>();
-        let res = s.execute("room.moldings", &json!({ "room": "r0", "moldings": eight }));
+        let res = s.execute("room.moldings", &json!({ "id": "r0", "moldings": eight }));
         assert!(res.is_ok(), "{res:?}");
         let inspect = s.execute("arch.inspect", &json!({"moldings": true})).unwrap();
         let rows = inspect["moldings"].as_array().unwrap();
@@ -573,7 +573,7 @@ mod tests {
         let res = s.execute(
             "room.moldings",
             &json!({
-                "room": "r0",
+                "id": "r0",
                 "moldings": [{"kind": "base", "profile": "own:pull-bar-128"}]
             }),
         );
@@ -589,7 +589,7 @@ mod tests {
         s.execute(
             "room.moldings",
             &json!({
-                "room": "r0",
+                "id": "r0",
                 "moldings": [{"kind": "base", "profile": "molding:crown", "size": [0.05, 0.2]}]
             }),
         )
@@ -608,13 +608,13 @@ mod tests {
         s.execute("wall", &json!({"points": [[0.0, 0.0], [10.0, 0.0], [10.0, 8.0], [0.0, 8.0], [0.0, 0.0]], "thickness": 0.2})).unwrap();
         s.execute("roomdetect", &json!({})).unwrap();
 
-        let res = s.execute("room.moldings", &json!({"room": "r0", "moldings": [{"kind": "base", "profile": 7}]}));
+        let res = s.execute("room.moldings", &json!({"id": "r0", "moldings": [{"kind": "base", "profile": 7}]}));
         assert!(res.is_err(), "{res:?}");
 
-        let res = s.execute("room.moldings", &json!({"room": "r0", "moldings": [{"kind": "base", "offset": "x"}]}));
+        let res = s.execute("room.moldings", &json!({"id": "r0", "moldings": [{"kind": "base", "offset": "x"}]}));
         assert!(res.is_err(), "{res:?}");
 
-        let res = s.execute("room.moldings", &json!({"room": "r0", "moldings": [{"kind": "base", "size": "x"}]}));
+        let res = s.execute("room.moldings", &json!({"id": "r0", "moldings": [{"kind": "base", "size": "x"}]}));
         assert!(res.is_err(), "{res:?}");
     }
 
@@ -626,7 +626,7 @@ mod tests {
         let before = s.execute("arch.inspect", &json!({"moldings": true})).unwrap();
         let rev = s.doc().unwrap().arch_revision;
 
-        let res = s.execute("room.moldings", &json!({"room": "r9", "moldings": []}));
+        let res = s.execute("room.moldings", &json!({"id": "r9", "moldings": []}));
         assert!(res.is_err(), "{res:?}");
         assert_eq!(s.doc().unwrap().arch_revision, rev);
         assert_eq!(s.execute("arch.inspect", &json!({"moldings": true})).unwrap(), before);
@@ -640,12 +640,12 @@ mod tests {
         let rev = s.doc().unwrap().arch_revision;
 
         // Bad room
-        let res = s.execute("room.moldings", &json!({"room": "r99", "moldings": []}));
+        let res = s.execute("room.moldings", &json!({"id": "r99", "moldings": []}));
         assert!(res.is_err());
         assert_eq!(s.doc().unwrap().arch_revision, rev);
 
         // Bad kind
-        let res = s.execute("room.moldings", &json!({"room": "r0", "moldings": [{"kind": "bad"}]}));
+        let res = s.execute("room.moldings", &json!({"id": "r0", "moldings": [{"kind": "bad"}]}));
         assert!(res.is_err());
         assert_eq!(s.doc().unwrap().arch_revision, rev);
     }
@@ -659,7 +659,7 @@ mod tests {
         s.execute(
             "room.moldings",
             &json!({
-                "room": "r0",
+                "id": "r0",
                 "moldings": [{"kind": "base", "size": [0.1, 0.1]}]
             }),
         )
@@ -680,7 +680,7 @@ mod tests {
         s.execute(
             "room.moldings",
             &json!({
-                "room": "r0",
+                "id": "r0",
                 "moldings": [{"kind": "base", "size": [0.1, 0.1]}]
             }),
         )
@@ -704,11 +704,11 @@ mod tests {
         s.execute("roomdetect", &json!({})).unwrap();
         let rev = s.doc().unwrap().arch_revision;
 
-        let res = s.execute("room.moldings", &json!({"room": "r0", "moldings": [{"kind": "base", "size": [f64::NAN, 0.1]}]}));
+        let res = s.execute("room.moldings", &json!({"id": "r0", "moldings": [{"kind": "base", "size": [f64::NAN, 0.1]}]}));
         assert!(res.is_err(), "{res:?}");
         assert_eq!(s.doc().unwrap().arch_revision, rev);
 
-        let res = s.execute("room.moldings", &json!({"room": "r0", "moldings": [{"kind": "base", "size": [0.1, f64::NAN]}]}));
+        let res = s.execute("room.moldings", &json!({"id": "r0", "moldings": [{"kind": "base", "size": [0.1, f64::NAN]}]}));
         assert!(res.is_err(), "{res:?}");
         assert_eq!(s.doc().unwrap().arch_revision, rev);
     }
@@ -721,7 +721,7 @@ mod tests {
         s.execute("roomdetect", &json!({})).unwrap();
         let rev = s.doc().unwrap().arch_revision;
 
-        let res = s.execute("room.moldings", &json!({"room": [], "moldings": [{"kind": "base"}]}));
+        let res = s.execute("room.moldings", &json!({"ids": [], "moldings": [{"kind": "base"}]}));
         assert!(res.is_err(), "{res:?}");
         assert_eq!(s.doc().unwrap().arch_revision, rev);
     }
@@ -734,7 +734,7 @@ mod tests {
         s.execute("roomdetect", &json!({})).unwrap();
         let rev = s.doc().unwrap().arch_revision;
 
-        let res = s.execute("room.moldings", &json!({"room": "r0", "moldings": {"kind": "base"}}));
+        let res = s.execute("room.moldings", &json!({"id": "r0", "moldings": {"kind": "base"}}));
         assert!(res.is_err(), "{res:?}");
         assert_eq!(s.doc().unwrap().arch_revision, rev);
     }
@@ -747,11 +747,11 @@ mod tests {
         s.execute("roomdetect", &json!({})).unwrap();
         let rev = s.doc().unwrap().arch_revision;
 
-        let res = s.execute("room.moldings", &json!({"room": "r0", "moldings": [{"kind": "base", "size": [0.1]}]}));
+        let res = s.execute("room.moldings", &json!({"id": "r0", "moldings": [{"kind": "base", "size": [0.1]}]}));
         assert!(res.is_err(), "{res:?}");
         assert_eq!(s.doc().unwrap().arch_revision, rev);
 
-        let res = s.execute("room.moldings", &json!({"room": "r0", "moldings": [{"kind": "base", "size": [0.1, 0.1, 0.1]}]}));
+        let res = s.execute("room.moldings", &json!({"id": "r0", "moldings": [{"kind": "base", "size": [0.1, 0.1, 0.1]}]}));
         assert!(res.is_err(), "{res:?}");
         assert_eq!(s.doc().unwrap().arch_revision, rev);
     }
@@ -763,10 +763,10 @@ mod tests {
         s.execute("wall", &json!({"points": [[0.0, 0.0], [10.0, 0.0], [10.0, 8.0], [0.0, 8.0], [0.0, 0.0]], "thickness": 0.2})).unwrap();
         s.execute("roomdetect", &json!({})).unwrap();
 
-        let res = s.execute("room.moldings", &json!({"room": "r0", "moldings": [{"kind": "base", "offset": 0.0}]}));
+        let res = s.execute("room.moldings", &json!({"id": "r0", "moldings": [{"kind": "base", "offset": 0.0}]}));
         assert!(res.is_ok(), "{res:?}");
 
-        let res = s.execute("room.moldings", &json!({"room": "r0", "moldings": [{"kind": "base", "offset": 3.0}]}));
+        let res = s.execute("room.moldings", &json!({"id": "r0", "moldings": [{"kind": "base", "offset": 3.0}]}));
         assert!(res.is_ok(), "{res:?}");
     }
 
@@ -779,7 +779,7 @@ mod tests {
         let rev = s.doc().unwrap().arch_revision;
 
         // json! turns f64::NAN into null (JSON has no NaN), so pass a non-number to exercise the type check.
-        let res = s.execute("room.moldings", &json!({"room": "r0", "moldings": [{"kind": "base", "offset": "nan"}]}));
+        let res = s.execute("room.moldings", &json!({"id": "r0", "moldings": [{"kind": "base", "offset": "nan"}]}));
         assert!(res.is_err(), "{res:?}");
         assert_eq!(s.doc().unwrap().arch_revision, rev);
     }
@@ -792,19 +792,19 @@ mod tests {
         s.execute("roomdetect", &json!({})).unwrap();
         let rev = s.doc().unwrap().arch_revision;
 
-        let res = s.execute("room.moldings", &json!({"room": "r0", "moldings": [{"kind": "base", "size": [0.001, 0.1]}]}));
+        let res = s.execute("room.moldings", &json!({"id": "r0", "moldings": [{"kind": "base", "size": [0.001, 0.1]}]}));
         assert!(res.is_err(), "{res:?}");
         assert_eq!(s.doc().unwrap().arch_revision, rev);
 
-        let res = s.execute("room.moldings", &json!({"room": "r0", "moldings": [{"kind": "base", "size": [0.6, 0.1]}]}));
+        let res = s.execute("room.moldings", &json!({"id": "r0", "moldings": [{"kind": "base", "size": [0.6, 0.1]}]}));
         assert!(res.is_err(), "{res:?}");
         assert_eq!(s.doc().unwrap().arch_revision, rev);
 
-        let res = s.execute("room.moldings", &json!({"room": "r0", "moldings": [{"kind": "base", "size": [0.1, 0.001]}]}));
+        let res = s.execute("room.moldings", &json!({"id": "r0", "moldings": [{"kind": "base", "size": [0.1, 0.001]}]}));
         assert!(res.is_err(), "{res:?}");
         assert_eq!(s.doc().unwrap().arch_revision, rev);
 
-        let res = s.execute("room.moldings", &json!({"room": "r0", "moldings": [{"kind": "base", "size": [0.1, 0.6]}]}));
+        let res = s.execute("room.moldings", &json!({"id": "r0", "moldings": [{"kind": "base", "size": [0.1, 0.6]}]}));
         assert!(res.is_err(), "{res:?}");
         assert_eq!(s.doc().unwrap().arch_revision, rev);
     }
@@ -817,11 +817,11 @@ mod tests {
         s.execute("roomdetect", &json!({})).unwrap();
         let rev = s.doc().unwrap().arch_revision;
 
-        let res = s.execute("room.moldings", &json!({"room": "r0", "moldings": [{"kind": "base", "offset": -0.1}]}));
+        let res = s.execute("room.moldings", &json!({"id": "r0", "moldings": [{"kind": "base", "offset": -0.1}]}));
         assert!(res.is_err(), "{res:?}");
         assert_eq!(s.doc().unwrap().arch_revision, rev);
 
-        let res = s.execute("room.moldings", &json!({"room": "r0", "moldings": [{"kind": "base", "offset": 3.1}]}));
+        let res = s.execute("room.moldings", &json!({"id": "r0", "moldings": [{"kind": "base", "offset": 3.1}]}));
         assert!(res.is_err(), "{res:?}");
         assert_eq!(s.doc().unwrap().arch_revision, rev);
     }
@@ -874,7 +874,7 @@ mod tests {
         s.execute("wall", &json!({"points": [[0.0, 0.0], [10.0, 0.0], [10.0, 8.0], [0.0, 8.0], [0.0, 0.0]], "thickness": 0.2})).unwrap();
         s.execute("roomdetect", &json!({})).unwrap();
 
-        s.execute("room.moldings", &json!({"room": "r0", "moldings": [{"kind": "base"}, {"kind": "base"}]})).unwrap();
+        s.execute("room.moldings", &json!({"id": "r0", "moldings": [{"kind": "base"}, {"kind": "base"}]})).unwrap();
 
         let room = &s.doc().unwrap().arch.rooms[0];
         assert_eq!(room.moldings.len(), 2);
@@ -887,7 +887,7 @@ mod tests {
         s.execute("wall", &json!({"points": [[0.0, 0.0], [10.0, 0.0], [10.0, 8.0], [0.0, 8.0], [0.0, 0.0]], "thickness": 0.2})).unwrap();
         s.execute("roomdetect", &json!({})).unwrap();
 
-        s.execute("room.moldings", &json!({"room": "r0", "moldings": [{"kind": "chair", "profile": null, "offset": null}]})).unwrap();
+        s.execute("room.moldings", &json!({"id": "r0", "moldings": [{"kind": "chair", "profile": null, "offset": null}]})).unwrap();
 
         let room = &s.doc().unwrap().arch.rooms[0];
         assert_eq!(room.moldings[0].offset, 0.9);

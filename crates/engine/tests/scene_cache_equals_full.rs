@@ -31,7 +31,7 @@ fn model(cmds: &[(&str, Value)]) -> ArchModel {
 fn house() -> ArchModel {
     model(&[
         ("arch.sample", json!({"house2": true})),
-        ("roofauto", json!({"pitchRise": 6, "pitchRun": 12})),
+        ("roofauto", json!({"pitch": 6})),
         ("lightfixture", json!({"room": "r0", "rows": 2, "cols": 2})),
         ("lightfixture", json!({"at": [1.5, 2.0], "type": "Recessed pot light"})),
         ("stair", json!({"start": [1.0, 1.0], "direction": 90.0})),
@@ -282,7 +282,7 @@ fn the_benchmark_house_bench_edit_rebuilds_a_few_objects() {
     let b = &r["bench"];
     let (mut cache, full) = SceneCache::new(&s.doc().expect("a drawing").arch);
     for to in [&b["to"], &b["from"]] {
-        s.execute("arch.wall.stretch", &json!({"wall": b["wall"], "end": b["end"], "to": to})).expect("the bench stretch");
+        s.execute("arch.wall.stretch", &json!({"id": b["wall"], "end": b["end"], "to": to})).expect("the bench stretch");
         let m = s.doc().expect("a drawing").arch.clone();
         let stats = cache.update(&m);
         assert_eq!(signature(cache.scene()), signature(&Scene3d::build(&m)), "the bench edit to {to}: {stats:?}");
@@ -450,7 +450,7 @@ fn furnishing_paint_and_part_edits_keep_the_cache_exact() {
     s.library = cadcraft_engine::library::Library::with_user_dir(None);
     let setup: Vec<(&str, Value)> = vec![
         ("arch.sample", json!({"house2": true})),
-        ("roofauto", json!({"pitchRise": 6, "pitchRun": 12})),
+        ("roofauto", json!({"pitch": 6})),
         ("lightfixture", json!({"room": "r0", "rows": 2, "cols": 2})),
         ("stair", json!({"start": [1.0, 1.0], "direction": 90.0})),
         // Level 1's south wall is w5: two base cabinets with a 0.6 m gap between, and a wider one for the sink.
@@ -677,7 +677,7 @@ fn the_scene_cache_follows_every_phase_16_edit() {
         ("wall", json!({"points": [[0, 3], [10, 3]], "thickness": 0.1, "height": 2.4, "type": "interior"})),
         ("wall", json!({"points": [[6, 3], [6, 8]], "thickness": 0.1, "height": 2.4, "type": "interior"})),
         ("roomdetect", json!({})),
-        ("roofauto", json!({"pitchRise": 6, "pitchRun": 12, "walls": [{"wall": "w1", "directive": "gable"}, {"wall": "w3", "directive": "gable"}]})),
+        ("roofauto", json!({"pitch": 6, "walls": [{"wall": "w1", "roof": "gable"}, {"wall": "w3", "roof": "gable"}]})),
     ] {
         s.execute(cmd, &params).unwrap_or_else(|e| panic!("{cmd} {params}: {e:?}"));
     }
@@ -879,10 +879,10 @@ fn phase_16_edits_through_commands_keep_the_cache_exact() {
         ("wall", json!({"points": [[0, 3], [10, 3]], "thickness": 0.1, "height": 2.4, "type": "interior"})),
         ("wall", json!({"points": [[6, 3], [6, 8]], "thickness": 0.1, "height": 2.4, "type": "interior"})),
         ("roomdetect", json!({})),
-        ("roofauto", json!({"pitchRise": 6, "pitchRun": 12, "walls": [{"wall": "w1", "directive": "gable"}, {"wall": "w3", "directive": "gable"}]})),
+        ("roofauto", json!({"pitch": 6, "walls": [{"wall": "w1", "roof": "gable"}, {"wall": "w3", "roof": "gable"}]})),
         ("tray", json!({"room": "r1", "inset": 0.6, "depth": 0.3})),
         ("soffit", json!({"rect": [[7.0, 7.3], [9.0, 7.9]], "bottom": 2.1})),
-        ("foundation", json!({"type": "stem"})),
+        ("foundation", json!({"kind": "stem"})),
         ("build3d", json!({"incremental": true})),
     ];
     for (cmd, params) in &setup {
@@ -922,10 +922,10 @@ fn phase_16_edits_through_commands_keep_the_cache_exact() {
     let edits = [
         ("tray.edit", json!({"id": tray_id, "depth": 0.25}), 1),
         ("soffit.edit", json!({"id": soffit_id, "bottom": 2.0}), 1),
-        ("room", json!({"id": ne_id, "ceilingStack": "drywall"}), 2),
-        ("room", json!({"id": s_id, "flatCeiling": false}), 3),
+        ("room.edit", json!({"id": ne_id, "ceilingStack": "drywall"}), 2),
+        ("room.edit", json!({"id": s_id, "flatCeiling": false}), 3),
         ("foundation.edit", json!({"id": foundation_id, "footingDepth": 1.5}), 1),
-        ("foundation.edit", json!({"id": foundation_id, "type": "slab"}), 4),
+        ("foundation.edit", json!({"id": foundation_id, "kind": "slab"}), 4),
     ];
     for (edit_cmd, params, want) in &edits {
         s.execute(edit_cmd, params).unwrap_or_else(|e| panic!("{edit_cmd} {params}: {e:?}"));
@@ -1117,8 +1117,8 @@ fn phase_17_session() -> Session {
         ("level", json!({"above": 0})),
         ("wall", json!({"points": [[3, 0], [3, 3]], "thickness": 0.1})),
         ("stair", json!({"start": [1, 1], "direction": 0, "width": 0.9, "fromLevel": 0, "toLevel": 1})),
-        ("deck", json!({"points": [[2, 8.1], [6, 8.1], [6, 11.1], [2, 11.1], [2, 8.1]], "height": 0.9})),
-        ("railing", json!({"path": [[12, 0], [12, 3], [16, 3]]})),
+        ("deck", json!({"polygon": [[2, 8.1], [6, 8.1], [6, 11.1], [2, 11.1], [2, 8.1]], "height": 0.9})),
+        ("railing", json!({"points": [[12, 0], [12, 3], [16, 3]]})),
         ("window", json!({"wall": "w2", "offset": 6.0, "width": 0.9, "height": 1.2, "sill": 0.9, "grille": {"across": 2, "down": 2}})),
     ];
     for (cmd, params) in &setup {
@@ -1243,13 +1243,13 @@ fn phase_17_edits_through_commands_keep_the_cache_exact() {
     s.execute("build3d", &json!({"incremental": true})).unwrap();
     let edits = [
         ("stair.edit", json!({"id": "s0", "openRisers": true})),
-        ("stair.edit", json!({"id": "s0", "stringers": "centre"})),
-        ("stair.edit", json!({"id": "s0", "underside": 0.4})),
+        ("stair.edit", json!({"id": "s0", "stringers": "center"})),
+        ("stair.edit", json!({"id": "s0", "undersideDepth": 0.4})),
         ("stair.edit", json!({"id": "s0", "railLeft": "off"})),
-        ("deck.edit", json!({"id": deck, "boards": 45})),
+        ("deck.edit", json!({"id": deck, "boardDirection": 45})),
         ("deck.edit", json!({"id": deck, "height": 1.1})),
         ("deck.edit", json!({"id": deck, "rails": "off"})),
-        ("arch.opening.move", json!({"opening": "o0", "offset": 5.0})),
+        ("arch.opening.move", json!({"id": "o0", "offset": 5.0})),
     ];
     for (cmd, params) in &edits {
         s.execute(cmd, params).unwrap_or_else(|e| panic!("{cmd} {params}: {e:?}"));
@@ -1281,21 +1281,21 @@ fn phase_18_session() -> Session {
         ("wall", json!({"points": [[0, 0], [10, 0], [10, 8], [0, 8], [0, 0]], "thickness": 0.2, "height": 2.4, "exterior": true})),
         ("wall", json!({"points": [[0, 4], [10, 4]], "thickness": 0.1, "height": 2.4, "type": "interior"})),
         ("roomdetect", json!({})),
-        ("room", json!({"id": "r0", "type": "kitchen"})),
+        ("room.edit", json!({"id": "r0", "type": "kitchen"})),
         (
             "room.moldings",
-            json!({"room": "r0", "moldings": [{"kind": "crown", "offset": 0.0, "size": [0.08, 0.08]}, {"kind": "base", "offset": 0.0, "size": [0.06, 0.06]}]}),
+            json!({"id": "r0", "moldings": [{"kind": "crown", "offset": 0.0, "size": [0.08, 0.08]}, {"kind": "base", "offset": 0.0, "size": [0.06, 0.06]}]}),
         ),
         ("moldingline", json!({"points": [[2.0, 2.0], [5.0, 2.0]], "profile": "molding:chair-rail", "inset": 0.0, "flip": false, "elevation": 0.9})),
         ("cabinet", json!({"kind": "base", "wall": "w0", "offset": 1.0, "width": 0.6})),
         ("cabinet", json!({"kind": "base", "wall": "w0", "offset": 1.8, "width": 0.6})),
-        ("cabinet.fill", json!({"run": "cb0"})),
+        ("cabinet.fill", json!({"id": "cb0"})),
         ("cabinet", json!({"kind": "base", "wall": "w0", "offset": 0.3, "corner": "blind"})),
         ("cabinet", json!({"kind": "wall", "wall": "w0", "offset": 1.0, "crown": "molding:crown"})),
         ("cabinet", json!({"kind": "wall", "wall": "w0", "offset": 2.8, "fronts": "open"})),
         ("cabinet", json!({"kind": "tall", "wall": "w0", "offset": 5.0})),
-        ("countertop.detach", json!({"run": "cb0"})),
-        ("backsplash", json!({"run": "cb0", "height": 0.3, "material": "tile"})),
+        ("countertop.detach", json!({"cabinet": "cb0"})),
+        ("backsplash", json!({"counter": "cb0", "height": 0.3, "material": "tile"})),
         ("wall", json!({"points": [[3, 4], [3, 8]], "thickness": 0.4, "height": 2.4, "type": "interior"})),
         ("niche", json!({"wall": "w5", "offset": 1.0, "width": 0.6, "height": 0.4, "depth": 0.2})),
         ("wall", json!({"points": [[8, 4], [8, 6]], "thickness": 0.01, "height": 2.0, "type": "glass"})),
@@ -1735,17 +1735,17 @@ fn phase_18_edits_through_commands_keep_the_cache_exact() {
     s.execute("build3d", &json!({"incremental": true})).unwrap();
     // A handful of representative phase‑18 command edits, each checked incremental == full.
     let edits = vec![
-        ("room.moldings", json!({"room": "r0", "moldings": [{"kind": "base", "offset": 0.0, "size": [0.1, 0.1]}]})),
+        ("room.moldings", json!({"id": "r0", "moldings": [{"kind": "base", "offset": 0.0, "size": [0.1, 0.1]}]})),
         ("moldingline.edit", json!({"id": "ml0", "inset": 0.05, "flip": true})),
         ("countertop.edit", json!({"id": "ct0", "edge": 0, "waterfall": true})),
         ("backsplash.edit", json!({"id": "bs0", "height": 0.4, "material": "tile"})),
         ("cabinet.edit", json!({"id": "cb0", "fronts": "open"})),
         ("cabinet.face", json!({"id": "cb5", "rows": [{"kind": "opening"}]})),
-        ("cabinet.fill", json!({"run": "cb0"})),
+        ("cabinet.fill", json!({"id": "cb0"})),
         ("cabinet.edit", json!({"id": "cb5", "height": 0.9})),
         ("wall.split", json!({"id": "w7", "height": 1.2, "upper": "Glass"})),
-        ("room", json!({"id": "r0", "type": "living"})),
-        ("room", json!({"id": "r0", "type": "kitchen"})),
+        ("room.edit", json!({"id": "r0", "type": "living"})),
+        ("room.edit", json!({"id": "r0", "type": "kitchen"})),
     ];
     for (cmd, params) in &edits {
         s.execute(cmd, &params).unwrap_or_else(|e| panic!("{cmd} {params}: {e:?}"));
@@ -1794,7 +1794,7 @@ fn phase_18_hostile_command_input_is_refused() {
     assert!(s.execute("backsplash.edit", &json!({"id": "bs999", "height": 0.3})).is_err());
     assert!(s.execute("countertop.edit", &json!({"id": "ct999", "thickness": 0.038})).is_err());
     assert!(s.execute("moldingline.edit", &json!({"id": "ml999", "inset": 0.0})).is_err());
-    assert!(s.execute("room.moldings", &json!({"room": "r999", "moldings": []})).is_err());
+    assert!(s.execute("room.moldings", &json!({"id": "r999", "moldings": []})).is_err());
     assert!(s.execute("wall.split", &json!({"id": "w999", "height": 1.0})).is_err());
     // The cache must be unchanged by refused edits.
     let after = signature(cache.scene());
@@ -1854,7 +1854,7 @@ fn a_deck_with_zero_height_keeps_the_cache_exact() {
     for (cmd, params) in [
         ("wall", json!({"points": [[0, 0], [10, 0], [10, 8], [0, 8], [0, 0]], "thickness": 0.2, "height": 2.4, "exterior": true})),
         ("roomdetect", json!({})),
-        ("deck", json!({"points": [[2, 8.1], [6, 8.1], [6, 11.1], [2, 11.1], [2, 8.1]], "height": 0.01})),
+        ("deck", json!({"polygon": [[2, 8.1], [6, 8.1], [6, 11.1], [2, 11.1], [2, 8.1]], "height": 0.01})),
     ] {
         s.execute(cmd, &params).unwrap_or_else(|e| panic!("{cmd} {params}: {e:?}"));
     }
@@ -1886,8 +1886,8 @@ fn multiple_decks_keep_the_cache_exact() {
     for (cmd, params) in [
         ("wall", json!({"points": [[0, 0], [10, 0], [10, 8], [0, 8], [0, 0]], "thickness": 0.2, "height": 2.4, "exterior": true})),
         ("roomdetect", json!({})),
-        ("deck", json!({"points": [[2, 8.1], [6, 8.1], [6, 11.1], [2, 11.1], [2, 8.1]], "height": 0.9})),
-        ("deck", json!({"points": [[-4, 8.1], [0, 8.1], [0, 11.1], [-4, 11.1], [-4, 8.1]], "height": 0.9})),
+        ("deck", json!({"polygon": [[2, 8.1], [6, 8.1], [6, 11.1], [2, 11.1], [2, 8.1]], "height": 0.9})),
+        ("deck", json!({"polygon": [[-4, 8.1], [0, 8.1], [0, 11.1], [-4, 11.1], [-4, 8.1]], "height": 0.9})),
     ] {
         s.execute(cmd, &params).unwrap_or_else(|e| panic!("{cmd} {params}: {e:?}"));
     }

@@ -12,9 +12,9 @@ def lux(rows, nth):
     return hits[nth]
 
 
-q = lambda p: cmd('illuminance', {"point": p})
+q = lambda p: cmd('illuminance', {"at": p})
 rc, rr, so, se = run(room_cmds() + [POTS, 'build3d {}', q([1, 1, 0]), q([1.8, 1.8, 0]), q([2, 2, 0]),
-                                    cmd('illuminance', {"point": [1, 1, 0], "normal": [0, 0, -1]})])
+                                    cmd('illuminance', {"at": [1, 1, 0], "normal": [0, 0, -1]})])
 if num(reply_with(rr, 'fixtures').get('lights'), 'lights') != 4:
     fail("the scene reports four lights")
 a = lux(rr, 0)

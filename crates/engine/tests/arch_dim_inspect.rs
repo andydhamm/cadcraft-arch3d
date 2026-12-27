@@ -68,7 +68,7 @@ fn window_locating_dimension_follows_the_window_4_1_to_5_1() {
     assert_eq!(before_row["measurement"], 4.1);
     assert_eq!(before_row["p2"], json!([4.0, 8.0]));
 
-    assert!(s.execute("arch.opening.move", &json!({"opening": "o0", "offset": 5.0})).is_ok());
+    assert!(s.execute("arch.opening.move", &json!({"id": "o0", "offset": 5.0})).is_ok());
     let after = inspect_dimensions(&mut s);
     let after_row = dimension_by_handle(&after, &h);
     assert!((after_row["measurement"].as_f64().unwrap() - 5.1).abs() < 1e-6);
@@ -85,8 +85,8 @@ fn wall_face_dimension_follows_w5_6_05_to_5_55() {
     let before_row = dimension_by_handle(&before, &h);
     assert!((before_row["measurement"].as_f64().unwrap() - 6.05).abs() < 1e-6);
 
-    assert!(s.execute("arch.wall.stretch", &json!({"wall": "w5", "end": "start", "to": [5.5, 3.0]})).is_ok());
-    assert!(s.execute("arch.wall.stretch", &json!({"wall": "w5", "end": "end", "to": [5.5, 8.0]})).is_ok());
+    assert!(s.execute("arch.wall.stretch", &json!({"id": "w5", "end": "start", "to": [5.5, 3.0]})).is_ok());
+    assert!(s.execute("arch.wall.stretch", &json!({"id": "w5", "end": "end", "to": [5.5, 8.0]})).is_ok());
     let after = inspect_dimensions(&mut s);
     let after_row = dimension_by_handle(&after, &h);
     assert!((after_row["measurement"].as_f64().unwrap() - 5.55).abs() < 1e-6);
@@ -103,8 +103,8 @@ fn centre_line_dimension_follows_w4_3_1_to_3_6() {
     let before_row = dimension_by_handle(&before, &h);
     assert!((before_row["measurement"].as_f64().unwrap() - 3.1).abs() < 1e-6);
 
-    assert!(s.execute("arch.wall.stretch", &json!({"wall": "w4", "end": "start", "to": [0.0, 3.5]})).is_ok());
-    assert!(s.execute("arch.wall.stretch", &json!({"wall": "w4", "end": "end", "to": [10.0, 3.5]})).is_ok());
+    assert!(s.execute("arch.wall.stretch", &json!({"id": "w4", "end": "start", "to": [0.0, 3.5]})).is_ok());
+    assert!(s.execute("arch.wall.stretch", &json!({"id": "w4", "end": "end", "to": [10.0, 3.5]})).is_ok());
     let after = inspect_dimensions(&mut s);
     let after_row = dimension_by_handle(&after, &h);
     assert!((after_row["measurement"].as_f64().unwrap() - 3.6).abs() < 1e-6);
@@ -149,8 +149,8 @@ fn free_dimension_has_no_attachments_and_stays() {
     assert!(before_row["attached"].as_array().unwrap().is_empty());
     assert!((before_row["measurement"].as_f64().unwrap() - 3.0).abs() < 1e-6);
 
-    assert!(s.execute("arch.opening.move", &json!({"opening": "o0", "offset": 5.0})).is_ok());
-    assert!(s.execute("arch.wall.stretch", &json!({"wall": "w5", "end": "start", "to": [5.5, 3.0]})).is_ok());
+    assert!(s.execute("arch.opening.move", &json!({"id": "o0", "offset": 5.0})).is_ok());
+    assert!(s.execute("arch.wall.stretch", &json!({"id": "w5", "end": "start", "to": [5.5, 3.0]})).is_ok());
     let after = inspect_dimensions(&mut s);
     let after_row = dimension_by_handle(&after, &handle);
     assert!(after_row["attached"].as_array().unwrap().is_empty());
@@ -169,8 +169,8 @@ fn auto_dims_values_are_measured_live() {
     let values = north["values"].as_array().unwrap();
     assert_eq!(values.len(), 2);
 
-    assert!(s.execute("arch.wall.stretch", &json!({"wall": "w5", "end": "start", "to": [5.5, 3.0]})).is_ok());
-    assert!(s.execute("arch.wall.stretch", &json!({"wall": "w5", "end": "end", "to": [5.5, 8.0]})).is_ok());
+    assert!(s.execute("arch.wall.stretch", &json!({"id": "w5", "end": "start", "to": [5.5, 3.0]})).is_ok());
+    assert!(s.execute("arch.wall.stretch", &json!({"id": "w5", "end": "end", "to": [5.5, 8.0]})).is_ok());
 
     let after = s.execute("arch.inspect", &json!({"autoDims": true, "dimensions": true})).unwrap();
     let north_after = after["autoDims"].as_array().unwrap().iter().find(|row| row["side"] == "north" && row["row"] == "walls").unwrap();

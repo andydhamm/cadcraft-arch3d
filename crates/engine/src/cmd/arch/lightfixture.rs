@@ -1309,14 +1309,14 @@ mod tests {
 
         // A path strip: position is the midpoint, lumens = lm/m x length, height as given.
         let out =
-            session.execute("lightfixture", &json!({"type": "LED strip", "path": [[1, 2], [3, 2]], "height": 2.4, "lumensPerMetre": 500})).unwrap();
+            session.execute("lightfixture", &json!({"type": "LED strip", "points": [[1, 2], [3, 2]], "height": 2.4, "lumensPerMeter": 500})).unwrap();
         assert_eq!(out["lights"][0], "lf0");
         let f = lights(&session)[0].clone();
         assert_eq!((f.kind, f.path.len(), f.closed, f.facing), (LightKind::Strip, 2, false, StripFacing::Down));
         assert_eq!((f.position, f.lumens, f.height), (Vec2::new(2.0, 2.0), 1000.0, Some(2.4)));
 
         // Height defaults to the room's ceiling (2.4 here); `out` and `closed` are taken.
-        session.execute("lightfixture", &json!({"type": "LED strip", "path": [[1, 1], [2, 1], [2, 2]], "closed": true, "facing": "out"})).unwrap();
+        session.execute("lightfixture", &json!({"type": "LED strip", "points": [[1, 1], [2, 1], [2, 2]], "closed": true, "facing": "out"})).unwrap();
         let f = lights(&session)[1].clone();
         assert_eq!((f.closed, f.facing, f.height), (true, StripFacing::Out, Some(2.4)));
 
@@ -1386,7 +1386,7 @@ mod tests {
         assert_eq!((lights(&session), session.doc().unwrap().arch.next_light_id), before, "a refused strip places nothing");
 
         // Edit: the path, lm/m and facing change the derived lumens and position; refusals change nothing.
-        session.execute("lightfixture.edit", &json!({"id": "lf0", "path": [[0, 2], [4, 2]], "lumensPerMetre": 250, "facing": "out"})).unwrap();
+        session.execute("lightfixture.edit", &json!({"id": "lf0", "points": [[0, 2], [4, 2]], "lumensPerMeter": 250, "facing": "out"})).unwrap();
         let f = lights(&session)[0].clone();
         assert_eq!((f.position, f.lumens, f.facing), (Vec2::new(2.0, 2.0), 1000.0, StripFacing::Out));
         let kept = lights(&session);
@@ -1729,7 +1729,7 @@ mod tests {
         session
             .execute(
                 "lightfixture",
-                &json!({"type": "LED strip", "path": [[0.0, 0.0], [0.011, 0.0], [0.022, 0.0], [0.033, 0.0], [0.044, 0.0], [0.055, 0.0]], "height": 2.4}),
+                &json!({"type": "LED strip", "points": [[0.0, 0.0], [0.011, 0.0], [0.022, 0.0], [0.033, 0.0], [0.044, 0.0], [0.055, 0.0]], "height": 2.4}),
             )
             .unwrap();
         assert_eq!(session.doc().unwrap().arch.lights.len(), 1);
@@ -1737,7 +1737,7 @@ mod tests {
         let msg = error_text(
             &mut session,
             "lightfixture",
-            &json!({"type": "LED strip", "path": [[0.0, 0.0], [0.009, 0.0], [0.018, 0.0], [0.027, 0.0], [0.036, 0.0], [0.045, 0.0], [0.054, 0.0]], "height": 2.4}),
+            &json!({"type": "LED strip", "points": [[0.0, 0.0], [0.009, 0.0], [0.018, 0.0], [0.027, 0.0], [0.036, 0.0], [0.045, 0.0], [0.054, 0.0]], "height": 2.4}),
         );
         assert!(msg.contains("0.01"), "{msg}");
         assert_eq!(session.doc().unwrap().arch.lights.len(), 1);
@@ -1748,11 +1748,11 @@ mod tests {
         let mut session = Session::new();
         // 256 points: passes
         let points: Vec<Value> = (0..256).map(|i| json!([f64::from(i) * 0.1, 0.0])).collect();
-        session.execute("lightfixture", &json!({"type": "LED strip", "path": points, "height": 2.4})).unwrap();
+        session.execute("lightfixture", &json!({"type": "LED strip", "points": points, "height": 2.4})).unwrap();
         assert_eq!(session.doc().unwrap().arch.lights.len(), 1);
         // 257 points: refused
         let points: Vec<Value> = (0..257).map(|i| json!([f64::from(i) * 0.1, 0.0])).collect();
-        let msg = error_text(&mut session, "lightfixture", &json!({"type": "LED strip", "path": points, "height": 2.4}));
+        let msg = error_text(&mut session, "lightfixture", &json!({"type": "LED strip", "points": points, "height": 2.4}));
         assert!(msg.contains("256"), "{msg}");
         assert_eq!(session.doc().unwrap().arch.lights.len(), 1);
     }
@@ -1760,7 +1760,7 @@ mod tests {
     #[test]
     fn strip_path_nan_point() {
         let mut session = Session::new();
-        let msg = error_text(&mut session, "lightfixture", &json!({"type": "LED strip", "path": [[0.0, 0.0], ["nan", 0.0]], "height": 2.4}));
+        let msg = error_text(&mut session, "lightfixture", &json!({"type": "LED strip", "points": [[0.0, 0.0], ["nan", 0.0]], "height": 2.4}));
         assert!(msg.contains("path"), "{msg}");
         assert_eq!(session.doc().unwrap().arch.lights.len(), 0);
     }
@@ -1769,22 +1769,22 @@ mod tests {
     fn strip_lumens_per_metre_boundaries() {
         let mut session = Session::new();
         session
-            .execute("lightfixture", &json!({"type": "LED strip", "path": [[0.0, 0.0], [1.0, 0.0]], "height": 2.4, "lumensPerMetre": 0.0}))
+            .execute("lightfixture", &json!({"type": "LED strip", "points": [[0.0, 0.0], [1.0, 0.0]], "height": 2.4, "lumensPerMeter": 0.0}))
             .unwrap();
         session
-            .execute("lightfixture", &json!({"type": "LED strip", "path": [[0.0, 1.0], [1.0, 1.0]], "height": 2.4, "lumensPerMetre": 10000.0}))
+            .execute("lightfixture", &json!({"type": "LED strip", "points": [[0.0, 1.0], [1.0, 1.0]], "height": 2.4, "lumensPerMeter": 10000.0}))
             .unwrap();
         assert_eq!(session.doc().unwrap().arch.lights.len(), 2);
         let msg = error_text(
             &mut session,
             "lightfixture",
-            &json!({"type": "LED strip", "path": [[0.0, 2.0], [1.0, 2.0]], "height": 2.4, "lumensPerMetre": -1.0}),
+            &json!({"type": "LED strip", "points": [[0.0, 2.0], [1.0, 2.0]], "height": 2.4, "lumensPerMeter": -1.0}),
         );
         assert!(msg.contains("lumensPerMetre"), "{msg}");
         let msg = error_text(
             &mut session,
             "lightfixture",
-            &json!({"type": "LED strip", "path": [[0.0, 3.0], [1.0, 3.0]], "height": 2.4, "lumensPerMetre": 10001.0}),
+            &json!({"type": "LED strip", "points": [[0.0, 3.0], [1.0, 3.0]], "height": 2.4, "lumensPerMeter": 10001.0}),
         );
         assert!(msg.contains("lumensPerMetre"), "{msg}");
         assert_eq!(session.doc().unwrap().arch.lights.len(), 2);
@@ -1793,12 +1793,12 @@ mod tests {
     #[test]
     fn strip_height_boundaries() {
         let mut session = Session::new();
-        session.execute("lightfixture", &json!({"type": "LED strip", "path": [[0.0, 0.0], [1.0, 0.0]], "height": 0.0})).unwrap();
-        session.execute("lightfixture", &json!({"type": "LED strip", "path": [[0.0, 1.0], [1.0, 1.0]], "height": 100.0})).unwrap();
+        session.execute("lightfixture", &json!({"type": "LED strip", "points": [[0.0, 0.0], [1.0, 0.0]], "height": 0.0})).unwrap();
+        session.execute("lightfixture", &json!({"type": "LED strip", "points": [[0.0, 1.0], [1.0, 1.0]], "height": 100.0})).unwrap();
         assert_eq!(session.doc().unwrap().arch.lights.len(), 2);
-        let msg = error_text(&mut session, "lightfixture", &json!({"type": "LED strip", "path": [[0.0, 2.0], [1.0, 2.0]], "height": -0.1}));
+        let msg = error_text(&mut session, "lightfixture", &json!({"type": "LED strip", "points": [[0.0, 2.0], [1.0, 2.0]], "height": -0.1}));
         assert!(msg.contains("height"), "{msg}");
-        let msg = error_text(&mut session, "lightfixture", &json!({"type": "LED strip", "path": [[0.0, 3.0], [1.0, 3.0]], "height": 100.1}));
+        let msg = error_text(&mut session, "lightfixture", &json!({"type": "LED strip", "points": [[0.0, 3.0], [1.0, 3.0]], "height": 100.1}));
         assert!(msg.contains("height"), "{msg}");
         assert_eq!(session.doc().unwrap().arch.lights.len(), 2);
     }
@@ -1808,12 +1808,12 @@ mod tests {
         let mut session = Session::new();
         for i in 0..1023 {
             let y = f64::from(i);
-            session.execute("lightfixture", &json!({"type": "LED strip", "path": [[0.0, y], [1.0, y]], "height": 2.4})).unwrap();
+            session.execute("lightfixture", &json!({"type": "LED strip", "points": [[0.0, y], [1.0, y]], "height": 2.4})).unwrap();
         }
         assert_eq!(session.doc().unwrap().arch.lights.len(), 1023);
-        session.execute("lightfixture", &json!({"type": "LED strip", "path": [[0.0, 1023.0], [1.0, 1023.0]], "height": 2.4})).unwrap();
+        session.execute("lightfixture", &json!({"type": "LED strip", "points": [[0.0, 1023.0], [1.0, 1023.0]], "height": 2.4})).unwrap();
         assert_eq!(session.doc().unwrap().arch.lights.len(), 1024);
-        let msg = error_text(&mut session, "lightfixture", &json!({"type": "LED strip", "path": [[0.0, 1024.0], [1.0, 1024.0]], "height": 2.4}));
+        let msg = error_text(&mut session, "lightfixture", &json!({"type": "LED strip", "points": [[0.0, 1024.0], [1.0, 1024.0]], "height": 2.4}));
         assert!(msg.contains("1024"), "{msg}");
         assert_eq!(session.doc().unwrap().arch.lights.len(), 1024);
     }
@@ -1824,7 +1824,7 @@ mod tests {
         session
             .execute(
                 "lightfixture",
-                &json!({"type": "LED strip", "path": [[0.0, 0.0], [1.0, 0.0], [2.0, 0.0], [3.0, 0.0]], "height": 2.4, "lumensPerMetre": 500}),
+                &json!({"type": "LED strip", "points": [[0.0, 0.0], [1.0, 0.0], [2.0, 0.0], [3.0, 0.0]], "height": 2.4, "lumensPerMeter": 500}),
             )
             .unwrap();
         let f = session.doc().unwrap().arch.lights[0].clone();
@@ -1836,7 +1836,7 @@ mod tests {
     fn strip_path_duplicate_consecutive_points() {
         let mut session = Session::new();
         let msg =
-            error_text(&mut session, "lightfixture", &json!({"type": "LED strip", "path": [[0.0, 0.0], [0.0, 0.0], [1.0, 0.0]], "height": 2.4}));
+            error_text(&mut session, "lightfixture", &json!({"type": "LED strip", "points": [[0.0, 0.0], [0.0, 0.0], [1.0, 0.0]], "height": 2.4}));
         assert!(msg.contains("0.01"), "{msg}");
         assert_eq!(session.doc().unwrap().arch.lights.len(), 0);
     }

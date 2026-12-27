@@ -16,7 +16,7 @@ exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'p16lib.inc')
 
 R = house_rooms()
 S = R['S']
-STEM = cmd('foundation', {"type": "stem"})
+STEM = cmd('foundation', {"kind": "stem"})
 FD = made(HOUSE + [STEM], 'foundations', "foundation {type stem} under the house")
 if not (isinstance(FD, list) and len(FD) == 1 and isinstance(FD[0], str)):
     fail(f"one foundation for the one founded level: {FD!r}")
@@ -45,7 +45,7 @@ print("ok: the basement's footing at (5,0.25,-3.1)")
 
 # 3. Slab.
 SLAB_PTS = [[5, 1.0, -0.05], [5, 0.15, -0.2], [5, 0.25, -0.2]]
-rr = run_ok(HOUSE + [cmd('foundation', {"type": "slab"}), probe_cmd(SLAB_PTS), INSPECT16], "a slab foundation")
+rr = run_ok(HOUSE + [cmd('foundation', {"kind": "slab"}), probe_cmd(SLAB_PTS), INSPECT16], "a slab foundation")
 fd = [f.get('id') for f in foundations_of(inspected(rr))]
 if len(fd) != 1:
     fail(f"one slab foundation: {fd}")

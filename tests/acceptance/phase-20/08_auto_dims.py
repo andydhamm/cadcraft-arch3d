@@ -64,8 +64,8 @@ print("ok (a): overall 10.2 / 10.2 / 8.2 / 8.2, north walls 6.1 + 4.1 at w5's ce
 
 # (b) regenerated with the model.
 rr = run_ok(HOUSE + [AUTO, LOOK, PV_WINDOW, LOOK, WALL4, LOOK,
-                     cmd('arch.wall.stretch', {"wall": "w5", "end": "start", "to": [5.5, 3]}),
-                     cmd('arch.wall.stretch', {"wall": "w5", "end": "end", "to": [5.5, 8]}), LOOK,
+                     cmd('arch.wall.stretch', {"id": "w5", "end": "start", "to": [5.5, 3]}),
+                     cmd('arch.wall.stretch', {"id": "w5", "end": "end", "to": [5.5, 8]}), LOOK,
                      'undo {}', 'undo {}', LOOK], "regeneration")
 a0, a1, a2 = pv_auto(rr, 0), pv_auto(rr, 1), pv_auto(rr, 2)
 op = on_line(rr, 'north', 'openings', 1)

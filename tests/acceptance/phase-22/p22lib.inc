@@ -169,7 +169,7 @@ def percentile(vals, q):
 
 def uniform_env(tmp):
     # a visible 360 environment of radiance 1.0 that lights the scene
-    return cmd('backdrop', {'kind': 'hdri', 'file': write_rgbe(os.path.join(tmp, 'uniform.hdr'), 32, 16, lambda x, y: (1.0, 1.0, 1.0))})
+    return cmd('backdrop', {'kind': 'hdri', 'path': write_rgbe(os.path.join(tmp, 'uniform.hdr'), 32, 16, lambda x, y: (1.0, 1.0, 1.0))})
 
 
 def photo_of(r, what):

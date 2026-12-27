@@ -873,7 +873,7 @@ mod tests {
         assert_eq!(params, json!({ "wall": "w0", "gable": true }), "the row's own parameters");
         app.run(cmd, params).expect("wall.gable");
         assert_eq!(row(&app).value, json!("gable"), "the model is read back after the edit");
-        app.run("wall.gable", json!({ "wall": "w0", "gable": false })).expect("wall.gable");
+        app.run("wall.gable", json!({ "id": "w0", "gable": false })).expect("wall.gable");
         assert_eq!(row(&app).value, json!("hip"), "a hip directive reads back as stored");
     }
 

@@ -1935,7 +1935,7 @@ mod tests {
         .unwrap();
         std::fs::write(src.join("one.glb"), crate::library::testing::glb([1.0, 1.0, 0.5])).unwrap();
         std::fs::write(src.join("two.glb"), crate::library::testing::glb([1.0, 1.0, 0.5])).unwrap();
-        let r = crate::library::testing::run(&mut s, "library.install", json!({"from": src.to_string_lossy()}));
+        let r = crate::library::testing::run(&mut s, "library.install", json!({"path": src.to_string_lossy()}));
         assert_eq!(r["items"], json!(2));
         assert_eq!(r["licences"], json!({"CC0-1.0": 1, "MIT": 1}));
         assert_eq!(r["version"], json!(1));
@@ -1967,7 +1967,7 @@ mod tests {
             {"id": "legacy:one", "name": "One", "category": "Furniture", "symbolType": "table", "placement": "floor", "licence": "CC0-1.0", "source": "pkg", "file": "one.glb"}
         ]})).unwrap()).unwrap();
         std::fs::write(src.join("one.glb"), crate::library::testing::glb([1.0, 1.0, 0.5])).unwrap();
-        let r = crate::library::testing::run(&mut s, "library.install", json!({"from": src.to_string_lossy()}));
+        let r = crate::library::testing::run(&mut s, "library.install", json!({"path": src.to_string_lossy()}));
         assert_eq!(r["catalog"], json!("installed:legacy"));
         assert_eq!(r["items"], json!(1));
         assert_eq!(r["version"], json!(1));
@@ -1984,7 +1984,7 @@ mod tests {
             {"id": "bad:one", "name": "One", "category": "Furniture", "symbolType": "table", "placement": "floor", "source": "pkg", "file": "one.glb"}
         ]})).unwrap()).unwrap();
         std::fs::write(src.join("one.glb"), crate::library::testing::glb([1.0, 1.0, 0.5])).unwrap();
-        let r = crate::library::testing::run(&mut s, "library.install", json!({"from": src.to_string_lossy()}));
+        let r = crate::library::testing::run(&mut s, "library.install", json!({"path": src.to_string_lossy()}));
         assert_eq!(r["items"], json!(0));
         assert_eq!(r["skipped"].as_array().unwrap().len(), 1);
         assert!(r["skipped"][0]["reason"].as_str().unwrap().contains("no licence"));

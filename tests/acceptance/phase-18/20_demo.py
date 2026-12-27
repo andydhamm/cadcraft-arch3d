@@ -130,9 +130,9 @@ if len(probes) < 4:
     fail(f"the demo has door-less shower glass walls and a pony wall to probe beside: {len(probes)} probes")
 shots = [os.path.join(tmp, f'demo-{k}.png') for k in range(3)]
 rr = replay_file18(DEMO, [probe_cmd(probes),
-                          cmd('render', {"out": shots[0], "size": [640, 480], "camera": CAMS[0], "final": "raster"}),
-                          cmd('render', {"out": shots[1], "size": [640, 480], "camera": CAMS[1], "final": "raster"}),
-                          cmd('render', {"out": shots[2], "size": [320, 240], "camera": CAMS[0], "final": "path", "spp": 16})],
+                          cmd('render', {"path": shots[0], "size": [640, 480], "camera": CAMS[0], "final": "raster"}),
+                          cmd('render', {"path": shots[1], "size": [640, 480], "camera": CAMS[1], "final": "raster"}),
+                          cmd('render', {"path": shots[2], "size": [320, 240], "camera": CAMS[0], "final": "path", "spp": 16})],
                    "probes and renders")
 for g, what in zip(probed(rr, probes, what="glass faces"), labels):
     if g is not None and part(g) == 'molding':

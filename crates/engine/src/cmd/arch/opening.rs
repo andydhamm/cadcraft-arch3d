@@ -1287,7 +1287,7 @@ impl Interactive for MoveOpeningM {
         let Some(to) = new_place(model, id, p) else {
             return Err(EngineError::Other("The opening has no wall to move along.".into()));
         };
-        s.execute("arch.opening.move", &json!({"opening": opening_label(id), "point": [to.x, to.y]})).map_err(|e| match e {
+        s.execute("arch.opening.move", &json!({"id": opening_label(id), "at": [to.x, to.y]})).map_err(|e| match e {
             EngineError::BadParams { msg, .. } => EngineError::Other(msg),
             other => other,
         })?;
@@ -1778,7 +1778,7 @@ mod tests {
     #[test]
     fn window_stores_the_sill_and_recess() {
         let mut s = session_with_wall();
-        s.execute("window", &json!({"wall": "w0", "offset": 2.0, "sill": 0.9, "recess": 0.05})).expect("window execute");
+        s.execute("window", &json!({"wall": "w0", "offset": 2.0, "sill": 0.9, "recessDepth": 0.05})).expect("window execute");
         let d = s.doc().expect("doc");
         let opening = &d.arch.openings[0];
         assert!((opening.sill - 0.9).abs() < 1e-9, "sill should be 0.9, got {}", opening.sill);
@@ -1810,7 +1810,7 @@ mod tests {
     #[test]
     fn window_sill_does_not_overwrite_sill_depth() {
         let mut s = session_with_wall();
-        s.execute("window", &json!({"wall": "w0", "offset": 2.0, "width": 1.2, "height": 1.2, "sill": 0.9, "recess": 0.05})).expect("window execute");
+        s.execute("window", &json!({"wall": "w0", "offset": 2.0, "width": 1.2, "height": 1.2, "sill": 0.9, "recessDepth": 0.05})).expect("window execute");
         let d = s.doc().expect("doc");
         let opening = &d.arch.openings[0];
         assert!((opening.sill - 0.9).abs() < 1e-9, "sill should be 0.9, got {}", opening.sill);
@@ -1829,7 +1829,7 @@ mod tests {
     fn door_command_accepts_a_point_instead_of_an_offset() {
         let mut s = session_with_wall();
         // Wall w0 runs (0,0) -> (10,0); (3,0) projects to offset 3.0.
-        let r = s.execute("door", &json!({"wall": "w0", "point": [3.0, 0.0], "width": 0.9, "height": 2.1})).expect("door with point execute");
+        let r = s.execute("door", &json!({"wall": "w0", "at": [3.0, 0.0], "width": 0.9, "height": 2.1})).expect("door with point execute");
         let one = &r["openings"].as_array().expect("openings")[0];
         assert_eq!(one["offset"], json!(3.0));
     }
@@ -1923,7 +1923,7 @@ mod tests {
     #[test]
     fn opening_move_updates_the_offset() {
         let mut s = session_with_door();
-        let r = s.execute("arch.opening.move", &json!({"opening": "o0", "offset": 6.5})).expect("move opening");
+        let r = s.execute("arch.opening.move", &json!({"id": "o0", "offset": 6.5})).expect("move opening");
         assert_eq!(r["offset"], json!(6.5), "moved offset should be echoed");
         let d = s.doc().expect("doc");
         assert_eq!(d.arch.opening(ArchId(0)).map(|o| o.offset), Some(6.5), "stored offset should be 6.5");
@@ -1932,7 +1932,7 @@ mod tests {
     #[test]
     fn opening_move_rejects_an_offset_past_the_wall_end() {
         let mut s = session_with_door();
-        let r = s.execute("arch.opening.move", &json!({"opening": "o0", "offset": 9.9}));
+        let r = s.execute("arch.opening.move", &json!({"id": "o0", "offset": 9.9}));
         let err = r.expect_err("offset 9.9 on a 10 m wall must fail (rough span exceeds wall)");
         assert!(!err.to_string().is_empty(), "expected a placement error, got empty");
         let d = s.doc().expect("doc");
@@ -1942,7 +1942,7 @@ mod tests {
     #[test]
     fn opening_move_rejects_an_unknown_id() {
         let mut s = session_with_door();
-        let r = s.execute("arch.opening.move", &json!({"opening": "o99"}));
+        let r = s.execute("arch.opening.move", &json!({"id": "o99"}));
         let err = r.expect_err("moving a non-existent opening should be rejected");
         assert!(err.to_string().contains("no opening"), "expected 'no opening' error, got: {err}");
     }
@@ -1951,7 +1951,7 @@ mod tests {
     fn opening_move_accepts_a_point_instead_of_an_offset() {
         let mut s = session_with_door();
         // Wall w0 runs (0,0) -> (10,0); (6,0) projects to offset 6.0.
-        let r = s.execute("arch.opening.move", &json!({"opening": "o0", "point": [6.0, 0.0]})).expect("move opening via point");
+        let r = s.execute("arch.opening.move", &json!({"id": "o0", "at": [6.0, 0.0]})).expect("move opening via point");
         assert_eq!(r["offset"], json!(6.0), "projected offset should be 6.0");
         let d = s.doc().expect("doc");
         assert_eq!(d.arch.opening(ArchId(0)).map(|o| o.offset), Some(6.0), "stored offset should be 6.0");
@@ -1961,7 +1961,7 @@ mod tests {
     fn opening_move_is_undoable() {
         let mut s = session_with_door();
         let before = s.doc().expect("doc").arch.opening(ArchId(0)).map(|o| o.offset);
-        s.execute("arch.opening.move", &json!({"opening": "o0", "offset": 5.0})).expect("move opening");
+        s.execute("arch.opening.move", &json!({"id": "o0", "offset": 5.0})).expect("move opening");
         let mid = s.doc().expect("doc").arch.opening(ArchId(0)).map(|o| o.offset);
         assert_eq!(mid, Some(5.0), "offset should be 5.0 after move");
         s.undo().expect("undo after move");
@@ -1981,7 +1981,7 @@ mod tests {
     #[test]
     fn opening_move_rejects_a_position_past_the_wall() {
         let mut s = session_with_door();
-        let r = s.execute("arch.opening.move", &json!({"opening": "o0", "point": [15.0, 0.0]}));
+        let r = s.execute("arch.opening.move", &json!({"id": "o0", "at": [15.0, 0.0]}));
         let err = r.expect_err("point past the wall end must be rejected");
         assert!(!err.to_string().is_empty(), "expected a placement error, got empty");
         let d = s.doc().expect("doc");
@@ -2013,7 +2013,7 @@ mod tests {
         let d = s.doc_mut().expect("doc");
         d.arch.levels.push(cadcraft_doc::Level { index: 1, name: "Level 1".into(), ..cadcraft_doc::Level::default() });
         d.touch_arch();
-        s.execute("roofauto", &json!({ "pitchRise": 6.0, "pitchRun": 12.0 })).unwrap();
+        s.execute("roofauto", &json!({ "pitch": 6.0 })).unwrap();
 
         let d = s.doc().expect("doc");
         for name in ["A-WALL", "A-DOOR", "A-GLAZ", "A-ROOF"] {
@@ -2098,7 +2098,7 @@ mod tests {
     #[test]
     fn opening_move_to_same_position_succeeds() {
         let mut s = session_with_door();
-        let r = s.execute("arch.opening.move", &json!({"opening": "o0", "offset": 3.0})).expect("move to same position");
+        let r = s.execute("arch.opening.move", &json!({"id": "o0", "offset": 3.0})).expect("move to same position");
         assert_eq!(r["offset"], json!(3.0), "offset should be echoed");
         let d = s.doc().expect("doc");
         assert_eq!(d.arch.opening(ArchId(0)).map(|o| o.offset), Some(3.0), "stored offset should be unchanged");
@@ -2110,7 +2110,7 @@ mod tests {
         let mut s = session_with_wall();
         s.execute("door", &json!({"wall": "w0", "offset": 2.0, "width": 0.9, "height": 2.1})).expect("door 1");
         s.execute("door", &json!({"wall": "w0", "offset": 6.0, "width": 0.9, "height": 2.1})).expect("door 2");
-        s.execute("arch.opening.move", &json!({"opening": "o0", "offset": 4.0})).expect("move o0");
+        s.execute("arch.opening.move", &json!({"id": "o0", "offset": 4.0})).expect("move o0");
         let d = s.doc().expect("doc");
         assert_eq!(d.arch.opening(ArchId(0)).map(|o| o.offset), Some(4.0), "o0 should be at 4.0");
         assert_eq!(d.arch.opening(ArchId(1)).map(|o| o.offset), Some(6.0), "o1 should be unchanged at 6.0");
@@ -2196,7 +2196,7 @@ mod tests {
     #[test]
     fn opening_move_rejects_missing_offset_and_point() {
         let mut s = session_with_door();
-        let r = s.execute("arch.opening.move", &json!({"opening": "o0"}));
+        let r = s.execute("arch.opening.move", &json!({"id": "o0"}));
         let err = r.expect_err("missing both offset and point should be rejected");
         assert!(err.to_string().contains("`offset` (number) or `point`"), "expected missing-offset error, got: {err}");
     }
@@ -2206,7 +2206,7 @@ mod tests {
     fn opening_move_offset_takes_precedence_over_point() {
         let mut s = session_with_door();
         // offset 6.5, point projects to 7.0 - offset should win
-        let r = s.execute("arch.opening.move", &json!({"opening": "o0", "offset": 6.5, "point": [7.0, 0.0]})).expect("move with both");
+        let r = s.execute("arch.opening.move", &json!({"id": "o0", "offset": 6.5, "at": [7.0, 0.0]})).expect("move with both");
         assert_eq!(r["offset"], json!(6.5), "offset should take precedence");
         let d = s.doc().expect("doc");
         assert_eq!(d.arch.opening(ArchId(0)).map(|o| o.offset), Some(6.5), "stored offset should be 6.5");
@@ -2217,7 +2217,7 @@ mod tests {
     fn opening_move_bumps_revision() {
         let mut s = session_with_door();
         let rev_before = s.doc().expect("doc").arch_revision;
-        s.execute("arch.opening.move", &json!({"opening": "o0", "offset": 5.0})).expect("move opening");
+        s.execute("arch.opening.move", &json!({"id": "o0", "offset": 5.0})).expect("move opening");
         let rev_after = s.doc().expect("doc").arch_revision;
         assert_ne!(rev_before, rev_after, "revision should change after move");
     }
@@ -2226,7 +2226,7 @@ mod tests {
     #[test]
     fn opening_move_rejects_null_offset() {
         let mut s = session_with_door();
-        let r = s.execute("arch.opening.move", &json!({"opening": "o0", "offset": null}));
+        let r = s.execute("arch.opening.move", &json!({"id": "o0", "offset": null}));
         let err = r.expect_err("null offset should be rejected");
         assert!(!err.to_string().is_empty(), "expected an error, got empty");
     }
@@ -2234,7 +2234,7 @@ mod tests {
     #[test]
     fn opening_move_reply_names_the_opening() {
         let mut s = session_with_door();
-        let r = s.execute("arch.opening.move", &json!({"opening": "o0", "offset": 5.0})).expect("move");
+        let r = s.execute("arch.opening.move", &json!({"id": "o0", "offset": 5.0})).expect("move");
         assert_eq!(r["moved"], "o0");
     }
 
@@ -2242,7 +2242,7 @@ mod tests {
     #[test]
     fn opening_move_accepts_bare_number_id() {
         let mut s = session_with_door();
-        let r = s.execute("arch.opening.move", &json!({"opening": "0", "offset": 5.0})).expect("move with bare number");
+        let r = s.execute("arch.opening.move", &json!({"id": "0", "offset": 5.0})).expect("move with bare number");
         assert!(r["moved"].is_string(), "moved should be a string");
         let d = s.doc().expect("doc");
         assert_eq!(d.arch.opening(ArchId(0)).map(|o| o.offset), Some(5.0), "stored offset should be 5.0");
@@ -2252,7 +2252,7 @@ mod tests {
     #[test]
     fn opening_move_accepts_wall_id_format() {
         let mut s = session_with_door();
-        let r = s.execute("arch.opening.move", &json!({"opening": "w0", "offset": 5.0})).expect("move with w-prefixed id");
+        let r = s.execute("arch.opening.move", &json!({"id": "w0", "offset": 5.0})).expect("move with w-prefixed id");
         assert!(r["moved"].is_string(), "moved should be a string");
         let d = s.doc().expect("doc");
         assert_eq!(d.arch.opening(ArchId(0)).map(|o| o.offset), Some(5.0), "stored offset should be 5.0");
@@ -2262,7 +2262,7 @@ mod tests {
     #[test]
     fn opening_move_returns_revision() {
         let mut s = session_with_door();
-        let r = s.execute("arch.opening.move", &json!({"opening": "o0", "offset": 5.0})).expect("move opening");
+        let r = s.execute("arch.opening.move", &json!({"id": "o0", "offset": 5.0})).expect("move opening");
         let rev = r["revision"].as_u64().expect("revision should be a number");
         let d = s.doc().expect("doc");
         assert_eq!(rev, d.arch_revision, "revision in response should match doc revision");
@@ -2371,7 +2371,7 @@ mod tests {
         let r = s
             .execute(
                 "window",
-                &json!({"wall": "w0", "offset": 3.0, "width": 0.9, "height": 1.5, "sill": 0.6, "top": "round",
+                &json!({"wall": "w0", "offset": 3.0, "width": 0.9, "height": 1.5, "sill": 0.6, "topShape": "round",
                         "grille": {"across": 2, "down": 3, "part": "top"}, "sillSides": "both", "casingSides": "NONE", "topRise": 0.2, "roofOffset": 0.3}),
             )
             .unwrap();
@@ -2479,7 +2479,7 @@ mod tests {
     fn roof_top_without_a_roof_reaches_validate() {
         // No roof: validate gets None and refuses; nothing is placed.
         let mut s = session_with_wall();
-        let r = s.execute("window", &json!({"wall": "w0", "offset": 3.0, "top": "roof"}));
+        let r = s.execute("window", &json!({"wall": "w0", "offset": 3.0, "topShape": "roof"}));
         assert!(r.is_err_and(|e| e.to_string().contains("needs a gable wall under a roof")));
         assert!(s.doc().unwrap().arch.openings.is_empty());
     }
@@ -2491,7 +2491,7 @@ mod tests {
         assert!(s.execute("window", &json!({"wall": "w0", "offset": 3.0, "level": "Main", "height": 3.0, "sill": 0.0})).is_err());
         // A roof top skips that check (its height is derived): without a roof it is refused by the
         // roof rule instead.
-        let r = s.execute("window", &json!({"wall": "w0", "offset": 3.0, "level": "Main", "height": 1.2, "sill": 0.9, "top": "roof"}));
+        let r = s.execute("window", &json!({"wall": "w0", "offset": 3.0, "level": "Main", "height": 1.2, "sill": 0.9, "topShape": "roof"}));
         assert!(r.is_err_and(|e| e.to_string().contains("needs a gable wall under a roof")));
     }
 
@@ -2520,7 +2520,7 @@ mod tests {
     fn door_uses_offset_when_both_offset_and_point_given() {
         let mut s = session_with_wall();
         // offset 3.0, point projects to 5.0 - offset should win
-        let r = s.execute("door", &json!({"wall": "w0", "offset": 3.0, "point": [5.0, 0.0], "width": 0.9, "height": 2.1})).expect("door with both");
+        let r = s.execute("door", &json!({"wall": "w0", "offset": 3.0, "at": [5.0, 0.0], "width": 0.9, "height": 2.1})).expect("door with both");
         let one = &r["openings"].as_array().expect("openings")[0];
         assert_eq!(one["offset"], json!(3.0), "offset should take precedence");
     }
@@ -2529,7 +2529,7 @@ mod tests {
     #[test]
     fn door_rejects_point_past_wall_end() {
         let mut s = session_with_wall();
-        let r = s.execute("door", &json!({"wall": "w0", "point": [15.0, 0.0], "width": 0.9, "height": 2.1}));
+        let r = s.execute("door", &json!({"wall": "w0", "at": [15.0, 0.0], "width": 0.9, "height": 2.1}));
         let err = r.expect_err("point past wall end should be rejected");
         assert!(!err.to_string().is_empty(), "expected an error, got empty");
     }
@@ -2556,12 +2556,12 @@ mod tests {
         s.execute("wall", &p).expect("the ring");
         let id = |n: u32| format!("w{n}");
         let gables = json!([{"wall": id(1), "directive": "gable"}, {"wall": id(3), "directive": "gable"}]);
-        s.execute("roofauto", &json!({"pitchRise": 6, "pitchRun": 12, "walls": gables})).expect("a gable roof");
+        s.execute("roofauto", &json!({"pitch": 6, "walls": gables})).expect("a gable roof");
         s
     }
 
     fn roof_window(s: &mut Session, offset: f64, extra: Value) -> Result<Value, EngineError> {
-        let mut p = json!({"wall": "w3", "offset": offset, "width": 1.0, "sill": 1.2, "top": "roof"});
+        let mut p = json!({"wall": "w3", "offset": offset, "width": 1.0, "sill": 1.2, "topShape": "roof"});
         if let (Some(m), Some(e)) = (p.as_object_mut(), extra.as_object()) {
             m.extend(e.clone());
         }
@@ -2578,14 +2578,14 @@ mod tests {
         roof_window(&mut s, 6.5, json!({})).expect("a roof window");
         assert!((height_of(&s, 0) - 1.73).abs() < 1e-6, "{}", height_of(&s, 0));
         // y = 3: the underside is 2.4 + 0.5 * 3.1 = 3.95, the rough top 3.80, the height 3.80 - 0.12 - 1.2.
-        s.execute("arch.opening.move", &json!({"opening": "o0", "offset": 5.0})).expect("moved");
+        s.execute("arch.opening.move", &json!({"id": "o0", "offset": 5.0})).expect("moved");
         let d = s.doc().expect("doc");
         let o = d.arch.opening(ArchId(0)).expect("o0");
         assert!((o.offset - 5.0).abs() < 1e-9);
         assert!((o.height - 2.48).abs() < 1e-6, "{}", o.height);
         assert!((o.rough_height - 2.6).abs() < 1e-6);
         // A move that would leave the roof's span is refused and changes nothing.
-        let r = s.execute("arch.opening.move", &json!({"opening": "o0", "offset": 7.95}));
+        let r = s.execute("arch.opening.move", &json!({"id": "o0", "offset": 7.95}));
         assert!(r.is_err());
         assert!((height_of(&s, 0) - 2.48).abs() < 1e-6);
     }
@@ -2594,7 +2594,7 @@ mod tests {
     fn a_square_window_moves_as_before() {
         let mut s = gable_house(None);
         s.execute("window", &json!({"wall": "w0", "offset": 3.0, "width": 0.9, "height": 1.2, "sill": 0.9})).expect("window");
-        s.execute("arch.opening.move", &json!({"opening": "o0", "offset": 6.0})).expect("moved");
+        s.execute("arch.opening.move", &json!({"id": "o0", "offset": 6.0})).expect("moved");
         let d = s.doc().expect("doc");
         let o = d.arch.opening(ArchId(0)).expect("o0");
         assert!((o.offset - 6.0).abs() < 1e-9 && (o.height - 1.2).abs() < 1e-12);
@@ -2632,7 +2632,7 @@ mod tests {
         let mut s = gable_house(None);
         roof_window(&mut s, 6.5, json!({})).expect("a roof window");
         // The window's head (sill + height = 2.93) is above the wall's nominal 2.4 m.
-        s.execute("arch.wall.stretch", &json!({"wall": "w3", "end": "start", "to": [0.0, 9.0]})).expect("stretch keeps the roof window");
+        s.execute("arch.wall.stretch", &json!({"id": "w3", "end": "start", "to": [0.0, 9.0]})).expect("stretch keeps the roof window");
         let d = s.doc().expect("doc");
         let o = d.arch.opening(ArchId(0)).expect("o0");
         assert!((o.offset - 7.5).abs() < 1e-6, "world position kept: {}", o.offset);
@@ -3204,7 +3204,7 @@ mod hardware_tests {
     fn hardware_points_survive_a_stretched_host_wall() {
         let mut s = with_wall();
         s.execute("door", &json!({"wall": "w0", "offset": 3.0, "hardware": {"function": "entry", "hinges": 4}})).expect("door");
-        s.execute("arch.wall.stretch", &json!({"wall": "w0", "end": "end", "to": [14.0, 0.0]})).expect("stretch");
+        s.execute("arch.wall.stretch", &json!({"id": "w0", "end": "end", "to": [14.0, 0.0]})).expect("stretch");
         let v = s.execute("arch.inspect", &json!({"openings": true})).expect("inspect");
         let h = &v["openings"][0]["hardware"];
         let handle = h["handleAt"].as_array().expect("handleAt must be an array");

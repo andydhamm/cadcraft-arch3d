@@ -40,7 +40,7 @@ expect_hits(rr, [(P[0], 'railing'), (P[1], None), (P[2], 'post'), (P[3], 'post')
 print(f"ok: {left['id']} (stairLeft) and {right['id']} (stairRight) follow s0: posts at x 2.0, 3.27, 4.54, 5.81; the rails slope with the flight")
 
 # (b) Against a wall: one side; stair.edit turns sides on and off; a drawn railing survives.
-DRAWN = cmd('railing', {"path": [[12, 0], [14, 0]]})
+DRAWN = cmd('railing', {"points": [[12, 0], [14, 0]]})
 rr = run_ok(HOUSE2 + [stair_cmd(start=[2, 0.6]), DRAWN, INSPECT17, cmd('stair.edit', {"id": "s0", "railRight": "on"}), INSPECT17,
                       cmd('stair.edit', {"id": "s0", "railLeft": "off"}), INSPECT17], "a stair against the south wall")
 for k, want in enumerate((['stairLeft'], ['stairLeft', 'stairRight'], ['stairRight'])):

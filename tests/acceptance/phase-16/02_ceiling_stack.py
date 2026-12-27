@@ -71,8 +71,8 @@ PROBES = [[8, 5, 2.18], [8, 5, 2.3], [8, 5, 2.39], [8, 5, 2.165], [8, 5, 2.41],
 WANT = [NE, None, NE, None, None,
         NW, None,
         S, None, None]
-rc, rr, so, se = run(HOUSE + [cmd('room', {"id": NE, "ceilingStack": "Suspended"}),
-                              cmd('room', {"id": NW, "ceilingStack": "drywall"}),
+rc, rr, so, se = run(HOUSE + [cmd('room.edit', {"id": NE, "ceilingStack": "Suspended"}),
+                              cmd('room.edit', {"id": NW, "ceilingStack": "drywall"}),
                               cmd('build3d', {"ceiling": PTS, "probe": PROBES}), INSPECT16])
 replies = [r for r in rr if isinstance(r, dict) and isinstance(r.get('ceilingStack'), list) and 'interiorArea' in r]
 if len(replies) != 2:
@@ -103,9 +103,9 @@ print(f"ok: Suspended NE {SUSP:.4f} (tile at 2.18, gap at 2.3, drywall at 2.39),
 
 # 2. The explicit layers give the same; template names in any case.
 PROBES = [[8, 5, 2.18], [8, 5, 2.3], [8, 5, 2.39], [5, 1.5, 2.18], [5, 1.5, 2.3], [3, 5, 2.39], [3, 5, 2.38]]
-rc, rr, so, se = run(HOUSE + [cmd('room', {"id": NE, "ceilingStack": EXPLICIT}),
-                              cmd('room', {"id": S, "ceilingStack": "SUSPENDED"}),
-                              cmd('room', {"id": NW, "ceilingStack": " DryWall "}),
+rc, rr, so, se = run(HOUSE + [cmd('room.edit', {"id": NE, "ceilingStack": EXPLICIT}),
+                              cmd('room.edit', {"id": S, "ceilingStack": "SUSPENDED"}),
+                              cmd('room.edit', {"id": NW, "ceilingStack": " DryWall "}),
                               cmd('build3d', {"ceiling": PTS, "probe": PROBES}), INSPECT16])
 z = ceilings(rr)
 near(z[0], SUSP, 1e-6, "the finished ceiling at (8,5) under the explicit layers")
@@ -129,7 +129,7 @@ mats = ids_of(items)
 mat = 'material-oak' if 'material-oak' in mats else mats[0]
 LIB = [{"material": "drywall", "thickness": 0.0127}, {"material": None, "thickness": 0.2},
        {"material": mat, "thickness": 0.016}]
-rc, rr, so, se = run(HOUSE + [cmd('room', {"id": NE, "ceilingStack": LIB}),
+rc, rr, so, se = run(HOUSE + [cmd('room.edit', {"id": NE, "ceilingStack": LIB}),
                               cmd('build3d', {"ceiling": [[8, 5]], "probe": [[8, 5, 2.18], [8, 5, 2.3]]}), INSPECT16])
 same_stack(room_row(inspected(rr), NE).get('ceilingStack'), LIB, f"NE's stack with the library material {mat}")
 near(ceilings(rr)[0], SUSP, 1e-6, f"the finished ceiling at (8,5) with a {mat} tile")
@@ -139,8 +139,8 @@ print(f"ok: library for room/{NE}/ceiling lists {len(items)} Materials; {mat} is
 # 4. A library ceiling item follows the stack: a pendant placed at (8,5) hangs from 2.4, then from 2.1713 under the
 # suspended stack, and from 2.4 again when the stack is cleared.
 rc, rr, so, se = run(HOUSE + [cmd('library.place', {"item": "light-pendant", "at": [8, 5]}), INSPECT16,
-                              cmd('room', {"id": NE, "ceilingStack": "Suspended"}), INSPECT16,
-                              cmd('room', {"id": NE, "ceilingStack": "none"}), INSPECT16])
+                              cmd('room.edit', {"id": NE, "ceilingStack": "Suspended"}), INSPECT16,
+                              cmd('room.edit', {"id": NE, "ceilingStack": "none"}), INSPECT16])
 fid = reply_with(rr, 'furnishing', -1, 'library.place').get('furnishing')
 near(item_top(inspected(rr, 0), fid), ROUGH, 1e-6, "the pendant's top before the stack")
 near(item_top(inspected(rr, 1), fid), SUSP, 1e-6, "the pendant's top under the suspended stack")
@@ -148,7 +148,7 @@ near(item_top(inspected(rr, 2), fid), ROUGH, 1e-6, "the pendant's top once the s
 print(f"ok: the pendant's top 2.4 -> {SUSP:.4f} -> 2.4")
 
 # 5. An unknown template is refused with the names it knows, and nothing changes.
-rc, rr, so, se = run(HOUSE + [cmd('room', {"id": NE, "ceilingStack": "plaster"}), ceiling_cmd([[8, 5]]), INSPECT16],
+rc, rr, so, se = run(HOUSE + [cmd('room.edit', {"id": NE, "ceilingStack": "plaster"}), ceiling_cmd([[8, 5]]), INSPECT16],
                      expect_ok=False)
 errs = errors(se)
 if not errs or not all(n in errs[0] for n in ('none', 'drywall', 'suspended')):

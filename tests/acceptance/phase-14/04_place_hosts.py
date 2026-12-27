@@ -93,7 +93,7 @@ if fs['f1'].get('mirrored') is not True:
     fail(f"mirror did not mark f1 mirrored: {fs['f1']}")
 print("ok: edits in place; move, copy x3 at 0.6 m, rotate and mirror on a furnishing handle")
 
-rc, rr, so, se = run(TWO + PLACE + [cmd('furnishing.centre', {"id": "f1", "on": "room"}), INSPECT14, 'undo {}', INSPECT14])
+rc, rr, so, se = run(TWO + PLACE + [cmd('furnishing.center', {"id": "f1", "on": "room"}), INSPECT14, 'undo {}', INSPECT14])
 a, b = furnishings_of(inspected(rr, -2)), furnishings_of(inspected(rr, -1))
 fa = {f['id']: f for f in a}['f1']; fb = {f['id']: f for f in b}['f1']
 near(fa['at'][0], 2.0, 1e-6, "centred x"); near(fa['at'][1], 2.0, 1e-6, "centred y")

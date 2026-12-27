@@ -94,7 +94,7 @@ pub(super) fn preview(d: &Drawing, target: &DragTarget, press: Vec2, pointer: Ve
         SlideSnap::Opening => "opening",
     };
     let commit =
-        ((slide.offset - o.offset).abs() > 1e-9).then(|| ("arch.opening.move".to_string(), json!({"opening": target.id, "offset": slide.offset})));
+        ((slide.offset - o.offset).abs() > 1e-9).then(|| ("arch.opening.move".to_string(), json!({"id": target.id, "offset": slide.offset})));
     let near = slide.offset - o.width / 2.0;
     let far = slide.offset + o.width / 2.0;
     DragPreview {

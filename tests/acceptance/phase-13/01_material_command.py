@@ -5,7 +5,7 @@ import os
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'p13lib.inc')).read())
 
 tmp = tempfile.mkdtemp(); saved = os.path.join(tmp, 'finished.dxf')
-cmds = ROOM + [cmd('roofauto', {"pitchRise": 6, "pitchRun": 12, "overhang": 0.3}),
+cmds = ROOM + [cmd('roofauto', {"pitch": 6, "overhang": 0.3}),
                cmd('material', {"walls": "exterior", "finish": "siding"}),
                cmd('material', {"walls": ["w0"], "finish": "brick"}),
                cmd('material', {"roofs": "all", "finish": "shingles"}),

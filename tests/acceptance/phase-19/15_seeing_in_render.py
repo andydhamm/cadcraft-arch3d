@@ -10,7 +10,7 @@ exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'p19lib.inc')
 
 tmp = tempfile.mkdtemp()
 SET = HOUSE1 + [cmd('window', {"wall": "w0", "offset": 3.0, "width": 1.2, "sill": 0.9, "height": 1.2}),
-                cmd('backdrop', {"kind": "colour", "colour": "#ff00ff"})]
+                cmd('backdrop', {"kind": "color", "color": "#ff00ff"})]
 PIN = {"sun": {"azimuth": 180, "elevation": 60}, "sky": False, "exposure": {"ev100": 15}, "toneMap": "none"}
 M = (('interactive', {}), ('raster', {"final": "raster"}),
      ('path', {"final": "path", "spp": 4, "bounces": 0, "seed": 0, "denoise": False}))

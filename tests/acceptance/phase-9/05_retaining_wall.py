@@ -24,7 +24,7 @@ print("ok: (30.01,15) 2.5, (29.99,15) 1.4995, wall top 2.65, bottom 1.1945")
 
 # Freeboard and footing are settable.
 rc, rr, so, se = run([terrain_cmd(), cmd('terrain.modify', {"flat": {"polygon": EAST, "elevation": 2.5, "margin": 0}}),
-                      cmd('wall', {"points": [[30, 0], [30, 30]], "thickness": 0.2, "retaining": True, "exterior": False, "freeboard": 0.3, "footing": 0.5}),
+                      cmd('wall', {"points": [[30, 0], [30, 30]], "thickness": 0.2, "retaining": True, "exterior": False, "freeboard": 0.3, "footingDepth": 0.5}),
                       'arch.inspect {"walls":true}'])
 w = reply_with(rr, 'walls', -1)['walls'][0]
 near(w.get('top'), 2.8, 1e-6, 'top with freeboard 0.3'); near(w.get('base'), 1.4945 - 0.5, 1e-6, 'bottom with footing 0.5')

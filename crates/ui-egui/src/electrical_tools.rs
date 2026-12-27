@@ -310,7 +310,7 @@ pub fn show_level(session: &mut Session, level: &Value) -> Result<Value, String>
 
 /// The names of the drawing's light sets, for the chooser.
 pub fn light_set_names(session: &mut Session) -> Vec<String> {
-    let Ok(v) = session.execute("lightset", &json!({ "list": true })) else { return Vec::new() };
+    let Ok(v) = session.execute("lightset.list", &json!({})) else { return Vec::new() };
     v.get("lightSets")
         .and_then(Value::as_array)
         .map(|a| a.iter().filter_map(|s| s.get("name").and_then(Value::as_str).map(str::to_owned)).collect())

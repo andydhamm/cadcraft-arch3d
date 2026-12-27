@@ -32,7 +32,7 @@ print("ok: every room is flat by default and carries no warning under the gable"
 
 # 2. A vault is re-pitched with its roof: 6/12 -> 8/12 -> 6/12.
 P = [[5, 2]]
-rr = run_ok(HOUSE + [cmd('room', {"id": S, "flatCeiling": False}), GABLE, ceiling_cmd(P), gable(8), ceiling_cmd(P), GABLE,
+rr = run_ok(HOUSE + [cmd('room.edit', {"id": S, "flatCeiling": False}), GABLE, ceiling_cmd(P), gable(8), ceiling_cmd(P), GABLE,
                      cmd('build3d', {"ceiling": P, "probe": [[5, 2, 3.44], [5, 2, 3.40]]})], "S vaulted, re-pitched")
 expect_ceilings(rr, P, [3.45], "S vaulted under the 6/12 gable", nth=0)
 expect_ceilings(rr, P, [2.4 + (8 / 12) * 2.1], "S re-pitched by an 8/12 roofauto (2.4 + (8/12) 2.1 = 3.8)", nth=1)
@@ -50,16 +50,16 @@ def refused_step(step, what):
     return errs[0], inspected(rr)
 
 
-err, insp = refused_step(cmd('room', {"id": NE, "ceiling": 3.2}), f"room NE ({NE}) at 3.2 m (the underside is 2.5 at y = 7.9)")
+err, insp = refused_step(cmd('room.edit', {"id": NE, "ceilingHeight": 3.2}), f"room NE ({NE}) at 3.2 m (the underside is 2.5 at y = 7.9)")
 if not names(err, NE):
     fail(f"the refusal names the room {NE}: {err}")
 near(room_row(insp, NE).get('roughCeiling'), 2.4, 1e-6, "NE's roughCeiling after the refused edit")
-err, insp = refused_step(cmd('room', {"id": S, "ceiling": 2.6}), f"room S ({S}) at 2.6 m (the underside is 2.5 at y = 0.1)")
+err, insp = refused_step(cmd('room.edit', {"id": S, "ceilingHeight": 2.6}), f"room S ({S}) at 2.6 m (the underside is 2.5 at y = 0.1)")
 if not names(err, S):
     fail(f"the refusal names the room {S}: {err}")
 near(room_row(insp, S).get('roughCeiling'), 2.4, 1e-6, "S's roughCeiling after the refused edit")
-for step, what in ((cmd('level.edit', {"level": 0, "ceiling": 2.6}), "level.edit {level 0, ceiling 2.6}"),
-                   (cmd('level', {"index": 0, "ceiling": 2.6}), "level {index 0, ceiling 2.6} (the level command's edit path)")):
+for step, what in ((cmd('level.edit', {"level": 0, "ceilingHeight": 2.6}), "level.edit {level 0, ceiling 2.6}"),
+                   (cmd('level.edit', {"level": 0, "ceilingHeight": 2.6}), "level {index 0, ceiling 2.6} (the level command's edit path)")):
     err, insp = refused_step(step, what)
     if not any(names(err, rid) for rid in (S, NW, NE)):
         fail(f"{what}: the refusal names the room whose flat ceiling would cross the roof ({S}, {NW} or {NE}): {err}")
@@ -70,7 +70,7 @@ print("ok: room NE 3.2, room S 2.6, level.edit and level {index} ceiling 2.6 are
 
 # 4. Roof edits are never refused: a 2/12 roof under S's raised flat ceiling warns and the ceiling follows the underside.
 PTS = [[5, 0.15], [5, 2], [3, 5]]
-rr = run_ok(HOUSE + [GABLE, cmd('room', {"id": S, "ceiling": 2.45}), gable(2), INSPECT16,
+rr = run_ok(HOUSE + [GABLE, cmd('room.edit', {"id": S, "ceilingHeight": 2.45}), gable(2), INSPECT16,
                      cmd('build3d', {"ceiling": PTS, "probe": [[5, 0.15, 2.43], [5, 0.15, 2.425]]})],
             "S raised to 2.45 m, then a 2/12 roof (never refused)")
 insp = inspected(rr)

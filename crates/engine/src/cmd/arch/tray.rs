@@ -88,7 +88,7 @@ impl Interactive for TrayM {
                                 "room": room_label(r.id),
                                 "inset": self.inset,
                                 "depth": self.depth,
-                                "sides": sides_val,
+                                "sideAngle": sides_val,
                             });
                             s.execute("tray", &params)?;
                             Ok(Step::Done)
@@ -504,7 +504,7 @@ mod tests {
         s.execute("roomdetect", &json!({})).unwrap();
         s.execute(
             "roofauto",
-            &json!({"pitchRise": 6, "pitchRun": 12, "walls": [{"wall": "w1", "directive": "gable"}, {"wall": "w3", "directive": "gable"}]}),
+            &json!({"pitch": 6, "walls": [{"wall": "w1", "roof": "gable"}, {"wall": "w3", "roof": "gable"}]}),
         )
         .unwrap();
     }
@@ -849,10 +849,10 @@ mod tests {
     #[test]
     fn parse_sides_handles_all_forms() {
         assert!(matches!(parse_sides("tray", &json!({})).unwrap(), TraySides::Vertical));
-        assert!(matches!(parse_sides("tray", &json!({"sides": null})).unwrap(), TraySides::Vertical));
-        assert!(matches!(parse_sides("tray", &json!({"sides": "vertical"})).unwrap(), TraySides::Vertical));
-        assert!(matches!(parse_sides("tray", &json!({"sides": 45.0})).unwrap(), TraySides::Pitched(45.0)));
-        assert!(parse_sides("tray", &json!({"sides": "bad"})).is_err());
+        assert!(matches!(parse_sides("tray", &json!({"sideAngle": null})).unwrap(), TraySides::Vertical));
+        assert!(matches!(parse_sides("tray", &json!({"sideAngle": "vertical"})).unwrap(), TraySides::Vertical));
+        assert!(matches!(parse_sides("tray", &json!({"sideAngle": 45.0})).unwrap(), TraySides::Pitched(45.0)));
+        assert!(parse_sides("tray", &json!({"sideAngle": "bad"})).is_err());
     }
 
     #[test]

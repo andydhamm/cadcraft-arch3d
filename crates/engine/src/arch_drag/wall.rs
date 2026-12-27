@@ -126,7 +126,7 @@ fn body_preview(d: &Drawing, w: &Wall, press: Vec2, pointer: Vec2) -> DragPrevie
         }
         outline.push(vec![a, b]);
     }
-    let commit = (mv.distance != 0.0).then(|| ("arch.wall.move".to_string(), json!({"wall": format!("w{}", w.id.0), "distance": mv.distance})));
+    let commit = (mv.distance != 0.0).then(|| ("arch.wall.move".to_string(), json!({"id": format!("w{}", w.id.0), "distance": mv.distance})));
     DragPreview { values: json!({"start": xy(mv.start), "end": xy(mv.end)}), snap: Some("step"), refused: None, commit, outline, labels: Vec::new() }
 }
 
@@ -158,7 +158,7 @@ fn end_preview(d: &Drawing, w: &Wall, end: join::End, pointer: Vec2) -> DragPrev
         values: json!({"start": xy(now.start), "end": xy(now.end)}),
         snap: Some("step"),
         refused: None,
-        commit: Some(("arch.wall.stretch".to_string(), json!({"wall": format!("w{}", w.id.0), "end": which, "to": xy(to)}))),
+        commit: Some(("arch.wall.stretch".to_string(), json!({"id": format!("w{}", w.id.0), "end": which, "to": xy(to)}))),
         outline,
         labels: Vec::new(),
     }

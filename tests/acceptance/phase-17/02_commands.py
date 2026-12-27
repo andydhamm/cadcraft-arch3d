@@ -15,9 +15,9 @@ saved = os.path.join(tmp, 'p17.dxf')
 STAIR = stair_cmd(openRisers=True, stringers="centre", underside=0.4, railRight="off", planCut=1.5)
 EDIT = cmd('stair.edit', {"id": "s0", "stringers": "none"})
 DECK = deck_cmd(DECK_RING, boards=120, rails=["auto", "on", "off", "auto"])
-RAIL = cmd('railing', {"path": [[12, 0], [16, 0]], "postSpacing": 1.0, "inset": 0.1})
+RAIL = cmd('railing', {"points": [[12, 0], [16, 0]], "postSpacing": 1.0, "inset": 0.1})
 WIN = window4(grille={"across": 2, "down": 3, "part": "top"}, sillSides="both", casingSides="none")
-ROUND = cmd('window', {"wall": "w0", "offset": 3.0, "width": 0.9, "height": 1.5, "sill": 0.6, "top": "round"})
+ROUND = cmd('window', {"wall": "w0", "offset": 3.0, "width": 0.9, "height": 1.5, "sill": 0.6, "topShape": "round"})
 FIXED = cmd('door', {"wall": "w4", "offset": 8.0, "width": 0.6, "height": 2.1, "style": "fixed"})
 SETUP = HOUSE2 + [STAIR, EDIT, DECK, RAIL, WIN, ROUND, FIXED]
 
@@ -92,8 +92,8 @@ print("ok: the values round-trip through the DXF")
 # reply in the same sequence: the stair's Open Below room takes an id before it.)
 D = label_of(run_ok(HOUSE2 + [STAIR, DECK], "the stair and the deck"), 'deckHeight', 'deck')
 rr = run_ok(HOUSE2 + [STAIR, EDIT, cmd('undo', {}), INSPECT17, DECK,
-                      cmd('deck.edit', {"id": D, "boards": 200, "rails": "off"}), INSPECT17,
-                      cmd('deck.edit', {"id": D, "boards": None, "height": 1.2}), INSPECT17], "stair.edit + undo, deck.edit")
+                      cmd('deck.edit', {"id": D, "boardDirection": 200, "rails": "off"}), INSPECT17,
+                      cmd('deck.edit', {"id": D, "boardDirection": None, "height": 1.2}), INSPECT17], "stair.edit + undo, deck.edit")
 s = by_id(stairs_of(inspected(rr, 0)), 's0', 'stairs after undo')
 if s.get('stringers') != 'centre' or s.get('openRisers') is not True:
     fail(f"undo of stair.edit restores stringers centre and keeps the other values: {json.dumps(s)[:300]}")
@@ -108,7 +108,7 @@ near(dk.get('deckHeight'), 1.2, 1e-9, "deck.edit height 1.2")
 print(f"ok: undo restores centre stringers; deck.edit on {D}: boards 200 -> 20, rails off, boards null, height 1.2")
 
 # 4. Refusals write nothing.
-BAD = [cmd('stair.edit', {"id": "s0"}), cmd('deck.edit', {"id": R['S'], "boards": 0}),
+BAD = [cmd('stair.edit', {"id": "s0"}), cmd('deck.edit', {"id": R['S'], "boardDirection": 0}),
        cmd('door', {"wall": "w4", "offset": 2.0, "width": 0.9, "height": 2.1, "top": "round"})]
 rc, rr, so, se = run(SETUP + BAD + [INSPECT17], expect_ok=False)
 errs = errors(se)

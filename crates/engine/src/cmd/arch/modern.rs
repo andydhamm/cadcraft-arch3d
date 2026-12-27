@@ -238,11 +238,11 @@ mod tests {
         let mut s = house();
         let before = arch(&s);
         for (cmd, p) in [
-            ("wall.cast", json!({ "walls": ["w0"], "panelWidth": 0.01 })),
-            ("wall.cast", json!({ "walls": ["w0"], "depth": 1e300 })),
-            ("wall.cast", json!({ "walls": ["w9"] })),
-            ("opening.frame", json!({ "openings": ["o0"], "width": 2.0 })),
-            ("opening.frame", json!({ "openings": ["o7"], "style": "metal" })),
+            ("wall.cast", json!({ "ids": ["w0"], "panelWidth": 0.01 })),
+            ("wall.cast", json!({ "ids": ["w0"], "depth": 1e300 })),
+            ("wall.cast", json!({ "ids": ["w9"] })),
+            ("opening.frame", json!({ "ids": ["o0"], "width": 2.0 })),
+            ("opening.frame", json!({ "ids": ["o7"], "style": "metal" })),
             ("canopy", json!({})),
             ("canopy", json!({ "wall": "w0", "width": 20 })),
             ("canopy", json!({ "wall": "w0", "projection": 9 })),

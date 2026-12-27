@@ -44,7 +44,7 @@ expect_hits(rr, [([2.01, 1.0, 0.07], None), ([2.1, 1.0, 0.16], 'tread')], "open 
 print("ok: openRisers true: 0 riser parts, treads stay")
 
 # C. A centre stringer.
-rr = run_ok(A + [cmd('stair.edit', {"id": "s0", "stringers": "centre"}), probe_cmd([[2.6, 1.0, 0.35], [2.6, 0.51, 0.45], [2.1, 0.51, 0.16]])],
+rr = run_ok(A + [cmd('stair.edit', {"id": "s0", "stringers": "center"}), probe_cmd([[2.6, 1.0, 0.35], [2.6, 0.51, 0.45], [2.1, 0.51, 0.16]])],
             "a centre stringer")
 parts_are(rr, {"stringer": 1, "tread": 15}, "one centre stringer")
 expect_hits(rr, [([2.6, 1.0, 0.35], 'stringer'), ([2.6, 0.51, 0.45], None), ([2.1, 0.51, 0.16], 'tread')],

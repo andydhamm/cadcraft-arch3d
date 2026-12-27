@@ -1074,7 +1074,7 @@ mod tests {
     #[test]
     fn a_stair_is_made_with_the_risers_it_is_given() {
         let mut s = two_level_session();
-        let r = s.execute("stair", &json!({"start": [0, 0], "direction": 0, "risers": 14, "tread": 0.28})).unwrap();
+        let r = s.execute("stair", &json!({"start": [0, 0], "direction": 0, "risers": 14, "treadDepth": 0.28})).unwrap();
         assert_eq!(r["risers"], 14, "{r}");
         assert!((r["riserHeight"].as_f64().unwrap() - 2.7 / 14.0).abs() < 1e-9 && (r["run"].as_f64().unwrap() - 13.0 * 0.28).abs() < 1e-9, "{r}");
         for (p, why) in [
@@ -1095,7 +1095,7 @@ mod tests {
         for (shape, turn) in [("l", "left"), ("U", "right")] {
             let mut s = two_level_session();
             add_big_room(&mut s, 1);
-            let r = s.execute("stair", &json!({"start": [0, 0], "direction": 0, "shape": shape, "turn": turn, "split": 6})).unwrap();
+            let r = s.execute("stair", &json!({"start": [0, 0], "direction": 0, "shape": shape, "turn": turn, "risersToLanding": 6})).unwrap();
             assert_eq!((&r["shape"], &r["turn"], &r["split"]), (&json!(shape.to_lowercase()), &json!(turn), &json!(6)));
             assert_eq!((&r["risers"], &r["well"]), (&json!(16), &json!(true)));
             assert!((r["landing"].as_f64().unwrap() - 6.0 * 0.16875).abs() < 1e-9);
@@ -1255,22 +1255,22 @@ mod tests {
     fn stair_edit_refuses_a_size_the_stair_cannot_have() {
         let mut s = two_level_session();
         s.execute("stair", &json!({"start": [0, 0], "direction": 0, "arc": {"radius": 1.5}})).unwrap();
-        s.execute("stair", &json!({"start": [0, 9], "direction": 0, "shape": "l", "split": 14})).unwrap();
+        s.execute("stair", &json!({"start": [0, 9], "direction": 0, "shape": "l", "risersToLanding": 14})).unwrap();
         let before = s.doc().unwrap().arch.clone();
         for (p, says) in [
             (json!({"id": "s0", "width": 2.9}), "inner edge"),
             (json!({"id": "s1", "width": 0}), "width"),
             (json!({"id": "s1", "width": "wide"}), "width"),
-            (json!({"id": "s1", "tread": -1}), "tread"),
-            (json!({"id": "s1", "tread": 1e308}), "over 1000 m"),
-            (json!({"id": "s0", "tread": 1e308}), "over 1000 m"),
+            (json!({"id": "s1", "treadDepth": -1}), "tread"),
+            (json!({"id": "s1", "treadDepth": 1e308}), "over 1000 m"),
+            (json!({"id": "s0", "treadDepth": 1e308}), "over 1000 m"),
             (json!({"id": "s1", "risers": 5}), "give at least"),
             (json!({"id": "s1", "risers": 16.5}), "whole number"),
-            (json!({"id": "s1", "risers": 16, "maxRiser": 0.2}), "not both"),
+            (json!({"id": "s1", "risers": 16, "maxRiserHeight": 0.2}), "not both"),
             (json!({"id": "s1", "risers": 15}), "`split` 14"),
             (json!({"id": "s1", "start": [1]}), "start"),
             (json!({"id": "s1", "direction": "north"}), "direction"),
-            (json!({"id": "s1", "rise": 0}), "rise"),
+            (json!({"id": "s1", "totalRise": 0}), "rise"),
         ] {
             let e = s.execute("stair.edit", &p).unwrap_err().to_string();
             assert!(e.contains(says), "{p}: {e}");
@@ -1282,15 +1282,15 @@ mod tests {
     fn stair_edit_refuses_a_landing_the_stair_cannot_have() {
         let mut s = two_level_session();
         s.execute("stair", &json!({"start": [0, 0], "direction": 0, "arc": {"radius": 3.0}})).unwrap();
-        s.execute("stair", &json!({"start": [9, 0], "direction": 0, "rise": 0.5})).unwrap();
+        s.execute("stair", &json!({"start": [9, 0], "direction": 0, "totalRise": 0.5})).unwrap();
         s.execute("stair", &json!({"start": [0, 9], "direction": 0, "shape": "l"})).unwrap();
         let before = s.doc().unwrap().arch.clone();
         for (p, says) in [
             (json!({"id": "s0", "shape": "l"}), "curved"),
             (json!({"id": "s0", "turn": "left"}), "give shape l or u"),
             (json!({"id": "s1", "shape": "u"}), "at least 4 risers"),
-            (json!({"id": "s2", "split": 15}), "second flight"),
-            (json!({"id": "s2", "shape": "straight", "split": 4}), "give shape l or u"),
+            (json!({"id": "s2", "risersToLanding": 15}), "second flight"),
+            (json!({"id": "s2", "shape": "straight", "risersToLanding": 4}), "give shape l or u"),
         ] {
             let e = s.execute("stair.edit", &p).unwrap_err().to_string();
             assert!(e.contains(says), "{p}: {e}");
@@ -1440,7 +1440,7 @@ mod tests {
     #[test]
     fn one_level_stair_with_a_rise_is_made_without_a_well() {
         let mut s = new_session();
-        let r = s.execute("stair", &json!({ "start": [2.0, -0.5], "direction": 90.0, "width": 0.9, "rise": 0.9 })).unwrap();
+        let r = s.execute("stair", &json!({ "start": [2.0, -0.5], "direction": 90.0, "width": 0.9, "totalRise": 0.9 })).unwrap();
         assert_eq!(r["risers"].as_u64(), Some(5));
         assert_eq!(r["well"].as_bool(), Some(false));
         let d = s.doc().unwrap();
@@ -1456,7 +1456,7 @@ mod tests {
     fn deck_stair_to_grade_makes_no_well() {
         let mut s = two_level_session();
         add_big_room(&mut s, 0);
-        let r = s.execute("stair", &json!({ "start": [0.0, 0.0], "direction": 90.0, "fromLevel": 1, "toLevel": 0, "rise": 2.7 })).unwrap();
+        let r = s.execute("stair", &json!({ "start": [0.0, 0.0], "direction": 90.0, "fromLevel": 1, "toLevel": 0, "totalRise": 2.7 })).unwrap();
         // Behaviour changed: the pair is ordered by elevation (lower first), so the well is
         // cut, and the stair keeps it.
         assert_eq!(r["well"].as_bool(), Some(true));
@@ -1656,7 +1656,7 @@ mod tests {
     fn stair_edit_changes_only_given_fields_and_is_one_undo_step() {
         let mut s = two_level_session();
         s.execute("stair", &detail_stair(json!({"openRisers": true, "stringers": "centre"}))).unwrap();
-        let r = s.execute("stair.edit", &json!({"id": "s0", "stringers": "none", "planCut": 2.0})).unwrap();
+        let r = s.execute("stair.edit", &json!({"id": "s0", "stringers": "none", "planCutHeight": 2.0})).unwrap();
         assert_eq!(r["stair"], json!("s0"));
         assert_eq!(r["stringers"], json!("none"));
         assert_eq!(r["openRisers"], json!(true));
@@ -1668,7 +1668,7 @@ mod tests {
         let st = &s.doc().unwrap().arch.stairs[0];
         assert_eq!((st.stringers, st.open_risers, st.plan_cut), (Stringers::Centre, true, 1.2));
         // The bare number names the stair too.
-        s.execute("stair.edit", &json!({"id": 0, "underside": 0.5})).unwrap();
+        s.execute("stair.edit", &json!({"id": 0, "undersideDepth": 0.5})).unwrap();
         assert_eq!(s.doc().unwrap().arch.stairs[0].underside, 0.5);
     }
 
@@ -1683,7 +1683,7 @@ mod tests {
             json!({"stringers": "none"}),
             json!({"id": "s0"}),
             json!({"id": "s0", "colour": "red"}),
-            json!({"id": "s0", "stringers": "none", "underside": 9.0}),
+            json!({"id": "s0", "stringers": "none", "undersideDepth": 9.0}),
         ] {
             assert!(s.execute("stair.edit", &bad_params).is_err(), "{bad_params}");
             assert_eq!(s.doc().unwrap().arch.stairs, before, "{bad_params}");
@@ -1694,7 +1694,7 @@ mod tests {
     fn stair_edit_of_a_rail_setting_keeps_drawn_railings_and_the_well_guard() {
         let mut s = two_level_session();
         s.execute("stair", &detail_stair(json!({}))).unwrap();
-        s.execute("railing", &json!({"path": [[10.0, 0.0], [14.0, 0.0]]})).unwrap();
+        s.execute("railing", &json!({"points": [[10.0, 0.0], [14.0, 0.0]]})).unwrap();
         let before: Vec<_> = s.doc().unwrap().arch.railings.iter().filter(|r| !r.auto).cloned().collect();
         assert_eq!(before.len(), 2);
         let r = s.execute("stair.edit", &json!({"id": "s0", "railLeft": "off"})).unwrap();
@@ -1724,7 +1724,7 @@ mod tests {
     #[test]
     fn stair_command_explicit_rise() {
         let mut s = two_level_session();
-        let r = s.execute("stair", &json!({ "start": [0.0, 0.0], "direction": 90.0, "fromLevel": 0, "toLevel": 1, "rise": 1.0 })).unwrap();
+        let r = s.execute("stair", &json!({ "start": [0.0, 0.0], "direction": 90.0, "fromLevel": 0, "toLevel": 1, "totalRise": 1.0 })).unwrap();
         // 1.0 m rise: n=6 gives 0.1667 m risers (closest to 0.16875 without exceeding 0.196)
         assert_eq!(r["risers"].as_u64(), Some(6));
         let riser_height = r["riserHeight"].as_f64().unwrap();
@@ -1822,7 +1822,7 @@ mod tests {
 
         // Deck stair to grade
         let mut s2 = two_level_session();
-        s2.execute("stair", &json!({ "start": [0.0, 0.0], "direction": 90.0, "fromLevel": 1, "toLevel": 0, "rise": 2.7 })).unwrap();
+        s2.execute("stair", &json!({ "start": [0.0, 0.0], "direction": 90.0, "fromLevel": 1, "toLevel": 0, "totalRise": 2.7 })).unwrap();
         let d2 = s2.doc().unwrap();
 
         // The stair creates a well (levels ordered by elevation), so it has a guard
@@ -1993,7 +1993,7 @@ mod tests {
     fn stair_command_refuses_infinite_rise() {
         let mut s = two_level_session();
         // JSON has no Infinity; a zero rise is not positive and is refused.
-        let r = s.execute("stair", &json!({ "start": [0.0, 0.0], "direction": 90.0, "rise": 0.0, "fromLevel": 0, "toLevel": 1 }));
+        let r = s.execute("stair", &json!({ "start": [0.0, 0.0], "direction": 90.0, "totalRise": 0.0, "fromLevel": 0, "toLevel": 1 }));
         assert!(r.is_err());
         assert_eq!(s.doc().unwrap().arch.stairs.len(), 0);
     }
@@ -2039,7 +2039,7 @@ mod tests {
     #[test]
     fn stair_command_refuses_negative_tread() {
         let mut s = two_level_session();
-        let r = s.execute("stair", &json!({ "start": [0.0, 0.0], "direction": 90.0, "tread": -0.1, "fromLevel": 0, "toLevel": 1 }));
+        let r = s.execute("stair", &json!({ "start": [0.0, 0.0], "direction": 90.0, "treadDepth": -0.1, "fromLevel": 0, "toLevel": 1 }));
         assert!(r.is_err());
         assert_eq!(s.doc().unwrap().arch.stairs.len(), 0);
     }

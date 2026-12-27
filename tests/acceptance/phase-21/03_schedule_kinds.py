@@ -54,7 +54,7 @@ if (row.get('cells') or [None] * 4)[3] != '0.900':
     fail(f"C02's width cell is 0.900: {row}")
 
 # (3) Room finishes: the north-west room named Study, a wood floor and its east wall face painted #c04020.
-ROOMS = [cmd('room', {"id": NW, "name": "Study"}), cmd('material', {"rooms": [NW], "finish": "wood"}),
+ROOMS = [cmd('room.edit', {"id": NW, "name": "Study"}), cmd('material', {"rooms": [NW], "finish": "wood"}),
          cmd('paint.material', {"material": "#c04020", "target": "wall/w5/left", "scope": "component"}),
          cmd('schedule', {"kind": "room"})]
 rr = sh_run_ok(HOUSE + ROOMS + [INSPECT21], "the room-finish schedule")

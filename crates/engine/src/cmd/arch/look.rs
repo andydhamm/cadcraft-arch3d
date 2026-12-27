@@ -1080,17 +1080,17 @@ mod tests {
     #[test]
     fn camera_save_captures_lens_and_film() {
         let mut s = Session::new();
-        s.execute("camera", &json!({"save": "c1", "azimuth": 30, "elevation": 20, "distance": 12, "projection": "panini", "shift": 0.1, "film": "photoreal", "sun": {"disc": 0.53}})).unwrap();
+        s.execute("camera", &json!({"name": "c1", "azimuth": 30, "elevation": 20, "distance": 12, "projection": "panini", "shift": 0.1, "film": "photoreal", "sun": {"disc": 0.53}})).unwrap();
         let l = s.doc().unwrap().arch.camera_by_name("c1").and_then(|c| c.look.clone()).unwrap();
         assert_eq!(l.lens.projection, LensProjection::Panini);
         assert_eq!(l.lens.shift, 0.1);
         assert_eq!(l.film, Film::photoreal());
         assert_eq!(l.sun.disc, 0.53);
-        s.execute("camera.update", &json!({"name": "c1", "aperture": 4.0})).unwrap();
+        s.execute("camera.edit", &json!({"name": "c1", "aperture": 4.0})).unwrap();
         let l = s.doc().unwrap().arch.camera_by_name("c1").and_then(|c| c.look.clone()).unwrap();
         assert_eq!((l.lens.aperture, l.lens.projection), (Some(4.0), LensProjection::Panini));
-        assert!(s.execute("camera.update", &json!({"name": "c1", "focus": {"pick": [1, 1]}})).is_err());
-        assert!(s.execute("camera.update", &json!({"name": "c1", "shift": 5})).is_err());
+        assert!(s.execute("camera.edit", &json!({"name": "c1", "focus": {"pick": [1, 1]}})).is_err());
+        assert!(s.execute("camera.edit", &json!({"name": "c1", "shift": 5})).is_err());
         let r = s.execute("arch.inspect", &json!({"cameras": true})).unwrap();
         assert_eq!(r["cameras"][0]["look"]["lens"]["projection"], json!("panini"));
         assert!(s.doc().unwrap().arch.look.lens.is_default());
@@ -1173,10 +1173,10 @@ mod tests {
     fn look_exposure_mode_forms() {
         let mut s = Session::new();
         // mode: auto
-        let r = s.execute("look", &json!({"exposure": {"mode": "auto"}})).unwrap();
+        let r = s.execute("look", &json!({"exposure": "auto"})).unwrap();
         assert_eq!(r["look"]["exposure"], json!("auto"));
         // mode: manual with ev100
-        let r = s.execute("look", &json!({"exposure": {"mode": "manual", "ev100": 5}})).unwrap();
+        let r = s.execute("look", &json!({"exposure": {"ev100": 5}})).unwrap();
         assert_eq!(r["look"]["exposure"], json!({"ev100": 5.0}));
         // invalid mode
         assert!(s.execute("look", &json!({"exposure": {"mode": "weird"}})).is_err());
@@ -1213,7 +1213,7 @@ mod tests {
     fn window_stops_are_set_kept_refused_and_undone() {
         let mut s = Session::new();
         assert!(s.execute("look", &json!({})).unwrap()["look"].get("windowStops").is_none(), "told only where it is set");
-        s.execute("camera", &json!({"save": "outside", "azimuth": 0.0})).unwrap();
+        s.execute("camera", &json!({"name": "outside", "azimuth": 0.0})).unwrap();
         assert_eq!(s.execute("look", &json!({"windowStops": 3})).unwrap()["look"]["windowStops"], json!(3.0));
         for bad in [json!(11), json!(-1), json!("dark"), json!(null), json!([1])] {
             let e = s.execute("look", &json!({"windowStops": bad})).unwrap_err().to_string();
@@ -1221,7 +1221,7 @@ mod tests {
             assert_eq!(s.doc().unwrap().arch.look.window_stops, 3.0, "a refused call changes nothing");
         }
         // A camera has its own.
-        let r = s.execute("camera", &json!({"save": "inside", "azimuth": 0.0, "windowStops": 4})).unwrap();
+        let r = s.execute("camera", &json!({"name": "inside", "azimuth": 0.0, "windowStops": 4})).unwrap();
         let stops: Vec<Value> = r["cameras"].as_array().unwrap().iter().map(|c| c["look"]["windowStops"].clone()).collect();
         assert_eq!(stops, [Value::Null, json!(4.0)]);
         s.undo().unwrap();

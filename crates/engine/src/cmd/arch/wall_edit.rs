@@ -333,7 +333,7 @@ mod tests {
         run(&mut s, "wall", json!({ "points": [[5, 0], [5, 8]], "thickness": 0.1 }));
         run(&mut s, "door", json!({ "wall": "w4", "offset": 4.0, "width": 0.9, "height": 2.1 }));
         run(&mut s, "roomdetect", json!({}));
-        run(&mut s, "room", json!({ "id": "r0", "name": "Study" }));
+        run(&mut s, "room.edit", json!({ "id": "r0", "name": "Study" }));
         run(&mut s, "roofauto", json!({}));
         s
     }
@@ -449,12 +449,12 @@ mod tests {
     fn dragging_a_wall_takes_its_rooms_and_roof_along() {
         let mut s = house();
         let was = arch(&s);
-        run(&mut s, "arch.wall.move", json!({ "wall": "w4", "distance": 1.0 }));
+        run(&mut s, "arch.wall.move", json!({ "id": "w4", "distance": 1.0 }));
         let now = arch(&s);
         let mut change: Vec<f64> = now.rooms.iter().zip(&was.rooms).map(|(a, b)| a.interior_area - b.interior_area).collect();
         change.sort_by(f64::total_cmp);
         assert!((change[0] + 7.8).abs() < 1e-6 && (change[1] - 7.8).abs() < 1e-6, "{change:?}");
-        run(&mut s, "arch.wall.move", json!({ "wall": "w1", "distance": 1.0 }));
+        run(&mut s, "arch.wall.move", json!({ "id": "w1", "distance": 1.0 }));
         let area = |m: &ArchModel| m.roofs[0].planes.iter().map(|p| p.projected_area).sum::<f64>();
         assert!((area(&arch(&s)) - area(&was)).abs() > 5.0, "the roof stayed");
         assert_eq!(arch(&s).rooms[0].name, "Study");

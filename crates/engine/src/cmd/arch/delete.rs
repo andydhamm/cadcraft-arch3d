@@ -145,7 +145,7 @@ pub(crate) fn erase(s: &mut Session, hs: &[Handle]) -> Result<usize> {
             continue;
         }
         let (cmd, params) = match o.kind {
-            "terrain.modifier" => ("terrain.modify".to_string(), json!({ "delete": o.label })),
+            "terrain.modifier" => ("terrain.modify.delete".to_string(), json!({ "id": o.label })),
             // A drawing has one terrain, so its command takes no id.
             "terrain" => ("terrain.delete".to_string(), json!({})),
             kind => (format!("{kind}.delete"), json!({ "id": o.label })),
@@ -313,7 +313,7 @@ mod tests {
         for offset in [1.0, 1.6] {
             run(&mut s, "cabinet", json!({ "kind": "base", "wall": "w2", "offset": offset, "width": 0.6 }));
         }
-        run(&mut s, "backsplash", json!({ "run": "cb0" }));
+        run(&mut s, "backsplash", json!({ "counter": "cb0" }));
         run(&mut s, "cabinet.delete", json!({ "id": "cb0" }));
         assert_eq!(arch(&s).backsplashes[0].counter, Some(cadcraft_doc::arch::CounterRef::Cabinet(ArchId(1))));
         run(&mut s, "cabinet.delete", json!({ "id": "cb1" }));
@@ -325,7 +325,7 @@ mod tests {
         let mut s = Session::new();
         rect(&mut s, 0.0, 10.0);
         run(&mut s, "level", json!({ "above": 0 }));
-        run(&mut s, "room", json!({ "points": [[0.1, 0.1], [9.9, 0.1], [9.9, 7.9], [0.1, 7.9], [0.1, 0.1]], "level": 1 }));
+        run(&mut s, "room", json!({ "polygon": [[0.1, 0.1], [9.9, 0.1], [9.9, 7.9], [0.1, 7.9], [0.1, 0.1]], "level": 1 }));
         let was = arch(&s);
         run(&mut s, "stair", json!({ "start": [2, 4], "direction": 0.0, "fromLevel": 0, "toLevel": 1 }));
         assert!(!arch(&s).railings.is_empty() && arch(&s).rooms.len() > was.rooms.len());

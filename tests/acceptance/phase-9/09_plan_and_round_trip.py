@@ -8,7 +8,7 @@ INSPECT = 'arch.inspect {"site":true,"terrain":true,"plants":true,"walls":true}'
 build = [cmd('site', {"latitude": 51.05, "trueNorth": 30, "reference": {"point": [0, 0], "easting": 500000, "northing": 5650000, "crs": "EPSG:32611"}}),
          terrain_cmd(),
          cmd('terrain.modify', {"flat": {"polygon": [[30, 0], [40, 0], [40, 30], [30, 30]], "elevation": 2.5}}),
-         cmd('terrain.modify', {"path": {"kind": "sidewalk", "polyline": [[2, 2], [12, 2]], "width": 1.2}}),
+         cmd('terrain.modify', {"path": {"kind": "sidewalk", "points": [[2, 2], [12, 2]], "width": 1.2}}),
          cmd('wall', {"points": [[30, 0], [30, 30]], "thickness": 0.2, "retaining": True, "exterior": False}),
          cmd('plant', {"species": "Sugar Maple", "at": [8, 22], "age": 10}), INSPECT]
 rc, rr, so, se = run(build, save=a)

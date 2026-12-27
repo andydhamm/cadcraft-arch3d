@@ -2149,7 +2149,7 @@ mod tests {
         run(&mut s, "terrain", json!({ "boundary": [[-20, -20], [40, -20], [40, 40], [-20, 40]] }));
         run(&mut s, "terrain.modify", json!({ "hill": { "center": [30, 30], "height": 1, "radius": 5 } }));
         for x in [-10, -15] {
-            run(&mut s, "terrain.modify", json!({ "path": { "kind": "driveway", "polyline": [[x, -10], [x, 10]], "width": 3 } }));
+            run(&mut s, "terrain.modify", json!({ "path": { "kind": "driveway", "points": [[x, -10], [x, 10]], "width": 3 } }));
         }
         assert_eq!(run(&mut s, "paint.pick", json!({ "target": "terrain/tm1" }))["material"], "default:path-concrete");
         let hill = s.execute("paint.material", &json!({"material": "brick", "target": "terrain/tm0", "scope": "component"}));
@@ -2177,7 +2177,7 @@ mod tests {
         let back = cadcraft_io::read_dxf(cadcraft_io::write_dxf(s.doc().unwrap()).as_bytes()).unwrap();
         assert_eq!(back.arch.paints, s.doc().unwrap().arch.paints);
 
-        run(&mut s, "terrain.modify", json!({ "delete": "tm1" }));
+        run(&mut s, "terrain.modify.delete", json!({ "id": "tm1" }));
         let keys = |s: &Session| s.doc().unwrap().arch.paints.keys().cloned().collect::<Vec<_>>();
         assert_eq!(keys(&s), ["terrain/t0", "terrain/tm2"]);
         run(&mut s, "terrain.delete", json!({}));

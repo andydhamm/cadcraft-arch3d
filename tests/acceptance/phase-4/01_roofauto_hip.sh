@@ -4,7 +4,7 @@
 set -uo pipefail
 out=$(cargo run -q -p cadcraft-cli -- run --metric \
   --cmd 'wall {"points":[[0,0],[10,0],[10,8],[0,8],[0,0]],"thickness":0.2,"height":2.4,"exterior":true}' \
-  --cmd 'roofauto {"pitchRise":6,"pitchRun":12}' \
+  --cmd 'roofauto {"pitch":6}' \
   --cmd 'arch.inspect {"roofs":true}' 2>/dev/null | tail -n 1) || { echo "FAIL: hip demo crashed"; exit 1; }
 python3 - "$out" <<'PY' || exit 1
 import json,sys

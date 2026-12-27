@@ -13,8 +13,8 @@ ROOM = room_cmds() + [cmd('window', {"wall": "w0", "offset": 2.1, "width": 1.6, 
                       cmd('site', {"latitude": 51.05, "longitude": -114.07, "trueNorth": 0})]
 CAM = {"kind": "full", "eye": [3.6, 3.6, 1.6], "target": [1.8, 1.0, 0.3], "fov": 80}
 FAR = [1.0, 3.2, 0.0]                    # floor away from the sun patch (phase-11 check 07's shaded point)
-R = lambda name, **k: cmd('render', dict({"out": os.path.join(tmp, name), "final": "path", "size": [120, 90], "camera": CAM,
-                                          "spp": 64, "samples": [FAR]}, **k))
+R = lambda name, **k: cmd('render', dict({"path": os.path.join(tmp, name), "final": "path", "size": [120, 90], "camera": CAM,
+                                          "spp": 64, "samplePoints": [FAR]}, **k))
 rc, rr, so, se = run(ROOM + [R('auto.png', sun=SUN), R('fixed.png', sun=SUN, exposure=3.14159265e-5),
                              R('night.png', sun=False), R('night-auto.png', sun=False, exposure="auto")])
 r = path_renders(rr)

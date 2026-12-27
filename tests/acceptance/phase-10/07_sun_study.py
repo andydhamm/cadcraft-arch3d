@@ -7,7 +7,7 @@ tmp = tempfile.mkdtemp(); prefix = os.path.join(tmp, 'study', 'house')
 CAM = {"kind": "orbit", "target": [5, 4, 1], "azimuth": 215, "elevation": 35, "distance": 30, "fov": 50}
 house = [cmd('wall', {"points": [[0, 0], [10, 0], [10, 8], [0, 8], [0, 0]], "thickness": 0.2, "height": 2.4, "exterior": True})]
 rc, rr, so, se = run(house + [cmd('site', {"latitude": 51.05, "longitude": -114.07, "trueNorth": 0}),
-                              cmd('sunstudy', {"date": "2026-06-21", "from": "08:00", "to": "18:00", "step": "1h", "out": prefix,
+                              cmd('sunstudy', {"date": "2026-06-21", "from": "08:00", "to": "18:00", "step": "1h", "path": prefix,
                                                "size": [160, 120], "camera": CAM})])
 st = reply_with(rr, 'stills')
 stills = st['stills']
@@ -38,12 +38,12 @@ artifact(files[2], 'sunstudy-1000.png'); artifact(files[8], 'sunstudy-1600.png')
 print("ok: 11 stills, azimuth rising, highest at noon, the images differ")
 
 rc, rr, so, se = run(house + [cmd('site', {"latitude": 51.05, "trueNorth": 0}),
-                              cmd('sunstudy', {"date": "2026-06-21", "from": "02:00", "to": "06:00", "step": "4h", "out": prefix + '-night',
+                              cmd('sunstudy', {"date": "2026-06-21", "from": "02:00", "to": "06:00", "step": "4h", "path": prefix + '-night',
                                                "size": [80, 60], "camera": CAM})])
 stills = reply_with(rr, 'stills')['stills']
 if [s.get('belowHorizon') for s in stills] != [True, False] or stills[0].get('file') or not stills[1].get('file'):
     fail(f"02:00 is below the horizon (listed, no file), 06:00 is drawn: {stills}")
-rc, rr, so, se = run(house + [cmd('sunstudy', {"date": "2026-06-21", "from": "08:00", "to": "18:00", "step": "1h", "out": prefix + '-nosite'})],
+rc, rr, so, se = run(house + [cmd('sunstudy', {"date": "2026-06-21", "from": "08:00", "to": "18:00", "step": "1h", "path": prefix + '-nosite'})],
                      expect_ok=False)
 if not was_refused(rc, se) or os.path.exists(prefix + '-nosite-0800.png'):
     fail("a sun study without a site location is refused and writes nothing")

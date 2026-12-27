@@ -9,8 +9,8 @@ shots = {}
 for name, extra in (('open', []), ('column', [COLUMN])):
     out = os.path.join(tmp, f'final-{name}.png')
     rc, rr, so, se = run(room_cmds() + [POTS] + extra + [
-        cmd('render', {"size": [160, 120], "camera": CAM, "sun": False, "samples": [[1.8, 1.8, 0]]}),
-        cmd('render', {"out": out, "size": [320, 240], "camera": CAM, "sun": False, "final": "raster", "samples": [[1.8, 1.8, 0], [3, 1, 0]]}),
+        cmd('render', {"size": [160, 120], "camera": CAM, "sun": False, "samplePoints": [[1.8, 1.8, 0]]}),
+        cmd('render', {"path": out, "size": [320, 240], "camera": CAM, "sun": False, "final": "raster", "samplePoints": [[1.8, 1.8, 0], [3, 1, 0]]}),
         'build3d {}'])
     r = renders(rr)
     if len(r) != 2:

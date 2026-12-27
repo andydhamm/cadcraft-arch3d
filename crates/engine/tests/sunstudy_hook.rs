@@ -20,7 +20,7 @@ fn a_still_that_fails_to_render_fails_the_study() {
     if let Err(error) = session.execute("site", &json!({"latitude": 51.05, "trueNorth": 0})) {
         panic!("site: {error:?}");
     }
-    let reply = session.execute("sunstudy", &json!({"date": "2026-06-21", "from": "12:00", "to": "12:00", "step": "1h", "out": "study/house"}));
+    let reply = session.execute("sunstudy", &json!({"date": "2026-06-21", "from": "12:00", "to": "12:00", "step": "1h", "path": "study/house"}));
     match reply {
         Ok(value) => panic!("a study whose only still failed reported success: {value}"),
         Err(error) => assert!(error.to_string().contains("the adapter is gone"), "{error}"),

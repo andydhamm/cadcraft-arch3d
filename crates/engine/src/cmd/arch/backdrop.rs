@@ -380,9 +380,9 @@ mod tests {
     #[test]
     fn backdrop_colour_gradient_image_and_none() {
         let mut s = session();
-        let r = s.execute("backdrop", &json!({"kind": "colour", "colour": "#C04020"})).unwrap();
+        let r = s.execute("backdrop", &json!({"kind": "color", "color": "#C04020"})).unwrap();
         assert_eq!(r["backdrop"], json!({"kind": "colour", "colour": "#c04020"}));
-        let r = s.execute("backdrop", &json!({"kind": "gradient", "top": "#000001", "bottom": "#ffffff"})).unwrap();
+        let r = s.execute("backdrop", &json!({"kind": "gradient", "topColor": "#000001", "bottomColor": "#ffffff"})).unwrap();
         assert_eq!(r["backdrop"], json!({"kind": "gradient", "top": "#000001", "bottom": "#ffffff"}));
         let r = s.execute("backdrop", &json!({"kind": "image", "item": "own:backdrop-sky", "projection": "equirect"})).unwrap();
         assert_eq!(r["backdrop"], json!({"kind": "image", "item": "own:backdrop-sky", "projection": "equirect"}));
@@ -396,7 +396,7 @@ mod tests {
     fn backdrop_reports_the_current_one() {
         let mut s = session();
         assert_eq!(s.execute("backdrop", &json!({})).unwrap()["backdrop"], Value::Null);
-        s.execute("backdrop", &json!({"kind": "colour", "colour": "#102030"})).unwrap();
+        s.execute("backdrop", &json!({"kind": "color", "color": "#102030"})).unwrap();
         assert_eq!(s.execute("backdrop", &json!({})).unwrap()["backdrop"], json!({"kind": "colour", "colour": "#102030"}));
     }
 
@@ -438,7 +438,7 @@ mod tests {
     #[test]
     fn backdrop_is_undoable() {
         let mut s = session();
-        s.execute("backdrop", &json!({"kind": "colour", "colour": "#102030"})).unwrap();
+        s.execute("backdrop", &json!({"kind": "color", "color": "#102030"})).unwrap();
         assert!(s.doc().unwrap().arch.backdrop.is_some());
         assert_eq!(s.undo().unwrap(), Some("Backdrop".to_string()));
         assert!(s.doc().unwrap().arch.backdrop.is_none());
@@ -447,9 +447,9 @@ mod tests {
     #[test]
     fn backdrop_uppercase_hex_normalised_to_lowercase() {
         let mut s = session();
-        let r = s.execute("backdrop", &json!({"kind": "colour", "colour": "#FFFFFF"})).unwrap();
+        let r = s.execute("backdrop", &json!({"kind": "color", "color": "#FFFFFF"})).unwrap();
         assert_eq!(r["backdrop"]["colour"], json!("#ffffff"));
-        let r = s.execute("backdrop", &json!({"kind": "gradient", "top": "#AABBCC", "bottom": "#DD EE FF"})).unwrap();
+        let r = s.execute("backdrop", &json!({"kind": "gradient", "topColor": "#AABBCC", "bottomColor": "#DD EE FF"})).unwrap();
         assert_eq!(r["backdrop"]["top"], json!("#aabbcc"));
         assert_eq!(r["backdrop"]["bottom"], json!("#ddee ff"));
     }
@@ -496,7 +496,7 @@ mod tests {
         let mut keep = |width: u32, name: &str| {
             let file = dir.join(name);
             std::fs::write(&file, hdr_of(width, width / 2)).unwrap();
-            s.execute("backdrop", &json!({"kind": "hdri", "file": file.to_string_lossy().to_string()})).unwrap();
+            s.execute("backdrop", &json!({"kind": "hdri", "path": file.to_string_lossy().to_string()})).unwrap();
             s.doc().unwrap().arch.clone()
         };
         let arch = keep(4096, "sky.hdr");
@@ -524,7 +524,7 @@ mod tests {
         let skies = dir.join("skies");
         std::fs::create_dir_all(&skies).unwrap();
         std::fs::write(skies.join("evening.hdr"), hdr_bytes()).unwrap();
-        s.execute("library.local", &json!({"path": skies.to_string_lossy(), "licence": "CC0-1.0", "category": "Backdrops"})).unwrap();
+        s.execute("library.local", &json!({"path": skies.to_string_lossy(), "license": "CC0-1.0", "category": "Backdrops"})).unwrap();
         let of = |s: &Session| s.doc().unwrap().arch.backdrop.clone();
         let keywords = |s: &mut Session| {
             s.start("backdrop").unwrap();
@@ -570,13 +570,13 @@ mod tests {
         assert_eq!(dusk["values"], "given");
         near(&dusk["brightness"], 40.0);
         for bad in [json!(0), json!(-1), json!("dim"), json!(null), json!(1e9)] {
-            assert!(s.execute("backdrop", &json!({"kind": "hdri", "file": file, "brightness": bad})).is_err());
+            assert!(s.execute("backdrop", &json!({"kind": "hdri", "path": file, "skyLuminance": bad})).is_err());
         }
         let doc = s.doc().unwrap();
         let back = cadcraft_io::read_dxf(cadcraft_io::write_dxf(doc).as_bytes()).unwrap();
         assert_eq!(back.arch.hdr_images, doc.arch.hdr_images, "the brightness is saved");
         assert!(back.arch.hdr_images["copy"].nits.is_some());
-        assert!(s.execute("backdrop", &json!({"kind": "sky", "brightness": 40})).is_err(), "only an HDR image takes it");
+        assert!(s.execute("backdrop", &json!({"kind": "sky", "skyLuminance": 40})).is_err(), "only an HDR image takes it");
     }
 
     #[test]
@@ -606,7 +606,7 @@ mod tests {
         };
         s.library.add_user_item(rec.clone());
         let before = s.doc().unwrap().arch.backdrop.clone();
-        assert!(s.execute("backdrop", &json!({"kind": "hdri", "file": file.to_string_lossy().to_string()})).is_ok());
+        assert!(s.execute("backdrop", &json!({"kind": "hdri", "path": file.to_string_lossy().to_string()})).is_ok());
         assert!(s.execute("backdrop", &json!({"kind": "hdri", "item": "user:hdr-test", "intensity": 2.0})).is_ok());
         let err = s.execute("backdrop", &json!({"kind": "hdri", "item": "own:backdrop-sky"}));
         assert!(err.is_err());
@@ -755,7 +755,7 @@ mod tests {
         assert_eq!(r["backdrop"], json!({"kind": "sky"}));
         assert_eq!(s.doc().unwrap().arch.backdrop, Some(Backdrop::Sky));
         assert_eq!(s.execute("backdrop", &json!({})).unwrap()["backdrop"], json!({"kind": "sky"}));
-        let e = s.execute("backdrop", &json!({"kind": "sky", "colour": "#000000"})).unwrap_err().to_string();
+        let e = s.execute("backdrop", &json!({"kind": "sky", "color": "#000000"})).unwrap_err().to_string();
         assert!(e.contains("`colour` does not apply to a sky backdrop"), "{e}");
         assert_eq!(s.doc().unwrap().arch.backdrop, Some(Backdrop::Sky));
         let e = s.execute("backdrop", &json!({"kind": "nebula"})).unwrap_err().to_string();
@@ -779,8 +779,8 @@ mod tests {
     #[test]
     fn backdrop_multiple_undo_steps() {
         let mut s = session();
-        s.execute("backdrop", &json!({"kind": "colour", "colour": "#102030"})).unwrap();
-        s.execute("backdrop", &json!({"kind": "gradient", "top": "#000000", "bottom": "#ffffff"})).unwrap();
+        s.execute("backdrop", &json!({"kind": "color", "color": "#102030"})).unwrap();
+        s.execute("backdrop", &json!({"kind": "gradient", "topColor": "#000000", "bottomColor": "#ffffff"})).unwrap();
         s.execute("backdrop", &json!({"kind": "none"})).unwrap();
         assert!(s.doc().unwrap().arch.backdrop.is_none());
         assert_eq!(s.undo().unwrap(), Some("Backdrop".to_string()));
@@ -811,7 +811,7 @@ mod tests {
         std::fs::write(&file, hdr_bytes()).unwrap();
         let mut s = crate::library::testing::session(&dir);
         let err = s
-            .execute("backdrop", &json!({"kind": "hdri", "file": file.to_string_lossy().to_string(), "item": "own:backdrop-sky"}))
+            .execute("backdrop", &json!({"kind": "hdri", "path": file.to_string_lossy().to_string(), "item": "own:backdrop-sky"}))
             .unwrap_err()
             .to_string();
         assert!(err.contains("only one of `item` or `file`"), "{err}");
@@ -922,7 +922,7 @@ mod tests {
     #[test]
     fn hdri_refuses_nonexistent_file() {
         let mut s = session();
-        let err = s.execute("backdrop", &json!({"kind": "hdri", "file": "/nonexistent/path/test.hdr"})).unwrap_err().to_string();
+        let err = s.execute("backdrop", &json!({"kind": "hdri", "path": "/nonexistent/path/test.hdr"})).unwrap_err().to_string();
         assert!(err.contains("file") || err.contains("nonexistent"), "{err}");
         assert!(s.doc().unwrap().arch.backdrop.is_none());
     }

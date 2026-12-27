@@ -887,11 +887,11 @@ mod tests {
         let r = s.execute("library.copy", &json!({"item": "sofa-futon"})).unwrap();
         assert_eq!(r["item"], json!("user:sofa-futon"), "{r}");
         s.execute("library.edit", &json!({"item": "user:sofa-futon", "name": "Guest futon", "notes": "for the den"})).unwrap();
-        let copy = s.execute("library.item", &json!({"id": "user:sofa-futon"})).unwrap();
+        let copy = s.execute("library.item", &json!({"item": "user:sofa-futon"})).unwrap();
         assert_eq!(copy["item"]["name"], json!("Guest futon"), "{copy}");
         assert_eq!(copy["item"]["readOnly"], json!(false), "{copy}");
         assert_eq!(copy["item"]["category"], json!("User catalog"), "the copy is in the User catalog: {copy}");
-        let stock = s.execute("library.item", &json!({"id": "sofa-futon"})).unwrap();
+        let stock = s.execute("library.item", &json!({"item": "sofa-futon"})).unwrap();
         assert_eq!(stock["item"]["name"], json!("Futon couch"), "{stock}");
         assert_eq!(stock["item"]["readOnly"], json!(true), "{stock}");
         let again = s.execute("library.copy", &json!({"item": "sofa-futon"})).unwrap();
@@ -910,7 +910,7 @@ mod tests {
         s.execute("library.copy", &json!({"item": "sofa-futon"})).unwrap();
         assert!(s.execute("library.edit", &json!({"item": "sofa-futon", "name": "Renamed"})).is_err(), "editing a stock item is refused");
         assert!(s.execute("library.delete", &json!({"item": "sofa-futon"})).is_err(), "deleting a stock item is refused");
-        let copy = s.execute("library.item", &json!({"id": "user:sofa-futon"})).unwrap();
+        let copy = s.execute("library.item", &json!({"item": "user:sofa-futon"})).unwrap();
         assert_eq!(copy["item"]["name"], json!("Futon couch"), "the copy is untouched: {copy}");
         let trash = s.execute("library.trash", &json!({"action": "list"})).unwrap();
         assert_eq!(trash["trash"], json!([]), "{trash}");

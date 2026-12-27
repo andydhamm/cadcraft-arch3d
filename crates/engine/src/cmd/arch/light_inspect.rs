@@ -163,12 +163,12 @@ mod tests {
 
         // Through the commands: a strip made by `lightfixture` reads back, an edit shows at once.
         let mut session = Session::new();
-        session.execute("lightfixture", &json!({"type": "LED strip", "path": [[0, 0], [1, 0], [1, 1]], "closed": true, "height": 2.0})).unwrap();
+        session.execute("lightfixture", &json!({"type": "LED strip", "points": [[0, 0], [1, 0], [1, 1]], "closed": true, "height": 2.0})).unwrap();
         let row = session.execute("arch.inspect", &json!({"lights": true})).unwrap()["lights"][0].clone();
         assert_eq!((row["kind"].clone(), row["closed"].clone(), row["facing"].clone()), (json!("strip"), json!(true), json!("down")));
         assert!((row["length"].as_f64().unwrap() - (2.0 + 2.0_f64.sqrt())).abs() < 1e-9, "{row}");
         assert!((row["lumens"].as_f64().unwrap() - 500.0 * (2.0 + 2.0_f64.sqrt())).abs() < 1e-6, "{row}");
-        session.execute("lightfixture.edit", &json!({"id": "lf0", "lumensPerMetre": 100, "facing": "out"})).unwrap();
+        session.execute("lightfixture.edit", &json!({"id": "lf0", "lumensPerMeter": 100, "facing": "out"})).unwrap();
         let row = session.execute("arch.inspect", &json!({"lights": true})).unwrap()["lights"][0].clone();
         assert_eq!((row["lumensPerMetre"].as_f64(), row["facing"].clone()), (Some(100.0), json!("out")));
         assert!((row["lumens"].as_f64().unwrap() - 100.0 * (2.0 + 2.0_f64.sqrt())).abs() < 1e-6, "{row}");
@@ -337,7 +337,7 @@ mod tests {
         session
             .execute(
                 "lightfixture",
-                &json!({"type": "LED strip", "path": [[0.0, 0.0], [2.0, 0.0]], "height": 2.4, "lumensPerMetre": 500, "facing": "down"}),
+                &json!({"type": "LED strip", "points": [[0.0, 0.0], [2.0, 0.0]], "height": 2.4, "lumensPerMeter": 500, "facing": "down"}),
             )
             .unwrap();
         let row = session.execute("arch.inspect", &json!({"lights": true})).unwrap()["lights"][0].clone();
@@ -346,7 +346,7 @@ mod tests {
         assert_eq!(row["lumensPerMetre"].as_f64(), Some(500.0));
         assert_eq!(row["facing"], "down");
         // Edit the strip
-        session.execute("lightfixture.edit", &json!({"id": "lf0", "lumensPerMetre": 250, "facing": "out"})).unwrap();
+        session.execute("lightfixture.edit", &json!({"id": "lf0", "lumensPerMeter": 250, "facing": "out"})).unwrap();
         let row = session.execute("arch.inspect", &json!({"lights": true})).unwrap()["lights"][0].clone();
         assert_eq!(row["lumensPerMetre"].as_f64(), Some(250.0));
         assert_eq!(row["facing"], "out");

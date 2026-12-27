@@ -214,7 +214,7 @@ fn choose_arch(app: &mut CadApp, rest: &str) {
         "gable" => {
             if let Some(wall) = app.session.doc().ok().and_then(|d| d.arch.walls.iter().find(|w| cadcraft_doc::arch::wall_label(w.id) == label)) {
                 let gable = !matches!(wall.roof_directive, cadcraft_doc::arch::RoofDirective::Gable);
-                if let Err(e) = app.run("wall.gable", json!({ "wall": label, "gable": gable })) {
+                if let Err(e) = app.run("wall.gable", json!({ "id": label, "gable": gable })) {
                     app.session.echo(e);
                 }
             }
@@ -926,7 +926,7 @@ mod arch_tests {
     fn gable_entry_checked_when_wall_is_gable() {
         let mut app = CadApp::new(Session::new(), crate::Services::default());
         app.run("wall", json!({ "points": [[0.0, 0.0], [10.0, 0.0]] })).unwrap();
-        app.run("wall.gable", json!({ "wall": "w0", "gable": true })).unwrap();
+        app.run("wall.gable", json!({ "id": "w0", "gable": true })).unwrap();
         app.session.set_selection(vec![cadcraft_doc::arch::arch_handle(ArchId(0))]);
         let checked = arch_entries(&app)
             .into_iter()
@@ -942,7 +942,7 @@ mod arch_tests {
     fn gable_entry_unchecked_when_wall_is_hip() {
         let mut app = CadApp::new(Session::new(), crate::Services::default());
         app.run("wall", json!({ "points": [[0.0, 0.0], [10.0, 0.0]] })).unwrap();
-        app.run("wall.gable", json!({ "wall": "w0", "gable": false })).unwrap();
+        app.run("wall.gable", json!({ "id": "w0", "gable": false })).unwrap();
         app.session.set_selection(vec![cadcraft_doc::arch::arch_handle(ArchId(0))]);
         let checked = arch_entries(&app)
             .into_iter()

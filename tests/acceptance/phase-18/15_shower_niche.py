@@ -11,7 +11,7 @@
 import os
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'p18lib.inc')).read())
 
-NICHE = cmd('niche', {"wall": "w2", "point": [4, 7.9], "width": 0.6, "height": 0.9, "sill": 1.0, "depth": 0.1})
+NICHE = cmd('niche', {"wall": "w2", "at": [4, 7.9], "width": 0.6, "height": 0.9, "sill": 1.0, "depth": 0.1})
 PN = [[4.0, 7.95, 1.45], [4.0, 8.05, 1.45], [4.0, 7.95, 0.95], [3.65, 7.95, 1.45], [4.33, 7.95, 1.45], [4.0, 7.95, 1.93], [4.0, 7.9995, 1.45]]
 
 rr = run_ok(HOUSE + [NICHE, INSPECT18, probe_cmd(PN)], "a niche in the north wall")

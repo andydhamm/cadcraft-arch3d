@@ -5,7 +5,7 @@ import os
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'p11lib.inc')).read())
 
 tmp = tempfile.mkdtemp(); out = os.path.join(tmp, 'prog.png')
-rc, rr, so, se = run(room_cmds() + [POTS, cmd('render', {"out": out, "final": "path", "size": [96, 72], "camera": NIGHT_CAM, "sun": False,
+rc, rr, so, se = run(room_cmds() + [POTS, cmd('render', {"path": out, "final": "path", "size": [96, 72], "camera": NIGHT_CAM, "sun": False,
                                                          "spp": 64, "denoise": False, "snapshots": [4, 16, 64]})])
 r = path_renders(rr)
 if len(r) != 1:

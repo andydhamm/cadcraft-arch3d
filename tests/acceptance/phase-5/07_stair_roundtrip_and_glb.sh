@@ -8,8 +8,8 @@ cargo run -q -p cadcraft-cli -- run --metric \
   --cmd 'wall {"points":[[0,0],[10,0],[10,8],[0,8],[0,0]],"thickness":0.2,"height":2.7,"exterior":true}' \
   --cmd 'level {"above":0}' \
   --cmd 'stair {"start":[2,1],"direction":0,"width":1.0,"fromLevel":0,"toLevel":1}' \
-  --cmd 'railing {"path":[[0,4],[4,4]]}' \
-  --cmd 'deck {"points":[[11,0],[15,0],[15,3],[11,3],[11,0]],"height":0.9}' \
+  --cmd 'railing {"points":[[0,4],[4,4]]}' \
+  --cmd 'deck {"polygon":[[11,0],[15,0],[15,3],[11,3],[11,0]],"height":0.9}' \
   --save "$tmp/h.dxf" >/dev/null 2>&1 || { echo "FAIL: save crashed"; exit 1; }
 cargo run -q -p cadcraft-cli -- run --metric "$tmp/h.dxf" --cmd 'arch.inspect {"stairs":true,"railings":true,"rooms":true}' 2>/dev/null | tail -n 1 > "$tmp/a.json" || { echo "FAIL: reopen crashed"; exit 1; }
 cargo run -q -p cadcraft-cli -- convert "$tmp/h.dxf" "$tmp/h.glb" >/dev/null 2>&1 || { echo "FAIL: convert crashed"; exit 1; }

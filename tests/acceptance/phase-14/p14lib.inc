@@ -11,7 +11,7 @@
 #             "licence", "author", "catalog", "readOnly", "elevation", "cutout", "notes"}
 #   library.item {"id"} -> {"item": record};  library.icon {"item"? | "category"?, "cache"?: bool} -> {"png" (base64), "hash", "cached"}
 #   library.tag {"item", "tag", "on"?}; library.filter {"save" | "apply" | "delete": name} or {} -> {"filters"}
-#   library.install {"from": dir} -> {"catalog", "items", "skipped": [{"file", "reason"}]}
+#   library.install {"path": dir} -> {"catalog", "items", "skipped": [{"file", "reason"}]}
 #   library.local {"path": dir, "licence", "category"?} -> {"catalog": "local", "items", "skipped": [...]}
 #   library.place {"item", "at": [x, y], "rotation"?, "level"?, "elevation"?, "size"?: [w, d, h]}
 #        -> {"furnishing": "f0", "handle", "host", "at", "rotation", "elevation", "size"} | {"swapped": {"cabinet", "part"}}

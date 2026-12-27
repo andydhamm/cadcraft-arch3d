@@ -847,7 +847,7 @@ mod tests {
     #[test]
     fn build3d_reports_roof_count() {
         let mut s = wall_chain_session();
-        s.execute("roofauto", &json!({"pitchRise": 6, "pitchRun": 12})).unwrap();
+        s.execute("roofauto", &json!({"pitch": 6})).unwrap();
         let r = s.execute("build3d", &json!({})).unwrap();
         assert_eq!(r["roofs"].as_u64(), Some(1), "roofauto'd phase-1 chain must report 1 roof");
     }
@@ -875,7 +875,7 @@ mod tests {
         s.execute("wall", &json!({"points": [[26.0, 6.0], [20.0, 6.0]], "thickness": 0.2})).unwrap();
         s.execute("wall", &json!({"points": [[20.0, 6.0], [20.0, 0.0]], "thickness": 0.2})).unwrap();
         // Roof on both (one roofauto call covers all buildings)
-        s.execute("roofauto", &json!({"pitchRise": 6, "pitchRun": 12})).unwrap();
+        s.execute("roofauto", &json!({"pitch": 6})).unwrap();
         let r = s.execute("build3d", &json!({})).unwrap();
         assert_eq!(r["roofs"].as_u64(), Some(1), "one roofauto call creates one roof");
     }
@@ -884,7 +884,7 @@ mod tests {
     #[test]
     fn build3d_roof_count_with_probe() {
         let mut s = wall_chain_session();
-        s.execute("roofauto", &json!({"pitchRise": 6, "pitchRun": 12})).unwrap();
+        s.execute("roofauto", &json!({"pitch": 6})).unwrap();
         let params = json!({"probe": [[5.0, 4.0, 1.0]]});
         let r = s.execute("build3d", &params).unwrap();
         assert_eq!(r["roofs"].as_u64(), Some(1), "roof count must be correct with probe");
@@ -896,7 +896,7 @@ mod tests {
     #[test]
     fn build3d_roof_count_stable_across_calls() {
         let mut s = wall_chain_session();
-        s.execute("roofauto", &json!({"pitchRise": 6, "pitchRun": 12})).unwrap();
+        s.execute("roofauto", &json!({"pitch": 6})).unwrap();
         let r1 = s.execute("build3d", &json!({})).unwrap();
         let r2 = s.execute("build3d", &json!({})).unwrap();
         assert_eq!(r1["roofs"].as_u64(), r2["roofs"].as_u64(), "roof count must be stable");
@@ -916,14 +916,14 @@ mod tests {
         s.execute(
             "room",
             &json!({
-                "points": [[0.5, 0.5], [9.5, 0.5], [9.5, 7.5], [0.5, 7.5], [0.5, 0.5]],
+                "polygon": [[0.5, 0.5], [9.5, 0.5], [9.5, 7.5], [0.5, 7.5], [0.5, 0.5]],
                 "name": "Living Room",
                 "type": "Living"
             }),
         )
         .unwrap();
         // Add a roof
-        s.execute("roofauto", &json!({"pitchRise": 6, "pitchRun": 12})).unwrap();
+        s.execute("roofauto", &json!({"pitch": 6})).unwrap();
         let r = s.execute("build3d", &json!({})).unwrap();
         assert_eq!(r["roofs"].as_u64(), Some(1), "roof count must be correct in complex scene");
         assert!(r["meshes"].as_u64().unwrap() > 0, "scene must have meshes");
@@ -946,7 +946,7 @@ mod tests {
         s.execute("wall", &json!({"points": [[10.0, 8.0], [0.0, 8.0]], "thickness": 0.2, "level": "Level 2"})).unwrap();
         s.execute("wall", &json!({"points": [[0.0, 8.0], [0.0, 0.0]], "thickness": 0.2, "level": "Level 2"})).unwrap();
         // Roof on top level
-        s.execute("roofauto", &json!({"pitchRise": 6, "pitchRun": 12})).unwrap();
+        s.execute("roofauto", &json!({"pitch": 6})).unwrap();
         let r = s.execute("build3d", &json!({})).unwrap();
         assert_eq!(r["roofs"].as_u64(), Some(1), "two-story building must report 1 roof");
     }
@@ -972,7 +972,7 @@ mod tests {
         d.arch.push_opening(Opening::new(second_wall_id, 2.0, 1.2, 1.5, OpeningKind::Window));
         d.touch_arch();
         // Add a roof
-        s.execute("roofauto", &json!({"pitchRise": 6, "pitchRun": 12})).unwrap();
+        s.execute("roofauto", &json!({"pitch": 6})).unwrap();
         let r = s.execute("build3d", &json!({})).unwrap();
         assert_eq!(r["roofs"].as_u64(), Some(1), "building with openings must report 1 roof");
         assert_eq!(r["openings"].as_u64(), Some(2), "expected 2 openings");
@@ -1075,7 +1075,7 @@ mod tests {
         s.execute(
             "room",
             &json!({
-                "points": [[0.0, 0.0], [4.0, 0.0], [4.0, 5.0], [0.0, 5.0], [0.0, 0.0]],
+                "polygon": [[0.0, 0.0], [4.0, 0.0], [4.0, 5.0], [0.0, 5.0], [0.0, 0.0]],
                 "name": "Deck A",
                 "type": "Deck"
             }),
@@ -1084,7 +1084,7 @@ mod tests {
         s.execute(
             "room",
             &json!({
-                "points": [[5.0, 0.0], [9.0, 0.0], [9.0, 5.0], [5.0, 5.0], [5.0, 0.0]],
+                "polygon": [[5.0, 0.0], [9.0, 0.0], [9.0, 5.0], [5.0, 5.0], [5.0, 0.0]],
                 "name": "Deck B",
                 "type": "Deck"
             }),
@@ -1115,7 +1115,7 @@ mod tests {
         s.execute(
             "room",
             &json!({
-                "points": [[0.0, 0.0], [4.0, 0.0], [4.0, 5.0], [0.0, 5.0], [0.0, 0.0]],
+                "polygon": [[0.0, 0.0], [4.0, 0.0], [4.0, 5.0], [0.0, 5.0], [0.0, 0.0]],
                 "name": "Deck",
                 "type": "Deck"
             }),
@@ -1160,7 +1160,7 @@ mod tests {
         s.execute(
             "room",
             &json!({
-                "points": [[0.0, 0.0], [4.0, 0.0], [4.0, 5.0], [0.0, 5.0], [0.0, 0.0]],
+                "polygon": [[0.0, 0.0], [4.0, 0.0], [4.0, 5.0], [0.0, 5.0], [0.0, 0.0]],
                 "name": "Deck",
                 "type": "Deck"
             }),
@@ -1183,7 +1183,7 @@ mod tests {
         s.execute(
             "room",
             &json!({
-                "points": [[0.0, 0.0], [4.0, 0.0], [4.0, 5.0], [0.0, 5.0], [0.0, 0.0]],
+                "polygon": [[0.0, 0.0], [4.0, 0.0], [4.0, 5.0], [0.0, 5.0], [0.0, 0.0]],
                 "name": "Living Room",
                 "type": "Living"
             }),
@@ -1192,7 +1192,7 @@ mod tests {
         s.execute(
             "room",
             &json!({
-                "points": [[5.0, 0.0], [9.0, 0.0], [9.0, 5.0], [5.0, 5.0], [5.0, 0.0]],
+                "polygon": [[5.0, 0.0], [9.0, 0.0], [9.0, 5.0], [5.0, 5.0], [5.0, 0.0]],
                 "name": "Bedroom",
                 "type": "Bedroom"
             }),
@@ -1209,7 +1209,7 @@ mod tests {
         s.execute(
             "room",
             &json!({
-                "points": [[0.0, 0.0], [4.0, 0.0], [4.0, 5.0], [0.0, 5.0], [0.0, 0.0]],
+                "polygon": [[0.0, 0.0], [4.0, 0.0], [4.0, 5.0], [0.0, 5.0], [0.0, 0.0]],
                 "name": "Deck",
                 "type": "Deck"
             }),
@@ -1543,7 +1543,7 @@ mod tests {
         assert!(r.get("ceiling").is_none());
         // A room's own ceiling and its finish stack show up; an empty list answers an empty list.
         let ne = cadcraft_arch::ceiling::room_at_point(&s.doc().unwrap().arch, 0, Vec2::new(8.0, 5.0)).map(|r| r.id.0).unwrap();
-        s.execute("room", &json!({"id": ne, "ceiling": 2.7, "ceilingStack": [{"material": "drywall", "thickness": 0.0127}]})).unwrap();
+        s.execute("room.edit", &json!({"id": ne, "ceilingHeight": 2.7, "ceilingStack": [{"material": "drywall", "thickness": 0.0127}]})).unwrap();
         let r = s.execute("build3d", &json!({"ceiling": [[8, 5], [5, 1.5]]})).unwrap();
         assert!(close(&ceilings_of(&r), &[Some(2.6873), Some(2.4)]), "{:?}", ceilings_of(&r));
         let r = s.execute("build3d", &json!({"ceiling": []})).unwrap();

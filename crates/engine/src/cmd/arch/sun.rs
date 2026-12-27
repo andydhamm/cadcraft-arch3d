@@ -294,7 +294,7 @@ mod tests {
         s.start("sun").unwrap();
         s.input(Input::Keyword("Save".into())).unwrap();
         s.input(Input::Text("Test Sun".into())).unwrap();
-        let list = s.execute("sunangle", &json!({ "list": true })).unwrap();
+        let list = s.execute("sunangle.list", &json!({})).unwrap();
         let names: Vec<String> = list["sunAngles"].as_array().unwrap().iter().map(|v| v["name"].as_str().unwrap().to_string()).collect();
         assert!(names.iter().any(|n| n == "Test Sun"));
     }
@@ -315,7 +315,7 @@ mod tests {
     #[test]
     fn sun_command_reports_solar_noon_at_lat_51_05() {
         let mut s = Session::new();
-        let r = s.execute("sun", &json!({ "lat": 51.05, "date": "2024-06-21", "time": "solar-noon" })).unwrap();
+        let r = s.execute("sun", &json!({ "latitude": 51.05, "date": "2024-06-21", "time": "solar-noon" })).unwrap();
         assert_eq!(r["ok"], json!(true));
         let el = r["elevation"].as_f64().unwrap();
         assert!((el - (90.0 - 51.05 + 23.44)).abs() < 1.0, "elevation {el}");
@@ -359,7 +359,7 @@ mod tests {
         let (sx, sy) = (-d[0] / n, -d[1] / n);
         assert!((sx + 0.5).abs() < 1e-3 && (sy - 0.866).abs() < 1e-3, "shadow {sx},{sy}");
         // An explicit lat still wins.
-        let r = s.execute("sun", &json!({ "lat": 0.0, "date": "2026-06-21", "time": "solar-noon" })).unwrap();
+        let r = s.execute("sun", &json!({ "latitude": 0.0, "date": "2026-06-21", "time": "solar-noon" })).unwrap();
         assert_eq!(r["lat"], json!(0.0));
     }
 
@@ -367,7 +367,7 @@ mod tests {
     fn sun_without_site_or_lat_is_refused() {
         let mut s = Session::new();
         assert!(s.execute("sun", &json!({ "date": "2026-06-21", "time": "solar-noon" })).is_err());
-        let r = s.execute("sun", &json!({ "lat": 10.0, "date": "2026-06-21", "time": "solar-noon" })).unwrap();
+        let r = s.execute("sun", &json!({ "latitude": 10.0, "date": "2026-06-21", "time": "solar-noon" })).unwrap();
         assert_eq!(r["trueNorth"], json!(0.0));
     }
 
@@ -376,7 +376,7 @@ mod tests {
         let mut s = Session::new();
         let before = s.doc().unwrap().arch_revision;
         let n = s.doc().unwrap().arch.walls.len();
-        s.execute("sun", &json!({ "lat": 0.0, "date": "2024-03-20", "time": "09:30" })).unwrap();
+        s.execute("sun", &json!({ "latitude": 0.0, "date": "2024-03-20", "time": "09:30" })).unwrap();
         let doc = s.doc().unwrap();
         assert_eq!(doc.arch_revision, before);
         assert_eq!(doc.arch.walls.len(), n);
@@ -385,23 +385,23 @@ mod tests {
     #[test]
     fn sun_command_accepts_boundary_latitudes() {
         let mut s = Session::new();
-        let r = s.execute("sun", &json!({ "lat": 90.0, "date": "2024-06-21", "time": "solar-noon" })).unwrap();
+        let r = s.execute("sun", &json!({ "latitude": 90.0, "date": "2024-06-21", "time": "solar-noon" })).unwrap();
         assert_eq!(r["ok"], json!(true), "lat=90 should be accepted");
-        let r = s.execute("sun", &json!({ "lat": -90.0, "date": "2024-06-21", "time": "solar-noon" })).unwrap();
+        let r = s.execute("sun", &json!({ "latitude": -90.0, "date": "2024-06-21", "time": "solar-noon" })).unwrap();
         assert_eq!(r["ok"], json!(true), "lat=-90 should be accepted");
     }
 
     #[test]
     fn sun_command_refuses_nan_latitude() {
         let mut s = Session::new();
-        let r = s.execute("sun", &json!({ "lat": f64::NAN, "date": "2024-06-21", "time": "12:00" }));
+        let r = s.execute("sun", &json!({ "latitude": f64::NAN, "date": "2024-06-21", "time": "12:00" }));
         assert!(r.is_err(), "NaN latitude should be refused");
     }
 
     #[test]
     fn sun_command_winter_solstice_elevation() {
         let mut s = Session::new();
-        let r = s.execute("sun", &json!({ "lat": 51.05, "date": "2024-12-21", "time": "solar-noon" })).unwrap();
+        let r = s.execute("sun", &json!({ "latitude": 51.05, "date": "2024-12-21", "time": "solar-noon" })).unwrap();
         assert_eq!(r["ok"], json!(true));
         let el = r["elevation"].as_f64().unwrap();
         // Winter solstice: elevation = 90 - lat - 23.44 = 15.51
@@ -411,7 +411,7 @@ mod tests {
     #[test]
     fn sun_command_dir_is_unit_vector() {
         let mut s = Session::new();
-        let r = s.execute("sun", &json!({ "lat": 51.05, "date": "2024-06-21", "time": "solar-noon" })).unwrap();
+        let r = s.execute("sun", &json!({ "latitude": 51.05, "date": "2024-06-21", "time": "solar-noon" })).unwrap();
         let d: Vec<f64> = r["dir"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
         let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
         assert!((len - 1.0).abs() < 1e-6, "dir should be unit vector, got len {len}");
@@ -420,16 +420,16 @@ mod tests {
     #[test]
     fn sun_command_leap_year_date() {
         let mut s = Session::new();
-        let r = s.execute("sun", &json!({ "lat": 0.0, "date": "2024-02-29", "time": "solar-noon" }));
+        let r = s.execute("sun", &json!({ "latitude": 0.0, "date": "2024-02-29", "time": "solar-noon" }));
         assert!(r.is_ok(), "2024-02-29 is a valid leap year date");
-        let r = s.execute("sun", &json!({ "lat": 0.0, "date": "2023-02-29", "time": "solar-noon" }));
+        let r = s.execute("sun", &json!({ "latitude": 0.0, "date": "2023-02-29", "time": "solar-noon" }));
         assert!(r.is_err(), "2023-02-29 is not a valid date");
     }
 
     #[test]
     fn sun_command_echoes_input() {
         let mut s = Session::new();
-        let r = s.execute("sun", &json!({ "lat": 45.5, "date": "2024-07-15", "time": "14:30" })).unwrap();
+        let r = s.execute("sun", &json!({ "latitude": 45.5, "date": "2024-07-15", "time": "14:30" })).unwrap();
         assert_eq!(r["lat"], json!(45.5));
         assert_eq!(r["date"], json!("2024-07-15"));
         assert_eq!(r["time"], json!("14:30"));
@@ -503,7 +503,7 @@ mod tests {
         assert!(s.current_prompt().unwrap().message.contains("sun angle name"));
         s.input(Input::Text("   ".into())).unwrap();
         assert!(s.running.is_some(), "blank name must not end the tool");
-        let v: Value = s.execute("sunangle", &json!({ "list": true })).unwrap();
+        let v: Value = s.execute("sunangle.list", &json!({})).unwrap();
         let names: Vec<String> = v["sunAngles"]
             .as_array()
             .expect("sunAngles should be an array")
@@ -536,7 +536,7 @@ mod tests {
         s.input(Input::Keyword("Now".into())).unwrap();
         assert!(s.running.is_some(), "Now without a site must keep the tool running");
         assert!(s.current_prompt().is_some(), "tool must re-prompt after the refusal");
-        let v: Value = s.execute("sunangle", &json!({ "list": true })).unwrap();
+        let v: Value = s.execute("sunangle.list", &json!({})).unwrap();
         assert!(v["sunAngles"].as_array().map_or(true, |a| a.is_empty()), "Now without a site must not store a sun angle");
         s.input(Input::Enter).unwrap();
         assert!(s.running.is_none());
@@ -611,7 +611,7 @@ mod tests {
         assert!(s.running.is_none(), "Enter must end the tool");
         assert!(s.current_prompt().is_none(), "prompt must be gone after Enter");
         assert_eq!(s.doc().unwrap().arch_revision, before, "document must be untouched");
-        let v: Value = s.execute("sunangle", &json!({ "list": true })).unwrap();
+        let v: Value = s.execute("sunangle.list", &json!({})).unwrap();
         assert!(v["sunAngles"].as_array().map_or(true, |a| a.is_empty()), "no angles should be created");
     }
 
@@ -657,7 +657,7 @@ mod tests {
         assert!(s.running.is_some(), "tool must still be running after the duplicate is refused");
         s.input(Input::Enter).unwrap();
         assert!(s.running.is_none());
-        let v: Value = s.execute("sunangle", &json!({ "list": true })).unwrap();
+        let v: Value = s.execute("sunangle.list", &json!({})).unwrap();
         let names: Vec<String> = v["sunAngles"]
             .as_array()
             .expect("sunAngles should be an array")
@@ -682,7 +682,7 @@ mod tests {
         assert!(s.running.is_some(), "tool must still be running after a refused invalid date");
         s.input(Input::Enter).unwrap();
         assert!(s.running.is_none());
-        let v: Value = s.execute("sunangle", &json!({ "list": true })).unwrap();
+        let v: Value = s.execute("sunangle.list", &json!({})).unwrap();
         assert!(v["sunAngles"].as_array().map_or(true, |a| a.is_empty()), "no angles may be created from a refused date");
     }
 }

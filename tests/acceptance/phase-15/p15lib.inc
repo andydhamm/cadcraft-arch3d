@@ -18,8 +18,8 @@
 #   circuit.brightness {"switch": "el1", "brightness": 0..1} -> {"lights": [...], "brightness"}
 #   outlets.auto {"room": "r0", "dryRun"?: bool} -> {"placed": ["el3", ...], "maxGap": m, "kitchen": bool}
 #   lightset {"name", "lights": {"lf0": {"on": bool, "brightness"?: 0..1}, ...}} -> {"lightSet": name, "lights": n};
-#   lightset {"delete": name}; lightset {"list": true} -> {"lightSets": [{"name", "lights": {...}}]}
-#   camera {"save": name, ..., "lightSet"?: name};  render {..., "lightSet"?: name, "style"?: ...|"clay"|"technical"}
+#   lightset.delete {"name": name}; lightset.list {} -> {"lightSets": [{"name", "lights": {...}}]}
+#   camera {"name": name, ..., "lightSet"?: name};  render {..., "lightSet"?: name, "style"?: ...|"clay"|"technical"}
 #   view.electrical {} -> {"layerState": "Electrical", "shown": [layers], "dimmed": [layers]}
 #   level.show {"level": name|index|"all"} -> {"shown": index|null}
 #   level {..., "elevation"?: m, "kind"?: "floor"|"landing"};  level.edit {"level", "elevation"?, "ceiling"?, "structure"?,

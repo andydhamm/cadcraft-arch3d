@@ -9,8 +9,8 @@ exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'p11lib.inc')
 
 tmp = tempfile.mkdtemp()
 SAMPLES = [[1, 1, 0], [2, 2, 0], [2.0, 4.0, 1.2]]
-P = lambda name, **k: cmd('render', dict({"out": os.path.join(tmp, name), "final": "path", "size": [96, 72], "camera": NIGHT_CAM,
-                                         "sun": False, "spp": 256, "samples": SAMPLES}, **k))
+P = lambda name, **k: cmd('render', dict({"path": os.path.join(tmp, name), "final": "path", "size": [96, 72], "camera": NIGHT_CAM,
+                                         "sun": False, "spp": 256, "samplePoints": SAMPLES}, **k))
 rc, rr, so, se = run(room_cmds() + [POTS, COLUMN, P('compute.png'), P('rt.png', rt=True)])
 r = path_renders(rr)
 if len(r) != 2:

@@ -22,8 +22,8 @@ assert d.get("ceilings",0)==3, f"one ceiling per room: {d.get('ceilings')}"
 print("ok: slabs and ceilings")
 PY
 b2=$(cargo run -q -p cadcraft-cli -- run --metric --cmd "$H" --cmd "$W1" --cmd "$W2" \
-  --cmd 'roomdetect {}' --cmd 'room {"id":"r0","type":"openBelow"}' --cmd 'room {"id":"r1","type":"deck"}' \
-  --cmd 'room {"id":"r2","type":"porch"}' \
+  --cmd 'roomdetect {}' --cmd 'room.edit {"id":"r0","type":"openBelow"}' --cmd 'room.edit {"id":"r1","type":"deck"}' \
+  --cmd 'room.edit {"id":"r2","type":"porch"}' \
   --cmd 'build3d {"probe":[[2,1,-0.15],[2,1,2.39],[8,5,-0.15],[8,5,2.39]]}' 2>/dev/null | tail -n 1) || { echo "FAIL: room-type demo failed"; exit 1; }
 python3 - "$b2" <<'PY' || exit 1
 import json,sys

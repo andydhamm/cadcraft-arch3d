@@ -747,14 +747,14 @@ mod tests {
         let mut s = Session::new();
         let run = |s: &mut Session, cmd: &str, p: Value| s.execute(cmd, &p).unwrap_or_else(|e| panic!("{cmd}: {e}"));
         run(&mut s, "wall", json!({ "points": [[0, 0], [30, 0], [30, 30], [0, 30]], "closed": true }));
-        run(&mut s, "roofauto", json!({ "pitchRise": 12, "pitchRun": 12 }));
+        run(&mut s, "roofauto", json!({ "pitch": 12 }));
         run(&mut s, "elevations", json!({}));
         let views = s.doc().unwrap().arch.views.clone();
         assert!(views.iter().all(|v| v.bounds().is_some_and(|b| b[3] - b[1] > 15.0 && b[3] < 0.0)), "tall, and below the plan");
         apart(&views);
         run(&mut s, "undo", json!({}));
         while s.doc().unwrap().arch.views.len() < MAX_VIEWS - 2 {
-            run(&mut s, "section", json!({ "from": [1, 5], "to": [2, 5], "insert": [100, 0] }));
+            run(&mut s, "section", json!({ "from": [1, 5], "to": [2, 5], "at": [100, 0] }));
         }
         assert!(s.execute("elevations", &json!({})).is_err());
         assert_eq!(s.doc().unwrap().arch.views.len(), MAX_VIEWS - 2);
@@ -1055,7 +1055,7 @@ mod tests {
     #[test]
     fn view_delete_nonexistent() {
         let (mut s, _, _) = two_rooms();
-        let r = run(&mut s, "view.delete", json!({"view": "v99"}));
+        let r = run(&mut s, "view.delete", json!({"id": "v99"}));
         assert!(r.is_err(), "{r:?}");
     }
 
@@ -1064,7 +1064,7 @@ mod tests {
         let mut s = Session::new();
         let ok = |r: Result<Value>| assert!(r.is_ok(), "{r:?}");
         ok(run(&mut s, "wall", json!({"points":[[0,0],[10,0],[10,8],[0,8],[0,0]],"thickness":0.2,"height":2.4,"exterior":true})));
-        ok(run(&mut s, "elevation", json!({"side":"south","name":"South","insert":[0,25],"scale":50})));
+        ok(run(&mut s, "elevation", json!({"side":"south","name":"South","at":[0,25],"scale":50})));
         s
     }
 
@@ -1074,7 +1074,7 @@ mod tests {
     fn a_recessed_lamp_adds_nothing_above_the_ceiling_to_a_view() {
         let mut s = house_with_elevation();
         ok(run(&mut s, "roomdetect", json!({})));
-        ok(run(&mut s, "section", json!({"name": "A", "from": [2, 2], "to": [8, 2], "insert": [30, 25]})));
+        ok(run(&mut s, "section", json!({"name": "A", "from": [2, 2], "to": [8, 2], "at": [30, 25]})));
         let drawn = |s: &Session| {
             let arch = s.doc().map(|d| d.arch.clone()).unwrap_or_default();
             let above = |v: &cadcraft_doc::arch::ArchView| {
@@ -1158,14 +1158,14 @@ mod tests {
     fn deferred_and_immediate_replays_give_the_same_views() {
         let commands = [
             ("wall", json!({"points":[[0,0],[10,0],[10,8],[0,8],[0,0]],"thickness":0.2,"height":2.4,"exterior":true})),
-            ("elevation", json!({"side":"south","name":"South","insert":[0,25],"scale":50})),
-            ("elevation", json!({"side":"north","name":"North","insert":[0,40],"scale":50})),
-            ("section", json!({"from":[0,4],"to":[10,4],"look":[0,1],"name":"A","insert":[50,25],"scale":50})),
+            ("elevation", json!({"side":"south","name":"South","at":[0,25],"scale":50})),
+            ("elevation", json!({"side":"north","name":"North","at":[0,40],"scale":50})),
+            ("section", json!({"from":[0,4],"to":[10,4],"look":[0,1],"name":"A","at":[50,25],"scale":50})),
             ("door", json!({"wall":"w0","offset":2.0,"width":0.9,"height":2.1})),
             ("window", json!({"wall":"w0","offset":6.0,"width":1.2,"sill":0.9,"height":1.2})),
             ("window", json!({"wall":"w1","offset":4.0,"width":1.2,"sill":0.9,"height":1.2})),
             ("roomdetect", json!({})),
-            ("roofauto", json!({"pitchRise":6,"pitchRun":12,"overhang":0.5})),
+            ("roofauto", json!({"pitch":6,"overhang":0.5})),
         ];
         let mut s1 = Session::new();
         s1.set_views_deferred(true);
@@ -1222,9 +1222,9 @@ mod tests {
         let mut s = Session::new();
         let ok = |r: Result<Value>| assert!(r.is_ok(), "{r:?}");
         ok(run(&mut s, "wall", json!({"points":[[0,0],[10,0],[10,8],[0,8],[0,0]],"thickness":0.2,"height":2.4,"exterior":true})));
-        ok(run(&mut s, "elevation", json!({"side":"south","name":"South","insert":[0,25],"scale":50})));
-        ok(run(&mut s, "elevation", json!({"side":"north","name":"North","insert":[0,40],"scale":50})));
-        ok(run(&mut s, "section", json!({"from":[0,4],"to":[10,4],"look":[0,1],"name":"A","insert":[50,25],"scale":50})));
+        ok(run(&mut s, "elevation", json!({"side":"south","name":"South","at":[0,25],"scale":50})));
+        ok(run(&mut s, "elevation", json!({"side":"north","name":"North","at":[0,40],"scale":50})));
+        ok(run(&mut s, "section", json!({"from":[0,4],"to":[10,4],"look":[0,1],"name":"A","at":[50,25],"scale":50})));
 
         s.set_views_deferred(true);
         ok(run(&mut s, "window", json!({"wall":"w0","offset":5.0,"width":1.2,"sill":0.9,"height":1.2})));
@@ -1242,7 +1242,7 @@ mod tests {
         let mut s = Session::new();
         let ok = |r: Result<Value>| assert!(r.is_ok(), "{r:?}");
         ok(run(&mut s, "wall", json!({"points":[[0,0],[10,0],[10,8],[0,8],[0,0]],"thickness":0.2,"height":2.4,"exterior":true})));
-        ok(run(&mut s, "section", json!({"from":[0,4],"to":[10,4],"look":[0,1],"name":"A","insert":[50,25],"scale":50})));
+        ok(run(&mut s, "section", json!({"from":[0,4],"to":[10,4],"look":[0,1],"name":"A","at":[50,25],"scale":50})));
 
         s.set_views_deferred(true);
         ok(run(&mut s, "window", json!({"wall":"w0","offset":5.0,"width":1.2,"sill":0.9,"height":1.2})));
@@ -1272,8 +1272,8 @@ mod tests {
         let mut s = Session::new();
         let ok = |r: Result<Value>| assert!(r.is_ok(), "{r:?}");
         ok(run(&mut s, "wall", json!({"points":[[0,0],[10,0],[10,8],[0,8],[0,0]],"thickness":0.2,"height":2.4,"exterior":true})));
-        ok(run(&mut s, "elevation", json!({"side":"south","name":"South","insert":[0,25],"scale":50})));
-        ok(run(&mut s, "elevation", json!({"side":"north","name":"North","insert":[0,40],"scale":50})));
+        ok(run(&mut s, "elevation", json!({"side":"south","name":"South","at":[0,25],"scale":50})));
+        ok(run(&mut s, "elevation", json!({"side":"north","name":"North","at":[0,40],"scale":50})));
 
         s.set_views_deferred(true);
         ok(run(&mut s, "window", json!({"wall":"w0","offset":5.0,"width":1.2,"sill":0.9,"height":1.2})));

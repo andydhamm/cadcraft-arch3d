@@ -17,7 +17,7 @@ POSE = {'kind': 'full', 'eye': [-6, -6], 'eyeHeight': 1.6, 'target': [4, 2.5, 1.
 dxf = os.path.join(tmp, 'photo.dxf')
 a, b = os.path.join(tmp, 'a.png'), os.path.join(tmp, 'b.png')
 rc, rows, so, se = run(SET + ['look {}',
-                              cmd('camera', dict(POSE, save='hero', technique='photoreal', projection='panini', compression=0.5, shift=0.1,
+                              cmd('camera', dict(POSE, name='hero', technique='photoreal', projection='panini', compression=0.5, shift=0.1,
                                                  aperture=8, focus=9.0, film={'vignette': 0.3})),
                               render_cmd(a, 'hero', SIZE, spp=8, seed=1, timeBudget=30),
                               render_cmd(b, 'hero', SIZE, spp=8, seed=1, timeBudget=30, bounces=2, denoise='filter', edges=False),

@@ -4,8 +4,8 @@ import os, re
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'p7lib.inc')).read())
 tmp = tempfile.mkdtemp()
 a, b2 = os.path.join(tmp, 'a.dxf'), os.path.join(tmp, 'b.dxf')
-_, rows, _, _ = run(HOUSE + ROOF + ['elevation {"side":"south","insert":[0,-20],"name":"Front"}',
-                                    'section {"from":[-1,4],"to":[11,4],"look":[0,1],"insert":[0,-40],"scale":100}',
+_, rows, _, _ = run(HOUSE + ROOF + ['elevation {"side":"south","at":[0,-20],"name":"Front"}',
+                                    'section {"from":[-1,4],"to":[11,4],"look":[0,1],"at":[0,-40],"scale":100}',
                                     'arch.inspect {"views":true}'], save=a)
 before = views_of(rows)
 _, rows2, _, _ = run(['arch.inspect {"views":true}'], file=a, save=b2)

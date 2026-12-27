@@ -97,7 +97,7 @@ p1, p2 = os.path.join(tmp, 'demo-plan-lower.png'), os.path.join(tmp, 'demo-plan-
 shots = [os.path.join(tmp, f'demo-camera-{k}.png') for k in range(2)]
 replay_file(DEMO, [cmd('export', {"path": l1, "level": lo}), cmd('export', {"path": l2, "level": hi}),
                    cmd('export', {"path": p1, "level": lo}), cmd('export', {"path": p2, "level": hi})] +
-            [cmd('render', {"out": sh, "size": [800, 600], "camera": c}) for sh, c in zip(shots, CAMS[:2])], "plans and renders")
+            [cmd('render', {"path": sh, "size": [800, 600], "camera": c}) for sh, c in zip(shots, CAMS[:2])], "plans and renders")
 check_plan(l1, "the demo's lower plan", True, {'UP'})
 check_plan(l2, "the demo's upper plan", False, {'DN'})
 IMAGES = [(sh, f"camera {c}", 0.05) for sh, c in zip(shots, CAMS)] + [(p1, 'the lower plan', 0.005), (p2, 'the upper plan', 0.005)]

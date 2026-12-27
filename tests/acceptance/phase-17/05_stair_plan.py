@@ -75,7 +75,7 @@ artifact(p1, 'stair-plan-level-1.png')
 artifact(p2, 'stair-plan-level-2.png')
 print("ok: the two plan images differ and are not blank")
 
-run_ok(HOUSE2 + [STAIR5, cmd('stair.edit', {"id": "s0", "planCut": 1.5}), cmd('export', {"path": l1b, "level": 0})], "planCut 1.5")
+run_ok(HOUSE2 + [STAIR5, cmd('stair.edit', {"id": "s0", "planCutHeight": 1.5}), cmd('export', {"path": l1b, "level": 0})], "planCut 1.5")
 check_lower(l1b, 8, "the level-1 plan with planCut 1.5")
 print("ok: planCut 1.5: 8 solid, 7 dashed")
 print("PASS 05")

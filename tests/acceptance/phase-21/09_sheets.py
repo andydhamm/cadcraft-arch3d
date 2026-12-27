@@ -20,8 +20,8 @@ SET = HOUSE + [SH_WINDOWS[0],
                cmd('library.place', {"item": "light-ceiling", "at": [3.0, 5.5]}),
                cmd('elevation', {"side": "south", "dimensions": False}),                 # v0
                cmd('schedule', {"kind": "window"}),                                        # sc0
-               cmd('sheetset', {"project": "Phase 21 House", "date": "2026-11-09"}),
-               cmd('sheet', {"name": "Plans", "number": "A-101", "title": "Floor Plan", "size": "ARCH D",
+               cmd('project.info', {"name": "Phase 21 House", "date": "2026-11-09"}),
+               cmd('sheet', {"name": "Plans", "number": "A-101", "title": "Floor Plan", "paper": "ARCH D",
                              "views": [{"view": "Floor Plan", "level": 0, "scale": "1:50", "at": [300, 330]}]}),
                cmd('sheet', {"name": "Ceiling", "number": "A-102", "title": "Reflected Ceiling Plan",
                              "views": [{"view": "Reflected Ceiling", "level": 0, "scale": "1:50", "at": [300, 330]}]}),
@@ -32,7 +32,7 @@ PLOTS = [cmd('plot', {"layout": "Plans", "output": "svg", "path": P['plans.svg']
          cmd('plot', {"layout": "Ceiling", "output": "svg", "path": P['ceiling.svg']}),
          cmd('plot', {"layout": "Elevations", "output": "svg", "path": P['elev.svg']}),
          cmd('plot', {"sheets": "all", "path": P['set.pdf']})]
-rr = sh_run_ok(SET + PLOTS + [INSPECT21, cmd('sheetset', {"project": "Renamed House"}), INSPECT21,
+rr = sh_run_ok(SET + PLOTS + [INSPECT21, cmd('project.info', {"name": "Renamed House"}), INSPECT21,
                               cmd('sheet.edit', {"name": "Elevations", "order": 0}),
                               cmd('plot', {"sheets": "all", "path": P['set2.pdf']})], "the sheets", save=P['set.dxf'])
 made_ = [r for r in rr if isinstance(r, dict) and 'sheet' in r and 'views' in r]

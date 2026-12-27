@@ -30,7 +30,7 @@ if parts_of(rr).get('riser'):
 expect_hits(rr, [(P[0], 'wall'), (P[1], None)], "the cut does not depend on the risers")
 print("ok: open risers: 0 riser parts, the cut stays")
 
-rr = run_ok(W + [cmd('stair.edit', {"id": "s0", "underside": 0.5}), probe_cmd([[3.0, 1.0, 1.05], [3.0, 1.0, 0.95]])], "underside 0.5")
+rr = run_ok(W + [cmd('stair.edit', {"id": "s0", "undersideDepth": 0.5}), probe_cmd([[3.0, 1.0, 1.05], [3.0, 1.0, 0.95]])], "underside 0.5")
 expect_hits(rr, [([3.0, 1.0, 1.05], None), ([3.0, 1.0, 0.95], 'wall')], f"underside 0.5 lowers the cut to {CUT - 0.2:.4f}")
 print(f"ok: underside 0.5: the wall stops at {CUT - 0.2:.4f}")
 print("PASS 04")

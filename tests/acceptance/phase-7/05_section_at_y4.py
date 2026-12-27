@@ -3,7 +3,7 @@
 # The door is behind the cut (south wall), so none of its lines shows.
 import os
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'p7lib.inc')).read())
-_, rows, _, _ = run(HOUSE + ROOF + ['section {"from":[-1,4],"to":[11,4],"look":[0,1],"insert":[0,-40]}', 'arch.inspect {"views":true}'])
+_, rows, _, _ = run(HOUSE + ROOF + ['section {"from":[-1,4],"to":[11,4],"look":[0,1],"at":[0,-40]}', 'arch.inspect {"views":true}'])
 v = views_of(rows)[0]
 if v.get('kind') != 'section' or v.get('layer') != 'A-SECT':
     fail(f"kind/layer {v.get('kind')!r} {v.get('layer')!r}, want 'section' on 'A-SECT'")

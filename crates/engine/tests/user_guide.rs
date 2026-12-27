@@ -33,7 +33,7 @@ fn execute_examples(commands: &[&str]) {
 #[test]
 fn user_guide_examples_parse() {
     execute_examples(&[
-        "sun {\"lat\":51.05,\"date\":\"2026-06-21\",\"time\":\"solar-noon\"}",
+        "sun {\"latitude\":51.05,\"date\":\"2026-06-21\",\"time\":\"solar-noon\"}",
         "walkthrough {\"eye\":[5,-10,1.6],\"yaw\":0,\"forward\":2,\"strafe\":0,\"turn\":0}",
         "arch.inspect {\"views\":true}",
     ]);
@@ -54,11 +54,11 @@ fn user_guide_has_all_phase6_commands() {
 #[test]
 fn user_guide_examples_run() {
     execute_examples(&[
-        "camera {\"save\":\"front\",\"kind\":\"full\",\"eye\":[3,-8,1.6],\"target\":[3,0,1.05],\"fov\":60}",
-        "camera {\"use\":\"front\"}",
-        "camera {\"list\":true}",
+        "camera {\"name\":\"front\",\"kind\":\"full\",\"eye\":[3,-8,1.6],\"target\":[3,0,1.05],\"fov\":60}",
+        "camera.use {\"name\":\"front\"}",
+        "camera.list {}",
         "pick3d {\"camera\":{\"kind\":\"full\",\"eye\":[3,-8,1.6],\"target\":[3,0,1.05],\"fov\":60},\"size\":[800,600],\"pixel\":[400,300]}",
-        "camera {\"delete\":\"front\"}",
+        "camera.delete {\"name\":\"front\"}",
     ]);
 }
 
@@ -75,9 +75,9 @@ fn user_guide_has_all_phase7_commands() {
 fn user_guide_sun_winter_summer() {
     // Sun position differs between solstices; both must compute without error.
     execute_examples(&[
-        "sun {\"lat\":51.05,\"date\":\"2026-06-21\",\"time\":\"solar-noon\"}",
-        "sun {\"lat\":51.05,\"date\":\"2026-12-21\",\"time\":\"solar-noon\"}",
-        "sun {\"lat\":0,\"date\":\"2026-03-20\",\"time\":\"solar-noon\"}",
+        "sun {\"latitude\":51.05,\"date\":\"2026-06-21\",\"time\":\"solar-noon\"}",
+        "sun {\"latitude\":51.05,\"date\":\"2026-12-21\",\"time\":\"solar-noon\"}",
+        "sun {\"latitude\":0,\"date\":\"2026-03-20\",\"time\":\"solar-noon\"}",
     ]);
 }
 
@@ -85,7 +85,7 @@ fn user_guide_sun_winter_summer() {
 fn user_guide_camera_list_empty() {
     // Listing cameras when none are saved must not error.
     let mut session = Session::new();
-    let result = session.execute("camera", &serde_json::json!({"list": true}));
+    let result = session.execute("camera.list", &serde_json::json!({}));
     assert!(result.is_ok(), "camera list with no saved cameras should succeed");
 }
 
@@ -674,22 +674,22 @@ fn user_guide_archdetect_section_completeness() {
 fn user_guide_hostile_sun_params() {
     let mut session = Session::new();
     // lat must be in -90..=90
-    let r = session.execute("sun", &serde_json::json!({"lat":95.0,"date":"2026-06-21","time":"solar-noon"}));
+    let r = session.execute("sun", &serde_json::json!({"latitude":95.0,"date":"2026-06-21","time":"solar-noon"}));
     assert!(r.is_err(), "lat 95 should be refused");
-    let r = session.execute("sun", &serde_json::json!({"lat":-95.0,"date":"2026-06-21","time":"solar-noon"}));
+    let r = session.execute("sun", &serde_json::json!({"latitude":-95.0,"date":"2026-06-21","time":"solar-noon"}));
     assert!(r.is_err(), "lat -95 should be refused");
     // date must be valid
-    let r = session.execute("sun", &serde_json::json!({"lat":51.05,"date":"2026-13-01","time":"solar-noon"}));
+    let r = session.execute("sun", &serde_json::json!({"latitude":51.05,"date":"2026-13-01","time":"solar-noon"}));
     assert!(r.is_err(), "month 13 should be refused");
-    let r = session.execute("sun", &serde_json::json!({"lat":51.05,"date":"not-a-date","time":"solar-noon"}));
+    let r = session.execute("sun", &serde_json::json!({"latitude":51.05,"date":"not-a-date","time":"solar-noon"}));
     assert!(r.is_err(), "non-date string should be refused");
     // time must be solar-noon or HH:MM
-    let r = session.execute("sun", &serde_json::json!({"lat":51.05,"date":"2026-06-21","time":"noon"}));
+    let r = session.execute("sun", &serde_json::json!({"latitude":51.05,"date":"2026-06-21","time":"noon"}));
     assert!(r.is_err(), "time \"noon\" should be refused");
-    let r = session.execute("sun", &serde_json::json!({"lat":51.05,"date":"2026-06-21","time":"25:00"}));
+    let r = session.execute("sun", &serde_json::json!({"latitude":51.05,"date":"2026-06-21","time":"25:00"}));
     assert!(r.is_err(), "hour 25 should be refused");
     // missing required fields
-    let r = session.execute("sun", &serde_json::json!({"lat":51.05}));
+    let r = session.execute("sun", &serde_json::json!({"latitude":51.05}));
     assert!(r.is_err(), "missing date and time should be refused");
 }
 
@@ -698,10 +698,10 @@ fn user_guide_hostile_sun_params() {
 fn user_guide_hostile_camera_params() {
     let mut session = Session::new();
     // kind must be orbit or full
-    let r = session.execute("camera", &serde_json::json!({"save":"test","kind":"pan","eye":[0,0,1],"target":[0,0,0],"fov":60}));
+    let r = session.execute("camera", &serde_json::json!({"name":"test","kind":"pan","eye":[0,0,1],"target":[0,0,0],"fov":60}));
     assert!(r.is_err(), "kind \"pan\" should be refused");
     // save requires name
-    let r = session.execute("camera", &serde_json::json!({"save":null,"kind":"full","eye":[0,0,1],"target":[0,0,0],"fov":60}));
+    let r = session.execute("camera", &serde_json::json!({"name":null,"kind":"full","eye":[0,0,1],"target":[0,0,0],"fov":60}));
     assert!(r.is_err(), "null save name should be refused");
     // use requires name
     let r = session.execute("camera", &serde_json::json!({"use":null}));
@@ -710,19 +710,19 @@ fn user_guide_hostile_camera_params() {
     let r = session.execute("camera", &serde_json::json!({"delete":null}));
     assert!(r.is_err(), "null delete name should be refused");
     // use of non-existent camera
-    let r = session.execute("camera", &serde_json::json!({"use":"nonexistent"}));
+    let r = session.execute("camera.use", &serde_json::json!({"name":"nonexistent"}));
     assert!(r.is_err(), "using non-existent camera should be refused");
     // delete of non-existent camera
-    let r = session.execute("camera", &serde_json::json!({"delete":"nonexistent"}));
+    let r = session.execute("camera.delete", &serde_json::json!({"name":"nonexistent"}));
     assert!(r.is_err(), "deleting non-existent camera should be refused");
     // full camera requires eye and target
-    let r = session.execute("camera", &serde_json::json!({"save":"test","kind":"full","eye":[0,0,1]}));
+    let r = session.execute("camera", &serde_json::json!({"name":"test","kind":"full","eye":[0,0,1]}));
     assert!(r.is_err(), "full camera without target should be refused");
     // orbit camera requires azimuth
-    let r = session.execute("camera", &serde_json::json!({"save":"test","kind":"orbit"}));
+    let r = session.execute("camera", &serde_json::json!({"name":"test","kind":"orbit"}));
     assert!(r.is_err(), "orbit camera without azimuth should be refused");
     // fov must be positive
-    let r = session.execute("camera", &serde_json::json!({"save":"test","kind":"full","eye":[0,0,1],"target":[0,0,0],"fov":0}));
+    let r = session.execute("camera", &serde_json::json!({"name":"test","kind":"full","eye":[0,0,1],"target":[0,0,0],"fov":0}));
     assert!(r.is_err(), "fov 0 should be refused");
 }
 
@@ -773,13 +773,13 @@ fn user_guide_hostile_pick3d_params() {
 fn user_guide_hostile_elevation_params() {
     let mut session = Session::new();
     // side must be valid
-    let r = session.execute("elevation", &serde_json::json!({"side":"up","insert":[0,0]}));
+    let r = session.execute("elevation", &serde_json::json!({"side":"up","at":[0,0]}));
     assert!(r.is_err(), "side \"up\" should be refused");
     // insert must have 2 components
-    let r = session.execute("elevation", &serde_json::json!({"side":"south","insert":[0]}));
+    let r = session.execute("elevation", &serde_json::json!({"side":"south","at":[0]}));
     assert!(r.is_err(), "insert with 1 component should be refused");
     // scale must be positive
-    let r = session.execute("elevation", &serde_json::json!({"side":"south","insert":[0,0],"scale":0}));
+    let r = session.execute("elevation", &serde_json::json!({"side":"south","at":[0,0],"scale":0}));
     assert!(r.is_err(), "scale 0 should be refused");
 }
 
@@ -788,13 +788,13 @@ fn user_guide_hostile_elevation_params() {
 fn user_guide_hostile_section_params() {
     let mut session = Session::new();
     // from must have 2 components
-    let r = session.execute("section", &serde_json::json!({"from":[0],"to":[1,0],"insert":[0,0]}));
+    let r = session.execute("section", &serde_json::json!({"from":[0],"to":[1,0],"at":[0,0]}));
     assert!(r.is_err(), "from with 1 component should be refused");
     // to must have 2 components
-    let r = session.execute("section", &serde_json::json!({"from":[0,0],"to":[1],"insert":[0,0]}));
+    let r = session.execute("section", &serde_json::json!({"from":[0,0],"to":[1],"at":[0,0]}));
     assert!(r.is_err(), "to with 1 component should be refused");
     // from and to must be different
-    let r = session.execute("section", &serde_json::json!({"from":[0,0],"to":[0,0],"insert":[0,0]}));
+    let r = session.execute("section", &serde_json::json!({"from":[0,0],"to":[0,0],"at":[0,0]}));
     assert!(r.is_err(), "from == to should be refused");
 }
 
@@ -866,9 +866,9 @@ fn user_guide_lighting_section_completeness() {
 fn user_guide_hostile_lighting_params() {
     let mut session = Session::new();
     // illuminance point must have 3 components
-    let r = session.execute("illuminance", &serde_json::json!({"point":[1,1]}));
+    let r = session.execute("illuminance", &serde_json::json!({"at":[1,1]}));
     assert!(r.is_err(), "illuminance point with 2 components should be refused");
-    let r = session.execute("illuminance", &serde_json::json!({"point":[1,1,0,0]}));
+    let r = session.execute("illuminance", &serde_json::json!({"at":[1,1,0,0]}));
     assert!(r.is_err(), "illuminance point with 4 components should be refused");
     // lightfixture with non-existent room
     let r = session.execute("lightfixture", &serde_json::json!({"room":"r99","rows":1,"cols":1}));
@@ -986,7 +986,7 @@ fn user_guide_exports_block_runs() {
             .execute("window", &serde_json::json!({"wall":"w2","offset":4.0,"width":1.2,"height":1.2,"sill":0.9,"style":"slider"}))
             .expect("window");
         session.execute("roomdetect", &serde_json::json!({})).expect("roomdetect");
-        session.execute("roofauto", &serde_json::json!({"pitchRise":6,"pitchRun":12,"overhang":0.5,"walls":[{"wall":"w0","directive":"gable"},{"wall":"w2","directive":"gable"}]})).expect("roofauto");
+        session.execute("roofauto", &serde_json::json!({"pitch":6,"overhang":0.5,"walls":[{"wall":"w0","roof":"gable"},{"wall":"w2","roof":"gable"}]})).expect("roofauto");
 
         // Execute the export commands from the block
         for command in &cmds {
@@ -1410,7 +1410,7 @@ fn user_guide_views_round_trip() {
     session
         .execute("wall", &serde_json::json!({"points":[[0,0],[10,0],[10,8],[0,8],[0,0]],"thickness":0.2,"height":2.4,"exterior":true}))
         .expect("wall should succeed");
-    session.execute("elevation", &serde_json::json!({"side":"south","insert":[0,-20]})).expect("elevation should succeed");
+    session.execute("elevation", &serde_json::json!({"side":"south","at":[0,-20]})).expect("elevation should succeed");
 
     // Verify the view exists
     let inspect = session.execute("arch.inspect", &serde_json::json!({"views":true})).expect("inspect should succeed");

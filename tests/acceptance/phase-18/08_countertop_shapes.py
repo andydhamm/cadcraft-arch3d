@@ -13,7 +13,7 @@ import os
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'p18lib.inc')).read())
 
 ISLAND = cmd('cabinet', {"kind": "base", "at": [2.0, 2.0], "rotation": 0, "widths": [0.9, 0.9]})
-DETACH = cmd('countertop.detach', {"run": "cb1"})
+DETACH = cmd('countertop.detach', {"cabinet": "cb1"})
 insp = inspected(run_ok(KITCHEN + [ISLAND, DETACH, INSPECT18], "the detached island"))
 CT = countertops_of(insp, False)[0]['id'] if countertops_of(insp, False) else fail("a custom countertop after the detach")
 row = ct_row(insp, CT)

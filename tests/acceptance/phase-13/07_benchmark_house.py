@@ -61,7 +61,7 @@ dx, dy = b['to'][0] - b['from'][0], b['to'][1] - b['from'][1]
 ax, ay = w['end'][0] - w['start'][0], w['end'][1] - w['start'][1]
 if abs(math.hypot(dx, dy) - 0.3) > 1e-9 or abs(dx * ay - dy * ax) > 1e-9 * math.hypot(ax, ay):
     fail(f"bench 'to' is 0.3 m from 'from' along the wall's axis: {b}")
-st = lambda to: cmd('arch.wall.stretch', {"wall": b['wall'], "end": b['end'], "to": to})
+st = lambda to: cmd('arch.wall.stretch', {"id": b['wall'], "end": b['end'], "to": to})
 rc, rr2, so2, se2 = run([SAMPLE, st(b['to']), INS, st(b['from']), INS])
 if was_refused(rc, se2):
     fail(f"the bench stretch and its way back succeed: {se2[-400:]}")

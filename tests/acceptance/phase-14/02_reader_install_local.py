@@ -58,7 +58,7 @@ def write_kit(name):
 
 
 write_kit('Kit chair')
-rc, rr, so, se = run([cmd('library.install', {"from": kit}), cmd('library.item', {"id": "kit-chair"})])
+rc, rr, so, se = run([cmd('library.install', {"path": kit}), cmd('library.item', {"item": "kit-chair"})])
 inst = reply_with(rr, 'catalog', 0, 'library.install')
 if inst.get('items') != 1 or not any(s.get('file') == 'kit-table.glb' or 'kit-table' in json.dumps(s) for s in inst.get('skipped', [])):
     fail(f"install: expected 1 item and kit-table skipped (no licence): {inst}")
@@ -69,7 +69,7 @@ rc, rr, so, se = run([cmd('library.edit', {"item": "kit-chair", "name": "Mine no
 if not errors(se):
     fail("library.edit of an installed (read-only) item was not refused")
 write_kit('Kit chair, v2')
-rc, rr, so, se = run([cmd('library.install', {"from": kit}), cmd('library.item', {"id": "kit-chair"}),
+rc, rr, so, se = run([cmd('library.install', {"path": kit}), cmd('library.item', {"item": "kit-chair"}),
                       cmd('library.place', {"item": "kit-chair", "at": [1, 1]})])
 rec = reply_with(rr, 'item', -1, 'library.item')['item']
 if rec.get('name') != 'Kit chair, v2':
@@ -97,7 +97,7 @@ open(os.path.join(loc, 'odd', 'draco.glb'), 'wb').write(glb_bytes({
 open(os.path.join(loc, 'odd', 'ktx2.glb'), 'wb').write(glb_bytes({
     "asset": {"version": "2.0"}, "extensionsUsed": ["KHR_texture_basisu"], "extensionsRequired": ["KHR_texture_basisu"],
     "meshes": [], "nodes": [], "scenes": [{"nodes": []}]}))
-rc, rr, so, se = run([cmd('library.local', {"path": loc, "licence": "CC-BY-4.0"}),
+rc, rr, so, se = run([cmd('library.local', {"path": loc, "license": "CC-BY-4.0"}),
                       cmd('library', {"chips": [{"kind": "source", "value": "local"}]})])
 lr = reply_with(rr, 'catalog', 0, 'library.local')
 skipped = {os.path.basename(str(s.get('file'))): str(s.get('reason')) for s in lr.get('skipped', [])}

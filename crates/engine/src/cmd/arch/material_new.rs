@@ -276,7 +276,7 @@ mod tests {
         let dir = TempDir::new("material-new");
         let mut s = session(&dir);
         let r = s
-            .execute("material.new", &json!({"name": " Slate Grey ", "class": "stone", "colour": "#405060", "roughness": 0.4, "metalness": 0.1}))
+            .execute("material.new", &json!({"name": " Slate Grey ", "class": "stone", "color": "#405060", "roughness": 0.4, "metalness": 0.1}))
             .unwrap();
         assert_eq!(r["item"], "user:slate-grey");
         assert_eq!(r["material"]["class"], "stone");
@@ -371,7 +371,7 @@ mod tests {
             ..Default::default()
         });
         d.touch_arch();
-        let r = s.execute("material.new", &json!({"name": "Teal", "colour": "#106070"})).unwrap();
+        let r = s.execute("material.new", &json!({"name": "Teal", "color": "#106070"})).unwrap();
         let id = r["item"].as_str().unwrap().to_string();
         s.execute("paint.material", &json!({"material": id, "target": "wall/w0/left", "scope": "component"})).unwrap();
         let paint = s.doc().unwrap().arch.paints.get("wall/w0/left").cloned().unwrap();
@@ -418,7 +418,7 @@ mod tests {
             .execute(
                 "material.new",
                 &json!({
-                    "name": "Nulls", "class": null, "colour": null, "texture": null, "size": null,
+                    "name": "Nulls", "class": null, "color": null, "texture": null, "size": null,
                     "roughness": null, "metalness": null, "transparency": null, "pattern": null,
                 }),
             )
@@ -437,7 +437,7 @@ mod tests {
         let mut s = session(&dir);
         let pattern =
             json!({"shape": "square", "layout": "grid", "tile": [0.2, 0.1], "colours": ["#AABBCC"], "grout": {"width": 0.01, "colour": "#DDEEFF"}});
-        let r = s.execute("material.new", &json!({"name": "Upper Case", "colour": "#AABBCC", "pattern": pattern})).unwrap();
+        let r = s.execute("material.new", &json!({"name": "Upper Case", "color": "#AABBCC", "pattern": pattern})).unwrap();
         let id = r["item"].as_str().unwrap().to_string();
         let spec = s.library.material_spec(&id).unwrap();
         assert_eq!(spec.colour, [0xaa, 0xbb, 0xcc]);

@@ -319,7 +319,7 @@ mod tests {
     fn an_end_that_leaves_no_roof_is_refused() {
         for (cmd, gable) in [("wall.roof", json!({"roof": "gable"})), ("wall.gable", json!({"gable": true}))] {
             let mut s = house();
-            s.execute("roofauto", &json!({"overhang": 0.3, "pitchRise": 9})).unwrap();
+            s.execute("roofauto", &json!({"overhang": 0.3, "pitch": 9})).unwrap();
             s.execute("dormer", &json!({"at": [5.0, 0.8]})).unwrap();
             for w in 0..4 {
                 let mut p = gable.clone();
@@ -340,7 +340,7 @@ mod tests {
     #[test]
     fn the_rise_of_a_roof_through_points_does_something() {
         let mut s = house();
-        s.execute("roofauto", &json!({"style": "curved", "through": [[0.0, 0.0], [2.0, 1.5], [4.0, 1.8]]})).unwrap();
+        s.execute("roofauto", &json!({"style": "curved", "curvePoints": [[0.0, 0.0], [2.0, 1.5], [4.0, 1.8]]})).unwrap();
         let crown = |s: &Session| {
             let points = roof(s).planes[0].profile.clone().unwrap().points;
             points.iter().map(|p| p[1]).fold(0.0, f64::max)
@@ -349,7 +349,7 @@ mod tests {
         s.execute("roof.edit", &json!({"id": "r0", "rise": 3.5})).unwrap();
         assert!((crown(&s) - 3.5).abs() < 1e-9, "{}", crown(&s));
         // Other points come with their own height.
-        s.execute("roof.edit", &json!({"id": "r0", "through": [[0.0, 0.0], [4.0, 1.2]]})).unwrap();
+        s.execute("roof.edit", &json!({"id": "r0", "curvePoints": [[0.0, 0.0], [4.0, 1.2]]})).unwrap();
         assert!((crown(&s) - 1.2).abs() < 1e-9);
     }
 
@@ -363,7 +363,7 @@ mod tests {
             assert!((made.pitch_rise - style.default_rise()).abs() < 1e-9);
             s.execute("wall.edit", &json!({"id": "w0", "height": 2.8})).unwrap();
             assert_eq!(roof(&s).shape, made.shape, "a wall edit keeps the style");
-            s.execute("roofauto", &json!({"overhang": 0.1, "pitchRise": made.pitch_rise})).unwrap();
+            s.execute("roofauto", &json!({"overhang": 0.1, "pitch": made.pitch_rise})).unwrap();
             assert_eq!(roof(&s).shape, made.shape, "so does roofauto without one");
         }
     }
@@ -371,14 +371,14 @@ mod tests {
     #[test]
     fn roof_edit_changes_one_setting_and_undoes_in_one_step() {
         let mut s = house();
-        s.execute("roofauto", &json!({"style": "flat", "parapet": 0.4})).unwrap();
+        s.execute("roofauto", &json!({"style": "flat", "parapetHeight": 0.4})).unwrap();
         let before = roof(&s);
         assert_eq!(before.shape.parapet, Some(Parapet { height: 0.4, cap: 0.05 }));
-        s.execute("roof.edit", &json!({"id": "r0", "parapetCap": 0.1})).unwrap();
+        s.execute("roof.edit", &json!({"id": "r0", "parapetCapThickness": 0.1})).unwrap();
         assert_eq!(roof(&s).shape.parapet, Some(Parapet { height: 0.4, cap: 0.1 }));
         s.execute("undo", &json!({})).unwrap();
         assert_eq!(roof(&s), before);
-        s.execute("roof.edit", &json!({"id": "r0", "parapet": 0})).unwrap();
+        s.execute("roof.edit", &json!({"id": "r0", "parapetHeight": 0})).unwrap();
         assert_eq!((roof(&s).shape.parapet, roof(&s).planes.len()), (None, 1));
         // Another style forgets the settings of the last one and takes its own pitch.
         s.execute("roof.edit", &json!({"id": "r0", "style": "gambrel"})).unwrap();
@@ -397,20 +397,20 @@ mod tests {
             ("roof.edit", json!({"id": "r0", "rise": "high"})),
             ("roof.edit", json!({"id": "r0", "colour": "red"})),
             ("roof.edit", json!({"id": "r0", "overhang": -1.0})),
-            ("roof.edit", json!({"id": "r0", "through": [[1.0]]})),
-            ("roof.edit", json!({"id": "r0", "through": [[2.0, 1.0], [1.0, 1.0]]})),
+            ("roof.edit", json!({"id": "r0", "curvePoints": [[1.0]]})),
+            ("roof.edit", json!({"id": "r0", "curvePoints": [[2.0, 1.0], [1.0, 1.0]]})),
             ("roof.edit", json!({"rise": 1.0})),
             ("roof.edit", json!({"id": "r0", "gableTrim": "gold"})),
-            ("roof.edit", json!({"id": "r0", "rafterTails": 0.01})),
+            ("roof.edit", json!({"id": "r0", "rafterTailSpacing": 0.01})),
             ("roof.edit", json!({"id": "r0", "gutters": 1})),
             ("roof.edit", json!([1])),
-            ("roofauto", json!({"style": "gambrel", "upperRise": 30.0})),
+            ("roofauto", json!({"style": "gambrel", "upperPitch": 30.0})),
             ("roofauto", json!({"style": "shed", "lowWall": "w77"})),
-            ("wall.roof", json!({"wall": "w0"})),
-            ("wall.roof", json!({"wall": "w0", "roof": "round"})),
-            ("wall.roof", json!({"wall": "w9", "roof": "gable"})),
-            ("wall.roof", json!({"wall": "w0", "pitch": -2.0})),
-            ("wall.roof", json!({"wall": "w1", "roof": "dutchGable"})),
+            ("wall.roof", json!({"id": "w0"})),
+            ("wall.roof", json!({"id": "w0", "roof": "round"})),
+            ("wall.roof", json!({"id": "w9", "roof": "gable"})),
+            ("wall.roof", json!({"id": "w0", "pitch": -2.0})),
+            ("wall.roof", json!({"id": "w1", "roof": "dutchGable"})),
         ] {
             assert!(s.execute(cmd, &p).is_err(), "{cmd} {p}");
             assert_eq!(s.doc().unwrap().arch, before, "{cmd} {p}");
@@ -420,7 +420,7 @@ mod tests {
     #[test]
     fn the_dressing_of_the_edges_is_set_and_kept() {
         let mut s = house();
-        s.execute("roofauto", &json!({"style": "gable", "overhang": 0.4, "returns": 0.6, "rafterTails": 0.6})).unwrap();
+        s.execute("roofauto", &json!({"style": "gable", "overhang": 0.4, "returnLength": 0.6, "rafterTailSpacing": 0.6})).unwrap();
         s.execute("roof.edit", &json!({"id": "r0", "gableTrim": "truss", "gutters": true})).unwrap();
         s.execute("wall.edit", &json!({"id": "w0", "height": 2.8})).unwrap();
         s.execute("roofauto", &json!({"overhang": 0.5})).unwrap();
@@ -433,10 +433,10 @@ mod tests {
     #[test]
     fn a_wall_takes_its_own_overhang_and_eave_height() {
         let mut s = house();
-        s.execute("roofauto", &json!({"overhang": 0.4, "walls": [{"wall": "w0", "directive": "auto", "overhang": 1.0}]})).unwrap();
+        s.execute("roofauto", &json!({"overhang": 0.4, "walls": [{"wall": "w0", "roof": "auto", "overhang": 1.0}]})).unwrap();
         let area = |s: &Session| roof(s).planes.iter().map(|p| p.projected_area).sum::<f64>();
         assert!((area(&s) - 11.0 * (8.2 + 1.4)).abs() < 1e-6, "{}", area(&s));
-        s.execute("wall.roof", &json!({"wall": "w0", "overhang": null, "eaveHeight": 3.0})).unwrap();
+        s.execute("wall.roof", &json!({"id": "w0", "overhang": null, "eaveHeight": 3.0})).unwrap();
         assert!((area(&s) - 11.0 * 9.0).abs() < 1e-6, "{}", area(&s));
         assert!(roof(&s).planes.iter().any(|p| p.eave_wall == Some(ArchId(0)) && (p.eave_z - 3.0).abs() < 1e-9));
         let rows = s.execute("arch.inspect", &json!({"walls": true})).unwrap();
@@ -444,10 +444,10 @@ mod tests {
         // A rebuild keeps it, and null gives the plain roof back.
         s.execute("wall.edit", &json!({"id": "w2", "thickness": 0.2})).unwrap();
         assert!(roof(&s).planes.iter().any(|p| (p.eave_z - 3.0).abs() < 1e-9));
-        s.execute("wall.roof", &json!({"wall": "w0", "eaveHeight": null})).unwrap();
+        s.execute("wall.roof", &json!({"id": "w0", "eaveHeight": null})).unwrap();
         assert!(roof(&s).planes.iter().all(|p| p.part == Default::default()));
         let before = s.doc().unwrap().arch.clone();
-        for bad in [json!({"wall": "w0", "overhang": -1.0}), json!({"wall": "w0", "overhang": 9.0}), json!({"wall": "w0", "eaveHeight": "x"})] {
+        for bad in [json!({"id": "w0", "overhang": -1.0}), json!({"id": "w0", "overhang": 9.0}), json!({"id": "w0", "eaveHeight": "x"})] {
             assert!(s.execute("wall.roof", &bad).is_err(), "{bad}");
             assert_eq!(s.doc().unwrap().arch, before);
         }
@@ -459,11 +459,11 @@ mod tests {
         let mut s = house();
         s.execute("roofauto", &json!({})).unwrap();
         for (key, planes) in [("dutchGable", 4), ("halfHip", 4), ("gable", 3), ("shed", 1), ("auto", 4)] {
-            let r = s.execute("wall.roof", &json!({"wall": "w1", "roof": key})).unwrap();
+            let r = s.execute("wall.roof", &json!({"id": "w1", "roof": key})).unwrap();
             assert_eq!((r["roof"].as_str(), r["roofsRebuilt"].as_u64()), (Some(key), Some(1)));
             assert_eq!(roof(&s).planes.len(), planes, "{key}");
         }
-        s.execute("wall.roof", &json!({"wall": "w1", "pitch": 12.0})).unwrap();
+        s.execute("wall.roof", &json!({"id": "w1", "pitch": 12.0})).unwrap();
         assert!(roof(&s).planes.iter().any(|p| (p.slope - 1.0).abs() < 1e-9));
         let walls = s.execute("arch.inspect", &json!({"walls": true})).unwrap();
         assert_eq!(walls["walls"][1]["roof"], "hip");

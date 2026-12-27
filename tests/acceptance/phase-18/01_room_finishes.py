@@ -16,7 +16,7 @@ exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'p18lib.inc')
 R = house_rooms()
 S, NW, NE = R['S'], R['NW'], R['NE']
 tmp = tempfile.mkdtemp()
-TYPES = [cmd('room', {"id": S, "type": "garage"}), cmd('room', {"id": NW, "type": "bath"}), cmd('room', {"id": NE, "type": "bedroom"})]
+TYPES = [cmd('room.edit', {"id": S, "type": "garage"}), cmd('room.edit', {"id": NW, "type": "bath"}), cmd('room.edit', {"id": NE, "type": "bedroom"})]
 
 
 def floor_of(insp, rid):
@@ -50,16 +50,16 @@ for rid, want in ((S, 'concrete'), (NW, 'tile'), (NE, 'carpet')):
 print("ok: garage concrete, bath tile, bedroom carpet floors; drywall walls and plaster ceilings; no default: material on a room")
 
 # 2. Retyping follows the type; a painter edit wins; a type change clears an explicit finish.
-rr = run_ok(HOUSE + TYPES + [cmd('room', {"id": NE, "type": "kitchen"}), cmd('room', {"id": NW, "type": "laundry"}),
-                             cmd('room', {"id": S, "type": "living"}), INSPECT18], "retyped again")
+rr = run_ok(HOUSE + TYPES + [cmd('room.edit', {"id": NE, "type": "kitchen"}), cmd('room.edit', {"id": NW, "type": "laundry"}),
+                             cmd('room.edit', {"id": S, "type": "living"}), INSPECT18], "retyped again")
 insp = inspected(rr)
 for rid, want in ((NE, 'finish:tile'), (NW, 'finish:tile'), (S, 'finish:wood')):
     if floor_of(insp, rid) != want:
         fail(f"after retyping, room {rid}'s floor is {want}, got {floor_of(insp, rid)!r}")
 rr = run_ok(HOUSE + TYPES + [cmd('paint.material', {"material": "wood", "target": f"room/{NE}/floor", "scope": "component"}),
-                             cmd('room', {"id": NE, "type": "bath"}), INSPECT18,
+                             cmd('room.edit', {"id": NE, "type": "bath"}), INSPECT18,
                              cmd('material', {"rooms": [NW], "finish": "carpet"}), INSPECT18,
-                             cmd('room', {"id": NW, "type": "kitchen"}), INSPECT18], "paint and material against the template")
+                             cmd('room.edit', {"id": NW, "type": "kitchen"}), INSPECT18], "paint and material against the template")
 i0, i1, i2 = inspected(rr, 0), inspected(rr, 1), inspected(rr, 2)
 if floor_of(i0, NE) != 'finish:wood':
     fail(f"a painted floor keeps its paint through a type change: {floor_of(i0, NE)!r}")

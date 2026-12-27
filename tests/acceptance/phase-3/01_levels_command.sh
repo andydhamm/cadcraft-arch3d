@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -uo pipefail
 out=$(cargo run -q -p cadcraft-cli -- run --metric \
-  --cmd 'level {"name":"Basement","below":"Level 1","ceiling":2.4,"structure":0.3}' \
+  --cmd 'level {"name":"Basement","below":"Level 1","ceilingHeight":2.4,"structureThickness":0.3}' \
   --cmd 'level {"above":"Level 1"}' \
   --cmd 'wall {"points":[[0,0],[10,0],[10,8],[0,8],[0,0]],"thickness":0.2,"level":"Level 2"}' \
   --cmd 'arch.inspect {"levels":true}' 2>/dev/null | tail -n 1) || { echo "FAIL: level demo failed"; exit 1; }

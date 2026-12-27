@@ -11,7 +11,7 @@
 import os
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'p17lib.inc')).read())
 
-RAIL = cmd('railing', {"path": [[12, 0], [17, 0]]})
+RAIL = cmd('railing', {"points": [[12, 0], [17, 0]]})
 DOOR = cmd('door', {"wall": "w4", "offset": 2.0, "width": 0.9, "height": 2.1})
 rr = run_ok(HOUSE2 + [STAIR5, WINDOW4, DOOR, RAIL, NORTH_DECK, INSPECT17], "the set-up (stair, window, door, railing, deck)")
 insp = inspected(rr)

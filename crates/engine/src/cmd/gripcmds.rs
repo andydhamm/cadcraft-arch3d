@@ -61,7 +61,7 @@ fn stretch(s: &mut Session, cmd: &str, p: &Value) -> Result<Value> {
                     s,
                     "arch.wall.stretch",
                     &json!({
-                        "wall": format!("w{}", id.0),
+                        "id": format!("w{}", id.0),
                         "end": end,
                         "to": [to.x, to.y],
                     }),
@@ -87,7 +87,7 @@ fn stretch(s: &mut Session, cmd: &str, p: &Value) -> Result<Value> {
                     s,
                     "arch.opening.move",
                     &json!({
-                        "opening": format!("o{}", id.0),
+                        "id": format!("o{}", id.0),
                         "offset": off,
                     }),
                 )

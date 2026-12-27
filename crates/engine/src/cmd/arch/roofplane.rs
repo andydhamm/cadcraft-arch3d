@@ -571,10 +571,9 @@ impl RoofPlaneM {
         let (ring, (ea, eb)) = self.outline(c)?;
         let points: Vec<Value> = ring.iter().map(|p| serde_json::json!([p.x, p.y])).collect();
         let mut params = serde_json::json!({
-            "points": points,
-            "base": [ea.x, ea.y, eb.x, eb.y],
-            "pitchRise": self.rise,
-            "pitchRun": 12.0,
+            "polygon": points,
+            "baseEdge": [ea.x, ea.y, eb.x, eb.y],
+            "pitch": self.rise,
         });
         if let Some((curve, rise)) = self.curve {
             params["curve"] = curve.into();
@@ -756,7 +755,7 @@ mod tests {
         s.execute("wall", &json!({"points": [[0, 0], [10, 0], [10, 6], [0, 6]], "closed": true, "thickness": 0.2, "exterior": true})).unwrap();
         s.execute("roofauto", &json!({"style": "shed", "overhang": 1.0})).unwrap();
         let wall = under(&s, 5.0, -0.1);
-        s.execute("roofplane", &json!({"edit": "r0p0", "curve": "arc", "rise": 1.0})).unwrap();
+        s.execute("roofplane.edit", &json!({"id": "r0p0", "curve": "arc", "rise": 1.0})).unwrap();
         let (low, high) = (under(&s, 5.0, -1.1), under(&s, 5.0, 7.1));
         assert!((low - high).abs() < 1e-9, "{low} {high}");
         assert!((under(&s, 5.0, 3.0) - low - 1.0).abs() < 1e-9, "{}", under(&s, 5.0, 3.0));
@@ -766,8 +765,8 @@ mod tests {
     #[test]
     fn a_plane_with_its_base_the_other_way_round_takes_a_curve() {
         let mut s = Session::new();
-        s.execute("roofplane", &json!({"points": [[0, 0], [3, 0], [3, 2], [0, 2]], "base": [0, 0, 0, 2]})).unwrap();
-        s.execute("roofplane", &json!({"edit": "r0p0", "curve": "arc", "rise": 0.5})).unwrap();
+        s.execute("roofplane", &json!({"polygon": [[0, 0], [3, 0], [3, 2], [0, 2]], "baseEdge": [0, 0, 0, 2]})).unwrap();
+        s.execute("roofplane.edit", &json!({"id": "r0p0", "curve": "arc", "rise": 0.5})).unwrap();
         let ends = (under(&s, 0.0, 1.0), under(&s, 3.0, 1.0));
         assert!((ends.0 - ends.1).abs() < 1e-9 && (under(&s, 1.5, 1.0) - ends.0 - 0.5).abs() < 1e-9);
     }
@@ -775,8 +774,8 @@ mod tests {
     #[test]
     fn the_other_settings_given_with_a_curve_are_taken_or_refused() {
         let mut s = Session::new();
-        s.execute("roofplane", &json!({"points": [[0, 0], [3, 0], [3, 2], [0, 2]], "base": [0, 0, 3, 0]})).unwrap();
-        s.execute("roofplane", &json!({"edit": "r0p0", "curve": "arc", "rise": 0.5, "thickness": 0.4, "fascia": 0.33, "soffit": 0})).unwrap();
+        s.execute("roofplane", &json!({"polygon": [[0, 0], [3, 0], [3, 2], [0, 2]], "baseEdge": [0, 0, 3, 0]})).unwrap();
+        s.execute("roofplane.edit", &json!({"id": "r0p0", "curve": "arc", "rise": 0.5, "thickness": 0.4, "fasciaDepth": 0.33, "soffitDepth": 0})).unwrap();
         let roof = s.doc().unwrap().arch.roofs[0].clone();
         assert_eq!((roof.thickness, roof.planes[0].thickness, roof.planes[0].fascia_depth, roof.fascia, roof.soffit), (0.4, 0.4, 0.33, true, false));
         for bad in [json!({"pitchRise": 3}), json!({"pitchRun": 10}), json!({"thickness": -1.0}), json!({"fascia": "wide"})] {
@@ -793,7 +792,7 @@ mod tests {
         let ring = json!([[0.0, 0.0], [3.0, 0.0], [3.0, 2.0], [0.0, 2.0]]);
         let make = |more: &Value| {
             let mut s = Session::new();
-            let mut p = json!({"points": ring, "base": [0.0, 0.0, 0.0, 2.0]});
+            let mut p = json!({"polygon": ring, "baseEdge": [0.0, 0.0, 0.0, 2.0]});
             p.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
             s.execute("roofplane", &p).map(|_| s)
         };
@@ -824,9 +823,9 @@ mod tests {
         }
         // The same plane takes another curve, and no pitch.
         let mut s = make(&json!({"curve": "arc", "rise": 0.6})).unwrap();
-        s.execute("roofplane", &json!({"edit": "r0p0", "curve": "arc", "rise": 1.0})).unwrap();
+        s.execute("roofplane.edit", &json!({"id": "r0p0", "curve": "arc", "rise": 1.0})).unwrap();
         assert!((height(&s, 1.5) - 1.0).abs() < 1e-9);
-        assert!(s.execute("roofplane", &json!({"edit": "r0p0", "pitchRise": 4.0})).is_err());
+        assert!(s.execute("roofplane.edit", &json!({"id": "r0p0", "pitch": 4.0})).is_err());
         s.execute("undo", &json!({})).unwrap();
         assert!((height(&s, 1.5) - 0.6).abs() < 1e-9);
     }
@@ -1007,10 +1006,9 @@ mod tests {
     fn roofplane_is_one_undo_step() {
         let mut s = Session::new();
         let params = json!({
-            "points": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
-            "base": [[0.0, 0.0], [10.0, 0.0]],
-            "pitchRise": 6.0,
-            "pitchRun": 12.0
+            "polygon": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
+            "baseEdge": [[0.0, 0.0], [10.0, 0.0]],
+            "pitch": 6.0
         });
         s.execute("roofplane", &params).unwrap();
 

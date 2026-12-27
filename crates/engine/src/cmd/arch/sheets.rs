@@ -804,7 +804,7 @@ impl SheetM {
         } else {
             self.picked.iter().map(|r| json!({"view": r, "scale": self.scale()})).collect()
         };
-        let params = json!({"name": self.name(d), "number": self.number(d), "size": self.size(), "views": views});
+        let params = json!({"name": self.name(d), "number": self.number(d), "paper": self.size(), "views": views});
         let before = s.state()?.doc.clone();
         let r = s.execute("sheet", &params).map_err(retry)?;
         // The tool records its own undo step when it ends; drop the one `execute` made.
@@ -1262,7 +1262,7 @@ mod tests {
 
     fn save_front(s: &mut Session) {
         super::super::sheet_camera::tests::ensure_renderer();
-        run(s, "camera", json!({"save": "Front", "kind": "full", "eye": [5, -8, 1.6], "target": [5, 0, 1.0], "fov": 60}));
+        run(s, "camera", json!({"name": "Front", "kind": "full", "eye": [5, -8, 1.6], "target": [5, 0, 1.0], "fov": 60}));
     }
 
     /// The images of a layout: (lower-left, width) in drawing units.
@@ -1468,7 +1468,7 @@ mod tests {
         let r = run(&mut s, "sheet", json!({"name": "Legacy", "number": "A-1", "title": "Legacy", "views": ["v0"], "scale": 100}));
         assert_eq!(r["sheet"], "Legacy", "{r}");
         assert_eq!(r["views"][0]["source"]["kind"], "elevation", "{r}");
-        let r = run(&mut s, "sheet", json!({"name": "Plan", "planView": "Floor Plan", "scale": 100}));
+        let r = run(&mut s, "sheet", json!({"name": "Plan", "view": "Floor Plan", "scale": 100}));
         assert_eq!(r["sheet"], "Plan", "{r}");
         assert_eq!(r["views"][0]["source"]["kind"], "plan", "{r}");
     }
@@ -1648,15 +1648,15 @@ mod tests {
     #[test]
     fn sheetset_updates_the_set() {
         let mut s = house();
-        let r = run(&mut s, "sheetset", json!({"project": "House", "date": "2026-11-09"}));
+        let r = run(&mut s, "project.info", json!({"name": "House", "date": "2026-11-09"}));
         assert_eq!(r, json!({"project": "House", "date": "2026-11-09"}));
-        let r = run(&mut s, "sheetset", json!({"project": "Other"}));
+        let r = run(&mut s, "project.info", json!({"name": "Other"}));
         assert_eq!(r, json!({"project": "Other", "date": "2026-11-09"}));
         assert_eq!(s.doc().unwrap().arch.sheet_set.project, "Other");
-        refused(&mut s, "sheetset", json!({}));
-        refused(&mut s, "sheetset", json!({"project": 5}));
-        refused(&mut s, "sheetset", json!({"project": "x".repeat(129)}));
-        refused(&mut s, "sheetset", json!({"date": "x".repeat(33)}));
+        refused(&mut s, "project.info", json!({}));
+        refused(&mut s, "project.info", json!({"name": 5}));
+        refused(&mut s, "project.info", json!({"name": "x".repeat(129)}));
+        refused(&mut s, "project.info", json!({"date": "x".repeat(33)}));
     }
 
     #[test]

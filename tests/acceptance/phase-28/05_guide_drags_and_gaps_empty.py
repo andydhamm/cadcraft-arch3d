@@ -24,7 +24,7 @@ for prefix in ('02-', '03-', '07-', '14-'):
     if prefix == '07-' and not [st for st in drags if isinstance(st.get('drag'), dict) and st['drag'].get('handle') == 'height']:
         fail(f[0] + ' must drag the camera height handle')
 twin = small_section('A camera gap', [{'see': 'cb0', 'in': 'plan'}], tail=[
-    {'run': 'camera', 'params': {'save': 'under', 'kind': 'orbit', 'azimuth': 35, 'elevation': -20, 'distance': 22, 'target': [12, 9, 0]},
+    {'run': 'camera', 'params': {'name': 'under', 'kind': 'orbit', 'azimuth': 35, 'elevation': -20, 'distance': 22, 'target': [12, 9, 0]},
      'say': 'Type this camera command.', 'gap': 'Left out: setting a camera below ground.'}])
 passed, problems, log = guide_problems({'90-camera-gap': twin})
 if passed or not problems.get('90-camera-gap'):

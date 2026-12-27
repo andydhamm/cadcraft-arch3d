@@ -8,11 +8,11 @@ home = fresh_user_dir()
 tmp = tempfile.mkdtemp()
 stripes = os.path.join(tmp, 'stripes.png')
 write_png(stripes, 8, 8, lambda x, y: (255, 0, 0) if x < 4 else (0, 0, 255))
-rr = go([cmd('material.new', {'name': 'Sea glass', 'class': 'glass', 'colour': '#3fa7a0', 'roughness': 0.1, 'transparency': 0.6}),
+rr = go([cmd('material.new', {'name': 'Sea glass', 'class': 'glass', 'color': '#3fa7a0', 'roughness': 0.1, 'transparency': 0.6}),
          cmd('material.new', {'name': 'Stripes', 'class': 'siding', 'texture': stripes, 'size': [0.5, 0.25]}),
          cmd('material.new', {'name': 'Checker', 'class': 'tile', 'pattern': {'shape': 'square', 'layout': 'grid', 'tile': [0.3, 0.3],
-                                                                           'colours': ['#f0f0f0', '#202020'], 'grout': {'width': 0.006, 'colour': '#c02020'}}}),
-         cmd('material.new', {'name': 'Bond', 'class': 'tile', 'pattern': {'shape': 'rectangle', 'layout': 'brick', 'tile': [0.2, 0.1], 'colours': ['#a05030']}}),
+                                                                           'colors': ['#f0f0f0', '#202020'], 'grout': {'width': 0.006, 'color': '#c02020'}}}),
+         cmd('material.new', {'name': 'Bond', 'class': 'tile', 'pattern': {'shape': 'rectangle', 'layout': 'brick', 'tile': [0.2, 0.1], 'colors': ['#a05030']}}),
          'library {}'], 'material.new')
 new = [r for r in rr if isinstance(r, dict) and isinstance(r.get('item'), str) and isinstance(r.get('material'), dict)]
 if len(new) != 4 or not all(r['item'].startswith('user:') for r in new):
@@ -81,13 +81,13 @@ judge(rr, *glb(out2), when='reopened without the user catalog')
 print('ok: the materials survive saving and reopening, with no catalog')
 # editing a user material
 os.environ['CADCRAFT_LIBRARY_USER_DIR'] = home
-rr = go([cmd('library.edit', {'item': glass, 'material': {'roughness': 0.5, 'colour': '#336699'}}), cmd('library.item', {'id': glass})], 'library.edit material')
+rr = go([cmd('library.edit', {'item': glass, 'material': {'roughness': 0.5, 'color': '#336699'}}), cmd('library.item', {'item': glass})], 'library.edit material')
 rec = records(rr)[-1]
 near(rec['material'].get('roughness'), 0.5, 1e-9, 'edited roughness')
 if rec['material'].get('colour') != '#336699':
     fail('edited colour: ' + repr(rec['material'].get('colour')))
 near(rec['material'].get('transparency'), 0.6, 1e-9, 'transparency kept by the edit')
 for bad in ({'name': 'x', 'roughness': 1.5}, {'name': 'x', 'transparency': 0.99}, {'name': 'x', 'size': [0, 1]},
-            {'name': 'x', 'pattern': {'shape': 'square', 'layout': 'grid', 'tile': [0.3, 0.3], 'colours': []}}, {'name': ''}):
+            {'name': 'x', 'pattern': {'shape': 'square', 'layout': 'grid', 'tile': [0.3, 0.3], 'colors': []}}, {'name': ''}):
     refused([], cmd('material.new', bad), 'a material out of range')
 print('PASS 03')

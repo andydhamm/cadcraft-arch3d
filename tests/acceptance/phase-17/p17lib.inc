@@ -82,7 +82,7 @@ DECK_RING = [[2, 8.1], [6, 8.1], [6, 11.1], [2, 11.1], [2, 8.1]]
 
 
 def deck_cmd(points, **extra):
-    p = {"points": points, "height": 0.9}
+    p = {"polygon": points, "height": 0.9}
     p.update(extra)
     return cmd('deck', p)
 

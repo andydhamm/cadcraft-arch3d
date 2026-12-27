@@ -415,7 +415,7 @@ mod tests {
         // An explicit face wins; a lone wall has no room, so left.
         let mut s = walled();
         s.execute("niche", &json!({"wall": "w0", "offset": 2.0})).expect("niche");
-        s.execute("niche", &json!({"wall": "w0", "offset": 5.0, "face": "right"})).expect("niche");
+        s.execute("niche", &json!({"wall": "w0", "offset": 5.0, "side": "right"})).expect("niche");
         assert_eq!((opening(&s, 0).face, opening(&s, 1).face), (Some(Side::Left), Some(Side::Right)));
     }
 
@@ -426,7 +426,7 @@ mod tests {
         for p in [
             json!({"wall": "w0", "offset": 5.0, "depth": 0.2}),
             json!({"wall": "w0", "offset": 5.0, "depth": 0.0}),
-            json!({"wall": "w0", "offset": 5.0, "face": "up"}),
+            json!({"wall": "w0", "offset": 5.0, "side": "up"}),
             json!({"wall": "w0", "offset": 5.0, "material": ""}),
             json!({"wall": "w0", "offset": 5.0, "width": -1.0}),
             json!({"wall": "w9", "offset": 5.0}),
@@ -453,7 +453,7 @@ mod tests {
     fn door_style_shower_defaults() {
         let mut s = Session::new();
         s.execute("wall", &json!({"points": [[0.0, 0.0], [10.0, 0.0]], "type": "glass"})).expect("wall");
-        s.execute("door", &json!({"wall": "w0", "offset": 3.0, "style": "Shower", "casing": 0.05})).expect("shower");
+        s.execute("door", &json!({"wall": "w0", "offset": 3.0, "style": "Shower", "casingWidth": 0.05})).expect("shower");
         let o = opening(&s, 0);
         assert_eq!((o.style.as_str(), o.width, o.height, o.sill), ("shower", 0.7, 1.9, 0.0));
         assert_eq!((o.frame_width, o.frame_depth, o.casing_width, o.rough_width, o.rough_height), (0.0, 0.0, 0.0, 0.7, 1.9));
@@ -464,7 +464,7 @@ mod tests {
     #[test]
     fn inspect_opening_rows_depth_face_material() {
         let mut s = walled();
-        s.execute("niche", &json!({"wall": "w0", "offset": 2.0, "face": "right", "material": "colour:#c04020"})).expect("niche");
+        s.execute("niche", &json!({"wall": "w0", "offset": 2.0, "side": "right", "material": "colour:#c04020"})).expect("niche");
         s.execute("door", &json!({"wall": "w0", "offset": 6.0})).expect("door");
         let v = s.execute("arch.inspect", &json!({"openings": true})).expect("inspect");
         let rows = v["openings"].as_array().expect("rows");
@@ -519,7 +519,7 @@ mod tests {
     #[test]
     fn niche_accepts_point_projection() {
         let mut s = walled();
-        let r = s.execute("niche", &json!({"wall": "w0", "point": [5.0, 0.0]}));
+        let r = s.execute("niche", &json!({"wall": "w0", "at": [5.0, 0.0]}));
         assert!(r.is_ok(), "point projection should work: {:?}", r.err());
         let one = &r.unwrap()["openings"][0];
         assert!((one["offset"].as_f64().unwrap() - 5.0).abs() < 1e-9);
@@ -528,7 +528,7 @@ mod tests {
     #[test]
     fn niche_point_off_wall_rejected() {
         let mut s = walled();
-        let r = s.execute("niche", &json!({"wall": "w0", "point": [20.0, 5.0]}));
+        let r = s.execute("niche", &json!({"wall": "w0", "at": [20.0, 5.0]}));
         assert!(r.is_err(), "point far off wall should be rejected");
     }
 

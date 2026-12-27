@@ -83,7 +83,7 @@ for t in trays:
 shots = [os.path.join(tmp, f'demo-camera-{k}.png') for k in range(2)]
 plan = os.path.join(tmp, 'demo-plan-level-1.png')
 rr = replay(q + [cmd('build3d', {})] +
-            [cmd('render', {"out": s, "size": [800, 600], "camera": c}) for s, c in zip(shots, CAMS)] +
+            [cmd('render', {"path": s, "size": [800, 600], "camera": c}) for s, c in zip(shots, CAMS)] +
             [cmd('export', {"path": plan, "level": 0})], "ceilings, parts, renders and the plan")
 zs = []
 for k in range(len(q)):

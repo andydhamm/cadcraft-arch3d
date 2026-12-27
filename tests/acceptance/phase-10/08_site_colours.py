@@ -14,11 +14,11 @@ SITE = [[0, 0], [40, 0], [40, 30], [0, 30]]
 CAM = {"kind": "orbit", "target": [20, 15, 0], "azimuth": 0, "elevation": 89, "distance": 60, "fov": 50}
 tmp = tempfile.mkdtemp(); out = os.path.join(tmp, 'site.png')
 rc, rr, so, se = run([cmd('terrain', {"boundary": SITE, "points": [[0, 0, 0], [40, 0, 0], [40, 30, 0], [0, 30, 0]]}),
-                      cmd('terrain.modify', {"path": {"kind": "driveway", "polyline": [[18, 0], [18, 12]], "width": 3}}),
-                      cmd('terrain.modify', {"path": {"kind": "road", "polyline": [[0, 26], [40, 26]], "width": 6}}),
+                      cmd('terrain.modify', {"path": {"kind": "driveway", "points": [[18, 0], [18, 12]], "width": 3}}),
+                      cmd('terrain.modify', {"path": {"kind": "road", "points": [[0, 26], [40, 26]], "width": 6}}),
                       cmd('plant', {"species": "Sugar Maple", "at": [8, 18], "age": 30}),
-                      cmd('render', {"out": out, "size": [400, 300], "camera": CAM,
-                                     "samples": [[32, 10, 0], [18, 5, 0], [30, 26, 0], [8, 18, 0]]})])
+                      cmd('render', {"path": out, "size": [400, 300], "camera": CAM,
+                                     "samplePoints": [[32, 10, 0], [18, 5, 0], [30, 26, 0], [8, 18, 0]]})])
 r = renders(rr)
 if not r:
     fail(f"no render reply: {json.dumps(rr)[-600:]}")

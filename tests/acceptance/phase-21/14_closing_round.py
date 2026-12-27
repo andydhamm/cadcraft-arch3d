@@ -166,7 +166,7 @@ print(f"ok: (1) the wall with a window and a door keeps its solid at elevations 
 RING26 = cmd('wall', {"points": [[0, 0], [26, 0], [26, 16], [0, 16], [0, 0]], "thickness": 0.2, "height": 2.7,
                       "exterior": True})
 WINDOW26 = cmd('window', {"wall": "w2", "offset": 5.0, "width": 1.2, "height": 1.2, "sill": 1.0})
-NICHE26 = cmd('niche', {"wall": "w2", "offset": 0.8, "width": 0.6, "height": 0.9, "sill": 1.0, "depth": 0.1, "face": "left"})
+NICHE26 = cmd('niche', {"wall": "w2", "offset": 0.8, "width": 0.6, "height": 0.9, "sill": 1.0, "depth": 0.1, "side": "left"})
 GRID26 = [(0.5 + 0.5 * i, 0.1 + 0.25 * k) for i in range(51) for k in range(11)]
 by_window = lambda x, z: 20.25 <= x <= 21.75 and 0.85 <= z <= 2.35
 by_niche = lambda x, z: 24.7 <= x <= 25.7 and 0.8 <= z <= 2.1
@@ -212,7 +212,7 @@ print("ok: (2) a wall with a window and a niche (either order) has its whole out
       "niche 0.1 m deep; the single-opening walls too")
 
 # ---- (3) counter outlets on a raised level --------------------------------------------------------------------------
-KITCHEN3 = [cmd('room', {"id": "r0", "type": "kitchen"}),
+KITCHEN3 = [cmd('room.edit', {"id": "r0", "type": "kitchen"}),
             cmd('cabinet', {"kind": "base", "wall": "w0", "offset": 1.0, "widths": [0.6, 0.9, 0.6]}),
             cmd('cabinet', {"kind": "base", "wall": "w1", "offset": 1.5, "width": 0.6}),
             cmd('outlet', {"kind": "gfci", "wall": "w0", "offset": 1.2, "side": "left", "counter": True})]
@@ -254,8 +254,8 @@ print(f"ok: (3) {len(high)} devices, {n_gfci} GFCI over the counters at counter 
 
 # ---- (4) a run of several steps saves the views that one step per run saves ---------------------------------------
 STEPS = [("wall", {"points": [[0, 0], [10, 0], [10, 8], [0, 8], [0, 0]], "thickness": 0.2, "exterior": True}),
-         ("elevation", {"side": "south", "name": "South", "insert": [0, 25], "scale": 50}),
-         ("section", {"from": [3.0, -2.0], "to": [3.0, 10.0], "name": "Cut", "insert": [0, 45]}),
+         ("elevation", {"side": "south", "name": "South", "at": [0, 25], "scale": 50}),
+         ("section", {"from": [3.0, -2.0], "to": [3.0, 10.0], "name": "Cut", "at": [0, 45]}),
          ("door", {"wall": "w0", "offset": 3.0, "width": 0.9}),
          ("window", {"wall": "w0", "offset": 6.0, "width": 1.0, "height": 1.5}),
          ("window", {"wall": "w0", "offset": 8.0, "width": 1.0, "height": 1.5})]

@@ -817,13 +817,13 @@ mod menu_group_tests {
     fn fill_undo_refill_is_a_round_trip() {
         let mut s = room();
         s.execute("cabinet", &json!({"kind": "base", "wall": "w0", "offset": 0.35, "widths": [0.6, 0.6, 0.6]})).unwrap();
-        let r1 = s.execute("cabinet.fill", &json!({"run": "cb1"})).unwrap();
+        let r1 = s.execute("cabinet.fill", &json!({"id": "cb1"})).unwrap();
         assert_eq!(r1["fillers"].as_array().unwrap().len(), 1, "{r1}");
         let n = undo_len(&s);
         s.execute("undo", &json!({})).unwrap();
         let count_after_undo = s.doc().unwrap().arch.cabinets.len();
         assert_eq!(count_after_undo, 3, "undo should restore exactly the original 3 cabinets");
-        let r3 = s.execute("cabinet.fill", &json!({"run": "cb1"})).unwrap();
+        let r3 = s.execute("cabinet.fill", &json!({"id": "cb1"})).unwrap();
         let fillers = r3["fillers"].as_array().unwrap();
         let refilled = s.doc().unwrap().arch.cabinets.len();
         assert_eq!(fillers.len(), 1, "refill should add one filler");
@@ -842,21 +842,21 @@ mod menu_group_tests {
         let before_undo = undo_len(&s);
         for p in [
             json!({}),
-            json!({"run": 0}),
-            json!({"run": null}),
-            json!({"run": []}),
-            json!({"run": {"x": 1}}),
-            json!({"run": "  "}),
-            json!({"run": "\u{00e0}"}),
-            json!({"run": "cb"}),
-            json!({"run": "cb-1"}),
-            json!({"run": "cb 1"}),
-            json!({"run": "cb 99999999999999999999"}),
-            json!({"run": "cb0 extra"}),
-            json!({"run": "CB 0"}),
-            json!({"run": "cb0", "extra": "x", "n": 5}),
+            json!({"id": 0}),
+            json!({"id": null}),
+            json!({"id": []}),
+            json!({"id": {"x": 1}}),
+            json!({"id": "  "}),
+            json!({"id": "\u{00e0}"}),
+            json!({"id": "cb"}),
+            json!({"id": "cb-1"}),
+            json!({"id": "cb 1"}),
+            json!({"id": "cb 99999999999999999999"}),
+            json!({"id": "cb0 extra"}),
+            json!({"id": "CB 0"}),
+            json!({"id": "cb0", "extra": "x", "n": 5}),
         ] {
-            if p == json!({"run": "cb0", "extra": "x", "n": 5}) {
+            if p == json!({"id": "cb0", "extra": "x", "n": 5}) {
                 continue; // valid run with extra fields is tested elsewhere
             }
             assert!(s.execute("cabinet.fill", &p).is_err(), "{p} is refused");
@@ -1104,7 +1104,7 @@ mod tests {
         let mut s = room();
         s.execute("cabinet", &json!({ "kind": "base", "wall": "w0", "offset": 0.35, "widths": [0.6, 0.6] })).unwrap();
         let before = undo_len(&s);
-        let r = s.execute("cabinet.fill", &json!({ "run": "cb1" })).unwrap();
+        let r = s.execute("cabinet.fill", &json!({ "id": "cb1" })).unwrap();
         assert_eq!(r["fillers"], json!(["cb2"]));
         assert_eq!(undo_len(&s), before + 1);
         let gaps = r["gaps"].as_array().unwrap();
@@ -1128,7 +1128,7 @@ mod tests {
         let before = undo_len(&s);
         let count = s.doc().unwrap().arch.cabinets.len();
         let rev = s.doc().unwrap().arch_revision;
-        let r = s.execute("cabinet.fill", &json!({ "run": "cb0" })).unwrap();
+        let r = s.execute("cabinet.fill", &json!({ "id": "cb0" })).unwrap();
         assert_eq!(r["fillers"], json!([]));
         let gaps = r["gaps"].as_array().unwrap();
         assert!(gaps.iter().all(|g| g["filled"] == false));
@@ -1141,7 +1141,7 @@ mod tests {
     #[test]
     fn cabinet_fill_unknown_cabinet_errors() {
         let mut s = room();
-        let r = s.execute("cabinet.fill", &json!({ "run": "cb999" }));
+        let r = s.execute("cabinet.fill", &json!({ "id": "cb999" }));
         assert!(r.is_err(), "unknown cabinet should error");
     }
 
@@ -1155,21 +1155,21 @@ mod tests {
     #[test]
     fn cabinet_fill_non_string_run_param_errors() {
         let mut s = room();
-        let r = s.execute("cabinet.fill", &json!({ "run": 42 }));
+        let r = s.execute("cabinet.fill", &json!({ "id": 42 }));
         assert!(r.is_err(), "non-string run param should error");
     }
 
     #[test]
     fn cabinet_fill_empty_run_string_errors() {
         let mut s = room();
-        let r = s.execute("cabinet.fill", &json!({ "run": "" }));
+        let r = s.execute("cabinet.fill", &json!({ "id": "" }));
         assert!(r.is_err(), "empty run string should error");
     }
 
     #[test]
     fn cabinet_fill_whitespace_run_string_errors() {
         let mut s = room();
-        let r = s.execute("cabinet.fill", &json!({ "run": "   " }));
+        let r = s.execute("cabinet.fill", &json!({ "id": "   " }));
         assert!(r.is_err(), "whitespace-only run string should error");
     }
 
@@ -1177,7 +1177,7 @@ mod tests {
     fn cabinet_fill_three_cabinets_one_filled_gap() {
         let mut s = room();
         s.execute("cabinet", &json!({ "kind": "base", "wall": "w0", "offset": 0.35, "widths": [0.6, 0.6, 0.6] })).unwrap();
-        let r = s.execute("cabinet.fill", &json!({ "run": "cb1" })).unwrap();
+        let r = s.execute("cabinet.fill", &json!({ "id": "cb1" })).unwrap();
         let fillers = r["fillers"].as_array().unwrap();
         assert_eq!(fillers.len(), 1, "start gap should produce one filler");
         let gaps = r["gaps"].as_array().unwrap();
@@ -1189,7 +1189,7 @@ mod tests {
     fn cabinet_fill_middle_cabinet_identifies_run() {
         let mut s = room();
         s.execute("cabinet", &json!({ "kind": "base", "wall": "w0", "offset": 0.35, "widths": [0.6, 0.6, 0.6] })).unwrap();
-        let r = s.execute("cabinet.fill", &json!({ "run": "cb2" })).unwrap();
+        let r = s.execute("cabinet.fill", &json!({ "id": "cb2" })).unwrap();
         let fillers = r["fillers"].as_array().unwrap();
         assert_eq!(fillers.len(), 1, "middle cabinet should identify the same run");
     }
@@ -1198,7 +1198,7 @@ mod tests {
     fn cabinet_fill_uppercase_cb_prefix() {
         let mut s = room();
         s.execute("cabinet", &json!({ "kind": "base", "wall": "w0", "offset": 0.35, "widths": [0.6, 0.6] })).unwrap();
-        let r = s.execute("cabinet.fill", &json!({ "run": "CB1" })).unwrap();
+        let r = s.execute("cabinet.fill", &json!({ "id": "CB1" })).unwrap();
         let fillers = r["fillers"].as_array().unwrap();
         assert_eq!(fillers.len(), 1, "uppercase CB prefix should work");
     }
@@ -1207,11 +1207,11 @@ mod tests {
     fn cabinet_fill_refuses_extra_fields() {
         let mut s = room();
         s.execute("cabinet", &json!({ "kind": "base", "wall": "w0", "offset": 0.35, "widths": [0.6, 0.6] })).unwrap();
-        for (name, p) in [("extra", json!({ "run": "cb1", "extra": "unknown" })), ("count", json!({ "run": "cb1", "count": 5 }))] {
+        for (name, p) in [("extra", json!({ "id": "cb1", "extra": "unknown" })), ("count", json!({ "id": "cb1", "count": 5 }))] {
             let e = s.execute("cabinet.fill", &p).unwrap_err().to_string();
             assert!(e.contains(&format!("`{name}` is not a parameter")), "{e}");
         }
-        let r = s.execute("cabinet.fill", &json!({ "run": "cb1" })).unwrap();
+        let r = s.execute("cabinet.fill", &json!({ "id": "cb1" })).unwrap();
         assert_eq!(r["fillers"], json!(["cb2"]));
     }
 
@@ -1345,13 +1345,13 @@ mod tests {
     fn fill_undo_refill_is_a_round_trip() {
         let mut s = room();
         s.execute("cabinet", &json!({"kind": "base", "wall": "w0", "offset": 0.35, "widths": [0.6, 0.6, 0.6]})).unwrap();
-        let r1 = s.execute("cabinet.fill", &json!({"run": "cb1"})).unwrap();
+        let r1 = s.execute("cabinet.fill", &json!({"id": "cb1"})).unwrap();
         assert_eq!(r1["fillers"].as_array().unwrap().len(), 1, "{r1}");
         let n = undo_len(&s);
         s.execute("undo", &json!({})).unwrap();
         let count_after_undo = s.doc().unwrap().arch.cabinets.len();
         assert_eq!(count_after_undo, 3, "undo should restore exactly the original 3 cabinets");
-        let r3 = s.execute("cabinet.fill", &json!({"run": "cb1"})).unwrap();
+        let r3 = s.execute("cabinet.fill", &json!({"id": "cb1"})).unwrap();
         let fillers = r3["fillers"].as_array().unwrap();
         let refilled = s.doc().unwrap().arch.cabinets.len();
         assert_eq!(fillers.len(), 1, "refill should add one filler");
@@ -1368,21 +1368,21 @@ mod tests {
         let before_undo = undo_len(&s);
         for p in [
             json!({}),
-            json!({"run": 0}),
-            json!({"run": null}),
-            json!({"run": []}),
-            json!({"run": {"x": 1}}),
-            json!({"run": "  "}),
-            json!({"run": "\u{00e0}"}),
-            json!({"run": "cb"}),
-            json!({"run": "cb-1"}),
-            json!({"run": "cb 1"}),
-            json!({"run": "cb 99999999999999999999"}),
-            json!({"run": "cb0 extra"}),
-            json!({"run": "CB 0"}),
-            json!({"run": "cb0", "extra": "x", "n": 5}),
+            json!({"id": 0}),
+            json!({"id": null}),
+            json!({"id": []}),
+            json!({"id": {"x": 1}}),
+            json!({"id": "  "}),
+            json!({"id": "\u{00e0}"}),
+            json!({"id": "cb"}),
+            json!({"id": "cb-1"}),
+            json!({"id": "cb 1"}),
+            json!({"id": "cb 99999999999999999999"}),
+            json!({"id": "cb0 extra"}),
+            json!({"id": "CB 0"}),
+            json!({"id": "cb0", "extra": "x", "n": 5}),
         ] {
-            if p == json!({"run": "cb0", "extra": "x", "n": 5}) {
+            if p == json!({"id": "cb0", "extra": "x", "n": 5}) {
                 continue; // valid run with extra fields is tested elsewhere
             }
             assert!(s.execute("cabinet.fill", &p).is_err(), "{p} is refused");

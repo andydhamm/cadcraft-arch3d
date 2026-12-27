@@ -9,9 +9,9 @@ exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'p19lib.inc')
 
 tmp = tempfile.mkdtemp()
 WANT = 500 / math.pi * (1 / (2.4 ** 2 + 1) + math.atan(1 / 2.4) / 2.4)
-STRIP = cmd('lightfixture', {"type": "LED strip", "path": [[1, 2], [3, 2]], "height": 2.4, "lumensPerMetre": 500, "facing": "down"})
+STRIP = cmd('lightfixture', {"type": "LED strip", "points": [[1, 2], [3, 2]], "height": 2.4, "lumensPerMeter": 500, "facing": "down"})
 OFF = cmd('lightfixture.edit', {"id": "lf0", "on": False})
-rows = run_ok(ROOM + [STRIP, cmd('illuminance', {"point": [2, 2, 0], "method": "path", "bounces": 0, "spp": 1024})],
+rows = run_ok(ROOM + [STRIP, cmd('illuminance', {"at": [2, 2, 0], "method": "path", "bounces": 0, "spp": 1024})],
               "path illuminance of a strip")
 r = lux_of(rows)
 print(f"path illuminance under the strip: {r['lux']:.3f} lx (want {WANT:.2f})")
@@ -51,8 +51,8 @@ if white < 10 or white > w * h // 4:
          f"not the whole view): {white} of {w * h}")
 if white_off != 0:
     fail(f"(c) with the strip off, no pixel from below is near white: {white_off}")
-rows, rs = rendered(ROOM + [cmd('lightfixture', {"type": "LED strip", "path": [[0.5, 0.5], [3.5, 0.5], [3.5, 1.5]],
-                                                 "height": 2.4, "lumensPerMetre": 500}),
+rows, rs = rendered(ROOM + [cmd('lightfixture', {"type": "LED strip", "points": [[0.5, 0.5], [3.5, 0.5], [3.5, 1.5]],
+                                                 "height": 2.4, "lumensPerMeter": 500}),
                             render_cmd(o('l.png'), CAM, (60, 45), sun=False)], "an L-shaped strip")
 if rs[-1].get('drawnLights') != 1:
     fail(f"(b) an L-shaped 4 m strip is still one light against the budget: drawnLights {rs[-1].get('drawnLights')}")

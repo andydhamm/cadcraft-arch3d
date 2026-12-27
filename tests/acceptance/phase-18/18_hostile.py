@@ -9,22 +9,22 @@ exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'p18lib.inc')
 
 SETUP = KITCHEN + [cmd('cabinet', {"kind": "base", "wall": "w0", "offset": 1.0, "widths": [0.6, 0.6, 0.6]}),       # cb0..cb2
                    cmd('cabinet', {"kind": "wall", "wall": "w0", "offset": 1.0, "width": 0.6}),                     # cb3
-                   cmd('countertop.detach', {"run": "cb0"}),                                                        # ct0
+                   cmd('countertop.detach', {"cabinet": "cb0"}),                                                        # ct0
                    cmd('cabinet', {"kind": "tall", "wall": "w2", "offset": 2.0, "width": 0.762}),                   # cb4
                    cmd('cabinet.face', {"id": "cb4", "rows": [{"kind": "door"}, {"kind": "door"}]}),
                    cmd('cabinet.face', {"id": "cb4", "row": 0, "appliance": "appliance:wall-oven"}),
                    cmd('cabinet.face', {"id": "cb4", "row": 1, "appliance": "appliance:microwave-drawer"}),
-                   cmd('room.moldings', {"room": "r0", "moldings": [{"kind": "base"}]}),
+                   cmd('room.moldings', {"id": "r0", "moldings": [{"kind": "base"}]}),
                    cmd('moldingline', {"points": [[3, 3], [5, 3]], "elevation": 1.0}),
-                   cmd('backsplash', {"run": "ct0"})]
+                   cmd('backsplash', {"counter": "ct0"})]
 KEYS = ('walls', 'rooms', 'openings', 'cabinets', 'countertops', 'backsplashes', 'moldings', 'moldingLines', 'surfaces')
-H = [('room.moldings', {"room": "r9", "moldings": []}),
-     ('room.moldings', {"room": "r0", "moldings": [{"kind": "skirting"}]}),
-     ('room.moldings', {"room": "r0", "moldings": [{"kind": "base", "offset": -1}]}),
-     ('room.moldings', {"room": "r0", "moldings": [{"kind": "base", "size": [0, 0.09]}]}),
-     ('room.moldings', {"room": "r0", "moldings": [{"kind": "base", "profile": "own:pull-bar-128"}]}),
-     ('room.moldings', {"room": "r0", "moldings": [{"kind": "base"}] * 9}),
-     ('room.moldings', {"room": "r0", "moldings": "none"}),
+H = [('room.moldings', {"id": "r9", "moldings": []}),
+     ('room.moldings', {"id": "r0", "moldings": [{"kind": "skirting"}]}),
+     ('room.moldings', {"id": "r0", "moldings": [{"kind": "base", "offset": -1}]}),
+     ('room.moldings', {"id": "r0", "moldings": [{"kind": "base", "size": [0, 0.09]}]}),
+     ('room.moldings', {"id": "r0", "moldings": [{"kind": "base", "profile": "own:pull-bar-128"}]}),
+     ('room.moldings', {"id": "r0", "moldings": [{"kind": "base"}] * 9}),
+     ('room.moldings', {"id": "r0", "moldings": "none"}),
      ('moldingline', {"points": [[0, 0]], "elevation": 1}),
      ('moldingline', {"points": [[0, 0], [1, 0]], "elevation": "1"}),
      ('moldingline', {"points": [[0, 0], [1e308, 0]], "elevation": 1}),
@@ -33,14 +33,14 @@ H = [('room.moldings', {"room": "r9", "moldings": []}),
      ('moldingline.edit', {"id": "ml9", "elevation": 1}),
      ('moldingline.edit', {"id": "ml0", "points": [[0, 0]]}),
      ('moldingline.delete', {"id": "w0"}),
-     ('countertop.detach', {"run": "cb99"}),
-     ('countertop.detach', {"run": "w0"}),
-     ('countertop.detach', {"run": "cb3"}),                                                    # a wall cabinet
-     ('countertop.detach', {"run": "cb1"}),                                                    # already claimed
-     ('countertop', {"polygon": [[0, 0], [1, 0]], "elevation": 0.9, "thickness": 0.03}),
-     ('countertop', {"polygon": [[0, 0], [1, 1], [1, 0], [0, 1]], "elevation": 0.9, "thickness": 0.03}),   # a bow-tie
-     ('countertop', {"polygon": [[0, 0], [1, 0], [1, 1], [0, 1]], "elevation": 0.9, "thickness": 0}),
-     ('countertop', {"polygon": [[0, 0], [1, 0], [1, 1], [0, 1]], "elevation": 99, "thickness": 0.03}),
+     ('countertop.detach', {"cabinet": "cb99"}),
+     ('countertop.detach', {"cabinet": "w0"}),
+     ('countertop.detach', {"cabinet": "cb3"}),                                                    # a wall cabinet
+     ('countertop.detach', {"cabinet": "cb1"}),                                                    # already claimed
+     ('countertop', {"polygon": [[0, 0], [1, 0]], "top": 0.9, "thickness": 0.03}),
+     ('countertop', {"polygon": [[0, 0], [1, 1], [1, 0], [0, 1]], "top": 0.9, "thickness": 0.03}),   # a bow-tie
+     ('countertop', {"polygon": [[0, 0], [1, 0], [1, 1], [0, 1]], "top": 0.9, "thickness": 0}),
+     ('countertop', {"polygon": [[0, 0], [1, 0], [1, 1], [0, 1]], "top": 99, "thickness": 0.03}),
      ('countertop.edit', {"id": "ct0", "edge": 99, "move": 0.1}),
      ('countertop.edit', {"id": "ct0", "edge": 0, "move": -50}),
      ('countertop.edit', {"id": "ct0", "edge": 0, "sagitta": 1e9}),
@@ -51,9 +51,9 @@ H = [('room.moldings', {"room": "r9", "moldings": []}),
      ('countertop.edit', {"id": "ct9", "top": 1.0}),
      ('countertop.delete', {"id": "cb0"}),
      ('backsplash', {}),
-     ('backsplash', {"run": "cb0", "wall": "w0"}),
-     ('backsplash', {"run": "cb0", "height": -0.1}),
-     ('backsplash', {"run": "cb3"}),
+     ('backsplash', {"counter": "cb0", "wall": "w0"}),
+     ('backsplash', {"counter": "cb0", "height": -0.1}),
+     ('backsplash', {"counter": "cb3"}),
      ('backsplash', {"wall": "w9"}),
      ('backsplash.edit', {"id": "bs9", "height": 0.5}),
      ('backsplash.edit', {"id": "bs0", "top": "sky"}),
@@ -67,8 +67,8 @@ H = [('room.moldings', {"room": "r9", "moldings": []}),
      ('cabinet.face', {"id": "cb4", "row": 2, "appliance": "appliance:warming-drawer"}),      # a third appliance
      ('cabinet.face', {"id": "cb0", "row": 0, "appliance": "sofa-chaise"}),
      ('cabinet.face', {"id": "cb9", "reset": True}),
-     ('cabinet.fill', {"run": "w0"}),
-     ('cabinet.fill', {"run": "cb99"}),
+     ('cabinet.fill', {"id": "w0"}),
+     ('cabinet.fill', {"id": "cb99"}),
      ('cabinet', {"kind": "base", "wall": "w0", "offset": 3.0, "construction": "plywood"}),
      ('cabinet', {"kind": "base", "wall": "w0", "offset": 3.0, "mount": "flush"}),
      ('cabinet', {"kind": "base", "wall": "w0", "offset": 3.0, "corner": "round"}),
@@ -86,7 +86,7 @@ H = [('room.moldings', {"room": "r9", "moldings": []}),
      ('niche', {"wall": "w0", "offset": 1, "width": 0.6, "height": 0.9, "sill": 1, "depth": 0.195}),   # 0.2 < 0.195 + 0.012
      ('niche', {"wall": "w0", "offset": 1, "depth": -0.1}),
      ('niche', {"wall": "w0", "offset": 1, "depth": 0.1, "sill": 0}),
-     ('niche', {"wall": "w0", "offset": 1, "depth": 0.1, "face": "top"}),
+     ('niche', {"wall": "w0", "offset": 1, "depth": 0.1, "side": "top"}),
      ('niche', {"wall": "w9", "offset": 1}),
      ('door', {"wall": "w0", "offset": 1, "style": "shower"}),                                 # not a glass wall
      ('library.add', {"objects": ["w0"], "name": "x", "kind": "molding"}),

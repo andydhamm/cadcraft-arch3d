@@ -94,7 +94,7 @@ mod tests {
             ("switch", "level", json!({"wall": "w0", "offset": 2, "kind": "dimmer", "side": "left"})),
             ("backsplash", "level", json!({"wall": "w0"})),
             ("dimauto", "level", json!({})),
-            ("build3d", "level", json!({"ceiling": [[2, 2]]})),
+            ("build3d", "level", json!({"ceilingHeight": [[2, 2]]})),
             ("planview", "level", json!({"name": "P"})),
             ("schedule", "level", json!({"kind": "door"})),
             ("camera", "level", json!({"save": "O", "kind": "overview"})),

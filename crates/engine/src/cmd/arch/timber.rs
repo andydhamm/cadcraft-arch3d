@@ -221,7 +221,7 @@ mod tests {
         for x in [0.0, 3.0] {
             s.execute("post", &json!({ "at": [x, 0.0], "style": "craftsman" })).unwrap();
         }
-        s.execute("beam", &json!({ "from": [0.0, 0.0], "to": [3.0, 0.0], "arch": "tudor", "archRise": 0.5, "keystone": 0.15 })).unwrap();
+        s.execute("beam", &json!({ "from": [0.0, 0.0], "to": [3.0, 0.0], "arch": "tudor", "archRise": 0.5, "keystoneWidth": 0.15 })).unwrap();
         s
     }
 
@@ -252,7 +252,7 @@ mod tests {
         for (cmd, p) in [
             ("post", json!({ "at": [1, 1], "style": "gothic" })),
             ("post", json!({ "at": [1, 1], "style": "craftsman", "pierHeight": 3 })),
-            ("post", json!({ "at": [1, 1], "pair": 0.05 })),
+            ("post", json!({ "at": [1, 1], "pairSpacing": 0.05 })),
             ("post.edit", json!({ "id": "pt0", "topSize": -1 })),
             ("beam.edit", json!({ "id": "bm0", "archRise": 1.4 })),
             ("beam.edit", json!({ "id": "bm0", "brace": "curved" })),

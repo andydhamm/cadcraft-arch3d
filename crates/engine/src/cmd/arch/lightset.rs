@@ -295,7 +295,7 @@ mod tests {
     #[test]
     fn unknown_light_sets_are_refused() {
         let mut s = session_with_light();
-        let err = s.execute("camera", &json!({ "save": "front", "azimuth": 0.0, "lightSet": "missing" })).unwrap_err();
+        let err = s.execute("camera", &json!({ "name": "front", "azimuth": 0.0, "lightSet": "missing" })).unwrap_err();
         assert!(err.to_string().contains("unknown light set"));
         let err = s.execute("lightset", &json!({ "name": "bad", "lights": { "lf9": { "on": true } } })).unwrap_err();
         assert!(err.to_string().contains("unknown light"));
@@ -343,7 +343,7 @@ mod tests {
         s.execute("u", &json!({})).unwrap();
         assert_eq!(s.doc().unwrap().arch.light_sets.len(), 0);
         s.execute("lightset", &json!({ "name": "y", "lights": {} })).unwrap();
-        s.execute("lightset", &json!({ "delete": "y" })).unwrap();
+        s.execute("lightset.delete", &json!({ "name": "y" })).unwrap();
         assert_eq!(s.doc().unwrap().arch.light_sets.len(), 0);
         s.execute("u", &json!({})).unwrap();
         assert_eq!(s.doc().unwrap().arch.light_sets.len(), 1);
@@ -355,7 +355,7 @@ mod tests {
         s.execute("lightset", &json!({ "name": "first", "lights": {} })).unwrap();
         s.execute("lightset", &json!({ "name": "second", "lights": {} })).unwrap();
         s.execute("lightset", &json!({ "name": "third", "lights": {} })).unwrap();
-        let r = s.execute("lightset", &json!({ "list": true })).unwrap();
+        let r = s.execute("lightset.list", &json!({})).unwrap();
         let names: Vec<String> = r["lightSets"].as_array().unwrap().iter().map(|s| s["name"].as_str().unwrap().to_string()).collect();
         assert_eq!(names, vec!["first", "second", "third"]);
     }
@@ -366,7 +366,7 @@ mod tests {
         s.execute("lightset", &json!({ "name": "a", "lights": {} })).unwrap();
         s.execute("lightset", &json!({ "name": "b", "lights": {} })).unwrap();
         s.execute("lightset", &json!({ "name": "a", "lights": { "lf0": { "on": false } } })).unwrap();
-        let r = s.execute("lightset", &json!({ "list": true })).unwrap();
+        let r = s.execute("lightset.list", &json!({})).unwrap();
         let names: Vec<String> = r["lightSets"].as_array().unwrap().iter().map(|s| s["name"].as_str().unwrap().to_string()).collect();
         assert_eq!(names, vec!["a", "b"]);
     }

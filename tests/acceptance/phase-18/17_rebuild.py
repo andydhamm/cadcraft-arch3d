@@ -24,15 +24,15 @@ BASES = cmd('cabinet', {"kind": "base", "wall": "w0", "offset": 1.0, "widths": [
 WALLC = cmd('cabinet', {"kind": "wall", "wall": "w0", "offset": 1.0, "width": 0.6, "crown": "molding:crown"})   # cb3
 TALL = cmd('cabinet', {"kind": "tall", "wall": "w2", "offset": 2.0, "width": 0.762})                   # cb4
 FACE = cmd('cabinet.face', {"id": "cb4", "rows": [{"kind": "door"}, {"kind": "drawer"}]})
-DETACH = cmd('countertop.detach', {"run": "cb0"})                                                      # ct0
+DETACH = cmd('countertop.detach', {"cabinet": "cb0"})                                                      # ct0
 insp = inspected(run_ok(KITCHEN + [BASES, WALLC, DETACH, INSPECT18], "the detached run"))
 CT = countertops_of(insp, False)[0]['id'] if countertops_of(insp, False) else fail("a custom countertop")
 row = ct_row(insp, CT)
 I, _ = edge_index(row, lambda mx, my: abs(my - 0.625) < 1e-6, "the front edge")
 J, _ = edge_index(row, lambda mx, my: abs(mx - 2.4) < 1e-6, "the end edge")
 SETUP = KITCHEN + [BASES, WALLC, TALL, FACE, DETACH, cmd('countertop.edit', {"id": CT, "edge": I, "move": 0.3}),
-                   cmd('backsplash', {"run": CT}),
-                   cmd('room.moldings', {"room": "r0", "moldings": [{"kind": "base"}, {"kind": "crown"}]}),
+                   cmd('backsplash', {"counter": CT}),
+                   cmd('room.moldings', {"id": "r0", "moldings": [{"kind": "base"}, {"kind": "crown"}]}),
                    cmd('moldingline', {"points": [[3, 3], [5, 3]], "elevation": 1.0}),
                    cmd('wall', {"points": [[4, 1], [5.5, 1]], "type": "glass"}),                       # w4
                    cmd('wall.split', {"id": "w4", "height": 1.07, "lower": "interior"}),
@@ -46,14 +46,14 @@ EDITS = [(cmd('moldingline.edit', {"id": ML, "elevation": 1.2}), 1, "the molding
          (cmd('countertop.edit', {"id": CT, "edge": I, "sagitta": 0.1}), 2, "the countertop and its backsplash"),
          (cmd('countertop.edit', {"id": CT, "edge": J, "waterfall": True}), 2, "the countertop and its backsplash"),
          (cmd('backsplash.edit', {"id": B0, "height": 0.6}), 1, "the backsplash"),
-         (cmd('room.moldings', {"room": "r0", "moldings": [{"kind": "base"}, {"kind": "crown", "offset": 0.05}]}), 1, "the room"),
+         (cmd('room.moldings', {"id": "r0", "moldings": [{"kind": "base"}, {"kind": "crown", "offset": 0.05}]}), 1, "the room"),
          (cmd('cabinet.edit', {"id": "cb3", "crownSize": [0.08, 0.08]}), 1, "the wall cabinet"),
          (cmd('cabinet.edit', {"id": "cb1", "backsplash": False}), 2, "cb1 and the backsplash"),
          (cmd('cabinet.edit', {"id": "cb3", "crown": None}), 2, "the wall and tall cabinets of the level"),
          (cmd('cabinet.face', {"id": "cb4", "row": 1, "split": "down", "count": 2}), 1, "the tall cabinet"),
          (cmd('wall.split', {"id": "w4", "height": 1.2}), 1, "the pony wall"),
-         (cmd('arch.opening.move', {"opening": O, "offset": 2.5}), 3, "the niche, its wall and the room"),
-         (cmd('room', {"id": "r0", "type": "kitchen"}), 1, "the room (its floor finish)")]
+         (cmd('arch.opening.move', {"id": O, "offset": 2.5}), 3, "the niche, its wall and the room"),
+         (cmd('room.edit', {"id": "r0", "type": "kitchen"}), 1, "the room (its floor finish)")]
 steps = SETUP + [cmd('build3d', {"incremental": True})]
 for edit, _, _ in EDITS:
     steps += [edit, cmd('build3d', {"incremental": True, "digest": True}), cmd('build3d', {"digest": True})]

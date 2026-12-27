@@ -638,27 +638,27 @@ mod tests {
     #[test]
     fn a_number_changes_one_board_and_what_does_not_fit_changes_nothing() {
         let mut s = house();
-        s.execute("wall.trim", &json!({ "walls": ["w0"], "style": "simple" })).unwrap();
-        s.execute("wall.trim", &json!({ "id": "w0", "frieze": 0.3, "baseHeight": 0.6, "baseMaterial": "brick" })).unwrap();
+        s.execute("wall.trim", &json!({ "ids": ["w0"], "style": "simple" })).unwrap();
+        s.execute("wall.trim", &json!({ "id": "w0", "friezeHeight": 0.3, "baseHeight": 0.6, "baseMaterial": "brick" })).unwrap();
         let t = arch(&s).walls[0].trim.clone().unwrap();
         assert_eq!((t.corner, t.frieze, t.base.map(|b| b.height)), (0.1, 0.3, Some(0.6)));
         s.execute("undo", &json!({})).unwrap();
         assert!(arch(&s).walls[0].trim.as_ref().unwrap().base.is_none(), "one undo step");
-        s.execute("room.wainscot", &json!({ "rooms": ["r0"] })).unwrap();
+        s.execute("room.wainscot", &json!({ "ids": ["r0"] })).unwrap();
         let before = arch(&s);
         for (cmd, p) in [
-            ("wall.trim", json!({ "walls": ["w9"], "style": "simple" })),
-            ("wall.trim", json!({ "walls": ["w0"], "style": "gothic" })),
-            ("wall.trim", json!({ "walls": ["w0"], "frieze": 2.0, "baseHeight": 1.0 })),
-            ("wall.trim", json!({ "walls": ["w0"], "belt": 0.1, "beltAt": 9.0 })),
-            ("wall.trim", json!({ "walls": ["w0"], "corner": -1 })),
-            ("opening.trim", json!({ "openings": ["o0"], "head": 0.01 })),
-            ("opening.trim", json!({ "openings": ["o0"], "keystone": 0.1 })),
-            ("opening.trim", json!({ "openings": ["o0"], "sides": "up" })),
-            ("room.wainscot", json!({ "rooms": ["r0"], "height": 0.1 })),
-            ("room.wainscot", json!({ "rooms": ["r7"], "style": "flat" })),
-            ("room.beams", json!({ "rooms": ["r0"], "spacing": 0.1 })),
-            ("room.beams", json!({ "rooms": ["r0"], "depth": 5 })),
+            ("wall.trim", json!({ "ids": ["w9"], "style": "simple" })),
+            ("wall.trim", json!({ "ids": ["w0"], "style": "gothic" })),
+            ("wall.trim", json!({ "ids": ["w0"], "friezeHeight": 2.0, "baseHeight": 1.0 })),
+            ("wall.trim", json!({ "ids": ["w0"], "beltHeight": 0.1, "beltAt": 9.0 })),
+            ("wall.trim", json!({ "ids": ["w0"], "cornerWidth": -1 })),
+            ("opening.trim", json!({ "ids": ["o0"], "headBoardHeight": 0.01 })),
+            ("opening.trim", json!({ "ids": ["o0"], "keystoneWidth": 0.1 })),
+            ("opening.trim", json!({ "ids": ["o0"], "sides": "up" })),
+            ("room.wainscot", json!({ "ids": ["r0"], "height": 0.1 })),
+            ("room.wainscot", json!({ "ids": ["r7"], "style": "flat" })),
+            ("room.beams", json!({ "ids": ["r0"], "spacing": 0.1 })),
+            ("room.beams", json!({ "ids": ["r0"], "depth": 5 })),
         ] {
             assert!(s.execute(cmd, &p).is_err(), "{cmd} {p}");
             assert_eq!(arch(&s), before, "{cmd} {p}");
@@ -710,8 +710,8 @@ mod tests {
     fn a_vaulted_room_is_refused_by_name_and_passed_over_among_all() {
         let mut s = house();
         s.execute("roofauto", &json!({ "style": "gable" })).unwrap();
-        s.execute("room", &json!({ "id": "r0", "flatCeiling": false })).unwrap();
-        assert!(s.execute("room.beams", &json!({ "rooms": ["r0"], "style": "beams" })).is_err());
+        s.execute("room.edit", &json!({ "id": "r0", "flatCeiling": false })).unwrap();
+        assert!(s.execute("room.beams", &json!({ "ids": ["r0"], "style": "beams" })).is_err());
         let r = s.execute("room.beams", &json!({ "style": "beams" })).unwrap();
         assert_eq!(r["rooms"], json!(["r1"]));
     }
@@ -739,10 +739,10 @@ mod tests {
     fn a_cased_opening_takes_an_arched_top() {
         let mut s = house();
         for (offset, top) in [(1.0, "round"), (3.0, "ellipse"), (5.0, "tudor")] {
-            s.execute("casedopening", &json!({ "wall": "w4", "offset": offset, "width": 1.2, "top": top, "topRise": 0.4 })).unwrap();
+            s.execute("casedopening", &json!({ "wall": "w4", "offset": offset, "width": 1.2, "topShape": top, "topRise": 0.4 })).unwrap();
         }
         assert!(s.execute("door", &json!({ "wall": "w2", "offset": 3.0, "top": "tudor" })).is_err(), "a door with a leaf does not");
-        s.execute("opening.trim", &json!({ "openings": ["o3"], "keystone": 0.12 })).unwrap();
+        s.execute("opening.trim", &json!({ "ids": ["o3"], "keystoneWidth": 0.12 })).unwrap();
         assert_eq!(arch(&s).openings[3].top, OpeningTop::Ellipse);
     }
 

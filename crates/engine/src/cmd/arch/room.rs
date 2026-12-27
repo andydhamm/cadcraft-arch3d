@@ -661,7 +661,7 @@ mod tests {
     fn room_command_creates_a_room() {
         let mut s = new_session();
         let before = s.doc().unwrap().arch.rooms.len();
-        let p = json!({ "points": square_points() });
+        let p = json!({ "polygon": square_points() });
         let r = s.execute("room", &p).unwrap();
         let d = s.doc().unwrap();
         assert_eq!(d.arch.rooms.len(), before + 1);
@@ -718,7 +718,7 @@ mod tests {
         s.execute(
             "room",
             &json!({
-                "points": [[1.5, 1.5], [2.5, 1.5], [2.5, 4.8], [1.5, 4.8], [1.5, 1.5]],
+                "polygon": [[1.5, 1.5], [2.5, 1.5], [2.5, 4.8], [1.5, 4.8], [1.5, 1.5]],
                 "type": "openBelow",
                 "level": "Level 2",
             }),
@@ -740,7 +740,7 @@ mod tests {
         s.execute(
             "room",
             &json!({
-                "points": [[1.5, 1.5], [2.5, 1.5], [2.5, 2.5], [1.5, 2.5], [1.5, 1.5]],
+                "polygon": [[1.5, 1.5], [2.5, 1.5], [2.5, 2.5], [1.5, 2.5], [1.5, 1.5]],
                 "type": "openBelow",
             }),
         )
@@ -771,7 +771,7 @@ mod tests {
         s.execute(
             "room",
             &json!({
-                "points": [[1.5, 1.5], [2.5, 1.5], [2.5, 2.5], [1.5, 2.5], [1.5, 1.5]],
+                "polygon": [[1.5, 1.5], [2.5, 1.5], [2.5, 2.5], [1.5, 2.5], [1.5, 1.5]],
                 "type": "openBelow",
                 "level": "Level 2",
             }),
@@ -780,7 +780,7 @@ mod tests {
         s.execute(
             "room",
             &json!({
-                "points": [[6.0, 5.0], [7.0, 5.0], [7.0, 6.0], [6.0, 6.0], [6.0, 5.0]],
+                "polygon": [[6.0, 5.0], [7.0, 5.0], [7.0, 6.0], [6.0, 6.0], [6.0, 5.0]],
                 "type": "openBelow",
                 "level": "Level 2",
             }),
@@ -811,7 +811,7 @@ mod tests {
         s.execute(
             "room",
             &json!({
-                "points": [[1.5, 1.5], [2.5, 1.5], [2.5, 2.5], [1.5, 2.5], [1.5, 1.5]],
+                "polygon": [[1.5, 1.5], [2.5, 1.5], [2.5, 2.5], [1.5, 2.5], [1.5, 1.5]],
                 "type": "openBelow",
                 "level": "Level 2",
             }),
@@ -838,7 +838,7 @@ mod tests {
             assert_eq!(parse_room_type(input), Some(want));
             assert_eq!(room_type_key(want), input);
             let mut s = new_session();
-            let r = s.execute("room", &json!({ "points": square_points(), "type": input })).unwrap();
+            let r = s.execute("room", &json!({ "polygon": square_points(), "type": input })).unwrap();
             assert_eq!(r["type"].as_str().unwrap(), input);
             assert_eq!(s.doc().unwrap().arch.rooms[0].room_type, want);
         }
@@ -846,12 +846,12 @@ mod tests {
         assert_eq!(parse_room_type("DINING"), Some(RoomType::Dining));
         assert_eq!(parse_room_type(" dining "), Some(RoomType::Dining));
         let mut s = new_session();
-        let r = s.execute("room", &json!({ "points": square_points(), "type": " dining " })).unwrap();
+        let r = s.execute("room", &json!({ "polygon": square_points(), "type": " dining " })).unwrap();
         assert_eq!(r["type"].as_str().unwrap(), "dining");
         assert_eq!(s.doc().unwrap().arch.rooms[0].room_type, RoomType::Dining);
         // "attic" is refused.
         let mut s = new_session();
-        let r = s.execute("room", &json!({ "points": square_points(), "type": "attic" }));
+        let r = s.execute("room", &json!({ "polygon": square_points(), "type": "attic" }));
         assert!(matches!(r, Err(EngineError::BadParams { cmd: _, msg: _ })));
         assert_eq!(s.doc().unwrap().arch.rooms.len(), 0);
     }
@@ -860,7 +860,7 @@ mod tests {
     fn room_rejects_an_unknown_type() {
         let mut s = new_session();
         let p = json!({
-            "points": square_points(),
+            "polygon": square_points(),
             "type": "bogus",
         });
         let r = s.execute("room", &p);
@@ -872,13 +872,13 @@ mod tests {
     fn room_rejects_an_unclosed_polygon() {
         // A self-intersecting "polygon" is not a valid closed region.
         let mut s = new_session();
-        let p = json!({ "points": [[0.0, 0.0], [2.0, 2.0], [2.0, 0.0], [0.0, 2.0]] });
+        let p = json!({ "polygon": [[0.0, 0.0], [2.0, 2.0], [2.0, 0.0], [0.0, 2.0]] });
         let r = s.execute("room", &p);
         assert!(matches!(r, Err(EngineError::BadParams { cmd: _, msg: _ })));
         assert_eq!(s.doc().unwrap().arch.rooms.len(), 0);
 
         // And a 2-point "polygon" (after implicit closure) is also rejected.
-        let p = json!({ "points": [[0.0, 0.0], [3.0, 0.0]] });
+        let p = json!({ "polygon": [[0.0, 0.0], [3.0, 0.0]] });
         assert!(s.execute("room", &p).is_err());
         assert_eq!(s.doc().unwrap().arch.rooms.len(), 0);
     }
@@ -887,7 +887,7 @@ mod tests {
     fn room_command_is_undoable() {
         let mut s = new_session();
         let before = s.doc().unwrap().arch.rooms.len();
-        let p = json!({ "points": square_points() });
+        let p = json!({ "polygon": square_points() });
         let _ = s.execute("room", &p).unwrap();
         assert_eq!(s.doc().unwrap().arch.rooms.len(), before + 1);
         assert_eq!(s.undo().unwrap(), Some("Room".to_string()));
@@ -920,9 +920,9 @@ mod tests {
     #[test]
     fn room_edit_changes_the_type() {
         let mut s = new_session();
-        let _ = s.execute("room", &json!({ "points": square_points(), "name": "Old" })).unwrap();
+        let _ = s.execute("room", &json!({ "polygon": square_points(), "name": "Old" })).unwrap();
         assert_eq!(s.doc().unwrap().arch.rooms[0].room_type, RoomType::Other);
-        let r = s.execute("room", &json!({ "id": "r0", "type": "kitchen" })).unwrap();
+        let r = s.execute("room.edit", &json!({ "id": "r0", "type": "kitchen" })).unwrap();
         assert_eq!(s.doc().unwrap().arch.rooms[0].room_type, RoomType::Kitchen);
         assert_eq!(s.doc().unwrap().arch.rooms[0].name, "Old");
         assert_eq!(r["id"].as_str().unwrap(), "r0");
@@ -934,18 +934,18 @@ mod tests {
     #[test]
     fn type_change_clears_the_floor_finish() {
         let mut s = new_session();
-        let _ = s.execute("room", &json!({ "points": square_points() })).unwrap();
+        let _ = s.execute("room", &json!({ "polygon": square_points() })).unwrap();
         s.doc_mut().unwrap().arch.rooms[0].floor_finish = Some(cadcraft_doc::arch::Finish::Wood);
-        s.execute("room", &json!({ "id": "r0", "type": "bath" })).unwrap();
+        s.execute("room.edit", &json!({ "id": "r0", "type": "bath" })).unwrap();
         assert_eq!(s.doc().unwrap().arch.rooms[0].floor_finish, None);
     }
 
     #[test]
     fn same_type_keeps_it() {
         let mut s = new_session();
-        let _ = s.execute("room", &json!({ "points": square_points() })).unwrap();
+        let _ = s.execute("room", &json!({ "polygon": square_points() })).unwrap();
         s.doc_mut().unwrap().arch.rooms[0].floor_finish = Some(cadcraft_doc::arch::Finish::Tile);
-        s.execute("room", &json!({ "id": "r0", "type": "other" })).unwrap();
+        s.execute("room.edit", &json!({ "id": "r0", "type": "other" })).unwrap();
         assert_eq!(s.doc().unwrap().arch.rooms[0].floor_finish, Some(cadcraft_doc::arch::Finish::Tile));
     }
 
@@ -953,12 +953,12 @@ mod tests {
     #[test]
     fn room_edit_rejects_unknown_id() {
         let mut s = new_session();
-        let _ = s.execute("room", &json!({ "points": square_points() })).unwrap();
-        let r = s.execute("room", &json!({ "id": "r999", "type": "kitchen" }));
+        let _ = s.execute("room", &json!({ "polygon": square_points() })).unwrap();
+        let r = s.execute("room.edit", &json!({ "id": "r999", "type": "kitchen" }));
         assert!(matches!(r, Err(EngineError::BadParams { cmd: _, msg: _ })));
         // Malformed / unparseable ids are also refused.
         for id in [json!("r"), json!("r-1"), json!("1e3"), json!(7.5), json!(-3), json!(true), json!(null)] {
-            let r = s.execute("room", &json!({ "id": id, "type": "kitchen" }));
+            let r = s.execute("room.edit", &json!({ "id": id, "type": "kitchen" }));
             assert!(matches!(r, Err(EngineError::BadParams { cmd: _, msg: _ })));
         }
         assert_eq!(s.doc().unwrap().arch.rooms.len(), 1);
@@ -970,8 +970,8 @@ mod tests {
     #[test]
     fn room_edit_rejects_unknown_type() {
         let mut s = new_session();
-        let _ = s.execute("room", &json!({ "points": square_points() })).unwrap();
-        let r = s.execute("room", &json!({ "id": "r0", "type": "not-a-type" }));
+        let _ = s.execute("room", &json!({ "polygon": square_points() })).unwrap();
+        let r = s.execute("room.edit", &json!({ "id": "r0", "type": "not-a-type" }));
         assert!(matches!(r, Err(EngineError::BadParams { cmd: _, msg: _ })));
         assert_eq!(s.doc().unwrap().arch.rooms[0].room_type, RoomType::Other);
     }
@@ -981,14 +981,14 @@ mod tests {
     #[test]
     fn room_edit_rejects_a_bad_ceiling() {
         let mut s = new_session();
-        let _ = s.execute("room", &json!({ "points": square_points() })).unwrap();
+        let _ = s.execute("room", &json!({ "polygon": square_points() })).unwrap();
         for c in [json!(0.0), json!(-0.5), json!("tall"), json!(true)] {
-            let r = s.execute("room", &json!({ "id": "r0", "ceiling": c }));
+            let r = s.execute("room.edit", &json!({ "id": "r0", "ceilingHeight": c }));
             assert!(matches!(r, Err(EngineError::BadParams { cmd: _, msg: _ })));
             assert_eq!(s.doc().unwrap().arch.rooms[0].ceiling_height, None);
         }
         // A valid edit still works after the rejections.
-        let r = s.execute("room", &json!({ "id": "r0", "ceiling": 3.0 })).unwrap();
+        let r = s.execute("room.edit", &json!({ "id": "r0", "ceilingHeight": 3.0 })).unwrap();
         assert_eq!(r["interiorArea"].as_f64().unwrap(), 9.0);
         assert_eq!(s.doc().unwrap().arch.rooms[0].ceiling_height, Some(3.0));
         assert_eq!(s.doc().unwrap().arch.rooms[0].floor_height, None);
@@ -999,8 +999,8 @@ mod tests {
     #[test]
     fn room_edit_is_one_undo_step() {
         let mut s = new_session();
-        let _ = s.execute("room", &json!({ "points": square_points() })).unwrap();
-        let _ = s.execute("room", &json!({ "id": "r0", "name": "Kitchen", "type": "kitchen", "ceiling": 3.0 })).unwrap();
+        let _ = s.execute("room", &json!({ "polygon": square_points() })).unwrap();
+        let _ = s.execute("room.edit", &json!({ "id": "r0", "name": "Kitchen", "type": "kitchen", "ceilingHeight": 3.0 })).unwrap();
         assert_eq!(s.doc().unwrap().arch.rooms[0].name, "Kitchen");
         // One undo brings us back to the created (pre-edit) state.
         assert_eq!(s.undo().unwrap(), Some("Room".to_string()));
@@ -1047,7 +1047,7 @@ mod tests {
     #[test]
     fn room_standard_area_falls_back_without_walls() {
         let mut s = new_session();
-        let r = s.execute("room", &json!({ "points": square_points() })).unwrap();
+        let r = s.execute("room", &json!({ "polygon": square_points() })).unwrap();
         let interior = r["interiorArea"].as_f64().unwrap();
         let standard = r["standardArea"].as_f64().unwrap();
         assert!((standard - interior).abs() < 1e-9);
@@ -1079,7 +1079,7 @@ mod tests {
             .execute(
                 "room",
                 &json!({
-                    "points": [[0.1, 0.1], [9.9, 0.1], [9.9, 2.95], [0.1, 2.95], [0.1, 0.1]],
+                    "polygon": [[0.1, 0.1], [9.9, 0.1], [9.9, 2.95], [0.1, 2.95], [0.1, 0.1]],
                 }),
             )
             .unwrap();
@@ -1091,7 +1091,7 @@ mod tests {
             .execute(
                 "room",
                 &json!({
-                    "points": [[0.1, 3.05], [5.95, 3.05], [5.95, 7.9], [0.1, 7.9], [0.1, 3.05]],
+                    "polygon": [[0.1, 3.05], [5.95, 3.05], [5.95, 7.9], [0.1, 7.9], [0.1, 3.05]],
                 }),
             )
             .unwrap();
@@ -1120,7 +1120,7 @@ mod tests {
             .execute(
                 "room",
                 &json!({
-                    "points": [[0.1, 0.1], [4.9, 0.1], [4.9, 3.9], [0.1, 3.9], [0.1, 0.1]],
+                    "polygon": [[0.1, 0.1], [4.9, 0.1], [4.9, 3.9], [0.1, 3.9], [0.1, 0.1]],
                 }),
             )
             .unwrap();
@@ -1141,7 +1141,7 @@ mod tests {
             .execute(
                 "room",
                 &json!({
-                    "points": square_points(),
+                    "polygon": square_points(),
                     "name": "Test",
                 }),
             )
@@ -1151,7 +1151,7 @@ mod tests {
 
         let _ = s
             .execute(
-                "room",
+                "room.edit",
                 &json!({
                     "id": "r0",
                     "type": "kitchen",
@@ -1169,7 +1169,7 @@ mod tests {
     fn room_requires_an_explicitly_closed_ring() {
         let mut s = new_session();
         // Three points that form a triangle without repeating the first at the end.
-        let p = json!({ "points": [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]] });
+        let p = json!({ "polygon": [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]] });
         let r = s.execute("room", &p);
         assert!(matches!(r, Err(EngineError::BadParams { cmd: _, msg: _ })));
         assert_eq!(s.doc().unwrap().arch.rooms.len(), 0);
@@ -1181,7 +1181,7 @@ mod tests {
     fn room_rejects_a_closed_triangle() {
         let mut s = new_session();
         // Closed triangle: 4 points where the last repeats the first.
-        let p = json!({ "points": [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 0.0]] });
+        let p = json!({ "polygon": [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 0.0]] });
         let r = s.execute("room", &p);
         assert!(matches!(r, Err(EngineError::BadParams { cmd: _, msg: _ })));
         assert_eq!(s.doc().unwrap().arch.rooms.len(), 0);
@@ -1194,7 +1194,7 @@ mod tests {
         let mut s = new_session();
         let big = 1e308f64;
         let p = json!({
-            "points": [[0.0, 0.0], [big, 0.0], [big, big], [0.0, big], [0.0, 0.0]],
+            "polygon": [[0.0, 0.0], [big, 0.0], [big, big], [0.0, big], [0.0, 0.0]],
         });
         let r = s.execute("room", &p);
         assert!(matches!(r, Err(EngineError::BadParams { cmd: _, msg: _ })));
@@ -1207,7 +1207,7 @@ mod tests {
     fn room_create_still_accepts_a_closed_rectangle() {
         let mut s = new_session();
         let p = json!({
-            "points": [[0.0, 0.0], [3.0, 0.0], [3.0, 3.0], [0.0, 3.0], [0.0, 0.0]],
+            "polygon": [[0.0, 0.0], [3.0, 0.0], [3.0, 3.0], [0.0, 3.0], [0.0, 0.0]],
         });
         let r = s.execute("room", &p).unwrap();
         assert_eq!(s.doc().unwrap().arch.rooms.len(), 1);
@@ -1220,7 +1220,7 @@ mod tests {
     #[test]
     fn room_create_stores_areas() {
         let mut s = new_session();
-        let p = json!({ "points": square_points() });
+        let p = json!({ "polygon": square_points() });
         let r = s.execute("room", &p).unwrap();
         let d = s.doc().unwrap();
         assert_eq!(d.arch.rooms.len(), 1);
@@ -1234,7 +1234,7 @@ mod tests {
     #[test]
     fn room_edit_refreshes_stored_areas() {
         let mut s = new_session();
-        let _ = s.execute("room", &json!({ "points": square_points() })).unwrap();
+        let _ = s.execute("room", &json!({ "polygon": square_points() })).unwrap();
         let _ = s
             .execute(
                 "wall",
@@ -1245,7 +1245,7 @@ mod tests {
                 }),
             )
             .unwrap();
-        let r = s.execute("room", &json!({ "id": "r0", "name": "Test" })).unwrap();
+        let r = s.execute("room.edit", &json!({ "id": "r0", "name": "Test" })).unwrap();
         let d = s.doc().unwrap();
         assert!(d.arch.rooms[0].standard_area > 0.0, "stored standard_area should be > 0 after refresh, got {}", d.arch.rooms[0].standard_area);
         assert!(
@@ -1260,7 +1260,7 @@ mod tests {
         let mut s = new_session();
         // 0.1 x 0.1 m square = 0.01 m², below MIN_ROOM_AREA of 0.05.
         let p = json!({
-            "points": [[0.0, 0.0], [0.1, 0.0], [0.1, 0.1], [0.0, 0.1], [0.0, 0.0]],
+            "polygon": [[0.0, 0.0], [0.1, 0.0], [0.1, 0.1], [0.0, 0.1], [0.0, 0.0]],
         });
         let r = s.execute("room", &p);
         assert!(matches!(r, Err(EngineError::BadParams { cmd: _, msg: _ })));
@@ -1272,7 +1272,7 @@ mod tests {
     fn room_rejects_nan_in_closed_ring() {
         let mut s = new_session();
         let p = json!({
-            "points": [[f64::NAN, 0.0], [3.0, 0.0], [3.0, 3.0], [0.0, 3.0], [0.0, 0.0]],
+            "polygon": [[f64::NAN, 0.0], [3.0, 0.0], [3.0, 3.0], [0.0, 3.0], [0.0, 0.0]],
         });
         let r = s.execute("room", &p);
         assert!(matches!(r, Err(EngineError::BadParams { cmd: _, msg: _ })));
@@ -1284,7 +1284,7 @@ mod tests {
     fn room_rejects_infinity_in_closed_ring() {
         let mut s = new_session();
         let p = json!({
-            "points": [[f64::INFINITY, 0.0], [3.0, 0.0], [3.0, 3.0], [0.0, 3.0], [0.0, 0.0]],
+            "polygon": [[f64::INFINITY, 0.0], [3.0, 0.0], [3.0, 3.0], [0.0, 3.0], [0.0, 0.0]],
         });
         let r = s.execute("room", &p);
         assert!(matches!(r, Err(EngineError::BadParams { cmd: _, msg: _ })));
@@ -1298,7 +1298,7 @@ mod tests {
     fn room_rejects_level_as_bare_number() {
         let mut s = new_session();
         for bad in [json!(1.5), json!(-1), json!(1)] {
-            let p = json!({ "points": square_points(), "level": bad });
+            let p = json!({ "polygon": square_points(), "level": bad });
             let r = s.execute("room", &p);
             assert!(r.is_err(), "level {bad} is refused on a one-level drawing: {r:?}");
         }
@@ -1310,7 +1310,7 @@ mod tests {
     fn room_accepts_level_as_integer_index() {
         let mut s = new_session();
         s.execute("level", &json!({ "above": 0 })).unwrap();
-        let r = s.execute("room", &json!({ "points": square_points(), "level": 1 })).unwrap();
+        let r = s.execute("room", &json!({ "polygon": square_points(), "level": 1 })).unwrap();
         assert_eq!(r["id"].as_str().unwrap(), "r0");
         assert_eq!(s.doc().unwrap().arch.rooms.len(), 1);
         assert_eq!(s.doc().unwrap().arch.rooms[0].level, 1);
@@ -1320,7 +1320,7 @@ mod tests {
     #[test]
     fn room_level_zero_is_index_zero() {
         let mut s = new_session();
-        let r = s.execute("room", &json!({ "points": square_points(), "level": 0 })).unwrap();
+        let r = s.execute("room", &json!({ "polygon": square_points(), "level": 0 })).unwrap();
         assert_eq!(r["id"].as_str().unwrap(), "r0");
         assert_eq!(s.doc().unwrap().arch.rooms[0].level, 0);
     }
@@ -1330,7 +1330,7 @@ mod tests {
     fn room_level_float_with_integer_value() {
         let mut s = new_session();
         s.execute("level", &json!({ "above": 0 })).unwrap();
-        let r = s.execute("room", &json!({ "points": square_points(), "level": 1.0 })).unwrap();
+        let r = s.execute("room", &json!({ "polygon": square_points(), "level": 1.0 })).unwrap();
         assert_eq!(r["id"].as_str().unwrap(), "r0");
         assert_eq!(s.doc().unwrap().arch.rooms[0].level, 1);
     }
@@ -1340,7 +1340,7 @@ mod tests {
     fn room_level_scientific_notation() {
         let mut s = new_session();
         s.execute("level", &json!({ "above": 0 })).unwrap();
-        let r = s.execute("room", &json!({ "points": square_points(), "level": 1e0 })).unwrap();
+        let r = s.execute("room", &json!({ "polygon": square_points(), "level": 1e0 })).unwrap();
         assert_eq!(r["id"].as_str().unwrap(), "r0");
         assert_eq!(s.doc().unwrap().arch.rooms[0].level, 1);
     }
@@ -1349,7 +1349,7 @@ mod tests {
     #[test]
     fn room_level_out_of_range_integer() {
         let mut s = new_session();
-        let r = s.execute("room", &json!({ "points": square_points(), "level": 99 }));
+        let r = s.execute("room", &json!({ "polygon": square_points(), "level": 99 }));
         assert!(matches!(r, Err(EngineError::BadParams { cmd: _, msg: _ })));
         assert_eq!(s.doc().unwrap().arch.rooms.len(), 0);
     }
@@ -1359,7 +1359,7 @@ mod tests {
     fn room_level_non_number_non_string() {
         let mut s = new_session();
         for bad in [json!(true), json!([0]), json!({ "index": 0 })] {
-            let p = json!({ "points": square_points(), "level": bad });
+            let p = json!({ "polygon": square_points(), "level": bad });
             let r = s.execute("room", &p);
             assert!(matches!(r, Err(EngineError::BadParams { cmd: _, msg: _ })), "{bad}: {r:?}");
         }
@@ -1371,7 +1371,7 @@ mod tests {
     fn room_accepts_level_as_null() {
         let mut s = new_session();
         let p = json!({
-            "points": square_points(),
+            "polygon": square_points(),
             "level": null,
         });
         let r = s.execute("room", &p).unwrap();
@@ -1387,7 +1387,7 @@ mod tests {
         let mut s = new_session();
         // Rectangle with an extra point at (1.5, 0) on the bottom edge.
         let p = json!({
-            "points": [[0.0, 0.0], [1.5, 0.0], [3.0, 0.0], [3.0, 3.0], [0.0, 3.0], [0.0, 0.0]],
+            "polygon": [[0.0, 0.0], [1.5, 0.0], [3.0, 0.0], [3.0, 3.0], [0.0, 3.0], [0.0, 0.0]],
         });
         let r = s.execute("room", &p).unwrap();
         assert_eq!(s.doc().unwrap().arch.rooms.len(), 1);
@@ -1401,7 +1401,7 @@ mod tests {
         let mut s = new_session();
         // Five points all on the x-axis, closed ring.
         let p = json!({
-            "points": [[0.0, 0.0], [1.0, 0.0], [2.0, 0.0], [3.0, 0.0], [0.0, 0.0]],
+            "polygon": [[0.0, 0.0], [1.0, 0.0], [2.0, 0.0], [3.0, 0.0], [0.0, 0.0]],
         });
         let r = s.execute("room", &p);
         assert!(matches!(r, Err(EngineError::BadParams { cmd: _, msg: _ })));
@@ -1415,7 +1415,7 @@ mod tests {
         let mut s = new_session();
         // Duplicate (3.0, 0.0) in the middle.
         let p = json!({
-            "points": [[0.0, 0.0], [3.0, 0.0], [3.0, 0.0], [3.0, 3.0], [0.0, 3.0], [0.0, 0.0]],
+            "polygon": [[0.0, 0.0], [3.0, 0.0], [3.0, 0.0], [3.0, 3.0], [0.0, 3.0], [0.0, 0.0]],
         });
         let r = s.execute("room", &p).unwrap();
         assert_eq!(s.doc().unwrap().arch.rooms.len(), 1);
@@ -1428,16 +1428,16 @@ mod tests {
     #[test]
     fn room_edit_multiple_fields_at_once() {
         let mut s = new_session();
-        let _ = s.execute("room", &json!({ "points": square_points() })).unwrap();
+        let _ = s.execute("room", &json!({ "polygon": square_points() })).unwrap();
         let r = s
             .execute(
-                "room",
+                "room.edit",
                 &json!({
                     "id": "r0",
                     "name": "Master Bedroom",
                     "type": "bedroom",
-                    "ceiling": 3.2,
-                    "floor": 0.15,
+                    "ceilingHeight": 3.2,
+                    "floorHeight": 0.15,
                 }),
             )
             .unwrap();
@@ -1455,15 +1455,15 @@ mod tests {
     #[test]
     fn room_edit_accepts_numeric_and_uppercase_ids() {
         let mut s = new_session();
-        let _ = s.execute("room", &json!({ "points": square_points() })).unwrap();
+        let _ = s.execute("room", &json!({ "polygon": square_points() })).unwrap();
         // Plain number.
-        let r = s.execute("room", &json!({ "id": 0, "name": "By number" })).unwrap();
+        let r = s.execute("room.edit", &json!({ "id": 0, "name": "By number" })).unwrap();
         assert_eq!(r["name"].as_str().unwrap(), "By number");
         // Uppercase R prefix.
-        let r = s.execute("room", &json!({ "id": "R0", "name": "By uppercase" })).unwrap();
+        let r = s.execute("room.edit", &json!({ "id": "R0", "name": "By uppercase" })).unwrap();
         assert_eq!(r["name"].as_str().unwrap(), "By uppercase");
         // String without r prefix.
-        let r = s.execute("room", &json!({ "id": "0", "name": "By string" })).unwrap();
+        let r = s.execute("room.edit", &json!({ "id": "0", "name": "By string" })).unwrap();
         assert_eq!(r["name"].as_str().unwrap(), "By string");
     }
 
@@ -1472,8 +1472,8 @@ mod tests {
     #[test]
     fn room_edit_rejects_nothing_to_change() {
         let mut s = new_session();
-        let _ = s.execute("room", &json!({ "points": square_points() })).unwrap();
-        let r = s.execute("room", &json!({ "id": "r0" }));
+        let _ = s.execute("room", &json!({ "polygon": square_points() })).unwrap();
+        let r = s.execute("room.edit", &json!({ "id": "r0" }));
         assert!(matches!(r, Err(EngineError::BadParams { cmd: _, msg: _ })));
         assert_eq!(s.doc().unwrap().arch.rooms[0].name, "");
     }
@@ -1483,17 +1483,17 @@ mod tests {
     #[test]
     fn room_edit_rejects_a_bad_floor() {
         let mut s = new_session();
-        let _ = s.execute("room", &json!({ "points": square_points() })).unwrap();
+        let _ = s.execute("room", &json!({ "polygon": square_points() })).unwrap();
         for f in [json!(-3.1), json!(3.1), json!(2.4), json!("thick"), json!(true)] {
-            let r = s.execute("room", &json!({ "id": "r0", "floor": f }));
+            let r = s.execute("room.edit", &json!({ "id": "r0", "floorHeight": f }));
             assert!(matches!(r, Err(EngineError::BadParams { cmd: _, msg: _ })));
             assert_eq!(s.doc().unwrap().arch.rooms[0].floor_height, None);
         }
         for f in [0.0, -1.0] {
-            s.execute("room", &json!({ "id": "r0", "floor": f })).unwrap();
+            s.execute("room.edit", &json!({ "id": "r0", "floorHeight": f })).unwrap();
             assert_eq!(s.doc().unwrap().arch.rooms[0].floor_height, Some(f));
         }
-        let r = s.execute("room", &json!({ "id": "r0", "floor": 0.2 })).unwrap();
+        let r = s.execute("room.edit", &json!({ "id": "r0", "floorHeight": 0.2 })).unwrap();
         assert_eq!(s.doc().unwrap().arch.rooms[0].floor_height, Some(0.2));
         assert_eq!(r["interiorArea"].as_f64().unwrap(), 9.0);
     }
@@ -1513,7 +1513,7 @@ mod tests {
         s.execute("door", &json!({ "wall": "w4", "offset": 2, "width": 0.9, "height": 2.0 })).unwrap();
         for (name, x0, x1) in [("Living", 0.1, 4.95), ("Kitchen", 5.05, 9.9)] {
             let points = json!([[x0, 0.1], [x1, 0.1], [x1, 3.9], [x0, 3.9], [x0, 0.1]]);
-            s.execute("room", &json!({ "points": points, "name": name })).unwrap();
+            s.execute("room", &json!({ "polygon": points, "name": name })).unwrap();
         }
         s
     }
@@ -1523,7 +1523,7 @@ mod tests {
         let mut s = two_room_house();
         let digest = |s: &Session| cadcraft_arch3d::Scene3d::build(&s.doc().unwrap().arch).digest();
         let level = digest(&s);
-        s.execute("room", &json!({ "id": "r0", "floor": -0.4 })).unwrap();
+        s.execute("room.edit", &json!({ "id": "r0", "floorHeight": -0.4 })).unwrap();
         assert!(cadcraft_arch3d::Scene3d::build(&s.doc().unwrap().arch).bounds.min[2] < -0.69, "the slab goes down");
         let row = s.execute("arch.inspect", &json!({ "rooms": true })).unwrap();
         assert_eq!(row["rooms"][0]["floorHeight"], -0.4);
@@ -1533,7 +1533,7 @@ mod tests {
         assert_eq!(s.doc().unwrap().arch.rooms[0].floor_height, None);
         // A new room takes a height below the level's floor too.
         let ring = json!([[20, 0], [24, 0], [24, 4], [20, 4], [20, 0]]);
-        s.execute("room", &json!({ "points": ring, "type": "garage", "floor": -0.15 })).unwrap();
+        s.execute("room", &json!({ "polygon": ring, "type": "garage", "floorHeight": -0.15 })).unwrap();
         assert_eq!(s.doc().unwrap().arch.rooms.last().unwrap().floor_height, Some(-0.15));
     }
 
@@ -1551,12 +1551,12 @@ mod tests {
         // 2.0 m of door and its allowance fit a 2.7 m wall on a floor 0.2 up, not on one 0.8 up.
         let e = refusal(&mut s, json!({ "id": "r0", "floor": 0.8 }));
         assert!(e.contains("door o0 would reach over the top of its wall"), "{e}");
-        s.execute("room", &json!({ "id": "r0", "floor": 0.2 })).unwrap();
+        s.execute("room.edit", &json!({ "id": "r0", "floorHeight": 0.2 })).unwrap();
         // The ceiling cannot come down to the floor either, and a rename is never checked.
         let e = refusal(&mut s, json!({ "id": "r0", "ceiling": 0.2 }));
         assert!(e.contains("must be below"), "{e}");
         // Nor can a door be made, moved or grown over its wall on that floor, or the ceiling come down on it.
-        s.execute("room", &json!({ "id": "r0", "floor": 0.5 })).unwrap();
+        s.execute("room.edit", &json!({ "id": "r0", "floorHeight": 0.5 })).unwrap();
         let before = s.doc().unwrap().arch.clone();
         for (cmd, p) in
             [("door", json!({ "wall": "w0", "offset": 2.0, "width": 0.9, "height": 2.2 })), ("opening.edit", json!({ "id": "o0", "height": 2.3 }))]
@@ -1566,16 +1566,16 @@ mod tests {
             assert_eq!(s.doc().unwrap().arch, before, "{cmd}");
         }
         s.execute("door", &json!({ "wall": "w0", "offset": 7.0, "width": 0.9, "height": 2.2 })).unwrap();
-        let e = s.execute("arch.opening.move", &json!({ "opening": "o1", "offset": 2.0 })).unwrap_err().to_string();
+        let e = s.execute("arch.opening.move", &json!({ "id": "o1", "offset": 2.0 })).unwrap_err().to_string();
         assert!(e.contains("over the top of its wall"), "{e}");
         s.doc_mut().unwrap().arch.rooms[0].floor_height = Some(9.0);
-        s.execute("room", &json!({ "id": "r0", "name": "Hall" })).unwrap();
+        s.execute("room.edit", &json!({ "id": "r0", "name": "Hall" })).unwrap();
     }
 
     #[test]
     fn the_camera_and_the_counter_heights_follow_the_floor() {
         let mut s = two_room_house();
-        s.execute("room", &json!({ "id": "r0", "floor": -0.4 })).unwrap();
+        s.execute("room.edit", &json!({ "id": "r0", "floorHeight": -0.4 })).unwrap();
         s.execute("cabinet", &json!({ "kind": "base", "at": [2.0, 3.9], "rotation": 180 })).unwrap();
         s.execute("cabinet", &json!({ "kind": "base", "at": [7.0, 3.9], "rotation": 180 })).unwrap();
         let out = s.execute("arch.inspect", &json!({ "cabinets": true })).unwrap();
@@ -1587,19 +1587,19 @@ mod tests {
     #[test]
     fn room_edit_preserves_geometry() {
         let mut s = new_session();
-        let _ = s.execute("room", &json!({ "points": square_points() })).unwrap();
+        let _ = s.execute("room", &json!({ "polygon": square_points() })).unwrap();
         let before_polygon = s.doc().unwrap().arch.rooms[0].polygon.clone();
         let before_level = s.doc().unwrap().arch.rooms[0].level;
         let before_holes = s.doc().unwrap().arch.rooms[0].holes.clone();
         let _ = s
             .execute(
-                "room",
+                "room.edit",
                 &json!({
                     "id": "r0",
                     "name": "Changed",
                     "type": "kitchen",
-                    "ceiling": 2.8,
-                    "floor": 0.1,
+                    "ceilingHeight": 2.8,
+                    "floorHeight": 0.1,
                 }),
             )
             .unwrap();
@@ -1615,8 +1615,8 @@ mod tests {
     #[test]
     fn room_edit_accepts_empty_name() {
         let mut s = new_session();
-        let _ = s.execute("room", &json!({ "points": square_points(), "name": "Original" })).unwrap();
-        let r = s.execute("room", &json!({ "id": "r0", "name": "" })).unwrap();
+        let _ = s.execute("room", &json!({ "polygon": square_points(), "name": "Original" })).unwrap();
+        let r = s.execute("room.edit", &json!({ "id": "r0", "name": "" })).unwrap();
         assert_eq!(s.doc().unwrap().arch.rooms[0].name, "");
         assert_eq!(r["name"].as_str().unwrap(), "");
     }
@@ -1625,17 +1625,17 @@ mod tests {
     #[test]
     fn room_edit_rejects_non_finite_ceiling() {
         let mut s = new_session();
-        let _ = s.execute("room", &json!({ "points": square_points(), "ceiling": 3.0 })).unwrap();
+        let _ = s.execute("room", &json!({ "polygon": square_points(), "ceilingHeight": 3.0 })).unwrap();
         // JSON has no NaN or infinity: `json!` turns them into null, which (phase 16) clears the
         // room's own ceiling height. Spelled-out non-numbers are refused and change nothing.
         for c in [json!("NaN"), json!("inf"), json!([1.0])] {
-            let r = s.execute("room", &json!({ "id": "r0", "ceiling": c }));
+            let r = s.execute("room.edit", &json!({ "id": "r0", "ceilingHeight": c }));
             assert!(matches!(r, Err(EngineError::BadParams { cmd: _, msg: _ })));
             assert_eq!(s.doc().unwrap().arch.rooms[0].ceiling_height, Some(3.0));
         }
         for c in [json!(f64::NAN), json!(f64::INFINITY), json!(-f64::INFINITY)] {
             assert!(c.is_null());
-            s.execute("room", &json!({ "id": "r0", "ceiling": c })).unwrap();
+            s.execute("room.edit", &json!({ "id": "r0", "ceilingHeight": c })).unwrap();
             assert_eq!(s.doc().unwrap().arch.rooms[0].ceiling_height, None);
         }
     }
@@ -1644,17 +1644,17 @@ mod tests {
     #[test]
     fn room_edit_ignores_level_and_points() {
         let mut s = new_session();
-        let _ = s.execute("room", &json!({ "points": square_points() })).unwrap();
+        let _ = s.execute("room", &json!({ "polygon": square_points() })).unwrap();
         let before_polygon = s.doc().unwrap().arch.rooms[0].polygon.clone();
         let before_level = s.doc().unwrap().arch.rooms[0].level;
         let r = s
             .execute(
-                "room",
+                "room.edit",
                 &json!({
                     "id": "r0",
                     "name": "Changed",
                     "level": "1",
-                    "points": [[0.0, 0.0], [5.0, 0.0], [5.0, 5.0], [0.0, 5.0], [0.0, 0.0]],
+                    "polygon": [[0.0, 0.0], [5.0, 0.0], [5.0, 5.0], [0.0, 5.0], [0.0, 0.0]],
                 }),
             )
             .unwrap();
@@ -1682,7 +1682,7 @@ mod tests {
     fn room_accepts_flat_ceiling_and_stack() {
         let mut s = new_session();
         // Create with both keys.
-        s.execute("room", &json!({ "points": ne_room(), "flatCeiling": false, "ceilingStack": suspended() })).unwrap();
+        s.execute("room", &json!({ "polygon": ne_room(), "flatCeiling": false, "ceilingStack": suspended() })).unwrap();
         let r = s.doc().unwrap().arch.rooms[0].clone();
         assert!(!r.flat_ceiling);
         assert_eq!(r.ceiling_stack.len(), 3);
@@ -1691,16 +1691,16 @@ mod tests {
         assert_eq!(r.ceiling_stack[2].material.as_deref(), Some("ceiling-tile"));
         assert!((cadcraft_arch::ceiling::finished_ceiling_at(&s.doc().unwrap().arch, 0, Vec2::new(8.0, 5.0)).unwrap() - 2.1713).abs() < 1e-9);
         // Edit: a template name (case-insensitive) and the flag back on.
-        s.execute("room", &json!({ "id": "r0", "ceilingStack": " NONE ", "flatCeiling": true })).unwrap();
+        s.execute("room.edit", &json!({ "id": "r0", "ceilingStack": " NONE ", "flatCeiling": true })).unwrap();
         let r = s.doc().unwrap().arch.rooms[0].clone();
         assert!(r.flat_ceiling && r.ceiling_stack.is_empty());
         // Each key alone is a change.
-        s.execute("room", &json!({ "id": "r0", "flatCeiling": false })).unwrap();
+        s.execute("room.edit", &json!({ "id": "r0", "flatCeiling": false })).unwrap();
         assert!(!s.doc().unwrap().arch.rooms[0].flat_ceiling);
-        s.execute("room", &json!({ "id": "r0", "ceilingStack": [{"material": "drywall", "thickness": 0.0127}] })).unwrap();
+        s.execute("room.edit", &json!({ "id": "r0", "ceilingStack": [{"material": "drywall", "thickness": 0.0127}] })).unwrap();
         assert_eq!(s.doc().unwrap().arch.rooms[0].ceiling_stack.len(), 1);
         // A fresh room is flat with no stack.
-        s.execute("room", &json!({ "points": square_points() })).unwrap();
+        s.execute("room", &json!({ "polygon": square_points() })).unwrap();
         let r = s.doc().unwrap().arch.rooms[1].clone();
         assert!(r.flat_ceiling && r.ceiling_stack.is_empty());
     }
@@ -1708,7 +1708,7 @@ mod tests {
     #[test]
     fn room_refuses_bad_ceiling_params() {
         let mut s = new_session();
-        s.execute("room", &json!({ "points": ne_room() })).unwrap();
+        s.execute("room", &json!({ "polygon": ne_room() })).unwrap();
         let rooms_before = s.doc().unwrap().arch.rooms.clone();
         let nine: Vec<Value> = (0..9).map(|_| json!({"material": "drywall", "thickness": 0.01})).collect();
         let bad_flags = [json!("no"), json!(1), json!(null), json!([true])];
@@ -1729,19 +1729,19 @@ mod tests {
             json!(null),
         ];
         for f in &bad_flags {
-            for p in [json!({ "id": "r0", "flatCeiling": f }), json!({ "points": square_points(), "flatCeiling": f })] {
+            for p in [json!({ "id": "r0", "flatCeiling": f }), json!({ "polygon": square_points(), "flatCeiling": f })] {
                 let r = s.execute("room", &p);
                 assert!(matches!(r, Err(EngineError::BadParams { .. })), "{p}: {r:?}");
             }
         }
         for st in &bad_stacks {
-            for p in [json!({ "id": "r0", "ceilingStack": st }), json!({ "points": square_points(), "ceilingStack": st })] {
+            for p in [json!({ "id": "r0", "ceilingStack": st }), json!({ "polygon": square_points(), "ceilingStack": st })] {
                 let r = s.execute("room", &p);
                 assert!(matches!(r, Err(EngineError::BadParams { .. })), "{p}: {r:?}");
             }
         }
         // An unknown template names the known ones.
-        let e = s.execute("room", &json!({ "id": "r0", "ceilingStack": "plaster" })).unwrap_err().to_string();
+        let e = s.execute("room.edit", &json!({ "id": "r0", "ceilingStack": "plaster" })).unwrap_err().to_string();
         for n in cadcraft_arch::ceiling::stack::template_names() {
             assert!(e.contains(n), "{e}");
         }
@@ -1751,13 +1751,13 @@ mod tests {
     #[test]
     fn room_edit_keeps_ceiling_when_absent() {
         let mut s = new_session();
-        s.execute("room", &json!({ "points": square_points(), "ceiling": 3.0, "floor": 0.2 })).unwrap();
+        s.execute("room", &json!({ "polygon": square_points(), "ceilingHeight": 3.0, "floorHeight": 0.2 })).unwrap();
         for p in [json!({ "id": "r0", "name": "Hall" }), json!({ "id": "r0", "type": "bedroom" }), json!({ "id": "r0", "flatCeiling": false })] {
             s.execute("room", &p).unwrap();
             let r = &s.doc().unwrap().arch.rooms[0];
             assert_eq!((r.ceiling_height, r.floor_height), (Some(3.0), Some(0.2)), "{p}");
         }
-        s.execute("room", &json!({ "id": "r0", "floor": 0.1 })).unwrap();
+        s.execute("room.edit", &json!({ "id": "r0", "floorHeight": 0.1 })).unwrap();
         let r = &s.doc().unwrap().arch.rooms[0];
         assert_eq!((r.ceiling_height, r.floor_height), (Some(3.0), Some(0.1)));
     }
@@ -1765,11 +1765,11 @@ mod tests {
     #[test]
     fn room_edit_null_clears_ceiling() {
         let mut s = new_session();
-        s.execute("room", &json!({ "points": square_points(), "ceiling": 3.0, "floor": 0.2 })).unwrap();
-        s.execute("room", &json!({ "id": "r0", "ceiling": null })).unwrap();
+        s.execute("room", &json!({ "polygon": square_points(), "ceilingHeight": 3.0, "floorHeight": 0.2 })).unwrap();
+        s.execute("room.edit", &json!({ "id": "r0", "ceilingHeight": null })).unwrap();
         let r = &s.doc().unwrap().arch.rooms[0];
         assert_eq!((r.ceiling_height, r.floor_height), (None, Some(0.2)));
-        s.execute("room", &json!({ "id": "r0", "floor": null })).unwrap();
+        s.execute("room.edit", &json!({ "id": "r0", "floorHeight": null })).unwrap();
         assert_eq!(s.doc().unwrap().arch.rooms[0].floor_height, None);
         // One undo brings the floor back.
         s.undo().unwrap();
@@ -1779,10 +1779,10 @@ mod tests {
     #[test]
     fn room_reply_reports_ceiling_fields() {
         let mut s = new_session();
-        let r = s.execute("room", &json!({ "points": ne_room() })).unwrap();
+        let r = s.execute("room", &json!({ "polygon": ne_room() })).unwrap();
         assert_eq!(r["flatCeiling"], true);
         assert_eq!(r["ceilingStack"], json!([]));
-        let r = s.execute("room", &json!({ "id": "r0", "flatCeiling": false, "ceilingStack": suspended() })).unwrap();
+        let r = s.execute("room.edit", &json!({ "id": "r0", "flatCeiling": false, "ceilingStack": suspended() })).unwrap();
         assert_eq!(r["flatCeiling"], false);
         assert_eq!(
             r["ceilingStack"],
@@ -1850,7 +1850,7 @@ mod tests {
         let mut s = new_session();
         let levels_before = s.doc().unwrap().arch.levels.len();
         // This should refuse (level 1 doesn't exist yet).
-        let r = s.execute("room", &json!({ "points": square_points(), "level": 1 }));
+        let r = s.execute("room", &json!({ "polygon": square_points(), "level": 1 }));
         assert!(r.is_err());
         // The level count is unchanged.
         assert_eq!(s.doc().unwrap().arch.levels.len(), levels_before);
@@ -1863,10 +1863,10 @@ mod tests {
         let mut s = new_session();
         s.doc_mut().unwrap().arch.ensure_ground_level();
         // Empty string is unknown.
-        let r = s.execute("room", &json!({ "points": square_points(), "level": "" }));
+        let r = s.execute("room", &json!({ "polygon": square_points(), "level": "" }));
         assert!(matches!(r, Err(EngineError::BadParams { .. })));
         // Whitespace-only string is unknown.
-        let r = s.execute("room", &json!({ "points": square_points(), "level": "   " }));
+        let r = s.execute("room", &json!({ "polygon": square_points(), "level": "   " }));
         assert!(matches!(r, Err(EngineError::BadParams { .. })));
         assert_eq!(s.doc().unwrap().arch.rooms.len(), 0);
     }
@@ -1875,7 +1875,7 @@ mod tests {
     fn room_edit_reseats_ceiling_items() {
         use cadcraft_doc::arch::{Furnishing, Placement};
         let mut s = new_session();
-        s.execute("room", &json!({ "points": ne_room() })).unwrap();
+        s.execute("room", &json!({ "polygon": ne_room() })).unwrap();
         let hung =
             |at: [f64; 2], elevation: f64| Furnishing { placement: Placement::Ceiling, at, elevation, size: [0.4, 0.4, 0.86], ..Default::default() };
         {
@@ -1885,11 +1885,11 @@ mod tests {
             d.arch.push_furnishing(hung([9.0, 6.0], 1.0));
             d.touch_arch();
         }
-        s.execute("room", &json!({ "id": "r0", "ceiling": 2.7 })).unwrap();
+        s.execute("room.edit", &json!({ "id": "r0", "ceilingHeight": 2.7 })).unwrap();
         let f = &s.doc().unwrap().arch.furnishings;
         assert!((f[0].elevation + f[0].size[2] - 2.7).abs() < 1e-9, "{}", f[0].elevation);
         assert!((f[1].elevation - 1.0).abs() < 1e-12);
-        s.execute("room", &json!({ "id": "r0", "ceilingStack": [{"material": "drywall", "thickness": 0.0127}] })).unwrap();
+        s.execute("room.edit", &json!({ "id": "r0", "ceilingStack": [{"material": "drywall", "thickness": 0.0127}] })).unwrap();
         let f = &s.doc().unwrap().arch.furnishings;
         assert!((f[0].elevation + f[0].size[2] - 2.6873).abs() < 1e-9, "{}", f[0].elevation);
     }
@@ -1898,9 +1898,9 @@ mod tests {
     #[test]
     fn type_change_with_no_floor_finish_keeps_none() {
         let mut s = new_session();
-        let _ = s.execute("room", &json!({ "points": square_points() })).unwrap();
+        let _ = s.execute("room", &json!({ "polygon": square_points() })).unwrap();
         assert_eq!(s.doc().unwrap().arch.rooms[0].floor_finish, None);
-        s.execute("room", &json!({ "id": "r0", "type": "kitchen" })).unwrap();
+        s.execute("room.edit", &json!({ "id": "r0", "type": "kitchen" })).unwrap();
         assert_eq!(s.doc().unwrap().arch.rooms[0].floor_finish, None);
         assert_eq!(s.doc().unwrap().arch.rooms[0].room_type, RoomType::Kitchen);
     }
@@ -1909,7 +1909,7 @@ mod tests {
     #[test]
     fn create_room_with_type_has_no_floor_finish() {
         let mut s = new_session();
-        let _ = s.execute("room", &json!({ "points": square_points(), "type": "bath" })).unwrap();
+        let _ = s.execute("room", &json!({ "polygon": square_points(), "type": "bath" })).unwrap();
         assert_eq!(s.doc().unwrap().arch.rooms[0].floor_finish, None);
         assert_eq!(s.doc().unwrap().arch.rooms[0].room_type, RoomType::Bath);
     }
@@ -1918,15 +1918,15 @@ mod tests {
     #[test]
     fn repeated_type_changes_clear_floor_finish() {
         let mut s = new_session();
-        let _ = s.execute("room", &json!({ "points": square_points() })).unwrap();
+        let _ = s.execute("room", &json!({ "polygon": square_points() })).unwrap();
         s.doc_mut().unwrap().arch.rooms[0].floor_finish = Some(cadcraft_doc::arch::Finish::Wood);
-        s.execute("room", &json!({ "id": "r0", "type": "kitchen" })).unwrap();
+        s.execute("room.edit", &json!({ "id": "r0", "type": "kitchen" })).unwrap();
         assert_eq!(s.doc().unwrap().arch.rooms[0].floor_finish, None);
         s.doc_mut().unwrap().arch.rooms[0].floor_finish = Some(cadcraft_doc::arch::Finish::Tile);
-        s.execute("room", &json!({ "id": "r0", "type": "bedroom" })).unwrap();
+        s.execute("room.edit", &json!({ "id": "r0", "type": "bedroom" })).unwrap();
         assert_eq!(s.doc().unwrap().arch.rooms[0].floor_finish, None);
         s.doc_mut().unwrap().arch.rooms[0].floor_finish = Some(cadcraft_doc::arch::Finish::Carpet);
-        s.execute("room", &json!({ "id": "r0", "type": "bedroom" })).unwrap();
+        s.execute("room.edit", &json!({ "id": "r0", "type": "bedroom" })).unwrap();
         assert_eq!(s.doc().unwrap().arch.rooms[0].floor_finish, Some(cadcraft_doc::arch::Finish::Carpet));
     }
 }

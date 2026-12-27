@@ -46,8 +46,8 @@ expect_hits(rr, [(c, 'glass'), (at(c, a, 0.0, -0.5), 'glass')], "the fixed door 
 print(f"ok: fixed door {dr['id']}: {len(sym)} straight symbol lines, glass at {c}")
 
 # (d) Sills and casings per side.
-BOTH = cmd('window', {"wall": "w0", "offset": 3.0, "width": 0.9, "height": 1.2, "sill": 0.9, "casing": 0.05, "casingSides": "both", "sillSides": "both"})
-NONE = cmd('window', {"wall": "w0", "offset": 3.0, "width": 0.9, "height": 1.2, "sill": 0.9, "casing": 0.05, "casingSides": "none", "sillSides": "none"})
+BOTH = cmd('window', {"wall": "w0", "offset": 3.0, "width": 0.9, "height": 1.2, "sill": 0.9, "casingWidth": 0.05, "casingSides": "both", "sillSides": "both"})
+NONE = cmd('window', {"wall": "w0", "offset": 3.0, "width": 0.9, "height": 1.2, "sill": 0.9, "casingWidth": 0.05, "casingSides": "none", "sillSides": "none"})
 rr = run_ok(HOUSE + [BOTH, cmd('build3d', {})], "sides both")
 parts = parts_of(rr)
 if parts.get('casing') != 2 or parts.get('sill') != 2:

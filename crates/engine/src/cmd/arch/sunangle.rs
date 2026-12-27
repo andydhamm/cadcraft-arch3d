@@ -173,7 +173,7 @@ mod tests {
     }
 
     fn list(s: &mut Session) -> Vec<String> {
-        s.execute("sunangle", &json!({"list": true}))
+        s.execute("sunangle.list", &json!({}))
             .map(|v| {
                 v["sunAngles"]
                     .as_array()
@@ -199,11 +199,11 @@ mod tests {
         s.execute("sunangle", &json!({"name": "NOON", "azimuth": 90.0, "elevation": 10.0, "replace": true})).expect("sunangle replace failed");
         assert_eq!(list(&mut s).len(), 2);
 
-        s.execute("sunangle", &json!({"delete": "LOW"})).expect("sunangle delete failed");
+        s.execute("sunangle.delete", &json!({"name": "LOW"})).expect("sunangle delete failed");
         assert!(!list(&mut s).contains(&"LOW".to_string()));
         assert_eq!(list(&mut s), vec!["NOON"]);
 
-        s.execute("sunangle", &json!({"delete": "NOON"})).expect("sunangle delete NOON");
+        s.execute("sunangle.delete", &json!({"name": "NOON"})).expect("sunangle delete NOON");
         assert!(list(&mut s).is_empty());
     }
 
@@ -215,7 +215,7 @@ mod tests {
         d.touch_arch();
         let r = s.execute("sunangle", &json!({"name": "noon", "date": "2026-06-21", "time": "solar-noon"}));
         assert!(r.is_ok(), "sunangle add should succeed");
-        let list: Value = s.execute("sunangle", &json!({"list": true})).expect("sunangle list");
+        let list: Value = s.execute("sunangle.list", &json!({})).expect("sunangle list");
         let row = &list["sunAngles"][0];
         let el: f64 = row["sunElevation"].as_f64().expect("sunElevation");
         let az: f64 = row["sunAzimuth"].as_f64().expect("sunAzimuth");
@@ -237,7 +237,7 @@ mod tests {
         d.arch.site = Some(SiteLocation { latitude: 51.05, ..SiteLocation::default() });
         d.touch_arch();
         let _ = s.execute("sunangle", &json!({"name": "noon", "date": "2026-06-21", "time": "solar-noon"})).expect("sunangle add");
-        let v: Value = s.execute("sunangle", &json!({"list": true})).expect("sunangle list");
+        let v: Value = s.execute("sunangle.list", &json!({})).expect("sunangle list");
         let row = &v["sunAngles"][0];
         assert_eq!(row["date"], json!("2026-06-21"));
         assert_eq!(row["time"], json!("solar-noon"));
@@ -274,7 +274,7 @@ mod tests {
             assert!(dir[2] > 0.0, "dir z positive");
         }
         // Deleting the angle used by the look is refused.
-        let del = s.execute("sunangle", &json!({"delete": "noon"}));
+        let del = s.execute("sunangle.delete", &json!({"name": "noon"}));
         assert!(del.is_err(), "deleting an angle used by the look should be refused");
         assert_eq!(s.doc().unwrap().arch.sun_angles.len(), 1, "angle still present after refused delete",);
     }
@@ -308,17 +308,17 @@ mod tests {
             d.touch_arch();
         }
         s.execute("sunangle", &json!({"name": "noon", "date": "2026-06-21", "time": "solar-noon"})).expect("add date/time");
-        let v: Value = s.execute("sunangle", &json!({"list": true})).expect("list");
+        let v: Value = s.execute("sunangle.list", &json!({})).expect("list");
         assert_eq!(v["sunAngles"][0]["date"], json!("2026-06-21"));
         assert_eq!(v["sunAngles"][0]["azimuth"], json!(null));
 
         s.execute("sunangle", &json!({"name": "noon", "azimuth": 90.0, "elevation": 30.0, "replace": true})).expect("replace with compass");
-        let v: Value = s.execute("sunangle", &json!({"list": true})).expect("list");
+        let v: Value = s.execute("sunangle.list", &json!({})).expect("list");
         assert_eq!(v["sunAngles"][0]["date"], json!(null));
         assert_eq!(v["sunAngles"][0]["azimuth"], json!(90.0));
 
         s.execute("sunangle", &json!({"name": "noon", "date": "2026-12-21", "time": "solar-noon", "replace": true})).expect("replace with date/time");
-        let v: Value = s.execute("sunangle", &json!({"list": true})).expect("list");
+        let v: Value = s.execute("sunangle.list", &json!({})).expect("list");
         assert_eq!(v["sunAngles"][0]["date"], json!("2026-12-21"));
         assert_eq!(v["sunAngles"][0]["azimuth"], json!(null));
     }
@@ -326,7 +326,7 @@ mod tests {
     #[test]
     fn list_with_no_angles_returns_empty_array() {
         let mut s = Session::new();
-        let v: Value = s.execute("sunangle", &json!({"list": true})).expect("list");
+        let v: Value = s.execute("sunangle.list", &json!({})).expect("list");
         let arr = v["sunAngles"].as_array().expect("sunAngles should be an array");
         assert!(arr.is_empty(), "list should be empty");
     }
@@ -336,7 +336,7 @@ mod tests {
         let mut s = Session::new();
         s.execute("sunangle", &json!({"name": "ZENITH", "azimuth": 0.0, "elevation": 90.0})).expect("elevation 90 should be accepted");
         s.execute("sunangle", &json!({"name": "NADIR", "azimuth": 0.0, "elevation": -90.0})).expect("elevation -90 should be accepted");
-        let v: Value = s.execute("sunangle", &json!({"list": true})).expect("list");
+        let v: Value = s.execute("sunangle.list", &json!({})).expect("list");
         assert_eq!(v["sunAngles"].as_array().unwrap().len(), 2);
     }
 
@@ -354,7 +354,7 @@ mod tests {
         let range = s.execute("sunangle", &json!({"name": "RANGE", "azimuth": 180.0, "elevation": 120.0}));
         assert!(range.is_err(), "sunangle out-of-range elevation should be refused");
 
-        let del_missing = s.execute("sunangle", &json!({"delete": "NOPE"}));
+        let del_missing = s.execute("sunangle.delete", &json!({"name": "NOPE"}));
         assert!(del_missing.is_err(), "sunangle delete missing should be refused");
 
         {
@@ -362,7 +362,7 @@ mod tests {
             d.arch.look.sun.angle = Some("A".to_string());
             d.touch_arch();
         }
-        let del_used = s.execute("sunangle", &json!({"delete": "A"}));
+        let del_used = s.execute("sunangle.delete", &json!({"name": "A"}));
         assert!(del_used.is_err(), "sunangle delete used-by-look should be refused");
 
         {
@@ -374,7 +374,7 @@ mod tests {
             });
             d.touch_arch();
         }
-        let del_used_cam = s.execute("sunangle", &json!({"delete": "A"}));
+        let del_used_cam = s.execute("sunangle.delete", &json!({"name": "A"}));
         assert!(del_used_cam.is_err(), "sunangle delete used-by-camera should be refused");
 
         {
@@ -385,7 +385,7 @@ mod tests {
             }
             d.touch_arch();
         }
-        let ok = s.execute("sunangle", &json!({"delete": "A"}));
+        let ok = s.execute("sunangle.delete", &json!({"name": "A"}));
         assert!(ok.is_ok(), "sunangle delete after clearing usage should succeed");
         assert!(list(&mut s).is_empty());
     }
@@ -457,7 +457,7 @@ mod tests {
             });
             d.touch_arch();
         }
-        let r = s.execute("sunangle", &json!({"delete": "SHARED"}));
+        let r = s.execute("sunangle.delete", &json!({"name": "SHARED"}));
         assert!(r.is_err(), "delete should be refused when used by multiple cameras");
     }
 
@@ -470,7 +470,7 @@ mod tests {
             d.arch.cameras.push(Camera3d { name: "CamNoLook".into(), look: None, ..Camera3d::default() });
             d.touch_arch();
         }
-        let r = s.execute("sunangle", &json!({"delete": "FREE"}));
+        let r = s.execute("sunangle.delete", &json!({"name": "FREE"}));
         assert!(r.is_ok(), "delete should succeed when camera has null look");
     }
 
@@ -499,7 +499,7 @@ mod tests {
     fn list_reply_shape_and_dir_round_trip() {
         let mut s = Session::new();
         s.execute("sunangle", &json!({"name": "AZ45", "azimuth": 45.0, "elevation": 40.0})).expect("add compass");
-        let v: Value = s.execute("sunangle", &json!({"list": true})).expect("list");
+        let v: Value = s.execute("sunangle.list", &json!({})).expect("list");
         assert!(v["sunAngles"].as_array().map_or(false, |a| a.len() == 1), "list should hold one row");
         let row = &v["sunAngles"][0];
         for key in ["name", "date", "time", "azimuth", "elevation", "dir", "sunElevation", "sunAzimuth"] {
@@ -525,7 +525,7 @@ mod tests {
             s.execute("sunangle", &json!({"name": "BIGELN", "azimuth": 10.0, "elevation": -big })).is_err(),
             "huge negative elevation must be refused"
         );
-        let v: Value = s.execute("sunangle", &json!({"list": true})).expect("list");
+        let v: Value = s.execute("sunangle.list", &json!({})).expect("list");
         let names: Vec<String> = v["sunAngles"].as_array().unwrap().iter().map(|x| x["name"].as_str().unwrap().to_string()).collect();
         assert_eq!(names, vec!["BIGAZ".to_string()], "only the big-azimuth angle should be stored");
     }
@@ -540,7 +540,7 @@ mod tests {
             d.touch_arch();
         }
         s.execute("sunangle", &json!({"name": "WINTER", "date": "2024-12-21", "time": "solar-noon"})).expect("add date/time angle");
-        let row = &s.execute("sunangle", &json!({"list": true})).expect("list")["sunAngles"][0];
+        let row = &s.execute("sunangle.list", &json!({})).expect("list")["sunAngles"][0];
         assert_eq!(row["date"], json!("2024-12-21"));
         assert_eq!(row["time"], json!("solar-noon"));
         assert!(row["azimuth"].is_null(), "date/time angle stores no stored azimuth");
@@ -555,7 +555,7 @@ mod tests {
         let mut s = Session::new();
         s.execute("sunangle", &json!({"name": "ONE", "azimuth": 0.0, "elevation": 90.0})).expect("add one");
         s.execute("sunangle", &json!({"name": "TWO", "azimuth": 180.0, "elevation": 0.0})).expect("add two");
-        let v: Value = s.execute("sunangle", &json!({"delete": "TWO"})).expect("delete two");
+        let v: Value = s.execute("sunangle.delete", &json!({"name": "TWO"})).expect("delete two");
         assert!(v["sunAngles"].as_array().is_some(), "delete reply must carry the full list");
         let names: Vec<String> = v["sunAngles"].as_array().unwrap().iter().map(|x| x["name"].as_str().unwrap().to_string()).collect();
         assert_eq!(names, vec!["ONE".to_string()], "deleted angle must be gone from the reply");

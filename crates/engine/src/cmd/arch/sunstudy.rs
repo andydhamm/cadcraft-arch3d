@@ -246,7 +246,7 @@ mod tests {
     fn the_stills_are_taken_from_the_camera_that_is_named() {
         let mut s = Session::new();
         s.execute("wall", &json!({"points": [[20, 20], [28, 20]]})).unwrap();
-        s.execute("camera", &json!({"kind": "orbit", "azimuth": 200, "elevation": 40, "distance": 15, "save": "Garden"})).unwrap();
+        s.execute("camera", &json!({"kind": "orbit", "azimuth": 200, "elevation": 40, "distance": 15, "name": "Garden"})).unwrap();
         let d = s.doc().unwrap();
         let azimuth = |p: Value| match camera_of(&p, d).unwrap() {
             Some(Camera::Orbit(o)) => o.azimuth,
@@ -275,7 +275,7 @@ mod tests {
                 "from": "08:00",
                 "to": "08:30",
                 "step": "1h",
-                "out": "test",
+                "path": "test",
             }),
         );
         let msg = r.unwrap_err().to_string();
@@ -292,7 +292,7 @@ mod tests {
                 "from": "08:00",
                 "to": "08:30",
                 "step": "2min",
-                "out": "test",
+                "path": "test",
             }),
         );
         let msg = r.unwrap_err().to_string();

@@ -1012,7 +1012,7 @@ mod tests {
         let m = copy_of(&mut s, &material_id);
         let m_before = copy_json(&s, &m);
         assert!(s.execute("library.edit", &json!({"item": m, "material": {"roughness": 2.0}})).is_err());
-        assert!(s.execute("library.edit", &json!({"item": m, "material": {"colour": "red"}})).is_err());
+        assert!(s.execute("library.edit", &json!({"item": m, "material": {"color": "red"}})).is_err());
         assert!(s.execute("library.edit", &json!({"item": m, "material": {"nonsense": 1}})).is_err());
         assert_eq!(copy_json(&s, &m), m_before, "a refusal changes nothing");
         assert_eq!(copy_json(&s, &id), before, "a refusal changes nothing");
@@ -1023,13 +1023,13 @@ mod tests {
         let dir = TempDir::new("library-edit-hex");
         let mut s = session(&dir);
         let item =
-            s.execute("material.new", &json!({"name": "Sea glass", "class": "glass", "colour": "#3fa7a0", "transparency": 0.6})).unwrap()["item"]
+            s.execute("material.new", &json!({"name": "Sea glass", "class": "glass", "color": "#3fa7a0", "transparency": 0.6})).unwrap()["item"]
                 .as_str()
                 .unwrap()
                 .to_string();
-        let r = s.execute("library.edit", &json!({"item": item, "material": {"roughness": 0.5, "colour": "#336699"}})).unwrap();
+        let r = s.execute("library.edit", &json!({"item": item, "material": {"roughness": 0.5, "color": "#336699"}})).unwrap();
         assert_eq!(r["material"]["colour"], json!("#336699"), "{r}");
-        let m = s.execute("library.item", &json!({"id": item})).unwrap()["item"]["material"].clone();
+        let m = s.execute("library.item", &json!({"item": item})).unwrap()["item"]["material"].clone();
         assert_eq!((&m["colour"], &m["roughness"], &m["transparency"]), (&json!("#336699"), &json!(0.5), &json!(0.6)), "{m}");
         assert_eq!(copy_json(&s, &item)["material"]["colour"], json!([51, 102, 153]));
         assert!(s.execute("library.edit", &json!({"item": item, "material": {"transparency": 0.99}})).is_err());
@@ -1202,7 +1202,7 @@ mod tests {
         let h = pline(&mut s, json!([[0, 0], [0.02, 0], [0.02, 0.05], [0, 0.07]]), true);
         let r = s.execute("library.add", &json!({"objects": [h], "name": "Wainscot cap", "kind": "molding"})).unwrap();
         assert_eq!(r, json!({"item": "user:wainscot-cap", "objects": 1}));
-        let it = s.execute("library.item", &json!({"id": "user:wainscot-cap"})).unwrap();
+        let it = s.execute("library.item", &json!({"item": "user:wainscot-cap"})).unwrap();
         let it = &it["item"];
         assert_eq!((it["kind"].as_str(), it["folder"].as_str()), (Some("molding"), Some("Moldings")));
         assert!((it["size"][0].as_f64().unwrap() - 0.02).abs() < 1e-9 && (it["size"][2].as_f64().unwrap() - 0.07).abs() < 1e-9);
@@ -1833,13 +1833,13 @@ mod tests {
     fn edit_material_with_array_colour_replies_hex() {
         let dir = TempDir::new("library-edit-array-colour");
         let mut s = session(&dir);
-        let item = s.execute("material.new", &json!({"name": "Array colour", "class": "plaster", "colour": "#ffffff"})).unwrap()["item"]
+        let item = s.execute("material.new", &json!({"name": "Array colour", "class": "plaster", "color": "#ffffff"})).unwrap()["item"]
             .as_str()
             .unwrap()
             .to_string();
-        let r = s.execute("library.edit", &json!({"item": item, "material": {"colour": [255, 128, 0]}})).unwrap();
+        let r = s.execute("library.edit", &json!({"item": item, "material": {"color": [255, 128, 0]}})).unwrap();
         assert_eq!(r["material"]["colour"], json!("#ff8000"), "{r}");
-        let m = s.execute("library.item", &json!({"id": item})).unwrap()["item"]["material"].clone();
+        let m = s.execute("library.item", &json!({"item": item})).unwrap()["item"]["material"].clone();
         assert_eq!(m["colour"], json!("#ff8000"), "{m}");
         // The stored file still holds the array form.
         assert_eq!(copy_json(&s, &item)["material"]["colour"], json!([255, 128, 0]));
@@ -1851,7 +1851,7 @@ mod tests {
         let dir = TempDir::new("library-edit-transparency-boundary");
         let mut s = session(&dir);
         let item =
-            s.execute("material.new", &json!({"name": "Boundary", "class": "glass", "colour": "#ffffff", "transparency": 0.0})).unwrap()["item"]
+            s.execute("material.new", &json!({"name": "Boundary", "class": "glass", "color": "#ffffff", "transparency": 0.0})).unwrap()["item"]
                 .as_str()
                 .unwrap()
                 .to_string();
@@ -1860,7 +1860,7 @@ mod tests {
         let e = s.execute("library.edit", &json!({"item": item, "material": {"transparency": 0.96}})).unwrap_err().to_string();
         assert!(e.contains("transparency"), "{e}");
         // The refused edit leaves the previous value.
-        let m = s.execute("library.item", &json!({"id": item})).unwrap()["item"]["material"].clone();
+        let m = s.execute("library.item", &json!({"item": item})).unwrap()["item"]["material"].clone();
         assert_eq!(m["transparency"], json!(0.95), "{m}");
     }
 
@@ -1882,7 +1882,7 @@ mod tests {
         assert_eq!(r["material"]["pattern"]["grout"]["colour"], json!("#0000ff"), "{r}");
         // Reload the library and verify the hex spelling is preserved.
         let mut again = session(&dir);
-        let m = again.execute("library.item", &json!({"id": item})).unwrap()["item"]["material"].clone();
+        let m = again.execute("library.item", &json!({"item": item})).unwrap()["item"]["material"].clone();
         assert_eq!(m["pattern"]["colours"], json!(["#ff0000", "#00ff00"]), "{m}");
         assert_eq!(m["pattern"]["grout"]["colour"], json!("#0000ff"), "{m}");
         // The stored file still holds the array form.

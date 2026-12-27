@@ -33,7 +33,7 @@ def expect_dim(rows, h, value, attached, what, nth=-1):
 # (a) THE NUMBER: the window's locating dimension follows it.
 A = HOUSE + [PV_WINDOW, cmd('dimlinear', {"p1": [-0.1, 8.0], "p2": [4.0, 8.0], "at": [2.0, 9.5]})]
 dxf = os.path.join(tmp, 'dims.dxf')
-rr = run_ok(A + [DIMS, cmd('arch.opening.move', {"opening": "o0", "offset": 5.0}), DIMS], "the window's dimension", save=dxf)
+rr = run_ok(A + [DIMS, cmd('arch.opening.move', {"id": "o0", "offset": 5.0}), DIMS], "the window's dimension", save=dxf)
 h = made_dim(rr, -1)
 expect_dim(rr, h, 4.1, {"p13": ("w3", "rightFace"), "p14": ("o0", "centre")}, "before the move", nth=0)
 d = expect_dim(rr, h, 5.1, {"p13": ("w3", "rightFace"), "p14": ("o0", "centre")}, "THE NUMBER: after moving o0 1 m")
@@ -44,8 +44,8 @@ print("ok (a): 4.1 from w3's outer face to o0's centre; moving o0 by 1 m reads 5
 
 # (b) a wall face: stretch w5 to x = 5.5.
 rr = run_ok(HOUSE + [cmd('dimlinear', {"p1": [-0.1, 5.5], "p2": [5.95, 5.5], "at": [3, 6.5]}), DIMS,
-                     cmd('arch.wall.stretch', {"wall": "w5", "end": "start", "to": [5.5, 3]}),
-                     cmd('arch.wall.stretch', {"wall": "w5", "end": "end", "to": [5.5, 8]}), DIMS], "a wall face")
+                     cmd('arch.wall.stretch', {"id": "w5", "end": "start", "to": [5.5, 3]}),
+                     cmd('arch.wall.stretch', {"id": "w5", "end": "end", "to": [5.5, 8]}), DIMS], "a wall face")
 h = made_dim(rr, -1)
 expect_dim(rr, h, 6.05, {"p13": ("w3", "rightFace"), "p14": ("w5", "leftFace")}, "to w5's face", nth=0)
 expect_dim(rr, h, 5.55, {"p14": ("w5", "leftFace")}, "after w5 moved to x = 5.5")
@@ -53,8 +53,8 @@ print("ok (b): 6.05 to w5's left face follows the wall to 5.55")
 
 # (c) a wall centre line.
 rr = run_ok(HOUSE + [cmd('dimlinear', {"p1": [5.0, -0.1], "p2": [5.0, 3.0], "at": [11.0, 1.5], "rotation": 90}), DIMS,
-                     cmd('arch.wall.stretch', {"wall": "w4", "end": "start", "to": [0, 3.5]}),
-                     cmd('arch.wall.stretch', {"wall": "w4", "end": "end", "to": [10, 3.5]}), DIMS], "a centre line")
+                     cmd('arch.wall.stretch', {"id": "w4", "end": "start", "to": [0, 3.5]}),
+                     cmd('arch.wall.stretch', {"id": "w4", "end": "end", "to": [10, 3.5]}), DIMS], "a centre line")
 h = made_dim(rr, -1)
 expect_dim(rr, h, 3.1, {"p13": ("w0", "rightFace"), "p14": ("w4", "centre")}, "to w4's centre line", nth=0)
 expect_dim(rr, h, 3.6, {"p14": ("w4", "centre")}, "after w4 moved to y = 3.5")
@@ -84,7 +84,7 @@ expect_dim(rr, h, xw - 0.1 + 0.5, {"p14": (cb['id'], "edge")}, "after the cabine
 print(f"ok (d): {xw - 0.1:.3f} to the cabinet's edge grows by 0.5 when the cabinet moves")
 
 # (e) persistence.
-rr = run_ok([DIMS, cmd('arch.opening.move', {"opening": "o0", "offset": 3.0}), DIMS], "the reopened drawing", file=dxf)
+rr = run_ok([DIMS, cmd('arch.opening.move', {"id": "o0", "offset": 3.0}), DIMS], "the reopened drawing", file=dxf)
 ds = pv_dims(rr, 0)
 if len(ds) != 1:
     fail(f"the reopened drawing has the one dimension: {ds}")
@@ -95,8 +95,8 @@ print("ok (e): the attachments survive a DXF round trip and still follow")
 
 # (f) free points stay free.
 rr = run_ok(HOUSE + [PV_WINDOW, cmd('dimlinear', {"p1": [20, 20], "p2": [23, 20], "at": [21.5, 21]}), DIMS,
-                     cmd('arch.opening.move', {"opening": "o0", "offset": 5.0}),
-                     cmd('arch.wall.stretch', {"wall": "w5", "end": "start", "to": [5.5, 3]}), DIMS], "free points")
+                     cmd('arch.opening.move', {"id": "o0", "offset": 5.0}),
+                     cmd('arch.wall.stretch', {"id": "w5", "end": "start", "to": [5.5, 3]}), DIMS], "free points")
 h = made_dim(rr, -1)
 for nth in (0, 1):
     d = pv_dim(pv_dims(rr, nth), h)

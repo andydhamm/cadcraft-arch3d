@@ -4,7 +4,7 @@
 # rectangle; placed with its lower-left at `insert`; an overall width and height dimension.
 import os
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'p7lib.inc')).read())
-_, rows, _, _ = run(HOUSE + ROOF + ['elevation {"side":"south","insert":[0,-20]}', 'arch.inspect {"views":true}'])
+_, rows, _, _ = run(HOUSE + ROOF + ['elevation {"side":"south","at":[0,-20]}', 'arch.inspect {"views":true}'])
 made = reply_with(rows, 'view', what='elevation reply')
 if made.get('view') != 'v0' or made.get('handle') != 'a0030000':
     fail(f"elevation must reply with the new view's id v0: {made}")

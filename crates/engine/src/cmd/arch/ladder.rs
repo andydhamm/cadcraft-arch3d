@@ -228,7 +228,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let mut s = Session::new();
         let out = json!(dir.to_string_lossy());
-        for p in [json!({"out": out}), json!({"camera": "nope", "out": out}), json!({"camera": "nope"}), json!({"camera": 3, "out": 4})] {
+        for p in [json!({"path": out}), json!({"camera": "nope", "path": out}), json!({"camera": "nope"}), json!({"camera": 3, "path": 4})] {
             assert!(s.execute("render.ladder", &p).is_err(), "{p}");
         }
         assert!(!dir.exists());
@@ -298,7 +298,7 @@ mod tests {
     fn ladder_rung_reply_carries_the_look() {
         let mut s = Session::new();
         // Save a camera
-        s.execute("camera", &json!({"save": "c", "azimuth": 30, "elevation": 20, "distance": 12})).unwrap();
+        s.execute("camera", &json!({"name": "c", "azimuth": 30, "elevation": 20, "distance": 12})).unwrap();
         let doc = s.doc().unwrap();
 
         let base = json!({"camera": "c", "seed": 5});
@@ -320,7 +320,7 @@ mod tests {
     fn ladder_rung_look_has_the_film_from_rung_five() {
         let mut s = Session::new();
         // Save a camera
-        s.execute("camera", &json!({"save": "c", "azimuth": 30, "elevation": 20, "distance": 12})).unwrap();
+        s.execute("camera", &json!({"name": "c", "azimuth": 30, "elevation": 20, "distance": 12})).unwrap();
         let doc = s.doc().unwrap();
 
         let base = json!({"camera": "c", "seed": 5});
@@ -423,7 +423,7 @@ mod tests {
     #[test]
     fn ladder_rung_reply_includes_lens_in_look() {
         let mut s = Session::new();
-        s.execute("camera", &json!({"save": "c", "azimuth": 30, "elevation": 20, "distance": 12})).unwrap();
+        s.execute("camera", &json!({"name": "c", "azimuth": 30, "elevation": 20, "distance": 12})).unwrap();
         let doc = s.doc().unwrap();
 
         let base = json!({"camera": "c", "seed": 5});

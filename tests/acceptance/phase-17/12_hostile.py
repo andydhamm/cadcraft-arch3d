@@ -9,37 +9,37 @@ exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'p17lib.inc')
 
 R = house_rooms()
 S = R['S']
-SETUP = HOUSE2 + [STAIR5, NORTH_DECK, cmd('railing', {"path": [[12, 0], [12, 3], [16, 3]]}), GRILLE22]
+SETUP = HOUSE2 + [STAIR5, NORTH_DECK, cmd('railing', {"points": [[12, 0], [12, 3], [16, 3]]}), GRILLE22]
 D = deck_room(inspected(run_ok(SETUP + [INSPECT17], "the set-up"))).get('id')
 FREE = [[20, 0], [24, 0], [24, 3], [20, 3], [20, 0]]
 H = [('stair', {"start": [2, 5], "direction": 0, "openRisers": "yes"}),
      ('stair', {"start": [2, 5], "direction": 0, "stringers": "three"}),
-     ('stair', {"start": [2, 5], "direction": 0, "underside": 0.1}),
-     ('stair', {"start": [2, 5], "direction": 0, "underside": 99}),
+     ('stair', {"start": [2, 5], "direction": 0, "undersideDepth": 0.1}),
+     ('stair', {"start": [2, 5], "direction": 0, "undersideDepth": 99}),
      ('stair', {"start": [2, 5], "direction": 0, "railLeft": "maybe"}),
-     ('stair', {"start": [2, 5], "direction": 0, "planCut": -1}),
+     ('stair', {"start": [2, 5], "direction": 0, "planCutHeight": -1}),
      ('stair.edit', {"id": "s9", "openRisers": True}),
      ('stair.edit', {"id": "s0"}),                                   # nothing to change
      ('stair.edit', {"id": "s0", "stringers": 2}),
-     ('stair.edit', {"id": "s0", "underside": "deep"}),
-     ('deck', {"points": FREE, "boards": "north"}),
-     ('deck', {"points": FREE, "rails": ["auto"]}),                  # 4 edges need 4 entries
-     ('deck', {"points": FREE, "rails": "sometimes"}),
-     ('deck.edit', {"id": "r99", "boards": 0}),
-     ('deck.edit', {"id": S, "boards": 0}),                          # not a deck
+     ('stair.edit', {"id": "s0", "undersideDepth": "deep"}),
+     ('deck', {"polygon": FREE, "boardDirection": "north"}),
+     ('deck', {"polygon": FREE, "rails": ["auto"]}),                  # 4 edges need 4 entries
+     ('deck', {"polygon": FREE, "rails": "sometimes"}),
+     ('deck.edit', {"id": "r99", "boardDirection": 0}),
+     ('deck.edit', {"id": S, "boardDirection": 0}),                          # not a deck
      ('deck.edit', {"id": D, "height": -1}),
-     ('deck.edit', {"id": D, "boards": 1e308}),                      # finite, but |boards| > 360
-     ('railing', {"path": [[0, 10], [4, 10]], "postSpacing": 0}),
-     ('railing', {"path": [[0, 10], [4, 10]], "postSpacing": 99}),
-     ('railing', {"path": [[0, 10], [4, 10]], "inset": 5}),
+     ('deck.edit', {"id": D, "boardDirection": 1e308}),                      # finite, but |boards| > 360
+     ('railing', {"points": [[0, 10], [4, 10]], "postSpacing": 0}),
+     ('railing', {"points": [[0, 10], [4, 10]], "postSpacing": 99}),
+     ('railing', {"points": [[0, 10], [4, 10]], "inset": 5}),
      ('window', {"wall": "w2", "offset": 2.5, "grille": {"across": 0, "down": 2}}),
      ('window', {"wall": "w2", "offset": 2.5, "grille": {"across": 99, "down": 2}}),
      ('window', {"wall": "w2", "offset": 2.5, "grille": {"across": 2, "down": 2, "part": "bottom"}}),
      ('window', {"wall": "w2", "offset": 2.5, "grille": "2x2"}),
-     ('window', {"wall": "w2", "offset": 2.5, "top": "oval"}),
-     ('window', {"wall": "w2", "offset": 2.5, "width": 0.9, "height": 1.2, "top": "segment", "topRise": 2.0}),
-     ('window', {"wall": "w2", "offset": 2.5, "width": 0.9, "height": 0.3, "sill": 0.9, "top": "round"}),
-     ('window', {"wall": "w0", "offset": 5, "top": "roof"}),         # no roof
+     ('window', {"wall": "w2", "offset": 2.5, "topShape": "oval"}),
+     ('window', {"wall": "w2", "offset": 2.5, "width": 0.9, "height": 1.2, "topShape": "segment", "topRise": 2.0}),
+     ('window', {"wall": "w2", "offset": 2.5, "width": 0.9, "height": 0.3, "sill": 0.9, "topShape": "round"}),
+     ('window', {"wall": "w0", "offset": 5, "topShape": "roof"}),         # no roof
      ('window', {"wall": "w2", "offset": 2.5, "roofOffset": -0.1}),
      ('door', {"wall": "w4", "offset": 2, "style": "revolving"}),
      ('door', {"wall": "w4", "offset": 2, "top": "round"}),

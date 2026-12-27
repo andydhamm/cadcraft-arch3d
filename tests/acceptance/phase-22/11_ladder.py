@@ -16,12 +16,12 @@ plain_dir, lens_dir = os.path.join(tmp, 'plain'), os.path.join(tmp, 'lens')
 q = {'size': list(SIZE), 'spp': 8, 'seed': 5, 'timeBudget': 30}
 ref, ref2 = os.path.join(tmp, 'ref.png'), os.path.join(tmp, 'ref2.png')
 rc, rows, so, se = run(SET + [
-    cmd('camera', dict(POSE, save='plain', technique='path')),
-    cmd('camera', dict(POSE, save='wide', technique='photoreal', projection='panini', shift=0.1)),
+    cmd('camera', dict(POSE, name='plain', technique='path')),
+    cmd('camera', dict(POSE, name='wide', technique='photoreal', projection='panini', shift=0.1)),
     render_cmd(ref, 'plain', SIZE, final='path', spp=8, seed=5),
     render_cmd(ref2, 'wide', SIZE, final='path', technique='path', projection='rectilinear', shift=0, aperture=None, film=None, spp=8, seed=5),
-    cmd('render.ladder', dict(q, camera='plain', out=plain_dir)),
-    cmd('render.ladder', dict(q, camera='wide', out=lens_dir))], expect_ok=False, timeout=6000)
+    cmd('render.ladder', dict(q, camera='plain', path=plain_dir)),
+    cmd('render.ladder', dict(q, camera='wide', path=lens_dir))], expect_ok=False, timeout=6000)
 if rc != 0 or errors(se):
     fail('render.ladder is refused or failed: %s' % (errors(se)[:4] or se[-600:]))
 ladders = [r for r in rows if isinstance(r, dict) and isinstance(r.get('rungs'), list)]

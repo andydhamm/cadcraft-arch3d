@@ -402,7 +402,7 @@ mod tests {
             "wall",
             json!({"points": [[0.0, 0.0], [12.0, 0.0], [12.0, 8.0], [0.0, 8.0]], "closed": true, "thickness": 0.2, "exterior": true}),
         );
-        run(&mut s, "roofauto", json!({"style": "gable", "pitchRise": 9, "overhang": 0.3}));
+        run(&mut s, "roofauto", json!({"style": "gable", "pitch": 9, "overhang": 0.3}));
         s
     }
 
@@ -456,11 +456,11 @@ mod tests {
     fn a_waiting_dormer_moves_with_the_house() {
         let mut s = house();
         run(&mut s, "dormer", json!({"at": [6.0, 0.8]}));
-        run(&mut s, "roof.edit", json!({"id": "r0", "pitchRise": 0.3}));
+        run(&mut s, "roof.edit", json!({"id": "r0", "pitch": 0.3}));
         assert_eq!(built(&s), [false]);
         let all = handles(&s, 0, 4);
         run(&mut s, "move", json!({"handles": all, "from": [0.0, 0.0], "to": [30.0, 0.0]}));
-        run(&mut s, "roof.edit", json!({"id": "r0", "pitchRise": 9}));
+        run(&mut s, "roof.edit", json!({"id": "r0", "pitch": 9}));
         assert!(arch(&s).dormers[0].at.near(Vec2::new(36.0, 0.8), 1e-9));
         assert_eq!(built(&s), [true]);
     }
@@ -475,7 +475,7 @@ mod tests {
             "wall",
             json!({"points": [[0.0, 0.0], [12.0, 0.0], [12.0, 8.0], [0.0, 8.0]], "closed": true, "thickness": 0.2, "exterior": true, "level": "Up"}),
         );
-        run(&mut s, "roofauto", json!({"level": "Up", "style": "gable", "pitchRise": 9}));
+        run(&mut s, "roofauto", json!({"level": "Up", "style": "gable", "pitch": 9}));
         run(&mut s, "dormer", json!({"at": [4.0, 0.8], "level": "Up"}));
         let (before, up) = (arch(&s), arch(&s).levels.iter().find(|l| l.name == "Up").map(|l| l.index));
         assert!(before.dormers.len() == 2 && Some(before.dormers[1].level) == up);
@@ -532,14 +532,14 @@ mod tests {
         let mut s = house();
         run(&mut s, "dormer", json!({"at": [6.0, 0.8]}));
         run(&mut s, "skylight", json!({"at": [3.0, 2.0]}));
-        run(&mut s, "roofauto", json!({"pitchRise": 12, "overhang": 0.3}));
+        run(&mut s, "roofauto", json!({"pitch": 12, "overhang": 0.3}));
         assert_eq!(built(&s), [true, true]);
         // Too flat for them for a while: they wait, and say why.
-        run(&mut s, "roof.edit", json!({"id": "r0", "pitchRise": 0.4}));
+        run(&mut s, "roof.edit", json!({"id": "r0", "pitch": 0.4}));
         assert_eq!(built(&s), [false, false]);
         let rows = run(&mut s, "arch.inspect", json!({"dormers": true}));
         assert!(rows["dormers"][0]["problem"].as_str().unwrap().contains("flat"));
-        run(&mut s, "roof.edit", json!({"id": "r0", "pitchRise": 9}));
+        run(&mut s, "roof.edit", json!({"id": "r0", "pitch": 9}));
         assert_eq!(built(&s), [true, true]);
         // The whole house moves with what stands on it.
         let walls: Vec<String> = arch(&s).walls.iter().map(|w| cadcraft_doc::arch::arch_handle(w.id).hex()).collect();
@@ -611,7 +611,7 @@ mod tests {
             .unwrap();
         s.execute("roomdetect", &json!({})).unwrap();
         let gables = json!([{ "wall": "w1", "directive": "gable" }, { "wall": "w3", "directive": "gable" }]);
-        s.execute("roofauto", &json!({ "style": "gable", "pitchRise": 8, "overhang": 0.55, "walls": gables })).unwrap();
+        s.execute("roofauto", &json!({ "style": "gable", "pitch": 8, "overhang": 0.55, "walls": gables })).unwrap();
         let params =
             json!({ "at": [5.75, 1.5], "kind": "shed", "width": 3.6, "wallHeight": 1.0, "pitch": 3, "windowWidth": 2.4, "windowHeight": 0.7 });
         let bare = arch(&s);

@@ -1945,8 +1945,8 @@ mod tests {
         // A stack, an upper level and a vaulted flag.
         exec(
             &mut s,
-            "room",
-            &json!({ "id": "r0", "flatCeiling": false, "ceiling": 2.7, "ceilingStack": [
+            "room.edit",
+            &json!({ "id": "r0", "flatCeiling": false, "ceilingHeight": 2.7, "ceilingStack": [
             {"name": "drywall", "material": "drywall", "thickness": 0.0127}, {"name": "air", "material": null, "thickness": 0.2},
             {"name": "tile", "material": "ceiling-tile", "thickness": 0.016}] }),
         );
@@ -6177,7 +6177,7 @@ mod tests {
         let v = exec(&mut s, "arch.inspect", &json!({ "walls": true }));
         let id = v["walls"][0]["id"].as_str().unwrap_or_default().to_string();
         assert!(v["walls"].as_array().unwrap().iter().all(|w| w["roof"] == "hip"));
-        exec(&mut s, "wall.gable", &json!({ "wall": id, "gable": true }));
+        exec(&mut s, "wall.gable", &json!({ "id": id, "gable": true }));
         let v = exec(&mut s, "arch.inspect", &json!({ "walls": true }));
         assert_eq!(v["walls"][0]["roof"], "gable");
         assert_eq!(v["walls"][1]["roof"], "hip");
@@ -6194,8 +6194,8 @@ mod tests {
 
         // Set gable on wall 0 and wall 2
         let ids: Vec<String> = s.doc().unwrap().arch.walls.iter().map(|w| cadcraft_doc::arch::wall_label(w.id)).collect();
-        exec(&mut s, "wall.gable", &json!({ "wall": ids[0], "gable": true }));
-        exec(&mut s, "wall.gable", &json!({ "wall": ids[2], "gable": true }));
+        exec(&mut s, "wall.gable", &json!({ "id": ids[0], "gable": true }));
+        exec(&mut s, "wall.gable", &json!({ "id": ids[2], "gable": true }));
 
         let v = exec(&mut s, "arch.inspect", &json!({ "walls": true }));
         let walls = v["walls"].as_array().expect("walls array");
@@ -6414,7 +6414,7 @@ mod tests {
         let handle_x = |v: &Value| v["openings"][0]["hardware"]["handleAt"].as_array().expect("handleAt must be an array")[0].as_f64().expect("x");
         let before = exec(&mut s, "arch.inspect", &json!({ "openings": true }));
         let x0 = handle_x(&before);
-        s.execute("arch.opening.move", &json!({ "opening": "o0", "offset": 5.0 })).expect("move");
+        s.execute("arch.opening.move", &json!({ "id": "o0", "offset": 5.0 })).expect("move");
         let after = exec(&mut s, "arch.inspect", &json!({ "openings": true }));
         assert!((handle_x(&after) - x0 - 2.0).abs() < 1e-6, "the handle followed the door by 2 m");
     }

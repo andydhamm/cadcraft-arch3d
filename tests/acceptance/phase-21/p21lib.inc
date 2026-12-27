@@ -53,7 +53,7 @@
 #              attach object), "offset"?} -> {"view", "note", "value"}. view.note.delete {"view", "note"}.
 #        Notes are stored with the view: free ones keep their view coordinates when it regenerates; attached ones
 #        follow the corner of their object's lines.
-#   sheetset {"project"?, "date"?} -> {"project", "date"}
+#   project.info {"project"?, "date"?} -> {"project", "date"}
 #   sheet {"name", "number"?, "title"?, "size"?: paper (default "ARCH D"), "landscape"?: true,
 #          "views": [{"view": plan view name | view id or name | schedule id or name, "level"?, "scale": "1:50" | 50,
 #                     "at"?: [x, y] mm} | {"camera": saved camera, "width"?: mm, "pixels"?: [w, h], "at"?}]}

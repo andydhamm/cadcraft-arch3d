@@ -379,7 +379,7 @@ mod tests {
     #[test]
     fn railing_accepts_post_spacing_and_inset_and_reports_posts() {
         let mut s = new_session();
-        let r = s.execute("railing", &json!({ "path": [[12.0, 0.0], [16.0, 0.0]], "postSpacing": 1.0, "inset": 0.1 })).unwrap();
+        let r = s.execute("railing", &json!({ "points": [[12.0, 0.0], [16.0, 0.0]], "postSpacing": 1.0, "inset": 0.1 })).unwrap();
         assert_eq!(r["postSpacing"], json!(1.0));
         assert_eq!(r["inset"], json!(0.1));
         let posts = r["posts"].as_array().unwrap();
@@ -391,14 +391,14 @@ mod tests {
         let ra = &s.doc().unwrap().arch.railings[0];
         assert_eq!((ra.post_spacing, ra.inset), (1.0, 0.1));
         // A negative inset is right of travel.
-        let r = s.execute("railing", &json!({ "path": [[0.0, 0.0], [2.0, 0.0]], "inset": -0.5 })).unwrap();
+        let r = s.execute("railing", &json!({ "points": [[0.0, 0.0], [2.0, 0.0]], "inset": -0.5 })).unwrap();
         assert!((r["posts"][0][1].as_f64().unwrap() + 0.5).abs() < 1e-6);
     }
 
     #[test]
     fn railing_default_spacing_is_1_8() {
         let mut s = new_session();
-        let r = s.execute("railing", &json!({ "path": simple_path() })).unwrap();
+        let r = s.execute("railing", &json!({ "points": simple_path() })).unwrap();
         assert_eq!(r["postSpacing"], json!(1.8));
         assert_eq!(r["inset"], json!(0.0));
         assert_eq!(s.doc().unwrap().arch.railings[0].post_spacing, 1.8);
@@ -416,7 +416,7 @@ mod tests {
             json!({"inset": 1e308}),
         ] {
             let mut s = new_session();
-            let mut p = json!({ "path": simple_path() });
+            let mut p = json!({ "points": simple_path() });
             if let (Some(a), Some(b)) = (p.as_object_mut(), extra.as_object()) {
                 for (k, v) in b {
                     a.insert(k.clone(), v.clone());
@@ -430,7 +430,7 @@ mod tests {
     #[test]
     fn railing_defaults_to_a_914_guard() {
         let mut s = new_session();
-        let r = s.execute("railing", &json!({ "path": simple_path() })).unwrap();
+        let r = s.execute("railing", &json!({ "points": simple_path() })).unwrap();
         let d = s.doc().unwrap();
         assert_eq!(d.arch.railings.len(), 1);
         assert_eq!(d.arch.railings[0].height, 0.914);
@@ -446,7 +446,7 @@ mod tests {
         let r = s.execute(
             "railing",
             &json!({
-                "path": simple_path(),
+                "points": simple_path(),
                 "height": 0.5,
             }),
         );
@@ -460,7 +460,7 @@ mod tests {
         let r = s.execute(
             "railing",
             &json!({
-                "path": simple_path(),
+                "points": simple_path(),
                 "style": "bogus",
             }),
         );
@@ -475,7 +475,7 @@ mod tests {
             .execute(
                 "railing",
                 &json!({
-                    "path": simple_path(),
+                    "points": simple_path(),
                     "level": 0,
                 }),
             )
@@ -497,7 +497,7 @@ mod tests {
             deck_height: Some(0.9),
             ..cadcraft_doc::arch::Room::default()
         });
-        let r = s.execute("railing", &json!({"path": [[10.0, 3.5], [14.0, 3.5]]})).unwrap();
+        let r = s.execute("railing", &json!({"points": [[10.0, 3.5], [14.0, 3.5]]})).unwrap();
         assert_eq!(r["host"], json!("deck"));
         assert_eq!(r["baseElevation"], json!(0.9));
         let rail = &s.doc().unwrap().arch.railings[0];
@@ -529,7 +529,7 @@ mod tests {
             auto: true,
             ..Railing::default()
         });
-        let err = s.execute("railing", &json!({ "path": [[10.0, 2.01], [14.0, 2.01]] })).err().unwrap();
+        let err = s.execute("railing", &json!({ "points": [[10.0, 2.01], [14.0, 2.01]] })).err().unwrap();
         assert!(matches!(&err, EngineError::Other(msg) if msg == "That deck edge already has a railing."), "{err}");
         assert_eq!(s.doc().unwrap().arch.railings.len(), 1);
     }
@@ -578,7 +578,7 @@ mod tests {
             deck_height: Some(0.9),
             ..cadcraft_doc::arch::Room::default()
         });
-        let r = s.execute("railing", &json!({ "path": [[14.5, 1.0], [18.0, 1.0]] })).unwrap();
+        let r = s.execute("railing", &json!({ "points": [[14.5, 1.0], [18.0, 1.0]] })).unwrap();
         assert_eq!(r["host"], json!("well"));
         assert_eq!(s.doc().unwrap().arch.railings[0].host, RailingHost::Well);
     }
@@ -589,7 +589,7 @@ mod tests {
         let r = s.execute(
             "railing",
             &json!({
-                "path": [[0.0, 0.0], [0.0, 0.0], [3.0, 0.0]],
+                "points": [[0.0, 0.0], [0.0, 0.0], [3.0, 0.0]],
             }),
         );
         assert!(matches!(r, Err(EngineError::BadParams { cmd: _, msg: _ })));
@@ -602,7 +602,7 @@ mod tests {
         let r = s.execute(
             "railing",
             &json!({
-                "path": [[0.0, 0.0], [f64::NAN, 1.0]],
+                "points": [[0.0, 0.0], [f64::NAN, 1.0]],
             }),
         );
         assert!(matches!(r, Err(EngineError::BadParams { cmd: _, msg: _ })));
@@ -616,7 +616,7 @@ mod tests {
         let r = s.execute(
             "railing",
             &json!({
-                "path": pts,
+                "points": pts,
             }),
         );
         assert!(matches!(r, Err(EngineError::BadParams { cmd: _, msg: _ })));
@@ -627,29 +627,29 @@ mod tests {
     fn railing_accepts_spacing_and_inset_boundaries() {
         // postSpacing exactly at 0.3 and 3.0 are accepted.
         let mut s = new_session();
-        let r = s.execute("railing", &json!({"path": simple_path(), "postSpacing": 0.3})).unwrap();
+        let r = s.execute("railing", &json!({"points": simple_path(), "postSpacing": 0.3})).unwrap();
         assert_eq!(r["postSpacing"], json!(0.3));
-        let r = s.execute("railing", &json!({"path": simple_path(), "postSpacing": 3.0})).unwrap();
+        let r = s.execute("railing", &json!({"points": simple_path(), "postSpacing": 3.0})).unwrap();
         assert_eq!(r["postSpacing"], json!(3.0));
         // inset exactly at 0.5 and -0.5 are accepted.
-        let r = s.execute("railing", &json!({"path": simple_path(), "inset": 0.5})).unwrap();
+        let r = s.execute("railing", &json!({"points": simple_path(), "inset": 0.5})).unwrap();
         assert_eq!(r["inset"], json!(0.5));
-        let r = s.execute("railing", &json!({"path": simple_path(), "inset": -0.5})).unwrap();
+        let r = s.execute("railing", &json!({"points": simple_path(), "inset": -0.5})).unwrap();
         assert_eq!(r["inset"], json!(-0.5));
     }
 
     #[test]
     fn railing_refuses_nan_spacing_and_inset() {
         let mut s = new_session();
-        assert!(s.execute("railing", &json!({"path": simple_path(), "postSpacing": f64::NAN})).is_err());
-        assert!(s.execute("railing", &json!({"path": simple_path(), "inset": f64::NAN})).is_err());
+        assert!(s.execute("railing", &json!({"points": simple_path(), "postSpacing": f64::NAN})).is_err());
+        assert!(s.execute("railing", &json!({"points": simple_path(), "inset": f64::NAN})).is_err());
         assert_eq!(s.doc().unwrap().arch.railings.len(), 0);
     }
 
     #[test]
     fn railing_with_minimum_two_points() {
         let mut s = new_session();
-        let r = s.execute("railing", &json!({"path": [[0.0, 0.0], [1.0, 0.0]]})).unwrap();
+        let r = s.execute("railing", &json!({"points": [[0.0, 0.0], [1.0, 0.0]]})).unwrap();
         assert!(r["posts"].as_array().is_some_and(|p| p.len() >= 2));
         assert_eq!(s.doc().unwrap().arch.railings.len(), 1);
     }
@@ -705,10 +705,10 @@ mod tests {
             let d = s.doc_mut().unwrap();
             d.arch.levels = vec![Level { index: 0, elevation: 0.0, ..Level::default() }, Level { index: 1, elevation: 2.7, ..Level::default() }];
         }
-        assert!(s.execute("railing", &json!({ "path": simple_path(), "level": -1 })).is_err());
-        assert!(s.execute("railing", &json!({ "path": simple_path(), "level": 1.5 })).is_err());
+        assert!(s.execute("railing", &json!({ "points": simple_path(), "level": -1 })).is_err());
+        assert!(s.execute("railing", &json!({ "points": simple_path(), "level": 1.5 })).is_err());
         assert_eq!(s.doc().unwrap().arch.railings.len(), 0);
-        let r = s.execute("railing", &json!({ "path": simple_path(), "level": 1 })).unwrap();
+        let r = s.execute("railing", &json!({ "points": simple_path(), "level": 1 })).unwrap();
         assert_eq!(r["id"].as_str().unwrap(), "ra0");
         assert_eq!(s.doc().unwrap().arch.railings[0].level, 1);
     }
@@ -738,7 +738,7 @@ mod tests {
                 ..Railing::default()
             });
         }
-        let r = s.execute("railing", &json!({ "path": [[10.0, 2.0], [12.0, 2.0], [12.0, 4.0]] })).unwrap();
+        let r = s.execute("railing", &json!({ "points": [[10.0, 2.0], [12.0, 2.0], [12.0, 4.0]] })).unwrap();
         assert_eq!(r["host"], json!("deck"));
         assert_eq!(r["baseElevation"], json!(0.9));
         let rail = &s.doc().unwrap().arch.railings[1];
@@ -767,7 +767,7 @@ mod tests {
     #[test]
     fn railing_over_a_deck_with_an_inset_stays_on_the_deck() {
         let (mut s, deck_id) = deck_session();
-        let r = s.execute("railing", &json!({ "path": [[10.0, 3.5], [14.0, 3.5]], "inset": 0.2 })).unwrap();
+        let r = s.execute("railing", &json!({ "points": [[10.0, 3.5], [14.0, 3.5]], "inset": 0.2 })).unwrap();
         assert_eq!(r["host"], json!("deck"));
         assert_eq!(r["baseElevation"], json!(0.9));
         let rail = &s.doc().unwrap().arch.railings[0];
@@ -785,7 +785,7 @@ mod tests {
     fn railing_partly_off_a_deck_stands_on_the_floor() {
         let (mut s, _deck_id) = deck_session();
         // Only the first point is on the deck, so no deck hosts the whole path.
-        let r = s.execute("railing", &json!({ "path": [[10.0, 3.5], [15.0, 3.5]] })).unwrap();
+        let r = s.execute("railing", &json!({ "points": [[10.0, 3.5], [15.0, 3.5]] })).unwrap();
         assert_eq!(r["host"], json!("well"));
         assert_eq!(r["baseElevation"], json!(0.0));
         let rail = &s.doc().unwrap().arch.railings[0];
@@ -808,7 +808,7 @@ mod tests {
                 ..cadcraft_doc::arch::Room::default()
             });
         }
-        let r = s.execute("railing", &json!({ "path": [[12.0, 3.5], [13.0, 3.5]], "host": "well" })).unwrap();
+        let r = s.execute("railing", &json!({ "points": [[12.0, 3.5], [13.0, 3.5]], "host": "well" })).unwrap();
         assert_eq!(r["host"], json!("well"));
         assert_eq!(r["baseElevation"], json!(0.0));
         let rail = &s.doc().unwrap().arch.railings[0];
@@ -894,7 +894,7 @@ mod tests {
         let r = s.execute(
             "railing",
             &json!({
-                "path": [[0.0, 0.0], [f64::INFINITY, 1.0]],
+                "points": [[0.0, 0.0], [f64::INFINITY, 1.0]],
             }),
         );
         assert!(matches!(r, Err(EngineError::BadParams { cmd: _, msg: _ })));
@@ -907,7 +907,7 @@ mod tests {
         let r = s.execute(
             "railing",
             &json!({
-                "path": simple_path(),
+                "points": simple_path(),
                 "thickness": -0.01,
             }),
         );
@@ -934,7 +934,7 @@ mod tests {
         let r = s.execute(
             "railing",
             &json!({
-                "path": [[0.0, 0.0], [3.0, 0.0], [3.0, 2.0], [0.0, 2.0], [0.0, 0.0]],
+                "points": [[0.0, 0.0], [3.0, 0.0], [3.0, 2.0], [0.0, 2.0], [0.0, 0.0]],
             }),
         );
         assert!(r.is_ok());

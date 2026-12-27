@@ -223,7 +223,7 @@ mod tests {
         s.execute("undo", &json!({})).unwrap();
         s.execute("undo", &json!({})).unwrap();
         assert_eq!(s.doc().unwrap().arch, bare, "one step each");
-        let r = s.execute("framing", &json!({ "area": [[-1, -1], [9, -1], [9, 1], [-1, 1]] })).unwrap();
+        let r = s.execute("framing", &json!({ "polygon": [[-1, -1], [9, -1], [9, 1], [-1, 1]] })).unwrap();
         assert_eq!((&r["show"], &r["framedWalls"]), (&json!("areas"), &json!(1)));
         s.execute("framing", &json!({ "show": "none" })).unwrap();
         assert_eq!(s.doc().unwrap().arch, bare);
@@ -235,10 +235,10 @@ mod tests {
         for p in [
             json!({ "show": "half" }),
             json!({ "studSpacing": 0 }),
-            json!({ "stock": 1e300 }),
-            json!({ "area": [[0, 0], [1, 1]] }),
-            json!({ "area": [[0, 0], [4, 4], [4, 0], [0, 4]] }),
-            json!({ "area": [[0, 0], [4, 0], [4, 4]], "level": 9 }),
+            json!({ "stockThickness": 1e300 }),
+            json!({ "polygon": [[0, 0], [1, 1]] }),
+            json!({ "polygon": [[0, 0], [4, 4], [4, 0], [0, 4]] }),
+            json!({ "polygon": [[0, 0], [4, 0], [4, 4]], "level": 9 }),
             json!({ "walls": 1 }),
         ] {
             assert!(s.execute("framing", &p).is_err(), "{p}");
@@ -265,7 +265,7 @@ mod tests {
         let mut s = house();
         let wall = |n: u32| cadcraft_doc::arch::object_handle("wall", cadcraft_doc::arch::ArchId(n)).unwrap().hex();
         for y in [0.0, 6.0] {
-            s.execute("framing", &json!({ "area": [[-1, y - 1.0], [9, y - 1.0], [9, y + 1.0], [-1, y + 1.0]] })).unwrap();
+            s.execute("framing", &json!({ "polygon": [[-1, y - 1.0], [9, y - 1.0], [9, y + 1.0], [-1, y + 1.0]] })).unwrap();
         }
         let two = s.execute("framing", &json!({ "show": "areas" })).unwrap();
         assert_eq!((two["framedWalls"].as_u64(), two["areas"].as_array().map(Vec::len)), (Some(2), Some(2)));
@@ -280,8 +280,8 @@ mod tests {
         let moved = s.execute("framing", &json!({ "show": "areas" })).unwrap();
         assert_eq!(moved["framedWalls"], 2);
         // The one under the point goes back to its finish, the other stays.
-        assert!(s.execute("framing", &json!({ "remove": [0, 0] })).is_err());
-        let one = s.execute("framing", &json!({ "remove": [24, 5] })).unwrap();
+        assert!(s.execute("framing", &json!({ "removeAt": [0, 0] })).is_err());
+        let one = s.execute("framing", &json!({ "removeAt": [24, 5] })).unwrap();
         assert_eq!((one["framedWalls"].as_u64(), one["areas"].as_array().map(Vec::len)), (Some(1), Some(1)));
         s.start("framing").unwrap();
         s.input(Input::Keyword("Remove".into())).unwrap();
