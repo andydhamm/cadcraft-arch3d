@@ -81,6 +81,10 @@ var<private> pt_through: vec3<f32>;
 // a sheet modelled twice, are one face.
 var<private> pt_last: f32;
 
+// The faces the shadow ray has passed, and how many it may: 32 panes, more than folded doors have.
+var<private> pt_faces: u32;
+const VISIBILITY_HITS: u32 = 64u;
+
 // How near the light a shadow ray goes to its own model lets the ray through (glow.rs); 0 for any other ray.
 var<private> pt_shell: f32;
 
@@ -177,13 +181,14 @@ fn trace(o: vec3<f32>, d: vec3<f32>, t_max: f32) -> Hit {
                 if (t > PT_EPS && (t < best_t || (have_best && abs(t - best_t) <= 1.0e-5 && i < best_tri)) && !hit_clipped(o + d * t) && !cut_out(i, copy, hit.y, hit.z)) {
                     if (pt_shadow) {
                         let passed = face_passes(i, copy, d, t_max - t);
-                        if (all(passed == vec3<f32>(0.0))) {
-                            pt_through = passed;
-                            top = 0u;
-                            break;
-                        }
                         if (abs(t - pt_last) > 1.0e-5) {
                             pt_through = pt_through * passed;
+                            pt_faces = pt_faces + 1u;
+                        }
+                        if (all(passed == vec3<f32>(0.0)) || pt_faces == VISIBILITY_HITS) {
+                            pt_through = vec3<f32>(0.0);
+                            top = 0u;
+                            break;
                         }
                         pt_last = t;
                         continue;
@@ -234,10 +239,11 @@ fn trace(o: vec3<f32>, d: vec3<f32>, t_max: f32) -> Hit {
 }
 
 // What reaches o + t_max·d from o: 0 behind an opaque triangle, else what every face passed lets through
-// (`face_passes`), 1 when clear.
+// (`face_passes`), 1 when clear, and 0 after VISIBILITY_HITS faces.
 fn visibility(o: vec3<f32>, d: vec3<f32>, t_max: f32) -> vec3<f32> {
     pt_through = vec3<f32>(1.0);
     pt_last = -1.0;
+    pt_faces = 0u;
     pt_shadow = true;
     _ = trace(o, d, t_max);
     pt_shadow = false;
