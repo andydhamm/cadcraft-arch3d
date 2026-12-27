@@ -87,14 +87,16 @@ fn window_type_of(o: &Opening) -> Option<WindowType> {
 /// free-text label — stays plain glass, so older drawings keep their phase-17 shape whatever the
 /// stored type says.
 fn builder_operation(o: &Opening) -> WindowOperation {
+    builder_type(o).map_or(WindowOperation::Fixed, |w| w.operation)
+}
+
+/// The window type the 3D builder follows; `None` for the plain pane of a legacy style.
+fn builder_type(o: &Opening) -> Option<WindowType> {
     let style = o.style.trim();
     if !SASH_STYLES.iter().any(|s| style.eq_ignore_ascii_case(s)) {
-        return WindowOperation::Fixed;
+        return None;
     }
-    match window_type_of(o) {
-        Some(w) => w.operation,
-        None => WindowOperation::Fixed,
-    }
+    window_type_of(o)
 }
 
 /// One panel of a unit's glass, side by side or stacked, with the depth gap between its track and
@@ -105,51 +107,50 @@ struct Panel {
     off: f64,
 }
 
-/// The glass rectangles of `glass` for `op`: two stacked (hung) or two side by side (slider), one
-/// per panel for a casement family, and the whole rectangle for a fixed or picture window. The
-/// lower sash of a hung window comes first; a single-hung's upper light is fixed (see [`build`]).
+/// The glass rectangles of `glass` for `op`, as many as the type's `sashes`: side by side on two
+/// tracks in turn for a slider, in units of two stacked ones for a hung window (the lower one
+/// first; a single-hung's upper light is fixed, see [`build`]), and side by side for everything else.
 fn panels(o: &Opening, glass: &GlassRect, glass_off: f64) -> Vec<Panel> {
     let at = |rect: GlassRect, off: f64| Panel { rect, off };
     match builder_operation(o) {
         WindowOperation::SingleHung | WindowOperation::DoubleHung => {
             let mid = (glass.z0 + glass.z1) / 2.0;
             // The lower sash stays on today's glass plane, the upper one rides the outer track.
-            vec![
-                at(GlassRect::new(glass.u0, glass.u1, glass.z0, mid), glass_off),
-                at(GlassRect::new(glass.u0, glass.u1, mid, glass.z1), glass_off - TRACK),
-            ]
+            let unit = |p: Panel| {
+                let (u0, u1) = (p.rect.u0, p.rect.u1);
+                [at(GlassRect::new(u0, u1, glass.z0, mid), glass_off), at(GlassRect::new(u0, u1, mid, glass.z1), glass_off - TRACK)]
+            };
+            panels_of(o, glass, glass_off).into_iter().flat_map(unit).collect()
         }
         WindowOperation::Slider => {
-            let mid = (glass.u0 + glass.u1) / 2.0;
-            // The sash nearer the host wall's start keeps today's plane, the other the inner track.
-            vec![
-                at(GlassRect::new(glass.u0, mid, glass.z0, glass.z1), glass_off),
-                at(GlassRect::new(mid, glass.u1, glass.z0, glass.z1), glass_off + TRACK),
-            ]
+            let n = panel_count(o);
+            let step = (glass.u1 - glass.u0) / n as f64;
+            let edge = |i: usize| if i == n { glass.u1 } else { glass.u0 + step * i as f64 };
+            // The sash nearest the host wall's start keeps today's plane, the next the inner track, and so on.
+            let track = |i: usize| if i % 2 == 0 { glass_off } else { glass_off + TRACK };
+            (0..n).map(|i| at(GlassRect::new(edge(i), edge(i + 1), glass.z0, glass.z1), track(i))).collect()
         }
-        WindowOperation::Casement | WindowOperation::Awning | WindowOperation::Hopper => panel_panels(o, glass, glass_off),
-        _ => vec![at(*glass, glass_off)],
+        _ => panel_panels(o, glass, glass_off),
     }
 }
 
-/// How many glass panels a window that opens is split into.
+/// How many glass panels a window has side by side.
 ///
-/// The type's `sashes` decides it and nothing else — the glass width does not — so a one-sash
+/// The type's `sashes` ([`WindowType::lights`]) decides it and nothing else — the glass width does not — so a one-sash
 /// casement stays one panel however wide its glass is, and a wide one-sash unit is not cut in two.
 /// Read through [`Opening::opening_type`], the same accessor [`builder_operation`] uses, so a window
 /// built by a command and the same window read back from a drawing split identically, and the kind
-/// of the opening never enters it. Clamped to 1..=9.
+/// of the opening never enters it. Clamped to what the operation can have: a slider 2 to 4 sashes,
+/// a hung window units of two, anything else 1 to 9. A window whose style names no operation is one
+/// plain pane.
 fn panel_count(o: &Opening) -> usize {
-    let sashes = match window_type_of(o) {
-        Some(w) => w.sashes,
-        None => return 1,
-    };
-    if sashes == 0 {
-        return 1;
+    let Some(window) = builder_type(o) else { return 1 };
+    let sashes = window.lights();
+    match window.operation {
+        WindowOperation::Slider => usize::from(sashes.clamp(2, 4)),
+        WindowOperation::SingleHung | WindowOperation::DoubleHung => usize::from((sashes.min(9) / 2).max(1)),
+        _ => usize::from(sashes.clamp(1, 9)),
     }
-    // The literal takes the field's own integer type, so the count is clamped before it is cast.
-    let sashes = sashes.min(9);
-    sashes as usize
 }
 
 /// The panel rectangles of a window that opens: side by side with a mullion between them when the
@@ -248,7 +249,12 @@ pub fn build(o: &Opening, glass: &GlassRect, prefix: &str, glass_off: f64) -> (V
         };
         let mut boxes = Vec::new();
         let mut panes = Vec::new();
-        build_fixed(o, &glass, prefix, glass_off, &mut boxes, &mut panes);
+        for p in panel_panels(o, &glass, glass_off) {
+            build_fixed(o, &p.rect, prefix, glass_off, &mut boxes, &mut panes);
+        }
+        if !panes.is_empty() && o.frame_depth.is_finite() && o.frame_depth > 0.0 {
+            boxes.extend(mullion_us(o, &glass).into_iter().map(|u| mullion(u, &glass, glass_off, o.frame_depth, prefix)));
+        }
         return (boxes, panes);
     }
 
@@ -265,20 +271,18 @@ pub fn build(o: &Opening, glass: &GlassRect, prefix: &str, glass_off: f64) -> (V
         }
         // A single-hung's upper light is fixed in the frame: it is glazed straight in with no
         // sash members, so a single-hung carries one sash and a double-hung carries two.
-        if k == 1 && matches!(operation, WindowOperation::SingleHung) {
+        if k % 2 == 1 && matches!(operation, WindowOperation::SingleHung) {
             build_fixed(o, &p.rect, prefix, p.off, &mut boxes, &mut panes);
         } else {
             build_sash(o, &p.rect, prefix, p.off, &mut boxes, &mut panes);
         }
     }
-    // A mullion between every pair of neighbouring panels of a window that opens, full frame depth.
+    // A mullion between every pair of neighbouring panels, full frame depth; a slider's sashes meet
+    // on their tracks with none.
     // How many there are follows the type's `sashes`, never the glass width. A frame depth that is
     // not usable cannot build a closed solid, so the mullions are omitted rather than emitted with
     // poisoned depth.
-    if matches!(builder_operation(o), WindowOperation::Casement | WindowOperation::Awning | WindowOperation::Hopper)
-        && o.frame_depth.is_finite()
-        && o.frame_depth > 0.0
-    {
+    if operation != WindowOperation::Slider && o.frame_depth.is_finite() && o.frame_depth > 0.0 {
         // A unit whose panels were all dropped by the usable-area filter carries no mullion either:
         // the glass is not there to be divided, so the members would float with nothing between them.
         for u in mullion_us(o, glass) {
@@ -455,6 +459,7 @@ mod tests {
         let count = sashes as _;
         if let Some(w) = o.window_type.as_mut() {
             w.sashes = count;
+            w.sashes_set = true;
         }
         o
     }
@@ -1069,6 +1074,42 @@ mod tests {
         assert!(boxes.iter().any(|b| b.material == "window-mullion"), "a usable frame depth carries the mullion");
     }
 
+    /// A window shows as many panes as it reports sashes, whatever its style: a slider's meet on two tracks in turn,
+    /// a hung window's stand in units of two, and the others have a mullion between them.
+    #[test]
+    fn every_style_draws_the_sashes_it_reports() {
+        let glass = GlassRect::new(-1.5, 1.5, 0.95, 2.35);
+        for (style, op, sashes, mullions) in [
+            ("slider", WindowOperation::Slider, 3, 0),
+            ("slider", WindowOperation::Slider, 4, 0),
+            ("double-hung", WindowOperation::DoubleHung, 4, 1),
+            ("single-hung", WindowOperation::SingleHung, 6, 2),
+            ("casement", WindowOperation::Casement, 3, 2),
+            ("fixed", WindowOperation::Fixed, 3, 2),
+            ("picture", WindowOperation::Picture, 2, 1),
+        ] {
+            let o = window_with_sashes(style, 3.0, 1.4, 0.95, op, sashes);
+            let (boxes, panes) = crate::sash::build(&o, &glass, "window", 0.02);
+            let count = |m: &str| boxes.iter().filter(|b| b.material == m).count();
+            assert_eq!((panes.len(), count("window-glass")), (sashes as usize, sashes as usize), "{style} {sashes}");
+            assert_eq!(count("window-mullion"), mullions, "{style} {sashes}");
+            for (i, a) in panes.iter().enumerate() {
+                assert!((a.width - panes[0].width).abs() < 2.0 * MEMBER + MULLION_W, "{style}: equal lights: {panes:?}");
+                for b in &panes[i + 1..] {
+                    let apart = (a.centre_u - b.centre_u).abs() >= (a.width + b.width) / 2.0
+                        || (a.centre_z - b.centre_z).abs() >= (a.height + b.height) / 2.0;
+                    assert!(apart, "{style}: panes overlap: {a:?} {b:?}");
+                }
+            }
+            if style == "slider" {
+                assert!(panes.windows(2).all(|p| (p[0].off - p[1].off).abs() > 0.04), "neighbours run on two tracks");
+            }
+            if style == "single-hung" {
+                assert_eq!(count("window-sash"), 4 * 3, "three lower sashes under three fixed lights");
+            }
+        }
+    }
+
     /// Every member and pane a sash unit reports stays inside the glass rectangle it was given.
     #[test]
     fn every_sash_member_and_pane_stays_inside_the_glass_it_was_given() {
@@ -1540,18 +1581,23 @@ mod tests {
         }
     }
 
-    /// A hung or sliding unit never gains a mullion no matter what the type's `sashes` says: the
-    /// split is vertical for a hung window and along the wall for a slider, both split in two.
+    /// A stored count that a hung or a sliding window cannot have is drawn as the nearest one it can: pairs of sashes
+    /// with a mullion between the pairs, or two to four sashes on their tracks with none.
     #[test]
-    fn a_hung_and_a_slider_ignore_the_sash_count_for_mullions() {
+    fn a_hung_and_a_slider_draw_only_the_sashes_they_can_have() {
         let glass = GlassRect::new(-1.2, 1.2, 0.95, 2.35);
-        for (style, op) in [("double-hung", WindowOperation::DoubleHung), ("slider", WindowOperation::Slider)] {
-            for sashes in [1u32, 3, 9] {
-                let o = window_with_sashes(style, 2.4, 1.4, 0.95, op, sashes);
-                let (boxes, panes) = crate::sash::build(&o, &glass, "window", 0.0);
-                assert_eq!(panes.len(), 2, "{style} carries two panes whatever its sash count ({sashes})");
-                assert!(!boxes.iter().any(|b| b.material == "window-mullion"), "{style} carries no mullion at {sashes} sashes");
-            }
+        for (style, op, sashes, drawn, mullions) in [
+            ("double-hung", WindowOperation::DoubleHung, 1u32, 2, 0),
+            ("double-hung", WindowOperation::DoubleHung, 3, 2, 0),
+            ("double-hung", WindowOperation::DoubleHung, 9, 8, 3),
+            ("slider", WindowOperation::Slider, 1, 2, 0),
+            ("slider", WindowOperation::Slider, 3, 3, 0),
+            ("slider", WindowOperation::Slider, 9, 4, 0),
+        ] {
+            let o = window_with_sashes(style, 2.4, 1.4, 0.95, op, sashes);
+            let (boxes, panes) = crate::sash::build(&o, &glass, "window", 0.0);
+            assert_eq!(panes.len(), drawn, "{style} {sashes}");
+            assert_eq!(boxes.iter().filter(|b| b.material == "window-mullion").count(), mullions, "{style} {sashes}");
         }
     }
 

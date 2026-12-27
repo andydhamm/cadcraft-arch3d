@@ -66,6 +66,23 @@ fn hinge_of(i: usize, n: usize) -> Hinge {
     if n == 1 || i % 2 == 0 { Hinge::Left } else { Hinge::Right }
 }
 
+/// How far a door's pull stays from the door's top and bottom (m).
+const PULL_MARGIN: f64 = 0.075;
+/// The height of a pull on a tall cabinet's door above the floor (m).
+const HAND_HEIGHT: f64 = 1.05;
+
+/// The height of the pull of a door from `v0` to `v1` above the floor: near the bottom on a wall
+/// cabinet, near the top on a base cabinet, at hand height on a tall one or as near to it as the
+/// door reaches.
+pub(crate) fn door_pull_height(kind: CabinetKind, v0: f64, v1: f64) -> f64 {
+    let (low, high) = (v0 + PULL_MARGIN, v1 - PULL_MARGIN);
+    match kind {
+        CabinetKind::Wall => low,
+        CabinetKind::Tall => HAND_HEIGHT.min(high).max(low),
+        CabinetKind::Base => high,
+    }
+}
+
 /// The fronts of a cabinet, in the order arch3d builds them.
 pub fn fronts(model: &ArchModel, c: &Cabinet) -> Vec<FrontInfo> {
     if let Some(face) = &c.face {
@@ -92,7 +109,7 @@ pub fn fronts(model: &ArchModel, c: &Cabinet) -> Vec<FrontInfo> {
                 FrontKind::Drawer => Some([(x0 + x1) / 2.0, (v0 + v1) / 2.0]),
                 FrontKind::Door => {
                     let u = if hinge == Some(Hinge::Right) { x0 + 0.05 } else { x1 - 0.05 };
-                    let v = if c.kind == CabinetKind::Wall { v0 + 0.075 } else { v1 - 0.075 };
+                    let v = door_pull_height(c.kind, v0, v1);
                     Some([u, v])
                 }
             }
@@ -465,6 +482,22 @@ mod tests {
         c.pull = Some("bar".into());
         let f = fronts(&m, &c);
         assert!((f[0].pull.unwrap()[1] - (1.4 + 0.075)).abs() < 1e-12);
+    }
+
+    /// A tall door is opened at hand height; a short one above or below it where it is nearest to the hand.
+    #[test]
+    fn tall_cabinet_door_pulls_are_within_reach() {
+        let m = ArchModel::default();
+        let mut c = cab(0, 0.0, Fronts::Doors);
+        (c.kind, c.height, c.pull) = (CabinetKind::Tall, 2.37, Some("bar".into()));
+        for f in fronts(&m, &c).iter().filter(|f| f.kind == FrontKind::Door) {
+            let v = f.pull.unwrap()[1];
+            assert!((1.0..=1.1).contains(&v), "{v}");
+        }
+        for (v0, v1, want) in [(0.1, 2.3, 1.05), (0.1, 0.9, 0.825), (1.4, 2.3, 1.475), (1.0, 2.3, 1.075)] {
+            assert!((door_pull_height(CabinetKind::Tall, v0, v1) - want).abs() < 1e-12, "{v0} to {v1}");
+        }
+        assert!(door_pull_height(CabinetKind::Tall, 1.0, 1.1).is_finite(), "a door shorter than two margins");
     }
 
     #[test]

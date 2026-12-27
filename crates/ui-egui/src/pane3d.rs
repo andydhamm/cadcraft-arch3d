@@ -2897,7 +2897,7 @@ pub fn surface_of(
             Surface::Cabinet { cabinet, .. } if model.cabinets.iter().any(|c| c.id == cabinet) => return Some(s),
             Surface::RoomMolding { room, .. } if model.room(room).is_some() => return Some(s),
             Surface::MoldingLine(l) if model.molding_line(l).is_some() => return Some(s),
-            Surface::Casing(o) if model.openings.iter().any(|x| x.id == o) => return Some(s),
+            Surface::Casing(o) | Surface::Opening { opening: o, .. } if model.openings.iter().any(|x| x.id == o) => return Some(s),
             _ => {}
         }
     }
@@ -2916,6 +2916,9 @@ pub fn surface_of(
     }
     if part == "casing" {
         return model.openings.iter().find(|o| o.id == object).map(|_| Surface::Casing(object));
+    }
+    if let Some(part) = cadcraft_arch3d::paint::opening_part(material) {
+        return model.openings.iter().find(|o| o.id == object).map(|_| Surface::Opening { opening: object, part });
     }
     // Boards and framing carry a material of their own, not the paint of what stands behind them.
     let boards = ["molding-", "wall-trim", "frame-", "wainscot", "ceiling-beam"];
@@ -3135,6 +3138,30 @@ mod tests {
         assert_eq!(surface_of(&m, cadcraft_doc::ArchId(9), "backsplash", "backsplash", n), None);
         assert_eq!(surface_of(&m, ct, "glass", "glass-wall", n), None);
         assert_eq!(surface_of(&m, ct, "molding", "molding-room-base-0", n), None);
+    }
+
+    /// A click on a door's leaf or on any bar of a window's frame picks that part, painted or not.
+    #[test]
+    fn a_click_on_a_door_or_a_window_picks_its_leaf_or_its_frame() {
+        use cadcraft_doc::arch::{Opening, OpeningKind, OpeningPart, Surface};
+        let mut m = single_wall();
+        let id = m.push_opening(Opening::new(m.walls[0].id, 1.0, 0.9, 2.1, OpeningKind::Door));
+        let n = [0.0, 1.0, 0.0];
+        for (part, material, want) in [
+            ("leaf", "door-leaf", Some(OpeningPart::Leaf)),
+            ("leaf", "garage-leaf", Some(OpeningPart::Leaf)),
+            ("frame", "door-frame", Some(OpeningPart::Frame)),
+            ("sash", "window-sash-lower", Some(OpeningPart::Frame)),
+            ("mullion", "window-mullion", Some(OpeningPart::Frame)),
+            ("grille", "window-grille:#1c1d1f", Some(OpeningPart::Frame)),
+            ("leaf", "paint:opening/o0/leaf", Some(OpeningPart::Leaf)),
+            ("glass", "door-glass", None),
+            ("hardware", "door-leaf-hardware", None),
+        ] {
+            let want = want.map(|part| Surface::Opening { opening: id, part });
+            assert_eq!(surface_of(&m, id, part, material, n), want, "{material}");
+        }
+        assert_eq!(surface_of(&m, cadcraft_doc::ArchId(9), "leaf", "door-leaf", n), None, "a door that is gone");
     }
 
     /// Boards carry a material of their own: a click on one never paints the wall or the ceiling behind it. The skin

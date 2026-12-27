@@ -83,6 +83,7 @@ fn model(class: &str) -> (ArchModel, Vec<String>) {
         ..Default::default()
     });
     m.push_opening(Opening::new(ArchId(0), 2.0, 1.0, 1.2, OpeningKind::Window));
+    m.push_opening(Opening::new(ArchId(0), 4.0, 0.9, 2.1, OpeningKind::Door));
     let mut keys: Vec<String> = (0..5).flat_map(|w| [format!("wall/w{w}/left"), format!("wall/w{w}/right")]).collect();
     keys.extend(
         [
@@ -101,6 +102,9 @@ fn model(class: &str) -> (ArchModel, Vec<String>) {
             "cabinet/cb1/lightRail",
             "cabinet/cb1/frame",
             "opening/o0/casing",
+            "opening/o0/frame",
+            "opening/o1/leaf",
+            "opening/o1/frame",
         ]
         .map(String::from),
     );
@@ -210,7 +214,7 @@ fn the_grain_runs_along_every_run_of_trim() {
     let (mut cache, _) = cadcraft_arch3d::SceneCache::new(&model);
     same(&cache, &model, "at first");
     let mut next = model.clone();
-    for key in ["room/r0/base", "moldingLine/ml0", "opening/o0/casing", "cabinet/cb1/crown"] {
+    for key in ["room/r0/base", "moldingLine/ml0", "opening/o0/casing", "opening/o0/frame", "opening/o1/leaf", "cabinet/cb1/crown"] {
         next.paints.insert(key.into(), Paint { material: Some(MaterialRef::Colour([9, 9, 9])), ..Default::default() });
         cache.update(&next);
         same(&cache, &next, key);

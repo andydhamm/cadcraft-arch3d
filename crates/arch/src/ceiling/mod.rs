@@ -265,13 +265,26 @@ pub fn hang_z(model: &ArchModel, level: u32, p: Vec2) -> Option<f64> {
     soffit::bottom_at(model, level, p).or_else(|| finished_ceiling_at(model, level, p))
 }
 
+/// The ceiling of a room without a finish stack is drawn this thick, under [`finished_ceiling_at`] (m).
+const CEILING_SOLID: f64 = 0.02;
+
+/// Where the top of a ceiling item `height` high goes at plan point `p` on `level` (absolute z):
+/// [`hang_z`], or for one that would be hidden in the drawn ceiling the underside of that.
+pub fn item_top(model: &ArchModel, level: u32, p: Vec2, height: f64) -> Option<f64> {
+    let z = hang_z(model, level, p)?;
+    let hidden = height <= CEILING_SOLID
+        && soffit::bottom_at(model, level, p).is_none()
+        && room_at_point(model, level, p).is_some_and(|r| stack::layers(&r.ceiling_stack).next().is_none());
+    Some(if hidden { z - CEILING_SOLID } else { z })
+}
+
 /// The elevation of level `level` (0 when the model has no such level).
 fn level_elevation(model: &ArchModel, level: u32) -> f64 {
     model.level(level).map_or(0.0, |l| l.elevation)
 }
 
 /// The ceiling-placed furnishings on `level` whose top (level elevation + elevation + height)
-/// is within 1e-6 of [`hang_z`] at their point: the items to [`reseat`] after a ceiling change.
+/// is within 1e-6 of [`item_top`] at their point: the items to [`reseat`] after a ceiling change.
 /// Items someone moved off the ceiling by hand are not listed, so they stay where they are.
 pub fn seated_ceiling_items(model: &ArchModel, level: u32) -> Vec<ArchId> {
     let base = level_elevation(model, level);
@@ -282,13 +295,13 @@ pub fn seated_ceiling_items(model: &ArchModel, level: u32) -> Vec<ArchId> {
         .filter(|f| {
             let top = base + f.elevation + f.size[2];
             let at = Vec2::new(f.at[0], f.at[1]);
-            top.is_finite() && hang_z(model, level, at).is_some_and(|h| (top - h).abs() <= SEATED)
+            top.is_finite() && item_top(model, level, at, f.size[2]).is_some_and(|h| (top - h).abs() <= SEATED)
         })
         .map(|f| f.id)
         .collect()
 }
 
-/// Hang every listed furnishing from [`hang_z`] at its point again: elevation = hang_z - level
+/// Hang every listed furnishing from [`item_top`] at its point again: elevation = item_top - level
 /// elevation - height. Items with no ceiling over them stay. Returns how many moved.
 ///
 /// Every command that changes a ceiling lists the seated items before it changes the model
@@ -299,7 +312,7 @@ pub fn reseat(model: &mut ArchModel, items: &[ArchId]) -> usize {
     for id in items {
         let Some(f) = model.furnishings.iter().find(|f| f.id == *id) else { continue };
         let (level, at, height) = (f.level, Vec2::new(f.at[0], f.at[1]), f.size[2]);
-        let Some(h) = hang_z(model, level, at) else { continue };
+        let Some(h) = item_top(model, level, at, height) else { continue };
         let elevation = h - level_elevation(model, level) - height;
         if !elevation.is_finite() {
             continue;

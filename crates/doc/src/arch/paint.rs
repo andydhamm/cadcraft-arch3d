@@ -112,6 +112,26 @@ impl CabinetPart {
     }
 }
 
+/// A part of a door, a window or a garage door.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OpeningPart {
+    /// The leaves of a door or the panels of a garage door, without their glass.
+    Leaf,
+    /// The frame with the sashes, the mullions and the grille bars in it.
+    Frame,
+}
+
+impl OpeningPart {
+    /// `leaf` or `frame`.
+    pub fn name(self) -> &'static str {
+        match self {
+            OpeningPart::Leaf => "leaf",
+            OpeningPart::Frame => "frame",
+        }
+    }
+}
+
 /// A paintable surface.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Surface {
@@ -161,6 +181,13 @@ pub enum Surface {
     MoldingLine(ArchId),
     /// The casing around a door or a window.
     Casing(ArchId),
+    /// The leaf or the frame of a door or a window.
+    Opening {
+        /// The door or window.
+        opening: ArchId,
+        /// Which part.
+        part: OpeningPart,
+    },
     /// The ground: the terrain, out to the horizon.
     Terrain,
     /// A road, driveway, sidewalk or other path on the terrain, by its modifier's id.
@@ -199,6 +226,7 @@ impl Surface {
             Surface::RoomMolding { room, kind } => format!("room/r{}/{}", room.0, kind.key()),
             Surface::MoldingLine(l) => format!("moldingLine/ml{}", l.0),
             Surface::Casing(o) => format!("opening/o{}/casing", o.0),
+            Surface::Opening { opening, part } => format!("opening/o{}/{}", opening.0, part.name()),
             Surface::Terrain => format!("terrain/{}", terrain_label(None)),
             Surface::Path(id) => format!("terrain/{}", terrain_label(Some(*id))),
         }
@@ -216,7 +244,7 @@ impl Surface {
             Surface::Countertop(_) | Surface::Backsplash(_) => self.key(),
             Surface::Electrical(_) | Surface::MoldingLine(_) | Surface::Terrain | Surface::Path(_) => self.key(),
             Surface::RoomMolding { room, .. } => format!("room/r{}", room.0),
-            Surface::Casing(o) => format!("opening/o{}", o.0),
+            Surface::Casing(o) | Surface::Opening { opening: o, .. } => format!("opening/o{}", o.0),
         }
     }
 
@@ -262,7 +290,15 @@ impl Surface {
             ["moldingLine", l] => Some(Surface::MoldingLine(ArchId(labelled(l, "ml")?))),
             ["terrain", "t0"] => Some(Surface::Terrain),
             ["terrain", m] => Some(Surface::Path(labelled(m, "tm")?)),
-            ["opening", o, "casing"] => Some(Surface::Casing(ArchId(labelled(o, "o")?))),
+            ["opening", o, part] => {
+                let opening = ArchId(labelled(o, "o")?);
+                match *part {
+                    "casing" => Some(Surface::Casing(opening)),
+                    "leaf" => Some(Surface::Opening { opening, part: OpeningPart::Leaf }),
+                    "frame" => Some(Surface::Opening { opening, part: OpeningPart::Frame }),
+                    _ => None,
+                }
+            }
             _ => None,
         }
     }
@@ -296,6 +332,8 @@ mod tests {
             (Surface::RoomMolding { room: ArchId(2), kind: MoldingKind::Crown }, "room/r2/crown", "room/r2"),
             (Surface::MoldingLine(ArchId(4)), "moldingLine/ml4", "moldingLine/ml4"),
             (Surface::Casing(ArchId(5)), "opening/o5/casing", "opening/o5"),
+            (Surface::Opening { opening: ArchId(5), part: OpeningPart::Leaf }, "opening/o5/leaf", "opening/o5"),
+            (Surface::Opening { opening: ArchId(0), part: OpeningPart::Frame }, "opening/o0/frame", "opening/o0"),
             (Surface::Terrain, "terrain/t0", "terrain/t0"),
             (Surface::Path(0), "terrain/tm0", "terrain/tm0"),
             (Surface::Path(12), "terrain/tm12", "terrain/tm12"),

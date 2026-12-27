@@ -303,6 +303,9 @@ pub struct WindowType {
     pub projection: Projection,
     /// Number of sashes (lites across a projection), 1 to 9.
     pub sashes: u8,
+    /// True when `sashes` was asked for: a fixed or picture window is divided only then ([`Self::lights`]).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub sashes_set: bool,
     /// Style number, 1 to 99.
     pub style_no: u8,
     /// Depth of a bay, box or bow, in metres.
@@ -313,21 +316,53 @@ pub struct WindowType {
 
 impl Default for WindowType {
     fn default() -> Self {
-        Self { operation: WindowOperation::Fixed, projection: Projection::Flat, sashes: 1, style_no: 1, projection_depth: 0.6, side_angle: 45.0 }
+        Self {
+            operation: WindowOperation::Fixed,
+            projection: Projection::Flat,
+            sashes: 1,
+            sashes_set: false,
+            style_no: 1,
+            projection_depth: 0.6,
+            side_angle: 45.0,
+        }
     }
 }
 
 impl WindowType {
-    /// Refuse an impossible combination of operation, projection, sashes and style.
+    /// How many sashes the window shows. A fixed or picture window in the wall's plane is one light
+    /// unless its sashes were asked for: the number it has may be left from what it was before.
+    pub fn lights(&self) -> u8 {
+        let whole = matches!(self.operation, WindowOperation::Fixed | WindowOperation::Picture) && self.projection == Projection::Flat;
+        if whole && !self.sashes_set { 1 } else { self.sashes }
+    }
+
+    /// Give the window `operation`. A fixed or picture window made of one whose sashes were its
+    /// operation (hung or sliding) becomes one light; one that was divided stays divided.
+    pub fn set_operation(&mut self, operation: WindowOperation) {
+        let paired = |op| matches!(op, WindowOperation::SingleHung | WindowOperation::DoubleHung | WindowOperation::Slider);
+        if matches!(operation, WindowOperation::Fixed | WindowOperation::Picture) && self.projection == Projection::Flat {
+            (self.sashes, self.sashes_set) = if paired(self.operation) || self.lights() == 1 { (1, false) } else { (self.sashes, true) };
+        }
+        self.operation = operation;
+    }
+
+    /// Give the window `sashes`, as asked for.
+    pub fn set_sashes(&mut self, sashes: u8) {
+        (self.sashes, self.sashes_set) = (sashes, true);
+    }
+
+    /// Refuse an impossible combination of operation, projection, sashes and style. How many sashes
+    /// a window has is its operation's matter in the wall's plane and its projection's outside it.
     pub fn check(&self) -> Result<(), TypeError> {
         if !(1..=9).contains(&self.sashes) {
             return Err(TypeError::new("sashes", format!("{} sashes is outside 1 to 9", self.sashes)));
         }
+        let flat = self.projection == Projection::Flat;
         match self.operation {
-            WindowOperation::SingleHung | WindowOperation::DoubleHung if self.sashes % 2 != 0 => {
+            WindowOperation::SingleHung | WindowOperation::DoubleHung if flat && self.sashes % 2 != 0 => {
                 return Err(TypeError::new("sashes", format!("a {} window has an even number of sashes", self.operation.name())));
             }
-            WindowOperation::Slider if !(2..=4).contains(&self.sashes) => {
+            WindowOperation::Slider if flat && !(2..=4).contains(&self.sashes) => {
                 return Err(TypeError::new("sashes", "a slider has 2 to 4 sashes"));
             }
             _ => {}
@@ -612,7 +647,7 @@ const fn door(op: DoorOperation, leaves: u8, leaf: LeafKind, leaves_set: bool) -
 }
 
 const fn window(op: WindowOperation, projection: Projection, sashes: u8, side_angle: f64) -> OpeningType {
-    OpeningType::Window(WindowType { operation: op, projection, sashes, style_no: 1, projection_depth: 0.6, side_angle })
+    OpeningType::Window(WindowType { operation: op, projection, sashes, sashes_set: false, style_no: 1, projection_depth: 0.6, side_angle })
 }
 
 const fn row(kind: OpeningKind, name: &'static str, ty: OpeningType, leaves_by_width: bool) -> StyleEntry {
@@ -774,6 +809,43 @@ impl Opening {
 mod tests {
     use super::*;
 
+    /// A fixed or picture window is divided only when that was asked for, and a drawing saved before that was
+    /// written down reads and saves the same.
+    #[test]
+    fn a_fixed_window_is_divided_only_when_asked_for() {
+        let of = |operation, sashes| WindowType { operation, sashes, ..WindowType::default() };
+        for op in [WindowOperation::Fixed, WindowOperation::Picture] {
+            assert_eq!(of(op, 2).lights(), 1);
+            assert_eq!(WindowType { sashes_set: true, ..of(op, 2) }.lights(), 2);
+            assert_eq!(WindowType { projection: Projection::Bay, ..of(op, 3) }.lights(), 3);
+            for (from, sashes) in
+                [(of(WindowOperation::DoubleHung, 4), 1), (of(WindowOperation::Slider, 3), 1), (of(WindowOperation::Casement, 3), 3)]
+            {
+                let mut w = from;
+                w.set_operation(op);
+                assert_eq!((w.sashes, w.lights()), (sashes, sashes), "{from:?}");
+            }
+        }
+        assert_eq!(of(WindowOperation::Slider, 3).lights(), 3);
+        let old = r#"{"operation":"picture","projection":"flat","sashes":2,"style_no":1,"projection_depth":0.6,"side_angle":45.0}"#;
+        let w: WindowType = serde_json::from_str(old).unwrap_or_default();
+        assert_eq!((w.sashes, w.lights()), (2, 1));
+        assert_eq!(serde_json::to_string(&w).unwrap_or_default(), old);
+    }
+
+    /// A window outside the wall's plane has the sashes of its projection, whatever they do.
+    #[test]
+    fn a_projection_decides_how_many_sashes_there_can_be() {
+        for (projection, sashes) in [(Projection::Bay, 3), (Projection::Box, 3), (Projection::Bow, 5), (Projection::Bow, 9)] {
+            for operation in WindowOperation::ALL {
+                let w = WindowType { operation, projection, sashes, ..WindowType::default() };
+                assert_eq!(w.check(), Ok(()), "{w:?}");
+                assert_eq!(parse_mark(&window_mark(&w)), Ok(ParsedMark::Window { ty: w }));
+                assert_eq!(WindowType { sashes: 2, ..w }.check().map_err(|e| e.field), Err("sashes"));
+            }
+        }
+    }
+
     #[test]
     fn every_table_name_maps_to_its_type() {
         assert_eq!(STYLE_TABLE.len(), 28);
@@ -887,6 +959,7 @@ mod tests {
             style_no: 12,
             projection_depth: 0.5,
             side_angle: 40.0,
+            ..WindowType::default()
         };
         let json = serde_json::to_string(&t).unwrap_or_default();
         assert!(json.contains("casement") && json.contains("projection_depth"));
@@ -1387,6 +1460,7 @@ mod tests {
             style_no: 12,
             projection_depth: 0.8,
             side_angle: 45.0,
+            ..WindowType::default()
         });
         let json_w = serde_json::to_string(&win).unwrap();
         let back_w: OpeningType = serde_json::from_str(&json_w).unwrap();
@@ -1715,6 +1789,7 @@ mod tests {
             style_no: 1,
             projection_depth: 0.6,
             side_angle: 100.0,
+            ..WindowType::default()
         };
         assert!(t.check().is_ok());
 
@@ -1725,6 +1800,7 @@ mod tests {
             style_no: 1,
             projection_depth: 0.6,
             side_angle: 100.0,
+            ..WindowType::default()
         };
         assert!(t2.check().is_ok());
     }
@@ -1738,6 +1814,7 @@ mod tests {
             style_no: 1,
             projection_depth: f64::NAN,
             side_angle: 45.0,
+            ..WindowType::default()
         };
         assert!(t.check().is_err());
         let e = t.check().err().unwrap_or_default();
@@ -1788,6 +1865,7 @@ mod tests {
             style_no: 1,
             projection_depth: 0.6,
             side_angle: 45.0,
+            ..WindowType::default()
         });
         let json = serde_json::to_string(&t).unwrap_or_default();
         assert!(json.contains("\"kind\":\"window\""));
@@ -1815,6 +1893,7 @@ mod tests {
             style_no: 1,
             projection_depth: 0.6,
             side_angle: 45.0,
+            ..WindowType::default()
         });
         let json = serde_json::to_string(&t).unwrap_or_default();
         assert!(json.contains("\"operation\":\"fixed\""));
@@ -1852,7 +1931,8 @@ mod tests {
                 sashes: 1,
                 style_no: 1,
                 projection_depth: 0.6,
-                side_angle: 45.0
+                side_angle: 45.0,
+                ..WindowType::default()
             })
         );
     }

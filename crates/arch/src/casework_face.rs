@@ -158,7 +158,7 @@ pub fn face_fronts(model: &ArchModel, c: &Cabinet, face: &FaceLayout) -> Vec<Fro
                     FrontKind::Drawer => Some([(x0 + x1) / 2.0, (v0 + v1) / 2.0]),
                     FrontKind::Door => {
                         let u = if hinge == Some(Hinge::Right) { x0 + 0.05 } else { x1 - 0.05 };
-                        let v = if c.kind == CabinetKind::Wall { v0 + 0.075 } else { v1 - 0.075 };
+                        let v = crate::casework_layout::door_pull_height(c.kind, v0, v1);
                         Some([u, v])
                     }
                 }

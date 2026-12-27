@@ -1081,6 +1081,28 @@ mod tests {
         s
     }
 
+    /// The covers of recessed lamps are for the light: a house without a roof is as high as its walls, and no view
+    /// draws them.
+    #[test]
+    fn a_recessed_lamp_adds_nothing_above_the_ceiling_to_a_view() {
+        let mut s = house_with_elevation();
+        ok(run(&mut s, "roomdetect", json!({})));
+        ok(run(&mut s, "section", json!({"name": "A", "from": [2, 2], "to": [8, 2], "insert": [30, 25]})));
+        let drawn = |s: &Session| {
+            let arch = s.doc().map(|d| d.arch.clone()).unwrap_or_default();
+            let above = |v: &cadcraft_doc::arch::ArchView| {
+                let g = v.generated.clone().unwrap_or_default();
+                (g.lines.iter().filter(|l| l.a[1].max(l.b[1]) > 2.4 - 1e-6).count(), g.extent[3])
+            };
+            arch.views.iter().map(above).collect::<Vec<_>>()
+        };
+        let bare = drawn(&s);
+        for x in [3.0, 5.0, 7.0] {
+            ok(run(&mut s, "lightfixture", json!({"type": "Recessed pot light", "at": [x, 4.0]})));
+        }
+        assert_eq!(drawn(&s), bare);
+    }
+
     #[test]
     fn deferred_views_stay_stale_across_model_commands() {
         let mut s = house_with_elevation();
