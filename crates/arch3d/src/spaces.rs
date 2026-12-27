@@ -47,6 +47,11 @@ impl Space {
         (finite && edges.len() >= 3).then_some(Space { room, edges, low, ceiling })
     }
 
+    /// Whether it holds `p` at the height `z`.
+    pub(crate) fn holds(&self, p: Vec2, z: f64) -> bool {
+        z > self.low && z < self.ceiling[0] * p.x + self.ceiling[1] * p.y + self.ceiling[2] && self.covers(p)
+    }
+
     /// Whether `p` lies inside the outline.
     fn covers(&self, p: Vec2) -> bool {
         crosses(&self.edges, p)
@@ -180,7 +185,7 @@ fn passages(model: &ArchModel, rooms: &[Space]) -> Vec<Space> {
         let side = |s: f64| {
             let p = middle + across * (s * (w.thickness / 2.0 + 0.05));
             let z = sill + o.height / 2.0;
-            rooms.iter().find(|r| r.covers(p) && z > r.low && z < r.ceiling[0] * p.x + r.ceiling[1] * p.y + r.ceiling[2])
+            rooms.iter().find(|r| r.holds(p, z))
         };
         let (left, right) = (side(1.0), side(-1.0));
         let Some(room) = left.or(right) else { continue };
@@ -197,9 +202,9 @@ fn passages(model: &ArchModel, rooms: &[Space]) -> Vec<Space> {
 mod tests {
     use super::*;
     use crate::{Scene3d, incremental::SceneCache};
-    use cadcraft_doc::arch::{Level, LightFixture, RoomType};
+    use cadcraft_doc::arch::{Level, LightFixture, Opening, OpeningKind, RoomType, Wall};
 
-    /// Every way of making a scene hands down the same spaces.
+    /// Every way of making a scene hands down the same spaces and the same exits.
     #[test]
     fn a_rebuilt_scene_has_the_spaces_of_a_new_one() {
         let ring = |x: f64| [(x, 0.0), (x + 4.0, 0.0), (x + 4.0, 5.0), (x, 5.0)].map(|(x, y)| Vec2::new(x, y)).to_vec();
@@ -217,5 +222,21 @@ mod tests {
         cache.update(&m);
         assert_eq!(cache.scene().spaces, full.spaces);
         assert_eq!(Scene3d::build_dirty(&m, &BTreeSet::from([ArchId(0)]), &before).spaces, full.spaces);
+        let (start, end) = (Vec2::new(0.0, -0.1), Vec2::new(4.0, -0.1));
+        m.walls.push(Wall { id: ArchId(1), start, end, thickness: 0.2, ..Default::default() });
+        m.openings.push(Opening {
+            id: ArchId(1),
+            host: ArchId(1),
+            offset: 2.0,
+            width: 1.0,
+            height: 1.0,
+            sill: 1.0,
+            kind: OpeningKind::Window,
+            ..Default::default()
+        });
+        let full = Scene3d::build(&m);
+        cache.update(&m);
+        assert_eq!((full.exits.len(), &cache.scene().exits), (1, &full.exits));
+        assert_eq!(Scene3d::build_dirty(&m, &BTreeSet::from([ArchId(1)]), &before).exits, full.exits);
     }
 }
