@@ -11,15 +11,20 @@
 //! A shade that is open somewhere keeps its shadow.
 
 use super::scene_gpu::{
-    GpuLight, GpuMaterial, GpuScene, LIGHT_GLOW, LIGHT_POINT, LIGHT_SPOT, MAT_CUTOUT, MAT_EMIT_CAMERA_ONLY, MAT_GLASS, MAT_GLOW, MAT_LAMP,
+    GpuLight, GpuMaterial, GpuScene, LIGHT_GLOW, LIGHT_POINT, LIGHT_SPOT, MAT_CUTOUT, MAT_EMIT_CAMERA_ONLY, MAT_FROSTED, MAT_GLASS, MAT_GLOW,
+    MAT_LAMP,
 };
 use crate::types::{ArchId, Mesh, Scene3d};
 use cadcraft_doc::arch::ImageRgba;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Floats of one glowing triangle in the aux buffer: the share of the light given off up to and with it,
-/// its corner and edges, its mean radiance, and 1 when it bounds a closed body, whose inside nobody sees.
+/// its corner and edges, its mean radiance, and 1 when it bounds a closed body, whose inside nobody sees,
+/// [`VEILED`] more when only frosted glass shows it.
 pub const GLOW_FLOATS: usize = 14;
+/// Said of the glow of a lamp whose light is a light of its own: it is no second light, but the frosted glass
+/// the camera sees shows it.
+const VEILED: f32 = 2.0;
 /// Most triangles of the table: where there are more, the ones that give off most are in it.
 const MAX_GLOWING: usize = 1 << 16;
 /// Points along each side at which a triangle's pictures are read.
@@ -34,6 +39,7 @@ struct Glowing {
     /// Its luminance times its area.
     weight: f64,
     closed: bool,
+    veiled: bool,
 }
 
 /// What a material's pictures leave of its glow over a triangle.
@@ -100,9 +106,11 @@ pub fn emission_of(def: &cadcraft_arch3d::MaterialDef) -> [f32; 3] {
 }
 
 /// Say of `materials` (one a mesh of `scene`, in order) which glow, and how: a lamp's own light stands for
-/// what its glowing parts give off, so these are only seen, and one that is switched off is dark. The emitters
-/// of a calibration are left to the paths, which it measures.
+/// what its glowing parts give off, so these are only seen, straight or through the frosted glass of the lamp where
+/// that light stands outside it, and one that is switched off is dark. The emitters of a calibration are left to the
+/// paths, which it measures.
 pub fn mark(scene: &Scene3d, materials: &mut [GpuMaterial]) {
+    let shaded = lamps_beside_their_glass(scene, materials);
     let of_symbol = |m: &Mesh| m.material.starts_with("sym:");
     for (m, mesh) in materials.iter_mut().zip(&scene.meshes) {
         if m.emission.iter().all(|c| *c <= 0.0) || m.flags & MAT_EMIT_CAMERA_ONLY != 0 || mesh.material.starts_with("calibrate-") {
@@ -111,11 +119,31 @@ pub fn mark(scene: &Scene3d, materials: &mut [GpuMaterial]) {
         if of_symbol(mesh) && scene.lamps_off.contains(&mesh.object) {
             m.emission = [0.0; 3];
         } else if of_symbol(mesh) && scene.lights.iter().any(|l| l.owner == Some(mesh.object)) {
-            m.flags |= MAT_EMIT_CAMERA_ONLY;
+            m.flags |= MAT_EMIT_CAMERA_ONLY | if shaded.contains(&mesh.object) { MAT_GLOW } else { 0 };
         } else {
             m.flags |= MAT_GLOW;
         }
     }
+}
+
+/// The lit lamps whose light stands outside the frosted glass of their models, on the rod over a globe for one:
+/// it leaves that glass dark.
+fn lamps_beside_their_glass(scene: &Scene3d, materials: &[GpuMaterial]) -> BTreeSet<ArchId> {
+    let mut glass: BTreeMap<ArchId, Vec<[[f64; 3]; 3]>> = BTreeMap::new();
+    for (m, mesh) in materials.iter().zip(&scene.meshes) {
+        let lit = || scene.lights.iter().any(|l| l.owner == Some(mesh.object));
+        if m.flags & MAT_FROSTED != 0 && mesh.material.starts_with("sym:") && lit() {
+            glass.entry(mesh.object).or_default().extend(faces_of(mesh));
+        }
+    }
+    glass.retain(|id, faces| {
+        let light = scene.lights.iter().find(|l| l.owner == Some(*id)).map(|l| [l.position.x, l.position.y, l.position.z]);
+        light.is_some_and(|at| {
+            let shut = (0..DIRECTIONS).filter(|i| faces.iter().any(|f| meets(at, direction(*i), f).is_some())).count();
+            shut * 2 < DIRECTIONS
+        })
+    });
+    glass.into_keys().collect()
 }
 
 /// Add the light of the glowing surfaces of `scene` to `gpu`, whose `materials` [`mark`] has seen.
@@ -126,8 +154,8 @@ pub fn add_light(scene: &Scene3d, gpu: &mut GpuScene) {
     for (m, mesh) in gpu.materials.iter().zip(&scene.meshes).filter(|(m, _)| glows(m)) {
         let factor = scene.materials.get(&mesh.material).map_or(m.emission, emission_of);
         let shown = pictures.entry(&mesh.material).or_insert_with(|| Pictures::of(scene, &mesh.material));
-        let closed = is_closed(mesh);
-        found.extend(mesh.indices.chunks_exact(3).filter_map(|g| glowing(mesh, g, factor, shown)).map(|t| Glowing { closed, ..t }));
+        let (closed, veiled) = (is_closed(mesh), m.flags & MAT_EMIT_CAMERA_ONLY != 0);
+        found.extend(mesh.indices.chunks_exact(3).filter_map(|g| glowing(mesh, g, factor, shown)).map(|t| Glowing { closed, veiled, ..t }));
     }
     if found.len() > MAX_GLOWING {
         found.sort_by(|a, b| b.weight.total_cmp(&a.weight));
@@ -143,7 +171,7 @@ pub fn add_light(scene: &Scene3d, gpu: &mut GpuScene) {
         sum += t.weight;
         gpu.ies.push((sum / whole) as f32);
         gpu.ies.extend(t.at.iter().flatten().chain(&t.rgb));
-        gpu.ies.push(f32::from(t.closed));
+        gpu.ies.push(f32::from(t.closed) + if t.veiled { VEILED } else { 0.0 });
     }
     gpu.lights.push(GpuLight { kind: LIGHT_GLOW, length: whole as f32, ies_offset: at, ies_h: count, ..Default::default() });
 }
@@ -157,7 +185,7 @@ fn glowing(mesh: &Mesh, corners: &[u32], factor: [f32; 3], pictures: &Pictures) 
     let rgb = [0, 1, 2].map(|c| factor[c] * shown[c]);
     let c = cross(e1.map(f64::from), e2.map(f64::from));
     let weight = 0.5 * dot(c, c).sqrt() * f64::from(super::luminance(rgb));
-    (weight.is_finite() && weight > 0.0).then_some(Glowing { at: [v[0], e1, e2], rgb, weight, closed: false })
+    (weight.is_finite() && weight > 0.0).then_some(Glowing { at: [v[0], e1, e2], rgb, weight, closed: false, veiled: false })
 }
 
 /// Whether `mesh` bounds a body, its triangles facing out: every edge is run through as often one way as the other.
@@ -197,17 +225,26 @@ const SHUT: f64 = 0.98;
 /// Shells one in the other: a bulb in a globe in a lantern.
 const MAX_SHELLS: usize = 4;
 
+/// Direction `i`, evenly over the sphere, a few spread over all of it first: an open lamp is told by these.
+fn direction(i: usize) -> [f64; 3] {
+    let golden = std::f64::consts::PI * (3.0 - 5f64.sqrt());
+    let i = (i * 101) % DIRECTIONS;
+    let z = 1.0 - (2.0 * i as f64 + 1.0) / DIRECTIONS as f64;
+    let (r, a) = ((1.0 - z * z).sqrt(), golden * i as f64);
+    [r * a.cos(), r * a.sin(), z]
+}
+
+/// The triangles of `mesh`, a corner and two edges each.
+fn faces_of(mesh: &Mesh) -> impl Iterator<Item = [[f64; 3]; 3]> + '_ {
+    mesh.indices.chunks_exact(3).filter_map(|g| triangle(mesh, g)).map(|v| {
+        let [a, b, c] = v.map(|p| p.map(f64::from));
+        [a, [b[0] - a[0], b[1] - a[1], b[2] - a[2]], [c[0] - a[0], c[1] - a[1], c[2] - a[2]]]
+    })
+}
+
 /// How far from `light` the model around it is closed (m); 0 where light finds a way out. `faces` are the
 /// opaque triangles of the model, a corner and two edges each.
 fn shell_of(light: [f64; 3], faces: &[[[f64; 3]; 3]]) -> f64 {
-    // Evenly over the sphere, a few spread over all of it first: an open lamp is told by these.
-    let golden = std::f64::consts::PI * (3.0 - 5f64.sqrt());
-    let direction = |i: usize| {
-        let i = (i * 101) % DIRECTIONS;
-        let z = 1.0 - (2.0 * i as f64 + 1.0) / DIRECTIONS as f64;
-        let (r, a) = ((1.0 - z * z).sqrt(), golden * i as f64);
-        [r * a.cos(), r * a.sin(), z]
-    };
     let mut hits: Vec<Vec<f64>> = Vec::with_capacity(DIRECTIONS);
     for i in 0..DIRECTIONS {
         let d = direction(i);
@@ -260,16 +297,7 @@ pub fn open_shut_lamps(scene: &Scene3d, materials: &mut [GpuMaterial], lights: &
         let Some(light) = owned.get(&id).and_then(|i| scene.lights.get(*i)) else { continue };
         let at = [light.position.x, light.position.y, light.position.z];
         let opaque = |i: &&usize| materials.get(**i).is_some_and(|m| m.flags & (MAT_GLASS | MAT_CUTOUT) == 0);
-        let faces: Vec<[[f64; 3]; 3]> = meshes
-            .iter()
-            .filter(opaque)
-            .filter_map(|i| scene.meshes.get(*i))
-            .flat_map(|m| m.indices.chunks_exact(3).filter_map(|g| triangle(m, g)))
-            .map(|v| {
-                let [a, b, c] = v.map(|p| p.map(f64::from));
-                [a, [b[0] - a[0], b[1] - a[1], b[2] - a[2]], [c[0] - a[0], c[1] - a[1], c[2] - a[2]]]
-            })
-            .collect();
+        let faces: Vec<[[f64; 3]; 3]> = meshes.iter().filter(opaque).filter_map(|i| scene.meshes.get(*i)).flat_map(faces_of).collect();
         let shell = shell_of(at, &faces);
         if shell <= 0.0 {
             continue;

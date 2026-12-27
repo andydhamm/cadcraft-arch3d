@@ -57,10 +57,12 @@ const LIGHT_AREA: u32 = 2u;
 const LIGHT_STRIP: u32 = 3u;
 // Every glowing surface, always the last light: length = luminance times area of all, ies_offset and
 // ies_h = its table of triangles in the aux buffer and their number, each of GLOW_FLOATS: the share of the light
-// given off up to and with it, corner, two edges, radiance, 1 when only its front is seen (a closed body).
+// given off up to and with it, corner, two edges, radiance, 1 when only its front is seen (a closed body), GLOW_VEILED
+// more for a lamp whose light is counted by itself: that glow is for frosted glass the camera sees.
 const LIGHT_GLOW: u32 = 4u;
 const GLOW_FLOATS: u32 = 14u;
 const GLOW_TRIES: u32 = 8u;
+const GLOW_VEILED: f32 = 2.0;
 
 const FRAME_SUN: u32 = 1u;
 const FRAME_SKY: u32 = 2u;

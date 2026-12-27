@@ -182,7 +182,16 @@ fn direct_light(m: Material, p: vec3<f32>, n: vec3<f32>, wo: vec3<f32>, r: ptr<f
             continue;
         }
         let light = lights[pick.first + k];
-        let v = light_arrives(pt_offset(p, trans_shadow_normal(m, n, wo, s.dir)), light, s);
+        let start = pt_offset(p, trans_shadow_normal(m, n, wo, s.dir));
+        var ray = s;
+        if (HAS_LAMPS && light.kind == LIGHT_GLOW && trans_active(m)) {
+            // The ray may start on the other side of the surface than the sample was taken from, nearer to the light:
+            // it goes to the same point, or it would end in the glowing surface.
+            let to = o + s.dir * s.dist - start;
+            ray.dist = length(to);
+            ray.dir = to / max(ray.dist, 1.0e-9);
+        }
+        let v = light_arrives(start, light, ray);
         if (!(light_luminance(v) > 0.0)) {
             continue;
         }
@@ -411,6 +420,8 @@ fn path_radiance(o_in: vec3<f32>, d_in: vec3<f32>, start_depth: u32, mode_in: u3
     var behind = 0.0;
     var passed = 0u;
     var mirrored = false;
+    // Whether the camera sees along the path but for frosted glass (LIGHT_GLOW).
+    var veiled = start_depth == 0u;
     // For the guides: what the first pane mirrors of the next surface, 0 when that is not wanted.
     var reflected = 0.0;
     // How far a look through the glass the path starts at has come, for the guides: straight on to the
@@ -468,7 +479,7 @@ fn path_radiance(o_in: vec3<f32>, d_in: vec3<f32>, start_depth: u32, mode_in: u3
         let p = o + d * h.t;
         n = seen_normal(pt_round_edge(h.tri, n, p), face, -d);
         var m = pt_vary(pt_textured(materials[tri.material], h.tri, h.u, h.v), p);
-        if ((m.flags & MAT_GLASS) != 0u && m.transmission > 0.0 && m.transmission < 1.0) {
+        if ((m.flags & MAT_GLASS) != 0u && m.transmission < 1.0) {
             // Glass that lets through a share of the light is clear for as many of the paths.
             if (rand(r) < m.transmission) {
                 m.transmission = 1.0;
@@ -505,7 +516,7 @@ fn path_radiance(o_in: vec3<f32>, d_in: vec3<f32>, start_depth: u32, mode_in: u3
         if (picture && !glass && bounce == 0u && !turned) {
             res.picture.w = 1.0;
         }
-        if (bounce == 0u || (m.flags & MAT_EMIT_CAMERA_ONLY) == 0u) {
+        if (bounce == 0u || (m.flags & MAT_EMIT_CAMERA_ONLY) == 0u || (HAS_LAMPS && veiled && (m.flags & MAT_GLOW) != 0u)) {
             var glow = m.emission;
             if (HAS_LAMPS && (m.flags & MAT_GLOW) != 0u) {
                 glow = glow * glow_weight(glow, h.t + behind, abs(dot(d, tri.n)), mode, prev_pdf, sel);
@@ -515,6 +526,8 @@ fn path_radiance(o_in: vec3<f32>, d_in: vec3<f32>, start_depth: u32, mode_in: u3
         // Glass and MAT_TRANS keep the true side of the surface (entering or leaving).
         let ns = select(n, tri.n, glass || trans_active(m));
         if (!glass) {
+            veiled = veiled && (m.flags & MAT_FROSTED) != 0u;
+            pt_veiled = veiled;
             res.radiance = res.radiance + pt_clamp(throughput * direct_light(m, p, select(n, tri.n, trans_active(m)), -d, r), seen_as, &clamp_loss);
         }
         if (frame.bounces == 0u && !glass) {

@@ -52,6 +52,10 @@ fn glow_find(l: Light, x: f32, before: ptr<function, f32>) -> u32 {
     return at;
 }
 
+// Whether the vertex that samples the lights is frosted glass the camera sees, itself through no more than such glass:
+// there the glow of a lamp with a light of its own counts too.
+var<private> pt_veiled: bool;
+
 // A point of the glowing surfaces: of GLOW_TRIES points, a triangle as likely as it gives off light, one as
 // likely as p sees it large, so a near surface is not lost among far ones and the far side of a closed body
 // takes no samples. pdf is one try's density per solid angle, which the weight against a path that meets the
@@ -71,6 +75,10 @@ fn glow_sample(l: Light, p: vec3<f32>, u: vec2<f32>) -> LightSample {
         let x = fract(u.x + f32(k) / f32(GLOW_TRIES));
         var before = 0.0;
         let at = glow_find(l, x, &before);
+        let kind = ies[at + 13u];
+        if (kind >= GLOW_VEILED && !pt_veiled) {
+            continue;
+        }
         let r = sqrt(clamp((x - before) / max(ies[at] - before, 1.0e-9), 0.0, 1.0));
         let v = fract(u.y + f32(k) * 0.618034);
         let e1 = glow_vec(at + 4u);
@@ -82,7 +90,7 @@ fn glow_sample(l: Light, p: vec3<f32>, u: vec2<f32>) -> LightSample {
         }
         let dir = to_q / sqrt(d2);
         var cos_l = -dot(normalize(cross(e1, e2)), dir);
-        if (ies[at + 13u] == 0.0) {
+        if (kind == 0.0 || kind == GLOW_VEILED) {
             cos_l = abs(cos_l);
         }
         if (!(cos_l > 1.0e-5)) {

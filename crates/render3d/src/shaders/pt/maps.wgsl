@@ -119,6 +119,10 @@ fn pt_textured(m: Material, tri: u32, u: f32, v: f32) -> Material {
         let texel = textureSampleLevel(map_data, map_samp, uv, map_layer(at + 2u), map_level(t, textureDimensions(map_data).x));
         r.roughness = clamp(ies[at + 7u] * texel.g, 0.0, 1.0);
         r.metallic = clamp(ies[at + 8u] * texel.b, 0.0, 1.0);
+        if ((m.flags & (MAT_GLASS | MAT_FROSTED)) != 0u) {
+            // Metal lets no light through; `m` has what its mean metalness leaves.
+            r.transmission = clamp(m.transmission * (1.0 - r.metallic) / max(1.0 - m.metallic, 1.0e-3), 0.0, 1.0);
+        }
     }
     if (map_layer(at + 1u) >= 0) {
         let texel = textureSampleLevel(map_data, map_samp, uv, map_layer(at + 1u), map_level(t, textureDimensions(map_data).x));

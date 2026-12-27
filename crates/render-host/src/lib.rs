@@ -601,7 +601,12 @@ fn still(state: &mut State, req: &RenderRequest, style: Style) -> Result<Value, 
             let note = format!("the normal picture is not made this large ({asked}): it is {made}. A photoreal one (final \"path\") can be larger");
             warnings.push(note);
         }
-        warnings.extend(two_suns(&lighting, req.drawing.arch.site.as_ref()));
+        if final_mode == Some("path") {
+            let undone = map.get("denoiser").is_some_and(|d| d == "none");
+            warnings.extend(map.get("denoiseFallback").filter(|_| undone).and_then(Value::as_str).map(str::to_string));
+            // The normal picture draws the shadow of the sun light only.
+            warnings.extend(two_suns(&lighting, req.drawing.arch.site.as_ref()));
+        }
         if !warnings.is_empty() {
             map.insert("warnings".into(), json!(warnings));
         }
@@ -1040,6 +1045,28 @@ mod tests {
         assert_eq!(two_suns(&with(None, &env), None), None);
         assert!(cadcraft_render3d::picture_sun::take_out(&mut env));
         assert_eq!(two_suns(&with(Some(Light::DEFAULT), &env), None), None);
+    }
+
+    /// The normal picture has the sun light's shadow only: it is told of no second one.
+    #[test]
+    fn two_shadows_are_told_of_where_there_are_two() {
+        let _g = reset();
+        let mut d = room();
+        let mut rgbe = [120u8, 130, 140, 129].repeat(64 * 32);
+        rgbe[(6 * 64 + 20) * 4..][..4].copy_from_slice(&[200, 200, 200, 143]);
+        let sky = cadcraft_engine::doc::arch::ImageRgbe { width: 64, height: 32, rgbe, ..Default::default() };
+        d.arch.hdr_images.insert("sky".into(), sky);
+        d.arch.backdrop = Some(cadcraft_engine::doc::arch::Backdrop::Hdri { image: "sky".into(), intensity: 1.0, rotation: 0.0, horizon: 0.0 });
+        d.touch_arch();
+        for (final_render, mode) in [(false, FinalMode::Raster), (true, FinalMode::Raster), (true, FinalMode::Path)] {
+            let mut req = request(&d, None, None, final_render);
+            req.final_mode = mode;
+            req.size = (32, 24);
+            req.path.spp = 1;
+            let Some(v) = render(&req) else { return };
+            let told = v["warnings"].to_string().contains("two shadows");
+            assert_eq!(told, v["finalMode"] == "path", "{v}");
+        }
     }
 
     /// A normal picture larger than the card's textures keeps its shape, and the reply says what it is.

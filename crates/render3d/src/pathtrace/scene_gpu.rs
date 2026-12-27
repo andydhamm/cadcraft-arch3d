@@ -370,12 +370,16 @@ pub fn material_for_scene(scene: &Scene3d, material: &str) -> GpuMaterial {
 /// Rougher than this what is behind a see-through surface is no longer told apart: light passes scattered.
 const CLEAR_ROUGHNESS: f32 = 0.3;
 
-/// Let the share `ext.transmission` of the light through `m`: smooth glass, or frosted.
+/// The share below which a surface is opaque: less than a step of a picture's metalness.
+const LEAST_CLEAR: f32 = 1.0 / 255.0;
+
+/// Let the share `ext.transmission` of the light through what of `m` is no metal: smooth glass, or frosted.
 fn see_through(m: &mut GpuMaterial, ext: &cadcraft_arch3d::MaterialExt) {
-    m.transmission = if ext.transmission.is_finite() { ext.transmission.clamp(0.0, 1.0) } else { 0.0 };
-    if m.transmission <= 0.0 {
+    let share = ext.transmission * (1.0 - m.metallic.clamp(0.0, 1.0));
+    if !(share >= LEAST_CLEAR) {
         return;
     }
+    m.transmission = share.min(1.0);
     m.ior = ext.ior;
     m.thickness = ext.thickness;
     m.flags |= if m.roughness <= CLEAR_ROUGHNESS { MAT_GLASS } else { MAT_TRANS | MAT_FROSTED };
@@ -553,7 +557,9 @@ pub fn apply_material_ext(gpu: &mut GpuScene, scene: &Scene3d, names: &[String],
             if let Some(v) = e.roughness {
                 m.roughness = v;
             }
-            if e.thin || (e.transmission > 0.0 && m.roughness > 0.02) {
+            // What a see-through definition lets pass is said by `see_through`.
+            let layered = scene.materials.get(name.as_str()).is_none_or(|d| !d.see_through);
+            if layered && (e.thin || (e.transmission > 0.0 && m.roughness > 0.02)) {
                 m.transmission = e.transmission;
                 m.flags |= MAT_TRANS;
             }

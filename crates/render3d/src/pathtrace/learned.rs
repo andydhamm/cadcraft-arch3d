@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 use cadcraft_doc::arch::DenoiseModel;
 
 use super::device::ComputeGpu;
+use crate::faults::{Fault, as_large_as_fits, attempt};
 use crate::tza::{self, ModelChoice};
 use crate::unet::{self, Layer, Net};
 
@@ -131,21 +132,19 @@ pub(super) fn denoise_tiled(
             v
         }
     };
-    let mut why = String::new();
-    let mut plan = None;
-    for c in candidates {
-        match Plan::build(gpu, &pipes, &net, &weights, &offsets, c) {
-            Ok(p) => {
-                plan = Some(p);
-                break;
-            }
-            Err(e) => why = e,
-        }
-    }
-    let Some(plan) = plan else {
-        return Err(format!("the learned denoiser does not fit on this device: {why}"));
-    };
-    let out = run_tiles(gpu, &plan, &input, padded)?;
+    // A tile the card has no memory for is tried smaller, and so is one past its limits.
+    let mut why = "no tile fits".to_string();
+    let out = as_large_as_fits(candidates, |c| {
+        let plan = attempt(&gpu.device, || Plan::build(gpu, &pipes, &net, &weights, &offsets, c)).map_err(|e| {
+            why = e.brief();
+            Fault::Memory
+        })?;
+        attempt(&gpu.device, || run_tiles(gpu, &plan, &input, padded)).inspect_err(|e| why = e.brief())
+    });
+    let out = out.map_err(|e| match e {
+        Fault::Memory => format!("the learned denoiser does not fit on this device: {why}"),
+        Fault::Other(e) => format!("learned denoiser: {e}"),
+    })?;
     if let Some(e) = futures::executor::block_on(scope.pop()) {
         return Err(format!("learned denoiser: {e}"));
     }
