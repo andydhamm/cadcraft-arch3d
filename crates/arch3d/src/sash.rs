@@ -87,14 +87,16 @@ fn window_type_of(o: &Opening) -> Option<WindowType> {
 /// free-text label — stays plain glass, so older drawings keep their phase-17 shape whatever the
 /// stored type says.
 fn builder_operation(o: &Opening) -> WindowOperation {
+    builder_type(o).map_or(WindowOperation::Fixed, |w| w.operation)
+}
+
+/// The window type the 3D builder follows; `None` for the plain pane of a legacy style.
+fn builder_type(o: &Opening) -> Option<WindowType> {
     let style = o.style.trim();
     if !SASH_STYLES.iter().any(|s| style.eq_ignore_ascii_case(s)) {
-        return WindowOperation::Fixed;
+        return None;
     }
-    match window_type_of(o) {
-        Some(w) => w.operation,
-        None => WindowOperation::Fixed,
-    }
+    window_type_of(o)
 }
 
 /// One panel of a unit's glass, side by side or stacked, with the depth gap between its track and
@@ -142,14 +144,8 @@ fn panels(o: &Opening, glass: &GlassRect, glass_off: f64) -> Vec<Panel> {
 /// a hung window units of two, anything else 1 to 9. A window whose style names no operation is one
 /// plain pane.
 fn panel_count(o: &Opening) -> usize {
-    if !SASH_STYLES.iter().any(|s| o.style.trim().eq_ignore_ascii_case(s)) {
-        return 1;
-    }
-    let sashes = match window_type_of(o) {
-        Some(w) => w.sashes,
-        None => return 1,
-    };
-    match builder_operation(o) {
+    let Some(WindowType { operation, sashes, .. }) = builder_type(o) else { return 1 };
+    match operation {
         WindowOperation::Slider => usize::from(sashes.clamp(2, 4)),
         WindowOperation::SingleHung | WindowOperation::DoubleHung => usize::from((sashes.min(9) / 2).max(1)),
         _ => usize::from(sashes.clamp(1, 9)),
