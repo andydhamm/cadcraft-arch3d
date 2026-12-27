@@ -30,6 +30,8 @@ const TOUCHING: f64 = 0.1;
 const WIDEST_BAY: f64 = 1.3;
 /// The least number of joists that get a label of their own.
 const FIELD: usize = 3;
+/// Shorter joists get no label while longer ones of their size have one (m).
+const STUB: f64 = 0.6;
 /// The length of the head of an arrow, and the shortest arrow; one that a text stands in has half of it on each side (m).
 const HEAD: f64 = 0.14;
 const LEAST_ARROW: f64 = 0.8;
@@ -192,12 +194,14 @@ impl Stick {
 }
 
 /// What two sticks have in common when they can be of one kind: part, role, size and direction.
-type Kind = (Framed, MemberRole, String, i64);
+/// ... and in a roof the roof: another one can lie over it.
+type Kind = (Framed, MemberRole, String, i64, u64);
 
 fn kind(s: &Stick) -> Kind {
     let degrees = (s.dir.angle().to_degrees() * 10.0).round() as i64;
     // A line straight up is the same as one straight down.
-    (s.framed, s.role, s.size.to_string(), if degrees == -900 { 900 } else { degrees })
+    let roof = if s.framed == Framed::Roof { s.handle.0 } else { 0 };
+    (s.framed, s.role, s.size.to_string(), if degrees == -900 { 900 } else { degrees }, roof)
 }
 
 /// The sticks by kind, boards that lie side by side as one.
@@ -291,13 +295,17 @@ fn word(role: MemberRole) -> String {
 /// What the labels are placed on while they are placed.
 struct Labels<'a> {
     drawn: Drawn,
+    /// The same without the outlines of the walls, which an arrow may cross.
+    pieces: Drawn,
     out: &'a mut PlanAnnotation,
 }
 
 impl Labels<'_> {
     fn label(&mut self, text: &str, spot: Spot, hits: usize, handle: Handle) {
         // Two labels in one line stay apart.
-        self.drawn.take(&Spot { width: spot.width + 2.0 * APART, ..spot });
+        let taken = Spot { width: spot.width + 2.0 * APART, ..spot };
+        self.drawn.take(&taken);
+        self.pieces.take(&spot);
         let label = PlanLabel::new(LAYER_FRAME_LABEL, PlanLabelKind::FrameSize, text, spot.at, TEXT, handle);
         self.out.push_label(PlanLabel { rotation: upright(spot.along.angle()), masked: hits > 0, ..label });
     }
@@ -305,6 +313,7 @@ impl Labels<'_> {
     fn line(&mut self, kind: PlanLineKind, a: Vec2, b: Vec2, handle: Handle) {
         if self.out.push_line(PlanLine::new(LAYER_FRAME_LABEL, kind, a, b, handle)) {
             self.drawn.line(a, b);
+            self.pieces.line(a, b);
         }
     }
 
@@ -368,14 +377,14 @@ impl Labels<'_> {
             let spot = Spot::new(first.at((a + b) / 2.0, across), first.dir, (b - a, HEAD * 0.8));
             b - a > LEAST_ARROW / 2.0 && drawn.hits(&spot) == 0
         };
-        if clear(&self.drawn, a, u - half, bay.across) && clear(&self.drawn, u + half, b, bay.across) {
+        if clear(&self.pieces, a, u - half, bay.across) && clear(&self.pieces, u + half, b, bay.across) {
             self.arrow((first.at(a, bay.across), first.at(u - half, bay.across)), [true, false], first.handle);
             self.arrow((first.at(u + half, bay.across), first.at(b, bay.across)), [false, true], first.handle);
             return;
         }
         let mut near: Vec<&Bay> = bays.iter().filter(|b| b.across != bay.across && ends(b).1 - ends(b).0 > LEAST_ARROW).collect();
         near.sort_by(|a, b| (a.across - bay.across).abs().total_cmp(&(b.across - bay.across).abs()));
-        let free = near.into_iter().find(|b| clear(&self.drawn, ends(b).0, ends(b).1, b.across)).copied();
+        let free = near.into_iter().find(|b| clear(&self.pieces, ends(b).0, ends(b).1, b.across)).copied();
         if let Some(b) = free {
             let (from, to) = ends(&b);
             self.arrow((first.at(from, b.across), first.at(to, b.across)), [true, true], first.handle);
@@ -528,15 +537,20 @@ pub fn framing_plan(model: &ArchModel, house: &HouseFrame, level: Option<u32>, p
         return out;
     }
     let shown = |id| model.wall(id).is_some_and(|w| on_level(model, w, level));
-    crate::join::solve_joins(model).iter().filter(|s| shown(s.id)).for_each(|s| drawn.ring(&s.polygon));
     let beams: Vec<&cadcraft_doc::arch::Beam> = model.beams.iter().filter(|b| level.is_none_or(|l| b.level == l)).collect();
     if parts.floors {
         beams.iter().for_each(|b| drawn.ring(&b.outline()));
         model.posts.iter().filter(|p| level.is_none_or(|l| p.level == l)).for_each(|p| p.plan_rings().iter().for_each(|r| drawn.ring(r)));
-        let stairs = model.stairs.iter().filter_map(|s| crate::stair_symbol::stair_symbol(model, s, level));
-        stairs.flat_map(|s| s.lines).for_each(|l| l.points.windows(2).for_each(|w| drawn.line(w[0], w[1])));
+        for symbol in model.stairs.iter().filter_map(|s| crate::stair_symbol::stair_symbol(model, s, level)) {
+            symbol.lines.iter().for_each(|l| l.points.windows(2).for_each(|w| drawn.line(w[0], w[1])));
+            if let Some(l) = symbol.label {
+                drawn.take(&Spot::new(l.at, Vec2::from_angle(l.angle), (text_width(&l.text, l.height) + 2.0 * ROUND, l.height + 2.0 * ROUND)));
+            }
+        }
     }
-    let mut labels = Labels { drawn, out: &mut out };
+    let pieces = drawn.clone();
+    crate::join::solve_joins(model).iter().filter(|s| shown(s.id)).for_each(|s| drawn.ring(&s.polygon));
+    let mut labels = Labels { drawn, pieces, out: &mut out };
     size_labels(model, level, sticks, &mut labels);
     if parts.floors {
         for b in beams.iter().filter(|b| b.curve.is_none() && b.check().is_ok()) {
@@ -593,7 +607,9 @@ fn size_labels(model: &ArchModel, level: Option<u32>, sticks: Vec<Stick>, labels
     for list in all.iter().filter(|((_, role, ..), _)| in_fields(*role)).map(|(_, list)| list) {
         let fields = fields(list);
         let mut any = false;
-        for f in fields.iter().filter(|f| f.sticks.len() >= FIELD) {
+        // Stubs beside a hole are of the field they were cut from.
+        let long = |f: &&Field| f.sticks.iter().filter_map(|k| list.get(*k)).any(|s| s.along.1 - s.along.0 > STUB);
+        for f in fields.iter().filter(|f| f.sticks.len() >= FIELD).filter(long) {
             labels.field(list, f);
             any = true;
         }

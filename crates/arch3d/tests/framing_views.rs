@@ -153,6 +153,13 @@ fn the_drawing_of_a_wall_says_what_is_over_and_round_each_opening() {
     for text in ["Studs 2x6 @ 406", "Plates 2x6: 1 below, 2 above", "(3) LVL 1-3/4x11-7/8", "(2) 2x10", "hole 1880 x ", " up"] {
         assert!(has(&g, text), "{text} in {:?}", g.labels.iter().map(|l| &l.text).collect::<Vec<_>>());
     }
+    // A dimension lies level, and a wall with few studs of full height still says how far apart they are.
+    assert!(g.dims.iter().any(|d| d.a[1] == d.b[1]) && g.dims.len() == 2);
+    m.walls[0].end = Vec2::new(4.8, 0.0);
+    m.openings.truncate(1);
+    m.openings[0].offset = 2.4;
+    assert!(has(&made(&mut m, wall_view(0, [0.0, 1.0], 50.0)), "Studs 2x6 @ 406"));
+    let mut m = house();
     // It follows the wall and its openings, and says why there is nothing to draw.
     m.openings[2].width = 1.0;
     assert!(!has(&made(&mut m, wall_view(0, [0.0, 1.0], 50.0)), "hole 1880 x "));

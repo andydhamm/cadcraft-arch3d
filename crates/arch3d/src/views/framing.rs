@@ -140,6 +140,10 @@ impl Hollow<'_> {
 pub(super) fn section(model: &ArchModel, house: &HouseFrame, scene: &Scene3d, plane: &Plane, view: &ArchView) -> Option<(Vec<Line2>, Vec<ViewRing>)> {
     let up = [0.0, 0.0, 1.0];
     let ov = OrthoView::new(plane.normal(), up)?;
+    // The finish closes the wall over a door or a window; here the header shows in its place.
+    let framed: BTreeSet<ArchId> = model.openings.iter().filter(|o| house.wall(o.host).is_some()).map(|o| o.id).collect();
+    let closes = |m: &Mesh| m.material.ends_with("-header") && framed.contains(&m.object);
+    let scene = &Scene3d { meshes: scene.meshes.iter().filter(|m| !closes(m)).cloned().collect(), ..Default::default() };
     let layout = cadcraft_arch::frame::settings(model).map(|f| f.layout());
     let usual = layout.map_or(BEYOND, |l| l.stud_spacing.max(l.joist_spacing).max(l.rafter_spacing) + 0.05);
     let reach = view.depth.unwrap_or(f64::INFINITY).min(usual);
@@ -326,13 +330,15 @@ impl Sheet<'_> {
 
     /// How the studs and the plates are, as they stand there.
     fn lumber(&self, stud: Option<&LumberSize>) -> Vec<String> {
-        let mut middles: Vec<f64> = self.seen.iter().filter(|s| s.m.key.role == MemberRole::Stud).map(Seen::middle).collect();
+        // The short ones round an opening stand on the same layout.
+        let on_layout = |s: &&Seen| matches!(s.m.key.role, MemberRole::Stud | MemberRole::Cripple);
+        let mut middles: Vec<f64> = self.seen.iter().filter(on_layout).map(Seen::middle).collect();
         middles.sort_by(f64::total_cmp);
         middles.dedup_by(|b, a| *b - *a < 5e-3);
         // The distance most of them have.
         let mut gaps: BTreeMap<i64, usize> = BTreeMap::new();
         middles.windows(2).for_each(|w| *gaps.entry(((w[1] - w[0]) * 1000.0).round() as i64).or_default() += 1);
-        let gap = gaps.iter().max_by_key(|(gap, n)| (**n, -**gap)).map(|(gap, _)| *gap);
+        let gap = gaps.iter().max_by_key(|(gap, n)| (**n, -**gap)).filter(|(_, n)| **n > 1).map(|(gap, _)| *gap);
         let mut out = Vec::new();
         if let Some(size) = stud {
             out.push(gap.map_or_else(|| format!("Studs {size}"), |gap| format!("Studs {size} @ {gap}")));
@@ -408,11 +414,10 @@ pub(super) fn wall_drawing(model: &ArchModel, house: &HouseFrame, view: &ArchVie
     let (from, to) = sheet.ends();
     let top = sheet.top();
     let mm = |v: f64| format!("{:.0}", v * 1000.0);
-    let at = |over: f64| sheet.seen.iter().filter(|s| (s.u.0 - over).abs() < 1e-3 || (s.u.1 - over).abs() < 1e-3).map(|s| s.v.1).fold(base, f64::max);
     let line = top + 3.0 * sheet.h;
     let mut dims = Vec::new();
     if view.dimensions {
-        let (a, b) = ([from, at(from)], [to, at(to)]);
+        let (a, b) = ([from, top], [to, top]);
         dims.push(ViewDim { kind: DimKind::Width, a, b, at: [(from + to) / 2.0, line], value: to - from, text: mm(to - from), ..Default::default() });
         let (a, b) = ([from, base], [from, top]);
         let u = from - 3.0 * sheet.h;

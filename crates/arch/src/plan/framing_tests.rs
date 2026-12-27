@@ -129,6 +129,29 @@ fn assert_clear(m: &ArchModel, p: &PlanAnnotation, what: &str) {
 }
 
 #[test]
+fn a_stair_through_the_floor_has_no_text_over_it_and_its_stubs_no_label() {
+    let mut m = house(0.0);
+    let joists = |m: &ArchModel| texts(&plan(m, 1, ALL)).into_iter().filter(|t| t.0.contains('@')).count();
+    let before = joists(&m);
+    m.push_stair(cadcraft_doc::arch::Stair {
+        start: Vec2::new(1.5, 3.3),
+        direction: 0.0,
+        width: 1.0,
+        from_level: 0,
+        to_level: 1,
+        rise: 2.7,
+        ..Default::default()
+    });
+    let p = plan(&m, 1, ALL);
+    assert!(joists(&m) <= before + 1, "{:?}", texts(&p));
+    let mut stair = Drawn::default();
+    let symbol = crate::stair_symbol::stair_symbol(&m, &m.stairs[0], Some(1)).unwrap();
+    symbol.lines.iter().for_each(|l| l.points.windows(2).for_each(|w| stair.line(w[0], w[1])));
+    assert!(texts(&p).iter().all(|(_, spot, _)| stair.hits(spot) == 0));
+    assert_clear(&m, &p, "a house with a stair");
+}
+
+#[test]
 fn no_text_is_printed_over_anything_whichever_way_the_house_lies() {
     for degrees in [0.0_f64, 30.0, 90.0, 137.0] {
         for spacing in [0.3, 0.4064, 0.6] {

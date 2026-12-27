@@ -18,7 +18,7 @@ const LABEL_HEIGHT: f64 = 0.25;
 const CIRCLE_SEGMENTS: usize = 24;
 
 /// The view `id`, when the plan marks where one looks from. The drawing of a wall's frame has no such place.
-fn marked(model: &ArchModel, id: ArchId) -> Option<&cadcraft_doc::arch::ArchView> {
+fn marked(model: &ArchModel, id: ArchId) -> Option<&ArchView> {
     model.views.iter().find(|v| v.id == id && v.framed_wall().is_none())
 }
 
