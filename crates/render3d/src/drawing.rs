@@ -181,7 +181,7 @@ impl Notes {
     /// Have, or not, the images of a lawn.
     fn with_lawn(&mut self, device: &wgpu::Device, lawn: bool) {
         let flat = |format, size| texture(device, "render3d drawing lawn", format, size, 1).create_view(&Default::default());
-        let made = || [flat(NOTE_FORMAT, self.size), flat(NOTE_FORMAT, self.size), flat(COLOR_FORMAT, (COLOURS as u32, 2))];
+        let made = || [flat(NOTE_FORMAT, self.size), flat(NOTE_FORMAT, self.size), flat(COLOR_FORMAT, (COLOURS as u32, 3))];
         self.lawn = lawn.then(|| self.lawn.take().unwrap_or_else(made));
     }
 }
@@ -427,7 +427,14 @@ const SOD_CORNER: wgpu::VertexBufferLayout<'static> =
 /// what is behind a pane. The last two are passes with that one target.
 fn geometry_pipeline(device: &wgpu::Device, layout: &wgpu::PipelineLayout, module: &wgpu::ShaderModule, entry: &str) -> wgpu::RenderPipeline {
     let (glass, sod) = (entry == "fs_glass", entry == "fs_sod");
-    let tinted = wgpu::ColorTargetState { format: COLOR_FORMAT, blend: Some(wgpu::BlendState::ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL };
+    // The alpha of the paint is how much of it the panes let through.
+    let less = wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::Zero,
+        dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+        operation: wgpu::BlendOperation::Add,
+    };
+    let over = wgpu::BlendState { color: wgpu::BlendState::ALPHA_BLENDING.color, alpha: less };
+    let tinted = wgpu::ColorTargetState { format: COLOR_FORMAT, blend: Some(over), write_mask: wgpu::ColorWrites::ALL };
     let targets = match (glass, sod) {
         (true, _) => vec![Some(tinted)],
         (_, true) => vec![plain(PLACE_FORMAT)],

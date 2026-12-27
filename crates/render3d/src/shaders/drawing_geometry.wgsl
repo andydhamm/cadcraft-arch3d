@@ -3,7 +3,7 @@
 // maps and rooms it reads.
 
 struct Surface {
-    // The colour of the material, without light.
+    // The colour of the material, without light. Alpha: how much of it the panes before it let through.
     @location(0) paint: vec4<f32>,
     // x: one over the distance along the view (bits of an f32), 0 where nothing is drawn.
     // y: bits 0..=9 and 10..=19 the normal, 20..=27 the look of the draw (0 for a lawn), 28 a leaf, 29 in the
@@ -98,7 +98,7 @@ fn fs_geometry(v: VOut) -> Surface {
         discard;
     }
     var o: Surface;
-    o.paint = own_paint(v);
+    o.paint = vec4<f32>(own_paint(v).rgb, 1.0);
     if (marked(1024u)) {
         o.place = lawn_place(v.wpos, v.clip.w, (u32(u._pad) & 15u) << 9u);
         return o;
@@ -138,8 +138,8 @@ fn fs_sod(v: Sod) -> @location(0) vec2<u32> {
     return lawn_place(v.wpos, v.clip.w, 256u | (v.colour << 9u));
 }
 
-// The colour of a pane, to blend over the paint of what is behind it. It goes into the paint alone: targets
-// that blend each in its own way are more than WebGL2 has.
+// The colour of a pane, to blend over the paint of what is behind it, whose alpha it makes less. It goes into
+// the paint alone: targets that blend each in its own way are more than WebGL2 has.
 @fragment
 fn fs_glass(v: VOut) -> @location(0) vec4<f32> {
     if (clip_discard(v.wpos)) {

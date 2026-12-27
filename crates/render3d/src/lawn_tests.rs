@@ -138,7 +138,12 @@ fn draw(off: &mut Offscreen, scene: &Scene3d, key: u64, style: Style) -> Vec<u8>
 }
 
 fn draw_from(off: &mut Offscreen, scene: &Scene3d, key: u64, style: Style, eye: Vec3, to: Vec3) -> Vec<u8> {
-    let light = Light { dir: [-0.4, -0.6, 0.69], ..Light::DEFAULT };
+    draw_lit(off, scene, key, style, (eye, to), [-0.4, -0.6, 0.69])
+}
+
+/// The picture from an eye to a point, in the light from `dir`.
+fn draw_lit(off: &mut Offscreen, scene: &Scene3d, key: u64, style: Style, (eye, to): (Vec3, Vec3), dir: [f32; 3]) -> Vec<u8> {
+    let light = Light { dir, ..Light::DEFAULT };
     let lighting = Lighting { sun: Some(light), sun_shadow: true, ..Default::default() };
     let camera = Camera::Full(FullCamera::new(eye, to, 45.0));
     let eye = camera.eye();
@@ -460,17 +465,222 @@ fn a_lawn_behind_glass_has_the_tint_of_the_pane() {
     assert!((0..3).all(|k| (a[k] - b[k]).abs() < 25.0), "a lawn {a:?}, a plain slab {b:?}");
 }
 
+/// Put `scene` into a room whose back wall stands at y = `back`.
+fn in_a_room(scene: &mut Scene3d, back: f64) {
+    let (a, b, room) = (-8.0, 8.0, ArchId(77));
+    let ring = [Vec2::new(a, a), Vec2::new(b, a), Vec2::new(b, back), Vec2::new(a, back)];
+    scene.meshes.push(slab("ceiling", room.0, [a, a, 8.0], [b, back, 8.1]));
+    scene.spaces.extend(cadcraft_arch3d::spaces::Space::new(room, &[&ring], -0.5, [0.0, 0.0, 8.05]));
+}
+
 /// A lawn on the floor of a room is as calm as one outside.
 #[test]
 fn a_lawn_in_a_room_is_calm_too() {
     let Some(mut off) = renderer() else { return };
     let mut scene = garden(lawn(Grass { blades: 900, ..TURF }));
-    let (a, b) = (-8.0, 8.0);
-    let edges = vec![[a, a, b, a], [b, a, b, b], [b, b, a, b], [a, b, a, a]];
-    scene.spaces.push(cadcraft_arch3d::spaces::Space { edges, low: -0.5, ceiling: [0.0, 0.0, 8.0], ..Default::default() });
+    in_a_room(&mut scene, 8.0);
     for (style, most) in DRAWINGS.into_iter().zip([6.0, 1.0, 3.5, 1.0]) {
         let g = grain(&draw(&mut off, &scene, 1, style), GRASS);
         eprintln!("{style:?}: {g:.2}");
         assert!(g < most, "{style:?}: a grain of {g:.2}");
+    }
+}
+
+// ---- What stands on a lawn, lies in it or beside it ----
+
+/// The pixel that shows `at` in a picture of [`draw_from`].
+fn shows(eye: Vec3, to: Vec3, at: [f64; 3]) -> (u32, u32) {
+    let unit = |v: [f64; 3]| {
+        let l = v.iter().map(|c| c * c).sum::<f64>().sqrt();
+        v.map(|c| c / l)
+    };
+    let dot = |a: [f64; 3], b: [f64; 3]| (0..3).map(|k| a[k] * b[k]).sum::<f64>();
+    let ahead = unit([to.x - eye.x, to.y - eye.y, to.z - eye.z]);
+    let right = unit([ahead[1], -ahead[0], 0.0]);
+    let up = [right[1] * ahead[2], -right[0] * ahead[2], right[0] * ahead[1] - right[1] * ahead[0]];
+    let d = [at[0] - eye.x, at[1] - eye.y, at[2] - eye.z];
+    let scale = 120.0 / (22.5f64.to_radians().tan() * dot(d, ahead));
+    ((160.0 + dot(d, right) * scale) as u32, (120.0 - dot(d, up) * scale) as u32)
+}
+
+fn unlike(a: [f64; 3], b: [f64; 3]) -> f64 {
+    (0..3).map(|k| (a[k] - b[k]).abs()).fold(0.0, f64::max)
+}
+
+/// A picket, a lamp stem or a stake is seen over its whole length, from as high and as far as one looks.
+#[test]
+fn thin_things_on_a_lawn_are_seen_down_to_the_grass() {
+    let Some(mut off) = renderer() else { return };
+    let mut more = lawn(TURF);
+    let stakes = [-1.6, -0.8, 0.0, 0.8, 1.6];
+    more.extend(stakes.map(|x| slab("wall", 5, [x - 0.025, -2.42, 0.0], [x + 0.025, -2.37, 0.6])));
+    let scene = garden(more);
+    for (n, (eye, to)) in
+        [(Vec3::new(0.0, -8.4, 6.0), Vec3::new(0.0, -2.4, 0.3)), (Vec3::new(0.0, -5.4, 9.0), Vec3::new(0.0, -2.4, 0.3))].into_iter().enumerate()
+    {
+        for style in [Style::Vector, Style::Duotone] {
+            let px = draw_from(&mut off, &scene, 1, style, eye, to);
+            for x in stakes {
+                for up in [0.15, 0.25, 0.35, 0.45, 0.55] {
+                    let (a, b) = shows(eye, to, [x, -2.42, up]);
+                    let grass = rgb(&px, (a - 12, b));
+                    let far = (0..3).map(|k| unlike(rgb(&px, (a + k - 1, b)), grass)).fold(0.0, f64::max);
+                    assert!(far > 12.0, "view {n}, {style:?}: the stake at {x} is {far:.0} from the grass {up} m up");
+                }
+            }
+        }
+    }
+}
+
+/// Grass on a terrace over a lawn is another piece of ground: its edge is drawn, from above and from the side.
+#[test]
+fn a_terrace_over_a_lawn_has_edges() {
+    let Some(mut off) = renderer() else { return };
+    for high in [0.6, 2.0] {
+        let mut more = lawn(TURF);
+        more.push(slab("wall", 6, [-1.2, -3.6, high - 0.1], [1.2, -1.2, high]));
+        more.extend((0..16).map(|k| tile(TURF, "turf", [-1.2 + 0.6 * f64::from(k % 4), -3.6 + 0.6 * f64::from(k / 4), high])));
+        let scene = garden(more);
+        for (from, eye) in [("above", Vec3::new(0.0, -2.4, 9.0)), ("behind", Vec3::new(0.0, 3.0, 7.0))] {
+            let to = Vec3::new(0.0, -2.39, high);
+            let px = draw_from(&mut off, &scene, (high * 10.0) as u64, Style::LineDrawing, eye, to);
+            // Every point of the four edges.
+            let (mut seen, mut all) = (0, 0);
+            for k in 0..60 {
+                let t = -1.1 + 2.2 * f64::from(k) / 59.0;
+                for at in [[t, -3.6], [t, -1.2], [-1.2, t - 2.4], [1.2, t - 2.4]] {
+                    let (x, y) = shows(eye, to, [at[0], at[1], high]);
+                    all += 1;
+                    seen += u32::from((0..49).any(|i| tone(rgb(&px, (x + i % 7 - 3, y + i / 7 - 3))) < 200.0));
+                }
+            }
+            eprintln!("{high} m up, from {from}: {seen} of {all}");
+            assert!(seen * 100 > all * 85, "{high} m up, from {from}: {seen} of {all} points of the edges are drawn");
+        }
+    }
+}
+
+/// A pane over a part of a lawn tints that part as it tints the rest, and the lawn beside it not at all.
+#[test]
+fn a_pane_does_not_change_the_lawn_beside_it() {
+    let Some(mut off) = renderer() else { return };
+    let mut more = lawn(TURF);
+    more.push(slab("window-glass", 7, [0.0, -6.0, 3.0], [6.0, 1.0, 3.02]));
+    let (with, without) = (garden(more), garden(lawn(TURF)));
+    for (style, tint) in [(Style::Vector, 25.0), (Style::Watercolor, 8.0), (Style::Duotone, -255.0)] {
+        let (a, b) = (from_above(&mut off, &with, 1, style), from_above(&mut off, &without, 2, style));
+        let clear = |px: &[u8]| rgb(px, above(-1.6, -2.0));
+        // The spread of the tones of a duotone is that of the whole picture.
+        let most = if style == Style::Duotone { 40.0 } else { 2.0 };
+        assert!(unlike(clear(&a), clear(&b)) <= most, "{style:?}: {:?} beside the pane, {:?} without one", clear(&a), clear(&b));
+        let tinted = rgb(&a, above(1.2, -2.0));
+        assert!(tinted[2] >= clear(&a)[2] + tint, "{style:?}: {tinted:?} behind the pane, {:?} beside it", clear(&a));
+    }
+}
+
+/// A thin path laid over the grass, whose blades stick out of it a little, is a path all over.
+#[test]
+fn a_path_with_blades_through_it_is_one_area() {
+    let Some(mut off) = renderer() else { return };
+    let mut more = lawn(TURF);
+    more.push(slab("path", 6, [-4.8, -3.0, 0.0], [4.8, -1.8, 0.042]));
+    let mut scene = garden(more);
+    scene.materials.insert("path".into(), coloured([0.6, 0.57, 0.52]));
+    let (eye, to) = (Vec3::new(0.0, -7.6, 2.4), Vec3::new(0.0, -2.4, 0.0));
+    let px = draw_from(&mut off, &scene, 1, Style::Vector, eye, to);
+    let row = |y: f64| shows(eye, to, [0.0, y, 0.05]).1;
+    let grass = rgb(&px, (160, row(-3.8)));
+    let path = {
+        let mut all: Vec<[f64; 3]> = (row(-2.0)..row(-2.8)).flat_map(|y| (60..260).map(move |x| (x, y))).map(|p| rgb(&px, p)).collect();
+        all.sort_by(|a, b| tone(*a).total_cmp(&tone(*b)));
+        all
+    };
+    let same = path.iter().filter(|c| unlike(**c, path[path.len() * 3 / 4]) < 12.0).count();
+    eprintln!("{same} of {}, path {:?}, grass {grass:?}", path.len(), path[path.len() * 3 / 4]);
+    assert!(unlike(path[path.len() * 3 / 4], grass) > 40.0);
+    assert!(same * 100 > path.len() * 95, "{same} of {} pixels of the path are its colour", path.len());
+}
+
+/// A stone a little lower than the grass around it ends where its edge is, seen from near by.
+#[test]
+fn a_stone_in_the_grass_ends_at_its_edge() {
+    let Some(mut off) = renderer() else { return };
+    let mut more = lawn(Grass { blades: 12_000, ..TURF });
+    more.push(slab("path", 6, [-1.0, -3.0, 0.0], [1.0, -2.0, 0.035]));
+    let mut scene = garden(more);
+    scene.materials.insert("path".into(), coloured([0.6, 0.57, 0.52]));
+    let (eye, to) = (Vec3::new(0.0, -4.4, 1.2), Vec3::new(0.0, -3.0, 0.06));
+    let px = draw_from(&mut off, &scene, 1, Style::Vector, eye, to);
+    let (_, edge) = shows(eye, to, [0.0, -3.0, 0.035]);
+    let (stone, grass) = (rgb(&px, (160, edge - 30)), rgb(&px, (160, edge + 40)));
+    assert!(unlike(stone, grass) > 40.0, "a stone {stone:?}, grass {grass:?}");
+    // The first row from above that is grass.
+    let ends = |x: u32| (edge - 30..edge + 40).find(|y| unlike(rgb(&px, (x, *y)), grass) < 6.0).unwrap_or(0);
+    let rows: Vec<f64> = (60..260).map(|x| f64::from(ends(x)) - f64::from(edge)).collect();
+    let mean = rows.iter().sum::<f64>() / rows.len() as f64;
+    let far = rows.iter().filter(|r| (**r - mean).abs() > 3.0).count();
+    eprintln!("the stone ends {mean:.1} pixels below its edge, {far} columns stray");
+    assert!((-2.0..5.0).contains(&mean) && far < 20, "the stone ends {mean:.1} pixels below its edge, {far} columns stray");
+}
+
+/// Where a wall stands in the grass a line drawing has a line along its foot, in a room and outside.
+#[test]
+fn the_foot_of_a_wall_in_the_grass_is_drawn() {
+    let Some(mut off) = renderer() else { return };
+    for room in [true, false] {
+        let mut scene = garden(lawn(Grass { blades: 8000, ..TURF }));
+        scene.meshes.push(slab("wall", 6, [-8.0, -0.6, 0.0], [8.0, -0.5, 2.6]));
+        if room {
+            in_a_room(&mut scene, -0.55);
+        }
+        let (eye, to) = (Vec3::new(0.0, -5.2, 1.4), Vec3::new(0.0, -0.6, 1.5));
+        let px = draw_from(&mut off, &scene, 1 + u64::from(room), Style::LineDrawing, eye, to);
+        let (_, y) = shows(eye, to, [0.0, -0.6, 0.04]);
+        let n = (40..280u32).filter(|x| (y - 5..y + 6).any(|y| tone(rgb(&px, (*x, y))) < 200.0)).count();
+        eprintln!("in a room: {room}, {n} of 240 columns");
+        assert!(n > 215, "in a room: {room}, {n} of 240 columns show the foot of the wall");
+    }
+}
+
+/// Seen from above, a lawn on earth painted as grass goes on in that without a step; the shadows on it are seen.
+#[test]
+fn a_lawn_on_painted_grass_ends_gently() {
+    let Some(mut off) = renderer() else { return };
+    let mut more = of_material(tiles(TURF, "turf", [-4.8, -4.8], 8, 8), "blades");
+    more.push(slab("wall", 5, [-1.65, -3.5, 0.0], [-1.55, -3.4, 1.6]));
+    let mut scene = garden(more);
+    scene.meshes[0].material = "painted".into();
+    scene.materials.insert("blades".into(), coloured([0.15, 0.26, 0.06]));
+    scene.materials.insert("painted".into(), coloured([0.05, 0.09, 0.02]));
+    let mut steps = Vec::new();
+    // By a high sun and by a low one.
+    for (dir, long) in [([-0.4, -0.6, 0.69], 1.0), ([-0.5, -0.75, 0.42], 1.6)] {
+        for (style, most) in [(Style::Vector, 6.0), (Style::Watercolor, 14.0), (Style::Duotone, 14.0)] {
+            let px = draw_lit(&mut off, &scene, 1, style, (Vec3::new(0.0, -2.6, 6.0), Vec3::new(0.0, -2.59, 0.0)), dir);
+            // The mean of a patch: a wash is uneven.
+            let patch = |x: f64, y: f64| {
+                let (a, b) = above(x, y);
+                let mut sum = [0.0; 3];
+                for i in 0..225 {
+                    let c = rgb(&px, (a + i % 15 - 7, b + i / 15 - 7));
+                    (0..3).for_each(|k| sum[k] += c[k] / 225.0);
+                }
+                sum
+            };
+            let (lawn, painted) = (patch(-0.4, -2.0), patch(0.4, -2.0));
+            let (x, y) = above(-1.6 + 0.35 * long, -3.45 + 0.52 * long);
+            let shadow = (0..49).map(|i| tone(rgb(&px, (x + i % 7 - 3, y + i / 7 - 3)))).fold(255.0, f64::min);
+            // Between the two, from 10 cm in the lawn to 10 cm beside it.
+            let ((left, y), (right, _)) = (above(-0.1, -4.0), above(0.1, -4.0));
+            let marks = (y - 60..y).flat_map(|y| (left..right).map(move |x| (x, y)));
+            let marks = marks.filter(|p| style != Style::Watercolor && unlike(rgb(&px, *p), lawn).min(unlike(rgb(&px, *p), painted)) > most).count();
+            eprintln!("{style:?}: the lawn {lawn:.0?}, painted {painted:.0?}, a shadow {shadow:.0}, {marks} marks between them");
+            assert!(marks < 12, "{style:?}: {marks} pixels between the two are like neither");
+            steps.push((style, unlike(lawn, painted), most, (tone(lawn) - shadow) / tone(lawn)));
+        }
+    }
+    for (style, step, most, shadow) in steps {
+        assert!(step < most, "{style:?}: a step of {step:.0}");
+        assert!(shadow > 0.12, "{style:?}: a shadow is only {shadow:.2} darker");
     }
 }
