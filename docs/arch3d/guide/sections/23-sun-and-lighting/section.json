@@ -77,7 +77,8 @@
     {"shot": "look", "caption": "The 3D view after the look change, lit by the dusk sun and the Evening light set with an automatic exposure that keeps the scene readable."},
     {"run": "arch.inspect", "params": {"walls": true, "openings": true, "rooms": true}},
     {"expect": {"at": "/reply/walls", "len": 4}},
-    {"see": "wall/w0/right"},
-    {"shot": "done", "caption": "The finished house with the sun, light set and look set for the view."}
+    {"label": "Floor overview", "in": "3D View", "say": "Click **Floor overview** to look down into the house."},
+    {"see": "lf0"},
+    {"shot": "done", "caption": "The finished house from above, with the sun, light set and look set for the view."}
   ]
 }

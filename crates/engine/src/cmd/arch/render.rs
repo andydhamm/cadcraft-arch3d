@@ -388,6 +388,9 @@ fn parse_final(v: Option<&Value>) -> Result<(bool, FinalMode), EngineError> {
 /// The styles a `render` can ask for, for its error message.
 const STYLE_NAMES: &str = "shaded, shaded-edges, hidden-line, glass-house, clay, technical, line-drawing, vector, watercolor, duotone";
 
+/// The styles that are drawn as if by hand. The path tracer shows materials and light and draws none.
+const DRAWING_STYLES: [&str; 4] = ["line-drawing", "vector", "watercolor", "duotone"];
+
 /// `style`: one of [`STYLE_NAMES`]; absent is shaded.
 fn parse_style(v: Option<&Value>) -> Result<String, EngineError> {
     match v {
@@ -655,11 +658,15 @@ pub(crate) fn build_request<'a>(doc: &'a Drawing, params: &Value) -> Result<Rend
     if params.get("style").is_none() {
         style = technique_style(look.technique).to_string();
     }
-    if params.get("final").is_none() && matches!(look.technique, Technique::Path | Technique::Photoreal) {
+    // A drawing style named here is worth more than the technique the camera was saved with.
+    let named = |key: &str| params.get(key).is_some();
+    let drawn = named("style") && DRAWING_STYLES.contains(&style.as_str()) && !named("technique") && !named("rung");
+    let settled = named("final") || drawn;
+    if !settled && matches!(look.technique, Technique::Path | Technique::Photoreal) {
         (final_render, final_mode) = (true, FinalMode::Path);
     }
     let inks = parse_inks(params.get("inks"), &style)?;
-    let (photo, force_path) = render_photo::parse_photo(params, &mut look, doc, camera.as_ref(), size, &mut path, params.get("final").is_some())?;
+    let (photo, force_path) = render_photo::parse_photo(params, &mut look, doc, camera.as_ref(), size, &mut path, settled)?;
     if force_path {
         (final_render, final_mode) = (true, FinalMode::Path);
     }
@@ -724,7 +731,10 @@ pub(crate) fn finish_reply(reply: &mut serde_json::Value, request: &RenderReques
         m.insert("albedo".to_string(), request.albedo.map_or(Value::Null, |a| json!(a)));
         let arch = &request.drawing.arch;
         let hdri = super::backdrop::hdri_warning(arch, request.look.backdrop.as_ref());
-        let warnings: Vec<String> = hdri.into_iter().chain(cadcraft_arch3d::site::terrain_fault(arch)).collect();
+        let style = request.style.as_str();
+        let undrawn = m.get("finalMode").is_some_and(|mode| mode == "path") && DRAWING_STYLES.contains(&style);
+        let undrawn = undrawn.then(|| format!("the path tracer draws no style, so this is not {style}: that takes `final` false or \"raster\""));
+        let warnings: Vec<String> = hdri.into_iter().chain(cadcraft_arch3d::site::terrain_fault(arch)).chain(undrawn).collect();
         if !warnings.is_empty() {
             m.insert("warnings".to_string(), json!(warnings));
         }
@@ -1596,6 +1606,37 @@ mod tests {
         assert!(build_request(&d, &json!({"albedo": "0.5"})).is_err());
         assert!(build_request(&d, &json!({"albedo": null})).is_err());
         assert!(build_request(&d, &json!({"albedo": true})).is_err());
+    }
+
+    /// The path tracer draws no style. A request that names a drawing style gets it whatever technique the
+    /// camera or the drawing was saved with; one that asks for the path tracer too is told what it gets.
+    #[test]
+    fn a_drawing_style_is_drawn_whatever_the_saved_technique() {
+        let mut d = Drawing::new_metric();
+        d.arch.look.technique = Technique::Photoreal;
+        for style in DRAWING_STYLES {
+            for technique in [Technique::Path, Technique::Photoreal] {
+                d.arch.look.technique = technique;
+                let r = build_request(&d, &json!({"style": style})).unwrap();
+                assert!(!r.final_render && r.style == style, "{style}, {technique:?}");
+            }
+            assert!(STYLE_NAMES.split(", ").any(|name| name == style), "{style}");
+        }
+        assert!(build_request(&d, &json!({"style": "clay"})).unwrap().final_render, "the other styles do not");
+        let warned = |params: Value, mode: &str| {
+            let request = build_request(&d, &params).unwrap();
+            let mut reply = json!({"finalMode": mode});
+            finish_reply(&mut reply, &request);
+            (request.final_render && request.final_mode == FinalMode::Path, reply["warnings"].to_string().contains("no style"))
+        };
+        for more in [json!({"final": true}), json!({"final": "path"}), json!({"technique": "path"}), json!({"rung": 3})] {
+            let mut params = more.clone();
+            params["style"] = json!("watercolor");
+            assert_eq!(warned(params, "path"), (true, true), "{more}");
+        }
+        assert_eq!(warned(json!({"style": "watercolor", "final": "path"}), "raster"), (true, false), "without compute shaders it is drawn");
+        assert_eq!(warned(json!({"style": "watercolor", "final": "raster"}), "raster"), (false, false));
+        assert_eq!(warned(json!({"style": "clay", "final": "path"}), "path"), (true, false));
     }
 
     /// A technique picks the style and the Finalize mode the request leaves unnamed; an explicit

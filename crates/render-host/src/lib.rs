@@ -457,6 +457,8 @@ fn still(state: &mut State, req: &RenderRequest, style: Style) -> Result<Value, 
     let maps_before = off.shadow_maps_built();
     let inks = req.inks.map_or_else(Inks::default, |[dark, paper]| Inks::new(dark, paper));
 
+    opts.fallback_style = (style, inks);
+
     let mut final_mode: Option<&str> = None;
     let mut path_info = serde_json::Map::new();
     let mut exposure_info: Option<serde_json::Map<String, Value>> = None;

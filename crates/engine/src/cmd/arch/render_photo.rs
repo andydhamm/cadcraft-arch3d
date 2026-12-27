@@ -43,7 +43,7 @@ fn check_keys(what: &str, obj: &Map<String, Value>, allowed: &[&str]) -> Result<
 
 /// Read the photoreal keys of a `render` into settings, adjusting `look` and `path` to match.
 /// Returns the settings and whether the final must be path-traced (a `rung`, or technique
-/// photoreal unless `final` names raster, i.e. `final_given`).
+/// photoreal unless the request says otherwise, i.e. `final_given`: by `final` or by a drawing style).
 pub(crate) fn parse_photo(
     params: &Value,
     look: &mut Look,

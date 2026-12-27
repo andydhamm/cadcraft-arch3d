@@ -108,7 +108,7 @@ pub(crate) struct RenderArgs {
     /// or duotone
     #[arg(long, value_name = "STYLE", default_value = "shaded", value_parser = parse_style_arg)]
     pub(crate) style: cadcraft_render3d::Style,
-    /// The two colours of the style duotone: the dark ink and the paper (default #182a4a,#f7efdf)
+    /// The two colours of the style duotone, the dark ink and the paper, in quotes (default '#182a4a,#f7efdf')
     #[arg(long, value_name = "#RRGGBB,#RRGGBB", value_parser = parse_inks_arg)]
     pub(crate) inks: Option<cadcraft_render3d::Inks>,
     /// Sun for shadows: `date=YYYY-MM-DD,time=solar-noon|HH:MM[,lat=DEG]`; an omitted
@@ -207,7 +207,7 @@ fn parse_inks_arg(s: &str) -> Result<cadcraft_render3d::Inks, String> {
     };
     match s.split_once(',').map(|(dark, paper)| (colour(dark), colour(paper))) {
         Some((Some(dark), Some(paper))) if dark != paper => Ok(cadcraft_render3d::Inks::new(dark, paper)),
-        _ => Err(format!("`{s}` is not two different colours like #182a4a,#f7efdf")),
+        _ => Err(format!("`{s}` is not two different colours in quotes, like '#182a4a,#f7efdf'")),
     }
 }
 
@@ -1561,6 +1561,7 @@ mod tests {
         assert_eq!(inks("#102030,#ffeedd").ok().flatten(), Some(wanted));
         for bad in ["", "#102030", "#102030,", "#102030,white", "#102030,#ffeedd,#000000", "#102030,#102030"] {
             assert!(inks(bad).err().is_some_and(|e| e.contains("two different colours")), "{bad}");
+            assert!(inks(bad).err().is_some_and(|e| e.contains("'#182a4a,#f7efdf'")), "in quotes, as a shell needs them");
         }
         for (style, fits) in [("duotone", true), ("vector", false)] {
             let r = render_of(&["--style", style, "--inks", "#102030,#ffeedd"]).ok().map(|r| crate::render::check_flags(&r).is_ok());

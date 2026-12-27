@@ -190,8 +190,8 @@ impl FinalRender {
     }
 
     /// Start a path-traced still. With a compute device it starts a [`PathTracer`] (an error
-    /// from `PathTracer::new` makes the render `Failed`); without one it starts the raster still
-    /// and records [`FinalRender::fallback`] = "no compute shaders".
+    /// from `PathTracer::new` makes the render `Failed`); without one it starts the raster still, in the
+    /// drawing style `opts` names for it, and records [`FinalRender::fallback`] = "no compute shaders".
     #[allow(clippy::too_many_arguments)]
     pub fn start_path(
         compute: Option<&ComputeGpu>,
@@ -208,7 +208,8 @@ impl FinalRender {
         let max = off.device.limits().max_texture_dimension_2d.max(1);
         let size = (size.0.clamp(1, max), size.1.clamp(1, max));
         let Some(gpu) = compute else {
-            let mut r = Self::start(off, scene, scene_key, camera, lighting, ground, size);
+            let (style, inks) = opts.fallback_style;
+            let mut r = Self::start(off, scene, scene_key, camera, lighting, ground, size).in_style(style, inks);
             r.fallback = Some("no compute shaders");
             return r;
         };

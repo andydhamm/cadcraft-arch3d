@@ -3,7 +3,7 @@
 // maps and rooms it reads.
 
 struct Surface {
-    // The colour of the material, without light. Alpha is not used: glass blends over what is behind it.
+    // The colour of the material, without light.
     @location(0) paint: vec4<f32>,
     // x: one over the distance along the view (bits of an f32), 0 where nothing is drawn.
     // y: bits 0..=9 and 10..=19 the normal, 20..=27 the look of the draw, 28 a leaf, 29 in the sun's
@@ -70,33 +70,51 @@ fn smooth_sun(wpos: vec3<f32>, n: vec3<f32>) -> f32 {
     return lit / max(sum, 1.0e-4);
 }
 
+// The colour of the material, without light, and how much of it hides what is behind. `_pad` is the look of
+// the draw, 256 more for leaves and 512 more for a wash, which keeps the broad marks of the material.
+fn own_paint(v: VOut) -> vec4<f32> {
+    let seen = base_albedo(v.uv);
+    let layer = i32(p._p6.y);
+    let mean = textureSampleLevel(mat_tex, mat_samp, vec2<f32>(0.5), layer, 16.0).rgb;
+    let broad = textureSampleBias(mat_tex, mat_samp, tiled(v.uv), layer, 3.0).rgb;
+    return vec4<f32>(select(u.albedo * select(mean, broad, u._pad >= 512.0), vec3<f32>(1.0), p._p6.x > 0.0), seen.a * p.alpha);
+}
+
+// How far off a face the place lies that is looked up in the rooms: more than a room reaches above its
+// ceiling (spaces.rs), so that the upper side of a ceiling is outdoors.
+const OFF_THE_FACE: f32 = 0.06;
+
 @fragment
 fn fs_geometry(v: VOut) -> Surface {
     if (clip_discard(v.wpos)) {
         discard;
     }
     let n = face_normal(v.wpos);
-    let seen = base_albedo(v.uv);
-    let layer = i32(p._p6.y);
-    // `_pad` is the look of the draw, 256 more for leaves and 512 more for a wash, which keeps the broad
-    // marks of the material.
-    let washed = u._pad >= 512.0;
-    let mean = textureSampleLevel(mat_tex, mat_samp, vec2<f32>(0.5), layer, 16.0).rgb;
-    let broad = textureSampleBias(mat_tex, mat_samp, tiled(v.uv), layer, 3.0).rgb;
     var o: Surface;
-    let shines = p._p6.x > 0.0;
-    o.paint = vec4<f32>(select(u.albedo * select(mean, broad, washed), vec3<f32>(1.0), shines), seen.a * p.alpha);
-    let inside = indoors(v.wpos + n * 0.05);
-    if (glass_on()) {
-        // Seen from the street a pane is the sky it mirrors, from its room almost nothing.
-        o.paint = vec4<f32>(0.42, 0.60, 0.70, select(0.62, 0.12, inside));
-    }
+    o.paint = own_paint(v);
     var marks = u32(u._pad) & 255u;
     marks = marks | select(0u, 256u, (p.flags & 4u) != 0u || (u32(u._pad) & 256u) != 0u);
     if (fr.sun.y > 0.5 && fr.sun.z > 0.5) {
         marks = marks | select(0u, 512u, smooth_sun(v.wpos, n) < 0.5);
     }
-    marks = marks | select(0u, 1024u, inside) | select(0u, 2048u, shines);
+    marks = marks | select(0u, 1024u, indoors(v.wpos + n * OFF_THE_FACE)) | select(0u, 2048u, p._p6.x > 0.0);
     o.place = vec2<u32>(bitcast<u32>(v.clip.w), pack_normal(n) | (marks << 20u));
     return o;
+}
+
+// The colour of a pane, to blend over the paint of what is behind it. It goes into the paint alone: targets
+// that blend each in its own way are more than WebGL2 has.
+@fragment
+fn fs_glass(v: VOut) -> @location(0) vec4<f32> {
+    if (clip_discard(v.wpos)) {
+        discard;
+    }
+    let own = own_paint(v);
+    if (!glass_on()) {
+        return own;
+    }
+    // Seen from the street a pane is the sky it mirrors, from its room almost nothing. It sits deep in its
+    // wall, so the place that is looked up lies further off it, as in lit.wgsl.
+    let inside = indoors(v.wpos + face_normal(v.wpos) * 0.3);
+    return vec4<f32>(0.42, 0.60, 0.70, select(0.62, 0.12, inside));
 }

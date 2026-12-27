@@ -16,7 +16,8 @@ struct Drawing {
     view: vec4<f32>,
     // Toward the sun; w: 0 at night.
     sun: vec4<f32>,
-    // The flat sky and ground of the vector style (sRGB); sky.w: the row the ground begins at.
+    // The flat sky and ground of the vector style (sRGB); sky.w: how steeply up a view goes that meets the
+    // horizon, its rise over its way ahead.
     sky: vec4<f32>,
     ground: vec4<f32>,
     // The two inks (sRGB).
@@ -168,19 +169,37 @@ fn fs_gather(@builtin(position) pos: vec4<f32>) -> Gathered {
     o.paint = vec4<f32>(paint_at(f), 1.0);
     o.shaded = vec4<f32>(shaded_at(vec2<i32>(floor(uv * size * u.grid.y))), 1.0);
     o.place = place(f);
-    // On one face the distance is blended, or its steps would read as edges.
-    let q = fine - vec2<f32>(0.5);
-    let i = vec2<i32>(floor(q));
-    let t = q - floor(q);
-    let c00 = place(i);
-    let c10 = place(i + vec2<i32>(1, 0));
-    let c01 = place(i + vec2<i32>(0, 1));
-    let c11 = place(i + vec2<i32>(1, 1));
-    if (c00.y == c10.y && c00.y == c01.y && c00.y == c11.y && c00.y == o.place.y) {
-        let top = mix(bitcast<f32>(c00.x), bitcast<f32>(c10.x), t.x);
-        o.place.x = bitcast<u32>(mix(top, mix(bitcast<f32>(c01.x), bitcast<f32>(c11.x), t.x), t.y));
-    }
+    // The pixel lies beside the middle of the fine pixel it is taken from: the distance goes on to it along
+    // the face, or the steps from one fine pixel to the next would read as edges.
+    let most = vec2<i32>(size) * grid - vec2<i32>(1);
+    let own = clamp(f, vec2<i32>(0), most);
+    let rise = vec2<f32>(face_rise(own, vec2<i32>(1, 0), most, o.place), face_rise(own, vec2<i32>(0, 1), most, o.place));
+    let iz = bitcast<f32>(o.place.x);
+    o.place.x = bitcast<u32>(max(iz + dot(rise, fine - vec2<f32>(own) - vec2<f32>(0.5)), iz * 0.01));
     return o;
+}
+
+// Whether two places are on faces that look alike and face one way, but for the last digits of their
+// normals. A shadow that falls on a face does not divide it, and neither does the end of a room.
+fn one_face(a: vec2<u32>, b: vec2<u32>) -> bool {
+    return a.x != 0u && b.x != 0u && ((a.y ^ b.y) & 0x9ff00000u) == 0u && dot(unpack_normal(a.y), unpack_normal(b.y)) > 0.9999;
+}
+
+// How much the inverse of the distance grows to the next fine pixel along `way` on the face of fine pixel
+// `f`, whose place is `here`: the smaller step of the two sides, 0 beside other faces.
+fn face_rise(f: vec2<i32>, way: vec2<i32>, most: vec2<i32>, here: vec2<u32>) -> f32 {
+    let next = min(f + way, most);
+    let last = max(f - way, vec2<i32>(0));
+    let after = place(next);
+    let before = place(last);
+    let up = bitcast<f32>(after.x) - bitcast<f32>(here.x);
+    let down = bitcast<f32>(here.x) - bitcast<f32>(before.x);
+    let on_after = any(next != f) && one_face(here, after);
+    let on_before = any(last != f) && one_face(here, before);
+    if (on_after && on_before) {
+        return select(down, up, abs(up) < abs(down));
+    }
+    return select(select(0.0, down, on_before), up, on_after);
 }
 
 // ---- Lines ----
@@ -528,10 +547,16 @@ fn rounded(p: vec2<i32>, s: Spot) -> vec3<f32> {
     return normalize(n);
 }
 
-fn flat_tone(f: vec2<i32>, n: vec3<f32>, y: f32) -> vec3<f32> {
+// The flat sky or ground behind the model at `p`.
+fn flat_behind(p: vec2<f32>) -> vec3<f32> {
+    let v = frame_to_dir(vec2<f32>(p.x / u.b.z * 2.0 - 1.0, 1.0 - p.y / u.b.w * 2.0));
+    return select(u.sky.rgb, u.ground.rgb, v.y <= u.sky.w * v.z);
+}
+
+fn flat_tone(f: vec2<i32>, n: vec3<f32>, behind: vec3<f32>) -> vec3<f32> {
     let s = spot(f);
     if (s.iz <= 0.0) {
-        return select(u.sky.rgb, u.ground.rgb, y >= u.sky.w);
+        return behind;
     }
     let c = pow(encode(paint_at(f)), vec3<f32>(0.84));
     let own = clamp(mix(vec3<f32>(luma(c)), c, 1.12), vec3<f32>(0.0), vec3<f32>(1.0));
@@ -569,10 +594,11 @@ fn fs_vector(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let g = i32(u.grid.x);
     let p = vec2<i32>(floor(pos.xy)) * g;
     let n = rounded(p / g, spot(p));
+    let behind = flat_behind(pos.xy);
     var c = vec3<f32>(0.0);
     for (var y = 0; y < g; y = y + 1) {
         for (var x = 0; x < g; x = x + 1) {
-            c = c + flat_tone(p + vec2<i32>(x, y), n, pos.y);
+            c = c + flat_tone(p + vec2<i32>(x, y), n, behind);
         }
     }
     c = c / f32(g * g);
