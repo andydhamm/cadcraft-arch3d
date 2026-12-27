@@ -180,6 +180,42 @@ mod traverse_tests {
         assert!(shut > 50 && clear > 50 && tinted > 20, "{shut} shut, {clear} clear, {tinted} tinted");
     }
 
+    /// A label on a jar: a sheet that lies on glass, nearer than a ray's step off a face, throws the whole of its
+    /// shadow whatever the order of the triangles, and one just past the light throws none.
+    #[test]
+    fn a_sheet_on_glass_keeps_its_whole_shadow() {
+        let Some(gpu) = crate::gputest::shared_compute() else {
+            eprintln!("SKIP: no compute device");
+            return;
+        };
+        for (at, gap) in [0.0f32, 40.0].into_iter().flat_map(|at| [0.0f32, 5e-5, 1e-4, 3e-4, 2e-3].map(|gap| (at, gap))) {
+            for sheet_first in [true, false] {
+                let board = prism("glass", 2, [at, -1.0, -1.0], [at + 0.02, 1.0, 1.0]);
+                let x = at + 0.02 + gap;
+                let mut sheet = Mesh::new("wall", ArchId(3));
+                sheet.positions = vec![[x, -0.5, -0.5], [x, 0.5, -0.5], [x, 0.5, 0.5], [x, -0.5, 0.5]];
+                sheet.indices = vec![0, 1, 2, 0, 2, 3];
+                let meshes = if sheet_first { vec![sheet, board] } else { vec![board, sheet] };
+                let gpu_scene = build_gpu_scene(&Scene3d { meshes, ..Default::default() }, false, None);
+                let buffers = upload_scene(&gpu, &gpu_scene);
+                let mut probes = Vec::new();
+                for (y, z) in (0..12).flat_map(|y| (0..12).map(move |z| (y as f32 * 0.08 - 0.45, z as f32 * 0.08 - 0.43))) {
+                    // Past the sheet, and to a light between the glass and the sheet where there is room for one.
+                    probes.push(GpuProbe { point: [at - 2.0, y, z], normal: [1.0, 0.0, 0.0], _a: 10.0, ..Default::default() });
+                    probes.push(GpuProbe { point: [at - 2.0, y, z], normal: [1.0, 0.0, 0.0], _a: 2.021, ..Default::default() });
+                }
+                let frame = GpuFrame { probe_count: probes.len() as u32, ..Default::default() };
+                let out = run_entry(&gpu, &buffers, "visibility_test_main", &frame, &probes).unwrap();
+                let pane = passes(1.0, 2);
+                for (p, seen) in probes.iter().zip(&out) {
+                    let want = if p._a > 3.0 || gap < 1e-3 { [0.0; 3] } else { pane };
+                    let near = (0..3).all(|k| (seen[k] - want[k]).abs() < 1e-3);
+                    assert!(near, "{gap} m off the glass at {at}, sheet first {sheet_first}: {:?} to {} passes {seen:?}", p.point, p._a);
+                }
+            }
+        }
+    }
+
     #[test]
     fn visibility_skips_fixture_housings_and_tints_through_glass() {
         let Some(gpu) = crate::gputest::shared_compute() else {
