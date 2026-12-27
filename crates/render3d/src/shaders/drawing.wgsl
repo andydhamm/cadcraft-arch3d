@@ -20,10 +20,10 @@ struct Drawing {
     // horizon, its rise over its way ahead; ground.w: how much the view rises (the sine).
     sky: vec4<f32>,
     ground: vec4<f32>,
-    // The two inks (sRGB). dark.w: 1 when nothing but lines is drawn.
+    // The two inks (sRGB).
     dark: vec4<f32>,
     paper: vec4<f32>,
-    // The colours of the lawns.
+    // The colours of the lawns, w 0 where there is none.
     lawns: array<vec4<f32>, 16>,
 };
 @group(0) @binding(0) var<uniform> u: Drawing;
@@ -340,15 +340,16 @@ fn fs_mow(@builtin(position) pos: vec4<f32>) -> Mown {
     // side none of it.
     let sod = lawn - blades;
     let grown = sod + blades * select(1.0, mix(1.0, 9.0, smoothstep(0.1, 0.9, down)), sod < 0.5);
-    let apart = length(encode(lawn_colour(most)) - encode(other.rgb / max(other.a, 1.0)));
+    let apart = unlike(encode(lawn_colour(most)), encode(other.rgb / max(other.a, 1.0)));
     let rim = select(0.0, clamp(apart, 0.0, 1.0), other.a > 0.0);
     o.around = vec4<f32>(grown / (grown + other.a), dark / lawn, 0.25 + 0.75 * rim, tone / lawn);
     o.which.x = (f32(most) + 0.5) / f32(GROUPS);
     return o;
 }
 
-// The lawns of one colour in a column. The first row is what they are painted: the colour of the blades, and
-// the more earth is seen between them the more as light as the two together. The second is how light they are in the
+// The lawns of one colour in a column. The first row is what they are painted: the colour of the blades, with
+// that of a pane they are seen through, and the more earth is seen between them the more as light as the two
+// together. The second is how light they are in the
 // shaded picture, in the sun and out of it, and whether there is any of each.
 @fragment
 fn fs_turf(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
@@ -360,16 +361,18 @@ fn fs_turf(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     }
     var light = 0.0;
     var count = 0.0;
-    var earth = 0.0;
+    // A little of the blades' own colour, for a lawn of which hardly a blade is met.
+    var blades = 0.01 * vec4<f32>(own.rgb, 1.0);
     var tones = vec4<f32>(0.0);
     for (var y = 0; y < 54; y = y + 1) {
         for (var x = 0; x < 96; x = x + 1) {
             let f = vec2<i32>((vec2<f32>(f32(x), f32(y)) + vec2<f32>(0.5)) / vec2<f32>(96.0, 54.0) * size);
             let s = spot(f);
             if (s.lawn && s.group == group) {
-                light = light + luma(paint_at(f));
+                let c = paint_at(f);
+                light = light + luma(c);
                 count = count + 1.0;
-                earth = earth + select(0.0, 1.0, s.sod);
+                blades = blades + select(1.0, 0.0, s.sod) * vec4<f32>(c, 1.0);
                 tones = tones + by_light(tone_at(f * i32(u.grid.y) / i32(u.grid.x)), s.dark);
             }
         }
@@ -377,8 +380,16 @@ fn fs_turf(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     if (pos.y > 1.0) {
         return vec4<f32>(tones.xy / max(tones.zw, vec2<f32>(1.0)), min(tones.zw, vec2<f32>(1.0)));
     }
-    let as_seen = clamp(light / max(count, 1.0) / max(luma(own.rgb), 0.001), 0.3, 2.0);
-    return vec4<f32>(own.rgb * mix(1.0, as_seen, smoothstep(0.2, 0.6, earth / max(count, 1.0))), 1.0);
+    let blade = blades.rgb / blades.a;
+    let as_seen = clamp(light / max(count, 1.0) / max(luma(blade), 0.001), 0.3, 2.0);
+    return vec4<f32>(blade * mix(as_seen, 1.0, smoothstep(0.4, 0.8, blades.a / max(count, 0.01))), 1.0);
+}
+
+// How unlike two colours (sRGB) are: another hue counts for more than a lighter shade, so a grey bed ends at a
+// line where painted grass around the lawn does not.
+fn unlike(a: vec3<f32>, b: vec3<f32>) -> f32 {
+    let d = a - b;
+    return max(length(d), 2.0 * length(d - vec3<f32>(luma(a) - luma(b))));
 }
 
 fn lawn_colour(group: i32) -> vec3<f32> {
@@ -548,8 +559,7 @@ fn in_the_grass(c: Spot, s: Spot, grown: bool) -> bool {
     return blade >= other && (c.leaf || s.leaf || level_with(blade, other));
 }
 
-// The rim of a lawn through a pixel, as strong as the ground beside it is of another colour. Where no colour is
-// drawn the line is all that tells the two apart.
+// The rim of a lawn through a pixel, as strong as the ground beside it is of another colour.
 fn lawn_rim(p: vec2<f32>) -> f32 {
     let own = mown_at(p);
     if (own.x <= 0.0 || own.z < 0.3) {
@@ -566,7 +576,7 @@ fn lawn_rim(p: vec2<f32>) -> f32 {
         slope = slope + way * select(share, share_at(there), mown_at(there).z > 0.0) / 4.0;
     }
     let off = abs(share - 0.5) / max(length(slope), 0.02);
-    return (1.0 - smoothstep(0.4, 1.3, off)) * smoothstep(mix(0.10, 0.03, u.dark.w), mix(0.26, 0.12, u.dark.w), (own.z - 0.25) / 0.75);
+    return (1.0 - smoothstep(0.4, 1.3, off)) * smoothstep(0.10, 0.26, (own.z - 0.25) / 0.75);
 }
 
 // The lines through a fine pixel: outlines, all lines, the lines of leaves, leaves.

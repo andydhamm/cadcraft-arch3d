@@ -644,8 +644,7 @@ impl Job {
         use crate::faults::Filled;
         let finite = |v: f32| if v.is_finite() { v } else { 0.0 };
         let (w, h) = (self.size.0 as f32, self.size.1 as f32);
-        let ink = |c: [u8; 3], w: f32| [f32::from(c[0]) / 255.0, f32::from(c[1]) / 255.0, f32::from(c[2]) / 255.0, w];
-        let colourless = if self.style == Style::LineDrawing { 1.0 } else { 0.0 };
+        let ink = |c: [u8; 3]| [f32::from(c[0]) / 255.0, f32::from(c[1]) / 255.0, f32::from(c[2]) / 255.0, 1.0];
         let shades = self.style.shaded_grid().max(1) as f32;
         let fine = 2.0 * self.tans.1 / (f64::from(self.size.1) * f64::from(GRID));
         let mut words = vec![
@@ -656,8 +655,8 @@ impl Job {
             self.sun,
             self.sky,
             self.ground,
-            ink(self.inks.dark, colourless),
-            ink(self.inks.paper, 1.0),
+            ink(self.inks.dark),
+            ink(self.inks.paper),
         ];
         words.extend(self.lawns);
         device.filled(&wgpu::util::BufferInitDescriptor {

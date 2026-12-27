@@ -428,6 +428,19 @@ fn a_bed_of_nearly_the_same_colour_has_its_line() {
     assert!(n > 215, "{n} of 240 columns show the edge of the bed");
 }
 
+/// What a pane tints is tinted: a lawn seen through glass is no brighter than the ground beside it.
+#[test]
+fn a_lawn_behind_glass_has_the_tint_of_the_pane() {
+    let Some(mut off) = renderer() else { return };
+    let pane = || slab("window-glass", 7, [-6.0, -6.0, 3.0], [6.0, 1.0, 3.02]);
+    let mut behind = lawn(TURF);
+    behind.push(pane());
+    let plain = vec![slab("plant-crown", 9, [-4.8, -4.8, 0.0], [4.8, 0.0, 0.05]), pane()];
+    let (lawn, plain) = (from_above(&mut off, &garden(behind), 1, Style::Vector), from_above(&mut off, &garden(plain), 2, Style::Vector));
+    let (a, b) = (rgb(&lawn, above(1.0, -2.0)), rgb(&plain, above(1.0, -2.0)));
+    assert!((0..3).all(|k| (a[k] - b[k]).abs() < 25.0), "a lawn {a:?}, a plain slab {b:?}");
+}
+
 /// A lawn on the floor of a room is as calm as one outside.
 #[test]
 fn a_lawn_in_a_room_is_calm_too() {

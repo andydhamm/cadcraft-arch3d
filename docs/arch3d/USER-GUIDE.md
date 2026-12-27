@@ -616,7 +616,8 @@ calm area. In watercolor a lawn is a wash with a soft change of tone, in a line 
 strokes in the foreground and along its rim, in the vector style one flat green and a darker one in the shadow, in
 duotone an even tone. Paths and beds get one clean line where the grass ends. You do not mark a lawn: grass models of the
 category Plants that are at most 10 cm high, stand close and together cover at least 4 m² are one, however many tiles
-they come in. A single tuft, taller grass and a meadow are drawn as plants.
+they come in, outside or in a room; a few tiles among them may be up to 12.5 cm high. Each lawn keeps its own colour, so
+a carpet of thyme beside the grass stays purple. A single tuft, taller grass and a meadow are drawn as plants.
 
 `duotone` prints in deep blue on warm paper unless you name the dark ink and the paper yourself:
 
