@@ -19,6 +19,8 @@ pub const MAX_TURBIDITY: f64 = 10.0;
 pub const MAX_MOON_LUX: f64 = 10.0;
 /// Largest absolute clip-box coordinate, in metres.
 pub const MAX_CLIP_COORD: f64 = 1e6;
+/// Most stops the view out of the windows is darkened.
+pub const MAX_WINDOW_STOPS: f64 = 10.0;
 /// Largest near-clip distance, in metres.
 pub const MAX_NEAR_CLIP: f64 = 1000.0;
 /// Most named sun angles a drawing keeps.
@@ -185,6 +187,10 @@ pub struct Look {
     /// Film: bloom, vignette and grade (phase 22).
     #[serde(skip_serializing_if = "Film::is_default")]
     pub film: Film,
+    /// How many stops darker a camera in a room sees the open air, as with a grey film on the windows. The
+    /// light that comes in stays as it is. Path tracer only.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub window_stops: f64,
 }
 
 impl Default for Look {
@@ -202,6 +208,7 @@ impl Default for Look {
             near_clip: None,
             lens: Lens::default(),
             film: Film::default(),
+            window_stops: 0.0,
         }
     }
 }
@@ -243,6 +250,7 @@ impl Look {
         {
             return Err(format!("`nearClip` must be above 0 and at most {MAX_NEAR_CLIP}, not {n}"));
         }
+        in_range("windowStops", self.window_stops, 0.0, MAX_WINDOW_STOPS)?;
         in_range("sun.disc", self.sun.disc, 0.0, MAX_SUN_DISC)?;
         self.lens.validate()?;
         self.film.validate()?;
@@ -553,6 +561,23 @@ mod tests {
         assert!(l.cutaway && l.sun.intensity == 50000.0);
         let back = serde_json::to_value(&l).unwrap();
         assert!(back.get("lens").is_none() && back.get("film").is_none());
+    }
+
+    #[test]
+    fn window_stops_are_saved_only_where_set_and_kept_in_range() {
+        let mut look = Look::default();
+        assert_eq!(look.window_stops, 0.0);
+        assert!(serde_json::to_value(&look).unwrap().get("windowStops").is_none(), "an unchanged look saves as before");
+        assert_eq!(serde_json::from_str::<Look>(r#"{"nearClip":0.5}"#).unwrap().window_stops, 0.0);
+        look.window_stops = 3.0;
+        let v = serde_json::to_value(&look).unwrap();
+        assert_eq!(v["windowStops"], 3.0);
+        assert_eq!(serde_json::from_value::<Look>(v).unwrap(), look);
+        for (stops, ok) in [(0.0, true), (10.0, true), (-0.5, false), (10.5, false), (f64::NAN, false), (f64::INFINITY, false)] {
+            look.window_stops = stops;
+            assert_eq!(look.validate().is_ok(), ok, "{stops}");
+            assert!(ok || look.validate().unwrap_err().contains("windowStops"));
+        }
     }
 
     #[test]
