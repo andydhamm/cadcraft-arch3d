@@ -28,6 +28,8 @@ pub struct LitState {
     slots: usize,
     /// The convolved SH of the environment with this key (p19-env-raster).
     sh: Option<(u64, [[f32; 3]; 9])>,
+    /// The environment as metals mirror it.
+    sky: Option<crate::lit::SkyMirror>,
     /// The rooms of the scene uploaded under this key, for this clip box.
     rooms: Option<((u64, Option<[[f32; 3]; 2]>), crate::indoors::Indoors)>,
 }
@@ -222,6 +224,10 @@ impl Offscreen {
                 None
             }
         };
+        let environment = lighting.environment.as_deref();
+        if self.lit_state.sky.as_ref().map(|s| s.key) != environment.map(|e| e.key) {
+            self.lit_state.sky = environment.and_then(|e| crate::lit::SkyMirror::of(&self.device, &self.queue, e));
+        }
         if self.lit_state.rooms.as_ref().is_none_or(|(k, _)| *k != (scene_key, clip)) {
             self.lit_state.rooms = Some(((scene_key, clip), crate::indoors::Indoors::of(scene, clip)));
         }
@@ -229,6 +235,7 @@ impl Offscreen {
         let sun_map = self.lit_state.sun_map.as_ref();
         let params = crate::lit::LitParams {
             sh,
+            sky: self.lit_state.sky.as_ref().map(crate::lit::SkyMirror::turn),
             sun_on: lighting.sun.is_some(),
             ambient: lighting.sun.map_or(crate::lights::NIGHT_AMBIENT, |l| l.ambient),
             exposure: lighting.exposure,
@@ -245,6 +252,7 @@ impl Offscreen {
             atlas.view(),
             &params,
             rooms,
+            self.lit_state.sky.as_ref(),
             (drawn.len(), slots.len()),
         );
         frame.lighting = lighting.clone();

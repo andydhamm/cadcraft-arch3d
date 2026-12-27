@@ -358,7 +358,7 @@ pub(crate) fn render(a: &RenderArgs, io: &mut Streams) -> Result<(), RenderError
         (off.read_png().map_err(gpu)?, map.is_some())
     };
     if sun_map || (a.sun.is_some() || a.ground) && frame.is_some() {
-        io.errln(format_args!("SHADOW size={} built={}", cadcraft_render3d::shadow::SHADOW_SIZE, off.shadow_maps_built()));
+        io.errln(format_args!("SHADOW size={} built={}", off.sun_texels(), off.shadow_maps_built()));
     }
     let (drawn, shadowed) = frame.as_ref().map_or((0, 0), |f| (f.lights, f.shadowed));
     io.errln(format_args!("LIGHTS {} shadowed={shadowed} drawn={drawn}", scene.lights.len()));

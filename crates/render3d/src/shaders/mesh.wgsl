@@ -19,7 +19,7 @@ struct PbrUniforms {
     style:         u32,         // offset 32: 0 shaded, 1 shaded-edges, 2 hidden-line, 3 glass-house
     tone_map:      u32,         // offset 36
     normal_layer:  u32,         // offset 40
-    flags:         u32,         // offset 44: 1 lambert, 2 clip, 4 holes, 8 normal map with green up, 16 sheer, 32 clear glass, 64 one sheet of it
+    flags:         u32,         // offset 44: 1 lambert, 2 clip, 4 holes, 8 normal map with green up, 16 sheer, 32 clear glass, 64 one sheet of it, 128 under a drawing, 256 a plant's
     camera_pos:    vec3<f32>,   // offset 48
     shadow_min:    f32,         // offset 60
     shadow_max:    f32,         // offset 64
@@ -157,6 +157,7 @@ struct Shade {
     alpha: f32,
     keep: u32,
     occlusion: f32,
+    rough: f32,
 };
 
 // True when the draw has a clip box (flag 2) and the fragment lies outside it (the box is inclusive).
@@ -307,6 +308,7 @@ fn shade_parts(v: VOut) -> Shade {
         s.alpha = 1.0;
         s.keep = 1u;
         s.occlusion = 1.0;
+        s.rough = 1.0;
         return s;
     }
 
@@ -344,6 +346,7 @@ fn shade_parts(v: VOut) -> Shade {
     s.alpha = clamp(p.alpha * base.a, 0.0, 1.0);
     s.keep = 0u;
     s.occlusion = surface.r;
+    s.rough = rough;
     return s;
 }
 

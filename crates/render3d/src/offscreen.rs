@@ -345,6 +345,9 @@ pub struct Offscreen {
     pub(crate) backdrop: Option<BackdropPass>,
     shadowed: Option<ShadowPipelines>,
     pub(crate) shadows_built: u64,
+    sun_texels: u32,
+    /// What can cast shadows in the scene uploaded under this key.
+    standing: Option<(u64, crate::shadow::Standing)>,
     uploads: u64,
     generation: u64,
     info: DeviceInfo,
@@ -446,6 +449,8 @@ impl Offscreen {
             backdrop: None,
             shadowed: None,
             shadows_built: 0,
+            sun_texels: 0,
+            standing: None,
             uploads: 0,
             generation: 1,
             info,
@@ -555,6 +560,11 @@ impl Offscreen {
         self.shadows_built
     }
 
+    /// The texels along a side of the last sun map this renderer built, 0 before the first.
+    pub fn sun_texels(&self) -> u32 {
+        self.sun_texels
+    }
+
     /// Finalize Renders this renderer has completed.
     pub fn final_renders(&self) -> u64 {
         self.final_renders
@@ -573,9 +583,16 @@ impl Offscreen {
         self.ensure_meshes(scene, scene_key, ground);
         let (_, meshes) = self.meshes.as_ref()?;
         let bounds = crate::shadow::receiver_bounds(&scene.bounds, ground);
+        if self.standing.as_ref().is_none_or(|(key, _)| *key != scene_key) {
+            self.standing = Some((scene_key, crate::shadow::Standing::of(scene)));
+        }
+        let standing = &self.standing.as_ref()?.1;
         // Geometry outside the view's clip box casts nothing (`shadow_clip` is set by the lit frame).
-        let map = crate::shadow::build_clipped(&self.device, &self.queue, meshes, light.normalized().dir, &bounds, self.shadow_clip)?;
+        let dir = light.normalized().dir;
+        let map =
+            crate::shadow::Fitted::new(dir, &bounds, &standing.casters(scene, dir))?.build(&self.device, &self.queue, meshes, self.shadow_clip)?;
         self.shadows_built += 1;
+        self.sun_texels = map.size;
         Some(map)
     }
 
@@ -721,7 +738,7 @@ impl Offscreen {
         let eye = [eye.x as f32, eye.y as f32, eye.z as f32];
         let views: Vec<_> = moves.iter().map(|by| crate::drawing::moved_view(vp, *by)).chain([vp]).collect();
         self.write_views(light, opts, &views, shots);
-        self.write_materials(scene, light, opts, eye);
+        self.write_materials(scene, light, opts, eye, if shots.is_some() { crate::pipeline::PBR_FLAG_DRAWN } else { 0 });
         let with_edges = self.prepare_edges(scene, scene_key, camera, opts, vp);
         let with_backdrop = self.prepare_backdrop(scene, camera, opts, &vp);
         let (_, meshes) = self.meshes.as_ref()?;
@@ -816,8 +833,8 @@ impl Offscreen {
         }
     }
 
-    /// Write the PBR block of every draw.
-    fn write_materials(&self, scene: &Scene3d, light: &Light, opts: &RenderOptions, eye: [f32; 3]) {
+    /// Write the PBR block of every draw, each with `flags` besides its own.
+    fn write_materials(&self, scene: &Scene3d, light: &Light, opts: &RenderOptions, eye: [f32; 3], flags: u32) {
         let (Some(slots), Some((_, meshes))) = (&self.slots, &self.meshes) else { return };
         let l = light.normalized();
         let drawn = drawn_meshes(scene);
@@ -831,6 +848,10 @@ impl Offscreen {
                 None => scene.horizon.as_ref().filter(|_| extra == usize::from(opts.ground)).map_or("ground", |h| h.material.as_str()),
             };
             crate::frame_look::fill_draw(&mut p, &self.last_look, scene, material);
+            p.flags |= flags;
+            if drawn.get(i).and_then(|mesh| mesh.copy_of.as_ref()).is_some_and(|copy| copy.placed.plant) {
+                p.flags |= crate::pipeline::PBR_FLAG_PLANT;
+            }
             let at = i * self.stride as usize;
             pbr_bytes[at..at + PBR_SIZE as usize].copy_from_slice(bytemuck::bytes_of(&p));
         }
