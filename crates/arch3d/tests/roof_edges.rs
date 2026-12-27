@@ -161,6 +161,27 @@ fn every_style_has_the_boards_its_edges_need() {
     }
 }
 
+/// A curved roof is cut into strips at round numbers; none of them leaves a face inside the boards or the slab.
+#[test]
+fn no_faces_are_left_inside() {
+    for (style, overhang) in [(RoofStyle::Curved, 0.4), (RoofStyle::Curved, 0.5), (RoofStyle::Arched, 0.4), (RoofStyle::Gambrel, 0.4)] {
+        let s = Scene3d::build(&house(style, overhang, RoofTrim::default()));
+        for m in s.meshes.iter().filter(|m| m.material == "roof" || m.material == "fascia-rake") {
+            let mut faces: Vec<[[i64; 3]; 3]> = Vec::new();
+            for t in m.indices.chunks(3) {
+                let mut f: Vec<[i64; 3]> = t.iter().map(|i| m.positions[*i as usize].map(|v| (f64::from(v) * 1e4).round() as i64)).collect();
+                f.sort_unstable();
+                faces.push([f[0], f[1], f[2]]);
+            }
+            let across = |f: &[[i64; 3]; 3]| f.iter().all(|p| p[1] == f[0][1]) && f[0][1] > -4000 && f[0][1] < 84_000 && f[0] != f[1] && f[1] != f[2];
+            let inside: Vec<_> = faces.iter().filter(|f| across(f)).collect();
+            // At the ridge the slab of each plane ends; the boards go on over it.
+            let ridge = |f: &&&[[i64; 3]; 3]| m.material != "roof" || (f[0][1] - 40_000).abs() > 20;
+            assert_eq!(inside.iter().filter(ridge).count(), 0, "{style:?} over {overhang}: {} has {inside:?}", m.material);
+        }
+    }
+}
+
 /// Rafter tails open the eave: the slab's own edge is covered, the rakes keep their boards, and a fascia goes over
 /// the ends of the tails when it is asked for with them.
 #[test]

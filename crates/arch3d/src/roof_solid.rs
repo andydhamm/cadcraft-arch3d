@@ -209,6 +209,7 @@ pub(crate) fn solid(blocks: &[RoofBlock], material: &str, id: ArchId) -> Option<
         cuts.dedup_by(|a, b| *a - *b < SAME);
         parts.extend(strips(block, frame, &cuts));
     }
+    snap(&mut parts);
     weld(&mut parts);
 
     let mut mesh = Mesh::new(material, id);
@@ -222,24 +223,25 @@ pub(crate) fn solid(blocks: &[RoofBlock], material: &str, id: ArchId) -> Option<
 
 /// Whether a block of `a` and one of `b` lie on the two sides of one border.
 pub(crate) fn meet(a: &[RoofBlock], b: &[RoofBlock]) -> bool {
-    let borders = |s: &[RoofBlock]| -> Vec<(Key, Key)> {
-        s.iter().flat_map(|b| b.ring.iter().zip(b.ring.iter().cycle().skip(1))).map(|(p, q)| border(*p, *q)).filter(|(p, q)| p != q).collect()
+    let borders = |s: &[RoofBlock]| -> Vec<(Vec2, Vec2)> {
+        s.iter().flat_map(|b| b.ring.iter().copied().zip(b.ring.iter().copied().cycle().skip(1))).filter(|(p, q)| !p.near(*q, SAME)).collect()
     };
     let other = borders(b);
-    borders(a).iter().any(|k| other.contains(k))
+    borders(a).iter().any(|(p, q)| other.iter().any(|(r, s)| p.near(*s, SAME) && q.near(*r, SAME)))
 }
 
 /// A block, or one stretch of it between two bends.
 struct Part<'a> {
     of: &'a RoofBlock,
     ring: Vec<Vec2>,
+    holes: Vec<Vec<Vec2>>,
     mid: f64,
 }
 
 /// `block` cut at every bend of the profiles, so that each part has one slope below and one on top.
 fn strips<'a>(block: &'a RoofBlock, frame: Option<&Bent>, cuts: &[f64]) -> Vec<Part<'a>> {
     let whole = cadcraft_arch::poly::ensure_ccw(&block.ring);
-    let Some(frame) = frame else { return vec![Part { of: block, ring: whole, mid: 0.0 }] };
+    let Some(frame) = frame else { return vec![Part { of: block, ring: whole, holes: block.holes.clone(), mid: 0.0 }] };
     let (lo, hi) = whole.iter().map(|p| frame.from(*p)).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), d| (lo.min(d), hi.max(d)));
     let inner: Vec<f64> = cuts.iter().copied().filter(|d| *d > lo + SAME && *d < hi - SAME).collect();
     let starts = std::iter::once(lo).chain(inner.iter().copied());
@@ -253,9 +255,27 @@ fn strips<'a>(block: &'a RoofBlock, frame: Option<&Bent>, cuts: &[f64]) -> Vec<P
         if e < hi {
             rings = rings.iter().flat_map(|r| part_where(r, |p| e - frame.from(p))).collect();
         }
-        out.extend(rings.into_iter().map(|ring| Part { of: block, ring, mid: (s + e) / 2.0 }));
+        out.extend(rings.into_iter().map(|ring| Part { of: block, ring, holes: Vec::new(), mid: (s + e) / 2.0 }));
     }
     out
+}
+
+/// Make one point of all that lie closer than [`SAME`], so that the borders the parts share are the same to the bit.
+fn snap(parts: &mut [Part<'_>]) {
+    const CELL: f64 = 1e-5;
+    let mut seen: HashMap<(i64, i64), Vec<Vec2>> = HashMap::new();
+    let points = parts.iter_mut().flat_map(|p| p.ring.iter_mut().chain(p.holes.iter_mut().flatten()));
+    for p in points {
+        // Adding 0 makes 0 of -0.
+        *p = *p + Vec2::ZERO;
+        let (x, y) = ((p.x / CELL).floor() as i64, (p.y / CELL).floor() as i64);
+        let around = (-1..=1).flat_map(|i| (-1..=1).map(move |j| (x.saturating_add(i), y.saturating_add(j))));
+        let found = around.filter_map(|c| seen.get(&c)).flatten().find(|q| q.near(*p, SAME)).copied();
+        match found {
+            Some(q) => *p = q,
+            None => seen.entry((x, y)).or_default().push(*p),
+        }
+    }
 }
 
 /// Give the parts the same points on the borders they share: a corner of one that lies on the side of another
@@ -288,7 +308,7 @@ struct Corner {
     z: [f64; 2],
 }
 
-type Key = (i64, i64);
+type Key = (u64, u64);
 
 /// A closed surface being put together from parts.
 struct Skin<'a> {
@@ -299,7 +319,7 @@ struct Skin<'a> {
 }
 
 fn key(p: Vec2) -> Key {
-    ((p.x * 1e5).round() as i64, (p.y * 1e5).round() as i64)
+    (p.x.to_bits(), p.y.to_bits())
 }
 
 fn border(a: Vec2, b: Vec2) -> (Key, Key) {
@@ -323,7 +343,7 @@ impl Skin<'_> {
             let (zb, zt) = (under.z(p)?, top.z(p)?);
             Some(Corner { at: p, z: [zb, zt.max(zb)] })
         };
-        let holes = &part.of.holes;
+        let holes = &part.holes;
         let cut = if holes.is_empty() { None } else { Some(triangulate_with_holes(&part.ring, holes)?) };
         let (ring, tris) = cut.unwrap_or_else(|| (part.ring.clone(), triangulate_simple(&part.ring)));
         let corners: Vec<Corner> = ring.iter().map(|p| corner(*p)).collect::<Option<_>>()?;

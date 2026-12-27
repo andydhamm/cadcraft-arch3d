@@ -177,7 +177,7 @@ fn bare(m: &ArchModel, outline: &[Vec2], scene: &Scene3d) -> Vec<String> {
             for (d, want) in [(0.004, None), (0.025, Some("fascia"))] {
                 let p = on + inward * d;
                 let Some(z) = cadcraft_arch::ceiling::roof_underside_at(m, 0, p) else { continue };
-                let q = Vec3::new(p.x, p.y, z + 0.07);
+                let q = Vec3::new(p.x, p.y, z + 0.3 * m.roofs[0].thickness);
                 let found = scene
                     .meshes
                     .iter()
