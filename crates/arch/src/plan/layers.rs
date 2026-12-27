@@ -25,6 +25,18 @@ pub fn layers_in_use(model: &ArchModel, kind: PlanKind) -> Vec<String> {
             out.push(name.to_string());
         }
     };
+    building_layers(model, &mut add);
+    fitting_layers(model, &mut add);
+    kind_layers(model, kind, &mut add);
+    out.sort_by_key(|n| n.to_ascii_lowercase());
+    out.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+    out.sort();
+    out.truncate(MAX_NAMES);
+    out
+}
+
+/// The layers of the building itself: its walls, openings, rooms, roofs, stairs and structure.
+fn building_layers(model: &ArchModel, add: &mut dyn FnMut(&str)) {
     if !model.walls.is_empty() {
         add("A-WALL");
     }
@@ -70,6 +82,10 @@ pub fn layers_in_use(model: &ArchModel, kind: PlanKind) -> Vec<String> {
     for b in &model.beams {
         add(&b.layer);
     }
+}
+
+/// The layers of the site, of what stands in the rooms, and of the views and their callouts.
+fn fitting_layers(model: &ArchModel, add: &mut dyn FnMut(&str)) {
     if model.terrain.is_some() {
         for n in ["C-TOPO-BNDY", "C-TOPO-MINR", "C-TOPO-MAJR", "C-TOPO-TEXT", "C-TOPO-GRAD", "C-ROAD"] {
             add(n);
@@ -113,11 +129,15 @@ pub fn layers_in_use(model: &ArchModel, kind: PlanKind) -> Vec<String> {
     }
     // Elevations and sections lie beside the plan, and their callouts on it.
     for v in &model.views {
-        v.layers().into_iter().for_each(&mut add);
+        v.layers().into_iter().for_each(&mut *add);
     }
     if !model.sheets.is_empty() {
         add(LAYER_CALLOUT);
     }
+}
+
+/// The layers only a plan of `kind` draws on.
+fn kind_layers(model: &ArchModel, kind: PlanKind, add: &mut dyn FnMut(&str)) {
     match kind {
         PlanKind::Roof if !model.roofs.is_empty() => {
             add("A-ROOF-OTLN");
@@ -134,11 +154,6 @@ pub fn layers_in_use(model: &ArchModel, kind: PlanKind) -> Vec<String> {
         }
         _ => {}
     }
-    out.sort_by_key(|n| n.to_ascii_lowercase());
-    out.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
-    out.sort();
-    out.truncate(MAX_NAMES);
-    out
 }
 
 #[cfg(test)]
