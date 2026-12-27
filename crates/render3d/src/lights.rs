@@ -4,12 +4,12 @@
 //! **Group 2 of the lit pipelines** (`crate::lit`), all read in the fragment stage:
 //! - binding 0: `FrameU` ([`FRAME_UNIFORM_SIZE`] bytes): `sun_vp: mat4x4<f32>` (the sun map's
 //!   light matrix), `sun: vec4<f32>` (x = depth bias, y = 1 when a sun map is bound, z = 1 when
-//!   the sun is on, w = 0), `params: vec4<f32>` (x = exposure in display units per lux, y = 1 to
+//!   the sun is on, w = the layers along a side of the sun map), `params: vec4<f32>` (x = exposure in display units per lux, y = 1 to
 //!   tone-map (Finalize), z = PCF radius in texels (0 = one tap), w = shadow-atlas layer size),
 //!   `ext: vec4<f32>` (x = ambient illuminance in lux, y = 1 when `sh` is valid),
 //!   `sh: array<vec4<f32>, 9>` (spherical-harmonic ambient, rgb in xyz; the w of the first four say
 //!   where the texels of binding 6 are, `LitParams::sky`); 256 bytes in all.
-//! - binding 1: the sun map, `texture_depth_2d` (a 1×1 map when there is none).
+//! - binding 1: the sun map, `texture_depth_2d_array` (the shadow atlas in its place when there is none).
 //! - binding 2: `LightsU` ([`LIGHTS_UNIFORM_SIZE`] bytes): `count: vec4<u32>` (x = lights
 //!   drawn), `lights: array<GpuLight, 64>`, `spot_vp: array<mat4x4<f32>, 64>` (light i's spot
 //!   matrix in slot i), `strip_segs: array<StripSeg, 128>` (the segments of the strip lights,

@@ -585,9 +585,12 @@ pub fn build_clipped(
 }
 
 /// What of `scene` can shade something: all but level or gently sloping ground, whose every side is turned
-/// to a sun in direction `sun`. Without anything on it, all of the scene.
+/// to a sun in direction `sun`, and the paths on it. Without anything on it, all of the scene.
 pub(crate) fn casters(scene: &Scene3d, sun: [f32; 3]) -> Bounds3 {
-    let lies = |m: &Mesh| matches!(cadcraft_arch3d::probe::part_of(m), "terrain" | "path") && !shades_itself(m, sun);
+    let lies = |m: &Mesh| match cadcraft_arch3d::probe::part_of(m) {
+        "terrain" => !shades_itself(m, sun),
+        part => part == "path",
+    };
     let ground: Vec<bool> = scene.meshes.iter().map(lies).collect();
     if !ground.contains(&true) {
         return scene.bounds;
@@ -871,8 +874,12 @@ mod tests {
         };
         let sun = crate::light::Light::new(sun_from_south(), 0.1).normalized().dir;
         let house = Bounds3::new([-6.0, -6.0, -0.1], [6.0, 6.0, 3.0]);
+        // A path to the end of the lot lies on the ground as well.
+        let mut with_path = scene(4.0);
+        with_path.meshes.push(cuboid("path-road-asphalt", [-40.0, 10.0, 0.0], [40.0, 14.0, 0.1]));
         let close = |a: Bounds3, b: Bounds3| (0..3).all(|i| (a.min[i] - b.min[i]).abs() < 1e-6 && (a.max[i] - b.max[i]).abs() < 1e-6);
         assert!(close(casters(&scene(0.0), sun), house));
+        assert!(close(casters(&with_path, sun), house));
         assert!(close(casters(&scene(4.0), sun), house), "a gentle slope lies in the sun all over");
         assert!(close(casters(&scene(100.0), sun), Bounds3::new([-40.0, -40.0, -1.0], [40.0, 40.0, 100.0])), "a steep hill");
         let s = scene(0.0);
