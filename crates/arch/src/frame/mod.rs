@@ -12,16 +12,19 @@ use cadcraft_geom::Vec2;
 
 use crate::roof::{Footprint, level_footprint};
 
+#[cfg(test)]
+mod fit_tests;
 mod floor;
 mod meet;
 mod member;
 mod opening;
 mod roof;
+mod storeys;
 mod wall;
 #[cfg(test)]
 mod wall_tests;
 
-pub use member::{Around, Framed, Host, Member, MemberKey, MemberRole, Members, Note, Place, of_mesh};
+pub use member::{Around, Fitted, Framed, Host, Member, MemberKey, MemberRole, Members, Note, Place, of_mesh};
 
 /// Most members of one kind in one object.
 const MOST: usize = 2000;
@@ -111,6 +114,10 @@ struct Made {
     /// For each member of a roof the planes it is in or along; empty elsewhere.
     planes: Vec<Vec<usize>>,
     notes: Vec<Note>,
+    /// What stands round the openings of a wall.
+    round: Vec<Fitted>,
+    /// Why a wall that could have a frame has none.
+    bare: Option<&'static str>,
 }
 
 /// The members of one object, with what they were laid out from.
@@ -167,8 +174,8 @@ impl HouseFrame {
         let roofs = model.roofs.iter().map(|r| (r.id, roof::RoofIn { roof: r.clone(), holes: holes(r.id), ..Default::default() }));
         HouseFrame {
             walls: parts(prev.walls, walls.into_iter(), |_, i| {
-                let (members, notes) = wall::lay(i, &timber);
-                Made { members: members.into_iter().collect(), notes, ..Default::default() }
+                let made = wall::lay(i, &timber);
+                Made { members: made.members.into_iter().collect(), notes: made.notes, round: made.round, bare: made.bare, ..Default::default() }
             }),
             floors: parts(prev.floors, rooms, |id, i| Made { members: floor::lay(id, i, &timber).into_iter().collect(), ..Default::default() }),
             roofs: parts(prev.roofs, roofs, |id, i| {
@@ -182,7 +189,18 @@ impl HouseFrame {
 
     /// The members of the wall `id`, when it has a frame.
     pub fn wall(&self, id: ArchId) -> Option<&Members> {
-        self.walls.get(&id).map(|p| &p.made.members)
+        self.walls.get(&id).filter(|p| p.made.bare.is_none()).map(|p| &p.made.members)
+    }
+
+    /// Why the wall `w` of the framed `model` has no studs, in one word: what [`unframed`] says, or that it is too low
+    /// or too short for any, or that another wall stands in its place.
+    pub fn unframed(&self, model: &ArchModel, w: &Wall) -> Option<&'static str> {
+        unframed(model, w).or_else(|| self.walls.get(&w.id)?.made.bare)
+    }
+
+    /// What stands round the opening `o`, when its wall has a frame.
+    pub fn round(&self, o: &Opening) -> Option<&Fitted> {
+        self.walls.get(&o.host)?.made.round.iter().find(|r| r.opening == o.id)
     }
 
     /// The members under the floor of the room `id`.
@@ -219,38 +237,43 @@ impl HouseFrame {
 
     /// The size of the studs of the wall `id`, when it has a frame.
     pub fn stud(&self, id: ArchId) -> Option<&LumberSize> {
-        self.walls.get(&id).map(|p| &p.input.stud)
+        self.walls.get(&id).filter(|p| p.made.bare.is_none()).map(|p| &p.input.stud)
     }
 }
 
-/// The top `line` of `w`, whose foot is at `base`, cut at the foot of the walls that stand on it: a roof beside them can
-/// be higher than that.
-fn under_the_next_level(model: &ArchModel, w: &Wall, base: f64, line: Vec<Vec2>) -> Vec<Vec2> {
-    let ends = |v: fn(&Vec2) -> f64| line.iter().map(v).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| (a.min(v), b.max(v)));
-    let (across, high) = (ends(|p| p.x), ends(|p| p.y));
-    let dir = (w.end - w.start).normalized();
-    let on_it = model.walls.iter().filter(|o| o.base_level != w.base_level && !o.divider && !o.is_curved()).filter_map(|o| {
-        let (foot, _) = crate::wall_top::wall_span(model, o)?;
-        let (a, b) = (o.start - w.start, o.end - w.start);
-        let beside = [a, b].iter().all(|p| dir.cross(*p).abs() < (w.thickness + o.thickness) / 2.0);
-        let (u, v) = (a.dot(dir).min(b.dot(dir)), a.dot(dir).max(b.dot(dir)));
-        let (foot, u) = (foot - base, (u.max(across.0), v.min(across.1)));
-        (beside && u.1 - u.0 > 0.01 && foot > 0.3 && foot < high.1 - 1e-6).then_some((u, foot))
-    });
-    let caps: Vec<((f64, f64), f64)> = on_it.collect();
-    if caps.is_empty() {
-        return line;
+/// Lays the upper top plates over the ends and the cuts of the walls: only where both walls have several top plates of
+/// one thickness, level and at one height there.
+fn lap_plates(walls: &mut [(ArchId, wall::WallIn)], laps: Vec<meet::Lap>) {
+    let at: BTreeMap<ArchId, usize> = walls.iter().enumerate().rev().map(|(k, (id, _))| (*id, k)).collect();
+    for lap in laps {
+        let Some(over) = at.get(&lap.over).copied() else { continue };
+        let Some(under) = lap.under.iter().map(|(id, open)| Some((*at.get(id)?, *open))).collect::<Option<Vec<_>>>() else { continue };
+        let me = &walls[over].1;
+        // What is left of a wall beside the place counts, not the place itself.
+        let near = |z: f64, side: f64| wall::level_top(me, (z.min(z + side * 0.1), z.max(z + side * 0.1)));
+        let height = match lap.at {
+            meet::LapAt::End(true, _) => near(me.runs.to, -1.0),
+            meet::LapAt::End(false, _) => near(me.runs.from, 1.0),
+            meet::LapAt::Cut(a, b) => near(a, -1.0).filter(|z| near(b, 1.0) == Some(*z)),
+        };
+        let several = |i: &wall::WallIn| wall::top_plates(&i.wall) > 1;
+        let fits = |(k, open): &(usize, (f64, f64))| {
+            let i = &walls[*k].1;
+            let taken = i.runs.open.iter().any(|o| o.0 < open.1 - 1e-6 && o.1 > open.0 + 1e-6);
+            let same = wall::level_top(i, *open).zip(height).is_some_and(|(a, b)| (a - b).abs() < 1e-6);
+            same && !taken && several(i) && i.stud.width == me.stud.width
+        };
+        if !(several(me) && under.iter().all(fits)) {
+            continue;
+        }
+        under.iter().for_each(|(k, open)| walls[*k].1.runs.open.push(*open));
+        let runs = &mut walls[over].1.runs;
+        match lap.at {
+            meet::LapAt::End(true, to) => runs.laps[1] = to - runs.to,
+            meet::LapAt::End(false, to) => runs.laps[0] = runs.from - to,
+            meet::LapAt::Cut(a, b) => runs.bridged.push((a, b)),
+        }
     }
-    let mut at: Vec<f64> = caps.iter().flat_map(|((a, b), _)| [*a, *b]).chain([across.0, across.1]).collect();
-    at.sort_by(f64::total_cmp);
-    let mut out = Vec::new();
-    for w in at.windows(2).filter(|w| w[1] - w[0] > 1e-6) {
-        let mid = (w[0] + w[1]) / 2.0;
-        let cap = caps.iter().filter(|((a, b), _)| *a <= mid && mid <= *b).map(|(_, z)| *z).fold(high.1 + 1.0, f64::min);
-        let under = crate::boards::Patch::new(w[0], w[1], high.0 - 1.0, cap);
-        out.extend(crate::boards::between_lines(under, &[], &line).iter().flat_map(|s| [Vec2::new(s.u.0, s.top.0), Vec2::new(s.u.1, s.top.1)]));
-    }
-    out
 }
 
 /// What the frame of every framed wall is laid out from, with the footprints that took; those in `old` are used
@@ -270,23 +293,24 @@ fn wall_inputs(model: &ArchModel, (f, layout): (&FrameSettings, &FrameLayout), m
         });
         entry.1.clone()
     };
+    let spans: Vec<Option<(f64, f64)>> = model.walls.iter().map(|w| crate::wall_top::wall_span(model, w)).collect();
+    let caps = storeys::caps(model, &spans);
     let mut strips = Vec::with_capacity(model.walls.len());
     let mut framed = Vec::with_capacity(model.walls.len());
-    for w in &model.walls {
+    for (w, span) in model.walls.iter().zip(&spans) {
         let stud = if not_built_of_studs(model, w).is_some() { None } else { stud_of(f, layout, w) };
         let outer = match (&stud, w.exterior) {
             (Some(_), true) => crate::outer_side::side_of(model, footprint(w.base_level).as_deref(), w),
             (Some(_), false) => meet::fixed_side(w),
             _ => Side::Right,
         };
-        strips.extend(meet::strips_of(model, w, outer, stud.as_ref()));
-        framed.extend(stud.map(|stud| (w, stud, outer)));
+        strips.extend(meet::strips_of(w, *span, outer, stud.as_ref()));
+        framed.extend(stud.zip(*span).map(|(stud, span)| (w, span, stud, outer)));
     }
-    let mut meetings = meet::meetings(&strips);
+    let (mut meetings, laps) = meet::meetings(&strips, &caps);
     let straight = crate::roof_parts::straight(model);
     let mut out = Vec::with_capacity(framed.len());
-    for (w, stud, outer) in framed {
-        let Some((base, top)) = crate::wall_top::wall_span(model, w) else { continue };
+    for (w, (base, top), stud, outer) in framed {
         let Some((strip, runs)) = meetings.remove(&w.id) else { continue };
         // The part of glass over a lower wall has no studs.
         let glass = w.split.as_ref().filter(|_| w.upper_is_glass()).map(|s| base + s.height).filter(|z| *z < top);
@@ -299,9 +323,12 @@ fn wall_inputs(model: &ArchModel, (f, layout): (&FrameSettings, &FrameLayout), m
             let sill = o.sill + crate::floor::opening_offset(model, w, o);
             Opening { sill, ..(*o).clone() }
         });
-        let mut input = wall::WallIn {
+        let here = caps.get(&w.id).filter(|_| glass.is_none()).map_or(&[][..], Vec::as_slice);
+        let (top, roof_top) = storeys::top_line(here, (base, glass.unwrap_or(top)), w.start.dist(w.end), roof_top);
+        let input = wall::WallIn {
             wall: w.clone(),
-            span: (base, glass.unwrap_or(top)),
+            span: (base, top),
+            roof_top,
             openings: on.collect(),
             stud,
             across: (strip.lo, strip.hi),
@@ -309,9 +336,9 @@ fn wall_inputs(model: &ArchModel, (f, layout): (&FrameSettings, &FrameLayout), m
             runs,
             ..Default::default()
         };
-        input.roof_top = roof_top.map(|line| under_the_next_level(model, w, base, line));
         out.push((w.id, input));
     }
+    lap_plates(&mut out, laps);
     (out, footprints)
 }
 
@@ -411,7 +438,7 @@ mod tests {
     fn a_gable_wall_follows_the_roof() {
         let m = house();
         let roof_top = Some(vec![Vec2::new(-0.1, 2.4), Vec2::new(3.0, 4.0), Vec2::new(6.1, 2.4)]);
-        let b = boards(&wall::lay(&wall::WallIn { roof_top, ..input(&m, 1) }, &Timber::default()).0);
+        let b = boards(&wall::lay(&wall::WallIn { roof_top, ..input(&m, 1) }, &Timber::default()).members);
         let top = |b: &Board| {
             let dir = Vec2::new(0.0, 1.0);
             b.tilt.map_or(b.z.1, |[_, t]| b.ring.iter().map(|p| t[0] * p.x + t[1] * p.dot(dir) + t[2]).fold(f64::NEG_INFINITY, f64::max))
@@ -485,8 +512,11 @@ mod tests {
                         assert!(!b.iter().any(|b| inner(&b)), "{gap} {at_end} at {z}");
                     }
                     assert_eq!(count(&b, "header"), 2);
-                    let ends = wall_ends(&m, 2);
-                    assert!(b.iter().all(|b| on(b).0 >= -ends[0] - 1e-9 && on(b).1 <= 8.0 + ends[1] + 1e-9), "nothing runs past the wall");
+                    let (ends, laps) = (wall_ends(&m, 2), input(&m, 2).runs.laps);
+                    // Only the upper top plate goes on over the walls it ends at.
+                    let lap = |b: &Board, k: usize| if b.part == "plate" && b.z.1 > 2.4 - 1e-9 { laps[k] } else { 0.0 };
+                    let within = |b: &Board| on(b).0 >= -ends[0] - lap(b, 0) - 1e-9 && on(b).1 <= 8.0 + ends[1] + lap(b, 1) + 1e-9;
+                    assert!(b.iter().all(within), "nothing runs past the wall");
                     let across = |b: &Board| b.ring.iter().map(|p| p.y).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, c), s| (a.min(s), c.max(s)));
                     for (i, a) in b.iter().enumerate() {
                         for c in &b[i + 1..] {
@@ -525,7 +555,7 @@ mod tests {
         let all = ids(&before);
         let distinct: std::collections::BTreeSet<&String> = all.iter().collect();
         assert_eq!(distinct.len(), all.len());
-        for want in ["w0/plate@4.000#1", "w0/trimmer@o0.left", "w0/header@o1.over", "w0/sill@o1.under"] {
+        for want in ["w0/plate@4.000", "w0/header@o0.over#1", "w0/trimmer@o0.left", "w0/header@o1.over", "w0/sill@o1.under"] {
             assert!(all.iter().any(|id| id == want), "{want} in {all:?}");
         }
         for part in ["/roof-header@", "/roof-trimmer@", "/ridge@", "/rafter@", "/joist@", "/rim@", "/corner@", "/cripple@"] {

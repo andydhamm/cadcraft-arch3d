@@ -280,6 +280,8 @@ mod tests {
         assert_eq!(crate::object_key(&Mesh::new("frame-roof-trimmer", ArchId(0))).kind, Roof, "beside a skylight");
         let finish = |m: &&Mesh| ["wall", "floor", "roof", "wainscot", "ceiling"].iter().any(|p| m.material.starts_with(p));
         assert_eq!(scene.meshes.iter().find(finish).map(|m| m.material.as_str()), None);
+        // The piece that stands for a lintel in a finished wall gives way to the header.
+        assert!(!scene.meshes.iter().any(|m| m.material.ends_with("-header") && !m.material.starts_with("frame-")));
         assert!(scene.meshes.iter().any(|m| m.material.starts_with("door-")), "the door stays");
         // The gable studs go up under the roof; the rafters lie inside its thickness.
         let top = |name: &str| frame.iter().filter(|m| m.material == name).map(|m| m.bounds().max[2]).fold(0.0, f64::max);

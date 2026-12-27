@@ -467,10 +467,15 @@ cargo run -q -p cadcraft-cli -- run --metric \
   - Outside walls get 2x6 studs, inside walls 2x4, 16 inches (0.4064 m) between their middles, measured from the start
     of each wall's frame. In a wall too thin for its stud stands the deepest one that fits. The studs of an outside wall
     stand 13 mm behind its inner face, those of an inside wall in the middle.
-  - Each wall has a plate at its foot, open at doors, and two on top, along the slope under a gable. A corner has three
-    studs, and a wall that ends on another one has a stud on each side of it to be fixed to.
-  - Each opening has a stud of full height and a trimmer on both sides, a header, a sill under a window, and short studs
-    over and under. In outside walls the header is two 2x8 up to 4 ft of opening, two 2x10 up to 8 ft, two 2x12 up to
+  - Each wall has a plate at its foot, open at doors, and two on top, along the slope under a gable. The upper one goes on
+    over the joint of the lower ones at corners and where a wall ends on another one. At slanted corners the plates are
+    cut to one another. A corner has three studs, and a wall that ends on another one has a stud on each side of it to be
+    fixed to. An inside wall ends against a corner of the outside walls, also when it is in line with one of them.
+  - A wall that carries another storey ends level at that storey's foot.
+  - The hole for a door or a window is 1 cm larger than its frame at the sides and at the top. It has a stud of full height
+    and a trimmer on both sides (two trimmers past 8 ft of opening in a wall that carries something), a header, a sill
+    under a window, and short studs over and under. Where the header nearly reaches the plates it stands tight under
+    them, or flat boards lie between. In outside walls the header is two 2x8 up to 4 ft of opening, two 2x10 up to 8 ft, two 2x12 up to
     12 ft, then three LVL 1-3/4x11-7/8, with a filler where the studs are deeper; in inside walls it is one flat stud.
     Openings with no room between them for the studs of both share what fits; with room for one stud or none, one header
     goes over both and the highest of them says how it is made.
@@ -485,8 +490,8 @@ cargo run -q -p cadcraft-cli -- run --metric \
     group of the tool set), and the Properties of a wall and of an opening show the same values while the house
     has a frame.
   - The reply counts the pieces by kind (`members`). `arch.inspect {"framing":true, "members":true}` lists each one with
-    its size and length. Walls of concrete or glass, cast, retaining, curved and very thin walls have no studs;
-    `notFramed` lists them with the reason. `notes` says where a size did not fit and what is there in its place.
+    its size and length. Walls of concrete or glass, cast, retaining, curved and very thin, low or short walls have no studs
+    and keep their finish; `notFramed` lists them with the reason. `notes` says where a size did not fit and what is there in its place.
   - The frame is a drawing aid. Its sizes are common starting points and are not calculated: a builder, an engineer or
     the local code has to confirm them. Plans keep showing the walls.
 - **Cast concrete** (`wall.cast`: `smooth`, `boards`): the faces show the panels of the form (`panelWidth`,

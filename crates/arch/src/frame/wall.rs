@@ -1,11 +1,11 @@
 //! The frame of a wall: studs on their layout between a foot plate and the top plates, the studs where walls meet, and
 //! blocking. What goes round an opening is in `opening`.
 
-use cadcraft_doc::arch::{ArchId, LumberSize, Opening, Wall};
+use cadcraft_doc::arch::{ArchId, LumberSize, Opening, Wall, wall_label};
 use cadcraft_geom::Vec2;
 
 use super::meet::{Joint, Runs};
-use super::member::{Framed, Laid, Member, MemberRole, Note, Place};
+use super::member::{Fitted, Framed, Laid, Member, MemberRole, Note, Place};
 use super::{MOST, Timber, opening};
 use crate::boards::{Board, Patch};
 
@@ -15,6 +15,12 @@ const LAP: f64 = 0.012;
 const RUNGS: f64 = 0.6;
 /// The least space between two studs that gets blocking (m).
 const LEAST_BAY: f64 = 0.05;
+/// A stud of the layout nearer than this to another one is left out (m).
+const SQUEEZED: f64 = 0.012;
+/// The least height of an upright (m).
+pub(super) const LEAST_UPRIGHT: f64 = 0.05;
+/// Below this a wall is a stub, above it one that another wall stands in the place of (m).
+const STUB: f64 = 0.5;
 
 /// Everything the frame of one wall is laid out from.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -51,6 +57,13 @@ impl Top {
     }
 }
 
+/// Whether the last stretch `end` of a top lies within the corner with the next wall, a wedge over the line of the one
+/// `beside` it: the plates run on straight under it.
+fn over_the_corner(end: &Top, beside: &Top, wall: &Wall) -> bool {
+    let within = end.u.1.min(wall.start.dist(wall.end)) - end.u.0.max(0.0);
+    within < wall.thickness && beside.at(end.u.0) <= end.z.0 + 1e-6 && beside.at(end.u.1) <= end.z.1 + 1e-6
+}
+
 /// The top of the wall of `i` over `from`..`to`: under the roof where there is one, else level.
 fn tops(i: &WallIn, from: f64, to: f64) -> Vec<Top> {
     let level = vec![Top { u: (from, to), z: (i.span.1, i.span.1) }];
@@ -63,19 +76,54 @@ fn tops(i: &WallIn, from: f64, to: f64) -> Vec<Top> {
         .collect();
     let (Some(first), Some(last)) = (line.first().copied(), line.last().copied()) else { return level };
     let mut out = Vec::with_capacity(line.len() + 2);
-    // Past its ends the wall's top goes on down with the roof, never up.
+    // Past its ends the wall's top goes on along the roof.
     if from < first.u.0 - 1e-6 {
-        out.push(Top { u: (from, first.u.0), z: (first.z.0.min(first.at(from)), first.z.0) });
+        out.push(Top { u: (from, first.u.0), z: (first.at(from), first.z.0) });
     }
     out.extend(line);
     if to > last.u.1 + 1e-6 {
-        out.push(Top { u: (last.u.1, to), z: (last.z.1, last.z.1.min(last.at(to))) });
+        out.push(Top { u: (last.u.1, to), z: (last.z.1, last.at(to)) });
+    }
+    // What goes on without a bend is one stretch.
+    out.dedup_by(|b, a| {
+        let on = (a.z.1 - b.z.0).abs() < 1e-6 && (a.slope() - b.slope()).abs() < 1e-6 && (a.u.1 - b.u.0).abs() < 1e-6;
+        if on {
+            (a.u.1, a.z.1) = (b.u.1, b.z.1);
+        }
+        on
+    });
+    if out.len() > 1 && over_the_corner(&out[0], &out[1], &i.wall) {
+        let u = out.remove(0).u.0;
+        out[0] = Top { u: (u, out[0].u.1), z: (out[0].at(u), out[0].z.1) };
+    }
+    if let [.., before, last] = out.as_slice()
+        && over_the_corner(last, before, &i.wall)
+    {
+        let u = last.u.1;
+        out.pop();
+        if let Some(t) = out.last_mut() {
+            *t = Top { u: (t.u.0, u), z: (t.z.0, t.at(u)) };
+        }
     }
     let clipped = out.into_iter().filter_map(|t| {
         let u = (t.u.0.max(from), t.u.1.min(to));
         (u.1 - u.0 > 1e-6).then(|| Top { u, z: (t.at(u.0), t.at(u.1)) })
     });
     clipped.collect()
+}
+
+/// The height of the top of the wall of `i` from `a` to `b`, when it is level there.
+pub(super) fn level_top(i: &WallIn, (a, b): (f64, f64)) -> Option<f64> {
+    let (from, to) = (i.runs.from, i.runs.to);
+    let (a, b) = (a.max(from), b.min(to));
+    let mut all = tops(i, from, to).into_iter().filter(|t| t.u.0 < b - 1e-6 && t.u.1 > a + 1e-6);
+    let z = all.next()?.z;
+    (z.0 == z.1 && all.all(|t| t.z == z)).then_some(z.0)
+}
+
+/// Plates on top of the studs of `wall`.
+pub(super) fn top_plates(wall: &Wall) -> u32 {
+    super::own(wall).and_then(|f| f.top_plates).unwrap_or(2)
 }
 
 /// A wall while its members are laid out: u along it from its start, heights absolute.
@@ -94,6 +142,7 @@ pub(super) struct Studs<'a> {
     /// The stretches without studs of the layout: openings with what stands beside them, and ladders.
     passed: Vec<(f64, f64)>,
     pub notes: Vec<Note>,
+    pub round: Vec<Fitted>,
 }
 
 impl Studs<'_> {
@@ -108,6 +157,17 @@ impl Studs<'_> {
     pub fn lowest(&self, a: f64, b: f64) -> f64 {
         let bends = self.tops.iter().flat_map(|t| [t.u.0, t.u.1]).filter(|u| *u > a && *u < b);
         bends.chain([a, b]).map(|u| self.under(u)).fold(f64::INFINITY, f64::min)
+    }
+
+    /// Whether the plates over `a` to `b` are level.
+    pub fn is_level(&self, a: f64, b: f64) -> bool {
+        self.tops.iter().filter(|t| t.u.0 < b - 1e-6 && t.u.1 > a + 1e-6).all(|t| (t.z.1 - t.z.0).abs() < 1e-6)
+    }
+
+    /// Where two slopes meet at the top.
+    pub fn peaks(&self) -> Vec<f64> {
+        let high = |p: &&[Top]| (p[0].z.1 - p[1].z.0).abs() < 1e-6 && p[0].slope() > 1e-3 && p[1].slope() < -1e-3;
+        self.tops.windows(2).filter(high).map(|p| p[1].u.0).collect()
     }
 
     /// How high an upright from `a` to `b` goes under the plates, at both its sides: cut to one slope, or level
@@ -148,7 +208,8 @@ impl Studs<'_> {
         let dir = (wall.end - wall.start).normalized();
         let at = |u: f64, v: f64| wall.start + dir * u + dir.perp() * v;
         let (v0, v1) = p.across;
-        let ring = vec![at(p.u.0, v0), at(p.u.1, v0), at(p.u.1, v1), at(p.u.0, v1)];
+        let [start, end] = p.slants;
+        let ring = vec![at(p.u.0 - start.0, v0), at(p.u.1 + end.0, v0), at(p.u.1 + end.1, v1), at(p.u.0 - start.1, v1)];
         let mut board = Board { ring, z: (p.foot.0, p.head.0), material: self.timber.material.clone(), ..Default::default() };
         if !p.upright {
             board.along = dir;
@@ -165,14 +226,17 @@ impl Studs<'_> {
     /// An upright of stud lumber.
     pub fn upright(&mut self, part: (MemberRole, Place), u0: f64, foot: f64, head: (f64, f64)) {
         let u = (u0, u0 + self.w);
-        self.piece(part, Piece { u, across: self.i.across, foot: (foot, foot), head, size: self.i.stud.clone(), upright: true });
+        self.piece(
+            part,
+            Piece { u, across: self.i.across, foot: (foot, foot), head, size: self.i.stud.clone(), upright: true, ..Default::default() },
+        );
     }
 
     /// A level piece of stud lumber lying flat on `foot`.
     pub fn flat(&mut self, part: (MemberRole, Place), u: (f64, f64), foot: f64) {
         let head = foot + self.w;
         let size = self.i.stud.clone();
-        self.piece(part, Piece { u, across: self.i.across, foot: (foot, foot), head: (head, head), size, upright: false });
+        self.piece(part, Piece { u, across: self.i.across, foot: (foot, foot), head: (head, head), size, ..Default::default() });
     }
 
     fn free(&self, (a, b): (f64, f64)) -> bool {
@@ -198,20 +262,68 @@ impl Studs<'_> {
         self.passed.push(u);
     }
 
-    /// The plates over and under `run`; the one at the foot is open at `doors`.
-    fn plates(&mut self, run: (f64, f64), doors: &[Patch]) {
-        for t in self.tops.clone() {
-            let u = (t.u.0.max(run.0), t.u.1.min(run.1));
+    /// How much further a plate over `u` goes at both ends: along a slanted wall beside the frame's own ends.
+    fn slants(&self, u: (f64, f64)) -> [(f64, f64); 2] {
+        let r = &self.i.runs;
+        let at = |here: bool, slant: (f64, f64)| if here { slant } else { (0.0, 0.0) };
+        [at((u.0 - r.from).abs() < 1e-6, r.slants[0]), at((u.1 - r.to).abs() < 1e-6, r.slants[1])]
+    }
+
+    /// The `k`th top plate from above, over `run`; past the ends of the frame it goes on level.
+    fn top_plate(&mut self, k: u32, run: (f64, f64)) {
+        let last = self.tops.len().saturating_sub(1);
+        for (n, t) in self.tops.clone().into_iter().enumerate() {
+            let from = if n == 0 { t.u.0.min(run.0) } else { t.u.0 };
+            let to = if n == last { t.u.1.max(run.1) } else { t.u.1 };
+            let u = (from.max(run.0), to.min(run.1));
             let thick = self.w * t.slope().hypot(1.0);
-            for k in (0..self.plates).rev() {
-                let z = |u: f64, k: u32| t.at(u) - f64::from(k) * thick;
-                let (foot, head) = ((z(u.0, k + 1), z(u.1, k + 1)), (z(u.0, k), z(u.1, k)));
-                let size = self.i.stud.clone();
-                self.piece((MemberRole::Plate, along(u)), Piece { u, across: self.i.across, foot, head, size, upright: false });
-            }
+            let z = |u: f64, k: u32| t.at(u) - f64::from(k) * thick;
+            let (foot, head) = ((z(u.0, k + 1), z(u.1, k + 1)), (z(u.0, k), z(u.1, k)));
+            let (size, slants) = (self.i.stud.clone(), self.slants(u));
+            let piece = Piece { u, across: self.i.across, foot, head, size, slants, ..Default::default() };
+            self.piece((MemberRole::Plate, along(u)), piece);
+        }
+    }
+
+    /// The plates over and under `run` but for the uppermost of several; the one at the foot is open at `doors`.
+    fn plates(&mut self, run: (f64, f64), doors: &[Patch]) {
+        let first = u32::from(self.plates > 1);
+        for k in (first..self.plates).rev() {
+            self.top_plate(k, run);
         }
         for p in Patch::new(run.0, run.1, self.base, self.base + self.w).minus(doors) {
-            self.flat((MemberRole::Plate, along((p.u0, p.u1))), (p.u0, p.u1), self.base);
+            let (u, foot, head) = ((p.u0, p.u1), self.base, self.base + self.w);
+            let (size, slants) = (self.i.stud.clone(), self.slants(u));
+            let piece = Piece { u, across: self.i.across, foot: (foot, foot), head: (head, head), size, slants, ..Default::default() };
+            self.piece((MemberRole::Plate, along(u)), piece);
+        }
+    }
+
+    /// The uppermost of several top plates over the framed `runs`: it laps over the walls the frame ends at, goes
+    /// across the ones that run through it, and is open where another wall's laps over this one.
+    fn upper_plate(&mut self, runs: &[(f64, f64)]) {
+        if self.plates < 2 {
+            return;
+        }
+        let r = &self.i.runs;
+        let mut parts: Vec<(f64, f64)> = Vec::new();
+        for run in runs {
+            let across = |last: &(f64, f64)| r.bridged.iter().any(|c| (c.0 - last.1).abs() < 1e-6 && (c.1 - run.0).abs() < 1e-6);
+            match parts.last_mut().filter(|last| across(last)) {
+                Some(last) => last.1 = run.1,
+                None => parts.push(*run),
+            }
+        }
+        for u in &mut parts {
+            if (u.0 - r.from).abs() < 1e-6 {
+                u.0 -= r.laps[0];
+            }
+            if (u.1 - r.to).abs() < 1e-6 {
+                u.1 += r.laps[1];
+            }
+        }
+        for u in parts.into_iter().flat_map(|u| pieces(u.0, u.1, &r.open)) {
+            self.top_plate(0, u);
         }
     }
 
@@ -269,6 +381,7 @@ impl Studs<'_> {
 }
 
 /// One piece while it is laid out.
+#[derive(Default)]
 pub(super) struct Piece {
     pub u: (f64, f64),
     /// Its two sides, left of the wall's line.
@@ -277,6 +390,8 @@ pub(super) struct Piece {
     pub head: (f64, f64),
     pub size: LumberSize,
     pub upright: bool,
+    /// How much further it goes at both ends, on its one side and on the other.
+    pub slants: [(f64, f64); 2],
 }
 
 /// The place of a member of the wall itself over `u`.
@@ -298,13 +413,31 @@ fn pieces(from: f64, to: f64, cuts: &[(f64, f64)]) -> Vec<(f64, f64)> {
     out
 }
 
+/// The frame of one wall.
+#[derive(Clone, Debug, Default)]
+pub(super) struct WallFrame {
+    pub members: Vec<Member>,
+    pub notes: Vec<Note>,
+    /// What stands round its openings.
+    pub round: Vec<Fitted>,
+    /// Why there is nothing, in one word.
+    pub bare: Option<&'static str>,
+}
+
 /// The frame of the wall of `i`, and what there is to say about it.
-pub(super) fn lay(i: &WallIn, timber: &Timber) -> (Vec<Member>, Vec<Note>) {
+pub(super) fn lay(i: &WallIn, timber: &Timber) -> WallFrame {
+    let none = |why: &'static str| WallFrame { bare: Some(why), ..Default::default() };
     let (base, top) = i.span;
     let w = i.stud.width;
     let (from, to) = (i.runs.from, i.runs.to);
-    if !(to - from > 4.0 * w && top - base > 0.3 && i.wall.start.dist(i.wall.end).is_finite()) {
-        return Default::default();
+    let plates = top_plates(&i.wall);
+    let len = i.wall.start.dist(i.wall.end);
+    if !(top - base > f64::from(1 + plates) * w + LEAST_UPRIGHT) {
+        return none("low");
+    }
+    let runs: Vec<(f64, f64)> = pieces(from, to, &i.runs.cuts).into_iter().filter(|r| r.1 - r.0 >= w - 1e-6).collect();
+    if runs.is_empty() || !len.is_finite() {
+        return none(if len < STUB { "short" } else { "covered" });
     }
     let own = super::own(&i.wall);
     let mut s = Studs {
@@ -313,34 +446,67 @@ pub(super) fn lay(i: &WallIn, timber: &Timber) -> (Vec<Member>, Vec<Note>) {
         w,
         base,
         tops: tops(i, from, to),
-        plates: own.and_then(|f| f.top_plates).unwrap_or(2),
+        plates,
         out: Laid::new(Framed::Wall, i.wall.id),
         full: Vec::new(),
         passed: Vec::new(),
         notes: Vec::new(),
+        round: Vec::new(),
     };
     let asked = own.and_then(|f| f.stud.as_ref());
     if let Some(size) = asked.filter(|a| a.depth > i.stud.depth + 1e-9) {
         s.note(None, format!("its studs are {}: {size} does not fit in it", i.stud));
     }
+    for id in &i.runs.through {
+        s.note(None, format!("{} runs through it: its frame is not cut for that", wall_label(*id)));
+    }
     let openings = opening::rough(i);
-    for run in pieces(from, to, &i.runs.cuts).into_iter().filter(|r| r.1 - r.0 > 4.0 * w) {
+    for run in &runs {
+        s.run(*run, &openings);
+    }
+    s.upper_plate(&runs);
+    WallFrame { members: s.out.done(), notes: s.notes, round: s.round, bare: None }
+}
+
+impl Studs<'_> {
+    /// The frame between two walls that run through this one, or its ends.
+    fn run(&mut self, run: (f64, f64), openings: &[opening::Rough]) {
+        let (i, w, base) = (self.i, self.w, self.base);
         let here: Vec<_> = openings.iter().filter_map(|o| o.within(run)).collect();
         // Under a sill too low for a plate the foot is open.
         let open = here.iter().filter(|o| o.sill < base + w - 1e-6);
         let doors: Vec<Patch> = open.map(|o| Patch::new(o.u.0, o.u.1, base - 1.0, base + 1.0)).collect();
-        s.plates(run, &doors);
-        opening::frame(&mut s, &here, run);
-        for (u, corner) in [(run.0, i.runs.corners[0] && run.0 <= from), (run.1 - w, i.runs.corners[1] && run.1 >= to)] {
-            s.stud(if corner { MemberRole::Corner } else { MemberRole::Stud }, u, run);
+        self.plates(run, &doors);
+        opening::frame(self, &here, run);
+        let corners = [i.runs.corners[0] && run.0 <= i.runs.from, i.runs.corners[1] && run.1 >= i.runs.to];
+        for (u, corner) in [(run.0, corners[0]), (run.1 - w, corners[1])] {
+            self.stud(if corner { MemberRole::Corner } else { MemberRole::Stud }, u, run);
         }
-        i.runs.joints.iter().for_each(|j| s.joint(j, run));
-        for mid in s.layout() {
-            s.stud(MemberRole::Stud, mid - w / 2.0, run);
+        i.runs.joints.iter().for_each(|j| self.joint(j, run));
+        self.close_corners(run, corners);
+        for u in self.peaks() {
+            self.stud(MemberRole::Stud, u - w / 2.0, run);
         }
-        if own.and_then(|f| f.blocking) == Some(true) {
-            s.blocking(run);
+        for mid in self.layout() {
+            let u = (mid - w / 2.0 - SQUEEZED, mid + w / 2.0 + SQUEEZED);
+            if self.full.iter().all(|(c, d)| u.1 <= c + 1e-6 || u.0 >= d - 1e-6) {
+                self.stud(MemberRole::Stud, mid - w / 2.0, run);
+            }
+        }
+        if super::own(&i.wall).and_then(|f| f.blocking) == Some(true) {
+            self.blocking(run);
         }
     }
-    (s.out.done(), s.notes)
+
+    /// Between the two studs of a corner stands none of the layout.
+    fn close_corners(&mut self, run: (f64, f64), corners: [bool; 2]) {
+        let i = self.i;
+        for (at_end, _) in [false, true].into_iter().zip(corners).filter(|(_, is)| *is) {
+            let joints = i.runs.joints.iter().filter(|j| j.corner == Some(at_end));
+            for j in joints {
+                let u = if at_end { (j.from.max(run.0), run.1) } else { (run.0, j.to.min(run.1)) };
+                self.pass(u);
+            }
+        }
+    }
 }

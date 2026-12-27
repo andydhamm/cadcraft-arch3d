@@ -522,6 +522,8 @@ struct OpeningIn {
     roof_top: Option<Vec<Vec2>>,
     /// Its casing's paint.
     paints: Vec<(String, Paint)>,
+    /// Whether its wall shows its framing, with a header of its own over the opening.
+    framed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -929,7 +931,8 @@ impl Sections {
                 roof_top.iter_mut().flatten().for_each(|p| p.y -= raised);
                 let span = host.and_then(|w| opening_span(model, w, o));
                 let paints = paints_under(model, &Surface::Casing(o.id).object_key());
-                let input = OpeningIn { opening: o.clone(), host: host.cloned(), span, roof_top, paints };
+                let framed = host.is_some_and(|w| frame::wall_shows(model, w) && house.wall(w.id).is_some());
+                let input = OpeningIn { opening: o.clone(), host: host.cloned(), span, roof_top, paints, framed };
                 (o.id, input)
             })
             .collect();
@@ -937,6 +940,9 @@ impl Sections {
             let twin = i.host.as_ref().and_then(crate::bend::twin);
             let map: BTreeMap<ArchId, &Wall> = twin.iter().chain(i.host.iter().filter(|_| twin.is_none())).map(|w| (i.opening.host, w)).collect();
             let mut made = openings::opening_meshes_with(&map, &i.opening, i.span, i.roof_top.as_deref());
+            if i.framed {
+                made.retain(|m| !m.material.ends_with("-header"));
+            }
             if let Some(level) = i.host.as_ref().map(|w| w.bottom_z(&model.levels)) {
                 // The hardware is placed from the floor the door stands on, which may be off the level's.
                 made.iter_mut().filter(|m| m.level_elevation.is_finite()).for_each(|m| m.level_elevation = level);

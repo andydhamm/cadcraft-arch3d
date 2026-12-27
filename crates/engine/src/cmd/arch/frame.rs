@@ -2,7 +2,7 @@
 //! place of the finish of the whole house or of the part inside an area.
 
 use super::paint::with_materials;
-use cadcraft_arch::frame::{HouseFrame, unframed, wall_shows};
+use cadcraft_arch::frame::{HouseFrame, wall_shows};
 use cadcraft_doc::EntityKind;
 use cadcraft_doc::arch::{ArchModel, FrameArea, FrameSettings, LumberSize, LumberStandard, MAX_FRAME_AREA_POINTS, wall_label};
 use cadcraft_geom::Vec2;
@@ -150,10 +150,12 @@ fn row(model: &ArchModel, frame: &HouseFrame) -> Map<String, Value> {
     let layout = f.layout();
     let mut count: std::collections::BTreeMap<&str, usize> = Default::default();
     frame.members().for_each(|m| *count.entry(m.key.role.word()).or_default() += 1);
-    let bare = |w: &cadcraft_doc::Wall| Some(json!({ "id": wall_label(w.id), "reason": unframed(model, w)? }));
+    let bare = |w: &cadcraft_doc::Wall| Some(json!({ "id": wall_label(w.id), "reason": frame.unframed(model, w)? }));
     let not_framed: Vec<Value> = if f.enabled { model.walls.iter().filter_map(bare).collect() } else { Vec::new() };
     let areas: Vec<Value> =
         f.areas.iter().map(|a| json!({ "level": a.level, "polygon": a.ring.iter().map(|p| [p.x, p.y]).collect::<Vec<_>>() })).collect();
+    let mut notes = super::frame_parts::stud_notes(model, frame);
+    notes.extend(super::frame_parts::notes(frame, |_| true));
     let row = json!({
         "enabled": f.enabled, "show": if f.whole { "house" } else if f.areas.is_empty() { "none" } else { "areas" }, "areas": areas,
         "walls": f.walls, "floors": f.floors, "roofs": f.roofs, "standard": f.standard,
@@ -161,8 +163,8 @@ fn row(model: &ArchModel, frame: &HouseFrame) -> Map<String, Value> {
         "studSpacing": layout.stud_spacing, "joistSize": layout.joist.to_string(), "joistSpacing": layout.joist_spacing,
         "rafterSize": layout.rafter.to_string(), "rafterSpacing": layout.rafter_spacing, "material": f.material,
         "framedWalls": model.walls.iter().filter(|w| frame.wall(w.id).is_some()).count(),
-        "shownWalls": model.walls.iter().filter(|w| wall_shows(model, w)).count(),
-        "notFramed": not_framed, "notes": super::frame_parts::notes(frame, |_| true), "members": count,
+        "shownWalls": model.walls.iter().filter(|w| wall_shows(model, w) && frame.wall(w.id).is_some()).count(),
+        "notFramed": not_framed, "notes": notes, "members": count,
     });
     match row {
         Value::Object(row) => row,

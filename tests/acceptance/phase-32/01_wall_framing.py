@@ -4,7 +4,8 @@
 # apart), headers by the width of the opening, trimmers and studs of full height beside it, three studs in a corner;
 # `wall.framing` and `opening.framing` change one wall or one opening and read back what they were given; a cast
 # wall has none and says why; what does not fit gives way with a note; the pieces reach glTF and IFC; a gable has studs
-# of many lengths; a drawing without framing stays without. A stub fails: studs as deep as the wall, one solid header,
+# of many lengths; the walls of two storeys keep their frames where the lower ones are drawn too high; a drawing without
+# framing stays without. A stub fails: studs as deep as the wall, one solid header,
 # settings that are stored but change no piece, a wall left out without a word.
 # needs: framing-walls
 import os, tempfile
@@ -53,8 +54,8 @@ if [m['size'] for m in big] != ['LVL 1-3/4x11-7/8'] * 3 or [m['size'] for m in s
     fail(f"three LVL over the garage door, two 2x10 over the window, one flat 2x4 inside: {big} {small} {flat}")
 if not all(4.9 < m['length'] < 5.2 for m in big):
     fail(f"the header is as long as the opening with its trimmers: {big}")
-if len(pieces(f, 'w0/trimmer@o0')) != 2 or f['members'].get('king', 0) < 4 or f['members'].get('corner') != 12:
-    fail(f"a trimmer and a stud of full height on each side, three studs in each of four corners: {f['members']}")
+if len(pieces(f, 'w0/trimmer@o0')) != 4 or len(pieces(f, 'w0/trimmer@o1')) != 2 or f['members'].get('king', 0) < 4 or f['members'].get('corner') != 12:
+    fail(f"two trimmers a side at the garage door and one at the window, studs of full height, three studs in each of four corners: {f['members']}")
 print("ok: real sizes, 16 in apart, headers by the width of the opening, three studs in a corner")
 
 # 2. One wall, one opening; what is set is read back and changes the pieces.
@@ -99,6 +100,25 @@ for bad_cmd, says in ((cmd('wall.framing', {"studSize": "2x6"}), 'ids'), (cmd('w
         fail(f"{bad_cmd} is refused and the message says {says}: {se[-300:]}")
 print("ok: walls without studs are named with the reason, a size that does not fit gives way with a note")
 
+# 3b. Two storeys, the lower walls drawn higher than the floor over them: every wall keeps its frame. A stub too low for
+# studs is named. In a wall 2.4 high the header over a window stands tight under the plates.
+STOREYS = [
+    cmd('wall', {"points": [[0, 0], [8, 0], [8, 6], [0, 6]], "closed": True, "thickness": 0.2, "exterior": True, "height": 3.0}),
+    cmd('level', {"above": 0, "name": "Upper"}),
+    cmd('wall', {"points": [[0, 0], [8, 0], [8, 6], [0, 6]], "closed": True, "thickness": 0.2, "exterior": True, "height": 2.7, "level": "Upper"}),
+    cmd('wall', {"points": [[2, 2], [4, 2]], "thickness": 0.1, "exterior": False, "height": 0.12, "level": 0}),
+]
+two, rr = framing_of(STOREYS + [ON, LIST], "two storeys")
+bare = [k for k in range(8) if len(pieces(two, f'w{k}/', 'stud')) < 10]
+if bare or two['framedWalls'] != 8 or two['notFramed'] != [{"id": "w8", "reason": "low"}]:
+    fail(f"eight walls with studs and a low one that is named: {bare} {two['framedWalls']} {two['notFramed']}")
+LOW = [cmd('wall', {"points": [[0, 0], [9, 0], [9, 6], [0, 6]], "closed": True, "thickness": 0.2, "exterior": True, "height": 2.4}),
+       cmd('window', {"wall": "w0", "offset": 3, "width": 1.5, "height": 1.2, "sill": 0.9})]
+f3, rr = framing_of(LOW + [ON, LIST], "a house with walls 2.4 high")
+if [m['size'] for m in pieces(f3, 'w0/header@o0')] != ['2x8'] * 2 or [m for m in f3['memberList'] if m['length'] < 0.05]:
+    fail(f"two 2x8 over the window and no slivers: {pieces(f3, 'w0/header@o0')}")
+print("ok: both storeys keep their walls, a low wall is named, a low house has real headers")
+
 # 4. A gable, and the pieces in glTF and IFC. A finished house has none of them.
 GABLE = [cmd('roomdetect', {}), cmd('roofauto', {"style": "gable", "pitchRise": 6, "walls": [{"wall": "w1", "directive": "gable"}, {"wall": "w3", "directive": "gable"}]})]
 with tempfile.TemporaryDirectory() as tmp:
@@ -120,7 +140,7 @@ with tempfile.TemporaryDirectory() as tmp:
 print("ok: a gable's studs follow the slope; the pieces are in glTF and IFC, and only when the frame shows")
 
 # 5. It is a drawing aid: no reply says that a size is calculated or safe.
-said = json.dumps([f, f2, tight, g]).lower()
+said = json.dumps([f, f2, tight, g, two, f3]).lower()
 for word in ('safe', 'strong', 'calculated', 'engineered', 'passes'):
     if word in said:
         fail(f"a reply says {word!r}")

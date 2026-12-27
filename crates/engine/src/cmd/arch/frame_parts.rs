@@ -1,7 +1,7 @@
 //! `wall.framing` and `opening.framing`: where the lumber of single walls and round single openings differs from the
 //! house's, and how the replies say it.
 
-use cadcraft_arch::frame::{Around, HouseFrame, Member, MemberRole, Place, unframed};
+use cadcraft_arch::frame::{HouseFrame, unframed};
 use cadcraft_doc::EntityKind;
 use cadcraft_doc::arch::{
     ArchId, ArchModel, CornerLayout, HeaderKind, HeaderSide, JunctionLayout, Opening, OpeningFraming, Wall, WallFraming, opening_label, wall_label,
@@ -20,6 +20,8 @@ use crate::{EngineError, Result, Session};
 
 const WALL: &str = "wall.framing";
 const OPENING: &str = "opening.framing";
+/// Most walls named in one note.
+const MOST_NAMED: usize = 8;
 
 /// The value under `key`, one of `words` or true and false; null goes back to the house's.
 fn choice<T: DeserializeOwned>(cmd: &str, p: &Value, key: &str, words: &str, slot: &mut Option<T>) -> Result<()> {
@@ -146,19 +148,33 @@ fn wall_row(model: &ArchModel, frame: &HouseFrame, w: &Wall) -> Value {
 /// How the lumber round `o` is: what its frame has, else what it has of its own.
 fn opening_row(frame: &HouseFrame, o: &Opening) -> Value {
     let own = o.framing.as_deref().cloned().unwrap_or_default();
-    let round: Vec<&Member> =
-        frame.wall(o.host).into_iter().flat_map(|m| m.iter()).filter(|m| matches!(m.key.place, Place::Opening(id, _) if id == o.id)).collect();
-    let header: Vec<&&Member> = round.iter().filter(|m| m.key.role == MemberRole::Header).collect();
-    let boards = (!header.is_empty()).then_some(header.len() as u32);
-    // A board on edge is higher than it is thick.
-    let laid = header.first().map(|m| if m.board.z.1 - m.board.z.0 > m.size.width + 1e-6 { HeaderKind::OnEdge } else { HeaderKind::Flat });
-    let left = round.iter().filter(|m| m.key.role == MemberRole::Trimmer && matches!(m.key.place, Place::Opening(_, Around::Left))).count() as u32;
+    let round = frame.round(o);
+    let header = round.and_then(|r| r.header.as_ref());
     json!({
-        "id": opening_label(o.id), "headerSize": header.first().map(|m| m.size.clone()).or(own.header).map(|s| s.to_string()),
-        "headerPlies": boards.or(own.header_plies), "headerKind": laid.or(own.header_kind),
-        "headerSide": own.header_side.unwrap_or(HeaderSide::Outside), "kingStuds": own.king_studs.unwrap_or(1),
-        "trimmers": if left > 0 { left } else { own.trimmers.unwrap_or(1) },
+        "id": opening_label(o.id), "headerSize": header.map(|(size, _)| size.clone()).or(own.header).map(|s| s.to_string()),
+        "headerPlies": header.map(|(size, _)| size.plies).or(own.header_plies), "headerKind": header.map(|(_, kind)| *kind).or(own.header_kind),
+        "headerSide": own.header_side.unwrap_or(HeaderSide::Outside),
+        "kingStuds": round.map_or(own.king_studs.unwrap_or(1), |r| r.king_studs), "trimmers": round.map_or(own.trimmers.unwrap_or(1), |r| r.trimmers),
     })
+}
+
+/// The walls of the house that have other studs than its settings say, because those do not fit: one note for each size.
+pub(super) fn stud_notes(model: &ArchModel, frame: &HouseFrame) -> Vec<Value> {
+    let layout = model.frame.clone().unwrap_or_default().layout();
+    let mut by_size: std::collections::BTreeMap<(String, String), Vec<String>> = Default::default();
+    for w in model.walls.iter().filter(|w| w.framing.as_ref().is_none_or(|f| f.stud.is_none())) {
+        let asked = if w.exterior { &layout.exterior_stud } else { &layout.interior_stud };
+        if let Some(stud) = frame.stud(w.id).filter(|s| s.depth < asked.depth - 1e-9) {
+            by_size.entry((asked.to_string(), stud.to_string())).or_default().push(wall_label(w.id));
+        }
+    }
+    let one = |((asked, stud), walls): ((String, String), Vec<String>)| {
+        let more = walls.len().saturating_sub(MOST_NAMED);
+        let rest = if more > 0 { format!(" and {more} more") } else { String::new() };
+        let named = walls.iter().take(MOST_NAMED).cloned().collect::<Vec<_>>().join(", ");
+        json!({ "id": "house", "note": format!("the studs of {named}{rest} are {stud}: {asked} does not fit in them") })
+    };
+    by_size.into_iter().map(one).collect()
 }
 
 /// The walls and the openings that differ from the house, one row for each.
@@ -437,5 +453,89 @@ mod tests {
         assert_eq!(of(&wider, "w0/"), of(&first, "w0/"), "another wall stays as it is");
         s.execute("undo", &json!({})).unwrap();
         assert_eq!(ids(&mut s), first);
+    }
+
+    /// What the reply says about an opening is what stands round it, whichever side has less room.
+    #[test]
+    fn studs_without_room_are_said_and_not_read_back_as_if_they_stood_there() {
+        let mut s = house();
+        for offset in [2.0, 3.1] {
+            s.execute("window", &json!({ "wall": "w1", "offset": offset, "width": 0.9, "height": 1.2, "sill": 0.9 })).unwrap();
+        }
+        let ask = |s: &mut Session, id: &str| s.execute(OPENING, &json!({ "ids": [id], "trimmers": 2, "kingStuds": 2 })).unwrap();
+        let mut seen = Vec::new();
+        for id in ["o2", "o3"] {
+            let r = ask(&mut s, id);
+            let row = &r["openings"][0];
+            seen.push((row["trimmers"].clone(), row["kingStuds"].clone()));
+            assert!(row["trimmers"].as_u64() < Some(2) || row["kingStuds"].as_u64() < Some(2), "{r}");
+            assert!(r["notes"].as_array().unwrap().iter().any(|n| n["id"] == id && n["note"].as_str().unwrap().contains("room")), "{r}");
+            s.execute("undo", &json!({})).unwrap();
+        }
+        assert_eq!(seen[0], seen[1], "the same from both sides");
+        // Alone on its wall it gets all of them, and nothing is said.
+        s.execute("window", &json!({ "wall": "w2", "offset": 4.0, "width": 0.9, "height": 1.2, "sill": 0.9 })).unwrap();
+        let r = ask(&mut s, "o4");
+        assert_eq!((&r["openings"][0]["trimmers"], &r["openings"][0]["kingStuds"], &r["notes"]), (&json!(2), &json!(2), &json!([])));
+    }
+
+    #[test]
+    fn a_window_that_follows_the_roof_says_what_its_header_is() {
+        let mut s = house();
+        let gables = json!([{ "wall": "w1", "directive": "gable" }, { "wall": "w3", "directive": "gable" }]);
+        s.execute("roofauto", &json!({ "style": "gable", "pitchRise": 8, "walls": gables })).unwrap();
+        // Under the ridge, and beside it.
+        let id = "o2";
+        for offset in [3.0, 1.4] {
+            let window = json!({ "wall": "w1", "offset": offset, "width": 1.2, "sill": 0.9, "top": "roof", "roofOffset": 0.6 });
+            s.execute("window", &window).unwrap();
+            let usual = s.execute(OPENING, &json!({ "ids": [id] })).unwrap();
+            let row =
+                |r: &Value| (r["openings"][0]["headerSize"].clone(), r["openings"][0]["headerPlies"].clone(), r["openings"][0]["headerKind"].clone());
+            let flat = (json!("2x6"), json!(1), json!("flat"));
+            assert_eq!((row(&usual), &usual["notes"]), (flat.clone(), &json!([])));
+            let own = json!({ "ids": [id], "headerSize": "2x10", "headerPlies": 3, "headerKind": "onEdge" });
+            let r = s.execute(OPENING, &own).unwrap();
+            assert_eq!(row(&r), flat);
+            let said = r["notes"].as_array().unwrap();
+            assert!(said.iter().any(|n| n["id"] == id && n["note"].as_str().unwrap().contains("follows the roof")), "{r}");
+            s.execute("undo", &json!({})).unwrap();
+            s.execute("undo", &json!({})).unwrap();
+            s.execute("undo", &json!({})).unwrap();
+        }
+    }
+
+    /// Every wall has a frame or is listed with the reason, and none disappears from the picture.
+    #[test]
+    fn a_wall_too_low_or_too_short_for_studs_is_named_and_keeps_its_finish() {
+        let mut s = house();
+        for points in [json!([[2, 1.5], [2, 2.2]]), json!([[8, 1.5], [7.88, 1.5]]), json!([[8, 4.5], [7.6, 4.5]])] {
+            s.execute("wall", &json!({ "points": points, "exterior": false, "thickness": 0.1 })).unwrap();
+        }
+        s.execute("wall.edit", &json!({ "id": "w5", "height": 0.12 })).unwrap();
+        let r = s.execute("framing", &json!({ "show": "house" })).unwrap();
+        assert_eq!(r["notFramed"], json!([{ "id": "w5", "reason": "low" }, { "id": "w6", "reason": "short" }]));
+        assert_eq!((&r["framedWalls"], &r["shownWalls"]), (&json!(6), &json!(6)));
+        let m = arch(&s);
+        let scene = cadcraft_arch3d::build(&m);
+        for (k, w) in m.walls.iter().enumerate() {
+            let drawn = |part: &str| scene.meshes.iter().any(|x| x.object == w.id && x.material.starts_with(part));
+            assert_eq!((drawn("frame-"), drawn("wall")), (![5, 6].contains(&k), [5, 6].contains(&k)), "w{k}");
+        }
+    }
+
+    #[test]
+    fn a_stud_size_of_the_house_that_does_not_fit_is_said_once() {
+        let mut s = house();
+        let said = |r: &Value| {
+            r["notes"].as_array().unwrap().iter().filter(|n| n["id"] == "house").map(|n| n["note"].as_str().unwrap().to_string()).collect::<Vec<_>>()
+        };
+        assert!(said(&s.execute("framing", &json!({ "enabled": true })).unwrap()).is_empty());
+        let r = s.execute("framing", &json!({ "exteriorStudSize": "2x10" })).unwrap();
+        let notes = said(&r);
+        assert!(notes.len() == 1 && notes[0].contains("2x10") && notes[0].contains("2x6") && notes[0].contains("w0"), "{r}");
+        // A wall with a size of its own has a note of its own.
+        s.execute(WALL, &json!({ "ids": ["w0", "w1", "w2", "w3"], "studSize": "2x4" })).unwrap();
+        assert!(said(&s.execute("framing", &json!({ "enabled": true })).unwrap()).is_empty());
     }
 }

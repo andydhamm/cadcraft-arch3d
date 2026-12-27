@@ -13,12 +13,12 @@ use crate::drawn::{every_way, turned};
 use crate::join::polygon_area;
 use MemberRole::{Backing, Blocking, Corner, Cripple, Filler, Header, King, Plate, Sill, Stud, Trimmer};
 
-fn at(x: f64, y: f64) -> Vec2 {
+pub(super) fn at(x: f64, y: f64) -> Vec2 {
     Vec2::new(x, y)
 }
 
 /// A house with outside walls round `corners`, its frame switched on.
-fn round(corners: &[(f64, f64)]) -> ArchModel {
+pub(super) fn round(corners: &[(f64, f64)]) -> ArchModel {
     let mut m = ArchModel { frame: Some(FrameSettings { enabled: true, whole: true, ..Default::default() }), ..Default::default() };
     for (i, (x, y)) in corners.iter().enumerate() {
         let (p, q) = corners[(i + 1) % corners.len()];
@@ -27,19 +27,19 @@ fn round(corners: &[(f64, f64)]) -> ArchModel {
     m
 }
 
-fn square() -> ArchModel {
+pub(super) fn square() -> ArchModel {
     round(&[(0.0, 0.0), (8.0, 0.0), (8.0, 6.0), (0.0, 6.0)])
 }
 
-fn inside(m: &mut ArchModel, a: (f64, f64), b: (f64, f64)) -> ArchId {
+pub(super) fn inside(m: &mut ArchModel, a: (f64, f64), b: (f64, f64)) -> ArchId {
     m.push_wall(Wall { exterior: false, height: 2.7, wall_type: "Interior".into(), ..Wall::new(at(a.0, a.1), at(b.0, b.1), 0.1) })
 }
 
-fn window(wall: usize, offset: f64, width: f64) -> Opening {
+pub(super) fn window(wall: usize, offset: f64, width: f64) -> Opening {
     Opening { host: ArchId(wall as u32), offset, width, height: 1.2, sill: 0.9, kind: OpeningKind::Window, ..Default::default() }
 }
 
-fn door(wall: usize, offset: f64, width: f64) -> Opening {
+pub(super) fn door(wall: usize, offset: f64, width: f64) -> Opening {
     Opening { host: ArchId(wall as u32), offset, width, height: 2.05, ..Default::default() }
 }
 
@@ -96,7 +96,17 @@ fn wings() -> ArchModel {
 }
 
 fn houses() -> Vec<(&'static str, ArchModel)> {
-    let mut out = vec![("everyday", everyday()), ("gabled", gabled()), ("askew", askew()), ("wings", wings())];
+    let mut out = vec![
+        ("everyday", everyday()),
+        ("gabled", gabled()),
+        ("askew", askew()),
+        ("wings", wings()),
+        ("low", super::fit_tests::low()),
+        ("el", super::fit_tests::el(true)),
+        ("shed", super::fit_tests::shed()),
+        ("storeys", super::fit_tests::storeys(3.0, 2.7)),
+        ("bay", super::fit_tests::bay()),
+    ];
     // Every option at once, and the other lumber.
     for (name, standard, wall, round) in [
         ("metric", LumberStandard::Metric, WallFraming::default(), OpeningFraming::default()),
@@ -132,31 +142,31 @@ fn houses() -> Vec<(&'static str, ArchModel)> {
     out
 }
 
-fn members(m: &ArchModel) -> Vec<Member> {
+pub(super) fn members(m: &ArchModel) -> Vec<Member> {
     let frame = HouseFrame::make(m, None);
     m.walls.iter().filter_map(|w| frame.wall(w.id)).flat_map(|f| f.iter().cloned()).collect()
 }
 
-fn on(m: &ArchModel, wall: usize) -> Vec<Member> {
+pub(super) fn on(m: &ArchModel, wall: usize) -> Vec<Member> {
     HouseFrame::make(m, None).wall(m.walls[wall].id).expect("framed").to_vec()
 }
 
-fn of(list: &[Member], role: MemberRole) -> Vec<&Member> {
+pub(super) fn of(list: &[Member], role: MemberRole) -> Vec<&Member> {
     list.iter().filter(|x| x.key.role == role).collect()
 }
 
-fn count(list: &[Member], role: MemberRole) -> usize {
+pub(super) fn count(list: &[Member], role: MemberRole) -> usize {
     of(list, role).len()
 }
 
 /// The heights of the foot and the top of `b` over `p`.
-fn heights(b: &Board, p: Vec2) -> (f64, f64) {
+pub(super) fn heights(b: &Board, p: Vec2) -> (f64, f64) {
     let z = |[a, c, d]: [f64; 3]| a * p.x + c * p.y + d;
     b.tilt.map_or(b.z, |[foot, top]| (z(foot), z(top)))
 }
 
 /// Both extents of a member along its wall, and along the wall's left.
-fn along(m: &ArchModel, x: &Member) -> ((f64, f64), (f64, f64)) {
+pub(super) fn along(m: &ArchModel, x: &Member) -> ((f64, f64), (f64, f64)) {
     let w = m.wall(x.key.host.id).expect("its wall");
     let dir = (w.end - w.start).normalized();
     let ends =
@@ -276,13 +286,18 @@ fn nothing_stands_in_an_opening_or_past_its_wall() {
                 let w = m.wall(x.key.host.id).expect("its wall");
                 let ((from, to), (lo, hi)) = along(&m, &x);
                 assert!(lo >= -w.thickness / 2.0 + 0.005 - 1e-6 && hi <= w.thickness / 2.0 - 0.005 + 1e-6, "{name}: {} {lo} {hi}", x.key);
-                let len = w.start.dist(w.end);
-                assert!(from >= -0.1 && to <= len + 0.1, "{name}: {} {from} {to}", x.key);
+                // It ends in its own wall or in one it meets.
+                let holds = |v: &Wall, p: Vec2| {
+                    let (dir, half) = ((v.end - v.start).normalized(), v.thickness / 2.0 + 1e-6);
+                    let (u, off) = ((p - v.start).dot(dir), dir.cross(p - v.start));
+                    (-half..=v.start.dist(v.end) + half).contains(&u) && off.abs() <= half
+                };
+                assert!(x.board.ring.iter().all(|p| m.walls.iter().any(|v| holds(v, *p))), "{name}: {} {from} {to}", x.key);
                 for o in m.openings.iter().filter(|o| o.host == w.id && o.top != OpeningTop::Roof) {
                     let mid = (from + to) / 2.0;
-                    let within = to.min(o.offset + o.width / 2.0 + 0.06) - from.max(o.offset - o.width / 2.0 - 0.06);
+                    let within = to.min(o.offset + o.width / 2.0 + 0.04) - from.max(o.offset - o.width / 2.0 - 0.04);
                     let (foot, top) = heights(&x.board, w.start + (w.end - w.start).normalized() * mid);
-                    let high = top.min(o.sill + o.height + 0.12) - foot.max(o.sill);
+                    let high = top.min(o.sill + o.height + 0.01) - foot.max(o.sill);
                     assert!(!(within > 1e-3 && high > 1e-3), "{name}: {} {within:.3} by {high:.3} in o{}", x.key, o.id.0);
                 }
             }
@@ -347,7 +362,9 @@ fn studs_are_boards_one_can_buy_at_their_distance_from_the_start() {
     let m = square();
     for k in 0..4 {
         let list = on(&m, k);
-        let start = list.iter().map(|x| along(&m, x).0.0).fold(f64::INFINITY, f64::min);
+        // The frame starts with its foot plate; the upper top plate can go on over the next wall.
+        let foot = |x: &&Member| x.key.role == Plate && x.board.z.0 < 1e-9;
+        let start = list.iter().filter(foot).map(|x| along(&m, x).0.0).fold(f64::INFINITY, f64::min);
         for x in of(&list, Stud) {
             let ((a, b), _) = along(&m, x);
             let steps = ((a + b) / 2.0 - start) / 0.4064;
@@ -419,15 +436,19 @@ fn walls_in_one_line_or_across_each_other_share_no_space() {
     let (left, right, third) = (on(&m, 0), on(&m, 1), on(&m, 7));
     let near = |list: &[Member]| list.iter().filter(|x| x.board.along == Vec2::ZERO && x.board.ring[0].dist(at(5.0, 0.0)) < 0.25).count();
     assert!(near(&left) >= 2 && near(&right) >= 2);
-    let lowest = third.iter().flat_map(|x| x.board.ring.iter().map(|p| p.y)).fold(f64::INFINITY, f64::min);
-    assert!((lowest - 0.087).abs() < 1e-6, "{lowest}");
-    // Of two walls that cross the first runs on, the other is in two parts.
+    // But for its upper top plate, which lies over both of them.
+    let upper = |x: &&Member| x.key.role == Plate && x.board.z.1 > 2.7 - 1e-6;
+    let lowest =
+        |upper_one: bool| third.iter().filter(|x| upper(x) == upper_one).flat_map(|x| x.board.ring.iter().map(|p| p.y)).fold(f64::INFINITY, f64::min);
+    assert!((lowest(false) - 0.087).abs() < 1e-6 && (lowest(true) + 0.053).abs() < 1e-6, "{} {}", lowest(false), lowest(true));
+    // Of two walls that cross the first runs on, the other is in two parts; only its upper top plate goes across, in
+    // a gap of the first one's.
     let mut m = ArchModel { frame: Some(FrameSettings { enabled: true, ..Default::default() }), ..Default::default() };
     let first = inside(&mut m, (0.0, 0.0), (6.0, 0.0));
     let second = inside(&mut m, (3.0, -2.0), (3.0, 2.0));
     let frame = HouseFrame::make(&m, None);
     let plates = |id| frame.wall(id).expect("framed").iter().filter(|x| x.key.role == Plate).count();
-    assert_eq!((plates(first), plates(second)), (3, 6));
+    assert_eq!((plates(first), plates(second)), (4, 5));
 }
 
 #[test]
@@ -448,8 +469,9 @@ fn headers_grow_with_the_opening_and_fill_the_wall() {
         assert!((deep - 0.14).abs() < 0.005, "{width}: {deep}");
         // They rest on the trimmers and end at the studs of full height.
         let trimmers = of(&list, Trimmer);
-        assert_eq!((trimmers.len(), count(&list, King)), (2, 2));
-        assert!((boards[0].length - (width + 0.12 + 2.0 * 0.038)).abs() < 1e-6);
+        let each = if width > 2.44 { 2 } else { 1 };
+        assert_eq!((trimmers.len(), count(&list, King)), (2 * each, 2));
+        assert!((boards[0].length - (width + 0.08 + 2.0 * each as f64 * 0.038)).abs() < 1e-6);
         assert!(trimmers.iter().all(|t| (t.board.z.1 - boards[0].board.z.0).abs() < 1e-9));
     }
     let metric = header(1.8, LumberStandard::Metric);
@@ -493,7 +515,7 @@ fn what_does_not_fit_gives_way_and_is_said() {
     let mut m = square();
     m.walls.iter_mut().for_each(|w| w.height = 2.4);
     // 2.4 less two plates and the 2.17 of the hole leaves 154 mm.
-    m.push_opening(door(0, 4.0, 1.8));
+    m.push_opening(Opening { height: 2.16, ..door(0, 4.0, 1.8) });
     let frame = HouseFrame::make(&m, None);
     let list = frame.wall(ArchId(0)).expect("framed").to_vec();
     assert_eq!(of(&list, Header)[0].size.to_string(), "2x6");
@@ -501,7 +523,7 @@ fn what_does_not_fit_gives_way_and_is_said() {
     assert!(notes.len() == 1 && notes[0].opening == Some(ArchId(0)), "{notes:?}");
     assert!(notes[0].text.contains("2x6") && notes[0].text.contains("2x10 does not fit"), "{notes:?}");
     // A door as high as the wall: no header, and nothing in the door.
-    m.openings[0].height = 2.3;
+    m.openings[0].height = 2.35;
     let frame = HouseFrame::make(&m, None);
     assert_eq!(count(frame.wall(ArchId(0)).expect("framed"), Header), 0);
     assert!(frame.notes().any(|n| n.text.contains("no header")));
@@ -547,7 +569,7 @@ fn openings_close_together_share_what_there_is_room_for() {
     // The space between the two holes, the studs in it, and the boards of both headers.
     for (space, kings, trimmers, headers) in [(0.2, 2, 2, 4), (0.12, 1, 2, 4), (0.08, 0, 2, 4), (0.05, 0, 1, 2)] {
         let mut m = square();
-        let half = 0.45 + 0.06;
+        let half = 0.45 + 0.04;
         m.push_opening(window(0, 4.0 - half - space / 2.0, 0.9));
         m.push_opening(window(0, 4.0 + half + space / 2.0, 0.9));
         let list = on(&m, 0);

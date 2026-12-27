@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::ops::Deref;
 use std::sync::Arc;
 
-use cadcraft_doc::arch::{ArchId, LumberSize, opening_label, roof_label, room_label, wall_label};
+use cadcraft_doc::arch::{ArchId, HeaderKind, LumberSize, opening_label, roof_label, room_label, wall_label};
 use cadcraft_geom::Vec2;
 
 use crate::boards::Board;
@@ -59,7 +59,7 @@ pub enum MemberRole {
     Plate,
     Sill,
     Header,
-    /// What makes a header as deep as its wall.
+    /// What makes a header as deep as its wall, and what lies between it and the plates or under a low sill.
     Filler,
     Joist,
     Rim,
@@ -245,6 +245,17 @@ impl Note {
     pub(super) fn new(wall: ArchId, opening: Option<ArchId>, text: String) -> Note {
         Note { wall, opening, text }
     }
+}
+
+/// What stands round an opening, however much was asked for.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Fitted {
+    pub opening: ArchId,
+    /// The boards of its header, as many as the size has plies, and how they lie; `None` when it has none.
+    pub header: Option<(LumberSize, HeaderKind)>,
+    /// On each side of it, the side with fewer counting.
+    pub trimmers: u32,
+    pub king_studs: u32,
 }
 
 /// The members of one object, shared by whoever draws them.

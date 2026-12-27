@@ -70,6 +70,15 @@ impl LumberStandard {
         let (name, plies) = bands.iter().find(|(most, _)| width <= most + 1e-6).map_or((widest, 3), |(_, name)| (*name, 2));
         LumberSize { plies, ..LumberSize::named(name).unwrap_or_default() }
     }
+
+    /// Trimmers on each side of such an opening: a second one past 8 feet.
+    pub fn trimmers(self, width: f64) -> u32 {
+        let most = match self {
+            LumberStandard::NorthAmerican => 2.44,
+            LumberStandard::Metric => 2.4,
+        };
+        if width <= most + 1e-6 { 1 } else { 2 }
+    }
 }
 
 fn is_one(n: &u32) -> bool {

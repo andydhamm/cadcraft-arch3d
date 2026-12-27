@@ -6,12 +6,18 @@ use std::cmp::Ordering;
 use cadcraft_doc::arch::{ArchId, HeaderKind, HeaderSide, LumberSize, Opening, OpeningFraming, OpeningKind, OpeningTop};
 use cadcraft_geom::Vec2;
 
-use super::member::{Around, MemberRole, Place};
-use super::wall::{Piece, Studs, WallIn};
+use super::member::{Around, Fitted, MemberRole, Place};
+use super::wall::{LEAST_UPRIGHT, Piece, Studs, WallIn};
 
-/// The least height of a short stud, and the least width of a filler (m).
+/// The least width of a hole, and of a filler beside a header (m).
 const LEAST: f64 = 0.02;
 const LEAST_FILLER: f64 = 0.005;
+/// The thinnest strip under a sill (m).
+const LEAST_STRIP: f64 = 0.015;
+/// What stays free round the frame of a door or a window (m).
+const AROUND: f64 = 0.01;
+/// The least height for short studs between a header and level plates: in less lie boards (m).
+const SHORT_STUDS: f64 = 0.1;
 
 /// The hole an opening makes in its wall, along the wall and by its height.
 #[derive(Clone, Debug)]
@@ -41,19 +47,36 @@ impl Rough<'_> {
     }
 }
 
+/// How much larger than `o` the hole for it is: on each side, where half of each jamb stands past its width, and at
+/// its top. Never more than the finished wall leaves open.
+fn around(o: &Opening) -> (f64, f64) {
+    let most = crate::opening::cut_allowance(o);
+    let jamb = if o.frame_width.is_finite() { o.frame_width.max(0.0) / 2.0 } else { 0.0 };
+    ((jamb + AROUND).min(most / 2.0), AROUND.min(most))
+}
+
 /// The holes in the wall of `i` from left to right.
 pub(super) fn rough(i: &WallIn) -> Vec<Rough<'_>> {
     let one = |o: &'_ Opening| {
-        let line = crate::opening_top::rough_outline(o, o.sill, i.roof_top.as_deref());
-        let line = line.or_else(|| crate::opening_top::rough_outline(&Opening { top: OpeningTop::Square, ..o.clone() }, o.sill, None))?;
+        let line = crate::opening_top::finished_outline(o, o.sill, i.roof_top.as_deref());
+        let line = line.or_else(|| crate::opening_top::finished_outline(&Opening { top: OpeningTop::Square, ..o.clone() }, o.sill, None))?;
+        let (side, over) = around(o);
         let ends = |at: fn(&Vec2) -> f64| line.iter().map(at).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| (a.min(v), b.max(v)));
         let (u, v) = (ends(|p| p.x), ends(|p| p.y));
         let raked = (o.top == OpeningTop::Roof).then(|| {
-            let mut top: Vec<Vec2> = line.iter().skip(2).map(|p| Vec2::new(p.x, i.span.0 + p.y)).collect();
+            let mut top: Vec<Vec2> = line.iter().skip(2).map(|p| Vec2::new(p.x, i.span.0 + p.y + over)).collect();
             top.reverse();
+            // On along the roof to the sides of the hole.
+            if top.len() >= 2 {
+                let on = |p: Vec2, q: Vec2, u: f64| Vec2::new(u, p.y + (q.y - p.y) / (q.x - p.x) * (u - p.x));
+                let last = top.len() - 1;
+                let (from, to) = (top[0].x - side, top[last].x + side);
+                (top[0], top[last]) = (on(top[0], top[1], from), on(top[last - 1], top[last], to));
+            }
             top
         });
-        Some((u, i.span.0 + v.0, i.span.0 + v.1, raked.filter(|t| t.len() >= 2)))
+        let raked = raked.filter(|t| t.len() >= 2 && t.iter().all(|p| p.is_finite()));
+        Some(((u.0 - side, u.1 + side), i.span.0 + v.0, i.span.0 + v.1 + over, raked))
     };
     let mut out: Vec<Rough> = Vec::with_capacity(i.openings.len());
     for o in &i.openings {
@@ -81,11 +104,33 @@ impl Group<'_> {
         self.list.iter().max_by(better).unwrap_or(&self.list[0])
     }
 
+    /// The widest stretch without a stud under its header, by the size of its door or window, not of the hole for it.
+    fn widest(&self, w: f64) -> f64 {
+        let mut open: Vec<(f64, f64)> = Vec::new();
+        for r in &self.list {
+            match open.last_mut().filter(|o| r.u.0 - o.1 < w - 1e-6) {
+                Some(o) => o.1 = o.1.max(r.u.1),
+                None => open.push(r.u),
+            }
+        }
+        let lead = self.lead();
+        let widest = open.iter().map(|o| o.1 - o.0).fold(0.0, f64::max);
+        widest - (lead.u.1 - lead.u.0 - lead.o.width).max(0.0)
+    }
+
+    /// How the boards of its header lie.
+    fn kind(&self, s: &Studs) -> HeaderKind {
+        let (lead, wall) = (self.lead(), &s.i.wall);
+        let carries = super::own(wall).and_then(|f| f.bearing).unwrap_or(wall.exterior) && lead.o.kind != OpeningKind::Niche;
+        lead.own().and_then(|f| f.header_kind).unwrap_or(if carries { HeaderKind::OnEdge } else { HeaderKind::Flat })
+    }
+
     /// Trimmers and studs of full height wanted on each side of it.
-    fn wants(&self) -> (usize, usize) {
+    fn wants(&self, s: &Studs) -> (usize, usize) {
         let own = self.lead().own();
-        let count = |n: Option<u32>| n.unwrap_or(1) as usize;
-        (count(own.and_then(|f| f.trimmers)), count(own.and_then(|f| f.king_studs)))
+        let usual = if self.kind(s) == HeaderKind::OnEdge { s.timber.standard.trimmers(self.widest(s.w)) } else { 1 };
+        let count = |n: Option<u32>, usual: u32| n.unwrap_or(usual) as usize;
+        (count(own.and_then(|f| f.trimmers), usual), count(own.and_then(|f| f.king_studs), 1))
     }
 }
 
@@ -108,6 +153,8 @@ fn groups<'a>(here: &[Rough<'a>], w: f64) -> Vec<Group<'a>> {
 struct Beside {
     trimmers: Vec<f64>,
     kings: Vec<f64>,
+    /// Studs of full height there, also those counted with the next opening.
+    full: usize,
     /// How far the header goes on over the trimmers.
     header: f64,
     /// Whether no stud of full height stands at the end of the header.
@@ -132,7 +179,7 @@ fn beside_an_end(room: f64, (trimmers, kings): (usize, usize), w: f64) -> Beside
     let edge = t as f64 * w;
     // Where nothing more fits, what is outermost goes on to the very end.
     let push = if left < w { left } else { 0.0 };
-    Beside { trimmers: row(t, 0.0, w), kings: row(k, edge + push, w), header: edge + push, lonely: k == 0 }
+    Beside { trimmers: row(t, 0.0, w), kings: row(k, edge + push, w), header: edge + push, full: k, lonely: k == 0 }
 }
 
 /// The studs in the space `room` between two groups. Where not all of them fit, the studs of full height that do
@@ -140,7 +187,7 @@ fn beside_an_end(room: f64, (trimmers, kings): (usize, usize), w: f64) -> Beside
 fn beside_each_other(room: f64, left: (usize, usize), right: (usize, usize), w: f64) -> [Beside; 2] {
     let fits = that_fit(room, w);
     let edge = |t: usize| t as f64 * w;
-    let of = |(t, k): (usize, usize)| Beside { trimmers: row(t, 0.0, w), kings: row(k, edge(t), w), header: edge(t), lonely: k == 0 };
+    let of = |(t, k): (usize, usize)| Beside { trimmers: row(t, 0.0, w), kings: row(k, edge(t), w), header: edge(t), full: k, lonely: k == 0 };
     if left.0 + left.1 + right.0 + right.1 <= fits {
         return [of(left), of(right)];
     }
@@ -148,7 +195,7 @@ fn beside_each_other(room: f64, left: (usize, usize), right: (usize, usize), w: 
     let trimmers = [left.0, right.0].map(|t| if few { t.min(fits / 2) } else { t });
     let kings = (fits - trimmers[0] - trimmers[1]).min(left.1 + right.1);
     let spare = (room - edge(trimmers[0] + trimmers[1] + kings)) / 2.0;
-    let [mut a, b] = trimmers.map(|t| Beside { header: edge(t) + spare, lonely: kings == 0, ..of((t, 0)) });
+    let [mut a, b] = trimmers.map(|t| Beside { header: edge(t) + spare, full: kings, lonely: kings == 0, ..of((t, 0)) });
     a.kings = row(kings, a.header, w);
     [a, b]
 }
@@ -157,14 +204,14 @@ fn beside_each_other(room: f64, left: (usize, usize), right: (usize, usize), w: 
 pub(super) fn frame(s: &mut Studs, here: &[Rough], run: (f64, f64)) {
     let w = s.w;
     let groups = groups(here, w);
-    let mut left = groups.first().map(|g| beside_an_end(g.u.0 - run.0, g.wants(), w)).unwrap_or_default();
+    let mut left = groups.first().map(|g| beside_an_end(g.u.0 - run.0, g.wants(s), w)).unwrap_or_default();
     for (k, g) in groups.iter().enumerate() {
         let (right, next) = match groups.get(k + 1) {
             Some(n) => {
-                let [a, b] = beside_each_other(n.u.0 - g.u.1, g.wants(), n.wants(), w);
+                let [a, b] = beside_each_other(n.u.0 - g.u.1, g.wants(s), n.wants(s), w);
                 (a, b)
             }
-            None => (beside_an_end(run.1 - g.u.1, g.wants(), w), Beside::default()),
+            None => (beside_an_end(run.1 - g.u.1, g.wants(s), w), Beside::default()),
         };
         group(s, g, &left, &right);
         left = next;
@@ -175,12 +222,15 @@ fn group(s: &mut Studs, g: &Group, left: &Beside, right: &Beside) {
     let w = s.w;
     let lead = g.lead();
     let ends = (g.u.0 - left.header, g.u.1 + right.header);
-    if left.trimmers.is_empty() || right.trimmers.is_empty() {
-        let (asked, _) = g.wants();
-        if asked > 0 {
-            s.note(Some(lead.o.id), "there is no room for a trimmer on each side of it".into());
-        }
+    let (trimmers, kings) = (left.trimmers.len().min(right.trimmers.len()), left.full.min(right.full));
+    let (wanted, full) = g.wants(s);
+    if trimmers == 0 && wanted > 0 {
+        s.note(Some(lead.o.id), "there is no room for a trimmer on each side of it".into());
+    } else if trimmers < wanted || (kings < full && lead.own().is_some_and(|f| f.king_studs.is_some())) {
+        let text = format!("there is only room for {trimmers} of {wanted} trimmers and {kings} of {full} studs of full height on one side of it");
+        s.note(Some(lead.o.id), text);
     }
+    let fitted = |r: &Rough, header| Fitted { opening: r.o.id, header, trimmers: trimmers as u32, king_studs: kings as u32, ..Default::default() };
     let out = |b: &Beside| b.kings.last().map_or(b.header, |d| d + w).max(b.trimmers.len() as f64 * w);
     left.kings.iter().for_each(|d| s.stand(MemberRole::King, g.u.0 - d - w));
     right.kings.iter().for_each(|d| s.stand(MemberRole::King, g.u.1 + d));
@@ -206,31 +256,49 @@ fn group(s: &mut Studs, g: &Group, left: &Beside, right: &Beside) {
     if let Some(level) = head.top {
         // Without a stud of full height beside it the header carries the end of the plates too.
         let lonely = [(left, ends.0), (right, ends.1 - w)].into_iter().filter(|(b, _)| b.lonely).map(|(_, u)| u);
-        let on_layout = s.layout().map(|m| m - w / 2.0).filter(|u| *u >= ends.0 + w && u + w <= ends.1 - w);
-        for u in lonely.chain(on_layout).collect::<Vec<_>>() {
+        for u in shorts_over(s, lonely.collect(), ends) {
             let top = s.cut((u, u + w));
-            if top.0.min(top.1) - level > LEAST {
-                s.upright((MemberRole::Cripple, over), u, level, top);
-            }
+            s.upright((MemberRole::Cripple, over), u, level, top);
         }
     }
     for r in &g.list {
-        above(s, g, r, head.foot);
+        let own = above(s, g, r, head.foot).then(|| (s.i.stud.clone(), HeaderKind::Flat));
+        let header = own.or_else(|| head.header.clone());
+        s.round.push(fitted(r, header));
         below(s, g, r);
     }
 }
 
+/// Where short studs stand over a header between `ends`: at `first`, under a peak and on the wall's layout.
+fn shorts_over(s: &Studs, first: Vec<f64>, ends: (f64, f64)) -> Vec<f64> {
+    let w = s.w;
+    let mut out = first;
+    let mids = s.peaks().into_iter().chain(s.layout());
+    for u in mids.map(|m| m - w / 2.0).filter(|u| *u >= ends.0 + w && u + w <= ends.1 - w) {
+        if out.iter().all(|o| (o - u).abs() >= w - 1e-6) {
+            out.push(u);
+        }
+    }
+    out
+}
+
 /// The underside of a group's header, level or along the roof, and its top where that is level.
+#[derive(Default)]
 struct Head {
     foot: f64,
     raked: Option<Vec<Vec2>>,
     top: Option<f64>,
+    /// Its boards, side by side or on one another, and how they lie.
+    header: Option<(LumberSize, HeaderKind)>,
 }
 
 impl Head {
     /// How high a trimmer over `u` goes at its two sides.
     fn under(&self, u: (f64, f64), s: &Studs) -> (f64, f64) {
         let plates = s.cut(u);
+        if self.header.is_none() {
+            return plates;
+        }
         match self.raked.as_deref() {
             // Straight on past the opening, but never into the plates.
             Some([first, .., last]) => {
@@ -245,59 +313,81 @@ impl Head {
     }
 }
 
+/// How much higher than the opening a header goes when `rest` is left over it, and the flat boards between it and the
+/// plates: nothing stays open that is too low for short studs.
+fn settle(rest: f64, w: f64, level: bool) -> (f64, u32) {
+    if level && rest < SHORT_STUDS {
+        let boards = ((rest + 1e-6) / w).max(0.0) as u32;
+        return ((rest - f64::from(boards) * w).max(0.0), boards);
+    }
+    // Under a slope the wedge over the header stays open where it is low.
+    (if rest < LEAST_UPRIGHT { rest.max(0.0) } else { 0.0 }, 0)
+}
+
+/// Where a header goes: from one to the other of its ends, over what height, and with how much room up to the plates.
+#[derive(Clone, Copy)]
+struct Over {
+    u: (f64, f64),
+    foot: f64,
+    room: f64,
+    level: bool,
+}
+
 /// The header over `g`, from one to the other of `ends`.
 fn head(s: &mut Studs, g: &Group, ends: (f64, f64)) -> Head {
     let lead = g.lead();
     if let Some(line) = lead.raked.clone().filter(|_| g.list.len() == 1) {
-        raked_header(s, lead, &line, ends);
-        return Head { foot: lead.head, raked: Some(line), top: None };
+        return raked_header(s, lead, line, ends);
     }
-    let foot = lead.head;
-    let room = s.lowest(ends.0, ends.1) - foot;
+    let under = s.lowest(ends.0, ends.1);
+    let at = Over { u: ends, foot: lead.head, room: under - lead.head, level: s.is_level(ends.0, ends.1) };
     let id = lead.o.id;
-    if room < -1e-6 {
+    if at.room < -1e-6 {
         s.note(Some(id), "it reaches into the plates over it and has no header".into());
-        return Head { foot, raked: None, top: None };
+        return Head { foot: under, ..Default::default() };
     }
-    // The widest stretch without a stud under it.
-    let mut open: Vec<(f64, f64)> = Vec::new();
-    for r in &g.list {
-        match open.last_mut().filter(|o| r.u.0 - o.1 < s.w - 1e-6) {
-            Some(o) => o.1 = o.1.max(r.u.1),
-            None => open.push(r.u),
-        }
-    }
-    let widest = open.iter().map(|o| o.1 - o.0).fold(0.0, f64::max);
     let own = lead.own().cloned().unwrap_or_default();
-    let wall = &s.i.wall;
-    let carries = super::own(wall).and_then(|f| f.bearing).unwrap_or(wall.exterior) && lead.o.kind != OpeningKind::Niche;
-    let kind = own.header_kind.unwrap_or(if carries { HeaderKind::OnEdge } else { HeaderKind::Flat });
+    let kind = g.kind(s);
     let part = (MemberRole::Header, Place::Opening(id, Around::Over));
-    let top = match kind {
-        HeaderKind::OnEdge => {
-            // The bands go by the size of the door or window, not of the hole for it.
-            let usual = s.timber.standard.header(widest - (lead.u.1 - lead.u.0 - lead.o.width).max(0.0));
-            on_edge(s, part, (ends, foot, room), &own, usual)
-        }
+    let made = match kind {
+        HeaderKind::OnEdge => on_edge(s, part, at, &own, s.timber.standard.header(g.widest(s.w))),
         HeaderKind::Flat => None,
     };
-    let top = top.or_else(|| flat_header(s, part, (ends, foot, room), &own, kind));
-    if top.is_none() {
+    let Some(made) = made.or_else(|| flat_header(s, part, at, &own, kind)) else {
+        // What stands beside it goes up to the plates.
         s.note(Some(id), "there is no room for a header over it".into());
+        return Head { foot: under, ..Default::default() };
+    };
+    let mut top = made.top;
+    for _ in 0..made.boards {
+        s.flat((MemberRole::Filler, part.1), ends, top);
+        top += s.w;
     }
-    // Without a header the plates are what is over it.
-    Head { foot, raked: None, top }
+    Head { foot: made.foot, raked: None, top: Some(top), header: Some(made.header) }
 }
 
-/// Boards on edge side by side over `ends` from `foot` up, with a filler where the wall's studs are deeper; the
-/// height they reach, or `None` when none fits.
-fn on_edge(s: &mut Studs, part: (MemberRole, Place), at: ((f64, f64), f64, f64), own: &OpeningFraming, usual: LumberSize) -> Option<f64> {
-    let (u, foot, room) = at;
+/// A header as it was made: its boards, its underside and its top, and the flat boards to go on it.
+struct Made {
+    header: (LumberSize, HeaderKind),
+    foot: f64,
+    top: f64,
+    boards: u32,
+}
+
+fn opening_of(place: Place) -> Option<ArchId> {
+    match place {
+        Place::Opening(id, _) => Some(id),
+        _ => None,
+    }
+}
+
+/// Boards on edge side by side, with a filler where the wall's studs are deeper; `None` when none fits.
+fn on_edge(s: &mut Studs, part: (MemberRole, Place), at: Over, own: &OpeningFraming, usual: LumberSize) -> Option<Made> {
     let (lo, hi) = s.i.across;
     let deep = hi - lo;
     let plies = own.header_plies.unwrap_or(usual.plies);
     let asked = LumberSize { plies, ..own.header.clone().unwrap_or(usual) };
-    let size = asked.fitting(s.timber.standard, room).filter(|z| z.width <= deep + 1e-6)?;
+    let size = asked.fitting(s.timber.standard, at.room).filter(|z| z.width <= deep + 1e-6)?;
     let plies = plies.min(((deep + 1e-6) / size.width) as u32).max(1);
     if (size.depth - asked.depth).abs() > 1e-9 || plies != asked.plies {
         s.note(opening_of(part.1), format!("its header is {plies}-ply {size}: {}-ply {asked} does not fit over it", asked.plies));
@@ -313,35 +403,39 @@ fn on_edge(s: &mut Studs, part: (MemberRole, Place), at: ((f64, f64), f64, f64),
     };
     let out = s.i.outside_right;
     let strip = |from: f64, to: f64| if out { (lo + from, lo + to) } else { (hi - to, hi - from) };
-    let (foot, head) = ((foot, foot), (foot + size.depth, foot + size.depth));
+    let (lift, boards) = settle(at.room - size.depth, s.w, at.level);
+    let (low, high) = (at.foot + lift, at.foot + lift + size.depth);
+    let (u, foot, head) = (at.u, (low, low), (high, high));
     for k in 0..plies {
         let from = before + f64::from(k) * size.width;
-        s.piece(part, Piece { u, across: strip(from, from + size.width), foot, head, size: size.clone(), upright: false });
+        s.piece(part, Piece { u, across: strip(from, from + size.width), foot, head, size: size.clone(), ..Default::default() });
     }
     let after = before + f64::from(plies) * size.width;
     for (from, to) in [(0.0, before), (after, deep)].into_iter().filter(|(a, b)| b - a > LEAST_FILLER) {
         let filler = LumberSize::new(to - from, size.depth);
-        s.piece((MemberRole::Filler, part.1), Piece { u, across: strip(from, to), foot, head, size: filler, upright: false });
+        s.piece((MemberRole::Filler, part.1), Piece { u, across: strip(from, to), foot, head, size: filler, ..Default::default() });
     }
-    Some(head.0)
+    Some(Made { header: (LumberSize { plies, ..size }, HeaderKind::OnEdge), foot: low, top: high, boards })
 }
 
-/// Boards lying flat on one another over `ends`; the height they reach.
-fn flat_header(s: &mut Studs, part: (MemberRole, Place), at: ((f64, f64), f64, f64), own: &OpeningFraming, kind: HeaderKind) -> Option<f64> {
-    let (u, foot, room) = at;
+/// Boards lying flat on one another; `None` when none fits.
+fn flat_header(s: &mut Studs, part: (MemberRole, Place), at: Over, own: &OpeningFraming, kind: HeaderKind) -> Option<Made> {
     let stud = s.i.stud.clone();
     let (lo, hi) = s.i.across;
     // A size asked for on edge says nothing about a flat board.
     let asked = own.header.clone().filter(|_| kind == HeaderKind::Flat);
     let size = asked.clone().filter(|z| z.depth <= hi - lo + 1e-6).unwrap_or(stud);
-    if kind == HeaderKind::OnEdge && room >= size.width - 1e-6 {
+    if kind == HeaderKind::OnEdge && at.room >= size.width - 1e-6 {
         s.note(opening_of(part.1), format!("its header is a flat {size}: no board on edge fits over it"));
     }
     if let Some(asked) = asked.filter(|a| *a != size) {
         s.note(opening_of(part.1), format!("its header is {size}: {asked} does not fit flat in the wall"));
     }
     let plies = if kind == HeaderKind::Flat { own.header_plies.unwrap_or(1) } else { 1 };
-    let fits = plies.min(((room + 1e-6) / size.width).max(0.0) as u32);
+    let fits = plies.min(((at.room + 1e-6) / size.width).max(0.0) as u32);
+    if fits == 0 {
+        return None;
+    }
     let spare = hi - lo - size.depth;
     let from_outside = match own.header_side.unwrap_or(HeaderSide::Outside) {
         HeaderSide::Outside => 0.0,
@@ -349,16 +443,19 @@ fn flat_header(s: &mut Studs, part: (MemberRole, Place), at: ((f64, f64), f64, f
         HeaderSide::Middle => spare / 2.0,
     };
     let lo = if s.i.outside_right { lo + from_outside } else { hi - from_outside - size.depth };
+    let (lift, boards) = settle(at.room - f64::from(fits) * size.width, s.w, at.level);
     for k in 0..fits {
-        let z = foot + f64::from(k) * size.width;
+        let z = at.foot + lift + f64::from(k) * size.width;
         let (foot, head) = ((z, z), (z + size.width, z + size.width));
-        s.piece(part, Piece { u, across: (lo, lo + size.depth), foot, head, size: size.clone(), upright: false });
+        s.piece(part, Piece { u: at.u, across: (lo, lo + size.depth), foot, head, size: size.clone(), ..Default::default() });
     }
-    (fits > 0).then_some(foot + f64::from(fits) * size.width)
+    let (foot, top) = (at.foot + lift, at.foot + lift + f64::from(fits) * size.width);
+    Some(Made { header: (LumberSize { plies: fits, ..size }, HeaderKind::Flat), foot, top, boards })
 }
 
-/// A board along the top of an opening that follows the roof, where there is room for one under the plates.
-fn raked_header(s: &mut Studs, r: &Rough, line: &[Vec2], ends: (f64, f64)) {
+/// A flat board along the top of an opening that follows the roof, with short studs up to the plates where there is
+/// room for them.
+fn raked_header(s: &mut Studs, r: &Rough, mut line: Vec<Vec2>, ends: (f64, f64)) -> Head {
     let (w, last) = (s.w, line.len() - 1);
     let mut parts = Vec::new();
     for (k, p) in line.windows(2).enumerate().filter(|(_, p)| p[1].x - p[0].x > 1e-6) {
@@ -367,39 +464,51 @@ fn raked_header(s: &mut Studs, r: &Rough, line: &[Vec2], ends: (f64, f64)) {
         let at = |u: f64| p[0].y + slope * (u - p[0].x);
         parts.push((u, (at(u.0), at(u.1)), w * slope.hypot(1.0)));
     }
-    let fits = parts.iter().all(|(u, foot, thick)| s.under(u.0) - foot.0 >= thick - 1e-6 && s.under(u.1) - foot.1 >= thick - 1e-6);
-    if !fits {
-        return s.note(Some(r.o.id), "it follows the roof and has no header: the plates are right over it".into());
+    let left = parts.iter().flat_map(|(u, foot, thick)| [s.under(u.0) - foot.0 - thick, s.under(u.1) - foot.1 - thick]);
+    let rest = left.fold(f64::INFINITY, f64::min);
+    if !(rest >= -1e-6) {
+        s.note(Some(r.o.id), "it follows the roof and has no header: the plates are right over it".into());
+        return Head { foot: s.lowest(ends.0, ends.1), ..Default::default() };
     }
-    for (u, foot, thick) in parts {
+    let size = s.i.stud.clone();
+    if r.own().is_some_and(|f| f.header.is_some() || f.header_plies.is_some() || f.header_kind == Some(HeaderKind::OnEdge)) {
+        s.note(Some(r.o.id), format!("it follows the roof: its header is one flat {size}, whatever is set for it"));
+    }
+    let (lift, _) = settle(rest, w, false);
+    line.iter_mut().for_each(|p| p.y += lift);
+    let (over, across) = (Place::Opening(r.o.id, Around::Over), s.i.across);
+    for (u, foot, thick) in &parts {
+        let foot = (foot.0 + lift, foot.1 + lift);
         let head = (foot.0 + thick, foot.1 + thick);
-        let (size, across) = (s.i.stud.clone(), s.i.across);
-        s.piece((MemberRole::Header, Place::Opening(r.o.id, Around::Over)), Piece { u, across, foot, head, size, upright: false });
+        s.piece((MemberRole::Header, over), Piece { u: *u, across, foot, head, size: size.clone(), ..Default::default() });
     }
-}
-
-fn opening_of(place: Place) -> Option<ArchId> {
-    match place {
-        Place::Opening(id, _) => Some(id),
-        _ => None,
+    for u0 in shorts_over(s, Vec::new(), ends) {
+        let u = (u0, u0 + w);
+        // Not across the bend of the header, where nothing is cut to both slopes.
+        let Some((p, foot, thick)) = parts.iter().find(|(p, ..)| p.0 <= u.0 + 1e-6 && u.1 <= p.1 + 1e-6) else { continue };
+        let top = |v: f64| foot.0 + lift + thick + (foot.1 - foot.0) / (p.1 - p.0) * (v - p.0);
+        let part = Piece { u, across, foot: (top(u.0), top(u.1)), head: s.cut(u), size: size.clone(), upright: true, ..Default::default() };
+        if (part.head.0 - part.foot.0).min(part.head.1 - part.foot.1) >= LEAST_UPRIGHT {
+            s.piece((MemberRole::Cripple, over), part);
+        }
     }
+    Head { foot: r.head + lift, raked: Some(line), top: None, header: Some((size, HeaderKind::Flat)) }
 }
 
 /// Over an opening lower than its group's header at `head`: a board along its top, with short studs up to the header
-/// or to the sill of what is above it.
-fn above(s: &mut Studs, g: &Group, r: &Rough, head: f64) {
+/// or to the sill of what is above it. False where the group's header is right over it.
+fn above(s: &mut Studs, g: &Group, r: &Rough, head: f64) -> bool {
     let w = s.w;
     let ceiling = g.list.iter().filter(|q| q.covers(r) && q.sill >= r.head - 1e-6).map(|q| q.sill).fold(f64::INFINITY, f64::min);
     // The sill of the upper opening takes the last board's thickness.
     let top = if ceiling.is_finite() { ceiling - w } else { head };
     let place = Place::Opening(r.o.id, Around::Over);
     if top - r.head < w - 1e-6 {
-        return;
+        return false;
     }
     s.flat((MemberRole::Header, place), r.u, r.head);
-    if top - r.head - w > LEAST {
-        shorts(s, place, r.u, (r.head + w, top));
-    }
+    shorts(s, place, r.u, (r.head + w, top));
+    true
 }
 
 /// Under an opening: its sill, with short studs down to the foot plate, beside what is below it.
@@ -412,6 +521,13 @@ fn below(s: &mut Studs, g: &Group, r: &Rough) {
         return;
     }
     s.flat((MemberRole::Sill, place), r.u, r.sill - w);
+    let strip = r.sill - w - low;
+    if lower.is_empty() && (LEAST_STRIP..LEAST_UPRIGHT).contains(&strip) {
+        // Too low for short studs: a strip of its height.
+        let (across, size) = (s.i.across, LumberSize::new(strip, s.i.stud.depth));
+        let (foot, head) = ((low, low), (r.sill - w, r.sill - w));
+        return s.piece((MemberRole::Filler, place), Piece { u: r.u, across, foot, head, size, ..Default::default() });
+    }
     let mut at = r.u.0;
     for q in &lower {
         shorts(s, place, (at, q.u.0), (s.base + w, r.sill - w));
@@ -423,7 +539,7 @@ fn below(s: &mut Studs, g: &Group, r: &Rough) {
 /// Short studs from `z.0` to `z.1` at both ends of `u` and on the wall's layout between them.
 fn shorts(s: &mut Studs, place: Place, u: (f64, f64), z: (f64, f64)) {
     let w = s.w;
-    if u.1 - u.0 < w - 1e-6 || z.1 - z.0 <= LEAST {
+    if u.1 - u.0 < w - 1e-6 || z.1 - z.0 < LEAST_UPRIGHT {
         return;
     }
     let mut at = vec![u.0];

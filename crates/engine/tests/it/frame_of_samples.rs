@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use cadcraft_arch::frame::{HouseFrame, Member, MemberRole, unframed};
+use cadcraft_arch::frame::{HouseFrame, Member, MemberRole};
 use cadcraft_doc::ArchModel;
 use cadcraft_doc::arch::{FrameSettings, LumberStandard, OpeningTop};
 use cadcraft_engine::Session;
@@ -71,8 +71,9 @@ fn problems(name: &str, m: &ArchModel) -> Vec<String> {
     let mut all: Vec<(Member, Vec2, Vec2)> = Vec::new();
     for w in &m.walls {
         let list = frame.wall(w.id).map(|f| f.to_vec()).unwrap_or_default();
-        if list.is_empty() == unframed(m, w).is_none() && w.start.dist(w.end) > 0.4 {
-            out.push(format!("{name}: w{} has {} pieces, reason {:?}", w.id.0, list.len(), unframed(m, w)));
+        let why = frame.unframed(m, w);
+        if list.is_empty() == why.is_none() || why == Some("covered") {
+            out.push(format!("{name}: w{} has {} pieces, reason {why:?}", w.id.0, list.len()));
         }
         let dir = (w.end - w.start).normalized();
         for x in &list {
