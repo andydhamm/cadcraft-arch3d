@@ -12,8 +12,16 @@ own changes are merged in regularly (see [How this fork relates to CADCraft](#ho
 ![The showcase house at dusk, a photoreal still rendered by arch3d](docs/arch3d/showcase/renders/photoreal-dusk.png)
 
 *The showcase house: a split-entry bi-level on a sloping, landscaped lot, about 390 m² above grade
-plus its basement. arch3d rendered this image itself. More in the
-[gallery](docs/arch3d/showcase/renders) and the [14-sheet drawing set (PDF)](docs/arch3d/showcase/renders/drawing-set.pdf).*
+plus its basement, with the lamps lit just after sunset. arch3d rendered this image itself. More in the
+[gallery](docs/arch3d/showcase/README.md#render-gallery): rooms, plans, elevations, the house in four drawing styles
+([line drawing](docs/arch3d/showcase/renders/style-line-drawing.png), [vector](docs/arch3d/showcase/renders/style-vector.png),
+[watercolor](docs/arch3d/showcase/renders/style-watercolor.png), [duotone](docs/arch3d/showcase/renders/style-duotone.png))
+and the [14-sheet drawing set (PDF)](docs/arch3d/showcase/renders/drawing-set.pdf).*
+
+![A floor plan drawn in CADCraft beside the furnished rooms arch3d made of it](docs/readme/apartment-plan-to-3d.png)
+
+*An ordinary floor plan and the rooms made of it: `archdetect` finds the walls, doors and windows in the lines, and
+[a short script](docs/readme/apartment-3d.json) places the furniture.*
 
 ## What it does
 
