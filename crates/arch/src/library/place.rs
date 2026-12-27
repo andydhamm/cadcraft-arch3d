@@ -15,6 +15,9 @@ const COUNTER_HEIGHT: f64 = 0.914;
 /// How far from a wall face a wall item may be clicked.
 const WALL_REACH: f64 = 0.3;
 const EPS: f64 = 1e-9;
+/// How thick a flat model (a rug, a picture) is taken to be, so that it lies on the floor or the
+/// wall and not in it.
+const FLAT: f64 = 0.002;
 
 /// What the user asked to place, and where they clicked.
 #[derive(Clone, Debug, PartialEq)]
@@ -132,6 +135,18 @@ fn furnishing_contains(f: &Furnishing, p: [f64; 2]) -> bool {
     u.abs() <= f.size[0] / 2.0 + EPS && v.abs() <= f.size[1] / 2.0 + EPS
 }
 
+/// The size a model of `size` is placed with: its own, a flat one a little thicker. A model without
+/// a surface is refused by what it lacks.
+pub fn placed_size(size: [f64; 3]) -> Result<[f64; 3], String> {
+    let none = |v: f64| (0.0..EPS).contains(&v);
+    let lacks: Vec<&str> = ["width", "depth", "height"].into_iter().zip(size).filter(|(_, v)| none(*v)).map(|(name, _)| name).collect();
+    match lacks.as_slice() {
+        [] => Ok(size),
+        [_] => Ok(size.map(|v| if none(v) { FLAT } else { v })),
+        _ => Err(format!("the model has no {}, so there is nothing to see", lacks.join(" and no "))),
+    }
+}
+
 fn valid(r: &PlaceRequest) -> Result<(), String> {
     let sized = r.size.iter().all(|s| s.is_finite() && *s > 0.0 && *s <= MAX_SIZE);
     if !sized {
@@ -239,9 +254,9 @@ pub fn place(model: &ArchModel, r: &PlaceRequest) -> Result<PlaceOutcome, String
         // 5. wall items back onto the nearest wall face.
         Placement::Wall => wall_item(model, r),
         // 6. ceiling items hang from the room's finished ceiling (its own height, less its finish
-        // stack), or from a soffit's underside over the point (phase 16: `ceiling::hang_z`).
+        // stack), or from a soffit's underside over the point (phase 16: `ceiling::item_top`).
         Placement::Ceiling => {
-            let h = crate::ceiling::hang_z(model, r.level, Vec2::new(at[0], at[1])).ok_or("a ceiling item goes in a room")?;
+            let h = crate::ceiling::item_top(model, r.level, Vec2::new(at[0], at[1]), r.size[2]).ok_or("a ceiling item goes in a room")?;
             let level = model.level(r.level).ok_or_else(|| format!("no level {}", r.level))?;
             let elevation = h - level.elevation - r.size[2];
             if !elevation.is_finite() {
@@ -335,6 +350,17 @@ mod tests {
             PlaceOutcome::Place { at, rotation, elevation, host } => (at, rotation, elevation, host),
             other => panic!("expected Place, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn a_flat_model_gets_a_thickness_and_a_line_is_refused() {
+        assert_eq!(placed_size([1.0, 2.0, 0.5]), Ok([1.0, 2.0, 0.5]));
+        assert_eq!(placed_size([2.0, 1.4, 0.0]), Ok([2.0, 1.4, FLAT]));
+        assert_eq!(placed_size([0.6, 0.0, 0.4]), Ok([0.6, FLAT, 0.4]));
+        assert_eq!(placed_size([2.0, 0.0, 0.0]), Err("the model has no depth and no height, so there is nothing to see".into()));
+        assert!(placed_size([0.0; 3]).is_err());
+        // What is no size at all is for `place` to refuse.
+        assert!(placed_size([-1.0, 1.0, f64::NAN]).is_ok_and(|s| s[0] == -1.0));
     }
 
     #[test]

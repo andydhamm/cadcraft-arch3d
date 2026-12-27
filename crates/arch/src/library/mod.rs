@@ -15,7 +15,7 @@ pub mod settings;
 
 pub use fits::query_for;
 pub use history::FilterHistory;
-pub use place::{PlaceOutcome, PlaceRequest, place};
+pub use place::{PlaceOutcome, PlaceRequest, place, placed_size};
 pub use record::{Category, ItemKind, ItemRecord, folder_for, ifc_class_for, layer_for, redistributable};
 pub use search::{Chip, ChipKind, Query, folders, matches, search};
 pub use settings::{DeviceSettings, HardwareSettings, LightSettings};

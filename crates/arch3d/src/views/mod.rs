@@ -41,11 +41,15 @@ fn plan_bounds(m: &Mesh) -> Option<[f64; 4]> {
     Some(b)
 }
 
-/// The scene without the meshes outside the view's scope, or (sections) farther than its depth beyond `plane`.
+/// The scene without the meshes outside the view's scope, or (sections) farther than its depth beyond `plane`, and
+/// without the covers of recessed lamps.
 fn restrict(scene: &Scene3d, view: &ArchView, plane: Option<&Plane>) -> Scene3d {
     let scope = view.scope.map(|s| [s[0][0].min(s[1][0]), s[0][1].min(s[1][1]), s[0][0].max(s[1][0]), s[0][1].max(s[1][1])]);
     let depth = view.depth.filter(|d| d.is_finite());
     let keep = |m: &Mesh| {
+        if m.material == crate::ceiling::COVER_MATERIAL {
+            return false;
+        }
         if let (Some(s), Some(b)) = (scope, plan_bounds(m)) {
             if b[2] < s[0] || b[0] > s[2] || b[3] < s[1] || b[1] > s[3] {
                 return false;

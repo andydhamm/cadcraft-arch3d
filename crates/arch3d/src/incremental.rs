@@ -310,7 +310,7 @@ fn surface_owner(surface: &Surface) -> ObjectKey {
         Surface::WallSide { wall, .. } => (ObjectKind::Wall, *wall),
         Surface::RoomFloor(r) | Surface::RoomCeiling(r) | Surface::RoomMolding { room: r, .. } => (ObjectKind::Room, *r),
         Surface::MoldingLine(l) => (ObjectKind::MoldingLine, *l),
-        Surface::Casing(o) => (ObjectKind::Opening, *o),
+        Surface::Casing(o) | Surface::Opening { opening: o, .. } => (ObjectKind::Opening, *o),
         Surface::Roof(r) => (ObjectKind::Roof, *r),
         Surface::Cabinet { cabinet, .. } => (ObjectKind::Cabinet, *cabinet),
         Surface::Fixture(f) => (ObjectKind::Fixture, *f),
@@ -922,7 +922,7 @@ impl Sections {
                 let raised = host.map_or(0.0, |w| floor::opening_offset(model, w, o));
                 roof_top.iter_mut().flatten().for_each(|p| p.y -= raised);
                 let span = host.and_then(|w| opening_span(model, w, o));
-                let paints = paint_of(model, &Surface::Casing(o.id).key());
+                let paints = paints_under(model, &Surface::Casing(o.id).object_key());
                 let input = OpeningIn { opening: o.clone(), host: host.cloned(), span, roof_top, paints };
                 (o.id, input)
             })
@@ -951,10 +951,11 @@ impl Sections {
                 let level = level_for(model, room.level);
                 let wells = well_holes_for(model, room);
                 let mut cuts = fixture::ceiling_cutouts(model, room, &level);
+                let housings = cuts.clone();
                 if !room.flat_ceiling {
                     cuts.extend(skylight_cuts(&built_dormers, room));
                 }
-                let ceiling = crate::ceiling::ceiling_input(model, room, &level, cuts);
+                let ceiling = crate::ceiling::CeilingIn { housings, ..crate::ceiling::ceiling_input(model, room, &level, cuts) };
                 let slab = model.foundations.iter().any(|f| f.kind == FoundationKind::Slab && f.level == room.level);
                 let paints = paints_under(model, &Surface::RoomFloor(room.id).object_key());
                 let level_steps = steps.entry(room.level).or_insert_with(|| floor::floor_steps(model, room.level));

@@ -42,7 +42,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("wall", "Wall", run_wall)
             .menu(&["Architecture", "Walls", "Wall"])
             .alias(&["wal"])
-            .params("{points: [[x,y],...], thickness?, height?, exterior?, closed?, level?, topLevel?, type?, toCeiling?, divider?, retaining?, freeboard?, footing?}")
+            .params("{points: [[x,y],...], arc?: {through: [x,y]} | {center: [x,y], side: [x,y], sweep?: degrees}, thickness?, height?, exterior?, closed?, level?, topLevel?, type?, toCeiling?, divider?, retaining?, freeboard?, footing?}")
             .interactive(|_| Ok(Box::new(WallM::default()))),
     ]
 }

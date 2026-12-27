@@ -320,6 +320,7 @@ fn paint_node_name(material: &str, object: cadcraft_doc::ArchId) -> String {
         cadcraft_doc::arch::Surface::RoomMolding { room, kind } => format!("molding-r{}-{}", room.0, kind.key()),
         cadcraft_doc::arch::Surface::MoldingLine(l) => format!("molding-ml{}", l.0),
         cadcraft_doc::arch::Surface::Casing(o) => format!("casing-o{}", o.0),
+        cadcraft_doc::arch::Surface::Opening { opening, part } => format!("{}-o{}", part.name(), opening.0),
         cadcraft_doc::arch::Surface::Terrain => "terrain".to_string(),
         cadcraft_doc::arch::Surface::Path(id) => format!("path-tm{id}"),
     }

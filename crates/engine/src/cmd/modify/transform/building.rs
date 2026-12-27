@@ -176,6 +176,9 @@ pub(super) fn apply(s: &mut Session, plan: &Plan, m: &Mat3, copy: bool) -> Resul
                 settle(model, *id)?;
             }
         }
+        if copy {
+            model.copy_paint(&slid.iter().map(|(was, (_, now))| (*was, *now)).collect());
+        }
         done.made.extend(slid);
         within_limits(model)?;
         dormers_stand(model, plan, (&stood, &done), copy)?;
@@ -510,6 +513,26 @@ mod tests {
         assert_eq!(now.paints.len(), 2 * was.paints.len());
         assert_eq!(now.stairs[1].well_room, Some(now.rooms.iter().filter(|r| r.room_type == RoomType::OpenBelow).nth(1).unwrap().id));
         assert_eq!(now.validate(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_door_copied_by_itself_keeps_its_paint() {
+        let mut s = house();
+        for part in ["leaf", "frame"] {
+            run(&mut s, "paint.material", json!({ "material": "#c04020", "target": format!("opening/o0/{part}"), "scope": "component" }));
+        }
+        let was = arch(&s);
+        run(&mut s, "copy", json!({ "handles": [handle("opening", 0)], "delta": [-2.6, 6.0] }));
+        let now = arch(&s);
+        let id = now.openings.last().unwrap().id;
+        assert_eq!(now.openings.len(), was.openings.len() + 1);
+        for part in ["leaf", "frame"] {
+            assert_eq!(now.paints.get(&format!("opening/o{}/{part}", id.0)), was.paints.get(&format!("opening/o0/{part}")), "{part}");
+        }
+        assert_eq!(now.paints.len(), was.paints.len() + 2);
+        run(&mut s, "undo", json!({}));
+        run(&mut s, "move", json!({ "handles": [handle("opening", 0)], "delta": [-2.6, 6.0] }));
+        assert_eq!(arch(&s).paints, was.paints, "a move adds none");
     }
 
     #[test]

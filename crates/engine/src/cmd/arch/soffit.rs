@@ -200,11 +200,11 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("soffit", "Soffit", |s, p| with_materials("soffit", s, p, run_soffit))
             .menu(&["Architecture", "Roof and Ceilings", "Soffit"])
-            .params("{rect: [[x0,y0],[x1,y1]] | polygon: [[x,y],...] | over: [\"cb3\",...], bottom?: m | depth?: m, material?: key, level?: name | index}")
+            .params("{rect: [[x0,y0],[x1,y1]] | polygon: [[x,y],...] | over: [\"cb3\",...], bottom?: m | depth?: m, material?: key, moldings?: bool (default true: the room's run round it), level?: name | index}")
             .interactive(|_| Ok(Box::new(SoffitM::default()))),
         CommandSpec::new("soffit.edit", "Edit Soffit", |s, p| with_materials("soffit.edit", s, p, run_soffit_edit))
             .menu(&["Architecture", "Roof and Ceilings", "Edit Soffit"])
-            .params("{id: \"sf0\", rect?: [[x0,y0],[x1,y1]] | polygon?: [[x,y],...], bottom?: m | depth?: m, material?: key | null}"),
+            .params("{id: \"sf0\", rect?: [[x0,y0],[x1,y1]] | polygon?: [[x,y],...], bottom?: m | depth?: m, material?: key | null, moldings?: bool}"),
         CommandSpec::new("soffit.delete", "Delete Soffit", run_soffit_delete)
             .menu(&["Architecture", "Roof and Ceilings", "Delete Soffit"])
             .params("{id: \"sf0\"}"),

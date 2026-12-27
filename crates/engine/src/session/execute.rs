@@ -3,7 +3,8 @@ use super::{Arc, Drawing, EngineError, Result, Session, Snapshot, Value, cmd, fi
 impl Session {
     // ---------------- programmatic execution ----------------
 
-    /// Run a command with JSON parameters (no dialogs). Records undo when the drawing changes.
+    /// Run a command with JSON parameters (no dialogs). Records undo when the drawing changes. A
+    /// parameter the command does not know is named in the reply's `warnings`.
     ///
     /// The command itself is guarded below, where its own panic can be told apart. This guard is
     /// for everything around it: the passes after a command (constraints, associativity, groups)
@@ -11,7 +12,7 @@ impl Session {
     pub fn execute(&mut self, id: &str, params: &Value) -> Result<Value> {
         let before = self.state().ok().map(|s| (s.doc.clone(), s.selection.clone(), s.uid));
         match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.execute_guarded(id, params))) {
-            Ok(r) => r,
+            Ok(r) => r.map(|reply| cmd::with_warnings(reply, id, params)),
             Err(p) => {
                 if let Some((doc, sel, uid)) = before
                     && let Some(st) = self.docs.iter_mut().find(|d| d.uid == uid)
