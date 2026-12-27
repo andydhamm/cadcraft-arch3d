@@ -254,9 +254,9 @@ pub fn place(model: &ArchModel, r: &PlaceRequest) -> Result<PlaceOutcome, String
         // 5. wall items back onto the nearest wall face.
         Placement::Wall => wall_item(model, r),
         // 6. ceiling items hang from the room's finished ceiling (its own height, less its finish
-        // stack), or from a soffit's underside over the point (phase 16: `ceiling::hang_z`).
+        // stack), or from a soffit's underside over the point (phase 16: `ceiling::item_top`).
         Placement::Ceiling => {
-            let h = crate::ceiling::hang_z(model, r.level, Vec2::new(at[0], at[1])).ok_or("a ceiling item goes in a room")?;
+            let h = crate::ceiling::item_top(model, r.level, Vec2::new(at[0], at[1]), r.size[2]).ok_or("a ceiling item goes in a room")?;
             let level = model.level(r.level).ok_or_else(|| format!("no level {}", r.level))?;
             let elevation = h - level.elevation - r.size[2];
             if !elevation.is_finite() {

@@ -14,7 +14,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use cadcraft_doc::arch::{Furnishing, MAX_SYMBOL_TRIANGLES, SymbolMesh, SymbolPart};
+use cadcraft_doc::arch::{Furnishing, MAX_SYMBOL_TRIANGLES, Placement, SymbolMesh, SymbolPart};
 use cadcraft_doc::{ArchId, ArchModel};
 use cadcraft_geom::{Vec2, Vec3};
 
@@ -114,8 +114,9 @@ impl Frame {
         };
         let (sin, cos) = f.rotation.to_radians().sin_cos();
         // A model without a height is the top of what lies there: at the bottom it would be in the floor.
+        // On a ceiling it is the bottom.
         let flat = extents[2].abs() < 1e-9 && extents[0].min(extents[1]) > 1e-9;
-        let top = if flat { f.size[2] } else { 0.0 };
+        let top = if flat && f.placement != Placement::Ceiling { f.size[2] } else { 0.0 };
         Frame { scale: [k(0), k(1), k(2)], mirrored: f.mirrored, sin, cos, at: f.at, elevation: f.elevation + top, floor }
     }
 

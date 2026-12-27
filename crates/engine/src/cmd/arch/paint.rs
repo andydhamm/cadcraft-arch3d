@@ -337,8 +337,7 @@ fn plan_replace(s: &mut Session, id: &str, target: &Surface, chosen: &[Surface])
         ItemKind::Symbol => {
             let what = if rec.symbol_type.is_empty() { "a furnishing".to_string() } else { format!("a {}", rec.symbol_type) };
             fits(is_furnishing, &what)?;
-            let mesh = s.library.symbol(id).map_err(|e| bad(CMD, e))?;
-            let size = rec.size.unwrap_or_else(|| mesh.extents());
+            let (mesh, size) = s.library.symbol_and_size(&rec).map_err(|e| bad(CMD, e))?;
             let size = cadcraft_arch::library::placed_size(size).map_err(|e| bad(CMD, format!("`{}`: {e}", clip(id))))?;
             if !size.iter().all(|v| v.is_finite() && *v > 0.0) {
                 return Err(bad(CMD, format!("`{}` has no usable size", clip(id))));

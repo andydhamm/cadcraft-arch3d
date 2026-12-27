@@ -126,12 +126,71 @@ pub struct SavedFilter {
     pub query: Query,
 }
 
-/// A remembered local catalog.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+/// A remembered local catalog: its folder and what it was added with.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct LocalCatalog {
     pub path: String,
     pub licence: String,
     pub category: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub symbol_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub placement: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub dedupe: bool,
+    /// Its items may not be passed on, whatever the licence is called.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub no_redistribution: bool,
+}
+
+/// Read and added only natively.
+#[cfg(not(target_arch = "wasm32"))]
+impl LocalCatalog {
+    fn new(path: &str, licence: &str, o: &catalog::LocalOptions) -> LocalCatalog {
+        LocalCatalog {
+            path: path.to_string(),
+            licence: licence.to_string(),
+            category: o.category.name().to_string(),
+            folder: o.folder.clone(),
+            symbol_type: o.symbol_type.clone(),
+            placement: o.placement.clone(),
+            dedupe: o.dedupe,
+            no_redistribution: !o.redistributable,
+        }
+    }
+
+    fn options(&self) -> catalog::LocalOptions {
+        catalog::LocalOptions {
+            category: Category::parse(&self.category).unwrap_or(Category::Furniture),
+            folder: self.folder.clone(),
+            symbol_type: self.symbol_type.clone(),
+            placement: self.placement.clone(),
+            dedupe: self.dedupe,
+            redistributable: !self.no_redistribution,
+        }
+    }
+
+    /// An entry of state.json; `None` without a folder, a licence or a category that items can have.
+    /// Any other option that cannot be read counts as not given, but for the one that forbids passing
+    /// the items on: that is taken for a yes.
+    fn from_json(v: &Value) -> Option<LocalCatalog> {
+        let text = |k: &str| v.get(k).and_then(Value::as_str).filter(|s| !s.trim().is_empty()).map(str::to_string);
+        let category = v.get("category").and_then(Value::as_str).unwrap_or(Category::Furniture.name());
+        Category::parse(category).filter(|c| *c != Category::User)?;
+        Some(LocalCatalog {
+            path: v.get("path").and_then(Value::as_str).filter(|p| !p.is_empty())?.to_string(),
+            licence: text("licence")?,
+            category: category.to_string(),
+            folder: text("folder"),
+            symbol_type: text("symbolType"),
+            placement: text("placement").filter(|p| cadcraft_doc::arch::Placement::parse(p).is_some()),
+            dedupe: v.get("dedupe").and_then(Value::as_bool).unwrap_or_default(),
+            no_redistribution: v.get("noRedistribution").is_some_and(|f| !matches!(f, Value::Null | Value::Bool(false))),
+        })
+    }
 }
 
 /// state.json: tags by item id, saved filters by name, local catalogs in the order added.
@@ -231,16 +290,9 @@ impl State {
             st.filters.sort_by(|a, b| a.name.cmp(&b.name));
         }
         if let Some(local) = v.get("local").and_then(Value::as_array) {
-            for l in local {
-                let path = l.get("path").and_then(Value::as_str).filter(|p| !p.is_empty());
-                let licence = l.get("licence").and_then(Value::as_str).filter(|p| !p.trim().is_empty());
-                let category = l.get("category").and_then(Value::as_str).unwrap_or(Category::Furniture.name());
-                let ok = Category::parse(category).is_some_and(|c| c != Category::User);
-                if let (Some(path), Some(licence), true) = (path, licence, ok)
-                    && st.local.len() < MAX_LOCAL_CATALOGS
-                    && !st.local.iter().any(|x| x.path == path)
-                {
-                    st.local.push(LocalCatalog { path: path.to_string(), licence: licence.to_string(), category: category.to_string() });
+            for l in local.iter().filter_map(LocalCatalog::from_json) {
+                if st.local.len() < MAX_LOCAL_CATALOGS && !st.local.iter().any(|x| x.path == l.path) {
+                    st.local.push(l);
                 }
             }
         }
@@ -514,8 +566,8 @@ impl Library {
                     .local
                     .iter()
                     .map(|l| {
-                        let category = Category::parse(&l.category).unwrap_or(Category::Furniture);
-                        let items = catalog::local_items(io, std::path::Path::new(&l.path), &l.licence, category, &mut files).map(|(items, _)| items);
+                        let read = catalog::local_items_with_options(io, std::path::Path::new(&l.path), &l.licence, l.options(), &mut files);
+                        let items = read.map(|(items, _)| items);
                         let items = items.unwrap_or_else(|e| {
                             log::warn!("library: local catalog {}: {e}", l.path);
                             Vec::new()
@@ -741,10 +793,30 @@ impl Library {
         if mesh.triangles() > MAX_SYMBOL_TRIANGLES {
             return Err(format!("`{id}` has more than {MAX_SYMBOL_TRIANGLES} triangles"));
         }
+        self.resize_local(id, mesh.extents());
         if let Some(from) = from {
             self.symbols.insert(id.to_string(), Kept { from, value: mesh.clone() });
         }
         Ok(mesh)
+    }
+
+    /// Give the local item `id` the size its model has now: the file may have changed since the
+    /// folder was read.
+    fn resize_local(&mut self, id: &str, size: [f64; 3]) {
+        let of_folders = self.locals.iter_mut().flat_map(|(_, items)| items);
+        for r in self.items.iter_mut().chain(of_folders).filter(|r| r.catalog == "local" && r.id == id) {
+            r.size = Some(size).filter(|s| s.iter().all(|v| v.is_finite() && *v >= 0.0));
+        }
+    }
+
+    /// The symbol mesh of the item of `rec` and the size it is placed with: the record's, or the
+    /// item's own when the record has it from there and the item's file has changed since.
+    pub fn symbol_and_size(&mut self, rec: &ItemRecord) -> Result<(SymbolMesh, [f64; 3]), String> {
+        let before = self.item(&rec.id).and_then(|r| r.size);
+        let mesh = self.symbol(&rec.id)?;
+        let size = if rec.size == before { self.item(&rec.id).and_then(|r| r.size) } else { rec.size };
+        let size = size.unwrap_or_else(|| mesh.extents());
+        Ok((mesh, size))
     }
 
     /// The generated mesh of a hardware item: a `hardware:` id, or a user copy whose `of` (or
@@ -932,9 +1004,9 @@ impl Library {
         }
         let root = std::fs::canonicalize(path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
         let key = root.to_str().ok_or("the folder's path is not UTF-8")?.to_string();
-        let category = opts.category;
+        let entry = LocalCatalog::new(&key, licence, &opts);
         let mut files = self.files.take().unwrap_or_default();
-        let read = catalog::local_items_with_options(io, &root, licence, opts.clone(), &mut files);
+        let read = catalog::local_items_with_options(io, &root, licence, opts, &mut files);
         if let Some(dir) = &self.user_dir {
             files.save(dir);
         }
@@ -952,7 +1024,6 @@ impl Library {
         }
         let items = Self::unique_local_ids(found, &mut used);
         let mut st = self.state.clone();
-        let entry = LocalCatalog { path: key.clone(), licence: licence.to_string(), category: category.name().to_string() };
         if let Some(l) = st.local.iter_mut().find(|l| l.path == key) {
             *l = entry;
         } else if st.local.len() >= MAX_LOCAL_CATALOGS {
@@ -1161,7 +1232,7 @@ mod tests {
         assert_eq!(st.tags.get("a"), Some(&vec!["Favorites".to_string(), "ok".to_string()]));
         assert_eq!(st.tags.len(), 1);
         assert_eq!(st.filters.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["good"]);
-        assert_eq!(st.local, [LocalCatalog { path: "/z".into(), licence: "CC0-1.0".into(), category: "Furniture".into() }]);
+        assert_eq!(st.local, [LocalCatalog { path: "/z".into(), licence: "CC0-1.0".into(), category: "Furniture".into(), ..Default::default() }]);
     }
 
     #[test]

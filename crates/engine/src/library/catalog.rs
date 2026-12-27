@@ -865,7 +865,11 @@ mod native {
 
     /// The bytes of a catalog file, at most [`MAX_ITEM_FILE_BYTES`].
     pub fn read_item_file(path: &Path) -> Result<Vec<u8>, String> {
-        read_capped(path, MAX_ITEM_FILE_BYTES).map_err(|e| format!("cannot read {}: {e}", path.display()))
+        read_capped(path, MAX_ITEM_FILE_BYTES).map_err(|e| cannot_read(path, &e))
+    }
+
+    fn cannot_read(path: &Path, e: &std::io::Error) -> String {
+        format!("cannot read {}: {e}", path.display())
     }
 
     /// Install the catalog in folder `from` into `<user dir>/installed/<name>/`, replacing an
@@ -1006,15 +1010,20 @@ mod native {
         std::fs::write(dir.join("catalog.json"), text).map_err(|e| format!("cannot write catalog.json: {e}"))
     }
 
-    /// Read the model or the sky `path`.
-    fn read_facts(io: &LibraryIo, path: &Path) -> FileFacts {
-        let bytes = match read_item_file(path) {
+    /// Read the model or the sky `path`: what is in it, or what is wrong with it. An error is one of
+    /// the disk and not of the file.
+    fn read_facts(io: &LibraryIo, path: &Path) -> Result<FileFacts, String> {
+        let bytes = match read_capped(path, MAX_ITEM_FILE_BYTES) {
             Ok(b) => b,
-            Err(e) => return FileFacts { extents: Err(e), content: (0, 0) },
+            // Larger than the limit.
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                return Ok(FileFacts { extents: Err(cannot_read(path, &e)), content: (0, 0) });
+            }
+            Err(e) => return Err(cannot_read(path, &e)),
         };
         let sky = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("hdr"));
         let extents = if sky { cadcraft_arch::hdr::read_hdr(&bytes).map(|_| None) } else { (io.read_glb)(&bytes).map(|m| m.extents()).map(Some) };
-        FileFacts { extents, content: content_key(&bytes) }
+        Ok(FileFacts { extents, content: content_key(&bytes) })
     }
 
     /// The .glb and .hdr files under `root` as items of catalog `local` (see `library.local`): a
@@ -1057,19 +1066,19 @@ mod native {
         for ((rel, path), facts) in files.into_iter().zip(paths).zip(facts) {
             let parts: Vec<&str> = rel.split('/').collect();
             let sky = extension(&rel) == "hdr";
-            let extents = match facts.extents {
-                Ok(extents) => extents,
+            let (extents, content) = match facts.and_then(|f| Ok((f.extents?, f.content))) {
+                Ok(known) => known,
                 Err(e) => {
                     skipped.push(Skipped::new(rel.clone(), e));
                     continue;
                 }
             };
             if opts.dedupe {
-                if let Some(first) = seen.get(&facts.content) {
+                if let Some(first) = seen.get(&content) {
                     skipped.push(Skipped::new(rel.clone(), format!("duplicate of {first}")));
                     continue;
                 }
-                seen.insert(facts.content, rel.clone());
+                seen.insert(content, rel.clone());
             }
             let file_name = parts.last().copied().unwrap_or_default();
             let stem = file_name.get(..file_name.len().saturating_sub(4)).unwrap_or(file_name).to_string();
@@ -1112,19 +1121,6 @@ mod native {
             items.push(r);
         }
         Ok((items, skipped))
-    }
-
-    /// The .glb and .hdr files under `root` as items of catalog `local` (see `library.local`): a
-    /// sorted walk that never follows a symlink and refuses a folder of more than [`MAX_LOCAL_FILES`]
-    /// files. The files that cannot be read are skipped with the reason. A .hdr file is a backdrop.
-    pub fn local_items(
-        io: &LibraryIo,
-        root: &Path,
-        licence: &str,
-        category: Category,
-        known: &mut FileIndex,
-    ) -> Result<(Vec<ItemRecord>, Vec<Skipped>), String> {
-        local_items_with_options(io, root, licence, LocalOptions { category, ..Default::default() }, known)
     }
 
     fn walk(dir: &Path, rel: &mut Vec<String>, visited: &mut usize, files: &mut Vec<String>, skipped: &mut Vec<Skipped>) -> Result<(), String> {
