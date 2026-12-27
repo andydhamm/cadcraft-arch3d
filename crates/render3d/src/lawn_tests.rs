@@ -428,6 +428,25 @@ fn a_bed_of_nearly_the_same_colour_has_its_line() {
     assert!(n > 215, "{n} of 240 columns show the edge of the bed");
 }
 
+/// A path some centimetres from the grass has an unbroken edge in a line drawing, though the earth between is
+/// as green as the lawn.
+#[test]
+fn a_path_beside_the_grass_keeps_its_edge() {
+    let Some(mut off) = renderer() else { return };
+    for gap in [0.0, 0.03, 0.06, 0.1] {
+        let mut scene = garden(of_material(tiles(TURF, "turf", [-4.8, -4.8], 16, 4), "green"));
+        scene.meshes.push(slab("path", 8, [-9.0, -2.4 + gap, 0.0], [9.0, -1.2, 0.03]));
+        scene.meshes[0].material = "green".into();
+        scene.materials.insert("green".into(), coloured([0.12, 0.2, 0.05]));
+        scene.materials.insert("path".into(), coloured([0.3, 0.2, 0.12]));
+        let px = from_above(&mut off, &scene, 1 + (gap * 100.0) as u64, Style::LineDrawing);
+        let (_, y) = above(0.0, -2.4 + gap);
+        let n = (40..280u32).filter(|x| (y - 6..y + 7).any(|y| tone(rgb(&px, (*x, y))) < 190.0)).count();
+        eprintln!("a gap of {gap}: {n} of 240 columns show the edge");
+        assert!(n > 215, "a gap of {gap}: {n} of 240 columns show the edge of the path");
+    }
+}
+
 /// What a pane tints is tinted: a lawn seen through glass is no brighter than the ground beside it.
 #[test]
 fn a_lawn_behind_glass_has_the_tint_of_the_pane() {

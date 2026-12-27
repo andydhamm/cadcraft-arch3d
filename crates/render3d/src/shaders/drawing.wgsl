@@ -586,7 +586,8 @@ fn edge_at(at: vec2<i32>) -> vec4<f32> {
     let f = clamp(at, vec2<i32>(1), max(size - vec2<i32>(2), vec2<i32>(1)));
     let c = spot(f);
     var near = array<Spot, 4>(spot(f - vec2<i32>(1, 0)), spot(f + vec2<i32>(1, 0)), spot(f - vec2<i32>(0, 1)), spot(f + vec2<i32>(0, 1)));
-    let grown = mown_at(vec2<f32>(f) / u.grid.x).x > 0.1;
+    // Where a strip of earth lies between the grass and a stone, the stone keeps its own line.
+    let grown = mown_at(vec2<f32>(f) / u.grid.x).x > 0.35;
     if (grown || c.lawn || near[0].lawn || near[1].lawn || near[2].lawn || near[3].lawn) {
         // Nothing ends there: what lies on the other side goes on.
         var goes_on = vec4<bool>(false);
