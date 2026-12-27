@@ -78,8 +78,11 @@ if len(pieces(f2, 'w0/trimmer@o0')) != 4 or [m['size'] for m in pieces(f2, 'w0/h
     fail(f"two trimmers a side and two 2x12 over the garage door: {pieces(f2, 'w0/trimmer@o0')}")
 if len(pieces(f2, 'w3/', 'blocking')) < 3 or f2['members']['corner'] != f['members']['corner'] - 2:
     fail(f"a ladder behind the inside wall, and both its corners with a stud less: {f2['members']}")
-if pieces(f2, 'w1/') != pieces(f, 'w1/'):
-    fail("a wall that neither is named nor meets one that is stays as it was")
+# w4 ends on w1: with a single top plate it has none to lap over w1, whose upper one is whole again.
+if [m for m in pieces(f2, 'w1/') if m['role'] != 'plate'] != [m for m in pieces(f, 'w1/') if m['role'] != 'plate']:
+    fail("a wall that is not named keeps its studs")
+if (len(pieces(f, 'w1/', 'plate')), len(pieces(f2, 'w1/', 'plate'))) != (4, 3):
+    fail(f"the upper plate of w1 is open where that of w4 laps over it, and only there: {pieces(f, 'w1/', 'plate')} {pieces(f2, 'w1/', 'plate')}")
 back, rr = framing_of(HOUSE + [ON, cmd('wall.framing', {"ids": "all", **own, "studSize": None}), cmd('wall.framing', {"ids": "all", **{k: None for k in own}}),
                               LIST], "null takes it back")
 if back['memberList'] != f['memberList'] or back['wallFraming']:
