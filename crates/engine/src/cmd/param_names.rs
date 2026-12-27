@@ -63,7 +63,6 @@ const MORE: &[(&str, &[&str])] = &[
             "links",
             "modelView",
             "offLayers",
-            "output",
             "pages",
             "plotStyleTable",
             "portraitMedia",
