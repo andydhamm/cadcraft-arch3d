@@ -41,6 +41,9 @@ const MAT_GLOW: u32 = 256u;
 // A lamp's own model, shut around its light: near the light its faces let that pass (glow.rs).
 const MAT_LAMP: u32 = 512u;
 
+// MAT_TRANS of a model or a transparent material, which needs no PHOTO_MATERIALS.
+const MAT_FROSTED: u32 = 1024u;
+
 // Set for a scene with glowing surfaces or shut lamps (shaders.rs `Extras`): any other does without the steps.
 override HAS_LAMPS: bool = false;
 
@@ -128,7 +131,8 @@ struct Frame {
     photo: vec4<u32>,
     // [p22] Panini compression, shift, aperture radius (m), focus distance (m).
     lens: vec4<f32>,
-    // [p22] tan half horizontal fov, tan half vertical fov, 0, 0.
+    // [p22] tan half horizontal fov, tan half vertical fov, how far below the level line the sky goes on
+    // (the sine of the angle, lights.wgsl `over_horizon`), 0.
     lens2: vec4<f32>,
     // [p22] The camera's right, up and forward unit vectors (w unused).
     cam_right: vec4<f32>,

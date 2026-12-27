@@ -57,6 +57,8 @@ pub const MAT_CUTOUT: u32 = 128;
 pub const MAT_GLOW: u32 = 256;
 /// A lamp's own model, shut around its light: near the light its faces let that pass ([`super::glow`]).
 pub const MAT_LAMP: u32 = 512;
+/// [`MAT_TRANS`] of a model or a transparent material, which needs no [`PHOTO_MATERIALS`].
+pub const MAT_FROSTED: u32 = 1024;
 
 /// `GpuFrame::photo[0]` flags [p22]: which photographic features the kernel runs.
 pub const PHOTO_PANINI: u32 = 1;
@@ -237,7 +239,8 @@ pub struct GpuFrame {
     pub photo: [u32; 4],
     /// [p22] Panini compression, shift, aperture radius (m), focus distance (m).
     pub lens: [f32; 4],
-    /// [p22] Tan half horizontal fov, tan half vertical fov, 0, 0.
+    /// [p22] Tan half horizontal fov, tan half vertical fov, how far below the level line the sky goes on
+    /// (the sine of the angle), 0.
     pub lens2: [f32; 4],
     /// [p22] The camera's right, up and forward unit vectors (w unused).
     pub cam_right: [f32; 4],
@@ -373,7 +376,7 @@ fn see_through(m: &mut GpuMaterial, ext: &cadcraft_arch3d::MaterialExt) {
     }
     m.ior = ext.ior;
     m.thickness = ext.thickness;
-    m.flags |= if m.roughness <= CLEAR_ROUGHNESS { MAT_GLASS } else { MAT_TRANS };
+    m.flags |= if m.roughness <= CLEAR_ROUGHNESS { MAT_GLASS } else { MAT_TRANS | MAT_FROSTED };
     if ext.thin {
         m.flags |= MAT_THIN;
     }
@@ -462,7 +465,7 @@ pub fn apply_lambert(scene: &mut GpuScene, albedo: f32) {
         m.roughness = 1.0;
         m.ior = 1.0;
         m.transmission = 0.0;
-        m.flags &= !(MAT_THIN | MAT_EXT | MAT_TRANS | MAT_GLOW);
+        m.flags &= !(MAT_THIN | MAT_EXT | MAT_TRANS | MAT_FROSTED | MAT_GLOW);
         m.coat = 0.0;
         m.coat_roughness = 0.0;
         m.aniso = 0.0;

@@ -431,6 +431,7 @@ mod tests {
             roughness: 0.3,
             metalness: 0.1,
             transparency: 0.0,
+            glow: 0.0,
             pattern: Some(TilePattern {
                 shape: TileShape::Square,
                 layout: TileLayout::Brick,

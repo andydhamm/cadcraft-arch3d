@@ -394,13 +394,27 @@ fn env_direct(m: Material, p: vec3<f32>, n: vec3<f32>, wo: vec3<f32>, r: ptr<fun
     return f * s.li * v * (w / s.pdf);
 }
 
+// The land around a site ends some kilometres off, a little below the level line: between the two the sky
+// is what it is `least` (radians) above that line (frame.lens2.z: how far down, 0 without such land).
+fn over_horizon(d: vec3<f32>, least: f32) -> vec3<f32> {
+    if (d.z >= least || d.z < -frame.lens2.z || !(frame.lens2.z > 0.0)) {
+        return d;
+    }
+    return normalize(vec3<f32>(d.xy, max(least, 1.0e-6)));
+}
+
 // The radiance an escaping ray sees. With an environment: a camera ray (depth 0) sees it only when
 // it is visible (else 0: the pixel stays a miss for the backdrop); a ray whose light a direct
 // estimate already counted (AREA_SKIP) adds nothing; after a specular bounce it is full; after a
 // diffuse/glossy bounce MIS-weighted against env_direct. Without one, the gradient sky.
-fn env_escape(d: vec3<f32>, depth: u32, mode: u32, prev_pdf: f32) -> vec3<f32> {
+fn env_escape(d_in: vec3<f32>, depth: u32, mode: u32, prev_pdf: f32) -> vec3<f32> {
     if (!env_present()) {
-        return sky_radiance(d);
+        return sky_radiance(over_horizon(d_in, 0.0));
+    }
+    var d = d_in;
+    if (depth == 0u || mode == AREA_SEEN) {
+        // The middle of the lowest row over the horizon: the one below may be black.
+        d = over_horizon(d, 0.5 * PT_PI / f32(textureDimensions(sky_picture).y));
     }
     if (depth == 0u) {
         if ((frame.env.w & 2u) != 0u) {

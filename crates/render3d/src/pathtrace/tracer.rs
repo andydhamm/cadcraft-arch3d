@@ -362,6 +362,7 @@ impl PathTracer {
             && frame.flags & super::scene_gpu::FRAME_ENV != 0
             && frame.env[3] & 2 != 0;
         super::lens::fill_frame(&mut frame, lighting, camera, size);
+        frame.lens2[2] = land_ends_at(scene, frame.eye[2]);
         super::edge_table::fill(&mut gpu_scene, &mut frame, opts);
         frame.photo[0] |= material_flags;
         gpu_scene.fits(scene, &d.limits())?;
@@ -1110,6 +1111,16 @@ fn frame_windows(frame: &mut GpuFrame, gpu: &mut GpuScene, scene: &Scene3d, stop
     frame.photo_f[3] = 1.0 - (-stops).exp2() as f32;
     frame.photo[3] = super::scene_gpu::push_exits(gpu, &scene.exits);
     None
+}
+
+/// How far below the level line the land around the site ends for an eye at height `z`: the sine of the
+/// angle and a little more, 0 without such land or where the eye is below it.
+fn land_ends_at(scene: &Scene3d, z: f32) -> f32 {
+    let Some(land) = &scene.horizon else { return 0.0 };
+    let top = land.positions.iter().map(|p| p[2]).fold(f32::NEG_INFINITY, f32::max);
+    let reach = land.positions.iter().map(|p| p[0].abs().min(p[1].abs())).fold(0.0, f32::max);
+    let low = 1.2 * (z - top) / reach;
+    if low.is_finite() && low > 0.0 { low.min(0.1) } else { 0.0 }
 }
 
 /// Moon: set the directional moon light fields when the moon is the active directional light.
@@ -3116,6 +3127,42 @@ mod tests {
         let mut aux = vec![];
         frame_lighting(&mut f, &mut aux, &lighting, Some(&cam), &PathOptions::default());
         assert_eq!(f.view, [0.0; 4], "NaN near clip: view must stay zero");
+    }
+
+    /// Between the end of the land, kilometres off, and the level line there is sky, no black line.
+    #[test]
+    fn no_black_line_where_the_land_ends() {
+        let Some(gpu) = compute() else { return };
+        let mut land = Mesh::new("terrain", ArchId(0));
+        land.positions = vec![[-9500.0, -9500.0, 0.0], [9500.0, -9500.0, 0.0], [9500.0, 9500.0, 0.0], [-9500.0, 9500.0, 0.0]];
+        land.indices = vec![0, 1, 2, 0, 2, 3];
+        let scene = Scene3d { horizon: Some(land), ..Default::default() };
+        // From 30 m up the land ends 0.18 degrees below the level line: nine pixels of these.
+        let camera = Camera::Full(cadcraft_arch3d::camera::FullCamera {
+            eye: Vec3::new(0.0, 0.0, 30.0),
+            target: Vec3::new(0.0, 100.0, 30.0),
+            fov_deg: 1.0,
+            ..Default::default()
+        });
+        let opts =
+            PathOptions { spp: 4, bounces: 0, denoise: false, keep_linear: Some(super::super::LinearStage::Radiance), ..PathOptions::default() };
+        let map = |below: f32| {
+            let mut e = crate::environment::Environment::uniform([3000.0; 3], 64, 32);
+            e.rgb.iter_mut().skip(64 * 16).for_each(|c| *c = [below; 3]);
+            e.visible = true;
+            e.key = e.compute_key();
+            e
+        };
+        for environment in [None, Some(std::sync::Arc::new(map(0.0)))] {
+            let lighting = Lighting { sun: Some(crate::light::Light::DEFAULT), environment, ..Lighting::default() };
+            let mut t = PathTracer::new(&gpu, &scene, &camera, &lighting, false, (8, 48), &opts, None).unwrap();
+            while matches!(t.step(&gpu), PathStatus::Running { .. }) {}
+            let rows: Vec<f32> =
+                t.stats().linear.unwrap().chunks(8).map(|r| r.iter().map(|p| crate::pathtrace::luminance(*p)).sum::<f32>() / 8.0).collect();
+            let (sky, land) = (rows[0], rows[47]);
+            assert!(sky > 1000.0 && land > 100.0, "{rows:?}");
+            assert!(rows.iter().all(|l| *l > 0.9 * sky.min(land)), "{rows:?}");
+        }
     }
 
     #[test]
