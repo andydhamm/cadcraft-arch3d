@@ -44,6 +44,10 @@ pub(super) const STYLE_KEYS: [&str; 17] = [
     "gutters",
 ];
 
+/// The parameters that dress a roof's edges, which a roof drawn or edited by hand takes too.
+const EDGE_KEYS: [&str; 10] =
+    ["fascia", "soffit", "returns", "rafterTails", "rafterEnd", "gableTrim", "beamSpacing", "memberWidth", "memberDepth", "gutters"];
+
 fn number(cmd: &str, p: &Value, key: &str) -> Result<Option<f64>> {
     match p.get(key) {
         None | Some(Value::Null) => Ok(None),
@@ -133,8 +137,59 @@ pub(super) fn trim_params(cmd: &str, p: &Value, trim: &RoofTrim) -> Result<RoofT
     if let Some(v) = p.get("gutters").filter(|v| !v.is_null()) {
         out.gutters = v.as_bool().ok_or_else(|| bad(cmd, "`gutters` must be true or false"))?;
     }
+    // A fascia asked for with the tails goes over their ends.
+    if let Some(v) = p.get("fascia").filter(|v| !v.is_null()) {
+        out.tail_fascia = v.as_bool().unwrap_or_else(|| v.as_f64().is_some_and(|d| d > 0.0));
+    }
+    out.tail_fascia &= out.tails > 0.0;
     out.check().map_err(|e| bad(cmd, e))?;
     Ok(out)
+}
+
+/// Whether `p` changes what dresses a roof's edges, beside its fascia and its soffit.
+pub(super) fn dresses(p: &Value) -> bool {
+    EDGE_KEYS.iter().skip(2).any(|k| p.get(*k).is_some_and(|v| !v.is_null()))
+}
+
+/// What `p` asks for at the edges of `roof` that was not built, and why.
+fn not_built(p: &Value, model: &ArchModel, roof: &Roof) -> Vec<String> {
+    if !EDGE_KEYS.iter().any(|k| p.get(*k).is_some_and(|v| !v.is_null())) {
+        return Vec::new();
+    }
+    let trim = &roof.trim;
+    let shown = cadcraft_arch3d::roof::trim_shown(model, roof);
+    let given = |keys: &[&str]| keys.iter().any(|k| p.get(*k).is_some_and(|v| !v.is_null()));
+    let mut out = Vec::new();
+    let mut say = |when: bool, what: &str| {
+        if when {
+            out.push(what.to_string());
+        }
+    };
+    let tails = trim.tails > 0.0;
+    say(given(&["rafterTails"]) && tails && !shown.tails, "no rafter tails were built: they need a straight eave with an overhang");
+    let asked = given(&["rafterTails", "fascia", "soffit"]) && shown.tails;
+    say(asked && roof.soffit, "no soffit was built: rafter tails show under open eaves");
+    let bare = roof.fascia && !trim.tail_fascia;
+    say(asked && bare, "no fascia was built over the ends of the rafter tails: ask for one with `\"fascia\": true`");
+    say(given(&["returns"]) && trim.returns > 0.0 && !shown.returns, "no roof returns were built: they need an open gable with an overhang");
+    let timber = given(&["gableTrim"]) && !shown.timber;
+    say(timber && trim.gable == GableTrim::Beams, "no gable timber was built: beams need an open gable with an overhang");
+    say(
+        timber && trim.gable == GableTrim::Truss,
+        "no gable timber was built: a truss needs an overhang and two like slopes that meet over the gable",
+    );
+    say(given(&["gutters"]) && trim.gutters && !shown.gutters, "no gutters were built: they need the open eave of a straight slope");
+    out
+}
+
+/// `reply` with what `p` asks for that roof `id` was not given, as `warnings`.
+pub(super) fn with_not_built(s: &Session, p: &Value, id: ArchId, mut reply: Value) -> Result<Value> {
+    let model = &s.doc()?.arch;
+    let notes = model.roof(id).map(|r| not_built(p, model, r)).unwrap_or_default();
+    if !notes.is_empty() {
+        reply["warnings"] = json!(notes);
+    }
+    Ok(reply)
 }
 
 /// The sentence a failed roof build is refused with.
@@ -170,6 +225,9 @@ pub(super) fn shape_rows(roof: &Roof, out: &mut Map<String, Value>) {
         add("memberWidth", json!(trim.width));
         add("memberDepth", json!(trim.depth));
         add("gutters", json!(trim.gutters));
+        if trim.tail_fascia {
+            add("tailFascia", json!(true));
+        }
     }
     add("through", if shape.through.is_empty() { Value::Null } else { json!(shape.through) });
 }
@@ -221,7 +279,7 @@ fn run_roof_edit(s: &mut Session, p: &Value) -> Result<Value> {
     let model = &s.doc()?.arch;
     let old = model.roof(id).ok_or_else(|| bad(cmd, format!("roof `{}` not found", roof_label(id))))?;
     if old.manual || old.hand_edited {
-        return Err(bad(cmd, "this roof was drawn or edited by hand: change its planes with Roof Plane"));
+        return edit_by_hand(s, p, old.clone());
     }
     let mut roof = Roof { planes: Vec::new(), edges: Vec::new(), ..old.clone() };
     roof.shape = shape_params(cmd, model, p, &old.shape)?;
@@ -234,7 +292,24 @@ fn run_roof_edit(s: &mut Session, p: &Value) -> Result<Value> {
     let doc = s.doc_mut()?;
     replace_roof(doc, Roof { covering: roof.covering, ..built });
     let planes = doc.arch.roof(id).map_or(0, |r| r.planes.len());
-    Ok(json!({ "id": roof_label(id), "planes": planes }))
+    with_not_built(s, p, id, json!({ "id": roof_label(id), "planes": planes }))
+}
+
+/// Change the edges of a roof drawn or edited by hand, whose planes stay as they are.
+fn edit_by_hand(s: &mut Session, p: &Value, mut roof: Roof) -> Result<Value> {
+    let cmd = "roof.edit";
+    let mut others = p.as_object().into_iter().flat_map(Map::keys).filter(|k| k.as_str() != "id" && !EDGE_KEYS.contains(&k.as_str()));
+    if let Some(k) = others.next() {
+        return Err(bad(
+            cmd,
+            format!("this roof was drawn or edited by hand, so `{k}` is not for the whole of it: change its planes with Roof Plane"),
+        ));
+    }
+    roof.trim = trim_params(cmd, p, &roof.trim)?;
+    dimensions(cmd, p, &mut roof)?;
+    let (id, planes) = (roof.id, roof.planes.len());
+    replace_roof(s.doc_mut()?, roof);
+    with_not_built(s, p, id, json!({ "id": roof_label(id), "planes": planes }))
 }
 
 /// Put `roof` in the place of the one with its id, with the ceilings under it seated again.
@@ -315,6 +390,7 @@ mod tests {
 
     use super::*;
     use crate::Input;
+    use cadcraft_geom::Vec2;
 
     fn house() -> Session {
         let mut s = Session::new();
@@ -442,6 +518,159 @@ mod tests {
         assert_eq!((t.returns, t.tails, t.gable, t.gutters), (0.6, 0.6, GableTrim::Truss, true));
         let rows = s.execute("arch.inspect", &json!({"roofs": true})).unwrap();
         assert_eq!(rows["roofs"][0]["gableTrim"], "truss");
+    }
+
+    /// Rafter tails leave out the soffit and, unless it is asked for with them, the fascia at the eaves; the reply says so.
+    #[test]
+    fn what_rafter_tails_leave_out_is_said() {
+        let has = |r: &Value, what: &str| r["warnings"].as_array().is_some_and(|w| w.iter().any(|t| t.as_str().unwrap_or("").contains(what)));
+        let mut s = house();
+        let r = s.execute("roofauto", &json!({"style": "gable", "overhang": 0.5, "fascia": true, "rafterTails": 0.6})).unwrap();
+        assert!(roof(&s).trim.tail_fascia && has(&r, "no soffit") && !has(&r, "no fascia"), "{r}");
+        let mut s = house();
+        let r = s.execute("roofauto", &json!({"style": "gable", "overhang": 0.5, "rafterTails": 0.6, "soffit": false})).unwrap();
+        assert!(!roof(&s).trim.tail_fascia && has(&r, "no fascia") && !has(&r, "no soffit"), "{r}");
+        // Another setting keeps them and says nothing; the fascia can be asked for later and goes with the tails.
+        let r = s.execute("roof.edit", &json!({"id": "r0", "gutters": true})).unwrap();
+        assert!(r.get("warnings").is_none(), "{r}");
+        s.execute("roof.edit", &json!({"id": "r0", "fascia": true})).unwrap();
+        assert!(roof(&s).trim.tail_fascia);
+        s.execute("roofauto", &json!({"overhang": 0.6})).unwrap();
+        assert!(roof(&s).trim.tail_fascia, "a rebuild keeps it");
+        s.execute("roof.edit", &json!({"id": "r0", "rafterTails": 0})).unwrap();
+        assert!(!roof(&s).trim.tail_fascia);
+        // The tool rebuilds the roof without asking for a fascia.
+        s.execute("roof.edit", &json!({"id": "r0", "rafterTails": 0.6})).unwrap();
+        s.start("roofauto").unwrap();
+        s.input(Input::Enter).unwrap();
+        assert!(roof(&s).fascia && !roof(&s).trim.tail_fascia && roof(&s).trim.tails == 0.6);
+        // Without an overhang there are no tails, and on a round roof no gutters.
+        let r = s.execute("roof.edit", &json!({"id": "r0", "overhang": 0, "rafterTails": 0.6})).unwrap();
+        assert!(has(&r, "no rafter tails"), "{r}");
+        let r = s.execute("roof.edit", &json!({"id": "r0", "style": "arched", "gutters": true})).unwrap();
+        assert!(has(&r, "no gutters"), "{r}");
+    }
+
+    /// A roof drawn by hand takes the settings of its edges from Edit Roof and from Roof Plane, and nothing else of Edit Roof.
+    #[test]
+    fn a_roof_drawn_by_hand_takes_gutters() {
+        let mut s = Session::new();
+        s.execute("roofplane", &json!({"points": [[0, 0], [6, 0], [6, 3], [0, 3], [0, 0]], "base": [0, 0, 6, 0], "pitchRise": 3})).unwrap();
+        let gutters = |s: &Session| {
+            let scene = cadcraft_arch3d::Scene3d::build(&s.doc().unwrap().arch);
+            scene.meshes.iter().filter(|m| m.material == "fascia-gutter").count()
+        };
+        let before = roof(&s);
+        let r = s.execute("roof.edit", &json!({"id": "r0", "gutters": true})).unwrap();
+        assert_eq!((r["id"].as_str(), r["planes"].as_u64(), gutters(&s)), (Some("r0"), Some(1), 1));
+        assert_eq!(roof(&s).planes, before.planes, "its planes stay");
+        s.execute("undo", &json!({})).unwrap();
+        assert_eq!((roof(&s), gutters(&s)), (before.clone(), 0));
+        s.execute("roofplane", &json!({"edit": "r0p0", "gutters": true})).unwrap();
+        assert_eq!(gutters(&s), 1);
+        s.execute("roof.edit", &json!({"id": "r0", "fascia": false, "soffit": false})).unwrap();
+        assert!(!roof(&s).fascia && !roof(&s).soffit);
+        let held = s.doc().unwrap().arch.clone();
+        for bad in [json!({"id": "r0", "pitchRise": 6}), json!({"id": "r0", "style": "hip"}), json!({"id": "r0", "gutters": "yes"})] {
+            let e = s.execute("roof.edit", &bad).unwrap_err().to_string();
+            assert!(bad.get("gutters").is_some() || e.contains("Roof Plane"), "{e}");
+            assert_eq!(s.doc().unwrap().arch, held);
+        }
+        // Drawn with them in one go.
+        s.execute("roofplane", &json!({"points": [[0, 9], [6, 9], [6, 12], [0, 12]], "base": [0, 9, 6, 9], "gutters": true})).unwrap();
+        assert_eq!(gutters(&s), 2);
+    }
+
+    /// A roof drawn with an overhang takes rafter tails, returns and gable timber; one on the wall lines does not, and
+    /// says so.
+    #[test]
+    fn a_roof_drawn_past_its_walls_takes_the_dressing_of_its_eaves() {
+        let mut s = house();
+        for (y, side) in [(-0.1, 4.0), (8.1, 4.0)] {
+            s.start("roofplane").unwrap();
+            for p in [Vec2::new(-0.6, y), Vec2::new(10.6, y)] {
+                s.input(Input::Point(p)).unwrap();
+            }
+            s.input(Input::Keyword("Overhang".into())).unwrap();
+            s.input(Input::Text("0.5".into())).unwrap();
+            s.input(Input::Point(Vec2::new(5.0, side))).unwrap();
+            s.input(Input::Enter).unwrap();
+        }
+        let count = |s: &Session, name: &str| {
+            let scene = cadcraft_arch3d::Scene3d::build(&s.doc().unwrap().arch);
+            scene.meshes.iter().filter(|m| m.material == name).count()
+        };
+        for id in ["r0", "r1"] {
+            let all = json!({"id": id, "rafterTails": 0.6, "returns": 0.4, "gableTrim": "beams", "gutters": true, "fascia": true, "soffit": false});
+            let r = s.execute("roof.edit", &all).unwrap();
+            assert!(r.get("warnings").is_none(), "{r}");
+        }
+        for name in ["fascia-tails", "fascia-returns", "fascia-timber", "fascia-gutter"] {
+            assert_eq!(count(&s, name), 2, "{name}");
+        }
+        // A truss needs the other slope in the same roof.
+        let r = s.execute("roof.edit", &json!({"id": "r0", "gableTrim": "truss"})).unwrap();
+        assert!(r["warnings"][0].as_str().unwrap().contains("no gable timber"), "{r}");
+        // On the lines of the walls there is no overhang.
+        let mut s = house();
+        let plane =
+            json!({"points": [[0, 0], [10, 0], [10, 4], [0, 4]], "base": [0, 0, 10, 0], "rafterTails": 0.6, "returns": 0.4, "gableTrim": "beams"});
+        let r = s.execute("roofplane", &plane).unwrap();
+        assert_eq!(r["warnings"].as_array().map(Vec::len), Some(3), "{r}");
+    }
+
+    /// Gutters hang along the whole edge the base lies on; where there are none the reply says so.
+    #[test]
+    fn gutters_that_are_not_built_are_told() {
+        let mut s = Session::new();
+        let points = json!([[0, 0], [6, 0], [6, 3], [0, 3]]);
+        let r = s.execute("roofplane", &json!({"points": points, "base": [1, 0, 5, 0], "gutters": true})).unwrap();
+        assert!(r.get("warnings").is_none(), "{r}");
+        let scene = cadcraft_arch3d::Scene3d::build(&s.doc().unwrap().arch);
+        assert_eq!(scene.meshes.iter().filter(|m| m.material == "fascia-gutter").count(), 1);
+        // Against a wall that goes higher there is no eave.
+        let mut s = house();
+        s.doc_mut().unwrap().arch.walls.iter_mut().for_each(|w| w.height = 5.0);
+        let plane = json!({"points": [[1, 8.1], [9, 8.1], [9, 10], [1, 10]], "base": [1, 8.1, 9, 8.1], "gutters": true, "fascia": true});
+        s.execute("roofplane", &plane).unwrap();
+        s.doc_mut().unwrap().arch.roofs[0].planes[0].eave_z = 2.4;
+        let r = s.execute("roof.edit", &json!({"id": "r0", "soffit": false, "gutters": true})).unwrap();
+        assert!(r["warnings"][0].as_str().unwrap().contains("no gutters"), "{r}");
+    }
+
+    /// A depth given for the boards of one plane is that plane's; what changes nothing says so.
+    #[test]
+    fn a_plane_takes_its_own_fascia_depth() {
+        let mut s = house();
+        s.execute("roofauto", &json!({"style": "gable", "overhang": 0.4})).unwrap();
+        let r = s.execute("roofplane", &json!({"edit": "r0p0", "fascia": 0.2})).unwrap();
+        assert!(r["warnings"][0].as_str().unwrap().contains("no longer follows its walls"), "{r}");
+        let depths: Vec<f64> = roof(&s).planes.iter().map(|p| p.fascia_depth).collect();
+        assert!((depths[0] - 0.2).abs() < 1e-12 && depths[1..].iter().all(|d| *d != 0.2), "{depths:?}");
+        assert!(roof(&s).hand_edited);
+        let scene = cadcraft_arch3d::Scene3d::build(&s.doc().unwrap().arch);
+        let low: Vec<f64> = scene.meshes.iter().filter(|m| m.material == "fascia").map(|m| m.bounds().min[2]).collect();
+        assert!((low.iter().fold(f64::MIN, |a, b| a.max(*b)) - low.iter().fold(f64::MAX, |a, b| a.min(*b)) - 0.1).abs() < 1e-5, "{low:?}");
+        for (p, says) in [
+            (json!({"edit": "r0p0", "fascia": 0.2}), "already"),
+            (json!({"edit": "r0p0"}), "nothing to change was given"),
+            (json!({"edit": "r0p0", "colour": "red"}), "nothing to change was given"),
+            (json!({"edit": "r0p0", "fascia": -1}), "fascia must be"),
+            (json!({"edit": "r0p0", "fascia": "deep"}), "fascia must be"),
+        ] {
+            let e = s.execute("roofplane", &p).unwrap_err().to_string();
+            assert!(e.contains(says), "{p}: {e}");
+        }
+        // Gutters are the whole roof's and leave an automatic roof automatic.
+        let mut s = house();
+        s.execute("roofauto", &json!({"overhang": 0.4})).unwrap();
+        s.execute("roofplane", &json!({"edit": "r0p1", "gutters": true})).unwrap();
+        assert!(roof(&s).trim.gutters && !roof(&s).hand_edited);
+        // The name of a roof counts, not its place in the drawing.
+        s.execute("roofplane", &json!({"points": [[20, 0], [26, 0], [26, 3], [20, 3]], "base": [20, 0, 26, 0]})).unwrap();
+        s.doc_mut().unwrap().arch.remove_roof(ArchId(0));
+        s.execute("roofplane", &json!({"edit": "r1p0", "fascia": 0.3})).unwrap();
+        assert_eq!(roof(&s).planes[0].fascia_depth, 0.3);
     }
 
     #[test]

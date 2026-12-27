@@ -11,11 +11,13 @@ use cadcraft_doc::ArchId;
 use cadcraft_doc::arch::{RoofPlane, RoofProfile};
 use cadcraft_geom::Vec2;
 
-use crate::mesh::{Mesh, triangulate_simple};
+use crate::mesh::{Mesh, triangulate_simple, triangulate_with_holes};
 use crate::planar::{PlaneZ, push_between, underside_plane};
 
 /// Bends closer than this (metres) are one.
 const SAME: f64 = 1e-6;
+/// Heights closer than this (metres) are one.
+const FLAT: f64 = 1e-9;
 
 /// The top of a roof `thickness` thick over `under`: each stretch moved out square to itself, and the
 /// stretches cut where they meet.
@@ -73,99 +75,251 @@ fn run_length(profile: &RoofProfile, d: f64) -> f64 {
     out
 }
 
+/// A height over the plan.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Height {
+    Plane(PlaneZ),
+    Bent(Bent),
+}
+
+/// The height of a plane with a profile: how far a place lies from the eave's line says how high it is.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Bent {
+    base: Vec2,
+    dir: Vec2,
+    /// From the base edge to the eave's line, where the profile starts.
+    over: f64,
+    eave_z: f64,
+    profile: RoofProfile,
+}
+
+impl Bent {
+    fn from(&self, p: Vec2) -> f64 {
+        self.dir.cross(p - self.base) - self.over
+    }
+}
+
+impl Height {
+    /// The underside of `plane` at an eave of `eave_z`.
+    pub(crate) fn under(plane: &RoofPlane, eave_z: f64) -> Option<Height> {
+        let Some(profile) = &plane.profile else {
+            return underside_plane(&RoofPlane { ring: Vec::new(), eave_z, ..plane.clone() }).map(Height::Plane);
+        };
+        let [x0, y0, x1, y1] = plane.base_edge;
+        let (base, dir) = (Vec2::new(x0, y0), Vec2::new(x1 - x0, y1 - y0).normalized());
+        let usable = profile.is_valid() && eave_z.is_finite() && base.is_finite() && dir.is_finite() && dir != Vec2::ZERO;
+        usable.then(|| Height::Bent(Bent { base, dir, over: plane.eave_offset(), eave_z, profile: profile.clone() }))
+    }
+
+    /// The top of a roof `thickness` thick, measured square to its slope, over this underside.
+    pub(crate) fn thick(&self, thickness: f64) -> Height {
+        match self {
+            Height::Plane(z) => Height::Plane(z.offset(thickness * z.a.hypot(z.b).hypot(1.0))),
+            Height::Bent(b) => Height::Bent(Bent { profile: top_profile(&b.profile, thickness), ..b.clone() }),
+        }
+    }
+
+    /// This height moved up by `dz`.
+    pub(crate) fn raised(&self, dz: f64) -> Height {
+        match self {
+            Height::Plane(z) => Height::Plane(z.offset(dz)),
+            Height::Bent(b) => Height::Bent(Bent { eave_z: b.eave_z + dz, ..b.clone() }),
+        }
+    }
+
+    pub(crate) fn z(&self, p: Vec2) -> Option<f64> {
+        let z = match self {
+            Height::Plane(z) => z.z_at(p),
+            Height::Bent(b) => b.eave_z + b.profile.height(b.from(p))?,
+        };
+        z.is_finite().then_some(z)
+    }
+
+    /// Up from the surface at `p`, in the stretch of a profile that holds `mid`.
+    fn normal(&self, p: Vec2, mid: f64) -> [f64; 3] {
+        let [x, y] = match self {
+            Height::Plane(z) => [-z.a, -z.b],
+            Height::Bent(b) => {
+                let n = b.dir.perp() * -slope_at(&b.profile, b.from(p), mid);
+                [n.x, n.y]
+            }
+        };
+        let len = x.hypot(y).hypot(1.0);
+        [x / len, y / len, 1.0 / len]
+    }
+
+    /// The place of `p` in the texture, in metres: along the eave and up the curve of a profile.
+    fn uv(&self, p: Vec2) -> [f64; 2] {
+        match self {
+            Height::Plane(_) => [p.x, p.y],
+            Height::Bent(b) => [(p - b.base).dot(b.dir), run_length(&b.profile, b.from(p))],
+        }
+    }
+
+    fn bent(&self) -> Option<&Bent> {
+        match self {
+            Height::Plane(_) => None,
+            Height::Bent(b) => Some(b),
+        }
+    }
+}
+
+/// What stands over one ring of the plan less its holes, between two heights.
+#[derive(Clone, Debug)]
+pub(crate) struct RoofBlock {
+    pub ring: Vec<Vec2>,
+    pub holes: Vec<Vec<Vec2>>,
+    pub under: Height,
+    pub top: Height,
+}
+
+impl RoofBlock {
+    pub(crate) fn new(ring: Vec<Vec2>, under: Height, top: Height) -> RoofBlock {
+        RoofBlock { ring, holes: Vec::new(), under, top }
+    }
+}
+
 /// The solid of `plane` with its profile, at an eave of `eave_z`; `None` when a number is not finite.
 /// The texture runs along the eave and up the curve, in metres.
 pub(crate) fn profiled(plane: &RoofPlane, eave_z: f64, material: &str, id: ArchId) -> Option<Mesh> {
-    let under = plane.profile.as_ref().filter(|p| p.is_valid())?;
-    if !(plane.thickness.is_finite() && plane.thickness >= 0.0) {
+    if !(plane.thickness.is_finite() && plane.thickness >= 0.0) || plane.profile.is_none() {
         return None;
     }
-    between(plane, under, &top_profile(under, plane.thickness.max(1e-4)), eave_z, material, id)
-}
-
-/// A board `depth` high and `width` thick under the edge `a`-`b` of a plane with a profile, following it.
-pub(crate) fn board(plane: &RoofPlane, (a, b): (Vec2, Vec2), (depth, width): (f64, f64), eave_z: f64, id: ArchId) -> Option<Mesh> {
-    let over = plane.profile.as_ref().filter(|p| p.is_valid())?;
-    let under = RoofProfile { points: over.points.iter().map(|p| [p[0], p[1] - depth]).collect(), smooth: over.smooth };
-    let inward = (b - a).normalized().perp() * width;
-    let strip = RoofPlane { ring: vec![a, b, b + inward, a + inward], ..plane.clone() };
-    between(&strip, &under, over, eave_z, "fascia", id)
-}
-
-/// The solid over the ring of `plane` between the profiles `under` and `top`.
-fn between(plane: &RoofPlane, under: &RoofProfile, top: &RoofProfile, eave_z: f64, material: &str, id: ArchId) -> Option<Mesh> {
-    if !eave_z.is_finite() || plane.ring.len() < 3 || !plane.ring.iter().all(|p| p.is_finite()) {
-        return None;
-    }
-    let [x0, y0, x1, y1] = plane.base_edge;
-    let (base, dir) = (Vec2::new(x0, y0), Vec2::new(x1 - x0, y1 - y0).normalized());
-    let from = |p: Vec2| plane.distance(p).map(|d| d - plane.eave_offset());
-    let reach: Option<Vec<f64>> = plane.ring.iter().map(|p| from(*p)).collect();
-    let (lo, hi) = reach?.into_iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), d| (lo.min(d), hi.max(d)));
-
-    let mut cuts: Vec<f64> = under.points.iter().chain(&top.points).map(|p| p[0]).filter(|d| *d > lo + SAME && *d < hi - SAME).collect();
-    cuts.sort_by(f64::total_cmp);
-    cuts.dedup_by(|a, b| *a - *b < SAME);
-    let mut mesh = Mesh::new(material, id);
+    let under = Height::under(plane, eave_z)?;
+    let top = under.thick(plane.thickness.max(1e-4));
+    let mut mesh = solid(&[RoofBlock::new(plane.ring.clone(), under, top)], material, id)?;
     mesh.level_elevation = eave_z;
-    let mut skin = Skin { mesh: &mut mesh, borders: HashMap::new(), order: Vec::new() };
-    let starts = std::iter::once(lo).chain(cuts.iter().copied());
-    let ends = cuts.iter().copied().chain(std::iter::once(hi));
-    for (s, e) in starts.zip(ends) {
-        let mid = (s + e) / 2.0;
-        let mut rings = vec![plane.ring.clone()];
-        if s > lo {
-            rings = rings.iter().flat_map(|r| part_where(r, |p| from(p).unwrap_or(0.0) - s)).collect();
-        }
-        if e < hi {
-            rings = rings.iter().flat_map(|r| part_where(r, |p| e - from(p).unwrap_or(0.0))).collect();
-        }
-        for ring in rings {
-            let mut corners = Vec::with_capacity(ring.len());
-            for p in &ring {
-                let d = from(*p)?;
-                let u = (*p - base).dot(dir);
-                let up = |k: f64, sign: f64| {
-                    let n = k.hypot(1.0) * sign;
-                    let across = dir.perp() * (-k / n);
-                    [across.x as f32, across.y as f32, (1.0 / n) as f32]
-                };
-                let (zb, zt) = (eave_z + under.height(d)?, eave_z + top.height(d)?);
-                corners.push(Corner {
-                    at: *p,
-                    z: [zb, zt.max(zb)],
-                    normal: [up(slope_at(under, d, mid), -1.0), up(slope_at(top, d, mid), 1.0)],
-                    uv: [[u, run_length(under, d)], [u, run_length(top, d)]],
-                });
-            }
-            skin.strip(&corners);
-        }
+    Some(mesh)
+}
+
+/// One closed solid of `blocks`, which may share borders and do not overlap: no faces are left between them, and
+/// where one hangs lower than the next its side shows. `None` when a number is not finite or nothing has a volume.
+pub(crate) fn solid(blocks: &[RoofBlock], material: &str, id: ArchId) -> Option<Mesh> {
+    if !blocks.iter().all(|b| b.ring.len() >= 3 && b.ring.iter().chain(b.holes.iter().flatten()).all(|p| p.is_finite())) {
+        return None;
     }
-    skin.sides(dir);
+    let profiles = || blocks.iter().flat_map(|b| [&b.under, &b.top]).filter_map(Height::bent);
+    let mut parts: Vec<Part<'_>> = Vec::with_capacity(blocks.len());
+    for block in blocks {
+        // The blocks of one plane are cut alike, so that their borders match.
+        let frame = [&block.under, &block.top].into_iter().find_map(Height::bent);
+        let own = profiles().filter(|b| frame.is_some_and(|f| f.base == b.base && f.dir == b.dir));
+        let mut cuts: Vec<f64> = own.flat_map(|b| &b.profile.points).map(|p| p[0]).collect();
+        cuts.sort_by(f64::total_cmp);
+        cuts.dedup_by(|a, b| *a - *b < SAME);
+        parts.extend(strips(block, frame, &cuts));
+    }
+    snap(&mut parts);
+    weld(&mut parts);
+
+    let mut mesh = Mesh::new(material, id);
+    let mut skin = Skin { mesh: &mut mesh, borders: HashMap::new(), order: Vec::new() };
+    for part in &parts {
+        skin.part(part)?;
+    }
+    skin.sides(profiles().next().map_or(Vec2::new(1.0, 0.0), |b| b.dir));
     (!mesh.indices.is_empty() && mesh.positions.iter().flatten().all(|v| v.is_finite())).then_some(mesh)
 }
 
-/// One corner of a strip: its place in plan, and height, normal and texture place below and on top.
+/// Whether a block of `a` and one of `b` lie on the two sides of one border.
+pub(crate) fn meet(a: &[RoofBlock], b: &[RoofBlock]) -> bool {
+    let borders = |s: &[RoofBlock]| -> Vec<(Vec2, Vec2)> {
+        s.iter().flat_map(|b| b.ring.iter().copied().zip(b.ring.iter().copied().cycle().skip(1))).filter(|(p, q)| !p.near(*q, SAME)).collect()
+    };
+    let other = borders(b);
+    borders(a).iter().any(|(p, q)| other.iter().any(|(r, s)| p.near(*s, SAME) && q.near(*r, SAME)))
+}
+
+/// A block, or one stretch of it between two bends.
+struct Part<'a> {
+    of: &'a RoofBlock,
+    ring: Vec<Vec2>,
+    holes: Vec<Vec<Vec2>>,
+    mid: f64,
+}
+
+/// `block` cut at every bend of the profiles, so that each part has one slope below and one on top.
+fn strips<'a>(block: &'a RoofBlock, frame: Option<&Bent>, cuts: &[f64]) -> Vec<Part<'a>> {
+    let whole = cadcraft_arch::poly::ensure_ccw(&block.ring);
+    let Some(frame) = frame else { return vec![Part { of: block, ring: whole, holes: block.holes.clone(), mid: 0.0 }] };
+    let (lo, hi) = whole.iter().map(|p| frame.from(*p)).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), d| (lo.min(d), hi.max(d)));
+    let inner: Vec<f64> = cuts.iter().copied().filter(|d| *d > lo + SAME && *d < hi - SAME).collect();
+    let starts = std::iter::once(lo).chain(inner.iter().copied());
+    let ends = inner.iter().copied().chain(std::iter::once(hi));
+    let mut out = Vec::with_capacity(inner.len() + 1);
+    for (s, e) in starts.zip(ends) {
+        let mut rings = vec![whole.clone()];
+        if s > lo {
+            rings = rings.iter().flat_map(|r| part_where(r, |p| frame.from(p) - s)).collect();
+        }
+        if e < hi {
+            rings = rings.iter().flat_map(|r| part_where(r, |p| e - frame.from(p))).collect();
+        }
+        out.extend(rings.into_iter().map(|ring| Part { of: block, ring, holes: Vec::new(), mid: (s + e) / 2.0 }));
+    }
+    out
+}
+
+/// Make one point of all that lie closer than [`SAME`], so that the borders the parts share are the same to the bit.
+fn snap(parts: &mut [Part<'_>]) {
+    const CELL: f64 = 1e-5;
+    let mut seen: HashMap<(i64, i64), Vec<Vec2>> = HashMap::new();
+    let points = parts.iter_mut().flat_map(|p| p.ring.iter_mut().chain(p.holes.iter_mut().flatten()));
+    for p in points {
+        // Adding 0 makes 0 of -0.
+        *p = *p + Vec2::ZERO;
+        let (x, y) = ((p.x / CELL).floor() as i64, (p.y / CELL).floor() as i64);
+        let around = (-1..=1).flat_map(|i| (-1..=1).map(move |j| (x.saturating_add(i), y.saturating_add(j))));
+        let found = around.filter_map(|c| seen.get(&c)).flatten().find(|q| q.near(*p, SAME)).copied();
+        match found {
+            Some(q) => *p = q,
+            None => seen.entry((x, y)).or_default().push(*p),
+        }
+    }
+}
+
+/// Give the parts the same points on the borders they share: a corner of one that lies on the side of another
+/// becomes a corner of both.
+fn weld(parts: &mut [Part<'_>]) {
+    if parts.len() < 2 {
+        return;
+    }
+    let all: Vec<Vec2> = parts.iter().flat_map(|p| p.ring.iter().copied()).collect();
+    for part in parts {
+        let mut ring: Vec<Vec2> = Vec::with_capacity(part.ring.len());
+        for (a, b) in part.ring.iter().zip(part.ring.iter().cycle().skip(1)) {
+            ring.push(*a);
+            let (len, dir) = (a.dist(*b), (*b - *a).normalized());
+            let along = |p: &Vec2| (*p - *a).dot(dir);
+            let on = |p: &&Vec2| along(p) > 1e-5 && along(p) < len - 1e-5 && dir.cross(**p - *a).abs() < SAME;
+            let mut between: Vec<Vec2> = all.iter().filter(on).copied().collect();
+            between.sort_by(|p, q| along(p).total_cmp(&along(q)));
+            between.dedup_by(|p, q| p.near(*q, 1e-5));
+            ring.extend(between);
+        }
+        part.ring = ring;
+    }
+}
+
+/// One corner of a part: its place in plan and its height below and on top.
+#[derive(Clone, Copy)]
 struct Corner {
     at: Vec2,
     z: [f64; 2],
-    normal: [[f32; 3]; 2],
-    uv: [[f64; 2]; 2],
 }
 
-type Key = (i64, i64);
+type Key = (u64, u64);
 
-/// A closed surface being put together from strips.
+/// A closed surface being put together from parts.
 struct Skin<'a> {
     mesh: &'a mut Mesh,
-    /// How often each border of a strip was met, by its two ends.
-    borders: HashMap<(Key, Key), usize>,
-    /// The borders in order, with their heights: `(start, end, [bottom, top] at each)`.
-    order: Vec<(Vec2, Vec2, [f64; 2], [f64; 2])>,
+    /// The sides of the parts on each border, by its two ends, as places in `order`.
+    borders: HashMap<(Key, Key), Vec<usize>>,
+    order: Vec<(Corner, Corner)>,
 }
 
 fn key(p: Vec2) -> Key {
-    ((p.x * 1e5).round() as i64, (p.y * 1e5).round() as i64)
+    (p.x.to_bits(), p.y.to_bits())
 }
 
 fn border(a: Vec2, b: Vec2) -> (Key, Key) {
@@ -174,80 +328,122 @@ fn border(a: Vec2, b: Vec2) -> (Key, Key) {
 }
 
 impl Skin<'_> {
-    fn vertex(&mut self, p: Vec2, z: f64, normal: [f32; 3], uv: [f64; 2]) -> u32 {
+    fn vertex(&mut self, p: Vec2, z: f64, normal: [f64; 3], uv: [f64; 2]) -> u32 {
         let i = self.mesh.positions.len() as u32;
         self.mesh.positions.push([p.x as f32, p.y as f32, z as f32]);
-        self.mesh.normals.push(normal);
+        self.mesh.normals.push(normal.map(|v| v as f32));
         self.mesh.uvs.push([uv[0] as f32, uv[1] as f32]);
         i
     }
 
-    /// The underside and the top of one strip.
-    fn strip(&mut self, corners: &[Corner]) {
-        let ring: Vec<Vec2> = corners.iter().map(|c| c.at).collect();
-        let tris = triangulate_simple(&ring);
-        for side in [0usize, 1] {
+    /// The underside and the top of one part.
+    fn part(&mut self, part: &Part<'_>) -> Option<()> {
+        let (under, top) = (&part.of.under, &part.of.top);
+        let corner = |p: Vec2| {
+            let (zb, zt) = (under.z(p)?, top.z(p)?);
+            Some(Corner { at: p, z: [zb, zt.max(zb)] })
+        };
+        let holes = &part.holes;
+        let cut = if holes.is_empty() { None } else { Some(triangulate_with_holes(&part.ring, holes)?) };
+        let (ring, tris) = cut.unwrap_or_else(|| (part.ring.clone(), triangulate_simple(&part.ring)));
+        let corners: Vec<Corner> = ring.iter().map(|p| corner(*p)).collect::<Option<_>>()?;
+        for (side, height, sign) in [(0usize, under, -1.0), (1, top, 1.0)] {
             let first = self.mesh.positions.len() as u32;
-            for c in corners {
-                self.vertex(c.at, c.z[side], c.normal[side], c.uv[side]);
+            for c in &corners {
+                self.vertex(c.at, c.z[side], height.normal(c.at, part.mid).map(|v| v * sign), height.uv(c.at));
             }
             for [a, b, c] in tris.iter().copied() {
                 let t = if side == 0 { [a, c, b] } else { [a, b, c] };
                 self.mesh.indices.extend(t.map(|i| first + i));
             }
         }
-        for (a, b) in corners.iter().zip(corners.iter().cycle().skip(1)) {
-            if key(a.at) != key(b.at) {
-                *self.borders.entry(border(a.at, b.at)).or_insert(0) += 1;
-                self.order.push((a.at, b.at, a.z, b.z));
+        // Holes run the other way round, with the solid on their left.
+        let holes = holes.iter().map(|h| cadcraft_arch::poly::ensure_ccw(h).into_iter().rev().collect::<Vec<Vec2>>());
+        for ring in std::iter::once(part.ring.clone()).chain(holes) {
+            for (a, b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+                if key(*a) != key(*b) {
+                    self.borders.entry(border(*a, *b)).or_default().push(self.order.len());
+                    self.order.push((corner(*a)?, corner(*b)?));
+                }
             }
+        }
+        Some(())
+    }
+
+    /// Upright faces along the borders only one part has, and down the steps between two.
+    fn sides(&mut self, dir: Vec2) {
+        let order = std::mem::take(&mut self.order);
+        // The faces, and the heights a step puts between the ends of the faces beside it.
+        let mut faces: Vec<(Corner, Corner)> = Vec::with_capacity(order.len());
+        let mut steps: HashMap<Key, Vec<f64>> = HashMap::new();
+        for (i, (a, b)) in order.iter().enumerate() {
+            let mates = self.borders.get(&border(a.at, b.at)).map_or(&[][..], Vec::as_slice);
+            let other = mates.iter().find(|j| **j != i).and_then(|j| order.get(*j)).filter(|_| mates.len() == 2);
+            let Some((c, d)) = other else {
+                if mates.len() == 1 {
+                    faces.push((*a, *b));
+                }
+                continue;
+            };
+            // The neighbour runs along the border the other way: this part's side shows below it and above it.
+            let below = |mine: &Corner, its: &Corner| Corner { at: mine.at, z: [mine.z[0], its.z[0].clamp(mine.z[0], mine.z[1])] };
+            let above = |mine: &Corner, its: &Corner| Corner { at: mine.at, z: [its.z[1].clamp(mine.z[0], mine.z[1]), mine.z[1]] };
+            for (p, q) in [(below(a, d), below(b, c)), (above(a, d), above(b, c))] {
+                if p.z[1] - p.z[0] > FLAT || q.z[1] - q.z[0] > FLAT {
+                    faces.push((p, q));
+                    for k in [p, q] {
+                        steps.entry(key(k.at)).or_default().extend(k.z);
+                    }
+                }
+            }
+        }
+        for (a, b) in faces {
+            self.side(a, b, dir, &steps);
         }
     }
 
-    /// Upright faces along the borders only one strip has.
-    fn sides(&mut self, dir: Vec2) {
-        for (a, b, za, zb) in std::mem::take(&mut self.order) {
-            if self.borders.get(&border(a, b)).copied() != Some(1) {
-                continue;
-            }
-            let out = -(b - a).normalized().perp();
-            let n = [out.x as f32, out.y as f32, 0.0];
-            // Along an eave the texture runs with it; along a rake, across.
-            let u = |p: Vec2| if (b - a).normalized().dot(dir).abs() > 0.5 { p.dot(dir) } else { p.dot(dir.perp()) };
-            // Where the top lies on the underside the face ends in a point, or is not there.
-            let (flat_a, flat_b) = (za[1] - za[0] < 1e-9, zb[1] - zb[0] < 1e-9);
-            let mut face = vec![(a, za[0]), (b, zb[0])];
-            face.extend((!flat_b).then_some((b, zb[1])));
-            face.extend((!flat_a).then_some((a, za[1])));
-            let face: Vec<u32> = face.into_iter().map(|(p, z)| self.vertex(p, z, n, [u(p), z])).collect();
-            match face.as_slice() {
-                [i, j, k] => self.mesh.indices.extend([i, j, k]),
-                [i, j, k, l] => self.mesh.indices.extend([i, j, k, i, k, l]),
-                _ => {}
+    /// The upright face from `a` to `b`.
+    fn side(&mut self, a: Corner, b: Corner, dir: Vec2, steps: &HashMap<Key, Vec<f64>>) {
+        let run = (b.at - a.at).normalized();
+        let out = -run.perp();
+        // Along an eave the texture runs with it; along a rake, across.
+        let u = |p: Vec2| if run.dot(dir).abs() > 0.5 { p.dot(dir) } else { p.dot(dir.perp()) };
+        // Up each end, with the heights of the steps that end there. Where the top lies on the underside the face
+        // ends in a point.
+        let ends = [a, b].map(|c| {
+            let within = |z: &&f64| **z > c.z[0] + FLAT && **z < c.z[1] - FLAT;
+            let mut zs: Vec<f64> = steps.get(&key(c.at)).into_iter().flatten().filter(within).copied().collect();
+            zs.push(c.z[0]);
+            zs.extend((c.z[1] - c.z[0] >= FLAT).then_some(c.z[1]));
+            zs.sort_by(f64::total_cmp);
+            zs.dedup_by(|p, q| *p - *q < FLAT);
+            zs
+        });
+        let [left, right] = ends.map(|zs| (zs.len(), zs));
+        let mut up = |p: Vec2, zs: &[f64]| -> Vec<u32> { zs.iter().map(|z| self.vertex(p, *z, [out.x, out.y, 0.0], [u(p), *z])).collect() };
+        let (l, r) = (up(a.at, &left.1), up(b.at, &right.1));
+        let share = |i: usize, n: usize| i as f64 / (n.max(2) - 1) as f64;
+        let (mut i, mut j) = (0, 0);
+        while let (Some(p), Some(q)) = (l.get(i), r.get(j)) {
+            match (l.get(i + 1), r.get(j + 1)) {
+                (above, Some(t)) if above.is_none() || share(j + 1, right.0) <= share(i + 1, left.0) => {
+                    self.mesh.indices.extend([*p, *q, *t]);
+                    j += 1;
+                }
+                (Some(t), _) => {
+                    self.mesh.indices.extend([*p, *q, *t]);
+                    i += 1;
+                }
+                _ => break,
             }
         }
     }
 }
 
-/// One closed solid of `pieces`, each a ring between two planes, that share their borders: no faces are left
-/// between them. `None` when a number is not finite or nothing has a volume.
+/// [`solid`] of `pieces`, each a ring between two planes.
 pub(crate) fn merged(pieces: &[(Vec<Vec2>, PlaneZ, PlaneZ)], material: &str, id: ArchId) -> Option<Mesh> {
-    let mut mesh = Mesh::new(material, id);
-    let mut skin = Skin { mesh: &mut mesh, borders: HashMap::new(), order: Vec::new() };
-    let up = |z: &PlaneZ, sign: f64| {
-        let n = (z.a * z.a + z.b * z.b + 1.0).sqrt() * sign;
-        [(-z.a / n) as f32, (-z.b / n) as f32, (1.0 / n) as f32]
-    };
-    for (ring, under, top) in pieces {
-        let corner = |p: &Vec2| {
-            let zb = under.z_at(*p);
-            Corner { at: *p, z: [zb, top.z_at(*p).max(zb)], normal: [up(under, -1.0), up(top, 1.0)], uv: [[p.x, p.y]; 2] }
-        };
-        let corners: Vec<Corner> = cadcraft_arch::poly::ensure_ccw(ring).iter().map(corner).collect();
-        skin.strip(&corners);
-    }
-    skin.sides(Vec2::new(1.0, 0.0));
-    (!mesh.indices.is_empty() && mesh.positions.iter().flatten().all(|v| v.is_finite())).then_some(mesh)
+    let block = |(ring, under, top): &(Vec<Vec2>, PlaneZ, PlaneZ)| RoofBlock::new(ring.clone(), Height::Plane(*under), Height::Plane(*top));
+    solid(&pieces.iter().map(block).collect::<Vec<_>>(), material, id)
 }
 
 /// Whether a fan from the first point of the counter-clockwise `ring` covers it without folding.

@@ -80,13 +80,14 @@ fn signature(s: &Scene3d) -> (String, Vec<(String, u32)>, [usize; 7]) {
 fn flat_house_digest_unchanged_by_the_pipeline() {
     // Measured on op/next before phase 16, re-recorded when phase 17 framed the deck and again
     // when phase 18 gave the room floors their room-type finish, when the fascia boards' faces were
-    // turned outwards, when the gable walls came to end on their corners' mitres and when the finishes'
-    // pictures were laid with their top up (each the only change).
+    // turned outwards, when the gable walls came to end on their corners' mitres, when the finishes'
+    // pictures were laid with their top up, when boards came to cover the roof's edges and when its soffits became one
+    // solid that reaches into the walls (each the only change).
     // The covers of the recessed lights came later: they are looked at apart.
     let mut s = Scene3d::build(&house());
     let covers: Vec<_> = s.meshes.extract_if(.., |m| m.material == "ceiling-lamp").collect();
     assert_eq!(covers.iter().map(|m| m.object.0).collect::<Vec<_>>(), [1], "one mesh for the two lights of the north-west room");
-    assert_eq!(s.digest(), "6fded0b246830c27");
+    assert_eq!(s.digest(), "0b75c49fb0864c87");
     let meshes: Vec<(&str, u32)> = s.meshes.iter().map(|m| (m.material.as_str(), m.object.0)).collect();
     let want = [
         ("wall", 0),
@@ -103,9 +104,11 @@ fn flat_house_digest_unchanged_by_the_pipeline() {
         ("ceiling", 2),
         ("roof", 0),
         ("fascia", 0),
-        ("soffit", 0),
         ("roof", 0),
         ("fascia", 0),
+        // The rake boards of each gable, in one piece over the ridge, and the soffit all round the house.
+        ("fascia-rake", 0),
+        ("fascia-rake", 0),
         ("soffit", 0),
         ("deck", 3),
         // Phase 17 frames the deck: its edge y = -0.1 lies on w0's outer face (the ledger), then 9

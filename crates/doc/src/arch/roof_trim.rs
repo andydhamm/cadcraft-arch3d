@@ -35,6 +35,9 @@ pub struct RoofTrim {
     /// Spacing of the rafter tails under open eaves.
     pub tails: f64,
     pub tail_end: TailEnd,
+    /// Whether the roof's fascia goes over the ends of the tails, which show under an open eave without it.
+    #[serde(skip_serializing_if = "not")]
+    pub tail_fascia: bool,
     pub gable: GableTrim,
     /// Spacing of the beam ends up a gable.
     pub beam_spacing: f64,
@@ -44,12 +47,17 @@ pub struct RoofTrim {
     pub gutters: bool,
 }
 
+fn not(b: &bool) -> bool {
+    !*b
+}
+
 impl Default for RoofTrim {
     fn default() -> Self {
         RoofTrim {
             returns: 0.0,
             tails: 0.0,
             tail_end: TailEnd::Plumb,
+            tail_fascia: false,
             gable: GableTrim::None,
             beam_spacing: 1.2,
             width: 0.09,
@@ -111,6 +119,18 @@ impl RoofTrim {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A trim without a fascia over its tails is written as it always was.
+    #[test]
+    fn the_fascia_over_the_tails_is_written_only_when_there_is_one() {
+        let plain = RoofTrim { tails: 0.6, ..Default::default() };
+        let text = serde_json::to_string(&plain).unwrap_or_default();
+        assert!(text.contains("tails") && !text.contains("tail_fascia"), "{text}");
+        assert_eq!(serde_json::from_str::<RoofTrim>(&text).ok(), Some(plain));
+        let with = RoofTrim { tail_fascia: true, ..plain };
+        let text = serde_json::to_string(&with).unwrap_or_default();
+        assert_eq!(serde_json::from_str::<RoofTrim>(&text).ok(), Some(with), "{text}");
+    }
 
     #[test]
     fn sizes_out_of_reach_are_refused() {

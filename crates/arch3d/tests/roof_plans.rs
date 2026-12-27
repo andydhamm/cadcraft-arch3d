@@ -94,11 +94,12 @@ fn faults(m: &ArchModel) -> Vec<String> {
         }
         match x.material.as_str() {
             "wall" => out.extend(pokes(m, x)),
-            "fascia" | "soffit" | "fascia-gutter" => out.extend(floats(&outline, x)),
+            "fascia" | "fascia-rake" | "soffit" | "fascia-gutter" => out.extend(floats(&outline, x)),
             _ => {}
         }
     }
     out.extend(gaps(m, &faces.outer, &scene));
+    out.extend(bare(m, &outline, &scene));
     out
 }
 
@@ -153,6 +154,37 @@ fn gaps(m: &ArchModel, faces: &[Vec2], scene: &Scene3d) -> Vec<String> {
             for down in [0.02, 0.1, 0.4, 1.2] {
                 if scene.probe(Vec3::new(p.x, p.y, z - down)).is_none() {
                     out.push(format!("open {down} under the roof at {face:?}, {z:.3}"));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Places along the outline of an overhanging roof where a board does not cover the edge of the slab, or the covering
+/// comes down over it. A parapet has no such edge, and a gutter hangs in front of it.
+fn bare(m: &ArchModel, outline: &[Vec2], scene: &Scene3d) -> Vec<String> {
+    let mut out = Vec::new();
+    if m.roofs[0].overhang < 0.1 || m.roofs[0].shape.parapet.is_some() {
+        return out;
+    }
+    let outline = cadcraft_arch::poly::ensure_ccw(outline);
+    for (a, b) in edges(&outline) {
+        let inward = (b - a).normalized().perp();
+        for k in 0..7 {
+            let on = a + (b - a) * ((f64::from(k) + 0.37) / 7.0);
+            // In the lip of the covering, and in the board behind it.
+            for (d, want) in [(0.004, None), (0.025, Some("fascia"))] {
+                let p = on + inward * d;
+                let Some(z) = cadcraft_arch::ceiling::roof_underside_at(m, 0, p) else { continue };
+                let q = Vec3::new(p.x, p.y, z + 0.3 * m.roofs[0].thickness);
+                let found = scene
+                    .meshes
+                    .iter()
+                    .find(|x| !matches!(x.material.as_str(), "wall" | "fascia-gutter") && cadcraft_arch3d::probe::probe_mesh(x, q));
+                let found = found.map(|x| x.material.as_str());
+                if found.is_some() != want.is_some() || found.zip(want).is_some_and(|(f, w)| !f.starts_with(w)) {
+                    out.push(format!("{found:?} on the edge at {p:?}, {d} inside it"));
                 }
             }
         }
