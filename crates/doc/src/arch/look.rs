@@ -15,12 +15,12 @@ pub const MAX_SUN_LUX: f64 = 200_000.0;
 pub const MIN_TURBIDITY: f64 = 1.7;
 /// Highest sky turbidity.
 pub const MAX_TURBIDITY: f64 = 10.0;
-/// Most stops the sky may be seen brighter or darker than it shines.
-pub const MAX_VIEW_STOPS: f64 = 10.0;
 /// Highest moon illuminance, in lux.
 pub const MAX_MOON_LUX: f64 = 10.0;
 /// Largest absolute clip-box coordinate, in metres.
 pub const MAX_CLIP_COORD: f64 = 1e6;
+/// Most stops the view out of the windows is darkened.
+pub const MAX_WINDOW_STOPS: f64 = 10.0;
 /// Largest near-clip distance, in metres.
 pub const MAX_NEAR_CLIP: f64 = 1000.0;
 /// Most named sun angles a drawing keeps.
@@ -129,22 +129,11 @@ pub struct SkyLook {
     pub stars: bool,
     /// The moon.
     pub moon: MoonLook,
-    /// How many stops brighter the camera sees the sky than it shines (darker below 0), directly or through
-    /// clear glass. What the sky lights and what mirrors it keep its true brightness.
-    #[serde(skip_serializing_if = "is_zero")]
-    pub view_stops: f64,
 }
 
 impl Default for SkyLook {
     fn default() -> Self {
-        SkyLook { on: true, turbidity: 3.0, stars: false, moon: MoonLook::default(), view_stops: 0.0 }
-    }
-}
-
-impl SkyLook {
-    /// What the sky's radiance is multiplied by where the camera sees it; 1 for a value that is not a number.
-    pub fn view_scale(&self) -> f32 {
-        if self.view_stops.is_finite() { self.view_stops.clamp(-MAX_VIEW_STOPS, MAX_VIEW_STOPS).exp2() as f32 } else { 1.0 }
+        SkyLook { on: true, turbidity: 3.0, stars: false, moon: MoonLook::default() }
     }
 }
 
@@ -198,6 +187,10 @@ pub struct Look {
     /// Film: bloom, vignette and grade (phase 22).
     #[serde(skip_serializing_if = "Film::is_default")]
     pub film: Film,
+    /// How many stops darker a camera in a room sees the open air, as with a grey film on the windows. The
+    /// light that comes in stays as it is. Path tracer only.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub window_stops: f64,
 }
 
 impl Default for Look {
@@ -215,6 +208,7 @@ impl Default for Look {
             near_clip: None,
             lens: Lens::default(),
             film: Film::default(),
+            window_stops: 0.0,
         }
     }
 }
@@ -236,7 +230,6 @@ impl Look {
         }
         in_range("sun.intensity", self.sun.intensity, 0.0, MAX_SUN_LUX)?;
         in_range("sky.turbidity", self.sky.turbidity, MIN_TURBIDITY, MAX_TURBIDITY)?;
-        in_range("sky.viewStops", self.sky.view_stops, -MAX_VIEW_STOPS, MAX_VIEW_STOPS)?;
         in_range("sky.moon.lux", self.sky.moon.lux, 0.0, MAX_MOON_LUX)?;
         in_range("sky.moon.elevation", self.sky.moon.elevation, -90.0, 90.0)?;
         if !self.sky.moon.azimuth.is_finite() {
@@ -257,6 +250,7 @@ impl Look {
         {
             return Err(format!("`nearClip` must be above 0 and at most {MAX_NEAR_CLIP}, not {n}"));
         }
+        in_range("windowStops", self.window_stops, 0.0, MAX_WINDOW_STOPS)?;
         in_range("sun.disc", self.sun.disc, 0.0, MAX_SUN_DISC)?;
         self.lens.validate()?;
         self.film.validate()?;
@@ -570,22 +564,19 @@ mod tests {
     }
 
     #[test]
-    fn the_seen_sky_has_stops_of_its_own() {
+    fn window_stops_are_saved_only_where_set_and_kept_in_range() {
         let mut look = Look::default();
-        assert_eq!((look.sky.view_stops, look.sky.view_scale()), (0.0, 1.0));
-        assert!(serde_json::to_value(&look).unwrap()["sky"].get("viewStops").is_none(), "an unchanged look saves as before");
-        let old: Look = serde_json::from_str(r#"{"sky":{"on":true,"turbidity":4.0}}"#).unwrap();
-        assert_eq!((old.sky.turbidity, old.sky.view_stops), (4.0, 0.0));
-        look.sky.view_stops = -4.0;
-        assert_eq!(look.sky.view_scale(), 0.0625);
+        assert_eq!(look.window_stops, 0.0);
+        assert!(serde_json::to_value(&look).unwrap().get("windowStops").is_none(), "an unchanged look saves as before");
+        assert_eq!(serde_json::from_str::<Look>(r#"{"nearClip":0.5}"#).unwrap().window_stops, 0.0);
+        look.window_stops = 3.0;
         let v = serde_json::to_value(&look).unwrap();
-        assert_eq!(v["sky"]["viewStops"], -4.0);
+        assert_eq!(v["windowStops"], 3.0);
         assert_eq!(serde_json::from_value::<Look>(v).unwrap(), look);
-        for (stops, ok) in [(-10.0, true), (10.0, true), (-10.5, false), (11.0, false), (f64::NAN, false), (f64::INFINITY, false)] {
-            look.sky.view_stops = stops;
+        for (stops, ok) in [(0.0, true), (10.0, true), (-0.5, false), (10.5, false), (f64::NAN, false), (f64::INFINITY, false)] {
+            look.window_stops = stops;
             assert_eq!(look.validate().is_ok(), ok, "{stops}");
-            assert!(ok || look.validate().unwrap_err().contains("sky.viewStops"));
-            assert!((0.0009..=1024.0).contains(&look.sky.view_scale()), "{stops}: {}", look.sky.view_scale());
+            assert!(ok || look.validate().unwrap_err().contains("windowStops"));
         }
     }
 

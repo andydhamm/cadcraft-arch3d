@@ -35,6 +35,8 @@ const MAT_EXT: u32 = 32u;
 const MAT_TRANS: u32 = 64u;
 // The material's base colour image has holes (maps.wgsl `cut_out`).
 const MAT_CUTOUT: u32 = 128u;
+// A triangle's own: the face of an opening's pane with the open air in front of it.
+const TRI_TO_OUTDOORS: u32 = 256u;
 
 const LIGHT_POINT: u32 = 0u;
 const LIGHT_SPOT: u32 = 1u;
@@ -69,10 +71,10 @@ const PHOTO_SUN_DISC: u32 = 32u;
 const PHOTO_CLAMP: u32 = 64u;
 const PHOTO_ADAPTIVE: u32 = 128u;
 const PHOTO_SHIFT: u32 = 256u;
-// The accumulator has its third part.
-const PHOTO_BEYOND: u32 = 1024u;
 // A picture stands behind the scene.
-const PHOTO_PICTURE: u32 = 2048u;
+const PHOTO_PICTURE: u32 = 1024u;
+// The camera is in a room and sees the open air darker by photo_f.w.
+const PHOTO_WINDOWS: u32 = 2048u;
 
 const MAX_PATH_DEPTH: u32 = 64u;
 const STACK_SIZE: u32 = 64u;
@@ -121,7 +123,7 @@ struct Frame {
     cam_up: vec4<f32>,
     cam_fwd: vec4<f32>,
     // [p22] Edge radius override or -1, sun disc cos half angle, clamp limit in nits, the share of the
-    // sky's radiance the camera does not see (0 as it shines, below 0 it is seen brighter).
+    // open air's radiance a camera in a room does not see (PHOTO_WINDOWS).
     photo_f: vec4<f32>,
 };
 
@@ -173,10 +175,10 @@ struct Probe { point: vec3<f32>, _a: f32, normal: vec3<f32>, _b: f32 };
 @group(0) @binding(5) var<storage, read> ies: array<f32>;
 // Per pixel (or per probe): the radiance sum in rgb, the sample count in w. For a pixel, the second
 // half of the buffer, accum[n + i] with n = width * height, is (luminance-squared sum, hit count,
-// clamp-loss luminance sum, adaptive state: 0 active, 1 converged). Under PHOTO_BEYOND a third part,
-// accum[2n + i], is about the camera rays that go straight on through clear glass only: with
-// PHOTO_PICTURE the share of a picture behind the scene that arrives (sum over the samples that show
-// whether it does, their number in w), else the radiance photo_f.w has taken from the sky (sum).
+// clamp-loss luminance sum, adaptive state: 0 active, 1 converged). Two more parts are about
+// the camera rays that go straight on through clear glass only. PHOTO_PICTURE: the share of a picture
+// behind the scene that arrives, summed over the samples that show whether it does, their number in w.
+// PHOTO_WINDOWS: the radiance photo_f.w has taken (sum).
 @group(0) @binding(6) var<storage, read_write> accum: array<vec4<f32>>;
 // Per pixel, two entries: [2i] the first hit's albedo (w = 1 when hit), [2i + 1] its normal and
 // distance. Written on a pixel's first sample only; the denoiser's guides. [2i].w = 0 on a miss,

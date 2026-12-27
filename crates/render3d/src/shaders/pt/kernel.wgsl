@@ -18,7 +18,7 @@
 // Accumulator layout (n = width * height): accum[i] = (radiance sum rgb, sample count) and
 // accum[n + i] = (luminance-squared sum, hit count, clamp-loss luminance sum, adaptive state: 0
 // active, 1 converged). aov[2i].w = 0 on a miss, 1 + the first hit's roughness on a hit.
-// PHOTO_BEYOND adds accum[2n + i] (common.wgsl): the picture behind the scene, or what the sky lost.
+// PHOTO_PICTURE and PHOTO_WINDOWS add a part each after these (common.wgsl).
 // Under PHOTO_ADAPTIVE a converged pixel returns at once and a pixel's sample index is its own
 // count u32(accum[i].w) + k; otherwise frame.sample_base + k.
 //
@@ -276,8 +276,8 @@ const LOOK_DONE: u32 = 2u;
 
 // What a path adds up to and what its first hit looked like, seen through clear glass.
 // `loss` is the luminance the firefly clamp removed (clamp.wgsl); `roughness` the first hit's.
-// `beyond` is what accum[2n + i] sums, its w 1 where the camera ray went straight on to the scene's end.
-struct PathResult { radiance: vec3<f32>, albedo: vec3<f32>, normal: vec3<f32>, t: f32, hit: u32, loss: f32, roughness: f32, beyond: vec4<f32> };
+// `picture` and `taken` are what the parts of PHOTO_PICTURE and PHOTO_WINDOWS sum.
+struct PathResult { radiance: vec3<f32>, albedo: vec3<f32>, normal: vec3<f32>, t: f32, hit: u32, loss: f32, roughness: f32, picture: vec4<f32>, taken: vec3<f32> };
 
 // The radiance arriving along the ray (o, d) (unit d) of a path that has made start_depth
 // vertices; `mode` and `prev_pdf` say how its first segment treats area lights, and `look` LOOK_NOT that
@@ -291,8 +291,13 @@ fn path_radiance(o_in: vec3<f32>, d_in: vec3<f32>, start_depth: u32, mode_in: u3
     res.hit = 0u;
     res.loss = 0.0;
     res.roughness = 0.0;
-    res.beyond = vec4<f32>(0.0);
+    res.picture = vec4<f32>(0.0);
+    res.taken = vec3<f32>(0.0);
     let picture = (frame.photo.x & PHOTO_PICTURE) != 0u;
+    // Whether the path has gone straight on into the open air, and what it had added up to by then.
+    let windows = (frame.photo.x & PHOTO_WINDOWS) != 0u;
+    var outdoors = false;
+    var indoor_light = vec3<f32>(0.0);
     // Whether glass has mirrored the path, and what the panes before here let through straight on: a
     // path that glass mirrors says nothing about what is behind it, so a picture there has no noise.
     var turned = false;
@@ -346,19 +351,20 @@ fn path_radiance(o_in: vec3<f32>, d_in: vec3<f32>, start_depth: u32, mode_in: u3
         if (h.t < 0.0) {
             let straight = bounce == 0u && !mirrored;
             if (straight && picture && passed > 0u) {
-                res.beyond = select(vec4<f32>(clear, 1.0), vec4<f32>(0.0), turned);
+                res.picture = select(vec4<f32>(clear, 1.0), vec4<f32>(0.0), turned);
                 break;
             }
-            // The sky has no light sample, so every ray that escapes counts it.
-            let sky = pt_clamp(throughput * env_escape(d, select(bounce, max(bounce, 1u), passed > 0u), mode, prev_pdf), seen_as, &clamp_loss);
-            let unseen = select(0.0, frame.photo_f.w, straight);
-            res.radiance = res.radiance + sky * (1.0 - unseen);
-            if (!picture) {
-                res.beyond = vec4<f32>(sky * unseen, 0.0);
-            } else if (depth == 0u) {
+            if (picture && depth == 0u) {
                 // Beside the scene: a pixel that shows a surface too keeps its shading (tracer.rs `backdrop_composite`).
-                res.beyond.w = 1.0;
+                res.picture.w = 1.0;
             }
+            if (windows && straight && !outdoors) {
+                // The sky where there is no pane.
+                outdoors = true;
+                indoor_light = res.radiance;
+            }
+            // The sky has no light sample, so every ray that escapes counts it.
+            res.radiance = res.radiance + pt_clamp(throughput * env_escape(d, select(bounce, max(bounce, 1u), passed > 0u), mode, prev_pdf), seen_as, &clamp_loss);
             res.radiance = res.radiance + pt_clamp(throughput * sun_disc_seen(d, seen_as, mode, prev_pdf), seen_as, &clamp_loss);
             break;
         }
@@ -400,7 +406,7 @@ fn path_radiance(o_in: vec3<f32>, d_in: vec3<f32>, start_depth: u32, mode_in: u3
             }
         }
         if (picture && !glass && bounce == 0u && !turned) {
-            res.beyond.w = 1.0;
+            res.picture.w = 1.0;
         }
         if (bounce == 0u || (m.flags & MAT_EMIT_CAMERA_ONLY) == 0u) {
             res.radiance = res.radiance + pt_clamp(throughput * m.emission, seen_as, &clamp_loss);
@@ -430,6 +436,10 @@ fn path_radiance(o_in: vec3<f32>, d_in: vec3<f32>, start_depth: u32, mode_in: u3
             // Inside the pane the way is bent; beyond it, it is the old one again or a mirrored one.
             mirrored = dot(s.dir, aim) < 0.99999;
             mode = select(aim_mode, AREA_SEEN, mirrored);
+            if (windows && !outdoors && bounce == 0u && !mirrored && (tri.flags & TRI_TO_OUTDOORS) != 0u && dot(s.dir, tri.n) > 0.0) {
+                outdoors = true;
+                indoor_light = res.radiance;
+            }
         } else {
             if (s.specular != 0u) {
                 mode = AREA_SEEN;
@@ -455,6 +465,10 @@ fn path_radiance(o_in: vec3<f32>, d_in: vec3<f32>, start_depth: u32, mode_in: u3
             throughput = throughput / q;
         }
     }
+    if (outdoors) {
+        res.taken = (res.radiance - indoor_light) * frame.photo_f.w;
+        res.radiance = res.radiance - res.taken;
+    }
     res.loss = clamp_loss;
     return res;
 }
@@ -479,7 +493,8 @@ fn trace_main(@builtin(global_invocation_id) at: vec3<u32>) {
     var sq = 0.0;
     var hits = 0u;
     var loss = 0.0;
-    var beyond = vec4<f32>(0.0);
+    var picture = vec4<f32>(0.0);
+    var taken = vec3<f32>(0.0);
     // [p22g] Averaged guides (learned denoiser only): sums of albedo and normal over every sample; the
     // hit flag + roughness and the distance stay sample 0's. post.rs divides by the pixel's count.
     let aov_mean = (frame.photo.x & PHOTO_AOV_MEAN) != 0u;
@@ -495,10 +510,9 @@ fn trace_main(@builtin(global_invocation_id) at: vec3<u32>) {
         let cam = camera_ray(px, py, &r);
         let res = path_radiance(cam.o, cam.d, 0u, AREA_SEEN, 0.0, select(LOOK_DONE, LOOK_NOT, aov_mean || s == 0u), &r);
         hits = hits + res.hit;
-        if (finite_rgb(res.beyond.xyz)) {
-            beyond = beyond + res.beyond;
-        }
+        picture = picture + res.picture;
         if (finite_rgb(res.radiance)) {
+            taken = taken + res.taken;
             let l = dot(res.radiance, vec3<f32>(0.2126, 0.7152, 0.0722));
             sum = sum + res.radiance;
             sq = sq + l * l;
@@ -537,8 +551,13 @@ fn trace_main(@builtin(global_invocation_id) at: vec3<u32>) {
     accum[n_pixels + i].y = accum[n_pixels + i].y + f32(hits);
     // The luminance the firefly clamp removed (clamp.wgsl).
     accum[n_pixels + i].z = accum[n_pixels + i].z + loss;
-    if ((frame.photo.x & PHOTO_BEYOND) != 0u) {
-        accum[2u * n_pixels + i] = accum[2u * n_pixels + i] + beyond;
+    var part = 2u * n_pixels + i;
+    if ((frame.photo.x & PHOTO_PICTURE) != 0u) {
+        accum[part] = accum[part] + picture;
+        part = part + n_pixels;
+    }
+    if ((frame.photo.x & PHOTO_WINDOWS) != 0u) {
+        accum[part] = accum[part] + vec4<f32>(taken, 0.0);
     }
 }
 

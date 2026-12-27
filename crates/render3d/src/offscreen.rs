@@ -895,8 +895,6 @@ impl Offscreen {
             .lit
             .and_then(|frame| frame.lighting.environment.clone())
             .filter(|e| e.visible && e.is_valid() && self.last_look.tone_map != 0 && opts.style != Style::HiddenLine);
-        // The sky is seen at the look's own brightness; what it lights is not.
-        let sky_exposure = self.last_look.exposure * opts.lit.map_or(1.0, |frame| frame.lighting.look.sky.view_scale());
         match (&scene.backdrop, opts.style) {
             (_, style) if opts.sky_and_ground && style != Style::HiddenLine => {
                 if self.backdrop.is_none() {
@@ -921,7 +919,7 @@ impl Offscreen {
                         &self.device,
                         &self.queue,
                         env,
-                        sky_exposure,
+                        self.last_look.exposure,
                         self.last_look.tone_map,
                         (self.targets.width, self.targets.height),
                         vp,

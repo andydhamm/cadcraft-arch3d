@@ -64,12 +64,17 @@ pub const PHOTO_SUN_DISC: u32 = 32;
 pub const PHOTO_CLAMP: u32 = 64;
 pub const PHOTO_ADAPTIVE: u32 = 128;
 pub const PHOTO_SHIFT: u32 = 256;
-/// The third part of the accumulator is there: what the camera sees past the scene goes into it.
-pub const PHOTO_BEYOND: u32 = 1024;
-/// A picture stands behind the scene (needs `PHOTO_BEYOND`): the sky is not seen in its place.
-pub const PHOTO_PICTURE: u32 = 2048;
+/// A picture stands behind the scene: the accumulator has a part for the share of it that arrives.
+pub const PHOTO_PICTURE: u32 = 1024;
+/// The camera is in a room and sees the open air darker by `photo_f[3]`: the accumulator has a part for
+/// what that takes, after the picture's.
+pub const PHOTO_WINDOWS: u32 = 2048;
 /// The triangle is single-sided (front-facing only; the normal points outward).
 pub const TRI_SINGLE_SIDED: u32 = 8;
+/// The face of an opening's pane with the open air in front of it ([`mark_outdoors`]).
+pub const TRI_TO_OUTDOORS: u32 = 256;
+/// How far in front of a pane its other side is looked for: past the rest of a thick wall.
+const PAST_PANE: f32 = 0.6;
 
 /// `GpuLight::kind`.
 pub const LIGHT_POINT: u32 = 0;
@@ -234,8 +239,8 @@ pub struct GpuFrame {
     pub cam_right: [f32; 4],
     pub cam_up: [f32; 4],
     pub cam_fwd: [f32; 4],
-    /// [p22] Edge radius override or -1, sun disc cos half angle, clamp limit in nits, the share of the
-    /// sky's radiance the camera does not see (below 0 it is seen brighter).
+    /// [p22] Edge radius override or -1, sun disc cos half angle, clamp limit in nits, the share of
+    /// the open air's radiance a camera in a room does not see.
     pub photo_f: [f32; 4],
 }
 
@@ -395,6 +400,24 @@ pub fn material_names(scene: &Scene3d, ground: bool) -> Vec<String> {
         names.push(h.material.clone());
     }
     names
+}
+
+/// Whether the material `name` is an opening's (see [`material_for`]).
+fn of_an_opening(name: &str) -> bool {
+    ["window-", "door-"].iter().any(|p| name.get(..p.len()).is_some_and(|n| n.eq_ignore_ascii_case(p)))
+}
+
+/// Give [`TRI_TO_OUTDOORS`] to the faces of the openings' panes that have none of `rooms` in front of them.
+/// `names[i]` is the name of material `i`. (Openings are never shared copies: their triangles stand in the scene.)
+pub fn mark_outdoors(gpu: &mut GpuScene, names: &[String], rooms: &crate::indoors::Indoors) {
+    for t in gpu.tris.iter_mut().filter(|t| t.flags & MAT_GLASS != 0) {
+        if names.get(t.material as usize).is_some_and(|n| of_an_opening(n)) {
+            let front = [0, 1, 2].map(|k| t.v0[k] + (t.e1[k] + t.e2[k]) / 3.0 + t.n[k] * PAST_PANE);
+            if !rooms.holds(front) {
+                t.flags |= TRI_TO_OUTDOORS;
+            }
+        }
+    }
 }
 
 /// Fill the extension fields of `gpu`'s materials (`names[i]` is material `i`'s name, see
@@ -1521,8 +1544,9 @@ mod tests {
             ("PHOTO_CLAMP", PHOTO_CLAMP),
             ("PHOTO_ADAPTIVE", PHOTO_ADAPTIVE),
             ("PHOTO_SHIFT", PHOTO_SHIFT),
-            ("PHOTO_BEYOND", PHOTO_BEYOND),
             ("PHOTO_PICTURE", PHOTO_PICTURE),
+            ("PHOTO_WINDOWS", PHOTO_WINDOWS),
+            ("TRI_TO_OUTDOORS", TRI_TO_OUTDOORS),
             ("MAT_THIN", MAT_THIN),
             ("MAT_EXT", MAT_EXT),
             ("MAT_TRANS", MAT_TRANS),

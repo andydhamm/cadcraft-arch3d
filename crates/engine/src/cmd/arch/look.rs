@@ -31,6 +31,7 @@ pub(crate) const LOOK_KEYS: &[&str] = &[
     "aperture",
     "focus",
     "film",
+    "windowStops",
 ];
 
 /// `look` command spec.
@@ -38,7 +39,7 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("look", "Render Look", run_look)
             .menu(&["Architecture", "Render", "Render Look"])
-            .params("{technique?: standard|path|clay|technical|photoreal, exposure?: \"auto\"|{ev100: -10..24}, toneMap?: aces|hable|none, sun?: false|\"default\"|{on?, intensity?: 0..200000, shadows?, angle?: name|null}, sky?: bool|{on?, turbidity?: 1.7..10, stars?, moon?: {lux?: 0..10, azimuth?, elevation?: -90..90}, viewStops?: -10..10}, lightSet?: name|null, cutaway?: bool, clip?: null|{min: [x,y,z], max: [x,y,z]}, nearClip?: null|metres, projection?: rectilinear|panini, compression?: 0..1, shift?: -1..1, aperture?: null|0.5..64, focus?: null|metres in (0, 10000], film?: null|photoreal|{bloom?: 0..1, bloomThreshold?: >0, vignette?: 0..1, whiteBalance?: null|1500..15000, contrast?: 0.5..2, saturation?: 0..2, lift?: -0.5..0.5}} (sun also takes disc?: 0..10 degrees)")
+            .params("{technique?: standard|path|clay|technical|photoreal, exposure?: \"auto\"|{ev100: -10..24}, toneMap?: aces|hable|none, sun?: false|\"default\"|{on?, intensity?: 0..200000, shadows?, angle?: name|null}, sky?: bool|{on?, turbidity?: 1.7..10, stars?, moon?: {lux?: 0..10, azimuth?, elevation?: -90..90}}, lightSet?: name|null, cutaway?: bool, clip?: null|{min: [x,y,z], max: [x,y,z]}, nearClip?: null|metres, projection?: rectilinear|panini, compression?: 0..1, shift?: -1..1, aperture?: null|0.5..64, focus?: null|metres in (0, 10000], film?: null|photoreal|{bloom?: 0..1, bloomThreshold?: >0, vignette?: 0..1, whiteBalance?: null|1500..15000, contrast?: 0.5..2, saturation?: 0..2, lift?: -0.5..0.5}, windowStops?: 0..10 (how much darker a camera in a room sees the open air; path tracer)} (sun also takes disc?: 0..10 degrees)")
             .interactive(|_| Ok(Box::new(LookM::default()))),
     ]
 }
@@ -53,7 +54,6 @@ enum LookState {
     ToneMap,
     Sun,
     Sky,
-    SkyView,
     LightSet,
     Cutaway,
     NearClip,
@@ -63,6 +63,7 @@ enum LookState {
     Aperture,
     Focus,
     Film,
+    Windows,
     Backdrop,
 }
 
@@ -87,7 +88,6 @@ impl Interactive for LookM {
                     "ToneMap".into(),
                     "Sun".into(),
                     "Sky".into(),
-                    "SkyView".into(),
                     "Lights".into(),
                     "Cutaway".into(),
                     "Near".into(),
@@ -97,6 +97,7 @@ impl Interactive for LookM {
                     "Aperture".into(),
                     "Focus".into(),
                     "Film".into(),
+                    "Windows".into(),
                     "Backdrop".into(),
                 ];
                 p
@@ -126,11 +127,6 @@ impl Interactive for LookM {
             LookState::Sky => {
                 let mut p = Prompt::new("Sky on/off:", Accept::TEXT);
                 p.keywords = vec!["on".into(), "off".into()];
-                p
-            }
-            LookState::SkyView => {
-                let mut p =
-                    Prompt::new("Stops the sky is seen brighter than it shines (-10..10; -4 from a lit room by day, 0 = as it is):", Accept::TEXT);
                 p
             }
             LookState::LightSet => {
@@ -174,6 +170,9 @@ impl Interactive for LookM {
                 p.keywords = vec!["none".into(), "photoreal".into()];
                 p
             }
+            LookState::Windows => {
+                Prompt::new("Stops to darken the view out of the windows (0..10, 0 = off; 3 suits a lit room by day):", Accept::TEXT)
+            }
             LookState::Backdrop => {
                 let mut p = Prompt::new("Backdrop:", Accept::TEXT);
                 p.keywords = vec!["sky".into(), "none".into()];
@@ -199,7 +198,6 @@ impl Interactive for LookM {
                             "ToneMap" => LookState::ToneMap,
                             "Sun" => LookState::Sun,
                             "Sky" => LookState::Sky,
-                            "SkyView" => LookState::SkyView,
                             "Lights" => LookState::LightSet,
                             "Cutaway" => LookState::Cutaway,
                             "Near" => LookState::NearClip,
@@ -209,6 +207,7 @@ impl Interactive for LookM {
                             "Aperture" => LookState::Aperture,
                             "Focus" => LookState::Focus,
                             "Film" => LookState::Film,
+                            "Windows" => LookState::Windows,
                             "Backdrop" => LookState::Backdrop,
                             _ => LookState::Main,
                         };
@@ -317,12 +316,12 @@ impl Interactive for LookM {
                         self.state = LookState::Main;
                         s.execute("look", &params)
                     }
-                    LookState::SkyView => {
+                    LookState::Windows => {
                         let v: f64 = match t.trim().parse() {
                             Ok(v) => v,
                             Err(_) => return Ok(Step::Continue),
                         };
-                        let params = json!({"sky": {"viewStops": v}});
+                        let params = json!({"windowStops": v});
                         self.state = LookState::Main;
                         s.execute("look", &params)
                     }
@@ -461,19 +460,10 @@ fn global_look(model: &ArchModel) -> Look {
     l
 }
 
-/// A look as JSON, with exactly the keys the acceptance checks compare, and `sky.viewStops` where it is not 0.
+/// A look as JSON, with exactly the keys the acceptance checks compare, and `windowStops` where it is set.
 pub(crate) fn describe_look(l: &Look) -> Value {
     let enum_name = |v: Result<Value, serde_json::Error>| v.unwrap_or(Value::Null);
-    let mut sky = json!({
-        "on": l.sky.on,
-        "turbidity": l.sky.turbidity,
-        "stars": l.sky.stars,
-        "moon": {"lux": l.sky.moon.lux, "azimuth": l.sky.moon.azimuth, "elevation": l.sky.moon.elevation},
-    });
-    if let Some(o) = sky.as_object_mut().filter(|_| l.sky.view_stops != 0.0) {
-        o.insert("viewStops".into(), json!(l.sky.view_stops));
-    }
-    json!({
+    let mut out = json!({
         "technique": enum_name(serde_json::to_value(l.technique)),
         "exposure": match l.exposure {
             ExposureSetting::Auto => json!("auto"),
@@ -497,13 +487,22 @@ pub(crate) fn describe_look(l: &Look) -> Value {
             "saturation": l.film.saturation,
             "lift": l.film.lift,
         },
-        "sky": sky,
+        "sky": {
+            "on": l.sky.on,
+            "turbidity": l.sky.turbidity,
+            "stars": l.sky.stars,
+            "moon": {"lux": l.sky.moon.lux, "azimuth": l.sky.moon.azimuth, "elevation": l.sky.moon.elevation},
+        },
         "backdrop": l.backdrop.as_ref().map_or(Value::Null, describe_backdrop),
         "lightSet": l.light_set,
         "cutaway": l.cutaway,
         "clip": l.clip.as_ref().map_or(Value::Null, |c| json!({"min": c.min, "max": c.max})),
         "nearClip": l.near_clip,
-    })
+    });
+    if let Some(o) = out.as_object_mut().filter(|_| l.window_stops != 0.0) {
+        o.insert("windowStops".into(), json!(l.window_stops));
+    }
+    out
 }
 
 fn parse_technique(cmd: &str, v: &Value) -> Result<Technique, EngineError> {
@@ -713,7 +712,7 @@ fn parse_sky(cmd: &str, v: &Value, look: &mut Look) -> Result<(), EngineError> {
     match v {
         Value::Bool(b) => look.sky.on = *b,
         Value::Object(o) => {
-            check_keys(cmd, "`sky`", o, &["on", "turbidity", "stars", "moon", "viewStops"])?;
+            check_keys(cmd, "`sky`", o, &["on", "turbidity", "stars", "moon"])?;
             if let Some(x) = o.get("on") {
                 look.sky.on = bool_of(cmd, "sky.on", x)?;
             }
@@ -722,9 +721,6 @@ fn parse_sky(cmd: &str, v: &Value, look: &mut Look) -> Result<(), EngineError> {
             }
             if let Some(x) = o.get("stars") {
                 look.sky.stars = bool_of(cmd, "sky.stars", x)?;
-            }
-            if let Some(x) = o.get("viewStops") {
-                look.sky.view_stops = num_of(cmd, "sky.viewStops", x)?;
             }
             if let Some(m) = o.get("moon") {
                 let Value::Object(mo) = m else { return Err(parse_err(cmd, "sky.moon", m, "an object")) };
@@ -826,6 +822,7 @@ pub(crate) fn apply_look_params_with(
             }
             "focus" => parse_focus(cmd, v, allow_pick, &mut work)?,
             "film" => parse_film(cmd, v, &mut work)?,
+            "windowStops" => work.window_stops = num_of(cmd, "windowStops", v)?,
             "nearClip" => match v {
                 Value::Null => work.near_clip = None,
                 _ => work.near_clip = Some(num_of(cmd, "nearClip", v)?),
@@ -1218,33 +1215,31 @@ mod tests {
     }
 
     #[test]
-    fn the_seen_sky_is_set_kept_refused_and_undone() {
+    fn window_stops_are_set_kept_refused_and_undone() {
         let mut s = Session::new();
-        assert!(s.execute("look", &json!({})).unwrap()["look"]["sky"].get("viewStops").is_none(), "told only where it is set");
+        assert!(s.execute("look", &json!({})).unwrap()["look"].get("windowStops").is_none(), "told only where it is set");
         s.execute("camera", &json!({"save": "outside", "azimuth": 0.0})).unwrap();
-        let r = s.execute("look", &json!({"sky": {"viewStops": -4}})).unwrap();
-        assert_eq!(r["look"]["sky"]["viewStops"], json!(-4.0));
-        assert_eq!((r["look"]["sky"]["on"].clone(), r["look"]["sky"]["turbidity"].clone()), (json!(true), json!(3.0)));
-        for bad in [json!(11), json!(-10.5), json!("dark"), json!(null), json!([1])] {
-            let e = s.execute("look", &json!({"sky": {"viewStops": bad}})).unwrap_err().to_string();
-            assert!(e.contains("sky.viewStops"), "{e}");
-            assert_eq!(s.doc().unwrap().arch.look.sky.view_stops, -4.0, "a refused call changes nothing");
+        assert_eq!(s.execute("look", &json!({"windowStops": 3})).unwrap()["look"]["windowStops"], json!(3.0));
+        for bad in [json!(11), json!(-1), json!("dark"), json!(null), json!([1])] {
+            let e = s.execute("look", &json!({"windowStops": bad})).unwrap_err().to_string();
+            assert!(e.contains("windowStops"), "{e}");
+            assert_eq!(s.doc().unwrap().arch.look.window_stops, 3.0, "a refused call changes nothing");
         }
-        // A camera has its own, and takes the drawing's when it is saved.
-        let r = s.execute("camera", &json!({"save": "inside", "azimuth": 0.0, "sky": {"viewStops": -5}})).unwrap();
-        let stops: Vec<Value> = r["cameras"].as_array().unwrap().iter().map(|c| c["look"]["sky"]["viewStops"].clone()).collect();
-        assert_eq!(stops, [Value::Null, json!(-5.0)]);
+        // A camera has its own.
+        let r = s.execute("camera", &json!({"save": "inside", "azimuth": 0.0, "windowStops": 4})).unwrap();
+        let stops: Vec<Value> = r["cameras"].as_array().unwrap().iter().map(|c| c["look"]["windowStops"].clone()).collect();
+        assert_eq!(stops, [Value::Null, json!(4.0)]);
         s.undo().unwrap();
         s.undo().unwrap();
-        assert_eq!(s.doc().unwrap().arch.look.sky.view_stops, 0.0);
+        assert_eq!(s.doc().unwrap().arch.look.window_stops, 0.0);
         s.redo().unwrap();
-        assert_eq!(s.doc().unwrap().arch.look.sky.view_stops, -4.0);
+        assert_eq!(s.doc().unwrap().arch.look.window_stops, 3.0);
         // The interactive tool asks for the number, and asks again for what is not one.
         s.start("look").unwrap();
-        s.input(Input::Keyword("SkyView".to_string())).unwrap();
+        s.input(Input::Keyword("Windows".to_string())).unwrap();
         s.input(Input::Text("dark".to_string())).unwrap();
-        s.input(Input::Text("-3.5".to_string())).unwrap();
-        assert_eq!(s.doc().unwrap().arch.look.sky.view_stops, -3.5);
+        s.input(Input::Text("2.5".to_string())).unwrap();
+        assert_eq!(s.doc().unwrap().arch.look.window_stops, 2.5);
     }
 
     #[test]

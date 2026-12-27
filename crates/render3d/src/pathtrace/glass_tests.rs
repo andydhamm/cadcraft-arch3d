@@ -157,28 +157,92 @@ fn a_picture_behind_the_scene_shows_through_glass() {
     assert!(mean(&lit) > mean(&rgba) + 0.05, "{} beside {}", mean(&lit), mean(&rgba));
 }
 
-/// Four stops off the seen sky are four stops, beside a pane and through it, and nothing else changes: the
-/// light on the floor and the exposure the meter finds.
-#[test]
-fn a_dimmed_sky_leaves_the_light_and_the_meter_alone() {
-    let (s, up) = under_a_pane([0.0, 0.0, 0.0, 1.0]);
-    let bright = even_sky(1000.0, true);
-    let mut dim = bright.clone();
-    dim.look.sky.view_stops = -4.0;
-    let Some(gpu) = shared_compute() else { return };
-    let opts = PathOptions { spp: 64, bounces: 2, denoise: false, rt: false, ..PathOptions::default() };
-    let shot = |s: &Scene3d, camera: &Camera, l: &Lighting| super::maps_tests::shoot_with(&gpu, s, camera.clone(), l, &opts).light;
-    for (a, b) in shot(&s, &up, &bright).iter().zip(shot(&s, &up, &dim)) {
-        for c in 0..3 {
-            assert!((a[c] / 16.0 - b[c]).abs() < 0.005 * a[c].max(1.0), "{b:?} beside {a:?}");
-        }
+/// Two rooms with a window between them at x = 5, one from the first into the open at x = -0.1, a bright board
+/// in front of that and `even_sky` over it.
+fn two_rooms() -> Scene3d {
+    use cadcraft_doc::arch::{ArchModel, Level, Opening, OpeningKind, Room, Wall};
+    use cadcraft_geom::Vec2;
+    let ring = |a: f64, b: f64| [(a, 0.0), (b, 0.0), (b, 8.0), (a, 8.0)].map(|(x, y)| Vec2::new(x, y)).to_vec();
+    let mut m = ArchModel { levels: vec![Level::default()], ..Default::default() };
+    for (id, a, b) in [(1, 0.0, 4.9), (2, 5.1, 10.0)] {
+        m.rooms.push(Room { id: ArchId(id), polygon: ring(a, b), ..Default::default() });
     }
-    let grey = scene(&[]);
-    let lit = |l: &Lighting| shot(&grey, &above(2.0), l);
-    assert!(lit(&bright).iter().zip(lit(&dim)).skip(20 * SIZE as usize + 20).take(8).all(|(a, b)| *a == b && a[0] > 1.0), "the floor");
-    // The pane shows only sky: the meter reads it as it shines.
-    let auto = PathOptions { exposure: Exposure::Auto, ..opts.clone() };
-    let mut day = [bright, dim].map(|l| Lighting { sun: Some(crate::Light::DEFAULT), ..l });
-    let exposure = day.each_mut().map(|l| finished(&s, &up, l, &auto).unwrap().1.exposure);
-    assert!((exposure[0] / exposure[1] - 1.0).abs() < 0.01, "{exposure:?}");
+    for (id, x) in [(1, 5.0), (2, -0.1)] {
+        let (start, end) = (Vec2::new(x, 0.0), Vec2::new(x, 8.0));
+        m.walls.push(Wall { id: ArchId(id), start, end, thickness: 0.2, height: 2.4, exterior: id == 2, ..Default::default() });
+        let kind = OpeningKind::Window;
+        m.openings.push(Opening { id: ArchId(id), host: ArchId(id), offset: 4.0, width: 2.0, height: 1.2, sill: 0.8, kind, ..Default::default() });
+    }
+    let mut s = Scene3d::build(&m);
+    let mut board = Mesh::new("mat", ArchId(77));
+    board.push_prism(&[[-6.0, 0.0], [-5.8, 0.0], [-5.8, 8.0], [-6.0, 8.0]].map(|[x, y]| Vec2::new(x, y)), 0.0, 1.5);
+    s.meshes.push(board);
+    s.materials.insert("mat".into(), matte());
+    s
+}
+
+/// `windowStops` darkens the sky and the garden behind a window for a camera in the room by as many stops, and
+/// nothing else: not the room, its light or its exposure, not the next room behind glass, and not the
+/// room as it is seen from outside.
+#[test]
+fn window_stops_darken_the_open_air_alone() {
+    let Some(gpu) = shared_compute() else { return };
+    let s = two_rooms();
+    let opts = PathOptions { spp: 32, bounces: 2, denoise: false, rt: false, ..PathOptions::default() };
+    let sky = Lighting { sun: Some(crate::Light { dir: [-0.6, 0.0, 0.8], ..crate::Light::DEFAULT }), ..even_sky(3000.0, true) };
+    let mut dark = sky.clone();
+    dark.look.window_stops = 3.0;
+    let from = |x: f64, to: f64| {
+        Camera::Full(crate::camera::FullCamera::new(cadcraft_geom::Vec3::new(x, 4.0, 1.4), cadcraft_geom::Vec3::new(to, 4.0, 1.4), 80.0))
+    };
+    let pair = |c: &Camera| [&sky, &dark].map(|l| super::maps_tests::shoot_with(&gpu, &s, c.clone(), l, &opts).light);
+
+    let [a, b] = pair(&from(3.0, 0.0));
+    let part = |x: u32, y: u32| {
+        let i = (y * SIZE + x) as usize;
+        (super::luminance(b[i]) / super::luminance(a[i]), super::luminance(a[i]))
+    };
+    let (sky_part, board_part) = (part(SIZE / 2 + 3, SIZE / 2 - 3), part(SIZE / 2 + 3, SIZE / 2 + 1));
+    assert!(sky_part.1 > 2000.0 && board_part.1 > 100.0 && board_part.1 < 0.9 * sky_part.1, "{sky_part:?} {board_part:?}");
+    for (share, light) in [sky_part, board_part] {
+        assert!((share - 0.125).abs() < 0.03, "{share} of {light}");
+    }
+    let rows = |y: std::ops::Range<u32>| (y.start * SIZE) as usize..(y.end * SIZE) as usize;
+    assert!(a[rows(0..8)] == b[rows(0..8)] && a[rows(SIZE - 8..SIZE)] == b[rows(SIZE - 8..SIZE)], "the room");
+    assert!(a[rows(SIZE - 8..SIZE)].iter().any(|p| p[1] > 1.0), "which has some light");
+
+    for (view, what) in [(from(2.0, 9.0), "the next room"), (from(-3.0, 3.0), "the room from outside")] {
+        let [a, b] = pair(&view);
+        assert!(a == b && a.iter().any(|p| p[1] > 1.0), "{what}");
+    }
+    let auto = PathOptions { exposure: Exposure::Auto, ..opts };
+    let [plain, darkened, outside] =
+        [(&sky, 3.0, 0.0), (&dark, 3.0, 0.0), (&dark, -3.0, 3.0)].map(|(l, x, to)| finished(&s, &from(x, to), l, &auto).unwrap().1);
+    assert!((plain.exposure / darkened.exposure - 1.0).abs() < 0.01, "{} and {}", plain.exposure, darkened.exposure);
+    assert_eq!((plain.texture_note, darkened.texture_note), (None, None));
+    assert!(outside.texture_note.is_some_and(|n| n.contains("windowStops")), "it says that it changed nothing");
+}
+
+/// A picture behind the scene is in display colours: the garden before it gets darker, the picture does not, and
+/// the two parts of the accumulator do not mix.
+#[test]
+fn window_stops_leave_a_picture_alone() {
+    let mut s = two_rooms();
+    s.backdrop = Some(cadcraft_doc::arch::Backdrop::Colour { colour: [48, 96, 192] });
+    let plain = even_sky(3000.0, false);
+    let mut dark = plain.clone();
+    dark.look.window_stops = 3.0;
+    let opts = PathOptions { spp: 32, bounces: 2, denoise: false, exposure: Exposure::Fixed(1.0 / 3000.0), rt: false, ..PathOptions::default() };
+    let view = Camera::Full(crate::camera::FullCamera::new(cadcraft_geom::Vec3::new(3.0, 4.0, 1.4), cadcraft_geom::Vec3::new(0.0, 4.0, 1.4), 80.0));
+    let Some((a, _)) = finished(&s, &view, &plain, &opts) else { return };
+    let (b, _) = finished(&s, &view, &dark, &opts).unwrap();
+    let blue = |rgba: &[u8], y: u32| rgba[((y * SIZE + SIZE / 2 + 3) * 4 + 2) as usize];
+    let (sky, board) = (SIZE / 2 - 3, SIZE / 2 + 1);
+    assert!(
+        (165..=185).contains(&blue(&a, sky)) && blue(&a, sky).abs_diff(blue(&b, sky)) <= 2,
+        "the picture: {} and {}",
+        blue(&a, sky),
+        blue(&b, sky)
+    );
+    assert!(f32::from(blue(&b, board)) < 0.5 * f32::from(blue(&a, board)), "the board: {} and {}", blue(&a, board), blue(&b, board));
 }

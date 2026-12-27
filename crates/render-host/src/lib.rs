@@ -8,7 +8,7 @@ use cadcraft_arch3d::lens::{LensView, project_point_lens, ray_at_lens};
 use cadcraft_arch3d::light::scene_lights_with;
 use cadcraft_arch3d::pick::Bvh;
 use cadcraft_arch3d::view_filter::ViewFilter;
-use cadcraft_engine::doc::arch::{ExposureSetting, LightSet, Look, SkyLook};
+use cadcraft_engine::doc::arch::{ExposureSetting, LightSet, Look};
 use cadcraft_engine::{FinalMode, IlluminanceRequest, PathParams, RenderHooks, RenderRequest, RenderStats, SunChoice, set_render_hooks};
 use cadcraft_geom::Vec3;
 use cadcraft_render3d::adapter::AdapterChoice;
@@ -341,8 +341,7 @@ fn environment_cached(
 ) -> Option<std::sync::Arc<cadcraft_render3d::Environment>> {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    // How bright the sky is seen does not change the map.
-    format!("{:?}", SkyLook { view_stops: 0.0, ..look.sky.clone() }).hash(&mut h);
+    format!("{:?}", look.sky).hash(&mut h);
     format!("{:?}", look.backdrop).hash(&mut h);
     sun_dir.map(|d| d.map(f64::to_bits)).hash(&mut h);
     revision.hash(&mut h);
