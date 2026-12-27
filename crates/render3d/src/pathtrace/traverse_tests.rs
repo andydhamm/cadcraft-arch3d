@@ -47,7 +47,7 @@ fn random_prisms(rng: &mut Rng, count: usize) -> Scene3d {
 #[cfg(test)]
 mod traverse_tests {
     use super::*;
-    use crate::pathtrace::scene_gpu::material_for;
+    use crate::pathtrace::scene_gpu::{MAT_GLASS, MAT_NO_SHADOW, material_for};
 
     /// What `faces` faces of glass panes pass of a ray at cosine `c`: each its tint and, for the exact
     /// reflectance F of the face, the root of (1 - F) / (1 + F), so that two are a pane with all the
@@ -101,6 +101,101 @@ mod traverse_tests {
                 None => assert!(got_t < 0.0, "miss expected: {got:?}"),
             }
         }
+    }
+
+    /// Rays along the axes, from places in the planes of the boxes, beside them and between them, meet what
+    /// `trace_cpu` says: a part of a direction that is 0 has no number to multiply by.
+    #[test]
+    fn rays_along_the_axes_meet_what_trace_cpu_says() {
+        let Some(gpu) = crate::gputest::shared_compute() else {
+            eprintln!("SKIP: no compute device");
+            return;
+        };
+        // Whole numbers, so every card reckons without rounding.
+        let boxes = (0..27).map(|k| [k % 3, k / 3 % 3, k / 9].map(|c| c as f32 * 6.0 - 7.0));
+        let meshes = boxes.enumerate().map(|(k, c)| prism("wall", k as u32 + 1, c, c.map(|v| v + 2.0))).collect();
+        let gpu_scene = build_gpu_scene(&Scene3d { meshes, ..Default::default() }, false, None);
+        let buffers = upload_scene(&gpu, &gpu_scene);
+        let mut probes = Vec::new();
+        for axis in 0..3 {
+            for way in [1.0f32, -1.0] {
+                for (a, b) in (0..20).flat_map(|a| (0..20).map(move |b| (a as f32 - 9.0, b as f32 - 9.0))) {
+                    for from in [-20.0f32, -2.0] {
+                        let (mut point, mut normal) = ([a, b, from * way], [0.0, -0.0, way]);
+                        point.rotate_right(axis);
+                        normal.rotate_right(axis);
+                        probes.push(GpuProbe { point, normal, ..Default::default() });
+                    }
+                }
+            }
+        }
+        let frame = GpuFrame { probe_count: probes.len() as u32, ..Default::default() };
+        let out = run_entry(&gpu, &buffers, "traverse_test_main", &frame, &probes).unwrap();
+        let mut hits = 0;
+        for (p, got) in probes.iter().zip(&out) {
+            let want = gpu_scene.trace_cpu(p.point, p.normal, 1e30).map_or(-1.0, |h| h.t);
+            hits += usize::from(want > 0.0);
+            assert_eq!(got[0], want, "from {:?} along {:?}", p.point, p.normal);
+        }
+        assert!(hits > 500 && hits < probes.len() - 500, "{hits} of {}", probes.len());
+    }
+
+    /// A shadow ray that stops at the first opaque triangle it finds lets through what a walk from each face to
+    /// the next nearest does.
+    #[test]
+    fn a_shadow_ray_agrees_with_a_walk_from_face_to_face() {
+        let Some(gpu) = crate::gputest::shared_compute() else {
+            eprintln!("SKIP: no compute device");
+            return;
+        };
+        let mut rng = Rng(7);
+        let gpu_scene = build_gpu_scene(&random_prisms(&mut rng, 24), false, None);
+        let buffers = upload_scene(&gpu, &gpu_scene);
+        let probes = random_rays(&mut rng, 512, |rng| rng.between(2.0, 14.0));
+        let frame = GpuFrame { probe_count: probes.len() as u32, ..Default::default() };
+        let out = run_entry(&gpu, &buffers, "visibility_test_main", &frame, &probes).unwrap();
+        let (mut shut, mut clear, mut tinted) = (0, 0, 0);
+        for (probe, got) in probes.iter().zip(&out) {
+            let (mut want, mut done) = ([1.0f32; 3], 0.0);
+            while want != [0.0; 3] {
+                let from = [0, 1, 2].map(|k| probe.point[k] + probe.normal[k] * done);
+                let Some(hit) = gpu_scene.trace_cpu(from, probe.normal, probe._a - done) else { break };
+                let tri = &gpu_scene.tris[hit.tri as usize];
+                if tri.flags & MAT_GLASS != 0 {
+                    let c: f32 = (0..3).map(|k| probe.normal[k] * tri.n[k]).sum();
+                    let face = passes(c.abs(), 1);
+                    want = [0, 1, 2].map(|k| want[k] * face[k]);
+                } else if tri.flags & MAT_NO_SHADOW == 0 {
+                    want = [0.0; 3];
+                }
+                done += hit.t + 1e-4 * from.iter().fold(1.0f32, |m, v| m.max(v.abs()));
+            }
+            match want {
+                [0.0, ..] => shut += 1,
+                [1.0, ..] => clear += 1,
+                _ => tinted += 1,
+            }
+            assert!((0..3).all(|k| (got[k] - want[k]).abs() < 2e-3), "{:?} along {:?}: {got:?}, not {want:?}", probe.point, probe.normal);
+        }
+        assert!(shut > 50 && clear > 50 && tinted > 20, "{shut} shut, {clear} clear, {tinted} tinted");
+    }
+
+    /// A label on a jar: what lies on glass, nearer than a ray's step off a face, still stands in the light.
+    #[test]
+    fn a_sheet_on_glass_keeps_its_shadow() {
+        let Some(gpu) = crate::gputest::shared_compute() else {
+            eprintln!("SKIP: no compute device");
+            return;
+        };
+        let mut sheet = Mesh::new("wall", ArchId(3));
+        sheet.positions = vec![[0.02005, -0.5, -0.5], [0.02005, 0.5, -0.5], [0.02005, 0.0, 0.5]];
+        sheet.indices = vec![0, 1, 2];
+        let scene = Scene3d { meshes: vec![prism("glass", 2, [0.0, -1.0, -1.0], [0.02, 1.0, 1.0]), sheet], ..Default::default() };
+        let gpu_scene = build_gpu_scene(&scene, false, None);
+        let buffers = upload_scene(&gpu, &gpu_scene);
+        let probes = vec![GpuProbe { point: [-2.0, 0.0, 0.0], normal: [1.0, 0.0, 0.0], _a: 10.0, ..Default::default() }];
+        let out = run_entry(&gpu, &buffers, "visibility_test_main", &GpuFrame { probe_count: 1, ..Default::default() }, &probes).unwrap();
+        assert_eq!(out[0][..3], [0.0; 3]);
     }
 
     #[test]
