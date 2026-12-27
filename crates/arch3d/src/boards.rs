@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 
 use cadcraft_arch::boards::Board;
-use cadcraft_arch::frame::Member;
+use cadcraft_arch::frame::{HouseFrame, Member};
 use cadcraft_doc::arch::{ArchId, ArchModel, MaterialRef};
 use cadcraft_geom::Vec2;
 
@@ -44,12 +44,12 @@ pub(crate) struct BoardsIn {
     pub paths: Vec<(Vec<Vec2>, f64)>,
 }
 
-/// The boards of the walls, then of the rooms, of `model`.
-pub(crate) fn inputs(model: &ArchModel) -> Vec<(ArchId, BoardsIn)> {
+/// The boards of the walls, then of the rooms, of `model` with the frame `house`.
+pub(crate) fn inputs(model: &ArchModel, house: &HouseFrame) -> Vec<(ArchId, BoardsIn)> {
     let mut out = Vec::new();
     for (id, boards) in cadcraft_arch::wall_trim::wall_boards(model) {
         // A wall that shows its studs has no face to trim.
-        if model.wall(id).is_some_and(|w| cadcraft_arch::frame::wall_shows(model, w)) {
+        if model.wall(id).is_some_and(|w| house.shows(model, w)) {
             continue;
         }
         let level = model.wall(id).map_or(0.0, |w| crate::level_for(model, w.base_level).elevation);
@@ -58,7 +58,7 @@ pub(crate) fn inputs(model: &ArchModel) -> Vec<(ArchId, BoardsIn)> {
     for room in &model.rooms {
         let level = || crate::level_for(model, room.level).elevation;
         if room.wainscot.is_some() {
-            let boards = cadcraft_arch::panelling::wainscot_boards(model, room);
+            let boards = cadcraft_arch::panelling::wainscot_boards(model, room, house);
             out.push((room.id, BoardsIn { base: "wainscot", object: room.id, level: level(), boards, ..Default::default() }));
         }
         // The ceiling goes with the floor's finish, the panels with their walls'.
@@ -321,6 +321,40 @@ mod tests {
         };
         assert_eq!((on_south("wainscot"), on_south("molding-")), (0, 0));
         assert!(!cadcraft_arch::molding_runs::room_runs(&m, &m.rooms[0]).is_empty(), "the schedule still counts them");
+    }
+
+    /// A jog too short for studs keeps its finish: its trim, its panels and its molding stay with it.
+    #[test]
+    fn a_wall_without_room_for_studs_keeps_what_is_on_its_finish() {
+        use cadcraft_doc::arch::{FrameSettings, MoldingKind, RoomMolding};
+        let points = |c: &[(f64, f64)]| c.iter().map(|(x, y)| Vec2::new(*x, *y)).collect::<Vec<_>>();
+        let mut m = ArchModel { rooms: house().rooms, ..Default::default() };
+        let c = points(&[(-0.1, -0.1), (2.4, -0.1), (2.4, 0.0), (5.1, 0.0), (5.1, 4.1), (-0.1, 4.1)]);
+        for i in 0..6 {
+            m.push_wall(Wall { trim: house().walls[0].trim.clone(), ..Wall::new(c[i], c[(i + 1) % 6], 0.2) });
+        }
+        m.rooms[0].polygon = points(&[(0.0, 0.0), (2.3, 0.0), (2.3, 0.1), (5.0, 0.1), (5.0, 4.0), (0.0, 4.0)]);
+        let profile = cadcraft_arch::molding_profile::default_profile(MoldingKind::Base);
+        m.rooms[0].moldings = vec![RoomMolding { kind: MoldingKind::Base, profile, ..Default::default() }];
+        // What is within the jog, and what is beside another wall.
+        let on = |m: &ArchModel, p: &str| {
+            let scene = Scene3d::build(m);
+            let points = scene.meshes.iter().filter(|x| x.material.starts_with(p)).flat_map(|x| x.positions.clone()).collect::<Vec<_>>();
+            let jog = points.iter().filter(|q| (q[0] - 2.4).abs() < 0.25 && q[1] > -0.25 && q[1] < 0.15).count();
+            (jog > 0, points.len() > jog)
+        };
+        let parts = ["wall-trim-corner", "wainscot", "molding-"];
+        for p in parts {
+            assert_eq!(on(&m, p), (true, true), "{p}");
+        }
+        m.frame = Some(FrameSettings { enabled: true, whole: true, ..Default::default() });
+        for p in parts {
+            assert_eq!(on(&m, p), (true, false), "{p}");
+        }
+        let mut cache = SceneCache::new(&m).0;
+        m.walls[1].thickness = 0.15;
+        cache.update(&m);
+        assert_eq!(cache.scene().digest(), Scene3d::build(&m).digest());
     }
 
     #[test]

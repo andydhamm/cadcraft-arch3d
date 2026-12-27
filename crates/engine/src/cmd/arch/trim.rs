@@ -3,6 +3,7 @@
 
 use super::paint::with_materials;
 use cadcraft_arch::boards::Board;
+use cadcraft_arch::frame::HouseFrame;
 use cadcraft_doc::EntityKind;
 use cadcraft_doc::arch::{
     ArchId, ArchModel, CeilingBeamLayout, CeilingBeams, Opening, OpeningKind, OpeningSides, OpeningTop, OpeningTrim, Room, Side, Wainscot,
@@ -430,9 +431,12 @@ pub(crate) fn inspect_trim(model: &ArchModel, p: &Value, out: &mut Map<String, V
     for (o, t) in model.openings.iter().filter_map(|o| Some((o, o.trim.as_ref()?))) {
         rows.push(json!({ "id": opening_label(o.id), "trim": t }));
     }
+    let frame = if cadcraft_arch::frame::is_shown(model) { HouseFrame::make(model, None) } else { HouseFrame::default() };
     for r in &model.rooms {
         if let Some(w) = &r.wainscot {
-            rows.push(json!({ "id": room_label(r.id), "wainscot": w, "boards": counts(&cadcraft_arch::panelling::wainscot_boards(model, r)) }));
+            rows.push(
+                json!({ "id": room_label(r.id), "wainscot": w, "boards": counts(&cadcraft_arch::panelling::wainscot_boards(model, r, &frame)) }),
+            );
         }
         if let Some(c) = &r.ceiling_beams {
             let (boards, coffers) = cadcraft_arch::panelling::ceiling_boards(model, r);
