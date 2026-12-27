@@ -347,8 +347,8 @@ fn fs_mow(@builtin(position) pos: vec4<f32>) -> Mown {
     return o;
 }
 
-// The lawns of one colour in a column. The first row is what they are painted: the colour of the blades, as
-// light as all that is seen there, earth between them included. The second is how light they are in the
+// The lawns of one colour in a column. The first row is what they are painted: the colour of the blades, and
+// the more earth is seen between them the more as light as the two together. The second is how light they are in the
 // shaded picture, in the sun and out of it, and whether there is any of each.
 @fragment
 fn fs_turf(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
@@ -360,6 +360,7 @@ fn fs_turf(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     }
     var light = 0.0;
     var count = 0.0;
+    var earth = 0.0;
     var tones = vec4<f32>(0.0);
     for (var y = 0; y < 54; y = y + 1) {
         for (var x = 0; x < 96; x = x + 1) {
@@ -368,6 +369,7 @@ fn fs_turf(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
             if (s.lawn && s.group == group) {
                 light = light + luma(paint_at(f));
                 count = count + 1.0;
+                earth = earth + select(0.0, 1.0, s.sod);
                 tones = tones + by_light(tone_at(f * i32(u.grid.y) / i32(u.grid.x)), s.dark);
             }
         }
@@ -376,7 +378,7 @@ fn fs_turf(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
         return vec4<f32>(tones.xy / max(tones.zw, vec2<f32>(1.0)), min(tones.zw, vec2<f32>(1.0)));
     }
     let as_seen = clamp(light / max(count, 1.0) / max(luma(own.rgb), 0.001), 0.3, 2.0);
-    return vec4<f32>(own.rgb * select(1.0, as_seen, count > 0.0), 1.0);
+    return vec4<f32>(own.rgb * mix(1.0, as_seen, smoothstep(0.2, 0.6, earth / max(count, 1.0))), 1.0);
 }
 
 fn lawn_colour(group: i32) -> vec3<f32> {
