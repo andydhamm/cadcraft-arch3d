@@ -144,7 +144,8 @@ fn ring_distance(ring: &[cadcraft_geom::Vec2], p: cadcraft_geom::Vec2) -> Option
 
 /// The arch object whose plan outline holds `p` or lies within `aperture` of it: the smallest
 /// outline wins where several overlap. Walls count by their footprint, openings by their rough
-/// opening in the wall, and the other plan objects by their symbol's outline.
+/// opening in the wall, and the other plan objects by their symbol's outline. What stands on a level the plan does not
+/// show is not there to be picked.
 pub(crate) fn arch_pick(model: &cadcraft_doc::arch::ArchModel, p: cadcraft_geom::Vec2, aperture: f64) -> Option<cadcraft_doc::Handle> {
     use cadcraft_doc::arch as ids;
     use cadcraft_geom::Vec2;
@@ -158,6 +159,7 @@ pub(crate) fn arch_pick(model: &cadcraft_doc::arch::ArchModel, p: cadcraft_geom:
         }
     };
     let on_level = |w: &cadcraft_doc::Wall| model.plan_level.is_none_or(|l| cadcraft_arch::room::wall_on_level(model, w, l));
+    let shown = |level: u32| model.plan_level.is_none_or(|l| l == level);
     for w in model.walls.iter().filter(|w| on_level(w)) {
         if let Some(ring) = cadcraft_arch::wall::wall_polygon(w) {
             offer(&ring, ids::arch_handle(w.id));
@@ -174,25 +176,27 @@ pub(crate) fn arch_pick(model: &cadcraft_doc::arch::ArchModel, p: cadcraft_geom:
     let items = model
         .cabinets
         .iter()
+        .filter(|c| shown(c.level))
         .map(|c| ids::cabinet_handle(c.id))
-        .chain(model.fixtures.iter().map(|f| ids::fixture_handle(f.id)))
-        .chain(model.furnishings.iter().map(|f| ids::furnishing_handle(f.id)));
+        .chain(model.fixtures.iter().filter(|f| shown(f.level)).map(|f| ids::fixture_handle(f.id)))
+        .chain(model.furnishings.iter().filter(|f| shown(f.level)).map(|f| ids::furnishing_handle(f.id)));
     for h in items {
         if let Some(ring) = cadcraft_arch::dimension::object_outline(model, h) {
             offer(&ring, h);
         }
     }
-    for bs in &model.backsplashes {
+    for bs in model.backsplashes.iter().filter(|b| shown(b.level)) {
         for band in cadcraft_arch::backsplash::plan_bands(model, bs) {
             offer(&band, ids::backsplash_handle(bs.id));
         }
     }
-    for s in &model.stairs {
+    // A stair shows on the level it leaves and on the one it reaches.
+    for s in model.stairs.iter().filter(|s| shown(s.from_level) || shown(s.to_level)) {
         if let Some(parts) = cadcraft_arch::stair_layout::stair_parts(model, s) {
             offer(&parts.outline(), ids::stair_handle(s.id));
         }
     }
-    for l in &model.lights {
+    for l in model.lights.iter().filter(|l| shown(l.level)) {
         let pts: Vec<Vec2> = cadcraft_arch::light_symbol::plan_symbol(l).into_iter().flatten().collect();
         let Some(first) = pts.first().copied() else { continue };
         let lo = pts.iter().fold(first, |a, v| Vec2::new(a.x.min(v.x), a.y.min(v.y)));
@@ -205,7 +209,25 @@ pub(crate) fn arch_pick(model: &cadcraft_doc::arch::ArchModel, p: cadcraft_geom:
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cadcraft_doc::arch::{self as ids, ArchId, ArchModel, Cabinet, Fixture, LightFixture};
+    use cadcraft_geom::Vec2;
     use egui::pos2;
+
+    #[test]
+    fn a_click_takes_nothing_of_a_level_that_the_plan_does_not_show() {
+        let at = |x: f64| Vec2::new(x, 1.0);
+        let mut m = ArchModel::default();
+        m.lights.push(LightFixture { level: 1, ..LightFixture::new(ArchId(0), "Recessed pot light", at(1.0)) });
+        m.cabinets.push(Cabinet { id: ArchId(0), level: 1, position: at(5.0), width: 0.6, depth: 0.6, ..Cabinet::default() });
+        m.fixtures.push(Fixture { id: ArchId(0), level: 1, position: at(9.0), width: 0.6, depth: 0.6, ..Fixture::default() });
+        let things = [(1.0, ids::light_handle(ArchId(0))), (5.0, ids::cabinet_handle(ArchId(0))), (9.0, ids::fixture_handle(ArchId(0)))];
+        for (x, handle) in things {
+            for (shown, there) in [(None, true), (Some(1), true), (Some(0), false)] {
+                m.plan_level = shown;
+                assert_eq!(arch_pick(&m, at(x), 0.35) == Some(handle), there, "at {x} on the plan of {shown:?}");
+            }
+        }
+    }
 
     #[test]
     fn staying_within_the_tolerance_is_a_click_however_long_the_button_is_held() {
