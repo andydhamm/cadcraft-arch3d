@@ -167,9 +167,12 @@ fn two_rooms() -> Scene3d {
     for (id, a, b) in [(1, 0.0, 4.9), (2, 5.1, 10.0)] {
         m.rooms.push(Room { id: ArchId(id), polygon: ring(a, b), ..Default::default() });
     }
-    for (id, x) in [(1, 5.0), (2, -0.1)] {
-        let (start, end) = (Vec2::new(x, 0.0), Vec2::new(x, 8.0));
-        m.walls.push(Wall { id: ArchId(id), start, end, thickness: 0.2, height: 2.4, exterior: id == 2, ..Default::default() });
+    let walls = [[5.0, 0.0, 5.0, 8.0], [-0.1, 0.0, -0.1, 8.0], [10.1, 0.0, 10.1, 8.0], [-0.2, -0.1, 10.2, -0.1], [-0.2, 8.1, 10.2, 8.1]];
+    for (id, [ax, ay, bx, by]) in (1..).zip(walls) {
+        let (start, end) = (Vec2::new(ax, ay), Vec2::new(bx, by));
+        m.walls.push(Wall { id: ArchId(id), start, end, thickness: 0.2, height: 2.4, exterior: id != 1, ..Default::default() });
+    }
+    for id in [1, 2] {
         let kind = OpeningKind::Window;
         m.openings.push(Opening { id: ArchId(id), host: ArchId(id), offset: 4.0, width: 2.0, height: 1.2, sill: 0.8, kind, ..Default::default() });
     }
