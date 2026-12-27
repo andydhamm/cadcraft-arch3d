@@ -22,10 +22,24 @@ pub fn settings(model: &ArchModel) -> Option<&FrameSettings> {
     model.frame.as_ref().filter(|f| !f.is_hidden() && f.check().is_ok())
 }
 
-/// The settings when `w` shows its framing. A glass, curved or retaining wall has none.
+/// Why `w` has no studs, in one word; `None` when it has.
+pub fn unframed(model: &ArchModel, w: &Wall) -> Option<&'static str> {
+    [
+        (w.divider, "divider"),
+        (w.retaining, "retaining"),
+        (w.is_glass(), "glass"),
+        (w.cast.is_some(), "cast"),
+        (model.is_concrete_wall(w), "concrete"),
+        (w.is_curved(), "curved"),
+        (!(w.thickness > 0.06), "thin"),
+    ]
+    .into_iter()
+    .find_map(|(is, why)| is.then_some(why))
+}
+
+/// The settings when `w` shows its framing.
 pub fn of_wall<'a>(model: &'a ArchModel, w: &Wall) -> Option<&'a FrameSettings> {
-    let framed = !w.divider && !w.is_curved() && !w.retaining && !w.is_glass() && w.thickness > 0.06;
-    settings(model).filter(|f| framed && f.walls && f.shows(w.base_level, w.start.lerp(w.end, 0.5)))
+    settings(model).filter(|f| f.walls && f.shows(w.base_level, w.start.lerp(w.end, 0.5)) && unframed(model, w).is_none())
 }
 
 /// The settings when the floor of `room` shows its framing. A deck has a frame of its own and a slab
@@ -537,6 +551,24 @@ mod tests {
         assert!(of_wall(&m, &m.walls[0]).is_none() && of_room(&m, &m.rooms[0]).is_some());
         m.frame = Some(FrameSettings::default());
         assert!(settings(&m).is_none());
+    }
+
+    #[test]
+    fn walls_that_are_not_built_of_timber_have_no_studs_and_say_why() {
+        let mut m = house();
+        let concrete = crate::foundation::concrete_wall_type();
+        m.walls[0].wall_type = concrete.name.clone();
+        m.walls[1].cast = Some(Default::default());
+        m.walls[2].wall_type = "Glass".into();
+        assert_eq!(unframed(&m, &m.walls[0]), Some("concrete"), "known by its name in a drawing without the type");
+        m.types.push(concrete);
+        let why: Vec<Option<&str>> = m.walls.iter().map(|w| unframed(&m, w)).collect();
+        assert_eq!(why, [Some("concrete"), Some("cast"), Some("glass"), None]);
+        assert!(m.walls.iter().all(|w| of_wall(&m, w).is_some() == unframed(&m, w).is_none()));
+        // A stud wall behind a thin concrete face keeps its studs.
+        let layer = |name: &str, thickness: f64| cadcraft_doc::arch::WallLayer { name: name.into(), thickness, ..Default::default() };
+        m.types.last_mut().expect("just added").layers = vec![layer("concrete", 0.05), layer("stud", 0.14)];
+        assert_eq!(unframed(&m, &m.walls[0]), None);
     }
 
     #[test]

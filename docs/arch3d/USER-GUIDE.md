@@ -456,7 +456,9 @@ cargo run -q -p cadcraft-cli -- run --metric \
   roofs, and `{"area":[[x,y], ...]}` adds a part of the plan: a wall, a floor or a roof slope whose middle lies in it
   shows its framing, so one wing can be open and the rest finished. `walls`, `floors` and `roofs` switch each kind;
   `studSpacing`, `joistSpacing`, `rafterSpacing`, `stock`, `joistDepth` and `rafterDepth` set the layout. A part goes
-  with the house when you move it. `{"remove":[x,y]}` puts the part under a point back, `{"show":"none"}` all of them. It is a picture of a frame, not a structural design. Plans keep showing the walls.
+  with the house when you move it. `{"remove":[x,y]}` puts the part under a point back, `{"show":"none"}` all of them. Walls of concrete or glass, cast,
+  retaining and curved walls have no studs; the reply's `notFramed` lists them. The frame is a drawing aid: no size is
+  worked out from a load. Plans keep showing the walls.
 - **Cast concrete** (`wall.cast`: `smooth`, `boards`): the faces show the panels of the form (`panelWidth`,
   `panelHeight`), their `joint`s, the holes of the ties (`tieSpacing`, `tieDiameter`) and, with `boards`, the mark of
   each form board (`boardWidth`).

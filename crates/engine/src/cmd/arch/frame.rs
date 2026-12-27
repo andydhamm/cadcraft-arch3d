@@ -109,11 +109,14 @@ fn row(model: &ArchModel) -> Value {
         count.insert(b.part.to_string(), json!(n + 1));
     }
     let walls = model.walls.iter().filter(|w| cadcraft_arch::frame::of_wall(model, w).is_some()).count();
+    let bare =
+        |w: &cadcraft_doc::Wall| Some(json!({ "id": cadcraft_doc::arch::wall_label(w.id), "reason": cadcraft_arch::frame::unframed(model, w)? }));
+    let not_framed: Vec<Value> = model.walls.iter().filter_map(bare).collect();
     json!({
         "show": if f.whole { "house" } else if f.areas.is_empty() { "none" } else { "areas" }, "areas": f.areas,
         "walls": f.walls, "floors": f.floors, "roofs": f.roofs, "studSpacing": f.stud_spacing, "joistSpacing": f.joist_spacing,
         "rafterSpacing": f.rafter_spacing, "stock": f.stock, "joistDepth": f.joist_depth, "rafterDepth": f.rafter_depth,
-        "material": f.material, "framedWalls": walls, "members": count,
+        "material": f.material, "framedWalls": walls, "notFramed": not_framed, "members": count,
     })
 }
 
@@ -233,6 +236,17 @@ mod tests {
         assert_eq!((&r["show"], &r["framedWalls"]), (&json!("areas"), &json!(1)));
         s.execute("framing", &json!({ "show": "none" })).unwrap();
         assert_eq!(s.doc().unwrap().arch, bare);
+    }
+
+    #[test]
+    fn concrete_and_cast_walls_are_listed_with_the_reason_they_have_no_frame() {
+        let mut s = house();
+        assert_eq!(s.execute("framing", &json!({})).unwrap()["notFramed"], json!([]));
+        s.doc_mut().unwrap().arch.walls[1].wall_type = cadcraft_doc::arch::CONCRETE_WALL_TYPE.into();
+        s.doc_mut().unwrap().arch.walls[2].cast = Some(Default::default());
+        let r = s.execute("arch.inspect", &json!({ "framing": true })).unwrap();
+        assert_eq!(r["framing"]["notFramed"], json!([{ "id": "w1", "reason": "concrete" }, { "id": "w2", "reason": "cast" }]));
+        assert_eq!(r["framing"]["framedWalls"], 2);
     }
 
     #[test]
