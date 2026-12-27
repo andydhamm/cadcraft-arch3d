@@ -1144,12 +1144,18 @@ unit's centre; each edit is one statement and passes on the old single pane too)
 - **Glow** (`pathtrace/glow.rs`). All glowing triangles are one light, `LIGHT_GLOW`, with a table in the aux buffer; no
   further shadow ray and no second call of `trace`. A light sample is one of eight points, chosen by how large the
   vertex sees it; a path that meets the surface is weighted against it. `GLOW_NITS` (1000) is what an emissive factor of 1
-  means here: the format's own unit, 1 cd/m2, would be black in any room.
+  means here: the format's own unit, 1 cd/m2, would be black in any room. The glow of a lamp with a light of its own is in
+  the table only where that light stands outside the lamp's frosted glass, and counts only at frosted glass the camera sees
+  through nothing but such glass (`pt_veiled`): the globe shows its bulb and the room gets the lamp's lumens once.
 - **Shut lamps.** `glow::shell_of` tries 256 directions from the light for a way out of its own model, shell by shell (a
   bulb in a globe). Faces nearer than the last closed shell let that light's shadow rays pass (`MAT_LAMP`, `pt_shell`).
 - `HAS_LAMPS` compiles the last two in for scenes that have them; the kernel of any other scene is the same size.
 - **Glass of models.** `MaterialDef::see_through`. Smooth: `MAT_GLASS`, a share below 1 decided path by path; rough:
-  `MAT_TRANS` with `MAT_FROSTED`, which needs no full materials. `MAT_THIN` glass bends nothing.
+  `MAT_TRANS` with `MAT_FROSTED`, which needs no full materials. `MAT_THIN` glass bends nothing. Metal is opaque: the share
+  is times one less the metalness, texel by texel where a picture says that.
+- **Memory.** What a denoiser asks of the card runs under `faults::attempt`: short of memory the learned one takes smaller
+  tiles, then the filter stands in, in bands of rows (`denoise::in_bands`, the same result), then the picture is kept as it was
+  traced. `denoiseFallback` says which and why.
 - **Window panes** (`MAT_PANE`). Both faces and what is between them are one event with the mean of the two
   (`bsdf_sample_pane`). On a pixel's first pane at least 30 % of the samples are mirrored, spread evenly over the samples.
   The guides add what is mirrored by its share.

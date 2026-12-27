@@ -1296,7 +1296,8 @@ render {"camera":"photo"}
 
 A photoreal picture may have up to 8192 pixels a side and as many in all as the graphics card holds in one piece, about 67
 million on most cards and 4 million where a processor stands in for one; a larger one is refused with the number. The
-learned denoiser works through a large picture in overlapping pieces that leave no seams. The normal picture ends at the
+learned denoiser works through a large picture in overlapping pieces that leave no seams. A card short of memory for it
+takes smaller pieces; where even that is too much the picture is made without it, and `denoiseFallback` says so. The normal picture ends at the
 size of the card's textures (2048 pixels a side): a larger one is made that large in the same proportions, and the reply's
 `size` and `warnings` say so.
 
@@ -1351,13 +1352,15 @@ a lamp is therefore pale, as it is in a photograph.
 A model (`.glb`) glows where its material has an `emissiveFactor`, with its picture and `KHR_materials_emissive_strength`
 where it has them: 1 is 1000 cd/m², about a lampshade with a lamp in it, so a flame wants a strength of 5 to 10. What
 glows lights what is around it, without a light of its own. A furnishing that has a light (`furnishing.edit {"light"}`)
-is lit by that instead: its glowing parts are then only seen, and are dark while the light is off.
+is lit by that instead: its glowing parts are then only seen, straight or through its frosted glass, and are dark while the
+light is off.
 
 The light of a lamp stands inside its model. Where the model is closed around it the light passes through the model, as in
 the normal view; a shade that is open above or below throws its shadow.
 
 A model's glass (`KHR_materials_transmission`, with `KHR_materials_ior` and `KHR_materials_volume`) is seen through, clear
-up to a roughness of 0.3 and frosted above; the share the factor leaves is the colour of the material. A material with
+up to a roughness of 0.3 and frosted above; the share the factor leaves is the colour of the material. Metal lets no light
+through, so `metalness` takes from the transparency. A material with
 alpha blending covers as much as its alpha says. Materials of your own do both: `transparency`, and `glow` in cd/m²
 (`material.new {"name": "Opal", "class": "glass", "colour": "#ffd0a0", "glow": 1500}`). A drawing keeps a model as it
 was read when it was first placed there: in one saved before models could glow, they do not.
