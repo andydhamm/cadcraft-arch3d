@@ -463,7 +463,8 @@ cargo run -q -p cadcraft-cli -- run --metric \
     `interiorStudSize`, `joistSize` and `rafterSize` take a name (`2x4` to `2x12`, `LVL 1-3/4x11-7/8`, `45x70` to
     `45x245`, `LVL 45x300`) or thickness x depth in millimetres (`38x140`), and `studSpacing`, `joistSpacing` and
     `rafterSpacing` a distance in metres; `null` goes back to the standard's. Joists and rafters are never deeper than
-    the floor or roof they are in.
+    the floor or roof they are in: without a `joistSize` every floor has the deepest that fits, up to 2x12 (45x245 in
+    metric). `deckThickness` is the thickness of the boards on the joists, 18 mm.
   - Outside walls get 2x6 studs, inside walls 2x4, 16 inches (0.4064 m) between their middles, measured from the start
     of each wall's frame. In a wall too thin for its stud stands the deepest one that fits. The studs of an outside wall
     stand 13 mm behind its inner face, those of an inside wall in the middle.
@@ -471,8 +472,8 @@ cargo run -q -p cadcraft-cli -- run --metric \
     over the joint of the lower ones at corners and where a wall ends on another one. At slanted corners the plates are
     cut to one another. A corner has three studs, and a wall that ends on another one has a stud on each side of it to be
     fixed to. An inside wall ends against a corner of the outside walls, also when it is in line with one of them.
-  - A wall that carries another storey ends level at that storey's foot. Where it goes on higher beside that storey, both
-    ends of its plates have a stud.
+  - A wall that carries another storey ends level under the joists of that storey's floor. Where it goes on higher beside
+    that storey, both ends of its plates have a stud.
   - The hole for a door or a window is 1 cm larger than its frame at the sides and at the top. It has a stud of full height
     and a trimmer on both sides (two trimmers past 8 ft of opening in a wall that carries something), a header, a sill
     under a window, and short studs over and under. Where the header nearly reaches the plates it stands tight under
@@ -480,18 +481,30 @@ cargo run -q -p cadcraft-cli -- run --metric \
     12 ft, then three LVL 1-3/4x11-7/8, with a filler where the studs are deeper; in inside walls it is one flat stud.
     Openings with no room between them for the studs of both share what fits; with room for one stud or none, one header
     goes over both and the highest of them says how it is made.
-  - **One wall** (`wall.framing {"ids":["w0"], ...}`): `studSize`, `studSpacing`, `topPlates` (1 to 3), `bearing` (an
-    inside wall that carries something gets headers on edge), `cornerLayout` (`three` or `twoAndClips`),
-    `junctionLayout` (`pair`, or `ladder` for short pieces between two studs) and `blocking` at half height. For a
-    corner or a junction it is enough that one of the two walls asks.
+  - **Floors.** The top of a floor stays where it is drawn; its joists are under it, 16 inches (0.4064 m) between their
+    middles, with rims round the edge of the floor. They lie on the plates of the walls below, on a plate on the
+    stem wall, or on beams that reach up to them. They run the short way. Where they would run free more than
+    4.9 m, an inside wall below carries them: they are cut and lapped over it, with blocking between them. An opening in
+    that wall gets a header on edge. Holes for stairs and Open Below rooms get double joists at their sides and double
+    headers at their ends. `wall.framing` with `bearing` says that a wall carries
+    the joists or that it does not. A floor on a slab or on the ground has no joists. A floor with nothing under it is
+    framed all the same, and `notes` names it, as it names a wall that stands beside the wall below.
+  - **One wall** (`wall.framing {"ids":["w0"], ...}`): `studSize`, `studSpacing`, `topPlates` (1 to 3), `bearing` (whether
+    an inside wall carries something; the program finds it out when you do not say), `cornerLayout` (`three` or
+    `twoAndClips`), `junctionLayout` (`pair`, or `ladder` for short pieces between two studs), `blocking` at half
+    height, and `balloon` for studs that run up through the floor into the wall over it; the joists then hang on a board
+    along the studs. For a corner or a junction it is enough that one of the two walls asks.
+  - **The floor of one room** (`room.framing {"ids":["r0"], ...}`): `joistDirection` in degrees (0 runs along x),
+    `joistSize`, `joistSpacing`, and `blocking` in the middle of the joists. A room whose joists run another way than those round it has
+    double boards at its edge.
   - **One opening** (`opening.framing {"ids":["o0"], ...}`): `headerSize`, `headerPlies`, `headerKind` (`onEdge` or
     `flat`), `headerSide` (`outside`, `inside` or `middle` of the studs), `kingStuds` and `trimmers` on each side.
-  - `ids` takes a list or `"all"`, and `null` goes back to the house's value. The two are tools too (choose what to set,
-    then click walls or openings; **Wall Framing** and **Opening Framing** are in the Foundation and Deck
-    group of the tool set), and the Properties of a wall and of an opening show the same values while the house
-    has a frame. What depends on the size of the opening stays empty there until you set it; the reply says what it is.
+  - `ids` takes a list or `"all"`, and `null` goes back to the house's value. The three are tools too (**Wall Framing**,
+    **Opening Framing** and **Room Framing** in the Foundation and Deck group of the tool set: choose what to set, then
+    click walls, openings or rooms; for the direction of joists draw a line in the room), and the Properties of a wall, an
+    opening and a room show the same values while the house has a frame. What depends on the size of the opening stays empty there until you set it; the reply says what it is.
   - The reply counts the pieces by kind (`members`). `arch.inspect {"framing":true, "members":true}` lists each one with
-    its size and length. Walls of concrete or glass, cast, retaining, curved and very thin, low or short walls have no studs
+    its size and length, and `floorFraming` says for each level how its joists run and how high they are. Walls of concrete or glass, cast, retaining, curved and very thin, low or short walls have no studs
     and keep their finish; `notFramed` lists them with the reason. `notes` says where a size did not fit and what is there in its place.
   - The frame is a drawing aid. Its sizes are common starting points and are not calculated: a builder, an engineer or
     the local code has to confirm them. Plans keep showing the walls.

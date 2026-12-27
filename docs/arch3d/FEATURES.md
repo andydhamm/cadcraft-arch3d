@@ -55,6 +55,7 @@ menu or tool set in the desktop app, from the app's command line, from `cadcraft
 | `level.show` | Show Level |  |
 | `level.up` | Up One Level |  |
 | `level.down` | Down One Level |  |
+| `room.framing` | Room Framing |  |
 | `moldingline` | Molding Line |  |
 | `moldingline.delete` | Delete Molding Line |  |
 | `moldingline.edit` | Edit Molding Line |  |
