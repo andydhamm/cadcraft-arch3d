@@ -16,7 +16,6 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("room.moldings", "Room Moldings", run_room_moldings)
             .menu(&["Architecture", "Rooms and Levels", "Room Moldings"])
-            .params("{room: id|ids|all, moldings: [{kind, profile?, size?, offset?}, ...]}")
             .interactive(|_| Ok(Box::new(RoomMoldingsM::default()))),
     ]
 }

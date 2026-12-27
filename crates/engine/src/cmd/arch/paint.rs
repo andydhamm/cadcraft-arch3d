@@ -19,7 +19,7 @@ use cadcraft_doc::arch::{
 };
 use serde_json::{Map, Value, json};
 
-use crate::cmd::{CommandSpec, bad};
+use crate::cmd::{CommandSpec, bad, run_within};
 use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
 use crate::{EngineError, Result, Session};
 use cadcraft_geom::Vec2;
@@ -32,16 +32,13 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("paint.material", "Material Painter", run_material)
             .menu(&["Architecture", "Render", "Material Painter"])
-            .params("{material: \"siding\" | \"#c04020\" | \"material-oak\", target: \"wall/w3/left\", scope: \"component\"|\"object\"|\"room\"|\"floor\"|\"plan\", mode?: \"paint\"|\"blend\"}")
             .interactive(|_| Ok(Box::new(PaintMaterialTool::default()))),
         CommandSpec::new("paint.object", "Object Painter", run_object)
             .menu(&["Architecture", "Render", "Object Painter"])
-            .params("{item: \"own:pull-knob-32\", target: \"cabinet/cb0/pull\", scope: \"component\"|\"object\"|\"room\"|\"floor\"|\"plan\"}")
             .interactive(|_| Ok(Box::new(PaintM::new(Kind::Object)))),
         CommandSpec::new("paint.pick", "Material Eyedropper", run_pick)
             .menu(&["Architecture", "Render", "Material Eyedropper"])
             .noundo()
-            .params("{target: \"wall/w3/left\"}")
             .interactive(|_| Ok(Box::new(PaintM::new(Kind::Pick)))),
     ]
 }
@@ -573,7 +570,7 @@ impl Interactive for PaintM {
             return Ok(Step::Done);
         }
         if self.kind == Kind::Pick {
-            run_pick(s, &json!({ "target": t }))?;
+            run_within(s, "paint.pick", &json!({ "target": t }))?;
             return Ok(Step::Done);
         }
         let Some(value) = self.value.clone() else {
@@ -587,8 +584,8 @@ impl Interactive for PaintM {
         }
         // The command's own code: the run's changes become one undo step when it ends.
         match self.kind {
-            Kind::Material => run_material(s, &json!({ "material": value, "target": t, "scope": self.scope }))?,
-            _ => run_object(s, &json!({ "item": value, "target": t, "scope": self.scope }))?,
+            Kind::Material => run_within(s, "paint.material", &json!({ "material": value, "target": t, "scope": self.scope }))?,
+            _ => run_within(s, "paint.object", &json!({ "item": value, "target": t, "scope": self.scope }))?,
         };
         Ok(Step::Continue)
     }
@@ -621,7 +618,7 @@ impl PaintMaterialTool {
 
     /// Paint `target`; a refusal is echoed and the tool keeps running.
     fn paint(&self, s: &mut Session, material: &str, target: &str) {
-        if let Err(e) = run_material(s, &json!({ "material": material, "target": target, "scope": self.scope })) {
+        if let Err(e) = run_within(s, "paint.material", &json!({ "material": material, "target": target, "scope": self.scope })) {
             s.echo(sentence(&strip_invalid_params(&e.to_string())));
         }
     }

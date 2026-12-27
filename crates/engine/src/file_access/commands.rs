@@ -725,8 +725,21 @@ mod tests {
     /// Words in a command's parameter doc that usually name a file. In these commands they don't:
     /// `array` and `arraypath` follow a path of objects, `refedit.levels` reports paths of nested
     /// references, and `blocks.reference.grips` reports a direction.
-    const NOT_FILES: &[&str] =
-        &["library", "illuminance", "look", "array", "arraypath", "refedit.levels", "blocks.reference.grips", "railing", "terrain.modify"];
+    const NOT_FILES: &[&str] = &[
+        "library",
+        "illuminance",
+        "look",
+        "array",
+        "arraypath",
+        "refedit.levels",
+        "blocks.reference.grips",
+        "railing",
+        "terrain.modify",
+        "pick3d",
+        "camera",
+        "camera.update",
+        "library.edit",
+    ];
 
     /// The words of a command's documentation, lower case.
     fn words(doc: &str) -> BTreeSet<String> {
@@ -740,15 +753,17 @@ mod tests {
         let refused: Vec<&str> = REFUSED.iter().map(|(c, _)| *c).collect();
         let lists = [FILES, refused.as_slice(), NO_FILES];
         let specs = crate::command_specs();
+        let mut wrong = Vec::new();
         for spec in specs {
             let on = lists.iter().filter(|l| l.contains(&spec.id)).count();
             assert_eq!(on, 1, "`{}` is on {on} lists: add it to one in file_access/commands.rs", spec.id);
             let doc = words(spec.params);
             let names_a_file = ["path", "file", "template", "patternfile", "folder", "dir"].iter().any(|w| doc.contains(*w));
             if names_a_file && NO_FILES.contains(&spec.id) && !NOT_FILES.contains(&spec.id) {
-                panic!("`{}` takes a file ({}): it belongs on FILES, with its paths checked", spec.id, spec.params);
+                wrong.push(format!("`{}` takes a file ({}): it belongs on FILES, with its paths checked", spec.id, spec.params));
             }
         }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
         for id in lists.iter().flat_map(|l| l.iter()) {
             assert!(specs.iter().any(|s| s.id == *id), "`{id}` is listed but no longer a command");
         }

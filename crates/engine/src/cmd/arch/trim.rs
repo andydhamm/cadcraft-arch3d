@@ -86,7 +86,7 @@ pub(super) fn style(cmd: &str, p: &Value, words: &[&str]) -> Result<Option<Strin
 
 /// Whether `p` names nothing but its targets: then the command has nothing to set.
 fn names_only(p: &Value, key: &str) -> bool {
-    p.as_object().is_none_or(|m| m.keys().all(|k| k == key || k == "id"))
+    p.as_object().is_none_or(|m| m.keys().all(|k| k == key || k == "id" || k.starts_with('_')))
 }
 
 const WALL_STYLES: [&str; 5] = ["none", "simple", "craftsman", "belted", "slabEdge"];
@@ -583,33 +583,15 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("wall.trim", "Exterior Trim", |s, p| with_materials("wall.trim", s, p, run_wall_trim))
             .menu(&["Architecture", "Walls", "Trim and Panelling", "Exterior Trim"])
-            .params(
-                "{walls?: all (every outside wall) | [ids], style?: none | simple | craftsman | belted | slabEdge, thickness?: m, corner?: m, frieze?: m, \
-                 waterTable?: m, belt?: m, beltAt?: m | top, beltProjection?: m, beltMaterial?: key | null, material?: key | null, baseHeight?: m (0: none), baseThickness?: m, baseCap?: m, \
-                 capOverhang?: m, baseMaterial?: key | null, capMaterial?: key | null}",
-            )
             .interactive(|_| tool("wall.trim", Pick::Wall, &["None", "Simple", "Craftsman", "Belted", "SLabEdge"], "Craftsman")),
         CommandSpec::new("opening.trim", "Door and Window Trim", |s, p| with_materials("opening.trim", s, p, run_opening_trim))
             .menu(&["Architecture", "Walls", "Trim and Panelling", "Door and Window Trim"])
-            .params(
-                "{openings?: all | doors | windows | [ids], style?: none | flat | craftsman | classic, sides?: outside | inside | left | right | both | none, \
-                 width?: m, thickness?: m, head?: m, headOverhang?: m, cap?: m, sill?: m, projection?: m, apron?: m, plinth?: m, keystone?: m, \
-                 material?: key | null}",
-            )
             .interactive(|_| tool("opening.trim", Pick::Opening, &["None", "Flat", "CRaftsman", "Classic"], "CRaftsman")),
         CommandSpec::new("room.wainscot", "Wainscot", |s, p| with_materials("room.wainscot", s, p, run_wainscot))
             .menu(&["Architecture", "Walls", "Trim and Panelling", "Wainscot"])
-            .params(
-                "{rooms?: all | [ids], style?: none | flat | raised | boardAndBatten | shiplap, height?: m, panel?: m, rail?: m, thickness?: m, \
-                 cap?: m, material?: key | null}",
-            )
             .interactive(|_| tool("room.wainscot", Pick::Room, &["None", "Flat", "Raised", "BoardAndBatten", "Shiplap"], "Flat")),
         CommandSpec::new("room.beams", "Ceiling Beams", |s, p| with_materials("room.beams", s, p, run_ceiling_beams))
             .menu(&["Architecture", "Roof and Ceilings", "Ceiling Beams"])
-            .params(
-                "{rooms?: all | [ids], style?: none | beams | coffers, spacing?: m, width?: m, depth?: m, direction?: degrees | null, molding?: m, \
-                 material?: key | null}",
-            )
             .interactive(|_| tool("room.beams", Pick::Room, &["None", "Beams", "Coffers"], "Beams")),
     ]
 }

@@ -18,7 +18,6 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("lightset", "Light Set", run_lightset)
             .menu(&["Architecture", "Electrical and Lighting", "Light Set"])
-            .params("{name, lights: {\"lf0\": {on: bool, brightness?: 0..=1}, ...}} | {delete: name} | {list: true}")
             .interactive(|_| Ok(Box::new(LightSetM::default()))),
     ]
 }

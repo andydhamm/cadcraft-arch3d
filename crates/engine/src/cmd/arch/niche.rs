@@ -5,6 +5,7 @@
 //! is centred there, on the side of the wall the click is nearer to) and one Enter; the click
 //! finishes through the JSON form.
 
+use super::level_ref::given_level;
 use super::paint::with_materials;
 use serde_json::{Value, json};
 
@@ -82,8 +83,8 @@ fn run_niche(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
         }
     };
 
-    if let Some(lv) = str_param(p, "level") {
-        let level = d.arch.levels.iter().find(|l| l.name == lv).ok_or_else(|| bad(CMD, format!("unknown level `{lv}`")))?;
+    if let Some(level) = given_level(CMD, "level", &d.arch, p)?.and_then(|i| d.arch.level(i)) {
+        let lv = &level.name;
         if !wall.spans_level(level, &d.arch.levels) {
             return Err(bad(CMD, format!("wall {host} does not span level `{lv}`")));
         }
@@ -364,7 +365,6 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("niche", "Niche", |s, p| with_materials("niche", s, p, run_niche))
             .menu(&["Architecture", "Walls", "Niche"])
-            .params("{wall:\"w2\", offset?|point?, width?: 0.6, height?: 0.9, sill?: 1.0, depth?: 0.1, face?: left|right, material?, level?}")
             .interactive(|_| Ok(Box::new(NicheM::default()))),
     ]
 }

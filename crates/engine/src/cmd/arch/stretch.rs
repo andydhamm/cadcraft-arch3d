@@ -16,12 +16,8 @@ use crate::{EngineError, Result, Session};
 /// Command specs for the arch wall stretch module.
 pub fn specs() -> Vec<CommandSpec> {
     vec![
-        CommandSpec::new("arch.wall.stretch", "Stretch Wall", run_stretch)
-            .menu(&["Architecture", "Walls", "Stretch Wall"])
-            .params("{wall: \"w1\", end: \"start\"|\"end\", to: [x,y]}"),
-        CommandSpec::new("arch.wall.move", "Move Wall", run_move)
-            .menu(&["Architecture", "Walls", "Move Wall"])
-            .params("{wall: \"w1\", distance: metres along the wall's left normal}"),
+        CommandSpec::new("arch.wall.stretch", "Stretch Wall", run_stretch).menu(&["Architecture", "Walls", "Stretch Wall"]),
+        CommandSpec::new("arch.wall.move", "Move Wall", run_move).menu(&["Architecture", "Walls", "Move Wall"]),
     ]
 }
 
@@ -120,7 +116,7 @@ fn keep_openings(arch: &mut cadcraft_doc::ArchModel, old_walls: &[(ArchId, Vec2,
 
 /// Run the `arch.wall.move` command: move a wall parallel to itself, its joined neighbours
 /// following, in one undo step.
-pub(crate) fn run_move(s: &mut Session, p: &Value) -> Result<Value> {
+fn run_move(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "arch.wall.move";
     let wall_str = str_param(p, "wall").or_else(|| str_param(p, "id")).ok_or_else(|| bad(CMD, "`wall` (e.g. \"w1\") is required"))?;
     let id: ArchId = wall_str.parse().map_err(|_| bad(CMD, format!("invalid wall id `{wall_str}`")))?;
@@ -181,7 +177,7 @@ pub(crate) fn run_move(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 /// Run the `arch.wall.stretch` command from JSON parameters.
-pub(crate) fn run_stretch(s: &mut Session, p: &Value) -> Result<Value> {
+fn run_stretch(s: &mut Session, p: &Value) -> Result<Value> {
     // `wall` (or `id`) names the wall to stretch.
     let wall_str = str_param(p, "wall").or_else(|| str_param(p, "id"));
     let wall_str = match wall_str {

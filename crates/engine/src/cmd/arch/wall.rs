@@ -22,8 +22,9 @@
 //!
 //! Returns JSON: `{"walls": [{"id": "w1", "handle": "a0000001"}, ...], "joins": 0}`
 
+use super::level_ref::given_level;
+use cadcraft_arch::Wall;
 use cadcraft_arch::join::solve_joins;
-use cadcraft_arch::{Level, Wall};
 use cadcraft_doc::arch::curve::{MAX_SWEEP, OvalArc};
 use cadcraft_doc::{Handle, Layer, arch::MIN_WALL_THICKNESS};
 use cadcraft_geom::Vec2;
@@ -42,7 +43,6 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("wall", "Wall", run_wall)
             .menu(&["Architecture", "Walls", "Wall"])
             .alias(&["wal"])
-            .params("{points: [[x,y],...], arc?: {through: [x,y]} | {center: [x,y], side: [x,y], sweep?: degrees}, thickness?, height?, exterior?, closed?, level?, topLevel?, type?, toCeiling?, divider?, retaining?, freeboard?, footing?}")
             .interactive(|_| Ok(Box::new(WallM::default()))),
     ]
 }
@@ -438,23 +438,6 @@ fn retaining_length(p: &Value, key: &str, retaining: bool) -> Result<Option<f64>
     }
 }
 
-/// A level named by a JSON string (name or numeric index) or number (index).
-fn level_ref_param(p: &Value, key: &str) -> Option<String> {
-    match p.get(key)? {
-        Value::String(t) => Some(t.clone()),
-        Value::Number(n) => Some(n.to_string()),
-        _ => None,
-    }
-}
-
-/// Position in `levels` of the level called `r`, else of the level whose index is `r`.
-pub(super) fn resolve_level(levels: &[Level], r: &str) -> Option<usize> {
-    levels.iter().position(|l| l.name == r).or_else(|| {
-        let i = r.trim().parse::<u32>().ok()?;
-        levels.iter().position(|l| l.index == i)
-    })
-}
-
 /// Run the `wall` command from JSON parameters. Never opens a dialog.
 /// The curve `arc` asks for, from the call's `points` (see the module notes).
 fn arc_param(p: &Value, pts: &[Vec2]) -> Result<Option<OvalArc>> {
@@ -518,8 +501,6 @@ fn run_wall(s: &mut Session, p: &Value) -> Result<Value> {
 
     // --- Parse remaining parameters ---
     let closed = bool_or(p, "closed", false);
-    let level_ref = level_ref_param(p, "level");
-    let top_ref = level_ref_param(p, "topLevel");
     let type_str = str_param(p, "type").map(|s| s.to_string());
     let divider = bool_or(p, "divider", false);
     let to_ceiling = bool_or(p, "toCeiling", false);
@@ -613,23 +594,19 @@ fn run_wall(s: &mut Session, p: &Value) -> Result<Value> {
     let wall_type_lower = wall_type.to_ascii_lowercase();
 
     // Level: from param, or the first level in the model when absent
-    let level_pos = match &level_ref {
-        Some(r) => resolve_level(&d_read.arch.levels, r).ok_or_else(|| bad("wall", format!("unknown level `{r}`")))?,
-        None => 0,
-    };
-    let base_level_idx = level_pos as u32;
+    let base_level_idx = given_level("wall", "level", &d_read.arch, p)?.unwrap_or(0);
+    let level_pos = base_level_idx as usize;
 
     // Height: `topLevel` derives it (and refuses a given height); otherwise
     // explicit, or the level's derived floor-to-floor (ceiling + structure)
     let has_height = p.as_object().is_some_and(|o| o.contains_key("height"));
     let mut top_level: Option<u32> = None;
-    let height = if let Some(r) = &top_ref {
+    let height = if let Some(t) = given_level("wall", "topLevel", &d_read.arch, p)? {
         if has_height {
             return Err(bad("wall", "`height` cannot be given with `topLevel`"));
         }
-        let t = resolve_level(&d_read.arch.levels, r).ok_or_else(|| bad("wall", format!("unknown level `{r}`")))?;
         let base_elev = d_read.arch.levels.get(level_pos).map(|l| l.elevation).ok_or_else(|| bad("wall", "no base level"))?;
-        let top = d_read.arch.levels.get(t).ok_or_else(|| bad("wall", format!("unknown level `{r}`")))?;
+        let top = d_read.arch.level(t).ok_or_else(|| bad("wall", "the drawing has no level yet"))?;
         if !(top.elevation > base_elev) {
             return Err(bad("wall", "`topLevel` must be above the base level"));
         }
@@ -777,6 +754,7 @@ fn run_wall(s: &mut Session, p: &Value) -> Result<Value> {
 mod tests {
     use super::*;
     use crate::Session;
+    use cadcraft_arch::Level;
     use serde_json::json;
 
     fn last_wall(s: &Session) -> Wall {
@@ -1360,7 +1338,7 @@ mod tests {
     fn wall_defaults_use_the_level_floor_to_floor() {
         let mut s = Session::new();
         let d = s.doc_mut().unwrap();
-        d.arch.levels.push(Level { name: "floor2".to_string(), ceiling_height: 2.1, structure: 0.4, ..Default::default() });
+        d.arch.levels.push(Level { index: 1, name: "floor2".to_string(), ceiling_height: 2.1, structure: 0.4, ..Default::default() });
         d.touch_arch();
         let p = json!({
             "points": [[0.0, 0.0], [2.0, 0.0]],
@@ -1498,7 +1476,7 @@ mod tests {
     fn wall_height_uses_level_ceiling_plus_structure() {
         let mut s = Session::new();
         let d = s.doc_mut().unwrap();
-        d.arch.levels.push(Level { name: "l2".to_string(), ceiling_height: 3.0, structure: 0.4, ..Default::default() });
+        d.arch.levels.push(Level { index: 1, name: "l2".to_string(), ceiling_height: 3.0, structure: 0.4, ..Default::default() });
         d.touch_arch();
         let p = json!({
             "points": [[0.0, 0.0], [2.0, 0.0]],
@@ -1965,7 +1943,7 @@ mod tests {
     fn wall_level_zero_structure() {
         let mut s = Session::new();
         let d = s.doc_mut().unwrap();
-        d.arch.levels.push(Level { name: "flat".to_string(), ceiling_height: 3.0, structure: 0.0, ..Default::default() });
+        d.arch.levels.push(Level { index: 1, name: "flat".to_string(), ceiling_height: 3.0, structure: 0.0, ..Default::default() });
         d.touch_arch();
         let p = json!({
             "points": [[0.0, 0.0], [2.0, 0.0]],
@@ -1981,7 +1959,7 @@ mod tests {
     fn wall_level_zero_ceiling() {
         let mut s = Session::new();
         let d = s.doc_mut().unwrap();
-        d.arch.levels.push(Level { name: "slab".to_string(), ceiling_height: 0.0, structure: 0.5, ..Default::default() });
+        d.arch.levels.push(Level { index: 1, name: "slab".to_string(), ceiling_height: 0.0, structure: 0.5, ..Default::default() });
         d.touch_arch();
         let p = json!({
             "points": [[0.0, 0.0], [2.0, 0.0]],
@@ -2053,8 +2031,8 @@ mod tests {
     fn wall_multiple_levels_selects_correct_one() {
         let mut s = Session::new();
         let d = s.doc_mut().unwrap();
-        d.arch.levels.push(Level { name: "ground".to_string(), ceiling_height: 2.4, structure: 0.3, ..Default::default() });
-        d.arch.levels.push(Level { name: "upper".to_string(), ceiling_height: 2.2, structure: 0.4, ..Default::default() });
+        d.arch.levels.push(Level { index: 1, name: "ground".to_string(), ceiling_height: 2.4, structure: 0.3, ..Default::default() });
+        d.arch.levels.push(Level { index: 2, name: "upper".to_string(), ceiling_height: 2.2, structure: 0.4, ..Default::default() });
         d.touch_arch();
         // Select the second level explicitly
         let p = json!({
@@ -2152,7 +2130,7 @@ mod tests {
     fn wall_level_zero_ceiling_and_structure_rejected() {
         let mut s = Session::new();
         let d = s.doc_mut().unwrap();
-        d.arch.levels.push(Level { name: "zero".to_string(), ceiling_height: 0.0, structure: 0.0, ..Default::default() });
+        d.arch.levels.push(Level { index: 1, name: "zero".to_string(), ceiling_height: 0.0, structure: 0.0, ..Default::default() });
         d.touch_arch();
         let p = json!({
             "points": [[0.0, 0.0], [2.0, 0.0]],
@@ -2757,7 +2735,7 @@ mod tests {
     fn wall_command_retaining_with_level() {
         let mut s = Session::new();
         let d = s.doc_mut().unwrap();
-        d.arch.levels.push(Level { name: "basement".to_string(), ceiling_height: 2.2, structure: 0.3, ..Default::default() });
+        d.arch.levels.push(Level { index: 1, name: "basement".to_string(), ceiling_height: 2.2, structure: 0.3, ..Default::default() });
         d.touch_arch();
         let p = json!({
             "points": [[0.0, 0.0], [2.0, 0.0]],
@@ -3002,8 +2980,8 @@ mod tests {
     fn wall_top_level_equal_elevation_is_refused() {
         let mut s = Session::new();
         let d = s.doc_mut().unwrap();
-        d.arch.levels.push(Level { index: 0, name: "A".into(), elevation: 2.0, ceiling_height: 2.4, structure: 0.3, ..Default::default() });
-        d.arch.levels.push(Level { index: 1, name: "B".into(), elevation: 2.0, ceiling_height: 2.4, structure: 0.3, ..Default::default() });
+        d.arch.levels.push(Level { index: 1, name: "A".into(), elevation: 2.0, ceiling_height: 2.4, structure: 0.3, ..Default::default() });
+        d.arch.levels.push(Level { index: 2, name: "B".into(), elevation: 2.0, ceiling_height: 2.4, structure: 0.3, ..Default::default() });
         d.touch_arch();
         let p = json!({"points":[[0.0, 0.0],[10.0, 0.0]],"level":"A","topLevel":"B"});
         assert!(matches!(s.execute("wall", &p), Err(EngineError::BadParams { .. })));
@@ -3029,8 +3007,8 @@ mod tests {
     fn wall_top_level_with_negative_elevation_base() {
         let mut s = Session::new();
         let d = s.doc_mut().unwrap();
-        d.arch.levels.push(Level { index: 0, name: "Basement".into(), elevation: -3.0, ceiling_height: 2.4, structure: 0.3, ..Default::default() });
-        d.arch.levels.push(Level { index: 1, name: "Ground".into(), elevation: 0.0, ceiling_height: 2.4, structure: 0.3, ..Default::default() });
+        d.arch.levels.push(Level { index: 1, name: "Basement".into(), elevation: -3.0, ceiling_height: 2.4, structure: 0.3, ..Default::default() });
+        d.arch.levels.push(Level { index: 2, name: "Ground".into(), elevation: 0.0, ceiling_height: 2.4, structure: 0.3, ..Default::default() });
         d.touch_arch();
         let p = json!({"points":[[0.0, 0.0],[10.0, 0.0]],"level":"Basement","topLevel":"Ground"});
         s.execute("wall", &p).unwrap();

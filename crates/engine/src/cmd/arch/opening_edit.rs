@@ -825,7 +825,6 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("opening.edit", "Edit Opening", run_opening_edit)
             .menu(&["Architecture", "Doors and Windows", "Edit Opening"])
-            .params("{id: \"o0\", width?, height?, sill?, swing?, style?, grille?, hardware?: null|{handle?, function?, deadbolt?, hinges?, finish?}|item id, label?, mark?, operation?, leaves?, leaf?, styleNumber?, projection?, sashes?, projectionDepth?, sideAngle?}")
             .interactive(|_| Ok(Box::new(OpeningEditM::default()))),
     ]
 }

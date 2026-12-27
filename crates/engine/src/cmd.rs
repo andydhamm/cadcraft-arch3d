@@ -41,6 +41,7 @@ mod modify2;
 mod mtext_opts;
 mod overkill;
 mod param_names;
+pub use arch::params::paths as param_paths;
 pub use param_names::unknown_params;
 pub(crate) use param_names::with_warnings;
 mod pline_opts;
@@ -249,6 +250,12 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(constraints::specs());
         v.extend(arch::specs());
         v.extend(lisp::specs());
+        // A house command's help text is made from its table of parameters, which its check uses too.
+        for spec in &mut v {
+            if let Some(help) = arch::params::help(spec.id) {
+                spec.params = help;
+            }
+        }
         v
     })
 }
@@ -256,6 +263,15 @@ pub fn command_specs() -> &'static [CommandSpec] {
 pub fn find_command(id: &str) -> Option<&'static CommandSpec> {
     let l = id.to_ascii_lowercase();
     command_specs().iter().find(|c| c.id == l)
+}
+
+/// Run command `id` inside another command's undo step: its own checks, without
+/// [`Session::execute`]. Every command that runs a house command calls this and not the command's
+/// function, or the names it gives are not checked.
+pub(crate) fn run_within(s: &mut Session, id: &str, params: &Value) -> Result<Value> {
+    let spec = find_command(id).ok_or_else(|| EngineError::UnknownCommand(id.to_string()))?;
+    arch::params::check(spec.id, params)?;
+    (spec.run)(s, params)
 }
 
 /// Resolve a typed name or alias (AutoCAD-style short names such as `L`, `C`, `PL`) to an id.

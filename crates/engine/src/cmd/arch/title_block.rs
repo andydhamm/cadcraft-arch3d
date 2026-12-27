@@ -204,7 +204,7 @@ fn apply_title_values(s: &mut Session, sheet: &cadcraft_doc::arch::sheet::Sheet)
 }
 
 /// Set the project information (name, number, client, date) shown in title blocks.
-pub(crate) fn run_project_info(s: &mut Session, p: &Value) -> Result<Value> {
+fn run_project_info(s: &mut Session, p: &Value) -> Result<Value> {
     let name = p.get("name").and_then(|v| v.as_str());
     let date = p.get("date").and_then(|v| v.as_str());
 
@@ -299,7 +299,6 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("project.info", "Project Information", run_project_info)
             .menu(&["Architecture", "Views and Sheets", "Project Information"])
-            .params("{name?, number?, client?, date?}")
             .interactive(|s| Ok(Box::new(ProjectInfoM::new(s)))),
     ]
 }

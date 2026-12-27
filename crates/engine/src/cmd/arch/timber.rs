@@ -12,20 +12,6 @@ use crate::cmd::bad;
 /// The ready-made posts `style` names.
 pub(super) const POST_STYLES: [&str; 5] = ["plain", "craftsman", "round", "boxed", "paired"];
 
-/// The parameters of a post's parts, for the command list.
-macro_rules! post_parts_doc {
-    () => {
-        "style?: plain | craftsman | round | boxed | paired, topSize?: m, base?: m, capital?: m, projection?: m, trimMaterial?: key | null, pair?: m (between two shafts), pierHeight?: m (0: none), pierWidth?: m, pierCap?: m, capOverhang?: m, pierMaterial?: key | null, capMaterial?: key | null"
-    };
-}
-/// The parameters of a beam's parts, for the command list.
-macro_rules! beam_parts_doc {
-    () => {
-        "ends?: square | bevel | cloudLift | scroll, overhang?: m, arch?: none | segment | round | ellipse | tudor, archRise?: m, archDepth?: m, archWidth?: m (0: the beam's), archOpen?: bool, keystone?: m, archMaterial?: key | null, keystoneMaterial?: key | null, brace?: none | straight | curved | bracket | corbel, braceReach?: m, braceDrop?: m, braceSize?: m, braceWidth?: m, braceMaterial?: key | null"
-    };
-}
-pub(super) use {beam_parts_doc, post_parts_doc};
-
 fn set(cmd: &str, p: &Value, key: &str, slot: &mut f64) -> Result<()> {
     *slot = number(cmd, p, key)?.unwrap_or(*slot);
     Ok(())

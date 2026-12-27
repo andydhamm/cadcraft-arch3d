@@ -1,6 +1,7 @@
 //! `framing`: shows the studs, joists and rafters of the whole house, or of the part inside an
 //! area, in place of the finish, and sets how they are laid out.
 
+use super::level_ref::given_level;
 use super::paint::with_materials;
 use cadcraft_doc::EntityKind;
 use cadcraft_doc::arch::{ArchModel, FrameArea, FrameSettings, MAX_FRAME_AREA_POINTS};
@@ -64,10 +65,7 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
         f.areas.remove(under.ok_or_else(|| bad(CMD, "no area lies under `remove`"))?);
     }
     if let Some(ring) = area(p)? {
-        let level = match number(CMD, p, "level")? {
-            None => None,
-            Some(n) => Some(model.levels.iter().map(|l| l.index).find(|i| f64::from(*i) == n).ok_or_else(|| bad(CMD, format!("unknown level {n}")))?),
-        };
+        let level = given_level(CMD, "level", model, p)?;
         f.areas.push(FrameArea { level, ring });
     } else if p.as_object().is_none_or(Map::is_empty) {
         f.whole = true;
@@ -195,10 +193,6 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new(CMD, "Show Framing", |s, p| with_materials(CMD, s, p, run))
             .menu(&["Architecture", "Walls", "Show Framing"])
-            .params(
-                "{show?: house | areas | none, area?: [[x,y], ...] (adds a part of the plan), remove?: [x,y] (puts back the part there), level?: index, walls?: bool, floors?: bool, roofs?: bool, \
-                 studSpacing?: m, joistSpacing?: m, rafterSpacing?: m, stock?: m, joistDepth?: m, rafterDepth?: m, material?: key | null}",
-            )
             .interactive(|_| Ok(Box::new(FrameM::default()))),
     ]
 }

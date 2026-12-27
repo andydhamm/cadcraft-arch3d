@@ -17,11 +17,7 @@ const CMD: &str = "terrain.modify";
 
 /// Command specs.
 pub fn specs() -> Vec<CommandSpec> {
-    vec![
-        CommandSpec::new(CMD, "Terrain Modifier", run_modify)
-            .menu(&["Architecture", "Site and Terrain", "Terrain Modifier"])
-            .params("{flat?: {polygon, elevation, margin?}, hill?: {center, height, radius}, valley?: {center, depth, radius}, path?: {kind: road|driveway|sidewalk, polygon? | polyline+width, thickness?, material?: asphalt|concrete|gravel|pavers|brick|mulch | a library material, finish or \"#rrggbb\"}, delete?: \"tm0\"}"),
-    ]
+    vec![CommandSpec::new(CMD, "Terrain Modifier", run_modify).menu(&["Architecture", "Site and Terrain", "Terrain Modifier"])]
 }
 
 /// A polygon of 3..=MAX_RING_POINTS finite points, made counter-clockwise.

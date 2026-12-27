@@ -6,6 +6,7 @@
 //! cabinets back to the automatic counter. Cabinets a countertop claims lose their automatic
 //! counter.
 
+use super::level_ref::level_named;
 use std::sync::Arc;
 
 use cadcraft_arch::casework_layout::{CounterRun, counter_runs};
@@ -28,32 +29,16 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("countertop", "Countertop", run_countertop)
             .menu(&["Architecture", "Kitchen and Bath", "Countertop"])
-            .params("{polygon: [[x,y],...], elevation: m (the top above the level floor), thickness: m, level?: name | index}")
             .interactive(|_| Ok(Box::new(CounterM::default()))),
-        CommandSpec::new("countertop.detach", "Detach Countertop", run_detach)
-            .menu(&["Architecture", "Kitchen and Bath", "Detach Countertop"])
-            .params("{run: \"cb3\" (any cabinet of the automatic counter)}"),
-        CommandSpec::new("countertop.edit", "Edit Countertop", run_edit)
-            .menu(&["Architecture", "Kitchen and Bath", "Edit Countertop"])
-            .params("{id: \"ct0\", edge?: i, move?: m | sagitta?: s | radius?: R, inward?: bool | profile?: \"square\"|\"eased\"|\"bevel\"|\"bullnose\" | waterfall?: bool | vertex?: i, to?: [x,y], top?: m, thickness?: m}"),
-        CommandSpec::new("countertop.delete", "Delete Countertop", run_delete).menu(&["Architecture", "Kitchen and Bath", "Delete", "Delete Countertop"]).params("{id: \"ct0\"}"),
+        CommandSpec::new("countertop.detach", "Detach Countertop", run_detach).menu(&["Architecture", "Kitchen and Bath", "Detach Countertop"]),
+        CommandSpec::new("countertop.edit", "Edit Countertop", run_edit).menu(&["Architecture", "Kitchen and Bath", "Edit Countertop"]),
+        CommandSpec::new("countertop.delete", "Delete Countertop", run_delete).menu(&[
+            "Architecture",
+            "Kitchen and Bath",
+            "Delete",
+            "Delete Countertop",
+        ]),
     ]
-}
-
-/// A level named by `raw`: its name (exactly, else ignoring case), or its index.
-fn parse_level(cmd: &str, model: &ArchModel, raw: &Value) -> Result<u32> {
-    let found = match raw {
-        Value::Number(n) => n.as_u64().and_then(|i| u32::try_from(i).ok()).filter(|i| model.level(*i).is_some()),
-        Value::String(s) => model
-            .levels
-            .iter()
-            .find(|l| l.name == *s)
-            .or_else(|| model.levels.iter().find(|l| l.name.eq_ignore_ascii_case(s.trim())))
-            .map(|l| l.index)
-            .or_else(|| s.trim().parse::<u32>().ok().filter(|i| model.level(*i).is_some())),
-        _ => return Err(bad(cmd, "`level` must be a level name or index")),
-    };
-    found.ok_or_else(|| bad(cmd, format!("unknown level {raw}")))
 }
 
 /// `<prefix><n>` (or a bare number) to an id.
@@ -152,7 +137,7 @@ fn run_countertop(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "countertop";
     let model = &s.doc()?.arch;
     let level = match p.get("level").filter(|v| !v.is_null()) {
-        Some(raw) => parse_level(cmd, model, raw)?,
+        Some(raw) => level_named(cmd, "level", model, raw)?,
         None => 0,
     };
     let polygon = parse_polygon(cmd, p.get("polygon"))?;

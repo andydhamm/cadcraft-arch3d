@@ -12,6 +12,7 @@
 //! Every parameter is checked before anything changes: a bad one is refused, never clamped, and a
 //! refused command leaves the drawing (and the undo history) as it was.
 
+use super::level_ref::level_named;
 use cadcraft_arch::casework_face::{default_face, face_box, row_heights};
 use cadcraft_arch::join::face_lines;
 use cadcraft_arch::library::place::{PlaceOutcome, PlaceRequest, place};
@@ -27,7 +28,7 @@ use cadcraft_geom::{Vec2, point_in_polygon};
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
 
-use crate::cmd::{CommandSpec, bad, find_command};
+use crate::cmd::{CommandSpec, bad, run_within};
 use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
 use crate::{EngineError, Result, Session};
 
@@ -49,17 +50,10 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new(PLACE, "Place From Library", run_place)
             .menu(&["Architecture", "Library", "Place From Library"])
-            .params(
-                "{item: \"armchair\", at: [x, y], rotation?, level?, elevation?, onTerrain?: true, size?: [w, d, h], colour?, top?, bottom?, projection? (backdrop items)}",
-            )
             .interactive(|_| Ok(Box::new(PlaceM::default()))),
-        CommandSpec::new(EDIT, "Edit Furnishing", run_edit)
-            .menu(&["Architecture", "Library", "Edit Furnishing"])
-            .params("{id: \"f0\", at?: [x, y], rotation?, elevation?, onTerrain?: bool, size?: [w, d, h], mirrored?, light?: null | {kind?, lumens?, kelvin?, cone?, falloff?, on?}}"),
-        CommandSpec::new(DELETE, "Delete Furnishing", run_delete).menu(&["Architecture", "Library", "Delete Furnishing"]).params("{id: \"f0\"}"),
-        CommandSpec::new(CENTRE, "Center Furnishing", run_centre)
-            .menu(&["Architecture", "Library", "Center Furnishing"])
-            .params("{id: \"f0\", on: \"room\" | \"wall\"}"),
+        CommandSpec::new(EDIT, "Edit Furnishing", run_edit).menu(&["Architecture", "Library", "Edit Furnishing"]),
+        CommandSpec::new(DELETE, "Delete Furnishing", run_delete).menu(&["Architecture", "Library", "Delete Furnishing"]),
+        CommandSpec::new(CENTRE, "Center Furnishing", run_centre).menu(&["Architecture", "Library", "Center Furnishing"]),
     ]
 }
 
@@ -171,15 +165,10 @@ fn flag(cmd: &str, m: Option<&Map<String, Value>>, key: &str) -> Result<Option<b
 /// The level as the cabinet command reads it: an index of an existing level (0 in a drawing
 /// without levels) or a level's name; the first level when not given.
 fn level(cmd: &str, doc: &Drawing, m: Option<&Map<String, Value>>) -> Result<u32> {
-    let Some(v) = get(m, "level") else { return Ok(doc.arch.levels.first().map_or(0, |l| l.index)) };
-    let found = match v {
-        Value::Number(_) => {
-            v.as_u64().and_then(|n| u32::try_from(n).ok()).filter(|n| doc.arch.level(*n).is_some() || (*n == 0 && doc.arch.levels.is_empty()))
-        }
-        Value::String(s) => doc.arch.levels.iter().find(|l| l.name == s.trim()).map(|l| l.index),
-        _ => None,
-    };
-    found.ok_or_else(|| bad(cmd, format!("unknown level `{v}`")))
+    match get(m, "level") {
+        Some(v) => level_named(cmd, "level", &doc.arch, v),
+        None => Ok(doc.arch.levels.first().map_or(0, |l| l.index)),
+    }
 }
 
 /// The furnishing `f<n>` of the drawing (any other id, a cabinet's or a fixture's, is refused).
@@ -431,9 +420,8 @@ fn place_face_appliance(s: &mut Session, item: &ItemRecord, req: &Request) -> Re
 /// Run command `id` inside `library.place` (one undo step for both) and reply
 /// `{"via": id, ...its reply}`. When it refuses, the drawing is put back as it was.
 fn via(s: &mut Session, id: &'static str, params: Value) -> Result<Value> {
-    let spec = find_command(id).ok_or_else(|| EngineError::UnknownCommand(id.to_string()))?;
     let before = s.state()?.doc.clone();
-    match (spec.run)(s, &params) {
+    match run_within(s, id, &params) {
         Ok(reply) => {
             let mut out = Map::new();
             out.insert("via".to_string(), json!(id));
@@ -478,12 +466,6 @@ fn place_opening(s: &mut Session, item: &ItemRecord, req: &Request) -> Result<Va
     let mut q = json!({ "wall": wall_label(wall), "offset": offset });
     if let Some(style) = item.style.as_deref().filter(|st| !st.is_empty()) {
         q["style"] = json!(style);
-    }
-    if let Some(door_type) = item.door_type.as_deref().filter(|t| !t.is_empty()) {
-        q["type"] = json!(door_type);
-    }
-    if let Some(window_type) = item.window_type.as_deref().filter(|t| !t.is_empty()) {
-        q["type"] = json!(window_type);
     }
     if let Some([w, _, h]) = req.size {
         q["width"] = json!(w);
@@ -953,7 +935,7 @@ mod tests {
 
     /// Copy a library item into the session's user catalog and return the copy's id.
     fn copied_item_id(s: &mut Session, source: &str, name: &str) -> String {
-        let r = run(s, "library.copy", json!({ "item": source, "name": name }));
+        let r = run(s, "library.copy", json!({ "item": source }));
         let id = r["item"].as_str().unwrap_or_default().to_string();
         assert!(!id.is_empty(), "library.copy failed: {r}");
         id
@@ -1868,10 +1850,7 @@ mod tests {
         run(&mut s, "roomdetect", json!({}));
 
         // Create a user copy of the stock fixture using library.copy
-        let copy_id = run(&mut s, "library.copy", json!({ "item": "fixture:water-heater", "name": "My Heater" }))["item"]
-            .as_str()
-            .unwrap_or_default()
-            .to_string();
+        let copy_id = run(&mut s, "library.copy", json!({ "item": "fixture:water-heater" }))["item"].as_str().unwrap_or_default().to_string();
         assert!(!copy_id.is_empty(), "library.copy failed");
 
         // Edit the copy's size

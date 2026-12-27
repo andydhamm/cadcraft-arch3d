@@ -1,5 +1,6 @@
 //! Molding line commands (phase 18): a profile swept along a drawn 2D path at an elevation.
 
+use super::level_ref::level_named;
 use cadcraft_arch::molding_line::{line_run, validate};
 use cadcraft_arch::molding_profile::{builtin_profile, scaled};
 use cadcraft_arch::molding_runs::run_length;
@@ -18,15 +19,9 @@ const DEFAULT_PROFILE: &str = "molding:chair-rail";
 /// The molding line command specs.
 pub fn specs() -> Vec<CommandSpec> {
     vec![
-        CommandSpec::new("moldingline", "Molding Line", run_create)
-            .menu(&["Architecture", "Rooms and Levels", "Molding Line"])
-            .params("{points: [[x,y],...], closed?: false, elevation: m, profile?: \"molding:chair-rail\", size?: [w,h], inset?: 0, flip?: false, level?: name|index}"),
-        CommandSpec::new("moldingline.edit", "Edit Molding Line", run_edit)
-            .menu(&["Architecture", "Rooms and Levels", "Edit Molding Line"])
-            .params("{id: \"ml0\", points?, closed?, elevation?, profile?, size?, inset?, flip?, level?}"),
-        CommandSpec::new("moldingline.delete", "Delete Molding Line", run_delete)
-            .menu(&["Architecture", "Rooms and Levels", "Delete Molding Line"])
-            .params("{id: \"ml0\"}"),
+        CommandSpec::new("moldingline", "Molding Line", run_create).menu(&["Architecture", "Rooms and Levels", "Molding Line"]),
+        CommandSpec::new("moldingline.edit", "Edit Molding Line", run_edit).menu(&["Architecture", "Rooms and Levels", "Edit Molding Line"]),
+        CommandSpec::new("moldingline.delete", "Delete Molding Line", run_delete).menu(&["Architecture", "Rooms and Levels", "Delete Molding Line"]),
     ]
 }
 
@@ -67,21 +62,6 @@ fn parse_points(cmd: &str, v: &Value) -> Result<Vec<Vec2>> {
     Ok(out)
 }
 
-fn parse_level(cmd: &str, model: &ArchModel, v: &Value) -> Result<u32> {
-    let err = || bad(cmd, "`level` must be a level name or index");
-    match v {
-        Value::Number(n) => n.as_u64().and_then(|i| u32::try_from(i).ok()).filter(|i| model.level(*i).is_some()).ok_or_else(err),
-        Value::String(s) => {
-            let t = s.trim();
-            if let Some(i) = t.parse::<u32>().ok().filter(|i| model.level(*i).is_some()) {
-                return Ok(i);
-            }
-            model.levels.iter().find(|l| l.name.eq_ignore_ascii_case(t)).map(|l| l.index).ok_or_else(|| bad(cmd, format!("unknown level `{s}`")))
-        }
-        _ => Err(err()),
-    }
-}
-
 fn parse_size(cmd: &str, v: &Value) -> Result<[f64; 2]> {
     let err = || bad(cmd, "`size` must be [width, height] in metres");
     let a = v.as_array().filter(|a| a.len() == 2).ok_or_else(err)?;
@@ -108,7 +88,7 @@ fn apply(cmd: &str, model: &ArchModel, p: &Value, l: &mut MoldingLine) -> Result
         l.flip = v.as_bool().ok_or_else(|| bad(cmd, "`flip` must be true or false"))?;
     }
     if let Some(v) = present(p, "level") {
-        l.level = parse_level(cmd, model, v)?;
+        l.level = level_named(cmd, "level", model, v)?;
     }
     if let Some(v) = present(p, "profile") {
         let item = v.as_str().ok_or_else(|| bad(cmd, "`profile` must be a catalogue item such as \"molding:chair-rail\""))?;

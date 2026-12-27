@@ -279,7 +279,6 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("cabinet.fill", "Fill Cabinet Run", run_fill)
             .menu(&["Architecture", "Kitchen and Bath", "Fill Cabinet Run"])
-            .params("{run: \"cb0\"}")
             .interactive(|_| Ok(Box::new(FillRunM::default()))),
     ]
 }
@@ -1205,10 +1204,14 @@ mod tests {
     }
 
     #[test]
-    fn cabinet_fill_run_with_extra_fields_ignored() {
+    fn cabinet_fill_refuses_extra_fields() {
         let mut s = room();
         s.execute("cabinet", &json!({ "kind": "base", "wall": "w0", "offset": 0.35, "widths": [0.6, 0.6] })).unwrap();
-        let r = s.execute("cabinet.fill", &json!({ "run": "cb1", "extra": "ignored", "count": 5 })).unwrap();
+        for (name, p) in [("extra", json!({ "run": "cb1", "extra": "unknown" })), ("count", json!({ "run": "cb1", "count": 5 }))] {
+            let e = s.execute("cabinet.fill", &p).unwrap_err().to_string();
+            assert!(e.contains(&format!("`{name}` is not a parameter")), "{e}");
+        }
+        let r = s.execute("cabinet.fill", &json!({ "run": "cb1" })).unwrap();
         assert_eq!(r["fillers"], json!(["cb2"]));
     }
 

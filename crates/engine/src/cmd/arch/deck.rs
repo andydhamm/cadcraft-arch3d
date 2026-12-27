@@ -22,6 +22,7 @@
 //!
 //! `deck.edit` (`{id, boards?, rails?, height?}`) changes those values on an existing deck.
 
+use super::level_ref::given_level;
 use cadcraft_arch::poly::{ensure_ccw, is_simple, region_area, ring_area};
 use cadcraft_arch::railing_auto::{RailHostRef, regenerate};
 use cadcraft_doc::arch::{MAX_ROOMS, MIN_ROOM_AREA, RailSetting, RailingHost, Room, RoomType};
@@ -31,7 +32,7 @@ use serde_json::{Value, json};
 
 use crate::cmd::{CommandSpec, bad, distinct_points, points_param};
 use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
-use crate::{EngineError, Result, Session};
+use crate::{Result, Session};
 
 /// Default deck height above grade (metres).
 const DEFAULT_DECK_HEIGHT: f64 = 0.9;
@@ -49,11 +50,8 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("deck", "Deck", run_deck)
             .menu(&["Architecture", "Foundation and Deck", "Deck"])
             .alias(&["dk"])
-            .params("{points: closed ring [[x,y],...], height?, name?, level?, boards?: deg|null, rails?: auto|on|off|[one per edge]}")
             .interactive(|_| Ok(Box::new(DeckM::default()))),
-        CommandSpec::new("deck.edit", "Edit Deck", run_deck_edit)
-            .menu(&["Architecture", "Foundation and Deck", "Edit Deck"])
-            .params("{id: \"r3\", boards?: deg|null, rails?, height?}"),
+        CommandSpec::new("deck.edit", "Edit Deck", run_deck_edit).menu(&["Architecture", "Foundation and Deck", "Edit Deck"]),
     ]
 }
 
@@ -167,22 +165,6 @@ fn run_deck_edit(s: &mut Session, p: &Value) -> Result<Value> {
     }))
 }
 
-/// Resolve a level reference (a level name or its numeric index) to a position in
-/// the arch model's levels. Mirrors `cmd/arch/room.rs`'s `find_room_level` but
-/// reads a plain `&str`. An unknown name/index is an error, never a silent
-/// fallback to level 0.
-fn find_level(arch: &cadcraft_doc::arch::ArchModel, ref_val: &str) -> Result<usize> {
-    if let Some(i) = ref_val.trim().parse::<u64>().ok() {
-        if i < arch.levels.len() as u64 {
-            return Ok(i as usize);
-        }
-    }
-    if let Some((i, l)) = arch.levels.iter().enumerate().find(|(_, l)| l.name == ref_val.trim()) {
-        return Ok(i);
-    }
-    Err(EngineError::Other(format!("deck: unknown level `{ref_val}`")))
-}
-
 /// Run the `deck` command from JSON parameters. Never opens a dialog.
 fn run_deck(s: &mut Session, p: &Value) -> Result<Value> {
     let d = s.doc_mut()?;
@@ -233,20 +215,7 @@ fn run_deck(s: &mut Session, p: &Value) -> Result<Value> {
     };
 
     // --- Level: name or index (string or number), else 0; unknown is an error ---
-    let level = match p.get("level") {
-        None => 0,
-        Some(Value::Null) => 0,
-        Some(Value::String(n)) => find_level(arch, n)?,
-        Some(Value::Number(n)) => {
-            let i = n.as_u64().unwrap_or(0);
-            if i < arch.levels.len() as u64 {
-                i as usize
-            } else {
-                return Err(bad("deck", format!("`level` index {} out of range", i)));
-            }
-        }
-        Some(other) => return Err(bad("deck", format!("`level` must be a string or number, got `{other}`"))),
-    };
+    let level = given_level("deck", "level", arch, p)?.unwrap_or(0) as usize;
 
     // --- Name ---
     let name = p.get("name").and_then(|v| v.as_str()).map(|s| s.to_string()).unwrap_or_default();
@@ -415,6 +384,7 @@ impl DeckM {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::EngineError;
     use crate::Session;
     use cadcraft_doc::arch::{RailSetting, RoomType};
     use serde_json::json;

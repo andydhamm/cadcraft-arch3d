@@ -4,7 +4,8 @@ impl Session {
     // ---------------- programmatic execution ----------------
 
     /// Run a command with JSON parameters (no dialogs). Records undo when the drawing changes. A
-    /// parameter the command does not know is named in the reply's `warnings`.
+    /// parameter a house command does not know is refused; one of any other command is named in the
+    /// reply's `warnings`.
     ///
     /// The command itself is guarded below, where its own panic can be told apart. This guard is
     /// for everything around it: the passes after a command (constraints, associativity, groups)
@@ -31,6 +32,9 @@ impl Session {
         if let Some(why) = crate::file_access::commands::refusal(spec.id) {
             return Err(EngineError::Disabled(spec.id.into(), why));
         }
+        // Before anything else looks at a parameter: a misspelled one must not be reported as, say,
+        // a missing material.
+        cmd::arch::params::check(spec.id, params)?;
         // A command that may read a view's generated geometry gets a catch-up refresh while
         // deferral is on; the refresh is not part of the command's undo step.
         if self.views_deferred && !cmd::arch::views::defer_safe(spec.id) {

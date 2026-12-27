@@ -1,7 +1,8 @@
 //! The `roofauto` command: generate automatic roofs from walls.
 
+use super::level_ref::given_level;
 use super::roofstyle::{OwnEaves, own_eaves, refusal, shape_params, trim_params};
-use crate::cmd::{CommandSpec, bad, f64_or, str_param};
+use crate::cmd::{CommandSpec, bad, f64_or};
 use crate::{Accept, EngineError, Input, Interactive, Prompt, Result, Session, Step};
 use cadcraft_arch::roof::{build_roof, build_roof_or_plain, top_level};
 use cadcraft_doc::{
@@ -12,14 +13,13 @@ use serde_json::{Value, json};
 
 /// Command specs for the roofauto module.
 pub fn specs() -> Vec<CommandSpec> {
-    vec![CommandSpec::new("roofauto", "Roof Automatic", run_roofauto)
-        .menu(&["Architecture", "Roof and Ceilings", "Roof", "Automatic"])
-        .alias(&["ra"])
-        .params("{pitchRise?, pitchRun?, overhang?, thickness?, fascia?, soffit?, level?, walls?: [{wall, directive, pitch?, overhang?, eaveHeight?}], style?: hip|gable|shed|flat|gambrel|mansard|dutchGable|halfHip|arched|curved, lowWall?, upperRise?, breakHeight?, rise?, through?: [[run, height]], fall?, parapet?, parapetCap?, returns?, rafterTails?, rafterEnd?: plumb|taper, gableTrim?: none|beams|truss, beamSpacing?, memberWidth?, memberDepth?, gutters?}")
-        .interactive(|_| Ok(Box::new(RoofAutoM::default()))),
-    CommandSpec::new("wall.gable", "Gable End", run_wall_gable)
-        .menu(&["Architecture", "Roof and Ceilings", "Gable End"])
-        .params("{wall: \"w1\", gable: bool}")]
+    vec![
+        CommandSpec::new("roofauto", "Roof Automatic", run_roofauto)
+            .menu(&["Architecture", "Roof and Ceilings", "Roof", "Automatic"])
+            .alias(&["ra"])
+            .interactive(|_| Ok(Box::new(RoofAutoM::default()))),
+        CommandSpec::new("wall.gable", "Gable End", run_wall_gable).menu(&["Architecture", "Roof and Ceilings", "Gable End"]),
+    ]
 }
 
 /// Interactive `roofauto` machine. With no automatic roof on the top level the click builds one at
@@ -282,9 +282,6 @@ pub(super) fn change_end(s: &mut Session, id: ArchId, change: impl Fn(&mut Wall)
 fn run_wall_gable(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "wall.gable";
     let obj = p.as_object().ok_or_else(|| bad(cmd, "parameters must be an object"))?;
-    if let Some(k) = obj.keys().find(|k| !matches!(k.as_str(), "wall" | "gable")) {
-        return Err(bad(cmd, format!("unknown parameter `{k}`")));
-    }
     let id_str = obj.get("wall").and_then(Value::as_str).ok_or_else(|| bad(cmd, "`wall` must be a wall id such as `w1`"))?;
     let id = id_str.parse::<ArchId>().map_err(|_| bad(cmd, format!("invalid wall id `{id_str}`")))?;
 
@@ -329,7 +326,7 @@ fn run_roofauto(s: &mut Session, p: &Value) -> Result<Value> {
     }
 
     // Parse level
-    let level_name = str_param(p, "level").map(|s| s.to_string());
+    let level = given_level(cmd, "level", &s.doc()?.arch, p)?;
 
     // Parse per-wall directives
     let mut directives: Vec<WallEnd> = Vec::new();
@@ -357,11 +354,7 @@ fn run_roofauto(s: &mut Session, p: &Value) -> Result<Value> {
     }
 
     // Determine target level
-    let target_level = if let Some(name) = level_name {
-        s.doc()?.arch.levels.iter().position(|l| l.name == name).map(|i| i as u32).ok_or_else(|| bad(cmd, format!("level `{name}` not found")))?
-    } else {
-        top_level(&s.doc()?.arch)
-    };
+    let target_level = level.unwrap_or(top_level(&s.doc()?.arch));
 
     // Build roof on a copy of the model to validate
     let mut model = s.doc()?.arch.clone();
@@ -455,11 +448,8 @@ fn apply_ends(model: &mut cadcraft_doc::arch::ArchModel, ends: &[WallEnd]) {
 /// The automatic roof `p` rebuilds: its style and its trim stay unless `p` names others.
 fn stored_roof(s: &Session, p: &Value) -> Result<Roof> {
     let arch = &s.doc()?.arch;
-    let level = match str_param(p, "level") {
-        Some(name) => arch.levels.iter().find(|l| l.name == name).map(|l| l.index),
-        None => Some(top_level(arch)),
-    };
-    Ok(arch.roofs.iter().find(|r| Some(r.level) == level && !r.manual && !r.hand_edited).cloned().unwrap_or_default())
+    let level = given_level("roofauto", "level", arch, p)?.unwrap_or(top_level(arch));
+    Ok(arch.roofs.iter().find(|r| r.level == level && !r.manual && !r.hand_edited).cloned().unwrap_or_default())
 }
 
 /// Rebuild every automatic roof from the model's current walls.
@@ -515,7 +505,7 @@ mod tests {
     fn new_session_with_level() -> Session {
         let mut s = Session::new();
         let d = s.doc_mut().unwrap();
-        d.arch.levels.push(Level { name: "ground".to_string(), ceiling_height: 2.4, structure: 0.3, ..Default::default() });
+        d.arch.levels.push(Level { index: 1, name: "ground".to_string(), ceiling_height: 2.4, structure: 0.3, ..Default::default() });
         d.touch_arch();
         s
     }
@@ -1396,7 +1386,7 @@ mod tests {
         let mut s = new_session_with_level();
         // Add a second level
         let d = s.doc_mut().unwrap();
-        d.arch.levels.push(Level { name: "upper".to_string(), ceiling_height: 2.4, structure: 0.3, ..Default::default() });
+        d.arch.levels.push(Level { index: 2, name: "upper".to_string(), ceiling_height: 2.4, structure: 0.3, ..Default::default() });
         d.touch_arch();
 
         // Add exterior walls on both levels
@@ -1465,7 +1455,7 @@ mod tests {
 
         // Add a second level with an auto roof
         let d = s.doc_mut().unwrap();
-        d.arch.levels.push(Level { name: "upper".to_string(), ceiling_height: 2.4, structure: 0.3, ..Default::default() });
+        d.arch.levels.push(Level { index: 2, name: "upper".to_string(), ceiling_height: 2.4, structure: 0.3, ..Default::default() });
         d.touch_arch();
 
         s.execute(
@@ -1677,7 +1667,7 @@ mod tests {
         let mut s = new_session_with_level();
         // Add a second level
         let d = s.doc_mut().unwrap();
-        d.arch.levels.push(Level { name: "upper".to_string(), ceiling_height: 2.4, structure: 0.3, ..Default::default() });
+        d.arch.levels.push(Level { index: 2, name: "upper".to_string(), ceiling_height: 2.4, structure: 0.3, ..Default::default() });
         d.touch_arch();
 
         // Resolve level indices by name (don't assume 0 and 1)

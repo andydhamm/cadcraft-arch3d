@@ -13,14 +13,11 @@ use crate::{
     prompt::{Accept, Input, Interactive, Picker, Prompt, Step},
 };
 
-const KEYS: &[&str] = &["kind", "colour", "top", "bottom", "item", "file", "projection", "intensity", "brightness", "rotation", "horizon"];
-
 /// `backdrop` command spec.
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("backdrop", "Backdrop", run_backdrop)
             .menu(&["Architecture", "Render", "Backdrop"])
-            .params("{kind?: colour|gradient|image|hdri|sky|none, colour?, top?, bottom?, item?, file? (hdri), projection?: flat|equirect, intensity?, brightness?: cd/m² of the middle of the sky (hdri), rotation?, horizon?}")
             .interactive(|_| Ok(Box::new(BackdropM::default()))),
     ]
 }
@@ -223,9 +220,6 @@ fn run_backdrop(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
         Value::Null => &empty,
         _ => return Err(bad("backdrop", "params must be an object")),
     };
-    if let Some(k) = obj.keys().find(|k| !KEYS.contains(&k.as_str())) {
-        return Err(bad("backdrop", format!("unknown key `{k}`")));
-    }
     let kind = match obj.get("kind") {
         None | Some(Value::Null) => {
             let cur = s.doc()?.arch.backdrop.as_ref().map(describe);
@@ -242,7 +236,7 @@ fn run_backdrop(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
         "sky" | "none" => &["kind"],
         _ => return Err(bad("backdrop", "`kind` must be colour, gradient, image, hdri, sky or none")),
     };
-    if let Some(k) = obj.keys().find(|k| !allowed.contains(&k.as_str())) {
+    if let Some(k) = obj.keys().find(|k| !allowed.contains(&k.as_str()) && !k.starts_with('_')) {
         return Err(bad("backdrop", format!("`{k}` does not apply to a {kind} backdrop")));
     }
     let mut image = None;

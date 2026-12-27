@@ -4,9 +4,12 @@
 //! The names come from the command's `params` text. Every word of it counts as known, its prose too:
 //! a wrong warning on a good parameter is worse than none. A command says nothing of names it does
 //! not know when its text is no `{...}` list, or when it takes names that are not its own ([`ANY`]).
+//!
+//! The house commands don't warn, they refuse: see [`params`](super::arch::params).
 
 use serde_json::{Value, json};
 
+use super::arch::params;
 use super::{CommandSpec, find_command};
 
 /// Commands that take variables, style fields or another command's parameters by name.
@@ -40,15 +43,11 @@ const MORE: &[(&str, &[&str])] = &[
     ("arc.sea", &["direction", "length"]),
     ("arc.sed", &["angle", "length"]),
     ("arc.ser", &["angle", "direction", "length"]),
-    ("arch.wall.move", &["id"]),
-    ("arch.wall.stretch", &["id"]),
-    ("casedopening", &["hardware", "hinge", "swing"]),
     ("countlist", &["highlight", "object"]),
     ("ddptype", &["PDMODE", "PDSIZE"]),
     ("dim", &["object", "rotation", "text"]),
     ("document.bytes", &["background"]),
     ("drawingrecovery", &["copy", "data", "name", "title"]),
-    ("elevations", &["insert", "level", "look", "name", "room", "scope", "side", "wall"]),
     ("ellipse.arc", &["p3"]),
     ("export", &["background", "portableFonts"]),
     (
@@ -74,31 +73,10 @@ const MORE: &[(&str, &[&str])] = &[
         ],
     ),
     ("extend", &["mode"]),
-    ("garagedoor", &["hardware", "hinge", "swing"]),
     ("gradient", &["hatch", "originMode", "scale", "style"]),
     ("grip.move", &["base", "offset", "opening"]),
     ("grip.stretch", &["offset", "opening"]),
     ("hatch", &["gradient", "name"]),
-    (
-        "illuminance",
-        &[
-            "aperture",
-            "clip",
-            "compression",
-            "cutaway",
-            "denoise",
-            "exposure",
-            "film",
-            "focus",
-            "lightSet",
-            "nearClip",
-            "projection",
-            "rt",
-            "shift",
-            "technique",
-            "toneMap",
-        ],
-    ),
     ("imageframe", &["IMAGEFRAME"]),
     ("import", &["page"]),
     ("laydel", &["name"]),
@@ -110,20 +88,15 @@ const MORE: &[(&str, &[&str])] = &[
     ("mview.polygonal", &["applyTo", "dominant", "join", "names"]),
     ("pastetable", &["textHeight"]),
     ("pedit", &["on"]),
-    ("pick3d", &["aperture", "exposure", "eye", "film", "focus", "fov", "kind", "lightSet", "sky", "sun", "technique", "toneMap"]),
     ("pline", &["points"]),
     ("plot", &["modelView", "pages", "plotStyleTable", "portraitMedia", "printerPaper"]),
     ("qsave", &["background", "binary", "format", "portableFonts", "version"]),
-    ("render", &["aperture", "compression", "projection", "shift"]),
     ("saveas", &["background"]),
     ("select", &["aperture", "fence"]),
-    ("skylight", &["overhang", "pitch", "rise", "wallHeight", "wallThickness", "windowHeight", "windowWidth"]),
     ("stylesmanager", &["builtin", "confirmReplace", "inDrawing", "styles"]),
     ("tablestyle", &["align", "borders", "color", "delete", "fill", "format", "lineweight", "merge", "precision", "style", "textColor", "textStyle"]),
-    ("view.delete", &["id"]),
     ("vplayer", &["center", "locked", "scale", "viewHeight"]),
     ("vports", &["applyTo", "bulges", "dominant", "join", "locked", "name", "names", "object", "option", "points"]),
-    ("window", &["hardware", "hinge", "swing"]),
     ("xattach", &["type"]),
 ];
 
@@ -195,9 +168,9 @@ fn distance(a: &str, b: &str) -> usize {
     row.last().copied().unwrap_or_default()
 }
 
-/// The name of `spec`'s list that `name` was probably meant to be.
-fn closest(spec: &CommandSpec, name: &str) -> Option<&'static str> {
-    let bare = |s: &str| s.chars().filter(|c| *c != '_').flat_map(char::to_lowercase).collect::<String>();
+/// The one of `known` that `name` was probably meant to be.
+pub(crate) fn nearest(known: impl Iterator<Item = &'static str>, name: &str) -> Option<&'static str> {
+    let bare = |s: &str| s.chars().filter(|c| *c != '_').take(64).flat_map(char::to_lowercase).collect::<String>();
     let given = bare(name);
     let near = |known: &&'static str| {
         let known = bare(known);
@@ -206,13 +179,22 @@ fn closest(spec: &CommandSpec, name: &str) -> Option<&'static str> {
         let part = known.len().min(given.len()) >= 4 && (given.contains(&known) || known.contains(&given));
         (part || far <= given.chars().count() / 3 + 1).then_some((!part, far))
     };
-    let list = family(spec.id).flat_map(|c| listed(c.params)).filter_map(|k| near(&k).map(|score| (score, k)));
-    list.min().map(|(_, k)| k)
+    known.filter_map(|k| near(&k).map(|score| (score, k))).min().map(|(_, k)| k)
 }
 
-/// A sentence for every name in `params` that the command `id` does not know and so ignores.
-pub fn unknown_params(id: &str, params: &Value) -> Vec<String> {
-    let (Some(spec), Some(given)) = (find_command(id), params.as_object()) else { return Vec::new() };
+/// The name of `spec`'s list that `name` was probably meant to be.
+fn closest(spec: &CommandSpec, name: &str) -> Option<&'static str> {
+    nearest(family(spec.id).flat_map(|c| listed(c.params)), name)
+}
+
+/// A sentence for every name in `params` that the command `id` does not know: a house command
+/// refuses them, any other ignores them.
+pub fn unknown_params(id: &str, given: &Value) -> Vec<String> {
+    let Some(spec) = find_command(id) else { return Vec::new() };
+    if params::has_table(spec.id) {
+        return params::unknown(spec.id, given);
+    }
+    let Some(given) = given.as_object() else { return Vec::new() };
     if ANY.contains(&spec.id) || !spec.params.starts_with('{') || spec.params.starts_with("{}") {
         return Vec::new();
     }
@@ -256,12 +238,13 @@ mod tests {
     use crate::Session;
 
     #[test]
-    fn a_misspelled_parameter_is_named_in_the_reply_with_the_closest_one() {
+    fn a_misspelled_parameter_is_refused_with_the_closest_one() {
         let mut s = Session::new();
         s.execute("wall", &json!({"points": [[0, 0], [4, 0]]})).unwrap();
-        let r = s.execute("level.edit", &json!({"level": 0, "ceilingHeight": 2.8})).unwrap();
-        assert_eq!(r["warnings"], json!(["`ceilingHeight` is not a parameter of level.edit and was ignored; did you mean `ceiling`?"]), "{r}");
-        assert_eq!(r["name"], "Level 1", "the command did the rest: {r}");
+        let before = s.doc().unwrap().arch.levels.clone();
+        let e = s.execute("level.edit", &json!({"level": 0, "name": "Ground", "ceilingHeight": 2.8})).unwrap_err().to_string();
+        assert!(e.contains("`ceilingHeight` is not a parameter; did you mean `ceiling`?"), "{e}");
+        assert_eq!(s.doc().unwrap().arch.levels, before, "a refused command changes nothing");
         let r = s.execute("level.edit", &json!({"level": 0, "ceiling": 2.6})).unwrap();
         assert!(r.get("warnings").is_none(), "{r}");
         for (id, given, meant) in [
@@ -273,7 +256,8 @@ mod tests {
             ("zoom.window", "p3", Some("p1")),
             ("wall", "zebra", None),
         ] {
-            let said = unknown_params(id, &json!({given: 1}));
+            let mut said = unknown_params(id, &json!({given: 1}));
+            said.retain(|w| w.contains("is not a parameter"));
             let hint = said.first().and_then(|w| w.split_once("did you mean `")).and_then(|(_, m)| m.split('`').next());
             assert_eq!((said.len(), hint), (1, meant), "{id} {given}: {said:?}");
         }
@@ -296,8 +280,9 @@ mod tests {
             ("options", json!({"SNAPMODE": 1})),
             ("dimstyle", json!({"DIMTXT": 1})),
             ("properties.set", json!({"widthFactor": 1})),
-            ("wall", json!({"_why": "the porch", "handles": []})),
-            ("sheet.list", json!({"any": 1})),
+            ("wall", json!({"_why": "the porch"})),
+            ("move", json!({"_why": "the porch", "handles": []})),
+            ("u", json!({"any": 1})),
             ("nonsense", json!({"any": 1})),
             ("wall", json!([1, 2])),
             ("wall", Value::Null),
@@ -306,7 +291,8 @@ mod tests {
         }
         let long = "x".repeat(100_000);
         let many: serde_json::Map<String, Value> = (0..1000).map(|i| (format!("{i}{long}").chars().take(300).collect(), json!(1))).collect();
-        let said = unknown_params("wall", &Value::Object(many));
+        let mut said = unknown_params("wall", &Value::Object(many));
+        said.retain(|w| w.contains("is not a parameter"));
         assert!(said.len() <= 20 && said.iter().all(|w| w.len() < 300), "{}", said.len());
     }
 

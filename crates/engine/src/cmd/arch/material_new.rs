@@ -16,39 +16,10 @@ const FOLDER: &str = "Materials";
 const MAX_TEXTURE_BYTES: usize = 16 * 1024 * 1024;
 /// The largest texture side taken (pixels).
 const MAX_TEXTURE_SIDE: u32 = 4096;
-const KEYS: &[&str] = &[
-    "name",
-    "class",
-    "colour",
-    "texture",
-    "size",
-    "roughness",
-    "metalness",
-    "transparency",
-    "pattern",
-    "normalStyle",
-    "grain",
-    "normalMap",
-    "roughnessMap",
-    "metalnessMap",
-    "occlusionMap",
-    "heightMap",
-];
 
 /// Command specs for `material.new`.
 pub fn specs() -> Vec<CommandSpec> {
-    vec![
-        CommandSpec::new(CMD, "New Material", run_new)
-            .menu(&["Architecture", "Library", "User Catalog", "New Material"])
-            .enabled(always)
-            .noundo()
-            .params(
-                "{name, class?, colour?: \"#rrggbb\", texture?: path | item id, size?: [w, h], roughness?, metalness?, transparency?, \
-                 pattern?: {shape, layout, tile: [w, h], colours: [\"#rrggbb\", ..], grout?: {width, colour}}, \
-                 normalMap?, roughnessMap?, metalnessMap?, occlusionMap?, heightMap?: path, normalStyle?: \"opengl\"|\"directx\", \
-                 grain?: \"across\"|\"up\"}",
-            ),
-    ]
+    vec![CommandSpec::new(CMD, "New Material", run_new).menu(&["Architecture", "Library", "User Catalog", "New Material"]).enabled(always).noundo()]
 }
 
 fn parse_hex(key: &str, v: &Value) -> Result<[u8; 3]> {
@@ -181,9 +152,6 @@ fn read_maps(m: &Map<String, Value>, slug: &str) -> Result<(MaterialMaps, Vec<(S
 
 fn run_new(s: &mut Session, p: &Value) -> Result<Value> {
     let m = p.as_object().ok_or_else(|| bad(CMD, "the parameters must be an object"))?;
-    if let Some(k) = m.keys().find(|k| !KEYS.contains(&k.as_str())) {
-        return Err(bad(CMD, format!("`{k}` is not a parameter of material.new")));
-    }
     let name = given(m, "name").and_then(Value::as_str).map(str::trim).filter(|n| !n.is_empty()).ok_or_else(|| bad(CMD, "`name` is required"))?;
     let mut spec = MaterialSpec { name: name.to_string(), ..MaterialSpec::default() };
     let pattern = given(m, "pattern").map(parse_pattern).transpose()?;

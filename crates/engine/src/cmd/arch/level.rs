@@ -1,5 +1,6 @@
 //! LEVEL command: add a level above/below another, or edit a level's heights.
-use crate::cmd::{CommandSpec, Session, bad};
+use super::level_ref::level_named;
+use crate::cmd::{CommandSpec, Session, bad, run_within};
 use crate::{Accept, EngineError, Input, Interactive, Prompt, Step};
 use cadcraft_doc::arch::{Level, LevelKind};
 use serde_json::{Value, json};
@@ -17,28 +18,6 @@ fn kind_key(k: LevelKind) -> &'static str {
         LevelKind::Floor => "floor",
         LevelKind::Landing => "landing",
     }
-}
-
-/// Find a level by name (string) or index (number). Returns the position in the levels vec.
-fn find_level(arch: &cadcraft_doc::arch::ArchModel, ref_val: &Value) -> Result<usize, crate::EngineError> {
-    if let Some(n) = ref_val.as_str() {
-        if let Some(i) = n.parse::<u64>().ok() {
-            if i < arch.levels.len() as u64 {
-                return Ok(i as usize);
-            }
-        }
-        if let Some((i, _)) = arch.levels.iter().enumerate().find(|(_, l)| l.name.eq_ignore_ascii_case(n)) {
-            return Ok(i);
-        }
-        return Err(crate::EngineError::Other(format!("level: unknown level '{n}'")));
-    }
-    if let Some(i) = ref_val.as_u64() {
-        if i < arch.levels.len() as u64 {
-            return Ok(i as usize);
-        }
-        return Err(crate::EngineError::Other(format!("level: unknown level index {i}")));
-    }
-    Err(crate::EngineError::Other("level: invalid level reference".into()))
 }
 
 /// True if `name` is an auto-generated level name (`Level <n>`, case-insensitive).
@@ -141,7 +120,7 @@ fn guard_level_ceiling(arch: &cadcraft_doc::arch::ArchModel, idx: usize, new_cei
 /// JSON: `{above: "Level 1" | index}` — add a level above.
 /// `{below: "Level 1" | index}` — add a level below (renumbers walls).
 /// `{index: n, ceiling?, structure?}` or `{name: "Level 1", ceiling?, structure?}` — edit.
-pub fn run_level(s: &mut Session, p: &Value) -> Result<Value, crate::EngineError> {
+fn run_level(s: &mut Session, p: &Value) -> Result<Value, crate::EngineError> {
     let above = p.get("above");
     let below = p.get("below");
     let index = p.get("index");
@@ -200,7 +179,7 @@ pub fn run_level(s: &mut Session, p: &Value) -> Result<Value, crate::EngineError
         }
         let doc = s.doc()?;
         let arch = &doc.arch;
-        let i = find_level(arch, above_ref)?;
+        let i = level_named("level", "above", arch, above_ref)? as usize;
         let base = &arch.levels[i];
         let new_elev = base.elevation + base.floor_to_floor();
         let name_val = name.and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty());
@@ -240,7 +219,7 @@ pub fn run_level(s: &mut Session, p: &Value) -> Result<Value, crate::EngineError
         }
         let doc = s.doc()?;
         let arch = &doc.arch;
-        let i = find_level(arch, below_ref)?;
+        let i = level_named("level", "below", arch, below_ref)? as usize;
         let base = &arch.levels[i];
         let new_elev = base.elevation - base.floor_to_floor();
         let name_val = name.and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty());
@@ -282,7 +261,7 @@ pub fn run_level(s: &mut Session, p: &Value) -> Result<Value, crate::EngineError
     let doc = s.doc()?;
     let arch = &doc.arch;
     let target_index = if let Some(n) = name {
-        find_level(arch, n)?
+        level_named("level", "name", arch, n)? as usize
     } else if let Some(i) = index.and_then(Value::as_u64) {
         if i < arch.levels.len() as u64 {
             i as usize
@@ -514,18 +493,13 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("level", "Level", run_level)
             .menu(&["Architecture", "Rooms and Levels", "Level"])
-            .params("{above?: name|index, below?: name|index, index?: n, name?: s, elevation?: m, ceiling?: f, structure?: f, kind?: floor|landing}")
             .interactive(|_| Ok(Box::new(LevelM::default()))),
-        CommandSpec::new("level.edit", "Edit Level", run_level_edit)
-            .menu(&["Architecture", "Rooms and Levels", "Edit Level"])
-            .params("{level: name|index, elevation?, ceiling?, structure?, name?, kind?}"),
+        CommandSpec::new("level.edit", "Edit Level", run_level_edit).menu(&["Architecture", "Rooms and Levels", "Edit Level"]),
         CommandSpec::new("level.delete", "Delete Level", run_level_delete)
             .menu(&["Architecture", "Rooms and Levels", "Delete Level"])
-            .params("{level?: name|index (default: the shown level)} (deletes the level and everything on it)")
             .interactive(|_| Ok(Box::new(DeleteLevelM::default()))),
         CommandSpec::new("level.show", "Show Level", run_level_show)
             .menu(&["Architecture", "Rooms and Levels", "Show Level"])
-            .params("{level: name|index|\"all\", keepView?: bool (default false: the plan view of that level becomes active)}")
             .interactive(|_| Ok(Box::new(ShowLevelM))),
         CommandSpec::new("level.up", "Up One Level", |s, _| step_level(s, true)).menu(&["Architecture", "Rooms and Levels", "Up One Level"]),
         CommandSpec::new("level.down", "Down One Level", |s, _| step_level(s, false)).menu(&["Architecture", "Rooms and Levels", "Down One Level"]),
@@ -546,7 +520,7 @@ pub fn next_level(arch: &cadcraft_doc::arch::ArchModel, up: bool) -> Option<u32>
 
 fn step_level(s: &mut Session, up: bool) -> Result<Value, EngineError> {
     match next_level(&s.doc()?.arch, up) {
-        Some(level) => run_level_show(s, &json!({ "level": level })),
+        Some(level) => run_within(s, "level.show", &json!({ "level": level })),
         None => {
             s.echo(if up { "This is the top level." } else { "This is the bottom level." }.to_string());
             Ok(json!({ "level": s.doc()?.arch.plan_level }))
@@ -560,7 +534,7 @@ fn run_level_edit(s: &mut Session, p: &Value) -> Result<Value, crate::EngineErro
 
     let doc = s.doc()?;
     let arch = &doc.arch;
-    let idx = find_level(arch, level_ref)?;
+    let idx = level_named("level.edit", "level", arch, level_ref)? as usize;
 
     let new_name = p.get("name").and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty());
     if let Some(name_val) = new_name {
@@ -635,7 +609,7 @@ fn run_level_delete(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
     const CMD: &str = "level.delete";
     let arch = &s.doc()?.arch;
     let at = match p.get("level").filter(|v| !v.is_null()) {
-        Some(v) => find_level(arch, v)?,
+        Some(v) => level_named(CMD, "level", arch, v)? as usize,
         None => level_to_delete(arch).ok_or_else(|| bad(CMD, "`level` is required: the plan shows every level"))?,
     };
     let level = arch.levels.get(at).cloned().ok_or_else(|| bad(CMD, "there is no level to delete"))?;
@@ -647,13 +621,13 @@ fn run_level_delete(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
     let schedules: Vec<_> = arch.schedules.iter().filter(|c| on(c.level)).map(|c| cadcraft_doc::arch::schedule_label(c.id)).collect();
     // These own more than their record: dimensions, a table, the open tab.
     if dims {
-        super::autodim::run_dimauto(s, &json!({ "level": level.index, "on": false }))?;
+        run_within(s, "dimauto", &json!({ "level": level.index, "on": false }))?;
     }
     for name in views {
-        super::planview::run_delete(s, &json!({ "name": name }))?;
+        run_within(s, "planview.delete", &json!({ "name": name }))?;
     }
     for id in schedules {
-        super::schedule::run_schedule_delete(s, &json!({ "id": id }))?;
+        run_within(s, "schedule.delete", &json!({ "id": id }))?;
     }
     let gone = super::delete::with_ceilings(s, |d| {
         let gone = d.arch.remove_level(level.index);
@@ -662,7 +636,7 @@ fn run_level_delete(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
         gone
     })?;
     if let Some(now) = shown {
-        run_level_show(s, &json!({ "level": now }))?;
+        run_within(s, "level.show", &json!({ "level": now }))?;
     }
     s.set_selection(Vec::new());
     let gone = gone.unwrap_or_default();
@@ -724,34 +698,13 @@ impl Interactive for DeleteLevelM {
 }
 
 fn resolve_level_show(arch: &cadcraft_doc::arch::ArchModel, value: &Value) -> Result<Option<usize>, crate::EngineError> {
-    match value {
-        Value::String(n) if n.eq_ignore_ascii_case("all") => Ok(None),
-        Value::String(n) => {
-            if let Ok(i) = n.parse::<u64>() {
-                if i < arch.levels.len() as u64 {
-                    return Ok(Some(i as usize));
-                }
-                return Err(crate::EngineError::Other(format!("level.show: no level index {i}")));
-            }
-            arch.levels
-                .iter()
-                .position(|l| l.name.eq_ignore_ascii_case(n))
-                .ok_or_else(|| crate::EngineError::Other(format!("level.show: no level named '{n}'")))
-                .map(Some)
-        }
-        Value::Number(n) => {
-            let i = n.as_u64().ok_or_else(|| crate::EngineError::Other("level.show: level index must be a whole number".to_string()))?;
-            if i < arch.levels.len() as u64 {
-                Ok(Some(i as usize))
-            } else {
-                Err(crate::EngineError::Other(format!("level.show: no level index {i}")))
-            }
-        }
-        _ => Err(crate::EngineError::Other("level.show: `level` must be a name, index or \"all\"".into())),
+    if value.as_str().is_some_and(|n| n.trim().eq_ignore_ascii_case("all")) {
+        return Ok(None);
     }
+    Ok(Some(level_named("level.show", "level", arch, value)? as usize))
 }
 
-pub fn run_level_show(s: &mut Session, p: &Value) -> Result<Value, crate::EngineError> {
+fn run_level_show(s: &mut Session, p: &Value) -> Result<Value, crate::EngineError> {
     let level = p.get("level").ok_or_else(|| crate::EngineError::Other("level.show: `level` is required".to_string()))?;
     let doc = s.doc_mut()?;
     let index = resolve_level_show(&doc.arch, level)?;
@@ -1076,8 +1029,8 @@ mod tests {
         {
             let doc = s.doc_mut().unwrap();
             doc.arch.levels.clear();
-            doc.arch.levels.push(Level { name: "Level 1".into(), ..Default::default() });
-            doc.arch.levels.push(Level { name: "Level 2".into(), elevation: 2.7, ..Default::default() });
+            doc.arch.levels.push(Level { index: 0, name: "Level 1".into(), ..Default::default() });
+            doc.arch.levels.push(Level { index: 1, name: "Level 2".into(), elevation: 2.7, ..Default::default() });
         }
         // "1" as a string: try index 1 first (Level 2), not name "1"
         s.execute("level", &json!({"above": "1"})).unwrap();
@@ -1094,8 +1047,8 @@ mod tests {
         {
             let doc = s.doc_mut().unwrap();
             doc.arch.levels.clear();
-            doc.arch.levels.push(Level { name: "Level 1".into(), ..Default::default() });
-            doc.arch.levels.push(Level { name: "Level 2".into(), elevation: 2.7, ..Default::default() });
+            doc.arch.levels.push(Level { index: 0, name: "Level 1".into(), ..Default::default() });
+            doc.arch.levels.push(Level { index: 1, name: "Level 2".into(), elevation: 2.7, ..Default::default() });
         }
         // Both index 0 and name "Level 2" — name should win
         s.execute("level", &json!({"index": 0, "name": "Level 2", "ceiling": 3.0})).unwrap();
@@ -1792,10 +1745,10 @@ mod tests {
     fn level_show_invalid_level_errors() {
         let mut s = session_with_house();
         let err = s.execute("level.show", &json!({ "level": "NonExistent" })).unwrap_err();
-        assert!(err.to_string().contains("no level named"));
+        assert!(err.to_string().contains("unknown level \"NonExistent\""));
 
         let err = s.execute("level.show", &json!({ "level": 99 })).unwrap_err();
-        assert!(err.to_string().contains("no level index"));
+        assert!(err.to_string().contains("unknown level 99"));
     }
 
     #[test]

@@ -6175,7 +6175,7 @@ mod tests {
         pane.look_cmds.push(cmd);
         assert_eq!(apply_look(&mut pane, &mut session), 1);
         sync_to(&mut pane, &session);
-        let cams = session.execute("arch.inspect", &serde_json::json!({"what": "cameras"})).expect("inspect");
+        let cams = session.execute("arch.inspect", &serde_json::json!({"cameras": true})).expect("inspect");
         assert_eq!(cams["activeCamera"], "front");
         assert_eq!(pane.loaded_camera.as_ref().map(|c| c.name.as_str()), Some("front"));
     }
@@ -6219,7 +6219,7 @@ mod tests {
         assert!(pane.loaded_camera.is_none(), "the pane is back on the automatic fit");
         assert!(pane.auto_fit(), "and auto-fit is on again");
         assert_eq!(
-            session.execute("arch.inspect", &serde_json::json!({ "what": "cameras" })).expect("inspect")["activeCamera"],
+            session.execute("arch.inspect", &serde_json::json!({ "cameras": true })).expect("inspect")["activeCamera"],
             serde_json::Value::Null
         );
     }
@@ -6241,7 +6241,7 @@ mod tests {
         assert_eq!(apply_look(&mut pane, &mut session), 1);
         sync_to(&mut pane, &session);
         assert_eq!(pane.loaded_camera.as_ref().map(|c| c.name.as_str()), Some("Floor overview"));
-        assert_eq!(session.execute("arch.inspect", &serde_json::json!({ "what": "cameras" })).expect("inspect")["activeCamera"], "Floor overview");
+        assert_eq!(session.execute("arch.inspect", &serde_json::json!({ "cameras": true })).expect("inspect")["activeCamera"], "Floor overview");
     }
 
     /// Walking into the walk-through camera leaves the orbit pose untouched, so the pose check alone
@@ -6651,8 +6651,8 @@ mod tests {
     #[test]
     fn pane_look_light_set_switches_the_scene_lights() {
         let (mut pane, mut session) = house_pane();
-        session.execute("lightfixture", &serde_json::json!({"at": [2.0, 2.0], "shape": "recessed-can", "kind": "point"})).expect("light fixture 1");
-        session.execute("lightfixture", &serde_json::json!({"at": [8.0, 2.0], "shape": "recessed-can", "kind": "point"})).expect("light fixture 2");
+        session.execute("lightfixture", &serde_json::json!({"at": [2.0, 2.0], "kind": "point"})).expect("light fixture 1");
+        session.execute("lightfixture", &serde_json::json!({"at": [8.0, 2.0], "kind": "point"})).expect("light fixture 2");
         session.execute("lightset", &serde_json::json!({"name": "Off", "lights": {"lf0": {"on": false}, "lf1": {"on": false}}})).expect("lightset");
         session.execute("look", &serde_json::json!({"lightSet": "Off"})).expect("look uses off set");
         resync(&mut pane, &session);

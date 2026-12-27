@@ -25,26 +25,6 @@ fn point_at(p: &Value) -> Result<Vec2> {
     Ok(Vec2::new(x, y))
 }
 
-/// The level named by `level` (an index or a name), else the one the plan shows.
-fn level_for(doc: &Drawing, p: &Value) -> Result<u32> {
-    let Some(v) = p.get("level") else {
-        return Ok(doc.arch.plan_level.or_else(|| doc.arch.levels.first().map(|l| l.index)).unwrap_or(0));
-    };
-    let known = |n: u32| doc.arch.level(n).is_some() || (doc.arch.levels.is_empty() && n == 0);
-    if let Some(n) = v.as_u64().and_then(|n| u32::try_from(n).ok()).filter(|n| known(*n)) {
-        return Ok(n);
-    }
-    if let Some(t) = v.as_str().map(str::trim).filter(|t| !t.is_empty()) {
-        if let Some(l) = doc.arch.levels.iter().find(|l| l.name == t) {
-            return Ok(l.index);
-        }
-        if let Some(n) = t.parse::<u32>().ok().filter(|n| known(*n)) {
-            return Ok(n);
-        }
-    }
-    Err(bad("library.place", format!("unknown level `{v}`")))
-}
-
 /// Distance from `p` to the segment `a`-`b`.
 fn segment_dist(p: Vec2, a: Vec2, b: Vec2) -> f64 {
     let ab = b - a;
@@ -100,7 +80,7 @@ pub(crate) fn place(s: &mut Session, item: &ItemRecord, p: &Value) -> Result<Opt
         "door-hardware" => {
             let at = point_at(p)?;
             let doc = s.doc()?;
-            let level = level_for(&doc, p)?;
+            let level = super::level_or_shown(&doc.arch, p)?;
             let id = door_near(&doc, at, level).ok_or_else(|| refuse("No door within 0.5 m of the click."))?;
             if let Some(o) = doc.arch.openings.iter().find(|o| o.id == id) {
                 cadcraft_arch::door_hardware::fits(o).map_err(refuse)?;
@@ -114,7 +94,7 @@ pub(crate) fn place(s: &mut Session, item: &ItemRecord, p: &Value) -> Result<Opt
         part @ ("pull" | "knob") if item.kind == cadcraft_arch::library::ItemKind::Hardware || item.id.starts_with("user:") => {
             let at = point_at(p)?;
             let doc = s.doc()?;
-            let level = level_for(&doc, p)?;
+            let level = super::level_or_shown(&doc.arch, p)?;
             let id = cabinet_at(&doc, at, level).ok_or_else(|| refuse(format!("A {part} goes on a cabinet: no cabinet under the click.")))?;
             let label = cabinet_label(id);
             s.execute("cabinet.edit", &json!({ "id": label, "pull": item.id }))?;
@@ -123,7 +103,7 @@ pub(crate) fn place(s: &mut Session, item: &ItemRecord, p: &Value) -> Result<Opt
         part @ ("hinge" | "latch") => {
             let at = point_at(p)?;
             let doc = s.doc()?;
-            let level = level_for(&doc, p)?;
+            let level = super::level_or_shown(&doc.arch, p)?;
             let id = cabinet_at(&doc, at, level).ok_or_else(|| refuse(format!("A {part} goes on a cabinet: no cabinet under the click.")))?;
             let label = cabinet_label(id);
             s.execute("cabinet.edit", &json!({ "id": label, part: item.id }))?;

@@ -14,12 +14,8 @@ use crate::{EngineError, Result, Session};
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
-        CommandSpec::new("roof.edit", "Edit Roof", run_roof_edit).menu(&["Architecture", "Roof and Ceilings", "Roof", "Edit"]).params(
-            "{id, style?, pitchRise?, pitchRun?, overhang?, thickness?, fascia?, soffit?, lowWall?, upperRise?, breakHeight?, rise?, through?: [[run, height]], fall?, parapet?, parapetCap?, returns?, rafterTails?, rafterEnd?: plumb|taper, gableTrim?: none|beams|truss, beamSpacing?, memberWidth?, memberDepth?, gutters?}",
-        ),
-        CommandSpec::new("wall.roof", "Roof at Wall", run_wall_roof)
-            .menu(&["Architecture", "Roof and Ceilings", "Roof at Wall"])
-            .params("{wall: \"w1\", roof?: auto|hip|gable|valley|shed|dutchGable|halfHip, pitch?, overhang?, eaveHeight?}"),
+        CommandSpec::new("roof.edit", "Edit Roof", run_roof_edit).menu(&["Architecture", "Roof and Ceilings", "Roof", "Edit"]),
+        CommandSpec::new("wall.roof", "Roof at Wall", run_wall_roof).menu(&["Architecture", "Roof and Ceilings", "Roof at Wall"]),
     ]
 }
 
@@ -208,15 +204,9 @@ fn dimensions(cmd: &str, p: &Value, roof: &mut Roof) -> Result<()> {
     Ok(())
 }
 
-const EDIT_KEYS: [&str; 7] = ["id", "pitchRise", "pitchRun", "overhang", "thickness", "fascia", "soffit"];
-
 /// Run `roof.edit`: change an automatic roof and generate it again.
 fn run_roof_edit(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "roof.edit";
-    let obj = p.as_object().ok_or_else(|| bad(cmd, "parameters must be an object"))?;
-    if let Some(k) = obj.keys().find(|k| !EDIT_KEYS.contains(&k.as_str()) && !STYLE_KEYS.contains(&k.as_str())) {
-        return Err(bad(cmd, format!("unknown parameter `{k}`")));
-    }
     let id = roof_id(cmd, p)?;
     let model = &s.doc()?.arch;
     let old = model.roof(id).ok_or_else(|| bad(cmd, format!("roof `{}` not found", roof_label(id))))?;
@@ -276,10 +266,6 @@ pub(super) fn own_eaves(cmd: &str, p: &Value) -> Result<OwnEaves> {
 /// Run `wall.roof`: what the roof does over one wall.
 fn run_wall_roof(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "wall.roof";
-    let obj = p.as_object().ok_or_else(|| bad(cmd, "parameters must be an object"))?;
-    if let Some(k) = obj.keys().find(|k| !["wall", "roof", "pitch", "overhang", "eaveHeight"].contains(&k.as_str())) {
-        return Err(bad(cmd, format!("unknown parameter `{k}`")));
-    }
     let model = &s.doc()?.arch;
     let id = wall_param(cmd, model, p, "wall")?.ok_or_else(|| bad(cmd, "`wall` must be a wall id such as `w1`"))?;
     let directive = match p.get("roof") {
@@ -294,7 +280,7 @@ fn run_wall_roof(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(cmd, "`pitch` must be 0 or more"));
     }
     let eaves = own_eaves(cmd, p)?;
-    if obj.len() < 2 {
+    if p.as_object().is_none_or(|o| o.len() < 2) {
         return Err(bad(cmd, "give `roof`, `pitch`, `overhang` or `eaveHeight`"));
     }
     let pitched = p.get("pitch").is_some();

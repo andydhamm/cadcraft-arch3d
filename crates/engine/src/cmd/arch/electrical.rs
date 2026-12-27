@@ -1,5 +1,6 @@
 //! `outlet`, `switch`, `electrical.edit` and `electrical.delete` (phase 15).
 
+use super::level_ref::given_level;
 use std::str::FromStr;
 
 use cadcraft_arch::electrical::{device_room, device_symbol, place_device, plate_size, symbol_code};
@@ -58,31 +59,6 @@ fn parse_side(raw: &Value, cmd: &str) -> Result<WallSide> {
         Some("right") => Ok(WallSide::Right),
         _ => Err(bad(cmd, "`side` must be `left` or `right`")),
     }
-}
-
-fn parse_level(doc: &cadcraft_doc::Drawing, raw: Option<&Value>, wall: ArchId, cmd: &str) -> Result<u32> {
-    let wall_def = doc.arch.wall(wall).map(|w| w.base_level).unwrap_or(0);
-    let value = match raw.filter(|v| !v.is_null()) {
-        Some(v) => v,
-        None => return Ok(wall_def),
-    };
-    if let Some(n) = value.as_u64() {
-        let level = n as u32;
-        if doc.arch.levels.iter().any(|l| l.index == level) {
-            return Ok(level);
-        }
-    }
-    if let Some(text) = value.as_str().map(str::trim).filter(|s| !s.is_empty()) {
-        if let Ok(index) = text.parse::<u32>() {
-            if doc.arch.levels.iter().any(|l| l.index == index) {
-                return Ok(index);
-            }
-        }
-        if let Some(level) = doc.arch.levels.iter().find(|l| l.name == text).map(|l| l.index) {
-            return Ok(level);
-        }
-    }
-    Err(bad(cmd, format!("unknown level `{}`", value)))
 }
 
 fn parse_point(raw: &Value, cmd: &str) -> Result<Vec2> {
@@ -213,7 +189,7 @@ fn run_device(s: &mut Session, cmd: &str, kind_allowed: &[ElectricalKind], allow
     let wall = parse_wall_id(&d, params.get("wall").unwrap_or(&Value::Null), cmd)?;
     let side = parse_side(params.get("side").ok_or_else(|| bad(cmd, "`side` is required"))?, cmd)?;
     let kind = parse_kind(params.get("kind"), cmd, kind_allowed)?;
-    let level = parse_level(&d, params.get("level"), wall, cmd)?;
+    let level = given_level(cmd, "level", &d.arch, params)?.unwrap_or_else(|| d.arch.wall(wall).map_or(0, |w| w.base_level));
     let height = parse_height(params.get("height"), cmd, kind.default_height())?;
     let style = parse_style(params.get("style"), cmd)?;
     let gangs = parse_gangs(params.get("gangs"), cmd)?;
@@ -592,20 +568,24 @@ impl Interactive for DeviceM {
 /// The `outlet`, `switch` and electrical editing command specs.
 pub fn specs() -> Vec<CommandSpec> {
     vec![
-        CommandSpec::new("outlet", "Outlet", run_outlet).menu(&["Architecture", "Electrical and Lighting", "Electrical", "Outlet"]).params(
-            "{kind: duplex|gfci|240v|data|phone|coax|hdmi|usb|combo, wall: \"w0\", offset?: m | point?: [x,y], side: left|right, height?: m, counter?: bool, level?: name|index, style?: toggle|decorator, gangs?: 1..=4, ports?: [data|phone|coax|hdmi|usb]}",
-        )
-        .interactive(|_| Ok(Box::new(DeviceM::new(false)))),
-        CommandSpec::new("switch", "Switch", run_switch).menu(&["Architecture", "Electrical and Lighting", "Electrical", "Switch"]).params(
-            "{kind: single-pole|three-way|dimmer, wall: \"w0\", offset?: m | point?: [x,y], side: left|right, height?: m, level?: name|index, style?: toggle|decorator, gangs?: 1..=4}",
-        )
-        .interactive(|_| Ok(Box::new(DeviceM::new(true)))),
-        CommandSpec::new("electrical.edit", "Edit Electrical", run_electrical_edit)
-            .menu(&["Architecture", "Electrical and Lighting", "Electrical", "Edit"])
-            .params("{id: \"el0\", offset?: m, height?: m, side?: left|right, kind?: duplex|gfci|240v|data|phone|coax|hdmi|usb|combo|single-pole|three-way|dimmer, style?: toggle|decorator, gangs?: 1..=4, ports?: [data|phone|coax|hdmi|usb]}"),
-        CommandSpec::new("electrical.delete", "Delete Electrical", run_electrical_delete)
-            .menu(&["Architecture", "Electrical and Lighting", "Electrical", "Delete"])
-            .params("{id: \"el0\"}"),
+        CommandSpec::new("outlet", "Outlet", run_outlet)
+            .menu(&["Architecture", "Electrical and Lighting", "Electrical", "Outlet"])
+            .interactive(|_| Ok(Box::new(DeviceM::new(false)))),
+        CommandSpec::new("switch", "Switch", run_switch)
+            .menu(&["Architecture", "Electrical and Lighting", "Electrical", "Switch"])
+            .interactive(|_| Ok(Box::new(DeviceM::new(true)))),
+        CommandSpec::new("electrical.edit", "Edit Electrical", run_electrical_edit).menu(&[
+            "Architecture",
+            "Electrical and Lighting",
+            "Electrical",
+            "Edit",
+        ]),
+        CommandSpec::new("electrical.delete", "Delete Electrical", run_electrical_delete).menu(&[
+            "Architecture",
+            "Electrical and Lighting",
+            "Electrical",
+            "Delete",
+        ]),
     ]
 }
 
@@ -1157,7 +1137,7 @@ mod tests {
         let mut s = walled();
         let on_switch =
             s.execute("switch", &json!({ "kind": "single-pole", "wall": "w0", "offset": 1.0, "side": "left", "ports": ["data"] })).unwrap_err();
-        assert!(on_switch.to_string().contains("combo"), "{on_switch}");
+        assert!(on_switch.to_string().contains("`ports` is not a parameter"), "{on_switch}");
         assert!(s.doc().unwrap().arch.electrical.is_empty());
         s.execute("outlet", &json!({ "kind": "duplex", "wall": "w0", "offset": 1.0, "side": "left" })).unwrap();
         let on_edit = s.execute("electrical.edit", &json!({ "id": "el0", "ports": ["usb"] })).unwrap_err();

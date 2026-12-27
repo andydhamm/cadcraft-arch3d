@@ -785,7 +785,7 @@ fn the_showcase_foyer_opens_over_the_landing() {
     let mut session = Session::new();
     session.new_drawing(true);
     replay(&script, &mut session);
-    let reply = session.execute("arch.inspect", &serde_json::json!({"rooms": true, "levels": true, "stairs": true, "aboveGradeArea": true})).unwrap();
+    let reply = session.execute("arch.inspect", &serde_json::json!({"rooms": true, "levels": true, "stairs": true})).unwrap();
     let levels: Vec<Value> = reply.get("levels").and_then(|v| v.as_array()).unwrap().iter().cloned().collect();
     let rooms: Vec<Value> = reply.get("rooms").and_then(|v| v.as_array()).unwrap().iter().cloned().collect();
     let landing = levels.iter().find(|l| strd(l, "kind", "") == "landing").unwrap();

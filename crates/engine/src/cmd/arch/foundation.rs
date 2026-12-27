@@ -6,6 +6,7 @@
 //! level (or the one named), updating a level's existing foundation in place. It creates no
 //! walls: a basement's exterior walls take the "Concrete 0.2" wall type at their drawn thickness.
 
+use super::level_ref::level_named;
 use cadcraft_arch::foundation::{concrete_wall_type, foundation_levels, foundation_walls, is_basement_level};
 use cadcraft_doc::arch::{
     ArchId, ArchModel, CONCRETE_WALL_TYPE, DEFAULT_FOOTING_DEPTH, FOOTING_THICKNESS, FOUNDATION_LAYER, Foundation, FoundationKind, MAX_FOUNDATIONS,
@@ -27,14 +28,13 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("foundation", "Foundation", run_foundation)
             .menu(&["Architecture", "Foundation and Deck", "Foundation"])
-            .params("{type: \"stem\" | \"slab\", footingDepth?: m (default 1.2), level?: name | index}")
             .interactive(|_| Ok(Box::new(FoundationM::default()))),
-        CommandSpec::new("foundation.edit", "Edit Foundation", run_foundation_edit)
-            .menu(&["Architecture", "Foundation and Deck", "Edit Foundation"])
-            .params("{id: \"fd0\", type?: \"stem\" | \"slab\", footingDepth?: m}"),
-        CommandSpec::new("foundation.delete", "Delete Foundation", run_foundation_delete)
-            .menu(&["Architecture", "Foundation and Deck", "Delete Foundation"])
-            .params("{id: \"fd0\"}"),
+        CommandSpec::new("foundation.edit", "Edit Foundation", run_foundation_edit).menu(&["Architecture", "Foundation and Deck", "Edit Foundation"]),
+        CommandSpec::new("foundation.delete", "Delete Foundation", run_foundation_delete).menu(&[
+            "Architecture",
+            "Foundation and Deck",
+            "Delete Foundation",
+        ]),
     ]
 }
 
@@ -190,23 +190,6 @@ fn parse_depth(cmd: &str, p: &Value) -> Result<Option<f64>> {
     }
 }
 
-/// A level named by `raw`: its name (exactly, else ignoring case), or its index as a number or a
-/// numeric string.
-fn parse_level(cmd: &str, model: &ArchModel, raw: &Value) -> Result<u32> {
-    let found = match raw {
-        Value::Number(n) => n.as_u64().and_then(|i| u32::try_from(i).ok()).filter(|i| model.level(*i).is_some()),
-        Value::String(s) => model
-            .levels
-            .iter()
-            .find(|l| l.name == *s)
-            .or_else(|| model.levels.iter().find(|l| l.name.eq_ignore_ascii_case(s.trim())))
-            .map(|l| l.index)
-            .or_else(|| s.trim().parse::<u32>().ok().filter(|i| model.level(*i).is_some())),
-        _ => return Err(bad(cmd, "`level` must be a level name or index")),
-    };
-    found.ok_or_else(|| bad(cmd, format!("unknown level {raw}")))
-}
-
 /// `fd<n>` (or a bare number) to an id.
 fn parse_id(cmd: &str, p: &Value) -> Result<ArchId> {
     let raw = str_param(p, "id").ok_or_else(|| bad(cmd, "`id` (\"fd0\") is required"))?;
@@ -249,7 +232,7 @@ fn run_foundation(s: &mut Session, p: &Value) -> Result<Value> {
     let model = s.doc()?.arch.clone();
     let levels = match p.get("level").filter(|v| !v.is_null()) {
         Some(raw) => {
-            let level = parse_level(cmd, &model, raw)?;
+            let level = level_named(cmd, "level", &model, raw)?;
             if foundation_walls(&model, level).is_empty() {
                 return Err(bad(cmd, format!("level \"{}\" has no exterior wall without a level below it", level_name(&model, level))));
             }

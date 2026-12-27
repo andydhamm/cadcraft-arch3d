@@ -20,6 +20,7 @@
 //! Returns `{"id":"ra0","handle":"...","height":h,"style":s,"balusterGap":g,"postSpacing":sp,
 //! "inset":i,"posts":[[x,y],...],"host":...,"baseElevation":z}`.
 
+use super::level_ref::given_level;
 use cadcraft_arch::railing::{GUARD_HEIGHT, baluster_spacing, deck_under_path, path_length};
 use cadcraft_doc::arch::{MAX_RAILINGS, Railing, RailingHost, RailingStyle};
 use cadcraft_geom::Vec2;
@@ -52,24 +53,8 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("railing", "Railing", run_railing)
             .menu(&["Architecture", "Stairs and Railings", "Railing"])
             .alias(&["rl"])
-            .params("{path:[[x,y],...], level?, height?, style?: panel|balusters, thickness?, postSpacing?, inset?, host?: well|deck|stairLeft|stairRight}")
             .interactive(|_| Ok(Box::new(RailingM::default()))),
     ]
-}
-
-/// Resolve a level reference (a level name or its numeric index) to a position in
-/// the arch model's levels. An unknown name/index is an error, never a silent
-/// fallback to level 0.
-fn find_level(arch: &cadcraft_doc::arch::ArchModel, ref_val: &str) -> Result<usize> {
-    if let Some(i) = ref_val.trim().parse::<u64>().ok() {
-        if i < arch.levels.len() as u64 {
-            return Ok(i as usize);
-        }
-    }
-    if let Some((i, l)) = arch.levels.iter().enumerate().find(|(_, l)| l.name == ref_val.trim()) {
-        return Ok(i);
-    }
-    Err(EngineError::Other(format!("railing: unknown level `{ref_val}`")))
 }
 
 /// Map a case-insensitive style name to a [`RailingStyle`]; `None` for unknown
@@ -102,17 +87,7 @@ fn run_railing(s: &mut Session, p: &Value) -> Result<Value> {
         }
     }
 
-    let level = match p.get("level") {
-        None => 0,
-        Some(Value::Null) => 0,
-        Some(Value::String(n)) => find_level(arch, n)?,
-        Some(Value::Number(n)) => match n.as_u64() {
-            Some(i) if i < arch.levels.len() as u64 => i as usize,
-            Some(i) => return Err(bad("railing", format!("`level` index {i} out of range"))),
-            None => return Err(bad("railing", "`level` index must be a non-negative integer")),
-        },
-        Some(other) => return Err(bad("railing", format!("`level` must be a string or number, got `{other}`"))),
-    };
+    let level = given_level("railing", "level", arch, p)?.unwrap_or(0) as usize;
 
     let height = match p.get("height") {
         None | Some(Value::Null) => GUARD_HEIGHT,

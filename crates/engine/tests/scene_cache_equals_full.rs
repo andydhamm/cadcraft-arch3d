@@ -1740,7 +1740,7 @@ fn phase_18_edits_through_commands_keep_the_cache_exact() {
         ("countertop.edit", json!({"id": "ct0", "edge": 0, "waterfall": true})),
         ("backsplash.edit", json!({"id": "bs0", "height": 0.4, "material": "tile"})),
         ("cabinet.edit", json!({"id": "cb0", "fronts": "open"})),
-        ("cabinet.edit", json!({"id": "cb5", "face": {"rows": [{"kind": "appliance"}]} })),
+        ("cabinet.face", json!({"id": "cb5", "rows": [{"kind": "opening"}]})),
         ("cabinet.fill", json!({"run": "cb0"})),
         ("cabinet.edit", json!({"id": "cb5", "height": 0.9})),
         ("wall.split", json!({"id": "w7", "height": 1.2, "upper": "Glass"})),

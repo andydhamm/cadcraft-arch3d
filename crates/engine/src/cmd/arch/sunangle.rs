@@ -91,11 +91,7 @@ fn list_json(s: &Session) -> Result<Value, EngineError> {
 
 /// Command specs for the sun angle module.
 pub fn specs() -> Vec<CommandSpec> {
-    vec![
-        CommandSpec::new("sunangle", "Sun Angle", run_sunangle)
-            .menu(&["Architecture", "Render", "Sun Angle"])
-            .params("{name?, date?, time?, azimuth?, elevation?, replace?, delete?, list?}"),
-    ]
+    vec![CommandSpec::new("sunangle", "Sun Angle", run_sunangle).menu(&["Architecture", "Render", "Sun Angle"])]
 }
 
 fn run_sunangle(s: &mut Session, p: &Value) -> Result<Value, EngineError> {

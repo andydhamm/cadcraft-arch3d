@@ -14,7 +14,7 @@ use cadcraft_doc::arch::{ArchId, LabelArea, Room};
 use cadcraft_geom::Vec2;
 use serde_json::{Value, json};
 
-use crate::cmd::{CommandSpec, bad, find_command};
+use crate::cmd::{CommandSpec, bad, run_within};
 use crate::{Accept, EngineError, Input, Interactive, Prompt, Result, Session, Step};
 
 /// Command specs for the room label module.
@@ -22,7 +22,6 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("room.label", "Room Label", run_room_label)
             .menu(&["Architecture", "Rooms and Levels", "Room Label"])
-            .params("{room: \"r1\", area: \"interior\"|\"standard\"}")
             .interactive(|_| Ok(Box::new(RoomLabelTool::default()))),
     ]
 }
@@ -91,13 +90,12 @@ impl RoomLabelTool {
         let text = text.trim();
         // The id is what an unnamed room's label shows, so accepting it is not a rename.
         let rename = !text.is_empty() && text != name && !(name.is_empty() && text == room);
-        // The commands' own run functions, not `execute`: finishing the tool records the one undo
+        // Not `execute`: finishing the tool records the one undo
         // step, and `execute` would record another for each call.
         if rename {
-            let command = find_command("room").ok_or_else(|| EngineError::UnknownCommand("room".into()))?;
-            (command.run)(s, &json!({"id": room, "name": text})).map_err(retry)?;
+            run_within(s, "room", &json!({"id": room, "name": text})).map_err(retry)?;
         }
-        run_room_label(s, &json!({"room": room, "area": area.key()})).map_err(retry)?;
+        run_within(s, "room.label", &json!({"room": room, "area": area.key()})).map_err(retry)?;
         Ok(Step::Done)
     }
 }

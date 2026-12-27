@@ -39,7 +39,6 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("look", "Render Look", run_look)
             .menu(&["Architecture", "Render", "Render Look"])
-            .params("{technique?: standard|path|clay|technical|photoreal, exposure?: \"auto\"|{ev100: -10..24}, toneMap?: aces|hable|none, sun?: false|\"default\"|{on?, intensity?: 0..200000, shadows?, angle?: name|null}, sky?: bool|{on?, turbidity?: 1.7..10, stars?, moon?: {lux?: 0..10, azimuth?, elevation?: -90..90}}, lightSet?: name|null, cutaway?: bool, clip?: null|{min: [x,y,z], max: [x,y,z]}, nearClip?: null|metres, projection?: rectilinear|panini, compression?: 0..1, shift?: -1..1, aperture?: null|0.5..64, focus?: null|metres in (0, 10000], film?: null|photoreal|{bloom?: 0..1, bloomThreshold?: >0, vignette?: 0..1, whiteBalance?: null|1500..15000, contrast?: 0.5..2, saturation?: 0..2, lift?: -0.5..0.5}, windowStops?: 0..10 (how much darker a camera in a room sees the open air; path tracer)} (sun also takes disc?: 0..10 degrees)")
             .interactive(|_| Ok(Box::new(LookM::default()))),
     ]
 }
@@ -838,11 +837,7 @@ pub(crate) fn apply_look_params_with(
 /// Report or set the drawing's global look.
 fn run_look(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
     let model = &s.doc()?.arch;
-    if let Some(obj) = params.as_object() {
-        if let Some(k) = obj.keys().find(|k| !LOOK_KEYS.contains(&k.as_str())) {
-            return Err(bad("look", format!("unknown key `{k}`")));
-        }
-    } else if !params.is_null() {
+    if !params.is_object() && !params.is_null() {
         return Err(bad("look", "params must be an object"));
     }
     let mut look = model.look.clone();

@@ -1,5 +1,6 @@
 //! The `roofplane` command: create or edit a single manual roof plane.
 
+use super::level_ref::given_level;
 use cadcraft_arch::poly::is_simple;
 use cadcraft_arch::roof_shape::Span;
 use cadcraft_doc::arch::{ArchModel, Level, Roof, RoofEdge, RoofEdgeKind, RoofPlane, Wall};
@@ -89,7 +90,7 @@ fn create_roof_plane(
     thickness: f64,
     fascia: f64,
     soffit: f64,
-    level: Option<usize>,
+    level: Option<u32>,
     curve: Option<Span>,
 ) -> Result<Value> {
     if points.len() < 3 || points.len() > 256 {
@@ -196,12 +197,7 @@ fn create_roof_plane(
     doc.ensure_layer("A-ROOF");
     let arch = &mut doc.arch;
 
-    // Resolve the roof level: the requested index when it exists, otherwise the top level.
-    let top = arch.levels.iter().map(|l| l.index).max().unwrap_or(0);
-    let level_idx = match level {
-        Some(l) if arch.level(l as u32).is_some() => l as u32,
-        Some(_) | None => top,
-    };
+    let level_idx = level.unwrap_or_else(|| arch.levels.iter().map(|l| l.index).max().unwrap_or(0));
     let lev = arch.level(level_idx).cloned().unwrap_or_else(Level::default);
 
     // Eave height: level elevation + the wall height under the base edge, falling back
@@ -433,7 +429,7 @@ fn edit_roof_plane(
 }
 
 /// Run the `roofplane` command.
-pub fn run_roofplane(s: &mut Session, p: &Value) -> Result<Value> {
+fn run_roofplane(s: &mut Session, p: &Value) -> Result<Value> {
     let curve = curve_param(p)?;
     if let Some(edit_id) = p.get("edit").and_then(Value::as_str) {
         if let Some(curve) = curve {
@@ -498,7 +494,7 @@ pub fn run_roofplane(s: &mut Session, p: &Value) -> Result<Value> {
         None => 0.1,
         Some(v) => depth_param(v).ok_or_else(|| bad("roofplane", "`soffit` must be a finite number"))?,
     };
-    let level = p.get("level").and_then(Value::as_u64).map(|v| v as usize);
+    let level = given_level("roofplane", "level", &s.doc()?.arch, p)?;
 
     create_roof_plane(s, points, (base_0, base_1), pitch_rise, pitch_run, thickness, fascia, soffit, level, curve)
 }
@@ -732,7 +728,6 @@ pub fn specs() -> Vec<crate::cmd::CommandSpec> {
         crate::cmd::CommandSpec::new("roofplane", "Roof Plane", run_roofplane)
             .menu(&["Architecture", "Roof and Ceilings", "Roof", "Plane"])
             .alias(&["rp"])
-            .params("{points: [[x,y],...], base: [x0,y0,x1,y1], pitchRise?, pitchRun?, thickness?, fascia?, soffit?, level?, curve?: arc|eyebrow, rise?, through?: [[run, height]]} | {edit: \"r0p1\", pitchRise?, pitchRun?, thickness?, fascia?, soffit?, curve?, rise?, through?}")
             .interactive(|_| Ok(Box::new(RoofPlaneM::default()))),
     ]
 }
@@ -1425,9 +1420,9 @@ mod tests {
         assert!(err.to_string().contains("must be an array of two points"));
     }
 
-    /// An unknown level index falls back to the top level (level 0 in a new drawing).
+    /// An unknown level is refused: no roof is built on another one by mistake.
     #[test]
-    fn roofplane_unknown_level_falls_back_to_top() {
+    fn roofplane_refuses_an_unknown_level() {
         let mut s = Session::new();
         let params = json!({
             "points": [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]],
@@ -1436,10 +1431,9 @@ mod tests {
             "pitchRun": 12.0,
             "level": 99
         });
-        let res = run_roofplane(&mut s, &params).unwrap();
-        let doc = s.doc().unwrap();
-        let roof = &doc.arch.roofs[0];
-        assert_eq!(roof.level, 0);
+        let e = run_roofplane(&mut s, &params).unwrap_err().to_string();
+        assert!(e.contains("`level`: unknown level 99"), "{e}");
+        assert!(s.doc().unwrap().arch.roofs.is_empty());
     }
 
     /// The edit path accepts boolean `fascia`/`soffit` (the create path already did).

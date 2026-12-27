@@ -57,6 +57,7 @@
 //! out again. A shape or a size remakes the well, its hole, its room and its guard, and the side
 //! railings. The levels the stair joins stay.
 
+use super::level_ref::given_level;
 use std::f64::consts::PI;
 
 use cadcraft_arch::railing_auto::{RailHostRef, regenerate};
@@ -70,7 +71,7 @@ use serde_json::{Value, json};
 
 use crate::cmd::{CommandSpec, bad, f64_or, f64_req, point_req, size_param};
 use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
-use crate::{EngineError, Result, Session};
+use crate::{Result, Session};
 
 /// Prompt accept: number or free text (a level index or name, or a measure).
 const TEXT_OR_NUMBER: Accept = Accept { point: false, number: true, text: true, select: false, enter: true };
@@ -81,16 +82,8 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("stair", "Stair", run_stair)
             .menu(&["Architecture", "Stairs and Railings", "Stair"])
             .alias(&["st"])
-            .params(
-                "{start:[x,y], direction:deg, width?, fromLevel?|toLevel?|rise?, shape?: straight|l|u, turn?: left|right, \
-                 split?: risers before the landing|half, tread?, maxRiser?, minTread?, openRisers?, \
-                 arc?: {through:[x,y]}|{radius}, stringers?: two|centre|none, underside?, railLeft?|railRight?: auto|on|off, planCut?}",
-            )
             .interactive(|_| Ok(Box::new(StairM::default()))),
-        CommandSpec::new("stair.edit", "Edit Stair", run_stair_edit).menu(&["Architecture", "Stairs and Railings", "Edit Stair"]).params(
-            "{id: \"s0\", width?, tread?, risers?|maxRiser?, rise?, start?: [x,y], direction?: deg, shape?: straight|l|u, turn?: left|right, \
-                 split?: risers before the landing|half, openRisers?, stringers?, underside?, railLeft?, railRight?, planCut?}",
-        ),
+        CommandSpec::new("stair.edit", "Edit Stair", run_stair_edit).menu(&["Architecture", "Stairs and Railings", "Edit Stair"]),
     ]
 }
 
@@ -466,33 +459,6 @@ fn run_stair_edit(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(Value::Object(m))
 }
 
-/// Find a level by name (string) or index (number) and return its position in
-/// the `levels` vec. Mirrors `cmd/arch/level.rs::find_level`: a numeric string
-/// is tried as an index first, then as a name; unknown references are an
-/// error.
-fn find_level(arch: &cadcraft_doc::arch::ArchModel, ref_val: &Value) -> Result<usize> {
-    if let Some(n) = ref_val.as_str() {
-        // Try as index first.
-        if let Some(i) = n.parse::<u64>().ok() {
-            if i < arch.levels.len() as u64 {
-                return Ok(i as usize);
-            }
-        }
-        // Then as name.
-        if let Some((i, _l)) = arch.levels.iter().enumerate().find(|(_i, l)| l.name == n) {
-            return Ok(i);
-        }
-        return Err(EngineError::Other(format!("stair: unknown level '{n}'")));
-    }
-    if let Some(i) = ref_val.as_u64() {
-        if i < arch.levels.len() as u64 {
-            return Ok(i as usize);
-        }
-        return Err(EngineError::Other(format!("stair: unknown level index {i}")));
-    }
-    Err(EngineError::Other("stair: invalid level reference".into()))
-}
-
 /// Map a case-insensitive shape name to a [`StairShape`]; `None` for unknown
 /// strings (refused, never coerced).
 fn parse_stair_shape(s: &str) -> Option<StairShape> {
@@ -542,19 +508,10 @@ fn run_stair(s: &mut Session, p: &Value) -> Result<Value> {
     let detail = Detail::parse("stair", p)?;
 
     // --- levels: optional (first / last); a present unknown level -> error ---
-    let from_ref = p.get("fromLevel").filter(|v| !v.is_null());
-    let to_ref = p.get("toLevel").filter(|v| !v.is_null());
-
     let d = s.doc_mut()?;
     let arch = &d.arch;
-    let from_i = match from_ref {
-        Some(v) => find_level(arch, v)?,
-        None => 0,
-    };
-    let to_i = match to_ref {
-        Some(v) => find_level(arch, v)?,
-        None => arch.levels.len().saturating_sub(1),
-    };
+    let from_i = given_level("stair", "fromLevel", arch, p)?.unwrap_or(0) as usize;
+    let to_i = given_level("stair", "toLevel", arch, p)?.map_or(arch.levels.len().saturating_sub(1), |i| i as usize);
     let first = arch.levels.get(from_i).ok_or_else(|| bad("stair", "unknown fromLevel"))?;
     let second = arch.levels.get(to_i).ok_or_else(|| bad("stair", "unknown toLevel"))?;
     // The two levels are ordered by elevation, whichever way they were named:

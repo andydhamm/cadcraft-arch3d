@@ -426,28 +426,23 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new(ADD, "Add to User Catalog", run_add)
             .menu(&["Architecture", "Library", "User Catalog", "Add to User Catalog"])
             .enabled(always)
-            .noundo()
-            .params("{objects: [\"f0\", \"cb1\"], name, insertionPoint?: [x, y], kind?: \"molding\" (a closed outline)}"),
+            .noundo(),
         CommandSpec::new(COPY, "Copy to User Catalog", run_copy)
             .menu(&["Architecture", "Library", "User Catalog", "Copy to User Catalog"])
             .enabled(always)
-            .noundo()
-            .params("{item: \"armchair\"}"),
+            .noundo(),
         CommandSpec::new(EDIT, "Edit Library Item", run_edit)
             .menu(&["Architecture", "Library", "User Catalog", "Edit Library Item"])
             .enabled(always)
-            .noundo()
-            .params("{item, name?, keywords?: [..], notes?, size?, material?, device?, hardware?, light?}"),
+            .noundo(),
         CommandSpec::new(DELETE, "Delete Library Item", run_delete)
             .menu(&["Architecture", "Library", "User Catalog", "Delete Library Item"])
             .enabled(always)
-            .noundo()
-            .params("{item}"),
+            .noundo(),
         CommandSpec::new(TRASH, "Library Trash", run_trash)
             .menu(&["Architecture", "Library", "User Catalog", "Library Trash"])
             .enabled(always)
-            .noundo()
-            .params("{action: \"list\" | \"restore\" | \"empty\", item?}"),
+            .noundo(),
     ]
 }
 

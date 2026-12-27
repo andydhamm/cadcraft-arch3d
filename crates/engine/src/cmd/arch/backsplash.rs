@@ -3,6 +3,7 @@
 //! height, a thickness); its segments are recomputed from the model by `cadcraft_arch::backsplash`.
 //! Interactively `backsplash` is one click on a counter and one Enter, finished through the JSON form.
 
+use super::level_ref::level_named;
 use super::paint::with_materials;
 use cadcraft_arch::backsplash::segments;
 use cadcraft_arch::countertop::{self, CounterKey};
@@ -30,14 +31,18 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("backsplash", "Backsplash", |s, p| with_materials("backsplash", s, p, run_backsplash))
             .menu(&["Architecture", "Kitchen and Bath", "Backsplash"])
-            .params("{run: \"cb0\" | \"ct0\"} | {wall: \"w0\", level?: name|index}, plus height?: 0.45 (0.05..2), top?: \"ceiling\", material?: key")
             .interactive(|_| Ok(Box::new(BacksplashM::default()))),
-        CommandSpec::new("backsplash.edit", "Edit Backsplash", |s, p| with_materials("backsplash.edit", s, p, run_edit))
-            .menu(&["Architecture", "Kitchen and Bath", "Edit Backsplash"])
-            .params("{id: \"bs0\", height?: m, top?: \"ceiling\" | \"auto\", material?: key | null}"),
-        CommandSpec::new("backsplash.delete", "Delete Backsplash", run_delete)
-            .menu(&["Architecture", "Kitchen and Bath", "Delete", "Delete Backsplash"])
-            .params("{id: \"bs0\"}"),
+        CommandSpec::new("backsplash.edit", "Edit Backsplash", |s, p| with_materials("backsplash.edit", s, p, run_edit)).menu(&[
+            "Architecture",
+            "Kitchen and Bath",
+            "Edit Backsplash",
+        ]),
+        CommandSpec::new("backsplash.delete", "Delete Backsplash", run_delete).menu(&[
+            "Architecture",
+            "Kitchen and Bath",
+            "Delete",
+            "Delete Backsplash",
+        ]),
     ]
 }
 
@@ -72,21 +77,6 @@ fn parse_material(cmd: &str, v: &Value) -> Result<MaterialRef> {
     raw.and_then(MaterialRef::parse).ok_or_else(|| bad(cmd, "`material` must be a finish, a library material item or a #rrggbb colour"))
 }
 
-fn parse_level(cmd: &str, model: &ArchModel, v: &Value) -> Result<u32> {
-    let err = || bad(cmd, "`level` must be a level name or index");
-    match v {
-        Value::Number(n) => n.as_u64().and_then(|i| u32::try_from(i).ok()).filter(|i| model.level(*i).is_some()).ok_or_else(err),
-        Value::String(s) => {
-            let t = s.trim();
-            if let Some(i) = t.parse::<u32>().ok().filter(|i| model.level(*i).is_some()) {
-                return Ok(i);
-            }
-            model.levels.iter().find(|l| l.name.eq_ignore_ascii_case(t)).map(|l| l.index).ok_or_else(|| bad(cmd, format!("unknown level `{s}`")))
-        }
-        _ => Err(err()),
-    }
-}
-
 /// What a `run` names: the counter reference and its level.
 fn parse_run(cmd: &str, model: &ArchModel, raw: &str) -> Result<(CounterRef, u32)> {
     if let Some(id) = label_id(raw, "cb") {
@@ -119,7 +109,7 @@ fn run_backsplash(s: &mut Session, p: &Value) -> Result<Value> {
             let w = model.wall(id).ok_or_else(|| bad(CMD, format!("unknown wall `{raw}`")))?;
             b.wall = Some(id);
             b.level = match given(p, "level") {
-                Some(v) => parse_level(CMD, &model, v)?,
+                Some(v) => level_named(CMD, "level", &model, v)?,
                 None => w.base_level,
             };
         }

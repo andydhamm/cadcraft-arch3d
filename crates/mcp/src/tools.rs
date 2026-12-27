@@ -189,11 +189,8 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, args: &Value) -> Result<Value,
                 });
             }
             // 3D: route to the engine `render` command, the same path `execute` uses;
-            // `view3d` is MCP-only, `final` and `out` are the command's own params.
-            let mut params = a.clone();
-            if let Value::Object(ref mut map) = params {
-                let _ = map.remove("view3d");
-            }
+            // `final` and `out` are the command's own params, the 2D render's are not.
+            let params = params_3d(&a);
             return Ok(match b.call("engine.execute", json!({"command": "render", "params": params})) {
                 Ok(v) => match v.get("out").and_then(Value::as_str) {
                     Some(path) => match std::fs::read(path) {
@@ -211,6 +208,22 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, args: &Value) -> Result<Value,
         Ok(v) => text(&v),
         Err(e) => err_text(&e),
     })
+}
+
+/// The 3D `render` command's parameters out of the tool's: it refuses what only this tool or the 2D render takes.
+/// `width` and `height` are its `size`, and `path` the file it writes.
+fn params_3d(a: &Value) -> Value {
+    let mut map = a.as_object().cloned().unwrap_or_default();
+    for name in ["view3d", "fit", "window", "background", "plot_style"] {
+        map.remove(name);
+    }
+    if let (Some(w), Some(h)) = (map.remove("width"), map.remove("height")) {
+        map.entry("size").or_insert_with(|| json!([w, h]));
+    }
+    if let Some(path) = map.remove("path") {
+        map.entry("out").or_insert(path);
+    }
+    Value::Object(map)
 }
 
 #[cfg(test)]
@@ -273,6 +286,20 @@ mod tests {
         assert_eq!(probe.calls[0].1["command"], "render");
         assert_eq!(probe.calls[0].1["params"]["camera"]["mode"], "orbit");
         assert!(probe.calls[0].1["params"].get("view3d").is_none());
+    }
+
+    /// The 3D command refuses a name it does not know, so it gets none of the 2D render's.
+    #[test]
+    fn a_3d_render_hands_on_only_what_the_command_takes() {
+        let mut probe = Probe::default();
+        let every = json!({
+            "view3d": true, "fit": true, "window": [[0, 0], [1, 1]], "background": "white", "plot_style": "none",
+            "width": 64, "height": 32, "path": "a.png", "sun": false,
+        });
+        assert!(call_tool(&mut probe, "render", &every).is_ok());
+        assert_eq!(probe.calls[0].1["params"], json!({"size": [64, 32], "out": "a.png", "sun": false}));
+        let known = cadcraft_engine::cmd::unknown_params("render", &probe.calls[0].1["params"]);
+        assert!(known.is_empty(), "{known:?}");
     }
 
     #[test]

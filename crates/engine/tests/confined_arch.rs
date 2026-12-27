@@ -110,7 +110,7 @@ fn look_runs_and_takes_no_file() {
     for key in ["backdrop", "file", "out"] {
         let mut params = serde_json::Map::new();
         params.insert(key.to_string(), json!(f.path("outside/x")));
-        assert!(f.run(&mut s, "look", &Value::Object(params)).unwrap_err().contains("unknown key"), "{key}");
+        assert!(f.run(&mut s, "look", &Value::Object(params)).unwrap_err().contains("is not a parameter"), "{key}");
     }
 }
 

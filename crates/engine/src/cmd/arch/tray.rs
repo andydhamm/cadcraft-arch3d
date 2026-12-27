@@ -1,5 +1,6 @@
 //! Ceiling tray commands (phase 16): create, edit, delete, and inspect.
 
+use super::level_ref::given_level;
 use std::collections::{HashSet, VecDeque};
 
 use cadcraft_arch::ceiling::tray::{outline_in, top_ring_in, validate as validate_tray};
@@ -162,14 +163,9 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("tray", "Tray Ceiling", run_tray)
             .menu(&["Architecture", "Roof and Ceilings", "Tray Ceiling"])
-            .interactive(|_| Ok(Box::new(TrayM::new())))
-            .params("{room: \"r1\", inset: m, depth: m, sides?: \"vertical\" | number} | {tray: \"tr0\", inset, depth, sides?} | {polygon: [[x,y],...], depth, inset?: 0, sides?, level?: name|index}"),
-        CommandSpec::new("tray.edit", "Edit Tray", run_tray_edit)
-            .menu(&["Architecture", "Roof and Ceilings", "Edit Tray"])
-            .params("{id: \"tr0\", inset?: m, depth?: m, sides?: \"vertical\" | number, polygon?: [[x,y],...]}"),
-        CommandSpec::new("tray.delete", "Delete Tray", run_tray_delete)
-            .menu(&["Architecture", "Roof and Ceilings", "Delete Tray"])
-            .params("{id: \"tr0\"}"),
+            .interactive(|_| Ok(Box::new(TrayM::new()))),
+        CommandSpec::new("tray.edit", "Edit Tray", run_tray_edit).menu(&["Architecture", "Roof and Ceilings", "Edit Tray"]),
+        CommandSpec::new("tray.delete", "Delete Tray", run_tray_delete).menu(&["Architecture", "Roof and Ceilings", "Delete Tray"]),
     ]
 }
 
@@ -188,32 +184,6 @@ fn parse_id(cmd: &str, p: &Value, key: &str, prefix: &str) -> Result<ArchId> {
 
 fn parse_tray_id(cmd: &str, p: &Value, key: &str) -> Result<ArchId> {
     parse_id(cmd, p, key, "tr")
-}
-
-fn parse_level(cmd: &str, model: &ArchModel, v: &Value) -> Result<u32> {
-    match v {
-        Value::Null => Ok(0),
-        Value::Number(n) => n
-            .as_u64()
-            .and_then(|i| u32::try_from(i).ok())
-            .filter(|i| model.level(*i).is_some())
-            .ok_or_else(|| bad(cmd, "`level` must be a level name or index")),
-        Value::String(s) => {
-            let t = s.trim();
-            if let Ok(i) = t.parse::<u32>() {
-                if model.level(i).is_some() {
-                    return Ok(i);
-                }
-            }
-            model
-                .levels
-                .iter()
-                .find(|level| level.name == *t || level.name.eq_ignore_ascii_case(t))
-                .map(|level| level.index)
-                .ok_or_else(|| bad(cmd, format!("unknown level `{s}`")))
-        }
-        _ => Err(bad(cmd, "`level` must be a level name or index")),
-    }
 }
 
 fn parse_sides(cmd: &str, p: &Value) -> Result<TraySides> {
@@ -334,7 +304,7 @@ fn parse_create_tray(cmd: &str, model: &ArchModel, p: &Value) -> Result<Tray> {
         return Err(bad(cmd, "exactly one of `room`, `tray` or `polygon` is required"));
     };
     let polygon = parse_ring(cmd, raw)?;
-    let level = parse_level(cmd, model, p.get("level").unwrap_or(&Value::Number(0.into())))?;
+    let level = given_level(cmd, "level", model, p)?.unwrap_or(0);
     let room = room_for_polygon(model, level, &polygon).ok_or_else(|| bad(cmd, "the tray polygon does not sit in a room on that level"))?;
     t.room = room.id;
     t.level = room.level;
@@ -887,6 +857,8 @@ mod tests {
 
     #[test]
     fn parse_level_by_name_and_index() {
+        use super::super::level_ref::level_named;
+
         let model = cadcraft_doc::arch::ArchModel {
             levels: vec![
                 cadcraft_doc::arch::Level { index: 0, name: "Ground".into(), ..Default::default() },
@@ -894,12 +866,12 @@ mod tests {
             ],
             ..Default::default()
         };
-        assert_eq!(parse_level("tray", &model, &json!(0)).unwrap(), 0);
-        assert_eq!(parse_level("tray", &model, &json!(1)).unwrap(), 1);
-        assert_eq!(parse_level("tray", &model, &json!("Ground")).unwrap(), 0);
-        assert_eq!(parse_level("tray", &model, &json!("Upper")).unwrap(), 1);
-        assert!(parse_level("tray", &model, &json!(99)).is_err());
-        assert!(parse_level("tray", &model, &json!("Missing")).is_err());
+        assert_eq!(level_named("tray", "level", &model, &json!(0)).unwrap(), 0);
+        assert_eq!(level_named("tray", "level", &model, &json!(1)).unwrap(), 1);
+        assert_eq!(level_named("tray", "level", &model, &json!("Ground")).unwrap(), 0);
+        assert_eq!(level_named("tray", "level", &model, &json!("Upper")).unwrap(), 1);
+        assert!(level_named("tray", "level", &model, &json!(99)).is_err());
+        assert!(level_named("tray", "level", &model, &json!("Missing")).is_err());
     }
 
     #[test]

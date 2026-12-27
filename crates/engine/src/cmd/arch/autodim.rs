@@ -4,6 +4,7 @@
 //! share one reconcile routine: a row the user edited is left alone, a row whose attachments are
 //! unchanged keeps its dimension handles and is updated in place, anything else is replaced.
 
+use super::level_ref::given_level;
 use std::sync::Arc;
 
 use cadcraft_arch::autodim::{AutoPoint, AutoRow, exterior_rows};
@@ -25,7 +26,6 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("dimauto", "Auto Exterior Dimensions", run_dimauto)
             .menu(&["Dimension", "Auto Exterior Dimensions"])
-            .params("{level?: name|index (default the shown level, else 0), on?: bool (default true), rows?: [\"openings\"|\"walls\"|\"overall\"]}")
             .interactive(|_| Ok(Box::new(DimAutoM))),
     ]
 }
@@ -59,30 +59,6 @@ impl Interactive for DimAutoM {
 
     fn input(&mut self, _s: &mut Session, i: Input) -> Result<Step> {
         Ok(if i == Input::Cancel { Step::Cancel } else { Step::Done })
-    }
-}
-
-fn level_index(d: &Drawing, value: &Value, cmd: &str, key: &str) -> Result<u32> {
-    match value {
-        Value::Number(n) => {
-            let idx = n.as_u64().filter(|v| (*v as usize) < d.arch.levels.len()).ok_or_else(|| bad(cmd, format!("`{key}`: no such level")))?;
-            u32::try_from(idx).map_err(|_| bad(cmd, format!("`{key}`: no such level")))
-        }
-        Value::String(s) => {
-            let text = s.trim();
-            if let Ok(n) = text.parse::<u32>()
-                && (n as usize) < d.arch.levels.len()
-            {
-                return Ok(n);
-            }
-            d.arch
-                .levels
-                .iter()
-                .position(|l| l.name.eq_ignore_ascii_case(text))
-                .map(|i| i as u32)
-                .ok_or_else(|| bad(cmd, format!("`{key}`: no such level")))
-        }
-        _ => Err(bad(cmd, format!("`{key}` must be a level name or index"))),
     }
 }
 
@@ -335,18 +311,6 @@ fn reconcile(doc: &mut Drawing, level: u32, kinds: &[AutoRowKind], old: &[AutoDi
     (out, changed)
 }
 
-fn parse_level(s: &Session, p: &Value, cmd: &str) -> Result<u32> {
-    let doc = s.doc()?;
-    let level = match p.get("level") {
-        Some(v) => level_index(doc, v, cmd, "level")?,
-        None => doc.arch.plan_level.unwrap_or(0),
-    };
-    if (level as usize) >= doc.arch.levels.len() {
-        return Err(bad(cmd, "`level`: no such level"));
-    }
-    Ok(level)
-}
-
 fn reply(doc: &Drawing, level: u32) -> Value {
     let rows = doc.arch.auto_dims.iter().find(|r| r.level == level).map(|r| r.generated.as_slice()).unwrap_or(&[]);
     let style = doc.dim_style(DIMS_STYLE).cloned().unwrap_or_default();
@@ -371,12 +335,16 @@ fn reply(doc: &Drawing, level: u32) -> Value {
     json!({ "level": level, "rows": list, "dimensions": count })
 }
 
-pub(super) fn run_dimauto(s: &mut Session, p: &Value) -> Result<Value> {
+fn run_dimauto(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "dimauto";
     if s.doc()?.arch.levels.is_empty() {
         return Err(bad(cmd, "`level`: no such level"));
     }
-    let level = parse_level(s, p, cmd)?;
+    let arch = &s.doc()?.arch;
+    let level = given_level(cmd, "level", arch, p)?.unwrap_or_else(|| arch.plan_level.unwrap_or(0));
+    if (level as usize) >= arch.levels.len() {
+        return Err(bad(cmd, "`level`: no such level"));
+    }
     let on = p.get("on").and_then(Value::as_bool).unwrap_or(true);
     let kinds = parse_rows(cmd, p)?;
     let mut work: Drawing = s.doc()?.clone();

@@ -7,6 +7,7 @@
 //! The interactive machines (`arch.opening.move`, grip-drag along the wall) land
 //! in follow-up segments; nothing interactive is wired up in this file yet.
 
+use super::level_ref::level_named;
 use serde_json::Value;
 use serde_json::json;
 use std::str::FromStr;
@@ -863,15 +864,8 @@ fn hinge_and_swing(cmd: &'static str, p: &Value) -> Result<(Hinge, Swing), Engin
 /// `level.elevation - wall.bottom_z + sill`. The wall must span the level and the head must stay
 /// under the wall's top; `head` is the opening's height, or `None` when a roof top derives it.
 fn sill_on_level(cmd: &'static str, arch: &ArchModel, host: ArchId, lv: &Value, sill: f64, head: Option<f64>) -> Result<f64, EngineError> {
-    let (level, level_name) = if let Some(name) = lv.as_str() {
-        let level = arch.levels.iter().find(|l| l.name == name).ok_or_else(|| crate::cmd::bad(cmd, format!("unknown level `{name}`")))?;
-        (level, name.to_string())
-    } else if let Some(idx) = lv.as_u64() {
-        let level = arch.levels.get(idx as usize).ok_or_else(|| crate::cmd::bad(cmd, format!("unknown level index {idx}")))?;
-        (level, level.name.clone())
-    } else {
-        return Err(crate::cmd::bad(cmd, "`level` must be a name or index"));
-    };
+    let level = arch.level(level_named(cmd, "level", arch, lv)?).ok_or_else(|| crate::cmd::bad(cmd, "the drawing has no level yet"))?;
+    let level_name = &level.name;
     let wall = arch.wall(host).ok_or_else(|| crate::cmd::bad(cmd, format!("no wall {host}")))?;
     if !wall.spans_level(level, &arch.levels) {
         return Err(crate::cmd::bad(cmd, format!("wall {host} does not span level `{level_name}`")));
@@ -1109,7 +1103,7 @@ fn run_garagedoor(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
 /// ([x,y]) which is projected onto the wall. The opening is re-validated against
 /// the host wall (a position that runs past either end, leaving less than the
 /// minimum wall segment, is rejected). Undoable by default.
-pub(crate) fn run_opening_move(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
+fn run_opening_move(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
     let cmd = "arch.opening.move";
 
     // 1. Host opening id.
@@ -1325,40 +1319,19 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("door", "Door", run_door)
             .menu(&["Architecture", "Doors and Windows", "Door"])
             .alias(&["dr"])
-            .params(
-                "{wall:\"w0\", offset?|point?, width?, height?, sill?, style?, mark?, operation?, leaves?, leaf?, styleNumber?, label?, \
-                 hinge?, swing?, recess?, casing?, fit?, level?, grille?: null|{across,down,part?: whole|top}, \
-                 sillSides?|casingSides?: left|right|both|none, hardware?: null|{handle?, function?, deadbolt?, hinges?, finish?}}",
-            )
             .interactive(|_| Ok(Box::new(OpeningM::new(OpeningKind::Door)))),
         CommandSpec::new("window", "Window", run_window)
             .menu(&["Architecture", "Doors and Windows", "Window"])
             .alias(&["wn"])
-            .params(
-                "{wall:\"w0\", offset?|point?, width?, height?, sill?, style?, mark?, operation?, projection?, sashes?, styleNumber?, \
-                 projectionDepth?, sideAngle?, label?, recess?, casing?, fit?, level?, grille?: null|{across,down,part?: whole|top}, \
-                 top?: square|round|segment|ellipse|tudor|roof, topRise?, roofOffset?, sillSides?|casingSides?: left|right|both|none}",
-            )
             .interactive(|_| Ok(Box::new(OpeningM::new(OpeningKind::Window)))),
         CommandSpec::new("garagedoor", "Garage Door", run_garagedoor)
             .menu(&["Architecture", "Doors and Windows", "Garage Door"])
             .alias(&["gd"])
-            .params(
-                "{wall:\"w0\", offset?|point?, width?, height?, sill?, style?, mark?, operation?, leaves?, leaf?, styleNumber?, label?, \
-                 recess?, casing?, fit?, level?, grille?: null|{across,down,part?: whole|top}, \
-                 sillSides?|casingSides?: left|right|both|none}",
-            )
             .interactive(|_| Ok(Box::new(OpeningM::new(OpeningKind::GarageDoor)))),
         CommandSpec::new("casedopening", "Cased Opening", run_casedopening)
             .menu(&["Architecture", "Doors and Windows", "Cased Opening"])
-            .params(
-                "{wall:\"w0\", offset?|point?, width?, height?, sill?, style?: \"cased\", mark?, label?, recess?, casing?, fit?, level?, \
-                 top?: square|round|segment|ellipse|tudor|roof, topRise?, roofOffset?, casingSides?: left|right|both|none}",
-            )
             .interactive(|_| Ok(Box::new(OpeningM::new(OpeningKind::CasedOpening)))),
-        CommandSpec::new("arch.opening.move", "Move Opening", run_opening_move)
-            .params("{opening:\"w0\", offset?|point?}")
-            .interactive(|_| Ok(Box::new(MoveOpeningM::default()))),
+        CommandSpec::new("arch.opening.move", "Move Opening", run_opening_move).interactive(|_| Ok(Box::new(MoveOpeningM::default()))),
     ]
 }
 
@@ -1465,7 +1438,7 @@ mod tests {
                 ("overhead is a garage door", "operation", json!("swing")),
                 ("unknown hinge `up`", "hinge", json!("right")),
                 ("unknown swing `up`", "swing", json!("out")),
-                ("unknown level index 7", "level", json!(0)),
+                ("unknown level 7", "level", json!(0)),
             ],
         );
         assert_eq!(r["openings"][0]["operation"], "swing");
@@ -1475,8 +1448,8 @@ mod tests {
     #[test]
     fn a_window_with_many_bad_parameters_names_them_in_a_fixed_order() {
         let bad = json!({
-            "swing": "up", "hinge": "up", "level": "attic", "sideAngle": 5, "projectionDepth": 9, "styleNumber": 100, "sashes": 0,
-            "projection": "oriel", "operation": "spin", "mark": "D1", "height": 0, "width": 0, "style": "nope", "wall": 3, "hardware": {},
+            "level": "attic", "sideAngle": 5, "projectionDepth": 9, "styleNumber": 100, "sashes": 0,
+            "projection": "oriel", "operation": "spin", "mark": "D1", "height": 0, "width": 0, "style": "nope", "wall": 3,
             "casingSides": "up", "sillSides": "up", "roofOffset": 2, "topRise": 0, "top": "pointed",
         });
         let r = refusals_in_order(
@@ -1488,7 +1461,6 @@ mod tests {
                 ("`roofOffset` must be", "roofOffset", Value::Null),
                 ("`sillSides` must be", "sillSides", json!("both")),
                 ("`casingSides` must be", "casingSides", json!("both")),
-                ("`hardware` belongs to doors", "hardware", Value::Null),
                 ("`wall` (string id) is required", "wall", json!("w0")),
                 ("`offset` (number) or `point`", "point", json!([5.0, 0.0])),
                 ("unknown style `nope`", "style", Value::Null),
@@ -1502,9 +1474,7 @@ mod tests {
                 ("`projectionDepth` must be a finite number", "projectionDepth", json!(1.2)),
                 ("`sideAngle` must be a finite number", "sideAngle", json!(30.0)),
                 ("projectionDepth", "width", json!(5.0)),
-                ("unknown hinge `up`", "hinge", json!("left")),
-                ("unknown swing `up`", "swing", json!("in")),
-                ("unknown level `attic`", "level", json!(0)),
+                ("unknown level \"attic\"", "level", json!(0)),
                 ("would rise above the top of wall w0", "height", json!(1.2)),
             ],
         );
@@ -2436,9 +2406,30 @@ mod tests {
             assert!(s.execute(cmd, &json!({"wall": "w0", "offset": 3.0, "top": top})).is_err(), "{cmd} {top}");
             assert!(s.doc().unwrap().arch.openings.is_empty());
         }
-        // A square top is no shape.
+        // Not even a square one: a door takes no `top`.
         let mut s = session_with_wall();
-        s.execute("door", &json!({"wall": "w0", "offset": 3.0, "top": "square"})).unwrap();
+        let e = s.execute("door", &json!({"wall": "w0", "offset": 3.0, "top": "square"})).unwrap_err().to_string();
+        assert!(e.contains("`top` is not a parameter"), "{e}");
+    }
+
+    /// One reader serves the four openings; each command still takes only its own names.
+    #[test]
+    fn an_opening_refuses_the_names_of_the_other_openings() {
+        for (cmd, p) in [
+            ("window", json!({"swing": "in"})),
+            ("window", json!({"hinge": "left"})),
+            ("window", json!({"hardware": null})),
+            ("casedopening", json!({"hinge": "left"})),
+            ("garagedoor", json!({"topRise": 0.2})),
+        ] {
+            let mut s = session_with_wall();
+            let name = p.as_object().unwrap().keys().next().unwrap().clone();
+            let mut params = json!({"wall": "w0", "offset": 3.0});
+            params[&name] = p[&name].clone();
+            let e = s.execute(cmd, &params).unwrap_err().to_string();
+            assert!(e.contains(&format!("`{name}` is not a parameter")), "{cmd}: {e}");
+            assert!(s.doc().unwrap().arch.openings.is_empty(), "{cmd} {name}");
+        }
     }
 
     #[test]

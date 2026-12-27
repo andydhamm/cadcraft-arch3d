@@ -1,5 +1,6 @@
 //! `dormer`, `skylight`, their `.edit` and `.delete`, and the `dormers` rows of `arch.inspect`.
 
+use super::level_ref::given_level;
 use cadcraft_arch::dormer::{Built, build, resolve};
 use cadcraft_doc::EntityKind;
 use cadcraft_doc::arch::{ArchId, ArchModel, DORMER_LAYER, Dormer, DormerKind, MAX_DORMERS, dormer_handle, dormer_label, handle_json, roof_label};
@@ -23,17 +24,6 @@ fn at_param(cmd: &str, p: &Value) -> Result<Option<Vec2>> {
     match p.get("at").filter(|v| !v.is_null()) {
         None => Ok(None),
         Some(v) => crate::cmd::point_value(v).filter(|p| p.is_finite()).map(Some).ok_or_else(|| bad(cmd, "`at` must be [x, y] of finite numbers")),
-    }
-}
-
-/// The parameters every kind takes; `length` is a skylight's.
-const SIZES: [&str; 9] = ["width", "wallHeight", "pitch", "rise", "overhang", "wallThickness", "windowWidth", "windowHeight", "length"];
-
-fn known(cmd: &str, p: &Value, own: &[&str]) -> Result<()> {
-    let obj = p.as_object().ok_or_else(|| bad(cmd, "parameters must be an object"))?;
-    match obj.keys().find(|k| !own.contains(&k.as_str()) && !SIZES.contains(&k.as_str())) {
-        Some(k) => Err(bad(cmd, format!("unknown parameter `{k}`"))),
-        None => Ok(()),
     }
 }
 
@@ -141,13 +131,8 @@ fn fit(model: &ArchModel, mut d: Dormer, p: &Value) -> std::result::Result<Dorme
 
 /// `level`: a level's name or index; when not given, the highest one with a roof over `at`.
 fn level_of(cmd: &str, model: &ArchModel, p: &Value, at: Vec2) -> Result<u32> {
-    let named = match p.get("level").filter(|v| !v.is_null()) {
-        None => None,
-        Some(Value::String(s)) => Some(model.levels.iter().find(|l| l.name.eq_ignore_ascii_case(s.trim())).map(|l| l.index)),
-        Some(v) => Some(v.as_u64().and_then(|i| u32::try_from(i).ok()).filter(|i| model.level(*i).is_some())),
-    };
-    if let Some(found) = named {
-        return found.ok_or_else(|| bad(cmd, "unknown level"));
+    if let Some(level) = given_level(cmd, "level", model, p)? {
+        return Ok(level);
     }
     let over = |r: &&cadcraft_doc::arch::Roof| r.planes.iter().any(|q| cadcraft_geom::point_in_polygon(&q.ring, at));
     let level = model.roofs.iter().filter(over).map(|r| r.level).max();
@@ -228,7 +213,6 @@ fn reply(s: &Session, id: ArchId) -> Result<Value> {
 
 fn run_dormer(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "dormer";
-    known(cmd, p, &["at", "kind", "level"])?;
     let kind = match p.get("kind").filter(|v| !v.is_null()) {
         None => DormerKind::Gable,
         Some(v) => v
@@ -241,7 +225,6 @@ fn run_dormer(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn run_skylight(s: &mut Session, p: &Value) -> Result<Value> {
-    known("skylight", p, &["at", "level"])?;
     add(s, "skylight", p, DormerKind::Skylight)
 }
 
@@ -258,7 +241,6 @@ fn parse_id(cmd: &str, model: &ArchModel, p: &Value) -> Result<ArchId> {
 
 fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "dormer.edit";
-    known(cmd, p, &["id", "at", "kind"])?;
     let model = &s.doc()?.arch;
     let id = parse_id(cmd, model, p)?;
     let old = model.dormer(id).ok_or_else(|| bad(cmd, "unknown dormer"))?.clone();
@@ -392,18 +374,12 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("dormer", "Dormer", run_dormer)
             .menu(&["Architecture", "Roof and Ceilings", "Dormer"])
-            .params("{at: [x, y], kind?: gable|hip|shed|arched|eyebrow, width?, wallHeight?, pitch?, rise?, overhang?, wallThickness?, windowWidth?, windowHeight?, level?}")
             .interactive(|_| Ok(Box::new(PlaceM::new(DormerKind::Gable)))),
         CommandSpec::new("skylight", "Skylight", run_skylight)
             .menu(&["Architecture", "Roof and Ceilings", "Skylight"])
-            .params("{at: [x, y], width?, length?, level?}")
             .interactive(|_| Ok(Box::new(PlaceM::new(DormerKind::Skylight)))),
-        CommandSpec::new("dormer.edit", "Edit Dormer", run_edit)
-            .menu(&["Architecture", "Roof and Ceilings", "Edit Dormer"])
-            .params("{id: \"dm0\", kind?, at?, width?, wallHeight?, pitch?, rise?, overhang?, wallThickness?, windowWidth?, windowHeight?, length?}"),
-        CommandSpec::new("dormer.delete", "Delete Dormer", run_delete)
-            .menu(&["Architecture", "Roof and Ceilings", "Delete Dormer"])
-            .params("{id: \"dm0\"}"),
+        CommandSpec::new("dormer.edit", "Edit Dormer", run_edit).menu(&["Architecture", "Roof and Ceilings", "Edit Dormer"]),
+        CommandSpec::new("dormer.delete", "Delete Dormer", run_delete).menu(&["Architecture", "Roof and Ceilings", "Delete Dormer"]),
     ]
 }
 

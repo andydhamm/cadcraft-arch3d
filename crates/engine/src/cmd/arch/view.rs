@@ -3,6 +3,7 @@
 //! `view3d` builds and reports the architectural 3D scene. `camera`
 //! validates and echoes the orbit camera parameters used by the 3D pane.
 
+use super::level_ref::level_named;
 use serde_json::{Map, Value, json};
 
 use cadcraft_doc::arch::{ArchModel, Camera3d, CameraKind};
@@ -25,20 +26,12 @@ const EYE_HEIGHT: f64 = 1.6;
 /// `view3d`, `camera` and `walkthrough` command specs.
 pub fn specs() -> Vec<CommandSpec> {
     vec![
-        CommandSpec::new("view3d", "3D View", run_view3d).menu(&["Architecture", "Views and Sheets", "3D View"]).params("{}").noundo(),
-        CommandSpec::new("camera", "Camera", run_camera).params(
-            "{save:name, kind?:orbit|full|overview, target?, azimuth?, elevation?, distance?, eye?, eyeHeight?, fov?, level?: name|index, lowerLevels?: bool, technique?, exposure?, toneMap?, sun?: {angle?…}, sky?, lightSet?, cutaway?, clip?, nearClip?, projection?: rectilinear|panini, compression?, shift?, aperture?: null|f-number, focus?: null|metres|{pick: [x,y]}, film?: null|photoreal|{bloom?, bloomThreshold?, vignette?, whiteBalance?, contrast?, saturation?, lift?}, windowStops?: 0..10} | {list:true} | {use:name} | {delete:name} | {azimuth?, elevation?, distance?, target?}",
-        )
-        .interactive(|_| Ok(Box::new(CameraM::default()))),
-        CommandSpec::new("camera.reset", "Reset Camera", run_camera_reset).params("{name?: camera (default: the active one)}"),
-        CommandSpec::new("camera.orbit", "Orbit Camera", run_camera_orbit)
-            .params("{name?, azimuth?: delta degrees, elevation?: delta degrees (result within ±89), distance?: factor > 0}"),
-        CommandSpec::new("camera.update", "Update Camera", run_camera_update)
-            .params("{name?, target?, azimuth?, elevation?, distance?, eye?, eyeHeight?, fov?, level?, lowerLevels?, + the look keys of camera save (technique, exposure, toneMap, sun {disc}, sky, lightSet, cutaway, clip, nearClip, projection, compression, shift, aperture, focus, film, windowStops)}"),
-        CommandSpec::new("walkthrough", "Walkthrough", run_walkthrough)
-            .menu(&["Architecture", "Views and Sheets", "Walkthrough"])
-            .params("{eye,yaw,forward?,strafe?,turn?,step?}")
-            .noundo(),
+        CommandSpec::new("view3d", "3D View", run_view3d).menu(&["Architecture", "Views and Sheets", "3D View"]).noundo(),
+        CommandSpec::new("camera", "Camera", run_camera).interactive(|_| Ok(Box::new(CameraM::default()))),
+        CommandSpec::new("camera.reset", "Reset Camera", run_camera_reset),
+        CommandSpec::new("camera.orbit", "Orbit Camera", run_camera_orbit),
+        CommandSpec::new("camera.update", "Update Camera", run_camera_update),
+        CommandSpec::new("walkthrough", "Walkthrough", run_walkthrough).menu(&["Architecture", "Views and Sheets", "Walkthrough"]).noundo(),
     ]
 }
 
@@ -281,7 +274,7 @@ fn camera_save(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
         if kind != CameraKind::Overview {
             return Err(bad("camera", format!("`level` needs `kind`: \"overview\" (got {v})")));
         }
-        cam.level = Some(level_param(&s.doc()?.arch, v)?);
+        cam.level = Some(level_named("camera", "level", &s.doc()?.arch, v)?);
     }
     if let Some(v) = params.get("lowerLevels").filter(|v| !v.is_null()) {
         if kind != CameraKind::Overview {
@@ -332,21 +325,6 @@ fn camera_save(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
 
 /// The pose keys `camera.update` reads.
 const POSE_KEYS: &[&str] = &["target", "azimuth", "elevation", "distance", "eye", "eyeHeight", "fov", "level", "lowerLevels"];
-
-/// A level named by name or index, as the `index` the levels carry.
-fn level_param(arch: &cadcraft_doc::ArchModel, v: &Value) -> Result<u32, EngineError> {
-    let by_pos =
-        |i: u64| usize::try_from(i).ok().and_then(|i| arch.levels.get(i)).map(|l| l.index).or((i == 0 && arch.levels.is_empty()).then_some(0));
-    let found = match v {
-        Value::Number(n) => n.as_u64().and_then(by_pos),
-        Value::String(n) => match n.trim().parse::<u64>() {
-            Ok(i) => by_pos(i),
-            Err(_) => arch.levels.iter().find(|l| l.name.eq_ignore_ascii_case(n.trim())).map(|l| l.index),
-        },
-        _ => None,
-    };
-    found.ok_or_else(|| bad("camera", format!("`level` must name an existing level (a name or index), not {v}")))
-}
 
 /// The camera a `camera.*` command acts on: `name`, else the active camera.
 fn target_camera(cmd: &str, s: &Session, params: &Value) -> Result<String, EngineError> {
@@ -520,7 +498,7 @@ fn run_camera_update(s: &mut Session, params: &Value) -> Result<Value, EngineErr
         if cam.kind != CameraKind::Overview {
             return Err(bad(CMD, format!("`level` needs an overview camera (got {v})")));
         }
-        cam.level = Some(level_param(&doc.arch, v)?);
+        cam.level = Some(level_named(CMD, "level", &doc.arch, v)?);
     }
     if let Some(v) = params.get("lowerLevels").filter(|v| !v.is_null()) {
         if cam.kind != CameraKind::Overview {
@@ -1712,28 +1690,30 @@ mod tests {
         assert_eq!(s.doc().unwrap().arch_revision, rev, "a refused update does not touch the drawing");
     }
 
-    /// `view3d` takes no parameters: junk parameters are ignored, it reports the scene of the
+    /// `view3d` takes no parameters: any name is refused, it reports the scene of the
     /// drawing as it is, and it leaves the arch revision and the undo stack alone (`.noundo()`).
     #[test]
-    fn view3d_ignores_junk_and_records_no_undo() {
+    fn view3d_refuses_junk_and_records_no_undo() {
         let mut s = Session::new();
         let undo_before = s.state().expect("state").undo.len();
         let rev = s.doc().unwrap().arch_revision;
-        for p in [json!({}), json!({ "revision": 99 }), json!({ "meshes": 1000 }), json!({ "junk": [1, 2, "nan"] }), json!({ "ok": false })] {
-            let r = s.execute("view3d", &p).expect("view3d takes no parameters");
-            assert_eq!(r["ok"], json!(true), "{p}");
-            assert_eq!(r["meshes"], json!(0), "no walls in a fresh drawing: {p}");
-            assert_eq!(r["revision"], json!(rev), "{p}");
+        let r = s.execute("view3d", &json!({})).expect("view3d takes no parameters");
+        assert_eq!(r["ok"], json!(true));
+        assert_eq!(r["meshes"], json!(0), "no walls in a fresh drawing");
+        assert_eq!(r["revision"], json!(rev));
+        for p in [json!({ "revision": 99 }), json!({ "meshes": 1000 }), json!({ "junk": [1, 2, "nan"] }), json!({ "ok": false })] {
+            let e = s.execute("view3d", &p).unwrap_err().to_string();
+            assert!(e.contains("is not a parameter"), "{p}: {e}");
             assert_eq!(s.doc().unwrap().arch_revision, rev, "a view reports, it does not edit: {p}");
         }
         assert_eq!(s.state().expect("state").undo.len(), undo_before, "view3d records no undo");
     }
 
     /// The orbit echo round-trips the extremes a drawing can carry (a huge finite angle or distance)
-    /// and ignores unknown keys; explicit nulls are the defaults again, and none of it touches the
+    /// and refuses an unknown key; explicit nulls are the defaults again, and none of it touches the
     /// drawing.
     #[test]
-    fn camera_echo_round_trips_extremes_and_ignores_unknown_keys() {
+    fn camera_echo_round_trips_extremes_and_refuses_unknown_keys() {
         let mut s = Session::new();
         let rev = s.doc().unwrap().arch_revision;
         let r = s
@@ -1743,11 +1723,12 @@ mod tests {
                     "azimuth": -1e308,
                     "elevation": 0.0,
                     "distance": 1e308,
-                    "target": [-1e308, 0.0, 1e308],
-                    "unknown": { "a": 1 }
+                    "target": [-1e308, 0.0, 1e308]
                 }),
             )
             .unwrap();
+        let e = s.execute("camera", &json!({ "azimuth": 1.0, "unknown": { "a": 1 } })).unwrap_err().to_string();
+        assert!(e.contains("`unknown` is not a parameter"), "{e}");
         assert_eq!(r["ok"], json!(true));
         assert_eq!(r["azimuth"], json!(-1e308));
         assert_eq!(r["elevation"], json!(0.0));

@@ -44,6 +44,7 @@
 //! thickness}]}` for create; `{"id": "r0", "name": ..., "type": ...,
 //! "interiorArea": n, "standardArea": n, "flatCeiling", "ceilingStack"}` for edit.
 
+use super::level_ref::given_level;
 use cadcraft_arch::ceiling::{flat_ceiling_z_with, reseat, seated_ceiling_items, stack, vault};
 use cadcraft_arch::poly::{ensure_ccw, is_simple, region_area, ring_area};
 use cadcraft_doc::arch::{ArchId, CeilingLayer, MAX_ROOMS, MIN_ROOM_AREA, Room, RoomType};
@@ -53,7 +54,7 @@ use serde_json::{Value, json};
 use super::parse_room_id;
 use crate::cmd::{CommandSpec, bad, distinct_points, points_param, size_param, str_param};
 use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
-use crate::{EngineError, Result, Session};
+use crate::{Result, Session};
 
 /// Distance (metres) within which a click on the outline's first corner is that corner.
 const CLOSE_DISTANCE: f64 = 0.1;
@@ -64,11 +65,6 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("room", "Room", run_room)
             .menu(&["Architecture", "Rooms and Levels", "Room"])
             .alias(&["rm"])
-            .params(
-                "{points: closed-ring [[x,y],...], name?, type?, level?, ceiling?, floor?, flatCeiling?: bool, \
-                 ceilingStack?: name | [{name?, material: string|null, thickness}, ...]} \
-                 | {id, name?, type?, ceiling?: m|null, floor?: m|null, flatCeiling?: bool, ceilingStack?: name|[...]}",
-            )
             .interactive(|_| Ok(Box::new(RoomM::default()))),
     ]
 }
@@ -98,30 +94,6 @@ fn parse_room_type(s: &str) -> Option<RoomType> {
         "other" => Some(RoomType::Other),
         _ => None,
     }
-}
-
-/// Resolve a level reference (a level name or its numeric index) to a position in the
-/// arch model's levels. Mirrors `cmd/arch/level.rs`'s `find_level` but reads a plain `&str`.
-/// An unknown name/index is an error, never a silent fallback to level 0.
-fn find_room_level(arch: &cadcraft_doc::arch::ArchModel, ref_val: &str) -> Result<usize> {
-    let s = ref_val.trim();
-    // Try integer parse first, then float (accepting only integer-valued floats like 1.0 or 1e0).
-    if let Ok(i) = s.parse::<u64>() {
-        if i < arch.levels.len() as u64 {
-            return Ok(i as usize);
-        }
-    } else if let Ok(f) = s.parse::<f64>() {
-        if f.is_finite() && f >= 0.0 && (f % 1.0) == 0.0 && f <= u64::MAX as f64 {
-            let i = f as u64;
-            if i < arch.levels.len() as u64 {
-                return Ok(i as usize);
-            }
-        }
-    }
-    if let Some((i, l)) = arch.levels.iter().enumerate().find(|(_, l)| l.name == s) {
-        return Ok(i);
-    }
-    Err(bad("room", format!("unknown level `{ref_val}`")))
 }
 
 /// The lowerCamelCase key of a [`RoomType`], matching the JSON output names
@@ -453,13 +425,7 @@ fn run_room(s: &mut Session, p: &Value) -> Result<Value> {
     // --- Level: name or index, else 0; unknown is an error, never a silent default ---
     // A string is a level name or an index string; a bare JSON number is an index, resolved the same way (a fraction,
     // a negative number or an index past the last level is unknown). Anything else is malformed, not "absent".
-    let level = match p.get("level") {
-        None => 0,
-        Some(Value::Null) => 0,
-        Some(Value::String(n)) => find_room_level(arch, n)?,
-        Some(Value::Number(n)) => find_room_level(arch, &n.to_string())?,
-        Some(other) => return Err(bad("room", format!("`level` must be a level name or index, got `{other}`"))),
-    };
+    let level = given_level("room", "level", arch, p)?.unwrap_or(0) as usize;
 
     // --- Type: known names only; unknown is refused, absent is Other ---
     let room_type = match str_param(p, "type") {
@@ -661,6 +627,7 @@ impl RoomM {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::EngineError;
     use crate::Session;
     use cadcraft_doc::arch::RoomType;
     use serde_json::json;

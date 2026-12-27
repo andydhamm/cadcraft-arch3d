@@ -3,6 +3,7 @@
 //! `width` and `length`, like the catalogue's `LED panel 600`) and may carry an IES photometric
 //! file (`ies: "path.ies"`, `ies: null` clears it).
 
+use super::level_ref::given_level;
 use cadcraft_arch::ies;
 use cadcraft_arch::light::{catalogue, find_type, fixture_from_type, grid_positions, strip_length, validate_fixture};
 use cadcraft_arch::room::room_at;
@@ -43,20 +44,22 @@ struct StripPlan {
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
-        CommandSpec::new("lightfixture", "Light Fixture", run_lightfixture).menu(&["Architecture", "Electrical and Lighting", "Light Fixture"]).params(
-            "{type?, at?: [x,y], room?: \"r0\", rows?, cols?, LED strip (exactly one form): path?: [[x,y],...] + closed? + facing?: \"down\"|\"out\", under?: [\"cb0\",...] (joined wall cabinets), room? | tray?: \"tr0\" + inset? (a closed ring facing out); lumensPerMetre?, level?, height?, rotation?, tilt?, lumens?, kelvin?, cone?, falloff?, kind?: \"point\"|\"spot\"|\"area\", width?, length?, ies?: \"file.ies\"|null, on?}",
-        )
-        .interactive(|_| Ok(Box::new(LightFixtureM::default()))),
-        CommandSpec::new("lightfixture.edit", "Edit Light Fixture", run_lightfixture_edit)
-            .menu(&["Architecture", "Electrical and Lighting", "Edit Light Fixture"])
-            .params("{id: \"lf0\", at?, path?, closed?, lumensPerMetre?, facing?: \"down\"|\"out\", height?, rotation?, tilt?, lumens?, kelvin?, cone?, falloff?, kind?, width?, length?, ies?: \"file.ies\"|null, on?}"),
-        CommandSpec::new("lightfixture.delete", "Delete Light Fixture", run_lightfixture_delete)
-            .menu(&["Architecture", "Electrical and Lighting", "Delete Light Fixture"])
-            .params("{id}"),
+        CommandSpec::new("lightfixture", "Light Fixture", run_lightfixture)
+            .menu(&["Architecture", "Electrical and Lighting", "Light Fixture"])
+            .interactive(|_| Ok(Box::new(LightFixtureM::default()))),
+        CommandSpec::new("lightfixture.edit", "Edit Light Fixture", run_lightfixture_edit).menu(&[
+            "Architecture",
+            "Electrical and Lighting",
+            "Edit Light Fixture",
+        ]),
+        CommandSpec::new("lightfixture.delete", "Delete Light Fixture", run_lightfixture_delete).menu(&[
+            "Architecture",
+            "Electrical and Lighting",
+            "Delete Light Fixture",
+        ]),
         CommandSpec::new("lightfixture.types", "Light Fixture Types", run_lightfixture_types)
             .menu(&["Architecture", "Electrical and Lighting", "Light Fixture Types"])
-            .noundo()
-            .params("{}"),
+            .noundo(),
     ]
 }
 
@@ -110,31 +113,9 @@ fn parse_u32_value(value: &Value, key: &str, cmd: &str, min: u32, max: u32) -> R
     Err(bad(cmd, format!("`{key}` must be a whole number between {min} and {max}")))
 }
 
-fn resolve_level(doc: &cadcraft_doc::Drawing, value: Option<&Value>) -> Result<u32> {
-    let fallback = doc.arch.levels.first().map(|l| l.index).unwrap_or(0);
-    let Some(value) = value.filter(|v| !v.is_null()) else {
-        return Ok(fallback);
-    };
-
-    if let Some(n) = value.as_u64() {
-        let level = n as u32;
-        if doc.arch.levels.iter().any(|l| l.index == level) || doc.arch.levels.is_empty() {
-            return Ok(level);
-        }
-    }
-
-    if let Some(s) = value.as_str() {
-        let trimmed = s.trim();
-        if let Ok(level) = trimmed.parse::<u32>() {
-            return Ok(level);
-        }
-        let level = doc.arch.levels.iter().find(|l| l.name == trimmed).map(|l| l.index);
-        if let Some(level) = level {
-            return Ok(level);
-        }
-    }
-
-    Err(bad("lightfixture", format!("unknown level `{}`", value)))
+/// The level given, else the lowest index.
+fn level_or_first(arch: &cadcraft_doc::arch::ArchModel, params: &Value) -> Result<u32> {
+    Ok(given_level("lightfixture", "level", arch, params)?.unwrap_or_else(|| arch.levels.first().map_or(0, |l| l.index)))
 }
 
 fn apply_overrides(cmd: &str, fixture: &mut LightFixture, params: &Value) -> Result<()> {
@@ -321,7 +302,7 @@ fn run_lightfixture(session: &mut Session, params: &Value) -> Result<Value> {
 
     if has_at {
         let at = point_req("lightfixture", params, "at")?;
-        let level = resolve_level(&doc, params.get("level"))?;
+        let level = level_or_first(&doc.arch, params)?;
         let id = ArchId(doc.arch.next_light_id);
         let ies = read_ies_param("lightfixture", params)?;
         let mut fixture = fixture_from_params(&doc, at, level, params, &ies)?;
@@ -609,7 +590,7 @@ fn plan_path(doc: &cadcraft_doc::Drawing, params: &Value, value: &Value) -> Resu
         None | Some(Value::Null) => false,
         Some(v) => v.as_bool().ok_or_else(|| bad(cmd, format!("`closed` must be a boolean; got {v}")))?,
     };
-    let level = resolve_level(doc, params.get("level"))?;
+    let level = level_or_first(&doc.arch, params)?;
     let height = match finite_param(cmd, params, "height")? {
         Some(h) => h,
         None => ceiling_over(doc, level, path_midpoint(&points, closed)).unwrap_or(2.4),

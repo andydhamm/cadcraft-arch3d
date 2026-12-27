@@ -27,12 +27,7 @@ const MIN_STEP_MIN: i64 = 5;
 
 /// The `sunstudy` command spec.
 pub fn specs() -> Vec<CommandSpec> {
-    vec![
-        CommandSpec::new("sunstudy", "Sun Study", run)
-            .menu(&["Architecture", "Render", "Sun Study"])
-            .params("{date, from: \"08:00\", to: \"18:00\", step: \"1h\", out: \"dir/prefix\", size?, camera?, final?: bool, ground?: bool}")
-            .noundo(),
-    ]
+    vec![CommandSpec::new("sunstudy", "Sun Study", run).menu(&["Architecture", "Render", "Sun Study"]).noundo()]
 }
 
 /// Inclusive list of solar times from `from` to `to` by `step`.
@@ -105,6 +100,16 @@ fn parse_step(s: &str) -> Result<i64, String> {
     Ok(mins)
 }
 
+/// `[w, h]`, whole pixels.
+fn size_of(v: &Value) -> Result<(u32, u32), EngineError> {
+    let side = |v: &Value| v.as_u64().filter(|n| (1..=MAX_SIZE).contains(n)).map(|n| n as u32);
+    match v.as_array().map(Vec::as_slice) {
+        Some([w, h]) => side(w).zip(side(h)),
+        _ => None,
+    }
+    .ok_or_else(|| bad("sunstudy", format!("`size` must be [w, h], whole numbers from 1 to {MAX_SIZE}")))
+}
+
 /// JSON handler for `sunstudy`.
 fn run(session: &mut Session, params: &Value) -> Result<Value, EngineError> {
     let date = params.get("date").and_then(|v| v.as_str()).ok_or_else(|| bad("sunstudy", "date (YYYY-MM-DD) required"))?;
@@ -125,17 +130,10 @@ fn run(session: &mut Session, params: &Value) -> Result<Value, EngineError> {
         )
     })?;
 
-    let size: Vec<u64> = params
-        .get("size")
-        .and_then(|v| v.as_array())
-        .and_then(|a| a.iter().take(2).map(|x| x.as_u64()).collect::<Option<Vec<_>>>())
-        .unwrap_or_else(|| vec![1200, 800]);
-    for &w in &size {
-        if w > MAX_SIZE {
-            return Err(bad("sunstudy", format!("size component {} exceeds {}", w, MAX_SIZE)));
-        }
-    }
-    let (w, h): (u32, u32) = (size[0] as u32, size[1] as u32);
+    let (w, h) = match params.get("size").filter(|v| !v.is_null()) {
+        None => (1200, 800),
+        Some(v) => size_of(v)?,
+    };
 
     let camera: Option<Camera> = parse_camera(params).ok();
     let final_render = params.get("final").and_then(|v| v.as_bool()).unwrap_or(false);

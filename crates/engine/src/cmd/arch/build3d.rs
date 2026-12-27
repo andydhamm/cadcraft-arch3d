@@ -4,6 +4,7 @@
 //! `arch3d` builder, and reports the result as JSON. It must not mutate the
 //! document or bump `arch_revision`.
 
+use super::level_ref::given_level;
 use std::time::Instant;
 
 use std::collections::BTreeMap;
@@ -34,7 +35,7 @@ fn run_build3d(s: &mut Session, params: &Value) -> crate::Result<Value> {
     let incremental = parse_bool_param(params, "incremental")?;
     let show_digest = parse_bool_param(params, "digest")?;
     let ceiling_points = parse_ceiling_points(params)?;
-    let ceiling_level = parse_level_param(&s.doc()?.arch, params)?;
+    let ceiling_level = given_level("build3d", "level", &s.doc()?.arch, params)?.unwrap_or(0);
 
     let arch_model = s.doc()?.arch.clone();
     let arch_revision = s.doc()?.arch_revision;
@@ -204,33 +205,6 @@ fn parse_ceiling_points(params: &Value) -> crate::Result<Option<Vec<Vec2>>> {
     Ok(Some(pts))
 }
 
-/// Parse the optional `level` key: a non-negative integer level index or a level name (a
-/// numeric string is an index too). Absent or `null` is level 0. An unknown level is refused
-/// (index 0 is always known, even before the model has levels).
-fn parse_level_param(arch: &cadcraft_doc::arch::ArchModel, params: &Value) -> crate::Result<u32> {
-    let by_index = |n: u64| -> Option<u32> {
-        let n = u32::try_from(n).ok()?;
-        (arch.level(n).is_some() || n == 0).then_some(n)
-    };
-    match params.get("level") {
-        None | Some(Value::Null) => Ok(0),
-        Some(Value::Number(n)) => {
-            n.as_u64().and_then(by_index).ok_or_else(|| crate::cmd::bad("build3d", format!("unknown level `{n}` (a level index or name)")))
-        }
-        Some(Value::String(name)) => {
-            let t = name.trim();
-            arch.levels
-                .iter()
-                .find(|l| l.name == t)
-                .or_else(|| arch.levels.iter().find(|l| l.name.eq_ignore_ascii_case(t)))
-                .map(|l| l.index)
-                .or_else(|| t.parse::<u64>().ok().and_then(by_index))
-                .ok_or_else(|| crate::cmd::bad("build3d", format!("unknown level `{name}`")))
-        }
-        Some(other) => Err(crate::cmd::bad("build3d", format!("`level` must be a level index or name, got `{other}`"))),
-    }
-}
-
 /// The scene's parts and how many there are: meshes by `probe::part_of`, except furnishings and
 /// electrical plates, counted by the boxes built (one per object); parts with none are left out.
 fn parts_json(scene: &cadcraft_arch3d::Scene3d) -> Value {
@@ -263,12 +237,7 @@ fn elapsed_ms(_t: Instant) -> f64 {
 /// Command spec for `build3d`.
 pub fn specs() -> Vec<crate::cmd::CommandSpec> {
     let mut v = Vec::new();
-    v.push(
-        crate::cmd::CommandSpec::new("build3d", "Build 3D", run_build3d)
-            .menu(&["Architecture", "Render", "Build 3D"])
-            .noundo()
-            .params("{probe?: [[x, y, z], ...], ceiling?: [[x, y], ...], level?: index|name, incremental?: bool, digest?: bool}"),
-    );
+    v.push(crate::cmd::CommandSpec::new("build3d", "Build 3D", run_build3d).menu(&["Architecture", "Render", "Build 3D"]).noundo());
     v
 }
 

@@ -5,6 +5,7 @@
 //! `cadcraft_arch3d::views` and regenerated whenever `arch_revision` moves — by [`refresh_views`], which
 //! `Session::after_command` and `open_drawing` call.
 
+use super::level_ref::given_level;
 use serde_json::{Value, json};
 
 use cadcraft_arch::interior::{face_of, wall_on_side};
@@ -17,7 +18,7 @@ use cadcraft_doc::arch::{
     ArchKind, ArchModel, ArchView, DimKind, MAX_VIEWS, NoteKind, ViewKind, handle_json, note_label, room_label, view_handle, view_label, wall_label,
 };
 
-use crate::cmd::{CommandSpec, bad};
+use crate::cmd::{CommandSpec, bad, run_within};
 use crate::{Accept, EngineError, Input, Interactive, Prompt, Result, Session, Step};
 
 /// Smallest accepted look-vector length.
@@ -98,17 +99,13 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("elevation", "Elevation", run_elevation)
             .menu(&["Architecture", "Views and Sheets", "Elevation"])
             .alias(&["elev"])
-            .params("{side?: south|north|east|west, look?: [dx,dy], name?, insert?: [x,y], scale?, scope?: [[x0,y0],[x1,y1]], dimensions?: bool, room?: \"r0\"|name, level?: name|index, wall?: \"w5\"}")
             .interactive(|_| Ok(Box::new(ElevationM::default()))),
-        CommandSpec::new("elevations", "All Elevations", run_elevations)
-            .menu(&["Architecture", "Views and Sheets", "All Elevations"])
-            .params("{scale?, dimensions?} (makes the outside elevations the drawing does not have yet)"),
+        CommandSpec::new("elevations", "All Elevations", run_elevations).menu(&["Architecture", "Views and Sheets", "All Elevations"]),
         CommandSpec::new("section", "Section", run_section)
             .menu(&["Architecture", "Views and Sheets", "Section"])
             .alias(&["sect"])
-            .params("{from: [x,y], to: [x,y], look?, depth?, name?, insert?, scale?, scope?, dimensions?}")
             .interactive(|_| Ok(Box::new(SectionM::default()))),
-        CommandSpec::new("view.delete", "Delete View", run_view_delete).menu(&["Architecture", "Views and Sheets", "Delete View"]).params("{view: \"v0\"}"),
+        CommandSpec::new("view.delete", "Delete View", run_view_delete).menu(&["Architecture", "Views and Sheets", "Delete View"]),
     ]
 }
 
@@ -194,16 +191,6 @@ fn label_id(raw: &str, prefix: char) -> Option<ArchId> {
     t.strip_prefix(prefix)?.parse::<u32>().ok().map(ArchId)
 }
 
-/// A level index from a name or an index.
-fn level_of(cmd: &str, arch: &ArchModel, v: &Value) -> Result<u32> {
-    let found = match v {
-        Value::Number(n) => n.as_u64().and_then(|i| u32::try_from(i).ok()).filter(|i| arch.level(*i).is_some()),
-        Value::String(n) => arch.levels.iter().find(|l| l.name.trim().eq_ignore_ascii_case(n.trim())).map(|l| l.index),
-        _ => None,
-    };
-    found.ok_or_else(|| bad(cmd, "`level` must be the name or index of a level of the drawing"))
-}
-
 /// The room `raw` names (a label or a room name), among the rooms of `level` when given.
 fn find_room<'a>(cmd: &str, arch: &'a ArchModel, raw: &str, level: Option<u32>) -> Result<&'a Room> {
     let on_level = |r: &&Room| level.is_none_or(|l| r.level == l);
@@ -243,7 +230,7 @@ fn run_interior_elevation(s: &mut Session, p: &Value, room_v: &Value) -> Result<
     let (wall_v, side_v) = (present(p, "wall"), present(p, "side"));
     let (face, level, room_id, room_name, point) = {
         let arch = &s.doc()?.arch;
-        let level = present(p, "level").map(|v| level_of(CMD, arch, v)).transpose()?;
+        let level = given_level(CMD, "level", arch, p)?;
         let room = find_room(CMD, arch, raw, level)?;
         let face = match (wall_v, side_v) {
             (Some(_), Some(_)) => return Err(bad(CMD, "give `wall` or `side`, not both")),
@@ -358,7 +345,7 @@ fn run_elevations(s: &mut Session, p: &Value) -> Result<Value> {
                 one[key] = v.clone();
             }
         }
-        made.push(run_elevation(s, &one)?);
+        made.push(run_within(s, "elevation", &one)?);
         // Drawn up from its insert point: move it down by its own height, under the one before.
         if let Some(v) = s.doc_mut()?.arch.views.last_mut()
             && let Some([_, y0, _, y1]) = v.bounds()

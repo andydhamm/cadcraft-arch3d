@@ -1,6 +1,7 @@
 //! `wall.edit`: change the thickness, height, type or side of walls already drawn. Also what every
 //! change to walls brings with it: rooms, automatic roofs and what stands against the walls follow.
 
+use super::level_ref::level_named;
 use std::collections::HashSet;
 
 use cadcraft_arch::opening::{check_height, validate_niche_depth, validate_placement};
@@ -13,7 +14,7 @@ use serde_json::{Value, json};
 
 use super::delete::{outside_walls, with_ceilings};
 use super::roofauto::refresh_auto_roofs_on;
-use super::wall::{MIN_INSIDE_RADIUS, resolve_level};
+use super::wall::MIN_INSIDE_RADIUS;
 use super::wall_split::wall_type_default;
 use super::{DEFAULT_EXT_THICKNESS, DEFAULT_INT_THICKNESS, MIN_WALL_THICKNESS, wall_layers};
 use crate::cmd::{CommandSpec, bad};
@@ -24,10 +25,7 @@ const CMD: &str = "wall.edit";
 const AGAINST: f64 = 0.01;
 
 pub fn specs() -> Vec<CommandSpec> {
-    vec![CommandSpec::new(CMD, "Edit Wall", run_wall_edit).menu(&["Architecture", "Walls", "Edit Wall"]).params(
-        "{id?: \"w0\" | ids?: [\"w0\", ...], thickness?, height?, type?, exterior?: bool, toCeiling?: bool, topLevel?: level | null} \
-             (default: the selected walls)",
-    )]
+    vec![CommandSpec::new(CMD, "Edit Wall", run_wall_edit).menu(&["Architecture", "Walls", "Edit Wall"])]
 }
 
 /// Change the walls with `f`, in one undo step, or leave the drawing as it was when `f` refuses.
@@ -125,9 +123,8 @@ impl Edit {
             None => None,
             Some(Value::Null) => Some(None),
             Some(v) => {
-                let name = v.as_str().map_or_else(|| v.to_string(), str::to_string);
-                let level = resolve_level(&m.levels, &name).and_then(|i| m.levels.get(i));
-                Some(Some(level.cloned().ok_or_else(|| bad(CMD, format!("unknown level `{name}`")))?))
+                let level = m.level(level_named(CMD, "topLevel", m, v)?);
+                Some(Some(level.cloned().ok_or_else(|| bad(CMD, "the drawing has no level yet"))?))
             }
         };
         let e =

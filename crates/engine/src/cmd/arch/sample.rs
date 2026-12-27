@@ -467,12 +467,7 @@ fn run_sample(s: &mut Session, params: &Value) -> crate::Result<Value> {
 
 /// Command spec for `arch.sample`.
 pub fn specs() -> Vec<crate::cmd::CommandSpec> {
-    vec![
-        crate::cmd::CommandSpec::new("arch.sample", "Arch Sample", run_sample)
-            .menu(&[])
-            .noundo()
-            .params("{walls?: N, openings?: N, house?: bool, house2?: bool}"),
-    ]
+    vec![crate::cmd::CommandSpec::new("arch.sample", "Arch Sample", run_sample).menu(&[]).noundo()]
 }
 
 #[cfg(test)]

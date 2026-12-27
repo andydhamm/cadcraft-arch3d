@@ -200,12 +200,7 @@ fn run_ladder(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
 
 /// Command specs.
 pub fn specs() -> Vec<CommandSpec> {
-    vec![
-        CommandSpec::new("render.ladder", "Realism Ladder", run_ladder)
-            .menu(&["Architecture", "Render", "Realism Ladder"])
-            .params("{camera: name, out: folder, size?: [w,h], spp?, seed?, noiseTarget?, timeBudget?}")
-            .noundo(),
-    ]
+    vec![CommandSpec::new("render.ladder", "Realism Ladder", run_ladder).menu(&["Architecture", "Render", "Realism Ladder"]).noundo()]
 }
 
 #[cfg(test)]

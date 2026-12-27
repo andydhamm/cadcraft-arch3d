@@ -10,6 +10,7 @@
 //! Every command validates everything before its first change and puts the drawing back when a
 //! later step fails, so a refused command changes nothing and pushes no undo step.
 
+use super::level_ref::level_named;
 use crate::Session;
 use crate::cmd::{CommandSpec, bad};
 use crate::error::{EngineError, Result};
@@ -49,34 +50,15 @@ const MAX_AT_MM: f64 = 1e5;
 
 /// Command specs for the sheet commands.
 pub fn specs() -> Vec<CommandSpec> {
-    macro_rules! view {
-        () => {
-            "{view: plan view | \"v<n>\" | view name | \"sc<n>\" | schedule name, level?: name|index, scale: \"1:50\"|50, at?: [x, y]} | {camera: saved camera, width?: mm, pixels?: [w, h], at?: [x, y]}"
-        };
-    }
     vec![
         CommandSpec::new("sheet", "Sheet", run_sheet)
             .menu(&["Architecture", "Views and Sheets", "Sheet"])
-            .params(concat!(
-                "{name, number?, title?, size?: paper (default \"ARCH D\"), landscape?: bool, views: [",
-                view!(),
-                "] | view: name | planView: name, scale? (of views without their own)}"
-            ))
             .interactive(|_| Ok(Box::new(SheetM::default()))),
-        CommandSpec::new("sheet.edit", "Edit Sheet", run_edit).menu(&["Architecture", "Views and Sheets", "Edit Sheet"]).params(concat!(
-            "{name, rename?, number?, title?, add?: [",
-            view!(),
-            "], remove?: [view number], order?: index}"
-        )),
-        CommandSpec::new("sheet.delete", "Delete Sheet", run_delete).menu(&["Architecture", "Views and Sheets", "Delete Sheet"]).params("{name}"),
-        CommandSpec::new("sheet.list", "List Sheets", run_list).menu(&["Architecture", "Views and Sheets", "List Sheets"]).noundo().params("{}"),
-        CommandSpec::new("sheet.open", "Open Sheet", run_open)
-            .menu(&["Architecture", "Views and Sheets", "Open Sheet"])
-            .noundo()
-            .params("{name} | {view: \"v<n>\" | view name}"),
-        CommandSpec::new("sheetset", "Sheet Set", run_sheetset)
-            .menu(&["Architecture", "Views and Sheets", "Sheet Set"])
-            .params("{project?: string, date?: string}"),
+        CommandSpec::new("sheet.edit", "Edit Sheet", run_edit).menu(&["Architecture", "Views and Sheets", "Edit Sheet"]),
+        CommandSpec::new("sheet.delete", "Delete Sheet", run_delete).menu(&["Architecture", "Views and Sheets", "Delete Sheet"]),
+        CommandSpec::new("sheet.list", "List Sheets", run_list).menu(&["Architecture", "Views and Sheets", "List Sheets"]).noundo(),
+        CommandSpec::new("sheet.open", "Open Sheet", run_open).menu(&["Architecture", "Views and Sheets", "Open Sheet"]).noundo(),
+        CommandSpec::new("sheetset", "Sheet Set", run_sheetset).menu(&["Architecture", "Views and Sheets", "Sheet Set"]),
     ]
 }
 
@@ -196,19 +178,6 @@ struct NewView {
     /// Scale denominator; 0 for a camera image.
     scale: f64,
     at: Option<[f64; 2]>,
-}
-
-/// A level given as a name or an index.
-fn parse_level(d: &Drawing, i: usize, v: &Value) -> Result<u32> {
-    let levels = &d.arch.levels;
-    let found = match v {
-        Value::String(n) => {
-            let n = n.trim();
-            levels.iter().position(|l| l.name.trim().eq_ignore_ascii_case(n)).or_else(|| n.parse::<usize>().ok().filter(|k| *k < levels.len()))
-        }
-        other => whole(other).and_then(|k| usize::try_from(k).ok()).filter(|k| *k < levels.len()),
-    };
-    found.and_then(|k| u32::try_from(k).ok()).ok_or_else(|| bad("sheet", format!("views[{i}].level: unknown level {v}")))
 }
 
 /// What a `view` string names.
@@ -347,7 +316,7 @@ fn parse_view(cmd: &str, d: &Drawing, i: usize, v: &Value) -> Result<NewView> {
     let (source, title) = match named {
         Named::Plan(pv_name, pv_level) => {
             let level = match level_param {
-                Some(l) => Some(parse_level(d, i, l)?),
+                Some(l) => Some(level_named(cmd, &format!("views[{i}].level"), &d.arch, l)?),
                 None => pv_level.or(d.arch.plan_level).filter(|l| (*l as usize) < d.arch.levels.len()),
             };
             (SheetSource::Plan { view: pv_name.clone(), level }, pv_name)

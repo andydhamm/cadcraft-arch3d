@@ -16,12 +16,9 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("plant", "Plant", run_plant)
             .menu(&["Architecture", "Site and Terrain", "Plant"])
-            .params("{species, at: [x,y], age?: years, plantedHeight?: m, delete?: \"pl0\"}")
             .interactive(|_| Ok(Box::new(PlantM::default()))),
-        CommandSpec::new("plant.edit", "Edit Plant", run_plant_edit)
-            .menu(&["Architecture", "Site and Terrain", "Edit Plant"])
-            .params("{id: \"pl0\", at?: [x, y]}"),
-        CommandSpec::new("plant.species", "Plant Species", run_species).params("{add?: [species...], file?: path}").noundo(),
+        CommandSpec::new("plant.edit", "Edit Plant", run_plant_edit).menu(&["Architecture", "Site and Terrain", "Edit Plant"]),
+        CommandSpec::new("plant.species", "Plant Species", run_species).noundo(),
     ]
 }
 
@@ -343,12 +340,6 @@ fn run_plant_edit(session: &mut Session, params: &Value) -> Result<Value> {
     let id_value =
         obj.get("id").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).ok_or_else(|| bad("plant.edit", "`id` is required"))?;
     let id = parse_plant_label(id_value).ok_or_else(|| bad("plant.edit", format!("unknown plant `{id_value}`")))?;
-
-    for key in obj.keys() {
-        if !matches!(key.as_str(), "id" | "at") {
-            return Err(bad("plant.edit", format!("`{key}` is not accepted by plant.edit")));
-        }
-    }
 
     let mut doc = session.doc_mut()?;
     let idx = doc.arch.plants.iter().position(|plant| plant.id == id).ok_or_else(|| bad("plant.edit", format!("unknown plant `{id_value}`")))?;
@@ -711,7 +702,7 @@ mod tests {
     fn plant_edit_rejects_hostile_params() {
         let mut session = Session::new();
         session.execute("plant", &json!({"species": "Colorado Blue Spruce", "at": [0.0, 0.0]})).unwrap();
-        let err = run_plant_edit(&mut session, &json!({"id": "pl0", "rotation": 45.0, "evil": true})).unwrap_err();
+        let err = session.execute("plant.edit", &json!({"id": "pl0", "rotation": 45.0, "evil": true})).unwrap_err();
         assert!(matches!(err, crate::EngineError::BadParams { .. }));
         let err = run_plant_edit(&mut session, &json!({"id": "pl0", "at": [1.0, "nope"]})).unwrap_err();
         assert!(matches!(err, crate::EngineError::BadParams { .. }));

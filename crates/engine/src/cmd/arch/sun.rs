@@ -11,13 +11,7 @@ use crate::{
 
 /// `sun` command spec.
 pub fn specs() -> Vec<CommandSpec> {
-    vec![
-        CommandSpec::new("sun", "Sun", run_sun)
-            .menu(&["Architecture", "Render", "Sun"])
-            .params("{lat?, date, time}")
-            .interactive(|_| Ok(Box::new(SunM::default())))
-            .noundo(),
-    ]
+    vec![CommandSpec::new("sun", "Sun", run_sun).menu(&["Architecture", "Render", "Sun"]).interactive(|_| Ok(Box::new(SunM::default()))).noundo()]
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

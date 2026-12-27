@@ -56,9 +56,10 @@ fn stretch(s: &mut Session, cmd: &str, p: &Value) -> Result<Value> {
                 if s.doc().ok().is_some_and(|d| d.layer("A-WALL").is_some_and(|l| l.locked)) {
                     return Err(EngineError::Other("The object is on a locked layer.".into()));
                 }
-                // Call the body directly to stay inside the outer execute's undo step.
-                crate::cmd::arch::stretch::run_stretch(
+                // Not `execute`, to stay inside the outer command's undo step.
+                super::run_within(
                     s,
+                    "arch.wall.stretch",
                     &json!({
                         "wall": format!("w{}", id.0),
                         "end": end,
@@ -81,9 +82,10 @@ fn stretch(s: &mut Session, cmd: &str, p: &Value) -> Result<Value> {
                     }
                     cadcraft_arch::opening::project_to_wall(&d.arch, o.host, to).ok_or_else(|| bad(cmd, "could not project point to wall"))?
                 };
-                // Call the body directly to stay inside the outer execute's undo step.
-                crate::cmd::arch::opening::run_opening_move(
+                // Not `execute`, to stay inside the outer command's undo step.
+                super::run_within(
                     s,
+                    "arch.opening.move",
                     &json!({
                         "opening": format!("o{}", id.0),
                         "offset": off,
