@@ -409,24 +409,29 @@ impl Labels<'_> {
 
     /// `text` beside `s`, along it or across it, on the side `outside` first; a line ties it to `s` from further off.
     fn beside(&mut self, s: &Stick, text: &str, outside: Option<Vec2>) {
-        let (width, height) = (text_width(text, TEXT) + 2.0 * ROUND, TEXT + 2.0 * ROUND);
         let (n, half, reach) = (s.dir.perp(), s.width / 2.0, (s.along.1 - s.along.0) / 2.0);
         let c = s.middle();
         let sides = if outside.is_some_and(|o| o.dot(n) < 0.0) { [-n, n] } else { [n, -n] };
         let count = (reach / SLIDE).floor().clamp(0.0, MOST_SLIDES) as i32;
         let slides: Vec<f64> = (0..=count).flat_map(|k| [k, -k]).skip(1).map(|k| SLIDE * f64::from(k)).collect();
-        let mut spots: Vec<Spot> = Vec::new();
-        for away in (0..32).map(|k| 0.05 + 0.06 * f64::from(k)) {
-            for side in sides {
-                let along = |u: &f64| Spot::new(c + s.dir * *u + side * (half + away + height / 2.0), s.dir, (width, height));
-                let across = |u: &f64| Spot::new(c + s.dir * *u + side * (half + away + width / 2.0), n, (width, height));
-                spots.extend(slides.iter().map(along));
-                spots.extend(slides.iter().map(across));
+        // With space round it, else close between the lines.
+        let near = |round: f64| {
+            let (width, height) = (text_width(text, TEXT) + 2.0 * round, TEXT + 2.0 * round);
+            let mut spots: Vec<Spot> = Vec::new();
+            for away in (0..32).map(|k| 0.05 + 0.06 * f64::from(k)) {
+                for side in sides {
+                    let along = |u: &f64| Spot::new(c + s.dir * *u + side * (half + away + height / 2.0), s.dir, (width, height));
+                    let across = |u: &f64| Spot::new(c + s.dir * *u + side * (half + away + width / 2.0), n, (width, height));
+                    spots.extend(slides.iter().map(along));
+                    spots.extend(slides.iter().map(across));
+                }
+                let end = reach + away + width / 2.0;
+                spots.extend([1.0, -1.0].map(|e| Spot::new(c + s.dir * (e * end), s.dir, (width, height))));
             }
-            let end = reach + away + width / 2.0;
-            spots.extend([1.0, -1.0].map(|e| Spot::new(c + s.dir * (e * end), s.dir, (width, height))));
-        }
-        let Some((spot, hits)) = self.drawn.best(spots) else { return };
+            self.drawn.best(spots)
+        };
+        let Some((spot, hits)) = near(ROUND).filter(|(_, hits)| *hits == 0).or_else(|| near(ROUND / 4.0)) else { return };
+        let (width, height) = (spot.width, spot.height);
         let to = spot.at - c;
         let (u, v) = (to.dot(s.dir), to.dot(n));
         let on = c + s.dir * u.clamp(-reach, reach) + n * v.clamp(-half, half);
