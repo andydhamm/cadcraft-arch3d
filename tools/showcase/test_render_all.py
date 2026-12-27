@@ -434,6 +434,11 @@ class RenderAll(unittest.TestCase):
         self.assertEqual({r[3][0][1]['camera'] for r in styles}, {ra.STYLE_CAMERA})
         self.assertFalse([r for r in ra.plan(LEVELS, VIEWS, SHEETS, False) if r[1] == 'style'], 'a plain run has none')
 
+    def test_the_photoreal_pictures_take_a_time_budget(self):
+        photo = lambda **k: [r[3][0][1] for r in ra.plan(LEVELS, VIEWS, SHEETS, True, with_photo=True, **k) if r[1] in ra.PHOTO_KINDS]
+        self.assertEqual([p['timeBudget'] for p in photo(photo_budget=90)], [90] * 6)
+        self.assertTrue(all('timeBudget' not in p for p in photo()))
+
     def test_scaled_rows_keep_thin_lines(self):
         w, h = 640, 40
         line = [bytearray(b'\xff' * w) for _ in range(h)]

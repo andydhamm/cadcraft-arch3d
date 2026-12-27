@@ -1209,7 +1209,7 @@ interior elevations, the sheet images and `drawing-set.pdf`, and the photoreal p
 camera (`ladder-kitchen`, `ladder-living`, `ladder-dusk`, each holding one PNG per realism rung and a labelled contact
 sheet) and three 1920 x 1080 finals (`photoreal-kitchen.png`, `photoreal-living.png`, `photoreal-dusk.png`). All of
 them go into the folder given by `--out`; the committed gallery is refreshed with
-`python3 tools/showcase/render_all.py --full --spp 1024 --out docs/arch3d/showcase/renders`. `--no-photo` leaves the ladders and
+`python3 tools/showcase/render_all.py --full --spp 1024 --photo-budget 240 --out docs/arch3d/showcase/renders`. `--no-photo` leaves the ladders and
 finals out of a full run. The photoreal finals take much longer than everything else.
 
 ## Schedules and labels

@@ -100,8 +100,8 @@ Lifted code (credited here, not generated in this repository):
 | `docs/images/ui-apartment.png` | CADCraft contributors | screenshot of CADCraft itself (examples/apartment.dxf) | MIT OR Apache-2.0 | Original; no Autodesk UI |
 | `docs/images/ui-layout.png` | CADCraft contributors | screenshot of CADCraft itself (a layout of examples/apartment.dxf) | MIT OR Apache-2.0 | Original; no Autodesk UI |
 | `docs/images/ui-bracket.png` | CADCraft contributors | screenshot of CADCraft itself (sample drawing generated in code) | MIT OR Apache-2.0 | Original; no Autodesk UI |
-| `docs/readme/apartment-plan-to-3d.png` | CADCraft contributors | generated composite: 2D plan (examples/apartment.dxf) alongside arch3d 3D render, both produced by CADCraft | MIT OR Apache-2.0 | Original; no Autodesk UI |
-| `docs/readme/arch3d-render-today.png` | CADCraft contributors | headless arch3d render of a simple two-room plan, produced by CADCraft | MIT OR Apache-2.0 | Original; no Autodesk UI |
+| `docs/readme/apartment-plan-to-3d.png` | CADCraft contributors | generated composite: the plan examples/apartment.dxf beside the render of it that docs/readme/apartment-3d.json makes, both produced by CADCraft | MIT OR Apache-2.0 | Original; no Autodesk UI |
+| `docs/readme/arch3d-render-today.png` | CADCraft contributors | headless arch3d render of examples/apartment.dxf with docs/readme/apartment-3d.json, produced by CADCraft | MIT OR Apache-2.0 | Original; no Autodesk UI |
 | `docs/brand/artcraft-logo-white.png` | ArtCraft Team | ArtCraft brand kit | ArtCraft brand terms (`docs/brand/LICENSE-brand.txt`) | Trademark, not open source |
 | `docs/brand/artcraft-logo-white.svg` | ArtCraft Team | ArtCraft brand kit | ArtCraft brand terms (`docs/brand/LICENSE-brand.txt`) | Trademark, not open source |
 | `docs/brand/artcraft-logo.png` | ArtCraft Team | ArtCraft brand kit | ArtCraft brand terms (`docs/brand/LICENSE-brand.txt`) | Trademark, not open source |

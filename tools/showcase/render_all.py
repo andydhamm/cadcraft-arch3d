@@ -25,7 +25,8 @@ LOOK_CAMERAS = ['dusk', 'noon-hdri', 'overview']
 INDOOR_CAMERAS = ['Kitchen', 'Living']
 INDOOR_LOOK = {'sun': False, 'lightSet': 'Evening', 'exposure': {'ev100': 5}}
 # The night picture of the full gallery is path-traced under a night sky: the lamps shine through the windows alone.
-NIGHT_LOOK = {'sun': {'azimuth': 300, 'elevation': -10}, 'sky': {'on': True}, 'lightSet': 'Evening', 'exposure': {'ev100': -0.5}}
+NIGHT_LOOK = {'sun': {'azimuth': 300, 'elevation': -10}, 'sky': {'on': True}, 'lightSet': 'Evening', 'exposure': {'ev100': -0.5},
+              'denoise': 'learned'}
 # The drawing styles, all from one camera.
 STYLES = ['line-drawing', 'vector', 'watercolor', 'duotone']
 STYLE_CAMERA = 'noon-hdri'
@@ -246,7 +247,7 @@ def alone(views, schedules=()):
             + [('schedule.delete', {'id': s['id']}) for s in schedules if isinstance(s, dict) and 'id' in s])
 
 
-def plan(levels, views, sheets, with_set, size=(960, 720), spp=64, with_photo=False, schedules=()):
+def plan(levels, views, sheets, with_set, size=(960, 720), spp=64, with_photo=False, schedules=(), photo_budget=None):
     """The gallery as rows of (file, kind, view, commands), in a fixed order. Pure: it runs nothing.
 
     `levels` are names or {name, kind} rows, `views` {name, id, kind} rows, `sheets` {number, layout} rows,
@@ -255,7 +256,8 @@ def plan(levels, views, sheets, with_set, size=(960, 720), spp=64, with_photo=Fa
     the output directory. A `replay` row's commands are cadcraft-cli `run` arguments instead. Rows of
     kinds in SET_KINDS run on set.dxf, the others on bilevel.dxf; `drawingset` is the PDF, not an image.
     With `with_photo` the photoreal run (a phase-22 camera replay plus the ladders and finals) is added,
-    after the look cameras; it is what `--full` writes that `--no-photo` leaves out.
+    after the look cameras; it is what `--full` writes that `--no-photo` leaves out. `photo_budget` is the time in
+    seconds each of its pictures may take (without it a room is sampled until its noise target is met).
     """
     size = list(size)
     rows, seen = [], set()
@@ -315,12 +317,13 @@ def plan(levels, views, sheets, with_set, size=(960, 720), spp=64, with_photo=Fa
     if with_photo:
         replay_photo = ['--cmd-file', SCRIPT, '--cmd-file', PHOTO_SCRIPT, '--save', 'photo.dxf']
         add('photo.dxf', 'replay', 'photo', replay_photo)
+        budget = {'timeBudget': photo_budget} if photo_budget else {}
         for cam, folder in zip(PHOTO_CAMERA_NAMES, PHOTO_FOLDERS):
             ladder_dir = f'ladder-{folder}'
-            add(ladder_dir, 'ladder', cam, [('render.ladder', {'camera': cam, 'out': ladder_dir, 'size': [640, 400]})])
+            add(ladder_dir, 'ladder', cam, [('render.ladder', {'camera': cam, 'out': ladder_dir, 'size': [640, 400], **budget})])
         for cam, folder in zip(PHOTO_CAMERA_NAMES, PHOTO_FOLDERS):
             f = file_name('photoreal', folder, '.png')
-            add(f, 'photoreal', cam, [('render', {'camera': cam, 'size': [1920, 1080], 'out': f})])
+            add(f, 'photoreal', cam, [('render', {'camera': cam, 'size': [1920, 1080], 'out': f, **budget})])
     replay = ['--cmd-file', SCRIPT]
     for sp in SET_SCRIPTS:
         replay += ['--cmd-file', sp]
@@ -383,6 +386,7 @@ def parse_args(argv):
     ap.add_argument('--full', action='store_true', help='the full gallery: also the look cameras, plan views, interior elevations, sheets and the drawing-set PDF')
     ap.add_argument('--no-set', action='store_true', help='with --full: skip it after all (a plain run never renders it)')
     ap.add_argument('--no-photo', action='store_true', help='with --full: skip the photoreal ladders and finals')
+    ap.add_argument('--photo-budget', type=int, default=None, metavar='SECONDS', help='the time each photoreal picture may take at most')
     return ap.parse_args(argv)
 
 
@@ -405,10 +409,10 @@ def main(argv):
     a = parse_args(argv)
     try:
         w, h = (int(v) for v in a.size.lower().split('x'))
-        if not (1 <= w <= 16384 and 1 <= h <= 16384) or not (1 <= a.spp <= 65536):
+        if not (1 <= w <= 16384 and 1 <= h <= 16384) or not (1 <= a.spp <= 65536) or not (a.photo_budget is None or 1 <= a.photo_budget <= 86400):
             raise ValueError
     except ValueError:
-        print("render_all: --size must be WxH (1..16384) and --spp 1..65536", file=sys.stderr)
+        print("render_all: --size must be WxH (1..16384), --spp 1..65536 and --photo-budget 1..86400", file=sys.stderr)
         return 2
     out = os.path.abspath(a.out)
     os.makedirs(out, exist_ok=True)
@@ -471,7 +475,7 @@ def main(argv):
         for lv in ELECTRICAL_LEVELS:
             if lv not in {l['name'] for l in levels}:
                 raise Step(f'electrical {lv}', 'no such level')
-        rows = plan(levels, views, sheets, not skip_set, size=(w, h), spp=a.spp, with_photo=photo, schedules=schedules)
+        rows = plan(levels, views, sheets, not skip_set, size=(w, h), spp=a.spp, with_photo=photo, schedules=schedules, photo_budget=a.photo_budget)
         plot_args, plot_cmds = set_plot_run(rows)
         if plot_cmds:
             with tempfile.TemporaryDirectory() as settings:

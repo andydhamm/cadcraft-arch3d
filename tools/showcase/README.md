@@ -5,20 +5,21 @@
 To refresh the committed gallery, the operator runs one command from the repository root (drop `CADCRAFT_RENDER_ADAPTER` from the environment, or set it to a GPU adapter, to render on the GPU):
 
 ```sh
-python3 tools/showcase/render_all.py --full --spp 1024 --out docs/arch3d/showcase/renders
+python3 tools/showcase/render_all.py --full --spp 1024 --photo-budget 240 --out docs/arch3d/showcase/renders
 ```
 
 Other options:
 
 ```sh
 python3 tools/showcase/render_all.py --out DIR \
-  [--size WxH] [--spp N] [--cli-json '["cargo","run","-q","-p","cadcraft-cli","--"]'] [--no-exports] [--full] [--no-set]
+  [--size WxH] [--spp N] [--cli-json '["cargo","run","-q","-p","cadcraft-cli","--"]'] [--no-exports] [--full] [--no-set] [--no-photo] [--photo-budget SECONDS]
 ```
 
 - `--size` (default `960x720`) and `--spp` (default `64`) apply to the 3D renders; the samples to the path-traced final, the `dusk` and `noon-hdri` look cameras and the full gallery's night picture.
 - `--no-exports` skips the GLB/IFC/OBJ export steps and leaves `exports` empty.
 - `--full` renders the full gallery: the look cameras (dusk, noon-hdri, overview), the drawing styles, every plan view, the interior elevations, the sheet images and the drawing-set PDF. A plain run renders none of these: it is the set phase-15 check 11 has always run, in about the same time.
 - `--no-set` (with `--full`) skips the drawing set after all: no `set.dxf`, plan views, interior elevations, sheets or PDF, and `drawingSet` is `null`. The look cameras still render from the house file.
+- `--photo-budget SECONDS` is the time each photoreal picture (the three finals and every rung of the ladders) may take. Without it a picture is sampled until it meets its noise target, which takes a room many minutes on a fast graphics card.
 - `--cli-json` is the command that runs `cadcraft-cli` (default: the cargo command); the `CADCRAFT_CLI` environment variable (a binary path) wins when set.
 - The script sets `CADCRAFT_RENDER_ADAPTER=fallback` for every render step unless your environment already selects a renderer.
 
