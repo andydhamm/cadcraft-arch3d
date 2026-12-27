@@ -105,6 +105,149 @@ fn a_wall_is_dark_right_up_to_a_thin_ceiling() {
     }
 }
 
+/// The direction to a sun at an azimuth from north and an elevation, in degrees.
+fn sun_at(azimuth: f32, elevation: f32) -> [f32; 3] {
+    let (a, e) = (azimuth.to_radians(), elevation.to_radians());
+    [a.sin() * e.cos(), a.cos() * e.cos(), e.sin()]
+}
+
+/// Walls end at the ceiling or stand higher, and nothing lies on it: the strip of wall over the ceiling is
+/// in the sun and in one plane with the wall of the room, which stays dark up to the ceiling.
+#[test]
+fn a_wall_that_goes_on_above_the_ceiling_is_dark_below_it() {
+    let Some(mut off) = renderer() else { return };
+    let ring = [[-3.0, -3.0, 3.0, -3.0], [3.0, -3.0, 3.0, 3.0], [3.0, 3.0, -3.0, 3.0], [-3.0, 3.0, -3.0, -3.0]];
+    let camera = eye([0.4, 0.0, 1.6], [0.0, 3.0, 2.4], 50.0);
+    for (k, top) in (0u64..).zip([2.7, 2.9]) {
+        let meshes = vec![
+            block("terrain", 1, [-24.0, -24.0, -0.1], [24.0, 24.0, 0.0]),
+            block("wall", 2, [-3.2, 3.0, 0.0], [3.2, 3.2, top]),
+            block("wall", 3, [-3.2, -3.2, 0.0], [3.2, -3.0, top]),
+            block("wall", 4, [-3.2, -3.0, 0.0], [-3.0, 3.0, top]),
+            block("wall", 5, [3.0, -3.0, 0.0], [3.2, 3.0, top]),
+            sheet("ceiling", 6, [[-3.0, -3.0, 2.7], [3.0, -3.0, 2.7], [3.0, 3.0, 2.7], [-3.0, 3.0, 2.7]]),
+        ];
+        let room = cadcraft_arch3d::spaces::Space { room: ArchId(6), edges: ring.to_vec(), ceiling: [0.0, 0.0, 2.75], ..Default::default() };
+        let scene = Scene3d { meshes, bounds: wide(), spaces: vec![room], ..Default::default() };
+        for (azimuth, elevation) in [(190.0, 45.0), (200.0, 60.0), (215.0, 25.0), (220.0, 45.0), (240.0, 55.0)] {
+            let shot = Shot::of(&mut off, &scene, k, &camera, &sunny(sun_at(azimuth, elevation)));
+            let calm = shot.at([0.0, 3.0, 2.0])[1];
+            for x in (0..240).map(|k| -1.2 + 0.01 * k as f32) {
+                for z in [2.6, 2.66, 2.68, 2.69] {
+                    let here = shot.at([x, 3.0, z])[1];
+                    assert!(here < 1.05 * calm, "wall to {top}, sun {azimuth} {elevation}: light at {x}, {z}: {here}, the wall has {calm}");
+                }
+            }
+        }
+    }
+}
+
+/// What a slim post does on a wide lot: its shadow is a line from its foot on, and its own side in the sun is
+/// lit.
+#[test]
+fn a_slim_post_has_its_shadow_and_its_light() {
+    let Some(mut off) = renderer() else { return };
+    let mut meshes = vec![block("terrain", 1, [-40.0, -40.0, -0.1], [40.0, 40.0, 0.0])];
+    let widths = [0.03, 0.05, 0.09];
+    meshes.extend((2u32..).zip(widths).map(|(id, w)| {
+        let x = f64::from(id - 3) * 0.5;
+        block("wall", id, [x - w / 2.0, -w / 2.0, 0.0], [x + w / 2.0, w / 2.0, 1.0])
+    }));
+    let scene = Scene3d { meshes, bounds: Bounds3::new([-40.0, -40.0, -0.1], [40.0, 40.0, 1.0]), ..Default::default() };
+    for (azimuth, elevation) in [(215.0, 30.0), (160.0, 40.0)] {
+        let dir = sun_at(azimuth, elevation);
+        let shot = Shot::of(&mut off, &scene, 1, &eye([0.0, -1.2, 2.2], [0.1, 0.4, 0.0], 45.0), &sunny(dir));
+        let ground = shot.at([0.25, -0.2, 0.0])[1];
+        let front = shot.at([0.5, -0.045, 0.6])[1];
+        for (i, w) in widths.iter().enumerate() {
+            let x = (i as f32 - 1.0) * 0.5;
+            for k in 0..40 {
+                // Down the middle of the shadow, from near the foot to where the post is 60 cm high.
+                let far = 0.1 + 0.02 * k as f32;
+                let to = [x - dir[0] / dir[2] * far * 0.6, -dir[1] / dir[2] * far * 0.6, 0.0];
+                let here = shot.at(to)[1];
+                assert!(here < 0.7 * ground, "sun {azimuth} {elevation}: the shadow of {w} at {far}: {here}, the ground {ground}");
+            }
+            for z in [0.3, 0.5, 0.7] {
+                let here = shot.at([x, -*w as f32 / 2.0, z])[1];
+                assert!(here > 0.9 * front, "sun {azimuth} {elevation}: the side of {w} at {z}: {here}, not {front}");
+            }
+        }
+    }
+}
+
+/// The sun through a window with bars: the bars' shadows cross the floor, the panes between them are light,
+/// and a slim leg standing there is lit as the wall beside it is.
+#[test]
+fn the_bars_of_a_window_draw_their_shadows_in_a_room() {
+    let Some(mut off) = renderer() else { return };
+    let ring = [[-3.0, 0.0, 3.0, 0.0], [3.0, 0.0, 3.0, 4.0], [3.0, 4.0, -3.0, 4.0], [-3.0, 4.0, -3.0, 0.0]];
+    let mut meshes = vec![
+        block("terrain", 1, [-24.0, -24.0, -0.1], [24.0, 24.0, 0.0]),
+        block("wall", 2, [-3.2, -0.2, 0.0], [-1.0, 0.0, 2.7]),
+        block("wall", 3, [1.0, -0.2, 0.0], [3.2, 0.0, 2.7]),
+        block("wall", 4, [-1.0, -0.2, 2.2], [1.0, 0.0, 2.7]),
+        sheet("ceiling", 5, [[-3.0, 0.0, 2.7], [3.0, 0.0, 2.7], [3.0, 4.0, 2.7], [-3.0, 4.0, 2.7]]),
+        block("wall", 6, [0.18, 1.0, 0.0], [0.22, 1.04, 0.45]),
+    ];
+    // Bars 2.5 cm wide every quarter of a metre.
+    let bars = [-0.75, -0.5, -0.25, 0.0, 0.25, 0.5, 0.75];
+    meshes.extend((10u32..).zip(bars).map(|(id, x)| block("wall", id, [x - 0.0125, -0.1, 0.0], [x + 0.0125, -0.075, 2.2])));
+    let room = cadcraft_arch3d::spaces::Space { room: ArchId(5), edges: ring.to_vec(), ceiling: [0.0, 0.0, 2.75], ..Default::default() };
+    let scene = Scene3d { meshes, bounds: wide(), spaces: vec![room], ..Default::default() };
+    let dir = sun_at(190.0, 38.0);
+    let shot = Shot::of(&mut off, &scene, 1, &eye([0.0, 0.3, 2.3], [0.0, 1.3, 0.0], 60.0), &sunny(dir));
+    let shade = shot.at([-1.3, 1.0, 0.0])[1];
+    let mut light = Vec::new();
+    let mut dark = Vec::new();
+    for y in (0..30).map(|k| 0.6 + 0.04 * k as f32) {
+        let shift = -dir[0] / -dir[1] * (y + 0.0875);
+        for x in [-0.75f32, -0.5, -0.25, 0.5, 0.75] {
+            dark.push((x, y, shot.at([x + shift, y, 0.0])[1]));
+        }
+        for x in [-0.62f32, -0.37, -0.12, 0.62] {
+            light.push((x, y, shot.at([x + shift, y, 0.0])[1]));
+        }
+    }
+    let sunlit = light.iter().map(|v| v.2).fold(0.0, f32::max);
+    assert!(sunlit > 1.5 * shade, "the sun comes in: {sunlit}, {shade}");
+    let half = (sunlit + shade) / 2.0;
+    for (x, y, v) in light {
+        assert!(v > 0.9 * sunlit, "between the bars at {x}, {y}: {v}, not {sunlit}");
+    }
+    for (x, y, v) in dark {
+        assert!(v < half, "the shadow of the bar at {x}, {y}: {v}, the sun gives {sunlit}, the shade {shade}");
+    }
+    // The leg's side to the window.
+    let near = Shot::of(&mut off, &scene, 1, &eye([0.2, 0.2, 0.5], [0.2, 1.0, 0.25], 30.0), &sunny(dir));
+    let leg: Vec<f32> = [0.05, 0.15, 0.25, 0.35, 0.42].map(|z| near.at([0.2, 1.0, z])[1]).to_vec();
+    let most = leg.iter().fold(0.0f32, |a, b| a.max(*b));
+    assert!(leg.iter().all(|v| *v > 0.9 * most) && most > 1.5 * near.at([1.4, 0.8, 0.0])[1], "the leg {leg:?}");
+}
+
+/// The sun grazes a wall and a post that stand on sunny ground: they are lit down to their foot.
+#[test]
+fn a_grazing_sun_lights_a_wall_down_to_its_foot() {
+    let Some(mut off) = renderer() else { return };
+    let meshes = vec![
+        block("wall", 1, [-24.0, -24.0, -0.1], [24.0, 24.0, 0.0]),
+        block("wall", 2, [-6.0, 0.0, 0.0], [6.0, 0.2, 1.0]),
+        block("wall", 3, [-0.15, -1.3, 0.0], [0.15, -1.0, 2.0]),
+    ];
+    let scene = Scene3d { meshes, bounds: wide(), ..Default::default() };
+    let camera = eye([0.0, -2.6, 0.5], [0.0, -1.0, 0.3], 60.0);
+    for (azimuth, elevation) in [(100.0, 55.0), (105.0, 60.0), (120.0, 68.0), (110.0, 30.0)] {
+        let shot = Shot::of(&mut off, &scene, 1, &camera, &sunny(sun_at(azimuth, elevation)));
+        for (x, y) in [(-0.1, -1.3), (0.0, -1.3), (0.1, -1.3), (1.2, 0.0), (1.5, 0.0), (1.7, 0.0)] {
+            let up = shot.at([x, y, 0.8])[1];
+            for z in [0.02, 0.05, 0.1, 0.2, 0.4] {
+                let here = shot.at([x, y, z])[1];
+                assert!(here > 0.93 * up, "sun {azimuth} {elevation}: {here} at {x}, {y}, {z}, higher up {up}");
+            }
+        }
+    }
+}
+
 /// A floor and a wall in the sun meet: no line of shadow lies between them.
 #[test]
 fn a_corner_in_the_sun_has_no_dark_line() {
@@ -324,4 +467,66 @@ fn a_metal_in_a_room_mirrors_the_room() {
     let lit = Shot::of(&mut off, &scene, 2, &from(1.0), &lighting);
     let (glint, beside) = (lit.at([0.0, 1.0, 1.6])[1], lit.at([0.0, 1.0, 0.8])[1]);
     assert!(glint > 2.0 * beside, "the lamp {glint}, beside it {beside}");
+}
+
+/// A ceiling of two slopes is one room: a metal panel under the ridge mirrors it without a seam there.
+#[test]
+fn a_metal_under_a_ridge_mirrors_one_room() {
+    let Some(mut off) = renderer() else { return };
+    let half = |x0: f64, x1: f64, rise: f64| {
+        let edges = vec![[x0, -3.0, x1, -3.0], [x1, -3.0, x1, 3.0], [x1, 3.0, x0, 3.0], [x0, 3.0, x0, -3.0]];
+        cadcraft_arch3d::spaces::Space { room: ArchId(5), edges, ceiling: [rise, 0.0, 4.0], ..Default::default() }
+    };
+    let mut scene = Scene3d {
+        meshes: vec![
+            block("mat", 1, [-2.0, 1.0, 0.0], [2.0, 1.1, 2.0]),
+            sheet("ceiling", 5, [[-3.0, -3.0, 2.45], [0.0, -3.0, 3.95], [0.0, 3.0, 3.95], [-3.0, 3.0, 2.45]]),
+        ],
+        bounds: Bounds3::new([-3.0, -3.0, 0.0], [3.0, 3.0, 4.0]),
+        spaces: vec![half(-3.0, 0.0, 0.5), half(0.0, 3.0, -0.5)],
+        ..Default::default()
+    };
+    scene.materials.insert("mat".into(), metal(0.2));
+    let mut lighting = under(coloured_sky(0.0));
+    lighting.look.exposure = cadcraft_doc::arch::ExposureSetting::Manual { ev100: 9.0 };
+    let shot = Shot::of(&mut off, &scene, 1, &eye([1.0, -1.5, 1.4], [0.0, 1.0, 1.0], 50.0), &lighting);
+    for z in [0.4, 0.8, 1.2, 1.6] {
+        let row: Vec<f32> = (0..20).map(|k| shot.at([-0.2 + 0.02 * k as f32, 1.0, z])[1]).collect();
+        for pair in row.windows(2) {
+            assert!((pair[0] - pair[1]).abs() < 0.04 * pair[0].max(pair[1]), "a seam at height {z}: {row:?}");
+        }
+    }
+}
+
+/// A lamp without a shadow map may stand behind a wall: it does not glint.
+#[test]
+fn a_lamp_without_a_shadow_does_not_glint() {
+    use cadcraft_arch3d::light::{LightKind, SceneLight};
+    let Some(mut off) = renderer() else { return };
+    let mut scene = Scene3d {
+        meshes: vec![block("mat", 90, [-1.0, 1.0, 0.0], [1.0, 1.1, 2.0]), block("wall", 91, [-3.0, -1.6, 0.0], [3.0, -1.5, 3.0])],
+        bounds: Bounds3::new([-3.0; 3], [3.0; 3]),
+        ..Default::default()
+    };
+    scene.materials.insert("mat".into(), metal(0.2));
+    scene.lights.push(SceneLight {
+        kind: LightKind::Point,
+        position: Vec3::new(0.0, -2.0, 1.9),
+        intensity: 200.0,
+        color: [1.0; 3],
+        ..Default::default()
+    });
+    let mut lighting = under(coloured_sky(0.0));
+    lighting.look.exposure = cadcraft_doc::arch::ExposureSetting::Manual { ev100: 9.0 };
+    let camera = eye([0.0, -1.0, 1.0], [0.0, 1.0, 1.2], 40.0);
+    for budget in [0, 8] {
+        let lit = Shot::of(&mut off, &scene, 1, &camera, &Lighting { budget, ..lighting.clone() });
+        scene.lights[0].intensity = 0.0;
+        let without = Shot::of(&mut off, &scene, 1, &camera, &Lighting { budget, ..lighting.clone() });
+        scene.lights[0].intensity = 200.0;
+        for z in [0.9, 1.1, 1.2, 1.3, 1.35, 1.4, 1.5] {
+            let (a, b) = (lit.at([0.0, 1.0, z])[1], without.at([0.0, 1.0, z])[1]);
+            assert!(a < b + 0.05, "{budget} lamps with shadows: {a} at {z}, {b} without the lamp");
+        }
+    }
 }
