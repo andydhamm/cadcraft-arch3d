@@ -985,7 +985,7 @@ impl Sections {
                 let paints = paints_under(model, &Surface::RoomFloor(room.id).object_key());
                 let level_steps = steps.entry(room.level).or_insert_with(|| floor::floor_steps(model, room.level));
                 let open = frame::room_open(model, room);
-                let frame = house.floor(room.id).filter(|_| open).cloned();
+                let frame = if open { house.floor_under(model, room, |r| frame::room_open(model, r)) } else { None };
                 let steps = level_steps.iter().filter(|s| s.high == room.id).copied().collect();
                 (
                     room.id,

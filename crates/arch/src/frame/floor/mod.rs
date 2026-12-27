@@ -613,7 +613,8 @@ impl Laying<'_> {
 
     /// Every board in the room its middle lies in, or the nearest one.
     fn done(mut self) -> FloorMade {
-        let mut by_room: BTreeMap<ArchId, Laid> = BTreeMap::new();
+        // A room under whose floor no joist has its middle has a frame all the same.
+        let mut by_room: BTreeMap<ArchId, Laid> = self.made.by_room.keys().map(|id| (*id, Laid::new(Framed::Floor, *id))).collect();
         let mut loose = Laid::new(Framed::Level, ArchId(self.i.level));
         for (role, board, size) in std::mem::take(&mut self.boards) {
             let mid = crate::poly::centre(&board.ring);

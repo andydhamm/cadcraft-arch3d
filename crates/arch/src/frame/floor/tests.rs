@@ -508,6 +508,21 @@ fn a_level_without_rooms_has_a_floor_too() {
     assert!(frame.floor(ArchId(0)).is_none());
 }
 
+/// Joists that have their middle under one room and run on under the next one show when either is open.
+#[test]
+fn an_open_room_shows_the_joists_that_run_on_under_it() {
+    let mut m = cottage();
+    m.rooms.clear();
+    let (front, back) = (room(&mut m, 0, &rect(0.1, 0.1, 7.9, 3.95)), room(&mut m, 0, &rect(0.1, 4.05, 7.9, 5.9)));
+    let frame = HouseFrame::make(&m, None);
+    let joists = |list: &[Member]| of(list, Joist).len();
+    let of_room = |id| m.rooms.iter().find(|r| r.id == id).expect("a room");
+    assert_eq!((joists(frame.floor(front).expect("framed")), joists(frame.floor(back).expect("framed"))), (19, 0));
+    let shown = |id, open: &dyn Fn(ArchId) -> bool| joists(&frame.floor_under(&m, of_room(id), |r| open(r.id)).expect("framed"));
+    assert_eq!((shown(front, &|_| true), shown(back, &|_| true)), (19, 0));
+    assert_eq!((shown(front, &|id| id == front), shown(back, &|id| id == back)), (19, 19));
+}
+
 #[test]
 fn only_a_floor_that_changed_is_laid_out_again() {
     let same = |a: &HouseFrame, b: &HouseFrame, id: ArchId| a.floor(id).zip(b.floor(id)).is_some_and(|(a, b)| std::ptr::eq(a.as_ptr(), b.as_ptr()));

@@ -86,14 +86,14 @@ pub fn wall_shows(model: &ArchModel, w: &Wall) -> bool {
 /// Whether the floors over and under `room` are shown without their finish: its ceiling is gone then, and its floor
 /// where that has a frame.
 pub fn room_open(model: &ArchModel, room: &Room) -> bool {
-    let open = settings(model).is_some_and(|f| f.floors && f.shows(room.level, crate::poly::centre(&room.polygon)));
-    open && floor::has_joists(room)
+    let shown = |f: &FrameSettings| f.floors && f.shows(room.level, crate::poly::centre(&room.polygon));
+    room.room_type != cadcraft_doc::arch::RoomType::Deck && settings(model).is_some_and(shown)
 }
 
 /// Whether the floor of `room` shows its framing in place of its finish. A deck has a frame of its own, and a floor on
 /// the ground none.
 pub fn floor_shows(model: &ArchModel, room: &Room) -> bool {
-    room_open(model, room) && floor::is_framed(model, room.level)
+    room_open(model, room) && floor::has_joists(room) && floor::is_framed(model, room.level)
 }
 
 /// Whether the floor of `level` can have joists: a landing hangs between its walls, a slab and the floor of a basement
@@ -261,6 +261,27 @@ impl HouseFrame {
     /// The members under the floor of the room `id`.
     pub fn floor(&self, id: ArchId) -> Option<&Members> {
         self.floors.values().find_map(|f| f.made.rooms.get(&id))
+    }
+
+    /// What shows in place of the floor of `room` when only some rooms are open: its own members, and those of rooms
+    /// that are not `open` as far as they lie under it. `None` when its floor has no frame.
+    pub fn floor_under(&self, model: &ArchModel, room: &Room, open: impl Fn(&Room) -> bool) -> Option<Members> {
+        let own = self.joists_under(room.id).and(self.floor(room.id))?;
+        let on_level = |r: &&Room| r.level == room.level && r.id != room.id;
+        let closed: Vec<&Members> = model.rooms.iter().filter(on_level).filter(|r| !open(r)).filter_map(|r| self.floor(r.id)).collect();
+        if closed.is_empty() {
+            return Some(own.clone());
+        }
+        // One that lies under several open rooms goes with the first of them.
+        let others: Vec<&Room> = model.rooms.iter().filter(on_level).filter(|r| r.id < room.id && open(r)).collect();
+        let under = |m: &&Member| {
+            let along: Vec<Vec2> =
+                (0..=8).map(|k| m.board.ring[0].mid(m.board.ring[3]).lerp(m.board.ring[1].mid(m.board.ring[2]), f64::from(k) / 8.0)).collect();
+            let lies = |r: &Room| along.iter().any(|p| cadcraft_geom::point_in_polygon(&r.polygon, *p));
+            lies(room) && !others.iter().any(|r| lies(r))
+        };
+        let more = closed.into_iter().flat_map(|m| m.iter()).filter(|m| m.board.ring.len() == 4).filter(under);
+        Some(own.iter().chain(more).cloned().collect())
     }
 
     /// The members of the floor of `level`, one without rooms.
