@@ -171,6 +171,8 @@ struct Unknown {
     within: String,
     name: String,
     takes: Vec<&'static str>,
+    /// What the value should be instead of an object, where no object belongs.
+    is: Option<&'static str>,
 }
 
 /// So many unknown names are said; more of them help nobody.
@@ -188,7 +190,7 @@ fn unknown_in(given: &Map<String, Value>, groups: &'static [&'static [Param]], w
         match groups.iter().flat_map(|g| g.iter()).find(|p| p.name == name) {
             None => {
                 let takes = groups.iter().flat_map(|g| g.iter()).map(|p| p.name).collect();
-                out.push(Unknown { path, within: within.to_string(), name: name.clone(), takes });
+                out.push(Unknown { path, within: within.to_string(), name: name.clone(), takes, is: None });
             }
             Some(p) => match (p.keys, value) {
                 (Keys::ByLabel(keys), Value::Object(labels)) => {
@@ -198,7 +200,14 @@ fn unknown_in(given: &Map<String, Value>, groups: &'static [&'static [Param]], w
                     }
                 }
                 (Keys::One(keys) | Keys::Each(keys) | Keys::ByLabel(keys), v) => unknown_below(v, keys, &path, out),
-                (Keys::None, v) => unknown_below(v, POINT, &path, out),
+                (Keys::None, v) => {
+                    let first = out.len();
+                    unknown_below(v, POINT, &path, out);
+                    // A point may be an object; a number or a name may not.
+                    for u in out.iter_mut().skip(first).filter(|_| !p.is.contains('[')) {
+                        (u.is, u.takes) = (Some(p.is), Vec::new());
+                    }
+                }
             },
         }
     }
@@ -236,7 +245,10 @@ pub(crate) fn unknown(id: &str, params: &Value) -> Vec<String> {
         said.push(format!("`{}` is not a parameter{near}", u.path));
         let whose = if u.within.is_empty() { id.to_string() } else { format!("`{}`", u.within) };
         let list = if u.takes.is_empty() { "no parameters".to_string() } else { u.takes.join(", ") };
-        let line = format!("{whose} takes {list}.");
+        let line = match u.is {
+            Some(is) if !is.is_empty() => format!("{whose} is {is}."),
+            _ => format!("{whose} takes {list}."),
+        };
         if !takes.contains(&line) {
             takes.push(line);
         }
@@ -251,4 +263,67 @@ pub(crate) fn unknown(id: &str, params: &Value) -> Vec<String> {
 pub(crate) fn check(id: &str, params: &Value) -> crate::Result<()> {
     let said = unknown(id, params);
     if said.is_empty() { Ok(()) } else { Err(bad(id, said.join(" "))) }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use serde_json::json;
+
+    use super::*;
+    use crate::Session;
+
+    fn house() -> Session {
+        let mut s = Session::new();
+        s.execute("wall", &json!({"points": [[0, 0], [10, 0], [10, 8], [0, 8]], "closed": true, "thickness": 0.2, "exterior": true})).unwrap();
+        s
+    }
+
+    fn refusal(s: &mut Session, id: &str, p: &Value) -> String {
+        let before = s.doc().unwrap().arch.clone();
+        let e = s.execute(id, p).unwrap_err().to_string();
+        assert_eq!(s.doc().unwrap().arch, before, "{id} {p}: a refused command changes nothing");
+        e
+    }
+
+    #[test]
+    fn every_unknown_name_is_said_with_its_place_the_nearest_and_what_is_taken() {
+        let mut s = house();
+        let e = refusal(&mut s, "roofauto", &json!({"overhung": 0.5, "zebra": 1, "walls": [{"wall": "w0"}, {"wall": "w1", "overhung": 0.3}]}));
+        assert!(e.contains("`overhung` is not a parameter; did you mean `overhang`?"), "{e}");
+        assert!(e.contains("`zebra` is not a parameter."), "{e}");
+        assert!(e.contains("`walls[1].overhung` is not a parameter; did you mean `overhang`?"), "{e}");
+        assert!(e.contains("roofauto takes level, walls,") && e.contains("`walls[1]` takes wall,"), "{e}");
+    }
+
+    #[test]
+    fn a_name_inside_a_plain_value_says_what_the_value_is() {
+        let e = refusal(&mut house(), "roomdetect", &json!({"level": {"index": 0}}));
+        assert!(e.contains("`level.index` is not a parameter. `level` is name|index."), "{e}");
+        // A point may be written as an object.
+        assert!(unknown("post", &json!({"at": {"x": 1, "y": 2}})).is_empty());
+    }
+
+    #[test]
+    fn the_name_is_looked_at_before_the_material_it_holds() {
+        let e = refusal(&mut house(), "beam", &json!({"from": [0, 1], "to": [4, 1], "capMaterial": "x"}));
+        assert!(e.contains("`capMaterial` is not a parameter") && !e.contains("library"), "{e}");
+    }
+
+    #[test]
+    fn a_note_and_a_null_pass_and_so_does_what_a_drawing_keeps() {
+        let mut s = house();
+        s.doc_mut().unwrap().arch.defaults.insert("door".into(), json!({"width": 0.8, "from_an_older_day": 1}));
+        s.execute("door", &json!({"_why": "front door", "wall": "w0", "offset": 3, "swing": null})).unwrap();
+        assert_eq!(s.doc().unwrap().arch.openings[0].width, 0.8);
+    }
+
+    #[test]
+    fn a_command_run_inside_another_is_looked_at_too() {
+        let mut s = house();
+        let e = crate::cmd::run_within(&mut s, "door", &json!({"wall": "w0", "offset": 3, "zebra": 1})).unwrap_err().to_string();
+        assert!(e.contains("`zebra` is not a parameter"), "{e}");
+        assert!(s.doc().unwrap().arch.openings.is_empty());
+    }
 }
