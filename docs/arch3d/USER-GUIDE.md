@@ -1305,13 +1305,14 @@ render {"camera":"kitchen","final":"path","exposure":{"ev100":8},"windowStops":3
 shade. A rule: take the exposure the view would need outside (about EV 15 in the sun, 12 to 13 under clouds or in the
 shade), subtract the room's, and leave the view two to three stops brighter than that, as the eye expects it.
 
-The light that comes in, the room, its reflections and an automatic exposure stay as they are. It works for a camera
-inside a room with a ceiling, and reaches everything seen straight through a window, a glazed or open door, a cased
-opening, a glass wall, a dormer or a skylight that leads outdoors: sky, garden and the house's own outer walls alike. A
-room or a closet behind an inner glass door keeps its brightness, and so does the view past an open side of a room where
-no wall stands. A picture or colour backdrop has its own brightness and is not darkened. Only the path tracer does it;
-the live view and the raster pictures do not. Where it changes nothing, from outside or in a building without a way to look
-out, the reply's `textureNote` says so.
+The light that comes in, the room and an automatic exposure stay as they are. It works for a camera inside a room with a
+ceiling or in a bay window, and reaches everything seen through a window, a glazed or open door, a cased opening, a
+glass wall, a dormer or a skylight that leads outdoors: sky, garden and the house's own outer walls alike, and their
+image in a pane or a mirror. The shine of a window on a floor or a table top is light in the room and stays. A room or a
+closet behind an inner glass door keeps its brightness, and so does the view past an open side of a room where no wall
+stands. A picture or colour backdrop has its own brightness and is not darkened. Only the path tracer does it; the live
+view and the raster pictures do not. Where it changes nothing, from outside or in a building without a way to look out,
+the reply's `textureNote` says so.
 
 ### Render-only keys
 
