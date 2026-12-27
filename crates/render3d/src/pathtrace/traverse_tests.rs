@@ -134,6 +134,43 @@ mod traverse_tests {
         }
     }
 
+    /// The sun does not come in through a recessed lamp, though its rays pass the lamp's own parts, near the origin
+    /// and in a house far from it.
+    #[test]
+    fn no_light_comes_through_a_recessed_lamp() {
+        use cadcraft_doc::arch::{ArchModel, Room};
+        use cadcraft_geom::Vec2;
+        let Some(gpu) = crate::gputest::shared_compute() else {
+            eprintln!("SKIP: no compute device");
+            return;
+        };
+        for at in [2.0, 150.0] {
+            let mut m = ArchModel::default();
+            let corner = |x: f64, y: f64| Vec2::new(at + x, at + y);
+            m.rooms.push(Room { polygon: vec![corner(-2.0, -2.0), corner(2.0, -2.0), corner(2.0, 2.0), corner(-2.0, 2.0)], ..Default::default() });
+            let pot = cadcraft_arch::light::find_type("Recessed pot light").expect("the type");
+            m.lights.push(cadcraft_arch::light::fixture_from_type(ArchId(0), &pot, corner(0.0, 0.0)));
+            let gpu_scene = build_gpu_scene(&Scene3d::build(&m), false, None);
+            let buffers = upload_scene(&gpu, &gpu_scene);
+            let mut probes = Vec::new();
+            for k in -9..=9i8 {
+                for lean in [0.0f32, 0.5] {
+                    // Through the lens, the trim and the edge of the opening, at the ceiling's height.
+                    let through = [at as f32 + f32::from(k) * 0.01, at as f32 + 0.003, 2.395];
+                    let len = (1.0 + lean * lean).sqrt();
+                    let dir = [lean / len, 0.0, 1.0 / len];
+                    let back = 2.0 * len;
+                    probes.push(GpuProbe { point: [0, 1, 2].map(|i| through[i] - dir[i] * back), normal: dir, _a: 1e6, ..Default::default() });
+                }
+            }
+            let frame = GpuFrame { probe_count: probes.len() as u32, ..Default::default() };
+            let out = run_entry(&gpu, &buffers, "visibility_test_main", &frame, &probes).unwrap();
+            for (p, seen) in probes.iter().zip(&out) {
+                assert!(seen[..3].iter().all(|v| *v == 0.0), "{at}: {:?} toward {:?} sees the sky: {seen:?}", p.point, p.normal);
+            }
+        }
+    }
+
     /// 2026-11-03: `trace` took the first triangle of a leaf whatever its distance, so a wall past the light
     /// (beyond `t_max`) shadowed it whenever that wall shared a leaf whose box starts before the light.
     /// `trace_cpu` only keeps hits nearer than `t_max`; the GPU must agree.

@@ -44,7 +44,7 @@ struct StripPlan {
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("lightfixture", "Light Fixture", run_lightfixture).menu(&["Architecture", "Electrical and Lighting", "Light Fixture"]).params(
-            "{type?, at?: [x,y], room?: \"r0\", rows?, cols?, LED strip (exactly one form): path?: [[x,y],...] + closed? + facing?: \"down\"|\"out\", under?: [\"cb0\",...] (joined wall cabinets), room? + inset? (a closed ring facing out); lumensPerMetre?, level?, height?, rotation?, tilt?, lumens?, kelvin?, cone?, falloff?, kind?: \"point\"|\"spot\"|\"area\", width?, length?, ies?: \"file.ies\"|null, on?}",
+            "{type?, at?: [x,y], room?: \"r0\", rows?, cols?, LED strip (exactly one form): path?: [[x,y],...] + closed? + facing?: \"down\"|\"out\", under?: [\"cb0\",...] (joined wall cabinets), room? | tray?: \"tr0\" + inset? (a closed ring facing out); lumensPerMetre?, level?, height?, rotation?, tilt?, lumens?, kelvin?, cone?, falloff?, kind?: \"point\"|\"spot\"|\"area\", width?, length?, ies?: \"file.ies\"|null, on?}",
         )
         .interactive(|_| Ok(Box::new(LightFixtureM::default()))),
         CommandSpec::new("lightfixture.edit", "Edit Light Fixture", run_lightfixture_edit)

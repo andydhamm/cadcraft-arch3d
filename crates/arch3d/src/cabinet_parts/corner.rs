@@ -7,7 +7,7 @@ use cadcraft_doc::arch::{Cabinet, FrontStyle};
 use cadcraft_geom::Vec2;
 
 use crate::Mesh;
-use crate::casework::{Frame, cabinet_floor, push_front};
+use crate::casework::{Frame, cabinet_floor, let_in, push_body, push_front};
 
 /// Thickness of a front (m); the carcass's front edges are inset by it.
 const FRONT_THICK: f64 = 0.019;
@@ -41,23 +41,25 @@ pub fn blind_view(c: &Cabinet, info: &CornerInfo) -> Option<Cabinet> {
     Some(r)
 }
 
-/// The footprint with its front edges moved in by `inset`, in world coordinates.
-fn inset_world(c: &Cabinet, info: &CornerInfo, inset: f64) -> Vec<Vec2> {
+/// The footprint with its front edges moved in by `inset`, in the cabinet's frame.
+fn inset_ring(c: &Cabinet, info: &CornerInfo, inset: f64) -> Vec<Vec2> {
     let ring = corner_local_footprint(c, info);
     let dist: Vec<f64> = front_edges(c, info, &ring).iter().map(|&f| if f { -inset } else { 0.0 }).collect();
-    offset_ring(&ring, &dist).into_iter().map(|q| c.position + rot(q, c.rotation)).collect()
+    offset_ring(&ring, &dist)
 }
 
 /// The carcass of a corner cabinet, or `None` when `c` builds the ordinary one: an L or diagonal
-/// footprint prism with its front edges inset by the fronts' thickness, plus the toe plinth.
+/// footprint prism with its front edges inset by the fronts' thickness and the room of a sink let into
+/// it, plus the toe plinth.
 pub fn carcass(model: &ArchModel, c: &Cabinet, info: Option<&CornerInfo>) -> Option<Mesh> {
     let info = info.filter(|i| i.style != CornerStyle::Blind)?;
     let level_z = cabinet_floor(model, c) + c.elevation;
     let toe = if c.toe_kick { TOE } else { 0.0 };
     let mut mesh = Mesh::new("cabinet-box", c.id);
-    mesh.push_prism(&inset_world(c, info, FRONT_THICK), level_z + toe, level_z + c.height);
+    let room = let_in(model, c, [-c.width / 2.0, 0.0, c.width / 2.0, c.depth - FRONT_THICK]);
+    push_body(&mut mesh, c, &inset_ring(c, info, FRONT_THICK), room, (level_z + toe, level_z + c.height));
     if c.toe_kick {
-        mesh.push_prism(&inset_world(c, info, PLINTH_INSET), level_z, level_z + TOE);
+        push_body(&mut mesh, c, &inset_ring(c, info, PLINTH_INSET), None, (level_z, level_z + TOE));
     }
     (!mesh.indices.is_empty()).then_some(mesh)
 }

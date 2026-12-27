@@ -480,8 +480,8 @@ impl ArchModel {
         }
     }
 
-    /// Give the copies in `now` their originals' paint.
-    fn copy_paint(&mut self, now: &HashMap<ObjectId, ArchId>) {
+    /// Give the copies in `now` (by what each is a copy of) their originals' paint.
+    pub fn copy_paint(&mut self, now: &HashMap<ObjectId, ArchId>) {
         let new = |kind: &'static str, id: ArchId| now.get(&(kind, id)).copied();
         let copies: Vec<(String, super::Paint)> = self
             .paints
@@ -501,6 +501,7 @@ impl ArchModel {
                     Surface::RoomMolding { room, kind } => Surface::RoomMolding { room: new("room", room)?, kind },
                     Surface::MoldingLine(l) => Surface::MoldingLine(new("moldingline", l)?),
                     Surface::Casing(o) => Surface::Casing(new("opening", o)?),
+                    Surface::Opening { opening, part } => Surface::Opening { opening: new("opening", opening)?, part },
                     // The site is one and is never copied.
                     Surface::Furnishing { .. } | Surface::Terrain | Surface::Path(_) => return None,
                 };

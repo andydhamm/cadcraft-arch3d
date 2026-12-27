@@ -130,6 +130,7 @@ mod join_on_source;
 mod json_param_validation;
 mod justify_scale_text;
 mod kept_dimension_snaps;
+mod known_params;
 mod launch_defaults;
 mod layer_cmdline;
 mod layer_invert_others;

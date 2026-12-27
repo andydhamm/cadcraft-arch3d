@@ -5,7 +5,11 @@
 
 use crate::outer_side::OuterSides;
 use cadcraft_doc::ArchModel;
-use cadcraft_doc::arch::{ArchId, CabinetPart, DormerKind, Finish, GableTrim, ModifierKind, MoldingKind, Roof, RoofPart, RoofPlane, Side, Surface};
+use cadcraft_doc::arch::opening_type::DoorOperation;
+use cadcraft_doc::arch::{
+    ArchId, CabinetPart, DormerKind, Finish, GableTrim, MaterialRef, ModifierKind, MoldingKind, Opening, OpeningKind, OpeningPart, Roof, RoofPart,
+    RoofPlane, Side, Surface,
+};
 use cadcraft_geom::{Vec2, point_in_polygon};
 
 /// How far outside a wall face the room probe point is moved.
@@ -155,6 +159,24 @@ fn rises_at_an_end(r: &Roof, plane: &RoofPlane) -> bool {
         })
 }
 
+/// The material the frame of `opening` was given (`opening.frame`), before any paint.
+pub fn frame_material(model: &ArchModel, opening: ArchId) -> Option<MaterialRef> {
+    model.openings.iter().find(|o| o.id == opening)?.frame_material.as_deref().and_then(MaterialRef::parse)
+}
+
+/// The parts of `o` that take a paint beside its casing: the leaf of a door that has one of more
+/// than glass, and the frame.
+pub fn opening_parts(o: &Opening) -> Vec<OpeningPart> {
+    let leaf = match o.kind {
+        OpeningKind::Door | OpeningKind::GarageDoor => {
+            o.door_type().is_some_and(|t| !matches!(t.operation, DoorOperation::None | DoorOperation::Shower))
+        }
+        _ => false,
+    };
+    let frame = o.kind != OpeningKind::Niche && o.frame_width > 0.0;
+    [(OpeningPart::Leaf, leaf), (OpeningPart::Frame, frame)].into_iter().filter(|(_, has)| *has).map(|(part, _)| part).collect()
+}
+
 /// The material a surface has before any paint.
 fn unpainted(model: &ArchModel, outer: &OuterSides<'_>, s: &Surface) -> String {
     let finish = |f: Finish| format!("finish:{}", f.name());
@@ -192,6 +214,8 @@ fn unpainted(model: &ArchModel, outer: &OuterSides<'_>, s: &Surface) -> String {
         Surface::Electrical(_) => default("electrical"),
         Surface::RoomMolding { .. } | Surface::MoldingLine(_) => default("molding"),
         Surface::Casing(_) => default("casing"),
+        Surface::Opening { part: OpeningPart::Leaf, .. } => default("leaf"),
+        Surface::Opening { opening, .. } => frame_material(model, *opening).map_or_else(|| default("frame"), |m| m.key()),
         Surface::Terrain => default("terrain"),
         Surface::Path(id) => default(&format!("path-{}", path_material(model, *id).unwrap_or("concrete"))),
     }
@@ -293,6 +317,10 @@ pub fn surfaces(model: &ArchModel) -> Vec<SurfaceInfo> {
     for o in model.openings.iter().filter(|o| o.casing_width > 0.0) {
         let level = model.wall(o.host).map_or(0, |w| w.base_level);
         out.push(info(on, Surface::Casing(o.id), None, level));
+    }
+    for o in &model.openings {
+        let level = model.wall(o.host).map_or(0, |w| w.base_level);
+        out.extend(opening_parts(o).into_iter().map(|part| info(on, Surface::Opening { opening: o.id, part }, None, level)));
     }
     if let Some(t) = &model.terrain {
         out.push(info(on, Surface::Terrain, None, 0));

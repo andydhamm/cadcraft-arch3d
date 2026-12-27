@@ -87,6 +87,7 @@ fn painted_kind(key: &str) -> &'static str {
             RoofPart::Soffit => "soffit",
             RoofPart::Gutter | RoofPart::Timber => "rooftrim",
         },
+        Some(Surface::Casing(_) | Surface::Opening { .. }) => "opening",
         _ if key.starts_with("furnishing/") => "furnishing",
         _ => "other",
     }
@@ -228,6 +229,9 @@ mod tests {
         assert_eq!(kind_of("paint:backsplash/bs2"), "backsplash");
         assert_eq!(kind_of("paint:furnishing/f0/0"), "furnishing");
         assert_eq!(kind_of("paint:wall/w0/left"), "other");
+        for part in ["leaf", "frame", "casing"] {
+            assert_eq!(kind_of(&format!("paint:opening/o0/{part}")), "opening", "{part}");
+        }
     }
 
     #[test]

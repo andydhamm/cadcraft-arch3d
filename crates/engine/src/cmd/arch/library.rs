@@ -126,7 +126,7 @@ fn surface_exists(m: &ArchModel, s: &Surface) -> bool {
         Surface::WallSide { wall, .. } => m.wall(*wall).is_some(),
         Surface::RoomFloor(r) | Surface::RoomCeiling(r) | Surface::RoomMolding { room: r, .. } => m.room(*r).is_some(),
         Surface::MoldingLine(l) => m.molding_line(*l).is_some(),
-        Surface::Casing(o) => m.openings.iter().any(|x| x.id == *o),
+        Surface::Casing(o) | Surface::Opening { opening: o, .. } => m.openings.iter().any(|x| x.id == *o),
         Surface::Roof(r) | Surface::RoofPart { roof: r, .. } => m.roof(*r).is_some(),
         Surface::Cabinet { cabinet, .. } => m.cabinets.iter().any(|c| c.id == *cabinet),
         Surface::Fixture(f) => m.fixtures.iter().any(|x| x.id == *f),
@@ -1252,6 +1252,180 @@ mod tests {
             json!({"licence": "CC0-1.0"}),
         ] {
             assert!(s.execute("library.local", &bad).is_err(), "{bad}");
+        }
+    }
+
+    /// A rug or a picture without a thickness lies on the floor and hangs on the wall.
+    #[test]
+    fn a_flat_model_is_placed_and_a_line_is_refused_by_name() {
+        let dir = TempDir::new("library-flat");
+        let root = dir.join("models");
+        std::fs::create_dir_all(&root).unwrap();
+        for (name, size) in [("rug", [2.0, 1.4, 0.0]), ("line", [2.0, 0.0, 0.0])] {
+            std::fs::write(root.join(format!("{name}.glb")), crate::library::testing::glb(size)).unwrap();
+        }
+        let mut s = session(&dir.join("user-dir"));
+        run(&mut s, "library.local", json!({"path": root.to_string_lossy(), "licence": "CC0-1.0"}));
+        let r = run(&mut s, "library.place", json!({"item": "local:rug", "at": [1, 1]}));
+        let [w, d, h] = [0, 1, 2].map(|i| r["size"][i].as_f64().unwrap());
+        assert!((w - 2.0).abs() < 1e-6 && (d - 1.4).abs() < 1e-6 && h > 0.0 && h < 0.01, "{r}");
+        let scene = cadcraft_arch3d::Scene3d::build(&s.doc().unwrap().arch);
+        let rug = scene.meshes.iter().find(|m| m.material.starts_with("sym:")).unwrap().bounds();
+        assert!(rug.min[2] > 0.0 && f64::from(rug.max[2]) <= h + 1e-6, "above the floor: {rug:?}");
+        let e = s.execute("library.place", &json!({"item": "local:line", "at": [1, 1]})).unwrap_err().to_string();
+        assert!(e.contains("local:line") && e.contains("no depth and no height"), "{e}");
+    }
+
+    /// A folder's models are read once: not again for a new material, a second look at the folder or
+    /// the next start of the program, but at once after a file has changed.
+    #[test]
+    fn a_local_folder_is_read_once_until_a_file_changes() {
+        use crate::library::testing::{glb, reads};
+        let dir = TempDir::new("library-local-once");
+        let (user, root) = (dir.join("user-dir"), dir.join("models"));
+        std::fs::create_dir_all(&root).unwrap();
+        let (a, b, bad) = (glb([0.501, 0.4, 0.9]), glb([0.502, 0.4, 0.9]), b"no model of ours".to_vec());
+        for (name, bytes) in [("a.glb", &a), ("b.glb", &b), ("bad.glb", &bad)] {
+            std::fs::write(root.join(name), bytes).unwrap();
+        }
+        let settle = || std::thread::sleep(std::time::Duration::from_millis(40));
+        settle();
+        let mut s = session(&user);
+        let local = json!({"path": root.to_string_lossy(), "licence": "CC0-1.0"});
+        let r = run(&mut s, "library.local", local.clone());
+        assert_eq!((r["items"].as_u64(), r["skipped"].as_array().map(Vec::len)), (Some(2), Some(1)), "{r}");
+        for name in ["One", "Two"] {
+            run(&mut s, "material.new", json!({"name": name, "colour": "#112233"}));
+        }
+        assert_eq!(run(&mut s, "library.local", local.clone()), r, "a file that cannot be read is still named");
+        assert_eq!((reads(&a), reads(&b), reads(&bad)), (1, 1, 1));
+        // The model itself is read when it is placed, and stays read when the catalogs are read again.
+        run(&mut s, "library.place", json!({"item": "local:a", "at": [0, 0]}));
+        run(&mut s, "material.new", json!({"name": "Three", "colour": "#112233"}));
+        run(&mut s, "library.place", json!({"item": "local:a", "at": [2, 0]}));
+        assert_eq!((reads(&a), reads(&b)), (2, 1));
+        // Another start of the program.
+        let next = session(&user);
+        assert_eq!(next.library.item("local:b").and_then(|i| i.size), Some([0.502, 0.4, 0.9].map(|v: f32| f64::from(v / 2.0) * 2.0)));
+        assert_eq!((reads(&a), reads(&b), reads(&bad)), (2, 1, 1));
+        // A file of the same length with its old time put back is still another file.
+        let changed = glb([0.777, 0.4, 0.9]);
+        let time = std::fs::metadata(root.join("a.glb")).unwrap().modified().unwrap();
+        std::fs::write(root.join("a.glb"), &changed).unwrap();
+        #[cfg(unix)]
+        std::fs::File::options().write(true).open(root.join("a.glb")).unwrap().set_modified(time).unwrap();
+        #[cfg(not(unix))]
+        let _ = time;
+        run(&mut s, "library.place", json!({"item": "local:a", "at": [4, 0]}));
+        let placed = |s: &Session| s.doc().unwrap().arch.furnishings.last().unwrap().symbol.clone();
+        assert_eq!(placed(&s), cadcraft_doc::arch::fnv1a64_hex(&changed), "placed as it is now");
+        run(&mut s, "material.new", json!({"name": "Four", "colour": "#112233"}));
+        let width = s.library.item("local:a").and_then(|i| i.size).unwrap()[0];
+        assert!((width - 0.777).abs() < 1e-6, "{width}");
+        assert_eq!((reads(&a), reads(&b)), (2, 1));
+        // A removed file is gone, and an index of nonsense is no index.
+        std::fs::remove_file(root.join("b.glb")).unwrap();
+        std::fs::write(user.join("local-files.json"), b"{\"made_by\": 7").unwrap();
+        let last = session(&user);
+        assert!(last.library.item("local:b").is_none() && last.library.item("local:a").is_some());
+    }
+
+    /// A model saved again with other proportions is placed as large as it is now, by itself, as a copy and in place
+    /// of another; a size given in the call still counts.
+    #[test]
+    fn a_changed_model_is_placed_in_its_new_size() {
+        let dir = TempDir::new("library-local-resized");
+        let root = dir.join("models");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("a.glb"), glb([0.9, 0.625, 0.914])).unwrap();
+        std::fs::write(root.join("b.glb"), glb([0.4, 0.4, 0.4])).unwrap();
+        let mut s = session(&dir.join("user-dir"));
+        run(&mut s, "library.local", json!({"path": root.to_string_lossy(), "licence": "CC0-1.0"}));
+        let near = |v: &Value, want: [f64; 3]| (0..3).all(|k| (v[k].as_f64().unwrap() - want[k]).abs() < 1e-6);
+        let r = run(&mut s, "library.place", json!({"item": "local:a", "at": [0, 0]}));
+        assert!(near(&r["size"], [0.9, 0.625, 0.914]), "{r}");
+        run(&mut s, "library.place", json!({"item": "local:b", "at": [6, 0]}));
+        let changed = |to: [f64; 3]| {
+            std::fs::write(root.join("a.glb"), glb(to)).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(40));
+        };
+        changed([0.5, 0.6, 2.134]);
+        let r = run(&mut s, "library.place", json!({"item": "local:a", "at": [2, 0]}));
+        assert!(near(&r["size"], [0.5, 0.6, 2.134]), "{r}");
+        assert!(near(&json!(s.library.item("local:a").unwrap().size.unwrap()), [0.5, 0.6, 2.134]), "the library shows it too");
+        let r = run(&mut s, "library.place", json!({"item": "local:a", "at": [4, 0], "size": [1.0, 1.0, 1.0]}));
+        assert!(near(&r["size"], [1.0, 1.0, 1.0]), "{r}");
+        changed([0.7, 0.3, 1.5]);
+        run(&mut s, "paint.object", json!({"item": "local:a", "target": "furnishing/f1/0", "scope": "component"}));
+        let swapped = s.doc().unwrap().arch.furnishings[1].size;
+        assert!(near(&json!(swapped), [0.7, 0.3, 1.5]), "{swapped:?}");
+    }
+
+    /// What a folder was added with counts after a reload and the next start of the program too: above all that its
+    /// models may not be passed on.
+    #[test]
+    fn a_local_folder_keeps_its_options() {
+        let dir = TempDir::new("library-local-options");
+        let (user, root) = (dir.join("user-dir"), dir.join("models"));
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        for (name, size) in [("a.glb", [0.5, 0.4, 0.9]), ("sub/a-again.glb", [0.5, 0.4, 0.9]), ("sub/b.glb", [0.6, 0.4, 0.9])] {
+            std::fs::write(root.join(name), glb(size)).unwrap();
+        }
+        let mut s = session(&user);
+        let options = json!({
+            "path": root.to_string_lossy(), "licence": "CC0-1.0", "category": "Appliances and plumbing fixtures", "folder": "Mine",
+            "symbolType": "lamp", "placement": "ceiling", "dedupe": true, "noRedistribution": true,
+        });
+        run(&mut s, "library.local", options);
+        let local = |s: &Session| s.library.items().iter().filter(|i| i.catalog == "local").cloned().collect::<Vec<_>>();
+        let first = local(&s);
+        let seen = |i: &cadcraft_arch::library::ItemRecord| {
+            (i.folder.clone(), i.symbol_type.clone(), i.placement.clone().unwrap_or_default(), i.redistributable)
+        };
+        let want = ("Mine".to_string(), "lamp".to_string(), "ceiling".to_string(), false);
+        assert_eq!(first.iter().map(seen).collect::<Vec<_>>(), [want.clone(), want]);
+        // Making a material reads the catalogs again.
+        run(&mut s, "material.new", json!({"name": "One", "colour": "#112233"}));
+        assert_eq!(local(&s), first);
+        assert_eq!(local(&session(&user)), first);
+        // A state written before there were options, and one with a flag nobody can read.
+        let path = user.join("state.json");
+        let write = |more: &str| {
+            let root = std::fs::canonicalize(&root).unwrap();
+            let entry = format!("{{\"path\": {}, \"licence\": \"CC0-1.0\", \"category\": \"Furniture\"{more}}}", json!(root.to_string_lossy()));
+            std::fs::write(&path, format!("{{\"tags\": {{}}, \"filters\": [], \"local\": [{entry}]}}")).unwrap();
+        };
+        write("");
+        let old = local(&session(&user));
+        assert_eq!(old.len(), 3, "no option, no deduplication");
+        assert!(old.iter().all(|i| i.redistributable && i.placement.as_deref() == Some("floor") && i.symbol_type.is_empty()));
+        write(", \"placement\": \"orbit\", \"noRedistribution\": \"yes\"");
+        let odd = local(&session(&user));
+        assert!(odd.len() == 3 && odd.iter().all(|i| !i.redistributable && i.placement.as_deref() == Some("floor")), "{odd:?}");
+    }
+
+    /// A ceiling panel without a thickness hangs under the ceiling, where it can be seen from the room, and stays
+    /// there when the ceiling changes.
+    #[test]
+    fn a_flat_model_on_the_ceiling_is_seen() {
+        let dir = TempDir::new("library-flat-ceiling");
+        let root = dir.join("models");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("rose.glb"), glb([0.8, 0.8, 0.0])).unwrap();
+        let mut s = session(&dir.join("user-dir"));
+        run(&mut s, "wall", json!({"points": [[0, 0], [5, 0], [5, 4], [0, 4], [0, 0]], "height": 2.4}));
+        run(&mut s, "roomdetect", json!({}));
+        run(&mut s, "library.local", json!({"path": root.to_string_lossy(), "licence": "CC0-1.0", "placement": "ceiling"}));
+        run(&mut s, "library.place", json!({"item": "local:rose", "at": [2, 2]}));
+        let gap = |s: &Session| {
+            let scene = cadcraft_arch3d::Scene3d::build(&s.doc().unwrap().arch);
+            let of = |name: &str| scene.meshes.iter().find(|m| m.material.starts_with(name)).unwrap().bounds();
+            f64::from(of("ceiling").min[2]) - f64::from(of("sym:").max[2])
+        };
+        assert!((0.0005..0.01).contains(&gap(&s)), "{}", gap(&s));
+        for change in [json!({"id": "r0", "ceiling": 2.2}), json!({"id": "r0", "ceilingStack": "suspended"})] {
+            run(&mut s, "room", change.clone());
+            assert!((0.0005..0.01).contains(&gap(&s)), "{change}: {}", gap(&s));
         }
     }
 

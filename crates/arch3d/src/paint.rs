@@ -9,7 +9,7 @@
 
 use cadcraft_doc::ArchModel;
 use cadcraft_doc::arch::paint::{CabinetPart, MaterialRef, Paint, Side, Surface};
-use cadcraft_doc::arch::{Finish, ImageRgba, MaterialSpec, MoldingKind, RoofPart};
+use cadcraft_doc::arch::{Finish, ImageRgba, MaterialSpec, MoldingKind, OpeningPart, RoofPart};
 
 use crate::furnishing::{pull_material, symbol_material};
 use crate::texture::{mean_linear, texture};
@@ -28,8 +28,8 @@ fn srgb_to_linear(c: [u8; 3]) -> [f32; 3] {
 }
 
 /// The base colour (RGBA, as the GLB writer shows it) of an unpainted `part`: `wall`, `floor`,
-/// `ceiling`, `roof`, `cabinet`, `counter`, `pull`, `fixture`, `furnishing`, `fascia`, `rake`, `soffit`,
-/// `gutter` or `timber`.
+/// `ceiling`, `roof`, `cabinet`, `counter`, `pull`, `fixture`, `furnishing`, `leaf`, `frame`, `fascia`, `rake`,
+/// `soffit`, `gutter` or `timber`.
 pub fn default_colour(part: &str) -> [f32; 4] {
     let rgb = match part {
         "wall" | "floor" | "ceiling" => [0.85, 0.85, 0.85],
@@ -42,6 +42,8 @@ pub fn default_colour(part: &str) -> [f32; 4] {
         "fixture" => [240.0 / 255.0, 240.0 / 255.0, 240.0 / 255.0],
         "fascia" | "rake" | "gutter" | "timber" => [0.50, 0.42, 0.34],
         "soffit" => [0.80, 0.80, 0.76],
+        "leaf" => [0.50, 0.35, 0.22],
+        "frame" => [0.93, 0.93, 0.91],
         _ => [0.7, 0.7, 0.7],
     };
     [rgb[0], rgb[1], rgb[2], 1.0]
@@ -65,6 +67,7 @@ fn part_name(surface: &Surface) -> &'static str {
         Surface::Electrical(_) => "electrical",
         Surface::RoomMolding { .. } | Surface::MoldingLine(_) => "molding",
         Surface::Casing(_) => "casing",
+        Surface::Opening { part, .. } => part.name(),
         Surface::Terrain => "terrain",
         Surface::Path(_) => "path",
     }
@@ -205,6 +208,7 @@ fn unpainted_def(model: &ArchModel, scene: Option<&Scene3d>, surface: &Surface) 
         }
         Surface::Electrical(id) => model.electrical.iter().find(|d| d.id == *id).and_then(|d| from_scene(crate::electrical::plate_material(d.kind))),
         Surface::Terrain => Some(ground_def(crate::site::GRASS, 0.95)),
+        Surface::Opening { opening, part: OpeningPart::Frame } => cadcraft_arch::paint::frame_material(model, *opening).map(|m| ref_def(model, &m)),
         Surface::Path(id) => cadcraft_arch::paint::path_material(model, *id).map(|m| ground_def(crate::site::path_colour(m), 0.9)),
         _ => None,
     };
@@ -263,8 +267,10 @@ fn lay_of(model: &ArchModel, paint: &Paint, surface: &Surface) -> Option<Lay> {
     Some(match surface {
         Surface::Cabinet { part: CabinetPart::Front | CabinetPart::Counter | CabinetPart::Frame, .. }
         | Surface::Countertop(_)
-        | Surface::Casing(_) => boards(false),
-        Surface::RoofPart { part: RoofPart::Timber, .. } => boards(false),
+        | Surface::Casing(_)
+        | Surface::Opening { part: OpeningPart::Frame, .. }
+        | Surface::RoofPart { part: RoofPart::Timber, .. } => boards(false),
+        Surface::Opening { part: OpeningPart::Leaf, .. } => boards(true),
         // Round the corners of the roof.
         Surface::RoofPart { part: RoofPart::Fascia | RoofPart::Rake | RoofPart::Soffit, .. } => {
             grain.map_or(Lay::Faces, |picture_up| Lay::Run { picture_up })
@@ -390,6 +396,21 @@ pub fn roof_part(m: &str) -> Option<RoofPart> {
     }
 }
 
+/// The paintable part of a door, a window or a garage door the mesh material `m` names, besides its
+/// casing. A frame carries its own material after a colon.
+pub fn opening_part(m: &str) -> Option<OpeningPart> {
+    let rest = ["door-", "window-", "garage-"].iter().find_map(|p| m.strip_prefix(p))?;
+    let rest = rest.split(':').next().unwrap_or(rest);
+    let is = |part: &str| rest == part || rest.strip_prefix(part).is_some_and(|r| r.starts_with('-'));
+    if rest == "leaf" {
+        Some(OpeningPart::Leaf)
+    } else if !rest.ends_with("-dormer") && ["frame", "sash", "mullion", "grille"].into_iter().any(is) {
+        Some(OpeningPart::Frame)
+    } else {
+        None
+    }
+}
+
 /// The surface a non-wall mesh shows.
 fn surface_of(mesh: &Mesh) -> Option<Surface> {
     let id = mesh.object;
@@ -424,6 +445,8 @@ fn surface_of(mesh: &Mesh) -> Option<Surface> {
         Some(Surface::Path(id.0))
     } else if m.strip_prefix("door-").or_else(|| m.strip_prefix("window-")).is_some_and(|r| r == "casing" || r.starts_with("casing-")) {
         Some(Surface::Casing(id))
+    } else if let Some(part) = opening_part(m) {
+        Some(Surface::Opening { opening: id, part })
     } else if m == "backsplash" {
         Some(Surface::Backsplash(id))
     } else if m == "countertop" || m == "countertop-waterfall" {

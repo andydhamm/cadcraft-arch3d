@@ -246,6 +246,7 @@ fn unpainted_part(surface: &Surface) -> &'static str {
         Surface::Electrical(_) => "electrical",
         Surface::RoomMolding { .. } | Surface::MoldingLine(_) => "molding",
         Surface::Casing(_) => "casing",
+        Surface::Opening { part, .. } => part.name(),
         Surface::Terrain => "terrain",
         Surface::Path(_) => "path",
     }
@@ -359,7 +360,7 @@ pub fn arch_kind(mesh: &Mesh) -> cadcraft_doc::arch::ArchKind {
             Surface::Backsplash(_) => return ArchKind::Backsplash,
             Surface::RoomMolding { .. } => return ArchKind::Room,
             Surface::MoldingLine(_) => return ArchKind::MoldingLine,
-            Surface::Casing(_) => return ArchKind::Opening,
+            Surface::Casing(_) | Surface::Opening { .. } => return ArchKind::Opening,
             _ => {}
         }
     }

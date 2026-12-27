@@ -35,7 +35,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .params("{run: \"cb3\" (any cabinet of the automatic counter)}"),
         CommandSpec::new("countertop.edit", "Edit Countertop", run_edit)
             .menu(&["Architecture", "Kitchen and Bath", "Edit Countertop"])
-            .params("{id: \"ct0\", edge?: i, move?: m | sagitta?: s | radius?: R | profile?: \"square\"|\"eased\"|\"bevel\"|\"bullnose\" | waterfall?: bool | vertex?: i, to?: [x,y], top?: m, thickness?: m}"),
+            .params("{id: \"ct0\", edge?: i, move?: m | sagitta?: s | radius?: R, inward?: bool | profile?: \"square\"|\"eased\"|\"bevel\"|\"bullnose\" | waterfall?: bool | vertex?: i, to?: [x,y], top?: m, thickness?: m}"),
         CommandSpec::new("countertop.delete", "Delete Countertop", run_delete).menu(&["Architecture", "Kitchen and Bath", "Delete", "Delete Countertop"]).params("{id: \"ct0\"}"),
     ]
 }

@@ -25,11 +25,12 @@ use std::f64::consts::PI;
 /// Command specs for the arch inspection module.
 pub fn specs() -> Vec<CommandSpec> {
     let mut v = Vec::new();
-    v.push(
-        CommandSpec::new("arch.inspect", "Arch Inspect", run_inspect)
-            .noundo()
-            .params("{poché?: bool, views?: bool, furnishings?: bool, surfaces?: bool, cabinets?: bool, decks?: bool, dimensions?: bool}"),
-    );
+    v.push(CommandSpec::new("arch.inspect", "Arch Inspect", run_inspect).noundo().params(
+        "{rooms?, levels?, walls?, openings?, roofs?, dormers?, stairs?, railings?, decks?, posts?, beams?, framing?, foundations?, soffits?, \
+                 trays?, moldings?, moldingLines?, trim?, cabinets?, fixtures?, countertops?, backsplashes?, furnishings?, symbols?, materials?, \
+                 surfaces?, electrical?, lights?, lightSets?, site?, terrain?, plants?, look?, sunAngles?, cameras?, views?, planViews?, sheets?, \
+                 schedules?, labels?, autoDims?, dimensions?, poché?: true to list them (`poche` is the same), plan?: true | view name}",
+    ));
     v
 }
 
@@ -709,6 +710,7 @@ fn inspect_furnishings(model: &ArchModel, p: &Value, out: &mut JsonMap<String, V
                         | Surface::MoldingLine(_)
                         | Surface::Casing(_)
                         | Surface::RoofPart { .. }
+                        | Surface::Opening { .. }
                         | Surface::Terrain
                         | Surface::Path(_)
                 );

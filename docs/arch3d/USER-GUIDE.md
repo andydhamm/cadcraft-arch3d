@@ -53,7 +53,8 @@ self-contained: it builds the house it needs and writes its outputs (DXF, PNG, P
 The command-line form is always the same:
 
 - `cargo run -q -p cadcraft-cli -- run --metric --cmd '<id> <json>' ... [--save out.dxf]` runs commands in a new
-  metric drawing, one `--cmd` per command, in order, and prints each command's JSON reply on its own line;
+  metric drawing, one `--cmd` per command, in order, and prints each command's JSON reply on its own line. A parameter
+  the command does not know is ignored: the reply's `warnings` and a line on standard error name it and the closest one;
 - `cargo run -q -p cadcraft-cli -- render IN.dxf OUT.png [options]` renders the 3D model of a saved drawing;
 - `cargo run -q -p cadcraft-cli -- convert IN.dxf OUT.glb` exports the 3D model as glTF.
 
@@ -801,7 +802,10 @@ cargo run -q -p cadcraft-cli -- render materials.dxf materials.png --adapter fal
 
 `cabinet` and `fixture` commands place kitchen and bathroom elements. Cabinets are placed with their back against
 a wall (by offset or point/rotation) and include carcass, doors, and counters. Fixtures include sinks, toilets,
-bathtubs, ranges, refrigerators, and dishwashers.
+bathtubs, ranges, refrigerators, and dishwashers. Their `offset` is the distance from the start of the wall to the
+middle of the cabinet or fixture; in a run of cabinets (`widths`) it is the middle of the first one. A sink or a hob
+from the library that is let into the counter has its room in the cabinet under it as well, a corner cabinet too, and in
+the base cabinets beside it when it is wider than its own.
 
 - **Cabinets**: `base`, `wall`, `tall`. Base cabinets have a counter at 0.914 m.
 - **Fixtures**: `sink`, `lavatory`, `toilet`, `bathtub`, `shower`, `range`, `refrigerator`, `dishwasher`.
@@ -872,7 +876,7 @@ depends on its placement and what you clicked:
 
 - a floor item stands on the level's floor at the click;
 - a wall item puts its back on the nearest wall face within 0.3 m of the click;
-- a ceiling item hangs with its top at the room's ceiling;
+- a ceiling item hangs with its top at the room's ceiling, and one thinner than the drawn ceiling (20 mm) under it;
 - a sink or cooktop clicked over a base cabinet goes into it, with a counter cut-out and a false top drawer, and a
   faucet snaps to its sink's back centre;
 - an appliance such as a 0.6 m dishwasher clicked in the gap between two base cabinets takes the gap, and the counter
@@ -897,7 +901,10 @@ The scope says how far a click reaches: `component` (the clicked part), `object`
 the clicked one's room that has the clicked material or item), `floor` or `plan`. Mode `paint` replaces the material;
 `blend` keeps the texture and tints it. The eyedropper picks a material up from the model for the next paint, and each
 painter click is one undo step. Trim takes materials too: `room/r0/base` (`crown`, `chair`), `moldingLine/ml0`,
-`opening/o0/casing` and a cabinet's `crown`, `lightRail` and `frame` are targets like `cabinet/cb0/front`.
+`opening/o0/casing` and a cabinet's `crown`, `lightRail` and `frame` are targets like `cabinet/cb0/front`. So are the
+parts of doors and windows: `opening/o0/leaf` is the leaf of a door or the panels of a garage door, and
+`opening/o1/frame` the frame with its sashes, mullions and grille bars. A frame's paint goes over the material
+`opening.frame` gave it.
 A roof's covering is `roof/r0`, and the parts of its edges are `roof/r0/fascia` (with the returns), `roof/r0/rake`,
 `roof/r0/soffit`, `roof/r0/gutter` and `roof/r0/timber` (rafter tails, beams and trusses in the gables); the boards of its
 dormers wear the same paint.
@@ -905,7 +912,8 @@ dormers wear the same paint.
 The ground takes materials as well: `terrain/t0` is the terrain, out to the horizon, and `terrain/tm1` the path, driveway
 or sidewalk with that label. The picture lies flat as seen from above, true to size, and runs on over slopes and from the
 site to the horizon: `paint.material {"material": "brick", "target": "terrain/tm1", "scope": "component"}`. Deleting the
-terrain or a path takes its paint with it.
+terrain or a path takes its paint with it. A new path takes the same materials: `terrain.modify {"path": {"kind":
+"sidewalk", "polygon": [...], "material": "brick"}}`, or a library material in place of `brick`.
 
 ### The user catalog and the Trash
 
@@ -948,7 +956,10 @@ cargo run -q -p cadcraft-cli -- run --metric \
 code. `library.install {"from": dir}` adds such a converted folder as an installed catalog (read-only; install it again
 to update it). `library.local {"path": dir, "licence", "category"?}` reads `.glb` items from a folder outside the
 repository with one licence for the whole folder, sizes from the mesh bounds and categories from folder names where it
-has them. The licence is yours to give: never commit a local catalog.
+has them. The licence is yours to give: never commit a local catalog. The folder is read once: what was learned of its
+files is kept in `local-files.json` in your library folder, and a file is read again as soon as it changes. A file that
+could not be read, because a disk or a share did not answer, is tried again the next time. What you gave the folder with
+the command is remembered with it.
 
 ### A furnished house
 
@@ -1071,7 +1082,7 @@ a beam and posts, with rails on the open edges (`rails`: `auto`, `on`, `off` or 
 `balusters` style, with posts at `postSpacing` and the whole line `inset` from the path.
 
 Windows take a grille and a shaped top: `window {.., "grille": {"across", "down", "part"?}, "top": "round"}` divides
-the glass into `across` by `down` lights (`part` limits the grille to the `top` or `bottom` part), and `top`
+the glass into `across` by `down` lights (`"part": "top"` keeps the grille in the upper half, where a bar closes it), and `top`
 gives the head its shape. The block below makes two levels, a stair between them, a deck and two windows:
 
 ```sh
@@ -1212,8 +1223,8 @@ texture) on `A-ELEV-PATT`; each cabinet run and the floor-to-ceiling height are 
 this grows the view's extent or its overall dimensions.
 
 A view note is text, a marker or a dimension attached to the view, not the model: `view.note {"view":"v6","text":
-"backsplash to ceiling","at":[u,v]}` adds one, `view.dim {"view":"v6","from":[u,v],"to":[u,v]}` adds a dimension,
-and `view.note.delete {"view":"v6","id":"n0"}` removes one. Notes live in view coordinates (u across, v up) and
+"backsplash to ceiling","at":[u,v]}` adds one, `view.dim {"view":"v6","a":[u,v],"b":[u,v]}` adds a dimension,
+and `view.note.delete {"view":"v6","note":"n0"}` removes one. Notes live in view coordinates (u across, v up) and
 survive every regeneration; a note attached to an object corner follows it, and detaches to its last position if the
 object goes. Notes change no 3D and bump no revision.
 
@@ -1498,7 +1509,7 @@ library.install {"from": "/path/to/unpacked-package"}
 reads a folder of `.glb` files under one licence. `category` files the items (Furniture by default; not User),
 `folder` names their folder, `symbolType` and `placement` set how they search and where they stand, `dedupe` drops
 items another catalog already has, and `noRedistribution` marks its items as not redistributable whatever the licence
-says. SimHome stays a local catalog and is never committed; its converter writes outside the work tree and its folder
+says, also after the next start. SimHome stays a local catalog and is never committed; its converter writes outside the work tree and its folder
 is read like this:
 
 ```text

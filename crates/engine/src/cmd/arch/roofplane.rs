@@ -714,7 +714,7 @@ pub fn specs() -> Vec<crate::cmd::CommandSpec> {
         crate::cmd::CommandSpec::new("roofplane", "Roof Plane", run_roofplane)
             .menu(&["Architecture", "Roof and Ceilings", "Roof", "Plane"])
             .alias(&["rp"])
-            .params("{points: [[x,y],...], base: [x0,y0,x1,y1], pitchRise?, pitchRun?, thickness?, fascia?, soffit?, level?, curve?: arc|eyebrow, rise?, through?: [[run, height]], ..edges} | {edit: \"r0p1\", pitchRise?, pitchRun?, thickness?, fascia?, soffit?, curve?, rise?, through?, ..edges}; edges, for the whole roof: returns?, rafterTails?, rafterEnd?, gableTrim?, beamSpacing?, memberWidth?, memberDepth?, gutters?")
+            .params("{points: [[x,y],...], base: [x0,y0,x1,y1], pitchRise?, pitchRun?, thickness?, fascia?, soffit?, level?, curve?: arc|eyebrow, rise?, through?: [[run, height]], returns?, rafterTails?, rafterEnd?: plumb|taper, gableTrim?: none|beams|truss, beamSpacing?, memberWidth?, memberDepth?, gutters?} | {edit: \"r0p1\", pitchRise?, pitchRun?, thickness?, fascia?, soffit?, curve?, rise?, through?, returns?, rafterTails?, rafterEnd?, gableTrim?, beamSpacing?, memberWidth?, memberDepth?, gutters?}; edge settings are for the whole roof")
             .interactive(|_| Ok(Box::new(RoofPlaneM::default()))),
     ]
 }

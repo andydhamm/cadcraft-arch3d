@@ -226,13 +226,13 @@ fn mark_and_field_override_in_order() {
                 "height": 1.2,
                 "sill": 0.9,
                 "mark": mark_of(&first),
-                "sashes": 3
+                "sashes": 4
             }),
         )
         .expect("a window placed by mark plus a field");
     assert_eq!(row(&second)["mark"], row(&first)["mark"], "the mark still fixes the operation");
     assert_eq!(row(&second)["operation"], json!("double-hung"), "the mark still fixes the operation");
-    assert_eq!(row(&second)["sashes"], json!(3), "the explicit field overrides only sashes");
+    assert_eq!(row(&second)["sashes"], json!(4), "the explicit field overrides only sashes");
 }
 
 /// A window placed with only an operation keeps the default type's sash count.
@@ -353,11 +353,11 @@ fn explicit_window_fields_keep_the_requested_mark() {
     let mark = mark_of(&first);
     let mark_value = json!(mark.as_str());
     let second = s
-        .execute("window", &json!({"wall": "w1", "offset": 5.0, "width": 1.2, "height": 1.2, "sill": 0.9, "mark": mark, "sashes": 3}))
+        .execute("window", &json!({"wall": "w1", "offset": 5.0, "width": 1.2, "height": 1.2, "sill": 0.9, "mark": mark, "sashes": 4}))
         .expect("a window placed by mark plus a field");
     assert_eq!(row(&second)["mark"], mark_value, "the requested mark fixes the operation in the reply");
     assert_eq!(row(&second)["operation"], json!("double-hung"), "the explicit field overrides only sashes");
-    assert_eq!(row(&second)["sashes"], json!(3), "the explicit sashes count is stored");
+    assert_eq!(row(&second)["sashes"], json!(4), "the explicit sashes count is stored");
 }
 
 #[test]

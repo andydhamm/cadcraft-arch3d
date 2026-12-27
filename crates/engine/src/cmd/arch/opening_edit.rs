@@ -113,7 +113,7 @@ fn apply_type_params(edited: &mut Opening, p: &Value, style_given: bool) -> Resu
                 if edited.kind != OpeningKind::Window {
                     return Err(bad("opening.edit", format!("`mark` {raw} is a window mark and this opening is not a window")));
                 }
-                ty = OpeningType::Window(w);
+                ty = OpeningType::Window(WindowType { sashes_set: true, ..w });
             }
         }
     }
@@ -121,16 +121,17 @@ fn apply_type_params(edited: &mut Opening, p: &Value, style_given: bool) -> Resu
     if let Some(raw) = str_param(p, "operation") {
         let name = raw.trim().to_ascii_lowercase();
         let allowed = operation_names(&ty);
-        ty = match &ty {
-            OpeningType::Window(w) => OpeningType::Window(WindowType {
-                operation: WindowOperation::parse(&name)
-                    .ok_or_else(|| bad("opening.edit", format!("`operation` must be one of {allowed}; got `{raw}`")))?,
-                ..*w
-            }),
+        ty = match ty {
+            OpeningType::Window(mut w) => {
+                w.set_operation(
+                    WindowOperation::parse(&name).ok_or_else(|| bad("opening.edit", format!("`operation` must be one of {allowed}; got `{raw}`")))?,
+                );
+                OpeningType::Window(w)
+            }
             OpeningType::Door(d) => OpeningType::Door(DoorType {
                 operation: DoorOperation::parse(&name)
                     .ok_or_else(|| bad("opening.edit", format!("`operation` must be one of {allowed}; got `{raw}`")))?,
-                ..*d
+                ..d
             }),
             OpeningType::None => return Err(bad("opening.edit", "`operation` needs a door or a window type")),
         };
@@ -180,7 +181,7 @@ fn apply_type_params(edited: &mut Opening, p: &Value, style_given: bool) -> Resu
 
     if let Some(n) = u8_param(p, "sashes")? {
         match &mut ty {
-            OpeningType::Window(w) => w.sashes = n,
+            OpeningType::Window(w) => w.set_sashes(n),
             _ => return Err(bad("opening.edit", "`sashes` belongs to a window")),
         }
     }

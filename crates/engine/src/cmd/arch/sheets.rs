@@ -57,7 +57,11 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("sheet", "Sheet", run_sheet)
             .menu(&["Architecture", "Views and Sheets", "Sheet"])
-            .params(concat!("{name, number?, title?, size?: paper (default \"ARCH D\"), landscape?: bool, views: [", view!(), "]}"))
+            .params(concat!(
+                "{name, number?, title?, size?: paper (default \"ARCH D\"), landscape?: bool, views: [",
+                view!(),
+                "] | view: name | planView: name, scale? (of views without their own)}"
+            ))
             .interactive(|_| Ok(Box::new(SheetM::default()))),
         CommandSpec::new("sheet.edit", "Edit Sheet", run_edit).menu(&["Architecture", "Views and Sheets", "Edit Sheet"]).params(concat!(
             "{name, rename?, number?, title?, add?: [",

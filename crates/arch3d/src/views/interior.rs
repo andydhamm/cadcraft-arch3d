@@ -122,7 +122,9 @@ pub(crate) fn restrict(model: &ArchModel, scene: &Scene3d, view: &ArchView) -> R
     // A mesh without a recorded level (cabinet carcass and fronts) belongs to the room when it stands between the
     // floor and the ceiling.
     let level_ok = |m: &Mesh| {
-        if m.level_elevation.is_finite() {
+        if m.material == crate::ceiling::COVER_MATERIAL {
+            false
+        } else if m.level_elevation.is_finite() {
             (m.level_elevation - level).abs() <= PLANE_TOL
         } else {
             let lo = m.bounds().min[2];

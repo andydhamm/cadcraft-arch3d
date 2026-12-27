@@ -66,6 +66,7 @@ mod roof_solid;
 mod roof_trim;
 pub mod sash;
 pub mod section;
+mod shared_pictures;
 pub mod site;
 pub mod sky;
 pub(crate) mod soffit;
@@ -438,6 +439,7 @@ pub(crate) fn fill_materials(model: &ArchModel, scene: &mut Scene3d) {
             MaterialDef { base_color: [r, g, b, 1.0], metallic: 1.0, roughness: 0.35, ..Default::default() },
         );
     }
+    shared_pictures::share(scene);
     set_backdrop(model, scene, model.backdrop.as_ref());
 }
 
