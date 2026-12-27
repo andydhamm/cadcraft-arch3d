@@ -23,6 +23,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadcraft_arch::casework_layout::counter_runs;
 use cadcraft_arch::floor;
+use cadcraft_arch::frame::{self, HouseFrame, Members};
 use cadcraft_arch::join::{WallShape, solve_joins};
 use cadcraft_arch::roof::{Footprint, level_footprint};
 use cadcraft_doc::arch::{
@@ -506,8 +507,8 @@ pub(crate) struct WallIn {
     pub(crate) flight_cuts: Vec<cadcraft_arch::flight_cut::FlightCut>,
     /// Where the wall reaches down to a sunken floor, and the doors standing on one.
     pub(crate) floor: wall_drop::WallFloor,
-    /// How its framing is laid out, when that shows in place of the wall.
-    pub(crate) frame: Option<cadcraft_arch::frame::WallFrame>,
+    /// Its framing, when that shows in place of the wall.
+    pub(crate) frame: Option<Members>,
     /// The panels of a cast concrete wall.
     pub(crate) cast: Option<cadcraft_arch::cast::CastWall>,
 }
@@ -538,7 +539,7 @@ struct RoomIn {
     steps: Vec<floor::FloorStep>,
     paints: Vec<(String, Paint)>,
     /// The joists shown in place of its floor and ceiling.
-    frame: Option<Vec<cadcraft_arch::boards::Board>>,
+    frame: Option<Members>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -551,7 +552,7 @@ struct RoofIn {
     /// The dormers and skylights standing in it.
     cuts: Vec<cadcraft_arch::dormer::Built>,
     /// The rafters shown in place of the planes `roof` has no outline for.
-    frame: Vec<cadcraft_arch::boards::Board>,
+    frame: Members,
     /// The sides of its planes, with the walls and the other roofs along them.
     sides: Vec<Vec<crate::roof_edge::Side>>,
 }
@@ -767,6 +768,8 @@ pub(crate) struct Sections {
     molding_lines: Vec<Part<MoldingLineIn>>,
     countertops: Vec<Part<CountertopIn>>,
     backsplashes: Vec<Part<BacksplashIn>>,
+    /// The framing of the house, while some of it shows.
+    frame: HouseFrame,
     /// The join shapes, for the walls and wall types they were solved for.
     joins: Option<(Vec<Wall>, Vec<WallType>, Vec<WallShape>)>,
     /// Per level: its walls, and the outer footprint they make (it joins every wall on the level).
@@ -800,10 +803,12 @@ impl Sections {
             molding_lines: pml,
             countertops: pct,
             backsplashes: pbs,
+            frame: old_frame,
             joins,
             footprints: mut old_footprints,
         } = prev.unwrap_or_default();
 
+        let house = if frame::is_shown(model) { HouseFrame::make(model, Some(old_frame)) } else { HouseFrame::default() };
         // The joins and the footprints read only walls and wall types: reuse them while those are unchanged.
         let same_types = joins.as_ref().is_some_and(|(_, types, _)| *types == model.types);
         if !same_types {
@@ -845,7 +850,7 @@ impl Sections {
                     outer: Side::Right,
                     flight_cuts: Vec::new(),
                     floor: wall_drop::WallFloor::default(),
-                    frame: cadcraft_arch::frame::WallFrame::of(model, wall),
+                    frame: house.wall(wall.id).filter(|_| frame::wall_shows(model, wall)).cloned(),
                     cast: None,
                 };
                 if let Some((base, top)) = span {
@@ -884,8 +889,7 @@ impl Sections {
             .collect();
         let walls = parts(pw, wall_items, |i| {
             if let (Some(frame), Some(span)) = (&i.frame, i.span) {
-                let boards = cadcraft_arch::frame::wall_frame(&i.wall, frame, span, i.roof_top.as_deref(), &i.openings);
-                return laid(model, crate::boards::frame_meshes(i.wall.id, span.0, &boards));
+                return laid(model, crate::boards::frame_meshes(i.wall.id, span.0, frame));
             }
             if let Some(twin) = crate::bend::twin(&i.wall) {
                 let shape = crate::bend::twin_shape(&twin);
@@ -961,7 +965,7 @@ impl Sections {
                 let slab = model.foundations.iter().any(|f| f.kind == FoundationKind::Slab && f.level == room.level);
                 let paints = paints_under(model, &Surface::RoomFloor(room.id).object_key());
                 let level_steps = steps.entry(room.level).or_insert_with(|| floor::floor_steps(model, room.level));
-                let frame = cadcraft_arch::frame::of_room(model, room).map(|_| cadcraft_arch::frame::floor_frame(model, room));
+                let frame = house.floor(room.id).filter(|_| frame::floor_shows(model, room)).cloned();
                 let steps = level_steps.iter().filter(|s| s.high == room.id).copied().collect();
                 (
                     room.id,
@@ -979,8 +983,8 @@ impl Sections {
             })
             .collect();
         let rooms = parts_with(pr, room_items, |i| {
-            if let Some(boards) = &i.frame {
-                return (laid(model, crate::boards::frame_meshes(i.room.id, i.level.elevation, boards)), Vec::new());
+            if let Some(members) = &i.frame {
+                return (laid(model, crate::boards::frame_meshes(i.room.id, i.level.elevation, members)), Vec::new());
             }
             let mut out = Vec::new();
             if i.room.room_type != RoomType::Deck {
@@ -1010,8 +1014,9 @@ impl Sections {
                 let shaped = roof.planes.iter().any(|p| p.part != Default::default());
                 let wall = if shaped { crate::roof_skin::Skin::of_wall(model, below) } else { Default::default() };
                 let mut covered = roof.clone();
-                for i in cadcraft_arch::frame::planes_of(model, roof) {
-                    if let Some(p) = covered.planes.get_mut(i) {
+                let open = frame::planes_shown(model, roof);
+                for i in &open {
+                    if let Some(p) = covered.planes.get_mut(*i) {
                         p.ring.clear();
                     }
                 }
@@ -1019,7 +1024,7 @@ impl Sections {
                     roof.id,
                     RoofIn {
                         roof: covered,
-                        frame: cadcraft_arch::frame::roof_frame(model, roof),
+                        frame: house.roof_in(roof.id, &open),
                         sides: crate::roof_edge::sides(Some(model), roof),
                         eave_z: eave_z(model, roof.level),
                         paints,
@@ -1269,6 +1274,7 @@ impl Sections {
             molding_lines,
             countertops,
             backsplashes,
+            frame: house,
             joins,
             footprints,
         }

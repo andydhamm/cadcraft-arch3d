@@ -29,7 +29,7 @@ pub fn wainscot_boards(model: &ArchModel, room: &Room) -> Vec<Board> {
     for ring in room_rings(room) {
         let n = ring.len();
         let mut faces = room_faces(model, room, &ring);
-        faces.retain(|(_, w, _)| crate::frame::of_wall(model, w).is_none());
+        faces.retain(|(_, w, _)| !crate::frame::wall_shows(model, w));
         let way = |i: usize| (ring[(i + 1) % n] - ring[i % n]).normalized();
         for (i, wall, side) in &faces {
             let i = *i;

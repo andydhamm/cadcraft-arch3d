@@ -452,13 +452,20 @@ cargo run -q -p cadcraft-cli -- run --metric \
 - **Ceiling beams** (`room.beams`: `beams`, `coffers`): `spacing`, `width`, `depth`, `direction` in degrees (the
   room's short way when left out), and a `molding` in the coffers. The ceiling must be flat.
 - **Moldings:** `molding:picture-rail` and `molding:crown-stacked` are two more profiles for `room.moldings`.
-- **Framing** (`framing`): `{"show":"house"}` shows studs, joists and rafters in place of walls, floors, ceilings and
-  roofs, and `{"area":[[x,y], ...]}` adds a part of the plan: a wall, a floor or a roof slope whose middle lies in it
-  shows its framing, so one wing can be open and the rest finished. `walls`, `floors` and `roofs` switch each kind;
-  `studSpacing`, `joistSpacing`, `rafterSpacing`, `stock`, `joistDepth` and `rafterDepth` set the layout. A part goes
-  with the house when you move it. `{"remove":[x,y]}` puts the part under a point back, `{"show":"none"}` all of them. Walls of concrete or glass, cast,
-  retaining and curved walls have no studs; the reply's `notFramed` lists them. The frame is a drawing aid: no size is
-  worked out from a load. Plans keep showing the walls.
+- **Framing** (`framing`): `{"enabled":true}` gives the house a frame of studs, joists and rafters, and
+  `{"enabled":false}` takes it away. `{"show":"house"}` shows it in place of walls, floors, ceilings and roofs, and
+  `{"polygon":[[x,y], ...]}` adds a part of the plan: a wall, a floor or a roof slope whose middle lies in it shows its
+  framing, so one wing can be open and the rest finished. `walls`, `floors` and `roofs` switch each kind. A part goes
+  with the house when you move it. `{"removeAt":[x,y]}` puts the part under a point back, `{"show":"none"}` all of
+  them.
+  - Sizes: `standard` is `northAmerican` (the default) or `metric`. `exteriorStudSize`, `interiorStudSize`, `joistSize`
+    and `rafterSize` take a name (`2x4` to `2x12`, `LVL 1-3/4x11-7/8`, `45x95` to `45x245`, `LVL 45x300`) or thickness x
+    depth in millimetres (`38x140`), and `studSpacing`, `joistSpacing` and `rafterSpacing` a distance in metres; `null`
+    goes back to the standard's. Joists and rafters are never deeper than the floor or roof they are in.
+  - The reply counts the pieces by kind (`members`). `arch.inspect {"framing":true, "members":true}` lists each one with
+    its size and length. Walls of concrete or glass, cast, retaining and curved walls have no studs; `notFramed` lists
+    them with the reason.
+  - The frame is a drawing aid: no size is worked out from a load. Plans keep showing the walls.
 - **Cast concrete** (`wall.cast`: `smooth`, `boards`): the faces show the panels of the form (`panelWidth`,
   `panelHeight`), their `joint`s, the holes of the ties (`tieSpacing`, `tieDiameter`) and, with `boards`, the mark of
   each form board (`boardWidth`).

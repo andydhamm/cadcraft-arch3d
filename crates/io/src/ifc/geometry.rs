@@ -95,17 +95,17 @@ fn painted_kind(key: &str) -> &'static str {
 
 /// The kind of a post's, a beam's, a framing member's or a board's material, by what it starts with.
 fn timber_kind(material: &str) -> Option<&'static str> {
-    const KINDS: [(&str, &str); 14] = [
+    use cadcraft_arch::frame::{Framed, of_mesh};
+    if let Some((framed, _)) = of_mesh(material) {
+        return Some(match framed {
+            Framed::Wall => "wallframe",
+            Framed::Floor => "floorframe",
+            Framed::Roof => "roofframe",
+        });
+    }
+    const KINDS: [(&str, &str); 6] = [
         ("column", "post"),
         ("girder", "beam"),
-        ("frame-joist", "floorframe"),
-        ("frame-rim", "floorframe"),
-        ("frame-rafter", "roofframe"),
-        ("frame-ridge", "roofframe"),
-        ("frame-hip", "roofframe"),
-        ("frame-valley", "roofframe"),
-        ("frame-purlin", "roofframe"),
-        ("frame-", "wallframe"),
         ("wall-trim-", "walltrim"),
         ("wall-cast", "walltrim"),
         ("wainscot-", "wainscot"),

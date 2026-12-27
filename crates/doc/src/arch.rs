@@ -28,6 +28,7 @@ pub mod image_file;
 pub mod levels;
 pub mod light;
 pub mod look;
+pub mod lumber;
 pub mod material_spec;
 pub mod molding;
 pub mod opening_type;
@@ -63,6 +64,7 @@ pub use image_file::*;
 pub use levels::*;
 pub use light::*;
 pub use look::*;
+pub use lumber::*;
 pub use material_spec::*;
 pub use molding::*;
 // `opening_type::Projection` clashes with `backdrop::Projection`; reach it by its module path.
@@ -579,6 +581,9 @@ pub struct Wall {
     /// The marks of its form on a cast concrete wall.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cast: Option<CastFace>,
+    /// Where its studs differ from the house's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub framing: Option<Box<WallFraming>>,
 }
 
 /// A split wall: a lower wall section with a glass or solid upper section.
@@ -642,6 +647,7 @@ impl Wall {
             curve: None,
             trim: None,
             cast: None,
+            framing: None,
         }
     }
 
@@ -717,6 +723,7 @@ impl Default for Wall {
             curve: None,
             trim: None,
             cast: None,
+            framing: None,
         }
     }
 }
@@ -931,6 +938,9 @@ pub struct Opening {
     /// The material key of its frame, sashes, bars and leaf rails, if not the default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame_material: Option<String>,
+    /// Where the lumber round it differs from the house's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub framing: Option<Box<OpeningFraming>>,
 }
 
 impl Default for Opening {
@@ -974,6 +984,7 @@ impl Default for Opening {
             label: None,
             trim: None,
             frame_material: None,
+            framing: None,
         }
     }
 }
@@ -1034,6 +1045,7 @@ impl Opening {
             label: None,
             trim: None,
             frame_material: None,
+            framing: None,
         }
     }
 }
@@ -2293,7 +2305,7 @@ pub struct ArchModel {
     pub dormers: Vec<Dormer>,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub next_dormer_id: u32,
-    /// The framing shown in place of the finish, and where.
+    /// The house's framing: how it is laid out, and where it shows in place of the finish.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame: Option<FrameSettings>,
     // Phase 18: countertops, backsplashes and molding lines, skipped when empty.

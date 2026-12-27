@@ -33,9 +33,9 @@ pub const CONCRETE_WALL_TYPE: &str = "Concrete 0.2";
 impl super::ArchModel {
     /// Whether `w` is of a concrete wall type: one whose thickest layer is concrete.
     pub fn is_concrete_wall(&self, w: &super::Wall) -> bool {
-        let thickest = |t: &super::WallType| t.layers.iter().max_by(|a, b| a.thickness.total_cmp(&b.thickness)).cloned();
-        match self.wall_type(&w.wall_type).and_then(thickest) {
-            Some(layer) => [layer.material, layer.name].iter().any(|n| n.eq_ignore_ascii_case("concrete")),
+        let layers = self.wall_type(&w.wall_type).map(|t| &t.layers);
+        match layers.and_then(|l| l.iter().max_by(|a, b| a.thickness.total_cmp(&b.thickness))) {
+            Some(thickest) => [&thickest.material, &thickest.name].iter().any(|n| n.eq_ignore_ascii_case("concrete")),
             None => w.wall_type.eq_ignore_ascii_case(CONCRETE_WALL_TYPE),
         }
     }

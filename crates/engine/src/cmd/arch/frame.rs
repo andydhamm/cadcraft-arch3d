@@ -1,9 +1,10 @@
-//! `framing`: shows the studs, joists and rafters of the whole house, or of the part inside an
-//! area, in place of the finish, and sets how they are laid out.
+//! `framing`: gives the house a frame of studs, joists and rafters, sets how they are laid out, and shows them in
+//! place of the finish of the whole house or of the part inside an area.
 
 use super::paint::with_materials;
+use cadcraft_arch::frame::{HouseFrame, unframed, wall_shows};
 use cadcraft_doc::EntityKind;
-use cadcraft_doc::arch::{ArchModel, FrameArea, FrameSettings, MAX_FRAME_AREA_POINTS};
+use cadcraft_doc::arch::{ArchModel, FrameArea, FrameSettings, LumberSize, LumberStandard, MAX_FRAME_AREA_POINTS, wall_label};
 use cadcraft_geom::Vec2;
 use serde_json::{Map, Value, json};
 
@@ -13,6 +14,17 @@ use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
 use crate::{EngineError, Result, Session};
 
 const CMD: &str = "framing";
+/// Most members listed one by one.
+const MAX_LISTED: usize = 5000;
+
+/// Names this command does not take, and what to say instead.
+const GONE: [(&str, &str); 5] = [
+    ("area", "`area` is now `polygon`"),
+    ("remove", "`remove` is now `removeAt`"),
+    ("stock", "`stock` is gone: a size gives the thickness too, as in `exteriorStudSize`: \"2x6\" or \"38x140\""),
+    ("joistDepth", "`joistDepth` is now `joistSize`, a name or thickness x depth in millimetres: \"2x10\" or \"38x240\""),
+    ("rafterDepth", "`rafterDepth` is now `rafterSize`, a name or thickness x depth in millimetres: \"2x8\" or \"38x190\""),
+];
 
 fn flag(p: &Value, key: &str, slot: &mut bool) -> Result<()> {
     if let Some(v) = p.get(key).filter(|v| !v.is_null()) {
@@ -28,10 +40,31 @@ fn point(p: &Value, key: &str) -> Result<Option<Vec2>> {
     xy.filter(|p| p.is_finite()).map(Some).ok_or_else(|| bad(CMD, format!("`{key}` must be a point [x, y]")))
 }
 
-/// The corners under `area`, when it is given.
-fn area(p: &Value) -> Result<Option<Vec<Vec2>>> {
-    let Some(v) = p.get("area").filter(|v| !v.is_null()) else { return Ok(None) };
-    let wrong = || bad(CMD, format!("`area` must be 3 to {MAX_FRAME_AREA_POINTS} points [x, y]"));
+/// The size under `key`: null goes back to the standard's.
+fn size(p: &Value, key: &str, slot: &mut Option<LumberSize>) -> Result<()> {
+    match p.get(key) {
+        None => {}
+        Some(Value::Null) => *slot = None,
+        Some(v) => {
+            let text = v.as_str().ok_or_else(|| bad(CMD, format!("`{key}` must be a size such as \"2x6\" or \"38x140\"")))?;
+            *slot = Some(LumberSize::parse(text).map_err(|e| bad(CMD, format!("`{key}`: {e}")))?);
+        }
+    }
+    Ok(())
+}
+
+/// The distance under `key`: null goes back to the standard's.
+fn spacing(p: &Value, key: &str, slot: &mut Option<f64>) -> Result<()> {
+    if p.get(key).is_some() {
+        *slot = number(CMD, p, key)?;
+    }
+    Ok(())
+}
+
+/// The corners under `polygon`, when it is given.
+fn polygon(p: &Value) -> Result<Option<Vec<Vec2>>> {
+    let Some(v) = p.get("polygon").filter(|v| !v.is_null()) else { return Ok(None) };
+    let wrong = || bad(CMD, format!("`polygon` must be 3 to {MAX_FRAME_AREA_POINTS} points [x, y]"));
     let list = v.as_array().filter(|a| (3..=MAX_FRAME_AREA_POINTS).contains(&a.len())).ok_or_else(wrong)?;
     let point = |v: &Value| {
         let a = v.as_array().filter(|a| a.len() == 2)?;
@@ -39,17 +72,16 @@ fn area(p: &Value) -> Result<Option<Vec<Vec2>>> {
     };
     let ring = list.iter().map(point).collect::<Option<Vec<Vec2>>>().ok_or_else(wrong)?;
     if !cadcraft_arch::poly::is_simple(&ring) {
-        return Err(bad(CMD, "the border of `area` must not cross itself"));
+        return Err(bad(CMD, "`polygon` must not cross itself"));
     }
     Ok(Some(ring))
 }
 
-fn run(s: &mut Session, p: &Value) -> Result<Value> {
-    let model = &s.doc()?.arch;
-    let mut f = model.frame.clone().unwrap_or_default();
+/// Where the frame shows: `show`, then `removeAt`, then `polygon` with its `level`.
+fn change_shown(model: &ArchModel, p: &Value, f: &mut FrameSettings) -> Result<()> {
     match p.get("show").filter(|v| !v.is_null()).map(|v| v.as_str().unwrap_or_default().trim().to_ascii_lowercase()) {
         None => {}
-        Some(w) if w == "house" => f.whole = true,
+        Some(w) if w == "house" => (f.enabled, f.whole) = (true, true),
         // The areas stay as they are when the whole house goes back to its finish.
         Some(w) if w == "areas" => f.whole = false,
         Some(w) if w == "none" => {
@@ -58,34 +90,47 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
         }
         Some(_) => return Err(bad(CMD, "`show` must be house, areas or none")),
     }
-    if let Some(at) = point(p, "remove")? {
+    if let Some(at) = point(p, "removeAt")? {
         // The last one put there is on top.
         let under = f.areas.iter().rposition(|a| cadcraft_geom::point_in_polygon(&a.ring, at));
-        f.areas.remove(under.ok_or_else(|| bad(CMD, "no area lies under `remove`"))?);
+        f.areas.remove(under.ok_or_else(|| bad(CMD, "no area lies under `removeAt`"))?);
     }
-    if let Some(ring) = area(p)? {
+    if let Some(ring) = polygon(p)? {
         let level = match number(CMD, p, "level")? {
             None => None,
             Some(n) => Some(model.levels.iter().map(|l| l.index).find(|i| f64::from(*i) == n).ok_or_else(|| bad(CMD, format!("unknown level {n}")))?),
         };
         f.areas.push(FrameArea { level, ring });
+        f.enabled = true;
     } else if p.as_object().is_none_or(Map::is_empty) {
-        f.whole = true;
+        (f.enabled, f.whole) = (true, true);
     }
+    Ok(())
+}
+
+fn run(s: &mut Session, p: &Value) -> Result<Value> {
+    if let Some((_, say)) = GONE.iter().find(|(name, _)| p.get(name).is_some()) {
+        return Err(bad(CMD, *say));
+    }
+    let model = &s.doc()?.arch;
+    let mut f = model.frame.clone().unwrap_or_default();
+    change_shown(model, p, &mut f)?;
+    // Said outright, it counts for more than what is shown.
+    flag(p, "enabled", &mut f.enabled)?;
     flag(p, "walls", &mut f.walls)?;
     flag(p, "floors", &mut f.floors)?;
     flag(p, "roofs", &mut f.roofs)?;
-    let sizes = [
-        ("studSpacing", &mut f.stud_spacing),
-        ("joistSpacing", &mut f.joist_spacing),
-        ("rafterSpacing", &mut f.rafter_spacing),
-        ("stock", &mut f.stock),
-        ("joistDepth", &mut f.joist_depth),
-        ("rafterDepth", &mut f.rafter_depth),
-    ];
-    for (key, slot) in sizes {
-        *slot = number(CMD, p, key)?.unwrap_or(*slot);
+    if let Some(v) = p.get("standard").filter(|v| !v.is_null()) {
+        let standard = serde_json::from_value::<LumberStandard>(v.clone());
+        f.standard = standard.map_err(|_| bad(CMD, "`standard` must be northAmerican or metric"))?;
     }
+    size(p, "exteriorStudSize", &mut f.exterior_stud)?;
+    size(p, "interiorStudSize", &mut f.interior_stud)?;
+    size(p, "joistSize", &mut f.joist)?;
+    size(p, "rafterSize", &mut f.rafter)?;
+    spacing(p, "studSpacing", &mut f.stud_spacing)?;
+    spacing(p, "joistSpacing", &mut f.joist_spacing)?;
+    spacing(p, "rafterSpacing", &mut f.rafter_spacing)?;
     if let Some(m) = material_key(CMD, p, "material")? {
         f.material = m;
     }
@@ -95,36 +140,50 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     let doc = s.doc_mut()?;
     doc.arch.frame = stored;
     doc.touch_arch();
-    Ok(row(&doc.arch))
+    Ok(Value::Object(row(&doc.arch, &HouseFrame::make(&doc.arch, None))))
 }
 
-/// The settings and how many members of each kind show.
-fn row(model: &ArchModel) -> Value {
+/// The settings under the names they are set with, how many members of each kind the house has, and the walls
+/// without a frame.
+fn row(model: &ArchModel, frame: &HouseFrame) -> Map<String, Value> {
     let f = model.frame.clone().unwrap_or_default();
-    let mut count: Map<String, Value> = Map::new();
-    let floors = model.rooms.iter().flat_map(|r| cadcraft_arch::frame::floor_frame(model, r));
-    let roofs = model.roofs.iter().flat_map(|r| cadcraft_arch::frame::roof_frame(model, r));
-    for b in floors.chain(roofs) {
-        let n = count.get(b.part).and_then(Value::as_u64).unwrap_or(0);
-        count.insert(b.part.to_string(), json!(n + 1));
+    let layout = f.layout();
+    let mut count: std::collections::BTreeMap<&str, usize> = Default::default();
+    frame.members().for_each(|m| *count.entry(m.key.role.word()).or_default() += 1);
+    let bare = |w: &cadcraft_doc::Wall| Some(json!({ "id": wall_label(w.id), "reason": unframed(model, w)? }));
+    let not_framed: Vec<Value> = if f.enabled { model.walls.iter().filter_map(bare).collect() } else { Vec::new() };
+    let areas: Vec<Value> =
+        f.areas.iter().map(|a| json!({ "level": a.level, "polygon": a.ring.iter().map(|p| [p.x, p.y]).collect::<Vec<_>>() })).collect();
+    let row = json!({
+        "enabled": f.enabled, "show": if f.whole { "house" } else if f.areas.is_empty() { "none" } else { "areas" }, "areas": areas,
+        "walls": f.walls, "floors": f.floors, "roofs": f.roofs, "standard": f.standard,
+        "exteriorStudSize": layout.exterior_stud.to_string(), "interiorStudSize": layout.interior_stud.to_string(),
+        "studSpacing": layout.stud_spacing, "joistSize": layout.joist.to_string(), "joistSpacing": layout.joist_spacing,
+        "rafterSize": layout.rafter.to_string(), "rafterSpacing": layout.rafter_spacing, "material": f.material,
+        "framedWalls": model.walls.iter().filter(|w| frame.wall(w.id).is_some()).count(),
+        "shownWalls": model.walls.iter().filter(|w| wall_shows(model, w)).count(),
+        "notFramed": not_framed, "members": count,
+    });
+    match row {
+        Value::Object(row) => row,
+        _ => Map::new(),
     }
-    let walls = model.walls.iter().filter(|w| cadcraft_arch::frame::of_wall(model, w).is_some()).count();
-    let bare =
-        |w: &cadcraft_doc::Wall| Some(json!({ "id": cadcraft_doc::arch::wall_label(w.id), "reason": cadcraft_arch::frame::unframed(model, w)? }));
-    let not_framed: Vec<Value> = model.walls.iter().filter_map(bare).collect();
-    json!({
-        "show": if f.whole { "house" } else if f.areas.is_empty() { "none" } else { "areas" }, "areas": f.areas,
-        "walls": f.walls, "floors": f.floors, "roofs": f.roofs, "studSpacing": f.stud_spacing, "joistSpacing": f.joist_spacing,
-        "rafterSpacing": f.rafter_spacing, "stock": f.stock, "joistDepth": f.joist_depth, "rafterDepth": f.rafter_depth,
-        "material": f.material, "framedWalls": walls, "notFramed": not_framed, "members": count,
-    })
 }
 
-/// `arch.inspect {"framing": true}`.
+/// `arch.inspect {"framing": true}`; with `"members": true` every member too.
 pub(crate) fn inspect_frame(model: &ArchModel, p: &Value, out: &mut Map<String, Value>) {
-    if p.get("framing").and_then(Value::as_bool) == Some(true) {
-        out.insert("framing".to_string(), row(model));
+    let asked = |key: &str| p.get(key).and_then(Value::as_bool) == Some(true);
+    if !asked("framing") {
+        return;
     }
+    let frame = HouseFrame::make(model, None);
+    let mut row = row(model, &frame);
+    if asked("members") {
+        let one = |m: &cadcraft_arch::frame::Member| json!({ "id": m.key.to_string(), "role": m.key.role.word(), "size": m.size.to_string(), "length": m.length });
+        row.insert("memberList".to_string(), frame.members().take(MAX_LISTED).map(one).collect());
+        row.insert("truncated".to_string(), json!(frame.members().count() > MAX_LISTED));
+    }
+    out.insert("framing".to_string(), Value::Object(row));
 }
 
 /// The interactive tool: corners of an area, or a keyword for the whole house.
@@ -159,7 +218,7 @@ impl Interactive for FrameM {
             1 | 2 => "Specify the next corner",
             _ => "Specify the next corner, or press Enter to close the area",
         };
-        Prompt::new(message, Accept::POINT).kw(&["House", "None", "Remove"]).base_opt(self.ring.last().copied())
+        Prompt::new(message, Accept::POINT).kw(&["House", "None", "Remove", "Off"]).base_opt(self.ring.last().copied())
     }
 
     fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
@@ -172,13 +231,14 @@ impl Interactive for FrameM {
             Input::Cancel => return Ok(Step::Cancel),
             Input::Keyword(k) if k.eq_ignore_ascii_case("House") => return Self::show(s, json!({ "show": "house" })),
             Input::Keyword(k) if k.eq_ignore_ascii_case("None") => return Self::show(s, json!({ "show": "none" })),
+            Input::Keyword(k) if k.eq_ignore_ascii_case("Off") => return Self::show(s, json!({ "enabled": false })),
             Input::Keyword(k) if k.eq_ignore_ascii_case("Remove") => (self.remove, self.ring) = (true, Vec::new()),
-            Input::Point(p) if p.is_finite() && self.remove => return Self::show(s, json!({ "remove": [p.x, p.y] })),
+            Input::Point(p) if p.is_finite() && self.remove => return Self::show(s, json!({ "removeAt": [p.x, p.y] })),
             Input::Point(p) if p.is_finite() => self.ring.push(p),
             Input::Enter if self.ring.is_empty() => return Ok(Step::Done),
             Input::Enter => {
-                let area: Vec<Value> = self.ring.iter().map(|p| json!([p.x, p.y])).collect();
-                return Self::show(s, json!({ "area": area }));
+                let polygon: Vec<Value> = self.ring.iter().map(|p| json!([p.x, p.y])).collect();
+                return Self::show(s, json!({ "polygon": polygon }));
             }
             _ => {}
         }
@@ -199,8 +259,11 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new(CMD, "Show Framing", |s, p| with_materials(CMD, s, p, run))
             .menu(&["Architecture", "Walls", "Show Framing"])
             .params(
-                "{show?: house | areas | none, area?: [[x,y], ...] (adds a part of the plan), remove?: [x,y] (puts back the part there), level?: index, walls?: bool, floors?: bool, roofs?: bool, \
-                 studSpacing?: m, joistSpacing?: m, rafterSpacing?: m, stock?: m, joistDepth?: m, rafterDepth?: m, material?: key | null}",
+                "{enabled?: bool (the house has a frame), show?: house | areas | none (where it shows in place of the finish), \
+                 polygon?: [[x,y], ...] (adds a part of the plan), removeAt?: [x,y] (puts back the part there), level?: index, walls?: bool, \
+                 floors?: bool, roofs?: bool, standard?: northAmerican | metric, exteriorStudSize?: \"2x6\" | \"38x140\" (mm) | null, \
+                 interiorStudSize?: size | null, studSpacing?: m | null, joistSize?: size | null, joistSpacing?: m | null, rafterSize?: size | null, \
+                 rafterSpacing?: m | null (null: the standard's), material?: key | null}",
             )
             .interactive(|_| Ok(Box::new(FrameM::default()))),
     ]
@@ -224,7 +287,7 @@ mod tests {
         let bare = s.doc().unwrap().arch.clone();
         let r = s.execute("framing", &json!({})).unwrap();
         assert_eq!((&r["show"], &r["framedWalls"]), (&json!("house"), &json!(4)));
-        for part in ["joist", "rafter", "ridge", "hip"] {
+        for part in ["stud", "corner", "plate", "joist", "rim", "rafter", "ridge", "hip"] {
             assert!(r["members"][part].as_u64() > Some(0), "{part}: {r}");
         }
         let half = s.execute("framing", &json!({ "rafterSpacing": 1.2 })).unwrap();
@@ -232,9 +295,13 @@ mod tests {
         s.execute("undo", &json!({})).unwrap();
         s.execute("undo", &json!({})).unwrap();
         assert_eq!(s.doc().unwrap().arch, bare, "one step each");
-        let r = s.execute("framing", &json!({ "area": [[-1, -1], [9, -1], [9, 1], [-1, 1]] })).unwrap();
-        assert_eq!((&r["show"], &r["framedWalls"]), (&json!("areas"), &json!(1)));
-        s.execute("framing", &json!({ "show": "none" })).unwrap();
+        let part = s.execute("framing", &json!({ "polygon": [[-1, -1], [9, -1], [9, 1], [-1, 1]] })).unwrap();
+        assert_eq!((&part["show"], &part["shownWalls"]), (&json!("areas"), &json!(1)));
+        assert_eq!((&part["framedWalls"], &part["members"]), (&json!(4), &r["members"]), "the whole house has a frame");
+        let r = s.execute("framing", &json!({ "show": "none" })).unwrap();
+        assert_eq!((&r["enabled"], &r["shownWalls"], &r["members"]), (&json!(true), &json!(0), &part["members"]));
+        let r = s.execute("framing", &json!({ "enabled": false })).unwrap();
+        assert_eq!((&r["enabled"], &r["framedWalls"], &r["members"]), (&json!(false), &json!(0), &json!({})));
         assert_eq!(s.doc().unwrap().arch, bare);
     }
 
@@ -250,15 +317,91 @@ mod tests {
     }
 
     #[test]
+    fn sizes_are_read_back_as_they_were_set_and_null_goes_back_to_the_standard() {
+        let mut s = house();
+        let usual = s.execute("framing", &json!({ "enabled": true })).unwrap();
+        assert_eq!([&usual["show"], &usual["exteriorStudSize"], &usual["interiorStudSize"]], ["none", "2x6", "2x4"]);
+        let own = json!({ "standard": "metric", "exteriorStudSize": "45x195", "joistSize": "38x240", "rafterSize": "2X8", "studSpacing": 0.3, "joistSpacing": 0.3 });
+        let r = s.execute("framing", &own).unwrap();
+        assert_eq!(
+            [&r["standard"], &r["exteriorStudSize"], &r["interiorStudSize"], &r["joistSize"], &r["rafterSize"]],
+            ["metric", "45x195", "45x95", "38x240", "2x8"]
+        );
+        assert_eq!((&r["studSpacing"], &r["joistSpacing"]), (&json!(0.3), &json!(0.3)));
+        let none = json!({ "standard": "northAmerican", "exteriorStudSize": null, "joistSize": null, "rafterSize": null, "studSpacing": null, "joistSpacing": null });
+        assert_eq!(s.execute("framing", &none).unwrap(), usual);
+        let e = s.execute("framing", &json!({ "joistSize": "2x7" })).unwrap_err().to_string();
+        assert!(e.contains("joistSize") && e.contains("2x10"), "{e}");
+        for (old, new) in
+            [("area", "polygon"), ("remove", "removeAt"), ("stock", "exteriorStudSize"), ("joistDepth", "joistSize"), ("rafterDepth", "rafterSize")]
+        {
+            let e = s.execute("framing", &json!({ old: 0.2 })).unwrap_err().to_string();
+            assert!(e.contains(new), "{e}");
+        }
+    }
+
+    #[test]
+    fn the_members_are_listed_with_their_size_and_length_when_asked_for() {
+        let mut s = house();
+        s.execute("framing", &json!({ "enabled": true })).unwrap();
+        let r = &s.execute("arch.inspect", &json!({ "framing": true, "members": true })).unwrap()["framing"];
+        let list = r["memberList"].as_array().unwrap();
+        let counted: u64 = r["members"].as_object().unwrap().values().filter_map(Value::as_u64).sum();
+        assert_eq!((list.len() as u64, &r["truncated"]), (counted, &json!(false)));
+        let stud = list.iter().find(|m| m["role"] == "stud").unwrap();
+        assert!(stud["id"].as_str().unwrap().starts_with("w0/stud@") && stud["length"].as_f64() > Some(2.0), "{stud}");
+        assert!(s.execute("arch.inspect", &json!({ "framing": true })).unwrap()["framing"].get("memberList").is_none());
+    }
+
+    /// What a wall and an opening have of their own goes where they go.
+    #[test]
+    fn the_framing_of_a_wall_and_an_opening_is_carried_by_every_change_of_them() {
+        use cadcraft_doc::arch::{HeaderSide, OpeningFraming, WallFraming, arch_handle};
+        let mut s = house();
+        s.execute("window", &json!({ "wall": "w0", "offset": 6.0, "width": 1.2, "height": 1.1, "sill": 0.9 })).unwrap();
+        let own = Some(Box::new(WallFraming { stud: LumberSize::named("2x8"), bearing: Some(true), ..Default::default() }));
+        let round = Some(Box::new(OpeningFraming { header_plies: Some(3), header_side: Some(HeaderSide::Inside), ..Default::default() }));
+        {
+            let doc = s.doc_mut().unwrap();
+            doc.arch.walls[0].framing = own.clone();
+            doc.arch.openings[0].framing = round.clone();
+        }
+        // The walls and openings that carry it.
+        let carried = |s: &Session| {
+            let m = &s.doc().unwrap().arch;
+            (m.walls.iter().filter(|w| w.framing == own).count(), m.openings.iter().filter(|o| o.framing == round).count())
+        };
+        assert_eq!(carried(&s), (1, 1));
+        let w0 = arch_handle(cadcraft_doc::ArchId(0)).hex();
+        for (cmd, params, want) in [
+            ("copy", json!({ "handles": [w0], "from": [0, 0], "to": [0, 20] }), (2, 2)),
+            ("mirror", json!({ "handles": [w0], "p1": [0, -5], "p2": [8, -5] }), (2, 2)),
+            ("arch.wall.stretch", json!({ "id": "w0", "end": "start", "to": [-1, 0] }), (1, 1)),
+            ("wall.split", json!({ "id": "w0", "at": [3, 0] }), (2, 1)),
+            ("opening.edit", json!({ "id": "o0", "width": 1.5 }), (1, 1)),
+        ] {
+            let before = s.doc().unwrap().arch.clone();
+            s.execute(cmd, &params).unwrap();
+            assert_ne!(s.doc().unwrap().arch, before, "{cmd}");
+            assert_eq!(carried(&s), want, "{cmd}");
+            s.execute("undo", &json!({})).unwrap();
+            assert_eq!(s.doc().unwrap().arch, before, "{cmd}");
+        }
+    }
+
+    #[test]
     fn hostile_settings_are_refused() {
         let mut s = house();
         for p in [
             json!({ "show": "half" }),
             json!({ "studSpacing": 0 }),
-            json!({ "stock": 1e300 }),
-            json!({ "area": [[0, 0], [1, 1]] }),
-            json!({ "area": [[0, 0], [4, 4], [4, 0], [0, 4]] }),
-            json!({ "area": [[0, 0], [4, 0], [4, 4]], "level": 9 }),
+            json!({ "joistSize": "1e300x240" }),
+            json!({ "exteriorStudSize": 0.14 }),
+            json!({ "standard": "imperial" }),
+            json!({ "enabled": "yes" }),
+            json!({ "polygon": [[0, 0], [1, 1]] }),
+            json!({ "polygon": [[0, 0], [4, 4], [4, 0], [0, 4]] }),
+            json!({ "polygon": [[0, 0], [4, 0], [4, 4]], "level": 9 }),
             json!({ "walls": 1 }),
         ] {
             assert!(s.execute("framing", &p).is_err(), "{p}");
@@ -285,10 +428,10 @@ mod tests {
         let mut s = house();
         let wall = |n: u32| cadcraft_doc::arch::object_handle("wall", cadcraft_doc::arch::ArchId(n)).unwrap().hex();
         for y in [0.0, 6.0] {
-            s.execute("framing", &json!({ "area": [[-1, y - 1.0], [9, y - 1.0], [9, y + 1.0], [-1, y + 1.0]] })).unwrap();
+            s.execute("framing", &json!({ "polygon": [[-1, y - 1.0], [9, y - 1.0], [9, y + 1.0], [-1, y + 1.0]] })).unwrap();
         }
         let two = s.execute("framing", &json!({ "show": "areas" })).unwrap();
-        assert_eq!((two["framedWalls"].as_u64(), two["areas"].as_array().map(Vec::len)), (Some(2), Some(2)));
+        assert_eq!((two["shownWalls"].as_u64(), two["areas"].as_array().map(Vec::len)), (Some(2), Some(2)));
         // One wall moved by itself leaves the areas; the whole house takes them along.
         let kept = s.doc().unwrap().arch.frame.clone();
         s.execute("move", &json!({ "handles": [wall(1)], "from": [0, 0], "to": [1, 0] })).unwrap();
@@ -298,15 +441,18 @@ mod tests {
         let ring = s.doc().unwrap().arch.frame.as_ref().unwrap().areas[0].ring.clone();
         assert!(ring[0].near(Vec2::new(19.0, 4.0), 1e-9), "{ring:?}");
         let moved = s.execute("framing", &json!({ "show": "areas" })).unwrap();
-        assert_eq!(moved["framedWalls"], 2);
+        assert_eq!(moved["shownWalls"], 2);
         // The one under the point goes back to its finish, the other stays.
-        assert!(s.execute("framing", &json!({ "remove": [0, 0] })).is_err());
-        let one = s.execute("framing", &json!({ "remove": [24, 5] })).unwrap();
-        assert_eq!((one["framedWalls"].as_u64(), one["areas"].as_array().map(Vec::len)), (Some(1), Some(1)));
+        assert!(s.execute("framing", &json!({ "removeAt": [0, 0] })).is_err());
+        let one = s.execute("framing", &json!({ "removeAt": [24, 5] })).unwrap();
+        assert_eq!((one["shownWalls"].as_u64(), one["areas"].as_array().map(Vec::len)), (Some(1), Some(1)));
         s.start("framing").unwrap();
         s.input(Input::Keyword("Remove".into())).unwrap();
         assert_eq!(s.current_prompt().unwrap().message, "Pick a point inside the area to put back");
         s.input(Input::Point(Vec2::new(24.0, 11.0))).unwrap();
+        assert!(s.doc().unwrap().arch.frame.as_ref().is_some_and(|f| f.enabled && f.areas.is_empty()));
+        s.start("framing").unwrap();
+        s.input(Input::Text("Off".into())).unwrap();
         assert!(s.doc().unwrap().arch.frame.is_none());
     }
 }

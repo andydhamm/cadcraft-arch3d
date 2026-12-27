@@ -86,7 +86,7 @@ pub fn room_runs(model: &ArchModel, room: &Room) -> Vec<MoldingRun> {
 
 /// Those of [`room_runs`] that show: on a wall that shows its studs nothing does.
 pub fn shown_runs(model: &ArchModel, room: &Room) -> Vec<MoldingRun> {
-    runs_on(model, room, &|w| crate::frame::of_wall(model, w).is_none())
+    runs_on(model, room, &|w| !crate::frame::wall_shows(model, w))
 }
 
 /// The runs on the walls that are `finished`.

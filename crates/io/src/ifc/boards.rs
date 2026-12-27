@@ -26,15 +26,7 @@ pub(super) fn emit(ctx: &mut Ctx) {
 
 /// The predefined type of the framing members in `material`.
 pub(super) fn member_type(material: &str) -> &'static str {
-    let part = material.strip_prefix("frame-").and_then(|m| m.split(':').next()).unwrap_or("");
-    match part {
-        "stud" | "trimmer" | "cripple" => "STUD",
-        "plate" => "PLATE",
-        "post" => "POST",
-        "rafter" => "RAFTER",
-        "purlin" => "PURLIN",
-        _ => "MEMBER",
-    }
+    cadcraft_arch::frame::of_mesh(material).map_or("MEMBER", |(framed, role)| role.ifc_type(framed))
 }
 
 #[cfg(test)]

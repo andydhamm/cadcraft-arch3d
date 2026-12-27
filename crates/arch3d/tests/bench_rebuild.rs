@@ -322,3 +322,71 @@ fn three_hundred_walls_incremental_edit_under_10ms() {
         assert!(times[2] < 10.0, "median one-wall update {:.2} ms (budget 10 ms)", times[2]);
     }
 }
+
+/// 300 walls with their framing switched on (and shown or not): a full build < 50 ms, one wall changed < 5 ms, and the
+/// frame by itself < 10 ms and < 1 ms (medians of 5, release).
+#[test]
+fn three_hundred_framed_walls_stay_within_the_same_budget() {
+    use cadcraft_arch::frame::HouseFrame;
+    use cadcraft_doc::arch::FrameSettings;
+    let median = |mut run: Box<dyn FnMut() -> f64 + '_>| {
+        let mut times: Vec<f64> = (0..5).map(|_| run()).collect();
+        times.sort_by(f64::total_cmp);
+        times[2]
+    };
+    let ms = |t: Instant| t.elapsed().as_secs_f64() * 1000.0;
+    let mut model = build_300_wall_grid();
+    let mut report = Vec::new();
+    for (name, frame) in [
+        ("off", None),
+        ("on", Some(FrameSettings { enabled: true, ..Default::default() })),
+        ("shown", Some(FrameSettings { enabled: true, whole: true, ..Default::default() })),
+    ] {
+        model.frame = frame;
+        let full = median(Box::new(|| {
+            let t = Instant::now();
+            assert!(cadcraft_arch3d::build(&model).meshes.len() >= 300);
+            ms(t)
+        }));
+        let (mut cache, _) = cadcraft_arch3d::SceneCache::new(&model);
+        let mut k = 0;
+        let mut edited = model.clone();
+        let one = median(Box::new(|| {
+            k += 1;
+            edited.walls[0].end.x += if k % 2 == 0 { 0.25 } else { -0.25 };
+            let t = Instant::now();
+            let stats = cache.update(&edited);
+            let took = ms(t);
+            assert!(stats.incremental && stats.rebuilt >= 1 && stats.rebuilt * 10 <= stats.objects, "{stats:?}");
+            took
+        }));
+        assert_eq!(cache.scene().digest(), cadcraft_arch3d::build(&edited).digest());
+        report.push((name, "full", full, 50.0));
+        report.push((name, "one wall", one, 5.0));
+    }
+    let alone = median(Box::new(|| {
+        let t = Instant::now();
+        assert!(HouseFrame::make(&model, None).members().count() > 300);
+        ms(t)
+    }));
+    report.push(("frame alone", "full", alone, 10.0));
+    let mut frame = Some(HouseFrame::make(&model, None));
+    let mut k = 0;
+    let one = median(Box::new(|| {
+        k += 1;
+        model.walls[0].end.x += if k % 2 == 0 { 0.25 } else { -0.25 };
+        let old = frame.take();
+        let t = Instant::now();
+        frame = Some(HouseFrame::make(&model, old));
+        ms(t)
+    }));
+    report.push(("frame alone", "one wall", one, 1.0));
+    for (name, what, took, _) in &report {
+        println!("{name}, {what}: {took:.2} ms");
+    }
+    if !cfg!(debug_assertions) {
+        for (name, what, took, budget) in report {
+            assert!(took < budget, "{name}, {what}: {took:.2} ms (budget {budget} ms)");
+        }
+    }
+}
