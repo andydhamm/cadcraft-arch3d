@@ -15,7 +15,7 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![CommandSpec::new("roofauto", "Roof Automatic", run_roofauto)
         .menu(&["Architecture", "Roof and Ceilings", "Roof", "Automatic"])
         .alias(&["ra"])
-        .params("{pitchRise?, pitchRun?, overhang?, thickness?, fascia?, soffit?, level?, walls?: [{wall, directive, pitch?, overhang?, eaveHeight?}], style?: hip|gable|shed|flat|gambrel|mansard|dutchGable|halfHip|arched|curved, lowWall?, upperRise?, breakHeight?, rise?, through?: [[run, height]], fall?, parapet?, parapetCap?, returns?, rafterTails?, rafterEnd?: plumb|taper, gableTrim?: none|beams|truss, beamSpacing?, memberWidth?, memberDepth?, gutters?}")
+        .params("{pitchRise?, pitchRun?, overhang?, thickness?, fascia?, soffit?, level?: name or index (default the top level; only what no higher storey stands on is roofed), walls?: [{wall, directive, pitch?, overhang?, eaveHeight?}], style?: hip|gable|shed|flat|gambrel|mansard|dutchGable|halfHip|arched|curved, lowWall?, upperRise?, breakHeight?, rise?, through?: [[run, height]], fall?, parapet?, parapetCap?, returns?, rafterTails?, rafterEnd?: plumb|taper, gableTrim?: none|beams|truss, beamSpacing?, memberWidth?, memberDepth?, gutters?}")
         .interactive(|_| Ok(Box::new(RoofAutoM::default()))),
     CommandSpec::new("wall.gable", "Gable End", run_wall_gable)
         .menu(&["Architecture", "Roof and Ceilings", "Gable End"])
@@ -331,9 +331,6 @@ fn run_roofauto(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(cmd, "`thickness` must be between 0 and 2"));
     }
 
-    // Parse level
-    let level_name = str_param(p, "level").map(|s| s.to_string());
-
     // Parse per-wall directives
     let mut directives: Vec<WallEnd> = Vec::new();
     if let Some(walls_val) = p.get("walls") {
@@ -360,11 +357,7 @@ fn run_roofauto(s: &mut Session, p: &Value) -> Result<Value> {
     }
 
     // Determine target level
-    let target_level = if let Some(name) = level_name {
-        s.doc()?.arch.levels.iter().position(|l| l.name == name).map(|i| i as u32).ok_or_else(|| bad(cmd, format!("level `{name}` not found")))?
-    } else {
-        top_level(&s.doc()?.arch)
-    };
+    let target_level = roof_level(cmd, &s.doc()?.arch, p)?;
 
     // Build roof on a copy of the model to validate
     let mut model = s.doc()?.arch.clone();
@@ -457,14 +450,19 @@ fn apply_ends(model: &mut cadcraft_doc::arch::ArchModel, ends: &[WallEnd]) {
     }
 }
 
+/// The level `p` names, by its name or its index; else the top one.
+fn roof_level(cmd: &str, arch: &cadcraft_doc::arch::ArchModel, p: &Value) -> Result<u32> {
+    match p.get("level").filter(|v| !v.is_null()) {
+        Some(v) => super::views::level_of(cmd, arch, v),
+        None => Ok(top_level(arch)),
+    }
+}
+
 /// The automatic roof `p` rebuilds: its style and its trim stay unless `p` names others.
 fn stored_roof(s: &Session, p: &Value) -> Result<Roof> {
     let arch = &s.doc()?.arch;
-    let level = match str_param(p, "level") {
-        Some(name) => arch.levels.iter().find(|l| l.name == name).map(|l| l.index),
-        None => Some(top_level(arch)),
-    };
-    Ok(arch.roofs.iter().find(|r| Some(r.level) == level && !r.manual && !r.hand_edited).cloned().unwrap_or_default())
+    let level = roof_level("roofauto", arch, p)?;
+    Ok(arch.roofs.iter().find(|r| r.level == level && !r.manual && !r.hand_edited).cloned().unwrap_or_default())
 }
 
 /// Rebuild every automatic roof from the model's current walls.

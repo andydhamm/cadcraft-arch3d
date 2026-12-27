@@ -73,13 +73,20 @@ pub(crate) fn outside_walls(m: &ArchModel, level: u32) -> (HashSet<ArchId>, Hash
     (standing.map(|w| w.id).collect(), outline.map(|e| e.wall).collect())
 }
 
+/// `level` and the ones above it: walls on any of them shape the roof of `level`, which ends where a higher storey
+/// stands.
+pub(crate) fn storeys_from(m: &ArchModel, level: u32) -> Vec<u32> {
+    let base = m.level(level).map_or(f64::NEG_INFINITY, |l| l.elevation);
+    m.levels.iter().filter(|l| l.index == level || l.elevation > base).map(|l| l.index).collect()
+}
+
 /// Delete `ids` and what is on them. The automatic roof of a level that lost outside walls follows
 /// when the ones left all stand round closed outlines (or none is left); with an outline open it
 /// stays as it was, and the next wall drawn there rebuilds it.
 fn delete_walls(s: &mut Session, ids: &[ArchId]) -> Result<Value> {
     let gone = with_ceilings(s, |d| {
         let mut levels: Vec<u32> = d.arch.roofs.iter().map(|r| r.level).collect();
-        levels.retain(|l| ids.iter().any(|id| outside_walls(&d.arch, *l).0.contains(id)));
+        levels.retain(|l| storeys_from(&d.arch, *l).into_iter().any(|on| ids.iter().any(|id| outside_walls(&d.arch, on).0.contains(id))));
         let placed: Vec<ArchId> = d.arch.dormers.iter().filter(|x| has_place(&d.arch, x)).map(|x| x.id).collect();
         let gone = d.arch.remove_walls(ids);
         levels.retain(|l| {

@@ -238,7 +238,7 @@ fn run_deck(s: &mut Session, p: &Value) -> Result<Value> {
         Some(Value::Null) => 0,
         Some(Value::String(n)) => find_level(arch, n)?,
         Some(Value::Number(n)) => {
-            let i = n.as_u64().unwrap_or(0);
+            let i = n.as_u64().ok_or_else(|| bad("deck", "`level` index must be a non-negative integer"))?;
             if i < arch.levels.len() as u64 {
                 i as usize
             } else {

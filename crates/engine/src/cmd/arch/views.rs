@@ -195,13 +195,13 @@ fn label_id(raw: &str, prefix: char) -> Option<ArchId> {
 }
 
 /// A level index from a name or an index.
-fn level_of(cmd: &str, arch: &ArchModel, v: &Value) -> Result<u32> {
+pub(super) fn level_of(cmd: &str, arch: &ArchModel, v: &Value) -> Result<u32> {
     let found = match v {
         Value::Number(n) => n.as_u64().and_then(|i| u32::try_from(i).ok()).filter(|i| arch.level(*i).is_some()),
-        Value::String(n) => arch.levels.iter().find(|l| l.name.trim().eq_ignore_ascii_case(n.trim())).map(|l| l.index),
+        Value::String(n) => arch.levels.iter().position(|l| l.name.trim().eq_ignore_ascii_case(n.trim())).and_then(|i| u32::try_from(i).ok()),
         _ => None,
     };
-    found.ok_or_else(|| bad(cmd, "`level` must be the name or index of a level of the drawing"))
+    found.ok_or_else(|| bad(cmd, format!("no level {v}: `level` must be the name or index of a level of the drawing")))
 }
 
 /// The room `raw` names (a label or a room name), among the rooms of `level` when given.

@@ -9,8 +9,10 @@
 use cadcraft_doc::{ArchId, ArchModel, Roof, RoofDirective, RoofPlane, Wall};
 use cadcraft_geom::Vec2;
 
+use crate::roof_storeys::{moved_out, open_parts};
+
 /// One edge of the outer-face footprint, attributed to the wall it came from.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct FootprintEdge {
     /// The wall this edge belongs to.
     pub wall: ArchId,
@@ -18,24 +20,39 @@ pub struct FootprintEdge {
     pub a: Vec2,
     /// End point of the edge.
     pub b: Vec2,
+    /// Whether a higher storey stands along it: the roof ends there at the wall.
+    pub against: bool,
+}
+
+impl FootprintEdge {
+    pub(crate) fn new(wall: ArchId, a: Vec2, b: Vec2) -> Self {
+        FootprintEdge { wall, a, b, against: false }
+    }
 }
 
 /// The outer-face footprint of a building level: a CCW ring of points plus the
 /// per-edge wall attribution.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Footprint {
     /// CCW outer ring points, no repeated first point.
     pub outer: Vec<Vec2>,
     /// Edges in ring order; `edges[i]` runs `outer[i]` → `outer[(i+1) % n]`.
     pub edges: Vec<FootprintEdge>,
+    /// Outlines of the higher storeys that stand inside it, where its roof has a hole.
+    pub holes: Vec<Vec<Vec2>>,
 }
 
 impl Footprint {
     /// The ring `outer` (counter-clockwise), its edge `i` belonging to the `i`th of `walls`.
     pub(crate) fn of(outer: Vec<Vec2>, walls: impl Iterator<Item = ArchId>) -> Footprint {
         let ends = outer.iter().copied().zip(outer.iter().copied().cycle().skip(1));
-        let edges = walls.zip(ends).map(|(wall, (a, b))| FootprintEdge { wall, a, b }).collect();
-        Footprint { outer, edges }
+        let edges = walls.zip(ends).map(|(wall, (a, b))| FootprintEdge::new(wall, a, b)).collect();
+        Footprint { outer, edges, holes: Vec::new() }
+    }
+
+    /// Whether a higher storey stands beside it.
+    pub(crate) fn meets_storey(&self) -> bool {
+        !self.holes.is_empty() || self.edges.iter().any(|e| e.against)
     }
 }
 
@@ -123,7 +140,7 @@ fn footprints_of(model: &ArchModel, level: u32, eaves: bool) -> Vec<Footprint> {
     }
 
     // 2. Centre-line graph: give each connected building its own centroid (centre of its bounds).
-    let centre_lines: Vec<FootprintEdge> = candidates.iter().map(|w| FootprintEdge { wall: w.id, a: w.start, b: w.end }).collect();
+    let centre_lines: Vec<FootprintEdge> = candidates.iter().map(|w| FootprintEdge::new(w.id, w.start, w.end)).collect();
     let centre_origin = ring_origin(&centre_lines);
     let kept = centre_lines.clone();
     let mut centroids: std::collections::BTreeMap<ArchId, Vec2> = std::collections::BTreeMap::new();
@@ -201,7 +218,7 @@ fn footprints_of(model: &ArchModel, level: u32, eaves: bool) -> Vec<Footprint> {
         if !a.is_finite() || !b.is_finite() || a.near(b, 1e-9) {
             continue;
         }
-        edges.push(FootprintEdge { wall: wall.id, a, b });
+        edges.push(FootprintEdge::new(wall.id, a, b));
     }
     if edges.len() < 3 {
         return Vec::new();
@@ -271,7 +288,7 @@ fn valid_footprint(mut ring: Vec<FootprintEdge>, candidates: &[&Wall]) -> Option
             std::mem::swap(&mut e.a, &mut e.b);
         }
     }
-    Some(Footprint { outer: ring.iter().map(|e| e.a).collect(), edges: ring })
+    Some(Footprint { outer: ring.iter().map(|e| e.a).collect(), edges: ring, holes: Vec::new() })
 }
 
 /// Whether two of the walls cross between their ends: no outline runs along both.
@@ -319,7 +336,7 @@ fn angular_ring(edges: &[FootprintEdge]) -> Option<Vec<FootprintEdge>> {
         return None;
     }
     let starts: Vec<Vec2> = merged.iter().map(|e| e.a).collect();
-    Some(merged.iter().enumerate().filter_map(|(i, e)| Some(FootprintEdge { wall: e.wall, a: e.a, b: *starts.get((i + 1) % n)? })).collect())
+    Some(merged.iter().enumerate().filter_map(|(i, e)| Some(FootprintEdge::new(e.wall, e.a, *starts.get((i + 1) % n)?))).collect())
 }
 
 /// Distance from `p` to segment `a`-`b`.
@@ -554,7 +571,7 @@ fn walk_ring(edges: &[FootprintEdge], origin: Vec2) -> Option<Vec<FootprintEdge>
         let next = at.get(&current)?.iter().copied().find(|&i| !used.get(i).copied().unwrap_or(true))?;
         *used.get_mut(next)? = true;
         let e = edges.get(next)?;
-        let oriented = if vkey(e.a, origin) == current { e.clone() } else { FootprintEdge { wall: e.wall, a: e.b, b: e.a } };
+        let oriented = if vkey(e.a, origin) == current { e.clone() } else { FootprintEdge::new(e.wall, e.b, e.a) };
         current = vkey(oriented.b, origin);
         ring.push(oriented);
     }
@@ -564,9 +581,9 @@ fn walk_ring(edges: &[FootprintEdge], origin: Vec2) -> Option<Vec<FootprintEdge>
     Some(ring)
 }
 
-/// Drop vertices where two consecutive edges are collinear and continue in the same direction.
-#[allow(dead_code)]
-fn merge_straight(ring: &mut Vec<FootprintEdge>, _origin: Vec2) {
+/// Drop vertices where two consecutive edges are collinear and continue in the same direction, both along eaves or both
+/// at a higher storey.
+pub(crate) fn merge_straight(ring: &mut Vec<FootprintEdge>, _origin: Vec2) {
     const TOL: f64 = 1e-6;
     'outer: loop {
         let n = ring.len();
@@ -578,6 +595,9 @@ fn merge_straight(ring: &mut Vec<FootprintEdge>, _origin: Vec2) {
             let (Some(prev), Some(next)) = (ring.get(i), ring.get(j)) else {
                 return;
             };
+            if prev.against != next.against {
+                continue;
+            }
             let (pa, pb) = (prev.a, prev.b);
             if (pb.x - next.a.x) * (pb.x - next.a.x) + (pb.y - next.a.y) * (pb.y - next.a.y) >= TOL * TOL {
                 continue;
@@ -642,9 +662,9 @@ pub fn outset_footprint(fp: &Footprint, overhang: f64) -> Result<Footprint, Roof
                 best_j = j;
             }
         }
-        edges.push(FootprintEdge { wall: fp.edges[best_j].wall, a, b });
+        edges.push(FootprintEdge::new(fp.edges[best_j].wall, a, b));
     }
-    Ok(Footprint { outer, edges })
+    Ok(Footprint { outer, edges, holes: Vec::new() })
 }
 
 /// One slope per `fp.edges`.
@@ -653,7 +673,7 @@ pub fn outset_footprint(fp: &Footprint, overhang: f64) -> Result<Footprint, Roof
 /// the wall's `roof_pitch` (rise) over the roof's run, falling back to `roof.slope()`
 /// when the pitch is non-finite or the run is not positive.
 pub fn wall_slopes(model: &ArchModel, _level: u32, fp: &Footprint, roof: &Roof) -> Vec<f64> {
-    let gable = |edge: &FootprintEdge| model.wall(edge.wall).is_some_and(|w| w.roof_directive == RoofDirective::Gable);
+    let gable = |edge: &FootprintEdge| edge.against || model.wall(edge.wall).is_some_and(|w| w.roof_directive == RoofDirective::Gable);
     let slopes = fp.edges.iter().zip(pitch_slopes(model, fp, roof));
     slopes.map(|(edge, slope)| if gable(edge) { f64::INFINITY } else { slope }).collect()
 }
@@ -737,6 +757,8 @@ pub enum RoofError {
     TooComplex,
     /// A degenerate geometry: a non-finite node, or no usable roof planes.
     Degenerate,
+    /// A higher storey stands on all of the level.
+    Covered,
     /// The roof's style does not fit the building; the reason, for the user.
     Shape(&'static str),
 }
@@ -759,6 +781,7 @@ impl std::fmt::Display for RoofError {
                 RoofError::Skeleton => "the roof skeleton could not be built or failed its checks",
                 RoofError::TooComplex => "the roof has too many planes to be stored",
                 RoofError::Degenerate => "the roof geometry is degenerate",
+                RoofError::Covered => "a higher storey stands on all of this level, so nothing of it is left to roof",
                 RoofError::Shape(why) => why,
             }
         )
@@ -790,11 +813,12 @@ const SNAP_GRIDS: [f64; 3] = [1e-5, 1e-4, 1e-3];
 /// `fp` with its points on a grid, and edges that are in line on it joined.
 fn snapped(fp: &Footprint, grid: f64) -> Footprint {
     let on = |p: Vec2| Vec2::new((p.x / grid).round() * grid, (p.y / grid).round() * grid);
-    let mut edges: Vec<FootprintEdge> = fp.edges.iter().map(|e| FootprintEdge { wall: e.wall, a: on(e.a), b: on(e.b) }).collect();
+    let mut edges: Vec<FootprintEdge> = fp.edges.iter().map(|e| FootprintEdge { a: on(e.a), b: on(e.b), ..e.clone() }).collect();
     edges.retain(|e| e.a.dist(e.b) > grid);
     let origin = ring_origin(&edges);
     merge_straight(&mut edges, origin);
-    Footprint { outer: edges.iter().map(|e| e.a).collect(), edges }
+    let holes = fp.holes.iter().map(|h| h.iter().map(|p| on(*p)).collect()).collect();
+    Footprint { outer: edges.iter().map(|e| e.a).collect(), edges, holes }
 }
 
 /// The slope of every edge of an outline.
@@ -802,10 +826,8 @@ type Slopes<'a> = &'a dyn Fn(&Footprint) -> Vec<f64>;
 
 /// The overhung outline of `fp`, its slopes and its skeleton.
 fn skeleton_of(slopes: Slopes<'_>, roof: &Roof, fp: &Footprint) -> Result<(Footprint, Vec<f64>, cadcraft_geom::Skeleton), RoofError> {
-    let fp = match outset_footprint(fp, roof.overhang.max(0.0)) {
-        Ok(fp) => fp,
-        Err(e) => return Err(e),
-    };
+    let overhang = roof.overhang.max(0.0);
+    let fp = if fp.meets_storey() { moved_out(fp, &vec![overhang; fp.edges.len()])? } else { outset_footprint(fp, overhang)? };
 
     let slopes = slopes(&fp);
 
@@ -818,7 +840,10 @@ fn skeleton_of(slopes: Slopes<'_>, roof: &Roof, fp: &Footprint) -> Result<(Footp
     // which the skeleton cannot handle. Use a tiny slope instead, then restore 0.0.
     let skel_slopes: Vec<f64> = slopes.iter().map(|s| if *s == 0.0 { 1e-6 } else { *s }).collect();
 
-    let skel = match cadcraft_geom::roof_skeleton(&fp.outer, &[], &[skel_slopes]) {
+    // No plane rises from the storeys that stand in the outline.
+    let mut all = vec![skel_slopes];
+    all.extend(fp.holes.iter().map(|h| vec![f64::INFINITY; h.len()]));
+    let skel = match cadcraft_geom::roof_skeleton(&fp.outer, &fp.holes, &all) {
         Ok(skel) => skel,
         Err(_) => return Err(RoofError::Skeleton),
     };
@@ -844,7 +869,7 @@ pub fn roof_geometry(model: &ArchModel, level: u32, roof: &Roof) -> Result<RoofG
     if !roof.pitch_rise.is_finite() || !roof.pitch_run.is_finite() || !roof.overhang.is_finite() || !roof.thickness.is_finite() {
         return Err(RoofError::Degenerate);
     }
-    let fp = match footprint_of(model, level, true) {
+    let fp = match open_parts(model, level, footprints_of(model, level, true))?.into_iter().next() {
         Some(fp) => fp,
         None => {
             if !model.walls.iter().any(|w| w.exterior && is_eave_wall(model, w, level)) {
@@ -896,7 +921,7 @@ pub(crate) fn planes_over(geom: &RoofGeom, roof: &Roof) -> Result<Vec<RoofPlane>
 
     let mut planes = Vec::with_capacity(skel.faces.len());
     for face in &skel.faces {
-        // Only ring 0 exists here (the footprint has no holes).
+        // The others are the storeys that stand in the outline.
         if face.ring != 0 {
             continue;
         }
@@ -959,12 +984,11 @@ pub fn build_roof(model: &ArchModel, level: u32, roof: &Roof) -> Result<Roof, Ro
     if !roof.pitch_rise.is_finite() || !roof.pitch_run.is_finite() || !roof.overhang.is_finite() || !roof.thickness.is_finite() {
         return Err(RoofError::Degenerate);
     }
-    let main = match footprint_of(model, level, true) {
-        Some(fp) if crate::roof_shape::is_shaped(model, roof, &fp) => crate::roof_shape::build(model, level, roof, &fp)?,
-        _ => {
-            let geom = roof_geometry(model, level, roof)?;
-            (planes_over(&geom, roof)?, crate::roofedge::roof_edges_geom(&geom))
-        }
+    let mut buildings = open_parts(model, level, footprints_of(model, level, true))?.into_iter();
+    let main = match buildings.next() {
+        Some(fp) => building_roof(model, level, roof, fp)?,
+        // There is none: this says why.
+        None => return Err(roof_geometry(model, level, roof).err().unwrap_or(RoofError::BadFootprint)),
     };
     let (mut planes, mut edges) = main;
     if planes.is_empty() {
@@ -976,9 +1000,14 @@ pub fn build_roof(model: &ArchModel, level: u32, roof: &Roof) -> Result<Roof, Ro
 
     // Detached buildings on the level, each under its own planes. One that cannot be roofed, or
     // that would take the roof past its limit, is left open rather than costing the main house its
-    // roof.
-    for fp in footprints_of(model, level, true).into_iter().skip(1) {
-        let Ok((more, more_edges)) = building_roof(model, level, roof, fp) else { continue };
+    // roof. The parts of one building beside a higher storey are roofed together or not at all.
+    for fp in buildings {
+        let part = fp.meets_storey();
+        let (more, more_edges) = match building_roof(model, level, roof, fp) {
+            Err(e) if part => return Err(e),
+            Err(_) => continue,
+            Ok(made) => made,
+        };
         if planes.len() + more.len() > cadcraft_doc::MAX_ROOF_PLANES {
             continue;
         }
@@ -1016,7 +1045,9 @@ fn building_roof(model: &ArchModel, level: u32, roof: &Roof, fp: Footprint) -> R
         return crate::roof_shape::build(model, level, roof, &fp);
     }
     let geom = geometry_over(model, level, roof, fp)?;
-    Ok((planes_over(&geom, roof)?, crate::roofedge::roof_edges_geom(&geom)))
+    let planes = planes_over(&geom, roof)?;
+    let edges = if geom.fp.meets_storey() { crate::roof_shape::plane_edges(&geom.fp, &planes) } else { crate::roofedge::roof_edges_geom(&geom) };
+    Ok((planes, edges))
 }
 
 /// [`build_roof`], or the plain roof of the walls when only the style, or the walls' own overhangs and
@@ -1162,7 +1193,7 @@ mod tests {
     use cadcraft_geom::Vec2;
 
     fn fe(i: u32, a: (f64, f64), b: (f64, f64)) -> FootprintEdge {
-        FootprintEdge { wall: ArchId(i), a: Vec2::new(a.0, a.1), b: Vec2::new(b.0, b.1) }
+        FootprintEdge::new(ArchId(i), Vec2::new(a.0, a.1), Vec2::new(b.0, b.1))
     }
 
     fn square_edges() -> Vec<FootprintEdge> {
@@ -1358,7 +1389,7 @@ mod tests {
         let mut edges = square_edges();
         for (i, e) in square_edges().into_iter().enumerate() {
             let sh = Vec2::new(10.0, 0.0);
-            edges.push(FootprintEdge { wall: ArchId(4 + i as u32), a: e.a + sh, b: e.b + sh });
+            edges.push(FootprintEdge::new(ArchId(4 + i as u32), e.a + sh, e.b + sh));
         }
         let origin = ring_origin(&edges);
         let comps = components(&edges, origin);

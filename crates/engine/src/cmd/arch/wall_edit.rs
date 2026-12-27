@@ -11,7 +11,7 @@ use cadcraft_doc::{Level, Wall};
 use cadcraft_geom::{Mat3, Vec2};
 use serde_json::{Value, json};
 
-use super::delete::{outside_walls, with_ceilings};
+use super::delete::{outside_walls, storeys_from, with_ceilings};
 use super::roofauto::refresh_auto_roofs_on;
 use super::wall::{MIN_INSIDE_RADIUS, resolve_level};
 use super::wall_split::wall_type_default;
@@ -40,7 +40,7 @@ pub(crate) fn change_walls<T>(s: &mut Session, moved: Option<(&[ArchId], &Mat3)>
     rooms_follow(&mut after, &before, moved);
     super::room::guard_doors(&before, &after, "wall")?;
     let outside = |m: &ArchModel, level: u32| -> Vec<Wall> {
-        let (ids, _) = outside_walls(m, level);
+        let ids: HashSet<ArchId> = storeys_from(m, level).into_iter().flat_map(|l| outside_walls(m, l).0).collect();
         m.walls.iter().filter(|w| ids.contains(&w.id)).cloned().collect()
     };
     let mut levels: Vec<u32> = before.roofs.iter().map(|r| r.level).collect();

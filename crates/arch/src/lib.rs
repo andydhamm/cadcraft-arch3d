@@ -87,6 +87,7 @@ pub mod roof;
 mod roof_eaves;
 pub mod roof_parts;
 pub mod roof_shape;
+mod roof_storeys;
 pub mod roofedge;
 pub mod room;
 pub mod room_finish;

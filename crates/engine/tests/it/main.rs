@@ -241,6 +241,7 @@ mod rename_keeps_extras;
 mod rename_material_plotstyle;
 mod repeated_handles;
 mod revcloud_recognised;
+mod roof_beside_storey;
 mod room_tag;
 mod rotate_reference;
 mod rotation_grip_input;

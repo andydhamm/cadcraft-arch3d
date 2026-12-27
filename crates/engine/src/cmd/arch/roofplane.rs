@@ -474,7 +474,12 @@ pub fn run_roofplane(s: &mut Session, p: &Value) -> Result<Value> {
         None => 0.1,
         Some(v) => depth_param(v).ok_or_else(|| bad("roofplane", "`soffit` must be a finite number"))?,
     };
-    let level = p.get("level").and_then(Value::as_u64).map(|v| v as usize);
+    let level = match p.get("level").filter(|v| !v.is_null()) {
+        // A number that is no level's is taken for the top one.
+        Some(Value::Number(n)) if n.is_u64() => n.as_u64().and_then(|i| usize::try_from(i).ok()),
+        Some(v) => Some(super::views::level_of("roofplane", &s.doc()?.arch, v)? as usize),
+        None => None,
+    };
 
     let trim = trim_params("roofplane", p, &RoofTrim::default())?;
     let reply = create_roof_plane(s, points, (base_0, base_1), pitch_rise, pitch_run, thickness, fascia, soffit, level, curve)?;

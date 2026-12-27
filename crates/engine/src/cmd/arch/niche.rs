@@ -82,8 +82,10 @@ fn run_niche(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
         }
     };
 
-    if let Some(lv) = str_param(p, "level") {
-        let level = d.arch.levels.iter().find(|l| l.name == lv).ok_or_else(|| bad(CMD, format!("unknown level `{lv}`")))?;
+    if let Some(v) = p.get("level").filter(|v| !v.is_null()) {
+        let index = super::views::level_of(CMD, &d.arch, v)?;
+        let level = d.arch.level(index).ok_or_else(|| bad(CMD, format!("no level {v}")))?;
+        let lv = &level.name;
         if !wall.spans_level(level, &d.arch.levels) {
             return Err(bad(CMD, format!("wall {host} does not span level `{lv}`")));
         }

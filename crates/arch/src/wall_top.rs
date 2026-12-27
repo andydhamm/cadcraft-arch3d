@@ -58,7 +58,7 @@ pub fn wall_reaches_level(w: &Wall, level: u32) -> bool {
 }
 
 /// `points` (sorted by `u`) as the top of a wall `len` long: from end to end, without the points that
-/// lie on the line between their neighbours. An end no roof covers keeps the height nearest to it.
+/// lie on the line between their neighbours. A short end no roof covers keeps the height nearest to it.
 fn whole_top(points: &[Vec2], len: f64) -> Vec<Vec2> {
     let start = points.first().filter(|p| p.x > 1e-9).map(|p| Vec2::new(0.0, p.y));
     let end = points.last().filter(|p| p.x < len - 1e-9).map(|p| Vec2::new(len, p.y));
@@ -143,13 +143,33 @@ pub fn roof_top_polyline_in(model: &ArchModel, fp: Option<&Footprint>, wall: &Wa
         }
         Some(2.0 * height(near)? - height(far)?)
     };
+    let stations = top_stations(model, wall, (dir, out), len);
+    // Where no roof lies over a stretch longer than the wall is thick, as under a higher storey, the wall keeps its own
+    // height.
+    let bare = |i: Option<usize>| {
+        let ends = i.and_then(|i| Some((*stations.get(i)?, *stations.get(i + 1)?)));
+        ends.is_some_and(|(a, b)| b - a > wall.thickness && height((a + b) / 2.0).is_none())
+    };
+    let own = top - base;
     let mut points: Vec<Vec2> = Vec::new();
-    for u in top_stations(model, wall, (dir, out), len) {
-        let Some(v) = height(u) else { continue };
+    for (i, u) in stations.iter().copied().enumerate() {
+        let (before, after) = (bare(i.checked_sub(1)), bare(Some(i)));
+        let Some(v) = height(u) else {
+            if before || after {
+                points.push(Vec2::new(u, own));
+            }
+            continue;
+        };
+        if before {
+            points.push(Vec2::new(u, own));
+        }
         // Where a high plane ends over a low one the wall's top has a step.
         match (beside(u, -STEP_PROBE), beside(u, STEP_PROBE)) {
             (Some(left), Some(right)) if (left - right).abs() > STEP => points.extend([Vec2::new(u, left), Vec2::new(u, right)]),
             _ => points.push(Vec2::new(u, v)),
+        }
+        if after {
+            points.push(Vec2::new(u, own));
         }
     }
     if points.is_empty() {
