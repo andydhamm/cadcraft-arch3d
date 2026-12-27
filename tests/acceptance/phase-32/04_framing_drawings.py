@@ -119,6 +119,9 @@ roof = reply_with(ok(HOUSE + [ON, cmd('framing.plan', {"roof": True}), cmd('arch
 if not any(l['kind'] == 'rafter' and l['layer'] == 'S-FRAM-ROOF' for l in roof['lines']) or roof['fills'] or any(l['kind'] == 'joist' and l['layer'] == 'S-FRAM-FLOR' for l in roof['lines']):
     fail("the plan of the roofs has their rafters, no studs and no floor joists")
 expect_apart(roof['labels'], "the roof framing plan")
+level = reply_with(ok(HOUSE + [ON, cmd('framing.plan', {"roof": True, "level": "Upper"}), cmd('arch.inspect', {"plan": True})], "the roofs of a level"), 'plan')['plan']
+if [l for l in level['lines'] if l['layer'] == 'S-FRAM-ROOF'] != [l for l in roof['lines'] if l['layer'] == 'S-FRAM-ROOF']:
+    fail("the plan of the roofs of the one level that has any is the same")
 print("ok: the framing plan has studs, headers, joists, sizes that say what is there, an arrow and one notice")
 
 # 3. A section with its frame.
@@ -150,6 +153,17 @@ for bad_cmd, says in ((cmd('elevation', {"wall": "w0"}), 'framing: true'), (cmd(
     if not was_refused(rc, se) or says not in se:
         fail(f"{bad_cmd} is refused and the message says {says}: {se[-300:]}")
 print("ok: the drawing of a wall has its header, its holes and a number under every stud, none over another")
+
+# A gable wall has one plate at its foot, however high its header; a wall that is deleted leaves no drawing of the house.
+rr = ok(HOUSE + [ON, cmd('window', {"wall": "w6", "offset": 3.0, "width": 1.5, "height": 1.8, "sill": 0.9}), cmd('framing.walls', {"ids": ["w0", "w6"]}),
+                 cmd('wall.delete', {"id": "w0"}), cmd('arch.inspect', {"views": True})], "a gable wall and one that goes")
+got = reply_with(rr, 'views')['views']
+gone, gable = by_id(got, 'v2', 'the views'), by_id(got, 'v3', 'the views')
+if 'w0 is gone' not in (gone['error'] or '') or gone['lines'] or len(gone['labels']) != 1:
+    fail(f"the drawing of a deleted wall says that it is gone: {gone['error']}, {gone['labels']}")
+if not any(l['text'] == "Plates 2x6: 1 below, 2 above" for l in gable['labels']):
+    fail(f"one plate below and two above: {[l['text'] for l in gable['labels'] if 'Plate' in l['text']]}")
+print("ok: a gable wall says how many plates it has; the drawing of a deleted wall says that it is gone")
 
 # 5. Files: a sheet, and DXF with the layers that are on.
 with tempfile.TemporaryDirectory() as tmp:
