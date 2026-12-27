@@ -1,0 +1,139 @@
+//! What a camera in a room sees of the open air, with `windowStops`: everything out there is darkened alike,
+//! through whatever hole or glass it is seen, and nothing in the building is.
+#![allow(clippy::unwrap_used, clippy::panic)]
+
+use super::glass_tests::{even_sky, matte};
+use super::maps_tests::{SIZE, shoot_with};
+use super::*;
+use crate::camera::{Camera, FullCamera};
+use crate::gputest::shared_compute;
+use crate::lit_frame::Lighting;
+use crate::types::{ArchId, MaterialDef, Mesh, Scene3d};
+use cadcraft_doc::arch::{ArchModel, Level, Opening, OpeningKind, Room, Wall};
+use cadcraft_geom::{Vec2, Vec3};
+
+fn ring(x: [f64; 2], y: [f64; 2]) -> Vec<Vec2> {
+    [(0, 0), (1, 0), (1, 1), (0, 1)].map(|(i, j)| Vec2::new(x[i], y[j])).to_vec()
+}
+
+fn wall(id: u32, [ax, ay, bx, by]: [f64; 4]) -> Wall {
+    let (start, end) = (Vec2::new(ax, ay), Vec2::new(bx, by));
+    Wall { id: ArchId(id), start, end, thickness: 0.2, height: 2.4, exterior: true, ..Default::default() }
+}
+
+/// A room of 6 x 5 m. Wall 1 is the south one, at y = -0.1, and is left out of the model for the test to add.
+fn room() -> ArchModel {
+    let mut m = ArchModel { levels: vec![Level::default()], ..Default::default() };
+    m.rooms.push(Room { id: ArchId(1), polygon: ring([0.0, 6.0], [0.0, 5.0]), ..Default::default() });
+    m.walls = vec![wall(2, [6.1, -0.1, 6.1, 5.1]), wall(3, [6.1, 5.1, -0.1, 5.1]), wall(4, [-0.1, 5.1, -0.1, -0.1])];
+    m
+}
+
+const SOUTH: [f64; 4] = [-0.1, -0.1, 6.1, -0.1];
+
+fn opening(kind: OpeningKind, style: &str, offset: f64, width: f64, [sill, height]: [f64; 2]) -> Opening {
+    Opening { id: ArchId(1), host: ArchId(1), offset, width, height, sill, kind, style: style.into(), ..Default::default() }
+}
+
+/// `m`, black but for its glass, on wide white ground.
+fn on_ground(m: &ArchModel) -> Scene3d {
+    let mut s = Scene3d::build(m);
+    let black = MaterialDef { base_color: [0.0, 0.0, 0.0, 1.0], ..matte() };
+    s.materials.extend(s.meshes.iter().filter(|m| !m.material.contains("glass")).map(|m| (m.material.clone(), black.clone())));
+    let mut ground = Mesh::new("mat", ArchId(77));
+    ground.push_prism(&ring([-40.0, 40.0], [-40.0, 40.0]), -0.6, -0.5);
+    s.meshes.push(ground);
+    s.materials.insert("mat".into(), matte());
+    s
+}
+
+fn view(eye: [f64; 3], to: [f64; 3], fov: f64) -> Camera {
+    Camera::Full(FullCamera::new(Vec3::new(eye[0], eye[1], eye[2]), Vec3::new(to[0], to[1], to[2]), fov))
+}
+
+/// The luminance of each pixel without the setting and with 3 stops, on a day whose sun stands behind the house as
+/// one looks out of the south wall, and what the tracer had to say.
+fn day(s: &Scene3d, camera: &Camera) -> Option<(Vec<[f32; 2]>, Option<String>)> {
+    let gpu = shared_compute()?;
+    let opts = PathOptions { spp: 32, bounces: 2, denoise: false, rt: false, ..PathOptions::default() };
+    let sky = Lighting { sun: Some(crate::Light { dir: [0.0, 0.6, 0.8], ..crate::Light::DEFAULT }), ..even_sky(8000.0, true) };
+    let mut dark = sky.clone();
+    dark.look.window_stops = 3.0;
+    let [a, b] = [&sky, &dark].map(|l| shoot_with(&gpu, s, camera.clone(), l, &opts));
+    let pairs = a.light.iter().zip(&b.light).map(|(a, b)| [super::luminance(*a), super::luminance(*b)]).collect();
+    Some((pairs, b.stats.texture_note))
+}
+
+/// Every pixel as bright as only the open air is (4500 nits and more) is 3 stops darker, `least` of them and more,
+/// from the ground and from the sky.
+fn all_darkened(what: &str, s: &Scene3d, camera: &Camera, least: usize) {
+    let Some((pairs, note)) = day(s, camera) else { return };
+    assert_eq!(note, None, "{what}");
+    let bright: Vec<_> = pairs.iter().enumerate().filter(|(_, p)| p[0] > 4500.0).collect();
+    let (sky, ground) = (bright.iter().filter(|(_, p)| p[0] < 8500.0).count(), bright.iter().filter(|(_, p)| p[0] > 10_000.0).count());
+    assert!(sky >= least && ground >= least, "{what}: {sky} pixels of sky, {ground} of ground");
+    for (i, [a, b]) in bright {
+        let (x, y) = (i as u32 % SIZE, i as u32 / SIZE);
+        assert!((b / a - 0.125).abs() < 0.08, "{what}: {b} of {a} at ({x}, {y})");
+    }
+}
+
+/// The hole of a window is wider than its glass: what shows beside the pane is as dark as what shows through it.
+#[test]
+fn no_strip_beside_the_glass_stays_bright() {
+    for style in ["fixed", "slider", "double-hung", "casement"] {
+        let mut m = room();
+        m.walls.push(wall(1, SOUTH));
+        m.openings.push(opening(OpeningKind::Window, style, 3.1, 1.2, [0.7, 1.4]));
+        all_darkened(style, &on_ground(&m), &view([1.9, 1.4, 1.5], [3.1, -0.1, 1.3], 55.0), 40);
+    }
+}
+
+/// The garden behind a glass wall is as dark as the sky over it.
+#[test]
+fn a_glass_wall_darkens_the_garden_too() {
+    let mut m = room();
+    let glass = cadcraft_doc::arch::GLASS_WALL_TYPE.to_string();
+    m.walls.push(Wall { wall_type: glass, thickness: cadcraft_doc::arch::GLASS_THICKNESS, ..wall(1, SOUTH) });
+    all_darkened("a glass wall", &on_ground(&m), &view([2.0, 4.0, 1.6], [3.5, 0.0, 1.0], 70.0), 100);
+}
+
+/// So is what one sees through an opening with nothing in it.
+#[test]
+fn an_open_doorway_darkens_ground_and_sky_alike() {
+    let mut m = room();
+    m.walls.push(wall(1, SOUTH));
+    m.openings.push(opening(OpeningKind::CasedOpening, "", 3.1, 1.6, [0.0, 2.1]));
+    all_darkened("an open doorway", &on_ground(&m), &view([2.0, 3.0, 1.6], [3.1, 0.0, 1.2], 60.0), 60);
+}
+
+/// The raster view keeps the 128 largest rooms; the setting works in every room of a building of any size.
+#[test]
+fn a_small_room_of_a_large_building_counts() {
+    let mut m = room();
+    m.walls.push(wall(1, SOUTH));
+    m.openings.push(opening(OpeningKind::Window, "fixed", 3.1, 1.6, [0.7, 1.4]));
+    let far = |k: u32| (100.0 + 10.0 * f64::from(k % 12), 100.0 + 10.0 * f64::from(k / 12));
+    m.rooms.extend((0..132).map(|k| {
+        let (x, y) = far(k);
+        Room { id: ArchId(10 + k), polygon: ring([x, x + 9.0], [y, y + 9.0]), ..Default::default() }
+    }));
+    all_darkened("a small room", &on_ground(&m), &view([2.4, 2.4, 1.5], [3.1, -0.1, 1.3], 50.0), 60);
+}
+
+/// A closet too shallow to be a room of its own is not the open air.
+#[test]
+fn a_closet_behind_a_glass_door_is_indoors() {
+    let mut m = room();
+    m.walls.push(wall(1, SOUTH));
+    m.rooms[0].polygon =
+        [[0.0, 0.0], [6.0, 0.0], [6.0, 5.0], [4.0, 5.0], [4.0, 4.5], [2.0, 4.5], [2.0, 5.0], [0.0, 5.0]].map(|[x, y]| Vec2::new(x, y)).to_vec();
+    for (id, line) in [(5, [4.0, 5.1, 4.0, 4.55]), (6, [4.0, 4.55, 2.0, 4.55]), (7, [2.0, 4.55, 2.0, 5.1])] {
+        m.walls.push(Wall { thickness: 0.1, exterior: false, ..wall(id, line) });
+    }
+    m.openings.push(opening(OpeningKind::Window, "fixed", 3.1, 2.4, [0.8, 1.4]));
+    m.openings.push(Opening { id: ArchId(2), host: ArchId(6), ..opening(OpeningKind::Door, "glass-panel", 1.0, 1.0, [0.0, 2.1]) });
+    let Some((pairs, note)) = day(&on_ground(&m), &view([3.0, 1.0, 1.5], [3.0, 5.0, 1.2], 60.0)) else { return };
+    assert_eq!(note, None);
+    assert!(pairs.iter().any(|p| p[0] > 1.0) && pairs.iter().all(|[a, b]| a == b), "the closet and the room round it");
+}

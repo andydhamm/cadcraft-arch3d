@@ -24,7 +24,7 @@ fn pane(z: f32, half: f32) -> Mesh {
     m
 }
 
-fn matte() -> MaterialDef {
+pub(super) fn matte() -> MaterialDef {
     MaterialDef { base_color: [0.5, 0.5, 0.5, 1.0], roughness: 1.0, ..Default::default() }
 }
 
@@ -104,7 +104,7 @@ fn under_a_pane(floor: [f32; 4]) -> (Scene3d, Camera) {
 }
 
 /// A sky of one `radiance` above the horizon, black below it, and no sun.
-fn even_sky(radiance: f32, visible: bool) -> Lighting {
+pub(super) fn even_sky(radiance: f32, visible: bool) -> Lighting {
     let mut env = crate::environment::Environment { visible, ..crate::environment::Environment::uniform([radiance; 3], 32, 16) };
     env.rgb.iter_mut().skip(32 * 8).for_each(|p| *p = [0.0; 3]);
     env.key = env.compute_key();
@@ -257,4 +257,29 @@ fn window_stops_leave_a_picture_alone() {
     assert!(stats.rt, "{:?}", stats.rt_error);
     let near = |y: u32| (i32::from(blue(&b, y)) - i32::from(blue(&c, y))).abs() < 20;
     assert!(near(sky) && near(board), "{} {} and {} {}", blue(&b, sky), blue(&b, board), blue(&c, sky), blue(&c, board));
+}
+
+/// Where glass, or anything else, ends in front of a picture, the pixels along its edge show the two sides of
+/// it and nothing brighter: the sky that lights the scene is not in them.
+#[test]
+fn an_edge_against_a_picture_has_no_seam() {
+    use cadcraft_doc::arch::Backdrop;
+    let (mut s, up) = under_a_pane([0.0, 0.0, 0.0, 1.0]);
+    s.backdrop = Some(Backdrop::Colour { colour: [48, 96, 192] });
+    // A black shelf over a part of the view, half of it in front of the glass.
+    let mut shelf = Mesh::new("mat", ArchId(8));
+    let corners = [[-9.0, 0.37], [9.0, 0.37], [9.0, 1.0], [-9.0, 1.0]].map(|[x, y]| cadcraft_geom::Vec2::new(x, y));
+    shelf.push_prism(&corners, 2.8, 2.9);
+    s.meshes.push(shelf);
+    let sky = even_sky(1000.0, false);
+    let mut dark = sky.clone();
+    dark.look.window_stops = 5.0;
+    let opts = PathOptions { spp: 64, bounces: 1, denoise: false, exposure: Exposure::Fixed(1.0 / 1000.0), rt: false, ..PathOptions::default() };
+    for lighting in [&sky, &dark] {
+        let Some((rgba, _)) = finished(&s, &up, lighting, &opts) else { return };
+        let most = [0, 1, 2].map(|c| rgba.iter().skip(c).step_by(4).copied().max().unwrap());
+        assert!((0..3).all(|c| most[c] <= [48, 96, 192][c] + 1), "no pixel is brighter than the picture: {most:?}");
+        let least = (0..SIZE).map(|x| rgba[(x * 4 + 2) as usize].min(rgba[((SIZE * (SIZE - 1) + x) * 4 + 2) as usize])).min().unwrap();
+        assert!(least > 150, "nor is it dark along the edge of the glass: {least}");
+    }
 }

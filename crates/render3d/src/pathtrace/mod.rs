@@ -38,6 +38,8 @@ mod lens;
 pub mod maps;
 #[cfg(test)]
 mod maps_tests;
+#[cfg(test)]
+mod outlook_tests;
 mod passes;
 mod post;
 pub mod rt;
