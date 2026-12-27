@@ -585,6 +585,9 @@ pub fn build_clipped(
     Fitted { light_view_proj, range, size: SHADOW_SIZE }.build(device, queue, meshes, clip)
 }
 
+/// The box around nothing: any other box added to it is what it becomes.
+const NOTHING: Bounds3 = Bounds3::new([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+
 /// How many texels of the largest map the side of a path must be high for the map to take the path in. A lower
 /// one would cost the shadows of the house more than its own is worth.
 const PATH_TEXELS: f64 = 12.0;
@@ -599,7 +602,7 @@ pub(crate) struct Standing {
 
 impl Standing {
     pub fn of(scene: &Scene3d) -> Standing {
-        let mut out = Standing { bounds: Bounds3::empty(), terrain: Vec::new(), paths: Vec::new() };
+        let mut out = Standing { bounds: NOTHING, terrain: Vec::new(), paths: Vec::new() };
         for (i, m) in scene.meshes.iter().enumerate() {
             match cadcraft_arch3d::probe::part_of(m) {
                 "terrain" => out.terrain.push(i),
@@ -666,7 +669,7 @@ fn shaded_sides(m: &Mesh, sun: [f32; 3], solid: bool) -> Option<Sides> {
         if dot(n, sun) * n[2] > 0.0 || faces_down || dot(n, n) <= 0.0 {
             continue;
         }
-        let s = found.get_or_insert(Sides { bounds: Bounds3::empty(), height: 0.0 });
+        let s = found.get_or_insert(Sides { bounds: NOTHING, height: 0.0 });
         for (p, q) in [(a, b), (b, c), (c, a)] {
             s.bounds.extend(&Bounds3::new(p, p));
             if p[0] == q[0] && p[1] == q[1] {
@@ -1006,6 +1009,9 @@ mod tests {
             let want = if counts { Bounds3::new(house.min, [f64::from(to), 7.0, 3.0]) } else { house };
             assert!(close(casters(&with_path, sun), want), "{thick} m thick, to {to}: {:?}", casters(&with_path, sun));
         }
+        // Wherever the house stands, the map lies around it and not around the origin as well.
+        scene.meshes = vec![cuboid("wall", [500.0, 700.0, 10.0], [508.0, 706.0, 13.0]), cuboid("terrain", [480.0, 680.0, 9.0], [520.0, 720.0, 10.0])];
+        assert!(close(casters(&scene, sun), Bounds3::new([500.0, 700.0, 10.0], [508.0, 706.0, 13.0])));
         // On a lot with nothing else the path is what the map is for.
         let path = cuboid("path-road-asphalt", [8.0, -7.0, 0.0], [12.0, -4.0, 0.6]);
         let bare = Scene3d { meshes: vec![path], bounds: scene.bounds, ..Default::default() };
