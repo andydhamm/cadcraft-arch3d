@@ -62,13 +62,17 @@ const OFF_THE_FACE: f32 = 0.06;
 // How far a space reaches above its ceiling (`SLACK` in spaces.rs).
 const ABOVE_CEILING: f32 = 0.05;
 
+// How far below a ceiling the place `room_at` looked up lies, where the camera looks down on that ceiling.
+var<private> sunk: f32 = 0.0;
+
 // The space `q` is in as the camera sees it, or -1: under its ceiling and inside its outline or in the walls just
 // around it. What lies a little above the ceiling, no more than ABOVE_CEILING and `over`, is in the space where the
 // line of sight comes up through it, and outdoors where the camera looks down on it. From there what lies less
-// than `over` below is outdoors too.
+// than `over` below is outdoors too, as `sunk` tells.
 fn room_at(q: vec3<f32>, over: f32) -> i32 {
     let count = min(u32(rm.head.x), 128u);
     let eye = p.camera_pos;
+    sunk = 0.0;
     for (var i = 0u; i < count; i = i + 1u) {
         let r = rm.rooms[i];
         let b = rm.boxes[i];
@@ -76,11 +80,12 @@ fn room_at(q: vec3<f32>, over: f32) -> i32 {
         // How far the place and the camera are above the ceiling.
         let high = q.z - dot(c.xy, q.xy - b.xy) - c.z + ABOVE_CEILING;
         let eye_high = eye.z - dot(c.xy, eye.xy - b.xy) - c.z + ABOVE_CEILING;
-        if (q.z < r.x || high > select(ABOVE_CEILING + over, -over, eye_high > 0.0)) {
+        let from_above = eye_high > 0.0;
+        if (q.z < r.x || high > select(ABOVE_CEILING + over, 0.0, from_above)) {
             continue;
         }
         // Above it, the place in the ceiling the camera looks through counts.
-        let at = select(q.xy, mix(q.xy, eye.xy, high / max(high - eye_high, 1.0e-4)), high > 0.0 && eye_high <= 0.0);
+        let at = select(q.xy, mix(q.xy, eye.xy, high / max(high - eye_high, 1.0e-4)), high > 0.0);
         if (any(at < b.xy) || any(at > b.zw)) {
             continue;
         }
@@ -92,13 +97,16 @@ fn room_at(q: vec3<f32>, over: f32) -> i32 {
             let d = e.zw - e.xy;
             let t = clamp(dot(at - e.xy, d) / max(dot(d, d), 1e-12), 0.0, 1.0);
             if (length(at - e.xy - d * t) < rm.head.z) {
-                return i32(i);
+                inside = true;
+                break;
             }
             if ((e.y > at.y) != (e.w > at.y) && at.x < e.x + (at.y - e.y) / d.y * d.x) {
                 inside = !inside;
             }
         }
-        if (inside) {
+        if (inside && from_above && high > -over) {
+            sunk = max(sunk, -high);
+        } else if (inside) {
             return i32(i);
         }
     }
@@ -520,7 +528,9 @@ fn fs(v: VOut) -> @location(0) vec4<f32> {
         if (drawn() || (p.flags & (4u | 256u)) != 0u) {
             direct = direct * step(0.5, lit_sun_visibility(v.wpos, face));
         } else {
-            direct = direct * sun_share(v.wpos, face, room);
+            // Of a wall that shows below the ceiling it stands on, what would be seen of it on the ceiling.
+            let lift = select(0.0, sunk + 0.002, sunk > 0.0 && room < 0);
+            direct = direct * sun_share(v.wpos + vec3<f32>(0.0, 0.0, lift), face, room);
         }
     }
     if (glass_on()) {
