@@ -17,8 +17,8 @@ use cadcraft_render3d::pathtrace::{CacheOutcome, PathOptions, cache, request_com
 /// Default pixel size for `render`.
 const DEFAULT_SIZE: (u32, u32) = (2400, 1600);
 
-/// The largest side `render` honours: wgpu's default `max_texture_dimension_2d`. A larger request
-/// would be shrunk silently, so the `PROJECTED` line would stop describing the PNG.
+/// The largest side `render` honours: wgpu's default `max_texture_dimension_2d`. The normal picture is
+/// made smaller than asked, in the same proportions, where the card's textures end before.
 const MAX_SIZE: u32 = 8192;
 
 /// Exit status when `render` finds no GPU adapter.
@@ -364,6 +364,8 @@ pub(crate) fn render(a: &RenderArgs, io: &mut Streams) -> Result<(), RenderError
     io.errln(format_args!("LIGHTS {} shadowed={shadowed} drawn={drawn}", scene.lights.len()));
     io.errln(format_args!("SHADOWMAPS built={}", off.shadow_maps_built()));
     if let Some(info) = final_info {
+        // The normal picture is no larger than the card's textures.
+        let size = if info.mode == "path" { size } else { cadcraft_render3d::offscreen::fit_size(off.device(), size) };
         io.errln(format_args!(
             "FINAL renders={} size={}x{} mode={} spp={} cache={}",
             off.final_renders(),

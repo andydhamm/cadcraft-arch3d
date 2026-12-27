@@ -164,19 +164,25 @@ pub(super) struct Extras {
     pub copies: bool,
     /// The still keeps apart what the camera sees behind clear glass (`LOOKS_OUT` in `pt/kernel.wgsl`).
     pub looks_out: bool,
+    /// The scene has glowing surfaces or lamps shut in their models (`HAS_LAMPS` in `pt/common.wgsl`).
+    pub lamps: bool,
 }
 
 impl Extras {
     /// For a scene with copies and nothing else.
-    pub const COPIES: Extras = Extras { copies: true, looks_out: false };
+    pub const COPIES: Extras = Extras { copies: true, looks_out: false, lamps: false };
 
     /// How a kernel with these is compiled.
     pub fn options(self) -> wgpu::PipelineCompilationOptions<'static> {
-        let constants: &[(&str, f64)] = match (self.copies, self.looks_out) {
-            (false, false) => &[],
-            (true, false) => &[("HAS_COPIES", 1.0)],
-            (false, true) => &[("LOOKS_OUT", 1.0)],
-            (true, true) => &[("HAS_COPIES", 1.0), ("LOOKS_OUT", 1.0)],
+        let constants: &[(&str, f64)] = match (self.copies, self.looks_out, self.lamps) {
+            (false, false, false) => &[],
+            (true, false, false) => &[("HAS_COPIES", 1.0)],
+            (false, true, false) => &[("LOOKS_OUT", 1.0)],
+            (true, true, false) => &[("HAS_COPIES", 1.0), ("LOOKS_OUT", 1.0)],
+            (false, false, true) => &[("HAS_LAMPS", 1.0)],
+            (true, false, true) => &[("HAS_COPIES", 1.0), ("HAS_LAMPS", 1.0)],
+            (false, true, true) => &[("LOOKS_OUT", 1.0), ("HAS_LAMPS", 1.0)],
+            (true, true, true) => &[("HAS_COPIES", 1.0), ("LOOKS_OUT", 1.0), ("HAS_LAMPS", 1.0)],
         };
         wgpu::PipelineCompilationOptions { constants, ..Default::default() }
     }
@@ -289,9 +295,9 @@ impl PtPipelines {
 }
 
 impl RqPtPipelines {
-    /// The path kernel of a still that keeps apart what the camera sees behind clear glass.
-    pub fn looking_out(&self, gpu: &ComputeGpu, cache: Option<&wgpu::PipelineCache>) -> Result<wgpu::ComputePipeline, String> {
-        extended(gpu, cache, "trace_main", Extras { looks_out: true, ..Extras::COPIES }, true, || self.rq_pipeline_layout.clone())
+    /// The path kernel with `extras`; it serves scenes with and without copies.
+    pub fn with(&self, gpu: &ComputeGpu, cache: Option<&wgpu::PipelineCache>, extras: Extras) -> Result<wgpu::ComputePipeline, String> {
+        extended(gpu, cache, "trace_main", Extras { copies: true, ..extras }, true, || self.rq_pipeline_layout.clone())
     }
 
     /// The ray-query pipelines of `gpu`: built on the first call and kept with the device (and its

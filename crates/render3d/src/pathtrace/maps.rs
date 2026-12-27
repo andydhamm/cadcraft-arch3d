@@ -99,12 +99,15 @@ pub struct MaterialMaps {
     pub tile: [f32; 2],
     /// Texels under half alpha are holes.
     pub cutout: bool,
+    /// Layer + 1 of the picture of what the surface gives off, and the nits it multiplies.
+    pub glow: u32,
+    pub glow_nits: [f32; 3],
     /// How much of the surface is seen, times the texel's alpha; `None` when it is not see-through.
     pub opacity: Option<f32>,
 }
 
 /// Floats of one material's record in the aux buffer.
-pub const RECORD_FLOATS: usize = 12;
+pub const RECORD_FLOATS: usize = 16;
 
 impl MaterialMaps {
     /// The record `pt/maps.wgsl` reads.
@@ -113,7 +116,9 @@ impl MaterialMaps {
         let [nu, nv] = self.normal_scale;
         let alpha = if self.opacity.is_some() { 2.0 } else { f32::from(self.cutout) };
         let opacity = self.opacity.unwrap_or(1.0);
-        [self.colour as f32, self.normal as f32, self.surface as f32, alpha, r, g, b, self.roughness, self.metallic, nu, nv, opacity]
+        let [glow_r, glow_g, glow_b] = self.glow_nits;
+        let (colour, normal, surface, glow) = (self.colour as f32, self.normal as f32, self.surface as f32, self.glow as f32);
+        [colour, normal, surface, alpha, r, g, b, self.roughness, self.metallic, nu, nv, opacity, glow, glow_r, glow_g, glow_b]
     }
 }
 
@@ -193,6 +198,11 @@ impl MapPlan {
             maps.normal = layer_of(&mut self.data, Data::Normal(key.clone()), budget.max_layers, &mut self.dropped);
             *data_natural = edge.max(*data_natural);
         }
+        if let (Some(edge), Some(key), true) = (size(&def.emission_texture), &def.emission_texture, def.emission > 0.0) {
+            maps.glow = layer_of(&mut self.colour, Colour::Image(key.clone()), budget.max_layers, &mut self.dropped);
+            maps.glow_nits = super::glow::emission_of(def);
+            *colour_natural = edge.max(*colour_natural);
+        }
         let surface = [&def.occlusion_texture, &def.roughness_texture, &def.metallic_texture].map(|k| (size(k), k.clone()));
         // The path tracer finds occlusion itself, so an occlusion image alone needs no layer.
         if surface.iter().skip(1).any(|(edge, _)| edge.is_some()) {
@@ -203,7 +213,7 @@ impl MapPlan {
             maps.surface = layer_of(&mut self.data, Data::Surface([None, rough, metal]), budget.max_layers, &mut self.dropped);
         }
         maps.opacity = def.blend.then(|| finite(def.base_color[3], 1.0).clamp(0.0, 1.0));
-        if maps.colour == 0 && maps.normal == 0 && maps.surface == 0 && maps.opacity.is_none() {
+        if maps.colour == 0 && maps.normal == 0 && maps.surface == 0 && maps.glow == 0 && maps.opacity.is_none() {
             return None;
         }
         let (albedo, metallic, roughness, _) = crate::pipeline::material_def_pbr(def);

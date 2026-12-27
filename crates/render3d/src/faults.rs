@@ -15,6 +15,14 @@ pub enum Fault {
 }
 
 impl Fault {
+    /// The fault in a few words, for a step that is left out.
+    pub(crate) fn brief(&self) -> String {
+        match self {
+            Fault::Memory => "the graphics card has not enough memory left".into(),
+            Fault::Other(e) => e.trim().to_string(),
+        }
+    }
+
     /// The fault in words; for want of memory, with what takes the most of it in `scene`.
     pub fn explain(&self, scene: Option<&Scene3d>) -> String {
         match self {
@@ -31,6 +39,35 @@ impl Fault {
             Fault::Other(e) => format!("the graphics card reported an error: {}", e.trim()),
         }
     }
+}
+
+/// Run `work` on `device`: its result, or what `work` or the device says went wrong. For work that can do with less
+/// memory: without enough the caller tries again, or does without it.
+pub(crate) fn attempt<T>(device: &wgpu::Device, work: impl FnOnce() -> Result<T, String>) -> Result<T, Fault> {
+    let watch = Watch::on(device);
+    let done = work();
+    let fault = watch.end().or_else(|| done.as_ref().err().map(|e| Fault::Other(e.clone())));
+    match fault {
+        Some(fault) => {
+            drop(done);
+            // What the work held is free once the device has seen that nothing uses it.
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
+            Err(fault)
+        }
+        None => done.map_err(Fault::Other),
+    }
+}
+
+/// The first of `pieces`, largest first, that `work` has the memory for.
+pub(crate) fn as_large_as_fits<P, T>(pieces: impl IntoIterator<Item = P>, mut work: impl FnMut(P) -> Result<T, Fault>) -> Result<T, Fault> {
+    let mut why = Fault::Memory;
+    for piece in pieces {
+        match work(piece) {
+            Err(Fault::Memory) => why = Fault::Memory,
+            done => return done,
+        }
+    }
+    Err(why)
 }
 
 /// Catches the errors the current thread raises on a device from [`Watch::on`] to [`Watch::end`],
@@ -198,6 +235,37 @@ mod tests {
         assert_eq!([thousands(0), thousands(999), thousands(1000), thousands(8_030_656)], ["0", "999", "1,000", "8,030,656"]);
         assert_eq!(sizes(438_681_600, 268_435_456), ["439 MB", "268 MB"]);
         assert_eq!(sizes(268_435_488, 268_435_456), ["268,435,488 bytes", "268,435,456 bytes"], "sizes that round alike are told apart");
+    }
+
+    #[test]
+    fn work_is_done_in_smaller_pieces_when_memory_is_short() {
+        let run = |most: u32, broken: bool| {
+            let mut tried = Vec::new();
+            let done = as_large_as_fits([800, 400, 200], |piece| {
+                tried.push(piece);
+                match piece {
+                    400 if broken => Err(Fault::Other("broken".into())),
+                    p if p > most => Err(Fault::Memory),
+                    p => Ok(p),
+                }
+            });
+            (done, tried)
+        };
+        assert_eq!(run(900, false), (Ok(800), vec![800]));
+        assert_eq!(run(250, false), (Ok(200), vec![800, 400, 200]));
+        assert_eq!(run(100, false), (Err(Fault::Memory), vec![800, 400, 200]));
+        assert_eq!(run(100, true), (Err(Fault::Other("broken".into())), vec![800, 400]), "smaller pieces do not mend another fault");
+    }
+
+    #[test]
+    fn an_attempt_reports_what_the_device_and_the_work_say() {
+        let Some(gpu) = crate::gputest::shared_compute() else { return };
+        assert_eq!(attempt(&gpu.device, || Ok(3)), Ok(3));
+        assert_eq!(attempt::<()>(&gpu.device, || Err("no".into())), Err(Fault::Other("no".into())));
+        let too_large = gpu.device.limits().max_buffer_size + 4;
+        let desc = wgpu::BufferDescriptor { label: None, size: too_large, usage: wgpu::BufferUsages::STORAGE, mapped_at_creation: false };
+        assert!(attempt(&gpu.device, || Ok(gpu.device.create_buffer(&desc))).is_err());
+        assert_eq!(attempt(&gpu.device, || Ok(4)), Ok(4), "the device goes on");
     }
 
     #[test]

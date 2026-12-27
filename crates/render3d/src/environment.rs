@@ -180,6 +180,9 @@ pub fn hdri_environment(model: &ArchModel, look: &Look) -> Option<Environment> {
         key: 0,
     };
     e.key = e.compute_key();
+    if !look.sky.picture_sun {
+        crate::picture_sun::take_out(&mut e);
+    }
     Some(e)
 }
 

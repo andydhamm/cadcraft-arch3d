@@ -10,6 +10,7 @@ publish = false
 workspace = true
 
 [dependencies]
+cadcraft-arch = { workspace = true }
 cadcraft-arch3d = { workspace = true }
 cadcraft-engine = { workspace = true }
 cadcraft-geom = { workspace = true }
@@ -18,4 +19,3 @@ serde_json = { workspace = true }
 wgpu = { workspace = true }
 
 [dev-dependencies]
-cadcraft-arch = { workspace = true }

@@ -81,6 +81,22 @@ fn the_sky_through_glass_is_counted_once() {
     assert!((share - want).abs() < 0.06, "{share}, not {want}");
 }
 
+/// What a pane mirrors is not left to chance: before a dark room it is even after sixteen samples, and as bright as
+/// its two faces make it.
+#[test]
+fn what_a_pane_mirrors_has_no_grain() {
+    let mut s = scene(&[1.0]);
+    s.materials.insert("mat".into(), MaterialDef { base_color: [0.0, 0.0, 0.0, 1.0], ..matte() });
+    // Black paint still shines a little: the light under the pane is that much.
+    let Some(shot) = shoot(&s, &even_sky(1000.0, true), 2, 16) else { return };
+    let near = |i: u32| (SIZE / 2 - 8..SIZE / 2 + 8).contains(&i);
+    let seen: Vec<f64> = (0..SIZE * SIZE).filter(|i| near(i % SIZE) && near(i / SIZE)).map(|i| f64::from(shot.light[i as usize][1])).collect();
+    let mean = seen.iter().sum::<f64>() / seen.len() as f64;
+    let spread = (seen.iter().map(|l| (l - mean).powi(2)).sum::<f64>() / seen.len() as f64).sqrt() / mean;
+    assert!(mean > 135.0 && mean < 185.0, "{mean} nits of 1000");
+    assert!(spread < 0.2, "the pixels differ by {:.0} %", spread * 100.0);
+}
+
 /// The guides that keep edges sharp show what is behind the glass, through more than one pane.
 #[test]
 fn the_guides_look_through_clear_glass() {

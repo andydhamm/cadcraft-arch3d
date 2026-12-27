@@ -72,7 +72,8 @@ fn srgb_u8(v: f32) -> u8 {
 /// `(luminance-squared sum, hits, clamp loss, adaptive state)`); `aov` reads the guides only when a
 /// denoiser needs them. Sets `stats.denoised`, `denoiser`, `denoise_fallback` and `denoise_seconds`.
 /// `Err` carries a message for a failed render. A learned request that cannot run falls back to
-/// the filter and says why in `stats.denoise_fallback`.
+/// the filter, and where that cannot run either the picture stays as it was traced; `stats.denoise_fallback`
+/// says why.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn finish_linear(
     gpu: &super::device::ComputeGpu,
@@ -114,34 +115,46 @@ pub(super) fn finish_linear(
         })
         .collect();
     let start = std::time::Instant::now();
-    let learned = if opts.denoise_mode == DenoiseMode::Learned {
-        match super::learned::denoise(gpu, super::learned::model_for(gpu, opts.denoise_model), &colors, &aov, size) {
-            Ok(out) => Some(out),
-            Err(why) => {
-                stats.denoise_fallback = Some(why);
-                None
-            }
-        }
-    } else {
-        None
-    };
-    let (out, used) = match learned {
-        Some(mut out) => {
+    let learned = (opts.denoise_mode == DenoiseMode::Learned)
+        .then(|| super::learned::denoise(gpu, super::learned::model_for(gpu, opts.denoise_model), &colors, &aov, size));
+    let filter = || super::denoise::denoise_guided(gpu, &colors, &aov, size, opts.roughness_guide);
+    let (out, used, why) = first_that_runs(learned, filter);
+    stats.denoise_fallback = why;
+    let out = match (out, used) {
+        (Some(mut out), DenoiseMode::Learned) => {
             keep_consistent(&colors, &counts, size, &mut out);
-            (out, DenoiseMode::Learned)
+            out
         }
-        None => (
-            super::denoise::denoise_guided(gpu, &colors, &aov, size, opts.roughness_guide).map_err(|e| format!("denoise: {e}"))?,
-            DenoiseMode::Filter,
-        ),
+        (Some(out), _) => out,
+        // Better a grainy picture than none after all the tracing.
+        (None, _) => sums.to_vec(),
     };
+    // What the denoiser held is free for the steps that follow.
+    let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
     stats.denoise_seconds = start.elapsed().as_secs_f32();
     stats.denoiser = used;
-    stats.denoised = true;
+    stats.denoised = used != DenoiseMode::None;
     if let Some(stage) = opts.keep_linear {
         stats.linear = Some(linear_from_rgb(&out, stage, exposure, film, size));
     }
     Ok(out)
+}
+
+/// What a denoiser made of the picture, which one, and why not the one asked for: the learned one's `learned`
+/// (`None` when it was not asked for), else the filter's, else nothing.
+fn first_that_runs<T>(learned: Option<Result<T, String>>, filter: impl FnOnce() -> Result<T, String>) -> (Option<T>, DenoiseMode, Option<String>) {
+    let why = match learned {
+        Some(Ok(out)) => return (Some(out), DenoiseMode::Learned, None),
+        Some(Err(why)) => Some(why),
+        None => None,
+    };
+    match filter() {
+        Ok(out) => (Some(out), DenoiseMode::Filter, why),
+        Err(e) => {
+            let why = why.map_or_else(String::new, |w| format!("{w}; "));
+            (None, DenoiseMode::None, Some(format!("{why}the filter cannot run: {e}. The picture is not denoised")))
+        }
+    }
 }
 
 /// After a learned denoise: a pixel whose standard error is already small keeps its own value.
@@ -306,6 +319,21 @@ mod tests {
     /// `v` (so the variance of the mean is `v / n`).
     fn grey_frame(w: u32, h: u32, n: f32, v: f32) -> (Vec<[f32; 4]>, Vec<f32>) {
         (vec![[1.0, 1.0, 1.0, v / n]; (w * h) as usize], vec![n; (w * h) as usize])
+    }
+
+    /// A picture is never lost to its denoiser: the filter stands in for the learned one and the picture as traced for both.
+    #[test]
+    fn a_picture_whose_denoiser_cannot_run_is_kept() {
+        let no = |why: &str| Err::<u32, String>(why.into());
+        assert_eq!(first_that_runs(Some(Ok(1)), || Ok(2)), (Some(1), DenoiseMode::Learned, None));
+        assert_eq!(first_that_runs(None, || Ok(2)), (Some(2), DenoiseMode::Filter, None));
+        assert_eq!(first_that_runs(Some(no("no memory")), || Ok(2)), (Some(2), DenoiseMode::Filter, Some("no memory".into())));
+        for learned in [None, Some(no("no memory"))] {
+            let (out, used, why) = first_that_runs(learned.clone(), || no("none left"));
+            let why = why.unwrap();
+            assert_eq!((out, used), (None, DenoiseMode::None));
+            assert!(why.contains("none left") && why.contains("not denoised") && why.contains("no memory") == learned.is_some(), "{why}");
+        }
     }
 
     #[test]

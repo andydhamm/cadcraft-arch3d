@@ -42,7 +42,7 @@ fn equal(scene: &Scene3d, a: &str, b: &str) -> bool {
 }
 
 /// The pictures of `def` with what it reads them as; `sheer` holds the colours of [`Role::Colour`]`(true)`.
-fn pictures_of<'a>(def: &'a mut MaterialDef, sheer: &BTreeSet<String>) -> [(Role, &'a mut Option<String>); 5] {
+fn pictures_of<'a>(def: &'a mut MaterialDef, sheer: &BTreeSet<String>) -> [(Role, &'a mut Option<String>); 6] {
     let thin = def.texture.as_ref().is_some_and(|k| sheer.contains(k));
     [
         (Role::Colour(thin), &mut def.texture),
@@ -50,6 +50,7 @@ fn pictures_of<'a>(def: &'a mut MaterialDef, sheer: &BTreeSet<String>) -> [(Role
         (Role::Data, &mut def.roughness_texture),
         (Role::Data, &mut def.metallic_texture),
         (Role::Data, &mut def.occlusion_texture),
+        (Role::Colour(false), &mut def.emission_texture),
     ]
 }
 

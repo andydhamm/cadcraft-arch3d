@@ -25,6 +25,7 @@ const KEYS: &[&str] = &[
     "roughness",
     "metalness",
     "transparency",
+    "glow",
     "pattern",
     "normalStyle",
     "grain",
@@ -43,7 +44,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .enabled(always)
             .noundo()
             .params(
-                "{name, class?, colour?: \"#rrggbb\", texture?: path | item id, size?: [w, h], roughness?, metalness?, transparency?, \
+                "{name, class?, colour?: \"#rrggbb\", texture?: path | item id, size?: [w, h], roughness?, metalness?, transparency?, glow?: cd/m2, \
                  pattern?: {shape, layout, tile: [w, h], colours: [\"#rrggbb\", ..], grout?: {width, colour}}, \
                  normalMap?, roughnessMap?, metalnessMap?, occlusionMap?, heightMap?: path, normalStyle?: \"opengl\"|\"directx\", \
                  grain?: \"across\"|\"up\"}",
@@ -200,7 +201,9 @@ fn run_new(s: &mut Session, p: &Value) -> Result<Value> {
     } else if let Some(first) = pattern.as_ref().and_then(|p| p.colours.first()) {
         spec.colour = *first;
     }
-    for (key, slot) in [("roughness", &mut spec.roughness), ("metalness", &mut spec.metalness), ("transparency", &mut spec.transparency)] {
+    for (key, slot) in
+        [("roughness", &mut spec.roughness), ("metalness", &mut spec.metalness), ("transparency", &mut spec.transparency), ("glow", &mut spec.glow)]
+    {
         if let Some(v) = given(m, key) {
             *slot = number(key, v)?;
         }
@@ -319,6 +322,20 @@ mod tests {
         let again = s.execute("material.new", &json!({"name": "Slate Grey"})).unwrap();
         assert_ne!(again["item"], r["item"]);
         assert_eq!(s.library.material_spec("user:slate-grey-2").unwrap().class, "other");
+    }
+
+    #[test]
+    fn material_new_takes_a_glow() {
+        let dir = TempDir::new("material-new-glow");
+        let mut s = session(&dir);
+        let r = s.execute("material.new", &json!({"name": "Opal", "class": "glass", "colour": "#ffd0a0", "glow": 1500})).unwrap();
+        assert_eq!(r["material"]["glow"], 1500.0);
+        assert_eq!(s.library.material_spec("user:opal").unwrap().glow, 1500.0);
+        for bad in [json!(-1), json!(2.0e6), json!("bright")] {
+            assert!(s.execute("material.new", &json!({"name": "Bad", "glow": bad})).is_err());
+        }
+        let plain = s.execute("material.new", &json!({"name": "Plain"})).unwrap();
+        assert!(plain["material"].get("glow").is_none());
     }
 
     #[test]

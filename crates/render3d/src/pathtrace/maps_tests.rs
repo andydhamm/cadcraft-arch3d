@@ -217,6 +217,28 @@ fn a_roughness_image_changes_the_highlight() {
     assert!(polished < dull, "off the highlight: polished {polished}, rough {dull}");
 }
 
+/// Relief as steep as a rough stone's, seen from a shallow angle: what leans away from the eye is darker, not black.
+#[test]
+fn steep_relief_seen_at_a_shallow_angle_has_no_black_patches() {
+    let Some(gpu) = crate::gputest::shared_compute() else { return };
+    // Squares that lean 60 degrees one way and the other.
+    let lean = |x: u32, y: u32| if (x / 32 + y / 32) % 2 == 0 { [238, 128, 191, 255] } else { [18, 128, 191, 255] };
+    let def = MaterialDef { normal_texture: Some("n:normal".into()), base_color: [0.5, 0.5, 0.5, 1.0], roughness: 0.6, ..Default::default() };
+    let s = scene(def, &[("n:normal", image(64, lean))]);
+    let sky = super::glass_tests::even_sky(1000.0, false);
+    for azimuth in [0.0, 90.0, 180.0] {
+        let camera = Camera::Orbit(Orbit::at_origin(azimuth, 12.0, 4.0, 14.0));
+        let opts = PathOptions { spp: 128, bounces: 3, denoise: false, ..PathOptions::default() };
+        let shot = shoot_with(&gpu, &s, camera, &sky, &opts);
+        let mut light: Vec<f32> = shot.light.iter().zip(&shot.albedo).filter(|(_, a)| a[0] > 0.45).map(|(l, _)| l[1]).collect();
+        light.sort_by(f32::total_cmp);
+        // Half of the squares lean away; the few pixels at the rim of the plate show the dark beside it too.
+        let (dark, mean) = (light[light.len() / 20], light.iter().sum::<f32>() / light.len() as f32);
+        assert!(light.len() > 200 && mean > 150.0, "{} pixels, {mean} nits", light.len());
+        assert!(dark > 0.5 * mean, "azimuth {azimuth}: {dark} nits in the patches, {mean} on average");
+    }
+}
+
 #[test]
 fn a_normal_map_leans_the_surface_and_its_green_has_a_direction() {
     let Some(gpu) = crate::gputest::shared_compute() else { return };

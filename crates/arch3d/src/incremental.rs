@@ -1368,6 +1368,7 @@ impl Sections {
             paths: site_meshes.clone().filter(|m| crate::site::is_path_material(&m.material)).count(),
             plants: site_meshes.filter(|m| m.material.starts_with("plant-")).map(|m| m.object).collect::<BTreeSet<_>>().len(),
             lights: light::scene_lights(model),
+            lamps_off: light::lamps_off(model),
             fixtures: fixture_ids.len(),
             furnishings: made(&self.furnishings),
             furnishing_boxes: self

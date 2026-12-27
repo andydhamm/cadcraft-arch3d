@@ -161,6 +161,51 @@ fn miss_pixels_keep_their_colour() {
     assert!(changed, "the hit pixels were not denoised at all");
 }
 
+/// Tiles never reach past the picture, leave nothing out and overlap enough to be blended.
+#[test]
+fn tiles_lie_inside_the_picture_and_overlap() {
+    for tile in [64u32, 256, 512, 1024] {
+        for total in (tile..5 * tile).step_by(16).chain([1920, 2048, 3200, 8192]) {
+            let v = super::starts(total, tile);
+            assert_eq!(v[0], 0);
+            if total <= tile {
+                continue;
+            }
+            assert_eq!(v[v.len() - 1] + tile, total, "the last tile of {tile} ends with a side of {total}: {v:?}");
+            assert!(v.windows(2).all(|p| p[0] < p[1] && p[1] + OVERLAP <= p[0] + tile), "{total} in {tile}: {v:?}");
+        }
+    }
+}
+
+/// A noisy frame of edges and detail wider than two tiles: where tiles meet the picture is what one tile gives.
+#[test]
+fn a_wide_noisy_frame_has_no_seams() {
+    let Some(gpu) = crate::gputest::shared_compute() else {
+        eprintln!("skipped: no compute adapter");
+        return;
+    };
+    let (size, tile) = ((688u32, 256u32), 256u32);
+    let mut state = 77u64;
+    let (color, aov) = frame(
+        size,
+        |x, y| {
+            let lit = if (x / 23 + y / 17) % 2 == 0 { 0.6 } else { 0.15 };
+            let noise = if rand01(&mut state) < 0.1 { 4.0 } else { 0.7 };
+            [lit * noise, 0.8 * lit * noise, 0.5 * lit * noise]
+        },
+        |_, _| true,
+    );
+    let whole = denoise_tiled(&gpu, ModelChoice::Small, &color, &aov, size, None).expect("whole frame");
+    let tiled = denoise_tiled(&gpu, ModelChoice::Small, &color, &aov, size, Some(tile)).expect("tiles");
+    // The mean difference of each column, in shares of the mean colour.
+    let mean = whole.iter().map(|p| p[0]).sum::<f32>() / whole.len() as f32;
+    let column =
+        |x: u32| (0..size.1).map(|y| (y * size.0 + x) as usize).map(|i| (tiled[i][0] - whole[i][0]).abs()).sum::<f32>() / size.1 as f32 / mean;
+    let worst = (0..size.0).map(|x| (column(x), x)).fold((0.0_f32, 0), |a, b| if b.0 > a.0 { b } else { a });
+    eprintln!("worst column {worst:?}");
+    assert!(worst.0 < 0.02, "column {} differs by {:.1} % of the mean", worst.1, worst.0 * 100.0);
+}
+
 /// `starts` produces non-overlapping-by-more-than-OVERLAP tile origins that cover the whole side,
 /// and `ramp` weights from two adjacent tiles sum to 1 at every overlap pixel.
 #[test]
@@ -169,8 +214,8 @@ fn starts_and_ramp_are_consistent() {
     assert_eq!(super::starts(64, 64), vec![0]);
     // One pixel over: two tiles, the second flush with the end.
     assert_eq!(super::starts(65, 64), vec![0, 1]);
-    // Three tiles with 32 px overlap each.
-    assert_eq!(super::starts(100, 64), vec![0, 32, 64]);
+    // Three tiles that overlap by 32 px or more, the last flush with the end.
+    assert_eq!(super::starts(100, 64), vec![0, 32, 36]);
     // Smaller tile.
     assert_eq!(super::starts(128, 64), vec![0, 32, 64]);
     // Tile larger than the side.

@@ -11,6 +11,13 @@ use serde::{Deserialize, Serialize};
 pub const MATERIAL_CLASSES: [&str; 13] =
     ["tile", "carpet", "siding", "wood", "laminate", "concrete", "stone", "glass", "metal", "brick", "plaster", "fabric", "other"];
 
+/// The most a material may give off (cd/m2): a bare lamp filament.
+pub const MAX_GLOW: f64 = 1.0e6;
+
+fn is_dark(glow: &f64) -> bool {
+    *glow == 0.0
+}
+
 /// A material spec: a class, colour, optional texture key, and an optional tile pattern.
 ///
 /// `size` is the texture repeat in metres per axis; `texture` is a key into
@@ -34,6 +41,9 @@ pub struct MaterialSpec {
     pub metalness: f64,
     /// Transparency, 0..=0.95.
     pub transparency: f64,
+    /// Light it gives off by itself in its colour or picture (cd/m2), 0..=[`MAX_GLOW`].
+    #[serde(skip_serializing_if = "is_dark")]
+    pub glow: f64,
     /// Optional tile pattern.
     pub pattern: Option<TilePattern>,
     /// The images of a scanned material beside its colour, each a key into
@@ -122,6 +132,7 @@ impl Default for MaterialSpec {
             roughness: 0.8,
             metalness: 0.0,
             transparency: 0.0,
+            glow: 0.0,
             pattern: None,
             maps: MaterialMaps::default(),
         }
@@ -150,6 +161,9 @@ impl MaterialSpec {
         }
         if !self.transparency.is_finite() || !(0.0..=0.95).contains(&self.transparency) {
             return Err(format!("material: transparency must be finite in 0..=0.95, got {}", self.transparency));
+        }
+        if !self.glow.is_finite() || !(0.0..=MAX_GLOW).contains(&self.glow) {
+            return Err(format!("material: glow must be finite in 0..={MAX_GLOW}, got {}", self.glow));
         }
         for (label, v) in [("size.x", self.size[0]), ("size.y", self.size[1])] {
             if !v.is_finite() || !(0.01..=100.0).contains(&v) {
@@ -417,6 +431,7 @@ mod tests {
             roughness: 0.3,
             metalness: 0.1,
             transparency: 0.0,
+            glow: 0.0,
             pattern: Some(TilePattern {
                 shape: TileShape::Square,
                 layout: TileLayout::Brick,
