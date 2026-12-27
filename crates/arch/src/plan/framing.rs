@@ -37,6 +37,8 @@ const STUB: f64 = 0.6;
 /// The length of the head of an arrow, and the shortest arrow; one that a text stands in has half of it on each side (m).
 const HEAD: f64 = 0.14;
 const LEAST_ARROW: f64 = 0.8;
+/// An arrow that something stands in the way of is measured out in pieces of this length (m).
+const STEP: f64 = 0.1;
 /// From here on a label is tied to what it is about by a line (m).
 const NEAR: f64 = 0.35;
 /// Places tried along a bay on each side of its middle, and bays tried for one label.
@@ -385,10 +387,9 @@ impl Labels<'_> {
         let ends = |b: &Bay| (b.along.0 + 0.05, b.along.1 - 0.05);
         let (u, half) = (text.at.dot(first.dir), text.width / 2.0 + ROUND);
         let (a, b) = ends(&bay);
-        let clear = |drawn: &Drawn, a: f64, b: f64, across: f64| {
-            let spot = Spot::new(first.at((a + b) / 2.0, across), first.dir, (b - a, HEAD * 0.8));
-            b - a > LEAST_ARROW / 2.0 && drawn.hits(&spot) == 0
-        };
+        let clear_at =
+            |drawn: &Drawn, a: f64, b: f64, across: f64| drawn.hits(&Spot::new(first.at((a + b) / 2.0, across), first.dir, (b - a, HEAD * 0.8))) == 0;
+        let clear = |drawn: &Drawn, a: f64, b: f64, across: f64| b - a > LEAST_ARROW / 2.0 && clear_at(drawn, a, b, across);
         if clear(&self.pieces, a, u - half, bay.across) && clear(&self.pieces, u + half, b, bay.across) {
             self.arrow((first.at(a, bay.across), first.at(u - half, bay.across)), [true, false], first.handle);
             self.arrow((first.at(u + half, bay.across), first.at(b, bay.across)), [false, true], first.handle);
@@ -396,17 +397,29 @@ impl Labels<'_> {
         }
         let mut near: Vec<&Bay> = bays.iter().filter(|b| b.across != bay.across && ends(b).1 - ends(b).0 > LEAST_ARROW).collect();
         near.sort_by(|a, b| (a.across - bay.across).abs().total_cmp(&(b.across - bay.across).abs()));
-        let free = near.into_iter().find(|b| clear(&self.pieces, ends(b).0, ends(b).1, b.across)).copied();
+        let free = near.iter().copied().find(|b| clear(&self.pieces, ends(b).0, ends(b).1, b.across)).copied();
         if let Some(b) = free {
             let (from, to) = ends(&b);
             self.arrow((first.at(from, b.across), first.at(to, b.across)), [true, true], first.handle);
             return;
         }
-        // On one side of the text, else beside it where the bay is wide enough for both.
+        // As far as it runs into nothing: beside the text, or in the bay nearest to it.
+        let steps = |(a, b): (f64, f64), across: f64| {
+            let (mut best, mut from) = ((a, a), a);
+            for k in 0..((b - a) / STEP).floor().max(0.0) as usize {
+                let to = a + STEP * (k + 1) as f64;
+                if !clear_at(&self.pieces, to - STEP, to, across) {
+                    from = to;
+                } else if to - from > best.1 - best.0 {
+                    best = (from, to);
+                }
+            }
+            (best.1 - best.0 > LEAST_ARROW).then_some((best, across))
+        };
+        near.insert(0, &bay);
         let beside = bay.across - bay.clear / 2.0 + HEAD * 0.4;
-        let one = [(a, u - half), (u + half, b)].into_iter().find(|(a, b)| b - a > LEAST_ARROW && clear(&self.pieces, *a, *b, bay.across));
-        if let Some((from, to)) = one {
-            self.arrow((first.at(from, bay.across), first.at(to, bay.across)), [true, true], first.handle);
+        if let Some(((from, to), across)) = near.iter().find_map(|bay| steps(ends(bay), bay.across)) {
+            self.arrow((first.at(from, across), first.at(to, across)), [true, true], first.handle);
         } else if b - a > LEAST_ARROW && bay.across - beside > (TEXT + HEAD) / 2.0 {
             self.arrow((first.at(a, beside), first.at(b, beside)), [true, true], first.handle);
         }
