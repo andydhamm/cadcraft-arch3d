@@ -167,6 +167,19 @@ fn spec_def(model: &ArchModel, spec: &MaterialSpec) -> MaterialDef {
     if spec.pattern.is_none() {
         apply_maps(model, spec, &mut def);
     }
+    if alpha < 1.0 {
+        def.see_through = true;
+        def.ext.transmission = 1.0 - alpha;
+        def.ext.thin = true;
+    }
+    if spec.glow > 0.0 {
+        // The colour says which, not how much.
+        let [r, g, b, _] = def.base_color;
+        let most = r.max(g).max(b).max(1e-3);
+        def.emission = spec.glow as f32;
+        def.emission_color = [r / most, g / most, b / most];
+        def.emission_texture = def.texture.clone();
+    }
     def.base_color[3] = alpha;
     def.mean_color[3] = alpha;
     def
@@ -970,6 +983,18 @@ mod tests {
         // Without a normal map image, normal_texture is None.
         let def2 = ref_def(&model, &MaterialRef::Item("plain".to_string()));
         assert_eq!(def2.normal_texture, None);
+    }
+
+    #[test]
+    fn a_clear_and_a_glowing_spec_say_so_to_the_path_tracer() {
+        let model = ArchModel::default();
+        let plain = spec_def(&model, &MaterialSpec::default());
+        assert!(!plain.see_through && plain.emission == 0.0 && plain.ext == Default::default());
+        let clear = spec_def(&model, &MaterialSpec { transparency: 0.6, ..Default::default() });
+        assert!(clear.see_through && clear.ext.thin && (clear.ext.transmission - 0.6).abs() < 1e-6);
+        let glow = spec_def(&model, &MaterialSpec { colour: [128, 64, 0], glow: 800.0, ..Default::default() });
+        assert_eq!((glow.emission, glow.emission_color[0], glow.emission_color[2]), (800.0, 1.0, 0.0));
+        assert!(glow.emission_color[1] > 0.1 && glow.emission_color[1] < 0.4);
     }
 
     #[test]
