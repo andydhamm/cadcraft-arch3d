@@ -7,10 +7,12 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use cadcraft_doc::arch::{ArchId, ArchModel, FrameLayout, FrameSettings, LumberSize, LumberStandard, Opening, Roof, Room, Side, Wall, WallFraming};
+use cadcraft_doc::arch::{
+    ArchId, ArchModel, FrameLayout, FrameSettings, Level, LumberSize, LumberStandard, Opening, Roof, Room, Side, Wall, WallFraming,
+};
 use cadcraft_geom::Vec2;
 
-use crate::roof::{Footprint, level_footprint};
+use crate::roof::{Footprint, outer_footprints, under_one_roof};
 
 #[cfg(test)]
 mod fit_tests;
@@ -75,7 +77,7 @@ fn not_built_of_studs(model: &ArchModel, w: &Wall) -> Option<&'static str> {
     .find_map(|(is, why)| is.then_some(why))
 }
 
-/// Whether `w` shows its framing in place of its finish.
+/// Whether `w` is to show its framing in place of its finish; [`HouseFrame::shows`] says whether it has one to show.
 pub fn wall_shows(model: &ArchModel, w: &Wall) -> bool {
     settings(model).is_some_and(|f| f.walls && f.shows(w.base_level, w.start.lerp(w.end, 0.5))) && unframed(model, w).is_none()
 }
@@ -155,11 +157,50 @@ pub struct HouseFrame {
     /// By room.
     floors: BTreeMap<ArchId, Part<floor::FloorIn>>,
     roofs: BTreeMap<ArchId, Part<roof::RoofIn>>,
-    /// Per level its walls and the outer footprint they make, for the walls' tops under a roof.
     footprints: Footprints,
 }
 
-type Footprints = BTreeMap<u32, (Vec<Wall>, Option<Arc<Footprint>>)>;
+/// The outer footprints of the levels, for the walls' tops under a roof and under another storey.
+#[derive(Clone, Debug, Default)]
+struct Footprints {
+    /// The levels they were made for, and per level its walls.
+    levels: Vec<Level>,
+    made: BTreeMap<u32, (Vec<Wall>, Arc<Outline>)>,
+}
+
+/// The outer footprint of a level.
+#[derive(Debug, Default)]
+struct Outline {
+    /// The ring of every building on it.
+    rings: Vec<Vec<Vec2>>,
+    /// All of them as one.
+    footprint: Option<Footprint>,
+}
+
+impl Footprints {
+    /// The footprint of `level` in `model`: the one in `old` where the walls are the same.
+    fn of(&mut self, model: &ArchModel, level: u32, old: &mut Footprints) -> Arc<Outline> {
+        let entry = self.made.entry(level).or_insert_with(|| {
+            // A wall of another level can reach up into this one.
+            let walls = || model.walls.iter().filter(|w| w.base_level == level || w.top_level.is_some());
+            match old.made.remove(&level) {
+                Some((before, outline)) if walls().eq(&before) && old.levels == model.levels => (before, outline),
+                _ => {
+                    let all = outer_footprints(model, level);
+                    let mut rings: Vec<_> = all.iter().map(|f| f.outer.clone()).collect();
+                    if rings.is_empty() {
+                        // A wall from the level below that goes on past this one's walls leaves no ring: without it.
+                        let walls = model.walls.iter().filter(|w| w.base_level == level && w.top_level.is_none()).cloned().collect();
+                        let own = ArchModel { walls, levels: model.levels.clone(), ..Default::default() };
+                        rings.extend(outer_footprints(&own, level).into_iter().map(|f| f.outer));
+                    }
+                    (walls().cloned().collect(), Arc::new(Outline { rings, footprint: under_one_roof(all) }))
+                }
+            }
+        });
+        entry.1.clone()
+    }
+}
 
 impl HouseFrame {
     /// The frame of `model`, moving over from `prev` every part whose inputs are the same.
@@ -190,6 +231,11 @@ impl HouseFrame {
     /// The members of the wall `id`, when it has a frame.
     pub fn wall(&self, id: ArchId) -> Option<&Members> {
         self.walls.get(&id).filter(|p| p.made.bare.is_none()).map(|p| &p.made.members)
+    }
+
+    /// Whether the wall `w` of `model` shows its frame in place of its finish: what is on the finish goes with it.
+    pub fn shows(&self, model: &ArchModel, w: &Wall) -> bool {
+        self.wall(w.id).is_some() && wall_shows(model, w)
     }
 
     /// Why the wall `w` of the framed `model` has no studs, in one word: what [`unframed`] says, or that it is too low
@@ -281,26 +327,16 @@ fn lap_plates(walls: &mut [(ArchId, wall::WallIn)], laps: Vec<meet::Lap>) {
 fn wall_inputs(model: &ArchModel, (f, layout): (&FrameSettings, &FrameLayout), mut old: Footprints) -> (Vec<(ArchId, wall::WallIn)>, Footprints) {
     let mut openings: BTreeMap<ArchId, Vec<&Opening>> = BTreeMap::new();
     model.openings.iter().for_each(|o| openings.entry(o.host).or_default().push(o));
-    let mut footprints = Footprints::new();
-    let mut footprint = |level: u32| {
-        let entry = footprints.entry(level).or_insert_with(|| {
-            // A wall of another level can reach up into this one.
-            let walls: Vec<Wall> = model.walls.iter().filter(|w| w.base_level == level || w.top_level.is_some()).cloned().collect();
-            match old.remove(&level) {
-                Some((before, footprint)) if before == walls => (walls, footprint),
-                _ => (walls, level_footprint(model, level).map(Arc::new)),
-            }
-        });
-        entry.1.clone()
-    };
+    let mut footprints = Footprints { levels: model.levels.clone(), ..Default::default() };
+    let mut outline = |level: u32| footprints.of(model, level, &mut old);
     let spans: Vec<Option<(f64, f64)>> = model.walls.iter().map(|w| crate::wall_top::wall_span(model, w)).collect();
-    let caps = storeys::caps(model, &spans);
+    let caps = storeys::caps(model, &spans, &mut outline);
     let mut strips = Vec::with_capacity(model.walls.len());
     let mut framed = Vec::with_capacity(model.walls.len());
     for (w, span) in model.walls.iter().zip(&spans) {
         let stud = if not_built_of_studs(model, w).is_some() { None } else { stud_of(f, layout, w) };
         let outer = match (&stud, w.exterior) {
-            (Some(_), true) => crate::outer_side::side_of(model, footprint(w.base_level).as_deref(), w),
+            (Some(_), true) => crate::outer_side::side_of(model, outline(w.base_level).footprint.as_ref(), w),
             (Some(_), false) => meet::fixed_side(w),
             _ => Side::Right,
         };
@@ -317,7 +353,7 @@ fn wall_inputs(model: &ArchModel, (f, layout): (&FrameSettings, &FrameLayout), m
         let roof_top = if model.roofs.is_empty() || glass.is_some() {
             None
         } else {
-            crate::wall_top::roof_top_polyline_in(&straight, footprint(w.base_level).as_deref(), w, base, top)
+            crate::wall_top::roof_top_polyline_in(&straight, outline(w.base_level).footprint.as_ref(), w, base, top)
         };
         let on = openings.get(&w.id).into_iter().flatten().map(|o| {
             let sill = o.sill + crate::floor::opening_offset(model, w, o);
@@ -372,7 +408,7 @@ mod tests {
     /// What the frame of the wall `i` is laid out from.
     fn input(m: &ArchModel, i: usize) -> wall::WallIn {
         let f = settings(m).expect("on");
-        let (all, _) = wall_inputs(m, (f, &f.layout()), Footprints::new());
+        let (all, _) = wall_inputs(m, (f, &f.layout()), Footprints::default());
         all.into_iter().find(|(id, _)| *id == m.walls[i].id).expect("framed").1
     }
 

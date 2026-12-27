@@ -106,6 +106,9 @@ fn houses() -> Vec<(&'static str, ArchModel)> {
         ("shed", super::fit_tests::shed()),
         ("storeys", super::fit_tests::storeys(3.0, 2.7)),
         ("bay", super::fit_tests::bay()),
+        ("garage", super::fit_tests::garage(3.0, 0.0, 2.7)),
+        ("garage back", super::fit_tests::garage(3.0, 0.5, 2.7)),
+        ("part", super::fit_tests::part()),
     ];
     // Every option at once, and the other lumber.
     for (name, standard, wall, round) in [

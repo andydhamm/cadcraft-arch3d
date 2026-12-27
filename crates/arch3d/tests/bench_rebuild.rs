@@ -323,6 +323,30 @@ fn three_hundred_walls_incremental_edit_under_10ms() {
     }
 }
 
+/// A long house of two storeys, rooms on both sides of a corridor: 292 walls, the lower ones up into the storey above.
+fn build_two_storeys() -> ArchModel {
+    let mut m = ArchModel::default();
+    m.levels.push(cadcraft_doc::arch::Level { index: 1, elevation: 2.7, ..Default::default() });
+    for (base_level, height) in [(0, 3.0), (1, 2.7)] {
+        let mut wall = |a: (f64, f64), b: (f64, f64), exterior: bool| {
+            let (start, end) = (Vec2::new(a.0, a.1), Vec2::new(b.0, b.1));
+            m.add_wall(Wall { start, end, thickness: if exterior { 0.2 } else { 0.1 }, height, exterior, base_level, ..Default::default() });
+        };
+        let c = [(0.0, 0.0), (108.0, 0.0), (108.0, 12.0), (0.0, 12.0)];
+        (0..4).for_each(|k| wall(c[k], c[(k + 1) % 4], true));
+        for x in (0..36).map(|k| 3.0 * f64::from(k)) {
+            wall((x, 5.0), (x + 3.0, 5.0), false);
+            wall((x, 7.0), (x + 3.0, 7.0), false);
+            if x > 0.0 {
+                wall((x, 0.0), (x, 5.0), false);
+                wall((x, 7.0), (x, 12.0), false);
+            }
+        }
+    }
+    m.frame = Some(cadcraft_doc::arch::FrameSettings { enabled: true, ..Default::default() });
+    m
+}
+
 /// 300 walls with their framing switched on (and shown or not): a full build < 50 ms, one wall changed < 5 ms, and the
 /// frame by itself < 10 ms and < 1 ms (medians of 5, release).
 #[test]
@@ -370,17 +394,20 @@ fn three_hundred_framed_walls_stay_within_the_same_budget() {
         ms(t)
     }));
     report.push(("frame alone", "full", alone, 10.0));
-    let mut frame = Some(HouseFrame::make(&model, None));
-    let mut k = 0;
-    let one = median(Box::new(|| {
-        k += 1;
-        model.walls[0].end.x += if k % 2 == 0 { 0.25 } else { -0.25 };
-        let old = frame.take();
-        let t = Instant::now();
-        frame = Some(HouseFrame::make(&model, old));
-        ms(t)
-    }));
-    report.push(("frame alone", "one wall", one, 1.0));
+    for (name, mut model, wall) in [("frame alone", model, 0), ("frame of two storeys alone", build_two_storeys(), 20)] {
+        let mut frame = Some(HouseFrame::make(&model, None));
+        assert!(frame.iter().all(|f| model.walls.iter().all(|w| f.wall(w.id).is_some())), "{name}");
+        let mut k = 0;
+        let one = median(Box::new(|| {
+            k += 1;
+            model.walls[wall].end.x += if k % 2 == 0 { 0.25 } else { -0.25 };
+            let old = frame.take();
+            let t = Instant::now();
+            frame = Some(HouseFrame::make(&model, old));
+            ms(t)
+        }));
+        report.push((name, "one wall", one, 1.0));
+    }
     for (name, what, took, _) in &report {
         println!("{name}, {what}: {took:.2} ms");
     }
