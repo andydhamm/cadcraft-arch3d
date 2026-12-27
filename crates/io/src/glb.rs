@@ -140,6 +140,10 @@ pub(crate) fn node_names(scene: &Scene3d) -> Vec<String> {
             }
             "fascia" => format!("roof-r{}-fascia", m.object.0),
             "fascia-cap" => format!("roof-r{}-cap-{}", m.object.0, next_index(&mut roof_caps, m.object.0)),
+            mat if mat.starts_with("fascia-dormer") => {
+                let part = mat.split(':').next().unwrap_or(mat).trim_start_matches("fascia-dormer").trim_start_matches('-');
+                format!("dormer-dm{}-{}", m.object.0, if part.is_empty() { "fascia" } else { part })
+            }
             mat if mat.starts_with("fascia-") => format!("roof-r{}-{}", m.object.0, mat.trim_start_matches("fascia-")),
             mat if mat == "wall-roof" || mat.starts_with("wall-roof:") => {
                 format!("roof-r{}-wall-{}", m.object.0, next_index(&mut roof_walls, m.object.0))
@@ -300,6 +304,7 @@ fn paint_node_name(material: &str, object: cadcraft_doc::ArchId) -> String {
         cadcraft_doc::arch::Surface::RoomFloor(r) => format!("floor-r{}", r.0),
         cadcraft_doc::arch::Surface::RoomCeiling(r) => format!("ceiling-r{}", r.0),
         cadcraft_doc::arch::Surface::Roof(r) => format!("roof-r{}p0", r.0),
+        cadcraft_doc::arch::Surface::RoofPart { roof, part } => format!("roof-r{}-{}", roof.0, part.name()),
         cadcraft_doc::arch::Surface::Cabinet { cabinet, part } => {
             let base = format!("cabinet-cb{}", cabinet.0);
             match part {

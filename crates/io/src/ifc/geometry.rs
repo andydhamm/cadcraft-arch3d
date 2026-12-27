@@ -15,20 +15,7 @@ use std::collections::BTreeMap;
 /// an outlet or switch), else `other`.
 pub(crate) fn kind_of(material: &str) -> &'static str {
     if let Some(key) = material.strip_prefix("paint:") {
-        let Some(surface) = cadcraft_doc::arch::Surface::parse(key) else {
-            return if material.starts_with("paint:furnishing/") { "furnishing" } else { "other" };
-        };
-        return match surface {
-            cadcraft_doc::arch::Surface::Countertop(_) => "countertop",
-            cadcraft_doc::arch::Surface::Backsplash(_) => "backsplash",
-            cadcraft_doc::arch::Surface::Terrain => "terrain",
-            cadcraft_doc::arch::Surface::Path(_) => "path",
-            cadcraft_doc::arch::Surface::Casing(_) | cadcraft_doc::arch::Surface::Opening { .. } => "opening",
-            _ => match material {
-                m if m.starts_with("paint:furnishing/") => "furnishing",
-                _ => "other",
-            },
-        };
+        return painted_kind(key);
     }
     if let Some(kind) = timber_kind(material) {
         return kind;
@@ -43,6 +30,10 @@ pub(crate) fn kind_of(material: &str) -> &'static str {
         m if m == "soffit-box" || m.starts_with("soffit-box:") => "isoffit",
         "roof" => "roof",
         "fascia-cap" => "roofcap",
+        "fascia-rake" => "rake",
+        "fascia-edge" => "fascia",
+        "fascia-deck" => "soffit",
+        m if m.starts_with("fascia-dormer") => "dormertrim",
         m if m.starts_with("fascia-") => "rooftrim",
         m if m == "wall-roof" || m.starts_with("wall-roof:") => "roofwall",
         m if m.starts_with("roof-dormer") => "dormerroof",
@@ -77,6 +68,27 @@ pub(crate) fn kind_of(material: &str) -> &'static str {
         m if m.starts_with("fixture-") => "fixture",
         m if m.starts_with("sym:") || m.starts_with("paint:furnishing/") => "furnishing",
         m if m.starts_with("electrical:") => "electrical",
+        _ => "other",
+    }
+}
+
+/// The kind of a painted part by the surface its paint is on.
+fn painted_kind(key: &str) -> &'static str {
+    use cadcraft_doc::arch::{RoofPart, Surface};
+    match Surface::parse(key) {
+        Some(Surface::Countertop(_)) => "countertop",
+        Some(Surface::Backsplash(_)) => "backsplash",
+        Some(Surface::Terrain) => "terrain",
+        Some(Surface::Path(_)) => "path",
+        Some(Surface::Roof(_)) => "roof",
+        Some(Surface::RoofPart { part, .. }) => match part {
+            RoofPart::Fascia => "fascia",
+            RoofPart::Rake => "rake",
+            RoofPart::Soffit => "soffit",
+            RoofPart::Gutter | RoofPart::Timber => "rooftrim",
+        },
+        Some(Surface::Casing(_) | Surface::Opening { .. }) => "opening",
+        _ if key.starts_with("furnishing/") => "furnishing",
         _ => "other",
     }
 }

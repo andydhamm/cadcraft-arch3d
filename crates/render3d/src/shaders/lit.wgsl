@@ -6,10 +6,13 @@ struct FrameU {
     sun: vec4<f32>,
     params: vec4<f32>,
     ext: vec4<f32>,             // x ambient lux, y = 1 when `sh` is valid
-    sh: array<vec4<f32>, 9>,    // second-order spherical harmonics, rgb in xyz
+    // Second-order spherical harmonics, rgb in xyz. The w of the first four are the sky's picture: nits of
+    // a texel of 1, how far it is turned and raised (radians), and its mips (0 = there is no picture).
+    sh: array<vec4<f32>, 9>,
 };
 @group(2) @binding(0) var<uniform> fr: FrameU;
-@group(2) @binding(1) var sun_map: texture_depth_2d;
+// The sun's map in fr.sun.w x fr.sun.w layers, row by row.
+@group(2) @binding(1) var sun_map: texture_depth_2d_array;
 
 struct GpuLight {
     pos_range: vec4<f32>,
@@ -37,8 +40,9 @@ struct LightsU {
 @group(2) @binding(4) var shadow_cmp: sampler_comparison;
 
 // The spaces of the scene (indoors.rs): head = how many, the share of the sky's light in them, how far they
-// reach into their walls; each one's lowest place, first edge and edges; its box; how its ceiling rises along
-// x and y and its height at the box's first corner; the edges.
+// reach into their walls; each one's lowest place, first edge, edges and which box is the whole room's; its
+// box, and after those of all spaces the boxes of rooms with several; how its ceiling rises along x and y and
+// its height at the box's first corner; the edges.
 struct RoomsU {
     head: vec4<f32>,
     rooms: array<vec4<f32>, 128>,
@@ -48,14 +52,41 @@ struct RoomsU {
 };
 @group(2) @binding(5) var<uniform> rm: RoomsU;
 
-// True when p is in a space: under its ceiling and inside its outline or in the walls just around it.
-fn indoors(p: vec3<f32>) -> bool {
+// The sky's picture, small, in the map's own frame (sky_map.rs).
+@group(2) @binding(6) var sky_tex: texture_2d<f32>;
+
+// How far off a face the place lies that is looked up in the rooms: more than a room reaches above its
+// ceiling, so that the upper side of a ceiling is outdoors.
+const OFF_THE_FACE: f32 = 0.06;
+
+// How far a space reaches above its ceiling (`SLACK` in spaces.rs).
+const ABOVE_CEILING: f32 = 0.05;
+
+// How far below a ceiling the place `room_at` looked up lies, where the camera looks down on that ceiling.
+var<private> sunk: f32 = 0.0;
+
+// The space `q` is in as the camera sees it, or -1: under its ceiling and inside its outline or in the walls just
+// around it. What lies a little above the ceiling, no more than ABOVE_CEILING and `over`, is in the space where the
+// line of sight comes up through it, and outdoors where the camera looks down on it. From there what lies less
+// than `under` below is outdoors too, as `sunk` tells.
+fn room_at(q: vec3<f32>, over: f32, under: f32) -> i32 {
     let count = min(u32(rm.head.x), 128u);
+    let eye = p.camera_pos;
+    sunk = 0.0;
     for (var i = 0u; i < count; i = i + 1u) {
         let r = rm.rooms[i];
         let b = rm.boxes[i];
         let c = rm.ceilings[i];
-        if (p.z < r.x || any(p.xy < b.xy) || any(p.xy > b.zw) || p.z > dot(c.xy, p.xy - b.xy) + c.z) {
+        // How far the place and the camera are above the ceiling.
+        let high = q.z - dot(c.xy, q.xy - b.xy) - c.z + ABOVE_CEILING;
+        let eye_high = eye.z - dot(c.xy, eye.xy - b.xy) - c.z + ABOVE_CEILING;
+        let from_above = eye_high > 0.0;
+        if (q.z < r.x || high > select(ABOVE_CEILING + over, 0.0, from_above)) {
+            continue;
+        }
+        // Above it, the place in the ceiling the camera looks through counts.
+        let at = select(q.xy, mix(q.xy, eye.xy, high / max(high - eye_high, 1.0e-4)), high > 0.0);
+        if (any(at < b.xy) || any(at > b.zw)) {
             continue;
         }
         var inside = false;
@@ -64,19 +95,26 @@ fn indoors(p: vec3<f32>) -> bool {
         for (var k = first; k < last; k = k + 1u) {
             let e = rm.edges[k];
             let d = e.zw - e.xy;
-            let t = clamp(dot(p.xy - e.xy, d) / max(dot(d, d), 1e-12), 0.0, 1.0);
-            if (length(p.xy - e.xy - d * t) < rm.head.z) {
-                return true;
+            let t = clamp(dot(at - e.xy, d) / max(dot(d, d), 1e-12), 0.0, 1.0);
+            if (length(at - e.xy - d * t) < rm.head.z) {
+                inside = true;
+                break;
             }
-            if ((e.y > p.y) != (e.w > p.y) && p.x < e.x + (p.y - e.y) / d.y * d.x) {
+            if ((e.y > at.y) != (e.w > at.y) && at.x < e.x + (at.y - e.y) / d.y * d.x) {
                 inside = !inside;
             }
         }
-        if (inside) {
-            return true;
+        if (inside && from_above && high > -under) {
+            sunk = max(sunk, -high);
+        } else if (inside) {
+            return i32(i);
         }
     }
-    return false;
+    return -1;
+}
+
+fn indoors(q: vec3<f32>) -> bool {
+    return room_at(q, 0.0, 0.0) >= 0;
 }
 
 // What the environment gives a room: its share of the light on a level face outside, almost without the
@@ -89,9 +127,23 @@ fn room_light(n: vec3<f32>) -> vec3<f32> {
 
 const LIT_PI: f32 = 3.14159265358979323846;
 
+// The texels along a side of the sun's map.
+fn sun_size() -> f32 {
+    return f32(textureDimensions(sun_map).x) * fr.sun.w;
+}
+
+// One where the sun's map has nothing nearer to the sun than `depth` in the texel the place `at` is in.
+fn sun_tap(at: vec2<f32>, depth: f32) -> f32 {
+    let edge = f32(textureDimensions(sun_map).x);
+    let q = clamp(at, vec2<f32>(0.0), vec2<f32>(edge * fr.sun.w - 0.5)) / edge;
+    let layer = floor(q);
+    // The Nearest, ClampToEdge sampler picks the texel the uv is in.
+    return textureSampleCompareLevel(sun_map, shadow_cmp, q - layer, i32(layer.y * fr.sun.w + layer.x), depth);
+}
+
 // One when the sun reaches the fragment, zero when the stored sun depth occludes it.
 fn lit_sun_visibility(wpos: vec3<f32>, n: vec3<f32>) -> f32 {
-    let at = off_the_face(fr.sun_vp, f32(textureDimensions(sun_map).x), fr.sun.x, wpos, n);
+    let at = off_the_face(fr.sun_vp, sun_size(), fr.sun.x, wpos, n);
     let clip = fr.sun_vp * vec4<f32>(at, 1.0);
     if (clip.w <= 0.0) {
         return 1.0;
@@ -101,8 +153,121 @@ fn lit_sun_visibility(wpos: vec3<f32>, n: vec3<f32>) -> f32 {
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || ndc.z < 0.0 || ndc.z > 1.0) {
         return 1.0;
     }
-    // Lit when ndc.z - bias <= stored; the Nearest, ClampToEdge sampler picks the texel the uv is in.
-    return textureSampleCompareLevel(sun_map, shadow_cmp, uv, ndc.z - fr.sun.x);
+    return sun_tap(uv * sun_size(), ndc.z - fr.sun.x);
+}
+
+// The depth the plane through a point with normal `n` gains in the sun's map from one texel to the next.
+fn plane_step(vp: mat4x4<f32>, size: f32, n: vec3<f32>) -> vec2<f32> {
+    let across = vec3<f32>(vp[0].x, vp[1].x, vp[2].x);
+    let up = vec3<f32>(vp[0].y, vp[1].y, vp[2].y);
+    let away = vec3<f32>(vp[0].z, vp[1].z, vp[2].z);
+    let fall = dot(n, away) / dot(away, away);
+    let steep = select(-1.0, 1.0, fall >= 0.0) * max(abs(fall), 0.05 / length(away));
+    return vec2<f32>(-dot(n, across) / dot(across, across), dot(n, up) / dot(up, up)) * 2.0 / (size * steep);
+}
+
+// How far the ray to the sun goes from `q` to the ceiling, whose height is `ceiling`.w above its slopes along x and
+// y, when it gains `climb` on it with each metre.
+fn to_ceiling(q: vec3<f32>, ceiling: vec4<f32>, climb: f32) -> f32 {
+    return (dot(ceiling.xy, q.xy) + ceiling.w - q.z) / climb;
+}
+
+// The share of the sun that reaches `wpos` on a face with normal `n` in space `room` (-1 outdoors), from the 3 x 3
+// texels of the map around. The map is exact in the middle of a texel, so the plane of the face is carried on to
+// there, and what is stored is the face itself, something nearer to the sun or something farther away. Farther
+// away the face has ended: that says nothing about the light on it. So do places of the plane above the room's
+// ceiling, where the same wall may go on in the sun. What is hardly nearer, for how far off it lies, may be a
+// lit face that meets this one and counts a quarter; what is no higher than `wpos` cannot shade it. In the rim of
+// the map, which holds only shadows of things the map was not fitted to (shadow.rs `FIT_MARGIN`), they fade.
+fn sun_share(wpos: vec3<f32>, n: vec3<f32>, room: i32) -> f32 {
+    let clip = fr.sun_vp * vec4<f32>(wpos, 1.0);
+    if (clip.w <= 0.0) {
+        return 1.0;
+    }
+    let ndc = clip.xyz / clip.w;
+    let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    if (any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0)) || ndc.z < 0.0 || ndc.z > 1.0) {
+        return 1.0;
+    }
+    let rim = min(uv, vec2<f32>(1.0) - uv);
+    let held = smoothstep(0.0, 0.07, min(rim.x, rim.y));
+    let size = sun_size();
+    let step = plane_step(fr.sun_vp, size, n);
+    let middle = floor(uv * size) + vec2<f32>(0.5);
+    let part = uv * size - middle;
+    let across = vec3<f32>(fr.sun_vp[0].x, fr.sun_vp[1].x, fr.sun_vp[2].x);
+    let up = vec3<f32>(fr.sun_vp[0].y, fr.sun_vp[1].y, fr.sun_vp[2].y);
+    let away = vec3<f32>(fr.sun_vp[0].z, fr.sun_vp[1].z, fr.sun_vp[2].z);
+    let metre = length(away);
+    let sunward = -away / metre;
+    // From one texel to the next along the plane, in metres.
+    let right = across * (2.0 / (size * dot(across, across))) + away * (step.x / (metre * metre));
+    let down = away * (step.y / (metre * metre)) - up * (2.0 / (size * dot(up, up)));
+    // A texel's width, and how much farther than the plane is still the face: a hollow one leaves its plane a
+    // little. What is nearer by less than the bias does not shade it, or the back of a thin board that shows
+    // along its rim would be a dark line.
+    let texel = 2.0 * metre / (size * min(length(across), length(up)));
+    let close = min(fr.sun.x, 0.5 * texel);
+
+    // Outdoors it is far away.
+    var ceiling = vec4<f32>(0.0, 0.0, 0.0, 1.0e6);
+    if (room >= 0) {
+        let c = rm.ceilings[room];
+        ceiling = vec4<f32>(c.xy, 0.0, c.z - dot(c.xy, rm.boxes[room].xy) - ABOVE_CEILING);
+    }
+    let climb = max(sunward.z - dot(ceiling.xy, sunward.xy), 1.0e-3);
+
+    // The first look goes to the middle and the corners, then to the rest. Where the five agree, which is almost
+    // everywhere, that is the answer.
+    var opens = 0u;
+    var counted = 0u;
+    for (var i = 0u; i < 9u; i = i + 1u) {
+        if (i == 5u && (opens == 0u || opens == counted)) {
+            break;
+        }
+        let k = i * 2u % 9u;
+        let o = vec2<f32>(f32(k % 3u), f32(k / 3u)) - vec2<f32>(1.0);
+        let d = o - part;
+        let q = wpos + right * d.x + down * d.y;
+        let roof = to_ceiling(q, ceiling, climb) * metre;
+        if (roof < 0.002 * metre) {
+            continue;
+        }
+        counted = counted | (1u << k);
+        let least = min(max(fr.sun.x, (wpos.z - q.z) / sunward.z * metre), 0.5 * roof);
+        if (sun_tap(middle + o, ndc.z + dot(d, step) - least) > 0.5) {
+            opens = opens | (1u << k);
+        }
+    }
+    if (opens == 0u) {
+        return 1.0 - held;
+    }
+    if (opens == counted) {
+        return 1.0;
+    }
+    var lit = 0.0;
+    var dark = 0.0;
+    for (var k = 0u; k < 9u; k = k + 1u) {
+        if ((counted & (1u << k)) == 0u) {
+            continue;
+        }
+        let o = vec2<f32>(f32(k % 3u), f32(k / 3u)) - vec2<f32>(1.0);
+        let d = o - part;
+        let e = abs(d);
+        let w = select(0.5 * (vec2<f32>(1.5) - e) * (vec2<f32>(1.5) - e), vec2<f32>(0.75) - e * e, e < vec2<f32>(0.5));
+        let depth = ndc.z + dot(d, step);
+        if ((opens & (1u << k)) != 0u) {
+            lit = lit + w.x * w.y * mix(1.0, 0.02, sun_tap(middle + o, depth + close));
+        } else {
+            let q = wpos + right * d.x + down * d.y;
+            let near = max(max(fr.sun.x, (wpos.z - q.z) / sunward.z * metre), 4.0 * texel * length(d));
+            let least = min(near, 0.5 * to_ceiling(q, ceiling, climb) * metre);
+            dark = dark + w.x * w.y * mix(1.0, 0.25, sun_tap(middle + o, depth - least));
+        }
+    }
+    // A texel covers a long stretch of a face the sun grazes: narrow shadows blend there instead of making a pattern.
+    let half = mix(0.5, 0.2, smoothstep(0.1, 0.5, abs(dot(n, sunward))));
+    return mix(1.0, smoothstep(0.5 - half, 0.5 + half, lit / (lit + dark)), held);
 }
 
 // Spot maps store non-linear depth, but their comparison is made in forward metres.
@@ -165,6 +330,90 @@ fn lit_cube_shadow(i: u32, delta: vec3<f32>) -> f32 {
         }
     }
     return visibility / max(samples, 1.0);
+}
+
+// How light a room looks along `r` from `wpos`, beside its mean: the box around it, a light ceiling, a dark
+// floor and walls between them. A rough surface blends what a smooth one tells apart.
+fn room_shade(r: vec3<f32>, rough: f32, wpos: vec3<f32>, room: i32) -> f32 {
+    let b = rm.boxes[i32(rm.rooms[room].w)];
+    let c = rm.ceilings[room];
+    let low = rm.rooms[room].x;
+    let top = dot(c.xy, wpos.xy - rm.boxes[room].xy) + c.z;
+    let ahead = select(wpos - vec3<f32>(b.xy, low), vec3<f32>(b.zw, top) - wpos, r > vec3<f32>(0.0));
+    let reach = max(ahead, vec3<f32>(0.01)) / max(abs(r), vec3<f32>(1.0e-4));
+    let near = min(reach.x, min(reach.y, reach.z));
+    let w = pow(vec3<f32>(near) / reach, vec3<f32>(mix(24.0, 3.0, rough)));
+    let height = clamp((wpos.z + r.z * near - low) / max(top - low, 0.1), 0.0, 1.0);
+    let wall = 0.75 + 0.5 * height;
+    return dot(w, vec3<f32>(0.9 * wall, 1.1 * wall, select(0.5, 1.25, r.z > 0.0))) / (w.x + w.y + w.z);
+}
+
+// `seen` from direction `r`, or the light of a plain ground under `sky` lux and the sun where that is more: the
+// picture of a sky is often dark below its horizon.
+fn or_ground(seen: vec3<f32>, r: vec3<f32>, rough: f32, sky: vec3<f32>) -> vec3<f32> {
+    let ground = 0.2 / LIT_PI * (sky + vec3<f32>(p.sun_intensity * max(normalize(p.light_dir).z, 0.0)));
+    let grey = vec3<f32>(0.2126, 0.7152, 0.0722);
+    let more = select(seen, ground, dot(ground, grey) > dot(seen, grey));
+    let wide = 0.02 + 0.5 * rough;
+    return mix(more, seen, smoothstep(-wide, wide, r.z));
+}
+
+// The radiance a surface of roughness `rough` at `wpos` mirrors from direction `r`: its room's, or the sky's
+// and the ground's.
+fn surroundings(r: vec3<f32>, rough: f32, wpos: vec3<f32>, room: i32) -> vec3<f32> {
+    let sky = fr.ext.y > 0.5;
+    if (room >= 0) {
+        return select(vec3<f32>(p.ambient_lux), room_light(r), sky) / LIT_PI * room_shade(r, rough, wpos, room);
+    }
+    if (!sky) {
+        let seen = plain_sky() * mix(0.6, 1.4, smoothstep(-0.05 - rough, 0.05 + rough, r.z));
+        return or_ground(seen, r, rough, vec3<f32>(p.ambient_lux));
+    }
+    let broad = max(sh_irradiance(r), vec3<f32>(0.0)) / LIT_PI;
+    let level_ground = max(sh_irradiance(vec3<f32>(0.0, 0.0, 1.0)), vec3<f32>(0.0));
+    let mips = fr.sh[3].w;
+    if (mips < 0.5) {
+        return or_ground(broad, r, rough, level_ground);
+    }
+    // The sky's picture, at the mip whose texels are as wide as the surface scatters.
+    let size = vec2<f32>(textureDimensions(sky_tex));
+    let el = clamp(asin(clamp(r.z, -1.0, 1.0)) - fr.sh[2].w, -0.5 * LIT_PI, 0.5 * LIT_PI);
+    let level = clamp(log2(max(0.25 * rough * rough * size.x, 1.0)), 0.0, mips - 1.0);
+    let rim = 0.5 * exp2(level) / size.y;
+    let uv = vec2<f32>(0.5 + (atan2(r.y, r.x) - fr.sh[1].w) / (2.0 * LIT_PI), clamp(0.5 - el / LIT_PI, rim, 1.0 - rim));
+    let seen = textureSampleLevel(sky_tex, mat_samp, uv, level).rgb * fr.sh[0].w;
+    // The sun's own light is not in it: its disc in the picture is no brighter than the sky around it.
+    let most = 6.0 * max(fr.sh[0].xyz, vec3<f32>(0.0)) * 0.282095 / LIT_PI;
+    return or_ground(mix(min(seen, most), broad, smoothstep(0.5, 1.0, rough)), r, rough, level_ground);
+}
+
+// The part of `light` from all around that a metal of colour `f0` mirrors, seen at the cosine `ndv`
+// (Karis' fit of the environment BRDF, with the light that leaves a rough one after more than one bounce).
+fn metal_mirror(f0: vec3<f32>, rough: f32, ndv: f32) -> vec3<f32> {
+    let r = rough * vec4<f32>(-1.0, -0.0275, -0.572, 0.022) + vec4<f32>(1.0, 0.0425, 1.04, -0.04);
+    let a = min(r.x * r.x, exp2(-9.28 * ndv)) * r.x + r.y;
+    let once = vec2<f32>(-1.04 * a + r.z, 1.04 * a + r.w);
+    return (f0 * once.x + vec3<f32>(once.y)) * (vec3<f32>(1.0) + f0 * (1.0 / (once.x + once.y) - 1.0));
+}
+
+// The glint of fixture `i` on a metal, for each lux it casts there. A lamp is no point: a smooth metal
+// shows it as wide as a slightly rough one. One without a shadow map may be in another room: it has none.
+fn metal_glint(i: u32, wpos: vec3<f32>, n: vec3<f32>, v: vec3<f32>, f0: vec3<f32>, rough: f32) -> vec3<f32> {
+    if (lu.lights[i].shadow.x < 0.0) {
+        return vec3<f32>(0.0);
+    }
+    let l = normalize(lu.lights[i].pos_range.xyz - wpos);
+    let h = normalize(l + v);
+    let r = max(rough, 0.2);
+    let ndl = max(dot(n, l), 1.0e-4);
+    let ndv = max(dot(n, v), 1.0e-4);
+    let f = fresnel_schlick(max(dot(v, h), 0.0), f0);
+    return distribution_ggx(max(dot(n, h), 0.0), r * r) * geometry_smith(ndv, ndl, r) * f / (4.0 * ndv * ndl);
+}
+
+// The picture is what a drawing is made from (drawing.rs): the marks of its light stay plain.
+fn drawn() -> bool {
+    return (p.flags & 128u) != 0u;
 }
 
 // Hook [p19-env-raster]: the ambient term of the lit pipelines.
@@ -255,32 +504,61 @@ fn fixture_light(i: u32, wpos: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
 fn fs(v: VOut) -> @location(0) vec4<f32> {
     let s = shade_parts(v);
     let face = face_normal(v.wpos);
+    let across = dpdx(v.wpos);
+    let along = dpdy(v.wpos);
     if (s.keep != 0u) {
         return vec4<f32>(s.direct, s.alpha);
     }
     let albedo = s.albedo;
     var direct = s.direct;
 
-    if (fr.sun.y > 0.5 && fr.sun.z > 0.5 && lit_sun_visibility(v.wpos, face) < 0.5) {
-        direct = vec3<f32>(0.0);
-    }
     // Just off the face, on the side that is seen; a pane sits deep in its wall. A glass house shows all
     // rooms at once.
-    let inside = p.style != 3u && indoors(v.wpos + face * select(0.05, 0.3, glass_on()));
+    var room = -1;
+    if (p.style != 3u) {
+        // Fills are drawn a little farther off than they are, the ceiling at a slant most: of a wall that goes on
+        // behind it a line of a pixel or two shows. It is on the camera's side of the ceiling.
+        let line = select(0.0, 3.0 * (abs(across.z) + abs(along.z)), abs(face.z) < 0.5);
+        room = room_at(v.wpos + face * select(OFF_THE_FACE, 0.3, glass_on()), min(line, 0.05), min(line, 0.3));
+    }
+    let inside = room >= 0;
+    if (fr.sun.y > 0.5 && fr.sun.z > 0.5 && any(direct > vec3<f32>(0.0))) {
+        // Leaves and blades are smaller than a texel of the map, which says where one is and not where its
+        // shadow ends.
+        if (drawn() || (p.flags & (4u | 256u)) != 0u) {
+            direct = direct * step(0.5, lit_sun_visibility(v.wpos, face));
+        } else {
+            // Of a wall that shows below the ceiling it stands on, what would be seen of it on the ceiling.
+            let lift = select(0.0, sunk + 0.002, sunk > 0.0 && room < 0);
+            direct = direct * sun_share(v.wpos + vec3<f32>(0.0, 0.0, lift), face, room);
+        }
+    }
     if (glass_on()) {
         let r = reflect(normalize(v.wpos - p.camera_pos), s.n);
         let around = select(max(sh_irradiance(r), vec3<f32>(0.0)), room_light(r), inside);
         let sky = select(plain_sky(), around / LIT_PI, physical() && fr.ext.y > 0.5);
         return clear_glass(direct, sky, s.n, v.wpos);
     }
-    var rgb = direct + lit_ambient(albedo, s.metallic, s.n, inside) * s.occlusion;
+    let mirrors = s.metallic > 0.0 && physical() && !drawn();
+    let to_eye = normalize(p.camera_pos - v.wpos);
+    var ambient = lit_ambient(albedo, s.metallic, s.n, inside);
+    if (mirrors) {
+        let around = surroundings(reflect(-to_eye, s.n), s.rough, v.wpos, room);
+        let own = around * metal_mirror(albedo, s.rough, max(dot(s.n, to_eye), 0.0));
+        ambient = mix(lit_ambient(albedo, 0.0, s.n, inside), own, s.metallic);
+    }
+    var rgb = direct + ambient * s.occlusion;
 
     let n = s.n;
     let n_l = select(n, -n, dot(n, p.camera_pos - v.wpos) < 0.0);
     let diffuse_albedo = albedo * (1.0 - s.metallic * 0.5);
     let light_count = min(lu.count.x, 64u);
     for (var i = 0u; i < light_count; i = i + 1u) {
-        rgb = rgb + (diffuse_albedo / LIT_PI) * fixture_light(i, v.wpos, n_l) * fixture_scale();
+        let lux = fixture_light(i, v.wpos, n_l) * fixture_scale();
+        rgb = rgb + (diffuse_albedo / LIT_PI) * lux;
+        if (mirrors) {
+            rgb = rgb + s.metallic * metal_glint(i, v.wpos, n_l, to_eye, albedo, s.rough) * lux;
+        }
     }
 
     // Emissive is a display value; in a physically scaled frame it is 100 nits per unit (what the

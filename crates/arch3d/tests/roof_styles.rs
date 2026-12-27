@@ -170,7 +170,7 @@ fn trim_hangs_under_the_edges() {
         found[0].clone()
     };
     let plain = with(RoofTrim::default());
-    assert!(!plain.meshes.iter().any(|x| x.material.starts_with("fascia-")));
+    assert!(!plain.meshes.iter().any(|x| x.material.starts_with("fascia-") && x.material != "fascia-rake"));
 
     // Tails every 0.6 m along both 11.2 m eaves, 0.5 m long, square to the slope 0.14 deep.
     let trim = RoofTrim { tails: 0.6, width: 0.1, depth: 0.14, ..Default::default() };
@@ -201,7 +201,9 @@ fn trim_hangs_under_the_edges() {
 
     let gutters = one(&with(RoofTrim { gutters: true, ..Default::default() }), "fascia-gutter");
     let g = gutters.bounds();
-    assert!((g.min[1] + 0.72).abs() < 1e-5 && (g.max[1] - 8.72).abs() < 1e-5 && (g.max[2] - 2.15).abs() < 1e-5, "{g:?}");
+    // Against the face of the fascia, its top just under the edge of the covering.
+    let cover = 2.15 + 0.18 * 1.25f64.sqrt();
+    assert!((g.min[1] + 0.708).abs() < 1e-5 && (g.max[1] - 8.708).abs() < 1e-5 && (g.max[2] - (cover - 0.005)).abs() < 1e-5, "{g:?}");
 }
 
 /// The deck's low edge lies on the wall's inner face there: the wall under the parapet keeps its height.

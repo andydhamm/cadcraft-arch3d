@@ -350,12 +350,20 @@ fn style_rows(model: &ArchModel, r: &cadcraft_doc::arch::Roof) -> Vec<ArchField>
     if matches!(shape.style, S::Arched | S::Curved) {
         rows.push(row("rise", "Rise to ridge", json!(shape.rise), Length));
     }
-    let trim = &r.trim;
-    rows.push(row("returns", "Roof returns", json!(trim.returns), Length));
-    rows.push(row("rafterTails", "Rafter tail spacing", json!(trim.tails), Length));
-    rows.push(row("gableTrim", "Gable timber", json!(trim.gable.key()), Choice(&["none", "beams", "truss"])));
-    rows.push(row("gutters", "Gutters", json!(trim.gutters), Bool));
+    rows.extend(edge_rows(r));
     rows
+}
+
+/// What dresses a roof's edges.
+fn edge_rows(r: &cadcraft_doc::arch::Roof) -> [ArchField; 4] {
+    let row = |key, label, value, input| ArchField { key, label, value, input, command: Some("roof.edit") };
+    let trim = &r.trim;
+    [
+        row("returns", "Roof returns", json!(trim.returns), Length),
+        row("rafterTails", "Rafter tail spacing", json!(trim.tails), Length),
+        row("gableTrim", "Gable timber", json!(trim.gable.key()), Choice(&["none", "beams", "truss"])),
+        row("gutters", "Gutters", json!(trim.gutters), Bool),
+    ]
 }
 
 /// A dormer's kind and the sizes that kind has; a skylight's width and length.
@@ -440,10 +448,13 @@ pub(super) fn describe(model: &ArchModel, h: Handle) -> Option<ArchObject> {
         return make("Room", room_label(r.id), f);
     }
     if let Some(r) = model.roofs.iter().find(|r| roof_handle(r.id) == h) {
-        // A roof drawn or edited by hand has no walls to be made from again.
+        // A roof drawn or edited by hand has no walls to be made from again: only its edges change.
         let command = (!r.manual && !r.hand_edited).then_some("roof.edit");
-        let mut rows = if command.is_some() { style_rows(model, r) } else { Vec::new() };
+        let mut rows = if command.is_some() { style_rows(model, r) } else { edge_rows(r).into() };
         rows.extend(fields(r, ROOF, command));
+        for row in rows.iter_mut().filter(|row| matches!(row.key, "fascia" | "soffit")) {
+            row.command = Some("roof.edit");
+        }
         return make("Roof", roof_label(r.id), rows);
     }
     if let Some(s) = model.stairs.iter().find(|s| stair_handle(s.id) == h) {

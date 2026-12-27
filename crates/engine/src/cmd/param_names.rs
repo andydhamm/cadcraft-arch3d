@@ -271,6 +271,8 @@ mod tests {
             ("dormer", "zzyzx", None),
             ("window", "widht", Some("width")),
             ("zoom.window", "p3", Some("p1")),
+            ("roofplane", "guters", Some("gutters")),
+            ("roofauto", "rafterTail", Some("rafterTails")),
             ("wall", "zebra", None),
         ] {
             let said = unknown_params(id, &json!({given: 1}));

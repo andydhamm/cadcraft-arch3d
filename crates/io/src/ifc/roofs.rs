@@ -7,11 +7,11 @@ use cadcraft_doc::arch::ArchId;
 
 /// One `IfcRoof` (key `roof/<n>`, no body of its own) per roof, aggregating (`IfcRelAggregates`,
 /// `rel/aggregates/roof/<n>`) one `IfcSlab` (`.ROOF.`, key `roofplane/<n>/<i>`) per roof-plane mesh
-/// and one `IfcCovering` (`.CLADDING.`, keys `fascia/<n>` and `soffit/<n>`) for its fascia and its
-/// soffit, all in the roof's level storey (the `IfcRoof` is contained; its parts are not).
+/// and one `IfcCovering` (`.CLADDING.`, keys `fascia/<n>`, `rake/<n>` and `soffit/<n>`) for its fascia, its
+/// rake boards and its soffit, all in the roof's level storey (the `IfcRoof` is contained; its parts are not).
 pub(super) fn emit(ctx: &mut Ctx) {
     let mut ids: Vec<ArchId> = ctx.pieces.ids("roof");
-    for kind in ["fascia", "soffit"] {
+    for kind in ["fascia", "rake", "soffit"] {
         for id in ctx.pieces.ids(kind) {
             if !ids.contains(&id) {
                 ids.push(id);
@@ -36,7 +36,7 @@ pub(super) fn emit(ctx: &mut Ctx) {
         for (i, mesh) in planes.iter().enumerate() {
             parts.push(part(ctx, "IfcSlab", &format!("roofplane/{n}/{i}"), &format!("roof-r{n}p{i}"), slot, z0, &[*mesh], "ROOF"));
         }
-        for kind in ["fascia", "soffit"] {
+        for kind in ["fascia", "rake", "soffit"] {
             let meshes = ctx.pieces.get(kind, id).to_vec();
             if !meshes.is_empty() {
                 parts.push(part(ctx, "IfcCovering", &format!("{kind}/{n}"), &format!("roof-r{n}-{kind}"), slot, z0, &meshes, "CLADDING"));
@@ -53,7 +53,9 @@ pub(super) fn emit(ctx: &mut Ctx) {
             parts.push(part(ctx, "IfcCovering", &format!("roofcap/{n}"), &format!("roof-r{n}-cap"), slot, z0, &caps, "CLADDING"));
         }
         for (i, mesh) in ctx.pieces.get("rooftrim", id).to_vec().into_iter().enumerate() {
-            let name = format!("roof-r{n}-{}", mesh.material.trim_start_matches("fascia-"));
+            // A painted part is named after its paint: `paint:roof/r0/gutter`.
+            let part_name = mesh.material.rsplit('/').next().unwrap_or(&mesh.material).trim_start_matches("fascia-");
+            let name = format!("roof-r{n}-{part_name}");
             parts.push(part(ctx, "IfcMember", &format!("rooftrim/{n}/{i}"), &name, slot, z0, &[mesh], "NOTDEFINED"));
         }
         for (i, mesh) in ctx.pieces.get("roofframe", id).to_vec().into_iter().enumerate() {
@@ -97,6 +99,10 @@ fn dormers(ctx: &mut Ctx) {
         }
         let whole = ctx.element("IfcRoof", &format!("dormer/{n}"), &format!("dormer-dm{n}"), slot, &[], vec![P::Null, P::Enum("NOTDEFINED")]);
         let mut parts = vec![part(ctx, "IfcSlab", &format!("dormerroof/{n}"), &format!("dormer-dm{n}-roof"), slot, z0, &roof, "ROOF")];
+        let trim = ctx.pieces.get("dormertrim", d.id).to_vec();
+        if !trim.is_empty() {
+            parts.push(part(ctx, "IfcCovering", &format!("dormertrim/{n}"), &format!("dormer-dm{n}-trim"), slot, z0, &trim, "CLADDING"));
+        }
         for (i, mesh) in walls.into_iter().enumerate() {
             let (key, name) = (format!("dormerwall/{n}/{i}"), format!("dormer-dm{n}-wall-{i}"));
             parts.push(part(ctx, "IfcWall", &key, &name, slot, z0, &[mesh], "SOLIDWALL"));
@@ -186,9 +192,9 @@ mod tests {
     #[test]
     fn fascia_and_soffit_are_cladding_parts() {
         let text = export(true);
-        assert!(text.contains("-fascia'") && text.contains("-soffit'"), "{text}");
-        assert_eq!(text.matches("=IFCCOVERING(").count(), 2, "{text}");
-        assert_eq!(text.matches(",$,.CLADDING.);").count(), 2, "{text}");
+        assert!(text.contains("-fascia'") && text.contains("-rake'") && text.contains("-soffit'"), "{text}");
+        assert_eq!(text.matches("=IFCCOVERING(").count(), 3, "{text}");
+        assert_eq!(text.matches(",$,.CLADDING.);").count(), 3, "{text}");
         assert_eq!(text.matches("=IFCRELCONTAINEDINSPATIALSTRUCTURE(").count(), 1, "{text}");
     }
 
@@ -263,7 +269,7 @@ mod tests {
         roof.planes.push(plane(8.0, 4.0));
         m.push_roof(roof);
         let text = write_model(&m, &Scene3d::build(&m), &IfcOptions::default());
-        assert_eq!(text.matches("=IFCCOVERING(").count(), 1, "{text}");
+        assert_eq!(text.matches("=IFCCOVERING(").count(), 2, "{text}");
         assert!(text.contains("-fascia'"), "{text}");
         assert!(!text.contains("-soffit'"), "{text}");
     }

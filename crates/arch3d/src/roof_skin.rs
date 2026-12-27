@@ -4,7 +4,7 @@
 //! Such a mesh is named after its part, with the material behind it after a colon
 //! (`wall-roof:finish:siding`), and [`materials`] gives every such name its definition.
 
-use cadcraft_doc::arch::{Finish, MaterialRef, Surface};
+use cadcraft_doc::arch::{Finish, MaterialRef, RoofPart, Surface};
 use cadcraft_doc::{ArchId, ArchModel, Roof};
 
 use crate::mesh::Mesh;
@@ -17,6 +17,10 @@ pub(crate) const ROOF_WALL: &str = "wall-roof";
 pub(crate) const DORMER_WALL: &str = "wall-dormer";
 /// The roof of a dormer.
 pub(crate) const DORMER_ROOF: &str = "roof-dormer";
+/// The boards and the soffit of a dormer's roof.
+pub(crate) const DORMER_FASCIA: &str = "fascia-dormer";
+pub(crate) const DORMER_RAKE: &str = "fascia-dormer-rake";
+pub(crate) const DORMER_SOFFIT: &str = "fascia-dormer-soffit";
 /// The capping of a parapet.
 pub(crate) const CAP: &str = "fascia-cap";
 
@@ -55,6 +59,11 @@ impl Skin {
         Skin::of(model, &Surface::Roof(roof.id), roof.covering.filter(|f| f.for_roofs()))
     }
 
+    /// The paint of a part of the edges of `roof`.
+    pub(crate) fn of_part(model: &ArchModel, roof: &Roof, part: RoofPart) -> Skin {
+        Skin::of(model, &Surface::RoofPart { roof: roof.id, part }, None)
+    }
+
     /// The name of the part `base` under this covering.
     fn name(&self, base: &str) -> String {
         let tint = self.tint.map(|[r, g, b]| format!("|{r:02x}{g:02x}{b:02x}")).unwrap_or_default();
@@ -86,6 +95,8 @@ fn definition(model: &ArchModel, name: &str) -> Option<MaterialDef> {
     let plain = match base {
         ROOF_WALL | DORMER_WALL => MaterialDef { base_color: [0.8, 0.78, 0.74, 1.0], roughness: 0.9, ..Default::default() },
         DORMER_ROOF => MaterialDef { base_color: [0.35, 0.3, 0.28, 1.0], roughness: 0.95, ..Default::default() },
+        DORMER_FASCIA | DORMER_RAKE => MaterialDef { base_color: paint::default_colour("fascia"), ..Default::default() },
+        DORMER_SOFFIT => MaterialDef { base_color: paint::default_colour("soffit"), ..Default::default() },
         _ => return None,
     };
     let (key, tint) = rest.split_once('|').unwrap_or((rest, ""));
@@ -120,7 +131,7 @@ pub(crate) fn materials(model: &ArchModel, scene: &mut Scene3d) {
 
 /// Whether the lower-case material `m` is part of a dormer or a skylight.
 pub(crate) fn is_dormer(m: &str) -> bool {
-    m.starts_with(DORMER_WALL) || m.starts_with(DORMER_ROOF) || (m.starts_with("window-") && m.ends_with("-dormer"))
+    [DORMER_WALL, DORMER_ROOF, DORMER_FASCIA].iter().any(|p| m.starts_with(p)) || (m.starts_with("window-") && m.ends_with("-dormer"))
 }
 
 /// Whether the lower-case material `m` is the upright part of a roof.
