@@ -329,8 +329,10 @@ fn advance(off: &mut Offscreen, job: &mut Job, size: (u32, u32)) -> Result<Optio
             None => None,
         };
         let sh = job.lighting.environment.as_deref().filter(|e| e.is_valid()).and_then(crate::frame_look::env_sh);
+        let sky = job.lighting.environment.as_deref().and_then(|e| crate::lit::SkyMirror::of(&job.target.device, &job.target.queue, e));
         let params = crate::lit::LitParams {
             sh,
+            sky: sky.as_ref().map(crate::lit::SkyMirror::turn),
             sun_on: sun.is_some(),
             ambient: sun.map_or(crate::lights::NIGHT_AMBIENT, |l| l.ambient),
             exposure: job.lighting.exposure,
@@ -348,6 +350,7 @@ fn advance(off: &mut Offscreen, job: &mut Job, size: (u32, u32)) -> Result<Optio
             job.atlas.view(),
             &params,
             &crate::indoors::Indoors::of(&job.scene, crate::frame_look::look_clip(&job.lighting.look)),
+            sky.as_ref(),
             (job.drawn.len(), job.slots.len()),
         );
         // The frame's look (exposure, tone map, ambient) comes from the lighting, as in the pane.

@@ -129,6 +129,11 @@ pub const PBR_FLAG_SHEER: u32 = 16;
 pub const PBR_FLAG_GLASS: u32 = 32;
 /// [`PbrUniform::flags`] bit: the clear glass is one sheet.
 pub const PBR_FLAG_SHEET: u32 = 64;
+/// [`PbrUniform::flags`] bit: the shaded picture is one a drawing is made from.
+pub const PBR_FLAG_DRAWN: u32 = 128;
+/// [`PbrUniform::flags`] bit: part of a plant of the library, whose leaves and blades are smaller than a
+/// texel of the sun's map.
+pub const PBR_FLAG_PLANT: u32 = 256;
 /// [`PbrUniform::flags`] bit: the normal map's green channel points up the image.
 pub const PBR_FLAG_NORMAL_UP: u32 = 8;
 

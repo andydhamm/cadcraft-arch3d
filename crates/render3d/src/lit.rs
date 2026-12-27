@@ -29,6 +29,8 @@ pub struct LitParams {
     pub ambient_lux: f32,
     /// Second-order spherical-harmonic ambient (nine rgb coefficients), when there is one.
     pub sh: Option<[[f32; 3]; 9]>,
+    /// Where the texels of the sky's picture are, when the frame has one ([`SkyMirror::turn`]).
+    pub sky: Option<[f32; 4]>,
 }
 
 impl Default for LitParams {
@@ -42,12 +44,14 @@ impl Default for LitParams {
             pcf_radius: 0,
             ambient_lux: 0.0,
             sh: None,
+            sky: None,
         }
     }
 }
 
 /// Group 2 of the lit pipelines: the frame uniform, the sun map, the lights uniform, the
-/// fixture shadow atlas and the comparison sampler that reads both maps (see `crate::lights`).
+/// fixture shadow atlas, the comparison sampler that reads both maps, the rooms and the sky's picture (see
+/// `crate::lights`).
 pub fn bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     let uniform = |binding: u32, size: u64| wgpu::BindGroupLayoutEntry {
         binding,
@@ -79,6 +83,16 @@ pub fn bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
                 count: None,
             },
             uniform(5, crate::indoors::ROOMS_UNIFORM_SIZE),
+            wgpu::BindGroupLayoutEntry {
+                binding: 6,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
         ],
     })
 }
@@ -100,12 +114,14 @@ pub fn frame_uniform(sun: Option<&ShadowMap>, params: &LitParams, atlas_size: u3
         params.pcf_radius.min(8) as f32,
         atlas_size as f32,
     ]);
-    // ext: x ambient lux, y = 1 when the SH is valid; then nine SH vec4s (rgb, w unused).
+    // ext: x ambient lux, y = 1 when the SH is valid; then nine SH vec4s: rgb, and the sky's picture in the
+    // w of the first four.
     let sh_valid = params.sh.is_some_and(|sh| sh.iter().flatten().all(|c| c.is_finite()));
     words.extend_from_slice(&[finite(params.ambient_lux, 0.0).max(0.0), if sh_valid { 1.0 } else { 0.0 }, 0.0, 0.0]);
     let sh = if sh_valid { params.sh.unwrap_or([[0.0; 3]; 9]) } else { [[0.0; 3]; 9] };
-    for c in sh {
-        words.extend_from_slice(&[c[0], c[1], c[2], 0.0]);
+    let sky = params.sky.filter(|s| sh_valid && s.iter().all(|v| v.is_finite())).unwrap_or_default();
+    for (c, w) in sh.iter().zip(sky.into_iter().chain(std::iter::repeat(0.0))) {
+        words.extend_from_slice(&[c[0], c[1], c[2], w]);
     }
     let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
     debug_assert_eq!(bytes.len() as u64, FRAME_UNIFORM_SIZE);
@@ -128,8 +144,8 @@ pub struct LitFrame {
 }
 
 impl LitFrame {
-    /// Upload the two uniforms and bind them with the sun map (`None`: a 1×1 placeholder) and the
-    /// fixture atlas view.
+    /// Upload the uniforms and bind them with the sun map and the sky's picture (`None`: a 1×1 placeholder)
+    /// and the fixture atlas view.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         device: &wgpu::Device,
@@ -140,6 +156,7 @@ impl LitFrame {
         atlas: &wgpu::TextureView,
         params: &LitParams,
         rooms: &crate::indoors::Indoors,
+        sky: Option<&SkyMirror>,
         counts: (usize, usize),
     ) -> Self {
         use crate::faults::Filled;
@@ -152,7 +169,9 @@ impl LitFrame {
         let lights_buf = buf("render3d lit lights", lights, LIGHTS_UNIFORM_SIZE);
         let rooms: Vec<u8> = rooms.words().iter().flat_map(|w| w.to_le_bytes()).collect();
         let rooms_buf = buf("render3d lit rooms", &rooms, crate::indoors::ROOMS_UNIFORM_SIZE);
-        let placeholder = sun.is_none().then(|| placeholder_depth(device));
+        let placeholder = sun.is_none().then(|| stand_in(device, DEPTH_FORMAT));
+        let no_sky = sky.is_none().then(|| stand_in(device, COLOR_FORMAT));
+        let sky_view = sky.map(|s| &s.texture.view).or(no_sky.as_ref()).unwrap_or(atlas);
         let sun_view = sun.or(placeholder.as_ref()).unwrap_or(atlas);
         let sampler = crate::shadow::comparison_sampler(device);
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -165,6 +184,7 @@ impl LitFrame {
                 wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(atlas) },
                 wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&sampler) },
                 wgpu::BindGroupEntry { binding: 5, resource: rooms_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(sky_view) },
             ],
         });
         let finite = |v: f32, d: f32| if v.is_finite() { v } else { d };
@@ -177,16 +197,38 @@ impl LitFrame {
     }
 }
 
-/// A 1×1 `D2` depth view standing in for an absent sun map.
-fn placeholder_depth(device: &wgpu::Device) -> wgpu::TextureView {
+/// The environment as metals mirror it: a small picture with mips.
+pub struct SkyMirror {
+    texture: crate::sky_map::SkyTexture,
+    /// The environment's key.
+    pub(crate) key: u64,
+    turn: [f32; 4],
+}
+
+impl SkyMirror {
+    /// The picture of a valid `env`; `None` for another, or when it cannot be made.
+    pub(crate) fn of(device: &wgpu::Device, queue: &wgpu::Queue, env: &crate::environment::Environment) -> Option<Self> {
+        let texture = crate::sky_map::SkyTexture::small(device, queue, env)?;
+        let turn = [texture.scale * env.intensity, env.rotation_deg.to_radians(), env.horizon_deg.to_radians(), texture.mips as f32];
+        Some(SkyMirror { texture, key: env.key, turn })
+    }
+
+    /// Nits a texel of 1 stands for, how far the picture is turned and raised (radians), and its mips.
+    pub fn turn(&self) -> [f32; 4] {
+        self.turn
+    }
+}
+
+/// A 1×1 `D2` view standing in for an absent sun map or sky.
+fn stand_in(device: &wgpu::Device, format: wgpu::TextureFormat) -> wgpu::TextureView {
     device
         .create_texture(&wgpu::TextureDescriptor {
-            label: Some("render3d lit sun placeholder"),
+            label: Some("render3d lit placeholder"),
             size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: DEPTH_FORMAT,
+            format,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         })
@@ -325,7 +367,7 @@ mod tests {
             ..Default::default()
         });
         let frame_bytes = frame_uniform(None, params, 1);
-        let frame = LitFrame::new(device, layout, &frame_bytes, None, &packed, &atlas_view, params, &Default::default(), (1, 0));
+        let frame = LitFrame::new(device, layout, &frame_bytes, None, &packed, &atlas_view, params, &Default::default(), None, (1, 0));
         (frame, atlas)
     }
 
@@ -501,7 +543,8 @@ mod tests {
                 ..Default::default()
             });
             let frame_bytes = frame_uniform(None, &params, 1);
-            let frame = LitFrame::new(&device, &pipelines.layout, &frame_bytes, None, &packed, &atlas_view, &params, &Default::default(), (1, 0));
+            let frame =
+                LitFrame::new(&device, &pipelines.layout, &frame_bytes, None, &packed, &atlas_view, &params, &Default::default(), None, (1, 0));
             (frame, atlas)
         };
         frame.lighting =

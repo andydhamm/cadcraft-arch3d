@@ -554,6 +554,10 @@ never rebuild shadow maps, and a fixture edit rebuilds the shadow maps only for 
 uses a still from the current camera, renders every light with a high-resolution shadow map, soft shadow edges and
 extra antialiasing, then tone-maps the frame before saving it.
 
+In the 3D pane, in `render` and in raster stills a metal (a material with metalness) mirrors its surroundings: outdoors
+the sky and the ground of the environment, sharper the smoother it is, in a room a light ceiling, a darker floor and a
+glint of each lamp. It does not mirror the objects around it; a path-traced still does.
+
 ```sh
 cargo run -q -p cadcraft-cli -- run --metric \
   --cmd 'wall {"points":[[-0.1,-0.1],[4.1,-0.1],[4.1,4.1],[-0.1,4.1],[-0.1,-0.1]],"thickness":0.2,"height":2.4,"exterior":true}' \

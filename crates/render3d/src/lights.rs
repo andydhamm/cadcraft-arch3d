@@ -7,7 +7,8 @@
 //!   the sun is on, w = 0), `params: vec4<f32>` (x = exposure in display units per lux, y = 1 to
 //!   tone-map (Finalize), z = PCF radius in texels (0 = one tap), w = shadow-atlas layer size),
 //!   `ext: vec4<f32>` (x = ambient illuminance in lux, y = 1 when `sh` is valid),
-//!   `sh: array<vec4<f32>, 9>` (spherical-harmonic ambient, rgb in xyz); 256 bytes in all.
+//!   `sh: array<vec4<f32>, 9>` (spherical-harmonic ambient, rgb in xyz; the w of the first four say
+//!   where the texels of binding 6 are, `LitParams::sky`); 256 bytes in all.
 //! - binding 1: the sun map, `texture_depth_2d` (a 1×1 map when there is none).
 //! - binding 2: `LightsU` ([`LIGHTS_UNIFORM_SIZE`] bytes): `count: vec4<u32>` (x = lights
 //!   drawn), `lights: array<GpuLight, 64>`, `spot_vp: array<mat4x4<f32>, 64>` (light i's spot
@@ -15,6 +16,9 @@
 //!   [`StripSeg`], 48 bytes each).
 //! - binding 3: the shadow atlas, `texture_depth_2d_array` (one layer per spot, six per point
 //!   light; a 1×1×1 array when nothing is shadowed).
+//! - binding 4: the comparison sampler of both maps.
+//! - binding 5: `RoomsU` (`crate::indoors`).
+//! - binding 6: the sky as metals mirror it, `texture_2d<f32>` with mips (1×1 when there is none).
 //!
 //! A [`GpuLight`] is four `vec4<f32>`: `pos_range` (xyz light point, w = far plane of its map),
 //! `dir_cos_outer` (xyz unit spot aim, w = cos of half the falloff, −2 for a point light),

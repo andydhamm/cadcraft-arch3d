@@ -52,6 +52,8 @@ mod copies_tests;
 mod drawing_tests;
 #[cfg(test)]
 pub(crate) mod gputest;
+#[cfg(test)]
+mod raster_look_tests;
 
 #[cfg(test)]
 mod tests {

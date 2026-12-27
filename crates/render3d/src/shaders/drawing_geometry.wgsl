@@ -20,16 +20,6 @@ fn pack_normal(n: vec3<f32>) -> u32 {
     return q.x | (q.y << 10u);
 }
 
-// The depth the plane through a point with normal `n` gains in the sun's map from one texel to the next.
-fn plane_step(vp: mat4x4<f32>, size: f32, n: vec3<f32>) -> vec2<f32> {
-    let across = vec3<f32>(vp[0].x, vp[1].x, vp[2].x);
-    let up = vec3<f32>(vp[0].y, vp[1].y, vp[2].y);
-    let away = vec3<f32>(vp[0].z, vp[1].z, vp[2].z);
-    let fall = dot(n, away) / dot(away, away);
-    let steep = select(-1.0, 1.0, fall >= 0.0) * max(abs(fall), 0.05 / length(away));
-    return vec2<f32>(-dot(n, across) / dot(across, across), dot(n, up) / dot(up, up)) * 2.0 / (size * steep);
-}
-
 // The share of the sun that reaches `wpos`, blended over the texels of the map around: cut at a half it
 // is a clean line where a single texel's answer is a staircase.
 fn smooth_sun(wpos: vec3<f32>, n: vec3<f32>) -> f32 {
