@@ -10,7 +10,7 @@ use super::passes::{Card, ImageTile, Passes};
 use super::rt::RqBuild;
 use super::scene_gpu::{
     FRAME_CLIP, FRAME_FURNACE, FRAME_GROUND, FRAME_MOON, FRAME_SKY, FRAME_SUN, FRAME_SUN_NO_SHADOW, GpuFrame, GpuProbe, GpuScene, PHOTO_ADAPTIVE,
-    PHOTO_CLAMP, build_fitting,
+    PHOTO_BEYOND, PHOTO_CLAMP, PHOTO_PICTURE, build_fitting,
 };
 use super::shaders::{PtPipelines, RqPtPipelines};
 use super::{DAY_EXPOSURE, Exposure, MAX_SNAPSHOTS, MAX_SPP, SKY_HORIZON_NITS, SKY_ZENITH_NITS};
@@ -108,6 +108,7 @@ impl Card for TraceCard<'_> {
 //   accum[i]     = (radiance sum r, g, b; sample count)
 //   accum[n + i] = (luminance-squared sum, hit count, clamp-loss luminance sum, adaptive state:
 //                   0 active, 1 converged)
+//   accum[2n + i] = under PHOTO_BEYOND: what the camera sees past the scene (common.wgsl)
 //   aov[2i]      = (first-hit albedo; w = 0 on a miss, 1 + the first hit's roughness on a hit)
 //   aov[2i + 1]  = (first-hit normal; distance)
 
@@ -268,12 +269,6 @@ impl PathTracer {
         };
         let d = &gpu.device;
 
-        let accum = d.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("pt accum"),
-            size: accum_bytes,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
         let aov = d.create_buffer(&wgpu::BufferDescriptor {
             label: Some("pt aov"),
             size: pixels * 32,
@@ -339,12 +334,19 @@ impl PathTracer {
         } else {
             frame_lighting(&mut frame, &mut gpu_scene.ies, lighting, Some(camera), opts);
         }
+        let beyond_note = frame_beyond(&mut frame, scene, lighting, pixels * 48 <= max_binding);
+        let accum = d.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("pt accum"),
+            size: if frame.photo[0] & PHOTO_BEYOND != 0 { pixels * 48 } else { accum_bytes },
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         if gpu_scene.tex != [0; 4] {
             frame.tex = gpu_scene.tex;
             frame.flags |= super::scene_gpu::FRAME_NORMAL_MAPS;
         }
         let sky_note = maps.bind_sky(gpu, &mut frame, lighting.environment.as_deref(), sky);
-        let texture_note = [texture_note, sky_note].into_iter().flatten().reduce(|a, b| format!("{a}; {b}"));
+        let texture_note = [texture_note, sky_note, beyond_note].into_iter().flatten().reduce(|a, b| format!("{a}; {b}"));
         let env_visible = lighting.environment.as_ref().is_some_and(|e| e.visible && e.is_valid())
             && frame.flags & super::scene_gpu::FRAME_ENV != 0
             && frame.env[3] & 2 != 0;
@@ -596,7 +598,15 @@ impl PathTracer {
             Ok(d) => d,
             Err(_) => return DAY_EXPOSURE,
         };
-        let accum: Vec<[f32; 4]> = bytemuck::cast_slice(&accum_data).to_vec();
+        let mut accum: Vec<[f32; 4]> = bytemuck::cast_slice(&accum_data).to_vec();
+        let beyond = self.beyond(gpu);
+        let pictured = self.frame.photo[0] & PHOTO_PICTURE != 0;
+        // The meter sees the sky as it shines: how the camera shows it does not change the room.
+        for (p, taken) in accum.iter_mut().zip(beyond.iter().filter(|_| !pictured)) {
+            for (sum, t) in p.iter_mut().zip(&taken[..3]) {
+                *sum += t;
+            }
+        }
         let mut aov: Vec<[f32; 4]> = bytemuck::cast_slice(&aov_data).to_vec();
         if self.frame.photo[0] & PHOTO_AOV_MEAN != 0 {
             let counts: Vec<f32> = accum[..pixels].iter().map(|p| p[3]).collect();
@@ -632,7 +642,9 @@ impl PathTracer {
                 if !lum.is_finite() || lum < 0.0 { 0.0 } else { lum }
             })
             .collect();
-        let hit: Vec<bool> = (0..pixels).map(|i| aov.get(2 * i).is_some_and(|p| p[3] > 0.5)).collect();
+        // A pixel that shows a picture more than the scene has no light of its own to meter.
+        let picture = |i: usize| pictured && beyond.get(i).is_some_and(|b| super::luminance([b[0], b[1], b[2]]) > 0.5 * b[3].max(1.0));
+        let hit: Vec<bool> = (0..pixels).map(|i| aov.get(2 * i).is_some_and(|p| p[3] > 0.5) && !picture(i)).collect();
         Self::metered_scale(&lum, &hit, self.daylight, self.meter_night, self.env_visible, self.exposure_fallback)
     }
 
@@ -744,27 +756,38 @@ impl PathTracer {
         self.status.clone()
     }
 
-    /// Paint the backdrop over the pixels whose camera ray hit nothing on every sample (the hit count the kernel keeps
-    /// in `accum[w * h + i].y`, kernel.wgsl `trace_main`). The colours are the shared CPU reference
-    /// (`crate::backdrop::composite_misses`), with the unjittered ray through each pixel centre for an equirect image.
-    /// A pixel any sample hit keeps its shading, and lighting never sees the backdrop.
-    ///
-    /// 11-04: this painted only the misses darker than 0.9 x the mean miss, so under a sunlit sky (every miss about
-    /// as bright as the others) the sky stayed and phase-14 check 09 read (108, 108, 108) for "#204060"; images had
-    /// their own sampler, which read the wrong texel (flat) or a fixed grey (equirect), with no image ever passed in.
-    /// The first sample's AOV hit flag is not the mask: its jittered ray misses on some edge pixels other samples hit.
+    /// The third part of the accumulator; empty without `PHOTO_BEYOND`.
+    fn beyond(&self, gpu: &ComputeGpu) -> Vec<[f32; 4]> {
+        let pixels = self.size.0 as usize * self.size.1 as usize;
+        if self.frame.photo[0] & PHOTO_BEYOND == 0 {
+            return Vec::new();
+        }
+        let all = self.read_buffer(gpu, &self.accum, (pixels * 48) as u64).unwrap_or_default();
+        all.get(pixels * 32..).and_then(|part| bytemuck::try_cast_slice(part).ok()).map(<[_]>::to_vec).unwrap_or_default()
+    }
+
+    /// Lay the backdrop's picture behind the image: over the pixels whose camera ray hit nothing on every
+    /// sample (the hit count the kernel keeps in `accum[w * h + i].y`), and into the others by the share of it
+    /// that arrives there through clear glass or past an edge (`accum[2 * w * h + i]`). The colours are the
+    /// shared CPU reference (`crate::backdrop::backdrop_rgb`), with the unjittered ray through each pixel centre
+    /// for an equirect image. Lighting never sees the backdrop.
     fn backdrop_composite(&self, gpu: &ComputeGpu, rgba: &mut [u8]) {
-        let Some(backdrop) = &self.backdrop else { return };
+        let Some(backdrop) = self.backdrop.as_ref().filter(|b| is_picture(b)) else { return };
         let (w, h) = self.size;
         let pixels = (w as usize) * (h as usize);
         let Ok(data) = self.read_buffer(gpu, &self.accum, (pixels * 32) as u64) else { return };
         let Ok(accum) = bytemuck::try_cast_slice::<u8, [f32; 4]>(&data) else { return };
-        // The first half may hold the denoised colours by now (`finish`); the hit counts are in the second.
+        let beyond = self.beyond(gpu);
+        // The first part may hold the denoised colours by now (`finish`); the hit counts are in the second.
         let sampled = self.spp_done > 0;
-        let missed: Vec<bool> = (0..pixels).map(|i| sampled && accum.get(pixels + i).is_some_and(|a| a[1] < 0.5)).collect();
+        let share = |i: usize| match accum.get(pixels + i) {
+            Some(a) if sampled && a[1] < 0.5 => [1.0; 3],
+            _ => beyond.get(i).filter(|b| b[3] > 0.0).map_or([0.0; 3], |b| [b[0] / b[3], b[1] / b[3], b[2] / b[3]]),
+        };
+        let shares: Vec<[f32; 3]> = (0..pixels).map(share).collect();
         let inv_vp = self.frame.inv_view_proj;
         let ray_of = move |x: u32, y: u32| pixel_ray(&inv_vp, x, y, w, h);
-        crate::backdrop::composite_misses(rgba, w, h, &missed, backdrop, &self.backdrop_images, &ray_of);
+        crate::backdrop::composite_shares(rgba, w, h, &shares, backdrop, &self.backdrop_images, &ray_of);
     }
 
     fn resolve(&self, gpu: &ComputeGpu) -> Option<Vec<u8>> {
@@ -885,7 +908,8 @@ impl PathTracer {
         if self.spp_done == 0 && self.passes.share() == 0.0 {
             return None;
         }
-        let rgba = self.resolve(gpu)?;
+        let mut rgba = self.resolve(gpu)?;
+        self.backdrop_composite(gpu, &mut rgba);
         Some((self.size.0, self.size.1, rgba))
     }
 
@@ -975,6 +999,34 @@ pub(super) fn frame_environment(frame: &mut GpuFrame, aux: &mut Vec<f32>, lighti
     frame.env = [base, table.width, table.height, 1 | if e.visible { 2 } else { 0 }];
     frame.env_aux = [marginal, conditional, 0, 0];
     frame.env_params[0] = table.total;
+}
+
+/// Whether `b` is a picture in display colours, which only stands behind the scene and lights nothing.
+fn is_picture(b: &Backdrop) -> bool {
+    !matches!(b, Backdrop::Sky | Backdrop::Hdri { .. })
+}
+
+/// What the camera sees past the scene: a picture behind it (`PHOTO_PICTURE`), or the sky at the look's
+/// own brightness (`photo_f[3]`). `room`: the accumulator may have its third part (`PHOTO_BEYOND`), without which a
+/// picture shows only beside the scene and the exposure meter takes the sky as it is seen. A furnace keeps
+/// its own light. Returns what to tell the user.
+fn frame_beyond(frame: &mut GpuFrame, scene: &Scene3d, lighting: &Lighting, room: bool) -> Option<String> {
+    if frame.flags & FRAME_FURNACE != 0 {
+        return None;
+    }
+    let picture = scene.backdrop.as_ref().is_some_and(is_picture);
+    let unseen = 1.0 - lighting.look.sky.view_scale();
+    if !picture {
+        frame.photo_f[3] = unseen;
+    }
+    if !picture && unseen == 0.0 {
+        return None;
+    }
+    if !room {
+        return picture.then(|| "the image is too large to show the backdrop through glass".to_owned());
+    }
+    frame.photo[0] |= if picture { PHOTO_BEYOND | PHOTO_PICTURE } else { PHOTO_BEYOND };
+    None
 }
 
 /// Moon: set the directional moon light fields when the moon is the active directional light.

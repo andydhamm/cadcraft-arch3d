@@ -64,6 +64,10 @@ pub const PHOTO_SUN_DISC: u32 = 32;
 pub const PHOTO_CLAMP: u32 = 64;
 pub const PHOTO_ADAPTIVE: u32 = 128;
 pub const PHOTO_SHIFT: u32 = 256;
+/// The third part of the accumulator is there: what the camera sees past the scene goes into it.
+pub const PHOTO_BEYOND: u32 = 1024;
+/// A picture stands behind the scene (needs `PHOTO_BEYOND`): the sky is not seen in its place.
+pub const PHOTO_PICTURE: u32 = 2048;
 /// The triangle is single-sided (front-facing only; the normal points outward).
 pub const TRI_SINGLE_SIDED: u32 = 8;
 
@@ -230,7 +234,8 @@ pub struct GpuFrame {
     pub cam_right: [f32; 4],
     pub cam_up: [f32; 4],
     pub cam_fwd: [f32; 4],
-    /// [p22] Edge radius override or -1, sun disc cos half angle, clamp limit in nits, unused.
+    /// [p22] Edge radius override or -1, sun disc cos half angle, clamp limit in nits, the share of the
+    /// sky's radiance the camera does not see (below 0 it is seen brighter).
     pub photo_f: [f32; 4],
 }
 
@@ -1516,6 +1521,8 @@ mod tests {
             ("PHOTO_CLAMP", PHOTO_CLAMP),
             ("PHOTO_ADAPTIVE", PHOTO_ADAPTIVE),
             ("PHOTO_SHIFT", PHOTO_SHIFT),
+            ("PHOTO_BEYOND", PHOTO_BEYOND),
+            ("PHOTO_PICTURE", PHOTO_PICTURE),
             ("MAT_THIN", MAT_THIN),
             ("MAT_EXT", MAT_EXT),
             ("MAT_TRANS", MAT_TRANS),

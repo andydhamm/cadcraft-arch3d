@@ -18,6 +18,7 @@
 // Accumulator layout (n = width * height): accum[i] = (radiance sum rgb, sample count) and
 // accum[n + i] = (luminance-squared sum, hit count, clamp-loss luminance sum, adaptive state: 0
 // active, 1 converged). aov[2i].w = 0 on a miss, 1 + the first hit's roughness on a hit.
+// PHOTO_BEYOND adds accum[2n + i] (common.wgsl): the picture behind the scene, or what the sky lost.
 // Under PHOTO_ADAPTIVE a converged pixel returns at once and a pixel's sample index is its own
 // count u32(accum[i].w) + k; otherwise frame.sample_base + k.
 //
@@ -275,7 +276,8 @@ const LOOK_DONE: u32 = 2u;
 
 // What a path adds up to and what its first hit looked like, seen through clear glass.
 // `loss` is the luminance the firefly clamp removed (clamp.wgsl); `roughness` the first hit's.
-struct PathResult { radiance: vec3<f32>, albedo: vec3<f32>, normal: vec3<f32>, t: f32, hit: u32, loss: f32, roughness: f32 };
+// `beyond` is what accum[2n + i] sums, its w 1 where the camera ray went straight on to the scene's end.
+struct PathResult { radiance: vec3<f32>, albedo: vec3<f32>, normal: vec3<f32>, t: f32, hit: u32, loss: f32, roughness: f32, beyond: vec4<f32> };
 
 // The radiance arriving along the ray (o, d) (unit d) of a path that has made start_depth
 // vertices; `mode` and `prev_pdf` say how its first segment treats area lights, and `look` LOOK_NOT that
@@ -289,6 +291,12 @@ fn path_radiance(o_in: vec3<f32>, d_in: vec3<f32>, start_depth: u32, mode_in: u3
     res.hit = 0u;
     res.loss = 0.0;
     res.roughness = 0.0;
+    res.beyond = vec4<f32>(0.0);
+    let picture = (frame.photo.x & PHOTO_PICTURE) != 0u;
+    // Whether glass has mirrored the path, and what the panes before here let through straight on: a
+    // path that glass mirrors says nothing about what is behind it, so a picture there has no noise.
+    var turned = false;
+    var clear = vec3<f32>(1.0);
     // The clamp's running loss, a plain local: a pointer to a member of `res` does not translate.
     var clamp_loss = 0.0;
     var o = o_in;
@@ -336,8 +344,18 @@ fn path_radiance(o_in: vec3<f32>, d_in: vec3<f32>, start_depth: u32, mode_in: u3
         }
         res.radiance = res.radiance + pt_clamp(throughput * area_lights_seen(o, d, h.t, behind, mode, prev_pdf, sel), seen_as, &clamp_loss);
         if (h.t < 0.0) {
+            let straight = bounce == 0u && !mirrored;
+            if (straight && picture) {
+                res.beyond = select(vec4<f32>(clear, 1.0), vec4<f32>(0.0), turned);
+                break;
+            }
             // The sky has no light sample, so every ray that escapes counts it.
-            res.radiance = res.radiance + pt_clamp(throughput * env_escape(d, select(bounce, max(bounce, 1u), passed > 0u), mode, prev_pdf), seen_as, &clamp_loss);
+            let sky = pt_clamp(throughput * env_escape(d, select(bounce, max(bounce, 1u), passed > 0u), mode, prev_pdf), seen_as, &clamp_loss);
+            let unseen = select(0.0, frame.photo_f.w, straight);
+            res.radiance = res.radiance + sky * (1.0 - unseen);
+            if (!picture) {
+                res.beyond = vec4<f32>(sky * unseen, 0.0);
+            }
             res.radiance = res.radiance + pt_clamp(throughput * sun_disc_seen(d, seen_as, mode, prev_pdf), seen_as, &clamp_loss);
             break;
         }
@@ -378,6 +396,9 @@ fn path_radiance(o_in: vec3<f32>, d_in: vec3<f32>, start_depth: u32, mode_in: u3
                 continue;
             }
         }
+        if (picture && !glass && bounce == 0u && !turned) {
+            res.beyond.w = 1.0;
+        }
         if (bounce == 0u || (m.flags & MAT_EMIT_CAMERA_ONLY) == 0u) {
             res.radiance = res.radiance + pt_clamp(throughput * m.emission, seen_as, &clamp_loss);
         }
@@ -397,6 +418,10 @@ fn path_radiance(o_in: vec3<f32>, d_in: vec3<f32>, start_depth: u32, mode_in: u3
         spread = bounce_spread(spread, s);
         inside_sigma = trans_inside_next(m, tri.n, -d, s.dir, inside_sigma);
         if (glass) {
+            turned = turned || dot(s.dir, ns) * dot(d, ns) < 0.0;
+            if (picture) {
+                clear = clear * glass_face(m, abs(dot(aim, tri.n)));
+            }
             passed = passed + 1u;
             behind = behind + h.t;
             // Inside the pane the way is bent; beyond it, it is the old one again or a mirrored one.
@@ -451,6 +476,7 @@ fn trace_main(@builtin(global_invocation_id) at: vec3<u32>) {
     var sq = 0.0;
     var hits = 0u;
     var loss = 0.0;
+    var beyond = vec4<f32>(0.0);
     // [p22g] Averaged guides (learned denoiser only): sums of albedo and normal over every sample; the
     // hit flag + roughness and the distance stay sample 0's. post.rs divides by the pixel's count.
     let aov_mean = (frame.photo.x & PHOTO_AOV_MEAN) != 0u;
@@ -466,6 +492,9 @@ fn trace_main(@builtin(global_invocation_id) at: vec3<u32>) {
         let cam = camera_ray(px, py, &r);
         let res = path_radiance(cam.o, cam.d, 0u, AREA_SEEN, 0.0, select(LOOK_DONE, LOOK_NOT, aov_mean || s == 0u), &r);
         hits = hits + res.hit;
+        if (finite_rgb(res.beyond.xyz)) {
+            beyond = beyond + res.beyond;
+        }
         if (finite_rgb(res.radiance)) {
             let l = dot(res.radiance, vec3<f32>(0.2126, 0.7152, 0.0722));
             sum = sum + res.radiance;
@@ -501,11 +530,13 @@ fn trace_main(@builtin(global_invocation_id) at: vec3<u32>) {
     }
     accum[i] = accum[i] + vec4<f32>(sum, f32(frame.spp_this_pass));
     accum[n_pixels + i].x = accum[n_pixels + i].x + sq;
-    // The samples whose camera ray hit a surface: a pixel still at 0 missed on every sample, and only such a pixel
-    // shows the backdrop (tracer.rs `backdrop_composite`), so an edge pixel some samples hit keeps its shading.
+    // The samples whose camera ray hit a surface, glass too.
     accum[n_pixels + i].y = accum[n_pixels + i].y + f32(hits);
     // The luminance the firefly clamp removed (clamp.wgsl).
     accum[n_pixels + i].z = accum[n_pixels + i].z + loss;
+    if ((frame.photo.x & PHOTO_BEYOND) != 0u) {
+        accum[2u * n_pixels + i] = accum[2u * n_pixels + i] + beyond;
+    }
 }
 
 @compute @workgroup_size(64)

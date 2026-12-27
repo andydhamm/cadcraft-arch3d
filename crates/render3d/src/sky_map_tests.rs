@@ -308,3 +308,36 @@ fn an_absurd_pixel_of_an_hdr_image_is_no_brighter_than_the_sun() {
     let e = crate::environment_for(&model, &Look::default(), None).unwrap();
     assert!(e.rgb.iter().flatten().all(|v| *v <= 2.0e9), "the sun's disc is the brightest thing there is");
 }
+
+/// The look's own stops for the seen sky: both renderers show it a quarter as bright at -2, and the ground it
+/// lights stays the same to the byte.
+#[test]
+fn the_seen_sky_is_dimmed_and_what_it_lights_is_not() {
+    let Some(mut r) = raster() else { return };
+    let light = lighting(environment(&hdr(512, 32.0), 0.0, 0.0));
+    let mut dim = light.clone();
+    dim.look.sky.view_stops = -2.0;
+    let view = camera(30.0, 40.0);
+    let quarter = |bright: &[u8], dark: &[u8], what: &str| {
+        for (a, b) in green(bright).iter().zip(green(dark)).filter(|(a, _)| **a < 0.95) {
+            assert!((a * 0.25 - b).abs() < 0.006, "{what}: {b} beside {a}");
+        }
+    };
+    let bright = shown(&mut r, &view, &light);
+    assert!(green(&bright).iter().sum::<f32>() > 0.2 * (W * H) as f32, "the sky shows");
+    quarter(&bright, &shown(&mut r, &view, &dim), "raster");
+
+    let mut floor = crate::types::Mesh::new("floor", crate::types::ArchId(1));
+    floor.push_prism(&[[-9.0, -9.0], [9.0, -9.0], [9.0, 9.0], [-9.0, 9.0]].map(|[x, y]| cadcraft_geom::Vec2::new(x, y)), -2.1, -2.0);
+    let scene = Scene3d { bounds: floor.bounds(), meshes: vec![floor], ..Default::default() };
+    let down = Camera::Full(FullCamera::new(Vec3::ZERO, Vec3::new(1.0, 0.0, -2.0), 40.0));
+    let mut ground = |light: &Lighting| {
+        let frame = r.lit_frame(&scene, 2, [0.0; 3], light, false).unwrap();
+        r.render_with(&scene, 2, &down, &crate::Light::DEFAULT, &RenderOptions { lit: Some(&frame), ..Default::default() });
+        r.read_rgba().unwrap()
+    };
+    assert!(ground(&light) == ground(&dim), "the ground is lit as before");
+
+    let Some(gpu) = crate::gputest::shared_compute() else { return };
+    quarter(&traced(&gpu, &light, &view).0, &traced(&gpu, &dim, &view).0, "path tracer");
+}

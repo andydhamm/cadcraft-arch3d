@@ -78,7 +78,7 @@ fn srgb_to_linear(c: u8) -> f32 {
     if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
 }
 
-fn linear_to_srgb(v: f32) -> u8 {
+pub(crate) fn linear_to_srgb(v: f32) -> u8 {
     let v = if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
     let s = if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 };
     (s * 255.0 + 0.5).clamp(0.0, 255.0) as u8

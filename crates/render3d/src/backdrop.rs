@@ -9,8 +9,10 @@ use std::collections::BTreeMap;
 use cadcraft_doc::arch::{Backdrop, ImageRgba, Projection};
 
 use crate::environment::Environment;
+use crate::final_render::linear_to_srgb;
 use crate::pipeline::{COLOR_FORMAT, DEPTH_FORMAT};
 use crate::sky_map::SkyTexture;
+use crate::textures::srgb_to_linear;
 
 /// WGSL source of the backdrop pipeline.
 pub(crate) const SHADER: &str = include_str!("shaders/backdrop.wgsl");
@@ -171,26 +173,45 @@ pub fn composite_misses(
     textures: &BTreeMap<String, ImageRgba>,
     ray_of: &dyn Fn(u32, u32) -> [f32; 3],
 ) {
+    let shares: Vec<[f32; 3]> = missed.iter().map(|m| if *m { [1.0; 3] } else { [0.0; 3] }).collect();
+    composite_shares(rgba, w, h, &shares, b, textures, ray_of);
+}
+
+/// Lay the backdrop behind the pixels of `rgba` as [`composite_misses`] does, where `shares[y * w + x]` is
+/// how much of it arrives (red, green, blue): all of it replaces the pixel, a part of it, behind glass
+/// or beside an edge, is added to the light the pixel already shows.
+pub fn composite_shares(
+    rgba: &mut [u8],
+    w: u32,
+    h: u32,
+    shares: &[[f32; 3]],
+    b: &Backdrop,
+    textures: &BTreeMap<String, ImageRgba>,
+    ray_of: &dyn Fn(u32, u32) -> [f32; 3],
+) {
     // A sky or HDRI backdrop paints nothing: the path tracer's own miss radiance is the environment,
     // and camera rays that read it still count as misses.
     if matches!(b, Backdrop::Sky | Backdrop::Hdri { .. }) {
         return;
     }
     let n = (w as usize).saturating_mul(h as usize);
-    if w == 0 || h == 0 || rgba.len() != n.saturating_mul(4) || missed.len() != n {
+    if w == 0 || h == 0 || rgba.len() != n.saturating_mul(4) || shares.len() != n {
         return;
     }
     let equirect = matches!(b, Backdrop::Image { projection: Projection::Equirect, .. });
     for y in 0..h {
         for x in 0..w {
             let i = (y as usize) * (w as usize) + x as usize;
-            if !missed.get(i).copied().unwrap_or(false) {
-                continue;
-            }
+            let Some(share) = shares.get(i).filter(|s| s.iter().any(|v| *v > 0.0)) else { continue };
             let ray = if equirect { ray_of(x, y) } else { [0.0, 0.0, 1.0] };
             let c = backdrop_rgb(b, textures, x, y, w, h, ray);
             if let Some(px) = rgba.get_mut(i * 4..i * 4 + 4) {
-                px.copy_from_slice(&[c[0], c[1], c[2], 255]);
+                for ((p, c), s) in px.iter_mut().zip(c).zip(share) {
+                    *p = if *s >= 1.0 { c } else { linear_to_srgb(srgb_to_linear(*p) + s.max(0.0) * srgb_to_linear(c)) };
+                }
+                if let Some(alpha) = px.get_mut(3) {
+                    *alpha = 255;
+                }
             }
         }
     }

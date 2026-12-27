@@ -1,8 +1,9 @@
 //! Clear glass in the path tracer: what a pane takes from a view, from the light, and from the guides.
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, clippy::panic)]
 
 use super::maps_tests::{SIZE, Shot, above, plate, sunlit};
 use super::*;
+use crate::camera::Camera;
 use crate::gputest::shared_compute;
 use crate::lit_frame::Lighting;
 use crate::types::{ArchId, MaterialDef, Mesh, Scene3d};
@@ -93,4 +94,91 @@ fn the_guides_look_through_clear_glass() {
     let at = open.at([0.1, 0.1, 0.0]);
     assert_eq!(open.albedo[at], through.albedo[at]);
     assert_eq!(open.normal[at], through.normal[at]);
+}
+
+/// A black floor, a pane over the half of the view with x below 0, and the camera under it looking up.
+fn under_a_pane(floor: [f32; 4]) -> (Scene3d, Camera) {
+    let mut s = scene(&[]);
+    let mut cover = pane(3.0, 30.0);
+    cover.positions.iter_mut().for_each(|p| p[0] -= 30.0);
+    s.meshes.push(cover);
+    s.materials.insert("mat".into(), MaterialDef { base_color: floor, ..matte() });
+    let up = crate::camera::FullCamera::new(cadcraft_geom::Vec3::new(0.0, 0.0, 1.0), cadcraft_geom::Vec3::new(0.0, 0.001, 9.0), 40.0);
+    (s, Camera::Full(up))
+}
+
+/// A sky of one `radiance` in all directions and no sun.
+fn even_sky(radiance: f32, visible: bool) -> Lighting {
+    let env = crate::environment::Environment { visible, ..crate::environment::Environment::uniform([radiance; 3], 32, 16) };
+    Lighting { sun: None, environment: Some(std::sync::Arc::new(env)), ..Lighting::default() }
+}
+
+/// The finished image and the exposure it was made with.
+fn finished(s: &Scene3d, camera: &Camera, lighting: &Lighting, opts: &PathOptions) -> Option<(Vec<u8>, PathStats)> {
+    let gpu = shared_compute()?;
+    let mut t = PathTracer::new(&gpu, s, camera, lighting, false, (SIZE, SIZE), opts, None).unwrap();
+    loop {
+        match t.step(&gpu) {
+            PathStatus::Running { .. } => {}
+            PathStatus::Done { rgba, .. } => return Some((rgba, t.stats())),
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+/// A picture behind the scene shows through a pane as it does beside it, less what the glass takes, without
+/// the grain of the samples the pane mirrors.
+#[test]
+fn a_picture_behind_the_scene_shows_through_glass() {
+    use cadcraft_doc::arch::Backdrop;
+    let (mut s, up) = under_a_pane([0.0, 0.0, 0.0, 1.0]);
+    s.backdrop = Some(Backdrop::Colour { colour: [48, 96, 192] });
+    // The floor is black, so nothing is mirrored; the sky that lights the scene must not stand for the picture.
+    let opts = PathOptions { spp: 16, bounces: 2, denoise: false, exposure: Exposure::Fixed(1.0 / 1000.0), rt: false, ..PathOptions::default() };
+    let Some((rgba, _)) = finished(&s, &up, &even_sky(1000.0, false), &opts) else { return };
+    let at = |x: u32, y: u32| [0, 1, 2].map(|c| rgba[((y * SIZE + x) * 4 + c) as usize]);
+    let lin = crate::textures::srgb_to_linear;
+    // The camera looks up with +y to the top of the image, so +x is to the right.
+    let (open, glazed) = if at(SIZE - 1, SIZE / 2) == [48, 96, 192] { (SIZE - 6, 5) } else { (5, SIZE - 6) };
+    for y in 4..SIZE - 4 {
+        assert_eq!(at(open, y), [48, 96, 192], "beside the glass, row {y}");
+        let seen = at(glazed, y);
+        for (c, share) in [0.796, 0.806, 0.8].into_iter().enumerate() {
+            let want = share * lin([48, 96, 192][c]);
+            assert!((lin(seen[c]) - want).abs() < 0.02, "row {y}: {seen:?}, channel {c} should be {want}");
+        }
+        assert!((0..3).all(|c| seen[c].abs_diff(at(glazed, y - 1)[c]) <= 1), "no grain at row {y}");
+    }
+    // A floor in the sun is mirrored in the pane on top of the picture.
+    let (mut bright, _) = under_a_pane([1.0; 4]);
+    bright.backdrop = s.backdrop.clone();
+    let (lit, _) = finished(&bright, &up, &even_sky(1000.0, false), &PathOptions { spp: 256, ..opts }).unwrap();
+    let mean = |rgba: &[u8]| (8..SIZE - 8).map(|y| lin(rgba[((y * SIZE + glazed) * 4) as usize])).sum::<f32>() / (SIZE - 16) as f32;
+    assert!(mean(&lit) > mean(&rgba) + 0.005, "{} beside {}", mean(&lit), mean(&rgba));
+}
+
+/// Four stops off the seen sky are four stops, beside a pane and through it, and nothing else changes: the
+/// light on the floor and the exposure the meter finds.
+#[test]
+fn a_dimmed_sky_leaves_the_light_and_the_meter_alone() {
+    let (s, up) = under_a_pane([0.0, 0.0, 0.0, 1.0]);
+    let bright = even_sky(1000.0, true);
+    let mut dim = bright.clone();
+    dim.look.sky.view_stops = -4.0;
+    let Some(gpu) = shared_compute() else { return };
+    let opts = PathOptions { spp: 64, bounces: 2, denoise: false, rt: false, ..PathOptions::default() };
+    let shot = |s: &Scene3d, camera: &Camera, l: &Lighting| super::maps_tests::shoot_with(&gpu, s, camera.clone(), l, &opts).light;
+    for (a, b) in shot(&s, &up, &bright).iter().zip(shot(&s, &up, &dim)) {
+        for c in 0..3 {
+            assert!((a[c] / 16.0 - b[c]).abs() < 0.01 * a[c].max(1.0), "{b:?} beside {a:?}");
+        }
+    }
+    let grey = scene(&[]);
+    let lit = |l: &Lighting| shot(&grey, &above(2.0), l);
+    assert!(lit(&bright).iter().zip(lit(&dim)).skip(20 * SIZE as usize + 20).take(8).all(|(a, b)| *a == b && a[0] > 1.0), "the floor");
+    // The pane shows only sky: the meter reads it as it shines.
+    let auto = PathOptions { exposure: Exposure::Auto, ..opts.clone() };
+    let mut day = [bright, dim].map(|l| Lighting { sun: Some(crate::Light::DEFAULT), ..l });
+    let exposure = day.each_mut().map(|l| finished(&s, &up, l, &auto).unwrap().1.exposure);
+    assert!((exposure[0] / exposure[1] - 1.0).abs() < 0.01, "{exposure:?}");
 }
