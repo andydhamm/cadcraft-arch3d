@@ -29,7 +29,7 @@ pub(crate) fn plan_view_drawing(d: &Drawing, e: &Entity) -> Option<Drawing> {
     if let Some(level) = source_level.or(view_level) {
         local.arch.plan_level = Some(level);
     }
-    let _ = plan.layers.apply(&mut local.layers);
+    plan.apply_layers(&mut local.layers);
     local.arch.active_plan_view = Some(plan.name.clone());
     Some(local)
 }

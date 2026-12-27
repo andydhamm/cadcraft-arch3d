@@ -1,0 +1,178 @@
+#![allow(clippy::unwrap_used)]
+
+use super::framing::{FrameParts, NOTICE, framing_plan};
+use super::place::{Drawn, Spot, text_width};
+use super::{PlanAnnotation, PlanLabelKind, PlanLineKind};
+use crate::frame::{HouseFrame, MemberRole};
+use cadcraft_doc::arch::{
+    ArchModel, Beam, FrameSettings, LAYER_FRAME_FLOOR, LAYER_FRAME_LABEL, LAYER_FRAME_ROOF, LAYER_FRAME_WALL, Level, Opening, OpeningKind, Room,
+    RoomType, Wall, template_plan_views,
+};
+use cadcraft_geom::Vec2;
+
+const ALL: FrameParts = FrameParts::ALL;
+
+/// Two storeys 9 x 7 with an inside wall, a wide and a narrow opening in front, a door inside and one window at the side,
+/// under a gable roof; all of it turned by `angle`.
+fn house(angle: f64) -> ArchModel {
+    let mut m = ArchModel::default();
+    m.levels = vec![Level { index: 0, ..Default::default() }, Level { index: 1, elevation: 2.7, name: "Upper".into(), ..Default::default() }];
+    let at = |x: f64, y: f64| Vec2::new(x, y).rotate(angle);
+    let c = [at(0.0, 0.0), at(9.0, 0.0), at(9.0, 7.0), at(0.0, 7.0)];
+    for level in 0..2 {
+        let mut ids = Vec::new();
+        for k in 0..4 {
+            ids.push(m.push_wall(Wall { base_level: level, exterior: true, height: 2.7, ..Wall::new(c[k], c[(k + 1) % 4], 0.2) }));
+        }
+        let inside = m.push_wall(Wall { base_level: level, exterior: false, height: 2.7, ..Wall::new(at(0.0, 4.0), at(9.0, 4.0), 0.12) });
+        let one = |host, offset, width, kind, sill| Opening { host, offset, width, height: 1.2, sill, kind, ..Default::default() };
+        m.push_opening(one(ids[0], 2.5, 3.0, OpeningKind::Window, 0.9));
+        m.push_opening(one(ids[0], 7.0, 0.9, OpeningKind::Window, 0.9));
+        m.push_opening(one(ids[1], 2.0, 1.5, OpeningKind::Window, 0.9));
+        m.push_opening(Opening { height: 2.05, ..one(inside, 6.0, 0.9, OpeningKind::Door, 0.0) });
+        for (y0, y1) in [(0.1, 3.94), (4.06, 6.9)] {
+            let polygon = vec![at(0.1, y0), at(8.9, y0), at(8.9, y1), at(0.1, y1)];
+            m.push_room(Room { polygon, level, room_type: RoomType::Living, ..Default::default() });
+        }
+    }
+    m.frame = Some(FrameSettings { enabled: true, ..Default::default() });
+    m
+}
+
+fn plan(m: &ArchModel, level: u32, parts: FrameParts) -> PlanAnnotation {
+    framing_plan(m, &HouseFrame::make(m, None), Some(level), parts)
+}
+
+/// The rectangle of each size as it is printed.
+fn texts(p: &PlanAnnotation) -> Vec<(String, Spot, bool)> {
+    let of = |l: &super::PlanLabel| {
+        let spot = Spot::new(l.at, Vec2::from_angle(l.rotation), (text_width(&l.text, l.height), l.height));
+        (l.text.clone(), spot, l.masked)
+    };
+    p.labels.iter().map(of).collect()
+}
+
+fn role(p: &PlanAnnotation, role: MemberRole) -> Vec<&super::PlanLine> {
+    p.lines.iter().filter(|l| l.kind == PlanLineKind::Member(role)).collect()
+}
+
+#[test]
+fn studs_are_filled_headers_dashed_and_joists_double_lines_on_their_layers() {
+    let m = house(0.0);
+    let p = plan(&m, 1, ALL);
+    let studs = p.fills.iter().filter(|f| f.role == MemberRole::Stud).count();
+    assert!(studs > 60, "{studs}");
+    assert!(p.fills.iter().all(|f| f.layer == LAYER_FRAME_WALL && !matches!(f.role, MemberRole::Plate | MemberRole::Cripple | MemberRole::Sill)));
+    let headers = role(&p, MemberRole::Header);
+    assert!(headers.len() >= 4 * 7 && headers.iter().all(|l| l.dashed && l.layer == LAYER_FRAME_WALL));
+    let joists = role(&p, MemberRole::Joist);
+    assert!(joists.len() >= 4 * 20 && joists.iter().all(|l| !l.dashed && l.layer == LAYER_FRAME_FLOOR));
+    // Two long lines of each, a board apart.
+    let (a, b) = (joists[0], joists[2]);
+    assert!(a.length() > 1.0 && (a.length() - b.length()).abs() < 1e-9 && a.a.dist(b.b) < 0.1);
+    // The walls of the other level are left out.
+    assert_eq!(p.fills.len(), plan(&m, 0, ALL).fills.len());
+    let none = FrameParts { labels: true, ..Default::default() };
+    assert_eq!(plan(&m, 1, none), PlanAnnotation::default());
+    let floors = plan(&m, 1, FrameParts { floors: true, ..Default::default() });
+    assert!(floors.fills.is_empty() && floors.labels.is_empty() && floors.lines.iter().all(|l| l.layer == LAYER_FRAME_FLOOR));
+}
+
+#[test]
+fn the_layers_a_view_turns_on_say_which_parts_it_shows() {
+    let views = template_plan_views();
+    let of = |name: &str| FrameParts::of_view(views.iter().find(|v| v.name == name).unwrap());
+    assert!(!of("Floor Plan").any() && !of("Working").any());
+    assert_eq!(of("Framing Plan"), FrameParts { roofs: false, ..ALL });
+    assert_eq!(of("Roof Framing Plan"), FrameParts { roofs: true, labels: true, ..Default::default() });
+}
+
+#[test]
+fn a_size_says_what_lies_there_with_an_arrow_along_the_joists() {
+    let mut m = house(0.0);
+    let p = plan(&m, 1, ALL);
+    let own = |p: &PlanAnnotation, word: &str| texts(p).into_iter().filter(|t| t.0.contains(word)).map(|t| t.0).collect::<Vec<_>>();
+    let joists = own(&p, "@");
+    assert!(joists.len() >= 2, "one for each room at least: {joists:?}");
+    // What the label says is what is measured on the joists.
+    let house = HouseFrame::make(&m, None);
+    let size = house.floor(m.rooms[2].id).unwrap().iter().find(|x| x.key.role == MemberRole::Joist).unwrap().size.to_string();
+    let mm = format!("@ {:.0}", m.frame.as_ref().unwrap().layout().joist_spacing * 1000.0);
+    assert!(joists.iter().all(|t| t.contains(&size) && t.ends_with(&mm)), "{joists:?} {size} {mm}");
+    m.frame.as_mut().unwrap().joist_spacing = Some(0.6);
+    assert!(own(&plan(&m, 1, ALL), "@").iter().all(|t| t.ends_with("@ 600")));
+    let arrows: Vec<_> = p.lines.iter().filter(|l| l.kind == PlanLineKind::SpanArrow && l.length() > 0.3).collect();
+    let along = {
+        let j = role(&p, MemberRole::Joist).into_iter().max_by(|a, b| a.length().total_cmp(&b.length())).unwrap();
+        (j.b - j.a).normalized()
+    };
+    assert!(!arrows.is_empty() && arrows.iter().all(|l| (l.b - l.a).normalized().cross(along).abs() < 1e-6 && l.layer == LAYER_FRAME_LABEL));
+    // Each header beside its opening.
+    let headers = texts(&p).into_iter().filter(|t| t.0.starts_with('(')).collect::<Vec<_>>();
+    assert_eq!(headers.len(), 3, "{headers:?}");
+    assert!(headers.iter().any(|t| t.0 == "(2) 2x12" && t.1.at.dist(Vec2::new(2.5, 0.0)) < 1.0), "{headers:?}");
+}
+
+/// Nothing is printed over a line, a stud, a wall or another text.
+fn assert_clear(m: &ArchModel, p: &PlanAnnotation, what: &str) {
+    let mut drawn = Drawn::default();
+    p.lines.iter().for_each(|l| drawn.line(l.a, l.b));
+    p.fills.iter().for_each(|f| drawn.ring(&f.ring));
+    let level = m.levels.last().unwrap().index;
+    crate::join::solve_joins(m).iter().filter(|s| m.wall(s.id).unwrap().base_level == level).for_each(|s| drawn.ring(&s.polygon));
+    for (text, spot, masked) in texts(p) {
+        assert!(!masked && drawn.hits(&spot) == 0, "{what}: {text} at {:?}, {} lines through it", spot.at, drawn.hits(&spot));
+        drawn.take(&spot);
+    }
+}
+
+#[test]
+fn no_text_is_printed_over_anything_whichever_way_the_house_lies() {
+    for degrees in [0.0_f64, 30.0, 90.0, 137.0] {
+        for spacing in [0.3, 0.4064, 0.6] {
+            let mut m = house(degrees.to_radians());
+            let f = m.frame.as_mut().unwrap();
+            (f.joist_spacing, f.stud_spacing) = (Some(spacing), Some(spacing));
+            let p = plan(&m, 1, FrameParts { roofs: false, ..ALL });
+            assert!(p.labels.len() >= 7, "{degrees}: {}", p.labels.len());
+            assert_clear(&m, &p, &format!("{degrees} degrees, {spacing} apart"));
+            // It reads from the left or from below.
+            assert!(p.labels.iter().all(|l| l.rotation.cos() > -1e-6));
+        }
+    }
+}
+
+#[test]
+fn the_plan_says_once_that_nothing_is_calculated_and_shows_what_carries_the_floor() {
+    let mut m = house(0.0);
+    let p = plan(&m, 1, ALL);
+    let notices: Vec<_> = p.labels.iter().filter(|l| l.kind == PlanLabelKind::Notice).collect();
+    assert_eq!(notices.iter().filter(|l| l.text == NOTICE).count(), 1);
+    assert!(notices.iter().all(|n| p.fills.iter().flat_map(|f| &f.ring).all(|q| q.y > n.at.y + 0.2)));
+    assert!(!p.lines.iter().any(|l| l.kind == PlanLineKind::Support), "walls stand over walls");
+    m.push_beam(Beam { level: 0, start: Vec2::new(0.1, 2.0), end: Vec2::new(8.9, 2.0), ..Default::default() });
+    let p = plan(&m, 1, ALL);
+    let under: Vec<_> = p.lines.iter().filter(|l| l.kind == PlanLineKind::Support).collect();
+    assert!(under.len() == 4 && under.iter().all(|l| l.dashed && l.layer == LAYER_FRAME_FLOOR));
+    assert!(plan(&m, 0, ALL).labels.iter().any(|l| l.text == "Beam 140x240"));
+    // A house without a frame says so in place of an empty plan.
+    m.frame = None;
+    let p = plan(&m, 1, ALL);
+    assert!(p.fills.is_empty() && p.labels.len() == 1 && p.labels[0].text.contains("no frame"));
+}
+
+#[test]
+fn hostile_numbers_and_an_empty_drawing_give_a_finite_plan() {
+    assert!(plan(&ArchModel::default(), 0, ALL).labels.is_empty());
+    let mut m = house(0.0);
+    m.walls[1].end = Vec2::new(f64::NAN, 0.0);
+    m.walls[2].thickness = f64::INFINITY;
+    m.rooms[0].polygon[1] = Vec2::new(1e300, 0.0);
+    m.push_beam(Beam { end: Vec2::new(f64::INFINITY, 0.0), ..Default::default() });
+    for level in [0, 1, 99] {
+        let p = plan(&m, level, ALL);
+        assert!(p.lines.iter().all(|l| l.a.is_finite() && l.b.is_finite()) && p.labels.iter().all(|l| l.at.is_finite() && l.rotation.is_finite()));
+    }
+    let none: Vec<_> = plan(&m, 1, ALL).lines.into_iter().filter(|l| l.layer == LAYER_FRAME_ROOF).collect();
+    assert!(none.is_empty(), "there is no roof");
+}

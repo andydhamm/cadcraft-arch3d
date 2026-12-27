@@ -1,0 +1,589 @@
+//! What a plan shows of the frame of the house: its studs filled, headers dashed, joists and rafters as double lines,
+//! and their sizes and distances with an arrow along them.
+//!
+//! The members come from [`HouseFrame`] as they lie there. What a label says is measured on them, so it holds
+//! whatever they were laid out from.
+
+use std::collections::BTreeMap;
+
+use cadcraft_doc::arch::{
+    ArchModel, FRAME_LAYERS, LAYER_FRAME_FLOOR, LAYER_FRAME_LABEL, LAYER_FRAME_ROOF, LAYER_FRAME_WALL, LumberSize, PlanView, Wall, arch_handle,
+    beam_handle, roof_handle, room_handle,
+};
+use cadcraft_doc::{Handle, Layer};
+use cadcraft_geom::Vec2;
+
+use super::place::{Drawn, Spot, text_width, upright};
+use super::{PlanAnnotation, PlanFill, PlanLabel, PlanLabelKind, PlanLine, PlanLineKind};
+use crate::frame::{Framed, HouseFrame, Member, MemberRole};
+
+/// What every drawing of the frame says.
+pub const NOTICE: &str = "Drawing aid. Sizes are not calculated.";
+/// The height of the sizes, of the notice, and what stays free round a text (m).
+const TEXT: f64 = 0.18;
+const NOTE_TEXT: f64 = 0.2;
+const ROUND: f64 = 0.04;
+/// Pieces nearer than this stand side by side (m).
+const TOUCHING: f64 = 0.1;
+/// The greatest distance between two joists of one field (m).
+const WIDEST_BAY: f64 = 1.3;
+/// The least number of joists that get a label of their own.
+const FIELD: usize = 3;
+/// The length of the head of an arrow, and the shortest arrow (m).
+const HEAD: f64 = 0.14;
+const LEAST_ARROW: f64 = 0.8;
+/// From here on a label is tied to what it is about by a line (m).
+const NEAR: f64 = 0.35;
+/// Places tried along a bay on each side of its middle, and bays tried for one label.
+const STEPS: i32 = 6;
+const MOST_BAYS: usize = 80;
+
+/// Which parts of the frame a plan shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FrameParts {
+    pub walls: bool,
+    pub floors: bool,
+    pub roofs: bool,
+    pub labels: bool,
+}
+
+impl FrameParts {
+    pub const ALL: FrameParts = FrameParts { walls: true, floors: true, roofs: true, labels: true };
+
+    /// The parts whose layers are `on`.
+    pub fn of(on: impl Fn(&str) -> bool) -> FrameParts {
+        FrameParts { walls: on(LAYER_FRAME_WALL), floors: on(LAYER_FRAME_FLOOR), roofs: on(LAYER_FRAME_ROOF), labels: on(LAYER_FRAME_LABEL) }
+    }
+
+    /// The parts `view` turns on, in a drawing where they are off.
+    pub fn of_view(view: &PlanView) -> FrameParts {
+        let mut layers = FRAME_LAYERS.map(|name| Layer { on: false, ..Layer::new(name) });
+        view.apply_layers(&mut layers);
+        FrameParts::of(|name| layers.iter().any(|l| l.name == name && l.on && !l.frozen))
+    }
+
+    /// Whether any piece of the frame is drawn.
+    pub fn any(self) -> bool {
+        self.walls || self.floors || self.roofs
+    }
+
+    fn shows(self, framed: Framed) -> bool {
+        match framed {
+            Framed::Wall => self.walls,
+            Framed::Roof => self.roofs,
+            _ => self.floors,
+        }
+    }
+}
+
+/// The layer the members of a part of the house are drawn on.
+pub fn layer_of(framed: Framed) -> &'static str {
+    match framed {
+        Framed::Wall => LAYER_FRAME_WALL,
+        Framed::Roof => LAYER_FRAME_ROOF,
+        _ => LAYER_FRAME_FLOOR,
+    }
+}
+
+fn handle_of(m: &Member) -> Handle {
+    let host = m.key.host;
+    match host.framed {
+        Framed::Wall => arch_handle(host.id),
+        Framed::Roof => roof_handle(host.id),
+        _ => room_handle(host.id),
+    }
+}
+
+/// Whether the floor or the roof over `w` rests on it.
+pub fn bears(w: &Wall) -> bool {
+    !w.divider && w.framing.as_deref().and_then(|f| f.bearing).unwrap_or(w.exterior)
+}
+
+/// How a role is drawn in the plan.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Look {
+    /// Cut through: filled.
+    Cut,
+    /// Over the cut: dashed.
+    Dashed,
+    /// Seen from above: its outline.
+    Lines,
+    Hidden,
+}
+
+fn look(m: &Member) -> Look {
+    let upright = m.board.along == Vec2::ZERO;
+    match (m.key.host.framed, m.key.role) {
+        (Framed::Wall, MemberRole::Cripple) => Look::Hidden,
+        (Framed::Wall, MemberRole::Header) => Look::Dashed,
+        (Framed::Wall, _) if upright => Look::Cut,
+        (Framed::Wall, _) => Look::Hidden,
+        _ if upright => Look::Hidden,
+        _ => Look::Lines,
+    }
+}
+
+/// Whether pieces of this role lie side by side at one distance: they share a label. The others have one each.
+fn in_fields(role: MemberRole) -> bool {
+    use MemberRole::{Header, Hip, Purlin, Ridge, Rim, Trimmer, Valley};
+    !matches!(role, Header | Trimmer | Rim | Ridge | Hip | Valley | Purlin)
+}
+
+/// A piece as the labels see it: along its own line, and how far that lies from the drawing's zero.
+#[derive(Clone, Debug)]
+struct Stick {
+    framed: Framed,
+    role: MemberRole,
+    size: LumberSize,
+    /// The unit vector along it, to the right or straight up.
+    dir: Vec2,
+    along: (f64, f64),
+    across: f64,
+    width: f64,
+    /// How many boards lie side by side here.
+    boards: u32,
+    handle: Handle,
+}
+
+impl Stick {
+    fn new(m: &Member) -> Option<Stick> {
+        let ring = &m.board.ring;
+        let d = m.board.along.normalized();
+        if ring.len() < 3 || !d.is_finite() || d == Vec2::ZERO {
+            return None;
+        }
+        let dir = Vec2::from_angle(upright(d.angle()));
+        let (along, side) = (crate::panelling::extent(ring, dir), crate::panelling::extent(ring, dir.perp()));
+        Some(Stick {
+            framed: m.key.host.framed,
+            role: m.key.role,
+            size: LumberSize { plies: 1, ..m.size.clone() },
+            dir,
+            along,
+            across: (side.0 + side.1) / 2.0,
+            width: side.1 - side.0,
+            boards: m.size.plies.max(1),
+            handle: handle_of(m),
+        })
+    }
+
+    fn at(&self, u: f64, v: f64) -> Vec2 {
+        self.dir * u + self.dir.perp() * v
+    }
+
+    fn middle(&self) -> Vec2 {
+        self.at((self.along.0 + self.along.1) / 2.0, self.across)
+    }
+
+    /// The stretch both cover.
+    fn shared(&self, o: &Stick) -> Option<(f64, f64)> {
+        let both = (self.along.0.max(o.along.0), self.along.1.min(o.along.1));
+        let least = (self.along.1 - self.along.0).min(o.along.1 - o.along.0);
+        (both.1 - both.0 > 0.3 * least).then_some(both)
+    }
+
+    fn text(&self) -> String {
+        if self.boards > 1 { format!("({}) {}", self.boards, self.size) } else { self.size.to_string() }
+    }
+}
+
+/// What two sticks have in common when they can be of one kind: part, role, size and direction.
+type Kind = (Framed, MemberRole, String, i64);
+
+fn kind(s: &Stick) -> Kind {
+    let degrees = (s.dir.angle().to_degrees() * 10.0).round() as i64;
+    // A line straight up is the same as one straight down.
+    (s.framed, s.role, s.size.to_string(), if degrees == -900 { 900 } else { degrees })
+}
+
+/// The sticks by kind, boards that lie side by side as one.
+fn bundled(sticks: Vec<Stick>) -> BTreeMap<Kind, Vec<Stick>> {
+    let mut by: BTreeMap<Kind, Vec<Stick>> = BTreeMap::new();
+    sticks.into_iter().for_each(|s| by.entry(kind(&s)).or_default().push(s));
+    for list in by.values_mut() {
+        list.sort_by(|a, b| a.across.total_cmp(&b.across).then(a.along.0.total_cmp(&b.along.0)));
+        let mut out: Vec<Stick> = Vec::with_capacity(list.len());
+        for s in list.drain(..) {
+            let touches = |o: &&mut Stick| (s.across - s.width / 2.0) - (o.across + o.width / 2.0) < 2e-3 && o.shared(&s).is_some();
+            match out.iter_mut().rev().take(64).find(touches) {
+                Some(o) => {
+                    let (lo, hi) =
+                        ((o.across - o.width / 2.0).min(s.across - s.width / 2.0), (o.across + o.width / 2.0).max(s.across + s.width / 2.0));
+                    // One right over the other is no further board beside it.
+                    if hi - lo > o.width + 2e-3 {
+                        o.boards += s.boards;
+                    }
+                    (o.across, o.width) = ((lo + hi) / 2.0, hi - lo);
+                    o.along = (o.along.0.min(s.along.0), o.along.1.max(s.along.1));
+                }
+                None => out.push(s),
+            }
+        }
+        *list = out;
+    }
+    by
+}
+
+/// The space between two joists beside each other, and the stretch both run along it.
+#[derive(Clone, Copy, Debug)]
+struct Bay {
+    across: f64,
+    /// From the face of one to the face of the other, and from middle to middle.
+    clear: f64,
+    gap: f64,
+    along: (f64, f64),
+}
+
+/// Joists at one distance beside each other.
+#[derive(Clone, Debug, Default)]
+struct Field {
+    sticks: Vec<usize>,
+    bays: Vec<Bay>,
+}
+
+fn fields(list: &[Stick]) -> Vec<Field> {
+    let mut of: Vec<usize> = (0..list.len()).collect();
+    fn root(of: &mut [usize], mut k: usize) -> usize {
+        while of[k] != k {
+            of[k] = of[of[k]];
+            k = of[k];
+        }
+        k
+    }
+    let mut bays: Vec<(usize, Bay)> = Vec::new();
+    for (i, a) in list.iter().enumerate() {
+        let mut next = WIDEST_BAY;
+        for (j, b) in list.iter().enumerate().skip(i + 1) {
+            let gap = b.across - a.across;
+            if gap > next + 0.02 {
+                break;
+            }
+            let Some(along) = a.shared(b).filter(|_| gap > TOUCHING) else { continue };
+            next = gap;
+            let clear = gap - (a.width + b.width) / 2.0;
+            bays.push((i, Bay { across: a.across + a.width / 2.0 + clear / 2.0, clear, gap, along }));
+            let (x, y) = (root(&mut of, i), root(&mut of, j));
+            of[x.max(y)] = x.min(y);
+        }
+    }
+    let mut out: BTreeMap<usize, Field> = BTreeMap::new();
+    for i in 0..list.len() {
+        let r = root(&mut of, i);
+        out.entry(r).or_default().sticks.push(i);
+    }
+    for (i, bay) in bays {
+        let r = root(&mut of, i);
+        out.entry(r).or_default().bays.push(bay);
+    }
+    out.into_values().collect()
+}
+
+/// The word for `role` with a capital: `Joist`, `Ridge`.
+fn word(role: MemberRole) -> String {
+    let mut letters = role.word().chars();
+    letters.next().map_or_else(String::new, |c| c.to_uppercase().chain(letters).collect())
+}
+
+/// What the labels are placed on while they are placed.
+struct Labels<'a> {
+    drawn: Drawn,
+    out: &'a mut PlanAnnotation,
+}
+
+impl Labels<'_> {
+    fn label(&mut self, text: &str, spot: Spot, hits: usize, handle: Handle) {
+        self.drawn.take(&spot);
+        let label = PlanLabel::new(LAYER_FRAME_LABEL, PlanLabelKind::FrameSize, text, spot.at, TEXT, handle);
+        self.out.push_label(PlanLabel { rotation: upright(spot.along.angle()), masked: hits > 0, ..label });
+    }
+
+    fn line(&mut self, kind: PlanLineKind, a: Vec2, b: Vec2, handle: Handle) {
+        if self.out.push_line(PlanLine::new(LAYER_FRAME_LABEL, kind, a, b, handle)) {
+            self.drawn.line(a, b);
+        }
+    }
+
+    /// An arrow from `a` to `b`, with a head at `a` and at `b` where asked for.
+    fn arrow(&mut self, (a, b): (Vec2, Vec2), heads: [bool; 2], handle: Handle) {
+        self.line(PlanLineKind::SpanArrow, a, b, handle);
+        let d = (b - a).normalized();
+        for (tip, back, _) in [(a, d, heads[0]), (b, -d, heads[1])].into_iter().filter(|(.., on)| *on) {
+            for side in [-1.0, 1.0] {
+                self.line(PlanLineKind::SpanArrow, tip, tip + back * HEAD + d.perp() * (side * HEAD * 0.35), handle);
+            }
+        }
+    }
+
+    /// The size and the distance of the joists of `field`, in a bay near its middle, with an arrow along them.
+    fn field(&mut self, list: &[Stick], field: &Field) {
+        let Some(first) = field.sticks.first().and_then(|k| list.get(*k)) else { return };
+        let mut gaps: Vec<f64> = field.bays.iter().map(|b| b.gap).collect();
+        gaps.sort_by(f64::total_cmp);
+        let Some(gap) = gaps.get(gaps.len() / 2) else { return };
+        let short = format!("{} @ {:.0}", first.text(), gap * 1000.0);
+        let long = format!("{}s {short}", word(first.role));
+        let mid = (gaps_middle(&field.bays, |b| b.across), gaps_middle(&field.bays, |b| (b.along.0 + b.along.1) / 2.0));
+        let mut bays: Vec<Bay> = field.bays.iter().filter(|b| b.clear > TEXT + 0.02).copied().collect();
+        bays.sort_by(|a, b| {
+            // A long bay first, then one near the middle.
+            let tight = |b: &Bay| b.along.1 - b.along.0 < text_width(&long, TEXT) + 2.0 * LEAST_ARROW;
+            tight(a).cmp(&tight(b)).then((a.across - mid.0).abs().total_cmp(&(b.across - mid.0).abs()))
+        });
+        bays.truncate(MOST_BAYS);
+        let spots = |text: &str| {
+            let width = text_width(text, TEXT) + 2.0 * ROUND;
+            let one = move |b: Bay| {
+                let room = (b.along.1 - b.along.0 - width - 0.1) / 2.0;
+                let centre = (b.along.0 + b.along.1) / 2.0;
+                let steps = (0..=STEPS).flat_map(|k| [k, -k]).skip(1).map(move |k| centre + room * f64::from(k) / f64::from(STEPS));
+                steps.filter(move |_| room >= 0.0).map(move |u| (b, Spot::new(first.at(u, b.across), first.dir, (width, TEXT + 0.02))))
+            };
+            bays.iter().copied().flat_map(one).collect::<Vec<_>>()
+        };
+        let free = |text: &str, drawn: &Drawn| spots(text).into_iter().find(|(_, s)| drawn.hits(s) == 0);
+        let found = free(&long, &self.drawn).map(|f| (f, &long)).or_else(|| free(&short, &self.drawn).map(|f| (f, &short)));
+        let Some(((bay, spot), text)) = found else {
+            // No bay takes it: beside the piece in the middle.
+            let middle = field.sticks.get(field.sticks.len() / 2).and_then(|k| list.get(*k));
+            if let Some(s) = middle {
+                self.beside(s, &short, None);
+            }
+            return;
+        };
+        self.label(text, spot, 0, first.handle);
+        self.span(first, bay, &spot, &bays);
+    }
+
+    /// The arrow along the joists: on both sides of the text in its bay, or in the next bay with room for it.
+    fn span(&mut self, first: &Stick, bay: Bay, text: &Spot, bays: &[Bay]) {
+        let ends = |b: &Bay| (b.along.0 + 0.05, b.along.1 - 0.05);
+        let (u, half) = (text.at.dot(first.dir), text.width / 2.0 + ROUND);
+        let (a, b) = ends(&bay);
+        let clear = |drawn: &Drawn, a: f64, b: f64, across: f64| {
+            let spot = Spot::new(first.at((a + b) / 2.0, across), first.dir, (b - a, HEAD * 0.8));
+            b - a > HEAD * 1.5 && drawn.hits(&spot) == 0
+        };
+        if clear(&self.drawn, a, u - half, bay.across) && clear(&self.drawn, u + half, b, bay.across) {
+            self.arrow((first.at(a, bay.across), first.at(u - half, bay.across)), [true, false], first.handle);
+            self.arrow((first.at(u + half, bay.across), first.at(b, bay.across)), [false, true], first.handle);
+            return;
+        }
+        let mut near: Vec<&Bay> = bays.iter().filter(|b| b.across != bay.across && ends(b).1 - ends(b).0 > LEAST_ARROW).collect();
+        near.sort_by(|a, b| (a.across - bay.across).abs().total_cmp(&(b.across - bay.across).abs()));
+        let free = near.into_iter().find(|b| clear(&self.drawn, ends(b).0, ends(b).1, b.across)).copied();
+        if let Some(b) = free {
+            let (from, to) = ends(&b);
+            self.arrow((first.at(from, b.across), first.at(to, b.across)), [true, true], first.handle);
+        } else if b - a > LEAST_ARROW {
+            // Under the text rather than not at all.
+            let low = bay.across - bay.clear / 2.0 + HEAD * 0.4;
+            self.arrow((first.at(a, low), first.at(b, low)), [true, true], first.handle);
+        }
+    }
+
+    /// `text` beside `s`, along it or across it, on the side `outside` first; a line ties it to `s` from further off.
+    fn beside(&mut self, s: &Stick, text: &str, outside: Option<Vec2>) {
+        let (width, height) = (text_width(text, TEXT) + 2.0 * ROUND, TEXT + 0.04);
+        let (n, half, reach) = (s.dir.perp(), s.width / 2.0, (s.along.1 - s.along.0) / 2.0);
+        let c = s.middle();
+        let sides = if outside.is_some_and(|o| o.dot(n) < 0.0) { [-n, n] } else { [n, -n] };
+        let slides: Vec<f64> = (0..=5).flat_map(|k| [k, -k]).skip(1).map(|k| reach * f64::from(k) / 5.0).collect();
+        let mut spots: Vec<Spot> = Vec::new();
+        for away in (0..10).map(|k| 0.05 + 0.2 * f64::from(k)) {
+            for side in sides {
+                let along = |u: &f64| Spot::new(c + s.dir * *u + side * (half + away + height / 2.0), s.dir, (width, height));
+                let across = |u: &f64| Spot::new(c + s.dir * *u + side * (half + away + width / 2.0), n, (width, height));
+                spots.extend(slides.iter().map(along));
+                spots.extend(slides.iter().map(across));
+            }
+            let end = reach + away + width / 2.0;
+            spots.extend([1.0, -1.0].map(|e| Spot::new(c + s.dir * (e * end), s.dir, (width, height))));
+        }
+        let Some((spot, hits)) = self.drawn.best(spots) else { return };
+        let to = spot.at - c;
+        let (u, v) = (to.dot(s.dir), to.dot(n));
+        let on = c + s.dir * u.clamp(-reach, reach) + n * v.clamp(-half, half);
+        let toward = (spot.at - on).normalized();
+        let own = |half_width: f64, half_height: f64| {
+            let (x, y) = (toward.dot(spot.along).abs(), toward.dot(spot.along.perp()).abs());
+            (if x > 1e-9 { half_width / x } else { f64::INFINITY }).min(if y > 1e-9 { half_height / y } else { f64::INFINITY })
+        };
+        let edge = spot.at - toward * own(width / 2.0, height / 2.0);
+        self.label(text, spot, hits, s.handle);
+        if edge.dist(on) > NEAR {
+            self.line(PlanLineKind::Leader, on, edge, s.handle);
+        }
+    }
+
+    /// `lines` under everything drawn.
+    fn notes(&mut self, lines: &[&str]) {
+        let Some((lo, hi)) = self.drawn.bounds() else { return };
+        for (k, text) in lines.iter().enumerate() {
+            let at = Vec2::new((lo.x + hi.x) / 2.0, lo.y - 0.5 - 1.6 * NOTE_TEXT * k as f64);
+            self.out.push_label(PlanLabel::new(LAYER_FRAME_LABEL, PlanLabelKind::Notice, *text, at, NOTE_TEXT, Handle(0)));
+        }
+    }
+}
+
+fn gaps_middle(bays: &[Bay], of: impl Fn(&Bay) -> f64) -> f64 {
+    let (lo, hi) = bays.iter().map(of).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| (a.min(v), b.max(v)));
+    (lo + hi) / 2.0
+}
+
+/// The level a member of a floor belongs to: its room's, else the one it lies nearest to.
+fn floor_level(model: &ArchModel, m: &Member) -> Option<u32> {
+    let near = || {
+        let off = |l: &&cadcraft_doc::arch::Level| (l.elevation - m.board.z.1).abs();
+        model.levels.iter().min_by(|a, b| off(a).total_cmp(&off(b))).map(|l| l.index)
+    };
+    model.room(m.key.host.id).map(|r| r.level).or_else(near)
+}
+
+fn on_level(model: &ArchModel, w: &Wall, level: Option<u32>) -> bool {
+    level.is_none_or(|shown| model.level(shown).map_or(w.base_level == shown, |l| w.spans_level(l, &model.levels)))
+}
+
+/// The bearing walls and the beams one level below `level` that no wall of `level` stands over: what its joists rest on.
+fn below(model: &ArchModel, level: Option<u32>) -> Vec<(Vec<Vec2>, Handle)> {
+    let Some(under) = level.and_then(|l| l.checked_sub(1)) else { return Vec::new() };
+    let here: Vec<&Wall> = model.walls.iter().filter(|w| Some(w.base_level) == level).collect();
+    let covered = |a: Vec2, b: Vec2| {
+        let over = |p: Vec2| here.iter().any(|w| crate::poly::point_segment_dist(p, w.start, w.end) < w.thickness);
+        [0.02, 0.25, 0.5, 0.75, 0.98].iter().all(|t| over(a.lerp(b, *t)))
+    };
+    let walls = model.walls.iter().filter(|w| w.base_level == under && bears(w) && !w.is_curved() && !covered(w.start, w.end));
+    let wall = |w: &Wall| {
+        let side = (w.end - w.start).normalized().perp() * (w.thickness / 2.0);
+        (vec![w.start - side, w.end - side, w.end + side, w.start + side], arch_handle(w.id))
+    };
+    let beams = model.beams.iter().filter(|b| b.level == under).map(|b| (b.outline(), beam_handle(b.id)));
+    walls.map(wall).chain(beams).filter(|(ring, _)| ring.len() >= 3 && ring.iter().all(|p| p.is_finite())).collect()
+}
+
+/// The way out of the house beside `p`, a point on a wall along `dir`, when one side of it has no room.
+fn outward(model: &ArchModel, level: Option<u32>, p: Vec2, dir: Vec2) -> Option<Vec2> {
+    let inside = |q: Vec2| model.rooms.iter().any(|r| level.is_none_or(|l| r.level == l) && cadcraft_geom::point_in_polygon(&r.polygon, q));
+    let n = dir.perp() * 0.5;
+    match (inside(p + n), inside(p - n)) {
+        (true, false) => Some(-n),
+        (false, true) => Some(n),
+        _ => None,
+    }
+}
+
+/// What the plan of `level` shows of the frame `house` of `model` in the `parts` that are on.
+pub fn framing_plan(model: &ArchModel, house: &HouseFrame, level: Option<u32>, parts: FrameParts) -> PlanAnnotation {
+    let mut out = PlanAnnotation::default();
+    if !parts.any() {
+        return out;
+    }
+    let mut drawn = Drawn::default();
+    let mut sticks: Vec<Stick> = Vec::new();
+    for m in house.members() {
+        let host = m.key.host;
+        let here = match host.framed {
+            Framed::Wall => model.wall(host.id).is_some_and(|w| on_level(model, w, level)),
+            Framed::Roof => true,
+            _ => level.is_none() || floor_level(model, m) == level,
+        };
+        let look = look(m);
+        if !here || !parts.shows(host.framed) || look == Look::Hidden || !m.board.ring.iter().all(|p| p.is_finite()) {
+            continue;
+        }
+        let (layer, handle, ring) = (layer_of(host.framed), handle_of(m), &m.board.ring);
+        if look == Look::Cut {
+            out.push_fill(PlanFill::new(layer, m.key.role, ring.clone(), handle));
+        } else {
+            for (a, b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+                let line = PlanLine::new(layer, PlanLineKind::Member(m.key.role), *a, *b, handle);
+                out.push_line(if look == Look::Dashed { line.dashed() } else { line });
+            }
+            sticks.extend(Stick::new(m));
+        }
+        drawn.ring(ring);
+    }
+    let beneath = if parts.floors { below(model, level) } else { Vec::new() };
+    for (ring, handle) in &beneath {
+        for (a, b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+            out.push_line(PlanLine::new(LAYER_FRAME_FLOOR, PlanLineKind::Support, *a, *b, *handle).dashed());
+        }
+        drawn.ring(ring);
+    }
+    if !parts.labels {
+        return out;
+    }
+    let shown = |id| model.wall(id).is_some_and(|w| on_level(model, w, level));
+    crate::join::solve_joins(model).iter().filter(|s| shown(s.id)).for_each(|s| drawn.ring(&s.polygon));
+    let beams: Vec<&cadcraft_doc::arch::Beam> = model.beams.iter().filter(|b| level.is_none_or(|l| b.level == l)).collect();
+    if parts.floors {
+        beams.iter().for_each(|b| drawn.ring(&b.outline()));
+        model.posts.iter().filter(|p| level.is_none_or(|l| p.level == l)).for_each(|p| p.plan_rings().iter().for_each(|r| drawn.ring(r)));
+        let stairs = model.stairs.iter().filter_map(|s| crate::stair_symbol::stair_symbol(model, s, level));
+        stairs.flat_map(|s| s.lines).for_each(|l| l.points.windows(2).for_each(|w| drawn.line(w[0], w[1])));
+    }
+    let mut labels = Labels { drawn, out: &mut out };
+    size_labels(model, level, sticks, &mut labels);
+    if parts.floors {
+        for b in beams.iter().filter(|b| b.curve.is_none() && b.check().is_ok()) {
+            let dir = Vec2::from_angle(upright((b.end - b.start).angle()));
+            let along = (b.start.dot(dir).min(b.end.dot(dir)), b.start.dot(dir).max(b.end.dot(dir)));
+            let size = LumberSize::new(b.width, b.depth);
+            let (framed, role, across) = (Framed::Floor, MemberRole::Header, b.start.dot(dir.perp()));
+            let stick = Stick { framed, role, size, dir, along, across, width: b.width, boards: 1, handle: beam_handle(b.id) };
+            let text = format!("Beam {}", stick.text());
+            labels.beside(&stick, &text, None);
+        }
+    }
+    let mut notes = vec![NOTICE];
+    if parts.walls && model.walls.iter().any(|w| on_level(model, w, level) && is_shaded(model, w)) {
+        notes.push("Shaded: bearing walls.");
+    }
+    if !beneath.is_empty() {
+        notes.push("Dashed outlines: bearing walls and beams below.");
+    }
+    if model.frame.as_ref().is_none_or(|f| !f.enabled) {
+        notes = vec!["The house has no frame. Framing gives it one."];
+    }
+    labels.notes(&notes);
+    out
+}
+
+/// Whether the framing plan shades `w`: a bearing wall with a frame.
+pub fn is_shaded(model: &ArchModel, w: &Wall) -> bool {
+    bears(w) && crate::frame::settings(model).is_some() && crate::frame::unframed(model, w).is_none()
+}
+
+/// The sizes of the headers and the ridges beside them, then those of the joists and rafters between them.
+fn size_labels(model: &ArchModel, level: Option<u32>, sticks: Vec<Stick>, labels: &mut Labels) {
+    let all = bundled(sticks);
+    let usual: Vec<(Framed, String)> = all.iter().filter(|((_, role, ..), _)| in_fields(*role)).map(|(k, _)| (k.0, k.2.clone())).collect();
+    let mut told: Vec<(Framed, MemberRole, String)> = Vec::new();
+    for ((framed, role, ..), list) in all.iter().filter(|((_, role, ..), _)| !in_fields(*role)) {
+        for s in list {
+            use MemberRole::{Header, Hip, Purlin, Ridge, Valley};
+            let text = s.text();
+            let named = matches!(role, Ridge | Hip | Valley | Purlin);
+            let odd = s.boards > 1 || (*role == Header && !usual.contains(&(*framed, s.size.to_string())));
+            let once = (*framed, *role, text.clone());
+            if *framed == Framed::Wall {
+                let c = s.middle();
+                labels.beside(s, &text, outward(model, level, c, s.dir));
+            } else if (named || odd) && !told.contains(&once) {
+                let text = if named { format!("{} {text}", word(*role)) } else { text };
+                labels.beside(s, &text, None);
+                told.push(once);
+            }
+        }
+    }
+    for list in all.iter().filter(|((_, role, ..), _)| in_fields(*role)).map(|(_, list)| list) {
+        let fields = fields(list);
+        let mut any = false;
+        for f in fields.iter().filter(|f| f.sticks.len() >= FIELD) {
+            labels.field(list, f);
+            any = true;
+        }
+        if !any && let Some(s) = list.first() {
+            labels.beside(s, &s.text(), None);
+        }
+    }
+}

@@ -78,7 +78,7 @@ pub(crate) fn ensure_plan_layers(d: &mut Drawing, v: &PlanView) {
 /// tab (opening the tab when absent). Pure on the drawing; the zoom is the session's.
 pub(crate) fn apply_plan_view(d: &mut Drawing, v: &PlanView) -> ApplyReport {
     ensure_plan_layers(d, v);
-    v.layers.apply(&mut d.layers);
+    v.apply_layers(&mut d.layers);
     if let Some(l) = v.level
         && (l as usize) < d.arch.levels.len()
     {

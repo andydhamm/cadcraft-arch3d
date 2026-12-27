@@ -1,9 +1,13 @@
 //! Posts and beams in the plan: each post's shafts filled inside its pier (`S-COLS`), each beam's
-//! footprint dashed (`S-BEAM`), tagged with their handles.
+//! footprint dashed (`S-BEAM`), tagged with their handles. And the frame of the house, on its own layers.
 
-use cadcraft_color::Color;
-use cadcraft_doc::Drawing;
-use cadcraft_doc::arch::{beam_handle, post_handle};
+use cadcraft_arch::frame::HouseFrame;
+use cadcraft_arch::plan::framing::{FrameParts, framing_plan, is_shaded};
+use cadcraft_arch::plan::place::{Spot, text_width};
+use cadcraft_arch::plan::{PlanAnnotation, active_view};
+use cadcraft_color::{Color, Rgb};
+use cadcraft_doc::arch::{PlanKind, beam_handle, post_handle};
+use cadcraft_doc::{Drawing, Wall};
 use cadcraft_geom::Vec2;
 
 use crate::arch::{arch_layer_skipped, layer_transparency, on_shown_level, push_polyline_with_transparency};
@@ -50,6 +54,51 @@ pub(crate) fn push_framing(d: &Drawing, list: &mut DisplayList, plotting: bool) 
             push_polyline_with_transparency(list, post_handle(p.id), &ink, &closed, transparency);
         }
     }
+}
+
+/// What a plan of framing fills bearing walls with: between the ink of the studs in them and the paper, light or dark.
+const SHADE: Rgb = Rgb(150, 150, 150);
+
+/// The parts of the frame whose layers are there and on.
+fn parts_on(d: &Drawing, plotting: bool) -> FrameParts {
+    FrameParts::of(|name| d.layer(name).is_some_and(|l| l.on && !l.frozen && (!plotting || l.plot)))
+}
+
+/// Whether the plan draws walls as thin lines: in a framing plan, and wherever their studs show in them.
+pub(crate) fn thin_walls(d: &Drawing, plotting: bool) -> bool {
+    parts_on(d, plotting).walls || active_view(&d.arch).is_some_and(|v| v.kind == PlanKind::Framing)
+}
+
+/// The ink a thin wall is filled with, when it is.
+pub(crate) fn shade(d: &Drawing, wall: &Wall, plotting: bool) -> Option<crate::Ink> {
+    (parts_on(d, plotting).walls && is_shaded(&d.arch, wall)).then(|| crate::ink(Color::True(SHADE), Color::Index(7), Color::Index(7)))
+}
+
+/// What the plan shows of the frame of the house; nothing, and nothing is worked out, while its layers are off.
+pub(crate) fn frame_plan(d: &Drawing, plotting: bool) -> PlanAnnotation {
+    let parts = parts_on(d, plotting);
+    if !parts.any() {
+        return PlanAnnotation::default();
+    }
+    framing_plan(&d.arch, &HouseFrame::make(&d.arch, None), d.arch.plan_level, parts)
+}
+
+/// Append the frame of the house: its lines and studs, then the sizes over them.
+pub(crate) fn push_frame(d: &Drawing, list: &mut DisplayList, plotting: bool) {
+    let plan = frame_plan(d, plotting);
+    crate::arch_plan::push_plan_lines(d, list, plotting, &plan, false);
+    for f in &plan.fills {
+        push_fill(list, f.handle, &ink_of(d, &f.layer), &f.ring, layer_transparency(d, &f.layer));
+    }
+    for l in plan.labels.iter().filter(|l| l.masked) {
+        let spot = Spot::new(l.at, Vec2::from_angle(l.rotation), (text_width(&l.text, l.height), l.height * 1.2));
+        let before = list.prims.len();
+        push_fill(list, l.handle, &ink_of(d, &l.layer), &spot.corners(), 0);
+        if let Some(p) = list.prims.get_mut(before) {
+            p.kind = Kind::Mask;
+        }
+    }
+    crate::arch_plan::push_plan_labels(d, list, plotting, &plan);
 }
 
 fn push_fill(list: &mut DisplayList, handle: cadcraft_doc::Handle, ink: &crate::Ink, ring: &[Vec2], transparency: u8) {
