@@ -72,11 +72,7 @@ fn a_window_passes_what_clear_double_glazing_does() {
 /// The sky lights a floor under glass once: through its light samples and the scattered rays together.
 #[test]
 fn the_sky_through_glass_is_counted_once() {
-    // White above the horizon and black below it.
-    let mut env = crate::environment::Environment { visible: false, ..crate::environment::Environment::uniform([1000.0; 3], 32, 16) };
-    env.rgb.iter_mut().skip(32 * 8).for_each(|p| *p = [0.0; 3]);
-    env.key = env.compute_key();
-    let sky = Lighting { sun: None, environment: Some(std::sync::Arc::new(env)), ..Lighting::default() };
+    let sky = even_sky(1000.0, false);
     let Some(open) = shoot(&scene(&[]), &sky, 1, 256) else { return };
     let covered = shoot(&scene(&[1.0]), &sky, 1, 1024).unwrap();
     let share = centre(&covered)[1] / centre(&open)[1];
@@ -107,9 +103,11 @@ fn under_a_pane(floor: [f32; 4]) -> (Scene3d, Camera) {
     (s, Camera::Full(up))
 }
 
-/// A sky of one `radiance` in all directions and no sun.
+/// A sky of one `radiance` above the horizon, black below it, and no sun.
 fn even_sky(radiance: f32, visible: bool) -> Lighting {
-    let env = crate::environment::Environment { visible, ..crate::environment::Environment::uniform([radiance; 3], 32, 16) };
+    let mut env = crate::environment::Environment { visible, ..crate::environment::Environment::uniform([radiance; 3], 32, 16) };
+    env.rgb.iter_mut().skip(32 * 8).for_each(|p| *p = [0.0; 3]);
+    env.key = env.compute_key();
     Lighting { sun: None, environment: Some(std::sync::Arc::new(env)), ..Lighting::default() }
 }
 
@@ -170,7 +168,7 @@ fn a_dimmed_sky_leaves_the_light_and_the_meter_alone() {
     let shot = |s: &Scene3d, camera: &Camera, l: &Lighting| super::maps_tests::shoot_with(&gpu, s, camera.clone(), l, &opts).light;
     for (a, b) in shot(&s, &up, &bright).iter().zip(shot(&s, &up, &dim)) {
         for c in 0..3 {
-            assert!((a[c] / 16.0 - b[c]).abs() < 0.01 * a[c].max(1.0), "{b:?} beside {a:?}");
+            assert!((a[c] / 16.0 - b[c]).abs() < 0.005 * a[c].max(1.0), "{b:?} beside {a:?}");
         }
     }
     let grey = scene(&[]);
