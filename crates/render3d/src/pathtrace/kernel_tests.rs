@@ -480,6 +480,48 @@ fn camera_only_emitters_light_nothing() {
     assert!(centre[0] / 4.0 > 1000.0, "{centre:?}");
 }
 
+/// A slanted edge between a lit and a dark surface covers its pixels as it should at a few samples: neighbours
+/// along it do not differ by chance, which the denoiser would make waves of.
+#[test]
+fn an_edge_does_not_waver() {
+    let Some(gpu) = gpu_or_skip() else { return };
+    let half = |material: &str, id: u32, side: f32| {
+        let mut m = Mesh::new(material, ArchId(id));
+        // The edge goes from (-1, -0.12) to (1, 0.12).
+        m.positions = vec![[-1.0, -0.12, 0.0], [1.0, 0.12, 0.0], [1.0, side, 0.0], [-1.0, side, 0.0]];
+        m.normals = vec![[0.0, 0.0, 1.0]; 4];
+        m.indices = if side > 0.0 { vec![0, 1, 2, 0, 2, 3] } else { vec![0, 2, 1, 0, 3, 2] };
+        m
+    };
+    let mut scene = Scene3d { meshes: vec![half("lit", 1, 2.0), half("dark", 2, -2.0)], ..Default::default() };
+    for (name, emission) in [("lit", 1.0), ("dark", 0.0)] {
+        let def = crate::types::MaterialDef { base_color: [0.0, 0.0, 0.0, 1.0], emission, ..Default::default() };
+        scene.materials.insert(name.into(), def);
+    }
+    let size = 64u32;
+    let camera = crate::camera::Camera::Orbit(crate::camera::Orbit::at_origin(0.0, 90.0, 2.0, 40.0));
+    let opts = super::PathOptions { spp: 32, bounces: 0, denoise_mode: cadcraft_doc::arch::DenoiseMode::Learned, ..Default::default() };
+    let lighting = crate::lit_frame::Lighting { sun: None, ..Default::default() };
+    let mut t = super::PathTracer::new(&gpu, &scene, &camera, &lighting, false, (size, size), &opts, None).unwrap();
+    // Every sample, before the denoiser.
+    while matches!(t.step(&gpu), super::PathStatus::Running { spp, .. } if spp < 32) {}
+    let sums = t.accum_snapshot(&gpu).unwrap();
+    let light: Vec<[f32; 4]> = sums.iter().map(|p| p.map(|v| v / 32.0)).collect();
+    // Where the edge lies in each line of pixels across it, in pixels.
+    let at = |x: u32, y: u32| f64::from(light[(y * size + x) as usize][1]);
+    let across_rows = (0..size).map(|x| at(x, size / 2 + 20) - at(x, size / 2 - 20)).map(f64::abs).sum::<f64>() > f64::from(size) / 2.0;
+    let edge: Vec<f64> = (8..size - 8).map(|i| (0..size).map(|k| if across_rows { at(i, k) } else { at(k, i) }).sum()).collect();
+    let n = edge.len() as f64;
+    // The line through the first and the last third, and how far the edge leaves it.
+    let third = edge.len() / 3;
+    let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len() as f64;
+    let (a, b) = (mean(&edge[..third]), mean(&edge[edge.len() - third..]));
+    let step = (b - a) / (n - third as f64);
+    let off = edge.iter().enumerate().map(|(i, e)| (e - a - step * (i as f64 - (third as f64 - 1.0) / 2.0)).powi(2)).sum::<f64>() / n;
+    assert!(step.abs() > 0.05, "the edge is slanted: {step}");
+    assert!(off.sqrt() < 0.04, "the edge wavers by {:.3} pixels", off.sqrt());
+}
+
 #[test]
 fn aovs_hold_the_first_hit() {
     let Some(gpu) = gpu_or_skip() else { return };

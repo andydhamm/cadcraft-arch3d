@@ -608,10 +608,17 @@ fn trace_main(@builtin(global_invocation_id) at: vec3<u32>) {
     for (var k = 0u; k < frame.spp_this_pass; k = k + 1u) {
         let s = base + k;
         var r = rng_new(i, s, frame.seed);
-        // The golden ratio's steps from a place of the pixel's own.
-        pt_split = f32((pcg(i ^ frame.seed) + s * 2654435769u) >> 8u) * (1.0 / 16777216.0);
-        let px = f32(id.x) + rand(&r);
-        let py = f32(id.y) + rand(&r);
+        // What the first pane does with the sample: spread evenly over a pixel's samples, as are the places in the
+        // pixel below (together the R3 sequence), from a number of the pixel's own.
+        pt_split = f32((pcg(i ^ frame.seed) + s * 2360945575u) >> 8u) * (1.0 / 16777216.0);
+        var px = f32(id.x) + rand(&r);
+        var py = f32(id.y) + rand(&r);
+        if (aov_mean && s > 0u) {
+            // For the denoiser every pixel is looked at in the same places. An edge then covers as much of a pixel
+            // as of the next one along it: the denoiser takes chance differences for a wavy edge.
+            px = f32(id.x) + f32((pcg(frame.seed ^ 0x5bd1e995u) + s * 3518319153u) >> 8u) * (1.0 / 16777216.0);
+            py = f32(id.y) + f32((pcg(frame.seed ^ 0x27d4eb2fu) + s * 2882110345u) >> 8u) * (1.0 / 16777216.0);
+        }
         let cam = camera_ray(px, py, &r);
         let res = path_radiance(cam.o, cam.d, 0u, AREA_SEEN, 0.0, select(LOOK_DONE, LOOK_NOT, aov_mean || s == 0u), &r);
         hits = hits + res.hit;
