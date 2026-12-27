@@ -967,6 +967,8 @@ mod tests {
         let g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         // Start from a fresh renderer so the shadow-map counts begin at zero.
         *STATE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        // The tests' drawings share their revisions.
+        ENV_CACHE.lock().unwrap_or_else(|e| e.into_inner()).clear();
         g
     }
 
