@@ -127,7 +127,7 @@ fn surface_exists(m: &ArchModel, s: &Surface) -> bool {
         Surface::RoomFloor(r) | Surface::RoomCeiling(r) | Surface::RoomMolding { room: r, .. } => m.room(*r).is_some(),
         Surface::MoldingLine(l) => m.molding_line(*l).is_some(),
         Surface::Casing(o) | Surface::Opening { opening: o, .. } => m.openings.iter().any(|x| x.id == *o),
-        Surface::Roof(r) => m.roof(*r).is_some(),
+        Surface::Roof(r) | Surface::RoofPart { roof: r, .. } => m.roof(*r).is_some(),
         Surface::Cabinet { cabinet, .. } => m.cabinets.iter().any(|c| c.id == *cabinet),
         Surface::Fixture(f) => m.fixtures.iter().any(|x| x.id == *f),
         Surface::Furnishing { furnishing, .. } => m.furnishing(*furnishing).is_some(),

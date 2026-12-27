@@ -2898,6 +2898,7 @@ pub fn surface_of(
             Surface::RoomMolding { room, .. } if model.room(room).is_some() => return Some(s),
             Surface::MoldingLine(l) if model.molding_line(l).is_some() => return Some(s),
             Surface::Casing(o) | Surface::Opening { opening: o, .. } if model.openings.iter().any(|x| x.id == o) => return Some(s),
+            Surface::RoofPart { roof, .. } if model.roof(roof).is_some() => return Some(s),
             _ => {}
         }
     }
@@ -2916,6 +2917,9 @@ pub fn surface_of(
     }
     if part == "casing" {
         return model.openings.iter().find(|o| o.id == object).map(|_| Surface::Casing(object));
+    }
+    if let Some(part) = cadcraft_arch3d::paint::roof_part(material) {
+        return model.roof(object).map(|_| Surface::RoofPart { roof: object, part });
     }
     if let Some(part) = cadcraft_arch3d::paint::opening_part(material) {
         return model.openings.iter().find(|o| o.id == object).map(|_| Surface::Opening { opening: object, part });
@@ -3138,6 +3142,34 @@ mod tests {
         assert_eq!(surface_of(&m, cadcraft_doc::ArchId(9), "backsplash", "backsplash", n), None);
         assert_eq!(surface_of(&m, ct, "glass", "glass-wall", n), None);
         assert_eq!(surface_of(&m, ct, "molding", "molding-room-base-0", n), None);
+    }
+
+    /// A click on a board, the soffit, a gutter or the timber of a roof picks that part, painted or not; the slab is
+    /// the roof itself.
+    #[test]
+    fn a_click_on_the_edge_of_a_roof_picks_its_part() {
+        use cadcraft_doc::arch::{RoofPart, Surface};
+        let mut m = single_wall();
+        let id = m.push_roof(cadcraft_doc::Roof::default());
+        let n = [0.0, 1.0, 0.0];
+        for (material, part) in [
+            ("fascia", RoofPart::Fascia),
+            ("fascia-edge", RoofPart::Fascia),
+            ("fascia-returns", RoofPart::Fascia),
+            ("fascia-rake", RoofPart::Rake),
+            ("soffit", RoofPart::Soffit),
+            ("fascia-deck", RoofPart::Soffit),
+            ("fascia-gutter", RoofPart::Gutter),
+            ("fascia-tails", RoofPart::Timber),
+            ("fascia-timber", RoofPart::Timber),
+            ("paint:roof/r0/rake", RoofPart::Rake),
+        ] {
+            assert_eq!(surface_of(&m, id, "roof", material, n), Some(Surface::RoofPart { roof: id, part }), "{material}");
+        }
+        for material in ["roof", "roof-shingles", "paint:roof/r0"] {
+            assert_eq!(surface_of(&m, id, "roof", material, n), Some(Surface::Roof(id)), "{material}");
+        }
+        assert_eq!(surface_of(&m, cadcraft_doc::ArchId(9), "roof", "fascia", n), None, "a roof that is gone");
     }
 
     /// A click on a door's leaf or on any bar of a window's frame picks that part, painted or not.

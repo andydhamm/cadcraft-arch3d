@@ -49,6 +49,8 @@ fn every_export_has_every_dormer_and_all_of_the_roof() {
     for name in ["roof-r0-tails", "roof-r0-returns", "roof-r0-timber", "roof-r0-gutter"] {
         assert!(ifc.contains(name) && glb.contains(name), "{name}");
     }
+    assert!(ifc.contains("'roof-r0-rake'") && ifc.contains("'dormer-dm0-trim'"));
+    assert!(glb.contains("\"dormer-dm0-rake\""));
     // Every reference in the IFC names a line there is.
     let lines: std::collections::HashSet<&str> = ifc.lines().filter_map(|l| l.split_once('=')).map(|(id, _)| id).collect();
     for line in ifc.lines().filter(|l| l.starts_with('#')) {
@@ -60,6 +62,22 @@ fn every_export_has_every_dormer_and_all_of_the_roof() {
     let obj = cadcraft_io::obj::write_obj(&scene, "house.mtl");
     let faces = obj.lines().filter(|l| l.starts_with("f ")).count();
     assert!(faces >= scene.meshes.iter().map(|m| m.triangle_count()).sum::<usize>() && !obj.contains("NaN"), "{faces}");
+}
+
+/// Paint changes what the parts of a roof look like in an export, not what they are.
+#[test]
+fn a_painted_roof_keeps_its_parts() {
+    use cadcraft_doc::arch::{MaterialRef, Paint};
+    let mut d = house();
+    // Returns are part of the fascia once it is painted.
+    d.arch.roofs[0].trim.returns = 0.0;
+    let count = |d: &Drawing, what: &str| cadcraft_io::ifc::write_drawing(d, &IfcOptions::default()).matches(what).count();
+    let names = ["IFCSLAB", "IFCCOVERING", "IFCMEMBER", "IFCBUILDINGELEMENTPROXY", "'roof-r0-rake'", "'roof-r0-gutter'"];
+    let plain = names.map(|n| count(&d, n));
+    for key in ["roof/r0", "roof/r0/fascia", "roof/r0/rake", "roof/r0/soffit", "roof/r0/gutter", "roof/r0/timber"] {
+        d.arch.paints.insert(key.into(), Paint { material: Some(MaterialRef::Colour([250, 250, 250])), ..Default::default() });
+    }
+    assert_eq!(names.map(|n| count(&d, n)), plain);
 }
 
 #[test]

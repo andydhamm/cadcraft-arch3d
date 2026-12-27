@@ -492,6 +492,7 @@ impl ArchModel {
                     Surface::RoomFloor(r) => Surface::RoomFloor(new("room", r)?),
                     Surface::RoomCeiling(r) => Surface::RoomCeiling(new("room", r)?),
                     Surface::Roof(r) => Surface::Roof(new("roof", r)?),
+                    Surface::RoofPart { roof, part } => Surface::RoofPart { roof: new("roof", roof)?, part },
                     Surface::Cabinet { cabinet, part } => Surface::Cabinet { cabinet: new("cabinet", cabinet)?, part },
                     Surface::Fixture(f) => Surface::Fixture(new("fixture", f)?),
                     Surface::Countertop(c) => Surface::Countertop(new("countertop", c)?),

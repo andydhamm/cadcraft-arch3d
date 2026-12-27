@@ -396,8 +396,26 @@ cargo run -q -p cadcraft-cli -- run --metric \
   it keeps its place when the roof is made again. Where the roof no longer has room for it, it waits as a dashed square
   in the plan, and `arch.inspect` says why.
 - **A room under it** with `flatCeiling` off opens up into the dormer; a skylight leaves its ceiling open.
-- **Edges:** `returns` (length), `rafterTails` (spacing), `rafterEnd` (`plumb`, `taper`), `gableTrim` (`beams`, `truss`),
-  `beamSpacing`, `memberWidth`, `memberDepth` and `gutters`. Returns, tails and gable timber need an overhang.
+- **Boards:** with `fascia` on, a board covers the edge of the roof on every open side: the fascia along the level edges,
+  a rake board up each gable from the fascia to the ridge. The covering ends in a thin edge just past them. They hang
+  0.1 m below the roof, or as deep as `roofplane {"edit":"r0p0","fascia":0.2}` says for one plane. Without an overhang
+  the boards stand in front of the wall. An edge has none where it ends at a wall, also one of
+  the storey above, or at another roof, and dormers have their own. With `"fascia": false` the covering goes over the
+  edge.
+- **Soffit:** `soffit` closes the overhang between the boards and the wall, following the slope. A number, as in
+  `roofplane {"edit":"r0p0","soffit":0.6}`, makes it level under the eave when it is deep enough to reach the wall.
+  Where no wall stands under the eave it is a level strip that deep, 0.1 m by default.
+- **Rafter tails** (`rafterTails`, their spacing) leave the eaves open: no soffit and no fascia there, only the edge of the
+  roof covered; the gables keep their rake boards. `"fascia": true` in the same command, or later, puts the fascia over
+  the ends of the tails. The reply lists what was left out under `warnings`.
+- **Other edge settings:** `returns` (length), `rafterEnd` (`plumb`, `taper`), `gableTrim` (`beams`, `truss`),
+  `beamSpacing`, `memberWidth`, `memberDepth` and `gutters`, which hang on the fascia under the edge of the covering.
+  Beams come out through the rake board, and a truss stands in front of it. Returns, tails and gable timber need an
+  overhang; what could not be built is under `warnings` in the reply.
+- **A roof drawn or edited by hand** takes all of these edge settings, with `roof.edit {"id":"r1","gutters":true}`, with
+  `roofplane {"edit":"r1p0","gutters":true}` or in its Properties. Its overhang is how far it goes past the walls under
+  it: drawn on the lines of the walls it has none, and its boards stand in front of them. Its pitch and its thickness change plane by plane with
+  `roofplane`. An automatic roof stops following its walls when a plane of it is changed; the reply says so.
 
 ## Trim, panelling and framing
 
@@ -907,6 +925,9 @@ painter click is one undo step. Trim takes materials too: `room/r0/base` (`crown
 parts of doors and windows: `opening/o0/leaf` is the leaf of a door or the panels of a garage door, and
 `opening/o1/frame` the frame with its sashes, mullions and grille bars. A frame's paint goes over the material
 `opening.frame` gave it.
+A roof's covering is `roof/r0`, and the parts of its edges are `roof/r0/fascia` (with the returns), `roof/r0/rake`,
+`roof/r0/soffit`, `roof/r0/gutter` and `roof/r0/timber` (rafter tails, beams and trusses in the gables); the boards of its
+dormers wear the same paint.
 
 The ground takes materials as well: `terrain/t0` is the terrain, out to the horizon, and `terrain/tm1` the path, driveway
 or sidewalk with that label. The picture lies flat as seen from above, true to size, and runs on over slopes and from the

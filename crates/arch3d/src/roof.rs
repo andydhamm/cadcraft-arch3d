@@ -7,12 +7,14 @@
 
 use crate::mesh::Mesh;
 use crate::planar::{PlaneZ, push_between, split_by_level, underside_plane};
+use crate::roof_board::{self, EdgeFinish, Kind, Lining, Made, Slab};
+use crate::roof_edge::{self, Edge, Side};
 use crate::roof_skin::{CAP, ROOF_WALL, Skin};
-use crate::roof_solid;
+use crate::roof_solid::{self, Height, RoofBlock};
 use cadcraft_arch::dormer::Built;
-use cadcraft_arch::roof_shape::{gable_faces, shared};
-use cadcraft_doc::ArchId;
+use cadcraft_arch::roof_shape::gable_faces;
 use cadcraft_doc::arch::{PlanePart, Roof, RoofPlane};
+use cadcraft_doc::{ArchId, ArchModel};
 use cadcraft_geom::{Vec2, Vec3};
 
 fn dist_to_base_edge_line(plane: &RoofPlane, p: Vec2) -> f64 {
@@ -200,214 +202,47 @@ pub fn roof_plane_mesh(plane: &RoofPlane, eave_z: f64, material: &str, id: ArchI
     Some(mesh)
 }
 
-/// Generate a fascia mesh for a roof plane.
-///
-/// The fascia is a vertical band at the eave edge (base edge), with width `plane.thickness`
-/// and depth `depth`.
-pub fn fascia_mesh(plane: &RoofPlane, eave_z: f64, depth: f64, id: ArchId) -> Option<Mesh> {
-    if plane.ring.len() < 3 {
-        return None;
-    }
-    if !depth.is_finite() || depth <= 0.0 {
-        return None;
-    }
-
-    let p0 = Vec2::new(plane.base_edge[0], plane.base_edge[1]);
-    let p1 = Vec2::new(plane.base_edge[2], plane.base_edge[3]);
-
-    let dx = p1.x - p0.x;
-    let dy = p1.y - p0.y;
-    let len_sq = dx * dx + dy * dy;
-    if !len_sq.is_finite() || len_sq < 1e-12 {
-        return None;
-    }
-    let len = len_sq.sqrt();
-    let dir = Vec2::new(dx / len, dy / len);
-    let normal_xy = Vec2::new(-dir.y, dir.x);
-
-    // The fascia is a vertical board along the base edge: its top is the roof's underside at the
-    // eave (z = eave_z), it hangs `depth` below that, and it is `plane.thickness` thick.
-
-    // Vertices:
-    // Top-Outer: p0, p1 at z = eave_z
-    // Bottom-Outer: p0, p1 at z = eave_z - depth
-    // Top-Inner: p0 + normal_xy * thickness, p1 + normal_xy * thickness at z = eave_z
-    // Bottom-Inner: p0 + normal_xy * thickness, p1 + normal_xy * thickness at z = eave_z - depth
-
-    let t = plane.thickness;
-    let p0_in = Vec2::new(p0.x + normal_xy.x * t, p0.y + normal_xy.y * t);
-    let p1_in = Vec2::new(p1.x + normal_xy.x * t, p1.y + normal_xy.y * t);
-
-    let z_top = underside_z(plane, eave_z, p0);
-    let z_bot = z_top - depth;
-
-    let mut mesh = Mesh::new("fascia", id);
-
-    // 8 vertices
-    // 0: p0, z_top
-    // 1: p1, z_top
-    // 2: p1_in, z_top
-    // 3: p0_in, z_top
-    // 4: p0, z_bot
-    // 5: p1, z_bot
-    // 6: p1_in, z_bot
-    // 7: p0_in, z_bot
-
-    let positions = vec![
-        [p0.x as f32, p0.y as f32, z_top as f32],
-        [p1.x as f32, p1.y as f32, z_top as f32],
-        [p1_in.x as f32, p1_in.y as f32, z_top as f32],
-        [p0_in.x as f32, p0_in.y as f32, z_top as f32],
-        [p0.x as f32, p0.y as f32, z_bot as f32],
-        [p1.x as f32, p1.y as f32, z_bot as f32],
-        [p1_in.x as f32, p1_in.y as f32, z_bot as f32],
-        [p0_in.x as f32, p0_in.y as f32, z_bot as f32],
-    ];
-
-    // Normals:
-    // Front (0,1,5,4): normal -dir? No, front is the outer face. Normal is -normal_xy?
-    // The outer face is the one at p0-p1. Normal points away from roof, so -normal_xy.
-    // Back (3,2,6,7): inner face. Normal points towards roof, so normal_xy.
-    // Left (0,3,7,4): normal -dir.
-    // Right (1,2,6,5): normal dir.
-    // Top (0,1,2,3): normal up (0,0,1).
-    // Bottom (4,5,6,7): normal down (0,0,-1).
-
-    let n_front = [-normal_xy.x as f32, -normal_xy.y as f32, 0.0];
-    let n_back = [normal_xy.x as f32, normal_xy.y as f32, 0.0];
-    let n_left = [-dir.x as f32, -dir.y as f32, 0.0];
-    let n_right = [dir.x as f32, dir.y as f32, 0.0];
-    let n_up = [0.0, 0.0, 1.0];
-    let n_down = [0.0, 0.0, -1.0];
-
-    let normals = vec![
-        n_front, n_front, n_back, n_back, // Top ring normals approx
-        n_front, n_front, n_back, n_back, // Bottom ring normals approx
-    ];
-    // Eight shared corners: the renderer shades the box flat from its triangle planes.
-
-    let uvs = vec![[0.0, 0.0]; 8];
-
-    let indices = vec![
-        // Front (Outer)
-        0, 5, 1, 0, 4, 5, // Back (Inner)
-        3, 6, 7, 3, 2, 6, // Left
-        0, 7, 4, 0, 3, 7, // Right
-        1, 6, 2, 1, 5, 6, // Top
-        0, 1, 2, 0, 2, 3, // Bottom
-        4, 6, 5, 4, 7, 6,
-    ];
-
-    mesh.positions = positions;
-    mesh.normals = normals;
-    mesh.uvs = uvs;
-    mesh.indices = indices;
-    mesh.level_elevation = eave_z;
-
-    Some(mesh)
-}
-
-/// Generate a soffit mesh for a roof plane.
-///
-/// The soffit is a flat horizontal band at `eave_z`, extending `depth` inward from the
-/// eave edge (base edge), with a fixed vertical thickness of 0.02 m.
-///
-/// Returns `None` if the plane is degenerate, the base edge is zero-length,
-/// or `depth` is not a positive finite number.
-pub fn soffit_mesh(plane: &RoofPlane, eave_z: f64, depth: f64, id: ArchId) -> Option<Mesh> {
-    if plane.ring.len() < 3 {
-        return None;
-    }
-    if !depth.is_finite() || depth <= 0.0 {
-        return None;
-    }
-    let thickness = 0.02;
-
-    let p0 = Vec2::new(plane.base_edge[0], plane.base_edge[1]);
-    let p1 = Vec2::new(plane.base_edge[2], plane.base_edge[3]);
-
-    let dx = p1.x - p0.x;
-    let dy = p1.y - p0.y;
-    let len_sq = dx * dx + dy * dy;
-    if !len_sq.is_finite() || len_sq < 1e-12 {
-        return None;
-    }
-    let len = len_sq.sqrt();
-    let dir = Vec2::new(dx / len, dy / len);
-    let normal_xy = Vec2::new(-dir.y, dir.x);
-
-    let width = depth;
-
-    let p0_in = Vec2::new(p0.x + normal_xy.x * width, p0.y + normal_xy.y * width);
-    let p1_in = Vec2::new(p1.x + normal_xy.x * width, p1.y + normal_xy.y * width);
-
-    // The soffit is the overhang's flat underside: its top at the roof deck's underside, 0.02 thick.
-
-    let z_top = underside_z(plane, eave_z, p0);
-    let z_bot = z_top - thickness;
-
-    let mut mesh = Mesh::new("soffit", id);
-
-    let positions = vec![
-        [p0.x as f32, p0.y as f32, z_top as f32],
-        [p1.x as f32, p1.y as f32, z_top as f32],
-        [p1_in.x as f32, p1_in.y as f32, z_top as f32],
-        [p0_in.x as f32, p0_in.y as f32, z_top as f32],
-        [p0.x as f32, p0.y as f32, z_bot as f32],
-        [p1.x as f32, p1.y as f32, z_bot as f32],
-        [p1_in.x as f32, p1_in.y as f32, z_bot as f32],
-        [p0_in.x as f32, p0_in.y as f32, z_bot as f32],
-    ];
-
-    let normals = vec![
-        [0.0, 0.0, 1.0],
-        [0.0, 0.0, 1.0],
-        [0.0, 0.0, 1.0],
-        [0.0, 0.0, 1.0],
-        [0.0, 0.0, -1.0],
-        [0.0, 0.0, -1.0],
-        [0.0, 0.0, -1.0],
-        [0.0, 0.0, -1.0],
-    ];
-
-    let uvs = vec![[0.0, 0.0]; 8];
-
-    let indices = vec![
-        // Top
-        0, 1, 2, 0, 2, 3, // Bottom
-        4, 6, 5, 4, 7, 6, // Sides
-        0, 4, 5, 0, 5, 1, 1, 5, 6, 1, 6, 2, 2, 6, 7, 2, 7, 3, 3, 7, 4, 3, 4, 0,
-    ];
-
-    mesh.positions = positions;
-    mesh.normals = normals;
-    mesh.uvs = uvs;
-    mesh.indices = indices;
-    mesh.level_elevation = eave_z;
-
-    Some(mesh)
-}
-
 /// Thickness of the upright wall of a Dutch gable, metres.
 const GABLET_WALL: f64 = 0.1;
-/// Thickness of the boards along the edge of a curved roof, metres.
-const EDGE_BOARD: f64 = 0.03;
+
+/// What dresses the edges of a roof in 3D, of all its [`cadcraft_doc::arch::RoofTrim`] asks for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TrimShown {
+    pub tails: bool,
+    pub returns: bool,
+    pub timber: bool,
+    pub gutters: bool,
+}
+
+/// What of its trim `roof` shows over the walls of `model`.
+pub fn trim_shown(model: &ArchModel, roof: &Roof) -> TrimShown {
+    let meshes = crate::roof_trim::trim_meshes(roof, &roof_edge::sides(Some(model), roof));
+    let has = |name: &str| meshes.iter().any(|m| m.material == name);
+    TrimShown { tails: has("fascia-tails"), returns: has("fascia-returns"), timber: has("fascia-timber"), gutters: has("fascia-gutter") }
+}
+
+/// How far a board or a level soffit goes when its plane does not say (metres).
+const DEPTH: f64 = 0.1;
 
 /// Generate all meshes for a roof.
 ///
-/// Emits one solid mesh per valid plane with material `"roof"`. When `roof.fascia`
-/// is true, a vertical fascia band is added per plane; when `roof.soffit` is true,
-/// a horizontal soffit panel is added. Fascia/soffit depths come from
-/// `plane.fascia_depth` / `plane.soffit_depth`, defaulting to 0.1 m when zero.
+/// Emits one solid mesh per valid plane with material `"roof"`. When `roof.fascia` is true, boards cover the
+/// open edges of the plane: `"fascia"` along the level ones and `"fascia-rake"` up the sloping ones. When
+/// `roof.soffit` is true, a `"soffit"` closes the overhang up to the wall under it: level when
+/// `plane.soffit_depth` reaches the wall, along the slope when it does not. How far the boards hang, and how far a
+/// soffit goes where no wall stands, comes from `plane.fascia_depth` / `plane.soffit_depth`, defaulting to 0.1 m
+/// when zero.
 /// Degenerate or non-finite planes are silently skipped.
 pub fn roof_meshes(roof: &Roof, eave_z: f64) -> Vec<Mesh> {
-    roof_meshes_with(roof, eave_z, &Skin::default(), &[])
+    roof_meshes_with(roof, eave_z, &Skin::default(), &[], &roof_edge::sides(None, roof))
 }
 
-/// [`roof_meshes`] with what the wall below is covered with, for parapets and upright gables, and the
-/// dormers and skylights that cut the roof.
-pub(crate) fn roof_meshes_with(roof: &Roof, eave_z: f64, wall: &Skin, cuts: &[Built]) -> Vec<Mesh> {
+/// [`roof_meshes`] with what the wall below is covered with, for parapets and upright gables, the dormers and
+/// skylights that cut the roof, and the sides of its planes.
+pub(crate) fn roof_meshes_with(roof: &Roof, eave_z: f64, wall: &Skin, cuts: &[Built], sides: &[Vec<Side>]) -> Vec<Mesh> {
     let mut meshes = Vec::new();
+    // The rake boards, on over the ridges in one piece, and the soffits, round the corners in one.
+    let mut rising: Vec<(&str, Vec<RoofBlock>)> = Vec::new();
 
     for (i, plane) in roof.planes.iter().enumerate() {
         // A plane carries its own eave height (set by the command for manual roofs); fall back to
@@ -420,59 +255,94 @@ pub(crate) fn roof_meshes_with(roof: &Roof, eave_z: f64, wall: &Skin, cuts: &[Bu
         }
 
         let cuts: Vec<&Built> = cuts.iter().filter(|b| b.plane == i).collect();
+        let made = sides.get(i).filter(|s| s.len() >= 3 && plane.ring.len() >= 3).and_then(|s| finished(roof, plane, ez, &cuts, s));
+        let dressed = made.as_ref().filter(|m| !m.boards.is_empty()).and_then(|m| roof_solid::solid(&m.slab, "roof", roof.id));
+        let boarded = dressed.is_some();
         let whole = || roof_plane_mesh(plane, ez, "roof", roof.id);
-        if let Some(m) = if cuts.is_empty() { whole() } else { cut_plane(plane, ez, roof.id, &cuts).or_else(whole) } {
+        let slab = match dressed {
+            Some(mut m) => {
+                push_rests(&mut m, &cuts);
+                Some(m)
+            }
+            None if cuts.is_empty() => whole(),
+            None => cut_plane(plane, ez, roof.id, &cuts).or_else(whole),
+        };
+        if let Some(mut m) = slab {
+            m.level_elevation = ez;
             meshes.push(if plane.profile.is_some() { cover_curved(m, roof) } else { crate::finish::cover_roof(m, roof.covering) });
         }
-        // A curve has boards along all its open edges; a deck shows its own edge.
-        if plane.profile.as_ref().is_some_and(|p| p.smooth) {
-            if roof.fascia {
-                meshes.extend(edge_boards(roof, i, ez));
-            }
-            continue;
-        }
-        // Rafter tails show under an open eave.
-        if plane.part != PlanePart::Deck && !(roof.trim.tails > 0.0) {
-            for eave in eaves(plane) {
-                meshes.extend(boards(roof, &eave, ez));
-            }
-        }
+        let Some(made) = made.filter(|m| boarded || m.boards.is_empty()) else { continue };
+        let open = sides.get(i).is_some_and(|s| crate::roof_trim::shows_tails(roof, plane, s));
+        let soffit = if open { "fascia-deck" } else { "soffit" };
+        let (rakes, boards): (Vec<_>, Vec<_>) = made.boards.into_iter().partition(|(k, _)| *k == Kind::Rake);
+        let parts = rakes.into_iter().map(|(k, b)| (k.name(), b)).chain(made.soffit.into_iter().map(|b| (soffit, b)));
+        parts.for_each(|(name, part)| join(&mut rising, name, part));
+        let boards = boards.iter().filter_map(|(k, b)| roof_solid::solid(b, k.name(), roof.id));
+        meshes.extend(boards.map(|m| Mesh { level_elevation: ez, ..m }));
     }
+    let level = roof.planes.first().map_or(eave_z, |p| if p.eave_z.is_finite() { p.eave_z } else { eave_z });
+    let rising = rising.iter().filter_map(|(name, b)| roof_solid::solid(b, name, roof.id));
+    meshes.extend(rising.map(|m| Mesh { level_elevation: level, ..m }));
     meshes.extend(gablet_walls(roof, wall));
-    meshes.extend(crate::roof_trim::trim_meshes(roof));
+    meshes.extend(crate::roof_trim::trim_meshes(roof, sides));
 
     meshes
+}
+
+/// Put `part` to the runs in `all` it goes on from, or start one with it.
+fn join<'a>(all: &mut Vec<(&'a str, Vec<RoofBlock>)>, name: &'a str, mut part: Vec<RoofBlock>) {
+    let mut at = all.len();
+    for i in (0..all.len()).rev() {
+        if all.get(i).is_some_and(|(n, run)| *n == name && roof_solid::meet(run, &part)) {
+            part.splice(0..0, all.remove(i).1);
+            at = i;
+        }
+    }
+    all.insert(at, (name, part));
+}
+
+/// The slab of `plane` with its boards and its soffit; `None` when its outline has no room for them.
+fn finished(roof: &Roof, plane: &RoofPlane, eave_z: f64, cuts: &[&Built], sides: &[Side]) -> Option<Made> {
+    let size = |d: f64| if d > 0.0 { d } else { DEPTH };
+    let open = crate::roof_trim::shows_tails(roof, plane, sides);
+    let smooth = plane.profile.as_ref().is_some_and(|p| p.smooth);
+    let board = |s: &Side| match s.edge {
+        Edge::Closed => None,
+        // Rafter tails show under an open eave, whose slab still has an edge to cover.
+        Edge::Eave if open && !(roof.fascia && roof.trim.tail_fascia) => Some((Kind::Bare, 0.0)),
+        _ if !roof.fascia => None,
+        Edge::Rake => Some((Kind::Rake, size(plane.fascia_depth))),
+        Edge::Eave | Edge::Head => Some((Kind::Fascia, size(plane.fascia_depth))),
+    };
+    let lining = |s: &Side| match s.edge {
+        _ if open => Lining::Sloped,
+        _ if !roof.soffit => Lining::None,
+        Edge::Eave if !smooth && plane.part != PlanePart::Deck && (plane.soffit_depth > 0.0 || s.room.is_none()) => {
+            Lining::Level(size(plane.soffit_depth))
+        }
+        _ => Lining::Sloped,
+    };
+    let mut slab = Slab::new(sides, Height::under(plane, eave_z)?, plane.thickness.max(0.0));
+    slab.holes = cuts.iter().map(|b| b.hole.clone()).collect();
+    slab.slope = if smooth { 0.0 } else { plane.slope.abs() };
+    roof_board::made(&slab, &EdgeFinish::new(&board, &lining))
 }
 
 /// `plane` with the holes of `cuts`, and what stays of it in them under the dormers' eaves.
 fn cut_plane(plane: &RoofPlane, eave_z: f64, id: ArchId, cuts: &[&Built]) -> Option<Mesh> {
     let holes: Vec<Vec<Vec2>> = cuts.iter().map(|b| b.hole.clone()).collect();
     let mut mesh = roof_solid::straight(plane, &holes, eave_z, "roof", id)?;
-    for b in cuts {
-        for r in &b.rest {
-            let ring: Vec<Vec2> = r.ring.iter().map(|p| b.frame.world(*p)).collect();
-            push_between(&mut mesh, &ring, &[], crate::dormer::plane_of(&b.frame, &r.under), crate::dormer::plane_of(&b.frame, &r.top));
-        }
-    }
+    push_rests(&mut mesh, cuts);
     Some(mesh)
 }
 
-/// `plane` once for every stretch of eave it has, with that stretch as its base edge. A plain slope has its whole
-/// base edge.
-pub(crate) fn eaves(plane: &RoofPlane) -> Vec<RoofPlane> {
-    if !matches!(plane.part, PlanePart::Skirt | PlanePart::Shed) {
-        return vec![plane.clone()];
+fn push_rests(mesh: &mut Mesh, cuts: &[&Built]) {
+    for b in cuts {
+        for r in &b.rest {
+            let ring: Vec<Vec2> = r.ring.iter().map(|p| b.frame.world(*p)).collect();
+            push_between(mesh, &ring, &[], crate::dormer::plane_of(&b.frame, &r.under), crate::dormer::plane_of(&b.frame, &r.top));
+        }
     }
-    let stretches = cadcraft_arch::roof_parts::eave_stretches(plane);
-    stretches.into_iter().map(|base_edge| RoofPlane { base_edge, ..plane.clone() }).collect()
-}
-
-/// The fascia and the soffit along the base edge of `plane`.
-fn boards(roof: &Roof, plane: &RoofPlane, eave_z: f64) -> Vec<Mesh> {
-    let depth = |d: f64| if d > 0.0 { d } else { 0.1 };
-    let fascia = roof.fascia.then(|| fascia_mesh(plane, eave_z, depth(plane.fascia_depth), roof.id)).flatten();
-    let soffit = roof.soffit.then(|| soffit_mesh(plane, eave_z, depth(plane.soffit_depth), roof.id)).flatten();
-    fascia.into_iter().chain(soffit).collect()
 }
 
 /// A curved plane under the roof's covering: its own shading and its texture run stay.
@@ -484,18 +354,6 @@ fn cover_curved(mut mesh: Mesh, roof: &Roof) -> Mesh {
     }
     mesh.material = format!("roof-{}", f.name());
     mesh
-}
-
-/// The boards under the edges of curved plane `i` that no other plane of the roof has.
-fn edge_boards(roof: &Roof, i: usize, eave_z: f64) -> Vec<Mesh> {
-    let Some(plane) = roof.planes.get(i) else { return Vec::new() };
-    let depth = if plane.fascia_depth > 0.0 { plane.fascia_depth } else { 0.1 };
-    let edges = plane.ring.iter().copied().zip(plane.ring.iter().copied().cycle().skip(1));
-    let open = edges.filter(|(a, b)| {
-        let others = roof.planes.iter().enumerate().filter(|(j, _)| *j != i);
-        !others.into_iter().any(|(_, o)| shared(&[*a, *b], &o.ring).next().is_some())
-    });
-    open.filter_map(|e| roof_solid::board(plane, e, (depth, EDGE_BOARD), eave_z, roof.id)).collect()
 }
 
 /// The upright walls between the end slope of a Dutch gable and the slopes beside it.
@@ -769,8 +627,9 @@ mod tests {
 
         let meshes = roof_meshes(&roof, 2.5);
 
-        // 2 planes * 3 meshes each (roof, fascia, soffit) = 6 meshes
-        assert_eq!(meshes.len(), 6, "expected 6 meshes for 2 planes, got {}", meshes.len());
+        // 2 planes * 4 meshes each: roof, a fascia at the eave and at the high edge, a rake board on the open end; and
+        // one soffit along both.
+        assert_eq!(meshes.len(), 9, "expected 9 meshes for 2 planes, got {}", meshes.len());
 
         // All meshes should have the roof id
         for m in &meshes {
@@ -791,8 +650,8 @@ mod tests {
 
         let meshes = roof_meshes(&roof, 2.5);
 
-        // Only the non-degenerate plane should produce meshes (3 meshes)
-        assert_eq!(meshes.len(), 3, "expected 3 meshes (degenerate skipped), got {}", meshes.len());
+        // Only the non-degenerate plane should produce meshes (roof, two fascias, two rakes, soffit)
+        assert_eq!(meshes.len(), 6, "expected 6 meshes (degenerate skipped), got {}", meshes.len());
     }
 
     #[test]
@@ -807,38 +666,28 @@ mod tests {
         }
     }
 
-    #[test]
-    fn fascia_mesh_zero_depth_returns_none() {
-        let plane = simple_plane();
-        let mesh = fascia_mesh(&plane, 2.5, 0.0, ArchId(1));
-        assert!(mesh.is_none(), "zero depth fascia should return None");
+    /// The part `name` of a roof of `plane` alone.
+    fn part_of(plane: RoofPlane, name: &str) -> Option<Mesh> {
+        let roof = Roof { id: ArchId(1), planes: vec![plane], ..Roof::default() };
+        roof_meshes(&roof, 2.5).into_iter().find(|m| m.material == name)
     }
 
     #[test]
-    fn fascia_mesh_negative_depth_returns_none() {
-        let plane = simple_plane();
-        let mesh = fascia_mesh(&plane, 2.5, -0.1, ArchId(1));
-        assert!(mesh.is_none(), "negative depth fascia should return None");
-    }
-
-    #[test]
-    fn fascia_mesh_nan_depth_returns_none() {
-        let plane = simple_plane();
-        let mesh = fascia_mesh(&plane, 2.5, f64::NAN, ArchId(1));
-        assert!(mesh.is_none(), "NaN depth fascia should return None");
+    fn a_depth_that_is_none_is_the_default_one() {
+        for bad in [0.0, -0.1, f64::NAN] {
+            let plane = RoofPlane { eave_z: 2.5, fascia_depth: bad, soffit_depth: bad, ..simple_plane() };
+            let fascia = part_of(plane.clone(), "fascia").unwrap().bounds();
+            assert!((fascia.min[2] - 2.4).abs() < 1e-5, "{bad}: {fascia:?}");
+            let soffit = part_of(plane, "soffit").unwrap().bounds();
+            assert!((soffit.max[1] - soffit.min[1] - 0.1).abs() < 1e-5, "{bad}: {soffit:?}");
+        }
     }
 
     #[test]
     fn soffit_mesh_is_horizontal() {
-        let plane = simple_plane();
-        let eave_z = 2.5;
-        let mesh = soffit_mesh(&plane, eave_z, 0.3, ArchId(1)).unwrap();
-
-        // Soffit is horizontal, so top face normals should be (0,0,1) and bottom (0,0,-1)
-        // Check that all top vertices have the same z
-        let top_z = mesh.positions[0][2];
-        for i in 0..4 {
-            assert!((mesh.positions[i][2] - top_z).abs() < 1e-6, "top vertex {} z mismatch", i);
+        let mesh = part_of(RoofPlane { eave_z: 2.5, soffit_depth: 0.3, ..simple_plane() }, "soffit").unwrap();
+        for p in &mesh.positions {
+            assert!((p[2] - 2.5).abs() < 1e-6 || (p[2] - 2.48).abs() < 1e-6, "{p:?}");
         }
     }
 
@@ -967,56 +816,15 @@ mod tests {
     }
 
     #[test]
-    fn soffit_mesh_zero_depth_returns_none() {
-        let plane = simple_plane();
-        let mesh = soffit_mesh(&plane, 2.5, 0.0, ArchId(1));
-        assert!(mesh.is_none(), "zero depth soffit should return None");
+    fn a_plane_without_a_base_edge_has_no_boards() {
+        let plane = RoofPlane { base_edge: [0.0; 4], ..simple_plane() };
+        assert!(part_of(plane.clone(), "fascia").is_none() && part_of(plane, "soffit").is_none());
     }
 
     #[test]
-    fn soffit_mesh_negative_depth_returns_none() {
-        let plane = simple_plane();
-        let mesh = soffit_mesh(&plane, 2.5, -0.1, ArchId(1));
-        assert!(mesh.is_none(), "negative depth soffit should return None");
-    }
-
-    #[test]
-    fn soffit_mesh_nan_depth_returns_none() {
-        let plane = simple_plane();
-        let mesh = soffit_mesh(&plane, 2.5, f64::NAN, ArchId(1));
-        assert!(mesh.is_none(), "NaN depth soffit should return None");
-    }
-
-    #[test]
-    fn fascia_mesh_zero_length_base_edge_returns_none() {
-        let mut plane = simple_plane();
-        plane.base_edge = [0.0, 0.0, 0.0, 0.0];
-        let mesh = fascia_mesh(&plane, 2.5, 0.1, ArchId(1));
-        assert!(mesh.is_none(), "zero-length base edge fascia should return None");
-    }
-
-    #[test]
-    fn soffit_mesh_zero_length_base_edge_returns_none() {
-        let mut plane = simple_plane();
-        plane.base_edge = [0.0, 0.0, 0.0, 0.0];
-        let mesh = soffit_mesh(&plane, 2.5, 0.1, ArchId(1));
-        assert!(mesh.is_none(), "zero-length base edge soffit should return None");
-    }
-
-    #[test]
-    fn fascia_mesh_degenerate_plane_returns_none() {
-        let mut plane = simple_plane();
-        plane.ring = vec![Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0)];
-        let mesh = fascia_mesh(&plane, 2.5, 0.1, ArchId(1));
-        assert!(mesh.is_none(), "degenerate plane fascia should return None");
-    }
-
-    #[test]
-    fn soffit_mesh_degenerate_plane_returns_none() {
-        let mut plane = simple_plane();
-        plane.ring = vec![Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0)];
-        let mesh = soffit_mesh(&plane, 2.5, 0.1, ArchId(1));
-        assert!(mesh.is_none(), "degenerate plane soffit should return None");
+    fn a_degenerate_plane_has_no_boards() {
+        let plane = RoofPlane { ring: vec![Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0)], ..simple_plane() };
+        assert!(part_of(plane.clone(), "fascia").is_none() && part_of(plane, "soffit").is_none());
     }
 
     #[test]
@@ -1090,36 +898,6 @@ mod tests {
     }
 
     #[test]
-    fn roof_plane_nan_fascia_depth_uses_default() {
-        let mut roof = Roof::default();
-        roof.id = ArchId(1);
-        let mut plane = simple_plane();
-        plane.fascia_depth = f64::NAN;
-        roof.planes.push(plane);
-
-        let meshes = roof_meshes(&roof, 2.5);
-        let fascia = meshes.iter().find(|m| m.material == "fascia").expect("fascia mesh");
-        let b = fascia.bounds();
-        // Default depth is 0.1
-        assert!((b.max[2] - b.min[2] - 0.1).abs() < 1e-4, "fascia depth should default to 0.1 when NaN");
-    }
-
-    #[test]
-    fn roof_plane_nan_soffit_depth_uses_default() {
-        let mut roof = Roof::default();
-        roof.id = ArchId(1);
-        let mut plane = simple_plane();
-        plane.soffit_depth = f64::NAN;
-        roof.planes.push(plane);
-
-        let meshes = roof_meshes(&roof, 2.5);
-        let soffit = meshes.iter().find(|m| m.material == "soffit").expect("soffit mesh");
-        let b = soffit.bounds();
-        // Default depth is 0.1
-        assert!((b.max[1] - b.min[1] - 0.1).abs() < 1e-4, "soffit depth should default to 0.1 when NaN");
-    }
-
-    #[test]
     fn roof_plane_very_large_thickness_is_finite() {
         let mut plane = simple_plane();
         plane.thickness = 1000.0;
@@ -1188,7 +966,7 @@ mod tests {
 
         let fascia = meshes.iter().find(|m| m.material == "fascia").unwrap();
         let b = fascia.bounds();
-        assert!((b.max[2] - b.min[2] - 0.15).abs() < 1e-4, "fascia depth should be 0.15");
+        assert!((b.min[2] - (0.0 - 0.15)).abs() < 1e-4, "the fascia should hang 0.15 below the slab: {b:?}");
 
         let soffit = meshes.iter().find(|m| m.material == "soffit").unwrap();
         let sb = soffit.bounds();
@@ -1262,7 +1040,8 @@ mod tests {
 
         // Base edge at z=0.0, far edge bottom at z = 0.0 + 0.5*5 = 2.5, top adds
         // thickness * sqrt(1+slope^2) = 0.2 * sqrt(1.25) ≈ 0.224, so max z ≈ 2.724.
-        assert!(b.min[2] < 0.01, "min z should be near 0.0, got {}", b.min[2]);
+        // The slab starts behind the fascia, 0.037 inside the edge; the covering alone goes on over it.
+        assert!((b.min[2] - 0.0185).abs() < 1e-5, "min z should be near 0.0, got {}", b.min[2]);
         assert!(b.max[2] < 2.75, "max z should be below 2.75, got {}", b.max[2]);
     }
 
@@ -1287,13 +1066,13 @@ mod tests {
         let roof_meshes: Vec<_> = meshes.iter().filter(|m| m.material == "roof").collect();
         assert_eq!(roof_meshes.len(), 2, "expected 2 roof meshes");
 
-        // Plane 1: eave at z=2.0, far edge at z = 2.0 + 0.5*3 = 3.5
+        // Plane 1: eave at z=2.0, far edge at z = 2.0 + 0.5*3 = 3.5. The slab starts 0.037 inside it, behind the fascia.
         let b1 = roof_meshes[0].bounds();
-        assert!((b1.min[2] - 2.0).abs() < 0.01, "plane 1 min z should be 2.0, got {}", b1.min[2]);
+        assert!((b1.min[2] - 2.0185).abs() < 1e-5, "plane 1 min z should be 2.0185, got {}", b1.min[2]);
 
         // Plane 2: eave at z=4.0, far edge at z = 4.0 + 0.5*3 = 5.5
         let b2 = roof_meshes[1].bounds();
-        assert!((b2.min[2] - 4.0).abs() < 0.01, "plane 2 min z should be 4.0, got {}", b2.min[2]);
+        assert!((b2.min[2] - 4.0185).abs() < 1e-5, "plane 2 min z should be 4.0185, got {}", b2.min[2]);
     }
 
     #[test]
@@ -1313,7 +1092,11 @@ mod tests {
         let outline_z = 2.4 - 0.5 * 0.5;
         let fascia = meshes.iter().find(|m| m.material == "fascia").expect("fascia mesh");
         let fb = fascia.bounds();
-        assert!((fb.max[2] - outline_z).abs() < 0.01, "fascia top should be at {outline_z}, got {}", fb.max[2]);
+        assert!((fb.min[2] - (outline_z - 0.12)).abs() < 1e-5, "the fascia should hang 0.12 below {outline_z}, got {}", fb.min[2]);
+        // Up to the covering, 0.02 thick on a slab of 0.2, at the board's inner face.
+        let cover = outline_z + 0.18 * 1.25f64.sqrt() + 0.5 * 0.037;
+        let top = fascia.positions.iter().filter(|p| p[1] < 1.0).map(|p| f64::from(p[2])).fold(f64::MIN, f64::max);
+        assert!((top - cover).abs() < 1e-5, "it should cover the slab's edge up to {cover}, got {top}");
 
         let soffit = meshes.iter().find(|m| m.material == "soffit").expect("soffit mesh");
         let sb = soffit.bounds();

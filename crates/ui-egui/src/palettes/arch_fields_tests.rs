@@ -583,7 +583,7 @@ fn the_floor_finish_display_shows_the_finish_name() {
 }
 
 /// A roof made from its walls shows its style with that style's own settings, and a choice in the row makes
-/// the roof again; one drawn by hand shows its sizes only.
+/// the roof again; one drawn by hand shows its sizes, and only what dresses its edges changes there.
 #[test]
 fn an_automatic_roof_is_edited_in_properties() {
     let mut app = CadApp::new(Session::default(), Services::default());
@@ -599,7 +599,11 @@ fn an_automatic_roof_is_edited_in_properties() {
     assert!(now.contains(&"upperRise") && now.contains(&"breakHeight") && !now.contains(&"parapet"), "{now:?}");
     app.run("roofplane", json!({ "points": [[20, 0], [24, 0], [24, 3], [20, 3]], "base": [20, 0, 24, 0] })).unwrap();
     let drawn = describe(&app.session.doc().unwrap().arch, cadcraft_doc::arch::roof_handle(ArchId(1))).unwrap();
-    assert!(keys(&drawn).is_empty() && drawn.fields.iter().any(|f| f.key == "thickness"));
+    assert_eq!(keys(&drawn), ["returns", "rafterTails", "gableTrim", "gutters", "fascia", "soffit"]);
+    assert!(drawn.fields.iter().any(|f| f.key == "thickness"));
+    let (cmd, params) = edit_call(&drawn, "gutters", json!(true)).unwrap();
+    app.run(cmd, params).unwrap();
+    assert!(app.session.doc().unwrap().arch.roofs[1].trim.gutters);
 }
 
 #[test]

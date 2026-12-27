@@ -1,6 +1,6 @@
 //! The `roofauto` command: generate automatic roofs from walls.
 
-use super::roofstyle::{OwnEaves, own_eaves, refusal, shape_params, trim_params};
+use super::roofstyle::{OwnEaves, own_eaves, refusal, shape_params, trim_params, with_not_built};
 use crate::cmd::{CommandSpec, bad, f64_or, str_param};
 use crate::{Accept, EngineError, Input, Interactive, Prompt, Result, Session, Step};
 use cadcraft_arch::roof::{build_roof, build_roof_or_plain, top_level};
@@ -229,18 +229,21 @@ impl Interactive for RoofAutoM {
                 let run = if cur.pitch_run.is_finite() && cur.pitch_run > 0.0 { cur.pitch_run } else { 12.0 };
                 let rise12 = self.rise_now(s, &cur);
                 let shape = self.shape(s);
-                let params = json!({
+                let mut params = json!({
                     "pitchRise": rise12 * run / 12.0,
                     "pitchRun": run,
                     "overhang": self.overhang.unwrap_or(cur.overhang),
                     "thickness": cur.thickness,
-                    "fascia": cur.fascia,
                     "soffit": cur.soffit,
                     "style": shape.style.key(),
                     "parapet": shape.parapet.map_or(0.0, |p| p.height),
                     "rise": shape.rise,
                     "breakHeight": shape.break_height,
                 });
+                // A fascia named here would go over the ends of the rafter tails.
+                if !cur.fascia {
+                    params["fascia"] = json!(false);
+                }
                 let r = match s.execute("roofauto", &params) {
                     Ok(r) => r,
                     Err(e) => {
@@ -428,12 +431,14 @@ fn run_roofauto(s: &mut Session, p: &Value) -> Result<Value> {
     let projected_area =
         doc.arch.roofs.iter().find(|r| r.level == target_level).map(|r| r.planes.iter().map(|p| p.projected_area).sum()).unwrap_or(0.0);
 
-    Ok(json!({
+    let id = doc.arch.roofs.iter().find(|r| r.level == target_level).map_or(ArchId(0), |r| r.id);
+    let reply = json!({
         "handles": [handle],
         "planes": planes,
         "projectedArea": projected_area,
         "rebuilt": rebuilt
-    }))
+    });
+    with_not_built(s, p, id, reply)
 }
 
 /// What the roof does over one wall: `(wall, directive, pitch, eaves)`.

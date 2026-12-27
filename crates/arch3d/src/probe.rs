@@ -235,7 +235,7 @@ fn unpainted_part(surface: &Surface) -> &'static str {
         Surface::WallSide { .. } => "wall",
         Surface::RoomFloor(_) => "floor",
         Surface::RoomCeiling(_) => "ceiling",
-        Surface::Roof(_) => "roof",
+        Surface::Roof(_) | Surface::RoofPart { .. } => "roof",
         Surface::Cabinet { part: CabinetPart::Counter, .. } => "counter",
         Surface::Cabinet { part: CabinetPart::Pull, .. } => "pull",
         Surface::Cabinet { .. } => "cabinet",
@@ -1482,8 +1482,7 @@ mod tests {
 
     #[test]
     fn probe_fascia_mesh_hits_inside() {
-        use crate::roof::fascia_mesh;
-        use cadcraft_doc::arch::RoofPlane;
+        use cadcraft_doc::arch::{Roof, RoofPlane};
 
         let mut plane = RoofPlane::default();
         plane.base_edge = [0.0, 0.0, 10.0, 0.0];
@@ -1491,17 +1490,22 @@ mod tests {
         plane.slope = 0.5;
         plane.thickness = 0.2;
 
-        let mesh = fascia_mesh(&plane, 2.5, 0.2, ArchId(1)).unwrap();
+        plane.eave_z = 2.5;
+        plane.fascia_depth = 0.2;
 
-        // Fascia is at the base edge (y=0), from z=2.5 down to z=2.3, width 0.2 in +y direction
-        // Probe at (5, 0.1, 2.4) - inside the fascia
-        assert!(probe_mesh(&mesh, Vec3::new(5.0, 0.1, 2.4)), "point inside fascia should hit");
+        let roof = Roof { id: ArchId(1), planes: vec![plane], ..Roof::default() };
+        let mesh = crate::roof::roof_meshes(&roof, 2.5).into_iter().find(|m| m.material == "fascia").unwrap();
+
+        // The fascia stands 0.012 to 0.037 inside the base edge (y=0), from 0.2 under the slab's edge up to the
+        // covering, 0.02 thick on the slab: z=2.3 to 2.72.
+        assert!(probe_mesh(&mesh, Vec3::new(5.0, 0.025, 2.4)), "point inside fascia should hit");
+        assert!(probe_mesh(&mesh, Vec3::new(5.0, 0.025, 2.65)), "it covers the edge of the slab");
 
         // Outside the fascia (too high)
-        assert!(!probe_mesh(&mesh, Vec3::new(5.0, 0.1, 2.6)), "point above fascia should not hit");
+        assert!(!probe_mesh(&mesh, Vec3::new(5.0, 0.025, 2.73)), "point above fascia should not hit");
 
         // Outside the fascia (too low)
-        assert!(!probe_mesh(&mesh, Vec3::new(5.0, 0.1, 2.2)), "point below fascia should not hit");
+        assert!(!probe_mesh(&mesh, Vec3::new(5.0, 0.025, 2.2)), "point below fascia should not hit");
     }
 
     #[test]
@@ -1603,8 +1607,7 @@ mod tests {
 
     #[test]
     fn probe_soffit_mesh_hits_inside() {
-        use crate::roof::soffit_mesh;
-        use cadcraft_doc::arch::RoofPlane;
+        use cadcraft_doc::arch::{Roof, RoofPlane};
 
         let mut plane = RoofPlane::default();
         plane.base_edge = [0.0, 0.0, 10.0, 0.0];
@@ -1612,10 +1615,14 @@ mod tests {
         plane.slope = 0.5;
         plane.thickness = 0.2;
 
-        let mesh = soffit_mesh(&plane, 2.5, 0.3, ArchId(1)).unwrap();
+        plane.eave_z = 2.5;
+        plane.soffit_depth = 0.3;
+
+        let roof = Roof { id: ArchId(1), planes: vec![plane], ..Roof::default() };
+        let mesh = crate::roof::roof_meshes(&roof, 2.5).into_iter().find(|m| m.material == "soffit").unwrap();
 
         // The soffit top meets the roof underside at z = 2.5; its bottom is at 2.48.
-        // Width 0.3 in +y direction from y=0.
+        // Width 0.3 in +y direction from the board.
         assert!(probe_mesh(&mesh, Vec3::new(5.0, 0.15, 2.49)), "point inside soffit should hit");
 
         // Above the soffit
