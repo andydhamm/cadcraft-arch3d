@@ -52,6 +52,8 @@ pub(crate) const COLOURS: usize = 16;
 struct Shape {
     lo: [f64; 3],
     hi: [f64; 3],
+    /// Some of its corners, by which it is known again ([`corners`]).
+    corners: Vec<[f64; 3]>,
     /// The ground it covers by the size it is placed at ([`size_class`]).
     sizes: BTreeMap<[i32; 3], Turf>,
 }
@@ -93,7 +95,8 @@ pub(crate) struct SceneLawns {
 /// The symbols looked at so far.
 #[derive(Default)]
 pub(crate) struct Lawns {
-    /// `None` for a symbol without a corner or a space of its own.
+    /// `None` for a symbol without a corner or a space of its own. An item of the library can change while the
+    /// program runs: what is known of a symbol holds while its corners are the same.
     shapes: BTreeMap<String, Option<Shape>>,
 }
 
@@ -131,7 +134,8 @@ impl Lawns {
         if !placed.plant || !blades.contains(&true) {
             return None;
         }
-        if !self.shapes.contains_key(&placed.symbol) {
+        let known = self.shapes.get(&placed.symbol).is_some_and(|s| s.as_ref().is_none_or(|s| s.is_of(own, placed)));
+        if !known {
             self.shapes.insert(placed.symbol.clone(), extent(own, placed));
         }
         let shape = self.shapes.get_mut(&placed.symbol)?.as_mut()?;
@@ -204,7 +208,28 @@ fn extent(own: &[&Mesh], placed: &Placed) -> Option<Shape> {
             hi[k] = hi[k].max(p[k]);
         }
     }
-    lo.iter().chain(&hi).all(|v| v.is_finite()).then_some(Shape { lo, hi, sizes: BTreeMap::new() })
+    lo.iter().chain(&hi).all(|v| v.is_finite()).then_some(Shape { lo, hi, corners: corners(own, &back), sizes: BTreeMap::new() })
+}
+
+/// Some corners of an object in its symbol's space, and how many it has.
+fn corners(own: &[&Mesh], back: &Place) -> Vec<[f64; 3]> {
+    let some = |m: &&Mesh| {
+        let n = m.positions.len();
+        let at = [0, n / 3, n / 2, n.saturating_sub(1)].into_iter().filter_map(|i| m.positions.get(i));
+        at.map(|p| back.point(p.map(f64::from))).chain([[n as f64, m.indices.len() as f64, 0.0]]).collect::<Vec<_>>()
+    };
+    own.iter().flat_map(some).collect()
+}
+
+impl Shape {
+    /// Whether `own` is a copy of this shape.
+    fn is_of(&self, own: &[&Mesh], placed: &Placed) -> bool {
+        let Some(back) = placed.place.inverse() else { return true };
+        let size = (0..3).map(|k| self.hi[k] - self.lo[k]).fold(0.0, f64::max);
+        let same = |(a, b): (&[f64; 3], &[f64; 3])| (0..3).all(|k| (a[k] - b[k]).abs() <= 2e-3 * size);
+        let there = corners(own, &back);
+        there.len() == self.corners.len() && there.iter().zip(&self.corners).all(same)
+    }
 }
 
 /// How high a symbol stands where it is placed, if that is as low as a lawn and it is wider than high.

@@ -295,6 +295,18 @@ fn the_order_of_the_copies_does_not_matter() {
     assert_eq!((told(&[big(), small()]), told(&[small(), big()])), (vec![true, false], vec![false, true]));
 }
 
+/// An item of the library that has changed since is looked at again.
+#[test]
+fn a_changed_symbol_is_judged_anew() {
+    let mut lawns = Lawns::default();
+    let mut lawn_again = |grass: Grass| {
+        let scene = field(grass, 5, 5, |_| [1.0; 3]);
+        let all: Vec<&Mesh> = scene.iter().collect();
+        !lawns.of(&all, &[true; 25], |_| [0.1, 0.2, 0.05]).colours.is_empty()
+    };
+    assert_eq!([lawn_again(TURF), lawn_again(Grass { tall: 0.14, ..TURF }), lawn_again(TURF)], [true, false, true]);
+}
+
 /// The camera six metres over the lawn: 48 pixels to the metre, (0, -2.6) in the middle of the picture.
 fn from_above(off: &mut Offscreen, scene: &Scene3d, key: u64, style: Style) -> Vec<u8> {
     draw_from(off, scene, key, style, Vec3::new(0.0, -2.6, 6.0), Vec3::new(0.0, -2.59, 0.0))
