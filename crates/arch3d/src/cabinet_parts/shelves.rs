@@ -2,9 +2,10 @@
 
 use cadcraft_doc::ArchModel;
 use cadcraft_doc::arch::{Cabinet, Fronts};
+use cadcraft_geom::Vec2;
 
 use crate::Mesh;
-use crate::casework::{cabinet_floor, push_box};
+use crate::casework::{LetIn, cabinet_floor, push_box, rect_ring};
 
 /// The carcass of a cabinet with open shelving, or `None` for a solid carcass.
 pub fn open_carcass(model: &ArchModel, c: &Cabinet) -> Option<Mesh> {
@@ -18,15 +19,28 @@ pub fn open_carcass(model: &ArchModel, c: &Cabinet) -> Option<Mesh> {
     let toe = if c.toe_kick { 0.1 } else { 0.0 };
     push_box(&mut carcass, c.position, c.rotation, -c.width / 2.0, c.width / 2.0, 0.0, 0.019, level_z + toe, level_z + c.height);
     push_box(&mut carcass, c.position, c.rotation, -c.width / 2.0, c.width / 2.0, y1, c.depth, level_z + toe, level_z + c.height);
-    push_box(&mut carcass, c.position, c.rotation, -c.width / 2.0, -c.width / 2.0 + 0.019, y0, y1, level_z + toe, level_z + c.height);
-    push_box(&mut carcass, c.position, c.rotation, c.width / 2.0 - 0.019, c.width / 2.0, y0, y1, level_z + toe, level_z + c.height);
-    push_box(&mut carcass, c.position, c.rotation, -c.width / 2.0, c.width / 2.0, y0, y1, level_z + toe, level_z + toe + 0.019);
     let (top, z) = ([-c.width / 2.0, y0, c.width / 2.0, y1], (level_z + c.height - 0.019, level_z + c.height));
-    match crate::casework::body_hole(model, c, top) {
-        Some((hole, bottom)) if bottom < z.1 => crate::casework::push_pierced(&mut carcass, c, top, hole, z),
-        _ => push_box(&mut carcass, c.position, c.rotation, top[0], top[2], y0, y1, z.0, z.1),
+    let room = crate::casework::let_in(model, c, top).filter(|r| r.bottom < z.1);
+    for (right, u0) in [(false, top[0]), (true, top[2] - 0.019)] {
+        for [y0, y1, z1] in side_panel(room.as_ref().filter(|r| r.open[usize::from(right)]), [y0, y1, z.1], level_z + toe) {
+            push_box(&mut carcass, c.position, c.rotation, u0, u0 + 0.019, y0, y1, level_z + toe, z1);
+        }
+    }
+    push_box(&mut carcass, c.position, c.rotation, -c.width / 2.0, c.width / 2.0, y0, y1, level_z + toe, level_z + toe + 0.019);
+    match room {
+        Some(room) => crate::casework::push_pierced(&mut carcass, c, &rect_ring(Vec2::ZERO, 0.0, top[0], top[2], y0, y1), &room, z),
+        None => push_box(&mut carcass, c.position, c.rotation, top[0], top[2], y0, y1, z.0, z.1),
     }
     if carcass.indices.is_empty() { None } else { Some(carcass) }
+}
+
+/// A side panel from `y0` to `y1` and up to `top`, as boxes `[y0, y1, top]`: lower where a sink goes
+/// through it into the next cabinet.
+fn side_panel(room: Option<&LetIn>, [y0, y1, top]: [f64; 3], base: f64) -> Vec<[f64; 3]> {
+    match room {
+        Some(r) => vec![[y0, r.hole[1], top], [r.hole[1], r.hole[3], r.bottom.max(base + 0.019)], [r.hole[3], y1, top]],
+        None => vec![[y0, y1, top]],
+    }
 }
 
 /// The shelves of a cabinet.
@@ -68,7 +82,7 @@ mod tests {
     use super::*;
     use crate::probe::probe_mesh;
     use cadcraft_doc::arch::Level;
-    use cadcraft_geom::{Vec2, Vec3};
+    use cadcraft_geom::Vec3;
 
     fn model(level_z: f64) -> (ArchModel, Cabinet) {
         let mut m = ArchModel::default();

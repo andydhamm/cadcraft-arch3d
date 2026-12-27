@@ -5,7 +5,7 @@ use crate::furnishing::{pull_material, symbol_for};
 use cadcraft_arch::casework_layout::{CounterRun, FrontInfo, FrontKind, counter_runs, fronts};
 use cadcraft_arch::floor;
 use cadcraft_doc::ArchModel;
-use cadcraft_doc::arch::{Cabinet, Fixture, FixtureKind, FrontStyle, Furnishing, FurnishingHost, MAX_SYMBOL_TRIANGLES};
+use cadcraft_doc::arch::{Cabinet, CabinetKind, Fixture, FixtureKind, FrontStyle, Furnishing, FurnishingHost, MAX_SYMBOL_TRIANGLES};
 use cadcraft_geom::Vec2;
 
 fn rotate_local(p: Vec2, deg: f64) -> Vec2 {
@@ -17,7 +17,7 @@ fn world_point(position: Vec2, rotation_deg: f64, local: Vec2) -> Vec2 {
     position + rotate_local(local, rotation_deg)
 }
 
-fn rect_ring(position: Vec2, rotation_deg: f64, x0: f64, x1: f64, y0: f64, y1: f64) -> [Vec2; 4] {
+pub(crate) fn rect_ring(position: Vec2, rotation_deg: f64, x0: f64, x1: f64, y0: f64, y1: f64) -> [Vec2; 4] {
     [
         world_point(position, rotation_deg, Vec2::new(x0, y0)),
         world_point(position, rotation_deg, Vec2::new(x1, y0)),
@@ -83,7 +83,8 @@ pub(crate) fn cabinet_meshes_in(model: &ArchModel, c: &Cabinet, runs: &[CounterR
         Some(m) => meshes.push(m),
         None => {
             let mut carcass = Mesh::new("cabinet-box", c.id);
-            push_body(&mut carcass, model, c, [-c.width / 2.0, 0.0, c.width / 2.0, c.depth - 0.019], (level_z + toe, level_z + c.height));
+            let r = [-c.width / 2.0, 0.0, c.width / 2.0, c.depth - 0.019];
+            push_body(&mut carcass, c, &rect_ring(Vec2::ZERO, 0.0, r[0], r[2], r[1], r[3]), let_in(model, c, r), (level_z + toe, level_z + c.height));
             if c.toe_kick {
                 push_box(&mut carcass, c.position, c.rotation, -c.width / 2.0, c.width / 2.0, 0.0, c.depth - 0.075, level_z, level_z + 0.1);
             }
@@ -157,34 +158,119 @@ fn cutout_in(f: &Furnishing, origin: Vec2, rotation: f64) -> Option<[f64; 4]> {
 /// The least a cabinet keeps of its sides, back and bottom round what is let into it.
 const BODY_WALL: f64 = 0.01;
 
-/// The hole that the sink or the hob let into cabinet `c` needs in the box `[u0, y0, u1, y1]` of
-/// it, and how deep it goes: over all of them when there are several. `None` without any.
-pub(crate) fn body_hole(model: &ArchModel, c: &Cabinet, within: [f64; 4]) -> Option<([f64; 4], f64)> {
-    let inside = [within[0] + BODY_WALL, within[1] + BODY_WALL, within[2] - BODY_WALL, within[3] - BODY_WALL];
-    let hosted = model.furnishings.iter().filter(|f| matches!(f.host, FurnishingHost::Cabinet { cabinet } if cabinet == c.id));
-    let holes = hosted.filter_map(|f| {
-        let h = cutout_in(f, c.position, c.rotation)?;
-        let h = [h[0].max(inside[0]), h[1].max(inside[1]), h[2].min(inside[2]), h[3].min(inside[3])];
-        (h[2] - h[0] > 1e-3 && h[3] - h[1] > 1e-3 && f.elevation.is_finite()).then_some((h, f.elevation - BODY_WALL))
+/// The room that the sink or the hob let into the counter takes from the body of a cabinet.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct LetIn {
+    /// `[u0, y0, u1, y1]` in the cabinet's frame.
+    pub(crate) hole: [f64; 4],
+    /// How deep it goes.
+    pub(crate) bottom: f64,
+    /// Whether it goes on in the cabinet at the left (-u) and at the right.
+    pub(crate) open: [bool; 2],
+}
+
+/// Whether another base cabinet stands where the frame of `c` has the point (`u`, `y`).
+fn base_beside(model: &ArchModel, c: &Cabinet, u: f64, y: f64) -> bool {
+    let p = world_point(c.position, c.rotation, Vec2::new(u, y));
+    model.cabinets.iter().any(|o| {
+        let q = rotate_local(p - o.position, -o.rotation);
+        o.id != c.id && o.level == c.level && o.kind == CabinetKind::Base && q.x.abs() <= o.width / 2.0 && (0.0..=o.depth).contains(&q.y)
+    })
+}
+
+/// The cut-out of `f` in the frame of `c` when it can be in the body of `c`: `f` stands on `c`, or on
+/// another base cabinet of its level near enough and square to it.
+fn cutout_near(model: &ArchModel, c: &Cabinet, f: &Furnishing) -> Option<[f64; 4]> {
+    let FurnishingHost::Cabinet { cabinet } = f.host else { return None };
+    if cabinet != c.id {
+        let [w, d] = f.cutout?;
+        let reach = w + d + c.width + c.depth;
+        let square = || (2.0 * (f.rotation - c.rotation).to_radians()).sin().abs() < 1e-3;
+        let near = (f.at[0] - c.position.x).abs() <= reach && (f.at[1] - c.position.y).abs() <= reach;
+        let on_base = || model.cabinets.iter().any(|h| h.id == cabinet && h.level == c.level && h.kind == CabinetKind::Base);
+        if !(c.kind == CabinetKind::Base && near && square() && on_base()) {
+            return None;
+        }
+    }
+    cutout_in(f, c.position, c.rotation)
+}
+
+/// What the sinks and hobs let into cabinet `c`, or into one beside it and wider than that, need of
+/// the box `[u0, y0, u1, y1]` of `c`: over all of them when there are several. `None` without any.
+pub(crate) fn let_in(model: &ArchModel, c: &Cabinet, within: [f64; 4]) -> Option<LetIn> {
+    let [u0, y0, u1, y1] = within;
+    let holes = model.furnishings.iter().filter_map(|f| {
+        let h = cutout_near(model, c, f).filter(|_| f.elevation.is_finite())?;
+        let (y_lo, y_hi) = (h[1].max(y0 + BODY_WALL), h[3].min(y1 - BODY_WALL));
+        if !(y_hi - y_lo > 1e-3 && h[2] - u0 > BODY_WALL && u1 - h[0] > BODY_WALL) {
+            return None;
+        }
+        // A side stays where the cabinet ends, and is no wall across a bowl that goes on beside it.
+        let middle = (y_lo + y_hi) / 2.0;
+        let open = [
+            h[0] < u0 - BODY_WALL && base_beside(model, c, u0 - BODY_WALL, middle),
+            h[2] > u1 + BODY_WALL && base_beside(model, c, u1 + BODY_WALL, middle),
+        ];
+        let left = if open[0] { u0 } else { h[0].max(u0 + BODY_WALL) };
+        let right = if open[1] { u1 } else { h[2].min(u1 - BODY_WALL) };
+        (right - left > 1e-3).then_some(LetIn { hole: [left, y_lo, right, y_hi], bottom: f.elevation - BODY_WALL, open })
     });
-    let (hole, bottom) = holes.reduce(|(a, za), (b, zb)| ([a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])], za.min(zb)))?;
-    Some((hole, cabinet_floor(model, c) + bottom))
+    let both = holes.reduce(|a, b| LetIn {
+        hole: [a.hole[0].min(b.hole[0]), a.hole[1].min(b.hole[1]), a.hole[2].max(b.hole[2]), a.hole[3].max(b.hole[3])],
+        bottom: a.bottom.min(b.bottom),
+        open: [a.open[0] || b.open[0], a.open[1] || b.open[1]],
+    })?;
+    Some(LetIn { bottom: cabinet_floor(model, c) + both.bottom, ..both })
 }
 
-/// The body of cabinet `c`, solid but for the hole of the sink in it.
-fn push_body(mesh: &mut Mesh, model: &ArchModel, c: &Cabinet, r: [f64; 4], (z0, z1): (f64, f64)) {
-    let at = |mesh: &mut Mesh, z0: f64, z1: f64| push_box(mesh, c.position, c.rotation, r[0], r[2], r[1], r[3], z0, z1);
-    let Some((hole, bottom)) = body_hole(model, c, r).filter(|(_, z)| *z < z1) else { return at(mesh, z0, z1) };
-    let bottom = bottom.max(z0 + BODY_WALL);
-    at(mesh, z0, bottom);
-    push_pierced(mesh, c, r, hole, (bottom, z1));
+/// The body of cabinet `c` over the outline `ring` of its frame (counter-clockwise), solid but for
+/// what is let into it.
+pub(crate) fn push_body(mesh: &mut Mesh, c: &Cabinet, ring: &[Vec2], let_in: Option<LetIn>, (z0, z1): (f64, f64)) {
+    let Some(room) = let_in.filter(|r| r.bottom < z1) else {
+        let ring: Vec<Vec2> = ring.iter().map(|p| world_point(c.position, c.rotation, *p)).collect();
+        if z0.is_finite() && z1.is_finite() && ring.iter().all(|p| p.is_finite()) {
+            mesh.push_prism(&ring, z0, z1);
+        }
+        return;
+    };
+    push_pierced(mesh, c, ring, &room, (z0, z1));
+    let [u0, y0, u1, y1] = room.hole;
+    push_box(mesh, c.position, c.rotation, u0, u1, y0, y1, z0, room.bottom.max(z0 + BODY_WALL));
 }
 
-/// The box `[u0, y0, u1, y1]` of cabinet `c` between two heights with `hole` through it.
-pub(crate) fn push_pierced(mesh: &mut Mesh, c: &Cabinet, r: [f64; 4], hole: [f64; 4], (z0, z1): (f64, f64)) {
-    let ring = |r: [f64; 4]| rect_ring(c.position, c.rotation, r[0], r[2], r[1], r[3]).to_vec();
-    if z0.is_finite() && z1.is_finite() && z1 > z0 && r.iter().chain(&hole).all(|v| v.is_finite()) {
-        mesh.push_prism_with_holes(&ring(r), &[ring(hole)], z0, z1);
+/// The outline `ring` of cabinet `c` between two heights without what is let into it: with a hole
+/// through it, or in two or three sides of one that is open to a side.
+pub(crate) fn push_pierced(mesh: &mut Mesh, c: &Cabinet, ring: &[Vec2], room: &LetIn, (z0, z1): (f64, f64)) {
+    let world = |r: &[Vec2]| r.iter().map(|p| world_point(c.position, c.rotation, *p)).collect::<Vec<Vec2>>();
+    if !(z0.is_finite() && z1.is_finite() && z1 > z0 && ring.iter().all(|p| p.is_finite()) && room.hole.iter().all(|v| v.is_finite())) {
+        return;
+    }
+    let [u0, y0, u1, y1] = room.hole;
+    let p = Vec2::new;
+    match room.open {
+        [false, false] => mesh.push_prism_with_holes(&world(ring), &[world(&[p(u0, y0), p(u1, y0), p(u1, y1), p(u0, y1)])], z0, z1),
+        [true, true] => {
+            // What is before it and what is behind it.
+            for part in [crate::solid::clip_left(ring, p(u1, y0), p(u0, y0)), crate::solid::clip_left(ring, p(u0, y1), p(u1, y1))] {
+                if part.len() > 2 {
+                    mesh.push_prism(&world(&part), z0, z1);
+                }
+            }
+        }
+        [left, _] => {
+            // The outline runs up the right side and down the left one.
+            let (side, bay) =
+                if left { (u0, [p(u0, y1), p(u1, y1), p(u1, y0), p(u0, y0)]) } else { (u1, [p(u1, y0), p(u0, y0), p(u0, y1), p(u1, y1)]) };
+            let mut out = Vec::with_capacity(ring.len() + 4);
+            for (a, b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+                out.push(*a);
+                let along = (a.x - side).abs() < 1e-6 && (b.x - side).abs() < 1e-6;
+                if along && a.y.min(b.y) < y0 && a.y.max(b.y) > y1 {
+                    out.extend(bay);
+                }
+            }
+            mesh.push_prism(&world(&out), z0, z1);
+        }
     }
 }
 
@@ -506,7 +592,7 @@ pub fn fixture_mesh(model: &ArchModel, f: &Fixture) -> Mesh {
 mod tests {
     use super::*;
     use cadcraft_doc::ArchId;
-    use cadcraft_doc::arch::{Cabinet, CabinetKind, Fixture, FixtureKind, Fronts};
+    use cadcraft_doc::arch::Fronts;
     use cadcraft_geom::Vec3;
 
     /// The bowl of a sink hangs in the cabinet: nothing of the cabinet is in it, and what is round and under it stays.
@@ -542,6 +628,96 @@ mod tests {
             model.furnishings[0].cutout = Some([3.0, 3.0]);
             assert!(!solid(&model, 2.013, 0.707, 0.861) && !solid(&model, 2.42, 0.707, 0.861), "{fronts:?}");
             assert!(fronts == Fronts::Open || solid(&model, 2.445, 0.707, 0.861));
+        }
+    }
+
+    /// Whether the bodies of the cabinets are in the way at a point.
+    fn body_at(m: &ArchModel, x: f64, y: f64, z: f64) -> bool {
+        let bodies = m.cabinets.iter().flat_map(|c| cabinet_meshes(m, c)).filter(|m| m.material == "cabinet-box");
+        crate::probe::probe(&crate::Scene3d { meshes: bodies.collect(), ..Default::default() }, Vec3::new(x, y, z)).is_some()
+    }
+
+    /// The kitchen sink set into cabinet `host` at (`x`, `y`).
+    fn kitchen_sink(host: u32, x: f64, y: f64) -> Furnishing {
+        Furnishing {
+            host: FurnishingHost::Cabinet { cabinet: ArchId(host) },
+            at: [x, y],
+            elevation: 0.7,
+            size: [0.8, 0.5, 0.22],
+            cutout: Some([0.76, 0.46]),
+            ..Default::default()
+        }
+    }
+
+    /// A sink is often wider than the cabinet it stands on: it takes its room from the ones beside it as well.
+    #[test]
+    fn a_sink_wider_than_its_cabinet_has_its_room_in_the_neighbours_too() {
+        for (fronts, rotation) in [(Fronts::Doors, 0.0), (Fronts::Open, 0.0), (Fronts::Doors, 90.0)] {
+            let at = |x: f64, y: f64| rotate_local(Vec2::new(x, y), rotation);
+            let mut model = model_of(vec![cab(0, 0.0, fronts), cab(1, 0.6, fronts), cab(2, 1.2, fronts)]);
+            for c in &mut model.cabinets {
+                (c.position, c.rotation) = (rotate_local(c.position, rotation), rotation);
+            }
+            let body = |m: &ArchModel, x: f64, y: f64, z: f64| body_at(m, at(x, y).x, at(x, y).y, z);
+            let before = [0.0, 1.2].map(|x| body(&model, x, 0.3, 0.86));
+            let p = at(0.6, 0.3);
+            model.furnishings.push(Furnishing { rotation: rotation + 180.0, ..kitchen_sink(1, p.x, p.y) });
+            for z in [0.72, 0.8, 0.87] {
+                for x in [0.223, 0.262, 0.295, 0.305, 0.603, 0.895, 0.905, 0.977] {
+                    assert!(!body(&model, x, 0.31, z), "{fronts:?} {rotation}: the bowl is free at {x}, {z}");
+                }
+            }
+            // The rest of the neighbours stays: their tops, their backs, and what is under the bowl.
+            assert_eq!([0.0, 1.2].map(|x| body(&model, x, 0.3, 0.87)), before, "{fronts:?}");
+            assert!(body(&model, 0.25, 0.015, 0.86) && body(&model, 0.95, 0.015, 0.86), "{fronts:?}: the backs");
+            assert!(body(&model, 0.305, 0.31, 0.5) && body(&model, 0.295, 0.31, 0.5), "{fronts:?}: the sides under the bowl");
+            let meshes = model.cabinets.iter().flat_map(|c| cabinet_meshes(&model, c)).filter(|m| m.material == "cabinet-box");
+            assert_eq!(meshes.count(), 3, "one body a cabinet");
+        }
+        // Neither the cabinets on the wall above nor a tall one at the end of the counter are cut.
+        let mut model = model_of(vec![cab(0, 0.0, Fronts::Doors), cab(1, 0.6, Fronts::Doors), cab(2, 0.0, Fronts::Doors)]);
+        (model.cabinets[1].kind, model.cabinets[1].height) = (CabinetKind::Tall, 2.1);
+        (model.cabinets[2].kind, model.cabinets[2].elevation, model.cabinets[2].depth) = (CabinetKind::Wall, 1.4, 0.35);
+        model.furnishings.push(kitchen_sink(0, 0.0, 0.3));
+        assert!(body_at(&model, 0.35, 0.31, 0.8) && body_at(&model, 0.1, 0.2, 1.8));
+        assert!(!body_at(&model, 0.1, 0.31, 0.8));
+        // The cache follows the sink into the neighbours.
+        let mut model = model_of(vec![cab(0, 0.0, Fronts::Doors), cab(1, 0.6, Fronts::Doors)]);
+        let (mut cache, _) = crate::SceneCache::new(&model);
+        model.furnishings.push(kitchen_sink(0, 0.0, 0.3));
+        for x in [0.0, 0.1] {
+            model.furnishings[0].at[0] = x;
+            let _ = cache.update(&model);
+            assert_eq!(cache.scene().digest(), crate::Scene3d::build(&model).digest());
+        }
+    }
+
+    /// The corner cabinets that turn the corner have room for a sink too, whichever end is in the corner.
+    #[test]
+    fn a_sink_has_its_room_in_a_corner_cabinet() {
+        use cadcraft_doc::arch::CornerPref;
+        for corner in [CornerPref::Diagonal, CornerPref::LazySusan] {
+            for end in [1.0, -1.0] {
+                let mut model = model_of(vec![cab(0, 0.0, Fronts::Doors), cab(1, 0.0, Fronts::Doors), cab(2, 0.0, Fronts::Doors)]);
+                (model.cabinets[0].width, model.cabinets[0].corner) = (1.0, corner);
+                (model.cabinets[1].position, model.cabinets[1].rotation) = (Vec2::new(0.5 * end, 1.3), 90.0 * end);
+                model.cabinets[2].position = Vec2::new(-0.8 * end, 0.0);
+                let info = cadcraft_arch::casework_corner::corner_info(&model, &model.cabinets[0]).unwrap();
+                assert_ne!(info.style, cadcraft_arch::casework_corner::CornerStyle::Blind);
+                assert!(body_at(&model, 0.013, 0.31, 0.86));
+                model.furnishings.push(kitchen_sink(0, 0.0, 0.3));
+                for x in [-0.37, 0.013, 0.37] {
+                    assert!(!body_at(&model, x, 0.31, 0.72) && !body_at(&model, x, 0.31, 0.87), "{corner:?} {end}: free at {x}");
+                    assert!(body_at(&model, x, 0.31, 0.5), "{corner:?} {end}: under the bowl at {x}");
+                }
+                assert!(body_at(&model, 0.45 * end, 0.8, 0.87) && body_at(&model, 0.45, 0.31, 0.87), "{corner:?} {end}: beside it");
+                // Set nearer the free end it reaches into the next cabinet.
+                model.furnishings[0].at[0] = -0.2 * end;
+                for x in [-0.45, -0.495, -0.505, -0.57] {
+                    assert!(!body_at(&model, x * end, 0.31, 0.8), "{corner:?} {end}: free at {x}");
+                }
+                assert!(body_at(&model, -0.62 * end, 0.31, 0.8) && body_at(&model, -0.45 * end, 0.02, 0.8));
+            }
         }
     }
 
