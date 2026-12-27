@@ -425,8 +425,8 @@ dining = [r for r in rooms if r.get('type') == 'dining'][0]
 trays, soffits, founds = trays_of(insp), soffits_of(insp), foundations_of(insp)
 if len(trays) != 1 or trays[0].get('room') != dining.get('id'):
     fail(f"(5) one tray, in the Dining room {dining.get('id')}: {[(t.get('id'), t.get('room')) for t in trays]}")
-if len(soffits) != 1 or soffits[0].get('over') != ['cb6', 'cb7'] or abs(num(soffits[0].get('bottom'), 'bottom') - 3.634) > 1e-3:
-    fail(f"(5) one soffit over the kitchen's wall cabinets cb6 and cb7, its bottom at 3.634: {soffits}")
+if len(soffits) != 1 or soffits[0].get('over') != ['cb6', 'cb7'] or abs(num(soffits[0].get('bottomZ'), 'bottomZ') - 3.634) > 1e-3:
+    fail(f"(5) one soffit over the kitchen's wall cabinets cb6 and cb7, its bottom at 3.634 above the drawing's zero: {soffits}")
 if len(founds) != 1 or founds[0].get('type') != 'stem':
     fail(f"(5) one stem foundation: {founds}")
 

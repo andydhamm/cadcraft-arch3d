@@ -36,6 +36,7 @@ pub(crate) fn inspect_electrical(model: &ArchModel, p: &Value, out: &mut Map<Str
                     "offset": d.offset,
                     "at": place.as_ref().map_or(Value::Null, |pl| json!([pl.at.x, pl.at.y])),
                     "z": place.as_ref().map_or(Value::Null, |pl| json!(pl.z)),
+                    "height": d.height,
                     "level": d.level,
                     "room": electrical::device_room(model, d).map_or(Value::Null, |r| Value::String(room_label(r))),
                     "style": match d.style {

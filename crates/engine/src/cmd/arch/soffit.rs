@@ -301,14 +301,21 @@ fn ring_json(model: &ArchModel, s: &Soffit) -> Value {
     Value::Array(soffit_ring(model, s).unwrap_or_default().into_iter().map(point_json).collect())
 }
 
+/// How high the floor of level `index` is.
+fn level_z(model: &ArchModel, index: u32) -> f64 {
+    model.level(index).map_or(0.0, |l| l.elevation)
+}
+
 /// The reply of `soffit` and `soffit.edit`.
 fn reply(model: &ArchModel, s: &Soffit) -> Value {
+    let bottom = soffit_bottom(model, s);
     let ip = soffit_ring(model, s).and_then(|r| interior_point(&r));
     json!({
         "soffit": soffit_label(s.id),
         "handle": handle_json(soffit_handle(s.id)),
         "polygon": ring_json(model, s),
-        "bottom": soffit_bottom(model, s),
+        "bottom": bottom.map(|z| z - level_z(model, s.level)),
+        "bottomZ": bottom,
         "top": ip.and_then(|p| finished_ceiling_at(model, s.level, p)),
         "moldings": !s.no_moldings,
         "room": ip.and_then(|p| room_at_point(model, s.level, p)).map(|r| room_label(r.id)),
@@ -426,6 +433,7 @@ fn run_soffit_delete(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// A soffit's `arch.inspect` row.
 fn soffit_row(model: &ArchModel, s: &Soffit) -> Value {
+    let bottom = soffit_bottom(model, s);
     let ring = soffit_ring(model, s).unwrap_or_default();
     let tops = ring.iter().filter(|v| v.is_finite()).filter_map(|v| finished_ceiling_at(model, s.level, *v));
     let (lo, hi) = tops.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), z| (lo.min(z), hi.max(z)));
@@ -436,7 +444,8 @@ fn soffit_row(model: &ArchModel, s: &Soffit) -> Value {
         "handle": handle_json(soffit_handle(s.id)),
         "level": s.level,
         "polygon": Value::Array(ring.into_iter().map(point_json).collect()),
-        "bottom": soffit_bottom(model, s),
+        "bottom": bottom.map(|z| z - level_z(model, s.level)),
+        "bottomZ": bottom,
         "top": top,
         "depth": s.depth,
         "over": s.over.iter().map(|c| cabinet_label(*c)).collect::<Vec<_>>(),
@@ -516,6 +525,21 @@ mod tests {
         assert_eq!(s.doc().unwrap().arch.soffits.len(), 1);
         assert_eq!(s.undo().unwrap().as_deref(), Some("Soffit"));
         assert!(s.doc().unwrap().arch.soffits.is_empty());
+    }
+
+    /// `bottom` came back as a height above the drawing's zero, so giving it back on an upper level was refused or
+    /// moved the soffit.
+    #[test]
+    fn the_bottom_of_a_soffit_is_read_as_it_is_given() {
+        let mut s = Session::new();
+        s.execute("level", &json!({"name": "Upper", "elevation": 3.0, "ceiling": 2.7})).unwrap();
+        s.execute("wall", &json!({"points": [[0, 0], [4, 0], [4, 4], [0, 4], [0, 0]], "level": 1})).unwrap();
+        s.execute("room", &json!({"points": [[0, 0], [4, 0], [4, 4], [0, 4], [0, 0]], "level": 1})).unwrap();
+        let made = s.execute("soffit", &json!({"rect": [[0.5, 0.5], [1.5, 1.5]], "bottom": 2.0, "level": 1})).unwrap();
+        let row = s.execute("arch.inspect", &json!({"soffits": true})).unwrap()["soffits"][0].clone();
+        for r in [&made, &row] {
+            assert!((r["bottom"].as_f64().unwrap() - 2.0).abs() < 1e-9 && (r["bottomZ"].as_f64().unwrap() - 5.0).abs() < 1e-9, "{r}");
+        }
     }
 
     #[test]

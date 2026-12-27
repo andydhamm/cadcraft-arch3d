@@ -34,7 +34,7 @@
 #   arch.inspect {"rooms": true}: a deck room's row gains boards (degrees or null) and rails ([names], [] = all auto).
 #   arch.inspect {"openings": true} rows gain top, topRise, roofOffset, grille ({across, down, part} | null), sillSides,
 #          casingSides, glassCentre [x, y, z] | null, glassNormal [nx, ny] | null (the glass plane).
-#   arch.inspect {"decks": true} -> "decks": [{"id", "level", "top", "boardDirection", "ledger": {"edge", "wall", "line"} |
+#   arch.inspect {"decks": true} -> "decks": [{"id", "level", "height", "topZ", "boardDirection", "ledger": {"edge", "wall", "line"} |
 #          null, "joists": [[[x,y],[x,y]], ...], "rims", "beams", "posts": [[x, y], ...], "postGrades": [z, ...]}].
 #   build3d parts: tread, riser, stringer, skirt, stair (the landing), post (railing and deck posts), railing (rails,
 #          panels, balusters), joist, rim, ledger, beam, footing (deck piers and phase-16 footings), deck (the boards),

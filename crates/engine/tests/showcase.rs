@@ -1277,7 +1277,7 @@ fn the_showcase_has_its_phase16_ceilings_and_foundation() {
         .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
         .unwrap_or_default();
     assert_eq!(over, ["cb6", "cb7"], "the soffit is over the kitchen's wall cabinets");
-    assert!((num(&soffits[0], "bottom") - 3.634).abs() < 1e-3, "soffit bottom {}", num(&soffits[0], "bottom"));
+    assert!((num(&soffits[0], "bottomZ") - 3.634).abs() < 1e-3, "soffit bottom {}", num(&soffits[0], "bottomZ"));
     let foundations = house_rows("foundations");
     assert_eq!(foundations.len(), 1, "one foundation");
     assert_eq!(strd(&foundations[0], "type", ""), "stem");

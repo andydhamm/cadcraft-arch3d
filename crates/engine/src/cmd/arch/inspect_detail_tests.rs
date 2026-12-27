@@ -136,7 +136,7 @@ fn decks_rows_stub_has_the_row_shape() {
     assert_eq!(rows.len(), 1);
     let d = &rows[0];
     assert_eq!(d["id"], "r1");
-    assert_eq!(d["top"], json!(0.5));
+    assert_eq!((&d["height"], &d["topZ"]), (&json!(0.5), &json!(0.5)));
     assert_eq!(d["boardDirection"], json!(0.0));
     assert!(d["ledger"].is_null());
     // Phase 17 fills the frame: a free-standing deck now reports its members.

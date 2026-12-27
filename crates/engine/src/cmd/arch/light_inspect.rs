@@ -66,6 +66,7 @@ pub(crate) fn inspect_lights(model: &ArchModel, p: &Value, out: &mut Map<String,
                 "level": fixture.level,
                 "at": [fixture.position.x, fixture.position.y],
                 "z": z,
+                "height": fixture.height,
                 "rotation": fixture.rotation,
                 "tilt": fixture.tilt,
                 "lumens": fixture.lumens,
@@ -86,7 +87,6 @@ pub(crate) fn inspect_lights(model: &ArchModel, p: &Value, out: &mut Map<String,
                 // A strip's height is its own (the level's elevation is not added): `z` is the world value.
                 object.insert("path".to_string(), Value::Array(fixture.path.iter().map(|p| json!([p.x, p.y])).collect()));
                 object.insert("closed".to_string(), json!(fixture.closed));
-                object.insert("height".to_string(), json!(fixture.height));
                 object.insert("lumensPerMetre".to_string(), json!(fixture.lumens_per_metre));
                 object.insert("facing".to_string(), json!(if fixture.facing == StripFacing::Out { "out" } else { "down" }));
                 object.insert("length".to_string(), json!(strip_length(fixture)));

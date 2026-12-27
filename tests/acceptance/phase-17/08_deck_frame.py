@@ -33,10 +33,10 @@ rows = decks_of(insp)
 if len(rows) != 1 or rows[0].get('id') != D:
     fail(f"arch.inspect decks has the one deck {D}: {[r.get('id') for r in rows]}")
 d = rows[0]
-for key in ('level', 'top', 'boardDirection', 'ledger', 'joists', 'rims', 'beams', 'posts', 'postGrades'):
+for key in ('level', 'height', 'topZ', 'boardDirection', 'ledger', 'joists', 'rims', 'beams', 'posts', 'postGrades'):
     if key not in d:
         fail(f"the decks row has no '{key}': {sorted(d)}")
-near(d['top'], 0.9, 1e-9, "the deck's top")
+near(d['topZ'], 0.9, 1e-9, "the deck's top")
 if not isinstance(d['ledger'], dict) or d['ledger'].get('wall') != 'w2':
     fail(f"the ledger sits on the north wall w2: {d['ledger']!r}")
 xs = lines_x(d['joists'], 'joists')
