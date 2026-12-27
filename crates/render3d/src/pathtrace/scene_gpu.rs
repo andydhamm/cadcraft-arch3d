@@ -71,10 +71,6 @@ pub const PHOTO_PICTURE: u32 = 1024;
 pub const PHOTO_WINDOWS: u32 = 2048;
 /// The triangle is single-sided (front-facing only; the normal points outward).
 pub const TRI_SINGLE_SIDED: u32 = 8;
-/// The face of an opening's pane with the open air in front of it ([`mark_outdoors`]).
-pub const TRI_TO_OUTDOORS: u32 = 256;
-/// How far in front of a pane its other side is looked for: past the rest of a thick wall.
-const PAST_PANE: f32 = 0.6;
 
 /// `GpuLight::kind`.
 pub const LIGHT_POINT: u32 = 0;
@@ -229,7 +225,7 @@ pub struct GpuFrame {
     /// Tone-curve code: x is 1 ACES (p19-exposure adds 2 Hable, 3 none).
     pub look: [u32; 4],
     /// [p22] x = `PHOTO_*` flags; y = the edge table's offset in the aux buffer; z = triangles in
-    /// the edge table; w unused.
+    /// the edge table; w = the offset of the exits in the aux buffer (under [`PHOTO_WINDOWS`]).
     pub photo: [u32; 4],
     /// [p22] Panini compression, shift, aperture radius (m), focus distance (m).
     pub lens: [f32; 4],
@@ -402,22 +398,23 @@ pub fn material_names(scene: &Scene3d, ground: bool) -> Vec<String> {
     names
 }
 
-/// Whether the material `name` is an opening's (see [`material_for`]).
-fn of_an_opening(name: &str) -> bool {
-    ["window-", "door-"].iter().any(|p| name.get(..p.len()).is_some_and(|n| n.eq_ignore_ascii_case(p)))
-}
-
-/// Give [`TRI_TO_OUTDOORS`] to the faces of the openings' panes that have none of `rooms` in front of them.
-/// `names[i]` is the name of material `i`. (Openings are never shared copies: their triangles stand in the scene.)
-pub fn mark_outdoors(gpu: &mut GpuScene, names: &[String], rooms: &crate::indoors::Indoors) {
-    for t in gpu.tris.iter_mut().filter(|t| t.flags & MAT_GLASS != 0) {
-        if names.get(t.material as usize).is_some_and(|n| of_an_opening(n)) {
-            let front = [0, 1, 2].map(|k| t.v0[k] + (t.e1[k] + t.e2[k]) / 3.0 + t.n[k] * PAST_PANE);
-            if !rooms.holds(front) {
-                t.flags |= TRI_TO_OUTDOORS;
-            }
+/// Append `exits` to the aux buffer, for `leaves_at` in the kernel: how many there are, then a corner, the direction
+/// out, and for each of the two sides from the corner the vector whose product with a place on the face is how far along
+/// it lies, 0 to 1. Returns where they begin.
+pub fn push_exits(gpu: &mut GpuScene, exits: &[cadcraft_arch3d::exits::Exit]) -> u32 {
+    use cadcraft_geom::Vec3;
+    let vec = |[x, y, z]: [f64; 3]| Vec3::new(x, y, z);
+    let at = gpu.ies.len() as u32;
+    gpu.ies.push(exits.len() as f32);
+    for e in exits {
+        let (along, up) = (vec(e.along), vec(e.up));
+        let out = along.cross(up);
+        let size = out.dot(out).max(f64::MIN_POSITIVE);
+        for v in [vec(e.corner), out, up.cross(out) * (1.0 / size), out.cross(along) * (1.0 / size)] {
+            gpu.ies.extend([v.x as f32, v.y as f32, v.z as f32]);
         }
     }
+    at
 }
 
 /// Fill the extension fields of `gpu`'s materials (`names[i]` is material `i`'s name, see
@@ -1546,7 +1543,6 @@ mod tests {
             ("PHOTO_SHIFT", PHOTO_SHIFT),
             ("PHOTO_PICTURE", PHOTO_PICTURE),
             ("PHOTO_WINDOWS", PHOTO_WINDOWS),
-            ("TRI_TO_OUTDOORS", TRI_TO_OUTDOORS),
             ("MAT_THIN", MAT_THIN),
             ("MAT_EXT", MAT_EXT),
             ("MAT_TRANS", MAT_TRANS),

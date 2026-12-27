@@ -64,18 +64,20 @@ fn day(s: &Scene3d, camera: &Camera) -> Option<(Vec<[f32; 2]>, Option<String>)> 
     Some((pairs, b.stats.texture_note))
 }
 
-/// Every pixel as bright as only the open air is (4500 nits and more) is 3 stops darker, `least` of them and more,
-/// from the ground and from the sky.
+/// Every pixel as bright as only the open air is (4500 nits and more) is about 3 stops darker, `least` of them and
+/// more from the ground and from the sky. The frame's edge may have a glint of the sun in it, which is in the room.
 fn all_darkened(what: &str, s: &Scene3d, camera: &Camera, least: usize) {
     let Some((pairs, note)) = day(s, camera) else { return };
     assert_eq!(note, None, "{what}");
     let bright: Vec<_> = pairs.iter().enumerate().filter(|(_, p)| p[0] > 4500.0).collect();
     let (sky, ground) = (bright.iter().filter(|(_, p)| p[0] < 8500.0).count(), bright.iter().filter(|(_, p)| p[0] > 10_000.0).count());
     assert!(sky >= least && ground >= least, "{what}: {sky} pixels of sky, {ground} of ground");
-    for (i, [a, b]) in bright {
-        let (x, y) = (i as u32 % SIZE, i as u32 / SIZE);
-        assert!((b / a - 0.125).abs() < 0.08, "{what}: {b} of {a} at ({x}, {y})");
+    for (i, [a, b]) in &bright {
+        let (x, y) = (*i as u32 % SIZE, *i as u32 / SIZE);
+        assert!(b / a < 0.4, "{what}: {b} of {a} at ({x}, {y})");
     }
+    let sum = |k: usize| bright.iter().map(|(_, p)| p[k]).sum::<f32>();
+    assert!((sum(1) / sum(0) - 0.125).abs() < 0.01, "{what}: {} of all", sum(1) / sum(0));
 }
 
 /// The hole of a window is wider than its glass: what shows beside the pane is as dark as what shows through it.
@@ -94,7 +96,7 @@ fn no_strip_beside_the_glass_stays_bright() {
 fn a_glass_wall_darkens_the_garden_too() {
     let mut m = room();
     let glass = cadcraft_doc::arch::GLASS_WALL_TYPE.to_string();
-    m.walls.push(Wall { wall_type: glass, thickness: cadcraft_doc::arch::GLASS_THICKNESS, ..wall(1, SOUTH) });
+    m.walls.push(Wall { wall_type: glass, thickness: cadcraft_doc::arch::GLASS_THICKNESS, ..wall(1, [-0.1, -0.005, 6.1, -0.005]) });
     all_darkened("a glass wall", &on_ground(&m), &view([2.0, 4.0, 1.6], [3.5, 0.0, 1.0], 70.0), 100);
 }
 

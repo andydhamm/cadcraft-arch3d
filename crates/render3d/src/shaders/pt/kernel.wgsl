@@ -272,6 +272,30 @@ fn clear_glass(m: Material) -> bool {
     return glass;
 }
 
+// How far from `o` the way along `d` leaves the building for the open air: past the nearest of the exits
+// (scene_gpu.rs `push_exits`) that it crosses outwards, PT_INF where it crosses none.
+fn leaves_at(o: vec3<f32>, d: vec3<f32>) -> f32 {
+    var nearest = PT_INF;
+    let count = u32(ies[frame.photo.w]);
+    for (var i = 0u; i < count; i = i + 1u) {
+        let e = frame.photo.w + 1u + 12u * i;
+        let q = o - vec3<f32>(ies[e], ies[e + 1u], ies[e + 2u]);
+        let out = vec3<f32>(ies[e + 3u], ies[e + 4u], ies[e + 5u]);
+        let speed = dot(d, out);
+        if (!(speed > 0.0)) {
+            continue;
+        }
+        let t = -dot(q, out) / speed;
+        let at = q + d * t;
+        let along = dot(at, vec3<f32>(ies[e + 6u], ies[e + 7u], ies[e + 8u]));
+        let up = dot(at, vec3<f32>(ies[e + 9u], ies[e + 10u], ies[e + 11u]));
+        if (t > 0.0 && min(along, up) >= 0.0 && max(along, up) <= 1.0) {
+            nearest = min(nearest, t);
+        }
+    }
+    return nearest;
+}
+
 // Whether a path looks through the glass it starts at: not yet, it does, or it has or need not.
 const LOOK_NOT: u32 = 0u;
 const LOOK_ON: u32 = 1u;
@@ -297,8 +321,12 @@ fn path_radiance(o_in: vec3<f32>, d_in: vec3<f32>, start_depth: u32, mode_in: u3
     res.picture = vec4<f32>(0.0);
     res.taken = vec3<f32>(0.0);
     let picture = LOOKS_OUT && (frame.photo.x & PHOTO_PICTURE) != 0u;
-    // Whether the path has gone straight on into the open air, and what it had added up to by then.
-    let windows = LOOKS_OUT && (frame.photo.x & PHOTO_WINDOWS) != 0u;
+    // How far off the path leaves the building if it goes straight on, whether it has, and what it had added
+    // up to by then.
+    var exit = PT_INF;
+    if (LOOKS_OUT && (frame.photo.x & PHOTO_WINDOWS) != 0u) {
+        exit = leaves_at(o_in, d_in);
+    }
     var outdoors = false;
     var indoor_light = vec3<f32>(0.0);
     // Whether glass has mirrored the path, and what the panes before here let through straight on: a
@@ -350,21 +378,17 @@ fn path_radiance(o_in: vec3<f32>, d_in: vec3<f32>, start_depth: u32, mode_in: u3
         if (h.t >= 0.0) {
             throughput = throughput * exp(-inside_sigma * h.t);
         }
+        let straight = bounce == 0u && !mirrored;
+        if (LOOKS_OUT && straight && !outdoors && exit < PT_INF && look != LOOK_ON && (h.t < 0.0 || behind + h.t > exit)) {
+            outdoors = true;
+            indoor_light = res.radiance;
+        }
         res.radiance = res.radiance + pt_clamp(throughput * area_lights_seen(o, d, h.t, behind, mode, prev_pdf, sel), seen_as, &clamp_loss);
         if (h.t < 0.0) {
-            let straight = bounce == 0u && !mirrored;
-            if (straight && picture && passed > 0u) {
+            if (straight && picture) {
+                // The picture, beside the scene or behind glass, in place of the sky.
                 res.picture = select(vec4<f32>(clear, 1.0), vec4<f32>(0.0), turned);
                 break;
-            }
-            if (picture && depth == 0u) {
-                // Beside the scene: a pixel that shows a surface too keeps its shading (tracer.rs `backdrop_composite`).
-                res.picture.w = 1.0;
-            }
-            if (windows && straight && !outdoors) {
-                // The sky where there is no pane.
-                outdoors = true;
-                indoor_light = res.radiance;
             }
             // The sky has no light sample, so every ray that escapes counts it.
             res.radiance = res.radiance + pt_clamp(throughput * env_escape(d, select(bounce, max(bounce, 1u), passed > 0u), mode, prev_pdf), seen_as, &clamp_loss);
@@ -403,6 +427,7 @@ fn path_radiance(o_in: vec3<f32>, d_in: vec3<f32>, start_depth: u32, mode_in: u3
                 width = select(0.0, width, look == LOOK_ON);
                 // What the look met is no light of the path.
                 res.radiance = vec3<f32>(0.0);
+                outdoors = false;
                 clamp_loss = 0.0;
                 depth = start_depth - 1u;
                 continue;
@@ -439,10 +464,6 @@ fn path_radiance(o_in: vec3<f32>, d_in: vec3<f32>, start_depth: u32, mode_in: u3
             // Inside the pane the way is bent; beyond it, it is the old one again or a mirrored one.
             mirrored = dot(s.dir, aim) < 0.99999;
             mode = select(aim_mode, AREA_SEEN, mirrored);
-            if (windows && !outdoors && bounce == 0u && !mirrored && (tri.flags & TRI_TO_OUTDOORS) != 0u && dot(s.dir, tri.n) > 0.0) {
-                outdoors = true;
-                indoor_light = res.radiance;
-            }
         } else {
             if (s.specular != 0u) {
                 mode = AREA_SEEN;
@@ -468,7 +489,7 @@ fn path_radiance(o_in: vec3<f32>, d_in: vec3<f32>, start_depth: u32, mode_in: u3
             throughput = throughput / q;
         }
     }
-    if (windows && outdoors) {
+    if (LOOKS_OUT && outdoors) {
         res.taken = (res.radiance - indoor_light) * frame.photo_f.w;
         res.radiance = res.radiance - res.taken;
     }

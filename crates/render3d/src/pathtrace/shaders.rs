@@ -250,7 +250,7 @@ impl PtPipelines {
         let device = &gpu.device;
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let kernel_layout = kernel_bind_group_layout(device, "pt kernel");
-        let resolve_layout = layout(device, "pt resolve", &[UNIFORM, READ, WRITE]);
+        let resolve_layout = layout(device, "pt resolve", &[UNIFORM, READ, WRITE, READ]);
         let denoise_layout = layout(device, "pt denoise", &[UNIFORM, READ, READ, WRITE]);
         let module = |label: &str| crate::shader_registry::module(device, label).ok_or_else(|| format!("the {label} shader cannot be made"));
         let kernel = module("pt-kernel")?;

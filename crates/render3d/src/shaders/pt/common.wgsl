@@ -35,8 +35,6 @@ const MAT_EXT: u32 = 32u;
 const MAT_TRANS: u32 = 64u;
 // The material's base colour image has holes (maps.wgsl `cut_out`).
 const MAT_CUTOUT: u32 = 128u;
-// A triangle's own: the face of an opening's pane with the open air in front of it.
-const TRI_TO_OUTDOORS: u32 = 256u;
 
 const LIGHT_POINT: u32 = 0u;
 const LIGHT_SPOT: u32 = 1u;

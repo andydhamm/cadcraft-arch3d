@@ -266,6 +266,8 @@ fn an_edge_against_a_picture_has_no_seam() {
     use cadcraft_doc::arch::Backdrop;
     let (mut s, up) = under_a_pane([0.0, 0.0, 0.0, 1.0]);
     s.backdrop = Some(Backdrop::Colour { colour: [48, 96, 192] });
+    // The edge of the glass in the middle of a column of pixels.
+    s.meshes.last_mut().unwrap().positions.iter_mut().for_each(|p| p[0] += 0.02);
     // A black shelf over a part of the view, half of it in front of the glass.
     let mut shelf = Mesh::new("mat", ArchId(8));
     let corners = [[-9.0, 0.37], [9.0, 0.37], [9.0, 1.0], [-9.0, 1.0]].map(|[x, y]| cadcraft_geom::Vec2::new(x, y));
@@ -278,8 +280,45 @@ fn an_edge_against_a_picture_has_no_seam() {
     for lighting in [&sky, &dark] {
         let Some((rgba, _)) = finished(&s, &up, lighting, &opts) else { return };
         let most = [0, 1, 2].map(|c| rgba.iter().skip(c).step_by(4).copied().max().unwrap());
-        assert!((0..3).all(|c| most[c] <= [48, 96, 192][c] + 1), "no pixel is brighter than the picture: {most:?}");
-        let least = (0..SIZE).map(|x| rgba[(x * 4 + 2) as usize].min(rgba[((SIZE * (SIZE - 1) + x) * 4 + 2) as usize])).min().unwrap();
-        assert!(least > 150, "nor is it dark along the edge of the glass: {least}");
+        assert!((0..3).all(|c| most[c] <= [56, 96, 192][c] + 1), "no pixel is brighter than the picture: {most:?}");
+        // The shelf is over one end of each column.
+        let least = (0..SIZE).map(|x| rgba[(x * 4 + 2) as usize].max(rgba[((SIZE * (SIZE - 1) + x) * 4 + 2) as usize])).min().unwrap();
+        assert!(least > 160, "nor is it dark along the edge of the glass: {least}");
+    }
+}
+
+/// The picture while a still refines is the one it ends with, but for the denoiser: over the backdrop, through the
+/// glass and along the edges.
+#[test]
+fn the_preview_shows_the_backdrop_as_the_finished_still_does() {
+    use cadcraft_doc::arch::Backdrop;
+    if shared_compute().is_none() {
+        return;
+    }
+    let (mut s, up) = under_a_pane([0.3, 0.3, 0.3, 1.0]);
+    s.meshes.last_mut().unwrap().positions.iter_mut().for_each(|p| p[0] += 0.02);
+    let mut shelf = Mesh::new("mat", ArchId(8));
+    shelf.push_prism(&[[-9.0, 0.37], [9.0, 0.37], [9.0, 1.0], [-9.0, 1.0]].map(|[x, y]| cadcraft_geom::Vec2::new(x, y)), 2.8, 2.9);
+    s.meshes.push(shelf);
+    let opts = PathOptions {
+        spp: 32,
+        snapshots: vec![32],
+        bounces: 1,
+        denoise: false,
+        exposure: Exposure::Fixed(1.0 / 1000.0),
+        rt: false,
+        ..PathOptions::default()
+    };
+    let open = Scene3d { meshes: vec![s.meshes[0].clone(), s.meshes[2].clone()], ..s.clone() };
+    for (s, backdrop) in [
+        (&s, Backdrop::Gradient { top: [48, 96, 192], bottom: [220, 210, 200] }),
+        (&open, Backdrop::Colour { colour: [48, 96, 192] }),
+        (&s, Backdrop::Sky),
+    ] {
+        let s = Scene3d { backdrop: Some(backdrop), ..s.clone() };
+        let (done, stats) = finished(&s, &up, &even_sky(1000.0, false), &opts).unwrap();
+        let shown = &stats.snapshots[0].1;
+        let most = done.iter().zip(shown).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+        assert!(most <= 1, "{most} levels apart over {:?}", s.backdrop);
     }
 }

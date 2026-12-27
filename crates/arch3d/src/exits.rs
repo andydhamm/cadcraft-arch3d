@@ -194,7 +194,7 @@ impl Plan<'_> {
                 let past = thickness / 2.0 + PAST;
                 // Walls that meet at a corner have no gap there.
                 let (from, to) = (if from < 0.5 { -past } else { from * step }, if to + 0.5 > steps { length + past } else { to * step });
-                out.extend(along(&path, &Face { from, to, side: *side, out: past, z }));
+                out.extend(along(&path, &Face { from, to, side: *side, out: past, z: [z[0] - ASIDE, z[1] + ASIDE] }));
             }
         }
         Some(out)

@@ -168,7 +168,6 @@ pub(super) fn fill(scene: &mut GpuScene, frame: &mut GpuFrame, opts: &PathOption
     frame.photo[0] &= !PHOTO_EDGES;
     frame.photo[1] = 0;
     frame.photo[2] = 0;
-    frame.photo[3] = 0;
     frame.photo_f[0] = 0.0;
 
     match opts.edges {
