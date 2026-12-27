@@ -445,7 +445,7 @@ mod tests {
     }
 
     /// An array of a function's own is cleared for every ray: in the walk through the tree that, and what the
-    /// compiler makes of it, was up to half of the time of a picture.
+    /// compiler makes of it, was a fifth of the time of a large scene.
     #[test]
     fn the_walk_through_the_tree_has_no_array_of_its_own() {
         let own: Vec<&str> = TRAVERSE_WGSL.lines().filter(|l| l.starts_with(' ') && l.contains("array<")).collect();

@@ -15,25 +15,22 @@ fn dot(a: vec3<f32>, b: vec3<f32>) -> f32 {
     return a.x * b.x + a.y * b.y + a.z * b.z;
 }
 
-fn box_entry(node: Node, origin: vec3<f32>, dir: vec3<f32>, inv: vec3<f32>, t_far: f32) -> f32 {
-    var near = 0.0;
-    var far = t_far;
-    for (var k = 0u; k < 3u; k = k + 1u) {
-        if (dir[k] == 0.0) {
-            if (origin[k] < node.min[k] || origin[k] > node.max[k]) {
-                return -1.0;
-            }
-            continue;
-        }
-        let a = (node.min[k] - origin[k]) * inv[k];
-        let b = (node.max[k] - origin[k]) * inv[k];
-        near = max(near, min(a, b));
-        far = min(far, max(a, b) * 1.0000004);
-    }
-    if (near <= far) {
-        return near;
-    }
-    return -1.0;
+// One over each part of a direction. A part of nearly nothing gets a number so large that a slab is
+// passed all along when the ray starts between its planes and never when it starts beside them.
+fn inverse(d: vec3<f32>) -> vec3<f32> {
+    return select(1.0 / d, vec3<f32>(1.0e30), abs(d) < vec3<f32>(1.0e-30));
+}
+
+// Where the ray enters the node's box, 0 when it starts inside; -1 when it misses it before t_far. `inv` is
+// `inverse` of its direction. Every ray does this some hundred times: no branches, all three slabs at once.
+fn box_entry(node: Node, origin: vec3<f32>, inv: vec3<f32>, t_far: f32) -> f32 {
+    let a = (node.min - origin) * inv;
+    let b = (node.max - origin) * inv;
+    let lo = min(a, b);
+    let hi = max(a, b) * 1.0000004;
+    let near = max(max(lo.x, lo.y), max(lo.z, 0.0));
+    let far = min(min(hi.x, hi.y), min(hi.z, t_far));
+    return select(-1.0, near, near <= far);
 }
 
 fn tri_hit(tri: Tri, origin: vec3<f32>, dir: vec3<f32>) -> vec4<f32> {
@@ -68,9 +65,19 @@ fn scene_is_empty() -> bool {
     return false;
 }
 
+// The nodes still to be walked, each with the place where the ray enters it (as bits). One for all calls of
+// `trace`, none of which is within another: an array of the function's own is cleared for every ray, and in the
+// whole kernel cost a large scene a fifth of its time.
+var<private> pt_stack: array<vec2<u32>, STACK_SIZE>;
+
+// Whether the ray only asks if anything stands in its way: the first opaque triangle found answers that,
+// however near others are.
+var<private> pt_shadow: bool;
+
 // The nearest triangle hit by o + t·d (unit d) with PT_EPS < t < t_max; t = -1 for a miss.
 // Ties by the lower triangle index. Barycentrics u, v of the hit. In a copy the ray is taken to the
 // geometry's space, its direction as long as the map makes it, so a distance is the same in both.
+// With `pt_shadow` an opaque triangle is the answer as soon as it is found, the nearest or not.
 fn trace(o: vec3<f32>, d: vec3<f32>, t_max: f32) -> Hit {
     var h: Hit;
     h.t = -1.0;
@@ -84,7 +91,7 @@ fn trace(o: vec3<f32>, d: vec3<f32>, t_max: f32) -> Hit {
     if (all(d == vec3<f32>(0.0))) {
         return h;
     }
-    let inv_scene = vec3<f32>(1.0 / d.x, 1.0 / d.y, 1.0 / d.z);
+    let inv_scene = inverse(d);
     // The ray in the space of the subtree being walked, that subtree's copy and the height of the
     // stack below which the scene's own tree goes on.
     var ro = o;
@@ -98,14 +105,11 @@ fn trace(o: vec3<f32>, d: vec3<f32>, t_max: f32) -> Hit {
     var best_v = 0.0;
     var best_copy = 0u;
     var have_best = false;
-    var stack: array<u32, STACK_SIZE>;
-    var stack_t: array<f32, STACK_SIZE>;
-    let root = box_entry(nodes[0], ro, rd, inv, t_max);
+    let root = box_entry(nodes[0], ro, inv, t_max);
     if (root < 0.0) {
         return h;
     }
-    stack[0] = 0u;
-    stack_t[0] = root;
+    pt_stack[0] = vec2<u32>(0u, bitcast<u32>(root));
     var top = 1u;
     while (top > 0u) {
         if (HAS_COPIES && copy != 0u && top == floor_of_copy) {
@@ -115,9 +119,8 @@ fn trace(o: vec3<f32>, d: vec3<f32>, t_max: f32) -> Hit {
             inv = inv_scene;
         }
         top = top - 1u;
-        let index = stack[top];
-        let entry = stack_t[top];
-        if (entry > best_t) {
+        let index = pt_stack[top].x;
+        if (bitcast<f32>(pt_stack[top].y) > best_t) {
             continue;
         }
         let node = nodes[index];
@@ -127,11 +130,10 @@ fn trace(o: vec3<f32>, d: vec3<f32>, t_max: f32) -> Hit {
             let c = copy_of(copy);
             ro = mapped(c.back_x, c.back_y, c.back_z, vec4<f32>(o, 1.0));
             rd = mapped(c.back_x, c.back_y, c.back_z, vec4<f32>(d, 0.0));
-            inv = vec3<f32>(1.0 / rd.x, 1.0 / rd.y, 1.0 / rd.z);
-            let inside = box_entry(nodes[c.root], ro, rd, inv, best_t);
+            inv = inverse(rd);
+            let inside = box_entry(nodes[c.root], ro, inv, best_t);
             if (inside >= 0.0) {
-                stack[top] = c.root;
-                stack_t[top] = inside;
+                pt_stack[top] = vec2<u32>(c.root, bitcast<u32>(inside));
                 top = top + 1u;
             }
             continue;
@@ -150,37 +152,35 @@ fn trace(o: vec3<f32>, d: vec3<f32>, t_max: f32) -> Hit {
                     best_v = hit.z;
                     best_copy = copy;
                     have_best = true;
+                    if (pt_shadow && (tris[i].flags & (MAT_GLASS | MAT_NO_SHADOW | MAT_LAMP)) == 0u) {
+                        top = 0u;
+                        break;
+                    }
                 }
             }
             continue;
         }
         let left_index = index + 1u;
-        let left_entry = box_entry(nodes[left_index], ro, rd, inv, best_t);
+        let left_entry = box_entry(nodes[left_index], ro, inv, best_t);
         let right_index = node.left_or_first;
-        let right_entry = box_entry(nodes[right_index], ro, rd, inv, best_t);
+        let right_entry = box_entry(nodes[right_index], ro, inv, best_t);
         if (left_entry >= 0.0 && right_entry >= 0.0) {
             if (left_entry <= right_entry) {
-                stack[top] = right_index;
-                stack_t[top] = right_entry;
+                pt_stack[top] = vec2<u32>(right_index, bitcast<u32>(right_entry));
                 top = top + 1u;
-                stack[top] = left_index;
-                stack_t[top] = left_entry;
+                pt_stack[top] = vec2<u32>(left_index, bitcast<u32>(left_entry));
                 top = top + 1u;
             } else {
-                stack[top] = left_index;
-                stack_t[top] = left_entry;
+                pt_stack[top] = vec2<u32>(left_index, bitcast<u32>(left_entry));
                 top = top + 1u;
-                stack[top] = right_index;
-                stack_t[top] = right_entry;
+                pt_stack[top] = vec2<u32>(right_index, bitcast<u32>(right_entry));
                 top = top + 1u;
             }
         } else if (left_entry >= 0.0) {
-            stack[top] = left_index;
-            stack_t[top] = left_entry;
+            pt_stack[top] = vec2<u32>(left_index, bitcast<u32>(left_entry));
             top = top + 1u;
         } else if (right_entry >= 0.0) {
-            stack[top] = right_index;
-            stack_t[top] = right_entry;
+            pt_stack[top] = vec2<u32>(right_index, bitcast<u32>(right_entry));
             top = top + 1u;
         }
     }
@@ -215,7 +215,9 @@ fn visibility(o: vec3<f32>, d: vec3<f32>, t_max: f32) -> vec3<f32> {
         if (hits == VISIBILITY_HITS) {
             return vec3<f32>(0.0);
         }
+        pt_shadow = true;
         let hit = trace(origin, d, t_max - total);
+        pt_shadow = false;
         if (hit.t < 0.0) {
             break;
         }

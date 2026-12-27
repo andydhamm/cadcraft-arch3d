@@ -149,7 +149,7 @@ mod traverse_tests {
             return;
         };
         let mut rng = Rng(7);
-        let gpu_scene = build_gpu_scene(&random_prisms(&mut rng, 24), false, None);
+        let gpu_scene = build_gpu_scene(&random_prisms(&mut rng, 100), false, None);
         let buffers = upload_scene(&gpu, &gpu_scene);
         let probes = random_rays(&mut rng, 512, |rng| rng.between(2.0, 14.0));
         let frame = GpuFrame { probe_count: probes.len() as u32, ..Default::default() };
