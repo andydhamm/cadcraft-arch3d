@@ -2475,6 +2475,8 @@ impl egui_wgpu::CallbackTrait for Pane3dCallback {
                     let compute = res.compute.get_or_insert_with(request_pane_compute).as_ref();
                     let (opts, path_lighting) = &self.path;
                     let spp = opts.spp;
+                    let fallback_style = (self.style.render_style(), cadcraft_render3d::Inks::default());
+                    let opts = cadcraft_render3d::pathtrace::PathOptions { fallback_style, ..opts.clone() };
                     let render = cadcraft_render3d::FinalRender::start_path(
                         compute,
                         off,
@@ -2484,7 +2486,7 @@ impl egui_wgpu::CallbackTrait for Pane3dCallback {
                         path_lighting,
                         false,
                         (w, h),
-                        opts,
+                        &opts,
                         None,
                     );
                     if render.fallback().is_some() {

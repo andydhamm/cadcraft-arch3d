@@ -359,20 +359,10 @@ fn plain(format: wgpu::TextureFormat) -> Option<wgpu::ColorTargetState> {
 }
 
 /// A pipeline that draws the scene's meshes into the paint and the geometry; glass tints the paint of what
-/// is behind it and leaves the geometry.
+/// is behind it, in a pass that has no other target.
 fn geometry_pipeline(device: &wgpu::Device, layout: &wgpu::PipelineLayout, module: &wgpu::ShaderModule, glass: bool) -> wgpu::RenderPipeline {
-    let targets = [
-        Some(wgpu::ColorTargetState {
-            format: COLOR_FORMAT,
-            blend: glass.then_some(wgpu::BlendState::ALPHA_BLENDING),
-            write_mask: wgpu::ColorWrites::ALL,
-        }),
-        Some(wgpu::ColorTargetState {
-            format: PLACE_FORMAT,
-            blend: None,
-            write_mask: if glass { wgpu::ColorWrites::empty() } else { wgpu::ColorWrites::ALL },
-        }),
-    ];
+    let tinted = wgpu::ColorTargetState { format: COLOR_FORMAT, blend: Some(wgpu::BlendState::ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL };
+    let (entry, targets) = if glass { ("fs_glass", vec![Some(tinted)]) } else { ("fs_geometry", vec![plain(COLOR_FORMAT), plain(PLACE_FORMAT)]) };
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("render3d drawing geometry"),
         layout: Some(layout),
@@ -382,7 +372,7 @@ fn geometry_pipeline(device: &wgpu::Device, layout: &wgpu::PipelineLayout, modul
             compilation_options: Default::default(),
             buffers: &[Some(vertex_layout()), Some(place_layout())],
         },
-        fragment: Some(wgpu::FragmentState { module, entry_point: Some("fs_geometry"), compilation_options: Default::default(), targets: &targets }),
+        fragment: Some(wgpu::FragmentState { module, entry_point: Some(entry), compilation_options: Default::default(), targets: &targets }),
         primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleList, cull_mode: None, ..Default::default() },
         depth_stencil: Some(wgpu::DepthStencilState {
             format: DEPTH_FORMAT,
@@ -601,11 +591,12 @@ fn reach(scene: &Scene3d, eye: [f64; 3]) -> (f32, f32) {
     (near as f32 * 1.3, near as f32 * 8.0)
 }
 
-/// The flat sky and ground of the vector style, sRGB 0..=1; the sky's last number is the row where the
-/// ground begins.
-fn flat_background(scene: &Scene3d, opts: &RenderOptions, camera: &Camera, behind: bool, size: (u32, u32), night: bool) -> [[f32; 4]; 2] {
+/// The flat sky and ground of the vector style, sRGB 0..=1; the sky's last number is the slope of a view
+/// that meets the horizon. `camera` is the one the scene is drawn with, before a lens bends the picture.
+fn flat_background(scene: &Scene3d, opts: &RenderOptions, camera: &Camera, behind: bool, night: bool) -> [[f32; 4]; 2] {
     use cadcraft_doc::arch::Backdrop;
-    let below = size.1 as f32 + 1.0;
+    // Every view goes above it.
+    let below = -1.0e9;
     let srgb = |c: [u8; 3], w: f32| [f32::from(c[0]) / 255.0, f32::from(c[1]) / 255.0, f32::from(c[2]) / 255.0, w];
     let (day, dark) = ([0xc9, 0xe0, 0xee], [0x2b, 0x36, 0x55]);
     let sky = if night { dark } else { day };
@@ -614,8 +605,9 @@ fn flat_background(scene: &Scene3d, opts: &RenderOptions, camera: &Camera, behin
     }
     if opts.sky_and_ground {
         let pitch = crate::camera::forward(camera).z.clamp(-1.0, 1.0).asin().to_degrees();
-        let row = crate::backdrop::sky_horizon(pitch, camera.fov_deg()) as f32 * size.1 as f32;
-        return [srgb(sky, row), srgb([0xdc, 0xd9, 0xd1], 0.0)];
+        let row = crate::backdrop::sky_horizon(pitch, camera.fov_deg());
+        let slope = (1.0 - 2.0 * row) * (camera.fov_deg().to_radians() * 0.5).tan();
+        return [srgb(sky, slope as f32), srgb([0xdc, 0xd9, 0xd1], 0.0)];
     }
     match &scene.backdrop {
         Some(Backdrop::Colour { colour }) => [srgb(*colour, below); 2],
@@ -627,26 +619,33 @@ impl Offscreen {
     /// Record the paint and the geometry of view `i` of a prepared frame.
     fn draw_geometry(&self, encoder: &mut wgpu::CommandEncoder, drawing: &Drawing, views: &Views, lit: Option<&LitFrame>, ready: &Ready, i: usize) {
         let (Some(paint), Some(place), Some(depth)) = (views.paint.get(i), views.place.get(i), views.shaded.first()) else { return };
-        let clear = |view| {
-            Some(wgpu::RenderPassColorAttachment {
-                view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store },
-            })
-        };
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("render3d drawing geometry"),
-            color_attachments: &[clear(paint), clear(place)],
-            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: &depth.depth_view,
-                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
-                stencil_ops: None,
-            }),
-            ..Default::default()
-        });
         let group = &lit.unwrap_or(&drawing.unlit).bind_group;
-        self.draw_with(&mut pass, ready, i, [&drawing.opaque, &drawing.glass], Some(group));
+        let (clear, keep) = (wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), wgpu::LoadOp::Load);
+        let mut draw =
+            |to: &[(&wgpu::TextureView, wgpu::LoadOp<wgpu::Color>)], far: wgpu::LoadOp<f32>, pipeline: &wgpu::RenderPipeline, draws: &[usize]| {
+                let attachments: Vec<_> = to
+                    .iter()
+                    .map(|(view, load)| {
+                        let ops = wgpu::Operations { load: *load, store: wgpu::StoreOp::Store };
+                        Some(wgpu::RenderPassColorAttachment { view, depth_slice: None, resolve_target: None, ops })
+                    })
+                    .collect();
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("render3d drawing geometry"),
+                    color_attachments: &attachments,
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: &depth.depth_view,
+                        depth_ops: Some(wgpu::Operations { load: far, store: wgpu::StoreOp::Store }),
+                        stencil_ops: None,
+                    }),
+                    ..Default::default()
+                });
+                self.draw_with(&mut pass, i, &[(pipeline, draws)], Some(group));
+            };
+        draw(&[(paint, clear), (place, clear)], wgpu::LoadOp::Clear(1.0), &drawing.opaque, &ready.order.opaque);
+        if !ready.order.blended.is_empty() {
+            draw(&[(paint, keep)], wgpu::LoadOp::Load, &drawing.glass, &ready.order.blended);
+        }
     }
 
     /// Draw `scene` in a drawing style into the colour target. Without the pipelines of the drawings
@@ -710,12 +709,12 @@ impl Offscreen {
         let sun = lighting.map_or(Some(*light), |l| l.sun);
         let toward = sun.unwrap_or(Light::DEFAULT).normalized().dir;
         let eye = camera.eye();
-        let [sky, ground] = flat_background(scene, opts, camera, ready.with_backdrop, size, sun.is_none());
+        let [sky, ground] = flat_background(scene, opts, &source_camera, ready.with_backdrop, sun.is_none());
         let job = Job {
             style: opts.style,
             size,
             tans: (tan_h, tan_v, tan_vs),
-            lens: lens.unwrap_or_default(),
+            lens: lens.filter(|_| bent.is_some()).unwrap_or_default(),
             reach: reach(scene, [eye.x, eye.y, eye.z]),
             behind: ready.with_backdrop,
             sun: [toward[0], toward[1], toward[2], if sun.is_some() { 1.0 } else { 0.0 }],

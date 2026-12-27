@@ -223,8 +223,8 @@ cargo run -q -p cadcraft-cli -- run --metric \
 
 - `--camera` takes `orbit,azimuth=A,elevation=E,distance=D[,target=x,y,z][,fov=F]` or
   `full,eye=x,y,z,target=x,y,z[,fov=F]`;
-- `--style` is `shaded` (the default) or one of the other styles under "Styles of the 3D view"; `--inks #182a4a,#f7efdf`
-  gives the two colours of `duotone`;
+- `--style` is `shaded` (the default) or one of the other styles under "Styles of the 3D view"; `--inks '#182a4a,#f7efdf'`
+  gives the two colours of `duotone` (in quotes: a shell takes what follows a bare `#` for a comment);
 - `--sun lat=DEG,date=YYYY-MM-DD,time=solar-noon|HH:MM` lights the model from that sun and casts shadows;
 - `--ground` draws a ground plane under the model that takes the shadows;
 - `--adapter fallback` uses the software renderer, so it works on a machine without a GPU (`auto`, the default,
@@ -607,7 +607,9 @@ end of the row lists every style, and the wheel moves the row sideways.
 
 The last four are pictures to show a client. The same view gives the same picture every time, to the last stroke, and
 they work in the live view, in a still and in a raster Finalize. The path tracer always shows materials and light: it
-takes no style, these no more than the others.
+takes no style, these no more than the others. A `render` that names one of the four is that drawing even when the
+camera was saved for path-traced pictures. Ask for the path tracer in the same render (`final`, `technique` or `rung`)
+and you get its picture, with a warning that the style is not used.
 
 `duotone` prints in deep blue on warm paper unless you name the dark ink and the paper yourself:
 
