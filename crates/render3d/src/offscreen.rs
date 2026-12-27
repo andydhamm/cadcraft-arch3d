@@ -217,13 +217,14 @@ pub(crate) struct Shots<'a> {
     pub moves: &'a [[f32; 2]],
     /// Tell the draws' looks apart in the uniforms, for a wash or not.
     pub washed: bool,
-    /// Which of the scene's meshes that have a draw are leaves.
-    pub leaves: &'a [bool],
+    /// What to add to the look of each of the scene's meshes that have a draw: 0, or what marks leaves. The
+    /// mark of a lawn stands in the place of the look ([`crate::drawing`]).
+    pub marks: &'a [u32],
 }
 
 impl<'a> Shots<'a> {
-    pub fn new(moves: &'a [[f32; 2]], washed: bool, leaves: &'a [bool]) -> Self {
-        Shots { moves, washed, leaves }
+    pub fn new(moves: &'a [[f32; 2]], washed: bool, marks: &'a [u32]) -> Self {
+        Shots { moves, washed, marks }
     }
 }
 
@@ -828,8 +829,9 @@ impl Offscreen {
                 let albedo = if clay { crate::pipeline::CLAY_ALBEDO } else { d.albedo };
                 let mut u = GpuUniform::new(*vp, l.dir, l.ambient, albedo);
                 if let (Some((looks, wash)), Some(shots)) = (&looks, shots) {
-                    let leaf = if shots.leaves.get(i).is_some_and(|l| *l) { 256 } else { 0 };
-                    u.pad = looks.get(i).map_or(0.0, |look| (look + leaf + wash) as f32);
+                    let mark = shots.marks.get(i).copied().unwrap_or(0);
+                    let own = if mark >= crate::drawing::LAWN { Some(&0) } else { looks.get(i) };
+                    u.pad = own.map_or(0.0, |look| (look + mark + wash) as f32);
                 }
                 let at = (k * meshes.draws.len() + i) * self.stride as usize;
                 bytes[at..at + UNIFORM_SIZE as usize].copy_from_slice(bytemuck::bytes_of(&u));
@@ -1006,6 +1008,26 @@ impl Offscreen {
                 meshes.draw(pass, d);
             }
         }
+    }
+
+    /// Draw the sod of the lawns ([`crate::lawn::SceneLawns::sod`]) in view `view` with `pipeline`, and `group` as
+    /// its group 2. The view, the clip box and the rest of the frame are those of draw `like`.
+    pub(crate) fn draw_sod(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        view: usize,
+        pipeline: &wgpu::RenderPipeline,
+        group: &wgpu::BindGroup,
+        (sod, corners, like): (&wgpu::Buffer, u32, usize),
+    ) {
+        let (Some(slots), Some((_, meshes))) = (&self.slots, &self.meshes) else { return };
+        pass.set_pipeline(pipeline);
+        pass.set_vertex_buffer(0, sod.slice(..));
+        pass.set_bind_group(0, &slots.bind_group, &[((view * meshes.draws.len() + like) as u64 * self.stride) as u32]);
+        pass.set_bind_group(1, &slots.pbr_bind_group, &[(like as u64 * self.stride) as u32]);
+        pass.set_bind_group(2, group, &[]);
+        pass.set_bind_group(3, &self.gpu.tex_bind_group, &[]);
+        pass.draw(0..corners, 0..1);
     }
 
     /// Draw `scene` and submit it (see [`Offscreen::encode`]).

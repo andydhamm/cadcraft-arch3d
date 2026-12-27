@@ -127,8 +127,8 @@ static SHADERS: &[PipelineShader] = &[
     PipelineShader {
         label: "drawing-geometry",
         source: drawing_geometry_source,
-        vertex: &["vs"],
-        fragment: &["fs_geometry", "fs_glass"],
+        vertex: &["vs", "vs_sod"],
+        fragment: &["fs_geometry", "fs_glass", "fs_sod"],
         compute: &[],
     },
     PipelineShader {
@@ -141,6 +141,8 @@ static SHADERS: &[PipelineShader] = &[
             "fs_trace",
             "fs_busy",
             "fs_meter",
+            "fs_mow",
+            "fs_turf",
             "fs_wash",
             "fs_spread",
             "fs_line",
