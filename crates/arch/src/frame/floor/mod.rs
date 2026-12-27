@@ -133,6 +133,8 @@ pub(super) struct FloorIn {
     /// The holes in it: stairs and open parts.
     wells: Vec<Vec<Vec2>>,
     below: Vec<Below>,
+    /// The way the joists of its outlines run, by the place of the outline, where it is worked out already.
+    ways: Vec<(usize, Vec2)>,
 }
 
 /// What a floor is framed with.
@@ -213,6 +215,7 @@ struct Laying<'a> {
     /// Every board with its heights and its size.
     boards: Vec<(MemberRole, Board, LumberSize)>,
     made: FloorMade,
+    ways: Vec<(usize, Vec2)>,
     /// Only to find out which walls carry the joists: no board is laid.
     dry: bool,
 }
@@ -248,7 +251,7 @@ fn direction_of(degrees: f64) -> Vec2 {
 impl<'a> Laying<'a> {
     fn new(i: &'a FloorIn, timber: &'a Timber, dry: bool) -> Laying<'a> {
         let sill = LumberSize { plies: 1, ..timber.standard.layout().exterior_stud };
-        Laying { i, timber, sill, boards: Vec::new(), made: FloorMade::default(), dry }
+        Laying { i, timber, sill, boards: Vec::new(), made: FloorMade::default(), ways: i.ways.clone(), dry }
     }
 
     fn run(&mut self) {
@@ -256,7 +259,7 @@ impl<'a> Laying<'a> {
         if i.without == Without::Landing {
             return self.note(None, None, format!("The floor of {} hangs between its walls and is not framed.", i.name));
         }
-        i.outlines.iter().for_each(|o| self.outline(o));
+        (0..i.outlines.len()).for_each(|k| self.outline(k));
     }
 }
 
@@ -269,7 +272,7 @@ pub(super) fn settled(i: &FloorIn, timber: &Timber) -> FloorIn {
     let mut l = Laying::new(i, timber, true);
     l.run();
     let bears = l.made.bears;
-    let mut out = i.clone();
+    let mut out = FloorIn { ways: l.ways, ..i.clone() };
     out.below.retain_mut(|b| {
         let chosen = b.bears.is_none() && b.wall.is_some_and(|w| bears.contains(&w));
         if chosen {
@@ -307,8 +310,9 @@ impl Laying<'_> {
         Some(size)
     }
 
-    fn outline(&mut self, o: &Outline) {
+    fn outline(&mut self, k: usize) {
         let i = self.i;
+        let o = &i.outlines[k];
         let ring: Vec<Vec2> = o.sides.iter().map(|s| s.a).collect();
         let by: Vec<f64> = o.sides.iter().map(|s| s.inset).collect();
         let Some(points) = inset(&ring, &by) else {
@@ -330,7 +334,10 @@ impl Laying<'_> {
         let top = i.top - deck;
         let level = Part { rings: vec![ring.clone()], size, spacing: self.timber.layout.joist_spacing, top, ..Default::default() };
         let j = level.z().0;
-        let way = self.way(&level, &edges);
+        let way = self.ways.iter().find(|w| w.0 == k).map(|w| w.1).unwrap_or_else(|| self.way(&level, &edges));
+        if self.dry {
+            self.ways.push((k, way));
+        }
         let parts = self.parts(level, (&ring, way), room);
         self.made.under.push(Under {
             ring: ring.clone(),

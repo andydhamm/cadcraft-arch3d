@@ -26,11 +26,15 @@ fn is_true(model: &ArchModel, print: &Footprint) -> bool {
     })
 }
 
-/// The outside walls of `level` that go round something: without those that stand free at one end, and without the
-/// ones that do when these are gone.
-fn round_something(model: &ArchModel, level: u32) -> Vec<&Wall> {
+/// The outside walls of `level`.
+fn outside_walls(model: &ArchModel, level: u32) -> Vec<&Wall> {
     let on = |w: &&Wall| w.exterior && !w.divider && w.start.is_finite() && w.end.is_finite() && crate::room::wall_on_level(model, w, level);
-    let walls: Vec<&Wall> = model.walls.iter().filter(on).collect();
+    model.walls.iter().filter(on).collect()
+}
+
+/// Those of `walls` that go round something: without those that stand free at one end, and without the
+/// ones that do when these are gone.
+fn round_something(walls: Vec<&Wall>) -> Vec<&Wall> {
     let boxes: Vec<Bounds> = walls.iter().map(|w| bounds(w.start, w.end, w.thickness / 2.0 + TOUCHES)).collect();
     // The walls at both ends of each.
     let at = |i: usize, p: Vec2| {
@@ -61,11 +65,16 @@ fn hold_all(prints: &[Footprint], walls: &[&Wall]) -> bool {
 
 /// The outlines of the buildings of `level`, the largest first; `prints` are its footprints as the roof has them.
 pub(in crate::frame) fn outlines(model: &ArchModel, level: u32, prints: &[Footprint]) -> Vec<Footprint> {
-    let walls = round_something(model, level);
+    let all = outside_walls(model, level);
+    let true_ones = !prints.is_empty() && prints.iter().all(|p| is_true(model, p));
+    if true_ones && hold_all(prints, &all) {
+        return prints.to_vec();
+    }
+    let walls = round_something(all);
     if walls.len() < 3 && !walls.iter().any(|w| w.is_curved()) {
         return Vec::new();
     }
-    if !prints.is_empty() && prints.iter().all(|p| is_true(model, p)) && hold_all(prints, &walls) {
+    if true_ones && hold_all(prints, &walls) {
         return prints.to_vec();
     }
     let alone =
