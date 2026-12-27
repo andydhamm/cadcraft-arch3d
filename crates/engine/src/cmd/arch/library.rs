@@ -70,9 +70,14 @@ fn text<'a>(cmd: &str, m: Option<&'a Map<String, Value>>, key: &str) -> Result<&
     }
 }
 
-/// A record as the replies spell it: its serde form, with a material's colours `#rrggbb`.
+/// A record as the replies spell it: its serde form, with `license` for `licence` and a material's colours `#rrggbb`.
 fn record_json(r: &ItemRecord) -> Value {
     let mut v = serde_json::to_value(r).unwrap_or_default();
+    if let Some(o) = v.as_object_mut()
+        && let Some(license) = o.remove("licence")
+    {
+        o.insert("license".to_string(), license);
+    }
     if let Some(spec) = &r.material {
         v["material"] = super::materials_inspect::spec_json(spec);
     }
@@ -211,7 +216,7 @@ fn run_library(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(listing(&s.library, &q))
 }
 
-/// `library.item {id}`.
+/// `library.item {item}`.
 fn run_item(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "library.item";
     let m = object(CMD, p)?;
@@ -299,7 +304,7 @@ fn run_install(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({
         "catalog": done.catalog,
         "items": done.items,
-        "licences": done.licences,
+        "licenses": done.licences,
         "version": done.version,
         "skipped": done.skipped.iter().map(|k| k.json()).collect::<Vec<_>>(),
     }))
@@ -388,11 +393,11 @@ mod tests {
         let materials: Vec<&Value> = r["items"].as_array().into_iter().flatten().filter(|i| i["kind"] == json!("material")).collect();
         assert!(!materials.is_empty());
         for i in materials {
-            assert!(i["material"]["colour"].as_str().is_some_and(|c| c.len() == 7 && c.starts_with('#')), "{i}");
+            assert!(i["material"]["color"].as_str().is_some_and(|c| c.len() == 7 && c.starts_with('#')), "{i}");
         }
         let m = run(&mut s, "library.item", json!({"item": "material:tile-checker"}))["item"]["material"].clone();
-        assert_eq!(m["colour"], json!("#ffffff"), "{m}");
-        assert_eq!(m["pattern"]["colours"], json!(["#ffffff", "#dcdcdc"]), "{m}");
+        assert_eq!(m["color"], json!("#ffffff"), "{m}");
+        assert_eq!(m["pattern"]["colors"], json!(["#ffffff", "#dcdcdc"]), "{m}");
         assert_eq!(m["pattern"]["grout"]["width"], json!(0.0), "{m}");
     }
 
@@ -406,7 +411,7 @@ mod tests {
         let r = run(&mut s, "library.item", json!({"item": id}));
         let m = r["item"]["material"].clone();
         assert!(m["pattern"].is_null(), "{m}");
-        assert!(m["colour"].as_str().is_some_and(|c| c.len() == 7 && c.starts_with('#')), "{m}");
+        assert!(m["color"].as_str().is_some_and(|c| c.len() == 7 && c.starts_with('#')), "{m}");
     }
 
     #[test]
@@ -783,7 +788,7 @@ mod tests {
         let r = run(&mut s, "library.install", json!({"path": from}));
         assert_eq!(r["catalog"], json!("installed:Nice-Tables-"));
         assert_eq!(r["items"], json!(2));
-        assert_eq!(r["licences"], json!({"CC0-1.0": 2}));
+        assert_eq!(r["licenses"], json!({"CC0-1.0": 2}));
         assert_eq!(r["version"], json!(1));
         assert_eq!(r["skipped"], json!([]));
         let installed = user.join("installed").join("Nice-Tables-");
@@ -808,7 +813,7 @@ mod tests {
         let r = run(&mut s, "library.install", json!({"path": from}));
         assert_eq!(r["catalog"], json!("installed:Nice-Tables-"));
         assert_eq!(r["items"], json!(2));
-        assert_eq!(r["licences"], json!({"CC0-1.0": 2}));
+        assert_eq!(r["licenses"], json!({"CC0-1.0": 2}));
         assert_eq!(r["skipped"], json!([]));
         assert!(s.library.item("nt:table-b").is_none() && s.library.item("nt:table-c").is_some());
         assert!(!installed.join("table-b.glb").exists(), "the old install is replaced");
@@ -852,16 +857,16 @@ mod tests {
 
         let r = run(&mut s, "library.install", json!({"path": src.to_string_lossy()}));
         assert_eq!(r["items"], json!(2), "{r}");
-        assert_eq!(r["licences"], json!({"CC-BY-4.0": 1, "LAL-1.3": 1}));
+        assert_eq!(r["licenses"], json!({"CC-BY-4.0": 1, "LAL-1.3": 1}));
 
         let r = run(&mut s, "library", json!({}));
         let item = |id: &str| r["items"].as_array().and_then(|a| a.iter().find(|i| i["id"] == json!(id))).cloned().unwrap_or_default();
         let a = item("pk:a");
-        assert_eq!((&a["licence"], &a["source"], &a["redistributable"]), (&json!("CC-BY-4.0"), &json!("https://example.org/pack"), &json!(true)));
-        assert_eq!(item("pk:b")["licence"], json!("LAL-1.3"));
+        assert_eq!((&a["license"], &a["source"], &a["redistributable"]), (&json!("CC-BY-4.0"), &json!("https://example.org/pack"), &json!(true)));
+        assert_eq!(item("pk:b")["license"], json!("LAL-1.3"));
         let pack = r["catalogs"].as_array().and_then(|a| a.iter().find(|c| c["name"] == json!("installed:Pack"))).cloned().unwrap_or_default();
         assert_eq!(pack["items"], json!(2), "{pack}");
-        assert_eq!(pack["licences"], json!({"CC-BY-4.0": 1, "LAL-1.3": 1}));
+        assert_eq!(pack["licenses"], json!({"CC-BY-4.0": 1, "LAL-1.3": 1}));
     }
 
     /// A catalog folder at `dir/<name>`: `catalog.json` as given, plus `files`.
@@ -904,7 +909,7 @@ mod tests {
         );
         let r = run(&mut s, "library.install", json!({"path": src.to_string_lossy()}));
         assert_eq!(r["items"], json!(2), "{r}");
-        assert_eq!(r["licences"], json!({"CC-BY-4.0": 1, "CC0-1.0": 1}), "{r}");
+        assert_eq!(r["licenses"], json!({"CC-BY-4.0": 1, "CC0-1.0": 1}), "{r}");
         // Read back by a new session.
         let t = session(&user);
         let a = t.library.item("pk:x").cloned().unwrap_or_default();
@@ -956,7 +961,7 @@ mod tests {
         );
         let r = run(&mut s, "library.install", json!({"path": src.to_string_lossy()}));
         assert_eq!(r["items"], json!(1), "{r}");
-        assert_eq!(r["licences"], json!({"CC-BY-4.0": 1}), "{r}");
+        assert_eq!(r["licenses"], json!({"CC-BY-4.0": 1}), "{r}");
         let reasons: Vec<String> =
             r["skipped"].as_array().map(|a| a.iter().filter_map(|s| s["reason"].as_str().map(String::from)).collect()).unwrap_or_default();
         assert_eq!(reasons.len(), 2, "{r}");
@@ -987,7 +992,7 @@ mod tests {
         );
         let r = run(&mut s, "library.install", json!({"path": src.to_string_lossy()}));
         assert_eq!(r["items"], json!(1), "{r}");
-        assert_eq!(r["licences"], json!({"CC0-1.0": 1}), "{r}");
+        assert_eq!(r["licenses"], json!({"CC0-1.0": 1}), "{r}");
         assert_eq!(
             r["skipped"],
             json!([
@@ -1018,20 +1023,20 @@ mod tests {
         let r = run(&mut s, "library.install", json!({"path": src.to_string_lossy()}));
         assert_eq!(r["catalog"], json!("installed:My-Catalog--"), "{r}");
         assert_eq!(r["items"], json!(1), "{r}");
-        assert_eq!(r["licences"], json!({"CC-BY-4.0": 1}), "{r}");
+        assert_eq!(r["licenses"], json!({"CC-BY-4.0": 1}), "{r}");
         assert_eq!(r["skipped"], json!([]), "{r}");
         assert!(user.join("installed").join("My-Catalog--").join("catalog.json").is_file());
         let mut t = session(&user);
         let listed = run(&mut t, "library", json!({}));
         let item = listed["items"].as_array().and_then(|a| a.iter().find(|i| i["id"] == json!("mc:one"))).cloned().unwrap_or_default();
         assert_eq!(
-            (item["licence"].clone(), item["source"].clone(), item["redistributable"].clone()),
+            (item["license"].clone(), item["source"].clone(), item["redistributable"].clone()),
             (json!("CC-BY-4.0"), json!("https://example.org/mc"), json!(true)),
             "{item}"
         );
         let pack =
             listed["catalogs"].as_array().and_then(|a| a.iter().find(|c| c["name"] == json!("installed:My-Catalog--"))).cloned().unwrap_or_default();
-        assert_eq!((pack["items"].clone(), pack["licences"].clone()), (json!(1), json!({"CC-BY-4.0": 1})), "{pack}");
+        assert_eq!((pack["items"].clone(), pack["licenses"].clone()), (json!(1), json!({"CC-BY-4.0": 1})), "{pack}");
     }
 
     /// A package of hostile entries takes nothing: an entry that is not an object, one with a size
@@ -1055,7 +1060,7 @@ mod tests {
         );
         let r = run(&mut s, "library.install", json!({"path": src.to_string_lossy()}));
         assert_eq!(r["items"], json!(0), "{r}");
-        assert_eq!(r["licences"], json!({}), "{r}");
+        assert_eq!(r["licenses"], json!({}), "{r}");
         assert_eq!(r["skipped"].as_array().map(Vec::len), Some(6), "{r}");
         let t = session(&user);
         assert!(t.library.items().iter().all(|i| !i.catalog.starts_with("installed:Hostile")), "a refused entry loaded");

@@ -23,8 +23,7 @@ fn view_row(v: &PlanView) -> Value {
         "annotation": {"layer": v.annotation.layer, "textStyle": v.annotation.text_style, "dimStyle": v.annotation.dim_style},
         "reference": v.reference.map(|r| json!({"level": r.level, "color": hex(r.color), "transparency": r.transparency})),
         "zoom": v.zoom.map(|z| json!({"center": z.center, "width": z.width, "height": z.height})),
-        "rules": rules,
-        "snapshot": v.layers.layers.len(),
+        "layers": {"rules": rules, "snapshot": v.layers.layers.len()},
     })
 }
 
@@ -168,10 +167,10 @@ mod tests {
         assert!(fp["level"].is_null() && fp["reference"].is_null() && fp["zoom"].is_null());
         assert_eq!(fp["labels"], json!({"name": true, "area": true, "dimensions": true, "ceiling": false, "numbers": true}));
         assert_eq!(fp["annotation"]["layer"], "A-ANNO-NOTE");
-        assert_eq!(fp["rules"][0], json!({"pattern": "*", "on": true, "transparency": 0}));
-        assert_eq!(fp["rules"][1], json!({"pattern": "E-*", "on": false, "transparency": null}));
-        assert_eq!(fp["snapshot"], 0);
-        assert_eq!(rows[2]["rules"][0], json!({"pattern": "*", "on": null, "transparency": 70}));
+        assert_eq!(fp["layers"]["rules"][0], json!({"pattern": "*", "on": true, "transparency": 0}));
+        assert_eq!(fp["layers"]["rules"][1], json!({"pattern": "E-*", "on": false, "transparency": null}));
+        assert_eq!(fp["layers"]["snapshot"], 0);
+        assert_eq!(rows[2]["layers"]["rules"][0], json!({"pattern": "*", "on": null, "transparency": 70}));
         assert_eq!(rows[3]["kind"], "reflectedCeiling");
         assert_eq!(rows[4]["kind"], "roof");
         assert_eq!(r["openPlanViews"], json!(["Roof Plan"]));

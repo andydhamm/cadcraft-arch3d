@@ -9,7 +9,7 @@ python3 - "$(echo "$out"|head -n 1)" <<'PY' || exit 1
 import json,sys
 d=json.loads(sys.argv[1]); o=d.get("openings",[])
 assert len(o)==1 and abs(o[0]["offset"]-6.5)<1e-6, f"2D offset not moved: {o}"
-assert o[0]["host"]=="w0" and abs(o[0]["width"]-0.9)<1e-9, o
+assert o[0]["wall"]=="w0" and abs(o[0]["width"]-0.9)<1e-9, o
 print("ok: 2D offset moved")
 PY
 python3 - "$(echo "$out"|tail -n 1)" <<'PY' || exit 1

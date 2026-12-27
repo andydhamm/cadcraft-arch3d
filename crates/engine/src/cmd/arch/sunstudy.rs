@@ -101,16 +101,16 @@ fn parse_step(s: &str) -> Result<i64, String> {
     Ok(mins)
 }
 
-/// The camera of the stills: the saved one `camera` names, or the one the pose keys describe. `None` leaves it to
-/// the renderer: the active camera, else an orbit fitted to the house.
+/// The camera of the stills: `camera` as `render` takes it (the name of a saved one, or a pose), or the pose keys
+/// beside the date. `None` leaves it to the renderer: the active camera, else an orbit fitted to the house.
 fn camera_of(params: &Value, drawing: &Drawing) -> Result<Option<Camera>, EngineError> {
     const POSE: [&str; 8] = ["kind", "target", "azimuth", "elevation", "distance", "eye", "eyeHeight", "fov"];
     let given = |k: &&str| params.get(*k).is_some_and(|v| !v.is_null());
     let named = params.get("camera").filter(|v| !v.is_null());
     match (named, POSE.iter().find(|k| given(k))) {
         (Some(_), Some(k)) => Err(bad("sunstudy", format!("give `camera` or `{k}`, not both"))),
-        (Some(Value::String(_)), None) => super::render::camera_from_params(named, drawing).map(|(camera, _)| camera),
-        (Some(v), None) => Err(bad("sunstudy", format!("`camera` must be the name of a camera, not {v}"))),
+        (Some(Value::String(_) | Value::Object(_)), None) => super::render::camera_from_params(named, drawing).map(|(camera, _)| camera),
+        (Some(v), None) => Err(bad("sunstudy", format!("`camera` must be the name of a camera or {{kind, azimuth, ..}}, not {v}"))),
         (None, Some(_)) => parse_camera(params).map(Some),
         (None, None) => Ok(None),
     }
@@ -254,11 +254,13 @@ mod tests {
         };
         assert_eq!(azimuth(json!({"camera": "Garden"})), 200.0);
         assert_eq!(azimuth(json!({"kind": "orbit", "azimuth": 10})), 10.0);
+        assert_eq!(azimuth(json!({"camera": {"kind": "orbit", "azimuth": 70, "target": [24, 20, 1]}})), 70.0, "as `render` takes it");
         assert!(camera_of(&json!({}), d).unwrap().is_none(), "the renderer fits an orbit to the house");
         for p in [
             json!({"camera": "Street"}),
             json!({"camera": 3}),
             json!({"camera": "Garden", "azimuth": 1}),
+            json!({"camera": {"kind": "orbit", "azimuth": 1}, "azimuth": 1}),
             json!({"kind": "orbit", "azimuth": "north"}),
         ] {
             assert!(camera_of(&p, d).is_err(), "{p}");

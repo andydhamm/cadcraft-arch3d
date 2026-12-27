@@ -19,7 +19,7 @@ for prefix in ('02-', '03-', '07-', '14-'):
     drags = [st for st in steps if 'drag' in st and not st.get('setup')]
     if not drags or not all(st.get('say') for st in drags):
         fail(f[0] + ' must move its object with a drag step that has words for the reader')
-    if prefix == '07-' and [st for st in steps if st.get('run') == 'camera' and not st.get('setup')]:
+    if prefix == '07-' and [st for st in steps if str(st.get('run')).split('.')[0] == 'camera' and not st.get('setup')]:
         fail(f[0] + ' must set the below-ground camera by dragging, not by a camera command')
     if prefix == '07-' and not [st for st in drags if isinstance(st.get('drag'), dict) and st['drag'].get('handle') == 'height']:
         fail(f[0] + ' must drag the camera height handle')

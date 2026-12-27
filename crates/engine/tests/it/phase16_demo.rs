@@ -105,7 +105,7 @@ fn demo_has_roof_tray_soffit_foundation() {
     assert!(foundation.is_some(), "no foundation command");
     let foundation = foundation.unwrap();
     assert_eq!(
-        foundation["params"]["type"].as_str(),
+        foundation["params"]["kind"].as_str(),
         Some("stem"),
         "foundation must be stem type"
     );

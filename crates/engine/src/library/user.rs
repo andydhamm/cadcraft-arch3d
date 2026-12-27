@@ -1060,7 +1060,7 @@ mod tests {
         // 0.2 m from w0's centre line (y = -0.1), 1.1 m along it from its start (-0.1, -0.1).
         let r = s.execute("library.place", &json!({"item": id, "at": [1.0, 0.1]})).unwrap();
         assert_eq!(r["via"], "door", "{r}");
-        assert_eq!(r["openings"][0]["host"], "w0", "{r}");
+        assert_eq!(r["openings"][0]["wall"], "w0", "{r}");
         let o = s.doc().unwrap().arch.openings[0].clone();
         assert_eq!(o.style, "hinged");
     }

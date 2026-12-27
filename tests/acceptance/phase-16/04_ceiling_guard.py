@@ -59,14 +59,14 @@ if not names(err, S):
     fail(f"the refusal names the room {S}: {err}")
 near(room_row(insp, S).get('roughCeiling'), 2.4, 1e-6, "S's roughCeiling after the refused edit")
 for step, what in ((cmd('level.edit', {"level": 0, "ceilingHeight": 2.6}), "level.edit {level 0, ceiling 2.6}"),
-                   (cmd('level.edit', {"level": 0, "ceilingHeight": 2.6}), "level {index 0, ceiling 2.6} (the level command's edit path)")):
+                   (cmd('level.edit', {"level": 0, "ceilingHeight": 2.6}), "level.edit {level 0, ceilingHeight 2.6} (the level command's edit path)")):
     err, insp = refused_step(step, what)
     if not any(names(err, rid) for rid in (S, NW, NE)):
         fail(f"{what}: the refusal names the room whose flat ceiling would cross the roof ({S}, {NW} or {NE}): {err}")
-    near(level_row(insp, 0).get('ceiling'), 2.4, 1e-6, f"level 0's ceiling after the refused {what}")
+    near(level_row(insp, 0).get('ceilingHeight'), 2.4, 1e-6, f"level 0's ceiling after the refused {what}")
     for name, rid in R.items():
         near(room_row(insp, rid).get('roughCeiling'), 2.4, 1e-6, f"room {name}'s roughCeiling after the refused {what}")
-print("ok: room NE 3.2, room S 2.6, level.edit and level {index} ceiling 2.6 are refused naming the room; nothing changes")
+print("ok: room NE 3.2, room S 2.6, level.edit ceilingHeight 2.6 are refused naming the room; nothing changes")
 
 # 4. Roof edits are never refused: a 2/12 roof under S's raised flat ceiling warns and the ceiling follows the underside.
 PTS = [[5, 0.15], [5, 2], [3, 5]]

@@ -13,7 +13,7 @@ if len(r) != 1:
 snaps = r[0].get('snapshots')
 if not isinstance(snaps, list) or [num(s.get('spp'), 'spp') for s in snaps] != [4, 16, 64]:
     fail(f"three snapshots at 4, 16 and 64 spp: {snaps}")
-files = [s.get('out') for s in snaps]
+files = [s.get('path') for s in snaps]
 for n, f in zip([4, 16, 64], files):
     if not f or not f.endswith(f'prog-spp{n}.png') or not os.path.exists(f):
         fail(f"snapshot {n} is written as prog-spp{n}.png: {f}")

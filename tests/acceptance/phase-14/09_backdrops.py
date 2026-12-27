@@ -63,7 +63,7 @@ dxf = os.path.join(tmp, 'b.dxf')
 run(ROOM + [COL], save=dxf)
 rc, rr, so, se = run([cmd('backdrop', {})], file=dxf)
 b = reply_with(rr, 'backdrop', -1, 'backdrop {}')['backdrop']
-if not isinstance(b, dict) or b.get('kind') != 'colour' or b.get('colour') != '#204060':
+if not isinstance(b, dict) or b.get('kind') != 'color' or b.get('color') != '#204060':
     fail(f"the backdrop after a DXF round trip: {b}")
 rc, rr, so, se = run(ROOM + [COL, cmd('backdrop', {"kind": "none"}), cmd('backdrop', {})])
 if reply_with(rr, 'backdrop', -1)['backdrop'] is not None:

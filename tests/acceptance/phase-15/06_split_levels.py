@@ -47,7 +47,7 @@ stairs = rows_of(ins, 'stairs') if 'stairs' in ins else []
 rooms = rows_of(ins, 'rooms')
 per = {}
 for r in rooms:
-    per.setdefault(r.get('level'), []).append(r)      # a room row names its level (phase 3: "level": "Level 2")
+    per.setdefault(r.get('levelName'), []).append(r)
 for name in ('Lower', 'Main', 'Entry'):
     if not per.get(name):
         fail(f"rooms detected on level {name}: {sorted(map(str, per))}")

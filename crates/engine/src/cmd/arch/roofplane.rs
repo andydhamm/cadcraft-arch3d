@@ -336,19 +336,29 @@ fn edit_roof_plane(
         return Err(bad(EDIT, "this plane is curved: give it a `curve` and `rise`, or `curvePoints`"));
     }
 
+    // Everything is looked at before anything is changed.
+    for (key, v) in [("thickness", thickness), ("fasciaDepth", fascia), ("soffitDepth", soffit)] {
+        if v.is_some_and(|v| v < 0.0 || !v.is_finite()) {
+            return Err(bad(EDIT, format!("`{key}` must be non-negative and finite")));
+        }
+    }
+    if s.doc()?.arch.roofs.get(r_idx).ok_or_else(|| bad(EDIT, format!("roof r{r_idx} not found")))?.planes.get(p_idx).is_none() {
+        return Err(bad(EDIT, format!("plane p{p_idx} not found")));
+    }
+
     let mut doc = s.doc_mut()?;
     // Roofs add their save-time proxy layer on first use; a fresh drawing carries no
     // arch layers.
     doc.ensure_layer("A-ROOF");
     let arch = &mut doc.arch;
 
+    if pitch.is_some() {
+        super::roofstyle::restate_roof_in_12(arch, r_idx);
+    }
     let roof_level = arch.roofs.get(r_idx).map(|r| r.level);
     let seated = roof_level.map(|l| cadcraft_arch::ceiling::seated_ceiling_items(arch, l)).unwrap_or_default();
     let roof = arch.roofs.get_mut(r_idx).ok_or_else(|| bad(EDIT, format!("roof r{} not found", r_idx)))?;
 
-    if pitch.is_some() {
-        roof.restate_in_12();
-    }
     let plane = roof.planes.get_mut(p_idx).ok_or_else(|| bad(EDIT, format!("plane p{} not found", p_idx)))?;
 
     let mut changed = false;
@@ -360,9 +370,6 @@ fn edit_roof_plane(
     }
 
     if let Some(v) = thickness {
-        if v < 0.0 || !v.is_finite() {
-            return Err(bad(EDIT, "`thickness` must be non-negative and finite"));
-        }
         if plane.thickness != v {
             plane.thickness = v;
             roof.thickness = v;
@@ -370,9 +377,6 @@ fn edit_roof_plane(
         }
     }
     if let Some(v) = fascia {
-        if v < 0.0 || !v.is_finite() {
-            return Err(bad(EDIT, "`fasciaDepth` must be non-negative and finite"));
-        }
         let has_fascia = v > 0.0;
         if roof.fascia != has_fascia {
             roof.fascia = has_fascia;
@@ -380,9 +384,6 @@ fn edit_roof_plane(
         }
     }
     if let Some(v) = soffit {
-        if v < 0.0 || !v.is_finite() {
-            return Err(bad(EDIT, "`soffitDepth` must be non-negative and finite"));
-        }
         let has_soffit = v > 0.0;
         if roof.soffit != has_soffit {
             roof.soffit = has_soffit;
@@ -417,6 +418,9 @@ fn run_roofplane_edit(s: &mut Session, p: &Value) -> Result<Value> {
         None => Ok(None),
         Some(v) => depth_param(v).filter(|n| n.is_finite()).map(Some).ok_or_else(|| bad(EDIT, format!("`{key}` must be a finite number, not {v}"))),
     };
+    if let Some(v @ Value::Bool(_)) = p.get("pitch") {
+        return Err(bad(EDIT, format!("`pitch` must be a finite number, not {v}")));
+    }
     let pitch = number("pitch")?;
     edit_roof_plane(s, id, pitch, number("thickness")?, number("fasciaDepth")?, number("soffitDepth")?)
 }

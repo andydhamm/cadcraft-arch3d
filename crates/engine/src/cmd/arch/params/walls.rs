@@ -1,6 +1,6 @@
 //! Parameters of the commands for walls, what dresses them, posts, beams and railings.
 
-use super::{Param, Table, may, must, table};
+use super::{Param, ParamTable, may, must, table};
 
 const POST_PARTS: &[Param] = &[
     may("style", "plain|craftsman|round|boxed|paired", "a preset for the rest"),
@@ -37,7 +37,7 @@ const BEAM_PARTS: &[Param] = &[
     may("braceMaterial", "key|null", "material of the brace"),
 ];
 
-pub(super) const TABLES: &[Table] = &[
+pub(super) const TABLES: &[ParamTable] = &[
     table(
         "wall",
         &[&[
@@ -147,7 +147,7 @@ pub(super) const TABLES: &[Table] = &[
             may("ids", "all|[ids]", ""),
             may("style", "none|flat|raised|boardAndBatten|shiplap", "a preset for the rest"),
             may("height", "m", "height of the panelling"),
-            may("panelSize", "m", "width of a panel"),
+            may("panelSize", "m", "width of a panel; height of a board for shiplap"),
             may("railWidth", "m", "width of the rails"),
             may("thickness", "m", ""),
             may("capThickness", "m", "thickness of the cap"),

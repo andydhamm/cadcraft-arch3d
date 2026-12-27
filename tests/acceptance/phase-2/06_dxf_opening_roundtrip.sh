@@ -20,7 +20,7 @@ assert [x for x in o if x["style"]=="garage"], "garage style lost"
 d0=[x for x in o if x["style"]=="hinged"][0]
 assert d0["hinge"]=="left" and d0["swing"]=="in", d0
 w0=[x for x in o if x["kind"]=="window"][0]
-assert abs(w0["recess"]-0.05)<1e-9 and abs(w0["sill"]-0.9)<1e-9 and w0["host"].startswith("w"), w0
+assert abs(w0["recessDepth"]-0.05)<1e-9 and abs(w0["sill"]-0.9)<1e-9 and w0["wall"].startswith("w"), w0
 print("ok: 3 openings round-tripped")
 PY
 cargo run -q -p cadcraft-cli -- run "$tmp/a.dxf" --save "$tmp/b.dxf" >/dev/null 2>&1 || { echo "FAIL: resave failed"; exit 1; }

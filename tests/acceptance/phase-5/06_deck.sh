@@ -8,7 +8,7 @@ python3 - "$i" "$b" <<'PY' || exit 1
 import json,sys
 RM=[x for x in json.loads(sys.argv[1]).get("rooms",[]) if x["type"]=="deck"]
 assert len(RM)==1, f"the deck is a Deck room: {[(x['type'],x['name']) for x in json.loads(sys.argv[1]).get('rooms',[])]}"
-assert abs(RM[0]["deckHeight"]-0.9)<1e-9 and abs(RM[0]["interiorArea"]-12.0)<1e-6, RM[0]
+assert abs(RM[0]["height"]-0.9)<1e-9 and abs(RM[0]["interiorArea"]-12.0)<1e-6, RM[0]
 assert RM[0]["hasFloor"] is True, f"a deck has a floor: {RM[0]}"
 d=json.loads(sys.argv[2]); P=d["probe"]
 assert P[0] and P[0]["part"]=="deck", f"the board surface at 0.9 must probe as deck: {P[0]}"

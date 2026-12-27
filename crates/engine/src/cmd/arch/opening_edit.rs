@@ -385,7 +385,9 @@ fn run_opening_edit(s: &mut Session, p: &Value) -> Result<Value, crate::EngineEr
             cadcraft_arch::door_hardware::fits(&edited).map_err(|e| bad(CMD, format!("`hardware`: {e}")))?;
         }
 
-        if edited.top != OpeningTop::Square {
+        // A label or a set of hardware is not refused because the roof over the window has gone.
+        let head = ["topShape", "topRise", "roofOffset", "width", "height", "sill", "offset"];
+        if edited.top != OpeningTop::Square && head.iter().any(|k| p.get(*k).is_some_and(|v| !v.is_null())) {
             super::opening::validate_top(&d.arch, &mut edited).map_err(|e| bad(CMD, e))?;
         }
 
@@ -417,11 +419,11 @@ fn run_opening_edit(s: &mut Session, p: &Value) -> Result<Value, crate::EngineEr
             Swing::Out => "out",
         },
         "hinge": edited.hinge,
-        "top": edited.top.name(),
+        "topShape": edited.top.name(),
         "topRise": edited.top_rise,
         "roofOffset": edited.roof_offset,
-        "recess": edited.recess,
-        "casing": edited.casing_width,
+        "recessDepth": edited.recess,
+        "casingWidth": edited.casing_width,
         "sillSides": edited.sill_sides.name(),
         "casingSides": edited.casing_sides.name(),
         "hardware": edited.hardware.as_ref().map_or(Value::Null, super::hardware_param::hardware_json),
@@ -1009,14 +1011,14 @@ mod tests {
         let mut s = with_door();
         s.execute("opening.edit", &json!({"id": "o0", "hinge": "right", "recessDepth": 0.05, "casingWidth": 0.12, "casingSides": "both"})).unwrap();
         let o = read(&mut s);
-        assert_eq!((&o["hinge"], &o["recess"], &o["casingSides"]), (&json!("right"), &json!(0.05), &json!("both")), "{o}");
+        assert_eq!((&o["hinge"], &o["recessDepth"], &o["casingSides"]), (&json!("right"), &json!(0.05), &json!("both")), "{o}");
         assert_eq!(s.doc().unwrap().arch.openings[0].casing_width, 0.12);
         assert!(s.execute("opening.edit", &json!({"id": "o0", "topShape": "round"})).is_err(), "a door has no head to shape");
 
         let mut s = with_window();
         s.execute("opening.edit", &json!({"id": "o0", "topShape": "segment", "topRise": 0.2, "sillSides": "none"})).unwrap();
         let o = read(&mut s);
-        assert_eq!((&o["top"], &o["topRise"], &o["sillSides"]), (&json!("segment"), &json!(0.2), &json!("none")), "{o}");
+        assert_eq!((&o["topShape"], &o["topRise"], &o["sillSides"]), (&json!("segment"), &json!(0.2), &json!("none")), "{o}");
         for p in
             [json!({"topRise": 5}), json!({"hinge": "left"}), json!({"topShape": "roof"}), json!({"recessDepth": -1}), json!({"casingSides": "up"})]
         {
@@ -1025,6 +1027,12 @@ mod tests {
             assert!(s.execute("opening.edit", &call).is_err(), "{p}");
             assert_eq!(read(&mut s), o, "{p}");
         }
+        // A window under a roof that has gone can still be named.
+        s.doc_mut().unwrap().arch.openings[0].top = OpeningTop::Roof;
+        let height = read(&mut s)["height"].clone();
+        s.execute("opening.edit", &json!({"id": "o0", "sillSides": "both"})).unwrap();
+        assert_eq!(read(&mut s)["height"], height);
+        assert!(s.execute("opening.edit", &json!({"id": "o0", "roofOffset": 0.3})).is_err());
     }
 
     #[test]

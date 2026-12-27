@@ -32,7 +32,7 @@
 #   dimdrive {"dimension": handle hex, "value": m, "object"?: "w5" | "o0" | "cb0" | "fx0" | "f0"} -> {"moved", "by",
 #            "measurement"}; without "object" the selected object attached to the dimension moves.
 #   arch.inspect {"planViews": true} -> "planViews": [{"name", "level", "kind", "labels", "annotation", "reference",
-#        "zoom", "rules": [{"pattern", "on", "transparency"}], "snapshot"}], "openPlanViews", "activePlanView"
+#        "zoom", "layers": {"rules": [{"pattern", "on", "transparency"}], "snapshot"}}], "openPlanViews", "activePlanView"
 #   arch.inspect {"plan": true | "<view name>"} -> "plan": {"view", "kind", "level", "lines": [{"layer", "kind", "a",
 #        "b", "length", "handle", "dashed", "color"?, "transparency"?}], "labels": [{"layer", "kind", "text", "at",
 #        "height", "rotation", "handle"}]}. Line kinds: ridge, hip, valley, gableEnd, eave, rake, slopeArrow,
@@ -321,7 +321,7 @@ PV_TEMPLATE_SPEC = {
 
 def pv_rules(v):
     """A planViews row's rules as [{"pattern", "on", "transparency"}] (missing keys read as null)."""
-    rules = v.get('rules')
+    rules = (v.get('layers') or {}).get('rules')
     if not isinstance(rules, list):
         fail(f"plan view {v.get('name')!r} has no 'rules' list: {json.dumps(v)[:300]}")
     return [{"pattern": r.get('pattern'), "on": r.get('on'), "transparency": r.get('transparency')}
@@ -346,5 +346,5 @@ def pv_expect_template(v, name=None):
     ann = v.get('annotation') if isinstance(v.get('annotation'), dict) else {}
     if ann.get('layer') != layer:
         fail(f"{what}: annotation layer {layer!r}, got {v.get('annotation')}")
-    if v.get('reference') is not None or v.get('zoom') is not None or v.get('snapshot') != 0:
+    if v.get('reference') is not None or v.get('zoom') is not None or (v.get('layers') or {}).get('snapshot') != 0:
         fail(f"{what}: no reference, no zoom and no saved layers: {json.dumps(v)[:300]}")

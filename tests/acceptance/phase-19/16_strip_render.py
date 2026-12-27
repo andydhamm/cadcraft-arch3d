@@ -18,7 +18,7 @@ print(f"path illuminance under the strip: {r['lux']:.3f} lx (want {WANT:.2f})")
 within(num(r['lux'], 'lux'), WANT, 0.02, "(a) path-traced illuminance under the strip's centre")
 
 CAM = down_cam(2, 2.9, 2.2, 70)
-LOOK = {"sun": False, "exposure": {"ev100": 4}, "toneMap": "none", "samples": [[2, 2, 0], [2, 3.8, 0]]}
+LOOK = {"sun": False, "exposure": {"ev100": 4}, "toneMap": "none", "samplePoints": [[2, 2, 0], [2, 3.8, 0]]}
 PT = {"final": "path", "spp": 16, "bounces": 1, "seed": 0}
 UPCAM = {"kind": "full", "eye": [2, 2, 1.0], "target": [2, 2.001, 3.0], "fov": 30}
 UPLOOK = {"sun": False, "exposure": {"ev100": 2}, "toneMap": "none"}

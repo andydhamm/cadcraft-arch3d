@@ -1,6 +1,6 @@
 //! Parameters of the commands for cameras, the look and renders.
 
-use super::{Param, Table, may, must, table};
+use super::{Param, ParamTable, may, must, table};
 
 const EXPOSURE: &[Param] = &[must("ev100", "-10..24", "")];
 
@@ -78,9 +78,9 @@ pub(super) const VIEWPOINT: &[Param] = &[
 ];
 
 /// A camera given as an object.
-const CAMERA: &[Param] = &[may("kind", "orbit|full", "")];
+pub(super) const CAMERA: &[Param] = &[may("kind", "orbit|full", "")];
 
-pub(super) const TABLES: &[Table] = &[
+pub(super) const TABLES: &[ParamTable] = &[
     table("view3d", &[], ""),
     table(
         "camera",
@@ -255,7 +255,7 @@ pub(super) const TABLES: &[Table] = &[
     table(
         "backdrop",
         &[&[
-            may("kind", "colour|gradient|image|hdri|sky|none", ""),
+            may("kind", "color|gradient|image|hdri|sky|none", ""),
             may("color", "#rrggbb", ""),
             may("topColor", "#rrggbb", "upper color"),
             may("bottomColor", "#rrggbb", "lower color"),

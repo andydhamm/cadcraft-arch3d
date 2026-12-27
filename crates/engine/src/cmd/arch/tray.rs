@@ -375,7 +375,7 @@ fn tray_row(model: &ArchModel, tray: &Tray) -> Value {
         "parent": tray.parent.map(tray_label),
         "inset": tray.inset,
         "depth": tray.depth,
-        "sides": sides,
+        "sideAngle": sides,
         "polygon": if tray.polygon.is_empty() { Value::Null } else { points_json(&tray.polygon) },
         "outline": outline.map_or(Value::Null, |ring| points_json(&ring)),
         "ceiling": ceiling,
@@ -664,7 +664,7 @@ mod tests {
         assert_eq!(row["parent"], Value::Null);
         assert_eq!(row["depth"], 0.3);
         assert_eq!(row["inset"], 0.6);
-        assert_eq!(row["sides"], "vertical");
+        assert_eq!(row["sideAngle"], "vertical");
         let outline = row["outline"].as_array().unwrap();
         for p in outline {
             let a = p.as_array().unwrap();

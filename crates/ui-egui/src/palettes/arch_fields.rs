@@ -386,7 +386,13 @@ pub(super) fn describe(model: &ArchModel, h: Handle) -> Option<ArchObject> {
             let ends = Choice(&["auto", "hip", "gable", "shed", "dutchGable", "halfHip"]);
             let command = Some("wall.roof");
             f.push(ArchField { key: "roof", label: "Roof at this wall", value: json!(w.roof_directive.key()), input: ends, command });
-            f.push(ArchField { key: "pitch", label: "Roof pitch at this wall", value: json!(w.roof_pitch), input: Number, command });
+            f.push(ArchField {
+                key: "pitch",
+                label: "Roof pitch at this wall",
+                value: json!(cadcraft_engine::own_pitch(model, w)),
+                input: Number,
+                command,
+            });
         }
         // A room divider has no type.
         if !w.divider {

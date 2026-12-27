@@ -794,6 +794,7 @@ fn upstairs() -> Session {
         ("lightfixture", json!({"at": [2, 2], "height": 2.0, "level": 1})),
         ("lightfixture", json!({"type": "LED strip", "points": [[1, 5], [3, 5]], "height": 1.9, "level": 1})),
         ("library.place", json!({"item": "armchair", "at": [2, 2.5], "elevation": 0.2, "level": 1})),
+        ("camera", json!({"name": "Upstairs", "kind": "full", "eye": [1, 1, 4.6], "target": [4, 3, 4], "fov": 60, "exposure": {"ev100": 8}})),
     ];
     for (cmd, p) in steps {
         s.execute(cmd, &p).unwrap_or_else(|e| panic!("{cmd} {p}: {e}"));
@@ -824,7 +825,20 @@ const EDITS: &[(&str, &str)] = &[
     ("roof.edit", "roofs"),
     ("schedule.edit", "schedules"),
     ("plant.edit", "plants"),
+    ("room.edit", "rooms"),
+    ("level.edit", "levels"),
+    ("camera.edit", "cameras"),
+    ("planview.edit", "planViews"),
 ];
+
+/// The parameter that says which thing `cmd` changes, and the name of its value in the thing's row.
+fn which(cmd: &str) -> (&'static str, &'static str) {
+    match cmd {
+        "level.edit" => ("level", "index"),
+        "camera.edit" | "planview.edit" => ("name", "name"),
+        _ => ("id", "id"),
+    }
+}
 
 /// Values that are read and cannot be given back, with the words of the refusal: the row says something about the thing
 /// that is not its own to set.
@@ -838,6 +852,8 @@ const REFUSED: &[(&str, &str, &str)] = &[
     // The counter of a cabinet is listed with the others and set on the cabinet.
     ("countertop.edit", "", "unknown countertop `cb"),
     ("backsplash.edit", "material", "no library item `default:"),
+    // How many layers were captured: `capture` takes them anew.
+    ("planview.edit", "layers", "`layers.snapshot` is not a parameter"),
     ("soffit.edit", "over", "must list 1 to 256 cabinets"),
     ("electrical.edit", "ports", "is only valid for the `combo` kind"),
     // The points say where a strip is.
@@ -869,14 +885,15 @@ fn what_is_read_can_be_given_back() {
             forget(&mut v);
             v
         };
+        let (by, key) = which(cmd);
         let before = read(&mut s);
         let rows = before.as_array().unwrap_or_else(|| panic!("{part}: {before}"));
         assert!(!rows.is_empty(), "the house has no {part}");
-        let names: Vec<String> = param_paths(cmd).unwrap().into_iter().map(|(p, _)| p).filter(|p| p != "id" && !p.contains(['.', '['])).collect();
+        let names: Vec<String> = param_paths(cmd).unwrap().into_iter().map(|(p, _)| p).filter(|p| p != by && !p.contains(['.', '['])).collect();
         for row in rows {
             for name in names.iter().filter(|n| row.get(n.as_str()).is_some_and(|v| !v.is_null())) {
                 let kept = s.doc().unwrap().clone();
-                let p = json!({"id": row["id"], name.as_str(): row[name.as_str()]});
+                let p = json!({by: row[key], name.as_str(): row[name.as_str()]});
                 match s.execute(cmd, &p) {
                     Err(e) => {
                         let e = e.to_string();
@@ -886,7 +903,7 @@ fn what_is_read_can_be_given_back() {
                     }
                     Ok(_) => {
                         let after = read(&mut s);
-                        let now = after.as_array().and_then(|a| a.iter().find(|r| r["id"] == row["id"])).cloned().unwrap_or_default();
+                        let now = after.as_array().and_then(|a| a.iter().find(|r| r[key] == row[key])).cloned().unwrap_or_default();
                         let goes = LETS_GO.iter().find(|(c, n, _)| c == cmd && n == name).map_or(&[][..], |(_, _, keys)| keys);
                         let differs = row.as_object().unwrap().iter().filter(|(k, v)| !goes.contains(&k.as_str()) && !same(v, &now[k.as_str()]));
                         wrong.extend(differs.map(|(k, v)| format!("{cmd} {p} made `{k}` {} of {v}", now[k.as_str()])));

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Openings in detail, part 1. Grilles: the phase-4 window with 2 x 2 lites has 20 x 20 mm bars in the glass plane that
 # divide the glass evenly (a vertical bar at the glass centre, a horizontal one at mid-height): on the plane reported
-# by arch.inspect (glassCentre, glassNormal) the centre and 0.15 m beside it are grille, 0.15 m beside and 0.15 m above
+# by arch.inspect (glassCenter, glassNormal) the centre and 0.15 m beside it are grille, 0.15 m beside and 0.15 m above
 # is glass; part "top" grilles only the upper half. A fixed door is a glazed leaf that does not open: its plan symbol
 # has no swing arc (every polyline is two points) and its centre probes as glass. Sills and casings switch per side:
 # "both" gives two casing and two sill parts, "none" neither. A stub (no bars, one casing) fails.

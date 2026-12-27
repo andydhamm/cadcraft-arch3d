@@ -43,7 +43,7 @@ if row.get('label') != TRAP or row.get('mark') != 'W40101' or row.get('style') !
 panes = row.get('panes')
 if not isinstance(panes, list) or len(panes) != 1:
     fail(f"one casement sash has one glass pane: panes = {panes!r}")
-pc = ty_vec(panes[0].get('centre'), 'pane centre')
+pc = ty_vec(panes[0].get('center'), 'pane centre')
 
 # plan
 sym = row.get('symbol')

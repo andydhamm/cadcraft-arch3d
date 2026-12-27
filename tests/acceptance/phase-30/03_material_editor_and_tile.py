@@ -84,8 +84,8 @@ os.environ['CADCRAFT_LIBRARY_USER_DIR'] = home
 rr = go([cmd('library.edit', {'item': glass, 'material': {'roughness': 0.5, 'color': '#336699'}}), cmd('library.item', {'item': glass})], 'library.edit material')
 rec = records(rr)[-1]
 near(rec['material'].get('roughness'), 0.5, 1e-9, 'edited roughness')
-if rec['material'].get('colour') != '#336699':
-    fail('edited colour: ' + repr(rec['material'].get('colour')))
+if rec['material'].get('color') != '#336699':
+    fail('edited colour: ' + repr(rec['material'].get('color')))
 near(rec['material'].get('transparency'), 0.6, 1e-9, 'transparency kept by the edit')
 for bad in ({'name': 'x', 'roughness': 1.5}, {'name': 'x', 'transparency': 0.99}, {'name': 'x', 'size': [0, 1]},
             {'name': 'x', 'pattern': {'shape': 'square', 'layout': 'grid', 'tile': [0.3, 0.3], 'colors': []}}, {'name': ''}):

@@ -10,7 +10,7 @@ use serde_json::{Map, Value};
 const MEANT: &[(&str, &str)] = &[
     ("close", "nearClip"),
     ("door", "swingAngle"),
-    ("door", "top"),
+    ("door", "topShape"),
     ("look", "bogus"),
     ("look", "sun.date"),
     ("look", "sun.time"),
@@ -149,8 +149,11 @@ fn the_guide_and_the_acceptance_checks_send_only_parameters_their_commands_know(
             sent += names_in(&Value::Object(params.clone()));
             for (key, v) in params {
                 let one = Value::Object(Map::from_iter([(key, v)]));
-                let said = unknown_params(id, &one).into_iter().filter(|w| w.contains("is not a parameter"));
-                let said = said.filter(|w| !MEANT.iter().any(|(c, path)| *c == id && w.contains(&format!("`{path}` is not a parameter"))));
+                // One sentence per name, "`x` is not a parameter" or "`x` is now `y`", and what is taken at the end.
+                let said = unknown_params(id, &one)
+                    .into_iter()
+                    .filter(|w| ["not a parameter", "now ", "gone"].iter().any(|k| w.contains(&format!("` is {k}"))));
+                let said = said.filter(|w| !MEANT.iter().any(|(c, path)| *c == id && w.starts_with(&format!("`{path}` "))));
                 let shown = path.strip_prefix(&root).unwrap_or(&path).display();
                 wrong.extend(said.map(|w| format!("{shown}: {id}: {w}")));
             }

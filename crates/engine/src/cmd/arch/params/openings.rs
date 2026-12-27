@@ -1,6 +1,6 @@
 //! Parameters of the commands for doors, windows, niches, dormers and skylights.
 
-use super::{Param, Table, may, must, table};
+use super::{Param, ParamTable, may, must, table};
 
 const GRILLE: &[Param] = &[must("across", "n", "panes across"), must("down", "n", ""), may("part", "whole|top", "the part of the glass with bars")];
 
@@ -28,7 +28,7 @@ const ANY_OPENING: &[Param] = &[
     may("casingSides", "left|right|both|none", "wall faces with casing"),
 ];
 
-pub(super) const TABLES: &[Table] = &[
+pub(super) const TABLES: &[ParamTable] = &[
     table(
         "door",
         &[

@@ -1034,17 +1034,17 @@ mod tests {
                 .unwrap()
                 .to_string();
         let r = s.execute("library.edit", &json!({"item": item, "material": {"roughness": 0.5, "color": "#336699"}})).unwrap();
-        assert_eq!(r["material"]["colour"], json!("#336699"), "{r}");
+        assert_eq!(r["material"]["color"], json!("#336699"), "{r}");
         let m = s.execute("library.item", &json!({"item": item})).unwrap()["item"]["material"].clone();
-        assert_eq!((&m["colour"], &m["roughness"], &m["transparency"]), (&json!("#336699"), &json!(0.5), &json!(0.6)), "{m}");
+        assert_eq!((&m["color"], &m["roughness"], &m["transparency"]), (&json!("#336699"), &json!(0.5), &json!(0.6)), "{m}");
         assert_eq!(copy_json(&s, &item)["material"]["colour"], json!([51, 102, 153]));
         assert!(s.execute("library.edit", &json!({"item": item, "material": {"transparency": 0.99}})).is_err());
         // A pattern is taken in the spelling the replies use.
         let pattern = json!({"shape": "square", "layout": "grid", "tile": [0.1, 0.1], "colors": ["#336699", [1, 2, 3]],
             "grout": {"width": 0.01, "color": "#cccccc"}});
         let r = s.execute("library.edit", &json!({"item": item, "material": {"pattern": pattern}})).unwrap();
-        assert_eq!(r["material"]["pattern"]["colours"], json!(["#336699", "#010203"]), "{r}");
-        assert_eq!(r["material"]["pattern"]["grout"], json!({"width": 0.01, "colour": "#cccccc"}), "{r}");
+        assert_eq!(r["material"]["pattern"]["colors"], json!(["#336699", "#010203"]), "{r}");
+        assert_eq!(r["material"]["pattern"]["grout"], json!({"width": 0.01, "color": "#cccccc"}), "{r}");
     }
 
     #[test]
@@ -1844,9 +1844,9 @@ mod tests {
             .unwrap()
             .to_string();
         let r = s.execute("library.edit", &json!({"item": item, "material": {"color": [255, 128, 0]}})).unwrap();
-        assert_eq!(r["material"]["colour"], json!("#ff8000"), "{r}");
+        assert_eq!(r["material"]["color"], json!("#ff8000"), "{r}");
         let m = s.execute("library.item", &json!({"item": item})).unwrap()["item"]["material"].clone();
-        assert_eq!(m["colour"], json!("#ff8000"), "{m}");
+        assert_eq!(m["color"], json!("#ff8000"), "{m}");
         // The stored file still holds the array form.
         assert_eq!(copy_json(&s, &item)["material"]["colour"], json!([255, 128, 0]));
     }
@@ -1884,13 +1884,13 @@ mod tests {
             "grout": {"width": 0.005, "color": "#0000FF"}
         });
         let r = s.execute("library.edit", &json!({"item": item, "material": {"pattern": pattern}})).unwrap();
-        assert_eq!(r["material"]["pattern"]["colours"], json!(["#ff0000", "#00ff00"]), "{r}");
-        assert_eq!(r["material"]["pattern"]["grout"]["colour"], json!("#0000ff"), "{r}");
+        assert_eq!(r["material"]["pattern"]["colors"], json!(["#ff0000", "#00ff00"]), "{r}");
+        assert_eq!(r["material"]["pattern"]["grout"]["color"], json!("#0000ff"), "{r}");
         // Reload the library and verify the hex spelling is preserved.
         let mut again = session(&dir);
         let m = again.execute("library.item", &json!({"item": item})).unwrap()["item"]["material"].clone();
-        assert_eq!(m["pattern"]["colours"], json!(["#ff0000", "#00ff00"]), "{m}");
-        assert_eq!(m["pattern"]["grout"]["colour"], json!("#0000ff"), "{m}");
+        assert_eq!(m["pattern"]["colors"], json!(["#ff0000", "#00ff00"]), "{m}");
+        assert_eq!(m["pattern"]["grout"]["color"], json!("#0000ff"), "{m}");
         // The stored file still holds the array form.
         let stored = copy_json(&again, &item)["material"]["pattern"].clone();
         assert_eq!(stored["colours"], json!([[255, 0, 0], [0, 255, 0]]), "{stored}");

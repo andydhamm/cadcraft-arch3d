@@ -109,8 +109,8 @@ loc_items = {i['name']: i for i in lib_reply(rr)['items']}
 chair, lamp = loc_items.get('Club chair'), loc_items.get('Tall lamp')
 if not chair or not lamp:
     fail(f"local items by name: {sorted(loc_items)}")
-if chair.get('category') != 'Furniture' or chair.get('folder') != 'Chairs' or chair.get('licence') != 'CC-BY-4.0':
-    fail(f"the local chair: category {chair.get('category')!r}, folder {chair.get('folder')!r}, licence {chair.get('licence')!r}")
+if chair.get('category') != 'Furniture' or chair.get('folder') != 'Chairs' or chair.get('license') != 'CC-BY-4.0':
+    fail(f"the local chair: category {chair.get('category')!r}, folder {chair.get('folder')!r}, licence {chair.get('license')!r}")
 if lamp.get('folder') != 'Lamps':
     fail(f"the local lamp's folder: {lamp.get('folder')!r}")
 for k in range(3):

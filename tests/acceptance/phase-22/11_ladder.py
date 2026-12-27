@@ -1,4 +1,4 @@
-# The realism ladder: render.ladder {camera, out} writes one PNG per rung (same camera, same seed) and one contact sheet
+# The realism ladder: render.ladder {camera, path} writes one PNG per rung (same camera, same seed) and one contact sheet
 # with the rung names. Rung 0 is pixel-identical to a plain path-traced final of that camera; each rung's reply shows
 # the settings it added; the sheet is the eight images side by side under a label band.
 # needs: p22-doc-look, p22-arch3d-lens, p22-r3d-types, p22-r3d-kernel-hooks, p22-r3d-material-map, p22-engine-look-keys, p22-engine-render-params, p22-cli-hook, p22-r3d-lens-path, p22-r3d-edges, p22-r3d-bsdf-ext, p22-r3d-variation, p22-r3d-sun-disc, p22-r3d-clamp, p22-r3d-film, p22-r3d-adaptive, p22-r3d-roughness-guide, p22-r3d-unet-gpu, p22-engine-ladder
@@ -36,8 +36,8 @@ def check_ladder(rep, d, what):
     files = []
     for i, r in enumerate(rungs):
         f = os.path.join(d, 'rung-%d.png' % i)
-        if not os.path.exists(f) or os.path.abspath(str(r.get('out'))) != os.path.abspath(f):
-            fail('%s: rung %d is written to %s (reply says %r)' % (what, i, f, r.get('out')))
+        if not os.path.exists(f) or os.path.abspath(str(r.get('path'))) != os.path.abspath(f):
+            fail('%s: rung %d is written to %s (reply says %r)' % (what, i, f, r.get('path')))
         w, h, px = img(f)
         if (w, h) != SIZE or len(set(px)) < 8:
             fail('%s: rung %d is a %dx%d image with %d colours' % (what, i, w, h, len(set(px))))

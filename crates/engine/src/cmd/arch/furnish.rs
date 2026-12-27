@@ -1222,7 +1222,7 @@ mod tests {
         // 0.2 m from w0's centre line (y = -0.1), 1.1 m along it from its start (-0.1, -0.1).
         let r = run(&mut s, PLACE, json!({ "item": "door:hinged", "at": [1.0, 0.1] }));
         assert_eq!(r["via"], "door", "{r}");
-        assert_eq!(r["openings"][0]["host"], "w0", "the door command's own reply: {r}");
+        assert_eq!(r["openings"][0]["wall"], "w0", "the door command's own reply: {r}");
         let o = model(&s).openings[0].clone();
         assert_eq!((o.host, o.style.as_str()), (ArchId(0), "hinged"));
         near(o.offset, 1.1, "offset along the wall from its start");
@@ -1231,7 +1231,7 @@ mod tests {
         assert!(model(&s).openings.is_empty());
         // A window item; the nearest wall wins (w1 is the east wall, x = 4.1).
         let r = run(&mut s, PLACE, json!({ "item": "window:casement", "at": [3.95, 2.0] }));
-        assert_eq!((r["via"].as_str(), r["openings"][0]["host"].as_str()), (Some("window"), Some("w1")), "{r}");
+        assert_eq!((r["via"].as_str(), r["openings"][0]["wall"].as_str()), (Some("window"), Some("w1")), "{r}");
         assert_eq!(model(&s).openings[0].style, "casement");
         // No wall within 0.3 m of the centre line.
         assert!(refused(&mut s, PLACE, json!({ "item": "door:hinged", "at": [2.0, 2.0] })).contains("no wall within 0.3 m"));

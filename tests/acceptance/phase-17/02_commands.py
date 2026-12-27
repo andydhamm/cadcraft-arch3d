@@ -27,10 +27,10 @@ def check_model(insp, what):
     for key, want in (('openRisers', True), ('stringers', 'none'), ('railRight', 'off'), ('railLeft', 'auto')):
         if s.get(key) != want:
             fail(f"{what}: stair s0 {key} is {want!r}, got {s.get(key)!r}")
-    near(s.get('underside'), 0.4, 1e-9, f"{what}: s0 underside")
+    near(s.get('undersideDepth'), 0.4, 1e-9, f"{what}: s0 underside")
     near(s.get('planCutHeight'), 1.5, 1e-9, f"{what}: s0 planCutHeight")
     dk = deck_room(insp)
-    near(dk.get('boards'), 120.0, 1e-9, f"{what}: the deck's boards")
+    near(dk.get('boardDirection'), 120.0, 1e-9, f"{what}: the deck's boards")
     if dk.get('rails') != ["auto", "on", "off", "auto"]:
         fail(f"{what}: the deck's rails are ['auto', 'on', 'off', 'auto'], got {dk.get('rails')!r}")
     drawn = railings_by_host(insp, None)
@@ -41,17 +41,17 @@ def check_model(insp, what):
     near(d.get('inset'), 0.1, 1e-9, f"{what}: the drawn railing's inset")
     same_points(d.get('posts'), [[12, 0.1], [13, 0.1], [14, 0.1], [15, 0.1], [16, 0.1]], 1e-6, f"{what}: posts at spacing 1.0, inset 0.1 (left of +x is +y)")
     ops = openings_of(insp)
-    w = [o for o in ops if o.get('host') == 'w2']
-    rd = [o for o in ops if o.get('host') == 'w0']
-    dr = [o for o in ops if o.get('host') == 'w4']
+    w = [o for o in ops if o.get('wall') == 'w2']
+    rd = [o for o in ops if o.get('wall') == 'w0']
+    dr = [o for o in ops if o.get('wall') == 'w4']
     if len(w) != 1 or len(rd) != 1 or len(dr) != 1:
-        fail(f"{what}: one opening on each of w2, w0 and w4: {[(o.get('id'), o.get('host')) for o in ops]}")
+        fail(f"{what}: one opening on each of w2, w0 and w4: {[(o.get('id'), o.get('wall')) for o in ops]}")
     if w[0].get('grille') != {"across": 2, "down": 3, "part": "top"}:
         fail(f"{what}: the w2 window's grille is {{across 2, down 3, part top}}, got {w[0].get('grille')!r}")
     if w[0].get('sillSides') != 'both' or w[0].get('casingSides') != 'none':
         fail(f"{what}: the w2 window's sides: sill both, casing none; got {w[0].get('sillSides')!r}, {w[0].get('casingSides')!r}")
-    if rd[0].get('top') != 'round' or rd[0].get('kind') != 'window':
-        fail(f"{what}: the w0 window has top round: {rd[0].get('top')!r}")
+    if rd[0].get('topShape') != 'round' or rd[0].get('kind') != 'window':
+        fail(f"{what}: the w0 window has top round: {rd[0].get('topShape')!r}")
     if dr[0].get('style') != 'fixed' or dr[0].get('kind') != 'door':
         fail(f"{what}: the w4 door has style fixed: {dr[0].get('style')!r}")
     return s, dk, d
@@ -70,13 +70,13 @@ if not isinstance(sr.get('railings'), list):
 er = reply_with(rr, 'stair', -1, 'stair.edit')
 if er.get('stair') != 's0' or er.get('stringers') != 'none' or er.get('openRisers') is not True:
     fail(f"stair.edit replies with the stair and its values: {json.dumps(er)[:300]}")
-dr_ = reply_with(rr, 'deckHeight', -1, 'deck')
-if dr_.get('rails') != ["auto", "on", "off", "auto"] or dr_.get('boards') != 120:
+dr_ = reply_with(rr, 'boardDirection', -1, 'deck')
+if dr_.get('rails') != ["auto", "on", "off", "auto"] or dr_.get('boardDirection') != 120:
     fail(f"the deck reply echoes boards and rails: {json.dumps(dr_)[:300]}")
 rl = reply_with(rr, 'balusterGap', -1, 'railing')
 same_points(rl.get('posts'), [[12, 0.1], [13, 0.1], [14, 0.1], [15, 0.1], [16, 0.1]], 1e-6, "the railing reply's posts")
 wr = [r for r in rr if isinstance(r, dict) and isinstance(r.get('openings'), list) and r['openings'] and 'walls' not in r]
-if len(wr) != 3 or wr[0]['openings'][0].get('grille') != {"across": 2, "down": 3, "part": "top"} or wr[1]['openings'][0].get('top') != 'round':
+if len(wr) != 3 or wr[0]['openings'][0].get('grille') != {"across": 2, "down": 3, "part": "top"} or wr[1]['openings'][0].get('topShape') != 'round':
     fail(f"the opening replies carry grille and top: {json.dumps(wr)[:600]}")
 if wr[0]['openings'][0].get('sillSides') != 'both' or wr[0]['openings'][0].get('casingSides') != 'none':
     fail(f"the window reply carries sillSides and casingSides: {json.dumps(wr[0])[:300]}")
@@ -90,7 +90,7 @@ print("ok: the values round-trip through the DXF")
 
 # 3. stair.edit is one undo step: undo restores stringers "center"; the deck edit path. (The deck's id comes from its own
 # reply in the same sequence: the stair's Open Below room takes an id before it.)
-D = label_of(run_ok(HOUSE2 + [STAIR, DECK], "the stair and the deck"), 'deckHeight', 'deck')
+D = label_of(run_ok(HOUSE2 + [STAIR, DECK], "the stair and the deck"), 'boardDirection', 'deck')
 rr = run_ok(HOUSE2 + [STAIR, EDIT, cmd('undo', {}), INSPECT17, DECK,
                       cmd('deck.edit', {"id": D, "boardDirection": 200, "rails": "off"}), INSPECT17,
                       cmd('deck.edit', {"id": D, "boardDirection": None, "height": 1.2}), INSPECT17], "stair.edit + undo, deck.edit")
@@ -98,18 +98,18 @@ s = by_id(stairs_of(inspected(rr, 0)), 's0', 'stairs after undo')
 if s.get('stringers') != 'center' or s.get('openRisers') is not True:
     fail(f"undo of stair.edit restores stringers centre and keeps the other values: {json.dumps(s)[:300]}")
 dk = deck_room(inspected(rr, 1))
-near(dk.get('boards'), 20.0, 1e-9, "deck.edit boards 200 is stored as 20 (normalised into [0, 180))")
+near(dk.get('boardDirection'), 20.0, 1e-9, "deck.edit boards 200 is stored as 20 (normalised into [0, 180))")
 if dk.get('rails') != ["off", "off", "off", "off"]:
     fail(f"deck.edit rails \"off\" stores off for every edge: {dk.get('rails')!r}")
 dk = deck_room(inspected(rr, 2))
-if dk.get('boards') is not None:
-    fail(f"deck.edit boards null clears the direction: {dk.get('boards')!r}")
-near(dk.get('deckHeight'), 1.2, 1e-9, "deck.edit height 1.2")
+if dk.get('boardDirection') is not None:
+    fail(f"deck.edit boards null clears the direction: {dk.get('boardDirection')!r}")
+near(dk.get('height'), 1.2, 1e-9, "deck.edit height 1.2")
 print(f"ok: undo restores centre stringers; deck.edit on {D}: boards 200 -> 20, rails off, boards null, height 1.2")
 
 # 4. Refusals write nothing.
 BAD = [cmd('stair.edit', {"id": "s0"}), cmd('deck.edit', {"id": R['S'], "boardDirection": 0}),
-       cmd('door', {"wall": "w4", "offset": 2.0, "width": 0.9, "height": 2.1, "top": "round"})]
+       cmd('door', {"wall": "w4", "offset": 2.0, "width": 0.9, "height": 2.1, "topShape": "round"})]
 rc, rr, so, se = run(SETUP + BAD + [INSPECT17], expect_ok=False)
 errs = errors(se)
 if len(errs) != len(BAD):
@@ -117,6 +117,6 @@ if len(errs) != len(BAD):
 insp = inspected(rr)
 check_model(insp, "after the refusals")
 if len(openings_of(insp)) != 3:
-    fail(f"the refused door was not placed: {[(o.get('id'), o.get('host')) for o in openings_of(insp)]}")
+    fail(f"the refused door was not placed: {[(o.get('id'), o.get('wall')) for o in openings_of(insp)]}")
 print("ok: stair.edit with nothing to change, deck.edit on a plain room and a round-top door are refused")
 print("PASS 02")

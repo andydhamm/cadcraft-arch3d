@@ -310,13 +310,15 @@ fn level_z(model: &ArchModel, index: u32) -> f64 {
 fn reply(model: &ArchModel, s: &Soffit) -> Value {
     let bottom = soffit_bottom(model, s);
     let ip = soffit_ring(model, s).and_then(|r| interior_point(&r));
+    let top = ip.and_then(|p| finished_ceiling_at(model, s.level, p));
     json!({
         "soffit": soffit_label(s.id),
         "handle": handle_json(soffit_handle(s.id)),
         "polygon": ring_json(model, s),
         "bottom": bottom.map(|z| z - level_z(model, s.level)),
         "bottomZ": bottom,
-        "top": ip.and_then(|p| finished_ceiling_at(model, s.level, p)),
+        "top": top.map(|z| z - level_z(model, s.level)),
+        "topZ": top,
         "moldings": !s.no_moldings,
         "room": ip.and_then(|p| room_at_point(model, s.level, p)).map(|r| room_label(r.id)),
     })
@@ -437,7 +439,7 @@ fn soffit_row(model: &ArchModel, s: &Soffit) -> Value {
     let ring = soffit_ring(model, s).unwrap_or_default();
     let tops = ring.iter().filter(|v| v.is_finite()).filter_map(|v| finished_ceiling_at(model, s.level, *v));
     let (lo, hi) = tops.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), z| (lo.min(z), hi.max(z)));
-    let top = if lo.is_finite() && hi.is_finite() { json!([lo, hi]) } else { Value::Null };
+    let top = (lo.is_finite() && hi.is_finite()).then_some([lo, hi]);
     let room = interior_point(&ring).and_then(|p| room_at_point(model, s.level, p)).map(|r| room_label(r.id));
     json!({
         "id": soffit_label(s.id),
@@ -446,7 +448,8 @@ fn soffit_row(model: &ArchModel, s: &Soffit) -> Value {
         "polygon": Value::Array(ring.into_iter().map(point_json).collect()),
         "bottom": bottom.map(|z| z - level_z(model, s.level)),
         "bottomZ": bottom,
-        "top": top,
+        "top": top.map(|t| t.map(|z| z - level_z(model, s.level))),
+        "topZ": top,
         "depth": s.depth,
         "over": s.over.iter().map(|c| cabinet_label(*c)).collect::<Vec<_>>(),
         "moldings": !s.no_moldings,
@@ -539,6 +542,10 @@ mod tests {
         let row = s.execute("arch.inspect", &json!({"soffits": true})).unwrap()["soffits"][0].clone();
         for r in [&made, &row] {
             assert!((r["bottom"].as_f64().unwrap() - 2.0).abs() < 1e-9 && (r["bottomZ"].as_f64().unwrap() - 5.0).abs() < 1e-9, "{r}");
+        }
+        let number = |v: &Value| if v.is_array() { v[0].as_f64().unwrap() } else { v.as_f64().unwrap() };
+        for r in [&made, &row] {
+            assert!((number(&r["top"]) - 2.7).abs() < 1e-9 && (number(&r["topZ"]) - 5.7).abs() < 1e-9, "{r}");
         }
     }
 

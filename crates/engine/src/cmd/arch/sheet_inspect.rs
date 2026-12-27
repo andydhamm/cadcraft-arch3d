@@ -108,9 +108,9 @@ pub(crate) fn inspect_sheets(d: &Drawing, p: &Value, out: &mut JsonMap<String, V
                 "number": sh.number,
                 "title": sh.title,
                 "layout": sh.name,
-                "size": sh.size,
+                "paper": sh.size,
                 "landscape": sh.landscape,
-                "paper": paper,
+                "paperSize": paper,
                 "views": views,
                 "titleBlock": Value::Object(title),
             })
@@ -150,7 +150,7 @@ mod tests {
         assert_eq!(v["schedules"][0]["kind"], "door", "{v}");
         assert!(v["schedules"][0]["table"].is_null(), "{v}");
         assert_eq!(v["sheets"][0]["layout"], "A101", "{v}");
-        assert_eq!(v["sheets"][0]["size"], "ARCH D", "{v}");
+        assert_eq!(v["sheets"][0]["paper"], "ARCH D", "{v}");
         assert_eq!(v["sheets"][0]["titleBlock"], json!({}), "{v}");
         assert_eq!(v["sheetSet"]["project"], "House", "{v}");
     }
@@ -224,7 +224,7 @@ mod tests {
         let v = inspect(&mut s, json!({"sheets": true}));
         let sheets = v["sheets"].as_array().expect("sheets array");
         assert_eq!(sheets.len(), 1, "{v}");
-        assert!(sheets[0]["paper"].is_null(), "unknown paper size should give null: {v}");
+        assert!(sheets[0]["paperSize"].is_null(), "unknown paper size should give null: {v}");
     }
 
     #[test]

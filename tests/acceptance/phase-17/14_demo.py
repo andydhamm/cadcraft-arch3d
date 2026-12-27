@@ -32,7 +32,7 @@ def steps_of(path):
 
 
 def cameras_of(steps):
-    return [st['params']['save'] for st in steps if st['cmd'] == 'camera' and isinstance(st['params'].get('save'), str)]
+    return [st['params']['name'] for st in steps if st['cmd'] == 'camera' and isinstance(st['params'].get('name'), str)]
 
 
 def check_house(insp, what, want_dashed):
@@ -55,15 +55,15 @@ def check_house(insp, what, want_dashed):
     if not rails:
         fail(f"{what}: deck {D} has its railing: {[(r.get('id'), r.get('host'), r.get('follows')) for r in railings_of(insp)]}")
     for r in rails:
-        p = r.get('path') or []
+        p = r.get('points') or []
         if len(p) >= 2 and abs(p[0][0] - p[-1][0]) < 1e-9 and abs(p[0][1] - p[-1][1]) < 1e-9:
             fail(f"{what}: deck {D} is against the house, so its railing {r.get('id')} leaves the ledger edge open (not a closed ring): {p}")
     ops = openings_of(insp)
     gridded = [o for o in ops if isinstance(o.get('grille'), dict) and o['grille'].get('across', 1) * o['grille'].get('down', 1) > 1]
     if len(gridded) < 3:
         fail(f"{what}: at least three windows with grilles: {[(o.get('id'), o.get('grille')) for o in ops]}")
-    if not [o for o in ops if o.get('top') == 'round']:
-        fail(f"{what}: a round-top window: {[(o.get('id'), o.get('top')) for o in ops]}")
+    if not [o for o in ops if o.get('topShape') == 'round']:
+        fail(f"{what}: a round-top window: {[(o.get('id'), o.get('topShape')) for o in ops]}")
     return S, D
 
 

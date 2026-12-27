@@ -31,10 +31,10 @@ fn stair_rows_report_the_detail_defaults() {
     let st = &v["stairs"][0];
     assert_eq!(st["openRisers"], json!(false));
     assert_eq!(st["stringers"], "two");
-    assert_eq!(st["underside"], json!(0.3));
+    assert_eq!(st["undersideDepth"], json!(0.3));
     assert_eq!(st["railLeft"], "auto");
     assert_eq!(st["railRight"], "auto");
-    assert_eq!(st["planCut"], json!(1.2));
+    assert_eq!(st["planCutHeight"], json!(1.2));
 }
 
 #[test]
@@ -88,8 +88,8 @@ fn room_rows_report_boards_and_rails_for_decks_only() {
         });
     });
     let v = inspect(&mut s, json!({"rooms": true}));
-    assert!(v["rooms"][0].get("boards").is_none() && v["rooms"][0].get("rails").is_none());
-    assert_eq!(v["rooms"][1]["boards"], json!(30.0));
+    assert!(v["rooms"][0].get("boardDirection").is_none() && v["rooms"][0].get("rails").is_none());
+    assert_eq!(v["rooms"][1]["boardDirection"], json!(30.0));
     assert_eq!(v["rooms"][1]["rails"], json!(["off", "on"]));
 }
 
@@ -109,19 +109,19 @@ fn opening_rows_report_top_grille_sides_and_glass() {
     });
     let v = inspect(&mut s, json!({"openings": true}));
     let o = &v["openings"][0];
-    assert_eq!(o["top"], "square");
+    assert_eq!(o["topShape"], "square");
     assert_eq!(o["roofOffset"], json!(0.15));
     assert!(o["grille"].is_null());
     assert_eq!(o["sillSides"], "right");
     assert_eq!(o["casingSides"], "right");
-    assert!(o["glassCentre"].is_array());
+    assert!(o["glassCenter"].is_array());
     assert_eq!(o["glassNormal"][1].as_f64(), Some(-1.0));
     let g = &v["openings"][1];
-    assert_eq!(g["top"], "round");
+    assert_eq!(g["topShape"], "round");
     assert_eq!(g["grille"], json!({"across": 3, "down": 2, "part": "top"}));
     assert_eq!(g["sillSides"], "both");
     let door = &v["openings"][2];
-    assert!(door["glassCentre"].is_null() && door["glassNormal"].is_null());
+    assert!(door["glassCenter"].is_null() && door["glassNormal"].is_null());
 }
 
 #[test]
@@ -155,7 +155,7 @@ fn a_turned_stairs_row_reports_its_landing_and_flights() {
     let v = inspect(&mut s, json!({"stairs": true}));
     assert!(v["stairs"][0].get("landings").is_none() && v["stairs"][0].get("turn").is_none(), "a straight stair has none");
     let st = &v["stairs"][1];
-    assert_eq!((&st["shape"], &st["turn"], &st["split"]), (&json!("l"), &json!("right"), &json!(6)));
+    assert_eq!((&st["shape"], &st["turn"], &st["risersToLanding"]), (&json!("l"), &json!("right"), &json!(6)));
     assert_eq!(st["landings"].as_array().map(Vec::len), Some(1));
     assert!(st["landings"][0]["elevation"].as_f64().is_some_and(|z| (z - 6.0 * 0.16875).abs() < 1e-9));
     let flights = st["flights"].as_array().cloned().unwrap_or_default();

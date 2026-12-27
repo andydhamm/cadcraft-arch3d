@@ -39,7 +39,7 @@ if len(errs) < len(bad):
 if render_replies(rows) or os.path.exists(out) or os.path.exists(os.path.join(tmp, 'lad')):
     fail('a refused render still rendered or wrote a file')
 lk = [r['look'] for r in rows if isinstance(r, dict) and isinstance(r.get('look'), dict)][-1]
-if lk.get('technique') != 'standard' or (lk.get('lens') or {}).get('projection') != 'rectilinear' or abs(float((lk.get('film') or {}).get('contrast', 0)) - 1.0) > 1e-12 or abs(float((lk.get('sun') or {}).get('disc', -1))) > 1e-12:
+if lk.get('technique') != 'standard' or lk.get('projection') != 'rectilinear' or abs(float((lk.get('film') or {}).get('contrast', 0)) - 1.0) > 1e-12 or abs(float((lk.get('sun') or {}).get('disc', -1))) > 1e-12:
     fail('the refused look commands left the look as it was: %r' % lk)
 cams = [r for r in rows if isinstance(r, dict) and isinstance(r.get('cameras'), list)][-1]['cameras']
 if cams:

@@ -128,7 +128,7 @@ fn run_niche(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
         "openings": [{
             "id": opening_label(id),
             "handle": handle_json(opening_handle(id)),
-            "host": wall_label(host),
+            "wall": wall_label(host),
             "offset": offset,
             "width": placed_width,
             "resized": resized,
@@ -137,7 +137,7 @@ fn run_niche(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
     }))
 }
 
-/// Add `depth`, `face` and `material` to the `openings` rows already in `out`. Read-only.
+/// Add `depth`, `side` and `material` to the `openings` rows already in `out`. Read-only.
 pub(crate) fn inspect_niche_rows(model: &ArchModel, out: &mut serde_json::Map<String, Value>) {
     let Some(Value::Array(rows)) = out.get_mut("openings") else {
         return;
@@ -155,7 +155,7 @@ pub(crate) fn inspect_niche_rows(model: &ArchModel, out: &mut serde_json::Map<St
         let face = o.face.map(|f| if f == Side::Left { "left" } else { "right" });
         if let Value::Object(m) = row {
             m.insert("depth".to_string(), json!(o.depth));
-            m.insert("face".to_string(), json!(face));
+            m.insert("side".to_string(), json!(face));
             m.insert("material".to_string(), json!(o.material));
         }
     }
@@ -388,7 +388,7 @@ mod tests {
         let mut s = walled();
         let r = s.execute("niche", &json!({"wall": "w0", "offset": 5.0})).expect("niche");
         let one = &r["openings"][0];
-        assert_eq!((one["id"].as_str(), one["host"].as_str()), (Some("o0"), Some("w0")));
+        assert_eq!((one["id"].as_str(), one["wall"].as_str()), (Some("o0"), Some("w0")));
         assert_eq!((one["offset"].as_f64(), one["width"].as_f64(), one["resized"].as_bool()), (Some(5.0), Some(0.6), Some(false)));
         assert!(one["handle"].is_string() && r["revision"].is_u64());
         let o = opening(&s, 0);
@@ -468,9 +468,12 @@ mod tests {
         s.execute("door", &json!({"wall": "w0", "offset": 6.0})).expect("door");
         let v = s.execute("arch.inspect", &json!({"openings": true})).expect("inspect");
         let rows = v["openings"].as_array().expect("rows");
-        assert_eq!((rows[0]["kind"].as_str(), rows[0]["depth"].as_f64(), rows[0]["face"].as_str()), (Some("niche"), Some(0.1), Some("right")));
+        assert_eq!((rows[0]["kind"].as_str(), rows[0]["depth"].as_f64(), rows[0]["side"].as_str()), (Some("niche"), Some(0.1), Some("right")));
         assert_eq!(rows[0]["material"].as_str(), Some("colour:#c04020"));
-        assert_eq!((rows[1]["depth"].as_f64(), rows[1]["face"].is_null(), rows[1]["material"].is_null()), (Some(0.0), true, true));
+        assert_eq!(
+            (rows[1]["depth"].as_f64(), rows[1]["side"].is_null() && rows[1].get("side").is_some(), rows[1]["material"].is_null()),
+            (Some(0.0), true, true)
+        );
     }
 
     #[test]

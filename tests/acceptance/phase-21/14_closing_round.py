@@ -116,9 +116,9 @@ for e in ELEVATIONS:
     near(w0.get('top'), e + 2.7, 1e-9, f"(1) E = {e}: the south wall's top")
     o0 = by_id(objects_named(insp, 'openings', 'openings'), 'o0', 'openings')
     o1 = by_id(objects_named(insp, 'openings', 'openings'), 'o1', 'openings')
-    if (o0.get('kind'), o0.get('host'), o1.get('kind'), o1.get('host')) != ('window', 'w0', 'door', 'w0'):
+    if (o0.get('kind'), o0.get('wall'), o1.get('kind'), o1.get('wall')) != ('window', 'w0', 'door', 'w0'):
         fail(f"(1) o0 is the window and o1 the door, both in w0: {o0}, {o1}")
-    near((o0.get('glassCentre') or [0, 0, None])[2], e + 1.6, 1e-6, f"(1) E = {e}: the window's glass centre height")
+    near((o0.get('glassCenter') or [0, 0, None])[2], e + 1.6, 1e-6, f"(1) E = {e}: the window's glass centre height")
     got = probed(rr, pts, what=f"(1) E = {e}")
     for (p, want), g in zip(cases, got):
         is_wall = isinstance(g, dict) and part(g) == 'wall'
@@ -176,7 +176,7 @@ for what, ops in (("window then niche", [WINDOW26, NICHE26]), ("niche then windo
     has_window, has_niche = WINDOW26 in ops, NICHE26 in ops
     rr, (j, binc) = export_glb([RING26] + ops + [cmd('arch.inspect', {"walls": True, "openings": True})], tmp,
                                f"niche-{what.replace(' ', '-')}.glb")
-    kinds = sorted(o.get('kind') for o in objects_named(inspected(rr), 'openings', 'openings') if o.get('host') == 'w2')
+    kinds = sorted(o.get('kind') for o in objects_named(inspected(rr), 'openings', 'openings') if o.get('wall') == 'w2')
     if kinds != sorted(['window'] * has_window + ['niche'] * has_niche):
         fail(f"(2) {what}: the north wall carries {kinds}")
     tris = wall_triangles(j, binc, 'w2')

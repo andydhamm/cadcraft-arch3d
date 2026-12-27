@@ -16,14 +16,14 @@ o=json.loads(sys.argv[1]).get("openings",[])
 assert len(o)==6, f"expected 6 openings, got {len(o)}"
 assert len({x["id"] for x in o})==6, "ids not unique"
 for x in o:
-    assert x["host"].startswith("w"), x
+    assert x["wall"].startswith("w"), x
     assert x["handle"].startswith("a000"), f"no proxy handle {x}"
     assert x["rough"]["width"]>x["width"] and x["rough"]["height"]>x["height"], f"rough must exceed finished: {x}"
     assert 0.0<x["offset"]<12.0, x
 k=sorted(x["kind"] for x in o); assert k.count("door")==2 and k.count("window")==4, k
-d=[x for x in o if x["kind"]=="door" and x["host"]=="w0"][0]
+d=[x for x in o if x["kind"]=="door" and x["wall"]=="w0"][0]
 assert d["style"]=="hinged" and d["hinge"] in ("left","right") and d["swing"] in ("in","out"), d
-s=[x for x in o if x["host"]=="w1"][0]; assert s["style"]=="sliding" and abs(s["width"]-2.4)<1e-6, s
+s=[x for x in o if x["wall"]=="w1"][0]; assert s["style"]=="sliding" and abs(s["width"]-2.4)<1e-6, s
 assert all(x["sill"]>0.5 for x in o if x["kind"]=="window"), "windows need a sill"
 print("ok:",len(o),"openings")
 PY

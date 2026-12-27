@@ -32,7 +32,7 @@ R=json.loads(sys.argv[1])["rooms"]
 assert len(R)==3, f"the phase-1 house has three rooms: {[(r['id'],r['name'],r['interiorArea']) for r in R]}"
 by={r["id"]:r for r in R}
 for i in ("r0","r1","r2"): assert not by[i]["livingIncluded"], f"{i} must be excluded: {by[i]}"
-assert by["r2"]["ceiling"] is not None and abs(by["r2"]["ceiling"]-1.0)<1e-9, f"low ceiling lost: {by['r2']}"
+assert by["r2"]["ceilingHeight"] is not None and abs(by["r2"]["ceilingHeight"]-1.0)<1e-9, f"low ceiling lost: {by['r2']}"
 liv=sum(r["standardArea"] for r in by.values() if r["livingIncluded"])
 assert abs(liv)<1e-9, f"nothing left to count: {liv}"
 print("ok: living-area exclusions")

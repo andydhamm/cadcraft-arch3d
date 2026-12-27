@@ -411,12 +411,12 @@ impl Library {
         if let Some(io) = library_io() {
             let sample = self.sample.clone();
             let (items, licences) = count_and_licences(&sample);
-            out.push(json!({"name": "sample", "items": items, "licences": licences, "readOnly": true}));
+            out.push(json!({"name": "sample", "items": items, "licenses": licences, "readOnly": true}));
         }
 
         let builtins = catalog::builtin_items();
         let (items, licences) = count_and_licences(&builtins);
-        out.push(json!({"name": "builtin", "items": items, "licences": licences, "readOnly": true}));
+        out.push(json!({"name": "builtin", "items": items, "licenses": licences, "readOnly": true}));
 
         let mut installed: BTreeMap<String, Vec<ItemRecord>> = BTreeMap::new();
         for item in &self.installed {
@@ -424,18 +424,18 @@ impl Library {
         }
         for (name, items) in installed {
             let (items, licences) = count_and_licences(&items);
-            out.push(json!({"name": name, "items": items, "licences": licences, "readOnly": true}));
+            out.push(json!({"name": name, "items": items, "licenses": licences, "readOnly": true}));
         }
 
         for (path, items) in &self.locals {
             let (items, licences) = count_and_licences(items);
-            out.push(json!({"name": path.clone(), "items": items, "licences": licences, "readOnly": true}));
+            out.push(json!({"name": path.clone(), "items": items, "licenses": licences, "readOnly": true}));
         }
 
         let mut user_items = self.user.clone();
         user_items.extend(self.added.iter().cloned().filter(|r| r.catalog == "user"));
         let (items, licences) = count_and_licences(&user_items);
-        out.push(json!({"name": "user", "items": items, "licences": licences, "readOnly": false}));
+        out.push(json!({"name": "user", "items": items, "licenses": licences, "readOnly": false}));
         out
     }
 

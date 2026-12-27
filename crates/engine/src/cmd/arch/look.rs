@@ -470,13 +470,11 @@ pub(crate) fn describe_look(l: &Look) -> Value {
         },
         "toneMap": enum_name(serde_json::to_value(l.tone_map)),
         "sun": {"on": l.sun.on, "intensity": l.sun.intensity, "shadows": l.sun.shadows, "angle": l.sun.angle, "disc": l.sun.disc},
-        "lens": {
-            "projection": enum_name(serde_json::to_value(l.lens.projection)),
-            "compression": l.lens.compression,
-            "shift": l.lens.shift,
-            "aperture": l.lens.aperture,
-            "focus": l.lens.focus,
-        },
+        "projection": enum_name(serde_json::to_value(l.lens.projection)),
+        "compression": l.lens.compression,
+        "shift": l.lens.shift,
+        "aperture": l.lens.aperture,
+        "focus": l.lens.focus,
         "film": {
             "bloom": l.film.bloom,
             "bloomThreshold": l.film.bloom_threshold,
@@ -770,7 +768,7 @@ pub(crate) fn apply_look_params(
 }
 
 /// [`apply_look_params`] with `allow_pick` saying whether `focus: {pick}` is accepted (left for the
-/// caller to resolve, `look.lens.focus` untouched): `render` and `camera {save}` allow it.
+/// caller to resolve, `look.lens.focus` untouched): `render` and `camera` allow it.
 pub(crate) fn apply_look_params_with(
     cmd: &str,
     params: &Value,
@@ -993,7 +991,8 @@ mod tests {
     fn look_reports_neutral_lens_film_and_disc() {
         let mut s = Session::new();
         let l = s.execute("look", &json!({})).unwrap()["look"].clone();
-        assert_eq!(l["lens"], json!({"projection": "rectilinear", "compression": 0.7, "shift": 0.0, "aperture": null, "focus": null}));
+        let lens = json!({"projection": "rectilinear", "compression": 0.7, "shift": 0.0, "aperture": null, "focus": null});
+        assert!(lens.as_object().unwrap().iter().all(|(k, v)| l[k] == *v), "{l}");
         assert_eq!(
             l["film"],
             json!({"bloom": 0.0, "bloomThreshold": 1.0, "vignette": 0.0, "whiteBalance": null, "contrast": 1.0, "saturation": 1.0, "lift": 0.0})
@@ -1005,9 +1004,10 @@ mod tests {
     fn look_sets_and_refuses_lens_keys() {
         let mut s = Session::new();
         let r = s.execute("look", &json!({"projection": "panini", "compression": 0.5, "shift": 0.25, "aperture": 2.8, "focus": 4})).unwrap();
-        assert_eq!(r["look"]["lens"], json!({"projection": "panini", "compression": 0.5, "shift": 0.25, "aperture": 2.8, "focus": 4.0}));
+        let lens = json!({"projection": "panini", "compression": 0.5, "shift": 0.25, "aperture": 2.8, "focus": 4.0});
+        assert!(lens.as_object().unwrap().iter().all(|(k, v)| r["look"][k] == *v), "{r}");
         let r = s.execute("look", &json!({"aperture": null, "focus": null})).unwrap();
-        assert!(r["look"]["lens"]["aperture"].is_null() && r["look"]["lens"]["focus"].is_null());
+        assert!(r["look"]["aperture"].is_null() && r["look"]["focus"].is_null());
         for p in [
             json!({"projection": "fisheye"}),
             json!({"compression": 1.5}),
@@ -1078,7 +1078,7 @@ mod tests {
         assert!(s.execute("camera.edit", &json!({"name": "c1", "focus": {"pick": [1, 1]}})).is_err());
         assert!(s.execute("camera.edit", &json!({"name": "c1", "shift": 5})).is_err());
         let r = s.execute("arch.inspect", &json!({"cameras": true})).unwrap();
-        assert_eq!(r["cameras"][0]["look"]["lens"]["projection"], json!("panini"));
+        assert_eq!(r["cameras"][0]["look"]["projection"], json!("panini"));
         assert!(s.doc().unwrap().arch.look.lens.is_default());
     }
 
@@ -1123,7 +1123,7 @@ mod tests {
         assert_eq!(effective_look(&m, Some(&cam)), own);
         let d = describe_look(&own);
         let keys: Vec<&str> = d.as_object().map(|o| o.keys().map(String::as_str).collect()).unwrap_or_default();
-        assert_eq!(keys.len(), 12, "{keys:?}");
+        assert_eq!(keys.len(), 16, "{keys:?}");
     }
 
     #[test]
@@ -1282,7 +1282,7 @@ mod tests {
         let mut s = Session::new();
         assert!(s.execute("look", &json!({"focus": {"pick": [100, 100]}})).is_err());
         let r = s.execute("look", &json!({"focus": 5.0})).unwrap();
-        assert_eq!(r["look"]["lens"]["focus"], json!(5.0));
+        assert_eq!(r["look"]["focus"], json!(5.0));
     }
 
     #[test]
@@ -1387,7 +1387,7 @@ mod tests {
 
         // Verify state unchanged
         let r = s.execute("look", &json!({})).unwrap();
-        assert_eq!(r["look"]["lens"]["projection"], "rectilinear");
+        assert_eq!(r["look"]["projection"], "rectilinear");
         assert_eq!(r["look"]["film"]["bloom"], 0.0);
     }
 
@@ -1659,11 +1659,11 @@ mod tests {
             "toneMap": first["toneMap"],
             "cutaway": first["cutaway"],
             "nearClip": first["nearClip"],
-            "projection": first["lens"]["projection"],
-            "compression": first["lens"]["compression"],
-            "shift": first["lens"]["shift"],
-            "aperture": first["lens"]["aperture"],
-            "focus": first["lens"]["focus"],
+            "projection": first["projection"],
+            "compression": first["compression"],
+            "shift": first["shift"],
+            "aperture": first["aperture"],
+            "focus": first["focus"],
             "film": first["film"],
         });
         let second = s.execute("look", &replay).unwrap()["look"].clone();
@@ -1701,11 +1701,11 @@ mod tests {
             "cutaway": first["cutaway"],
             "clip": first["clip"],
             "nearClip": first["nearClip"],
-            "projection": first["lens"]["projection"],
-            "compression": first["lens"]["compression"],
-            "shift": first["lens"]["shift"],
-            "aperture": first["lens"]["aperture"],
-            "focus": first["lens"]["focus"],
+            "projection": first["projection"],
+            "compression": first["compression"],
+            "shift": first["shift"],
+            "aperture": first["aperture"],
+            "focus": first["focus"],
             "film": first["film"],
         });
         let second = s.execute("look", &replay).unwrap()["look"].clone();

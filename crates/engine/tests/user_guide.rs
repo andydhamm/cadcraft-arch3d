@@ -704,10 +704,10 @@ fn user_guide_hostile_camera_params() {
     let r = session.execute("camera", &serde_json::json!({"name":null,"kind":"full","eye":[0,0,1],"target":[0,0,0],"fov":60}));
     assert!(r.is_err(), "null save name should be refused");
     // use requires name
-    let r = session.execute("camera", &serde_json::json!({"use":null}));
+    let r = session.execute("camera.use", &serde_json::json!({"name":null}));
     assert!(r.is_err(), "null use name should be refused");
     // delete requires name
-    let r = session.execute("camera", &serde_json::json!({"delete":null}));
+    let r = session.execute("camera.delete", &serde_json::json!({"name":null}));
     assert!(r.is_err(), "null delete name should be refused");
     // use of non-existent camera
     let r = session.execute("camera.use", &serde_json::json!({"name":"nonexistent"}));
@@ -1622,7 +1622,7 @@ fn user_guide_electrical_and_split_level_blocks_run() {
     let flights: Vec<(u64, u64)> = stairs.iter().filter_map(|s| Some((s.get("fromLevel")?.as_u64()?, s.get("toLevel")?.as_u64()?))).collect();
     assert_eq!(flights, [(0, 1), (1, 2)], "two half flights meeting on the landing: {inspect}");
     for (stair, rise) in stairs.iter().zip([1.35, 1.35]) {
-        let got = stair.get("rise").and_then(serde_json::Value::as_f64).unwrap_or(f64::NAN);
+        let got = stair.get("totalRise").and_then(serde_json::Value::as_f64).unwrap_or(f64::NAN);
         assert!((got - rise).abs() < 1e-6, "each half flight rises 1.35 m, got {got}: {inspect}");
     }
 }

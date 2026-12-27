@@ -41,7 +41,7 @@ if not any(l['kind'] == 'opening' and l['id'] == 'o0' for l in L):
     fail("no line belongs to the door o0")
 if any(l['kind'] == 'opening' and l['id'] != 'o0' for l in L):
     fail("a line names an opening that does not exist")
-ins_pt = pt(v.get('insert'), 'insert')
+ins_pt = pt(v.get('at'), 'at')
 b = [num(q, 'bounds') for q in v.get('bounds') or []]
 want_b = [ins_pt[0], ins_pt[1], ins_pt[0] + e[2] - e[0], ins_pt[1] + e[3] - e[1]]
 if len(b) != 4 or any(abs(p - q) > 1e-6 for p, q in zip(b, want_b)):

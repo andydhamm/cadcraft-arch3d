@@ -64,7 +64,7 @@ fn parse_pattern(v: &Value) -> Result<TilePattern> {
         .collect::<Result<Vec<_>>>()?;
     let mut pattern = TilePattern { shape, layout, tile, colours, ..TilePattern::default() };
     if let Some(g) = given(m, "grout") {
-        let g = g.as_object().ok_or_else(|| bad(CMD, "`pattern.grout` must be {width, colour}"))?;
+        let g = g.as_object().ok_or_else(|| bad(CMD, "`pattern.grout` must be {width, color}"))?;
         if let Some(k) = g.keys().find(|k| !["width", "color"].contains(&k.as_str())) {
             return Err(bad(CMD, format!("`pattern.grout.{k}` is not a grout key")));
         }
@@ -280,7 +280,7 @@ mod tests {
             .unwrap();
         assert_eq!(r["item"], "user:slate-grey");
         assert_eq!(r["material"]["class"], "stone");
-        assert_eq!(r["material"]["colour"], "#405060");
+        assert_eq!(r["material"]["color"], "#405060");
         let spec = s.library.material_spec("user:slate-grey").unwrap();
         assert_eq!((spec.name.as_str(), spec.colour, spec.pattern.is_none()), ("Slate Grey", [0x40, 0x50, 0x60], true));
         // The same name again gets its own item.
@@ -300,9 +300,9 @@ mod tests {
         let repeat = spec.pattern.as_ref().unwrap().repeat();
         assert_eq!(spec.size, repeat);
         assert_eq!(r["material"]["size"], json!(repeat));
-        assert_eq!(r["material"]["pattern"]["grout"]["colour"], "#cccccc");
+        assert_eq!(r["material"]["pattern"]["grout"]["color"], "#cccccc");
         // The first pattern colour is the material's colour.
-        assert_eq!(r["material"]["colour"], "#aa0000");
+        assert_eq!(r["material"]["color"], "#aa0000");
         // A size beside a pattern is refused.
         assert!(s.execute("material.new", &json!({"name": "X", "pattern": pattern, "size": [1, 1]})).is_err());
     }
@@ -445,9 +445,9 @@ mod tests {
         let pat = spec.pattern.as_ref().unwrap();
         assert_eq!(pat.colours, vec![[0xaa, 0xbb, 0xcc]]);
         assert_eq!(pat.grout_colour, [0xdd, 0xee, 0xff]);
-        assert_eq!(r["material"]["colour"], "#aabbcc");
-        assert_eq!(r["material"]["pattern"]["colours"], json!(["#aabbcc"]));
-        assert_eq!(r["material"]["pattern"]["grout"]["colour"], "#ddeeff");
+        assert_eq!(r["material"]["color"], "#aabbcc");
+        assert_eq!(r["material"]["pattern"]["colors"], json!(["#aabbcc"]));
+        assert_eq!(r["material"]["pattern"]["grout"]["color"], "#ddeeff");
     }
 
     /// The name limit is inclusive: 120 characters after trimming are taken, 121 refused.
@@ -500,7 +500,7 @@ mod tests {
             let id = r["item"].as_str().unwrap().to_string();
             assert_eq!(s.library.material_spec(&id).unwrap().class, class);
             assert_eq!(r["material"]["class"], json!(class));
-            for key in ["class", "colour", "texture", "size", "roughness", "metalness", "transparency", "pattern"] {
+            for key in ["class", "color", "texture", "size", "roughness", "metalness", "transparency", "pattern"] {
                 assert!(r["material"].get(key).is_some(), "the reply lacks `{key}`");
             }
         }
@@ -561,9 +561,9 @@ mod tests {
         assert_eq!(pat.colours, vec![[0x11, 0x22, 0x33]]);
         assert_eq!(pat.grout_width, 0.005);
         assert_eq!(r["material"]["pattern"]["tile"], json!([0.3, 0.15]));
-        assert_eq!(r["material"]["pattern"]["colours"], json!(["#112233"]));
+        assert_eq!(r["material"]["pattern"]["colors"], json!(["#112233"]));
         // The grout colour defaults to a #rrggbb string when it is not given.
-        let grout = r["material"]["pattern"]["grout"]["colour"].as_str().expect("the grout colour");
+        let grout = r["material"]["pattern"]["grout"]["color"].as_str().expect("the grout colour");
         assert!(grout.starts_with('#') && grout.len() == 7, "{grout}");
     }
 }

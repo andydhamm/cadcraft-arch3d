@@ -1,8 +1,8 @@
 //! Parameters of the commands for rooms, levels, stairs, ceilings, wiring, and the delete commands.
 
-use super::{Table, may, must, table};
+use super::{ParamTable, may, must, table};
 
-pub(super) const TABLES: &[Table] = &[
+pub(super) const TABLES: &[ParamTable] = &[
     table(
         "room",
         &[&[

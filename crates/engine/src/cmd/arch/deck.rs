@@ -17,10 +17,10 @@
 //!   name per edge of the stored ring (edge i runs from vertex i to i+1, after the trailing
 //!   duplicate is dropped and the ring made counter-clockwise). All "auto" is stored empty.
 //!
-//! Returns `{"id":"r0","handle":"...","deckHeight":h,"interiorArea":a,"boardDirection":deg|null,
+//! Returns `{"id":"r0","handle":"...","height":h,"interiorArea":a,"boardDirection":deg|null,
 //! "rails":[names],"railings":[labels]}`.
 //!
-//! `deck.edit` (`{id, boards?, rails?, height?}`) changes those values on an existing deck.
+//! `deck.edit` (`{id, boardDirection?, rails?, height?}`) changes those values on an existing deck.
 
 use super::level_ref::given_level;
 use cadcraft_arch::poly::{ensure_ccw, is_simple, region_area, ring_area};
@@ -158,7 +158,7 @@ fn run_deck_edit(s: &mut Session, p: &Value) -> Result<Value> {
     let room = d.arch.rooms.get(pos).ok_or_else(err)?;
     Ok(json!({
         "deck": format!("r{}", id.0),
-        "deckHeight": room.deck_height,
+        "height": room.deck_height,
         "boardDirection": room.deck_boards,
         "rails": rails_json(room),
         "railings": deck_rail_labels(&d.arch, id),
@@ -254,7 +254,7 @@ fn run_deck(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({
         "id": format!("r{}", id.0),
         "handle": cadcraft_doc::arch::handle_json(cadcraft_arch::room_handle(id)),
-        "deckHeight": height,
+        "height": height,
         "interiorArea": interior_area,
         "boardDirection": boards,
         "rails": rails_reply,
@@ -417,7 +417,7 @@ mod tests {
         assert_eq!(d.arch.rooms[0].deck_height, Some(0.9));
         assert_eq!(d.arch.rooms[0].name, "Back Deck");
         assert_eq!(r["id"].as_str().unwrap(), "r0");
-        assert_eq!(r["deckHeight"].as_f64().unwrap(), 0.9);
+        assert_eq!(r["height"].as_f64().unwrap(), 0.9);
         assert_eq!(r["interiorArea"].as_f64().unwrap(), 9.0);
     }
 
@@ -585,7 +585,7 @@ mod tests {
         }
         assert_eq!(s.doc().unwrap().arch.rooms[0].deck_height, Some(0.9));
         let r = s.execute("deck.edit", &json!({"id": "r0", "height": 1.2})).unwrap();
-        assert_eq!(r["deckHeight"], json!(1.2));
+        assert_eq!(r["height"], json!(1.2));
     }
 
     #[test]
@@ -646,9 +646,9 @@ mod tests {
         assert!(s.execute("deck.edit", &json!({"id": "r0", "height": 10.0})).is_err());
         // Just inside the boundaries are accepted.
         let r = s.execute("deck.edit", &json!({"id": "r0", "height": 0.001})).unwrap();
-        assert_eq!(r["deckHeight"], json!(0.001));
+        assert_eq!(r["height"], json!(0.001));
         let r = s.execute("deck.edit", &json!({"id": "r0", "height": 9.999})).unwrap();
-        assert_eq!(r["deckHeight"], json!(9.999));
+        assert_eq!(r["height"], json!(9.999));
     }
 
     #[test]

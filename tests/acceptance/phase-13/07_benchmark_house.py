@@ -29,8 +29,8 @@ print(f"joins from the wall geometry: {joins}")
 if min(joins.values()) < 8:
     fail(f"at least 8 L, 8 T and 8 X joins: {joins}")
 wall_by = {w['id']: w for w in walls}
-doors = [o for o in ops if o.get('kind') == 'door' and wall_by.get(o.get('host'), {}).get('exterior') is False]
-windows = [o for o in ops if o.get('kind') == 'window' and wall_by.get(o.get('host'), {}).get('exterior') is True]
+doors = [o for o in ops if o.get('kind') == 'door' and wall_by.get(o.get('wall'), {}).get('exterior') is False]
+windows = [o for o in ops if o.get('kind') == 'window' and wall_by.get(o.get('wall'), {}).get('exterior') is True]
 if not (150 <= len(ops) <= 170) or len(doors) < 40 or len(windows) < 40:
     fail(f"150 to 170 openings with at least 40 doors in partitions and 40 windows in the exterior: {len(ops)}, "
          f"{len(doors)} doors, {len(windows)} windows")

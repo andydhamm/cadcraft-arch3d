@@ -7,7 +7,7 @@ _, rows, _, _ = run(HOUSE + ROOF + ['section {"from":[-1,4],"to":[11,4],"look":[
 v = views_of(rows)[0]
 if v.get('kind') != 'section' or v.get('layer') != 'A-SECT':
     fail(f"kind/layer {v.get('kind')!r} {v.get('layer')!r}, want 'section' on 'A-SECT'")
-cut = v.get('cut')
+cut = [v.get('from'), v.get('to')] if v.get('from') else None
 if not isinstance(cut, list) or len(cut) != 2 or pt(cut[0], 'cut') != [-1.0, 4.0] or pt(cut[1], 'cut') != [11.0, 4.0]:
     fail(f"cut line {cut}, want [[-1,4],[11,4]]")
 rings = []

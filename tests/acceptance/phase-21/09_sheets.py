@@ -39,8 +39,8 @@ made_ = [r for r in rr if isinstance(r, dict) and 'sheet' in r and 'views' in r]
 if [r.get('layout') for r in made_[:3]] != ['Plans', 'Ceiling', 'Elevations']:
     fail(f"each sheet reply names its layout: {[r.get('layout') for r in made_]}")
 for r in made_[:3]:
-    if r.get('paper') is None or abs(r['paper'][0] - 914.4) > 0.5 or abs(r['paper'][1] - 609.6) > 0.5:
-        fail(f"sheet {r.get('sheet')} is ARCH D landscape (914.4 x 609.6 mm): {r.get('paper')}")
+    if r.get('paperSize') is None or abs(r['paperSize'][0] - 914.4) > 0.5 or abs(r['paperSize'][1] - 609.6) > 0.5:
+        fail(f"sheet {r.get('sheet')} is ARCH D landscape (914.4 x 609.6 mm): {r.get('paperSize')}")
     for sv in r.get('views') or []:
         if not sv.get('viewport') or abs(num(sv.get('scale'), 'scale') - 50) > 1e-9:
             fail(f"sheet {r.get('sheet')}: every view gets a viewport at 1:50: {sv}")

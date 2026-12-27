@@ -8,7 +8,7 @@
 #        -> {"categories": [{"name", "items", "icon"}], "items": [record], "total", "query": {"text", "chips"},
 #            "back": bool, "forward": bool, "folders"?: [{"name", "items"}]}
 #   record = {"id", "name", "category", "folder", "kind", "symbolType", "placement", "size", "keywords", "tags", "source",
-#             "licence", "author", "catalog", "readOnly", "elevation", "cutout", "notes"}
+#             "license", "author", "catalog", "readOnly", "elevation", "cutout", "notes"}
 #   library.item {"item"} -> {"item": record};  library.icon {"item"? | "category"?, "cache"?: bool} -> {"png" (base64), "hash", "cached"}
 #   library.tag {"item", "tag", "on"?}; library.filter {"name"} or {}, library.filter.apply {"name"}, library.filter.delete {"name"} -> {"filters"}
 #   library.install {"path": dir} -> {"catalog", "items", "skipped": [{"file", "reason"}]}

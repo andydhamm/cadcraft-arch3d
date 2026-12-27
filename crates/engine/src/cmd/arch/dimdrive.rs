@@ -52,7 +52,7 @@ fn resolve_object_handle(s: &Session, p: &Value, dim: &cadcraft_doc::Dimension, 
 }
 
 fn run_dimdrive(s: &mut Session, p: &Value) -> Result<Value> {
-    let h = match p.get("dimension").or_else(|| p.get("handle")) {
+    let h = match p.get("dimension") {
         Some(v) => parse_handle(v).ok_or_else(|| bad("dimdrive", "`dimension` must be a handle"))?,
         None => return Err(bad("dimdrive", "`dimension` is required")),
     };

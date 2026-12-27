@@ -203,8 +203,12 @@ fn apply_title_values(s: &mut Session, sheet: &cadcraft_doc::arch::sheet::Sheet)
     Ok(())
 }
 
-/// Set the project information (name, number, client, date) shown in title blocks.
+/// Set what is known of the project: its name and date, which title blocks show, its number and its client.
 fn run_project_info(s: &mut Session, p: &Value) -> Result<Value> {
+    super::sheets::guarded(s, |s| set_project_info(s, p))
+}
+
+fn set_project_info(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "project.info";
     let mut set = s.doc()?.arch.sheet_set.clone();
     let mut given = false;

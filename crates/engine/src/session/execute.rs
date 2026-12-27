@@ -38,7 +38,7 @@ impl Session {
         }
         // Before anything else looks at a parameter: a misspelled one must not be reported as, say,
         // a missing material.
-        cmd::arch::params::check(spec.id, params)?;
+        let params = &*cmd::arch::params::check(spec.id, params)?;
         // A command that may read a view's generated geometry gets a catch-up refresh while
         // deferral is on; the refresh is not part of the command's undo step.
         if self.views_deferred && !cmd::arch::views::defer_safe(spec.id) {

@@ -24,7 +24,7 @@ fn pane_rows(model: &ArchModel, o: &cadcraft_doc::Opening) -> Vec<Value> {
         .iter()
         .map(|p| {
             json!({
-                "centre": [
+                "center": [
                     finite_or(p.centre[0], 0.0),
                     finite_or(p.centre[1], 0.0),
                     finite_or(p.centre[2], 0.0)
@@ -44,7 +44,7 @@ fn leaf_box_rows(model: &ArchModel, o: &cadcraft_doc::Opening) -> Vec<Value> {
         .iter()
         .map(|b| {
             json!({
-                "centre": [
+                "center": [
                     finite_or(b.centre[0], 0.0),
                     finite_or(b.centre[1], 0.0),
                     finite_or(b.centre[2], 0.0)
@@ -58,7 +58,7 @@ fn leaf_box_rows(model: &ArchModel, o: &cadcraft_doc::Opening) -> Vec<Value> {
         .collect()
 }
 
-/// What an L or U stair adds to its row: `turn`, `split` (risers before the landing), `landings`
+/// What an L or U stair adds to its row: `turn`, `risersToLanding` (risers before the landing), `landings`
 /// (outline, walking surface and underside) and `flights` (foot, direction in degrees, elevation of
 /// the foot, risers, treads, run and rise), lowest first.
 fn landing_fields(model: &ArchModel, s: &cadcraft_doc::arch::Stair, obj: &mut JsonMap<String, Value>) {
@@ -74,7 +74,7 @@ fn landing_fields(model: &ArchModel, s: &cadcraft_doc::arch::Stair, obj: &mut Js
     let landings: Vec<Value> =
         parts.landings.iter().map(|l| json!({ "polygon": points(l.ring()), "elevation": l.top, "underside": l.bottom() })).collect();
     obj.insert("turn".to_string(), json!(s.turn.name()));
-    obj.insert("split".to_string(), json!(cadcraft_arch::stair_layout::risers_before_landing(s)));
+    obj.insert("risersToLanding".to_string(), json!(cadcraft_arch::stair_layout::risers_before_landing(s)));
     obj.insert("landings".to_string(), Value::Array(landings));
     obj.insert("flights".to_string(), parts.flights.iter().map(flight).collect());
 }
@@ -86,10 +86,10 @@ pub(crate) fn inspect_details(model: &ArchModel, out: &mut JsonMap<String, Value
             let Value::Object(obj) = row else { continue };
             obj.insert("openRisers".to_string(), json!(s.open_risers));
             obj.insert("stringers".to_string(), json!(s.stringers.name()));
-            obj.insert("underside".to_string(), json!(s.underside));
+            obj.insert("undersideDepth".to_string(), json!(s.underside));
             obj.insert("railLeft".to_string(), json!(s.rail_left.name()));
             obj.insert("railRight".to_string(), json!(s.rail_right.name()));
-            obj.insert("planCut".to_string(), json!(s.plan_cut));
+            obj.insert("planCutHeight".to_string(), json!(s.plan_cut));
             landing_fields(model, s, obj);
             // Only a curved flight carries `arc`: radius and sweep are signed, positive to the left.
             if s.turn_radius != 0.0 && s.turn_radius.is_finite() {
@@ -131,7 +131,7 @@ pub(crate) fn inspect_details(model: &ArchModel, out: &mut JsonMap<String, Value
                 continue;
             }
             let rails: Vec<&str> = r.deck_rails.iter().map(|s| s.name()).collect();
-            obj.insert("boards".to_string(), json!(r.deck_boards));
+            obj.insert("boardDirection".to_string(), json!(r.deck_boards));
             obj.insert("rails".to_string(), json!(rails));
         }
     }
@@ -140,13 +140,13 @@ pub(crate) fn inspect_details(model: &ArchModel, out: &mut JsonMap<String, Value
             let Value::Object(obj) = row else { continue };
             let grille = o.grille.map(|g| json!({"across": g.across, "down": g.down, "part": if g.top_only { "top" } else { "whole" }}));
             let glass = glass_plane(model, o);
-            obj.insert("top".to_string(), json!(o.top.name()));
+            obj.insert("topShape".to_string(), json!(o.top.name()));
             obj.insert("topRise".to_string(), json!(o.top_rise));
             obj.insert("roofOffset".to_string(), json!(o.roof_offset));
             obj.insert("grille".to_string(), json!(grille));
             obj.insert("sillSides".to_string(), json!(o.sill_sides.name()));
             obj.insert("casingSides".to_string(), json!(o.casing_sides.name()));
-            obj.insert("glassCentre".to_string(), json!(glass.map(|g| [g.centre.x, g.centre.y, g.centre.z])));
+            obj.insert("glassCenter".to_string(), json!(glass.map(|g| [g.centre.x, g.centre.y, g.centre.z])));
             obj.insert("glassNormal".to_string(), json!(glass.map(|g| [g.normal.x, g.normal.y])));
             obj.insert("panes".to_string(), Value::Array(pane_rows(model, o)));
             obj.insert("leafBoxes".to_string(), Value::Array(leaf_box_rows(model, o)));
@@ -215,10 +215,10 @@ mod tests {
         let s = &out["stairs"][0];
         assert_eq!(s["openRisers"], false);
         assert_eq!(s["stringers"], "two");
-        assert_eq!(s["underside"], 0.3);
+        assert_eq!(s["undersideDepth"], 0.3);
         assert_eq!(s["railLeft"], "auto");
         assert_eq!(s["railRight"], "auto");
-        assert_eq!(s["planCut"], 1.2);
+        assert_eq!(s["planCutHeight"], 1.2);
     }
 
     #[test]
@@ -282,9 +282,9 @@ mod tests {
         let mut out = make_out(false, false, false, true);
         inspect_details(&model, &mut out);
         let o = &out["openings"][0];
-        assert!(o["glassCentre"].is_null(), "door has no glass");
+        assert!(o["glassCenter"].is_null(), "door has no glass");
         assert!(o["glassNormal"].is_null());
-        assert_eq!(o["top"], "square");
+        assert_eq!(o["topShape"], "square");
         assert_eq!(o["topRise"], 0.0);
         assert_eq!(o["roofOffset"], 0.15);
         assert!(o["grille"].is_null());
@@ -300,9 +300,9 @@ mod tests {
         let mut out = make_out(false, false, false, true);
         inspect_details(&model, &mut out);
         let o = &out["openings"][0];
-        assert!(o["glassCentre"].is_array(), "window should have glassCentre");
+        assert!(o["glassCenter"].is_array(), "window should have glassCenter");
         assert!(o["glassNormal"].is_array());
-        assert_eq!(o["glassCentre"].as_array().unwrap().len(), 3);
+        assert_eq!(o["glassCenter"].as_array().unwrap().len(), 3);
         assert_eq!(o["glassNormal"].as_array().unwrap().len(), 2);
     }
 
@@ -319,7 +319,7 @@ mod tests {
         let mut out = make_out(false, false, true, false);
         inspect_details(&model, &mut out);
         let r = &out["rooms"][0];
-        assert!(r.get("boards").is_none(), "non-deck room should not have boards key");
+        assert!(r.get("boardDirection").is_none(), "non-deck room should not have boards key");
         assert!(r.get("rails").is_none(), "non-deck room should not have rails key");
     }
 
@@ -338,7 +338,7 @@ mod tests {
         let mut out = make_out(false, false, true, false);
         inspect_details(&model, &mut out);
         let r = &out["rooms"][0];
-        assert_eq!(r["boards"], 90.0);
+        assert_eq!(r["boardDirection"], 90.0);
         assert_eq!(r["rails"], json!([]));
     }
 
@@ -361,7 +361,7 @@ mod tests {
         let boxes = out["openings"][0]["leafBoxes"].as_array().map_or(Vec::new(), |a| a.to_vec());
         assert_eq!(boxes.len(), 4, "a four-leaf bifold reports four leaf boxes");
         for b in &boxes {
-            assert_eq!(b["centre"].as_array().map_or(0, |c| c.len()), 3);
+            assert_eq!(b["center"].as_array().map_or(0, |c| c.len()), 3);
             assert!(b["width"].as_f64().is_some_and(|w| w > 0.0), "a leaf box has a real width");
             assert!(b["thickness"].as_f64().is_some_and(|t| t > 0.0), "a leaf box has a real thickness");
         }
@@ -387,7 +387,7 @@ mod tests {
         inspect_details(&model, &mut out);
         let panes = out["openings"][0]["panes"].as_array().map_or(Vec::new(), |a| a.to_vec());
         assert_eq!(panes.len(), 2, "a double-hung window reports two panes");
-        assert!(panes[0]["centre"] != panes[1]["centre"], "the two sashes are not on one plane");
+        assert!(panes[0]["center"] != panes[1]["center"], "the two sashes are not on one plane");
     }
 
     /// The rows `arch.inspect` reports are the pane list `cadcraft_arch3d::opening_parts` answers, key
@@ -415,7 +415,7 @@ mod tests {
         assert!(!rows.is_empty(), "a double-hung window glazes its panes");
         assert_eq!(rows.len(), listed.len(), "one row per pane the builder reports");
         for (row, p) in rows.iter().zip(&listed) {
-            let centre = row["centre"].as_array().map_or(Vec::new(), |a| a.to_vec());
+            let centre = row["center"].as_array().map_or(Vec::new(), |a| a.to_vec());
             assert_eq!(centre.len(), 3, "a pane row names a three part centre");
             for (v, want) in centre.iter().zip(p.centre) {
                 let got = v.as_f64().map_or(f64::NAN, |v| v);
@@ -451,8 +451,8 @@ mod tests {
             let leaves = row["leafBoxes"].as_array().map_or(Vec::new(), |a| a.to_vec());
             assert!(panes.is_empty(), "the panes of a hostile opening are empty: {row}");
             assert!(leaves.is_empty(), "a window has no leaf boxes: {row}");
-            assert!(row.get("glassCentre").is_some(), "the row keeps its other keys: {row}");
-            assert!(row.get("top").is_some(), "the row keeps its other keys: {row}");
+            assert!(row.get("glassCenter").is_some(), "the row keeps its other keys: {row}");
+            assert!(row.get("topShape").is_some(), "the row keeps its other keys: {row}");
         }
     }
 
@@ -511,6 +511,6 @@ mod tests {
         let s = &out["stairs"][0];
         assert!(s.get("openRisers").is_some());
         assert!(s.get("stringers").is_some());
-        assert!(s.get("underside").is_some());
+        assert!(s.get("undersideDepth").is_some());
     }
 }

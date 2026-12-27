@@ -14,7 +14,7 @@ for m in mats:
     s = m.get('material')
     if not isinstance(s, dict):
         fail(m['id'] + ': a material item must carry its settings under material: ' + json.dumps(m)[:300])
-    col = s.get('colour')
+    col = s.get('color')
     if not (isinstance(col, str) and len(col) == 7 and col[0] == '#'):
         fail(m['id'] + ': colour ' + repr(col))
     sz = s.get('size')

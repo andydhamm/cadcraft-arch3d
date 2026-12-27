@@ -8,20 +8,20 @@ fn hex(c: [u8; 3]) -> String {
 }
 
 /// A material spec as command replies spell it: every colour `#rrggbb`, the grout as
-/// `{width, colour}`. Storage (user catalog files, the drawing) keeps the serde form.
+/// `{width, color}`. Storage (user catalog files, the drawing) keeps the serde form.
 pub(crate) fn spec_json(m: &MaterialSpec) -> Value {
     let pattern = m.pattern.as_ref().map(|p| {
         json!({
             "shape": p.shape.key(),
             "layout": p.layout.key(),
             "tile": p.tile,
-            "colours": p.colours.iter().map(|c| hex(*c)).collect::<Vec<_>>(),
-            "grout": { "width": p.grout_width, "colour": hex(p.grout_colour) },
+            "colors": p.colours.iter().map(|c| hex(*c)).collect::<Vec<_>>(),
+            "grout": { "width": p.grout_width, "color": hex(p.grout_colour) },
         })
     });
     let mut out = json!({
         "class": m.class,
-        "colour": hex(m.colour),
+        "color": hex(m.colour),
         "texture": m.texture,
         "size": m.size,
         "roughness": m.roughness,

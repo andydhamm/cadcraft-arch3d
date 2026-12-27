@@ -1,6 +1,6 @@
 //! Parameters of the commands for drawn views, plan views, sheets, schedules, dimensions and arch.inspect.
 
-use super::{Param, Table, may, must, table};
+use super::{Param, ParamTable, may, must, table};
 
 const CORNER: &[Param] = &[must("object", "label", ""), must("corner", "word", "")];
 
@@ -50,7 +50,7 @@ const SETTINGS: &[Param] = &[
     ]]),
 ];
 
-pub(super) const TABLES: &[Table] = &[
+pub(super) const TABLES: &[ParamTable] = &[
     table(
         "elevation",
         &[&[
@@ -134,8 +134,7 @@ pub(super) const TABLES: &[Table] = &[
             may("paper", "paper name", "default \"ARCH D\""),
             may("landscape", "bool", ""),
             may("views", "", "views on the sheet").each(&[SHEET_VIEW]),
-            may("view", "name", "a sheet of one view"),
-            may("view", "name", "a sheet of one plan view"),
+            may("view", "name", "a sheet of one view or plan view"),
             may("scale", "\"1:50\"|50", "of views without their own"),
             may("camera", "name", "a sheet of one picture"),
             may("width", "mm", "of a camera picture"),

@@ -327,19 +327,19 @@ pub fn validate_fixture(f: &LightFixture) -> Result<(), String> {
 /// `0..=MAX_LUMENS_PER_METRE`.
 fn validate_strip(f: &LightFixture) -> Result<(), String> {
     if f.path.len() < 2 || f.path.len() > MAX_STRIP_POINTS {
-        return Err(format!("path must hold 2..={MAX_STRIP_POINTS} points, got {}", f.path.len()));
+        return Err(format!("points must hold 2..={MAX_STRIP_POINTS} points, got {}", f.path.len()));
     }
     if let Some(bad) = f.path.iter().find(|p| !p.is_finite()) {
-        return Err(format!("path points must be finite, got {bad:?}"));
+        return Err(format!("points must be finite, got {bad:?}"));
     }
     for (a, b) in strip_segments(f) {
         if (b - a).len() < 0.01 {
-            return Err(format!("path points must be at least 0.01 m apart, got {a:?} and {b:?}"));
+            return Err(format!("points must be at least 0.01 m apart, got {a:?} and {b:?}"));
         }
     }
     let len = strip_length(f);
     if !len.is_finite() || !(0.05..=MAX_STRIP_LENGTH).contains(&len) {
-        return Err(format!("path length must be 0.05..={MAX_STRIP_LENGTH} m, got {len}"));
+        return Err(format!("points must run a length of 0.05..={MAX_STRIP_LENGTH} m, got {len}"));
     }
     if !f.lumens_per_metre.is_finite() || f.lumens_per_metre < 0.0 || f.lumens_per_metre > MAX_LUMENS_PER_METRE {
         return Err(format!("lumensPerMeter must be 0..={MAX_LUMENS_PER_METRE}, got {}", f.lumens_per_metre));
@@ -661,14 +661,14 @@ mod tests {
         assert!((total - 1000.0).abs() < 1e-6, "{total}");
         // Refusals name the field.
         let bad = |g: LightFixture| validate_fixture(&g).err().unwrap_or_default();
-        assert!(bad(LightFixture { path: vec![Vec2::new(0.0, 0.0)], ..f.clone() }).contains("path"));
+        assert!(bad(LightFixture { path: vec![Vec2::new(0.0, 0.0)], ..f.clone() }).contains("points"));
         assert!(bad(LightFixture { lumens_per_metre: -5.0, ..f.clone() }).contains("lumensPerMeter"));
         assert!(bad(LightFixture { lumens_per_metre: 10_001.0, ..f.clone() }).contains("lumensPerMeter"));
         assert!(bad(LightFixture { path: vec![Vec2::new(0.0, 0.0), Vec2::new(0.005, 0.0)], ..f.clone() }).contains("0.01"));
         assert!(bad(LightFixture { path: vec![Vec2::new(0.0, 0.0), Vec2::new(f64::NAN, 0.0)], ..f.clone() }).contains("finite"));
         assert!(bad(LightFixture { path: vec![Vec2::new(0.0, 0.0), Vec2::new(101.0, 0.0)], ..f.clone() }).contains("length"));
         assert!(bad(LightFixture { height: Some(101.0), ..f.clone() }).contains("height"));
-        assert!(bad(LightFixture { path: vec![Vec2::new(0.0, 0.0); 257], ..f.clone() }).contains("path"));
+        assert!(bad(LightFixture { path: vec![Vec2::new(0.0, 0.0); 257], ..f.clone() }).contains("points"));
     }
 
     #[test]
@@ -1445,7 +1445,7 @@ mod tests {
             &pairs.iter().chain(std::iter::once(&(pairs[pairs.len() - 1].0 + 0.02, 0.0))).cloned().collect::<Vec<(f64, f64)>>(),
             StripFacing::Down,
         );
-        assert!(validate_fixture(&too_many).unwrap_err().contains("path"));
+        assert!(validate_fixture(&too_many).unwrap_err().contains("points"));
         assert!(strip_samples(&ArchModel::default(), &too_many).is_empty());
     }
 

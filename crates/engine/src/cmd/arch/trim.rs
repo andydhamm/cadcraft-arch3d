@@ -31,7 +31,7 @@ pub(super) fn sides_of(cmd: &str, p: &Value, key: &str, model: &ArchModel, wall:
     sides.map(Some).ok_or_else(|| bad(cmd, format!("`{key}` must be outside, inside, left, right, both or none")))
 }
 
-/// The objects a command works on: the ids under `id` or the plural `key`, or every one that fits.
+/// The objects a command works on: the ids under `key`, the one under `id` where `key` is `ids`, or every one that fits.
 pub(super) fn targets(
     cmd: &str,
     p: &Value,
@@ -40,7 +40,12 @@ pub(super) fn targets(
     all: impl Fn() -> Vec<ArchId>,
     known: impl Fn(ArchId) -> bool,
 ) -> Result<(Vec<ArchId>, bool)> {
-    let given = p.get(key).or_else(|| p.get("id")).filter(|v| !v.is_null());
+    let named = |k: &str| p.get(k).filter(|v| !v.is_null());
+    let one = if key == "ids" { named("id") } else { None };
+    if one.is_some() && named(key).is_some() {
+        return Err(bad(cmd, "give `id` or `ids`, not both"));
+    }
+    let given = named(key).or(one);
     let list: Vec<&Value> = match given {
         None => return Ok((all(), false)),
         Some(Value::String(s)) if s.trim().eq_ignore_ascii_case("all") => return Ok((all(), false)),
@@ -86,7 +91,7 @@ pub(super) fn style(cmd: &str, p: &Value, words: &[&str]) -> Result<Option<Strin
 
 /// Whether `p` names nothing but its targets: then the command has nothing to set.
 fn names_only(p: &Value, key: &str) -> bool {
-    p.as_object().is_none_or(|m| m.keys().all(|k| k == key || k == "id" || k.starts_with('_')))
+    p.as_object().is_none_or(|m| m.keys().all(|k| k == key || k == "id"))
 }
 
 const WALL_STYLES: [&str; 5] = ["none", "simple", "craftsman", "belted", "slabEdge"];
@@ -415,6 +420,49 @@ fn counts(boards: &[Board]) -> Value {
     Value::Object(out)
 }
 
+/// A wall's trim under the names `wall.trim` takes. A belt along the top of the wall has the word `top` for its place.
+fn wall_trim_json(t: &WallTrim) -> Value {
+    let mut out = json!({
+        "thickness": t.thickness, "cornerWidth": t.corner, "friezeHeight": t.frieze, "waterTableHeight": t.water_table,
+        "beltHeight": t.belt, "beltAt": if t.belt_at_top { json!("top") } else { json!(t.belt_at) },
+        "beltProjection": t.belt_projection, "beltMaterial": t.belt_material, "material": t.material, "baseHeight": 0.0,
+    });
+    if let (Some(b), Some(o)) = (&t.base, out.as_object_mut()) {
+        o.insert("baseHeight".to_string(), json!(b.height));
+        o.insert("baseThickness".to_string(), json!(b.thickness));
+        o.insert("baseCapThickness".to_string(), json!(b.cap));
+        o.insert("capOverhang".to_string(), json!(b.cap_overhang));
+        o.insert("baseMaterial".to_string(), json!(b.material));
+        o.insert("capMaterial".to_string(), json!(b.cap_material));
+    }
+    out
+}
+
+/// An opening's trim under the names `opening.trim` takes.
+fn opening_trim_json(t: &OpeningTrim) -> Value {
+    json!({
+        "sides": t.sides.name(), "width": t.width, "thickness": t.thickness, "headBoardHeight": t.head,
+        "headOverhang": t.head_overhang, "capThickness": t.cap, "sillThickness": t.sill, "projection": t.projection,
+        "apronHeight": t.apron, "plinthHeight": t.plinth, "keystoneWidth": t.keystone, "material": t.material,
+    })
+}
+
+/// A room's wainscot under the names `room.wainscot` takes.
+fn wainscot_json(w: &Wainscot) -> Value {
+    json!({
+        "style": w.style, "height": w.height, "panelSize": w.panel, "railWidth": w.rail, "thickness": w.thickness,
+        "capThickness": w.cap, "material": w.material,
+    })
+}
+
+/// The beams of a room's ceiling under the names `room.beams` takes.
+fn ceiling_beams_json(c: &CeilingBeams) -> Value {
+    json!({
+        "style": c.layout, "spacing": c.spacing, "width": c.width, "depth": c.depth, "direction": c.direction,
+        "moldingSize": c.molding, "material": c.material,
+    })
+}
+
 /// `arch.inspect {"trim": true}`: the walls, openings and rooms that carry boards, with their
 /// settings and the boards built from them.
 pub(crate) fn inspect_trim(model: &ArchModel, p: &Value, out: &mut Map<String, Value>) {
@@ -425,18 +473,18 @@ pub(crate) fn inspect_trim(model: &ArchModel, p: &Value, out: &mut Map<String, V
     let none = Vec::new();
     let mut rows: Vec<Value> = Vec::new();
     for (w, t) in model.walls.iter().filter_map(|w| Some((w, w.trim.as_ref()?))) {
-        rows.push(json!({ "id": wall_label(w.id), "trim": t, "boards": counts(boards.get(&w.id).unwrap_or(&none)) }));
+        rows.push(json!({ "id": wall_label(w.id), "trim": wall_trim_json(t), "boards": counts(boards.get(&w.id).unwrap_or(&none)) }));
     }
     for (o, t) in model.openings.iter().filter_map(|o| Some((o, o.trim.as_ref()?))) {
-        rows.push(json!({ "id": opening_label(o.id), "trim": t }));
+        rows.push(json!({ "id": opening_label(o.id), "trim": opening_trim_json(t) }));
     }
     for r in &model.rooms {
         if let Some(w) = &r.wainscot {
-            rows.push(json!({ "id": room_label(r.id), "wainscot": w, "boards": counts(&cadcraft_arch::panelling::wainscot_boards(model, r)) }));
+            rows.push(json!({ "id": room_label(r.id), "wainscot": wainscot_json(w), "boards": counts(&cadcraft_arch::panelling::wainscot_boards(model, r)) }));
         }
         if let Some(c) = &r.ceiling_beams {
             let (boards, coffers) = cadcraft_arch::panelling::ceiling_boards(model, r);
-            rows.push(json!({ "id": room_label(r.id), "beams": c, "boards": counts(&boards), "moldings": coffers.len() }));
+            rows.push(json!({ "id": room_label(r.id), "beams": ceiling_beams_json(c), "boards": counts(&boards), "moldings": coffers.len() }));
         }
     }
     out.insert("trim".to_string(), Value::Array(rows));
@@ -612,6 +660,18 @@ mod tests {
 
     fn arch(s: &Session) -> ArchModel {
         s.doc().unwrap().arch.clone()
+    }
+
+    #[test]
+    fn one_and_several_are_not_given_together() {
+        let mut s = Session::new();
+        let walls = json!({"points": [[0, 0], [8, 0], [8, 6], [0, 6]], "closed": true, "thickness": 0.2, "exterior": true});
+        s.execute("wall", &walls).unwrap();
+        assert!(s.execute("wall.trim", &json!({"id": "w0", "ids": ["w1"], "style": "simple"})).is_err());
+        // A null is as good as nothing: one wall is dressed, not all of them.
+        s.execute("wall.trim", &json!({"id": "w0", "ids": null, "style": "simple"})).unwrap();
+        let dressed = s.doc().unwrap().arch.walls.iter().filter(|w| w.trim.is_some()).count();
+        assert_eq!(dressed, 1);
     }
 
     #[test]

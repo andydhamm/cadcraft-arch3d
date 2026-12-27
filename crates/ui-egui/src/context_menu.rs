@@ -233,7 +233,8 @@ fn choose_arch(app: &mut CadApp, rest: &str) {
             }
         }
         "replace" => crate::pane3d::begin_replace(app, label),
-        "delete" => match app.run(&format!("{prefix}.delete"), params) {
+        // A drawing has one terrain, so its command takes no id.
+        "delete" => match app.run(&format!("{prefix}.delete"), if prefix == "terrain" { json!({}) } else { params }) {
             Ok(_) => app.session.set_selection(Vec::new()),
             Err(e) => app.session.echo(e),
         },
@@ -1146,6 +1147,17 @@ mod arch_tests {
         app.session.set_selection(vec![cadcraft_doc::arch::cabinet_handle(ArchId(0))]);
         let labels = labels(&app);
         assert!(labels.iter().any(|l| l == "Delete"), "the entries are back: {labels:?}");
+    }
+
+    /// A drawing has one terrain: its command takes no id, and the entry gives none.
+    #[test]
+    fn the_terrain_is_deleted_from_its_menu() {
+        let mut app = CadApp::new(Session::new(), crate::Services::default());
+        app.run("terrain", json!({"boundary": [[-30, -30], [30, -30], [30, 30], [-30, 30]], "pad": true})).unwrap();
+        app.session.set_selection(vec![cadcraft_doc::arch::terrain_handle(None)]);
+        let delete = id_of(&app, "Delete").expect("Delete");
+        choose(&mut app, &delete);
+        assert!(app.session.doc().unwrap().arch.terrain.is_none(), "the terrain is gone");
     }
 
     /// A hardware set through the menu, and No Hardware clearing it again.

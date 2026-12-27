@@ -87,9 +87,9 @@ def _expected(o, walls, saved=None):
             fail(f"{o.get('id')}: the saved window style {s!r} is not in the table")
         op, proj, sashes = TY_WINDOW_TABLE[s]
         return (op, proj, sashes, 1), ty_window_mark(op, proj, sashes)
-    wall = walls.get(o.get('host'))
+    wall = walls.get(o.get('wall'))
     if wall is None:
-        fail(f"{o.get('id')}: no host wall {o.get('host')!r}")
+        fail(f"{o.get('id')}: no host wall {o.get('wall')!r}")
     ext = wall.get('exterior') is not False
     if k == 'cased':
         op, leaves, leaf = 'none', 0, 'none'
@@ -113,11 +113,11 @@ def _same(name, walls, ops, saved=None):
         fields, mark = want
         got = ty_fields(o, f"{name} {oid} ({o.get('kind')} {o.get('style')!r}, width {o.get('width')})")
         if got != fields or o.get('mark') != mark:
-            fail(f"{name} {oid} ({o.get('kind')} {o.get('style')!r}, width {o.get('width')}, host {o.get('host')}): "
+            fail(f"{name} {oid} ({o.get('kind')} {o.get('style')!r}, width {o.get('width')}, host {o.get('wall')}): "
                  f"the table gives {fields} {mark}, got {got} {o.get('mark')!r}")
-        host = walls.get(o.get('host'))
+        host = walls.get(o.get('wall'))
         if o.get('kind') != 'window' and o.get('exterior') is not (host.get('exterior') is not False):
-            fail(f"{name} {oid}: exterior follows the host wall {o.get('host')} ({host.get('exterior')}): {o.get('exterior')!r}")
+            fail(f"{name} {oid}: exterior follows the host wall {o.get('wall')} ({host.get('exterior')}): {o.get('exterior')!r}")
         n += 1
     return n
 
@@ -132,12 +132,12 @@ for oid in [i for i, o in EO.items() if o.get('style') == 'slider']:
     if not isinstance(EO[oid]['panes'], list) or len(EO[oid]['panes']) != 2:
         fail(f"the saved slider {oid} is drawn with two panes: {json.dumps(EO[oid]['panes'])[:300]}")
 bay = next(i for i, o in EO.items() if o.get('style') == 'bay')
-wall = EW[EO[bay]['host']]
+wall = EW[EO[bay]['wall']]
 (sx, sy), (ex, ey), t = wall['start'], wall['end'], num(wall['thickness'], 'thickness')
 L = math.hypot(ex - sx, ey - sy)
 nx, ny = (ey - sy) / L, -(ex - sx) / L          # the exterior side: right of start -> end
 ty_need(EO[bay], ['panes'], f"every-style bay {bay}")
-out = [(ty_vec(p.get('centre'), 'pane centre')[0] - sx) * nx + (p['centre'][1] - sy) * ny - t / 2
+out = [(ty_vec(p.get('center'), 'pane centre')[0] - sx) * nx + (p['center'][1] - sy) * ny - t / 2
        for p in EO[bay]['panes'] if isinstance(p, dict)]
 if len(out) != 3 or max(out) < 0.6 - 0.05:
     fail(f"the saved bay window {bay} has three panes, the centre one 0.6 m out from the exterior face: {out}")

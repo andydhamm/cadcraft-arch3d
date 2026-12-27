@@ -312,7 +312,7 @@ mod tests {
 
             assert!(reply.get("look").is_some(), "rung {n} missing look");
             assert!(reply["look"].get("film").is_some(), "rung {n} missing film");
-            assert!(reply["look"].get("lens").is_some(), "rung {n} missing lens");
+            assert!(reply["look"].get("projection").is_some(), "rung {n} missing the lens");
         }
     }
 
@@ -435,7 +435,7 @@ mod tests {
             let mut reply = json!({});
             finish_reply(&mut reply, &req);
 
-            assert!(reply["look"].get("lens").is_some(), "rung {n} missing lens");
+            assert!(reply["look"].get("projection").is_some(), "rung {n} missing the lens");
         }
     }
 }

@@ -1,5 +1,5 @@
 # HDRI: a Radiance .hdr (RGBE, run-length encoded or flat) read in Rust, used as a 360-degree backdrop that lights the
-# scene (`backdrop {kind: "hdri", file | item, intensity?, rotation?, horizon?}`). Brief numbers: a uniform environment of
+# scene (`backdrop {kind: "hdri", path | item, intensity?, rotation?, horizon?}`). Brief numbers: a uniform environment of
 # radiance 1.0 (an RGBE file this check writes) over an upward-facing white diffuse plane of albedo 0.5, EV100 -1, tone
 # mapping off: plane pixels 0.5/pi * pi * 1/(1.2 * 2^-1) = 0.8333, +-2 % path-traced and +-5 % raster. Also intensity,
 # rotation (a red/blue map seen along -Y: u = 0.25 red at rotation 0, u = 0.75 blue at 180; never along +-X, the seam),
@@ -117,7 +117,7 @@ if len(bd) < 4 or not all(isinstance(b, dict) and b.get('kind') == 'hdri' and b.
          f"reports it: {bd[-2:]}")
 items = {i.get('id'): i for i in lib_reply(rows)['items'] if isinstance(i, dict)}
 it = items.get(ITEM)
-if not it or it.get('category') != 'Backdrops' or it.get('licence') != 'CC0-1.0':
+if not it or it.get('category') != 'Backdrops' or it.get('license') != 'CC0-1.0':
     fail(f"(f) the library lists {ITEM} under Backdrops with licence CC0-1.0: {it}")
 data, _ = icon_png(rows)
 ip = os.path.join(tmp, 'icon.png')

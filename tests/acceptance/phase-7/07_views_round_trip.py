@@ -11,8 +11,8 @@ before = views_of(rows)
 _, rows2, _, _ = run(['arch.inspect {"views":true}'], file=a, save=b2)
 after = views_of(rows2)
 def summary(v):
-    return (v.get('id'), v.get('kind'), v.get('name'), v.get('layer'), json.dumps(v.get('look')), json.dumps(v.get('cut')),
-            json.dumps(v.get('insert')), v.get('scale'), len(v.get('lines') or []), len(v.get('rings') or []),
+    return (v.get('id'), v.get('kind'), v.get('name'), v.get('layer'), json.dumps(v.get('look')), json.dumps([v.get('from'), v.get('to')]),
+            json.dumps(v.get('at')), v.get('scale'), len(v.get('lines') or []), len(v.get('rings') or []),
             [round(x, 6) for x in v.get('extent') or []])
 if [summary(v) for v in before] != [summary(v) for v in after]:
     fail(f"views changed across save/open:\n{[summary(v) for v in before]}\n{[summary(v) for v in after]}")

@@ -213,8 +213,8 @@ impl Interactive for OpeningM {
             };
             return Prompt::new(msg, Accept::TEXT);
         }
-        // A cased opening has no leaf, so nothing to hinge or swing.
-        if self.kind == OpeningKind::CasedOpening {
+        // Only a door has a leaf to hinge or swing.
+        if self.kind != OpeningKind::Door {
             return Prompt::new("Specify offset or [Width/Height/Sill/Mark]:", Accept::POINT)
                 .kw(&["Width", "Height", "Sill", "Mark"])
                 .base_opt(self.host_point);
@@ -343,11 +343,11 @@ impl Interactive for OpeningM {
                         self.asking_mark = true;
                         Ok(Step::Continue)
                     }
-                    "hinge" if self.kind != OpeningKind::CasedOpening => {
+                    "hinge" if self.kind == OpeningKind::Door => {
                         self.hinge = Self::toggle_hinge(self.hinge);
                         Ok(Step::Continue)
                     }
-                    "swing" if self.kind != OpeningKind::CasedOpening => {
+                    "swing" if self.kind == OpeningKind::Door => {
                         self.swing = Self::toggle_swing(self.swing);
                         Ok(Step::Continue)
                     }
@@ -1037,11 +1037,11 @@ fn place_from_params(cmd: &'static str, kind: OpeningKind, s: &mut Session, p: &
     let mut row = json!({
         "id": opening_label(id),
         "handle": handle_json(opening_handle(id)),
-        "host": wall_label(host),
+        "wall": wall_label(host),
         "offset": offset,
         "width": placed_width,
         "resized": resized,
-        "top": top_name,
+        "topShape": top_name,
         "grille": grille,
         "sillSides": sill_sides,
         "casingSides": casing_sides,
@@ -1393,6 +1393,21 @@ mod tests {
             click(&mut s, 5.0, 0.0);
             let o = s.doc().expect("doc").arch.openings.first().cloned().expect("an opening");
             assert_eq!((o.width, o.height), (1.9, 1.5), "{id}");
+        }
+    }
+
+    /// Only a door has a leaf: the other tools offer no hinge and place their opening when one is typed.
+    #[test]
+    fn only_the_door_tool_offers_a_hinge() {
+        for id in ["door", "window", "garagedoor", "casedopening"] {
+            let mut s = session_with_wall();
+            s.start(id).expect("start");
+            click(&mut s, 5.0, 0.0);
+            let offered = s.current_prompt().expect("a prompt").keywords.iter().any(|k| k == "Hinge");
+            assert_eq!(offered, id == "door", "{id}");
+            s.input(Input::Text("Hinge".into())).expect("text");
+            click(&mut s, 5.0, 0.0);
+            assert_eq!(s.doc().expect("doc").arch.openings.len(), 1, "{id}");
         }
     }
 
@@ -1759,7 +1774,7 @@ mod tests {
         assert_eq!(one["id"], json!("o0"), "id should be o0");
         let handle = one["handle"].as_str().expect("handle is a string");
         assert!(handle == "a0008000", "handle should be a0008000, got {handle}");
-        assert_eq!(one["host"], json!("w0"), "host should be w0");
+        assert_eq!(one["wall"], json!("w0"), "wall should be w0");
     }
 
     #[test]
@@ -1770,7 +1785,7 @@ mod tests {
         let rev_after = s.doc().expect("doc").arch_revision;
         assert_ne!(rev_before, rev_after, "arch revision did not change");
         let one = &r["openings"].as_array().expect("openings")[0];
-        assert_eq!(one["host"], json!("w0"));
+        assert_eq!(one["wall"], json!("w0"));
         assert_eq!(one["offset"], json!(3.0));
         assert_eq!(one["width"], json!(0.9));
         assert_eq!(one["resized"], json!(false));
@@ -2379,7 +2394,7 @@ mod tests {
             )
             .unwrap();
         let o = &r["openings"][0];
-        assert_eq!(o["top"], json!("round"));
+        assert_eq!(o["topShape"], json!("round"));
         assert_eq!(o["grille"], json!({"across": 2, "down": 3, "part": "top"}));
         assert_eq!((o["sillSides"].as_str(), o["casingSides"].as_str()), (Some("both"), Some("none")));
         let op = &s.doc().unwrap().arch.openings[0];
@@ -2389,7 +2404,7 @@ mod tests {
         // Defaults: plain glass, square top, right sides; "whole" is the default part.
         let r = s.execute("window", &json!({"wall": "w0", "offset": 6.0, "grille": {"across": 1, "down": 2}})).unwrap();
         let o = &r["openings"][0];
-        assert_eq!((o["top"].as_str(), o["sillSides"].as_str()), (Some("square"), Some("right")));
+        assert_eq!((o["topShape"].as_str(), o["sillSides"].as_str()), (Some("square"), Some("right")));
         assert_eq!(o["grille"]["part"], json!("whole"));
         let r = s.execute("window", &json!({"wall": "w0", "offset": 8.0, "grille": null})).unwrap();
         assert!(r["openings"][0]["grille"].is_null());

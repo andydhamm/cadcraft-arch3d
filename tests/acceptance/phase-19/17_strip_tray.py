@@ -25,7 +25,7 @@ a, b = s
 for k, v in (("closed", True), ("facing", "out"), ("tray", tid)):
     if a.get(k) != v:
         fail(f"the tray strip's row has {k} {v!r}: {a}")
-pts = [(num(p[0], 'x'), num(p[1], 'y')) for p in a.get('path') or []]
+pts = [(num(p[0], 'x'), num(p[1], 'y')) for p in a.get('points') or []]
 if pts and math.dist(pts[0], pts[-1]) < 1e-9:
     pts = pts[:-1]
 want = {(0.75, 3.70), (5.30, 3.70), (5.30, 7.25), (0.75, 7.25)}

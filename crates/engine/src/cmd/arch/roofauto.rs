@@ -569,7 +569,7 @@ mod tests {
 
     /// Round trip: typing a new pitch through the prompt (Pitch keyword, value, Enter)
     /// rebuilds the roof with that pitch and stores it (the existing test covers
-    /// Overhang; this pins the Pitch arm and the rise-per-12 -> pitchRise conversion).
+    /// Overhang; this pins the Pitch arm and the rise-per-12 -> pitch).
     #[test]
     fn roofauto_tool_pitch_round_trip() {
         let mut s = rect_session();

@@ -23,7 +23,7 @@ pub fn tool_definitions(has_ui: bool) -> Value {
                 "window": {"type": "array", "items": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}, "minItems": 2, "maxItems": 2},
                 "crossing": {"type": "boolean"}, "xdata": {"type": ["boolean", "string", "array"], "items": {"type": "string"}},
                 "limit": {"type": "integer", "minimum": 0}, "offset": {"type": "integer", "minimum": 0}}}}),
-        json!({"name": "render", "description": "Render the active drawing and return it as an image content block. With `view3d` (a 3D still from the current camera) or `final` (the Finalize Render: high-res 3D still, every light shadowed, soft edges, tone-mapped) the request is routed to the RENDER 3D command: `camera` (the name of a saved camera, or an object: {\"kind\":\"orbit\", \"target\", \"azimuth\", \"elevation\", \"distance\"} or {\"kind\":\"full\", \"eye\", \"target\"}) sets the viewpoint, `sun` is `false` (use the site) or {\"date\",\"time\"}, `samples` is an optional list of points [x,y,z] in the house whose light the reply reports, and `out` the saved PNG path (returned as an image when the reply has `out`). Otherwise the 2D PNG (content[0].type is \"image\", not text): fitted to the extents by default, or just the area `window` [[x0,y0],[x1,y1]] (drawing units), e.g. one sheet or one room of a large drawing. With a window and no size the image is 1600 px wide with the window's shape. `background`: \"dark\" (the canvas; the default without a plot style), \"white\" (the default with one, as a plot prints on paper), \"paper\" or \"#rrggbb\"; colour 7 is drawn white on a dark background and black on a light one, as on a plot. `plot_style`: a plot style table, e.g. \"monochrome.ctb\" (every colour black, as most plots) or \"grayscale.ctb\", which make light colours readable on white; \"none\" (or \"\") draws every object with its own properties, also in a layout that shows its own plot styles (without `plot_style` such a layout draws with its table, as on screen). An unknown background or plot style is refused.",
+        json!({"name": "render", "description": "Render the active drawing and return it as an image content block. With `view3d` (a 3D still from the current camera) or `final` (the Finalize Render: high-res 3D still, every light shadowed, soft edges, tone-mapped) the request is routed to the RENDER 3D command: `camera` (the name of a saved camera, or an object: {\"kind\":\"orbit\", \"target\", \"azimuth\", \"elevation\", \"distance\"} or {\"kind\":\"full\", \"eye\", \"target\"}) sets the viewpoint, `sun` is `false` (use the site) or {\"date\",\"time\"}, `samplePoints` is an optional list of points [x,y,z] in the house whose light the reply reports, and `path` the saved PNG path (returned as an image when the reply has `path`). Otherwise the 2D PNG (content[0].type is \"image\", not text): fitted to the extents by default, or just the area `window` [[x0,y0],[x1,y1]] (drawing units), e.g. one sheet or one room of a large drawing. With a window and no size the image is 1600 px wide with the window's shape. `background`: \"dark\" (the canvas; the default without a plot style), \"white\" (the default with one, as a plot prints on paper), \"paper\" or \"#rrggbb\"; colour 7 is drawn white on a dark background and black on a light one, as on a plot. `plot_style`: a plot style table, e.g. \"monochrome.ctb\" (every colour black, as most plots) or \"grayscale.ctb\", which make light colours readable on white; \"none\" (or \"\") draws every object with its own properties, also in a layout that shows its own plot styles (without `plot_style` such a layout draws with its table, as on screen). An unknown background or plot style is refused.",
             "inputSchema": {"type": "object", "properties": {"width": {"type": "integer", "minimum": 16}, "height": {"type": "integer", "minimum": 16}, "fit": {"type": "boolean"},
                 "window": {"type": "array", "items": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}, "minItems": 2, "maxItems": 2},
                 "background": {"type": "string", "description": "\"dark\" (default without plot_style), \"white\" (default with one), \"paper\" or \"#rrggbb\""},
@@ -217,7 +217,9 @@ fn params_3d(a: &Value) -> Value {
     for name in ["view3d", "fit", "window", "background", "plot_style"] {
         map.remove(name);
     }
-    if let (Some(w), Some(h)) = (map.remove("width"), map.remove("height")) {
+    // One of the two alone stays and is refused: there is no size to make of it.
+    if map.contains_key("width") && map.contains_key("height") {
+        let (w, h) = (map.remove("width"), map.remove("height"));
         map.entry("size").or_insert_with(|| json!([w, h]));
     }
     Value::Object(map)
@@ -297,6 +299,20 @@ mod tests {
         assert_eq!(probe.calls[0].1["params"], json!({"size": [64, 32], "path": "a.png", "sun": false}));
         let known = cadcraft_engine::cmd::unknown_params("render", &probe.calls[0].1["params"]);
         assert!(known.is_empty(), "{known:?}");
+        // A width alone makes no size: it goes on, and the command refuses it.
+        assert!(call_tool(&mut probe, "render", &json!({"view3d": true, "width": 64})).is_ok());
+        assert_eq!(probe.calls[1].1["params"], json!({"width": 64}));
+    }
+
+    /// The text of the tool names what the command takes and gives.
+    #[test]
+    fn the_text_of_render_has_the_names_of_the_command() {
+        let tools = tool_definitions(false);
+        let text = tools["tools"].as_array().unwrap().iter().find(|t| t["name"] == "render").unwrap()["description"].as_str().unwrap();
+        for name in ["samplePoints", "path", "kind"] {
+            assert!(text.contains(name), "{name}");
+        }
+        assert!(!text.contains("`out`") && !text.contains("`samples`"));
     }
 
     #[test]

@@ -34,7 +34,7 @@ for r, (mode, tag, o) in zip(rs, keys):
     l = lens_of(r, what)
     want = 'rectilinear' if tag == 'rect' else 'panini'
     if l.get('projection') != want:
-        fail(what + ': look.lens.projection echoes %r, not %r' % (l.get('projection'), want))
+        fail(what + ': look.projection echoes %r, not %r' % (l.get('projection'), want))
     if tag == 'p07':
         near(l.get('compression'), 0.7, 1e-9, what + ': the default compression')
     w, h, vals = png_lumas(o)

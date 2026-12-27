@@ -32,9 +32,9 @@ if (it[u_combo].get('device') or {}).get('ports') != ['data', 'coax', 'hdmi']:
     fail('edited ports: ' + json.dumps(it[u_combo].get('device')))
 if (it[u_pull].get('hardware') or {}).get('finish') != 'black':
     fail('edited hardware: ' + json.dumps(it[u_pull].get('hardware')))
-if (it[u_tile].get('material') or {}).get('colour') != '#336699' or (it[u_tile].get('material') or {}).get('class') != 'tile':
+if (it[u_tile].get('material') or {}).get('color') != '#336699' or (it[u_tile].get('material') or {}).get('class') != 'tile':
     fail('edited material: ' + json.dumps(it[u_tile].get('material')))
-if (items[tile[0]].get('material') or {}).get('colour') == '#336699' or it[tile[0]].get('material') != items[tile[0]].get('material'):
+if (items[tile[0]].get('material') or {}).get('color') == '#336699' or it[tile[0]].get('material') != items[tile[0]].get('material'):
     fail('editing the copy must leave the stock tile as it was')
 tmp = tempfile.mkdtemp()
 # The cabinet has one door ('fronts': 'doors'), so its pull node holds one pull: a base cabinet's default drawer over a

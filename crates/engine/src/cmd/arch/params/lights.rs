@@ -1,7 +1,7 @@
 //! Parameters of the commands for lights, light sets, illuminance and the sun.
 
-use super::pictures::{SKY, SUN_ONCE, VIEWPOINT};
-use super::{Param, Table, may, must, table};
+use super::pictures::{CAMERA, SKY, SUN_ONCE, VIEWPOINT};
+use super::{Param, ParamTable, may, must, table};
 
 const LAMP: &[Param] = &[
     may("at", "[x,y]", ""),
@@ -23,7 +23,7 @@ const LAMP: &[Param] = &[
     may("lumensPerMeter", "lm/m", "light output of a strip"),
 ];
 
-pub(super) const TABLES: &[Table] = &[
+pub(super) const TABLES: &[ParamTable] = &[
     table(
         "lightfixture",
         &[
@@ -86,7 +86,7 @@ pub(super) const TABLES: &[Table] = &[
         ]],
         "",
     ),
-    table("sunangle.delete", &[&[must("name", "name|label", "")]], ""),
+    table("sunangle.delete", &[&[must("name", "text", "")]], ""),
     table("sunangle.list", &[], ""),
     table(
         "sunstudy",
@@ -98,7 +98,7 @@ pub(super) const TABLES: &[Table] = &[
                 may("step", "\"1h\"", "time between pictures"),
                 must("path", "\"dir/prefix\"", "where the pictures go"),
                 may("size", "[w,h]", "size of the picture"),
-                may("camera", "name", ""),
+                may("camera", "name", "").of(&[CAMERA, VIEWPOINT]),
                 may("final", "bool", "final quality"),
                 may("ground", "bool", "with ground"),
                 may("kind", "orbit|full", ""),

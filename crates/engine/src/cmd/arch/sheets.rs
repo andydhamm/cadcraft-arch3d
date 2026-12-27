@@ -141,7 +141,7 @@ fn scale_text(scale: f64) -> String {
 }
 
 /// Run `f`; when it fails, put the drawing back as it was before.
-fn guarded<T>(s: &mut Session, f: impl FnOnce(&mut Session) -> Result<T>) -> Result<T> {
+pub(super) fn guarded<T>(s: &mut Session, f: impl FnOnce(&mut Session) -> Result<T>) -> Result<T> {
     let before = s.state()?.doc.clone();
     let r = f(s);
     if r.is_err()
@@ -1386,7 +1386,7 @@ mod tests {
         );
         assert_eq!(r["layout"], "Plans", "{r}");
         assert_eq!(r["number"], "A-101", "{r}");
-        let paper = r["paper"].as_array().unwrap();
+        let paper = r["paperSize"].as_array().unwrap();
         assert!((paper[0].as_f64().unwrap() - 914.4).abs() < 0.5 && (paper[1].as_f64().unwrap() - 609.6).abs() < 0.5, "{r}");
         let views = r["views"].as_array().unwrap();
         assert_eq!(views.len(), 2, "{r}");

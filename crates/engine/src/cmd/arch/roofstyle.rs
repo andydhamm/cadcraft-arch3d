@@ -208,20 +208,40 @@ fn has_own_run(model: &ArchModel, level: u32) -> bool {
     model.roofs.iter().any(|r| r.level == level && !r.manual && !r.hand_edited && r.pitch_run != 12.0)
 }
 
-/// Restate the automatic roof over `level` in rises in 12, and with it the own pitches of the walls under it, which
-/// count over the same run. Its slopes stay.
+/// The roof over wall `id` when it counts over another run than 12: the wall's own pitch counts over it too. A roof
+/// drawn by hand does not follow the walls.
+fn roof_over_another_run(model: &ArchModel, id: ArchId) -> Option<&Roof> {
+    let own = |r: &&Roof| !r.manual && r.pitch_run != 12.0 && r.pitch_run.is_finite() && r.pitch_run > 0.0;
+    model.roofs.iter().filter(own).find(|r| super::delete::outside_walls(model, r.level).0.contains(&id))
+}
+
+/// The pitch wall `w` gives the roof over it, as a rise in 12.
+pub fn own_pitch(model: &ArchModel, w: &cadcraft_doc::arch::Wall) -> Option<f64> {
+    w.roof_pitch.map(|pitch| roof_over_another_run(model, w.id).map_or(pitch, |r| r.in_12(pitch)))
+}
+
+/// Restate the automatic roof over `level` in rises in 12, see [`restate_roof_in_12`].
 pub(super) fn restate_in_12(model: &mut ArchModel, level: u32) {
     if !has_own_run(model, level) {
         return;
     }
-    let under = super::delete::outside_walls(model, level).0;
     for i in 0..model.roofs.len() {
-        let Some(roof) = model.roofs.get_mut(i).filter(|r| r.level == level && !r.manual && !r.hand_edited) else { continue };
-        let old = roof.clone();
-        roof.restate_in_12();
-        for wall in model.walls.iter_mut().filter(|w| under.contains(&w.id)) {
-            wall.roof_pitch = wall.roof_pitch.map(|p| old.in_12(p));
+        if model.roofs.get(i).is_some_and(|r| r.level == level && !r.manual && !r.hand_edited) {
+            restate_roof_in_12(model, i);
         }
+    }
+}
+
+/// Restate roof number `i` in rises in 12, and with it the own pitches of the walls under it, which count over the
+/// same run. Its slopes stay.
+pub(super) fn restate_roof_in_12(model: &mut ArchModel, i: usize) {
+    let Some(old) = model.roofs.get(i).filter(|r| r.pitch_run != 12.0).cloned() else { return };
+    let under = if old.manual { Default::default() } else { super::delete::outside_walls(model, old.level).0 };
+    if let Some(roof) = model.roofs.get_mut(i) {
+        roof.restate_in_12();
+    }
+    for wall in model.walls.iter_mut().filter(|w| under.contains(&w.id)) {
+        wall.roof_pitch = wall.roof_pitch.map(|p| old.in_12(p));
     }
 }
 
@@ -313,9 +333,7 @@ fn run_wall_roof(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let pitched = p.get("pitch").is_some();
     // Stored over the run of the roof it is under.
-    let run = model.roofs.iter().find(|r| !r.manual && !r.hand_edited && super::delete::outside_walls(model, r.level).0.contains(&id));
-    let run = run.map(|r| r.pitch_run).filter(|r| *r > 0.0 && *r != 12.0);
-    let pitch = pitch.map(|rise| run.map_or(rise, |run| rise * run / 12.0));
+    let pitch = pitch.map(|rise| roof_over_another_run(model, id).map_or(rise, |r| rise * r.pitch_run / 12.0));
     let rebuilt = change_end(s, id, |w| {
         w.roof_directive = directive.unwrap_or(w.roof_directive);
         if pitched {
@@ -426,6 +444,23 @@ mod tests {
             let (a, b) = (read(&mut old), read(&mut now));
             assert!(same(a[0], b[0]) && same(a[1], b[1]) && (upper || same(a[1], Some(18.0))), "{p}: {a:?} {b:?}");
         }
+        // So does one of its planes: the walls' own pitches go with the roof, and a refusal changes nothing.
+        let mut s = roof_over(10.0, false);
+        let before = s.doc().unwrap().arch.clone();
+        for p in [json!({"pitch": 6, "thickness": -1}), json!({"pitch": true})] {
+            let mut edit = p.clone();
+            edit["id"] = json!("r0p0");
+            assert!(s.execute("roofplane.edit", &edit).is_err(), "{p}");
+            assert_eq!(s.doc().unwrap().arch, before, "{p}");
+        }
+        s.execute("roofplane.edit", &json!({"id": "r0p0", "pitch": 7})).unwrap();
+        let own = |s: &mut Session| s.execute("arch.inspect", &json!({"walls": true})).unwrap()["walls"][1]["roofPitch"].as_f64();
+        assert!(near(own(&mut s).unwrap(), 18.0));
+        // A roof edited by hand keeps its run, and what is set reads back.
+        let mut s = roof_over(10.0, false);
+        s.doc_mut().unwrap().arch.roofs[0].hand_edited = true;
+        s.execute("wall.roof", &json!({"id": "w1", "pitch": 8})).unwrap();
+        assert!(near(own(&mut s).unwrap(), 8.0));
         // The pitch of one wall is given in 12 and kept over the roof's run.
         let mut s = roof_over(10.0, false);
         s.execute("wall.roof", &json!({"id": "w0", "pitch": 12})).unwrap();

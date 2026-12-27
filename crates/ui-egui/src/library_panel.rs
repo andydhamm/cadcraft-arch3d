@@ -563,7 +563,7 @@ fn details(app: &mut CadApp, st: &mut State, ui: &mut egui::Ui, act: &mut Option
     row(ui, crate::tl!("Folder"), str_of(item, "folder"));
     row(ui, crate::tl!("Size"), &size_text(item));
     row(ui, crate::tl!("Source"), str_of(item, "source"));
-    row(ui, crate::tl!("Licence"), str_of(item, "licence"));
+    row(ui, crate::tl!("Licence"), str_of(item, "license"));
     row(ui, crate::tl!("Author"), str_of(item, "author"));
     row(ui, crate::tl!("Attribution"), str_of(item, "attribution"));
     if item.get("redistributable").and_then(Value::as_bool).is_some() {

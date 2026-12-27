@@ -1,8 +1,8 @@
 //! Parameters of the commands for the site, the ground and plants.
 
-use super::{Table, may, must, table};
+use super::{ParamTable, may, must, table};
 
-pub(super) const TABLES: &[Table] = &[
+pub(super) const TABLES: &[ParamTable] = &[
     table(
         "site",
         &[&[

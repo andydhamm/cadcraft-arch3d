@@ -1,6 +1,6 @@
 //! Parameters of the commands for roofs.
 
-use super::{Param, Table, may, must, table};
+use super::{Param, ParamTable, may, must, table};
 
 const ROOF: &[Param] = &[
     may("pitch", "rise in 12", ""),
@@ -27,7 +27,7 @@ const ROOF: &[Param] = &[
     may("gutters", "bool", "with gutters"),
 ];
 
-pub(super) const TABLES: &[Table] = &[
+pub(super) const TABLES: &[ParamTable] = &[
     table(
         "roofauto",
         &[

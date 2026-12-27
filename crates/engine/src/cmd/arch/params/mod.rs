@@ -1,4 +1,4 @@
-//! The parameters of the house commands: one [`Table`] per command.
+//! The parameters of the house commands: one [`ParamTable`] per command.
 //!
 //! The table makes both the help text ([`CommandSpec::params`](crate::cmd::CommandSpec)) and the
 //! [`check`] that refuses a name the command does not take, so the two can't disagree. A new
@@ -16,6 +16,7 @@ mod site;
 mod views;
 mod walls;
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
@@ -92,17 +93,17 @@ impl Param {
 }
 
 /// The parameters of one command. Groups that several commands share are listed whole.
-pub(crate) struct Table {
+pub(crate) struct ParamTable {
     id: &'static str,
     takes: &'static [&'static [Param]],
     note: &'static str,
 }
 
-const fn table(id: &'static str, takes: &'static [&'static [Param]], note: &'static str) -> Table {
-    Table { id, takes, note }
+const fn table(id: &'static str, takes: &'static [&'static [Param]], note: &'static str) -> ParamTable {
+    ParamTable { id, takes, note }
 }
 
-impl Table {
+impl ParamTable {
     /// The help text of the command.
     fn help(&self) -> String {
         let list = help_of(self.takes);
@@ -115,7 +116,7 @@ fn help_of(groups: &[&[Param]]) -> String {
     format!("{{{}}}", each.join(", "))
 }
 
-const ALL: [&[Table]; 10] = [
+const ALL: [&[ParamTable]; 10] = [
     walls::TABLES,
     openings::TABLES,
     rooms::TABLES,
@@ -129,8 +130,8 @@ const ALL: [&[Table]; 10] = [
 ];
 
 /// The table of the house command `id`; `None` for the parent's commands.
-fn table_of(id: &str) -> Option<&'static Table> {
-    static BY_ID: LazyLock<HashMap<&'static str, &'static Table>> =
+fn table_of(id: &str) -> Option<&'static ParamTable> {
+    static BY_ID: LazyLock<HashMap<&'static str, &'static ParamTable>> =
         LazyLock::new(|| ALL.iter().flat_map(|list| list.iter()).map(|t| (t.id, t)).collect());
     BY_ID.get(id).copied()
 }
@@ -265,9 +266,31 @@ pub(crate) fn unknown(id: &str, params: &Value) -> Vec<String> {
 /// Refuse `params` when they hold a name the house command `id` does not take, at the top or inside
 /// an object. Every way into a house command goes through here, before anything is changed: see
 /// [`Session::execute`](crate::Session::execute) and [`run_within`](crate::cmd::run_within).
-pub(crate) fn check(id: &str, params: &Value) -> crate::Result<()> {
+///
+/// What comes back is what the command gets: `params` without the caller's own notes, the names that start with
+/// an underscore.
+pub(crate) fn check<'a>(id: &str, params: &'a Value) -> crate::Result<Cow<'a, Value>> {
     let said = unknown(id, params);
-    if said.is_empty() { Ok(()) } else { Err(bad(id, said.join(" "))) }
+    if !said.is_empty() {
+        return Err(bad(id, said.join(" ")));
+    }
+    Ok(if has_table(id) && has_notes(params) { Cow::Owned(without_notes(params)) } else { Cow::Borrowed(params) })
+}
+
+fn has_notes(v: &Value) -> bool {
+    match v {
+        Value::Object(o) => o.iter().any(|(k, v)| k.starts_with('_') || has_notes(v)),
+        Value::Array(list) => list.iter().any(has_notes),
+        _ => false,
+    }
+}
+
+fn without_notes(v: &Value) -> Value {
+    match v {
+        Value::Object(o) => Value::Object(o.iter().filter(|(k, _)| !k.starts_with('_')).map(|(k, v)| (k.clone(), without_notes(v))).collect()),
+        Value::Array(list) => Value::Array(list.iter().map(without_notes).collect()),
+        other => other.clone(),
+    }
 }
 
 #[cfg(test)]
@@ -322,6 +345,24 @@ mod tests {
         s.doc_mut().unwrap().arch.defaults.insert("door".into(), json!({"width": 0.8, "from_an_older_day": 1}));
         s.execute("door", &json!({"_why": "front door", "wall": "w0", "offset": 3, "swing": null})).unwrap();
         assert_eq!(s.doc().unwrap().arch.openings[0].width, 0.8);
+    }
+
+    #[test]
+    fn a_note_inside_an_object_does_not_reach_the_command() {
+        let mut s = house();
+        s.execute("look", &json!({"sun": {"_why": "noon", "on": true}})).unwrap();
+        s.execute("view.electrical", &json!({"_why": "to see the lights"})).unwrap();
+    }
+
+    #[test]
+    fn no_table_lists_a_name_twice() {
+        for spec in crate::cmd::command_specs() {
+            let mut paths: Vec<String> = crate::cmd::param_paths(spec.id).unwrap_or_default().into_iter().map(|(path, _)| path).collect();
+            let all = paths.len();
+            paths.sort();
+            paths.dedup();
+            assert_eq!(paths.len(), all, "{}", spec.id);
+        }
     }
 
     #[test]

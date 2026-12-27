@@ -29,16 +29,16 @@ cat = {'name': 'Test pack', 'version': 1, 'source': 'https://example.invalid/pac
 json.dump(cat, open(os.path.join(conv, 'catalog.json'), 'w'))
 # 1. the folder installs as a package: defaults from the top, each item keeps its licence
 rr = go([cmd('library.install', {'path': conv}), 'library {}'], 'installing a package')
-inst = [r for r in rr if isinstance(r, dict) and isinstance(r.get('licences'), dict)]
-if not inst or inst[0].get('items') != 3 or inst[0]['licences'] != {'CC-BY-4.0': 1, 'LAL-1.3': 1, 'CC-BY-NC-4.0': 1}:
+inst = [r for r in rr if isinstance(r, dict) and isinstance(r.get('licenses'), dict)]
+if not inst or inst[0].get('items') != 3 or inst[0]['licenses'] != {'CC-BY-4.0': 1, 'LAL-1.3': 1, 'CC-BY-NC-4.0': 1}:
     fail('library.install answers items 3 and the count per licence: ' + json.dumps(inst)[:400])
 it = lib_items(rr)
 for i, lic, red in (('pack-armchair', 'CC-BY-4.0', True), ('pack-bookcase', 'LAL-1.3', True), ('pack-desk', 'CC-BY-NC-4.0', False)):
     r = it.get(i)
-    if not r or r.get('licence') != lic or r.get('redistributable') is not red or not r.get('source'):
+    if not r or r.get('license') != lic or r.get('redistributable') is not red or not r.get('source'):
         fail(i + ': licence ' + lic + ', redistributable ' + str(red) + ', a source: ' + json.dumps(r)[:300])
 cats = lib_reply(rr).get('catalogs')
-if not isinstance(cats, list) or not any(isinstance(c, dict) and c.get('items') == 3 and isinstance(c.get('licences'), dict) for c in cats):
+if not isinstance(cats, list) or not any(isinstance(c, dict) and c.get('items') == 3 and isinstance(c.get('licenses'), dict) for c in cats):
     fail('library {} lists its catalogs with their item and licence counts: ' + json.dumps(cats)[:400])
 if it.get('armchair', {}).get('redistributable') is not True or it.get('door:hinged', {}).get('redistributable') is not True:
     fail('sample and built-in items are redistributable')
@@ -61,7 +61,7 @@ for d in (cc, lal):
 fresh_user_dir()
 rr = go([cmd('library.install', {'path': cc}), cmd('library.install', {'path': lal}), 'library {}'], 'installing the built packages')
 it = lib_items(rr)
-if it.get('pack-armchair', {}).get('licence') != 'CC-BY-4.0' or it.get('pack-bookcase', {}).get('licence') != 'LAL-1.3' or 'pack-desk' in it:
+if it.get('pack-armchair', {}).get('license') != 'CC-BY-4.0' or it.get('pack-bookcase', {}).get('license') != 'LAL-1.3' or 'pack-desk' in it:
     fail('the built packages install with their licences, without the refused item')
 print('ok: package.py splits by licence and refuses what may not be redistributed')
 p = subprocess.run([sys.executable, '-m', 'unittest', 'discover', '-s', os.path.join(ROOT, 'tools', 'library'), '-p', 'test_*.py'], capture_output=True, text=True, timeout=900, cwd=ROOT)

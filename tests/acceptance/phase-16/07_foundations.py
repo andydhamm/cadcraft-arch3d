@@ -36,7 +36,7 @@ rr = run_ok(HOUSE + BASEMENT + [STEM, probe_cmd([[5, 0.25, -3.1]]), INSPECT16], 
 insp = inspected(rr)
 b = level_row(insp, 'Basement')
 near(b.get('elevation'), -2.7, 1e-9, "the Basement's elevation")
-near(b.get('structure'), 0.3, 1e-9, "the Basement's floor structure")
+near(b.get('structureThickness'), 0.3, 1e-9, "the Basement's floor structure")
 fds = foundations_of(insp)
 if len(fds) != 1:
     fail(f"one foundation (the basement's; level 1's walls all have a level below): {json.dumps(fds)[:300]}")

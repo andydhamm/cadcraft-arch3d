@@ -221,7 +221,7 @@ impl Interactive for SunM {
 ///
 /// `latitude` is a finite number in [-90, 90]; `date` is `YYYY-MM-DD`; `time` is `solar-noon` or
 /// `HH:MM`. Anything missing or invalid is refused, never clamped. The document is not touched.
-/// Returns `{"ok":true,"elevation":deg,"azimuth":deg,"dir":[x,y,z],"lat":..,"date":..,"time":..}`.
+/// Returns `{"ok":true,"elevation":deg,"azimuth":deg,"dir":[x,y,z],"latitude":..,"date":..,"time":..}`.
 fn run_sun(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
     let site = s.doc()?.arch.site.clone();
     let lat = match (params.get("latitude"), &site) {
@@ -243,7 +243,7 @@ fn run_sun(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
         "elevation": sun.elevation_deg,
         "azimuth": sun.azimuth_deg,
         "dir": dir,
-        "lat": lat,
+        "latitude": lat,
         "date": date,
         "time": time,
     }))
@@ -360,7 +360,7 @@ mod tests {
         assert!((sx + 0.5).abs() < 1e-3 && (sy - 0.866).abs() < 1e-3, "shadow {sx},{sy}");
         // An explicit lat still wins.
         let r = s.execute("sun", &json!({ "latitude": 0.0, "date": "2026-06-21", "time": "solar-noon" })).unwrap();
-        assert_eq!(r["lat"], json!(0.0));
+        assert_eq!(r["latitude"], json!(0.0));
     }
 
     #[test]
@@ -430,7 +430,7 @@ mod tests {
     fn sun_command_echoes_input() {
         let mut s = Session::new();
         let r = s.execute("sun", &json!({ "latitude": 45.5, "date": "2024-07-15", "time": "14:30" })).unwrap();
-        assert_eq!(r["lat"], json!(45.5));
+        assert_eq!(r["latitude"], json!(45.5));
         assert_eq!(r["date"], json!("2024-07-15"));
         assert_eq!(r["time"], json!("14:30"));
     }

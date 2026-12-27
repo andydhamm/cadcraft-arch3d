@@ -1,8 +1,8 @@
 //! Parameters of the commands for the library, furnishings, materials and paint.
 
-use super::{Table, may, must, table};
+use super::{ParamTable, may, must, table};
 
-pub(super) const TABLES: &[Table] = &[
+pub(super) const TABLES: &[ParamTable] = &[
     table(
         "library",
         &[&[
@@ -77,7 +77,7 @@ pub(super) const TABLES: &[Table] = &[
                 may("gangs", "1..4", "gangs of the plate"),
                 may("ports", "[word]", "sockets of a combo plate"),
             ]]),
-            may("hardware", "null|item", "").of(&[&[may("finish", "word", ""), may("size", "m", "")]]),
+            may("hardware", "null|item", "").of(&[&[may("finish", "word", ""), may("size", "[w,d,h]", "m")]]),
             may("light", "null", "the light the furnishing gives").of(&[&[
                 may("kind", "point|spot", ""),
                 may("lumens", "lm", "light output"),

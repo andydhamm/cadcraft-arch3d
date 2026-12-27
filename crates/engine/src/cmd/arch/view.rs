@@ -465,7 +465,7 @@ enum Ask {
 }
 
 /// The `camera` tool: a click where the camera stands, a click on what it looks at, then Enter
-/// saves it (keywords `Name`, `Height`, `Lens`) through the JSON `camera {save}` command.
+/// saves it (keywords `Name`, `Height`, `Lens`) through the JSON `camera` command.
 struct CameraM {
     ask: Ask,
     eye: Option<Vec2>,
@@ -1489,7 +1489,7 @@ mod tests {
     fn camera_orbit_on_overview_without_distance_refused() {
         let mut s = Session::new();
         s.execute("camera", &json!({ "name": "o", "kind": "overview", "level": 0 })).unwrap();
-        // Overview cameras have no distance until camera.update sets one.
+        // Overview cameras have no distance until camera.edit sets one.
         let r = s.execute("camera.orbit", &json!({ "name": "o", "distanceFactor": 2.0 }));
         assert!(matches!(r, Err(EngineError::BadParams { .. })), "orbit an overview without a distance must be refused");
     }

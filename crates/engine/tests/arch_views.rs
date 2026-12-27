@@ -91,7 +91,7 @@ fn section_defaults_to_the_left_normal_and_a_numbered_name() {
     assert_eq!(vs[0]["kind"], "section");
     assert_eq!(vs[0]["layer"], "A-SECT");
     assert!(f(&vs[0]["look"][0]).abs() < 1e-12 && (f(&vs[0]["look"][1]) - 1.0).abs() < 1e-12, "{}", vs[0]["look"]);
-    assert_eq!(vs[0]["cut"], json!([[-1.0, 4.0], [11.0, 4.0]]));
+    assert_eq!(json!([vs[0]["from"], vs[0]["to"]]), json!([[-1.0, 4.0], [11.0, 4.0]]));
     assert!((f(&vs[1]["look"][0]) + 1.0).abs() < 1e-12, "left normal of a north-pointing cut is -x: {}", vs[1]["look"]);
     let d = s.doc().map(|d| (d.layer("A-SECT").is_some(), d.layer("A-SECT-MCUT").is_some()));
     assert_eq!(d.ok(), Some((true, true)));
@@ -207,11 +207,12 @@ fn inspect_views_reports_the_documented_fields() {
         "name",
         "kind",
         "look",
-        "cut",
+        "from",
+        "to",
         "depth",
         "scope",
         "scale",
-        "insert",
+        "at",
         "dimensions",
         "layer",
         "revision",
@@ -242,9 +243,9 @@ fn inspect_views_reports_the_documented_fields() {
     }
     assert_eq!(vs[1]["id"], "v1");
     assert_eq!(vs[1]["handle"], "a0030001");
-    assert_eq!(vs[1]["cut"], Value::Null);
+    assert_eq!(json!([vs[1]["from"], vs[1]["to"]]), json!([null, null]));
     assert_eq!(vs[1]["depth"], Value::Null);
-    assert_eq!(vs[1]["insert"], json!([0.0, -30.0]));
+    assert_eq!(vs[1]["at"], json!([0.0, -30.0]));
 }
 
 #[test]

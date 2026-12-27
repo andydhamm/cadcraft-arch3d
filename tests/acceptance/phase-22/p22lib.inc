@@ -12,7 +12,7 @@
 #     to the distance along the view axis and echoed as a number) |
 #     film: null | photoreal | {bloom 0..1, bloomThreshold > 0, vignette 0..1, whiteBalance null | 1500..15000,
 #     contrast 0.5..2, saturation 0..2, lift -0.5..0.5} | sun: {..., disc: 0..10 (angular diameter)}
-#     echo: look.lens {projection, compression, shift, aperture, focus}, look.film {...}, look.sun.disc
+#     echo: look {projection, compression, shift, aperture, focus}, look.film {...}, look.sun.disc
 #     Panini keeps the horizontal field of view; the thin lens is a 36 mm wide sensor: f = 0.018 / tan(hfov / 2),
 #     aperture diameter f / N, focus measured along the view axis. Vignette v multiplies by 1 - v (d / d_corner)^2.
 #     Grade: (x - 0.18) contrast + 0.18, saturation about luminance, + lift. whiteBalance K divides by the fixture colour
@@ -180,9 +180,9 @@ def photo_of(r, what):
 
 
 def lens_of(r, what):
-    l = look_of(r, what).get('lens')
-    if not isinstance(l, dict):
-        fail(what + ': look.lens is missing: ' + json.dumps(r.get('look'))[:400])
+    l = look_of(r, what)
+    if any(k not in l for k in ('projection', 'compression', 'shift', 'aperture', 'focus')):
+        fail(what + ': the look has no lens: ' + json.dumps(r.get('look'))[:400])
     return l
 
 

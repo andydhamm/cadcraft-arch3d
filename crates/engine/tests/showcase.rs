@@ -727,7 +727,7 @@ fn the_showcase_has_windows_on_every_side() {
             continue;
         }
         window_count += 1;
-        let Some(wall) = wall_by_id.get(&strd(opening, "host", "")).copied() else {
+        let Some(wall) = wall_by_id.get(&strd(opening, "wall", "")).copied() else {
             continue;
         };
         let start = wall.get("start").and_then(|v| v.as_array()).unwrap();
@@ -922,7 +922,7 @@ fn the_showcase_has_its_phase17_details() {
         })
         .count();
     assert!(grille_count >= 3, "expected at least three grilles with across * down > 1, found {}", grille_count);
-    assert!(openings.iter().any(|o| strd(o, "top", "") == "round"), "expected a round-topped opening");
+    assert!(openings.iter().any(|o| strd(o, "topShape", "") == "round"), "expected a round-topped opening");
 
     let decks: Vec<Value> = reply.get("decks").and_then(|v| v.as_array()).unwrap().iter().cloned().collect();
     let deck = decks.iter().find(|d| strd(d, "name", "") == "Rear deck").expect("Rear deck not found");
@@ -1187,7 +1187,7 @@ fn the_showcase_cabinets_stand_in_the_kitchen() {
         let half = num(c, "depth") / 2.0;
         let (cx, cy) = (x - turn.sin() * half, y + turn.cos() * half);
         let lv = level_name(c);
-        rooms.iter().find(|r| strd(r, "level", "") == lv && strd(r, "type", "") != "openBelow" && in_room(r, cx, cy))
+        rooms.iter().find(|r| strd(r, "levelName", "") == lv && strd(r, "type", "") != "openBelow" && in_room(r, cx, cy))
     };
     let (mut base, mut wall, mut island) = (0, 0, 0);
     for c in &cabs {
@@ -1429,7 +1429,7 @@ fn the_showcase_windows_have_grilles_and_round_top() {
         .count();
     assert!(grille_count >= 3, "only {} windows have grilles with across*down > 1", grille_count);
 
-    let round_count = windows.iter().filter(|w| strd(w, "top", "") == "round").count();
+    let round_count = windows.iter().filter(|w| strd(w, "topShape", "") == "round").count();
     assert_eq!(round_count, 1, "expected exactly one round-topped window, found {}", round_count);
 }
 

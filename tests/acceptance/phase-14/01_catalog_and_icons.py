@@ -28,11 +28,11 @@ if missing:
     fail(f"sample items missing from the library: {missing}")
 for s in SAMPLE:
     it = items[s['id']]
-    for k in ('name', 'category', 'licence', 'source', 'catalog'):
+    for k in ('name', 'category', 'license', 'source', 'catalog'):
         if not it.get(k):
             fail(f"{s['id']}: no {k} in the library record {it}")
-    if it['licence'] != s['licence'] or it['category'] != s['category']:
-        fail(f"{s['id']}: licence/category {it['licence']}/{it['category']}, catalog.json says {s['licence']}/{s['category']}")
+    if it['license'] != s['licence'] or it['category'] != s['category']:
+        fail(f"{s['id']}: licence/category {it['license']}/{it['category']}, catalog.json says {s['licence']}/{s['category']}")
     if it['catalog'] != 'sample':
         fail(f"{s['id']}: catalog {it['catalog']!r}, expected 'sample'")
 if not any(i.get('catalog') == 'user' and i.get('category') == 'User catalog' for i in items.values()):

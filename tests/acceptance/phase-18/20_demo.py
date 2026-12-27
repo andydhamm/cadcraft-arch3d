@@ -44,9 +44,9 @@ def check_house(insp, what, every_room):
         fail(f"{what}: a tall cabinet with an appliance face row")
     ops = openings_rows(insp)
     walls = {w.get('id'): w for w in walls_rows(insp)}
-    showers = [o for o in ops if o.get('style') == 'shower' and walls.get(o.get('host'), {}).get('glass') is True]
+    showers = [o for o in ops if o.get('style') == 'shower' and walls.get(o.get('wall'), {}).get('glass') is True]
     if len(showers) < 2:
-        fail(f"{what}: at least two shower doors in glass walls: {[(o.get('id'), o.get('style'), o.get('host')) for o in ops]}")
+        fail(f"{what}: at least two shower doors in glass walls: {[(o.get('id'), o.get('style'), o.get('wall')) for o in ops]}")
     if not [w for w in walls.values() if isinstance(w.get('split'), dict) and str(w['split'].get('upper', '')).lower() == 'glass']:
         fail(f"{what}: a split wall with a glass upper (a pony wall)")
     if not [o for o in ops if o.get('kind') == 'niche']:
@@ -72,7 +72,7 @@ def check_house(insp, what, every_room):
 
 # 1. The demo house.
 steps = steps_of(DEMO)
-CAMS = [st['params']['save'] for st in steps if st['cmd'] == 'camera' and isinstance(st['params'].get('save'), str)]
+CAMS = [st['params']['name'] for st in steps if st['cmd'] == 'camera' and isinstance(st['params'].get('name'), str)]
 if len(CAMS) < 2:
     fail(f"the demo saves two cameras (camera {{name: name, ...}}): {CAMS}")
 insp = inspected(replay_file18(DEMO, [INSPECT18], "inspect"))
@@ -98,7 +98,7 @@ if poly - d * L <= 0.5:
     fail(f"the island counter before its {d} x {L:.3f} overhang is a real counter: {poly - d * L:.3f} m2")
 # Moldings on solid faces only: probe beside door-less glass walls and over the pony wall.
 walls = walls_rows(insp)
-hosts = {o.get('host') for o in openings_rows(insp)}
+hosts = {o.get('wall') for o in openings_rows(insp)}
 probes, labels = [], []
 for w in walls:
     if w.get('glass') is not True or w.get('id') in hosts or isinstance(w.get('split'), dict):

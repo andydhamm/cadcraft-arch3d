@@ -373,12 +373,12 @@ fn phase19_demo_has_tray_and_cabinet_strips() {
     let lights = inspect["lights"].as_array().expect("lights list should exist");
     let under_cabinet = lights.iter().any(|light| {
         light.get("kind") == Some(&Value::String("strip".to_string()))
-            && light.get("fixture") == Some(&Value::String("LED strip".to_string()))
+            && light.get("type") == Some(&Value::String("LED strip".to_string()))
             && light.get("length").and_then(Value::as_f64).is_some_and(|len| len > 0.0 && len <= 3.0)
             && light
-                .get("path")
+                .get("points")
                 .and_then(Value::as_array)
-                .and_then(|path| path.first())
+                .and_then(|points| points.first())
                 .and_then(Value::as_array)
                 .and_then(|pt| pt.first())
                 .and_then(Value::as_f64)

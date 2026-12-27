@@ -328,7 +328,25 @@ fn read_species_file(path: &str) -> Result<Vec<PlantSpecies>> {
     let text = fs::read_to_string(path).map_err(|err| bad("plant.species", format!("could not read `{path}`: {err}")))?;
     let value: Value = serde_json::from_str(&text).map_err(|err| bad("plant.species", format!("invalid species file `{path}`: {err}")))?;
     let values = value.as_array().ok_or_else(|| bad("plant.species", format!("`path` must hold an array of species in `{path}`")))?;
-    values.iter().map(parse_species_object).collect()
+    values.iter().map(|v| parse_species_object(&as_the_command_spells_it(v))).collect()
+}
+
+/// A species of a file. Files keep what they were written with, `mature_height` as well as `matureHeight`.
+fn as_the_command_spells_it(species: &Value) -> Value {
+    let mut out = species.clone();
+    if let Some(map) = out.as_object_mut() {
+        for (old, new) in [
+            ("mature_height", "matureHeight"),
+            ("mature_spread", "matureSpread"),
+            ("planted_height", "plantedHeight"),
+            ("years_to_mature", "yearsToMature"),
+        ] {
+            if let Some(v) = map.remove(old) {
+                map.entry(new).or_insert(v);
+            }
+        }
+    }
+    out
 }
 
 fn run_plant_edit(session: &mut Session, params: &Value) -> Result<Value> {
@@ -511,6 +529,12 @@ mod tests {
         .unwrap();
         let added = run_species(&mut session, &json!({"path": file.to_string_lossy().as_ref()})).unwrap();
         assert_eq!(added["added"].as_array().unwrap()[0], "Saskatoon");
+        // A file written with the old spelling is still read; the command itself takes the new one only.
+        let old = r#"[{"name":"Hazel","form":"shrub","crown":"sphere","mature_height":4.0,"mature_spread":3.0,"planted_height":1.0,"years_to_mature":10.0}]"#;
+        std::fs::write(&file, old).unwrap();
+        assert_eq!(run_species(&mut session, &json!({"path": file.to_string_lossy().as_ref()})).unwrap()["added"][0], "Hazel");
+        let add: Value = serde_json::from_str(old).unwrap();
+        assert!(session.execute("plant.species", &json!({ "add": add })).unwrap_err().to_string().contains("matureHeight"));
 
         let err = run_species(&mut session, &json!({"add": [{"name": "Red Oak", "form": "shrub", "crown": "sphere", "matureHeight": 1.0, "matureSpread": 1.0, "plantedHeight": 0.5, "yearsToMature": 2.0}]})).unwrap_err();
         assert!(matches!(err, crate::EngineError::BadParams { .. }));

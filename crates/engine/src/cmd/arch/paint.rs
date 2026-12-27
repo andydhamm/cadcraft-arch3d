@@ -1854,7 +1854,7 @@ mod tests {
         let ids: Vec<&str> = rows.iter().map(|m| m["id"].as_str().unwrap()).collect();
         assert_eq!(ids, ["material:glass-clear", "material:metal-brass"]);
         assert_eq!(rows[0]["class"], "glass");
-        assert!(rows[1]["colour"].as_str().is_some_and(|c| c.starts_with('#') && c.len() == 7));
+        assert!(rows[1]["color"].as_str().is_some_and(|c| c.starts_with('#') && c.len() == 7));
         assert!(rows[0]["texture"].is_null() && rows[0]["pattern"].is_null());
     }
 
@@ -1909,7 +1909,7 @@ mod tests {
         assert!(row["roughness"].is_null(), "NaN roughness must report null: {row}");
         assert!(row["metalness"].is_null(), "infinite metalness must report null: {row}");
         assert!(row["transparency"].is_null(), "negative infinite transparency must report null: {row}");
-        assert_eq!(row["colour"], "#ffffff");
+        assert_eq!(row["color"], "#ffffff");
         assert_eq!(row["id"], "material:glass-clear");
         assert_eq!(s.doc().unwrap().arch_revision, before, "arch.inspect must not bump the revision");
     }

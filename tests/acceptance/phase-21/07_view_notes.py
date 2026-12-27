@@ -32,7 +32,7 @@ def notes(insp, what):
 
 def placed_ok(v, n, what):
     at, pl = sh_pt(n.get('at'), 'at'), sh_pt(n.get('placed'), 'placed')
-    ins, ext = sh_pt(v.get('insert'), 'insert'), v.get('extent')
+    ins, ext = sh_pt(v.get('at'), 'at'), v.get('extent')
     want = (ins[0] + at[0] - ext[0], ins[1] + at[1] - ext[1])
     if abs(pl[0] - want[0]) > 1e-6 or abs(pl[1] - want[1]) > 1e-6:
         fail(f"{what}: placed {pl} is insert + at - extent min = {want}")

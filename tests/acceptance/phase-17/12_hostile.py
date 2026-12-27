@@ -42,7 +42,7 @@ H = [('stair', {"start": [2, 5], "direction": 0, "openRisers": "yes"}),
      ('window', {"wall": "w0", "offset": 5, "topShape": "roof"}),         # no roof
      ('window', {"wall": "w2", "offset": 2.5, "roofOffset": -0.1}),
      ('door', {"wall": "w4", "offset": 2, "style": "revolving"}),
-     ('door', {"wall": "w4", "offset": 2, "top": "round"}),
+     ('door', {"wall": "w4", "offset": 2, "topShape": "round"}),
      ('window', {"wall": "w2", "offset": 2.5, "sillSides": "up"}),
      ('window', {"wall": "w2", "offset": 2.5, "casingSides": 3})]
 DIGEST = cmd('build3d', {"digest": True})

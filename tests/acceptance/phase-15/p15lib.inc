@@ -35,7 +35,7 @@
 #            "counter": null | {"maxSpacing", "startDistance", "endDistance"}}]
 #   arch.inspect {"lights": true} rows gain "brightness"; {"lightSets": true} -> "lightSets";
 #   furnishing, fixture and light rows gain "room" (the room holding their centre on their level, or null);
-#   {"stairs": true} -> "stairs": [{"id", "fromLevel", "toLevel", "rise"}] (level indices);
+#   {"stairs": true} -> "stairs": [{"id", "fromLevel", "toLevel", "totalRise"}] (level indices);
 #   {"site": true} -> "site": {"paths": [{"id", "kind": "road"|"driveway"|"sidewalk"|"bed"}], "plants": [{"id", "species", "form": "tree"|"shrub"|...}]}
 #   cadcraft-cli run --cmd-file FILE.json  (a JSON array of {"cmd": id, "params": {...}}, run like --cmd steps)
 import math, os, json, tempfile, subprocess

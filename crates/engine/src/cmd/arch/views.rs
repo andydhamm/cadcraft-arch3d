@@ -703,6 +703,7 @@ pub(crate) fn views_json(arch: &ArchModel) -> Value {
                         })
                     })
                     .collect();
+                let (from, to) = v.cut.map_or((Value::Null, Value::Null), |c| (pt(c[0]), pt(c[1])));
                 json!({
                     "id": view_label(v.id),
                     "handle": handle_json(ArchKind::View.handle(v.id)),
@@ -711,11 +712,12 @@ pub(crate) fn views_json(arch: &ArchModel) -> Value {
                     "room": v.room.map(|r| room_label(r)),
                     "wall": v.wall.map(|w| wall_label(w)),
                     "look": pt(v.look),
-                    "cut": rect(v.cut),
+                    "from": from,
+                    "to": to,
                     "depth": v.depth,
                     "scope": rect(v.scope),
                     "scale": v.scale,
-                    "insert": pt(v.insert),
+                    "at": pt(v.insert),
                     "dimensions": v.dimensions,
                     "layer": v.layer,
                     "revision": g.map(|g| g.revision),

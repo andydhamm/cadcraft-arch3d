@@ -1937,7 +1937,7 @@ mod tests {
         std::fs::write(src.join("two.glb"), crate::library::testing::glb([1.0, 1.0, 0.5])).unwrap();
         let r = crate::library::testing::run(&mut s, "library.install", json!({"path": src.to_string_lossy()}));
         assert_eq!(r["items"], json!(2));
-        assert_eq!(r["licences"], json!({"CC0-1.0": 1, "MIT": 1}));
+        assert_eq!(r["licenses"], json!({"CC0-1.0": 1, "MIT": 1}));
         assert_eq!(r["version"], json!(1));
     }
 
@@ -1953,7 +1953,7 @@ mod tests {
         assert!(names.iter().any(|n| n == "user"));
         assert_eq!(names[0], "sample");
         assert_eq!(names[names.len() - 1], "user");
-        assert!(r["catalogs"].as_array().unwrap().iter().all(|c| c.get("licences").is_some()));
+        assert!(r["catalogs"].as_array().unwrap().iter().all(|c| c.get("licenses").is_some()));
     }
 
     #[test]

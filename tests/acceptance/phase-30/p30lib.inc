@@ -55,11 +55,11 @@
 #     electrical-panel. arch.inspect fixtures rows gain symbol (WH, TWH, F, AH, HP, WS, SP, EP for the mechanical
 #     ones). Mechanical kinds are on M-EQPM, the panel on E-POWR-PANL. Library items fixture:<kind>, the mechanical
 #     ones in the folder Mechanical.
-#  8. library.local {path, licence, category?, folder?, symbolType?, placement?, dedupe?, noRedistribution?}: any of the
+#  8. library.local {path, license, category?, folder?, symbolType?, placement?, dedupe?, noRedistribution?}: any of the
 #     eight stock categories; each call adds a catalog. dedupe keeps one of byte-identical files (the rest skipped with
 #     a reason saying 'duplicate'). library.install reads a package whose catalog.json has top-level name, version,
-#     source and licence defaults; the reply gains licences {licence: n}. library {} gains catalogs [{name, items,
-#     licences}].
+#     source and licence defaults; the reply gains licenses {license: n}. library {} gains catalogs [{name, items,
+#     licenses}].
 #  9. Device items device:<kind>; library.place of one within 0.3 m of a wall face places it there.
 import os, struct, zlib, shutil, subprocess, sys, tempfile, glob
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'phase-14', 'p14lib.inc')).read())

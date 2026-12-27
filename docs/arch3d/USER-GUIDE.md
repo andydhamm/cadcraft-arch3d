@@ -163,7 +163,7 @@ new value in metres; the object it measures to moves and the far end stays where
 to move (`"w5"` a wall, `"o0"` an opening, `"cb0"` a cabinet, `"fx0"` a fixture, `"f0"` a furnishing). Run
 `roomdetect` afterwards to refresh the rooms, since a moved wall changes the rooms it bounds.
 
-`room.label {room, area}` chooses which area a room's label prints: `"interior"` or `"standard"`. What the label
+`room.label {id, labelArea}` chooses which area a room's label prints: `"interior"` or `"standard"`. What the label
 shows at all is a switch of the plan view: `planview.edit` takes `labels: {name, area, dimensions, ceiling,
 numbers}`, each on or off for that view.
 
@@ -369,7 +369,7 @@ later; both take the same settings, and the Properties of a selected roof show t
 | `dutchGable` | A hip whose end slopes stop at a small upright gable | `breakHeight` |
 | `halfHip` | A gable whose peak is cut off by a small hip | `breakHeight` |
 | `arched` | A round arch between the side walls | `rise` |
-| `curved` | An S-curve from eave to ridge, or a curve through points | `rise`, or `through` as `[run, height]` pairs from the eave, which a `rise` then scales |
+| `curved` | An S-curve from eave to ridge, or a curve through points | `rise`, or `curvePoints` as `[run, height]` pairs from the eave, which a `rise` then scales |
 
 ```sh
 cargo run -q -p cadcraft-cli -- run --metric \
@@ -497,7 +497,7 @@ also override it with `{"sun": {"azimuth": 300, "elevation": -3}}`.
 `backdrop` selects the sky or HDRI that fills the background behind the model, and its intensity and rotation
 are part of the environment. `{"kind": "sky"}` gives the analytic clear sky that follows the sun (day, twilight from 0 to -6 degrees, night with a moon); `{"kind": "hdri", "item":
 "polyhaven:kloofendal-puresky", "rotation": 25, "horizon": 5}` uses the sample HDRI. A Radiance `.hdr` picture of up to
-8192 pixels may be given (`"file"` or a library item): the drawing keeps a map of 1024 pixels that lights the scene and
+8192 pixels may be given (`"path"` or a library item): the drawing keeps a map of 1024 pixels that lights the scene and
 the detail of up to 4096 pixels as an ordinary picture of a few MB, so the clouds behind the model are sharp in the 3D
 view and in the final render. Past the drawing's budget for pictures the detail is halved, and the reply says so.
 Set the backdrop again to give an older drawing the detail. In the window, the Backdrop tool's File option asks for the
@@ -973,7 +973,7 @@ cargo run -q -p cadcraft-cli -- run --metric \
 
 Outlets and switches are arch objects with ids `el0`, `el1`, … A device sits on a wall (`wall`), on one of its two
 faces (`side`, `left` or `right` looking from the wall's start to its end), `offset` metres along the wall from its
-start to the plate's centre (or `point`, a plan point projected onto the wall), and `height` metres above its level's
+start to the plate's centre (or `at`, a plan point projected onto the wall), and `height` metres above its level's
 floor. Outlet kinds are `duplex`, `gfci` and `240v`; switch kinds are `single-pole`, `three-way` and `dimmer`. The
 standard heights are filled in when `height` is omitted: outlets 0.3 m, switches 1.2 m; an outlet with `"counter":
 true` sits 0.15 m above the counter top of the base cabinet in front of it and is refused where there is none. A

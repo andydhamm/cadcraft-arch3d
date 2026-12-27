@@ -293,7 +293,7 @@ mod tests {
     }
 
     /// The active saved camera's handles are there with nothing selected (decision 129: the camera's handles live
-    /// in the plan): guide section 07 and phase-28 check 04 drag the height handle right after `camera {use}`, and a
+    /// in the plan): guide section 07 and phase-28 check 04 drag the height handle right after `camera.use`, and a
     /// press finds its handle through `handles` too, so an empty selection must not hide them.
     #[test]
     fn arch_drag_handles_show_the_active_camera_with_nothing_selected() {

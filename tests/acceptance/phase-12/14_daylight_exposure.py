@@ -2,7 +2,7 @@
 # (pi / 100 000: a sunlit white surface at 1.0) a living room lit through its window is nearly black (the floor away from
 # the sun patch read 3-6 of 765). `render {"exposure": "auto"}` is the default with the sun on: 0.18 over the log-average
 # luminance of the still's surfaces, clamped between the day exposure and the night exposure (0.01); the reply says the
-# exposure used. A number is used as given; at night the night exposure stays (auto or not).
+# exposure used. A number (`exposureFactor`) is used as given; at night the night exposure stays (auto or not).
 # needs: p12-pt-auto-exposure
 import os
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'p12lib.inc')).read())
@@ -15,7 +15,7 @@ CAM = {"kind": "full", "eye": [3.6, 3.6, 1.6], "target": [1.8, 1.0, 0.3], "fov":
 FAR = [1.0, 3.2, 0.0]                    # floor away from the sun patch (phase-11 check 07's shaded point)
 R = lambda name, **k: cmd('render', dict({"path": os.path.join(tmp, name), "final": "path", "size": [120, 90], "camera": CAM,
                                           "spp": 64, "samplePoints": [FAR]}, **k))
-rc, rr, so, se = run(ROOM + [R('auto.png', sun=SUN), R('fixed.png', sun=SUN, exposure=3.14159265e-5),
+rc, rr, so, se = run(ROOM + [R('auto.png', sun=SUN), R('fixed.png', sun=SUN, exposureFactor=3.14159265e-5),
                              R('night.png', sun=False), R('night-auto.png', sun=False, exposure="auto")])
 r = path_renders(rr)
 if len(r) != 4:

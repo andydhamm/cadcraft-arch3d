@@ -234,9 +234,9 @@ fn run_backdrop(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
         "image" => &["kind", "item", "projection", "horizon"],
         "hdri" => &["kind", "path", "item", "intensity", "skyLuminance", "rotation", "horizon"],
         "sky" | "none" => &["kind"],
-        _ => return Err(bad("backdrop", "`kind` must be colour, gradient, image, hdri, sky or none")),
+        _ => return Err(bad("backdrop", "`kind` must be color, gradient, image, hdri, sky or none")),
     };
-    if let Some(k) = obj.keys().find(|k| !allowed.contains(&k.as_str()) && !k.starts_with('_')) {
+    if let Some(k) = obj.keys().find(|k| !allowed.contains(&k.as_str())) {
         return Err(bad("backdrop", format!("`{k}` does not apply to a {kind} backdrop")));
     }
     let mut image = None;
@@ -759,7 +759,7 @@ mod tests {
         assert!(e.contains("`color` does not apply to a sky backdrop"), "{e}");
         assert_eq!(s.doc().unwrap().arch.backdrop, Some(Backdrop::Sky));
         let e = s.execute("backdrop", &json!({"kind": "nebula"})).unwrap_err().to_string();
-        assert!(e.contains("colour, gradient, image, hdri, sky or none"), "{e}");
+        assert!(e.contains("color, gradient, image, hdri, sky or none"), "{e}");
     }
 
     #[test]

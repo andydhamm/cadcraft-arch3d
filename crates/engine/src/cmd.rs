@@ -270,8 +270,8 @@ pub fn find_command(id: &str) -> Option<&'static CommandSpec> {
 /// function, or the names it gives are not checked.
 pub(crate) fn run_within(s: &mut Session, id: &str, params: &Value) -> Result<Value> {
     let spec = find_command(id).ok_or_else(|| EngineError::UnknownCommand(id.to_string()))?;
-    arch::params::check(spec.id, params)?;
-    (spec.run)(s, params)
+    let params = arch::params::check(spec.id, params)?;
+    (spec.run)(s, &params)
 }
 
 /// Resolve a typed name or alias (AutoCAD-style short names such as `L`, `C`, `PL`) to an id.

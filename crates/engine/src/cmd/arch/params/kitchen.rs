@@ -1,6 +1,6 @@
 //! Parameters of the commands for cabinets, fixtures and counters.
 
-use super::{Param, Table, may, must, table};
+use super::{Param, ParamTable, may, must, table};
 
 const CASEWORK_PLACE: &[Param] = &[
     may("wall", "\"w0\"", ""),
@@ -37,7 +37,7 @@ const CABINET_PARTS: &[Param] = &[
     may("hardwareFinish", "name|null", "finish of pulls, hinges and latches"),
 ];
 
-pub(super) const TABLES: &[Table] = &[
+pub(super) const TABLES: &[ParamTable] = &[
     table(
         "cabinet",
         &[

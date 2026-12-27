@@ -63,7 +63,7 @@ for mode, extra in (('interactive', {}), ('raster', {"final": "raster"}), ('path
     for shadows in (True, False):
         o = os.path.join(tmp, f'{mode}-{shadows}.png')
         cmds.append(render_cmd(o, CAM, (120, 90), ground=True, sun=dict(NOON, shadows=shadows), exposure={"ev100": 15},
-                               toneMap="none", samples=[S, O], **NOSKY, **extra))
+                               toneMap="none", samplePoints=[S, O], **NOSKY, **extra))
         keys.append((mode, shadows))
 rows, rs = rendered([SITE, COLUMN] + cmds, "renders of the column's shadow")
 for r, (mode, shadows) in zip(rs, keys):
@@ -81,7 +81,7 @@ rows = run_ok([SITE, COLUMN, cmd('sunangle', dict({"name": "noon"}, **NOON)),
                render_cmd(os.path.join(tmp, 'angle.png'), CAM, (32, 24))], "sun angles")
 lists = [r['sunAngles'] for r in rows if isinstance(r, dict) and isinstance(r.get('sunAngles'), list)]
 if not lists:
-    fail(f"`sunangle {{list: true}}` replies sunAngles: {json.dumps(rows)[-500:]}")
+    fail(f"`sunangle.list` replies sunAngles: {json.dumps(rows)[-500:]}")
 by = {a.get('name'): a for a in lists[-1] if isinstance(a, dict)}
 if set(by) != {"noon", "low"}:
     fail(f"two sun angles, noon and low: {sorted(by)}")
