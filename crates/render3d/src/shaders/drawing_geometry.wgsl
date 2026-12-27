@@ -23,7 +23,7 @@ fn pack_normal(n: vec3<f32>) -> u32 {
 // The share of the sun that reaches `wpos`, blended over the texels of the map around: cut at a half it
 // is a clean line where a single texel's answer is a staircase.
 fn smooth_sun(wpos: vec3<f32>, n: vec3<f32>) -> f32 {
-    let size = f32(textureDimensions(sun_map).x);
+    let size = sun_size();
     let clip = fr.sun_vp * vec4<f32>(off_the_face(fr.sun_vp, size, fr.sun.x, wpos, n), 1.0);
     if (clip.w <= 0.0) {
         return 1.0;
@@ -41,7 +41,7 @@ fn smooth_sun(wpos: vec3<f32>, n: vec3<f32>) -> f32 {
     var few = 0.0;
     for (var k = 0; k < 5; k = k + 1) {
         let o = select(vec2<f32>(0.0), vec2<f32>(f32((k - 1) & 1), f32((k - 1) >> 1u)) * 7.0 - vec2<f32>(3.0), k > 0);
-        few = few + textureSampleCompareLevel(sun_map, shadow_cmp, (first + o + vec2<f32>(0.5)) / size, ndc.z - fr.sun.x + dot(o - part, step));
+        few = few + sun_tap(first + o + vec2<f32>(0.5), ndc.z - fr.sun.x + dot(o - part, step));
     }
     if (few < 0.5 || few > 4.5) {
         return few / 5.0;
@@ -53,7 +53,7 @@ fn smooth_sun(wpos: vec3<f32>, n: vec3<f32>) -> f32 {
             let o = vec2<f32>(f32(x), f32(y));
             let d = o - part;
             let w = max(1.0 - dot(d, d) / 14.0, 0.0);
-            lit = lit + w * textureSampleCompareLevel(sun_map, shadow_cmp, (first + o + vec2<f32>(0.5)) / size, ndc.z - fr.sun.x + dot(d, step));
+            lit = lit + w * sun_tap(first + o + vec2<f32>(0.5), ndc.z - fr.sun.x + dot(d, step));
             sum = sum + w;
         }
     }
@@ -69,10 +69,6 @@ fn own_paint(v: VOut) -> vec4<f32> {
     let broad = textureSampleBias(mat_tex, mat_samp, tiled(v.uv), layer, 3.0).rgb;
     return vec4<f32>(select(u.albedo * select(mean, broad, u._pad >= 512.0), vec3<f32>(1.0), p._p6.x > 0.0), seen.a * p.alpha);
 }
-
-// How far off a face the place lies that is looked up in the rooms: more than a room reaches above its
-// ceiling (spaces.rs), so that the upper side of a ceiling is outdoors.
-const OFF_THE_FACE: f32 = 0.06;
 
 @fragment
 fn fs_geometry(v: VOut) -> Surface {

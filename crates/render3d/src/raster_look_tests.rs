@@ -126,6 +126,7 @@ fn a_wall_that_goes_on_above_the_ceiling_is_dark_below_it() {
             block("wall", 4, [-3.2, -3.0, 0.0], [-3.0, 3.0, top]),
             block("wall", 5, [3.0, -3.0, 0.0], [3.2, 3.0, top]),
             sheet("ceiling", 6, [[-3.0, -3.0, 2.7], [3.0, -3.0, 2.7], [3.0, 3.0, 2.7], [-3.0, 3.0, 2.7]]),
+            block("wall", 7, [-3.0, -3.0, 0.0], [3.0, 3.0, 0.01]),
         ];
         let room = cadcraft_arch3d::spaces::Space { room: ArchId(6), edges: ring.to_vec(), ceiling: [0.0, 0.0, 2.75], ..Default::default() };
         let scene = Scene3d { meshes, bounds: wide(), spaces: vec![room], ..Default::default() };
@@ -137,6 +138,19 @@ fn a_wall_that_goes_on_above_the_ceiling_is_dark_below_it() {
                     let here = shot.at([x, 3.0, z])[1];
                     assert!(here < 1.05 * calm, "wall to {top}, sun {azimuth} {elevation}: light at {x}, {z}: {here}, the wall has {calm}");
                 }
+            }
+            // The room is closed: from a corner of it no pixel is in the sun, not on the line of the ceiling either.
+            let shot = Shot::of(&mut off, &scene, k, &eye([-2.6, -2.6, 1.9], [1.2, 0.0, 1.5], 75.0), &sunny(sun_at(azimuth, elevation)));
+            let bright: Vec<_> = (0..SIZE.0 * SIZE.1).map(|i| (i % SIZE.0, i / SIZE.0)).filter(|(x, y)| shot.pixel(*x, *y)[1] > 1.5 * calm).collect();
+            // In the corner of the room the top of a wall may show in one.
+            // Two pixels at most, where the blocks of two walls no higher than the ceiling meet.
+            assert!(bright.len() <= 2, "wall to {top}, sun {azimuth} {elevation}: pixels in the sun {bright:?}");
+            // From above, the ceiling is a deck in the sun where the walls do not shade it.
+            let above = Shot::of(&mut off, &scene, k, &eye([0.0, -1.0, 9.0], [0.0, 0.0, 2.7], 40.0), &sunny(sun_at(azimuth, elevation)));
+            let level = above.at([0.0, 0.0, 2.7])[1];
+            for (x, y) in (0..900).map(|i| (-1.5 + 0.1 * (i % 30) as f32, -1.5 + 0.1 * (i / 30) as f32)) {
+                let here = above.at([x, y, 2.7])[1];
+                assert!((here - level).abs() < 0.02 * level && level > calm, "sun {azimuth} {elevation}: {here} at {x}, {y}, not {level}");
             }
         }
     }
@@ -150,15 +164,17 @@ fn a_slim_post_has_its_shadow_and_its_light() {
     let mut meshes = vec![block("terrain", 1, [-40.0, -40.0, -0.1], [40.0, 40.0, 0.0])];
     let widths = [0.03, 0.05, 0.09];
     meshes.extend((2u32..).zip(widths).map(|(id, w)| {
-        let x = f64::from(id - 3) * 0.5;
+        let x = (f64::from(id) - 3.0) * 0.5;
         block("wall", id, [x - w / 2.0, -w / 2.0, 0.0], [x + w / 2.0, w / 2.0, 1.0])
     }));
     let scene = Scene3d { meshes, bounds: Bounds3::new([-40.0, -40.0, -0.1], [40.0, 40.0, 1.0]), ..Default::default() };
     for (azimuth, elevation) in [(215.0, 30.0), (160.0, 40.0)] {
         let dir = sun_at(azimuth, elevation);
-        let shot = Shot::of(&mut off, &scene, 1, &eye([0.0, -1.2, 2.2], [0.1, 0.4, 0.0], 45.0), &sunny(dir));
+        // From the north, where the posts hide nothing of their shadows, and from the south.
+        let shot = Shot::of(&mut off, &scene, 1, &eye([0.1, 1.9, 2.4], [0.1, 0.4, 0.0], 60.0), &sunny(dir));
+        let sides = Shot::of(&mut off, &scene, 1, &eye([0.0, -1.6, 0.8], [0.0, 0.0, 0.5], 45.0), &sunny(dir));
         let ground = shot.at([0.25, -0.2, 0.0])[1];
-        let front = shot.at([0.5, -0.045, 0.6])[1];
+        let front = sides.at([0.5, -0.045, 0.6])[1];
         for (i, w) in widths.iter().enumerate() {
             let x = (i as f32 - 1.0) * 0.5;
             for k in 0..40 {
@@ -169,7 +185,7 @@ fn a_slim_post_has_its_shadow_and_its_light() {
                 assert!(here < 0.7 * ground, "sun {azimuth} {elevation}: the shadow of {w} at {far}: {here}, the ground {ground}");
             }
             for z in [0.3, 0.5, 0.7] {
-                let here = shot.at([x, -*w as f32 / 2.0, z])[1];
+                let here = sides.at([x, -*w as f32 / 2.0, z])[1];
                 assert!(here > 0.9 * front, "sun {azimuth} {elevation}: the side of {w} at {z}: {here}, not {front}");
             }
         }
@@ -188,7 +204,7 @@ fn the_bars_of_a_window_draw_their_shadows_in_a_room() {
         block("wall", 3, [1.0, -0.2, 0.0], [3.2, 0.0, 2.7]),
         block("wall", 4, [-1.0, -0.2, 2.2], [1.0, 0.0, 2.7]),
         sheet("ceiling", 5, [[-3.0, 0.0, 2.7], [3.0, 0.0, 2.7], [3.0, 4.0, 2.7], [-3.0, 4.0, 2.7]]),
-        block("wall", 6, [0.18, 1.0, 0.0], [0.22, 1.04, 0.45]),
+        block("wall", 6, [0.05, 1.0, 0.0], [0.09, 1.04, 0.45]),
     ];
     // Bars 2.5 cm wide every quarter of a metre.
     let bars = [-0.75, -0.5, -0.25, 0.0, 0.25, 0.5, 0.75];
@@ -205,7 +221,7 @@ fn the_bars_of_a_window_draw_their_shadows_in_a_room() {
         for x in [-0.75f32, -0.5, -0.25, 0.5, 0.75] {
             dark.push((x, y, shot.at([x + shift, y, 0.0])[1]));
         }
-        for x in [-0.62f32, -0.37, -0.12, 0.62] {
+        for x in [-0.62f32, -0.37, 0.37, 0.62] {
             light.push((x, y, shot.at([x + shift, y, 0.0])[1]));
         }
     }
@@ -219,10 +235,10 @@ fn the_bars_of_a_window_draw_their_shadows_in_a_room() {
         assert!(v < half, "the shadow of the bar at {x}, {y}: {v}, the sun gives {sunlit}, the shade {shade}");
     }
     // The leg's side to the window.
-    let near = Shot::of(&mut off, &scene, 1, &eye([0.2, 0.2, 0.5], [0.2, 1.0, 0.25], 30.0), &sunny(dir));
-    let leg: Vec<f32> = [0.05, 0.15, 0.25, 0.35, 0.42].map(|z| near.at([0.2, 1.0, z])[1]).to_vec();
+    let near = Shot::of(&mut off, &scene, 1, &eye([0.07, 0.2, 0.5], [0.07, 1.0, 0.25], 30.0), &sunny(dir));
+    let leg: Vec<f32> = [0.05, 0.15, 0.25, 0.35, 0.42].map(|z| near.at([0.07, 1.0, z])[1]).to_vec();
     let most = leg.iter().fold(0.0f32, |a, b| a.max(*b));
-    assert!(leg.iter().all(|v| *v > 0.9 * most) && most > 1.5 * near.at([1.4, 0.8, 0.0])[1], "the leg {leg:?}");
+    assert!(leg.iter().all(|v| *v > 0.9 * most) && most > 1.5 * shade, "the leg {leg:?}");
 }
 
 /// The sun grazes a wall and a post that stand on sunny ground: they are lit down to their foot.

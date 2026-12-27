@@ -73,7 +73,7 @@ pub fn bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
         label: Some("render3d lit group 2"),
         entries: &[
             uniform(0, FRAME_UNIFORM_SIZE),
-            depth(1, wgpu::TextureViewDimension::D2),
+            depth(1, wgpu::TextureViewDimension::D2Array),
             uniform(2, LIGHTS_UNIFORM_SIZE),
             depth(3, wgpu::TextureViewDimension::D2Array),
             wgpu::BindGroupLayoutEntry {
@@ -107,7 +107,12 @@ pub fn frame_uniform(sun: Option<&ShadowMap>, params: &LitParams, atlas_size: u3
     }
     let finite = |v: f32, d: f32| if v.is_finite() { v } else { d };
     let bias = finite(sun.map(|m| m.bias).unwrap_or(0.0), 0.0);
-    words.extend_from_slice(&[bias, if sun.is_some() { 1.0 } else { 0.0 }, if params.sun_on { 1.0 } else { 0.0 }, 0.0]);
+    words.extend_from_slice(&[
+        bias,
+        if sun.is_some() { 1.0 } else { 0.0 },
+        if params.sun_on { 1.0 } else { 0.0 },
+        sun.map_or(1.0, |m| m.tiles as f32),
+    ]);
     words.extend_from_slice(&[
         finite(params.exposure, crate::lights::DEFAULT_EXPOSURE).max(0.0),
         if params.tonemap { 1.0 } else { 0.0 },
@@ -144,8 +149,8 @@ pub struct LitFrame {
 }
 
 impl LitFrame {
-    /// Upload the uniforms and bind them with the sun map and the sky's picture (`None`: a 1×1 placeholder)
-    /// and the fixture atlas view.
+    /// Upload the uniforms and bind them with the fixture atlas view, the sun map (`None`: the atlas in its
+    /// place, never read) and the sky's picture (`None`: a 1×1 placeholder).
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         device: &wgpu::Device,
@@ -169,10 +174,9 @@ impl LitFrame {
         let lights_buf = buf("render3d lit lights", lights, LIGHTS_UNIFORM_SIZE);
         let rooms: Vec<u8> = rooms.words().iter().flat_map(|w| w.to_le_bytes()).collect();
         let rooms_buf = buf("render3d lit rooms", &rooms, crate::indoors::ROOMS_UNIFORM_SIZE);
-        let placeholder = sun.is_none().then(|| stand_in(device, DEPTH_FORMAT));
-        let no_sky = sky.is_none().then(|| stand_in(device, COLOR_FORMAT));
+        let no_sky = sky.is_none().then(|| stand_in(device));
         let sky_view = sky.map(|s| &s.texture.view).or(no_sky.as_ref()).unwrap_or(atlas);
-        let sun_view = sun.or(placeholder.as_ref()).unwrap_or(atlas);
+        let sun_view = sun.unwrap_or(atlas);
         let sampler = crate::shadow::comparison_sampler(device);
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("render3d lit group 2"),
@@ -220,7 +224,7 @@ impl SkyMirror {
 }
 
 /// A 1×1 `D2` view standing in for an absent sun map or sky.
-fn stand_in(device: &wgpu::Device, format: wgpu::TextureFormat) -> wgpu::TextureView {
+fn stand_in(device: &wgpu::Device) -> wgpu::TextureView {
     device
         .create_texture(&wgpu::TextureDescriptor {
             label: Some("render3d lit placeholder"),
@@ -228,7 +232,7 @@ fn stand_in(device: &wgpu::Device, format: wgpu::TextureFormat) -> wgpu::Texture
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format,
+            format: COLOR_FORMAT,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         })

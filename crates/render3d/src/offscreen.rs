@@ -345,6 +345,7 @@ pub struct Offscreen {
     pub(crate) backdrop: Option<BackdropPass>,
     shadowed: Option<ShadowPipelines>,
     pub(crate) shadows_built: u64,
+    sun_texels: u32,
     uploads: u64,
     generation: u64,
     info: DeviceInfo,
@@ -446,6 +447,7 @@ impl Offscreen {
             backdrop: None,
             shadowed: None,
             shadows_built: 0,
+            sun_texels: 0,
             uploads: 0,
             generation: 1,
             info,
@@ -555,6 +557,11 @@ impl Offscreen {
         self.shadows_built
     }
 
+    /// The texels along a side of the last sun map this renderer built, 0 before the first.
+    pub fn sun_texels(&self) -> u32 {
+        self.sun_texels
+    }
+
     /// Finalize Renders this renderer has completed.
     pub fn final_renders(&self) -> u64 {
         self.final_renders
@@ -574,8 +581,15 @@ impl Offscreen {
         let (_, meshes) = self.meshes.as_ref()?;
         let bounds = crate::shadow::receiver_bounds(&scene.bounds, ground);
         // Geometry outside the view's clip box casts nothing (`shadow_clip` is set by the lit frame).
-        let map = crate::shadow::build_clipped(&self.device, &self.queue, meshes, light.normalized().dir, &bounds, self.shadow_clip)?;
+        let dir = light.normalized().dir;
+        let map = crate::shadow::Fitted::new(dir, &bounds, &crate::shadow::casters(scene, dir))?.build(
+            &self.device,
+            &self.queue,
+            meshes,
+            self.shadow_clip,
+        )?;
         self.shadows_built += 1;
+        self.sun_texels = map.size;
         Some(map)
     }
 

@@ -1,17 +1,29 @@
 //! One sun shadow map and the ground plane that receives it.
 //!
-//! [`build`] renders the scene's depth from the sun into a 1024² `Depth32Float` map with an
-//! orthographic camera fitted to the scene bounds. The main pass binds the map in group 2
+//! [`build`] renders the scene's depth from the sun into a `Depth32Float` map with an orthographic
+//! camera fitted to the scene bounds, or ([`Fitted`]) to what casts a shadow, with texels of about a
+//! centimetre up to [`MOST_TEXELS`] a side. A map larger than a texture may be on WebGL2 lies in the
+//! layers of an array, as tiles. The main pass binds the map in group 2
 //! (uniform in binding 0, depth texture in binding 1, comparison sampler in binding 2) and shades
 //! fragments that lie behind the stored depth with ambient light only. The map is read with
 //! `textureSampleCompareLevel`, because GLSL ES 3.00 (WebGL2) cannot load a depth texture.
 
 use crate::faults::Filled;
 use crate::pipeline::{DEPTH_FORMAT, Draw, GpuMeshes, GpuPipeline, place_layout, vertex_layout};
-use crate::types::{ArchId, Bounds3, Mesh};
+use crate::shadow_atlas::ShadowAtlas;
+use crate::types::{ArchId, Bounds3, Mesh, Scene3d};
 
-/// Edge length of the shadow map in texels.
+/// Edge length of the smallest shadow map in texels.
 pub const SHADOW_SIZE: u32 = 1024;
+
+/// Edge length of the largest.
+pub const MOST_TEXELS: u32 = 4096;
+
+/// The width a texel should have at most, in metres.
+const TEXEL: f64 = 0.0125;
+
+/// The largest layer: what every WebGL2 device has.
+const LARGEST_LAYER: u32 = 2048;
 
 /// Margin applied to the light-space extent of the bounds.
 const FIT_MARGIN: f64 = 1.2;
@@ -298,9 +310,10 @@ fn depth_pipeline(
 /// hook functions are in scope). The new `fs` returns the lit colour, or ambient only when the
 /// fragment is behind the stored depth.
 pub(crate) const LOOKUP_WGSL: &str = "
+// params: x = the depth bias, y = how many layers the map has along a side.
 struct ShadowU { vp: mat4x4<f32>, params: vec4<f32> };
 @group(2) @binding(0) var<uniform> sh: ShadowU;
-@group(2) @binding(1) var shadow_tex: texture_depth_2d;
+@group(2) @binding(1) var shadow_tex: texture_depth_2d_array;
 @group(2) @binding(2) var shadow_cmp: sampler_comparison;
 
 @fragment fn fs(v: VOut) -> @location(0) vec4<f32> {
@@ -309,13 +322,15 @@ struct ShadowU { vp: mat4x4<f32>, params: vec4<f32> };
         return vec4<f32>(s.direct, s.alpha);
     }
     var direct = s.direct;
-    let at = off_the_face(sh.vp, f32(textureDimensions(shadow_tex).x), sh.params.x, v.wpos, face_normal(v.wpos));
+    let at = off_the_face(sh.vp, f32(textureDimensions(shadow_tex).x) * sh.params.y, sh.params.x, v.wpos, face_normal(v.wpos));
     let lc = sh.vp * vec4<f32>(at, 1.0);
     let ndc = lc.xyz / lc.w;
     let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
     if (uv.x >= 0.0 && uv.x < 1.0 && uv.y >= 0.0 && uv.y < 1.0 && ndc.z >= 0.0 && ndc.z <= 1.0) {
         // Lit when ndc.z - bias <= stored; the Nearest, ClampToEdge sampler picks the texel.
-        if (textureSampleCompareLevel(shadow_tex, shadow_cmp, uv, ndc.z - sh.params.x) < 0.5) {
+        let tile = floor(uv * sh.params.y);
+        let layer = i32(tile.y * sh.params.y + tile.x);
+        if (textureSampleCompareLevel(shadow_tex, shadow_cmp, uv * sh.params.y - tile, layer, ndc.z - sh.params.x) < 0.5) {
             direct = vec3<f32>(0.0);
         }
     }
@@ -326,7 +341,8 @@ struct ShadowU { vp: mat4x4<f32>, params: vec4<f32> };
 }
 ";
 
-/// Uniform of the main pass: the light matrix and `params.x` = depth bias (normalised).
+/// Uniform of the main pass: the light matrix, `params.x` = depth bias (normalised), `params.y` = the map's
+/// layers along a side.
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct ShadowUniform {
@@ -336,14 +352,16 @@ struct ShadowUniform {
 
 /// A built shadow map and the bind group (group 2) that lets the main pass sample it.
 pub struct ShadowMap {
-    /// The 1024² depth view the sun pass rendered.
+    /// The depth the sun pass rendered: `tiles` x `tiles` layers, row by row.
     pub view: wgpu::TextureView,
     /// Group 2 of the shadowed main pipelines: uniform (binding 0) and depth view (binding 1).
     pub bind_group: wgpu::BindGroup,
     /// Column-major light view·projection (`clip = M · [p, 1]`, depth 0..1).
     pub light_view_proj: [[f32; 4]; 4],
-    /// Edge length in texels.
+    /// Edge length of all of it in texels.
     pub size: u32,
+    /// How many layers lie along a side.
+    pub tiles: u32,
     /// Depth bias in normalised depth (the lit pipelines' `FrameU.sun.x`).
     pub bias: f32,
     #[cfg(test)]
@@ -370,7 +388,7 @@ pub fn bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
                 visibility: wgpu::ShaderStages::FRAGMENT,
                 ty: wgpu::BindingType::Texture {
                     sample_type: wgpu::TextureSampleType::Depth,
-                    view_dimension: wgpu::TextureViewDimension::D2,
+                    view_dimension: wgpu::TextureViewDimension::D2Array,
                     multisampled: false,
                 },
                 count: None,
@@ -482,8 +500,15 @@ fn bounds_usable(b: &Bounds3) -> bool {
 
 /// The sun's orthographic view·projection fitted to `bounds` (×[`FIT_MARGIN`]), and the
 /// light-space depth range in world units. `None` for an unusable light or bounds.
+#[cfg(test)]
 fn fit(light_dir: [f32; 3], bounds: &Bounds3) -> Option<([[f32; 4]; 4], f64)> {
-    if !light_dir.iter().all(|v| v.is_finite()) || !bounds_usable(bounds) {
+    fit_to(light_dir, bounds, bounds).map(|f| (f.0, f.1))
+}
+
+/// The sun's orthographic view·projection that takes in all that `casters` shade in `bounds`, the
+/// light-space depth range and how wide it is, in world units.
+fn fit_to(light_dir: [f32; 3], bounds: &Bounds3, casters: &Bounds3) -> Option<([[f32; 4]; 4], f64, f64)> {
+    if !light_dir.iter().all(|v| v.is_finite()) || !bounds_usable(bounds) || !bounds_usable(casters) {
         return None;
     }
     // Reject suns at or below the horizon. We check the unnormalized Z component to catch
@@ -504,15 +529,11 @@ fn fit(light_dir: [f32; 3], bounds: &Bounds3) -> Option<([[f32; 4]; 4], f64)> {
     let c = [(bounds.min[0] + bounds.max[0]) * 0.5, (bounds.min[1] + bounds.max[1]) * 0.5, (bounds.min[2] + bounds.max[2]) * 0.5];
     let mut lo = [f64::INFINITY; 3];
     let mut hi = [f64::NEG_INFINITY; 3];
-    for corner in 0..8u32 {
-        let p = [
-            if corner & 1 == 0 { bounds.min[0] } else { bounds.max[0] },
-            if corner & 2 == 0 { bounds.min[1] } else { bounds.max[1] },
-            if corner & 4 == 0 { bounds.min[2] } else { bounds.max[2] },
-        ];
-        let q = [p[0] - c[0], p[1] - c[1], p[2] - c[2]];
-        for (k, axis) in [r, u, f].iter().enumerate() {
-            let v = dot(*axis, q);
+    // Across, what casts shadows; in depth, all that receives them.
+    for (k, (axis, b)) in [(r, casters), (u, casters), (f, bounds)].into_iter().enumerate() {
+        for corner in 0..8u32 {
+            let q = [0, 1, 2].map(|i| if corner >> i & 1 == 0 { b.min[i] } else { b.max[i] } - c[i]);
+            let v = dot(axis, q);
             lo[k] = lo[k].min(v);
             hi[k] = hi[k].max(v);
         }
@@ -539,7 +560,7 @@ fn fit(light_dir: [f32; 3], bounds: &Bounds3) -> Option<([[f32; 4]; 4], f64)> {
             m[ci][ri] = v;
         }
     }
-    Some((m, range))
+    Some((m, range, 2.0 * half_x.max(half_y)))
 }
 
 /// Render the depth of `meshes` from the sun into a [`ShadowMap`]. `light_dir` points from the
@@ -559,85 +580,152 @@ pub fn build_clipped(
     bounds: &Bounds3,
     clip: Option<[[f32; 3]; 2]>,
 ) -> Option<ShadowMap> {
-    let (light_view_proj, range) = fit(light_dir, bounds)?;
+    let (light_view_proj, range, _) = fit_to(light_dir, bounds, bounds)?;
+    Fitted { light_view_proj, range, size: SHADOW_SIZE }.build(device, queue, meshes, clip)
+}
 
-    let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("render3d shadow map"),
-        size: wgpu::Extent3d { width: SHADOW_SIZE, height: SHADOW_SIZE, depth_or_array_layers: 1 },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: DEPTH_FORMAT,
-        #[cfg(test)]
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
-        #[cfg(not(test))]
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-        view_formats: &[],
-    });
-    let view = texture.create_view(&Default::default());
-
-    let uniform = ShadowUniform { light_view_proj, params: [(BIAS_METRES / range) as f32, 0.0, 0.0, 0.0] };
-    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("render3d shadow uniform"),
-        size: std::mem::size_of::<ShadowUniform>() as u64,
-        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    });
-    queue.write_buffer(&buffer, 0, bytemuck::bytes_of(&uniform));
-    let sampler = comparison_sampler(device);
-    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("render3d shadow bind group"),
-        layout: &bind_group_layout(device),
-        entries: &[
-            wgpu::BindGroupEntry { binding: 0, resource: buffer.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&view) },
-            wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&sampler) },
-        ],
-    });
-
-    // The depth pass has its own group so the map is never bound while it is the attachment.
-    let clip = pass_clip(meshes, clip);
-    let depth = depth_pass(device, "render3d shadow depth", clip.is_some(), meshes.holes.as_ref())?;
-    let pass_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("render3d shadow pass uniform"),
-        size: depth.uniform_size,
-        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    });
-    queue.write_buffer(&pass_buffer, 0, &pass_bytes(&light_view_proj, clip));
-    let pass_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("render3d shadow pass bind group"),
-        layout: &depth.bgl,
-        entries: &[wgpu::BindGroupEntry { binding: 0, resource: pass_buffer.as_entire_binding() }],
-    });
-
-    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("render3d shadow") });
-    {
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("render3d shadow depth"),
-            color_attachments: &[],
-            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: &view,
-                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
-                stencil_ops: None,
-            }),
-            timestamp_writes: None,
-            occlusion_query_set: None,
-            multiview_mask: None,
-        });
-        draw_casters(&mut pass, &depth, &pass_group, meshes, |d| !d.is_blended());
+/// What of `scene` can shade something: all but level or gently sloping ground, whose every side is turned
+/// to a sun in direction `sun`. Without anything on it, all of the scene.
+pub(crate) fn casters(scene: &Scene3d, sun: [f32; 3]) -> Bounds3 {
+    let lies = |m: &Mesh| matches!(cadcraft_arch3d::probe::part_of(m), "terrain" | "path") && !shades_itself(m, sun);
+    let ground: Vec<bool> = scene.meshes.iter().map(lies).collect();
+    if !ground.contains(&true) {
+        return scene.bounds;
     }
-    queue.submit([encoder.finish()]);
+    let mut found = Bounds3::empty();
+    scene.meshes.iter().zip(&ground).filter(|(_, lies)| !**lies).for_each(|(m, _)| found.extend(&m.bounds()));
+    if bounds_usable(&found) { found } else { scene.bounds }
+}
 
-    Some(ShadowMap {
-        view,
-        bind_group,
-        light_view_proj,
-        size: SHADOW_SIZE,
-        bias: uniform.params[0],
-        #[cfg(test)]
-        texture,
+/// Whether a side of the ground `m` is turned away from the sun, not counting its underside and the skirt
+/// around it, which reach down to its lowest place.
+fn shades_itself(m: &Mesh, sun: [f32; 3]) -> bool {
+    let at = |i: &u32| m.positions.get(*i as usize).map(|p| p.map(f64::from));
+    let lowest = m.positions.iter().map(|p| f64::from(p[2])).fold(f64::INFINITY, f64::min);
+    let sun = sun.map(f64::from);
+    m.indices.chunks_exact(3).any(|t| {
+        let (Some(a), Some(b), Some(c)) = (at(&t[0]), at(&t[1]), at(&t[2])) else { return false };
+        if [a, b, c].iter().any(|p| p[2] <= lowest + 1e-6) {
+            return false;
+        }
+        let side = |p: [f64; 3]| [p[0] - a[0], p[1] - a[1], p[2] - a[2]];
+        let n = cross(side(b), side(c));
+        dot(n, sun) * n[2] <= 0.0 && dot(n, n) > 0.0
     })
+}
+
+/// A sun map to be built: its matrix, its depth range in metres and its texels along a side.
+pub(crate) struct Fitted {
+    light_view_proj: [[f32; 4]; 4],
+    range: f64,
+    size: u32,
+}
+
+impl Fitted {
+    /// The map of the shadows that `casters` throw in `bounds`, as fine as a map may be.
+    pub fn new(light_dir: [f32; 3], bounds: &Bounds3, casters: &Bounds3) -> Option<Fitted> {
+        let (light_view_proj, range, width) = fit_to(light_dir, bounds, casters)?;
+        let mut size = SHADOW_SIZE;
+        while size < MOST_TEXELS && width / f64::from(size) > TEXEL {
+            size *= 2;
+        }
+        Some(Fitted { light_view_proj, range, size })
+    }
+
+    pub fn build(self, device: &wgpu::Device, queue: &wgpu::Queue, meshes: &GpuMeshes, clip: Option<[[f32; 3]; 2]>) -> Option<ShadowMap> {
+        let Fitted { light_view_proj, range, size } = self;
+        let tiles = size.div_ceil(device.limits().max_texture_dimension_2d.clamp(1, LARGEST_LAYER));
+        let edge = size / tiles;
+
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("render3d shadow map"),
+            size: wgpu::Extent3d { width: edge, height: edge, depth_or_array_layers: ShadowAtlas::texture_layers(tiles * tiles) },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: DEPTH_FORMAT,
+            #[cfg(test)]
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
+            #[cfg(not(test))]
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
+
+        let uniform = ShadowUniform { light_view_proj, params: [(BIAS_METRES / range) as f32, tiles as f32, 0.0, 0.0] };
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("render3d shadow uniform"),
+            size: std::mem::size_of::<ShadowUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&buffer, 0, bytemuck::bytes_of(&uniform));
+        let sampler = comparison_sampler(device);
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("render3d shadow bind group"),
+            layout: &bind_group_layout(device),
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: buffer.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&view) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&sampler) },
+            ],
+        });
+
+        // The depth pass has its own group so the map is never bound while it is the attachment.
+        let clip = pass_clip(meshes, clip);
+        let depth = depth_pass(device, "render3d shadow depth", clip.is_some(), meshes.holes.as_ref())?;
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("render3d shadow") });
+        for layer in 0..tiles * tiles {
+            let pass_buffer = device.filled(&wgpu::util::BufferInitDescriptor {
+                label: Some("render3d shadow pass uniform"),
+                contents: &pass_bytes(&tile_of(&light_view_proj, tiles, layer), clip),
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+            let pass_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("render3d shadow pass bind group"),
+                layout: &depth.bgl,
+                entries: &[wgpu::BindGroupEntry { binding: 0, resource: pass_buffer.as_entire_binding() }],
+            });
+            let target = texture.create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::D2),
+                base_array_layer: layer,
+                array_layer_count: Some(1),
+                ..Default::default()
+            });
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("render3d shadow depth"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &target,
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            draw_casters(&mut pass, &depth, &pass_group, meshes, |d| !d.is_blended());
+        }
+        queue.submit([encoder.finish()]);
+
+        Some(ShadowMap {
+            view,
+            bind_group,
+            light_view_proj,
+            size,
+            tiles,
+            bias: uniform.params[0],
+            #[cfg(test)]
+            texture,
+        })
+    }
+}
+
+/// The part of the light matrix `m` that fills layer `layer` of `tiles` x `tiles`, row by row from the top.
+fn tile_of(m: &[[f32; 4]; 4], tiles: u32, layer: u32) -> [[f32; 4]; 4] {
+    let n = tiles as f32;
+    let (x, y) = ((layer % tiles) as f32, (layer / tiles) as f32);
+    m.map(|c| [n * c[0] + (n - 1.0 - 2.0 * x) * c[3], n * c[1] + (2.0 * y - n + 1.0) * c[3], c[2], c[3]])
 }
 
 /// The bounds that receive shadows: `scene`, joined with the extent of the
@@ -687,7 +775,6 @@ pub fn ground_mesh(bounds: &Bounds3) -> Mesh {
 mod tests {
     use super::*;
     use crate::offscreen::Offscreen;
-    use crate::types::Scene3d;
 
     fn cuboid(material: &str, min: [f32; 3], max: [f32; 3]) -> Mesh {
         let mut m = Mesh::new(material, ArchId(1));
@@ -765,6 +852,52 @@ mod tests {
         let xi = x.clamp(0.0, sm.size as f32 - 1.0) as usize;
         let yi = y.clamp(0.0, sm.size as f32 - 1.0) as usize;
         depths.get(yi * sm.size as usize + xi).copied().unwrap_or(1.0)
+    }
+
+    /// Level ground around a house takes no texel from it, a hill that shades its own far side does.
+    #[test]
+    fn the_map_is_fitted_to_what_casts_shadows() {
+        let ground = |top: f32| {
+            let mut m = Mesh::new("terrain", ArchId(9));
+            m.positions = vec![[-40.0, -40.0, 0.0], [40.0, -40.0, 0.0], [40.0, 40.0, 0.0], [-40.0, 40.0, 0.0], [0.0, 0.0, top], [0.0, 0.0, -1.0]];
+            m.indices = vec![0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4, 0, 1, 5, 1, 2, 5, 2, 3, 5, 3, 0, 5];
+            m
+        };
+        let scene = |top: f32| {
+            let mut s = block_scene();
+            s.meshes.push(ground(top));
+            s.bounds = Bounds3::new([-40.0, -40.0, -1.0], [40.0, 40.0, 100.0]);
+            s
+        };
+        let sun = crate::light::Light::new(sun_from_south(), 0.1).normalized().dir;
+        let house = Bounds3::new([-6.0, -6.0, -0.1], [6.0, 6.0, 3.0]);
+        let close = |a: Bounds3, b: Bounds3| (0..3).all(|i| (a.min[i] - b.min[i]).abs() < 1e-6 && (a.max[i] - b.max[i]).abs() < 1e-6);
+        assert!(close(casters(&scene(0.0), sun), house));
+        assert!(close(casters(&scene(4.0), sun), house), "a gentle slope lies in the sun all over");
+        assert!(close(casters(&scene(100.0), sun), Bounds3::new([-40.0, -40.0, -1.0], [40.0, 40.0, 100.0])), "a steep hill");
+        let s = scene(0.0);
+        let fine = Fitted::new(sun, &s.bounds, &casters(&s, sun)).expect("a fit");
+        let coarse = Fitted::new(sun, &s.bounds, &s.bounds).expect("a fit");
+        assert_eq!((fine.size, coarse.size), (2048, MOST_TEXELS));
+        assert!((fine.range - coarse.range).abs() < 1e-9, "all of the ground is in the depth of the map");
+    }
+
+    /// The layers of a map together show what one would.
+    #[test]
+    fn the_layers_of_a_large_map_are_its_tiles() {
+        let m = fit(sun_from_south(), &block_scene().bounds).expect("a fit").0;
+        assert_eq!(tile_of(&m, 1, 0), m);
+        let at = |m: &[[f32; 4]; 4], p: [f32; 3]| [0, 1, 2].map(|r| m[0][r] * p[0] + m[1][r] * p[1] + m[2][r] * p[2] + m[3][r]);
+        for p in [[0.0, 0.0, 0.0], [5.0, -4.0, 1.0], [-3.0, 5.0, 2.0], [4.0, 3.0, 0.0], [-5.0, -5.0, 0.5]] {
+            let whole = at(&m, p);
+            let (u, v) = (whole[0] + 1.0, 1.0 - whole[1]);
+            let layer = v as u32 * 2 + u as u32;
+            let part = at(&tile_of(&m, 2, layer), p);
+            // The same place in halves of the picture.
+            assert!((part[0] - (u.fract() * 2.0 - 1.0)).abs() < 1e-4, "{p:?}: {part:?}, {whole:?}");
+            assert!((part[1] - (1.0 - v.fract() * 2.0)).abs() < 1e-4, "{p:?}: {part:?}, {whole:?}");
+            assert_eq!(part[2], whole[2]);
+        }
     }
 
     #[test]

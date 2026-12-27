@@ -11,7 +11,8 @@ struct FrameU {
     sh: array<vec4<f32>, 9>,
 };
 @group(2) @binding(0) var<uniform> fr: FrameU;
-@group(2) @binding(1) var sun_map: texture_depth_2d;
+// The sun's map in fr.sun.w x fr.sun.w layers, row by row.
+@group(2) @binding(1) var sun_map: texture_depth_2d_array;
 
 struct GpuLight {
     pos_range: vec4<f32>,
@@ -39,8 +40,9 @@ struct LightsU {
 @group(2) @binding(4) var shadow_cmp: sampler_comparison;
 
 // The spaces of the scene (indoors.rs): head = how many, the share of the sky's light in them, how far they
-// reach into their walls; each one's lowest place, first edge and edges; its box; how its ceiling rises along
-// x and y and its height at the box's first corner; the edges.
+// reach into their walls; each one's lowest place, first edge, edges and which box is the whole room's; its
+// box, and after those of all spaces the boxes of rooms with several; how its ceiling rises along x and y and
+// its height at the box's first corner; the edges.
 struct RoomsU {
     head: vec4<f32>,
     rooms: array<vec4<f32>, 128>,
@@ -53,14 +55,18 @@ struct RoomsU {
 // The sky's picture, small, in the map's own frame (sky_map.rs).
 @group(2) @binding(6) var sky_tex: texture_2d<f32>;
 
-// The space p is in, or -1: under its ceiling and inside its outline or in the walls just around it.
-fn room_at(p: vec3<f32>) -> i32 {
+// How far off a face the place lies that is looked up in the rooms: more than a room reaches above its
+// ceiling, so that the upper side of a ceiling is outdoors.
+const OFF_THE_FACE: f32 = 0.06;
+
+// The space p is in, or -1: no more than `over` above it and inside its outline or in the walls just around it.
+fn room_at(p: vec3<f32>, over: f32) -> i32 {
     let count = min(u32(rm.head.x), 128u);
     for (var i = 0u; i < count; i = i + 1u) {
         let r = rm.rooms[i];
         let b = rm.boxes[i];
         let c = rm.ceilings[i];
-        if (p.z < r.x || any(p.xy < b.xy) || any(p.xy > b.zw) || p.z > dot(c.xy, p.xy - b.xy) + c.z) {
+        if (p.z < r.x || any(p.xy < b.xy) || any(p.xy > b.zw) || p.z > dot(c.xy, p.xy - b.xy) + c.z + over) {
             continue;
         }
         var inside = false;
@@ -85,7 +91,7 @@ fn room_at(p: vec3<f32>) -> i32 {
 }
 
 fn indoors(p: vec3<f32>) -> bool {
-    return room_at(p) >= 0;
+    return room_at(p, 0.0) >= 0;
 }
 
 // What the environment gives a room: its share of the light on a level face outside, almost without the
@@ -98,9 +104,23 @@ fn room_light(n: vec3<f32>) -> vec3<f32> {
 
 const LIT_PI: f32 = 3.14159265358979323846;
 
+// The texels along a side of the sun's map.
+fn sun_size() -> f32 {
+    return f32(textureDimensions(sun_map).x) * fr.sun.w;
+}
+
+// One where the sun's map has nothing nearer to the sun than `depth` in the texel the place `at` is in.
+fn sun_tap(at: vec2<f32>, depth: f32) -> f32 {
+    let edge = f32(textureDimensions(sun_map).x);
+    let q = clamp(at, vec2<f32>(0.0), vec2<f32>(edge * fr.sun.w - 0.5)) / edge;
+    let layer = floor(q);
+    // The Nearest, ClampToEdge sampler picks the texel the uv is in.
+    return textureSampleCompareLevel(sun_map, shadow_cmp, q - layer, i32(layer.y * fr.sun.w + layer.x), depth);
+}
+
 // One when the sun reaches the fragment, zero when the stored sun depth occludes it.
 fn lit_sun_visibility(wpos: vec3<f32>, n: vec3<f32>) -> f32 {
-    let at = off_the_face(fr.sun_vp, f32(textureDimensions(sun_map).x), fr.sun.x, wpos, n);
+    let at = off_the_face(fr.sun_vp, sun_size(), fr.sun.x, wpos, n);
     let clip = fr.sun_vp * vec4<f32>(at, 1.0);
     if (clip.w <= 0.0) {
         return 1.0;
@@ -110,8 +130,7 @@ fn lit_sun_visibility(wpos: vec3<f32>, n: vec3<f32>) -> f32 {
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || ndc.z < 0.0 || ndc.z > 1.0) {
         return 1.0;
     }
-    // Lit when ndc.z - bias <= stored; the Nearest, ClampToEdge sampler picks the texel the uv is in.
-    return textureSampleCompareLevel(sun_map, shadow_cmp, uv, ndc.z - fr.sun.x);
+    return sun_tap(uv * sun_size(), ndc.z - fr.sun.x);
 }
 
 // The depth the plane through a point with normal `n` gains in the sun's map from one texel to the next.
@@ -124,14 +143,22 @@ fn plane_step(vp: mat4x4<f32>, size: f32, n: vec3<f32>) -> vec2<f32> {
     return vec2<f32>(-dot(n, across) / dot(across, across), dot(n, up) / dot(up, up)) * 2.0 / (size * steep);
 }
 
-// The share of the sun that reaches `wpos` on a face with normal `n`, from the texels of the map around.
-// The plane of the face is carried on to the middle of every texel and compared with what is stored there:
-// the face itself, something nearer to the sun, or something farther away, where the face has ended. Only
-// the first two say anything about the light on the face. So a wall is dark right up to a thin ceiling
-// that keeps the sun out, although the texels there show what is past it as often as the ceiling.
-// `inside` is a face in a room. There a doubt is dark: the sun comes in only where it is let in. Outdoors a
-// doubt is light: battens and the edges of boards are narrower than a texel, and look the same in the map.
-fn sun_share(wpos: vec3<f32>, n: vec3<f32>, inside: bool) -> f32 {
+// How far a space reaches above its ceiling (`SLACK` in spaces.rs).
+const ABOVE_CEILING: f32 = 0.05;
+
+// How far the ray to the sun goes from `q` to the ceiling, whose height is `ceiling`.w above its slopes along x and
+// y, when it gains `climb` on it with each metre.
+fn to_ceiling(q: vec3<f32>, ceiling: vec4<f32>, climb: f32) -> f32 {
+    return (dot(ceiling.xy, q.xy) + ceiling.w - q.z) / climb;
+}
+
+// The share of the sun that reaches `wpos` on a face with normal `n` in space `room` (-1 outdoors), from the 3 x 3
+// texels of the map around. The map is exact in the middle of a texel, so the plane of the face is carried on to
+// there, and what is stored is the face itself, something nearer to the sun or something farther away. Farther
+// away the face has ended: that says nothing about the light on it. So do places of the plane above the room's
+// ceiling, where the same wall may go on in the sun. What is hardly nearer, for how far off it lies, may be a
+// lit face that meets this one and counts a quarter; what is no higher than `wpos` cannot shade it.
+fn sun_share(wpos: vec3<f32>, n: vec3<f32>, room: i32) -> f32 {
     let clip = fr.sun_vp * vec4<f32>(wpos, 1.0);
     if (clip.w <= 0.0) {
         return 1.0;
@@ -141,74 +168,83 @@ fn sun_share(wpos: vec3<f32>, n: vec3<f32>, inside: bool) -> f32 {
     if (any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0)) || ndc.z < 0.0 || ndc.z > 1.0) {
         return 1.0;
     }
-    let size = f32(textureDimensions(sun_map).x);
+    let size = sun_size();
     let step = plane_step(fr.sun_vp, size, n);
-    let at = uv * size - vec2<f32>(0.5);
-    let first = floor(at);
-    let part = at - first;
-    // What lies as deep as the plane, to a part of a texel's width and never to more than the bias, is the
-    // face: a hollow one leaves its plane a little.
-    let across = length(vec3<f32>(fr.sun_vp[0].x, fr.sun_vp[1].x, fr.sun_vp[2].x));
-    let up = length(vec3<f32>(fr.sun_vp[0].y, fr.sun_vp[1].y, fr.sun_vp[2].y));
-    let metre = length(vec3<f32>(fr.sun_vp[0].z, fr.sun_vp[1].z, fr.sun_vp[2].z));
-    let texel = 2.0 * metre / (size * min(across, up));
-    let close = min(fr.sun.x, select(1.0, 0.25, inside) * texel);
-    // The four texels around and the corners beyond them: where they agree there is no edge.
-    var some = 0.0;
-    for (var k = 0; k < 8; k = k + 1) {
-        let o = vec2<f32>(f32(k & 1), f32((k >> 1u) & 1)) * select(1.0, 3.0, k > 3) - select(0.0, 1.0, k > 3);
-        some = some + textureSampleCompareLevel(sun_map, shadow_cmp, (first + o + vec2<f32>(0.5)) / size, ndc.z - close + dot(o - part, step));
+    let middle = floor(uv * size) + vec2<f32>(0.5);
+    let part = uv * size - middle;
+    let across = vec3<f32>(fr.sun_vp[0].x, fr.sun_vp[1].x, fr.sun_vp[2].x);
+    let up = vec3<f32>(fr.sun_vp[0].y, fr.sun_vp[1].y, fr.sun_vp[2].y);
+    let away = vec3<f32>(fr.sun_vp[0].z, fr.sun_vp[1].z, fr.sun_vp[2].z);
+    let metre = length(away);
+    let sunward = -away / metre;
+    // From one texel to the next along the plane, in metres.
+    let right = across * (2.0 / (size * dot(across, across))) + away * (step.x / (metre * metre));
+    let down = away * (step.y / (metre * metre)) - up * (2.0 / (size * dot(up, up)));
+    // A texel's width, and how much farther than the plane is still the face: a hollow one leaves its plane a
+    // little. What is nearer by less than the bias does not shade it, or the back of a thin board that shows
+    // along its rim would be a dark line.
+    let texel = 2.0 * metre / (size * min(length(across), length(up)));
+    let close = min(fr.sun.x, 0.5 * texel);
+
+    // Outdoors it is far away.
+    var ceiling = vec4<f32>(0.0, 0.0, 0.0, 1.0e6);
+    if (room >= 0) {
+        let c = rm.ceilings[room];
+        ceiling = vec4<f32>(c.xy, 0.0, c.z - dot(c.xy, rm.boxes[room].xy) - ABOVE_CEILING);
     }
-    if (some < 0.5) {
+    let climb = max(sunward.z - dot(ceiling.xy, sunward.xy), 1.0e-3);
+
+    // The first look goes to the middle and the corners, then to the rest. Where the five agree, which is almost
+    // everywhere, that is the answer.
+    var opens = 0u;
+    var counted = 0u;
+    for (var i = 0u; i < 9u; i = i + 1u) {
+        if (i == 5u && (opens == 0u || opens == counted)) {
+            break;
+        }
+        let k = i * 2u % 9u;
+        let o = vec2<f32>(f32(k % 3u), f32(k / 3u)) - vec2<f32>(1.0);
+        let d = o - part;
+        let q = wpos + right * d.x + down * d.y;
+        let roof = to_ceiling(q, ceiling, climb) * metre;
+        if (roof < 0.002 * metre) {
+            continue;
+        }
+        counted = counted | (1u << k);
+        let least = min(max(fr.sun.x, (wpos.z - q.z) / sunward.z * metre), 0.5 * roof);
+        if (sun_tap(middle + o, ndc.z + dot(d, step) - least) > 0.5) {
+            opens = opens | (1u << k);
+        }
+    }
+    if (opens == 0u) {
         return 0.0;
     }
-    if (some > 7.5) {
+    if (opens == counted) {
         return 1.0;
     }
-    var face = 0.0;
-    var ended = 0.0;
-    var squares = 0.0;
+    var lit = 0.0;
     var dark = 0.0;
-    var far = 0.0;
-    var last = vec4<f32>(0.0);
-    for (var y = 0; y < 4; y = y + 1) {
-        var open = vec4<f32>(0.0);
-        var past = vec4<f32>(0.0);
-        var clear = vec4<f32>(0.0);
-        for (var x = 0; x < 4; x = x + 1) {
-            let o = vec2<f32>(f32(x), f32(y)) - vec2<f32>(1.0);
-            let tap = (first + o + vec2<f32>(0.5)) / size;
-            let depth = ndc.z + dot(o - part, step);
-            open[x] = textureSampleCompareLevel(sun_map, shadow_cmp, tap, depth - close);
-            past[x] = textureSampleCompareLevel(sun_map, shadow_cmp, tap, depth + close);
-            if (!inside) {
-                clear[x] = textureSampleCompareLevel(sun_map, shadow_cmp, tap, depth - close - 4.0 * texel * length(o - part));
-            }
+    for (var k = 0u; k < 9u; k = k + 1u) {
+        if ((counted & (1u << k)) == 0u) {
+            continue;
         }
-        let here = open - past;
-        let dx = vec4<f32>(-1.0, 0.0, 1.0, 2.0) - vec4<f32>(part.x);
-        let dy = f32(y) - 1.0 - part.y;
-        let w = max(vec4<f32>(1.0 - 0.25 * dy * dy) - 0.25 * dx * dx, vec4<f32>(0.0));
-        face = face + dot(w, here);
-        dark = dark + dot(w, vec4<f32>(1.0) - open);
-        far = far + dot(w, vec4<f32>(1.0) - clear);
-        ended = ended + dot(vec4<f32>(1.0), past);
-        let mx = dx.xyz + vec3<f32>(0.5);
-        let my = dy - 0.5;
-        let square = max(vec3<f32>(1.0 - my * my / 2.25) - mx * mx / 2.25, vec3<f32>(0.0));
-        squares = squares + dot(square, min(min(last.xyz, last.yzw), min(here.xyz, here.yzw)));
-        last = here;
+        let o = vec2<f32>(f32(k % 3u), f32(k / 3u)) - vec2<f32>(1.0);
+        let d = o - part;
+        let e = abs(d);
+        let w = select(0.5 * (vec2<f32>(1.5) - e) * (vec2<f32>(1.5) - e), vec2<f32>(0.75) - e * e, e < vec2<f32>(0.5));
+        let depth = ndc.z + dot(d, step);
+        if ((opens & (1u << k)) != 0u) {
+            lit = lit + w.x * w.y * mix(1.0, 0.02, sun_tap(middle + o, depth + close));
+        } else {
+            let q = wpos + right * d.x + down * d.y;
+            let near = max(max(fr.sun.x, (wpos.z - q.z) / sunward.z * metre), 4.0 * texel * length(d));
+            let least = min(near, 0.5 * to_ceiling(q, ceiling, climb) * metre);
+            dark = dark + w.x * w.y * mix(1.0, 0.25, sun_tap(middle + o, depth - least));
+        }
     }
-    if (inside) {
-        // Along the line where the face meets a ceiling a single row of texels can be as deep as its plane.
-        // So where the face ends, texels are the face only if there are squares of four of them.
-        face = mix(face, min(face, 8.0 * squares), min(ended, 1.0));
-        return smoothstep(0.3, 0.42, (face + 0.1) / (face + dark + 0.1));
-    }
-    // What is hardly nearer than the plane, for how far off it lies, may be a lit face that meets this one: it
-    // counts half. A face smaller than a texel is nowhere in the map; the share it starts with keeps a
-    // dark texel at the rim off it.
-    return smoothstep(0.35, 0.65, (face + 0.1) / (face + 0.5 * (dark + far) + 0.1));
+    // A texel covers a long stretch of a face the sun grazes: narrow shadows blend there instead of making a pattern.
+    let half = mix(0.5, 0.2, smoothstep(0.1, 0.5, abs(dot(n, sunward))));
+    return smoothstep(0.5 - half, 0.5 + half, lit / (lit + dark));
 }
 
 // Spot maps store non-linear depth, but their comparison is made in forward metres.
@@ -276,10 +312,10 @@ fn lit_cube_shadow(i: u32, delta: vec3<f32>) -> f32 {
 // How light a room looks along `r` from `wpos`, beside its mean: the box around it, a light ceiling, a dark
 // floor and walls between them. A rough surface blends what a smooth one tells apart.
 fn room_shade(r: vec3<f32>, rough: f32, wpos: vec3<f32>, room: i32) -> f32 {
-    let b = rm.boxes[room];
+    let b = rm.boxes[i32(rm.rooms[room].w)];
     let c = rm.ceilings[room];
     let low = rm.rooms[room].x;
-    let top = dot(c.xy, wpos.xy - b.xy) + c.z;
+    let top = dot(c.xy, wpos.xy - rm.boxes[room].xy) + c.z;
     let ahead = select(wpos - vec3<f32>(b.xy, low), vec3<f32>(b.zw, top) - wpos, r > vec3<f32>(0.0));
     let reach = max(ahead, vec3<f32>(0.01)) / max(abs(r), vec3<f32>(1.0e-4));
     let near = min(reach.x, min(reach.y, reach.z));
@@ -338,9 +374,9 @@ fn metal_mirror(f0: vec3<f32>, rough: f32, ndv: f32) -> vec3<f32> {
 }
 
 // The glint of fixture `i` on a metal, for each lux it casts there. A lamp is no point: a smooth metal
-// shows it as wide as a slightly rough one.
+// shows it as wide as a slightly rough one. One without a shadow map may be in another room: it has none.
 fn metal_glint(i: u32, wpos: vec3<f32>, n: vec3<f32>, v: vec3<f32>, f0: vec3<f32>, rough: f32) -> vec3<f32> {
-    if (lu.lights[i].dir_cos_outer.w < -2.5) {
+    if (lu.lights[i].shadow.x < 0.0) {
         return vec3<f32>(0.0);
     }
     let l = normalize(lu.lights[i].pos_range.xyz - wpos);
@@ -445,6 +481,8 @@ fn fixture_light(i: u32, wpos: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
 fn fs(v: VOut) -> @location(0) vec4<f32> {
     let s = shade_parts(v);
     let face = face_normal(v.wpos);
+    let across = dpdx(v.wpos);
+    let along = dpdy(v.wpos);
     if (s.keep != 0u) {
         return vec4<f32>(s.direct, s.alpha);
     }
@@ -455,7 +493,10 @@ fn fs(v: VOut) -> @location(0) vec4<f32> {
     // rooms at once.
     var room = -1;
     if (p.style != 3u) {
-        room = room_at(v.wpos + face * select(0.05, 0.3, glass_on()));
+        // Fills are drawn a little farther off than they are, the ceiling at a slant most: of a wall that goes on
+        // above it a line of a pixel or two shows. It is in the room.
+        let over = select(0.0, min(3.0 * (abs(across.z) + abs(along.z)), 0.05), abs(face.z) < 0.5);
+        room = room_at(v.wpos + face * select(OFF_THE_FACE, 0.3, glass_on()), over);
     }
     let inside = room >= 0;
     if (fr.sun.y > 0.5 && fr.sun.z > 0.5 && any(direct > vec3<f32>(0.0))) {
@@ -464,7 +505,7 @@ fn fs(v: VOut) -> @location(0) vec4<f32> {
         if (drawn() || (p.flags & (4u | 256u)) != 0u) {
             direct = direct * step(0.5, lit_sun_visibility(v.wpos, face));
         } else {
-            direct = direct * sun_share(v.wpos, face, room >= 0);
+            direct = direct * sun_share(v.wpos, face, room);
         }
     }
     if (glass_on()) {
