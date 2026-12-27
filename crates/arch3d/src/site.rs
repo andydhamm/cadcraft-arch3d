@@ -43,6 +43,9 @@ pub fn is_path_material(material: &str) -> bool {
 /// The linear colour of the unpainted terrain.
 pub const GRASS: [f32; 3] = [0.33, 0.45, 0.22];
 
+/// What a path can be made of by name; any other material is a paint on it.
+pub const PATH_MATERIALS: [&str; 6] = ["asphalt", "concrete", "gravel", "pavers", "brick", "mulch"];
+
 /// The linear colour of an unpainted path of `material`.
 pub fn path_colour(material: &str) -> [f32; 3] {
     match material {
@@ -51,6 +54,7 @@ pub fn path_colour(material: &str) -> [f32; 3] {
         "gravel" => [0.52, 0.48, 0.42],
         "pavers" => [0.55, 0.40, 0.32],
         "brick" => [0.55, 0.27, 0.20],
+        "mulch" => [0.13, 0.07, 0.04],
         _ => [0.50, 0.50, 0.50],
     }
 }
@@ -502,6 +506,19 @@ mod tests {
     use super::*;
     use crate::Scene3d;
     use cadcraft_doc::arch::{PathKind, Terrain, TerrainModifier};
+
+    /// Every named path material has its own colour, and mulch is a dark brown.
+    #[test]
+    fn no_path_material_is_drawn_in_the_grey_of_an_unknown_one() {
+        let unknown = path_colour("nothing");
+        for (i, name) in PATH_MATERIALS.iter().enumerate() {
+            let c = path_colour(name);
+            assert_ne!(c, unknown, "{name}");
+            assert!(PATH_MATERIALS[..i].iter().all(|o| path_colour(o) != c), "{name}");
+        }
+        let [r, g, b] = path_colour(PathKind::Bed.default_material());
+        assert!(r > g && g > b && r < 0.25, "{r} {g} {b}");
+    }
 
     fn site() -> Terrain {
         Terrain {

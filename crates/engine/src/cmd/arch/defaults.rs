@@ -119,7 +119,7 @@ fn run_default(s: &mut Session, p: &Value) -> Result<Value> {
                     if let Some(obj) = m.as_object_mut() {
                         obj.insert("operation".into(), json!(wt.operation.name()));
                         obj.insert("projection".into(), json!(wt.projection.name()));
-                        obj.insert("sashes".into(), json!(wt.sashes));
+                        obj.insert("sashes".into(), json!(wt.lights()));
                         obj.insert("styleNumber".into(), json!(wt.style_no));
                         obj.insert("projectionDepth".into(), json!(wt.projection_depth));
                         obj.insert("sideAngle".into(), json!(wt.side_angle));
