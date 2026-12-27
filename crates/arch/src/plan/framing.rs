@@ -662,7 +662,7 @@ mod tests {
         // Joists side by side: 8 m long, some cut short by a hole, then those of a room 6 m deep.
         let spans = [(0.0, 8.0), (0.0, 8.0), (3.0, 8.0), (3.0, 8.0), (0.0, 8.0), (0.7, 7.0), (0.7, 7.0), (0.7, 7.0)];
         let sticks: Vec<Stick> = spans.iter().enumerate().filter_map(|(k, s)| Stick::new(&with(0.4 * k as f64, *s, 0.038, (2.4, 2.64)))).collect();
-        let counts: Vec<usize> = fields(&sticks).iter().map(|f| f.sticks.len()).collect();
-        assert_eq!(counts, [5, 3]);
+        let counts: Vec<usize> = bundled(sticks).values().flat_map(|list| fields(list)).map(|f| f.sticks.len()).collect();
+        assert_eq!(counts, [3, 5]);
     }
 }
