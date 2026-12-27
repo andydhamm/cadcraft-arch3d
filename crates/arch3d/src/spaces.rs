@@ -48,7 +48,7 @@ impl Space {
     }
 
     /// Whether it holds `p` at the height `z`.
-    pub(crate) fn holds(&self, p: Vec2, z: f64) -> bool {
+    pub fn holds(&self, p: Vec2, z: f64) -> bool {
         z > self.low && z < self.ceiling[0] * p.x + self.ceiling[1] * p.y + self.ceiling[2] && self.covers(p)
     }
 

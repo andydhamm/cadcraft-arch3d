@@ -8,7 +8,9 @@ use std::cell::{OnceCell, RefCell};
 use std::collections::BTreeMap;
 
 use cadcraft_arch::dormer::Built;
+use cadcraft_arch::projection::{ProjectionSpec, outward_normal, projection_chain};
 use cadcraft_arch::roof::Footprint;
+use cadcraft_doc::ArchId;
 use cadcraft_doc::arch::curve::WallPath;
 use cadcraft_doc::arch::{ArchModel, Opening, OpeningKind, OpeningTop, Wall, is_glass_type};
 use cadcraft_geom::Vec2;
@@ -38,6 +40,8 @@ const STEP: f64 = 0.25;
 /// What is walled in all round and no deeper than this behind an opening is a closet and not the open air, though
 /// it is no room of the document.
 const CLOSET: f64 = 1.0;
+/// Two walls side by side with no more than this between them are one double wall.
+const DOUBLE: f64 = 0.2;
 
 impl Exit {
     /// The face with a corner at `corner` and the next ones along its two sides at `next` and `over`.
@@ -57,26 +61,82 @@ impl Exit {
     }
 }
 
-/// The exits of `model`, whose spaces under a ceiling are `rooms` and whose standing dormers are `dormers`.
-pub(crate) fn of<'a>(model: &ArchModel, rooms: &[Space], dormers: impl Iterator<Item = &'a Built>) -> Vec<Exit> {
+/// The ways out of a building, and the bays of its windows: the places before their panels are indoors, though
+/// under no room's ceiling.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Outlook {
+    pub exits: Vec<Exit>,
+    pub bays: Vec<Space>,
+}
+
+/// The outlook of `model`, whose spaces under a ceiling are `rooms` and whose standing dormers are `dormers`.
+pub(crate) fn of<'a>(model: &ArchModel, rooms: &[Space], dormers: impl Iterator<Item = &'a Built>) -> Outlook {
+    let mut out = Outlook::default();
     if rooms.is_empty() {
-        return Vec::new();
+        return out;
     }
-    let plan = Plan { model, rooms, lines: OnceCell::new(), straight: OnceCell::new(), footprints: RefCell::default() };
-    let mut out: Vec<Exit> = model.openings.iter().flat_map(|o| plan.opening(o)).collect();
-    out.extend(model.walls.iter().flat_map(|w| plan.glass_wall(w)));
-    out.extend(dormers.filter_map(crate::dormer::exit).filter(Exit::is_finite));
+    let plan = Plan { model, rooms, stretches: OnceCell::new(), straight: OnceCell::new(), footprints: RefCell::default() };
+    for o in &model.openings {
+        plan.opening(o, &mut out);
+    }
+    out.exits.extend(model.walls.iter().flat_map(|w| plan.glass_wall(w).unwrap_or_default()));
+    out.exits.extend(dormers.filter_map(crate::dormer::exit).filter(Exit::is_finite));
     out
 }
 
 struct Plan<'a> {
     model: &'a ArchModel,
     rooms: &'a [Space],
-    /// The centre lines of the walls and the heights between which they stand.
-    lines: OnceCell<Vec<([Vec2; 2], [f64; 2])>>,
+    /// The walls, in straight stretches.
+    stretches: OnceCell<Vec<Stretch>>,
     /// The model with its roofs in straight planes, and the footprint of each level, for walls that follow a roof.
     straight: OnceCell<Cow<'a, ArchModel>>,
     footprints: RefCell<BTreeMap<u32, Option<Footprint>>>,
+}
+
+/// A straight stretch of a wall: its centre line, half its thickness, and between which heights it stands.
+struct Stretch {
+    wall: ArchId,
+    from: Vec2,
+    run: Vec2,
+    half: f64,
+    z: [f64; 2],
+}
+
+impl Stretch {
+    /// Whether it stands at all heights from `z[0]` to `z[1]`.
+    fn stands(&self, z: [f64; 2]) -> bool {
+        self.z[0] <= z[0] && self.z[1] >= z[1] - 0.01
+    }
+
+    /// Where the way from `p` in the direction `d` crosses the centre line: how far off, and how far along it, 0 to 1.
+    fn crossed(&self, p: Vec2, d: Vec2) -> Option<(f64, f64)> {
+        let across = d.cross(self.run);
+        let to = self.from - p;
+        (across.abs() > 1e-9).then(|| (to.cross(self.run) / across, to.cross(d) / across))
+    }
+
+    fn holds(&self, p: Vec2) -> bool {
+        cadcraft_arch::poly::point_segment_dist(p, self.from, self.from + self.run) <= self.half
+    }
+}
+
+/// What is beside a wall.
+#[derive(Clone, Copy, PartialEq)]
+enum Beside {
+    Indoors,
+    Outdoors,
+    /// A wall that ends there, which says nothing about what is on its two sides.
+    Wall,
+}
+
+/// A part of a wall one may look through: the wall, its thickness there, and the height at which its sides are
+/// looked at with the height of its head.
+struct Hole<'a> {
+    wall: ArchId,
+    path: &'a WallPath,
+    thickness: f64,
+    z: [f64; 2],
 }
 
 /// A face along a wall: the stretch of the wall, which side of it is outside (1 its left, -1 its right), how far
@@ -90,56 +150,100 @@ struct Face {
 }
 
 impl Plan<'_> {
-    /// Whether it is indoors at `p` and the height `z`, on the side of a wall that `out` points to.
-    fn indoors(&self, p: Vec2, z: f64, out: Vec2) -> bool {
-        self.rooms.iter().any(|r| r.holds(p, z)) || self.in_closet(p, z, out)
-    }
-
-    fn in_closet(&self, p: Vec2, z: f64, out: Vec2) -> bool {
-        self.wall_ahead(p, z, out, CLOSET)
-            && (0..64).all(|k| self.wall_ahead(p, z, Vec2::from_angle(f64::from(k) * std::f64::consts::PI / 32.0), 20.0))
-    }
-
-    /// Whether a wall stands within `reach` of `p` in the direction `d`.
-    fn wall_ahead(&self, p: Vec2, z: f64, d: Vec2, reach: f64) -> bool {
-        let lines = self.lines.get_or_init(|| {
-            let of = |w: &Wall| Some((w.path()?, crate::wall_span(self.model, w)?));
-            let lines = self.model.walls.iter().filter_map(of);
-            lines
-                .flat_map(|(path, (z0, z1))| path.points().windows(2).filter_map(|w| Some(([*w.first()?, *w.get(1)?], [z0, z1]))).collect::<Vec<_>>())
-                .collect()
-        });
-        lines.iter().any(|([a, b], [z0, z1])| {
-            let run = *b - *a;
-            let across = d.cross(run);
-            if z < *z0 || z > *z1 || across.abs() < 1e-9 {
-                return false;
-            }
-            let (t, u) = ((*a - p).cross(run) / across, (*a - p).cross(d) / across);
-            // Lines that end at each other's faces still meet.
-            let slack = 0.1 / run.len();
-            t > 0.0 && t <= reach && (-slack..=1.0 + slack).contains(&u)
+    fn stretches(&self) -> &[Stretch] {
+        self.stretches.get_or_init(|| {
+            let of = |w: &Wall| {
+                let (path, (z0, z1)) = (w.path()?, crate::wall_span(self.model, w)?);
+                let of = |ends: &[Vec2]| {
+                    let (from, to) = (*ends.first()?, *ends.get(1)?);
+                    Some(Stretch { wall: w.id, from, run: to - from, half: w.thickness / 2.0, z: [z0, z1] })
+                };
+                Some(path.points().windows(2).filter_map(of).collect::<Vec<_>>())
+            };
+            self.model.walls.iter().filter_map(of).flatten().filter(|s| s.run.len() > 1e-9).collect()
         })
     }
 
-    /// Which side of a wall is outdoors `u` along it at the height `z`, the other being indoors: 1 its left, -1 its right.
-    fn open_side(&self, path: &WallPath, thickness: f64, u: f64, z: f64) -> Option<f64> {
-        let indoors = |side: f64| {
-            let across = path.at(u).1.perp() * side;
-            self.indoors(path.point(u, side * (thickness / 2.0 + LOOK)), z, across)
+    /// Whether `p`, on the side of a wall that `out` points to, is in a closet that is no room of the document: walled
+    /// in all round up to the head of the opening, which a railing or a garden fence is not.
+    fn in_closet(&self, p: Vec2, z: [f64; 2], out: Vec2) -> bool {
+        // Lines that end at each other's faces still meet.
+        let hit = |s: &Stretch, d: Vec2, reach: f64| {
+            let slack = 0.1 / s.run.len();
+            s.crossed(p, d).is_some_and(|(t, u)| t > 0.0 && t <= reach && (-slack..=1.0 + slack).contains(&u))
         };
-        match (indoors(1.0), indoors(-1.0)) {
-            (true, false) => Some(-1.0),
-            (false, true) => Some(1.0),
-            _ => None,
+        let ahead = |d: Vec2, reach: f64| self.stretches().iter().any(|s| s.stands(z) && hit(s, d, reach));
+        ahead(out, CLOSET) && (0..64).all(|k| ahead(Vec2::from_angle(f64::from(k) * std::f64::consts::PI / 32.0), 20.0))
+    }
+
+    /// What is `u` along a wall on its left (`side` 1) or its right (-1).
+    fn beside(&self, hole: &Hole, u: f64, side: f64) -> Beside {
+        let (middle, along) = hole.path.at(u);
+        let (out, face) = (along.perp() * side, hole.thickness / 2.0);
+        let p = middle + out * (face + LOOK);
+        if self.rooms.iter().any(|r| r.holds(p, hole.z[0])) {
+            return Beside::Indoors;
+        }
+        let others = || self.stretches().iter().filter(|s| s.wall != hole.wall);
+        // Another wall right in front, as where each of two rooms has its own: what is past that is seen through a
+        // hole in it, which has an exit of its own.
+        let doubled = |s: &Stretch| {
+            let parallel = along.cross(s.run).abs() < 0.25 * s.run.len();
+            let before = |(t, u): (f64, f64)| t > face / 2.0 && t - s.half < face + DOUBLE && (0.0..=1.0).contains(&u);
+            parallel && s.stands(hole.z) && s.crossed(middle, out).is_some_and(before)
+        };
+        if others().any(doubled) {
+            Beside::Indoors
+        } else if others().any(|s| s.stands([hole.z[0]; 2]) && s.holds(p)) {
+            Beside::Wall
+        } else if self.in_closet(p, hole.z, out) {
+            Beside::Indoors
+        } else {
+            Beside::Outdoors
         }
     }
 
-    fn opening(&self, o: &Opening) -> Vec<Exit> {
-        self.of_opening(o).unwrap_or_default()
+    /// Which side of a wall is outdoors `u` along it, the other being indoors: 1 its left, -1 its right, 0 none. `None`
+    /// where a wall ends there.
+    fn open_side(&self, hole: &Hole, u: f64) -> Option<f64> {
+        match (self.beside(hole, u, 1.0), self.beside(hole, u, -1.0)) {
+            (Beside::Wall, _) | (_, Beside::Wall) => None,
+            (Beside::Indoors, Beside::Outdoors) => Some(-1.0),
+            (Beside::Outdoors, Beside::Indoors) => Some(1.0),
+            _ => Some(0.0),
+        }
     }
 
-    fn of_opening(&self, o: &Opening) -> Option<Vec<Exit>> {
+    /// The stretches between `from` and `to` along a wall that lead outdoors, each with its open side. A stretch goes on
+    /// past a wall that ends in the middle of it, and into the one it ends at; the first and the last reach
+    /// `ends`.
+    fn open_stretches(&self, hole: &Hole, [from, to]: [f64; 2], ends: [f64; 2]) -> Vec<[f64; 3]> {
+        let steps = ((to - from) / STEP).ceil().clamp(4.0, 4000.0);
+        let at = |k: u32| from + (f64::from(k) + 0.5) * (to - from) / steps;
+        let seen: Vec<(f64, f64)> = (0..steps as u32).filter_map(|k| Some((at(k), self.open_side(hole, at(k))?))).collect();
+        // Where what is at `is` ends on the way to `not`.
+        let edge = |mut is: f64, mut not: f64, side: f64| {
+            for _ in 0..12 {
+                let middle = (is + not) / 2.0;
+                if self.open_side(hole, middle) == Some(side) { is = middle } else { not = middle }
+            }
+            is + ASIDE.copysign(not - is)
+        };
+        let mut out = Vec::new();
+        let mut before = None;
+        let mut runs = seen.chunk_by(|a, b| a.1 == b.1).peekable();
+        while let Some(run) = runs.next() {
+            let (Some(&(first, side)), Some(&(last, _))) = (run.first(), run.last()) else { continue };
+            if side != 0.0 {
+                let next = runs.peek().and_then(|r| r.first());
+                out.push([before.map_or(ends[0], |b| edge(first, b, side)), next.map_or(ends[1], |n| edge(last, n.0, side)), side]);
+            }
+            before = Some(last);
+        }
+        out
+    }
+
+    fn opening(&self, o: &Opening, out: &mut Outlook) -> Option<()> {
         if o.kind == OpeningKind::Niche || !(o.width > 0.0 && o.height > 0.0 && [o.width, o.height, o.offset, o.sill].iter().all(|v| v.is_finite())) {
             return None;
         }
@@ -150,21 +254,30 @@ impl Plan<'_> {
             _ => (base + o.sill + o.height).min(top),
         };
         let z = [base + o.sill, head];
-        let path = wall.path()?;
-        let side = self.open_side(&path, wall.thickness, o.offset, (z[0] + z[1]) / 2.0)?;
-        let panes = crate::opening_parts::panes(self.model, o);
-        // A bay, box or bow stands out on the wall's right.
-        if side < 0.0 && !panes.is_empty() && crate::opening_parts::projection_spec(o).is_some() {
-            return Some(panes.iter().filter_map(of_panel).collect());
-        }
-        let (middle, ahead) = path.at(o.offset);
-        let off = |p: &crate::opening_parts::Pane| (Vec2::new(p.centre[0], p.centre[1]) - middle).dot(ahead.perp()) * side + HALF_PANE;
-        let face = wall.thickness / 2.0;
-        let out = panes.iter().map(off).reduce(f64::max).unwrap_or(face).min(face) + PAST;
+        let path = &wall.path()?;
+        let hole = Hole { wall: wall.id, path, thickness: wall.thickness, z: [(z[0] + z[1]) / 2.0, head.min(top)] };
         // The hole in the wall is larger than the opening, and the frame does not fill it.
         let allowance = cadcraft_arch::opening::cut_allowance(o);
-        let half = (o.width + allowance) / 2.0 + ASIDE;
-        Some(along(&path, &Face { from: o.offset - half, to: o.offset + half, side, out, z: [z[0] - ASIDE, z[1] + allowance + ASIDE] }))
+        let of = |half: f64| [o.offset - half, o.offset + half];
+        let open = self.open_stretches(&hole, of(o.width / 2.0), of((o.width + allowance) / 2.0 + ASIDE));
+        let panes = crate::opening_parts::panes(self.model, o);
+        // A bay, box or bow stands out on the wall's right.
+        if !panes.is_empty()
+            && open.iter().any(|[.., side]| *side < 0.0)
+            && let Some(spec) = crate::opening_parts::projection_spec(o)
+        {
+            out.exits.extend(panes.iter().filter_map(of_panel));
+            out.bays.extend(bay(o, wall, &spec, z));
+            return Some(());
+        }
+        let (middle, ahead) = path.at(o.offset);
+        let face = wall.thickness / 2.0;
+        for [from, to, side] in open {
+            let off = |p: &crate::opening_parts::Pane| (Vec2::new(p.centre[0], p.centre[1]) - middle).dot(ahead.perp()) * side + HALF_PANE;
+            let past = panes.iter().map(off).reduce(f64::max).unwrap_or(face).min(face) + PAST;
+            out.exits.extend(along(path, &Face { from, to, side, out: past, z: [z[0] - ASIDE, z[1] + allowance + ASIDE] }));
+        }
+        Some(())
     }
 
     /// The highest place of a wall whose top follows the roof.
@@ -179,11 +292,7 @@ impl Plan<'_> {
         line.iter().flatten().map(|p| base + p.y).fold(top, f64::max)
     }
 
-    fn glass_wall(&self, wall: &Wall) -> Vec<Exit> {
-        self.of_glass_wall(wall).unwrap_or_default()
-    }
-
-    fn of_glass_wall(&self, wall: &Wall) -> Option<Vec<Exit>> {
+    fn glass_wall(&self, wall: &Wall) -> Option<Vec<Exit>> {
         let lower = is_glass_type(&wall.wall_type);
         if !lower && !wall.upper_is_glass() {
             return None;
@@ -192,27 +301,24 @@ impl Plan<'_> {
         let split = wall.split.as_ref();
         let thickness = split.map_or(wall.thickness, |s| if lower { s.upper_thickness.max(wall.thickness) } else { s.upper_thickness });
         let z = [if lower { base } else { base + split?.height }, self.wall_top(wall, base, top)];
-        let path = wall.path()?;
-        let length = path.length();
-        let steps = (length / STEP).ceil().clamp(1.0, 4000.0);
-        let step = length / steps;
-        // Rooms and the open air can lie side by side behind one wall.
-        let middle = (z[0] + z[1].min(top)) / 2.0;
-        let sides: Vec<_> = (0..steps as u32).map(|k| self.open_side(&path, thickness, (f64::from(k) + 0.5) * step, middle)).collect();
-        let mut out = Vec::new();
-        let mut at = 0.0;
-        for run in sides.chunk_by(|a, b| a == b) {
-            let (from, to) = (at, at + run.len() as f64);
-            at = to;
-            if let Some(Some(side)) = run.first() {
-                let past = thickness / 2.0 + PAST;
-                // Walls that meet at a corner have no gap there.
-                let (from, to) = (if from < 0.5 { -past } else { from * step }, if to + 0.5 > steps { length + past } else { to * step });
-                out.extend(along(&path, &Face { from, to, side: *side, out: past, z: [z[0] - ASIDE, z[1] + ASIDE] }));
-            }
-        }
-        Some(out)
+        let path = &wall.path()?;
+        let head = z[1].min(top);
+        let hole = Hole { wall: wall.id, path, thickness, z: [(z[0] + head) / 2.0, head] };
+        let (length, past) = (path.length(), thickness / 2.0 + PAST);
+        // Walls that meet at a corner have no gap there.
+        let open = self.open_stretches(&hole, [0.0, length], [-past, length + past]);
+        let face = |[from, to, side]: [f64; 3]| Face { from, to, side, out: past, z: [z[0] - ASIDE, z[1] + ASIDE] };
+        Some(open.into_iter().flat_map(|s| along(path, &face(s))).collect())
     }
+}
+
+/// The space before the panels of a window that stands out of `wall`, and in the hole behind it, between the heights `z`.
+fn bay(o: &Opening, wall: &Wall, spec: &ProjectionSpec, z: [f64; 2]) -> Option<Space> {
+    let (a, b) = crate::opening_parts::projection_ends(o, wall);
+    let mut ring = projection_chain(spec, a, b)?;
+    let back = outward_normal(a, b)? * -wall.thickness;
+    ring.extend([b + back, a + back]);
+    Space::new(ArchId::default(), &[&ring], z[0], [0.0, 0.0, z[1]])
 }
 
 /// The exits on `face`, one for a straight wall.
@@ -237,7 +343,6 @@ fn of_panel(p: &crate::opening_parts::Pane) -> Option<Exit> {
 mod tests {
     use super::*;
     use crate::Scene3d;
-    use cadcraft_doc::ArchId;
     use cadcraft_doc::arch::curve::OvalArc;
     use cadcraft_doc::arch::{GLASS_THICKNESS, GLASS_WALL_TYPE, Level, Room, WallSplit};
 

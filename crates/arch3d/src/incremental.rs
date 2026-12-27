@@ -1345,9 +1345,11 @@ impl Sections {
         let decks = made(&self.decks);
         let ceiled = self.rooms.iter().filter(|p| p.meshes.iter().any(|m| part_of(m) == "ceiling"));
         let spaces = crate::spaces::of(model, ceiled.map(|p| (&p.input.room, p.more.as_slice())));
+        let crate::exits::Outlook { exits, bays } = crate::exits::of(model, &spaces, self.dormers.iter().map(|p| &p.input.built));
         let scene = Scene3d {
             openings_built: made(&self.openings),
-            exits: crate::exits::of(model, &spaces, self.dormers.iter().map(|p| &p.input.built)),
+            exits,
+            bays,
             spaces,
             floors: room_meshes().filter(|m| m.material.starts_with("floor") || m.material == "slab").count() + decks,
             // One per room whose part has a ceiling mesh: stack layers and tray sides do not add any.

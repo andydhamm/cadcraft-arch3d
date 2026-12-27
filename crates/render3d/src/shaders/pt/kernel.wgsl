@@ -321,12 +321,15 @@ fn path_radiance(o_in: vec3<f32>, d_in: vec3<f32>, start_depth: u32, mode_in: u3
     res.picture = vec4<f32>(0.0);
     res.taken = vec3<f32>(0.0);
     let picture = LOOKS_OUT && (frame.photo.x & PHOTO_PICTURE) != 0u;
-    // How far off the path leaves the building if it goes straight on, whether it has, and what it had added
-    // up to by then.
+    // Whether the camera sees along the path: it has only gone on through glass and been mirrored so far. How far
+    // off it leaves the building on its way, whether it is within a pane, whether it has left, and what it had
+    // added up to by then.
+    var sees = LOOKS_OUT && (frame.photo.x & PHOTO_WINDOWS) != 0u;
     var exit = PT_INF;
-    if (LOOKS_OUT && (frame.photo.x & PHOTO_WINDOWS) != 0u) {
+    if (LOOKS_OUT && sees) {
         exit = leaves_at(o_in, d_in);
     }
+    var within = false;
     var outdoors = false;
     var indoor_light = vec3<f32>(0.0);
     // Whether glass has mirrored the path, and what the panes before here let through straight on: a
@@ -379,7 +382,7 @@ fn path_radiance(o_in: vec3<f32>, d_in: vec3<f32>, start_depth: u32, mode_in: u3
             throughput = throughput * exp(-inside_sigma * h.t);
         }
         let straight = bounce == 0u && !mirrored;
-        if (LOOKS_OUT && straight && !outdoors && exit < PT_INF && look != LOOK_ON && (h.t < 0.0 || behind + h.t > exit)) {
+        if (LOOKS_OUT && sees && !within && !outdoors && exit < PT_INF && look != LOOK_ON && (h.t < 0.0 || h.t > exit)) {
             outdoors = true;
             indoor_light = res.radiance;
         }
@@ -481,6 +484,15 @@ fn path_radiance(o_in: vec3<f32>, d_in: vec3<f32>, start_depth: u32, mode_in: u3
         let off = select(tri.n, -tri.n, dot(s.dir, tri.n) < 0.0);
         o = pt_offset(p, off);
         d = s.dir;
+        if (LOOKS_OUT && sees) {
+            sees = s.specular != 0u;
+            within = (glass || trans_active(m)) && dot(d, tri.n) < 0.0;
+            exit = exit - h.t;
+            // On its old way again beyond a pane, or on a new one.
+            if (sees && !within && !outdoors && (mirrored || !glass)) {
+                exit = leaves_at(o, d);
+            }
+        }
         if (!glass && bounce >= frame.bounces) {
             let q = min(max(throughput.x, max(throughput.y, throughput.z)), 0.95);
             if (!(rand(r) < q)) {

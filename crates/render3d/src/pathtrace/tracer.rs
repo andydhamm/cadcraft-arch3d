@@ -1091,7 +1091,9 @@ fn frame_windows(frame: &mut GpuFrame, gpu: &mut GpuScene, scene: &Scene3d, stop
     if !(stops.is_finite() && stops > 0.0) || frame.flags & FRAME_FURNACE != 0 {
         return None;
     }
-    if !crate::indoors::Indoors::all(scene).holds([frame.eye[0], frame.eye[1], frame.eye[2]]) {
+    let [x, y, z, _] = frame.eye.map(f64::from);
+    let in_bay = || scene.bays.iter().any(|b| b.holds(cadcraft_geom::Vec2::new(x, y), z));
+    if !crate::indoors::Indoors::all(scene).holds([frame.eye[0], frame.eye[1], frame.eye[2]]) && !in_bay() {
         return Some("windowStops changes nothing: the camera is not in a room with a ceiling".into());
     }
     if scene.exits.is_empty() {

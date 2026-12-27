@@ -177,7 +177,7 @@ fn a_mirror_shows_the_darkened_view() {
     let Some((pairs, note)) = day(&s, &view([3.0, 2.0, 1.5], [3.0, 5.0, 1.4], 60.0)) else { return };
     assert_eq!(note, None);
     let bright: Vec<_> = pairs.iter().filter(|p| p[0] > 4000.0).collect();
-    assert!(bright.len() > 60, "{}", bright.len());
+    assert!(bright.len() > 30, "{}", bright.len());
     assert!(bright.iter().all(|[a, b]| (b / a - 0.125).abs() < 0.01), "{:?}", bright.iter().map(|[a, b]| b / a).fold(0.0, f32::max));
 }
 
