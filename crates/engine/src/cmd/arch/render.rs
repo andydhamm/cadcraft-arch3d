@@ -49,8 +49,10 @@ pub struct RenderRequest<'a> {
     /// Finalize Render instead of the interactive view.
     pub final_render: bool,
     pub sun: SunChoice,
-    /// `shaded`, `shaded-edges`, `hidden-line` or `glass-house`.
+    /// One of [`STYLE_NAMES`].
     pub style: String,
+    /// The dark ink and the paper of the `duotone` style, sRGB; `None` = the renderer's own two.
+    pub inks: Option<[[u8; 3]; 2]>,
     /// Draw the ground plane.
     pub ground: bool,
     /// Lights shadowed at most in the interactive view (Finalize shadows every light).
@@ -195,6 +197,7 @@ impl<'a> RenderRequest<'a> {
             final_render,
             sun,
             style,
+            inks: None,
             ground,
             budget,
             samples,
@@ -382,15 +385,35 @@ fn parse_final(v: Option<&Value>) -> Result<(bool, FinalMode), EngineError> {
     }
 }
 
-/// `style`: one of shaded, shaded-edges, hidden-line, glass-house, clay, technical; absent is shaded.
+/// The styles a `render` can ask for, for its error message.
+const STYLE_NAMES: &str = "shaded, shaded-edges, hidden-line, glass-house, clay, technical, line-drawing, vector, watercolor, duotone";
+
+/// The styles that are drawn as if by hand. The path tracer shows materials and light and draws none.
+const DRAWING_STYLES: [&str; 4] = ["line-drawing", "vector", "watercolor", "duotone"];
+
+/// `style`: one of [`STYLE_NAMES`]; absent is shaded.
 fn parse_style(v: Option<&Value>) -> Result<String, EngineError> {
     match v {
         None => Ok("shaded".to_string()),
         Some(v) => v
             .as_str()
-            .filter(|s| matches!(*s, "shaded" | "shaded-edges" | "hidden-line" | "glass-house" | "clay" | "technical"))
+            .filter(|s| STYLE_NAMES.split(", ").any(|name| name == *s))
             .map(str::to_string)
-            .ok_or_else(|| bad("render", "`style` must be one of: shaded, shaded-edges, hidden-line, glass-house, clay, technical")),
+            .ok_or_else(|| bad("render", format!("`style` must be one of: {STYLE_NAMES}"))),
+    }
+}
+
+/// `inks`: the dark ink and the paper of the duotone style, each "#rrggbb"; absent = the renderer's two.
+fn parse_inks(v: Option<&Value>, style: &str) -> Result<Option<[[u8; 3]; 2]>, EngineError> {
+    let Some(v) = v else { return Ok(None) };
+    if style != "duotone" {
+        return Err(bad("render", format!("`inks` are for the style duotone, and this render's is {style}")));
+    }
+    let colours = v.as_array().map(|a| a.iter().map(|c| c.as_str().and_then(super::backdrop::parse_hex)).collect::<Vec<_>>());
+    match colours.as_deref() {
+        Some([Some(dark), Some(paper)]) if dark == paper => Err(bad("render", "`inks` must be two different colours")),
+        Some([Some(dark), Some(paper)]) => Ok(Some([*dark, *paper])),
+        _ => Err(bad("render", "`inks` must be two colours, the dark ink and the paper, like [\"#182a4a\",\"#f7efdf\"]")),
     }
 }
 
@@ -635,10 +658,15 @@ pub(crate) fn build_request<'a>(doc: &'a Drawing, params: &Value) -> Result<Rend
     if params.get("style").is_none() {
         style = technique_style(look.technique).to_string();
     }
-    if params.get("final").is_none() && matches!(look.technique, Technique::Path | Technique::Photoreal) {
+    // A drawing style named here is worth more than the technique the camera was saved with.
+    let named = |key: &str| params.get(key).is_some();
+    let drawn = named("style") && DRAWING_STYLES.contains(&style.as_str()) && !named("technique") && !named("rung");
+    let settled = named("final") || drawn;
+    if !settled && matches!(look.technique, Technique::Path | Technique::Photoreal) {
         (final_render, final_mode) = (true, FinalMode::Path);
     }
-    let (photo, force_path) = render_photo::parse_photo(params, &mut look, doc, camera.as_ref(), size, &mut path, params.get("final").is_some())?;
+    let inks = parse_inks(params.get("inks"), &style)?;
+    let (photo, force_path) = render_photo::parse_photo(params, &mut look, doc, camera.as_ref(), size, &mut path, settled)?;
     if force_path {
         (final_render, final_mode) = (true, FinalMode::Path);
     }
@@ -660,6 +688,7 @@ pub(crate) fn build_request<'a>(doc: &'a Drawing, params: &Value) -> Result<Rend
         .with_light_set(light_set)
         .with_final(final_mode, path)
         .with_look(look, sun_dir);
+    request.inks = inks;
     request.legacy_night = legacy_night;
     request.albedo = parse_albedo(params.get("albedo"))?;
     request.overview = saved.and_then(|c| overview_of(c, &doc.arch));
@@ -702,7 +731,10 @@ pub(crate) fn finish_reply(reply: &mut serde_json::Value, request: &RenderReques
         m.insert("albedo".to_string(), request.albedo.map_or(Value::Null, |a| json!(a)));
         let arch = &request.drawing.arch;
         let hdri = super::backdrop::hdri_warning(arch, request.look.backdrop.as_ref());
-        let warnings: Vec<String> = hdri.into_iter().chain(cadcraft_arch3d::site::terrain_fault(arch)).collect();
+        let style = request.style.as_str();
+        let undrawn = m.get("finalMode").is_some_and(|mode| mode == "path") && DRAWING_STYLES.contains(&style);
+        let undrawn = undrawn.then(|| format!("the path tracer draws no style, so this is not {style}: that takes `final` false or \"raster\""));
+        let warnings: Vec<String> = hdri.into_iter().chain(cadcraft_arch3d::site::terrain_fault(arch)).chain(undrawn).collect();
         if !warnings.is_empty() {
             m.insert("warnings".to_string(), json!(warnings));
         }
@@ -730,7 +762,7 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("render", "Render 3D", run_render)
             .menu(&["Architecture", "Render", "Render 3D"])
-            .params("{out?: path, size?: [w,h], camera?: name|{…}, lightSet?: name|null, final?: bool | \"raster\" | \"path\", sun?: false | \"default\" | {on?, intensity?, shadows?, angle?: name} + one of {date, time} | {azimuth, elevation (compass)}, technique?, exposure?: \"auto\" | {ev100} | number (path tracer), toneMap?, sky?: bool | {on?, turbidity?, stars?, moon?}, cutaway?, clip?, nearClip? (look keys, for this render only; reply gains look and sunDir), style?: shaded | shaded-edges | hidden-line | glass-house | clay | technical, ground?: bool, budget?, samples?: [[x,y,z], ...], spp?: 1..=65536, bounces?: 0..=32, seed?: 0..=4294967295, denoise?: bool, rt?: bool, snapshots?: (≤8, ascending, each 1..=spp), furnace?: {albedo: 0<a<1, emission: 0<e<=1000}, rung?: 0..=7, edges?: bool | {radius: 0..=0.05}, materials?: basic|full, variation?: bool, clamp?: null|(0,1e6], adaptive?: bool, noiseTarget?: 0.001..=1, timeBudget?: 1..=86400 s, denoise?: bool|filter|learned, denoiseModel?: base|small, roughnessGuide?: bool, focus?: {pick: [x,y]}, pfm?: path, pfmStage?: radiance|film, calibrate?: {objects: [{shape: sphere|box, at, size, segments?, material?}] (1..=16), lights?: [{at, candela, kelvin?}] (up to 8)}}")
+            .params("{out?: path, size?: [w,h], camera?: name|{…}, lightSet?: name|null, final?: bool | \"raster\" | \"path\", sun?: false | \"default\" | {on?, intensity?, shadows?, angle?: name} + one of {date, time} | {azimuth, elevation (compass)}, technique?, exposure?: \"auto\" | {ev100} | number (path tracer), toneMap?, sky?: bool | {on?, turbidity?, stars?, moon?}, cutaway?, clip?, nearClip? (look keys, for this render only; reply gains look and sunDir), style?: shaded | shaded-edges | hidden-line | glass-house | clay | technical | line-drawing | vector | watercolor | duotone, inks?: [dark, paper] (two #rrggbb, style duotone), ground?: bool, budget?, samples?: [[x,y,z], ...], spp?: 1..=65536, bounces?: 0..=32, seed?: 0..=4294967295, denoise?: bool, rt?: bool, snapshots?: (≤8, ascending, each 1..=spp), furnace?: {albedo: 0<a<1, emission: 0<e<=1000}, rung?: 0..=7, edges?: bool | {radius: 0..=0.05}, materials?: basic|full, variation?: bool, clamp?: null|(0,1e6], adaptive?: bool, noiseTarget?: 0.001..=1, timeBudget?: 1..=86400 s, denoise?: bool|filter|learned, denoiseModel?: base|small, roughnessGuide?: bool, focus?: {pick: [x,y]}, pfm?: path, pfmStage?: radiance|film, calibrate?: {objects: [{shape: sphere|box, at, size, segments?, material?}] (1..=16), lights?: [{at, candela, kelvin?}] (up to 8)}}")
             .noundo(),
     ]
 }
@@ -1380,6 +1412,51 @@ mod tests {
     }
 
     #[test]
+    fn the_drawing_styles_are_render_styles() {
+        let names = ["line-drawing", "vector", "watercolor", "duotone"];
+        for s in names {
+            assert_eq!(parse_style(Some(&json!(s))).ok().as_deref(), Some(s));
+        }
+        for s in ["Watercolor", "line drawing", "linedrawing", "watercolour", "duo-tone"] {
+            let e = parse_style(Some(&json!(s))).map_err(|e| e.to_string()).err().unwrap_or_default();
+            assert!(names.iter().all(|n| e.contains(n)), "{s}: {e}");
+        }
+        let help = specs().into_iter().find(|c| c.id == "render").map(|c| c.params).unwrap_or_default();
+        assert!(names.iter().all(|n| help.contains(n)) && help.contains("inks?"), "{help}");
+    }
+
+    /// `inks` are the dark ink and the paper of a duotone picture; anything else about them is refused
+    /// in words that say what is wanted.
+    #[test]
+    fn duotone_takes_two_inks() {
+        let d = Drawing::default();
+        let inks = |v: Value| build_request(&d, &v).map(|r| r.inks).map_err(|e| e.to_string());
+        assert_eq!(inks(json!({"style": "duotone"})), Ok(None));
+        assert_eq!(inks(json!({"style": "duotone", "inks": ["#102030", "#FFEEdd"]})), Ok(Some([[16, 32, 48], [255, 238, 221]])));
+        for bad in [
+            json!("#102030"),
+            json!(null),
+            json!([]),
+            json!(["#102030"]),
+            json!(["#102030", "#ffffff", "#000000"]),
+            json!(["#102030", "white"]),
+            json!(["#102030", "#fff"]),
+            json!(["#10203g", "#ffffff"]),
+            json!(["#é0203", "#ffffff"]),
+            json!([1, 2]),
+        ] {
+            let e = inks(json!({"style": "duotone", "inks": bad})).err().unwrap_or_default();
+            assert!(e.contains("`inks` must be two colours") && e.contains("[\"#182a4a\",\"#f7efdf\"]"), "{bad}: {e}");
+        }
+        let e = inks(json!({"style": "duotone", "inks": ["#102030", "#102030"]})).err().unwrap_or_default();
+        assert!(e.contains("`inks` must be two different colours"), "{e}");
+        for style in ["shaded", "watercolor"] {
+            let e = inks(json!({"style": style, "inks": ["#102030", "#ffffff"]})).err().unwrap_or_default();
+            assert!(e.contains("`inks` are for the style duotone"), "{e}");
+        }
+    }
+
+    #[test]
     fn parse_budget_edge_cases() {
         assert_eq!(parse_budget(None).ok(), Some(8));
         assert_eq!(parse_budget(Some(&json!(0))).ok(), Some(0));
@@ -1529,6 +1606,37 @@ mod tests {
         assert!(build_request(&d, &json!({"albedo": "0.5"})).is_err());
         assert!(build_request(&d, &json!({"albedo": null})).is_err());
         assert!(build_request(&d, &json!({"albedo": true})).is_err());
+    }
+
+    /// The path tracer draws no style. A request that names a drawing style gets it whatever technique the
+    /// camera or the drawing was saved with; one that asks for the path tracer too is told what it gets.
+    #[test]
+    fn a_drawing_style_is_drawn_whatever_the_saved_technique() {
+        let mut d = Drawing::new_metric();
+        d.arch.look.technique = Technique::Photoreal;
+        for style in DRAWING_STYLES {
+            for technique in [Technique::Path, Technique::Photoreal] {
+                d.arch.look.technique = technique;
+                let r = build_request(&d, &json!({"style": style})).unwrap();
+                assert!(!r.final_render && r.style == style, "{style}, {technique:?}");
+            }
+            assert!(STYLE_NAMES.split(", ").any(|name| name == style), "{style}");
+        }
+        assert!(build_request(&d, &json!({"style": "clay"})).unwrap().final_render, "the other styles do not");
+        let warned = |params: Value, mode: &str| {
+            let request = build_request(&d, &params).unwrap();
+            let mut reply = json!({"finalMode": mode});
+            finish_reply(&mut reply, &request);
+            (request.final_render && request.final_mode == FinalMode::Path, reply["warnings"].to_string().contains("no style"))
+        };
+        for more in [json!({"final": true}), json!({"final": "path"}), json!({"technique": "path"}), json!({"rung": 3})] {
+            let mut params = more.clone();
+            params["style"] = json!("watercolor");
+            assert_eq!(warned(params, "path"), (true, true), "{more}");
+        }
+        assert_eq!(warned(json!({"style": "watercolor", "final": "path"}), "raster"), (true, false), "without compute shaders it is drawn");
+        assert_eq!(warned(json!({"style": "watercolor", "final": "raster"}), "raster"), (false, false));
+        assert_eq!(warned(json!({"style": "clay", "final": "path"}), "path"), (true, false));
     }
 
     /// A technique picks the style and the Finalize mode the request leaves unnamed; an explicit

@@ -23,15 +23,15 @@ use cadcraft_render3d::offscreen::Style;
 use cadcraft_render3d::offscreen::{Offscreen, RenderOptions, png_rgba};
 use cadcraft_render3d::pathtrace::cache;
 use cadcraft_render3d::pathtrace::{CacheOutcome, ComputeGpu, Exposure, Furnace, PathOptions, irradiance, luminance, request_compute};
-use cadcraft_render3d::{Lighting, Scene3d, render_final};
+use cadcraft_render3d::{FinalRender, Inks, Lighting, Scene3d, finish_raster};
 use serde_json::{Value, json};
 
 mod photo;
 
-/// The six style names, for error messages.
-pub const STYLE_NAMES: &str = "shaded, shaded-edges, hidden-line, glass-house, clay, technical";
+/// The style names, for error messages.
+pub const STYLE_NAMES: &str = "shaded, shaded-edges, hidden-line, glass-house, clay, technical, line-drawing, vector, watercolor, duotone";
 
-/// Parse a render style: exactly one of the six names in [`STYLE_NAMES`].
+/// Parse a render style: exactly one of the names in [`STYLE_NAMES`].
 pub fn parse_style(s: &str) -> Option<Style> {
     match s {
         "clay" => Some(Style::Clay),
@@ -40,6 +40,10 @@ pub fn parse_style(s: &str) -> Option<Style> {
         "shaded-edges" => Some(Style::ShadedEdges),
         "hidden-line" => Some(Style::HiddenLine),
         "glass-house" => Some(Style::GlassHouse),
+        "line-drawing" => Some(Style::LineDrawing),
+        "vector" => Some(Style::Vector),
+        "watercolor" => Some(Style::Watercolor),
+        "duotone" => Some(Style::Duotone),
         _ => None,
     }
 }
@@ -451,6 +455,9 @@ fn still(state: &mut State, req: &RenderRequest, style: Style) -> Result<Value, 
     opts.keep_linear = req.linear.as_ref().map(|(_, stage)| crate::photo::stage_of(*stage));
     let lens = crate::photo::lens_view(&lighting);
     let maps_before = off.shadow_maps_built();
+    let inks = req.inks.map_or_else(Inks::default, |[dark, paper]| Inks::new(dark, paper));
+
+    opts.fallback_style = (style, inks);
 
     let mut final_mode: Option<&str> = None;
     let mut path_info = serde_json::Map::new();
@@ -517,13 +524,14 @@ fn still(state: &mut State, req: &RenderRequest, style: Style) -> Result<Value, 
         (rgba, req.size, scene.lights.len(), shadow_casting_lights(scene), Some(png))
     } else if req.final_render {
         final_mode = Some("raster");
-        let png = render_final(off, scene, key, &camera, &lighting, req.ground, req.size).map_err(gpu)?;
+        let render = FinalRender::start(off, scene, key, &camera, &lighting, req.ground, req.size).in_style(style, inks);
+        let png = finish_raster(off, render).map_err(gpu)?;
         let rgba = png_rgba(&png).map_err(gpu)?;
         (rgba, req.size, scene.lights.len(), shadow_casting_lights(scene), Some(png))
     } else {
         let frame = off.lit_frame(scene, key, [eye.x, eye.y, eye.z], &lighting, req.ground);
         let light = lighting.sun.unwrap_or(Light::DEFAULT);
-        let opts = RenderOptions { lit: frame.as_ref(), style, ground: req.ground, ..RenderOptions::default() };
+        let opts = RenderOptions { lit: frame.as_ref(), style, ground: req.ground, inks, ..RenderOptions::default() };
         off.render_with(scene, key, &camera, &light, &opts);
         let rgba = off.read_rgba().map_err(gpu)?;
         let (drawn, shadowed) = frame.as_ref().map_or((0, 0), |f| (f.lights, f.shadowed));
@@ -941,7 +949,7 @@ mod tests {
         let mut req = request(&d, None, None, false);
         req.style = "wireframe".into();
         let Err(e) = render_one(&req) else { panic!("an unknown style must be refused") };
-        for name in ["shaded", "shaded-edges", "hidden-line", "glass-house", "clay", "technical"] {
+        for name in ["shaded", "shaded-edges", "hidden-line", "glass-house", "clay", "technical", "line-drawing", "vector", "watercolor", "duotone"] {
             assert!(e.contains(name), "{e}");
         }
     }
@@ -966,6 +974,52 @@ mod tests {
         req.style = "clay".into();
         let Some(v) = render(&req) else { return };
         assert_eq!(v["ok"], true, "{v}");
+    }
+
+    /// Every drawing style is a style of `render`, still and raster final alike, and none is the shaded
+    /// picture; the path tracer takes no style, these no more than the others.
+    #[test]
+    fn render_hook_draws_the_drawing_styles() {
+        let _g = reset();
+        let d = room();
+        let dir = std::env::temp_dir().join(format!("cadcraft-drawing-styles-{}", std::process::id()));
+        let mut picture = |style: &str, final_render: bool| {
+            let out = dir.join(format!("{style}-{final_render}.png"));
+            let mut req = request(&d, None, Some(out.clone()), final_render);
+            req.style = style.into();
+            req.final_mode = FinalMode::Raster;
+            render(&req).map(|v| {
+                assert_eq!(v["size"], json!([96, 64]), "{v}");
+                std::fs::read(&out).ok().and_then(|png| png_rgba(&png).ok()).unwrap_or_default()
+            })
+        };
+        for final_render in [false, true] {
+            let Some(shaded) = picture("shaded", final_render) else { return };
+            for style in ["line-drawing", "vector", "watercolor", "duotone"] {
+                assert_eq!(parse_style(style).is_some(), STYLE_NAMES.contains(style), "{style}");
+                let drawn = picture(style, final_render).unwrap_or_default();
+                assert!(drawn.len() == shaded.len() && drawn != shaded, "{style}, final {final_render}");
+            }
+            // The styles there were are not styles of a final still.
+            assert_eq!(picture("clay", final_render).unwrap_or_default() == shaded, final_render);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The inks of a request are the inks of the picture.
+    #[test]
+    fn render_hook_prints_in_the_inks_asked_for() {
+        let _g = reset();
+        let d = room();
+        let out = std::env::temp_dir().join(format!("cadcraft-inks-{}.png", std::process::id()));
+        let mut req = request(&d, None, Some(out.clone()), false);
+        req.style = "duotone".into();
+        req.inks = Some([[0, 0, 0], [255, 0, 0]]);
+        let Some(_) = render(&req) else { return };
+        let px = std::fs::read(&out).ok().and_then(|png| png_rgba(&png).ok()).unwrap_or_default();
+        let _ = std::fs::remove_file(&out);
+        assert!(!px.is_empty() && px.chunks_exact(4).all(|p| p[1] == 0 && p[2] == 0), "black to red has no green or blue");
+        assert!(px.chunks_exact(4).any(|p| p[0] > 60));
     }
 
     #[test]

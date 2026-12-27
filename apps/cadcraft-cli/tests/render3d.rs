@@ -421,6 +421,33 @@ fn render_with_clay_style() {
 }
 
 #[test]
+fn render_with_the_drawing_styles() {
+    let dir = temp_dir("render_with_the_drawing_styles");
+    let in_dxf = wall_plan(&dir);
+    let mut seen: Vec<Vec<u8>> = Vec::new();
+    let stills =
+        [("line-drawing", ""), ("vector", ""), ("watercolor", ""), ("duotone", ""), ("shaded", "--final=raster"), ("vector", "--final=raster")];
+    for (style, how) in stills {
+        let out_png = dir.join(format!("{style}{how}.png"));
+        let mut args: Vec<String> = vec!["render".into(), in_dxf.to_string_lossy().into(), out_png.to_string_lossy().into()];
+        args.extend(["--size", "240x160", "--style", style].map(String::from));
+        args.extend((!how.is_empty()).then(|| how.to_string()));
+        let out = run_cli(&args);
+        if !out.status.success() {
+            assert!(String::from_utf8_lossy(&out.stderr).contains("NO_ADAPTER"), "{style}: {}", String::from_utf8_lossy(&out.stderr));
+            return;
+        }
+        assert!(is_png(&out_png), "{style} did not write a PNG");
+        seen.push(std::fs::read(&out_png).unwrap());
+    }
+    let last = seen.pop();
+    let different: std::collections::HashSet<_> = seen.iter().collect();
+    assert_eq!(different.len(), seen.len(), "four styles and the shaded final are five pictures");
+    // Without lamps a drawn final still may well be the drawn still, but it is no other style.
+    assert!(seen.iter().zip(stills).all(|(png, (style, _))| style == "vector" || Some(png) != last.as_ref()));
+}
+
+#[test]
 fn render_with_technical_style() {
     let dir = temp_dir("render_with_technical_style");
     let in_dxf = wall_plan(&dir);

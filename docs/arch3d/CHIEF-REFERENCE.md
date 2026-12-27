@@ -412,8 +412,9 @@ Chief's catalog content belongs to its vendor and manufacturers: arch3d ships it
   and hide categories and labels (savedplanviews 00:10–05:38; kitchenandbathbootcamp 79:02–79:39).
 - 3D rendering techniques: standard, vector (the line style elevations use), glass house, technical illustration,
   watercolor, hand-drawn lines, duotone, clay (a plain grey model) and physically based ray trace
-  (kitchenandbathbootcamp 84:50–86:39). Watercolor and glass house are not required (Andy 2026-11-02); technical
-  illustration is optional.
+  (kitchenandbathbootcamp 84:50–86:39). All are here: the ray trace as Finalize, the rest
+  as styles of the 3D view and of `render` (vector, watercolor, hand-drawn lines and duotone since 2026-12-26; an
+  earlier note, that watercolor was not required, no longer holds).
 
 ## 7. Beyond the library: what the training videos show (2026-11-07)
 

@@ -47,6 +47,8 @@ pub(crate) enum RenderError {
     NoSiteLat,
     #[error("--night and --sun cannot be combined")]
     NightWithSun,
+    #[error("--inks are for --style duotone")]
+    InksWithoutDuotone,
     #[error("render: no GPU adapter")]
     NoAdapter,
     #[error("render: {0}")]
@@ -238,7 +240,13 @@ fn sun_light_dir(
 
 /// Refuse flag combinations that make no sense: `--night` turns the sun off, `--sun` places it.
 pub(crate) fn check_flags(a: &RenderArgs) -> Result<(), RenderError> {
-    if a.night && a.sun.is_some() { Err(RenderError::NightWithSun) } else { Ok(()) }
+    if a.night && a.sun.is_some() {
+        return Err(RenderError::NightWithSun);
+    }
+    if a.inks.is_some() && a.style != Style::Duotone {
+        return Err(RenderError::InksWithoutDuotone);
+    }
+    Ok(())
 }
 
 /// What a Finalize Render did, for the `FINAL` line.
@@ -266,7 +274,8 @@ fn render_path(
     size: (u32, u32),
 ) -> Result<(Vec<u8>, FinalInfo), cadcraft_render3d::Render3dError> {
     let p = a.path_params();
-    let opts = PathOptions { spp: p.spp, bounces: p.bounces, seed: p.seed, denoise: p.denoise, rt: p.rt, ..PathOptions::default() };
+    let fallback_style = (a.style, a.inks.unwrap_or_default());
+    let opts = PathOptions { spp: p.spp, bounces: p.bounces, seed: p.seed, denoise: p.denoise, rt: p.rt, fallback_style, ..PathOptions::default() };
     let compute = request_compute(a.adapter, p.rt)?;
     let mut opened = compute.as_ref().map(|c| cache::open(c, cache::cache_dir().as_deref()));
     let cache_ref = opened.as_ref().and_then(|(c, _)| c.as_ref());
@@ -328,11 +337,14 @@ pub(crate) fn render(a: &RenderArgs, io: &mut Streams) -> Result<(), RenderError
     };
     let eye = camera.eye();
     let frame = off.lit_frame(&scene, scene.revision, [eye.x, eye.y, eye.z], &lighting, a.ground);
+    let inks = a.inks.unwrap_or_default();
     let mut final_info = None;
     let (png, sun_map) = if let Some(mode) = a.final_render {
         let (png, info) = match mode {
             FinalMode::Raster => {
-                let png = cadcraft_render3d::render_final(&mut off, &scene, scene.revision, &camera, &lighting, a.ground, size).map_err(gpu)?;
+                let render = cadcraft_render3d::FinalRender::start(&mut off, &scene, scene.revision, &camera, &lighting, a.ground, size)
+                    .in_style(a.style, inks);
+                let png = cadcraft_render3d::finish_raster(&mut off, render).map_err(gpu)?;
                 (png, FinalInfo::RASTER)
             }
             FinalMode::Path => render_path(a, &mut off, &scene, &camera, &lighting, size).map_err(gpu)?,
@@ -341,7 +353,7 @@ pub(crate) fn render(a: &RenderArgs, io: &mut Streams) -> Result<(), RenderError
         (png, false)
     } else {
         let map = if frame.is_none() && (a.sun.is_some() || a.ground) { off.build_shadow(&scene, scene.revision, &light, a.ground) } else { None };
-        let opts = RenderOptions { lit: frame.as_ref(), shadow: map.as_ref(), style: a.style, ground: a.ground, ..RenderOptions::default() };
+        let opts = RenderOptions { lit: frame.as_ref(), shadow: map.as_ref(), style: a.style, ground: a.ground, inks, ..RenderOptions::default() };
         off.render_with(&scene, scene.revision, &camera, &light, &opts);
         (off.read_png().map_err(gpu)?, map.is_some())
     };
@@ -958,6 +970,7 @@ mod tests {
             camera: None,
             size: Some((640, 480)),
             style: Style::Shaded,
+            inks: None,
             sun: None,
             ground: false,
             final_render: Some(FinalMode::Raster),

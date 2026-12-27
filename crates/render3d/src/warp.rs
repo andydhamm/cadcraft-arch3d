@@ -19,7 +19,7 @@ const UNIFORM_SIZE: u64 = 48;
 const MAX_SOURCE_SCALE: u32 = 4;
 
 /// The lens as `arch3d`'s `f64` math takes it.
-fn lens_view(lens: &LensOptions) -> LensView {
+pub(crate) fn lens_view(lens: &LensOptions) -> LensView {
     let mut l = LensView::default();
     l.panini = lens.panini;
     l.compression = f64::from(lens.compression);

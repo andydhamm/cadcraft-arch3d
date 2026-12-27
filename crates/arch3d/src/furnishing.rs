@@ -68,7 +68,7 @@ pub fn furnishing_meshes(model: &ArchModel, f: &Furnishing) -> Vec<Mesh> {
     let meshes = match symbol_for(model, &f.symbol) {
         Some(symbol) => {
             let frame = Frame::new(f, symbol.extents(), floor);
-            let placed = Arc::new(Placed::new(&f.symbol, frame.place()));
+            let placed = Arc::new(Placed::new(&f.symbol, frame.place()).in_category(&f.category));
             let copy = |i: usize| Some(CopyOf::new(placed.clone(), u32::try_from(i).ok()?));
             let mesh = |(i, part)| Some(Mesh { copy_of: copy(i), ..frame.part_mesh(part, symbol_material(&f.symbol, i), f.id)? });
             symbol.parts.iter().enumerate().filter_map(mesh).collect()
