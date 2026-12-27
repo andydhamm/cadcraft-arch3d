@@ -160,7 +160,10 @@ fn the_sky_mirrored_in_a_corner_of_glass_is_darkened_too() {
     assert_eq!(note, None);
     let bright: Vec<_> = pairs.iter().filter(|p| p[0] > 4500.0).collect();
     assert!(bright.len() > 1000, "{}", bright.len());
-    assert!(bright.iter().all(|[a, b]| (b / a - 0.125).abs() < 0.01), "{:?}", bright.iter().map(|[a, b]| b / a).fold(0.0, f32::max));
+    // A pixel at the edge of the floor has some of the light on that.
+    let most = bright.iter().map(|[a, b]| b / a).fold(0.0, f32::max);
+    let sum = |k: usize| bright.iter().map(|p| p[k]).sum::<f32>();
+    assert!(most < 0.2 && (sum(1) / sum(0) - 0.125).abs() < 0.005, "{most} at most, {} of all", sum(1) / sum(0));
 }
 
 /// A mirror shows the window as dark as it is.
