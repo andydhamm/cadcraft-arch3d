@@ -217,7 +217,7 @@ impl Interactive for JoistsM {
 pub(super) fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new(CMD, "Room Framing", run)
-            .menu(&["Architecture", "Rooms", "Room Framing"])
+            .menu(&["Architecture", "Rooms and Levels", "Room Framing"])
             .params(
                 "{ids: [ids] | all, joistDirection?: degrees | null (the way the joists under its floor run), \
                  joistSize?: \"2x10\" | \"38x235\" (mm) | null, joistSpacing?: m | null, blocking?: bool | null (short pieces half way \

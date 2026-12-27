@@ -55,13 +55,13 @@ menu or tool set in the desktop app, from the app's command line, from `cadcraft
 | `level.show` | Show Level |  |
 | `level.up` | Up One Level |  |
 | `level.down` | Down One Level |  |
-| `room.framing` | Room Framing |  |
 | `moldingline` | Molding Line |  |
 | `moldingline.delete` | Delete Molding Line |  |
 | `moldingline.edit` | Edit Molding Line |  |
 | `room` | Room | `rm` |
 | `room.label` | Room Label |  |
 | `room.moldings` | Room Moldings |  |
+| `room.framing` | Room Framing |  |
 | `room.delete` | Delete Room |  |
 | `roomdetect` | Room Detect | `rd` |
 
