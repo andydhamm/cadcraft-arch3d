@@ -345,7 +345,7 @@ fn path_radiance(o_in: vec3<f32>, d_in: vec3<f32>, start_depth: u32, mode_in: u3
         res.radiance = res.radiance + pt_clamp(throughput * area_lights_seen(o, d, h.t, behind, mode, prev_pdf, sel), seen_as, &clamp_loss);
         if (h.t < 0.0) {
             let straight = bounce == 0u && !mirrored;
-            if (straight && picture) {
+            if (straight && picture && passed > 0u) {
                 res.beyond = select(vec4<f32>(clear, 1.0), vec4<f32>(0.0), turned);
                 break;
             }
@@ -355,6 +355,9 @@ fn path_radiance(o_in: vec3<f32>, d_in: vec3<f32>, start_depth: u32, mode_in: u3
             res.radiance = res.radiance + sky * (1.0 - unseen);
             if (!picture) {
                 res.beyond = vec4<f32>(sky * unseen, 0.0);
+            } else if (depth == 0u) {
+                // Beside the scene: a pixel that shows a surface too keeps its shading (tracer.rs `backdrop_composite`).
+                res.beyond.w = 1.0;
             }
             res.radiance = res.radiance + pt_clamp(throughput * sun_disc_seen(d, seen_as, mode, prev_pdf), seen_as, &clamp_loss);
             break;

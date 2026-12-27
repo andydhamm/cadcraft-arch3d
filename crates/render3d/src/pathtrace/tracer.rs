@@ -768,7 +768,7 @@ impl PathTracer {
 
     /// Lay the backdrop's picture behind the image: over the pixels whose camera ray hit nothing on every
     /// sample (the hit count the kernel keeps in `accum[w * h + i].y`), and into the others by the share of it
-    /// that arrives there through clear glass or past an edge (`accum[2 * w * h + i]`). The colours are the
+    /// that arrives there through clear glass (`accum[2 * w * h + i]`). The colours are the
     /// shared CPU reference (`crate::backdrop::backdrop_rgb`), with the unjittered ray through each pixel centre
     /// for an equirect image. Lighting never sees the backdrop.
     fn backdrop_composite(&self, gpu: &ComputeGpu, rgba: &mut [u8]) {

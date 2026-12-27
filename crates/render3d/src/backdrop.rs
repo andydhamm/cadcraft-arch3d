@@ -178,8 +178,8 @@ pub fn composite_misses(
 }
 
 /// Lay the backdrop behind the pixels of `rgba` as [`composite_misses`] does, where `shares[y * w + x]` is
-/// how much of it arrives (red, green, blue): all of it replaces the pixel, a part of it, behind glass
-/// or beside an edge, is added to the light the pixel already shows.
+/// how much of it arrives (red, green, blue): all of it replaces the pixel, a part of it, behind
+/// glass, is added to the light the pixel already shows.
 pub fn composite_shares(
     rgba: &mut [u8],
     w: u32,

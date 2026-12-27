@@ -151,8 +151,10 @@ fn a_picture_behind_the_scene_shows_through_glass() {
     let (mut bright, _) = under_a_pane([1.0; 4]);
     bright.backdrop = s.backdrop.clone();
     let (lit, _) = finished(&bright, &up, &even_sky(1000.0, false), &PathOptions { spp: 256, ..opts }).unwrap();
-    let mean = |rgba: &[u8]| (8..SIZE - 8).map(|y| lin(rgba[((y * SIZE + glazed) * 4) as usize])).sum::<f32>() / (SIZE - 16) as f32;
-    assert!(mean(&lit) > mean(&rgba) + 0.005, "{} beside {}", mean(&lit), mean(&rgba));
+    // Near the middle, where the mirrored ray comes down on the floor.
+    let x = (glazed + SIZE / 2) / 2 + SIZE / 8 * u32::from(glazed < open) - SIZE / 8 * u32::from(glazed > open);
+    let mean = |rgba: &[u8]| (SIZE / 2 - 4..SIZE / 2 + 4).map(|y| lin(rgba[((y * SIZE + x) * 4) as usize])).sum::<f32>() / 8.0;
+    assert!(mean(&lit) > mean(&rgba) + 0.05, "{} beside {}", mean(&lit), mean(&rgba));
 }
 
 /// Four stops off the seen sky are four stops, beside a pane and through it, and nothing else changes: the
