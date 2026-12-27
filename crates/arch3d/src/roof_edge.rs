@@ -9,8 +9,8 @@ use cadcraft_arch::ceiling::underside_z_of;
 use cadcraft_arch::poly::{ensure_ccw, is_simple};
 use cadcraft_arch::roof_parts::part_where;
 use cadcraft_arch::roof_shape::shared;
-use cadcraft_doc::ArchModel;
 use cadcraft_doc::arch::{PlanePart, Roof, RoofPlane};
+use cadcraft_doc::{ArchModel, Wall};
 use cadcraft_geom::{Vec2, point_in_polygon};
 
 use crate::mesh::triangulate_simple;
@@ -65,18 +65,18 @@ impl Side {
     }
 }
 
-/// A straight wall under or beside a roof.
-struct Stand {
+/// A straight wall of any storey, under or beside a roof.
+struct Stand<'a> {
+    wall: &'a Wall,
     a: Vec2,
     dir: Vec2,
     len: f64,
     half: f64,
     base: f64,
     top: f64,
-    exterior: bool,
 }
 
-impl Stand {
+impl Stand<'_> {
     fn holds(&self, p: Vec2) -> bool {
         let d = p - self.a;
         let along = d.dot(self.dir);
@@ -99,15 +99,21 @@ impl Stand {
     }
 }
 
-fn stands(model: &ArchModel, level: u32) -> Vec<Stand> {
-    let walls = model.walls.iter().filter(|w| !w.is_curved() && !w.divider && crate::wall_reaches_level(w, level));
+/// The foot of a wall that starts at `base`: the ceiling of the storey under it, where its floor lies on one.
+fn foot(model: &ArchModel, base: f64) -> f64 {
+    let under = model.levels.iter().filter(|l| l.floor_to_floor() > 0.0 && (l.elevation + l.floor_to_floor() - base).abs() < 1e-3);
+    under.map(|l| l.elevation + l.ceiling_height).fold(base, f64::min)
+}
+
+fn stands(model: &ArchModel) -> Vec<Stand<'_>> {
+    let walls = model.walls.iter().filter(|w| !w.is_curved() && !w.divider);
     walls
         .filter_map(|w| {
             let (base, top) = crate::wall_span(model, w)?;
             let len = w.start.dist(w.end);
             let sound = len.is_finite() && len > 1e-6 && w.thickness.is_finite() && w.thickness > 0.0;
             let dir = (w.end - w.start) / len;
-            sound.then(|| Stand { a: w.start, dir, len, half: w.thickness / 2.0, base, top, exterior: w.exterior })
+            sound.then(|| Stand { wall: w, a: w.start, dir, len, half: w.thickness / 2.0, base: foot(model, base), top })
         })
         .collect()
 }
@@ -120,8 +126,9 @@ fn lift(plane: &RoofPlane) -> f64 {
 /// What the sides of one roof are looked up in.
 struct Around<'a> {
     roof: &'a Roof,
-    others: Vec<&'a RoofPlane>,
-    stands: Vec<Stand>,
+    /// The planes of the other roofs, each with the level of its roof.
+    others: Vec<(u32, &'a RoofPlane)>,
+    stands: Vec<Stand<'a>>,
 }
 
 fn over(plane: &RoofPlane, p: Vec2) -> Option<f64> {
@@ -138,11 +145,14 @@ impl Around<'_> {
             let Some(z) = underside_z_of(plane, p) else { return false };
             let (q, mid) = (p + out, z + lift(plane) / 2.0);
             let roof = |o: &RoofPlane| over(o, q).map(|u| (u, u + lift(o)));
-            // A wall under a roof goes up to it.
-            let covered =
-                || self.roof.planes.iter().chain(self.others.iter().copied()).filter_map(roof).map(|(u, _)| u).fold(f64::NEG_INFINITY, f64::max);
-            let wall = self.stands.iter().any(|w| w.holds(q) && w.base < mid && w.top.max(covered()) > mid);
-            wall || self.others.iter().filter_map(|o| roof(o)).any(|(u, t)| u < mid && t > mid)
+            // A wall goes up to the roof of its storey.
+            let planes = || self.roof.planes.iter().map(|o| (self.roof.level, o)).chain(self.others.iter().copied());
+            let covered = |w: &Wall| {
+                let own = planes().filter(|(level, _)| crate::wall_reaches_level(w, *level));
+                own.filter_map(|(_, o)| roof(o)).any(|(u, _)| u > mid)
+            };
+            let wall = self.stands.iter().any(|w| w.holds(q) && w.base < mid && (w.top > mid || covered(w.wall)));
+            wall || self.others.iter().filter_map(|(_, o)| roof(o)).any(|(u, t)| u < mid && t > mid)
         };
         [0.2, 0.5, 0.8].into_iter().filter(|t| hit(*t)).count() >= 2
     }
@@ -152,7 +162,7 @@ impl Around<'_> {
         let (len, dir) = (a.dist(b), (b - a).normalized());
         let start = a - dir.perp() * 0.03;
         let mut cuts: Vec<f64> = self.stands.iter().map(|w| w.crossed(start, dir)).filter(|[s, e]| s < e).flatten().collect();
-        for o in &self.others {
+        for (_, o) in &self.others {
             for (p, q) in o.ring.iter().zip(o.ring.iter().cycle().skip(1)) {
                 let (u, v) = (dir.cross(*p - start), dir.cross(*q - start));
                 if (u < 0.0) != (v < 0.0) {
@@ -193,13 +203,14 @@ impl Around<'_> {
         let inside = |p: Vec2| dir.cross(p - a);
         let far = plane.ring.iter().map(|p| inside(*p)).fold(0.0, f64::max);
         let near = NEAR.max(plane.eave_offset() + 0.1);
-        let faces = self.stands.iter().filter(|w| w.base < z && w.dir.cross(dir).abs() < 0.01).filter_map(|w| {
+        let under = |w: &&Stand<'_>| crate::wall_reaches_level(w.wall, self.roof.level) && w.base < z && w.dir.cross(dir).abs() < 0.01;
+        let faces = self.stands.iter().filter(under).filter_map(|w| {
             let (u, v) = ((w.a - a).dot(dir), (w.a + w.dir * w.len - a).dot(dir));
             let (middle, beside) = (inside(w.a), u.max(v).min(len) - u.min(v).max(0.0));
             let face = middle - w.half;
             // One further in is this edge's when the roof goes on over a house behind it, and not when it stands
             // under the other end of the roof.
-            let own = face < near || (w.exterior && middle < far / 2.0);
+            let own = face < near || (w.wall.exterior && middle < far / 2.0);
             (beside > 0.1 && face > -2.0 * w.half - 1e-3 && own).then_some(face)
         });
         faces.reduce(f64::min).map(|face| if face.abs() < 1e-3 { 0.0 } else { face })
@@ -259,8 +270,8 @@ fn open_edge(plane: &RoofPlane, a: Vec2, b: Vec2) -> Edge {
 pub(crate) fn sides(model: Option<&ArchModel>, roof: &Roof) -> Vec<Vec<Side>> {
     let around = Around {
         roof,
-        others: model.iter().flat_map(|m| &m.roofs).filter(|r| r.id != roof.id).flat_map(|r| &r.planes).collect(),
-        stands: model.map(|m| stands(m, roof.level)).unwrap_or_default(),
+        others: model.iter().flat_map(|m| &m.roofs).filter(|r| r.id != roof.id).flat_map(|r| r.planes.iter().map(|p| (r.level, p))).collect(),
+        stands: model.map(stands).unwrap_or_default(),
     };
     roof.planes.iter().map(|p| plane_sides(&around, p)).collect()
 }

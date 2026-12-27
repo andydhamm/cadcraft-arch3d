@@ -533,3 +533,118 @@ fn the_soffit_has_no_seam_under_an_eave_corner() {
         }
     }
 }
+
+/// A 12 x 8 m house 2.4 m high, open below, with a storey of 7 x 8 m on its west end and `drawn` planes on level 0.
+fn with_upper_storey(planes: Vec<Roof>) -> ArchModel {
+    let mut m = walls(&[(0.0, 0.0), (12.0, 0.0), (12.0, 8.0), (0.0, 8.0)], 2.4);
+    let first = m.levels[0].floor_to_floor();
+    assert!((first - 2.7).abs() < 1e-9);
+    m.levels.push(Level { index: 1, elevation: first, ceiling_height: 2.4, ..Default::default() });
+    let plan = [(0.0, 0.0), (7.0, 0.0), (7.0, 8.0), (0.0, 8.0)];
+    for (i, &(x, y)) in plan.iter().enumerate() {
+        let (u, v) = plan[(i + 1) % plan.len()];
+        m.push_wall(Wall { height: 2.4, exterior: true, base_level: 1, ..Wall::new(Vec2::new(x, y), Vec2::new(u, v), 0.2) });
+    }
+    for r in planes {
+        m.push_roof(r);
+    }
+    m
+}
+
+/// A lower roof ends at the wall of the storey above it: no board hangs there, in the room below, whether or not a
+/// wall stands under that one.
+#[test]
+fn nothing_stands_against_the_wall_of_an_upper_storey() {
+    let slope = |n: f64| {
+        let (a, b) = if n > 0.0 { (7.1, 12.6) } else { (12.6, 7.1) };
+        let (low, high) = (4.0 - 4.6 * n, 4.0);
+        drawn(&[(a, low), (b, low), (b, high), (a, high)], [a, low, b, low], RoofTrim::default())
+    };
+    let s = Scene3d::build(&with_upper_storey(vec![slope(1.0), slope(-1.0)]));
+    sound(&s);
+    // One on each slope at the free end, and at the other under the eaves only, past the corners of the storey.
+    let (free, wall): (Vec<_>, Vec<_>) = bounds(&s, "fascia-rake").into_iter().partition(|b| b.min[0] > 12.5);
+    assert_eq!((free.len(), wall.len()), (2, 2), "{free:?} {wall:?}");
+    assert!(wall.iter().all(|b| b.max[1] < -0.0999 || b.min[1] > 8.0999), "{wall:?}");
+    assert_eq!(bounds(&s, "fascia").len(), 2);
+    assert_eq!(at(&s, 7.103, 2.0, 2.4 + 0.5 * 2.6 + 0.05), Some("roof"), "the slab goes on to the wall");
+
+    // A roof that rises to the east wall of the storey, up to the middle of the wall or only to the floor under it.
+    for (rise, eave_z) in [(0.3, 2.4), (0.1, 1.95)] {
+        let mut lean = drawn(&[(12.6, 1.0), (12.6, 7.0), (7.1, 7.0), (7.1, 1.0)], [12.6, 1.0, 12.6, 7.0], RoofTrim::default());
+        lean.planes[0].slope = rise;
+        lean.planes[0].eave_z = eave_z;
+        let s = Scene3d::build(&with_upper_storey(vec![lean]));
+        sound(&s);
+        let fascia = bounds(&s, "fascia");
+        assert_eq!(fascia.len(), 1, "rising {rise}: {fascia:?}");
+        assert!(fascia[0].min[0] > 12.5, "rising {rise}: {fascia:?}");
+    }
+
+    // Past the end of the wall the edge is open again.
+    let s = Scene3d::build(&with_upper_storey(vec![drawn(
+        &[(7.1, 5.0), (12.6, 5.0), (12.6, 11.0), (7.1, 11.0)],
+        [12.6, 11.0, 7.1, 11.0],
+        RoofTrim::default(),
+    )]));
+    let west: Vec<_> = bounds(&s, "fascia-rake").into_iter().filter(|b| b.max[0] < 8.0).collect();
+    assert_eq!(west.len(), 1);
+    assert!((west[0].min[1] - 8.1).abs() < 0.05 && west[0].max[1] > 10.9, "{west:?}");
+}
+
+/// A wall that ends below a roof closes no edge of it, also when a roof of another storey lies over both.
+#[test]
+fn a_wall_goes_up_to_the_roof_of_its_own_storey_only() {
+    let mut m = walls(&[(0.0, 0.0), (10.0, 0.0), (10.0, 8.0), (0.0, 8.0)], 2.4);
+    m.levels.push(Level { index: 1, elevation: 2.7, ceiling_height: 2.4, ..Default::default() });
+    let high = |z: f64, level: u32, ring: &[(f64, f64)]| {
+        let (a, b) = (ring[0], ring[1]);
+        let mut r = drawn(ring, [a.0, a.1, b.0, b.1], RoofTrim::default());
+        r.level = level;
+        r.planes[0].eave_z = z;
+        r
+    };
+    // Over the terrace on the ground floor: a small roof that ends over its south wall, and a big one over both.
+    let small = high(4.0, 1, &[(2.0, -2.5), (8.0, -2.5), (8.0, -0.1), (2.0, -0.1)]);
+    m.push_roof(small);
+    let alone = Scene3d::build(&m);
+    assert_eq!(bounds(&alone, "fascia").len(), 2);
+    m.push_roof(high(6.5, 1, &[(-1.0, -4.0), (11.0, -4.0), (11.0, 9.0), (-1.0, 9.0)]));
+    let both = Scene3d::build(&m);
+    let of_small = bounds(&both, "fascia").into_iter().filter(|b| b.max[2] < 6.0).count();
+    assert_eq!(of_small, 2, "the edge over the wall of the ground floor stays open");
+}
+
+/// The soffit of a drawn roof reaches the wall under its eaves as it does under its gables. A depth that does not
+/// reach it is how far a soffit goes only where no wall stands.
+#[test]
+fn the_soffit_of_a_drawn_roof_closes_its_whole_overhang() {
+    let with_depth = |m: &mut ArchModel, depth: f64| m.roofs.iter_mut().flat_map(|r| &mut r.planes).for_each(|p| p.soffit_depth = depth);
+    let mut m = drawn_gable(0.6, RoofTrim::default());
+    for depth in [0.1, 0.3] {
+        with_depth(&mut m, depth);
+        let s = Scene3d::build(&m);
+        sound(&s);
+        for v in [-0.5, -0.4, -0.3, -0.15, -0.11] {
+            let under = 2.4 + 0.5 * (v + 0.6) - 0.008;
+            assert_eq!(at(&s, 5.0, v, under), Some("soffit"), "{depth}: under the south eave at {v}");
+            assert_eq!(at(&s, 5.0, 8.0 - v, under), Some("soffit"), "{depth}: under the north eave at {v}");
+            assert_eq!(at(&s, v, v + 0.003, under + 0.0015), Some("soffit"), "{depth}: at the corner at {v}");
+            assert_eq!(at(&s, v, 2.0, 2.4 + 1.3 - 0.008), Some("soffit"), "{depth}: under the gable at {v}");
+        }
+        assert_eq!(at(&s, 5.0, 0.3, 2.4 + 0.45 - 0.008), None, "{depth}: in the house");
+        assert_eq!(named(&s, "soffit").len(), 2, "{depth}: one of each roof");
+    }
+    // Deep enough for the wall it is level.
+    with_depth(&mut m, 0.6);
+    let s = Scene3d::build(&m);
+    sound(&s);
+    for v in [-0.5, -0.3, -0.11] {
+        assert_eq!(at(&s, 5.0, v, 2.39), Some("soffit"), "at {v}");
+    }
+    // Without a wall it goes as far as it says.
+    with_depth(&mut m, 0.1);
+    m.walls.clear();
+    let s = Scene3d::build(&m);
+    assert_eq!((at(&s, 5.0, -0.5, 2.39), at(&s, 5.0, -0.4, 2.39)), (Some("soffit"), None));
+}

@@ -399,9 +399,12 @@ cargo run -q -p cadcraft-cli -- run --metric \
 - **Boards:** with `fascia` on, a board covers the edge of the roof on every open side: the fascia along the level edges,
   a rake board up each gable from the fascia to the ridge. The covering ends in a thin edge just past them. They hang
   0.1 m below the roof, or as deep as `roofplane {"edit":"r0p0","fascia":0.2}` says for one plane. Without an overhang
-  the boards stand in front of the wall. An edge has none where it ends at a wall or at another roof, and dormers have
-  their own. `soffit` closes the overhang between the boards and the wall. With `"fascia": false` the covering goes
-  over the edge.
+  the boards stand in front of the wall. An edge has none where it ends at a wall, also one of
+  the storey above, or at another roof, and dormers have their own. With `"fascia": false` the covering goes over the
+  edge.
+- **Soffit:** `soffit` closes the overhang between the boards and the wall, following the slope. A number, as in
+  `roofplane {"edit":"r0p0","soffit":0.6}`, makes it level under the eave when it is deep enough to reach the wall.
+  Where no wall stands under the eave it is a level strip that deep, 0.1 m by default.
 - **Rafter tails** (`rafterTails`, their spacing) leave the eaves open: no soffit and no fascia there, only the edge of the
   roof covered; the gables keep their rake boards. `"fascia": true` in the same command, or later, puts the fascia over
   the ends of the tails. The reply lists what was left out under `warnings`.

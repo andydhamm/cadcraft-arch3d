@@ -228,8 +228,10 @@ const DEPTH: f64 = 0.1;
 ///
 /// Emits one solid mesh per valid plane with material `"roof"`. When `roof.fascia` is true, boards cover the
 /// open edges of the plane: `"fascia"` along the level ones and `"fascia-rake"` up the sloping ones. When
-/// `roof.soffit` is true, a `"soffit"` closes the overhang. How far they hang and reach comes from
-/// `plane.fascia_depth` / `plane.soffit_depth`, defaulting to 0.1 m when zero.
+/// `roof.soffit` is true, a `"soffit"` closes the overhang up to the wall under it: level when
+/// `plane.soffit_depth` reaches the wall, along the slope when it does not. How far the boards hang, and how far a
+/// soffit goes where no wall stands, comes from `plane.fascia_depth` / `plane.soffit_depth`, defaulting to 0.1 m
+/// when zero.
 /// Degenerate or non-finite planes are silently skipped.
 pub fn roof_meshes(roof: &Roof, eave_z: f64) -> Vec<Mesh> {
     roof_meshes_with(roof, eave_z, &Skin::default(), &[], &roof_edge::sides(None, roof))

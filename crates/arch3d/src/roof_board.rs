@@ -41,7 +41,7 @@ pub(crate) enum Lining {
     None,
     /// Under the slab from the board to the wall.
     Sloped,
-    /// Level from the board inwards, so far.
+    /// Level from the board inwards, so far. Where that falls short of a wall it is [`Lining::Sloped`].
     Level(f64),
 }
 
@@ -187,10 +187,14 @@ fn level_at(slab: &Slab<'_>, i: usize) -> Option<f64> {
 }
 
 fn soffit(slab: &Slab<'_>, finish: &EdgeFinish<'_>, back: &Inset, start: impl Fn(&Side) -> f64, out: &mut Made) {
+    let lining = |s: &Side| match ((finish.lining)(s), s.room) {
+        (Lining::Level(d), Some(room)) if start(s) + d < room - 1e-6 => Lining::Sloped,
+        (lining, _) => lining,
+    };
     // Up to the wall, where there is one.
     let reach = |s: &Side| {
         let from = start(s);
-        let to = match ((finish.lining)(s), s.room) {
+        let to = match (lining(s), s.room) {
             (_, _) if s.edge == Edge::Closed => from,
             (Lining::None, _) | (Lining::Sloped, None) => from,
             (Lining::Sloped, Some(room)) => room + TUCK,
@@ -209,7 +213,7 @@ fn soffit(slab: &Slab<'_>, finish: &EdgeFinish<'_>, back: &Inset, start: impl Fn
     };
     for (i, ring) in bands {
         let Some(side) = slab.sides.get(i) else { continue };
-        out.soffit.push(match ((finish.lining)(side), level_at(slab, i)) {
+        out.soffit.push(match (lining(side), level_at(slab, i)) {
             (Lining::Level(_), Some(z)) => vec![RoofBlock::new(ring, Height::Plane(PlaneZ::flat(z - PLATE)), Height::Plane(PlaneZ::flat(z)))],
             _ => {
                 let open = less(&ring, &slab.holes).into_iter();
