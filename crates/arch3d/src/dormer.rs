@@ -7,6 +7,7 @@ use cadcraft_doc::ArchModel;
 use cadcraft_doc::arch::{DormerKind, RoofPart};
 use cadcraft_geom::Vec2;
 
+use crate::exits::{Exit, PAST};
 use crate::mesh::{Mesh, triangulate_simple, triangulate_with_holes};
 use crate::planar::PlaneZ;
 use crate::roof_board::{self, EdgeFinish, Kind, Lining, Slab};
@@ -236,6 +237,29 @@ fn push_quad(mesh: &mut Mesh, q: [[f32; 3]; 4]) {
     }
 }
 
+/// How far the glass of a dormer's window stands in from the wall's outer face, and half its thickness.
+fn glass_at(b: &Built) -> (f64, f64) {
+    let (_, depth, inset) = FRAME;
+    (inset + depth.min(b.wall_thickness - inset).max(0.02) / 2.0, 0.01)
+}
+
+/// Where one looks out of a dormer's window or through a skylight ([`crate::exits`]).
+pub(crate) fn exit(b: &Built) -> Option<Exit> {
+    if let Some(pane) = &b.pane {
+        let ends = |of: fn(&Vec2) -> f64| pane.ring.iter().map(of).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| (lo.min(v), hi.max(v)));
+        let ((u0, u1), (v0, v1)) = (ends(|p| p.x), ends(|p| p.y));
+        let at = |u: f64, v: f64| {
+            let p = b.frame.world(Vec2::new(u, v));
+            [p.x, p.y, pane.top.at(Vec2::new(u, v)) + PAST]
+        };
+        return Some(Exit::through(at(u0, v0), at(u1, v0), at(u0, v1)));
+    }
+    let [left, sill, right, head] = b.front.as_ref()?.window?;
+    let (middle, half) = glass_at(b);
+    let [a, c] = [left, right].map(|u| b.frame.world(Vec2::new(u, middle - half - PAST)));
+    Some(Exit::through([a.x, a.y, sill], [c.x, c.y, sill], [a.x, a.y, head]))
+}
+
 /// The window's frame and glass in its opening.
 fn window(b: &Built, [left, sill, right, head]: [f64; 4]) -> Vec<Mesh> {
     let Some(frame) = solid::Frame::new(b.frame.origin, b.frame.along, 0.0) else { return Vec::new() };
@@ -247,6 +271,7 @@ fn window(b: &Built, [left, sill, right, head]: [f64; 4]) -> Vec<Mesh> {
     let mut bar = |r: [Vec2; 4]| push_profile(&mut bars, &r, inset, inset + depth, &frame);
     bar(rect(left, sill, left + w, head));
     bar(rect(right - w, sill, right, head));
+    let (middle, half) = glass_at(b);
     let lights = ((right - left) / LIGHT).ceil().clamp(1.0, 32.0);
     let step = (right - left - w) / lights;
     for i in 0..lights as usize {
@@ -257,7 +282,7 @@ fn window(b: &Built, [left, sill, right, head]: [f64; 4]) -> Vec<Mesh> {
         if i > 0 {
             bar(rect(l - w, sill, l, head));
         }
-        push_profile(&mut glass, &rect(l, sill + w, r, head - w), inset + depth / 2.0 - 0.01, inset + depth / 2.0 + 0.01, &frame);
+        push_profile(&mut glass, &rect(l, sill + w, r, head - w), middle - half, middle + half, &frame);
     }
     vec![bars, glass]
 }

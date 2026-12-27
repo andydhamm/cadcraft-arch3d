@@ -18,6 +18,7 @@
 // Accumulator layout (n = width * height): accum[i] = (radiance sum rgb, sample count) and
 // accum[n + i] = (luminance-squared sum, hit count, clamp-loss luminance sum, adaptive state: 0
 // active, 1 converged). aov[2i].w = 0 on a miss, 1 + the first hit's roughness on a hit.
+// PHOTO_PICTURE and PHOTO_WINDOWS add a part each after these (common.wgsl).
 // Under PHOTO_ADAPTIVE a converged pixel returns at once and a pixel's sample index is its own
 // count u32(accum[i].w) + k; otherwise frame.sample_base + k.
 //
@@ -26,6 +27,9 @@
 //
 // traverse_test_main: for the traversal test, probes[i] is a ray (point = origin, normal =
 // direction) and accum[i] = (t, bitcast tri, u, v) of trace(origin, dir, PT_INF).
+
+// Set for a still with PHOTO_PICTURE or PHOTO_WINDOWS (shaders.rs `Extras`): any other does without the steps.
+override LOOKS_OUT: bool = false;
 
 // Up to this many lights are all sampled at every vertex; more, and one chosen uniformly is.
 const ALL_LIGHTS_MAX: u32 = 16u;
@@ -268,6 +272,30 @@ fn clear_glass(m: Material) -> bool {
     return glass;
 }
 
+// How far from `o` the way along `d` leaves the building for the open air: past the nearest of the exits
+// (scene_gpu.rs `push_exits`) that it crosses outwards, PT_INF where it crosses none.
+fn leaves_at(o: vec3<f32>, d: vec3<f32>) -> f32 {
+    var nearest = PT_INF;
+    let count = u32(ies[frame.photo.w]);
+    for (var i = 0u; i < count; i = i + 1u) {
+        let e = frame.photo.w + 1u + 12u * i;
+        let q = o - vec3<f32>(ies[e], ies[e + 1u], ies[e + 2u]);
+        let out = vec3<f32>(ies[e + 3u], ies[e + 4u], ies[e + 5u]);
+        let speed = dot(d, out);
+        if (!(speed > 0.0)) {
+            continue;
+        }
+        let t = -dot(q, out) / speed;
+        let at = q + d * t;
+        let along = dot(at, vec3<f32>(ies[e + 6u], ies[e + 7u], ies[e + 8u]));
+        let up = dot(at, vec3<f32>(ies[e + 9u], ies[e + 10u], ies[e + 11u]));
+        if (t > 0.0 && min(along, up) >= 0.0 && max(along, up) <= 1.0) {
+            nearest = min(nearest, t);
+        }
+    }
+    return nearest;
+}
+
 // Whether a path looks through the glass it starts at: not yet, it does, or it has or need not.
 const LOOK_NOT: u32 = 0u;
 const LOOK_ON: u32 = 1u;
@@ -275,7 +303,8 @@ const LOOK_DONE: u32 = 2u;
 
 // What a path adds up to and what its first hit looked like, seen through clear glass.
 // `loss` is the luminance the firefly clamp removed (clamp.wgsl); `roughness` the first hit's.
-struct PathResult { radiance: vec3<f32>, albedo: vec3<f32>, normal: vec3<f32>, t: f32, hit: u32, loss: f32, roughness: f32 };
+// `picture` and `taken` are what the parts of PHOTO_PICTURE and PHOTO_WINDOWS sum.
+struct PathResult { radiance: vec3<f32>, albedo: vec3<f32>, normal: vec3<f32>, t: f32, hit: u32, loss: f32, roughness: f32, picture: vec4<f32>, taken: vec3<f32> };
 
 // The radiance arriving along the ray (o, d) (unit d) of a path that has made start_depth
 // vertices; `mode` and `prev_pdf` say how its first segment treats area lights, and `look` LOOK_NOT that
@@ -289,6 +318,24 @@ fn path_radiance(o_in: vec3<f32>, d_in: vec3<f32>, start_depth: u32, mode_in: u3
     res.hit = 0u;
     res.loss = 0.0;
     res.roughness = 0.0;
+    res.picture = vec4<f32>(0.0);
+    res.taken = vec3<f32>(0.0);
+    let picture = LOOKS_OUT && (frame.photo.x & PHOTO_PICTURE) != 0u;
+    // Whether the camera sees along the path: it has only gone on through glass and been mirrored so far. How far
+    // off it leaves the building on its way, whether it is within a pane, whether it has left, and what it had
+    // added up to by then.
+    var sees = LOOKS_OUT && (frame.photo.x & PHOTO_WINDOWS) != 0u;
+    var exit = PT_INF;
+    if (LOOKS_OUT && sees) {
+        exit = leaves_at(o_in, d_in);
+    }
+    var within = false;
+    var outdoors = false;
+    var indoor_light = vec3<f32>(0.0);
+    // Whether glass has mirrored the path, and what the panes before here let through straight on: a
+    // path that glass mirrors says nothing about what is behind it, so a picture there has no noise.
+    var turned = false;
+    var clear = vec3<f32>(1.0);
     // The clamp's running loss, a plain local: a pointer to a member of `res` does not translate.
     var clamp_loss = 0.0;
     var o = o_in;
@@ -334,8 +381,18 @@ fn path_radiance(o_in: vec3<f32>, d_in: vec3<f32>, start_depth: u32, mode_in: u3
         if (h.t >= 0.0) {
             throughput = throughput * exp(-inside_sigma * h.t);
         }
+        let straight = bounce == 0u && !mirrored;
+        if (LOOKS_OUT && sees && !within && !outdoors && exit < PT_INF && look != LOOK_ON && (h.t < 0.0 || h.t > exit)) {
+            outdoors = true;
+            indoor_light = res.radiance;
+        }
         res.radiance = res.radiance + pt_clamp(throughput * area_lights_seen(o, d, h.t, behind, mode, prev_pdf, sel), seen_as, &clamp_loss);
         if (h.t < 0.0) {
+            if (straight && picture) {
+                // The picture, beside the scene or behind glass, in place of the sky.
+                res.picture = select(vec4<f32>(clear, 1.0), vec4<f32>(0.0), turned);
+                break;
+            }
             // The sky has no light sample, so every ray that escapes counts it.
             res.radiance = res.radiance + pt_clamp(throughput * env_escape(d, select(bounce, max(bounce, 1u), passed > 0u), mode, prev_pdf), seen_as, &clamp_loss);
             res.radiance = res.radiance + pt_clamp(throughput * sun_disc_seen(d, seen_as, mode, prev_pdf), seen_as, &clamp_loss);
@@ -373,10 +430,14 @@ fn path_radiance(o_in: vec3<f32>, d_in: vec3<f32>, start_depth: u32, mode_in: u3
                 width = select(0.0, width, look == LOOK_ON);
                 // What the look met is no light of the path.
                 res.radiance = vec3<f32>(0.0);
+                outdoors = false;
                 clamp_loss = 0.0;
                 depth = start_depth - 1u;
                 continue;
             }
+        }
+        if (picture && !glass && bounce == 0u && !turned) {
+            res.picture.w = 1.0;
         }
         if (bounce == 0u || (m.flags & MAT_EMIT_CAMERA_ONLY) == 0u) {
             res.radiance = res.radiance + pt_clamp(throughput * m.emission, seen_as, &clamp_loss);
@@ -397,6 +458,10 @@ fn path_radiance(o_in: vec3<f32>, d_in: vec3<f32>, start_depth: u32, mode_in: u3
         spread = bounce_spread(spread, s);
         inside_sigma = trans_inside_next(m, tri.n, -d, s.dir, inside_sigma);
         if (glass) {
+            if (picture) {
+                turned = turned || dot(s.dir, ns) * dot(d, ns) < 0.0;
+                clear = clear * glass_face(m, abs(dot(aim, tri.n)));
+            }
             passed = passed + 1u;
             behind = behind + h.t;
             // Inside the pane the way is bent; beyond it, it is the old one again or a mirrored one.
@@ -419,6 +484,15 @@ fn path_radiance(o_in: vec3<f32>, d_in: vec3<f32>, start_depth: u32, mode_in: u3
         let off = select(tri.n, -tri.n, dot(s.dir, tri.n) < 0.0);
         o = pt_offset(p, off);
         d = s.dir;
+        if (LOOKS_OUT && sees) {
+            sees = s.specular != 0u;
+            within = (glass || trans_active(m)) && dot(d, tri.n) < 0.0;
+            exit = exit - h.t;
+            // On its old way again beyond a pane, or on a new one.
+            if (sees && !within && !outdoors && (mirrored || !glass)) {
+                exit = leaves_at(o, d);
+            }
+        }
         if (!glass && bounce >= frame.bounces) {
             let q = min(max(throughput.x, max(throughput.y, throughput.z)), 0.95);
             if (!(rand(r) < q)) {
@@ -426,6 +500,10 @@ fn path_radiance(o_in: vec3<f32>, d_in: vec3<f32>, start_depth: u32, mode_in: u3
             }
             throughput = throughput / q;
         }
+    }
+    if (LOOKS_OUT && outdoors) {
+        res.taken = (res.radiance - indoor_light) * frame.photo_f.w;
+        res.radiance = res.radiance - res.taken;
     }
     res.loss = clamp_loss;
     return res;
@@ -451,6 +529,8 @@ fn trace_main(@builtin(global_invocation_id) at: vec3<u32>) {
     var sq = 0.0;
     var hits = 0u;
     var loss = 0.0;
+    var picture = vec4<f32>(0.0);
+    var taken = vec3<f32>(0.0);
     // [p22g] Averaged guides (learned denoiser only): sums of albedo and normal over every sample; the
     // hit flag + roughness and the distance stay sample 0's. post.rs divides by the pixel's count.
     let aov_mean = (frame.photo.x & PHOTO_AOV_MEAN) != 0u;
@@ -466,7 +546,13 @@ fn trace_main(@builtin(global_invocation_id) at: vec3<u32>) {
         let cam = camera_ray(px, py, &r);
         let res = path_radiance(cam.o, cam.d, 0u, AREA_SEEN, 0.0, select(LOOK_DONE, LOOK_NOT, aov_mean || s == 0u), &r);
         hits = hits + res.hit;
+        if (LOOKS_OUT) {
+            picture = picture + res.picture;
+        }
         if (finite_rgb(res.radiance)) {
+            if (LOOKS_OUT) {
+                taken = taken + res.taken;
+            }
             let l = dot(res.radiance, vec3<f32>(0.2126, 0.7152, 0.0722));
             sum = sum + res.radiance;
             sq = sq + l * l;
@@ -501,11 +587,21 @@ fn trace_main(@builtin(global_invocation_id) at: vec3<u32>) {
     }
     accum[i] = accum[i] + vec4<f32>(sum, f32(frame.spp_this_pass));
     accum[n_pixels + i].x = accum[n_pixels + i].x + sq;
-    // The samples whose camera ray hit a surface: a pixel still at 0 missed on every sample, and only such a pixel
-    // shows the backdrop (tracer.rs `backdrop_composite`), so an edge pixel some samples hit keeps its shading.
+    // The samples whose camera ray hit a surface, glass too.
     accum[n_pixels + i].y = accum[n_pixels + i].y + f32(hits);
     // The luminance the firefly clamp removed (clamp.wgsl).
     accum[n_pixels + i].z = accum[n_pixels + i].z + loss;
+    if (!LOOKS_OUT) {
+        return;
+    }
+    var part = 2u * n_pixels + i;
+    if ((frame.photo.x & PHOTO_PICTURE) != 0u) {
+        accum[part] = accum[part] + picture;
+        part = part + n_pixels;
+    }
+    if ((frame.photo.x & PHOTO_WINDOWS) != 0u) {
+        accum[part] = accum[part] + vec4<f32>(taken, 0.0);
+    }
 }
 
 @compute @workgroup_size(64)
