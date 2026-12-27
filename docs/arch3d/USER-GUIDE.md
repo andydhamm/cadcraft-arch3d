@@ -643,6 +643,16 @@ takes no style, these no more than the others. A `render` that names one of the 
 camera was saved for path-traced pictures. Ask for the path tracer in the same render (`final`, `technique` or `rung`)
 and you get its picture, with a warning that the style is not used.
 
+Plants are drawn as an illustrator draws them: a tree or a shrub as a crown with a scalloped outline, a lawn as one
+calm area. In watercolor a lawn is a wash with a soft change of tone, in a line drawing white paper with a few short
+strokes in the foreground and along its rim, in the vector style one flat green and a darker one in the shadow, in
+duotone an even tone. Paths and beds get one clean line where the grass ends. Paint the ground under and around the
+grass models as grass too: seen from above the lawn then goes on in the painted ground without a step. You do not mark
+a lawn: grass models of the category Plants that are at most 10 cm high, stand close and together cover at least 4 m²
+are one, however many tiles they come in, outside or in a room; a few tiles among them may be up to 12.5 cm high. Each
+lawn keeps its own colour, so a carpet of thyme beside the grass stays purple. A single tuft, taller grass and a
+meadow are drawn as plants.
+
 `duotone` prints in deep blue on warm paper unless you name the dark ink and the paper yourself:
 
 ```text
