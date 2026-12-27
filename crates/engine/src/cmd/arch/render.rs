@@ -484,7 +484,7 @@ fn parse_path_params(v: &Value) -> Result<PathParams, EngineError> {
             // "auto" and {ev100} belong to the look (apply_look_params checks them).
             Value::String(s) if s == "auto" => None,
             Value::Object(_) => None,
-            Value::Number(n) if n.is_f64() => {
+            Value::Number(n) => {
                 let x = n
                     .as_f64()
                     .filter(|v| v.is_finite() && *v > 0.0 && *v <= 1000.0)
@@ -604,7 +604,7 @@ pub(crate) fn camera_from_saved(c: &Camera3d, arch: &cadcraft_doc::ArchModel) ->
 
 /// The camera to render from and the saved camera whose look applies (the named or active one;
 /// an inline camera object follows the global look).
-fn camera_from_params<'a>(v: Option<&Value>, doc: &'a Drawing) -> Result<(Option<Camera>, Option<&'a Camera3d>), EngineError> {
+pub(super) fn camera_from_params<'a>(v: Option<&Value>, doc: &'a Drawing) -> Result<(Option<Camera>, Option<&'a Camera3d>), EngineError> {
     match v {
         None | Some(Value::Null) => match &doc.arch.active_camera {
             Some(name) => match doc.arch.camera_by_name(name) {
@@ -809,6 +809,8 @@ mod tests {
         assert_eq!(auto.exposure, None);
         let fixed = parse_path_params(&json!({"exposure": 0.5})).unwrap();
         assert_eq!(fixed.exposure, Some(0.5));
+        // 2 is 2.0: most callers write it without the point.
+        assert_eq!(parse_path_params(&json!({"exposure": 2})).unwrap().exposure, Some(2.0));
         let err = parse_path_params(&json!({"exposure": 0.0})).unwrap_err().to_string();
         assert!(err.contains("`exposure` must be \"auto\" or a positive number"), "{err}");
     }

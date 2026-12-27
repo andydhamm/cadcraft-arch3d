@@ -205,19 +205,32 @@ fn apply_title_values(s: &mut Session, sheet: &cadcraft_doc::arch::sheet::Sheet)
 
 /// Set the project information (name, number, client, date) shown in title blocks.
 fn run_project_info(s: &mut Session, p: &Value) -> Result<Value> {
-    let name = p.get("name").and_then(|v| v.as_str());
-    let date = p.get("date").and_then(|v| v.as_str());
-
-    let doc = s.doc_mut()?;
-    if let Some(n) = name {
-        doc.arch.sheet_set.project = n.to_string();
+    const CMD: &str = "project.info";
+    let mut set = s.doc()?.arch.sheet_set.clone();
+    let mut given = false;
+    for (key, max, slot) in
+        [("name", 128, &mut set.project), ("number", 32, &mut set.number), ("client", 128, &mut set.client), ("date", 32, &mut set.date)]
+    {
+        let Some(v) = p.get(key).filter(|v| !v.is_null()) else { continue };
+        let text = v.as_str().ok_or_else(|| bad(CMD, format!("`{key}` must be text, not {v}")))?;
+        if text.chars().count() > max || text.chars().any(char::is_control) {
+            return Err(bad(CMD, format!("`{key}` must be at most {max} characters without control characters")));
+        }
+        *slot = text.to_string();
+        given = true;
     }
-    if let Some(dt) = date {
-        doc.arch.sheet_set.date = dt.to_string();
+    if !given {
+        return Err(bad(CMD, "give `name`, `number`, `client` or `date`"));
     }
-
+    let reply = project_json(&set);
+    s.doc_mut()?.arch.sheet_set = set;
     refresh_title_blocks(s)?;
-    Ok(json!({}))
+    Ok(reply)
+}
+
+/// What is known of the project, as replies give it.
+pub(super) fn project_json(set: &cadcraft_doc::arch::sheet::SheetSet) -> Value {
+    json!({"project": set.project, "number": set.number, "client": set.client, "date": set.date})
 }
 
 /// Interactive state machine for the `project.info` command.
@@ -231,14 +244,8 @@ struct ProjectInfoM {
 
 impl ProjectInfoM {
     fn new(s: &Session) -> Self {
-        let (name, date) = s
-            .doc()
-            .map(|d| {
-                let ss = &d.arch.sheet_set;
-                (ss.project.clone(), ss.date.clone())
-            })
-            .unwrap_or((String::new(), String::new()));
-        Self { step: 0, name, number: String::new(), client: String::new(), date }
+        let set = s.doc().map(|d| d.arch.sheet_set.clone()).unwrap_or_default();
+        Self { step: 0, name: set.project, number: set.number, client: set.client, date: set.date }
     }
 }
 
@@ -683,6 +690,22 @@ mod tests {
         let d = s.doc().unwrap();
         assert_eq!(d.arch.sheet_set.project, "Test Project");
         assert_eq!(d.arch.sheet_set.date, "2026-12-09");
+    }
+
+    /// The number and the client were dropped without a word, and a number was taken as a name.
+    #[test]
+    fn project_information_keeps_the_number_and_the_client() {
+        let mut s = Session::new();
+        let r = s.execute("project.info", &json!({"number": "2026-14", "client": "A. Client"})).unwrap();
+        assert_eq!((&r["number"], &r["client"]), (&json!("2026-14"), &json!("A. Client")));
+        s.execute("project.info", &json!({"name": "House"})).unwrap();
+        let read = s.execute("arch.inspect", &json!({"sheets": true})).unwrap();
+        assert_eq!(read["sheetSet"]["number"], "2026-14", "a second call keeps what it does not name");
+        let before = s.doc().unwrap().arch.sheet_set.clone();
+        for p in [json!({"name": 7}), json!({"number": "9".repeat(33)}), json!({"client": "a\nb"}), json!({})] {
+            assert!(s.execute("project.info", &p).is_err(), "{p}");
+            assert_eq!(s.doc().unwrap().arch.sheet_set, before, "{p}");
+        }
     }
 
     #[test]

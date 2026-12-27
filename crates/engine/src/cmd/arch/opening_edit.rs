@@ -220,6 +220,35 @@ fn apply_type_params(edited: &mut Opening, p: &Value, style_given: bool) -> Resu
     Ok(())
 }
 
+/// Apply the hinge, the shape of the head and the trim, read as the commands that make an opening read them.
+fn apply_shape_and_trim(edited: &mut Opening, p: &Value) -> Result<(), EngineError> {
+    const CMD: &str = "opening.edit";
+    let given = |k: &str| p.get(k).is_some_and(|v| !v.is_null());
+    if given("hinge") {
+        if edited.kind != OpeningKind::Door {
+            return Err(bad(CMD, "`hinge` belongs to a door"));
+        }
+        edited.hinge = super::opening::hinge_and_swing(CMD, p)?.0;
+    }
+    if given("sillSides") && edited.kind == OpeningKind::CasedOpening {
+        return Err(bad(CMD, "a cased opening has no sill"));
+    }
+    if edited.kind == OpeningKind::Niche && ["top", "recess", "casing", "sillSides", "casingSides"].iter().any(|k| given(k)) {
+        return Err(bad(CMD, "a niche has no head, frame or casing to edit"));
+    }
+    // The grille has forms of its own here.
+    let mut own = p.clone();
+    own.as_object_mut().map(|o| o.remove("grille"));
+    super::opening::Trim::parse(CMD, edited.kind, &own)?.apply(edited);
+    if given("recess") {
+        edited.recess = size_param(CMD, p, "recess", true)?.unwrap_or(edited.recess);
+    }
+    if given("casing") {
+        edited.casing_width = size_param(CMD, p, "casing", true)?.unwrap_or(edited.casing_width);
+    }
+    Ok(())
+}
+
 fn run_opening_edit(s: &mut Session, p: &Value) -> Result<Value, crate::EngineError> {
     const CMD: &str = "opening.edit";
 
@@ -244,13 +273,24 @@ fn run_opening_edit(s: &mut Session, p: &Value) -> Result<Value, crate::EngineEr
         "sashes",
         "projectionDepth",
         "sideAngle",
+        "hinge",
+        "top",
+        "topRise",
+        "roofOffset",
+        "recess",
+        "casing",
+        "sillSides",
+        "casingSides",
     ]
     .iter()
     .any(|k| p.get(k).is_some_and(|v| !v.is_null()));
     // `hardware: null` clears the hardware, so its mere presence is a change.
     let hardware = p.get("hardware").map(|v| super::hardware_param::parse_hardware(s, CMD, v)).transpose()?;
     if !any_change && hardware.is_none() {
-        return Err(bad(CMD, "`width`, `height`, `sill`, `swing`, `style`, `grille`, `hardware` or a type param is required"));
+        return Err(bad(
+            CMD,
+            "`width`, `height`, `sill`, `swing`, `style`, `hinge`, `top`, `recess`, `casing`, `grille`, `hardware`, a side or a type param is required",
+        ));
     }
 
     let mut edited = {
@@ -298,6 +338,8 @@ fn run_opening_edit(s: &mut Session, p: &Value) -> Result<Value, crate::EngineEr
             };
         }
 
+        apply_shape_and_trim(&mut edited, p)?;
+
         if let Some(v) = p.get("grille").filter(|v| !v.is_null()) {
             let grille = match v {
                 Value::Object(obj) => {
@@ -343,6 +385,10 @@ fn run_opening_edit(s: &mut Session, p: &Value) -> Result<Value, crate::EngineEr
             cadcraft_arch::door_hardware::fits(&edited).map_err(|e| bad(CMD, format!("`hardware`: {e}")))?;
         }
 
+        if edited.top != OpeningTop::Square {
+            super::opening::validate_top(&d.arch, &mut edited).map_err(|e| bad(CMD, e))?;
+        }
+
         let width_changed = (edited.width - width_before).abs() > 1e-9;
         let height_changed = (edited.height - height_before).abs() > 1e-9;
         if width_changed || height_changed {
@@ -370,6 +416,14 @@ fn run_opening_edit(s: &mut Session, p: &Value) -> Result<Value, crate::EngineEr
             Swing::In => "in",
             Swing::Out => "out",
         },
+        "hinge": edited.hinge,
+        "top": edited.top.name(),
+        "topRise": edited.top_rise,
+        "roofOffset": edited.roof_offset,
+        "recess": edited.recess,
+        "casing": edited.casing_width,
+        "sillSides": edited.sill_sides.name(),
+        "casingSides": edited.casing_sides.name(),
         "hardware": edited.hardware.as_ref().map_or(Value::Null, super::hardware_param::hardware_json),
         "label": edited.label.clone().unwrap_or_default(),
         "mark": opening_mark(&ty).map_or(Value::Null, Value::String),
@@ -946,6 +1000,29 @@ mod tests {
         let mut s = with_window();
         let err = s.execute("opening.edit", &json!({"width": 1.5})).unwrap_err();
         assert!(matches!(err, EngineError::BadParams { .. }));
+    }
+
+    /// What `door` and `window` set and an edit could not: the hinge, the head, the recess, the casing and the sides.
+    #[test]
+    fn edit_changes_all_that_a_new_opening_is_given() {
+        let read = |s: &mut Session| s.execute("arch.inspect", &json!({"openings": true})).unwrap()["openings"][0].clone();
+        let mut s = with_door();
+        s.execute("opening.edit", &json!({"id": "o0", "hinge": "right", "recess": 0.05, "casing": 0.12, "casingSides": "both"})).unwrap();
+        let o = read(&mut s);
+        assert_eq!((&o["hinge"], &o["recess"], &o["casingSides"]), (&json!("right"), &json!(0.05), &json!("both")), "{o}");
+        assert_eq!(s.doc().unwrap().arch.openings[0].casing_width, 0.12);
+        assert!(s.execute("opening.edit", &json!({"id": "o0", "top": "round"})).is_err(), "a door has no head to shape");
+
+        let mut s = with_window();
+        s.execute("opening.edit", &json!({"id": "o0", "top": "segment", "topRise": 0.2, "sillSides": "none"})).unwrap();
+        let o = read(&mut s);
+        assert_eq!((&o["top"], &o["topRise"], &o["sillSides"]), (&json!("segment"), &json!(0.2), &json!("none")), "{o}");
+        for p in [json!({"topRise": 5}), json!({"hinge": "left"}), json!({"top": "roof"}), json!({"recess": -1}), json!({"casingSides": "up"})] {
+            let mut call = json!({"id": "o0"});
+            call.as_object_mut().unwrap().extend(p.as_object().unwrap().clone());
+            assert!(s.execute("opening.edit", &call).is_err(), "{p}");
+            assert_eq!(read(&mut s), o, "{p}");
+        }
     }
 
     #[test]

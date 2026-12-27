@@ -58,7 +58,7 @@ fn run_view3d(s: &mut Session, _params: &Value) -> Result<Value, EngineError> {
 /// a finite number (`distance` in addition `> 0`), and `target` must be an
 /// array of exactly three finite numbers; otherwise a `BadParams` error is
 /// returned. Omitted or null fields take defaults (azimuth `0.0`, elevation
-/// `0.35`, distance `10.0`, target the origin). Returns
+/// `30`, distance `10.0`, target the origin). Returns
 /// `{"ok":true,"azimuth":..,"elevation":..,"distance":..,"target":[x,y,z]}`.
 fn run_camera(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
     let present = |k: &str| params.get(k).is_some();
@@ -93,7 +93,7 @@ fn run_camera(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
         Some(v) => v.as_f64().filter(|n| n.is_finite()).ok_or_else(|| bad("camera", "`azimuth` must be a finite number"))?,
     };
     let elevation = match params.get("elevation") {
-        None | Some(Value::Null) => 0.35,
+        None | Some(Value::Null) => 30.0,
         Some(v) => v.as_f64().filter(|n| n.is_finite()).ok_or_else(|| bad("camera", "`elevation` must be a finite number"))?,
     };
     let distance = match params.get("distance") {
@@ -292,7 +292,7 @@ fn camera_save(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
             return Err(bad("camera", "an `orbit` camera needs `azimuth`"));
         }
         if cam.elevation_deg.is_none() {
-            cam.elevation_deg = Some(0.35);
+            cam.elevation_deg = Some(30.0);
         }
         if cam.distance.is_none() {
             cam.distance = Some(10.0);
@@ -1019,14 +1019,14 @@ mod tests {
         // Defaults when no parameters are given.
         let r2 = s.execute("camera", &json!({})).unwrap();
         assert_eq!(r2["azimuth"].as_f64().unwrap(), 0.0);
-        assert_eq!(r2["elevation"].as_f64().unwrap(), 0.35);
+        assert_eq!(r2["elevation"].as_f64().unwrap(), 30.0);
         assert_eq!(r2["distance"].as_f64().unwrap(), 10.0);
     }
 
     /// The command does not mutate any stored camera state (the 3D pane owns
     /// the orbit); it validates the request and echoes the effective orbit
     /// back to the caller. Supplied fields are returned verbatim; omitted or
-    /// null fields fall back to the defaults (azimuth `0.0`, elevation `0.35`,
+    /// null fields fall back to the defaults (azimuth `0.0`, elevation `30`,
     /// distance `10.0`, target the origin).
     #[test]
     fn camera_command_updates_the_orbit() {
@@ -1043,7 +1043,7 @@ mod tests {
         // Null fields fall back to the defaults too.
         let r2 = s.execute("camera", &json!({ "distance": null })).unwrap();
         assert_eq!(r2["azimuth"].as_f64().unwrap(), 0.0);
-        assert_eq!(r2["elevation"].as_f64().unwrap(), 0.35);
+        assert_eq!(r2["elevation"].as_f64().unwrap(), 30.0);
         assert_eq!(r2["distance"].as_f64().unwrap(), 10.0);
         assert_eq!(r2["target"], json!([0.0, 0.0, 0.0]));
     }
@@ -1737,7 +1737,7 @@ mod tests {
 
         let d = s.execute("camera", &json!({ "azimuth": null, "elevation": null, "distance": null, "target": null })).unwrap();
         assert_eq!(d["azimuth"], json!(0.0));
-        assert_eq!(d["elevation"], json!(0.35));
+        assert_eq!(d["elevation"], json!(30.0));
         assert_eq!(d["distance"], json!(10.0));
         assert_eq!(d["target"], json!([0.0, 0.0, 0.0]));
         assert_eq!(cam_count(&s), 0, "the echo stores nothing");

@@ -117,7 +117,7 @@ pub(crate) fn inspect_sheets(d: &Drawing, p: &Value, out: &mut JsonMap<String, V
         })
         .collect();
     out.insert("sheets".to_string(), Value::Array(list));
-    out.insert("sheetSet".to_string(), json!({"project": d.arch.sheet_set.project, "date": d.arch.sheet_set.date}));
+    out.insert("sheetSet".to_string(), super::title_block::project_json(&d.arch.sheet_set));
 }
 
 #[cfg(test)]
@@ -137,7 +137,7 @@ mod tests {
         let v = inspect(&mut s, json!({"schedules": true, "sheets": true}));
         assert_eq!(v["schedules"], json!([]), "{v}");
         assert_eq!(v["sheets"], json!([]), "{v}");
-        assert_eq!(v["sheetSet"], json!({"project": "", "date": ""}), "{v}");
+        assert_eq!(v["sheetSet"], json!({"project": "", "date": "", "number": "", "client": ""}), "{v}");
         {
             if let Ok(d) = s.doc_mut() {
                 d.arch.schedules.push(Schedule { name: "Doors".into(), columns: vec!["number".into()], ..Schedule::default() });

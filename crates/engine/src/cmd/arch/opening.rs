@@ -541,7 +541,7 @@ fn door_operation_for_command(cmd: &'static str, kind: OpeningKind, ty: &Opening
 
 /// The phase-17 shape and trim values of an opening call; `None` leaves the opening's default.
 #[derive(Default)]
-struct Trim {
+pub(super) struct Trim {
     grille: Option<Grille>,
     top: Option<OpeningTop>,
     top_rise: Option<f64>,
@@ -553,7 +553,7 @@ struct Trim {
 impl Trim {
     /// Parse and validate `grille`, `top`, `topRise`, `roofOffset`, `sillSides` and `casingSides`;
     /// wrong types and out-of-range values are refused, never clamped.
-    fn parse(cmd: &str, kind: OpeningKind, p: &Value) -> Result<Trim, EngineError> {
+    pub(super) fn parse(cmd: &str, kind: OpeningKind, p: &Value) -> Result<Trim, EngineError> {
         use crate::cmd::bad;
         let mut t = Trim::default();
         match p.get("grille") {
@@ -605,7 +605,7 @@ impl Trim {
         Ok(t)
     }
 
-    fn apply(&self, o: &mut Opening) {
+    pub(super) fn apply(&self, o: &mut Opening) {
         if let Some(g) = self.grille {
             o.grille = Some(g);
         }
@@ -840,7 +840,7 @@ fn is_door_like(kind: OpeningKind) -> bool {
 }
 
 /// Hinge and swing (case-insensitive; unknown is a bad-params error).
-fn hinge_and_swing(cmd: &'static str, p: &Value) -> Result<(Hinge, Swing), EngineError> {
+pub(super) fn hinge_and_swing(cmd: &'static str, p: &Value) -> Result<(Hinge, Swing), EngineError> {
     let mut hinge = Hinge::Left;
     if let Some(h) = crate::cmd::str_param(p, "hinge") {
         hinge = match h.to_ascii_lowercase().as_str() {
