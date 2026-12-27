@@ -20,9 +20,11 @@ struct Drawing {
     // horizon, its rise over its way ahead; ground.w: how much the view rises (the sine).
     sky: vec4<f32>,
     ground: vec4<f32>,
-    // The two inks (sRGB).
+    // The two inks (sRGB). dark.w: 1 when nothing but lines is drawn.
     dark: vec4<f32>,
     paper: vec4<f32>,
+    // The colours of the lawns.
+    lawns: array<vec4<f32>, 16>,
 };
 @group(0) @binding(0) var<uniform> u: Drawing;
 @group(0) @binding(1) var shaded: texture_2d_array<f32>;
@@ -35,7 +37,10 @@ struct Drawing {
 @group(0) @binding(8) var soft: sampler;
 @group(0) @binding(9) var meter: texture_2d<f32>;
 @group(0) @binding(10) var mown: texture_2d<f32>;
-@group(0) @binding(11) var turf: texture_2d<f32>;
+@group(0) @binding(11) var which: texture_2d<f32>;
+@group(0) @binding(12) var turf: texture_2d<f32>;
+// How many colours of lawns there are at most (lawn.rs).
+const GROUPS: i32 = 16;
 
 @vertex
 fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
@@ -89,8 +94,12 @@ struct Spot {
     iz: f32,
     n: vec3<f32>,
     look: u32,
-    // The grass of a lawn.
+    // A lawn, its grass or its sod.
     lawn: bool,
+    sod: bool,
+    // The number of its colour, and how much of the sun is kept from it.
+    group: i32,
+    dark: f32,
     leaf: bool,
     shadow: bool,
     inside: bool,
@@ -102,6 +111,11 @@ fn unpack_normal(q: u32) -> vec3<f32> {
     let z = 1.0 - abs(o.x) - abs(o.y);
     let folded = (vec2<f32>(1.0) - abs(o.yx)) * select(vec2<f32>(-1.0), vec2<f32>(1.0), o >= vec2<f32>(0.0));
     return normalize(vec3<f32>(select(o, folded, z < 0.0), z));
+}
+
+// Which way the surface of a place faces, from the second number of the place.
+fn faces(q: u32) -> vec3<f32> {
+    return select(unpack_normal(q), vec3<f32>(0.0, 0.0, 1.0), (q & 0x0ff00000u) == 0u);
 }
 
 // The layer and the pixel in it of fine pixel `f`.
@@ -122,9 +136,12 @@ fn spot(f: vec2<i32>) -> Spot {
     let q = place(f);
     var s: Spot;
     s.iz = bitcast<f32>(q.x);
-    s.n = unpack_normal(q.y);
+    s.n = faces(q.y);
     s.look = (q.y >> 20u) & 255u;
     s.lawn = s.look == 0u && s.iz > 0.0;
+    s.sod = s.lawn && (q.y & 256u) != 0u;
+    s.group = select(0, i32((q.y >> 9u) & 15u), s.lawn);
+    s.dark = select(0.0, 1.0 - f32(q.y & 255u) / 255.0, s.lawn);
     s.leaf = (q.y & (1u << 28u)) != 0u;
     s.shadow = (q.y & (1u << 29u)) != 0u;
     s.inside = (q.y & (1u << 30u)) != 0u;
@@ -187,7 +204,7 @@ fn fs_gather(@builtin(position) pos: vec4<f32>) -> Gathered {
 // Whether two places are on faces that look alike and face one way, but for the last digits of their
 // normals. A shadow that falls on a face does not divide it, and neither does the end of a room.
 fn one_face(a: vec2<u32>, b: vec2<u32>) -> bool {
-    return a.x != 0u && b.x != 0u && ((a.y ^ b.y) & 0x9ff00000u) == 0u && dot(unpack_normal(a.y), unpack_normal(b.y)) > 0.9999;
+    return a.x != 0u && b.x != 0u && ((a.y ^ b.y) & 0x9ff00000u) == 0u && dot(faces(a.y), faces(b.y)) > 0.9999;
 }
 
 // How much the inverse of the distance grows to the next fine pixel along `way` on the face of fine pixel
@@ -208,13 +225,13 @@ fn face_rise(f: vec2<i32>, way: vec2<i32>, most: vec2<i32>, here: vec2<u32>) -> 
 }
 
 // ---- Lawns ----
-// The blades of a lawn are far too many to draw. `fs_mow` tells for every pixel how much grass there is
-// around it on the ground; where that is half, the lawn ends. Within its rim the earth between the blades is
-// lawn too, beyond it a blade that leans over a path is path.
+// The blades of a lawn are far too many to draw. `fs_mow` tells for every pixel how much of the ground around
+// it is lawn; where that is half, the lawn ends. Its sod says that the earth between the blades is lawn too; a
+// blade that leans over a path is path.
 
-// Level ground outside, with or without grass.
+// Level ground, with or without grass.
 fn is_ground(s: Spot) -> bool {
-    return s.iz > 0.0 && !s.leaf && !s.inside && (s.lawn || s.n.z > 0.95);
+    return s.iz > 0.0 && !s.leaf && (s.lawn || s.n.z > 0.95);
 }
 
 // Whether a place belongs to the ground at the inverse distance `iz`: level ground, and what rises no higher
@@ -229,7 +246,8 @@ fn level_with(a: f32, b: f32) -> bool {
 }
 
 fn one_ground(s: Spot, here: Spot) -> bool {
-    return is_low(s, here.iz) && (abs(s.iz - here.iz) < 0.03 * here.iz || (is_ground(here) && level_with(s.iz, here.iz)));
+    return is_low(s, here.iz) && s.inside == here.inside
+        && (abs(s.iz - here.iz) < 0.03 * here.iz || (is_ground(here) && level_with(s.iz, here.iz)));
 }
 
 // Pixels to the metre at the inverse distance `iz`.
@@ -265,21 +283,32 @@ fn ground_at(p: vec2<i32>) -> Spot {
     return s;
 }
 
-// x: how much of the ground around is lawn, y: how much of that lies in the sun's shadow, w: how light it is
-// in the shaded picture. z: 0 off the ground, else a quarter and as much more as the colour beside the lawn
-// is another.
+struct Mown {
+    // x: how much of the ground around is lawn, y: how much of the sun is kept from that, w: how light it is
+    // in the shaded picture. z: 0 off the ground, else a quarter and as much more as the colour beside the
+    // lawn is another.
+    @location(0) around: vec4<f32>,
+    // x: the number of its colour.
+    @location(1) which: vec4<f32>,
+};
+
 @fragment
-fn fs_mow(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+fn fs_mow(@builtin(position) pos: vec4<f32>) -> Mown {
+    var o: Mown;
+    o.around = vec4<f32>(0.0);
+    o.which = vec4<f32>(0.0);
     let here = ground_at(vec2<i32>(floor(pos.xy)));
     if (here.iz <= 0.0) {
-        return vec4<f32>(0.0);
+        return o;
     }
     // A circle on the ground is seen as flat as the view is.
     let down = downward(pos.xy);
     let r = mow_reach(here.iz) * mix(1.0, 1.5, smoothstep(0.5, 1.0, down)) * vec2<f32>(1.0, clamp(1.6 * down, 0.35, 1.0));
-    var grass = vec4<f32>(0.0);
+    var counts: array<f32, 16>;
+    var lawn = 0.0;
+    var blades = 0.0;
     var other = vec4<f32>(0.0);
-    var shadow = 0.0;
+    var dark = 0.0;
     var tone = 0.0;
     for (var k = 0; k < 24; k = k + 1) {
         let at = pos.xy + r * on_disc(k, 24);
@@ -289,55 +318,84 @@ fn fs_mow(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
         if (!one_ground(s, here)) {
             continue;
         }
-        let c = vec4<f32>(paint_at(f), 1.0);
         if (s.lawn) {
-            grass = grass + c;
-            shadow = shadow + select(0.0, 1.0, s.shadow);
+            lawn = lawn + 1.0;
+            blades = blades + select(1.0, 0.0, s.sod);
+            counts[s.group] = counts[s.group] + 1.0;
+            dark = dark + s.dark;
             tone = tone + tone_at(vec2<i32>(floor(at * u.grid.y)));
         } else {
-            other = other + c;
+            other = other + vec4<f32>(paint_at(f), 1.0);
         }
     }
-    if (grass.a <= 0.0) {
-        return vec4<f32>(0.0, 0.0, select(0.0, 0.25, is_ground(here)), 0.0);
+    if (lawn <= 0.0) {
+        o.around.z = select(0.0, 0.25, is_ground(here));
+        return o;
     }
-    // Seen from above a lawn shows much of the earth it grows on, from the side none of it.
-    let counts = grass.a * mix(1.0, 9.0, smoothstep(0.1, 0.9, down));
-    let share = counts / (counts + other.a);
-    let apart = length(encode(grass.rgb / grass.a) - encode(other.rgb / max(other.a, 1.0)));
-    return vec4<f32>(share, shadow / grass.a, 0.25 + 0.75 * select(0.0, clamp(apart, 0.0, 1.0), other.a > 0.0), tone / grass.a);
+    var most = 0;
+    for (var k = 1; k < GROUPS; k = k + 1) {
+        most = select(most, k, counts[k] > counts[most]);
+    }
+    // On a slope the sod can lie under the earth: seen from above a lawn then shows much of that, from the
+    // side none of it.
+    let grown = lawn - blades + blades * mix(1.0, 9.0, smoothstep(0.1, 0.9, down));
+    let apart = length(encode(lawn_colour(most)) - encode(other.rgb / max(other.a, 1.0)));
+    let rim = select(0.0, clamp(apart, 0.0, 1.0), other.a > 0.0);
+    o.around = vec4<f32>(grown / (grown + other.a), dark / lawn, 0.25 + 0.75 * rim, tone / lawn);
+    o.which.x = (f32(most) + 0.5) / f32(GROUPS);
+    return o;
 }
 
-// The first pixel is the colour of all lawns in the picture, alpha 0 when there is none; the second how light
-// they are in the shaded picture, in the sun and in the shadow, and whether there is any of each.
+// The lawns of one colour in a column. The first row is what they are painted: the colour of the blades, as
+// light as all that is seen there, earth between them included. The second is how light they are in the
+// shaded picture, in the sun and out of it, and whether there is any of each.
 @fragment
 fn fs_turf(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let size = vec2<f32>(textureDimensions(geometry)) * u.grid.x;
-    var sum = vec4<f32>(0.0);
+    let group = i32(floor(pos.x));
+    let own = u.lawns[group];
+    if (own.w < 0.5) {
+        return vec4<f32>(0.0);
+    }
+    var light = 0.0;
+    var count = 0.0;
     var tones = vec4<f32>(0.0);
     for (var y = 0; y < 54; y = y + 1) {
         for (var x = 0; x < 96; x = x + 1) {
             let f = vec2<i32>((vec2<f32>(f32(x), f32(y)) + vec2<f32>(0.5)) / vec2<f32>(96.0, 54.0) * size);
             let s = spot(f);
-            if (s.lawn) {
-                sum = sum + vec4<f32>(paint_at(f), 1.0);
-                tones = tones + by_light(tone_at(f * i32(u.grid.y) / i32(u.grid.x)), s.shadow);
+            if (s.lawn && s.group == group) {
+                light = light + luma(paint_at(f));
+                count = count + 1.0;
+                tones = tones + by_light(tone_at(f * i32(u.grid.y) / i32(u.grid.x)), s.dark);
             }
         }
     }
-    if (pos.x > 1.0) {
+    if (pos.y > 1.0) {
         return vec4<f32>(tones.xy / max(tones.zw, vec2<f32>(1.0)), min(tones.zw, vec2<f32>(1.0)));
     }
-    return vec4<f32>(sum.rgb / max(sum.a, 1.0), min(sum.a, 1.0));
+    let as_seen = clamp(light / max(count, 1.0) / max(luma(own.rgb), 0.001), 0.3, 2.0);
+    return vec4<f32>(own.rgb * select(1.0, as_seen, count > 0.0), 1.0);
 }
 
-// A tone in the sun as x or in the shadow as y; z and w count them.
-fn by_light(tone: f32, shadow: bool) -> vec4<f32> {
-    return select(vec4<f32>(tone, 0.0, 1.0, 0.0), vec4<f32>(0.0, tone, 0.0, 1.0), shadow);
+fn lawn_colour(group: i32) -> vec3<f32> {
+    return textureLoad(turf, vec2<i32>(group, 0), 0).rgb;
+}
+
+// A tone in the sun as x or out of it as y; z and w count them. What is at the border of a shadow is neither.
+fn by_light(tone: f32, dark: f32) -> vec4<f32> {
+    let part = vec2<f32>(select(0.0, 1.0, dark < 0.1), select(0.0, 1.0, dark > 0.8));
+    return vec4<f32>(tone * part, part);
 }
 
 fn mown_at(p: vec2<f32>) -> vec4<f32> {
     return textureLoad(mown, clamp(vec2<i32>(floor(p)), vec2<i32>(0), vec2<i32>(textureDimensions(mown)) - vec2<i32>(1)), 0);
+}
+
+// The number of the colour of the lawn at `p`.
+fn group_at(p: vec2<f32>) -> i32 {
+    let size = vec2<i32>(textureDimensions(which));
+    return i32(floor(textureLoad(which, clamp(vec2<i32>(floor(p)), vec2<i32>(0), size - vec2<i32>(1)), 0).x * f32(GROUPS)));
 }
 
 // How much of the ground around is lawn, without the unevenness of single taps: the rim runs where it is half.
@@ -356,8 +414,9 @@ fn share_at(p: vec2<f32>) -> f32 {
 struct Lawn {
     // How much of the ground in the pixel it covers.
     over: f32,
-    // How much of it is in the sun's shadow, 0 or 1 but at the border of the shadow.
+    // Whether it is in the sun's shadow: 0 or 1 but at the border of the shadow.
     shadow: f32,
+    inside: bool,
     colour: vec3<f32>,
     // How light it is in the shaded picture, evened out over what lies as much in the sun.
     light: f32,
@@ -379,38 +438,41 @@ fn lawn_at(p: vec2<f32>) -> Lawn {
     let here = ground_at(vec2<i32>(floor(p)));
     o.iz = here.iz;
     let r = mow_reach(o.iz);
+    o.inside = here.inside;
     o.over = clamp((share - 0.5) * r + 0.5, 0.0, 1.0);
-    o.shadow = smoothstep(0.35, 0.65, own.y);
-    let all = textureLoad(turf, vec2<i32>(0), 0);
+    // The shadow of a thin thing is never full: it counts from a quarter on.
+    o.shadow = smoothstep(0.18, 0.32, own.y);
     var sum = vec4<f32>(0.0);
-    if (o.over < 1.0 || all.a <= 0.0) {
-        var grass = vec4<f32>(0.0);
+    if (o.over < 1.0) {
         for (var k = 0; k < 20; k = k + 1) {
             let at = p + 1.7 * r * on_disc(k, 20);
             let f = vec2<i32>(floor(at * u.grid.x));
             let s = spot(f);
-            if (one_ground(s, here)) {
-                let c = vec4<f32>(paint_at(f), 1.0);
-                grass = grass + c * select(0.0, 1.0, s.lawn);
-                sum = sum + vec4<f32>(c.rgb, tone_at(vec2<i32>(floor(at * u.grid.y)))) * select(1.0, 0.0, s.lawn);
-                o.beside.a = o.beside.a + select(1.0, 0.0, s.lawn);
+            if (one_ground(s, here) && !s.lawn) {
+                sum = sum + vec4<f32>(paint_at(f), tone_at(vec2<i32>(floor(at * u.grid.y))));
+                o.beside.a = o.beside.a + 1.0;
             }
         }
         let n = o.beside.a + 1.0;
         o.beside = select(vec4<f32>(-1.0), sum / max(n, 1.0), n > 0.0);
-        o.colour = grass.rgb / max(grass.a, 1.0);
     }
-    o.colour = select(o.colour, all.rgb, all.a > 0.0);
+    var colour = vec4<f32>(0.0);
+    for (var k = 0; k < 9; k = k + 1) {
+        let q = p + vec2<f32>(vec2<i32>(k % 3 - 1, k / 3 - 1));
+        colour = colour + select(0.0, 1.0, mown_at(q).x > 0.0) * vec4<f32>(lawn_colour(group_at(q)), 1.0);
+    }
+    o.colour = colour.rgb / max(colour.a, 1.0);
     var tones = vec4<f32>(0.0);
     for (var k = 0; k < 16; k = k + 1) {
-        let m = mown_at(p + 16.0 * u.grid.z * on_disc(k, 16));
-        tones = tones + by_light(m.w, m.y > 0.5) * select(0.0, 1.0, m.x > 0.5);
+        let q = p + 16.0 * u.grid.z * on_disc(k, 16);
+        let m = mown_at(q);
+        tones = tones + by_light(m.w, m.y) * select(0.0, 1.0, m.x > 0.5 && group_at(q) == group_at(p));
     }
     var light = select(vec2<f32>(own.w), tones.xy / max(tones.zw, vec2<f32>(1.0)), tones.zw > vec2<f32>(0.0));
-    // By day the sun is as bright on all of it; by night each lamp has its pool of light.
-    let whole = textureLoad(turf, vec2<i32>(1, 0), 0);
-    light = mix(light, whole.xy, 0.9 * whole.zw * select(0.0, 1.0, u.sun.w > 0.5));
-    o.light = mix(light.x, light.y, o.shadow);
+    // By day the sun is as bright on all of it; by night and in a room each lamp has its pool of light.
+    let whole = textureLoad(turf, vec2<i32>(group_at(p), 1), 0);
+    light = mix(light, whole.xy, 0.9 * whole.zw * select(0.0, 1.0, u.sun.w > 0.5 && !here.inside));
+    o.light = mix(light.x, light.y, smoothstep(0.05, 0.6, own.y));
     return o;
 }
 
@@ -482,7 +544,8 @@ fn in_the_grass(c: Spot, s: Spot, grown: bool) -> bool {
     return blade >= other && (c.leaf || s.leaf || level_with(blade, other));
 }
 
-// The rim of a lawn through a pixel, as strong as the ground beside it is of another colour.
+// The rim of a lawn through a pixel, as strong as the ground beside it is of another colour. Where no colour is
+// drawn the line is all that tells the two apart.
 fn lawn_rim(p: vec2<f32>) -> f32 {
     let own = mown_at(p);
     if (own.x <= 0.0 || own.z < 0.3) {
@@ -499,7 +562,7 @@ fn lawn_rim(p: vec2<f32>) -> f32 {
         slope = slope + way * select(share, share_at(there), mown_at(there).z > 0.0) / 4.0;
     }
     let off = abs(share - 0.5) / max(length(slope), 0.02);
-    return (1.0 - smoothstep(0.4, 1.3, off)) * smoothstep(0.10, 0.26, (own.z - 0.25) / 0.75);
+    return (1.0 - smoothstep(0.4, 1.3, off)) * smoothstep(mix(0.10, 0.03, u.dark.w), mix(0.26, 0.12, u.dark.w), (own.z - 0.25) / 0.75);
 }
 
 // The lines through a fine pixel: outlines, all lines, the lines of leaves, leaves.
@@ -876,6 +939,8 @@ fn vivid(paint: vec3<f32>) -> vec3<f32> {
 
 // The light of the night on what is out of doors.
 const NIGHT: vec3<f32> = vec3<f32>(0.42, 0.46, 0.62);
+// That of the lamps in the rooms.
+const LAMPS: vec3<f32> = vec3<f32>(0.94, 0.91, 0.86);
 
 fn flat_tone(f: vec2<i32>, n: vec3<f32>, behind: vec3<f32>, lawn: Lawn) -> vec3<f32> {
     var s = spot(f);
@@ -893,7 +958,8 @@ fn flat_tone(f: vec2<i32>, n: vec3<f32>, behind: vec3<f32>, lawn: Lawn) -> vec3<
         return tone;
     }
     // Two tones, as leaves have.
-    let grass = vivid(lawn.colour) * mix(vec3<f32>(1.0), vec3<f32>(0.76, 0.82, 0.86), lawn.shadow) * select(NIGHT, vec3<f32>(1.0), u.sun.w > 0.5);
+    let light = mix(vec3<f32>(1.0), vec3<f32>(0.76, 0.82, 0.86), lawn.shadow);
+    let grass = vivid(lawn.colour) * light * select(select(NIGHT, LAMPS, lawn.inside), vec3<f32>(1.0), u.sun.w > 0.5);
     return mix(tone, clamp(grass, vec3<f32>(0.0), vec3<f32>(1.0)), on_lawn);
 }
 
@@ -902,8 +968,7 @@ fn surface_tone(s: Spot, own: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     if (s.shines) {
         return own;
     }
-    // By night the lamps light the rooms.
-    let night = select(select(NIGHT, vec3<f32>(0.94, 0.91, 0.86), s.inside), vec3<f32>(1.0), u.sun.w > 0.5);
+    let night = select(select(NIGHT, LAMPS, s.inside), vec3<f32>(1.0), u.sun.w > 0.5);
     let facing = dot(select(s.n, n, dot(s.n, n) > 0.94), u.sun.xyz);
     let shade = vec3<f32>(0.68, 0.70, 0.78);
     let half_tone = vec3<f32>(0.86, 0.87, 0.90);

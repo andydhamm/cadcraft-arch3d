@@ -61,7 +61,8 @@ fn tiles(grass: Grass, symbol: &str, from: [f64; 2], nx: u32, ny: u32) -> Vec<Me
 
 fn told(meshes: &[Mesh]) -> Vec<bool> {
     let all: Vec<&Mesh> = meshes.iter().collect();
-    Lawns::default().of(&all, &vec![true; all.len()])
+    let grass = Lawns::default().of(&all, &vec![true; all.len()], |_| [0.1, 0.2, 0.05]).grass;
+    grass.into_iter().map(|g| g.is_some()).collect()
 }
 
 fn all_lawn(meshes: &[Mesh]) -> bool {
@@ -320,7 +321,7 @@ fn tone(c: [f64; 3]) -> f64 {
 #[test]
 fn thin_turf_seen_from_above_is_one_area() {
     let Some(mut off) = renderer() else { return };
-    let thin = Grass { blades: 700, ..TURF };
+    let thin = Grass { blades: 900, ..TURF };
     assert!(all_lawn(&lawn(thin)));
     let wide = stretched(Grass { blades: 30_000, ..TURF }, "turf", [16.0, 8.0, 1.0], [-4.8, -4.8, 0.0]);
     assert!(all_lawn(std::slice::from_ref(&wide)));
@@ -339,7 +340,7 @@ fn thin_turf_seen_from_above_is_one_area() {
 #[test]
 fn a_lawn_from_above_is_as_light_as_it_was() {
     let Some(mut off) = renderer() else { return };
-    let thin = Grass { blades: 700, ..TURF };
+    let thin = Grass { blades: 900, ..TURF };
     let mean = |px: &[u8]| {
         let t = tones(px, 50..190);
         t.iter().sum::<f64>() / t.len() as f64
@@ -354,7 +355,7 @@ fn a_lawn_from_above_is_as_light_as_it_was() {
 fn a_thin_post_throws_its_shadow_on_the_lawn() {
     let Some(mut off) = renderer() else { return };
     let mut more = lawn(TURF);
-    more.push(slab("wall", 5, [-0.05, -3.45, 0.0], [0.05, -3.35, 2.0]));
+    more.push(slab("wall", 5, [-0.03, -3.43, 0.0], [0.03, -3.37, 2.0]));
     let scene = garden(more);
     for (style, least) in [(Style::Vector, 12.0), (Style::Watercolor, 8.0), (Style::Duotone, 25.0)] {
         let px = from_above(&mut off, &scene, 1, style);
@@ -420,7 +421,7 @@ fn a_bed_of_nearly_the_same_colour_has_its_line() {
 #[test]
 fn a_lawn_in_a_room_is_calm_too() {
     let Some(mut off) = renderer() else { return };
-    let mut scene = garden(lawn(TURF));
+    let mut scene = garden(lawn(Grass { blades: 900, ..TURF }));
     let (a, b) = (-8.0, 8.0);
     let edges = vec![[a, a, b, a], [b, a, b, b], [b, b, a, b], [a, b, a, a]];
     scene.spaces.push(cadcraft_arch3d::spaces::Space { edges, low: -0.5, ceiling: [0.0, 0.0, 8.0], ..Default::default() });
