@@ -347,6 +347,7 @@ fn fs_mow(@builtin(position) pos: vec4<f32>) -> Mown {
     var sod = 0.0;
     var other = vec4<f32>(0.0);
     var other_up = 0.0;
+    var tilt = 0.0;
     // Where on the disc the one and the other lie.
     var lawn_on = vec2<f32>(0.0);
     var other_on = vec2<f32>(0.0);
@@ -375,6 +376,7 @@ fn fs_mow(@builtin(position) pos: vec4<f32>) -> Mown {
         } else {
             other = other + vec4<f32>(paint_at(f), 1.0);
             other_up = other_up + s.up;
+            tilt = max(tilt, select(0.0, 1.0 - s.n.z, is_ground(s)));
             other_on = other_on + on;
         }
     }
@@ -390,8 +392,8 @@ fn fs_mow(@builtin(position) pos: vec4<f32>) -> Mown {
     // side none of it.
     var weight = select(1.0, mix(1.0, 9.0, smoothstep(0.1, 0.9, down)), sod < 0.5);
     // Where all that is seen of the blades are tips that stick out of other ground, here and there and not on
-    // one side of it, that is a thin path laid over grass. A level face is drawn a little behind its place, so
-    // what lies less than a pixel or two under it shows too.
+    // one side of it, that is a thin path laid over grass, unless it is a slope the grass stands in. A level
+    // face is drawn a little behind its place, so what lies less than a pixel or two under it shows too.
     other_up = other_up / max(other.a, 1.0);
     var out_of = 0.0;
     for (var k = 0; k < 24; k = k + 1) {
@@ -399,7 +401,7 @@ fn fs_mow(@builtin(position) pos: vec4<f32>) -> Mown {
     }
     let apart_on = length(lawn_on / lawn - other_on / max(other.a, 1.0));
     let strewn = smoothstep(0.6, 0.95, out_of / lawn) * (1.0 - smoothstep(0.45, 0.75, apart_on));
-    weight = mix(weight, 0.12, select(0.0, strewn, other.a > 0.0));
+    weight = mix(weight, 0.12, select(0.0, strewn * (1.0 - smoothstep(0.002, 0.006, tilt)), other.a > 0.0));
     let grown = sod + (lawn - sod) * weight;
     let pane = pane_at(vec2<i32>(floor(pos.xy)));
     let apart = unlike(encode(through_pane(lawn_colour(most), most, pane)), encode(other.rgb / max(other.a, 1.0)));
