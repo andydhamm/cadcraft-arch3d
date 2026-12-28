@@ -18,7 +18,8 @@ impl Session {
     /// Append a blank untitled drawing: no architecture layers, only the base 0/Defpoints layers.
     pub fn new_blank_drawing(&mut self, metric: bool) -> usize {
         self.untitled_counter += 1;
-        let d = if metric { Drawing::blank_metric() } else { Drawing::blank_imperial() };
+        let mut d = if metric { Drawing::blank_metric() } else { Drawing::blank_imperial() };
+        crate::apply_dim_defaults(&self.dim_defaults, &mut d);
         let mut st = DocState::new(d, &format!("Drawing{}", self.untitled_counter), None);
         st.set_view_quiet(crate::view::start_view(metric));
         self.end_running();

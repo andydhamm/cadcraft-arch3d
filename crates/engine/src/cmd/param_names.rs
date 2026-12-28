@@ -49,7 +49,7 @@ const MORE: &[(&str, &[&str])] = &[
     ("document.bytes", &["background"]),
     ("drawingrecovery", &["copy", "data", "name", "title"]),
     ("ellipse.arc", &["p3"]),
-    ("export", &["background", "portableFonts"]),
+    ("export", &["portableFonts"]),
     (
         "exportpdf",
         &[

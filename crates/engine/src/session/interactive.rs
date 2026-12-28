@@ -762,6 +762,7 @@ impl Session {
     pub(crate) fn feed(&mut self, input: Option<Input>) -> Result<()> {
         let base = if matches!(input, Some(Input::Point(_))) { self.current_prompt().and_then(|p| p.base) } else { None };
         let Some(mut run) = self.running.take() else { return Ok(()) };
+        let last_step = self.last_step(&run);
         let step = match input {
             Some(Input::Cancel) => {
                 run.machine.cancelled(self);
@@ -802,6 +803,7 @@ impl Session {
                 run.machine.begin(self)
             }
         };
+        self.follow_own_steps(&mut run, last_step.as_ref());
         // Redraw what the command has added so far (LINE adds a segment per point), not only when it ends.
         if let Ok(st) = self.state_mut()
             && !Arc::ptr_eq(&run.before, &st.doc)
@@ -945,6 +947,26 @@ impl Session {
         // The routine's own undo step starts after the command it was started in.
         if host {
             self.lisp_rebase();
+        }
+    }
+
+    /// The drawing kept by the newest undo step of the drawing `run` works on.
+    fn last_step(&self, run: &Running) -> Option<Arc<Drawing>> {
+        self.docs.iter().find(|d| d.uid == run.doc_uid)?.undo.last().map(|s| s.doc.clone())
+    }
+
+    /// A house tool runs a command for each part it makes (a wall for each click), and each is an undo
+    /// step. The baseline of the tool follows them, or ending the tool would record them all once more
+    /// as one step. `last` is the newest step before the tool ran them.
+    fn follow_own_steps(&mut self, run: &mut Running, last: Option<&Arc<Drawing>>) {
+        if !cmd::arch::params::has_table(&run.id) {
+            return;
+        }
+        let Some(st) = self.docs.iter().find(|d| d.uid == run.doc_uid) else { return };
+        let known = last.and_then(|l| st.undo.iter().rposition(|s| Arc::ptr_eq(&s.doc, l))).map_or(0, |i| i + 1);
+        if st.undo.get(known).is_some_and(|first| Arc::ptr_eq(&first.doc, &run.before)) {
+            run.before = Arc::clone(&st.doc);
+            run.selection_before = st.selection.clone();
         }
     }
 
@@ -1412,6 +1434,30 @@ mod tests {
         s.execute("wall", &json!({ "points": [[0, 0], [6, 0], [6, 4], [0, 4]], "closed": true })).unwrap();
         s.execute("roomdetect", &Value::Null).unwrap();
         s
+    }
+
+    /// The clicks of a tool are steps of their own, also once the tool has ended, and ending it adds none.
+    #[test]
+    fn each_wall_of_the_tool_is_a_step_also_after_the_tool_has_ended() {
+        for end in [Input::Enter, Input::Cancel] {
+            let mut s = Session::new();
+            let steps = s.state().unwrap().undo.len();
+            s.start("wall").unwrap();
+            for x in 0..4 {
+                s.input(Input::Point(Vec2::new(f64::from(x) * 3.0, 0.0))).unwrap();
+            }
+            s.input(end).unwrap();
+            assert!(s.running.is_none());
+            assert_eq!(s.state().unwrap().undo.len(), steps + 3);
+            for walls in [2, 1, 0] {
+                s.execute("undo", &Value::Null).unwrap();
+                assert_eq!(s.doc().unwrap().arch.walls.len(), walls);
+            }
+            for walls in [1, 2, 3] {
+                s.execute("redo", &Value::Null).unwrap();
+                assert_eq!(s.doc().unwrap().arch.walls.len(), walls);
+            }
+        }
     }
 
     #[test]

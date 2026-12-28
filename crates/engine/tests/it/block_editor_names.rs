@@ -26,7 +26,9 @@ fn line(s: &mut Session, length: f64, layer: &str) -> Value {
 /// space and on a sheet, each on a layer of its own colour.
 fn editing_door() -> Session {
     cadcraft_io::dwg_worker::allow_in_process();
-    let mut s = Session::new();
+    // Without the layers of the house.
+    let mut s = Session::empty();
+    s.new_blank_drawing(false);
     for (name, color) in [("WOOD", 1), ("GLASS", 2), ("WALLS", 3)] {
         run(&mut s, "layer.new", json!({ "name": name, "color": color }));
     }

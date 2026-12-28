@@ -10,7 +10,9 @@ use serde_json::json;
 /// Layers A-WALL (two lines), A-DOOR (one line, frozen), B-TEXT (off, with nothing on it) and 0
 /// (one line), with A-WALL current.
 fn session() -> Session {
-    let mut s = Session::new();
+    // Without the layers of the house.
+    let mut s = Session::empty();
+    s.new_blank_drawing(false);
     s.execute("line", &json!({ "points": [[0, 0], [1, 0]] })).unwrap();
     for (name, n) in [("A-DOOR", 1), ("B-TEXT", 0), ("A-WALL", 2)] {
         s.execute("layer.new", &json!({ "name": name, "current": true })).unwrap();

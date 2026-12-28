@@ -1367,6 +1367,36 @@ mod tests {
     }
 
     #[test]
+    fn background_option_applies_to_svg_output_only() {
+        let svg_bg = |sub: &str, extra: &[&str]| -> Result<Option<Background>, clap::Error> {
+            let args: Vec<&str> = match sub {
+                "convert" => ["convert", "a.dxf", "b.svg"].into_iter().chain(extra.iter().copied()).collect(),
+                _ => ["run", "--sample"].into_iter().chain(extra.iter().copied()).collect(),
+            };
+            match parse_args(&args)?.command {
+                Command::Convert(c) => Ok(c.background),
+                Command::Run(r) => Ok(r.background),
+                _ => panic!("unexpected subcommand"),
+            }
+        };
+        assert_eq!(svg_bg("convert", &[]).unwrap(), None);
+        assert_eq!(svg_bg("convert", &["--background", "transparent"]).unwrap(), Some(Background::Transparent));
+        assert_eq!(svg_bg("convert", &["--background", "WHITE"]).unwrap(), Some(Background::White));
+        assert_eq!(svg_bg("run", &["--export", "x.svg", "--background", "transparent"]).unwrap(), Some(Background::Transparent));
+        assert_eq!(svg_bg("run", &["--save", "x.svg", "--background", "transparent"]).unwrap(), Some(Background::Transparent));
+
+        let kind = |sub: &str, extra: &[&str]| svg_bg(sub, extra).map(|_| ()).unwrap_err().kind();
+        assert_eq!(kind("convert", &["--background", "none"]), ErrorKind::InvalidValue);
+        let e = parse_args(&["convert", "a.dxf", "b.png", "--background", "transparent"]).map(|_| ()).unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::ArgumentConflict, "SVG only");
+        assert!(e.to_string().contains("SVG output") && e.to_string().contains("b.png"), "{e}");
+        assert_eq!(kind("run", &["--background", "transparent"]), ErrorKind::ArgumentConflict, "needs an output");
+        assert_eq!(kind("run", &["--export", "x.png", "--background", "transparent"]), ErrorKind::ArgumentConflict);
+        // A non-SVG output beside an SVG one is allowed: the option applies to the SVG file.
+        assert_eq!(svg_bg("run", &["--save", "x.dxf", "--export", "x.svg", "--background", "transparent"]).unwrap(), Some(Background::Transparent));
+    }
+
+    #[test]
     fn window_parses() {
         let b = |x0, y0, x1, y1| Bounds2::new(Vec2::new(x0, y0), Vec2::new(x1, y1));
         assert_eq!(parse_window("0,0,30,20").unwrap(), b(0.0, 0.0, 30.0, 20.0));
