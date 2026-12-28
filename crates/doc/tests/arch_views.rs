@@ -113,12 +113,15 @@ fn invalid_views_are_refused_and_dropped_on_read() {
 #[test]
 fn generated_geometry_is_not_serialized() {
     let mut v = ArchView { name: "Test".into(), look: [0.0, 1.0], ..ArchView::default() };
-    v.generated = Some(ViewGeometry {
-        revision: 1,
-        extent: [0.0, 0.0, 1.0, 1.0],
-        lines: vec![ViewLine { a: [0.0, 0.0], b: [1.0, 1.0], kind: ArchKind::Wall, object: ArchId(0), ..ViewLine::default() }],
-        ..ViewGeometry::default()
-    });
+    v.generated = Some(
+        ViewGeometry {
+            revision: 1,
+            extent: [0.0, 0.0, 1.0, 1.0],
+            lines: vec![ViewLine { a: [0.0, 0.0], b: [1.0, 1.0], kind: ArchKind::Wall, object: ArchId(0), ..ViewLine::default() }],
+            ..ViewGeometry::default()
+        }
+        .into(),
+    );
 
     let json = serde_json::to_string(&v).unwrap();
     assert!(!json.contains("generated"));
@@ -241,4 +244,18 @@ fn room_label_show_numbers_defaults_off() {
     let on = RoomLabelShow { numbers: true, ..RoomLabelShow::default() };
     let back: RoomLabelShow = serde_json::from_value(serde_json::to_value(on).unwrap()).unwrap();
     assert!(back.numbers);
+}
+
+/// The lines of an elevation are held once by a drawing and its copies, until one of them changes them.
+#[test]
+fn copies_of_a_drawing_share_the_lines_of_its_elevations() {
+    let mut d = Drawing::new_metric();
+    let g = ViewGeometry { patterns: vec![Default::default(); 3], ..Default::default() };
+    d.arch.views.push(ArchView { name: "South".into(), generated: Some(g.into()), ..Default::default() });
+    let mut copy = d.clone();
+    let lines = |d: &Drawing| d.arch.views[0].generated.as_ref().unwrap().patterns.as_ptr();
+    assert_eq!(lines(&d), lines(&copy));
+    copy.arch.views[0].generated.as_mut().unwrap().patterns.pop();
+    let count = |d: &Drawing| d.arch.views[0].generated.as_ref().unwrap().patterns.len();
+    assert_eq!((count(&d), count(&copy)), (3, 2));
 }

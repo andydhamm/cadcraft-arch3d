@@ -6,13 +6,13 @@ use cadcraft_arch::plan::framing::{FrameParts, framing_plan, is_shaded};
 use cadcraft_arch::plan::place::{Spot, text_width};
 use cadcraft_arch::plan::{PlanAnnotation, active_view};
 use cadcraft_color::{Color, Rgb};
-use cadcraft_doc::arch::{FRAME_LAYERS, LAYER_FRAME_LABEL, LAYER_FRAME_WALL, PlanKind, beam_handle, post_handle};
+use cadcraft_doc::arch::{FRAME_LAYERS, PlanKind, beam_handle, post_handle};
 use cadcraft_doc::{Drawing, Wall};
 use cadcraft_geom::Vec2;
 
-use crate::arch::{arch_layer_skipped, layer_transparency, on_shown_level, push_polyline_with_transparency};
+use crate::arch::{arch_layer_skipped, layer_transparency, on_layer, on_shown_level, push_polyline_with_transparency};
 use crate::arch_electrical::dashed_segments;
-use crate::{DPrim, DisplayList, Kind, NO_LAYER};
+use crate::{DPrim, DisplayList, Kind};
 
 fn ink_of(d: &Drawing, layer: &str) -> crate::Ink {
     crate::ink(Color::ByLayer, d.layer(layer).map(|l| l.color).unwrap_or(Color::Index(7)), Color::Index(7))
@@ -34,6 +34,7 @@ pub(crate) fn push_framing(d: &Drawing, list: &mut DisplayList, plotting: bool) 
                 push_polyline_with_transparency(list, beam_handle(b.id), &ink, &dash, layer_transparency(d, &b.layer));
             }
         }
+        on_layer(d, list, plotting, &b.layer);
     }
     for p in &d.arch.posts {
         if p.check().is_err() || !on_shown_level(d, p.level) || arch_layer_skipped(d, &p.layer, plotting) {
@@ -53,20 +54,30 @@ pub(crate) fn push_framing(d: &Drawing, list: &mut DisplayList, plotting: bool) 
             }
             push_polyline_with_transparency(list, post_handle(p.id), &ink, &closed, transparency);
         }
+        on_layer(d, list, plotting, &p.layer);
     }
 }
 
 /// What a plan of framing fills bearing walls with: between the ink of the studs in them and the paper, light or dark.
 const SHADE: Rgb = Rgb(150, 150, 150);
 
-/// The parts of the frame whose layers are there and on.
+/// Whether a framing plan is open.
+fn framing_open(d: &Drawing) -> bool {
+    active_view(&d.arch).is_some_and(|v| v.kind == PlanKind::Framing)
+}
+
+/// The parts of the frame whose layers are there and on. A house without a frame has none, whatever its layers are
+/// called, but for what a framing plan shows of it.
 fn parts_on(d: &Drawing, plotting: bool) -> FrameParts {
+    if cadcraft_arch::frame::settings(&d.arch).is_none() && !framing_open(d) {
+        return FrameParts::default();
+    }
     FrameParts::of_open(&d.arch, |name| d.layer(name).is_some_and(|l| l.on && !l.frozen && (!plotting || l.plot)))
 }
 
 /// Whether the plan draws walls as thin lines: in a framing plan, and wherever their studs show in them.
 pub(crate) fn thin_walls(d: &Drawing, plotting: bool) -> bool {
-    parts_on(d, plotting).walls || active_view(&d.arch).is_some_and(|v| v.kind == PlanKind::Framing)
+    parts_on(d, plotting).walls || framing_open(d)
 }
 
 /// The frame of the house when the plan shows any of it; nothing is worked out while its layers are off.
@@ -91,22 +102,15 @@ pub(crate) fn push_frame(d: &Drawing, list: &mut DisplayList, plotting: bool, ho
     if plan == PlanAnnotation::default() {
         return;
     }
-    // A piece has the handle of its wall, room or roof: its layer goes beside it.
-    let tag = |list: &mut DisplayList, layer: &str| {
-        let index = d.layers.iter().position(|l| l.name.eq_ignore_ascii_case(layer)).and_then(|i| u32::try_from(i).ok());
-        list.prim_layers.resize(list.prims.len(), index.unwrap_or(NO_LAYER));
-    };
-    list.prim_layers.resize(list.prims.len(), NO_LAYER);
     let lines = std::mem::take(&mut plan.lines);
     for layer in FRAME_LAYERS {
         let on = PlanAnnotation { lines: lines.iter().filter(|l| l.layer == layer).cloned().collect(), ..Default::default() };
         crate::arch_plan::push_plan_lines(d, list, plotting, &on, false);
-        tag(list, layer);
     }
     for f in &plan.fills {
         push_fill(list, f.handle, &ink_of(d, &f.layer), &f.ring, layer_transparency(d, &f.layer));
+        on_layer(d, list, plotting, &f.layer);
     }
-    tag(list, LAYER_FRAME_WALL);
     for l in plan.labels.iter().filter(|l| l.masked) {
         let spot = Spot::new(l.at, Vec2::from_angle(l.rotation), (text_width(&l.text, l.height), l.height * 1.2));
         let before = list.prims.len();
@@ -114,9 +118,9 @@ pub(crate) fn push_frame(d: &Drawing, list: &mut DisplayList, plotting: bool, ho
         if let Some(p) = list.prims.get_mut(before) {
             p.kind = Kind::Mask;
         }
+        on_layer(d, list, plotting, &l.layer);
     }
     crate::arch_plan::push_plan_labels(d, list, plotting, &plan);
-    tag(list, LAYER_FRAME_LABEL);
 }
 
 fn push_fill(list: &mut DisplayList, handle: cadcraft_doc::Handle, ink: &crate::Ink, ring: &[Vec2], transparency: u8) {
@@ -139,7 +143,7 @@ mod tests {
 
     use super::*;
     use crate::{Options, build_arch};
-    use cadcraft_doc::arch::{ArchId, Beam, FRAMING_PLAN, FrameSettings, Post, Room, RoomType, arch_handle, room_handle};
+    use cadcraft_doc::arch::{ArchId, Beam, FRAMING_PLAN, FrameSettings, LAYER_FRAME_WALL, Post, Room, RoomType, arch_handle, room_handle};
 
     /// The labels are placed by a table of widths, which must be the font's.
     #[test]

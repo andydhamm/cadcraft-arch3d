@@ -112,6 +112,9 @@ struct ShownAt {
     shown: Option<Arc<Drawing>>,
 }
 
+/// In [`ShownAt::view`]: no viewport, a sheet.
+const ON_A_SHEET: u64 = u64::MAX;
+
 /// An annotation scale that no object is expected to support.
 const UNSUPPORTED: f64 = 1e-100;
 
@@ -278,6 +281,11 @@ impl DocState {
     pub fn edit_space(&self) -> Space {
         if self.active_viewport().is_some() { Space::Model } else { self.space.clone() }
     }
+    /// The drawing as [`Self::edit_space`] shows it: on a layout with the layers of its sheet, not with those the open plan
+    /// view gives the plan. A command that goes by what a block draws there has to look here.
+    pub fn shown(&self) -> std::borrow::Cow<'_, Drawing> {
+        self.doc.shown_in(&self.edit_space())
+    }
     /// The active MSPACE viewport, if it still exists in the current layout. Never one that shows
     /// the model from below: a [`View`] can't be mirrored, so nothing is edited through it.
     pub fn active_viewport(&self) -> Option<(Handle, cadcraft_doc::Viewport)> {
@@ -302,9 +310,16 @@ impl DocState {
     /// MSPACE viewport that draws annotative objects otherwise than the current annotation scale
     /// does, a copy whose current annotation scale is the viewport's, so they are hit where the
     /// viewport draws them. For hit testing only: the copy's scale list holds that one scale.
+    /// On a layout it is the drawing with the layers of its sheet ([`Self::shown`]).
     pub fn pick_doc(&self) -> Arc<Drawing> {
         let current = self.doc.current_anno_scale().factor();
         let mut kept = self.viewport_doc.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if self.edit_space().is_paper() && !self.doc.arch.plan_layers.is_empty() {
+            let same = kept.take().filter(|k| std::ptr::eq(k.of.as_ptr(), Arc::as_ptr(&self.doc)) && k.view == ON_A_SHEET);
+            let sheet = same.and_then(|k| k.shown).or_else(|| self.doc.as_found().map(Arc::new));
+            *kept = Some(ShownAt { of: Arc::downgrade(&self.doc), view: ON_A_SHEET, shown: sheet.clone() });
+            return sheet.unwrap_or_else(|| self.doc.clone());
+        }
         let Some(view) = self.anno_view().filter(|f| !cadcraft_doc::same_factor(*f, current)) else {
             *kept = None;
             return self.doc.clone();

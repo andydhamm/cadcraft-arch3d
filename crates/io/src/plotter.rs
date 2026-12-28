@@ -166,6 +166,7 @@ fn png(d: &Drawing, space: &Space, opts: &Value, of_svg: bool) -> Result<(Vec<u8
     // Chord tolerance: a fifth of a pixel.
     let tolerance = (0.2 / (k * est)).max(1e-9);
     let transparency = o.plot_transparency.unwrap_or(page.plot_transparency);
+    let paper_mm = est * sheet.unit_mm;
     let mut ropts = cadcraft_render::Options {
         tolerance,
         lineweights,
@@ -176,6 +177,7 @@ fn png(d: &Drawing, space: &Space, opts: &Value, of_svg: bool) -> Result<(Vec<u8
         // Relative point sizes follow the window in an SVG.
         view_height: window.filter(|_| of_svg).map_or(0.0, |w| w.height()),
         transparency,
+        paper_mm,
         ..cadcraft_render::Options::default()
     };
     if let Some((t, c)) = twist {
@@ -270,6 +272,8 @@ fn svg(d: &Drawing, space: &Space, opts: &Value, background: crate::svg::SvgBack
     // Chord tolerance: about 0.05 mm on paper.
     let tolerance = (0.05 / (sheet.unit_mm * est)).max(1e-9);
     let tolerance = if tolerance.is_finite() { tolerance } else { cadcraft_render::Options::default().tolerance };
+    let transparency = o.plot_transparency.unwrap_or(page.plot_transparency);
+    let paper_mm = est * sheet.unit_mm;
     // Relative point sizes follow the plotted window (else the extents), as in PDF.
     let view_height = window.map_or(0.0, |w| w.height());
     let mut ropts = cadcraft_render::Options {
@@ -278,6 +282,7 @@ fn svg(d: &Drawing, space: &Space, opts: &Value, background: crate::svg::SvgBack
         lineweights,
         plot_style_table: table,
         transparency,
+        paper_mm,
         ..cadcraft_render::Options::default()
     };
     if let Some((t, c)) = twist {

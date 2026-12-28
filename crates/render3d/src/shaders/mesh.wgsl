@@ -16,7 +16,7 @@ struct PbrUniforms {
     metallic:      f32,         // offset 20
     roughness:     f32,         // offset 24
     alpha:         f32,         // offset 28
-    style:         u32,         // offset 32: 0 shaded, 1 shaded-edges, 2 hidden-line, 3 glass-house
+    style:         u32,         // offset 32: 0 shaded, 1 shaded-edges, 2 hidden-line, 3 glass-house, 4 clay, 5 technical
     tone_map:      u32,         // offset 36
     normal_layer:  u32,         // offset 40
     flags:         u32,         // offset 44: 1 lambert, 2 clip, 4 holes, 8 normal map with green up, 16 sheer, 32 clear glass, 64 one sheet of it, 128 under a drawing, 256 a plant's
@@ -56,7 +56,12 @@ fn base_albedo(uv: vec2<f32>) -> vec4<f32> {
     if ((p.flags & 4u) != 0u && texel.a < 0.5) {
         discard;
     }
-    let textured = u.albedo * texel.rgb;
+    var paint = texel.rgb;
+    // Technical draws one flat colour for a material: the texture's smallest level is its mean.
+    if (p.style == 5u) {
+        paint = textureSampleLevel(mat_tex, mat_samp, vec2<f32>(0.5), i32(p._p6.y), 16.0).rgb;
+    }
+    let textured = u.albedo * paint;
     // The calibration look (PBR_FLAG_LAMBERT) ignores the material and its texture; the texture is
     // still sampled above so the control flow stays uniform.
     let alpha = select(1.0, texel.a, (p.flags & 16u) != 0u);

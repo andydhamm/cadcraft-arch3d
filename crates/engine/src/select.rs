@@ -2180,6 +2180,7 @@ pub fn pick(d: &Drawing, space: &Space, p: Vec2, aperture: f64) -> Option<Handle
 /// [`pick`] through a layout viewport: the objects on the layers in `frozen`, the layers frozen
 /// in that viewport, are not drawn there and are not picked.
 pub fn pick_in(d: &Drawing, space: &Space, frozen: &[String], p: Vec2, aperture: f64) -> Option<Handle> {
+    let d = &*d.shown_in(space);
     let ix = spatial::index(d, space);
     pick_with(d, space, &ix, frozen, p, aperture)
 }
@@ -2279,6 +2280,7 @@ pub fn pick_all(d: &Drawing, space: &Space, p: Vec2, aperture: f64) -> Vec<Handl
 
 /// [`pick_all`] through a layout viewport that freezes the layers in `frozen` ([`pick_in`]).
 pub fn pick_all_in(d: &Drawing, space: &Space, frozen: &[String], p: Vec2, aperture: f64) -> Vec<Handle> {
+    let d = &*d.shown_in(space);
     let ix = spatial::index(d, space);
     let probe = Bounds2::new(p, p).expand(aperture);
     let Some(cands) = candidates(d, space, &ix, &probe.expand(aperture), true, true) else { return Vec::new() };
@@ -2323,6 +2325,7 @@ pub fn select_window(d: &Drawing, space: &Space, bx: Bounds2, crossing: bool) ->
 /// [`select_window`] through a layout viewport: the objects on the layers in `frozen`, the layers
 /// frozen in that viewport, are not drawn there and are not selected.
 pub fn select_window_in(d: &Drawing, space: &Space, frozen: &[String], bx: Bounds2, crossing: bool) -> Vec<Handle> {
+    let d = &*d.shown_in(space);
     let ix = spatial::index(d, space);
     select_window_with(d, space, &ix, frozen, bx, crossing)
 }
@@ -2429,6 +2432,7 @@ pub fn select_fence(d: &Drawing, space: &Space, fence: &[Vec2]) -> Vec<Handle> {
 /// [`select_fence`] through a layout viewport that freezes the layers in `frozen`
 /// ([`select_window_in`]).
 pub fn select_fence_in(d: &Drawing, space: &Space, frozen: &[String], fence: &[Vec2]) -> Vec<Handle> {
+    let d = &*d.shown_in(space);
     let ix = spatial::index(d, space);
     select_fence_with(d, space, &ix, frozen, fence)
 }
@@ -2436,6 +2440,7 @@ pub fn select_fence_in(d: &Drawing, space: &Space, frozen: &[String], fence: &[V
 /// Fence selection for editing commands that work at crossings. Ordinary FENCE also takes
 /// collinear edges.
 pub(crate) fn select_fence_crossings_in(d: &Drawing, space: &Space, frozen: &[String], fence: &[Vec2]) -> Vec<Handle> {
+    let d = &*d.shown_in(space);
     let ix = spatial::index(d, space);
     fence_hits_with(d, space, &ix, frozen, fence, false)
 }
@@ -2648,6 +2653,7 @@ pub(crate) fn select_turned_window_in(d: &Drawing, space: &Space, frozen: &[Stri
 /// [`select_polygon_in`]; with `turned_window`, by the rules of [`select_turned_window_in`].
 fn polygon_hits(d: &Drawing, space: &Space, frozen: &[String], poly: &[Vec2], crossing: bool, turned_window: bool) -> Vec<Handle> {
     let (Some(first), true) = (poly.first(), poly.len() >= 3) else { return Vec::new() };
+    let d = &*d.shown_in(space);
     let ix = spatial::index(d, space);
     let pb = Bounds2::from_points(poly.iter().copied());
     let tol = (pb.width() + pb.height()).max(1e-9) / 2000.0;

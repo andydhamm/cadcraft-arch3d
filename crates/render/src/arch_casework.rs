@@ -8,7 +8,7 @@ use cadcraft_doc::Drawing;
 use cadcraft_doc::arch::{backsplash_handle, cabinet_handle, fixture_handle};
 
 use crate::DisplayList;
-use crate::arch::{arch_layer_skipped, layer_transparency, on_shown_level, push_polyline_with_transparency};
+use crate::arch::{arch_layer_skipped, layer_transparency, on_layer, on_shown_level, push_polyline_with_transparency};
 
 fn ink_for(d: &Drawing, layer: &str) -> crate::Ink {
     crate::ink(Color::ByLayer, d.layer(layer).map(|l| l.color).unwrap_or(Color::Index(7)), Color::Index(7))
@@ -31,6 +31,7 @@ pub(crate) fn push_casework(d: &Drawing, list: &mut DisplayList, plotting: bool)
                 push_polyline_with_transparency(list, cabinet_handle(c.id), &ink, &sym, transparency);
             }
         }
+        on_layer(d, list, plotting, layer);
     }
     for ct in &d.arch.countertops {
         if !on_shown_level(d, ct.level) || arch_layer_skipped(d, &ct.layer, plotting) {
@@ -50,6 +51,7 @@ pub(crate) fn push_casework(d: &Drawing, list: &mut DisplayList, plotting: bool)
                 layer_transparency(d, &ct.layer),
             );
         }
+        on_layer(d, list, plotting, &ct.layer);
     }
     for f in &d.arch.fixtures {
         if !on_shown_level(d, f.level) {
@@ -66,6 +68,7 @@ pub(crate) fn push_casework(d: &Drawing, list: &mut DisplayList, plotting: bool)
                 push_polyline_with_transparency(list, fixture_handle(f.id), &ink, &sym, transparency);
             }
         }
+        on_layer(d, list, plotting, layer);
     }
     push_backsplashes(d, list, plotting);
 }
@@ -91,6 +94,7 @@ pub(crate) fn push_backsplashes(d: &Drawing, list: &mut DisplayList, plotting: b
                 push_polyline_with_transparency(list, backsplash_handle(bs.id), &ink, &line, transparency);
             }
         }
+        on_layer(d, list, plotting, layer);
     }
 }
 

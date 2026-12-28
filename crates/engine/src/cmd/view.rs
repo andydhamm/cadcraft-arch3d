@@ -256,9 +256,9 @@ pub(crate) fn zoom(s: &mut Session, p: &Value) -> Result<Value> {
         }
         "object" | "o" => {
             let hs = targets(s, p)?;
-            let d = s.doc()?;
+            let d = s.pick_doc()?;
             let mut cache = BlockBoundsCache::default();
-            let b = hs.iter().filter_map(|h| d.entity(*h)).fold(Bounds2::EMPTY, |a, e| a.union(&entity_bounds_cached(d, e, 0, &mut cache)));
+            let b = hs.iter().filter_map(|h| d.entity(*h)).fold(Bounds2::EMPTY, |a, e| a.union(&entity_bounds_cached(&d, e, 0, &mut cache)));
             refused = fit(s, b.expand(b.height().max(b.width()) * 0.05))?;
         }
         _ => return Err(bad("zoom", "unknown mode")),
@@ -388,6 +388,7 @@ fn run_view_set(s: &mut Session, p: &Value) -> Result<Value> {
 fn visible_extents(doc: &Drawing, space: &Space) -> Bounds2 {
     let mut b = Bounds2::EMPTY;
     let mut cache = BlockBoundsCache::default();
+    let doc = &*doc.shown_in(space);
     if let Some(store) = doc.space(space) {
         for e in store.iter() {
             if doc.is_visible(e) && !Drawing::is_sheet_viewport(space, e) {

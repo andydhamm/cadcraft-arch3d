@@ -129,11 +129,7 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     // The layers its plans draw on are there from now on, and off where no framing plan is open.
     if doc.arch.frame.is_some() {
         for layer in cadcraft_doc::arch::FRAME_LAYERS {
-            if doc.ensure_layer(layer)
-                && let Some(l) = doc.layer_mut(layer)
-            {
-                l.on = false;
-            }
+            super::planview::ensure_plan_layer(doc, layer);
         }
     }
     doc.touch_arch();

@@ -195,7 +195,8 @@ fn run_get(s: &mut Session, p: &Value) -> Result<Value> {
             "textHeight": h.f64("TEXTSIZE", 0.2),
         }));
     }
-    let ents: Vec<Value> = hs.iter().filter_map(|h| d.entity(*h).map(|e| entity_props(d, e))).collect();
+    let d = s.shown()?;
+    let ents: Vec<Value> = hs.iter().filter_map(|h| d.entity(*h).map(|e| entity_props(&d, e))).collect();
     Ok(json!({ "count": ents.len(), "objects": ents }))
 }
 

@@ -17,7 +17,7 @@ use cadcraft_geom::Vec2;
 use cadcraft_geom::tin_ops::ContourLine;
 
 use crate::DisplayList;
-use crate::arch::{arch_layer_skipped, layer_transparency, push_polyline_with_transparency};
+use crate::arch::{arch_layer_skipped, layer_transparency, on_layer, push_polyline_with_transparency};
 
 /// Height of a major contour's label, in metres.
 const LABEL_HEIGHT: f64 = 0.35;
@@ -39,6 +39,7 @@ pub(crate) fn push_site(d: &Drawing, list: &mut DisplayList, plotting: bool) {
         if let Some(ink) = layer_ink(d, "C-TOPO-BNDY", 3, plotting) {
             let transparency = layer_transparency(d, "C-TOPO-BNDY");
             push_ring(list, ground, &ink, &t.boundary, transparency);
+            on_layer(d, list, plotting, "C-TOPO-BNDY");
         }
         push_contours(d, list, plotting);
         if let Some(ink) = layer_ink(d, "C-TOPO-GRAD", 4, plotting) {
@@ -66,6 +67,7 @@ pub(crate) fn push_site(d: &Drawing, list: &mut DisplayList, plotting: bool) {
                     ModifierKind::Path { .. } => {}
                 }
             }
+            on_layer(d, list, plotting, "C-TOPO-GRAD");
         }
         if let Some(ink) = layer_ink(d, "C-ROAD", 9, plotting) {
             let transparency = layer_transparency(d, "C-ROAD");
@@ -74,6 +76,7 @@ pub(crate) fn push_site(d: &Drawing, list: &mut DisplayList, plotting: bool) {
                     push_ring(list, terrain_handle(Some(md.id)), &ink, polygon, transparency);
                 }
             }
+            on_layer(d, list, plotting, "C-ROAD");
         }
     }
     if let Some(ink) = layer_ink(d, "L-PLNT", 3, plotting) {
@@ -90,6 +93,7 @@ pub(crate) fn push_site(d: &Drawing, list: &mut DisplayList, plotting: bool) {
                 }
             }
         }
+        on_layer(d, list, plotting, "L-PLNT");
     }
     if let Some(ink) = layer_ink(d, "A-ANNO-NRTH", 7, plotting) {
         let transparency = layer_transparency(d, "A-ANNO-NRTH");
@@ -101,6 +105,7 @@ pub(crate) fn push_site(d: &Drawing, list: &mut DisplayList, plotting: bool) {
             let at = arrow.at + arrow.direction * NORTH_LABEL_OFFSET;
             push_text(list, ground, &ink, "N", at, NORTH_HEIGHT, 0.0, transparency);
         }
+        on_layer(d, list, plotting, "A-ANNO-NRTH");
     }
 }
 
@@ -123,12 +128,14 @@ fn push_contours(d: &Drawing, list: &mut DisplayList, plotting: bool) {
         for line in set.minor.iter().filter(|l| !is_major_level(l.elevation, t.contour_major)) {
             push_line(list, ground, ink, line, transparency);
         }
+        on_layer(d, list, plotting, "C-TOPO-MINR");
     }
     if let Some(ink) = &major_ink {
         let transparency = layer_transparency(d, "C-TOPO-MAJR");
         for line in &set.major {
             push_line(list, ground, ink, line, transparency);
         }
+        on_layer(d, list, plotting, "C-TOPO-MAJR");
     }
     if let Some(ink) = &text_ink {
         let transparency = layer_transparency(d, "C-TOPO-TEXT");
@@ -137,6 +144,7 @@ fn push_contours(d: &Drawing, list: &mut DisplayList, plotting: bool) {
             let Some(dir) = direction_at(line, at) else { continue };
             push_text(list, ground, ink, &label_text(line.elevation), at, LABEL_HEIGHT, readable_angle(dir), transparency);
         }
+        on_layer(d, list, plotting, "C-TOPO-TEXT");
     }
 }
 

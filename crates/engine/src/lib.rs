@@ -224,6 +224,8 @@ pub struct Session {
     /// When true, elevation and section geometry is not regenerated after each model command;
     /// it is caught up before the first command that may read a view's generated geometry.
     views_deferred: bool,
+    /// The automatic roofs that the command under way could not make again, for its reply.
+    roofs_told: cmd::arch::roofauto::Refreshed,
     /// The LISP evaluator is running ([`Session::lisp_drive`]): what a routine feeds the command
     /// line — the command it starts, or a `'command` token it types into a running one — is the
     /// program's input, so [`Session::start`] records [`Origin::Program`] for it. Saved and
@@ -405,6 +407,7 @@ impl Session {
             last_finished: None,
             in_script: false,
             views_deferred: false,
+            roofs_told: Default::default(),
             program_input: false,
             suspended: None,
             suspended_input: session::PendingInput::default(),
@@ -482,6 +485,10 @@ impl Session {
     }
     pub fn doc(&self) -> Result<&Drawing> {
         Ok(&self.state()?.doc)
+    }
+    /// The drawing as the space being edited shows it ([`DocState::shown`]).
+    pub fn shown(&self) -> Result<std::borrow::Cow<'_, Drawing>> {
+        Ok(self.state()?.shown())
     }
     /// Copy-on-write access to the drawing. The revision changes too: a drawing nothing else holds
     /// is edited in place, so a cache keyed by the drawing's pointer alone would miss the edit.

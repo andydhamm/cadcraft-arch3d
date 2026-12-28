@@ -25,10 +25,11 @@ pub(super) fn draw_selection_grips(app: &mut CadApp, painter: &egui::Painter, xf
         for g in &st.doc.groups {
             if g.selectable && !g.members.is_empty() && g.members.iter().all(|h| sel.contains(h)) {
                 let mut b = cadcraft_geom::Bounds2::EMPTY;
+                let shown = st.shown();
                 for h in &g.members {
                     if let Some(e) = st.doc.entity(*h) {
                         grouped_members.insert(*h);
-                        let eb = cadcraft_engine::doc::entity_bounds(&st.doc, e, 0);
+                        let eb = cadcraft_engine::doc::entity_bounds(&shown, e, 0);
                         b = b.union(&eb);
                     }
                 }

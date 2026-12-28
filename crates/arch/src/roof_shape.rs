@@ -6,7 +6,7 @@
 //! planes are a partition of the outline, so walls, ceilings and drawings read them as any roof's.
 
 use crate::ceiling::underside_z_of;
-use crate::roof::{Footprint, RoofError, RoofGeom, geometry_with, planes_over};
+use crate::roof::{Footprint, FootprintEdge, RoofError, RoofGeom, slopes_over};
 use crate::roof_eaves::{eave_at, has_own, outline, overhang_at};
 use cadcraft_doc::arch::{FLAT_ROOF_FALL, Parapet, PlanePart, RoofProfile, RoofShape, RoofStyle};
 use cadcraft_doc::{ArchId, ArchModel, Roof, RoofDirective, RoofEdge, RoofEdgeKind, RoofPlane};
@@ -38,7 +38,7 @@ pub(crate) type Shaped = (Vec<RoofPlane>, Vec<RoofEdge>);
 
 /// Whether the roof over the building `fp` needs this module: its style, or a wall's directive.
 pub(crate) fn is_shaped(model: &ArchModel, roof: &Roof, fp: &Footprint) -> bool {
-    !roof.shape.is_plain() || fp.edges.iter().any(|e| directive(model, e.wall).is_shaped()) || has_own(model, roof, fp)
+    !roof.shape.is_plain() || fp.edges.iter().any(|e| !e.against && directive(model, e.wall).is_shaped()) || has_own(model, roof, fp)
 }
 
 fn directive(model: &ArchModel, wall: ArchId) -> RoofDirective {
@@ -50,8 +50,12 @@ pub(crate) fn build(model: &ArchModel, level: u32, roof: &Roof, fp: &Footprint) 
     if roof.shape.check().is_err() {
         return Err(RoofError::Degenerate);
     }
-    let shed_wall = fp.edges.iter().map(|e| e.wall).find(|w| directive(model, *w) == RoofDirective::Shed);
+    let shed_wall = fp.edges.iter().filter(|e| !e.against).map(|e| e.wall).find(|w| directive(model, *w) == RoofDirective::Shed);
     let low = shed_wall.or(roof.shape.low_wall);
+    let single = matches!(roof.shape.style, RoofStyle::Flat | RoofStyle::Shed) || shed_wall.is_some();
+    if single && !fp.holes.is_empty() {
+        return Err(RoofError::Shape("a roof of one plane cannot go round a higher storey"));
+    }
     match (roof.shape.style, shed_wall) {
         (RoofStyle::Flat, _) => flat(model, level, roof, fp, low),
         (RoofStyle::Shed, _) | (_, Some(_)) => shed(model, level, roof, fp, low),
@@ -64,10 +68,11 @@ pub(crate) fn elevation(model: &ArchModel, level: u32) -> f64 {
 }
 
 /// The edge of `outline` a roof falls to: the longest one on `low`, else the longest of all. Of equal ones
-/// the southernmost, then the westernmost, so the order the walls were drawn in does not matter.
+/// the southernmost, then the westernmost, so the order the walls were drawn in does not matter. It falls to no higher
+/// storey.
 fn low_edge(outline: &Footprint, low: Option<ArchId>) -> Option<usize> {
     let longest = |on: &dyn Fn(ArchId) -> bool| {
-        let edges = outline.edges.iter().enumerate().filter(|(_, e)| on(e.wall));
+        let edges = outline.edges.iter().enumerate().filter(|(_, e)| !e.against && on(e.wall));
         edges.fold(None, |best: Option<(usize, f64, Vec2)>, (i, e)| {
             let (len, mid) = (e.a.dist(e.b), (e.a + e.b) / 2.0);
             let better = |(_, l, m): (usize, f64, Vec2)| {
@@ -132,7 +137,15 @@ fn flat(model: &ArchModel, level: u32, roof: &Roof, fp: &Footprint, low: Option<
     let widths: Vec<f64> = outline
         .edges
         .iter()
-        .map(|e| if overhang_at(model, roof, e.wall) > 0.0 { PARAPET_WIDTH } else { model.wall(e.wall).map_or(PARAPET_WIDTH, |w| w.thickness) })
+        .map(|e| {
+            if e.against {
+                0.0
+            } else if overhang_at(model, roof, e.wall) > 0.0 {
+                PARAPET_WIDTH
+            } else {
+                model.wall(e.wall).map_or(PARAPET_WIDTH, |w| w.thickness)
+            }
+        })
         .collect();
     let inner = match parapet {
         Some(_) => crate::poly::offset_polygon(&outline.outer, &widths, false)
@@ -165,8 +178,10 @@ fn flat(model: &ArchModel, level: u32, roof: &Roof, fp: &Footprint, low: Option<
 /// The parapet between `outline` and `inner` from `eave_z` to `top`, a plane per edge, then its capping.
 fn parapet_planes(outline: &Footprint, inner: &[Vec2], eave_z: f64, top: f64, p: Parapet) -> Result<Vec<RoofPlane>, RoofError> {
     let n = outline.outer.len();
+    let stands: Vec<bool> = outline.edges.iter().map(|e| !e.against).collect();
     let band = |outer: &[Vec2], inner: &[Vec2], z: f64, thickness: f64, part: PlanePart| -> Option<Vec<RoofPlane>> {
         (0..n)
+            .filter(|i| stands.get(*i) == Some(&true))
             .map(|i| {
                 let j = (i + 1) % n;
                 let (a, b, c, d) = (*outer.get(i)?, *outer.get(j)?, *inner.get(j)?, *inner.get(i)?);
@@ -186,7 +201,7 @@ fn parapet_planes(outline: &Footprint, inner: &[Vec2], eave_z: f64, top: f64, p:
     };
     let mut planes = band(&outline.outer, inner, eave_z, top - eave_z, PlanePart::Parapet).ok_or(RoofError::Degenerate)?;
     if p.cap > 0.0 {
-        let by = vec![CAP_OVERHANG; n];
+        let by: Vec<f64> = stands.iter().map(|s| if *s { CAP_OVERHANG } else { 0.0 }).collect();
         let wide = crate::poly::offset_polygon(&outline.outer, &by, true).zip(crate::poly::offset_polygon(inner, &by, false));
         let (outer, inner) = wide.ok_or(RoofError::Shape("the building is too narrow for a parapet"))?;
         planes.extend(band(&outer, &inner, top, p.cap, PlanePart::Cap).ok_or(RoofError::Degenerate)?);
@@ -210,7 +225,8 @@ fn end_edges(fp: &Footprint) -> Vec<bool> {
     ends
 }
 
-/// What the roof does over each edge: the wall's own directive, else what the style says.
+/// What the roof does over each edge: the wall's own directive, else what the style says. The part of a building beside
+/// a higher storey slopes from its own sides when it has nothing but end walls there.
 fn ends_of(model: &ArchModel, roof: &Roof, fp: &Footprint) -> Vec<End> {
     let at_ends = match roof.shape.style {
         RoofStyle::Gable | RoofStyle::Gambrel | RoofStyle::Arched | RoofStyle::Curved => End::Gable,
@@ -219,14 +235,52 @@ fn ends_of(model: &ArchModel, roof: &Roof, fp: &Footprint) -> Vec<End> {
         _ => End::Eave,
     };
     let ends = fp.edges.iter().zip(end_edges(fp));
-    ends.map(|(e, end)| match directive(model, e.wall) {
-        RoofDirective::Gable => End::Gable,
-        RoofDirective::DutchGable => End::DutchGable,
-        RoofDirective::HalfHip => End::HalfHip,
-        RoofDirective::Auto if end => at_ends,
-        _ => End::Eave,
-    })
-    .collect()
+    let ends: Vec<End> = ends
+        .map(|(e, end)| match directive(model, e.wall) {
+            _ if e.against => End::Gable,
+            RoofDirective::Gable => End::Gable,
+            RoofDirective::DutchGable => End::DutchGable,
+            RoofDirective::HalfHip => End::HalfHip,
+            RoofDirective::Auto if end => at_ends,
+            _ => End::Eave,
+        })
+        .collect();
+    if !fp.meets_storey() || ends.contains(&End::Eave) {
+        return ends;
+    }
+    fp.edges.iter().map(|e| if e.against { End::Gable } else { End::Eave }).collect()
+}
+
+/// Whether the roof over `fp` is one plane, flat or a shed.
+pub(crate) fn is_single(model: &ArchModel, roof: &Roof, fp: &Footprint) -> bool {
+    matches!(roof.shape.style, RoofStyle::Flat | RoofStyle::Shed) || fp.edges.iter().any(|e| directive(model, e.wall) == RoofDirective::Shed)
+}
+
+/// `model` with what the roof over the whole building `fp` does over each of its walls written to them, so that a roof
+/// over a part of the building does the same there.
+pub(crate) fn with_ends(model: &ArchModel, roof: &Roof, fp: &Footprint) -> ArchModel {
+    let mut told = model.clone();
+    if roof.shape.is_plain() || is_single(model, roof, fp) {
+        return told;
+    }
+    for (e, end) in fp.edges.iter().zip(ends_of(model, roof, fp)) {
+        let wall = told.walls.iter_mut().find(|w| w.id == e.wall && w.roof_directive == RoofDirective::Auto && !w.is_curved());
+        if let Some(wall) = wall {
+            wall.roof_directive = match end {
+                End::Gable => RoofDirective::Gable,
+                End::DutchGable => RoofDirective::DutchGable,
+                End::HalfHip => RoofDirective::HalfHip,
+                End::Eave => RoofDirective::Hip,
+            };
+        }
+    }
+    told
+}
+
+/// Whether nothing would slope over the part `fp` of a building, all its own sides being told to be gable ends.
+pub(crate) fn all_gables(model: &ArchModel, fp: &Footprint) -> bool {
+    let level = |e: &FootprintEdge| e.against || directive(model, e.wall) == RoofDirective::Gable;
+    fp.meets_storey() && fp.edges.iter().all(level)
 }
 
 fn over_skeleton(model: &ArchModel, level: u32, roof: &Roof, fp: &Footprint) -> Result<Shaped, RoofError> {
@@ -240,8 +294,7 @@ fn over_skeleton(model: &ArchModel, level: u32, roof: &Roof, fp: &Footprint) -> 
         }
         return crate::roof_eaves::build(model, level, roof, fp, &slopes(fp));
     }
-    let geom = geometry_with(model, level, roof, fp.clone(), &slopes)?;
-    let mut planes = planes_over(&geom, roof)?;
+    let (geom, mut planes) = slopes_over(model, level, roof, fp.clone(), &slopes)?;
     if planes.is_empty() {
         return Err(RoofError::Degenerate);
     }
@@ -475,7 +528,7 @@ pub fn clean(mut ring: Vec<Vec2>) -> Vec<Vec2> {
 }
 
 /// The one ring around `a` and `b`, which share a border.
-fn join_rings(a: &[Vec2], b: &[Vec2]) -> Option<Vec<Vec2>> {
+pub(crate) fn join_rings(a: &[Vec2], b: &[Vec2]) -> Option<Vec<Vec2>> {
     let line = |r: &[Vec2]| [Polyline::from_points(r, true)];
     let joined = boolean_regions(&line(a), &line(b), BoolOp::Union).ok()?;
     let [ring] = joined.as_slice() else { return None };
@@ -502,7 +555,8 @@ fn on_edge(plane: &RoofPlane, a: Vec2, b: Vec2) -> bool {
 }
 
 /// Where the slopes beside a Dutch gable stand above its end slope: the line between them (the end slope
-/// on its left), the height of the end slope there, and the plane above.
+/// on its left), the height of the end slope there, and the plane above. Also where a roof stands above the wall of a
+/// higher storey it ends at ([`crate::roof_storeys::faces_over_storeys`]): the storey is on the left, `z` its wall's top.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GableFace {
     pub a: Vec2,
@@ -510,6 +564,13 @@ pub struct GableFace {
     pub z: f64,
     /// The index of the plane that goes on above.
     pub plane: usize,
+}
+
+impl GableFace {
+    /// Over the line from `a` to `b`, from the height `z` up to the plane number `plane`.
+    pub fn new((a, b): (Vec2, Vec2), z: f64, plane: usize) -> GableFace {
+        GableFace { a, b, z, plane }
+    }
 }
 
 /// The upright gables of the Dutch gables among `planes`.
@@ -542,9 +603,14 @@ pub fn shared<'a>(a: &'a [Vec2], b: &'a [Vec2]) -> impl Iterator<Item = (Vec2, V
 
 /// The common stretch of the segments `p`-`q` and `r`-`s` when they lie in one line.
 fn overlap(p: Vec2, q: Vec2, r: Vec2, s: Vec2) -> Option<(Vec2, Vec2)> {
+    common(p, q, r, s, NEAR)
+}
+
+/// The stretch of the segment `p`-`q` along which `r`-`s` is no further than `off` from its line.
+pub(crate) fn common(p: Vec2, q: Vec2, r: Vec2, s: Vec2, off: f64) -> Option<(Vec2, Vec2)> {
     let len = p.dist(q);
     let dir = (q - p) / len;
-    if len < NEAR || dir.cross(r - p).abs() > NEAR || dir.cross(s - p).abs() > NEAR {
+    if len < NEAR || dir.cross(r - p).abs() > off || dir.cross(s - p).abs() > off {
         return None;
     }
     let (u, v) = (dir.dot(r - p), dir.dot(s - p));
@@ -695,7 +761,7 @@ fn half_hip(model: &ArchModel, geom: &RoofGeom, roof: &Roof, i: usize, planes: &
 }
 
 /// The outline as eaves, as the plain roof stores them.
-fn outline_edges(outline: &Footprint, planes: &[RoofPlane]) -> Vec<RoofEdge> {
+pub(crate) fn outline_edges(outline: &Footprint, planes: &[RoofPlane]) -> Vec<RoofEdge> {
     let z = |p: Vec2| {
         let over = planes.iter().filter(|q| q.is_covering() && crate::ceiling::ring_holds(&q.ring, p));
         over.filter_map(|q| underside_z_of(q, p)).fold(f64::INFINITY, f64::min)

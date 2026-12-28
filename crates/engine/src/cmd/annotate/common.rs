@@ -194,7 +194,7 @@ pub(super) fn circle_at(s: &Session, p: Vec2) -> Option<RadialTarget> {
     if let Some(target) = radial_of(s, h, Some(p)) {
         return usable_radial_geometry(&target.geometry).then_some(target);
     }
-    let d = s.doc().ok()?;
+    let d = &*s.pick_doc().ok()?;
     let e = d.entity(h)?;
     let (EntityKind::Insert(ins), layer) = (&e.kind, &e.common.layer) else { return None };
     let ap = crate::cmd::curves::pick_aperture(s);

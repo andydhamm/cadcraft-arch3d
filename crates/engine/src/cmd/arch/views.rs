@@ -186,13 +186,11 @@ pub(super) fn common(cmd: &str, p: &Value, base: &mut ArchView) -> Result<()> {
 }
 
 /// Validate `view`, store it, generate its geometry at once and describe it.
-pub(super) fn create(s: &mut Session, cmd: &str, view: ArchView, layers: &[&str]) -> Result<Value> {
+pub(super) fn create(s: &mut Session, cmd: &str, view: ArchView) -> Result<Value> {
     view.validate().map_err(|e| bad(cmd, format!("invalid view: {e}")))?;
     let doc = s.doc_mut()?;
     let id = doc.arch.push_view(view).map_err(|e| bad(cmd, format!("{e}")))?;
-    for l in layers {
-        doc.ensure_layer(l);
-    }
+    super::planview::ensure_view_layers(doc);
     doc.touch_arch();
     let rev = doc.arch_revision;
     cadcraft_arch3d::views::refresh(&mut doc.arch, rev);
@@ -298,7 +296,7 @@ fn run_interior_elevation(s: &mut Session, p: &Value, room_v: &Value) -> Result<
         ..Default::default()
     };
     common(CMD, p, &mut v)?;
-    create(s, CMD, v, &["A-ELEV"])
+    create(s, CMD, v)
 }
 
 pub(super) fn run_elevation(s: &mut Session, p: &Value) -> Result<Value> {
@@ -334,7 +332,7 @@ pub(super) fn run_elevation(s: &mut Session, p: &Value) -> Result<Value> {
         ..Default::default()
     };
     common(CMD, p, &mut v)?;
-    create(s, CMD, v, &["A-ELEV"])
+    create(s, CMD, v)
 }
 
 /// The space round the elevations [`run_elevations`] makes, for their dimensions and titles (m).
@@ -411,7 +409,7 @@ fn run_section(s: &mut Session, p: &Value) -> Result<Value> {
         ..Default::default()
     };
     common(CMD, p, &mut v)?;
-    create(s, CMD, v, &["A-SECT", "A-SECT-MCUT"])
+    create(s, CMD, v)
 }
 
 /// Shortest distance, in metres, between two clicks that give a direction or a cut line.
@@ -633,6 +631,7 @@ pub(crate) fn refresh_views(s: &mut Session) {
     if let Ok(d) = s.doc_mut() {
         let rev = d.arch_revision;
         cadcraft_arch3d::views::refresh(&mut d.arch, rev);
+        super::planview::ensure_view_layers(d);
     }
 }
 
@@ -848,7 +847,7 @@ mod tests {
             room: Some(ArchId(1)),
             wall: Some(ArchId(5)),
             notes: vec![dim, attached],
-            generated: Some(geometry),
+            generated: Some(geometry.into()),
             ..ArchView::default()
         });
         let rows = views_json(&m);

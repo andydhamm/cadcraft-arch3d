@@ -36,7 +36,7 @@ pub(super) const TABLES: &[ParamTable] = &[
         "roofauto",
         &[
             &[
-                may("level", "name|index", ""),
+                may("level", "name|index", "the top one when left out; what no higher storey stands on is roofed"),
                 may("walls", "", "what it does over single walls").each(&[&[
                     must("wall", "\"w0\"", ""),
                     may("roof", "auto|hip|gable|valley|shed|dutchGable|halfHip", ""),

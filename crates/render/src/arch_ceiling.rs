@@ -7,7 +7,7 @@ use cadcraft_doc::Drawing;
 use cadcraft_doc::arch::soffit_handle;
 
 use crate::DisplayList;
-use crate::arch::{arch_layer_skipped, layer_transparency, on_shown_level, push_polyline_with_transparency};
+use crate::arch::{arch_layer_skipped, layer_transparency, on_layer, on_shown_level, push_polyline_with_transparency};
 use crate::arch_electrical::dashed_segments;
 
 /// Append every interior soffit's dashed plan outline to `list`.
@@ -35,6 +35,7 @@ pub(crate) fn push_ceiling(d: &Drawing, list: &mut DisplayList, plotting: bool) 
             push_polyline_with_transparency(list, soffit_handle(s.id), &ink, &dash, transparency);
         }
     }
+    on_layer(d, list, plotting, layer);
 }
 
 #[cfg(test)]

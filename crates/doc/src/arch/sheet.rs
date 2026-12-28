@@ -480,6 +480,9 @@ pub struct ViewPatternLine {
     pub object: ArchId,
     /// Material name.
     pub material: String,
+    /// How far apart on the sheet the lines of the widest set are that it belongs to, metres: a drawing in which
+    /// they come too close leaves the line out. 0 = it is always drawn.
+    pub spacing: f64,
 }
 
 /// A generated text label.

@@ -12,8 +12,8 @@ use cadcraft_doc::{Level, Wall};
 use cadcraft_geom::{Mat3, Vec2};
 use serde_json::{Value, json};
 
-use super::delete::{outside_walls, with_ceilings};
-use super::roofauto::refresh_auto_roofs_on;
+use super::delete::{roof_follows, standing_walls, storeys_from, with_ceilings};
+use super::roofauto::{levels_with_roofs, refresh_auto_roofs_on};
 use super::wall::MIN_INSIDE_RADIUS;
 use super::wall_split::wall_type_default;
 use super::{DEFAULT_EXT_THICKNESS, DEFAULT_INT_THICKNESS, MIN_WALL_THICKNESS, wall_layers};
@@ -30,7 +30,7 @@ pub fn specs() -> Vec<CommandSpec> {
 
 /// Change the walls with `f`, in one undo step, or leave the drawing as it was when `f` refuses.
 /// The rooms round the walls follow them, and so do the automatic roofs of the levels whose outside
-/// walls changed and still close. `moved` is what [`rooms_follow`] takes.
+/// walls changed and still close under them ([`roof_follows`]). `moved` is what [`rooms_follow`] takes.
 pub(crate) fn change_walls<T>(s: &mut Session, moved: Option<(&[ArchId], &Mat3)>, f: impl FnOnce(&mut ArchModel) -> Result<T>) -> Result<T> {
     let before = s.doc()?.arch.clone();
     let mut after = before.clone();
@@ -38,18 +38,20 @@ pub(crate) fn change_walls<T>(s: &mut Session, moved: Option<(&[ArchId], &Mat3)>
     rooms_follow(&mut after, &before, moved);
     super::room::guard_doors(&before, &after, "wall")?;
     let outside = |m: &ArchModel, level: u32| -> Vec<Wall> {
-        let (ids, _) = outside_walls(m, level);
+        let ids: HashSet<ArchId> = storeys_from(m, level).into_iter().flat_map(|l| standing_walls(m, l)).collect();
         m.walls.iter().filter(|w| ids.contains(&w.id)).cloned().collect()
     };
-    let mut levels: Vec<u32> = before.roofs.iter().map(|r| r.level).collect();
-    levels.retain(|l| {
-        let (standing, outline) = outside_walls(&after, *l);
-        standing.is_subset(&outline) && outside(&before, *l) != outside(&after, *l)
-    });
-    with_ceilings(s, |d| {
+    let mut levels = levels_with_roofs(&before);
+    levels.retain(|l| outside(&before, *l) != outside(&after, *l));
+    let (mut levels, open): (Vec<u32>, Vec<u32>) = levels.into_iter().partition(|l| roof_follows(&after, *l));
+    // A house copied with its roof has it already.
+    let roofs_on = |m: &ArchModel, l: u32| m.roofs.iter().filter(|r| r.level == l && !r.manual && !r.hand_edited).count();
+    levels.retain(|l| roofs_on(&after, *l) <= roofs_on(&before, *l));
+    let roofs = with_ceilings(s, |d| {
         d.arch = after;
-        refresh_auto_roofs_on(d, |l| levels.contains(&l));
+        refresh_auto_roofs_on(d, |l| levels.contains(&l)).keep_open(d, &open)
     })?;
+    roofs.tell(s);
     Ok(out)
 }
 

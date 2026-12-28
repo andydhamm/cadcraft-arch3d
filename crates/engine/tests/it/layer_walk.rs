@@ -529,3 +529,20 @@ fn walking_counts_and_picks_the_parts_of_a_house() {
     let d = doc(&s);
     assert!(d.layer("A-WALL").is_some() && d.layer("A-DOOR").is_some());
 }
+
+/// The contours of a terrain and the marks of the views lie on layers no object is on by itself; PURGE leaves them.
+#[test]
+fn purge_leaves_the_layers_of_contours_and_marks() {
+    let mut s = Session::new();
+    let mut run = |id: &str, p: serde_json::Value| s.execute(id, &p).unwrap_or_else(|e| panic!("{id}: {e}"));
+    run("wall", json!({ "points": [[0, 0], [8, 0], [8, 6], [0, 6]], "closed": true }));
+    run("terrain", json!({ "boundary": [[-10, -10], [20, -10], [20, 20], [-10, 20]], "csvText": "-9,-9,0\n19,-9,1\n19,19,3\n-9,19,2\n" }));
+    run("elevation", json!({ "side": "south", "name": "South", "at": [0, 30], "scale": 50 }));
+    for name in ["C-TOPO-MINR", "A-NOBODY"] {
+        run("layer.new", json!({ "name": name, "color": 3 }));
+    }
+    run("purge", json!({ "type": "layers" }));
+    let has = |n: &str| s.doc().unwrap().layer(n).is_some();
+    assert!(has("C-TOPO-MINR"), "the contours");
+    assert!(!has("A-NOBODY"), "nothing draws on it");
+}

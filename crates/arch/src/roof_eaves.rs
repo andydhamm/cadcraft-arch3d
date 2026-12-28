@@ -5,6 +5,7 @@
 //! the roof. The planes over that wider outline are the roof's, and are then trimmed to the overhangs asked for.
 
 use crate::roof::{Footprint, FootprintEdge, RoofError, geometry_with, outset_footprint, planes_over};
+use crate::roof_cut::{self, Piece, Spread};
 use crate::roof_shape::{Shaped, clean, elevation, plane_edges, shared};
 use cadcraft_doc::arch::PlanePart;
 use cadcraft_doc::{ArchId, ArchModel, Roof, RoofPlane};
@@ -20,6 +21,11 @@ fn usable(v: Option<f64>) -> Option<f64> {
     v.filter(|v| v.is_finite() && *v >= 0.0)
 }
 
+/// How far the roof reaches past the wall of `edge`: not at all where a higher storey stands on it.
+pub(crate) fn past(model: &ArchModel, roof: &Roof, edge: &FootprintEdge) -> f64 {
+    if edge.against { 0.0 } else { overhang_at(model, roof, edge.wall) }
+}
+
 /// How far the roof reaches past `wall`.
 pub(crate) fn overhang_at(model: &ArchModel, roof: &Roof, wall: ArchId) -> f64 {
     model.wall(wall).and_then(|w| usable(w.roof_overhang)).unwrap_or(roof.overhang).max(0.0)
@@ -32,7 +38,7 @@ pub(crate) fn eave_at(model: &ArchModel, level: u32, wall: ArchId) -> f64 {
 
 /// Whether a wall round `fp` has an overhang or an eave height that is not the one it would have anyway.
 pub(crate) fn has_own(model: &ArchModel, roof: &Roof, fp: &Footprint) -> bool {
-    fp.edges.iter().filter_map(|e| model.wall(e.wall)).any(|w| {
+    fp.edges.iter().filter(|e| !e.against).filter_map(|e| model.wall(e.wall)).any(|w| {
         let differs = |own: Option<f64>, usual: f64| usable(own).is_some_and(|v| (v - usual).abs() > SAME);
         differs(w.roof_overhang, roof.overhang) || differs(w.eave_height, w.height)
     })
@@ -47,25 +53,29 @@ pub(crate) fn without_own(model: &ArchModel) -> ArchModel {
     plain
 }
 
+const NO_FIT: RoofError = RoofError::Shape("the walls' own overhangs and eave heights do not fit one roof");
+
 /// `fp` moved out by each wall's overhang.
 pub(crate) fn outline(model: &ArchModel, roof: &Roof, fp: &Footprint) -> Result<Footprint, RoofError> {
-    let over: Vec<f64> = fp.edges.iter().map(|e| overhang_at(model, roof, e.wall)).collect();
+    let over: Vec<f64> = fp.edges.iter().map(|e| past(model, roof, e)).collect();
+    if fp.meets_storey() {
+        return roof_cut::moved(fp, &over).map(|l| l.fp).ok_or(NO_FIT);
+    }
     match over.first() {
         Some(first) if over.iter().all(|o| (o - first).abs() <= SAME) => outset_footprint(fp, *first),
-        _ => moved_out(fp, &over),
+        _ => moved_out(fp, &over).map(|l| l.fp),
     }
 }
 
-/// `fp` with edge `i` moved out by `by[i]`.
-fn moved_out(fp: &Footprint, by: &[f64]) -> Result<Footprint, RoofError> {
-    let outer =
-        crate::poly::offset_polygon(&fp.outer, by, true).ok_or(RoofError::Shape("the walls' own overhangs and eave heights do not fit one roof"))?;
-    Ok(Footprint::of(outer, fp.edges.iter().map(|e| e.wall)))
+/// `fp`, which no storey stands beside, with edge `i` moved out by `by[i]`.
+fn moved_out(fp: &Footprint, by: &[f64]) -> Result<Spread, RoofError> {
+    let outer = crate::poly::offset_polygon(&fp.outer, by, true).ok_or(NO_FIT)?;
+    Ok(Spread::plain(Footprint::of(outer, fp.edges.iter().map(|e| e.wall))))
 }
 
 /// The planes and edges over `fp` with the slope over each edge in `slopes` (infinite for a gable).
 pub(crate) fn build(model: &ArchModel, level: u32, roof: &Roof, fp: &Footprint, slopes: &[f64]) -> Result<Shaped, RoofError> {
-    let over: Vec<f64> = fp.edges.iter().map(|e| overhang_at(model, roof, e.wall)).collect();
+    let over: Vec<f64> = fp.edges.iter().map(|e| past(model, roof, e)).collect();
     let eaves: Vec<f64> = fp.edges.iter().map(|e| eave_at(model, level, e.wall)).collect();
     // Where each slope's own eave line lies, and the lowest of them.
     let lines: Vec<f64> = eaves.iter().zip(slopes).zip(&over).map(|((z, s), o)| if s.is_finite() { z - s * o } else { f64::INFINITY }).collect();
@@ -82,22 +92,64 @@ pub(crate) fn build(model: &ArchModel, level: u32, roof: &Roof, fp: &Footprint, 
         }
         by.push(over + more);
     }
-    let wide = moved_out(fp, &by)?;
-    let real = moved_out(fp, &over)?;
+    let (wide, real) = if fp.meets_storey() {
+        roof_cut::widened(fp, &by).zip(roof_cut::moved(fp, &over)).ok_or(NO_FIT)?
+    } else {
+        (moved_out(fp, &by)?, moved_out(fp, &over)?)
+    };
 
     let flush = Roof { overhang: 0.0, ..roof.clone() };
+    let slope_of = |k: usize| if wide.fp.edges.get(k).is_some_and(|e| e.against) { None } else { slopes.get(*wide.from.get(k)?).copied() };
     let at = |outline: &Footprint| -> Vec<f64> {
-        if outline.edges.len() == slopes.len() {
-            return slopes.to_vec();
+        if outline.edges.len() == wide.fp.edges.len() {
+            return (0..wide.fp.edges.len()).map(|k| slope_of(k).unwrap_or(f64::INFINITY)).collect();
         }
-        let of = |wall: ArchId| fp.edges.iter().zip(slopes).find(|(e, _)| e.wall == wall).map_or(roof.slope(), |(_, s)| *s);
-        outline.edges.iter().map(|e| of(e.wall)).collect()
+        let of = |wall: ArchId| fp.edges.iter().zip(slopes).find(|(e, _)| e.wall == wall && !e.against).map_or(roof.slope(), |(_, s)| *s);
+        outline.edges.iter().map(|e| if e.against { f64::INFINITY } else { of(e.wall) }).collect()
     };
-    let geom = geometry_with(model, level, &flush, wide.clone(), &at)?;
-    let mut planes = Vec::new();
-    for plane in planes_over(&geom, &flush)? {
+    let geom = geometry_with(model, level, &flush, wide.fp.clone(), &at)?;
+    if !fp.meets_storey() {
+        return cut_to(&real.fp, &wide.fp, planes_over(&geom, &flush)?, (&over, &eaves));
+    }
+    let mut pieces = Vec::new();
+    for (_, plane) in planes_over(&geom, &flush)? {
         let start = Vec2::new(plane.base_edge[0], plane.base_edge[1]);
-        let nearest = (0..wide.outer.len()).min_by(|a, b| gap(&wide, *a, start).total_cmp(&gap(&wide, *b, start)));
+        let nearest = (0..wide.fp.outer.len()).min_by(|a, b| gap(&wide.fp, *a, start).total_cmp(&gap(&wide.fp, *b, start)));
+        let i = nearest.ok_or(RoofError::Degenerate)?;
+        let of = *wide.from.get(i).ok_or(RoofError::Degenerate)?;
+        let (over, eave_z) = over.get(of).copied().zip(eaves.get(of).copied()).ok_or(RoofError::Degenerate)?;
+        let plane = RoofPlane { overhang: over, eave_z, part: PlanePart::Skirt, ..plane };
+        let Some(edge) = wide.fp.edges.get(i).filter(|_| wide.turn.get(i) == Some(&true)) else {
+            pieces.push(Piece { plane, of, turn: None });
+            continue;
+        };
+        // The eave that turns a corner lies as far out as its slope was carried; the roof's own overhang is less.
+        let up = (edge.b - edge.a).normalized().perp();
+        let at = edge.a + up * by.get(of).copied().unwrap_or(over);
+        let (p, q) = (at - up * over, at - up * over + (edge.b - edge.a));
+        pieces.push(Piece { plane: RoofPlane { base_edge: [p.x, p.y, q.x, q.y], ..plane }, of, turn: Some((at, up)) });
+    }
+    let mut planes = Vec::new();
+    for t in roof_cut::trimmed(pieces, &real.fp)? {
+        // A slope that turns a corner has no eave of its own.
+        let edge = real.along(t.of).filter(|_| t.turn.is_none());
+        let base_edge = edge.map_or(t.plane.base_edge, |e| eave_line(e, &t.plane.ring));
+        planes.push(RoofPlane { base_edge, ..t.plane });
+    }
+    if planes.is_empty() {
+        return Err(RoofError::Degenerate);
+    }
+    let edges = plane_edges(&real.fp, &planes);
+    Ok((planes, edges))
+}
+
+/// The planes made over the outline `wide`, whose edges have the overhangs `over` and the eave heights `eaves`, trimmed
+/// to `real`.
+fn cut_to(real: &Footprint, wide: &Footprint, made: Vec<(usize, RoofPlane)>, (over, eaves): (&[f64], &[f64])) -> Result<Shaped, RoofError> {
+    let mut planes = Vec::new();
+    for (_, plane) in made {
+        let start = Vec2::new(plane.base_edge[0], plane.base_edge[1]);
+        let nearest = (0..wide.outer.len()).min_by(|a, b| gap(wide, *a, start).total_cmp(&gap(wide, *b, start)));
         let i = nearest.ok_or(RoofError::Degenerate)?;
         let (Some(edge), Some(over), Some(eave)) = (real.edges.get(i), over.get(i), eaves.get(i)) else { return Err(RoofError::Degenerate) };
         for ring in trimmed(&plane.ring, &real.outer)? {
@@ -115,12 +167,8 @@ pub(crate) fn build(model: &ArchModel, level: u32, roof: &Roof, fp: &Footprint, 
     if planes.is_empty() {
         return Err(RoofError::Degenerate);
     }
-    let edges = plane_edges(&real, &planes);
+    let edges = plane_edges(real, &planes);
     Ok((planes, edges))
-}
-
-fn gap(outline: &Footprint, i: usize, p: Vec2) -> f64 {
-    outline.outer.get(i).map_or(f64::INFINITY, |q| q.dist(p))
 }
 
 /// The parts of `ring` over `outline`.
@@ -129,6 +177,10 @@ fn trimmed(ring: &[Vec2], outline: &[Vec2]) -> Result<Vec<Vec<Vec2>>, RoofError>
     let parts = boolean_regions(&line(ring), &line(outline), BoolOp::Intersect).map_err(|_| RoofError::Skeleton)?;
     let rings = parts.iter().map(|p| clean(p.vertices.iter().map(|v| v.p).collect()));
     Ok(rings.filter(|r| crate::poly::ring_area(r) > 1e-6).map(|r| crate::poly::ensure_ccw(&r)).collect())
+}
+
+fn gap(outline: &Footprint, i: usize, p: Vec2) -> f64 {
+    outline.outer.get(i).map_or(f64::INFINITY, |q| q.dist(p))
 }
 
 /// The stretch of the eave on `edge` that `ring` reaches, or all of it when a neighbour's slope takes the eave.

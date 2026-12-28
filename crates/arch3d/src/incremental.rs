@@ -566,6 +566,8 @@ struct RoofIn {
     frame: Members,
     /// The sides of its planes, with the walls and the other roofs along them.
     sides: Vec<Vec<crate::roof_edge::Side>>,
+    /// Where it stands above a higher storey that it ends at.
+    ends: Vec<cadcraft_arch::roof_shape::GableFace>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1040,7 +1042,8 @@ impl Sections {
                 paints.extend(paints_under(model, &key));
                 let below = roof.planes.iter().find_map(|p| p.eave_wall);
                 let shaped = roof.planes.iter().any(|p| p.part != Default::default());
-                let wall = if shaped { crate::roof_skin::Skin::of_wall(model, below) } else { Default::default() };
+                let mut ends = cadcraft_arch::roof_storeys::faces_over_storeys(model, roof);
+                let wall = if shaped || !ends.is_empty() { crate::roof_skin::Skin::of_wall(model, below) } else { Default::default() };
                 let mut covered = roof.clone();
                 let open = frame::planes_shown(model, roof);
                 for i in &open {
@@ -1048,12 +1051,15 @@ impl Sections {
                         p.ring.clear();
                     }
                 }
+                // What stands under slopes that show their frame shows it too.
+                ends.retain(|f| !open.contains(&f.plane));
                 (
                     roof.id,
                     RoofIn {
                         roof: covered,
                         frame: house.roof_in(roof.id, &open),
                         sides: crate::roof_edge::sides(Some(model), roof),
+                        ends,
                         eave_z: eave_z(model, roof.level),
                         paints,
                         wall,
@@ -1063,7 +1069,7 @@ impl Sections {
             })
             .collect();
         let roofs = parts(pf, roof_items, |i| {
-            let made = crate::roof::roof_meshes_with(&i.roof, i.eave_z, &i.wall, &i.cuts, &i.sides);
+            let made = crate::roof::roof_meshes_with(&i.roof, i.eave_z, &i.wall, (&i.cuts, &i.ends), &i.sides);
             let made = made.into_iter().filter(|m| !m.positions.is_empty());
             // The upright parts carry the wall's covering already.
             let (upright, slopes) = made.partition(|m| crate::roof_skin::is_roof_wall(&m.material));

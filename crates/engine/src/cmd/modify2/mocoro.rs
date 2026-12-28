@@ -279,7 +279,7 @@ impl Interactive for MocoroM {
                     "Rotate" => Mode::Rotate,
                     "Scale" => {
                         // In place, so objects on a locked layer are left alone and left out.
-                        self.extents = s.try_doc().and_then(|d| selection_extents(d, &self.objs, false));
+                        self.extents = s.shown().ok().and_then(|d| selection_extents(&d, &self.objs, false));
                         self.relative = false;
                         Mode::Scale
                     }

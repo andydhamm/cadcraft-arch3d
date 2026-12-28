@@ -144,6 +144,33 @@ cargo run -q -p cadcraft-cli -- run --metric \
   --cmd 'planview.list {}'
 ```
 
+An open plan view sets the layers of the plan. Sheets look the same whichever plan view is open: the title block, the
+schedules, and the plans, elevations and sections on them. (Only a plan put on a sheet without a level still follows the
+level that is shown.) Commands on a sheet, such as `trim`, `extend`, `zoom` or a selection window, see what the sheet shows.
+A layer you turn on, off, freeze or fade yourself is so on the sheets, and under the next plan view, from then on: with a
+layer command or a saved layer state, and also when you set it to what the plan view had made it. When the plan view closes,
+the plan stays as it is, and the elevations and sections beside it, and the framing, are as they were before. The layer list
+can then say that a layer is off which the sheets still show, or the other way round: the reply of `layer` has `onSheets` for
+each of these, and the Layer Properties Manager shows a small sheet beside its lamp, crossed out when the layer is not on
+the sheets.
+
+A layer state or a named view that you save while a plan view is open remembers which layers that view had changed. It gives
+the plan its layers back and leaves the sheets as they were.
+
+An older version kept no note of what plan views had changed. When you open a drawing it saved, the program works that out
+from the layers, for the plan view that is open, for the ones before it, and also when all of them were closed. The sheets
+show the title block, the elevations and everything else that those views hid, at once. Layers that you had turned off
+yourself stay off, but for those that such a view turns off as well: nothing in the file says whose doing that was. Turn
+them off once more if it was yours.
+
+A viewport that you put on a layout yourself (`layout.new`, `mview`) belongs to no sheet. It is a window on the model as it
+is: what it shows follows the open plan view and the layer list.
+
+Other programs know nothing of plan views and go by the layer list alone. When you export a DWG or DXF file with a plan
+view open, or after one, they leave out what the list says is off, on the sheets as well, such as the title block under a
+framing plan or the elevations under a roof plan. `export` names every such layer in its `warnings`. Open the plan view
+Working first to keep everything.
+
 ## Dimensions
 
 Dimensions in the plan are associative: a dimension can attach each end to the building instead of to a bare point,
@@ -260,6 +287,10 @@ one step and lined up below the plan; `section` cuts along the line `from`–`to
 Views are numbered `v0`, `v1`, … in the order they are made. `arch.inspect {"views":true}` lists every view
 with its geometry and its overall width and height dimensions, and `view.delete {"id":"v4"}` removes one.
 
+What a section cuts of the building is filled, and the ground is hatched. The courses and joints of brick, siding and
+roofing thin out with the scale: at a small one only every second, fourth or eighth line is drawn, and zooming in brings
+the others back.
+
 ```sh
 cargo run -q -p cadcraft-cli -- run --metric \
   --cmd 'wall {"points":[[0,0],[10,0],[10,8],[0,8],[0,0]],"thickness":0.2,"height":2.4,"exterior":true}' \
@@ -356,7 +387,28 @@ not fit under the top of its wall.
 ## Roof styles, dormers and skylights
 
 `roofauto` makes a roof in one of ten styles over the outside walls of the top level, and `roof.edit` changes it
-later; both take the same settings, and the Properties of a selected roof show them.
+later; both take the same settings, and the Properties of a selected roof show them. `level` names another level, by
+its name or its number (`"level": 0`); a level the drawing does not have is refused.
+
+Where a higher storey stands on part of the level and the roof would go into it, the roof covers the rest and runs up
+against the walls of that storey, with no eave and no overhang there. Any other roof is left as it is. It follows when
+the storey changes, moves to another height or is deleted. A level with a storey on all of it has nothing to roof, and
+`roofauto` says so; when such a storey is drawn over a roof, the roof goes, and the reply of the command names it under
+`roofsRemoved`. It comes back with its settings when that storey goes or moves off (`roofsRestored`).
+
+Beside the storey the roof keeps its style, its overhang and its gable ends; a `flat` or `shed` roof keeps its plane and a
+flat roof its parapet. Where the slopes made for the rest would not meet, the roof is that of the whole building cut off
+at the storey. When even that does not close, the eaves next to the storey hang over less, or all of them do, or the
+slopes are plain. The reply says which under `warnings`, and under `roofsFitted` when the roof changed by itself. Where
+the roof is higher than the storey it ends at, an upright wall closes it over the storey's wall.
+
+Attic rooms whose walls end under the roof leave it whole, and so does a building beside the level unless its walls are
+higher than the whole roof. While the outside walls of a storey do not stand round one closed outline, because one was
+deleted or moved or an inside wall is marked as an outside one, the roof below stays as it was (`roofsKept` in the reply),
+and `roofauto` on that level is refused, unless another building stands there: then that has its roof and the one under
+the storey goes on through it. The same goes for the walls under the roof itself, and `roofsKept` names it then too. When
+such a house is moved or mirrored with all its outside walls, the roof goes along. A wall by itself in the garden does
+not matter.
 
 | `style` | The roof | Its own settings |
 | --- | --- | --- |
@@ -736,7 +788,7 @@ end of the row lists every style, and the wheel moves the row sideways.
 | Hidden Line | `hidden-line` | Edges alone, those behind something left out |
 | Glass House | `glass-house` | Everything see-through |
 | Clay | `clay` | A plain grey model under the same light |
-| Technical | `technical` | Flat material colours with dark outlines |
+| Technical | `technical` | Flat material colours with dark outlines; a material with a picture or a pattern in its mean colour |
 | Line Drawing | `line-drawing` | Ink on white paper as drawn by hand: outlines heavy, inner edges light, far ones faint |
 | Vector | `vector` | Each surface in the one colour of its material, in up to three flat tones, with thin outlines and a flat sun shadow |
 | Watercolor | `watercolor` | Washes of the materials' colours on paper that stays bare at the border, with loose ink lines |

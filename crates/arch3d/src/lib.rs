@@ -736,7 +736,8 @@ impl DirtyParts<'_> {
             let r_meshes: Vec<Mesh> = if needs_rebuild {
                 let eave_z = self.eave_height(roof.level);
                 let sides = roof_edge::sides(Some(self.model), roof);
-                let made = roof::roof_meshes_with(roof, eave_z, &roof_skin::Skin::default(), &[], &sides);
+                let ends = cadcraft_arch::roof_storeys::faces_over_storeys(self.model, roof);
+                let made = roof::roof_meshes_with(roof, eave_z, &roof_skin::Skin::default(), (&[], &ends), &sides);
                 made.into_iter().filter(|m| !m.positions.is_empty()).collect()
             } else {
                 self.reused(roof.id)

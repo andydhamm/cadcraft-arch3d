@@ -44,9 +44,36 @@ pub(crate) fn in_acad(states: &[LayerState]) -> Vec<bool> {
         .collect()
 }
 
-/// The states CADCraft's own record keeps (those [`in_acad`] leaves out).
+/// The states CADCraft's own record keeps (those [`in_acad`] leaves out). AutoCAD's form has no place for what plan views
+/// had changed on the layers either: of a state in that form its own record has the name and this alone ([`merge_own`]).
 pub(crate) fn own(states: &[LayerState]) -> Vec<LayerState> {
-    states.iter().zip(in_acad(states)).filter(|(_, acad)| !acad).map(|(st, _)| st.clone()).collect()
+    let changes = |st: &LayerState| LayerState { name: st.name.clone(), plan_layers: st.plan_layers.clone(), ..Default::default() };
+    let kept = |(st, acad): (&LayerState, bool)| match (acad, &st.plan_layers) {
+        (false, _) => Some(st.clone()),
+        (true, Some(_)) => Some(changes(st)),
+        (true, None) => None,
+    };
+    states.iter().zip(in_acad(states)).filter_map(kept).collect()
+}
+
+/// Add to `states`, those of AutoCAD's dictionary, the ones of CADCraft's `own` record that it doesn't hold, and what
+/// the record says of the others ([`own`]).
+pub(crate) fn merge_own(states: &mut Vec<LayerState>, own: Vec<LayerState>, most: usize) {
+    let mut at: HashMap<String, usize> = states.iter().enumerate().map(|(i, s)| (s.name.clone(), i)).collect();
+    for st in own {
+        if let Some(there) = at.get(&st.name).and_then(|i| states.get_mut(*i)) {
+            if there.plan_layers.is_none() {
+                there.plan_layers = st.plan_layers;
+            }
+            continue;
+        }
+        // The rest of a state that another program deleted from AutoCAD's dictionary.
+        let rest = st.plan_layers.is_some() && st.layers.is_empty() && st.rules.is_empty();
+        if !rest && states.len() < most {
+            at.insert(st.name.clone(), states.len());
+            states.push(st);
+        }
+    }
 }
 
 /// Handles of the objects that hold the drawing's states in AutoCAD's form.

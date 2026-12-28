@@ -46,7 +46,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("export", "Export...", run_export)
             .menu(&["File", "Export..."])
             .alias(&["exp"])
-            .params("{path? (else returns base64 `data`), format?: dxf|dwg|svg|png|pdf (default: the path's extension), view?: \"v<n>\" (png/svg/pdf of that elevation or section only, framed with a 5 % margin), level?: name|index (the plan of that level; the shown level is restored), planView?: name (the plan as that saved plan view shows it; the session keeps its tabs and layers), version?: 2000|2004|2007|2010|2013|2018 (DXF and DWG; default: the drawing's own), binary?: false (DXF only), background?: white|transparent (SVG only; page background only, opaque entities such as WIPEOUT still paint as before; default white), trueSize?: false (SVG only; width and height in mm at the drawing's own size, no margin, only layers that plot, for laser cutters and other CAM; the units come from INSUNITS, and a unitless drawing counts as mm)} → {format, bytes, version? (DXF and DWG), path? | data, warnings?: what an image draws short of the drawing}")
+            .params("{path? (else returns base64 `data`), format?: dxf|dwg|svg|png|pdf (default: the path's extension), view?: \"v<n>\" (png/svg/pdf of that elevation or section only, framed with a 5 % margin), level?: name|index (the plan of that level; the shown level is restored), planView?: name (the plan as that saved plan view shows it; the session keeps its tabs and layers), version?: 2000|2004|2007|2010|2013|2018 (DXF and DWG; default: the drawing's own), binary?: false (DXF only), background?: white|transparent (SVG only; page background only, opaque entities such as WIPEOUT still paint as before; default white), trueSize?: false (SVG only; width and height in mm at the drawing's own size, no margin, only layers that plot, for laser cutters and other CAM; the units come from INSUNITS, and a unitless drawing counts as mm)} → {format, bytes, version? (DXF and DWG), path? | data, warnings?: what an image draws short of the drawing, and what other programs leave out of the sheets}")
             .noundo(),
         CommandSpec::new("preview", "Plot Preview", run_preview)
             .menu(&["File", "Plot Preview"])
@@ -353,6 +353,9 @@ fn export_inner(s: &mut Session, p: &Value) -> Result<Value> {
         let hook_name = path.and_then(|p| std::path::Path::new(p).file_name()).map_or_else(|| file.clone(), |n| n.to_string_lossy().to_string());
         super::file::write_noted(hooks, &d, &hook_name, image).map_err(|e| bad("export", e))?
     };
+    if drawing_format {
+        notes.extend(super::arch::planview::off_sheets_elsewhere(s.doc()?));
+    }
     if true_size && d.header.i64("INSUNITS", 0) == 0 {
         notes.push("The drawing has no insertion unit, so one drawing unit was written as 1 mm. Set the unit with UNITS for another size.".into());
     }
@@ -612,7 +615,7 @@ fn import_drawing(s: &mut Session, src: &Drawing, at: Vec2, scale: f64, file: &s
     notes.into_iter().for_each(|n| s.echo(n));
     s.set_selection(handles.clone());
     // The objects as ZOOM Extents counts them: none on a frozen layer.
-    let d = s.doc()?;
+    let d = &*s.shown()?;
     let mut cache = cadcraft_doc::BlockBoundsCache::default();
     let boxes: Vec<Bounds2> = handles
         .iter()
@@ -782,6 +785,8 @@ fn run_preview(s: &mut Session, p: &Value) -> Result<Value> {
     let mut ropts = cadcraft_render::Options {
         tolerance: if tol.is_finite() && tol > 0.0 { tol } else { 0.01 },
         min_dash: 0.0,
+        // The preview may have fewer pixels than the paper has lines.
+        paper_mm: est * sheet.unit_mm.min(px_per_paper_unit * cadcraft_render::PIXEL_MM),
         text: true,
         fill: true,
         lineweights,
@@ -1344,7 +1349,7 @@ mod tests {
         g.lines.push(ViewLine { a: [4.0, 0.0], b: [4.0, 3.0], ..Default::default() });
         g.rings.push(ViewRing { points: vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]], ..Default::default() });
         let d = s.doc_mut().unwrap();
-        d.arch.views.push(ArchView { id: ArchId(0), name: "front".into(), generated: Some(g), ..Default::default() });
+        d.arch.views.push(ArchView { id: ArchId(0), name: "front".into(), generated: Some(g.into()), ..Default::default() });
         // Keep the generated geometry current so the export does not regenerate it.
         let rev = d.arch_revision;
         if let Some(v) = d.arch.views.first_mut().and_then(|v| v.generated.as_mut()) {

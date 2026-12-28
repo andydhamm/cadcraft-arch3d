@@ -328,7 +328,7 @@ impl StretchM {
             Input::Pick(hs) => self.add(s, hs, true),
             Input::Text(t) | Input::Keyword(t) => {
                 self.corner = None;
-                let d = s.doc()?;
+                let d = &*s.pick_doc()?;
                 let space = s.space();
                 let store = d.space(&space);
                 let frozen = s.viewport_frozen();

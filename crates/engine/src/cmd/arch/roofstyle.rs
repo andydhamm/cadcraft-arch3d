@@ -1,7 +1,7 @@
 //! The settings of an automatic roof's style, as `roofauto` and `roof.edit` take them, `roof.edit`
 //! itself and `wall.roof`.
 
-use cadcraft_arch::roof::{RoofError, build_roof};
+use cadcraft_arch::roof::{RoofError, fit_roof};
 use cadcraft_doc::Drawing;
 use cadcraft_doc::arch::{
     ArchId, ArchModel, GableTrim, Parapet, Roof, RoofDirective, RoofShape, RoofStyle, RoofTrim, TailEnd, Wall, roof_label, wall_label,
@@ -198,7 +198,7 @@ pub(super) fn with_not_built(cmd: &str, s: &Session, p: &Value, id: ArchId, mut 
 /// The sentence a failed roof build is refused with.
 pub(super) fn refusal(e: RoofError) -> EngineError {
     match e {
-        RoofError::Shape(why) => EngineError::Other(why.to_string()),
+        RoofError::Shape(_) | RoofError::Covered | RoofError::OpenStorey => EngineError::Other(e.to_string()),
         e => EngineError::Other(format!("roof build failed: {e:?}")),
     }
 }
@@ -331,13 +331,13 @@ fn run_roof_edit(s: &mut Session, p: &Value) -> Result<Value> {
         roof.pitch_rise = roof.shape.style.default_rise() * roof.pitch_run / 12.0;
     }
     dimensions(cmd, p, &mut roof)?;
-    let built = build_roof(model, roof.level, &roof).map_err(refusal)?;
+    let (built, fit) = fit_roof(model, roof.level, &roof).map_err(refusal)?;
     let walls = model.walls.clone();
     let doc = s.doc_mut()?;
     doc.arch.walls = walls;
     replace_roof(doc, Roof { covering: roof.covering, ..built });
     let planes = doc.arch.roof(id).map_or(0, |r| r.planes.len());
-    with_not_built(cmd, s, p, id, json!({ "id": roof_label(id), "planes": planes }))
+    with_not_built(cmd, s, p, id, json!({ "id": roof_label(id), "planes": planes })).map(|reply| super::roofauto::with_fit(reply, fit))
 }
 
 /// Change the edges of a roof drawn or edited by hand, whose planes stay as they are.

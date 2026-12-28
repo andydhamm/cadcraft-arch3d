@@ -193,6 +193,7 @@ fn create_roof_plane(
     doc.ensure_layer("A-ROOF");
     let arch = &mut doc.arch;
 
+    // Without a level the plane belongs to the top one.
     let level_idx = level.unwrap_or_else(|| arch.levels.iter().map(|l| l.index).max().unwrap_or(0));
     let lev = arch.level(level_idx).cloned().unwrap_or_else(Level::default);
 

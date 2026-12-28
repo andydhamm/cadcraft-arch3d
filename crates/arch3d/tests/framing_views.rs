@@ -44,7 +44,7 @@ fn section(framing: bool, x: f64) -> ArchView {
 fn made(m: &mut ArchModel, v: ArchView) -> ViewGeometry {
     m.views = vec![v];
     refresh(m, 1);
-    let g = m.views[0].generated.clone().unwrap();
+    let g = m.views[0].generated.as_deref().cloned().unwrap();
     assert_eq!(g.error, None);
     g
 }
