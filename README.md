@@ -9,6 +9,23 @@ model, and a built-in path tracer renders photoreal stills.
 This repository is a fork of CADCraft. The arch3d work lives on the `arch3d` branch, and CADCraft's
 own changes are merged in regularly (see [How this fork relates to CADCraft](#how-this-fork-relates-to-cadcraft)).
 
+![A craftsman house at dusk, rendered by arch3d](docs/arch3d/samples/renders/craftsman-dusk.jpg)
+
+*A craftsman house at dusk, built by [a plan of 2,868 commands](docs/arch3d/samples/README.md) and rendered by arch3d.*
+
+| ![A modern house by day, rendered by arch3d](docs/arch3d/samples/renders/modern-day.jpg) | ![A kitchen, rendered by arch3d](docs/arch3d/samples/renders/kitchen.jpg) |
+|---|---|
+| *A modern house by day: 1,395 commands.* | *A kitchen: 509 commands.* |
+
+arch3d rendered all three. The same houses in other light: [craftsman by day](docs/arch3d/samples/renders/craftsman-day.jpg),
+[modern at dusk](docs/arch3d/samples/renders/modern-dusk.jpg). The program contains the plans as samples, and
+[their page](docs/arch3d/samples/README.md) tells how to build and render them yourself.
+
+![A floor plan drawn in CADCraft beside the furnished rooms arch3d made of it](docs/readme/apartment-plan-to-3d.png)
+
+*An ordinary floor plan and the rooms made of it: `archdetect` finds the walls, doors and windows in the lines, and
+[a short script](docs/readme/apartment-3d.json) places the furniture.*
+
 ![The showcase house at dusk, a photoreal still rendered by arch3d](docs/arch3d/showcase/renders/photoreal-dusk.png)
 
 *The showcase house: a split-entry bi-level on a sloping, landscaped lot, about 390 m² above grade
@@ -17,11 +34,6 @@ plus its basement, with the lamps lit just after sunset. arch3d rendered this im
 ([line drawing](docs/arch3d/showcase/renders/style-line-drawing.png), [vector](docs/arch3d/showcase/renders/style-vector.png),
 [watercolor](docs/arch3d/showcase/renders/style-watercolor.png), [duotone](docs/arch3d/showcase/renders/style-duotone.png))
 and the [14-sheet drawing set (PDF)](docs/arch3d/showcase/renders/drawing-set.pdf).*
-
-![A floor plan drawn in CADCraft beside the furnished rooms arch3d made of it](docs/readme/apartment-plan-to-3d.png)
-
-*An ordinary floor plan and the rooms made of it: `archdetect` finds the walls, doors and windows in the lines, and
-[a short script](docs/readme/apartment-3d.json) places the furniture.*
 
 ## What it does
 
@@ -76,6 +88,7 @@ examples step by step.
 - [Getting started](docs/arch3d/GETTING-STARTED.md): build, a first house, rendering, agents.
 - [Feature map](docs/arch3d/FEATURES.md): every arch3d command, by menu.
 - [User guide](docs/arch3d/USER-GUIDE.md) and the [scripted guide](docs/arch3d/guide): 35 sections, each replayed against the real program by a test.
+- [Sample plans](docs/arch3d/samples/README.md): two houses and a kitchen, their plans, pictures and model package.
 - [Showcase house](docs/arch3d/showcase/README.md): how the demo house is built and rendered.
 - [MCP examples](docs/arch3d/mcp-examples/README.md): agent sessions you can replay.
 - [Design log](docs/arch3d/DESIGN.md): decisions, crate layout, what each phase built, open items.

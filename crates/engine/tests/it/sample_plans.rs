@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use cadcraft_engine::Session;
+use cadcraft_engine::library::{LibraryIo, set_library_io};
 use serde_json::Value;
 
 const PLANS: [&[&str]; 5] = [
@@ -35,6 +36,13 @@ fn pack_items(v: &Value, out: &mut BTreeSet<String>) {
 
 #[test]
 fn every_command_of_the_sample_plans_is_known_and_only_the_package_is_missing() {
+    // Some items are in the set that comes with the program.
+    set_library_io(LibraryIo {
+        read_glb: cadcraft_io::gltf_read::read_glb,
+        read_image: cadcraft_io::image_read::read_image,
+        encode_png: |img| cadcraft_io::png::encode_rgba8(img.width, img.height, &img.rgba).unwrap_or_default(),
+        sample: cadcraft_io::library::sample_files,
+    });
     for parts in PLANS {
         let mut s = Session::empty();
         s.new_drawing(true);
