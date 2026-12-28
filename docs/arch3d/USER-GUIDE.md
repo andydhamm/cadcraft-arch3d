@@ -537,7 +537,7 @@ cargo run -q -p cadcraft-cli -- run --metric \
     beside it, it is the plan of the roofs of that level alone, all of them to be seen. Walls are thin lines, bearing walls are shaded, studs are filled, headers are
     dashed, joists and rafters are double lines, and bearing walls and beams below that carry the floor are dashed
     outlines. Each field of joists has its size and distance with an arrow along them (`Joists 2x10 @ 406`), each header
-    its size (`(2) 2x10`); a line under the plan gives those sizes in millimetres (`2x10 = 38x235 mm`). It is a plan view like any other (`planview {"kind":"framing"}` makes one of your own), so it
+    its size (`(2) 2x10`); a line under the plan gives those sizes in millimetres (`2x10 = 38x235 mm`). It is a plan view like any other (`planview {"name":"My framing","kind":"framing"}` makes one of your own), so it
     goes on a sheet and into `export {"planView":...}`. The text can be read at 1:50 and at 1:100.
   - **Layers:** `S-FRAM-WALL`, `S-FRAM-FLOR`, `S-FRAM-ROOF`, and `S-FRAM-IDEN` for the sizes and arrows. They are off in every
     other plan view until a layer rule names them (`{"pattern":"S-FRAM-*","on":true}`) or you turn them on. DXF files
@@ -1654,8 +1654,8 @@ cargo run -q -p cadcraft-cli -- run --metric \
 
 `library.copy {"item"}` copies any stock item into the user catalog; the copy is `user:<slug>`, such as
 `user:device-duplex` for `device:duplex`, and `library.edit` changes it. `library.edit` takes `name`, `keywords`,
-`notes` and `size` for every copy, and one settings key for the kind it copies: `material` (class, colour, texture,
-size, roughness, metalness, transparency, pattern), `device` (style, gangs, ports), `hardware` (finish, size) or
+`notes` and `size` for every copy, and one settings key for the kind it copies: `material` (class, color, texture,
+size, roughness, metalness, transparency, glow, pattern), `device` (style, gangs, ports), `hardware` (finish, size) or
 `light` (above). A key for another kind is refused, and stock items cannot be edited. A deleted item goes to the Trash.
 
 ```sh
