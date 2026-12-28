@@ -487,3 +487,25 @@ pub fn missing_in_script(text: &str, lib: &Library) -> Vec<PackStatus> {
     }
     pack_status(&arch, lib).into_iter().filter(PackStatus::is_missing).collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use cadcraft_doc::arch::SymbolPart;
+
+    use super::*;
+
+    /// A large red face and a small white one.
+    #[test]
+    fn a_models_colour_is_the_mean_by_area() {
+        let part = |size: f32, base_color: [f32; 4]| SymbolPart {
+            positions: vec![[0.0; 3], [size, 0.0, 0.0], [0.0, size, 0.0]],
+            indices: vec![0, 1, 2],
+            base_color,
+            ..Default::default()
+        };
+        let mesh = SymbolMesh::new("k".into(), vec![part(3.0, [1.0, 0.0, 0.0, 1.0]), part(1.0, [1.0; 4])], Vec::new());
+        let want = ((0.1f64).powf(1.0 / 2.2) * 255.0).round() as u8;
+        assert_eq!(colour_of(&mesh), format!("#ff{want:02x}{want:02x}"));
+        assert_eq!(colour_of(&SymbolMesh::default()), "");
+    }
+}

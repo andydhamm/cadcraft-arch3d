@@ -237,7 +237,6 @@ mod tests {
         assert_eq!(ids, ["g:bench", "g:lamp", "g:sky", "g:slate"]);
         assert_eq!(list[0].items["g:bench"].size.map(|v| v.map(|v| (v * 100.0).round())), Some([160.0, 50.0, 80.0]));
         assert_eq!(list[0].items["g:slate"].color, "#5a646e");
-        assert!(list[0].items["g:bench"].color.starts_with('#'), "a model has its mean colour");
 
         let r = run(&mut s, "library.packs", json!({}));
         assert_eq!((&r["packs"][0]["state"], &r["packs"][0]["used"], &r["packs"][0]["standIns"]), (&json!("installed"), &json!(5), &json!(0)));
