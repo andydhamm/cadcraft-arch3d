@@ -32,39 +32,43 @@ pub struct PlanOutlines<'a> {
 impl<'a> PlanOutlines<'a> {
     /// The outline of `f`, a furnishing of `model`.
     pub fn of(&mut self, model: &'a ArchModel, f: &'a Furnishing) -> Vec<Vec2> {
-        if !f.elevation.is_finite() {
-            return Vec::new();
-        }
-        let symbol = model.symbols.get(&f.symbol).filter(|sym| sym.parts.iter().any(|p| !p.positions.is_empty()));
-        let symbol = symbol.map(|sym| &*self.hulls.entry(f.symbol.as_str()).or_insert_with(|| (sym.extents(), symbol_hull(sym))));
-        let mut pts: Vec<Vec2> = Vec::new();
-        match symbol {
-            Some((ext, hull)) => {
-                for p in hull {
-                    let q = f.local_to_plan([p.x, p.y, 0.0], *ext);
-                    if q[0].is_finite() && q[1].is_finite() {
-                        pts.push(Vec2::new(q[0], q[1]));
-                    }
-                }
-            }
-            _ => {
-                let (hx, hy) = (f.size[0] / 2.0, f.size[1] / 2.0);
-                // Extents equal to the size make the scale 1: the corners map to themselves.
-                let ext = f.size;
-                for (x, y) in [(-hx, -hy), (hx, -hy), (hx, hy), (-hx, hy)] {
-                    let q = f.local_to_plan([x, y, 0.0], ext);
-                    if q[0].is_finite() && q[1].is_finite() {
-                        pts.push(Vec2::new(q[0], q[1]));
-                    }
-                }
-            }
-        }
-        let mut hull = convex_hull(pts);
-        if hull.len() > MAX_OUTLINE_POINTS {
-            hull = merge_close(hull, 1e-4);
-        }
-        hull
+        outline(model, f, &mut self.hulls)
     }
+}
+
+/// [`PlanOutlines::of`], with the size and the hull of the symbols met so far.
+fn outline<'a>(model: &'a ArchModel, f: &'a Furnishing, hulls: &mut HashMap<&'a str, ([f64; 3], Vec<Vec2>)>) -> Vec<Vec2> {
+    if !f.elevation.is_finite() {
+        return Vec::new();
+    }
+    let mut pts: Vec<Vec2> = Vec::new();
+    match model.symbols.get(&f.symbol) {
+        Some(sym) if sym.parts.iter().any(|p| !p.positions.is_empty()) => {
+            let (ext, hull) = hulls.entry(f.symbol.as_str()).or_insert_with(|| (sym.extents(), symbol_hull(sym)));
+            for p in hull {
+                let q = f.local_to_plan([p.x, p.y, 0.0], *ext);
+                if q[0].is_finite() && q[1].is_finite() {
+                    pts.push(Vec2::new(q[0], q[1]));
+                }
+            }
+        }
+        _ => {
+            let (hx, hy) = (f.size[0] / 2.0, f.size[1] / 2.0);
+            // Extents equal to the size make the scale 1: the corners map to themselves.
+            let ext = f.size;
+            for (x, y) in [(-hx, -hy), (hx, -hy), (hx, hy), (-hx, hy)] {
+                let q = f.local_to_plan([x, y, 0.0], ext);
+                if q[0].is_finite() && q[1].is_finite() {
+                    pts.push(Vec2::new(q[0], q[1]));
+                }
+            }
+        }
+    }
+    let mut hull = convex_hull(pts);
+    if hull.len() > MAX_OUTLINE_POINTS {
+        hull = merge_close(hull, 1e-4);
+    }
+    hull
 }
 
 /// The hull of a symbol seen from above, before it is placed.

@@ -12,6 +12,7 @@ use std::sync::LazyLock;
 
 use cadcraft_engine::Session;
 use cadcraft_engine::doc::Drawing;
+use cadcraft_geom::Bounds2;
 use egui::{Align2, FontId, RichText, Sense, vec2};
 use serde_json::{Value, json};
 
@@ -171,25 +172,13 @@ pub fn build(plan: &SamplePlan, tell: &mut dyn FnMut(usize, usize) -> bool) -> R
 }
 
 /// Show `built` as a new drawing without a file: Save asks for a name.
-/// Show the house in the plan, not the whole garden: its walls with some room around them.
-fn frame_house(app: &mut CadApp) {
-    let (width, height) = app.session.viewport_px;
-    let Ok(state) = app.session.state_mut() else { return };
-    let bounds = cadcraft_geom::Bounds2::from_points(state.doc.arch.walls.iter().flat_map(|w| [w.start, w.end]));
-    if bounds.is_empty() {
-        return;
-    }
-    let mut view = state.view();
-    view.center = bounds.center();
-    view.height = bounds.height().max(bounds.width() * height / width.max(1.0)) * 1.4;
-    state.set_view(view);
-}
-
 fn show_built(app: &mut CadApp, plan: &SamplePlan, built: Built) -> Value {
     app.session.open_drawing(built.drawing, crate::i18n::t(plan.name), None);
     app.ui.start_tab = false;
     app.canvas.zoom_pending = false;
-    frame_house(app);
+    // The house, not the whole garden.
+    let walls = app.session.doc().map(|d| Bounds2::from_points(d.arch.walls.iter().flat_map(|w| [w.start, w.end])));
+    app.canvas.frame_pending = walls.ok().filter(|b| !b.is_empty());
     if !app.ui.show_three_d {
         let _ = app.run("ui.show3d", json!({"on": true}));
     }
@@ -405,9 +394,20 @@ mod tests {
             let state = app.session.state().expect("a drawing is open");
             assert!(state.path.is_none() && state.undo.is_empty(), "{}: new, with nothing to undo", plan.id);
             assert_eq!(state.title, plan.name);
-            let view = state.view();
-            assert!((5.0..40.0).contains(&view.height) && view.center.x > 1.0 && view.center.y > 1.0, "the plan shows the house: {view:?}");
             assert!(state.doc.arch.active_camera.is_some() && app.ui.show_three_d);
+            let walls = app.canvas.frame_pending.expect("the plan will show the house");
+            let ctx = egui::Context::default();
+            crate::framework::install_headless(&ctx);
+            for _ in 0..2 {
+                let input =
+                    egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(1600.0, 900.0))), ..Default::default() };
+                ctx.run_ui(input, |ui| app.ui(ui)).textures_delta.clear();
+            }
+            let (view, rect) = (app.session.state().expect("open").view(), app.canvas.rect.expect("a plan"));
+            let shown = view.height * f64::from(rect.aspect_ratio());
+            assert!(app.canvas.frame_pending.is_none() && view.center.dist(walls.center()) < 1e-6);
+            assert!(view.height > walls.height() && shown > walls.width(), "{}: {view:?}", plan.id);
+            assert!(view.height < 2.0 * walls.height() || shown < 2.0 * walls.width(), "{}: {view:?}", plan.id);
         }
     }
 
