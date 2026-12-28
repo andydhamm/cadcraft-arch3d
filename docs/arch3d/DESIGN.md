@@ -1174,3 +1174,76 @@ unit's centre; each edit is one statement and passes on the old single pane too)
 - Open: the learned denoiser still smears small bright reflections in glass whose room is noisy. A layer of its own for
   what the first pane mirrors, with its own guides, denoised apart, would need two more buffers and a second run of the
   network. The normal view draws none of this section.
+
+## Catalog packages a drawing needs
+
+A drawing lists the installed catalogs its library items come from, so that whoever opens it can fetch them. The list is
+`ArchModel.packs` (`doc/src/arch/packs.rs`) in the `CADCRAFT_ARCH` record, absent when empty; the version of the record stays
+9, an older program ignores the key and drops it when it saves.
+
+```json
+"packs": [{
+  "name": "garden-set",
+  "version": "1.2.0",
+  "address": "https://packs.example.com/garden-set-1.2.0.zip",
+  "bytes": 48211034,
+  "sha256": "<64 hexadecimal digits of the zip>",
+  "license": "CC0-1.0, CC-BY-4.0",
+  "leaveOut": true,
+  "items": {
+    "gs:bench": {"kind": "symbol", "name": "Bench", "category": "Furniture", "symbolType": "chair", "placement": "floor",
+                 "size": [1.6, 0.6, 0.85], "outline": [[-0.8, -0.3], [0.8, -0.3], [0.8, 0.3], [-0.8, 0.3]]},
+    "gs:slate": {"kind": "material", "name": "Slate", "category": "Materials", "color": "#5a6066"}
+  }
+}]
+```
+
+- `name` is the installed catalog's name: `[A-Za-z0-9._-]`, at most 64 characters, equal to the package's own
+  `catalog.json` `name` once other characters are `-`. One entry for each name, at most 64.
+- `address`, `bytes`, `sha256` are needed for a download; `version` and `license` are for the reader. All are plain ASCII.
+- `items` holds the items the drawing uses and what a stand-in needs of each: `kind` (`symbol`, `material`, `image`,
+  `hdri`), `size` in metres, `outline` (at most 32 points, centred, at `size`) for the plan, `elevation`, `cutout`, `color`
+  (a material's mean). A furnishing has its own size, place, name and category in the drawing already.
+- `leaveOut` (absent: false) says that the saved file leaves out the models and pictures of these items. Without it the
+  drawing carries them, as before, and opens whole on a machine without the package; with it the file is small and needs the
+  package to show more than stand-ins. The open drawing keeps everything either way.
+- An entry that cannot be read or shown (a wrong type, hidden characters, a second entry of a name) is left out when the
+  drawing is read; the drawing opens.
+
+### Who may download, and how
+
+- **A person's yes, and nothing else.** `cadcraft-packs` (L5) is the only crate that may use a network library, and only
+  `ui-egui` and the apps may use it; `cargo xtask layers` refuses anything else. So the engine, where every command, script,
+  drawing and agent request runs, and the agent server have no way to start a download: there is no parameter to guard. The two
+  callers are the Download button and the flags `packs --download` and `run --download-packs`.
+- **An agent cannot press the button.** Agents drive the window through synthetic input. `CadApp::take_synthetic_batch`, the one
+  way in for it, marks the time; a yes within a second of it is refused and the question says why. Not Now and Keep Mine are
+  open to everybody. `mcp` has no download flag, for whoever starts the server is often a program too. Somebody who can run any
+  program on the computer can download without us; this keeps permission from being given by a drawing, a command or a
+  connected agent.
+- **What is asked for.** `PackAddress`: ASCII, `https`, a public host name, port 443, no user name, no number for a host.
+  Redirects (at most 5) are taken one at a time and held to the same rule. The resolver that the connection uses refuses a name
+  if any of its addresses is not public (`is_public`), so a second look-up cannot differ. No proxy: it would do the look-up.
+  The request has `User-Agent: CADCraft`, no cookies and no encodings.
+- **What is taken.** Exactly `bytes` bytes, then the SHA-256, then the archive's list (metered: at most 16 MiB of it is read),
+  then every entry: relative names without `..`, dot files, device names or links; `catalog.json`, `.glb`, `.png`, `.jpg`,
+  `.hdr`, `.md`, `.txt`; 60,000 files, 4 GiB in all, 256 MiB each, a ratio of 200 over 1 MiB; no size but the listed one. Only
+  then is anything written, into `installed/.fetch-*`, and `library.install`'s own checks follow. The folder goes when the fetch
+  ends, however it ends; one left by a crash is swept a day later.
+- **One name, one address.** `installed/<name>/pack.json`, written by the installer, says where a catalog came from. Another
+  address for the same name needs a yes of its own (`replaces`). The zip must hold the catalog it was listed as, and an item id
+  another catalog has is left out, as with any install.
+
+### Stand-ins
+
+- `ArchModel::stand_ins` are the used items without a model or picture. A furnishing without its model has always been a box of
+  its size; the list adds its outline for the plan, and a material's mean colour. `library.place`, `paint.material`, every
+  `material` parameter, `backdrop` and a cabinet's `pull` take an item the list knows and the library does not.
+- `library::packs::Filler` puts the real things in: it reads one item at a time (the window gives it 25 ms of a frame), then
+  changes every open drawing and its undo steps at once. A drawing without unsaved changes stays one.
+- `library::packs::follow_use` keeps the list after each command. An entry nothing has used yet stays: somebody wrote it.
+- Drawings and their lists are looked at when they become active, however they were opened, so a sample inside the program asks
+  like any other plan.
+- Open: hinges and latches of a missing package (`cabinet {hinge, latch}`) are refused, not stood in for; `library.install`
+  reads a whole package into memory before it writes it; there is no resume of a broken download.
+

@@ -34,10 +34,12 @@ pub fn plan_outline(model: &ArchModel, f: &Furnishing) -> Vec<Vec2> {
             }
         }
         _ => {
+            // What the drawing's list of packages knows of the item, else a rectangle of the size.
+            let known = model.pack_item(&f.item).and_then(|(_, i)| i.size.filter(|_| i.outline.len() >= 3).map(|size| (i.outline.clone(), size)));
             let (hx, hy) = (f.size[0] / 2.0, f.size[1] / 2.0);
             // Extents equal to the size make the scale 1: the corners map to themselves.
-            let ext = f.size;
-            for (x, y) in [(-hx, -hy), (hx, -hy), (hx, hy), (-hx, hy)] {
+            let (corners, ext) = known.unwrap_or_else(|| (vec![[-hx, -hy], [hx, -hy], [hx, hy], [-hx, hy]], f.size));
+            for [x, y] in corners {
                 let q = f.local_to_plan([x, y, 0.0], ext);
                 if q[0].is_finite() && q[1].is_finite() {
                     pts.push(Vec2::new(q[0], q[1]));
@@ -168,6 +170,17 @@ mod tests {
         assert_eq!(h.len(), 4);
         assert!((area(&h) - 2.0).abs() < 1e-9);
         assert!((span(&h, true) - 1.0).abs() < 1e-9 && (span(&h, false) - 2.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_missing_symbol_outlines_what_its_package_said_of_it() {
+        let round: Vec<[f64; 2]> = (0..16).map(|i| f64::from(i) * std::f64::consts::TAU / 16.0).map(|a| [a.cos() / 2.0, a.sin() / 2.0]).collect();
+        let item = cadcraft_doc::arch::PackItem { size: Some([1.0, 1.0, 0.7]), outline: round, ..Default::default() };
+        let pack = cadcraft_doc::arch::PlanPack { items: [("t".to_string(), item)].into(), ..Default::default() };
+        let m = ArchModel { packs: vec![pack], ..Default::default() };
+        let h = plan_outline(&m, &Furnishing { item: "t".into(), size: [2.0, 2.0, 0.7], ..Default::default() });
+        assert_eq!(h.len(), 16);
+        assert!((span(&h, true) - 2.0).abs() < 1e-9 && area(&h) < 3.2);
     }
 
     #[test]

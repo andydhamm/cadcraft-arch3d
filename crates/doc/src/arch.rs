@@ -32,6 +32,7 @@ pub mod lumber;
 pub mod material_spec;
 pub mod molding;
 pub mod opening_type;
+pub mod packs;
 pub mod paint;
 pub mod photo;
 pub mod planview;
@@ -69,6 +70,7 @@ pub use material_spec::*;
 pub use molding::*;
 // `opening_type::Projection` clashes with `backdrop::Projection`; reach it by its module path.
 pub use opening_type::{DOOR_LEAF_GAP, DoorOperation, DoorType, LeafKind, OpeningType, TypeError, WindowOperation, WindowType, leaves_by_width};
+pub use packs::*;
 pub use paint::*;
 pub use photo::*;
 pub use planview::*;
@@ -2356,6 +2358,9 @@ pub struct ArchModel {
     /// Sheet-set project data.
     #[serde(default, skip_serializing_if = "SheetSet::is_default")]
     pub sheet_set: SheetSet,
+    /// The catalog packages the drawing's library items come from, skipped when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "packs::read_packs")]
+    pub packs: Vec<PlanPack>,
 }
 
 impl Default for ArchModel {
@@ -2433,6 +2438,7 @@ impl Default for ArchModel {
             next_schedule_id: 0,
             sheets: Vec::new(),
             sheet_set: SheetSet::default(),
+            packs: Vec::new(),
             plant_species: Vec::new(),
             levels: vec![Level { index: 0, name: "Level 1".into(), elevation: 0.0, ceiling_height: 2.4, structure: 0.3, kind: LevelKind::Floor }],
             types: vec![
@@ -2563,6 +2569,7 @@ impl ArchModel {
             && self.backsplashes.is_empty()
             && self.molding_lines.is_empty()
             && self.materials.is_empty()
+            && self.packs.is_empty()
     }
 
     /// Ensure there is always a ground level at index 0 for plan operations.

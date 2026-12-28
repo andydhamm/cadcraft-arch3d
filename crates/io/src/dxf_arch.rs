@@ -111,6 +111,7 @@ fn arch_text(m: &ArchModel, longest: usize) -> Result<Option<(String, Option<Str
         return Ok(None);
     }
     let mut model = m.clone();
+    model.leave_out_packed();
     model.drop_unused_images();
     let mut most = cadcraft_doc::arch::MAX_IMAGE_FILES_BYTES;
     let mut note = model.fit_images(most);

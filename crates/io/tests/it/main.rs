@@ -118,6 +118,7 @@ mod pdf_layers;
 mod pdf_read;
 mod pdf_text;
 mod pdf_viewport_roundtrip;
+mod plan_packs_roundtrip;
 mod plot_layout_scale;
 mod plot_model_metric_units;
 mod plot_model_png_scale;
