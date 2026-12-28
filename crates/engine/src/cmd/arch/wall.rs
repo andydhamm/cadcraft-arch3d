@@ -33,7 +33,7 @@ use crate::cmd::{CommandSpec, bad, bool_or, distinct_points, points_param, size_
 use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
 use crate::{EngineError, Result, Session};
 
-use super::roofauto::refresh_auto_roofs;
+use super::roofauto::refresh_auto_roofs_on;
 use super::{MAX_WALLS, MIN_WALL_LENGTH};
 
 /// Command specs for the wall module.
@@ -763,14 +763,16 @@ fn run_wall(s: &mut Session, p: &Value) -> Result<Value> {
     d.arch.walls.extend(new_walls);
     // Rebuild automatic roofs against the new walls before the arch revision is
     // bumped so the change is a single undo step.
-    let roofs_rebuilt = refresh_auto_roofs(d);
+    let roofs = refresh_auto_roofs_on(d, |_| true);
     d.touch_arch();
 
     // Count joins produced at the newly added wall ends.
     let shapes = solve_joins(&d.arch);
     let joins: usize = shapes.iter().filter(|s| new_wall_ids.contains(&s.id)).map(|s| s.joins.len()).sum();
 
-    Ok(json!({ "walls": walls_json, "joins": joins, "roofsRebuilt": roofs_rebuilt }))
+    let mut reply = json!({ "walls": walls_json, "joins": joins, "roofsRebuilt": roofs.rebuilt });
+    roofs.tell(s, Some(&mut reply));
+    Ok(reply)
 }
 
 #[cfg(test)]

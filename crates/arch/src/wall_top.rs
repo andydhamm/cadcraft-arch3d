@@ -268,7 +268,7 @@ fn top_stations(model: &ArchModel, wall: &Wall, (dir, out): (Vec2, Vec2), len: f
 }
 
 /// How far along the line from `at` in direction `dir` the edges of `ring` cross it.
-fn face_crossings(ring: &[Vec2], at: Vec2, dir: Vec2) -> Vec<f64> {
+pub(crate) fn face_crossings(ring: &[Vec2], at: Vec2, dir: Vec2) -> Vec<f64> {
     let off = |p: Vec2| dir.cross(p - at);
     let edges = ring.iter().zip(ring.iter().cycle().skip(1));
     edges
@@ -280,14 +280,14 @@ fn face_crossings(ring: &[Vec2], at: Vec2, dir: Vec2) -> Vec<f64> {
 }
 
 /// The height of the roof plane's underside over `p`, or `None` when the plane does not cover `p`.
-fn covering_underside(plane: &RoofPlane, p: Vec2) -> Option<f64> {
+pub(crate) fn covering_underside(plane: &RoofPlane, p: Vec2) -> Option<f64> {
     let a = Vec2::new(plane.base_edge[0], plane.base_edge[1]);
     let b = Vec2::new(plane.base_edge[2], plane.base_edge[3]);
     let edge_len = ((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y)).sqrt();
     if edge_len < 1e-12 || plane.ring.len() < 3 || !ring_covers(&plane.ring, p) {
         return None;
     }
-    if plane.part != PlanePart::Slope {
+    if plane.part != PlanePart::Slope || plane.profile.is_some() {
         return underside_z_of(plane, p);
     }
     // A plane drawn by hand can have its base edge either way round. The slope goes on past the ends of its

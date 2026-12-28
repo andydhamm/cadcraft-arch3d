@@ -73,6 +73,12 @@ pub(crate) fn outside_walls(m: &ArchModel, level: u32) -> (HashSet<ArchId>, Hash
     (standing.map(|w| w.id).collect(), outline.map(|e| e.wall).collect())
 }
 
+/// Whether every outside wall standing on `level` is one of those round its closed outlines.
+pub(crate) fn is_enclosed(m: &ArchModel, level: u32) -> bool {
+    let (standing, outline) = outside_walls(m, level);
+    standing.is_subset(&outline)
+}
+
 /// `level` and the ones above it: walls on any of them shape the roof of `level`, which ends where a higher storey
 /// stands.
 pub(crate) fn storeys_from(m: &ArchModel, level: u32) -> Vec<u32> {
@@ -81,30 +87,29 @@ pub(crate) fn storeys_from(m: &ArchModel, level: u32) -> Vec<u32> {
 }
 
 /// Delete `ids` and what is on them. The automatic roof of a level that lost outside walls follows
-/// when the ones left all stand round closed outlines (or none is left); with an outline open it
-/// stays as it was, and the next wall drawn there rebuilds it.
+/// when the ones left all stand round closed outlines (or none is left); with an outline open, its
+/// own or that of a storey it ends at, it stays as it was, and the next wall drawn there rebuilds it.
 fn delete_walls(s: &mut Session, ids: &[ArchId]) -> Result<Value> {
-    let gone = with_ceilings(s, |d| {
+    let (gone, roofs) = with_ceilings(s, |d| {
         let mut levels: Vec<u32> = d.arch.roofs.iter().map(|r| r.level).collect();
         levels.retain(|l| storeys_from(&d.arch, *l).into_iter().any(|on| ids.iter().any(|id| outside_walls(&d.arch, on).0.contains(id))));
         let placed: Vec<ArchId> = d.arch.dormers.iter().filter(|x| has_place(&d.arch, x)).map(|x| x.id).collect();
         let gone = d.arch.remove_walls(ids);
-        levels.retain(|l| {
-            let (standing, outline) = outside_walls(&d.arch, *l);
-            standing.is_subset(&outline)
-        });
-        refresh_auto_roofs_on(d, |l| levels.contains(&l));
+        levels.retain(|l| is_enclosed(&d.arch, *l));
+        let roofs = refresh_auto_roofs_on(d, |l| levels.contains(&l));
         // A dormer goes with the roof and the building it was on.
         let lost: Vec<ArchId> = d.arch.dormers.iter().filter(|x| placed.contains(&x.id) && !has_place(&d.arch, x)).map(|x| x.id).collect();
         d.arch.dormers.retain(|x| !lost.contains(&x.id));
-        gone
+        (gone, roofs)
     })?;
     let list = |ids: &[ArchId], label: fn(ArchId) -> String| ids.iter().map(|id| label(*id)).collect::<Vec<_>>();
-    Ok(json!({
+    let mut reply = json!({
         "openings": list(&gone.openings, opening_label),
         "electrical": list(&gone.electrical, electrical_label),
         "backsplashes": list(&gone.backsplashes, backsplash_label),
-    }))
+    });
+    roofs.tell(s, Some(&mut reply));
+    Ok(reply)
 }
 
 fn run_wall_delete(s: &mut Session, p: &Value) -> Result<Value> {

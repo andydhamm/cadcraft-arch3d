@@ -1,7 +1,10 @@
 //! LEVEL command: add a level above/below another, or edit a level's heights.
+use super::delete::is_enclosed;
+use super::roofauto::{Refreshed, refresh_auto_roofs_on};
 use crate::cmd::{CommandSpec, Session, bad};
 use crate::{Accept, EngineError, Input, Interactive, Prompt, Step};
-use cadcraft_doc::arch::{Level, LevelKind};
+use cadcraft_doc::Drawing;
+use cadcraft_doc::arch::{ArchModel, Level, LevelKind};
 use serde_json::{Value, json};
 
 fn ensure_ground(s: &mut Session) {
@@ -314,6 +317,7 @@ pub fn run_level(s: &mut Session, p: &Value) -> Result<Value, crate::EngineError
     }
     let mut doc = s.doc_mut()?;
     let level = &mut doc.arch.levels[target_index];
+    let was = level.clone();
     if let Some(name_val) = name.and_then(Value::as_str).map(str::trim).filter(|v| !v.is_empty()) {
         level.name = name_val.to_string();
     }
@@ -329,8 +333,10 @@ pub fn run_level(s: &mut Session, p: &Value) -> Result<Value, crate::EngineError
     if let Some(v) = p.get("kind") {
         level.kind = parse_level_kind(v)?;
     }
-    let reply = level_reply(&doc.arch.levels[target_index]);
+    let mut reply = level_reply(&doc.arch.levels[target_index]);
+    let roofs = roofs_follow(doc, &was);
     doc.touch_arch();
+    roofs.tell(s, Some(&mut reply));
     Ok(reply)
 }
 
@@ -554,6 +560,19 @@ fn step_level(s: &mut Session, up: bool) -> Result<Value, EngineError> {
     }
 }
 
+/// The automatic roofs after a level was edited that was as `was`: those of all levels when it moved, those of the
+/// levels below when the storey on it did not but is higher or lower.
+fn roofs_follow(d: &mut Drawing, was: &Level) -> Refreshed {
+    let Some(now) = d.arch.level(was.index).cloned() else { return Refreshed::default() };
+    let moved = now.elevation != was.elevation;
+    if !moved && now.ceiling_height == was.ceiling_height && now.structure == was.structure {
+        return Refreshed::default();
+    }
+    let follows = |l: &&Level| (moved || l.elevation < now.elevation) && is_enclosed(&d.arch, l.index);
+    let on: Vec<u32> = d.arch.levels.iter().filter(follows).map(|l| l.index).collect();
+    refresh_auto_roofs_on(d, |l| on.contains(&l))
+}
+
 fn run_level_edit(s: &mut Session, p: &Value) -> Result<Value, crate::EngineError> {
     let level_ref = p.get("level").ok_or_else(|| crate::EngineError::Other("level.edit: `level` is required".into()))?;
     ensure_ground(s);
@@ -595,6 +614,7 @@ fn run_level_edit(s: &mut Session, p: &Value) -> Result<Value, crate::EngineErro
     }
     let mut doc = s.doc_mut()?;
     let level = &mut doc.arch.levels[idx];
+    let was = level.clone();
     if let Some(name_val) = new_name {
         level.name = name_val.to_string();
     }
@@ -618,8 +638,10 @@ fn run_level_edit(s: &mut Session, p: &Value) -> Result<Value, crate::EngineErro
     if let Some(v) = p.get("kind") {
         level.kind = parse_level_kind(v)?;
     }
-    let reply = level_reply(&doc.arch.levels[idx]);
+    let mut reply = level_reply(&doc.arch.levels[idx]);
+    let roofs = roofs_follow(doc, &was);
     doc.touch_arch();
+    roofs.tell(s, Some(&mut reply));
     Ok(reply)
 }
 
@@ -655,11 +677,16 @@ fn run_level_delete(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
     for id in schedules {
         super::schedule::run_schedule_delete(s, &json!({ "id": id }))?;
     }
-    let gone = super::delete::with_ceilings(s, |d| {
+    let (gone, roofs) = super::delete::with_ceilings(s, |d| {
+        let height = |m: &ArchModel, l: u32| m.level(l).map_or(f64::NEG_INFINITY, |l| l.elevation);
+        // The roofs below ended at what stood on the level.
+        let below: Vec<_> = d.arch.roofs.iter().filter(|r| height(&d.arch, r.level) < level.elevation).map(|r| r.id).collect();
         let gone = d.arch.remove_level(level.index);
         super::furnish::drop_unused_symbols(&mut d.arch);
+        let on: Vec<u32> = d.arch.roofs.iter().filter(|r| below.contains(&r.id) && is_enclosed(&d.arch, r.level)).map(|r| r.level).collect();
+        let roofs = refresh_auto_roofs_on(d, |l| on.contains(&l));
         cadcraft_arch::area::refresh_areas(&mut d.arch);
-        gone
+        (gone, roofs)
     })?;
     if let Some(now) = shown {
         run_level_show(s, &json!({ "level": now }))?;
@@ -667,7 +694,9 @@ fn run_level_delete(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
     s.set_selection(Vec::new());
     let gone = gone.unwrap_or_default();
     let left: Vec<Value> = s.doc()?.arch.levels.iter().map(level_reply).collect();
-    Ok(json!({ "deleted": level.name, "objects": gone.objects, "lowered": gone.lowered, "levels": left }))
+    let mut reply = json!({ "deleted": level.name, "objects": gone.objects, "lowered": gone.lowered, "levels": left });
+    roofs.tell(s, Some(&mut reply));
+    Ok(reply)
 }
 
 /// Interactive `level.delete`: which level, when the plan shows them all, then a yes or no.

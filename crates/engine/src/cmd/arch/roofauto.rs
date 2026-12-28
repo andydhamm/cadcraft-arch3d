@@ -3,7 +3,7 @@
 use super::roofstyle::{OwnEaves, own_eaves, refusal, shape_params, trim_params, with_not_built};
 use crate::cmd::{CommandSpec, bad, f64_or, str_param};
 use crate::{Accept, EngineError, Input, Interactive, Prompt, Result, Session, Step};
-use cadcraft_arch::roof::{build_roof, build_roof_or_plain, top_level};
+use cadcraft_arch::roof::{RoofError, build_roof, build_roof_or_plain, top_level};
 use cadcraft_doc::{
     Drawing,
     arch::{ArchId, Parapet, Roof, RoofDirective, RoofShape, RoofStyle, Wall},
@@ -276,9 +276,10 @@ pub(super) fn change_end(s: &mut Session, id: ArchId, change: impl Fn(&mut Wall)
     }
     let doc = s.doc_mut()?;
     doc.arch = trial;
-    let rebuilt = refresh_auto_roofs_on(doc, |l| levels.contains(&l));
+    let done = refresh_auto_roofs_on(doc, |l| levels.contains(&l));
     doc.touch_arch();
-    Ok(rebuilt)
+    done.tell(s, None);
+    Ok(done.rebuilt)
 }
 
 /// Run `wall.gable`: set one wall's roof directive and rebuild the automatic roofs with it.
@@ -471,16 +472,51 @@ fn stored_roof(s: &Session, p: &Value) -> Result<Roof> {
 /// rebuilt from its stored `pitchRise`/`pitchRun`/`overhang`/`thickness` via the
 /// same path `run_roofauto` uses (`build_roof`). A roof whose rebuild fails
 /// (e.g. the walls no longer close a supporting exterior footprint) is dropped
-/// rather than left half-built.
+/// rather than left half-built, but one that ends at a storey whose outline is open
+/// stays as it was until that storey is closed again.
 ///
 /// Returns the number of roofs that were rebuilt.
 pub fn refresh_auto_roofs(d: &mut Drawing) -> usize {
-    refresh_auto_roofs_on(d, |_| true)
+    refresh_auto_roofs_on(d, |_| true).rebuilt
+}
+
+/// What making the automatic roofs again came to.
+#[derive(Debug, Default)]
+pub(crate) struct Refreshed {
+    pub rebuilt: usize,
+    /// The roofs that stay as they were, and those that are gone, each with the reason.
+    kept: Vec<NotRebuilt>,
+    removed: Vec<NotRebuilt>,
+}
+
+#[derive(Debug)]
+struct NotRebuilt {
+    roof: ArchId,
+    level: String,
+    why: RoofError,
+}
+
+impl Refreshed {
+    /// Say on the command line, and in `reply` when there is one, which roofs were not rebuilt.
+    pub fn tell(&self, s: &mut Session, reply: Option<&mut Value>) {
+        for (roofs, what) in [(&self.kept, "stays as it was"), (&self.removed, "is gone")] {
+            for r in roofs {
+                s.echo(format!("Roof r{} of \"{}\" {what}: {}.", r.roof.0, r.level, r.why));
+            }
+        }
+        let Some(reply) = reply else { return };
+        for (key, roofs) in [("roofsKept", &self.kept), ("roofsRemoved", &self.removed)] {
+            if !roofs.is_empty() {
+                let row = |r: &NotRebuilt| json!({ "id": format!("r{}", r.roof.0), "level": r.level, "why": r.why.to_string() });
+                reply[key] = roofs.iter().map(row).collect();
+            }
+        }
+    }
 }
 
 /// [`refresh_auto_roofs`] for the levels `on` accepts; the other levels' roofs stay as they are.
-pub(crate) fn refresh_auto_roofs_on(d: &mut Drawing, on: impl Fn(u32) -> bool) -> usize {
-    let mut rebuilt = 0usize;
+pub(crate) fn refresh_auto_roofs_on(d: &mut Drawing, on: impl Fn(u32) -> bool) -> Refreshed {
+    let mut done = Refreshed::default();
     let mut kept: Vec<Roof> = Vec::with_capacity(d.arch.roofs.len());
     let mut levels: Vec<u32> = d.arch.roofs.iter().map(|r| r.level).collect();
     levels.sort_unstable();
@@ -497,16 +533,24 @@ pub(crate) fn refresh_auto_roofs_on(d: &mut Drawing, on: impl Fn(u32) -> bool) -
             Ok(mut new_roof) => {
                 new_roof.covering = roof.covering;
                 kept.push(new_roof);
-                rebuilt = rebuilt.saturating_add(1);
+                done.rebuilt = done.rebuilt.saturating_add(1);
             }
-            Err(_) => {
-                // Rebuild failed: drop this roof instead of leaving a partial one.
+            Err(why) => {
+                let level = d.arch.level(roof.level).map(|l| l.name.clone()).unwrap_or_default();
+                let row = NotRebuilt { roof: roof.id, level, why };
+                if why == RoofError::OpenStorey {
+                    kept.push(roof.clone());
+                    done.kept.push(row);
+                } else {
+                    // Dropped rather than left as a partial one.
+                    done.removed.push(row);
+                }
             }
         }
     }
     d.arch.roofs = kept;
     cadcraft_arch::ceiling::reseat(&mut d.arch, &seated);
-    rebuilt
+    done
 }
 
 #[cfg(test)]

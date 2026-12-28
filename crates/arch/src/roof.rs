@@ -759,6 +759,8 @@ pub enum RoofError {
     Degenerate,
     /// A higher storey stands on all of the level.
     Covered,
+    /// The outside walls of a higher storey on the level stand round no outline that the roof could end at.
+    OpenStorey,
     /// The roof's style does not fit the building; the reason, for the user.
     Shape(&'static str),
 }
@@ -782,6 +784,9 @@ impl std::fmt::Display for RoofError {
                 RoofError::TooComplex => "the roof has too many planes to be stored",
                 RoofError::Degenerate => "the roof geometry is degenerate",
                 RoofError::Covered => "a higher storey stands on all of this level, so nothing of it is left to roof",
+                RoofError::OpenStorey => {
+                    "the outside walls of a higher storey on this level do not stand round one clear outline, so the roof cannot end at them"
+                }
                 RoofError::Shape(why) => why,
             }
         )
@@ -869,7 +874,7 @@ pub fn roof_geometry(model: &ArchModel, level: u32, roof: &Roof) -> Result<RoofG
     if !roof.pitch_rise.is_finite() || !roof.pitch_run.is_finite() || !roof.overhang.is_finite() || !roof.thickness.is_finite() {
         return Err(RoofError::Degenerate);
     }
-    let fp = match open_parts(model, level, footprints_of(model, level, true))?.into_iter().next() {
+    let fp = match open_parts(model, level, roof, footprints_of(model, level, true))?.into_iter().next() {
         Some(fp) => fp,
         None => {
             if !model.walls.iter().any(|w| w.exterior && is_eave_wall(model, w, level)) {
@@ -984,7 +989,7 @@ pub fn build_roof(model: &ArchModel, level: u32, roof: &Roof) -> Result<Roof, Ro
     if !roof.pitch_rise.is_finite() || !roof.pitch_run.is_finite() || !roof.overhang.is_finite() || !roof.thickness.is_finite() {
         return Err(RoofError::Degenerate);
     }
-    let mut buildings = open_parts(model, level, footprints_of(model, level, true))?.into_iter();
+    let mut buildings = open_parts(model, level, roof, footprints_of(model, level, true))?.into_iter();
     let main = match buildings.next() {
         Some(fp) => building_roof(model, level, roof, fp)?,
         // There is none: this says why.
@@ -1040,7 +1045,7 @@ fn shaped(planes: &[RoofPlane], roof: &Roof) -> bool {
 }
 
 /// The planes and edges over one building.
-fn building_roof(model: &ArchModel, level: u32, roof: &Roof, fp: Footprint) -> Result<crate::roof_shape::Shaped, RoofError> {
+pub(crate) fn building_roof(model: &ArchModel, level: u32, roof: &Roof, fp: Footprint) -> Result<crate::roof_shape::Shaped, RoofError> {
     if crate::roof_shape::is_shaped(model, roof, &fp) {
         return crate::roof_shape::build(model, level, roof, &fp);
     }

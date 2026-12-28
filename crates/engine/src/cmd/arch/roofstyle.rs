@@ -195,7 +195,7 @@ pub(super) fn with_not_built(s: &Session, p: &Value, id: ArchId, mut reply: Valu
 /// The sentence a failed roof build is refused with.
 pub(super) fn refusal(e: RoofError) -> EngineError {
     match e {
-        RoofError::Shape(_) | RoofError::Covered => EngineError::Other(e.to_string()),
+        RoofError::Shape(_) | RoofError::Covered | RoofError::OpenStorey => EngineError::Other(e.to_string()),
         e => EngineError::Other(format!("roof build failed: {e:?}")),
     }
 }
