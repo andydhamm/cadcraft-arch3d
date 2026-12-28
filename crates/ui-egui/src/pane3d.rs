@@ -678,6 +678,10 @@ impl Pane3d {
             if self.default_sky && !self.night && self.site.is_none() {
                 return (look, Ok(None));
             }
+            // The plain sky for a missing picture is baked for the sun the look names: the picture held its own.
+            if self.lacks_sky && !self.night && self.site.is_none() {
+                return (look, Ok(self.view.sun_dir.filter(|d| d.iter().all(|v| v.is_finite()))));
+            }
             look.sun.on = false;
             return (look, Ok(None));
         }

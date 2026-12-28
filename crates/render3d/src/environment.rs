@@ -258,6 +258,9 @@ pub fn bake_sky(sun: [f64; 3], turbidity: f64, stars: bool, visible: bool) -> En
     env
 }
 
+/// The sky is darker than this (cd/m²) once the sun has set.
+const DUSK_LUMINANCE: f64 = 200.0;
+
 /// The one environment for the drawing and look: an HDRI (if the look names one),
 /// else the sky (if the look asks for it), else nothing.
 pub fn environment_for(model: &ArchModel, look: &Look, sun_dir: Option<[f64; 3]>) -> Option<Arc<Environment>> {
@@ -270,6 +273,9 @@ pub fn environment_for(model: &ArchModel, look: &Look, sun_dir: Option<[f64; 3]>
         && !model.hdr_images.get(image).is_some_and(|i| i.is_valid())
     {
         let stand_in = Look { backdrop: Some(Backdrop::Sky), ..look.clone() };
+        // A sky that is to be this dark is one after sunset: the sun is at the horizon.
+        let dusk = model.sky_luminance.get(image).is_some_and(|l| *l < DUSK_LUMINANCE);
+        let sun_dir = sun_dir.or_else(|| dusk.then_some([-0.6, -0.799, 0.03]));
         return sky_environment(model, &stand_in, sun_dir).filter(|e| e.is_valid());
     }
     sky_environment(model, look, sun_dir).filter(|e| e.is_valid())
@@ -879,6 +885,10 @@ mod tests {
         model.backdrop = Some(Backdrop::Hdri { image: "missing".into(), intensity: 1.0, rotation: 0.0, horizon: 0.0 });
         let e = environment_for(&model, &look, None).expect("the sky stands in");
         assert!(e.visible && e.rgb.iter().any(|c| c[2] > 100.0), "a lit, visible sky");
+        let mean = |e: &Environment| e.rgb.iter().map(|c| f64::from(c[1])).sum::<f64>() / e.rgb.len() as f64;
+        model.sky_luminance.insert("missing".into(), 5.0);
+        let dusk = environment_for(&model, &look, None).expect("the sky stands in");
+        assert!(mean(&dusk) < mean(&e) / 2.0, "a sky after sunset: {} and {}", mean(&dusk), mean(&e));
     }
 
     #[test]

@@ -228,6 +228,8 @@ mod tests {
         let dir = TempDir::new("packs-list");
         let mut s = installed(&dir);
         assert!(packs(&s).is_empty());
+        let spec = s.library.material_spec("g:slate").expect("an installed material has a spec, as a stock one has");
+        assert_eq!(spec.texture.as_deref(), Some("g:slate"));
         furnish(&mut s);
         let list = packs(&s);
         assert_eq!((list.len(), list[0].name.as_str(), list[0].address.as_str(), list[0].bytes), (1, "garden-set", ADDRESS, 1234));
@@ -235,6 +237,7 @@ mod tests {
         assert_eq!(ids, ["g:bench", "g:lamp", "g:sky", "g:slate"]);
         assert_eq!(list[0].items["g:bench"].size.map(|v| v.map(|v| (v * 100.0).round())), Some([160.0, 50.0, 80.0]));
         assert_eq!(list[0].items["g:slate"].color, "#5a646e");
+        assert!(list[0].items["g:bench"].color.starts_with('#'), "a model has its mean colour");
 
         let r = run(&mut s, "library.packs", json!({}));
         assert_eq!((&r["packs"][0]["state"], &r["packs"][0]["used"], &r["packs"][0]["standIns"]), (&json!("installed"), &json!(5), &json!(0)));
@@ -321,6 +324,37 @@ mod tests {
         let u = reopened(&s, &dir.join("mine"));
         assert!(u.doc().unwrap().arch.stand_ins().is_empty());
         assert!(!u.state().unwrap().is_dirty());
+    }
+
+    /// The luminance given to a sky that is not there yet is kept, also in the file, and set when the picture comes.
+    #[test]
+    fn a_missing_sky_keeps_its_luminance_until_its_picture_comes() {
+        let dir = TempDir::new("packs-sky");
+        let mut s = session(&dir.join("mine"));
+        let entry = json!({"name": "sky-set", "address": ADDRESS, "bytes": 9, "sha256": "ab".repeat(32), "items": {"g:dusk": {"kind": "hdri", "name": "Dusk"}}});
+        run(&mut s, "library.pack", entry);
+        run(&mut s, "backdrop", json!({"kind": "hdri", "item": "g:dusk", "skyLuminance": 25}));
+        assert!(s.execute("backdrop", &json!({"kind": "hdri", "item": "g:dusk", "skyLuminance": -1})).is_err());
+        let arch = &s.doc().unwrap().arch;
+        assert!(arch.lacks_sky(&arch.look) && arch.sky_luminance.get("g:dusk") == Some(&25.0));
+        let mut look = arch.look.clone();
+        look.exposure = cadcraft_doc::arch::ExposureSetting::Manual { ev100: 5.0 };
+        arch.suit_missing_sky(&mut look);
+        assert_eq!(look.exposure, cadcraft_doc::arch::ExposureSetting::Manual { ev100: 5.0 }, "one given for this picture alone counts");
+
+        let mut t = reopened(&s, &dir.join("other"));
+        let folder = dir.join("sky-set");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("dusk.hdr"), s.library.file_bytes("polyhaven:kloofendal-puresky").unwrap()).unwrap();
+        let item = json!({"id": "g:dusk", "name": "Dusk", "category": "Backdrops", "file": "dusk.hdr", "licence": "CC0-1.0", "source": "own work"});
+        std::fs::write(folder.join("catalog.json"), json!({"version": 1, "name": "sky-set", "items": [item]}).to_string()).unwrap();
+        run(&mut t, "library.install", json!({"path": folder.to_string_lossy()}));
+        let arch = &t.doc().unwrap().arch;
+        assert!(!arch.lacks_sky(&arch.look) && arch.sky_luminance.is_empty());
+        let r = cadcraft_arch::hdr::reading("g:dusk", &arch.hdr_images["g:dusk"]);
+        assert!((r.middle * r.nits - 25.0).abs() < 0.1, "{} cd/m²", r.middle * r.nits);
+        run(&mut s, "backdrop", json!({"kind": "sky"}));
+        assert!(s.doc().unwrap().arch.sky_luminance.is_empty(), "it goes with its sky");
     }
 
     /// A script that lists the package first builds the plan with stand-ins, and the same plan as with the package once
