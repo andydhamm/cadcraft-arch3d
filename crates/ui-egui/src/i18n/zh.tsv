@@ -1962,3 +1962,23 @@ menu	View	视图
 	List Light Sets	列出灯组
 	Edit Room	编辑房间
 	Edit Roof Plane	编辑屋顶面
+# Sample plans
+	Sample Plans	示例平面图
+	Sample Plans...	示例平面图...
+	Open Sample Plan	打开示例平面图
+	Opening {name}...	正在打开 {name}...
+	Building the house	正在建造房屋
+	A sample opens as a new drawing of your own.	示例会作为您自己的新图形打开。
+	{count} models and materials of this sample are in the package arch3d-samples, which is not installed.	此示例的 {count} 个模型和材质位于尚未安装的 arch3d-samples 软件包中。
+	Craftsman house	工匠风格住宅
+	Modern house	现代住宅
+	Craftsman House by Day	工匠风格住宅（白天）
+	Craftsman House at Dusk	工匠风格住宅（黄昏）
+	Modern House by Day	现代住宅（白天）
+	Modern House at Dusk	现代住宅（黄昏）
+	A deep porch on stone piers, a shed dormer and a garden	石墩上的宽阔门廊、单坡老虎窗和花园
+	The same house after sunset, with its lamps lit	日落后的同一座房屋，灯已点亮
+	Two storeys in concrete and timber under flat roofs	平屋顶下的两层混凝土与木材建筑
+	The same house at the blue hour, lit from inside	蓝调时刻的同一座房屋，室内灯火通明
+	One room with cabinets, an island and a dining corner	一个带橱柜、中岛和用餐角的房间
+	Kitchen	厨房

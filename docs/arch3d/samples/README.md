@@ -48,16 +48,17 @@ cargo run --release -p cadcraft-cli -- run --metric \
 The sun, the exposure, the film and the lens are in the plan's camera `Main`. The other pictures differ in the files
 and in `spp`, the samples for each pixel:
 
-| Picture | Files | `spp` | Time | Graphics memory | Memory |
-|---|---|---|---|---|---|
-| Craftsman house at dusk | `craftsman/house.json`, `craftsman/dusk.json` | 384 | 80 s | 1.9 GB | 5.6 GB |
-| Craftsman house by day | `craftsman/house.json`, `craftsman/day.json` | 256 | 50 s | 3.0 GB | 5.3 GB |
-| Modern house by day | `modern/house.json`, `modern/day.json` | 128 | 41 s | 1.9 GB | 6.4 GB |
-| Modern house at dusk | `modern/house.json`, `modern/dusk.json` | 128 | 33 s | 3.3 GB | 6.4 GB |
-| Kitchen | `kitchen/kitchen.json` | 512 | 164 s | 1.6 GB | 2.7 GB |
+| Picture | Files | `spp` | GeForce RTX 5080 | GeForce RTX 5070 |
+|---|---|---|---|---|
+| Craftsman house at dusk | `craftsman/house.json`, `craftsman/dusk.json` | 384 | 80 s | 155 s |
+| Craftsman house by day | `craftsman/house.json`, `craftsman/day.json` | 256 | 50 s | 91 s |
+| Modern house by day | `modern/house.json`, `modern/day.json` | 128 | 41 s | 65 s |
+| Modern house at dusk | `modern/house.json`, `modern/dusk.json` | 128 | 33 s | 71 s |
+| Kitchen | `kitchen/kitchen.json` | 512 | 164 s | 282 s |
 
-Measured on an NVIDIA GeForce RTX 5080, from the start of the program to the finished picture. For a quick look, set
-`spp` to 16, or leave out `final`, `spp`, `bounces` and `denoise` for the raster view.
+The times run from the start of the program to the finished picture. A render took up to 3.5 GB of the card's memory and
+up to 7 GB of the computer's. For a quick look, set `spp` to 16, or leave out `final`, `spp`, `bounces` and `denoise`
+for the raster view.
 
 To open a house in the window instead, use the sample plans of the start page, or add `--save craftsman.dxf` in place of
 the `render` command.

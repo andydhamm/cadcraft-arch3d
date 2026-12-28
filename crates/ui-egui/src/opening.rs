@@ -52,6 +52,9 @@ pub struct Opening {
     jobs: Vec<Job>,
     /// What the last cancel said, and when: it stands in the card's place for [`NOTICE`].
     cancelled: Option<(String, Instant)>,
+    /// The sample plan being built ([`crate::sample_plans`]).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) sample: Option<crate::sample_plans::Job>,
 }
 
 /// How long a cancel's notice stands in the card's place.
@@ -88,8 +91,12 @@ impl Opening {
         self.jobs.push(Job { path: path.to_path_buf(), started: Instant::now(), rx, control });
     }
 
-    /// Whether any file is still being read.
+    /// Whether any file is still being read or a sample plan built.
     pub fn busy(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.sample.is_some() {
+            return true;
+        }
         !self.jobs.is_empty()
     }
 

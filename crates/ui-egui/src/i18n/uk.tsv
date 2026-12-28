@@ -2319,3 +2319,23 @@
 	List Cameras	Список камер
 	Edit Room	Редагувати кімнату
 	Edit Roof Plane	Редагувати площину даху
+# Sample plans
+	Sample Plans	Зразки планів
+	Sample Plans...	Зразки планів...
+	Open Sample Plan	Відкрити зразок плану
+	Opening {name}...	Відкривається {name}...
+	Building the house	Будується дім
+	A sample opens as a new drawing of your own.	Зразок відкривається як ваше нове креслення.
+	{count} models and materials of this sample are in the package arch3d-samples, which is not installed.	{count} моделей і матеріалів цього зразка містяться в пакеті arch3d-samples, який не встановлено.
+	Craftsman house	Дім у стилі крафтсман
+	Modern house	Сучасний дім
+	Craftsman House by Day	Дім у стилі крафтсман удень
+	Craftsman House at Dusk	Дім у стилі крафтсман у сутінках
+	Modern House by Day	Сучасний дім удень
+	Modern House at Dusk	Сучасний дім у сутінках
+	A deep porch on stone piers, a shed dormer and a garden	Глибокий ґанок на кам'яних тумбах, односхила люкарна та сад
+	The same house after sunset, with its lamps lit	Той самий дім після заходу сонця, з увімкненими лампами
+	Two storeys in concrete and timber under flat roofs	Два поверхи з бетону й дерева під плоскими дахами
+	The same house at the blue hour, lit from inside	Той самий дім у блакитну годину, освітлений зсередини
+	One room with cabinets, an island and a dining corner	Одна кімната із шафами, островом і обіднім куточком
+	Kitchen	Кухня

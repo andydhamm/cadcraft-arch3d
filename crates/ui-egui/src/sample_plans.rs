@@ -235,7 +235,7 @@ pub fn home_sample_plan(app: &mut CadApp, params: &Value) -> Result<Value, Strin
     #[cfg(not(target_arch = "wasm32"))]
     if params.get("wait").and_then(Value::as_bool) != Some(true) {
         cancel(app);
-        app.sample_job = Some(Job::start(plan)?);
+        app.opening.sample = Some(Job::start(plan)?);
         return Ok(json!({ "name": plan.id, "opening": true }));
     }
     let built = build(plan, &mut |_, _| true)?.ok_or("stopped")?;
@@ -245,8 +245,11 @@ pub fn home_sample_plan(app: &mut CadApp, params: &Value) -> Result<Value, Strin
 /// Stop the plan being built, if there is one.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn cancel(app: &mut CadApp) -> bool {
-    let Some(job) = app.sample_job.take() else { return false };
+    let Some(job) = app.opening.sample.take() else { return false };
     job.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    let note = crate::tf!("Open cancelled: {file}", file = crate::i18n::t(job.plan.name));
+    app.session.echo(note.clone());
+    app.set_status(note);
     true
 }
 
@@ -254,7 +257,7 @@ pub fn cancel(app: &mut CadApp) -> bool {
 #[cfg(not(target_arch = "wasm32"))]
 pub fn tick(app: &mut CadApp, ctx: &egui::Context) {
     use std::sync::mpsc::TryRecvError;
-    let Some(job) = &app.sample_job else { return };
+    let Some(job) = &app.opening.sample else { return };
     let plan = job.plan;
     let result = match job.rx.try_recv() {
         Ok(r) => r,
@@ -268,7 +271,7 @@ pub fn tick(app: &mut CadApp, ctx: &egui::Context) {
             return;
         }
     };
-    app.sample_job = None;
+    app.opening.sample = None;
     match result {
         Ok(Some(built)) => {
             show_built(app, plan, built);
@@ -401,13 +404,13 @@ mod tests {
         crate::framework::install_headless(&ctx);
         let input = || egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(1600.0, 900.0))), ..Default::default() };
         app.run("home.sampleplan", json!({"name": "kitchen"})).expect("starts");
-        assert!(app.sample_job.is_some() && app.session.docs.is_empty());
+        assert!(app.opening.sample.is_some() && app.session.docs.is_empty());
         assert!(cancel(&mut app) && !cancel(&mut app));
         ctx.run_ui(input(), |ui| app.ui(ui)).textures_delta.clear();
         assert!(app.session.docs.is_empty(), "a stopped plan does not open");
         app.run("home.sampleplan", json!({"name": "kitchen"})).expect("starts");
         let start = std::time::Instant::now();
-        while app.sample_job.is_some() && start.elapsed().as_secs() < 120 {
+        while app.opening.sample.is_some() && start.elapsed().as_secs() < 120 {
             ctx.run_ui(input(), |ui| app.ui(ui)).textures_delta.clear();
             std::thread::sleep(std::time::Duration::from_millis(5));
         }

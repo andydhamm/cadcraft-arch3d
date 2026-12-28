@@ -429,9 +429,6 @@ pub struct CadApp {
     open_error: Option<String>,
     /// Drawings being read on worker threads ([`opening`]).
     pub opening: opening::Opening,
-    /// The sample plan being built ([`sample_plans`]).
-    #[cfg(not(target_arch = "wasm32"))]
-    pub sample_job: Option<sample_plans::Job>,
     /// The electrical tools armed in the plan and the 3D pane.
     pub electrical: electrical_tools::ElectricalTools,
     /// The Save As dialog's choices while it is open ([`saveas`]).
@@ -621,8 +618,6 @@ impl CadApp {
             status: None,
             open_error: None,
             opening: opening::Opening::default(),
-            #[cfg(not(target_arch = "wasm32"))]
-            sample_job: None,
             electrical: electrical_tools::ElectricalTools::default(),
             saveas: None,
             launch_lisp: LaunchLisp::default(),
@@ -1365,6 +1360,10 @@ impl CadApp {
     /// nothing else to cancel): nothing they read is added, the recent files stay as they are, and
     /// the command line and status bar say which open was cancelled. False when none was being read.
     pub fn cancel_opening(&mut self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if sample_plans::cancel(self) {
+            return true;
+        }
         let cancelled = self.opening.cancel_all();
         let Some(first) = cancelled.first() else { return false };
         let name = |p: &Path| p.file_name().unwrap_or(p.as_os_str()).to_string_lossy().to_string();
