@@ -387,7 +387,7 @@ fn missing_question(ui: &mut egui::Ui, q: &mut Question, can: bool, answer: &mut
     let t = Tokens::get();
     ui.label(RichText::new(crate::tf!("{name} uses things you do not have yet", name = q.title)).strong().size(16.0));
     ui.add_space(4.0);
-    ui.label(crate::tl!("Some of its furniture, materials or skies come from a catalog that is not part of the program."));
+    ui.label(crate::tl!("Some of its furniture, materials or skies are not part of the program. They come in a catalog: a package that you download once and can use in every plan."));
     ui.label(match (q.script.is_some(), q.stand_ins()) {
         (true, _) => crate::tl!("The script waits for your answer. Without the catalog it uses plain boxes and colors in their place."),
         (_, true) => crate::tl!("The plan is open. Plain boxes and colors of the right size stand in for them until you have the catalog."),
@@ -454,9 +454,9 @@ fn show_row(ui: &mut egui::Ui, i: usize, row: &mut Row, can: bool) {
         } else {
             ui.add(egui::Label::new(title).wrap());
         }
+        // A cell of a grid does not wrap by itself.
+        let width = (ui.available_width() - 110.0).max(120.0);
         egui::Grid::new(("cc_catalog_row", i)).num_columns(2).spacing([10.0, 3.0]).show(ui, |ui| {
-            // A cell of a grid does not wrap by itself.
-            let width = (ui.available_width() - 110.0).max(120.0);
             let mut line = |name: &str, value: RichText| {
                 ui.label(RichText::new(name).color(t.text_dim));
                 ui.scope(|ui| {

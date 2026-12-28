@@ -2325,7 +2325,7 @@
 	Edit Catalog Entry	Редагувати запис каталогу
 	Delete Catalog Entry	Видалити запис каталогу
 	{name} uses things you do not have yet	{name} використовує речі, яких у вас ще немає
-	Some of its furniture, materials or skies come from a catalog that is not part of the program.	Частина меблів, матеріалів або зображень неба походить із каталогу, що не входить до програми.
+	Some of its furniture, materials or skies are not part of the program. They come in a catalog: a package that you download once and can use in every plan.	Частина меблів, матеріалів або зображень неба не входить до програми. Вони є в каталозі: це пакет, який завантажують один раз і використовують у будь-якому плані.
 	The script waits for your answer. Without the catalog it uses plain boxes and colors in their place.	Сценарій чекає на вашу відповідь. Без каталогу він ставить замість них прості коробки та кольори.
 	The plan is open. Plain boxes and colors of the right size stand in for them until you have the catalog.	План відкрито. Доки у вас немає каталогу, їх замінюють прості коробки та кольори потрібного розміру.
 	The plan is open and shows them all. To place more of them you need the catalog.	План відкрито, і всі вони показані. Щоб розставити ще, потрібен каталог.
