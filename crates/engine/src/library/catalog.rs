@@ -823,16 +823,16 @@ mod native {
 
     /// Where each catalog installed in `<user dir>/installed/` came from, by name: its `pack.json`, for those that have
     /// one that can be used.
-    pub fn installed_origins(user_dir: &Path) -> std::collections::BTreeMap<String, PackOrigin> {
+    pub fn installed_origins(user_dir: &Path) -> std::collections::BTreeMap<String, crate::library::PackOrigin> {
         let root = user_dir.join("installed");
         let names = listing(&root).unwrap_or_default().into_iter().filter(|(n, d, _)| *d && !n.is_empty() && !n.starts_with('.'));
         names.take(MAX_INSTALLED).filter_map(|(name, _, _)| origin_in(&root.join(&name), &name).map(|origin| (name, origin))).collect()
     }
 
     /// Where the catalog `name` in the folder `dir` came from, when its `pack.json` can be used.
-    fn origin_in(dir: &Path, name: &str) -> Option<PackOrigin> {
+    fn origin_in(dir: &Path, name: &str) -> Option<crate::library::PackOrigin> {
         let bytes = read_capped(&dir.join(PACK_FILE), MAX_CATALOG_BYTES).ok()?;
-        let origin: PackOrigin = serde_json::from_slice(&bytes).ok()?;
+        let origin: crate::library::PackOrigin = serde_json::from_slice(&bytes).ok()?;
         (origin.pack.name == name && origin.pack.check().is_ok()).then_some(origin)
     }
 
@@ -890,16 +890,6 @@ mod native {
 
     fn cannot_read(path: &Path, e: &std::io::Error) -> String {
         format!("cannot read {}: {e}", path.display())
-    }
-
-    /// Where an installed catalog came from (`pack.json`).
-    #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-    pub struct PackOrigin {
-        #[serde(flatten)]
-        pub pack: PlanPack,
-        /// It was downloaded from there and checked. Otherwise whoever installed it from a folder said so.
-        #[serde(default)]
-        pub downloaded: bool,
     }
 
     /// How [`install`] goes about it.
@@ -1116,7 +1106,7 @@ mod native {
     fn write_origin(dir: &Path, name: &str, how: &InstallHow) -> Result<(), String> {
         let Some(origin) = how.origin else { return Ok(()) };
         let pack = PlanPack { name: name.to_string(), items: Default::default(), leave_out: false, ..origin.clone() };
-        let text = serde_json::to_vec_pretty(&PackOrigin { pack, downloaded: how.downloaded }).map_err(|e| e.to_string())?;
+        let text = serde_json::to_vec_pretty(&crate::library::PackOrigin { pack, downloaded: how.downloaded }).map_err(|e| e.to_string())?;
         std::fs::write(dir.join(PACK_FILE), text).map_err(|e| format!("cannot write {PACK_FILE}: {e}"))
     }
 

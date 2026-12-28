@@ -321,6 +321,16 @@ enum Origin {
     File(PathBuf, file_index::FileStamp),
 }
 
+/// Where an installed catalog came from (`pack.json`).
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct PackOrigin {
+    #[serde(flatten)]
+    pub pack: PlanPack,
+    /// It was downloaded from there and checked. Otherwise whoever installed it from a folder said so.
+    #[serde(default)]
+    pub downloaded: bool,
+}
+
 /// Every catalog's items, with tags, saved filters and the search history.
 pub struct Library {
     user_dir: Option<PathBuf>,
@@ -331,7 +341,7 @@ pub struct Library {
     sample: Vec<ItemRecord>,
     installed: Vec<ItemRecord>,
     /// Where the installed catalogs came from, by name, for those that say it.
-    origins: BTreeMap<String, catalog::PackOrigin>,
+    origins: BTreeMap<String, PackOrigin>,
     /// Each remembered local catalog's items, by its path.
     locals: Vec<(String, Vec<ItemRecord>)>,
     /// The user dir's user items.
@@ -458,7 +468,7 @@ impl Library {
         self.origin_of(name).filter(|o| o.downloaded).map(|o| &o.pack)
     }
 
-    fn origin_of(&self, name: &str) -> Option<&catalog::PackOrigin> {
+    fn origin_of(&self, name: &str) -> Option<&PackOrigin> {
         self.origins.get(name).or_else(|| self.origins.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, o)| o))
     }
 
