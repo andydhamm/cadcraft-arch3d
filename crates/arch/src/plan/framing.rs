@@ -120,7 +120,7 @@ fn handle_of(m: &Member) -> Handle {
     match host.framed {
         Framed::Wall => arch_handle(host.id),
         Framed::Roof => roof_handle(host.id),
-        Framed::Floor => room_handle(host.id),
+        Framed::Floor | Framed::Ceiling => room_handle(host.id),
         // A level is no object to pick.
         Framed::Level => Handle(0),
     }

@@ -240,6 +240,7 @@ pub(crate) fn board_name(material: &str, object: cadcraft_doc::ArchId) -> Option
             Framed::Wall => "wall-w",
             Framed::Floor => "floor-r",
             Framed::Level => "floor-level",
+            Framed::Ceiling => "ceiling-r",
             Framed::Roof => "roof-r",
         };
         return Some(format!("{of}{}-frame-{}", object.0, role.word()));

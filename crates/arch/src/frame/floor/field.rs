@@ -28,7 +28,7 @@ const ROUND_A_HOLE: usize = 2;
 
 /// What joists rest on in the middle of a floor: the middle of its timber, and half its width.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(super) struct Carrier {
+pub(in crate::frame) struct Carrier {
     pub a: Vec2,
     pub b: Vec2,
     pub half: f64,
@@ -74,7 +74,7 @@ impl Crossing {
 
 /// A piece of floor to be framed.
 #[derive(Clone, Debug, Default)]
-pub(super) struct Field {
+pub(in crate::frame) struct Field {
     pub rings: Vec<Vec<Edge>>,
     /// What joists end at: beams between them, and walls that run on up, which get a ledger on both sides.
     pub solid: Vec<(Carrier, bool)>,
@@ -88,7 +88,7 @@ pub(super) struct Field {
 
 /// A board of a field in plan, and the way it runs.
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct Piece {
+pub(in crate::frame) struct Piece {
     pub role: MemberRole,
     pub ring: Vec<Vec2>,
     pub along: Vec2,
@@ -100,22 +100,22 @@ fn extent(rings: &[Vec<Edge>], d: Vec2) -> (f64, f64) {
 }
 
 /// How much further the right and the left side of a joist go at its start and at its end.
-pub(super) type Slants = [[f64; 2]; 2];
+pub(in crate::frame) type Slants = [[f64; 2]; 2];
 
 /// A field with its joists running along `d`.
-pub(super) struct Bay<'a> {
-    pub(super) field: &'a Field,
-    pub(super) d: Vec2,
-    pub(super) plan: Plan,
+pub(in crate::frame) struct Bay<'a> {
+    pub(in crate::frame) field: &'a Field,
+    pub(in crate::frame) d: Vec2,
+    pub(in crate::frame) plan: Plan,
     pub out: Vec<Piece>,
     /// The middles of the double joists beside holes, and what is free along each.
     beside_holes: Vec<(f64, Gap, Slants)>,
     /// The middles of the joists on their layout, and what is free along each.
-    pub(super) lines: Vec<(f64, Vec<Gap>)>,
+    pub(in crate::frame) lines: Vec<(f64, Vec<Gap>)>,
     /// The joists under walls that run along them: their middle, from where to where, and how they are cut.
-    pub(super) laid: Vec<(f64, (f64, f64), Slants)>,
+    pub(in crate::frame) laid: Vec<(f64, (f64, f64), Slants)>,
     /// The joists on their layout that have two boards there, by their place in `lines`, and from where to where.
-    pub(super) doubled: Vec<(usize, (f64, f64))>,
+    pub(in crate::frame) doubled: Vec<(usize, (f64, f64))>,
     /// The carriers they cross, by their place in the field.
     crossings: Vec<(usize, Crossing)>,
     /// Which carriers the joists rest on.
@@ -189,7 +189,7 @@ impl<'a> Bay<'a> {
         bay
     }
 
-    pub(super) fn across(&self, s: f64) -> (f64, f64) {
+    pub(in crate::frame) fn across(&self, s: f64) -> (f64, f64) {
         (s - self.field.width / 2.0, s + self.field.width / 2.0)
     }
 
@@ -310,7 +310,7 @@ impl<'a> Bay<'a> {
 
     /// How much further than `span` both sides of the joist `mid` left of the origin go at its two ends, to be cut along
     /// what it ends at where that runs at a slant across it.
-    pub(super) fn slants(&self, mid: f64, span: (f64, f64)) -> Slants {
+    pub(in crate::frame) fn slants(&self, mid: f64, span: (f64, f64)) -> Slants {
         let mut out = Slants::default();
         if !self.slanted {
             return out;
@@ -336,7 +336,7 @@ impl<'a> Bay<'a> {
 
     /// Whether the joist `mid` left of the origin ends against something that runs nearly along it, on one side of it before
     /// the other.
-    pub(super) fn ends_alongside(&self, mid: f64, gap: &Gap) -> bool {
+    pub(in crate::frame) fn ends_alongside(&self, mid: f64, gap: &Gap) -> bool {
         if !self.slanted {
             return false;
         }
@@ -364,7 +364,7 @@ impl<'a> Bay<'a> {
     }
 
     /// The carriers that `count` a joist crosses in `gap`, in order: which one, where, and how far it lies on it.
-    pub(super) fn crossed(&self, mid: f64, gap: &Gap, count: impl Fn(usize) -> bool) -> Vec<(usize, f64, f64)> {
+    pub(in crate::frame) fn crossed(&self, mid: f64, gap: &Gap, count: impl Fn(usize) -> bool) -> Vec<(usize, f64, f64)> {
         let on = |(k, c): &(usize, Crossing)| c.at(mid).map(|(u, half)| (*k, u, half));
         let within = |x: &(usize, f64, f64)| count(x.0) && x.1 > gap.from + 0.05 && x.1 < gap.to - 0.05;
         let mut out: Vec<_> = self.crossings.iter().filter_map(on).filter(within).collect();
@@ -527,6 +527,12 @@ impl<'a> Bay<'a> {
         let gap = self.plan.gaps(self.d, self.across(mid)).into_iter().find(|g| g.from < half && g.to > half)?;
         let from = if cut.0 { span.0 } else { gap.from };
         let to = if cut.1 { span.1 } else { gap.to };
+        if !self.plan.avoid.is_empty() {
+            let place = self.shape(mid, (from, to));
+            if self.plan.avoid.iter().any(|r| into(r, &place) > 1e-4) {
+                return None;
+            }
+        }
         (gap.from <= from + 1e-6 && gap.to >= to - 1e-6).then_some((mid, (from, to)))
     }
 
@@ -583,7 +589,7 @@ impl<'a> Bay<'a> {
 }
 
 /// How deep the boards `a` and `b` lie in one another; not above zero when they do not.
-pub(super) fn into(a: &[Vec2], b: &[Vec2]) -> f64 {
+pub(in crate::frame) fn into(a: &[Vec2], b: &[Vec2]) -> f64 {
     let over = |(p, q): (Vec2, Vec2)| {
         let n = (q - p).normalized().perp();
         let ((s, t), (u, v)) = (crate::panelling::extent(a, n), crate::panelling::extent(b, n));
@@ -593,7 +599,7 @@ pub(super) fn into(a: &[Vec2], b: &[Vec2]) -> f64 {
 }
 
 /// Which of the carriers `all` a joist crosses in `gap` cut it: one with another place it rests on to both sides of it.
-pub(super) fn cut_over(all: &[(usize, f64, f64)], gap: Gap) -> Vec<(usize, f64, f64)> {
+pub(in crate::frame) fn cut_over(all: &[(usize, f64, f64)], gap: Gap) -> Vec<(usize, f64, f64)> {
     let mut out: Vec<(usize, f64, f64)> = Vec::new();
     let mut last = gap.held[0].then_some(gap.from);
     for (n, c) in all.iter().enumerate() {

@@ -22,7 +22,41 @@ pub struct Board {
     pub bevel: f64,
     /// The planes its foot and its top lie in, z = a x + b y + c, when they are not level at `z`.
     pub tilt: Option<[[f64; 3]; 2]>,
+    /// Where its foot is cut out for what it rests on.
+    pub seats: Vec<Seat>,
+    /// Where its top is cut to a slope.
+    pub trims: Vec<Trim>,
     pub material: Option<String>,
+}
+
+/// A notch in the foot of a board: over this stretch of its grain, measured from the drawing's zero, it ends level at `z`
+/// where its foot would be lower.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Seat {
+    pub from: f64,
+    pub to: f64,
+    pub z: f64,
+}
+
+impl Seat {
+    pub fn new((from, to): (f64, f64), z: f64) -> Seat {
+        Seat { from, to, z }
+    }
+}
+
+/// A cut along the top of a board: over this stretch of its grain it ends at the plane z = a x + b y + c, which is no
+/// higher than its top there.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Trim {
+    pub from: f64,
+    pub to: f64,
+    pub plane: [f64; 3],
+}
+
+impl Trim {
+    pub fn new((from, to): (f64, f64), plane: [f64; 3]) -> Trim {
+        Trim { from, to, plane }
+    }
 }
 
 /// A rectangle on a face: from, to along it, foot and top (absolute).

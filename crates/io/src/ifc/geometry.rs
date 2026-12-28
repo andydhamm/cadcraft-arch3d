@@ -101,6 +101,7 @@ fn timber_kind(material: &str) -> Option<&'static str> {
             Framed::Wall => "wallframe",
             Framed::Floor => "floorframe",
             Framed::Level => "levelframe",
+            Framed::Ceiling => "ceilingframe",
             Framed::Roof => "roofframe",
         });
     }

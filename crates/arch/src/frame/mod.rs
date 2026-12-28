@@ -15,9 +15,11 @@ use cadcraft_geom::Vec2;
 use crate::garage::GarageDoors;
 use crate::roof::{Footprint, outer_footprints, under_one_roof};
 
+mod ceiling;
 #[cfg(test)]
 mod fit_tests;
 mod floor;
+mod held;
 mod meet;
 mod member;
 mod opening;
@@ -28,7 +30,7 @@ mod wall;
 mod wall_tests;
 
 pub use floor::{Concrete, ConcretePart, FloorNote, Joists};
-pub use member::{Around, Fitted, Framed, Host, Member, MemberKey, MemberRole, Members, Note, Place, of_mesh};
+pub use member::{Around, Fitted, Framed, Host, Member, MemberKey, MemberRole, Members, Note, Place, RoofNote, of_mesh};
 
 /// Most members of one kind in one object.
 const MOST: usize = 2000;
@@ -118,7 +120,7 @@ pub fn floor_level(model: &ArchModel, m: &Member) -> Option<u32> {
     match m.key.host.framed {
         Framed::Level => Some(m.key.host.id.0),
         Framed::Floor => model.room(m.key.host.id).map(|r| r.level),
-        Framed::Wall | Framed::Roof => None,
+        Framed::Wall | Framed::Ceiling | Framed::Roof => None,
     }
 }
 
@@ -155,6 +157,8 @@ struct Made {
     round: Vec<Fitted>,
     /// Why a wall that could have a frame has none.
     bare: Option<&'static str>,
+    /// What there is to say about a roof or a ceiling.
+    said: Vec<RoofNote>,
 }
 
 /// The members of one object, with what they were laid out from.
@@ -192,6 +196,8 @@ pub struct HouseFrame {
     /// By the index of the level.
     floors: Floors,
     roofs: BTreeMap<ArchId, Part<roof::RoofIn>>,
+    /// By the first of the rooms under each.
+    ceilings: ceiling::Ceilings,
     /// Per level its walls and the outer footprints they make.
     footprints: Footprints,
     /// The walls without studs that end under a floor, also those too short for any.
@@ -240,7 +246,9 @@ impl HouseFrame {
         let mut prints = PrintsOf::new(model, prev.footprints);
         let walls = WallAt::of(model, (f, &timber.layout), &mut prints);
         let floors = floors_of(model, &timber, (&walls, &mut prints), prev.floors);
-        let (walls, mut cuts, caps) = wall_inputs(model, &timber, (walls, &floors), &mut prints);
+        let slopes: Vec<roof::seat::Slopes> = model.roofs.iter().map(|r| (r.level, roof::slopes(r, &timber).0)).collect();
+        let (heads, ceilings) = under_the_roofs(model, &walls, &slopes, &floors);
+        let (walls, mut cuts, caps) = wall_inputs(model, &timber, (walls, &floors, &heads), &mut prints);
         let walls = parts(prev.walls, walls.into_iter(), |_, i| {
             let made = wall::lay(i, &timber);
             Made { members: made.members.into_iter().collect(), notes: made.notes, round: made.round, bare: made.bare, ..Default::default() }
@@ -251,21 +259,24 @@ impl HouseFrame {
             let (w, here) = (&p.input.wall, caps.get(id)?);
             Some((*id, storeys::cut(here, crate::wall_top::wall_span(model, w)?, w.start.dist(w.end))?))
         }));
-        let holes = crate::dormer::standing_in(model);
-        let holes = |id: ArchId| holes.iter().filter(|b| b.roof == id).map(|b| (b.plane, b.hole.clone())).collect();
-        let roofs = model.roofs.iter().map(|r| (r.id, roof::RoofIn { roof: r.clone(), holes: holes(r.id), ..Default::default() }));
-        HouseFrame {
-            walls,
-            floors,
-            roofs: parts(prev.roofs, roofs, |id, i| {
-                let (members, planes) = roof::lay(id, i, &timber);
-                Made { members: members.into_iter().collect(), planes, ..Default::default() }
-            }),
-            footprints: prints.now,
-            cut_notes: too_high(model, &cuts),
-            cuts,
-            timber,
-        }
+        let under: Vec<(u32, _)> = ceilings.iter().map(|c| (c.level(), c.place(&timber))).collect();
+        let (rests, stops) = if model.roofs.is_empty() { Default::default() } else { rests_of(model, &walls, &cuts) };
+        let roofs = roof_inputs(model, (&rests, &stops)).into_iter().map(|(id, mut i)| {
+            i.ceilings = under.iter().filter(|(level, _)| *level == i.roof.level).map(|(_, c)| c.clone()).collect();
+            (id, i)
+        });
+        let roofs = parts(prev.roofs, roofs, |id, i| {
+            let made = roof::lay(id, i, &timber);
+            Made { members: made.members.into_iter().collect(), planes: made.planes, said: made.notes, ..Default::default() }
+        });
+        let over = |mut c: ceiling::CeilingIn| {
+            c.on(&rests);
+            let on = model.roofs.iter().filter(|r| r.level == c.level());
+            c.roofs = on.filter_map(|r| roofs.get(&r.id)).map(|p| p.made.members.clone()).collect();
+            c
+        };
+        let ceilings = ceiling::made(ceilings.into_iter().map(over).collect(), prev.ceilings, &timber);
+        HouseFrame { walls, floors, roofs, ceilings, footprints: prints.now, cut_notes: too_high(model, &cuts), cuts, timber }
     }
 
     /// The members of the wall `id`, when it has a frame.
@@ -367,6 +378,21 @@ impl HouseFrame {
         self.floors.values().flat_map(|f| &f.made.notes)
     }
 
+    /// What there is to say about the frames of the roofs and of the ceilings under them.
+    pub fn roof_notes(&self) -> impl Iterator<Item = &RoofNote> {
+        self.roofs.values().flat_map(|p| &p.made.said).chain(self.ceilings.values().flat_map(|p| &p.made.notes))
+    }
+
+    /// The members over the flat ceiling of the room `id`, one under a roof.
+    pub fn ceiling(&self, id: ArchId) -> Option<&Members> {
+        self.ceilings.values().find_map(|c| c.made.rooms.get(&id))
+    }
+
+    /// How the ceiling of the room `id` is framed.
+    pub fn joists_over(&self, id: ArchId) -> Option<&Joists> {
+        self.ceilings.values().find_map(|c| c.made.joists.get(&id))
+    }
+
     /// The members of the roof `id`.
     pub fn roof(&self, id: ArchId) -> Option<&Members> {
         self.roofs.get(&id).map(|p| &p.made.members)
@@ -382,11 +408,12 @@ impl HouseFrame {
         part.made.members.iter().zip(&part.made.planes).filter(|(_, on)| within(on)).map(|(m, _)| m.clone()).collect()
     }
 
-    /// Every member: the walls', the floors', then the roofs'.
+    /// Every member: the walls', the floors', the ceilings', then the roofs'.
     pub fn members(&self) -> impl Iterator<Item = &Member> {
         let walls = self.walls.values().flat_map(|p| p.made.members.iter());
         let floors = self.floors.values().flat_map(|f| f.made.rooms.values().chain([&f.made.loose]).flat_map(|m| m.iter()));
-        walls.chain(floors).chain(self.roofs.values().flat_map(|p| p.made.members.iter()))
+        let ceilings = self.ceilings.values().flat_map(|c| c.made.rooms.values().flat_map(|m| m.iter()));
+        walls.chain(floors).chain(ceilings).chain(self.roofs.values().flat_map(|p| p.made.members.iter()))
     }
 
     /// What there is to say about the frames of the walls.
@@ -589,7 +616,7 @@ fn floors_of(model: &ArchModel, timber: &Timber, (walls, prints): (&[WallAt], &m
 fn wall_inputs(
     model: &ArchModel,
     timber: &Timber,
-    (walls, floors): (Vec<WallAt>, &Floors),
+    (walls, floors, heads): (Vec<WallAt>, &Floors, &BTreeMap<ArchId, Vec<storeys::Cap>>),
     prints: &mut PrintsOf,
 ) -> (Vec<(ArchId, wall::WallIn)>, BTreeMap<ArchId, Cut>, BTreeMap<ArchId, Vec<storeys::Cap>>) {
     let mut openings: BTreeMap<ArchId, Vec<&Opening>> = BTreeMap::new();
@@ -631,6 +658,8 @@ fn wall_inputs(
             Opening { sill, ..(*o).clone() }
         });
         let here = if glass.is_some() { &[][..] } else { here };
+        let under_roof = heads.get(&w.id).filter(|_| glass.is_none()).map(|own| storeys::Cap::beside(own.clone(), here, len));
+        let here = under_roof.as_deref().unwrap_or(here);
         let (top, roof_top) = storeys::top_line(here, (base, glass.unwrap_or(top)), len, roof_top);
         let input = wall::WallIn {
             wall: w.clone(),
@@ -649,6 +678,96 @@ fn wall_inputs(
     let laps = run_on(model, &mut out, laps);
     lap_plates(&mut out, laps);
     (out, cuts, caps)
+}
+
+/// The heights the walls under roofs end at there, outside ones under the rafters and inside ones under the joists of the
+/// ceilings, and those ceilings.
+fn under_the_roofs(
+    model: &ArchModel,
+    walls: &[WallAt],
+    slopes: &[roof::seat::Slopes],
+    floors: &Floors,
+) -> (BTreeMap<ArchId, Vec<storeys::Cap>>, Vec<ceiling::CeilingIn>) {
+    if slopes.iter().all(|(_, s)| s.is_empty()) {
+        return Default::default();
+    }
+    let mut heads = roof::seat::caps(model, walls, slopes, |w, p| ceiling_beside(model, w, p));
+    // What stands over a level, with the edge of its floor.
+    let storeys = |level: u32| {
+        let from = model.level(level).map_or(0.0, |l| l.elevation) + storeys::OVER;
+        let higher = model.levels.iter().filter(|l| l.elevation > from).filter_map(|l| floors.get(&ArchId(l.index)));
+        higher.flat_map(|f| f.made.under.iter().map(|u| u.ring.clone())).collect()
+    };
+    let plan = ceiling::plan(model, (walls, slopes, &heads), &storeys);
+    heads.extend(plan.caps);
+    (heads, plan.ceilings)
+}
+
+/// The highest flat ceiling of a room under a roof beside the wall `w` at the point `p` of its line.
+fn ceiling_beside(model: &ArchModel, w: &WallAt, p: Vec2) -> Option<f64> {
+    let off = (w.wall.end - w.wall.start).normalized().perp() * (w.wall.thickness / 2.0 + 0.05);
+    let room = |p: Vec2| crate::ceiling::room_at_point(model, w.wall.base_level, p).filter(|r| r.flat_ceiling);
+    let heights = [p + off, p - off].into_iter().filter_map(|p| crate::ceiling::flat_ceiling_z(model, room(p)?));
+    heights.reduce(f64::max)
+}
+
+/// What the frame of every roof is laid out from.
+fn roof_inputs(model: &ArchModel, (rests, stops): (&[roof::Rest], &[roof::Stop])) -> Vec<(ArchId, roof::RoofIn)> {
+    let holes = crate::dormer::standing_in(model);
+    let beside = roof::beside(&model.roofs);
+    let one = |r: &Roof| {
+        let all: Vec<Vec2> = r.planes.iter().flat_map(|p| p.ring.iter().copied()).collect();
+        let (x, y) = (crate::panelling::extent(&all, Vec2::X), crate::panelling::extent(&all, Vec2::Y));
+        let near = |ring: &[Vec2]| {
+            let (a, b) = (crate::panelling::extent(ring, Vec2::X), crate::panelling::extent(ring, Vec2::Y));
+            a.0 < x.1 + 0.3 && a.1 > x.0 - 0.3 && b.0 < y.1 + 0.3 && b.1 > y.0 - 0.3
+        };
+        let heights = r.planes.iter().flat_map(|p| p.ring.iter().filter_map(|q| crate::ceiling::underside_z_of(p, *q)));
+        let (lo, hi) = heights.fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), z| (a.min(z), b.max(z)));
+        let within = |q: &roof::Rest| near(&q.ring) && q.foot < hi + 0.5 && q.ring.iter().any(|p| q.top(*p) > lo - 0.5);
+        let vaulted = |q: &&Room| q.level == r.level && !q.flat_ceiling && q.room_type.has_ceiling() && near(&q.polygon);
+        roof::RoofIn {
+            roof: r.clone(),
+            holes: holes.iter().filter(|b| b.roof == r.id).map(|b| (b.plane, b.hole.clone())).collect(),
+            rests: rests.iter().filter(|q| within(q)).cloned().collect(),
+            stops: stops.iter().filter(|s| near(&[s.a, s.b]) && s.z.1 > lo && s.z.0 < hi + 0.5).copied().collect(),
+            beside: beside(r),
+            under: roof::in_the_way(&model.roofs, r),
+            vaults: model.rooms.iter().filter(vaulted).map(|q| q.polygon.clone()).collect(),
+            ..Default::default()
+        }
+    };
+    model.roofs.iter().map(|r| (r.id, one(r))).collect()
+}
+
+/// The walls and beams a roof can rest on, and the faces of those that go up past one.
+fn rests_of(model: &ArchModel, walls: &BTreeMap<ArchId, Part<wall::WallIn>>, cuts: &BTreeMap<ArchId, Cut>) -> (Vec<roof::Rest>, Vec<roof::Stop>) {
+    let level = |z: f64| [0.0, 0.0, z];
+    let mut rests: Vec<roof::Rest> = Vec::new();
+    let mut stops: Vec<roof::Stop> = Vec::new();
+    for w in model.walls.iter().filter(|w| !w.divider && !w.retaining) {
+        let Some((base, top)) = crate::wall_top::wall_span(model, w) else { continue };
+        let (d, half) = ((w.end - w.start).normalized(), w.thickness / 2.0);
+        if let Some(p) = walls.get(&w.id).filter(|p| p.made.bare.is_none()) {
+            rests.extend(wall::crowns(&p.input).into_iter().map(|(ring, plane)| roof::Rest::new(ring, plane, base)));
+        } else if !w.is_curved() {
+            let top = cuts.get(&w.id).map_or(top, |c| c.top.min(top));
+            let n = d.perp() * half;
+            rests.push(roof::Rest::new(vec![w.start - n, w.end - n, w.end + n, w.start + n], level(top), base));
+        }
+        if w.exterior && !w.is_curved() {
+            // Its body goes down over the edge of the floor it stands on.
+            let foot = base - model.level(w.base_level).map_or(0.0, |l| l.structure);
+            for n in [d.perp() * half, -d.perp() * half] {
+                stops.push(roof::Stop::new(w.start - d * half + n, w.end + d * half + n, (foot, top)));
+            }
+        }
+    }
+    for b in &model.beams {
+        let foot = model.level(b.level).map_or(0.0, |l| l.elevation) + model.beam_bottom(b);
+        rests.push(roof::Rest::new(b.outline(), level(foot + b.depth), foot));
+    }
+    (rests, stops)
 }
 
 /// Joins the walls whose studs run on through the wall over them with that one: the openings of both, what meets

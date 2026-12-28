@@ -419,6 +419,7 @@ fn run_roofauto(s: &mut Session, p: &Value) -> Result<Value> {
         let mut new_roof = built_roof;
         new_roof.id = doc.arch.roofs[idx].id;
         new_roof.covering = doc.arch.roofs[idx].covering;
+        new_roof.framing.clone_from(&doc.arch.roofs[idx].framing);
         doc.arch.roofs[idx] = new_roof;
         rebuilt = true;
     } else {

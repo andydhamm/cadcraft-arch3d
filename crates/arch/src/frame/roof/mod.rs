@@ -1,0 +1,484 @@
+//! The frame of a roof: rafters between the boards in its ridges, hips and valleys, double ones and headers round what
+//! stands in a slope, and lookouts over the gable walls.
+//!
+//! `slope` finds what is along every side of a slope, `lines` lays the boards where slopes meet and `rafters` those of
+//! one slope. The underside of a rafter is that of the drawn roof: no piece is outside its thickness.
+
+use cadcraft_doc::arch::{ArchId, LumberSize, LumberStandard, PlanePart, Roof, RoofFraming, RoofPlane};
+use cadcraft_geom::Vec2;
+
+use super::Timber;
+use super::held;
+use super::member::{Framed, Host, Laid, Member, MemberKey, MemberRole, Place, RoofNote};
+use crate::boards::{Board, Seat};
+use lines::Beam;
+use slope::{Fold, Meeting, Side, Slope, What};
+
+pub(super) mod cut;
+mod lines;
+mod rafters;
+pub(super) mod seat;
+pub(super) mod slope;
+
+/// What is left over the rafters in the thickness of a roof for the boards on them (m).
+const SHEATHING: f64 = 0.016;
+/// The deepest notch over a plate, by the depth of the rafter.
+const DEEPEST_NOTCH: f64 = 0.7;
+/// Heights this near are one (m).
+const LEVEL: f64 = 1e-4;
+/// Rafters that go on past the wall by this much get a board across their ends (m).
+const OVERHANG: f64 = 0.12;
+
+/// How far apart the studs under the board round a flat roof stand, and the least height of one (m).
+const POSTS: f64 = 0.4064;
+const LEAST_POST: f64 = 0.02;
+
+/// Something a roof can rest on, or that stands in its way: seen from above, with its foot and the plane its top lies in,
+/// z = a x + b y + c.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Rest {
+    pub ring: Vec<Vec2>,
+    pub plane: [f64; 3],
+    pub foot: f64,
+}
+
+impl Rest {
+    pub(super) fn new(ring: Vec<Vec2>, plane: [f64; 3], foot: f64) -> Rest {
+        Rest { ring, plane, foot }
+    }
+
+    pub(super) fn top(&self, p: Vec2) -> f64 {
+        self.plane[0] * p.x + self.plane[1] * p.y + self.plane[2]
+    }
+
+    fn is_level(&self) -> bool {
+        self.plane[0].abs() + self.plane[1].abs() < 1e-9
+    }
+}
+
+/// The outlines of some ceiling joists and the height of their tops.
+type Ceiling = (Vec<Vec<Vec2>>, f64);
+
+/// The upright face of a wall and the heights it goes over.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct Stop {
+    pub a: Vec2,
+    pub b: Vec2,
+    pub z: (f64, f64),
+}
+
+impl Stop {
+    pub(super) fn new(a: Vec2, b: Vec2, z: (f64, f64)) -> Stop {
+        Stop { a, b, z }
+    }
+}
+
+/// Everything the frame of one roof is laid out from.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct RoofIn {
+    pub roof: Roof,
+    /// What the dormers and skylights cut out of it, each with the plane it is in.
+    pub holes: Vec<(usize, Vec<Vec2>)>,
+    pub rests: Vec<Rest>,
+    pub stops: Vec<Stop>,
+    /// The other roofs of its level that go on from it: hand-drawn slopes are each a roof.
+    pub beside: Vec<Roof>,
+    /// The roofs it ends on where it runs into them.
+    pub under: Vec<Roof>,
+    /// The rooms under it whose ceiling is its underside.
+    pub vaults: Vec<Vec<Vec2>>,
+    /// The outlines of the ceiling joists under it and the height of their tops.
+    pub ceilings: Vec<Ceiling>,
+}
+
+/// The frame of one roof.
+#[derive(Clone, Debug, Default)]
+pub(super) struct RoofMade {
+    pub members: Vec<Member>,
+    /// Beside each member the planes it is in or along.
+    pub planes: Vec<Vec<usize>>,
+    pub notes: Vec<RoofNote>,
+}
+
+/// Whether `p` is a slope one frames.
+pub(super) fn is_framed(p: &RoofPlane) -> bool {
+    !matches!(p.part, PlanePart::Parapet | PlanePart::Cap) && p.ring.len() >= 3
+}
+
+/// Whether `p` is bent and not broken: nothing straight fits in it.
+fn is_curved(p: &RoofPlane) -> bool {
+    p.profile.as_ref().is_some_and(|q| q.smooth)
+}
+
+/// What the rafters of the plane `k` of `roof` are to be: their size, and the distance between their centres.
+pub(super) fn asked(roof: &Roof, k: usize, timber: &Timber) -> (LumberSize, f64) {
+    let own: Option<&RoofFraming> = roof.framing.as_deref().filter(|f| f.check().is_ok());
+    let ring = roof.planes.get(k).map_or(&[][..], |p| p.ring.as_slice());
+    let plane = own.and_then(|f| f.planes.iter().rev().find(|p| cadcraft_geom::point_in_polygon(ring, p.at)));
+    let size = plane.and_then(|p| p.rafter.as_ref()).or(own.and_then(|f| f.rafter.as_ref())).unwrap_or(&timber.layout.rafter);
+    let spacing = plane.and_then(|p| p.rafter_spacing).or(own.and_then(|f| f.rafter_spacing)).unwrap_or(timber.layout.rafter_spacing);
+    (LumberSize { plies: 1, ..size.clone() }, spacing)
+}
+
+/// The slopes of `roof` with the rafters they get, and what there is to say about those that get none.
+pub(super) fn slopes(roof: &Roof, timber: &Timber) -> (Vec<Slope>, Vec<String>) {
+    let (mut out, mut notes) = (Vec::new(), Vec::new());
+    let mut say = |text: String| {
+        if !notes.contains(&text) {
+            notes.push(text);
+        }
+    };
+    for (k, p) in roof.planes.iter().enumerate().filter(|(_, p)| is_framed(p)) {
+        if is_curved(p) {
+            say("it is curved and is not framed".to_string());
+            continue;
+        }
+        let (size, spacing) = asked(roof, k, timber);
+        let Some(fits) = size.fitting(timber.standard, p.thickness - SHEATHING) else {
+            say(format!("it is too thin for rafters: {:.3} m thick", p.thickness));
+            continue;
+        };
+        if fits != size {
+            say(format!("its rafters are {fits}: {size} does not fit in it"));
+        }
+        let of = |p: &RoofPlane| Some(Slope { roof: roof.id, ..Slope::new(k, p, fits.clone(), spacing)? });
+        out.extend(crate::roof_parts::strips(p).iter().filter_map(of));
+    }
+    let parapets: Vec<Vec<Vec2>> = roof.planes.iter().filter(|p| p.part == PlanePart::Parapet && p.ring.len() >= 3).map(|p| p.ring.clone()).collect();
+    if !parapets.is_empty() {
+        out.iter_mut().for_each(|s| s.out_under(&parapets));
+    }
+    let mut out = slope::joined(out);
+    out.retain(|s| !s.is_sliver());
+    (out, notes)
+}
+
+/// Whether the boxes round two rings meet.
+fn boxes_meet(a: &[Vec2], b: &[Vec2]) -> bool {
+    [Vec2::X, Vec2::Y].into_iter().all(|d| {
+        let ((s, t), (u, v)) = (crate::panelling::extent(a, d), crate::panelling::extent(b, d));
+        s < v && t > u
+    })
+}
+
+/// For each of `roofs` the others of its level that go on from it, or from one that does.
+pub(super) fn beside(roofs: &[Roof]) -> impl Fn(&Roof) -> Vec<Roof> + '_ {
+    let rings = |r: &Roof| r.planes.iter().filter(|p| is_framed(p)).map(|p| p.ring.clone()).collect::<Vec<_>>();
+    let all: Vec<(u32, Vec<Vec<Vec2>>)> = roofs.iter().map(|r| (r.level, if roofs.len() > 1 { rings(r) } else { Vec::new() })).collect();
+    let mut part: Vec<usize> = (0..roofs.len()).collect();
+    for i in 0..roofs.len() {
+        for j in 0..i {
+            if part[i] != part[j] && all[i].0 == all[j].0 && slope::touch(&all[i].1, &all[j].1) {
+                let (from, to) = (part[i].max(part[j]), part[i].min(part[j]));
+                part.iter_mut().filter(|p| **p == from).for_each(|p| *p = to);
+            }
+        }
+    }
+    move |r| {
+        let Some(k) = roofs.iter().position(|o| std::ptr::eq(o, r)) else { return Vec::new() };
+        roofs.iter().enumerate().filter(|(n, _)| *n != k && part[*n] == part[k]).map(|(_, o)| o.clone()).collect()
+    }
+}
+
+/// Which of two roofs that run into each other goes on: the one of the lower level, the automatic one, the larger one.
+fn order(r: &Roof) -> (u32, bool, i64, u32) {
+    let area: f64 = r.planes.iter().filter(|p| p.is_covering()).map(|p| crate::poly::ring_area(&p.ring)).sum();
+    (r.level, r.manual, -(area * 100.0).round() as i64, r.id.0)
+}
+
+/// Those of `roofs` that go on where `r` runs into them.
+pub(super) fn in_the_way(roofs: &[Roof], r: &Roof) -> Vec<Roof> {
+    let ring = |r: &Roof| r.planes.iter().flat_map(|p| p.ring.iter().copied()).collect::<Vec<Vec2>>();
+    let mine = ring(r);
+    roofs.iter().filter(|o| o.id != r.id && order(o) < order(r) && boxes_meet(&ring(o), &mine)).cloned().collect()
+}
+
+/// A roof while it is laid out.
+struct Lay<'a> {
+    out: Laid,
+    rests: Vec<Rest>,
+    ceilings: &'a [Ceiling],
+    timber: &'a Timber,
+}
+
+impl Lay<'_> {
+    /// A piece in the slope `s`, its foot on the underside of the roof.
+    fn piece(&mut self, role: MemberRole, s: &Slope, run: &cut::Run) {
+        for run in self.past_the_walls(s, run) {
+            self.board(role, (run.ring(), run.d), ([s.grad.x, s.grad.y, s.z0], s.deep()), &s.size);
+        }
+    }
+
+    /// The board of a line, without what would go through a wall.
+    fn beam(&mut self, b: &Beam) {
+        let (d, foot, deep) = (b.dir(), [b.grad.x, b.grad.y, b.foot], b.top - b.foot);
+        let under = |p: &Vec2| b.foot + b.grad.dot(*p);
+        let mut parts = vec![b.ring.clone()];
+        for r in &self.rests {
+            let on = if boxes_meet(&b.ring, &r.ring) { cut::common(&b.ring, &r.ring) } else { Vec::new() };
+            let through = |p: &Vec2| r.top(*p) - under(p) > DEEPEST_NOTCH * deep && r.foot < under(p) + deep;
+            if crate::poly::ring_area(&on) > 1e-5 && on.iter().any(through) {
+                let (u, v) = crate::panelling::extent(&on, d);
+                let n = d.perp();
+                let beside = |ring: &Vec<Vec2>| [cut::left_of(ring, d * u, n), cut::left_of(ring, d * v, -n)];
+                parts = parts.iter().flat_map(beside).filter(|r| r.len() >= 3).collect();
+                parts.retain(|r| {
+                    let e = crate::panelling::extent(r, d);
+                    e.1 - e.0 > rafters::SHORTEST
+                });
+            }
+        }
+        for ring in parts {
+            self.board(b.role(), (ring, d), (foot, deep), &b.size);
+        }
+    }
+
+    /// Studs from the plates up to the board `b` round a flat roof that rises over them.
+    fn posts(&mut self, b: &Beam) {
+        let (d, w) = (b.dir(), b.size.width);
+        let plane = [b.grad.x, b.grad.y, b.foot];
+        let foot = |p: &Vec2| plane[0] * p.x + plane[1] * p.y + plane[2];
+        let span = crate::panelling::extent(&b.ring, d);
+        let count = ((span.1 - span.0 - w) / POSTS).ceil().max(1.0);
+        for r in self.rests.clone().iter().filter(|r| r.is_level() && crate::poly::ring_area(&cut::common(&b.ring, &r.ring)) > 0.01) {
+            let (along, across) = (crate::panelling::extent(&r.ring, d), crate::panelling::extent(&r.ring, d.perp()));
+            let size = lines::named(self.timber.standard, w, across.1 - across.0);
+            for k in 0..=count as usize {
+                let u = span.0 + (span.1 - span.0 - w) * k as f64 / count;
+                let ring: Vec<Vec2> =
+                    [(u, across.0), (u + w, across.0), (u + w, across.1), (u, across.1)].map(|(u, v)| d * u + d.perp() * v).to_vec();
+                let (low, high) = ring.iter().map(foot).fold((f64::INFINITY, f64::NEG_INFINITY), |z, p| (z.0.min(p), z.1.max(p)));
+                let base = r.plane[2];
+                if u < along.0 - w || u > along.1 || low < base + LEAST_POST {
+                    continue;
+                }
+                let tilt = (high - low > 1e-9).then_some([[0.0, 0.0, base], plane]);
+                let material = self.timber.material.clone();
+                let board = Board { z: (base, high), tilt, material, ..Board { ring: ring.clone(), ..Default::default() } };
+                self.out.add(MemberRole::Stud, Place::At(crate::poly::centre(&ring)), size.clone(), board);
+            }
+        }
+    }
+
+    /// What is left of `run` beside the walls it would go through: those too high over its foot for a notch.
+    fn past_the_walls(&self, s: &Slope, run: &cut::Run) -> Vec<cut::Run> {
+        let ring = run.ring();
+        let mut parts = vec![run.clone()];
+        for r in &self.rests {
+            let on = if boxes_meet(&ring, &r.ring) { cut::common(&ring, &r.ring) } else { Vec::new() };
+            let through = |p: &Vec2| r.top(*p) - s.under(*p) > DEEPEST_NOTCH * s.deep() && r.foot < s.under(*p) + s.deep();
+            if crate::poly::ring_area(&on) > 1e-5 && on.iter().any(through) {
+                let (a, b) = crate::panelling::extent(&on, run.d);
+                let beside =
+                    |run: &cut::Run| [run.between((f64::NEG_INFINITY, a)), run.between((b, f64::INFINITY))].into_iter().flatten().collect::<Vec<_>>();
+                parts = parts.iter().flat_map(beside).filter(|r| r.along().1 - r.along().0 > rafters::SHORTEST).collect();
+            }
+        }
+        parts
+    }
+
+    /// Whether the piece `run` of the slope `s` lies over every level plate it crosses.
+    fn is_clear(&self, s: &Slope, run: &cut::Run) -> bool {
+        let ring = run.ring();
+        let foot = ring.iter().map(|p| s.under(*p)).fold(f64::INFINITY, f64::min);
+        let into = |(rings, top): &Ceiling| *top > foot + 1e-3 && ring.iter().any(|p| rings.iter().any(|r| cadcraft_geom::point_in_polygon(r, *p)));
+        if self.ceilings.iter().any(into) {
+            return false;
+        }
+        self.rests.iter().filter(|r| r.is_level() && r.plane[2] > foot + 1e-3).all(|r| crate::poly::ring_area(&cut::common(&ring, &r.ring)) < 1e-5)
+    }
+
+    /// A board over `ring` along `d`, `deep` upright over the plane `foot`.
+    fn board(&mut self, role: MemberRole, (ring, d): (Vec<Vec2>, Vec2), (foot, deep): ([f64; 3], f64), size: &LumberSize) {
+        if ring.len() < 3 || self.out.len() >= super::MOST || !ring.iter().all(|p| p.is_finite()) {
+            return;
+        }
+        let at = |p: &Vec2| foot[0] * p.x + foot[1] * p.y + foot[2];
+        let low = ring.iter().map(at).fold(f64::INFINITY, f64::min);
+        let seats = self.seats(&ring, d, foot, deep);
+        let place = Place::At(crate::poly::centre(&ring));
+        let tilt = (foot[0].abs() + foot[1].abs() > 1e-9).then(|| [foot, [foot[0], foot[1], foot[2] + deep]]);
+        let material = self.timber.material.clone();
+        let board = Board { ring, z: (low, low + deep), along: d, tilt, seats, material, ..Default::default() };
+        self.out.add(role, place, size.clone(), board);
+    }
+
+    /// Where a piece is cut out over the plates it crosses.
+    fn seats(&self, ring: &[Vec2], d: Vec2, foot: [f64; 3], deep: f64) -> Vec<Seat> {
+        let mut out: Vec<Seat> = Vec::new();
+        let rise = Vec2::new(foot[0], foot[1]);
+        let (k, tilted) = (rise.dot(d), rise.dot(d.perp()).abs() > 1e-6);
+        let reach = crate::panelling::extent(ring, d);
+        // A ridge lies on plates that rise to it from both sides, the others on level ones.
+        let across = |r: &Rest| k.abs() < 1e-4 && (r.plane[0] * d.x + r.plane[1] * d.y).abs() < 1e-6 * (1.0 + rise.len()) + 0.01;
+        for r in self.rests.iter().filter(|r| !tilted && (r.is_level() || across(r))) {
+            let span = crate::panelling::extent(&r.ring, d);
+            if span.0 >= reach.1 || span.1 <= reach.0 {
+                continue;
+            }
+            let on = cut::common(ring, &r.ring);
+            if crate::poly::ring_area(&on) < 1e-5 {
+                continue;
+            }
+            let (a, b) = crate::panelling::extent(&on, d);
+            let z = on.iter().map(|p| r.top(*p)).fold(f64::NEG_INFINITY, f64::max);
+            let under = |u: f64| rise.dot(d) * u + foot[2] + rise.dot(d.perp()) * ring[0].dot(d.perp());
+            // As far as the foot lies under the top of the plate.
+            let (a, b) = match k {
+                k if k > 1e-6 => (a, b.min(a + (z - under(a)) / k)),
+                k if k < -1e-6 => (a.max(b + (z - under(b)) / k), b),
+                _ => (a, b),
+            };
+            let deepest = z - under(a).min(under(b));
+            if b - a > 1e-3 && deepest > LEVEL && deepest < DEEPEST_NOTCH * deep {
+                out.push(Seat::new((a, b), z));
+            }
+        }
+        out.sort_by(|p, q| p.from.total_cmp(&q.from));
+        out
+    }
+}
+
+/// The board of a wall or an open edge that rafters end at, for every such side of the slopes.
+fn along_the_edges(slopes: &mut [Slope], lines: &mut Vec<Meeting>, rests: &[Rest]) {
+    use slope::wall_beside;
+    // An edge between the upper ends of two hips: the foot of a small gable.
+    let hips: Vec<Vec2> = lines.iter().filter(|l| l.fold == Fold::Hip).flat_map(|l| [l.a, l.b]).collect();
+    let held = |s: &Side| [s.a, s.b].iter().all(|p| hips.iter().any(|h| h.dist(*p) < slope::ONE_CORNER));
+    for (i, s) in slopes.iter_mut().enumerate() {
+        let w = s.size.width;
+        for n in 0..s.sides.len() {
+            let mut own: Vec<Option<(usize, Vec2, Vec2)>> = vec![None; s.sides[n].len()];
+            for m in 0..s.sides[n].len() {
+                let side = s.sides[n][m];
+                let across = side.dir().cross(s.along).abs() > slope::SAME_WAY;
+                let beside = || wall_beside(s, &side, rests);
+                let (fold, by) = match side.what {
+                    What::Eave | What::Top | What::Rake | What::Slant if s.walled => (Fold::Rim, beside().map_or(0.0, |(from, _)| from)),
+                    What::Wall(_) if across => (Fold::Ledger, 0.0),
+                    What::Top if held(&side) => (Fold::Ledger, 0.0),
+                    What::Slant => (Fold::Edge, beside().map_or(0.0, |(from, _)| from)),
+                    // Out past the wall a board goes across their ends.
+                    What::Eave | What::Top if across && beside().is_none_or(|(from, _)| from >= OVERHANG) => (Fold::Fascia, 0.0),
+                    _ => continue,
+                };
+                let inward = side.dir().perp();
+                let off = inward * (by + w / 2.0);
+                s.sides[n][m].inset = by + w;
+                s.sides[n][m].what = What::Line(lines.len());
+                own[m] = Some((lines.len(), side.a + off, side.dir()));
+                lines.push(Meeting { fold, a: side.a + off, b: side.b + off, slopes: vec![i] });
+            }
+            // Two of them beside each other end at the corner their middles make.
+            for m in 0..own.len() {
+                let next = (m + 1) % own.len();
+                let (Some((k, p, d)), Some((l, q, e))) = (own[m], own[next]) else { continue };
+                let turn = d.cross(e);
+                if turn.abs() > 0.05 && s.sides[n][m].b.dist(s.sides[n][next].a) < slope::ONE_CORNER {
+                    let at = p + d * ((q - p).cross(e) / turn);
+                    (lines[k].b, lines[l].a) = (at, at);
+                }
+            }
+        }
+    }
+}
+
+/// Where the rafters of each slope start to be laid out: slopes whose rafters run one way have the same, so that they
+/// meet over the ridge.
+fn starts(slopes: &[Slope], beams: &[Beam], rests: &[Rest], lookouts: (bool, &[Ceiling])) -> Vec<Vec2> {
+    let turned = |d: Vec2| if d.x < -1e-6 || (d.x.abs() <= 1e-6 && d.y < 0.0) { -d } else { d };
+    let same = |a: &Slope, b: &Slope| a.along.cross(b.along).abs() < slope::SAME_WAY;
+    let lowest = |points: Vec<Vec2>, n: Vec2| points.into_iter().min_by(|p, q| p.dot(n).total_cmp(&q.dot(n)));
+    slopes
+        .iter()
+        .map(|s| {
+            let n = turned(s.along.perp());
+            let alike: Vec<&Slope> = slopes.iter().filter(|o| same(o, s)).collect();
+            let walls = alike.iter().filter_map(|o| rafters::origin(o, rests, lookouts)).collect();
+            // A ridge ends where the first pair of rafters stands; the one of a hipped end meets it in the middle.
+            let ridges = beams.iter().filter(|b| b.fold == Fold::Ridge).flat_map(|b| [b.a, b.b]).collect();
+            let corners = alike.iter().flat_map(|o| o.rings.iter().flatten().copied()).collect();
+            lowest(walls, n).or_else(|| lowest(ridges, n)).or_else(|| lowest(corners, n)).unwrap_or(Vec2::ZERO)
+        })
+        .collect()
+}
+
+/// The frame of the roof `i`.
+pub(super) fn lay(id: ArchId, i: &RoofIn, timber: &Timber) -> RoofMade {
+    let (mut slopes, notes) = slopes(&i.roof, timber);
+    // With what goes on from it, always in the same order.
+    slopes.extend(i.beside.iter().flat_map(|r| self::slopes(r, timber).0));
+    slopes.sort_by_key(|s| (s.roof, s.planes.first().copied()));
+    let under: Vec<Slope> = i.under.iter().flat_map(|r| self::slopes(r, timber).0).collect();
+    slope::end_on(&mut slopes, &under);
+    let own = i.roof.framing.as_deref().filter(|f| f.check().is_ok());
+    let lookouts = own.and_then(|f| f.lookouts).unwrap_or(true);
+    let (mut lines, stepped) = slope::meet(&mut slopes, &i.stops);
+    lines = lines::merged(&mut slopes, lines);
+    let on = lines::carried_on(&mut slopes, &mut lines);
+    along_the_edges(&mut slopes, &mut lines, &i.rests);
+    let ridge = own.and_then(|f| f.ridge.as_ref()).or(timber.layout.ridge.as_ref());
+    let with: (Option<&LumberSize>, LumberStandard) = (ridge, timber.standard);
+    let beams: Vec<Beam> =
+        lines.iter().enumerate().filter_map(|(k, l)| lines::beam(&slopes, (k, l), on.contains(&k), with, (&i.vaults, &i.ceilings))).collect();
+    let beams = lines::cut(&slopes, beams);
+    for s in &mut slopes {
+        let half = s.size.width / 2.0;
+        for side in s.sides.iter_mut().flatten().filter(|side| matches!(side.what, What::Line(_)) && side.inset == 0.0) {
+            side.inset = half;
+        }
+    }
+    let mut lay = Lay { out: Laid::new(Framed::Roof, id), rests: i.rests.clone(), ceilings: &i.ceilings, timber };
+    let first = |b: &Beam| b.slopes.iter().filter_map(|k| slopes.get(*k)).map(|s| s.roof).min();
+    for b in beams.iter().filter(|b| first(b) == Some(id)) {
+        lay.beam(b);
+        if b.fold == Fold::Rim {
+            lay.posts(b);
+        }
+    }
+    let on_lines: Vec<MemberKey> = lay.out.all().iter().map(|m| m.key).collect();
+    let starts = starts(&slopes, &beams, &i.rests, (lookouts, &i.ceilings));
+    let hips: Vec<&Beam> = beams.iter().filter(|b| b.fold == Fold::Hip).collect();
+    for (s, start) in slopes.iter().zip(starts).filter(|(s, _)| s.roof == id) {
+        let holes: Vec<&[Vec2]> = i.holes.iter().filter(|(k, _)| s.planes.contains(k)).map(|(_, h)| h.as_slice()).collect();
+        rafters::lay(&mut lay, s, (&holes, &hips), start, lookouts);
+    }
+    let mut notes = notes;
+    let mut members = lay.out.done();
+    if stepped {
+        notes.push("two of its slopes lie beside each other at different heights: each has a rafter of its own along that line".to_string());
+    }
+    notes.extend(left_out(&mut members, &on_lines, &i.rests, (&slopes, &under)));
+    let planes = members.iter().map(|m| planes_of(&i.roof, m)).collect();
+    let of = Host::new(Framed::Roof, id);
+    RoofMade { members, planes, notes: notes.into_iter().map(|text| RoofNote::new(of, text)).collect() }
+}
+
+/// Leaves the rafters out that nothing holds, not those `on_lines`; what there is to say about them.
+fn left_out(members: &mut Vec<Member>, on_lines: &[MemberKey], rests: &[Rest], (slopes, under): (&[Slope], &[Slope])) -> Option<String> {
+    let top = |s: &Slope| [s.grad.x, s.grad.y, s.z0 + s.whole_depth()];
+    let covers = under.iter().chain(slopes).filter_map(|s| Some(held::Body::cover(s.rings.first()?, top(s))));
+    let beside: Vec<held::Body> = rests.iter().map(held::Body::rest).chain(covers).collect();
+    let counts = |m: &Member| {
+        matches!(m.key.role, MemberRole::Rafter | MemberRole::Lookout | MemberRole::Trimmer | MemberRole::Header) && !on_lines.contains(&m.key)
+    };
+    let out = held::prune(members, (&beside, held::Kind::Rafter), counts, |p| !slopes.iter().any(|s| s.holds(p)));
+    held::said(&out, "rest")
+}
+
+/// The planes of `roof` the member `m` is in, or runs along.
+fn planes_of(roof: &Roof, m: &Member) -> Vec<usize> {
+    let mid = crate::poly::centre(&m.board.ring);
+    let near = |p: &RoofPlane| {
+        let edges = cut::sides(&p.ring);
+        cadcraft_geom::point_in_polygon(&p.ring, mid) || edges.into_iter().any(|(a, b)| crate::poly::point_segment_dist(mid, a, b) < m.size.width)
+    };
+    let within = |p: &RoofPlane| cadcraft_geom::point_in_polygon(&p.ring, mid);
+    let shared = matches!(m.key.role, MemberRole::Ridge | MemberRole::Hip | MemberRole::Valley | MemberRole::Purlin);
+    let all = || roof.planes.iter().enumerate().filter(|(_, p)| is_framed(p));
+    let mut out: Vec<usize> = all().filter(|(_, p)| if shared { near(p) } else { within(p) }).map(|(k, _)| k).collect();
+    if out.is_empty() {
+        out = all().filter(|(_, p)| near(p)).map(|(k, _)| k).take(1).collect();
+    }
+    out
+}
