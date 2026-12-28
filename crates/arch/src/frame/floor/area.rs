@@ -267,12 +267,12 @@ pub(super) fn along_edge(bands: &[Band], k: usize, (from, to): (f64, f64)) -> Op
     (b - a > SAME && d - c > SAME && (b - a).max(d - c) > LEAST_EDGE).then(|| vec![at(a, from), at(b, from), at(d, to), at(c, to)])
 }
 
-/// The stretch along `d` of what `shape` has between `lo` and `hi` across it.
-fn stretch(shape: &[Vec2], d: Vec2, (lo, hi): (f64, f64)) -> Option<(f64, f64)> {
+/// The stretch along `d` of what the lines `shape` have between `lo` and `hi` across it.
+fn stretch(shape: impl Iterator<Item = (Vec2, Vec2)>, d: Vec2, (lo, hi): (f64, f64)) -> Option<(f64, f64)> {
     let n = d.perp();
     let mut out = (f64::INFINITY, f64::NEG_INFINITY);
     let mut add = |u: f64| out = (out.0.min(u), out.1.max(u));
-    for (p, q) in sides(shape) {
+    for (p, q) in shape {
         let (s, t) = (p.dot(n), q.dot(n));
         if s.max(t) <= lo || s.min(t) >= hi {
             continue;
@@ -344,15 +344,15 @@ impl Plan {
     pub fn free(&self, d: Vec2, across: (f64, f64), more: &[&[Vec2]]) -> Vec<Gap> {
         let strip = (across.0 + BESIDE, across.1 - BESIDE);
         let mid = d.perp() * ((across.0 + across.1) / 2.0);
-        let mut taken: Vec<(f64, f64, bool)> = Vec::new();
+        let mut taken: Vec<(f64, f64, bool)> = Vec::with_capacity(8);
         for e in &self.edges {
-            taken.extend(stretch(&[e.a, e.b], d, strip).map(|(a, b)| (a, b, e.held)));
+            taken.extend(stretch(std::iter::once((e.a, e.b)), d, strip).map(|(a, b)| (a, b, e.held)));
         }
         for (shape, held) in &self.taken {
-            taken.extend(stretch(shape, d, strip).map(|(a, b)| (a, b, *held)));
+            taken.extend(stretch(sides(shape), d, strip).map(|(a, b)| (a, b, *held)));
         }
         for shape in more {
-            taken.extend(stretch(shape, d, strip).map(|(a, b)| (a, b, true)));
+            taken.extend(stretch(sides(shape), d, strip).map(|(a, b)| (a, b, true)));
         }
         taken.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
         let mut out = Vec::new();

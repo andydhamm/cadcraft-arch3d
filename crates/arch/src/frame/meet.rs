@@ -316,10 +316,8 @@ pub(super) fn meetings(strips: &[Strip], caps: &BTreeMap<ArchId, Vec<Cap>>) -> (
         laps: Vec::new(),
     };
     let boxes: Vec<_> = strips.iter().map(Strip::bounds).collect();
-    for (i, a) in boxes.iter().enumerate() {
-        for (j, _) in boxes.iter().enumerate().skip(i + 1).filter(|(_, b)| near(a, b)) {
-            all.pair(i, j);
-        }
+    for (i, j) in pairs_near(&boxes) {
+        all.pair(i, j);
     }
     let met = std::mem::take(&mut all.met);
     for i in 0..strips.len() {
@@ -345,6 +343,19 @@ pub(super) fn bounds(p: Vec2, q: Vec2, room: f64) -> Bounds {
 /// Whether two walls can touch in plan, by their boxes: most walls of a house are nowhere near each other.
 pub(super) fn near((a, b): &Bounds, (c, d): &Bounds) -> bool {
     a.x <= d.x && c.x <= b.x && a.y <= d.y && c.y <= b.y
+}
+
+/// Every two of `boxes` that are [`near`], the first of them before the second, in their order.
+pub(super) fn pairs_near(boxes: &[Bounds]) -> Vec<(usize, usize)> {
+    let mut by_x: Vec<usize> = (0..boxes.len()).collect();
+    by_x.sort_by(|i, j| boxes[*i].0.x.total_cmp(&boxes[*j].0.x));
+    let mut out: Vec<(usize, usize)> = Vec::new();
+    for (k, i) in by_x.iter().enumerate() {
+        let reached = by_x[k + 1..].iter().take_while(|j| boxes[**j].0.x <= boxes[*i].1.x);
+        out.extend(reached.filter(|j| near(&boxes[*i], &boxes[**j])).map(|j| (*i.min(j), *i.max(j))));
+    }
+    out.sort_unstable();
+    out
 }
 
 impl Meetings<'_> {

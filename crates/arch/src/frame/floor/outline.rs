@@ -6,7 +6,7 @@ use cadcraft_doc::arch::{ArchId, Wall};
 use cadcraft_geom::Vec2;
 use cadcraft_geom::region::{curve_groups, outline_edges};
 
-use crate::frame::meet::{Bounds, bounds, near};
+use crate::frame::meet::{Bounds, bounds, pairs_near};
 use crate::roof::{Footprint, FootprintEdge};
 
 /// Points this near are one (m).
@@ -37,14 +37,15 @@ fn outside_walls(model: &ArchModel, level: u32) -> Vec<&Wall> {
 fn round_something(walls: Vec<&Wall>) -> Vec<&Wall> {
     let boxes: Vec<Bounds> = walls.iter().map(|w| bounds(w.start, w.end, w.thickness / 2.0 + TOUCHES)).collect();
     // The walls at both ends of each.
-    let at = |i: usize, p: Vec2| {
-        let touches = |j: &usize| {
-            let (w, o) = (walls[i], walls[*j]);
-            near(&boxes[i], &boxes[*j]) && crate::poly::point_segment_dist(p, o.start, o.end) < (w.thickness + o.thickness) / 2.0 + TOUCHES
-        };
-        (0..walls.len()).filter(|j| *j != i).filter(touches).collect::<Vec<usize>>()
-    };
-    let ends: Vec<[Vec<usize>; 2]> = walls.iter().enumerate().map(|(i, w)| [at(i, w.start), at(i, w.end)]).collect();
+    let mut ends: Vec<[Vec<usize>; 2]> = vec![[Vec::new(), Vec::new()]; walls.len()];
+    for (i, j) in pairs_near(&boxes).into_iter().flat_map(|(i, j)| [(i, j), (j, i)]) {
+        let (w, o) = (walls[i], walls[j]);
+        for (end, p) in ends[i].iter_mut().zip([w.start, w.end]) {
+            if crate::poly::point_segment_dist(p, o.start, o.end) < (w.thickness + o.thickness) / 2.0 + TOUCHES {
+                end.push(j);
+            }
+        }
+    }
     let mut there = vec![true; walls.len()];
     loop {
         let before = there.iter().filter(|t| **t).count();

@@ -661,7 +661,10 @@ impl Library {
         }
         let file = r.file.as_deref().filter(|f| !f.is_empty());
         match r.catalog.as_str() {
-            "builtin" => Err(format!("`{id}` is built in: it has no file")),
+            "builtin" => {
+                let picture = file.and_then(builtin_materials::picture).ok_or_else(|| format!("`{id}` is built in: it has no file"))?;
+                Ok(picture.to_vec())
+            }
             "sample" => {
                 let io = library_io().ok_or(NO_READERS)?;
                 let file = file.ok_or_else(|| format!("`{id}` has no file"))?;
@@ -687,7 +690,7 @@ impl Library {
             return Err(format!("`{}` has no licence, so it never loads", r.id));
         }
         match r.catalog.as_str() {
-            "builtin" => Ok(None),
+            "builtin" => Ok(builtin_materials::picture(file).map(<[u8]>::to_vec)),
             "sample" => {
                 let io = library_io().ok_or(NO_READERS)?;
                 (io.sample)()

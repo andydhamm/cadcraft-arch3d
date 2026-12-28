@@ -173,18 +173,17 @@ fn footprints_of(model: &ArchModel, level: u32, eaves: bool) -> Vec<Footprint> {
                 let l2 = d.dot(d);
                 l2 > 1e-18 && {
                     let t = ((mid - o.start).dot(d) / l2).clamp(0.0, 1.0);
-                    (o.start + d * t).dist(mid) < 1e-6
+                    let off = o.start + d * t - mid;
+                    off.dot(off) < 1e-12
                 }
             }
         })
     };
-    let mut pruned = model.clone();
-    pruned.walls.retain(|w| {
-        // Only the outside walls shape the outline: an inside wall that ends on one of its corners
-        // would bend the joins there.
-        candidates.iter().any(|c| c.id == w.id) && (live.iter().any(|e| e.wall == w.id) || along_another(w))
-    });
-    let shapes = crate::join::solve_joins(&pruned);
+    // Only the outside walls shape the outline: an inside wall that ends on one of its corners would bend the joins
+    // there. The joins need the walls and the levels alone.
+    let shaping = |w: &&Wall| live.iter().any(|e| e.wall == w.id) || along_another(w);
+    let outside = model.walls.iter().filter(|w| candidates.iter().any(|c| c.id == w.id)).filter(shaping).cloned().collect();
+    let shapes = crate::join::solve_joins(&ArchModel { walls: outside, levels: model.levels.clone(), ..Default::default() });
 
     // 4. One outer-face edge per wall.
     let mut edges: Vec<FootprintEdge> = Vec::with_capacity(walls.len());

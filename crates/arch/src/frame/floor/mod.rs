@@ -222,6 +222,31 @@ impl FloorIn {
         self
     }
 
+    /// Whether `o` is the same floor, whatever walls stand on it.
+    fn is_but_for_standing(&self, o: &FloorIn) -> bool {
+        let FloorIn {
+            level,
+            name,
+            top,
+            structure,
+            ceiling,
+            without,
+            outlines,
+            rooms,
+            wells,
+            stairs,
+            below,
+            standing: _,
+            blocks,
+            garages,
+            stems,
+            ways,
+        } = self;
+        (level, name, top, structure, ceiling, without) == (&o.level, &o.name, &o.top, &o.structure, &o.ceiling, &o.without)
+            && (outlines, rooms, wells, stairs, below) == (&o.outlines, &o.rooms, &o.wells, &o.stairs, &o.below)
+            && (blocks, garages, stems, ways) == (&o.blocks, &o.garages, &o.stems, &o.ways)
+    }
+
     /// The concrete under the walls round its garages.
     pub fn concrete(&self) -> impl Iterator<Item = &Concrete> {
         self.garages.iter().flat_map(|g| &g.edge).chain(&self.stems)
@@ -331,6 +356,16 @@ struct Laying<'a> {
     open: Vec<Vec<Vec2>>,
     /// Only to find out which walls carry the joists: no board is laid.
     dry: bool,
+    /// What the way of the joists was found with, for the floor of the level in one piece.
+    tried: Option<Tried>,
+}
+
+/// Joists laid out one way: which walls carry them, and how far those run free that are longer than a board.
+struct Tried {
+    way: Vec2,
+    ring: Vec<Vec2>,
+    bears: Vec<bool>,
+    far: Vec<(f64, Vec2)>,
 }
 
 /// The way the joists run when nobody says, the same for every way of going round the outline.
@@ -394,7 +429,18 @@ fn direction_of(degrees: f64) -> Vec2 {
 impl<'a> Laying<'a> {
     fn new(i: &'a FloorIn, timber: &'a Timber, dry: bool) -> Laying<'a> {
         let sill = LumberSize { plies: 1, ..timber.standard.layout().exterior_stud };
-        Laying { i, timber, sill, boards: Vec::new(), made: FloorMade::default(), ways: i.ways.clone(), holes: Vec::new(), open: Vec::new(), dry }
+        Laying {
+            i,
+            timber,
+            sill,
+            boards: Vec::new(),
+            made: FloorMade::default(),
+            ways: i.ways.clone(),
+            holes: Vec::new(),
+            open: Vec::new(),
+            dry,
+            tried: None,
+        }
     }
 
     fn run(&mut self) {
@@ -448,8 +494,7 @@ pub(super) fn settled(i: &FloorIn, timber: &Timber) -> FloorIn {
 /// The same from `before`, a floor and what was [`settled`] of it, where only other walls stand on it now: what carries the
 /// joists does not depend on them.
 pub(super) fn settled_again((input, settled): (&FloorIn, &FloorIn), i: &FloorIn) -> Option<FloorIn> {
-    let same = !settled.ways.is_empty() && FloorIn { standing: i.standing.clone(), ..input.clone() } == *i;
-    same.then(|| settled.clone().with_standing(&i.standing))
+    (!settled.ways.is_empty() && input.is_but_for_standing(i)).then(|| settled.clone().with_standing(&i.standing))
 }
 
 /// The frame of the floor of `i`, whose walls are [`settled`].
@@ -703,7 +748,7 @@ impl Laying<'_> {
 
     /// The way the joists of the level run: the short way, or the long one where joists run free too far the short way
     /// and not, or much less, the long way. Rooms framed another way change nothing in it.
-    fn way(&self, level: &Part, outline: &[Edge]) -> Vec2 {
+    fn way(&mut self, level: &Part, outline: &[Edge]) -> Vec2 {
         let ring: Vec<Vec2> = outline.iter().map(|e| e.a).collect();
         let short = short_way(&ring);
         if self.i.below.is_empty() {
@@ -711,11 +756,26 @@ impl Laying<'_> {
         }
         let long = canonical(short.perp());
         let (field, _) = self.piece(level, std::slice::from_ref(&ring), outline);
-        let far = |d: Vec2| Bay::new(&field, d, start_of(outline, d)).too_long();
-        match far(short) {
-            Some(one) if far(long).is_none_or(|other| other < one * MUCH_LESS) => long,
-            _ => short,
+        let laid = |d: Vec2| Bay::new(&field, d, start_of(outline, d));
+        let mut bay = laid(short);
+        if let Some(one) = bay.too_long() {
+            let other = laid(long);
+            if other.too_long().is_none_or(|other| other < one * MUCH_LESS) {
+                bay = other;
+            }
         }
+        let (way, bears, far) = (bay.d, bay.bears, bay.far);
+        self.tried = Some(Tried { way, ring, bears, far });
+        way
+    }
+
+    /// Takes in which of `walls`, that joists of `part` are laid out over in `field`, carry them.
+    fn carried(&mut self, (part, field): (&Part, &Field), walls: &[Option<ArchId>], bears: &[bool]) {
+        self.made.bears.extend(walls.iter().zip(bears).filter(|(_, b)| **b).filter_map(|(w, _)| *w));
+        // A wall along the double boards at the edge of a piece carries them.
+        let headers: Vec<(Vec2, Vec2)> = field.rings.iter().flatten().filter(|e| e.along == Along::Header).map(|e| (e.a, e.b)).collect();
+        let under = |b: &&Below| b.bears.is_none() && !b.through && headers.iter().any(|e| b.runs_under(*e, part.size.width));
+        self.made.bears.extend(self.i.below.iter().filter(under).filter_map(|b| b.wall));
     }
 
     /// The boards of `part`; the joists of the level run along `usual`. How far those run free that are longer than a
@@ -732,12 +792,13 @@ impl Laying<'_> {
         field.beside = self.boards.iter().filter(beside).map(|b| b.1.ring.clone()).chain(self.blocks(z)).collect();
         let ring: Vec<Vec2> = part.rings.first().cloned().unwrap_or_default();
         let way = part.direction.map_or(usual, direction_of);
+        let whole = |t: &Tried| t.way == way && field.beside.is_empty() && matches!(part.is, For::Level) && *part.rings == [t.ring.clone()];
+        if let Some(t) = self.tried.take().filter(|t| self.dry && whole(t)) {
+            self.carried((part, &field), &walls, &t.bears);
+            return t.far;
+        }
         let mut bay = Bay::new(&field, way, start_of(outline, way));
-        self.made.bears.extend(walls.iter().zip(&bay.bears).filter(|(_, b)| **b).filter_map(|(w, _)| *w));
-        // A wall along the double boards at the edge of a piece carries them.
-        let headers: Vec<(Vec2, Vec2)> = field.rings.iter().flatten().filter(|e| e.along == Along::Header).map(|e| (e.a, e.b)).collect();
-        let under = |b: &&Below| b.bears.is_none() && !b.through && headers.iter().any(|e| b.runs_under(*e, part.size.width));
-        self.made.bears.extend(self.i.below.iter().filter(under).filter_map(|b| b.wall));
+        self.carried((part, &field), &walls, &bay.bears);
         let far = std::mem::take(&mut bay.far);
         if self.dry {
             return far;

@@ -164,24 +164,24 @@ struct Part<I> {
     made: Made,
 }
 
-/// The parts for `items`: one of `prev` with the same input is moved over, any other is laid out. Of several objects
-/// with one id the first counts.
+/// The parts for `items`: one of `prev` with the same input stays, any other is laid out. Of several objects with one id
+/// the first counts.
 fn parts<I: PartialEq>(
     mut prev: BTreeMap<ArchId, Part<I>>,
     items: impl Iterator<Item = (ArchId, I)>,
     lay: impl Fn(ArchId, &I) -> Made,
 ) -> BTreeMap<ArchId, Part<I>> {
-    let mut out = BTreeMap::new();
+    let mut there: BTreeSet<ArchId> = BTreeSet::new();
     for (id, input) in items {
-        out.entry(id).or_insert_with(|| match prev.remove(&id) {
-            Some(p) if p.input == input => p,
-            _ => {
-                let made = lay(id, &input);
-                Part { input, made }
-            }
-        });
+        if there.insert(id) && prev.get(&id).is_none_or(|p| p.input != input) {
+            let made = lay(id, &input);
+            prev.insert(id, Part { input, made });
+        }
     }
-    out
+    if prev.len() > there.len() {
+        prev.retain(|id, _| there.contains(id));
+    }
+    prev
 }
 
 /// The frame of the whole house. Nothing when the house has none.
@@ -204,12 +204,13 @@ pub struct HouseFrame {
 /// by itself.
 #[derive(Clone, Debug, Default)]
 struct Prints {
+    /// The outside walls they go round, and the curved ones.
     walls: Vec<Wall>,
     /// The outlines of its floors.
     floors: Arc<Vec<Footprint>>,
     joined: Option<Arc<Footprint>>,
-    /// What its walls enclose, once somebody asks.
-    faces: Option<Arc<Vec<Vec<Vec2>>>>,
+    /// What its walls enclose, once somebody asks, with every wall that can be on the level.
+    faces: Option<(Vec<Wall>, Arc<Vec<Vec<Vec2>>>)>,
 }
 
 /// Those of all levels.
@@ -447,6 +448,11 @@ struct PrintsOf<'a> {
     now: Footprints,
 }
 
+/// The walls that can be on `level`: one of another level can reach up into it.
+fn walls_of(model: &ArchModel, level: u32) -> impl Iterator<Item = &Wall> {
+    model.walls.iter().filter(move |w| w.base_level == level || w.top_level.is_some())
+}
+
 impl PrintsOf<'_> {
     fn new(model: &ArchModel, old: Footprints) -> PrintsOf<'_> {
         PrintsOf { model, old, now: Footprints { levels: model.levels.clone(), ..Default::default() } }
@@ -455,8 +461,7 @@ impl PrintsOf<'_> {
     fn of(&mut self, level: u32) -> &Prints {
         let (model, old) = (self.model, &mut self.old);
         self.now.made.entry(level).or_insert_with(|| {
-            // A wall of another level can reach up into this one.
-            let walls = || model.walls.iter().filter(|w| w.base_level == level || w.top_level.is_some());
+            let walls = || walls_of(model, level).filter(|w| (w.exterior && !w.divider) || w.is_curved());
             let same = old.levels == model.levels;
             old.made.remove(&level).filter(|p| same && walls().eq(&p.walls)).unwrap_or_else(|| {
                 let each = outer_footprints(model, level);
@@ -473,12 +478,15 @@ impl floor::Prints for PrintsOf<'_> {
     }
 
     fn faces(&mut self, level: u32) -> Arc<Vec<Vec<Vec2>>> {
-        if let Some(there) = &self.of(level).faces {
+        let model = self.model;
+        if let Some((walls, there)) = &self.of(level).faces
+            && walls_of(model, level).eq(walls)
+        {
             return there.clone();
         }
         let found = Arc::new(crate::room::detect_rooms_at_level(self.model, level).into_iter().map(|r| r.polygon).collect::<Vec<_>>());
         if let Some(p) = self.now.made.get_mut(&level) {
-            p.faces = Some(found.clone());
+            p.faces = Some((walls_of(model, level).cloned().collect(), found.clone()));
         }
         found
     }

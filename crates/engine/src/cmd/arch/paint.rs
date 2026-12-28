@@ -2542,4 +2542,24 @@ mod tests {
             assert_eq!(floor_of(&s, 1), laid);
         }
     }
+
+    /// Gravel is a photograph of 2 m of it: colour, normal map and roughness go into the drawing.
+    #[test]
+    fn gravel_is_painted_with_its_pictures() {
+        let mut s = with_a_garage();
+        s.execute("paint.material", &json!({ "material": "gravel", "target": "room/r1/floor", "scope": "component" })).unwrap();
+        let arch = &s.doc().unwrap().arch;
+        let spec = &arch.materials["material:gravel-grey"];
+        assert_eq!((spec.size, spec.texture.as_deref(), spec.class.as_str()), ([2.0, 2.0], Some("material:gravel-grey"), "stone"));
+        let maps = [&spec.texture, &spec.maps.normal_map, &spec.maps.roughness_map].map(|k| &arch.image_files[k.as_ref().unwrap()]);
+        assert_eq!(maps.map(|f| f.size[0]), [1024, 512, 512]);
+        assert!(maps.iter().all(|f| f.decode().is_some()) && maps.iter().map(|f| f.bytes().len()).sum::<usize>() < 500_000);
+        let item = s.library.item("material:gravel-grey").unwrap();
+        assert!(item.licence == "CC0-1.0" && item.attribution.contains("Poly Haven"), "{item:?}");
+        // The scene shows it, and a saved drawing keeps it.
+        let scene = cadcraft_arch3d::Scene3d::build(arch);
+        assert!(scene.materials["paint:room/r1/floor"].texture.is_some());
+        let back = cadcraft_io::read_dxf(cadcraft_io::write_dxf(s.doc().unwrap()).as_bytes()).unwrap();
+        assert_eq!(back.arch.image_files, s.doc().unwrap().arch.image_files);
+    }
 }

@@ -237,7 +237,9 @@ pub fn builtin() -> Vec<(String, MaterialSpec)> {
 
     // Cement and gravel, the other floors of a garage
     add("material:cement-smooth", material_spec("concrete", "Smooth cement", [176, 174, 168], None, 0.55, 0.0, 0.0));
-    add("material:gravel-grey", material_spec("stone", "Grey gravel", [164, 156, 143], None, 1.0, 0.0, 0.0));
+    // The library has the pictures of the gravel: they show 2 m of it.
+    let gravel = material_spec("stone", "Grey gravel", [171, 166, 155], None, 1.0, 0.0, 0.0);
+    add("material:gravel-grey", MaterialSpec { size: [2.0, 2.0], ..gravel });
 
     // Brick x2
     add(
