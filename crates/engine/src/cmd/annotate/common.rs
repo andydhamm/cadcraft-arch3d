@@ -185,7 +185,7 @@ pub(super) fn circle_at(s: &Session, p: Vec2) -> Option<RadialTarget> {
     if let Some(target) = radial_of(s, h, Some(p)) {
         return usable_radial_geometry(&target.geometry).then_some(target);
     }
-    let d = s.doc().ok()?;
+    let d = &*s.shown().ok()?;
     let EntityKind::Insert(ins) = &d.entity(h)?.kind else { return None };
     let ap = crate::cmd::curves::pick_aperture(s);
     let mut nearest: Option<(f64, Option<(Vec2, f64)>)> = None;

@@ -597,7 +597,7 @@ fn import_drawing(s: &mut Session, src: &Drawing, at: Vec2, scale: f64, file: &s
     *s.doc_mut()? = d;
     s.set_selection(handles.clone());
     // The objects as ZOOM Extents counts them: none on a frozen layer.
-    let d = s.doc()?;
+    let d = &*s.shown()?;
     let mut cache = cadcraft_doc::BlockBoundsCache::default();
     let boxes: Vec<Bounds2> = handles
         .iter()

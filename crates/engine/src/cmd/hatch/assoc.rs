@@ -673,7 +673,7 @@ fn update_hatches(after: &mut Arc<Drawing>, before: &Drawing, erased: Option<&dy
     {
         let d: &Drawing = after;
         let mut checked = 0;
-        for store in std::iter::once(&d.model).chain(d.layouts.iter().map(|l| &l.entities)) {
+        for (store, paper) in std::iter::once((&d.model, false)).chain(d.layouts.iter().map(|l| (&l.entities, true))) {
             for e in store.iter() {
                 let EntityKind::Hatch(h) = &e.kind else { continue };
                 if !h.associative || h.loops.iter().all(|l| l.sources.is_empty()) {
@@ -692,7 +692,9 @@ fn update_hatches(after: &mut Arc<Drawing>, before: &Drawing, erased: Option<&dy
                     Some(sc) if h.loops.iter().flat_map(|l| &l.sources).any(|s| sc.sources.contains_key(s)) => &sc.before,
                     _ => before,
                 };
-                if let Some(mut f) = follow(from, d, e.handle, h, erased_source, &mut checked, pass) {
+                // What a block on a sheet draws goes by the layers of the sheet.
+                let (from, d) = (from.shown_on(paper), d.shown_on(paper));
+                if let Some(mut f) = follow(&from, &d, e.handle, h, erased_source, &mut checked, pass) {
                     notes.extend(f.note.take());
                     changes.push((e.handle, f));
                 }

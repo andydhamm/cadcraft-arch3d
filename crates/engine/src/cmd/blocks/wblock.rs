@@ -125,7 +125,7 @@ fn write(s: &Session, cmd: &str, path: &str, what: Source) -> Result<(usize, usi
             let m = Mat3::translate(-base);
             // The written drawing has the dynamic blocks without the blocks they came from.
             super::roomtag::check_copy(src, cmd, hs.iter().filter_map(|h| src.entity(*h)).map(AsRef::as_ref))?;
-            with_objects(src, hs.iter().filter_map(|h| src.entity(*h)).map(|e| moved(e, &m)))
+            with_objects(&*s.shown()?, hs.iter().filter_map(|h| src.entity(*h)).map(|e| moved(e, &m)))
         }
     };
     let mut d = std::sync::Arc::new(d);

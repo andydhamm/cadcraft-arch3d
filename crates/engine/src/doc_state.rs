@@ -186,6 +186,11 @@ impl DocState {
     pub fn edit_space(&self) -> Space {
         if self.active_viewport().is_some() { Space::Model } else { self.space.clone() }
     }
+    /// The drawing as [`Self::edit_space`] shows it: on a layout with the layers of its sheet, not with those the open plan
+    /// view gives the plan. A command that goes by what a block draws there has to look here.
+    pub fn shown(&self) -> std::borrow::Cow<'_, Drawing> {
+        self.doc.shown_in(&self.edit_space())
+    }
     /// The active MSPACE viewport, if it still exists in the current layout.
     pub fn active_viewport(&self) -> Option<(Handle, cadcraft_doc::Viewport)> {
         self.active_viewport_ref().map(|(h, v)| (h, v.clone()))

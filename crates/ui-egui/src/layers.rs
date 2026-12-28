@@ -232,6 +232,7 @@ pub fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
     let d = &dst.doc;
     let cur = d.header.str("CLAYER", "0");
     let used = used_layers(d);
+    let on_sheets = on_sheets_only(d);
     let vp: Option<(Handle, cadcraft_doc::Viewport)> = dst.active_viewport();
     let linetypes: cadcraft_doc::NamedList<cadcraft_doc::Linetype> = d.linetypes.clone();
     let library: Vec<String> = cadcraft_doc::library::standard_linetypes().into_iter().map(|l| l.name).filter(|n| d.linetype(n).is_none()).collect();
@@ -385,6 +386,7 @@ pub fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
                                         ui,
                                         LayerRow {
                                             layer: l,
+                                            on_sheets: on_sheets.contains(&l.name),
                                             current: &cur,
                                             used: &used,
                                             viewport: vp.as_ref(),
@@ -424,6 +426,8 @@ pub fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
 /// One Layer Properties Manager row.
 struct LayerRow<'a> {
     layer: &'a Layer,
+    /// It is hidden here and still shown on the sheets: a plan view hides it in the plan.
+    on_sheets: bool,
     current: &'a str,
     used: &'a std::collections::HashSet<String>,
     viewport: Option<&'a (Handle, cadcraft_doc::Viewport)>,
@@ -445,14 +449,30 @@ pub(crate) fn state_action(shift: bool, name: &str, property: &str, value: bool)
     if shift { ("layer.invertothers", json!({"name":name,"property":property})) } else { ("layer.set", json!({"name":name,property:value})) }
 }
 
+const ON_SHEETS: &str = "Still shown on the sheets: a plan view hides it in the plan only";
+
+/// The names of the layers that a plan view hides in the plan while the sheets show them.
+fn on_sheets_only(d: &cadcraft_doc::Drawing) -> std::collections::HashSet<String> {
+    let there = d.shown_on(true);
+    d.layers.iter().zip(&there.layers).filter(|(l, there)| !l.visible() && there.visible()).map(|(l, _)| l.name.clone()).collect()
+}
+
 fn row(ui: &mut egui::Ui, args: LayerRow<'_>) {
-    let LayerRow { layer: l, current: cur, used, viewport: vp, linetypes, library, state: st, actions } = args;
+    let LayerRow { layer: l, on_sheets, current: cur, used, viewport: vp, linetypes, library, state: st, actions } = args;
     let t = Tokens::get();
     let name = layer_identity(ui, l, cur, used, st, actions);
     // On / Freeze / Lock / Plot.
-    if state_button(ui, if l.on { Icon::Bulb } else { Icon::BulbOff }, 20.0, "On/Off", false).clicked() {
-        actions.push(state_action(ui.input(|i| i.modifiers.shift), &name, "on", !l.on));
-    }
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        if state_button(ui, if l.on { Icon::Bulb } else { Icon::BulbOff }, 20.0, "On/Off", false).clicked() {
+            actions.push(state_action(ui.input(|i| i.modifiers.shift), &name, "on", !l.on));
+        }
+        if on_sheets {
+            let (r, resp) = ui.allocate_exact_size(vec2(14.0, 20.0), Sense::hover());
+            icons::paint(ui.painter(), Rect::from_center_size(r.center(), vec2(14.0, 14.0)), Icon::ArchSheet, false);
+            resp.on_hover_text(crate::i18n::t(ON_SHEETS)).accessible_name(crate::i18n::t(ON_SHEETS));
+        }
+    });
     if state_button(ui, if l.frozen { Icon::Snowflake } else { Icon::Sun }, 20.0, "Freeze/Thaw in all viewports", false).clicked() {
         actions.push(state_action(ui.input(|i| i.modifiers.shift), &name, "frozen", !l.frozen));
     }

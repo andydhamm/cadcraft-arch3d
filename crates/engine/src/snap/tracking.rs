@@ -562,6 +562,7 @@ impl Tracker {
         }
         // 2. A path crossing an object.
         if cfg.running(mode::INT | mode::APP) {
+            let d = &*d.shown_in(space);
             let ix = crate::spatial::index(d, space);
             let prims = super::gather_in(d, space, &ix, cursor, aperture, mode::NEA, frozen, None).map(|(_, p, _)| p).unwrap_or_default();
             for prim in prims.iter().take(200) {
@@ -631,6 +632,7 @@ pub(crate) fn candidate_with_frozen(
     if !can_acquire(cursor, aperture, cfg) {
         return None;
     }
+    let d = &*d.shown_in(space);
     let ix = crate::spatial::index(d, space);
     let prims = super::gather_in(d, space, &ix, cursor, aperture, mode::NEA, frozen, None).map(|(_, p, _)| p).unwrap_or_default();
     candidate_from_prims(cursor, hit, aperture, cfg, base, &prims)
@@ -856,7 +858,7 @@ impl crate::Session {
         let last = self.last_segment.filter(|(_, b)| q.base.is_some_and(|base| base.near(*b, 1e-9 * (1.0 + b.len())))).map(|(a, b)| a.angle_to(b));
         let cfg = TrackConfig::relative_to(&s, angbase, last);
         let osmode = s.osmode | if s.osnaphatch { mode::HATCH } else { 0 };
-        let ix = crate::spatial::index(&doc, &space);
+        let ix = crate::spatial::index(&doc.shown_in(&space), &space);
         let (hit, near_prims) = super::osnap_with_neighborhood(&doc, &space, &ix, raw, q.aperture, osmode, q.base, q.deferred, &frozen);
         let cand = match (osmode & mode::HATCH, near_prims.as_deref()) {
             (0, Some(prims)) => candidate_with_prims(raw, hit.as_ref(), q.aperture, &cfg, q.base, prims),

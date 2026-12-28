@@ -149,7 +149,8 @@ fn save(s: &mut Session, name: &str, window: Option<Bounds2>, snapshot: bool) ->
     let layer_state = snapshot.then(|| {
         let state = snapshot_name(name);
         d.layer_states.retain(|l| !l.name.eq_ignore_ascii_case(&state));
-        d.layer_states.push(LayerState::new(state.clone(), d.layers.clone(), ""));
+        let plan_layers = Some(d.arch.plan_layers.clone());
+        d.layer_states.push(LayerState { plan_layers, ..LayerState::new(state.clone(), d.layers.clone(), "") });
         state
     });
     if let Some(old) = &replaced {
@@ -209,7 +210,7 @@ fn restore(s: &mut Session, name: &str) -> Result<Value> {
     if let Some(state) = &v.layer_state {
         let d = s.doc_mut()?;
         match d.layer_states.iter().find(|l| l.name.eq_ignore_ascii_case(state)).cloned() {
-            Some(saved) => super::super::layer::restore_layers(d, saved.layers),
+            Some(saved) => super::super::layer::restore_layers(d, saved.layers, saved.plan_layers.as_deref()),
             None => msg.push_str(&format!(" Its layer snapshot \"{state}\" is missing.")),
         }
     }

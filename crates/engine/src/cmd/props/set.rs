@@ -171,7 +171,8 @@ impl Prepared {
                 }
                 EntityKind::MLeader(m) if sets_dogleg && !m.leaders.is_empty() => {
                     if let Some(b) = &m.block {
-                        out.mleader_block_x.insert(*h, mleader_block_anchor_x(d, m, b));
+                        let paper = d.space_of(*h).is_some_and(|s| s.is_paper());
+                        out.mleader_block_x.insert(*h, mleader_block_anchor_x(&d.shown_on(paper), m, b));
                     }
                 }
                 _ => {}

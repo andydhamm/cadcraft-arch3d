@@ -756,10 +756,11 @@ impl Drawing {
         // One block-bounds cache for the whole space: every reference to a block reuses its
         // measured contents instead of measuring the definition again.
         let mut cache = BlockBoundsCache::default();
-        if let Some(store) = self.space(space) {
+        let shown = self.shown_in(space);
+        if let Some(store) = shown.space(space) {
             for e in store.iter() {
-                if self.in_extents(e) && !Self::is_sheet_viewport(space, e) {
-                    b = b.union(&extent_bounds_cached(self, e, &mut cache));
+                if shown.in_extents(e) && !Self::is_sheet_viewport(space, e) {
+                    b = b.union(&extent_bounds_cached(&shown, e, &mut cache));
                 }
             }
         }

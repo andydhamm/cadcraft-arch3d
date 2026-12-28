@@ -2235,6 +2235,10 @@ pub struct ArchModel {
     /// What plan views changed on the layers.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub plan_layers: Vec<PlanLayer>,
+    /// `plan_layers` is all that plan views changed, also when it is empty. A drawing with a plan view open that does not say
+    /// so is from a program without these records ([`crate::Drawing::learn_plan_layers`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub plan_layers_kept: bool,
     // Skipped when empty, so a model without views writes the same payload it did before views existed.
     #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "deserialize_views")]
     pub views: Vec<ArchView>,
@@ -2397,6 +2401,7 @@ impl Default for ArchModel {
             open_plan_views: Vec::new(),
             active_plan_view: None,
             plan_layers: Vec::new(),
+            plan_layers_kept: false,
             views: Vec::new(),
             next_view_id: 0,
             site: None,

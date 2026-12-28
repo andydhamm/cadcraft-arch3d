@@ -69,25 +69,27 @@ pub(crate) fn ensure_plan_layer(d: &mut Drawing, name: &str) {
     }
 }
 
-/// The layers that what lies on the sheets is drawn on and that a plan view left off or frozen in the layer list, which is
-/// all that another program goes by: what an exported drawing says of them.
+/// The layers that the sheets show something on, in their viewports too, and that are off or frozen in the layer list,
+/// which is all that another program goes by: what an exported drawing says of them.
 pub(crate) fn off_sheets_elsewhere(d: &Drawing) -> Option<String> {
-    let used: std::collections::BTreeSet<&str> = if d.arch.plan_layers.is_empty() {
-        Default::default()
-    } else {
-        let own = d.layouts.iter().flat_map(|l| l.entities.iter()).filter(|e| !matches!(e.kind, cadcraft_doc::EntityKind::Viewport(_)));
-        own.map(|e| e.common.layer.as_str()).collect()
-    };
-    let hidden = |name: &&str| {
-        let shown = |on: bool, frozen: bool| on && !frozen;
-        d.look_on_sheets(name).is_some_and(|l| shown(l.on, l.frozen)) && d.layer(name).is_some_and(|l| !l.visible())
-    };
-    let names: Vec<&str> = used.into_iter().filter(hidden).collect();
+    if d.layers.iter().all(Layer::visible) {
+        return None;
+    }
+    let mut names: std::collections::BTreeSet<&str> = Default::default();
+    for layout in &d.layouts {
+        let plotted = cadcraft_render::build_plot(d, &Space::Paper(layout.name.clone()), &cadcraft_render::Options::default());
+        let layers: std::collections::HashSet<u32> = plotted.prim_layers.into_iter().collect();
+        let drawn = layers.into_iter().filter_map(|i| d.layers.get(usize::try_from(i).ok()?));
+        // A layer that does not plot is on the sheet as well. A viewport shows nothing on a frozen one.
+        let shown = layout.entities.iter().filter(|e| d.is_visible(e)).filter_map(|e| Some((e, d.layer(&e.common.layer)?)));
+        let own = shown.filter(|(e, l)| l.frozen || !matches!(e.kind, cadcraft_doc::EntityKind::Viewport(_))).map(|(_, l)| l);
+        names.extend(drawn.chain(own).filter(|l| !l.visible()).map(|l| l.name.as_str()));
+    }
     (!names.is_empty()).then(|| {
         format!(
-            "Other programs leave out what is on these layers of the sheets, as a plan view turned them off: {}. To keep it, open the plan \
-             view Working or turn them on before you export.",
-            names.join(", ")
+            "Other programs leave out what is on these layers of the sheets, as they go by the layer list, where they are off: {}. To keep \
+             it, open the plan view Working or turn them on before you export.",
+            names.into_iter().collect::<Vec<_>>().join(", ")
         )
     })
 }
@@ -107,7 +109,7 @@ fn beside_the_plan(d: &Drawing, layer: &str) -> bool {
 }
 
 /// The layer `now` as the open plan view made it, when that is not how it was `found`.
-fn changed(now: &Layer, found: LayerLook) -> Option<PlanLayer> {
+pub(crate) fn changed(now: &Layer, found: LayerLook) -> Option<PlanLayer> {
     let made = LayerLook::of(now);
     (made != found).then(|| PlanLayer::new(now.name.clone(), found, made))
 }
@@ -137,6 +139,7 @@ pub(crate) fn apply_plan_view(d: &mut Drawing, v: &PlanView) -> ApplyReport {
     let found: Vec<LayerLook> = d.layers.iter().map(LayerLook::of).collect();
     v.apply_layers(&mut d.layers);
     d.arch.plan_layers = d.layers.iter().zip(found).filter_map(|(l, f)| changed(l, f)).collect();
+    d.arch.plan_layers_kept = true;
     if let Some(l) = v.level
         && (l as usize) < d.arch.levels.len()
     {

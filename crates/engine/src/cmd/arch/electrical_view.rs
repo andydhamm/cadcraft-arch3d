@@ -1,14 +1,13 @@
 use serde_json::{Value, json};
 
 use cadcraft_doc::LayerState;
-use cadcraft_doc::arch::PlanLayer;
-use cadcraft_doc::arch::{MAX_PLAN_VIEWS, template_plan_views};
+use cadcraft_doc::arch::{LayerLook, MAX_PLAN_VIEWS, PlanLayer, template_plan_views};
 
 use crate::{
     EngineError, Session,
     cmd::{
         CommandSpec,
-        arch::planview::{ensure_plan_layers, open_plan_view},
+        arch::planview::{changed, ensure_plan_layers, open_plan_view},
         bad,
     },
 };
@@ -51,12 +50,15 @@ fn run_view_electrical(s: &mut Session, params: &Value) -> Result<Value, EngineE
             let mut saved = d.layers.to_vec();
             PlanLayer::give_back_all(&d.arch.plan_layers, &mut saved);
             d.layer_states.retain(|st| st.name != name);
-            d.layer_states.push(LayerState { name: name.to_string(), layers: saved, ..Default::default() });
+            d.layer_states.push(LayerState { name: name.to_string(), layers: saved, plan_layers: Some(Vec::new()), ..Default::default() });
         }
     }
     let opened = open_plan_view(s, name).map_err(|e| bad("view.electrical", e.to_string()))?;
     {
         let d = s.doc_mut()?;
+        // This is the view's doing as well, not one's own.
+        let mut found = d.layers.to_vec();
+        PlanLayer::give_back_all(&d.arch.plan_layers, &mut found);
         let is_e_layer = |name: &str| name.starts_with("E-") && (name.len() == 2 || !name.as_bytes()[2].is_ascii_whitespace());
         for l in d.layers.iter_mut() {
             if is_e_layer(&l.name) {
@@ -66,6 +68,7 @@ fn run_view_electrical(s: &mut Session, params: &Value) -> Result<Value, EngineE
                 l.transparency = 70;
             }
         }
+        d.arch.plan_layers = d.layers.iter().zip(&found).filter_map(|(l, f)| changed(l, LayerLook::of(f))).collect();
     }
     let d = s.doc()?;
     let mut shown: Vec<String> = d.layers.iter().filter(|l| l.on && l.transparency == 0).map(|l| l.name.clone()).collect();

@@ -183,7 +183,7 @@ impl GripEdit {
     /// SCALE: measure the extents of what the scale changes ([`selection_extents`]): the targets
     /// not on a locked layer, or all of them once Copy makes copies.
     fn measure(&mut self, s: &Session) {
-        self.extents = s.try_doc().and_then(|d| selection_extents(d, &self.targets, self.copy));
+        self.extents = s.shown().ok().and_then(|d| selection_extents(&d, &self.targets, self.copy));
     }
 
     /// SCALE: the distance from the base point that gives a point a factor of 1, after reLative
