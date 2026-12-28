@@ -381,7 +381,8 @@ its name or its number (`"level": 0`); a level the drawing does not have is refu
 Where a higher storey stands on part of the level, the roof covers the rest and runs up against the walls of that storey,
 with no eave and no overhang there. It follows when the storey changes, moves to another height or is deleted. A level
 with a storey on all of it has nothing to roof, and the command says so; when such a storey is drawn over a roof, the roof
-goes, and the reply of the command names it under `roofsRemoved`. A small tower counts as a storey from 1 m² of floor on.
+goes, and the reply of the command names it under `roofsRemoved`. A small tower counts as a storey from 1 m² of floor on;
+the roof of its own level covers it, in plain slopes where the style is not for one so small.
 Where every side of the rest would be an end wall, as between two towers, the roof slopes from these sides. When the roof
 of a deep wing gets higher than the storey, an upright wall closes it over the storey's wall; a flatter pitch keeps it
 below.

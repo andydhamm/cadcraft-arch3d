@@ -23,7 +23,7 @@ const GAP: f64 = 1e-3;
 /// The least floor of a storey whose outside walls stand round no outline (m²).
 const MIN_STOREY: f64 = 4.0;
 /// The least floor of a storey with an outline that a roof ends at (m²): a smaller one is a chimney.
-const MIN_TOWER: f64 = 1.0;
+pub(crate) const MIN_TOWER: f64 = 1.0;
 /// How far a wall has to rise over the roof to come out of it (metres).
 const RISES: f64 = 0.01;
 /// A storey this far over the eaves, and over the top of the roof, stands on something else (metres).

@@ -83,12 +83,13 @@ pub(crate) fn outside_walls(m: &ArchModel, level: u32) -> (HashSet<ArchId>, Hash
 /// closed outline, as those round a building are when one of them goes or moves off. A wall by itself elsewhere, in a
 /// garden or inside a building, is none of the roof's.
 pub(crate) fn roof_follows(m: &ArchModel, level: u32) -> bool {
-    let (standing, outline) = outside_walls(m, level);
+    let standing = standing_walls(m, level);
+    let buildings = cadcraft_arch::roof::roofed_footprints(m, level, false);
+    let outline: HashSet<ArchId> = buildings.iter().flat_map(|fp| fp.edges.iter().map(|e| e.wall)).collect();
     let loose: Vec<&Wall> = m.walls.iter().filter(|w| standing.contains(&w.id) && !outline.contains(&w.id)).collect();
     if loose.is_empty() {
         return true;
     }
-    let buildings = cadcraft_arch::roof::outer_footprints(m, level);
     let roofs = m.roofs.iter().filter(|r| r.level == level && !r.manual && !r.hand_edited);
     let planes: Vec<_> = roofs.flat_map(|r| &r.planes).collect();
     let past = planes.iter().map(|p| p.overhang).fold(0.0, f64::max);

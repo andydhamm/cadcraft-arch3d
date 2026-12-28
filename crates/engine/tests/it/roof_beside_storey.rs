@@ -711,6 +711,26 @@ fn a_small_tower_is_a_storey() {
     }
 }
 
+/// The roof of its own level covers a small tower too, in plain slopes where the style is not for one so small, and
+/// follows its walls; a small ring of walls on the ground has none.
+#[test]
+fn a_small_tower_has_a_roof() {
+    for style in ["hip", "gable", "mansard", "gambrel", "halfHip", "arched"] {
+        let mut s = ground(10.0, 3.0);
+        ring(&mut s, [1.0, 1.0, 5.0, 4.0], "Upper", 2.7);
+        ring(&mut s, [7.0, 3.0, 8.6, 4.6], "Upper", 2.7);
+        ring(&mut s, [20.0, 0.0, 21.6, 1.6], "Level 1", 1.0);
+        go(&mut s, "roofauto", json!({"level": 0, "overhang": 0.4}));
+        go(&mut s, "roofauto", json!({"level": "Upper", "overhang": 0.4, "style": style}));
+        let over = |s: &Session, at: Vec2| s.doc().unwrap().arch.roofs.iter().flat_map(|r| &r.planes).any(|p| point_in_polygon(&p.ring, at));
+        assert!(over(&s, Vec2::new(7.7, 3.9)), "{style}");
+        assert!(!over(&s, Vec2::new(20.7, 0.9)), "{style}");
+        let tower = s.doc().unwrap().arch.walls.iter().find(|w| w.start.near(Vec2::new(7.0, 3.0), 0.2)).map(|w| w.id.0).unwrap();
+        let reply = go(&mut s, "wall.edit", json!({"id": format!("w{tower}"), "height": 2.9}));
+        assert!(reply["roofsKept"].is_null(), "{style} {reply}");
+    }
+}
+
 /// A roof whose own walls are open stays as it was, and the reply says so.
 #[test]
 fn a_roof_over_open_walls_is_named_in_the_reply() {
