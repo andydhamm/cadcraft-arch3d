@@ -678,9 +678,11 @@ impl Pane3d {
             if self.default_sky && !self.night && self.site.is_none() {
                 return (look, Ok(None));
             }
-            // The plain sky for a missing picture is baked for the sun the look names: the picture held its own.
-            if self.lacks_sky && !self.night && self.site.is_none() {
-                return (look, Ok(self.view.sun_dir.filter(|d| d.iter().all(|v| v.is_finite()))));
+            // A sun the look names needs no site, as in a render. The plain sky for a missing picture has a sun of its own
+            // where the look names none.
+            let named = self.view.sun_dir.filter(|d| d.iter().all(|v| v.is_finite()));
+            if !self.night && self.site.is_none() && (self.lacks_sky || named.is_some()) {
+                return (look, Ok(named));
             }
             look.sun.on = false;
             return (look, Ok(None));
@@ -4554,6 +4556,31 @@ mod tests {
             }
         }
         Some(lit)
+    }
+
+    /// While the picture of the sky is missing, a plain sky and the sun the look names light the house, and the exposure
+    /// that was set for the picture waits for it.
+    #[test]
+    fn a_missing_sky_picture_is_a_plain_sky_with_the_named_sun_and_a_metered_exposure() {
+        let mut arch = house();
+        arch.backdrop = Some(cadcraft_doc::arch::Backdrop::Hdri { image: "sky".into(), intensity: 1.0, rotation: 0.0, horizon: 0.0 });
+        let sky = cadcraft_doc::arch::PackItem { kind: "hdri".into(), ..Default::default() };
+        arch.packs = vec![cadcraft_doc::arch::PlanPack { name: "skies".into(), items: [("sky".to_string(), sky)].into(), ..Default::default() }];
+        arch.sun_angles =
+            vec![cadcraft_doc::arch::SunAngle { name: "Picture".into(), azimuth: Some(157.0), elevation: Some(24.0), ..Default::default() }];
+        arch.look.sun.angle = Some("Picture".into());
+        arch.look.exposure = ExposureSetting::Manual { ev100: 13.65 };
+        let mut pane = Pane3d::new();
+        assert!(pane.sync(1, Some(&arch)));
+        let l = pane.lighting();
+        assert!(l.environment.is_some() && l.sun.is_some(), "a sky and a sun");
+        assert_eq!(l.look.exposure, ExposureSetting::Auto);
+        let rgbe = [128u8, 128, 128, 129].repeat(4);
+        arch.hdr_images.insert("sky".into(), cadcraft_doc::arch::ImageRgbe { width: 2, height: 2, rgbe, ..Default::default() });
+        assert!(pane.sync(2, Some(&arch)));
+        let l = pane.lighting();
+        assert!(l.environment.is_some() && l.sun.is_some());
+        assert_eq!(l.look.exposure, ExposureSetting::Manual { ev100: 13.65 }, "the setting itself stayed");
     }
 
     #[test]

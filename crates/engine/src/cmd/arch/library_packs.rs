@@ -305,7 +305,7 @@ mod tests {
         assert_eq!(bare.materials["g:slate"].colour, [90, 100, 110], "its mean colour");
         assert_eq!(bare.furnishings, whole.furnishings);
         let boxes = cadcraft_arch3d::build(&bare);
-        assert_eq!(boxes.meshes.iter().filter(|m| m.material == cadcraft_arch3d::furnishing::MISSING_SYMBOL_MATERIAL).count(), 3);
+        assert_eq!(boxes.meshes.iter().filter(|m| cadcraft_arch3d::stand_in::is_stand_in(&m.material)).count(), 3);
 
         run(&mut t, "furnishing.edit", json!({"id": "f0", "at": [2.5, 2]}));
         let mut p = source();
@@ -469,9 +469,6 @@ mod tests {
         assert_eq!((arch.furnishings.len(), arch.symbols.len(), arch.packs[0].items.len()), (4000, 0, 2));
         assert_eq!(arch.furnishings, s.doc().unwrap().arch.furnishings);
         assert_eq!(pack_status(arch, &t.library)[0].used, 4000);
-        assert_eq!(
-            cadcraft_arch3d::build(arch).meshes.iter().filter(|m| m.material == cadcraft_arch3d::furnishing::MISSING_SYMBOL_MATERIAL).count(),
-            4000
-        );
+        assert_eq!(cadcraft_arch3d::build(arch).meshes.iter().filter(|m| cadcraft_arch3d::stand_in::is_stand_in(&m.material)).count(), 4000);
     }
 }

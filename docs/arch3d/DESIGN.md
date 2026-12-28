@@ -1246,6 +1246,8 @@ A drawing lists the installed catalogs its library items come from, so that whoe
 - A missing sky picture shows as a plain sky with the sun the look names, or an evening sky where the drawing gives the picture
   under 200 cd/m2. `skyLuminance` is kept in the drawing's `sky_luminance` until the picture comes. An exposure the drawing or its
   camera sets was set for the picture, so until then the view meters its own; the setting itself stays.
+- A sun a look names lights the 3D view of a drawing without a site too, as it always did a render: the sample houses by day are
+  lit by one.
 - A stand-in's shape depends on what is around it, so it is an input of the furnishing in `SceneCache`. `library.place`, `paint.material`, every
   `material` parameter, `backdrop` and a cabinet's `pull` take an item the list knows and the library does not.
 - `library::packs::Filler` puts the real things in: it reads one item at a time (the window gives it 25 ms of a frame), then

@@ -12,7 +12,7 @@ use std::sync::Arc;
 use cadcraft_arch::furnishing::plan_outline;
 use cadcraft_arch::library::{ItemKind, ItemRecord};
 use cadcraft_doc::Drawing;
-use cadcraft_doc::arch::{ArchModel, Furnishing, MAX_PACK_ITEMS, MAX_PACK_OUTLINE, MAX_PACKS, PackItem, PlanPack, SymbolMesh};
+use cadcraft_doc::arch::{ArchModel, Furnishing, MAX_PACK_ITEMS, MAX_PACK_OUTLINE, MAX_PACKS, PackItem, PlanPack, SymbolMesh, SymbolPart};
 
 use super::Library;
 use crate::Session;
@@ -204,11 +204,43 @@ pub(crate) fn known_of(lib: &mut Library, rec: &ItemRecord) -> Option<PackItem> 
         let (mesh, size) = lib.symbol_and_size(rec).ok()?;
         let size = cadcraft_arch::library::placed_size(size).ok()?;
         item.size = Some(size);
+        item.color = colour_of(&mesh);
         item.outline = outline_of(mesh, size);
     } else if kind == "material" {
         item.color = lib.image(&rec.id).map(|i| i.mean_srgb()).map(|[r, g, b]| format!("#{r:02x}{g:02x}{b:02x}")).unwrap_or_default();
     }
     item.check().is_ok().then_some(item)
+}
+
+/// The mean colour of `mesh` by the area of its faces; empty for one without faces.
+fn colour_of(mesh: &SymbolMesh) -> String {
+    let (mut sum, mut all) = ([0.0f64; 3], 0.0);
+    for part in &mesh.parts {
+        let area = area_of(part);
+        let picture = part.texture.and_then(|t| mesh.textures.get(usize::try_from(t).ok()?)).map_or([255; 3], |t| t.mean_srgb());
+        let [r, g, b, _] = part.base_color;
+        for ((sum, picture), base) in sum.iter_mut().zip(picture).zip([r, g, b]) {
+            *sum += area * (f64::from(picture) / 255.0).powf(2.2) * f64::from(base).clamp(0.0, 1.0);
+        }
+        all += area;
+    }
+    if all.is_nan() || all <= 0.0 {
+        return String::new();
+    }
+    let [r, g, b] = sum.map(|s| ((s / all).powf(1.0 / 2.2) * 255.0).round().clamp(0.0, 255.0) as u8);
+    format!("#{r:02x}{g:02x}{b:02x}")
+}
+
+/// Twice the area of the faces of `part`.
+fn area_of(part: &SymbolPart) -> f64 {
+    let at = |i: u32| usize::try_from(i).ok().and_then(|i| part.positions.get(i)).map(|p| p.map(f64::from));
+    let area = |[a, b, c]: &[u32; 3]| {
+        let (a, b, c) = (at(*a)?, at(*b)?, at(*c)?);
+        let (u, v) = ([b[0] - a[0], b[1] - a[1], b[2] - a[2]], [c[0] - a[0], c[1] - a[1], c[2] - a[2]]);
+        let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+        Some((n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt()).filter(|a| a.is_finite())
+    };
+    part.indices.as_chunks::<3>().0.iter().filter_map(area).sum()
 }
 
 /// The share of an item's rectangle an outline may be off by at each point that is left out.
@@ -490,8 +522,6 @@ pub fn missing_in_script(text: &str, lib: &Library) -> Vec<PackStatus> {
 
 #[cfg(test)]
 mod tests {
-    use cadcraft_doc::arch::SymbolPart;
-
     use super::*;
 
     /// A large red face and a small white one.

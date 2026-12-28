@@ -328,11 +328,12 @@ pub(super) fn read_packs<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<PlanPack
 }
 
 impl ArchModel {
-    /// Whether the picture of the sky behind `look` is missing. The view then shows a plain sky.
+    /// Whether the picture of the sky behind `look` is missing and is one of a listed package. The view then shows a plain
+    /// sky until it comes.
     pub fn lacks_sky(&self, look: &Look) -> bool {
         let hdri = |b: &&Backdrop| matches!(b, Backdrop::Hdri { .. });
         let Some(Backdrop::Hdri { image, .. }) = look.backdrop.as_ref().filter(hdri).or(self.backdrop.as_ref()) else { return false };
-        !self.hdr_images.get(image).is_some_and(|i| i.is_valid())
+        !self.hdr_images.get(image).is_some_and(|i| i.is_valid()) && self.pack_item(image).is_some()
     }
 
     /// Take an exposure the drawing or one of its cameras set out of `look` while the sky it was set for is missing:
