@@ -25,7 +25,7 @@ fn an_exported_drawing_says_what_other_programs_leave_out_of_the_sheets() {
     go(&mut s, "elevation", json!({"side": "south", "name": "Front"}));
     go(&mut s, "door", json!({"wall": "w0", "offset": 2.0}));
     go(&mut s, "schedule", json!({"kind": "door", "at": [40, 0]}));
-    go(&mut s, "sheet", json!({"name": "Rest", "number": "A-2", "title": "Rest", "views": ["v0", {"view": "sc0"}]}));
+    go(&mut s, "sheet", json!({"name": "Rest", "number": "A-2", "title": "Rest", "scale": 50, "views": ["v0", "sc0"]}));
     let on = |layer: &str| Common { layer: layer.into(), ..Default::default() };
     let line = || EntityKind::Line(Line { a: Default::default(), b: cadcraft_geom::Vec3::new(9.0, 9.0, 0.0) });
     let d = s.doc_mut().unwrap();

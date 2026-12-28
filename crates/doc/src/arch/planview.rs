@@ -363,10 +363,12 @@ impl Drawing {
     }
 
     /// What a plan view had changed on `saved`, a copy of the layers that says nothing of it. It is the view that explains
-    /// the copy best, if more than half of the layers it changes are as it makes them; none for a copy of one's own.
+    /// the copy best, if more than half of the layers it changes are as it makes them; none for a copy of one's own. Only a
+    /// view that had been open by then counts: it made its annotation layer. A drawing without a house has had none.
     pub fn plan_layers_in(&self, saved: &[Layer]) -> Vec<PlanLayer> {
         let mut best: Option<(usize, &PlanView)> = None;
-        for v in &self.arch.plan_views {
+        let had = |name: &str| name.is_empty() || saved.iter().any(|l| l.name.eq_ignore_ascii_case(name));
+        for v in self.arch.plan_views.iter().filter(|v| !self.arch.is_empty() && had(&v.annotation.layer)) {
             let (mut changes, mut kept, mut same) = (0usize, 0usize, 0usize);
             for (l, (plain, made)) in saved.iter().zip(v.looks_of(saved)) {
                 let is_so = LayerLook::of(l) == made;
@@ -842,6 +844,38 @@ mod tests {
         view.layers.rules.clear();
         view.layers.layers = vec![Layer::new(LAYER_FRAME_WALL)];
         assert_eq!(on(&view), [LAYER_FRAME_WALL]);
+    }
+
+    /// A copy of the layers from a program that keeps no records: a plan view explains it when it had been open and made
+    /// most of its changes there. One of one's own, and any in a drawing without a house, is left alone.
+    #[test]
+    fn a_copy_without_records_is_explained_by_the_plan_view_that_was_open() {
+        let mut d = Drawing::new_metric();
+        ["NOTES", "A-ELEV", "A-FURN", "A-ROOF-ANNO"].iter().for_each(|l| drop(d.ensure_layer(l)));
+        let copy = |d: &Drawing, view: &str| {
+            let mut layers = d.layers.to_vec();
+            d.arch.plan_view(view).unwrap().apply_layers(&mut layers);
+            layers
+        };
+        let names = |d: &Drawing, saved: &[Layer]| d.plan_layers_in(saved).into_iter().map(|r| (r.name, r.found.on)).collect::<Vec<_>>();
+        let roof = copy(&d, "Roof Plan");
+        assert!(names(&d, &roof).is_empty(), "no house");
+        d.arch.push_view(crate::arch::ArchView { name: "South".into(), ..Default::default() }).unwrap();
+        let mut found = names(&d, &roof);
+        assert!(["NOTES", "A-ELEV", "A-FURN"].iter().all(|l| found.contains(&((*l).into(), true))), "{found:?}");
+        // One of them that somebody turned on is no longer the view's.
+        let mut mixed = roof.clone();
+        mixed.iter_mut().filter(|l| l.name == "NOTES").for_each(|l| l.on = true);
+        found = names(&d, &mixed);
+        assert!(found.iter().any(|f| f.0 == "A-ELEV") && !found.iter().any(|f| f.0 == "NOTES"), "{found:?}");
+        // The site plan was never open here: there is no layer for its notes.
+        let mut site = copy(&d, "Site");
+        site.retain(|l| l.name != "A-ROOF-ANNO");
+        assert!(names(&d, &site).is_empty());
+        // Two layers that somebody turned off.
+        let mut own = d.layers.to_vec();
+        own.iter_mut().filter(|l| ["NOTES", "A-FURN"].contains(&l.name.as_str())).for_each(|l| l.on = false);
+        assert!(names(&d, &own).is_empty());
     }
 
     #[test]
