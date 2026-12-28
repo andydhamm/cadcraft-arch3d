@@ -17,7 +17,7 @@ use super::open;
 use super::output::Streams;
 
 /// How a missing catalog is got from here.
-const HOW: &str = "to download them, run `cadcraft-cli packs FILE --download`, or `cadcraft-cli run --download-packs`";
+const HOW: &str = "To download them, run `cadcraft-cli packs FILE --download`, or `cadcraft-cli run --download-packs`";
 
 pub(crate) fn packs(a: &PacksArgs, io: &mut Streams) -> Result {
     packs_with(a, io, &|| Arc::new(HttpsTransport::new()))
@@ -45,7 +45,12 @@ fn packs_with(a: &PacksArgs, io: &mut Streams, transport: &dyn Fn() -> Arc<dyn T
         let left: Vec<Value> = missing_in_script(&text, &s.library).iter().map(|p| json!({ "pack": p.pack, "state": p.state.name() })).collect();
         io.json(&json!({ "missing": left }), a.compact);
     } else {
-        let v = s.execute("library.packs", &json!({}))?;
+        let mut v = s.execute("library.packs", &json!({}))?;
+        v.as_object_mut().map(|o| o.remove("howToGet"));
+        // How many items is enough here; `library.packs` in a run lists them.
+        for pack in v["packs"].as_array_mut().into_iter().flatten().map(|p| &mut p["pack"]) {
+            pack["items"] = json!(pack["items"].as_object().map_or(0, serde_json::Map::len));
+        }
         io.json(&v, a.compact);
         say_missing(&s, io);
     }
@@ -65,8 +70,12 @@ fn missing_of(s: &Session) -> Vec<PackStatus> {
 
 /// Say on standard error which catalogs the open drawings lack.
 pub(crate) fn say_missing(s: &Session, io: &mut Streams) {
-    for note in s.docs.iter().filter_map(|st| missing_note(&st.doc.arch, &s.library)) {
-        io.errln(format_args!("note: {note}. {HOW}"));
+    let notes: Vec<String> = s.docs.iter().filter_map(|st| missing_note(&st.doc.arch, &s.library)).collect();
+    for note in &notes {
+        io.errln(format_args!("note: {note}"));
+    }
+    if !notes.is_empty() {
+        io.errln(format_args!("note: {HOW}"));
     }
 }
 

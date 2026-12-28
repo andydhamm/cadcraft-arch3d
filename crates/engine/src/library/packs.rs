@@ -205,6 +205,9 @@ pub(crate) fn known_of(lib: &mut Library, rec: &ItemRecord) -> Option<PackItem> 
     item.check().is_ok().then_some(item)
 }
 
+/// The share of an item's rectangle an outline may be off by at each point that is left out.
+const OUTLINE_SHARE: f64 = 2e-3;
+
 /// The outline of `mesh` at `size`, in millimetres; none for one the plan would draw as its rectangle anyway.
 fn outline_of(mesh: SymbolMesh, size: [f64; 3]) -> Vec<[f64; 2]> {
     let f = Furnishing { symbol: "s".into(), size, ..Default::default() };
@@ -212,13 +215,16 @@ fn outline_of(mesh: SymbolMesh, size: [f64; 3]) -> Vec<[f64; 2]> {
     m.symbols.insert("s".into(), mesh);
     let mut points: Vec<[f64; 2]> = plan_outline(&m, &f).iter().map(|p| [p.x, p.y]).collect();
     // The points that tell least go first.
-    while points.len() > MAX_PACK_OUTLINE {
+    while points.len() > 3 {
         let n = points.len();
         let area = |i: usize| -> f64 {
             let ([ax, ay], [bx, by], [cx, cy]) = (points[(i + n - 1) % n], points[i], points[(i + 1) % n]);
             ((bx - ax) * (cy - ay) - (cx - ax) * (by - ay)).abs()
         };
         let Some(least) = (0..n).min_by(|a, b| area(*a).total_cmp(&area(*b))) else { break };
+        if n <= MAX_PACK_OUTLINE && area(least) > 2.0 * OUTLINE_SHARE * size[0] * size[1] {
+            break;
+        }
         points.remove(least);
     }
     let corner = |[x, y]: &[f64; 2]| (x.abs() - size[0] / 2.0).abs() < 1e-3 && (y.abs() - size[1] / 2.0).abs() < 1e-3;

@@ -22,9 +22,14 @@ pub const HOW_TO_GET: &str = "a person can download them: open the drawing in th
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
-        CommandSpec::new(LIST, "Catalogs of This Drawing", run_list).menu(&["Architecture", "Library", "Catalogs of This Drawing"]).noundo(),
-        CommandSpec::new(SET, "Edit Catalog Entry", run_set).menu(&["Architecture", "Library", "Edit Catalog Entry"]),
-        CommandSpec::new(DELETE, "Delete Catalog Entry", run_delete).menu(&["Architecture", "Library", "Delete Catalog Entry"]),
+        CommandSpec::new(LIST, "Catalog List", run_list).menu(&["Architecture", "Library", "Catalogs of This Drawing", "Catalog List"]).noundo(),
+        CommandSpec::new(SET, "Edit Catalog Entry", run_set).menu(&["Architecture", "Library", "Catalogs of This Drawing", "Edit Catalog Entry"]),
+        CommandSpec::new(DELETE, "Delete Catalog Entry", run_delete).menu(&[
+            "Architecture",
+            "Library",
+            "Catalogs of This Drawing",
+            "Delete Catalog Entry",
+        ]),
     ]
 }
 
@@ -340,7 +345,13 @@ mod tests {
         assert_eq!(packs(&t), packs(&s), "the list is the same without the package");
         t.library = crate::library::Library::with_user_dir(Some(dir.join("mine").to_path_buf()));
         assert_eq!(fill_stand_ins(&mut t), 4);
-        assert_eq!(t.doc().unwrap().arch, s.doc().unwrap().arch);
+        let parts = |s: &Session| serde_json::to_value(&s.doc().unwrap().arch).unwrap();
+        for (key, whole) in parts(&s).as_object().unwrap() {
+            assert_eq!(&parts(&t)[key], whole, "{key}");
+        }
+        let (a, b) = (&t.doc().unwrap().arch, &s.doc().unwrap().arch);
+        assert_eq!((&a.furnishings, &a.materials, &a.paints, &a.backdrop), (&b.furnishings, &b.materials, &b.paints, &b.backdrop));
+        assert!(a.symbols == b.symbols && a.images == b.images && a.image_files == b.image_files);
         assert_eq!(t.doc().unwrap().arch.furnishings[2].light.as_ref().map(|l| l.lumens), Some(700.0));
 
         let line = format!("; a comment\nlibrary.pack {entry}\nlibrary.pack nonsense\n");
@@ -357,7 +368,7 @@ mod tests {
         let mut p = source();
         p["name"] = json!("garden-set");
         let file = dir.join("a.scr");
-        std::fs::write(&file, format!("library.pack {p}\nlevel {{}}\n")).unwrap();
+        std::fs::write(&file, format!("library.pack {p}\nlibrary.packs {{}}\n")).unwrap();
         let path = file.to_string_lossy().into_owned();
         s.start("script").unwrap();
         s.cmdline(&path).unwrap();

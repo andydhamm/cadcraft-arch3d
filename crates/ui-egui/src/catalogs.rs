@@ -278,6 +278,10 @@ fn show_question(app: &mut CadApp, ctx: &egui::Context) {
     let Some(mut q) = app.catalogs.question.take() else { return };
     let can = can_download(app);
     let mut answer = None;
+    // A program cannot put the keyboard on Download and leave it there for a person's next key.
+    if !app.catalogs.by_hand() {
+        ctx.memory_mut(|m| m.focused().into_iter().for_each(|id| m.surrender_focus(id)));
+    }
     crate::modal::instant(ctx, egui::Id::unique("cc_catalogs_question")).show(ctx, |ui| {
         ui.set_width(WIDTH.min(ctx.content_rect().width() - 48.0));
         match q.replacing.as_ref().and_then(|left| left.first()).and_then(|i| q.rows.get(*i)) {

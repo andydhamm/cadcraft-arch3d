@@ -1675,7 +1675,7 @@ plan names, or nothing of it is used; it may hold only models, pictures and lice
 you have a catalog of the same name from another address, you are asked before it is replaced. The download says `CADCraft` to
 the server and nothing about you or the plan. No proxy server is used.
 
-**Architecture > Library > Catalogs of This Drawing** shows the list, also to download what you declined, and to add, change or
+**Architecture > Library > Catalogs of This Drawing > Catalog List** shows the list, also to download what you declined, and to add, change or
 remove an entry. Usually the list looks after itself: a catalog you installed with its address is listed when you use the first
 thing of it and goes with the last. A plan carries the models and pictures it uses, so it opens whole even without the catalog.
 Tick **Leave its models and pictures out of the saved file** to make the file much smaller; then whoever opens it needs the

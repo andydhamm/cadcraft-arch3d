@@ -1964,6 +1964,7 @@ menu	View	视图
 	Edit Roof Plane	编辑屋顶面
 # Catalogs of a drawing
 	Catalogs of This Drawing	此图形的目录
+	Catalog List	目录列表
 	Edit Catalog Entry	编辑目录条目
 	Delete Catalog Entry	删除目录条目
 	{name} uses things you do not have yet	{name} 使用了您尚未拥有的物品

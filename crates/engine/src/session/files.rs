@@ -40,6 +40,9 @@ impl Session {
         // Another program may have changed an outline without its room label.
         let labels = cmd::blocks::roomtag::refresh_opened(&mut self.docs[i].doc).opening_notes();
         labels.into_iter().for_each(|n| self.echo(n));
+        if let Some(note) = crate::library::packs::missing_note(&self.docs[i].doc.arch, &self.library) {
+            self.echo(note);
+        }
         i
     }
 

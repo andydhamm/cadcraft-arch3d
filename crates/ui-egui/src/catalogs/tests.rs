@@ -147,6 +147,8 @@ impl Window {
         for _ in 0..1000 {
             self.h.run_steps(1);
             if !self.h.state().catalogs.busy() {
+                // What is said of it takes a frame to measure and one to show.
+                self.h.run_steps(3);
                 return;
             }
             std::thread::sleep(Duration::from_millis(5));
@@ -313,6 +315,7 @@ fn another_catalog_of_the_name_goes_only_after_a_question_of_its_own() {
     w.click("Replace");
     w.settle();
     let library = &w.h.state().session.library;
+    assert_eq!(w.asked(), [ADDRESS], "{:?}", w.h.state().catalogs.outcome);
     assert!(library.item("g:stool").is_none() && library.item("g:bench").is_some());
 }
 
@@ -323,6 +326,7 @@ fn a_wish_not_to_be_asked_holds_for_that_plan_and_is_kept() {
     w.open(plan(vec![listed("garden-set", &zip)]));
     w.click("Do not ask again for this plan");
     w.click("Not Now");
+    assert_eq!(w.h.state().catalogs.quiet.len(), 1);
     let kept = w.h.state().profile_json();
     let mut next = Window::new("quiet-next", Some(zip.clone()));
     next.h.state_mut().load_profile(&kept);
@@ -345,6 +349,7 @@ fn a_cancel_ends_a_download_and_keeps_nothing() {
     let mut w = Window::new("cancels", None);
     w.open(plan(vec![listed("garden-set", &zip)]));
     w.download();
+    w.h.run_steps(2);
     assert!(w.sees("Downloading garden-set"));
     assert!(!w.h.state().shows_modal(), "the plan can be worked on meanwhile");
     w.click("Cancel");

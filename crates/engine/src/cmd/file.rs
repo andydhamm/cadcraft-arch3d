@@ -720,9 +720,6 @@ fn add_read(
     for note in notes {
         s.echo(note);
     }
-    if let Some(note) = s.docs.get(i).and_then(|st| crate::library::packs::missing_note(&st.doc.arch, &s.library)) {
-        s.echo(note);
-    }
     i
 }
 
