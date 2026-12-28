@@ -1702,11 +1702,9 @@ stays as listed, or as the installed catalog says. `library.pack.delete {"name"}
 
 **No command downloads**, whatever a plan, a script or an agent asks for. Outside the window a person allows it with a flag:
 
-```text
-cadcraft-cli packs plan.dxf                       what the plan needs, as JSON; contacts nobody
-cadcraft-cli packs plan.dxf --download            download and install what is missing
-cadcraft-cli run plan.dxf --download-packs ...    the same before the steps of a run
-```
+- `cadcraft-cli packs plan.dxf` prints what the plan needs, as JSON, and contacts nobody.
+- `cadcraft-cli packs plan.dxf --download` downloads and installs what is missing.
+- `cadcraft-cli run plan.dxf --download-packs ...` does the same before the steps of a run.
 
 The agent server (`cadcraft-cli mcp`) has no such flag. It says what is missing (`missingCatalogs` in the reply of `open`) and
 how a person gets it. The browser version cannot install catalogs and says so.
