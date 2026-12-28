@@ -116,7 +116,8 @@ fn a_template_of_a_sheet_has_the_layers_the_sheet_shows() {
     let mut s = session();
     run(&mut s, "layout.set", json!({ "name": "Layout1" }));
     run(&mut s, "layer.current", json!({ "name": "MINE" }));
-    let line = s.execute("line", &json!({ "points": [[1, 1], [2, 2]] })).unwrap()["handle"].clone();
+    run(&mut s, "line", json!({ "points": [[1, 1], [2, 2]] }));
+    let line = s.doc().unwrap().layout("Layout1").unwrap().entities.iter().find(|e| e.common.layer == "MINE").unwrap().handle.hex();
     run(&mut s, "properties.set", json!({ "handles": [line], "layer": "A-ROOF" }));
     let file = std::env::temp_dir().join(format!("cadcraft-sheet-layers-{}.dwt", std::process::id()));
     run(&mut s, "layout.saveas", json!({ "path": file, "name": "Layout1" }));
