@@ -1,0 +1,33 @@
+{
+  "title": "The catalogs a plan needs",
+  "summary": "Look at a plan whose furniture comes from a catalog you do not have, see what the program asks before it downloads one, and choose whether your own saved file carries its models.",
+  "reference": "Chief Architect X18 Reference Manual: The Library, installing library catalogs (CHIEF-REFERENCE.md section 6.1)",
+  "start": "A square house with one room. Two benches in it come from a catalog named garden-set, which is not installed, so each is a plain box of the right size.",
+  "measurement": "metric",
+  "steps": [
+    {"run": "home.new", "setup": true},
+    {"key": "Escape", "setup": true},
+    {"key": "Escape", "setup": true},
+    {"run": "wall", "params": {"points": [[8,5],[16,5],[16,13],[8,13]], "closed": true, "thickness": 0.2, "exterior": true}, "setup": true},
+    {"run": "roomdetect", "params": {}, "setup": true},
+    {"run": "library.pack", "params": {"name": "garden-set", "version": "1.2.0", "address": "https://packs.example.com/garden-set-1.2.0.zip", "bytes": 48211034, "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "license": "CC0-1.0, CC-BY-4.0", "items": {"gs:bench": {"kind": "symbol", "name": "Bench", "category": "Furniture", "symbolType": "chair", "placement": "floor", "size": [1.8, 0.7, 0.9]}}}, "setup": true},
+    {"run": "library.place", "params": {"item": "gs:bench", "at": [10.5, 8]}, "setup": true},
+    {"run": "library.place", "params": {"item": "gs:bench", "at": [13.5, 10], "rotation": 90}, "setup": true},
+    {"key": "Escape", "setup": true},
+    {"label": "Floor overview", "in": "3D View", "say": "Click **Floor overview** to look down into the room."},
+    {"see": "f0"},
+    {"shot": "stand-ins", "caption": "Two benches of a catalog that is not installed: boxes of the right size, in the right place."},
+    {"label": "Architecture", "in": "menu", "say": "Open the **Architecture** menu."},
+    {"label": "Library", "in": "Drawing", "say": "Point to **Library**."},
+    {"label": "Catalogs of This Drawing", "say": "Click **Catalogs of This Drawing**."},
+    {"shot": "catalog-list", "caption": "The list: the catalog, whether you have it, how many things need it, and where it comes from."},
+    {"label": "Download...", "say": "Click **Download...** to see what the program asks. A plan you open asks the same by itself."},
+    {"shot": "catalog-question", "caption": "The question names the host, the size and the licenses. Nobody is contacted before you press Download."},
+    {"label": "Not Now", "say": "Read it, then click **Not Now**. The plan stays usable with its boxes, and you can come back to this list at any time."},
+    {"label": "Leave its models and pictures out of the saved file", "say": "In the list, tick **Leave its models and pictures out of the saved file**. The file gets smaller, and whoever opens it is asked for the catalog."},
+    {"run": "library.packs", "params": {}},
+    {"expect": {"at": "/reply/packs/0/pack/leaveOut", "equals": true}},
+    {"expect": {"at": "/reply/packs/0/used", "equals": 2}},
+    {"shot": "left-out", "caption": "The saved file will name the catalog and leave its models out."}
+  ]
+}

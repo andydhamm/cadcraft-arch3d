@@ -274,6 +274,7 @@ fn services() -> Services {
         open_folder: Some(Box::new(|dir: &str| open_folder(dir).map_err(Into::into))),
         // Set in `main` once the Nightly session record exists.
         at_exit: None,
+        packs: Some(std::sync::Arc::new(cadcraft_packs::HttpsTransport::new())),
     }
 }
 

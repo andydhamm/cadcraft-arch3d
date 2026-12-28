@@ -1,0 +1,164 @@
+//! `packs`: the catalogs a drawing or a script needs, and their download when the person who runs this says so with
+//! `--download`. `run --download-packs` does the same for its drawings and steps.
+//!
+//! Nothing else in this program downloads: not a drawing, not a command, not the agent server.
+
+use std::sync::Arc;
+
+use cadcraft_engine::Session;
+use cadcraft_engine::doc::arch::PlanPack;
+use cadcraft_engine::library::packs::{PackStatus, fill_stand_ins, missing_in_script, missing_note, pack_status};
+use cadcraft_packs::{HttpsTransport, Progress, Shelf, Transport, fetch, replaces};
+use serde_json::{Value, json};
+
+use super::args::PacksArgs;
+use super::error::{CliError, Result};
+use super::open;
+use super::output::Streams;
+
+/// How a missing catalog is got from here.
+const HOW: &str = "to download them, run `cadcraft-cli packs FILE --download`, or `cadcraft-cli run --download-packs`";
+
+pub(crate) fn packs(a: &PacksArgs, io: &mut Streams) -> Result {
+    packs_with(a, io, &|| Arc::new(HttpsTransport::new()))
+}
+
+/// [`packs`] with what asks the servers.
+fn packs_with(a: &PacksArgs, io: &mut Streams, transport: &dyn Fn() -> Arc<dyn Transport>) -> Result {
+    let mut s = Session::empty();
+    let script = a.file.extension().is_some_and(|e| e.eq_ignore_ascii_case("scr"));
+    let missing = if script {
+        s.new_drawing(true);
+        s.library.sync_io();
+        let text = std::fs::read_to_string(&a.file)?;
+        missing_in_script(&text, &s.library)
+    } else {
+        open(&mut s, &a.file)?;
+        missing_of(&s)
+    };
+    if a.download {
+        download(&mut s, missing, &a.replace, transport, io)?;
+    }
+    if script {
+        // The list of a script is in its lines; what is left of it is what matters.
+        let text = std::fs::read_to_string(&a.file)?;
+        let left: Vec<Value> = missing_in_script(&text, &s.library).iter().map(|p| json!({ "pack": p.pack, "state": p.state.name() })).collect();
+        io.json(&json!({ "missing": left }), a.compact);
+    } else {
+        let v = s.execute("library.packs", &json!({}))?;
+        io.json(&v, a.compact);
+        say_missing(&s, io);
+    }
+    Ok(())
+}
+
+/// The catalogs the open drawings need and that are not installed, each once.
+fn missing_of(s: &Session) -> Vec<PackStatus> {
+    let mut out: Vec<PackStatus> = Vec::new();
+    for p in s.docs.iter().flat_map(|st| pack_status(&st.doc.arch, &s.library)).filter(PackStatus::is_missing) {
+        if !out.iter().any(|o| o.pack.name == p.pack.name) {
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// Say on standard error which catalogs the open drawings lack.
+pub(crate) fn say_missing(s: &Session, io: &mut Streams) {
+    for note in s.docs.iter().filter_map(|st| missing_note(&st.doc.arch, &s.library)) {
+        io.errln(format_args!("note: {note}. {HOW}"));
+    }
+}
+
+/// `run --download-packs`: the catalogs of the open drawings, and those the steps list with `library.pack`.
+pub(crate) fn download_for_run(s: &mut Session, mut scripts: Vec<String>, entries: &[Value], io: &mut Streams) -> Result {
+    s.library.sync_io();
+    let mut missing = missing_of(s);
+    scripts.push(entries.iter().map(|p| format!("library.pack {p}\n")).collect());
+    for text in &scripts {
+        for p in missing_in_script(text, &s.library) {
+            if !missing.iter().any(|m| m.pack.name == p.pack.name) {
+                missing.push(p);
+            }
+        }
+    }
+    download(s, missing, &[], &|| Arc::new(HttpsTransport::new()), io)
+}
+
+/// Fetch `missing`, one after the other; the first that fails ends it. `replace` names the catalogs that may take the
+/// place of one from another address.
+fn download(s: &mut Session, missing: Vec<PackStatus>, replace: &[String], transport: &dyn Fn() -> Arc<dyn Transport>, io: &mut Streams) -> Result {
+    if missing.is_empty() {
+        io.errln(format_args!("every catalog the drawing needs is installed"));
+        return Ok(());
+    }
+    let transport = transport();
+    for PackStatus { pack, .. } in &missing {
+        fetch_one(s, pack, replace.contains(&pack.name), &transport, io)?;
+    }
+    fill_stand_ins(s);
+    Ok(())
+}
+
+fn fetch_one(s: &mut Session, pack: &PlanPack, replace: bool, transport: &Arc<dyn Transport>, io: &mut Streams) -> Result {
+    let failed = |why: String| CliError::Packs { name: pack.name.clone(), why };
+    let address = pack.check().map_err(failed)?;
+    if replaces(&s.library, pack).is_some() && !replace {
+        return Err(failed(format!("a catalog of this name from another address is installed; --replace {} replaces it", pack.name)));
+    }
+    let license = if pack.license.is_empty() { "license not stated" } else { &pack.license };
+    io.errln(format_args!("downloading {} {} ({} bytes, {license}) from {}", pack.name, pack.version, pack.bytes, address.host()));
+    let shelf = Shelf::of(&s.library, &pack.name).map_err(|e| failed(e.to_string()))?;
+    let done = fetch(transport, &shelf, pack, replace, &Progress::default()).map_err(|e| failed(e.to_string()))?;
+    s.library.reload();
+    io.errln(format_args!("installed {}: {} items, {} left out", pack.name, done.items, done.skipped.len()));
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cadcraft_engine::doc::arch::PackAddress;
+    use cadcraft_packs::Answer;
+    use clap::Parser;
+
+    struct Nobody;
+
+    impl Transport for Nobody {
+        fn get(&self, address: &PackAddress) -> std::result::Result<Answer, String> {
+            Err(format!("asked for {}", address.as_str()))
+        }
+    }
+
+    fn run(args: &[&str]) -> (Result, String, String) {
+        crate::install_io();
+        let cli = crate::args::Cli::parse_from(std::iter::once("cadcraft-cli").chain(args.iter().copied()));
+        let crate::args::Command::Packs(a) = &cli.command else { panic!("not packs") };
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let r = {
+            let mut io = Streams::new(&mut out, &mut err);
+            let r = packs_with(a, &mut io, &|| Arc::new(Nobody));
+            io.finish();
+            r
+        };
+        (r, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())
+    }
+
+    /// Without the flag nobody is asked and the reply says what is missing; with it the address in the file is.
+    #[test]
+    fn only_the_flag_downloads() {
+        let dir = std::env::temp_dir().join(format!("cadcraft-cli-packs-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.scr");
+        let line = json!({"name": "garden-set-nowhere", "address": "https://packs.example.com/a.zip", "bytes": 9, "sha256": "ab".repeat(32)});
+        std::fs::write(&file, format!("library.pack {line}\n")).unwrap();
+        let path = file.to_str().unwrap();
+        let (r, out, _) = run(&["packs", path]);
+        assert!(r.is_ok() && out.contains("garden-set-nowhere") && out.contains("missing"), "{out}");
+        let (r, _, err) = run(&["packs", path, "--download"]);
+        let e = r.unwrap_err().to_string();
+        assert!(e.contains("asked for https://packs.example.com/a.zip") || e.contains("no library folder"), "{e}");
+        assert!(err.contains("packs.example.com"), "the host is said first: {err}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

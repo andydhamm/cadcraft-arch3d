@@ -192,6 +192,16 @@ impl Drop for UserLibrary {
     }
 }
 
+/// The window can ask for catalogs here as in the program, but nobody answers: a script never says yes, and no test
+/// asks a real host.
+struct NoServer;
+
+impl cadcraft_packs::Transport for NoServer {
+    fn get(&self, address: &cadcraft_engine::doc::arch::PackAddress) -> Result<cadcraft_packs::Answer, String> {
+        Err(format!("a test asked for {}", address.as_str()))
+    }
+}
+
 /// Installs the library file readers once (the first installer wins, as in the app), and gives
 /// `session` the user folder `dir` names (none keeps the environment's).
 fn prepare_library(session: &mut Session, dir: Option<&std::path::Path>) {
@@ -212,7 +222,7 @@ pub fn build_in(
 ) -> App {
     let mut session = if launch == Launch::Drawing { Session::new() } else { Session::empty() };
     prepare_library(&mut session, user_dir);
-    let mut app = CadApp::new(session, Services::default());
+    let mut app = CadApp::new(session, Services { packs: Some(std::sync::Arc::new(NoServer)), ..Services::default() });
     // The setting File > New reads for metric or feet and inches.
     app.session.settings.measureinit = metric;
     match ui {

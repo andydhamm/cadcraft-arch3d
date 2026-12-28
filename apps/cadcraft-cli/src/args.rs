@@ -86,6 +86,27 @@ pub(crate) enum Command {
     Sample(SampleArgs),
     Roundtrip(RoundtripArgs),
     Render(RenderArgs),
+    Packs(PacksArgs),
+}
+
+/// The catalogs a drawing (or a .scr script) takes furniture, materials and skies from
+///
+/// Prints them as JSON: name, address, size, license and whether each is installed. Nothing is contacted without
+/// --download. With it, those that are missing are downloaded from the addresses in the file, checked against its sizes
+/// and checksums, and installed in your library.
+#[derive(Args)]
+pub(crate) struct PacksArgs {
+    #[arg(value_name = "FILE", help = read_help())]
+    pub(crate) file: PathBuf,
+    /// Download and install the missing ones. The addresses are the file's: look at them first
+    #[arg(long)]
+    pub(crate) download: bool,
+    /// Replace the installed catalog NAME although it came from another address; repeatable
+    #[arg(long, value_name = "NAME", requires = "download", action = ArgAction::Append)]
+    pub(crate) replace: Vec<String>,
+    /// One line of JSON instead of pretty-printed
+    #[arg(long)]
+    pub(crate) compact: bool,
 }
 
 /// Render a drawing's architectural 3D scene to a PNG
@@ -446,6 +467,10 @@ pub(crate) struct RunArgs {
     /// Allow an output that is an input file, replacing the original
     #[arg(long)]
     pub(crate) in_place: bool,
+    /// Download and install the catalogs that the drawings and the steps list (library.pack) and that are missing,
+    /// before the first step. Look at their addresses first: `cadcraft-cli packs FILE`
+    #[arg(long)]
+    pub(crate) download_packs: bool,
     #[command(flatten)]
     pub(crate) settings: Box<Settings>,
     /// The drawings, in command-line order, set by [`parse`].

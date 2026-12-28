@@ -1638,8 +1638,8 @@ cargo run -q -p cadcraft-cli -- run --metric \
 
 A catalog is a package of items. The packages come from release assets of the fork, built by the pipeline in
 `tools/library/README.md` (fetch, convert, curate, textures, package). `library.install {"path": dir}` adds an unpacked
-package as a read-only catalog and replies with its items, licences and version; install again to update. Installing
-needs a download, so this block is text:
+package as a read-only catalog and replies with its items, licences and version; install again to update. It needs an
+unpacked package, so this block is text:
 
 ```text
 library.install {"path": "/path/to/unpacked-package"}
@@ -1655,6 +1655,65 @@ is read like this:
 ```text
 library.local {"path": "/path/to/simhome-glb", "license": "research only", "noRedistribution": true, "dedupe": true}
 ```
+
+### The catalogs a plan needs
+
+A plan keeps a list of the catalogs its furniture, materials and skies come from: name, version, address, size, checksum
+and licences. Open a plan whose catalogs you do not have, and it opens at once, with plain boxes and colours of the right
+size in place of what is missing, and a question:
+
+- It names each catalog, the host it comes from, its full address, its size and licences, and how many things in the plan
+  need it. Tick the ones you want.
+- **Download** fetches them beside your work, with progress and Cancel. The real things then take the place of the boxes in
+  the open plan; you need not open it again.
+- **Not Now** leaves the plan as it is. **Do not ask again for this plan** holds for this plan on this computer until it
+  lists other catalogs.
+
+Nobody is contacted before you press Download. A plan can come from a stranger, so its addresses are taken with care: only
+`https` addresses of public hosts are asked, also after a redirect; the file must have the size and the SHA-256 checksum the
+plan names, or nothing of it is used; it may hold only models, pictures and licence texts; and nothing in it is ever run. If
+you have a catalog of the same name from another address, you are asked before it is replaced. The download says `CADCraft` to
+the server and nothing about you or the plan. No proxy server is used.
+
+**Architecture > Library > Catalogs of This Drawing** shows the list, also to download what you declined, and to add, change or
+remove an entry. Usually the list looks after itself: a catalog you installed with its address is listed when you use the first
+thing of it and goes with the last. A plan carries the models and pictures it uses, so it opens whole even without the catalog.
+Tick **Leave its models and pictures out of the saved file** to make the file much smaller; then whoever opens it needs the
+catalog to see more than boxes.
+
+Things from a folder of yours (`library.local`) and from catalogs without an address are carried by the plan too, but never
+listed: nobody else can download them. The command line says so when you use the first one, and the list counts them.
+
+The same as commands:
+
+```sh
+export CADCRAFT_LIBRARY_USER_DIR="$(mktemp -d)"
+cargo run -q -p cadcraft-cli -- run --metric \
+  --cmd 'library.pack {"name": "garden-set", "version": "1.2.0", "address": "https://packs.example.com/garden-set-1.2.0.zip", "bytes": 48211034, "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", "license": "CC0-1.0", "items": {"gs:bench": {"kind": "symbol", "name": "Bench", "category": "Furniture", "size": [1.6, 0.6, 0.85]}}}' \
+  --cmd 'library.place {"item": "gs:bench", "at": [2, 2]}' \
+  --cmd 'library.packs {}'
+```
+
+`library.packs {}` lists the catalogs with their state (`installed`, `missing`, or `other` for another catalog of the name),
+`used` and `standIns`; its `pack` objects are what `library.pack` takes, so a script can begin with them. `library.pack {"name",
+"address"?, "bytes"?, "sha256"?, "version"?, "license"?, "leaveOut"?, "items"?}` adds or changes an entry; what you leave out
+stays as listed, or as the installed catalog says. `library.pack.delete {"name"}` removes one. A script you run in the window
+(SCRIPT) that lists missing catalogs waits for your answer first.
+
+**No command downloads**, whatever a plan, a script or an agent asks for. Outside the window a person allows it with a flag:
+
+```text
+cadcraft-cli packs plan.dxf                       what the plan needs, as JSON; contacts nobody
+cadcraft-cli packs plan.dxf --download            download and install what is missing
+cadcraft-cli run plan.dxf --download-packs ...    the same before the steps of a run
+```
+
+The agent server (`cadcraft-cli mcp`) has no such flag. It says what is missing (`missingCatalogs` in the reply of `open`) and
+how a person gets it. The browser version cannot install catalogs and says so.
+
+To publish a catalog of your own: make the package (`tools/library/package.py`), put the zip at an `https` address, print its
+entry with `package.py --entry PACKAGE.zip --address URL --release 1.0.0`, and install the unpacked folder with those fields:
+`library.install {"path", "address", "bytes", "sha256", "version", "license"}`. Every plan you then draw with it lists it.
 
 ## How a guide section is written
 
