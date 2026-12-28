@@ -371,6 +371,12 @@ impl Background {
 /// handle array. Only placeholders written directly in the template are replaced; parameter
 /// values from --param / --params-file stay literal and are forwarded unchanged even if their
 /// text is "{last}" or "{ref:name}".
+///
+/// With the Block Editor open, --save and --export use the host drawing for DXF, DWG and DWT
+/// and the edited block for images. Use BSAVE to include block changes in the drawing: a drawing
+/// file written with changes not saved by BSAVE leaves them out and says so on stderr.
+/// Finish an in-place reference edit with REFCLOSE before writing a drawing file.
+///
 /// An image --export (png 2400x1600, svg, pdf) shows model space:
 /// the current view if the steps changed it (zoom, pan, view.set…), otherwise the drawing
 /// extents, unless --window or --view says otherwise.
@@ -384,7 +390,8 @@ impl Background {
   It works in any parameter, at any depth (e.g. "handles":["{last}"]); every other string is
   passed unchanged. With no earlier returned handle the run fails and says so.
   Commands that only report on objects (audit, compare, constraints.dof, constraints.inspect,
-  loops, massprop, properties, shapes) leave "{last}" as it was.
+  drawing.inspect, loops, massprop, properties, shapes, and xclip when it queries) leave "{last}"
+  as it was.
 
 --commands templates:
   --params-file F.json is a JSON object of parameters; --param K=V parses K's value as JSON when
@@ -1357,6 +1364,36 @@ mod tests {
         assert_eq!(mode(&["--final", "--spp", "4"]), Some(Some(FinalMode::default())));
         let Ok(Cli { command: Command::Render(r), .. }) = parse_args(&["render", "--final", "a.dxf", "b.png"]) else { panic!("bare final first") };
         assert_eq!((r.final_render, r.file, r.output), (Some(FinalMode::default()), "a.dxf".into(), "b.png".into()));
+    }
+
+    #[test]
+    fn background_option_applies_to_svg_output_only() {
+        let svg_bg = |sub: &str, extra: &[&str]| -> Result<Option<Background>, clap::Error> {
+            let args: Vec<&str> = match sub {
+                "convert" => ["convert", "a.dxf", "b.svg"].into_iter().chain(extra.iter().copied()).collect(),
+                _ => ["run", "--sample"].into_iter().chain(extra.iter().copied()).collect(),
+            };
+            match parse_args(&args)?.command {
+                Command::Convert(c) => Ok(c.background),
+                Command::Run(r) => Ok(r.background),
+                _ => panic!("unexpected subcommand"),
+            }
+        };
+        assert_eq!(svg_bg("convert", &[]).unwrap(), None);
+        assert_eq!(svg_bg("convert", &["--background", "transparent"]).unwrap(), Some(Background::Transparent));
+        assert_eq!(svg_bg("convert", &["--background", "WHITE"]).unwrap(), Some(Background::White));
+        assert_eq!(svg_bg("run", &["--export", "x.svg", "--background", "transparent"]).unwrap(), Some(Background::Transparent));
+        assert_eq!(svg_bg("run", &["--save", "x.svg", "--background", "transparent"]).unwrap(), Some(Background::Transparent));
+
+        let kind = |sub: &str, extra: &[&str]| svg_bg(sub, extra).map(|_| ()).unwrap_err().kind();
+        assert_eq!(kind("convert", &["--background", "none"]), ErrorKind::InvalidValue);
+        let e = parse_args(&["convert", "a.dxf", "b.png", "--background", "transparent"]).map(|_| ()).unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::ArgumentConflict, "SVG only");
+        assert!(e.to_string().contains("SVG output") && e.to_string().contains("b.png"), "{e}");
+        assert_eq!(kind("run", &["--background", "transparent"]), ErrorKind::ArgumentConflict, "needs an output");
+        assert_eq!(kind("run", &["--export", "x.png", "--background", "transparent"]), ErrorKind::ArgumentConflict);
+        // A non-SVG output beside an SVG one is allowed: the option applies to the SVG file.
+        assert_eq!(svg_bg("run", &["--save", "x.dxf", "--export", "x.svg", "--background", "transparent"]).unwrap(), Some(Background::Transparent));
     }
 
     #[test]

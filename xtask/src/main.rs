@@ -6,6 +6,7 @@
 mod assets;
 mod ico;
 mod layers;
+mod licences;
 mod literals;
 mod parity;
 mod stats;
@@ -23,6 +24,8 @@ commands:
   layers          enforce the crate dependency layering (plan/architecture.md §3)
   literals        fail when a shared arch/3D struct is built with an exhaustive struct literal outside its declaring file
   clippy          the clippy errors of the whole workspace, its warnings left out (ci checks those too)
+  licences        every dependency's licence expression has an option whose every licence is on
+                  deny.toml's allowlist; prints the licence elected from each `OR`
   wasm            cargo check --target wasm32-unknown-unknown for the wasm-safe crates
   test            cargo nextest run (cargo test without nextest) plus the doctests
   i18n            print the strings each interface language shows in English (never fails)
@@ -47,6 +50,7 @@ fn main() -> ExitCode {
         Some("layers") => cmd_layers(),
         Some("literals") => literals::run(&root()),
         Some("clippy") => cmd_clippy(),
+        Some("licences") => licences::run(&root()),
         Some("wasm") => cmd_wasm(),
         Some("test") => cmd_test(),
         Some("i18n") => cmd_i18n(),
@@ -131,8 +135,8 @@ fn cmd_layers() -> Result<(), String> {
     }
 }
 
-/// Workspace packages that must build for wasm32: all L0–L5 crates plus
-/// the egui shell.
+/// Workspace packages that must build for wasm32: the L0–L4 and standalone
+/// crates, the egui shell and the web app.
 fn wasm_set() -> Result<Vec<String>, String> {
     let crates = layers::from_metadata(&metadata()?)?;
     Ok(crates
@@ -140,7 +144,7 @@ fn wasm_set() -> Result<Vec<String>, String> {
         .filter(|c| match layers::classify(&c.name) {
             Some(layers::Class::Layer(l)) => l <= 4 || layers::short_name(&c.name) == "ui-egui",
             Some(layers::Class::Standalone) => true,
-            _ => false,
+            _ => c.name == "cadcraft-web",
         })
         .map(|c| c.name)
         .collect())

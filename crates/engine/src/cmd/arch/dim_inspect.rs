@@ -36,6 +36,8 @@ fn snap_feature_name(snap: &AssocSnap) -> &'static str {
         AssocSnap::OnCircle { .. } => "onCircle",
         AssocSnap::Intersection { .. } => "intersection",
         AssocSnap::Vertex { .. } => "vertex",
+        AssocSnap::SegmentCenter { .. } => "segmentCenter",
+        AssocSnap::OnSegment { .. } => "onSegment",
         AssocSnap::Arch { feature, .. } => feature.key(),
     }
 }

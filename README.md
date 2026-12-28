@@ -121,19 +121,19 @@ your option. Third-party assets and their licences are listed in [ATTRIBUTION.md
 
 <!-- arch3d: everything below this line is CADCraft's own README from storytold/cadcraft, refreshed by the swarm on every upstream sync. Edit arch3d's section above it. -->
 
-*CADCraft's README from [storytold/cadcraft](https://github.com/storytold/cadcraft/tree/2b13504851a311fe406011ecbdb5bd560057b9d8) at `2b1350485`.*
+*CADCraft's README from [storytold/cadcraft](https://github.com/storytold/cadcraft/tree/6273e07e72106e6b6829a2541854b123d375b039) at `6273e07e7`.*
 
 <p align="center">
   <a href="https://getartcraft.com/">
     <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/storytold/cadcraft/2b13504851a311fe406011ecbdb5bd560057b9d8/docs/brand/artcraft-logo-white.svg">
-      <img alt="ArtCraft" src="https://raw.githubusercontent.com/storytold/cadcraft/2b13504851a311fe406011ecbdb5bd560057b9d8/docs/brand/artcraft-logo.svg" width="200">
+      <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/storytold/cadcraft/6273e07e72106e6b6829a2541854b123d375b039/docs/brand/artcraft-logo-white.svg">
+      <img alt="ArtCraft" src="https://raw.githubusercontent.com/storytold/cadcraft/6273e07e72106e6b6829a2541854b123d375b039/docs/brand/artcraft-logo.svg" width="200">
     </picture>
   </a>
 </p>
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/storytold/cadcraft/2b13504851a311fe406011ecbdb5bd560057b9d8/assets/app-icon/hicolor/256x256/apps/ai.storyteller.cadcraft.png" width="128" height="128" alt="CADCraft icon: a drafting set square and compass arc on a blue grid tile">
+  <img src="https://raw.githubusercontent.com/storytold/cadcraft/6273e07e72106e6b6829a2541854b123d375b039/assets/app-icon/hicolor/256x256/apps/ai.storyteller.cadcraft.png" width="128" height="128" alt="CADCraft icon: a drafting set square and compass arc on a blue grid tile">
 </p>
 
 <h1 align="center">CADCraft</h1>
@@ -173,8 +173,8 @@ your option. Third-party assets and their licences are listed in [ATTRIBUTION.md
 <br>
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/storytold/cadcraft/2b13504851a311fe406011ecbdb5bd560057b9d8/docs/images/ui-apartment.png" alt="CADCraft with an apartment floor plan open: hatched grey walls, blue windows, green door swings, furniture outlines, yellow room names with areas, a yellow room schedule table, a multileader note and cyan dimensions with architectural ticks; Tool Sets on the left, Layers and Properties on the right, the command line at the bottom" width="100%">
-  <br><sub><b>Apartment plan</b> (<a href="https://github.com/storytold/cadcraft/blob/2b13504851a311fe406011ecbdb5bd560057b9d8/examples/apartment.dxf">examples/apartment.dxf</a>): walls with pick-point hatching, TrueType MTEXT room labels, a TABLE, a multileader and architectural dimensions — built entirely from CADCraft commands.</sub>
+  <img src="https://raw.githubusercontent.com/storytold/cadcraft/6273e07e72106e6b6829a2541854b123d375b039/docs/images/ui-apartment.png" alt="CADCraft with an apartment floor plan open: hatched grey walls, blue windows, green door swings, furniture outlines, yellow room names with areas, a yellow room schedule table, a multileader note and cyan dimensions with architectural ticks; Tool Sets on the left, Layers and Properties on the right, the command line at the bottom" width="100%">
+  <br><sub><b>Apartment plan</b> (<a href="https://github.com/storytold/cadcraft/blob/6273e07e72106e6b6829a2541854b123d375b039/examples/apartment.dxf">examples/apartment.dxf</a>): walls with pick-point hatching, TrueType MTEXT room labels, a TABLE, a multileader and architectural dimensions — built entirely from CADCraft commands.</sub>
 </p>
 
 > [!NOTE]
@@ -199,8 +199,8 @@ your option. Third-party assets and their licences are listed in [ATTRIBUTION.md
 
 <table>
   <tr>
-    <td width="50%"><img src="https://raw.githubusercontent.com/storytold/cadcraft/2b13504851a311fe406011ecbdb5bd560057b9d8/docs/images/ui-layout.png" alt="A paper-space layout in CADCraft: a white sheet with a dashed printable area and a viewport showing the apartment plan at scale, the status bar showing the A1 Plan layout tab and a PAPER toggle"></td>
-    <td width="50%"><img src="https://raw.githubusercontent.com/storytold/cadcraft/2b13504851a311fe406011ecbdb5bd560057b9d8/docs/images/ui-bracket.png" alt="CADCraft with a mounting bracket part drawing: front view with bolt holes, centre lines and dimensions, a hatched section view, notes and a title block"></td>
+    <td width="50%"><img src="https://raw.githubusercontent.com/storytold/cadcraft/6273e07e72106e6b6829a2541854b123d375b039/docs/images/ui-layout.png" alt="A paper-space layout in CADCraft: a white sheet with a dashed printable area and a viewport showing the apartment plan at scale, the status bar showing the A1 Plan layout tab and a PAPER toggle"></td>
+    <td width="50%"><img src="https://raw.githubusercontent.com/storytold/cadcraft/6273e07e72106e6b6829a2541854b123d375b039/docs/images/ui-bracket.png" alt="CADCraft with a mounting bracket part drawing: front view with bolt holes, centre lines and dimensions, a hatched section view, notes and a title block"></td>
   </tr>
   <tr>
     <td><sub><b>Layouts</b>: paper space with viewports, page setups and PLOT to PDF. Double-click a viewport to work in model space through it.</sub></td>
@@ -214,7 +214,7 @@ your option. Third-party assets and their licences are listed in [ATTRIBUTION.md
   line, prompts with clickable `[Keywords]`, AutoComplete, object snaps, polar tracking, ortho,
   direct distance entry, window and crossing selection, grips, and right-click-to-repeat behave
   the way decades of drafting habit expect.
-- **Open files.** DXF is read natively (R12 through 2018, with binary support from R13) and
+- **Open files.** DXF is read natively (R12 through 2018, ASCII and binary) and
   written as 2000 through 2018 (ASCII and binary). DWG files (R13 through 2018; R13 and R14
   untested, 2018 tested only on synthetic files) open through the open-source acadrust library
   and save as 2000 through 2018. New drawings default to
@@ -232,7 +232,7 @@ your option. Third-party assets and their licences are listed in [ATTRIBUTION.md
 
 ## What works today
 
-CADCraft is in early, fast development. Honest status (see [ROADMAP.md](https://github.com/storytold/cadcraft/blob/2b13504851a311fe406011ecbdb5bd560057b9d8/ROADMAP.md) for parity
+CADCraft is in early, fast development. Honest status (see [ROADMAP.md](https://github.com/storytold/cadcraft/blob/6273e07e72106e6b6829a2541854b123d375b039/ROADMAP.md) for parity
 numbers):
 
 | Area | Status |
@@ -245,11 +245,11 @@ numbers):
 | Layers & properties | Layers palette and Layer Properties Manager (on/off, freeze, lock, plot, colour, linetype), layer tools (isolate, freeze, off, lock, match, previous), Properties palette with per-object editing, linetypes, lineweights, colour index and true colour |
 | Annotation | All DIM* commands with full DIMSTYLE variables, overrides and every arrowhead, associative dimensions that follow geometry, MLEADER, TABLE, TrueType fonts (`.ttf`, `.otf`, `.ttc` collections), MTEXT formatting codes (fonts, heights, colours, stacked fractions), our own single-stroke drafting font |
 | Hatch & blocks | Pick-point hatch boundaries with islands, pattern, solid and gradient fills from our own pattern library, BLOCK/INSERT, attributes and nested blocks |
-| Files | DXF read (R12–2018, binary from R13) and write (2000–2018, ASCII and binary), including dimension styles, associativity, tables and constraints; DWG read (via the acadrust library; R13 and R14 untested, 2018 tested only on synthetic files) and write (2000–2018). New drawings save as 2018 (AC1032); opened drawings keep their supported version, except DWG defaults to at least 2004. In the app's Save dialog, File ▸ Default Save Format (also Options ▸ Open and Save, `saveVersion`, default 2018) sets the version Save As and Export write, for opened drawings too; Save (QSAVE) of an opened file keeps its own version, subject to supported-version mapping and the DWG minimum. SAVEAS `version` overrides this choice and is remembered for later saves. DXF uses R2000 structure with the chosen `$ACADVER`. PDF plotting, SVG and PNG export. Entities CADCraft doesn't model yet are not kept on save: see [file-format parity](https://github.com/storytold/cadcraft/blob/2b13504851a311fe406011ecbdb5bd560057b9d8/docs/file-format-parity.md) for version selection and fidelity |
+| Files | DXF read (R12–2018, ASCII and binary) and write (2000–2018, ASCII and binary), including dimension styles, associativity, tables and constraints; DWG read (via the acadrust library; R13 and R14 untested, 2018 tested only on synthetic files) and write (2000–2018). New drawings save as 2018 (AC1032); opened drawings keep their supported version, except DWG defaults to at least 2004. In the app's Save dialog, File ▸ Default Save Format (also Options ▸ Open and Save, `saveVersion`, default 2018) sets the version Save As and Export write, for opened drawings too; Save (QSAVE) of an opened file keeps its own version, subject to supported-version mapping and the DWG minimum. SAVEAS `version` overrides this choice and is remembered for later saves. DXF uses R2000 structure with the chosen `$ACADVER`. PDF plotting, SVG and PNG export. Entities CADCraft doesn't model yet are not kept on save: see [file-format parity](https://github.com/storytold/cadcraft/blob/6273e07e72106e6b6829a2541854b123d375b039/docs/file-format-parity.md) for version selection and fidelity |
 | Layouts & plotting | Paper-space layouts, viewports (scale, lock, per-viewport layer freeze), MSPACE/PSPACE through viewports, page setups, PLOT and EXPORTPDF |
 | Parametric | Geometric and dimensional constraints, AUTOCONSTRAIN, PARAMETERS with expressions, conflict detection; constraints re-solve after every edit |
 | Grips | Hot grips with Space to cycle Stretch, Move, Rotate, Scale and Mirror |
-| Interface languages | English, Ukrainian (Українська), Brazilian Portuguese (Português (Brasil)), German (Deutsch), Spanish (Español), Czech (Čeština), Russian (Русский), French (Français), Simplified Chinese (简体中文, with an installed CJK font), Italian (Italiano), Korean (한국어, with an installed Hangul font), Swedish (Svenska), Arabic (العربية, with an installed Arabic font), Hungarian (Magyar), Turkish (Türkçe), Greek (Ελληνικά), Bosnian (Bosanski), Georgian (ქართული), Tamil (தமிழ், with an installed Tamil font), Dutch (Nederlands) and European Portuguese (Português (Portugal)) (catalogs in `storytold/craft-i18n`; fall back to English until embedded), Finnish (Suomi), Bangla (বাংলা, with an installed Bangla font; the web build cannot use installed fonts and shows English unless it embeds one), live switching and a remembered Auto/system-language choice; [details](https://github.com/storytold/cadcraft/blob/2b13504851a311fe406011ecbdb5bd560057b9d8/docs/localization.md) |
+| Interface languages | English, Ukrainian (Українська), Brazilian Portuguese (Português (Brasil)), German (Deutsch), Spanish (Español), Czech (Čeština), Russian (Русский), French (Français), Simplified Chinese (简体中文, with an installed CJK font), Traditional Chinese (繁體中文, with an installed CJK font), Italian (Italiano), Korean (한국어, with an installed Hangul font), Swedish (Svenska), Arabic (العربية, with an installed Arabic font), Hungarian (Magyar), Turkish (Türkçe), Greek (Ελληνικά), Bosnian (Bosanski), Georgian (ქართული), Tamil (தமிழ், with an installed Tamil font), Dutch (Nederlands) and European Portuguese (Português (Portugal)) (catalogs in `storytold/craft-i18n`; fall back to English until embedded), Finnish (Suomi), Bangla (বাংলা, with an installed Bangla font; the web build cannot use installed fonts and shows English unless it embeds one), live switching and a remembered Auto/system-language choice; [details](https://github.com/storytold/cadcraft/blob/6273e07e72106e6b6829a2541854b123d375b039/docs/localization.md) |
 | Automation | MCP server, JSON control channel, `cadcraft-cli` (info, convert, run, commands, mcp) |
 
 ## Quick start
@@ -399,13 +399,13 @@ prints the DWG notes with its log; the exit code stays 0. MCP `open` replies wit
 MCP tools include `command_line` (type at the prompt), `execute` (any command with JSON),
 `inspect_drawing`, `query_entities`, `render` (returns a PNG) and, when connected to the app,
 `screenshot` and `ui_click`. The desktop app's JSON control channel is documented in
-[docs/control-protocol.md](https://github.com/storytold/cadcraft/blob/2b13504851a311fe406011ecbdb5bd560057b9d8/docs/control-protocol.md).
+[docs/control-protocol.md](https://github.com/storytold/cadcraft/blob/6273e07e72106e6b6829a2541854b123d375b039/docs/control-protocol.md).
 
 To run LISP routines, scripts and alias files, or to drive CADCraft from your own programs, see
-[docs/customization.md](https://github.com/storytold/cadcraft/blob/2b13504851a311fe406011ecbdb5bd560057b9d8/docs/customization.md).
+[docs/customization.md](https://github.com/storytold/cadcraft/blob/6273e07e72106e6b6829a2541854b123d375b039/docs/customization.md).
 
 `cadcraft-cli --help` documents every subcommand and flag; exit codes, streams, environment
-variables and its RFC-0012 conventions are in [docs/cli.md](https://github.com/storytold/cadcraft/blob/2b13504851a311fe406011ecbdb5bd560057b9d8/docs/cli.md).
+variables and its RFC-0012 conventions are in [docs/cli.md](https://github.com/storytold/cadcraft/blob/6273e07e72106e6b6829a2541854b123d375b039/docs/cli.md).
 
 ## Architecture
 
@@ -455,7 +455,7 @@ Drafting feedback is not an animation effect and stays as it is: rubber bands an
 
 ## Roadmap
 
-See [ROADMAP.md](https://github.com/storytold/cadcraft/blob/2b13504851a311fe406011ecbdb5bd560057b9d8/ROADMAP.md) for the stage, measured parity and the estimate of remaining work, and [docs/gaps.md](https://github.com/storytold/cadcraft/blob/2b13504851a311fe406011ecbdb5bd560057b9d8/docs/gaps.md) for everything still missing.
+See [ROADMAP.md](https://github.com/storytold/cadcraft/blob/6273e07e72106e6b6829a2541854b123d375b039/ROADMAP.md) for the stage, measured parity and the estimate of remaining work, and [docs/gaps.md](https://github.com/storytold/cadcraft/blob/6273e07e72106e6b6829a2541854b123d375b039/docs/gaps.md) for everything still missing.
 
 ## Downloads
 
@@ -475,6 +475,12 @@ See [ROADMAP.md](https://github.com/storytold/cadcraft/blob/2b13504851a311fe4060
 brew install --cask cadcraft    # the app
 brew install cadcraft-cli       # the command-line tool
 ```
+
+The desktop app checks for a newer release at startup and from **Help ▸ Check for Updates…**. A
+custom build that carries unreleased changes can be started with `CADCRAFT_DISABLE_UPDATES=1` (or
+`on`, `true`, `yes`): neither check runs, so the app does not replace itself with a release, and
+Check for Updates says that updates are turned off for this build. Unset, or with any other value,
+updates work as usual.
 
 ### Windows
 
@@ -622,22 +628,22 @@ And [**ArtCraft**](https://getartcraft.com/) itself, our AI image and video stud
 
 ## License and credits
 
-CADCraft is dual-licensed under [MIT](https://github.com/storytold/cadcraft/blob/2b13504851a311fe406011ecbdb5bd560057b9d8/LICENSE-MIT) or [Apache-2.0](https://github.com/storytold/cadcraft/blob/2b13504851a311fe406011ecbdb5bd560057b9d8/LICENSE-APACHE), at your option.
-Copyright (c) 2026 ArtCraft Team and the CADCraft contributors. Required notices are in [NOTICE](https://github.com/storytold/cadcraft/blob/2b13504851a311fe406011ecbdb5bd560057b9d8/NOTICE).
+CADCraft is dual-licensed under [MIT](https://github.com/storytold/cadcraft/blob/6273e07e72106e6b6829a2541854b123d375b039/LICENSE-MIT) or [Apache-2.0](https://github.com/storytold/cadcraft/blob/6273e07e72106e6b6829a2541854b123d375b039/LICENSE-APACHE), at your option.
+Copyright (c) 2026 ArtCraft Team and the CADCraft contributors. Required notices are in [NOTICE](https://github.com/storytold/cadcraft/blob/6273e07e72106e6b6829a2541854b123d375b039/NOTICE).
 
 Bundled fonts, icons, images and other assets keep their own open licenses; each one is listed
-with its author, source and license in [ATTRIBUTION.md](https://github.com/storytold/cadcraft/blob/2b13504851a311fe406011ecbdb5bd560057b9d8/ATTRIBUTION.md).
+with its author, source and license in [ATTRIBUTION.md](https://github.com/storytold/cadcraft/blob/6273e07e72106e6b6829a2541854b123d375b039/ATTRIBUTION.md).
 
 CADCraft's icons, its single-stroke drafting font, its hatch patterns and its linetypes are all
 original work, drawn or defined in code. The sample drawings are generated in code too.
 
-The ArtCraft name, wordmark and logos in [`docs/brand/`](https://github.com/storytold/cadcraft/blob/2b13504851a311fe406011ecbdb5bd560057b9d8/docs/brand/) are trademarks of the
+The ArtCraft name, wordmark and logos in [`docs/brand/`](https://github.com/storytold/cadcraft/blob/6273e07e72106e6b6829a2541854b123d375b039/docs/brand/) are trademarks of the
 ArtCraft Team and are not covered by this license. They may be used only unmodified, and only as
-part of this repository and CADCraft, under [`docs/brand/LICENSE-brand.txt`](https://github.com/storytold/cadcraft/blob/2b13504851a311fe406011ecbdb5bd560057b9d8/docs/brand/LICENSE-brand.txt).
+part of this repository and CADCraft, under [`docs/brand/LICENSE-brand.txt`](https://github.com/storytold/cadcraft/blob/6273e07e72106e6b6829a2541854b123d375b039/docs/brand/LICENSE-brand.txt).
 Forks and modified versions must remove them.
 
 <p align="center">
-  <a href="https://getartcraft.com/"><img alt="ArtCraft" src="https://raw.githubusercontent.com/storytold/cadcraft/2b13504851a311fe406011ecbdb5bd560057b9d8/docs/brand/artcraft-mark.svg" width="28"></a><br>
+  <a href="https://getartcraft.com/"><img alt="ArtCraft" src="https://raw.githubusercontent.com/storytold/cadcraft/6273e07e72106e6b6829a2541854b123d375b039/docs/brand/artcraft-mark.svg" width="28"></a><br>
   <sub>Made by the <a href="https://getartcraft.com/">ArtCraft</a> team and community.</sub>
 </p>
 
