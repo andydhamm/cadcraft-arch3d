@@ -231,7 +231,8 @@ fn check_version(version: &str) -> Result<(), String> {
     // All of it is numbers when there is no letter before the last digits.
     let (numbers, mark) = if mark.starts_with(|c: char| c.is_ascii_lowercase()) { (numbers, mark) } else { (version, "") };
     let letters = mark.chars().take_while(char::is_ascii_lowercase).count();
-    let numbers = if mark.is_empty() { numbers } else { numbers.strip_suffix(['.', '-']).unwrap_or(numbers) };
+    // `2.0-rc1`, but not `3.x`.
+    let numbers = if letters == mark.len() { numbers } else { numbers.strip_suffix(['.', '-']).unwrap_or(numbers) };
     let number = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
     let ok = version.is_empty()
         || (version.len() <= MAX_VERSION && letters <= MAX_MARK && mark.len() - letters <= 3 && numbers.split(['.', '-']).all(number));

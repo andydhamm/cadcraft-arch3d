@@ -451,6 +451,8 @@ fn the_wheel_a_drag_and_shortcuts_do_nothing_while_it_asks() {
         vec![button(to, false)],
         vec![j(true)],
         vec![j(false), egui::Event::ModifiersChanged(egui::Modifiers::NONE)],
+        vec![egui::Event::Text("zap".into())],
+        key(egui::Key::Enter),
     ];
     for program in [false, true] {
         for events in &steps {
@@ -604,7 +606,7 @@ fn a_question_with_many_catalogs_hides_none() {
         let button = w.h.get_by(|n| n.label().is_some_and(|l| l.starts_with("Download 4 files"))).rect();
         assert!(screen.contains_rect(button), "{button:?} in {screen:?}");
         // What to know before pressing it is always there.
-        let warning = w.h.get_by(|n| n.value().is_some_and(|l| l.starts_with("The check shows that it is the file"))).rect();
+        let warning = w.h.query_all_by(|n| n.value().is_some_and(|l| l.starts_with("The check shows that it is the file"))).next().unwrap().rect();
         assert!(screen.contains_rect(warning) && warning.bottom() <= button.top(), "{warning:?} in {screen:?}");
     }
 }
@@ -620,7 +622,7 @@ fn a_packages_texts_cannot_pass_for_the_windows() {
     let mut w = Window::new("texts", Some(zip.clone()));
     let license = format!("CC0-1.0{}Website github.com", " ".repeat(90));
     w.open(plan(vec![PlanPack { license, ..listed("garden-set", &zip) }]));
-    assert!(w.sees("CC0-1.0 Website github.com"), "no line of its own");
+    assert!(w.sees("see the catalog") && !w.sees("Website github.com"), "only names of licences are repeated");
     w.download();
     w.settle();
     let said = w.h.state().catalogs.outcome.clone().unwrap();
