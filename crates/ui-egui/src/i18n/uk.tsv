@@ -2280,6 +2280,14 @@
 	Header side	Бік перемички
 	King studs	Суцільні стійки
 	Trimmers	Опорні стійки
+	Framing Plan	План каркаса
+	Wall Framing Drawings	Креслення каркаса стін
+	Edit View	Змінити вигляд
+	View name	Назва вигляду
+	View scale	Масштаб вигляду
+	View dimensions	Розміри вигляду
+	View framing	Каркас у вигляді
+	Pick a wall to draw its frame, or press Enter for all walls	Вкажіть стіну, щоб накреслити її каркас, або натисніть Enter для всіх стін
 	Cast Concrete Wall	Монолітна бетонна стіна
 	Window Frame	Рама вікна
 	Canopy	Козирок

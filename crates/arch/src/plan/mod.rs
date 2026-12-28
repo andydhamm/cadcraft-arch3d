@@ -9,11 +9,17 @@ use cadcraft_doc::Handle;
 use cadcraft_doc::arch::{ArchModel, PlanKind, PlanView, RoomLabelShow};
 use cadcraft_geom::{Vec2, point_in_polygon};
 
+use crate::frame::MemberRole;
+
 pub mod ceiling;
+pub mod framing;
+#[cfg(test)]
+mod framing_tests;
 pub mod labels;
 pub mod layers;
 pub use layers::layers_in_use;
 pub mod callouts;
+pub mod place;
 pub mod reference;
 pub mod roof;
 pub mod steps;
@@ -41,6 +47,14 @@ pub enum PlanLineKind {
     Callout,
     /// The floor changes height here.
     FloorStep,
+    /// The outline of a piece of the frame.
+    Member(MemberRole),
+    /// What lies under a floor and carries its joists.
+    Support,
+    /// Along the joists or rafters a label is about.
+    SpanArrow,
+    /// From a label to what it is about.
+    Leader,
 }
 
 impl PlanLineKind {
@@ -64,6 +78,10 @@ impl PlanLineKind {
             PlanLineKind::Reference => "reference",
             PlanLineKind::Callout => "callout",
             PlanLineKind::FloorStep => "floorStep",
+            PlanLineKind::Member(role) => role.word(),
+            PlanLineKind::Support => "support",
+            PlanLineKind::SpanArrow => "spanArrow",
+            PlanLineKind::Leader => "leader",
         }
     }
 }
@@ -83,6 +101,10 @@ pub enum PlanLabelKind {
     Callout,
     /// A door, window or cabinet type mark beside its schedule number tag.
     TypeMark,
+    /// The size of pieces of the frame, and how far apart they are.
+    FrameSize,
+    /// What the whole plan says about itself.
+    Notice,
 }
 
 impl PlanLabelKind {
@@ -99,6 +121,8 @@ impl PlanLabelKind {
             PlanLabelKind::ScheduleNumber => "scheduleNumber",
             PlanLabelKind::Callout => "callout",
             PlanLabelKind::TypeMark => "typeMark",
+            PlanLabelKind::FrameSize => "frameSize",
+            PlanLabelKind::Notice => "notice",
         }
     }
 }
@@ -153,12 +177,29 @@ pub struct PlanLabel {
     pub height: f64,
     pub rotation: f64,
     pub handle: Handle,
+    /// Hides what is drawn under it.
+    pub masked: bool,
+}
+
+/// A filled piece of the frame of a wall, cut by the plan.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlanFill {
+    pub layer: String,
+    pub role: MemberRole,
+    pub ring: Vec<Vec2>,
+    pub handle: Handle,
+}
+
+impl PlanFill {
+    pub fn new(layer: &str, role: MemberRole, ring: Vec<Vec2>, handle: Handle) -> PlanFill {
+        PlanFill { layer: layer.to_string(), role, ring, handle }
+    }
 }
 
 impl PlanLabel {
     /// An unrotated label.
     pub fn new(layer: &str, kind: PlanLabelKind, text: impl Into<String>, at: Vec2, height: f64, handle: Handle) -> PlanLabel {
-        PlanLabel { layer: layer.to_string(), kind, text: text.into(), at, height, rotation: 0.0, handle }
+        PlanLabel { layer: layer.to_string(), kind, text: text.into(), at, height, rotation: 0.0, handle, masked: false }
     }
 }
 
@@ -172,6 +213,7 @@ pub const MAX_PLAN_LABELS: usize = 50_000;
 pub struct PlanAnnotation {
     pub lines: Vec<PlanLine>,
     pub labels: Vec<PlanLabel>,
+    pub fills: Vec<PlanFill>,
 }
 
 impl PlanAnnotation {
@@ -182,6 +224,16 @@ impl PlanAnnotation {
             return false;
         }
         self.lines.push(l);
+        true
+    }
+
+    /// Add a fill; `false` (nothing added) for fewer than three corners, one that is not finite or when the cap for
+    /// lines is reached.
+    pub fn push_fill(&mut self, f: PlanFill) -> bool {
+        if self.fills.len() >= MAX_PLAN_LINES || f.ring.len() < 3 || !f.ring.iter().all(|p| p.is_finite()) {
+            return false;
+        }
+        self.fills.push(f);
         true
     }
 
@@ -230,7 +282,9 @@ pub fn annotate(model: &ArchModel, view: Option<&PlanView>, level: Option<u32>) 
     }
     labels::room_labels(model, level, view.map_or_else(RoomLabelShow::default, |v| v.labels), &mut out);
     tags::schedule_labels(model, level, view.map_or_else(RoomLabelShow::default, |v| v.labels), &mut out);
-    callouts::callouts(model, level, &mut out);
+    if kind != PlanKind::Framing {
+        callouts::callouts(model, level, &mut out);
+    }
     out
 }
 

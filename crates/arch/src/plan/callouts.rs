@@ -17,6 +17,11 @@ const SECTION_OFFSET: f64 = 0.6;
 const LABEL_HEIGHT: f64 = 0.25;
 const CIRCLE_SEGMENTS: usize = 24;
 
+/// The view `id`, when the plan marks where one looks from. The drawing of a wall's frame has no such place.
+fn marked(model: &ArchModel, id: ArchId) -> Option<&ArchView> {
+    model.views.iter().find(|v| v.id == id && v.framed_wall().is_none())
+}
+
 /// Add callout plan lines/labels for the given plan level.
 pub fn callouts(model: &ArchModel, level: Option<u32>, out: &mut PlanAnnotation) {
     // Track which views we've already processed to ensure "first sheet wins"
@@ -32,7 +37,7 @@ pub fn callouts(model: &ArchModel, level: Option<u32>, out: &mut PlanAnnotation)
                     continue;
                 }
 
-                if let Some(view) = model.views.iter().find(|v| v.id == id) {
+                if let Some(view) = marked(model, id) {
                     // Only interior views are level-filtered; a view with no level shows on all levels
                     if view.kind == ViewKind::Interior {
                         if let Some(lvl) = level {
@@ -87,7 +92,7 @@ pub fn callout_at(model: &ArchModel, level: Option<u32>, p: Vec2, tol: f64) -> O
                     continue;
                 }
 
-                if let Some(view) = model.views.iter().find(|v| v.id == id) {
+                if let Some(view) = marked(model, id) {
                     if view.kind == ViewKind::Interior {
                         if let Some(lvl) = level {
                             if view.level.is_some() && view.level != Some(lvl) {

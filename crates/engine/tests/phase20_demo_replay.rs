@@ -297,7 +297,10 @@ fn phase20_demo_has_the_eight_views_bound_to_their_levels() {
     let relevant: Vec<String> = views
         .iter()
         .map(plan_view_name)
-        .filter(|name| !matches!(name.as_str(), "Working" | "Floor Plan" | "Electrical" | "Reflected Ceiling" | "Kitchen & Bath"))
+        .filter(|name| {
+            let unused = ["Working", "Floor Plan", "Electrical", "Reflected Ceiling", "Kitchen & Bath", "Framing Plan", "Roof Framing Plan"];
+            !unused.contains(&name.as_str())
+        })
         .collect();
     let mut got_names = relevant;
     got_names.sort();
@@ -619,7 +622,8 @@ fn phase20_demo_all_custom_views_are_bound_to_levels() {
 
     // Template views are not level-bound; all custom views must be.
     // This includes both the default templates and the Roof Plan / Site templates.
-    let templates = ["Working", "Floor Plan", "Electrical", "Reflected Ceiling", "Kitchen & Bath", "Roof Plan", "Site"];
+    let templates =
+        ["Working", "Floor Plan", "Electrical", "Reflected Ceiling", "Kitchen & Bath", "Roof Plan", "Site", "Framing Plan", "Roof Framing Plan"];
     for view in &views {
         let name = plan_view_name(view);
         if templates.contains(&name.as_str()) {

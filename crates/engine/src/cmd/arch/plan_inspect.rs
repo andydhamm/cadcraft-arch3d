@@ -2,7 +2,10 @@
 //! the open tabs and the active view; `{"plan": true | "<name>"}` reports what the plan draws
 //! (or would draw with that view open) as annotation lines and labels. Read-only.
 
-use cadcraft_arch::plan::{PlanAnnotation, PlanLabelKind, active_view, annotate, opened_level};
+use cadcraft_arch::frame::HouseFrame;
+use cadcraft_arch::plan::framing::{FrameParts, framing_plan};
+use cadcraft_arch::plan::{PlanAnnotation, PlanFill, PlanLabelKind, active_view, annotate, opened_level};
+use cadcraft_doc::Drawing;
 use cadcraft_doc::arch::{ArchModel, PlanKind, PlanView, handle_json};
 use serde_json::{Map as JsonMap, Value, json};
 
@@ -70,18 +73,29 @@ fn plan_json(view: Option<&PlanView>, level: Option<u32>, a: &PlanAnnotation) ->
             })
         })
         .collect();
+    let fill = |f: &PlanFill| {
+        json!({
+            "layer": f.layer, "kind": f.role.word(), "handle": handle_json(f.handle),
+            "points": f.ring.iter().map(|p| [p.x, p.y]).collect::<Vec<_>>(),
+        })
+    };
+    let fills: Vec<Value> = a.fills.iter().map(fill).collect();
     json!({
         "view": view.map(|v| v.name.clone()),
         "kind": view.map_or(PlanKind::Floor, |v| v.kind).key(),
         "level": level,
         "lines": lines,
         "labels": labels,
+        "fills": fills,
     })
 }
 
 /// Add `plan` for `{"plan": true}` (what the plan draws now) or `{"plan": "<name>"}` (that view
 /// as if open; nothing changes). Absent or `false` adds nothing; anything else is an error.
-pub(crate) fn inspect_plan(m: &ArchModel, p: &Value, out: &mut JsonMap<String, Value>) -> Result<(), EngineError> {
+///
+/// The frame of the house is in it when its layers are on: those of the drawing now, or those the named view turns on.
+pub(crate) fn inspect_plan(d: &Drawing, p: &Value, out: &mut JsonMap<String, Value>) -> Result<(), EngineError> {
+    let m = &d.arch;
     let (view, level) = match p.get("plan") {
         None | Some(Value::Bool(false)) => return Ok(()),
         Some(Value::Bool(true)) => {
@@ -94,7 +108,11 @@ pub(crate) fn inspect_plan(m: &ArchModel, p: &Value, out: &mut JsonMap<String, V
         }
         Some(_) => return Err(bad("arch.inspect", "`plan` must be true or the name of a plan view")),
     };
-    let a = if view.is_none() {
+    let parts = match view.filter(|_| p.get("plan").is_some_and(Value::is_string)) {
+        Some(v) => FrameParts::of_view(v),
+        None => FrameParts::of_open(&d.arch, |name| d.layer(name).is_some_and(|l| l.on && !l.frozen)),
+    };
+    let mut a = if view.is_none() {
         let mut a = annotate(m, None, level);
         // Callouts are not view-dependent; every other label is replaced by the room labels.
         a.labels.retain(|l| l.kind == PlanLabelKind::Callout);
@@ -105,6 +123,12 @@ pub(crate) fn inspect_plan(m: &ArchModel, p: &Value, out: &mut JsonMap<String, V
     } else {
         annotate(m, view, level)
     };
+    if parts.any() {
+        let frame = framing_plan(m, &HouseFrame::make(m, None), level, parts);
+        a.lines.extend(frame.lines);
+        a.labels.extend(frame.labels);
+        a.fills.extend(frame.fills);
+    }
     out.insert("plan".to_string(), plan_json(view, level, &a));
     Ok(())
 }

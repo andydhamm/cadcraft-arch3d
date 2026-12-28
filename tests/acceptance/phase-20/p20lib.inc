@@ -8,7 +8,7 @@
 #
 # What the checks drive (lengths in metres; ids and handles as the replies give them, never hard-coded):
 #   planview {"name" (required, new, case-insensitive), "from"?: view (default "Working"; copies every field),
-#             "level"?: level name | index | "any" | null, "kind"?: "floor" | "reflectedCeiling" | "roof",
+#             "level"?: level name | index | "any" | null, "kind"?: "floor" | "reflectedCeiling" | "roof" | "framing",
 #             "layers"?: {"rules"?: [{"pattern", "on"?: bool, "transparency"?: 0..90}], "capture"?: bool},
 #             "annotation"?: {"layer"?, "textStyle"?, "dimStyle"?}, "labels"?: {"name"?, "area"?, "dimensions"?,
 #             "ceiling"?: bool}, "reference"?: {"level", "color"?: "#rrggbb", "transparency"?: 0..90} | null,
@@ -21,7 +21,8 @@
 #        "dimmed"}, "clayer", "open", "active"}; planview.list {} -> {"planViews": [{"name", "level", "kind"}], "open",
 #        "active"}. Opening a view first creates every layer the plan can draw the model's objects on, and its
 #        annotation layer; it sets the shown level (bound views), the layers, CLAYER/TEXTSTYLE/DIMSTYLE and the zoom.
-#        The seven templates: Working, Floor Plan, Electrical, Reflected Ceiling, Roof Plan, Kitchen & Bath, Site.
+#        The nine templates: Working, Floor Plan, Electrical, Reflected Ceiling, Roof Plan, Kitchen & Bath, Site,
+#        Framing Plan, Roof Framing Plan.
 #   view.electrical {} = open the Electrical plan view; the reply keeps phase 15's keys and adds "planView".
 #   export {"path", "planView": name} exports that view (not with "view" or "level"); the session is left alone.
 #   room.label {"room", "area": "interior" | "standard"} -> {"room", "area"}
@@ -71,7 +72,8 @@ PV_SUSPENDED = [{"name": "drywall", "material": "drywall", "thickness": 0.0127},
 PV_TERRAIN = cmd('terrain', {"boundary": [[0, 0], [40, 0], [40, 30], [0, 30]],
                              "points": [[0, 0, 0.0], [40, 0, 2.0], [40, 30, 2.0], [0, 30, 0.0]]})
 PV_PLANT = cmd('plant', {"species": "Sugar Maple", "at": [8, 22], "age": 10})
-PV_TEMPLATES = ["Working", "Floor Plan", "Electrical", "Reflected Ceiling", "Roof Plan", "Kitchen & Bath", "Site"]
+PV_TEMPLATES = ["Working", "Floor Plan", "Electrical", "Reflected Ceiling", "Roof Plan", "Kitchen & Bath", "Site",
+                "Framing Plan", "Roof Framing Plan"]
 INSPECT20 = cmd('arch.inspect', {"walls": True, "rooms": True, "openings": True, "levels": True, "roofs": True,
                                  "cabinets": True, "furnishings": True, "trays": True, "soffits": True,
                                  "planViews": True, "dimensions": True, "autoDims": True})
@@ -297,7 +299,7 @@ def _pv_l(name=False, area=False, dimensions=False, ceiling=False):
     return {"name": name, "area": area, "dimensions": dimensions, "ceiling": ceiling}
 
 
-# The seven templates exactly as the plan defines them: (kind, rules, room-label flags, annotation layer).
+# The nine templates exactly as the plan defines them: (kind, rules, room-label flags, annotation layer).
 PV_TEMPLATE_SPEC = {
     "Working": ("floor", [_pv_r("*", True, 0)], _pv_l(True, True), "A-ANNO-NOTE"),
     "Floor Plan": ("floor", [_pv_r("*", True, 0), _pv_r("E-*", False), _pv_r("A-ROOF*", False), _pv_r("C-*", False),
@@ -316,6 +318,11 @@ PV_TEMPLATE_SPEC = {
     "Site": ("floor", [_pv_r("*", False), _pv_r("0", True, 0), _pv_r("A-WALL", True, 0), _pv_r("A-ROOF*", True, 0),
                        _pv_r("C-*", True, 0), _pv_r("L-*", True, 0), _pv_r("V-*", True, 0), _pv_r("A-ANNO*", True, 0),
                        _pv_r("A-ANNO-DIMS", False)], _pv_l(), "C-ANNO-NOTE"),
+    "Framing Plan": ("framing", [_pv_r("*", False)] + [_pv_r(l, True, 0) for l in (
+        "0", "A-WALL", "A-ELEV*", "A-SECT*", "S-FRAM-WALL", "S-FRAM-FLOR", "S-COLS", "S-BEAM", "A-STAIR", "S-FRAM-IDEN")],
+        _pv_l(), "S-FRAM-IDEN"),
+    "Roof Framing Plan": ("framing", [_pv_r("*", False)] + [_pv_r(l, True, 0) for l in (
+        "0", "A-WALL", "A-ELEV*", "A-SECT*", "S-FRAM-ROOF", "S-FRAM-IDEN")], _pv_l(), "S-FRAM-IDEN"),
 }
 
 

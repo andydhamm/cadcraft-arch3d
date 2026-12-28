@@ -2,7 +2,7 @@
 //! commands that create no layer) may lack them, and a plan view's layer rules can only hide a
 //! layer that exists, so opening a view creates every one of these first.
 
-use cadcraft_doc::arch::{ArchModel, OpeningKind, Placement, PlanKind};
+use cadcraft_doc::arch::{ArchModel, FRAME_LAYERS, OpeningKind, Placement, PlanKind};
 
 use crate::casework::{cabinet_layer, fixture_layer};
 use crate::plan::tags::{LAYER_CASE_TAG, LAYER_DOOR_TAG, LAYER_WINDOW_TAG};
@@ -97,6 +97,9 @@ pub fn layers_in_use(model: &ArchModel, kind: PlanKind) -> Vec<String> {
     }
     for v in &model.views {
         add(&v.layer);
+    }
+    if kind == PlanKind::Framing || crate::frame::settings(model).is_some() {
+        FRAME_LAYERS.iter().for_each(|l| add(l));
     }
     match kind {
         PlanKind::Roof if !model.roofs.is_empty() => {
