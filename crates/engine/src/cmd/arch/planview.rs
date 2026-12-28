@@ -16,7 +16,7 @@ use cadcraft_doc::arch::{
     AnnotationSet, FRAMING_PLAN, LAYER_TITLE, LayerLook, MAX_PLAN_VIEWS, PlanKind, PlanLayer, PlanView, ReferenceDisplay, RoomLabelShow, ViewZoom,
     is_frame_layer, template_plan_views, validate_plan_view,
 };
-use cadcraft_doc::{Drawing, Layer, LayerRule, MAX_LAYER_PATTERN, MAX_LAYER_RULES, Space};
+use cadcraft_doc::{Drawing, Entity, EntityKind, Layer, LayerRule, MAX_LAYER_PATTERN, MAX_LAYER_RULES, Space};
 use serde_json::{Map, Value, json};
 
 use crate::cmd::{CommandSpec, bad};
@@ -72,18 +72,22 @@ pub(crate) fn ensure_plan_layer(d: &mut Drawing, name: &str) {
 /// The layers that the sheets show something on, in their viewports too, and that are off or frozen in the layer list,
 /// which is all that another program goes by: what an exported drawing says of them.
 pub(crate) fn off_sheets_elsewhere(d: &Drawing) -> Option<String> {
-    if d.layers.iter().all(Layer::visible) {
-        return None;
-    }
-    let mut names: std::collections::BTreeSet<&str> = Default::default();
+    let mut left: std::collections::BTreeSet<&str> = d.layers.iter().filter(|l| !l.visible()).map(|l| l.name.as_str()).collect();
+    let mut names = std::collections::BTreeSet::new();
+    let shown = d.shown_on(true);
     for layout in &d.layouts {
-        let plotted = cadcraft_render::build_plot(d, &Space::Paper(layout.name.clone()), &cadcraft_render::Options::default());
-        let layers: std::collections::HashSet<u32> = plotted.prim_layers.into_iter().collect();
-        let drawn = layers.into_iter().filter_map(|i| d.layers.get(usize::try_from(i).ok()?));
         // A layer that does not plot is on the sheet as well. A viewport shows nothing on a frozen one.
-        let shown = layout.entities.iter().filter(|e| d.is_visible(e)).filter_map(|e| Some((e, d.layer(&e.common.layer)?)));
-        let own = shown.filter(|(e, l)| l.frozen || !matches!(e.kind, cadcraft_doc::EntityKind::Viewport(_))).map(|(_, l)| l);
-        names.extend(drawn.chain(own).filter(|l| !l.visible()).map(|l| l.name.as_str()));
+        let on_it = |e: &Entity| {
+            let l = d.layer(&e.common.layer).filter(|l| l.frozen || !matches!(e.kind, EntityKind::Viewport(_)))?;
+            (left.contains(l.name.as_str()) && shown.is_visible(e)).then_some(l.name.as_str())
+        };
+        let mut found: Vec<&str> = layout.entities.iter().filter_map(|e| on_it(e)).collect();
+        left.retain(|n| !found.contains(n));
+        if !left.is_empty() {
+            found.extend(plotted_of(d, layout, &left));
+        }
+        left.retain(|n| !found.contains(n));
+        names.extend(found);
     }
     (!names.is_empty()).then(|| {
         format!(
@@ -92,6 +96,26 @@ pub(crate) fn off_sheets_elsewhere(d: &Drawing) -> Option<String> {
             names.into_iter().collect::<Vec<_>>().join(", ")
         )
     })
+}
+
+/// Which of the layers `asked` something of the sheet `layout` lies on when it is plotted. The others are frozen in its
+/// viewports for that, so that nothing is worked out in vain.
+fn plotted_of<'a>(d: &'a Drawing, layout: &cadcraft_doc::Layout, asked: &std::collections::BTreeSet<&str>) -> Vec<&'a str> {
+    let others: Vec<String> = d.layers.iter().map(|l| &l.name).filter(|n| !asked.contains(n.as_str())).cloned().collect();
+    let mut probe = d.clone();
+    for e in layout.entities.iter().filter(|e| matches!(e.kind, EntityKind::Viewport(_))) {
+        let freeze = |e: &mut Entity| {
+            if let EntityKind::Viewport(v) = &mut e.kind {
+                v.frozen_layers.extend(others.iter().cloned());
+            }
+        };
+        // It is there: the layout it was taken from is in the copy.
+        drop(probe.modify_entity(e.handle, freeze));
+    }
+    let list = cadcraft_render::build_plot(&probe, &Space::Paper(layout.name.clone()), &cadcraft_render::Options::default());
+    let drawn: std::collections::HashSet<u32> = list.prim_layers.into_iter().collect();
+    let named = drawn.into_iter().filter_map(|i| d.layers.get(usize::try_from(i).ok()?)).map(|l| l.name.as_str());
+    named.filter(|n| asked.contains(n)).collect()
 }
 
 /// Make the layers that `which` accepts as the plan views found them.

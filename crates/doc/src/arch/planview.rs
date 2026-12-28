@@ -851,7 +851,9 @@ mod tests {
     #[test]
     fn a_copy_without_records_is_explained_by_the_plan_view_that_was_open() {
         let mut d = Drawing::new_metric();
-        ["NOTES", "A-ELEV", "A-FURN", "A-ROOF-ANNO"].iter().for_each(|l| drop(d.ensure_layer(l)));
+        for l in ["NOTES", "A-ELEV", "A-FURN", "A-ROOF-ANNO"] {
+            d.ensure_layer(l);
+        }
         let copy = |d: &Drawing, view: &str| {
             let mut layers = d.layers.to_vec();
             d.arch.plan_view(view).unwrap().apply_layers(&mut layers);
