@@ -146,18 +146,26 @@ cargo run -q -p cadcraft-cli -- run --metric \
 
 An open plan view sets the layers of the plan. Sheets look the same whichever plan view is open: the title block, the
 schedules, and the plans, elevations and sections on them. (Only a plan put on a sheet without a level still follows the
-level that is shown.) A layer you turn on, off, freeze or fade yourself is so on them, and under the next plan view, from
-then on: with a layer command, a saved layer state or a named view that has one, and also when you set it to what the plan
-view had made it. When the plan view closes, the plan stays as it is, and the elevations and sections beside it, and the
-framing, are as they were before. The layer list can then say that a layer is off which the sheets still show; the reply of
-`layer` has `onSheets` for each of these.
+level that is shown.) Commands on a sheet, such as `trim`, `extend`, `zoom` or a selection window, see what the sheet shows.
+A layer you turn on, off, freeze or fade yourself is so on the sheets, and under the next plan view, from then on: with a
+layer command or a saved layer state, and also when you set it to what the plan view had made it. When the plan view closes,
+the plan stays as it is, and the elevations and sections beside it, and the framing, are as they were before. The layer list
+can then say that a layer is off which the sheets still show: the reply of `layer` has `onSheets` for each of these, and the
+Layer Properties Manager shows a small sheet beside its lamp.
+
+A layer state or a named view that you save while a plan view is open remembers which layers that view had changed. It gives
+the plan its layers back and leaves the sheets as they were.
+
+In a drawing that an older version saved with a plan view open, the sheets show every layer which that view hides, as nothing
+in the file says whether you had turned one of them off as well. Turn it off once more if you had.
 
 A viewport that you put on a layout yourself (`layout.new`, `mview`) belongs to no sheet. It is a window on the model as it
 is: what it shows follows the open plan view and the layer list.
 
 Other programs know nothing of plan views and go by the layer list alone. When you export a DWG or DXF file with a plan
 view open, or after one, they leave out what the list says is off, on the sheets as well, such as the title block under a
-framing plan; `export` lists such layers in its `warnings`. Open the plan view Working first to keep everything.
+framing plan or the elevations under a roof plan. `export` names every such layer in its `warnings`. Open the plan view
+Working first to keep everything.
 
 ## Dimensions
 
