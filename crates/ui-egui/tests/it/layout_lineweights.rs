@@ -258,6 +258,8 @@ fn lineweights_allow_for_the_paper_units_and_the_saved_plot_scale() {
 fn a_plot_style_pen_is_as_wide_as_a_plain_line_at_the_saved_plot_scale() {
     let rs = crate::software_gpu::render_state();
     let mut h = harness(Some(&rs));
+    // Docked, the command line grows with what it says and takes that from the drawing area.
+    h.state_mut().options.dock_command_line = false;
     h.state_mut().session.execute("layout.set", &json!({"name": "Layout1"})).unwrap();
     h.run_steps(2);
     let canvas = h.state().canvas.rect.unwrap();

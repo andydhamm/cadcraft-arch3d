@@ -684,14 +684,7 @@ pub fn keyboard(app: &mut CadApp, ctx: &egui::Context) {
             egui::Event::Ime(_) => {}
             egui::Event::Key { key, pressed: true, repeat, modifiers, .. } => match key {
                 Key::Enter => submit(app),
-                // Tool Search only closes: the command under it goes on, and the selection stays.
-                Key::Escape if app.ui.dialog.as_deref() == Some("toolsearch") => {}
-                // A held Esc's repeats reach no one: the window's cancel comes once per press.
-                // Asked at the key: an Enter before it in the same pass can open a dialog that reads Esc.
-                Key::Escape => {
-                    let reaches = esc_reaches_open(app, ctx);
-                    escape_with(app, reaches);
-                }
+                Key::Escape => escape_key(app, ctx),
                 Key::Backspace => {
                     let press = KeyPress { repeat, plain: !(modifiers.alt || modifiers.ctrl || modifiers.command) };
                     let erase = backspace_erases(
@@ -753,6 +746,16 @@ pub fn keyboard(app: &mut CadApp, ctx: &egui::Context) {
         app.cmd.note_typing();
     }
     app.cmd.forget_stale_first(dyn_frame(app).is_some());
+}
+
+/// Escape. A held Esc's repeats reach no one: the window's cancel comes once per press. Asked at the
+/// key: an Enter before it in the same pass can open a dialog that reads Esc. Tool Search only
+/// closes: the command under it goes on, and the selection stays.
+fn escape_key(app: &mut CadApp, ctx: &egui::Context) {
+    if app.ui.dialog.as_deref() != Some("toolsearch") {
+        let reaches = esc_reaches_open(app, ctx);
+        escape_with(app, reaches);
+    }
 }
 
 /// The Delete key at the command line: erase the character after the caret. With nothing typed

@@ -2072,6 +2072,11 @@ mod tests {
     /// line with a combining mark and never cuts a `%%` code; it stays inside the column.
     #[test]
     fn broken_words_keep_marks_formats_and_codes() {
+        // The mark comes from a fallback font of the system, and in some its ink starts at the end of the letter: that much
+        // of it may pass the column.
+        let marked = crate::shape_stroke("l\u{301}", 1.0, 1.0, 0.0);
+        let ink = marked.glyphs.iter().flatten().flatten().map(|p| p.x).fold(0.0, f64::max);
+        let past = (ink - marked.width).max(0.0);
         let word = format!("{{\\C1;ab{m}cd}}{{\\H2x;efgh}}%%dij\\S1/2;kl{m}m", m = '\u{301}');
         for contents in [word.clone(), format!("\\pxql;{word}")] {
             let whole = lay(&contents, 0.0).lines.concat();
@@ -2081,7 +2086,7 @@ mod tests {
             for line in &l.lines {
                 assert!(!line.starts_with('\u{301}') && !line.ends_with('%'), "{contents}: {:?}", l.lines);
             }
-            assert!(l.strokes.iter().flatten().all(|p| p.x > -1e-6 && p.x < 2.5 + 1e-6), "{contents}: {:?}", l.lines);
+            assert!(l.strokes.iter().flatten().all(|p| p.x > -1e-6 && p.x < 2.5 + past + 1e-6), "{contents}: {:?}", l.lines);
         }
     }
 

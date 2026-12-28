@@ -442,9 +442,8 @@ fn navigate_canvas(app: &mut CadApp, ui: &mut egui::Ui, nav: &Navigation<'_>) ->
     }
     let press_origin = ui.input(|i| i.pointer.press_origin());
     // A part of the house that is being dragged keeps the drag when Shift goes down.
-    let dragging_part = app.canvas.arch_drag.is_some() || app.canvas.arch_armed.is_some();
     if shift_zoom
-        && !dragging_part
+        && !arch_dragging(app)
         && nav.response.drag_started_by(egui::PointerButton::Primary)
         && let Some(origin) = press_origin
         && nav.rect.contains(origin)
@@ -1367,12 +1366,10 @@ fn handle_presses(app: &mut CadApp, ui: &egui::Ui, context: &PressContext) -> bo
     let mut releases_left = steps.iter().filter(|s| matches!(s, press::Step::Up(_))).count();
     let mut click_used = false;
     // Escape drops an arch drag before anything else reads it; the release then does nothing.
-    let dragging = app.canvas.arch_drag.is_some() || app.canvas.arch_armed.is_some();
-    if dragging && !crate::keys::recording(ui.ctx()) && crate::framework::escape_pressed(ui.ctx()) {
+    if arch_dragging(app) && !crate::keys::recording(ui.ctx()) && crate::framework::escape_pressed(ui.ctx()) {
         arch_drag::cancel(app);
         app.canvas.esc_used = true;
     }
-    let unit_per_px = 1.0 / xf.scale.max(1e-12);
     for step in steps {
         match step {
             press::Step::Down(pos, m) => {
@@ -1464,16 +1461,8 @@ fn handle_presses(app: &mut CadApp, ui: &egui::Ui, context: &PressContext) -> bo
                     continue;
                 }
                 click_used = true;
-                if app.canvas.arch_drag.is_some() || app.canvas.arch_armed.is_some() {
-                    // A press that became a drag ends in a drop; one that stayed a click was
-                    // already picked when it went down.
-                    if p.released_as_drag(pos, now) {
-                        arch_drag::go_live(app);
-                        arch_drag::update(app, xf.to_world(pos), unit_per_px);
-                        arch_drag::finish(app);
-                    } else {
-                        arch_drag::cancel(app);
-                    }
+                if arch_dragging(app) {
+                    drop_arch(app, &xf, pos, p.released_as_drag(pos, now));
                     continue;
                 }
                 if p.is_on_grip() {
@@ -1504,6 +1493,32 @@ fn handle_presses(app: &mut CadApp, ui: &egui::Ui, context: &PressContext) -> bo
     if !primary_down {
         // The button came up where we didn't see it (outside the window, say).
         app.canvas.press = None;
+    }
+    follow_arch(app, ui, &xf, primary_down, now);
+    click_used
+}
+
+/// Whether a part of the house is held: dragged, or pressed and not dragged yet.
+fn arch_dragging(app: &CadApp) -> bool {
+    app.canvas.arch_drag.is_some() || app.canvas.arch_armed.is_some()
+}
+
+/// The button came up at `pos` with a part of the house held. A press that became a drag ends in a
+/// drop; one that stayed a click was already picked when it went down.
+fn drop_arch(app: &mut CadApp, xf: &Xf, pos: Pos2, dragged: bool) {
+    if dragged {
+        arch_drag::go_live(app);
+        arch_drag::update(app, xf.to_world(pos), 1.0 / xf.scale.max(1e-12));
+        arch_drag::finish(app);
+    } else {
+        arch_drag::cancel(app);
+    }
+}
+
+/// The part of the house held follows the pointer, once its press is a drag; without the button
+/// down the drag is off.
+fn follow_arch(app: &mut CadApp, ui: &egui::Ui, xf: &Xf, primary_down: bool, now: f64) {
+    if !primary_down {
         arch_drag::cancel(app);
     } else if app.canvas.arch_armed.is_some() && app.canvas.press.is_some_and(|p| p.is_drag(now)) {
         arch_drag::go_live(app);
@@ -1511,9 +1526,8 @@ fn handle_presses(app: &mut CadApp, ui: &egui::Ui, context: &PressContext) -> bo
     if app.canvas.arch_drag.is_some()
         && let Some(pos) = ui.input(|i| i.pointer.latest_pos())
     {
-        arch_drag::update(app, xf.to_world(pos), unit_per_px);
+        arch_drag::update(app, xf.to_world(pos), 1.0 / xf.scale.max(1e-12));
     }
-    click_used
 }
 
 /// Whether a quick right-click cancels the running command instead of acting as Enter: it asks for

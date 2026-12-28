@@ -10,7 +10,9 @@ type H = Harness<'static, CadApp>;
 
 /// Layers L00 to L39 beside layer 0, with a line on L00 and two on L01.
 fn window() -> H {
-    let mut s = cadcraft_engine::Session::new();
+    // Without the layers of the house, which come before L00.
+    let mut s = cadcraft_engine::Session::empty();
+    s.new_blank_drawing(false);
     for i in 0..40 {
         s.execute("layer.new", &json!({ "name": format!("L{i:02}"), "current": true })).unwrap();
         for j in 0..[1, 2].get(i).copied().unwrap_or(0) {

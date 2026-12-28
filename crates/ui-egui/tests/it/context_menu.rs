@@ -808,6 +808,8 @@ fn middle_button_pans_or_opens_the_snap_menu_by_mbuttonpan() {
     // and after the drag, and whether the view's centre moved.
     let drag = |mbuttonpan: &str| {
         let mut app = CadApp::new(Session::new(), Services::default());
+        // Docked, the command line grows with what it says and takes that from the drawing area.
+        app.options.dock_command_line = false;
         let ctx = egui::Context::default();
         cadcraft_ui_egui::framework::install_headless(&ctx);
         app.logic(&ctx);
