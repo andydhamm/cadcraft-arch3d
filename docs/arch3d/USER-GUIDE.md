@@ -144,7 +144,8 @@ cargo run -q -p cadcraft-cli -- run --metric \
 ```
 
 An open plan view sets the layers of the plan. Elevations and sections, and the sheets they are on, look the same
-whichever plan view is open.
+whichever plan view is open. A layer you turn off or fade yourself stays so on them, and is so again when the plan view
+closes.
 
 ## Dimensions
 
@@ -366,8 +367,14 @@ later; both take the same settings, and the Properties of a selected roof show t
 its name or its number (`"level": 0`); a level the drawing does not have is refused.
 
 Where a higher storey stands on part of the level, the roof covers the rest and runs up against the walls of that storey,
-with no eave and no overhang there. It follows when the storey changes. A level with a storey on all of it has nothing to
-roof, and the command says so. A `shed` or `flat` roof cannot go all round a storey in the middle.
+with no eave and no overhang there. It follows when the storey changes, moves to another height or is deleted. A level
+with a storey on all of it has nothing to roof, and the command says so; when such a storey is drawn over a roof, the roof
+goes, and the reply names it under `roofsRemoved`. A `shed` or `flat` roof cannot go all round a storey in the middle.
+
+Attic rooms whose walls end under the roof leave it whole, and so does a building beside the level unless its walls are
+higher than the whole roof. While the outside walls of a storey do not stand round one closed outline, because one was
+deleted or moved or an inside wall is marked as an outside one, the roof below stays as it was (`roofsKept` in the reply),
+and `roofauto` on that level is refused.
 
 | `style` | The roof | Its own settings |
 | --- | --- | --- |
