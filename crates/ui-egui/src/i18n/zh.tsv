@@ -2031,7 +2031,6 @@ menu	View	视图
 	Opening {name}...	正在打开 {name}...
 	Building the house	正在建造房屋
 	A sample opens as a new drawing of your own.	示例会作为您自己的新图形打开。
-	{count} models and materials of this sample are in the package arch3d-samples, which is not installed.	此示例的 {count} 个模型和材质位于尚未安装的 arch3d-samples 软件包中。
 	Craftsman house	工匠风格住宅
 	Modern house	现代住宅
 	Craftsman House by Day	工匠风格住宅（白天）

@@ -382,6 +382,8 @@ pub struct Pane3d {
     view: cadcraft_engine::ViewLook,
     /// The drawing names no backdrop and the view has no look of its own: the default sky shows.
     default_sky: bool,
+    /// The picture of its sky is missing: a plain sky shows, and the exposure set for the picture does not count.
+    lacks_sky: bool,
     /// The moon's direction for the view look (`None` under an HDRI backdrop or with no moon).
     moon_dir: Option<[f64; 3]>,
     /// The sky or HDRI environment built for `environment_for`.
@@ -608,6 +610,7 @@ impl Pane3d {
             hdri: None,
             finalize: Arc::default(),
             default_sky: false,
+            lacks_sky: false,
             tool: PaintTool::Off,
             scope: 0,
             blend: false,
@@ -658,6 +661,9 @@ impl Pane3d {
     /// `Err` when the date or time does not parse.
     fn look_and_sun(&self) -> (cadcraft_doc::arch::Look, Result<Option<[f64; 3]>, ()>) {
         let mut look = self.view.look.clone();
+        if self.lacks_sky {
+            (look.exposure, look.window_stops) = (cadcraft_doc::arch::ExposureSetting::Auto, 0.0);
+        }
         if self.night {
             look.sun.on = false;
         }
@@ -737,6 +743,7 @@ impl Pane3d {
     /// Take the view look, moon and environment from `m`.
     fn refresh_look(&mut self, m: &cadcraft_doc::ArchModel) {
         self.view = view_of(m);
+        self.lacks_sky = m.lacks_sky(&self.view.look);
         // The effective look decides: a saved camera always stores a look, which must not turn the
         // default sky off.
         // With a site the saved camera's look is the drawing's own (a named sun, a moonlit night),
@@ -765,7 +772,7 @@ impl Pane3d {
             let eff_sky = match backdrop {
                 Some(cadcraft_doc::arch::Backdrop::Sky) => true,
                 None => self.default_sky,
-                _ => false,
+                _ => self.lacks_sky,
             };
             if !self.night && eff_sky {
                 let look = self.env_look(&look);

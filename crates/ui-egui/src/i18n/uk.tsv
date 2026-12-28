@@ -2387,7 +2387,6 @@
 	Opening {name}...	Відкривається {name}...
 	Building the house	Будується дім
 	A sample opens as a new drawing of your own.	Зразок відкривається як ваше нове креслення.
-	{count} models and materials of this sample are in the package arch3d-samples, which is not installed.	{count} моделей і матеріалів цього зразка містяться в пакеті arch3d-samples, який не встановлено.
 	Craftsman house	Дім у стилі крафтсман
 	Modern house	Сучасний дім
 	Craftsman House by Day	Дім у стилі крафтсман удень

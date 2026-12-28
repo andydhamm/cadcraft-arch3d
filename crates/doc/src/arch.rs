@@ -2361,6 +2361,10 @@ pub struct ArchModel {
     /// The catalog packages the drawing's library items come from, skipped when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "packs::read_packs")]
     pub packs: Vec<PlanPack>,
+    /// The luminance (cd/m²) the middle of a sky is to have whose picture is missing, by the picture's key. It is applied
+    /// when the picture comes.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub sky_luminance: std::collections::BTreeMap<String, f64>,
 }
 
 impl Default for ArchModel {
@@ -2439,6 +2443,7 @@ impl Default for ArchModel {
             sheets: Vec::new(),
             sheet_set: SheetSet::default(),
             packs: Vec::new(),
+            sky_luminance: std::collections::BTreeMap::new(),
             plant_species: Vec::new(),
             levels: vec![Level { index: 0, name: "Level 1".into(), elevation: 0.0, ceiling_height: 2.4, structure: 0.3, kind: LevelKind::Floor }],
             types: vec![
@@ -2570,6 +2575,7 @@ impl ArchModel {
             && self.molding_lines.is_empty()
             && self.materials.is_empty()
             && self.packs.is_empty()
+            && self.sky_luminance.is_empty()
     }
 
     /// Ensure there is always a ground level at index 0 for plan operations.
@@ -3079,6 +3085,7 @@ impl ArchModel {
         }
 
         self.hdr_images.retain(|key, img| keep.contains(key) && img.is_valid());
+        self.sky_luminance.retain(|key, nits| keep.contains(key) && (1e-4..=1e6).contains(nits));
 
         let mut ordered: Vec<_> = self.hdr_images.iter().map(|(k, v)| (k.clone(), v.rgbe.len())).collect();
         ordered.sort_by(|a, b| a.0.cmp(&b.0));

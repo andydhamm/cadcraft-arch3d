@@ -4,8 +4,9 @@
 //! The scripts are the only source: `build.rs` packs them as they are in the repository, and picking a plan runs
 //! them. On a computer that happens beside the window; the web build has no threads and does it at once.
 //!
-//! Most of what stands in the rooms and gardens is in the package [`PACK`], which is not part of the program. What
-//! is missing is left out and counted.
+//! Most of what stands in the rooms and gardens is in the package [`PACK`], which is not part of the program. A plan
+//! lists it, with its address, size and checksum from `docs/arch3d/samples/pack.json` alone; so the window asks for it
+//! as it does for any other drawing ([`crate::catalogs`]), and shows stand-ins until it is there.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
@@ -23,8 +24,6 @@ use crate::theme::Tokens;
 pub const DIALOG: &str = "sampleplans";
 /// The package the plans take their models, materials and skies from: what its item ids start with.
 const PACK: &str = "arch3d-samples:";
-/// The command that tells a drawing where a package can be had, in a program that has it.
-const PACK_COMMAND: &str = "library.pack";
 
 /// A house in one light.
 pub struct SamplePlan {
@@ -121,19 +120,22 @@ fn pack_items<'a>(v: &'a Value, out: &mut BTreeSet<&'a str>) {
     }
 }
 
-/// What `library.pack` is to be told for `steps`: the package, and those of its items that they use.
-fn pack_entry(steps: &[(String, Value)]) -> Option<Value> {
+/// What `library.pack` is to be told for `steps`: the package, and those of its items that they use. A saved plan names
+/// the package and does not hold its 460 MB.
+fn pack_entry(steps: &[(String, Value)]) -> Result<Value, String> {
     let mut used = BTreeSet::new();
     steps.iter().for_each(|(_, params)| pack_items(params, &mut used));
-    let mut entry = SCRIPTS.as_ref().ok()?.get("pack")?.clone();
-    entry.get_mut("items")?.as_object_mut()?.retain(|id, _| used.contains(id.as_str()));
-    Some(entry)
+    let mut entry = SCRIPTS.as_ref().map_err(Clone::clone)?.get("pack").cloned().ok_or("the sample plans have no package")?;
+    let items = entry.get_mut("items").and_then(Value::as_object_mut).ok_or("the package of the sample plans has no items")?;
+    items.retain(|id, _| used.contains(id.as_str()));
+    entry["leaveOut"] = json!(true);
+    Ok(entry)
 }
 
 /// A plan as a drawing.
 pub struct Built {
     pub drawing: Drawing,
-    /// How many items of the package it shows none of.
+    /// How many items of the package it shows stand-ins of.
     pub missing: usize,
 }
 
@@ -144,34 +146,18 @@ pub fn build(plan: &SamplePlan, tell: &mut dyn FnMut(usize, usize) -> bool) -> R
     let mut s = Session::empty();
     s.new_drawing(true);
     s.set_views_deferred(true);
-    if cadcraft_engine::find_command(PACK_COMMAND).is_some()
-        && let Some(entry) = pack_entry(&steps)
-    {
-        s.execute(PACK_COMMAND, &entry).map_err(|e| e.to_string())?;
-    }
+    // First, so that a program without the package knows what to put in place of its items.
+    s.execute("library.pack", &pack_entry(&steps)?).map_err(|e| e.to_string())?;
     s.library.sync_io();
-    let mut missing = BTreeSet::new();
-    let mut has_sky = true;
     for (i, (cmd, params)) in steps.iter().enumerate() {
         if i % 32 == 0 && !tell(i, steps.len()) {
             return Ok(None);
         }
-        // The camera's exposure is set for the plan's sky. Without that sky the view finds its own.
-        let own_exposure = (cmd == "camera" && !has_sky).then(|| without_exposure(params));
-        let Err(e) = s.execute(cmd, own_exposure.as_ref().unwrap_or(params)) else { continue };
-        has_sky &= cmd != "backdrop";
-        let before = missing.len();
-        let mut named = BTreeSet::new();
-        pack_items(params, &mut named);
-        missing.extend(named.into_iter().filter(|id| s.library.item(id).is_none()));
-        // A later command may be about what an earlier one could not place.
-        if missing.is_empty() || (missing.len() == before && before == 0) {
-            return Err(format!("{cmd}: {e}"));
-        }
+        s.execute(cmd, params).map_err(|e| format!("{cmd}: {e}"))?;
     }
     s.set_views_deferred(false);
-    let missing = missing.len();
     let state = s.docs.drain(..).next().ok_or("the plan made no drawing")?;
+    let missing = state.doc.arch.stand_ins().len();
     Ok(Some(Built { drawing: (*state.doc).clone(), missing }))
 }
 
@@ -186,26 +172,8 @@ fn show_built(app: &mut CadApp, plan: &SamplePlan, built: Built) -> Value {
     if !app.ui.show_three_d {
         let _ = app.run("ui.show3d", json!({"on": true}));
     }
-    if built.missing > 0 {
-        let note = crate::tf!(
-            "{count} models and materials of this sample are in the package arch3d-samples, which is not installed.",
-            count = built.missing
-        );
-        app.session.echo(note.clone());
-        app.set_status(note);
-    }
     let walls = app.session.doc().map_or(0, |d| d.arch.walls.len());
     json!({ "name": plan.id, "walls": walls, "missing": built.missing })
-}
-
-/// The parameters of a camera that leaves its exposure to the view.
-fn without_exposure(camera: &Value) -> Value {
-    let mut camera = camera.clone();
-    if let Some(p) = camera.as_object_mut() {
-        p.remove("exposure");
-        p.remove("windowStops");
-    }
-    camera
 }
 
 /// A plan being built beside the window.
@@ -409,12 +377,19 @@ mod tests {
             assert!(state.path.is_none() && state.undo.is_empty(), "{}: new, with nothing to undo", plan.id);
             assert_eq!(state.title, plan.name);
             assert!(state.doc.arch.active_camera.is_some() && app.ui.show_three_d);
-            let auto = cadcraft_engine::doc::arch::ExposureSetting::Auto;
-            let cameras = &app.session.doc().expect("open").arch.cameras;
-            assert!(
-                !cameras.is_empty() && cameras.iter().all(|c| c.look.as_ref().is_some_and(|l| l.exposure == auto)),
-                "no exposure for a sky that is not there"
+            let arch = &app.session.doc().expect("open").arch;
+            let pack = arch.pack("arch3d-samples").expect("the plan lists its package");
+            let page: Value = serde_json::from_str(include_str!("../../../docs/arch3d/samples/pack.json")).expect("pack.json");
+            assert_eq!(
+                (json!(pack.address), json!(pack.bytes), json!(pack.sha256)),
+                (page["address"].clone(), page["bytes"].clone(), page["sha256"].clone())
             );
+            assert!(pack.check().is_ok() && pack.leave_out);
+            let look = arch.cameras.iter().find_map(|c| c.look.clone()).expect("a camera with a look");
+            let mut shown = look.clone();
+            arch.suit_missing_sky(&mut shown);
+            let auto = cadcraft_engine::doc::arch::ExposureSetting::Auto;
+            assert!(look.exposure != auto && shown.exposure == auto, "the exposure waits for the sky it was set for");
             let walls = app.canvas.frame_pending.expect("the plan will show the house");
             let ctx = egui::Context::default();
             crate::framework::install_headless(&ctx);

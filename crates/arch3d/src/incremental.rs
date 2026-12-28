@@ -691,6 +691,8 @@ struct FurnishingIn {
     /// Whether the model has the symbol (`furnishing.symbol` names its content): a missing one
     /// builds a box.
     has_symbol: bool,
+    /// What stands for it instead, when the drawing knows the item.
+    stand_in: Option<crate::stand_in::StandIn>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1150,8 +1152,10 @@ impl Sections {
         let furnishing_items = model
             .furnishings
             .iter()
-            .map(|f| {
+            .zip(crate::stand_in::stand_ins(model))
+            .map(|(f, stand_in)| {
                 let input = FurnishingIn {
+                    stand_in,
                     furnishing: f.clone(),
                     level: level_for(model, f.level),
                     floor: floor::furnishing_offset(model, f),
@@ -1161,7 +1165,7 @@ impl Sections {
                 (f.id, input)
             })
             .collect();
-        let furnishings = parts(pfu, furnishing_items, |i| painted(model, furnishing::furnishing_meshes(model, &i.furnishing)));
+        let furnishings = parts(pfu, furnishing_items, |i| painted(model, furnishing::meshes_with(model, &i.furnishing, i.stand_in.as_ref())));
 
         let electrical_items = model
             .electrical

@@ -239,6 +239,7 @@ impl<'a> RenderRequest<'a> {
     /// `legacy_night`), so `sunstudy` and other older callers behave as before.
     pub fn resolved_sun(&self) -> (Look, Option<[f64; 3]>) {
         let mut look = self.look.clone();
+        self.drawing.arch.suit_missing_sky(&mut look);
         let mut dir = self.sun_dir;
         match self.sun {
             SunChoice::Dir(d) if dir.is_none() => dir = Some(d),

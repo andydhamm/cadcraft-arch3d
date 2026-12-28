@@ -527,8 +527,9 @@ impl Library {
 
     /// Fill in material specs for sample/installed/user items of kind Material that lack one.
     fn fill_material_specs(&mut self) {
+        let is_ours = |catalog: &str| matches!(catalog, "sample" | "user") || catalog.starts_with("installed:");
         for r in &mut self.items {
-            if r.kind == ItemKind::Material && r.material.is_none() && matches!(r.catalog.as_str(), "sample" | "installed" | "user") {
+            if r.kind == ItemKind::Material && r.material.is_none() && is_ours(&r.catalog) {
                 let class = cadcraft_arch::material_library::class_of_keywords(&r.keywords);
                 r.material = Some(MaterialSpec { class: class.to_string(), texture: Some(r.id.clone()), size: [1.0, 1.0], ..Default::default() });
             }

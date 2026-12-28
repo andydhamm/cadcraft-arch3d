@@ -8,7 +8,7 @@
 //! rotation; a mirrored furnishing reverses its triangles so they stay wound outward.
 //!
 //! A furnishing whose symbol is missing (a drawing opened without it) is a box of its size named
-//! [`MISSING_SYMBOL_MATERIAL`], so the object still shows. Every furnishing probes by its placed
+//! [`MISSING_SYMBOL_MATERIAL`], so the object still shows, or what [`crate::stand_in`] makes of it. Every furnishing probes by its placed
 //! box ([`FurnishingBox`]), since symbol meshes need not be closed.
 
 use std::collections::BTreeSet;
@@ -19,6 +19,7 @@ use cadcraft_doc::{ArchId, ArchModel};
 use cadcraft_geom::{Vec2, Vec3};
 
 use crate::copies::{CopyOf, Place, Placed};
+use crate::stand_in::StandIn;
 use crate::{MaterialDef, Mesh, Scene3d, level_for};
 
 /// The material of the box that stands in for a missing symbol.
@@ -57,6 +58,11 @@ fn placeable(f: &Furnishing) -> bool {
 /// the symbol is missing or gives no mesh. Nothing for a non-finite placement or a size that is not
 /// positive.
 pub fn furnishing_meshes(model: &ArchModel, f: &Furnishing) -> Vec<Mesh> {
+    meshes_with(model, f, None)
+}
+
+/// [`furnishing_meshes`], with what stands for `f` where its symbol is missing and the drawing knows the item.
+pub(crate) fn meshes_with(model: &ArchModel, f: &Furnishing, stand_in: Option<&StandIn>) -> Vec<Mesh> {
     if !placeable(f) {
         return Vec::new();
     }
@@ -75,7 +81,11 @@ pub fn furnishing_meshes(model: &ArchModel, f: &Furnishing) -> Vec<Mesh> {
         }
         None => Vec::new(),
     };
-    let mut meshes = if meshes.is_empty() { missing_box(f, floor).into_iter().collect() } else { meshes };
+    let mut meshes = match stand_in {
+        _ if !meshes.is_empty() => meshes,
+        Some(s) => crate::stand_in::meshes(s, f, floor),
+        None => missing_box(f, floor).into_iter().collect(),
+    };
     for m in &mut meshes {
         m.level_elevation = level;
     }
@@ -272,6 +282,7 @@ pub fn furnishing_box(model: &ArchModel, f: &Furnishing) -> Option<FurnishingBox
 /// roughness, tile [1, 1], and its texture `sym:<key>:t<t>` (inserted into `scene.textures`) when it
 /// has a valid one.
 pub fn symbol_materials(model: &ArchModel, scene: &mut Scene3d) {
+    crate::stand_in::materials(model, scene);
     let furnishing_keys: BTreeSet<&str> = model.furnishings.iter().map(|f| f.symbol.as_str()).collect();
     let pull_keys: BTreeSet<&str> = model.cabinets.iter().filter_map(|c| c.pull_symbol.as_deref()).collect();
     for key in furnishing_keys {

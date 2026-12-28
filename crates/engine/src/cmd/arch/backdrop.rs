@@ -225,7 +225,22 @@ impl Sky {
         Ok(Sky { light, detail, shown: display_image(&img, 1024) })
     }
 
-    fn store(self, arch: &mut ArchModel, key: &str) {
+    /// Give the middle of the sky `luminance` (cd/m²).
+    fn set_luminance(&mut self, key: &str, luminance: f64) -> std::result::Result<(), String> {
+        let middle = reading(key, &self.light).middle;
+        if middle <= 0.0 {
+            return Err(format!("`{key}` has a black sky: `skyLuminance` cannot scale it"));
+        }
+        self.light.nits = Some(luminance / middle);
+        Ok(())
+    }
+
+    fn store(mut self, arch: &mut ArchModel, key: &str) {
+        if let Some(luminance) = arch.sky_luminance.remove(key)
+            && let Err(e) = self.set_luminance(key, luminance)
+        {
+            log::warn!("backdrop: {e}");
+        }
         arch.image_files.remove(&sky_detail_key(key));
         arch.image_files.extend(self.detail.map(|file| (sky_detail_key(key), file)));
         arch.hdr_images.insert(key.to_string(), self.light);
@@ -299,6 +314,8 @@ fn run_backdrop(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
     }
     let mut image = None;
     let mut hdr_image = None;
+    // The luminance of a sky whose picture is still missing.
+    let mut later = None;
     let colour_str = obj.get("color").and_then(Value::as_str);
     let top_str = obj.get("topColor").and_then(Value::as_str);
     let bottom_str = obj.get("bottomColor").and_then(Value::as_str);
@@ -367,13 +384,11 @@ fn run_backdrop(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
                 (None, None) => return Err(bad("backdrop", "one of `item` or `path` is required")),
             };
             let mut read = bytes.map(|b| Sky::read(&key, &b)).transpose().map_err(|e| bad("backdrop", e))?;
-            if let Some(brightness) = brightness_param(obj)? {
-                let sky = read.as_mut().ok_or_else(|| bad("backdrop", format!("{}: `skyLuminance` needs the picture", packs::no_item(s, &key))))?;
-                let middle = reading(&key, &sky.light).middle;
-                if middle <= 0.0 {
-                    return Err(bad("backdrop", format!("`{key}` has a black sky: `skyLuminance` cannot scale it")));
-                }
-                sky.light.nits = Some(brightness / middle);
+            let brightness = brightness_param(obj)?;
+            match (&mut read, brightness) {
+                (Some(sky), Some(b)) => sky.set_luminance(&key, b).map_err(|e| bad("backdrop", e))?,
+                (None, Some(b)) => later = Some((key.clone(), b)),
+                _ => {}
             }
             let intensity = intensity_param(obj)?.unwrap_or(1.0);
             let rotation = rotation_param(obj)?.unwrap_or(0.0);
@@ -390,6 +405,10 @@ fn run_backdrop(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
     if let Some((id, img)) = image {
         d.arch.images.insert(id.clone(), img);
     }
+    if let Some(Backdrop::Hdri { image, .. }) = &new {
+        d.arch.sky_luminance.remove(image);
+    }
+    d.arch.sky_luminance.extend(later);
     if let Some((id, sky)) = hdr_image {
         sky.store(&mut d.arch, &id);
     }

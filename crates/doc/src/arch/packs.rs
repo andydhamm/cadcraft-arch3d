@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
-use super::{ArchModel, Backdrop, Camera3d, Finish, MaterialRef, MaterialSpec, sky_detail_key};
+use super::{ArchModel, Backdrop, Camera3d, ExposureSetting, Finish, Look, MaterialRef, MaterialSpec, sky_detail_key};
 
 /// Most packages one drawing lists.
 pub const MAX_PACKS: usize = 64;
@@ -87,9 +87,12 @@ pub struct PackItem {
     /// What the plan draws of a symbol: a closed outline at `size`, centred, in metres. Without it, a rectangle.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub outline: Vec<[f64; 2]>,
-    /// The mean colour of a material, `#rrggbb`.
+    /// The mean colour of a material or a model, `#rrggbb`.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub color: String,
+    /// `none` for a model the 3D view leaves out while it is missing, because any stand-in would be in the way.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub stand_in: String,
 }
 
 /// The kinds of item a package holds.
@@ -243,6 +246,9 @@ impl PackItem {
         if !self.color.is_empty() && self.rgb().is_none() {
             return Err("`color` must be #rrggbb".into());
         }
+        if !matches!(self.stand_in.as_str(), "" | "none") {
+            return Err("`standIn` can only be \"none\"".into());
+        }
         Ok(())
     }
 
@@ -250,6 +256,11 @@ impl PackItem {
     pub fn plain_material(&self, id: &str) -> MaterialSpec {
         let name = if self.name.is_empty() { id } else { &self.name };
         MaterialSpec { name: name.chars().take(120).collect(), colour: self.rgb().unwrap_or([200; 3]), ..Default::default() }
+    }
+
+    /// Whether the 3D view shows nothing in place of its model.
+    pub fn has_no_stand_in(&self) -> bool {
+        self.stand_in == "none"
     }
 
     /// The colour as sRGB bytes.
@@ -317,6 +328,22 @@ pub(super) fn read_packs<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<PlanPack
 }
 
 impl ArchModel {
+    /// Whether the picture of the sky behind `look` is missing. The view then shows a plain sky.
+    pub fn lacks_sky(&self, look: &Look) -> bool {
+        let hdri = |b: &&Backdrop| matches!(b, Backdrop::Hdri { .. });
+        let Some(Backdrop::Hdri { image, .. }) = look.backdrop.as_ref().filter(hdri).or(self.backdrop.as_ref()) else { return false };
+        !self.hdr_images.get(image).is_some_and(|i| i.is_valid())
+    }
+
+    /// Take an exposure the drawing or one of its cameras set out of `look` while the sky it was set for is missing:
+    /// the view finds its own for the plain sky.
+    pub fn suit_missing_sky(&self, look: &mut Look) {
+        let set_here = || std::iter::once(&self.look).chain(self.cameras.iter().filter_map(|c| c.look.as_ref())).any(|l| l.exposure == look.exposure);
+        if self.lacks_sky(look) && set_here() {
+            (look.exposure, look.window_stops) = (ExposureSetting::Auto, 0.0);
+        }
+    }
+
     /// The package `name` the drawing lists.
     pub fn pack(&self, name: &str) -> Option<&PlanPack> {
         self.packs.iter().find(|p| p.name == name)
