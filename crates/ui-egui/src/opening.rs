@@ -97,6 +97,11 @@ impl Opening {
         if self.sample.is_some() {
             return true;
         }
+        self.reading()
+    }
+
+    /// Whether any file is still being read.
+    pub fn reading(&self) -> bool {
         !self.jobs.is_empty()
     }
 

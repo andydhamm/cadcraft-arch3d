@@ -171,10 +171,25 @@ pub fn build(plan: &SamplePlan, tell: &mut dyn FnMut(usize, usize) -> bool) -> R
 }
 
 /// Show `built` as a new drawing without a file: Save asks for a name.
+/// Show the house in the plan, not the whole garden: its walls with some room around them.
+fn frame_house(app: &mut CadApp) {
+    let (width, height) = app.session.viewport_px;
+    let Ok(state) = app.session.state_mut() else { return };
+    let bounds = cadcraft_geom::Bounds2::from_points(state.doc.arch.walls.iter().flat_map(|w| [w.start, w.end]));
+    if bounds.is_empty() {
+        return;
+    }
+    let mut view = state.view();
+    view.center = bounds.center();
+    view.height = bounds.height().max(bounds.width() * height / width.max(1.0)) * 1.4;
+    state.set_view(view);
+}
+
 fn show_built(app: &mut CadApp, plan: &SamplePlan, built: Built) -> Value {
     app.session.open_drawing(built.drawing, crate::i18n::t(plan.name), None);
     app.ui.start_tab = false;
-    app.canvas.zoom_pending = true;
+    app.canvas.zoom_pending = false;
+    frame_house(app);
     if !app.ui.show_three_d {
         let _ = app.run("ui.show3d", json!({"on": true}));
     }
@@ -390,6 +405,8 @@ mod tests {
             let state = app.session.state().expect("a drawing is open");
             assert!(state.path.is_none() && state.undo.is_empty(), "{}: new, with nothing to undo", plan.id);
             assert_eq!(state.title, plan.name);
+            let view = state.view();
+            assert!((5.0..40.0).contains(&view.height) && view.center.x > 1.0 && view.center.y > 1.0, "the plan shows the house: {view:?}");
             assert!(state.doc.arch.active_camera.is_some() && app.ui.show_three_d);
         }
     }
@@ -405,6 +422,7 @@ mod tests {
         let input = || egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(1600.0, 900.0))), ..Default::default() };
         app.run("home.sampleplan", json!({"name": "kitchen"})).expect("starts");
         assert!(app.opening.sample.is_some() && app.session.docs.is_empty());
+        assert!(crate::start_page::shows(&app), "the page stays until the house is there");
         assert!(cancel(&mut app) && !cancel(&mut app));
         ctx.run_ui(input(), |ui| app.ui(ui)).textures_delta.clear();
         assert!(app.session.docs.is_empty(), "a stopped plan does not open");

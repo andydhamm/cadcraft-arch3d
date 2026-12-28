@@ -5,7 +5,7 @@
 
 use std::collections::BTreeSet;
 
-use cadcraft_arch::furnishing::{furnishing_layer, plan_outline};
+use cadcraft_arch::furnishing::{PlanOutlines, furnishing_layer};
 use cadcraft_doc::arch::ArchModel;
 use craft_dxf::Tag;
 
@@ -17,8 +17,9 @@ pub(crate) const FURNISHING_PROXY_MARKER: &str = "CADCRAFT-FURNISHING";
 /// model's own `MAX_FURNISHINGS`).
 pub(crate) fn proxy_furnishing_entities(m: &ArchModel) -> Vec<(String, String, Vec<Tag>)> {
     let mut out = Vec::new();
+    let mut outlines = PlanOutlines::default();
     for f in m.furnishings.iter().take(cadcraft_doc::arch::MAX_FURNISHINGS) {
-        let pts = plan_outline(m, f);
+        let pts = outlines.of(m, f);
         if pts.len() < 3 || pts.iter().any(|p| !p.is_finite()) {
             continue;
         }

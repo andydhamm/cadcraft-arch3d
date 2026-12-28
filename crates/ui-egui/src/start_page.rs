@@ -30,9 +30,10 @@ pub fn install_library_readers() {
     });
 }
 
-/// Whether the start page shows: Home Design with no drawing open and nothing opening.
+/// Whether the start page shows: Home Design with no drawing open and no file being read. It stays while a sample plan
+/// picked on it is built.
 pub fn shows(app: &CadApp) -> bool {
-    app.ui.workspace == WorkspaceKind::HomeDesign && app.session.docs.is_empty() && !app.opening.busy()
+    app.ui.workspace == WorkspaceKind::HomeDesign && app.session.docs.is_empty() && !app.opening.reading()
 }
 
 /// What the desktop launch line asks to open.
