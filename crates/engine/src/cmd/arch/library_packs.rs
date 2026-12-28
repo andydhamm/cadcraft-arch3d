@@ -300,6 +300,7 @@ mod tests {
         assert!(t.log.iter().any(|l| l.contains("5 things") && l.contains("garden-set 1.2")), "{:?}", t.log);
         let bare = t.doc().unwrap().arch.clone();
         assert_eq!(bare.stand_ins().len(), 4);
+        assert_eq!(bare.materials["g:slate"].colour, [90, 100, 110], "its mean colour");
         assert_eq!(bare.furnishings, whole.furnishings);
         let boxes = cadcraft_arch3d::build(&bare);
         assert_eq!(boxes.meshes.iter().filter(|m| m.material == cadcraft_arch3d::furnishing::MISSING_SYMBOL_MATERIAL).count(), 3);

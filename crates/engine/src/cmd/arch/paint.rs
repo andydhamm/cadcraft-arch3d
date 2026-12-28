@@ -212,10 +212,8 @@ pub(super) fn resolve_material(s: &mut Session, raw: &str) -> Result<Resolved> {
 /// The plain color that stands for material `id` of a package that is not installed.
 fn material_stand_in(s: &Session, id: &str) -> Option<Resolved> {
     let (_, item) = s.doc().ok()?.arch.pack_item(id).filter(|(_, i)| i.kind == "material")?;
-    let mean = item.rgb().unwrap_or([200; 3]);
-    let name = if item.name.is_empty() { id } else { &item.name };
-    let spec = MaterialSpec { name: name.chars().take(120).collect(), colour: mean, ..Default::default() };
-    Some(Resolved { mean, spec: Some((id.to_string(), spec)), ..Resolved::plain(MaterialRef::Item(id.to_string())) })
+    let spec = item.plain_material(id);
+    Some(Resolved { mean: spec.colour, spec: Some((id.to_string(), spec)), ..Resolved::plain(MaterialRef::Item(id.to_string())) })
 }
 
 /// Material `id` of the library, with its pictures.

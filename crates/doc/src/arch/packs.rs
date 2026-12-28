@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
-use super::{ArchModel, Backdrop, Camera3d, Finish, MaterialRef, sky_detail_key};
+use super::{ArchModel, Backdrop, Camera3d, Finish, MaterialRef, MaterialSpec, sky_detail_key};
 
 /// Most packages one drawing lists.
 pub const MAX_PACKS: usize = 64;
@@ -246,6 +246,12 @@ impl PackItem {
         Ok(())
     }
 
+    /// The plain colour that stands for material `id` without its picture.
+    pub fn plain_material(&self, id: &str) -> MaterialSpec {
+        let name = if self.name.is_empty() { id } else { &self.name };
+        MaterialSpec { name: name.chars().take(120).collect(), colour: self.rgb().unwrap_or([200; 3]), ..Default::default() }
+    }
+
     /// The colour as sRGB bytes.
     pub fn rgb(&self) -> Option<[u8; 3]> {
         match MaterialRef::parse(&self.color) {
@@ -406,7 +412,7 @@ impl ArchModel {
             if self.hdr_images.get(*id).is_some_and(|sky| sky.nits.is_some()) {
                 continue;
             }
-            self.images.remove(*id);
+            let had = self.images.remove(*id).is_some();
             self.images.remove(&format!("{id}:normal"));
             self.hdr_images.remove(*id);
             self.image_files.remove(&sky_detail_key(id));
@@ -416,6 +422,8 @@ impl ArchModel {
                 spec.texture = None;
                 spec.maps = Default::default();
                 spec.colour = item.rgb().unwrap_or(spec.colour);
+            } else if had && item.kind == "material" {
+                self.materials.insert((*id).to_string(), item.plain_material(id));
             }
         }
     }

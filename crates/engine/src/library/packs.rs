@@ -406,7 +406,11 @@ impl Piece {
     fn put(&self, arch: &mut ArchModel) {
         match self {
             Piece::Model(rec, mesh) => fill_symbol(arch, rec, mesh),
-            Piece::Material(m) => (**m).clone().store(arch),
+            Piece::Material(m) => {
+                // The plain colour that stood for it.
+                arch.materials.remove(m.item());
+                (**m).clone().store(arch);
+            }
             Piece::Backdrop(id, picture) => (**picture).clone().store(arch, id),
         }
     }
