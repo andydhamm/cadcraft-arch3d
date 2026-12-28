@@ -151,11 +151,15 @@ pub fn build(plan: &SamplePlan, tell: &mut dyn FnMut(usize, usize) -> bool) -> R
     }
     s.library.sync_io();
     let mut missing = BTreeSet::new();
+    let mut has_sky = true;
     for (i, (cmd, params)) in steps.iter().enumerate() {
         if i % 32 == 0 && !tell(i, steps.len()) {
             return Ok(None);
         }
-        let Err(e) = s.execute(cmd, params) else { continue };
+        // The camera's exposure is set for the plan's sky. Without that sky the view finds its own.
+        let own_exposure = (cmd == "camera" && !has_sky).then(|| without_exposure(params));
+        let Err(e) = s.execute(cmd, own_exposure.as_ref().unwrap_or(params)) else { continue };
+        has_sky &= cmd != "backdrop";
         let before = missing.len();
         let mut named = BTreeSet::new();
         pack_items(params, &mut named);
@@ -192,6 +196,16 @@ fn show_built(app: &mut CadApp, plan: &SamplePlan, built: Built) -> Value {
     }
     let walls = app.session.doc().map_or(0, |d| d.arch.walls.len());
     json!({ "name": plan.id, "walls": walls, "missing": built.missing })
+}
+
+/// The parameters of a camera that leaves its exposure to the view.
+fn without_exposure(camera: &Value) -> Value {
+    let mut camera = camera.clone();
+    if let Some(p) = camera.as_object_mut() {
+        p.remove("exposure");
+        p.remove("windowStops");
+    }
+    camera
 }
 
 /// A plan being built beside the window.
@@ -395,6 +409,8 @@ mod tests {
             assert!(state.path.is_none() && state.undo.is_empty(), "{}: new, with nothing to undo", plan.id);
             assert_eq!(state.title, plan.name);
             assert!(state.doc.arch.active_camera.is_some() && app.ui.show_three_d);
+            let cameras = app.run("arch.cameras", json!({})).expect("cameras");
+            assert!(cameras["cameras"][0]["look"]["exposure"]["ev100"].is_null(), "no exposure for a sky that is not there: {cameras}");
             let walls = app.canvas.frame_pending.expect("the plan will show the house");
             let ctx = egui::Context::default();
             crate::framework::install_headless(&ctx);
