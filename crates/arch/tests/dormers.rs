@@ -219,10 +219,13 @@ fn the_rafters_stop_at_headers_round_a_skylight_and_a_dormer() {
         let through: Vec<&Board> = boards.iter().filter(|b| b.part != "ridge" && overlap(b, lo, hi)).collect();
         assert!(through.is_empty(), "{kind:?}: {through:?}");
         let count = |part: &str| boards.iter().filter(|b| b.part == part).count();
-        assert_eq!((count("header"), count("trimmer")), (2, 2), "{kind:?}");
+        assert_eq!((count("header"), count("trimmer")), (4, 4), "{kind:?}: two boards on every side");
         for h in boards.iter().filter(|b| b.part == "header") {
             let (a, b) = box_of(&h.ring);
-            assert!(near(a.x, lo.x) && near(b.x, hi.x) && (near(a.y, hi.y) || near(b.y, lo.y)), "{kind:?}: {a:?} {b:?}");
+            let w = b.y - a.y;
+            let above = near(a.y, hi.y) || near(a.y, hi.y + w);
+            let below = near(b.y, lo.y) || near(b.y, lo.y - w);
+            assert!(near(a.x, lo.x) && near(b.x, hi.x) && (above || below), "{kind:?}: {a:?} {b:?}");
         }
         // Below the hole and above it the rafters stand where they stood.
         let feet = |boards: &[Board]| boards.iter().filter(|b| b.part == "rafter" && box_of(&b.ring).0.y < 0.0).count();

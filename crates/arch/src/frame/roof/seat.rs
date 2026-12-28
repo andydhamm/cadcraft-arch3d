@@ -24,6 +24,9 @@ const ONE_EAVE: f64 = 5e-3;
 /// The least stretch of a wall under a slope that gets a height of its own (m).
 const STRETCH: f64 = 0.3;
 
+/// What is left of a wall beside such a stretch does not get plates of its own below this (m).
+const REST: f64 = 0.35;
+
 /// The slopes of one roof with the level it is on.
 pub(in crate::frame) type Slopes = (u32, Vec<Slope>);
 
@@ -95,7 +98,8 @@ fn heads_under(s: &Slope, r: usize, w: &WallAt, (a, b, half): (Vec2, Vec2, f64))
     let seat = seat.max(LEAST_SEAT).min(2.0 * half);
     let line = w.wall.start.mid(w.wall.end);
     let stretch = |(u0, u1): (f64, f64)| {
-        let u = ((u0 - from).max(0.0), (u1 - from).min(len));
+        // A little left over at a corner of the walls goes with it.
+        let u = (if u0 - from < REST { 0.0 } else { u0 - from }, if u1 - from > len - REST { len } else { u1 - from });
         (u.1 - u.0 > STRETCH.min(len / 2.0)).then(|| {
             let mid = a + d * ((u.0 + u.1) / 2.0);
             let low = s.under(mid + down * half);

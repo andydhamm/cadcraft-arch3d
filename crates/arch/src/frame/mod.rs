@@ -259,9 +259,9 @@ impl HouseFrame {
             let (w, here) = (&p.input.wall, caps.get(id)?);
             Some((*id, storeys::cut(here, crate::wall_top::wall_span(model, w)?, w.start.dist(w.end))?))
         }));
-        let under: Vec<(u32, _)> = ceilings.iter().map(|c| (c.level(), c.place(&timber))).collect();
+        let under: Vec<(u32, _)> = ceilings.iter().filter_map(|c| Some((c.level(), c.place(&timber)?))).collect();
         let (rests, stops) = if model.roofs.is_empty() { Default::default() } else { rests_of(model, &walls, &cuts) };
-        let roofs = roof_inputs(model, (&rests, &stops)).into_iter().map(|(id, mut i)| {
+        let roofs = roof_inputs(model, timber.layout.interior_stud.width, (&rests, &stops)).into_iter().map(|(id, mut i)| {
             i.ceilings = under.iter().filter(|(level, _)| *level == i.roof.level).map(|(_, c)| c.clone()).collect();
             (id, i)
         });
@@ -712,7 +712,7 @@ fn ceiling_beside(model: &ArchModel, w: &WallAt, p: Vec2) -> Option<f64> {
 }
 
 /// What the frame of every roof is laid out from.
-fn roof_inputs(model: &ArchModel, (rests, stops): (&[roof::Rest], &[roof::Stop])) -> Vec<(ArchId, roof::RoofIn)> {
+fn roof_inputs(model: &ArchModel, plate: f64, (rests, stops): (&[roof::Rest], &[roof::Stop])) -> Vec<(ArchId, roof::RoofIn)> {
     let holes = crate::dormer::standing_in(model);
     let beside = roof::beside(&model.roofs);
     let one = |r: &Roof| {
@@ -732,6 +732,8 @@ fn roof_inputs(model: &ArchModel, (rests, stops): (&[roof::Rest], &[roof::Stop])
             rests: rests.iter().filter(|q| within(q)).cloned().collect(),
             stops: stops.iter().filter(|s| near(&[s.a, s.b]) && s.z.1 > lo && s.z.0 < hi + 0.5).copied().collect(),
             beside: beside(r),
+            dormers: holes.iter().any(|b| b.roof == r.id && b.kind != cadcraft_doc::arch::DormerKind::Skylight),
+            ends: roof::ends::of(model, r, plate),
             under: roof::in_the_way(&model.roofs, r),
             vaults: model.rooms.iter().filter(vaulted).map(|q| q.polygon.clone()).collect(),
             ..Default::default()

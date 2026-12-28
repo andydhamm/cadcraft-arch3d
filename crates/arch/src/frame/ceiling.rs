@@ -37,6 +37,8 @@ const STRIP: f64 = 1.0;
 const FREE_SPAN: f64 = 4.9;
 /// Sides that turn by less than this run the same way, as a sine.
 const SAME_WAY: f64 = 0.02;
+/// A roof that rises less than this lies level over the joists.
+const FLAT: f64 = 0.06;
 /// The least height of the end of a joist cut along a rafter (m).
 const LEAST_END: f64 = 0.05;
 /// How far behind the face of a wall the rim of the floor it stands on lies at most (m).
@@ -470,9 +472,22 @@ impl CeilingIn {
         self.rests = rests.iter().filter(there).cloned().collect();
     }
 
-    /// Its outline and the height its joists go up to.
-    pub fn place(&self, timber: &Timber) -> (Vec<Vec<Vec2>>, f64) {
-        (self.outline.clone(), self.foot + self.own.ceiling_joist.as_ref().unwrap_or(&timber.layout.ceiling_joist).depth)
+    /// The size its joists are asked to have.
+    fn size(&self, timber: &Timber) -> LumberSize {
+        LumberSize { plies: 1, ..self.own.ceiling_joist.clone().unwrap_or_else(|| timber.layout.ceiling_joist.clone()) }
+    }
+
+    /// The size they get: under a flat roof they are no deeper than there is room for under its rafters. `None` where none
+    /// fit.
+    fn fitting(&self, timber: &Timber) -> Option<LumberSize> {
+        let flat = self.slopes.iter().filter(|s| s.grad.len() < FLAT && s.rings.iter().any(|r| self.outline.iter().any(|o| near(o, r))));
+        let least = flat.flat_map(|s| self.outline.iter().flatten().map(|p| s.under(*p))).fold(f64::INFINITY, f64::min);
+        self.size(timber).fitting(timber.standard, (least - self.foot).max(0.0))
+    }
+
+    /// Its outline and the height its joists go up to; `None` where it gets none.
+    pub fn place(&self, timber: &Timber) -> Option<(Vec<Vec<Vec2>>, f64)> {
+        Some((self.outline.clone(), self.foot + self.fitting(timber)?.depth))
     }
 }
 
@@ -487,7 +502,7 @@ struct Patch {
 /// The joists of the ceiling `c`.
 pub(super) fn lay(c: &CeilingIn, timber: &Timber) -> CeilingMade {
     let layout = &timber.layout;
-    let size = LumberSize { plies: 1, ..c.own.ceiling_joist.clone().unwrap_or_else(|| layout.ceiling_joist.clone()) };
+    let size = c.size(timber);
     let spacing = c.own.ceiling_joist_spacing.unwrap_or(layout.ceiling_joist_spacing);
     let mut made = Made { c, timber, size, spacing, boards: Vec::new(), notes: Vec::new(), far: false, taken: Vec::new() };
     made.all();
@@ -562,12 +577,9 @@ impl Made<'_> {
         out
     }
 
-    /// Under a flat roof the joists are no deeper than there is room for under its rafters; whether any fit.
+    /// Takes the size there is room for; whether any fits.
     fn fits(&mut self) -> bool {
-        let c = self.c;
-        let flat = c.slopes.iter().filter(|s| s.grad.len() < 0.06 && s.rings.iter().any(|r| c.outline.iter().any(|o| near(o, r))));
-        let least = flat.flat_map(|s| c.outline.iter().flatten().map(|p| s.under(*p))).fold(f64::INFINITY, f64::min);
-        match self.size.fitting(self.timber.standard, (least - c.foot).max(0.0)) {
+        match self.c.fitting(self.timber) {
             Some(size) if size != self.size => {
                 self.say(format!("the joists over its ceiling are {size}: {} does not fit under the roof", self.size));
                 self.size = size;

@@ -15,10 +15,12 @@ use lines::Beam;
 use slope::{Fold, Meeting, Side, Slope, What};
 
 pub(super) mod cut;
+pub(super) mod ends;
 mod lines;
 mod rafters;
 pub(super) mod seat;
 pub(super) mod slope;
+mod ties;
 
 /// What is left over the rafters in the thickness of a roof for the boards on them (m).
 const SHEATHING: f64 = 0.016;
@@ -87,6 +89,10 @@ pub(super) struct RoofIn {
     pub under: Vec<Roof>,
     /// The rooms under it whose ceiling is its underside.
     pub vaults: Vec<Vec<Vec2>>,
+    /// Whether a dormer with walls of its own stands in it.
+    pub dormers: bool,
+    /// Its upright ends.
+    pub ends: Vec<ends::End>,
     /// The outlines of the ceiling joists under it and the height of their tops.
     pub ceilings: Vec<Ceiling>,
 }
@@ -436,7 +442,7 @@ pub(super) fn lay(id: ArchId, i: &RoofIn, timber: &Timber) -> RoofMade {
             lay.posts(b);
         }
     }
-    let on_lines: Vec<MemberKey> = lay.out.all().iter().map(|m| m.key).collect();
+    let on_lines: Vec<MemberKey> = if stepped { lay.out.all().iter().map(|m| m.key).collect() } else { Vec::new() };
     let starts = starts(&slopes, &beams, &i.rests, (lookouts, &i.ceilings));
     let hips: Vec<&Beam> = beams.iter().filter(|b| b.fold == Fold::Hip).collect();
     for (s, start) in slopes.iter().zip(starts).filter(|(s, _)| s.roof == id) {
@@ -444,7 +450,17 @@ pub(super) fn lay(id: ArchId, i: &RoofIn, timber: &Timber) -> RoofMade {
         rafters::lay(&mut lay, s, (&holes, &hips), start, lookouts);
     }
     let mut notes = notes;
+    for e in &i.ends {
+        ends::lay(&mut lay, e, timber.layout.stud_spacing);
+    }
+    if own.and_then(|f| f.ties).unwrap_or(true) {
+        let spacing = slopes.iter().map(|s| s.spacing).fold(0.0, f64::max);
+        notes.extend(ties::lay(&mut lay, i, spacing));
+    }
     let mut members = lay.out.done();
+    if i.dormers {
+        notes.push("the walls and the roofs of its dormers are not framed".to_string());
+    }
     if stepped {
         notes.push("two of its slopes lie beside each other at different heights: each has a rafter of its own along that line".to_string());
     }
