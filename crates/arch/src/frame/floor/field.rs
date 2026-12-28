@@ -200,6 +200,8 @@ impl<'a> Bay<'a> {
         // The boards of the headers with their edges: they go beside all the rims.
         let mut headers: Vec<(Vec<Vec2>, Edge)> = Vec::new();
         for ring in &field.rings {
+            // On a step less deep than a board is thick the boards of its three edges would stand in one another.
+            let free = free && !ring.iter().any(|e| e.a.dist(e.b) < w);
             let plies = |e: &Edge| match e.along {
                 Along::Nothing => 0,
                 Along::Rim | Along::Ledger => 1,

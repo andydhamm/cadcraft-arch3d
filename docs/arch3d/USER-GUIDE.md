@@ -503,8 +503,9 @@ cargo run -q -p cadcraft-cli -- run --metric \
     wall. The joists beside them keep their places. A wall counts as along the joists when it is less than 1.15 degrees
     off them, by the joists of its own room where that has its own. A door in the wall changes nothing. The two go from
     one support of the joists to the next, in every such stretch with 0.6 m or more of the wall on it, so a wall shorter
-    than that gets none. Where the wall ends over a hole they end at its header, and along a hole the double joists there
-    carry it. Two walls side by side have two joists each; walls so close that these would stand in one another share
+    than that gets none. Where the wall ends over a hole they end at its header, and along a hole, or along the edge of
+    a room whose joists run another way, the double boards there carry it. They end at a slanted edge of the floor as the
+    other joists do. Beside a hole at a slant to the joists the boards round the hole carry the wall. Two walls side by side have two joists each; walls so close that these would stand in one another share
     them. Right over a wall or a beam that runs the same way under the floor one joist is enough, unless `bearing` says
     that this wall carries nothing. An outside wall, a curved one, and one whose studs come up from the storey below
     (`balloon`) get none. The framing plan gives their size as it does for other double boards (`(2) 2x10`), and
@@ -515,8 +516,8 @@ cargo run -q -p cadcraft-cli -- run --metric \
     and no room; `notes` says so. Give such a room another type if it is none. The wooden floor beside a garage goes on
     under the wall between the two and ends there with a rim, on a plate on a stem wall. The foundation has none under an
     inside wall, so the frame shows one there, with its footing. Where the frame shows, the concrete of the garage also
-    goes out under the outside walls round it, lower at a door that stands lower. A storey over a garage has joists like
-    any other.
+    goes out under the outside walls round it, lower at a door that stands lower, and under the wall between two garages. A storey over a garage has joists like
+    any other. No steps are drawn between a house and a garage that lies lower: put a stair there.
   - **One wall** (`wall.framing {"ids":["w0"], ...}`): `studSize`, `studSpacing`, `topPlates` (1 to 3), `bearing`
     (whether an inside wall carries something; not said, one does where joists would run free more than 4.9 m),
     `cornerLayout` (`three` or `twoAndClips`), `junctionLayout` (`pair`, or `ladder` for short pieces between two

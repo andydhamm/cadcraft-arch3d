@@ -315,6 +315,71 @@ fn two_garages_side_by_side_have_concrete_under_the_wall_between_them() {
     assert!(floors(&m).is_empty(), "{:?}", floors(&m).iter().map(|x| x.key.to_string()).collect::<Vec<_>>());
 }
 
+/// A wall that ends free in the garage stands on its concrete, on both sides.
+#[test]
+fn a_wall_that_ends_in_a_garage_has_no_wood_under_it() {
+    let (mut m, id) = in_line();
+    let w = inside(&mut m, (7.0, 4.0), (10.0, 4.0));
+    let ring = [(7.05, 0.1), (11.9, 0.1), (11.9, 6.9), (7.05, 6.9), (7.05, 4.05), (10.0, 4.05), (10.0, 3.95), (7.05, 3.95)];
+    m.rooms.iter_mut().filter(|r| r.id == id).for_each(|r| r.polygon = ring.map(|(x, y)| at(x, y)).to_vec());
+    for (name, m) in [("ends free", m.clone()), ("turned", turned(&m, 30.0)), ("round", turned(&m, 180.0))] {
+        assert_eq!(in_the_garage(&m, id), Vec::<String>::new(), "{name}");
+        assert_eq!(overlaps(name, &members(&m)), Vec::<String>::new());
+        assert_eq!(floors(&m).len(), floors(&in_line().0).len(), "{name}");
+        let (w, edges) = (m.wall(w).expect("a wall"), concrete(&m, ConcretePart::Edge));
+        for k in 1..20 {
+            let p = w.start.lerp(w.end, 0.05 + f64::from(k) / 22.0);
+            assert_eq!(edges.iter().filter(|c| point_in_polygon(&c.ring, p)).count(), 1, "{name}: {k}");
+        }
+    }
+}
+
+/// Houses without rooms, whose garage is found from its door and the walls round it: that outline goes into the places
+/// where walls of two thicknesses meet, and the edge of the floor has steps of a few centimetres there.
+#[test]
+fn plates_end_at_one_another_beside_a_garage_without_a_room() {
+    type Scene = (Vec<(f64, f64)>, f64, [(f64, f64); 2], (f64, bool), (usize, f64));
+    let scenes: [Scene; 3] = [
+        (
+            vec![(0.0, 0.0), (5.68, 0.0), (5.68, -0.4), (11.63, -0.4), (11.63, 5.78), (5.68, 5.78), (5.68, 7.28), (0.0, 7.28)],
+            0.2,
+            [(5.68, 0.0), (5.68, 5.78)],
+            (0.15, true),
+            (2, 2.9),
+        ),
+        (
+            vec![(0.0, 0.0), (7.49, 0.0), (7.49, 0.3), (10.9, 0.3), (10.9, 6.85), (7.49, 6.85), (0.0, 6.85)],
+            0.3,
+            [(7.49, 0.3), (7.49, 6.85)],
+            (0.1, true),
+            (2, 1.7),
+        ),
+        (
+            vec![(0.0, 0.0), (6.34, 0.0), (10.48, 0.0), (10.48, 3.87), (6.34, 3.87), (6.34, 5.37), (0.0, 5.37)],
+            0.25,
+            [(6.34, 0.0), (6.34, 3.87)],
+            (0.1, false),
+            (1, 2.0),
+        ),
+    ];
+    for (k, (corners, outside, [a, b], (thick, exterior), (wall, offset))) in scenes.into_iter().enumerate() {
+        let mut m = round(&corners);
+        m.walls.iter_mut().for_each(|w| w.thickness = outside);
+        m.levels = vec![Level { name: "Main".into(), ..Default::default() }];
+        stem(&mut m, 0);
+        let id = inside(&mut m, a, b);
+        m.walls.iter_mut().filter(|w| w.id == id).for_each(|w| (w.thickness, w.exterior) = (thick, exterior));
+        garage_door(&mut m, wall, offset);
+        for (name, m) in [("as drawn", m.clone()), ("turned", turned(&m, 30.0))] {
+            let list = floors(&m);
+            assert!(of(&list, Joist).len() > 10 && said(&m).iter().any(|t| t.contains("without a room")), "{k} {name}: {:?}", said(&m));
+            assert_eq!(overlaps(&format!("{k} {name}"), &list), Vec::<String>::new());
+            let square = |d: Vec2| d.x.abs().min(d.y.abs()) < 1e-6;
+            assert!(name == "turned" || of(&list, Rim).iter().all(|x| square(x.board.along)), "{k} {name}");
+        }
+    }
+}
+
 /// Rooms drawn by hand: over the middle of the walls, in the middle of the house, over nothing.
 #[test]
 fn a_garage_drawn_by_hand_never_panics_and_has_no_joists() {

@@ -837,10 +837,13 @@ impl Laying<'_> {
         let mut laid: Vec<Vec<Vec2>> = Vec::new();
         for (k, top) in concrete.iter().enumerate() {
             let Some((top, shape)) = top.zip(along_edge(&bands, k, (0.0, size.depth))) else { continue };
-            for (plan, z) in &places {
-                let parts = if others.is_empty() && !crossed(&shape) { vec![shape.clone()] } else { plan.parts_of(&shape) };
+            for (plan, z) in &mut places {
+                // At a step between two walls that are not equally thick it ends at the plate laid before it.
+                let met = laid.iter().any(|other| field::into(&shape, other) > STANDS_PAST);
+                let parts = if others.is_empty() && !met && !crossed(&shape) { vec![shape.clone()] } else { plan.parts_of(&shape) };
                 for shape in parts {
-                    self.stack(&shape, (bands[k].b - bands[k].a).normalized(), (top.min(z - size.width), *z), &size);
+                    self.stack(&shape, (bands[k].b - bands[k].a).normalized(), (top.min(*z - size.width), *z), &size);
+                    plan.taken.push((shape.clone(), true));
                     laid.push(shape);
                 }
             }

@@ -8,6 +8,7 @@ use cadcraft_geom::{Vec2, point_in_polygon};
 
 use super::area::{combined, inset, sides};
 use super::input::Strips;
+use crate::frame::meet::{Bounds, bounds, near};
 use crate::frame::storeys::{inside, without};
 use crate::garage::GarageDoors;
 use crate::join::polygon_area;
@@ -112,7 +113,7 @@ impl<'a> Garages<'a> {
         let all: Vec<(Option<ArchId>, bool, Vec<Vec2>)> = rooms
             .chain(others)
             .filter(|r| crate::poly::is_simple(&r.2))
-            .map(|(room, by_door, ring)| (room, by_door, self.to_the_faces(&ring)))
+            .map(|(room, by_door, ring)| (room, by_door, self.between_walls(&ring)))
             .collect();
         let one = |(k, (room, by_door, ring)): (usize, &(Option<ArchId>, bool, Vec<Vec2>))| {
             // What lies under the wall between two garages belongs to the first of them.
@@ -146,6 +147,28 @@ impl<'a> Garages<'a> {
             .map(|(_, face, w)| (w, face))
     }
 
+    /// The floor in `ring` between the faces of the walls round it: an outline can go into the place where walls meet.
+    fn between_walls(&self, ring: &[Vec2]) -> Vec<Vec2> {
+        let round = bounds_of(ring);
+        let beside = |w: &Wall| near(&round, &bounds(w.start, w.end, w.thickness));
+        let walls = self.strips.values().filter(|(w, _)| !w.is_curved() && super::input::on_level(w, self.level) && beside(w));
+        let bodies = walls.flat_map(|(w, list)| list.iter().map(|s| s.ends()).map(|(a, b)| body(a, b, w.thickness / 2.0)));
+        let cut = |left: Vec<Vec<Vec2>>, body: Vec<Vec2>| -> Vec<Vec<Vec2>> {
+            let one = |ring: Vec<Vec2>| {
+                let left = combined(std::slice::from_ref(&ring), std::slice::from_ref(&body), BoolOp::Subtract);
+                left.map_or_else(|| vec![ring], |all| all.into_iter().filter_map(|p| p.into_iter().next()).collect())
+            };
+            left.into_iter().flat_map(one).collect()
+        };
+        let mut left = bodies.fold(vec![ring.to_vec()], cut);
+        left.sort_by(|a, b| polygon_area(b).abs().total_cmp(&polygon_area(a).abs()));
+        // A wall right through it was drawn into the garage: its outline stays as it is.
+        let whole = left.get(1).is_none_or(|r| polygon_area(r).abs() < LEAST_FLOOR);
+        let clear = left.into_iter().next().filter(|_| whole).map(|r| crate::poly::ensure_ccw(&straightened(&r, ON)));
+        let clear = clear.filter(|r| r.len() >= 3 && crate::poly::is_simple(r));
+        self.to_the_faces(clear.as_deref().unwrap_or(ring))
+    }
+
     /// `ring` with its edges on the faces of the walls along them: a room drawn by hand can end in the middle of those.
     fn to_the_faces(&self, ring: &[Vec2]) -> Vec<Vec2> {
         let by: Vec<f64> = sides(ring).map(|e| self.wall_along(e).map_or(0.0, |(_, face)| -face)).collect();
@@ -155,7 +178,8 @@ impl<'a> Garages<'a> {
         inset(ring, &by).map_or_else(|| ring.to_vec(), |points| points.into_iter().map(|p| p.0).collect())
     }
 
-    /// The stretches of the sides of `ring` that no wooden floor lies behind: the open air, or one of the garages `next`.
+    /// The stretches of the sides of `ring` that no wooden floor lies behind: the open air, the garage itself, or one of the
+    /// garages `next`.
     fn open_sides(&self, ring: &[Vec2], prints: &[Footprint], next: &[&[Vec2]]) -> Vec<Open> {
         let all: Vec<(Vec2, Vec2)> = sides(ring).collect();
         let thick: Vec<Option<(ArchId, f64)>> = all.iter().map(|e| self.wall_along(*e).map(|(w, _)| (w.id, w.thickness))).collect();
@@ -163,7 +187,10 @@ impl<'a> Garages<'a> {
             let (a, b) = all[k];
             let out = -(b - a).normalized().perp() * (thick[k].map_or(0.0, |t| t.1) + PAST);
             let behind = |ring: &[Vec2]| inside(ring, a + out, b + out);
-            let garages: Vec<(f64, f64)> = next.iter().flat_map(|ring| behind(ring)).collect();
+            // A wall that ends in the garage has it on both sides: it counts for one of them.
+            let dir = (b - a).normalized();
+            let own = (thick[k].is_some() && (dir.x > 1e-6 || (dir.x > -1e-6 && dir.y > 0.0))).then_some(ring);
+            let garages: Vec<(f64, f64)> = next.iter().copied().chain(own).flat_map(behind).collect();
             let within = without(prints.iter().flat_map(|p| behind(&p.outer)).collect(), &garages);
             without(vec![(0.0, a.dist(b))], &within).into_iter().filter(|s| s.1 - s.0 > SHORTEST).collect::<Vec<_>>()
         };
@@ -265,20 +292,31 @@ pub(super) fn beside(print: &Footprint, garages: &[Garage]) -> (Vec<Vec<Beside>>
     let mut inner = Vec::new();
     let mut out = Vec::new();
     for piece in pieces {
-        let Some(outer) = piece.first().map(|r| straightened(r)).filter(|r| r.len() >= 3 && polygon_area(r) > LEAST_FLOOR) else { continue };
+        let Some(outer) = piece.first().map(|r| straightened(r, 1e-6)).filter(|r| r.len() >= 3 && polygon_area(r) > LEAST_FLOOR) else { continue };
         inner.extend(piece.iter().skip(1).map(|hole| crate::poly::ensure_ccw(hole)));
         out.push(without_steps(print, outer));
     }
     (out, inner)
 }
 
-/// `ring` without the points that lie on a straight line between those beside them.
-fn straightened(ring: &[Vec2]) -> Vec<Vec2> {
+fn bounds_of(ring: &[Vec2]) -> Bounds {
+    let start = (Vec2::new(f64::INFINITY, f64::INFINITY), Vec2::new(f64::NEG_INFINITY, f64::NEG_INFINITY));
+    ring.iter().fold(start, |(a, b), p| (Vec2::new(a.x.min(p.x), a.y.min(p.y)), Vec2::new(b.x.max(p.x), b.y.max(p.y))))
+}
+
+/// The outline of a straight wall from `a` to `b`.
+fn body(a: Vec2, b: Vec2, half: f64) -> Vec<Vec2> {
+    let out = (b - a).normalized().perp() * half;
+    vec![a - out, b - out, b + out, a + out]
+}
+
+/// `ring` without the points that lie on a straight line between those beside them, or no further off it than `off`.
+fn straightened(ring: &[Vec2], off: f64) -> Vec<Vec2> {
     let mut out = ring.to_vec();
     let mut k = 0;
     while k < out.len() && out.len() > 3 {
         let (a, b, c) = (out[(k + out.len() - 1) % out.len()], out[k], out[(k + 1) % out.len()]);
-        let on_line = (c - a).normalized().cross(b - a).abs() < 1e-6 && (b - a).dot(c - b) > 0.0;
+        let on_line = (c - a).normalized().cross(b - a).abs() < off && (b - a).dot(c - b) > 0.0;
         if on_line || a.dist(b) < 1e-6 {
             out.remove(k);
             k = k.saturating_sub(1);
@@ -295,7 +333,7 @@ fn without_steps(print: &Footprint, mut ring: Vec<Vec2>) -> Vec<Beside> {
     for _ in 0..ring.len() {
         let all = edges(&ring);
         let Some(less) = (0..all.len()).find_map(|k| without_step(&all, k)) else { break };
-        ring = straightened(&less);
+        ring = straightened(&less, 1e-6);
     }
     edges(&ring)
 }
