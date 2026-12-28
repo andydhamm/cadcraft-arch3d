@@ -13,6 +13,8 @@ pub struct Running {
     pub selection_before: Vec<Handle>,
     /// The drawing this command started in. An edit in another drawing is not this command's step.
     pub doc_uid: u64,
+    /// The folders whoever started it was held to; it stays held to them, whoever answers its prompts.
+    pub roots: Option<Arc<crate::file_access::AutomationRoots>>,
 }
 
 /// A pending window/crossing selection started by a click on empty space.

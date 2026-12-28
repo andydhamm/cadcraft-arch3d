@@ -31,7 +31,7 @@ fn callable(ctx: &Ctx<'_>, f: &Value) -> Result<Value, LispError> {
                     params.push(s);
                 }
             }
-            Ok(Value::Func(Arc::new(crate::lisp::value::Func { name: None, params, locals, body: def.cdr() })))
+            Ok(Value::Func(Arc::new(crate::lisp::value::Func { name: None, params, locals, body: def.cdr(), roots: crate::file_access::current() })))
         }
         other => Err(LispError::new(format!("bad function: {}", to_text(other, true)))),
     }

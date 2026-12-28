@@ -455,8 +455,19 @@ impl Session {
         }
     }
 
+    /// The folders the routine is held to, when nothing holds this thread to any.
+    fn lisp_unbound_roots(&self) -> Option<std::sync::Arc<crate::file_access::AutomationRoots>> {
+        if crate::file_access::current().is_some() {
+            return None;
+        }
+        self.lisp.run.as_ref()?.machine.roots.clone()
+    }
+
     /// Run the machine until it finishes or waits.
     fn lisp_drive(&mut self) {
+        if let Some(roots) = self.lisp_unbound_roots() {
+            return crate::file_access::confine(Some(&roots), || self.lisp_drive());
+        }
         loop {
             let Some(mut run) = self.lisp.run.take() else { return };
             if run.waiting.is_some() {
@@ -526,6 +537,10 @@ impl Session {
                     self.lisp.run = Some(run);
                     self.lisp_error(e);
                     return;
+                }
+                Outcome::Wait(Need::Yield) if run.machine.roots.is_some() && crate::file_access::current().is_none() => {
+                    self.lisp.run = Some(run);
+                    return self.lisp_drive();
                 }
                 Outcome::Wait(Need::Yield) => {
                     // An answer gives the interface a frame where there is one, so Esc reaches

@@ -563,7 +563,8 @@ fn missing_question(ui: &mut egui::Ui, q: &mut Question, show: &mut Shown) {
 /// What `add` draws, at most `most` high, with a scroll bar that is seen whenever there is more; the height it took.
 fn solid_scroll(ui: &mut egui::Ui, id: &str, most: f32, add: impl FnOnce(&mut egui::Ui)) -> f32 {
     ui.scope(|ui| {
-        ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
+        let bar = egui::style::ScrollStyle { bar_width: 8.0, foreground_color: true, ..egui::style::ScrollStyle::solid() };
+        ui.spacing_mut().scroll = bar;
         egui::ScrollArea::vertical().id_salt(id).max_height(most).auto_shrink([false, true]).show(ui, add).inner_rect.height()
     })
     .inner

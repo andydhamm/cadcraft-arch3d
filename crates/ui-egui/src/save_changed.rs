@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 
 use cadcraft_engine::cmd::file::on_disk;
 use cadcraft_engine::disk_stamp::OnDisk;
+use cadcraft_engine::file_access;
 
 use crate::CadApp;
 use crate::theme::Tokens;
@@ -48,6 +49,8 @@ pub struct Pending {
     /// Why the file could not be read to compare. `None`: it holds something else.
     unchecked: Option<String>,
     save: Save,
+    /// The folders whoever asked for the save was held to.
+    roots: Option<std::sync::Arc<file_access::AutomationRoots>>,
 }
 
 impl Pending {
@@ -72,13 +75,19 @@ impl CadApp {
             OnDisk::Changed => None,
             OnDisk::Unchecked(why) => Some(why),
         };
-        self.save_changed = Some(Pending { uid, path: path.to_string(), unchecked, save });
+        self.save_changed = Some(Pending { uid, path: path.to_string(), unchecked, save, roots: file_access::current() });
         true
     }
 
     /// Answer the open question (no-op without one).
     pub fn answer_save_changed(&mut self, choice: Choice) {
-        let Some(Pending { uid, path, save, .. }) = self.save_changed.take() else { return };
+        let Some(pending) = self.save_changed.take() else { return };
+        let roots = file_access::current().or_else(|| pending.roots.clone());
+        file_access::confine(roots.as_ref(), || self.save_over(choice, pending));
+    }
+
+    fn save_over(&mut self, choice: Choice, pending: Pending) {
+        let Pending { uid, path, save, .. } = pending;
         // The drawing can go away, or stop being the active one, while the question is up.
         let i = self.session.docs.iter().position(|d| d.uid == uid);
         match (choice, i) {

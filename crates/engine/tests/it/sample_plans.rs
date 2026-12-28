@@ -68,7 +68,7 @@ fn every_command_of_the_sample_plans_is_known_and_only_the_package_is_missing() 
 fn the_package_lists_the_items_the_plans_use_and_no_other() {
     let mut used = BTreeSet::new();
     PLANS.iter().flat_map(|parts| parts.iter()).for_each(|part| pack_items(&read(part), &mut used));
-    let pack = read("pack");
+    let pack = &read("pack")[0]["params"];
     let listed: BTreeSet<String> = pack["items"].as_object().expect("the items").keys().cloned().collect();
     assert_eq!(listed, used);
     assert!(pack["sha256"].as_str().is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())), "a checksum");

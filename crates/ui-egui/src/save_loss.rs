@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 
 use cadcraft_engine::autosave::isavebak;
 use cadcraft_engine::cmd::file::{Version, backup_path, drawing_version, loss_on_save, save_keeps_current};
+use cadcraft_engine::file_access;
 
 use crate::CadApp;
 use crate::theme::Tokens;
@@ -48,6 +49,8 @@ pub struct Pending {
     loss: Accepted,
     /// The version the file would be saved in: which DXF keeps what it loses depends on it.
     version: Version,
+    /// The folders whoever asked for the save was held to.
+    roots: Option<std::sync::Arc<cadcraft_engine::file_access::AutomationRoots>>,
 }
 
 impl Pending {
@@ -83,13 +86,18 @@ impl CadApp {
             return false;
         }
         let version = drawing_version(&self.session, &loss.path);
-        self.save_loss = Some(Pending { loss, version });
+        self.save_loss = Some(Pending { loss, version, roots: file_access::current() });
         true
     }
 
     /// Answer the open warning (no-op without one).
     pub fn answer_save_loss(&mut self, choice: Choice) {
-        let Some(Pending { loss, .. }) = self.save_loss.take() else { return };
+        let Some(pending) = self.save_loss.take() else { return };
+        let roots = file_access::current().or(pending.roots);
+        file_access::confine(roots.as_ref(), || self.save_lossy(choice, pending.loss));
+    }
+
+    fn save_lossy(&mut self, choice: Choice, loss: Accepted) {
         // The drawing can go away, or stop being the active one, while the warning is up.
         let i = self.session.docs.iter().position(|d| d.uid == loss.uid);
         match (choice, i) {
