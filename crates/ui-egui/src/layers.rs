@@ -231,7 +231,7 @@ pub fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
     };
     let d = &dst.doc;
     let cur = d.header.str("CLAYER", "0");
-    let used = used_layers(d);
+    let used = cadcraft_engine::cmd::used_layers(d);
     let on_sheets = other_on_sheets(d);
     let vp: Option<(Handle, cadcraft_doc::Viewport)> = dst.active_viewport();
     let linetypes: cadcraft_doc::NamedList<cadcraft_doc::Linetype> = d.linetypes.clone();
@@ -750,21 +750,6 @@ fn layer_identity(
         }
     }
     name
-}
-
-fn used_layers(d: &cadcraft_doc::Drawing) -> std::collections::HashSet<String> {
-    let mut set = std::collections::HashSet::new();
-    let ents = d.model.iter().chain(d.layouts.iter().flat_map(|l| l.entities.iter())).chain(d.blocks.values().flat_map(|b| b.entities.iter()));
-    for e in ents.take(5_000_000) {
-        if !set.contains(&e.common.layer.to_ascii_lowercase()) {
-            set.insert(e.common.layer.to_ascii_lowercase());
-        }
-        // Layers proxy graphics draw on are in use too (as in the engine's PURGE scan).
-        if let cadcraft_doc::EntityKind::Unknown(u) = &e.kind {
-            set.extend(u.graphics.iter().map(|g| g.common.layer.to_ascii_lowercase()));
-        }
-    }
-    set
 }
 
 /// Layer search: plain text matches anywhere; `*` / `?` are wildcards.
