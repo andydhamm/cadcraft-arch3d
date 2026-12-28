@@ -165,3 +165,33 @@ fn a_new_sheet_leaves_the_plan_as_it_is() {
     check("sheet", &before, &doc(&s));
     assert!(same(&full(&before), &full(&doc(&s))));
 }
+
+/// The plan of the frame follows what the frame is set to, of the house, of a wall and of a room, and what makes a room a
+/// garage, which has no joists.
+#[test]
+fn an_edit_of_the_frame_never_leaves_the_old_plan_of_it() {
+    let mut s = house();
+    run(&mut s, "framing", json!({ "enabled": true }));
+    run(&mut s, "framing.plan", json!({ "level": 0 }));
+    let open = doc(&s).arch.plan_views.last().unwrap().name.clone();
+    run(&mut s, "planview.open", json!({ "name": open }));
+    let steps: &[(&str, Value)] = &[
+        ("framing", json!({ "joistSize": "2x8" })),
+        ("framing", json!({ "studSpacing": 0.6 })),
+        ("wall.framing", json!({ "ids": ["w0"], "studSpacing": 0.3 })),
+        ("wall.framing", json!({ "ids": ["w4"], "studSpacing": 0.3, "bearing": true })),
+        ("room.framing", json!({ "ids": ["r0"], "joistSpacing": 0.3 })),
+        ("room.framing", json!({ "ids": ["r1"], "joistDirection": 0 })),
+        ("room.edit", json!({ "id": "r1", "type": "garage" })),
+        ("room.edit", json!({ "id": "r1", "type": "other" })),
+        ("garagedoor", json!({ "wall": "w0", "offset": 7.5, "width": 2.6, "height": 2.1 })),
+        ("wall", json!({ "points": [[2.3, 0], [2.3, 8]], "thickness": 0.1 })),
+        ("framing", json!({ "enabled": false })),
+    ];
+    for (id, p) in steps {
+        let drawn = full(&doc(&s));
+        let done = edit(&mut s, id, p.clone());
+        assert!(!same(&drawn, &full(&doc(&s))), "{id} {p} shows on the plan of the frame");
+        assert_eq!(done, Updated::No, "{id} {p}");
+    }
+}

@@ -44,6 +44,7 @@ fn kind_name(kind: ObjectKind) -> &'static str {
         ObjectKind::Countertop => "countertop",
         ObjectKind::Backsplash => "backsplash",
         ObjectKind::MoldingLine => "molding",
+        ObjectKind::Level => "floor frame",
     }
 }
 

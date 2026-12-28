@@ -12,7 +12,7 @@ use super::storeys::{Cap, lowest, stands_over};
 const ALONGSIDE: f64 = 0.3;
 
 /// What covers the studs on the inner side of an outside wall, and what it has over at least on the outer one (m).
-const INNER_COVER: f64 = 0.013;
+pub(super) const INNER_COVER: f64 = 0.013;
 const OUTER_COVER: f64 = 0.01;
 /// What an inside wall has over for its two faces (m).
 const INSIDE_COVERS: f64 = 0.01;
@@ -22,6 +22,8 @@ const TOGETHER: f64 = 0.02;
 const GOES_ON: f64 = 0.643;
 /// A wall this much lower than another one it crosses leaves that one's frame whole (m).
 const LOWER: f64 = 0.3;
+/// Two feet of walls this near are at one height (m).
+const LEVEL: f64 = 0.01;
 /// Two walls are square to one another when the cosine of the angle between them is under this.
 const SQUARE: f64 = 0.02;
 
@@ -49,6 +51,8 @@ pub(super) struct Strip {
     /// Half the thickness of the wall.
     half: f64,
     z: (f64, f64),
+    /// The underside of what it stands on.
+    under: f64,
     /// Which walls run on where several meet: the lowest first.
     order: (bool, bool, i64, u32),
     /// Whether the wall asks for corners of two studs, and for ladders where walls run into each other.
@@ -82,7 +86,20 @@ impl Strip {
         let own = super::own(w);
         let clips = own.and_then(|f| f.corner) == Some(CornerLayout::TwoAndClips);
         let ladder = own.and_then(|f| f.junction) == Some(JunctionLayout::Ladder);
-        Some(Strip { id: w.id, start: w.start, dir: (w.end - w.start) / len, len, lo, hi, half: w.thickness / 2.0, z, order, clips, ladder })
+        Some(Strip {
+            id: w.id,
+            start: w.start,
+            dir: (w.end - w.start) / len,
+            len,
+            lo,
+            hi,
+            half: w.thickness / 2.0,
+            z,
+            under: z.0,
+            order,
+            clips,
+            ladder,
+        })
     }
 
     fn end(&self, at_end: bool) -> Vec2 {
@@ -96,6 +113,37 @@ impl Strip {
     /// The direction out of an end.
     fn out(&self, at_end: bool) -> Vec2 {
         if at_end { self.dir } else { -self.dir }
+    }
+
+    /// The two ends of the wall's line.
+    pub(super) fn ends(&self) -> (Vec2, Vec2) {
+        (self.start, self.end(true))
+    }
+
+    /// The line in the middle of the timber, and half its width.
+    pub(super) fn timber(&self) -> (Vec2, Vec2, f64) {
+        let off = self.dir.perp() * ((self.lo + self.hi) / 2.0);
+        (self.start + off, self.end(true) + off, (self.hi - self.lo) / 2.0)
+    }
+
+    /// The same strip on a floor whose joists have their underside at `under`.
+    pub(super) fn on(&self, under: Option<f64>) -> Strip {
+        Strip { under: under.unwrap_or(self.under), ..*self }
+    }
+
+    /// The same strip, standing before every other one that is built like it.
+    pub(super) fn first(self) -> Strip {
+        Strip { order: (self.order.0, self.order.1, i64::MIN, self.order.3), ..self }
+    }
+
+    /// Whether it is built of studs.
+    pub(super) fn has_studs(&self) -> bool {
+        self.order.0
+    }
+
+    /// Its foot and its top.
+    pub(super) fn heights(&self) -> (f64, f64) {
+        self.z
     }
 
     fn holds(&self, p: Vec2) -> bool {
@@ -193,6 +241,33 @@ pub(super) struct Runs {
     pub through: Vec<ArchId>,
 }
 
+impl Runs {
+    /// The same seen from the other end of a wall `len` long.
+    pub(super) fn turned(self, len: f64) -> Runs {
+        let back = |(a, b): (f64, f64)| (len - b, len - a);
+        let joint = |j: Joint| {
+            let (from, to) = back((j.from, j.to));
+            Joint { from, to, corner: j.corner.map(|at_end| !at_end), ..j }
+        };
+        Runs { joints: self.joints.into_iter().map(joint).collect(), open: self.open.into_iter().map(back).collect(), ..self }
+    }
+}
+
+impl Lap {
+    /// The same with the wall `up`, `len` long, taken for the wall `under` it; `turned` when they run opposite ways.
+    pub(super) fn carried(self, (up, under): (ArchId, ArchId), len: f64, turned: bool) -> Lap {
+        let back = |(a, b): (f64, f64)| if turned { (len - b, len - a) } else { (a, b) };
+        let on = |(id, open): (ArchId, (f64, f64))| if id == up { (under, back(open)) } else { (id, open) };
+        let (over, at) = match self.at {
+            at if self.over != up => (self.over, at),
+            LapAt::End(at_end, to) if turned => (under, LapAt::End(!at_end, len - to)),
+            LapAt::Cut(a, b) => (under, LapAt::Cut(back((a, b)).0, back((a, b)).1)),
+            at => (under, at),
+        };
+        Lap { over, at, under: self.under.into_iter().map(on).collect() }
+    }
+}
+
 /// Where the upper top plate of a wall can lie on the lower one of the wall it ends at, or that runs through it.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Lap {
@@ -226,7 +301,7 @@ struct Meeting {
     into: Vec<usize>,
     /// Ends of other walls beside it.
     beside: Vec<(usize, bool)>,
-    /// Walls of the storey above it reaches up beside.
+    /// Walls of the storey above it reaches up beside, and those on a floor it reaches down beside.
     aside: Vec<usize>,
 }
 
@@ -241,10 +316,8 @@ pub(super) fn meetings(strips: &[Strip], caps: &BTreeMap<ArchId, Vec<Cap>>) -> (
         laps: Vec::new(),
     };
     let boxes: Vec<_> = strips.iter().map(Strip::bounds).collect();
-    for (i, a) in boxes.iter().enumerate() {
-        for (j, _) in boxes.iter().enumerate().skip(i + 1).filter(|(_, b)| near(a, b)) {
-            all.pair(i, j);
-        }
+    for (i, j) in pairs_near(&boxes) {
+        all.pair(i, j);
     }
     let met = std::mem::take(&mut all.met);
     for i in 0..strips.len() {
@@ -272,6 +345,19 @@ pub(super) fn near((a, b): &Bounds, (c, d): &Bounds) -> bool {
     a.x <= d.x && c.x <= b.x && a.y <= d.y && c.y <= b.y
 }
 
+/// Every two of `boxes` that are [`near`], the first of them before the second, in their order.
+pub(super) fn pairs_near(boxes: &[Bounds]) -> Vec<(usize, usize)> {
+    let mut by_x: Vec<usize> = (0..boxes.len()).collect();
+    by_x.sort_by(|i, j| boxes[*i].0.x.total_cmp(&boxes[*j].0.x));
+    let mut out: Vec<(usize, usize)> = Vec::new();
+    for (k, i) in by_x.iter().enumerate() {
+        let reached = by_x[k + 1..].iter().take_while(|j| boxes[**j].0.x <= boxes[*i].1.x);
+        out.extend(reached.filter(|j| near(&boxes[*i], &boxes[**j])).map(|j| (*i.min(j), *i.max(j))));
+    }
+    out.sort_unstable();
+    out
+}
+
 impl Meetings<'_> {
     /// How high the wall `i` stands where `j` is.
     fn top(&self, i: usize, j: usize) -> f64 {
@@ -286,7 +372,7 @@ impl Meetings<'_> {
         if !stands_over(me.z, other.z.0) {
             return false;
         }
-        if self.top(i, j) > other.z.0 + 0.05 {
+        if self.top(i, j) > other.under + 0.05 {
             for e in [false, true].into_iter().filter(|e| other.holds(me.end(*e))) {
                 self.met[i][usize::from(e)].aside.push(j);
             }
@@ -314,12 +400,18 @@ impl Meetings<'_> {
         } else {
             None
         };
+        // One wall of studs whose foot is lower than the floor the other one stands on: that floor ends at it.
+        let beside_floor = |w: &Strip, o: &Strip| w.order.0 && o.order.0 && o.under < o.z.0 - LEVEL && w.z.0 < o.z.0 - LEVEL;
         let mut together = false;
         for (e, f) in [(false, false), (false, true), (true, false), (true, true)] {
             let (p, q) = (a.end(e), b.end(f));
             if p.dist(q) <= TOGETHER || (b.holds(p) && a.holds(q)) {
                 together = true;
-                if lower.is_none() {
+                if beside_floor(a, b) {
+                    self.met[i][usize::from(e)].aside.push(j);
+                } else if beside_floor(b, a) {
+                    self.met[j][usize::from(f)].aside.push(i);
+                } else if lower.is_none() {
                     self.met[i][usize::from(e)].beside.push((j, f));
                     self.met[j][usize::from(f)].beside.push((i, e));
                 }

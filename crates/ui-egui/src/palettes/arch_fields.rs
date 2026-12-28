@@ -442,15 +442,21 @@ pub(super) fn describe(model: &ArchModel, h: Handle) -> Option<ArchObject> {
 
         // Add Floor finish field for rooms
         let finish_value = r.floor_finish.as_ref().map(|f| Value::String(f.name().to_string())).unwrap_or(Value::Null);
+        let mut floors = floor_materials();
+        // The floor of a garage is never wood; one that has it from an older drawing still shows it.
+        if finish_value != "wood" && cadcraft_arch::garage::is_garage(model, r) {
+            floors.retain(|f| f != "wood");
+        }
         f.push(ArchField {
             key: "floorFinish",
             label: "Floor finish",
             value: finish_value,
-            input: Input::ChoiceDynamic(floor_materials()),
+            input: Input::ChoiceDynamic(floors),
             command: Some("material"),
         });
 
         f.extend(super::timber_fields::room_rows(r));
+        f.extend(super::framing_fields::room_rows(model, r));
         return make("Room", room_label(r.id), f);
     }
     if let Some(r) = model.roofs.iter().find(|r| roof_handle(r.id) == h) {

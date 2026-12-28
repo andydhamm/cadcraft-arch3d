@@ -100,10 +100,11 @@ fn frame(m: &ArchModel, k: usize) -> Vec<Member> {
 fn an_upper_storey_keeps_its_walls_where_the_lower_ones_reach_into_it() {
     for (height, floor) in [(3.0, 2.7), (2.9, 2.7), (2.7, 2.6), (3.2, 2.7), (2.7, 2.7)] {
         let m = storeys(height, floor);
+        let joists = HouseFrame::make(&m, None).joists(1).expect("joists").z.0;
         for k in 0..4 {
             let (lower, upper) = (frame(&m, k), frame(&m, k + 4));
             assert!(count(&upper, Stud) >= 10, "{height} {floor}: w{} has {} pieces", k + 4, upper.len());
-            assert!((top_of(&lower) - floor).abs() < 1e-6, "{height} {floor}: w{k} ends at {}", top_of(&lower));
+            assert!((top_of(&lower) - joists).abs() < 1e-6, "{height} {floor}: w{k} ends at {}", top_of(&lower));
         }
     }
     // A wall through both storeys under one of the upper storey, and a concrete one.
@@ -114,7 +115,8 @@ fn an_upper_storey_keeps_its_walls_where_the_lower_ones_reach_into_it() {
     for k in [0, 4, 5, 6, 7] {
         assert!(count(&frame(&m, k), Stud) >= 10, "w{k}");
     }
-    assert!((top_of(&frame(&m, 0)) - 2.7).abs() < 1e-6);
+    let joists = HouseFrame::make(&m, None).joists(1).expect("joists").z.0;
+    assert!((top_of(&frame(&m, 0)) - joists).abs() < 1e-6);
 }
 
 /// The storey above covers a part of a wall: that part ends under it, the rest goes on up.
@@ -127,7 +129,8 @@ fn a_wall_is_lower_only_where_another_storey_stands_on_it() {
         there.map(|x| x.board.z.1).fold(f64::NEG_INFINITY, f64::max)
     };
     // The end of the upper wall is half its thickness past its line.
-    assert!((highest(-0.1, 5.1) - 2.7).abs() < 1e-6 && (highest(5.1, 8.1) - 3.0).abs() < 1e-6, "{} {}", highest(-0.1, 5.1), highest(5.1, 8.1));
+    let joists = HouseFrame::make(&m, None).joists(1).expect("joists").z.0;
+    assert!((highest(-0.1, 5.1) - joists).abs() < 1e-6 && (highest(5.1, 8.1) - 3.0).abs() < 1e-6, "{} {}", highest(-0.1, 5.1), highest(5.1, 8.1));
     assert!((4..8).all(|k| count(&frame(&m, k), Stud) >= 8));
 }
 
@@ -140,7 +143,8 @@ fn a_wall_through_both_storeys_does_not_hide_the_outline_of_the_upper_one() {
     m.walls.iter_mut().filter(|x| x.id == w).for_each(|x| x.height = 3.0);
     let list = frame(&m, 8);
     let under = list.iter().filter(|x| along(&m, x).0.0 < 5.0).map(|x| x.board.z.1).fold(0.0, f64::max);
-    assert!((under - 2.7).abs() < 1e-6 && (top_of(&list) - 3.0).abs() < 1e-6, "{under} {}", top_of(&list));
+    let joists = HouseFrame::make(&m, None).joists(1).expect("joists").z.0;
+    assert!((under - joists).abs() < 1e-6 && (top_of(&list) - 3.0).abs() < 1e-6, "{under} {}", top_of(&list));
 }
 
 /// Where the top of a wall steps down both ends of the plates have a stud under them, over a window a short one.
@@ -156,7 +160,9 @@ fn both_ends_of_the_plates_stand_on_something_where_the_top_steps() {
             let there = ends.iter().filter(|(u, _)| (if left { u.1 } else { u.0 } - step).abs() < 1e-6);
             there.map(|(_, z)| *z).fold(0.0, f64::max)
         };
-        let (left, right) = if k == 0 { (2.7, 3.0) } else { (3.0, 2.7) };
+        // The lower part ends at the joists of the floor over it.
+        let joists = HouseFrame::make(&m, None).joists(1).expect("joists").z.0;
+        let (left, right) = if k == 0 { (joists, 3.0) } else { (3.0, joists) };
         assert!((high(true) - (left - 0.076)).abs() < 1e-6 && (high(false) - (right - 0.076)).abs() < 1e-6, "w{k}: {} {}", high(true), high(false));
     }
 }
@@ -551,11 +557,12 @@ fn a_wall_under_another_storey_has_level_plates() {
     };
     m.push_roof(Roof { planes: vec![plane(0.6, 3.0), plane(5.4, 3.0)], ..Default::default() });
     let list = on(&m, 1);
+    let joists = HouseFrame::make(&m, None).joists(1).expect("joists").z.0;
     for x in of(&list, Plate) {
         let ends = x.board.ring.iter().map(|p| heights(&x.board, *p).1);
         let (lo, hi) = ends.fold((9.0f64, -9.0f64), |(a, b), z| (a.min(z), b.max(z)));
-        assert!(hi - lo < 1e-6 && ((hi - 3.0).abs() < 0.05 || hi < 0.05), "{}: {lo} {hi}", x.key);
+        assert!(hi - lo < 1e-6 && ((joists - hi < 0.05 && hi < joists + 1e-6) || hi < 0.05), "{}: {lo} {hi}", x.key);
     }
     let bare = of(&list, Backing);
-    assert!(bare.iter().all(|x| x.length > 2.8), "{:?}", bare.iter().map(|x| x.length).collect::<Vec<_>>());
+    assert!(bare.iter().all(|x| x.length > joists - 0.15), "{:?}", bare.iter().map(|x| x.length).collect::<Vec<_>>());
 }

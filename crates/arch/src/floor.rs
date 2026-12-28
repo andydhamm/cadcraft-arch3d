@@ -180,7 +180,7 @@ fn stands(kind: OpeningKind) -> bool {
 
 /// The level opening `o` of `wall` opens on: the level a spanning wall passes whose floor is at the
 /// opening's sill, else the wall's own.
-fn opening_level(model: &ArchModel, wall: &Wall, o: &Opening) -> u32 {
+pub(crate) fn opening_level(model: &ArchModel, wall: &Wall, o: &Opening) -> u32 {
     let z = wall.bottom_z(&model.levels) + o.sill;
     let at = |l: &&cadcraft_doc::Level| wall.spans_level(l, &model.levels) && (l.elevation - z).abs() <= AT_LEVEL;
     if wall.top_level.is_none() { wall.base_level } else { model.levels.iter().find(at).map_or(wall.base_level, |l| l.index) }

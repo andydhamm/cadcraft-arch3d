@@ -101,6 +101,10 @@ impl ArchModel {
                 r.ceiling_beams = None;
                 drop(super::room_label(r.id), "ceiling beams", e);
             }
+            if let Some(Err(e)) = r.framing.as_ref().map(|f| f.check()) {
+                r.framing = None;
+                drop(super::room_label(r.id), "framing", e);
+            }
         }
     }
 

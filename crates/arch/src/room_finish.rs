@@ -32,7 +32,7 @@ pub fn template(t: RoomType) -> RoomFinishes {
 
 /// The finish `s` shows before any paint, if it has one: the wall's own finish on its
 /// outer side, else the template of the room a wall side faces; a room floor's own finish if it
-/// fits floors, else the template; the ceiling template; a roof's covering. Anything else, a
+/// fits floors, else concrete in a garage, whatever says that it is one, else the template; the ceiling template; a roof's covering. Anything else, a
 /// missing object and a wall side facing no room: `None`.
 pub fn unpainted_finish(model: &ArchModel, s: &Surface) -> Option<Finish> {
     unpainted_finish_in(model, &OuterSides::new(model), s)
@@ -54,7 +54,8 @@ pub(crate) fn unpainted_finish_in(model: &ArchModel, outer: &OuterSides<'_>, s: 
         }
         Surface::RoomFloor(r) => {
             let room = model.room(*r)?;
-            Some(room.floor_finish.filter(|f| f.for_floors()).unwrap_or(template(room.room_type).floor))
+            let garage = || crate::garage::is_garage(model, room).then_some(Finish::Concrete);
+            Some(room.floor_finish.filter(|f| f.for_floors()).or_else(garage).unwrap_or(template(room.room_type).floor))
         }
         Surface::RoomCeiling(r) => room_type(*r).map(|t| template(t).ceiling),
         Surface::Roof(r) => model.roof(*r).and_then(|r| r.covering),

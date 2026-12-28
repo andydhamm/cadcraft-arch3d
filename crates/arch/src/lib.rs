@@ -55,6 +55,7 @@ pub mod floor;
 pub mod foundation;
 pub mod frame;
 pub mod furnishing;
+pub mod garage;
 pub mod grade;
 pub mod graph;
 pub mod hdr;

@@ -24,7 +24,7 @@ const OPENING: &str = "opening.framing";
 const MOST_NAMED: usize = 8;
 
 /// The value under `key`, one of `words` or true and false; null goes back to the house's.
-fn choice<T: DeserializeOwned>(cmd: &str, p: &Value, key: &str, words: &str, slot: &mut Option<T>) -> Result<()> {
+pub(super) fn choice<T: DeserializeOwned>(cmd: &str, p: &Value, key: &str, words: &str, slot: &mut Option<T>) -> Result<()> {
     if let Some(v) = p.get(key) {
         *slot = serde_json::from_value(v.clone()).map_err(|_| bad(cmd, format!("`{key}` must be {words} or null")))?;
     }
@@ -45,7 +45,7 @@ fn whole(cmd: &str, p: &Value, key: &str, slot: &mut Option<u32>) -> Result<()> 
 }
 
 /// The objects under `ids`, or `id`; there is no default, or a script that forgets them would change the whole house.
-fn ids(cmd: &str, p: &Value, prefix: char, all: impl Fn() -> Vec<ArchId>, known: impl Fn(ArchId) -> bool) -> Result<(Vec<ArchId>, bool)> {
+pub(super) fn ids(cmd: &str, p: &Value, prefix: char, all: impl Fn() -> Vec<ArchId>, known: impl Fn(ArchId) -> bool) -> Result<(Vec<ArchId>, bool)> {
     if ["ids", "id"].iter().all(|k| p.get(*k).is_none_or(Value::is_null)) {
         return Err(bad(cmd, format!("`ids` is missing: a list such as [\"{prefix}0\"], or \"all\"")));
     }
@@ -72,6 +72,7 @@ fn run_wall(s: &mut Session, p: &Value) -> Result<Value> {
         spacing(WALL, p, "studSpacing", &mut f.stud_spacing)?;
         whole(WALL, p, "topPlates", &mut f.top_plates)?;
         choice(WALL, p, "bearing", "true, false", &mut f.bearing)?;
+        choice(WALL, p, "balloon", "true, false", &mut f.balloon)?;
         choice(WALL, p, "cornerLayout", "three, twoAndClips", &mut f.corner)?;
         choice(WALL, p, "junctionLayout", "pair, ladder", &mut f.junction)?;
         choice(WALL, p, "blocking", "true, false", &mut f.blocking)?;
@@ -140,7 +141,8 @@ fn wall_row(model: &ArchModel, frame: &HouseFrame, w: &Wall) -> Value {
         "id": wall_label(w.id),
         "studSize": frame.stud(w.id).cloned().or(own.stud).unwrap_or(usual).to_string(),
         "studSpacing": own.stud_spacing.unwrap_or(layout.stud_spacing), "topPlates": own.top_plates.unwrap_or(2),
-        "bearing": own.bearing.unwrap_or(w.exterior), "cornerLayout": own.corner.unwrap_or(CornerLayout::Three),
+        "bearing": own.bearing.unwrap_or(w.exterior || frame.bears(w.id)), "balloon": own.balloon.unwrap_or(false),
+        "cornerLayout": own.corner.unwrap_or(CornerLayout::Three),
         "junctionLayout": own.junction.unwrap_or(JunctionLayout::Pair), "blocking": own.blocking.unwrap_or(false),
     })
 }
@@ -189,10 +191,11 @@ pub(super) fn own_rows(model: &ArchModel, frame: &HouseFrame) -> (Vec<Value>, Ve
 /// One thing the tools can set: its keyword, and the parameter with its value.
 type Setting = (&'static str, &'static str, fn() -> Value);
 
-const WALL_SETTINGS: [Setting; 7] = [
+const WALL_SETTINGS: [Setting; 8] = [
     ("Bearing", "bearing", || json!(true)),
     ("NOtbearing", "bearing", || json!(false)),
     ("BLocking", "blocking", || json!(true)),
+    ("BAlloon", "balloon", || json!(true)),
     ("TWostudcorners", "cornerLayout", || to(CornerLayout::TwoAndClips)),
     ("Ladder", "junctionLayout", || to(JunctionLayout::Ladder)),
     ("Oneplate", "topPlates", || json!(1)),
@@ -209,7 +212,7 @@ const OPENING_SETTINGS: [Setting; 6] = [
 ];
 
 /// Every parameter of the two commands: the keyword House sets all of them back.
-const WALL_KEYS: [&str; 7] = ["studSize", "studSpacing", "topPlates", "bearing", "cornerLayout", "junctionLayout", "blocking"];
+const WALL_KEYS: [&str; 8] = ["studSize", "studSpacing", "topPlates", "bearing", "balloon", "cornerLayout", "junctionLayout", "blocking"];
 const OPENING_KEYS: [&str; 6] = ["headerSize", "headerPlies", "headerKind", "headerSide", "kingStuds", "trimmers"];
 
 fn to(v: impl Serialize) -> Value {
@@ -329,7 +332,7 @@ mod tests {
         let mut s = house();
         let bare = arch(&s);
         let all = json!({
-            "ids": ["w4"], "studSize": "38x64", "studSpacing": 0.6, "topPlates": 1, "bearing": true,
+            "ids": ["w4"], "studSize": "38x64", "studSpacing": 0.6, "topPlates": 1, "bearing": true, "balloon": false,
             "cornerLayout": "twoAndClips", "junctionLayout": "ladder", "blocking": true,
         });
         let r = s.execute(WALL, &all).unwrap();
@@ -367,7 +370,11 @@ mod tests {
         let r = s.execute(OPENING, &json!({ "ids": "all", "headerKind": "onEdge", "headerSize": "38x600" })).unwrap();
         let said = r["notes"].as_array().unwrap();
         assert!(said.iter().any(|n| n["id"] == "o0" && n["note"].as_str().unwrap().contains("38x600 does not fit")), "{r}");
-        assert_eq!(s.execute("framing", &json!({ "show": "none" })).unwrap()["notes"], r["notes"]);
+        // The house says the same, and what there is to say about its floor.
+        let house = s.execute("framing", &json!({ "show": "none" })).unwrap();
+        let of_openings: Vec<Value> =
+            house["notes"].as_array().unwrap().iter().filter(|n| n["id"].as_str().unwrap().starts_with('o')).cloned().collect();
+        assert_eq!(json!(of_openings), r["notes"]);
     }
 
     #[test]

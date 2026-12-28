@@ -39,7 +39,13 @@ pub(super) struct WallIn {
     pub across: (f64, f64),
     /// Whether the outside is on its right.
     pub outside_right: bool,
+    /// Whether a floor or a roof rests on it.
+    pub bears: bool,
     pub runs: Runs,
+    /// The wall under it whose studs run on through this one: it has none of its own.
+    pub carried: Option<ArchId>,
+    /// Whether its studs were to run on through a wall over it and there is none for that.
+    pub alone: bool,
 }
 
 /// A stretch of the wall's top without a bend: along the wall, and its height at both ends.
@@ -446,6 +452,10 @@ pub(super) fn lay(i: &WallIn, timber: &Timber) -> WallFrame {
     let (from, to) = (i.runs.from, i.runs.to);
     let plates = top_plates(&i.wall);
     let len = i.wall.start.dist(i.wall.end);
+    if let Some(under) = i.carried {
+        let text = format!("its studs are those of {}, which run up through the floor", wall_label(under));
+        return WallFrame { notes: vec![Note::new(i.wall.id, None, text)], ..Default::default() };
+    }
     if !(top - base > f64::from(1 + plates) * w + LEAST_UPRIGHT) {
         return none("low");
     }
@@ -470,6 +480,9 @@ pub(super) fn lay(i: &WallIn, timber: &Timber) -> WallFrame {
     let asked = own.and_then(|f| f.stud.as_ref());
     if let Some(size) = asked.filter(|a| a.depth > i.stud.depth + 1e-9) {
         s.note(None, format!("its studs are {}: {size} does not fit in it", i.stud));
+    }
+    if i.alone {
+        s.note(None, "its studs do not run on: no wall of the same length and thickness stands on it".to_string());
     }
     for id in &i.runs.through {
         s.note(None, format!("{} runs through it: its frame is not cut for that", wall_label(*id)));

@@ -47,8 +47,11 @@ fn framing_part(material: &str) -> Option<&'static str> {
     use cadcraft_arch::frame::{Framed, MemberRole, of_mesh};
     of_mesh(material).map(|(framed, role)| match framed {
         Framed::Wall => "wall",
-        Framed::Floor if role == MemberRole::Rim => "rim",
-        Framed::Floor => "joist",
+        Framed::Floor | Framed::Level => match role {
+            MemberRole::Rim => "rim",
+            MemberRole::Ledger => "ledger",
+            _ => "joist",
+        },
         Framed::Roof => "roof",
     })
 }
@@ -370,7 +373,9 @@ pub fn arch_kind(mesh: &Mesh) -> cadcraft_doc::arch::ArchKind {
             _ => {}
         }
     }
-    if crate::roof_skin::is_dormer(&m) {
+    if m.starts_with("frame-level-") {
+        ArchKind::Level
+    } else if crate::roof_skin::is_dormer(&m) {
         ArchKind::Dormer
     } else if m.starts_with("glass-wall") || m.starts_with("niche-back") {
         ArchKind::Wall

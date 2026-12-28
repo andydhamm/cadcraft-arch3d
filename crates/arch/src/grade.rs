@@ -57,6 +57,12 @@ pub fn finished_grade(model: &ArchModel, p: Vec2) -> f64 {
     grade_with(surface.as_ref(), p)
 }
 
+/// The highest finished surface at any of `points`; 0 without any.
+pub(crate) fn highest(model: &ArchModel, points: &[Vec2]) -> f64 {
+    let surface = SiteSurface::new(model).ok();
+    points.iter().map(|p| grade_with(surface.as_ref(), *p)).reduce(f64::max).unwrap_or(0.0)
+}
+
 /// Classify `level`: sample the grade 0.3 m outside every exterior wall that spans it, every
 /// 0.5 m and at both ends; any sample above the level's floor makes it a basement.
 pub fn grade_class(model: &ArchModel, level: &Level) -> GradeClass {
