@@ -532,9 +532,9 @@ fn roofs_follow(d: &mut Drawing, was: &Level) -> Refreshed {
     if !moved && now.ceiling_height == was.ceiling_height && now.structure == was.structure {
         return Refreshed::default();
     }
-    let follows = |l: &&Level| (moved || l.elevation < now.elevation) && roof_follows(&d.arch, l.index);
-    let on: Vec<u32> = d.arch.levels.iter().filter(follows).map(|l| l.index).collect();
-    refresh_auto_roofs_on(d, |l| on.contains(&l))
+    let under = d.arch.levels.iter().filter(|l| moved || l.elevation < now.elevation).map(|l| l.index);
+    let (on, open): (Vec<u32>, Vec<u32>) = under.partition(|l| roof_follows(&d.arch, *l));
+    refresh_auto_roofs_on(d, |l| on.contains(&l)).keep_open(d, &open)
 }
 
 fn run_level_edit(s: &mut Session, p: &Value) -> Result<Value, crate::EngineError> {
@@ -647,8 +647,9 @@ fn run_level_delete(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
         let below: Vec<_> = d.arch.roofs.iter().filter(|r| height(&d.arch, r.level) < level.elevation).map(|r| r.id).collect();
         let gone = d.arch.remove_level(level.index);
         super::furnish::drop_unused_symbols(&mut d.arch);
-        let on: Vec<u32> = d.arch.roofs.iter().filter(|r| below.contains(&r.id) && roof_follows(&d.arch, r.level)).map(|r| r.level).collect();
-        let roofs = refresh_auto_roofs_on(d, |l| on.contains(&l));
+        let under = d.arch.roofs.iter().filter(|r| below.contains(&r.id)).map(|r| r.level);
+        let (on, open): (Vec<u32>, Vec<u32>) = under.partition(|l| roof_follows(&d.arch, *l));
+        let roofs = refresh_auto_roofs_on(d, |l| on.contains(&l)).keep_open(d, &open);
         cadcraft_arch::area::refresh_areas(&mut d.arch);
         (gone, roofs)
     })?;

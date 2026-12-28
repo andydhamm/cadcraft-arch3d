@@ -12,7 +12,8 @@ use crate::roof_edge::{self, Edge, Side};
 use crate::roof_skin::{CAP, ROOF_WALL, Skin};
 use crate::roof_solid::{self, Height, RoofBlock};
 use cadcraft_arch::dormer::Built;
-use cadcraft_arch::roof_shape::{GableFace, gable_faces};
+use cadcraft_arch::roof_parts::strips;
+use cadcraft_arch::roof_shape::{GableFace, gable_faces, shared};
 use cadcraft_doc::arch::{PlanePart, Roof, RoofPlane};
 use cadcraft_doc::{ArchId, ArchModel};
 use cadcraft_geom::{Vec2, Vec3};
@@ -362,12 +363,19 @@ fn gablet_walls(roof: &Roof, ends: &[GableFace], wall: &Skin) -> Vec<Mesh> {
     let mut out: Vec<Mesh> = Vec::new();
     for f in gable_faces(&roof.planes).into_iter().chain(ends.iter().copied()) {
         let Some(above) = roof.planes.get(f.plane) else { continue };
-        let Some(top) = underside_plane(above) else { continue };
-        let back = -(f.b - f.a).normalized().perp() * GABLET_WALL;
-        let band = split_by_level(&[f.a, f.a + back, f.b + back, f.b], top, f.z).1;
         let mut mesh = Mesh::new(ROOF_WALL, roof.id);
         mesh.level_elevation = above.eave_z;
-        push_between(&mut mesh, &band, &[], PlaneZ::flat(f.z), top);
+        // A plane with a profile stands over the wall in as many straight strips as the line crosses.
+        for strip in strips(above) {
+            let Some(top) = underside_plane(&strip) else { continue };
+            let line = [f.a, f.b];
+            let over: Vec<(Vec2, Vec2)> = if above.profile.is_some() { shared(&line, &strip.ring).collect() } else { vec![(f.a, f.b)] };
+            for (a, b) in over {
+                let back = -(f.b - f.a).normalized().perp() * GABLET_WALL;
+                let band = split_by_level(&[a, a + back, b + back, b], top, f.z).1;
+                push_between(&mut mesh, &band, &[], PlaneZ::flat(f.z), top);
+            }
+        }
         if !mesh.indices.is_empty() {
             out.push(wall.dress(mesh, ROOF_WALL));
         }

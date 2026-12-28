@@ -4,38 +4,34 @@
 //! plane rises from it, so the planes of the other edges run up against the wall. Rooms under the roof, whose walls end
 //! below it, and storeys far above it leave it whole.
 
-use crate::roof::{Footprint, FootprintEdge, RoofError, building_roof, outer_footprints, plane_apex_z};
-use crate::roof_shape::{GableFace, clean};
+use crate::roof::{Footprint, FootprintEdge, RoofError, building_roof, footprints_of, plane_apex_z};
+use crate::roof_cut::{self, Border, IN_LINE, Rings, combine};
+use crate::roof_shape::{GableFace, Shaped, common, plane_edges};
 use crate::wall_top::{covering_underside, face_crossings, wall_span};
 use cadcraft_doc::{ArchModel, Level, Roof, RoofPlane, Wall};
-use cadcraft_geom::bool2d::{BoolOp, boolean_regions};
-use cadcraft_geom::{Polyline, Vec2, point_in_polygon};
+use cadcraft_geom::bool2d::BoolOp;
+use cadcraft_geom::{Vec2, point_in_polygon};
 
 /// A strip beside a higher storey that is narrower than twice this gets no roof: its wall stands a little inside the
 /// one under it (metres).
 const STRIP: f64 = 0.15;
 /// Points this close are one (metres).
 const SAME: f64 = 1e-5;
-/// The least overhang where an eave goes on in line with the wall of a higher storey, so that the two stay apart.
-const STEP: f64 = 1e-3;
+/// How far apart the ends of two walls that meet can be (metres).
+const GAP: f64 = 1e-3;
 
 /// The least floor of a storey whose outside walls stand round no outline (m²).
 const MIN_STOREY: f64 = 4.0;
+/// The least floor of a storey with an outline that a roof ends at (m²): a smaller one is a chimney.
+const MIN_TOWER: f64 = 1.0;
 /// How far a wall has to rise over the roof to come out of it (metres).
 const RISES: f64 = 0.01;
 /// A storey this far over the eaves, and over the top of the roof, stands on something else (metres).
 const HEADROOM: f64 = 1.0;
 
-type Rings = Vec<Vec<Vec2>>;
-
-fn combine(a: &[Vec<Vec2>], b: &[Vec<Vec2>], op: BoolOp) -> Result<Rings, RoofError> {
-    let lines = |rings: &[Vec<Vec2>]| -> Vec<Polyline> { rings.iter().map(|r| Polyline::from_points(r, true)).collect() };
-    let out = boolean_regions(&lines(a), &lines(b), op).map_err(|_| RoofError::BadFootprint)?;
-    Ok(out.iter().map(|l| clean(l.vertices.iter().map(|v| v.p).collect())).filter(|r: &Vec<Vec2>| !r.is_empty()).collect())
-}
-
-/// The outlines among `rings`, each with its holes.
-fn regions(rings: Rings) -> Vec<(Vec<Vec2>, Rings)> {
+/// The outlines among `rings`, each with its holes. A ring that touches itself in a point goes round several.
+pub(crate) fn regions(rings: Rings) -> Vec<(Vec<Vec2>, Rings)> {
+    let rings: Rings = rings.into_iter().flat_map(untangled).collect();
     let inside = |i: usize| -> usize {
         let Some(p) = rings.get(i).and_then(|r| Some((*r.first()? + *r.get(1)?) / 2.0)) else { return 0 };
         rings.iter().enumerate().filter(|(j, r)| *j != i && point_in_polygon(r, p)).count()
@@ -63,6 +59,7 @@ fn grown(rings: Rings, by: f64) -> Result<Vec<Rings>, RoofError> {
 }
 
 /// The outside walls of a higher level round one of its buildings.
+#[derive(Clone)]
 struct Storey {
     /// Round the walls; without edges when they do not stand round a clear outline.
     outline: Footprint,
@@ -100,9 +97,9 @@ impl Storey {
         Ok(Some(if wide { Meets::On } else { Meets::Beside }))
     }
 
-    /// Whether the storey is in the way of a roof of `planes`: its walls come out of it or stand all round it, or, when
-    /// it stands beside the building, rise over all of it.
-    fn ends(&self, planes: &[RoofPlane], meets: Meets) -> bool {
+    /// Whether the storey is in the way of a roof of `planes`, which ends at the storeys `over` already: its walls come
+    /// out of it, stand past the end of it or all round it, or, when it stands beside the building, rise over all of it.
+    fn ends(&self, planes: &[RoofPlane], meets: Meets, over: &[&Footprint]) -> bool {
         let covering = || planes.iter().filter(|p| p.is_covering());
         let top = covering().map(|p| plane_apex_z(p) + upright(p)).fold(f64::NEG_INFINITY, f64::max);
         let eaves = covering().map(|p| p.eave_z).fold(f64::NEG_INFINITY, f64::max);
@@ -113,9 +110,27 @@ impl Storey {
         match meets {
             // None of its walls stands over the roof: that lies wholly within the storey, inside its rooms.
             Meets::On if heights.peek().is_none() => self.is_closed(),
-            Meets::On => heights.any(|(wall, roof)| wall > roof + RISES),
+            Meets::On => heights.any(|(wall, roof)| wall > roof + RISES) || self.stands_past(planes, over),
             Meets::Beside => heights.peek().is_some() && heights.all(|(wall, _)| wall > top - RISES),
         }
+    }
+
+    /// Whether some of its walls stand where neither `planes` nor the storeys `over` are: a room under the roof has all
+    /// of them under it.
+    fn stands_past(&self, planes: &[RoofPlane], over: &[&Footprint]) -> bool {
+        let covering = || planes.iter().filter(|p| p.is_covering());
+        self.outline.edges.iter().any(|e| {
+            let (dir, len) = ((e.b - e.a).normalized(), e.a.dist(e.b));
+            // In the middle of the walls, so that one flush with the end of the roof is under it.
+            let from = e.a + dir.perp() * (self.thick / 2.0);
+            let steps = (len / STRIP).ceil().max(1.0);
+            let bare = |k: &f64| {
+                let p = from + dir * (len * (k + 0.5) / steps);
+                !covering().any(|q| point_in_polygon(&q.ring, p)) && !over.iter().any(|fp| point_in_polygon(&fp.outer, p))
+            };
+            let places = (0..steps as u32).map(f64::from).filter(bare).count();
+            places as f64 * len / steps > self.thick + 2.0 * STRIP
+        })
     }
 }
 
@@ -150,7 +165,7 @@ fn roof_along(planes: &[RoofPlane], a: Vec2, b: Vec2) -> Vec<f64> {
 fn storeys_on(model: &ArchModel, l: &Level) -> Vec<Storey> {
     let bottom = l.elevation - if l.structure.is_finite() { l.structure.max(0.0) } else { 0.0 };
     let top = |w: &Wall| wall_span(model, w).map_or(l.elevation, |(_, top)| top);
-    let closed = outer_footprints(model, l.index);
+    let closed = footprints_of(model, l.index, false, MIN_TOWER);
     let mut out: Vec<Storey> = Vec::new();
     for outline in closed {
         let walls = || outline.edges.iter().filter_map(|e| Some((e, model.wall(e.wall)?)));
@@ -183,7 +198,7 @@ fn storeys_on(model: &ArchModel, l: &Level) -> Vec<Storey> {
 /// `walls` in groups of those that end at one another.
 fn joined<'a>(walls: &[&'a Wall]) -> Vec<Vec<&'a Wall>> {
     let touch = |a: &Wall, b: &Wall| {
-        let reach = (a.thickness + b.thickness) / 2.0 + STEP;
+        let reach = (a.thickness + b.thickness) / 2.0 + GAP;
         let ends_at = |p: &Wall, q: &Wall| [p.start, p.end].iter().any(|e| crate::poly::point_segment_dist(*e, q.start, q.end) <= reach);
         ends_at(a, b) || ends_at(b, a)
     };
@@ -217,19 +232,64 @@ fn hull(mut points: Vec<Vec2>) -> Vec<Vec2> {
     out
 }
 
+/// One building of a level.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Building {
+    pub whole: Footprint,
+    /// `whole` with the corners that are in line with one another and with those of the storeys put in one line.
+    straight: Footprint,
+    /// What of it lies beside the higher storeys that are in the way of its roof, the largest part first; `None` without
+    /// any, and nothing when a storey stands on all of it or `unknown`.
+    pub open: Option<Vec<Footprint>>,
+    /// Whether what of it lies beside them could not be worked out.
+    unknown: bool,
+    /// The outlines of those storeys.
+    over: Vec<Footprint>,
+}
+
 /// What of `buildings`, the outlines of `level`, `roof` goes over, the largest part first: all but what lies under a
 /// higher storey that is in its way.
 ///
 /// # Errors
 /// [`RoofError::Covered`] when nothing is left, and [`RoofError::OpenStorey`] when a storey in the way has no outline.
 pub(crate) fn open_parts(model: &ArchModel, level: u32, roof: &Roof, buildings: Vec<Footprint>) -> Result<Vec<Footprint>, RoofError> {
+    let buildings = open_buildings(model, level, roof, buildings)?;
+    let mut out: Vec<Footprint> = buildings.into_iter().flat_map(|b| b.open.unwrap_or_else(|| vec![b.whole])).collect();
+    out.sort_by(|a, b| area(&b.outer).total_cmp(&area(&a.outer)));
+    Ok(out)
+}
+
+/// The `buildings` of `level` with what of each `roof` goes over; those that a storey covers are left out.
+///
+/// # Errors
+/// As for [`open_parts`].
+pub(crate) fn open_buildings(model: &ArchModel, level: u32, roof: &Roof, buildings: Vec<Footprint>) -> Result<Vec<Building>, RoofError> {
+    let whole = |fp| Building { whole: fp, ..Building::default() };
     // A curved wall stands as its facets.
-    if crate::flat::has_curves(model) {
-        let flat = crate::flat::flatten(model);
-        let higher = storeys_over(&flat.model, level);
-        return parts(model, level, roof, buildings, &higher);
+    let flat = crate::flat::has_curves(model).then(|| crate::flat::flatten(model));
+    let storeys = storeys_over(flat.as_ref().map_or(model, |f| &f.model), level);
+    if storeys.is_empty() || buildings.is_empty() {
+        return Ok(buildings.into_iter().map(whole).collect());
     }
-    parts(model, level, roof, buildings, &storeys_over(model, level))
+    let mut out = Vec::new();
+    for fp in buildings {
+        match open_part(model, level, roof, &fp, &storeys) {
+            Ok(b) => out.push(b),
+            Err(RoofError::OpenStorey) => return Err(RoofError::OpenStorey),
+            Err(_) => out.push(Building { open: Some(Vec::new()), unknown: true, straight: fp.clone(), ..whole(fp) }),
+        }
+    }
+    out.retain(|b| b.unknown || !b.open.as_ref().is_some_and(Vec::is_empty));
+    if out.is_empty() {
+        return Err(RoofError::Covered);
+    }
+    let largest = |b: &Building| b.open.as_ref().map_or(area(&b.whole.outer), |o| o.first().map_or(0.0, |fp| area(&fp.outer)));
+    out.sort_by(|a, b| largest(b).total_cmp(&largest(a)));
+    Ok(out)
+}
+
+fn area(ring: &[Vec2]) -> f64 {
+    crate::poly::ring_area(ring).abs()
 }
 
 /// The storeys on the levels over `level`.
@@ -245,27 +305,70 @@ pub(crate) fn outlines_over(model: &ArchModel, level: u32) -> Vec<Footprint> {
     storeys_over(model, level).into_iter().filter(Storey::is_closed).map(|s| s.outline).collect()
 }
 
-fn parts(model: &ArchModel, level: u32, roof: &Roof, buildings: Vec<Footprint>, storeys: &[Storey]) -> Result<Vec<Footprint>, RoofError> {
-    if storeys.is_empty() || buildings.is_empty() {
-        return Ok(buildings);
-    }
-    let mut out = Vec::new();
-    for fp in buildings {
-        out.extend(open_part(model, level, roof, fp, storeys)?);
-    }
-    if out.is_empty() {
-        return Err(RoofError::Covered);
-    }
-    let area = |fp: &Footprint| crate::poly::ring_area(&fp.outer).abs();
-    out.sort_by(|a, b| area(b).total_cmp(&area(a)));
-    Ok(out)
+/// The building `fp` and `storeys` with corners that are in line, but for the rounding of their coordinates, put in one
+/// line: along the sides of the building and square to them.
+fn straightened(fp: &Footprint, storeys: &[&Storey]) -> (Footprint, Vec<Storey>) {
+    // The way most of the walls run, a quarter turn being none.
+    let turn = fp.edges.iter().fold(Vec2::ZERO, |sum, e| {
+        let d = e.b - e.a;
+        let four = 4.0 * d.y.atan2(d.x);
+        sum + Vec2::new(four.cos(), four.sin()) * d.dot(d)
+    });
+    let angle = turn.y.atan2(turn.x) / 4.0;
+    let (u, v) = (Vec2::new(angle.cos(), angle.sin()), Vec2::new(-angle.sin(), angle.cos()));
+    let origin = fp.outer.first().copied().unwrap_or_default();
+    let corners = || fp.outer.iter().map(|p| (*p, true)).chain(storeys.iter().flat_map(|s| s.outline.outer.iter().map(|p| (*p, false))));
+    let lines = |axis: Vec2| -> Vec<(f64, f64, f64)> {
+        let mut at: Vec<(f64, bool)> = corners().map(|(p, own)| ((p - origin).dot(axis), own)).collect();
+        at.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut out: Vec<(f64, f64, f64)> = Vec::new();
+        while let Some((first, _)) = at.first().copied() {
+            let n = at.iter().take_while(|(x, _)| x - first <= IN_LINE).count();
+            let of: Vec<(f64, bool)> = at.drain(..n).collect();
+            let last = of.last().map_or(first, |l| l.0);
+            // The line of the building's own wall where one lies there.
+            let own: Vec<f64> = of.iter().filter(|(_, own)| *own).map(|(x, _)| *x).collect();
+            let line = if own.is_empty() { (first + last) / 2.0 } else { own.iter().sum::<f64>() / own.len() as f64 };
+            if last - first > ROUNDED {
+                out.push((first, last, line));
+            }
+        }
+        out
+    };
+    let (us, vs) = (lines(u), lines(v));
+    let moved = |p: Vec2| {
+        let by = |lines: &[(f64, f64, f64)], axis: Vec2| {
+            let x = (p - origin).dot(axis);
+            lines.iter().find(|(lo, hi, _)| x > lo - SAME && x < hi + SAME).map_or(Vec2::ZERO, |(_, _, to)| axis * (to - x))
+        };
+        p + by(&us, u) + by(&vs, v)
+    };
+    let laid = |fp: &Footprint| {
+        let outer: Vec<Vec2> = fp.outer.iter().map(|p| moved(*p)).collect();
+        let ends = outer.iter().zip(outer.iter().cycle().skip(1));
+        let edges = fp.edges.iter().zip(ends).map(|(e, (a, b))| FootprintEdge { a: *a, b: *b, ..e.clone() }).collect();
+        Footprint::round(edges, fp.holes.clone())
+    };
+    let storey = |s: &&Storey| {
+        if !s.is_closed() {
+            return (*s).clone();
+        }
+        let walls = s.walls.iter().map(|(a, b, z)| (moved(*a), moved(*b), *z)).collect();
+        Storey { outline: laid(&s.outline), walls, ..(*s).clone() }
+    };
+    (laid(fp), storeys.iter().map(storey).collect())
 }
 
-/// The parts of the building `fp` that `roof` goes over.
-fn open_part(model: &ArchModel, level: u32, roof: &Roof, fp: Footprint, storeys: &[Storey]) -> Result<Vec<Footprint>, RoofError> {
+/// What the sum of a few coordinates is off by (metres).
+const ROUNDED: f64 = 1e-9;
+
+/// The parts of the building `whole` that `roof` goes over.
+fn open_part(model: &ArchModel, level: u32, roof: &Roof, whole: &Footprint, storeys: &[Storey]) -> Result<Building, RoofError> {
+    let near: Vec<&Storey> = storeys.iter().filter(|s| boxes_meet(&s.outline.outer, &whole.outer)).collect();
+    let (fp, storeys) = straightened(whole, &near);
     let thick = fp.edges.iter().filter_map(|e| model.wall(e.wall)).map(|w| w.thickness).fold(0.0, f64::max);
     let mut left: Vec<(&Storey, Meets)> = Vec::new();
-    for s in storeys {
+    for s in &storeys {
         match s.meets(&fp, thick)? {
             // How far one without an outline reaches is known by its walls alone.
             Some(Meets::Beside) if !s.is_closed() => {}
@@ -280,7 +383,7 @@ fn open_part(model: &ArchModel, level: u32, roof: &Roof, fp: Footprint, storeys:
         let made: Option<Vec<Vec<RoofPlane>>> = open.iter().map(|part| planes_of(model, level, roof, part)).collect();
         let planes = made.map(|made| made.concat());
         // Where there is no such roof to compare them with, all storeys with an outline are in the way.
-        let ends = |(s, meets): &(&Storey, Meets)| planes.as_ref().map_or(s.is_closed(), |planes| s.ends(planes, *meets));
+        let ends = |(s, meets): &(&Storey, Meets)| planes.as_ref().map_or(s.is_closed(), |planes| s.ends(planes, *meets, &over));
         let (more, rest): (Vec<_>, Vec<_>) = left.into_iter().partition(ends);
         if more.is_empty() {
             break;
@@ -292,37 +395,290 @@ fn open_part(model: &ArchModel, level: u32, roof: &Roof, fp: Footprint, storeys:
         left = rest;
         open = beside(&fp, &over)?;
     }
-    Ok(open)
+    if over.is_empty() {
+        return Ok(Building { whole: whole.clone(), ..Building::default() });
+    }
+    open.sort_by(|a, b| area(&b.outer).total_cmp(&area(&a.outer)));
+    let over = over.into_iter().cloned().collect();
+    Ok(Building { open: Some(open), over, whole: whole.clone(), straight: fp, ..Building::default() })
 }
 
-/// The planes of `roof` over `fp`, or those of the plain roof when it does not fit there.
+/// The planes of `roof` over `fp`, a building or a part of one, or those of the plain roof when it does not fit there.
 fn planes_of(model: &ArchModel, level: u32, roof: &Roof, fp: &Footprint) -> Option<Vec<RoofPlane>> {
-    let plain = |_| {
-        let simple = Roof { shape: Default::default(), ..roof.clone() };
-        building_roof(&crate::roof_eaves::without_own(model), level, &simple, fp.clone())
+    let made = |model: &ArchModel, roof: &Roof| {
+        if fp.meets_storey() {
+            return part_roof(model, level, roof, fp, (0, Border::Any)).map(|p| p.shaped.0);
+        }
+        building_roof(model, level, roof, fp.clone()).map(|(planes, _)| planes)
     };
-    building_roof(model, level, roof, fp.clone()).or_else(plain).ok().map(|(planes, _)| planes)
+    let plain = |_| made(&crate::roof_eaves::without_own(model), &Roof { shape: Default::default(), ..roof.clone() });
+    made(model, roof).or_else(plain).ok()
+}
+
+fn boxes_meet(a: &[Vec2], b: &[Vec2]) -> bool {
+    let bounds = |r: &[Vec2]| {
+        r.iter().fold([f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY], |[x, y, z, w], p| {
+            [x.min(p.x), y.min(p.y), z.max(p.x), w.max(p.y)]
+        })
+    };
+    let ([a0, a1, a2, a3], [b0, b1, b2, b3]) = (bounds(a), bounds(b));
+    a0 <= b2 && b0 <= a2 && a1 <= b3 && b1 <= a3
+}
+
+/// What a roof beside a higher storey had to give up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Fit {
+    /// Some of its overhang.
+    LessOverhang,
+    /// Slopes made for the part: it has those of the roof over the whole building.
+    CutOff,
+    /// Its style.
+    Plain,
+    /// Its end at the storey.
+    Through,
+}
+
+impl std::fmt::Display for Fit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Fit::LessOverhang => "its overhang is less beside the higher storey, where there is no room for all of it",
+            Fit::CutOff => "it is the roof of the whole building cut off at the higher storey, as no other fits beside it",
+            Fit::Plain => "it has plain slopes beside the higher storey, as its style does not fit there",
+            Fit::Through => "no roof that ends at the higher storey fits here, so it goes on through it",
+        })
+    }
+}
+
+/// The planes and edges of `roof` over the building `b`, and what it had to give up for a higher storey on it.
+///
+/// What is made for the parts beside the storeys is taken only when it is one whole roof there. Where a part has no
+/// room for its overhang it gets less. Otherwise the roof is that of the whole building without what the storeys take,
+/// and at last that roof uncut.
+pub(crate) fn roofed(model: &ArchModel, level: u32, roof: &Roof, b: &Building) -> Result<(Shaped, Option<Fit>), RoofError> {
+    let Some(parts) = &b.open else {
+        return building_roof(model, level, roof, b.whole.clone()).map(|made| (made, None));
+    };
+    // With the overhang number `from` of `OVERHANGS` at most.
+    let beside = |from: usize, border: Border| -> Result<(Shaped, Option<Fit>), RoofError> {
+        let made = parts.iter().map(|fp| part_roof(model, level, roof, fp, (from, border))).collect::<Result<Vec<_>, _>>()?;
+        let less = made.iter().any(|p| p.less > 0).then_some(Fit::LessOverhang);
+        let shaped = roof_cut::together(made.into_iter().map(|p| (p.shaped, p.real)).collect(), border)?;
+        if shaped.0.is_empty() { Err(RoofError::Skeleton) } else { Ok((shaped, less)) }
+    };
+    let why = match beside(0, Border::Level) {
+        Ok(made) => return Ok(made),
+        Err(why) => why,
+    };
+    let whole = [&b.straight, &b.whole].map(|fp| building_roof(model, level, roof, fp.clone()));
+    let cut = |border: Border| whole.iter().flatten().find_map(|(planes, _)| cut_off(model, roof, b, (planes, border)));
+    if let Some(made) = cut(Border::Level) {
+        return Ok((made, Some(Fit::CutOff)));
+    }
+    let outline = crate::roof_eaves::outline(model, roof, &b.whole).map(|fp| vec![fp]);
+    let stepped = whole[1].as_ref().is_ok_and(|(planes, _)| outline.is_ok_and(|o| !roof_cut::is_whole(planes, &o, Border::Level)));
+    if stepped {
+        let made = beside(0, Border::Any).ok();
+        if let Some(made) = made.or_else(|| Some((cut(Border::Any)?, Some(Fit::CutOff)))) {
+            return Ok(made);
+        }
+    }
+    let [_, whole] = whole;
+    let whole = whole.map_err(|e| if why.is_shape() { why } else { e })?;
+    if why.is_shape() && !roof.shape.is_plain() {
+        let simple = Roof { shape: Default::default(), ..roof.clone() };
+        if let Ok((made, fit)) = roofed(model, level, &simple, b)
+            && fit != Some(Fit::Through)
+        {
+            return Ok((made, Some(Fit::Plain)));
+        }
+    }
+    let less = (1..OVERHANGS.len()).find_map(|less| beside(less, Border::Level).ok());
+    Ok(less.unwrap_or((whole, Some(Fit::Through))))
+}
+
+/// The parts of the overhang tried, the largest first.
+const OVERHANGS: [f64; 6] = [1.0, 0.75, 0.5, 0.25, 0.1, 0.0];
+
+/// The roof over one part of a building.
+struct PartRoof {
+    shaped: Shaped,
+    /// Its outline.
+    real: Footprint,
+    /// Which of [`OVERHANGS`] it has.
+    less: usize,
+}
+
+/// The roof over the part `fp` of a building, with as much of the overhang as there is room for, but no more than
+/// number `from` of [`OVERHANGS`]: with more, the eaves would cross one another or run on past a corner of the storey
+/// beside them. Its slopes do at their borders what `border` says.
+fn part_roof(model: &ArchModel, level: u32, roof: &Roof, fp: &Footprint, (from, border): (usize, Border)) -> Result<PartRoof, RoofError> {
+    let past: Vec<f64> = fp.edges.iter().map(|e| crate::roof_eaves::past(model, roof, e)).collect();
+    let most = past.iter().copied().fold(0.0, f64::max);
+    let mut why = RoofError::BadFootprint;
+    for (less, k) in OVERHANGS.into_iter().enumerate().skip(from) {
+        if less > from && most <= 0.0 {
+            break;
+        }
+        let by: Vec<f64> = past.iter().map(|b| b * k).collect();
+        let Some((real, _)) = roof_cut::moved(fp, &by).zip(roof_cut::widened(fp, &by)) else { continue };
+        let made = if k < 1.0 {
+            let mut shy = model.clone();
+            shy.walls.iter_mut().filter_map(|w| w.roof_overhang.as_mut()).for_each(|o| *o *= k);
+            building_roof(&shy, level, &Roof { overhang: roof.overhang * k, ..roof.clone() }, fp.clone())
+        } else {
+            building_roof(model, level, roof, fp.clone())
+        };
+        why = match made {
+            Ok(shaped) if roof_cut::is_whole(&shaped.0, std::slice::from_ref(&real.fp), border) => {
+                return Ok(PartRoof { shaped, real: real.fp, less });
+            }
+            Ok(_) => RoofError::Skeleton,
+            Err(why) if why.is_shape() => return Err(why),
+            Err(why) => why,
+        };
+    }
+    Err(why)
+}
+
+/// What is left of `planes`, the roof over all of `b`, beside the storeys, when that is one whole roof there.
+fn cut_off(model: &ArchModel, roof: &Roof, b: &Building, (planes, border): (&[RoofPlane], Border)) -> Option<Shaped> {
+    let real = left_open(model, roof, b).ok()?;
+    if real.is_empty() || !planes.iter().all(RoofPlane::is_covering) {
+        return None;
+    }
+    let planes = roof_cut::cut(planes, &real).ok()?;
+    let edges = real.iter().flat_map(|fp| plane_edges(fp, &planes)).collect();
+    roof_cut::is_whole(&planes, &real, border).then_some((planes, edges))
+}
+
+/// The outlines, with the overhang, of what `roof` covers of `b` beside the storeys.
+fn left_open(model: &ArchModel, roof: &Roof, b: &Building) -> Result<Vec<Footprint>, RoofError> {
+    let parts = b.open.as_deref().unwrap_or_default();
+    let outline = crate::roof_eaves::outline(model, roof, &b.straight)?;
+    // The strips beside a storey stay open, and nothing hangs over the walls under it.
+    let storeys: Rings = b.over.iter().map(|s| s.outer.clone()).collect();
+    let mut off = combine(&[b.straight.outer.clone()], &storeys, BoolOp::Subtract)?;
+    for fp in parts {
+        off = combine(&off, &[fp.outer.clone()], BoolOp::Subtract)?;
+    }
+    // What the rounding of the corners leaves is no strip.
+    off.retain(|r| 2.0 * area(r) > 3.0 * IN_LINE * crate::poly::ring_perimeter(r));
+    off.extend(storeys);
+    for e in &b.straight.edges {
+        let dir = (e.b - e.a).normalized();
+        let out = -dir.perp() * (crate::roof_eaves::past(model, roof, e) + STRIP);
+        let own = parts.iter().flat_map(|fp| &fp.edges).filter(|o| !o.against);
+        let seen = own.filter_map(|o| common(e.a, e.b, o.a, o.b, SAME)).map(|(p, q)| ((p - e.a).dot(dir), (q - e.a).dot(dir)));
+        for (from, to) in rest_of(e.a.dist(e.b), seen.collect()) {
+            let (p, q) = (e.a + dir * from, e.a + dir * to);
+            off.push(vec![p + out, q + out, q, p]);
+        }
+    }
+    let mut left = vec![outline.outer.clone()];
+    for ring in off {
+        left = combine(&left, &[ring], BoolOp::Subtract)?;
+    }
+    let over_part = |ring: &[Vec2]| {
+        let shared = |fp: &Footprint| combine(&[ring.to_vec()], &[fp.outer.clone()], BoolOp::Intersect).unwrap_or_default();
+        parts.iter().any(|fp| shared(fp).iter().any(|r| area(r) > 0.5 * area(&fp.outer)))
+    };
+    let over: Vec<&Footprint> = b.over.iter().collect();
+    let one = |(outer, holes): (Vec<Vec2>, Rings)| Footprint::round(attributed(&crate::poly::ensure_ccw(&outer), &outline, &over), holes);
+    Ok(regions(left).into_iter().filter(|(outer, _)| over_part(outer)).map(one).collect())
+}
+
+/// The stretches between 0 and `len` that `taken` leaves.
+fn rest_of(len: f64, mut taken: Vec<(f64, f64)>) -> Vec<(f64, f64)> {
+    taken.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut at = 0.0;
+    let mut out = Vec::new();
+    for (from, to) in taken.into_iter().map(|(a, b)| (a.min(b), a.max(b))).chain([(len, len)]) {
+        if from - at > SAME {
+            out.push((at, from));
+        }
+        at = f64::max(at, to);
+    }
+    out
 }
 
 /// Where `roof` ends at a higher storey and is higher than the walls it ends at: the stretch of each of its planes there,
-/// from the top of the wall on.
+/// from the top of the wall on. Not where it goes on past the line, nor over an outside wall of its own, which rises to
+/// it itself.
 pub fn faces_over_storeys(model: &ArchModel, roof: &Roof) -> Vec<GableFace> {
     if roof.manual {
         return Vec::new();
     }
     let flat = crate::flat::has_curves(model).then(|| crate::flat::flatten(model));
-    let storeys = storeys_over(flat.as_ref().map_or(model, |f| &f.model), roof.level);
-    let walls = || storeys.iter().flat_map(|s| &s.walls);
+    let model = flat.as_ref().map_or(model, |f| &f.model);
+    let storeys = storeys_over(model, roof.level);
+    if storeys.is_empty() {
+        return Vec::new();
+    }
+    let own: Vec<(Vec2, Vec2)> =
+        model.walls.iter().filter(|w| w.exterior && crate::room::wall_on_level(model, w, roof.level)).flat_map(faces).collect();
+    let covering = || roof.planes.iter().enumerate().filter(|(_, p)| p.is_covering());
     let mut out = Vec::new();
-    for (plane, over) in roof.planes.iter().enumerate().filter(|(_, p)| p.is_covering()) {
-        for (from, to, top) in walls() {
-            let line = [*from, *to];
-            let ends = crate::roof_shape::shared(&line, &over.ring).filter(|(a, b)| (*b - *a).dot(*to - *from) > 0.0);
-            let rises = |p: Vec2| covering_underside(over, p).is_some_and(|z| z > top + RISES);
-            out.extend(ends.filter(|(a, b)| rises(*a) || rises(*b)).map(|(a, b)| GableFace::new((a, b), *top, plane)));
+    for (plane, over) in covering() {
+        for (a, b) in edges_of(&over.ring) {
+            let len = a.dist(b);
+            let dir = (b - a) / len.max(SAME);
+            let along = |(p, q): (Vec2, Vec2)| ((p - a).dot(dir), (q - a).dot(dir));
+            let on = |(p, q): (Vec2, Vec2)| common(a, b, p, q, IN_LINE).map(along);
+            // The walls of the storeys on this line: from where to where, and from which height to which.
+            let mut walls: Vec<(f64, f64, f64, f64)> = Vec::new();
+            for s in &storeys {
+                let here = s.walls.iter().filter(|(from, to, _)| (*to - *from).dot(dir) < 0.0);
+                walls.extend(here.filter_map(|(from, to, top)| on((*from, *to)).map(|(lo, hi)| (lo, hi, s.bottom, *top))));
+            }
+            if walls.is_empty() {
+                continue;
+            }
+            walls.sort_by(|v, w| v.2.total_cmp(&w.2));
+            let beside = covering().filter(|(j, _)| *j != plane).flat_map(|(_, p)| edges_of(&p.ring));
+            let mut stops: Vec<f64> = walls.iter().flat_map(|w| [w.0, w.1]).collect();
+            for (lo, hi) in rest_of(len, beside.chain(own.iter().copied()).filter_map(on).collect()) {
+                stops.extend([lo, hi]);
+                let mut within: Vec<f64> = stops.iter().copied().filter(|u| (lo..=hi).contains(u)).collect();
+                within.sort_by(f64::total_cmp);
+                let mut found: Vec<(f64, f64, f64)> = Vec::new();
+                for (u, v) in within.iter().zip(within.iter().skip(1)).filter(|(u, v)| *v - *u > SAME) {
+                    let mid = (u + v) / 2.0;
+                    let Some(top) = stacked_top(walls.iter().filter(|w| w.0 < mid && mid < w.1).map(|w| (w.2, w.3))) else { continue };
+                    match found.last_mut().filter(|(_, to, z)| *to == *u && *z == top) {
+                        Some(last) => last.1 = *v,
+                        None => found.push((*u, *v, top)),
+                    }
+                }
+                let rises = |(u, v, top): &(f64, f64, f64)| {
+                    let heights = roof_along(std::slice::from_ref(over), a + dir * *u, a + dir * *v);
+                    heights.into_iter().any(|z| z - upright(over) > top + RISES)
+                };
+                out.extend(found.into_iter().filter(rises).map(|(u, v, top)| GableFace::new((a + dir * v, a + dir * u), top, plane)));
+            }
         }
     }
     out
+}
+
+/// The top of `walls` over one another, each from its floor's underside to its top and the lowest first, as far up as
+/// there is no gap between them.
+fn stacked_top(walls: impl Iterator<Item = (f64, f64)>) -> Option<f64> {
+    walls.fold(None, |top, (from, to)| match top {
+        Some(z) if from > z + RISES => Some(z),
+        Some(z) => Some(f64::max(z, to)),
+        None => Some(to),
+    })
+}
+
+fn edges_of(ring: &[Vec2]) -> impl Iterator<Item = (Vec2, Vec2)> + '_ {
+    ring.iter().copied().zip(ring.iter().copied().cycle().skip(1))
+}
+
+/// Both faces of `wall`.
+fn faces(wall: &Wall) -> [(Vec2, Vec2); 2] {
+    let dir = (wall.end - wall.start).normalized();
+    let half = wall.thickness / 2.0;
+    [half, -half].map(|by| (wall.start - dir * half + dir.perp() * by, wall.end + dir * half + dir.perp() * by))
 }
 
 /// `fp` without what lies under `storeys` and without the strips beside them.
@@ -334,16 +690,39 @@ fn beside(fp: &Footprint, storeys: &[&Footprint]) -> Result<Vec<Footprint>, Roof
             wide = combine(&wide, &more, BoolOp::Subtract)?;
         }
     }
+    // One by one: parts can touch at a corner of the storey.
+    let open: Vec<Rings> = regions(open).into_iter().map(|(outer, holes)| std::iter::once(outer).chain(holes).collect()).collect();
     let mut out = Vec::new();
     for part in grown(wide, 2.0 * STRIP)? {
-        for (outer, holes) in regions(combine(&open, &part, BoolOp::Intersect)?) {
-            let edges = attributed(&crate::poly::ensure_ccw(&outer), fp, storeys);
-            if edges.len() >= 3 && edges.iter().any(|e| !e.against) {
-                out.push(Footprint { outer: edges.iter().map(|e| e.a).collect(), edges, holes, ..Default::default() });
+        for one in &open {
+            for (outer, holes) in regions(combine(one, &part, BoolOp::Intersect)?) {
+                let edges = attributed(&crate::poly::ensure_ccw(&outer), fp, storeys);
+                if edges.len() >= 3 && edges.iter().any(|e| !e.against) {
+                    out.push(Footprint::round(edges, holes));
+                }
             }
         }
     }
     Ok(out)
+}
+
+/// The rings that `ring` is made of, where it touches itself in a point.
+pub(crate) fn untangled(ring: Vec<Vec2>) -> Rings {
+    let (mut left, mut simple) = (vec![ring], Vec::new());
+    while let Some(ring) = left.pop() {
+        let twice = ring.iter().enumerate().find_map(|(i, p)| {
+            let j = ring.iter().enumerate().skip(i + 2).find(|(_, q)| p.dist(**q) < IN_LINE).map(|(j, _)| j)?;
+            // The first and the last corner are neighbours.
+            (i > 0 || j + 1 < ring.len()).then_some((i, j))
+        });
+        let Some((i, j)) = twice else {
+            simple.push(ring);
+            continue;
+        };
+        let (inner, rest): (Vec<_>, Vec<_>) = ring.into_iter().enumerate().partition(|(k, _)| (i..j).contains(k));
+        left.extend([inner, rest].map(|r| r.into_iter().map(|(_, p)| p).collect::<Vec<_>>()).into_iter().filter(|r| area(r) > SAME));
+    }
+    simple
 }
 
 /// The sides of `ring`, each with the wall of `fp` it lies along or that of the storey it ends at.
@@ -368,88 +747,8 @@ fn attributed(ring: &[Vec2], fp: &Footprint, storeys: &[&Footprint]) -> Vec<Foot
             }
         }
     }
-    crate::roof::merge_straight(&mut out, Vec2::ZERO);
+    crate::roof::merge_straight(&mut out, IN_LINE);
     out
-}
-
-/// `fp` with every eave moved out by its distance in `by`, the edges at a higher storey staying where they are. Where
-/// an eave goes on in line with such an edge, a short side across joins the two.
-///
-/// # Errors
-/// [`RoofError::BadFootprint`] when eaves so far out would cross one another or the storey.
-pub(crate) fn moved_out(fp: &Footprint, by: &[f64]) -> Result<Footprint, RoofError> {
-    moved_from(fp, by).map(|(out, _)| out)
-}
-
-/// [`moved_out`], and which edge of `fp` each edge stems from.
-pub(crate) fn moved_from(fp: &Footprint, by: &[f64]) -> Result<(Footprint, Vec<usize>), RoofError> {
-    moved(fp, by).filter(|(out, _)| crate::poly::is_simple(&out.outer)).ok_or(RoofError::BadFootprint)
-}
-
-/// The parts of an overhang tried where there is no room for all of it, the largest first.
-const LESS: [f64; 4] = [0.75, 0.5, 0.25, 0.1];
-
-/// How much of `by`, what the eaves of `fp` reach past its walls, there is room for: more, and they would cross one
-/// another or run on past a corner of the higher storey beside them.
-pub(crate) fn room_for(fp: &Footprint, by: &[f64]) -> f64 {
-    let fits = |k: &f64| moved(fp, &by.iter().map(|b| b * k).collect::<Vec<_>>()).is_some_and(|(out, _)| crate::poly::is_simple(&out.outer));
-    if !fp.meets_storey() || fits(&1.0) {
-        return 1.0;
-    }
-    LESS.into_iter().find(fits).unwrap_or(0.0)
-}
-
-/// `fp` with its eaves moved out by `by`, whether or not they then cross, and which edge of `fp` each edge stems from.
-fn moved(fp: &Footprint, by: &[f64]) -> Option<(Footprint, Vec<usize>)> {
-    let n = fp.edges.len();
-    let straight = |i: usize| {
-        let (e, f) = (fp.edges.get(i)?, fp.edges.get((i + 1) % n)?);
-        let (d, g) = ((e.b - e.a).normalized(), (f.b - f.a).normalized());
-        Some(d.cross(g).abs() < 1e-9 && d.dot(g) > 0.0)
-    };
-    let in_line = |i: usize| straight(i) == Some(true) || straight((i + n - 1) % n) == Some(true);
-    let line = |i: usize| -> Option<(Vec2, Vec2)> {
-        let (e, by) = (fp.edges.get(i)?, by.get(i)?);
-        let dir = (e.b - e.a).normalized();
-        let out = if e.against {
-            0.0
-        } else if in_line(i) {
-            by.max(STEP)
-        } else {
-            *by
-        };
-        Some((e.a - dir.perp() * out, dir))
-    };
-    let mut edges: Vec<FootprintEdge> = Vec::with_capacity(n);
-    let mut corners: Vec<Vec2> = Vec::with_capacity(n);
-    let mut from: Vec<usize> = Vec::with_capacity(n);
-    for i in 0..n {
-        let before = (i + n - 1) % n;
-        let ((p, d), (q, g), edge, last) =
-            line(before).zip(line(i)).zip(fp.edges.get(i)).zip(fp.edges.get(before)).map(|(((l, m), e), f)| (l, m, e, f))?;
-        let turn = d.cross(g);
-        if turn.abs() > 1e-9 {
-            corners.push(p + d * ((q - p).cross(g) / turn));
-            edges.push(edge.clone());
-            from.push(i);
-            continue;
-        }
-        let end = p + d * (edge.a - p).dot(d);
-        if end.dist(q) > SAME {
-            let wall = if edge.against { edge.wall } else { last.wall };
-            corners.push(end);
-            edges.push(FootprintEdge { wall, against: true, ..edge.clone() });
-            from.push(i);
-        }
-        corners.push(q);
-        edges.push(edge.clone());
-        from.push(i);
-    }
-    let m = edges.len();
-    for (i, e) in edges.iter_mut().enumerate() {
-        (e.a, e.b) = corners.get(i).copied().zip(corners.get((i + 1) % m).copied())?;
-    }
-    corners.iter().all(|p| p.is_finite()).then(|| (Footprint { outer: corners, edges, ..fp.clone() }, from))
 }
 
 #[cfg(test)]

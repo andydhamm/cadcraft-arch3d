@@ -6,7 +6,7 @@
 //! planes are a partition of the outline, so walls, ceilings and drawings read them as any roof's.
 
 use crate::ceiling::underside_z_of;
-use crate::roof::{Footprint, RoofError, RoofGeom, geometry_with, planes_over};
+use crate::roof::{Footprint, RoofError, RoofGeom, slopes_over};
 use crate::roof_eaves::{eave_at, has_own, outline, overhang_at};
 use cadcraft_doc::arch::{FLAT_ROOF_FALL, Parapet, PlanePart, RoofProfile, RoofShape, RoofStyle};
 use cadcraft_doc::{ArchId, ArchModel, Roof, RoofDirective, RoofEdge, RoofEdgeKind, RoofPlane};
@@ -262,8 +262,7 @@ fn over_skeleton(model: &ArchModel, level: u32, roof: &Roof, fp: &Footprint) -> 
         }
         return crate::roof_eaves::build(model, level, roof, fp, &slopes(fp));
     }
-    let geom = geometry_with(model, level, roof, fp.clone(), &slopes)?;
-    let mut planes = planes_over(&geom, roof)?;
+    let (geom, mut planes) = slopes_over(model, level, roof, fp.clone(), &slopes)?;
     if planes.is_empty() {
         return Err(RoofError::Degenerate);
     }
@@ -497,7 +496,7 @@ pub fn clean(mut ring: Vec<Vec2>) -> Vec<Vec2> {
 }
 
 /// The one ring around `a` and `b`, which share a border.
-fn join_rings(a: &[Vec2], b: &[Vec2]) -> Option<Vec<Vec2>> {
+pub(crate) fn join_rings(a: &[Vec2], b: &[Vec2]) -> Option<Vec<Vec2>> {
     let line = |r: &[Vec2]| [Polyline::from_points(r, true)];
     let joined = boolean_regions(&line(a), &line(b), BoolOp::Union).ok()?;
     let [ring] = joined.as_slice() else { return None };
@@ -572,9 +571,14 @@ pub fn shared<'a>(a: &'a [Vec2], b: &'a [Vec2]) -> impl Iterator<Item = (Vec2, V
 
 /// The common stretch of the segments `p`-`q` and `r`-`s` when they lie in one line.
 fn overlap(p: Vec2, q: Vec2, r: Vec2, s: Vec2) -> Option<(Vec2, Vec2)> {
+    common(p, q, r, s, NEAR)
+}
+
+/// The stretch of the segment `p`-`q` along which `r`-`s` is no further than `off` from its line.
+pub(crate) fn common(p: Vec2, q: Vec2, r: Vec2, s: Vec2, off: f64) -> Option<(Vec2, Vec2)> {
     let len = p.dist(q);
     let dir = (q - p) / len;
-    if len < NEAR || dir.cross(r - p).abs() > NEAR || dir.cross(s - p).abs() > NEAR {
+    if len < NEAR || dir.cross(r - p).abs() > off || dir.cross(s - p).abs() > off {
         return None;
     }
     let (u, v) = (dir.dot(r - p), dir.dot(s - p));

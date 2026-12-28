@@ -84,6 +84,7 @@ pub mod projection;
 pub mod railing;
 pub mod railing_auto;
 pub mod roof;
+pub(crate) mod roof_cut;
 mod roof_eaves;
 pub mod roof_parts;
 pub mod roof_shape;

@@ -4,7 +4,8 @@ use super::level_ref::given_level;
 use super::roofstyle::{OwnEaves, own_eaves, refusal, shape_params, trim_params, with_not_built};
 use crate::cmd::{CommandSpec, bad, f64_or};
 use crate::{Accept, EngineError, Input, Interactive, Prompt, Result, Session, Step};
-use cadcraft_arch::roof::{RoofError, build_roof, build_roof_or_plain, top_level};
+use cadcraft_arch::roof::{RoofError, build_roof, fit_roof, fit_roof_or_plain, top_level};
+use cadcraft_arch::roof_storeys::Fit;
 use cadcraft_doc::{
     Drawing,
     arch::{ArchId, Parapet, Roof, RoofDirective, RoofShape, RoofStyle, Wall},
@@ -379,7 +380,7 @@ fn run_roofauto(s: &mut Session, p: &Value) -> Result<Value> {
         ..Default::default()
     };
 
-    let built_roof = build_roof(&model, target_level, &temp_roof).map_err(refusal)?;
+    let (built_roof, fit) = fit_roof(&model, target_level, &temp_roof).map_err(refusal)?;
 
     // Apply to document
     let mut doc = s.doc_mut()?;
@@ -433,7 +434,17 @@ fn run_roofauto(s: &mut Session, p: &Value) -> Result<Value> {
         "projectedArea": projected_area,
         "rebuilt": rebuilt
     });
-    with_not_built("roofauto", s, p, id, reply)
+    with_not_built("roofauto", s, p, id, reply).map(|reply| with_fit(reply, fit))
+}
+
+/// `reply` with what the roof had to give up beside a higher storey among its warnings.
+pub(super) fn with_fit(mut reply: Value, fit: Option<Fit>) -> Value {
+    let Some(fit) = fit else { return reply };
+    match reply.get_mut("warnings").and_then(Value::as_array_mut) {
+        Some(all) => all.push(json!(fit.to_string())),
+        None => reply["warnings"] = json!([fit.to_string()]),
+    }
+    reply
 }
 
 /// What the roof does over one wall: `(wall, directive, pitch, eaves)`.
@@ -480,21 +491,30 @@ pub(crate) struct Refreshed {
     /// The roofs it was about.
     of: Vec<ArchId>,
     /// The roofs that stay as they were, and those that are gone, each with the reason.
-    kept: Vec<NotRebuilt>,
-    removed: Vec<NotRebuilt>,
+    kept: Vec<Told>,
+    removed: Vec<Told>,
+    /// Those that are other than before and had to give something up beside a higher storey.
+    fitted: Vec<Told>,
 }
 
 #[derive(Debug)]
-struct NotRebuilt {
+struct Told {
     roof: ArchId,
     level: String,
-    why: RoofError,
+    why: String,
+}
+
+impl Told {
+    fn new(d: &Drawing, roof: &Roof, why: &dyn std::fmt::Display) -> Told {
+        let level = d.arch.level(roof.level).map(|l| l.name.clone()).unwrap_or_default();
+        Told { roof: roof.id, level, why: why.to_string() }
+    }
 }
 
 impl Refreshed {
-    /// Say on the command line, and in the reply of the command that runs, which roofs were not rebuilt.
+    /// Say on the command line, and in the reply of the command that runs, which roofs were not rebuilt or not as asked.
     pub fn tell(self, s: &mut Session) {
-        for (roofs, what) in [(&self.kept, "stays as it was"), (&self.removed, "is gone")] {
+        for (roofs, what) in [(&self.kept, "stays as it was"), (&self.removed, "is gone"), (&self.fitted, "is made to fit")] {
             for r in roofs {
                 s.echo(format!("Roof r{} of \"{}\" {what}: {}.", r.roof.0, r.level, r.why));
             }
@@ -502,9 +522,18 @@ impl Refreshed {
         s.roofs_told.add(self);
     }
 
+    /// Put to it that the automatic roofs of `levels` stay as they were, the outside walls under them being open.
+    pub fn keep_open(mut self, d: &Drawing, levels: &[u32]) -> Refreshed {
+        for roof in d.arch.roofs.iter().filter(|r| !r.manual && !r.hand_edited && levels.contains(&r.level)) {
+            self.of.push(roof.id);
+            self.kept.push(Told::new(d, roof, &"the outside walls under it do not stand round one closed outline"));
+        }
+        self
+    }
+
     /// Put `later` to it, made after it: of a roof in both, what came of it last.
     pub fn add(&mut self, later: Refreshed) {
-        for list in [&mut self.kept, &mut self.removed] {
+        for list in [&mut self.kept, &mut self.removed, &mut self.fitted] {
             list.retain(|r| !later.of.contains(&r.roof));
         }
         self.of.extend(later.of);
@@ -513,18 +542,19 @@ impl Refreshed {
         self.rebuilt = self.rebuilt.saturating_add(later.rebuilt);
         self.kept.extend(later.kept);
         self.removed.extend(later.removed);
+        self.fitted.extend(later.fitted);
     }
 
-    /// `reply` with the roofs that were not rebuilt, when there are any.
+    /// `reply` with the roofs that were not rebuilt or not as asked, when there are any.
     pub fn in_reply(&self, mut reply: Value) -> Value {
-        for (key, roofs) in [("roofsKept", &self.kept), ("roofsRemoved", &self.removed)] {
+        for (key, roofs) in [("roofsKept", &self.kept), ("roofsRemoved", &self.removed), ("roofsFitted", &self.fitted)] {
             if roofs.is_empty() {
                 continue;
             }
             if reply.is_null() {
                 reply = json!({});
             }
-            let row = |r: &NotRebuilt| json!({ "id": format!("r{}", r.roof.0), "level": r.level, "why": r.why.to_string() });
+            let row = |r: &Told| json!({ "id": format!("r{}", r.roof.0), "level": r.level, "why": r.why });
             if let Some(o) = reply.as_object_mut() {
                 o.insert(key.into(), roofs.iter().map(row).collect());
             }
@@ -554,16 +584,18 @@ pub(crate) fn refresh_auto_roofs_on(d: &mut Drawing, on: impl Fn(u32) -> bool) -
             // One that came with a copied house: the first covers that now.
             continue;
         }
-        match build_roof_or_plain(&d.arch, roof.level, roof) {
-            Ok(mut new_roof) => {
+        match fit_roof_or_plain(&d.arch, roof.level, roof) {
+            Ok((mut new_roof, fit)) => {
                 new_roof.covering = roof.covering;
+                if let Some(fit) = fit.filter(|_| new_roof.planes != roof.planes) {
+                    done.fitted.push(Told::new(d, roof, &fit));
+                }
                 kept.push(new_roof);
                 made.push(roof.level);
                 done.rebuilt = done.rebuilt.saturating_add(1);
             }
             Err(why) => {
-                let level = d.arch.level(roof.level).map(|l| l.name.clone()).unwrap_or_default();
-                let row = NotRebuilt { roof: roof.id, level, why };
+                let row = Told::new(d, roof, &why);
                 if why == RoofError::OpenStorey {
                     kept.push(roof.clone());
                     done.kept.push(row);

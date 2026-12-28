@@ -116,8 +116,8 @@ fn delete_walls(s: &mut Session, ids: &[ArchId]) -> Result<Value> {
         levels.retain(|l| storeys_from(&d.arch, *l).into_iter().any(|on| ids.iter().any(|id| outside_walls(&d.arch, on).0.contains(id))));
         let placed: Vec<ArchId> = d.arch.dormers.iter().filter(|x| has_place(&d.arch, x)).map(|x| x.id).collect();
         let gone = d.arch.remove_walls(ids);
-        levels.retain(|l| roof_follows(&d.arch, *l));
-        let roofs = refresh_auto_roofs_on(d, |l| levels.contains(&l));
+        let (levels, open): (Vec<u32>, Vec<u32>) = levels.into_iter().partition(|l| roof_follows(&d.arch, *l));
+        let roofs = refresh_auto_roofs_on(d, |l| levels.contains(&l)).keep_open(d, &open);
         // A dormer goes with the roof and the building it was on.
         let lost: Vec<ArchId> = d.arch.dormers.iter().filter(|x| placed.contains(&x.id) && !has_place(&d.arch, x)).map(|x| x.id).collect();
         d.arch.dormers.retain(|x| !lost.contains(&x.id));

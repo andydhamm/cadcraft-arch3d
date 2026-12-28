@@ -1020,7 +1020,7 @@ impl Sections {
                 paints.extend(paints_under(model, &key));
                 let below = roof.planes.iter().find_map(|p| p.eave_wall);
                 let shaped = roof.planes.iter().any(|p| p.part != Default::default());
-                let ends = cadcraft_arch::roof_storeys::faces_over_storeys(model, roof);
+                let mut ends = cadcraft_arch::roof_storeys::faces_over_storeys(model, roof);
                 let wall = if shaped || !ends.is_empty() { crate::roof_skin::Skin::of_wall(model, below) } else { Default::default() };
                 let mut covered = roof.clone();
                 let open = frame::planes_shown(model, roof);
@@ -1029,6 +1029,8 @@ impl Sections {
                         p.ring.clear();
                     }
                 }
+                // What stands under slopes that show their frame shows it too.
+                ends.retain(|f| !open.contains(&f.plane));
                 (
                     roof.id,
                     RoofIn {
