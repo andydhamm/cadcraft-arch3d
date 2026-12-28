@@ -18,7 +18,7 @@ const SET: &str = "library.pack";
 const DELETE: &str = "library.pack.delete";
 
 /// How somebody gets a missing package, for a reply no window goes with.
-pub const HOW_TO_GET: &str = "a person can download them: open the drawing in the CADCraft window and answer its question, or run `cadcraft-cli packs FILE --download`. Commands cannot";
+pub const HOW_TO_GET: &str = "a person can download them: open the drawing in CADCraft and press Download, or run `cadcraft-cli packs FILE --download`. Commands and agents cannot start a download";
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
@@ -68,7 +68,9 @@ fn run_list(s: &mut Session, _: &Value) -> Result<Value> {
     }
     if !private.is_empty() {
         out["private"] = json!(private);
-        out["privateNote"] = json!("these items come from folders or catalogs without an address: nobody else can download them");
+        out["privateNote"] = json!(
+            "these items come from your own folders or from catalogs without an address: they are saved in the drawing, but nobody else can download them"
+        );
     }
     Ok(out)
 }
@@ -89,7 +91,7 @@ fn text(cmd: &str, m: &Map<String, Value>, key: &str) -> Result<Option<String>> 
 pub(crate) fn with_source(cmd: &str, m: &Map<String, Value>, mut entry: PlanPack) -> Result<PlanPack> {
     let bytes = match given(m, "bytes") {
         None => entry.bytes,
-        Some(v) => v.as_u64().ok_or_else(|| bad(cmd, "`bytes` must be the size of the package, a whole number"))?,
+        Some(v) => v.as_u64().ok_or_else(|| bad(cmd, "`bytes` must be the size of the file, a whole number"))?,
     };
     entry.bytes = bytes;
     for (key, field) in

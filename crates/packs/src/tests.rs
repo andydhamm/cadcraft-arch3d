@@ -283,12 +283,12 @@ fn an_archive_with_paths_links_or_programs_is_refused_whole() {
         refused_archive(&home, archive(&[good[0], good[1], (name, b"glTF")]), "plain path");
     }
     for name in ["run.exe", "lib.so", "a.sh", "a.py", "page.html", "a.svg", "inner.zip", "README", "sub/catalog.json", "a.glb.js", "pack.json"] {
-        refused_archive(&home, archive(&[good[0], good[1], (name, b"glTF")]), "kind of file");
+        refused_archive(&home, archive(&[good[0], good[1], (name, b"glTF")]), "not a model, a picture or a text");
     }
     refused_archive(&home, archive(&[good[0], good[1], ("Bench.GLB", b"glTF")]), "twice");
     refused_archive(&home, archive(&[good[1]]), "no catalog.json");
-    refused_archive(&home, b"MZ this is no archive".to_vec(), "not well formed");
-    refused_archive(&home, Vec::from([0; 4096]), "not well formed");
+    refused_archive(&home, b"MZ this is no archive".to_vec(), "cannot be used");
+    refused_archive(&home, Vec::from([0; 4096]), "cannot be used");
 
     let mut z = ZipWriter::new(Cursor::new(garden()));
     z.add_symlink("models/way-out", "/etc", SimpleFileOptions::default()).unwrap();

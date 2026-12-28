@@ -127,8 +127,8 @@ fn replaced(named: bool, origin: Option<&PlanPack>, pack: &PlanPack) -> Option<S
 pub fn fetch(transport: &Arc<dyn Transport>, shelf: &Shelf, pack: &PlanPack, replace: bool, progress: &Progress) -> Result<Installed, FetchError> {
     let address = pack.check().map_err(FetchError::Refused)?;
     if let Some(from) = replaced(shelf.named, shelf.origin.as_ref(), pack).filter(|_| !replace) {
-        let from = if from.is_empty() { "a place that is not known".to_string() } else { from };
-        return Err(FetchError::Refused(format!("another catalog named {} is installed, from {from}; it was not replaced", pack.name)));
+        let from = if from.is_empty() { "a folder or an unknown address".to_string() } else { from };
+        return Err(FetchError::Refused(format!("you already have a different catalog named {}, from {from}; it was not replaced", pack.name)));
     }
     let root = shelf.user_dir.join("installed");
     let scratch = scratch::Scratch::new(&root).map_err(|e| FetchError::Failed(format!("cannot write to {}: {e}", root.display())))?;
@@ -160,7 +160,7 @@ enum Arrived {
 /// Put the file at `address` into `file` and hold it to the size and the checksum in `pack`.
 fn download(transport: &Arc<dyn Transport>, address: &PackAddress, pack: &PlanPack, file: &Path, progress: &Progress) -> Result<(), FetchError> {
     progress.enter(Stage::Connecting, pack.bytes);
-    let disk = |e: std::io::Error| FetchError::Failed(format!("cannot write the package: {e}"));
+    let disk = |e: std::io::Error| FetchError::Failed(format!("cannot save the file: {e}"));
     let mut out = std::fs::File::create_new(file).map_err(disk)?;
     let arrived = ask(Arc::clone(transport), address.clone(), pack.bytes)?;
     let mut hash = Sha256::new();
@@ -189,7 +189,7 @@ fn download(transport: &Arc<dyn Transport>, address: &PackAddress, pack: &PlanPa
             Ok(Arrived::End) => break,
             Ok(Arrived::Error(e)) => return Err(e),
             Err(RecvTimeoutError::Timeout) if heard.elapsed() > STALL => {
-                return Err(FetchError::Failed(format!("{} sent nothing for {} seconds", address.host(), STALL.as_secs())));
+                return Err(FetchError::Failed(format!("{} stopped sending the file for {} seconds", address.host(), STALL.as_secs())));
             }
             Err(RecvTimeoutError::Timeout) => continue,
             Err(RecvTimeoutError::Disconnected) => return Err(FetchError::Failed("the download stopped".into())),
@@ -203,13 +203,17 @@ fn download(transport: &Arc<dyn Transport>, address: &PackAddress, pack: &PlanPa
     progress.enter(Stage::Checking, pack.bytes);
     let sum: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
     if !sum.eq_ignore_ascii_case(&pack.sha256) {
-        return Err(FetchError::Refused("the file is not the one the drawing names: its checksum is another. Nothing of it was used".into()));
+        return Err(FetchError::Refused(
+            "the file on the website is not the one this plan was made with (its checksum is different), so it was not used".into(),
+        ));
     }
     Ok(())
 }
 
 fn wrong_size(there: u64, said: u64) -> FetchError {
-    FetchError::Refused(format!("the file has another size than the drawing says ({there} bytes, not {said}). Nothing of it was used"))
+    FetchError::Refused(format!(
+        "the file on the website is not the one this plan was made with (it has another size: {there} bytes, not {said}), so it was not used"
+    ))
 }
 
 /// Ask for the file on a thread of its own, so that a silent server holds up nobody who cancels. It ends by itself once
@@ -258,16 +262,16 @@ fn follow(transport: &dyn Transport, mut address: PackAddress) -> Result<Answer,
         match answer.status {
             200 => return Ok(answer),
             301 | 302 | 303 | 307 | 308 => {
-                let to = answer.location.ok_or_else(|| FetchError::Failed(format!("{} sent on to nowhere", address.host())))?;
+                let to = answer.location.ok_or_else(|| FetchError::Failed(format!("{} did not say where the file is", address.host())))?;
                 address = address
                     .redirect(&to)
-                    .map_err(|e| FetchError::Refused(format!("{} sent on to a place that is not allowed: {e}", address.host())))?;
+                    .map_err(|e| FetchError::Refused(format!("{} points to another address that is not allowed: {e}", address.host())))?;
             }
-            404 | 410 => return Err(FetchError::Failed(format!("{} does not have the file (any more)", address.host()))),
-            s => return Err(FetchError::Failed(format!("{} answered with error {s}", address.host()))),
+            404 | 410 => return Err(FetchError::Failed(format!("the file is not on {}, or not any more", address.host()))),
+            s => return Err(FetchError::Failed(format!("{} reported error {s}", address.host()))),
         }
     }
-    Err(FetchError::Refused("the address sends on too many times".into()))
+    Err(FetchError::Refused("the website points to another address too many times".into()))
 }
 
 #[cfg(test)]

@@ -39,7 +39,7 @@ pub(super) const TABLES: &[ParamTable] = &[
             &[must("name", "\"garden-set\"", "the catalog's name")],
             SOURCE,
             &[
-                may("leaveOut", "bool", "the saved drawing leaves out its models and pictures"),
+                may("leaveOut", "bool", "its models and pictures are not saved in the file"),
                 may("items", "", "its items in this drawing").by_label(&[&[
                     must("kind", "\"symbol\"|\"material\"|\"image\"|\"hdri\"", ""),
                     may("name", "text", ""),

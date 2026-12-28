@@ -16,14 +16,14 @@ plans: they are on the start page and under **File > Sample Plans...**, and a cl
 A house is one file, and day and dusk are small ones that add the sky, the lights and the camera. Most commands of the
 houses place plants: the craftsman lawn alone is about 2,200 patches of grass.
 
-## The package
+## The catalog
 
-The models, materials and skies are not in this repository. They are one package, `arch3d-samples`, 201 MB to download
-and 462 MB unpacked, with 289 models, 16 materials and 4 skies. Open a plan in the window and say yes: the program asks
-first, checks the download, and puts the models in place in the open plan. It is needed once, for all five plans.
+The models, materials and skies are not in this repository. They are in one catalog, `arch3d-samples`: 201 MB to download,
+462 MB on your disk, with 289 models, 16 materials and 4 skies. Open a plan and press **Download** in the question. The real
+things then replace the plain shapes in the open plan. You download the catalog once, for all five plans.
 
-Say no and the plan is still a house in its garden: plain shapes of the right size and colour stand for the models, and a
-plain sky for the picture. **Architecture > Library > Catalogs of This Drawing > Catalog List** offers the download again.
+Without it you still see a house in its garden, with plain shapes of the right size and colour and a plain sky. To download it
+later, choose **Architecture > Library > Catalogs of This Drawing > Catalog List**.
 
 For the command line, `cadcraft-cli run --download-packs` with the files below gets it too. By hand: [pack.json](pack.json)
 has its address, size and checksum; unpack it and run `library.install {"path": "arch3d-samples"}`.

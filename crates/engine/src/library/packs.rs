@@ -133,8 +133,14 @@ pub fn missing_note(arch: &ArchModel, lib: &Library) -> Option<String> {
     let used: usize = missing.iter().map(|m| m.used).sum();
     let names: Vec<String> = missing.iter().map(PackStatus::title).collect();
     let bare = missing.iter().any(|m| m.stand_ins > 0);
-    let shown = if bare { "; plain shapes and colors of the right size stand for them" } else { "" };
-    Some(format!("{used} things in this drawing come from catalogs that are not installed here: {}{shown}", names.join(", ")))
+    let shown = match (bare, used) {
+        (false, _) => "",
+        (true, 1) => ". You see a plain shape in its place",
+        (true, _) => ". You see plain shapes in their place",
+    };
+    let things = if used == 1 { "1 thing in this drawing comes" } else { &format!("{used} things in this drawing come") };
+    let catalogs = if names.len() == 1 { "a catalog" } else { "catalogs" };
+    Some(format!("{things} from {catalogs} you do not have: {}{shown}", names.join(", ")))
 }
 
 /// Why there is no item `id`, with the packages of the drawing it may be in.
@@ -147,7 +153,7 @@ pub(crate) fn no_item(s: &Session, id: &str) -> String {
     if missing.is_empty() {
         return format!("no library item `{shown}`");
     }
-    format!("no library item `{shown}`; the drawing lists catalogs that are not installed here: {} (see `library.packs`)", missing.join(", "))
+    format!("no library item `{shown}`; it may be in a catalog you do not have: {} (see `library.packs`)", missing.join(", "))
 }
 
 /// The record a stand-in of item `id` is placed with, when the active drawing's list knows the item and the library
@@ -307,7 +313,7 @@ pub(crate) fn follow_use(s: &mut Session, before: Option<&Arc<Drawing>>) {
 }
 
 /// What the command line says when a drawing takes its first thing from a folder of this machine.
-pub const LOCAL_NOTE: &str = "The drawing now uses a thing from a folder of yours (library.local). The drawing carries it, but nobody else can download that folder: it is not in the drawing's list of catalogs.";
+pub const LOCAL_NOTE: &str = "The drawing now uses something from your own folder (library.local). It is saved in the drawing, so other people can see it, but they cannot download the folder.";
 
 /// Put item `id` under the package it is installed from.
 fn list_item(lib: &mut Library, packs: &mut Vec<PlanPack>, id: &str) {

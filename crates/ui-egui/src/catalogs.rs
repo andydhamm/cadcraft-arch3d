@@ -273,7 +273,11 @@ fn fill(app: &mut CadApp) {
         let n = filler.finish(&mut app.session);
         if n > 0 {
             let said = crate::i18n::with_language(app.language(), || {
-                crate::i18n::count(n as u64, "{n} item of an installed catalog is in place.", "{n} items of installed catalogs are in place.")
+                crate::i18n::count(
+                    n as u64,
+                    "{n} kind of thing from your catalogs is now in the plan.",
+                    "{n} kinds of things from your catalogs are now in the plan.",
+                )
             });
             app.session.echo(said);
         }
@@ -398,11 +402,13 @@ fn missing_question(ui: &mut egui::Ui, q: &mut Question, can: bool, answer: &mut
     let t = Tokens::get();
     ui.label(RichText::new(crate::tf!("{name} uses things you do not have yet", name = q.title)).strong().size(16.0));
     ui.add_space(4.0);
-    ui.label(crate::tl!("Some of its furniture, materials or skies are not part of the program. They come in a catalog: a package that you download once and can use in every plan."));
+    ui.label(crate::tl!("Some of its furniture, plants, materials or skies do not come with the program. They are in a catalog. You download a catalog once and can then use it in all your plans."));
     ui.label(match (q.script.is_some(), q.stand_ins()) {
-        (true, _) => crate::tl!("The script waits for your answer. Without the catalog it uses plain shapes and colors in their place."),
-        (_, true) => crate::tl!("The plan is open. Plain shapes and colors of the right size stand in for them until you have the catalog."),
-        _ => crate::tl!("The plan is open and shows them all. To place more of them you need the catalog."),
+        (true, _) => crate::tl!("The script starts after you answer. Without the catalog you will see plain shapes in their place."),
+        (_, true) => {
+            crate::tl!("You can already use the plan. Until you download the catalog, you see plain shapes of the right size in their place.")
+        }
+        _ => crate::tl!("The plan already shows all of them. You need the catalog only to add more."),
     });
     ui.add_space(8.0);
     let most = (ui.ctx().content_rect().height() - 380.0).max(140.0);
@@ -414,24 +420,29 @@ fn missing_question(ui: &mut egui::Ui, q: &mut Question, can: bool, answer: &mut
     });
     if can {
         ui.label(
-            RichText::new(crate::tl!("Nobody has been contacted yet. A download is checked before it is used, and nothing in it is run."))
+            RichText::new(crate::tl!("Nothing is downloaded until you press Download. The file is checked before it is used, and it contains only models, pictures and text, no programs."))
                 .color(t.text_dim),
         );
         ui.label(
-            RichText::new(crate::tl!("You can also do this later: Architecture > Library > Catalogs of This Drawing > Catalog List."))
-                .color(t.text_dim),
+            RichText::new(crate::tl!(
+                "You can also download it later. In the menu, choose Architecture > Library > Catalogs of This Drawing > Catalog List."
+            ))
+            .color(t.text_dim),
         );
     } else if cfg!(target_arch = "wasm32") {
         ui.label(
-            RichText::new(crate::tl!("CADCraft in the browser cannot install catalogs. Open the plan in the desktop program to get them.")).strong(),
+            RichText::new(crate::tl!(
+                "You cannot download catalogs in the browser. To download them, open the plan in the CADCraft program on your computer."
+            ))
+            .strong(),
         );
     } else {
-        ui.label(RichText::new(crate::tl!("This build of CADCraft cannot download catalogs.")).strong());
+        ui.label(RichText::new(crate::tl!("This version of CADCraft cannot download catalogs.")).strong());
     }
     if q.note {
         ui.label(
             RichText::new(crate::tl!(
-                "A program pressed Download. Only a person at this computer can allow a download; an agent or a script cannot."
+                "Another program pressed Download, so nothing was downloaded. Only you can start a download. Press the button yourself if you want it."
             ))
             .color(t.warn),
         );
@@ -465,6 +476,10 @@ fn show_row(ui: &mut egui::Ui, i: usize, row: &mut Row, can: bool) {
         } else {
             ui.add(egui::Label::new(title).wrap());
         }
+        // A script has not placed anything yet.
+        if st.used > 0 {
+            ui.label(crate::i18n::count(st.used as u64, "{n} thing in this plan comes from it", "{n} things in this plan come from it"));
+        }
         // A cell of a grid does not wrap by itself.
         let width = (ui.available_width() - 110.0).max(120.0);
         egui::Grid::new(("cc_catalog_row", i)).num_columns(2).spacing([10.0, 3.0]).show(ui, |ui| {
@@ -476,13 +491,8 @@ fn show_row(ui: &mut egui::Ui, i: usize, row: &mut Row, can: bool) {
                 });
                 ui.end_row();
             };
-            let used = crate::i18n::count(st.used as u64, "{n} thing in this plan", "{n} things in this plan");
-            // A script has not placed anything yet.
-            if st.used > 0 {
-                line(crate::tl!("Needed by"), RichText::new(used));
-            }
             if let Ok(address) = &row.from {
-                line(crate::tl!("From"), RichText::new(address.host()).strong());
+                line(crate::tl!("Website"), RichText::new(address.host()).strong());
                 line(crate::tl!("Size"), RichText::new(size_text(st.pack.bytes)));
             }
             let license = if st.pack.license.is_empty() { crate::tl!("not stated") } else { &st.pack.license };
@@ -493,18 +503,18 @@ fn show_row(ui: &mut egui::Ui, i: usize, row: &mut Row, can: bool) {
         });
         if row.from.as_ref().is_ok_and(PackAddress::has_foreign_letters) {
             ui.label(
-                RichText::new(crate::tl!("This host's name has letters outside a-z; it is shown in its plain form. Be sure that you know it."))
+                RichText::new(crate::tl!("The name of this website has letters that can be mistaken for others. It is written here so that it cannot be mistaken. Download only if you know this website."))
                     .color(t.warn),
             );
         }
         if st.state == PackState::Other {
             ui.label(
-                RichText::new(crate::tl!("You have another catalog of this name. Tick this one to replace it; you will be asked once more."))
+                RichText::new(crate::tl!("You already have a different catalog with this name. Tick the box if you want to replace yours. You will be asked again first."))
                     .color(t.warn),
             );
         }
         if let Err(why) = &row.from {
-            ui.label(RichText::new(crate::tf!("It cannot be downloaded: {reason}.", reason = why)).color(t.warn));
+            ui.label(RichText::new(crate::tf!("It cannot be downloaded: {reason}. Ask the person who made the plan.", reason = why)).color(t.warn));
         }
     });
 }
@@ -513,10 +523,10 @@ fn show_row(ui: &mut egui::Ui, i: usize, row: &mut Row, can: bool) {
 fn replace_question(ui: &mut egui::Ui, row: &Row, answer: &mut Option<Answer>) {
     let t = Tokens::get();
     let pack = &row.status.pack;
-    ui.label(RichText::new(crate::tf!("Replace the catalog {name}?", name = pack.name)).strong().size(16.0));
+    ui.label(RichText::new(crate::tf!("Replace your catalog {name}?", name = pack.name)).strong().size(16.0));
     ui.add_space(4.0);
     ui.label(crate::tl!(
-        "You have a catalog of this name from another place. Only one of them can be installed. Other plans may use the one you have."
+        "You already have a different catalog with this name, and you can keep only one of them. If you replace yours, other plans that use it may show plain shapes."
     ));
     ui.add_space(6.0);
     let place = |ui: &mut egui::Ui, name: &str, address: &str| {
@@ -524,9 +534,9 @@ fn replace_question(ui: &mut egui::Ui, row: &Row, answer: &mut Option<Answer>) {
         ui.add(egui::Label::new(RichText::new(address).monospace()).wrap());
         ui.add_space(4.0);
     };
-    let have = row.status.installed.as_ref().map_or(crate::tl!("a folder or an address that is not known"), |p| &p.address);
-    place(ui, crate::tl!("The one you have comes from"), have);
-    place(ui, crate::tl!("The one in this plan comes from"), &pack.address);
+    let have = row.status.installed.as_ref().map_or(crate::tl!("a folder, or an unknown address"), |p| &p.address);
+    place(ui, crate::tl!("Your catalog comes from"), have);
+    place(ui, crate::tl!("The catalog for this plan comes from"), &pack.address);
     buttons(ui, |ui| {
         if ui.add(egui::Button::new(crate::tl!("Replace")).min_size(vec2(96.0, 24.0))).clicked() {
             *answer = Some(Answer::Replace(true));
@@ -552,10 +562,9 @@ fn show_filling(app: &CadApp, ctx: &egui::Context) {
     let Some(filler) = &app.catalogs.filler else { return };
     let (done, of) = filler.parts();
     let text = if filler.is_read() {
-        crate::tl!("Putting the real things in place. The window waits while the 3D view takes them in; with many models that can take a minute.")
-            .to_string()
+        crate::tl!("Putting the real things into your plan. CADCraft may stop responding for a minute or two. Please wait.").to_string()
     } else {
-        crate::tf!("Reading the plan's things from your catalogs: {done} of {count}", done = done, count = of)
+        crate::tf!("Loading things from your catalogs: {done} of {count}", done = done, count = of)
     };
     corner(ctx, "cc_catalogs_filling", |ui| {
         let line = ui.add(egui::Label::new(text).wrap());
@@ -600,11 +609,11 @@ pub(crate) fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
     let title = crate::tl!("Catalogs of This Drawing");
     let window = egui::Window::new(title).id(egui::Id::unique("cc_catalogs")).open(open).collapsible(false).default_width(WIDTH);
     window.pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()).show(ctx, |ui| {
-        ui.label(crate::tl!("The catalogs whose furniture, materials and skies this drawing uses. Whoever opens the drawing is asked whether to download them."));
+        ui.label(crate::tl!("This drawing uses things from these catalogs. People who open the drawing without them are asked if they want to download them."));
         ui.add_space(6.0);
         egui::ScrollArea::vertical().max_height(320.0).auto_shrink([false, true]).show(ui, |ui| {
             if list.is_empty() {
-                ui.label(RichText::new(crate::tl!("None yet. A catalog is listed when you use a thing of it and its address is known.")).color(t.text_dim));
+                ui.label(RichText::new(crate::tl!("None yet. When you use something from a catalog that can be downloaded, the catalog is added here.")).color(t.text_dim));
             }
             for (i, st) in list.iter().enumerate() {
                 list_row(ui, i, st, &mut act);
@@ -614,8 +623,8 @@ pub(crate) fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
         if private > 0 {
             let said = crate::i18n::count(
                 private as u64,
-                "{n} item comes from a folder of yours or from a catalog without an address. The drawing carries it, but others cannot download it.",
-                "{n} items come from folders of yours or from catalogs without an address. The drawing carries them, but others cannot download them.",
+                "{n} kind of thing is from your own folder or from a catalog that cannot be downloaded. It is saved in the drawing, so other people can see it.",
+                "{n} kinds of things are from your own folders or from catalogs that cannot be downloaded. They are saved in the drawing, so other people can see them.",
             );
             ui.label(RichText::new(said).color(t.text_dim));
         }
@@ -646,19 +655,19 @@ fn list_row(ui: &mut egui::Ui, i: usize, st: &PackStatus, act: &mut Option<Act>)
         ui.set_width(ui.available_width());
         ui.add(egui::Label::new(RichText::new(st.title()).strong()).wrap());
         let state = match st.state {
-            PackState::Installed => crate::tl!("Installed"),
-            PackState::Missing => crate::tl!("Not installed"),
-            PackState::Other => crate::tl!("Another catalog of this name is installed"),
+            PackState::Installed => crate::tl!("You have it"),
+            PackState::Missing => crate::tl!("You do not have it"),
+            PackState::Other => crate::tl!("You have a different catalog with this name"),
         };
-        let used = crate::i18n::count(st.used as u64, "{n} thing in this plan", "{n} things in this plan");
+        let used = crate::i18n::count(st.used as u64, "{n} thing in this plan comes from it", "{n} things in this plan come from it");
         ui.label(RichText::new(format!("{state}  ·  {used}  ·  {}", size_text(st.pack.bytes))).color(t.text_dim));
         ui.add(egui::Label::new(RichText::new(&st.pack.address).monospace().small()).wrap());
         if !st.pack.license.is_empty() {
             ui.add(egui::Label::new(RichText::new(&st.pack.license).small()).wrap());
         }
         let mut leave_out = st.pack.leave_out;
-        let label = crate::tl!("Leave its models and pictures out of the saved file");
-        let hint = crate::tl!("The file is smaller, and whoever opens it needs the catalog to see more than plain boxes.");
+        let label = crate::tl!("Do not save its models and pictures in the file");
+        let hint = crate::tl!("The file becomes smaller. People who open it without the catalog see plain shapes.");
         if ui.checkbox(&mut leave_out, label).on_hover_text(hint).changed() {
             *act = Some(Act::LeaveOut(st.pack.name.clone(), leave_out));
         }
@@ -688,11 +697,11 @@ fn edit_form(ui: &mut egui::Ui, form: &mut Form, act: &mut Option<Act>) {
         row(crate::tl!("Version"), &mut form.version, true);
         row(crate::tl!("Address"), &mut form.address, true);
         row(crate::tl!("Size in bytes"), &mut form.bytes, true);
-        row(crate::tl!("SHA-256"), &mut form.sha256, true);
+        row(crate::tl!("Checksum (SHA-256)"), &mut form.sha256, true);
         row(crate::tl!("Licenses"), &mut form.license, true);
     });
     buttons(ui, |ui| {
-        if main_button(ui, crate::tl!("Save Entry")).clicked() {
+        if main_button(ui, crate::tl!("Save")).clicked() {
             *act = Some(Act::Save);
         }
         if plain_button(ui, crate::tl!("Cancel")).clicked() {

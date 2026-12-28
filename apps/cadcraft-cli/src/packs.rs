@@ -17,7 +17,7 @@ use super::open;
 use super::output::Streams;
 
 /// How a missing catalog is got from here.
-const HOW: &str = "To download them, run `cadcraft-cli packs FILE --download`, or `cadcraft-cli run --download-packs`";
+const HOW: &str = "to download, use `cadcraft-cli packs FILE --download`, or add `--download-packs` to `cadcraft-cli run`";
 
 pub(crate) fn packs(a: &PacksArgs, io: &mut Streams) -> Result {
     packs_with(a, io, &|| Arc::new(HttpsTransport::new()))
@@ -104,7 +104,7 @@ pub(crate) fn download_for_run(s: &mut Session, mut scripts: Vec<String>, entrie
 /// place of one from another address.
 fn download(s: &mut Session, missing: Vec<PackStatus>, replace: &[String], transport: &dyn Fn() -> Arc<dyn Transport>, io: &mut Streams) -> Result {
     if missing.is_empty() {
-        io.errln(format_args!("every catalog the drawing needs is installed"));
+        io.errln(format_args!("you already have every catalog this file needs"));
         return Ok(());
     }
     let transport = transport();
@@ -119,14 +119,14 @@ fn fetch_one(s: &mut Session, pack: &PlanPack, replace: bool, transport: &Arc<dy
     let failed = |why: String| CliError::Packs { name: pack.name.clone(), why };
     let address = pack.check().map_err(failed)?;
     if replaces(&s.library, pack).is_some() && !replace {
-        return Err(failed(format!("a catalog of this name from another address is installed; --replace {} replaces it", pack.name)));
+        return Err(failed(format!("you already have a different catalog with this name; add `--replace {}` to replace it", pack.name)));
     }
     let license = if pack.license.is_empty() { "license not stated" } else { &pack.license };
     io.errln(format_args!("downloading {} {} ({} bytes, {license}) from {}", pack.name, pack.version, pack.bytes, address.host()));
     let shelf = Shelf::of(&s.library, &pack.name).map_err(|e| failed(e.to_string()))?;
     let done = fetch(transport, &shelf, pack, replace, &Progress::default()).map_err(|e| failed(e.to_string()))?;
     s.library.reload();
-    io.errln(format_args!("installed {}: {} items, {} left out", pack.name, done.items, done.skipped.len()));
+    io.errln(format_args!("downloaded {}: {} things, {} that cannot be used", pack.name, done.items, done.skipped.len()));
     Ok(())
 }
 

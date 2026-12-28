@@ -96,15 +96,27 @@ fn finish(app: &mut CadApp, results: Results, script: Option<HeldScript>) {
 fn said(name: &str, result: &Result<Installed, FetchError>) -> Vec<String> {
     match result {
         Ok(done) => {
-            let mut out = vec![crate::tf!("{name} is installed: {count} items.", name = name, count = done.items)];
+            let mut out =
+                vec![crate::tf!("{name} is downloaded. You can use its {count} things in all your plans.", name = name, count = done.items)];
             if !done.skipped.is_empty() {
-                out.push(crate::tf!("{count} of its items were left out; the first: {reason}.", count = done.skipped.len(), reason = first(done)));
+                out.push(crate::tf!(
+                    "{count} of its things cannot be used. The first one: {reason}.",
+                    count = done.skipped.len(),
+                    reason = first(done)
+                ));
             }
             out
         }
-        Err(FetchError::Cancelled) => vec![crate::tf!("The download of {name} was cancelled. Nothing of it was kept.", name = name)],
+        Err(FetchError::Cancelled) => vec![crate::tf!("You cancelled the download of {name}. Nothing was saved.", name = name)],
         Err(e) if name.is_empty() => vec![crate::tf!("The download did not start: {reason}.", reason = e)],
-        Err(e) => vec![crate::tf!("{name} was not installed: {reason}.", name = name, reason = e)],
+        Err(e) => {
+            let help = if matches!(e, FetchError::Failed(_)) {
+                crate::tl!("You can try again. In the menu, choose Architecture > Library > Catalogs of This Drawing > Catalog List.")
+            } else {
+                crate::tl!("Trying again will not help. Ask the person who made the plan.")
+            };
+            vec![crate::tf!("{name} was not downloaded: {reason}.", name = name, reason = e), help.to_string()]
+        }
     }
 }
 
@@ -118,11 +130,11 @@ pub(super) fn show(app: &CadApp, ctx: &egui::Context) {
     let (done, of) = job.progress.parts();
     let stage = job.progress.stage();
     let text = match stage {
-        Stage::Connecting => crate::tl!("Asking for the file").to_string(),
+        Stage::Connecting => crate::tl!("Contacting the website").to_string(),
         Stage::Downloading => crate::tf!("{done} of {size}", done = size_text(done), size = size_text(of)),
         Stage::Checking => crate::tl!("Checking the file").to_string(),
-        Stage::Unpacking => crate::tl!("Unpacking").to_string(),
-        Stage::Installing => crate::tf!("Installing: item {done} of {count}", done = done, count = of),
+        Stage::Unpacking => crate::tl!("Unpacking the file").to_string(),
+        Stage::Installing => crate::tf!("Adding to your library: {done} of {count}", done = done, count = of),
     };
     let mut cancel = false;
     corner(ctx, "cc_catalogs_download", |ui| {

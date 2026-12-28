@@ -1665,31 +1665,32 @@ library.local {"path": "/path/to/simhome-glb", "license": "research only", "noRe
 
 ### The catalogs a plan needs
 
-A plan keeps a list of the catalogs its furniture, materials and skies come from: name, version, address, size, checksum
-and licences. Open a plan whose catalogs you do not have, and it opens at once, with plain shapes and colours of the right
-size in place of what is missing, and a question:
+Some plans use furniture, plants, materials or skies that do not come with the program. They are in a catalog: a file that you
+download once and can then use in all your plans. When you open such a plan, you can use it at once. Plain shapes of the right
+size and colour stand where things are missing, and you are asked whether you want to download the catalog.
 
-- It names each catalog, the host it comes from, its full address, its size and licences, and how many things in the plan
-  need it. Tick the ones you want.
-- **Download** fetches them beside your work, with progress and Cancel. The real things then take the place of the shapes in
-  the open plan; you need not open it again.
-- **Not Now** leaves the plan as it is. **Do not ask again for this plan** holds for this plan on this computer until it
-  lists other catalogs.
+- The question shows each catalog, the website it comes from, its full address, its size, its licences, and how many things in
+  the plan come from it. Tick the ones you want.
+- **Download** gets them while you go on working. You can cancel at any time. The real things then replace the plain shapes; you
+  do not need to open the plan again. If the plan has many models, the program may not respond for a minute or two.
+- **Not Now** leaves the plan as it is. You can download later: **Architecture > Library > Catalogs of This Drawing > Catalog List**.
+- **Do not ask again for this plan** stops the question for this plan on this computer, until the plan needs other catalogs.
 
-Nobody is contacted before you press Download. A plan can come from a stranger, so its addresses are taken with care: only
-`https` addresses of public hosts are asked, also after a redirect; the file must have the size and the SHA-256 checksum the
-plan names, or nothing of it is used; it may hold only models, pictures and licence texts; and nothing in it is ever run. If
-you have a catalog of the same name from another address, you are asked before it is replaced. The download says `CADCraft` to
-the server and nothing about you or the plan. No proxy server is used.
+Nothing is downloaded until you press Download. The file is checked first: it must be exactly the file the plan was made with (same
+size and checksum), and it may hold only models, pictures and text, no programs. Only `https` addresses of public websites are
+used. If you already have a different catalog with the same name, you are asked before it is replaced. The website is told that
+`CADCraft` asks, and nothing about you or your plan. The download does not use a proxy server.
 
-**Architecture > Library > Catalogs of This Drawing > Catalog List** shows the list, also to download what you declined, and to add, change or
-remove an entry. Usually the list looks after itself: a catalog you installed with its address is listed when you use the first
-thing of it and goes with the last. A plan carries the models and pictures it uses, so it opens whole even without the catalog.
-Tick **Leave its models and pictures out of the saved file** to make the file much smaller; then whoever opens it needs the
-catalog to see more than plain shapes.
+If a download fails, a message says why. If it says that you can try again, open the Catalog List and press **Download...**. If the
+file is not the one the plan was made with, ask the person who made the plan.
 
-Things from a folder of yours (`library.local`) and from catalogs without an address are carried by the plan too, but never
-listed: nobody else can download them. The command line says so when you use the first one, and the list counts them.
+**The Catalog List** shows the catalogs of the open plan. You can download, add, change or remove them there. Usually you do not
+need to: when you use something from a catalog that can be downloaded, the catalog is added to the list, and it goes when you
+delete the last thing from it. A plan normally holds the models and pictures it uses, so other people see it complete. Tick **Do
+not save its models and pictures in the file** to make the file much smaller; people who open it then need the catalog.
+
+Things from your own folder (`library.local`), or from a catalog without a download address, are saved in the plan too. Other people
+see them, but cannot download them. The command line says so when you first use one, and the Catalog List counts them.
 
 The same as commands:
 
@@ -1709,14 +1710,14 @@ stays as listed, or as the installed catalog says. `library.pack.delete {"name"}
 
 **No command downloads**, whatever a plan, a script or an agent asks for. Outside the window a person allows it with a flag:
 
-- `cadcraft-cli packs plan.dxf` prints what the plan needs, as JSON, and contacts nobody.
-- `cadcraft-cli packs plan.dxf --download` downloads and installs what is missing.
+- `cadcraft-cli packs plan.dxf` lists the catalogs the plan needs, as JSON. It downloads nothing.
+- `cadcraft-cli packs plan.dxf --download` downloads the ones you do not have.
 - `cadcraft-cli run plan.dxf --download-packs ...` does the same before the steps of a run.
 
 The agent server (`cadcraft-cli mcp`) has no such flag. It says what is missing (`missingCatalogs` in the reply of `open`) and
-how a person gets it. The browser version cannot install catalogs and says so.
+how a person gets it. In the browser version you cannot download catalogs; it says so.
 
-To publish a catalog of your own: make the package (`tools/library/package.py`), put the zip at an `https` address, print its
+To publish a catalog of your own: make the zip file (`tools/library/package.py`), put it at an `https` address, print its
 entry with `package.py --entry PACKAGE.zip --address URL --release 1.0.0`, and install the unpacked folder with those fields:
 `library.install {"path", "address", "bytes", "sha256", "version", "license"}`. Every plan you then draw with it lists it.
 

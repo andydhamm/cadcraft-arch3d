@@ -119,22 +119,26 @@ impl PackAddress {
             return Err(format!("the address is longer than {MAX_ADDRESS} characters"));
         }
         if let Some(c) = text.chars().find(|c| !c.is_ascii_graphic()) {
-            let what = if c.is_ascii() || c.is_control() { "a space or a control character" } else { "a letter outside a-z" };
-            return Err(format!("the address has {what}; a host name with other letters is written in its xn-- form"));
+            let what = if c.is_ascii() || c.is_control() {
+                "a space or a hidden character"
+            } else {
+                "a letter other than a to z (such a website is written in its xn-- form)"
+            };
+            return Err(format!("the address has {what}"));
         }
         if text.contains(['\\', '"', '<', '>', '^', '`', '{', '|', '}', '#']) {
-            return Err("the address has a character that does not belong in one".into());
+            return Err("the address has a character that is not allowed".into());
         }
         let scheme = text.get(..8).filter(|s| s.eq_ignore_ascii_case("https://"));
         let rest = scheme.and_then(|_| text.get(8..)).ok_or("the address does not start with https://")?;
         let end = rest.find(['/', '?']).unwrap_or(rest.len());
         let (authority, path) = rest.split_at(end);
         if authority.contains('@') {
-            return Err("the address has a user name in front of the host".into());
+            return Err("the address has a user name before the website name".into());
         }
         let host = authority.strip_suffix(":443").unwrap_or(authority).to_ascii_lowercase();
         if host.contains([':', '[']) {
-            return Err("the address names a port or a bare number; only a host name on the usual port is taken".into());
+            return Err("the address must have a website name without a port number".into());
         }
         check_host(&host)?;
         let slash = if path.starts_with('/') { "" } else { "/" };
@@ -174,15 +178,15 @@ fn check_host(host: &str) -> Result<(), String> {
             && p.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
     };
     if host.is_empty() || host.len() > 253 || !host.split('.').all(part_ok) {
-        return Err("the address has no usable host name".into());
+        return Err("the address has no valid website name".into());
     }
-    let Some((_, last)) = host.rsplit_once('.') else { return Err(format!("`{host}` is not a public host name")) };
+    let Some((_, last)) = host.rsplit_once('.') else { return Err(format!("`{host}` is not a public website")) };
     // Every way to write an address as numbers (127.0.0.1, 0x7f.1, 127.1) ends in a part that starts with a digit.
     if !last.starts_with(|c: char| c.is_ascii_lowercase()) {
-        return Err(format!("`{host}` is a number, not a host name"));
+        return Err(format!("`{host}` is a number, not a website name"));
     }
     if INNER_ENDINGS.contains(&last) {
-        return Err(format!("`{host}` is a name inside a private network"));
+        return Err(format!("`{host}` is inside a private network"));
     }
     Ok(())
 }
@@ -299,10 +303,10 @@ impl PlanPack {
         self.check_texts()?;
         let address = PackAddress::parse(&self.address)?;
         if self.sha256.len() != 64 || !self.sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err("there is no SHA-256 checksum (64 hexadecimal digits) for it".into());
+            return Err("the plan does not give its checksum (SHA-256, 64 hexadecimal digits)".into());
         }
         if self.bytes == 0 || self.bytes > MAX_PACK_BYTES {
-            return Err(format!("its size must be given, and be at most {} MiB", MAX_PACK_BYTES >> 20));
+            return Err(format!("the plan must give its size, at most {} MiB", MAX_PACK_BYTES >> 20));
         }
         Ok(address)
     }

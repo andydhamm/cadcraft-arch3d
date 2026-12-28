@@ -1963,67 +1963,69 @@ menu	View	视图
 	Edit Room	编辑房间
 	Edit Roof Plane	编辑屋顶面
 # Catalogs of a drawing
+	Some of its furniture, plants, materials or skies do not come with the program. They are in a catalog. You download a catalog once and can then use it in all your plans.	其中的部分家具、植物、材质或天空不随程序提供。它们在一个目录中。目录只需下载一次，之后可用于您的所有平面图。
+	The script starts after you answer. Without the catalog you will see plain shapes in their place.	脚本会在您回答后开始运行。如果没有该目录，您会看到简单的形状代替它们。
+	You can already use the plan. Until you download the catalog, you see plain shapes of the right size in their place.	您现在就可以使用此平面图。在下载目录之前，您会看到尺寸相符的简单形状代替它们。
+	The plan already shows all of them. You need the catalog only to add more.	平面图已显示所有这些物品。只有要添加更多时才需要该目录。
+	Nothing is downloaded until you press Download. The file is checked before it is used, and it contains only models, pictures and text, no programs.	在您按“下载”之前，不会下载任何内容。文件在使用前会经过检查，其中只包含模型、图片和文本，不含程序。
+	You can also download it later. In the menu, choose Architecture > Library > Catalogs of This Drawing > Catalog List.	您也可以稍后下载。在菜单中选择“建筑 > 库 > 此图形的目录 > 目录列表”。
+	You cannot download catalogs in the browser. To download them, open the plan in the CADCraft program on your computer.	浏览器中无法下载目录。要下载目录，请在电脑上的 CADCraft 程序中打开该平面图。
+	This version of CADCraft cannot download catalogs.	此版本的 CADCraft 无法下载目录。
+	Another program pressed Download, so nothing was downloaded. Only you can start a download. Press the button yourself if you want it.	“下载”是由另一个程序按下的，因此没有下载任何内容。只有您本人才能开始下载。如果需要，请亲自按下该按钮。
+	Website	网站
+	The name of this website has letters that can be mistaken for others. It is written here so that it cannot be mistaken. Download only if you know this website.	此网站名称中含有容易与其他字母混淆的字母。此处以不会混淆的形式显示。请仅在您认识此网站时下载。
+	You already have a different catalog with this name. Tick the box if you want to replace yours. You will be asked again first.	您已有另一个同名目录。如果要替换您的目录，请勾选此框。替换前会再次询问您。
+	It cannot be downloaded: {reason}. Ask the person who made the plan.	无法下载：{reason}。请联系制作该平面图的人。
+	Replace your catalog {name}?	替换您的目录 {name}？
+	You already have a different catalog with this name, and you can keep only one of them. If you replace yours, other plans that use it may show plain shapes.	您已有另一个同名目录，两者只能保留一个。如果替换您的目录，使用它的其他平面图可能会显示简单形状。
+	a folder, or an unknown address	文件夹或未知地址
+	Your catalog comes from	您的目录来自
+	The catalog for this plan comes from	此平面图的目录来自
+	Putting the real things into your plan. CADCraft may stop responding for a minute or two. Please wait.	正在将真实物品放入您的平面图。CADCraft 可能会有一两分钟没有响应。请稍候。
+	Loading things from your catalogs: {done} of {count}	正在从您的目录加载物品：{done}/{count}
+	This drawing uses things from these catalogs. People who open the drawing without them are asked if they want to download them.	此图形使用这些目录中的物品。没有这些目录的人打开此图形时，会被询问是否要下载。
+	None yet. When you use something from a catalog that can be downloaded, the catalog is added here.	暂无。当您使用可下载目录中的物品时，该目录会添加到此处。
+	You have it	您已拥有
+	You do not have it	您尚未拥有
+	You have a different catalog with this name	您拥有另一个同名目录
+	Do not save its models and pictures in the file	不在文件中保存其模型和图片
+	The file becomes smaller. People who open it without the catalog see plain shapes.	文件会变小。没有该目录的人打开它时会看到简单形状。
+	Checksum (SHA-256)	校验和 (SHA-256)
+	{name} is downloaded. You can use its {count} things in all your plans.	{name} 已下载。其中的 {count} 件物品可用于您的所有平面图。
+	{count} of its things cannot be used. The first one: {reason}.	其中 {count} 件物品无法使用。第一件：{reason}。
+	You cancelled the download of {name}. Nothing was saved.	您已取消下载 {name}。未保存任何内容。
+	{name} was not downloaded: {reason}.	{name} 未下载：{reason}。
+	Contacting the website	正在连接网站
+	Unpacking the file	正在解压文件
+	Adding to your library: {done} of {count}	正在添加到您的库：{done}/{count}
+	You can try again. In the menu, choose Architecture > Library > Catalogs of This Drawing > Catalog List.	您可以重试。在菜单中选择“建筑 > 库 > 此图形的目录 > 目录列表”。
+	Trying again will not help. Ask the person who made the plan.	重试也无济于事。请联系制作该平面图的人。
+@plural	{n} thing in this plan comes from it	此平面图中有 {n} 件物品来自它|此平面图中有 {n} 件物品来自它
+@plural	{n} kind of thing from your catalogs is now in the plan.	您目录中的 {n} 种物品现已在平面图中。|您目录中的 {n} 种物品现已在平面图中。
+@plural	{n} kind of thing is from your own folder or from a catalog that cannot be downloaded. It is saved in the drawing, so other people can see it.	{n} 种物品来自您自己的文件夹或无法下载的目录。它们保存在图形中，因此其他人可以看到。|{n} 种物品来自您自己的文件夹或无法下载的目录。它们保存在图形中，因此其他人可以看到。
 	Catalogs of This Drawing	此图形的目录
 	Catalog List	目录列表
 	Edit Catalog Entry	编辑目录条目
 	Delete Catalog Entry	删除目录条目
 	{name} uses things you do not have yet	{name} 使用了您尚未拥有的物品
-	Some of its furniture, materials or skies are not part of the program. They come in a catalog: a package that you download once and can use in every plan.	其中的部分家具、材质或天空不属于程序本身。它们在一个目录中：这是一个只需下载一次、可用于所有平面图的资源包。
-	The script waits for your answer. Without the catalog it uses plain shapes and colors in their place.	脚本正在等待您的回答。没有该目录时，它会用简单的形状和颜色代替。
-	The plan is open. Plain shapes and colors of the right size stand in for them until you have the catalog.	平面图已打开。在您获得该目录之前，会用尺寸相符的简单方块和颜色代替它们。
-	The plan is open and shows them all. To place more of them you need the catalog.	平面图已打开并完整显示。要放置更多此类物品，您需要该目录。
-	Nobody has been contacted yet. A download is checked before it is used, and nothing in it is run.	尚未联系任何服务器。下载内容在使用前会经过检查，其中的任何内容都不会被运行。
-	You can also do this later: Architecture > Library > Catalogs of This Drawing > Catalog List.	您也可以稍后操作：建筑 > 库 > 此图形的目录 > 目录列表。
-	CADCraft in the browser cannot install catalogs. Open the plan in the desktop program to get them.	浏览器中的 CADCraft 无法安装目录。请在桌面程序中打开该平面图以获取目录。
-	This build of CADCraft cannot download catalogs.	此版本的 CADCraft 无法下载目录。
-	A program pressed Download. Only a person at this computer can allow a download; an agent or a script cannot.	“下载”是由程序按下的。只有使用这台计算机的人才能允许下载；代理或脚本不能。
 	Do not ask again for this plan	不再就此平面图询问
 	Download {size}	下载 {size}
 	Download	下载
 	Not Now	暂不
-	Needed by	用于
 	Size	大小
 	not stated	未说明
 	Licenses	许可证
 	Address	地址
-	This host's name has letters outside a-z; it is shown in its plain form. Be sure that you know it.	此主机名含有 a-z 以外的字母；此处以纯文本形式显示。请确认您认识它。
-	You have another catalog of this name. Tick this one to replace it; you will be asked once more.	您已有同名的另一个目录。勾选此项可替换它；届时会再次询问您。
-	It cannot be downloaded: {reason}.	无法下载：{reason}。
-	Replace the catalog {name}?	替换目录 {name}？
-	You have a catalog of this name from another place. Only one of them can be installed. Other plans may use the one you have.	您已有来自其他位置的同名目录。只能安装其中一个。其他平面图可能正在使用您现有的目录。
-	a folder or an address that is not known	文件夹或未知地址
-	The one you have comes from	您现有的目录来自
-	The one in this plan comes from	此平面图的目录来自
 	Keep Mine	保留我的
-	Reading the plan's things from your catalogs: {done} of {count}	正在从您的目录读取平面图中的物品：{done}/{count}
-	The catalogs whose furniture, materials and skies this drawing uses. Whoever opens the drawing is asked whether to download them.	此图形所用家具、材质和天空的来源目录。打开此图形的人会被询问是否下载它们。
-	None yet. A catalog is listed when you use a thing of it and its address is known.	暂无。当您使用某目录中的物品且其地址已知时，该目录会列在此处。
 	Download...	下载...
 	Add...	添加...
 	Edit...	编辑...
-	Installed	已安装
-	Not installed	未安装
-	Another catalog of this name is installed	已安装同名的另一个目录
-	Leave its models and pictures out of the saved file	保存的文件中不包含其模型和图片
-	The file is smaller, and whoever opens it needs the catalog to see more than plain boxes.	文件更小，但打开它的人需要该目录才能看到简单方块以外的内容。
 	Size in bytes	大小（字节）
-	SHA-256	SHA-256
-	Save Entry	保存条目
-	{name} is installed: {count} items.	{name} 已安装：{count} 个项目。
-	{count} of its items were left out; the first: {reason}.	有 {count} 个项目被略过；第一个：{reason}。
-	The download of {name} was cancelled. Nothing of it was kept.	{name} 的下载已取消。未保留任何内容。
 	The download did not start: {reason}.	下载未开始：{reason}。
-	{name} was not installed: {reason}.	{name} 未安装：{reason}。
-	Asking for the file	正在请求文件
 	{done} of {size}	{done} / {size}
 	Checking the file	正在检查文件
-	Unpacking	正在解包
-	Installing: item {done} of {count}	正在安装：第 {done} 项，共 {count} 项
 	Downloading {name}	正在下载 {name}
 	Cancelling...	正在取消...
-@plural	{n} thing in this plan	此平面图中的 {n} 件物品|此平面图中的 {n} 件物品
-@plural	{n} item of an installed catalog is in place.	已安装目录中的 {n} 个项目已就位。|已安装目录中的 {n} 个项目已就位。
-@plural	{n} item comes from a folder of yours or from a catalog without an address. The drawing carries it, but others cannot download it.	{n} 个项目来自您的文件夹或没有地址的目录。图形中包含它们，但其他人无法下载。|{n} 个项目来自您的文件夹或没有地址的目录。图形中包含它们，但其他人无法下载。
 # Sample plans
 	Sample Plans	示例平面图
 	Sample Plans...	示例平面图...
@@ -2043,4 +2045,3 @@ menu	View	视图
 	The same house at the blue hour, lit from inside	蓝调时刻的同一座房屋，室内灯火通明
 	One room with cabinets, an island and a dining corner	一个带橱柜、中岛和用餐角的房间
 	Kitchen	厨房
-	Putting the real things in place. The window waits while the 3D view takes them in; with many models that can take a minute.	正在放入真实物品。三维视图加载它们时窗口会暂停；模型较多时可能需要一分钟。

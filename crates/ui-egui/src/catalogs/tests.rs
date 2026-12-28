@@ -172,9 +172,10 @@ fn the_question_says_all_there_is_to_know_and_asks_nobody_before_the_answer() {
     w.open(plan(vec![listed("garden-set", &zip)]));
     for text in [
         "Garden plan uses things you do not have yet",
-        "Plain shapes",
+        "plain shapes of the right size",
         "garden-set 1.2",
-        "3 things in this plan",
+        "3 things in this plan come from it",
+        "Nothing is downloaded until you press Download.",
         "packs.example.com",
         "CC0-1.0, CC-BY-4.0",
         ADDRESS,
@@ -205,7 +206,7 @@ fn a_download_puts_the_real_things_in_place_without_reopening() {
     let app = w.h.state();
     assert!(app.session.doc().unwrap().arch_revision > revision, "the 3D view builds it again");
     assert!(!app.session.state().unwrap().is_dirty(), "nobody edited the plan");
-    assert!(w.sees("garden-set is installed: 2 items."));
+    assert!(w.sees("garden-set is downloaded. You can use its 2 things in all your plans."));
     w.click("Close");
     // The same plan again: nothing to ask.
     w.open(plan(vec![listed("garden-set", &zip)]));
@@ -231,7 +232,7 @@ fn a_program_cannot_press_download() {
     assert!(!w.h.state().catalogs.by_hand(), "the batch is a program's input");
     w.download();
     w.h.run_steps(5);
-    assert!(w.sees("A program pressed Download"));
+    assert!(w.sees("Another program pressed Download"));
     assert!(w.h.state().catalogs.asks() && !w.h.state().catalogs.busy());
     assert_eq!(w.asked(), Vec::<String>::new());
     // The same press by a person, a moment later.
@@ -307,10 +308,10 @@ fn another_catalog_of_the_name_goes_only_after_a_question_of_its_own() {
     std::fs::write(mine.join("stool.glb"), model()).unwrap();
     w.h.state_mut().session.library.install(&mine).unwrap();
     w.open(plan(vec![listed("garden-set", &zip)]));
-    assert!(w.sees("You have another catalog of this name"));
+    assert!(w.sees("You already have a different catalog with this name"));
     w.click("garden-set 1.2");
     w.download();
-    assert!(w.sees("Replace the catalog garden-set?") && w.sees("a folder or an address that is not known"));
+    assert!(w.sees("Replace your catalog garden-set?") && w.sees("a folder, or an unknown address"));
     w.click("Keep Mine");
     w.h.run_steps(3);
     assert!(!w.h.state().catalogs.asks());
@@ -362,7 +363,7 @@ fn a_cancel_ends_a_download_and_keeps_nothing() {
     assert!(!w.h.state().shows_modal(), "the plan can be worked on meanwhile");
     w.click("Cancel");
     w.settle();
-    assert!(w.sees("The download of garden-set was cancelled"));
+    assert!(w.sees("You cancelled the download of garden-set"));
     let left = std::fs::read_dir(w.dir.join("library/installed")).map(Iterator::count).unwrap_or_default();
     assert_eq!(left, 0);
     assert_eq!(w.arch().stand_ins().len(), 2);
@@ -392,7 +393,8 @@ fn a_failed_download_says_why_and_the_plan_stays_as_it_is() {
     w.open(plan(vec![listed("garden-set", &zip)]));
     w.download();
     w.settle();
-    assert!(w.sees("garden-set was not installed") && w.sees("checksum"));
+    assert!(w.sees("garden-set was not downloaded") && w.sees("checksum"));
+    assert!(w.sees("Ask the person who made the plan"), "it says what to do");
     assert_eq!(w.arch().stand_ins().len(), 2);
 }
 
@@ -421,7 +423,7 @@ fn a_script_waits_for_the_answer_and_runs_after_it() {
     app.start("script");
     app.cmdline(&file.to_string_lossy());
     w.h.run_steps(3);
-    assert!(w.sees("garden.scr uses things") && w.sees("The script waits"));
+    assert!(w.sees("garden.scr uses things") && w.sees("The script starts after you answer"));
     assert!(w.arch().furnishings.is_empty());
     w.download();
     w.settle();

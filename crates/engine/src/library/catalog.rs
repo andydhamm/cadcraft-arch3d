@@ -919,7 +919,7 @@ mod native {
         let name = info.name.as_deref().filter(|s| !s.trim().is_empty()).unwrap_or(folder_name);
         let name = sanitised_name(name)?;
         if let Some(wanted) = how.name.filter(|w| *w != name) {
-            return Err(format!("the package holds the catalog `{name}`, not `{wanted}`"));
+            return Err(format!("the file holds the catalog `{name}`, not `{wanted}`"));
         }
         let catalog = format!("installed:{name}");
         let entries = info.items;

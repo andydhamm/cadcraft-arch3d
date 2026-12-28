@@ -69,7 +69,7 @@ impl Transport for HttpsTransport {
 fn describe(e: &ureq::Error) -> String {
     match e {
         ureq::Error::Timeout(_) => "it did not answer in time".into(),
-        ureq::Error::HostNotFound => "there is no such host, or this computer is not online".into(),
+        ureq::Error::HostNotFound => "the website was not found; check your internet connection".into(),
         ureq::Error::Io(e) => e.to_string(),
         other => format!("no connection ({other})"),
     }
@@ -84,7 +84,7 @@ impl<L: Resolver> Resolver for PublicOnly<L> {
     fn resolve(&self, uri: &Uri, config: &Config, timeout: NextTimeout) -> Result<ResolvedSocketAddrs, ureq::Error> {
         let found = self.0.resolve(uri, config, timeout)?;
         if found.iter().any(|a| !is_public(a.ip())) {
-            let why = "its name leads to an address inside a private network or on this computer; nothing was asked for";
+            let why = "its name leads to this computer or into a private network, which is not allowed; nothing was downloaded";
             return Err(ureq::Error::Io(std::io::Error::new(std::io::ErrorKind::PermissionDenied, why)));
         }
         Ok(found)

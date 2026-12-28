@@ -58,12 +58,12 @@ impl<R: Seek> Seek for Metered<R> {
 }
 
 fn refused(why: impl std::fmt::Display) -> FetchError {
-    FetchError::Refused(format!("the package is not well formed: {why}"))
+    FetchError::Refused(format!("the file cannot be used: {why}"))
 }
 
 /// Unpack the archive `file` into the new folder `into`. Every entry is looked at before the first is written.
 pub fn unpack(file: &Path, into: &Path, limits: &Limits, progress: &Progress) -> Result<(), FetchError> {
-    let disk = |e: std::io::Error| FetchError::Failed(format!("cannot unpack the package: {e}"));
+    let disk = |e: std::io::Error| FetchError::Failed(format!("cannot unpack the file: {e}"));
     let from = Metered { from: BufReader::new(File::open(file).map_err(disk)?), left: MAX_LIST_BYTES };
     let mut archive = ZipArchive::new(from).map_err(refused)?;
     if archive.has_duplicate_names() {
@@ -140,7 +140,7 @@ impl Plan<'_> {
         let folder = name.ends_with('/');
         let plain = name.strip_suffix('/').unwrap_or(name);
         if !safe_relative(plain) || plain.split('/').any(awkward) {
-            return Err(bad("is not a plain path inside the package"));
+            return Err(bad("is not a plain path inside the file"));
         }
         // The kind of a Unix file is in the high bits: anything but a file or a folder is a link or a device.
         let kind = entry.unix_mode().unwrap_or_default() & 0o170_000;
@@ -154,9 +154,9 @@ impl Plan<'_> {
             return if entry.size() == 0 { Ok(()) } else { Err(bad("is a folder with contents")) };
         }
         if !matches!(entry.compression(), CompressionMethod::Stored | CompressionMethod::Deflated) {
-            return Err(bad("is packed in a way packages do not use"));
+            return Err(bad("is packed in a way that is not allowed"));
         }
-        let most = most_bytes(plain).ok_or_else(|| bad("is not a kind of file a package holds"))?;
+        let most = most_bytes(plain).ok_or_else(|| bad("is not a model, a picture or a text"))?;
         let size = entry.size();
         if size > most {
             return Err(bad("is too large"));

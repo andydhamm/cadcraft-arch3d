@@ -2320,66 +2320,68 @@
 	Edit Room	Редагувати кімнату
 	Edit Roof Plane	Редагувати площину даху
 # Catalogs of a drawing
+	Some of its furniture, plants, materials or skies do not come with the program. They are in a catalog. You download a catalog once and can then use it in all your plans.	Частина меблів, рослин, матеріалів або зображень неба не входить до програми. Вони є в каталозі. Каталог завантажують один раз, і потім він доступний у всіх ваших планах.
+	The script starts after you answer. Without the catalog you will see plain shapes in their place.	Сценарій почнеться після вашої відповіді. Без каталогу на їхньому місці будуть прості фігури.
+	You can already use the plan. Until you download the catalog, you see plain shapes of the right size in their place.	Планом уже можна користуватися. Доки ви не завантажите каталог, на їхньому місці видно прості фігури потрібного розміру.
+	The plan already shows all of them. You need the catalog only to add more.	План уже показує їх усі. Каталог потрібен лише для того, щоб додати ще.
+	Nothing is downloaded until you press Download. The file is checked before it is used, and it contains only models, pictures and text, no programs.	Нічого не завантажується, доки ви не натиснете «Завантажити». Файл перевіряється перед використанням і містить лише моделі, зображення й текст, без програм.
+	You can also download it later. In the menu, choose Architecture > Library > Catalogs of This Drawing > Catalog List.	Його можна завантажити й пізніше. У меню виберіть Архітектура > Бібліотека > Каталоги цього креслення > Список каталогів.
+	You cannot download catalogs in the browser. To download them, open the plan in the CADCraft program on your computer.	У браузері не можна завантажувати каталоги. Щоб завантажити їх, відкрийте план у програмі CADCraft на своєму комп'ютері.
+	This version of CADCraft cannot download catalogs.	Ця версія CADCraft не може завантажувати каталоги.
+	Another program pressed Download, so nothing was downloaded. Only you can start a download. Press the button yourself if you want it.	Кнопку «Завантажити» натиснула інша програма, тому нічого не завантажено. Почати завантаження можете лише ви. Якщо хочете, натисніть кнопку самі.
+	Website	Вебсайт
+	The name of this website has letters that can be mistaken for others. It is written here so that it cannot be mistaken. Download only if you know this website.	У назві цього вебсайту є літери, які можна сплутати з іншими. Тут її записано так, щоб сплутати не можна було. Завантажуйте, лише якщо знаєте цей вебсайт.
+	You already have a different catalog with this name. Tick the box if you want to replace yours. You will be asked again first.	У вас уже є інший каталог із такою назвою. Поставте позначку, якщо хочете замінити свій. Перед цим вас запитають ще раз.
+	It cannot be downloaded: {reason}. Ask the person who made the plan.	Його не можна завантажити: {reason}. Зверніться до автора плану.
+	Replace your catalog {name}?	Замінити ваш каталог {name}?
+	You already have a different catalog with this name, and you can keep only one of them. If you replace yours, other plans that use it may show plain shapes.	У вас уже є інший каталог із такою назвою, а зберегти можна лише один. Якщо замінити ваш, інші плани, що його використовують, можуть показувати прості фігури.
+	a folder, or an unknown address	тека або невідома адреса
+	Your catalog comes from	Ваш каталог походить з
+	The catalog for this plan comes from	Каталог для цього плану походить з
+	Putting the real things into your plan. CADCraft may stop responding for a minute or two. Please wait.	Справжні речі додаються до вашого плану. CADCraft може не відповідати хвилину-дві. Зачекайте, будь ласка.
+	Loading things from your catalogs: {done} of {count}	Завантаження речей із ваших каталогів: {done} з {count}
+	This drawing uses things from these catalogs. People who open the drawing without them are asked if they want to download them.	Це креслення використовує речі з цих каталогів. Тих, хто відкриє креслення без них, запитають, чи хочуть вони їх завантажити.
+	None yet. When you use something from a catalog that can be downloaded, the catalog is added here.	Поки немає. Коли ви використаєте щось із каталогу, який можна завантажити, він з'явиться тут.
+	You have it	Він у вас є
+	You do not have it	У вас його немає
+	You have a different catalog with this name	У вас інший каталог із такою назвою
+	Do not save its models and pictures in the file	Не зберігати його моделі та зображення у файлі
+	The file becomes smaller. People who open it without the catalog see plain shapes.	Файл стане меншим. Ті, хто відкриє його без каталогу, побачать прості фігури.
+	Checksum (SHA-256)	Контрольна сума (SHA-256)
+	{name} is downloaded. You can use its {count} things in all your plans.	{name} завантажено. Речей у ньому: {count}. Їх можна використовувати в усіх ваших планах.
+	{count} of its things cannot be used. The first one: {reason}.	Не можна використати речей: {count}. Перша з них: {reason}.
+	You cancelled the download of {name}. Nothing was saved.	Ви скасували завантаження {name}. Нічого не збережено.
+	{name} was not downloaded: {reason}.	{name} не завантажено: {reason}.
+	Contacting the website	З'єднання з вебсайтом
+	Unpacking the file	Розпакування файлу
+	Adding to your library: {done} of {count}	Додавання до вашої бібліотеки: {done} з {count}
+	You can try again. In the menu, choose Architecture > Library > Catalogs of This Drawing > Catalog List.	Ви можете спробувати ще раз. У меню виберіть Архітектура > Бібліотека > Каталоги цього креслення > Список каталогів.
+	Trying again will not help. Ask the person who made the plan.	Повторна спроба не допоможе. Зверніться до автора плану.
+@plural	{n} thing in this plan comes from it	{n} річ у цьому плані з нього|{n} речі в цьому плані з нього|{n} речей у цьому плані з нього
+@plural	{n} kind of thing from your catalogs is now in the plan.	{n} вид речей із ваших каталогів тепер у плані.|{n} види речей із ваших каталогів тепер у плані.|{n} видів речей із ваших каталогів тепер у плані.
+@plural	{n} kind of thing is from your own folder or from a catalog that cannot be downloaded. It is saved in the drawing, so other people can see it.	{n} вид речей узято з вашої теки або з каталогу, який не можна завантажити. Він зберігається в кресленні, тому інші люди його бачать.|{n} види речей узято з ваших тек або з каталогів, які не можна завантажити. Вони зберігаються в кресленні, тому інші люди їх бачать.|{n} видів речей узято з ваших тек або з каталогів, які не можна завантажити. Вони зберігаються в кресленні, тому інші люди їх бачать.
 	Catalogs of This Drawing	Каталоги цього креслення
 	Catalog List	Список каталогів
 	Edit Catalog Entry	Редагувати запис каталогу
 	Delete Catalog Entry	Видалити запис каталогу
 	{name} uses things you do not have yet	{name} використовує речі, яких у вас ще немає
-	Some of its furniture, materials or skies are not part of the program. They come in a catalog: a package that you download once and can use in every plan.	Частина меблів, матеріалів або зображень неба не входить до програми. Вони є в каталозі: це пакет, який завантажують один раз і використовують у будь-якому плані.
-	The script waits for your answer. Without the catalog it uses plain shapes and colors in their place.	Сценарій чекає на вашу відповідь. Без каталогу він ставить замість них прості фігури та кольори.
-	The plan is open. Plain shapes and colors of the right size stand in for them until you have the catalog.	План відкрито. Доки у вас немає каталогу, їх замінюють прості фігури та кольори потрібного розміру.
-	The plan is open and shows them all. To place more of them you need the catalog.	План відкрито, і всі вони показані. Щоб розставити ще, потрібен каталог.
-	Nobody has been contacted yet. A download is checked before it is used, and nothing in it is run.	Досі нікуди не зверталися. Завантажене перевіряється перед використанням, і нічого з нього не запускається.
-	You can also do this later: Architecture > Library > Catalogs of This Drawing > Catalog List.	Це можна зробити й пізніше: Архітектура > Бібліотека > Каталоги цього креслення > Список каталогів.
-	CADCraft in the browser cannot install catalogs. Open the plan in the desktop program to get them.	CADCraft у браузері не може встановлювати каталоги. Відкрийте план у програмі для комп'ютера, щоб їх отримати.
-	This build of CADCraft cannot download catalogs.	Ця збірка CADCraft не може завантажувати каталоги.
-	A program pressed Download. Only a person at this computer can allow a download; an agent or a script cannot.	Кнопку завантаження натиснула програма. Дозволити завантаження може лише людина за цим комп'ютером, а не агент чи сценарій.
 	Do not ask again for this plan	Більше не питати про цей план
 	Download {size}	Завантажити {size}
 	Download	Завантажити
 	Not Now	Не зараз
-	Needed by	Потрібен для
 	not stated	не вказано
 	Licenses	Ліцензії
 	Address	Адреса
-	This host's name has letters outside a-z; it is shown in its plain form. Be sure that you know it.	Назва цього вузла містить літери поза a-z; її показано в простій формі. Переконайтеся, що вона вам відома.
-	You have another catalog of this name. Tick this one to replace it; you will be asked once more.	У вас є інший каталог із такою назвою. Позначте цей, щоб замінити його; вас запитають ще раз.
-	It cannot be downloaded: {reason}.	Його не можна завантажити: {reason}.
-	Replace the catalog {name}?	Замінити каталог {name}?
-	You have a catalog of this name from another place. Only one of them can be installed. Other plans may use the one you have.	У вас є каталог із такою назвою з іншого місця. Встановленим може бути лише один. Ваш каталог може бути потрібен іншим планам.
-	a folder or an address that is not known	тека або невідома адреса
-	The one you have comes from	Ваш каталог походить з
-	The one in this plan comes from	Каталог цього плану походить з
 	Keep Mine	Залишити мій
-	Reading the plan's things from your catalogs: {done} of {count}	Читання речей плану з ваших каталогів: {done} з {count}
-	The catalogs whose furniture, materials and skies this drawing uses. Whoever opens the drawing is asked whether to download them.	Каталоги, з яких це креслення бере меблі, матеріали та небо. Того, хто відкриє креслення, запитають, чи завантажити їх.
-	None yet. A catalog is listed when you use a thing of it and its address is known.	Поки немає. Каталог з'являється тут, коли ви використали річ із нього і його адреса відома.
 	Download...	Завантажити...
 	Add...	Додати...
 	Edit...	Редагувати...
-	Installed	Встановлено
-	Not installed	Не встановлено
-	Another catalog of this name is installed	Встановлено інший каталог із такою назвою
-	Leave its models and pictures out of the saved file	Не зберігати його моделі та зображення у файлі
-	The file is smaller, and whoever opens it needs the catalog to see more than plain boxes.	Файл менший, але той, хто його відкриє, без каталогу побачить лише прості коробки.
 	Size in bytes	Розмір у байтах
-	SHA-256	SHA-256
-	Save Entry	Зберегти запис
-	{name} is installed: {count} items.	{name} встановлено, елементів: {count}.
-	{count} of its items were left out; the first: {reason}.	Пропущено елементів: {count}; перший: {reason}.
-	The download of {name} was cancelled. Nothing of it was kept.	Завантаження {name} скасовано. Нічого не збережено.
 	The download did not start: {reason}.	Завантаження не почалося: {reason}.
-	{name} was not installed: {reason}.	{name} не встановлено: {reason}.
-	Asking for the file	Запит файлу
 	{done} of {size}	{done} з {size}
 	Checking the file	Перевірка файлу
-	Unpacking	Розпакування
-	Installing: item {done} of {count}	Встановлення: елемент {done} з {count}
 	Downloading {name}	Завантаження {name}
 	Cancelling...	Скасування...
-@plural	{n} thing in this plan	{n} річ у цьому плані|{n} речі в цьому плані|{n} речей у цьому плані
-@plural	{n} item of an installed catalog is in place.	{n} елемент із встановленого каталогу на місці.|{n} елементи зі встановлених каталогів на місці.|{n} елементів зі встановлених каталогів на місці.
-@plural	{n} item comes from a folder of yours or from a catalog without an address. The drawing carries it, but others cannot download it.	{n} елемент походить із вашої теки або з каталогу без адреси. Креслення містить його, але інші не можуть його завантажити.|{n} елементи походять із ваших тек або з каталогів без адреси. Креслення містить їх, але інші не можуть їх завантажити.|{n} елементів походять із ваших тек або з каталогів без адреси. Креслення містить їх, але інші не можуть їх завантажити.
 # Sample plans
 	Sample Plans	Зразки планів
 	Sample Plans...	Зразки планів...
@@ -2399,4 +2401,3 @@
 	The same house at the blue hour, lit from inside	Той самий дім у блакитну годину, освітлений зсередини
 	One room with cabinets, an island and a dining corner	Одна кімната із шафами, островом і обіднім куточком
 	Kitchen	Кухня
-	Putting the real things in place. The window waits while the 3D view takes them in; with many models that can take a minute.	Справжні речі стають на місця. Вікно чекає, доки 3D-вигляд їх прийме; з багатьма моделями це може тривати хвилину.
