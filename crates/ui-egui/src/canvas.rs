@@ -1407,13 +1407,7 @@ fn handle_presses(app: &mut CadApp, ui: &egui::Ui, context: &PressContext) -> bo
                     continue;
                 }
                 if press_takes(app, &xf, pos) {
-                    // An arch handle takes the press whole; an arch body is picked as ever and
-                    // may then be dragged.
-                    if arch_drag::begin(app, xf.to_world(pos), pos, &xf) && arch_drag::armed_handle(app) {
-                        app.canvas.press = Some(press::Press::new(pos, false));
-                        continue;
-                    }
-                    let opened = press_at(app, &xf, ui.ctx(), pos, m);
+                    let opened = press_plan(app, &xf, ui.ctx(), pos, m);
                     app.canvas.press = Some(press::Press::new(pos, opened));
                 } else if !app.session.realtime_zoom_active() && !app.session.realtime_pan_active() {
                     // A grip with no command running: clicked when the button comes up. egui
@@ -1496,6 +1490,15 @@ fn handle_presses(app: &mut CadApp, ui: &egui::Ui, context: &PressContext) -> bo
     }
     follow_arch(app, ui, &xf, primary_down, now);
     click_used
+}
+
+/// [`press_at`], unless a handle of the house is there, which takes the press whole. The body of a
+/// part is picked as ever and may then be dragged.
+fn press_plan(app: &mut CadApp, xf: &Xf, ctx: &egui::Context, pos: Pos2, m: egui::Modifiers) -> bool {
+    if arch_drag::begin(app, xf.to_world(pos), pos, xf) && arch_drag::armed_handle(app) {
+        return false;
+    }
+    press_at(app, xf, ctx, pos, m)
 }
 
 /// Whether a part of the house is held: dragged, or pressed and not dragged yet.
