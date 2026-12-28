@@ -1069,6 +1069,11 @@ pub fn fit_roof(model: &ArchModel, level: u32, roof: &Roof) -> Result<(Roof, Opt
     joined(roof, level, parts).map(|made| (made, fit))
 }
 
+/// Why the style of `roof` cannot go over the walls of `level` as they are, whatever stands on them.
+pub fn style_refusal(model: &ArchModel, level: u32, roof: &Roof) -> Option<RoofError> {
+    over_walls(model, level, roof).err().filter(RoofError::is_shape)
+}
+
 /// The roof over each building of a level: its outline, and its planes and edges when it can have any.
 pub(crate) type Roofed = Vec<(Footprint, Option<Shaped>)>;
 

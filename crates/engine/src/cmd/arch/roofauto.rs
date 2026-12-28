@@ -4,7 +4,7 @@ use super::level_ref::given_level;
 use super::roofstyle::{OwnEaves, own_eaves, refusal, shape_params, trim_params, with_not_built};
 use crate::cmd::{CommandSpec, bad, f64_or};
 use crate::{Accept, EngineError, Input, Interactive, Prompt, Result, Session, Step};
-use cadcraft_arch::roof::{RoofError, build_roof, fit_roof, fit_roof_or_plain, top_level};
+use cadcraft_arch::roof::{RoofError, build_roof, fit_roof, fit_roof_or_plain, style_refusal, top_level};
 use cadcraft_arch::roof_storeys::Fit;
 use cadcraft_doc::{
     Drawing,
@@ -268,12 +268,21 @@ pub(super) fn change_end(s: &mut Session, id: ArchId, change: impl Fn(&mut Wall)
     let mut trial = model.clone();
     trial.walls.iter_mut().filter(|w| w.id == id).for_each(change);
     let over = |r: &&Roof| !r.manual && !r.hand_edited && super::delete::outside_walls(model, r.level).0.contains(&id);
+    // What the style cannot do is refused also where a higher storey hides it for now.
+    for roof in trial.roofs.iter().chain(&trial.covered_roofs).filter(over) {
+        if let Some(e) = style_refusal(&trial, roof.level, roof)
+            && style_refusal(model, roof.level, roof).is_none()
+        {
+            return Err(refusal(e));
+        }
+    }
     let mut levels = Vec::new();
     for roof in trial.roofs.iter().filter(over) {
         // One over walls that stand round no outline stays as it is.
         match build_roof(&trial, roof.level, roof) {
-            Err(e) if !has_loose_walls(&trial, roof.level) => return Err(refusal(e)),
-            _ => {}
+            Ok(_) => {}
+            Err(RoofError::BadFootprint) if has_loose_walls(&trial, roof.level) => {}
+            Err(e) => return Err(refusal(e)),
         }
         levels.push(roof.level);
     }

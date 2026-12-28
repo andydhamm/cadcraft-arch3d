@@ -902,6 +902,42 @@ fn both_ends_of_a_house_beside_a_storey_have_a_roof() {
     }
 }
 
+/// What a style cannot do over a wall is refused, with nothing changed, whatever else stands loose on the level.
+#[test]
+fn a_loose_wall_elsewhere_lets_no_wrong_end_through() {
+    for (style, wish) in [("mansard", json!({"roof": "dutchGable"})), ("mansard", json!({"overhang": 0.8})), ("gambrel", json!({"roof": "halfHip"}))]
+    {
+        let mut s = Session::new();
+        go(&mut s, "new", json!({"metric": true}));
+        ring(&mut s, [0.0, 0.0, 8.0, 6.0], "Level 1", 2.7);
+        ring(&mut s, [5.0, 3.0, 12.0, 9.0], "Level 1", 2.7);
+        go(&mut s, "roofauto", json!({"level": 0, "style": style, "overhang": 0.4}));
+        let was = s.doc().unwrap().arch.clone();
+        let mut p = wish.clone();
+        p["id"] = json!("w0");
+        assert!(s.execute("wall.roof", &p).is_err(), "{style} {wish}");
+        assert_eq!(s.doc().unwrap().arch.roofs, was.roofs, "{style} {wish}");
+        assert_eq!(s.doc().unwrap().arch.walls, was.walls, "{style} {wish}");
+    }
+}
+
+/// So it is where a higher storey stands on the wall, or on all of the level.
+#[test]
+fn a_storey_lets_no_wrong_end_through() {
+    let floor = corners(0.0, 0.0, 12.0, 9.0);
+    for storey in [corners(0.0, 0.0, 12.0, 4.0), floor] {
+        for wish in [json!({"id": "w0", "overhang": 0.8}), json!({"id": "w0", "roof": "dutchGable"})] {
+            let mut s = stacked(&floor, &[], 0.0, 12);
+            go(&mut s, "roofauto", json!({"level": 0, "style": "mansard", "overhang": 0.4}));
+            go(&mut s, "wall", json!({"points": storey, "closed": true, "thickness": 0.2, "exterior": true, "level": 1}));
+            let was = s.doc().unwrap().arch.clone();
+            assert!(s.execute("wall.roof", &wish).is_err(), "{storey:?} {wish}");
+            assert_eq!(s.doc().unwrap().arch.walls, was.walls, "{storey:?} {wish}");
+            assert_eq!(s.doc().unwrap().arch.roofs, was.roofs, "{storey:?} {wish}");
+        }
+    }
+}
+
 /// No wall under a cut roof stands up over the top of that roof, not even as a spike at a step.
 #[test]
 fn a_wall_ends_under_the_roof_where_its_top_has_a_step() {
