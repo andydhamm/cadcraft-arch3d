@@ -104,3 +104,96 @@ fn a_plan_view_makes_every_layer_that_the_model_draws_on() {
     let left = build_arch(&d, &Options::default(), false);
     assert!(left.prims.is_empty(), "{:?}", left.prims);
 }
+
+fn layer(s: &Session, name: &str) -> (bool, u8) {
+    let l = s.doc().unwrap().layer(name).unwrap_or_else(|| panic!("no layer {name}")).clone();
+    (l.on, l.transparency)
+}
+
+fn go(s: &mut Session, cmd: &str, p: serde_json::Value) {
+    s.execute(cmd, &p).unwrap_or_else(|e| panic!("{cmd} {p}: {e}"));
+}
+
+/// What one turned off or faded oneself is so again when the plan view closes, whatever the view did to it.
+#[test]
+fn a_plan_view_gives_back_what_it_found() {
+    for plan in ["Reflected Ceiling", "Electrical", "Floor Plan", "Working"] {
+        let mut s = house();
+        go(&mut s, "layer.set", json!({"name": "A-ANNO-DIMS", "on": false}));
+        go(&mut s, "layer.set", json!({"name": LAYER_ELEV_PATTERN, "on": false}));
+        go(&mut s, "layer.set", json!({"name": "A-ELEV", "transparency": 40}));
+        let before = sheet(s.doc().unwrap()).prims.len();
+        go(&mut s, "planview.open", json!({"name": plan}));
+        assert_eq!(sheet(s.doc().unwrap()).prims.len(), before, "the sheet while {plan} is open");
+        // Another view, and the same one again, find what the first one did.
+        go(&mut s, "planview.open", json!({"name": "Roof Plan"}));
+        go(&mut s, "planview.open", json!({"name": plan}));
+        go(&mut s, "planview.close", json!({"name": "Roof Plan"}));
+        go(&mut s, "planview.close", json!({}));
+        assert_eq!(layer(&s, "A-ANNO-DIMS").0, false, "{plan}");
+        assert_eq!(layer(&s, LAYER_ELEV_PATTERN).0, false, "{plan}");
+        assert_eq!(layer(&s, "A-ELEV"), (true, 40), "{plan}");
+    }
+}
+
+/// What one changes while a plan view is open is one's own as well.
+#[test]
+fn a_layer_set_while_a_plan_view_is_open_stays_so() {
+    let mut s = house();
+    go(&mut s, "planview.open", json!({"name": "Floor Plan"}));
+    go(&mut s, "layer.set", json!({"name": LAYER_ELEV_PATTERN, "on": false}));
+    let without = sheet(s.doc().unwrap()).prims.len();
+    go(&mut s, "planview.close", json!({}));
+    assert!(!layer(&s, LAYER_ELEV_PATTERN).0);
+    assert_eq!(sheet(s.doc().unwrap()).prims.len(), without);
+}
+
+/// A plan view saved with the layers as they are keeps the hatches off that were off.
+#[test]
+fn a_captured_plan_view_does_not_print_what_is_turned_off() {
+    let mut s = house();
+    let all = sheet(s.doc().unwrap()).prims.len();
+    go(&mut s, "layer.set", json!({"name": LAYER_ELEV_PATTERN, "on": false}));
+    let without = sheet(s.doc().unwrap()).prims.len();
+    assert!(without < all);
+    go(&mut s, "planview", json!({"name": "Mine", "layers": {"capture": true}}));
+    assert_eq!(s.doc().unwrap().arch.active_plan_view.as_deref(), Some("Mine"));
+    assert_eq!(sheet(s.doc().unwrap()).prims.len(), without);
+    // One saved while another plan hides them has them off, and the sheet does not.
+    let mut s = house();
+    go(&mut s, "planview.open", json!({"name": "Reflected Ceiling"}));
+    go(&mut s, "planview", json!({"name": "Mine", "layers": {"capture": true}}));
+    assert!(!layer(&s, LAYER_ELEV_PATTERN).0);
+    assert_eq!(sheet(s.doc().unwrap()).prims.len(), all);
+}
+
+/// What the open plan view found is kept with the drawing.
+#[test]
+fn the_layers_come_back_in_a_drawing_that_was_saved_with_a_plan_view_open() {
+    let mut s = house();
+    let all = sheet(s.doc().unwrap()).prims.len();
+    go(&mut s, "layer.set", json!({"name": "A-ELEV", "transparency": 40}));
+    go(&mut s, "planview.open", json!({"name": "Electrical"}));
+    let text = cadcraft_io::write_dxf(s.doc().unwrap());
+    let mut s = Session::new();
+    s.open_drawing(cadcraft_io::read_dxf(text.as_bytes()).unwrap(), "house", None);
+    assert_eq!(sheet(s.doc().unwrap()).prims.len(), all);
+    go(&mut s, "planview.close", json!({}));
+    assert_eq!(layer(&s, "A-ELEV"), (true, 40));
+}
+
+/// Opening a drawing from before the elevations had layers of their own adds none; the first change does.
+#[test]
+fn an_old_drawing_gets_no_layers_from_being_opened() {
+    let mut old = house().doc().unwrap().clone();
+    old.layers.retain(|l| !l.name.starts_with("A-ELEV-"));
+    let names = |d: &Drawing| d.layers.iter().map(|l| l.name.clone()).collect::<Vec<_>>();
+    let was = names(&old);
+    let mut s = Session::new();
+    s.open_drawing(old, "old", None);
+    assert_eq!(names(s.doc().unwrap()), was);
+    go(&mut s, "arch.inspect", json!({"views": true}));
+    assert_eq!(names(s.doc().unwrap()), was, "nor from being looked at");
+    go(&mut s, "wall", json!({"points": [[2, 0], [2, 3]], "thickness": 0.1}));
+    assert!(s.doc().unwrap().layer(LAYER_ELEV_PATTERN).is_some());
+}

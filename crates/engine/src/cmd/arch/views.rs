@@ -179,7 +179,7 @@ fn create(s: &mut Session, cmd: &str, view: ArchView) -> Result<Value> {
     view.validate().map_err(|e| bad(cmd, format!("invalid view: {e}")))?;
     let doc = s.doc_mut()?;
     let id = doc.arch.push_view(view).map_err(|e| bad(cmd, format!("{e}")))?;
-    ensure_view_layers(doc);
+    super::planview::ensure_view_layers(doc);
     doc.touch_arch();
     let rev = doc.arch_revision;
     cadcraft_arch3d::views::refresh(&mut doc.arch, rev);
@@ -621,21 +621,7 @@ pub(crate) fn refresh_views(s: &mut Session) {
     if let Ok(d) = s.doc_mut() {
         let rev = d.arch_revision;
         cadcraft_arch3d::views::refresh(&mut d.arch, rev);
-        ensure_view_layers(d);
-    }
-}
-
-/// Make every layer that the elevations and sections draw on, so that one can hide it. The plan view that is open hides
-/// a new one as it would have hidden it when it was opened.
-pub(crate) fn ensure_view_layers(d: &mut cadcraft_doc::Drawing) {
-    let names: std::collections::BTreeSet<String> = d.arch.views.iter().flat_map(|v| v.layers()).map(str::to_string).collect();
-    for name in names {
-        if d.ensure_layer(&name)
-            && cadcraft_arch::plan::active_view(&d.arch).is_some_and(|plan| plan.turns_off(&name))
-            && let Some(layer) = d.layer_mut(&name)
-        {
-            layer.on = false;
-        }
+        super::planview::ensure_view_layers(d);
     }
 }
 

@@ -313,6 +313,9 @@ pub const MAX_VIEW_LINES: usize = 200_000;
 pub const LAYER_SECTION_CUT: &str = "A-SECT-MCUT";
 /// Layer of the dimensions of an elevation or section.
 pub const LAYER_VIEW_DIMS: &str = "A-ANNO-DIMS";
+/// The layers that elevations and sections draw on when they are given none of their own.
+pub const VIEW_LAYERS: [&str; 7] =
+    ["A-ELEV", "A-SECT", LAYER_SECTION_CUT, LAYER_VIEW_DIMS, sheet::LAYER_ELEV_PATTERN, sheet::LAYER_ELEV_SWING, sheet::LAYER_ELEV_TAG];
 /// Maximum HDR backdrop images a drawing keeps.
 pub const MAX_HDR_IMAGES: usize = 4;
 /// Maximum size of the raw RGBE payload a drawing keeps, in bytes.
@@ -2208,6 +2211,9 @@ pub struct ArchModel {
     pub open_plan_views: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_plan_view: Option<String>,
+    /// What the open plan view changed on the layers of the elevations and sections.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plan_layers: Vec<PlanLayer>,
     // Skipped when empty, so a model without views writes the same payload it did before views existed.
     #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "deserialize_views")]
     pub views: Vec<ArchView>,
@@ -2369,6 +2375,7 @@ impl Default for ArchModel {
             plan_views: template_plan_views(),
             open_plan_views: Vec::new(),
             active_plan_view: None,
+            plan_layers: Vec::new(),
             views: Vec::new(),
             next_view_id: 0,
             site: None,

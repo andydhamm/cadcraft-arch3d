@@ -11,7 +11,10 @@
 //! changes nothing and pushes no undo step. Nothing here calls `touch_arch`: the 2D plan is
 //! rebuilt on every build, exactly as `level.show` leaves it.
 
-use cadcraft_doc::arch::{AnnotationSet, MAX_PLAN_VIEWS, PlanKind, PlanView, ReferenceDisplay, RoomLabelShow, ViewZoom, validate_plan_view};
+use cadcraft_doc::arch::{
+    AnnotationSet, LayerLook, MAX_PLAN_VIEWS, PlanKind, PlanLayer, PlanView, ReferenceDisplay, RoomLabelShow, VIEW_LAYERS, ViewZoom,
+    validate_plan_view,
+};
 use cadcraft_doc::{Drawing, LayerRule, MAX_LAYER_PATTERN, MAX_LAYER_RULES, Space};
 use serde_json::{Map, Value, json};
 
@@ -74,15 +77,52 @@ pub(crate) fn ensure_plan_layers(d: &mut Drawing, v: &PlanView) {
     }
 }
 
-/// Give the layers of the elevations and sections back what the open plan view took from them: its rules hold while it
-/// is open, and the next view may say nothing of them.
+/// Make the layers of the elevations and sections as the open plan view found them: its rules hold while it is open,
+/// and the next view may say nothing of them.
 fn give_back_view_layers(d: &mut Drawing) {
-    let Some(plan) = cadcraft_arch::plan::active_view(&d.arch).cloned() else { return };
-    let names: std::collections::BTreeSet<String> = d.arch.views.iter().flat_map(|v| v.layers()).map(str::to_string).collect();
-    for name in names {
-        if let Some(l) = d.layer_mut(&name) {
-            plan.undo_on(l);
+    let shown = |name: &str| d.arch.views.iter().any(|v| v.layers().iter().any(|l| l.eq_ignore_ascii_case(name)));
+    let changed: Vec<PlanLayer> = d.arch.plan_layers.iter().filter(|c| shown(&c.name)).cloned().collect();
+    for c in changed {
+        if let Some(l) = d.layer_mut(&c.name) {
+            c.give_back(l);
         }
+    }
+}
+
+/// Every layer that elevations and sections draw on, those of views still to be made too, as the open plan view found
+/// it.
+fn found_view_layers(d: &Drawing) -> Vec<(String, LayerLook)> {
+    let names: std::collections::BTreeSet<&str> = d.arch.views.iter().flat_map(|v| v.layers()).chain(VIEW_LAYERS).collect();
+    let look = |name: &str| {
+        let mut l = d.layer(name)?.clone();
+        if let Some(c) = d.arch.plan_layers.iter().find(|c| c.name.eq_ignore_ascii_case(name)) {
+            c.give_back(&mut l);
+        }
+        Some((l.name.clone(), LayerLook::of(&l)))
+    };
+    names.into_iter().filter_map(look).collect()
+}
+
+/// The layer `name` as the open plan view made it, when that is not how it was `found`.
+fn changed(d: &Drawing, (name, found): (String, LayerLook)) -> Option<PlanLayer> {
+    let made = LayerLook::of(d.layer(&name)?);
+    (made != found).then(|| PlanLayer::new(name, found, made))
+}
+
+/// Make every layer that the elevations and sections draw on, so that one can hide it. The plan view that is open does
+/// to a new one what it would have done when it was opened.
+pub(crate) fn ensure_view_layers(d: &mut Drawing) {
+    let names: std::collections::BTreeSet<String> = d.arch.views.iter().flat_map(|v| v.layers()).map(str::to_string).collect();
+    let plan = cadcraft_arch::plan::active_view(&d.arch).cloned();
+    for name in names {
+        if !d.ensure_layer(&name) {
+            continue;
+        }
+        let Some((plan, layer)) = plan.as_ref().zip(d.layer_mut(&name)) else { continue };
+        let found = (layer.name.clone(), LayerLook::of(layer));
+        plan.layers.apply(std::slice::from_mut(layer));
+        let changed = changed(d, found);
+        d.arch.plan_layers.extend(changed);
     }
 }
 
@@ -91,7 +131,9 @@ fn give_back_view_layers(d: &mut Drawing) {
 pub(crate) fn apply_plan_view(d: &mut Drawing, v: &PlanView) -> ApplyReport {
     give_back_view_layers(d);
     ensure_plan_layers(d, v);
+    let found = found_view_layers(d);
     v.layers.apply(&mut d.layers);
+    d.arch.plan_layers = found.into_iter().filter_map(|f| changed(d, f)).collect();
     if let Some(l) = v.level
         && (l as usize) < d.arch.levels.len()
     {
@@ -545,9 +587,6 @@ fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {
     check(CMD, &view, d)?;
     let d = s.doc_mut()?;
     let was_active = d.arch.active_plan_view.as_deref().is_some_and(|a| same_name(a, &old_name));
-    if was_active {
-        give_back_view_layers(d);
-    }
     if let Some(slot) = d.arch.plan_views.get_mut(index) {
         *slot = view.clone();
     }
@@ -572,6 +611,7 @@ fn reactivate(d: &mut Drawing, was_active: bool) {
         return;
     }
     give_back_view_layers(d);
+    d.arch.plan_layers.clear();
     d.arch.active_plan_view = None;
     let next = d.arch.open_plan_views.last().and_then(|n| d.arch.plan_view(n)).cloned();
     if let Some(v) = next {
@@ -593,9 +633,6 @@ pub(super) fn run_delete(s: &mut Session, p: &Value) -> Result<Value> {
     let deleted = d.arch.plan_views.get(index).map(|v| v.name.clone()).unwrap_or_default();
     let d = s.doc_mut()?;
     let was_active = d.arch.active_plan_view.as_deref().is_some_and(|a| same_name(a, &deleted));
-    if was_active {
-        give_back_view_layers(d);
-    }
     d.arch.plan_views.remove(index);
     d.arch.open_plan_views.retain(|t| !same_name(t, &deleted));
     reactivate(d, was_active);

@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{LayerRule, LayerState, MAX_LAYER_PATTERN, MAX_LAYER_RULES, wildcard_match};
+use crate::{Layer, LayerRule, LayerState, MAX_LAYER_PATTERN, MAX_LAYER_RULES};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -121,31 +121,49 @@ impl Default for PlanView {
     }
 }
 
-impl PlanView {
-    /// Whether opening this view turns `layer` off.
-    pub fn turns_off(&self, layer: &str) -> bool {
-        let saved = self.layers.layers.iter().find(|l| l.name.eq_ignore_ascii_case(layer));
-        let rule = || self.layers.rules.iter().rev().find(|r| wildcard_match(&r.pattern, layer));
-        saved.map_or_else(|| rule().is_some_and(|r| r.on == Some(false)), |l| !l.on)
+/// How visible a layer is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LayerLook {
+    pub on: bool,
+    pub frozen: bool,
+    pub transparency: u8,
+}
+
+impl LayerLook {
+    pub fn of(l: &Layer) -> Self {
+        LayerLook { on: l.on, frozen: l.frozen, transparency: l.transparency }
+    }
+}
+
+/// A layer that elevations and sections draw on and that the open plan view changed: its rules are about the plan, so
+/// a sheet shows the layer as it was found, and it is so again when the view closes.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PlanLayer {
+    pub name: String,
+    /// As it was before the view was opened.
+    pub found: LayerLook,
+    /// As the view made it.
+    pub made: LayerLook,
+}
+
+impl PlanLayer {
+    pub fn new(name: String, found: LayerLook, made: LayerLook) -> Self {
+        PlanLayer { name, found, made }
     }
 
-    /// The transparency that opening this view gives `layer`, when it gives it one.
-    pub fn fades(&self, layer: &str) -> Option<u8> {
-        let saved = self.layers.layers.iter().find(|l| l.name.eq_ignore_ascii_case(layer));
-        let rule = || self.layers.rules.iter().rev().find(|r| wildcard_match(&r.pattern, layer));
-        saved.map_or_else(|| rule().and_then(|r| r.transparency), |l| Some(l.transparency)).filter(|t| *t > 0)
-    }
-
-    /// Give `layer` back what opening this view took from it: whether it is on, and its transparency. Whether that was
-    /// anything.
-    pub fn undo_on(&self, layer: &mut crate::Layer) -> bool {
-        let off = !layer.on && self.turns_off(&layer.name);
-        let faded = self.fades(&layer.name) == Some(layer.transparency);
-        layer.on |= off;
-        if faded {
-            layer.transparency = 0;
+    /// Make `layer` as it was found, but for what was changed on it since the view was opened.
+    pub fn give_back(&self, layer: &mut Layer) {
+        if layer.on == self.made.on {
+            layer.on = self.found.on;
         }
-        off || faded
+        if layer.frozen == self.made.frozen {
+            layer.frozen = self.found.frozen;
+        }
+        if layer.transparency == self.made.transparency {
+            layer.transparency = self.found.transparency;
+        }
     }
 }
 

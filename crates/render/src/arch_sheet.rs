@@ -36,19 +36,18 @@ pub(crate) fn plan_view_drawing(d: &Drawing, e: &Entity) -> Option<Drawing> {
     Some(local)
 }
 
-/// A clone of `d` with the layers of the view `id` as they are without the open plan view, which turns some off and
-/// fades some: its rules are about the plan, not about the elevations on a sheet. `None` when it changes nothing.
+/// A clone of `d` with the layers of the view `id` as the open plan view found them: its rules are about the plan, not
+/// about the elevations on a sheet. `None` when it changed none of them.
 fn view_layers_on(d: &Drawing, id: cadcraft_doc::ArchId) -> Option<Drawing> {
-    let (view, plan) = (d.arch.view(id)?, cadcraft_arch::plan::active_view(&d.arch)?);
-    let changed = |name: &&str| d.layer(name).is_some_and(|l| plan.undo_on(&mut l.clone()));
-    let changed: Vec<&str> = view.layers().into_iter().filter(changed).collect();
+    let layers = d.arch.view(id)?.layers();
+    let changed: Vec<_> = d.arch.plan_layers.iter().filter(|c| layers.iter().any(|l| l.eq_ignore_ascii_case(&c.name))).collect();
     if changed.is_empty() {
         return None;
     }
     let mut local = d.clone();
-    for name in changed {
-        if let Some(l) = local.layer_mut(name) {
-            plan.undo_on(l);
+    for c in changed {
+        if let Some(l) = local.layer_mut(&c.name) {
+            c.give_back(l);
         }
     }
     Some(local)
@@ -270,23 +269,26 @@ mod tests {
     }
 
     #[test]
-    fn a_view_on_a_sheet_keeps_the_layers_that_the_open_plan_turns_off_and_not_those_one_turned_off() {
-        use cadcraft_doc::arch::{ArchView, LAYER_ELEV_PATTERN};
+    fn a_view_on_a_sheet_has_its_layers_as_the_open_plan_found_them() {
+        use cadcraft_doc::arch::{ArchView, LAYER_ELEV_PATTERN, LayerLook, PlanLayer};
+        let look = |on, transparency| LayerLook { on, transparency, ..Default::default() };
         let mut d = Drawing::new_metric();
         let id = d.arch.push_view(ArchView { name: "South".into(), ..Default::default() }).unwrap();
-        for l in ["A-ELEV", "A-ANNO-DIMS", LAYER_ELEV_PATTERN] {
+        for l in ["A-ELEV", "A-ANNO-DIMS", LAYER_ELEV_PATTERN, "A-WALL"] {
             d.ensure_layer(l);
             d.layer_mut(l).unwrap().on = false;
         }
-        assert!(view_layers_on(&d, id).is_none(), "no plan view is open: one's own choice");
         d.arch.active_plan_view = Some("Roof Plan".into());
+        assert!(view_layers_on(&d, id).is_none(), "the plan changed none of them: one's own choice");
+        d.arch.plan_layers = vec![PlanLayer::new("A-WALL".into(), look(true, 0), look(false, 0))];
+        assert!(view_layers_on(&d, id).is_none(), "no layer of the view");
+        d.arch.plan_layers = ["A-ELEV", "a-anno-dims"].map(|l| PlanLayer::new(l.into(), look(true, 40), look(false, 0))).to_vec();
         let local = view_layers_on(&d, id).unwrap();
-        assert!(["A-ELEV", "A-ANNO-DIMS", LAYER_ELEV_PATTERN].iter().all(|l| local.layer(l).unwrap().on));
-        d.arch.active_plan_view = Some("Floor Plan".into());
-        assert!(view_layers_on(&d, id).is_none(), "that plan shows them, so one turned them off");
-        d.arch.active_plan_view = Some("Electrical".into());
-        let elev = d.layer_mut("A-ELEV").unwrap();
-        (elev.on, elev.transparency) = (true, 70);
-        assert_eq!(view_layers_on(&d, id).unwrap().layer("A-ELEV").unwrap().transparency, 0, "that plan fades what is not electrical");
+        let seen = |l: &str| local.layer(l).map(|l| (l.on, l.transparency)).unwrap();
+        assert_eq!((seen("A-ELEV"), seen("A-ANNO-DIMS")), ((true, 40), (true, 40)), "as they were");
+        assert_eq!((seen(LAYER_ELEV_PATTERN), seen("A-WALL")), ((false, 0), (false, 0)), "that one turned off");
+        // What one changed since is one's own.
+        d.layer_mut("A-ELEV").unwrap().transparency = 70;
+        assert_eq!(view_layers_on(&d, id).unwrap().layer("A-ELEV").unwrap().transparency, 70);
     }
 }
