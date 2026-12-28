@@ -237,19 +237,7 @@ pub fn builtin() -> Vec<(String, MaterialSpec)> {
 
     // Cement and gravel, the other floors of a garage
     add("material:cement-smooth", material_spec("concrete", "Smooth cement", [176, 174, 168], None, 0.55, 0.0, 0.0));
-    let stones = vec![[138, 131, 121], [112, 107, 100], [158, 150, 138], [126, 121, 115]];
-    add(
-        "material:gravel-grey",
-        material_spec(
-            "stone",
-            "Grey gravel",
-            [133, 127, 118],
-            Some(tile_pattern(TileShape::Hexagon, TileLayout::Grid, [0.04, 0.04], stones, 0.004, [84, 80, 74])),
-            1.0,
-            0.0,
-            0.0,
-        ),
-    );
+    add("material:gravel-grey", material_spec("stone", "Grey gravel", [164, 156, 143], None, 1.0, 0.0, 0.0));
 
     // Brick x2
     add(
