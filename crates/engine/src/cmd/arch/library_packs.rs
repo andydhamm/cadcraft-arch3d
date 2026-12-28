@@ -479,7 +479,7 @@ mod tests {
         let mut s = session(&dir.join("other"));
         room(&mut s);
         run(&mut s, "wall", json!({"points": [[8, 0], [14, 0], [14, 5], [8, 5]], "closed": true, "thickness": 0.2}));
-        run(&mut s, "room.auto", json!({}));
+        run(&mut s, "roomdetect", json!({}));
         run(&mut s, "garagedoor", json!({"wall": "w0", "offset": 3, "width": 2.5}));
         let entry = json!({"kind": "material", "name": "Natura 12", "color": "#a08060"});
         let mut listed = source();

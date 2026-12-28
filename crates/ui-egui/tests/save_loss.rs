@@ -221,10 +221,11 @@ fn no_shortcut_and_no_typing_reach_the_drawing_behind_a_save_question() {
     let none = egui::Modifiers::NONE;
     let press = |app: &mut CadApp| {
         for events in [vec![key(egui::Key::J, modifiers)], vec![egui::Event::Text("zap".into())], vec![key(egui::Key::Enter, none)]] {
-            let _ = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
+            let mut out = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
                 menus::shortcuts(app, ui.ctx());
                 cadcraft_ui_egui::cmdline::keyboard(app, ui.ctx());
             });
+            out.textures_delta.clear();
         }
     };
     press(&mut app);
