@@ -506,8 +506,8 @@ cargo run -q -p cadcraft-cli -- run --metric \
     than that gets none. Where the wall ends over a hole they end at its header, and along a hole, or along the edge of
     a room whose joists run another way, the double boards there carry it. They end at a slanted edge of the floor as the
     other joists do. Beside a hole at a slant to the joists the boards round the hole carry the wall. Two walls side by side have two joists each; walls so close that these would stand in one another share
-    them. Right over a wall or a beam that runs the same way under the floor one joist is enough, unless `bearing` says
-    that this wall carries nothing. An outside wall, a curved one, and one whose studs come up from the storey below
+    them. Right over a beam that runs the same way under the floor, or over a wall that is said to carry (`bearing`), one
+    joist is enough. An outside wall, a curved one, and one whose studs come up from the storey below
     (`balloon`) get none. The framing plan gives their size as it does for other double boards (`(2) 2x10`), and
     `memberList` has each of the two as a `joist`. `room.framing` sets their size with that of the others.
   - **Garages.** The floor of a garage is cement, concrete or gravel, never wood: no joists, rims, blocking or plates lie

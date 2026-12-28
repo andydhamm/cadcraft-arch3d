@@ -130,11 +130,15 @@ fn only_the_stretch_between_two_supports_that_the_wall_stands_on_has_two() {
     }
 }
 
-/// Right over a wall or a beam that runs the same way that one carries the wall: a joist between the two is enough.
+/// Right over a bearing wall or a beam that runs the same way that one carries the wall: a joist between the two is
+/// enough. A wall below that nobody says carries something counts for nothing, and moving it changes nothing in the floor.
 #[test]
-fn a_wall_right_over_another_one_or_a_beam_needs_one_joist() {
+fn a_wall_right_over_a_bearing_one_or_a_beam_needs_one_joist() {
     let beam = |m: &mut ArchModel, from: f64, to: f64| {
         m.push_beam(Beam { start: at(3.0, from), end: at(3.0, to), bottom: Some(2.447 - 0.24), ..Default::default() });
+    };
+    let says = |m: &mut ArchModel, id: ArchId, bearing: Option<bool>| {
+        m.walls.iter_mut().filter(|w| w.id == id).for_each(|w| w.framing = Some(Box::new(WallFraming { bearing, ..Default::default() })));
     };
     let bare = plain();
     let one = |m: &ArchModel| {
@@ -142,30 +146,38 @@ fn a_wall_right_over_another_one_or_a_beam_needs_one_joist() {
         (doubles(m).len(), near.len(), joists(m).len() - joists(&bare).len())
     };
     let mut over_a_wall = with(&[((3.0, 0.0), (3.0, 6.0))]);
-    inside(&mut over_a_wall, (3.0, 0.0), (3.0, 6.0));
+    let id = inside(&mut over_a_wall, (3.0, 0.0), (3.0, 6.0));
+    says(&mut over_a_wall, id, Some(true));
     assert_eq!(one(&over_a_wall), (0, 1, 1));
     sound("over a wall", &over_a_wall);
     let mut over_a_beam = with(&[((3.0, 0.0), (3.0, 6.0))]);
     beam(&mut over_a_beam, 0.1, 5.9);
     assert_eq!(one(&over_a_beam), (0, 1, 1));
-    // One that is said to carry nothing does not count, nor one beside it, nor one under a part of it alone.
-    let id = over_a_wall.walls.last().expect("the wall below").id;
-    over_a_wall
-        .walls
-        .iter_mut()
-        .filter(|w| w.id == id)
-        .for_each(|w| w.framing = Some(Box::new(WallFraming { bearing: Some(false), ..Default::default() })));
-    assert_eq!(one(&over_a_wall).0, 1);
-    let mut beside = with(&[((3.0, 0.0), (3.0, 6.0))]);
-    inside(&mut beside, (3.2, 0.0), (3.2, 6.0));
-    assert_eq!(one(&beside).0, 1);
-    let mut in_part = with(&[((3.0, 0.0), (3.0, 6.0))]);
-    inside(&mut in_part, (3.0, 0.0), (3.0, 4.0));
-    assert_eq!(one(&in_part).0, 1);
+    for bearing in [None, Some(false)] {
+        says(&mut over_a_wall, id, bearing);
+        assert_eq!(one(&over_a_wall).0, 1, "{bearing:?}");
+        let list = joists(&over_a_wall);
+        let mut moved = over_a_wall.clone();
+        moved.walls.iter_mut().filter(|w| w.id == id).for_each(|w| w.end.x += 0.25);
+        assert_eq!(joists(&moved), list, "{bearing:?}");
+        // The floor is not even laid out again.
+        let room = over_a_wall.rooms.iter().find(|r| r.level == 1).expect("a room").id;
+        let first = HouseFrame::make(&over_a_wall, None);
+        let next = HouseFrame::make(&moved, Some(first.clone()));
+        assert!(first.floor(room).zip(next.floor(room)).is_some_and(|(a, b)| std::ptr::eq(a.as_ptr(), b.as_ptr())), "{bearing:?}");
+    }
+    // Nor does one beside it, nor one under a part of it alone.
+    for (a, b) in [((3.2, 0.0), (3.2, 6.0)), ((3.0, 0.0), (3.0, 4.0))] {
+        let mut m = with(&[((3.0, 0.0), (3.0, 6.0))]);
+        let id = inside(&mut m, a, b);
+        says(&mut m, id, Some(true));
+        assert_eq!(one(&m).0, 1, "{a:?} {b:?}");
+    }
     // Where a joist of the layout lies over the wall below nothing is added.
     let at = layout(&bare)[7];
     let mut there = with(&[((at, 0.0), (at, 6.0))]);
-    inside(&mut there, (at, 0.0), (at, 6.0));
+    let id = inside(&mut there, (at, 0.0), (at, 6.0));
+    says(&mut there, id, Some(true));
     assert_eq!(joists(&there), joists(&bare));
 }
 

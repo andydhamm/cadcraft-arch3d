@@ -5,13 +5,13 @@
 //! middle under the wall. The joists beside them stay where the layout has them. A double joist goes from one place the
 //! joists rest on to the next, as they do, in every such stretch the wall covers a good part of.
 
-use cadcraft_doc::arch::{ArchId, ArchModel, Level};
+use cadcraft_doc::arch::{ArchId, ArchModel, Level, Wall};
 use cadcraft_geom::Vec2;
 
 use super::area::STRAIGHT;
 use super::field::{Bay, cut_over};
-use super::input::Strips;
 use super::{Below, reaches};
+use crate::frame::meet::{Bounds, bounds, near};
 use crate::frame::storeys::{OVER, runs_on, without};
 
 /// The least of a wall over one stretch of the joists that gets a double joist (m).
@@ -22,13 +22,13 @@ const SAME_JOIST: f64 = 1.5;
 /// How far beside a wall or a beam under the floor the wall over it may stand and still be right over it (m).
 const RIGHT_OVER: f64 = 0.02;
 
-/// An inside wall on a floor: the line in the middle of its timber.
+/// An inside wall on a floor: the line in its middle.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Standing {
     pub a: Vec2,
     pub b: Vec2,
     half: f64,
-    /// Where a wall or a beam lies right under it all along: from and to, from `a`, and how high that reaches.
+    /// Where a bearing wall or a beam lies right under it all along: from and to, from `a`, and how high that reaches.
     held: Vec<(f64, f64, f64)>,
 }
 
@@ -43,29 +43,42 @@ impl Standing {
         let (u, v) = ((b.a - self.a).dot(dir), (b.b - self.a).dot(dir));
         let (from, to) = (u.min(v).max(0.0), u.max(v).min(len));
         let off = dir.cross(b.a.mid(b.b) - self.a).abs();
-        let along = dir.cross((b.b - b.a).normalized()).abs() <= STRAIGHT && !b.curved && !b.through;
-        (along && b.bears != Some(false) && off <= b.half + RIGHT_OVER && to - from > 1e-3).then_some((from, to, b.z.1))
+        let along = dir.cross((b.b - b.a).normalized()).abs() <= STRAIGHT;
+        (along && off <= b.half + RIGHT_OVER && to - from > 1e-3).then_some((from, to, b.z.1))
     }
 }
 
 /// The inside walls that stand on the floor of `l`, in an order that does not depend on how they were drawn. A wall whose
 /// studs come up through the floor from the storey under it stands on none.
-pub(super) fn standing(model: &ArchModel, strips: &Strips, l: &Level, below: &[Below]) -> Vec<Standing> {
-    let carried: Vec<ArchId> = strips.values().filter_map(|(w, _)| runs_on(model, w)).map(|o| o.id).collect();
-    let mut out = Vec::new();
-    for (w, list) in strips.values() {
-        if w.exterior || w.divider || w.retaining || w.is_curved() || w.base_level != l.index || carried.contains(&w.id) {
-            continue;
-        }
-        for s in list.iter().filter(|s| (s.heights().0 - l.elevation).abs() < OVER) {
-            let (a, b, half) = s.timber();
-            let (a, b) = if (a.x, a.y) > (b.x, b.y) { (b, a) } else { (a, b) };
-            let one = Standing { a, b, half, held: Vec::new() };
-            out.push(Standing { held: below.iter().filter_map(|b| one.over(b)).collect(), ..one });
-        }
-    }
-    out.sort_by(|p, q| p.a.x.total_cmp(&q.a.x).then(p.a.y.total_cmp(&q.a.y)).then(p.b.x.total_cmp(&q.b.x)).then(p.b.y.total_cmp(&q.b.y)));
+pub(super) fn standing(model: &ArchModel, l: &Level, below: &[Below]) -> Vec<Standing> {
+    let through: Vec<ArchId> = model.walls.iter().filter_map(|w| runs_on(model, w)).map(|o| o.id).collect();
+    // Most walls are nowhere near each other.
+    let carry: Vec<(Bounds, &Below)> = below.iter().filter(|b| carries(b)).map(|b| (bounds(b.a, b.b, b.half + RIGHT_OVER), b)).collect();
+    let stands = |w: &&Wall| {
+        let inside = !(w.exterior || w.divider || w.retaining || w.is_curved()) && w.base_level == l.index;
+        inside && w.start.is_finite() && w.end.is_finite() && !through.contains(&w.id) && (w.bottom_z(&model.levels) - l.elevation).abs() < OVER
+    };
+    let one = |w: &Wall| {
+        let (a, b) = if (w.start.x, w.start.y) > (w.end.x, w.end.y) { (w.end, w.start) } else { (w.start, w.end) };
+        let (one, here) = (Standing { a, b, half: w.thickness / 2.0, held: Vec::new() }, bounds(a, b, 0.0));
+        let held = carry.iter().filter(|(round, _)| near(&here, round)).filter_map(|(_, b)| one.over(b)).collect();
+        Standing { held, ..one }
+    };
+    let mut out: Vec<Standing> = model.walls.iter().filter(stands).map(one).collect();
+    out.sort_by(|p, q| {
+        p.a.x
+            .total_cmp(&q.a.x)
+            .then(p.a.y.total_cmp(&q.a.y))
+            .then(p.b.x.total_cmp(&q.b.x))
+            .then(p.b.y.total_cmp(&q.b.y))
+            .then(p.half.total_cmp(&q.half))
+    });
     out
+}
+
+/// Whether `b` carries a wall right over it: a wall that nobody says carries something carries no other one either.
+fn carries(b: &Below) -> bool {
+    (b.bears == Some(true) || b.concrete || b.beam.is_some()) && !b.curved && !b.through
 }
 
 /// Walls in one line, or so near each other that their joists would stand in one another, as the joists see them.
@@ -110,7 +123,7 @@ fn covered(list: &[(f64, f64)], (from, to): (f64, f64)) -> f64 {
 
 impl Bay<'_> {
     /// Lays the double joists under those of `walls` that run along the joists; the underside of these is at `z`. Where a
-    /// wall or a beam right under the wall carries it one joist between the two is enough.
+    /// bearing wall or a beam right under the wall carries it one joist between the two is enough.
     pub fn under_walls(&mut self, walls: &[Standing], z: f64) {
         let (d, w) = (self.d, self.field.width);
         let mut lines: Vec<Line> = walls.iter().filter(|s| s.runs_along(d)).map(|s| Line::of(s, d, z)).collect();
@@ -131,17 +144,20 @@ impl Bay<'_> {
     /// `None` where two boards lie there already or have no room.
     fn place_for_two(&self, line: &Line) -> Option<(f64, Option<usize>)> {
         let (w, s) = (self.field.width, line.middle());
-        let near = |span: &(f64, f64)| covered(&line.all, *span) > 0.0;
-        let there: Vec<f64> = self.laid.iter().filter(|l| near(&l.1)).map(|l| l.0).collect();
+        let meets = |span: &(f64, f64)| covered(&line.all, *span) > 0.0;
+        // Further off nothing stands in the way of two boards under it.
+        let close = |mid: f64| (mid - s).abs() < line.half + 4.0 * w;
+        let there: Vec<f64> = self.laid.iter().filter(|l| close(l.0) && meets(&l.1)).map(|l| l.0).collect();
         if there.iter().filter(|m| (**m - s).abs() <= line.half + w / 2.0).count() > 1 {
             return None;
         }
         let off = |k: &usize| (self.lines[*k].0 - s).abs();
         let own = (0..self.lines.len())
-            .filter(|k| off(k) < SAME_JOIST * w && !self.doubled.iter().any(|(n, span)| n == k && near(span)))
+            .filter(|k| off(k) < SAME_JOIST * w && !self.doubled.iter().any(|(n, span)| n == k && meets(span)))
             .min_by(|a, b| off(a).total_cmp(&off(b)));
         // What two boards must not stand in.
-        let others: Vec<f64> = self.lines.iter().enumerate().filter(|(k, _)| Some(*k) != own).map(|(_, l)| l.0).chain(there).collect();
+        let of_layout = self.lines.iter().enumerate().filter(|(k, l)| Some(*k) != own && close(l.0)).map(|(_, l)| l.0);
+        let others: Vec<f64> = of_layout.chain(there).collect();
         let is_free = |c: &f64| others.iter().all(|o| (c - w / 2.0 - o).abs() > w - 1e-6 && (c + w / 2.0 - o).abs() > w - 1e-6);
         let mut places: Vec<f64> = match own {
             Some(k) => vec![self.lines[k].0 + w / 2.0, self.lines[k].0 - w / 2.0],

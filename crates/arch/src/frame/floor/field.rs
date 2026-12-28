@@ -337,6 +337,9 @@ impl<'a> Bay<'a> {
     /// Whether the joist `mid` left of the origin ends against something that runs nearly along it, on one side of it before
     /// the other.
     pub(super) fn ends_alongside(&self, mid: f64, gap: &Gap) -> bool {
+        if !self.slanted {
+            return false;
+        }
         let half_way = (gap.from + gap.to) / 2.0;
         let (s, t) = self.across(mid);
         let free = |v: f64| self.plan.gaps(self.d, (v - LINE, v + LINE)).into_iter().find(|g| g.from < half_way && g.to > half_way);
@@ -435,7 +438,10 @@ impl<'a> Bay<'a> {
             let gap = Gap::new(span.0 - 0.1, span.1 + 0.1, [true; 2]);
             self.crossed(*mid, &gap, |k| self.bears[k]).iter().for_each(|c| on[c.0].push(*mid));
             all.push(*mid);
-            self.plan.taken.push((self.cut_shape(*mid, *span, slants), true));
+            // Only a joist beside it could lap into it.
+            if self.lines.iter().any(|l| (l.0 - mid).abs() < 3.0 * w) {
+                self.plan.taken.push((self.cut_shape(*mid, *span, slants), true));
+            }
             self.board(MemberRole::Joist, *mid, *span, slants);
         }
         for (k, (mid, gaps)) in std::mem::take(&mut self.lines).into_iter().enumerate() {

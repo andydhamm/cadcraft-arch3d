@@ -187,7 +187,7 @@ fn input((model, timber, strips): (&ArchModel, &Timber, &Strips), (all, doors): 
         rooms: over,
         stairs,
         wells,
-        standing: super::under_walls::standing(model, strips, l, &below),
+        standing: super::under_walls::standing(model, l, &below),
         blocks: beside_it(strips, l, &below),
         below,
         garages,
@@ -291,7 +291,9 @@ fn below(model: &ArchModel, strips: &Strips, l: &Level) -> Vec<Below> {
 /// lies lower: their outlines from above, with their foot and their top.
 fn beside_it(strips: &Strips, l: &Level, below: &[Below]) -> Vec<(Vec<Vec2>, (f64, f64))> {
     let mut out = Vec::new();
-    for (w, list) in strips.values().filter(|(w, _)| !w.divider && !w.retaining && !below.iter().any(|b| b.wall == Some(w.id))) {
+    let solid = |list: &[&Strip]| list.iter().any(|s| !s.has_studs());
+    let beside = |w: &Wall| !w.divider && !w.retaining && !below.iter().any(|b| b.wall == Some(w.id));
+    for (w, list) in strips.values().filter(|(w, list)| solid(list) && beside(w)) {
         for s in list.iter().filter(|s| !s.has_studs()) {
             let (foot, top) = s.heights();
             if foot < l.elevation - STANDS_AT && top > l.elevation - l.structure {
