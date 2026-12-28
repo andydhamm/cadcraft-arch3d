@@ -423,10 +423,11 @@ impl Drawing {
         let mut best: Option<(usize, &PlanView)> = None;
         for v in self.arch.plan_views.iter().filter(|v| had(&v.annotation.layer)) {
             let (mut changes, mut kept, mut same) = (0usize, 0usize, 0usize);
-            for ((l, (plain, made)), parts) in saved.iter().zip(v.looks_of(saved)).zip(parts) {
+            for (((l, (plain, made)), sets), parts) in saved.iter().zip(v.looks_of(saved)).zip(v.sets(saved)).zip(parts) {
                 let is_so = |parts: LookParts| parts.of(LayerLook::of(l), made) == made;
                 let changed = parts.and(LookParts::new(plain.on != made.on, plain.frozen != made.frozen, plain.transparency != made.transparency));
-                same += usize::from(is_so(*parts));
+                // What the view leaves as it was says nothing against it.
+                same += usize::from(is_so(parts.and(sets)));
                 if changed != LookParts::default() {
                     changes += 1;
                     kept += usize::from(is_so(changed));

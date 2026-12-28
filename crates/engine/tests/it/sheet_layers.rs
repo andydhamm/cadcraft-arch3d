@@ -418,6 +418,9 @@ fn several_plan_views_without_records_leave_the_sheets_whole() {
         vec![open("Electrical"), level(1), open("Framing Plan"), level(0), close("Framing Plan"), open("Site"), close("Site")],
         vec![open("Fade"), open("Hide"), open("Mark")],
         vec![open("Fade"), open("Hide"), open("Mark"), close("Mark"), close("Hide"), close("Fade")],
+        // The last one, and not the first, which agrees with more of the layers because it leaves nothing alone.
+        vec![open("Working"), open("Electrical"), open("Reflected Ceiling"), close("Working"), close("Electrical"), close("Reflected Ceiling")],
+        vec![open("Floor Plan"), open("Electrical"), open("Reflected Ceiling"), close("Floor Plan"), close("Electrical"), close("Reflected Ceiling")],
     ];
     for (i, way) in ways.iter().enumerate() {
         let (mut s, handles) = noted();
@@ -493,6 +496,32 @@ fn a_layer_turned_off_here_is_ones_own_after_the_drawing_was_opened_again() {
     assert!(d.arch.plan_layers.is_empty() && !d.shown_in(&paper()).layer("A-ROOF").unwrap().on);
     let guessed = reopened(&unrecorded(s.doc().unwrap()), "dxf").doc().unwrap().clone();
     assert!(guessed.shown_in(&paper()).layer("A-ROOF").unwrap().on, "without the word of the drawing it is shown");
+}
+
+/// Layers turned off by hand in a plain drawing are one's own also when the drawing gets its first wall after that.
+#[test]
+fn layers_turned_off_before_the_first_wall_stay_off_on_the_sheets() {
+    let mut s = Session::new();
+    go(&mut s, "new", json!({"metric": true}));
+    let off = ["E-POWR", "E-LITE", "C-TOPO", "L-PLNT", "C-NOTE"];
+    for name in ["A-ANNO-NOTE"].iter().chain(&off) {
+        go(&mut s, "layer.new", json!({"name": name}));
+    }
+    go(&mut s, "layout.new", json!({"name": "Elevations"}));
+    go(&mut s, "layout.set", json!({"name": "Elevations"}));
+    go(&mut s, "layer.current", json!({"name": "C-NOTE"}));
+    go(&mut s, "line", json!({"points": [[20, 100], [250, 100]]}));
+    go(&mut s, "layer.current", json!({"name": "0"}));
+    for name in off {
+        go(&mut s, "layer.set", json!({"name": name, "on": false}));
+    }
+    go(&mut s, "wall", json!({"points": [[0, 0], [10, 0], [10, 8], [0, 8]], "closed": true, "thickness": 0.2}));
+    for ext in ["dxf", "dwg"] {
+        let back = reopened(s.doc().unwrap(), ext);
+        let shown = back.doc().unwrap().shown_in(&paper()).into_owned();
+        let on: Vec<_> = off.into_iter().filter(|l| shown.layer(l).unwrap().on).collect();
+        assert_eq!(on, Vec::<&str>::new(), "{ext}");
+    }
 }
 
 /// An edit takes no longer for the associative hatches of a sheet when a plan view is open.
