@@ -836,7 +836,8 @@ mod tests {
         assert!(marked(&session).contains("NOTES") && !marked(&session).contains("MINE") && !marked(&session).contains("A-ROOF"));
         let count = marked(&session).len();
         let app = CadApp::new(session, crate::Services::default());
-        let h = egui_kittest::Harness::builder().with_size(vec2(1300.0, 900.0)).build_ui_state(
+        let setup = egui_kittest::Harness::builder().with_context_setup(crate::framework::install_headless).with_accessibility_check(false);
+        let h = setup.with_size(vec2(1300.0, 900.0)).build_ui_state(
             |ui, app: &mut CadApp| {
                 let mut open = true;
                 dialog(app, ui.ctx(), &mut open);
