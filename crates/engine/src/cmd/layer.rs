@@ -154,7 +154,7 @@ pub fn used_layers(d: &cadcraft_doc::Drawing) -> std::collections::HashSet<Strin
             set.extend(u.graphics.iter().map(|g| g.common.layer.to_ascii_lowercase()));
         }
     }
-    set.extend(super::arch::delete::layers_of_objects(&d.arch).map(str::to_ascii_lowercase));
+    set.extend(super::arch::delete::layers_of_objects(&d.arch).iter().map(|l| l.to_ascii_lowercase()));
     set
 }
 

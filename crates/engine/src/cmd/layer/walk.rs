@@ -95,7 +95,7 @@ fn walk_layers(d: &Drawing) -> Vec<WalkLayer> {
             u.graphics.iter().filter(|g| !g.common.layer.eq_ignore_ascii_case(&e.common.layer)).for_each(|g| add(&g.common.layer));
         }
     }
-    super::super::arch::delete::layers_of_objects(&d.arch).for_each(&mut add);
+    super::super::arch::delete::layers_of_objects(&d.arch).iter().for_each(|l| add(l));
     let mut by_key: HashMap<String, usize> = HashMap::new();
     for (l, c) in n {
         *by_key.entry(key(&l)).or_default() += c;
