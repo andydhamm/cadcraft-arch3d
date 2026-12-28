@@ -144,7 +144,8 @@ cargo run -q -p cadcraft-cli -- run --metric \
 ```
 
 An open plan view sets the layers of the plan. Sheets look the same whichever plan view is open: the title block, the
-schedules, and the plans, elevations and sections on them. A layer you turn off or fade yourself stays so on them. When the
+schedules, and the plans, elevations and sections on them. (Only a plan put on a sheet without a level still follows the
+level that is shown.) A layer you turn off or fade yourself stays so on them. When the
 plan view closes, the plan stays as it is, and the elevations and sections beside it, and the framing, are as they were before.
 
 ## Dimensions
