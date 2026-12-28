@@ -444,6 +444,15 @@ mod tests {
         assert_eq!(calls, ["let h = trace(o, d, PT_INF);", "let h = trace(ray.point, ray.normal, PT_INF);"], "the path and the traversal test");
     }
 
+    /// An array of a function's own is cleared for every ray: in the walk through the tree that, and what the
+    /// compiler makes of it, was a fifth of the time of a large scene.
+    #[test]
+    fn the_walk_through_the_tree_has_no_array_of_its_own() {
+        let own: Vec<&str> = TRAVERSE_WGSL.lines().filter(|l| l.starts_with(' ') && l.contains("array<")).collect();
+        assert!(own.is_empty(), "{own:?}");
+        assert!(TRAVERSE_WGSL.contains("var<private> pt_stack: array<"));
+    }
+
     /// An element picked from a `const` array copies the whole array, for every pixel of every dispatch:
     /// on the software adapter that was most of the time of a picture.
     #[test]
