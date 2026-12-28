@@ -416,12 +416,7 @@ fn planes_of(model: &ArchModel, level: u32, roof: &Roof, fp: &Footprint) -> Opti
 }
 
 fn boxes_meet(a: &[Vec2], b: &[Vec2]) -> bool {
-    let bounds = |r: &[Vec2]| {
-        r.iter().fold([f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY], |[x, y, z, w], p| {
-            [x.min(p.x), y.min(p.y), z.max(p.x), w.max(p.y)]
-        })
-    };
-    let ([a0, a1, a2, a3], [b0, b1, b2, b3]) = (bounds(a), bounds(b));
+    let ([a0, a1, a2, a3], [b0, b1, b2, b3]) = (roof_cut::bounds(a), roof_cut::bounds(b));
     a0 <= b2 && b0 <= a2 && a1 <= b3 && b1 <= a3
 }
 

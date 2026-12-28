@@ -67,11 +67,16 @@ pub(super) fn with_ceilings<T>(s: &mut Session, f: impl FnOnce(&mut Drawing) -> 
     Ok(out)
 }
 
+/// The outside walls standing on `level`.
+pub(crate) fn standing_walls(m: &ArchModel, level: u32) -> HashSet<ArchId> {
+    let standing = m.walls.iter().filter(|w| w.exterior && !w.divider && cadcraft_arch::room::wall_on_level(m, w, level));
+    standing.map(|w| w.id).collect()
+}
+
 /// The outside walls standing on `level`, and those of them round a closed outline.
 pub(crate) fn outside_walls(m: &ArchModel, level: u32) -> (HashSet<ArchId>, HashSet<ArchId>) {
-    let standing = m.walls.iter().filter(|w| w.exterior && !w.divider && cadcraft_arch::room::wall_on_level(m, w, level));
     let outline = cadcraft_arch::roof::level_footprint(m, level).into_iter().flat_map(|f| f.edges);
-    (standing.map(|w| w.id).collect(), outline.map(|e| e.wall).collect())
+    (standing_walls(m, level), outline.map(|e| e.wall).collect())
 }
 
 /// Whether the automatic roof of `level` can follow the walls: none of the outside walls under it is left without a
@@ -113,7 +118,10 @@ pub(crate) fn storeys_from(m: &ArchModel, level: u32) -> Vec<u32> {
 fn delete_walls(s: &mut Session, ids: &[ArchId]) -> Result<Value> {
     let (gone, roofs) = with_ceilings(s, |d| {
         let mut levels: Vec<u32> = d.arch.roofs.iter().map(|r| r.level).collect();
-        levels.retain(|l| storeys_from(&d.arch, *l).into_iter().any(|on| ids.iter().any(|id| outside_walls(&d.arch, on).0.contains(id))));
+        levels.retain(|l| {
+            let mut standing = storeys_from(&d.arch, *l).into_iter().map(|on| standing_walls(&d.arch, on));
+            standing.any(|walls| ids.iter().any(|id| walls.contains(id)))
+        });
         let placed: Vec<ArchId> = d.arch.dormers.iter().filter(|x| has_place(&d.arch, x)).map(|x| x.id).collect();
         let gone = d.arch.remove_walls(ids);
         let (levels, open): (Vec<u32>, Vec<u32>) = levels.into_iter().partition(|l| roof_follows(&d.arch, *l));

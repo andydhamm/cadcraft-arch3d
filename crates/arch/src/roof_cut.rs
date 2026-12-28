@@ -449,9 +449,13 @@ pub(crate) fn is_whole(planes: &[RoofPlane], real: &[Footprint], border: Border)
         return false;
     }
     let outline: Vec<(Vec2, Vec2)> = real.iter().flat_map(|fp| std::iter::once(&fp.outer).chain(&fp.holes)).flat_map(|r| ring_edges(r)).collect();
+    let boxes: Vec<[f64; 4]> = covering.iter().map(|p| bounds(&p.ring)).collect();
     let closed = |i: usize, p: &RoofPlane, (a, b): (Vec2, Vec2)| {
         let mut met: f64 = outline.iter().filter_map(|(r, s)| common(a, b, *r, *s, IN_LINE)).map(|(u, v)| u.dist(v)).sum();
-        for (_, q) in covering.iter().enumerate().filter(|(j, _)| *j != i) {
+        let near = |[x, y, z, w]: &[f64; 4]| {
+            a.x.min(b.x) <= z + IN_LINE && a.x.max(b.x) + IN_LINE >= *x && a.y.min(b.y) <= w + IN_LINE && a.y.max(b.y) + IN_LINE >= *y
+        };
+        for (_, (q, _)) in covering.iter().zip(&boxes).enumerate().filter(|(j, (_, bounds))| *j != i && near(bounds)) {
             for (u, v) in ring_edges(&q.ring).filter(|(r, s)| (*s - *r).dot(b - a) < 0.0).filter_map(|(r, s)| common(a, b, r, s, IN_LINE)) {
                 if border == Border::Level && !(meet(p, q, u) && meet(p, q, v)) {
                     return false;
@@ -462,6 +466,12 @@ pub(crate) fn is_whole(planes: &[RoofPlane], real: &[Footprint], border: Border)
         met + 4.0 * SHORT > a.dist(b)
     };
     covering.iter().enumerate().all(|(i, p)| ring_edges(&p.ring).filter(|(a, b)| a.dist(*b) > SHORT).all(|e| closed(i, p, e)))
+}
+
+/// The least and the greatest x and y of `ring`: `[x0, y0, x1, y1]`.
+pub(crate) fn bounds(ring: &[Vec2]) -> [f64; 4] {
+    let none = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
+    ring.iter().fold(none, |[x, y, z, w], p| [x.min(p.x), y.min(p.y), z.max(p.x), w.max(p.y)])
 }
 
 fn ring_edges(ring: &[Vec2]) -> impl Iterator<Item = (Vec2, Vec2)> + '_ {
