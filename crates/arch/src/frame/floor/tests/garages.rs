@@ -433,6 +433,55 @@ fn the_floor_beside_a_garage_is_the_same_at_every_angle() {
     }
 }
 
+/// Two houses with corners typed in, whose garages have a wall that ends in them, and an outside wall beside the house
+/// that is thicker than the others.
+#[test]
+fn garages_with_typed_corners() {
+    let house = |corners: &[(f64, f64)], thick: f64, (a, b): ((f64, f64), (f64, f64)), beside: (f64, bool)| {
+        let mut m = round(corners);
+        m.walls.iter_mut().for_each(|w| w.thickness = thick);
+        m.levels = vec![Level { name: "Main".into(), ..Default::default() }];
+        stem(&mut m, 0);
+        let id = inside(&mut m, a, b);
+        m.walls.iter_mut().filter(|w| w.id == id).for_each(|w| (w.thickness, w.exterior) = beside);
+        m
+    };
+    let garage = |m: &mut ArchModel, ring: &[(f64, f64)]| {
+        m.push_room(Room { polygon: ring.iter().map(|(x, y)| at(*x, *y)).collect(), room_type: GARAGE, ..Default::default() })
+    };
+    let mut two = house(&[(0.0, 0.0), (10.349, 5.975), (6.279, 13.0244), (-4.07, 7.0494)], 0.2, ((6.5039, 3.755), (2.4339, 10.8044)), (0.2, false));
+    inside(&mut two, (-0.9102, 4.509), (3.1656, 6.8622));
+    inside(&mut two, (-1.0229, 7.3884), (3.0489, 9.7392));
+    let first = [
+        (0.0366, 0.1366),
+        (6.3673, 3.7916),
+        (2.9923, 9.6372),
+        (-0.9929, 7.3364),
+        (-1.0529, 7.4404),
+        (2.9323, 9.7412),
+        (2.3973, 10.6678),
+        (-3.9334, 7.0128),
+    ];
+    garage(&mut two, &first);
+    garage(&mut two, &[(10.2124, 6.0116), (6.2424, 12.8878), (2.5705, 10.7678), (6.5405, 3.8916)]);
+    assert_eq!(floors(&two).iter().map(|x| x.key.to_string()).collect::<Vec<_>>(), Vec::<String>::new());
+    let corners = [
+        (0.0, 0.0),
+        (3.6403, 7.2695),
+        (4.7133, 6.7322),
+        (6.6207, 10.5413),
+        (-0.9706, 14.3427),
+        (-2.8781, 10.5336),
+        (-4.2193, 11.2053),
+        (-7.8596, 3.9358),
+    ];
+    let mut beside = house(&corners, 0.15, ((3.6403, 7.2695), (-2.8781, 10.5336)), (0.2, true));
+    garage(&mut beside, &[(4.6798, 6.8328), (6.5201, 10.5078), (-0.9371, 14.2421), (-2.7663, 10.5894), (3.7521, 7.3253), (3.7242, 7.3114)]);
+    let list = floors(&beside);
+    assert!(of(&list, Joist).len() > 12 && of(&list, Rim).len() >= 4, "{:?}", said(&beside));
+    assert_eq!(overlaps("beside", &members(&beside)), Vec::<String>::new());
+}
+
 /// Rooms drawn by hand: over the middle of the walls, in the middle of the house, over nothing.
 #[test]
 fn a_garage_drawn_by_hand_never_panics_and_has_no_joists() {

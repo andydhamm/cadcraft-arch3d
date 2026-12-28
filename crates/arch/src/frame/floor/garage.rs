@@ -22,10 +22,14 @@ const PAST: f64 = 0.05;
 const OFF_THE_FACE: f64 = 0.15;
 /// The least floor beside a garage worth a frame (square metres), and the shortest stretch of an edge that counts (m).
 const LEAST_FLOOR: f64 = 0.5;
+/// How wide such a floor is at least: a strip under a wall is none (m).
+const NARROWEST: f64 = 0.35;
 const SHORTEST: f64 = 0.02;
 /// A step in the edge of a floor beside a garage is taken off when it is less deep and shorter than this (m): the outside
 /// wall that goes on from the wall between the two is thicker.
 const STEP: (f64, f64) = (0.15, 0.5);
+/// The longest edge at a corner that is only what walls of two thicknesses leave there (m).
+const BURR: f64 = 0.06;
 /// Points this near a line lie on it (m).
 const ON: f64 = 1e-3;
 
@@ -313,11 +317,18 @@ pub(super) fn beside(print: &Footprint, garages: &[Garage]) -> (Vec<Vec<Beside>>
     let mut inner = Vec::new();
     let mut out = Vec::new();
     for piece in pieces {
-        let Some(outer) = piece.first().map(|r| straightened(r, ON)).filter(|r| r.len() >= 3 && polygon_area(r) > LEAST_FLOOR) else { continue };
+        let Some(outer) = piece.first().map(|r| without_burrs(straightened(r, ON))).filter(|r| is_a_floor(r)) else { continue };
         inner.extend(piece.iter().skip(1).map(|hole| crate::poly::ensure_ccw(hole)));
         out.push(without_steps(print, outer));
     }
     (out, inner)
+}
+
+/// Whether `ring` is more than what lies under a wall.
+fn is_a_floor(ring: &[Vec2]) -> bool {
+    let round: f64 = sides(ring).map(|(a, b)| a.dist(b)).sum();
+    let area = polygon_area(ring);
+    ring.len() >= 3 && area > LEAST_FLOOR && 2.0 * area / round > NARROWEST
 }
 
 fn bounds_of(ring: &[Vec2]) -> Bounds {
@@ -346,6 +357,30 @@ fn straightened(ring: &[Vec2], off: f64) -> Vec<Vec2> {
         }
     }
     out
+}
+
+/// `ring` with one corner where two or three edges of a few centimetres stand between two sides: what the thicknesses of
+/// the walls that meet there leave of them.
+fn without_burrs(mut ring: Vec<Vec2>) -> Vec<Vec2> {
+    let mut k = 0;
+    while k < ring.len() && ring.len() > 5 {
+        let n = ring.len();
+        let at = |by: usize| ring[(k + by) % n];
+        let small = |by: usize| at(by).dist(at(by + 1)) < BURR;
+        let run = (1..4).take_while(|by| small(*by)).count();
+        let ways = ((at(1) - at(0)).normalized(), (at(run + 2) - at(run + 1)).normalized());
+        let turn = ways.0.cross(ways.1);
+        let corner = at(1) + ways.0 * ((at(run + 1) - at(1)).cross(ways.1) / turn);
+        if run < 2 || small(0) || small(run + 1) || turn.abs() < 0.3 || corner.dist(at(1)) > STEP.0 {
+            k += 1;
+            continue;
+        }
+        let gone: Vec<usize> = (2..=run + 1).map(|by| (k + by) % n).collect();
+        ring[(k + 1) % n] = corner;
+        ring = ring.into_iter().enumerate().filter(|(i, _)| !gone.contains(i)).map(|(_, p)| p).collect();
+        k = 0;
+    }
+    ring
 }
 
 /// The edges of the floor `ring`, a piece of `print`, without the small steps beside a garage.
@@ -433,4 +468,26 @@ fn of_print(print: &Footprint, (a, b): (Vec2, Vec2)) -> Vec<Beside> {
 
 fn at_least(p: Vec2, a: Vec2, dir: Vec2) -> f64 {
     (p - a).dot(dir).max(0.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_strip_under_a_wall_is_no_floor_however_long_it_is() {
+        let strip = |long: f64, wide: f64| [(0.0, 0.0), (long, 0.0), (long, wide), (0.0, wide)].map(|(x, y)| Vec2::new(x, y));
+        assert!(!is_a_floor(&strip(4.6, 0.12)) && !is_a_floor(&strip(20.0, 0.3)) && !is_a_floor(&strip(0.6, 0.6)));
+        assert!(is_a_floor(&strip(1.5, 0.9)) && is_a_floor(&strip(9.0, 0.6)));
+    }
+
+    #[test]
+    fn a_corner_with_two_short_edges_is_one_corner() {
+        let ring = [(0.0, 0.0), (4.0, 0.0), (4.0, 3.0), (3.98, 3.0), (3.98, 3.02), (0.0, 3.02), (0.0, 2.0), (-1.0, 2.0), (-1.0, 0.0)];
+        let out = without_burrs(ring.map(|(x, y)| Vec2::new(x, y)).to_vec());
+        assert!(out.len() == 7 && out.iter().any(|p| p.dist(Vec2::new(4.0, 3.02)) < 1e-9), "{out:?}");
+        // A step in one line and a corner of three long sides stay.
+        let step = [(0.0, 0.0), (4.0, 0.0), (4.0, 2.0), (3.97, 2.0), (3.97, 3.0), (0.0, 3.0)].map(|(x, y)| Vec2::new(x, y)).to_vec();
+        assert_eq!(without_burrs(step.clone()), step);
+    }
 }
