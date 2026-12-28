@@ -884,6 +884,40 @@ fn an_elevation_shows_no_diagonal_on_the_wall_over_the_storey() {
     }
 }
 
+/// Where a storey stands across the middle of a turned house, both ends of the house have their roof.
+#[test]
+fn both_ends_of_a_house_beside_a_storey_have_a_roof() {
+    let floor = [[512.3, -77.7], [506.86, -92.747], [514.383, -95.467], [519.823, -80.42]];
+    let storey = [[511.62, -79.581], [509.58, -85.223], [517.103, -87.943], [519.143, -82.301]];
+    for style in ["gable", "hip", "halfHip", "dutchGable", "curved"] {
+        let mut s = stacked(&floor, &[&storey], 0.0, 12);
+        go(&mut s, "level", json!({"name": "Top", "elevation": 6.0}));
+        let top = [[511.62, -79.581], [510.6, -82.402], [518.123, -85.122], [519.143, -82.301]];
+        go(&mut s, "wall", json!({"points": top, "closed": true, "thickness": 0.2, "exterior": true, "level": 2, "height": 2.7}));
+        go(&mut s, "level.edit", json!({"level": "Level 1", "elevation": 1.0}));
+        go(&mut s, "roofauto", json!({"level": 0, "style": style, "overhang": 0.0}));
+        for at in [Vec2::new(515.5, -79.9), Vec2::new(511.5, -90.0)] {
+            assert!(planes(&s).iter().any(|p| point_in_polygon(&p.ring, at)), "{style}: no roof over {at:?}");
+        }
+    }
+}
+
+/// No wall under a cut roof stands up over the top of that roof, not even as a spike at a step.
+#[test]
+fn a_wall_ends_under_the_roof_where_its_top_has_a_step() {
+    let floor = [[0.0, 0.0], [-2.155, -15.016], [7.605, -16.417], [9.76, -1.401]];
+    let storey = [[-1.139, -7.939], [-1.59, -11.076], [8.17, -12.477], [8.621, -9.34]];
+    let mut s = stacked(&floor, &[&storey], 0.0, 12);
+    go(&mut s, "roofauto", json!({"level": 0, "style": "gable", "overhang": 0.4}));
+    go(&mut s, "wall.edit", json!({"id": "w0", "height": 4.5}));
+    let m = &s.doc().unwrap().arch;
+    for id in 0..4 {
+        let wall = m.wall(cadcraft_doc::ArchId(id)).unwrap();
+        let top = cadcraft_arch::wall_top::roof_top_polyline(m, wall, 0.0, wall.height).unwrap_or_default();
+        assert!(top.iter().all(|p| p.y < 7.1), "w{id}: {top:?}");
+    }
+}
+
 /// A roof that a storey over all of its level took the place of comes back when that storey moves off, as it was.
 #[test]
 fn a_covered_roof_comes_back_when_the_storey_goes() {

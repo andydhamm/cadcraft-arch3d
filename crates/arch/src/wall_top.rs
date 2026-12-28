@@ -147,7 +147,9 @@ pub fn roof_top_polyline_in(model: &ArchModel, fp: Option<&Footprint>, wall: &Wa
         if !(0.0..=len).contains(&far) {
             return None;
         }
-        Some(2.0 * height(near)? - height(far)?)
+        let (near, far) = (height(near)?, height(far)?);
+        // Another step between the two is not a slope to carry on.
+        Some(if (near - far).abs() > STEP { near } else { 2.0 * near - far })
     };
     let stations = top_stations(model, wall, (dir, out), len);
     // Where no roof lies over a stretch longer than the wall is thick, as under a higher storey or past the end of a

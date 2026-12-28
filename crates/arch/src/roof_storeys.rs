@@ -857,13 +857,19 @@ fn left_open(model: &ArchModel, roof: &Roof, b: &Building, bands: &[Band]) -> Re
     for ring in &off {
         left = combine(&left, std::slice::from_ref(ring), BoolOp::Subtract)?;
     }
-    let over_part = |ring: &[Vec2]| {
-        let shared = |fp: &Footprint| combine(&[ring.to_vec()], &[fp.outer.clone()], BoolOp::Intersect).unwrap_or_default();
-        parts.iter().any(|fp| shared(fp).iter().any(|r| area(r) > 0.5 * area(&fp.outer)))
+    let shares = |ring: &[Vec2], fp: &Footprint| {
+        let shared = combine(&[ring.to_vec()], &[fp.outer.clone()], BoolOp::Intersect).unwrap_or_default();
+        shared.iter().any(|r| area(r) > 0.5 * area(&fp.outer))
     };
+    let mut left = regions(left);
+    left.retain(|(outer, _)| parts.iter().any(|fp| shares(outer, fp)));
+    // No part of the building may be missing from the roof.
+    if !parts.iter().all(|fp| left.iter().any(|(outer, _)| shares(outer, fp))) {
+        return Err(RoofError::Skeleton);
+    }
     let over: Vec<&Footprint> = b.over.iter().collect();
     let one = |(outer, holes): (Vec<Vec2>, Rings)| Footprint::round(attributed(&crate::poly::ensure_ccw(&outer), &outline, &over), holes);
-    Ok((regions(left).into_iter().filter(|(outer, _)| over_part(outer)).map(one).collect(), off))
+    Ok((left.into_iter().map(one).collect(), off))
 }
 
 /// The stretches between 0 and `len` that `taken` leaves.
