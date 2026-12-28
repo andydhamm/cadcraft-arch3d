@@ -491,7 +491,7 @@ mod tests {
             run(
                 &mut s,
                 "paint.material",
-                json!({"material": "g:slate", "target": format!("floor/{}", cadcraft_doc::arch::room_label(*id)), "scope": "component"}),
+                json!({"material": "g:slate", "target": cadcraft_doc::arch::Surface::RoomFloor(*id).key(), "scope": "component"}),
             );
         }
         let painted = |s: &Session| {
