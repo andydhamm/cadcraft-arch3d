@@ -5,8 +5,8 @@
 
 use std::cell::RefCell;
 
-use cadcraft_arch::frame::HouseFrame;
-use cadcraft_doc::arch::{ArchModel, ArchView, CornerLayout, HeaderSide, JunctionLayout, Opening, Room, ViewKind, Wall};
+use cadcraft_arch::frame::{HouseFrame, MemberRole};
+use cadcraft_doc::arch::{ArchModel, ArchView, CornerLayout, HeaderSide, JunctionLayout, Opening, Roof, Room, ViewKind, Wall};
 use serde_json::json;
 
 use super::arch_fields::{
@@ -91,15 +91,42 @@ pub(super) fn room_rows(model: &ArchModel, r: &Room) -> Vec<ArchField> {
     if cadcraft_arch::frame::settings(model).is_none() {
         return Vec::new();
     }
-    let Some(there) = in_frame(model, |f| f.joists_under(r.id).cloned()) else { return Vec::new() };
-    let blocking = r.framing.as_ref().and_then(|f| f.blocking).unwrap_or(false);
-    rows(
-        "room.framing",
-        vec![
-            ("framing:joistDirection", "Joist direction", json!((there.direction * 1e6).round() / 1e6), Number),
+    let (under, over) = in_frame(model, |f| (f.joists_under(r.id).cloned(), f.joists_over(r.id).cloned()));
+    let mut list = Vec::new();
+    let way = |d: f64| json!((d * 1e6).round() / 1e6);
+    if let Some(there) = under {
+        let blocking = r.framing.as_ref().and_then(|f| f.blocking).unwrap_or(false);
+        list.extend([
+            ("framing:joistDirection", "Joist direction", way(there.direction), Number),
             ("framing:joistSize", "Joist size", json!(there.size.to_string()), Text),
             ("framing:joistSpacing", "Joist spacing", json!(there.spacing), Length),
             ("framing:blocking", "Blocking", json!(blocking), Bool),
+        ]);
+    }
+    if let Some(there) = over {
+        list.extend([
+            ("framing:ceilingJoistDirection", "Ceiling joist direction", way(there.direction), Number),
+            ("framing:ceilingJoistSize", "Ceiling joist size", json!(there.size.to_string()), Text),
+            ("framing:ceilingJoistSpacing", "Ceiling joist spacing", json!(there.spacing), Length),
+        ]);
+    }
+    rows("room.framing", list)
+}
+
+/// The rafters of `r`.
+pub(super) fn roof_rows(model: &ArchModel, r: &Roof) -> Vec<ArchField> {
+    let Some(f) = cadcraft_arch::frame::settings(model) else { return Vec::new() };
+    let layout = f.layout();
+    let own = r.framing.as_deref().cloned().unwrap_or_default();
+    let ridge = in_frame(model, |f| f.roof(r.id)?.iter().find(|m| m.key.role == MemberRole::Ridge).map(|m| m.size.to_string()));
+    rows(
+        "roof.framing",
+        vec![
+            ("framing:rafterSize", "Rafter size", json!(own.rafter.unwrap_or(layout.rafter).to_string()), Text),
+            ("framing:rafterSpacing", "Rafter spacing", json!(own.rafter_spacing.unwrap_or(layout.rafter_spacing)), Length),
+            ("framing:ridgeSize", "Ridge size", json!(ridge.or(own.ridge.map(|s| s.to_string()))), Text),
+            ("framing:lookouts", "Lookouts", json!(own.lookouts.unwrap_or(true)), Bool),
+            ("framing:ties", "Rafter ties", json!(own.ties.unwrap_or(true)), Bool),
         ],
     )
 }

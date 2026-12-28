@@ -468,6 +468,7 @@ pub(super) fn describe(model: &ArchModel, h: Handle) -> Option<ArchObject> {
         for row in rows.iter_mut().filter(|row| matches!(row.key, "fascia" | "soffit")) {
             row.command = Some("roof.edit");
         }
+        rows.extend(super::framing_fields::roof_rows(model, r));
         return make("Roof", roof_label(r.id), rows);
     }
     if let Some(s) = model.stairs.iter().find(|s| stair_handle(s.id) == h) {

@@ -62,6 +62,7 @@ pub const ARCHITECTURE: &[(&str, &[Tool], &[Tool])] = &[
             (Icon::ArchWall, "wall.framing", "Wall Framing"),
             (Icon::ArchCased, "opening.framing", "Opening Framing"),
             (Icon::ArchBeam, "room.framing", "Room Framing"),
+            (Icon::ArchBeam, "roof.framing", "Roof Framing"),
             (Icon::ArchWall, "wall.cast", "Cast Concrete Wall"),
             (Icon::ArchSoffit, "canopy", "Canopy"),
         ],

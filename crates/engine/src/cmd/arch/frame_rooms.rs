@@ -1,7 +1,7 @@
 //! `room.framing`: where the joists under the floors of single rooms differ from the house's, and how the replies say
 //! how floors are framed.
 
-use cadcraft_arch::frame::{FloorNote, HouseFrame, Joists};
+use cadcraft_arch::frame::{FloorNote, Framed, HouseFrame, Joists};
 use cadcraft_doc::EntityKind;
 use cadcraft_doc::arch::{ArchId, ArchModel, Room, RoomFraming, room_label, wall_label};
 use cadcraft_geom::Vec2;
@@ -16,7 +16,10 @@ use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
 use crate::{EngineError, Result, Session};
 
 const CMD: &str = "room.framing";
-const KEYS: [&str; 4] = ["joistDirection", "joistSize", "joistSpacing", "blocking"];
+const KEYS: [&str; 7] =
+    ["joistDirection", "joistSize", "joistSpacing", "blocking", "ceilingJoistDirection", "ceilingJoistSize", "ceilingJoistSpacing"];
+/// Those of them for the joists over the ceiling.
+const OF_A_CEILING: &str = "ceilingJoist";
 /// The shortest line that gives a direction (m).
 const SHORTEST: f64 = 0.01;
 
@@ -38,14 +41,43 @@ fn never(model: &ArchModel, r: &Room) -> Option<&'static str> {
     }
 }
 
+/// Why no joists lie over the ceiling of `r`.
+fn no_ceiling(model: &ArchModel, r: &Room) -> Option<&'static str> {
+    use cadcraft_doc::arch::RoomType;
+    match r.room_type {
+        RoomType::Deck => Some("a deck has no ceiling"),
+        _ if !r.flat_ceiling => Some("its ceiling is the underside of the roof"),
+        _ if !model.roofs.iter().any(|f| f.level == r.level) => {
+            Some("no roof lies over its level: the joists of the floor over it carry its ceiling")
+        }
+        _ => None,
+    }
+}
+
 fn run(s: &mut Session, p: &Value) -> Result<Value> {
     let model = &s.doc()?.arch;
-    let all = || model.rooms.iter().filter(|r| never(model, r).is_none()).map(|r| r.id).collect();
+    let given = |ceiling: bool| KEYS.iter().filter(|k| k.starts_with(OF_A_CEILING) == ceiling && p.get(**k).is_some()).count();
+    let (over, under) = (given(true) > 0, given(false) > 0);
+    // Going back to the house is never refused.
+    let clears = (over || under) && KEYS.iter().filter_map(|k| p.get(*k)).all(Value::is_null);
+    let why_not = |r: &Room| {
+        let id = room_label(r.id);
+        let floor = || never(model, r).map(|why| format!("{id} has no joists: {why}"));
+        let ceiling = || no_ceiling(model, r).map(|why| format!("{id} has no ceiling joists: {why}"));
+        match (under, over) {
+            _ if clears => None,
+            (true, _) => floor().or_else(|| over.then(ceiling).flatten()),
+            (false, true) => ceiling(),
+            // Without a value for either it reads what there is.
+            (false, false) => floor().filter(|_| ceiling().is_some()),
+        }
+    };
+    let all = || model.rooms.iter().filter(|r| why_not(r).is_none()).map(|r| r.id).collect();
     let (ids, _) = ids(CMD, p, 'r', all, |id| model.room(id).is_some())?;
     let mut made = Vec::with_capacity(ids.len());
     for r in ids.iter().filter_map(|id| model.room(*id)) {
-        if let Some(why) = never(model, r) {
-            return Err(bad(CMD, format!("{} has no joists: {why}", room_label(r.id))));
+        if let Some(why) = why_not(r) {
+            return Err(bad(CMD, why));
         }
         let mut f = r.framing.as_deref().cloned().unwrap_or_default();
         if p.get("joistDirection").is_some() {
@@ -54,6 +86,11 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
         size(CMD, p, "joistSize", &mut f.joist)?;
         spacing(CMD, p, "joistSpacing", &mut f.joist_spacing)?;
         choice(CMD, p, "blocking", "true, false", &mut f.blocking)?;
+        if p.get("ceilingJoistDirection").is_some() {
+            f.ceiling_joist_direction = number(CMD, p, "ceilingJoistDirection")?.map(|d| d.rem_euclid(180.0));
+        }
+        size(CMD, p, "ceilingJoistSize", &mut f.ceiling_joist)?;
+        spacing(CMD, p, "ceilingJoistSpacing", &mut f.ceiling_joist_spacing)?;
         f.check().map_err(|e| bad(CMD, e))?;
         made.push((r.id, (f != RoomFraming::default()).then(|| Box::new(f))));
     }
@@ -68,21 +105,31 @@ fn run(s: &mut Session, p: &Value) -> Result<Value> {
     let frame = HouseFrame::make(model, None);
     let rows: Vec<Value> = ids.iter().filter_map(|id| model.room(*id)).map(|r| room_row(model, &frame, r)).collect();
     let about = |n: &FloorNote| n.room.is_some_and(|r| ids.contains(&r));
-    Ok(json!({ "rooms": rows, "notes": notes(model, &frame, about) }))
+    let mut said = notes(model, &frame, about);
+    said.extend(super::frame_roofs::notes(&frame, |n| n.of.framed == Framed::Ceiling && ids.contains(&n.of.id)));
+    Ok(json!({ "rooms": rows, "notes": said }))
 }
 
 /// How the floor of `r` is framed, under the names it is set with: as its frame has it, else its own values.
 fn room_row(model: &ArchModel, frame: &HouseFrame, r: &Room) -> Value {
     let own = r.framing.as_deref().cloned().unwrap_or_default();
     let there = frame.joists_under(r.id);
-    let usual = model.frame.clone().unwrap_or_default().layout().joist_spacing;
-    json!({
+    let over = frame.joists_over(r.id);
+    let layout = model.frame.clone().unwrap_or_default().layout();
+    let usual = layout.joist_spacing;
+    let mut row = json!({
         "id": room_label(r.id),
         "joistDirection": there.map(|j| round(j.direction)).or(own.joist_direction),
         "joistSize": there.map(|j| j.size.to_string()).or(own.joist.map(|s| s.to_string())),
         "joistSpacing": there.map(|j| j.spacing).or(own.joist_spacing).unwrap_or(usual),
         "blocking": own.blocking.unwrap_or(false),
-    })
+    });
+    if no_ceiling(model, r).is_none() {
+        row["ceilingJoistDirection"] = json!(over.map(|j| round(j.direction)).or(own.ceiling_joist_direction));
+        row["ceilingJoistSize"] = json!(over.map(|j| j.size.to_string()).or(own.ceiling_joist.map(|s| s.to_string())));
+        row["ceilingJoistSpacing"] = json!(over.map(|j| j.spacing).or(own.ceiling_joist_spacing).unwrap_or(layout.ceiling_joist_spacing));
+    }
+    row
 }
 
 /// To a ten-millionth, so that what a turn leaves over does not show.
@@ -124,10 +171,17 @@ enum Setting {
     Blocking,
     NoBlocking,
     House,
+    /// Two clicks: a line the way the joists over the ceiling run.
+    Ceiling,
 }
 
-const WORDS: [(&str, Setting); 4] =
-    [("Line", Setting::Line), ("BLocking", Setting::Blocking), ("NOblocking", Setting::NoBlocking), ("House", Setting::House)];
+const WORDS: [(&str, Setting); 5] = [
+    ("Line", Setting::Line),
+    ("BLocking", Setting::Blocking),
+    ("NOblocking", Setting::NoBlocking),
+    ("House", Setting::House),
+    ("Ceiling", Setting::Ceiling),
+];
 
 /// The tool: draw a line in a room and its joists run that way, or choose something else and pick rooms.
 #[derive(Default)]
@@ -142,10 +196,11 @@ impl JoistsM {
     fn set(&self, s: &mut Session, id: ArchId, to: Option<Vec2>) -> Result<()> {
         let mut params = json!({ "ids": [room_label(id)] });
         match self.chosen {
-            Setting::Line => {
+            Setting::Line | Setting::Ceiling => {
                 let way = to.zip(self.from).map(|(to, (_, from))| to - from).filter(|d| d.len() > SHORTEST);
                 let way = way.ok_or_else(|| EngineError::Other("The line needs two points.".into()))?;
-                params["joistDirection"] = json!(round(way.y.atan2(way.x).to_degrees().rem_euclid(180.0)));
+                let key = if self.chosen == Setting::Line { "joistDirection" } else { "ceilingJoistDirection" };
+                params[key] = json!(round(way.y.atan2(way.x).to_degrees().rem_euclid(180.0)));
             }
             Setting::Blocking => params["blocking"] = json!(true),
             Setting::NoBlocking => params["blocking"] = json!(false),
@@ -165,7 +220,7 @@ impl JoistsM {
             return Ok(());
         }
         let id = Pick::Room.under(&s.doc()?.arch, p).ok_or_else(|| EngineError::Other("No room is there. Pick again.".into()))?;
-        if self.chosen == Setting::Line {
+        if matches!(self.chosen, Setting::Line | Setting::Ceiling) {
             self.from = Some((id, p));
             return Ok(());
         }
@@ -183,8 +238,9 @@ impl Interactive for JoistsM {
     fn prompt(&self, _s: &Session) -> Prompt {
         let message = match (self.chosen, self.from, self.picked) {
             (_, Some(_), _) => "Pick the other end of the line: the joists run along it",
+            (Setting::Ceiling, None, 0) => "Draw a line the way the joists over the ceiling run: pick its start in the room",
             (Setting::Line, None, 0) => "Draw a line the way the joists run: pick its start in the room",
-            (Setting::Line, None, _) => "Pick the start of a line in the next room, or press Enter to end",
+            (Setting::Line | Setting::Ceiling, None, _) => "Pick the start of a line in the next room, or press Enter to end",
             (_, None, 0) => "Pick a room",
             _ => "Pick the next room, or press Enter to end",
         };
