@@ -1,10 +1,11 @@
 //! The part of a level that a roof goes over: what no higher storey stands on.
 //!
-//! The roof ends at the walls of the higher storey. Over such an edge it has neither an eave nor an overhang, and no
+//! Every building keeps the roof over its walls alone, unless that goes into a storey ([`beside_storeys`]). Then the roof
+//! ends at the walls of the higher storey. Over such an edge it has neither an eave nor an overhang, and no
 //! plane rises from it, so the planes of the other edges run up against the wall. Rooms under the roof, whose walls end
 //! below it, and storeys far above it leave it whole.
 
-use crate::roof::{Footprint, FootprintEdge, RoofError, building_roof, footprints_of, plane_apex_z};
+use crate::roof::{Footprint, FootprintEdge, RoofError, Roofed, building_roof, footprints_of, plane_apex_z};
 use crate::roof_cut::{self, Border, IN_LINE, Rings, combine};
 use crate::roof_shape::{GableFace, Shaped, common, plane_edges};
 use crate::wall_top::{covering_underside, face_crossings, wall_span};
@@ -22,10 +23,14 @@ const GAP: f64 = 1e-3;
 
 /// The least floor of a storey whose outside walls stand round no outline (m²).
 const MIN_STOREY: f64 = 4.0;
-/// The least floor of a storey with an outline that a roof ends at (m²): a smaller one is a chimney.
-pub(crate) const MIN_TOWER: f64 = 1.0;
 /// How far a wall has to rise over the roof to come out of it (metres).
 const RISES: f64 = 0.01;
+/// A roof that reaches no further than this into a storey only touches it (metres).
+const INTO: f64 = 0.05;
+/// How far past the inner face of a storey's wall a roof has to reach to be in its rooms (metres).
+const NEXT: f64 = 0.1;
+/// A roof that shares no more ground than this with a room only touches it (m²).
+const SLIVER: f64 = 1e-3;
 /// A storey this far over the eaves, and over the top of the roof, stands on something else (metres).
 const HEADROOM: f64 = 1.0;
 
@@ -115,6 +120,35 @@ impl Storey {
         }
     }
 
+    /// Whether any of `planes` goes into it: lies between its walls, over the underside of its floor and under their tops.
+    /// One without an outline has no rooms yet: there a wall has to go through the roof.
+    fn is_entered(&self, planes: &[RoofPlane]) -> bool {
+        if !self.is_closed() {
+            let through = |p: &RoofPlane, (a, b, top): &(Vec2, Vec2, f64)| {
+                let heights = roof_along(std::slice::from_ref(p), *a, *b);
+                heights.into_iter().any(|z| z > self.bottom + INTO && z - upright(p) < top - INTO)
+            };
+            return planes.iter().filter(|p| p.is_covering()).any(|p| self.walls.iter().any(|w| through(p, w)));
+        }
+        let top = self.walls.iter().map(|w| w.2).fold(f64::NEG_INFINITY, f64::max);
+        let near: Vec<&RoofPlane> =
+            planes.iter().filter(|p| plane_apex_z(p) + upright(p) > self.bottom + INTO && boxes_meet(&p.ring, &self.outline.outer)).collect();
+        if near.is_empty() {
+            return false;
+        }
+        let within = cadcraft_geom::inset(&crate::poly::ensure_ccw(&self.outline.outer), &[], self.thick + NEXT).unwrap_or_default();
+        let rooms: Rings = if within.is_empty() { vec![self.outline.outer.clone()] } else { within.into_iter().map(|r| r.outer).collect() };
+        near.into_iter().any(|p| {
+            let shared = combine(std::slice::from_ref(&p.ring), &rooms, BoolOp::Intersect);
+            shared.is_err()
+                || shared.into_iter().flatten().filter(|r| area(r) > SLIVER).any(|r| {
+                    let heights = || r.iter().filter_map(|at| crate::ceiling::underside_z_of(p, *at));
+                    let (low, high) = (heights().fold(f64::INFINITY, f64::min), heights().fold(f64::NEG_INFINITY, f64::max));
+                    high + upright(p) > self.bottom + INTO && low < top - INTO
+                })
+        })
+    }
+
     /// Whether some of its walls stand where neither `planes` nor the storeys `over` are: a room under the roof has all
     /// of them under it.
     fn stands_past(&self, planes: &[RoofPlane], over: &[&Footprint]) -> bool {
@@ -165,7 +199,7 @@ fn roof_along(planes: &[RoofPlane], a: Vec2, b: Vec2) -> Vec<f64> {
 fn storeys_on(model: &ArchModel, l: &Level) -> Vec<Storey> {
     let bottom = l.elevation - if l.structure.is_finite() { l.structure.max(0.0) } else { 0.0 };
     let top = |w: &Wall| wall_span(model, w).map_or(l.elevation, |(_, top)| top);
-    let closed = footprints_of(model, l.index, false, MIN_TOWER);
+    let closed = footprints_of(model, l.index, false);
     let mut out: Vec<Storey> = Vec::new();
     for outline in closed {
         let walls = || outline.edges.iter().filter_map(|e| Some((e, model.wall(e.wall)?)));
@@ -232,18 +266,15 @@ fn hull(mut points: Vec<Vec2>) -> Vec<Vec2> {
     out
 }
 
-/// One building of a level.
+/// One building of a level that higher storeys are in the way of a roof on.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Building {
-    pub whole: Footprint,
+    whole: Footprint,
     /// `whole` with the corners that are in line with one another and with those of the storeys put in one line.
     straight: Footprint,
-    /// What of it lies beside the higher storeys that are in the way of its roof, the largest part first; `None` without
-    /// any, and nothing when a storey stands on all of it or `unknown`.
-    pub open: Option<Vec<Footprint>>,
-    /// Whether what of it lies beside them could not be worked out.
-    unknown: bool,
-    /// The outlines of those storeys.
+    /// What of it lies beside those storeys, the largest part first; nothing when they stand on all of it.
+    open: Vec<Footprint>,
+    /// The outlines of the storeys.
     over: Vec<Footprint>,
 }
 
@@ -253,39 +284,111 @@ pub(crate) struct Building {
 /// # Errors
 /// [`RoofError::Covered`] when nothing is left, and [`RoofError::OpenStorey`] when a storey in the way has no outline.
 pub(crate) fn open_parts(model: &ArchModel, level: u32, roof: &Roof, buildings: Vec<Footprint>) -> Result<Vec<Footprint>, RoofError> {
-    let buildings = open_buildings(model, level, roof, buildings)?;
-    let mut out: Vec<Footprint> = buildings.into_iter().flat_map(|b| b.open.unwrap_or_else(|| vec![b.whole])).collect();
+    let storeys = storeys_over(model, level);
+    if storeys.is_empty() || buildings.is_empty() {
+        return Ok(buildings);
+    }
+    let mut out = Vec::new();
+    for fp in buildings {
+        let over = building_roof(model, level, roof, fp.clone()).ok();
+        match open_part(model, level, roof, (&fp, over.as_ref()), &storeys) {
+            Ok(Some(b)) => out.extend(b.open),
+            Err(RoofError::OpenStorey) => return Err(RoofError::OpenStorey),
+            Ok(None) | Err(_) => out.push(fp),
+        }
+    }
+    if out.is_empty() {
+        return Err(RoofError::Covered);
+    }
     out.sort_by(|a, b| area(&b.outer).total_cmp(&area(&a.outer)));
     Ok(out)
 }
 
-/// The `buildings` of `level` with what of each `roof` goes over; those that a storey covers are left out.
+/// The roofs of the buildings of a level: those in `made`, over the walls alone, but where one goes into the rooms of a
+/// higher storey, or there is none, one that ends at the storeys, and what that had to give up.
 ///
 /// # Errors
-/// As for [`open_parts`].
-pub(crate) fn open_buildings(model: &ArchModel, level: u32, roof: &Roof, buildings: Vec<Footprint>) -> Result<Vec<Building>, RoofError> {
-    let whole = |fp| Building { whole: fp, ..Building::default() };
-    // A curved wall stands as its facets.
-    let flat = crate::flat::has_curves(model).then(|| crate::flat::flatten(model));
-    let storeys = storeys_over(flat.as_ref().map_or(model, |f| &f.model), level);
-    if storeys.is_empty() || buildings.is_empty() {
-        return Ok(buildings.into_iter().map(whole).collect());
+/// Why `made` is none, when no storey is to blame; [`RoofError::Covered`] when nothing is left to roof, and
+/// [`RoofError::OpenStorey`] when a storey without an outline is in the way of a new roof over all of the buildings.
+pub(crate) fn beside_storeys(
+    model: &ArchModel,
+    level: u32,
+    roof: &Roof,
+    made: Result<Roofed, RoofError>,
+) -> Result<(Vec<Shaped>, Option<Fit>), RoofError> {
+    let storeys = storeys_over(model, level);
+    if storeys.is_empty() {
+        return made.map(|made| (made.into_iter().filter_map(|(_, made)| made).collect(), None));
     }
-    let mut out = Vec::new();
-    for fp in buildings {
-        match open_part(model, level, roof, &fp, &storeys) {
-            Ok(b) => out.push(b),
-            Err(RoofError::OpenStorey) => return Err(RoofError::OpenStorey),
-            Err(_) => out.push(Building { open: Some(Vec::new()), unknown: true, straight: fp.clone(), ..whole(fp) }),
+    let (made, why) = match made {
+        Ok(made) => (made, None),
+        Err(why) => (footprints_of(model, level, true).into_iter().map(|fp| (fp, None)).collect(), Some(why)),
+    };
+    let (mut out, mut fit, mut covered) = (Vec::new(), None, false);
+    let mut blocked = 0;
+    for (fp, over) in made {
+        let b = match open_part(model, level, roof, (&fp, over.as_ref()), &storeys) {
+            Ok(b) => b,
+            Err(RoofError::OpenStorey) => {
+                // As it was while that fits the walls, else over them all.
+                let was = as_it_was(model, level, roof, &fp);
+                blocked += usize::from(was.is_none());
+                out.extend(was.or(over));
+                fit = Some(Fit::Open);
+                continue;
+            }
+            Err(_) => None,
+        };
+        let made = match b {
+            None => over.map(|made| (made, None)).ok_or(RoofError::Skeleton),
+            Some(b) if b.open.is_empty() => {
+                covered = true;
+                continue;
+            }
+            Some(b) => roofed(model, level, roof, &b, over.as_ref()),
+        };
+        match (made, why) {
+            // Asked for over all the walls it is refused: then it is not made plain either.
+            (Ok((_, Some(Fit::Plain))) | Err(_), Some(why)) => return Err(why),
+            (Ok((made, less)), _) => {
+                out.push(made);
+                fit = fit.max(less);
+            }
+            (Err(_), None) => {}
         }
     }
-    out.retain(|b| b.unknown || !b.open.as_ref().is_some_and(Vec::is_empty));
-    if out.is_empty() {
-        return Err(RoofError::Covered);
+    if blocked > 0 && blocked == out.len() && roof.planes.is_empty() {
+        return Err(RoofError::OpenStorey);
     }
-    let largest = |b: &Building| b.open.as_ref().map_or(area(&b.whole.outer), |o| o.first().map_or(0.0, |fp| area(&fp.outer)));
-    out.sort_by(|a, b| largest(b).total_cmp(&largest(a)));
-    Ok(out)
+    match out.is_empty() {
+        false => Ok((out, fit)),
+        true if covered => Err(RoofError::Covered),
+        true => Err(why.unwrap_or(RoofError::Skeleton)),
+    }
+}
+
+/// The planes and edges that `roof` has over the building `fp` already, when all of their eaves are still where its walls
+/// ask for them.
+fn as_it_was(model: &ArchModel, level: u32, roof: &Roof, fp: &Footprint) -> Option<Shaped> {
+    let own = |p: &&RoofPlane| p.eave_wall.is_some_and(|w| fp.edges.iter().any(|e| e.wall == w));
+    let planes: Vec<RoofPlane> = roof.planes.iter().filter(own).cloned().collect();
+    let least = |wall| planes.iter().filter(|p| p.eave_wall == Some(wall)).map(|p| p.eave_z).fold(f64::INFINITY, f64::min);
+    let fits = |p: &RoofPlane| {
+        let (a, b) = (Vec2::new(p.base_edge[0], p.base_edge[1]), Vec2::new(p.base_edge[2], p.base_edge[3]));
+        fp.edges.iter().filter(|e| Some(e.wall) == p.eave_wall).any(|e| {
+            let (dir, past) = ((e.b - e.a).normalized(), crate::roof_eaves::past(model, roof, e));
+            let off = |q: Vec2| (dir.cross(q - e.a) + past).abs() < IN_LINE;
+            let within = |q: Vec2| (-past - IN_LINE..=e.a.dist(e.b) + past + IN_LINE).contains(&(q - e.a).dot(dir));
+            let raised = matches!(p.part, cadcraft_doc::arch::PlanePart::Deck);
+            (raised || off(a) && off(b) && within(a) && within(b)) && (least(e.wall) - crate::roof_eaves::eave_at(model, level, e.wall)).abs() < SAME
+        })
+    };
+    if planes.is_empty() || !planes.iter().filter(|p| p.is_covering() && p.eave_z <= p.eave_wall.map_or(f64::INFINITY, least) + SAME).all(fits) {
+        return None;
+    }
+    let borders = |q: Vec2| planes.iter().any(|p| edges_of(&p.ring).any(|(a, b)| crate::poly::point_segment_dist(q, a, b) < 1e-4));
+    let edges = roof.edges.iter().filter(|e| borders(e.a) && borders(e.b)).cloned().collect();
+    Some((planes, edges))
 }
 
 fn area(ring: &[Vec2]) -> f64 {
@@ -296,8 +399,14 @@ fn area(ring: &[Vec2]) -> f64 {
 fn storeys_over(model: &ArchModel, level: u32) -> Vec<Storey> {
     let height = |i: u32| model.levels.iter().find(|l| l.index == i).map(|l| l.elevation).filter(|z| z.is_finite());
     let Some(here) = height(level) else { return Vec::new() };
-    let higher = model.levels.iter().filter(|l| l.elevation.is_finite() && l.elevation > here + 1e-6);
-    higher.flat_map(|l| storeys_on(model, l)).collect()
+    let higher: Vec<&Level> = model.levels.iter().filter(|l| l.elevation.is_finite() && l.elevation > here + 1e-6).collect();
+    if higher.is_empty() {
+        return Vec::new();
+    }
+    // A curved wall stands as its facets.
+    let flat = crate::flat::has_curves(model).then(|| crate::flat::flatten(model));
+    let model = flat.as_ref().map_or(model, |f| &f.model);
+    higher.into_iter().flat_map(|l| storeys_on(model, l)).collect()
 }
 
 /// The closed outlines of the storeys on the levels over `level`.
@@ -362,9 +471,19 @@ pub(crate) fn straightened(fp: &Footprint, storeys: &[&Storey]) -> (Footprint, V
 /// What the sum of a few coordinates is off by (metres).
 const ROUNDED: f64 = 1e-9;
 
-/// The parts of the building `whole` that `roof` goes over.
-fn open_part(model: &ArchModel, level: u32, roof: &Roof, whole: &Footprint, storeys: &[Storey]) -> Result<Building, RoofError> {
+/// The building `whole`, whose roof over the walls alone is `made`, with what of it lies beside the storeys that are in
+/// the way of that roof; `None` when none of them is.
+fn open_part(
+    model: &ArchModel,
+    level: u32,
+    roof: &Roof,
+    (whole, made): (&Footprint, Option<&Shaped>),
+    storeys: &[Storey],
+) -> Result<Option<Building>, RoofError> {
     let near: Vec<&Storey> = storeys.iter().filter(|s| boxes_meet(&s.outline.outer, &whole.outer)).collect();
+    if near.is_empty() || made.is_some_and(|(planes, _)| !near.iter().any(|s| s.is_entered(planes))) {
+        return Ok(None);
+    }
     let (fp, storeys) = straightened(whole, &near);
     let thick = fp.edges.iter().filter_map(|e| model.wall(e.wall)).map(|w| w.thickness).fold(0.0, f64::max);
     let mut left: Vec<(&Storey, Meets)> = Vec::new();
@@ -378,12 +497,12 @@ fn open_part(model: &ArchModel, level: u32, roof: &Roof, whole: &Footprint, stor
     }
     let mut over: Vec<&Footprint> = Vec::new();
     let mut open = vec![fp.clone()];
+    let mut roofs = made.map(|(planes, _)| planes.clone()).or_else(|| planes_of(model, level, roof, whole));
     // The roof beside one storey is lower than one over the whole building, and another storey may come out of it.
     while !left.is_empty() && !open.is_empty() {
-        let made: Option<Vec<Vec<RoofPlane>>> = open.iter().map(|part| planes_of(model, level, roof, part)).collect();
-        let planes = made.map(|made| made.concat());
         // Where there is no such roof to compare them with, all storeys with an outline are in the way.
-        let ends = |(s, meets): &(&Storey, Meets)| planes.as_ref().map_or(s.is_closed(), |planes| s.ends(planes, *meets, &over));
+        let ends =
+            |(s, meets): &(&Storey, Meets)| roofs.as_ref().map_or(s.is_closed(), |planes| s.is_entered(planes) && s.ends(planes, *meets, &over));
         let (more, rest): (Vec<_>, Vec<_>) = left.into_iter().partition(ends);
         if more.is_empty() {
             break;
@@ -394,20 +513,24 @@ fn open_part(model: &ArchModel, level: u32, roof: &Roof, whole: &Footprint, stor
         over.extend(more.iter().map(|(s, _)| &s.outline));
         left = rest;
         open = beside(&fp, &over)?;
+        if !left.is_empty() {
+            let made: Option<Vec<Vec<RoofPlane>>> = open.iter().map(|part| planes_of(model, level, roof, part)).collect();
+            roofs = made.map(|made| made.concat());
+        }
     }
     if over.is_empty() {
-        return Ok(Building { whole: whole.clone(), ..Building::default() });
+        return Ok(None);
     }
     open.sort_by(|a, b| area(&b.outer).total_cmp(&area(&a.outer)));
     let over = over.into_iter().cloned().collect();
-    Ok(Building { open: Some(open), over, whole: whole.clone(), straight: fp, ..Building::default() })
+    Ok(Some(Building { open, over, whole: whole.clone(), straight: fp }))
 }
 
 /// The planes of `roof` over `fp`, a building or a part of one, or those of the plain roof when it does not fit there.
 fn planes_of(model: &ArchModel, level: u32, roof: &Roof, fp: &Footprint) -> Option<Vec<RoofPlane>> {
     let made = |model: &ArchModel, roof: &Roof| {
         if fp.meets_storey() {
-            return part_roof(model, level, roof, fp, (0, Border::Any)).map(|p| p.shaped.0);
+            return part_roof(model, level, roof, fp, (0..LEAST, Border::Any)).map(|p| p.shaped.0);
         }
         building_roof(model, level, roof, fp.clone()).map(|(planes, _)| planes)
     };
@@ -423,124 +546,181 @@ fn boxes_meet(a: &[Vec2], b: &[Vec2]) -> bool {
 /// What a roof beside a higher storey had to give up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Fit {
-    /// Some of its overhang.
+    /// Some of the overhang of the eaves next to the storey.
     LessOverhang,
+    /// Some of the overhang of all its eaves.
+    LessAllRound,
     /// Slopes made for the part: it has those of the roof over the whole building.
     CutOff,
+    /// Its gable ends.
+    Sloped,
     /// Its style.
     Plain,
     /// Its end at the storey.
     Through,
+    /// The same, or it stays as it was: the storey's walls stand round no clear outline.
+    Open,
 }
 
 impl std::fmt::Display for Fit {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            Fit::LessOverhang => "its overhang is less beside the higher storey, where there is no room for all of it",
-            Fit::CutOff => "it is the roof of the whole building cut off at the higher storey, as no other fits beside it",
+            Fit::LessOverhang => "the overhang of the eaves next to the higher storey is less, as there is no room for all of it",
+            Fit::LessAllRound => {
+                "the overhang is less on all sides of the part beside the higher storey, as there is no room for all of it at the storey"
+            }
+            Fit::CutOff => "it is the roof of the whole building cut off at the higher storey",
+            Fit::Sloped => "it slopes down to its gable ends beside the higher storey, as nothing else is left there to rise from",
             Fit::Plain => "it has plain slopes beside the higher storey, as its style does not fit there",
             Fit::Through => "no roof that ends at the higher storey fits here, so it goes on through it",
+            Fit::Open => return RoofError::OpenStorey.fmt(f),
         })
     }
 }
 
-/// The planes and edges of `roof` over the building `b`, and what it had to give up for a higher storey on it.
+/// The planes and edges of `roof` over the building `b`, whose roof over the walls alone is `whole`, and what it had to
+/// give up for the higher storeys on it.
 ///
-/// What is made for the parts beside the storeys is taken only when it is one whole roof there. Where a part has no
-/// room for its overhang it gets less. Otherwise the roof is that of the whole building without what the storeys take,
-/// and at last that roof uncut.
-pub(crate) fn roofed(model: &ArchModel, level: u32, roof: &Roof, b: &Building) -> Result<(Shaped, Option<Fit>), RoofError> {
-    let Some(parts) = &b.open else {
-        return building_roof(model, level, roof, b.whole.clone()).map(|made| (made, None));
-    };
-    // With the overhang number `from` of `OVERHANGS` at most.
-    let beside = |from: usize, border: Border| -> Result<(Shaped, Option<Fit>), RoofError> {
-        let made = parts.iter().map(|fp| part_roof(model, level, roof, fp, (from, border))).collect::<Result<Vec<_>, _>>()?;
-        let less = made.iter().any(|p| p.less > 0).then_some(Fit::LessOverhang);
+/// It is taken only when it is one whole roof beside the storeys: that made for the parts there, with the ends that the
+/// building has, or what the storeys leave of `whole`. A roof of one plane keeps that plane. After that it gets less
+/// overhang, first of the eaves next to the storeys alone, and at last it is `whole` uncut.
+fn roofed(model: &ArchModel, level: u32, roof: &Roof, b: &Building, whole: Option<&Shaped>) -> Result<(Shaped, Option<Fit>), RoofError> {
+    let ended = crate::roof_shape::with_ends(model, roof, &b.whole);
+    let bare = b.open.iter().any(|fp| crate::roof_shape::all_gables(&ended, fp));
+    let parts = |tries: std::ops::Range<usize>, border: Border| -> Result<(Shaped, Option<Fit>), RoofError> {
+        let made = b.open.iter().map(|fp| part_roof(&ended, level, roof, fp, (tries.clone(), border))).collect::<Result<Vec<_>, _>>()?;
+        let less = made.iter().map(|p| p.tried).max().and_then(|n| match n {
+            0 => None,
+            n if n < ALL_ROUND => Some(Fit::LessOverhang),
+            _ => Some(Fit::LessAllRound),
+        });
         let shaped = roof_cut::together(made.into_iter().map(|p| (p.shaped, p.real)).collect(), border)?;
-        if shaped.0.is_empty() { Err(RoofError::Skeleton) } else { Ok((shaped, less)) }
+        if shaped.0.is_empty() { Err(RoofError::Skeleton) } else { Ok((shaped, less.max(bare.then_some(Fit::Sloped)))) }
     };
-    let why = match beside(0, Border::Level) {
-        Ok(made) => return Ok(made),
-        Err(why) => why,
+    let over = |fp: &Footprint| building_roof(model, level, roof, fp.clone()).ok();
+    let straight = std::cell::OnceCell::new();
+    let cut = |border: Border| {
+        let made = whole.and_then(|(planes, _)| cut_off(model, roof, b, (planes, border)));
+        let again = || cut_off(model, roof, b, (&straight.get_or_init(|| over(&b.straight)).as_ref()?.0, border));
+        made.or_else(again).map(|made| (made, Some(Fit::CutOff)))
     };
-    let whole = [&b.straight, &b.whole].map(|fp| building_roof(model, level, roof, fp.clone()));
-    let cut = |border: Border| whole.iter().flatten().find_map(|(planes, _)| cut_off(model, roof, b, (planes, border)));
-    if let Some(made) = cut(Border::Level) {
-        return Ok((made, Some(Fit::CutOff)));
-    }
-    let outline = crate::roof_eaves::outline(model, roof, &b.whole).map(|fp| vec![fp]);
-    let stepped = whole[1].as_ref().is_ok_and(|(planes, _)| outline.is_ok_and(|o| !roof_cut::is_whole(planes, &o, Border::Level)));
-    if stepped {
-        let made = beside(0, Border::Any).ok();
-        if let Some(made) = made.or_else(|| Some((cut(Border::Any)?, Some(Fit::CutOff)))) {
+    let mut why = RoofError::Skeleton;
+    if bare || crate::roof_shape::is_single(model, roof, &b.whole) {
+        if let Some(made) = cut(Border::Level) {
             return Ok(made);
         }
     }
-    let [_, whole] = whole;
-    let whole = whole.map_err(|e| if why.is_shape() { why } else { e })?;
-    if why.is_shape() && !roof.shape.is_plain() {
+    match parts(0..1, Border::Level) {
+        Ok(made) => return Ok(made),
+        Err(e) => why = if e.is_shape() { e } else { why },
+    }
+    if let Some(made) = cut(Border::Level) {
+        return Ok(made);
+    }
+    // A roof that has steps without any storey keeps them.
+    let outline = crate::roof_eaves::outline(model, roof, &b.whole);
+    let stepped = whole.zip(outline.ok()).is_some_and(|((planes, _), o)| !roof_cut::is_whole(planes, &[o], Border::Level));
+    if stepped && let Some(made) = cut(Border::Any).or_else(|| parts(0..1, Border::Any).ok()) {
+        return Ok(made);
+    }
+    for from in 0..LEAST {
+        if let Ok(made) = parts(from..LEAST, Border::Level) {
+            return Ok(made);
+        }
+    }
+    if !roof.shape.is_plain() {
         let simple = Roof { shape: Default::default(), ..roof.clone() };
-        if let Ok((made, fit)) = roofed(model, level, &simple, b)
+        if let Ok((made, fit)) = roofed(model, level, &simple, b, over_plain(model, level, &simple, b).as_ref())
             && fit != Some(Fit::Through)
         {
             return Ok((made, Some(Fit::Plain)));
         }
     }
-    let less = (1..OVERHANGS.len()).find_map(|less| beside(less, Border::Level).ok());
-    Ok(less.unwrap_or((whole, Some(Fit::Through))))
+    whole.cloned().map(|made| (made, Some(Fit::Through))).ok_or(why)
 }
 
-/// The parts of the overhang tried, the largest first.
-const OVERHANGS: [f64; 6] = [1.0, 0.75, 0.5, 0.25, 0.1, 0.0];
+fn over_plain(model: &ArchModel, level: u32, simple: &Roof, b: &Building) -> Option<Shaped> {
+    building_roof(model, level, simple, b.whole.clone()).ok()
+}
+
+/// The parts of the overhang tried after all of it, the largest first.
+const LESS: [f64; 5] = [0.75, 0.5, 0.25, 0.1, 0.0];
+/// The tries of [`part_roof`] from this one on have less overhang on all sides.
+const ALL_ROUND: usize = 1 + LESS.len();
+/// How many there are.
+const LEAST: usize = ALL_ROUND + LESS.len();
 
 /// The roof over one part of a building.
 struct PartRoof {
     shaped: Shaped,
     /// Its outline.
     real: Footprint,
-    /// Which of [`OVERHANGS`] it has.
-    less: usize,
+    /// The number of the try it is from.
+    tried: usize,
 }
 
-/// The roof over the part `fp` of a building, with as much of the overhang as there is room for, but no more than
-/// number `from` of [`OVERHANGS`]: with more, the eaves would cross one another or run on past a corner of the storey
-/// beside them. Its slopes do at their borders what `border` says.
-fn part_roof(model: &ArchModel, level: u32, roof: &Roof, fp: &Footprint, (from, border): (usize, Border)) -> Result<PartRoof, RoofError> {
-    let past: Vec<f64> = fp.edges.iter().map(|e| crate::roof_eaves::past(model, roof, e)).collect();
-    let most = past.iter().copied().fold(0.0, f64::max);
+/// The roof over the part `fp` of a building with as much of the overhang as there is room for: with more, the eaves
+/// would cross one another or run on past a corner of the storey beside them. The first of the `tries` has all of it,
+/// the next ones less at the eaves next to the storey, the last ones less on all sides. The slopes do at their borders
+/// what `border` says.
+fn part_roof(
+    model: &ArchModel,
+    level: u32,
+    roof: &Roof,
+    fp: &Footprint,
+    (tries, border): (std::ops::Range<usize>, Border),
+) -> Result<PartRoof, RoofError> {
     let mut why = RoofError::BadFootprint;
-    for (less, k) in OVERHANGS.into_iter().enumerate().skip(from) {
-        if less > from && most <= 0.0 {
-            break;
-        }
-        let by: Vec<f64> = past.iter().map(|b| b * k).collect();
-        let Some((real, _)) = roof_cut::moved(fp, &by).zip(roof_cut::widened(fp, &by)) else { continue };
-        let made = if k < 1.0 {
-            let mut shy = model.clone();
-            shy.walls.iter_mut().filter_map(|w| w.roof_overhang.as_mut()).for_each(|o| *o *= k);
-            building_roof(&shy, level, &Roof { overhang: roof.overhang * k, ..roof.clone() }, fp.clone())
-        } else {
-            building_roof(model, level, roof, fp.clone())
+    for tried in tries {
+        let less = tried.checked_sub(1).map(|n| (LESS.get(n % LESS.len()).copied().unwrap_or(0.0), n >= LESS.len()));
+        let (shy, wish);
+        let (model, roof) = match less {
+            None => (model, roof),
+            Some((k, true)) => {
+                let mut all = model.clone();
+                all.walls.iter_mut().filter_map(|w| w.roof_overhang.as_mut()).for_each(|o| *o *= k);
+                (shy, wish) = (all, Roof { overhang: roof.overhang * k, ..roof.clone() });
+                (&shy, &wish)
+            }
+            Some((k, false)) => {
+                shy = with_less_there(model, roof, fp, k);
+                (&shy, roof)
+            }
         };
-        why = match made {
+        let by: Vec<f64> = fp.edges.iter().map(|e| crate::roof_eaves::past(model, roof, e)).collect();
+        if tried > 0 && by.iter().all(|b| *b <= 0.0) && less.is_some_and(|(k, _)| k > 0.0) {
+            continue;
+        }
+        let Some((real, _)) = roof_cut::moved(fp, &by).zip(roof_cut::widened(fp, &by)) else { continue };
+        why = match building_roof(model, level, roof, fp.clone()) {
             Ok(shaped) if roof_cut::is_whole(&shaped.0, std::slice::from_ref(&real.fp), border) => {
-                return Ok(PartRoof { shaped, real: real.fp, less });
+                return Ok(PartRoof { shaped, real: real.fp, tried });
             }
             Ok(_) => RoofError::Skeleton,
-            Err(why) if why.is_shape() => return Err(why),
             Err(why) => why,
         };
     }
     Err(why)
 }
 
+/// `model` with the overhang times `k` over the walls of `fp` whose eaves are next to a storey.
+fn with_less_there(model: &ArchModel, roof: &Roof, fp: &Footprint, k: f64) -> ArchModel {
+    let mut shy = model.clone();
+    let n = fp.edges.len();
+    let against = |i: usize| fp.edges.get(i % n).is_some_and(|e| e.against);
+    let next = |id| fp.edges.iter().enumerate().any(|(i, e)| e.wall == id && !e.against && (against(i + 1) || against(i + n - 1)));
+    for w in shy.walls.iter_mut().filter(|w| next(w.id)) {
+        w.roof_overhang = Some(crate::roof_eaves::overhang_at(model, roof, w.id) * k);
+    }
+    shy
+}
+
 /// What is left of `planes`, the roof over all of `b`, beside the storeys, when that is one whole roof there.
 fn cut_off(model: &ArchModel, roof: &Roof, b: &Building, (planes, border): (&[RoofPlane], Border)) -> Option<Shaped> {
-    if !planes.iter().all(RoofPlane::is_covering) {
-        return None;
-    }
     let mut bands = bands(model, roof, b);
+    if !planes.iter().all(RoofPlane::is_covering) {
+        return cut_deck(planes, left_open(model, roof, b, &bands).ok()?);
+    }
     let through = eaves_through(planes, &bands).and_then(|planes| cut_at(model, roof, b, &bands, (&planes, border)));
     through.or_else(|| {
         // Where the corner is no simple one the eaves end before it.
@@ -549,8 +729,28 @@ fn cut_off(model: &ArchModel, roof: &Roof, b: &Building, (planes, border): (&[Ro
     })
 }
 
+/// What is left of a flat roof with a parapet, and of the parapet, where the storeys take nothing.
+fn cut_deck(planes: &[RoofPlane], (real, off): (Vec<Footprint>, Rings)) -> Option<Shaped> {
+    let far = planes.iter().flat_map(|p| p.ring.iter().copied()).chain(off.iter().flatten().copied()).collect::<Vec<_>>();
+    let [x0, y0, x1, y1] = roof_cut::bounds(&far);
+    let box_round = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)].map(|(x, y)| {
+        let (dx, dy) = (if x == x0 { -1.0 } else { 1.0 }, if y == y0 { -1.0 } else { 1.0 });
+        Vec2::new(x + dx, y + dy)
+    });
+    let mut taken: Rings = Vec::new();
+    for ring in off {
+        taken = combine(&taken, &[ring], BoolOp::Union).ok()?;
+    }
+    let left = Footprint { outer: box_round.to_vec(), holes: taken, ..Footprint::default() };
+    let mut planes = roof_cut::cut(planes, &left).ok()?;
+    planes.retain(|p| area(&p.ring) > SLIVER);
+    let sound = planes.iter().any(RoofPlane::is_covering) && planes.iter().all(|p| crate::poly::is_simple(&p.ring));
+    let edges = real.iter().flat_map(|fp| crate::roof_shape::outline_edges(fp, &planes)).collect();
+    sound.then_some((planes, edges))
+}
+
 fn cut_at(model: &ArchModel, roof: &Roof, b: &Building, bands: &[Band], (planes, border): (&[RoofPlane], Border)) -> Option<Shaped> {
-    let real = left_open(model, roof, b, bands).ok()?;
+    let (real, _) = left_open(model, roof, b, bands).ok()?;
     let slit = |(i, fp): (usize, &Footprint)| real.iter().skip(i + 1).any(|o| roof_cut::side_by_side(fp, o));
     if border == Border::Level && real.iter().enumerate().any(slit) {
         return None;
@@ -587,7 +787,7 @@ fn bands(model: &ArchModel, roof: &Roof, b: &Building) -> Vec<Band> {
             let (p, q) = (e.a + dir * from, e.a + dir * to);
             out.push(Band { from: e.a, dir, past, ring: vec![p + out_by, q + out_by, q, p], open });
         };
-        let own = b.open.iter().flatten().flat_map(|fp| &fp.edges).filter(|o| !o.against);
+        let own = b.open.iter().flat_map(|fp| &fp.edges).filter(|o| !o.against);
         let seen = own.filter_map(|o| common(e.a, e.b, o.a, o.b, SAME));
         let seen: Vec<(f64, f64)> = seen.map(|(p, q)| ((p - e.a).dot(dir), (q - e.a).dot(dir))).collect();
         if past > SAME {
@@ -636,9 +836,9 @@ fn eave_of(ring: &[Vec2], band: &Band) -> [f64; 4] {
     [p.x, p.y, q.x, q.y]
 }
 
-/// The outlines, with the overhang, of what `roof` covers of `b` beside the storeys.
-fn left_open(model: &ArchModel, roof: &Roof, b: &Building, bands: &[Band]) -> Result<Vec<Footprint>, RoofError> {
-    let parts = b.open.as_deref().unwrap_or_default();
+/// The outlines, with the overhang, of what `roof` covers of `b` beside the storeys, and what is taken off for them.
+fn left_open(model: &ArchModel, roof: &Roof, b: &Building, bands: &[Band]) -> Result<(Vec<Footprint>, Rings), RoofError> {
+    let parts = &b.open;
     let outline = crate::roof_eaves::outline(model, roof, &b.straight)?;
     // The strips beside a storey stay open, and nothing hangs over the walls under it.
     let storeys: Rings = b.over.iter().map(|s| s.outer.clone()).collect();
@@ -654,8 +854,8 @@ fn left_open(model: &ArchModel, roof: &Roof, b: &Building, bands: &[Band]) -> Re
     }
     off.extend(storeys);
     let mut left = vec![outline.outer.clone()];
-    for ring in off {
-        left = combine(&left, &[ring], BoolOp::Subtract)?;
+    for ring in &off {
+        left = combine(&left, std::slice::from_ref(ring), BoolOp::Subtract)?;
     }
     let over_part = |ring: &[Vec2]| {
         let shared = |fp: &Footprint| combine(&[ring.to_vec()], &[fp.outer.clone()], BoolOp::Intersect).unwrap_or_default();
@@ -663,7 +863,7 @@ fn left_open(model: &ArchModel, roof: &Roof, b: &Building, bands: &[Band]) -> Re
     };
     let over: Vec<&Footprint> = b.over.iter().collect();
     let one = |(outer, holes): (Vec<Vec2>, Rings)| Footprint::round(attributed(&crate::poly::ensure_ccw(&outer), &outline, &over), holes);
-    Ok(regions(left).into_iter().filter(|(outer, _)| over_part(outer)).map(one).collect())
+    Ok((regions(left).into_iter().filter(|(outer, _)| over_part(outer)).map(one).collect(), off))
 }
 
 /// The stretches between 0 and `len` that `taken` leaves.
@@ -687,12 +887,12 @@ pub fn faces_over_storeys(model: &ArchModel, roof: &Roof) -> Vec<GableFace> {
     if roof.manual {
         return Vec::new();
     }
-    let flat = crate::flat::has_curves(model).then(|| crate::flat::flatten(model));
-    let model = flat.as_ref().map_or(model, |f| &f.model);
     let storeys = storeys_over(model, roof.level);
     if storeys.is_empty() {
         return Vec::new();
     }
+    let flat = crate::flat::has_curves(model).then(|| crate::flat::flatten(model));
+    let model = flat.as_ref().map_or(model, |f| &f.model);
     let own: Vec<(Vec2, Vec2)> =
         model.walls.iter().filter(|w| w.exterior && crate::room::wall_on_level(model, w, roof.level)).flat_map(faces).collect();
     let covering = || roof.planes.iter().enumerate().filter(|(_, p)| p.is_covering());
@@ -837,7 +1037,7 @@ mod tests {
     use super::*;
     use crate::roof::{build_roof, build_roof_or_plain};
     use cadcraft_doc::arch::{Level, Parapet, RoofShape, RoofStyle};
-    use cadcraft_doc::{Roof, Wall};
+    use cadcraft_doc::{Roof, RoofDirective, Wall};
 
     /// Storeys of closed rings of outside walls 0.2 thick, each on its level.
     fn house(storeys: &[(u32, &[(f64, f64)])]) -> ArchModel {
@@ -1009,6 +1209,8 @@ mod tests {
         let storeys = [(rect(0.0, 0.0, 6.0, 8.0), vec![(0.0, 6.0)]), (rect(3.0, 0.0, 7.0, 8.0), vec![(3.1, 6.9)])];
         for (storey, bare) in storeys {
             let mut m = house(&[(0, &rect(0.0, 0.0, 10.0, 8.0)), (1, &storey)]);
+            let ends = [RoofDirective::Gable, RoofDirective::Hip].into_iter().cycle();
+            m.walls.iter_mut().zip(ends).take(4).for_each(|(w, end)| w.roof_directive = end);
             let mut roof = build_roof(&m, 0, &seed(RoofStyle::Gable, 0.4)).unwrap();
             roof.id = cadcraft_doc::ArchId(0);
             m.roofs.push(roof);

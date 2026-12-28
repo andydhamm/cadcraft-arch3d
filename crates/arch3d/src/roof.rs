@@ -388,7 +388,9 @@ fn gablet_walls(roof: &Roof, ends: &[GableFace], wall: &Skin) -> Vec<Mesh> {
         for strip in strips(above) {
             let Some(top) = underside_plane(&strip) else { continue };
             let line = [f.a, f.b];
-            let over: Vec<(Vec2, Vec2)> = if above.profile.is_some() { shared(&line, &strip.ring).collect() } else { vec![(f.a, f.b)] };
+            // The line goes there and back as a ring does.
+            let there = |(a, b): &(Vec2, Vec2)| (*b - *a).dot(f.b - f.a) > 0.0;
+            let over: Vec<(Vec2, Vec2)> = if above.profile.is_some() { shared(&line, &strip.ring).filter(there).collect() } else { vec![(f.a, f.b)] };
             // As high as the slope is over the line itself.
             let (front, back) = (out_of * before, out_of * (before - GABLET_WALL));
             let top = PlaneZ::new(top.a, top.b, top.c - top.a * front.x - top.b * front.y);

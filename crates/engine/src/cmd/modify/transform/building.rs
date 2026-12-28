@@ -107,7 +107,7 @@ fn place_of(m: &ArchModel, objs: &[ObjectId], (kind, id): ObjectId, copy: bool) 
             let Some(roof) = m.roofs.iter().find(|r| r.id == id) else { return Go::Stay };
             // An automatic roof goes with the walls it stands on. A copy of all of them takes one of its own, which
             // `apply` drops when the roof is remade over both outlines.
-            let outline = if roof.manual || roof.hand_edited { HashSet::new() } else { outside_walls(m, roof.level).1 };
+            let outline = if roof.manual || roof.hand_edited { HashSet::new() } else { under_roof(m, roof.level, copy) };
             let going = outline.iter().filter(|w| has("wall", **w)).count();
             if going == 0 || (copy && going == outline.len()) { Go::Whole } else { Go::Along }
         }
@@ -204,6 +204,13 @@ fn dormers_stand(model: &ArchModel, plan: &Plan, (stood, done): (&[ArchId], &Pla
     Ok(())
 }
 
+/// The walls that the automatic roof of `level` goes with: those round the closed outlines, or without any all outside
+/// walls. A copy of these is no house of its own.
+fn under_roof(m: &ArchModel, level: u32, copy: bool) -> HashSet<ArchId> {
+    let (standing, outline) = outside_walls(m, level);
+    if outline.is_empty() && !copy { standing } else { outline }
+}
+
 /// What stands on `walls` and goes where they go: the drawn trays of the rooms between them, and the automatic
 /// roofs whose whole outline they are. The roofs are also told by themselves.
 fn goes_with_walls(m: &ArchModel, walls: &[ArchId]) -> (Vec<ObjectId>, Vec<ArchId>) {
@@ -219,7 +226,7 @@ fn goes_with_walls(m: &ArchModel, walls: &[ArchId]) -> (Vec<ObjectId>, Vec<ArchI
     let trays = m.trays.iter().filter(|t| !t.polygon.is_empty() && room_goes(t.room)).map(|t| ("tray", t.id));
     let auto = m.roofs.iter().filter(|r| !r.manual && !r.hand_edited);
     let stands = |r: &&cadcraft_doc::arch::Roof| {
-        let outline = outside_walls(m, r.level).1;
+        let outline = under_roof(m, r.level, false);
         !outline.is_empty() && outline.iter().all(|w| walls.contains(w))
     };
     let roofs: Vec<ArchId> = auto.filter(stands).map(|r| r.id).collect();

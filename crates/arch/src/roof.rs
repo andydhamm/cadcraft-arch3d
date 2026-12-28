@@ -10,7 +10,8 @@ use cadcraft_doc::{ArchId, ArchModel, Roof, RoofDirective, RoofPlane, Wall};
 use cadcraft_geom::Vec2;
 
 use crate::roof_cut::{self, IN_LINE, Spread};
-use crate::roof_storeys::{Fit, open_buildings, open_parts, roofed};
+use crate::roof_shape::Shaped;
+use crate::roof_storeys::{Fit, open_parts};
 
 /// One edge of the outer-face footprint, attributed to the wall it came from.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -74,20 +75,13 @@ pub fn outer_footprint(model: &ArchModel, level: u32) -> Option<Footprint> {
 /// The outer-face footprints of every building on `level`, the largest first (it is
 /// [`outer_footprint`]'s): detached buildings such as a garage or a pool house follow it.
 pub fn outer_footprints(model: &ArchModel, level: u32) -> Vec<Footprint> {
-    footprints_of(model, level, false, MIN_BUILDING)
+    footprints_of(model, level, false)
 }
 
-/// The edges of every footprint on `level` under one roof ([`roofed_footprints`]), for looking up the edges of a
+/// The edges of every building's footprint on `level` under one roof, for looking up the edges of a
 /// wall; `outer` is the largest building's ring.
 pub fn level_footprint(model: &ArchModel, level: u32) -> Option<Footprint> {
-    under_one_roof(roofed_footprints(model, level, false))
-}
-
-/// Whether [`level_footprint`] of `level` can change with `w`: a wall of the level, one of another that can reach up
-/// into it, or an outside wall below, where a tower stands on the building.
-pub fn shapes_footprint(model: &ArchModel, w: &Wall, level: u32) -> bool {
-    let height = |i: u32| model.levels.iter().find(|l| l.index == i).map(|l| l.elevation);
-    w.base_level == level || w.top_level.is_some() || (w.exterior && height(w.base_level) < height(level))
+    under_one_roof(outer_footprints(model, level))
 }
 
 /// The footprints of a level's buildings as one: see [`level_footprint`].
@@ -102,25 +96,6 @@ pub(crate) fn under_one_roof(all: Vec<Footprint>) -> Option<Footprint> {
 /// square metres; a smaller one is a planter or a chimney.
 const MIN_BUILDING: f64 = 4.0;
 
-/// The footprints of `level` that its roof covers, the largest first: its buildings, and the small towers that stand on
-/// a building below, where the roof under them ends. With `eaves` only walls that carry the level's roof count.
-pub fn roofed_footprints(model: &ArchModel, level: u32, eaves: bool) -> Vec<Footprint> {
-    let mut fps = footprints_of(model, level, eaves, crate::roof_storeys::MIN_TOWER);
-    if fps.iter().all(is_building) {
-        return fps;
-    }
-    let height = |i: u32| model.levels.iter().find(|l| l.index == i).map(|l| l.elevation);
-    let below = model.levels.iter().filter(|l| height(level).is_some_and(|z| l.elevation < z));
-    let under: Vec<Footprint> = below.flat_map(|l| outer_footprints(model, l.index)).collect();
-    let on_one = |fp: &Footprint| under.iter().any(|u| fp.outer.iter().any(|p| cadcraft_geom::point_in_polygon(&u.outer, *p)));
-    fps.retain(|fp| is_building(fp) || on_one(fp));
-    fps
-}
-
-fn is_building(fp: &Footprint) -> bool {
-    crate::poly::ring_area(&fp.outer).abs() >= MIN_BUILDING
-}
-
 /// Whether `w` is an eave wall of `level`'s roof: a wall standing on the level, or one whose
 /// top is the level's ceiling. A wall spanning past the level is not.
 fn is_eave_wall(model: &ArchModel, w: &Wall, level: u32) -> bool {
@@ -132,16 +107,16 @@ fn is_eave_wall(model: &ArchModel, w: &Wall, level: u32) -> bool {
 
 /// The footprint ring of `level`; with `eaves` only walls that carry the level's roof count.
 fn footprint_of(model: &ArchModel, level: u32, eaves: bool) -> Option<Footprint> {
-    footprints_of(model, level, eaves, MIN_BUILDING).into_iter().next()
+    footprints_of(model, level, eaves).into_iter().next()
 }
 
 /// [`footprint_of`] for every building on the level, the largest first. Empty when the largest has
-/// no valid ring; a smaller one without one, or of less than `least` square metres, is left out.
-pub(crate) fn footprints_of(model: &ArchModel, level: u32, eaves: bool, least: f64) -> Vec<Footprint> {
+/// no valid ring; a smaller one without one is left out.
+pub(crate) fn footprints_of(model: &ArchModel, level: u32, eaves: bool) -> Vec<Footprint> {
     // A curved wall goes round the footprint as its facets, all of them that wall's edges.
     if crate::flat::has_curves(model) {
         let flat = crate::flat::flatten(model);
-        let mut fps = footprints_of(&flat.model, level, eaves, least);
+        let mut fps = footprints_of(&flat.model, level, eaves);
         for e in fps.iter_mut().flat_map(|fp| &mut fp.edges) {
             e.wall = flat.wall_of(e.wall);
         }
@@ -288,7 +263,7 @@ pub(crate) fn footprints_of(model: &ArchModel, level: u32, eaves: bool, least: f
     };
     let Some(main) = valid_footprint(main, &candidates) else { return Vec::new() };
     let mut found = vec![main];
-    for (_, ring) in rings.filter(|(area, _)| *area >= least) {
+    for (_, ring) in rings.filter(|(area, _)| *area >= MIN_BUILDING) {
         let Some(fp) = valid_footprint(ring, &candidates) else { continue };
         // A ring inside another is its courtyard, not a building beside it.
         let apart = |o: &Footprint| !fp.outer.iter().any(|p| ring_contains(&o.outer, *p)) && !o.outer.iter().any(|p| ring_contains(&fp.outer, *p));
@@ -944,7 +919,7 @@ pub fn roof_geometry(model: &ArchModel, level: u32, roof: &Roof) -> Result<RoofG
     if !roof.pitch_rise.is_finite() || !roof.pitch_run.is_finite() || !roof.overhang.is_finite() || !roof.thickness.is_finite() {
         return Err(RoofError::Degenerate);
     }
-    let fp = match open_parts(model, level, roof, roofed_footprints(model, level, true))?.into_iter().next() {
+    let fp = match open_parts(model, level, roof, footprints_of(model, level, true))?.into_iter().next() {
         Some(fp) => fp,
         None => {
             if !model.walls.iter().any(|w| w.exterior && is_eave_wall(model, w, level)) {
@@ -1085,46 +1060,55 @@ pub fn build_roof(model: &ArchModel, level: u32, roof: &Roof) -> Result<Roof, Ro
 }
 
 /// [`build_roof`], and what the roof had to give up beside a higher storey.
+///
+/// Each building has the roof over its walls, whatever stands on them. Only where that goes into the rooms of a higher
+/// storey, or there is none, is one made that ends at the storey.
 pub fn fit_roof(model: &ArchModel, level: u32, roof: &Roof) -> Result<(Roof, Option<Fit>), RoofError> {
+    let made = over_walls(model, level, roof);
+    let (parts, fit) = crate::roof_storeys::beside_storeys(model, level, roof, made)?;
+    joined(roof, level, parts).map(|made| (made, fit))
+}
+
+/// The roof over each building of a level: its outline, and its planes and edges when it can have any.
+pub(crate) type Roofed = Vec<(Footprint, Option<Shaped>)>;
+
+/// The roofs over the walls of `level` alone, the largest building first.
+pub(crate) fn over_walls(model: &ArchModel, level: u32, roof: &Roof) -> Result<Roofed, RoofError> {
     // A roof parameter that is not a finite number would leak a non-finite plane into
     // the model, so reject it up front.
     if !roof.pitch_rise.is_finite() || !roof.pitch_run.is_finite() || !roof.overhang.is_finite() || !roof.thickness.is_finite() {
         return Err(RoofError::Degenerate);
     }
-    let mut buildings = open_buildings(model, level, roof, roofed_footprints(model, level, true))?.into_iter();
-    let ((mut planes, mut edges), mut fit) = match buildings.next() {
-        Some(b) => roofed(model, level, roof, &b)?,
-        // There is none: this says why.
-        None => return Err(roof_geometry(model, level, roof).err().unwrap_or(RoofError::BadFootprint)),
-    };
+    let mut buildings = footprints_of(model, level, true).into_iter();
+    let main = buildings.next().ok_or_else(|| no_outline(model, level))?;
+    let (planes, edges) = building_roof(model, level, roof, main.clone())?;
     if planes.is_empty() {
         return Err(RoofError::Degenerate);
     }
     if planes.len() > cadcraft_doc::MAX_ROOF_PLANES || (shaped(&planes, roof) && edges.len() > cadcraft_doc::arch::MAX_ROOF_EDGES) {
         return Err(RoofError::TooComplex);
     }
+    // Detached buildings on the level, each under its own planes. One that cannot be roofed is left open rather than
+    // costing the main house its roof.
+    let others = buildings.map(|fp| (fp.clone(), building_roof(model, level, roof, fp).ok()));
+    Ok(std::iter::once((main, Some((planes, edges)))).chain(others).collect())
+}
 
-    // Detached buildings on the level, each under its own planes. One that cannot be roofed, or
-    // that would take the roof past its limit, is left open rather than costing the main house its
-    // roof. One that a higher storey stands on has a roof as the main one has, or the style fits neither.
-    for b in buildings {
-        // A tower too small for the style has plain slopes: the roof below it ends at its walls.
-        let plain = |_| roofed(model, level, &Roof { shape: Default::default(), ..roof.clone() }, &b);
-        let made = roofed(model, level, roof, &b);
-        let ((more, more_edges), less) = match if is_building(&b.whole) { made } else { made.or_else(plain) } {
-            Err(e) if b.open.is_some() => return Err(e),
-            Err(_) => continue,
-            Ok(made) => made,
-        };
+/// The roofs of `parts` as one. A building that would take it past its limit is left open.
+fn joined(roof: &Roof, level: u32, parts: Vec<Shaped>) -> Result<Roof, RoofError> {
+    let mut parts = parts.into_iter();
+    let (mut planes, mut edges) = parts.next().ok_or(RoofError::Degenerate)?;
+    if planes.len() > cadcraft_doc::MAX_ROOF_PLANES {
+        return Err(RoofError::TooComplex);
+    }
+    for (more, more_edges) in parts {
         if planes.len() + more.len() > cadcraft_doc::MAX_ROOF_PLANES {
             continue;
         }
         planes.extend(more);
         edges.extend(more_edges);
-        fit = fit.max(less);
     }
-
-    let made = Roof {
+    Ok(Roof {
         id: roof.id,
         level,
         pitch_rise: roof.pitch_rise,
@@ -1140,8 +1124,12 @@ pub fn fit_roof(model: &ArchModel, level: u32, roof: &Roof) -> Result<(Roof, Opt
         shape: roof.shape.clone(),
         trim: roof.trim,
         ..Roof::default()
-    };
-    Ok((made, fit))
+    })
+}
+
+/// Why a level has no outline for a roof.
+fn no_outline(model: &ArchModel, level: u32) -> RoofError {
+    if model.walls.iter().any(|w| w.exterior && is_eave_wall(model, w, level)) { RoofError::BadFootprint } else { RoofError::NoWalls }
 }
 
 /// Whether the style or a directive took `planes` past the plain roof.
@@ -1167,14 +1155,28 @@ pub fn build_roof_or_plain(model: &ArchModel, level: u32, roof: &Roof) -> Result
 
 /// [`build_roof_or_plain`], and what the roof had to give up beside a higher storey.
 pub fn fit_roof_or_plain(model: &ArchModel, level: u32, roof: &Roof) -> Result<(Roof, Option<Fit>), RoofError> {
-    match fit_roof(model, level, roof) {
+    let made = over_walls_or_plain(model, level, roof);
+    let simple = Roof { shape: Default::default(), ..roof.clone() };
+    let bare = crate::roof_eaves::without_own(model);
+    let mut why = RoofError::Skeleton;
+    for (model, wish) in [(model, roof), (model, &simple), (&bare, &simple)] {
+        match crate::roof_storeys::beside_storeys(model, level, wish, made.clone()) {
+            Err(e) if e.is_shape() => why = e,
+            Ok((parts, fit)) => return joined(roof, level, parts).map(|made| (made, fit)),
+            Err(e) => return Err(e),
+        }
+    }
+    Err(why)
+}
+
+fn over_walls_or_plain(model: &ArchModel, level: u32, roof: &Roof) -> Result<Roofed, RoofError> {
+    match over_walls(model, level, roof) {
         Err(e) if e.is_shape() => {
             let simple = Roof { shape: Default::default(), ..roof.clone() };
-            let (plain, fit) = match fit_roof(model, level, &simple) {
-                Err(e) if e.is_shape() => fit_roof(&crate::roof_eaves::without_own(model), level, &simple)?,
-                other => other?,
-            };
-            Ok((Roof { shape: roof.shape.clone(), ..plain }, fit))
+            match over_walls(model, level, &simple) {
+                Err(e) if e.is_shape() => over_walls(&crate::roof_eaves::without_own(model), level, &simple),
+                other => other,
+            }
         }
         other => other,
     }

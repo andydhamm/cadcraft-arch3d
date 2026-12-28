@@ -293,7 +293,7 @@ impl ArchModel {
 
     /// The roofs' count, values, planes, edges and ids.
     fn check_roofs(&self, messages: &mut Vec<String>) {
-        if self.roofs.len() > MAX_ROOFS {
+        if self.roofs.len().max(self.covered_roofs.len()) > MAX_ROOFS {
             messages.push(format!("model has {} roofs, max {MAX_ROOFS}", self.roofs.len()));
         }
 
@@ -334,7 +334,7 @@ impl ArchModel {
             }
         }
 
-        for id in repeated(self.roofs.iter().map(|x| x.id)) {
+        for id in repeated(self.roofs.iter().chain(&self.covered_roofs).map(|x| x.id)) {
             messages.push(format!("duplicate roof id {}", id));
         }
     }
@@ -485,7 +485,7 @@ impl ArchModel {
                 self.stale_next_id("next_id", self.next_id, self.walls.iter().map(|x| x.id.0).max()),
                 self.stale_next_id("next_opening_id", self.next_opening_id, self.openings.iter().map(|x| x.id.0).max()),
                 self.stale_next_id("next_room_id", self.next_room_id, self.rooms.iter().map(|x| x.id.0).max()),
-                self.stale_next_id("next_roof_id", self.next_roof_id, self.roofs.iter().map(|x| x.id.0).max()),
+                self.stale_next_id("next_roof_id", self.next_roof_id, self.roofs.iter().chain(&self.covered_roofs).map(|x| x.id.0).max()),
                 self.stale_next_id("next_dormer_id", self.next_dormer_id, self.dormers.iter().map(|x| x.id.0).max()),
                 self.stale_next_id("next_stair_id", self.next_stair_id, self.stairs.iter().map(|x| x.id.0).max()),
                 self.stale_next_id("next_railing_id", self.next_railing_id, self.railings.iter().map(|x| x.id.0).max()),

@@ -390,26 +390,25 @@ not fit under the top of its wall.
 later; both take the same settings, and the Properties of a selected roof show them. `level` names another level, by
 its name or its number (`"level": 0`); a level the drawing does not have is refused.
 
-Where a higher storey stands on part of the level, the roof covers the rest and runs up against the walls of that storey,
-with no eave and no overhang there. It follows when the storey changes, moves to another height or is deleted. A level
-with a storey on all of it has nothing to roof, and the command says so; when such a storey is drawn over a roof, the roof
-goes, and the reply of the command names it under `roofsRemoved`. A small tower counts as a storey from 1 m² of floor on;
-the roof of its own level covers it, in plain slopes where the style is not for one so small.
-Where every side of the rest would be an end wall, as between two towers, the roof slopes from these sides. When the roof
-of a deep wing gets higher than the storey, an upright wall closes it over the storey's wall; a flatter pitch keeps it
-below.
+Where a higher storey stands on part of the level and the roof would go into it, the roof covers the rest and runs up
+against the walls of that storey, with no eave and no overhang there. Any other roof is left as it is. It follows when
+the storey changes, moves to another height or is deleted. A level with a storey on all of it has nothing to roof, and
+`roofauto` says so; when such a storey is drawn over a roof, the roof goes, and the reply of the command names it under
+`roofsRemoved`. It comes back with its settings when that storey goes or moves off (`roofsRestored`).
 
-A roof is taken only when it covers all of the rest and its slopes meet. When the one asked for does not, the eaves next
-to a corner of the storey get less of the overhang, or none; or the roof is that of the whole building cut off at the
-storey, as it is for a `shed` or `flat` roof with the storey in the middle; or its ends are plain slopes. The reply says
-which under `warnings`, and under `roofsFitted` when the roof changed by itself. A flat roof with a parapet cannot go all
-round a storey, so it is made plain.
+Beside the storey the roof keeps its style, its overhang and its gable ends; a `flat` or `shed` roof keeps its plane and a
+flat roof its parapet. Where the slopes made for the rest would not meet, the roof is that of the whole building cut off
+at the storey. When even that does not close, the eaves next to the storey hang over less, or all of them do, or the
+slopes are plain. The reply says which under `warnings`, and under `roofsFitted` when the roof changed by itself. Where
+the roof is higher than the storey it ends at, an upright wall closes it over the storey's wall.
 
 Attic rooms whose walls end under the roof leave it whole, and so does a building beside the level unless its walls are
 higher than the whole roof. While the outside walls of a storey do not stand round one closed outline, because one was
 deleted or moved or an inside wall is marked as an outside one, the roof below stays as it was (`roofsKept` in the reply),
-and `roofauto` on that level is refused. The same goes for the walls under the roof itself, and `roofsKept` names it then
-too; a wall by itself in the garden does not matter.
+and `roofauto` on that level is refused, unless another building stands there: then that has its roof and the one under
+the storey goes on through it. The same goes for the walls under the roof itself, and `roofsKept` names it then too. When
+such a house is moved or mirrored with all its outside walls, the roof goes along. A wall by itself in the garden does
+not matter.
 
 | `style` | The roof | Its own settings |
 | --- | --- | --- |

@@ -2237,6 +2237,10 @@ pub struct ArchModel {
     pub types: Vec<WallType>,
     #[serde(default)]
     pub roofs: Vec<Roof>,
+    /// The automatic roofs that a higher storey over all of their level has taken the place of, without planes. Each comes
+    /// back when the storey goes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub covered_roofs: Vec<Roof>,
     #[serde(default)]
     pub next_roof_id: u32,
     #[serde(default)]
@@ -2418,6 +2422,7 @@ impl Default for ArchModel {
             next_opening_id: 0,
             next_room_id: 0,
             roofs: Vec::new(),
+            covered_roofs: Vec::new(),
             next_roof_id: 0,
             stairs: Vec::new(),
             next_stair_id: 0,

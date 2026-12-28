@@ -123,14 +123,20 @@ pub fn roof_top_polyline_in(model: &ArchModel, fp: Option<&Footprint>, wall: &Wa
         let mut covered = false;
         for side in [-1.0, 1.0] {
             let p = wall.start + dir * u + out * (wall.thickness / 2.0) * side;
-            for roof in model.roofs.iter().filter(|r| wall_reaches_level(wall, r.level)) {
-                for plane in &roof.planes {
-                    if let Some(z) = covering_underside(plane, p) {
-                        let inside = if side < 0.0 && single(plane) { plane.thickness * plane.slope.hypot(1.0) - UNDER_THE_TOP } else { 0.0 };
-                        z_best = z_best.min(z + inside.max(0.0));
-                        covered = covered || side > 0.0 || !single(plane);
-                    }
-                }
+            let planes = |made: bool| {
+                let roofs = model.roofs.iter().filter(move |r| wall_reaches_level(wall, r.level) && !(made && r.manual));
+                roofs.flat_map(|r| &r.planes)
+            };
+            let mut over: Vec<(&RoofPlane, f64)> = planes(false).filter_map(|q| Some((q, covering_underside(q, p)?))).collect();
+            if over.is_empty() {
+                // The edge of an automatic roof beside a higher storey can lie as far off the wall's face as corners in
+                // line do.
+                over = planes(true).filter(|q| q.is_covering() && at_border(&q.ring, p)).filter_map(|q| Some((q, underside_z_of(q, p)?))).collect();
+            }
+            for (plane, z) in over {
+                let inside = if side < 0.0 && single(plane) { plane.thickness * plane.slope.hypot(1.0) - UNDER_THE_TOP } else { 0.0 };
+                z_best = z_best.min(z + inside.max(0.0));
+                covered = covered || side > 0.0 || !single(plane);
             }
         }
         (covered && z_best.is_finite()).then_some(z_best - base)
@@ -328,6 +334,12 @@ fn ring_covers(ring: &[Vec2], p: Vec2) -> bool {
         }
     }
     ring.windows(2).any(|w| on_segment(p, w[0], w[1])) || on_segment(p, ring[0], ring[ring.len() - 1])
+}
+
+/// Whether `p` is no further from the border of `ring` than the corners of two walls in line can be.
+fn at_border(ring: &[Vec2], p: Vec2) -> bool {
+    let edges = ring.iter().zip(ring.iter().cycle().skip(1));
+    edges.into_iter().any(|(a, b)| crate::poly::point_segment_dist(p, *a, *b) <= crate::roof_cut::IN_LINE)
 }
 
 /// Whether `p` lies on the segment `a`-`b` (never on one without a length).

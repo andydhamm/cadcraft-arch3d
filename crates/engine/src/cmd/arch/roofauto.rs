@@ -8,7 +8,7 @@ use cadcraft_arch::roof::{RoofError, build_roof, fit_roof, fit_roof_or_plain, to
 use cadcraft_arch::roof_storeys::Fit;
 use cadcraft_doc::{
     Drawing,
-    arch::{ArchId, Parapet, Roof, RoofDirective, RoofShape, RoofStyle, Wall},
+    arch::{ArchId, ArchModel, Parapet, Roof, RoofDirective, RoofShape, RoofStyle, Wall},
 };
 use serde_json::{Value, json};
 
@@ -270,7 +270,11 @@ pub(super) fn change_end(s: &mut Session, id: ArchId, change: impl Fn(&mut Wall)
     let over = |r: &&Roof| !r.manual && !r.hand_edited && super::delete::outside_walls(model, r.level).0.contains(&id);
     let mut levels = Vec::new();
     for roof in trial.roofs.iter().filter(over) {
-        build_roof(&trial, roof.level, roof).map_err(refusal)?;
+        // One over walls that stand round no outline stays as it is.
+        match build_roof(&trial, roof.level, roof) {
+            Err(e) if !has_loose_walls(&trial, roof.level) => return Err(refusal(e)),
+            _ => {}
+        }
         levels.push(roof.level);
     }
     let doc = s.doc_mut()?;
@@ -418,6 +422,7 @@ fn run_roofauto(s: &mut Session, p: &Value) -> Result<Value> {
         rebuilt = true;
     }
 
+    doc.arch.covered_roofs.retain(|r| r.level != target_level);
     apply_ends(&mut doc.arch, &directives);
     cadcraft_arch::ceiling::reseat(&mut doc.arch, &seated);
     doc.touch_arch();
@@ -476,8 +481,9 @@ fn stored_roof(s: &Session, p: &Value) -> Result<Roof> {
 /// rebuilt from its stored rise, run, `overhang`/`thickness` via the
 /// same path `run_roofauto` uses (`build_roof`). A roof whose rebuild fails
 /// (e.g. the walls no longer close a supporting exterior footprint) is dropped
-/// rather than left half-built, as is a second one on its level, but one that ends at a storey whose outline is open
-/// stays as it was until that storey is closed again.
+/// rather than left half-built, as is a second one on its level. One that ends at a storey whose outline is open stays as
+/// it was until that storey is closed again, one over walls that stand round no outline until they do, and one that a
+/// storey stands on all of comes back when the storey goes.
 ///
 /// Returns the number of roofs that were rebuilt.
 pub fn refresh_auto_roofs(d: &mut Drawing) -> usize {
@@ -495,6 +501,8 @@ pub(crate) struct Refreshed {
     removed: Vec<Told>,
     /// Those that are other than before and had to give something up beside a higher storey.
     fitted: Vec<Told>,
+    /// Those that are back, the storey that stood on all of their level having gone.
+    restored: Vec<Told>,
 }
 
 #[derive(Debug)]
@@ -514,7 +522,8 @@ impl Told {
 impl Refreshed {
     /// Say on the command line, and in the reply of the command that runs, which roofs were not rebuilt or not as asked.
     pub fn tell(self, s: &mut Session) {
-        for (roofs, what) in [(&self.kept, "stays as it was"), (&self.removed, "is gone"), (&self.fitted, "is made to fit")] {
+        let all = [(&self.kept, "stays as it was"), (&self.removed, "is gone"), (&self.fitted, "is made to fit"), (&self.restored, "is back")];
+        for (roofs, what) in all {
             for r in roofs {
                 s.echo(format!("Roof r{} of \"{}\" {what}: {}.", r.roof.0, r.level, r.why));
             }
@@ -526,14 +535,14 @@ impl Refreshed {
     pub fn keep_open(mut self, d: &Drawing, levels: &[u32]) -> Refreshed {
         for roof in d.arch.roofs.iter().filter(|r| !r.manual && !r.hand_edited && levels.contains(&r.level)) {
             self.of.push(roof.id);
-            self.kept.push(Told::new(d, roof, &"the outside walls under it do not stand round one closed outline"));
+            self.kept.push(Told::new(d, roof, &OPEN_WALLS));
         }
         self
     }
 
     /// Put `later` to it, made after it: of a roof in both, what came of it last.
     pub fn add(&mut self, later: Refreshed) {
-        for list in [&mut self.kept, &mut self.removed, &mut self.fitted] {
+        for list in [&mut self.kept, &mut self.removed, &mut self.fitted, &mut self.restored] {
             list.retain(|r| !later.of.contains(&r.roof));
         }
         self.of.extend(later.of);
@@ -543,11 +552,13 @@ impl Refreshed {
         self.kept.extend(later.kept);
         self.removed.extend(later.removed);
         self.fitted.extend(later.fitted);
+        self.restored.extend(later.restored);
     }
 
     /// `reply` with the roofs that were not rebuilt or not as asked, when there are any.
     pub fn in_reply(&self, mut reply: Value) -> Value {
-        for (key, roofs) in [("roofsKept", &self.kept), ("roofsRemoved", &self.removed), ("roofsFitted", &self.fitted)] {
+        let all = [("roofsKept", &self.kept), ("roofsRemoved", &self.removed), ("roofsFitted", &self.fitted), ("roofsRestored", &self.restored)];
+        for (key, roofs) in all {
             if roofs.is_empty() {
                 continue;
             }
@@ -563,15 +574,23 @@ impl Refreshed {
     }
 }
 
+const OPEN_WALLS: &str = "the outside walls under it do not stand round one closed outline";
+
+/// The levels with an automatic roof, or with one that a storey stands on all of.
+pub(crate) fn levels_with_roofs(m: &ArchModel) -> Vec<u32> {
+    let mut levels: Vec<u32> = m.roofs.iter().chain(&m.covered_roofs).map(|r| r.level).collect();
+    levels.sort_unstable();
+    levels.dedup();
+    levels
+}
+
 /// [`refresh_auto_roofs`] for the levels `on` accepts; the other levels' roofs stay as they are.
 pub(crate) fn refresh_auto_roofs_on(d: &mut Drawing, on: impl Fn(u32) -> bool) -> Refreshed {
     let mut done = Refreshed::default();
     let mut kept: Vec<Roof> = Vec::with_capacity(d.arch.roofs.len());
+    let mut covered: Vec<Roof> = Vec::new();
     let mut made: Vec<u32> = Vec::new();
-    let mut levels: Vec<u32> = d.arch.roofs.iter().map(|r| r.level).collect();
-    levels.sort_unstable();
-    levels.dedup();
-    let seated: Vec<ArchId> = levels.iter().flat_map(|l| cadcraft_arch::ceiling::seated_ceiling_items(&d.arch, *l)).collect();
+    let seated: Vec<ArchId> = levels_with_roofs(&d.arch).iter().flat_map(|l| cadcraft_arch::ceiling::seated_ceiling_items(&d.arch, *l)).collect();
 
     for roof in d.arch.roofs.iter() {
         if roof.manual || roof.hand_edited || !on(roof.level) {
@@ -587,28 +606,58 @@ pub(crate) fn refresh_auto_roofs_on(d: &mut Drawing, on: impl Fn(u32) -> bool) -
         match fit_roof_or_plain(&d.arch, roof.level, roof) {
             Ok((mut new_roof, fit)) => {
                 new_roof.covering = roof.covering;
+                made.push(roof.level);
+                if fit == Some(Fit::Open) && new_roof.planes == roof.planes {
+                    done.kept.push(Told::new(d, roof, &Fit::Open));
+                    kept.push(roof.clone());
+                    continue;
+                }
                 if let Some(fit) = fit.filter(|_| new_roof.planes != roof.planes) {
                     done.fitted.push(Told::new(d, roof, &fit));
                 }
                 kept.push(new_roof);
-                made.push(roof.level);
                 done.rebuilt = done.rebuilt.saturating_add(1);
             }
-            Err(why) => {
-                let row = Told::new(d, roof, &why);
-                if why == RoofError::OpenStorey {
-                    kept.push(roof.clone());
-                    done.kept.push(row);
-                } else {
-                    // Dropped rather than left as a partial one.
-                    done.removed.push(row);
-                }
+            Err(RoofError::Covered) => {
+                covered.push(Roof { planes: Vec::new(), edges: Vec::new(), ..roof.clone() });
+                done.removed.push(Told::new(d, roof, &RoofError::Covered));
             }
+            Err(_) if has_loose_walls(&d.arch, roof.level) => {
+                done.kept.push(Told::new(d, roof, &OPEN_WALLS));
+                kept.push(roof.clone());
+            }
+            // Dropped rather than left as a partial one.
+            Err(why) => done.removed.push(Told::new(d, roof, &why)),
         }
     }
+    for roof in std::mem::take(&mut d.arch.covered_roofs) {
+        if kept.iter().any(|r| r.level == roof.level) {
+            continue;
+        }
+        match fit_roof_or_plain(&d.arch, roof.level, &roof) {
+            _ if !on(roof.level) => covered.push(roof),
+            Ok((new, fit)) => {
+                done.of.push(roof.id);
+                done.restored.push(Told::new(d, &roof, &"the storey that stood on all of this level has gone"));
+                done.fitted.extend(fit.map(|fit| Told::new(d, &roof, &fit)));
+                done.rebuilt = done.rebuilt.saturating_add(1);
+                kept.push(Roof { covering: roof.covering, ..new });
+            }
+            Err(RoofError::Covered | RoofError::OpenStorey) => covered.push(roof),
+            Err(_) if has_loose_walls(&d.arch, roof.level) => covered.push(roof),
+            Err(_) => {}
+        }
+    }
+    d.arch.covered_roofs = covered;
     d.arch.roofs = kept;
     cadcraft_arch::ceiling::reseat(&mut d.arch, &seated);
     done
+}
+
+/// Whether outside walls of `level` stand round no closed outline.
+fn has_loose_walls(m: &ArchModel, level: u32) -> bool {
+    let (standing, outline) = super::delete::outside_walls(m, level);
+    !standing.is_subset(&outline)
 }
 
 #[cfg(test)]

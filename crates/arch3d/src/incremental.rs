@@ -871,8 +871,9 @@ impl Sections {
                     if finished || !model.roofs.is_empty() {
                         let level = wall.base_level;
                         let (_, fp) = footprints.entry(level).or_insert_with(|| {
+                            // A wall of another level can reach up into this one.
                             let on_level: Vec<Wall> =
-                                model.walls.iter().filter(|w| cadcraft_arch::roof::shapes_footprint(model, w, level)).cloned().collect();
+                                model.walls.iter().filter(|w| w.base_level == level || w.top_level.is_some()).cloned().collect();
                             match old_footprints.remove(&level) {
                                 Some((walls, fp)) if walls == on_level => (walls, fp),
                                 _ => (on_level, level_footprint(model, level)),

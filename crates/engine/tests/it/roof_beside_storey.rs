@@ -612,6 +612,14 @@ fn a_storey_that_stands_out_on_three_sides_has_no_roof_in_its_rooms() {
     }
 }
 
+/// Tell the four walls of the ground floor to be gables in the south and the north and eaves in the east and the west, so
+/// that one slope rises from the east all the way to a storey in the west.
+fn ridge_north(s: &mut Session) {
+    for (wall, end) in [("w0", "gable"), ("w1", "hip"), ("w2", "gable"), ("w3", "hip")] {
+        go(s, "wall.roof", json!({"id": wall, "roof": end}));
+    }
+}
+
 /// The parts of the scene that close the roof of the ground floor over a storey: the least and the greatest height of
 /// each over `x` in `at`.
 fn upright(s: &Session, at: std::ops::Range<f32>) -> Vec<(f64, f64)> {
@@ -630,6 +638,9 @@ fn upright(s: &Session, at: std::ops::Range<f32>) -> Vec<(f64, f64)> {
 fn a_roof_in_two_slopes_or_round_is_closed_over_the_storey_too() {
     for style in ["gambrel", "mansard", "arched", "curved"] {
         let mut s = stacked(&corners(0.0, 0.0, 14.0, 10.0), &[&corners(0.0, 0.0, 6.0, 10.0)], 0.0, 12);
+        if style != "mansard" {
+            ridge_north(&mut s);
+        }
         go(&mut s, "roofauto", json!({"level": 0, "style": style, "overhang": 0.4}));
         let top = (1..100).filter_map(|i| underside(&s, 6.1 + 1e-6, f64::from(i) / 10.0)).fold(0.0, f64::max);
         assert!(top > 5.8, "{style}: {top}");
@@ -680,6 +691,7 @@ fn the_higher_of_two_walls_in_line_closes_the_roof() {
 #[test]
 fn what_closes_a_framed_roof_is_not_solid() {
     let mut s = stacked(&corners(0.0, 0.0, 14.0, 10.0), &[&corners(0.0, 0.0, 6.0, 10.0)], 0.0, 12);
+    ridge_north(&mut s);
     go(&mut s, "roofauto", json!({"level": 0, "style": "gable", "overhang": 0.4, "pitch": 12}));
     assert_eq!(upright(&s, 6.0..6.3).len(), 1);
     go(&mut s, "framing", json!({"enabled": true, "walls": true, "roofs": true, "show": "house"}));
@@ -698,53 +710,230 @@ fn an_eave_goes_on_to_the_storey_over_the_inner_corner() {
     assert!((west - 6.1).abs() < 0.05 && (east - 12.5).abs() < 0.05, "{west} to {east}");
 }
 
-/// A small tower has its place in the roof as a large one does; a chimney goes through it.
+/// `planes` to a hundredth of a millimetre as one number.
+fn digest<'a>(planes: impl Iterator<Item = &'a cadcraft_doc::RoofPlane>) -> String {
+    let mut text = String::new();
+    let mut put = |v: f64| text.push_str(&format!("{} ", (v * 1e5).round() as i64));
+    for p in planes {
+        p.ring.iter().for_each(|q| [q.x, q.y].into_iter().for_each(&mut put));
+        p.base_edge.iter().for_each(|v| put(*v));
+        [p.slope, p.eave_z, p.overhang, p.thickness].into_iter().for_each(&mut put);
+        p.profile.iter().flat_map(|f| &f.points).flatten().for_each(|v| put(*v));
+        put(p.part as u8 as f64);
+    }
+    format!("{:016x}", text.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3)))
+}
+
+/// A roof over the walls alone that is sound is never touched for a storey: not when it is asked for, nor by any edit.
+/// The houses have one to three storeys, huts, parapets and all styles, straight and turned; each line is one, with its
+/// commands and after each the digests of the roofs that were sound when no roof ended at a storey.
 #[test]
-fn a_small_tower_is_a_storey() {
-    for (size, open) in [(1.6, true), (0.6, false)] {
-        let mut s = ground(10.0, 3.0);
-        ring(&mut s, [1.0, 1.0, 5.0, 4.0], "Upper", 2.7);
-        ring(&mut s, [7.0, 3.0, 7.0 + size, 3.0 + size], "Upper", 2.7);
-        go(&mut s, "roofauto", json!({"level": 0, "overhang": 0.4}));
-        let at = Vec2::new(7.0 + size / 2.0, 3.0 + size / 2.0);
-        assert_eq!(!planes(&s).iter().any(|p| point_in_polygon(&p.ring, at)), open, "{size}");
+fn a_sound_roof_stays_as_the_walls_alone_make_it() {
+    let mut checked = 0;
+    for (n, line) in include_str!("../data/roofs_over_walls.jsonl").lines().enumerate() {
+        let steps: Vec<(String, Value, std::collections::BTreeMap<u32, String>)> = serde_json::from_str(line).unwrap();
+        let mut s = Session::new();
+        for (k, (cmd, p, sound)) in steps.iter().enumerate() {
+            go(&mut s, cmd, p.clone());
+            let m = &s.doc().unwrap().arch;
+            for (level, want) in sound {
+                let planes = m.roofs.iter().filter(|r| r.level == *level).flat_map(|r| &r.planes);
+                assert_eq!(&digest(planes), want, "house {n}, step {k}, {cmd} {p}, level {level}");
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked > 300, "{checked}");
+}
+
+/// A building of any size has its roof when it is the only one, and one beside a house when it is large enough.
+#[test]
+fn a_hut_has_a_roof() {
+    let mut s = Session::new();
+    go(&mut s, "new", json!({"metric": true}));
+    ring(&mut s, [0.0, 0.0, 2.0, 1.5], "Level 1", 2.4);
+    go(&mut s, "roofauto", json!({"level": 0, "style": "gable", "overhang": 0.3}));
+    assert!((area(&s) - 2.8 * 2.3).abs() < 1e-6, "{}", area(&s));
+    let r = go(&mut s, "wall.edit", json!({"id": "w0", "thickness": 0.25}));
+    assert!(r.get("roofsKept").is_none() && !planes(&s).is_empty(), "{r}");
+}
+
+/// A storey whose walls are not all there yet is in the way of the roof of its own building alone.
+#[test]
+fn an_unfinished_storey_leaves_the_other_buildings_their_roof() {
+    let mut s = ground(10.0, 3.0);
+    ring(&mut s, [20.0, 0.0, 26.0, 4.0], "Level 1", 2.7);
+    go(&mut s, "wall", json!({"points": [[0, 0], [6, 0], [6, 8]], "thickness": 0.2, "exterior": true, "level": "Upper"}));
+    let r = go(&mut s, "roofauto", json!({"level": 0, "overhang": 0.0}));
+    assert!(r["warnings"][0].as_str().is_some_and(|w| w.contains("outside walls of a higher storey")), "{r}");
+    assert!(planes(&s).iter().any(|p| point_in_polygon(&p.ring, Vec2::new(23.0, 2.1))));
+}
+
+/// The end walls of a gable house stay gable ends beside a storey, wherever it stands and whichever end it leaves.
+#[test]
+fn the_ends_of_a_gable_roof_stay_gable_ends() {
+    let mut tried = 0;
+    for (x0, y0) in (0..5).flat_map(|i| (0..4).map(move |j| (2.5 * f64::from(i), 1.5 * f64::from(j)))) {
+        for (w, d) in [(4.0, 4.5), (3.0, 3.0), (5.5, 6.0)] {
+            if x0 + w > 14.0 || y0 + d > 9.0 {
+                continue;
+            }
+            let mut s = stacked(&corners(0.0, 0.0, 14.0, 9.0), &[&corners(x0, y0, x0 + w, y0 + d)], 0.0, 12);
+            let r = go(&mut s, "roofauto", json!({"level": 0, "style": "gable", "overhang": 0.4}));
+            let ends = [cadcraft_doc::ArchId(1), cadcraft_doc::ArchId(3)];
+            let sloped = planes(&s).iter().any(|p| p.eave_wall.is_some_and(|w| ends.contains(&w)));
+            assert!(!sloped || r["warnings"][0].as_str().is_some_and(|w| w.contains("gable ends")), "({x0}, {y0}) {w} by {d}: {r}");
+            assert_eq!(faults(&s), Vec::<String>::new(), "({x0}, {y0}) {w} by {d}");
+            tried += usize::from(!sloped);
+        }
+    }
+    assert!(tried > 30, "{tried}");
+}
+
+/// A wall under the roof gets lower: where the roof of the house alone stays whole, that beside the storey does.
+#[test]
+fn the_roof_stays_whole_when_a_wall_gets_lower() {
+    let floor = corners(0.0, 0.0, 12.0, 9.0);
+    for style in ["gable", "hip", "halfHip"] {
+        for storey in [corners(0.0, 0.0, 5.0, 5.0), corners(3.0, 3.0, 7.0, 7.0), corners(0.0, 0.0, 5.0, 9.0)] {
+            for wall in ["w0", "w1", "w2", "w3"] {
+                let lowered = |storeys: &[&[[f64; 2]]]| {
+                    let mut s = stacked(&floor, storeys, 0.0, 12);
+                    go(&mut s, "roofauto", json!({"level": 0, "style": style, "overhang": 0.4}));
+                    go(&mut s, "wall.edit", json!({"id": wall, "height": 2.4}));
+                    faults(&s)
+                };
+                if lowered(&[]).is_empty() {
+                    assert_eq!(lowered(&[&storey]), Vec::<String>::new(), "{style} {storey:?} {wall}");
+                }
+            }
+        }
     }
 }
 
-/// The roof of its own level covers a small tower too, in plain slopes where the style is not for one so small, and
-/// follows its walls; a small ring of walls on the ground has none.
+/// A flat roof stays flat round a storey in its middle and beside one at its edge, and keeps its parapet.
 #[test]
-fn a_small_tower_has_a_roof() {
-    for style in ["hip", "gable", "mansard", "gambrel", "halfHip", "arched"] {
-        let mut s = ground(10.0, 3.0);
-        ring(&mut s, [1.0, 1.0, 5.0, 4.0], "Upper", 2.7);
-        ring(&mut s, [7.0, 3.0, 8.6, 4.6], "Upper", 2.7);
-        ring(&mut s, [20.0, 0.0, 21.6, 1.6], "Level 1", 1.0);
-        go(&mut s, "roofauto", json!({"level": 0, "overhang": 0.4}));
-        go(&mut s, "roofauto", json!({"level": "Upper", "overhang": 0.4, "style": style}));
-        let over = |s: &Session, at: Vec2| s.doc().unwrap().arch.roofs.iter().flat_map(|r| &r.planes).any(|p| point_in_polygon(&p.ring, at));
-        assert!(over(&s, Vec2::new(7.7, 3.9)), "{style}");
-        assert!(!over(&s, Vec2::new(20.7, 0.9)), "{style}");
-        let tower = s.doc().unwrap().arch.walls.iter().find(|w| w.start.near(Vec2::new(7.0, 3.0), 0.2)).map(|w| w.id.0).unwrap();
-        let reply = go(&mut s, "wall.edit", json!({"id": format!("w{tower}"), "height": 2.9}));
-        assert!(reply["roofsKept"].is_null(), "{style} {reply}");
+fn a_parapet_goes_on_beside_a_storey() {
+    use cadcraft_doc::arch::PlanePart;
+    let roof = json!({"level": 0, "style": "flat", "overhang": 0.0, "parapetHeight": 0.5});
+    let part = |s: &Session, part: PlanePart| planes(s).into_iter().filter(|p| p.part == part).collect::<Vec<_>>();
+    let ground = |storey: Option<[[f64; 2]; 4]>| {
+        let storey: Vec<&[[f64; 2]]> = storey.iter().map(|s| &s[..]).collect();
+        let mut s = stacked(&corners(0.0, 0.0, 14.0, 11.0), &storey, 0.0, 12);
+        go(&mut s, "roofauto", roof.clone());
+        s
+    };
+    let alone = ground(None);
+    let all = |s: &Session, p: PlanePart| part(s, p).iter().map(|p| p.projected_area).sum::<f64>();
+    let s = ground(Some(corners(4.0, 3.0, 9.0, 8.0)));
+    assert_eq!(part(&s, PlanePart::Parapet), part(&alone, PlanePart::Parapet));
+    assert_eq!(part(&s, PlanePart::Cap), part(&alone, PlanePart::Cap));
+    assert!((all(&alone, PlanePart::Deck) - all(&s, PlanePart::Deck) - 5.2 * 5.2).abs() < 1e-6, "{}", all(&s, PlanePart::Deck));
+    // On a corner it takes the parapet there with it.
+    let s = ground(Some(corners(0.0, 0.0, 6.0, 5.0)));
+    let gone = all(&alone, PlanePart::Parapet) - all(&s, PlanePart::Parapet);
+    assert!((gone - 0.2 * (6.2 + 5.0)).abs() < 1e-6, "{gone}");
+    assert!(planes(&s).iter().all(|p| p.part != PlanePart::Slope));
+    assert_eq!(faults(&s), Vec::<String>::new());
+}
+
+/// The walls under a shed roof reach it on a turned house too, whose corners are rounded.
+#[test]
+fn the_walls_of_a_turned_house_reach_its_shed_roof() {
+    for (turn, decimals) in (0..18).map(|i| 3.7 + 19.3 * f64::from(i)).flat_map(|turn| [(turn, 3), (turn, 4), (turn, 12)]) {
+        let mut s = stacked(&corners(0.0, 0.0, 12.0, 8.0), &[&corners(0.0, 0.0, 5.0, 8.0)], turn, decimals);
+        go(&mut s, "roofauto", json!({"level": 0, "style": "shed", "overhang": 0.0}));
+        let m = &s.doc().unwrap().arch;
+        let low = m.roofs[0].planes[0].eave_wall.unwrap().0;
+        let high = m.wall(cadcraft_doc::ArchId((low + 2) % 4)).unwrap();
+        let top = cadcraft_arch::wall_top::roof_top_polyline(m, high, 0.0, 2.7).unwrap_or_default();
+        let best = top.iter().map(|p| p.y).fold(0.0, f64::max);
+        assert!((best - 2.7 - 8.1 * m.roofs[0].slope()).abs() < 0.1, "{turn}, {decimals} decimals: {top:?}");
     }
 }
 
-/// The walls of a small tower go up to its roof, as those of any building.
+/// Where a corner of the storey leaves no room for the overhang, only the eaves next to it get less.
 #[test]
-fn the_walls_of_a_small_tower_reach_its_roof() {
-    for style in ["gable", "shed"] {
+fn the_eaves_away_from_a_storey_keep_their_overhang() {
+    let mut told = 0;
+    for step in 0..60 {
+        let x = 3.0 + 0.03 * f64::from(step);
+        let mut s = stacked(&U, &[&corners(x, 0.5, x + 4.0, 4.5)], 0.0, 12);
+        let r = go(&mut s, "roofauto", json!({"level": 0, "overhang": 1.0}));
+        let south = planes(&s).iter().flat_map(|p| p.ring.clone()).map(|p| p.y).fold(f64::INFINITY, f64::min);
+        let less = r["warnings"][0].as_str().is_some_and(|w| w.contains("on all sides"));
+        assert!((south + 1.1).abs() < 1e-6 || less, "{x}: {south} {r}");
+        assert_eq!(faults(&s), Vec::<String>::new(), "{x}");
+        told += usize::from(less);
+    }
+    assert!(told < 6, "{told}");
+}
+
+/// The upright wall over a storey is one face: its two halves show no line between them in an elevation.
+#[test]
+fn an_elevation_shows_no_diagonal_on_the_wall_over_the_storey() {
+    for style in ["gable", "gambrel", "arched", "curved"] {
+        let mut s = stacked(&corners(0.0, 0.0, 14.0, 10.0), &[&corners(0.0, 0.0, 6.0, 10.0)], 0.0, 12);
+        ridge_north(&mut s);
+        go(&mut s, "roofauto", json!({"level": 0, "style": style, "overhang": 0.4}));
+        let scene = cadcraft_arch3d::build(&s.doc().unwrap().arch);
+        let view = cadcraft_arch3d::hlr::OrthoView::elevation([1.0, 0.0]).unwrap();
+        let lines = cadcraft_arch3d::hlr::visible_lines(&scene, &view);
+        let askew = lines.iter().find(|l| (l.a[0] - l.b[0]).abs() > 1.0 && (l.a[1] - l.b[1]).abs() > 0.2);
+        assert!(askew.is_none(), "{style}: {askew:?}");
+    }
+}
+
+/// A roof that a storey over all of its level took the place of comes back when that storey moves off, as it was.
+#[test]
+fn a_covered_roof_comes_back_when_the_storey_goes() {
+    let start = || {
         let mut s = ground(10.0, 3.0);
-        ring(&mut s, [1.0, 1.0, 5.0, 4.0], "Upper", 2.7);
-        ring(&mut s, [7.0, 3.0, 8.6, 4.6], "Upper", 2.7);
-        go(&mut s, "roofauto", json!({"level": "Upper", "overhang": 0.2, "pitch": 12, "style": style}));
-        let arch = s.doc().unwrap().arch.clone();
-        let tower: Vec<_> = arch.walls.iter().filter(|w| w.start.x > 6.5 && w.base_level > 0).map(|w| w.id).collect();
-        assert_eq!(tower.len(), 4);
-        let scene = cadcraft_arch3d::build(&arch);
-        let top = scene.meshes.iter().filter(|m| tower.contains(&m.object)).map(|m| m.bounds().max[2]).fold(0.0, f64::max);
-        assert!(top > 3.0 + 2.7 + 0.5, "{style} {top}");
+        go(&mut s, "roofauto", json!({"level": 0, "style": "halfHip", "overhang": 0.3, "pitch": 9}));
+        let was = s.doc().unwrap().arch.roofs.clone();
+        let r = ring(&mut s, [0.0, 0.0, 10.0, 8.0], "Upper", 2.7);
+        assert!(planes(&s).is_empty() && r["roofsRemoved"][0]["id"] == "r0", "{r}");
+        (s, was)
+    };
+    let walls: Vec<String> = (4..8).map(|n| cadcraft_doc::arch_handle(cadcraft_doc::ArchId(n)).hex()).collect();
+    let moves: [(&str, Value); 4] = [
+        ("move", json!({"handles": walls, "delta": [30.0, 0.0]})),
+        ("level.edit", json!({"level": "Upper", "elevation": 12.0})),
+        ("level.delete", json!({"level": "Upper"})),
+        ("erase", json!({"handles": walls})),
+    ];
+    for (cmd, p) in moves {
+        let (mut s, was) = start();
+        let r = go(&mut s, cmd, p);
+        assert_eq!(s.doc().unwrap().arch.roofs, was, "{cmd}: {r}");
+        assert_eq!(r["roofsRestored"][0]["id"], "r0", "{cmd}: {r}");
+        assert!(s.doc().unwrap().arch.covered_roofs.is_empty());
+        go(&mut s, "undo", json!({}));
+        assert!(planes(&s).is_empty(), "{cmd}");
+    }
+    // A roof asked for in the meantime takes its place.
+    let (mut s, _) = start();
+    go(&mut s, "level.edit", json!({"level": "Upper", "elevation": 12.0}));
+    go(&mut s, "roofauto", json!({"level": 0, "style": "hip"}));
+    assert_eq!(s.doc().unwrap().arch.roofs.len(), 1);
+}
+
+/// A house whose outside walls stand open keeps its roof when it is moved or mirrored, and the roof goes along.
+#[test]
+fn a_house_with_an_open_wall_keeps_its_roof_when_it_moves() {
+    let house: Vec<String> = [0, 2, 3].map(|n| cadcraft_doc::arch_handle(cadcraft_doc::ArchId(n)).hex()).to_vec();
+    let moves = [
+        ("move", json!({"handles": house, "delta": [30.0, 0.0]}), 35.0),
+        ("mirror", json!({"handles": house, "p1": [-5, 0], "p2": [-5, 1], "erase": true}), -15.0),
+    ];
+    for (cmd, p, x) in moves {
+        let mut s = ground(10.0, 3.0);
+        go(&mut s, "roofauto", json!({"level": 0, "overhang": 0.4}));
+        let was = area(&s);
+        go(&mut s, "wall.delete", json!({"id": "w1"}));
+        let r = go(&mut s, cmd, p);
+        assert!((area(&s) - was).abs() < 1e-6, "{cmd}: {r}");
+        assert!(planes(&s).iter().any(|p| point_in_polygon(&p.ring, Vec2::new(x, 4.1))), "{cmd}: {:?}", planes(&s));
     }
 }
 
@@ -818,6 +1007,7 @@ fn a_roof_above_the_storey_it_ends_at_is_closed_there() {
         ring(&mut s, [0.0, 0.0, 14.0, 10.0], "0", 2.7);
         go(&mut s, "level", json!({"name": "Upper", "elevation": 3.0}));
         ring(&mut s, [0.0, 0.0, 6.0, 10.0], "Upper", 2.7);
+        ridge_north(&mut s);
         go(&mut s, "roofauto", json!({"level": 0, "style": "gable", "overhang": 0.4, "pitch": pitch}));
         let edge = underside(&s, 6.1 + 1e-6, 5.0).unwrap();
         let scene = cadcraft_arch3d::build(&s.doc().unwrap().arch);

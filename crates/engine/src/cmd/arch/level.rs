@@ -644,10 +644,11 @@ fn run_level_delete(s: &mut Session, p: &Value) -> Result<Value, EngineError> {
     let (gone, roofs) = super::delete::with_ceilings(s, |d| {
         let height = |m: &ArchModel, l: u32| m.level(l).map_or(f64::NEG_INFINITY, |l| l.elevation);
         // The roofs below ended at what stood on the level.
-        let below: Vec<_> = d.arch.roofs.iter().filter(|r| height(&d.arch, r.level) < level.elevation).map(|r| r.id).collect();
+        let below: Vec<_> =
+            d.arch.roofs.iter().chain(&d.arch.covered_roofs).filter(|r| height(&d.arch, r.level) < level.elevation).map(|r| r.id).collect();
         let gone = d.arch.remove_level(level.index);
         super::furnish::drop_unused_symbols(&mut d.arch);
-        let under = d.arch.roofs.iter().filter(|r| below.contains(&r.id)).map(|r| r.level);
+        let under = d.arch.roofs.iter().chain(&d.arch.covered_roofs).filter(|r| below.contains(&r.id)).map(|r| r.level);
         let (on, open): (Vec<u32>, Vec<u32>) = under.partition(|l| roof_follows(&d.arch, *l));
         let roofs = refresh_auto_roofs_on(d, |l| on.contains(&l)).keep_open(d, &open);
         cadcraft_arch::area::refresh_areas(&mut d.arch);

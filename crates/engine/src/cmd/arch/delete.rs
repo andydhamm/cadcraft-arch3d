@@ -11,7 +11,7 @@ use cadcraft_doc::{Drawing, Handle, Wall};
 use cadcraft_geom::point_in_polygon;
 use serde_json::{Value, json};
 
-use super::roofauto::refresh_auto_roofs_on;
+use super::roofauto::{levels_with_roofs, refresh_auto_roofs_on};
 use crate::cmd::{CommandSpec, bad, distinct, run_within};
 use crate::{Result, Session};
 
@@ -84,7 +84,7 @@ pub(crate) fn outside_walls(m: &ArchModel, level: u32) -> (HashSet<ArchId>, Hash
 /// garden or inside a building, is none of the roof's.
 pub(crate) fn roof_follows(m: &ArchModel, level: u32) -> bool {
     let standing = standing_walls(m, level);
-    let buildings = cadcraft_arch::roof::roofed_footprints(m, level, false);
+    let buildings = cadcraft_arch::roof::outer_footprints(m, level);
     let outline: HashSet<ArchId> = buildings.iter().flat_map(|fp| fp.edges.iter().map(|e| e.wall)).collect();
     let loose: Vec<&Wall> = m.walls.iter().filter(|w| standing.contains(&w.id) && !outline.contains(&w.id)).collect();
     if loose.is_empty() {
@@ -118,7 +118,7 @@ pub(crate) fn storeys_from(m: &ArchModel, level: u32) -> Vec<u32> {
 /// own or that of a storey it ends at, it stays as it was, and the next wall drawn there rebuilds it.
 fn delete_walls(s: &mut Session, ids: &[ArchId]) -> Result<Value> {
     let (gone, roofs) = with_ceilings(s, |d| {
-        let mut levels: Vec<u32> = d.arch.roofs.iter().map(|r| r.level).collect();
+        let mut levels = levels_with_roofs(&d.arch);
         levels.retain(|l| {
             let mut standing = storeys_from(&d.arch, *l).into_iter().map(|on| standing_walls(&d.arch, on));
             standing.any(|walls| ids.iter().any(|id| walls.contains(id)))

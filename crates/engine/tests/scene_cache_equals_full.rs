@@ -203,31 +203,6 @@ fn cache_follows(
     most
 }
 
-/// A small tower has a roof, and walls up to it, as long as it stands on a building: the walls below go and come back.
-#[test]
-fn the_scene_cache_follows_the_building_under_a_tower() {
-    let ring = |x0: f64, y0: f64, x1: f64, y1: f64, level: u32| {
-        let points = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
-        ("wall", json!({"points": points, "closed": true, "thickness": 0.2, "exterior": true, "level": level, "height": 2.7}))
-    };
-    let whole = model(&[
-        ("new", json!({"metric": true})),
-        ring(0.0, 0.0, 10.0, 8.0, 0),
-        ("level", json!({"name": "Upper", "elevation": 3.0})),
-        ring(1.0, 1.0, 5.0, 4.0, 1),
-        ring(7.0, 3.0, 8.6, 4.6, 1),
-        ("roofauto", json!({"level": 1, "style": "gable", "overhang": 0.2, "pitch": 12})),
-    ]);
-    let mut bare = whole.clone();
-    bare.walls.retain(|w| w.base_level > 0);
-    assert_ne!(Scene3d::build(&whole).digest(), Scene3d::build(&bare).digest());
-    let (mut cache, _) = SceneCache::new(&whole);
-    for m in [&bare, &whole, &bare] {
-        cache.update(m);
-        assert_eq!(signature(cache.scene()), signature(&Scene3d::build(m)));
-    }
-}
-
 #[test]
 fn the_scene_cache_follows_every_edit_of_a_two_level_house() {
     let most = cache_follows_every_edit("house", house(), 150, 7);

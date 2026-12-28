@@ -6,7 +6,7 @@
 //! planes are a partition of the outline, so walls, ceilings and drawings read them as any roof's.
 
 use crate::ceiling::underside_z_of;
-use crate::roof::{Footprint, RoofError, RoofGeom, slopes_over};
+use crate::roof::{Footprint, FootprintEdge, RoofError, RoofGeom, slopes_over};
 use crate::roof_eaves::{eave_at, has_own, outline, overhang_at};
 use cadcraft_doc::arch::{FLAT_ROOF_FALL, Parapet, PlanePart, RoofProfile, RoofShape, RoofStyle};
 use cadcraft_doc::{ArchId, ArchModel, Roof, RoofDirective, RoofEdge, RoofEdgeKind, RoofPlane};
@@ -249,6 +249,38 @@ fn ends_of(model: &ArchModel, roof: &Roof, fp: &Footprint) -> Vec<End> {
         return ends;
     }
     fp.edges.iter().map(|e| if e.against { End::Gable } else { End::Eave }).collect()
+}
+
+/// Whether the roof over `fp` is one plane, flat or a shed.
+pub(crate) fn is_single(model: &ArchModel, roof: &Roof, fp: &Footprint) -> bool {
+    matches!(roof.shape.style, RoofStyle::Flat | RoofStyle::Shed) || fp.edges.iter().any(|e| directive(model, e.wall) == RoofDirective::Shed)
+}
+
+/// `model` with what the roof over the whole building `fp` does over each of its walls written to them, so that a roof
+/// over a part of the building does the same there.
+pub(crate) fn with_ends(model: &ArchModel, roof: &Roof, fp: &Footprint) -> ArchModel {
+    let mut told = model.clone();
+    if roof.shape.is_plain() || is_single(model, roof, fp) {
+        return told;
+    }
+    for (e, end) in fp.edges.iter().zip(ends_of(model, roof, fp)) {
+        let wall = told.walls.iter_mut().find(|w| w.id == e.wall && w.roof_directive == RoofDirective::Auto && !w.is_curved());
+        if let Some(wall) = wall {
+            wall.roof_directive = match end {
+                End::Gable => RoofDirective::Gable,
+                End::DutchGable => RoofDirective::DutchGable,
+                End::HalfHip => RoofDirective::HalfHip,
+                End::Eave => RoofDirective::Hip,
+            };
+        }
+    }
+    told
+}
+
+/// Whether nothing would slope over the part `fp` of a building, all its own sides being told to be gable ends.
+pub(crate) fn all_gables(model: &ArchModel, fp: &Footprint) -> bool {
+    let level = |e: &FootprintEdge| e.against || directive(model, e.wall) == RoofDirective::Gable;
+    fp.meets_storey() && fp.edges.iter().all(level)
 }
 
 fn over_skeleton(model: &ArchModel, level: u32, roof: &Roof, fp: &Footprint) -> Result<Shaped, RoofError> {
@@ -729,7 +761,7 @@ fn half_hip(model: &ArchModel, geom: &RoofGeom, roof: &Roof, i: usize, planes: &
 }
 
 /// The outline as eaves, as the plain roof stores them.
-fn outline_edges(outline: &Footprint, planes: &[RoofPlane]) -> Vec<RoofEdge> {
+pub(crate) fn outline_edges(outline: &Footprint, planes: &[RoofPlane]) -> Vec<RoofEdge> {
     let z = |p: Vec2| {
         let over = planes.iter().filter(|q| q.is_covering() && crate::ceiling::ring_holds(&q.ring, p));
         over.filter_map(|q| underside_z_of(q, p)).fold(f64::INFINITY, f64::min)

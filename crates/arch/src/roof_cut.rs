@@ -28,7 +28,7 @@ const SAME: f64 = 1e-9;
 /// How far the wall of a storey is taken back past the eave in line with it (metres).
 const BACK: f64 = 0.1;
 /// Furthest that a corner of the eaves can be from the corner of the walls, in overhangs.
-const FARTHEST: f64 = 10.0;
+const FARTHEST: f64 = 3.0;
 /// Highest step between two slopes that is none (metres).
 const STEP: f64 = 0.01;
 /// The least length of a border that is looked at (metres).
@@ -339,10 +339,17 @@ fn over(ring: &[Vec2], real: &Footprint, up: Vec2) -> Result<Rings, RoofError> {
     Ok(left.iter().map(|r| crate::poly::ensure_ccw(r)).collect())
 }
 
-/// `planes` cut off where they go past `real`.
+/// `planes` cut off where they go past `real`. One that loses nothing stays as it is.
 pub(crate) fn cut(planes: &[RoofPlane], real: &Footprint) -> Result<Vec<RoofPlane>, RoofError> {
-    let rings = planes.iter().map(|p| Ok(over(&p.ring, real, uphill(p))?.into_iter().map(move |ring| with_ring(p, ring))));
-    Ok(rings.collect::<Result<Vec<_>, _>>()?.into_iter().flatten().collect())
+    let mut out = Vec::new();
+    for p in planes {
+        let rings = over(&p.ring, real, uphill(p))?;
+        match rings.as_slice() {
+            [one] if (ring_area(one) - ring_area(&p.ring).abs()).abs() < 1e-9 => out.push(p.clone()),
+            _ => out.extend(rings.into_iter().map(|ring| with_ring(p, ring))),
+        }
+    }
+    Ok(out)
 }
 
 /// The roofs over the parts of one building, each with its outline, as one. Where the overhangs of two meet at an inner
@@ -457,7 +464,10 @@ pub(crate) fn is_whole(planes: &[RoofPlane], real: &[Footprint], border: Border)
         };
         for (_, (q, _)) in covering.iter().zip(&boxes).enumerate().filter(|(j, (_, bounds))| *j != i && near(bounds)) {
             for (u, v) in ring_edges(&q.ring).filter(|(r, s)| (*s - *r).dot(b - a) < 0.0).filter_map(|(r, s)| common(a, b, r, s, IN_LINE)) {
-                if border == Border::Level && !(meet(p, q, u) && meet(p, q, v)) {
+                // A round slope can leave the other between the ends.
+                let places = [0.0, 0.25, 0.5, 0.75, 1.0].map(|k| u + (v - u) * k);
+                let at = if p.profile.is_some() || q.profile.is_some() { &places[..] } else { &[u, v][..] };
+                if border == Border::Level && !at.iter().all(|at| meet(p, q, *at)) {
                     return false;
                 }
                 met += u.dist(v);
@@ -478,14 +488,10 @@ fn ring_edges(ring: &[Vec2]) -> impl Iterator<Item = (Vec2, Vec2)> + '_ {
     ring.iter().copied().zip(ring.iter().copied().cycle().skip(1))
 }
 
-/// Whether the slopes `p` and `q` are at one height over `at`. Eaves of unlike heights or pitches start a slope each at
-/// its own; what has to agree then is the height over the eave. Over the end slope of a Dutch gable stands a wall.
+/// Whether the slopes `p` and `q` are at one height over `at`. Over the end slope of a Dutch gable stands a wall.
 fn meet(p: &RoofPlane, q: &RoofPlane, at: Vec2) -> bool {
     if (p.part == PlanePart::Skirt) != (q.part == PlanePart::Skirt) {
         return true;
     }
-    let Some((y, z)) = underside_z_of(p, at).zip(underside_z_of(q, at)) else { return false };
-    let rise = |s: &RoofPlane| s.profile_height(at).or(s.distance(at).map(|d| d * s.slope)).unwrap_or(0.0);
-    let alike = p.profile == q.profile && (p.overhang - q.overhang).abs() < SAME;
-    (y - z).abs() < STEP || (alike && (rise(p) - rise(q)).abs() < STEP)
+    underside_z_of(p, at).zip(underside_z_of(q, at)).is_some_and(|(y, z)| (y - z).abs() < STEP)
 }

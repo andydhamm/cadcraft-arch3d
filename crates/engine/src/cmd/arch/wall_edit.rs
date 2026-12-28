@@ -13,7 +13,7 @@ use cadcraft_geom::{Mat3, Vec2};
 use serde_json::{Value, json};
 
 use super::delete::{roof_follows, standing_walls, storeys_from, with_ceilings};
-use super::roofauto::refresh_auto_roofs_on;
+use super::roofauto::{levels_with_roofs, refresh_auto_roofs_on};
 use super::wall::MIN_INSIDE_RADIUS;
 use super::wall_split::wall_type_default;
 use super::{DEFAULT_EXT_THICKNESS, DEFAULT_INT_THICKNESS, MIN_WALL_THICKNESS, wall_layers};
@@ -41,7 +41,7 @@ pub(crate) fn change_walls<T>(s: &mut Session, moved: Option<(&[ArchId], &Mat3)>
         let ids: HashSet<ArchId> = storeys_from(m, level).into_iter().flat_map(|l| standing_walls(m, l)).collect();
         m.walls.iter().filter(|w| ids.contains(&w.id)).cloned().collect()
     };
-    let mut levels: Vec<u32> = before.roofs.iter().map(|r| r.level).collect();
+    let mut levels = levels_with_roofs(&before);
     levels.retain(|l| outside(&before, *l) != outside(&after, *l));
     let (mut levels, open): (Vec<u32>, Vec<u32>) = levels.into_iter().partition(|l| roof_follows(&after, *l));
     // A house copied with its roof has it already.

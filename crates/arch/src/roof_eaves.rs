@@ -6,10 +6,11 @@
 
 use crate::roof::{Footprint, FootprintEdge, RoofError, geometry_with, outset_footprint, planes_over};
 use crate::roof_cut::{self, Piece, Spread};
-use crate::roof_shape::{Shaped, elevation, plane_edges, shared};
+use crate::roof_shape::{Shaped, clean, elevation, plane_edges, shared};
 use cadcraft_doc::arch::PlanePart;
 use cadcraft_doc::{ArchId, ArchModel, Roof, RoofPlane};
-use cadcraft_geom::Vec2;
+use cadcraft_geom::bool2d::{BoolOp, boolean_regions};
+use cadcraft_geom::{Polyline, Vec2};
 
 /// Lengths this close are one (metres).
 const SAME: f64 = 1e-9;
@@ -107,6 +108,9 @@ pub(crate) fn build(model: &ArchModel, level: u32, roof: &Roof, fp: &Footprint, 
         outline.edges.iter().map(|e| if e.against { f64::INFINITY } else { of(e.wall) }).collect()
     };
     let geom = geometry_with(model, level, &flush, wide.fp.clone(), &at)?;
+    if !fp.meets_storey() {
+        return cut_to(&real.fp, &wide.fp, planes_over(&geom, &flush)?, (&over, &eaves));
+    }
     let mut pieces = Vec::new();
     for (_, plane) in planes_over(&geom, &flush)? {
         let start = Vec2::new(plane.base_edge[0], plane.base_edge[1]);
@@ -137,6 +141,42 @@ pub(crate) fn build(model: &ArchModel, level: u32, roof: &Roof, fp: &Footprint, 
     }
     let edges = plane_edges(&real.fp, &planes);
     Ok((planes, edges))
+}
+
+/// The planes made over the outline `wide`, whose edges have the overhangs `over` and the eave heights `eaves`, trimmed
+/// to `real`.
+fn cut_to(real: &Footprint, wide: &Footprint, made: Vec<(usize, RoofPlane)>, (over, eaves): (&[f64], &[f64])) -> Result<Shaped, RoofError> {
+    let mut planes = Vec::new();
+    for (_, plane) in made {
+        let start = Vec2::new(plane.base_edge[0], plane.base_edge[1]);
+        let nearest = (0..wide.outer.len()).min_by(|a, b| gap(wide, *a, start).total_cmp(&gap(wide, *b, start)));
+        let i = nearest.ok_or(RoofError::Degenerate)?;
+        let (Some(edge), Some(over), Some(eave)) = (real.edges.get(i), over.get(i), eaves.get(i)) else { return Err(RoofError::Degenerate) };
+        for ring in trimmed(&plane.ring, &real.outer)? {
+            planes.push(RoofPlane {
+                base_edge: eave_line(edge, &ring),
+                projected_area: crate::poly::ring_area(&ring),
+                overhang: *over,
+                eave_z: *eave,
+                part: PlanePart::Skirt,
+                ring,
+                ..plane.clone()
+            });
+        }
+    }
+    if planes.is_empty() {
+        return Err(RoofError::Degenerate);
+    }
+    let edges = plane_edges(real, &planes);
+    Ok((planes, edges))
+}
+
+/// The parts of `ring` over `outline`.
+fn trimmed(ring: &[Vec2], outline: &[Vec2]) -> Result<Vec<Vec<Vec2>>, RoofError> {
+    let line = |r: &[Vec2]| [Polyline::from_points(r, true)];
+    let parts = boolean_regions(&line(ring), &line(outline), BoolOp::Intersect).map_err(|_| RoofError::Skeleton)?;
+    let rings = parts.iter().map(|p| clean(p.vertices.iter().map(|v| v.p).collect()));
+    Ok(rings.filter(|r| crate::poly::ring_area(r) > 1e-6).map(|r| crate::poly::ensure_ccw(&r)).collect())
 }
 
 fn gap(outline: &Footprint, i: usize, p: Vec2) -> f64 {
