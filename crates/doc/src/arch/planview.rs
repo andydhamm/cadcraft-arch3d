@@ -270,6 +270,16 @@ impl LookParts {
             transparency: if self.transparency { now.transparency } else { found.transparency },
         }
     }
+
+    /// The parts that are meant in both.
+    pub fn and(self, o: LookParts) -> LookParts {
+        LookParts::new(self.on && o.on, self.frozen && o.frozen, self.transparency && o.transparency)
+    }
+
+    /// These parts but for those of `o`.
+    pub fn without(self, o: LookParts) -> LookParts {
+        self.and(LookParts::new(!o.on, !o.frozen, !o.transparency))
+    }
 }
 
 impl Drawing {
@@ -287,11 +297,19 @@ impl Drawing {
     }
 
     /// Somebody set the parts of each layer that `set` names, be it to what they were already: these are one's own now, on
-    /// the sheets and under the next plan view too.
+    /// the sheets and under the next plan view too. The drawing says so from then on, or a reader would have to guess whose
+    /// doing they are ([`Self::learn_plan_layers`]).
     pub fn own_layers(&mut self, set: impl Fn(&Layer) -> LookParts) {
+        self.arch.plan_layers_kept |= !self.arch.is_empty();
         if !self.arch.plan_layers.is_empty() {
             self.find_layers(|l, found| set(l).of(LayerLook::of(l), found));
         }
+    }
+
+    /// What a copy of the layers keeps of the plan views ([`crate::LayerState::plan_layers`]). In a drawing without a house
+    /// there is nothing to say.
+    pub fn plan_layers_for_copy(&self) -> Option<Vec<PlanLayer>> {
+        (!self.arch.is_empty() || !self.arch.plan_layers.is_empty()).then(|| self.arch.plan_layers.clone())
     }
 
     /// Whether a plan view made one of these `parts` of the layer `name` what it is.
@@ -350,40 +368,81 @@ impl Drawing {
         found.or_else(|| self.layer(layer).map(LayerLook::of)).unwrap_or(LayerLook { on: true, ..Default::default() })
     }
 
-    /// Work out what the open plan view changed on the layers, in a drawing of a program that keeps no record of it.
+    /// Work out what plan views changed on the layers, in a drawing of a program that keeps no record of it: the open one, or
+    /// with none open the one that closed last, as its layers stay.
     pub fn learn_plan_layers(&mut self) {
         if self.arch.plan_layers_kept || !self.arch.plan_layers.is_empty() {
             return;
         }
         let open = self.arch.active_plan_view.as_deref().and_then(|v| self.arch.plan_view(v));
-        if let Some(records) = open.map(|v| v.changes_in(&self.layers)) {
+        let records = self.changes_under(open, &self.layers);
+        if open.is_some() || !records.is_empty() {
             self.arch.plan_layers = records;
             self.arch.plan_layers_kept = true;
         }
     }
 
-    /// What a plan view had changed on `saved`, a copy of the layers that says nothing of it. It is the view that explains
-    /// the copy best, if more than half of the layers it changes are as it makes them; none for a copy of one's own. Only a
-    /// view that had been open by then counts: it made its annotation layer. A drawing without a house has had none.
+    /// What plan views had changed on `saved`, a copy of the layers that says nothing of it; nothing for a copy of one's own.
     pub fn plan_layers_in(&self, saved: &[Layer]) -> Vec<PlanLayer> {
-        let mut best: Option<(usize, &PlanView)> = None;
+        self.changes_under(None, saved)
+    }
+
+    /// What plan views had changed on the layers `saved` when `open` was the open one, or the view that explains them best
+    /// ([`Self::view_behind`]). Each part of a layer that is as the view makes it is the view's doing, any other is one's own;
+    /// whether one had turned off oneself what the view turns off as well nobody can tell. What the view leaves as it was is
+    /// from the view before it, and so on: Electrical turns no layer on, and a roof plan leaves the layers it turns off as
+    /// faded as they were.
+    fn changes_under(&self, open: Option<&PlanView>, saved: &[Layer]) -> Vec<PlanLayer> {
+        let now: Vec<LayerLook> = saved.iter().map(LayerLook::of).collect();
+        let mut found = now.clone();
+        let mut left = vec![LookParts::ALL; saved.len()];
+        let mut view = open.or_else(|| self.view_behind(saved, &left));
+        while let Some(v) = view {
+            let looks = saved.iter().zip(v.looks_of(saved)).zip(v.sets(saved));
+            for (((l, (plain, made)), sets), (found, left)) in looks.zip(found.iter_mut().zip(&mut left)) {
+                let was = PlanLayer::new(l.name.clone(), plain, made).found_of(LayerLook::of(l));
+                *found = left.and(sets).of(was, *found);
+                *left = left.without(sets);
+            }
+            // It has changed something of what was left, so this ends.
+            view = self.view_behind(saved, &left);
+        }
+        let changed = saved.iter().zip(found.into_iter().zip(now)).filter(|(_, (found, now))| found != now);
+        changed.map(|(l, (found, now))| PlanLayer::new(l.name.clone(), found, now)).collect()
+    }
+
+    /// The plan view that explains these `parts` of the layers `saved` best, if more than half of the layers it changes there
+    /// are as it makes them. Only a view that had been open by then counts: it made its annotation layer. A drawing without a
+    /// house has had none.
+    fn view_behind(&self, saved: &[Layer], parts: &[LookParts]) -> Option<&PlanView> {
+        let plain = |(l, parts): (&Layer, &LookParts)| parts.of(LayerLook::of(l), plain_look(&l.name)) == plain_look(&l.name);
+        if self.arch.is_empty() || saved.iter().zip(parts).all(plain) {
+            return None;
+        }
         let had = |name: &str| name.is_empty() || saved.iter().any(|l| l.name.eq_ignore_ascii_case(name));
-        for v in self.arch.plan_views.iter().filter(|v| !self.arch.is_empty() && had(&v.annotation.layer)) {
+        let mut best: Option<(usize, &PlanView)> = None;
+        for v in self.arch.plan_views.iter().filter(|v| had(&v.annotation.layer)) {
             let (mut changes, mut kept, mut same) = (0usize, 0usize, 0usize);
-            for (l, (plain, made)) in saved.iter().zip(v.looks_of(saved)) {
-                let is_so = LayerLook::of(l) == made;
-                same += usize::from(is_so);
-                if plain != made {
+            for ((l, (plain, made)), parts) in saved.iter().zip(v.looks_of(saved)).zip(parts) {
+                let is_so = |parts: LookParts| parts.of(LayerLook::of(l), made) == made;
+                let changed = parts.and(LookParts::new(plain.on != made.on, plain.frozen != made.frozen, plain.transparency != made.transparency));
+                same += usize::from(is_so(*parts));
+                if changed != LookParts::default() {
                     changes += 1;
-                    kept += usize::from(is_so);
+                    kept += usize::from(is_so(changed));
                 }
             }
             if kept * 2 > changes && best.is_none_or(|(n, _)| same > n) {
                 best = Some((same, v));
             }
         }
-        best.map(|(_, v)| v.changes_in(saved)).unwrap_or_default()
+        best.map(|(_, v)| v)
     }
+}
+
+/// How the layer `name` is in a drawing where nobody touched it.
+fn plain_look(name: &str) -> LayerLook {
+    LayerLook { on: !is_frame_layer(name), ..Default::default() }
 }
 
 impl PlanView {
@@ -403,21 +462,23 @@ impl PlanView {
 
     /// How each of `layers` is in a drawing where nobody touched it, and how this view makes it then.
     fn looks_of(&self, layers: &[Layer]) -> Vec<(LayerLook, LayerLook)> {
-        let mut made: Vec<Layer> = layers.iter().map(|l| Layer { on: !is_frame_layer(&l.name), ..Layer::new(&l.name) }).collect();
-        let plain: Vec<LayerLook> = made.iter().map(LayerLook::of).collect();
-        self.apply_layers(&mut made);
-        plain.into_iter().zip(made.iter().map(LayerLook::of)).collect()
+        let plain = |l: &Layer| plain_look(&l.name);
+        layers.iter().map(plain).zip(self.made_of(layers, plain)).collect()
     }
 
-    /// What this view, while it is open, may have changed on `layers`: each part that is as the view makes it. The rest is
-    /// one's own. Whether one had turned off oneself what the view turns off as well nobody can tell.
-    fn changes_in(&self, layers: &[Layer]) -> Vec<PlanLayer> {
-        let record = |(l, (plain, made)): (&Layer, (LayerLook, LayerLook))| {
-            let now = LayerLook::of(l);
-            let found = PlanLayer::new(l.name.clone(), plain, made).found_of(now);
-            (found != now).then(|| PlanLayer::new(l.name.clone(), found, now))
-        };
-        layers.iter().zip(self.looks_of(layers)).filter_map(record).collect()
+    /// Which parts of each of `layers` this view sets, whatever they were.
+    fn sets(&self, layers: &[Layer]) -> Vec<LookParts> {
+        let one = self.made_of(layers, |_| LayerLook { on: true, frozen: false, transparency: 0 });
+        let other = self.made_of(layers, |_| LayerLook { on: false, frozen: true, transparency: 1 });
+        one.into_iter().zip(other).map(|(a, b)| LookParts::new(a.on == b.on, a.frozen == b.frozen, a.transparency == b.transparency)).collect()
+    }
+
+    /// How this view makes each of `layers` that is as `before` says.
+    fn made_of(&self, layers: &[Layer], before: impl Fn(&Layer) -> LayerLook) -> Vec<LayerLook> {
+        let mut made: Vec<Layer> = layers.iter().map(|l| Layer::new(&l.name)).collect();
+        made.iter_mut().for_each(|l| before(l).give(l));
+        self.apply_layers(&mut made);
+        made.iter().map(LayerLook::of).collect()
     }
 }
 

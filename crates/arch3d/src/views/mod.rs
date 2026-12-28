@@ -295,7 +295,7 @@ pub fn refresh(model: &mut ArchModel, revision: u64) -> usize {
                 v.room = Some(r);
             }
             v.notes = notes::resolve(&v.notes, &g);
-            v.generated = Some(g);
+            v.generated = Some(g.into());
         }
     }
     n

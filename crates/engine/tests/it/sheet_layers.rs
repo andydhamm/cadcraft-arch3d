@@ -1,7 +1,7 @@
 //! What a sheet shows does not depend on the plan view that is open: in drawings that other programs saved, after a saved
 //! copy of the layers came back, and for the commands that work on the sheet.
 
-use cadcraft_doc::arch::{ArchModel, LAYER_ELEV_PATTERN, LAYER_TITLE};
+use cadcraft_doc::arch::{ArchModel, LAYER_ELEV_PATTERN, LAYER_TITLE, LayerLook, PlanView};
 use cadcraft_doc::{Block, Common, Drawing, Entity, EntityKind, Handle, Insert, LayerState, Line, Space};
 use cadcraft_engine::Session;
 use cadcraft_geom::{Vec2, Vec3};
@@ -372,4 +372,154 @@ fn an_edited_electrical_view_does_not_fade_the_sheets() {
         sheet(s.doc().unwrap()).prims.len()
     });
     assert!(!before.is_empty());
+}
+
+/// Do `command` as a program does that keeps no records: a plan view that opens finds the layers as the last one left them,
+/// and one that closes leaves them.
+fn unrecorded_step(s: &mut Session, (command, p): (&str, Value)) {
+    let looks = |s: &Session| s.doc().unwrap().layers.iter().map(|l| (l.name.clone(), LayerLook::of(l))).collect::<std::collections::HashMap<_, _>>();
+    let before = looks(s);
+    go(s, command, p);
+    let d = s.doc_mut().unwrap();
+    if command.starts_with("planview.") || command.starts_with("view.") || command == "level.show" {
+        d.layers.iter_mut().filter_map(|l| Some((before.get(&l.name)?, l))).for_each(|(look, l)| look.give(l));
+        let open: Option<PlanView> = d.arch.active_plan_view.as_deref().and_then(|v| d.arch.plan_view(v)).cloned();
+        open.iter().for_each(|v| v.apply_layers(&mut d.layers));
+    }
+    *d = unrecorded(d);
+}
+
+fn open(view: &str) -> (&'static str, Value) {
+    ("planview.open", json!({"name": view}))
+}
+
+fn close(view: &str) -> (&'static str, Value) {
+    ("planview.close", json!({"name": view}))
+}
+
+/// One plan view after another, closed or not, in a drawing of a program that keeps no records: each of them left something
+/// that the next one did not touch. All of it is on the sheets as soon as the drawing is opened.
+#[test]
+fn several_plan_views_without_records_leave_the_sheets_whole() {
+    let level = |n: i32| ("level.show", json!({"level": n}));
+    let ways = [
+        vec![open("Roof Plan"), open("Electrical")],
+        vec![open("Electrical"), open("Roof Plan")],
+        vec![open("Reflected Ceiling"), ("view.electrical", json!({}))],
+        vec![open("Electrical"), open("Site")],
+        vec![open("Roof Plan"), close("Roof Plan")],
+        vec![open("Framing Plan"), close("Framing Plan")],
+        vec![open("Electrical"), close("Electrical")],
+        vec![open("Roof Plan"), open("Electrical"), close("Roof Plan"), close("Electrical")],
+        vec![open("Roof Plan"), open("Electrical"), close("Electrical"), close("Roof Plan")],
+        vec![open("Roof Plan"), close("Roof Plan"), open("Electrical")],
+        vec![open("Floor Plan"), open("Electrical"), open("Reflected Ceiling"), open("Site")],
+        vec![open("Site"), open("Electrical"), level(1), open("Electrical"), open("Roof Plan"), open("Electrical")],
+        vec![open("Electrical"), level(1), open("Framing Plan"), level(0), close("Framing Plan"), open("Site"), close("Site")],
+        vec![open("Fade"), open("Hide"), open("Mark")],
+        vec![open("Fade"), open("Hide"), open("Mark"), close("Mark"), close("Hide"), close("Fade")],
+    ];
+    for (i, way) in ways.iter().enumerate() {
+        let (mut s, handles) = noted();
+        go(&mut s, "level", json!({"name": "Upper", "elevation": 2.7}));
+        go(&mut s, "level.show", json!({"level": 0, "keepView": true}));
+        close_all(&mut s);
+        // Three of one's own, each of which sets one thing and leaves the others.
+        for (name, rule) in [
+            ("Fade", json!({"pattern": "*", "transparency": 60})),
+            ("Hide", json!({"pattern": "A-E*", "on": false})),
+            ("Mark", json!({"pattern": "NOTES", "on": false})),
+        ] {
+            go(&mut s, "planview", json!({"name": name, "layers": {"rules": [rule]}, "annotation": {"layer": format!("X-{name}")}, "open": false}));
+        }
+        let all = sheet(s.doc().unwrap()).prims.len();
+        for step in way {
+            unrecorded_step(&mut s, step.clone());
+        }
+        let ext = ["dxf", "dwg"][i % 2];
+        let mut back = reopened(s.doc().unwrap(), ext);
+        for when in ["as opened", "Working open", "closed"] {
+            let shown = back.doc().unwrap().shown_in(&paper()).into_owned();
+            let faded: Vec<_> = ["NOTES", "A-ELEV", LAYER_TITLE].into_iter().filter(|l| shown.layer(l).unwrap().transparency > 0).collect();
+            let now = (sheet(back.doc().unwrap()).prims.len(), noted_drawn(&back, handles), faded);
+            assert_eq!(now, (all, [true; 2], vec![]), "way {i} {ext}, {when}");
+            if when == "as opened" { go(&mut back, "planview.open", json!({"name": "Working"})) } else { close_all(&mut back) }
+        }
+        // So is a layer state of that program.
+        go(&mut s, "layerstate.save", json!({"name": "theirs"}));
+        let mut back = reopened(&unrecorded(s.doc().unwrap()), ext);
+        go(&mut back, "layon", json!({}));
+        go(&mut back, "layerstate.restore", json!({"name": "theirs"}));
+        assert_eq!((sheet(back.doc().unwrap()).prims.len(), noted_drawn(&back, handles)), (all, [true; 2]), "way {i}: the layer state");
+    }
+}
+
+/// What one turned off by hand there stays off where no plan view that was open explains it.
+#[test]
+fn layers_turned_off_by_hand_stay_off_without_records() {
+    let off = |l: &str| ("layer.set", json!({"name": l, "on": false}));
+    let ways: [Vec<(&str, Value)>; 7] = [
+        vec![off("NOTES")],
+        vec![off("NOTES"), off("A-ELEV")],
+        vec![open("Working"), close("Working"), off("NOTES")],
+        vec![open("Floor Plan"), close("Floor Plan"), off("NOTES"), off("A-ELEV")],
+        vec![open("Floor Plan"), open("Electrical"), off("NOTES")],
+        vec![open("Roof Plan"), close("Roof Plan"), ("layon", json!({})), off("NOTES"), off("A-ELEV")],
+        vec![open("Roof Plan"), ("layer.set", json!({"name": "NOTES", "frozen": true}))],
+    ];
+    for (i, way) in ways.into_iter().enumerate() {
+        let (mut s, handles) = noted();
+        for step in way {
+            unrecorded_step(&mut s, step);
+        }
+        let mut back = reopened(s.doc().unwrap(), "dxf");
+        assert_eq!(noted_drawn(&back, handles), [false; 2], "way {i}");
+        go(&mut back, "planview.open", json!({"name": "Working"}));
+        assert_eq!(noted_drawn(&back, handles), [false; 2], "way {i}, Working open");
+    }
+}
+
+/// A drawing of one's own says that nobody but oneself turned a layer off: it is not taken for the doing of a plan view.
+#[test]
+fn a_layer_turned_off_here_is_ones_own_after_the_drawing_was_opened_again() {
+    let mut s = house();
+    // The layer that the floor plan makes when it opens, and what it turns off.
+    go(&mut s, "layer.new", json!({"name": "A-ANNO-NOTE"}));
+    let names: Vec<String> = s.doc().unwrap().layers.iter().map(|l| l.name.clone()).collect();
+    for name in names.iter().filter(|n| n.starts_with("A-ROOF") || n.starts_with("E-")) {
+        go(&mut s, "layer.set", json!({"name": name, "on": false}));
+    }
+    let d = reopened(s.doc().unwrap(), "dxf").doc().unwrap().clone();
+    assert!(d.arch.plan_layers.is_empty() && !d.shown_in(&paper()).layer("A-ROOF").unwrap().on);
+    let guessed = reopened(&unrecorded(s.doc().unwrap()), "dxf").doc().unwrap().clone();
+    assert!(guessed.shown_in(&paper()).layer("A-ROOF").unwrap().on, "without the word of the drawing it is shown");
+}
+
+/// An edit takes no longer for the associative hatches of a sheet when a plan view is open.
+#[test]
+fn hatches_on_a_sheet_do_not_slow_down_an_edit_under_a_plan_view() {
+    let mut s = house();
+    go(&mut s, "layout.set", json!({"name": "Elevations"}));
+    go(&mut s, "layer.current", json!({"name": "0"}));
+    let count = 300;
+    for i in 0..count {
+        let (x, y) = (f64::from(i % 30) * 12.0, f64::from(i / 30) * 12.0);
+        go(&mut s, "rectang", json!({"p1": [x, y], "p2": [x + 10.0, y + 10.0]}));
+    }
+    let store = s.doc().unwrap().space(&paper()).unwrap();
+    let boxes: Vec<String> = store.iter().filter(|e| matches!(e.kind, EntityKind::LwPolyline(_))).map(|e| e.handle.hex()).collect();
+    go(&mut s, "hatch", json!({"handles": boxes, "pattern": "SOLID", "separate": true}));
+    let edit = |s: &mut Session| {
+        let one = |s: &mut Session| {
+            let start = std::time::Instant::now();
+            go(s, "line", json!({"points": [[0, 400], [5, 400]]}));
+            start.elapsed()
+        };
+        (0..7).map(|_| one(s)).min().unwrap()
+    };
+    let plain = edit(&mut s);
+    go(&mut s, "planview.open", json!({"name": "Roof Plan"}));
+    go(&mut s, "layer.current", json!({"name": "0"}));
+    let open = edit(&mut s);
+    assert!(open < plain * 5 + std::time::Duration::from_millis(5), "{plain:?} without, {open:?} with a plan view");
 }

@@ -118,7 +118,7 @@ fn elevations_and_lights_are_on_their_own_pdf_layers() {
         patterns: vec![ViewPatternLine { a: [0.0, 1.0], b: [8.0, 1.0], ..Default::default() }],
         ..Default::default()
     };
-    d.arch.push_view(ArchView { name: "South".into(), insert: [0.0, -50.0], generated: Some(geometry), ..Default::default() }).unwrap();
+    d.arch.push_view(ArchView { name: "South".into(), insert: [0.0, -50.0], generated: Some(geometry.into()), ..Default::default() }).unwrap();
     for l in ["E-LITE", LAYER_ELEV_PATTERN] {
         d.ensure_layer(l);
     }

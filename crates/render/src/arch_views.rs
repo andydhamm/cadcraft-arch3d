@@ -245,11 +245,14 @@ mod tests {
             name: "Pat".into(),
             insert: [10.0, 20.0],
             scale: 50.0,
-            generated: Some(ViewGeometry {
-                extent: [0.0, 0.0, 5.0, 5.0],
-                patterns: vec![ViewPatternLine { a: [1.0, 1.0], b: [4.0, 1.0], ..Default::default() }],
-                ..Default::default()
-            }),
+            generated: Some(
+                ViewGeometry {
+                    extent: [0.0, 0.0, 5.0, 5.0],
+                    patterns: vec![ViewPatternLine { a: [1.0, 1.0], b: [4.0, 1.0], ..Default::default() }],
+                    ..Default::default()
+                }
+                .into(),
+            ),
             ..ArchView::default()
         };
         let id = d.arch.push_view(view).expect("valid view");
@@ -266,12 +269,15 @@ mod tests {
             name: "Ind".into(),
             insert: [0.0, 0.0],
             scale: 50.0,
-            generated: Some(ViewGeometry {
-                extent: [0.0, 0.0, 1.0, 1.0],
-                indicators: vec![ViewLine { a: [0.0, 0.0], b: [1.0, 0.0], ..Default::default() }],
-                labels: vec![ViewLabel { text: "D1".into(), at: [0.5, 0.5], height: 0.1, layer: "A-ELEV-IDEN".into(), ..Default::default() }],
-                ..Default::default()
-            }),
+            generated: Some(
+                ViewGeometry {
+                    extent: [0.0, 0.0, 1.0, 1.0],
+                    indicators: vec![ViewLine { a: [0.0, 0.0], b: [1.0, 0.0], ..Default::default() }],
+                    labels: vec![ViewLabel { text: "D1".into(), at: [0.5, 0.5], height: 0.1, layer: "A-ELEV-IDEN".into(), ..Default::default() }],
+                    ..Default::default()
+                }
+                .into(),
+            ),
             ..ArchView::default()
         };
         let id = d.arch.push_view(view).expect("valid view");
@@ -326,11 +332,14 @@ mod tests {
             name: "Skip".into(),
             insert: [0.0, 0.0],
             scale: 50.0,
-            generated: Some(ViewGeometry {
-                extent: [0.0, 0.0, 1.0, 1.0],
-                patterns: vec![ViewPatternLine { a: [0.0, 0.0], b: [1.0, 0.0], ..Default::default() }],
-                ..Default::default()
-            }),
+            generated: Some(
+                ViewGeometry {
+                    extent: [0.0, 0.0, 1.0, 1.0],
+                    patterns: vec![ViewPatternLine { a: [0.0, 0.0], b: [1.0, 0.0], ..Default::default() }],
+                    ..Default::default()
+                }
+                .into(),
+            ),
             ..ArchView::default()
         };
         let id = d.arch.push_view(view).expect("valid view");
@@ -344,11 +353,14 @@ mod tests {
             name: "Trans".into(),
             insert: [0.0, 0.0],
             scale: 50.0,
-            generated: Some(ViewGeometry {
-                extent: [0.0, 0.0, 1.0, 1.0],
-                patterns: vec![ViewPatternLine { a: [0.0, 0.0], b: [1.0, 0.0], ..Default::default() }],
-                ..Default::default()
-            }),
+            generated: Some(
+                ViewGeometry {
+                    extent: [0.0, 0.0, 1.0, 1.0],
+                    patterns: vec![ViewPatternLine { a: [0.0, 0.0], b: [1.0, 0.0], ..Default::default() }],
+                    ..Default::default()
+                }
+                .into(),
+            ),
             ..ArchView::default()
         };
         let id = d.arch.push_view(view).expect("valid view");
@@ -373,15 +385,18 @@ mod tests {
             name: "NanPat".into(),
             insert: [0.0, 0.0],
             scale: 50.0,
-            generated: Some(ViewGeometry {
-                extent: [0.0, 0.0, 1.0, 1.0],
-                patterns: vec![
-                    ViewPatternLine { a: [f64::NAN, 0.0], b: [1.0, 0.0], ..Default::default() },
-                    ViewPatternLine { a: [0.0, 0.0], b: [f64::NAN, 0.0], ..Default::default() },
-                    ViewPatternLine { a: [0.0, 0.0], b: [1.0, 0.0], ..Default::default() },
-                ],
-                ..Default::default()
-            }),
+            generated: Some(
+                ViewGeometry {
+                    extent: [0.0, 0.0, 1.0, 1.0],
+                    patterns: vec![
+                        ViewPatternLine { a: [f64::NAN, 0.0], b: [1.0, 0.0], ..Default::default() },
+                        ViewPatternLine { a: [0.0, 0.0], b: [f64::NAN, 0.0], ..Default::default() },
+                        ViewPatternLine { a: [0.0, 0.0], b: [1.0, 0.0], ..Default::default() },
+                    ],
+                    ..Default::default()
+                }
+                .into(),
+            ),
             ..ArchView::default()
         };
         let id = d.arch.push_view(view).expect("valid view");
@@ -567,11 +582,14 @@ mod tests {
             name: "Huge".into(),
             insert: [1e12, 1e12],
             scale: 50.0,
-            generated: Some(ViewGeometry {
-                extent: [0.0, 0.0, 1.0, 1.0],
-                patterns: vec![ViewPatternLine { a: [0.0, 0.0], b: [1.0, 0.0], ..Default::default() }],
-                ..Default::default()
-            }),
+            generated: Some(
+                ViewGeometry {
+                    extent: [0.0, 0.0, 1.0, 1.0],
+                    patterns: vec![ViewPatternLine { a: [0.0, 0.0], b: [1.0, 0.0], ..Default::default() }],
+                    ..Default::default()
+                }
+                .into(),
+            ),
             ..ArchView::default()
         };
         let id = d.arch.views.len() as u32;

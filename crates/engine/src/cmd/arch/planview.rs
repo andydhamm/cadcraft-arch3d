@@ -72,6 +72,10 @@ pub(crate) fn ensure_plan_layer(d: &mut Drawing, name: &str) {
 /// The layers that the sheets show something on, in their viewports too, and that are off or frozen in the layer list,
 /// which is all that another program goes by: what an exported drawing says of them.
 pub(crate) fn off_sheets_elsewhere(d: &Drawing) -> Option<String> {
+    // Without a sheet, and with nothing that a plan view did, a layout shows what the list says.
+    if d.arch.plan_layers.is_empty() && d.arch.sheets.is_empty() {
+        return None;
+    }
     let mut left: std::collections::BTreeSet<&str> = d.layers.iter().filter(|l| !l.visible()).map(|l| l.name.as_str()).collect();
     let mut names = std::collections::BTreeSet::new();
     let shown = d.shown_on(true);

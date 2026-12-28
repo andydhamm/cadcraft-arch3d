@@ -546,7 +546,7 @@ fn run_state_save(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let d = s.doc_mut()?;
     let layers = d.layers.clone();
-    let plan_layers = Some(d.arch.plan_layers.clone());
+    let plan_layers = d.plan_layers_for_copy();
     let current = d.header.str("CLAYER", "0");
     // Replace the state Restore and Delete reach (the same spelling, else another case), so a
     // drawing keeps one state per name: AutoCAD 2024 finds states without regard to case. Its
@@ -777,7 +777,8 @@ fn find_restored(d: &mut cadcraft_doc::Drawing, saved: &[Layer], changed: Option
         }
     };
     if changed.is_empty() && d.arch.plan_layers.is_empty() {
-        return;
+        // They are one's own.
+        return d.own_layers(|_| parts);
     }
     let key = |n: &str| n.to_ascii_lowercase();
     let changed: std::collections::HashMap<String, &PlanLayer> = changed.iter().map(|r| (key(&r.name), r)).collect();

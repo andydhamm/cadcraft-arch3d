@@ -232,7 +232,7 @@ pub fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
     let d = &dst.doc;
     let cur = d.header.str("CLAYER", "0");
     let used = used_layers(d);
-    let on_sheets = on_sheets_only(d);
+    let on_sheets = other_on_sheets(d);
     let vp: Option<(Handle, cadcraft_doc::Viewport)> = dst.active_viewport();
     let linetypes: cadcraft_doc::NamedList<cadcraft_doc::Linetype> = d.linetypes.clone();
     let library: Vec<String> = cadcraft_doc::library::standard_linetypes().into_iter().map(|l| l.name).filter(|n| d.linetype(n).is_none()).collect();
@@ -386,7 +386,7 @@ pub fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
                                         ui,
                                         LayerRow {
                                             layer: l,
-                                            on_sheets: on_sheets.contains(&l.name),
+                                            on_sheets: on_sheets.get(&l.name).copied(),
                                             current: &cur,
                                             used: &used,
                                             viewport: vp.as_ref(),
@@ -426,8 +426,8 @@ pub fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
 /// One Layer Properties Manager row.
 struct LayerRow<'a> {
     layer: &'a Layer,
-    /// It is hidden here and still shown on the sheets: a plan view hides it in the plan.
-    on_sheets: bool,
+    /// What to say of the sheets, where a plan view shows or hides the layer in the plan and not there ([`other_on_sheets`]).
+    on_sheets: Option<&'static str>,
     current: &'a str,
     used: &'a std::collections::HashSet<String>,
     viewport: Option<&'a (Handle, cadcraft_doc::Viewport)>,
@@ -451,10 +451,13 @@ pub(crate) fn state_action(shift: bool, name: &str, property: &str, value: bool)
 
 const ON_SHEETS: &str = "Still shown on the sheets: a plan view hides it in the plan only";
 
-/// The names of the layers that a plan view hides in the plan while the sheets show them.
-fn on_sheets_only(d: &cadcraft_doc::Drawing) -> std::collections::HashSet<String> {
+const NOT_ON_SHEETS: &str = "Not on the sheets: a plan view shows it in the plan only";
+
+/// What to say of the layers, by name, that are to be seen on the sheets and not in the plan, or the other way round.
+fn other_on_sheets(d: &cadcraft_doc::Drawing) -> std::collections::HashMap<String, &'static str> {
     let there = d.shown_on(true);
-    d.layers.iter().zip(&there.layers).filter(|(l, there)| !l.visible() && there.visible()).map(|(l, _)| l.name.clone()).collect()
+    let differs = d.layers.iter().zip(&there.layers).filter(|(l, there)| l.visible() != there.visible());
+    differs.map(|(l, there)| (l.name.clone(), if there.visible() { ON_SHEETS } else { NOT_ON_SHEETS })).collect()
 }
 
 fn row(ui: &mut egui::Ui, args: LayerRow<'_>) {
@@ -467,10 +470,14 @@ fn row(ui: &mut egui::Ui, args: LayerRow<'_>) {
         if state_button(ui, if l.on { Icon::Bulb } else { Icon::BulbOff }, 20.0, "On/Off", false).clicked() {
             actions.push(state_action(ui.input(|i| i.modifiers.shift), &name, "on", !l.on));
         }
-        if on_sheets {
+        if let Some(what) = on_sheets {
             let (r, resp) = ui.allocate_exact_size(vec2(14.0, 20.0), Sense::hover());
-            icons::paint(ui.painter(), Rect::from_center_size(r.center(), vec2(14.0, 14.0)), Icon::ArchSheet, false);
-            resp.on_hover_text(crate::i18n::t(ON_SHEETS)).accessible_name(crate::i18n::t(ON_SHEETS));
+            let r = Rect::from_center_size(r.center(), vec2(14.0, 14.0));
+            icons::paint(ui.painter(), r, Icon::ArchSheet, false);
+            if what == NOT_ON_SHEETS {
+                ui.painter().line_segment([r.left_bottom(), r.right_top()], Stroke::new(1.6, Color32::from_rgb(0xe0, 0x50, 0x50)));
+            }
+            resp.on_hover_text(crate::i18n::t(what)).accessible_name(crate::i18n::t(what));
         }
     });
     if state_button(ui, if l.frozen { Icon::Snowflake } else { Icon::Sun }, 20.0, "Freeze/Thaw in all viewports", false).clicked() {
@@ -830,7 +837,10 @@ mod tests {
             session.execute("layer.new", &json!({ "name": name })).unwrap();
         }
         session.execute("layer.set", &json!({ "name": "MINE", "on": false })).unwrap();
-        let marked = |s: &cadcraft_engine::Session| on_sheets_only(s.doc().unwrap());
+        let marked = |s: &cadcraft_engine::Session| {
+            let marks = other_on_sheets(s.doc().unwrap());
+            marks.into_iter().filter(|(_, m)| *m == ON_SHEETS).map(|(l, _)| l).collect::<std::collections::HashSet<_>>()
+        };
         assert!(marked(&session).is_empty());
         session.execute("planview.open", &json!({ "name": "Roof Plan" })).unwrap();
         assert!(marked(&session).contains("NOTES") && !marked(&session).contains("MINE") && !marked(&session).contains("A-ROOF"));
@@ -847,6 +857,12 @@ mod tests {
             app,
         );
         assert_eq!(h.query_all_by_label(ON_SHEETS).count(), count);
+        assert_eq!(h.query_all_by_label(NOT_ON_SHEETS).count(), 0);
+        // One's own layer that a plan view turned on is in the plan and not on the sheets.
+        let mut h = h;
+        h.state_mut().session.execute("planview.open", &json!({ "name": "Working" })).unwrap();
+        h.run_steps(2);
+        assert_eq!((h.query_all_by_label(ON_SHEETS).count(), h.query_all_by_label(NOT_ON_SHEETS).count()), (0, 1));
     }
 
     #[test]

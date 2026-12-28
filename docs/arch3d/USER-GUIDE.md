@@ -150,14 +150,18 @@ level that is shown.) Commands on a sheet, such as `trim`, `extend`, `zoom` or a
 A layer you turn on, off, freeze or fade yourself is so on the sheets, and under the next plan view, from then on: with a
 layer command or a saved layer state, and also when you set it to what the plan view had made it. When the plan view closes,
 the plan stays as it is, and the elevations and sections beside it, and the framing, are as they were before. The layer list
-can then say that a layer is off which the sheets still show: the reply of `layer` has `onSheets` for each of these, and the
-Layer Properties Manager shows a small sheet beside its lamp.
+can then say that a layer is off which the sheets still show, or the other way round: the reply of `layer` has `onSheets` for
+each of these, and the Layer Properties Manager shows a small sheet beside its lamp, crossed out when the layer is not on
+the sheets.
 
 A layer state or a named view that you save while a plan view is open remembers which layers that view had changed. It gives
 the plan its layers back and leaves the sheets as they were.
 
-In a drawing that an older version saved with a plan view open, the sheets show every layer which that view hides, as nothing
-in the file says whether you had turned one of them off as well. Turn it off once more if you had.
+An older version kept no note of what plan views had changed. When you open a drawing it saved, the program works that out
+from the layers, for the plan view that is open, for the ones before it, and also when all of them were closed. The sheets
+show the title block, the elevations and everything else that those views hid, at once. Layers that you had turned off
+yourself stay off, but for those that such a view turns off as well: nothing in the file says whose doing that was. Turn
+them off once more if it was yours.
 
 A viewport that you put on a layout yourself (`layout.new`, `mview`) belongs to no sheet. It is a window on the model as it
 is: what it shows follows the open plan view and the layer list.

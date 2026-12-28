@@ -1301,7 +1301,7 @@ mod tests {
         g.lines.push(ViewLine { a: [4.0, 0.0], b: [4.0, 3.0], ..Default::default() });
         g.rings.push(ViewRing { points: vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]], ..Default::default() });
         let d = s.doc_mut().unwrap();
-        d.arch.views.push(ArchView { id: ArchId(0), name: "front".into(), generated: Some(g), ..Default::default() });
+        d.arch.views.push(ArchView { id: ArchId(0), name: "front".into(), generated: Some(g.into()), ..Default::default() });
         // Keep the generated geometry current so the export does not regenerate it.
         let rev = d.arch_revision;
         if let Some(v) = d.arch.views.first_mut().and_then(|v| v.generated.as_mut()) {

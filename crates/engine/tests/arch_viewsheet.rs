@@ -10,7 +10,7 @@ fn make_view(id: u32, name: &str, scale: f64, w: f64, h: f64) -> ArchView {
     geometry.extent = [0.0, 0.0, w, h];
     geometry.lines.push(ViewLine { a: [0.0, 0.0], b: [w, h], ..Default::default() });
 
-    v.generated = Some(geometry);
+    v.generated = Some(geometry.into());
     v
 }
 

@@ -149,7 +149,7 @@ fn save(s: &mut Session, name: &str, window: Option<Bounds2>, snapshot: bool) ->
     let layer_state = snapshot.then(|| {
         let state = snapshot_name(name);
         d.layer_states.retain(|l| !l.name.eq_ignore_ascii_case(&state));
-        let plan_layers = Some(d.arch.plan_layers.clone());
+        let plan_layers = d.plan_layers_for_copy();
         d.layer_states.push(LayerState { plan_layers, ..LayerState::new(state.clone(), d.layers.clone(), "") });
         state
     });
