@@ -470,14 +470,10 @@ impl<'a> Objects<'a> {
         // earlier version keeps them all there) that AutoCAD's doesn't hold.
         let mut states = self.acad_layer_states(d, rx);
         if let Some(own) = self.xrecord_text(crate::dxf_ext::LAYER_STATES_KEY).and_then(|t| crate::dxf_ext::parse_layer_states(&t)) {
-            let mut names: std::collections::HashSet<String> = states.iter().map(|s| s.name.clone()).collect();
-            for st in own {
-                if states.len() < crate::dxf_ext::MAX_LAYER_STATES && names.insert(st.name.clone()) {
-                    states.push(st);
-                }
-            }
+            crate::dxf_layer_states::merge_own(&mut states, own, crate::dxf_ext::MAX_LAYER_STATES);
         }
         d.layer_states = states;
+        d.learn_plan_layers();
         // The drawing's plot style tables.
         if let Some(tables) = crate::dxf_ext::read_plot_style_records(|key| self.xrecord_text(key)) {
             d.plot_style_tables = tables;

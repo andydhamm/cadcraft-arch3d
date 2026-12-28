@@ -273,7 +273,7 @@ pub fn osnap_with_frozen(
     if osmode == 0 || osmode & mode::OFF != 0 {
         return None;
     }
-    let ix = crate::spatial::index(d, space);
+    let ix = crate::spatial::index(&d.shown_in(space), space);
     osnap_with_neighborhood(d, space, &ix, cursor, aperture, osmode, base, deferred, frozen).0
 }
 
@@ -292,7 +292,8 @@ pub(crate) fn osnap_with(
     osnap_with_neighborhood(d, space, ix, cursor, aperture, osmode, base, deferred, &[]).0
 }
 
-/// Find the best object snap and retain the local-space primitives gathered for that query.
+/// Find the best object snap and retain the local-space primitives gathered for that query. `ix` is the index of the
+/// drawing as `space` shows it ([`Drawing::shown_in`]).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn osnap_with_neighborhood(
     d: &Drawing,
@@ -308,7 +309,9 @@ pub(crate) fn osnap_with_neighborhood(
     if osmode == 0 || osmode & mode::OFF != 0 || !cursor.is_finite() || !(aperture.is_finite() && aperture > 0.0) {
         return (None, None);
     }
-    let (mut best, near_prims) = match osnap_in_with_prims(d, space, ix, cursor, aperture, osmode, base, deferred, frozen, None) {
+    // The model behind a viewport is snapped to as the layer list has it.
+    let shown = d.shown_in(space);
+    let (mut best, near_prims) = match osnap_in_with_prims(&shown, space, ix, cursor, aperture, osmode, base, deferred, frozen, None) {
         Some((hit, prims)) => (hit, Some(prims)),
         None => (None, None),
     };
@@ -322,7 +325,7 @@ pub(crate) fn osnap_with_neighborhood(
             best = Some((arch_hit, rank));
         }
     }
-    let views = viewport::near(d, space, cursor, aperture);
+    let views = viewport::near(&shown, space, cursor, aperture);
     if views.is_empty() {
         return (best.map(|(h, _)| h), near_prims);
     }
@@ -426,13 +429,14 @@ pub fn osnap_all_with_frozen(
     {
         return Vec::new();
     }
-    let ix = crate::spatial::index(d, space);
+    let shown = d.shown_in(space);
+    let ix = crate::spatial::index(&shown, space);
     let mut out: Vec<(SnapHit, Rank)> = Vec::new();
-    if let Some((cands, prims, src)) = collect_in(d, space, &ix, cursor, aperture, osmode, frozen) {
+    if let Some((cands, prims, src)) = collect_in(&shown, space, &ix, cursor, aperture, osmode, frozen) {
         out = finish_all(cands, &prims, &src, cursor, aperture, osmode, base, deferred, None);
     }
     let model = Space::Model;
-    let views = viewport::near(d, space, cursor, aperture);
+    let views = viewport::near(&shown, space, cursor, aperture);
     if !views.is_empty() {
         let model_ix = crate::spatial::index(d, &model);
         for view in views {
@@ -591,6 +595,7 @@ pub(crate) fn nearest_with_direction(
     frozen: &[String],
     skip: Handle,
 ) -> Option<(Vec2, Vec2)> {
+    let d = &*d.shown_in(space);
     let ix = crate::spatial::index(d, space);
     let (_, prims, _) = gather_in(d, space, &ix, cursor, aperture, 0, frozen, Some(skip))?;
     let mut best: Option<(f64, Vec2, Vec2)> = None;
@@ -641,10 +646,6 @@ pub(crate) fn gather_in(
     frozen: &[String],
     skip: Option<Handle>,
 ) -> Option<(Vec<(u32, Vec2)>, Vec<Prim>, Sources)> {
-    // On a layout the layers are as they are drawn there.
-    let local = crate::select::as_drawn_in(d, space);
-    let own = local.as_ref().map(|l| crate::spatial::index(l, space));
-    let (d, ix) = (local.as_ref().unwrap_or(d), own.as_ref().unwrap_or(ix));
     let probe = Bounds2::new(cursor, cursor).expand(aperture);
     let mut cands: Vec<(u32, Vec2)> = Vec::new();
     let mut near_prims: Vec<Prim> = Vec::new();

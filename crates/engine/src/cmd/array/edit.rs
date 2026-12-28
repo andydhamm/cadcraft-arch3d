@@ -497,7 +497,7 @@ fn arrayedit_steps(s: &mut Session, p: &Value) -> Result<Value> {
         let hs = targets(s, r)?;
         let base = match rep_key {
             Some(k) => key_point_of(s.doc()?, &hs, k)?,
-            None => point_param(r, "base").unwrap_or_else(|| s.doc().map(|d| centroid(d, &hs)).unwrap_or_default()),
+            None => point_param(r, "base").unwrap_or_else(|| s.shown().map(|d| centroid(&d, &hs)).unwrap_or_default()),
         };
         let name = block_from(s, h, &hs, base)?;
         let (_, _, mut a) = array_of(s.doc()?, h)?;
@@ -517,7 +517,7 @@ fn arrayedit_steps(s: &mut Session, p: &Value) -> Result<Value> {
         rebase(s, h, b)?;
     }
     if let Some(k) = key {
-        let at = source_key_point(s.doc()?, h, k, KEY_POINT_TOLERANCE)?;
+        let at = source_key_point(&*s.shown()?, h, k, KEY_POINT_TOLERANCE)?;
         rebase(s, h, at)?;
     }
     // A new base point moves the array's insertion point: read `center` in its placement after.
@@ -999,7 +999,7 @@ impl Interactive for EditM {
             (RepBase, Input::Keyword(_)) => RepKey,
             (BaseKey, Input::Point(p)) => {
                 let tol = s.pixel_size() * s.settings.pickbox;
-                let at = source_key_point(s.doc()?, h, *p, tol)?;
+                let at = source_key_point(&*s.shown()?, h, *p, tol)?;
                 rebase(s, h, at)?;
                 Main
             }
@@ -1126,14 +1126,14 @@ impl Interactive for EditM {
             (RepBase, Input::Point(_) | Input::Enter) => {
                 let base = match &i {
                     Input::Point(p) => *p,
-                    _ => centroid(s.doc()?, &self.rep_objs),
+                    _ => centroid(&*s.shown()?, &self.rep_objs),
                 };
                 self.rep_block = Some(block_from(s, h, &self.rep_objs.clone(), base)?);
                 RepItems
             }
             (RepItems, Input::Point(at)) => {
                 let tol = s.pixel_size() * s.settings.pickbox;
-                let item = item_at(s.doc()?, h, *at, tol).ok_or_else(|| other("No array item there; select an item of the array."))?;
+                let item = item_at(&*s.shown()?, h, *at, tol).ok_or_else(|| other("No array item there; select an item of the array."))?;
                 let name = self.rep_block.clone().ok_or_else(|| other("No replacement objects."))?;
                 self.change(s, |p| {
                     p.replaced.push(ReplacedItem { i: item.0, j: item.1, level: item.2, block: name });
@@ -1152,7 +1152,7 @@ impl Interactive for EditM {
             (RepItems, Input::Enter) => Main,
             (SourceItem, Input::Point(at)) => {
                 let tol = s.pixel_size() * s.settings.pickbox;
-                let item = item_at(s.doc()?, h, *at, tol).ok_or_else(|| other("No array item there; select an item of the array."))?;
+                let item = item_at(&*s.shown()?, h, *at, tol).ok_or_else(|| other("No array item there; select an item of the array."))?;
                 open_source(s, h, item)?;
                 return Ok(Step::Done);
             }

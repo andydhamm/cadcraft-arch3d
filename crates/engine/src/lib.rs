@@ -420,6 +420,10 @@ impl Session {
     pub fn doc(&self) -> Result<&Drawing> {
         Ok(&self.state()?.doc)
     }
+    /// The drawing as the space being edited shows it ([`DocState::shown`]).
+    pub fn shown(&self) -> Result<std::borrow::Cow<'_, Drawing>> {
+        Ok(self.state()?.shown())
+    }
     /// Copy-on-write access to the drawing. The revision changes too: a drawing nothing else holds
     /// is edited in place, so a cache keyed by the drawing's pointer alone would miss the edit.
     pub fn doc_mut(&mut self) -> Result<&mut Drawing> {

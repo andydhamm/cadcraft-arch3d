@@ -52,11 +52,14 @@ pub(super) fn run_copytolayer(s: &mut Session, p: &Value) -> Result<Value> {
     let new_layer = d.layer(&layer).is_none();
     if new_layer {
         let cur = d.header.str("CLAYER", "0");
-        let mut l = d.layer(&cur).cloned().unwrap_or_else(|| cadcraft_doc::Layer::new(&layer));
+        // As the space shows the current layer: a copy of what a sheet shows is to be seen there.
+        let mut l = s.shown()?.layer(&cur).cloned().unwrap_or_else(|| cadcraft_doc::Layer::new(&layer));
         l.name = layer.clone();
         l.plot &= !cadcraft_doc::Layer::never_plots(&layer);
         l.description = String::new();
-        s.doc_mut()?.layers.push(l);
+        let d = s.doc_mut()?;
+        d.forget_plan_layers(|n| n.eq_ignore_ascii_case(&layer));
+        d.layers.push(l);
     }
     say_skipped(s, &hs, true);
     let copies = transform_entities_quiet(s, &hs, &Mat3::translate(delta), true)?;
@@ -64,7 +67,7 @@ pub(super) fn run_copytolayer(s: &mut Session, p: &Value) -> Result<Value> {
     for h in &copies {
         d.modify_entity(*h, |e| e.common.layer = layer.clone())?;
     }
-    let hidden = d.layer(&layer).is_some_and(|l| !l.on || l.frozen);
+    let hidden = s.shown()?.layer(&layer).is_some_and(|l| !l.on || l.frozen);
     Ok(json!({
         "handles": copies.iter().map(|h| h.hex()).collect::<Vec<_>>(),
         "layer": layer,

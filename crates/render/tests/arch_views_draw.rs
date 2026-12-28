@@ -29,7 +29,8 @@ fn drawing(generated: bool) -> (Drawing, ArchId) {
         dims: vec![ViewDim { a: [0.0, 0.0], b: [4.0, 0.0], at: [0.0, -1.0], value: 4.0, text: "4000".into(), ..ViewDim::default() }],
         ..ViewGeometry::default()
     };
-    let view = ArchView { name: "South".into(), insert: [10.0, 20.0], scale: 50.0, generated: generated.then_some(geometry), ..ArchView::default() };
+    let view =
+        ArchView { name: "South".into(), insert: [10.0, 20.0], scale: 50.0, generated: generated.then_some(geometry.into()), ..ArchView::default() };
     let id = d.arch.push_view(view).expect("view is valid");
     (d, id)
 }
@@ -154,7 +155,7 @@ fn drawing_with(geometry: ViewGeometry) -> (Drawing, ArchId) {
             l.color = Color::Index(idx);
         }
     }
-    let view = ArchView { name: "South".into(), insert: [10.0, 20.0], scale: 50.0, generated: Some(geometry), ..ArchView::default() };
+    let view = ArchView { name: "South".into(), insert: [10.0, 20.0], scale: 50.0, generated: Some(geometry.into()), ..ArchView::default() };
     let id = d.arch.push_view(view).expect("view is valid");
     (d, id)
 }
@@ -250,7 +251,7 @@ fn a_view_with_nan_geometry_draws_nothing() {
         dims: vec![ViewDim { a: [0.0, f64::NAN], b: [4.0, 0.0], at: [0.0, -1.0], value: 4.0, text: "4000".into(), ..ViewDim::default() }],
         ..ViewGeometry::default()
     };
-    d.arch.views.iter_mut().find(|v| v.id == id).unwrap().generated = Some(g);
+    d.arch.views.iter_mut().find(|v| v.id == id).unwrap().generated = Some(g.into());
     let h = view_handle(id);
     let list = build(&d, false);
     assert!(list.prims.iter().all(|p| p.handle != h), "all-NaN geometry must draw no prims");
@@ -277,7 +278,7 @@ fn a_view_with_overflowing_geometry_draws_nothing() {
     // `push_view` refuses to store such an insert (InsertTooLarge), so reach the same
     // placed-overflow state the renderer must survive by mutating the stored field — the
     // guard stays in force for programmatic creation.
-    let view = ArchView { name: "Huge".into(), insert: [10.0, 20.0], scale: 50.0, generated: Some(g), ..ArchView::default() };
+    let view = ArchView { name: "Huge".into(), insert: [10.0, 20.0], scale: 50.0, generated: Some(g.into()), ..ArchView::default() };
     let hid = d.arch.push_view(view).expect("view is valid");
     let h = view_handle(hid);
     d.arch.views.iter_mut().find(|v| v.id == hid).unwrap().insert = [1e308, 1e308];
@@ -410,11 +411,11 @@ fn multiple_views_get_distinct_handles() {
     let g = ViewGeometry { extent: [0.0, 0.0, 1.0, 1.0], lines: vec![line.clone()], rings: vec![], dims: vec![], ..ViewGeometry::default() };
     let id0 = d
         .arch
-        .push_view(ArchView { name: "V1".into(), insert: [10.0, 20.0], scale: 1.0, generated: Some(g.clone()), ..ArchView::default() })
+        .push_view(ArchView { name: "V1".into(), insert: [10.0, 20.0], scale: 1.0, generated: Some(g.clone().into()), ..ArchView::default() })
         .expect("view1");
     let id1 = d
         .arch
-        .push_view(ArchView { name: "V2".into(), insert: [100.0, 200.0], scale: 1.0, generated: Some(g), ..ArchView::default() })
+        .push_view(ArchView { name: "V2".into(), insert: [100.0, 200.0], scale: 1.0, generated: Some(g.into()), ..ArchView::default() })
         .expect("view2");
     let h0 = view_handle(id0);
     let h1 = view_handle(id1);

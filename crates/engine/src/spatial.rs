@@ -426,11 +426,11 @@ fn cached(d: &Drawing, store: &EntityStore) -> Option<Arc<SpatialIndex>> {
     Some(ix)
 }
 
-/// An index of `store` built afresh. The most recent index is the likeliest ancestor of this
-/// store (one edit ago): its unchanged chunks are reused. Built outside the lock so other
-/// threads aren't blocked.
+/// An index of `store` built afresh. The most recent index in the same context is the likeliest ancestor of this
+/// store (one edit ago): its unchanged chunks are reused. (With a plan view open the layers of a sheet and those of the
+/// plan are two contexts that take turns.) Built outside the lock so other threads aren't blocked.
 fn build(d: &Drawing, store: &EntityStore) -> SpatialIndex {
-    let prev = CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).last().cloned();
+    let prev = CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().rev().find(|ix| ix.context.is_of(d)).cloned();
     SpatialIndex::build_from(d, store, prev.as_deref())
 }
 
@@ -727,6 +727,26 @@ mod tests {
                 hits += usize::from(a.is_some());
             }
             assert!(hits > 20, "test should exercise hits ({hits})");
+        }
+    }
+
+    /// With a plan view open the layers of a sheet and those of the plan take turns: after an edit each of them measures only
+    /// what changed.
+    #[test]
+    fn an_index_grows_from_the_last_one_with_the_same_hidden_layers() {
+        let mut d = rows(5000);
+        d.ensure_layer("HID");
+        let hidden = |d: &Drawing| {
+            let mut other = d.clone();
+            other.layer_mut("HID").unwrap().on = false;
+            other
+        };
+        let (shown, off) = (index_store(&d, &d.model), index_store(&hidden(&d), &d.model));
+        d.add(&Space::Model, Common::default(), EntityKind::Line(cadcraft_doc::Line { a: v3(0.0, 0.0), b: v3(1.0, 1.0) })).unwrap();
+        for (d, before) in [(d.clone(), shown), (hidden(&d), off)] {
+            let kept = |c: &(u32, Arc<ChunkIx>)| before.chunks.iter().any(|b| Arc::ptr_eq(&b.1, &c.1));
+            let now = index_store(&d, &d.model);
+            assert_eq!(now.chunks.iter().filter(|c| !kept(c)).count(), 1, "one chunk measured again");
         }
     }
 

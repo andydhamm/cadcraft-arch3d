@@ -447,7 +447,8 @@ fn copy_to_clip(s: &mut Session, hs: &[Handle], base: Option<Vec2>) -> Result<us
     let d = s.doc()?;
     let mut seen = std::collections::HashSet::new();
     let ents: Vec<Entity> = hs.iter().filter(|h| seen.insert(**h)).filter_map(|h| d.entity(*h).map(|e| (**e).clone())).collect();
-    let b = ents.iter().fold(Bounds2::EMPTY, |acc, e| acc.union(&entity_bounds(d, e, 0)));
+    let d = s.shown()?;
+    let b = ents.iter().fold(Bounds2::EMPTY, |acc, e| acc.union(&entity_bounds(&d, e, 0)));
     let base = base.unwrap_or(if b.min.is_finite() { b.min } else { Vec2::ZERO });
     let n = ents.len();
     clipboard::copy(s, ents, base)?;
@@ -567,21 +568,17 @@ fn run_clear(s: &mut Session, _p: &Value) -> Result<Value> {
 }
 
 fn run_selectall(s: &mut Session, _p: &Value) -> Result<Value> {
-    let space = s.space();
-    let d = s.doc()?;
-    let frozen = s.viewport_frozen();
-    let hs: Vec<Handle> = d
-        .space(&space)
-        .map(|st| {
-            st.iter()
-                .filter(|e| crate::select::selectable(d, &space, e, frozen) && d.layer(&e.common.layer).is_none_or(|l| !l.locked))
-                .map(|e| e.handle)
-                .collect()
-        })
-        .unwrap_or_default();
+    let hs = all_selectable(s)?;
     let n = hs.len();
     s.set_selection(hs);
     Ok(json!({ "selected": n }))
+}
+
+/// The objects of the space being edited that a selection can take, but for those on locked layers.
+fn all_selectable(s: &Session) -> Result<Vec<Handle>> {
+    let (d, space, frozen) = (&*s.shown()?, s.space(), s.viewport_frozen());
+    let takes = |e: &Entity| crate::select::selectable(d, &space, e, frozen) && d.layer(&e.common.layer).is_none_or(|l| !l.locked);
+    Ok(d.space(&space).map(|st| st.iter().filter(|e| takes(e)).map(|e| e.handle).collect()).unwrap_or_default())
 }
 
 fn run_deselect(s: &mut Session, _p: &Value) -> Result<Value> {

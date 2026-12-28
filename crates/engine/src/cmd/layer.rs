@@ -8,7 +8,7 @@ mod setbylayer;
 mod state_prompts;
 
 use cadcraft_color::Color;
-use cadcraft_doc::arch::{LookParts, PlanLayer};
+use cadcraft_doc::arch::{LayerLook, LookParts, PlanLayer};
 use cadcraft_doc::{EntityKind, Layer, LayerRule, Lineweight, wildcard_match};
 use serde_json::{Value, json};
 
@@ -108,14 +108,17 @@ fn run_list(s: &mut Session, _p: &Value) -> Result<Value> {
     let d = s.doc()?;
     let cur = d.header.str("CLAYER", "0");
     let used = used_layers(d);
+    let on_sheets = d.shown_on(true);
     let layers: Vec<Value> = d
         .layers
         .iter()
-        .map(|l| {
+        .zip(&on_sheets.layers)
+        .map(|(l, on_sheet)| {
             let mut v = layer_json(l, l.name.eq_ignore_ascii_case(&cur));
             if let Some(o) = v.as_object_mut() {
                 o.insert("used".into(), json!(used.contains(&l.name.to_ascii_lowercase())));
-                if let Some(look) = d.look_on_sheets(&l.name) {
+                let look = LayerLook::of(on_sheet);
+                if look != LayerLook::of(l) {
                     o.insert("onSheets".into(), json!({ "on": look.on, "frozen": look.frozen, "transparency": look.transparency }));
                 }
             }
@@ -396,10 +399,8 @@ fn copied_plan_layers(d: &cadcraft_doc::Drawing, key: &str) -> Vec<PlanLayer> {
 /// was given since, one added since stays and one deleted since doesn't come back.
 fn restore_copy(d: &mut cadcraft_doc::Drawing, key: &str, none: crate::EngineError) -> Result<()> {
     let layers: Vec<Layer> = serde_json::from_str(&d.header.str(key, "")).map_err(|_| none)?;
-    let mut changed = copied_plan_layers(d, key);
-    changed.retain(|r| layers.iter().any(|l| l.name.eq_ignore_ascii_case(&r.name)) && d.layer(&r.name).is_some());
-    restore_layers(d, layers);
-    d.arch.plan_layers.extend(changed);
+    let changed = copied_plan_layers(d, key);
+    restore_layers(d, layers, Some(&changed));
     Ok(())
 }
 
@@ -545,6 +546,7 @@ fn run_state_save(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let d = s.doc_mut()?;
     let layers = d.layers.clone();
+    let plan_layers = d.plan_layers_for_copy();
     let current = d.header.str("CLAYER", "0");
     // Replace the state Restore and Delete reach (the same spelling, else another case), so a
     // drawing keeps one state per name: AutoCAD 2024 finds states without regard to case. Its
@@ -554,7 +556,7 @@ fn run_state_save(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(i) = state_index(d, &name) {
         d.layer_states.remove(i);
     }
-    d.layer_states.push(S { mask, ..S::new(name, layers, current) });
+    d.layer_states.push(S { mask, plan_layers, ..S::new(name, layers, current) });
     ok()
 }
 
@@ -575,13 +577,14 @@ fn run_state_restore(s: &mut Session, p: &Value) -> Result<Value> {
     st.apply_rules(&mut d.layers);
     let has = |bit: u32| st.mask & bit != 0;
     let saved = LookParts::new(has(S::ON), has(S::FROZEN), has(S::TRANSPARENCY));
+    find_restored(d, &st.layers, st.plan_layers.as_deref(), saved);
+    let names: std::collections::HashSet<String> = st.layers.iter().map(|l| l.name.to_ascii_lowercase()).collect();
     d.own_layers(|l| {
-        let named = st.layers.iter().any(|s| s.name.eq_ignore_ascii_case(&l.name));
+        let named = names.contains(&l.name.to_ascii_lowercase());
         let rules = || st.rules.iter().filter(|r| wildcard_match(&r.pattern, &l.name));
         let ruled = |part: fn(&LayerRule) -> bool| !named && rules().next_back().is_some_and(part);
         let on = ruled(|r| r.on.is_some());
-        let faded = ruled(|r| r.transparency.is_some());
-        LookParts::new((named && saved.on) || on, (named && saved.frozen) || on, (named && saved.transparency) || faded)
+        LookParts::new(on, on, ruled(|r| r.transparency.is_some()))
     });
     s.state_mut()?.restored_layer_state = Some(st.name);
     ok()
@@ -716,6 +719,7 @@ pub(crate) fn rename_in_states(d: &mut cadcraft_doc::Drawing, renames: &std::col
     }
     for st in &mut d.layer_states {
         st.layers.retain_mut(follow);
+        st.plan_layers.iter_mut().for_each(|records| records.retain_mut(follow_plan));
         let current = st.current.to_ascii_lowercase();
         if let Some(new) = renames.get(&current) {
             st.current.clone_from(new);
@@ -745,19 +749,47 @@ pub(crate) fn rename_linetype_in_copies(d: &mut cadcraft_doc::Drawing, from: &st
 /// Put the saved layers back over the drawing's layers of the same name (without regard to case);
 /// saved layers the drawing no longer has are skipped, and the current layer is never frozen. Both
 /// lists can come from a file, so the drawing's layers are looked up in an index rather than
-/// scanned per saved layer. What they are then is one's own ([`cadcraft_doc::Drawing::own_layers`]).
-pub(crate) fn restore_layers(d: &mut cadcraft_doc::Drawing, saved: Vec<Layer>) {
+/// scanned per saved layer. `changed`: what plan views had changed on them then ([`find_restored`]).
+pub(crate) fn restore_layers(d: &mut cadcraft_doc::Drawing, saved: Vec<Layer>, changed: Option<&[PlanLayer]>) {
     let current = d.header.str("CLAYER", "0");
     let index = layer_index(d);
-    let names: std::collections::HashSet<String> = saved.iter().map(|l| l.name.to_ascii_lowercase()).collect();
-    for mut layer in saved {
+    for layer in &saved {
         if let Some(l) = index.get(&layer.name.to_ascii_lowercase()).and_then(|&i| d.layers.get_mut(i)) {
+            let mut layer = layer.clone();
             layer.frozen &= !l.name.eq_ignore_ascii_case(&current);
             *l = layer;
             l.plot &= !Layer::never_plots(&l.name);
         }
     }
-    d.own_layers(|l| if names.contains(&l.name.to_ascii_lowercase()) { LookParts::ALL } else { LookParts::default() });
+    find_restored(d, &saved, changed, LookParts::ALL);
+}
+
+/// After the `parts` of the layers `saved` were restored: they are one's own, but for what plan views had `changed` on
+/// them when they were saved, which is theirs still. A copy that says nothing of plan views (`None`) is from a program
+/// that knows nothing of it, and it is worked out ([`cadcraft_doc::Drawing::plan_layers_in`]).
+fn find_restored(d: &mut cadcraft_doc::Drawing, saved: &[Layer], changed: Option<&[PlanLayer]>, parts: LookParts) {
+    let learned;
+    let changed = match changed {
+        Some(c) => c,
+        None => {
+            learned = d.plan_layers_in(saved);
+            &learned
+        }
+    };
+    if changed.is_empty() && d.arch.plan_layers.is_empty() {
+        // They are one's own.
+        return d.own_layers(|_| parts);
+    }
+    let key = |n: &str| n.to_ascii_lowercase();
+    let changed: std::collections::HashMap<String, &PlanLayer> = changed.iter().map(|r| (key(&r.name), r)).collect();
+    let saved: std::collections::HashMap<String, LayerLook> = saved.iter().map(|l| (key(&l.name), LayerLook::of(l))).collect();
+    d.find_layers(|l, found| {
+        let (name, now) = (key(&l.name), LayerLook::of(l));
+        let Some(saved) = saved.get(&name) else { return found };
+        // A part that is not as it was saved, as the current layer is never frozen, is one's own.
+        let restored = changed.get(&name).map_or(now, |r| PlanLayer::new(name, r.found_of(*saved), *saved).found_of(now));
+        parts.of(restored, found)
+    });
 }
 
 /// The drawing's layers by lower-case name: the first of names that differ only in case, as
@@ -833,7 +865,7 @@ mod tests {
         back.frozen = true;
         saved.push(back);
         let started = std::time::Instant::now();
-        super::restore_layers(&mut d, saved);
+        super::restore_layers(&mut d, saved, None);
         assert!(started.elapsed() < std::time::Duration::from_secs(2));
         assert!(d.layer("L7").is_some_and(|l| l.frozen));
         assert_eq!(d.layers.len(), 20_000);
@@ -1260,7 +1292,7 @@ mod tests {
         d.layers.clear();
         d.layers.push(cadcraft_doc::Layer::new("A"));
         let saved = vec![cadcraft_doc::Layer::new("A"), cadcraft_doc::Layer::new("B"), cadcraft_doc::Layer::new("C")];
-        super::restore_layers(&mut d, saved);
+        super::restore_layers(&mut d, saved, None);
         assert_eq!(d.layers.len(), 1);
         assert_eq!(d.layers[0].name, "A");
     }
@@ -1272,7 +1304,7 @@ mod tests {
         d.layers.push(cadcraft_doc::Layer::new("A-Wall"));
         let mut saved = cadcraft_doc::Layer::new("a-wall");
         saved.frozen = true;
-        super::restore_layers(&mut d, vec![saved]);
+        super::restore_layers(&mut d, vec![saved], None);
         assert!(d.layers[0].frozen);
     }
 

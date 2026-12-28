@@ -846,7 +846,7 @@ mod tests {
             room: Some(ArchId(1)),
             wall: Some(ArchId(5)),
             notes: vec![dim, attached],
-            generated: Some(geometry),
+            generated: Some(geometry.into()),
             ..ArchView::default()
         });
         let rows = views_json(&m);

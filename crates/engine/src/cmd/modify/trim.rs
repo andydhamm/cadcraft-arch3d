@@ -31,7 +31,7 @@ pub(crate) type Overlay = std::collections::HashMap<Handle, Vec<(Handle, EntityK
 
 /// [`edge_segments`] with the objects `overlay` names in their pieces' place.
 pub(crate) fn edge_segments_over(s: &Session, edges: Edges, exclude: Handle, overlay: &Overlay) -> Result<Vec<Segment>> {
-    let d = s.doc()?;
+    let d = &*s.shown()?;
     let space = s.space();
     let store = d.space(&space).ok_or(EngineError::NoDocument)?;
     let mut out = Vec::new();

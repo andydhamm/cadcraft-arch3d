@@ -492,7 +492,7 @@ fn run_arraypolar(s: &mut Session, p: &Value) -> Result<Value> {
     check_size(s, n.saturating_mul(rows).saturating_mul(levels), hs.len())?;
     let base = match key_point_param("arraypolar", p)? {
         Some(k) => key_point_of(s.doc()?, &hs, k)?,
-        None => point_param(p, "base").or_else(|| s.doc().ok().and_then(|d| first_center(d, &hs))).unwrap_or(c),
+        None => point_param(p, "base").or_else(|| s.shown().ok().and_then(|d| first_center(&d, &hs))).unwrap_or(c),
     };
     let row_spacing = f64_or(p, "rowSpacing", 1.0);
     let fill = f64_or(p, "angle", 360.0);
@@ -1106,7 +1106,7 @@ impl PolarM {
 
     /// The base point: picked, else the first object's centre, else the centre of the array.
     fn base_point(&self, s: &Session, center: Vec2) -> Vec2 {
-        self.base.or_else(|| s.doc().ok().and_then(|d| first_center(d, &self.objs))).unwrap_or(center)
+        self.base.or_else(|| s.shown().ok().and_then(|d| first_center(&d, &self.objs))).unwrap_or(center)
     }
 
     fn params(&self, base: Vec2, center: Vec2) -> ArrayParams {
