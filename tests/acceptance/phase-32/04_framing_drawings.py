@@ -19,7 +19,7 @@ def ring(level, height):
 HOUSE = [
     ring(0, 2.7),                                                                                        # w0 to w3
     cmd('wall', {"points": [[0, 4], [9, 4]], "thickness": 0.12, "exterior": False, "height": 2.7}),    # w4
-    cmd('garagedoor', {"wall": "w0", "offset": 3.2, "width": 4.9, "height": 2.13}),                    # o0
+    cmd('garagedoor', {"wall": "w0", "offset": 3.2, "width": 4.9, "height": 2.0}),                    # o0
     cmd('window', {"wall": "w0", "offset": 7.6, "width": 1.5, "height": 1.2, "sill": 0.9}),            # o1
     cmd('door', {"wall": "w4", "offset": 2.0, "width": 0.9, "height": 2.05}),                          # o2
     cmd('level', {"above": 0, "name": "Upper"}),
