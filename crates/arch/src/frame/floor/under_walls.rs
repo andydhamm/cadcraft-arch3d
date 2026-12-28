@@ -49,13 +49,14 @@ impl Standing {
 }
 
 /// The inside walls that stand on the floor of `l`, in an order that does not depend on how they were drawn. A wall whose
-/// studs come up through the floor from the storey under it stands on none.
+/// studs come up through the floor from the storey under it stands on none, and a railing weighs next to nothing.
 pub(super) fn standing(model: &ArchModel, l: &Level, below: &[Below]) -> Vec<Standing> {
     let through: Vec<ArchId> = model.walls.iter().filter_map(|w| runs_on(model, w)).map(|o| o.id).collect();
     // Most walls are nowhere near each other.
     let carry: Vec<(Bounds, &Below)> = below.iter().filter(|b| carries(b)).map(|b| (bounds(b.a, b.b, b.half + RIGHT_OVER), b)).collect();
     let stands = |w: &&Wall| {
-        let inside = !(w.exterior || w.divider || w.retaining || w.is_curved()) && w.base_level == l.index;
+        let light = w.wall_type.eq_ignore_ascii_case("railing");
+        let inside = !(w.exterior || w.divider || w.retaining || light || w.is_curved()) && w.base_level == l.index;
         inside && w.start.is_finite() && w.end.is_finite() && !through.contains(&w.id) && (w.bottom_z(&model.levels) - l.elevation).abs() < OVER
     };
     let one = |w: &Wall| {

@@ -357,3 +357,13 @@ fn a_wall_across_the_joists_changes_nothing_in_the_floor() {
     let last = HouseFrame::make(&m, Some(next.clone()));
     assert!(!same(&next, &last) && last.members().eq(HouseFrame::make(&m, None).members()));
 }
+
+/// A railing is no wall to carry.
+#[test]
+fn a_railing_stands_on_the_joists_of_the_layout() {
+    let mut m = with(&[((3.0, 0.0), (3.0, 6.0))]);
+    assert_eq!(doubles(&m).len(), 1);
+    m.walls.last_mut().unwrap().wall_type = "Railing".into();
+    assert!(doubles(&m).is_empty());
+    assert_eq!(joists(&m), joists(&plain()));
+}

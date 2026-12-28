@@ -480,3 +480,25 @@ fn the_plan_of_a_garage_has_no_joists() {
     let sizes: Vec<_> = texts(&p).into_iter().filter(|t| t.0.contains('@')).collect();
     assert!(sizes.len() == 1 && !cadcraft_geom::point_in_polygon(&ring, sizes[0].1.at), "{sizes:?}");
 }
+
+/// Beside a garage a hall too narrow for their size has it outside the house, not on the concrete.
+#[test]
+fn the_size_of_the_joists_of_a_narrow_hall_is_not_in_the_garage() {
+    for (angle, wide) in [(0.0, 1.7), (0.0, 1.5), (0.6, 1.7), (1.57, 1.7), (3.14, 1.7)] {
+        let at = |x: f64, y: f64| Vec2::new(x, y).rotate(angle);
+        let mut m = ArchModel::default();
+        let c = [at(0.0, 0.0), at(8.0, 0.0), at(8.0, 7.0), at(0.0, 7.0)];
+        (0..4).for_each(|k| drop(m.push_wall(Wall { exterior: true, height: 2.7, ..Wall::new(c[k], c[(k + 1) % 4], 0.2) })));
+        m.push_wall(Wall { exterior: false, height: 2.7, ..Wall::new(at(wide, 0.0), at(wide, 7.0), 0.12) });
+        for (x0, x1, room_type) in [(0.1, wide - 0.06, RoomType::Other), (wide + 0.06, 7.9, RoomType::Garage)] {
+            m.push_room(Room { polygon: vec![at(x0, 0.1), at(x1, 0.1), at(x1, 6.9), at(x0, 6.9)], room_type, ..Default::default() });
+        }
+        m.frame = Some(FrameSettings { enabled: true, ..Default::default() });
+        let p = plan(&m, 0, FrameParts { roofs: false, ..ALL });
+        let ring = &m.rooms[1].polygon;
+        let size = texts(&p).into_iter().find(|t| t.0.contains('@')).unwrap();
+        let inside = size.1.corners().iter().chain([&size.1.at]).any(|q| cadcraft_geom::point_in_polygon(ring, *q));
+        assert!(!inside, "{angle} {wide}: {size:?}");
+        assert_clear(&m, &p, "a hall beside a garage");
+    }
+}

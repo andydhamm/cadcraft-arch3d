@@ -677,6 +677,7 @@ fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {
     if file.record.read_only || !file.record.id.starts_with("user:") {
         return Err(bad(EDIT, "a stock item is read-only: Copy to User Catalog first"));
     }
+    let before = file.record.clone();
     if let Some(name) = field(Some(m), "name") {
         if let Some(v) = name.as_str() {
             file.record.name = v.to_string();
@@ -771,7 +772,17 @@ fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {
             _ => value,
         };
     }
+    if !is_wood(&before) && is_wood(&file.record) {
+        let bare = super::garage_floors::item_is_wood(s, &file.record.id, "Edit Library Item");
+        reply = super::garage_floors::told(reply, &bare);
+    }
     Ok(reply)
+}
+
+/// Whether the item is a wooden material.
+fn is_wood(r: &cadcraft_arch::library::ItemRecord) -> bool {
+    r.kind == cadcraft_arch::library::ItemKind::Material
+        && cadcraft_arch::garage::named_wood(r.material.as_ref().map_or("", |m| m.class.as_str()), &r.name)
 }
 
 /// The light settings an edit starts from: the record's own, or the defaults (point, 800 lm,

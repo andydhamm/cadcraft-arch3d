@@ -221,7 +221,7 @@ fn run_material(s: &mut Session, p: &Value) -> Result<Value> {
     let mut out = json!({ "target": key, "finish": set.map(Finish::name), "ids": ids });
     if !skipped.is_empty() {
         out["skipped"] = json!(skipped.iter().map(|id| room_label(*id)).collect::<Vec<_>>());
-        out["note"] = json!("a garage floor is cement, concrete or gravel, never wood");
+        out["note"] = json!("a garage floor can be tile, carpet, cement, concrete or gravel, never wood");
     }
     Ok(out)
 }

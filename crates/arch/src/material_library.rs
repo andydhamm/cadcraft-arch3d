@@ -299,7 +299,7 @@ pub fn class_default(word: &str) -> Option<String> {
 pub fn class_of_keywords(words: &[String]) -> &'static str {
     for w in words {
         let l = w.to_ascii_lowercase();
-        if matches!(l.as_str(), "wood" | "oak" | "walnut" | "maple") {
+        if crate::garage::says_wood(&l) {
             return "wood";
         }
         if matches!(l.as_str(), "marble" | "stone" | "granite" | "slate" | "travertine") {

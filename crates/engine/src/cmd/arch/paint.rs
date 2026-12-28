@@ -103,14 +103,22 @@ pub(super) struct Resolved {
     files: Vec<(String, ImageFile)>,
     /// The library item's material spec, copied into the drawing with the paint.
     spec: Option<(String, MaterialSpec)>,
-    /// What kind of material the item is: `wood`, `stone` ...
-    class: String,
+    /// Whether it is wood, or boards made of it.
+    wood: bool,
 }
 
 impl Resolved {
     /// `material` without pictures or a spec.
     fn plain(material: MaterialRef) -> Self {
-        Resolved { material, mean: [0; 3], image: None, normal: None, files: Vec::new(), spec: None, class: String::new() }
+        Resolved {
+            wood: material == MaterialRef::Finish(Finish::Wood),
+            material,
+            mean: [0; 3],
+            image: None,
+            normal: None,
+            files: Vec::new(),
+            spec: None,
+        }
     }
 
     /// Put its spec and all its pictures into the drawing.
@@ -186,6 +194,7 @@ pub(super) fn resolve_material(s: &mut Session, raw: &str) -> Result<Resolved> {
                     });
                     let by_name = || cadcraft_arch::material_library::class_of_keywords(&rec.keywords).to_string();
                     let class = spec.as_ref().map(|sp| sp.class.clone()).filter(|c| !c.is_empty() && c != "other").unwrap_or_else(by_name);
+                    let wood = cadcraft_arch::garage::named_wood(&class, &rec.name);
                     let size = spec.as_ref().map_or([1.0; 2], |sp| sp.size);
                     let (files, maps) = s.library.material_files(&id, size).map_err(|e| bad(CMD, e))?;
                     let mean = img.mean_srgb();
@@ -195,15 +204,7 @@ pub(super) fn resolve_material(s: &mut Session, raw: &str) -> Result<Resolved> {
                     }
                     // A scanned material's pixels live in its files alone.
                     let image = (!scanned).then(|| (id.clone(), img));
-                    Ok(Resolved {
-                        mean,
-                        image,
-                        normal,
-                        files,
-                        spec: spec.map(|sp| (id.clone(), sp)),
-                        class,
-                        ..Resolved::plain(MaterialRef::Item(id))
-                    })
+                    Ok(Resolved { mean, image, normal, files, spec: spec.map(|sp| (id.clone(), sp)), wood, ..Resolved::plain(MaterialRef::Item(id)) })
                 }
                 _ => Err(bad(CMD, format!("`{}` is not a material", clip(&id)))),
             }
@@ -250,13 +251,15 @@ pub(super) fn no_wood_in_a_garage(arch: &ArchModel, room: ArchId) -> String {
     let typed = arch.room(room).is_some_and(|r| r.room_type == cadcraft_doc::arch::RoomType::Garage);
     let why = if typed { "is a garage" } else { "counts as a garage because a garage door opens into it" };
     let or = if typed { "" } else { ", or give the room another type" };
-    format!("{id} {why}: its floor is cement, concrete or gravel, never wood. Choose concrete, material:cement-smooth or material:gravel-grey{or}")
+    format!(
+        "{id} {why}: its floor can be tile, carpet, cement, concrete or gravel, never wood. Choose concrete, material:cement-smooth or material:gravel-grey{or}"
+    )
 }
 
 /// Takes the floors of garages out of `chosen` when the material `m` is wood; refused when the `target` is one.
 fn without_garage_floors(s: &Session, target: &Surface, m: &Resolved, chosen: &mut Vec<Surface>) -> Result<Vec<Surface>> {
     let arch = &s.doc()?.arch;
-    if !cadcraft_arch::garage::is_wood(&m.material, |_| Some(m.class.clone())) {
+    if !m.wood {
         return Ok(Vec::new());
     }
     let doors = cadcraft_arch::garage::GarageDoors::of(arch);
@@ -2389,5 +2392,154 @@ mod tests {
             s.execute("room.edit", &json!({ "id": id, "type": "garage" })).unwrap();
         }
         assert_eq!((floor_of(&s, 0), floor_of(&s, 1)), ("finish:concrete".to_string(), "finish:concrete".to_string()));
+    }
+
+    /// A house of two rooms.
+    fn two_rooms(mut s: Session) -> Session {
+        s.execute("wall", &json!({ "points": [[0, 0], [12, 0], [12, 6], [0, 6]], "closed": true, "exterior": true })).unwrap();
+        s.execute("wall", &json!({ "points": [[7, 0], [7, 6]], "exterior": false })).unwrap();
+        s.execute("roomdetect", &json!({})).unwrap();
+        s
+    }
+
+    /// The same with wood on both floors, painted or as their finish.
+    fn with_wood(painted: bool) -> Session {
+        crate::library::testing::install_io();
+        let mut s = two_rooms(Session::new());
+        if painted {
+            for id in ["r0", "r1"] {
+                let p = json!({ "material": "material:wood-oak", "target": format!("room/{id}/floor"), "scope": "component" });
+                s.execute("paint.material", &p).unwrap();
+            }
+        } else {
+            s.execute("material", &json!({ "rooms": "all", "finish": "wood" })).unwrap();
+        }
+        s
+    }
+
+    fn garage_door(offset: f64) -> Value {
+        json!({ "wall": "w0", "offset": offset, "width": 2.6, "height": 2.1 })
+    }
+
+    /// Whatever makes a room a garage takes the wood off its floor, in the same step, and says so.
+    #[test]
+    fn a_room_that_becomes_a_garage_loses_its_wood() {
+        let ways: Vec<(&str, Vec<(&str, Value)>)> = vec![
+            ("a door comes", vec![("garagedoor", garage_door(9.5))]),
+            ("typed", vec![("room.edit", json!({ "id": "r1", "type": "garage" }))]),
+            (
+                "typed back",
+                vec![
+                    ("room.edit", json!({ "id": "r1", "type": "utility" })),
+                    ("garagedoor", garage_door(9.5)),
+                    ("material", json!({ "rooms": ["r1"], "finish": "wood" })),
+                    ("room.edit", json!({ "id": "r1", "type": "other" })),
+                ],
+            ),
+            (
+                "a wall moves",
+                vec![
+                    ("room.edit", json!({ "id": "r0", "type": "living" })),
+                    ("garagedoor", garage_door(5.0)),
+                    ("move", json!({ "handles": [cadcraft_doc::arch::arch_handle(ArchId(4)).hex()], "delta": [-3.5, 0] })),
+                ],
+            ),
+        ];
+        for (painted, (what, steps)) in [true, false].into_iter().flat_map(|p| ways.iter().map(move |w| (p, w))) {
+            let mut s = with_wood(painted);
+            let wood = floor_of(&s, 1);
+            let mut reply = Value::Null;
+            for (k, (cmd, p)) in steps.iter().enumerate() {
+                assert!(k + 1 < steps.len() || floor_of(&s, 1) == wood, "{what}");
+                reply = s.execute(cmd, p).unwrap_or_else(|e| panic!("{what}: {e}"));
+            }
+            assert_eq!(floor_of(&s, 1), "finish:concrete", "{what}, painted {painted}");
+            assert_eq!(reply["woodRemoved"], json!(["r1"]), "{what}: {reply}");
+            assert!(reply["note"].as_str().unwrap().contains("r1"), "{what}: {reply}");
+            assert_eq!(floor_of(&s, 0), wood, "{what}");
+            s.undo().unwrap();
+            assert_eq!(floor_of(&s, 1), wood, "{what}: one step back brings it back");
+            s.redo().unwrap();
+            assert_eq!(floor_of(&s, 1), "finish:concrete", "{what}");
+        }
+    }
+
+    /// A garage door moved or copied into a room, and one that comes with a pasted house.
+    #[test]
+    fn a_garage_door_that_moves_into_a_room_takes_the_wood() {
+        let mut s = with_wood(false);
+        let r = s.execute("garagedoor", &garage_door(4.0)).unwrap();
+        assert_eq!(r["woodRemoved"], json!(["r0"]));
+        let r = s.execute("arch.opening.move", &json!({ "id": "o0", "offset": 9.5 })).unwrap();
+        assert_eq!((&r["woodRemoved"], floor_of(&s, 1)), (&json!(["r1"]), "finish:concrete".to_string()), "{r}");
+        // Nothing more is said once it is gone.
+        let r = s.execute("arch.opening.move", &json!({ "id": "o0", "offset": 9.4 })).unwrap();
+        assert!(r.get("woodRemoved").is_none(), "{r}");
+
+        let mut s = with_wood(true);
+        s.execute("garagedoor", &garage_door(4.0)).unwrap();
+        let door = cadcraft_doc::arch::opening_handle(ArchId(0)).hex();
+        let r = s.execute("copy", &json!({ "handles": [door], "delta": [5.5, 0] })).unwrap();
+        assert_eq!(s.doc().unwrap().arch.openings.len(), 2, "{r}");
+        assert_eq!((&r["woodRemoved"], floor_of(&s, 1)), (&json!(["r1"]), "finish:concrete".to_string()), "{r}");
+    }
+
+    /// What is wood is said by the class of a material or by its name.
+    #[test]
+    fn a_material_is_wood_by_its_name_too() {
+        let dir = crate::temp_dir::TempDir::new("garage-wood-names");
+        let mut s = two_rooms(crate::library::testing::session(&dir));
+        s.execute("garagedoor", &garage_door(9.5)).unwrap();
+        let target = "room/r1/floor";
+        let lay = |s: &mut Session, name: &str, class: Option<&str>| {
+            let mut p = json!({ "name": name, "color": "#a07040" });
+            if let Some(c) = class {
+                p["class"] = json!(c);
+            }
+            let item = s.execute("material.new", &p).unwrap()["item"].as_str().unwrap().to_string();
+            (s.execute("paint.material", &json!({ "material": item, "target": target, "scope": "component" })), item)
+        };
+        for name in
+            ["Pine planks", "Parquet", "Bamboo", "Cherry floor", "Oak boards", "Hickory", "Engineered hardwood", "Laminate, light", "Rosewood"]
+        {
+            for class in [None, Some("other")] {
+                let e = lay(&mut s, name, class).0.unwrap_err().to_string();
+                assert!(e.contains("never wood"), "{name}: {e}");
+            }
+        }
+        assert!(lay(&mut s, "Thing", Some("wood")).0.is_err());
+        // What another word says is something else, and colours, are none.
+        for (name, class) in
+            [("Wood look tile", "tile"), ("Oak concrete", "concrete"), ("Vinyl plank", "other"), ("Cherry red", "other"), ("Woodland", "other")]
+        {
+            lay(&mut s, name, Some(class)).0.unwrap_or_else(|e| panic!("{name}: {e}"));
+        }
+        for floor in ["carpet", "tile", "concrete"] {
+            s.execute("paint.material", &json!({ "material": floor, "target": target, "scope": "component" })).unwrap();
+        }
+    }
+
+    /// The material of a garage floor that is made wood in the library comes off that floor.
+    #[test]
+    fn a_material_that_becomes_wood_leaves_the_garage() {
+        let dir = crate::temp_dir::TempDir::new("garage-wood-class");
+        let mut s = two_rooms(crate::library::testing::session(&dir));
+        s.execute("garagedoor", &garage_door(9.5)).unwrap();
+        for (name, edit) in [("Thing", json!({ "material": { "class": "wood" } })), ("Plain", json!({ "name": "Oak planks" }))] {
+            let item = s.execute("material.new", &json!({ "name": name, "class": "concrete", "color": "#a07040" })).unwrap()["item"].clone();
+            for id in ["r0", "r1"] {
+                let p = json!({ "material": item, "target": format!("room/{id}/floor"), "scope": "component" });
+                s.execute("paint.material", &p).unwrap();
+            }
+            let laid = floor_of(&s, 1);
+            let r = s.execute("library.edit", &json!({ "item": item, "notes": "plain" })).unwrap();
+            assert!(r.get("woodRemoved").is_none() && floor_of(&s, 1) == laid, "{r}");
+            let mut p = edit.clone();
+            p["item"] = item.clone();
+            let r = s.execute("library.edit", &p).unwrap();
+            assert_eq!((&r["woodRemoved"], floor_of(&s, 1), floor_of(&s, 0)), (&json!(["r1"]), "finish:concrete".to_string(), laid.clone()), "{r}");
+            s.undo().unwrap();
+            assert_eq!(floor_of(&s, 1), laid);
+        }
     }
 }

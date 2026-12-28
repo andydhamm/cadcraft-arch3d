@@ -47,6 +47,7 @@ mod frame_rooms;
 pub mod framing;
 mod framing_views;
 pub mod furnish;
+pub(crate) mod garage_floors;
 pub(crate) mod hardware_param;
 pub mod illuminance;
 pub mod inspect;

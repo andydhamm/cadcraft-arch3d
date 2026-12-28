@@ -588,7 +588,7 @@ impl Labels<'_> {
                 let end = reach + away + width / 2.0;
                 spots.extend([1.0, -1.0].map(|e| Spot::new(c + s.dir * (e * end), s.dir, (width, height))));
             }
-            self.drawn.best(spots)
+            self.drawn.best(spots, c)
         };
         let tie = |(spot, hits): (Spot, usize)| {
             let to = spot.at - c;
@@ -814,6 +814,7 @@ pub fn framing_plan(model: &ArchModel, house: &HouseFrame, level: Option<u32>, p
         words.iter().for_each(|w| drawn.take(w));
     }
     let pieces = drawn.clone();
+    garage_floors(model, level).into_iter().for_each(|ring| drawn.keep_off(ring));
     crate::join::solve_joins(model).iter().filter(|s| shown(s.id)).for_each(|s| drawn.ring(&s.polygon));
     let mut labels = Labels { drawn, pieces, out: &mut out };
     let sizes = named_sizes(sticks.iter().map(|s| &s.size));
@@ -842,6 +843,15 @@ pub fn framing_plan(model: &ArchModel, house: &HouseFrame, level: Option<u32>, p
     }
     labels.notes(&notes);
     out
+}
+
+/// The floors of the garages of `level`: the size of joists beside one, written on it, would seem to be about it.
+fn garage_floors(model: &ArchModel, level: Option<u32>) -> Vec<Vec<Vec2>> {
+    let doors = crate::garage::GarageDoors::of(model);
+    let Some(level) = level else { return Vec::new() };
+    let faces = || crate::room::detect_rooms_at_level(model, level).into_iter().map(|r| r.polygon).collect();
+    let others = crate::garage::unroomed(model, &doors, level, faces);
+    crate::garage::rooms_of(model, &doors, level).into_iter().map(|(_, ring)| ring).chain(others).collect()
 }
 
 /// What is left of the stretch `s` of the line from `a` to `b` beside `words`, as shares of its length.
