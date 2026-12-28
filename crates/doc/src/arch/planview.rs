@@ -261,10 +261,10 @@ impl PlanLayer {
 
 impl Drawing {
     /// Somebody set the parts of each layer that `set` names, be it to what they were already: these are one's own now, on
-    /// the sheets and under the next plan view too. Whether that changed anything.
-    pub fn own_layers(&mut self, set: impl Fn(&Layer) -> LookParts) -> bool {
+    /// the sheets and under the next plan view too.
+    pub fn own_layers(&mut self, set: impl Fn(&Layer) -> LookParts) {
         if self.arch.plan_layers.is_empty() {
-            return false;
+            return;
         }
         let mut records = self.arch.plan_layers.clone();
         for r in &mut records {
@@ -273,11 +273,7 @@ impl Drawing {
             }
         }
         records.retain(|r| r.found != r.made);
-        let changed = records != self.arch.plan_layers;
-        if changed {
-            self.arch.plan_layers = records;
-        }
-        changed
+        self.arch.plan_layers = records;
     }
 
     /// Whether a plan view made one of these `parts` of the layer `name` what it is.
