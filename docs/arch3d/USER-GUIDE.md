@@ -1695,7 +1695,7 @@ cargo run -q -p cadcraft-cli -- run --metric \
 ```
 
 `library.packs {}` lists the catalogs with their state (`installed`, `missing`, or `other` for another catalog of the name),
-`used` and `standIns`; its `pack` objects are what `library.pack` takes, so a script can begin with them. `library.pack {"name",
+`used` (things in the drawing) and `standIns` (its items without their model or picture); its `pack` objects are what `library.pack` takes, so a script can begin with them. `library.pack {"name",
 "address"?, "bytes"?, "sha256"?, "version"?, "license"?, "leaveOut"?, "items"?}` adds or changes an entry; what you leave out
 stays as listed, or as the installed catalog says. `library.pack.delete {"name"}` removes one. A script you run in the window
 (SCRIPT) that lists missing catalogs waits for your answer first.

@@ -27,7 +27,7 @@
     {"shot": "catalog-question", "caption": "The question names the host, the size and the licenses. Nobody is contacted before you press Download."},
     {"run": "library.packs", "params": {}},
     {"expect": {"at": "/reply/packs/0/state", "equals": "missing"}},
-    {"expect": {"at": "/reply/packs/0/standIns", "equals": 2}},
+    {"expect": {"at": "/reply/packs/0/standIns", "equals": 1}},
     {"label": "Not Now", "say": "Read it, then click **Not Now**. The plan stays usable with its boxes, and you can come back to this list at any time."},
     {"label": "Leave its models and pictures out of the saved file", "say": "In the list, tick **Leave its models and pictures out of the saved file**. The file gets smaller, and whoever opens it is asked for the catalog."},
     {"run": "library.packs", "params": {}},
