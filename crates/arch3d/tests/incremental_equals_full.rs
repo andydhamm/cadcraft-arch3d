@@ -373,3 +373,53 @@ fn concrete_ends_under_the_joists_that_lie_on_it() {
     // Under 18 mm of deck, a joist of 235 mm and a plate of 38 mm.
     assert!((top(&m) - (2.7 - 0.018 - 0.235 - 0.038)).abs() < 1e-4, "{}", top(&m));
 }
+
+/// A garage in line with the house: every change of what makes a room one, of its floor, of the walls round it and of
+/// what stands on the floor over it.
+#[test]
+fn garages_and_walls_along_the_joists_are_the_same_scene_after_every_change_as_built_anew() {
+    use cadcraft_doc::arch::{Finish, Foundation, FoundationKind, FrameSettings, Level, Opening, OpeningKind, Room, RoomType};
+    let at = |x: f64, y: f64| Vec2::new(x, y);
+    let rect = |x: f64, to_x: f64| vec![at(x, 0.1), at(to_x, 0.1), at(to_x, 6.9), at(x, 6.9)];
+    let mut m = ArchModel::default();
+    m.levels = [(0, 0.0), (1, 2.7)].map(|(index, elevation)| Level { index, elevation, structure: 0.3, ..Default::default() }).to_vec();
+    let c = [at(0.0, 0.0), at(12.0, 0.0), at(12.0, 7.0), at(0.0, 7.0)];
+    for base_level in 0..2 {
+        for i in 0..4 {
+            m.push_wall(Wall { base_level, height: 2.7, exterior: true, ..Wall::new(c[i], c[(i + 1) % 4], 0.2) });
+        }
+        m.push_wall(Wall { base_level, height: 2.7, exterior: false, ..Wall::new(at(7.0, 0.0), at(7.0, 7.0), 0.12) });
+        m.push_room(Room { level: base_level, polygon: rect(0.1, 6.94), room_type: RoomType::Living, ..Default::default() });
+        m.push_room(Room { level: base_level, polygon: rect(7.06, 11.9), ..Default::default() });
+    }
+    m.push_foundation(Foundation { kind: FoundationKind::Stem, ..Default::default() });
+    let door = Opening { host: m.walls[0].id, offset: 9.5, width: 2.6, height: 2.0, kind: OpeningKind::GarageDoor, ..Default::default() };
+    let steps: Vec<Box<dyn Fn(&mut ArchModel)>> = vec![
+        Box::new(|m| m.frame = Some(FrameSettings { enabled: true, ..Default::default() })),
+        Box::new(move |m| drop(m.push_opening(door.clone()))),
+        Box::new(|m| m.frame = Some(FrameSettings { enabled: true, whole: true, ..Default::default() })),
+        Box::new(|m| m.rooms[1].room_type = RoomType::Utility),
+        Box::new(|m| m.rooms[1].room_type = RoomType::Garage),
+        Box::new(|m| m.rooms[1].floor_finish = Some(Finish::Wood)),
+        Box::new(|m| m.rooms[1].floor_finish = None),
+        Box::new(|m| (m.walls[4].start.x, m.walls[4].end.x) = (6.5, 6.5)),
+        Box::new(|m| m.walls[1].thickness = 0.3),
+        Box::new(|m| (m.walls[9].start.x, m.walls[9].end.x) = (4.1, 4.1)),
+        Box::new(|m| m.walls[9].end.y = 3.0),
+        Box::new(|m| drop(m.walls.remove(9))),
+        Box::new(|m| m.openings.clear()),
+        Box::new(|m| m.rooms[1].room_type = RoomType::Other),
+        Box::new(|m| m.foundations.clear()),
+        Box::new(|m| m.frame = None),
+    ];
+    let mut cache = SceneCache::new(&m).0;
+    for (k, step) in steps.iter().enumerate() {
+        let before = m.clone();
+        step(&mut m);
+        cache.update(&m);
+        assert_eq!(cache.scene().digest(), Scene3d::build(&m).digest(), "step {k}");
+        cache.update(&before);
+        assert_eq!(cache.scene().digest(), Scene3d::build(&before).digest(), "step {k} undone");
+        cache.update(&m);
+    }
+}
