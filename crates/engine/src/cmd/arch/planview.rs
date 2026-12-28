@@ -12,8 +12,8 @@
 //! rebuilt on every build, exactly as `level.show` leaves it.
 
 use cadcraft_doc::arch::{
-    AnnotationSet, FRAMING_PLAN, LayerLook, MAX_PLAN_VIEWS, PlanKind, PlanLayer, PlanView, ReferenceDisplay, RoomLabelShow, ViewZoom, is_frame_layer,
-    template_plan_views, validate_plan_view,
+    AnnotationSet, FRAMING_PLAN, LAYER_TITLE, LayerLook, MAX_PLAN_VIEWS, PlanKind, PlanLayer, PlanView, ReferenceDisplay, RoomLabelShow, ViewZoom,
+    is_frame_layer, template_plan_views, validate_plan_view,
 };
 use cadcraft_doc::{Drawing, Layer, LayerRule, MAX_LAYER_PATTERN, MAX_LAYER_RULES, Space};
 use serde_json::{Map, Value, json};
@@ -87,10 +87,18 @@ pub(crate) fn ensure_plan_layer(d: &mut Drawing, name: &str) {
     }
 }
 
-/// Make every layer as the open plan view found it: its rules hold while it is open.
-fn give_back_layers(d: &mut Drawing) {
-    let changed = std::mem::take(&mut d.arch.plan_layers);
-    PlanLayer::give_back_all(&changed, &mut d.layers);
+/// Make the layers that `which` accepts as the plan views found them.
+fn give_back_layers(d: &mut Drawing, which: impl Fn(&Drawing, &str) -> bool) {
+    let (back, stay): (Vec<_>, Vec<_>) = std::mem::take(&mut d.arch.plan_layers).into_iter().partition(|c| which(d, &c.name));
+    PlanLayer::give_back_all(&back, &mut d.layers);
+    d.arch.plan_layers = stay;
+}
+
+/// Whether what is on `layer` is no part of a plan: the elevations and sections beside it, the title blocks of sheets,
+/// and the frame of the house, which a plan shows only when it is asked for.
+fn beside_the_plan(d: &Drawing, layer: &str) -> bool {
+    let on_a_view = || d.arch.views.iter().any(|v| v.layers().iter().any(|l| l.eq_ignore_ascii_case(layer)));
+    is_frame_layer(layer) || layer.eq_ignore_ascii_case(LAYER_TITLE) || on_a_view()
 }
 
 /// The layer `now` as the open plan view made it, when that is not how it was `found`.
@@ -119,7 +127,7 @@ pub(crate) fn ensure_view_layers(d: &mut Drawing) {
 /// Apply `v` to the drawing: its layers, shown level, annotation defaults, and make it the active
 /// tab (opening the tab when absent). Pure on the drawing; the zoom is the session's.
 pub(crate) fn apply_plan_view(d: &mut Drawing, v: &PlanView) -> ApplyReport {
-    give_back_layers(d);
+    give_back_layers(d, |_, _| true);
     ensure_plan_layers(d, v);
     let found: Vec<LayerLook> = d.layers.iter().map(LayerLook::of).collect();
     v.apply_layers(&mut d.layers);
@@ -601,16 +609,16 @@ fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 /// After the tab `gone` left the open list: when it was active, the last remaining tab becomes
-/// active and is applied; with none left no view is active. The layers are then as they were found.
+/// active and is applied; with none left no view is active and the layers of the plan stay, those [`beside_the_plan`] are as they were.
 fn reactivate(d: &mut Drawing, was_active: bool) {
     if !was_active {
         return;
     }
-    give_back_layers(d);
     d.arch.active_plan_view = None;
     let next = d.arch.open_plan_views.last().and_then(|n| d.arch.plan_view(n)).cloned();
-    if let Some(v) = next {
-        apply_plan_view(d, &v);
+    match next {
+        Some(v) => drop(apply_plan_view(d, &v)),
+        None => give_back_layers(d, beside_the_plan),
     }
 }
 

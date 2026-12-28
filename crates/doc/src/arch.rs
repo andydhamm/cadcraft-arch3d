@@ -2220,7 +2220,7 @@ pub struct ArchModel {
     pub open_plan_views: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_plan_view: Option<String>,
-    /// What the open plan view changed on the layers.
+    /// What plan views changed on the layers.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub plan_layers: Vec<PlanLayer>,
     // Skipped when empty, so a model without views writes the same payload it did before views existed.

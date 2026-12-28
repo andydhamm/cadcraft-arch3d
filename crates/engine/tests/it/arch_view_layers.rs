@@ -208,13 +208,11 @@ fn frame_on(s: &Session) -> Vec<&'static str> {
 fn the_layers_of_the_frame_go_off_again_with_the_framing_plan() {
     let mut s = house();
     go(&mut s, "framing", json!({"enabled": true}));
-    let plain = build_arch(s.doc().unwrap(), &Options::default(), false).prims.len();
     for plan in ["Framing Plan", "Roof Framing Plan"] {
         go(&mut s, "planview.open", json!({"name": plan}));
         assert!(!frame_on(&s).is_empty(), "{plan}");
         go(&mut s, "planview.close", json!({}));
         assert!(frame_on(&s).is_empty(), "{plan} is closed");
-        assert!(s.doc().unwrap().arch.plan_layers.is_empty());
         go(&mut s, "planview.open", json!({"name": plan}));
         go(&mut s, "planview.open", json!({"name": "Working"}));
         assert!(frame_on(&s).is_empty(), "another plan is open");
@@ -222,7 +220,10 @@ fn the_layers_of_the_frame_go_off_again_with_the_framing_plan() {
         assert!(!frame_on(&s).is_empty(), "the framing plan is the open one again");
         go(&mut s, "planview.close", json!({}));
         assert!(frame_on(&s).is_empty());
-        assert_eq!(build_arch(s.doc().unwrap(), &Options::default(), false).prims.len(), plain);
+        let with = build_arch(s.doc().unwrap(), &Options::default(), false);
+        let mut without = s.doc().unwrap().clone();
+        without.arch.frame = None;
+        assert_eq!(format!("{:?}", with.prims), format!("{:?}", build_arch(&without, &Options::default(), false).prims));
     }
     // One that one turned on oneself is so again when the plan closes that hid it.
     go(&mut s, "layer.set", json!({"name": "S-FRAM-WALL", "on": true}));
@@ -289,6 +290,7 @@ fn a_plan_on_a_sheet_does_not_change_with_the_plan_that_is_open() {
     go(&mut s, "framing", json!({"enabled": true}));
     let index = |s: &Session| s.doc().unwrap().layers.position_by_name("S-FRAM-WALL").and_then(|i| u32::try_from(i).ok()).unwrap();
     // Opening a plan makes the layers its rules are about.
+    go(&mut s, "layer.set", json!({"name": "A-DOOR", "transparency": 30}));
     for plan in plans {
         go(&mut s, "planview.open", json!({"name": plan}));
     }
@@ -300,7 +302,39 @@ fn a_plan_on_a_sheet_does_not_change_with_the_plan_that_is_open() {
     for plan in plans {
         go(&mut s, "planview.open", json!({"name": plan}));
         assert!(plotted(&s) == before, "{plan} is open");
+        go(&mut s, "planview.close", json!({}));
+        assert!(plotted(&s) == before, "{plan} is closed");
     }
+    // Nor after the drawing was saved with a plan open, or with what the last one left.
+    for last in [true, false] {
+        go(&mut s, "planview.open", json!({"name": "Roof Plan"}));
+        if last {
+            go(&mut s, "planview.close", json!({}));
+        }
+        let text = cadcraft_io::write_dxf(s.doc().unwrap());
+        let mut back = Session::new();
+        back.open_drawing(cadcraft_io::read_dxf(text.as_bytes()).unwrap(), "house", None);
+        assert!(plotted(&back) == before, "closed: {last}");
+    }
+}
+
+/// A plan view shows the same whatever was open before it, and one's own choice of a layer outlasts them all.
+#[test]
+fn a_plan_view_does_not_stand_on_what_the_last_one_left() {
+    let plan = |s: &Session| format!("{:?}", build_arch(s.doc().unwrap(), &Options::default(), false).prims);
+    let mut fresh = house();
+    go(&mut fresh, "planview.open", json!({"name": "Electrical"}));
+    let mut s = house();
+    for before in ["Roof Plan", "Framing Plan", "Site"] {
+        go(&mut s, "planview.open", json!({"name": before}));
+        go(&mut s, "planview.open", json!({"name": "Electrical"}));
+        assert_eq!(plan(&s), plan(&fresh), "after {before}");
+    }
+    go(&mut s, "layer.set", json!({"name": "A-DOOR", "on": false}));
+    go(&mut s, "planview.open", json!({"name": "Working"}));
+    assert!(layer(&s, "A-DOOR").0, "that plan shows every layer");
+    go(&mut s, "planview.open", json!({"name": "Electrical"}));
+    assert!(!layer(&s, "A-DOOR").0);
 }
 
 /// An old drawing with layers of these names, from another program, is drawn as it was.

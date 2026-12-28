@@ -2,7 +2,8 @@ use cadcraft_doc::arch::sheet::{LINK_SHEET_VIEW, read_link};
 use cadcraft_doc::arch::{PlanLayer, SheetSource};
 use cadcraft_doc::{Drawing, Entity};
 
-/// A clone of `d` set to the named plan view this sheet viewport shows, else `None`.
+/// A clone of `d` set to the named plan view this sheet viewport shows, or with its layers as the plan views found them
+/// for anything else on a sheet. `None` when `d` itself will do.
 ///
 /// The cloned drawing keeps the active session's own view and level unchanged, but the viewport
 /// path applies the plan view's layer state and plan-level rules to the copy before drawing it.
@@ -15,8 +16,7 @@ pub(crate) fn plan_view_drawing(d: &Drawing, e: &Entity) -> Option<Drawing> {
     let view = sheet.views.iter().find(|v| v.number == number)?;
     let (name, level) = match &view.source {
         SheetSource::Plan { view: name, level } => (name, level),
-        SheetSource::View { id } => return view_layers_on(d, *id),
-        _ => return None,
+        _ => return as_found(d),
     };
     let plan = d.arch.plan_view(name)?;
     let mut local = d.clone();
@@ -37,31 +37,14 @@ pub(crate) fn plan_view_drawing(d: &Drawing, e: &Entity) -> Option<Drawing> {
     Some(local)
 }
 
-/// A clone of `d` with every layer as the open plan view found it, for what lies on a sheet itself: its title block, its
-/// schedules. `None` when no layer was changed.
+/// A clone of `d` with every layer as the plan views found it, for what is on a sheet and is no plan: elevations,
+/// schedules, the title block. `None` when no layer was changed.
 pub(crate) fn as_found(d: &Drawing) -> Option<Drawing> {
     (!d.arch.plan_layers.is_empty()).then(|| {
         let mut local = d.clone();
         PlanLayer::give_back_all(&d.arch.plan_layers, &mut local.layers);
         local
     })
-}
-
-/// A clone of `d` with the layers of the view `id` as the open plan view found them: its rules are about the plan, not
-/// about the elevations on a sheet. `None` when it changed none of them.
-fn view_layers_on(d: &Drawing, id: cadcraft_doc::ArchId) -> Option<Drawing> {
-    let layers = d.arch.view(id)?.layers();
-    let changed: Vec<_> = d.arch.plan_layers.iter().filter(|c| layers.iter().any(|l| l.eq_ignore_ascii_case(&c.name))).collect();
-    if changed.is_empty() {
-        return None;
-    }
-    let mut local = d.clone();
-    for c in changed {
-        if let Some(l) = local.layer_mut(&c.name) {
-            c.give_back(l);
-        }
-    }
-    Some(local)
 }
 
 #[cfg(test)]
@@ -285,21 +268,23 @@ mod tests {
         let look = |on, transparency| LayerLook { on, transparency, ..Default::default() };
         let mut d = Drawing::new_metric();
         let id = d.arch.push_view(ArchView { name: "South".into(), ..Default::default() }).unwrap();
+        let views = vec![SheetView { number: 1, source: SheetSource::View { id }, ..Default::default() }];
+        d.arch.sheets.push(Sheet { name: "S1".into(), views, ..Default::default() });
+        let mut e = Entity::new(Handle(0), EntityKind::Viewport(Viewport::default()));
+        e.common.xdata = link_tags(LINK_SHEET_VIEW, "S1", 1).into_iter().collect();
         for l in ["A-ELEV", "A-ANNO-DIMS", LAYER_ELEV_PATTERN, "A-WALL"] {
             d.ensure_layer(l);
             d.layer_mut(l).unwrap().on = false;
         }
         d.arch.active_plan_view = Some("Roof Plan".into());
-        assert!(view_layers_on(&d, id).is_none(), "the plan changed none of them: one's own choice");
-        d.arch.plan_layers = vec![PlanLayer::new("A-WALL".into(), look(true, 0), look(false, 0))];
-        assert!(view_layers_on(&d, id).is_none(), "no layer of the view");
+        assert!(plan_view_drawing(&d, &e).is_none(), "the plan changed none of them: one's own choice");
         d.arch.plan_layers = ["A-ELEV", "a-anno-dims"].map(|l| PlanLayer::new(l.into(), look(true, 40), look(false, 0))).to_vec();
-        let local = view_layers_on(&d, id).unwrap();
+        let local = plan_view_drawing(&d, &e).unwrap();
         let seen = |l: &str| local.layer(l).map(|l| (l.on, l.transparency)).unwrap();
         assert_eq!((seen("A-ELEV"), seen("A-ANNO-DIMS")), ((true, 40), (true, 40)), "as they were");
         assert_eq!((seen(LAYER_ELEV_PATTERN), seen("A-WALL")), ((false, 0), (false, 0)), "that one turned off");
         // What one changed since is one's own.
         d.layer_mut("A-ELEV").unwrap().transparency = 70;
-        assert_eq!(view_layers_on(&d, id).unwrap().layer("A-ELEV").unwrap().transparency, 70);
+        assert_eq!(plan_view_drawing(&d, &e).unwrap().layer("A-ELEV").unwrap().transparency, 70);
     }
 }

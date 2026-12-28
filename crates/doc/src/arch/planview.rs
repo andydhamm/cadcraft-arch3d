@@ -182,13 +182,13 @@ impl LayerLook {
     }
 }
 
-/// A layer that the open plan view changed. Its rules hold for the plan while it is open: a sheet is drawn with the layer
-/// as it was found, and it is so again when the view closes or another opens.
+/// A layer that a plan view changed. Its rules are about the plan: a sheet is drawn with the layer as it was found, and
+/// so is the next plan view that opens, under its own rules.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PlanLayer {
     pub name: String,
-    /// As it was before the view was opened.
+    /// As it was before any plan view was opened.
     pub found: LayerLook,
     /// As the view made it.
     pub made: LayerLook,
