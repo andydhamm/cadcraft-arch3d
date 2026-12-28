@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
-use super::{ArchModel, Backdrop, Camera3d, ExposureSetting, Finish, Look, MaterialRef, MaterialSpec, sky_detail_key};
+use super::{ArchModel, Backdrop, Camera3d, ExposureSetting, Finish, FurnishingLight, Look, MaterialRef, MaterialSpec, sky_detail_key};
 
 /// Most packages one drawing lists.
 pub const MAX_PACKS: usize = 64;
@@ -90,9 +90,17 @@ pub struct PackItem {
     /// The mean colour of a material or a model, `#rrggbb`.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub color: String,
-    /// `none` for a model the 3D view leaves out while it is missing, because any stand-in would be in the way.
+    /// `none` for a model the 3D view leaves out while it is missing, because any stand-in would be in the way; `walls`
+    /// for boards around a house, which stand as the sides of their outline without what is in front of its windows.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub stand_in: String,
+    /// The light it gives.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub light: Option<FurnishingLight>,
+    /// The listed package does not hold it, or that is not known: its model and pictures stay in the drawing even when
+    /// the rest is left out.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub kept: bool,
 }
 
 /// The kinds of item a package holds.
@@ -250,8 +258,15 @@ impl PackItem {
         if !self.color.is_empty() && self.rgb().is_none() {
             return Err("`color` must be #rrggbb".into());
         }
-        if !matches!(self.stand_in.as_str(), "" | "none") {
-            return Err("`standIn` can only be \"none\"".into());
+        if !matches!(self.stand_in.as_str(), "" | "none" | "walls") {
+            return Err("`standIn` can only be \"none\" or \"walls\"".into());
+        }
+        if let Some(l) = &self.light {
+            let angle = |a: Option<f64>| a.is_none_or(|a| (1.0..=180.0).contains(&a));
+            let spot = matches!(l.kind.as_str(), "point" | "spot") && angle(l.cone) && angle(l.falloff);
+            if !spot || !(1.0..=200_000.0).contains(&l.lumens) || !(1000.0..=20_000.0).contains(&l.kelvin) {
+                return Err("`light` needs a kind point or spot, 1 to 200000 lm, 1000 to 20000 K and angles of 1 to 180 degrees".into());
+            }
         }
         Ok(())
     }
@@ -260,11 +275,6 @@ impl PackItem {
     pub fn plain_material(&self, id: &str) -> MaterialSpec {
         let name = if self.name.is_empty() { id } else { &self.name };
         MaterialSpec { name: name.chars().take(120).collect(), colour: self.rgb().unwrap_or([200; 3]), ..Default::default() }
-    }
-
-    /// Whether the 3D view shows nothing in place of its model.
-    pub fn has_no_stand_in(&self) -> bool {
-        self.stand_in == "none"
     }
 
     /// The colour as sRGB bytes.
@@ -407,11 +417,17 @@ impl ArchModel {
     }
 
     /// Take out the models and pictures of the packages that are to be left out ([`PlanPack::leave_out`]), for a copy
-    /// that is written to a file. Only a package that can be fetched is left out, and only what nothing else uses.
+    /// that is written to a file. Only a package that can be fetched is left out, only what it holds ([`PackItem::kept`]), and
+    /// only what nothing else uses.
     pub fn leave_out_packed(&mut self) {
         let packs = std::mem::take(&mut self.packs);
-        let items: BTreeMap<&str, &PackItem> =
-            packs.iter().filter(|p| p.leave_out && p.check().is_ok()).flat_map(|p| p.items.iter()).map(|(id, i)| (id.as_str(), i)).collect();
+        let items: BTreeMap<&str, &PackItem> = packs
+            .iter()
+            .filter(|p| p.leave_out && p.check().is_ok())
+            .flat_map(|p| p.items.iter())
+            .filter(|(_, i)| !i.kept)
+            .map(|(id, i)| (id.as_str(), i))
+            .collect();
         if !items.is_empty() {
             self.leave_out_models(&items);
             self.leave_out_pictures(&items);
@@ -625,6 +641,27 @@ mod tests {
         m.furnishings[1].symbol.clear();
         m.images.remove("x:oak");
         assert_eq!(m.stand_ins(), BTreeSet::from(["x:chair", "x:oak"]));
+    }
+
+    /// What a package does not hold stays when the rest is left out, and so does a sky whose brightness was set by hand.
+    #[test]
+    fn what_only_the_drawing_has_is_never_left_out() {
+        let item = |kind: &str, kept: bool| PackItem { kind: kind.into(), kept, ..Default::default() };
+        let items = BTreeMap::from([
+            ("x:chair".to_string(), item("symbol", true)),
+            ("x:oak".into(), item("material", true)),
+            ("x:sky".into(), item("hdri", false)),
+        ]);
+        let mut m = ArchModel { packs: vec![PlanPack { items, leave_out: true, ..entry() }], ..furnished() };
+        m.hdr_images.get_mut("x:sky").unwrap().nits = Some(120.0);
+        let whole = m.clone();
+        m.leave_out_packed();
+        assert_eq!((&m.symbols, &m.images, &m.hdr_images), (&whole.symbols, &whole.images, &whole.hdr_images));
+        m.hdr_images.get_mut("x:sky").unwrap().nits = None;
+        m.leave_out_packed();
+        assert!(m.hdr_images.is_empty(), "a sky as the package has it is left out");
+        let kept = serde_json::to_value(&whole.packs[0].items["x:chair"]).unwrap();
+        assert_eq!(serde_json::from_value::<PackItem>(kept).unwrap(), whole.packs[0].items["x:chair"]);
     }
 
     #[test]

@@ -86,7 +86,25 @@ pub(crate) fn say_missing(s: &Session, io: &mut Streams) {
 }
 
 /// `run --download-packs`: the catalogs of the open drawings, and those the steps list with `library.pack`.
-pub(crate) fn download_for_run(s: &mut Session, mut scripts: Vec<String>, entries: &[Value], io: &mut Streams) -> Result {
+pub(crate) fn download_for_run(s: &mut Session, scripts: Vec<String>, entries: &[Value], io: &mut Streams) -> Result {
+    download_for_run_with(s, scripts, entries, io, &|| Arc::new(HttpsTransport::new()))
+}
+
+/// [`download_for_run`] with what asks the servers.
+fn download_for_run_with(
+    s: &mut Session,
+    mut scripts: Vec<String>,
+    entries: &[Value],
+    io: &mut Streams,
+    transport: &dyn Fn() -> Arc<dyn Transport>,
+) -> Result {
+    let named = !entries.is_empty()
+        || scripts.iter().flat_map(|t| t.lines()).any(|l| l.trim_start().starts_with("library.pack "))
+        || s.docs.iter().any(|st| !st.doc.arch.packs.is_empty());
+    if !named {
+        io.errln(format_args!("note: no drawing and no step here names a catalog (`library.pack`), so there is nothing to download"));
+        return Ok(());
+    }
     s.library.sync_io();
     let mut missing = missing_of(s);
     scripts.push(entries.iter().map(|p| format!("library.pack {p}\n")).collect());
@@ -97,7 +115,7 @@ pub(crate) fn download_for_run(s: &mut Session, mut scripts: Vec<String>, entrie
             }
         }
     }
-    download(s, missing, &[], &|| Arc::new(HttpsTransport::new()), io)
+    download(s, missing, &[], transport, io)
 }
 
 /// Fetch `missing`, one after the other; the first that fails ends it. `replace` names the catalogs that may take the
@@ -175,5 +193,42 @@ mod tests {
         assert!(e.contains("asked for https://packs.example.com/a.zip") || e.contains("no library folder"), "{e}");
         assert!(err.contains("packs.example.com"), "the host is said first: {err}");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The commands on the samples' page that say `--download-packs` ask for the samples' catalog on a machine without it.
+    #[test]
+    fn the_commands_of_the_samples_page_ask_for_their_catalog() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let page = std::fs::read_to_string(root.join("docs/arch3d/samples/README.md")).unwrap().replace("\\\n", " ");
+        let lines: Vec<&str> = page.lines().filter(|l| l.contains("--download-packs") && l.starts_with("cargo run")).collect();
+        assert_eq!(lines.len(), 2, "one renders and one saves: {lines:?}");
+        for line in lines {
+            let words: Vec<&str> = line.split_whitespace().collect();
+            let files = words.windows(2).filter(|w| w[0] == "--cmd-file").map(|w| w[1]);
+            let read = |f: &str| serde_json::from_str::<Vec<Value>>(&std::fs::read_to_string(root.join(f)).unwrap()).unwrap();
+            let steps: Vec<Value> = files.flat_map(read).collect();
+            assert_eq!(steps[0]["cmd"], json!("library.pack"), "a plan is built with stand-ins when the catalog is not there: {line}");
+            let entries: Vec<Value> = steps.iter().filter(|s| s["cmd"] == json!("library.pack")).map(|s| s["params"].clone()).collect();
+            let asked = asks_for(&entries);
+            assert!(asked.contains(&format!("asked for {}", entries[0]["address"].as_str().unwrap())), "{asked}");
+        }
+        assert!(asks_for(&[]).contains("no step here names a catalog"));
+    }
+
+    /// What `run --download-packs` says with steps that list `entries`, on a machine without catalogs.
+    fn asks_for(entries: &[Value]) -> String {
+        crate::install_io();
+        let mut s = Session::empty();
+        let dir = std::env::temp_dir().join(format!("cadcraft-cli-samples-{}", std::process::id()));
+        s.library = cadcraft_engine::library::Library::with_user_dir(Some(dir.clone()));
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let r = {
+            let mut io = Streams::new(&mut out, &mut err);
+            let r = download_for_run_with(&mut s, Vec::new(), entries, &mut io, &|| Arc::new(Nobody));
+            io.finish();
+            r
+        };
+        let _ = std::fs::remove_dir_all(dir);
+        r.err().map(|e| e.to_string()).unwrap_or_default() + &String::from_utf8(err).unwrap()
     }
 }

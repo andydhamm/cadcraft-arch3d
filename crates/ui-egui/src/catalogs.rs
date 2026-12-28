@@ -655,9 +655,13 @@ fn list_row(ui: &mut egui::Ui, i: usize, st: &PackStatus, act: &mut Option<Act>)
         ui.set_width(ui.available_width());
         ui.add(egui::Label::new(RichText::new(st.title()).strong()).wrap());
         let state = match st.state {
-            PackState::Installed => crate::tl!("You have it"),
-            PackState::Missing => crate::tl!("You do not have it"),
-            PackState::Other => crate::tl!("You have a different catalog with this name"),
+            PackState::Installed => match st.other_version() {
+                Some("") => crate::tl!("You have another version of it").to_string(),
+                Some(v) => crate::tf!("You have version {version} of it", version = v),
+                None => crate::tl!("You have it").to_string(),
+            },
+            PackState::Missing => crate::tl!("You do not have it").to_string(),
+            PackState::Other => crate::tl!("You have a different catalog with this name").to_string(),
         };
         let used = crate::i18n::count(st.used as u64, "{n} thing in this plan comes from it", "{n} things in this plan come from it");
         ui.label(RichText::new(format!("{state}  ·  {used}  ·  {}", size_text(st.pack.bytes))).color(t.text_dim));

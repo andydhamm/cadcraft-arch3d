@@ -87,7 +87,7 @@ examples step by step.
 
 - [Getting started](docs/arch3d/GETTING-STARTED.md): build, a first house, rendering, agents.
 - [Feature map](docs/arch3d/FEATURES.md): every arch3d command, by menu.
-- [User guide](docs/arch3d/USER-GUIDE.md) and the [scripted guide](docs/arch3d/guide): 35 sections, each replayed against the real program by a test.
+- [User guide](docs/arch3d/USER-GUIDE.md) and the [scripted guide](docs/arch3d/guide): 36 sections, each replayed against the real program by a test.
 - [Sample plans](docs/arch3d/samples/README.md): two houses and a kitchen, their plans, pictures and model package.
 - [Showcase house](docs/arch3d/showcase/README.md): how the demo house is built and rendered.
 - [MCP examples](docs/arch3d/mcp-examples/README.md): agent sessions you can replay.

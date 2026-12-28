@@ -2,10 +2,12 @@
 //! and outline, a crown for a plant, and nothing solid where that would hide the house.
 //!
 //! Some items go around others: the trim of a gable, the boards on a facade, a bed around its plants. As a box such an
-//! item would swallow what it goes around. So a long item that holds walls, roofs, posts, beams, rooms or other
-//! furnishings is drawn as the edges of its box, and a low one as a thin sheet on the ground.
+//! item would swallow what it goes around. So a long item that holds walls, roofs, posts, beams or rooms is drawn as the
+//! edges of its box. A wide one that holds only things much smaller than itself is a thin sheet if it lies on the ground,
+//! else edges too. A plant whose crown would cover other furnishings is drawn as edges. An item the list calls `walls` is
+//! drawn as its sides, with the doors and windows behind them left free.
 
-use cadcraft_doc::arch::{Furnishing, PackItem, Roof};
+use cadcraft_doc::arch::{Furnishing, Opening, PackItem, Roof};
 use cadcraft_doc::{ArchId, ArchModel};
 use cadcraft_geom::{Bounds2, Vec2, point_in_polygon};
 
@@ -13,7 +15,11 @@ use crate::{MaterialDef, Mesh, Scene3d, level_for};
 
 /// An item this long (m) can go around others.
 const LONG: f64 = 3.0;
-/// A long item lower than this (m) lies on the ground.
+/// An item goes around furnishings only when it is this wide (m) and this many times their area: chairs at a table and
+/// cushions on a sofa are in nobody's way.
+const WIDE: f64 = 3.0;
+const TIMES: f64 = 20.0;
+/// An item lower than this (m), and no higher above its floor, lies on the ground.
 const LOW: f64 = 0.35;
 /// How thick a sheet on the ground is (m).
 const SHEET: f64 = 0.03;
@@ -25,6 +31,13 @@ const CROWN_FROM: f64 = 0.25;
 const TRUNK_FROM: f64 = 2.0;
 /// Most long items that are held against the others; the rest are drawn as edges.
 const MOST_LONG: usize = 500;
+/// A plant this wide (m) can cover furnishings of this area (m²) and more.
+const COVERS_FROM: f64 = 1.5;
+const COVERED: f64 = 0.2;
+/// Most pairs of a plant and a furnishing that are compared; the crowns after that are not.
+const MOST_PAIRS: usize = 4_000_000;
+/// How far (m) a door or window may be from an item's side to be left free in it.
+const BEHIND: f64 = 0.8;
 /// Sides of a crown.
 const SIDES: usize = 10;
 /// The bark of a trunk.
@@ -39,6 +52,8 @@ pub enum Shape {
     Sheet,
     /// The edges of its box.
     Edges,
+    /// Its sides alone, with the openings of the house left free.
+    Walls,
     /// A plant.
     Crown,
     /// Not at all.
@@ -52,6 +67,8 @@ pub struct StandIn {
     pub color: Option<[u8; 3]>,
     /// The outline in plan, placed.
     ring: Vec<Vec2>,
+    /// The sides of [`Shape::Walls`]: each a ring in plan with its bottom and top.
+    panels: Vec<(Vec<Vec2>, [f64; 2])>,
 }
 
 /// The mesh material of a stand-in in `color`.
@@ -70,10 +87,10 @@ struct Body {
     /// Points of it in plan, and the share of them that must be inside an outline.
     points: Vec<Vec2>,
     most: f64,
-    /// The furnishing it is, so that none holds itself.
-    furnishing: Option<ArchId>,
+    /// The furnishing it is, so that none holds itself, and its area in plan.
+    furnishing: Option<(ArchId, f64)>,
     z: [f64; 2],
-    /// How much of its height must be shared.
+    /// How much of the lower one's height must be shared.
     share: f64,
 }
 
@@ -81,7 +98,7 @@ impl Body {
     /// Whether `ring` from `z[0]` to `z[1]` goes around it.
     fn is_in(&self, ring: &[Vec2], bounds: &Bounds2, z: [f64; 2]) -> bool {
         let shared = self.z[1].min(z[1]) - self.z[0].max(z[0]);
-        if !(shared > 0.02 && shared >= self.share * (self.z[1] - self.z[0])) {
+        if !(shared > 0.02 && shared >= self.share * (self.z[1] - self.z[0]).min(z[1] - z[0])) {
             return false;
         }
         let inside = self.points.iter().filter(|p| bounds.contains(**p) && point_in_polygon(ring, **p)).count();
@@ -93,7 +110,7 @@ impl Body {
 /// item. Long items are held against everything that is not in the way by nature.
 pub fn stand_ins(model: &ArchModel) -> Vec<Option<StandIn>> {
     let mut bodies: Option<Vec<Body>> = None;
-    let mut long = 0;
+    let (mut long, mut pairs) = (0, 0);
     let mut outlines = cadcraft_arch::furnishing::PlanOutlines::default();
     let mut out = Vec::with_capacity(model.furnishings.len());
     for f in &model.furnishings {
@@ -103,32 +120,119 @@ pub fn stand_ins(model: &ArchModel) -> Vec<Option<StandIn>> {
             continue;
         };
         let ring = outlines.of(model, f);
-        let shape = shape_of(f, item).unwrap_or_else(|| {
-            long += 1;
-            let holds = long > MOST_LONG || {
-                let bodies = bodies.get_or_insert_with(|| all_bodies(model));
-                let (bounds, z) = (Bounds2::from_points(ring.iter().copied()), heights(model, f));
-                bodies.iter().any(|b| b.furnishing != Some(f.id) && b.is_in(&ring, &bounds, z))
-            };
-            match (holds, f.size[2] < LOW) {
-                (false, _) => Shape::Solid,
-                (true, true) => Shape::Sheet,
-                (true, false) => Shape::Edges,
+        let shape = match shape_of(f, item) {
+            Some(Shape::Crown) if f.size[0].max(f.size[1]) >= COVERS_FROM && pairs < MOST_PAIRS => {
+                pairs += model.furnishings.len();
+                if covers_others(model, f) { Shape::Edges } else { Shape::Crown }
             }
-        });
-        out.push(Some(StandIn { shape, color: item.rgb(), ring }));
+            Some(shape) => shape,
+            None => {
+                long += 1;
+                long_shape(model, f, &ring, (long <= MOST_LONG).then(|| bodies.get_or_insert_with(|| all_bodies(model))))
+            }
+        };
+        let panels = if shape == Shape::Walls { panels(model, f, &ring) } else { Vec::new() };
+        out.push(Some(StandIn { shape, color: item.rgb(), ring, panels }));
     }
     out
+}
+
+/// The shape of the long item `f`, held against `bodies`; without them it is drawn as edges.
+fn long_shape(model: &ArchModel, f: &Furnishing, ring: &[Vec2], bodies: Option<&mut Vec<Body>>) -> Shape {
+    let Some(bodies) = bodies else { return Shape::Edges };
+    let (bounds, z) = (Bounds2::from_points(ring.iter().copied()), heights(model, f));
+    let [w, d, h] = f.size;
+    let holds = |b: &&Body| match b.furnishing {
+        Some((id, area)) => id != f.id && w.min(d) >= WIDE && w * d >= TIMES * area && b.is_in(ring, &bounds, z),
+        None => b.is_in(ring, &bounds, z),
+    };
+    let on_ground = h < LOW && f.elevation.abs() < LOW;
+    match bodies.iter().filter(holds).map(|b| b.furnishing.is_some()).reduce(|a, b| a && b) {
+        None => Shape::Solid,
+        Some(true) if on_ground => Shape::Sheet,
+        Some(_) => Shape::Edges,
+    }
+}
+
+/// Whether the crown of plant `f` would hide a furnishing that is no plant: one that stands under a tree is seen.
+fn covers_others(model: &ArchModel, f: &Furnishing) -> bool {
+    let [w, d, h] = f.size;
+    let z = heights(model, f);
+    let crown = if h >= TRUNK_FROM { [z[0] + 0.25 * h, z[1]] } else { z };
+    let (sin, cos) = f.rotation.to_radians().sin_cos();
+    model.furnishings.iter().any(|o| {
+        if o.id == f.id || is_plant(o) || o.size[0] * o.size[1] < COVERED {
+            return false;
+        }
+        let (x, y) = (o.at[0] - f.at[0], o.at[1] - f.at[1]);
+        let (u, v) = ((x * cos + y * sin) / (w / 2.0), (y * cos - x * sin) / (d / 2.0));
+        let oz = heights(model, o);
+        u * u + v * v < 0.7 && oz[1].min(crown[1]) - oz[0].max(crown[0]) > 0.4 * o.size[2]
+    })
+}
+
+fn is_plant(f: &Furnishing) -> bool {
+    f.category == cadcraft_arch::library::Category::Plants.name()
+}
+
+/// The sides of `f` over `ring`, each a thin panel, without the parts in front of doors and windows.
+fn panels(model: &ArchModel, f: &Furnishing, ring: &[Vec2]) -> Vec<(Vec<Vec2>, [f64; 2])> {
+    let [z0, z1] = heights(model, f);
+    let middle = Bounds2::from_points(ring.iter().copied()).center();
+    let mut out = Vec::new();
+    for (i, a) in ring.iter().enumerate() {
+        let Some(b) = ring.get((i + 1) % ring.len()) else { continue };
+        let (len, on) = ((*b - *a).len(), (*b - *a).normalized());
+        let inward = if on.perp().dot(middle - *a) > 0.0 { on.perp() } else { on.perp() * -1.0 };
+        let holes: Vec<[f64; 4]> = model.openings.iter().filter_map(|o| hole(model, o, *a, on, len, inward)).collect();
+        let mut cuts: Vec<f64> = holes.iter().flat_map(|h| [h[0], h[1]]).chain([0.0, len]).map(|s| s.clamp(0.0, len)).collect();
+        cuts.sort_by(f64::total_cmp);
+        for pair in cuts.windows(2) {
+            let [s0, s1] = pair else { continue };
+            if s1 - s0 < 1e-3 {
+                continue;
+            }
+            let (p, q) = (*a + on * *s0, *a + on * *s1);
+            let strip = vec![p, q, q + inward * SHEET, p + inward * SHEET];
+            let mut free: Vec<[f64; 2]> = holes.iter().filter(|h| h[0] < (s0 + s1) / 2.0 && h[1] > (s0 + s1) / 2.0).map(|h| [h[2], h[3]]).collect();
+            free.sort_by(|a, b| a[0].total_cmp(&b[0]));
+            let mut from = z0;
+            for [lo, hi] in free.into_iter().chain([[z1, z1]]) {
+                if lo.min(z1) - from > 1e-3 {
+                    out.push((strip.clone(), [from, lo.min(z1)]));
+                }
+                from = from.max(hi);
+            }
+        }
+    }
+    out
+}
+
+/// Where opening `o` is on the side that starts at `a` along `on`: from and to along it, bottom and top.
+fn hole(model: &ArchModel, o: &Opening, a: Vec2, on: Vec2, len: f64, inward: Vec2) -> Option<[f64; 4]> {
+    let wall = model.wall(o.host)?;
+    let along = (wall.end - wall.start).normalized();
+    if along.dot(on).abs() < 0.99 {
+        return None;
+    }
+    let at = wall.start + along * o.offset - a;
+    let (s, away, half) = (at.dot(on), at.dot(inward), o.width / 2.0 + o.casing_width);
+    if away.abs() > BEHIND || s + half < 0.0 || s - half > len {
+        return None;
+    }
+    let sill = crate::opening_span(model, wall, o)?.0 + o.sill;
+    Some([s - half, s + half, sill - o.casing_width, sill + o.height + o.casing_width])
 }
 
 /// The shape of `f` where that does not depend on what is around it.
 fn shape_of(f: &Furnishing, item: &PackItem) -> Option<Shape> {
     let [w, d, h] = f.size;
-    if item.has_no_stand_in() {
-        return Some(Shape::Nothing);
+    match item.stand_in.as_str() {
+        "none" => return Some(Shape::Nothing),
+        "walls" => return Some(Shape::Walls),
+        _ => {}
     }
-    let plant = f.category == cadcraft_arch::library::Category::Plants.name();
-    if plant && h >= CROWN_FROM && h >= 0.3 * w.min(d) {
+    if is_plant(f) && h >= CROWN_FROM && h >= 0.3 * w.min(d) {
         return Some(Shape::Crown);
     }
     (w.max(d) < LONG).then_some(Shape::Solid)
@@ -170,7 +274,7 @@ fn all_bodies(model: &ArchModel) -> Vec<Body> {
     }
     out.extend(model.roofs.iter().flat_map(roof_bodies));
     for f in &model.furnishings {
-        out.push(Body { furnishing: Some(f.id), ..new(vec![Vec2::new(f.at[0], f.at[1])], 1.0, heights(model, f), 0.6) });
+        out.push(Body { furnishing: Some((f.id, f.size[0] * f.size[1])), ..new(vec![Vec2::new(f.at[0], f.at[1])], 1.0, heights(model, f), 0.6) });
     }
     out
 }
@@ -194,6 +298,7 @@ pub(crate) fn meshes(s: &StandIn, f: &Furnishing, floor: f64) -> Vec<Mesh> {
         Shape::Solid => mesh.push_prism(&s.ring, z0, z1),
         Shape::Sheet => mesh.push_prism(&s.ring, z0, z0 + f.size[2].min(SHEET)),
         Shape::Edges => edges(&mut mesh, &s.ring, z0, z1),
+        Shape::Walls => s.panels.iter().for_each(|(ring, [z0, z1])| mesh.push_prism(ring, *z0, *z1)),
         Shape::Crown => crown(&mut mesh, &mut trunk, f, [z0, z1]),
     }
     [mesh, trunk].into_iter().filter(|m| !m.indices.is_empty()).collect()
@@ -408,6 +513,74 @@ mod tests {
         m.packs.clear();
         assert_eq!(stand_ins(&m), [None]);
         assert!(crate::build(&m).meshes.iter().any(|x| x.material == crate::furnishing::MISSING_SYMBOL_MATERIAL));
+    }
+
+    /// Chairs pushed in at a long table and cushions on a long sofa leave both as they are.
+    #[test]
+    fn ordinary_furniture_stays_solid() {
+        let m = model(&[
+            ("table", [3.2, 1.1, 0.75], [0.0, 0.0]),
+            ("chair", [0.5, 0.5, 0.9], [0.8, 0.45]),
+            ("sofa", [3.2, 0.95, 0.8], [10.0, 0.0]),
+            ("cushion", [0.5, 0.2, 0.4], [10.5, 0.1]),
+            ("corner-sofa", [3.6, 3.2, 0.8], [20.0, 0.0]),
+            ("coffee-table", [1.0, 0.6, 0.4], [20.4, -0.3]),
+        ]);
+        assert_eq!(shapes(&m), [Shape::Solid; 6]);
+    }
+
+    /// A gutter around a house in one piece, high or low, is no lid over its rooms.
+    #[test]
+    fn a_gutter_around_a_house_is_no_slab() {
+        for height in [0.12, 0.3, 0.5] {
+            let mut m = model(&[("gutter", [9.0, 7.0, height], [5.0, 4.0])]);
+            m.furnishings[0].elevation = 2.55;
+            house(&mut m);
+            assert_eq!(shapes(&m), [Shape::Edges], "{height}");
+        }
+        // On the ground, around furnishings alone, it is a bed.
+        let mut m = model(&[("bed", [9.0, 7.0, 0.12], [5.0, 4.0]), ("lamp", [0.2, 0.2, 0.6], [5.0, 4.0])]);
+        assert_eq!(shapes(&m), [Shape::Sheet, Shape::Solid]);
+        m.furnishings[0].elevation = 2.0;
+        m.furnishings[1].elevation = 1.9;
+        assert_eq!(shapes(&m), [Shape::Edges, Shape::Solid], "in the air it is no sheet either");
+    }
+
+    #[test]
+    fn a_plant_does_not_hide_a_bench_in_it() {
+        let m = model(&[
+            ("bench", [1.6, 0.5, 0.8], [0.0, 0.0]),
+            ("plant-hedge", [4.0, 3.0, 1.4], [0.0, 0.0]),
+            ("plant-tree", [5.0, 5.0, 8.0], [0.5, 0.0]),
+            ("plant-shrub", [1.6, 1.6, 1.2], [6.0, 0.0]),
+            ("lantern", [0.2, 0.2, 0.6], [6.0, 0.0]),
+        ]);
+        let crown = Shape::Crown;
+        assert_eq!(shapes(&m), [Shape::Solid, Shape::Edges, crown, crown, Shape::Solid], "a tree is above it, and a lantern is small");
+    }
+
+    /// Boards around a house stand as its sides, and its windows look out of them.
+    #[test]
+    fn cladding_is_drawn_as_sides_with_the_windows_free() {
+        let mut m = model(&[("cladding", [8.3, 6.3, 2.7], [5.0, 4.0])]);
+        m.packs[0].items.get_mut("cladding").unwrap().stand_in = "walls".into();
+        house(&mut m);
+        let host = m.walls[0].id;
+        m.push_opening(Opening { host, offset: 4.0, width: 2.0, height: 1.2, sill: 0.9, casing_width: 0.0, ..Default::default() });
+        assert_eq!(shapes(&m), [Shape::Walls]);
+        let scene = crate::build(&m);
+        let mesh = scene.meshes.iter().find(|x| is_stand_in(&x.material)).unwrap();
+        // The first wall runs along y = 1, its boards at y = 0.85: nothing of them in front of the window or over the rooms.
+        let covers = |x: f64, y: f64, z: f64| {
+            mesh.indices.chunks(3).any(|t| {
+                let p = |i: usize| mesh.positions[t[i] as usize].map(f64::from);
+                let b = [0, 1, 2].map(|k| [p(0)[k].min(p(1)[k]).min(p(2)[k]), p(0)[k].max(p(1)[k]).max(p(2)[k])]);
+                [x, y, z].iter().zip(b).all(|(v, [lo, hi])| *v >= lo - 0.04 && *v <= hi + 0.04)
+            })
+        };
+        assert!(!covers(5.0, 0.86, 1.5), "the window is free");
+        assert!(covers(5.0, 0.86, 0.4) && covers(2.0, 0.86, 1.5) && covers(5.0, 0.86, 2.5), "the wall around it is not");
+        assert!(!covers(5.0, 4.0, 2.7), "no lid");
     }
 
     /// What is around a long item decides its shape, also when only that changed.

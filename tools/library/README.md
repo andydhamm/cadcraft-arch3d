@@ -60,6 +60,13 @@ NAS02 are the operator's job.
         --address https://packs.example.com/garden-set-cc.zip --release 1.0.0
     ```
 
+   A list that is kept beside a plan, as [docs/arch3d/samples/pack.json](../../docs/arch3d/samples/pack.json) is, gets the sizes,
+   outlines and colours of its items from the program:
+
+    ```
+    python3 tools/library/listed.py --cli target/release/cadcraft-cli --catalog arch3d-samples docs/arch3d/samples/pack.json
+    ```
+
 6. **attribution** — check that every asset has a row in
    `ATTRIBUTION.md`.
 

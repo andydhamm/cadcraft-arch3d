@@ -10,7 +10,7 @@ use cadcraft_doc::arch::{MAX_PACKS, PackItem, PlanPack};
 use serde_json::{Map, Value, json};
 
 use crate::cmd::{CommandSpec, bad};
-use crate::library::packs::{PackState, PackStatus, pack_status, private_items};
+use crate::library::packs::{PackState, PackStatus, pack_status, private_items, settle_kept};
 use crate::{Result, Session};
 
 const LIST: &str = "library.packs";
@@ -52,6 +52,12 @@ pub(crate) fn status_json(st: &PackStatus) -> Value {
     }
     if let (PackState::Other, Some(other)) = (st.state, &st.installed) {
         v["installedFrom"] = json!(other.address);
+    }
+    if let Some(version) = st.other_version() {
+        v["installedVersion"] = json!(version);
+    }
+    if !st.kept.is_empty() {
+        v["kept"] = json!(st.kept);
     }
     v
 }
@@ -125,6 +131,10 @@ fn run_set(s: &mut Session, p: &Value) -> Result<Value> {
         entry.items.extend(items);
     }
     entry.check().map_err(|e| bad(SET, e))?;
+    // Another package than before may lack what the drawing has from the old one: that stays in the drawing.
+    if s.doc()?.arch.pack(&name).is_some_and(|old| !old.same_bytes(&entry)) {
+        settle_kept(&s.library, &mut entry);
+    }
     let place = s.doc()?.arch.packs.iter().position(|p| p.name == name);
     if place.is_none() && s.doc()?.arch.packs.len() >= MAX_PACKS {
         return Err(bad(SET, format!("a drawing lists at most {MAX_PACKS} catalogs")));
@@ -325,6 +335,121 @@ mod tests {
         let u = reopened(&s, &dir.join("mine"));
         assert!(u.doc().unwrap().arch.stand_ins().is_empty());
         assert!(!u.state().unwrap().is_dirty());
+    }
+
+    /// Another version of the garden, without the bench and with a table.
+    fn second_garden(dir: &TempDir) -> Value {
+        let root = dir.join("second");
+        std::fs::create_dir_all(&root).unwrap();
+        let item =
+            json!({"id": "g:table", "name": "Table", "category": "Furniture", "file": "table.glb", "licence": "CC0-1.0", "source": "own work"});
+        std::fs::write(root.join("catalog.json"), json!({"version": 1, "name": "garden-set", "items": [item]}).to_string()).unwrap();
+        std::fs::write(root.join("table.glb"), glb([1.2, 0.8, 0.7])).unwrap();
+        json!({"path": root.to_string_lossy(), "address": "https://packs.example.com/garden-2.zip", "bytes": 99, "sha256": "cd".repeat(32), "version": "2"})
+    }
+
+    /// A model that the listed package does not hold stays in a file that leaves the package out.
+    #[test]
+    fn a_model_of_an_earlier_version_is_never_left_out() {
+        let dir = TempDir::new("packs-versions");
+        let mut s = installed(&dir);
+        run(&mut s, "library.place", json!({"item": "g:bench", "at": [2, 2]}));
+        run(&mut s, "library.pack", json!({"name": "garden-set", "leaveOut": true}));
+        s.library = crate::library::Library::with_user_dir(Some(dir.join("other").to_path_buf()));
+        run(&mut s, "library.install", second_garden(&dir));
+        run(&mut s, "library.place", json!({"item": "g:table", "at": [4, 2]}));
+        let p = &packs(&s)[0];
+        assert_eq!((p.version.as_str(), p.leave_out), ("2", true));
+        assert!(p.items["g:bench"].kept && !p.items["g:table"].kept);
+        let r = run(&mut s, "library.packs", json!({}));
+        assert_eq!((&r["packs"][0]["used"], &r["packs"][0]["kept"]), (&json!(1), &json!(["g:bench"])));
+
+        let t = reopened(&s, &dir.join("empty"));
+        let arch = &t.doc().unwrap().arch;
+        assert_eq!(arch.stand_ins().into_iter().collect::<Vec<_>>(), ["g:table"], "the bench is in the file");
+        assert!(t.log.iter().any(|l| l.contains("1 thing in this drawing comes from")), "{:?}", t.log);
+    }
+
+    /// The same when somebody writes another package over the entry.
+    #[test]
+    fn an_entry_written_over_keeps_the_models_of_the_old_package() {
+        let dir = TempDir::new("packs-overwritten");
+        let mut s = installed(&dir);
+        run(&mut s, "library.place", json!({"item": "g:bench", "at": [2, 2]}));
+        run(&mut s, "library.pack", json!({"name": "garden-set", "leaveOut": true, "version": "9", "sha256": "ef".repeat(32)}));
+        assert!(packs(&s)[0].items["g:bench"].kept, "nobody knows what that package holds");
+        assert!(reopened(&s, &dir.join("empty")).doc().unwrap().arch.stand_ins().is_empty());
+        // Back at the package that is installed, it can be left out again.
+        run(&mut s, "library.pack", json!({"name": "garden-set", "version": "1.2", "sha256": "ab".repeat(32)}));
+        assert!(!packs(&s)[0].items["g:bench"].kept);
+    }
+
+    #[test]
+    fn another_version_with_the_same_items_is_named() {
+        let dir = TempDir::new("packs-other-version");
+        let mut s = installed(&dir);
+        run(&mut s, "library.place", json!({"item": "g:bench", "at": [2, 2]}));
+        assert!(run(&mut s, "library.packs", json!({}))["packs"][0].get("installedVersion").is_none());
+        let mut newer = source();
+        (newer["path"], newer["version"], newer["sha256"]) = (json!(garden(&dir)), json!("3"), json!("cd".repeat(32)));
+        let mut other = session(&dir.join("other"));
+        run(&mut other, "library.install", newer);
+        let mut t = reopened(&s, &dir.join("other"));
+        let r = run(&mut t, "library.packs", json!({}));
+        assert_eq!((&r["packs"][0]["state"], &r["packs"][0]["installedVersion"]), (&json!("installed"), &json!("3")));
+        let said = |l: &String| l.contains("made with garden-set 1.2, and you have version 3");
+        assert!(t.log.iter().any(said), "{:?}", t.log);
+        assert!(!s.log.iter().any(said));
+    }
+
+    /// Elevations show the real things as soon as they are there: in the drawing on show, in the others and in the steps
+    /// one can go back to.
+    #[test]
+    fn elevations_follow_the_real_things_everywhere() {
+        let dir = TempDir::new("packs-elevations");
+        let mut s = installed(&dir);
+        run(&mut s, "library.place", json!({"item": "g:bench", "at": [3, -2]}));
+        run(&mut s, "elevation", json!({"side": "south", "at": [0, -20]}));
+        run(&mut s, "library.pack", json!({"name": "garden-set", "leaveOut": true}));
+        let lines = |s: &Session, i: usize| s.docs[i].doc.arch.views[0].generated.as_ref().unwrap().lines.len();
+        let real = lines(&s, 0);
+        let file = cadcraft_io::write(s.doc().unwrap(), "x.dxf").unwrap();
+
+        let mut t = session(&dir.join("other"));
+        for _ in 0..2 {
+            t.open_drawing(cadcraft_io::read(&file, "x.dxf").unwrap(), "x.dxf", None);
+        }
+        assert_eq!(t.active, 1);
+        run(&mut t, "layer.new", json!({"name": "Notes"}));
+        let bare = lines(&t, 1);
+        assert_ne!(bare, real, "the shape of the stand-in differs, or this test shows nothing");
+        t.library = crate::library::Library::with_user_dir(Some(dir.join("mine").to_path_buf()));
+        assert_eq!(fill_stand_ins(&mut t), 1);
+        assert_eq!([lines(&t, 0), lines(&t, 1)], [real, real]);
+        assert_eq!((t.active, t.docs[0].is_dirty()), (1, false));
+        t.undo().unwrap();
+        assert_eq!(lines(&t, 1), real, "and the step before");
+        assert!(!t.docs[1].is_dirty(), "which is the drawing as it was opened");
+    }
+
+    /// The light of a lamp is known from the list; taken off the stand-in it stays off.
+    #[test]
+    fn a_light_taken_off_a_stand_in_does_not_come_back() {
+        let dir = TempDir::new("packs-lamp");
+        let mut s = installed(&dir);
+        run(&mut s, "library.place", json!({"item": "g:lamp", "at": [3, 3]}));
+        let entry = run(&mut s, "library.packs", json!({}))["packs"][0]["pack"].clone();
+        let mut t = session(&dir.join("other"));
+        run(&mut t, "library.pack", entry);
+        run(&mut t, "library.place", json!({"item": "g:lamp", "at": [3, 3]}));
+        run(&mut t, "library.place", json!({"item": "g:lamp", "at": [1, 3]}));
+        let light = |s: &Session, i: usize| s.doc().unwrap().arch.furnishings[i].light.as_ref().map(|l| l.lumens);
+        assert_eq!(light(&t, 0), Some(700.0), "it lights without its model");
+        run(&mut t, "furnishing.edit", json!({"id": "f0", "light": null}));
+        assert_eq!(light(&t, 0), None);
+        t.library = crate::library::Library::with_user_dir(Some(dir.join("mine").to_path_buf()));
+        assert_eq!(fill_stand_ins(&mut t), 1);
+        assert_eq!((light(&t, 0), light(&t, 1)), (None, Some(700.0)));
     }
 
     /// The luminance given to a sky that is not there yet is kept, also in the file, and set when the picture comes.

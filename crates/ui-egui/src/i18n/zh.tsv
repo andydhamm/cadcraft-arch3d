@@ -1963,6 +1963,8 @@ menu	View	视图
 	Edit Room	编辑房间
 	Edit Roof Plane	编辑屋顶面
 # Catalogs of a drawing
+	You have another version of it	您拥有它的另一个版本
+	You have version {version} of it	您拥有它的版本 {version}
 	Some of its furniture, plants, materials or skies do not come with the program. They are in a catalog. You download a catalog once and can then use it in all your plans.	其中的部分家具、植物、材质或天空不随程序提供。它们在一个目录中。目录只需下载一次，之后可用于您的所有平面图。
 	The script starts after you answer. Without the catalog you will see plain shapes in their place.	脚本会在您回答后开始运行。如果没有该目录，您会看到简单的形状代替它们。
 	You can already use the plan. Until you download the catalog, you see plain shapes of the right size in their place.	您现在就可以使用此平面图。在下载目录之前，您会看到尺寸相符的简单形状代替它们。

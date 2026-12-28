@@ -2320,6 +2320,8 @@
 	Edit Room	Редагувати кімнату
 	Edit Roof Plane	Редагувати площину даху
 # Catalogs of a drawing
+	You have another version of it	У вас інша його версія
+	You have version {version} of it	У вас його версія {version}
 	Some of its furniture, plants, materials or skies do not come with the program. They are in a catalog. You download a catalog once and can then use it in all your plans.	Частина меблів, рослин, матеріалів або зображень неба не входить до програми. Вони є в каталозі. Каталог завантажують один раз, і потім він доступний у всіх ваших планах.
 	The script starts after you answer. Without the catalog you will see plain shapes in their place.	Сценарій почнеться після вашої відповіді. Без каталогу на їхньому місці будуть прості фігури.
 	You can already use the plan. Until you download the catalog, you see plain shapes of the right size in their place.	Планом уже можна користуватися. Доки ви не завантажите каталог, на їхньому місці видно прості фігури потрібного розміру.

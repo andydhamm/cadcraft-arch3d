@@ -1203,7 +1203,11 @@ A drawing lists the installed catalogs its library items come from, so that whoe
 - `address`, `bytes`, `sha256` are needed for a download; `version` and `license` are for the reader. All are plain ASCII.
 - `items` holds the items the drawing uses and what a stand-in needs of each: `kind` (`symbol`, `material`, `image`,
   `hdri`), `size` in metres, `outline` (at most 32 points, centred, at `size`) for the plan, `elevation`, `cutout`, `color`
-  (the mean of a material or a model), and `standIn` (only `"none"`: nothing in the 3D view while the model is missing). A furnishing has its own size, place, name and category in the drawing already.
+  (the mean of a material; for a model, of what its faces show, by area), `light` (as a placed lamp has it), and `standIn`
+  (`"none"`: nothing in the 3D view while the model is missing; `"walls"`: the sides of its outline, free in front of doors
+  and windows). A furnishing has its own size, place, name and category in the drawing already.
+- `kept` marks an item that the listed package does not hold, or may not. It is set when an entry changes to another package
+  than its items came from (`settle_kept`): `leaveOut` never strips such an item, for no address would bring it back.
 - `leaveOut` (absent: false) says that the saved file leaves out the models and pictures of these items. Without it the
   drawing carries them, as before, and opens whole on a machine without the package; with it the file is small and needs the
   package to show more than stand-ins. The open drawing keeps everything either way.
@@ -1239,19 +1243,22 @@ A drawing lists the installed catalogs its library items come from, so that whoe
 - `ArchModel::stand_ins` are the used items without a model or picture. A furnishing the list does not know is a box of its size,
   as ever. For one it knows, `cadcraft_arch3d::stand_in` uses the outline and the colour in the list, and gives plants a crown.
 - **Nothing swallows the house.** Trim, cladding or a planted bed goes around other things, and its box would hide them. An item
-  3 m long or more that holds half a metre of wall, or a post, beam, room, roof or other furnishing, is drawn as the edges of its
-  box, and a low one (under 0.35 m) as a sheet on the ground. This looks at the drawing, not at the package, so it holds for
-  anybody's package. An entry can also say `"standIn": "none"`; the sample houses do for four parts that are only lines without
-  their model.
+  3 m long or more that holds half a metre of wall, or a post, beam, room or roof, is drawn as the edges of its box. One at
+  least 3 m wide that holds only furnishings, each of a twentieth of its area or less, is a sheet when it lies on the ground
+  (under 0.35 m high), else edges too; so a table with its chairs stays a table. A plant whose crown would cover another
+  furnishing is drawn as edges. This looks at the drawing, not at the package, so it holds for
+  anybody's package. An entry can also say `"standIn": "none"`; the sample houses do for three parts that are only lines without
+  their model, and `"standIn": "walls"` for the boards of the modern house.
 - A missing sky picture shows as a plain sky with the sun the look names, or an evening sky where the drawing gives the picture
   under 200 cd/m2. `skyLuminance` is kept in the drawing's `sky_luminance` until the picture comes. An exposure the drawing or its
   camera sets was set for the picture, so until then the view meters its own; the setting itself stays.
-- A sun a look names lights the 3D view of a drawing without a site too, as it always did a render: the sample houses by day are
+- A sun a look names lights the 3D view of a drawing without a site too, with a backdrop or without, as it always did a render: the sample houses by day are
   lit by one.
 - A stand-in's shape depends on what is around it, so it is an input of the furnishing in `SceneCache`. `library.place`, `paint.material`, every
   `material` parameter, `backdrop` and a cabinet's `pull` take an item the list knows and the library does not.
 - `library::packs::Filler` puts the real things in: it reads one item at a time (the window gives it 25 ms of a frame), then
-  changes every open drawing and its undo steps at once. A drawing without unsaved changes stays one.
+  changes every open drawing and its undo steps at once. The elevations and schedules of the open drawings follow at once,
+  those of a step when somebody goes back to it. A drawing without unsaved changes stays one.
 - `library::packs::follow_use` keeps the list after each command. An entry nothing has used yet stays: somebody wrote it.
 - Drawings and their lists are looked at when they become active, however they were opened, so a sample inside the program asks
   like any other plan.

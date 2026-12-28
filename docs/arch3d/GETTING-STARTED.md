@@ -117,7 +117,7 @@ The sessions write their files (such as `house.dxf`) into the current folder. CA
 
 ```sh
 cargo test -p cadcraft-arch -p cadcraft-arch3d -p cadcraft-render3d
-cargo test -p cadcraft-ui-egui --test guide_sections     # replays the 35 guide sections
+cargo test -p cadcraft-ui-egui --test guide_sections     # replays the 36 guide sections
 ```
 
 GPU tests skip themselves when there is no compute device. Each phase's acceptance checks are

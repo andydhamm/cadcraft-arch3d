@@ -39,7 +39,7 @@ pub(super) const TABLES: &[ParamTable] = &[
             &[must("name", "\"garden-set\"", "the catalog's name")],
             SOURCE,
             &[
-                may("leaveOut", "bool", "its models and pictures are not saved in the file"),
+                may("leaveOut", "bool", "the saved drawing leaves out its models and pictures"),
                 may("items", "", "its items in this drawing").by_label(&[&[
                     must("kind", "\"symbol\"|\"material\"|\"image\"|\"hdri\"", ""),
                     may("name", "text", ""),
@@ -51,7 +51,16 @@ pub(super) const TABLES: &[ParamTable] = &[
                     may("cutout", "[w,d]", "m"),
                     may("outline", "[[x,y], ...]", "what the plan draws, at `size`"),
                     may("color", "\"#rrggbb\"", "a material's or model's mean color"),
-                    may("standIn", "\"none\"", "nothing in place of a missing model"),
+                    may("standIn", "\"none\"|\"walls\"", "nothing in place of a missing model, or its sides alone"),
+                    may("light", "", "the light it gives").of(&[&[
+                        may("kind", "point|spot", ""),
+                        may("lumens", "lm", "light output"),
+                        may("kelvin", "K", "color temperature"),
+                        may("cone", "degrees", "beam angle"),
+                        may("falloff", "degrees", "angle over which the beam fades"),
+                        may("on", "bool", ""),
+                    ]]),
+                    may("kept", "bool", "the catalog does not hold it: it always stays in the drawing"),
                 ]]),
             ],
         ],

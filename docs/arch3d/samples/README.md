@@ -25,15 +25,25 @@ things then replace the plain shapes in the open plan. You download the catalog 
 Without it you still see a house in its garden, with plain shapes of the right size and colour and a plain sky. To download it
 later, choose **Architecture > Library > Catalogs of This Drawing > Catalog List**.
 
-For the command line, `cadcraft-cli run --download-packs` with the files below gets it too. By hand: [pack.json](pack.json)
-has its address, size and checksum; unpack it and run `library.install {"path": "arch3d-samples"}`.
+On the command line, `--download-packs` downloads it before the first step, as in the command below. The file
+[pack.json](pack.json) names the catalog and gives its address, size and checksum; it always comes first. You can also
+get it by hand:
+
+```sh
+curl -L -o arch3d-samples.zip https://github.com/andydhamm/arch3d-extras/releases/download/arch3d-samples-1/arch3d-samples-1.zip
+echo "68d1e800c3eb03c51f3829451e26fc0f3e2827e638a1a2639dae2bddbf99a70f  arch3d-samples.zip" | sha256sum -c
+unzip -q arch3d-samples.zip -d arch3d-samples
+cargo run --release -p cadcraft-cli -- run --cmd 'library.install {"path": "arch3d-samples"}'
+```
 
 ## Build and render
 
-This makes the picture above. It needs a graphics card that the path tracer can use:
+This makes the picture above. It needs a graphics card that the path tracer can use. If you already have the catalog,
+nothing is downloaded. Without `--download-packs` and without the catalog, the picture shows plain shapes:
 
 ```sh
-cargo run --release -p cadcraft-cli -- run --metric \
+cargo run --release -p cadcraft-cli -- run --metric --download-packs \
+  --cmd-file docs/arch3d/samples/pack.json \
   --cmd-file docs/arch3d/samples/craftsman/house.json \
   --cmd-file docs/arch3d/samples/craftsman/dusk.json \
   --cmd 'render {"path": "craftsman-dusk.png", "camera": "Main"}'
@@ -57,12 +67,22 @@ The times run from the start of the program to the finished picture. A render to
 up to 7 GB of the computer's. For a quick look, give
 `"spp": 16`, or `"final": false` for the picture the 3D view shows.
 
-To open a house in the window instead, use the sample plans of the start page, or add `--save craftsman.dxf` in place of
-the `render` command.
+To open a house in the window instead, use the sample plans of the start page, or save it as a drawing:
+
+```sh
+cargo run --release -p cadcraft-cli -- run --metric --download-packs \
+  --cmd-file docs/arch3d/samples/pack.json \
+  --cmd-file docs/arch3d/samples/craftsman/house.json \
+  --cmd-file docs/arch3d/samples/craftsman/dusk.json \
+  --save craftsman.dxf
+```
+
+The drawing takes about 2.5 MB. It names the catalog and leaves its models out, as `"leaveOut": true` in pack.json asks;
+whoever opens it is asked whether to download the catalog. With the models in it, the file would be too large to open.
 
 ## Licences
 
-The plans and pictures here are under the licences of this repository. Everything in the package is CC0-1.0: models and
+The plans and pictures here are under the licences of this repository. Everything in the catalog is CC0-1.0: models and
 textures of [Poly Haven](https://polyhaven.com), materials of [ambientCG](https://ambientcg.com), a kitchen tap by Keet
-(Dodecagon), a stand mixer by Swno (Blend Swap), and models made for these scenes. `LICENCES.md` in the package names
+(Dodecagon), a stand mixer by Swno (Blend Swap), and models made for these scenes. `LICENCES.md` in the catalog names
 the author and source of every item, and so does [ATTRIBUTION.md](../../../ATTRIBUTION.md#sample-plans).

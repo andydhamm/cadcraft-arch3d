@@ -10,9 +10,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use cadcraft_arch::furnishing::plan_outline;
-use cadcraft_arch::library::{ItemKind, ItemRecord};
+use cadcraft_arch::library::{ItemKind, ItemRecord, LightSettings};
 use cadcraft_doc::Drawing;
-use cadcraft_doc::arch::{ArchModel, Furnishing, MAX_PACK_ITEMS, MAX_PACK_OUTLINE, MAX_PACKS, PackItem, PlanPack, SymbolMesh, SymbolPart};
+use cadcraft_doc::arch::{
+    ArchModel, Furnishing, ImageFile, ImageRgba, MAX_PACK_ITEMS, MAX_PACK_OUTLINE, MAX_PACKS, PackItem, PlanPack, SymbolMesh, SymbolPart,
+};
 
 use super::Library;
 use crate::Session;
@@ -52,6 +54,8 @@ pub struct PackStatus {
     pub stand_ins: usize,
     /// The catalog of its name that is installed, where its origin is known.
     pub installed: Option<PlanPack>,
+    /// The items of its entry that it does not hold ([`PackItem::kept`]).
+    pub kept: Vec<String>,
 }
 
 impl PackStatus {
@@ -63,6 +67,13 @@ impl PackStatus {
     /// nobody is asked about that.
     pub fn is_needed(&self) -> bool {
         self.is_missing() && self.used > 0
+    }
+
+    /// What is installed when it is not what the drawing lists, although it has the items: its version, empty for one
+    /// without.
+    pub fn other_version(&self) -> Option<&str> {
+        let here = self.installed.as_ref().filter(|o| self.state == PackState::Installed && !o.same_bytes(&self.pack))?;
+        Some(&here.version)
     }
 
     /// `name version`.
@@ -88,7 +99,8 @@ pub fn pack_status(arch: &ArchModel, lib: &Library) -> Vec<PackStatus> {
     let status = |pack: &PlanPack| {
         let installed = lib.pack_origin(&pack.name);
         let named = lib.has_catalog(&pack.name);
-        let here = (named || !pack.items.is_empty()) && pack.items.keys().all(|id| lib.item(id).is_some());
+        let held = || pack.items.iter().filter(|(_, i)| !i.kept).map(|(id, _)| id);
+        let here = (named || held().next().is_some()) && held().all(|id| lib.item(id).is_some());
         let state = if here || installed.is_some_and(|o| o.same_bytes(pack)) {
             PackState::Installed
         } else if named {
@@ -99,9 +111,10 @@ pub fn pack_status(arch: &ArchModel, lib: &Library) -> Vec<PackStatus> {
         PackStatus {
             pack: pack.clone(),
             state,
-            used: pack.items.keys().filter_map(|id| used.get(id.as_str())).sum(),
+            used: held().filter_map(|id| used.get(id.as_str())).sum(),
             stand_ins: pack.items.keys().filter(|id| bare.contains(id.as_str())).count(),
             installed: installed.cloned(),
+            kept: pack.items.iter().filter(|(_, i)| i.kept).map(|(id, _)| id.clone()).collect(),
         }
     };
     arch.packs.iter().map(status).collect()
@@ -143,6 +156,20 @@ pub fn missing_note(arch: &ArchModel, lib: &Library) -> Option<String> {
     Some(format!("{things} from {catalogs} you do not have: {}{shown}", names.join(", ")))
 }
 
+/// What to tell someone who has another version of a package than the drawing lists; `None` when there is none.
+pub fn version_note(arch: &ArchModel, lib: &Library) -> Option<String> {
+    let others: Vec<String> = pack_status(arch, lib)
+        .iter()
+        .filter(|p| p.used > 0)
+        .filter_map(|p| {
+            let yours = p.other_version()?;
+            let named = |v: &str| if v.is_empty() { "another version".to_string() } else { format!("version {v}") };
+            Some(format!("This drawing was made with {}, and you have {} of it: some things may look different.", p.title(), named(yours)))
+        })
+        .collect();
+    (!others.is_empty()).then(|| others.join(" "))
+}
+
 /// Why there is no item `id`, with the packages of the drawing it may be in.
 pub(crate) fn no_item(s: &Session, id: &str) -> String {
     let shown: String = id.chars().take(128).collect();
@@ -176,6 +203,14 @@ pub(crate) fn stand_in(s: &Session, id: &str) -> Option<ItemRecord> {
         size: item.size,
         elevation: item.elevation,
         cutout: item.cutout,
+        light: item.light.as_ref().map(|l| LightSettings {
+            kind: l.kind.clone(),
+            lumens: l.lumens,
+            kelvin: l.kelvin,
+            cone: l.cone,
+            falloff: l.falloff,
+            ..Default::default()
+        }),
         catalog: format!("pack:{}", pack.name),
         ..Default::default()
     })
@@ -204,6 +239,7 @@ pub(crate) fn known_of(lib: &mut Library, rec: &ItemRecord) -> Option<PackItem> 
         placement: rec.placement.clone().unwrap_or_default(),
         elevation: rec.elevation,
         cutout: rec.cutout,
+        light: rec.light.as_ref().map(crate::cmd::arch::furnish::light_of),
         ..Default::default()
     };
     if kind == "symbol" {
@@ -218,15 +254,24 @@ pub(crate) fn known_of(lib: &mut Library, rec: &ItemRecord) -> Option<PackItem> 
     item.check().is_ok().then_some(item)
 }
 
-/// The mean colour of `mesh` by the area of its faces; empty for one without faces.
+/// The mean colour of what the faces of `mesh` show; empty for one without faces. Of a picture only the places on a face
+/// count, and those as far as they are not transparent.
 fn colour_of(mesh: &SymbolMesh) -> String {
     let (mut sum, mut all) = ([0.0f64; 3], 0.0);
+    let of = |i: Option<u32>| i.and_then(|i| usize::try_from(i).ok());
+    // Parts often share a picture.
+    let mut read: BTreeMap<usize, Option<ImageRgba>> = BTreeMap::new();
     for part in &mesh.parts {
-        let area = area_of(part);
-        let picture = part.texture.and_then(|t| mesh.textures.get(usize::try_from(t).ok()?)).map_or([255; 3], |t| t.mean_srgb());
+        let full = of(part.images.colour).filter(|i| mesh.image_files.get(*i).is_some());
+        let picture = match full {
+            Some(i) => read.entry(i).or_insert_with(|| mesh.image_files.get(i).and_then(ImageFile::decode)).as_ref(),
+            None => of(part.texture).and_then(|t| mesh.textures.get(t)),
+        };
+        let see_through = part.images.holes || part.images.blend;
+        let (seen, area) = shown_by(part, picture.filter(|p| p.is_valid()), see_through);
         let [r, g, b, _] = part.base_color;
-        for ((sum, picture), base) in sum.iter_mut().zip(picture).zip([r, g, b]) {
-            *sum += area * (f64::from(picture) / 255.0).powf(2.2) * f64::from(base).clamp(0.0, 1.0);
+        for ((sum, seen), base) in sum.iter_mut().zip(seen).zip([r, g, b]) {
+            *sum += seen * f64::from(base).clamp(0.0, 1.0);
         }
         all += area;
     }
@@ -237,16 +282,49 @@ fn colour_of(mesh: &SymbolMesh) -> String {
     format!("#{r:02x}{g:02x}{b:02x}")
 }
 
-/// Twice the area of the faces of `part`.
-fn area_of(part: &SymbolPart) -> f64 {
+/// About how many places on the faces of a part are looked up in its picture.
+const PLACES: f64 = 20_000.0;
+
+/// Linear red, green and blue of `picture` summed over the faces of `part` by area, and the area that counted.
+fn shown_by(part: &SymbolPart, picture: Option<&ImageRgba>, see_through: bool) -> ([f64; 3], f64) {
     let at = |i: u32| usize::try_from(i).ok().and_then(|i| part.positions.get(i)).map(|p| p.map(f64::from));
+    // Twice the area of a face.
     let area = |[a, b, c]: &[u32; 3]| {
         let (a, b, c) = (at(*a)?, at(*b)?, at(*c)?);
         let (u, v) = ([b[0] - a[0], b[1] - a[1], b[2] - a[2]], [c[0] - a[0], c[1] - a[1], c[2] - a[2]]);
         let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
         Some((n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt()).filter(|a| a.is_finite())
     };
-    part.indices.as_chunks::<3>().0.iter().filter_map(area).sum()
+    let faces = part.indices.as_chunks::<3>().0;
+    let whole: f64 = faces.iter().filter_map(area).sum();
+    let Some(picture) = picture else { return ([whole; 3], whole) };
+    let uv = |i: u32| usize::try_from(i).ok().and_then(|i| part.uvs.get(i)).map(|p| p.map(f64::from));
+    let (mut sum, mut counted) = ([0.0; 3], 0.0);
+    for face in faces {
+        let (Some(area), [Some(a), Some(b), Some(c)]) = (area(face), face.map(uv)) else { continue };
+        let places = (PLACES * area / whole).ceil().clamp(1.0, PLACES) as u32;
+        for i in 0..places {
+            // Spread evenly over the face; the first is near its middle.
+            let (mut s, mut t) = ((0.33 + f64::from(i) * 0.754_877_666).fract(), (0.33 + f64::from(i) * 0.569_840_291).fract());
+            if s + t > 1.0 {
+                (s, t) = (1.0 - s, 1.0 - t);
+            }
+            let [u, v] = [0, 1].map(|k| a[k] + s * (b[k] - a[k]) + t * (c[k] - a[k]));
+            let Some([r, g, b, alpha]) = pixel(picture, u, v) else { continue };
+            let weight = area / f64::from(places) * if see_through { f64::from(alpha) / 255.0 } else { 1.0 };
+            sum.iter_mut().zip([r, g, b]).for_each(|(sum, v)| *sum += weight * (f64::from(v) / 255.0).powf(2.2));
+            counted += weight;
+        }
+    }
+    if counted > 0.0 { (sum, counted) } else { (picture.mean_srgb().map(|v| whole * (f64::from(v) / 255.0).powf(2.2)), whole) }
+}
+
+/// The pixel of `picture` at texture coordinates, which repeat; v runs down from its first row, as in a model file.
+fn pixel(picture: &ImageRgba, u: f64, v: f64) -> Option<[u8; 4]> {
+    let place = |t: f64, n: u32| Some(((t - t.floor()) * f64::from(n)) as u32).filter(|_| t.is_finite()).map(|i| i.min(n - 1));
+    let (x, y) = (place(u, picture.width)?, place(v, picture.height)?);
+    let at = usize::try_from(u64::from(y) * u64::from(picture.width) + u64::from(x)).ok()? * 4;
+    picture.rgba.get(at..at + 4)?.try_into().ok()
 }
 
 /// The share of an item's rectangle an outline may be off by at each point that is left out.
@@ -292,6 +370,9 @@ pub(crate) fn follow_use(s: &mut Session, before: Option<&Arc<Drawing>>) {
     let mut packs = d.arch.packs.clone();
     for p in &mut packs {
         p.items.retain(|id, _| now.contains_key(id.as_str()) || !then.contains_key(id.as_str()));
+        if p.items.values().any(|i| i.kept) {
+            settle_kept(&s.library, p);
+        }
     }
     // An entry that lost its last item goes with it.
     packs.retain(|p| !p.items.is_empty() || d.arch.pack(&p.name).is_some_and(|old| old.items.is_empty()));
@@ -332,12 +413,23 @@ fn list_item(lib: &mut Library, packs: &mut Vec<PlanPack>, id: &str) {
         // The thing used now is in the package that is installed, whatever version was listed.
         let old = std::mem::replace(entry, origin);
         (entry.items, entry.leave_out) = (old.items, old.leave_out);
+        settle_kept(lib, entry);
     }
     if !entry.items.contains_key(id)
         && entry.items.len() < MAX_PACK_ITEMS
         && let Some(item) = known_of(lib, &rec)
     {
         entry.items.insert(id.to_string(), item);
+    }
+}
+
+/// Mark the items of `entry` that its package does not hold, as far as the installed catalog tells: a package that is not
+/// the installed one may hold none of them.
+pub(crate) fn settle_kept(lib: &Library, entry: &mut PlanPack) {
+    let known = lib.has_catalog(&entry.name) && lib.pack_origin(&entry.name).is_none_or(|o| o.same_bytes(entry));
+    let catalog = format!("installed:{}", entry.name);
+    for (id, item) in &mut entry.items {
+        item.kept = !(known && lib.item(id).is_some_and(|r| r.catalog == catalog));
     }
 }
 
@@ -402,34 +494,48 @@ impl Filler {
         if self.pieces.is_empty() {
             return 0;
         }
-        for st in &mut s.docs {
+        let (active, mut notes) = (s.active, Vec::new());
+        for i in 0..s.docs.len() {
+            let Some(st) = s.docs.get_mut(i) else { continue };
             let clean = !st.is_dirty();
-            let steps = st.undo.iter_mut().chain(&mut st.redo).map(|snap| &mut snap.doc);
-            for doc in steps {
-                self.put_into(doc);
+            // The elevations of a step are made when somebody goes back to it.
+            for snap in st.undo.iter_mut().chain(&mut st.redo) {
+                let saved = Arc::ptr_eq(&snap.doc, &st.saved);
+                if self.put_into(&mut snap.doc).is_some() && saved {
+                    st.saved = Arc::clone(&snap.doc);
+                }
             }
-            if self.put_into(&mut st.doc) {
+            let Some(note) = self.put_into(&mut st.doc) else { continue };
+            notes.extend(note);
+            s.active = i;
+            crate::cmd::arch::views::refresh_views(s);
+            crate::cmd::arch::schedule::refresh_schedules(s);
+            if let Ok(st) = s.state_mut() {
                 st.revision += 1;
                 if clean {
                     st.saved = Arc::clone(&st.doc);
                 }
             }
         }
+        s.active = active;
+        notes.dedup();
+        notes.into_iter().for_each(|n| s.echo(n));
         self.pieces.len()
     }
 
-    /// Whether `doc` had a stand-in for any of the pieces.
-    fn put_into(&self, doc: &mut Arc<Drawing>) -> bool {
+    /// Put the pieces where `doc` has stand-ins of them: `None` when it has none, else what was done to pictures that
+    /// became too many.
+    fn put_into(&self, doc: &mut Arc<Drawing>) -> Option<Option<String>> {
         let bare: BTreeSet<String> = doc.arch.stand_ins().into_iter().map(str::to_string).collect();
         let wanted: Vec<&Piece> = self.pieces.iter().filter(|p| bare.contains(p.id())).collect();
         if wanted.is_empty() {
-            return false;
+            return None;
         }
         let d = Arc::make_mut(doc);
         wanted.into_iter().for_each(|p| p.put(&mut d.arch));
-        d.arch.fit_images(cadcraft_doc::arch::MAX_IMAGE_FILES_BYTES);
+        let note = d.arch.fit_images(cadcraft_doc::arch::MAX_IMAGE_FILES_BYTES);
         d.touch_arch();
-        true
+        Some(note)
     }
 }
 
@@ -486,12 +592,16 @@ pub(crate) fn fill_drawing(s: &mut Session, doc: &mut Arc<Drawing>) {
     while !filler.is_read() {
         filler.step(s);
     }
-    filler.put_into(doc);
+    if let Some(Some(note)) = filler.put_into(doc) {
+        s.echo(note);
+    }
 }
 
 /// The model of `rec` for every furnishing and pull that is without it, and what the stand-in did not know.
 fn fill_symbol(arch: &mut ArchModel, rec: &ItemRecord, mesh: &Arc<SymbolMesh>) {
     let key = mesh.key.clone();
+    // A stand-in the list knew the light of has had it from the start; it may have been taken off since.
+    let lit = arch.pack_item(&rec.id).is_some_and(|(_, i)| i.light.is_some());
     let ArchModel { symbols, furnishings, cabinets, .. } = arch;
     let bare = |k: &str| k.is_empty() || !symbols.contains_key(k);
     for f in furnishings.iter_mut().filter(|f| f.item == rec.id && bare(&f.symbol)) {
@@ -501,7 +611,9 @@ fn fill_symbol(arch: &mut ArchModel, rec: &ItemRecord, mesh: &Arc<SymbolMesh>) {
             f.category.clone_from(&rec.category);
             f.symbol_type.clone_from(&rec.symbol_type);
             f.cutout = f.cutout.or(rec.cutout);
-            f.light = f.light.take().or_else(|| rec.light.as_ref().map(crate::cmd::arch::furnish::light_of));
+            if !lit {
+                f.light = f.light.take().or_else(|| rec.light.as_ref().map(crate::cmd::arch::furnish::light_of));
+            }
         }
         f.symbol.clone_from(&key);
     }
@@ -543,5 +655,36 @@ mod tests {
         let want = ((0.1f64).powf(1.0 / 2.2) * 255.0).round() as u8;
         assert_eq!(colour_of(&mesh), format!("#ff{want:02x}{want:02x}"));
         assert_eq!(colour_of(&SymbolMesh::default()), "");
+    }
+
+    /// A leaf in the corner of a black sheet is green, whether its picture came small or in full.
+    #[test]
+    fn a_models_colour_is_what_its_faces_show_of_the_picture() {
+        let green = [40, 160, 60, 255];
+        let sheet = |clear: u8| {
+            let at = |i: usize| if i % 16 < 8 && i / 16 < 8 { green } else { [0, 0, 0, clear] };
+            ImageRgba::new(16, 16, (0..256).flat_map(at).collect())
+        };
+        let leaf = |to: f32| SymbolPart {
+            positions: vec![[0.0; 3], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]],
+            uvs: vec![[0.0, 0.0], [to, 0.0], [to, to], [0.0, to]],
+            indices: vec![0, 1, 2, 0, 2, 3],
+            base_color: [1.0; 4],
+            ..Default::default()
+        };
+        let small = SymbolPart { texture: Some(0), ..leaf(0.45) };
+        assert_eq!(colour_of(&SymbolMesh::new("k".into(), vec![small], vec![sheet(255)])), "#28a03c");
+
+        let full = |clear: u8, to: f32, holes: bool| {
+            let mut part = leaf(to);
+            (part.images.colour, part.images.holes) = (Some(0), holes);
+            let mut mesh = SymbolMesh::new("k".into(), vec![part], Vec::new());
+            mesh.image_files = vec![ImageFile::new(&cadcraft_io::png::encode_rgba8(16, 16, &sheet(clear).rgba).unwrap()).unwrap()];
+            colour_of(&mesh)
+        };
+        assert_eq!(full(255, 0.45, false), "#28a03c", "the background is on no face");
+        assert_eq!(full(0, 1.0, true), "#28a03c", "and holes are seen through");
+        let dark = full(255, 1.0, false);
+        assert!(dark != "#28a03c" && dark != "#ffffff", "with it on the face it counts: {dark}");
     }
 }

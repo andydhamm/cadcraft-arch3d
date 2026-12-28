@@ -681,12 +681,12 @@ impl Pane3d {
         if !site_valid {
             // The default look of a drawing with no site is daylight under the default sun, the
             // one its sky is baked for; an invalid site or Night has none.
-            if self.default_sky && !self.night && self.site.is_none() {
-                return (look, Ok(None));
-            }
             // A sun the look names needs no site, as in a render. The plain sky for a missing picture has a sun of its own
             // where the look names none.
             let named = self.view.sun_dir.filter(|d| d.iter().all(|v| v.is_finite()));
+            if self.default_sky && !self.night && self.site.is_none() && named.is_none() {
+                return (look, Ok(None));
+            }
             if !self.night && self.site.is_none() && (self.lacks_sky || named.is_some()) {
                 return (look, Ok(named));
             }
@@ -6495,6 +6495,26 @@ mod tests {
         // The combo box should still offer "Auto" (angle: null).
         let cmd = look_edit(&pane, "sun", serde_json::json!({ "angle": null }));
         assert_eq!(cmd, ("look", serde_json::json!({ "sun": { "angle": null } })));
+    }
+
+    /// Without a site and without a backdrop, too, the sun that the look names is the sun.
+    #[test]
+    fn a_named_sun_lights_a_drawing_without_a_site() {
+        let mut dirs = Vec::new();
+        for azimuth in [90, 270] {
+            let (mut pane, mut session) = house_pane();
+            session.execute("sunangle", &json!({"name": "low", "azimuth": azimuth, "elevation": 20})).expect("sun angle");
+            session.execute("look", &json!({"sun": {"angle": "low"}})).expect("look");
+            let st = session.state().expect("state");
+            assert!(st.doc.arch.site.is_none() && st.doc.arch.backdrop.is_none());
+            pane.sync_doc(st.uid, st.doc.arch_revision, Some(&st.doc.arch));
+            let l = pane.lighting();
+            assert!(l.sun.is_some() && l.environment.is_some(), "it shines, and there is a sky");
+            let want = cadcraft_engine::effective_sun_dir(&st.doc.arch, &st.doc.arch.look, None);
+            assert_eq!(l.sun_dir, want, "as in a render");
+            dirs.push(l.sun_dir);
+        }
+        assert_ne!(dirs[0], dirs[1]);
     }
 
     #[test]

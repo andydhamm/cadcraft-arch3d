@@ -125,10 +125,10 @@ fn pack_items<'a>(v: &'a Value, out: &mut BTreeSet<&'a str>) {
 fn pack_entry(steps: &[(String, Value)]) -> Result<Value, String> {
     let mut used = BTreeSet::new();
     steps.iter().for_each(|(_, params)| pack_items(params, &mut used));
-    let mut entry = SCRIPTS.as_ref().map_err(Clone::clone)?.get("pack").cloned().ok_or("the sample plans have no package")?;
+    let mut entry =
+        SCRIPTS.as_ref().map_err(Clone::clone)?.get("pack").map(|list| list[0]["params"].clone()).ok_or("the sample plans have no package")?;
     let items = entry.get_mut("items").and_then(Value::as_object_mut).ok_or("the package of the sample plans has no items")?;
     items.retain(|id, _| used.contains(id.as_str()));
-    entry["leaveOut"] = json!(true);
     Ok(entry)
 }
 
@@ -380,6 +380,7 @@ mod tests {
             let arch = &app.session.doc().expect("open").arch;
             let pack = arch.pack("arch3d-samples").expect("the plan lists its package");
             let page: Value = serde_json::from_str(include_str!("../../../docs/arch3d/samples/pack.json")).expect("pack.json");
+            let page = &page[0]["params"];
             assert_eq!(
                 (json!(pack.address), json!(pack.bytes), json!(pack.sha256)),
                 (page["address"].clone(), page["bytes"].clone(), page["sha256"].clone())

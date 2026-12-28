@@ -13,9 +13,9 @@ shows the live 3D scene for the same model. The start page offers New Home Plan,
 Under them are the sample plans: a craftsman house and a modern house, each by day and at dusk, and a kitchen. A click
 on one opens it as a new drawing without a file, so Save asks for a name and the sample stays as it is. **File > Sample
 Plans...** shows them at any time, and `home.sampleplan {"name": "craftsman-dusk"}` opens one from a script of the window.
-Their furniture, plants, materials and skies are in the package `arch3d-samples`. Without it the house opens without
-them, and a line says how many things are missing. [The samples' own page](samples/README.md) tells where the package
-is and how to render the pictures.
+Their furniture, plants, materials and skies are in a catalog that you download once, `arch3d-samples`. The program asks
+whether you want it. Without it the house opens with plain shapes in their place. [The samples' own page](samples/README.md)
+says more about the catalog and how to render the pictures.
 
 The Architecture tool set is organized into twelve groups, in house-drawing order:
 
@@ -1734,7 +1734,9 @@ cargo run -q -p cadcraft-cli -- run --metric \
 ```
 
 `library.packs {}` lists the catalogs with their state (`installed`, `missing`, or `other` for another catalog of the name),
-`used` (things in the drawing) and `standIns` (its items without their model or picture); its `pack` objects are what `library.pack` takes, so a script can begin with them. `library.pack {"name",
+`used` (things in the drawing), `standIns` (its items without their model or picture), `installedVersion` (when you have
+another version than the drawing lists) and `kept` (items the catalog does not hold, which therefore always stay in the
+drawing); its `pack` objects are what `library.pack` takes, so a script can begin with them. `library.pack {"name",
 "address"?, "bytes"?, "sha256"?, "version"?, "license"?, "leaveOut"?, "items"?}` adds or changes an entry; what you leave out
 stays as listed, or as the installed catalog says. `library.pack.delete {"name"}` removes one. A script you run in the window
 (SCRIPT) that lists missing catalogs waits for your answer first.
