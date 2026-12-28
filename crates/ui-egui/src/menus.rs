@@ -1555,8 +1555,8 @@ pub fn shortcuts(app: &mut CadApp, ctx: &egui::Context) {
     }
     let pairs = crate::keys::effective_cached(ctx, &app.ui.shortcuts);
     crate::clipboard::mirror(app, ctx);
-    // The question about catalogs holds a script back and may stand for minutes: nothing runs behind it.
-    if app.closing.is_some() || app.catalogs.asks() {
+    // Nothing runs behind a question about this drawing: closing it, saving it, its catalogs.
+    if app.closing.is_some() || app.save_loss.is_some() || app.save_changed.is_some() || app.catalogs.asks() {
         return;
     }
     crate::clipboard::pump(app, ctx);

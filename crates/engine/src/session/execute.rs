@@ -19,8 +19,17 @@ impl Session {
     /// are as able to panic as the command, and a panic there restores the drawing the same way.
     pub fn execute(&mut self, id: &str, params: &Value) -> Result<Value> {
         let before = self.state().ok().map(|s| (s.doc.clone(), s.selection.clone(), s.uid));
-        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.execute_guarded(id, params))) {
-            Ok(r) => r.map(|reply| cmd::with_warnings(reply, id, params)),
+        let outer = std::mem::take(&mut self.roofs_told);
+        let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.execute_guarded(id, params)));
+        let told = std::mem::replace(&mut self.roofs_told, outer);
+        match done {
+            Ok(Ok(reply)) => {
+                let reply = cmd::with_warnings(told.in_reply(reply), id, params);
+                // A command that ran this one says so as well.
+                self.roofs_told.add(told);
+                Ok(reply)
+            }
+            Ok(Err(e)) => Err(e),
             Err(p) => {
                 if let Some((doc, sel, uid)) = before
                     && let Some(st) = self.docs.iter_mut().find(|d| d.uid == uid)
@@ -81,14 +90,15 @@ impl Session {
             }
         };
         let violation = before.as_ref().and_then(|b| cmd::blocks::refedit::after_command(self, &b.0, spec.id));
-        let result = match (violation, result) {
+        let mut result = match (violation, result) {
             (Some(m), Ok(_)) => Err(EngineError::Other(m)),
             (_, r) => r,
         };
         // Opening or closing the Block Editor swaps the whole drawing. OPTIONS changes only
         // header spacing, so it must not re-solve constraints or update geometry either.
         if spec.id != "options" && self.state().is_ok_and(|s| s.block_edit.is_some()) == editing {
-            self.after_command(before.as_ref().map(|b| &b.0), before.as_ref().map(|b| b.2), spec.undoable && result.is_ok());
+            let bare = self.after_command(before.as_ref().map(|b| &b.0), before.as_ref().map(|b| b.2), spec.undoable && result.is_ok());
+            result = result.map(|reply| cmd::arch::garage_floors::told(reply, &bare));
         }
         let result = match (result, &before) {
             (Ok(v), Some((doc, sel, uid))) if spec.undoable => self.refuse_non_finite(Some(*uid), doc, sel, spec.id).map(|()| v),

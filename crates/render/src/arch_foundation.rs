@@ -7,7 +7,7 @@ use cadcraft_doc::Drawing;
 use cadcraft_doc::arch::{FOUNDATION_LAYER, foundation_handle};
 
 use crate::DisplayList;
-use crate::arch::{arch_layer_skipped, layer_transparency, on_shown_level, push_polyline_with_transparency};
+use crate::arch::{arch_layer_skipped, layer_transparency, on_layer, on_shown_level, push_polyline_with_transparency};
 use crate::arch_electrical::dashed_segments;
 
 /// Append every foundation's dashed footing outlines to `list`: for each foundation on a shown
@@ -34,6 +34,7 @@ pub(crate) fn push_foundations(d: &Drawing, list: &mut DisplayList, plotting: bo
                 }
             }
         }
+        on_layer(d, list, plotting, layer);
     }
 }
 

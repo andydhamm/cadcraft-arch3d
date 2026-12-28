@@ -13,10 +13,10 @@
 
 use super::level_ref::level_named;
 use cadcraft_doc::arch::{
-    AnnotationSet, FRAMING_PLAN, MAX_PLAN_VIEWS, PlanKind, PlanView, ReferenceDisplay, RoomLabelShow, ViewZoom, template_plan_views,
-    validate_plan_view,
+    AnnotationSet, FRAMING_PLAN, LAYER_TITLE, LayerLook, MAX_PLAN_VIEWS, PlanKind, PlanLayer, PlanView, ReferenceDisplay, RoomLabelShow, ViewZoom,
+    is_frame_layer, template_plan_views, validate_plan_view,
 };
-use cadcraft_doc::{Drawing, LayerRule, MAX_LAYER_PATTERN, MAX_LAYER_RULES, Space};
+use cadcraft_doc::{Drawing, Entity, EntityKind, Layer, LayerRule, MAX_LAYER_PATTERN, MAX_LAYER_RULES, Space};
 use serde_json::{Map, Value, json};
 
 use crate::cmd::{CommandSpec, bad};
@@ -52,18 +52,122 @@ pub(crate) struct ApplyReport {
 /// them), then the annotation layer when it has one. Applies nothing.
 pub(crate) fn ensure_plan_layers(d: &mut Drawing, v: &PlanView) {
     for name in cadcraft_arch::plan::layers_in_use(&d.arch, v.kind) {
-        d.ensure_layer(&name);
+        ensure_plan_layer(d, &name);
     }
     if !v.annotation.layer.is_empty() {
-        d.ensure_layer(&v.annotation.layer);
+        ensure_plan_layer(d, &v.annotation.layer);
+    }
+}
+
+/// Make the layer `name` when the drawing lacks it. One of the frame of the house is off until a plan asks for it.
+pub(crate) fn ensure_plan_layer(d: &mut Drawing, name: &str) {
+    if d.ensure_layer(name)
+        && is_frame_layer(name)
+        && let Some(l) = d.layer_mut(name)
+    {
+        l.on = false;
+    }
+}
+
+/// The layers that the sheets show something on, in their viewports too, and that are off or frozen in the layer list,
+/// which is all that another program goes by: what an exported drawing says of them.
+pub(crate) fn off_sheets_elsewhere(d: &Drawing) -> Option<String> {
+    // Without a sheet, and with nothing that a plan view did, a layout shows what the list says.
+    if d.arch.plan_layers.is_empty() && d.arch.sheets.is_empty() {
+        return None;
+    }
+    let mut left: std::collections::BTreeSet<&str> = d.layers.iter().filter(|l| !l.visible()).map(|l| l.name.as_str()).collect();
+    let mut names = std::collections::BTreeSet::new();
+    let shown = d.shown_on(true);
+    for layout in &d.layouts {
+        // A layer that does not plot is on the sheet as well. A viewport shows nothing on a frozen one.
+        let on_it = |e: &Entity| {
+            let l = d.layer(&e.common.layer).filter(|l| l.frozen || !matches!(e.kind, EntityKind::Viewport(_)))?;
+            (left.contains(l.name.as_str()) && shown.is_visible(e)).then_some(l.name.as_str())
+        };
+        let mut found: Vec<&str> = layout.entities.iter().filter_map(|e| on_it(e)).collect();
+        left.retain(|n| !found.contains(n));
+        if !left.is_empty() {
+            found.extend(plotted_of(d, layout, &left));
+        }
+        left.retain(|n| !found.contains(n));
+        names.extend(found);
+    }
+    (!names.is_empty()).then(|| {
+        format!(
+            "Other programs leave out what is on these layers of the sheets, as they go by the layer list, where they are off: {}. To keep \
+             it, open the plan view Working or turn them on before you export.",
+            names.into_iter().collect::<Vec<_>>().join(", ")
+        )
+    })
+}
+
+/// Which of the layers `asked` something of the sheet `layout` lies on when it is plotted. The others are frozen in its
+/// viewports for that, so that nothing is worked out in vain.
+fn plotted_of<'a>(d: &'a Drawing, layout: &cadcraft_doc::Layout, asked: &std::collections::BTreeSet<&str>) -> Vec<&'a str> {
+    let others: Vec<String> = d.layers.iter().map(|l| &l.name).filter(|n| !asked.contains(n.as_str())).cloned().collect();
+    let mut probe = d.clone();
+    for e in layout.entities.iter().filter(|e| matches!(e.kind, EntityKind::Viewport(_))) {
+        let freeze = |e: &mut Entity| {
+            if let EntityKind::Viewport(v) = &mut e.kind {
+                v.frozen_layers.extend(others.iter().cloned());
+            }
+        };
+        // It is there: the layout it was taken from is in the copy.
+        drop(probe.modify_entity(e.handle, freeze));
+    }
+    let list = cadcraft_render::build_plot(&probe, &Space::Paper(layout.name.clone()), &cadcraft_render::Options::default());
+    let drawn: std::collections::HashSet<u32> = list.prim_layers.into_iter().collect();
+    let named = drawn.into_iter().filter_map(|i| d.layers.get(usize::try_from(i).ok()?)).map(|l| l.name.as_str());
+    named.filter(|n| asked.contains(n)).collect()
+}
+
+/// Make the layers that `which` accepts as the plan views found them.
+fn give_back_layers(d: &mut Drawing, which: impl Fn(&Drawing, &str) -> bool) {
+    let (back, stay): (Vec<_>, Vec<_>) = std::mem::take(&mut d.arch.plan_layers).into_iter().partition(|c| which(d, &c.name));
+    PlanLayer::give_back_all(&back, &mut d.layers);
+    d.arch.plan_layers = stay;
+}
+
+/// Whether what is on `layer` is no part of a plan: the elevations and sections beside it, the title blocks of sheets,
+/// and the frame of the house, which a plan shows only when it is asked for.
+fn beside_the_plan(d: &Drawing, layer: &str) -> bool {
+    let on_a_view = || d.arch.views.iter().any(|v| v.layers().iter().any(|l| l.eq_ignore_ascii_case(layer)));
+    is_frame_layer(layer) || layer.eq_ignore_ascii_case(LAYER_TITLE) || on_a_view()
+}
+
+/// The layer `now` as the open plan view made it, when that is not how it was `found`.
+pub(crate) fn changed(now: &Layer, found: LayerLook) -> Option<PlanLayer> {
+    let made = LayerLook::of(now);
+    (made != found).then(|| PlanLayer::new(now.name.clone(), found, made))
+}
+
+/// Make every layer that the elevations and sections draw on, so that one can hide it. The plan view that is open does
+/// to a new one what it would have done when it was opened.
+pub(crate) fn ensure_view_layers(d: &mut Drawing) {
+    let names: std::collections::BTreeSet<String> = d.arch.views.iter().flat_map(|v| v.layers()).map(str::to_string).collect();
+    let plan = cadcraft_arch::plan::active_view(&d.arch).cloned();
+    for name in names {
+        if !d.ensure_layer(&name) {
+            continue;
+        }
+        let Some((plan, layer)) = plan.as_ref().zip(d.layer_mut(&name)) else { continue };
+        let found = LayerLook::of(layer);
+        plan.apply_layers(std::slice::from_mut(layer));
+        let changed = changed(layer, found);
+        d.arch.plan_layers.extend(changed);
     }
 }
 
 /// Apply `v` to the drawing: its layers, shown level, annotation defaults, and make it the active
 /// tab (opening the tab when absent). Pure on the drawing; the zoom is the session's.
 pub(crate) fn apply_plan_view(d: &mut Drawing, v: &PlanView) -> ApplyReport {
+    give_back_layers(d, |_, _| true);
     ensure_plan_layers(d, v);
+    let found: Vec<LayerLook> = d.layers.iter().map(LayerLook::of).collect();
     v.apply_layers(&mut d.layers);
+    d.arch.plan_layers = d.layers.iter().zip(found).filter_map(|(l, f)| changed(l, f)).collect();
+    d.arch.plan_layers_kept = true;
     if let Some(l) = v.level
         && (l as usize) < d.arch.levels.len()
     {
@@ -503,6 +607,7 @@ fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {
     view.layers.name = view.name.clone();
     check(CMD, &view, d)?;
     let d = s.doc_mut()?;
+    let was_active = d.arch.active_plan_view.as_deref().is_some_and(|a| same_name(a, &old_name));
     if let Some(slot) = d.arch.plan_views.get_mut(index) {
         *slot = view.clone();
     }
@@ -511,7 +616,6 @@ fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {
             *t = view.name.clone();
         }
     }
-    let was_active = d.arch.active_plan_view.as_deref().is_some_and(|a| same_name(a, &old_name));
     if was_active {
         d.arch.active_plan_view = Some(view.name.clone());
         apply_plan_view(d, &view);
@@ -522,15 +626,16 @@ fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 /// After the tab `gone` left the open list: when it was active, the last remaining tab becomes
-/// active and is applied; with none left no view is active and the layers stay.
+/// active and is applied; with none left no view is active and the layers of the plan stay, those [`beside_the_plan`] are as they were.
 fn reactivate(d: &mut Drawing, was_active: bool) {
     if !was_active {
         return;
     }
     d.arch.active_plan_view = None;
     let next = d.arch.open_plan_views.last().and_then(|n| d.arch.plan_view(n)).cloned();
-    if let Some(v) = next {
-        apply_plan_view(d, &v);
+    match next {
+        Some(v) => drop(apply_plan_view(d, &v)),
+        None => give_back_layers(d, beside_the_plan),
     }
 }
 
@@ -547,8 +652,8 @@ fn run_delete(s: &mut Session, p: &Value) -> Result<Value> {
         .ok_or_else(|| bad(CMD, format!("`name`: no plan view `{}`", name.trim())))?;
     let deleted = d.arch.plan_views.get(index).map(|v| v.name.clone()).unwrap_or_default();
     let d = s.doc_mut()?;
-    d.arch.plan_views.remove(index);
     let was_active = d.arch.active_plan_view.as_deref().is_some_and(|a| same_name(a, &deleted));
+    d.arch.plan_views.remove(index);
     d.arch.open_plan_views.retain(|t| !same_name(t, &deleted));
     reactivate(d, was_active);
     let mut out = tabs(d);
@@ -584,6 +689,9 @@ fn run_close(s: &mut Session, p: &Value) -> Result<Value> {
     reactivate(d, was_active);
     let mut out = tabs(d);
     out["closed"] = json!(closed);
+    if d.arch.active_plan_view.is_none() && !d.arch.plan_layers.is_empty() {
+        s.echo(format!("The plan keeps the layers of \"{closed}\"; the sheets have them as they were before."));
+    }
     Ok(out)
 }
 

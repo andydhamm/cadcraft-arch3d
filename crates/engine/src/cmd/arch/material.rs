@@ -8,7 +8,8 @@
 //!   must suit the target (walls, roofs and floors accept different sets).
 //!
 //! Everything is validated before the model is written. Returns
-//! `{"target": "walls", "finish": "brick" | null, "ids": [...]}`.
+//! `{"target": "walls", "finish": "brick" | null, "ids": [...]}`. Wood on the floor of a garage is refused; with
+//! `"rooms": "all"` the garages keep their floor and are listed as `skipped`.
 
 use std::str::FromStr;
 
@@ -177,6 +178,18 @@ fn run_material(s: &mut Session, p: &Value) -> Result<Value> {
         }
     }
 
+    // The floor of a garage is never wood: refused for one that is named, left as it is when all rooms are meant.
+    let mut skipped: Vec<ArchId> = Vec::new();
+    if target == Target::Rooms && set == Some(Finish::Wood) {
+        let a = &s.doc()?.arch;
+        let doors = cadcraft_arch::garage::GarageDoors::of(a);
+        skipped = a.rooms.iter().filter(|r| resolved.contains(&r.id) && doors.is_garage(r)).map(|r| r.id).collect();
+        if let Some(first) = skipped.first().filter(|_| !sel.is_string() || skipped.len() == resolved.len()) {
+            return Err(bad("material", super::paint::no_wood_in_a_garage(a, *first)));
+        }
+        resolved.retain(|id| !skipped.contains(id));
+    }
+
     // 5. Write.
     let d = s.doc_mut()?;
     let mut ids: Vec<String> = Vec::with_capacity(resolved.len());
@@ -205,7 +218,12 @@ fn run_material(s: &mut Session, p: &Value) -> Result<Value> {
     d.touch_arch();
 
     // 6. Reply.
-    Ok(json!({ "target": key, "finish": set.map(Finish::name), "ids": ids }))
+    let mut out = json!({ "target": key, "finish": set.map(Finish::name), "ids": ids });
+    if !skipped.is_empty() {
+        out["skipped"] = json!(skipped.iter().map(|id| room_label(*id)).collect::<Vec<_>>());
+        out["note"] = json!("a garage floor can be tile, carpet, cement, concrete or gravel, never wood");
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

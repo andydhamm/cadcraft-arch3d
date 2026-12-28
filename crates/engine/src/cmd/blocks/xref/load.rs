@@ -809,6 +809,7 @@ pub(crate) fn detach(d: &mut Drawing, key: &str) -> usize {
     let prefix = format!("{key}|");
     let mine = |n: &str| has_prefix(n, &prefix);
     d.layers.retain(|t| !mine(&t.name));
+    d.forget_plan_layers(mine);
     crate::cmd::layer::forget_in_copies(d, mine);
     d.linetypes.retain(|t| !mine(&t.name));
     d.text_styles.retain(|t| !mine(&t.name));
@@ -926,6 +927,18 @@ mod tests {
             "without roots the link is followed"
         );
         std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// Attached again, a layer of the reference has nothing to do with what a plan view changed on the old one.
+    #[test]
+    fn a_detached_reference_takes_the_records_of_its_layers_along() {
+        use cadcraft_doc::arch::{LayerLook, PlanLayer};
+        let mut d = Drawing::default();
+        d.blocks.insert("SITE".into(), Arc::new(cadcraft_doc::Block::new("SITE")));
+        let (off, on) = (LayerLook::default(), LayerLook { on: true, ..Default::default() });
+        d.arch.plan_layers = ["site|Trees", "SITE", "A-WALL"].map(|n| PlanLayer::new(n.into(), off, on)).to_vec();
+        detach(&mut d, "SITE");
+        assert_eq!(d.arch.plan_layers.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["SITE", "A-WALL"]);
     }
 
     #[test]

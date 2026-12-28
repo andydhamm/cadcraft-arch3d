@@ -1,5 +1,5 @@
 //! Independent state inversion for every layer except the clicked layer.
-use super::{Result, Session, Value, bad, json, str_param};
+use super::{LookParts, Result, Session, Value, bad, json, str_param};
 
 pub(super) fn run(s: &mut Session, p: &Value) -> Result<Value> {
     let name = str_param(p, "name").ok_or_else(|| bad("layer.invertothers", "`name` is required"))?;
@@ -43,6 +43,8 @@ pub(super) fn run(s: &mut Session, p: &Value) -> Result<Value> {
         }
         changed += 1;
     }
+    let parts = LookParts { on: property == "on", frozen: property == "frozen", ..Default::default() };
+    d.own_layers(|l| if l.name.eq_ignore_ascii_case(name) { LookParts::default() } else { parts });
     if skipped {
         s.echo("The current layer was kept thawed");
     }

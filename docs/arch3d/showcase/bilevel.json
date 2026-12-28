@@ -290,6 +290,6 @@
   {"cmd": "elevation", "params": {"side": "north", "name": "North", "at": [0, 75], "scale": 50, "dimensions": true}},
   {"cmd": "elevation", "params": {"side": "east", "name": "East", "at": [70, 50], "scale": 50, "dimensions": true}},
   {"cmd": "elevation", "params": {"side": "west", "name": "West", "at": [70, 75], "scale": 50, "dimensions": true}},
-  {"cmd": "section", "params": {"from": [0, 8], "to": [26, 8], "look": [0, 1], "name": "Section A", "at": [140, 50], "scale": 50}},
+  {"cmd": "section", "params": {"from": [0, 8.5], "to": [26, 8.5], "look": [0, 1], "name": "Section A", "at": [140, 50], "scale": 50}},
   {"cmd": "section", "params": {"from": [13, -5], "to": [13, 35], "look": [1, 0], "name": "Section B", "at": [140, 75], "scale": 50}}
 ]

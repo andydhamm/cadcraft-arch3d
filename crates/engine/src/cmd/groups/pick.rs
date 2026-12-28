@@ -37,7 +37,8 @@ pub(crate) fn expand(s: &Session, hs: Vec<Handle>) -> Vec<Handle> {
     if s.settings.pickstyle == 0 || hs.is_empty() || s.running.as_ref().is_some_and(|r| MEMBER_PICKS.contains(&r.id.as_str())) {
         return hs;
     }
-    let Ok(d) = s.doc() else { return hs };
+    let Ok(d) = s.pick_doc() else { return hs };
+    let d = &*d;
     let space = s.space();
     let Some(store) = d.space(&space) else { return hs };
     let frozen = s.viewport_frozen();

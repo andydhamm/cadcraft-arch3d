@@ -63,6 +63,7 @@ menu or tool set in the desktop app, from the app's command line, from `cadcraft
 | `room.edit` | Edit Room |  |
 | `room.label` | Room Label |  |
 | `room.moldings` | Room Moldings |  |
+| `room.framing` | Room Framing |  |
 | `room.delete` | Delete Room |  |
 | `roomdetect` | Room Detect | `rd` |
 

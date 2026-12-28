@@ -265,9 +265,12 @@ fn held(m: &ArchModel, x: &Member, all: &[Member], u: f64) -> bool {
 fn no_member_floats() {
     for (name, m) in houses() {
         let all = members(&m);
+        let frame = HouseFrame::make(&m, None);
+        // The foot of every storey stands on the boards of its floor, or on the ground.
+        let floors: Vec<f64> = m.levels.iter().map(|l| l.elevation).chain([0.0]).filter(|z| *z == 0.0 || frame.joists(1).is_some()).collect();
         for x in &all {
             let ((from, to), _) = along(&m, x);
-            let foot = x.key.role == Plate && x.board.z.0 < 1e-9;
+            let foot = x.key.role == Plate && floors.iter().any(|z| (x.board.z.0 - z).abs() < 1e-9);
             let ok = match x.key.role {
                 Stud | Corner | Backing | King | Cripple => borne(x, &all, true) && borne(x, &all, false),
                 Trimmer => borne(x, &all, true),

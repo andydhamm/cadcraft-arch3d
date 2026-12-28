@@ -5,18 +5,19 @@ use super::Ctx;
 use crate::step::P;
 
 /// Per mesh of a wall's trim or a room's wainscot one `IfcCovering` (`.CLADDING.`), per mesh of a
-/// room's ceiling beams one `IfcBeam`, per kind of framing member of a wall or a floor one
+/// room's ceiling beams one `IfcBeam`, per kind of framing member of a wall, a floor or a level one
 /// `IfcMember`, each named as in glTF and placed in its object's storey.
 pub(super) fn emit(ctx: &mut Ctx) {
     let walls = ctx.model.walls.iter().flat_map(|w| [("walltrim", w.id, w.base_level), ("wallframe", w.id, w.base_level)]);
     let rooms = ctx.model.rooms.iter().flat_map(|r| ["wainscot", "ceilingbeam", "floorframe"].map(|k| (k, r.id, r.level)));
-    for (kind, id, level) in walls.chain(rooms) {
+    let levels = ctx.model.levels.iter().map(|l| ("levelframe", cadcraft_doc::ArchId(l.index), l.index));
+    for (kind, id, level) in walls.chain(rooms).chain(levels) {
         for (i, mesh) in ctx.pieces.get(kind, id).to_vec().into_iter().enumerate() {
             let slot = ctx.storey_for(level);
             let name = crate::glb::board_name(&mesh.material, id).unwrap_or_default();
             let (class, ty) = match kind {
                 "ceilingbeam" => ("IfcBeam", "BEAM"),
-                "wallframe" | "floorframe" => ("IfcMember", member_type(&mesh.material)),
+                "wallframe" | "floorframe" | "levelframe" => ("IfcMember", member_type(&mesh.material)),
                 _ => ("IfcCovering", "CLADDING"),
             };
             ctx.element(class, &format!("{kind}/{}/{i}", id.0), &name, slot, &[mesh], vec![P::Null, P::Enum(ty)]);

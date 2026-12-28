@@ -834,7 +834,11 @@ pub(crate) fn finish_reply(reply: &mut serde_json::Value, request: &RenderReques
 
 /// `render`: render a 3D still through the installed render hook.
 fn run_render(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
-    let hooks = render_hooks().ok_or_else(|| {
+    run_render_with(render_hooks(), s, params)
+}
+
+fn run_render_with(hooks: Option<&RenderHooks>, s: &mut Session, params: &Value) -> Result<Value, EngineError> {
+    let hooks = hooks.ok_or_else(|| {
         bad("render", "render needs the 3D renderer, which this program does not have (cadcraft-cli run, cadcraft-cli mcp and the desktop app do)")
     })?;
 
@@ -944,9 +948,8 @@ mod tests {
 
     #[test]
     fn render_without_a_renderer_is_refused() {
-        let mut s = Session::new();
-        let r = s.execute("render", &json!({}));
-        let e = r.unwrap_err().to_string();
+        // Another test of this program may have installed one.
+        let e = run_render_with(None, &mut Session::new(), &json!({})).unwrap_err().to_string();
         assert!(e.contains("render needs the 3D renderer"), "{e}");
     }
 

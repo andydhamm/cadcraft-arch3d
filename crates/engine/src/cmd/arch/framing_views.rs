@@ -135,7 +135,7 @@ pub(super) fn run_wall_elevation(s: &mut Session, p: &Value) -> Result<Value> {
         ..Default::default()
     };
     common(CMD, p, &mut v)?;
-    create(s, CMD, v, &["A-ELEV", cadcraft_doc::arch::LAYER_ELEV_TAG, cadcraft_doc::arch::LAYER_ELEV_SWING])
+    create(s, CMD, v)
 }
 
 /// The drawings of the frames of single walls, in rows under everything the drawing has.

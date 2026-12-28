@@ -468,6 +468,50 @@ mod tests {
         assert_eq!(run(&mut s, "library.packs", json!({}))["packs"][0]["state"], "other");
     }
 
+    /// A material that nobody could tell to be wood lies on a garage floor as a plain colour; when it comes and is wood, it
+    /// does not stay there, in no step one can go back to, and its arrival is no step of its own.
+    #[test]
+    fn a_material_that_turns_out_to_be_wood_leaves_the_garages() {
+        let dir = TempDir::new("packs-garage");
+        let root = garden(&dir);
+        let list = std::fs::read_to_string(format!("{root}/catalog.json")).unwrap();
+        std::fs::write(format!("{root}/catalog.json"), list.replacen("\"id\":\"g:slate\"", "\"keywords\":[\"wood\"],\"id\":\"g:slate\"", 1)).unwrap();
+        let mut s = session(&dir.join("other"));
+        room(&mut s);
+        run(&mut s, "wall", json!({"points": [[8, 0], [14, 0], [14, 5], [8, 5]], "closed": true, "thickness": 0.2}));
+        run(&mut s, "room.auto", json!({}));
+        run(&mut s, "garagedoor", json!({"wall": "w0", "offset": 3, "width": 2.5}));
+        let entry = json!({"kind": "material", "name": "Natura 12", "color": "#a08060"});
+        let mut listed = source();
+        (listed["name"], listed["leaveOut"], listed["items"]) = (json!("garden-set"), json!(true), json!({"g:slate": entry}));
+        run(&mut s, "library.pack", listed);
+        let floors: Vec<cadcraft_doc::ArchId> = s.doc().unwrap().arch.rooms.iter().map(|r| r.id).collect();
+        assert_eq!(floors.len(), 2);
+        for id in &floors {
+            run(
+                &mut s,
+                "paint.material",
+                json!({"material": "g:slate", "target": format!("floor/{}", cadcraft_doc::arch::room_label(*id)), "scope": "component"}),
+            );
+        }
+        let painted = |s: &Session| {
+            let arch = &s.doc().unwrap().arch;
+            floors.iter().filter(|id| arch.paints.contains_key(&cadcraft_doc::arch::Surface::RoomFloor(**id).key())).count()
+        };
+        assert_eq!(painted(&s), 2, "as a plain colour on both");
+        run(&mut s, "layer.new", json!({"name": "Notes"}));
+        let steps = s.state().unwrap().undo.len();
+        let mut from = source();
+        from["path"] = json!(root);
+        run(&mut s, "library.install", from);
+        assert_eq!(painted(&s), 1, "the garage loses it, the other room keeps it: {:?}", s.log);
+        assert!(s.log.iter().any(|l| l.contains("never wood")), "{:?}", s.log);
+        assert_eq!(s.state().unwrap().undo.len(), steps);
+        s.undo().unwrap();
+        assert_eq!(painted(&s), 1, "and the step before");
+        assert!(packs(&s)[0].items.contains_key("g:slate"), "the other room still uses it");
+    }
+
     /// Elevations show the real things as soon as they are there: in the drawing on show, in the others and in the steps
     /// one can go back to.
     #[test]
@@ -493,7 +537,18 @@ mod tests {
         let bare = lines(&t, 2);
         assert_ne!(bare, real, "the shape of the stand-in differs, or this test shows nothing");
         t.library = crate::library::Library::with_user_dir(Some(dir.join("mine").to_path_buf()));
+        // A plan view with layers off is open: the sheets keep theirs, and what comes in is none of its doing.
+        run(&mut t, "planview.open", json!({"name": "Electrical"}));
+        let records = t.doc().unwrap().arch.plan_layers.clone();
+        let on_sheets = |t: &Session| {
+            let d = t.doc().unwrap().shown_in(&cadcraft_doc::Space::Paper("Layout1".into())).into_owned();
+            d.layers.iter().map(|l| (l.name.clone(), l.on, l.frozen)).collect::<Vec<_>>()
+        };
+        let sheets = on_sheets(&t);
+        assert!(!records.is_empty());
         assert_eq!(fill_stand_ins(&mut t), 1);
+        assert_eq!((&t.doc().unwrap().arch.plan_layers, on_sheets(&t)), (&records, sheets));
+        run(&mut t, "undo", json!({}));
         assert_eq!([lines(&t, 1), lines(&t, 2)], [real, real]);
         assert_eq!((t.active, t.docs[1].is_dirty()), (2, false));
         t.undo().unwrap();

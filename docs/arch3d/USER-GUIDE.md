@@ -151,6 +151,33 @@ cargo run -q -p cadcraft-cli -- run --metric \
   --cmd 'planview.list {}'
 ```
 
+An open plan view sets the layers of the plan. Sheets look the same whichever plan view is open: the title block, the
+schedules, and the plans, elevations and sections on them. (Only a plan put on a sheet without a level still follows the
+level that is shown.) Commands on a sheet, such as `trim`, `extend`, `zoom` or a selection window, see what the sheet shows.
+A layer you turn on, off, freeze or fade yourself is so on the sheets, and under the next plan view, from then on: with a
+layer command or a saved layer state, and also when you set it to what the plan view had made it. When the plan view closes,
+the plan stays as it is, and the elevations and sections beside it, and the framing, are as they were before. The layer list
+can then say that a layer is off which the sheets still show, or the other way round: the reply of `layer` has `onSheets` for
+each of these, and the Layer Properties Manager shows a small sheet beside its lamp, crossed out when the layer is not on
+the sheets.
+
+A layer state or a named view that you save while a plan view is open remembers which layers that view had changed. It gives
+the plan its layers back and leaves the sheets as they were.
+
+An older version kept no note of what plan views had changed. When you open a drawing it saved, the program works that out
+from the layers, for the plan view that is open, for the ones before it, and also when all of them were closed. The sheets
+show the title block, the elevations and everything else that those views hid, at once. Layers that you had turned off
+yourself stay off, but for those that such a view turns off as well: nothing in the file says whose doing that was. Turn
+them off once more if it was yours.
+
+A viewport that you put on a layout yourself (`layout.new`, `mview`) belongs to no sheet. It is a window on the model as it
+is: what it shows follows the open plan view and the layer list.
+
+Other programs know nothing of plan views and go by the layer list alone. When you export a DWG or DXF file with a plan
+view open, or after one, they leave out what the list says is off, on the sheets as well, such as the title block under a
+framing plan or the elevations under a roof plan. `export` names every such layer in its `warnings`. Open the plan view
+Working first to keep everything.
+
 ## Dimensions
 
 Dimensions in the plan are associative: a dimension can attach each end to the building instead of to a bare point,
@@ -267,6 +294,10 @@ one step and lined up below the plan; `section` cuts along the line `from`–`to
 Views are numbered `v0`, `v1`, … in the order they are made. `arch.inspect {"views":true}` lists every view
 with its geometry and its overall width and height dimensions, and `view.delete {"id":"v4"}` removes one.
 
+What a section cuts of the building is filled, and the ground is hatched. The courses and joints of brick, siding and
+roofing thin out with the scale: at a small one only every second, fourth or eighth line is drawn, and zooming in brings
+the others back.
+
 ```sh
 cargo run -q -p cadcraft-cli -- run --metric \
   --cmd 'wall {"points":[[0,0],[10,0],[10,8],[0,8],[0,0]],"thickness":0.2,"height":2.4,"exterior":true}' \
@@ -363,7 +394,28 @@ not fit under the top of its wall.
 ## Roof styles, dormers and skylights
 
 `roofauto` makes a roof in one of ten styles over the outside walls of the top level, and `roof.edit` changes it
-later; both take the same settings, and the Properties of a selected roof show them.
+later; both take the same settings, and the Properties of a selected roof show them. `level` names another level, by
+its name or its number (`"level": 0`); a level the drawing does not have is refused.
+
+Where a higher storey stands on part of the level and the roof would go into it, the roof covers the rest and runs up
+against the walls of that storey, with no eave and no overhang there. Any other roof is left as it is. It follows when
+the storey changes, moves to another height or is deleted. A level with a storey on all of it has nothing to roof, and
+`roofauto` says so; when such a storey is drawn over a roof, the roof goes, and the reply of the command names it under
+`roofsRemoved`. It comes back with its settings when that storey goes or moves off (`roofsRestored`).
+
+Beside the storey the roof keeps its style, its overhang and its gable ends; a `flat` or `shed` roof keeps its plane and a
+flat roof its parapet. Where the slopes made for the rest would not meet, the roof is that of the whole building cut off
+at the storey. When even that does not close, the eaves next to the storey hang over less, or all of them do, or the
+slopes are plain. The reply says which under `warnings`, and under `roofsFitted` when the roof changed by itself. Where
+the roof is higher than the storey it ends at, an upright wall closes it over the storey's wall.
+
+Attic rooms whose walls end under the roof leave it whole, and so does a building beside the level unless its walls are
+higher than the whole roof. While the outside walls of a storey do not stand round one closed outline, because one was
+deleted or moved or an inside wall is marked as an outside one, the roof below stays as it was (`roofsKept` in the reply),
+and `roofauto` on that level is refused, unless another building stands there: then that has its roof and the one under
+the storey goes on through it. The same goes for the walls under the roof itself, and `roofsKept` names it then too. When
+such a house is moved or mirrored with all its outside walls, the roof goes along. A wall by itself in the garden does
+not matter.
 
 | `style` | The roof | Its own settings |
 | --- | --- | --- |
@@ -472,7 +524,8 @@ cargo run -q -p cadcraft-cli -- run --metric \
     `interiorStudSize`, `joistSize` and `rafterSize` take a name (`2x4` to `2x12`, `LVL 1-3/4x11-7/8`, `45x70` to
     `45x245`, `LVL 45x300`) or thickness x depth in millimetres (`38x140`), and `studSpacing`, `joistSpacing` and
     `rafterSpacing` a distance in metres; `null` goes back to the standard's. Joists and rafters are never deeper than
-    the floor or roof they are in.
+    the floor or roof they are in: without a `joistSize` every floor has the deepest that fits, up to 2x12 (45x245 in
+    metric). `deckThickness` is the thickness of the boards on the joists, 18 mm.
   - Outside walls get 2x6 studs, inside walls 2x4, 16 inches (0.4064 m) between their middles, measured from the start
     of each wall's frame. In a wall too thin for its stud stands the deepest one that fits. The studs of an outside wall
     stand 13 mm behind its inner face, those of an inside wall in the middle.
@@ -480,8 +533,8 @@ cargo run -q -p cadcraft-cli -- run --metric \
     over the joint of the lower ones at corners and where a wall ends on another one. At slanted corners the plates are
     cut to one another. A corner has three studs, and a wall that ends on another one has a stud on each side of it to be
     fixed to. An inside wall ends against a corner of the outside walls, also when it is in line with one of them.
-  - A wall that carries another storey ends level at that storey's foot. Where it goes on higher beside that storey, both
-    ends of its plates have a stud.
+  - A wall that carries another storey ends level under the joists of that storey's floor. Where it goes on higher beside
+    that storey, both ends of its plates have a stud.
   - The hole for a door or a window is 1 cm larger than its frame at the sides and at the top. It has a stud of full height
     and a trimmer on both sides (two trimmers past 8 ft of opening in a wall that carries something), a header, a sill
     under a window, and short studs over and under. Where the header nearly reaches the plates it stands tight under
@@ -489,19 +542,64 @@ cargo run -q -p cadcraft-cli -- run --metric \
     12 ft, then three LVL 1-3/4x11-7/8, with a filler where the studs are deeper; in inside walls it is one flat stud.
     Openings with no room between them for the studs of both share what fits; with room for one stud or none, one header
     goes over both and the highest of them says how it is made.
-  - **One wall** (`wall.framing {"ids":["w0"], ...}`): `studSize`, `studSpacing`, `topPlates` (1 to 3), `bearing` (an
-    inside wall that carries something gets headers on edge), `cornerLayout` (`three` or `twoAndClips`),
-    `junctionLayout` (`pair`, or `ladder` for short pieces between two studs) and `blocking` at half height. For a
-    corner or a junction it is enough that one of the two walls asks.
+  - **Floors.** The top of a floor stays where it is drawn; its joists are under it, 16 inches (0.4064 m) between
+    their middles, with rims round the edge of the floor. They lie on the plates of the walls below, on a plate on the
+    stem wall, or on beams that reach up to them (a girder under the lowest floor is a beam of that floor's own level
+    with its top below the floor). A curved wall has no studs, and the floor goes out to it. Joists run the short way, or the long way where that keeps them
+    shorter between the walls. Where they would run free more than 4.9 m, an inside wall below carries them: they are
+    cut and lapped over it, with blocking between them. An opening in that wall gets a header on edge. Holes for
+    stairs and Open Below rooms get double joists at their sides and double headers at their ends; round a hole at a
+    slant to the joists, or a round one, these stand square to them, with double boards beside the hole itself between;
+    along a curved stair those are a few straight ones. `wall.framing` with
+    `bearing` says that a wall carries the joists or that it does not. A floor on a slab or on the ground has no
+    joists. A foundation counts on a level less than a storey over the ground, or where a stem wall goes down into it,
+    under the walls with nothing else below them. A floor with
+    nothing under it is framed all the same, and `notes` names it, as it names a wall that stands beside the wall below,
+    joists that run more than 6.1 m with nothing under them, and double boards that end in the air, as at the inner corner of an L-shaped
+    stair: a post is needed there, and none is drawn.
+  - **Walls along the joists.** An inside wall that runs the way of the joists stands on a double joist. Where a joist
+    of the layout lies under the wall a second one goes beside it; elsewhere two lie side by side under the middle of the
+    wall. The joists beside them keep their places. A wall counts as along the joists when it is less than 1.15 degrees
+    off them, by the joists of its own room where that has its own. A door in the wall changes nothing. The two go from
+    one support of the joists to the next, in every such stretch with 0.6 m or more of the wall on it, so a wall shorter
+    than that gets none. Where the wall ends over a hole they end at its header, and along a hole, or along the edge of
+    a room whose joists run another way, the double boards there carry it. They end at a slanted edge of the floor as the
+    other joists do. Beside a hole at a slant to the joists the boards round the hole carry the wall. Two walls side by side have two joists each; walls so close that these would stand in one another share
+    them. Right over a beam that runs the same way under the floor, or over a wall that is said to carry (`bearing`), one
+    joist is enough. An outside wall, a curved one, a railing, and one whose studs come up from the storey below
+    (`balloon`) get none. The framing plan gives their size as it does for other double boards (`(2) 2x10`), and
+    `memberList` has each of the two as a `joist`. `room.framing` sets their size with that of the others.
+  - **Garages.** The floor of a garage is cement, concrete or gravel, never wood: no joists, rims, blocking or plates lie
+    in it, on any level and any foundation, and `room.framing` refuses it. A room of type `garage` is one. A room without
+    a type (`other`) counts as one when a garage door opens into it, and so does a part of the plan with a garage door
+    and no room; `notes` says so. Give such a room another type if it is none. A garage door between a garage and the
+    room behind it makes no garage of that room. The wooden floor beside a garage goes on
+    under the wall between the two and ends there with a rim, on a plate on a stem wall. The foundation has none under an
+    inside wall, so the frame shows one there, with its footing. Where the frame shows, the concrete of the garage also
+    goes out under the outside walls round it, lower at a door that stands lower, and under the wall between two garages. A storey over a garage has joists like
+    any other. No steps are drawn between a house and a garage that lies lower: put a stair there.
+  - **One wall** (`wall.framing {"ids":["w0"], ...}`): `studSize`, `studSpacing`, `topPlates` (1 to 3), `bearing`
+    (whether an inside wall carries something; not said, one does where joists would run free more than 4.9 m),
+    `cornerLayout` (`three` or `twoAndClips`), `junctionLayout` (`pair`, or `ladder` for short pieces between two
+    studs), `blocking` at half height, and `balloon` for studs that run up through the floor into the wall over it;
+    the joists then hang on a board along the studs. For a corner or a junction it is enough that one of the two walls
+    asks.
+  - **The floor of one room** (`room.framing {"ids":["r0"], ...}`): `joistDirection` in degrees (0 runs along x),
+    `joistSize`, `joistSpacing`, and `blocking` in the middle of the joists. A room whose joists run another way than
+    those round it has double boards at its edge, and a wall under these carries them. Under joists of two depths a wall
+    ends at the deeper ones, and the plates on a foundation lie as high as the joists over them.
   - **One opening** (`opening.framing {"ids":["o0"], ...}`): `headerSize`, `headerPlies`, `headerKind` (`onEdge` or
     `flat`), `headerSide` (`outside`, `inside` or `middle` of the studs), `kingStuds` and `trimmers` on each side.
-  - `ids` takes a list or `"all"`, and `null` goes back to the house's value. The two are tools too (choose what to set,
-    then click walls or openings; **Wall Framing** and **Opening Framing** are in the Foundation and Deck
-    group of the tool set), and the Properties of a wall and of an opening show the same values while the house
-    has a frame. What depends on the size of the opening stays empty there until you set it; the reply says what it is.
-  - The reply counts the pieces by kind (`members`). `arch.inspect {"framing":true, "members":true}` lists each one with
-    its size and length. Walls of concrete or glass, cast, retaining, curved and very thin, low or short walls have no studs
-    and keep their finish; `notFramed` lists them with the reason. `notes` says where a size did not fit and what is there in its place.
+  - `ids` takes a list or `"all"`, and `null` goes back to the house's value. The three are tools too (**Wall
+    Framing**, **Opening Framing** and **Room Framing** in the Foundation and Deck group of the tool set: choose what
+    to set, then click walls, openings or rooms; for the direction of joists draw a line in the room), and the
+    Properties of a wall, an opening and a room show the same values while the house has a frame. What depends on the
+    size of the opening stays empty there until you set it; the reply says what it is.
+  - The reply counts the pieces by kind (`members`). `arch.inspect {"framing":true, "members":true}` lists each one
+    with its size and length, and `floorFraming` says for each level how its joists run and how high they are. Walls
+    of concrete or glass, cast, retaining, curved and very thin, low or short walls have no studs and keep their
+    finish; `notFramed` lists them with the reason. `notes` says where a size did not fit and what is there in its
+    place.
   - The frame is a drawing aid. Its sizes are common starting points and are not calculated: a builder, an engineer or
     the local code has to confirm them.
   - **Framing plan** (`framing.plan`): opens the framing plan of the shown level, `{"level":"Upper"}` that of another one
@@ -509,7 +607,7 @@ cargo run -q -p cadcraft-cli -- run --metric \
     beside it, it is the plan of the roofs of that level alone, all of them to be seen. Walls are thin lines, bearing walls are shaded, studs are filled, headers are
     dashed, joists and rafters are double lines, and bearing walls and beams below that carry the floor are dashed
     outlines. Each field of joists has its size and distance with an arrow along them (`Joists 2x10 @ 406`), each header
-    its size (`(2) 2x10`); a line under the plan gives those sizes in millimetres (`2x10 = 38x235 mm`). It is a plan view like any other (`planview {"kind":"framing"}` makes one of your own), so it
+    its size (`(2) 2x10`); a line under the plan gives those sizes in millimetres (`2x10 = 38x235 mm`). It is a plan view like any other (`planview {"name":"My framing","kind":"framing"}` makes one of your own), so it
     goes on a sheet and into `export {"planView":...}`. The text can be read at 1:50 and at 1:100.
   - **Layers:** `S-FRAM-WALL`, `S-FRAM-FLOR`, `S-FRAM-ROOF`, and `S-FRAM-IDEN` for the sizes and arrows. They are off in every
     other plan view until a layer rule names them (`{"pattern":"S-FRAM-*","on":true}`) or you turn them on. DXF files
@@ -697,7 +795,7 @@ end of the row lists every style, and the wheel moves the row sideways.
 | Hidden Line | `hidden-line` | Edges alone, those behind something left out |
 | Glass House | `glass-house` | Everything see-through |
 | Clay | `clay` | A plain grey model under the same light |
-| Technical | `technical` | Flat material colours with dark outlines |
+| Technical | `technical` | Flat material colours with dark outlines; a material with a picture or a pattern in its mean colour |
 | Line Drawing | `line-drawing` | Ink on white paper as drawn by hand: outlines heavy, inner edges light, far ones faint |
 | Vector | `vector` | Each surface in the one colour of its material, in up to three flat tones, with thin outlines and a flat sun shadow |
 | Watercolor | `watercolor` | Washes of the materials' colours on paper that stays bare at the border, with loose ink lines |
@@ -1553,6 +1651,15 @@ paints the class's first material (`glass` is `material:glass-clear`, `stone` is
 `material:metal-stainless`, `laminate` is `material:laminate-grey-light`; the other classes take the first of their
 own). A painted drawing carries the materials it uses, so it opens the same on a machine without your catalog.
 
+The floor of a garage is concrete until you choose another one: `material:cement-smooth`, `material:gravel-grey` (a
+picture of gravel at its true size), a concrete, a tile, a carpet, or the class words `cement` and `gravel`. Wood is
+refused there: the finish, the classes `wood` and `laminate`, and a material with a word for wood in its name (`oak`,
+`parquet`, `planks`, `bamboo` and the like) unless the name also says what else it is, as in `Wood look tile`. When you
+paint all floors at once the garages keep theirs, and the reply lists them as `skipped`. A room that becomes a garage,
+by its type, a garage door or a wall that moves, loses the wood on its floor in the same step; the reply lists it in
+`woodRemoved`. So does a garage whose material you make wood with `library.edit`. A garage that has wood in an older
+drawing keeps it until you choose another floor.
+
 `material.new {"name", "class"?, "color"?, "texture"?, "size"?, "roughness"?, "metalness"?, "transparency"?,
 "glow"?, "pattern"?}` makes a material of your own in the user catalog (folder Materials) and replies with its id, such as
 `user:slate-grey`. `texture` is an image path or an item id (16 MiB and 4096 pixels at most). A tile pattern is
@@ -1658,8 +1765,8 @@ cargo run -q -p cadcraft-cli -- run --metric \
 
 `library.copy {"item"}` copies any stock item into the user catalog; the copy is `user:<slug>`, such as
 `user:device-duplex` for `device:duplex`, and `library.edit` changes it. `library.edit` takes `name`, `keywords`,
-`notes` and `size` for every copy, and one settings key for the kind it copies: `material` (class, colour, texture,
-size, roughness, metalness, transparency, pattern), `device` (style, gangs, ports), `hardware` (finish, size) or
+`notes` and `size` for every copy, and one settings key for the kind it copies: `material` (class, color, texture,
+size, roughness, metalness, transparency, glow, pattern), `device` (style, gangs, ports), `hardware` (finish, size) or
 `light` (above). A key for another kind is refused, and stock items cannot be edited. A deleted item goes to the Trash.
 
 ```sh

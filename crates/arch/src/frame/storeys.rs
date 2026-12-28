@@ -1,30 +1,37 @@
-//! Walls that carry another storey: they end level under it, however high they are drawn and whatever roof leans on
-//! them from the side.
+//! Walls that carry another storey: they end level under the joists of its floor, however high they are drawn and
+//! whatever roof leans on them from the side.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use cadcraft_doc::arch::{ArchId, ArchModel, Wall};
+use cadcraft_doc::arch::{ArchId, ArchModel, Level, Wall};
 use cadcraft_geom::{Vec2, point_in_polygon};
 
-use super::Outline;
+use super::Cut;
+use super::floor::Under;
 use super::meet::{Bounds, bounds, near};
 use crate::boards::{Patch, between_lines};
+use crate::roof::Footprint;
 
 /// The foot of a wall this far over that of another one is another storey's (m).
-const OVER: f64 = 0.3;
+pub(super) const OVER: f64 = 0.3;
 /// How far a wall can reach into the storey over it and still be one that ends at its floor (m).
-const INTO: f64 = 0.6;
+pub(super) const INTO: f64 = 0.6;
 /// The least stretch two walls run over one another, and that a wall has a height of its own for (m).
 const STRETCH: f64 = 0.3;
 /// A wall whose foot is this far over that of another one is not of a level beside it (m).
 const STOREY: f64 = 1.5;
+/// How far under its ceiling a wall can end and still reach up to it, and how far under a floor at most (m).
+const UP_TO: f64 = 0.05;
+const NEAR: f64 = 1.0;
 
 /// A stretch of a wall another storey stands on: from and to along it, and the height it ends at there.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Cap {
     u: (f64, f64),
     z: f64,
+    /// The level of that storey.
+    level: u32,
 }
 
 /// The top of a wall that ends at `top`, at its lowest from `a` to `b`.
@@ -50,6 +57,16 @@ fn joined(mut own: Vec<Cap>, len: f64) -> Vec<Cap> {
         }
     }
     let least = STRETCH.min(len) - 1e-6;
+    // A narrow piece of floor between others: the wall is under the lower of them for as far as it can have a height.
+    let long = |c: &Cap| c.u.1.min(len) - c.u.0.max(0.0) >= least;
+    let beside: Vec<Cap> = out.iter().filter(|c| long(c)).copied().collect();
+    for c in out.iter_mut().filter(|c| !long(c)) {
+        let mid = (c.u.0 + c.u.1) / 2.0;
+        let between = beside.iter().any(|b| b.u.0 < c.u.1 + 0.01 && b.u.1 > c.u.0 - 0.01);
+        if between && mid > least && mid < len - least {
+            c.u = (mid - least / 2.0 - 1e-6, mid + least / 2.0 + 1e-6);
+        }
+    }
     out.retain(|c| c.u.1.min(len) - c.u.0.max(0.0) >= least);
     for c in &mut out {
         if c.u.0 < STRETCH {
@@ -63,7 +80,7 @@ fn joined(mut own: Vec<Cap>, len: f64) -> Vec<Cap> {
 }
 
 /// The stretches of the straight line from `a` to `b` inside `ring`, by the distance from `a`.
-fn inside(ring: &[Vec2], a: Vec2, b: Vec2) -> Vec<(f64, f64)> {
+pub(super) fn inside(ring: &[Vec2], a: Vec2, b: Vec2) -> Vec<(f64, f64)> {
     let len = a.dist(b);
     let dir = (b - a) / len;
     let mut at = vec![0.0, len];
@@ -101,6 +118,22 @@ impl<'a> Line<'a> {
         straight.then_some(Line { wall, start, end, half, dir: along / len, len, bounds: bounds(start, end, half), z: z? })
     }
 
+    /// How far beside its line its middle and its two faces are.
+    fn lines(&self) -> [Vec2; 3] {
+        let side = self.dir.perp() * (self.half - 0.01).max(0.0);
+        [Vec2::ZERO, side, -side]
+    }
+
+    /// The stretches of it inside `ring` with its middle or one of its faces: a wall at a slant ends where none of them is.
+    fn inside(&self, ring: &[Vec2]) -> Vec<(f64, f64)> {
+        let mut all: Vec<(f64, f64)> = Vec::new();
+        for by in self.lines() {
+            let line = without(inside(ring, self.start + by, self.end + by), &all);
+            all.extend(line);
+        }
+        all
+    }
+
     /// The stretch of it that the wall `o` of another level stands on.
     fn under(&self, o: &Line) -> Option<Cap> {
         let ((base, top), foot) = (self.z, o.z.0);
@@ -113,32 +146,91 @@ impl<'a> Line<'a> {
         }
         let u = (a.dot(self.dir).min(b.dot(self.dir)), a.dot(self.dir).max(b.dot(self.dir)));
         let long = u.1.min(self.len) - u.0.max(0.0);
-        (long > STRETCH).then(|| Cap { u: (u.0 - o.half, u.1 + o.half), z: foot.min(top) })
+        (long > STRETCH).then(|| Cap { u: (u.0 - o.half, u.1 + o.half), z: foot.min(top), level: o.wall.base_level })
     }
 }
 
-/// Where walls carry another storey; `spans` are the heights of the walls of `model`, in their order, and `outline`
-/// gives the footprint of a level.
-pub(super) fn caps(model: &ArchModel, spans: &[Option<(f64, f64)>], outline: &mut impl FnMut(u32) -> Arc<Outline>) -> BTreeMap<ArchId, Vec<Cap>> {
+/// Whether the wall `o` of another level, with its foot at `foot`, stands on `w`, which stands over `z`.
+pub(super) fn on_it(w: &Wall, z: (f64, f64), o: &Wall, foot: f64) -> bool {
+    let lines = Line::new(w, Some(z)).zip(Line::new(o, Some((foot, foot))));
+    lines.is_some_and(|(w, o)| w.under(&o).is_some())
+}
+
+/// Whether the floor of `l` rests on the wall `w`, standing over `foot`..`top`, when it lies over it: it reaches up to
+/// the ceiling of its own level or to the floor's underside, and no further into the storey over it.
+pub(super) fn carries(model: &ArchModel, w: &Wall, (foot, top): (f64, f64), l: &Level) -> bool {
+    let ceiling = model.level(w.base_level).map_or(f64::INFINITY, |o| o.elevation + o.ceiling_height);
+    let reaches = ceiling.min(l.elevation - l.structure) - UP_TO;
+    foot < l.elevation - OVER && top <= l.elevation + INTO && top >= reaches && l.elevation - top < NEAR
+}
+
+/// The wall over `w` that the studs of `w` run on through, when they are asked to: it stands on the same line from end
+/// to end and is as thick.
+pub(super) fn runs_on<'a>(model: &'a ArchModel, w: &Wall) -> Option<&'a Wall> {
+    super::own(w).filter(|f| f.balloon == Some(true))?;
+    let foot = |o: &Wall| o.bottom_z(&model.levels);
+    let same = |o: &&Wall| {
+        let near = |a: Vec2, b: Vec2| a.dist(b) < 0.05;
+        let ends = (near(w.start, o.start) && near(w.end, o.end)) || (near(w.start, o.end) && near(w.end, o.start));
+        ends && !o.divider && !o.is_curved() && !w.is_curved() && (o.thickness - w.thickness).abs() < 0.01 && foot(o) > foot(w) + OVER
+    };
+    model.walls.iter().filter(same).min_by(|a, b| foot(a).total_cmp(&foot(b)).then(a.id.cmp(&b.id)))
+}
+
+/// The floor of a level as the walls under it see it.
+pub(super) struct FloorOver<'a> {
+    pub level: &'a Level,
+    /// The outlines of its frame and the underside of its joists; empty when it has no frame.
+    pub under: &'a [Under],
+    /// How thick the plate on concrete is.
+    pub plate: f64,
+}
+
+impl<'a> FloorOver<'a> {
+    pub(super) fn new(level: &'a Level, under: &'a [Under], plate: f64) -> FloorOver<'a> {
+        FloorOver { level, under, plate }
+    }
+}
+
+/// `a` without `b`, both stretches along a wall.
+pub(super) fn without(a: Vec<(f64, f64)>, b: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    let cut =
+        |a: Vec<(f64, f64)>, b: &(f64, f64)| a.iter().flat_map(|s| [(s.0, s.1.min(b.0)), (s.0.max(b.1), s.1)]).filter(|s| s.1 - s.0 > 1e-6).collect();
+    b.iter().fold(a, cut)
+}
+
+/// Where walls carry another storey or its floor, and how high they end there; `spans` are the heights of the walls of
+/// `model`, in their order, and `outline` gives the outlines of a level. A wall of concrete ends a plate lower.
+pub(super) fn caps(
+    model: &ArchModel,
+    spans: &[Option<(f64, f64)>],
+    floors: &[FloorOver],
+    outline: &mut impl FnMut(u32) -> Arc<Vec<Footprint>>,
+) -> BTreeMap<ArchId, Vec<Cap>> {
     let mut out: BTreeMap<ArchId, Vec<Cap>> = BTreeMap::new();
-    if model.walls.windows(2).all(|w| w[0].base_level == w[1].base_level) {
+    if model.walls.windows(2).all(|w| w[0].base_level == w[1].base_level) && floors.iter().all(|f| f.under.is_empty()) {
         return out;
     }
     let all: Vec<Line> = model.walls.iter().zip(spans).filter_map(|(w, s)| Line::new(w, *s)).collect();
     let mut by_level: BTreeMap<u32, Vec<Line>> = BTreeMap::new();
     all.into_iter().for_each(|l| by_level.entry(l.wall.base_level).or_default().push(l));
-    let mut floors: Vec<(u32, f64)> = model.levels.iter().map(|l| (l.index, l.elevation)).collect();
-    floors.retain(|(index, z)| z.is_finite() && by_level.contains_key(index));
-    for l in by_level.values().flatten() {
+    for l in by_level.values().flatten().filter(|l| runs_on(model, l.wall).is_none()) {
         let (w, (base, top)) = (l.wall, l.z);
-        let others = by_level.iter().filter(|(index, _)| **index != w.base_level).flat_map(|(_, on)| on);
-        let mut own: Vec<Cap> = others.filter_map(|o| l.under(o)).collect();
-        for (index, z) in floors.iter().filter(|(_, z)| *z > base + OVER && *z < top - 1e-6 && *z > top - INTO) {
-            // On both its faces: a wall at a slant ends where neither of them is under it.
-            let side = l.dir.perp() * (w.thickness / 2.0 - 0.01).max(0.0);
-            for ring in &outline(*index).rings {
-                let both = [side, -side].into_iter().flat_map(|s| inside(ring, w.start + s, w.end + s));
-                own.extend(both.map(|u| Cap { u, z: *z }));
+        let mut own: Vec<Cap> = Vec::new();
+        for f in floors.iter().filter(|f| f.level.index != w.base_level && f.level.elevation > base + OVER && f.level.elevation < top + NEAR + INTO) {
+            let z = f.level.elevation;
+            let storey = by_level.get(&f.level.index).map_or(&[][..], Vec::as_slice);
+            let on: Vec<Cap> = storey.iter().filter_map(|o| l.under(o)).collect();
+            if !f.under.is_empty() {
+                if !on.is_empty() || carries(model, w, l.z, f.level) {
+                    own.extend(under_floor(l, f, &on, less(model, w, floors)));
+                }
+                continue;
+            }
+            own.extend(on);
+            if z < top - 1e-6 && z > top - INTO && !storey.is_empty() {
+                let level = f.level.index;
+                own.extend(outline(level).iter().flat_map(|p| l.inside(&p.outer)).map(|u| Cap { u, z, level }));
             }
         }
         let own = joined(own, l.len);
@@ -146,7 +238,77 @@ pub(super) fn caps(model: &ArchModel, spans: &[Option<(f64, f64)>], outline: &mu
             out.entry(w.id).or_insert(own);
         }
     }
+    for (w, z) in model.walls.iter().zip(spans).filter(|(w, _)| w.is_curved()).filter_map(|(w, z)| Some((w, (*z)?))) {
+        let less = less(model, w, floors);
+        let cap = floors.iter().filter(|f| f.level.index != w.base_level && carries(model, w, z, f.level)).find_map(|f| curved(w, f, less));
+        if let Some(cap) = cap {
+            out.entry(w.id).or_insert(vec![cap]);
+        }
+    }
     out
+}
+
+/// How far under the joists the wall `w` ends: a plate lies on concrete.
+fn less(model: &ArchModel, w: &Wall, floors: &[FloorOver]) -> f64 {
+    let plate = floors.first().map_or(0.0, |f| f.plate);
+    if model.is_concrete_wall(w) || w.cast.is_some() { plate } else { 0.0 }
+}
+
+/// Where the curved wall `w` ends when all of it lies under the floor `f`.
+fn curved(w: &Wall, f: &FloorOver, less: f64) -> Option<Cap> {
+    let path = w.path()?;
+    let line = path.points();
+    let line = line.get(1..line.len().saturating_sub(1)).filter(|l| !l.is_empty())?;
+    // The edge of the floor runs along the middle of a thick wall.
+    let near = |ring: &[Vec2], p: Vec2| {
+        let sides = ring.iter().zip(ring.iter().cycle().skip(1));
+        sides.map(|(a, b)| crate::poly::point_segment_dist(p, *a, *b)).fold(f64::INFINITY, f64::min) < w.thickness / 2.0
+    };
+    let under = f.under.iter().find(|u| line.iter().all(|p| point_in_polygon(&u.ring, *p) || near(&u.ring, *p)))?;
+    let less = if under.concrete { 0.0 } else { less };
+    let inner = under.inner.iter().filter(|(ring, _)| line.iter().any(|p| point_in_polygon(ring, *p))).map(|(_, z)| *z);
+    Some(Cap { u: (f64::NEG_INFINITY, f64::INFINITY), z: inner.fold(under.z, f64::min) - less, level: f.level.index })
+}
+
+/// Where the wall `l` lies under the floor `f` and how high it ends there, `less` under the joists; walls of the storey
+/// stand on it at `on`.
+fn under_floor(l: &Line, f: &FloorOver, on: &[Cap], less: f64) -> Vec<Cap> {
+    let level = f.level.index;
+    let mut out: Vec<Cap> = Vec::new();
+    let mut covered: Vec<(f64, f64)> = Vec::new();
+    for u in f.under {
+        // No plate lies between concrete and the concrete of a garage floor.
+        let less = if u.concrete { 0.0 } else { less };
+        let left = without(l.inside(&u.ring), &covered);
+        covered.extend(left.iter().copied());
+        if u.inner.is_empty() {
+            out.extend(left.into_iter().map(|s| Cap { u: s, z: u.z - less, level }));
+            continue;
+        }
+        // Between two pieces of the floor it is under both, and ends under the lower one.
+        for by in l.lines() {
+            let mut own = inside(&u.ring, l.start + by, l.end + by);
+            for (ring, z) in &u.inner {
+                let there = inside(ring, l.start + by, l.end + by);
+                own = without(own, &there);
+                out.extend(there.into_iter().map(|s| Cap { u: s, z: z - less, level }));
+            }
+            out.extend(own.into_iter().map(|s| Cap { u: s, z: u.z - less, level }));
+        }
+    }
+    // A wall over it can stand at the very edge of the floor.
+    let z = f.under.first().map_or(f.level.elevation, |u| u.z) - less;
+    out.extend(on.iter().flat_map(|c| without(vec![c.u], &covered)).map(|u| Cap { u, z, level }));
+    out
+}
+
+/// Where a wall without studs that stands over `base`..`top` ends under the floors over it, when that is lower than
+/// it is drawn.
+pub(super) fn cut(caps: &[Cap], (base, top): (f64, f64), len: f64) -> Option<Cut> {
+    let lower: Vec<Cap> = caps.iter().filter(|c| c.z < top - 1e-6).copied().collect();
+    let level = lower.iter().min_by(|a, b| a.z.total_cmp(&b.z))?.level;
+    let (top, line) = top_line(&lower, (base, top), len, None);
+    Some(Cut { level, top, line, ..Default::default() })
 }
 
 /// The top of a wall `len` long over `base`..`top`: its height, and the line it follows where that is not level all
@@ -190,7 +352,7 @@ mod tests {
 
     #[test]
     fn a_stretch_too_short_for_a_height_of_its_own_goes_with_what_is_beside_it() {
-        let cap = |a: f64, b: f64| Cap { u: (a, b), z: 2.7 };
+        let cap = |a: f64, b: f64| Cap { u: (a, b), z: 2.7, level: 1 };
         let of = |list: &[Cap]| joined(list.to_vec(), 5.0).iter().map(|c| c.u).collect::<Vec<_>>();
         let (far, near) = (f64::INFINITY, f64::NEG_INFINITY);
         // The end of a wall beside the house, and one under it but for its end.
@@ -199,18 +361,24 @@ mod tests {
         // Two pieces of one stretch, in any order, and two stretches.
         assert_eq!(of(&[cap(2.0, 4.0), cap(1.0, 1.8)]), vec![(1.0, 4.0)]);
         assert_eq!(of(&[cap(1.0, 2.0), cap(3.0, 4.0)]), vec![(1.0, 2.0), (3.0, 4.0)]);
+        // A narrow one between two others, lower than they are: as wide as a step can be. At the end of a wall beside
+        // none it still goes.
+        let at = |a: f64, b: f64, z: f64| Cap { z, ..cap(a, b) };
+        let narrow = joined(vec![at(0.0, 2.0, 2.5), at(2.0, 2.08, 2.45), at(2.08, 5.0, 2.5)], 5.0);
+        assert_eq!(narrow.len(), 3);
+        assert!(lowest(&narrow, 2.7, (2.03, 2.05)) == 2.45 && lowest(&narrow, 2.7, (1.95, 1.99)) == 2.45 && lowest(&narrow, 2.7, (0.5, 1.5)) == 2.5);
         // All of a very short wall.
         assert_eq!(joined(vec![cap(-0.1, 0.3)], 0.2).len(), 1);
     }
 
     #[test]
     fn a_top_is_level_under_a_storey_and_follows_the_roof_beside_it() {
-        let cap = Cap { u: (-0.1, 4.0), z: 2.7 };
+        let cap = Cap { u: (-0.1, 4.0), z: 2.7, level: 1 };
         let roof = vec![Vec2::new(0.0, 3.0), Vec2::new(10.0, 4.0)];
         let (_, line) = top_line(&[cap], (0.0, 3.0), 10.0, Some(roof));
         assert_eq!(line, Some(vec![Vec2::new(0.0, 2.7), Vec2::new(4.0, 2.7), Vec2::new(4.0, 3.4), Vec2::new(10.0, 4.0)]));
         // All of it under the storey: level, with no line of its own.
-        assert_eq!(top_line(&[Cap { u: (-0.1, 10.1), z: 2.7 }], (0.0, 3.0), 10.0, None), (2.7, None));
+        assert_eq!(top_line(&[Cap { u: (-0.1, 10.1), z: 2.7, level: 1 }], (0.0, 3.0), 10.0, None), (2.7, None));
         assert_eq!((lowest(&[cap], 3.0, (3.0, 5.0)), lowest(&[cap], 3.0, (4.5, 5.0))), (2.7, 3.0));
     }
 }

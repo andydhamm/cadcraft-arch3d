@@ -206,3 +206,31 @@ fn a_held_save_keeps_the_folders_of_whoever_asked_for_it() {
     assert_ne!(std::fs::read(&path).unwrap(), ORIGINAL);
     cleanup(&path);
 }
+
+/// Nothing runs behind the questions about a save: no shortcut and nothing that is typed.
+#[test]
+fn no_shortcut_and_no_typing_reach_the_drawing_behind_a_save_question() {
+    let (mut app, path) = opened("behind", &["MLINE"]);
+    app.session.cmdline("(defun c:zap () (setq zapped 1) (princ))").unwrap();
+    app.ui.shortcuts.insert("c:zap".into(), "Ctrl+Shift+J".into());
+    menus::activate(&mut app, "qsave");
+    assert!(app.save_loss.is_some());
+    let ctx = egui::Context::default();
+    let modifiers = egui::Modifiers { ctrl: true, command: true, shift: true, ..Default::default() };
+    let key = |key, modifiers| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
+    let none = egui::Modifiers::NONE;
+    let press = |app: &mut CadApp| {
+        for events in [vec![key(egui::Key::J, modifiers)], vec![egui::Event::Text("zap".into())], vec![key(egui::Key::Enter, none)]] {
+            let _ = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
+                menus::shortcuts(app, ui.ctx());
+                cadcraft_ui_egui::cmdline::keyboard(app, ui.ctx());
+            });
+        }
+    };
+    press(&mut app);
+    assert!(app.session.lisp_var("ZAPPED").is_nil());
+    app.answer_save_loss(Choice::Cancel);
+    press(&mut app);
+    assert!(!app.session.lisp_var("ZAPPED").is_nil(), "it runs again once the question is gone");
+    cleanup(&path);
+}

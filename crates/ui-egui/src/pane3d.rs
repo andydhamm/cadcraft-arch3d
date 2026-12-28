@@ -324,6 +324,11 @@ pub struct Pane3d {
     highlight_ids: Vec<String>,
     /// The `arch_revision` the scene was last built at (0 = never built).
     pub last_revision: u64,
+    /// The house the scene was last built from, and the revision of the drawing that was held against it last.
+    built_from: Option<Box<cadcraft_doc::ArchModel>>,
+    compared_at: Option<u64>,
+    /// The house is another one than the scene shows, whatever its revision says ([`Self::follow`]).
+    other_house: bool,
     /// The revision of the held scene's geometry for `scene_key()`: view-only look changes do not
     /// churn it while model edits do.
     scene_revision: u64,
@@ -579,6 +584,9 @@ impl Pane3d {
             highlight: Vec::new(),
             highlight_ids: Vec::new(),
             last_revision: 0,
+            built_from: None,
+            compared_at: None,
+            other_house: false,
             scene_revision: 0,
             mesh_count: 0,
             available: false,
@@ -1309,8 +1317,10 @@ impl Pane3d {
                 }
                 self.load_active_camera(m);
                 let base_state = (self.view.look.light_set.clone(), self.view.look.backdrop.clone());
-                if self.last_revision != revision || self.base_state.as_ref() != Some(&base_state) {
+                if self.last_revision != revision || self.other_house || self.base_state.as_ref() != Some(&base_state) {
                     rebuilt = true;
+                    self.other_house = false;
+                    self.built_from = Some(Box::new(m.clone()));
                     let stats = match self.cache.as_mut() {
                         Some(cache) => cache.update(m),
                         None => {
@@ -1418,6 +1428,23 @@ impl Pane3d {
                 true
             }
         }
+    }
+
+    /// Look whether the house of the drawing, now at its revision `drawing`, is the one the scene was built from. After an
+    /// undone edit the next one can count to the same revision of the house, which a pane that was closed meanwhile has
+    /// built already. What the plan shows is no matter of the scene.
+    pub fn follow(&mut self, drawing: u64, revision: u64, m: &cadcraft_doc::ArchModel) {
+        if self.compared_at.replace(drawing) == Some(drawing) || self.last_revision != revision {
+            return;
+        }
+        let Some(built) = self.built_from.as_mut() else { return };
+        built.plan_level = m.plan_level;
+        built.plan_views.clone_from(&m.plan_views);
+        built.open_plan_views.clone_from(&m.open_plan_views);
+        built.active_plan_view.clone_from(&m.active_plan_view);
+        built.plan_layers.clone_from(&m.plan_layers);
+        built.plan_layers_kept = m.plan_layers_kept;
+        self.other_house = **built != *m;
     }
 
     /// [`Pane3d::sync`] for the document `doc` (the session's `DocState::uid`): switching to

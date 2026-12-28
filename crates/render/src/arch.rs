@@ -6,7 +6,7 @@ use cadcraft_doc::{ArchId, Drawing, Handle, Wall};
 use cadcraft_fonts::{TextFont, TextParams, place};
 use cadcraft_geom::Vec2;
 
-use crate::{DPrim, DisplayList, Kind, Options};
+use crate::{DPrim, DisplayList, Kind, NO_LAYER, Options};
 
 use cadcraft_doc::arch::curve::WallPath;
 pub use cadcraft_doc::arch::roof_handle;
@@ -27,6 +27,55 @@ pub(crate) fn arch_layer_skipped(d: &Drawing, layer: &str, plotting: bool) -> bo
     d.layer(layer).map_or(false, |l| !l.on || l.frozen || (plotting && !l.plot))
 }
 
+/// How large a metre of the model is where it is drawn.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Scale {
+    /// Millimetres of the paper it is plotted on, where that is known.
+    pub paper: Option<f64>,
+    /// Millimetres as it is seen, on paper or on the screen, where that is known.
+    pub seen: Option<f64>,
+}
+
+/// Millimetres a pixel of a screen or a picture is taken for.
+pub const PIXEL_MM: f64 = 0.28;
+
+/// `v` when it is a scale at all.
+fn usable(v: f64) -> Option<f64> {
+    (v.is_finite() && v > 0.0).then_some(v)
+}
+
+impl Scale {
+    /// That of model space built with `opts`.
+    pub(crate) fn of_model(opts: &Options) -> Self {
+        let paper = usable(opts.paper_mm);
+        // The least dash is two pixels long.
+        Scale { paper, seen: paper.or_else(|| usable(2.0 * PIXEL_MM / opts.min_dash)) }
+    }
+
+    /// That of a viewport of a layout built with `opts`, `mm` millimetres on the sheet for each metre behind it and
+    /// `units` units of the sheet. The sheet itself can be plotted or shown at a scale.
+    pub(crate) fn of_viewport(opts: &Options, plotting: bool, mm: f64, units: f64) -> Self {
+        let paper = usable(units * opts.paper_mm).or_else(|| usable(mm));
+        let screen = usable(2.0 * PIXEL_MM * units / opts.min_dash).filter(|_| !plotting);
+        Scale { paper, seen: screen.map_or(paper, |s| Some(paper.map_or(s, |p| p.min(s)))) }
+    }
+
+    /// Millimetres on paper and as seen for `view`, which has a scale of its own for where none is known.
+    pub(crate) fn for_view(self, view: &cadcraft_doc::arch::ArchView) -> (f64, f64) {
+        let own = usable(1000.0 / view.scale).unwrap_or(20.0);
+        (self.paper.unwrap_or(own), self.seen.unwrap_or(own))
+    }
+}
+
+/// Say that what `list` has gained since the last call lies on `layer`: a plot keeps it with each primitive, for the
+/// layers of a PDF.
+pub(crate) fn on_layer(d: &Drawing, list: &mut DisplayList, plotting: bool, layer: &str) {
+    if plotting && list.prim_layers.len() < list.prims.len() {
+        let index = d.layers.position_by_name(layer).and_then(|i| u32::try_from(i).ok());
+        list.prim_layers.resize(list.prims.len(), index.unwrap_or(NO_LAYER));
+    }
+}
+
 /// Whether an object on `level` is drawn by the plan: always when no level is shown
 /// (`plan_level` is `None`), else only when `level` is the shown one.
 pub(crate) fn on_shown_level(d: &Drawing, level: u32) -> bool {
@@ -45,17 +94,18 @@ fn wall_on_shown_level(d: &Drawing, wall: &Wall) -> bool {
 }
 
 /// The poché (2D cross-section) primitives for `d.arch`, in wall order. The caller merges
-/// the returned list into the main one. `_opts` is unused but kept as the caller's hook.
+/// the returned list into the main one. `opts` says how large a metre of the model is seen.
 ///
 /// A wall's poché (fill, outline, gap edges) is skipped when `A-WALL` is off or frozen
 /// (and no-plot while plotting); an opening's symbol is skipped by its own layer's state.
 /// A missing layer draws as before.
-pub fn build_arch(d: &Drawing, _opts: &Options, plotting: bool) -> DisplayList {
-    build_arch_with(d, plotting, &crate::arch_plan::plan_annotation(d))
+pub fn build_arch(d: &Drawing, opts: &Options, plotting: bool) -> DisplayList {
+    build_arch_with(d, plotting, &crate::arch_plan::plan_annotation(d), Scale::of_model(opts))
 }
 
-/// [`build_arch`] with the plan annotation given (the active view's, made at `plan_level`).
-pub(crate) fn build_arch_with(d: &Drawing, plotting: bool, ann: &cadcraft_arch::plan::PlanAnnotation) -> DisplayList {
+/// [`build_arch`] with the plan annotation given (the active view's, made at `plan_level`) and the scale it is drawn
+/// at.
+pub(crate) fn build_arch_with(d: &Drawing, plotting: bool, ann: &cadcraft_arch::plan::PlanAnnotation, scale: Scale) -> DisplayList {
     let mut list = DisplayList::default();
     // Reference lines sit beneath the wall poché.
     crate::arch_plan::push_plan_lines(d, &mut list, plotting, ann, true);
@@ -70,7 +120,7 @@ pub(crate) fn build_arch_with(d: &Drawing, plotting: bool, ann: &cadcraft_arch::
 
     push_stairs(d, &mut list, plotting);
     push_railings(d, &mut list, plotting);
-    push_views(d, &mut list, plotting);
+    push_views(d, &mut list, plotting, scale);
     crate::arch_site::push_site(d, &mut list, plotting);
     crate::arch_light::push_lights(d, &mut list, plotting);
     crate::arch_electrical::push_electrical(d, &mut list, plotting);
@@ -108,6 +158,7 @@ fn push_walls(d: &Drawing, list: &mut DisplayList, plotting: bool, house: Option
             push_wall(d, list, &plan, solved.get(&wall.id).copied(), (&ink, fill.as_ref()), transparency);
         }
     }
+    on_layer(d, list, plotting, "A-WALL");
 }
 
 /// A wall in plan: its centre line, straight or curved, and half its thickness.
@@ -224,7 +275,7 @@ fn push_wall(
 }
 
 /// Append one filled prim of `tris` (three points each) tagged `handle`, when there is a triangle.
-fn push_tris(list: &mut DisplayList, handle: Handle, ink: &crate::Ink, tris: &[Vec2], transparency: u8) {
+pub(crate) fn push_tris(list: &mut DisplayList, handle: Handle, ink: &crate::Ink, tris: &[Vec2], transparency: u8) {
     if tris.len() < 3 {
         return;
     }
@@ -264,6 +315,7 @@ fn push_opening_symbols(d: &Drawing, list: &mut DisplayList, plotting: bool) {
         for poly in sym.polylines.iter().filter(|p| p.len() >= 2) {
             push_polyline_with_transparency(list, opening_handle(o.id), &sym_ink, poly, sym_t);
         }
+        on_layer(d, list, plotting, &sym.layer);
     }
 }
 
@@ -298,6 +350,7 @@ fn push_stairs(d: &Drawing, list: &mut DisplayList, plotting: bool) {
                 }
             }
         }
+        on_layer(d, list, plotting, layer);
     }
 }
 
@@ -313,6 +366,7 @@ fn push_railings(d: &Drawing, list: &mut DisplayList, plotting: bool) {
             }
             push_railing_symbol(list, railing_handle(r.id), &rail_ink, &r.path, r.post_spacing, transparency);
         }
+        on_layer(d, list, plotting, "A-RAIL");
     }
 }
 
@@ -321,18 +375,18 @@ const MAX_VIEW_ITEMS: usize = 100_000;
 
 /// Draw every linked view's generated geometry: linework on the view's layer, poché rings on
 /// `A-SECT-MCUT` and dimensions on `A-ANNO-DIMS`, all tagged with the view's proxy handle.
-fn push_views(d: &Drawing, list: &mut DisplayList, plotting: bool) {
+fn push_views(d: &Drawing, list: &mut DisplayList, plotting: bool, scale: Scale) {
     let ink_of = |name: &str| {
         let c = d.layer(name).map(|l| l.color).unwrap_or(Color::Index(7));
         crate::ink(Color::ByLayer, c, Color::Index(7))
     };
     for view in &d.arch.views {
         let Some(g) = &view.generated else {
-            crate::arch_views::push_view_extras(d, view, list, plotting);
+            crate::arch_views::push_view_extras(d, view, list, plotting, scale);
             continue;
         };
         if !g.extent.iter().all(|v| v.is_finite()) || !view.insert.iter().all(|v| v.is_finite()) {
-            crate::arch_views::push_view_extras(d, view, list, plotting);
+            crate::arch_views::push_view_extras(d, view, list, plotting, scale);
             continue;
         }
         let handle = cadcraft_doc::arch::view_handle(view.id);
@@ -352,6 +406,7 @@ fn push_views(d: &Drawing, list: &mut DisplayList, plotting: bool) {
                     push_polyline_with_transparency(list, handle, &ink, &[a, b], transparency);
                 }
             }
+            on_layer(d, list, plotting, &view.layer);
         }
 
         if !arch_layer_skipped(d, "A-SECT-MCUT", plotting) {
@@ -362,28 +417,12 @@ fn push_views(d: &Drawing, list: &mut DisplayList, plotting: bool) {
                 if pts.len() < 3 || pts.len() != ring.points.len() {
                     continue;
                 }
-                let tris = if ring.hollow { Vec::new() } else { crate::triangulate_evenodd(std::slice::from_ref(&pts)) };
-                if tris.len() >= 3 {
-                    let start = u32::try_from(list.tris.len()).unwrap_or(u32::MAX);
-                    for q in &tris {
-                        list.bounds.add(*q);
-                        list.tris.push(*q);
-                    }
-                    list.prims.push(DPrim {
-                        handle,
-                        color: ink.rgb,
-                        aci7: ink.aci7,
-                        lw: 0.0,
-                        transparency,
-                        kind: Kind::Tris,
-                        start,
-                        len: u32::try_from(tris.len()).unwrap_or(u32::MAX),
-                    });
-                }
+                crate::arch_views::push_cut_fill(list, handle, &ink, (ring, &pts), transparency, scale.for_view(view));
                 let mut closed = pts;
                 closed.push(closed[0]);
                 push_polyline_with_transparency(list, handle, &ink, &closed, transparency);
             }
+            on_layer(d, list, plotting, "A-SECT-MCUT");
         }
 
         if !arch_layer_skipped(d, "A-ANNO-DIMS", plotting) {
@@ -394,9 +433,10 @@ fn push_views(d: &Drawing, list: &mut DisplayList, plotting: bool) {
                 let (Some(a), Some(b), Some(on)) = (at(dim.a), at(dim.b), at(dim.at)) else { continue };
                 push_dim(list, handle, &ink, transparency, k, a, b, on, &dim.text);
             }
+            on_layer(d, list, plotting, "A-ANNO-DIMS");
         }
 
-        crate::arch_views::push_view_extras(d, view, list, plotting);
+        crate::arch_views::push_view_extras(d, view, list, plotting, scale);
     }
 }
 

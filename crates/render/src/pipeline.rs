@@ -54,6 +54,9 @@ pub struct Options {
     /// A layout viewport whose model-space contents are left out (its border is still drawn):
     /// the canvas draws the active viewport's contents itself, see [`viewport_content`].
     pub skip_viewport: Option<Handle>,
+    /// Millimetres of paper, or of the picture at 0.28 mm a pixel, for each unit of the space that is plotted or
+    /// exported: patterns of elevations and sections are drawn for it. 0 = not known; a layout then has its own size.
+    pub paper_mm: f64,
     /// Set from another thread to stop the build early (the canvas cancels a background
     /// rebuild the view no longer needs). A cancelled build returns a partial list, which the
     /// caller must discard; see [`Options::cancelled`].
@@ -91,6 +94,7 @@ impl Default for Options {
             plot_scale: 1.0,
             view: None,
             skip_viewport: None,
+            paper_mm: 0.0,
             transparency: false,
             on_screen: false,
             cancel: None,
@@ -213,6 +217,9 @@ pub(crate) fn build_space_within(
             return b.list;
         }
         let mut viewports = 0usize;
+        // The open plan view is about the plan, not about what lies on a layout.
+        let as_found = if paper { d.as_found() } else { None };
+        let on_sheet = as_found.as_ref().unwrap_or(d);
         for e in store.iter() {
             if hidden_handles.contains(&e.handle) {
                 continue;
@@ -228,7 +235,7 @@ pub(crate) fn build_space_within(
                 continue;
             }
             b.opts = paper_point_opts.as_ref().unwrap_or(opts);
-            entity(&mut b, &top_ctx(d, Mat3::IDENTITY, e.handle, &paper_frozen, &[]), e);
+            entity(&mut b, &top_ctx(on_sheet, Mat3::IDENTITY, e.handle, &paper_frozen, &[]), e);
             b.opts = opts;
         }
     }
@@ -269,6 +276,10 @@ fn other_level_dims(d: &Drawing) -> HashSet<Handle> {
 fn append_arch(list: &mut DisplayList, d: &Drawing, opts: &Options, plotting: bool) {
     let src = crate::arch::build_arch(d, opts, plotting);
     let (verts, tris) = (list.verts.len() as u32, list.tris.len() as u32);
+    if plotting {
+        list.prim_layers.resize(list.prims.len(), crate::NO_LAYER);
+        list.prim_layers.extend(src.prim_layers);
+    }
     list.prims.extend(src.prims.into_iter().map(|mut p| {
         p.start += if matches!(p.kind, Kind::Tris | Kind::Mask) { tris } else { verts };
         p
@@ -560,7 +571,11 @@ fn build_entities_with<'a, I: IntoIterator<Item = &'a Entity>>(
         kept: Some(std::cell::RefCell::new(kept)),
         ..crate::Cull::with(d, win, &Mat3::IDENTITY, d.linetypes.iter().any(crate::decorated))
     });
+    // What lies on a layout is drawn as there, whatever plan view is open.
+    let on_a_layout = |e: &Entity| !d.arch.plan_layers.is_empty() && d.layouts.iter().any(|l| l.entities.contains(e.handle));
+    let as_found = if ents.iter().any(|e| on_a_layout(e)) { d.as_found() } else { None };
     for e in ents {
+        let d = as_found.as_ref().filter(|_| on_a_layout(e)).unwrap_or(d);
         entity(&mut b, &Ctx { selecting: true, cull: cull.as_ref(), ..top_ctx(d, Mat3::IDENTITY, e.handle, frozen, &[]) }, e);
     }
     b.list

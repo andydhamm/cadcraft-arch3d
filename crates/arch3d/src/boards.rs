@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 
 use cadcraft_arch::boards::Board;
-use cadcraft_arch::frame::{HouseFrame, Member};
+use cadcraft_arch::frame::{Concrete, ConcretePart, HouseFrame, Member};
 use cadcraft_doc::arch::{ArchId, ArchModel, MaterialRef};
 use cadcraft_geom::Vec2;
 
@@ -33,7 +33,8 @@ pub(crate) fn append(target: &mut Mesh, src: Mesh) {
 /// Everything the boards of one wall or room are made from.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct BoardsIn {
-    /// What the names of its meshes start with: `wall-trim`, `wainscot` or `ceiling-beam`.
+    /// What the names of its meshes start with: `wall-trim`, `wainscot`, `ceiling-beam`, `frame`; all of the name of
+    /// concrete.
     pub base: &'static str,
     pub object: ArchId,
     /// The elevation of its level.
@@ -62,10 +63,48 @@ pub(crate) fn inputs(model: &ArchModel, house: &HouseFrame) -> Vec<(ArchId, Boar
             out.push((room.id, BoardsIn { base: "wainscot", object: room.id, level: level(), boards, ..Default::default() }));
         }
         // The ceiling goes with the floor's finish, the panels with their walls'.
-        if let Some(c) = room.ceiling_beams.as_ref().filter(|_| !cadcraft_arch::frame::floor_shows(model, room)) {
+        if let Some(c) = room.ceiling_beams.as_ref().filter(|_| !cadcraft_arch::frame::room_open(model, room)) {
             let (boards, paths) = cadcraft_arch::panelling::ceiling_boards(model, room);
             let molding = (c.molding, c.material.clone());
             out.push((room.id, BoardsIn { base: "ceiling-beam", object: room.id, level: level(), boards, molding, paths }));
+        }
+    }
+    out
+}
+
+/// The floor frames of the levels without rooms that show them.
+pub(crate) fn loose_floors(model: &ArchModel, house: &HouseFrame) -> Vec<(ArchId, BoardsIn)> {
+    let mut out = Vec::new();
+    for l in &model.levels {
+        let Some(members) = house.loose_floor(l.index) else { continue };
+        let shown = |m: &&Member| cadcraft_arch::frame::level_shows(model, l.index, cadcraft_arch::poly::centre(&m.board.ring));
+        let boards: Vec<Board> = members.iter().filter(shown).map(|m| m.board.clone()).collect();
+        let object = ArchId(l.index);
+        out.push((object, BoardsIn { base: "frame", object, level: l.elevation, boards, ..Default::default() }));
+    }
+    out
+}
+
+/// The concrete round the garages of framed levels, all of it or only where the frame is `shown`.
+pub(crate) fn concrete(model: &ArchModel, house: &HouseFrame, shown: bool) -> Vec<(ArchId, BoardsIn)> {
+    let shows = |level: u32, c: &Concrete| match c.part {
+        ConcretePart::Edge => model.room(c.of).is_some_and(|r| cadcraft_arch::frame::room_open(model, r)),
+        ConcretePart::Stem | ConcretePart::Footing => cadcraft_arch::frame::level_shows(model, level, cadcraft_arch::poly::centre(&c.ring)),
+    };
+    let mut out: Vec<(ArchId, BoardsIn)> = Vec::new();
+    for (level, c) in house.concrete().filter(|(level, c)| !shown || shows(*level, c)) {
+        let base = match c.part {
+            ConcretePart::Edge => "slab",
+            ConcretePart::Stem => "foundation",
+            ConcretePart::Footing => "footing",
+        };
+        let board = Board { ring: c.ring.clone(), z: c.z, ..Default::default() };
+        match out.iter_mut().find(|(id, i)| *id == c.of && i.base == base) {
+            Some((_, i)) => i.boards.push(board),
+            None => {
+                let level = cadcraft_arch::floor::level_floor(model, level);
+                out.push((c.of, BoardsIn { base, object: c.of, level, boards: vec![board], ..Default::default() }));
+            }
         }
     }
     out
@@ -75,8 +114,8 @@ pub(crate) fn inputs(model: &ArchModel, house: &HouseFrame) -> Vec<(ArchId, Boar
 pub(crate) fn meshes(i: &BoardsIn) -> Vec<Mesh> {
     let mut by: BTreeMap<String, Mesh> = BTreeMap::new();
     for b in &i.boards {
-        // A ceiling's beams are its only part.
-        let base = if b.part == "beam" { i.base.to_string() } else { format!("{}-{}", i.base, b.part) };
+        // A ceiling's beams are its only part, and concrete has none.
+        let base = if b.part.is_empty() || b.part == "beam" { i.base.to_string() } else { format!("{}-{}", i.base, b.part) };
         let name = named(&base, b.material.as_deref());
         let mesh = by.entry(name.clone()).or_insert_with(|| Mesh::new(&name, i.object));
         append(mesh, board(b, i.object));

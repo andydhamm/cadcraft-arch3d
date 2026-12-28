@@ -1,12 +1,91 @@
 use cadcraft_color::Color;
 use cadcraft_doc::Drawing;
-use cadcraft_doc::arch::{LAYER_ELEV_PATTERN, LAYER_ELEV_SWING, NoteKind, ViewNote, view_handle};
+use cadcraft_doc::arch::{LAYER_ELEV_PATTERN, LAYER_ELEV_SWING, NoteKind, ViewRing};
 use cadcraft_fonts::{TextFont, TextParams, place};
 use cadcraft_geom::Vec2;
 
-use crate::{DisplayList, arch::arch_layer_skipped, arch::layer_transparency, arch::push_dim, arch::push_polyline_with_transparency};
+use crate::arch::{Scale, arch_layer_skipped, layer_transparency, on_layer, push_dim, push_polyline_with_transparency, push_tris};
+use crate::{DisplayList, Ink};
 
 const MAX_VIEW_ITEMS: usize = 100_000;
+
+/// The least distance at which the lines of a pattern are drawn, millimetres as they are seen: closer, they run
+/// together to a black surface.
+const LEAST_SPACING_MM: f64 = 1.4;
+/// Size of the squares the ground is hatched with, millimetres on paper.
+const GROUND_SQUARE_MM: f64 = 6.0;
+
+/// What a cut through something looks like inside its outline.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum CutFill {
+    /// The building itself.
+    Solid,
+    /// The ground: hatched, for it is as large as all the rest.
+    Ground,
+    /// Plants and furniture, which are no part of the building, and what has its frame inside.
+    Nothing,
+}
+
+fn cut_fill(material: &str) -> CutFill {
+    let m = material.to_ascii_lowercase();
+    let m = m.strip_prefix("paint:").unwrap_or(&m);
+    if ["terrain", "ground"].iter().any(|g| m.starts_with(g)) {
+        CutFill::Ground
+    } else if ["plant", "sym:", "furnishing"].iter().any(|g| m.starts_with(g)) {
+        CutFill::Nothing
+    } else {
+        CutFill::Solid
+    }
+}
+
+/// Fill the cut `ring`, whose corners are `pts` in the model, where a metre is `paper` millimetres on paper and is
+/// seen as `seen` millimetres.
+pub(crate) fn push_cut_fill(
+    list: &mut DisplayList,
+    handle: cadcraft_doc::Handle,
+    ink: &Ink,
+    (ring, pts): (&ViewRing, &[Vec2]),
+    transparency: u8,
+    (paper, seen): (f64, f64),
+) {
+    match if ring.hollow { CutFill::Nothing } else { cut_fill(&ring.material) } {
+        CutFill::Solid => push_tris(list, handle, ink, &crate::triangulate_evenodd(&[pts.to_vec()]), transparency),
+        CutFill::Ground => {
+            for run in ground_lines(pts, GROUND_SQUARE_MM / paper, LEAST_SPACING_MM / seen) {
+                push_polyline_with_transparency(list, handle, ink, &run, transparency);
+            }
+        }
+        CutFill::Nothing => {}
+    }
+}
+
+/// The strokes of the pattern EARTH in squares of `square` metres inside `ring`; none where they would lie closer than
+/// `least`.
+fn ground_lines(ring: &[Vec2], square: f64, least: f64) -> Vec<Vec<Vec2>> {
+    let Some(pattern) = cadcraft_doc::library::pattern("EARTH") else { return Vec::new() };
+    let size = |v: f64| v.is_finite() && v > 0.0;
+    let own = pattern.lines.iter().map(|l| l.delta.1.abs()).fold(0.0, f64::max);
+    // Three strokes lie side by side in each square.
+    if !size(square) || !size(own) || square / 3.0 < least {
+        return Vec::new();
+    }
+    let hatch = cadcraft_doc::Hatch {
+        pattern: pattern.name.into(),
+        solid: false,
+        loops: Vec::new(),
+        scale: square / own,
+        angle: 0.0,
+        associative: false,
+        style: 0,
+        elevation: 0.0,
+        gradient: None,
+        origin: Vec2::ZERO,
+        background: None,
+        pattern_lines: pattern.lines,
+        pixel_size: None,
+    };
+    crate::hatch::pattern_lines_until(&Drawing::default(), &hatch, &[ring.to_vec()], 0.0, None, true, None).runs
+}
 
 fn placed_point(view: &cadcraft_doc::arch::ArchView, p: [f64; 2]) -> Option<Vec2> {
     let q = if view.generated.is_none() { [view.insert[0] + p[0], view.insert[1] + p[1]] } else { view.placed(p) };
@@ -49,7 +128,7 @@ fn draw_marker(list: &mut DisplayList, handle: cadcraft_doc::Handle, ink: &crate
     }
 }
 
-pub(crate) fn push_view_extras(d: &Drawing, view: &cadcraft_doc::arch::ArchView, list: &mut DisplayList, plotting: bool) {
+pub(crate) fn push_view_extras(d: &Drawing, view: &cadcraft_doc::arch::ArchView, list: &mut DisplayList, plotting: bool, scale: Scale) {
     let handle = cadcraft_doc::arch::view_handle(view.id);
     let layer_ink = |name: &str| {
         let c = d.layer(name).map(|l| l.color).unwrap_or(Color::Index(7));
@@ -60,10 +139,13 @@ pub(crate) fn push_view_extras(d: &Drawing, view: &cadcraft_doc::arch::ArchView,
         if !arch_layer_skipped(d, cadcraft_doc::arch::LAYER_ELEV_PATTERN, plotting) {
             let ink = layer_ink(cadcraft_doc::arch::LAYER_ELEV_PATTERN);
             let transparency = layer_transparency(d, cadcraft_doc::arch::LAYER_ELEV_PATTERN);
-            for line in g.patterns.iter().take(MAX_VIEW_ITEMS) {
+            let least = LEAST_SPACING_MM / scale.for_view(view).1;
+            let apart = |l: &&cadcraft_doc::arch::ViewPatternLine| l.spacing <= 0.0 || l.spacing >= least;
+            for line in g.patterns.iter().filter(apart).take(MAX_VIEW_ITEMS) {
                 let (Some(a), Some(b)) = (placed_point(view, line.a), placed_point(view, line.b)) else { continue };
                 push_polyline_with_transparency(list, handle, &ink, &[a, b], transparency);
             }
+            on_layer(d, list, plotting, LAYER_ELEV_PATTERN);
         }
 
         if !arch_layer_skipped(d, cadcraft_doc::arch::LAYER_ELEV_SWING, plotting) {
@@ -73,6 +155,7 @@ pub(crate) fn push_view_extras(d: &Drawing, view: &cadcraft_doc::arch::ArchView,
                 let (Some(a), Some(b)) = (placed_point(view, line.a), placed_point(view, line.b)) else { continue };
                 push_polyline_with_transparency(list, handle, &ink, &[a, b], transparency);
             }
+            on_layer(d, list, plotting, LAYER_ELEV_SWING);
         }
 
         for label in g.labels.iter().take(MAX_VIEW_ITEMS) {
@@ -83,6 +166,7 @@ pub(crate) fn push_view_extras(d: &Drawing, view: &cadcraft_doc::arch::ArchView,
             let ink = layer_ink(&label.layer);
             let transparency = layer_transparency(d, &label.layer);
             draw_text(list, handle, &ink, transparency, at, &label.text, (label.height, label.rotation));
+            on_layer(d, list, plotting, &label.layer);
         }
     }
 
@@ -121,8 +205,10 @@ pub(crate) fn push_view_extras(d: &Drawing, view: &cadcraft_doc::arch::ArchView,
                 let value = (at.x - b.x).hypot(at.y - b.y);
                 let text = format!("{:.0}", value * 1000.0);
                 push_dim(list, handle, &ink, transparency, k, at, b, on, &text);
+                on_layer(d, list, plotting, layer);
             }
         }
+        on_layer(d, list, plotting, layer);
     }
 }
 
@@ -159,11 +245,14 @@ mod tests {
             name: "Pat".into(),
             insert: [10.0, 20.0],
             scale: 50.0,
-            generated: Some(ViewGeometry {
-                extent: [0.0, 0.0, 5.0, 5.0],
-                patterns: vec![ViewPatternLine { a: [1.0, 1.0], b: [4.0, 1.0], ..Default::default() }],
-                ..Default::default()
-            }),
+            generated: Some(
+                ViewGeometry {
+                    extent: [0.0, 0.0, 5.0, 5.0],
+                    patterns: vec![ViewPatternLine { a: [1.0, 1.0], b: [4.0, 1.0], ..Default::default() }],
+                    ..Default::default()
+                }
+                .into(),
+            ),
             ..ArchView::default()
         };
         let id = d.arch.push_view(view).expect("valid view");
@@ -180,12 +269,15 @@ mod tests {
             name: "Ind".into(),
             insert: [0.0, 0.0],
             scale: 50.0,
-            generated: Some(ViewGeometry {
-                extent: [0.0, 0.0, 1.0, 1.0],
-                indicators: vec![ViewLine { a: [0.0, 0.0], b: [1.0, 0.0], ..Default::default() }],
-                labels: vec![ViewLabel { text: "D1".into(), at: [0.5, 0.5], height: 0.1, layer: "A-ELEV-IDEN".into(), ..Default::default() }],
-                ..Default::default()
-            }),
+            generated: Some(
+                ViewGeometry {
+                    extent: [0.0, 0.0, 1.0, 1.0],
+                    indicators: vec![ViewLine { a: [0.0, 0.0], b: [1.0, 0.0], ..Default::default() }],
+                    labels: vec![ViewLabel { text: "D1".into(), at: [0.5, 0.5], height: 0.1, layer: "A-ELEV-IDEN".into(), ..Default::default() }],
+                    ..Default::default()
+                }
+                .into(),
+            ),
             ..ArchView::default()
         };
         let id = d.arch.push_view(view).expect("valid view");
@@ -240,11 +332,14 @@ mod tests {
             name: "Skip".into(),
             insert: [0.0, 0.0],
             scale: 50.0,
-            generated: Some(ViewGeometry {
-                extent: [0.0, 0.0, 1.0, 1.0],
-                patterns: vec![ViewPatternLine { a: [0.0, 0.0], b: [1.0, 0.0], ..Default::default() }],
-                ..Default::default()
-            }),
+            generated: Some(
+                ViewGeometry {
+                    extent: [0.0, 0.0, 1.0, 1.0],
+                    patterns: vec![ViewPatternLine { a: [0.0, 0.0], b: [1.0, 0.0], ..Default::default() }],
+                    ..Default::default()
+                }
+                .into(),
+            ),
             ..ArchView::default()
         };
         let id = d.arch.push_view(view).expect("valid view");
@@ -258,11 +353,14 @@ mod tests {
             name: "Trans".into(),
             insert: [0.0, 0.0],
             scale: 50.0,
-            generated: Some(ViewGeometry {
-                extent: [0.0, 0.0, 1.0, 1.0],
-                patterns: vec![ViewPatternLine { a: [0.0, 0.0], b: [1.0, 0.0], ..Default::default() }],
-                ..Default::default()
-            }),
+            generated: Some(
+                ViewGeometry {
+                    extent: [0.0, 0.0, 1.0, 1.0],
+                    patterns: vec![ViewPatternLine { a: [0.0, 0.0], b: [1.0, 0.0], ..Default::default() }],
+                    ..Default::default()
+                }
+                .into(),
+            ),
             ..ArchView::default()
         };
         let id = d.arch.push_view(view).expect("valid view");
@@ -287,15 +385,18 @@ mod tests {
             name: "NanPat".into(),
             insert: [0.0, 0.0],
             scale: 50.0,
-            generated: Some(ViewGeometry {
-                extent: [0.0, 0.0, 1.0, 1.0],
-                patterns: vec![
-                    ViewPatternLine { a: [f64::NAN, 0.0], b: [1.0, 0.0], ..Default::default() },
-                    ViewPatternLine { a: [0.0, 0.0], b: [f64::NAN, 0.0], ..Default::default() },
-                    ViewPatternLine { a: [0.0, 0.0], b: [1.0, 0.0], ..Default::default() },
-                ],
-                ..Default::default()
-            }),
+            generated: Some(
+                ViewGeometry {
+                    extent: [0.0, 0.0, 1.0, 1.0],
+                    patterns: vec![
+                        ViewPatternLine { a: [f64::NAN, 0.0], b: [1.0, 0.0], ..Default::default() },
+                        ViewPatternLine { a: [0.0, 0.0], b: [f64::NAN, 0.0], ..Default::default() },
+                        ViewPatternLine { a: [0.0, 0.0], b: [1.0, 0.0], ..Default::default() },
+                    ],
+                    ..Default::default()
+                }
+                .into(),
+            ),
             ..ArchView::default()
         };
         let id = d.arch.push_view(view).expect("valid view");
@@ -481,11 +582,14 @@ mod tests {
             name: "Huge".into(),
             insert: [1e12, 1e12],
             scale: 50.0,
-            generated: Some(ViewGeometry {
-                extent: [0.0, 0.0, 1.0, 1.0],
-                patterns: vec![ViewPatternLine { a: [0.0, 0.0], b: [1.0, 0.0], ..Default::default() }],
-                ..Default::default()
-            }),
+            generated: Some(
+                ViewGeometry {
+                    extent: [0.0, 0.0, 1.0, 1.0],
+                    patterns: vec![ViewPatternLine { a: [0.0, 0.0], b: [1.0, 0.0], ..Default::default() }],
+                    ..Default::default()
+                }
+                .into(),
+            ),
             ..ArchView::default()
         };
         let id = d.arch.views.len() as u32;

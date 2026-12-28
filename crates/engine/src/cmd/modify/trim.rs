@@ -71,7 +71,7 @@ impl<'a> EdgeSet<'a> {
     pub(crate) fn gather(s: &Session, edges: Edges<'a>, exclude: Option<Handle>) -> Result<Self> {
         #[cfg(test)]
         GATHERED.set(GATHERED.get() + 1);
-        let d = s.doc()?;
+        let d = &*s.pick_doc()?;
         let store = d.space(&s.space()).ok_or(EngineError::NoDocument)?;
         let frozen = s.state()?.viewport_frozen().to_vec();
         let budget = crate::snap::Budget::new(crate::snap::MAX_BLOCK_LEAVES);

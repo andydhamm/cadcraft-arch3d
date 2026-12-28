@@ -550,8 +550,8 @@ impl Filler {
                     st.saved = Arc::clone(&snap.doc);
                 }
             }
-            let Some(note) = self.put_into(&mut st.doc, lib) else { continue };
-            notes.extend(note);
+            let Some(said) = self.put_into(&mut st.doc, lib) else { continue };
+            notes.extend(said);
             s.active = i;
             crate::cmd::arch::views::refresh_views(s);
             crate::cmd::arch::schedule::refresh_schedules(s);
@@ -570,17 +570,25 @@ impl Filler {
 
     /// Put the pieces where `doc` has stand-ins of them: `None` when it has none, else what was done to pictures that
     /// became too many.
-    fn put_into(&self, doc: &mut Arc<Drawing>, lib: &Library) -> Option<Option<String>> {
+    fn put_into(&self, doc: &mut Arc<Drawing>, lib: &Library) -> Option<Vec<String>> {
         let bare: BTreeSet<String> = fillable(&doc.arch, lib).into_iter().collect();
         let wanted: Vec<&Piece> = self.pieces.iter().filter(|p| bare.contains(p.id())).collect();
         if wanted.is_empty() {
             return None;
         }
+        let was = Arc::clone(doc);
         let d = Arc::make_mut(doc);
         wanted.into_iter().for_each(|p| p.put(&mut d.arch));
-        let note = d.arch.fit_images(cadcraft_doc::arch::MAX_IMAGE_FILES_BYTES);
+        let mut notes: Vec<String> = d.arch.fit_images(cadcraft_doc::arch::MAX_IMAGE_FILES_BYTES).into_iter().collect();
+        let bare = crate::cmd::arch::garage_floors::arrived(&was.arch, &mut d.arch);
+        if !bare.is_empty() {
+            notes.push(crate::cmd::arch::garage_floors::says(&bare));
+            let (then, now) = (was.arch.used_items(), d.arch.used_items());
+            let gone: BTreeSet<String> = then.keys().filter(|id| !now.contains_key(**id)).map(|id| id.to_string()).collect();
+            d.arch.packs.iter_mut().for_each(|p| p.items.retain(|id, _| !gone.contains(id)));
+        }
         d.touch_arch();
-        Some(note)
+        Some(notes)
     }
 }
 
@@ -637,9 +645,7 @@ pub(crate) fn fill_drawing(s: &mut Session, doc: &mut Arc<Drawing>) {
     while !filler.is_read() {
         filler.step(s);
     }
-    if let Some(Some(note)) = filler.put_into(doc, &s.library) {
-        s.echo(note);
-    }
+    filler.put_into(doc, &s.library).into_iter().flatten().for_each(|note| s.echo(note));
 }
 
 /// The model of `rec` for every furnishing and pull that is without it, and what the stand-in did not know.

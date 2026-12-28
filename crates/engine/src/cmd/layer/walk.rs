@@ -10,6 +10,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use cadcraft_color::Color;
+use cadcraft_doc::arch::LookParts;
 use cadcraft_doc::{Drawing, EntityKind, Handle, Layer};
 use serde_json::{Value, json};
 
@@ -94,7 +95,7 @@ fn walk_layers(d: &Drawing) -> Vec<WalkLayer> {
             u.graphics.iter().filter(|g| !g.common.layer.eq_ignore_ascii_case(&e.common.layer)).for_each(|g| add(&g.common.layer));
         }
     }
-    super::super::arch::delete::layers_of_objects(&d.arch).for_each(&mut add);
+    super::super::arch::delete::layers_of_objects(&d.arch).iter().for_each(|l| add(l));
     let mut by_key: HashMap<String, usize> = HashMap::new();
     for (l, c) in n {
         *by_key.entry(key(&l)).or_default() += c;
@@ -137,6 +138,9 @@ fn resolve<'a>(layers: &[WalkLayer], names: impl IntoIterator<Item = &'a str>) -
     if out.is_empty() { Err("Enter a layer name.".into()) } else { Ok(out) }
 }
 
+/// What LAYWALK sets of what plan views change too.
+const SHOWN: LookParts = LookParts::new(true, true, false);
+
 /// Put `keep` on and thawed, and turn the other layers off, the frozen ones too: thawed later, they
 /// stay out of view. True when that changes one.
 fn set_shown(layers: &mut [Layer], keep: &HashSet<String>) -> bool {
@@ -160,8 +164,10 @@ fn set_shown(layers: &mut [Layer], keep: &HashSet<String>) -> bool {
 fn keep_shown(s: &mut Session, keep: &HashSet<String>) -> Result<Value> {
     let d = s.doc()?;
     let mut layers = d.layers.to_vec();
+    // What an open plan view made of the layers is one's own after this, on the sheets too.
+    let by_a_plan = layers.iter().any(|l| d.is_plan_views_own(&l.name, SHOWN));
     let shown = layers.iter().filter(|l| keep.contains(&key(&l.name))).count();
-    if !set_shown(&mut layers, keep) {
+    if !set_shown(&mut layers, keep) && !by_a_plan {
         // No step is taken, but what is selected may be out of view all the same.
         s.set_selection(Vec::new());
         return Ok(json!({ "shown": shown, "changed": false, "message": "The drawing already shows only these layers." }));
@@ -180,6 +186,7 @@ fn keep_shown(s: &mut Session, keep: &HashSet<String>) -> Result<Value> {
         l.on = new.on;
         l.frozen = new.frozen;
     }
+    d.own_layers(|_| SHOWN);
     let mut message = format!("{shown} of {} layers stay on.", layers.len());
     match next {
         None => {}
@@ -194,7 +201,7 @@ fn keep_shown(s: &mut Session, keep: &HashSet<String>) -> Result<Value> {
 }
 
 pub(super) fn run_laywalk(s: &mut Session, p: &Value) -> Result<Value> {
-    let layers = walk_layers(s.doc()?);
+    let layers = walk_layers(&*s.shown()?);
     let names: Vec<&str> = match p.get("layers") {
         None | Some(Value::Null) => {
             let list: Vec<Value> = layers.iter().map(|l| json!({ "name": l.name, "objects": l.objects, "shown": l.visible })).collect();
@@ -212,6 +219,8 @@ pub(super) fn run_laywalk(s: &mut Session, p: &Value) -> Result<Value> {
 /// taken for it.
 struct Seen {
     doc: Arc<Drawing>,
+    /// Whether it was seen from a sheet, which shows the layers as the plan views found them.
+    paper: bool,
     layers: Arc<Vec<WalkLayer>>,
     /// The drawing with only the layers of the walk on, until the choice changes.
     shown: Option<Arc<Drawing>>,
@@ -229,12 +238,13 @@ pub(super) struct Walk {
 impl Walk {
     fn layers(&self, s: &Session) -> Option<Arc<Vec<WalkLayer>>> {
         let doc = &s.state().ok()?.doc;
+        let paper = s.space().is_paper();
         let mut seen = self.seen.borrow_mut();
-        if let Some(c) = seen.as_ref().filter(|c| Arc::ptr_eq(&c.doc, doc)) {
+        if let Some(c) = seen.as_ref().filter(|c| Arc::ptr_eq(&c.doc, doc) && c.paper == paper) {
             return Some(c.layers.clone());
         }
-        let layers = Arc::new(walk_layers(doc));
-        *seen = Some(Seen { doc: doc.clone(), layers: layers.clone(), shown: None });
+        let layers = Arc::new(walk_layers(&doc.shown_on(paper)));
+        *seen = Some(Seen { doc: doc.clone(), paper, layers: layers.clone(), shown: None });
         Some(layers)
     }
 
@@ -419,6 +429,8 @@ impl Interactive for Walk {
                 l.on = show.contains(&key(&l.name));
                 l.frozen &= !l.on;
             }
+            // A sheet shows these too, not the layers as a plan view found them.
+            d.own_layers(|_| SHOWN);
             c.shown = Some(Arc::new(d));
         }
         c.shown.clone()

@@ -833,6 +833,7 @@ fn sheet(d: &Drawing, space: &Space, o: &PdfOptions) -> Result<SheetPage> {
         view: gen_view,
         on_screen: false,
         skip_viewport: None,
+        paper_mm: 0.0,
         cancel: None,
         clip_frames: false,
         view_twist: 0.0,
@@ -849,9 +850,10 @@ fn sheet(d: &Drawing, space: &Space, o: &PdfOptions) -> Result<SheetPage> {
     let tolerance = if tol.is_finite() && tol > 0.0 { tol } else { ropts.tolerance };
     // Relative point sizes follow the plotted window (else the extents).
     let view_height = window.map(|w| w.height()).unwrap_or(0.0);
+    let paper_mm = est * unit_mm;
     // Fitted to the extents, the scale is only known once the list is built: a layout's pens stay 1:1.
     let pen_scale = if fit && window.is_none() { 1.0 } else { est };
-    let list = cadcraft_render::build_plot(d, space, &cadcraft_render::Options { tolerance, view_height, plot_scale: pen_scale, ..ropts });
+    let list = cadcraft_render::build_plot(d, space, &cadcraft_render::Options { tolerance, view_height, paper_mm, plot_scale: pen_scale, ..ropts });
     let b = window_bounds.unwrap_or(list.bounds);
     let s = plot_scale(&b, &sheet, fit, o.scale);
     // A layout plotted over a window is placed like model space: the window on the printable area.

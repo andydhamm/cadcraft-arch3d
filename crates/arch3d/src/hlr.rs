@@ -81,11 +81,13 @@ pub struct Line2 {
     /// The kind of the object the line came from.
     pub kind: ArchKind,
     pub object: ArchId,
+    /// Which lines of the object it may merge with: those of the same group. 0 for its outline.
+    pub group: u32,
 }
 
 impl Line2 {
     pub const fn new(a: [f64; 2], b: [f64; 2], kind: ArchKind, object: ArchId) -> Self {
-        Line2 { a, b, kind, object }
+        Line2 { a, b, kind, object, group: 0 }
     }
 
     pub fn length(&self) -> f64 {
@@ -361,7 +363,7 @@ impl<'a> Before<'a> {
 /// what is behind it. Merged per object, in a fixed order.
 pub(crate) fn visible_lines_beyond(scene: &Scene3d, view: &OrthoView, keep: Option<&Plane>, before: &Before) -> Vec<Line2> {
     let mut tris: Vec<Tri> = Vec::new();
-    let mut edges: Vec<([f64; 3], [f64; 3], ArchKind, ArchId)> = Vec::new();
+    let mut edges: Vec<Seg3> = Vec::new();
     let own = scene.meshes.iter().map(|m| (m, true));
     for (mesh, lines) in own.chain(before.solids.iter().map(|m| (m, false))) {
         let kind = crate::probe::arch_kind(mesh);
@@ -383,7 +385,7 @@ pub(crate) fn visible_lines_beyond(scene: &Scene3d, view: &OrthoView, keep: Opti
                 Some(pl) => clip_segment(e.a, e.b, pl),
             };
             if let Some((a, b)) = kept {
-                edges.push((view.project(a), view.project(b), kind, e.object));
+                edges.push(Seg3 { a: view.project(a), b: view.project(b), kind, object: e.object, ..Default::default() });
             }
         }
     }
@@ -397,6 +399,8 @@ pub(crate) struct Seg3 {
     pub b: [f64; 3],
     pub kind: ArchKind,
     pub object: ArchId,
+    /// The [`Line2::group`] of what is seen of it.
+    pub group: u32,
 }
 
 /// The visible runs of `segs` behind the scene's triangles in `view`, by the same hiding code as [`visible_lines`].
@@ -409,18 +413,19 @@ pub(crate) fn visible_segments(scene: &Scene3d, view: &OrthoView, segs: &[Seg3])
             tris.extend(Tri::new(w.corners(t).map(|q| view.project(q))));
         }
     }
-    let edges: Vec<_> = segs.iter().take(MAX_VIEW_LINES).map(|s| (view.project(s.a), view.project(s.b), s.kind, s.object)).collect();
+    let edges: Vec<_> = segs.iter().take(MAX_VIEW_LINES).map(|s| Seg3 { a: view.project(s.a), b: view.project(s.b), ..*s }).collect();
     runs_of(&tris, &edges, &[])
 }
 
-/// The visible runs of `edges` (sheet segments with their owner) behind `tris`, with `caps` hiding what is behind
+/// The visible runs of `edges` (segments in sheet coordinates) behind `tris`, with `caps` hiding what is behind
 /// them, merged per object.
-fn runs_of(tris: &[Tri], edges: &[([f64; 3], [f64; 3], ArchKind, ArchId)], caps: &[Cap]) -> Vec<Line2> {
+fn runs_of(tris: &[Tri], edges: &[Seg3], caps: &[Cap]) -> Vec<Line2> {
     let grid = Grid::new(tris);
     let mut stamp: Vec<usize> = vec![usize::MAX; tris.len()];
     let mut out = Vec::new();
     let mut hidden: Vec<(f64, f64)> = Vec::new();
-    for (k, &(e0, e1, kind, object)) in edges.iter().enumerate() {
+    for (k, edge) in edges.iter().enumerate() {
+        let (e0, e1) = (edge.a, edge.b);
         let len = (e1[0] - e0[0]).hypot(e1[1] - e0[1]);
         if !len.is_finite() || len < MIN_RUN {
             continue; // seen end-on (or not finite): a point, not a line
@@ -471,7 +476,7 @@ fn runs_of(tris: &[Tri], edges: &[([f64; 3], [f64; 3], ArchKind, ArchId)], caps:
                 continue;
             }
             let at = |t: f64| [e0[0] + t * (e1[0] - e0[0]), e0[1] + t * (e1[1] - e0[1])];
-            out.push(Line2::new(at(t0), at(t1), kind, object));
+            out.push(Line2 { a: at(t0), b: at(t1), kind: edge.kind, object: edge.object, group: edge.group });
         }
     }
     merge_collinear(out)
@@ -479,11 +484,13 @@ fn runs_of(tris: &[Tri], edges: &[([f64; 3], [f64; 3], ArchKind, ArchId)], caps:
 
 /// Join each object's collinear lines that overlap or touch (within [`EPS_SHEET`]) into one, so an edge split by
 /// welding or by occlusion, or drawn twice by one object, is a single stroke. Lines of different objects never merge
-/// (an object is its kind and its id: wall 0 and opening 0 are two): each keeps the kind and object it belongs to. Lines shorter than [`MIN_RUN`] go. The result is in a fixed order.
+/// (an object is its kind and its id: wall 0 and opening 0 are two): each keeps the kind and object it belongs to, and so do
+/// lines of different groups. Lines shorter than [`MIN_RUN`] go. The result is in a fixed order.
 pub fn merge_collinear(lines: Vec<Line2>) -> Vec<Line2> {
     struct Item {
         kind: ArchKind,
         object: ArchId,
+        group: u32,
         q: i64,
         rho: f64,
         s0: f64,
@@ -504,11 +511,12 @@ pub fn merge_collinear(lines: Vec<Line2>) -> Vec<Line2> {
             let q = (d[1].atan2(d[0]) / ANGLE_Q).round() as i64;
             let rho = -d[1] * l.a[0] + d[0] * l.a[1];
             let (sa, sb) = (d[0] * l.a[0] + d[1] * l.a[1], d[0] * l.b[0] + d[1] * l.b[1]);
-            Some(Item { kind: l.kind, object: l.object, q, rho, s0: sa.min(sb), s1: sa.max(sb), d })
+            Some(Item { kind: l.kind, object: l.object, group: l.group, q, rho, s0: sa.min(sb), s1: sa.max(sb), d })
         })
         .collect();
     items.sort_by(|a, b| {
-        a.kind.cmp(&b.kind).then(a.object.cmp(&b.object)).then(a.q.cmp(&b.q)).then(a.rho.total_cmp(&b.rho)).then(a.s0.total_cmp(&b.s0))
+        let owner = |x: &Item| (x.kind, x.object, x.group, x.q);
+        owner(a).cmp(&owner(b)).then(a.rho.total_cmp(&b.rho)).then(a.s0.total_cmp(&b.s0))
     });
     let mut out = Vec::new();
     let mut i = 0;
@@ -518,12 +526,14 @@ pub fn merge_collinear(lines: Vec<Line2>) -> Vec<Line2> {
         while j < items.len()
             && items[j].kind == first.kind
             && items[j].object == first.object
+            && items[j].group == first.group
             && items[j].q == first.q
             && (items[j].rho - first.rho).abs() <= EPS_SHEET
         {
             j += 1;
         }
         let (d, rho) = (first.d, first.rho);
+        let line = |a: [f64; 2], b: [f64; 2]| Line2 { a, b, kind: first.kind, object: first.object, group: first.group };
         let mut spans: Vec<(f64, f64)> = items[i..j].iter().map(|x| (x.s0, x.s1)).collect();
         spans.sort_by(|a, b| a.0.total_cmp(&b.0));
         let at = |s: f64| [s * d[0] - rho * d[1], s * d[1] + rho * d[0]];
@@ -532,14 +542,14 @@ pub fn merge_collinear(lines: Vec<Line2>) -> Vec<Line2> {
             cur = match cur {
                 Some((c0, c1)) if s0 <= c1 + EPS_SHEET => Some((c0, c1.max(s1))),
                 Some((c0, c1)) => {
-                    out.push(Line2::new(at(c0), at(c1), first.kind, first.object));
+                    out.push(line(at(c0), at(c1)));
                     Some((s0, s1))
                 }
                 None => Some((s0, s1)),
             };
         }
         if let Some((c0, c1)) = cur {
-            out.push(Line2::new(at(c0), at(c1), first.kind, first.object));
+            out.push(line(at(c0), at(c1)));
         }
         i = j;
     }
@@ -561,6 +571,9 @@ mod tests {
         let one = merge_collinear(vec![l(0.0, 1.0, ArchKind::Cabinet, 0), l(1.0, 2.0, ArchKind::Cabinet, 0)]);
         assert_eq!(one.len(), 1);
         assert!((one[0].length() - 2.0).abs() < 1e-9);
+        let grouped =
+            merge_collinear(vec![Line2 { group: 1, ..l(0.0, 1.0, ArchKind::Wall, 0) }, Line2 { group: 2, ..l(1.0, 2.0, ArchKind::Wall, 0) }]);
+        assert_eq!(grouped.iter().map(|x| x.group).collect::<Vec<_>>(), [1, 2]);
     }
 
     /// A scene with one quad in the plane y = 0 spanning x 0..2, z 0..2.
@@ -574,7 +587,7 @@ mod tests {
     }
 
     fn seg(y: f64) -> Seg3 {
-        Seg3 { a: [0.5, y, 1.0], b: [1.5, y, 1.0], kind: ArchKind::Wall, object: ArchId(1) }
+        Seg3 { a: [0.5, y, 1.0], b: [1.5, y, 1.0], kind: ArchKind::Wall, object: ArchId(1), ..Default::default() }
     }
 
     #[test]
@@ -625,7 +638,7 @@ mod tests {
     fn visible_segments_no_triangles() {
         // With no triangles, all segments are fully visible.
         let Some(ov) = OrthoView::elevation([0.0, 1.0]) else { return };
-        let seg = Seg3 { a: [0.0, 0.0, 0.0], b: [1.0, 0.0, 0.0], kind: ArchKind::Wall, object: ArchId(0) };
+        let seg = Seg3 { a: [0.0, 0.0, 0.0], b: [1.0, 0.0, 0.0], kind: ArchKind::Wall, object: ArchId(0), ..Default::default() };
         let out = visible_segments(&Scene3d::default(), &ov, &[seg]);
         assert_eq!(out.len(), 1);
         assert!((out[0].length() - 1.0).abs() < 1e-9);

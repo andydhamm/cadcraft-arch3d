@@ -157,6 +157,7 @@ pub(super) fn ensure_vp_content(app: &mut CadApp, xf_paper: &Xf, ctx: &egui::Con
             plot_style_table: None,
             plot_scale: super::list::saved_scale(&st.doc, &st.space),
             view: Some(area),
+            paper_mm: 0.0,
             skip_viewport: None,
             transparency,
             on_screen: true,
@@ -399,7 +400,7 @@ impl HoverPart {
         }
         self.key = Some(key);
         let ents = session.highlight_all(c).or_else(|| hover.and_then(|h| session.highlight(h, c)));
-        self.list = ents.map(|ents| super::list::rebuilt_preview(&st.doc, ents.iter(), scale));
+        self.list = ents.map(|ents| super::list::rebuilt_preview(&st.shown(), ents.iter(), scale));
         self.list_gen = self.list_gen.wrapping_add(1);
     }
 }

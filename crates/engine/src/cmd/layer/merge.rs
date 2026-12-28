@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use cadcraft_doc::arch::LookParts;
 use cadcraft_doc::{Drawing, EntityKind, EntityStore, Handle};
 use serde_json::{Value, json};
 
@@ -244,12 +245,14 @@ pub(super) fn run_laymrg(s: &mut Session, p: &Value) -> Result<Value> {
         d.rename_proxy_layer(source, &target);
     }
     d.layers.retain(|l| !set.contains(&l.name.to_ascii_lowercase()));
+    d.forget_plan_layers(|n| set.contains(&n.to_ascii_lowercase()));
     super::forget_in_copies(d, |l| set.contains(&l.to_ascii_lowercase()));
     let mut msg = format!("Merged {} into \"{target}\": {} moved.", quoted(&sources), plural(moved, "object"));
     if set.contains(&d.header.str("CLAYER", "0").to_ascii_lowercase()) {
         if let Some(l) = d.layer_mut(&target) {
             l.frozen = false;
         }
+        d.own_layers(|l| if l.name.eq_ignore_ascii_case(&target) { LookParts::FROZEN } else { LookParts::default() });
         d.header.set_str("CLAYER", &target);
         msg.push_str(&format!("\nLayer \"{target}\" is now current."));
     }
@@ -277,6 +280,7 @@ pub(super) fn run_laydel(s: &mut Session, p: &Value) -> Result<Value> {
         d.rename_proxy_layer(source, "0");
     }
     d.layers.retain(|l| !set.contains(&l.name.to_ascii_lowercase()));
+    d.forget_plan_layers(|n| set.contains(&n.to_ascii_lowercase()));
     super::forget_in_copies(d, |l| set.contains(&l.to_ascii_lowercase()));
     s.set_selection(Vec::new());
     let msg = format!("Deleted {} and {}.", quoted(&sources), plural(erased, "object"));

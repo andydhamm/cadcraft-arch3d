@@ -83,6 +83,9 @@ pub enum ObjectKind {
     MoldingLine,
     /// A path on the terrain, by its modifier's id (`tm{n}`).
     Path,
+    /// The floor frame of a level without rooms, by the level's index (`level{n}`). It is no object of the drawing: it
+    /// has no handle.
+    Level,
 }
 
 impl ObjectKind {
@@ -112,6 +115,7 @@ impl ObjectKind {
             ObjectKind::Countertop => a::countertop_label(id),
             ObjectKind::Backsplash => a::backsplash_label(id),
             ObjectKind::MoldingLine => a::molding_line_label(id),
+            ObjectKind::Level => format!("level{}", id.0),
         }
     }
 
@@ -141,6 +145,7 @@ impl ObjectKind {
             ObjectKind::Countertop => a::countertop_handle(id),
             ObjectKind::Backsplash => a::backsplash_handle(id),
             ObjectKind::MoldingLine => a::molding_line_handle(id),
+            ObjectKind::Level => cadcraft_doc::Handle(0),
         }
     }
 
@@ -204,7 +209,9 @@ pub fn object_kind_of(mesh: &Mesh) -> ObjectKind {
     }
     // Phase 17: deck structure (posts and piers too) belongs to its deck room, while phase 16's
     // "footing" part stays a foundation's.
-    if crate::roof_skin::is_dormer(&m) {
+    if m.starts_with("frame-level-") {
+        ObjectKind::Level
+    } else if crate::roof_skin::is_dormer(&m) {
         ObjectKind::Dormer
     } else if m.starts_with("deck-") || m.starts_with("molding-room-") || m.starts_with("wainscot-") {
         ObjectKind::Room
@@ -542,6 +549,8 @@ struct RoomIn {
     paints: Vec<(String, Paint)>,
     /// The joists shown in place of its floor and ceiling.
     frame: Option<Members>,
+    /// Whether its ceiling is left out because the frame of what is over it shows.
+    open: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -557,6 +566,8 @@ struct RoofIn {
     frame: Members,
     /// The sides of its planes, with the walls and the other roofs along them.
     sides: Vec<Vec<crate::roof_edge::Side>>,
+    /// Where it stands above a higher storey that it ends at.
+    ends: Vec<cadcraft_arch::roof_shape::GableFace>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -885,6 +896,10 @@ impl Sections {
                         input.roof_top = roof_top_polyline_in(&straight, fp.as_ref(), wall, base, top);
                         input.wedges = walls::wedges_in(&straight, fp.as_ref(), (wall, input.shape.as_ref()), base, input.roof_top.as_deref());
                     }
+                    // Joists lie on it, and it is shown up to them.
+                    if let Some(cut) = house.cut(wall.id).filter(|c| frame::level_shows(model, c.level, wall.start.lerp(wall.end, 0.5))) {
+                        (input.span, input.roof_top, input.wedges) = (Some((base, cut.top)), cut.line.clone(), Vec::new());
+                    }
                 }
                 input.rise = crate::wall_rise::rise_input(model, wall, input.shape.as_ref(), span, input.roof_top.is_some());
                 roof_tops.insert(wall.id, input.roof_top.clone());
@@ -958,6 +973,7 @@ impl Sections {
 
         // The steps between rooms that meet with no wall, per level.
         let mut steps: BTreeMap<u32, Vec<floor::FloorStep>> = BTreeMap::new();
+        let garages = cadcraft_arch::garage::GarageDoors::of(model);
         let room_items: Vec<(ArchId, RoomIn)> = model
             .rooms
             .iter()
@@ -973,12 +989,16 @@ impl Sections {
                 let slab = model.foundations.iter().any(|f| f.kind == FoundationKind::Slab && f.level == room.level);
                 let paints = paints_under(model, &Surface::RoomFloor(room.id).object_key());
                 let level_steps = steps.entry(room.level).or_insert_with(|| floor::floor_steps(model, room.level));
-                let frame = house.floor(room.id).filter(|_| frame::floor_shows(model, room)).cloned();
+                let open = frame::room_open(model, room);
+                let frame = if open { house.floor_under(model, room, |r| frame::room_open(model, r)) } else { None };
                 let steps = level_steps.iter().filter(|s| s.high == room.id).copied().collect();
+                // A garage nobody gave a type has the floor of one.
+                let concrete = !slab && garages.open_into(room) && !room.floor_finish.is_some_and(|f| f.for_floors());
+                let floor_finish = if concrete { Some(cadcraft_doc::arch::Finish::Concrete) } else { room.floor_finish };
                 (
                     room.id,
                     RoomIn {
-                        room: Room { moldings: Vec::new(), wainscot: None, ceiling_beams: None, ..without_areas(room) },
+                        room: Room { moldings: Vec::new(), wainscot: None, ceiling_beams: None, framing: None, floor_finish, ..without_areas(room) },
                         level,
                         wells,
                         ceiling,
@@ -986,6 +1006,7 @@ impl Sections {
                         steps,
                         paints,
                         frame,
+                        open,
                     },
                 )
             })
@@ -1007,6 +1028,9 @@ impl Sections {
                     crate::finish::room_floor(m, &i.room)
                 }));
             }
+            if i.open {
+                return (painted(model, out), Vec::new());
+            }
             out.extend(crate::ceiling::ceiling_meshes(&i.ceiling));
             (painted(model, out), crate::spaces::under(&i.ceiling))
         });
@@ -1020,7 +1044,8 @@ impl Sections {
                 paints.extend(paints_under(model, &key));
                 let below = roof.planes.iter().find_map(|p| p.eave_wall);
                 let shaped = roof.planes.iter().any(|p| p.part != Default::default());
-                let wall = if shaped { crate::roof_skin::Skin::of_wall(model, below) } else { Default::default() };
+                let mut ends = cadcraft_arch::roof_storeys::faces_over_storeys(model, roof);
+                let wall = if shaped || !ends.is_empty() { crate::roof_skin::Skin::of_wall(model, below) } else { Default::default() };
                 let mut covered = roof.clone();
                 let open = frame::planes_shown(model, roof);
                 for i in &open {
@@ -1028,12 +1053,15 @@ impl Sections {
                         p.ring.clear();
                     }
                 }
+                // What stands under slopes that show their frame shows it too.
+                ends.retain(|f| !open.contains(&f.plane));
                 (
                     roof.id,
                     RoofIn {
                         roof: covered,
                         frame: house.roof_in(roof.id, &open),
                         sides: crate::roof_edge::sides(Some(model), roof),
+                        ends,
                         eave_z: eave_z(model, roof.level),
                         paints,
                         wall,
@@ -1043,7 +1071,7 @@ impl Sections {
             })
             .collect();
         let roofs = parts(pf, roof_items, |i| {
-            let made = crate::roof::roof_meshes_with(&i.roof, i.eave_z, &i.wall, &i.cuts, &i.sides);
+            let made = crate::roof::roof_meshes_with(&i.roof, i.eave_z, &i.wall, (&i.cuts, &i.ends), &i.sides);
             let made = made.into_iter().filter(|m| !m.positions.is_empty());
             // The upright parts carry the wall's covering already.
             let (upright, slopes) = made.partition(|m| crate::roof_skin::is_roof_wall(&m.material));
@@ -1195,7 +1223,10 @@ impl Sections {
         let beam_items = model.beams.iter().map(|b| (b.id, crate::framing::beam_input(model, b))).collect();
         let beams = parts(pbm, beam_items, |i| painted(model, crate::framing::beam_meshes(i)));
 
-        let boards = parts(pbd, crate::boards::inputs(model, &house), |i| laid(model, crate::boards::meshes(i)));
+        let mut board_items = crate::boards::inputs(model, &house);
+        board_items.extend(crate::boards::loose_floors(model, &house));
+        board_items.extend(crate::boards::concrete(model, &house, true));
+        let boards = parts(pbd, board_items, |i| laid(model, crate::boards::meshes(i)));
 
         let room_molding_items = model
             .rooms

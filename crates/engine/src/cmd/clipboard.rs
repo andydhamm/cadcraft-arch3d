@@ -44,7 +44,8 @@ pub struct ClipSource {
 pub(crate) fn copy(s: &mut Session, ents: Vec<Entity>, base: Vec2) -> Result<()> {
     let uid = s.state()?.uid;
     let src = s.doc()?;
-    let mut defs = defs_for(src, &ents);
+    // The layers go along as the sheet showed the objects, not as a plan view made them.
+    let mut defs = defs_for(&*s.shown()?, &ents);
     // The read-time text records of the objects, as they are now: where a paste lands their
     // handles may name other objects (another drawing has handles of its own). Those of the texts in
     // the blocks they use go along, for a drawing that gets these blocks with the paste.

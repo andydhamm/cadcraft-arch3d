@@ -58,7 +58,7 @@ pub fn wall_reaches_level(w: &Wall, level: u32) -> bool {
 }
 
 /// `points` (sorted by `u`) as the top of a wall `len` long: from end to end, without the points that
-/// lie on the line between their neighbours. An end no roof covers keeps the height nearest to it.
+/// lie on the line between their neighbours. A short end no roof covers keeps the height nearest to it.
 fn whole_top(points: &[Vec2], len: f64) -> Vec<Vec2> {
     let start = points.first().filter(|p| p.x > 1e-9).map(|p| Vec2::new(0.0, p.y));
     let end = points.last().filter(|p| p.x < len - 1e-9).map(|p| Vec2::new(len, p.y));
@@ -123,14 +123,20 @@ pub fn roof_top_polyline_in(model: &ArchModel, fp: Option<&Footprint>, wall: &Wa
         let mut covered = false;
         for side in [-1.0, 1.0] {
             let p = wall.start + dir * u + out * (wall.thickness / 2.0) * side;
-            for roof in model.roofs.iter().filter(|r| wall_reaches_level(wall, r.level)) {
-                for plane in &roof.planes {
-                    if let Some(z) = covering_underside(plane, p) {
-                        let inside = if side < 0.0 && single(plane) { plane.thickness * plane.slope.hypot(1.0) - UNDER_THE_TOP } else { 0.0 };
-                        z_best = z_best.min(z + inside.max(0.0));
-                        covered = covered || side > 0.0 || !single(plane);
-                    }
-                }
+            let planes = |made: bool| {
+                let roofs = model.roofs.iter().filter(move |r| wall_reaches_level(wall, r.level) && !(made && r.manual));
+                roofs.flat_map(|r| &r.planes)
+            };
+            let mut over: Vec<(&RoofPlane, f64)> = planes(false).filter_map(|q| Some((q, covering_underside(q, p)?))).collect();
+            if over.is_empty() {
+                // The edge of an automatic roof beside a higher storey can lie as far off the wall's face as corners in
+                // line do.
+                over = planes(true).filter(|q| q.is_covering() && at_border(&q.ring, p)).filter_map(|q| Some((q, underside_z_of(q, p)?))).collect();
+            }
+            for (plane, z) in over {
+                let inside = if side < 0.0 && single(plane) { plane.thickness * plane.slope.hypot(1.0) - UNDER_THE_TOP } else { 0.0 };
+                z_best = z_best.min(z + inside.max(0.0));
+                covered = covered || side > 0.0 || !single(plane);
             }
         }
         (covered && z_best.is_finite()).then_some(z_best - base)
@@ -141,15 +147,46 @@ pub fn roof_top_polyline_in(model: &ArchModel, fp: Option<&Footprint>, wall: &Wa
         if !(0.0..=len).contains(&far) {
             return None;
         }
-        Some(2.0 * height(near)? - height(far)?)
+        let (near, far) = (height(near)?, height(far)?);
+        // Another step between the two is not a slope to carry on.
+        Some(if (near - far).abs() > STEP { near } else { 2.0 * near - far })
     };
+    let stations = top_stations(model, wall, (dir, out), len);
+    // Where no roof lies over a stretch longer than the wall is thick, as under a higher storey or past the end of a
+    // roof, the wall keeps its own height. Over a gap between two slopes it runs straight on.
+    let mut open = Vec::new();
+    for (a, b) in stations.iter().zip(stations.iter().skip(1)) {
+        open.push(b - a > wall.thickness && height((a + b) / 2.0).is_none());
+    }
+    let first = open.iter().position(|o| !o).unwrap_or(0);
+    let last = open.iter().rposition(|o| !o).unwrap_or(0);
+    let storeys = std::cell::OnceCell::new();
+    for (i, o) in open.iter_mut().enumerate().filter(|(i, o)| **o && (first..last).contains(i)) {
+        let mid = stations.get(i).zip(stations.get(i + 1)).map(|(a, b)| wall.start + dir * ((a + b) / 2.0));
+        let over: &Vec<Footprint> = storeys.get_or_init(|| crate::roof_storeys::outlines_over(model, wall.base_level));
+        *o = mid.is_some_and(|p| over.iter().any(|fp| point_in_polygon(&fp.outer, p)));
+    }
+    let bare = |i: Option<usize>| i.and_then(|i| open.get(i)).copied().unwrap_or(false);
+    let own = top - base;
     let mut points: Vec<Vec2> = Vec::new();
-    for u in top_stations(model, wall, (dir, out), len) {
-        let Some(v) = height(u) else { continue };
+    for (i, u) in stations.iter().copied().enumerate() {
+        let (before, after) = (bare(i.checked_sub(1)), bare(Some(i)));
+        let Some(v) = height(u) else {
+            if before || after {
+                points.push(Vec2::new(u, own));
+            }
+            continue;
+        };
+        if before {
+            points.push(Vec2::new(u, own));
+        }
         // Where a high plane ends over a low one the wall's top has a step.
         match (beside(u, -STEP_PROBE), beside(u, STEP_PROBE)) {
             (Some(left), Some(right)) if (left - right).abs() > STEP => points.extend([Vec2::new(u, left), Vec2::new(u, right)]),
             _ => points.push(Vec2::new(u, v)),
+        }
+        if after {
+            points.push(Vec2::new(u, own));
         }
     }
     if points.is_empty() {
@@ -248,7 +285,7 @@ fn top_stations(model: &ArchModel, wall: &Wall, (dir, out): (Vec2, Vec2), len: f
 }
 
 /// How far along the line from `at` in direction `dir` the edges of `ring` cross it.
-fn face_crossings(ring: &[Vec2], at: Vec2, dir: Vec2) -> Vec<f64> {
+pub(crate) fn face_crossings(ring: &[Vec2], at: Vec2, dir: Vec2) -> Vec<f64> {
     let off = |p: Vec2| dir.cross(p - at);
     let edges = ring.iter().zip(ring.iter().cycle().skip(1));
     edges
@@ -260,14 +297,14 @@ fn face_crossings(ring: &[Vec2], at: Vec2, dir: Vec2) -> Vec<f64> {
 }
 
 /// The height of the roof plane's underside over `p`, or `None` when the plane does not cover `p`.
-fn covering_underside(plane: &RoofPlane, p: Vec2) -> Option<f64> {
+pub(crate) fn covering_underside(plane: &RoofPlane, p: Vec2) -> Option<f64> {
     let a = Vec2::new(plane.base_edge[0], plane.base_edge[1]);
     let b = Vec2::new(plane.base_edge[2], plane.base_edge[3]);
     let edge_len = ((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y)).sqrt();
     if edge_len < 1e-12 || plane.ring.len() < 3 || !ring_covers(&plane.ring, p) {
         return None;
     }
-    if plane.part != PlanePart::Slope {
+    if plane.part != PlanePart::Slope || plane.profile.is_some() {
         return underside_z_of(plane, p);
     }
     // A plane drawn by hand can have its base edge either way round. The slope goes on past the ends of its
@@ -299,6 +336,12 @@ fn ring_covers(ring: &[Vec2], p: Vec2) -> bool {
         }
     }
     ring.windows(2).any(|w| on_segment(p, w[0], w[1])) || on_segment(p, ring[0], ring[ring.len() - 1])
+}
+
+/// Whether `p` is no further from the border of `ring` than the corners of two walls in line can be.
+fn at_border(ring: &[Vec2], p: Vec2) -> bool {
+    let edges = ring.iter().zip(ring.iter().cycle().skip(1));
+    edges.into_iter().any(|(a, b)| crate::poly::point_segment_dist(p, *a, *b) <= crate::roof_cut::IN_LINE)
 }
 
 /// Whether `p` lies on the segment `a`-`b` (never on one without a length).

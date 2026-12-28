@@ -103,6 +103,8 @@ fn calls() -> Vec<(&'static str, Value)> {
         ("wall.framing", json!({"id": "w0", "studSize": "2x4"})),
         ("opening.framing", json!({"ids": ["o0"]})),
         ("opening.framing", json!({"id": "o0", "headerSize": "2x6"})),
+        ("room.framing", json!({"ids": ["r0"]})),
+        ("room.framing", json!({"id": "r0", "joistSize": "2x8"})),
         ("framing.plan", json!({})),
         ("framing.walls", json!({"ids": ["w0"]})),
         ("framing.walls", json!({"id": "w0"})),

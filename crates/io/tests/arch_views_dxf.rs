@@ -43,7 +43,7 @@ fn view_drawing() -> Drawing {
         insert: [100.0, 0.0],
         dimensions: true,
         layer: "A-ELEV".into(),
-        generated: Some(view_geometry()),
+        generated: Some(view_geometry().into()),
         ..Default::default()
     };
     let mut section = ArchView {
@@ -57,7 +57,7 @@ fn view_drawing() -> Drawing {
         insert: [200.0, 0.0],
         dimensions: true,
         layer: "A-SECT".into(),
-        generated: Some(view_geometry()),
+        generated: Some(view_geometry().into()),
         ..Default::default()
     };
     front.id = ArchId(0);

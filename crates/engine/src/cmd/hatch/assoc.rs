@@ -702,7 +702,9 @@ fn update_hatches(after: &mut Arc<Drawing>, before: &Drawing, erased: Option<&dy
     let mut checked = 0;
     {
         let d: &Drawing = after;
-        for store in std::iter::once(&d.model).chain(d.layouts.iter().map(|l| &l.entities)) {
+        // What a block on a sheet draws goes by the layers of the sheet: the drawings as one shows them, made once.
+        let [then, scaled, now] = [const { std::cell::OnceCell::new() }; 3];
+        for (store, paper) in std::iter::once((&d.model, false)).chain(d.layouts.iter().map(|l| (&l.entities, true))) {
             for e in store.iter() {
                 let EntityKind::Hatch(h) = &e.kind else { continue };
                 if !h.associative || h.loops.iter().all(|l| l.sources.is_empty()) {
@@ -717,10 +719,12 @@ fn update_hatches(after: &mut Arc<Drawing>, before: &Drawing, erased: Option<&dy
                 // A hatch on scaled sources compares with the drawing just before the scale, which
                 // an edit made at an earlier prompt does not disturb; any other hatch compares
                 // with the command's start, so a boundary edited at a prompt still refills it.
-                let from: &Drawing = match pass.scale {
-                    Some(sc) if h.loops.iter().flat_map(|l| &l.sources).any(|s| sc.sources.contains_key(s)) => &sc.before,
-                    _ => before,
+                let (from, shown): (&Drawing, _) = match pass.scale {
+                    Some(sc) if h.loops.iter().flat_map(|l| &l.sources).any(|s| sc.sources.contains_key(s)) => (&sc.before, &scaled),
+                    _ => (before, &then),
                 };
+                let from = if paper { &**shown.get_or_init(|| from.shown_on(true)) } else { from };
+                let d = if paper { &**now.get_or_init(|| d.shown_on(true)) } else { d };
                 if let Some(mut f) = follow(from, d, e.handle, h, erased_source, &mut checked, pass) {
                     notes.extend(f.note.take());
                     changes.push((e.handle, f));

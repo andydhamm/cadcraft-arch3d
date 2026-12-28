@@ -231,9 +231,13 @@ are keywords.
 - **Foundation:** Enter builds it. [Stem/Slab/Depth]
 - **Deck:** click each corner, then click the first point again, press Enter or click [Close].
 - **Wall Framing:** click what to set, then each wall, Enter to end; Enter before the first click takes all walls.
-  [Bearing/Notbearing/Blocking/Twostudcorners/Ladder/Oneplate/House]. [House] takes back what a wall has of its own.
+  [Bearing/Notbearing/Balloon/Blocking/Twostudcorners/Ladder/Oneplate/House]. [Balloon] runs the studs up through the
+  floor into the wall over them. [House] takes back what a wall has of its own.
 - **Opening Framing:** click what to set, then each door or window, Enter to end; Enter before the first click takes
   all of them. [Threeplies/Flat/Onedge/Kings/Trimmers/House]
+- **Room Framing:** click the start and the end of a line in a room: the joists under its floor run that way. Or click
+  [Blocking], [Noblocking] or [House], then each room; Enter to end. [Line] goes back to drawing. [House] takes back
+  what a room has of its own. A garage takes none: its floor is cement, concrete or gravel.
 
 **Kitchen and Bath**
 
@@ -343,7 +347,7 @@ step and read the reply in the failure message):
 | Rooms and Levels | Room (`room`), Level (`level`), Room Detect (`roomdetect`), Room Label (`room.label`), Show Level (`level.show`), Room Moldings (`room.moldings`), Wainscot (`room.wainscot`) |
 | Stairs and Railings | Stair (`stair`), Railing (`railing`) |
 | Roof and Ceilings | Roof Automatic (`roofauto`), Roof Plane (`roofplane`), Tray Ceiling (`tray`), Soffit (`soffit`), Ceiling Beams (`room.beams`), Dormer (`dormer`), Skylight (`skylight`) |
-| Foundation and Deck | Foundation (`foundation`), Deck (`deck`), Wall Framing (`wall.framing`), Opening Framing (`opening.framing`), Cast Concrete Wall (`wall.cast`), Canopy (`canopy`) |
+| Foundation and Deck | Foundation (`foundation`), Deck (`deck`), Wall Framing (`wall.framing`), Opening Framing (`opening.framing`), Room Framing (`room.framing`), Cast Concrete Wall (`wall.cast`), Canopy (`canopy`) |
 | Kitchen and Bath | Cabinet (`cabinet`), Countertop (`countertop`), Fixture (`fixture`), Fill Cabinet Run (`cabinet.fill`), Backsplash (`backsplash`) |
 | Electrical and Lighting | Light Fixture (`lightfixture`), Outlet (`outlet`), Switch (`switch`), Light Set (`lightset`), Connection (`connection`), Auto Outlets (`outlets.auto`) |
 | Site and Terrain | Site Location (`site`), Terrain (`terrain`), Plant (`plant`), Contours (`terrain.contours`), Cut and Fill (`terrain.volumes`) |

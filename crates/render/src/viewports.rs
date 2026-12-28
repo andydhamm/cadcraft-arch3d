@@ -7,7 +7,6 @@ use super::{
     Bounds2, Builder, Ctx, Cull, Drawing, Entity, EntityKind, Fade, Handle, MAX_BLOCK_EXPANSION, MAX_DASH_ELEMENTS, MAX_DISPLAY_POINTS,
     MAX_DISPLAY_PRIMS, Mat3, Pen, Space, Vec2, clip, paper, pen, plotstyle,
 };
-use cadcraft_doc::{is_opening_handle, is_railing_handle, is_roof_handle, is_room_handle, is_stair_handle};
 
 /// Upper bound on viewports drawn per layout (hostile files).
 pub(crate) const MAX_VIEWPORTS: usize = 256;
@@ -227,7 +226,7 @@ fn contents(b: &mut Builder, d: &Drawing, (handle, vp): (Handle, &cadcraft_doc::
             entity(&mut sub, &c, me);
         }
     }
-    append_arch_through(&mut sub.list, d, vp, &xf, b.opts, b.plotting);
+    append_arch_through(&mut sub.list, d, vp, &xf, crate::arch::Scale::of_viewport(b.opts, b.plotting, s * unit_mm, s), b.plotting);
     // Plotted text glyphs move to the layout's list; their outlines carry the glyph's index there
     // in their handle's high half until clipped (see `take_viewport_layers`).
     for t in std::mem::take(&mut sub.list.texts) {
@@ -498,11 +497,7 @@ impl Mark {
 /// Arch linework seen through `vp`: the arch display list, built with the viewport's own layer
 /// state (layers frozen in it are skipped, its layer colours applied), moved to paper by `xf`
 /// and appended to `list`. Clipping and pens follow, as for model entities.
-fn append_arch_through(list: &mut DisplayList, d: &Drawing, vp: &cadcraft_doc::Viewport, xf: &Mat3, opts: &Options, plotting: bool) {
-    let a = &d.arch;
-    if a.walls.is_empty() && a.rooms.is_empty() && a.roofs.is_empty() && a.stairs.is_empty() && a.railings.is_empty() && a.openings.is_empty() {
-        return;
-    }
+fn append_arch_through(list: &mut DisplayList, d: &Drawing, vp: &cadcraft_doc::Viewport, xf: &Mat3, scale: crate::arch::Scale, plotting: bool) {
     // Arch primitives carry no layer, so the viewport's layer overrides go on a copy of the
     // drawing (entity stores are copy-on-write, so the copy is cheap).
     let local;
@@ -525,39 +520,15 @@ fn append_arch_through(list: &mut DisplayList, d: &Drawing, vp: &cadcraft_doc::V
         local = c;
         &local
     };
-    let src = crate::arch::build_arch(dv, opts, plotting);
+    let src = crate::arch::build_arch_with(dv, plotting, &crate::arch_plan::plan_annotation(dv), scale);
     let (verts, tris) = (list.verts.len() as u32, list.tris.len() as u32);
     // Plots carry each viewport primitive's layer index in its handle's low half (see
     // `take_viewport_layers`), for PDF layers.
-    let layer_of =
-        |name: &str| d.layers.iter().position(|l| l.name.eq_ignore_ascii_case(name)).and_then(|i| u32::try_from(i).ok()).unwrap_or(NO_LAYER);
     let own = src.prim_layers;
     list.prims.extend(src.prims.into_iter().enumerate().map(|(i, mut p)| {
         p.start += if matches!(p.kind, Kind::Tris | Kind::Mask) { tris } else { verts };
         if plotting {
-            let h = p.handle;
-            let layer = if let Some(own) = own.get(i).filter(|l| **l != NO_LAYER) {
-                *own
-            } else if is_room_handle(h) {
-                layer_of("A-ROOM")
-            } else if is_roof_handle(h) {
-                layer_of("A-ROOF")
-            } else if is_stair_handle(h) {
-                layer_of("A-STAIR")
-            } else if is_railing_handle(h) {
-                layer_of("A-RAIL")
-            } else if cadcraft_doc::arch::is_post_handle(h) {
-                layer_of("S-COLS")
-            } else if cadcraft_doc::arch::is_beam_handle(h) {
-                layer_of("S-BEAM")
-            } else if cadcraft_doc::arch::is_dormer_handle(h) {
-                layer_of(cadcraft_doc::arch::DORMER_LAYER)
-            } else if is_opening_handle(h) {
-                NO_LAYER
-            } else {
-                layer_of("A-WALL")
-            };
-            p.handle = Handle(u64::from(layer));
+            p.handle = Handle(u64::from(own.get(i).copied().unwrap_or(NO_LAYER)));
         }
         p
     }));

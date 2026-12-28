@@ -2,9 +2,10 @@
 //! commands that create no layer) may lack them, and a plan view's layer rules can only hide a
 //! layer that exists, so opening a view creates every one of these first.
 
-use cadcraft_doc::arch::{ArchModel, FRAME_LAYERS, OpeningKind, Placement, PlanKind};
+use cadcraft_doc::arch::{ArchModel, FOUNDATION_LAYER, FRAME_LAYERS, LAYER_CALLOUT, MOLDING_LAYER, OpeningKind, Placement, PlanKind};
 
 use crate::casework::{cabinet_layer, fixture_layer};
+use crate::furnishing::furnishing_layer;
 use crate::plan::tags::{LAYER_CASE_TAG, LAYER_DOOR_TAG, LAYER_WINDOW_TAG};
 use crate::site::north_arrow;
 
@@ -24,6 +25,18 @@ pub fn layers_in_use(model: &ArchModel, kind: PlanKind) -> Vec<String> {
             out.push(name.to_string());
         }
     };
+    building_layers(model, &mut add);
+    fitting_layers(model, &mut add);
+    kind_layers(model, kind, &mut add);
+    out.sort_by_key(|n| n.to_ascii_lowercase());
+    out.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+    out.sort();
+    out.truncate(MAX_NAMES);
+    out
+}
+
+/// The layers of the building itself: its walls, openings, rooms, roofs, stairs and structure.
+fn building_layers(model: &ArchModel, add: &mut dyn FnMut(&str)) {
     if !model.walls.is_empty() {
         add("A-WALL");
     }
@@ -45,8 +58,8 @@ pub fn layers_in_use(model: &ArchModel, kind: PlanKind) -> Vec<String> {
     for d in &model.dormers {
         add(&d.layer);
     }
-    if !model.stairs.is_empty() {
-        add("A-STAIR");
+    for s in &model.stairs {
+        add(if s.layer.is_empty() { "A-STAIR" } else { &s.layer });
     }
     if !model.railings.is_empty() {
         add("A-RAIL");
@@ -61,7 +74,7 @@ pub fn layers_in_use(model: &ArchModel, kind: PlanKind) -> Vec<String> {
         add(&s.layer);
     }
     for f in &model.foundations {
-        add(&f.layer);
+        add(if f.layer.is_empty() { FOUNDATION_LAYER } else { &f.layer });
     }
     for p in &model.posts {
         add(&p.layer);
@@ -69,6 +82,10 @@ pub fn layers_in_use(model: &ArchModel, kind: PlanKind) -> Vec<String> {
     for b in &model.beams {
         add(&b.layer);
     }
+}
+
+/// The layers of the site, of what stands in the rooms, and of the views and their callouts.
+fn fitting_layers(model: &ArchModel, add: &mut dyn FnMut(&str)) {
     if model.terrain.is_some() {
         for n in ["C-TOPO-BNDY", "C-TOPO-MINR", "C-TOPO-MAJR", "C-TOPO-TEXT", "C-TOPO-GRAD", "C-ROAD"] {
             add(n);
@@ -95,9 +112,32 @@ pub fn layers_in_use(model: &ArchModel, kind: PlanKind) -> Vec<String> {
     for f in &model.fixtures {
         add(fixture_layer(f.kind));
     }
-    for v in &model.views {
-        add(&v.layer);
+    for c in &model.countertops {
+        add(&c.layer);
     }
+    if !model.backsplashes.is_empty() {
+        add("A-FLOR-CASE");
+    }
+    for f in &model.furnishings {
+        add(furnishing_layer(f));
+    }
+    if !model.molding_lines.is_empty() {
+        add(MOLDING_LAYER);
+    }
+    if !model.connections.is_empty() {
+        add("E-LITE");
+    }
+    // Elevations and sections lie beside the plan, and their callouts on it.
+    for v in &model.views {
+        v.layers().into_iter().for_each(&mut *add);
+    }
+    if !model.sheets.is_empty() {
+        add(LAYER_CALLOUT);
+    }
+}
+
+/// The layers only a plan of `kind` draws on, and those of the frame of a house that has one.
+fn kind_layers(model: &ArchModel, kind: PlanKind, add: &mut dyn FnMut(&str)) {
     if kind == PlanKind::Framing || crate::frame::settings(model).is_some() {
         FRAME_LAYERS.iter().for_each(|l| add(l));
     }
@@ -117,11 +157,6 @@ pub fn layers_in_use(model: &ArchModel, kind: PlanKind) -> Vec<String> {
         }
         _ => {}
     }
-    out.sort_by_key(|n| n.to_ascii_lowercase());
-    out.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
-    out.sort();
-    out.truncate(MAX_NAMES);
-    out
 }
 
 #[cfg(test)]

@@ -100,6 +100,7 @@ fn timber_kind(material: &str) -> Option<&'static str> {
         return Some(match framed {
             Framed::Wall => "wallframe",
             Framed::Floor => "floorframe",
+            Framed::Level => "levelframe",
             Framed::Roof => "roofframe",
         });
     }

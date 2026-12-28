@@ -239,6 +239,7 @@ pub(crate) fn board_name(material: &str, object: cadcraft_doc::ArchId) -> Option
         let of = match framed {
             Framed::Wall => "wall-w",
             Framed::Floor => "floor-r",
+            Framed::Level => "floor-level",
             Framed::Roof => "roof-r",
         };
         return Some(format!("{of}{}-frame-{}", object.0, role.word()));

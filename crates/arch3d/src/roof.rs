@@ -12,7 +12,8 @@ use crate::roof_edge::{self, Edge, Side};
 use crate::roof_skin::{CAP, ROOF_WALL, Skin};
 use crate::roof_solid::{self, Height, RoofBlock};
 use cadcraft_arch::dormer::Built;
-use cadcraft_arch::roof_shape::gable_faces;
+use cadcraft_arch::roof_parts::strips;
+use cadcraft_arch::roof_shape::{GableFace, gable_faces, shared};
 use cadcraft_doc::arch::{PlanePart, Roof, RoofPlane};
 use cadcraft_doc::{ArchId, ArchModel};
 use cadcraft_geom::{Vec2, Vec3};
@@ -204,6 +205,9 @@ pub fn roof_plane_mesh(plane: &RoofPlane, eave_z: f64, material: &str, id: ArchI
 
 /// Thickness of the upright wall of a Dutch gable, metres.
 const GABLET_WALL: f64 = 0.1;
+/// How far the upright wall over a storey stands before the ends of the walls that rise to the roof on both sides of it,
+/// metres.
+const PROUD: f64 = 0.002;
 
 /// What dresses the edges of a roof in 3D, of all its [`cadcraft_doc::arch::RoofTrim`] asks for.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -221,6 +225,8 @@ pub fn trim_shown(model: &ArchModel, roof: &Roof) -> TrimShown {
     TrimShown { tails: has("fascia-tails"), returns: has("fascia-returns"), timber: has("fascia-timber"), gutters: has("fascia-gutter") }
 }
 
+/// A side no longer than the overhang and this goes without a board when there is no room for all of them (metres).
+const STUB: f64 = 0.3;
 /// How far a board or a level soffit goes when its plane does not say (metres).
 const DEPTH: f64 = 0.1;
 
@@ -234,12 +240,13 @@ const DEPTH: f64 = 0.1;
 /// when zero.
 /// Degenerate or non-finite planes are silently skipped.
 pub fn roof_meshes(roof: &Roof, eave_z: f64) -> Vec<Mesh> {
-    roof_meshes_with(roof, eave_z, &Skin::default(), &[], &roof_edge::sides(None, roof))
+    roof_meshes_with(roof, eave_z, &Skin::default(), (&[], &[]), &roof_edge::sides(None, roof))
 }
 
 /// [`roof_meshes`] with what the wall below is covered with, for parapets and upright gables, the dormers and
-/// skylights that cut the roof, and the sides of its planes.
-pub(crate) fn roof_meshes_with(roof: &Roof, eave_z: f64, wall: &Skin, cuts: &[Built], sides: &[Vec<Side>]) -> Vec<Mesh> {
+/// skylights that cut the roof, where it stands above a storey it ends at ([`cadcraft_arch::roof_storeys::faces_over_storeys`]),
+/// and the sides of its planes.
+pub(crate) fn roof_meshes_with(roof: &Roof, eave_z: f64, wall: &Skin, (cuts, ends): (&[Built], &[GableFace]), sides: &[Vec<Side>]) -> Vec<Mesh> {
     let mut meshes = Vec::new();
     // The rake boards, on over the ridges in one piece, and the soffits, round the corners in one.
     let mut rising: Vec<(&str, Vec<RoofBlock>)> = Vec::new();
@@ -283,7 +290,7 @@ pub(crate) fn roof_meshes_with(roof: &Roof, eave_z: f64, wall: &Skin, cuts: &[Bu
     let level = roof.planes.first().map_or(eave_z, |p| if p.eave_z.is_finite() { p.eave_z } else { eave_z });
     let rising = rising.iter().filter_map(|(name, b)| roof_solid::solid(b, name, roof.id));
     meshes.extend(rising.map(|m| Mesh { level_elevation: level, ..m }));
-    meshes.extend(gablet_walls(roof, wall));
+    meshes.extend(gablet_walls(roof, ends, wall));
     meshes.extend(crate::roof_trim::trim_meshes(roof, sides));
 
     meshes
@@ -322,10 +329,22 @@ fn finished(roof: &Roof, plane: &RoofPlane, eave_z: f64, cuts: &[&Built], sides:
         }
         _ => Lining::Sloped,
     };
-    let mut slab = Slab::new(sides, Height::under(plane, eave_z)?, plane.thickness.max(0.0));
-    slab.holes = cuts.iter().map(|b| b.hole.clone()).collect();
-    slab.slope = if smooth { 0.0 } else { plane.slope.abs() };
-    roof_board::made(&slab, &EdgeFinish::new(&board, &lining))
+    let under = Height::under(plane, eave_z)?;
+    let made = |sides: &[Side]| {
+        let mut slab = Slab::new(sides, under.clone(), plane.thickness.max(0.0));
+        slab.holes = cuts.iter().map(|b| b.hole.clone()).collect();
+        slab.slope = if smooth { 0.0 } else { plane.slope.abs() };
+        roof_board::made(&slab, &EdgeFinish::new(&board, &lining))
+    };
+    // Where a stub at the corner of a storey has no room for its board, the long sides still have theirs.
+    let without_stubs = || {
+        let next = sides.iter().cycle().skip(1).map(|s| s.from);
+        let bare = |s: &Side, to: Vec2| s.edge != Edge::Eave && s.from.dist(to) < plane.eave_offset() + STUB;
+        let cut: Vec<Side> =
+            sides.iter().zip(next).map(|(s, to)| if bare(s, to) { Side { edge: Edge::Closed, ..s.clone() } } else { s.clone() }).collect();
+        made(&cut)
+    };
+    made(sides).or_else(without_stubs)
 }
 
 /// `plane` with the holes of `cuts`, and what stays of it in them under the dormers' eaves.
@@ -356,17 +375,30 @@ fn cover_curved(mut mesh: Mesh, roof: &Roof) -> Mesh {
     mesh
 }
 
-/// The upright walls between the end slope of a Dutch gable and the slopes beside it.
-fn gablet_walls(roof: &Roof, wall: &Skin) -> Vec<Mesh> {
+/// The upright walls between the end slope of a Dutch gable and the slopes beside it, and those of `ends`.
+fn gablet_walls(roof: &Roof, ends: &[GableFace], wall: &Skin) -> Vec<Mesh> {
     let mut out: Vec<Mesh> = Vec::new();
-    for f in gable_faces(&roof.planes) {
+    let gables = gable_faces(&roof.planes).into_iter().map(|f| (f, 0.0));
+    for (f, before) in gables.chain(ends.iter().map(|f| (*f, PROUD))) {
         let Some(above) = roof.planes.get(f.plane) else { continue };
-        let Some(top) = underside_plane(above) else { continue };
-        let back = -(f.b - f.a).normalized().perp() * GABLET_WALL;
-        let band = split_by_level(&[f.a, f.a + back, f.b + back, f.b], top, f.z).1;
+        let out_of = (f.b - f.a).normalized().perp();
         let mut mesh = Mesh::new(ROOF_WALL, roof.id);
         mesh.level_elevation = above.eave_z;
-        push_between(&mut mesh, &band, &[], PlaneZ::flat(f.z), top);
+        // A plane with a profile stands over the wall in as many straight strips as the line crosses.
+        for strip in strips(above) {
+            let Some(top) = underside_plane(&strip) else { continue };
+            let line = [f.a, f.b];
+            // The line goes there and back as a ring does.
+            let there = |(a, b): &(Vec2, Vec2)| (*b - *a).dot(f.b - f.a) > 0.0;
+            let over: Vec<(Vec2, Vec2)> = if above.profile.is_some() { shared(&line, &strip.ring).filter(there).collect() } else { vec![(f.a, f.b)] };
+            // As high as the slope is over the line itself.
+            let (front, back) = (out_of * before, out_of * (before - GABLET_WALL));
+            let top = PlaneZ::new(top.a, top.b, top.c - top.a * front.x - top.b * front.y);
+            for (a, b) in over {
+                let band = split_by_level(&[a + front, a + back, b + back, b + front], top, f.z).1;
+                push_between(&mut mesh, &band, &[], PlaneZ::flat(f.z), top);
+            }
+        }
         if !mesh.indices.is_empty() {
             out.push(wall.dress(mesh, ROOF_WALL));
         }

@@ -54,7 +54,8 @@ pub(super) fn preview_options(scale: f64) -> cadcraft_render::Options {
 /// ([`cadcraft_engine::Session::preview`], the extras of [`cadcraft_engine::Session::drag`]): the
 /// command's rubber band and rebuilt copies of existing objects. They carry CLAYER's properties,
 /// not the objects', so they are drawn opaque (the GPU drag of the objects themselves keeps their
-/// transparency, see [`draw_drag_gpu`]).
+/// transparency, see [`draw_drag_gpu`]). `doc` is the drawing as the space being edited shows it
+/// ([`cadcraft_engine::DocState::shown`]), as a new object is in no space yet.
 pub(super) fn rebuilt_preview<'a>(doc: &cadcraft_doc::Drawing, ents: impl IntoIterator<Item = &'a cadcraft_doc::Entity>, scale: f64) -> DisplayList {
     cadcraft_render::build_entities(doc, ents, &preview_options(scale))
 }
@@ -184,6 +185,7 @@ pub(super) fn ensure_list(app: &mut CadApp, xf: &Xf, views: &[(Bounds2, f64)], c
         view: build_window(views),
         transparency: app.session.settings.transparency_display,
         on_screen: true,
+        paper_mm: 0.0,
         skip_viewport: split,
         cancel: None,
         clip_frames: false,
@@ -291,10 +293,12 @@ impl AnnoOthers {
         });
         if self.key != key {
             let others = session.selection_anno_others();
-            self.list = match &doc {
-                Some(doc) if !others.is_empty() => {
-                    cadcraft_render::build_entities(doc, others.iter(), &cadcraft_render::Options { tolerance, ..Default::default() })
-                }
+            self.list = match (&doc, session.space()) {
+                (Some(doc), space) if !others.is_empty() => cadcraft_render::build_entities(
+                    &doc.shown_in(&space),
+                    others.iter(),
+                    &cadcraft_render::Options { tolerance, ..Default::default() },
+                ),
                 _ => DisplayList::default(),
             };
             self.key = key;
@@ -341,7 +345,7 @@ impl OnlyList {
         };
         if self.key != Some(key) {
             let ents = only.handles.iter().filter_map(|h| st.doc.entity(*h)).map(|e| e.as_ref()).chain(only.extra.iter());
-            let list = rebuilt_preview(&st.doc, ents, 2f64.powi(-band));
+            let list = rebuilt_preview(&st.shown(), ents, 2f64.powi(-band));
             self.list = match outline.and_then(cadcraft_render::clip::PolyClip::new) {
                 Some(c) => cadcraft_render::clip_list(&list, &c),
                 None => list,

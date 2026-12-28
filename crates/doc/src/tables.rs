@@ -1223,6 +1223,10 @@ pub struct LayerState {
     /// AutoCAD has no such thing, so a state with rules is kept in CADCraft's own record.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub rules: Vec<LayerRule>,
+    /// arch3d: what plan views had changed on the layers when the state was saved ([`crate::Drawing::arch`]). `None` in a
+    /// state that says nothing of it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plan_layers: Option<Vec<crate::arch::PlanLayer>>,
 }
 
 impl Default for LayerState {
@@ -1234,6 +1238,7 @@ impl Default for LayerState {
             current: String::new(),
             description: String::new(),
             rules: Vec::new(),
+            plan_layers: None,
         }
     }
 }

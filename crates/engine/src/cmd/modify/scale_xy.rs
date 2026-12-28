@@ -314,7 +314,8 @@ pub(super) fn apply(s: &mut Session, hs: &[Handle], base: Vec2, x: f64, y: f64, 
                 for src in &l.sources {
                     after.modify_entity(*src, |e| e.kind = edits[src].clone())?;
                 }
-                if !crate::cmd::hatch::retrace_copy(d, after, l, &m, &frozen) {
+                let paper = d.space_of(h).is_some_and(|s| s.is_paper());
+                if !crate::cmd::hatch::retrace_copy(&d.shown_on(paper), &after.shown_on(paper), l, &m, &frozen) {
                     return Err(bad("scale", "Could not rebuild the copied hatch boundary"));
                 }
             }

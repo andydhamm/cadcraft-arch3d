@@ -692,7 +692,7 @@ fn dedup_islands(candidates: Vec<IslandCandidate>, tol: f64, ftol: f64) -> Vec<H
 }
 
 fn loops_at_in(s: &Session, p: Vec2, only: Option<&HashSet<Handle>>, islands: bool, merge_crossing: bool) -> Result<Vec<HatchLoop>> {
-    let d = s.doc()?;
+    let d = &*s.shown()?;
     let space = s.space();
     let frozen = s.viewport_frozen();
     let ext = candidate_extents(d, &space, frozen, only, Some(p));

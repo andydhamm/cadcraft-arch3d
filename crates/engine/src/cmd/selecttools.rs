@@ -108,7 +108,8 @@ fn similar_objects(s: &Session, d: &Drawing, refs: &[Handle], mode: u32) -> Vec<
     }
     let space = s.space();
     let Some(store) = d.space(&space) else { return Vec::new() };
-    let shown = crate::select::Shown::new(d, s.viewport_frozen());
+    let sheet = s.shown();
+    let shown = crate::select::Shown::new(sheet.as_deref().unwrap_or(d), s.viewport_frozen());
     store.iter().take(MAX_SCAN).filter(|e| shown.selectable(&space, e) && refs.iter().any(|r| similar(e, r, mode))).map(|e| e.handle).collect()
 }
 

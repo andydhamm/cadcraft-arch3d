@@ -1,9 +1,10 @@
-//! The frames of the walls of every sample house: no piece stands in another one or in an opening, every upright
-//! stands on something, and every wall has a frame or a reason for none.
+//! The frames of the walls and the floors of every sample house: no piece stands in another one or in an opening, every
+//! upright stands on something and every joist rests on something at both ends, and every wall has a frame or a reason
+//! for none.
 
 use std::path::Path;
 
-use cadcraft_arch::frame::{HouseFrame, Member, MemberRole};
+use cadcraft_arch::frame::{Framed, HouseFrame, Member, MemberRole};
 use cadcraft_doc::ArchModel;
 use cadcraft_doc::arch::{FrameSettings, LumberStandard, OpeningTop};
 use cadcraft_engine::Session;
@@ -65,6 +66,31 @@ fn shared(a: &Member, b: &Member) -> (f64, f64) {
     (twice.abs() / round.max(1e-9), ring.iter().copied().chain([mid]).map(deep).fold(f64::NEG_INFINITY, f64::max))
 }
 
+/// A member with the corners of the box round it in plan.
+fn boxed(x: Member) -> (Member, Vec2, Vec2) {
+    let corner = |f: fn(f64, f64) -> f64, from: f64| x.board.ring.iter().fold(Vec2::new(from, from), |a, p| Vec2::new(f(a.x, p.x), f(a.y, p.y)));
+    let (lo, hi) = (corner(f64::min, f64::MAX), corner(f64::max, f64::MIN));
+    (x, lo, hi)
+}
+
+/// The last centimetres of a joist at both its ends and a little past them, in plan.
+fn ends(x: &Member) -> [Vec<Vec2>; 2] {
+    let d = x.board.along;
+    let extent = |d: Vec2| x.board.ring.iter().map(|p| p.dot(d)).fold((f64::MAX, f64::MIN), |(a, b), v| (a.min(v), b.max(v)));
+    let ((u, v), (s, t)) = (extent(d), extent(d.perp()));
+    let cut = |a: f64, b: f64| [(a, s), (b, s), (b, t), (a, t)].map(|(u, s)| d * u + d.perp() * s).to_vec();
+    [cut(u - 2e-3, u + 0.02), cut(v - 0.02, v + 2e-3)]
+}
+
+/// Whether the end of the joist `a` lies on `b` or against it.
+fn touches(end: &[Vec2], a: &Member, (b, r, s): (&Member, Vec2, Vec2)) -> bool {
+    if end.iter().all(|p| p.x < r.x - 0.01 || p.x > s.x + 0.01 || p.y < r.y - 0.01 || p.y > s.y + 0.01) {
+        return false;
+    }
+    let ((f, t), (g, u)) = (a.board.z, b.board.z);
+    ((u - f).abs() < 2e-3 || t.min(u) - f.max(g) > 0.01) && common(end, &b.board.ring).len() >= 3
+}
+
 fn problems(name: &str, m: &ArchModel) -> Vec<String> {
     let frame = HouseFrame::make(m, None);
     let mut out = Vec::new();
@@ -90,15 +116,14 @@ fn problems(name: &str, m: &ArchModel) -> Vec<String> {
                 }
             }
         }
-        all.extend(list.into_iter().map(|x| {
-            let corner =
-                |f: fn(f64, f64) -> f64, from: f64| x.board.ring.iter().fold(Vec2::new(from, from), |a, p| Vec2::new(f(a.x, p.x), f(a.y, p.y)));
-            let (lo, hi) = (corner(f64::min, f64::MAX), corner(f64::max, f64::MIN));
-            (x, lo, hi)
-        }));
+        all.extend(list.into_iter().map(boxed));
     }
+    let of_floors = frame.members().filter(|x| matches!(x.key.host.framed, Framed::Floor | Framed::Level));
+    all.extend(of_floors.cloned().map(boxed));
     for (i, (a, p, q)) in all.iter().enumerate() {
-        let upright = !matches!(a.key.role, MemberRole::Plate | MemberRole::Header | MemberRole::Filler | MemberRole::Sill | MemberRole::Blocking);
+        let in_a_wall = a.key.host.framed == Framed::Wall;
+        let upright =
+            in_a_wall && !matches!(a.key.role, MemberRole::Plate | MemberRole::Header | MemberRole::Filler | MemberRole::Sill | MemberRole::Blocking);
         let mut stands = false;
         for (j, (b, r, s)) in all.iter().enumerate() {
             if i == j || p.x > s.x || r.x > q.x || p.y > s.y || r.y > q.y {
@@ -113,12 +138,19 @@ fn problems(name: &str, m: &ArchModel) -> Vec<String> {
         if upright && !stands {
             out.push(format!("{name}: {} stands on nothing", a.key));
         }
+        if a.key.role == MemberRole::Joist {
+            let bare = ends(a).iter().filter(|e| !all.iter().any(|(b, r, s)| b.key != a.key && touches(e, a, (b, *r, *s)))).count();
+            let hung = |b: &cadcraft_doc::arch::Beam| ends(a).iter().any(|e| common(e, &b.outline()).len() >= 3);
+            if bare > 0 && !m.beams.iter().any(hung) {
+                out.push(format!("{name}: {bare} ends of {} rest on nothing", a.key));
+            }
+        }
     }
     out
 }
 
 #[test]
-fn the_walls_of_every_sample_house_have_a_frame_without_faults() {
+fn every_sample_house_has_a_frame_without_faults() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/arch3d/showcase");
     let mut files: Vec<_> =
         std::fs::read_dir(dir).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "json")).collect();
@@ -161,7 +193,8 @@ fn a_wall_under_another_storey_ends_at_its_foot() {
     let m = &s.doc().unwrap().arch;
     let top = |w: usize| HouseFrame::make(m, None).wall(m.walls[w].id).unwrap().iter().map(|x| x.board.z.1).fold(0.0, f64::max);
     let foot = cadcraft_arch::wall_top::wall_span(m, &m.walls[4]).unwrap().0;
-    assert!(top(1) <= foot + 1e-6, "{} {foot}", top(1));
+    let joists = HouseFrame::make(m, None).joists(1).unwrap().z.0;
+    assert!(joists < foot && (top(1) - joists).abs() < 1e-6, "{} {foot}", top(1));
     let found = problems("annex", m);
     assert!(found.is_empty(), "{found:#?}");
 }

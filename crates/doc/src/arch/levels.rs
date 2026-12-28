@@ -25,7 +25,7 @@ impl ArchModel {
             f(&mut st.to_level);
         }
         self.rooms.iter_mut().for_each(|x| f(&mut x.level));
-        self.roofs.iter_mut().for_each(|x| f(&mut x.level));
+        self.roofs.iter_mut().chain(&mut self.covered_roofs).for_each(|x| f(&mut x.level));
         self.railings.iter_mut().for_each(|x| f(&mut x.level));
         self.auto_dims.iter_mut().for_each(|x| f(&mut x.level));
         self.lights.iter_mut().for_each(|x| f(&mut x.level));
@@ -228,6 +228,7 @@ impl ArchModel {
             !c.to.is_empty()
         });
         self.roofs.retain(|x| x.level != index);
+        self.covered_roofs.retain(|x| x.level != index);
         self.railings.retain(|x| x.level != index);
         self.fixtures.retain(|x| x.level != index);
         self.furnishings.retain(|x| x.level != index);

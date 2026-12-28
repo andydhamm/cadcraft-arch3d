@@ -107,7 +107,7 @@ fn place_of(m: &ArchModel, objs: &[ObjectId], (kind, id): ObjectId, copy: bool) 
             let Some(roof) = m.roofs.iter().find(|r| r.id == id) else { return Go::Stay };
             // An automatic roof goes with the walls it stands on. A copy of all of them takes one of its own, which
             // `apply` drops when the roof is remade over both outlines.
-            let outline = if roof.manual || roof.hand_edited { HashSet::new() } else { outside_walls(m, roof.level).1 };
+            let outline = if roof.manual || roof.hand_edited { HashSet::new() } else { under_roof(m, roof.level, copy) };
             let going = outline.iter().filter(|w| has("wall", **w)).count();
             if going == 0 || (copy && going == outline.len()) { Go::Whole } else { Go::Along }
         }
@@ -157,13 +157,21 @@ pub(super) fn apply(s: &mut Session, plan: &Plan, m: &Mat3, copy: bool) -> Resul
         along.extend(on_top.into_iter().map(|id| ("dormer", id)).filter(|o| !plan.names(*o)));
         let objs: Vec<ObjectId> = plan.whole.iter().chain(&along).copied().collect();
         let stood: Vec<ArchId> = cadcraft_arch::dormer::standing_in(model).iter().map(|b| b.id).collect();
-        // A room between walls that all go is made again there: its beams turn with it.
-        let whole = |r: &cadcraft_doc::arch::Room| r.ceiling_beams.is_some() && bounding_walls(model, r).iter().all(|w| walls.contains(w));
+        // A room between walls that all go is made again there: its beams and joists turn with it.
+        let whole = |r: &cadcraft_doc::arch::Room| {
+            (r.ceiling_beams.is_some() || r.framing.is_some()) && bounding_walls(model, r).iter().all(|w| walls.contains(w))
+        };
         let beamed: Vec<ArchId> =
             if copy { Vec::new() } else { model.rooms.iter().filter(|r| fills_a_face(model, r) && whole(r)).map(|r| r.id).collect() };
         let mut done = model.transform_objects(&objs, &by, copy);
-        for c in model.rooms.iter_mut().filter(|r| beamed.contains(&r.id)).filter_map(|r| r.ceiling_beams.as_mut()) {
-            c.direction = c.direction.map(|d| m.apply_vec(Vec2::from_angle(d.to_radians())).angle().to_degrees().rem_euclid(180.0));
+        let turned = |d: f64| m.apply_vec(Vec2::from_angle(d.to_radians())).angle().to_degrees().rem_euclid(180.0);
+        for r in model.rooms.iter_mut().filter(|r| beamed.contains(&r.id)) {
+            if let Some(c) = r.ceiling_beams.as_mut() {
+                c.direction = c.direction.map(turned);
+            }
+            if let Some(f) = r.framing.as_mut() {
+                f.joist_direction = f.joist_direction.map(turned);
+            }
         }
         // Moved with all its walls, an automatic roof is still the automatic one.
         model.roofs.iter_mut().filter(|r| roofs.contains(&r.id)).for_each(|r| r.hand_edited = false);
@@ -204,6 +212,13 @@ fn dormers_stand(model: &ArchModel, plan: &Plan, (stood, done): (&[ArchId], &Pla
     Ok(())
 }
 
+/// The walls that the automatic roof of `level` goes with: those round the closed outlines, or without any all outside
+/// walls. A copy of these is no house of its own.
+fn under_roof(m: &ArchModel, level: u32, copy: bool) -> HashSet<ArchId> {
+    let (standing, outline) = outside_walls(m, level);
+    if outline.is_empty() && !copy { standing } else { outline }
+}
+
 /// What stands on `walls` and goes where they go: the drawn trays of the rooms between them, and the automatic
 /// roofs whose whole outline they are. The roofs are also told by themselves.
 fn goes_with_walls(m: &ArchModel, walls: &[ArchId]) -> (Vec<ObjectId>, Vec<ArchId>) {
@@ -219,21 +234,21 @@ fn goes_with_walls(m: &ArchModel, walls: &[ArchId]) -> (Vec<ObjectId>, Vec<ArchI
     let trays = m.trays.iter().filter(|t| !t.polygon.is_empty() && room_goes(t.room)).map(|t| ("tray", t.id));
     let auto = m.roofs.iter().filter(|r| !r.manual && !r.hand_edited);
     let stands = |r: &&cadcraft_doc::arch::Roof| {
-        let outline = outside_walls(m, r.level).1;
+        let outline = under_roof(m, r.level, false);
         !outline.is_empty() && outline.iter().all(|w| walls.contains(w))
     };
     let roofs: Vec<ArchId> = auto.filter(stands).map(|r| r.id).collect();
     (trays.chain(roofs.iter().map(|id| ("roof", *id))).collect(), roofs)
 }
 
-/// Take out the copies of automatic roofs on levels whose roof is remade over every outline, copied walls too.
+/// Take out the copies of automatic roofs on levels whose roof is remade over every outline, copied walls too. With other
+/// outside walls on the level the copy stays over its house until a change of the walls makes one roof of both.
 fn drop_spare_roofs(m: &mut ArchModel, done: &mut Placed) {
-    let remade = |m: &ArchModel, id: ArchId| {
-        m.roofs.iter().find(|r| r.id == id && !r.manual && !r.hand_edited).is_some_and(|r| {
-            let (standing, outline) = outside_walls(m, r.level);
-            standing.is_subset(&outline)
-        })
+    let enclosed = |level: u32| {
+        let (standing, outline) = outside_walls(m, level);
+        standing.is_subset(&outline)
     };
+    let remade = |m: &ArchModel, id: ArchId| m.roofs.iter().find(|r| r.id == id && !r.manual && !r.hand_edited).is_some_and(|r| enclosed(r.level));
     let spare: Vec<ArchId> = done.made.iter().filter(|((kind, was), _)| *kind == "roof" && remade(m, *was)).map(|(_, (_, now))| *now).collect();
     m.roofs.retain(|r| !spare.contains(&r.id));
     done.made.retain(|(_, (kind, now))| *kind != "roof" || !spare.contains(now));

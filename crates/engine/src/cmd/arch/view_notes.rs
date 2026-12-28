@@ -250,7 +250,7 @@ mod tests {
             ..Default::default()
         };
         if let Some(v) = d.arch.view_mut(id) {
-            v.generated = Some(g);
+            v.generated = Some(g.into());
         }
         s
     }
@@ -401,7 +401,7 @@ mod tests {
             ..Default::default()
         };
         if let Some(v) = d.arch.view_mut(id) {
-            v.generated = Some(g);
+            v.generated = Some(g.into());
         }
         let r = s.execute("view.note", &json!({"view": "v0", "text": "x", "attach": {"object": "cb0", "corner": "topLeft"}})).unwrap();
         assert_eq!(r["at"], json!([1.0, 0.9]));

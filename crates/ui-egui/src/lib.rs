@@ -1905,6 +1905,7 @@ impl CadApp {
         let selection = self.session.selection();
         match self.session.state() {
             Ok(st) => {
+                self.pane3d.follow(st.revision, st.doc.arch_revision, &st.doc.arch);
                 self.pane3d.sync_doc(st.uid, st.doc.arch_revision, Some(&st.doc.arch));
             }
             Err(_) => self.pane3d.clear_doc(),

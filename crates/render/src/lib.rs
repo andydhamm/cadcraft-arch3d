@@ -1070,6 +1070,7 @@ mod text_entity;
 mod update;
 mod viewports;
 
+pub use arch::PIXEL_MM;
 pub use dim_block::dim_block_entities;
 pub use dim_draw::{DimensionRoom, dim_text, dimension_in, dimension_in_space, dimension_past_its_box, dimension_room};
 pub use display::{DImage, DPrim, DisplayList, Kind, MAX_TRANSPARENCY, NO_LAYER, PlotText, Tone, VIEWPORT_CONTENT, alpha};

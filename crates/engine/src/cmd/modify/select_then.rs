@@ -232,7 +232,7 @@ impl SelectThen {
     /// SCALE: measure the extents of what the scale changes ([`selection_extents`]): the objects not
     /// on a locked layer, or all of them once Copy makes copies.
     fn measure(&mut self, s: &Session) {
-        self.extents = s.try_doc().and_then(|d| selection_extents(d, &self.objs, self.copy_mode));
+        self.extents = s.shown().ok().and_then(|d| selection_extents(&d, &self.objs, self.copy_mode));
     }
 
     /// SCALE: the width and height of the selection's extents, for Dynamic Input.
