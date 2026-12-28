@@ -244,6 +244,15 @@ pub enum AssocSnap {
         feature: ArchFeature,
         along: f64,
     },
+    /// Centre of a polyline's arc segment, the one that starts at vertex `segment`.
+    SegmentCenter {
+        segment: usize,
+    },
+    /// On the circle of a polyline's arc segment at a fixed angle (radians) from its centre.
+    OnSegment {
+        segment: usize,
+        angle: f64,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

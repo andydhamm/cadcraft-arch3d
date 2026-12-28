@@ -47,6 +47,17 @@ fn layer_of<'a>(m: &'a ArchModel, kind: &str, id: ArchId) -> Option<&'a str> {
     furnishing.or_else(|| m.object_layer(kind, id))
 }
 
+/// The layer the object with proxy handle `h` draws on; `None` when the drawing has no such object.
+pub(crate) fn layer_of_handle(m: &ArchModel, h: Handle) -> Option<&str> {
+    let o = arch_object(h)?;
+    layer_of(m, o.kind, o.id)
+}
+
+/// The layer of each house object of `m`, one entry an object.
+pub fn layers_of_objects(m: &ArchModel) -> impl Iterator<Item = &str> {
+    m.objects().into_iter().filter_map(|(kind, id)| layer_of(m, kind, id))
+}
+
 /// Whether the object `id` of `kind` draws on a locked layer.
 pub(crate) fn on_locked_layer(d: &Drawing, kind: &str, id: ArchId) -> bool {
     layer_of(&d.arch, kind, id).is_some_and(|layer| locked(d, layer))

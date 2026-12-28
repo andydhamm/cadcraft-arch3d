@@ -21,10 +21,10 @@ mod support {
 }
 use support::house::house;
 
-/// Stands in for the drawing in what is said of a request.
-static NOTHING: LazyLock<cadcraft_engine::doc::Drawing> = LazyLock::new(cadcraft_engine::doc::Drawing::default);
-
 thread_local! {
+    /// Stands in for the drawing in what is said of a request. Each thread has its own: of two that write out the
+    /// same one at once, one finds a lock of the drawing taken and says so.
+    static NOTHING: std::cell::Cell<&'static cadcraft_engine::doc::Drawing> = std::cell::Cell::new(Box::leak(Box::default()));
     /// What the renderer was asked for since the last look.
     static ASKED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
 }
@@ -38,13 +38,13 @@ fn rendered(r: &RenderRequest) -> Result<Value, String> {
     }
     // The picture of a sheet goes through a file with a name of its own each time.
     let out = r.out.clone().filter(|p| !p.display().to_string().contains("sheet-camera"));
-    let asked = format!("{:?}", RenderRequest { drawing: &NOTHING, out, ..r.clone() });
+    let asked = format!("{:?}", RenderRequest { drawing: NOTHING.get(), out, ..r.clone() });
     ASKED.with_borrow_mut(|a| a.push(asked));
     Ok(json!({}))
 }
 
 fn lit(r: &IlluminanceRequest) -> Result<Value, String> {
-    let asked = IlluminanceRequest { drawing: &NOTHING, ..r.clone() };
+    let asked = IlluminanceRequest { drawing: NOTHING.get(), ..r.clone() };
     Ok(json!({"asked": format!("{asked:?}")}))
 }
 
