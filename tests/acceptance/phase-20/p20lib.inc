@@ -25,7 +25,7 @@
 #        Framing Plan, Roof Framing Plan.
 #   view.electrical {} = open the Electrical plan view; the reply keeps phase 15's keys and adds "planView".
 #   export {"path", "planView": name} exports that view (not with "view" or "level"); the session is left alone.
-#   room.label {"room", "area": "interior" | "standard"} -> {"room", "area"}
+#   room.label {"id", "labelArea": "interior" | "standard"} -> {"room", "area"}
 #   dimlinear / dimaligned: a model-space p1/p2 on a wall face, a wall centre line, an opening centre or an object edge
 #        attaches to it (Arch attachment) and follows it.
 #   dimauto {"level"?: name | index (default the shown level, else 0), "on"?: bool, "rows"?: ["openings", "walls",
@@ -33,7 +33,7 @@
 #   dimdrive {"dimension": handle hex, "value": m, "object"?: "w5" | "o0" | "cb0" | "fx0" | "f0"} -> {"moved", "by",
 #            "measurement"}; without "object" the selected object attached to the dimension moves.
 #   arch.inspect {"planViews": true} -> "planViews": [{"name", "level", "kind", "labels", "annotation", "reference",
-#        "zoom", "rules": [{"pattern", "on", "transparency"}], "snapshot"}], "openPlanViews", "activePlanView"
+#        "zoom", "layers": {"rules": [{"pattern", "on", "transparency"}], "snapshot"}}], "openPlanViews", "activePlanView"
 #   arch.inspect {"plan": true | "<view name>"} -> "plan": {"view", "kind", "level", "lines": [{"layer", "kind", "a",
 #        "b", "length", "handle", "dashed", "color"?, "transparency"?}], "labels": [{"layer", "kind", "text", "at",
 #        "height", "rotation", "handle"}]}. Line kinds: ridge, hip, valley, gableEnd, eave, rake, slopeArrow,
@@ -63,7 +63,7 @@ else:
 # start (10, 8)).
 PV_WINDOW = cmd('window', {"wall": "w2", "offset": 6.0, "width": 0.9, "height": 1.2, "sill": 0.9})
 # Phase 4's hip roof at 6/12 (overhang 0).
-PV_HIP = cmd('roofauto', {"pitchRise": 6, "pitchRun": 12})
+PV_HIP = cmd('roofauto', {"pitch": 6})
 # Phase 16's suspended ceiling stack, in the list form (drywall 0.0127, air 0.2, tile 0.016: finished 2.1713 -> "2.17").
 PV_SUSPENDED = [{"name": "drywall", "material": "drywall", "thickness": 0.0127},
                 {"name": "air", "material": None, "thickness": 0.2},
@@ -328,7 +328,7 @@ PV_TEMPLATE_SPEC = {
 
 def pv_rules(v):
     """A planViews row's rules as [{"pattern", "on", "transparency"}] (missing keys read as null)."""
-    rules = v.get('rules')
+    rules = (v.get('layers') or {}).get('rules')
     if not isinstance(rules, list):
         fail(f"plan view {v.get('name')!r} has no 'rules' list: {json.dumps(v)[:300]}")
     return [{"pattern": r.get('pattern'), "on": r.get('on'), "transparency": r.get('transparency')}
@@ -353,5 +353,5 @@ def pv_expect_template(v, name=None):
     ann = v.get('annotation') if isinstance(v.get('annotation'), dict) else {}
     if ann.get('layer') != layer:
         fail(f"{what}: annotation layer {layer!r}, got {v.get('annotation')}")
-    if v.get('reference') is not None or v.get('zoom') is not None or v.get('snapshot') != 0:
+    if v.get('reference') is not None or v.get('zoom') is not None or (v.get('layers') or {}).get('snapshot') != 0:
         fail(f"{what}: no reference, no zoom and no saved layers: {json.dumps(v)[:300]}")

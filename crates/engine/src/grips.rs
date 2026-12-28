@@ -689,7 +689,7 @@ impl Session {
                     self.execute(
                         "arch.opening.move",
                         &json!({
-                            "opening": format!("o{}", id.0),
+                            "id": format!("o{}", id.0),
                             "offset": off,
                         }),
                     )
@@ -710,7 +710,7 @@ impl Session {
                     self.execute(
                         "arch.wall.stretch",
                         &json!({
-                            "wall": format!("w{}", id.0),
+                            "id": format!("w{}", id.0),
                             "end": end,
                             "to": [new_point.x, new_point.y],
                         }),
@@ -1271,7 +1271,7 @@ mod arch_grips_tests {
     #[test]
     fn countertop_grips_are_vertices_then_edge_midpoints() {
         let mut s = Session::new();
-        s.execute("countertop", &json!({"polygon": [[0, 0], [2, 0], [2, 1], [0, 1]], "elevation": 0.9, "thickness": 0.04})).unwrap();
+        s.execute("countertop", &json!({"polygon": [[0, 0], [2, 0], [2, 1], [0, 1]], "top": 0.9, "thickness": 0.04})).unwrap();
         let h = countertop_handle(ArchId(0));
         let grips = s.grips_of(h).unwrap();
         // 4 vertices + 4 edge midpoints = 8 grips
@@ -1291,7 +1291,7 @@ mod arch_grips_tests {
     #[test]
     fn dragging_a_straight_edge_midpoint_moves_the_edge() {
         let mut s = Session::new();
-        s.execute("countertop", &json!({"polygon": [[0, 0], [2, 0], [2, 1], [0, 1]], "elevation": 0.9, "thickness": 0.04})).unwrap();
+        s.execute("countertop", &json!({"polygon": [[0, 0], [2, 0], [2, 1], [0, 1]], "top": 0.9, "thickness": 0.04})).unwrap();
         let h = countertop_handle(ArchId(0));
         // Drag edge 0 midpoint (grip 4) outward (down)
         s.grip_edit(h, 4, Vec2::new(1.0, -0.2), GripMode::Stretch).unwrap();
@@ -1305,7 +1305,7 @@ mod arch_grips_tests {
     #[test]
     fn dragging_an_arc_midpoint_sets_its_sagitta() {
         let mut s = Session::new();
-        s.execute("countertop", &json!({"polygon": [[0, 0], [2, 0], [2, 1], [0, 1]], "elevation": 0.9, "thickness": 0.04})).unwrap();
+        s.execute("countertop", &json!({"polygon": [[0, 0], [2, 0], [2, 1], [0, 1]], "top": 0.9, "thickness": 0.04})).unwrap();
         // First set edge 0 to an arc
         s.execute("countertop.edit", &json!({"id": "ct0", "edge": 0, "sagitta": 0.1})).unwrap();
         let h = countertop_handle(ArchId(0));
@@ -1320,7 +1320,7 @@ mod arch_grips_tests {
     #[test]
     fn hostile_grip_indices_and_points_refused() {
         let mut s = Session::new();
-        s.execute("countertop", &json!({"polygon": [[0, 0], [2, 0], [2, 1], [0, 1]], "elevation": 0.9, "thickness": 0.04})).unwrap();
+        s.execute("countertop", &json!({"polygon": [[0, 0], [2, 0], [2, 1], [0, 1]], "top": 0.9, "thickness": 0.04})).unwrap();
         let h = countertop_handle(ArchId(0));
         // Index out of range
         assert!(s.grip_edit(h, 100, Vec2::new(1.0, 0.0), GripMode::Stretch).is_err());

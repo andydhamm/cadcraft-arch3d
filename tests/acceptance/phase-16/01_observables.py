@@ -45,7 +45,7 @@ for name, rid in R.items():
         fail(f"room {name}: ceilingWarning is null without a roof, got {row['ceilingWarning']!r}")
 
 # 2. The room's own ceiling height: the query and a library ceiling item follow it (2.7, not the level's 2.4).
-rc, rr, so, se = run(HOUSE + [cmd('room', {"id": R['NE'], "ceiling": 2.7}),
+rc, rr, so, se = run(HOUSE + [cmd('room.edit', {"id": R['NE'], "ceilingHeight": 2.7}),
                               cmd('library.place', {"item": "light-pendant", "at": [8, 5]}),
                               ceiling_cmd([[8, 5], [3, 5]]), INSPECT16])
 same_ceilings(ceilings(rr), [2.7, 2.4], "NE at 2.7")

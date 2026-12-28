@@ -12,15 +12,12 @@ use crate::{
 
 /// Command specs.
 pub fn specs() -> Vec<CommandSpec> {
-    vec![CommandSpec::new("site", "Site Location", run_site)
-        .menu(&["Architecture", "Site and Terrain", "Site Location"])
-        .params(
-            "{latitude?, longitude?, elevation?, trueNorth?, reference?: {point: [x,y], easting, northing, crs}, northArrowAt?: [x,y], clear?: true}",
-        )
-        .interactive(|_| Ok(Box::new(SiteM::default())))]
+    vec![
+        CommandSpec::new("site", "Site Location", run_site)
+            .menu(&["Architecture", "Site and Terrain", "Site Location"])
+            .interactive(|_| Ok(Box::new(SiteM::default()))),
+    ]
 }
-
-const KEYS: [&str; 7] = ["latitude", "longitude", "elevation", "trueNorth", "reference", "northArrowAt", "clear"];
 
 /// A finite number under `key`, or a refusal.
 fn number(obj: &Map<String, Value>, key: &str) -> Result<Option<f64>> {
@@ -259,9 +256,6 @@ fn run_site(s: &mut Session, params: &Value) -> Result<Value> {
         Value::Object(o) => o,
         _ => return Err(bad("site", "params must be an object")),
     };
-    if let Some(k) = obj.keys().find(|k| !KEYS.contains(&k.as_str())) {
-        return Err(bad("site", format!("unknown key `{k}`")));
-    }
     let clear = match obj.get("clear") {
         None => false,
         Some(Value::Bool(b)) => *b,

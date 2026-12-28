@@ -12,9 +12,9 @@ bad = [(R(spp=0), 'spp'), (R(spp=65537), 'spp'), (R(bounces=33), 'bounces'), (R(
        (R(snapshots=[2]), 'snapshots'), (R(spp=16, snapshots=list(range(1, 10))), 'snapshots'), (R(snapshots=[0]), 'snapshots'),
        (R(furnace={"albedo": 1.0, "emission": 1}), 'albedo'), (R(furnace={"albedo": 0.5, "emission": -1}), 'emission'),
        (R(furnace={"albedo": 0.5}), 'emission'),
-       (cmd('illuminance', {"point": [1, 1, 0], "method": "magic"}), 'method'),
-       (cmd('illuminance', {"point": [1, 1, 0], "method": "path", "spp": 0}), 'spp'),
-       (cmd('illuminance', {"point": [1, 1, 0], "method": "path", "bounces": 99}), 'bounces'),
+       (cmd('illuminance', {"at": [1, 1, 0], "method": "magic"}), 'method'),
+       (cmd('illuminance', {"at": [1, 1, 0], "method": "path", "spp": 0}), 'spp'),
+       (cmd('illuminance', {"at": [1, 1, 0], "method": "path", "bounces": 99}), 'bounces'),
        (cmd('lightfixture', {"type": "LED panel 600", "at": [2, 2], "width": 5}), 'width'),
        (cmd('lightfixture.edit', {"id": "lf0", "kind": "area", "width": 0.6, "length": 0.001}), 'length')]
 for c, word in bad:
@@ -46,7 +46,7 @@ if not was_refused(rc, se):
 print(f"ok: {len(IES) + 1} bad IES files refused with the line or reason")
 
 os.environ['CADCRAFT_RENDER_LIMITS'] = 'webgl2'
-rc, rr, so, se = run(base + [cmd('render', {"out": os.path.join(tmp, 'gl.png'), "size": [32, 24], "camera": NIGHT_CAM, "sun": False,
+rc, rr, so, se = run(base + [cmd('render', {"path": os.path.join(tmp, 'gl.png'), "size": [32, 24], "camera": NIGHT_CAM, "sun": False,
                                             "final": "path", "spp": 4})])
 del os.environ['CADCRAFT_RENDER_LIMITS']
 r = [x for x in rr if isinstance(x, dict) and 'finalMode' in x]

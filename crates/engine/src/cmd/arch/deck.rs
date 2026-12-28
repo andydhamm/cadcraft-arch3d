@@ -1,7 +1,7 @@
 //! The `deck` command: create a deck room from a drawn polygon.
 //!
 //! JSON parameters:
-//! - `points`: required, `[[x, y], ...]` — a closed ring (the last point repeats
+//! - `polygon`: required, `[[x, y], ...]` — a closed ring (the last point repeats
 //!   the first within 1e-6). After dropping the trailing duplicate, 4 or more
 //!   distinct points must form a simple polygon with finite area at least
 //!   `MIN_ROOM_AREA`.
@@ -11,17 +11,18 @@
 //! - `level`: optional, a level's name or its numeric index; absent means index 0.
 //!   Unknown names/indices are refused (never a silent default).
 //!
-//! - `boards`: optional, a finite number of degrees with `|boards| <= 360`, stored
+//! - `boardDirection`: optional, a finite number of degrees with `|boardDirection| <= 360`, stored
 //!   normalised into `[0, 180)`; null is automatic (parallel to the ledger).
 //! - `rails`: optional, `"auto" | "on" | "off"` for every edge, or an array with exactly one
 //!   name per edge of the stored ring (edge i runs from vertex i to i+1, after the trailing
 //!   duplicate is dropped and the ring made counter-clockwise). All "auto" is stored empty.
 //!
-//! Returns `{"id":"r0","handle":"...","deckHeight":h,"interiorArea":a,"boards":deg|null,
+//! Returns `{"id":"r0","handle":"...","height":h,"interiorArea":a,"boardDirection":deg|null,
 //! "rails":[names],"railings":[labels]}`.
 //!
-//! `deck.edit` (`{id, boards?, rails?, height?}`) changes those values on an existing deck.
+//! `deck.edit` (`{id, boardDirection?, rails?, height?}`) changes those values on an existing deck.
 
+use super::level_ref::given_level;
 use cadcraft_arch::poly::{ensure_ccw, is_simple, region_area, ring_area};
 use cadcraft_arch::railing_auto::{RailHostRef, regenerate};
 use cadcraft_doc::arch::{MAX_ROOMS, MIN_ROOM_AREA, RailSetting, RailingHost, Room, RoomType};
@@ -31,7 +32,7 @@ use serde_json::{Value, json};
 
 use crate::cmd::{CommandSpec, bad, distinct_points, points_param};
 use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
-use crate::{EngineError, Result, Session};
+use crate::{Result, Session};
 
 /// Default deck height above grade (metres).
 const DEFAULT_DECK_HEIGHT: f64 = 0.9;
@@ -49,16 +50,13 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("deck", "Deck", run_deck)
             .menu(&["Architecture", "Foundation and Deck", "Deck"])
             .alias(&["dk"])
-            .params("{points: closed ring [[x,y],...], height?, name?, level?, boards?: deg|null, rails?: auto|on|off|[one per edge]}")
             .interactive(|_| Ok(Box::new(DeckM::default()))),
-        CommandSpec::new("deck.edit", "Edit Deck", run_deck_edit)
-            .menu(&["Architecture", "Foundation and Deck", "Edit Deck"])
-            .params("{id: \"r3\", boards?: deg|null, rails?, height?}"),
+        CommandSpec::new("deck.edit", "Edit Deck", run_deck_edit).menu(&["Architecture", "Foundation and Deck", "Edit Deck"]),
     ]
 }
 
-/// Parse `boards`: `Ok(None)` is automatic (null), `Ok(Some(deg))` is normalised into `[0, 180)`.
-/// The value must be a finite number with `|boards| <= 360`.
+/// Parse `boardDirection`: `Ok(None)` is automatic (null), `Ok(Some(deg))` is normalised into `[0, 180)`.
+/// The value must be a finite number with `|boardDirection| <= 360`.
 fn parse_boards(cmd: &str, v: &Value) -> Result<Option<f64>> {
     if v.is_null() {
         return Ok(None);
@@ -68,7 +66,7 @@ fn parse_boards(cmd: &str, v: &Value) -> Result<Option<f64>> {
             let n = b.rem_euclid(180.0);
             Ok(Some(if n < 180.0 { n } else { 0.0 }))
         }
-        None => Err(bad(cmd, "`boards` must be a number of degrees with |boards| <= 360, or null")),
+        None => Err(bad(cmd, "`boardDirection` must be a number of degrees with |boardDirection| <= 360, or null")),
     }
 }
 
@@ -132,11 +130,11 @@ fn run_deck_edit(s: &mut Session, p: &Value) -> Result<Value> {
         room.polygon.len()
     };
     // Validate everything before writing.
-    let boards = p.get("boards").map(|v| parse_boards("deck.edit", v)).transpose()?;
+    let boards = p.get("boardDirection").map(|v| parse_boards("deck.edit", v)).transpose()?;
     let rails = p.get("rails").filter(|v| !v.is_null()).map(|v| parse_rails("deck.edit", v, edges)).transpose()?;
     let height = p.get("height").filter(|v| !v.is_null()).map(|v| parse_height("deck.edit", v)).transpose()?;
     if boards.is_none() && rails.is_none() && height.is_none() {
-        return Err(bad("deck.edit", "nothing to change: give boards, rails or height"));
+        return Err(bad("deck.edit", "nothing to change: give boardDirection, rails or height"));
     }
     if let Some(room) = d.arch.rooms.get_mut(pos) {
         if let Some(b) = boards {
@@ -160,27 +158,11 @@ fn run_deck_edit(s: &mut Session, p: &Value) -> Result<Value> {
     let room = d.arch.rooms.get(pos).ok_or_else(err)?;
     Ok(json!({
         "deck": format!("r{}", id.0),
-        "deckHeight": room.deck_height,
-        "boards": room.deck_boards,
+        "height": room.deck_height,
+        "boardDirection": room.deck_boards,
         "rails": rails_json(room),
         "railings": deck_rail_labels(&d.arch, id),
     }))
-}
-
-/// Resolve a level reference (a level name or its numeric index) to a position in
-/// the arch model's levels. Mirrors `cmd/arch/room.rs`'s `find_room_level` but
-/// reads a plain `&str`. An unknown name/index is an error, never a silent
-/// fallback to level 0.
-fn find_level(arch: &cadcraft_doc::arch::ArchModel, ref_val: &str) -> Result<usize> {
-    if let Some(i) = ref_val.trim().parse::<u64>().ok() {
-        if i < arch.levels.len() as u64 {
-            return Ok(i as usize);
-        }
-    }
-    if let Some((i, l)) = arch.levels.iter().enumerate().find(|(_, l)| l.name == ref_val.trim()) {
-        return Ok(i);
-    }
-    Err(EngineError::Other(format!("deck: unknown level `{ref_val}`")))
 }
 
 /// Run the `deck` command from JSON parameters. Never opens a dialog.
@@ -190,30 +172,30 @@ fn run_deck(s: &mut Session, p: &Value) -> Result<Value> {
 
     // --- Points: required, distinct, explicitly closed, >= 4, finite, simple,
     // CCW-normalised, finite area above MIN_ROOM_AREA ---
-    let pts = points_param(p, "points").ok_or_else(|| bad("deck", "`points` [[x,y],...] (closed ring, 4 or more) is required"))?;
+    let pts = points_param(p, "polygon").ok_or_else(|| bad("deck", "`polygon` [[x,y],...] (closed ring, 4 or more) is required"))?;
     let pts = distinct_points(&pts);
     // The ring must be explicitly closed: the last point repeats the first.
     if pts.len() < 2 || !pts[pts.len() - 1].near(pts[0], 1e-6) {
-        return Err(bad("deck", "points must be a closed ring: repeat the first point at the end"));
+        return Err(bad("deck", "`polygon` must be a closed ring: repeat the first point at the end"));
     }
     // Drop the trailing duplicate.
     let ring: Vec<Vec2> = pts[..pts.len() - 1].to_vec();
     if ring.len() < 4 {
-        return Err(bad("deck", "`points` [[x,y],...] must have 4 or more distinct points"));
+        return Err(bad("deck", "`polygon` [[x,y],...] must have 4 or more distinct points"));
     }
     for pt in &ring {
         if !pt.is_finite() {
-            return Err(bad("deck", "non-finite coordinate in `points`"));
+            return Err(bad("deck", "non-finite coordinate in `polygon`"));
         }
     }
     if !is_simple(&ring) {
-        return Err(bad("deck", "`points` do not form a simple polygon (self-intersecting or zero area)"));
+        return Err(bad("deck", "`polygon` do not form a simple polygon (self-intersecting or zero area)"));
     }
     let ring = ensure_ccw(&ring);
     // Reject non-finite or too-small areas (e.g. 1e308 corners).
     let area = ring_area(&ring);
     if !area.is_finite() || area < MIN_ROOM_AREA {
-        return Err(bad("deck", "`points` do not enclose a valid deck area"));
+        return Err(bad("deck", "`polygon` do not enclose a valid deck area"));
     }
 
     // --- Height: optional, finite, 0 < h < 10 (default 0.9 m) ---
@@ -223,7 +205,7 @@ fn run_deck(s: &mut Session, p: &Value) -> Result<Value> {
     };
 
     // --- Boards and rails (phase 17), validated against the stored ring ---
-    let boards = match p.get("boards") {
+    let boards = match p.get("boardDirection") {
         None => None,
         Some(v) => parse_boards("deck", v)?,
     };
@@ -233,20 +215,7 @@ fn run_deck(s: &mut Session, p: &Value) -> Result<Value> {
     };
 
     // --- Level: name or index (string or number), else 0; unknown is an error ---
-    let level = match p.get("level") {
-        None => 0,
-        Some(Value::Null) => 0,
-        Some(Value::String(n)) => find_level(arch, n)?,
-        Some(Value::Number(n)) => {
-            let i = n.as_u64().ok_or_else(|| bad("deck", "`level` index must be a non-negative integer"))?;
-            if i < arch.levels.len() as u64 {
-                i as usize
-            } else {
-                return Err(bad("deck", format!("`level` index {} out of range", i)));
-            }
-        }
-        Some(other) => return Err(bad("deck", format!("`level` must be a string or number, got `{other}`"))),
-    };
+    let level = given_level("deck", "level", arch, p)?.unwrap_or(0) as usize;
 
     // --- Name ---
     let name = p.get("name").and_then(|v| v.as_str()).map(|s| s.to_string()).unwrap_or_default();
@@ -285,9 +254,9 @@ fn run_deck(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({
         "id": format!("r{}", id.0),
         "handle": cadcraft_doc::arch::handle_json(cadcraft_arch::room_handle(id)),
-        "deckHeight": height,
+        "height": height,
         "interiorArea": interior_area,
-        "boards": boards,
+        "boardDirection": boards,
         "rails": rails_reply,
         "railings": made.iter().map(|r| railing_label(*r)).collect::<Vec<_>>(),
     }))
@@ -408,13 +377,14 @@ impl DeckM {
     /// fields the interactive form set (points) are emitted.
     fn build_params(&self) -> Value {
         let points: Vec<Value> = self.pts.iter().map(|p| json!([p.x, p.y])).collect();
-        json!({ "points": points })
+        json!({ "polygon": points })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::EngineError;
     use crate::Session;
     use cadcraft_doc::arch::{RailSetting, RoomType};
     use serde_json::json;
@@ -435,7 +405,7 @@ mod tests {
             .execute(
                 "deck",
                 &json!({
-                    "points": square_points(),
+                    "polygon": square_points(),
                     "height": 0.9,
                     "name": "Back Deck",
                 }),
@@ -447,7 +417,7 @@ mod tests {
         assert_eq!(d.arch.rooms[0].deck_height, Some(0.9));
         assert_eq!(d.arch.rooms[0].name, "Back Deck");
         assert_eq!(r["id"].as_str().unwrap(), "r0");
-        assert_eq!(r["deckHeight"].as_f64().unwrap(), 0.9);
+        assert_eq!(r["height"].as_f64().unwrap(), 0.9);
         assert_eq!(r["interiorArea"].as_f64().unwrap(), 9.0);
     }
 
@@ -456,17 +426,17 @@ mod tests {
         let mut s = new_session();
 
         // Bad height: 0 (must be > 0).
-        let r = s.execute("deck", &json!({ "points": square_points(), "height": 0.0 }));
+        let r = s.execute("deck", &json!({ "polygon": square_points(), "height": 0.0 }));
         assert!(matches!(r, Err(EngineError::BadParams { cmd: _, msg: _ })));
         assert_eq!(s.doc().unwrap().arch.rooms.len(), 0);
 
         // Bad height: negative.
-        let r = s.execute("deck", &json!({ "points": square_points(), "height": -1.0 }));
+        let r = s.execute("deck", &json!({ "polygon": square_points(), "height": -1.0 }));
         assert!(matches!(r, Err(EngineError::BadParams { cmd: _, msg: _ })));
         assert_eq!(s.doc().unwrap().arch.rooms.len(), 0);
 
         // Bad height: too large (>= 10).
-        let r = s.execute("deck", &json!({ "points": square_points(), "height": 11.0 }));
+        let r = s.execute("deck", &json!({ "polygon": square_points(), "height": 11.0 }));
         assert!(matches!(r, Err(EngineError::BadParams { cmd: _, msg: _ })));
         assert_eq!(s.doc().unwrap().arch.rooms.len(), 0);
 
@@ -474,7 +444,7 @@ mod tests {
         let r = s.execute(
             "deck",
             &json!({
-                "points": [[0.0, 0.0], [3.0, 0.0], [3.0, 3.0], [0.0, 3.0]],
+                "polygon": [[0.0, 0.0], [3.0, 0.0], [3.0, 3.0], [0.0, 3.0]],
             }),
         );
         assert!(matches!(r, Err(EngineError::BadParams { cmd: _, msg: _ })));
@@ -488,7 +458,7 @@ mod tests {
             .execute(
                 "deck",
                 &json!({
-                    "points": square_points(),
+                    "polygon": square_points(),
                     "level": 0,
                 }),
             )
@@ -503,7 +473,7 @@ mod tests {
         let r = s.execute(
             "deck",
             &json!({
-                "points": [[0.0, 0.0], [3.0, 0.0], [3.0, f64::NAN], [0.0, 3.0], [0.0, 0.0]],
+                "polygon": [[0.0, 0.0], [3.0, 0.0], [3.0, f64::NAN], [0.0, 3.0], [0.0, 0.0]],
             }),
         );
         assert!(matches!(r, Err(EngineError::BadParams { cmd: _, msg: _ })));
@@ -517,7 +487,7 @@ mod tests {
         let r = s.execute(
             "deck",
             &json!({
-                "points": [[0.0, 0.0], [3.0, 3.0], [0.0, 3.0], [3.0, 0.0], [0.0, 0.0]],
+                "polygon": [[0.0, 0.0], [3.0, 3.0], [0.0, 3.0], [3.0, 0.0], [0.0, 0.0]],
             }),
         );
         assert!(matches!(r, Err(EngineError::BadParams { cmd: _, msg: _ })));
@@ -531,7 +501,7 @@ mod tests {
         let r = s.execute(
             "deck",
             &json!({
-                "points": [[0.0, 0.0], [0.1, 0.0], [0.1, 0.1], [0.0, 0.1], [0.0, 0.0]],
+                "polygon": [[0.0, 0.0], [0.1, 0.0], [0.1, 0.1], [0.0, 0.1], [0.0, 0.0]],
             }),
         );
         assert!(matches!(r, Err(EngineError::BadParams { cmd: _, msg: _ })));
@@ -539,7 +509,7 @@ mod tests {
     }
 
     fn with(extra: Value) -> Value {
-        let mut m = json!({ "points": square_points() });
+        let mut m = json!({ "polygon": square_points() });
         if let (Some(a), Some(b)) = (m.as_object_mut(), extra.as_object()) {
             for (k, v) in b {
                 a.insert(k.clone(), v.clone());
@@ -551,22 +521,22 @@ mod tests {
     #[test]
     fn deck_accepts_boards_and_rails() {
         let mut s = new_session();
-        let r = s.execute("deck", &with(json!({"boards": 120, "rails": ["auto", "on", "off", "auto"]}))).unwrap();
-        assert_eq!(r["boards"], json!(120.0));
+        let r = s.execute("deck", &with(json!({"boardDirection": 120, "rails": ["auto", "on", "off", "auto"]}))).unwrap();
+        assert_eq!(r["boardDirection"], json!(120.0));
         assert_eq!(r["rails"], json!(["auto", "on", "off", "auto"]));
         assert!(r["railings"].is_array());
         let room = &s.doc().unwrap().arch.rooms[0];
         assert_eq!(room.deck_boards, Some(120.0));
         assert_eq!(room.deck_rails, vec![RailSetting::Auto, RailSetting::On, RailSetting::Off, RailSetting::Auto]);
         // Normalised into [0, 180); a single name covers every edge; all-auto is stored empty.
-        let r = s.execute("deck", &with(json!({"boards": -90, "rails": "off"}))).unwrap();
-        assert_eq!(r["boards"], json!(90.0));
+        let r = s.execute("deck", &with(json!({"boardDirection": -90, "rails": "off"}))).unwrap();
+        assert_eq!(r["boardDirection"], json!(90.0));
         assert_eq!(r["rails"], json!(["off", "off", "off", "off"]));
-        s.execute("deck", &with(json!({"boards": 360, "rails": ["auto", "auto", "auto", "auto"]}))).unwrap();
+        s.execute("deck", &with(json!({"boardDirection": 360, "rails": ["auto", "auto", "auto", "auto"]}))).unwrap();
         let room = &s.doc().unwrap().arch.rooms[2];
         assert_eq!(room.deck_boards, Some(0.0));
         assert!(room.deck_rails.is_empty());
-        s.execute("deck", &with(json!({"boards": null}))).unwrap();
+        s.execute("deck", &with(json!({"boardDirection": null}))).unwrap();
         assert_eq!(s.doc().unwrap().arch.rooms[3].deck_boards, None);
     }
 
@@ -574,7 +544,7 @@ mod tests {
     fn deck_refuses_boards_1e308_and_400() {
         for b in [json!(1e308), json!(400), json!(-360.5), json!("45"), json!(true)] {
             let mut s = new_session();
-            assert!(s.execute("deck", &with(json!({ "boards": b }))).is_err(), "{b}");
+            assert!(s.execute("deck", &with(json!({ "boardDirection": b }))).is_err(), "{b}");
             assert_eq!(s.doc().unwrap().arch.rooms.len(), 0);
         }
     }
@@ -593,17 +563,17 @@ mod tests {
     #[test]
     fn deck_edit_boards_null_clears() {
         let mut s = new_session();
-        s.execute("deck", &with(json!({"boards": 30}))).unwrap();
-        let r = s.execute("deck.edit", &json!({"id": "r0", "boards": 200})).unwrap();
-        assert_eq!(r["boards"], json!(20.0));
+        s.execute("deck", &with(json!({"boardDirection": 30}))).unwrap();
+        let r = s.execute("deck.edit", &json!({"id": "r0", "boardDirection": 200})).unwrap();
+        assert_eq!(r["boardDirection"], json!(20.0));
         assert_eq!(r["deck"], json!("r0"));
-        let r = s.execute("deck.edit", &json!({"id": "r0", "boards": null})).unwrap();
-        assert!(r["boards"].is_null());
+        let r = s.execute("deck.edit", &json!({"id": "r0", "boardDirection": null})).unwrap();
+        assert!(r["boardDirection"].is_null());
         assert_eq!(s.doc().unwrap().arch.rooms[0].deck_boards, None);
         let r = s.execute("deck.edit", &json!({"id": "r0", "rails": "on"})).unwrap();
         assert_eq!(r["rails"], json!(["on", "on", "on", "on"]));
         assert!(s.execute("deck.edit", &json!({"id": "r0"})).is_err());
-        assert!(s.execute("deck.edit", &json!({"id": "r0", "boards": 1e308})).is_err());
+        assert!(s.execute("deck.edit", &json!({"id": "r0", "boardDirection": 1e308})).is_err());
     }
 
     #[test]
@@ -615,25 +585,25 @@ mod tests {
         }
         assert_eq!(s.doc().unwrap().arch.rooms[0].deck_height, Some(0.9));
         let r = s.execute("deck.edit", &json!({"id": "r0", "height": 1.2})).unwrap();
-        assert_eq!(r["deckHeight"], json!(1.2));
+        assert_eq!(r["height"], json!(1.2));
     }
 
     #[test]
     fn deck_edit_refuses_a_room_that_is_not_a_deck() {
         let mut s = new_session();
-        s.execute("room", &json!({"points": [[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0], [0.0, 0.0]]})).unwrap();
+        s.execute("room", &json!({"polygon": [[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0], [0.0, 0.0]]})).unwrap();
         let before = s.doc().unwrap().arch.rooms.clone();
         assert!(!before.is_empty());
-        assert!(s.execute("deck.edit", &json!({"id": "r0", "boards": 10})).is_err());
-        assert!(s.execute("deck.edit", &json!({"id": "r7", "boards": 10})).is_err());
+        assert!(s.execute("deck.edit", &json!({"id": "r0", "boardDirection": 10})).is_err());
+        assert!(s.execute("deck.edit", &json!({"id": "r7", "boardDirection": 10})).is_err());
         assert_eq!(s.doc().unwrap().arch.rooms, before);
     }
 
     #[test]
     fn deck_edit_is_one_undo_step() {
         let mut s = new_session();
-        s.execute("deck", &with(json!({"boards": 30}))).unwrap();
-        s.execute("deck.edit", &json!({"id": "r0", "boards": 60, "rails": "off", "height": 1.5})).unwrap();
+        s.execute("deck", &with(json!({"boardDirection": 30}))).unwrap();
+        s.execute("deck.edit", &json!({"id": "r0", "boardDirection": 60, "rails": "off", "height": 1.5})).unwrap();
         assert_eq!(s.undo().unwrap(), Some("Edit Deck".to_string()));
         let room = &s.doc().unwrap().arch.rooms[0];
         assert_eq!((room.deck_boards, room.deck_height), (Some(30.0), Some(0.9)));
@@ -644,26 +614,26 @@ mod tests {
     fn deck_accepts_boards_at_boundaries() {
         // Boards exactly at 360, -360, and 0 are accepted and normalised.
         let mut s = new_session();
-        let r = s.execute("deck", &with(json!({"boards": 360}))).unwrap();
-        assert_eq!(r["boards"], json!(0.0));
-        let r = s.execute("deck", &with(json!({"boards": -360}))).unwrap();
-        assert_eq!(r["boards"], json!(0.0));
-        let r = s.execute("deck", &with(json!({"boards": 0}))).unwrap();
-        assert_eq!(r["boards"], json!(0.0));
+        let r = s.execute("deck", &with(json!({"boardDirection": 360}))).unwrap();
+        assert_eq!(r["boardDirection"], json!(0.0));
+        let r = s.execute("deck", &with(json!({"boardDirection": -360}))).unwrap();
+        assert_eq!(r["boardDirection"], json!(0.0));
+        let r = s.execute("deck", &with(json!({"boardDirection": 0}))).unwrap();
+        assert_eq!(r["boardDirection"], json!(0.0));
         // Just outside the boundaries are refused.
         let mut s2 = new_session();
-        assert!(s2.execute("deck", &with(json!({"boards": 360.1}))).is_err());
+        assert!(s2.execute("deck", &with(json!({"boardDirection": 360.1}))).is_err());
         let mut s3 = new_session();
-        assert!(s3.execute("deck", &with(json!({"boards": -360.1}))).is_err());
+        assert!(s3.execute("deck", &with(json!({"boardDirection": -360.1}))).is_err());
     }
 
     #[test]
     fn deck_edit_with_json_number_id() {
         let mut s = new_session();
         s.execute("deck", &with(json!({}))).unwrap();
-        let r = s.execute("deck.edit", &json!({"id": 0, "boards": 45})).unwrap();
+        let r = s.execute("deck.edit", &json!({"id": 0, "boardDirection": 45})).unwrap();
         assert_eq!(r["deck"], json!("r0"));
-        assert_eq!(r["boards"], json!(45.0));
+        assert_eq!(r["boardDirection"], json!(45.0));
         assert_eq!(s.doc().unwrap().arch.rooms[0].deck_boards, Some(45.0));
     }
 
@@ -676,9 +646,9 @@ mod tests {
         assert!(s.execute("deck.edit", &json!({"id": "r0", "height": 10.0})).is_err());
         // Just inside the boundaries are accepted.
         let r = s.execute("deck.edit", &json!({"id": "r0", "height": 0.001})).unwrap();
-        assert_eq!(r["deckHeight"], json!(0.001));
+        assert_eq!(r["height"], json!(0.001));
         let r = s.execute("deck.edit", &json!({"id": "r0", "height": 9.999})).unwrap();
-        assert_eq!(r["deckHeight"], json!(9.999));
+        assert_eq!(r["height"], json!(9.999));
     }
 
     #[test]

@@ -6,6 +6,7 @@
 //! level (or the one named), updating a level's existing foundation in place. It creates no
 //! walls: a basement's exterior walls take the "Concrete 0.2" wall type at their drawn thickness.
 
+use super::level_ref::level_named;
 use cadcraft_arch::foundation::{concrete_wall_type, foundation_levels, foundation_walls, is_basement_level};
 use cadcraft_doc::arch::{
     ArchId, ArchModel, CONCRETE_WALL_TYPE, DEFAULT_FOOTING_DEPTH, FOOTING_THICKNESS, FOUNDATION_LAYER, Foundation, FoundationKind, MAX_FOUNDATIONS,
@@ -27,14 +28,13 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("foundation", "Foundation", run_foundation)
             .menu(&["Architecture", "Foundation and Deck", "Foundation"])
-            .params("{type: \"stem\" | \"slab\", footingDepth?: m (default 1.2), level?: name | index}")
             .interactive(|_| Ok(Box::new(FoundationM::default()))),
-        CommandSpec::new("foundation.edit", "Edit Foundation", run_foundation_edit)
-            .menu(&["Architecture", "Foundation and Deck", "Edit Foundation"])
-            .params("{id: \"fd0\", type?: \"stem\" | \"slab\", footingDepth?: m}"),
-        CommandSpec::new("foundation.delete", "Delete Foundation", run_foundation_delete)
-            .menu(&["Architecture", "Foundation and Deck", "Delete Foundation"])
-            .params("{id: \"fd0\"}"),
+        CommandSpec::new("foundation.edit", "Edit Foundation", run_foundation_edit).menu(&["Architecture", "Foundation and Deck", "Edit Foundation"]),
+        CommandSpec::new("foundation.delete", "Delete Foundation", run_foundation_delete).menu(&[
+            "Architecture",
+            "Foundation and Deck",
+            "Delete Foundation",
+        ]),
     ]
 }
 
@@ -65,14 +65,14 @@ impl FoundationM {
         for level in &levels {
             match model.foundations.iter().find(|f| f.level == *level) {
                 Some(f) => {
-                    let mut p = json!({"id": foundation_label(f.id), "type": kind});
+                    let mut p = json!({"id": foundation_label(f.id), "kind": kind});
                     if let Some(d) = self.depth {
                         p["footingDepth"] = json!(d);
                     }
                     jobs.push(("foundation.edit", p));
                 }
                 None => {
-                    let mut p = json!({"type": kind, "level": level});
+                    let mut p = json!({"kind": kind, "level": level});
                     if let Some(d) = self.depth {
                         p["footingDepth"] = json!(d);
                     }
@@ -82,7 +82,7 @@ impl FoundationM {
         }
         if jobs.is_empty() {
             // Nothing to build under: the command's own refusal says why.
-            let mut p = json!({"type": kind});
+            let mut p = json!({"kind": kind});
             if let Some(d) = self.depth {
                 p["footingDepth"] = json!(d);
             }
@@ -173,12 +173,12 @@ fn kind_key(kind: FoundationKind) -> &'static str {
     }
 }
 
-/// `type`: "stem" or "slab" (case-insensitive).
+/// `kind`: "stem" or "slab" (case-insensitive).
 fn parse_kind(cmd: &str, v: &Value) -> Result<FoundationKind> {
     match v.as_str().map(|s| s.trim().to_ascii_lowercase()).as_deref() {
         Some("stem") => Ok(FoundationKind::Stem),
         Some("slab") => Ok(FoundationKind::Slab),
-        _ => Err(bad(cmd, format!("`type` must be \"stem\" or \"slab\", not {v}"))),
+        _ => Err(bad(cmd, format!("`kind` must be \"stem\" or \"slab\", not {v}"))),
     }
 }
 
@@ -188,23 +188,6 @@ fn parse_depth(cmd: &str, p: &Value) -> Result<Option<f64>> {
         None | Some(Value::Null) => Ok(None),
         Some(v) => v.as_f64().filter(|d| d.is_finite()).map(Some).ok_or_else(|| bad(cmd, "`footingDepth` must be a finite number of metres")),
     }
-}
-
-/// A level named by `raw`: its name (exactly, else ignoring case), or its index as a number or a
-/// numeric string.
-fn parse_level(cmd: &str, model: &ArchModel, raw: &Value) -> Result<u32> {
-    let found = match raw {
-        Value::Number(n) => n.as_u64().and_then(|i| u32::try_from(i).ok()).filter(|i| model.level(*i).is_some()),
-        Value::String(s) => model
-            .levels
-            .iter()
-            .find(|l| l.name == *s)
-            .or_else(|| model.levels.iter().find(|l| l.name.eq_ignore_ascii_case(s.trim())))
-            .map(|l| l.index)
-            .or_else(|| s.trim().parse::<u32>().ok().filter(|i| model.level(*i).is_some())),
-        _ => return Err(bad(cmd, "`level` must be a level name or index")),
-    };
-    found.ok_or_else(|| bad(cmd, format!("unknown level {raw}")))
 }
 
 /// `fd<n>` (or a bare number) to an id.
@@ -244,12 +227,12 @@ fn check_depth(cmd: &str, model: &ArchModel, level: u32, depth: f64) -> Result<(
 
 fn run_foundation(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "foundation";
-    let kind = parse_kind(cmd, p.get("type").ok_or_else(|| bad(cmd, "`type` (\"stem\" or \"slab\") is required"))?)?;
+    let kind = parse_kind(cmd, p.get("kind").ok_or_else(|| bad(cmd, "`kind` (\"stem\" or \"slab\") is required"))?)?;
     let depth = parse_depth(cmd, p)?.unwrap_or(DEFAULT_FOOTING_DEPTH);
     let model = s.doc()?.arch.clone();
     let levels = match p.get("level").filter(|v| !v.is_null()) {
         Some(raw) => {
-            let level = parse_level(cmd, &model, raw)?;
+            let level = level_named(cmd, "level", &model, raw)?;
             if foundation_walls(&model, level).is_empty() {
                 return Err(bad(cmd, format!("level \"{}\" has no exterior wall without a level below it", level_name(&model, level))));
             }
@@ -313,7 +296,7 @@ fn run_foundation(s: &mut Session, p: &Value) -> Result<Value> {
 fn run_foundation_edit(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "foundation.edit";
     let id = parse_id(cmd, p)?;
-    let kind = p.get("type").filter(|v| !v.is_null()).map(|v| parse_kind(cmd, v)).transpose()?;
+    let kind = p.get("kind").filter(|v| !v.is_null()).map(|v| parse_kind(cmd, v)).transpose()?;
     let depth = parse_depth(cmd, p)?;
     let model = s.doc()?.arch.clone();
     let current = model.foundation(id).ok_or_else(|| bad(cmd, format!("unknown foundation `{}`", foundation_label(id))))?;
@@ -353,7 +336,7 @@ fn foundation_row(model: &ArchModel, f: &Foundation) -> Value {
         "id": foundation_label(f.id),
         "handle": handle_json(foundation_handle(f.id)),
         "level": f.level,
-        "type": kind_key(f.kind),
+        "kind": kind_key(f.kind),
         "footingDepth": f.footing_depth,
         "basement": is_basement_level(model, f.level),
         "walls": foundation_walls(model, f.level).iter().map(|w| wall_label(w.wall)).collect::<Vec<_>>(),
@@ -414,7 +397,7 @@ mod tests {
     #[test]
     fn foundation_creates_one_per_level_and_replaces_in_place() {
         let mut s = house();
-        let r = s.execute("foundation", &json!({"type": "stem"})).unwrap();
+        let r = s.execute("foundation", &json!({"kind": "stem"})).unwrap();
         assert_eq!(strings(&r["foundations"]), vec!["fd0"]);
         assert_eq!(strings(&r["walls"]), vec!["w0", "w1", "w2", "w3"]);
         assert!(strings(&r["concrete"]).is_empty());
@@ -427,7 +410,7 @@ mod tests {
             assert!(d.layer("S-FNDN").is_some());
         }
         // Again with a deeper footing: the same foundation, updated.
-        let r = s.execute("foundation", &json!({"type": "stem", "footingDepth": 1.5})).unwrap();
+        let r = s.execute("foundation", &json!({"kind": "stem", "footingDepth": 1.5})).unwrap();
         assert_eq!(strings(&r["foundations"]), vec!["fd0"]);
         let d = s.doc().unwrap();
         assert_eq!(d.arch.foundations.len(), 1);
@@ -439,7 +422,7 @@ mod tests {
             &json!({"points": [[20, 0], [24, 0], [24, 4], [20, 4], [20, 0]], "thickness": 0.2, "height": 2.4, "exterior": true, "level": "Studio"}),
         )
         .unwrap();
-        let r = s.execute("foundation", &json!({"type": "slab"})).unwrap();
+        let r = s.execute("foundation", &json!({"kind": "slab"})).unwrap();
         assert_eq!(strings(&r["foundations"]), vec!["fd0", "fd1"]);
         assert_eq!(strings(&r["walls"]), vec!["w0", "w1", "w2", "w3", "w6", "w7", "w8", "w9"]);
         let d = s.doc().unwrap();
@@ -448,9 +431,9 @@ mod tests {
             vec![(0, FoundationKind::Slab, 1.2), (1, FoundationKind::Slab, 1.2)]
         );
         // Only the studio, by name or index.
-        let r = s.execute("foundation", &json!({"type": "stem", "level": "Studio"})).unwrap();
+        let r = s.execute("foundation", &json!({"kind": "stem", "level": "Studio"})).unwrap();
         assert_eq!(strings(&r["foundations"]), vec!["fd1"]);
-        let r = s.execute("foundation", &json!({"type": "stem", "level": 0, "footingDepth": 2.0})).unwrap();
+        let r = s.execute("foundation", &json!({"kind": "stem", "level": 0, "footingDepth": 2.0})).unwrap();
         assert_eq!(strings(&r["foundations"]), vec!["fd0"]);
         let d = s.doc().unwrap();
         assert_eq!(
@@ -496,7 +479,7 @@ mod tests {
     #[test]
     fn foundation_tool_edits_an_existing_foundation() {
         let mut s = house();
-        s.execute("foundation", &json!({"type": "stem"})).unwrap();
+        s.execute("foundation", &json!({"kind": "stem"})).unwrap();
         s.start("foundation").unwrap();
         s.input(Input::Keyword("Slab".into())).unwrap();
         s.input(Input::Enter).unwrap();
@@ -516,10 +499,10 @@ mod tests {
     fn edit_and_delete_are_single_undo_steps() {
         let mut s = house();
         let n = undo_len(&s);
-        s.execute("foundation", &json!({"type": "stem"})).unwrap();
+        s.execute("foundation", &json!({"kind": "stem"})).unwrap();
         assert_eq!(undo_len(&s), n + 1);
-        let r = s.execute("foundation.edit", &json!({"id": "fd0", "type": "slab", "footingDepth": 1.4})).unwrap();
-        assert_eq!((r["id"].as_str(), r["type"].as_str(), r["footingDepth"].as_f64()), (Some("fd0"), Some("slab"), Some(1.4)));
+        let r = s.execute("foundation.edit", &json!({"id": "fd0", "kind": "slab", "footingDepth": 1.4})).unwrap();
+        assert_eq!((r["id"].as_str(), r["kind"].as_str(), r["footingDepth"].as_f64()), (Some("fd0"), Some("slab"), Some(1.4)));
         assert_eq!(undo_len(&s), n + 2);
         assert_eq!(s.undo().unwrap().as_deref(), Some("Edit Foundation"));
         let f = s.doc().unwrap().arch.foundations[0].clone();
@@ -536,39 +519,39 @@ mod tests {
     #[test]
     fn refusals_leave_nothing() {
         let mut s = house();
-        s.execute("foundation", &json!({"type": "stem"})).unwrap();
+        s.execute("foundation", &json!({"kind": "stem"})).unwrap();
         let before = s.doc().unwrap().clone();
         let n = undo_len(&s);
         for (c, p) in [
             ("foundation", json!({})),
-            ("foundation", json!({"type": "pier"})),
-            ("foundation", json!({"type": 3})),
-            ("foundation", json!({"type": "stem", "footingDepth": 0.2})),
-            ("foundation", json!({"type": "stem", "footingDepth": 0.59})),
-            ("foundation", json!({"type": "stem", "footingDepth": 5.1})),
-            ("foundation", json!({"type": "stem", "footingDepth": "deep"})),
-            ("foundation", json!({"type": "stem", "footingDepth": -1.2})),
-            ("foundation", json!({"type": "stem", "level": "Moon"})),
-            ("foundation", json!({"type": "stem", "level": 7})),
-            ("foundation", json!({"type": "stem", "level": -1})),
-            ("foundation", json!({"type": "stem", "level": [0]})),
-            ("foundation.edit", json!({"id": "fd9", "type": "slab"})),
-            ("foundation.edit", json!({"id": "fd0", "type": "pier"})),
+            ("foundation", json!({"kind": "pier"})),
+            ("foundation", json!({"kind": 3})),
+            ("foundation", json!({"kind": "stem", "footingDepth": 0.2})),
+            ("foundation", json!({"kind": "stem", "footingDepth": 0.59})),
+            ("foundation", json!({"kind": "stem", "footingDepth": 5.1})),
+            ("foundation", json!({"kind": "stem", "footingDepth": "deep"})),
+            ("foundation", json!({"kind": "stem", "footingDepth": -1.2})),
+            ("foundation", json!({"kind": "stem", "level": "Moon"})),
+            ("foundation", json!({"kind": "stem", "level": 7})),
+            ("foundation", json!({"kind": "stem", "level": -1})),
+            ("foundation", json!({"kind": "stem", "level": [0]})),
+            ("foundation.edit", json!({"id": "fd9", "kind": "slab"})),
+            ("foundation.edit", json!({"id": "fd0", "kind": "pier"})),
             ("foundation.edit", json!({"id": "fd0", "footingDepth": 99})),
             ("foundation.edit", json!({"id": "fd0", "footingDepth": 0.3})),
-            ("foundation.edit", json!({"type": "slab"})),
+            ("foundation.edit", json!({"kind": "slab"})),
             ("foundation.delete", json!({"id": "sf0"})),
             ("foundation.delete", json!({"id": "fd4294967296"})),
             ("foundation.delete", json!({})),
         ] {
             assert!(s.execute(c, &p).is_err(), "{c} {p} is refused");
         }
-        let err = s.execute("foundation", &json!({"type": "stem", "footingDepth": 0.2})).unwrap_err().to_string();
+        let err = s.execute("foundation", &json!({"kind": "stem", "footingDepth": 0.2})).unwrap_err().to_string();
         assert!(err.contains("Level 1") && err.contains("0.60"), "{err}");
         assert_eq!(*s.doc().unwrap(), before, "nothing changed");
         assert_eq!(undo_len(&s), n, "no undo step");
         // The lowest footing depth is allowed.
-        s.execute("foundation", &json!({"type": "stem", "footingDepth": 0.6})).unwrap();
+        s.execute("foundation", &json!({"kind": "stem", "footingDepth": 0.6})).unwrap();
         // A level with no wall on grade, and a drawing with none at all.
         s.execute("level", &json!({"name": "Upper", "elevation": 2.7})).unwrap();
         s.execute(
@@ -577,12 +560,12 @@ mod tests {
         )
         .unwrap();
         let before = s.doc().unwrap().clone();
-        assert!(s.execute("foundation", &json!({"type": "stem", "level": "Upper"})).is_err());
+        assert!(s.execute("foundation", &json!({"kind": "stem", "level": "Upper"})).is_err());
         assert_eq!(*s.doc().unwrap(), before);
         let mut empty = Session::new();
         empty.execute("wall", &json!({"points": [[0, 0], [4, 0]], "thickness": 0.1, "type": "interior"})).unwrap();
         let before = empty.doc().unwrap().clone();
-        assert!(empty.execute("foundation", &json!({"type": "stem"})).is_err());
+        assert!(empty.execute("foundation", &json!({"kind": "stem"})).is_err());
         assert_eq!(*empty.doc().unwrap(), before);
     }
 
@@ -596,7 +579,7 @@ mod tests {
             }
         }
         let before = s.doc().unwrap().clone();
-        assert!(s.execute("foundation", &json!({"type": "stem"})).is_err());
+        assert!(s.execute("foundation", &json!({"kind": "stem"})).is_err());
         assert_eq!(*s.doc().unwrap(), before);
     }
 
@@ -605,7 +588,7 @@ mod tests {
         let mut s = house();
         s.execute("level", &json!({"name": "Basement", "elevation": -2.7})).unwrap();
         house_walls(&mut s, Some("Basement"));
-        let r = s.execute("foundation", &json!({"type": "stem"})).unwrap();
+        let r = s.execute("foundation", &json!({"kind": "stem"})).unwrap();
         assert_eq!(strings(&r["foundations"]), vec!["fd0"]);
         assert_eq!(strings(&r["walls"]), vec!["w6", "w7", "w8", "w9"]);
         assert_eq!(strings(&r["concrete"]), vec!["w6", "w7", "w8", "w9"]);
@@ -619,13 +602,13 @@ mod tests {
         assert!(d.arch.walls.iter().filter(|w| w.base_level == 0).all(|w| w.wall_type != "Concrete 0.2"));
         assert_eq!(d.arch.types.iter().filter(|t| t.name == "Concrete 0.2").count(), 1);
         // Again: the type is not added twice; deleting the foundation keeps the wall types.
-        s.execute("foundation", &json!({"type": "stem"})).unwrap();
+        s.execute("foundation", &json!({"kind": "stem"})).unwrap();
         s.execute("foundation.delete", &json!({"id": "fd0"})).unwrap();
         let d = s.doc().unwrap();
         assert_eq!(d.arch.types.iter().filter(|t| t.name == "Concrete 0.2").count(), 1);
         assert!(d.arch.walls.iter().filter(|w| w.base_level == 1 && w.exterior).all(|w| w.wall_type == "Concrete 0.2"));
         // Any footing depth suits a basement (its footing sits under the floor structure).
-        s.execute("foundation", &json!({"type": "stem", "footingDepth": 0.3})).unwrap();
+        s.execute("foundation", &json!({"kind": "stem", "footingDepth": 0.3})).unwrap();
     }
 
     #[test]
@@ -633,7 +616,7 @@ mod tests {
         let mut s = house();
         let r = s.execute("arch.inspect", &json!({"walls": true})).unwrap();
         assert!(r.get("foundations").is_none(), "only on request");
-        s.execute("foundation", &json!({"type": "stem"})).unwrap();
+        s.execute("foundation", &json!({"kind": "stem"})).unwrap();
         let r = s.execute("arch.inspect", &json!({"foundations": true})).unwrap();
         let rows = r["foundations"].as_array().unwrap();
         assert_eq!(rows.len(), 1);
@@ -641,7 +624,7 @@ mod tests {
         assert_eq!(row["id"], "fd0");
         assert_eq!(row["handle"], handle_json(foundation_handle(ArchId(0))));
         assert_eq!(row["level"], 0);
-        assert_eq!(row["type"], "stem");
+        assert_eq!(row["kind"], "stem");
         assert_eq!(row["footingDepth"], 1.2);
         assert_eq!(row["basement"], false);
         assert_eq!(strings(&row["walls"]), vec!["w0", "w1", "w2", "w3"]);

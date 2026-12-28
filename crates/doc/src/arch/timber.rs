@@ -75,19 +75,19 @@ impl PostParts {
     /// What is wrong with the parts on a post of `size` and `height`, if anything.
     pub fn check(&self, size: f64, height: f64) -> Result<(), String> {
         section_or_none("topSize", self.top_size)?;
-        within("base", self.base, 0.0, MAX_PART)?;
-        within("capital", self.capital, 0.0, MAX_PART)?;
+        within("baseHeight", self.base, 0.0, MAX_PART)?;
+        within("capitalHeight", self.capital, 0.0, MAX_PART)?;
         within("projection", self.projection, 0.0, MAX_PROJECTION)?;
-        within("pair", self.pair, 0.0, MAX_PART)?;
+        within("pairSpacing", self.pair, 0.0, MAX_PART)?;
         let widest = size.max(self.top_size);
         let trimmed = widest + if self.base > 0.0 || self.capital > 0.0 { 2.0 * self.projection } else { 0.0 };
         if self.pair > 0.0 && self.pair < trimmed {
-            return Err(format!("paired posts must stand at least {trimmed:.3} m apart (`pair`)"));
+            return Err(format!("paired posts must stand at least {trimmed:.3} m apart (`pairSpacing`)"));
         }
         if let Some(p) = &self.pier {
             within("pierWidth", p.width, FRAMING_SECTION.0, FRAMING_SECTION.1)?;
             within("pierHeight", p.height, 0.01, MAX_PART)?;
-            within("pierCap", p.cap, 0.0, 1.0)?;
+            within("pierCapThickness", p.cap, 0.0, 1.0)?;
             within("capOverhang", p.cap_overhang, 0.0, MAX_PROJECTION)?;
             if p.width < size {
                 return Err("`pierWidth` must not be less than the post's size".to_string());
@@ -273,15 +273,15 @@ impl BeamParts {
             }
             within("archDepth", a.depth, FRAMING_SECTION.0, FRAMING_SECTION.1)?;
             section_or_none("archWidth", a.width)?;
-            section_or_none("keystone", a.keystone)?;
+            section_or_none("keystoneWidth", a.keystone)?;
         }
         if let Some(b) = &self.brace {
             within("braceReach", b.reach, 0.05, MAX_PART)?;
             within("braceDrop", b.drop, 0.05, MAX_PART)?;
-            within("braceSize", b.size, FRAMING_SECTION.0, FRAMING_SECTION.1)?;
+            within("braceThickness", b.size, FRAMING_SECTION.0, FRAMING_SECTION.1)?;
             within("braceWidth", b.width, FRAMING_SECTION.0, FRAMING_SECTION.1)?;
             if matches!(b.shape, BraceShape::Straight | BraceShape::Curved) && b.size > 0.6 * b.reach.min(b.drop) {
-                return Err("`braceSize` must not pass 0.6 of the brace's reach or drop".to_string());
+                return Err("`braceThickness` must not pass 0.6 of the brace's reach or drop".to_string());
             }
         }
         if self.arch.is_some() && self.brace.is_some() {

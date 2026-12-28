@@ -26,7 +26,7 @@ expect_hits(rr, [(p, None) for p in RISE + KEEP], "before the vault (the walls a
 print("ok: before the vault, every ceiling is flat at 2.4 and nothing is above the 2.4 m walls at the probe points")
 
 # 2. The south room vaulted: its ceiling follows the underside, its walls rise, the rest stays as it was.
-rr = run_ok(HOUSE + [GABLE, cmd('room', {"id": S, "flatCeiling": False}), QUERY,
+rr = run_ok(HOUSE + [GABLE, cmd('room.edit', {"id": S, "flatCeiling": False}), QUERY,
                      cmd('library.place', {"item": "light-pendant", "at": [5, 2]}), INSPECT16], "S vaulted")
 expect_ceilings(rr, PTS, [3.45, 2.70, 2.4], f"S ({S}) vaulted under the 6/12 gable, NW ({NW}) flat")
 expect_hits(rr, [(RISE[0], ('wall', 'w4')), (RISE[1], ('wall', 'w0')), (KEEP[0], None), (KEEP[1], None)],

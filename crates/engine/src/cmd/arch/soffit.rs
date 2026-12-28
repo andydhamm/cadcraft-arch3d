@@ -6,6 +6,7 @@
 //! comes from the cabinets' tops. Every change reseats the ceiling items on the level
 //! (`seated_ceiling_items` before, `reseat` after) so lights and furnishings follow the underside.
 
+use super::level_ref::given_level;
 use super::paint::with_materials;
 use cadcraft_arch::ceiling::soffit::{interior_point, snap_rect, soffit_bottom, soffit_ring, validate};
 use cadcraft_arch::ceiling::{finished_ceiling_at, reseat, room_at_point, seated_ceiling_items};
@@ -14,7 +15,7 @@ use cadcraft_doc::arch::{ArchId, ArchModel, CEILING_LAYER, Soffit, cabinet_label
 use cadcraft_geom::Vec2;
 use serde_json::{Map, Value, json};
 
-use crate::cmd::{CommandSpec, bad, str_param};
+use crate::cmd::{CommandSpec, bad};
 use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
 use crate::{Result, Session};
 
@@ -200,32 +201,14 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("soffit", "Soffit", |s, p| with_materials("soffit", s, p, run_soffit))
             .menu(&["Architecture", "Roof and Ceilings", "Soffit"])
-            .params("{rect: [[x0,y0],[x1,y1]] | polygon: [[x,y],...] | over: [\"cb3\",...], bottom?: m | depth?: m, material?: key, moldings?: bool (default true: the room's run round it), level?: name | index}")
             .interactive(|_| Ok(Box::new(SoffitM::default()))),
-        CommandSpec::new("soffit.edit", "Edit Soffit", |s, p| with_materials("soffit.edit", s, p, run_soffit_edit))
-            .menu(&["Architecture", "Roof and Ceilings", "Edit Soffit"])
-            .params("{id: \"sf0\", rect?: [[x0,y0],[x1,y1]] | polygon?: [[x,y],...], bottom?: m | depth?: m, material?: key | null, moldings?: bool}"),
-        CommandSpec::new("soffit.delete", "Delete Soffit", run_soffit_delete)
-            .menu(&["Architecture", "Roof and Ceilings", "Delete Soffit"])
-            .params("{id: \"sf0\"}"),
+        CommandSpec::new("soffit.edit", "Edit Soffit", |s, p| with_materials("soffit.edit", s, p, run_soffit_edit)).menu(&[
+            "Architecture",
+            "Roof and Ceilings",
+            "Edit Soffit",
+        ]),
+        CommandSpec::new("soffit.delete", "Delete Soffit", run_soffit_delete).menu(&["Architecture", "Roof and Ceilings", "Delete Soffit"]),
     ]
-}
-
-/// A level named by `raw`: its name (exactly, else ignoring case), or its index as a number or a
-/// numeric string.
-fn parse_level(cmd: &str, model: &ArchModel, raw: &Value) -> Result<u32> {
-    let found = match raw {
-        Value::Number(n) => n.as_u64().and_then(|i| u32::try_from(i).ok()).filter(|i| model.level(*i).is_some()),
-        Value::String(s) => model
-            .levels
-            .iter()
-            .find(|l| l.name == *s)
-            .or_else(|| model.levels.iter().find(|l| l.name.eq_ignore_ascii_case(s.trim())))
-            .map(|l| l.index)
-            .or_else(|| s.trim().parse::<u32>().ok().filter(|i| model.level(*i).is_some())),
-        _ => return Err(bad(cmd, "`level` must be a level name or index")),
-    };
-    found.ok_or_else(|| bad(cmd, format!("unknown level {raw}")))
 }
 
 /// `sf<n>` (or a bare number) to an id.
@@ -318,15 +301,24 @@ fn ring_json(model: &ArchModel, s: &Soffit) -> Value {
     Value::Array(soffit_ring(model, s).unwrap_or_default().into_iter().map(point_json).collect())
 }
 
+/// How high the floor of level `index` is.
+fn level_z(model: &ArchModel, index: u32) -> f64 {
+    model.level(index).map_or(0.0, |l| l.elevation)
+}
+
 /// The reply of `soffit` and `soffit.edit`.
 fn reply(model: &ArchModel, s: &Soffit) -> Value {
+    let bottom = soffit_bottom(model, s);
     let ip = soffit_ring(model, s).and_then(|r| interior_point(&r));
+    let top = ip.and_then(|p| finished_ceiling_at(model, s.level, p));
     json!({
         "soffit": soffit_label(s.id),
         "handle": handle_json(soffit_handle(s.id)),
         "polygon": ring_json(model, s),
-        "bottom": soffit_bottom(model, s),
-        "top": ip.and_then(|p| finished_ceiling_at(model, s.level, p)),
+        "bottom": bottom.map(|z| z - level_z(model, s.level)),
+        "bottomZ": bottom,
+        "top": top.map(|z| z - level_z(model, s.level)),
+        "topZ": top,
         "moldings": !s.no_moldings,
         "room": ip.and_then(|p| room_at_point(model, s.level, p)).map(|r| room_label(r.id)),
     })
@@ -335,10 +327,7 @@ fn reply(model: &ArchModel, s: &Soffit) -> Value {
 fn run_soffit(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "soffit";
     let model = s.doc()?.arch.clone();
-    let level = match p.get("level").filter(|v| !v.is_null()) {
-        Some(raw) => parse_level(cmd, &model, raw)?,
-        None => 0,
-    };
+    let level = given_level(cmd, "level", &model, p)?.unwrap_or(0);
     let given = |k: &str| p.get(k).is_some_and(|v| !v.is_null());
     if [given("rect"), given("polygon"), given("over")].iter().filter(|g| **g).count() != 1 {
         return Err(bad(cmd, "exactly one of `rect`, `polygon` or `over` is required"));
@@ -446,18 +435,21 @@ fn run_soffit_delete(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// A soffit's `arch.inspect` row.
 fn soffit_row(model: &ArchModel, s: &Soffit) -> Value {
+    let bottom = soffit_bottom(model, s);
     let ring = soffit_ring(model, s).unwrap_or_default();
     let tops = ring.iter().filter(|v| v.is_finite()).filter_map(|v| finished_ceiling_at(model, s.level, *v));
     let (lo, hi) = tops.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), z| (lo.min(z), hi.max(z)));
-    let top = if lo.is_finite() && hi.is_finite() { json!([lo, hi]) } else { Value::Null };
+    let top = (lo.is_finite() && hi.is_finite()).then_some([lo, hi]);
     let room = interior_point(&ring).and_then(|p| room_at_point(model, s.level, p)).map(|r| room_label(r.id));
     json!({
         "id": soffit_label(s.id),
         "handle": handle_json(soffit_handle(s.id)),
         "level": s.level,
         "polygon": Value::Array(ring.into_iter().map(point_json).collect()),
-        "bottom": soffit_bottom(model, s),
-        "top": top,
+        "bottom": bottom.map(|z| z - level_z(model, s.level)),
+        "bottomZ": bottom,
+        "top": top.map(|t| t.map(|z| z - level_z(model, s.level))),
+        "topZ": top,
         "depth": s.depth,
         "over": s.over.iter().map(|c| cabinet_label(*c)).collect::<Vec<_>>(),
         "moldings": !s.no_moldings,
@@ -536,6 +528,25 @@ mod tests {
         assert_eq!(s.doc().unwrap().arch.soffits.len(), 1);
         assert_eq!(s.undo().unwrap().as_deref(), Some("Soffit"));
         assert!(s.doc().unwrap().arch.soffits.is_empty());
+    }
+
+    /// `bottom` came back as a height above the drawing's zero, so giving it back on an upper level was refused or
+    /// moved the soffit.
+    #[test]
+    fn the_bottom_of_a_soffit_is_read_as_it_is_given() {
+        let mut s = Session::new();
+        s.execute("level", &json!({"name": "Upper", "elevation": 3.0, "ceilingHeight": 2.7})).unwrap();
+        s.execute("wall", &json!({"points": [[0, 0], [4, 0], [4, 4], [0, 4], [0, 0]], "level": 1})).unwrap();
+        s.execute("room", &json!({"polygon": [[0, 0], [4, 0], [4, 4], [0, 4], [0, 0]], "level": 1})).unwrap();
+        let made = s.execute("soffit", &json!({"rect": [[0.5, 0.5], [1.5, 1.5]], "bottom": 2.0, "level": 1})).unwrap();
+        let row = s.execute("arch.inspect", &json!({"soffits": true})).unwrap()["soffits"][0].clone();
+        for r in [&made, &row] {
+            assert!((r["bottom"].as_f64().unwrap() - 2.0).abs() < 1e-9 && (r["bottomZ"].as_f64().unwrap() - 5.0).abs() < 1e-9, "{r}");
+        }
+        let number = |v: &Value| if v.is_array() { v[0].as_f64().unwrap() } else { v.as_f64().unwrap() };
+        for r in [&made, &row] {
+            assert!((number(&r["top"]) - 2.7).abs() < 1e-9 && (number(&r["topZ"]) - 5.7).abs() < 1e-9, "{r}");
+        }
     }
 
     #[test]

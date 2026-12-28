@@ -214,7 +214,7 @@ fn choose_arch(app: &mut CadApp, rest: &str) {
         "gable" => {
             if let Some(wall) = app.session.doc().ok().and_then(|d| d.arch.walls.iter().find(|w| cadcraft_doc::arch::wall_label(w.id) == label)) {
                 let gable = !matches!(wall.roof_directive, cadcraft_doc::arch::RoofDirective::Gable);
-                if let Err(e) = app.run("wall.gable", json!({ "wall": label, "gable": gable })) {
+                if let Err(e) = app.run("wall.gable", json!({ "id": label, "gable": gable })) {
                     app.session.echo(e);
                 }
             }
@@ -233,7 +233,8 @@ fn choose_arch(app: &mut CadApp, rest: &str) {
             }
         }
         "replace" => crate::pane3d::begin_replace(app, label),
-        "delete" => match app.run(&format!("{prefix}.delete"), params) {
+        // A drawing has one terrain, so its command takes no id.
+        "delete" => match app.run(&format!("{prefix}.delete"), if prefix == "terrain" { json!({}) } else { params }) {
             Ok(_) => app.session.set_selection(Vec::new()),
             Err(e) => app.session.echo(e),
         },
@@ -926,7 +927,7 @@ mod arch_tests {
     fn gable_entry_checked_when_wall_is_gable() {
         let mut app = CadApp::new(Session::new(), crate::Services::default());
         app.run("wall", json!({ "points": [[0.0, 0.0], [10.0, 0.0]] })).unwrap();
-        app.run("wall.gable", json!({ "wall": "w0", "gable": true })).unwrap();
+        app.run("wall.gable", json!({ "id": "w0", "gable": true })).unwrap();
         app.session.set_selection(vec![cadcraft_doc::arch::arch_handle(ArchId(0))]);
         let checked = arch_entries(&app)
             .into_iter()
@@ -942,7 +943,7 @@ mod arch_tests {
     fn gable_entry_unchecked_when_wall_is_hip() {
         let mut app = CadApp::new(Session::new(), crate::Services::default());
         app.run("wall", json!({ "points": [[0.0, 0.0], [10.0, 0.0]] })).unwrap();
-        app.run("wall.gable", json!({ "wall": "w0", "gable": false })).unwrap();
+        app.run("wall.gable", json!({ "id": "w0", "gable": false })).unwrap();
         app.session.set_selection(vec![cadcraft_doc::arch::arch_handle(ArchId(0))]);
         let checked = arch_entries(&app)
             .into_iter()
@@ -1146,6 +1147,17 @@ mod arch_tests {
         app.session.set_selection(vec![cadcraft_doc::arch::cabinet_handle(ArchId(0))]);
         let labels = labels(&app);
         assert!(labels.iter().any(|l| l == "Delete"), "the entries are back: {labels:?}");
+    }
+
+    /// A drawing has one terrain: its command takes no id, and the entry gives none.
+    #[test]
+    fn the_terrain_is_deleted_from_its_menu() {
+        let mut app = CadApp::new(Session::new(), crate::Services::default());
+        app.run("terrain", json!({"boundary": [[-30, -30], [30, -30], [30, 30], [-30, 30]], "pad": true})).unwrap();
+        app.session.set_selection(vec![cadcraft_doc::arch::terrain_handle(None)]);
+        let delete = id_of(&app, "Delete").expect("Delete");
+        choose(&mut app, &delete);
+        assert!(app.session.doc().unwrap().arch.terrain.is_none(), "the terrain is gone");
     }
 
     /// A hardware set through the menu, and No Hardware clearing it again.

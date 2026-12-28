@@ -1,7 +1,8 @@
 //! The `roofauto` command: generate automatic roofs from walls.
 
+use super::level_ref::given_level;
 use super::roofstyle::{OwnEaves, own_eaves, refusal, shape_params, trim_params, with_not_built};
-use crate::cmd::{CommandSpec, bad, f64_or, str_param};
+use crate::cmd::{CommandSpec, bad, f64_or};
 use crate::{Accept, EngineError, Input, Interactive, Prompt, Result, Session, Step};
 use cadcraft_arch::roof::{RoofError, build_roof, build_roof_or_plain, top_level};
 use cadcraft_doc::{
@@ -12,14 +13,13 @@ use serde_json::{Value, json};
 
 /// Command specs for the roofauto module.
 pub fn specs() -> Vec<CommandSpec> {
-    vec![CommandSpec::new("roofauto", "Roof Automatic", run_roofauto)
-        .menu(&["Architecture", "Roof and Ceilings", "Roof", "Automatic"])
-        .alias(&["ra"])
-        .params("{pitchRise?, pitchRun?, overhang?, thickness?, fascia?, soffit?, level?: name or index (default the top level; only what no higher storey stands on is roofed), walls?: [{wall, directive, pitch?, overhang?, eaveHeight?}], style?: hip|gable|shed|flat|gambrel|mansard|dutchGable|halfHip|arched|curved, lowWall?, upperRise?, breakHeight?, rise?, through?: [[run, height]], fall?, parapet?, parapetCap?, returns?, rafterTails?, rafterEnd?: plumb|taper, gableTrim?: none|beams|truss, beamSpacing?, memberWidth?, memberDepth?, gutters?}")
-        .interactive(|_| Ok(Box::new(RoofAutoM::default()))),
-    CommandSpec::new("wall.gable", "Gable End", run_wall_gable)
-        .menu(&["Architecture", "Roof and Ceilings", "Gable End"])
-        .params("{wall: \"w1\", gable: bool}")]
+    vec![
+        CommandSpec::new("roofauto", "Roof Automatic", run_roofauto)
+            .menu(&["Architecture", "Roof and Ceilings", "Roof", "Automatic"])
+            .alias(&["ra"])
+            .interactive(|_| Ok(Box::new(RoofAutoM::default()))),
+        CommandSpec::new("wall.gable", "Gable End", run_wall_gable).menu(&["Architecture", "Roof and Ceilings", "Gable End"]),
+    ]
 }
 
 /// Interactive `roofauto` machine. With no automatic roof on the top level the click builds one at
@@ -226,17 +226,15 @@ impl Interactive for RoofAutoM {
                     return Ok(Step::Continue);
                 }
                 let cur = existing_auto(s).unwrap_or_default();
-                let run = if cur.pitch_run.is_finite() && cur.pitch_run > 0.0 { cur.pitch_run } else { 12.0 };
                 let rise12 = self.rise_now(s, &cur);
                 let shape = self.shape(s);
                 let mut params = json!({
-                    "pitchRise": rise12 * run / 12.0,
-                    "pitchRun": run,
+                    "pitch": rise12,
                     "overhang": self.overhang.unwrap_or(cur.overhang),
                     "thickness": cur.thickness,
                     "soffit": cur.soffit,
                     "style": shape.style.key(),
-                    "parapet": shape.parapet.map_or(0.0, |p| p.height),
+                    "parapetHeight": shape.parapet.map_or(0.0, |p| p.height),
                     "rise": shape.rise,
                     "breakHeight": shape.break_height,
                 });
@@ -287,10 +285,7 @@ pub(super) fn change_end(s: &mut Session, id: ArchId, change: impl Fn(&mut Wall)
 fn run_wall_gable(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "wall.gable";
     let obj = p.as_object().ok_or_else(|| bad(cmd, "parameters must be an object"))?;
-    if let Some(k) = obj.keys().find(|k| !matches!(k.as_str(), "wall" | "gable")) {
-        return Err(bad(cmd, format!("unknown parameter `{k}`")));
-    }
-    let id_str = obj.get("wall").and_then(Value::as_str).ok_or_else(|| bad(cmd, "`wall` must be a wall id such as `w1`"))?;
+    let id_str = obj.get("id").and_then(Value::as_str).ok_or_else(|| bad(cmd, "`id` must be a wall id such as `w1`"))?;
     let id = id_str.parse::<ArchId>().map_err(|_| bad(cmd, format!("invalid wall id `{id_str}`")))?;
 
     // Strictly require a boolean for `gable`.
@@ -310,21 +305,19 @@ fn run_roofauto(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "roofauto";
 
     // Parse and validate parameters
-    let kept = stored_roof(s, p)?;
+    let mut kept = stored_roof(s, p)?;
+    kept.restate_in_12();
     let shape = shape_params(cmd, &s.doc()?.arch, p, &kept.shape)?;
     let trim = trim_params(cmd, p, &kept.trim)?;
-    let pitch_run = f64_or(p, "pitchRun", 12.0);
-    let pitch_rise = f64_or(p, "pitchRise", shape.style.default_rise() * pitch_run / 12.0);
+    let pitch_run = 12.0;
+    let pitch_rise = f64_or(p, "pitch", shape.style.default_rise());
     let overhang = f64_or(p, "overhang", 0.0);
     let thickness = f64_or(p, "thickness", 0.2);
     let fascia = p.get("fascia").and_then(Value::as_bool).unwrap_or(true);
     let soffit = p.get("soffit").and_then(Value::as_bool).unwrap_or(true);
 
     if !pitch_rise.is_finite() || pitch_rise < 0.0 {
-        return Err(bad(cmd, "`pitchRise` must be finite and non-negative"));
-    }
-    if !pitch_run.is_finite() || pitch_run <= 0.0 {
-        return Err(bad(cmd, "`pitchRun` must be finite and positive"));
+        return Err(bad(cmd, "`pitch` must be finite and non-negative"));
     }
     if !overhang.is_finite() || overhang < 0.0 || overhang > 5.0 {
         return Err(bad(cmd, "overhang must be between 0 and 5"));
@@ -332,6 +325,9 @@ fn run_roofauto(s: &mut Session, p: &Value) -> Result<Value> {
     if !thickness.is_finite() || thickness <= 0.0 || thickness > 2.0 {
         return Err(bad(cmd, "`thickness` must be between 0 and 2"));
     }
+
+    // Parse level
+    let level = given_level(cmd, "level", &s.doc()?.arch, p)?;
 
     // Parse per-wall directives
     let mut directives: Vec<WallEnd> = Vec::new();
@@ -347,7 +343,7 @@ fn run_roofauto(s: &mut Session, p: &Value) -> Result<Value> {
                     return Err(bad(cmd, format!("wall `{wall_id_str}` not found")));
                 }
 
-                let directive_str = w.get("directive").and_then(Value::as_str).unwrap_or("auto");
+                let directive_str = w.get("roof").and_then(Value::as_str).unwrap_or("auto");
                 let directive = RoofDirective::parse(directive_str).ok_or_else(|| bad(cmd, format!("unknown directive `{directive_str}`")))?;
 
                 let w_pitch = w.get("pitch").and_then(Value::as_f64).filter(|v| v.is_finite());
@@ -359,12 +355,13 @@ fn run_roofauto(s: &mut Session, p: &Value) -> Result<Value> {
     }
 
     // Determine target level
-    let target_level = roof_level(cmd, &s.doc()?.arch, p)?;
+    let target_level = level.unwrap_or(top_level(&s.doc()?.arch));
 
     // Build roof on a copy of the model to validate
     let mut model = s.doc()?.arch.clone();
 
     // Apply directives to walls in the model copy
+    super::roofstyle::restate_in_12(&mut model, target_level);
     apply_ends(&mut model, &directives);
 
     // Construct a temporary Roof object for build_roof
@@ -391,6 +388,8 @@ fn run_roofauto(s: &mut Session, p: &Value) -> Result<Value> {
     doc.ensure_layer("A-ROOF");
     let mut rebuilt = false;
     let seated = cadcraft_arch::ceiling::seated_ceiling_items(&doc.arch, target_level);
+
+    super::roofstyle::restate_in_12(&mut doc.arch, target_level);
 
     // Find existing roof for this level
     let existing_idx = doc.arch.roofs.iter().position(|r| r.level == target_level);
@@ -434,7 +433,7 @@ fn run_roofauto(s: &mut Session, p: &Value) -> Result<Value> {
         "projectedArea": projected_area,
         "rebuilt": rebuilt
     });
-    with_not_built(s, p, id, reply)
+    with_not_built("roofauto", s, p, id, reply)
 }
 
 /// What the roof does over one wall: `(wall, directive, pitch, eaves)`.
@@ -453,25 +452,17 @@ fn apply_ends(model: &mut cadcraft_doc::arch::ArchModel, ends: &[WallEnd]) {
     }
 }
 
-/// The level `p` names, by its name or its index; else the top one.
-fn roof_level(cmd: &str, arch: &cadcraft_doc::arch::ArchModel, p: &Value) -> Result<u32> {
-    match p.get("level").filter(|v| !v.is_null()) {
-        Some(v) => super::views::level_of(cmd, arch, v),
-        None => Ok(top_level(arch)),
-    }
-}
-
 /// The automatic roof `p` rebuilds: its style and its trim stay unless `p` names others.
 fn stored_roof(s: &Session, p: &Value) -> Result<Roof> {
     let arch = &s.doc()?.arch;
-    let level = roof_level("roofauto", arch, p)?;
+    let level = given_level("roofauto", "level", arch, p)?.unwrap_or(top_level(arch));
     Ok(arch.roofs.iter().find(|r| r.level == level && !r.manual && !r.hand_edited).cloned().unwrap_or_default())
 }
 
 /// Rebuild every automatic roof from the model's current walls.
 ///
 /// A roof is "automatic" when it is neither `manual` nor `hand_edited`. It is
-/// rebuilt from its stored `pitchRise`/`pitchRun`/`overhang`/`thickness` via the
+/// rebuilt from its stored rise, run, `overhang`/`thickness` via the
 /// same path `run_roofauto` uses (`build_roof`). A roof whose rebuild fails
 /// (e.g. the walls no longer close a supporting exterior footprint) is dropped
 /// rather than left half-built, as is a second one on its level, but one that ends at a storey whose outline is open
@@ -597,7 +588,7 @@ mod tests {
     fn new_session_with_level() -> Session {
         let mut s = Session::new();
         let d = s.doc_mut().unwrap();
-        d.arch.levels.push(Level { name: "ground".to_string(), ceiling_height: 2.4, structure: 0.3, ..Default::default() });
+        d.arch.levels.push(Level { index: 1, name: "ground".to_string(), ceiling_height: 2.4, structure: 0.3, ..Default::default() });
         d.touch_arch();
         s
     }
@@ -621,7 +612,7 @@ mod tests {
         assert_eq!(s.doc().unwrap().arch.roofs.len(), 1);
         assert!(!s.doc().unwrap().arch.roofs[0].planes.is_empty());
         // The JSON form is still refused for bad parameters.
-        assert!(s.execute("roofauto", &json!({"pitchRun": 0.0})).is_err());
+        assert!(s.execute("roofauto", &json!({"pitch": -1.0})).is_err());
     }
 
     #[test]
@@ -662,7 +653,7 @@ mod tests {
 
     /// Round trip: typing a new pitch through the prompt (Pitch keyword, value, Enter)
     /// rebuilds the roof with that pitch and stores it (the existing test covers
-    /// Overhang; this pins the Pitch arm and the rise-per-12 -> pitchRise conversion).
+    /// Overhang; this pins the Pitch arm and the rise-per-12 -> pitch).
     #[test]
     fn roofauto_tool_pitch_round_trip() {
         let mut s = rect_session();
@@ -869,11 +860,11 @@ mod tests {
     fn wall_gable_sets_and_clears_the_directive() {
         let mut s = rect_session();
         let id = wall_ids(&s)[0].clone();
-        let r = s.execute("wall.gable", &json!({"wall": id, "gable": true})).unwrap();
+        let r = s.execute("wall.gable", &json!({"id": id, "gable": true})).unwrap();
         assert_eq!(r["roof"], "gable");
         assert_eq!(r["wall"], id.as_str());
         assert_eq!(s.doc().unwrap().arch.walls[0].roof_directive, RoofDirective::Gable);
-        let r = s.execute("wall.gable", &json!({"wall": id, "gable": false})).unwrap();
+        let r = s.execute("wall.gable", &json!({"id": id, "gable": false})).unwrap();
         assert_eq!(r["roof"], "hip");
         assert_eq!(s.doc().unwrap().arch.walls[0].roof_directive, RoofDirective::Hip);
     }
@@ -886,7 +877,7 @@ mod tests {
         let ids = wall_ids(&s);
         let mut n = 0;
         for i in [0usize, 2] {
-            let r = s.execute("wall.gable", &json!({"wall": ids[i], "gable": true})).unwrap();
+            let r = s.execute("wall.gable", &json!({"id": ids[i], "gable": true})).unwrap();
             n = r["roofsRebuilt"].as_u64().unwrap();
         }
         assert_eq!(n, 1);
@@ -898,14 +889,14 @@ mod tests {
         let mut s = rect_session();
         for p in [
             json!({}),
-            json!({"wall": "w1"}),
+            json!({"id": "w1"}),
             json!({"gable": true}),
-            json!({"wall": "w1", "gable": "yes"}),
-            json!({"wall": "w1", "gable": 1}),
-            json!({"wall": "w999", "gable": true}),
-            json!({"wall": "zzz", "gable": true}),
-            json!({"wall": 5, "gable": true}),
-            json!({"wall": "w1", "gable": true, "junk": 1}),
+            json!({"id": "w1", "gable": "yes"}),
+            json!({"id": "w1", "gable": 1}),
+            json!({"id": "w999", "gable": true}),
+            json!({"id": "zzz", "gable": true}),
+            json!({"id": 5, "gable": true}),
+            json!({"id": "w1", "gable": true, "junk": 1}),
             json!([1, 2]),
             json!(null),
         ] {
@@ -919,7 +910,7 @@ mod tests {
         let id = wall_ids(&s)[0].clone();
         // Strict boolean check
         for gable_val in [json!(1), json!(0), json!("true"), json!("false"), json!(null), json!({})] {
-            let p = json!({"wall": id, "gable": gable_val});
+            let p = json!({"id": id, "gable": gable_val});
             assert!(s.execute("wall.gable", &p).is_err(), "should reject non-bool gable: {gable_val}");
         }
     }
@@ -928,14 +919,14 @@ mod tests {
     fn wall_gable_rejects_unknown_params() {
         let mut s = rect_session();
         let id = wall_ids(&s)[0].clone();
-        let p = json!({"wall": id, "gable": true, "extra": 1});
+        let p = json!({"id": id, "gable": true, "extra": 1});
         assert!(s.execute("wall.gable", &p).is_err(), "should reject unknown params");
     }
 
     #[test]
     fn wall_gable_handles_wall_not_found() {
         let mut s = rect_session();
-        let p = json!({"wall": "w999", "gable": true});
+        let p = json!({"id": "w999", "gable": true});
         let r = s.execute("wall.gable", &p);
         assert!(r.is_err());
         if let Err(e) = r {
@@ -950,7 +941,7 @@ mod tests {
         let initial_directive = s.doc().unwrap().arch.walls[0].roof_directive;
 
         // Set gable
-        s.execute("wall.gable", &json!({"wall": id, "gable": true})).unwrap();
+        s.execute("wall.gable", &json!({"id": id, "gable": true})).unwrap();
         assert_eq!(s.doc().unwrap().arch.walls[0].roof_directive, RoofDirective::Gable);
 
         // Undo
@@ -965,14 +956,14 @@ mod tests {
     #[test]
     fn wall_gable_rejects_empty_wall_id() {
         let mut s = rect_session();
-        let p = json!({"wall": "", "gable": true});
+        let p = json!({"id": "", "gable": true});
         assert!(s.execute("wall.gable", &p).is_err(), "should reject empty wall id");
     }
 
     #[test]
     fn wall_gable_rejects_whitespace_wall_id() {
         let mut s = rect_session();
-        let p = json!({"wall": "   ", "gable": true});
+        let p = json!({"id": "   ", "gable": true});
         assert!(s.execute("wall.gable", &p).is_err(), "should reject whitespace wall id");
     }
 
@@ -988,7 +979,7 @@ mod tests {
         let initial_height = s.doc().unwrap().arch.walls[1].height;
 
         // Set gable on wall 0
-        s.execute("wall.gable", &json!({"wall": id0, "gable": true})).unwrap();
+        s.execute("wall.gable", &json!({"id": id0, "gable": true})).unwrap();
 
         // Check wall 1 properties are unchanged
         let wall1 = s.doc().unwrap().arch.walls.iter().find(|w| cadcraft_doc::arch::wall_label(w.id) == id1).unwrap();
@@ -1010,7 +1001,7 @@ mod tests {
         }
 
         let id = wall_ids(&s)[0].clone();
-        let r = s.execute("wall.gable", &json!({"wall": id, "gable": true})).unwrap();
+        let r = s.execute("wall.gable", &json!({"id": id, "gable": true})).unwrap();
 
         // Should report 0 rebuilt because the roof is hand-edited
         assert_eq!(r["roofsRebuilt"].as_u64().unwrap(), 0);
@@ -1026,7 +1017,7 @@ mod tests {
         assert_eq!(s.doc().unwrap().arch.roofs[0].planes.len(), 4);
         let ids = wall_ids(&s);
         for i in [0usize, 2] {
-            s.execute("wall.gable", &json!({"wall": ids[i], "gable": true})).unwrap();
+            s.execute("wall.gable", &json!({"id": ids[i], "gable": true})).unwrap();
         }
         s.doc_mut().unwrap().arch.roofs.clear();
         let r = s.execute("roofauto", &json!({})).unwrap();
@@ -1039,7 +1030,7 @@ mod tests {
         let mut s = new_session_with_level();
         s.execute("wall", &json!({"points": [[0.0, 0.0], [10.0, 0.0], [10.0, 8.0], [0.0, 8.0]], "closed": true, "thickness": 0.2, "exterior": true}))
             .unwrap();
-        let params = json!({"pitchRise": 6.0, "pitchRun": 12.0});
+        let params = json!({"pitch": 6.0});
         s.execute("roofauto", &params).unwrap();
         assert_eq!(s.doc().unwrap().arch.roofs[0].covering, None);
 
@@ -1075,8 +1066,7 @@ mod tests {
         s.execute("wall", &p).unwrap();
 
         let p = json!({
-            "pitchRise": 6.0,
-            "pitchRun": 12.0,
+            "pitch": 6.0,
         });
         let r = s.execute("roofauto", &p).unwrap();
         assert!(r["rebuilt"].as_bool().unwrap());
@@ -1095,7 +1085,7 @@ mod tests {
             }),
         )
         .unwrap();
-        s.execute("roofauto", &json!({ "pitchRise": 6.0, "pitchRun": 12.0 })).unwrap();
+        s.execute("roofauto", &json!({ "pitch": 6.0 })).unwrap();
         assert_eq!(s.doc().unwrap().arch.roofs.len(), 1);
         assert!(!s.doc().unwrap().arch.roofs[0].hand_edited);
         assert!(!s.doc().unwrap().arch.roofs[0].manual);
@@ -1127,7 +1117,7 @@ mod tests {
             }),
         )
         .unwrap();
-        s.execute("roofauto", &json!({ "pitchRise": 6.0, "pitchRun": 12.0 })).unwrap();
+        s.execute("roofauto", &json!({ "pitch": 6.0 })).unwrap();
 
         // Mark the roof hand-edited so wall edits must not rebuild or drop it.
         {
@@ -1167,12 +1157,13 @@ mod tests {
     }
 
     #[test]
-    fn roofauto_rejects_zero_pitch() {
+    fn roofauto_rejects_a_negative_pitch() {
         let mut s = new_session_with_level();
         let p = json!({
-            "pitchRun": 0.0,
+            "pitch": -1.0,
         });
-        assert!(s.execute("roofauto", &p).is_err());
+        let e = s.execute("roofauto", &p).unwrap_err().to_string();
+        assert!(e.contains("`pitch` must"), "{e}");
     }
 
     #[test]
@@ -1188,7 +1179,7 @@ mod tests {
     fn roofauto_rejects_unknown_directive() {
         let mut s = new_session_with_level();
         let p = json!({
-            "walls": [{"wall": "w1", "directive": "unknown"}]
+            "walls": [{"wall": "w1", "roof": "unknown"}]
         });
         assert!(s.execute("roofauto", &p).is_err());
     }
@@ -1197,7 +1188,7 @@ mod tests {
     fn roofauto_rejects_unknown_wall() {
         let mut s = new_session_with_level();
         let p = json!({
-            "walls": [{"wall": "w99", "directive": "auto"}]
+            "walls": [{"wall": "w99", "roof": "auto"}]
         });
         assert!(s.execute("roofauto", &p).is_err());
     }
@@ -1206,9 +1197,8 @@ mod tests {
     fn roofauto_failure_leaves_no_roof() {
         let mut s = new_session_with_level();
         let before = s.doc().unwrap().arch.roofs.len();
-        // Invalid pitch run
         let p = json!({
-            "pitchRun": -1.0,
+            "pitch": -1.0,
         });
         let _ = s.execute("roofauto", &p);
         let after = s.doc().unwrap().arch.roofs.len();
@@ -1224,10 +1214,10 @@ mod tests {
         });
         s.execute("wall", &p).unwrap();
 
-        let p1 = json!({"pitchRise": 6.0, "pitchRun": 12.0});
+        let p1 = json!({"pitch": 6.0});
         s.execute("roofauto", &p1).unwrap();
 
-        let p2 = json!({"pitchRise": 4.0, "pitchRun": 12.0});
+        let p2 = json!({"pitch": 4.0});
         let r = s.execute("roofauto", &p2).unwrap();
         assert!(r["rebuilt"].as_bool().unwrap());
         assert_eq!(s.doc().unwrap().arch.roofs.len(), 1);
@@ -1242,7 +1232,7 @@ mod tests {
         });
         s.execute("wall", &p).unwrap();
 
-        let p_roof = json!({"pitchRise": 6.0, "pitchRun": 12.0});
+        let p_roof = json!({"pitch": 6.0});
         s.execute("roofauto", &p_roof).unwrap();
 
         // Add a wall, should trigger rebuild
@@ -1265,7 +1255,7 @@ mod tests {
         });
         s.execute("wall", &p).unwrap();
 
-        let p_roof = json!({"pitchRise": 6.0, "pitchRun": 12.0});
+        let p_roof = json!({"pitch": 6.0});
         s.execute("roofauto", &p_roof).unwrap();
 
         // Mark as hand edited
@@ -1274,7 +1264,7 @@ mod tests {
         d.touch_arch();
 
         // Try to rebuild
-        let p_roof2 = json!({"pitchRise": 4.0, "pitchRun": 12.0});
+        let p_roof2 = json!({"pitch": 4.0});
         let r = s.execute("roofauto", &p_roof2).unwrap();
         assert_eq!(r["handEdited"].as_bool(), Some(true));
         assert_eq!(r["rebuilt"].as_bool(), Some(false));
@@ -1290,7 +1280,7 @@ mod tests {
         s.execute("wall", &p).unwrap();
 
         let before = s.doc().unwrap().arch.roofs.len();
-        let p_roof = json!({"pitchRise": 6.0, "pitchRun": 12.0});
+        let p_roof = json!({"pitch": 6.0});
         s.execute("roofauto", &p_roof).unwrap();
 
         assert_eq!(s.doc().unwrap().arch.roofs.len(), before + 1);
@@ -1309,8 +1299,7 @@ mod tests {
         s.execute("wall", &p).unwrap();
 
         let p = json!({
-            "pitchRise": 0.0,
-            "pitchRun": 12.0,
+            "pitch": 0.0,
         });
         let r = s.execute("roofauto", &p).unwrap();
         assert!(r["rebuilt"].as_bool().unwrap());
@@ -1355,7 +1344,7 @@ mod tests {
         let wall_id = s.doc().unwrap().arch.walls.first().map(|w| format!("w{}", w.id.0)).unwrap();
         let p = json!({
             "walls": [
-                {"wall": wall_id, "directive": "hip"}
+                {"wall": wall_id, "roof": "hip"}
             ]
         });
         let r = s.execute("roofauto", &p).unwrap();
@@ -1366,7 +1355,7 @@ mod tests {
     fn roofauto_rejects_missing_wall_id() {
         let mut s = new_session_with_level();
         let p = json!({
-            "walls": [{"directive": "hip"}]
+            "walls": [{"roof": "hip"}]
         });
         assert!(s.execute("roofauto", &p).is_err());
     }
@@ -1448,8 +1437,7 @@ mod tests {
         s.execute("wall", &p).unwrap();
 
         let p = json!({
-            "pitchRise": 1000.0,
-            "pitchRun": 12.0,
+            "pitch": 1000.0,
         });
         let r = s.execute("roofauto", &p).unwrap();
         assert!(r["rebuilt"].as_bool().unwrap());
@@ -1467,7 +1455,7 @@ mod tests {
             }),
         )
         .unwrap();
-        s.execute("roofauto", &json!({ "pitchRise": 6.0, "pitchRun": 12.0 })).unwrap();
+        s.execute("roofauto", &json!({ "pitch": 6.0 })).unwrap();
         let d = s.doc().unwrap();
         assert!(d.layers.iter().any(|l| l.name == "A-ROOF"), "A-ROOF not created by roofauto");
         assert_eq!(d.layers.iter().filter(|l| l.name == "A-ROOF").count(), 1, "A-ROOF created more than once");
@@ -1478,7 +1466,7 @@ mod tests {
         let mut s = new_session_with_level();
         // Add a second level
         let d = s.doc_mut().unwrap();
-        d.arch.levels.push(Level { name: "upper".to_string(), ceiling_height: 2.4, structure: 0.3, ..Default::default() });
+        d.arch.levels.push(Level { index: 2, name: "upper".to_string(), ceiling_height: 2.4, structure: 0.3, ..Default::default() });
         d.touch_arch();
 
         // Add exterior walls on both levels
@@ -1504,8 +1492,8 @@ mod tests {
         .unwrap();
 
         // Build auto roofs on both levels
-        s.execute("roofauto", &json!({ "pitchRise": 6.0, "pitchRun": 12.0, "level": "ground" })).unwrap();
-        s.execute("roofauto", &json!({ "pitchRise": 6.0, "pitchRun": 12.0, "level": "upper" })).unwrap();
+        s.execute("roofauto", &json!({ "pitch": 6.0, "level": "ground" })).unwrap();
+        s.execute("roofauto", &json!({ "pitch": 6.0, "level": "upper" })).unwrap();
         assert_eq!(s.doc().unwrap().arch.roofs.len(), 2);
 
         // Edit a wall on the ground level
@@ -1538,7 +1526,7 @@ mod tests {
         .unwrap();
 
         // Build an auto roof and mark it hand-edited
-        s.execute("roofauto", &json!({ "pitchRise": 6.0, "pitchRun": 12.0 })).unwrap();
+        s.execute("roofauto", &json!({ "pitch": 6.0 })).unwrap();
         {
             let d = s.doc_mut().unwrap();
             d.arch.roofs[0].hand_edited = true;
@@ -1547,7 +1535,7 @@ mod tests {
 
         // Add a second level with an auto roof
         let d = s.doc_mut().unwrap();
-        d.arch.levels.push(Level { name: "upper".to_string(), ceiling_height: 2.4, structure: 0.3, ..Default::default() });
+        d.arch.levels.push(Level { index: 2, name: "upper".to_string(), ceiling_height: 2.4, structure: 0.3, ..Default::default() });
         d.touch_arch();
 
         s.execute(
@@ -1560,7 +1548,7 @@ mod tests {
             }),
         )
         .unwrap();
-        s.execute("roofauto", &json!({ "pitchRise": 6.0, "pitchRun": 12.0, "level": "upper" })).unwrap();
+        s.execute("roofauto", &json!({ "pitch": 6.0, "level": "upper" })).unwrap();
         assert_eq!(s.doc().unwrap().arch.roofs.len(), 2);
 
         // Edit a wall
@@ -1590,7 +1578,7 @@ mod tests {
             }),
         )
         .unwrap();
-        s.execute("roofauto", &json!({ "pitchRise": 6.0, "pitchRun": 12.0 })).unwrap();
+        s.execute("roofauto", &json!({ "pitch": 6.0 })).unwrap();
 
         let original_id = s.doc().unwrap().arch.roofs[0].id;
 
@@ -1620,7 +1608,7 @@ mod tests {
             }),
         )
         .unwrap();
-        s.execute("roofauto", &json!({ "pitchRise": 6.0, "pitchRun": 12.0 })).unwrap();
+        s.execute("roofauto", &json!({ "pitch": 6.0 })).unwrap();
 
         let first_planes = s.doc().unwrap().arch.roofs[0].planes.len();
 
@@ -1759,7 +1747,7 @@ mod tests {
         let mut s = new_session_with_level();
         // Add a second level
         let d = s.doc_mut().unwrap();
-        d.arch.levels.push(Level { name: "upper".to_string(), ceiling_height: 2.4, structure: 0.3, ..Default::default() });
+        d.arch.levels.push(Level { index: 2, name: "upper".to_string(), ceiling_height: 2.4, structure: 0.3, ..Default::default() });
         d.touch_arch();
 
         // Resolve level indices by name (don't assume 0 and 1)
@@ -1771,8 +1759,8 @@ mod tests {
         s.execute("wall", &json!({"points": [[0.0, 0.0], [10.0, 0.0], [10.0, 8.0], [0.0, 8.0]], "closed": true, "thickness": 0.2, "exterior": true, "level": "upper"})).unwrap();
 
         // Build roofs on both levels
-        s.execute("roofauto", &json!({"pitchRise": 6.0, "pitchRun": 12.0, "level": "ground"})).unwrap();
-        s.execute("roofauto", &json!({"pitchRise": 6.0, "pitchRun": 12.0, "level": "upper"})).unwrap();
+        s.execute("roofauto", &json!({"pitch": 6.0, "level": "ground"})).unwrap();
+        s.execute("roofauto", &json!({"pitch": 6.0, "level": "upper"})).unwrap();
 
         // Give each a different covering
         {
@@ -1806,7 +1794,7 @@ mod tests {
         let mut s = new_session_with_level();
         s.execute("wall", &json!({"points": [[0.0, 0.0], [10.0, 0.0], [10.0, 8.0], [0.0, 8.0]], "closed": true, "thickness": 0.2, "exterior": true}))
             .unwrap();
-        s.execute("roofauto", &json!({"pitchRise": 6.0, "pitchRun": 12.0})).unwrap();
+        s.execute("roofauto", &json!({"pitch": 6.0})).unwrap();
 
         s.doc_mut().unwrap().arch.roofs[0].covering = Some(Finish::Shingles);
 
@@ -1827,7 +1815,7 @@ mod tests {
         let mut s = new_session_with_level();
         s.execute("wall", &json!({"points": [[0.0, 0.0], [10.0, 0.0], [10.0, 8.0], [0.0, 8.0]], "closed": true, "thickness": 0.2, "exterior": true}))
             .unwrap();
-        s.execute("roofauto", &json!({"pitchRise": 6.0, "pitchRun": 12.0})).unwrap();
+        s.execute("roofauto", &json!({"pitch": 6.0})).unwrap();
 
         // Add a manual roof on a different level (no walls needed for manual)
         {
@@ -1853,10 +1841,10 @@ mod tests {
         use cadcraft_doc::arch::{Furnishing, Placement};
         let mut s = new_session_with_level();
         s.execute("wall", &json!({"points": [[0, 0], [10, 0], [10, 8], [0, 8], [0, 0]], "thickness": 0.2, "height": 2.4, "exterior": true})).unwrap();
-        s.execute("room", &json!({"points": [[0.1, 0.1], [9.9, 0.1], [9.9, 2.95], [0.1, 2.95], [0.1, 0.1]]})).unwrap();
-        let gable = |rise: f64| json!({"pitchRise": rise, "pitchRun": 12, "walls": [{"wall": "w1", "directive": "gable"}, {"wall": "w3", "directive": "gable"}]});
+        s.execute("room", &json!({"polygon": [[0.1, 0.1], [9.9, 0.1], [9.9, 2.95], [0.1, 2.95], [0.1, 0.1]]})).unwrap();
+        let gable = |rise: f64| json!({"pitch": rise, "walls": [{"wall": "w1", "roof": "gable"}, {"wall": "w3", "roof": "gable"}]});
         s.execute("roofauto", &gable(6.0)).unwrap();
-        s.execute("room", &json!({"id": "r0", "flatCeiling": false})).unwrap();
+        s.execute("room.edit", &json!({"id": "r0", "flatCeiling": false})).unwrap();
         {
             let d = s.doc_mut().unwrap();
             d.arch.push_furnishing(Furnishing {
@@ -1872,7 +1860,7 @@ mod tests {
         let f = &s.doc().unwrap().arch.furnishings[0];
         assert!((f.elevation + f.size[2] - 3.8).abs() < 1e-6, "{}", f.elevation + f.size[2]);
         // A flat ceiling the lower roof leaves above the underside: the roof edit is accepted.
-        s.execute("room", &json!({"id": "r0", "flatCeiling": true, "ceiling": 2.45})).unwrap();
+        s.execute("room.edit", &json!({"id": "r0", "flatCeiling": true, "ceilingHeight": 2.45})).unwrap();
         s.execute("roofauto", &gable(2.0)).unwrap();
     }
 }

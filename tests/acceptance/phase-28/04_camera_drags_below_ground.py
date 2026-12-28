@@ -7,8 +7,8 @@ exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'p28lib.inc')
 CAMS = ARCH(cameras=True)
 s = Script()
 s.add(house())
-s.add([{'run': 'camera', 'params': {'save': 'c1', 'kind': 'full', 'eye': [10, 9], 'eyeHeight': 1.6, 'target': [14, 11, 1.0]}},
-       {'run': 'camera', 'params': {'use': 'c1'}}] + idle())
+s.add([{'run': 'camera', 'params': {'name': 'c1', 'kind': 'full', 'eye': [10, 9], 'eyeHeight': 1.6, 'target': [14, 11, 1.0]}},
+       {'run': 'camera.use', 'params': {'name': 'c1'}}] + idle())
 s.add(INSPECT, 'handles')
 s.add(CAMS, 'start')
 s.add({'drag': {'handle': 'height'}, 'by': [[0, -1.0], [0, -2.5]], 'hold': True})

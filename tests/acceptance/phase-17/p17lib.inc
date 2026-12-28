@@ -9,32 +9,32 @@
 #
 # What the checks drive (lengths in metres, angles in degrees; ids as the replies and arch.inspect give them, never
 # hard-coded):
-#   stair {..., openRisers?: bool, stringers?: "two" | "centre" | "none", underside?: 0.25..1.0 (the flight's underside
+#   stair {..., openRisers?: bool, stringers?: "two" | "center" | "none", undersideDepth?: 0.25..1.0 (the flight's underside
 #          below the line through the nosings, measured vertically, default 0.3), railLeft?/railRight?: "auto" | "on" |
-#          "off", planCut?: 0.3..3.0 (the plan cut height above the from-level floor, default 1.2)}
-#        -> the phase-5 reply plus "openRisers", "stringers", "underside", "railLeft", "railRight", "planCut" and
+#          "off", planCutHeight?: 0.3..3.0 (the plan cut height above the from-level floor, default 1.2)}
+#        -> the phase-5 reply plus "openRisers", "stringers", "undersideDepth", "railLeft", "railRight", "planCutHeight" and
 #           "railings": [labels of the stair's automatic side railings].
-#   stair.edit {"id": "s0", openRisers?, stringers?, underside?, railLeft?, railRight?, planCut?} (at least one key; one
+#   stair.edit {"id": "s0", openRisers?, stringers?, undersideDepth?, railLeft?, railRight?, planCutHeight?} (at least one key; one
 #          undo step; the stair never moves) -> {"stair", the six values, "railings"}.
-#   deck {..., boards?: degrees (|boards| <= 360, stored in [0, 180); null = automatic, parallel to the ledger),
+#   deck {..., boardDirection?: degrees (|boardDirection| <= 360, stored in [0, 180); null = automatic, parallel to the ledger),
 #          rails?: "auto" | "on" | "off" | [one per edge of the stored ring, edge i from vertex i to i+1]}
-#        -> the phase-5 reply plus "boards", "rails", "railings".
-#   deck.edit {"id": "r3", boards?: deg | null, rails?, height?} (a Deck room only) -> {"deck", "deckHeight", "boards",
+#        -> the phase-5 reply plus "boardDirection", "rails", "railings".
+#   deck.edit {"id": "r3", boardDirection?: deg | null, rails?, height?} (a Deck room only) -> {"deck", "height", "boardDirection",
 #          "rails", "railings"}.
 #   railing {..., postSpacing?: 0.3..3.0 (default 1.8), inset?: |inset| <= 0.5 (horizontal, positive = left of travel)}
 #        -> the phase-5 reply plus "postSpacing", "inset", "posts": [[x, y], ...].
 #   window / door / garagedoor {..., grille?: {"across": 1..12, "down": 1..12, "part"?: "whole" | "top"} | null,
-#          top?: "square" | "round" | "segment" | "roof" (windows only), topRise?: m (segment), roofOffset?: 0..1
+#          topShape?: "square" | "round" | "segment" | "roof" (windows only), topRise?: m (segment), roofOffset?: 0..1
 #          (default 0.15), sillSides?/casingSides?: "left" | "right" | "both" | "none" (default right)}; door style
-#          "fixed" (a glazed leaf that does not open). Each reply entry gains "top", "grille", "sillSides", "casingSides".
-#   arch.inspect {"stairs": true} rows gain openRisers, stringers, underside, railLeft, railRight, planCut.
+#          "fixed" (a glazed leaf that does not open). Each reply entry gains "topShape", "grille", "sillSides", "casingSides".
+#   arch.inspect {"stairs": true} rows gain openRisers, stringers, undersideDepth, railLeft, railRight, planCutHeight.
 #   arch.inspect {"railings": true} rows gain postSpacing, inset, host ("well" | "stairLeft" | "stairRight" | "deck" |
 #          null for a drawn railing), auto, posts [[x, y], ...]; "follows" is the stair label for the well guard and the
 #          stair sides, the deck room's label for a deck railing, null for a drawn railing.
-#   arch.inspect {"rooms": true}: a deck room's row gains boards (degrees or null) and rails ([names], [] = all auto).
-#   arch.inspect {"openings": true} rows gain top, topRise, roofOffset, grille ({across, down, part} | null), sillSides,
-#          casingSides, glassCentre [x, y, z] | null, glassNormal [nx, ny] | null (the glass plane).
-#   arch.inspect {"decks": true} -> "decks": [{"id", "level", "top", "boardDirection", "ledger": {"edge", "wall", "line"} |
+#   arch.inspect {"rooms": true}: a deck room's row gains boardDirection (degrees or null) and rails ([names], [] = all auto).
+#   arch.inspect {"openings": true} rows gain topShape, topRise, roofOffset, grille ({across, down, part} | null), sillSides,
+#          casingSides, glassCenter [x, y, z] | null, glassNormal [nx, ny] | null (the glass plane).
+#   arch.inspect {"decks": true} -> "decks": [{"id", "level", "height", "topZ", "boardDirection", "ledger": {"edge", "wall", "line"} |
 #          null, "joists": [[[x,y],[x,y]], ...], "rims", "beams", "posts": [[x, y], ...], "postGrades": [z, ...]}].
 #   build3d parts: tread, riser, stringer, skirt, stair (the landing), post (railing and deck posts), railing (rails,
 #          panels, balusters), joist, rim, ledger, beam, footing (deck piers and phase-16 footings), deck (the boards),
@@ -82,7 +82,7 @@ DECK_RING = [[2, 8.1], [6, 8.1], [6, 11.1], [2, 11.1], [2, 8.1]]
 
 
 def deck_cmd(points, **extra):
-    p = {"points": points, "height": 0.9}
+    p = {"polygon": points, "height": 0.9}
     p.update(extra)
     return cmd('deck', p)
 
@@ -151,7 +151,7 @@ def one_railing(insp, host, follows=None, what=None):
 
 
 def label_of(rows, key, what):
-    """The 'id' of the last reply carrying `key` (a stair reply has 'risers', a deck reply 'deckHeight', a railing
+    """The 'id' of the last reply carrying `key` (a stair reply has 'risers', a deck reply 'boardDirection', a railing
     reply 'balusterGap', an opening reply 'openings')."""
     r = reply_with(rows, key, -1, what)
     if key == 'openings':
@@ -188,10 +188,10 @@ def expect_walls(rows, cases, what, nth=-1):
 
 def glass_frame(row, what):
     """(centre [x, y, z], along [ax, ay], normal [nx, ny]) of an opening row's glass plane."""
-    c, n = row.get('glassCentre'), row.get('glassNormal')
+    c, n = row.get('glassCenter'), row.get('glassNormal')
     if not (isinstance(c, list) and len(c) == 3 and isinstance(n, list) and len(n) == 2):
-        fail(f"{what}: the opening row reports glassCentre [x, y, z] and glassNormal [nx, ny]: {c!r}, {n!r}")
-    c = [num(v, f'{what} glassCentre') for v in c]
+        fail(f"{what}: the opening row reports glassCenter [x, y, z] and glassNormal [nx, ny]: {c!r}, {n!r}")
+    c = [num(v, f'{what} glassCenter') for v in c]
     n = [num(v, f'{what} glassNormal') for v in n]
     if abs(math.hypot(n[0], n[1]) - 1.0) > 1e-6:
         fail(f"{what}: glassNormal is a unit vector: {n}")

@@ -4,14 +4,14 @@
 import os
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'p11lib.inc')).read())
 
-ill = lambda p, **k: cmd('illuminance', dict({"point": p, "method": "path"}, **k))
+ill = lambda p, **k: cmd('illuminance', dict({"at": p, "method": "path"}, **k))
 rc, rr, so, se = run(room_cmds() + [POTS, COLUMN,
                                     ill([1, 1, 0], bounces=0, spp=256),
                                     ill([1.8, 1.8, 0], bounces=0, spp=256),
                                     ill([1.8, 1.8, 0], bounces=4, spp=1024),
                                     ill([1.8, 1.8, 0], bounces=4, spp=1024),
                                     ill([1.8, 1.8, 0], bounces=4, spp=1024, seed=7),
-                                    cmd('illuminance', {"point": [1, 1, 0]})])
+                                    cmd('illuminance', {"at": [1, 1, 0]})])
 r = [x for x in rr if isinstance(x, dict) and x.get('method') == 'path']
 if len(r) != 5:
     fail(f"five path-traced illuminance replies, got {len(r)}: {json.dumps(rr)[-800:]}")

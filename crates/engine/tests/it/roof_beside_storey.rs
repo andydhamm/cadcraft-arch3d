@@ -43,14 +43,15 @@ fn a_level_that_is_none_is_refused_and_named() {
     for (cmd, rest) in [
         ("roofauto", json!({})),
         ("niche", json!({"wall": "w0", "offset": 3, "width": 0.6, "height": 0.6, "sill": 1})),
-        ("roofplane", json!({"points": [[0, 0], [4, 0], [4, 3], [0, 3]], "base": [[0, 0], [4, 0]]})),
+        ("roofplane", json!({"polygon": [[0, 0], [4, 0], [4, 3], [0, 3]], "baseEdge": [[0, 0], [4, 0]]})),
     ] {
         for level in [json!(7), json!(1.5), json!(-1), json!("Attic"), json!(true), json!([0])] {
             let mut s = house();
             let mut p = rest.clone();
             p["level"] = level.clone();
             let e = s.execute(cmd, &p).unwrap_err().to_string();
-            assert!(e.contains(&format!("no level {level}")), "{cmd} {level}: {e}");
+            let says = if level.is_string() || level.is_number() { format!("unknown level {level}") } else { format!("not {level}") };
+            assert!(e.contains("`level`") && e.contains(&says), "{cmd} {level}: {e}");
             assert!(s.doc().unwrap().arch.roofs.is_empty());
         }
     }
@@ -106,7 +107,7 @@ fn planes(s: &Session) -> Vec<cadcraft_doc::RoofPlane> {
 /// The walls of a room under the roof are no storey on the level, whether they are there before the roof or after it.
 #[test]
 fn a_room_under_the_roof_does_not_open_it() {
-    let roof = json!({"level": 0, "style": "gable", "pitchRise": 12});
+    let roof = json!({"level": 0, "style": "gable", "pitch": 12});
     let mut alone = ground(10.0, 3.0);
     go(&mut alone, "roofauto", roof.clone());
     for first in [true, false] {
@@ -305,7 +306,7 @@ fn the_roofs_of_a_house_and_its_copy_become_one() {
 /// The deck of a flat roof with a parapet lies within the walls round it, so no wall of the storey stands over it.
 #[test]
 fn a_roof_with_a_parapet_goes_under_a_storey_of_the_same_size() {
-    let flat = json!({"level": 0, "style": "flat", "parapet": 0.4});
+    let flat = json!({"level": 0, "style": "flat", "parapetHeight": 0.4});
     let mut s = ground(10.0, 3.0);
     go(&mut s, "roofauto", flat.clone());
     assert!(area(&s) > 70.0);
@@ -344,7 +345,7 @@ fn an_eave_in_line_with_the_storey_has_its_own_overhang() {
         go(&mut s, "wall", json!({"points": ell, "closed": true, "thickness": 0.2, "exterior": true, "height": 2.7}));
         go(&mut s, "level", json!({"name": "Upper", "elevation": 3.0}));
         ring(&mut s, [0.0, 0.0, 6.0, 5.0], "Upper", 2.7);
-        let mut p = json!({"wall": "w0"});
+        let mut p = json!({"id": "w0"});
         p.as_object_mut().unwrap().extend(own.as_object().unwrap().clone());
         go(&mut s, "wall.roof", p);
         go(&mut s, "roofauto", json!({"level": 0, "overhang": 0.4}));
@@ -385,7 +386,7 @@ fn the_part_between_two_storeys_has_a_roof_in_every_style() {
     let mut s = ground(14.0, 3.0);
     link(&mut s);
     for w in ["w0", "w2"] {
-        go(&mut s, "wall.roof", json!({"wall": w, "roof": "gable"}));
+        go(&mut s, "wall.roof", json!({"id": w, "roof": "gable"}));
     }
     go(&mut s, "roofauto", json!({"level": 0, "overhang": 0.0}));
     assert!((area(&s) - 3.8 * 8.2).abs() < 1e-6);
@@ -424,7 +425,7 @@ fn a_roof_above_the_storey_it_ends_at_is_closed_there() {
         ring(&mut s, [0.0, 0.0, 14.0, 10.0], "0", 2.7);
         go(&mut s, "level", json!({"name": "Upper", "elevation": 3.0}));
         ring(&mut s, [0.0, 0.0, 6.0, 10.0], "Upper", 2.7);
-        go(&mut s, "roofauto", json!({"level": 0, "style": "gable", "overhang": 0.4, "pitchRise": pitch}));
+        go(&mut s, "roofauto", json!({"level": 0, "style": "gable", "overhang": 0.4, "pitch": pitch}));
         let edge = underside(&s, 6.1 + 1e-6, 5.0).unwrap();
         let scene = cadcraft_arch3d::build(&s.doc().unwrap().arch);
         let on_the_line = |m: &&cadcraft_arch3d::mesh::Mesh| {
@@ -455,7 +456,7 @@ fn a_gable_wall_runs_on_under_a_gap_between_two_slopes() {
             go(
                 &mut s,
                 "roofplane",
-                json!({"points": points, "base": [points[0][0], points[0][1], points[1][0], points[1][1]], "pitchRise": 6, "level": 0}),
+                json!({"polygon": points, "baseEdge": [points[0][0], points[0][1], points[1][0], points[1][1]], "pitch": 6, "level": 0}),
             );
         }
         if upper {

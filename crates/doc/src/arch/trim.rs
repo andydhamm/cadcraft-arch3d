@@ -95,7 +95,9 @@ impl WallTrim {
 
     pub fn check(&self) -> Result<(), String> {
         within("thickness", self.thickness, 0.002, MAX_PROUD)?;
-        for (name, v) in [("corner", self.corner), ("frieze", self.frieze), ("waterTable", self.water_table), ("belt", self.belt)] {
+        for (name, v) in
+            [("cornerWidth", self.corner), ("friezeHeight", self.frieze), ("waterTableHeight", self.water_table), ("beltHeight", self.belt)]
+        {
             within(name, v, 0.0, MAX_BOARD)?;
         }
         within("beltAt", self.belt_at, 0.0, 100.0)?;
@@ -103,10 +105,10 @@ impl WallTrim {
         if let Some(b) = &self.base {
             within("baseHeight", b.height, 0.02, 20.0)?;
             within("baseThickness", b.thickness, 0.002, MAX_PROUD)?;
-            within("baseCap", b.cap, 0.0, 0.5)?;
+            within("baseCapThickness", b.cap, 0.0, 0.5)?;
             within("capOverhang", b.cap_overhang, 0.0, MAX_PROUD)?;
             if b.cap >= b.height {
-                return Err("`baseCap` must be less than `baseHeight`".to_string());
+                return Err("`baseCapThickness` must be less than `baseHeight`".to_string());
             }
         }
         Ok(())
@@ -164,10 +166,10 @@ impl Default for CastFace {
 
 impl CastFace {
     pub fn check(&self) -> Result<(), String> {
-        within("board", self.board, 0.05, 1.0)?;
+        within("boardWidth", self.board, 0.05, 1.0)?;
         within("panelWidth", self.panel_width, 0.3, 12.0)?;
         within("panelHeight", self.panel_height, 0.3, 12.0)?;
-        within("joint", self.joint, 0.0, 0.05)?;
+        within("jointWidth", self.joint, 0.0, 0.05)?;
         within("depth", self.depth, 0.003, 0.05)?;
         if self.tie_spacing != 0.0 {
             within("tieSpacing", self.tie_spacing, 0.2, 5.0)?;
@@ -228,13 +230,15 @@ impl OpeningTrim {
         within("width", self.width, 0.01, 0.5)?;
         within("thickness", self.thickness, 0.002, 0.2)?;
         // Less would show the rough opening over the frame.
-        within("head", self.head, 0.12, 0.6)?;
-        for (name, v) in [("headOverhang", self.head_overhang), ("cap", self.cap), ("sill", self.sill), ("projection", self.projection)] {
+        within("headBoardHeight", self.head, 0.12, 0.6)?;
+        for (name, v) in
+            [("headOverhang", self.head_overhang), ("capThickness", self.cap), ("sillThickness", self.sill), ("projection", self.projection)]
+        {
             within(name, v, 0.0, 0.3)?;
         }
-        within("apron", self.apron, 0.0, 0.5)?;
-        within("plinth", self.plinth, 0.0, 1.0)?;
-        within("keystone", self.keystone, 0.0, 0.5)
+        within("apronHeight", self.apron, 0.0, 0.5)?;
+        within("plinthHeight", self.plinth, 0.0, 1.0)?;
+        within("keystoneWidth", self.keystone, 0.0, 0.5)
     }
 
     /// Whether it stands on the wall's left or right face.
@@ -302,16 +306,16 @@ impl Default for Wainscot {
 impl Wainscot {
     pub fn check(&self) -> Result<(), String> {
         within("height", self.height, 0.1, 10.0)?;
-        within("panel", self.panel, 0.05, 5.0)?;
-        within("rail", self.rail, 0.01, 0.4)?;
+        within("panelSize", self.panel, 0.05, 5.0)?;
+        within("railWidth", self.rail, 0.01, 0.4)?;
         within("thickness", self.thickness, 0.006, 0.2)?;
-        within("cap", self.cap, 0.0, 0.2)?;
+        within("capThickness", self.cap, 0.0, 0.2)?;
         let framed = matches!(self.style, WainscotStyle::Flat | WainscotStyle::Raised | WainscotStyle::BoardAndBatten);
         if framed && self.rail * 2.0 + self.cap + 0.05 > self.height {
             return Err("two rails do not fit in `height`".to_string());
         }
         if framed && self.rail * 1.5 > self.panel {
-            return Err("`panel` must be at least one and a half times `rail`".to_string());
+            return Err("`panelSize` must be at least one and a half times `railWidth`".to_string());
         }
         Ok(())
     }
@@ -358,7 +362,7 @@ impl CeilingBeams {
         within("spacing", self.spacing, 0.2, 20.0)?;
         within("width", self.width, 0.02, 1.0)?;
         within("depth", self.depth, 0.02, 1.0)?;
-        within("molding", self.molding, 0.0, 0.3)?;
+        within("moldingSize", self.molding, 0.0, 0.3)?;
         if self.direction.is_some_and(|d| !d.is_finite()) {
             return Err("`direction` must be a finite angle".to_string());
         }
@@ -366,7 +370,7 @@ impl CeilingBeams {
             return Err("`spacing` must be at least one and a half times `width`".to_string());
         }
         if self.molding > self.depth || 2.0 * self.molding + self.width * 1.2 > self.spacing {
-            return Err("`molding` does not fit between the beams".to_string());
+            return Err("`moldingSize` does not fit between the beams".to_string());
         }
         Ok(())
     }

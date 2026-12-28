@@ -12,12 +12,12 @@ exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'p11lib.inc')
 
 tmp = tempfile.mkdtemp()
 WALL, FLOOR = [2.0, 4.0, 0.25], [2.0, 3.75, 0.0]          # the north wall just above the floor, the floor just in front
-P = lambda name, **k: cmd('render', dict({"out": os.path.join(tmp, name), "final": "path", "size": [96, 72], "camera": NIGHT_CAM,
-                                         "sun": False, "samples": [WALL, FLOOR]}, **k))
+P = lambda name, **k: cmd('render', dict({"path": os.path.join(tmp, name), "final": "path", "size": [96, 72], "camera": NIGHT_CAM,
+                                         "sun": False, "samplePoints": [WALL, FLOOR]}, **k))
 rc, rr, so, se = run(room_cmds() + [POTS, P('noisy.png', spp=4, denoise=False), P('clean.png', spp=4, denoise=True),
                                     P('ref.png', spp=1024, denoise=False), P('noisy64.png', spp=64, denoise=False),
                                     P('clean64.png', spp=64, denoise=True),
-                                    cmd('render', {"out": os.path.join(tmp, 'spp256.png'), "final": "path", "size": [16, 12],
+                                    cmd('render', {"path": os.path.join(tmp, 'spp256.png'), "final": "path", "size": [16, 12],
                                                    "camera": NIGHT_CAM, "sun": False, "spp": 256})])
 r = path_renders(rr)
 if len(r) != 6 or [x.get('denoised') for x in r[:5]] != [False, True, False, False, True]:

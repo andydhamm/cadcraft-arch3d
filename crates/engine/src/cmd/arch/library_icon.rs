@@ -247,8 +247,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("library.icon", "Library Icon", run_library_icon)
             .menu(&["Architecture", "Library", "Library Icon"])
             .enabled(always)
-            .noundo()
-            .params("{item?: id | category?: \"Furniture\" | object?: \"o0\", cache?: true, size?: 128, yaw?: -30, pitch?: 25, zoom?: 1}"),
+            .noundo(),
     ]
 }
 

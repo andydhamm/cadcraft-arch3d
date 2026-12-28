@@ -11,18 +11,18 @@ S, NW, NE = R['S'], R['NW'], R['NE']
 SETUP = HOUSE + [GABLE,
                  cmd('tray', {"room": NW, "inset": 0.6, "depth": 0.3}),
                  cmd('soffit', {"rect": [[7.0, 7.3], [9.0, 7.9]], "bottom": 2.1}),
-                 cmd('foundation', {"type": "stem"})]
+                 cmd('foundation', {"kind": "stem"})]
 RECT = [[7.0, 7.3], [9.0, 7.9]]
-H = [('room', {"id": S, "flatCeiling": "no"}),
-     ('room', {"id": S, "ceilingStack": "plaster"}),
-     ('room', {"id": S, "ceilingStack": [{"material": "drywall", "thickness": -0.01}]}),
-     ('room', {"id": S, "ceilingStack": [{"material": None, "thickness": 0.1}]}),
-     ('room', {"id": S, "ceilingStack": [{"material": "drywall", "thickness": 1.5}]}),
-     ('room', {"id": S, "ceilingStack": [{"material": "drywall", "thickness": 0.01}] * 9}),
-     ('room', {"id": S, "ceilingStack": {"material": "drywall"}}),
-     ('room', {"id": NE, "ceiling": 3.2}),                      # above the roof underside (2.5 at y = 7.9)
-     ('level.edit', {"level": 0, "ceiling": 2.6}),               # S would cross the roof at y = 0.1 (2.5)
-     ('level', {"index": 0, "ceiling": 2.6}),                    # the `level` command's own edit path
+H = [('room.edit', {"id": S, "flatCeiling": "no"}),
+     ('room.edit', {"id": S, "ceilingStack": "plaster"}),
+     ('room.edit', {"id": S, "ceilingStack": [{"material": "drywall", "thickness": -0.01}]}),
+     ('room.edit', {"id": S, "ceilingStack": [{"material": None, "thickness": 0.1}]}),
+     ('room.edit', {"id": S, "ceilingStack": [{"material": "drywall", "thickness": 1.5}]}),
+     ('room.edit', {"id": S, "ceilingStack": [{"material": "drywall", "thickness": 0.01}] * 9}),
+     ('room.edit', {"id": S, "ceilingStack": {"material": "drywall"}}),
+     ('room.edit', {"id": NE, "ceilingHeight": 3.2}),                      # above the roof underside (2.5 at y = 7.9)
+     ('level.edit', {"level": 0, "ceilingHeight": 2.6}),               # S would cross the roof at y = 0.1 (2.5)
+     ('level.edit', {"level": 0, "ceilingHeight": 2.6}),                    # the `level` command's own edit path
      ('build3d', {"ceiling": [[1, "x"]]}),
      ('build3d', {"ceiling": "all"}),
      ('build3d', {"ceiling": [[1, 1]], "level": "Moon"}),
@@ -31,7 +31,7 @@ H = [('room', {"id": S, "flatCeiling": "no"}),
      ('tray', {"room": NW, "inset": 0.6, "depth": 0}),
      ('tray', {"room": NW, "inset": 0.6, "depth": 0.5}),
      ('tray', {"room": NW, "inset": 3.5, "depth": 0.1}),         # no outline left
-     ('tray', {"room": NW, "inset": 0.6, "depth": 0.1, "sides": "curved"}),
+     ('tray', {"room": NW, "inset": 0.6, "depth": 0.1, "sideAngle": "curved"}),
      ('tray', {"polygon": [[1, 4], [2, 4], [1, 5], [2, 5], [1, 4]], "depth": 0.1}),   # self-intersecting
      ('tray', {"tray": "tr9", "inset": 0.2, "depth": 0.1}),
      ('tray.edit', {"id": "tr0", "depth": 0.5}),
@@ -45,11 +45,11 @@ H = [('room', {"id": S, "flatCeiling": "no"}),
      ('soffit.edit', {"id": "sf9", "bottom": 2.0}),
      ('soffit.edit', {"id": "sf0", "bottom": "low"}),
      ('soffit.delete', {"id": "w0"}),
-     ('foundation', {"type": "pier"}),
-     ('foundation', {"type": "stem", "footingDepth": 0.2}),
-     ('foundation', {"type": "stem", "footingDepth": "deep"}),
-     ('foundation', {"type": "stem", "level": "Moon"}),
-     ('foundation.edit', {"id": "fd9", "type": "slab"}),
+     ('foundation', {"kind": "pier"}),
+     ('foundation', {"kind": "stem", "footingDepth": 0.2}),
+     ('foundation', {"kind": "stem", "footingDepth": "deep"}),
+     ('foundation', {"kind": "stem", "level": "Moon"}),
+     ('foundation.edit', {"id": "fd9", "kind": "slab"}),
      ('foundation.edit', {"id": "fd0", "footingDepth": 99}),
      ('foundation.delete', {"id": "sf0"})]
 DIGEST = cmd('build3d', {"digest": True})

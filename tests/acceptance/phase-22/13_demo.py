@@ -17,7 +17,7 @@ stills = [os.path.join(tmp, 'living.png'), os.path.join(tmp, 'dusk.png')]
 q = dict(spp=4, seed=1, timeBudget=10, noiseTarget=0.5)
 cmds = showcase_cmds() + script_cmds('phase-22-showcase.json') + [
     cmd('arch.inspect', {'cameras': True}),
-    cmd('render.ladder', dict(q, camera=NAMES[0], out=lad, size=list(SIZE))),
+    cmd('render.ladder', dict(q, camera=NAMES[0], path=lad, size=list(SIZE))),
     render_cmd(stills[0], NAMES[1], SIZE, **q), render_cmd(stills[1], NAMES[2], SIZE, **q)]
 rc, rows, so, se = run(cmds, expect_ok=False, timeout=14000)
 if rc != 0 or errors(se):

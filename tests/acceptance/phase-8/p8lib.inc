@@ -253,7 +253,7 @@ def truth_from_inspect(insp):
     for o in insp.get('openings') or []:
         if o.get('kind') not in ('door', 'window'):
             continue
-        w = by_id.get(o['host'])
+        w = by_id.get(o['wall'])
         if not w:
             fail(f"inspect opening {o.get('id')} has no host wall")
         d = unit(w['a'], w['b'])

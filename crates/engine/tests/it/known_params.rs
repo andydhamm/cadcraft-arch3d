@@ -10,13 +10,18 @@ use serde_json::{Map, Value};
 const MEANT: &[(&str, &str)] = &[
     ("close", "nearClip"),
     ("door", "swingAngle"),
+    ("door", "topShape"),
     ("look", "bogus"),
+    ("look", "sun.date"),
+    ("look", "sun.time"),
+    ("material", "walls.w0"),
     ("soffit", "foundations"),
     ("soffit", "soffits"),
     ("soffit", "trays"),
     ("stair", "decks"),
     ("stair", "posts"),
     ("terrain", "terrain"),
+    ("view.electrical", "dim"),
 ];
 
 /// Files that hold other formats than commands and their parameters.
@@ -33,33 +38,82 @@ fn files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// The keys of the object literal that starts `text`, in JSON, Python or a shell's quotes.
-fn keys(text: &str) -> Vec<&str> {
-    let (mut depth, mut out, mut rest) = (0usize, Vec::new(), text);
-    while let Some(c) = rest.chars().next() {
-        let quote = ["\\\"", "\"", "'"].into_iter().find(|q| rest.starts_with(q));
-        if let Some(quote) = quote {
-            let inner = &rest[quote.len()..];
-            let Some(end) = inner.find(quote) else { break };
-            let after = &inner[end + quote.len()..];
-            let name = &inner[..end];
-            if depth == 1 && after.trim_start().starts_with(':') && name.chars().all(|c| c.is_alphanumeric() || c == '_') {
-                out.push(name);
+/// The value that starts `text`, in JSON, Python or a shell's quotes, and what follows it. Only the names are read:
+/// what is no object or list becomes a null.
+fn value(text: &str) -> (Value, &str) {
+    let mut rest = text.trim_start();
+    let close = match rest.chars().next() {
+        Some('{') => '}',
+        Some('[') => ']',
+        _ => return (Value::Null, expression(rest)),
+    };
+    let (mut fields, mut items) = (Map::new(), Vec::new());
+    rest = &rest[1..];
+    loop {
+        rest = rest.trim_start_matches(|c: char| c.is_whitespace() || c == ',' || c == '\\');
+        let Some(c) = rest.chars().next() else { break };
+        if c == close {
+            rest = &rest[1..];
+            break;
+        }
+        let before = rest.len();
+        match name(rest) {
+            Some((key, after)) if close == '}' => {
+                let (v, after) = value(after);
+                fields.insert(key.to_string(), v);
+                rest = after;
             }
-            rest = after;
+            _ => {
+                let (v, after) = value(rest);
+                items.push(v);
+                rest = after;
+            }
+        }
+        if rest.len() == before {
+            // A bracket nothing opened: the text is no literal from here on.
+            rest = "";
+        }
+    }
+    (if close == '}' { Value::Object(fields) } else { Value::Array(items) }, rest)
+}
+
+/// The quoted name and colon that start `text`, and what follows them.
+fn name(text: &str) -> Option<(&str, &str)> {
+    let quote = ["\\\"", "\"", "'"].into_iter().find(|q| text.starts_with(q))?;
+    let inner = &text[quote.len()..];
+    let end = inner.find(quote)?;
+    let after = inner[end + quote.len()..].trim_start().strip_prefix(':')?;
+    Some((&inner[..end], after)).filter(|(name, _)| name.chars().all(|c| c.is_alphanumeric() || c == '_'))
+}
+
+/// What follows the string, number or expression that starts `text`: it ends at a comma or a bracket it did not open.
+fn expression(text: &str) -> &str {
+    let (mut depth, mut rest) = (0usize, text);
+    while let Some(c) = rest.chars().next() {
+        if let Some(quote) = ["\\\"", "\"", "'"].into_iter().find(|q| rest.starts_with(q)) {
+            let inner = &rest[quote.len()..];
+            let Some(end) = inner.find(quote) else { return "" };
+            rest = &inner[end + quote.len()..];
             continue;
         }
         match c {
             '{' | '[' | '(' => depth += 1,
-            '}' | ']' | ')' => depth = depth.saturating_sub(1),
+            '}' | ']' | ')' | ',' if depth == 0 => return rest,
+            '}' | ']' | ')' => depth -= 1,
             _ => {}
         }
         rest = &rest[c.len_utf8()..];
-        if depth == 0 {
-            break;
-        }
     }
-    out
+    rest
+}
+
+/// How many names `v` holds, those inside its objects included.
+fn names_in(v: &Value) -> usize {
+    match v {
+        Value::Object(m) => m.len() + m.values().map(names_in).sum::<usize>(),
+        Value::Array(a) => a.iter().map(names_in).sum(),
+        _ => 0,
+    }
 }
 
 /// The command named right before the object that starts at `at`.
@@ -78,23 +132,30 @@ fn command_before(text: &str, at: usize) -> Option<&'static str> {
 fn the_guide_and_the_acceptance_checks_send_only_parameters_their_commands_know() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut all = Vec::new();
-    for dir in ["docs/arch3d", "tests/acceptance"] {
+    for dir in ["docs", "examples", "tests", "tools", "assets", "apps", "crates/mcp"] {
         files(&root.join(dir), &mut all);
     }
     all.sort();
     let (mut sent, mut wrong) = (0, Vec::new());
     for path in all {
-        if OTHER.iter().any(|o| path.ends_with(o)) {
+        // Rust code runs its own calls.
+        if OTHER.iter().any(|o| path.ends_with(o)) || path.extension().is_some_and(|e| e == "rs") {
             continue;
         }
         let Ok(text) = std::fs::read_to_string(&path) else { continue };
         for (at, _) in text.match_indices('{') {
             let Some(id) = command_before(&text, at) else { continue };
-            let params: Map<String, Value> = keys(&text[at..]).into_iter().map(|k| (k.to_string(), Value::Null)).collect();
-            sent += params.len();
-            for key in params.keys().filter(|k| !MEANT.contains(&(id, k.as_str()))) {
-                let one = Value::Object(Map::from_iter([(key.clone(), Value::Null)]));
-                wrong.extend(unknown_params(id, &one).into_iter().map(|w| format!("{}: {w}", path.file_name().unwrap_or_default().display())));
+            let (Value::Object(params), _) = value(&text[at..]) else { continue };
+            sent += names_in(&Value::Object(params.clone()));
+            for (key, v) in params {
+                let one = Value::Object(Map::from_iter([(key, v)]));
+                // One sentence per name, "`x` is not a parameter" or "`x` is now `y`", and what is taken at the end.
+                let said = unknown_params(id, &one)
+                    .into_iter()
+                    .filter(|w| ["not a parameter", "now ", "gone"].iter().any(|k| w.contains(&format!("` is {k}"))));
+                let said = said.filter(|w| !MEANT.iter().any(|(c, path)| *c == id && w.starts_with(&format!("`{path}` "))));
+                let shown = path.strip_prefix(&root).unwrap_or(&path).display();
+                wrong.extend(said.map(|w| format!("{shown}: {id}: {w}")));
             }
         }
     }

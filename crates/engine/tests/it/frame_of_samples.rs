@@ -152,7 +152,7 @@ fn a_wall_under_another_storey_ends_at_its_foot() {
         ("roofauto", serde_json::json!({ "level": "Upper" })),
         (
             "roofplane",
-            serde_json::json!({ "points": [[8.1, -0.4], [14.4, -0.4], [14.4, 3], [8.1, 3]], "base": [8.1, -0.4, 14.4, -0.4], "pitchRise": 6, "level": 0 }),
+            serde_json::json!({ "polygon": [[8.1, -0.4], [14.4, -0.4], [14.4, 3], [8.1, 3]], "baseEdge": [8.1, -0.4, 14.4, -0.4], "pitch": 6, "level": 0 }),
         ),
         ("framing", serde_json::json!({ "enabled": true })),
     ] {

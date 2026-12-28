@@ -15,11 +15,7 @@ const CMD: &str = "cabinet.face";
 
 /// The commands of this module.
 pub fn specs() -> Vec<CommandSpec> {
-    vec![
-        CommandSpec::new(CMD, "Cabinet Face", run_face).menu(&["Architecture", "Kitchen and Bath", "Cabinet Face"]).params(
-            "{id: \"cb0\", rows?: [{kind: \"door\"|\"drawer\"|\"false\"|\"opening\", height?: m|null, across?: n}] | row?: i, split?: \"down\"|\"across\", count?: 2..6 | row: i, kind?, height?: m|null, across?: n | row: i, appliance: item | null | equalize?: true | doors?: \"auto\"|\"single\"|\"double\" | reset?: true}",
-        ),
-    ]
+    vec![CommandSpec::new(CMD, "Cabinet Face", run_face).menu(&["Architecture", "Kitchen and Bath", "Cabinet Face"])]
 }
 
 fn parse_id(raw: &str) -> Option<ArchId> {
@@ -242,7 +238,7 @@ mod tests {
 
     fn session() -> (Session, String) {
         let mut s = Session::new();
-        let r = s.execute("cabinet", &json!({"kind": "base", "at": [1.0, 1.0], "width": 0.6, "height": 0.876, "toeKick": true})).unwrap();
+        let r = s.execute("cabinet", &json!({"kind": "base", "at": [1.0, 1.0], "width": 0.6, "height": 0.876})).unwrap();
         let id = r["cabinets"][0].as_str().unwrap().to_string();
         (s, id)
     }
@@ -383,12 +379,7 @@ mod tests {
     #[test]
     fn cabinet_face_appliance_key_and_null() {
         let mut s = Session::new();
-        let r = s
-            .execute(
-                "cabinet",
-                &json!({"kind": "tall", "at": [1.0, 1.0], "width": 0.762, "height": 2.034, "fronts": "doors", "doorCount": 2, "toeKick": true}),
-            )
-            .unwrap();
+        let r = s.execute("cabinet", &json!({"kind": "tall", "at": [1.0, 1.0], "width": 0.762, "height": 2.034, "fronts": "doors"})).unwrap();
         let id = r["cabinets"][0].as_str().unwrap().to_string();
         let r = s.execute(CMD, &json!({"id": id, "row": 0, "appliance": "appliance:wall-oven"})).unwrap();
         let rows = r["face"]["rows"].as_array().unwrap();

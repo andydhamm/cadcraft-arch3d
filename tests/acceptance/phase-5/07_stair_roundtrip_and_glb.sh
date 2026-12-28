@@ -8,8 +8,8 @@ cargo run -q -p cadcraft-cli -- run --metric \
   --cmd 'wall {"points":[[0,0],[10,0],[10,8],[0,8],[0,0]],"thickness":0.2,"height":2.7,"exterior":true}' \
   --cmd 'level {"above":0}' \
   --cmd 'stair {"start":[2,1],"direction":0,"width":1.0,"fromLevel":0,"toLevel":1}' \
-  --cmd 'railing {"path":[[0,4],[4,4]]}' \
-  --cmd 'deck {"points":[[11,0],[15,0],[15,3],[11,3],[11,0]],"height":0.9}' \
+  --cmd 'railing {"points":[[0,4],[4,4]]}' \
+  --cmd 'deck {"polygon":[[11,0],[15,0],[15,3],[11,3],[11,0]],"height":0.9}' \
   --save "$tmp/h.dxf" >/dev/null 2>&1 || { echo "FAIL: save crashed"; exit 1; }
 cargo run -q -p cadcraft-cli -- run --metric "$tmp/h.dxf" --cmd 'arch.inspect {"stairs":true,"railings":true,"rooms":true}' 2>/dev/null | tail -n 1 > "$tmp/a.json" || { echo "FAIL: reopen crashed"; exit 1; }
 cargo run -q -p cadcraft-cli -- convert "$tmp/h.dxf" "$tmp/h.glb" >/dev/null 2>&1 || { echo "FAIL: convert crashed"; exit 1; }
@@ -27,11 +27,11 @@ R=d.get("railings",[])
 guard=[x for x in R if x.get("host")=="well"]
 drawn=[x for x in R if not x.get("follows")]
 assert len(drawn)==1 and abs(drawn[0]["height"]-0.914)<1e-9, f"drawn railing lost: {R}"
-assert [p[0][0] for p in [drawn[0]["path"]]] and abs(drawn[0]["path"][0][0]-0.0)<1e-9, f"railing path lost: {drawn[0]}"
+assert [p[0][0] for p in [drawn[0]["points"]]] and abs(drawn[0]["points"][0][0]-0.0)<1e-9, f"railing path lost: {drawn[0]}"
 assert len(guard)==1 and abs(guard[0]["height"]-0.914)<1e-9, f"well guard railing lost: {R}"
 assert guard[0]["follows"]==S[0]["id"], f"the well guard follows the stair: {guard[0]}"
 DK=[x for x in d.get("rooms",[]) if x["type"]=="deck"]
-assert len(DK)==1 and abs(DK[0]["deckHeight"]-0.9)<1e-9, f"the deck room was lost: {d.get('rooms')}"
+assert len(DK)==1 and abs(DK[0]["height"]-0.9)<1e-9, f"the deck room was lost: {d.get('rooms')}"
 raw=open(sys.argv[3],"rb").read()
 assert raw[:4]==b"glTF", "not a glTF binary"
 ln=int.from_bytes(raw[12:16],"little"); j=json.loads(raw[20:20+ln])

@@ -4,7 +4,7 @@ for pair in "4 3.766666666666667" "6 4.45" "12 6.5"; do
   set -- $pair; rise=$1; want=$2
   out=$(cargo run -q -p cadcraft-cli -- run --metric \
     --cmd 'wall {"points":[[0,0],[10,0],[10,8],[0,8],[0,0]],"thickness":0.2,"height":2.4,"exterior":true}' \
-    --cmd "roofauto {\"pitchRise\":$rise,\"pitchRun\":12}" \
+    --cmd "roofauto {\"pitch\":$rise}" \
     --cmd 'arch.inspect {"roofs":true}' 2>/dev/null | tail -n 1) || { echo "FAIL: $rise/12 crashed"; exit 1; }
   python3 - "$out" "$rise" "$want" <<'PY' || exit 1
 import json,sys

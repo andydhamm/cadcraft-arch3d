@@ -34,7 +34,7 @@ if len(rs) != 4:
     fail('four render replies: %d' % len(rs))
 for r in rs:
     is_path(r, 'depth of field')
-    near(lens_of(r, 'dof').get('aperture'), 2.8, 1e-9, 'look.lens.aperture')
+    near(lens_of(r, 'dof').get('aperture'), 2.8, 1e-9, 'look.aperture')
 near(lens_of(rs[3], 'focus pick').get('focus'), 2.99, 0.02, 'focus {pick} resolves to the distance of what is under the pixel (the emitter at 3 m)')
 for (d, diam), p in zip(CASES, outs):
     w, h, vals = pfm_lumas(p)

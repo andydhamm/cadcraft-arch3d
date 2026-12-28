@@ -299,19 +299,9 @@ pub(super) fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new(WALL, "Wall Framing", run_wall)
             .menu(&["Architecture", "Walls", "Wall Framing"])
-            .params(
-                "{ids: [ids] | all, studSize?: \"2x6\" | \"38x140\" (mm) | null, studSpacing?: m | null, topPlates?: 1 to 3 | null, \
-                 bearing?: bool | null, cornerLayout?: three | twoAndClips | null, junctionLayout?: pair | ladder | null, \
-                 blocking?: bool | null (null: as in the house)}",
-            )
             .interactive(|_| PartsM::new(WALL, Pick::Wall, &WALL_SETTINGS, &WALL_KEYS)),
         CommandSpec::new(OPENING, "Opening Framing", run_opening)
             .menu(&["Architecture", "Doors and Windows", "Opening Framing"])
-            .params(
-                "{ids: [ids] | all, headerSize?: \"2x10\" | \"38x235\" (mm) | null, headerPlies?: 1 to 6 | null, \
-                 headerKind?: onEdge | flat | null, headerSide?: outside | inside | middle | null, kingStuds?: 0 to 6 | null, \
-                 trimmers?: 0 to 6 | null (null: by the width of the opening and its wall)}",
-            )
             .interactive(|_| PartsM::new(OPENING, Pick::Opening, &OPENING_SETTINGS, &OPENING_KEYS)),
     ]
 }
@@ -501,12 +491,12 @@ mod tests {
     #[test]
     fn a_window_that_follows_the_roof_says_what_its_header_is() {
         let mut s = house();
-        let gables = json!([{ "wall": "w1", "directive": "gable" }, { "wall": "w3", "directive": "gable" }]);
-        s.execute("roofauto", &json!({ "style": "gable", "pitchRise": 8, "walls": gables })).unwrap();
+        let gables = json!([{ "wall": "w1", "roof": "gable" }, { "wall": "w3", "roof": "gable" }]);
+        s.execute("roofauto", &json!({ "style": "gable", "pitch": 8, "walls": gables })).unwrap();
         // Under the ridge, and beside it.
         let id = "o2";
         for offset in [3.0, 1.4] {
-            let window = json!({ "wall": "w1", "offset": offset, "width": 1.2, "sill": 0.9, "top": "roof", "roofOffset": 0.6 });
+            let window = json!({ "wall": "w1", "offset": offset, "width": 1.2, "sill": 0.9, "topShape": "roof", "roofOffset": 0.6 });
             s.execute("window", &window).unwrap();
             let usual = s.execute(OPENING, &json!({ "ids": [id] })).unwrap();
             let row =

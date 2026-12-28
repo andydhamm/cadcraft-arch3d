@@ -164,7 +164,7 @@ fn phase19_demo_room_references_are_valid() {
 
     for step in &steps {
         let cmd = step.get("cmd").and_then(Value::as_str).unwrap();
-        if cmd == "room" {
+        if cmd == "room.edit" {
             if let Some(id) = step.get("params").and_then(|p| p.get("id")).and_then(Value::as_str) {
                 rooms_created.push(id.to_string());
             }
@@ -280,15 +280,13 @@ fn phase19_demo_camera_references_are_valid() {
     for step in &steps {
         let cmd = step.get("cmd").and_then(Value::as_str).unwrap();
         if cmd == "camera" {
-            if let Some(save) = step.get("params").and_then(|p| p.get("save")).and_then(Value::as_str) {
+            if let Some(save) = step.get("params").and_then(|p| p.get("name")).and_then(Value::as_str) {
                 cameras_created.push(save.to_string());
             }
-            if let Some(use_cam) = step.get("params").and_then(|p| p.get("use")).and_then(Value::as_str) {
-                assert!(
-                    cameras_created.contains(&use_cam.to_string()),
-                    "camera use references {use_cam} but only {cameras_created:?} exist at that point"
-                );
-            }
+        }
+        if cmd == "camera.use" {
+            let use_cam = step.get("params").and_then(|p| p.get("name")).and_then(Value::as_str).expect("camera.use has a name");
+            assert!(cameras_created.contains(&use_cam.to_string()), "camera.use names {use_cam} but only {cameras_created:?} exist at that point");
         }
     }
 }
@@ -307,7 +305,7 @@ fn phase19_demo_steps_are_well_formed() {
     let mut saved = std::collections::BTreeMap::new();
     for step in &steps {
         if step["cmd"] == "camera" {
-            if let (Some(n), Some(k)) = (step["params"]["save"].as_str(), step["params"]["kind"].as_str()) {
+            if let (Some(n), Some(k)) = (step["params"]["name"].as_str(), step["params"]["kind"].as_str()) {
                 saved.insert(n.to_string(), k.to_string());
             }
         }
@@ -356,7 +354,7 @@ fn phase19_demo_camera_names_are_unique() {
     for step in &steps {
         let cmd = step.get("cmd").and_then(Value::as_str).unwrap();
         if cmd == "camera" {
-            if let Some(save) = step.get("params").and_then(|p| p.get("save")).and_then(Value::as_str) {
+            if let Some(save) = step.get("params").and_then(|p| p.get("name")).and_then(Value::as_str) {
                 assert!(!names.contains(&save.to_string()), "duplicate camera name {save}");
                 names.push(save.to_string());
             }
@@ -375,12 +373,12 @@ fn phase19_demo_has_tray_and_cabinet_strips() {
     let lights = inspect["lights"].as_array().expect("lights list should exist");
     let under_cabinet = lights.iter().any(|light| {
         light.get("kind") == Some(&Value::String("strip".to_string()))
-            && light.get("fixture") == Some(&Value::String("LED strip".to_string()))
+            && light.get("type") == Some(&Value::String("LED strip".to_string()))
             && light.get("length").and_then(Value::as_f64).is_some_and(|len| len > 0.0 && len <= 3.0)
             && light
-                .get("path")
+                .get("points")
                 .and_then(Value::as_array)
-                .and_then(|path| path.first())
+                .and_then(|points| points.first())
                 .and_then(Value::as_array)
                 .and_then(|pt| pt.first())
                 .and_then(Value::as_f64)
@@ -596,7 +594,7 @@ fn phase19_demo_dusk_light_set_brightens_the_house() {
     let dusk_png = tmp.path().join("dusk.png");
     let dark_png = tmp.path().join("dark.png");
     let render = |light_set: Option<&str>, out: &PathBuf| {
-        let mut params = json!({ "camera": "dusk", "size": [320, 240], "out": out.display().to_string() });
+        let mut params = json!({ "camera": "dusk", "size": [320, 240], "path": out.display().to_string() });
         if let (Some(name), Some(map)) = (light_set, params.as_object_mut()) {
             map.insert("lightSet".to_string(), json!(name));
         }
@@ -663,8 +661,8 @@ fn phase19_demo_dusk_camera_is_last_used() {
     let steps = load_demo_steps();
     let mut last_use = None;
     for (i, step) in steps.iter().enumerate() {
-        if step["cmd"] == "camera" && step["params"].get("use").is_some() {
-            last_use = Some((i, step["params"]["use"].as_str().expect("camera use name")));
+        if step["cmd"] == "camera.use" {
+            last_use = Some((i, step["params"]["name"].as_str().expect("camera.use has a name")));
         }
     }
     assert_eq!(last_use, Some((steps.len() - 1, "dusk")), "the script should end by using the dusk camera");

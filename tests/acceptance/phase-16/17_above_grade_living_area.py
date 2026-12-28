@@ -11,7 +11,7 @@ exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'p16lib.inc')
 
 R = house_rooms()
 INSPECT = cmd('arch.inspect', {"walls": True, "rooms": True, "levels": True})
-retype = lambda k, t: cmd('room', {"id": R[k], "type": t})
+retype = lambda k, t: cmd('room.edit', {"id": R[k], "type": t})
 rr = run_ok(HOUSE + [INSPECT, retype('NE', 'garage'), INSPECT, retype('NW', 'porch'), INSPECT, retype('S', 'deck'), INSPECT],
             "the phase-1 house, its rooms retyped garage, porch and deck in turn")
 for k, (want, what) in enumerate([(74.975, "three living rooms"), (56.3025, "NE a garage"), (27.93, "NW a porch too"),

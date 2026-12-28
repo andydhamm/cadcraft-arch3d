@@ -5,14 +5,14 @@
 #   lightfixture {type?, at?: [x,y], room?: "r0", rows?, cols?, level?, height?, rotation?, tilt?, lumens?, kelvin?, cone?, falloff?, kind?, on?}
 #     -> {"lights": ["lf0", ...], "handles": ["a0048000", ...]}
 #   lightfixture.edit {id, at?, ...} -> {"light": "lf0"};  lightfixture.delete {id};  lightfixture.types {} -> {"types": [...]}
-#   arch.inspect {"lights": true} -> {"lights": [{id, handle, fixture, shape, kind, mount, level, at, z, rotation, tilt, lumens,
+#   arch.inspect {"lights": true} -> {"lights": [{id, handle, type, shape, kind, mount, level, at, z, rotation, tilt, lumens,
 #                                                  kelvin, cone, falloff, candela, on}]}
-#   illuminance {point, normal?} -> {"lux", "lights", "direct": true, "contributions": [{id, lux}]}
+#   illuminance {at, normal?} -> {"lux", "lights", "direct": true, "contributions": [{id, lux}]}
 #   build3d {probe?} -> {..., "lights", "fixtures", "shadowMapsBuilt", "finalRenders", "probe": [{id, part, level} | null]}
-#   render {out?, size?, camera?, final?, sun?: false | {date, time} | "default", style?, ground?, budget?, samples?}
-#     -> {"ok", "out", "size", "final", "lights", "drawnLights", "shadowedLights", "shadowMapsBuilt", "finalRenders",
+#   render {path?, size?, camera?, final?, sun?: false | {date, time} | "default", style?, ground?, budget?, samplePoints?}
+#     -> {"ok", "path", "size", "final", "lights", "drawnLights", "shadowedLights", "shadowMapsBuilt", "finalRenders",
 #         "frameShadowMaps", "samples": [{point, pixel, rgb, visible}], "device"}
-#   sunstudy {date, from, to, step, out, size?, camera?, final?, ground?} -> {"date", "stills": [{time, azimuth, elevation, file, belowHorizon}], "count"}
+#   sunstudy {date, from, to, step, path, size?, camera?, final?, ground?} -> {"date", "stills": [{time, azimuth, elevation, file, belowHorizon}], "count"}
 #   cadcraft-cli render FILE OUT.png [--night] [--final] [--budget N] [--camera …] [--size WxH] [--adapter fallback]
 #     stderr: LIGHTS n shadowed=k drawn=m / SHADOWMAPS built=N / FINAL renders=1 size=WxH
 # `run` sessions get the software adapter (CADCRAFT_RENDER_ADAPTER=fallback) unless the environment sets another.

@@ -572,7 +572,7 @@ fn still(state: &mut State, req: &RenderRequest, style: Style) -> Result<Value, 
     let samples = visible_samples(req, scene, &filter, &camera, &lens, size, &rgba);
     let mut reply = json!({
         "ok": true,
-        "out": req.out.as_ref().map(|p| p.display().to_string()),
+        "path": req.out.as_ref().map(|p| p.display().to_string()),
         "size": [size.0, size.1],
         "final": req.final_render,
         "lights": scene.lights.len(),
@@ -651,7 +651,7 @@ fn write_snapshots(req: &RenderRequest, snapshots: &[(u32, Vec<u8>)]) -> Result<
             }
             None => None,
         };
-        snaps.push(json!({ "spp": spp, "out": file }));
+        snaps.push(json!({ "spp": spp, "path": file }));
     }
     Ok(snaps)
 }

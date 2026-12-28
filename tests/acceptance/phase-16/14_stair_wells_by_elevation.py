@@ -85,7 +85,7 @@ print("ok: C: a stair from 2.7 to 5.4 measures headroom from its base: the well 
 
 # The roof goes on the highest level by elevation.
 rr = run_ok([ring(0), cmd('level', {"name": "Basement", "elevation": -2.7}), ring("Basement"),
-             cmd('roofauto', {"pitchRise": 6, "pitchRun": 12}), INSPECT], "a basement added after Level 1, then roofauto")
+             cmd('roofauto', {"pitch": 6}), INSPECT], "a basement added after Level 1, then roofauto")
 insp = inspected(rr)
 roofs = objects_named(insp, 'roofs', 'roofs')
 l1 = level_row(insp, 0)

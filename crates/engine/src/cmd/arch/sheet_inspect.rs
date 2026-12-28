@@ -108,16 +108,16 @@ pub(crate) fn inspect_sheets(d: &Drawing, p: &Value, out: &mut JsonMap<String, V
                 "number": sh.number,
                 "title": sh.title,
                 "layout": sh.name,
-                "size": sh.size,
+                "paper": sh.size,
                 "landscape": sh.landscape,
-                "paper": paper,
+                "paperSize": paper,
                 "views": views,
                 "titleBlock": Value::Object(title),
             })
         })
         .collect();
     out.insert("sheets".to_string(), Value::Array(list));
-    out.insert("sheetSet".to_string(), json!({"project": d.arch.sheet_set.project, "date": d.arch.sheet_set.date}));
+    out.insert("sheetSet".to_string(), super::title_block::project_json(&d.arch.sheet_set));
 }
 
 #[cfg(test)]
@@ -137,7 +137,7 @@ mod tests {
         let v = inspect(&mut s, json!({"schedules": true, "sheets": true}));
         assert_eq!(v["schedules"], json!([]), "{v}");
         assert_eq!(v["sheets"], json!([]), "{v}");
-        assert_eq!(v["sheetSet"], json!({"project": "", "date": ""}), "{v}");
+        assert_eq!(v["sheetSet"], json!({"project": "", "date": "", "number": "", "client": ""}), "{v}");
         {
             if let Ok(d) = s.doc_mut() {
                 d.arch.schedules.push(Schedule { name: "Doors".into(), columns: vec!["number".into()], ..Schedule::default() });
@@ -150,7 +150,7 @@ mod tests {
         assert_eq!(v["schedules"][0]["kind"], "door", "{v}");
         assert!(v["schedules"][0]["table"].is_null(), "{v}");
         assert_eq!(v["sheets"][0]["layout"], "A101", "{v}");
-        assert_eq!(v["sheets"][0]["size"], "ARCH D", "{v}");
+        assert_eq!(v["sheets"][0]["paper"], "ARCH D", "{v}");
         assert_eq!(v["sheets"][0]["titleBlock"], json!({}), "{v}");
         assert_eq!(v["sheetSet"]["project"], "House", "{v}");
     }
@@ -224,7 +224,7 @@ mod tests {
         let v = inspect(&mut s, json!({"sheets": true}));
         let sheets = v["sheets"].as_array().expect("sheets array");
         assert_eq!(sheets.len(), 1, "{v}");
-        assert!(sheets[0]["paper"].is_null(), "unknown paper size should give null: {v}");
+        assert!(sheets[0]["paperSize"].is_null(), "unknown paper size should give null: {v}");
     }
 
     #[test]

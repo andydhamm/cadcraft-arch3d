@@ -26,12 +26,7 @@ const MAX_COORD: f64 = 1e9;
 
 /// `pick3d` command spec.
 pub fn specs() -> Vec<CommandSpec> {
-    vec![
-        CommandSpec::new("pick3d", "Pick 3D", run_pick3d)
-            .menu(&["Architecture", "Render", "Pick 3D"])
-            .params("{camera, size: [w,h], pixel: [x,y], cutaway?, clip?, nearClip?, projection?, compression?, shift?}")
-            .noundo(),
-    ]
+    vec![CommandSpec::new("pick3d", "Pick 3D", run_pick3d).menu(&["Architecture", "Render", "Pick 3D"]).noundo()]
 }
 
 fn finite(v: &Value, what: &str) -> Result<f64, EngineError> {

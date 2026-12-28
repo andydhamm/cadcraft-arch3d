@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -uo pipefail
 out=$(cargo run -q -p cadcraft-cli -- run --metric \
-  --cmd 'level {"name":"Basement","below":"Level 1","ceiling":2.4,"structure":0.3}' \
+  --cmd 'level {"name":"Basement","below":"Level 1","ceilingHeight":2.4,"structureThickness":0.3}' \
   --cmd 'level {"above":"Level 1"}' \
   --cmd 'wall {"points":[[0,0],[10,0],[10,8],[0,8],[0,0]],"thickness":0.2,"level":"Level 2"}' \
   --cmd 'arch.inspect {"levels":true}' 2>/dev/null | tail -n 1) || { echo "FAIL: level demo failed"; exit 1; }
@@ -17,8 +17,8 @@ assert abs(by["Level 2"]["elevation"]-2.7)<1e-6, f"Level 2 = 0+2.4+0.3: {by['Lev
 assert abs(by["Basement"]["elevation"]+2.7)<1e-6, f"basement one storey below: {by['Basement']}"
 for n in names:
     l=by[n]
-    assert abs(l["floorToFloor"]-(l["ceiling"]+l["structure"]))<1e-9, f"floorToFloor must be derived: {l}"
-    assert abs(l["ceiling"]-2.4)<1e-9 and abs(l["structure"]-0.3)<1e-9, f"defaults: {l}"
+    assert abs(l["floorToFloor"]-(l["ceilingHeight"]+l["structureThickness"]))<1e-9, f"floorToFloor must be derived: {l}"
+    assert abs(l["ceilingHeight"]-2.4)<1e-9 and abs(l["structureThickness"]-0.3)<1e-9, f"defaults: {l}"
 w=[x for x in d["walls"] if x["level"]==2]
 assert w, "wall not placed on Level 2"
 assert abs(w[0]["height"]-2.7)<1e-6, f"height defaults to derived floor-to-floor: {w[0]}"

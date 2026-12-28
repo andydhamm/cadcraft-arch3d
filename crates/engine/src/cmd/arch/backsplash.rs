@@ -3,6 +3,7 @@
 //! height, a thickness); its segments are recomputed from the model by `cadcraft_arch::backsplash`.
 //! Interactively `backsplash` is one click on a counter and one Enter, finished through the JSON form.
 
+use super::level_ref::level_named;
 use super::paint::with_materials;
 use cadcraft_arch::backsplash::segments;
 use cadcraft_arch::countertop::{self, CounterKey};
@@ -30,14 +31,18 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("backsplash", "Backsplash", |s, p| with_materials("backsplash", s, p, run_backsplash))
             .menu(&["Architecture", "Kitchen and Bath", "Backsplash"])
-            .params("{run: \"cb0\" | \"ct0\"} | {wall: \"w0\", level?: name|index}, plus height?: 0.45 (0.05..2), top?: \"ceiling\", material?: key")
             .interactive(|_| Ok(Box::new(BacksplashM::default()))),
-        CommandSpec::new("backsplash.edit", "Edit Backsplash", |s, p| with_materials("backsplash.edit", s, p, run_edit))
-            .menu(&["Architecture", "Kitchen and Bath", "Edit Backsplash"])
-            .params("{id: \"bs0\", height?: m, top?: \"ceiling\" | \"auto\", material?: key | null}"),
-        CommandSpec::new("backsplash.delete", "Delete Backsplash", run_delete)
-            .menu(&["Architecture", "Kitchen and Bath", "Delete", "Delete Backsplash"])
-            .params("{id: \"bs0\"}"),
+        CommandSpec::new("backsplash.edit", "Edit Backsplash", |s, p| with_materials("backsplash.edit", s, p, run_edit)).menu(&[
+            "Architecture",
+            "Kitchen and Bath",
+            "Edit Backsplash",
+        ]),
+        CommandSpec::new("backsplash.delete", "Delete Backsplash", run_delete).menu(&[
+            "Architecture",
+            "Kitchen and Bath",
+            "Delete",
+            "Delete Backsplash",
+        ]),
     ]
 }
 
@@ -59,12 +64,8 @@ fn parse_height(cmd: &str, v: &Value) -> Result<f64> {
     v.as_f64().filter(|h| h.is_finite() && HEIGHT_RANGE.contains(h)).ok_or_else(|| bad(cmd, "`height` must be a number from 0.05 to 2 metres"))
 }
 
-fn parse_top(cmd: &str, v: &Value, auto_ok: bool) -> Result<bool> {
-    match v.as_str().map(str::trim) {
-        Some(s) if s.eq_ignore_ascii_case("ceiling") => Ok(true),
-        Some(s) if auto_ok && s.eq_ignore_ascii_case("auto") => Ok(false),
-        _ => Err(bad(cmd, if auto_ok { "`top` must be \"ceiling\" or \"auto\"" } else { "`top` must be \"ceiling\"" })),
-    }
+fn parse_to_ceiling(cmd: &str, v: &Value) -> Result<bool> {
+    v.as_bool().ok_or_else(|| bad(cmd, format!("`toCeiling` must be true or false, not {v}")))
 }
 
 fn parse_material(cmd: &str, v: &Value) -> Result<MaterialRef> {
@@ -72,22 +73,7 @@ fn parse_material(cmd: &str, v: &Value) -> Result<MaterialRef> {
     raw.and_then(MaterialRef::parse).ok_or_else(|| bad(cmd, "`material` must be a finish, a library material item or a #rrggbb colour"))
 }
 
-fn parse_level(cmd: &str, model: &ArchModel, v: &Value) -> Result<u32> {
-    let err = || bad(cmd, "`level` must be a level name or index");
-    match v {
-        Value::Number(n) => n.as_u64().and_then(|i| u32::try_from(i).ok()).filter(|i| model.level(*i).is_some()).ok_or_else(err),
-        Value::String(s) => {
-            let t = s.trim();
-            if let Some(i) = t.parse::<u32>().ok().filter(|i| model.level(*i).is_some()) {
-                return Ok(i);
-            }
-            model.levels.iter().find(|l| l.name.eq_ignore_ascii_case(t)).map(|l| l.index).ok_or_else(|| bad(cmd, format!("unknown level `{s}`")))
-        }
-        _ => Err(err()),
-    }
-}
-
-/// What a `run` names: the counter reference and its level.
+/// What a `counter` names: the counter reference and its level.
 fn parse_run(cmd: &str, model: &ArchModel, raw: &str) -> Result<(CounterRef, u32)> {
     if let Some(id) = label_id(raw, "cb") {
         let c = model.cabinets.iter().find(|c| c.id == id).ok_or_else(|| bad(cmd, format!("unknown cabinet `{raw}`")))?;
@@ -100,16 +86,16 @@ fn parse_run(cmd: &str, model: &ArchModel, raw: &str) -> Result<(CounterRef, u32
         let ct = model.countertop(id).ok_or_else(|| bad(cmd, format!("unknown countertop `{raw}`")))?;
         return Ok((CounterRef::Countertop(id), ct.level));
     }
-    Err(bad(cmd, format!("`run` must be a cabinet (\"cb0\") or a countertop (\"ct0\"), got `{raw}`")))
+    Err(bad(cmd, format!("`counter` must be a cabinet (\"cb0\") or a countertop (\"ct0\"), got `{raw}`")))
 }
 
 fn run_backsplash(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "backsplash";
     let model = s.doc()?.arch.clone();
     let mut b = Backsplash { id: ArchId(model.next_backsplash_id), ..Default::default() };
-    match (given(p, "run"), given(p, "wall")) {
+    match (given(p, "counter"), given(p, "wall")) {
         (Some(run), None) => {
-            let (counter, level) = parse_run(CMD, &model, text(CMD, run, "run")?)?;
+            let (counter, level) = parse_run(CMD, &model, text(CMD, run, "counter")?)?;
             b.counter = Some(counter);
             b.level = level;
         }
@@ -119,17 +105,17 @@ fn run_backsplash(s: &mut Session, p: &Value) -> Result<Value> {
             let w = model.wall(id).ok_or_else(|| bad(CMD, format!("unknown wall `{raw}`")))?;
             b.wall = Some(id);
             b.level = match given(p, "level") {
-                Some(v) => parse_level(CMD, &model, v)?,
+                Some(v) => level_named(CMD, "level", &model, v)?,
                 None => w.base_level,
             };
         }
-        _ => return Err(bad(CMD, "exactly one of `run` or `wall` is required")),
+        _ => return Err(bad(CMD, "exactly one of `counter` or `wall` is required")),
     }
     if let Some(v) = given(p, "height") {
         b.height = parse_height(CMD, v)?;
     }
-    if let Some(v) = given(p, "top") {
-        b.to_ceiling = parse_top(CMD, v, false)?;
+    if let Some(v) = given(p, "toCeiling") {
+        b.to_ceiling = parse_to_ceiling(CMD, v)?;
     }
     let material = given(p, "material").map(|v| parse_material(CMD, v)).transpose()?;
     if model.backsplashes.len() >= MAX_BACKSPLASHES {
@@ -215,12 +201,12 @@ impl BacksplashM {
             CounterRef::Countertop(id) => countertop_label(id),
         };
         let mut params = Map::new();
-        params.insert("run".into(), json!(run));
+        params.insert("counter".into(), json!(run));
         if let Some(h) = self.height {
             params.insert("height".into(), json!(h));
         }
         if self.to_ceiling {
-            params.insert("top".into(), json!("ceiling"));
+            params.insert("toCeiling".into(), json!(true));
         }
         if let Some(m) = &self.material {
             params.insert("material".into(), json!(m));
@@ -353,8 +339,8 @@ fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(v) = given(p, "height") {
         b.height = parse_height(CMD, v)?;
     }
-    if let Some(v) = given(p, "top") {
-        b.to_ceiling = parse_top(CMD, v, true)?;
+    if let Some(v) = given(p, "toCeiling") {
+        b.to_ceiling = parse_to_ceiling(CMD, v)?;
     }
     // `Some(None)` removes the paint, `Some(Some(m))` sets it.
     let material = match p.get("material") {
@@ -505,7 +491,7 @@ mod tests {
         assert_eq!((b.height, b.to_ceiling), (Backsplash::default().height, false));
         // A detached (custom) countertop is followed by its own id.
         let mut s = kitchen();
-        s.execute("countertop.detach", &json!({ "run": "cb0" })).unwrap();
+        s.execute("countertop.detach", &json!({ "cabinet": "cb0" })).unwrap();
         s.start("backsplash").unwrap();
         click(&mut s, 1.5, 0.3);
         s.input(Input::Enter).unwrap();
@@ -561,17 +547,17 @@ mod tests {
     fn create_edit_delete_single_undo_steps() {
         let mut s = kitchen();
         let n = undo_len(&s);
-        let r = s.execute("backsplash", &json!({ "run": "cb0" })).unwrap();
+        let r = s.execute("backsplash", &json!({ "counter": "cb0" })).unwrap();
         assert_eq!(r["backsplash"], "bs0");
         assert_eq!(r["segments"], 2);
         assert!(r["handle"].is_string());
         assert_eq!(undo_len(&s), n + 1);
         assert!(s.doc().unwrap().layer("A-FLOR-CASE").is_some());
-        let r = s.execute("backsplash.edit", &json!({ "id": "bs0", "top": "ceiling" })).unwrap();
+        let r = s.execute("backsplash.edit", &json!({ "id": "bs0", "toCeiling": true })).unwrap();
         assert_eq!(r["toCeiling"], true);
         assert!(r["segments"].as_array().unwrap().iter().all(|g| near(&g["top"], 2.4)));
         assert_eq!(undo_len(&s), n + 2);
-        let r = s.execute("backsplash.edit", &json!({ "id": "bs0", "top": "auto", "height": 0.3 })).unwrap();
+        let r = s.execute("backsplash.edit", &json!({ "id": "bs0", "toCeiling": false, "height": 0.3 })).unwrap();
         assert_eq!(r["toCeiling"], false);
         let tops: Vec<f64> = r["segments"].as_array().unwrap().iter().filter_map(|g| g["top"].as_f64()).collect();
         assert!((tops[0] - 1.372).abs() < 1e-6 && (tops[1] - 1.214).abs() < 1e-6, "{tops:?}");
@@ -592,7 +578,7 @@ mod tests {
     #[test]
     fn material_param_writes_the_paint() {
         let mut s = kitchen();
-        s.execute("backsplash", &json!({ "run": "cb0", "material": "material-marble" })).unwrap();
+        s.execute("backsplash", &json!({ "counter": "cb0", "material": "material-marble" })).unwrap();
         let d = s.doc().unwrap();
         let paint = d.arch.paints.get("backsplash/bs0").unwrap();
         assert_eq!(paint.material, Some(MaterialRef::Item("material-marble".into())));
@@ -619,22 +605,22 @@ mod tests {
         let n = undo_len(&s);
         let bad_calls = [
             json!({}),
-            json!({ "run": "cb0", "wall": "w0" }),
-            json!({ "run": "cb9" }),
-            json!({ "run": "ct0" }),
-            json!({ "run": "cb3" }),
-            json!({ "run": "nonsense" }),
-            json!({ "run": 3 }),
+            json!({ "counter": "cb0", "wall": "w0" }),
+            json!({ "counter": "cb9" }),
+            json!({ "counter": "ct0" }),
+            json!({ "counter": "cb3" }),
+            json!({ "counter": "nonsense" }),
+            json!({ "counter": 3 }),
             json!({ "wall": "w9" }),
             json!({ "wall": "w0", "level": "attic" }),
-            json!({ "run": "cb0", "height": 0.04 }),
-            json!({ "run": "cb0", "height": 2.5 }),
-            json!({ "run": "cb0", "height": "tall" }),
-            json!({ "run": "cb0", "height": [0.4] }),
-            json!({ "run": "cb0", "top": "roof" }),
-            json!({ "run": "cb0", "material": "" }),
-            json!({ "run": "cb0", "material": "#12" }),
-            json!({ "run": "cb0", "material": 5 }),
+            json!({ "counter": "cb0", "height": 0.04 }),
+            json!({ "counter": "cb0", "height": 2.5 }),
+            json!({ "counter": "cb0", "height": "tall" }),
+            json!({ "counter": "cb0", "height": [0.4] }),
+            json!({ "counter": "cb0", "toCeiling": "roof" }),
+            json!({ "counter": "cb0", "material": "" }),
+            json!({ "counter": "cb0", "material": "#12" }),
+            json!({ "counter": "cb0", "material": 5 }),
         ];
         for call in &bad_calls {
             assert!(s.execute("backsplash", call).is_err(), "{call}");
@@ -647,25 +633,25 @@ mod tests {
         assert_eq!(undo_len(&s), n);
         // A counter with no wall behind it: no edge lies on a wall face.
         s.doc_mut().unwrap().arch.walls.clear();
-        let err = s.execute("backsplash", &json!({ "run": "cb0" })).unwrap_err().to_string();
+        let err = s.execute("backsplash", &json!({ "counter": "cb0" })).unwrap_err().to_string();
         assert!(err.contains("no counter edge lies on a wall face"), "{err}");
         // Bad edits leave an existing backsplash alone.
         let mut s = kitchen();
-        s.execute("backsplash", &json!({ "run": "cb0" })).unwrap();
+        s.execute("backsplash", &json!({ "counter": "cb0" })).unwrap();
         let before = s.doc().unwrap().arch.clone();
         assert!(s.execute("backsplash.edit", &json!({ "id": "bs0", "height": 9.0 })).is_err());
-        assert!(s.execute("backsplash.edit", &json!({ "id": "bs0", "top": "floor" })).is_err());
+        assert!(s.execute("backsplash.edit", &json!({ "id": "bs0", "toCeiling": "floor" })).is_err());
         assert!(s.execute("backsplash.edit", &json!({ "id": "bs0", "material": "" })).is_err());
         assert_eq!(s.doc().unwrap().arch, before);
         // The cap.
         s.doc_mut().unwrap().arch.backsplashes = vec![Backsplash::default(); MAX_BACKSPLASHES];
-        assert!(s.execute("backsplash", &json!({ "run": "cb0" })).is_err());
+        assert!(s.execute("backsplash", &json!({ "counter": "cb0" })).is_err());
     }
 
     #[test]
     fn inspect_backsplash_rows() {
         let mut s = kitchen();
-        s.execute("backsplash", &json!({ "run": "cb0", "material": "material-marble" })).unwrap();
+        s.execute("backsplash", &json!({ "counter": "cb0", "material": "material-marble" })).unwrap();
         s.execute("cabinet.edit", &json!({ "id": "cb2", "backsplash": false })).unwrap();
         let v = inspect(&mut s);
         let rows = v["backsplashes"].as_array().unwrap();
@@ -704,7 +690,7 @@ mod tests {
     #[test]
     fn backsplash_edit_removes_paint_with_null_material() {
         let mut s = kitchen();
-        s.execute("backsplash", &json!({ "run": "cb0", "material": "material-marble" })).unwrap();
+        s.execute("backsplash", &json!({ "counter": "cb0", "material": "material-marble" })).unwrap();
         assert!(s.doc().unwrap().arch.paints.contains_key("backsplash/bs0"));
 
         // Edit with null material removes the paint entry
@@ -719,7 +705,7 @@ mod tests {
     #[test]
     fn backsplash_delete_removes_paint() {
         let mut s = kitchen();
-        s.execute("backsplash", &json!({ "run": "cb0", "material": "material-marble" })).unwrap();
+        s.execute("backsplash", &json!({ "counter": "cb0", "material": "material-marble" })).unwrap();
         assert!(s.doc().unwrap().arch.paints.contains_key("backsplash/bs0"));
 
         s.execute("backsplash.delete", &json!({ "id": "bs0" })).unwrap();
@@ -798,7 +784,7 @@ mod tests {
     #[test]
     fn backsplash_tool_detached_counter_with_keywords() {
         let mut s = kitchen();
-        s.execute("countertop.detach", &json!({ "run": "cb0" })).unwrap();
+        s.execute("countertop.detach", &json!({ "cabinet": "cb0" })).unwrap();
         s.start("backsplash").unwrap();
         click(&mut s, 1.5, 0.3);
         s.input(Input::Keyword("Height".into())).unwrap();

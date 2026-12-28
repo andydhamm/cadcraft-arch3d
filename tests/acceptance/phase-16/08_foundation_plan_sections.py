@@ -11,7 +11,7 @@ import os
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'p16lib.inc')).read())
 
 tmp = tempfile.mkdtemp()
-STEM = cmd('foundation', {"type": "stem"})
+STEM = cmd('foundation', {"kind": "stem"})
 
 
 def foundation_reply(rows, nth=-1):
@@ -33,7 +33,7 @@ rows = foundations_of(insp)
 if [f.get('id') for f in rows] != [FD]:
     fail(f"arch.inspect lists {FD} alone: {json.dumps(rows)[:300]}")
 row = rows[0]
-if not on_level(row.get('level'), level_row(insp, 0)) or row.get('type') != 'stem' or row.get('basement') is not False:
+if not on_level(row.get('level'), level_row(insp, 0)) or row.get('kind') != 'stem' or row.get('basement') is not False:
     fail(f"{FD}'s row: level 0, type stem, basement false: {json.dumps(row)[:300]}")
 near(row.get('footingDepth'), 1.2, 1e-9, f"{FD}'s footingDepth (the default)")
 if not isinstance(row.get('walls'), list) or sorted(map(str, row['walls'])) != ['w0', 'w1', 'w2', 'w3']:
@@ -65,7 +65,7 @@ if 'foundation' not in kinds:
 print(f"ok: the section's rings include kind foundation ({kinds})")
 
 # 4. FOUNDATION again on the level updates it in place.
-rr = run_ok(HOUSE + [STEM, cmd('foundation', {"type": "stem", "footingDepth": 1.5}),
+rr = run_ok(HOUSE + [STEM, cmd('foundation', {"kind": "stem", "footingDepth": 1.5}),
                      probe_cmd([[5, 0.25, -1.4], [5, 0.25, -1.1]]), INSPECT16], "foundation {footingDepth 1.5} on the same level")
 if foundation_reply(rr).get('foundations') != [FD]:
     fail(f"the second FOUNDATION updates {FD} in place: {json.dumps(foundation_reply(rr))[:300]}")
@@ -90,8 +90,8 @@ bwalls = [w for w in objects_named(insp, 'walls', 'walls') if w.get('level') == 
 if len(bwalls) != 4:
     fail(f"four Basement walls: {[(w.get('id'), w.get('level')) for w in objects_named(insp, 'walls', 'walls')]}")
 for w in bwalls:
-    if w.get('kind') != 'Concrete 0.2':
-        fail(f"basement wall {w.get('id')} takes the Concrete 0.2 type: {w.get('kind')!r}")
+    if w.get('type') != 'Concrete 0.2':
+        fail(f"basement wall {w.get('id')} takes the Concrete 0.2 type: {w.get('type')!r}")
     near(w.get('thickness'), 0.2, 1e-9, f"basement wall {w.get('id')} keeps its drawn thickness")
 conc = foundation_reply(rr).get('concrete')
 if not isinstance(conc, list) or sorted(map(str, conc)) != sorted(str(w.get('id')) for w in bwalls):

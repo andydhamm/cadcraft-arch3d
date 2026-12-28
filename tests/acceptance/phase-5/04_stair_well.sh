@@ -27,11 +27,11 @@ r=$(cargo run -q -p cadcraft-cli -- run --metric "${RUNS[@]}" \
 python3 - "$r" <<'PY' || exit 1
 import json,sys
 d=json.loads(sys.argv[1])
-W=[x for x in d.get("rooms",[]) if x["type"]=="openBelow" and x["level"]=="Level 2"]
-assert len(W)==1, f"the well must be one Open Below room on Level 2: {[(x['type'],x['level']) for x in d.get('rooms',[])]}"
+W=[x for x in d.get("rooms",[]) if x["type"]=="openBelow" and x["levelName"]=="Level 2"]
+assert len(W)==1, f"the well must be one Open Below room on Level 2: {[(x['type'],x['levelName']) for x in d.get('rooms',[])]}"
 assert abs(W[0]["interiorArea"]-3.302)<1e-3, f"well area (5.81-2.508)*1.0 = 3.302: {W[0]['interiorArea']}"
-big=[x for x in d["rooms"] if x["level"]=="Level 2" and x["type"]!="openBelow"]
-assert len(big)==1, f"one enclosing room on Level 2: {[(x['type'],x['level']) for x in d['rooms']]}"
+big=[x for x in d["rooms"] if x["levelName"]=="Level 2" and x["type"]!="openBelow"]
+assert len(big)==1, f"one enclosing room on Level 2: {[(x['type'],x['levelName']) for x in d['rooms']]}"
 assert big[0]["holes"]==1, f"the enclosing room gains the well as a hole: {big[0].get('holes')}"
 R=big[0].get("holeRings",[])
 assert isinstance(R,list) and len(R)==1, f"one hole ring on the enclosing room: {big[0].get('holeRings')}"

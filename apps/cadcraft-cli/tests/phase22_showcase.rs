@@ -77,18 +77,18 @@ fn the_photoreal_cameras_carry_their_lenses_and_looks() {
     let (cams, _) = cameras(&mut session);
     let num = |v: &Value| v.as_f64().unwrap_or(f64::NAN);
 
-    let k = &cams["Kitchen-photo"]["look"]["lens"];
+    let k = &cams["Kitchen-photo"]["look"];
     assert_eq!(k["projection"], "panini");
     assert!((num(&k["compression"]) - 0.7).abs() < 1e-9);
 
-    let l = &cams["Living-photo"]["look"]["lens"];
+    let l = &cams["Living-photo"]["look"];
     assert_eq!(l["projection"], "panini");
     assert!((num(&l["compression"]) - 0.7).abs() < 1e-9);
     assert!((num(&l["aperture"]) - 8.0).abs() < 1e-9);
     assert!((num(&l["focus"]) - 6.0).abs() < 1e-9);
 
     let d = &cams["Dusk-photo"]["look"];
-    assert!((num(&d["lens"]["shift"]) - 0.15).abs() < 1e-9);
+    assert!((num(&d["shift"]) - 0.15).abs() < 1e-9);
     assert_eq!(d["sun"]["angle"], "dusk");
     assert_eq!(d["lightSet"], "Evening");
 }

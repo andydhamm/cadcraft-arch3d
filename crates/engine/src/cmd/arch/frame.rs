@@ -1,6 +1,7 @@
 //! `framing`: gives the house a frame of studs, joists and rafters, sets how they are laid out, and shows them in
 //! place of the finish of the whole house or of the part inside an area.
 
+use super::level_ref::given_level;
 use super::paint::with_materials;
 use cadcraft_arch::frame::HouseFrame;
 use cadcraft_doc::EntityKind;
@@ -16,15 +17,6 @@ use crate::{EngineError, Result, Session};
 const CMD: &str = "framing";
 /// Most members listed one by one.
 const MAX_LISTED: usize = 5000;
-
-/// Names this command does not take, and what to say instead.
-const GONE: [(&str, &str); 5] = [
-    ("area", "`area` is now `polygon`"),
-    ("remove", "`remove` is now `removeAt`"),
-    ("stock", "`stock` is gone: a size gives the thickness too, as in `exteriorStudSize`: \"2x6\" or \"38x140\""),
-    ("joistDepth", "`joistDepth` is now `joistSize`, a name or thickness x depth in millimetres: \"2x10\" or \"38x240\""),
-    ("rafterDepth", "`rafterDepth` is now `rafterSize`, a name or thickness x depth in millimetres: \"2x8\" or \"38x190\""),
-];
 
 fn flag(p: &Value, key: &str, slot: &mut bool) -> Result<()> {
     if let Some(v) = p.get(key).filter(|v| !v.is_null()) {
@@ -96,10 +88,7 @@ fn change_shown(model: &ArchModel, p: &Value, f: &mut FrameSettings) -> Result<(
         f.areas.remove(under.ok_or_else(|| bad(CMD, "no area lies under `removeAt`"))?);
     }
     if let Some(ring) = polygon(p)? {
-        let level = match number(CMD, p, "level")? {
-            None => None,
-            Some(n) => Some(model.levels.iter().map(|l| l.index).find(|i| f64::from(*i) == n).ok_or_else(|| bad(CMD, format!("unknown level {n}")))?),
-        };
+        let level = given_level(CMD, "level", model, p)?;
         f.areas.push(FrameArea { level, ring });
         f.enabled = true;
     } else if p.as_object().is_none_or(Map::is_empty) {
@@ -109,9 +98,6 @@ fn change_shown(model: &ArchModel, p: &Value, f: &mut FrameSettings) -> Result<(
 }
 
 fn run(s: &mut Session, p: &Value) -> Result<Value> {
-    if let Some((_, say)) = GONE.iter().find(|(name, _)| p.get(name).is_some()) {
-        return Err(bad(CMD, *say));
-    }
     let model = &s.doc()?.arch;
     let mut f = model.frame.clone().unwrap_or_default();
     change_shown(model, p, &mut f)?;
@@ -269,13 +255,6 @@ pub fn specs() -> Vec<CommandSpec> {
     let mut v = vec![
         CommandSpec::new(CMD, "Framing", |s, p| with_materials(CMD, s, p, run))
             .menu(&["Architecture", "Walls", "Framing"])
-            .params(
-                "{enabled?: bool (the house has a frame), show?: house | areas | none (where it shows in place of the finish), \
-                 polygon?: [[x,y], ...] (adds a part of the plan), removeAt?: [x,y] (puts back the part there), level?: index, walls?: bool, \
-                 floors?: bool, roofs?: bool, standard?: northAmerican | metric, exteriorStudSize?: \"2x6\" | \"38x140\" (mm) | null, \
-                 interiorStudSize?: size | null, studSpacing?: m | null, joistSize?: size | null, joistSpacing?: m | null, rafterSize?: size | null, \
-                 rafterSpacing?: m | null (null: the standard's), material?: key | null}",
-            )
             .interactive(|_| Ok(Box::new(FrameM::default()))),
     ];
     v.extend(super::frame_parts::specs());

@@ -4,7 +4,7 @@
 This tool does not parse the model files. Each distinct model (distinct by
 the SHA-256 of the source file) is handed once to an external converter
 (``--converter``, with ``{src}`` and ``{dst}`` placeholders). The output is
-for ``library.local {path: OUT, licence: 'research only',
+for ``library.local {path: OUT, license: 'research only',
 noRedistribution: true, dedupe: true}``: no catalog.json and no licence file
 are written.
 

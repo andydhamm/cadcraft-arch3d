@@ -44,9 +44,9 @@ def check_house(insp, what, every_room):
         fail(f"{what}: a tall cabinet with an appliance face row")
     ops = openings_rows(insp)
     walls = {w.get('id'): w for w in walls_rows(insp)}
-    showers = [o for o in ops if o.get('style') == 'shower' and walls.get(o.get('host'), {}).get('glass') is True]
+    showers = [o for o in ops if o.get('style') == 'shower' and walls.get(o.get('wall'), {}).get('glass') is True]
     if len(showers) < 2:
-        fail(f"{what}: at least two shower doors in glass walls: {[(o.get('id'), o.get('style'), o.get('host')) for o in ops]}")
+        fail(f"{what}: at least two shower doors in glass walls: {[(o.get('id'), o.get('style'), o.get('wall')) for o in ops]}")
     if not [w for w in walls.values() if isinstance(w.get('split'), dict) and str(w['split'].get('upper', '')).lower() == 'glass']:
         fail(f"{what}: a split wall with a glass upper (a pony wall)")
     if not [o for o in ops if o.get('kind') == 'niche']:
@@ -72,9 +72,9 @@ def check_house(insp, what, every_room):
 
 # 1. The demo house.
 steps = steps_of(DEMO)
-CAMS = [st['params']['save'] for st in steps if st['cmd'] == 'camera' and isinstance(st['params'].get('save'), str)]
+CAMS = [st['params']['name'] for st in steps if st['cmd'] == 'camera' and isinstance(st['params'].get('name'), str)]
 if len(CAMS) < 2:
-    fail(f"the demo saves two cameras (camera {{save: name, ...}}): {CAMS}")
+    fail(f"the demo saves two cameras (camera {{name: name, ...}}): {CAMS}")
 insp = inspected(replay_file18(DEMO, [INSPECT18], "inspect"))
 ct = check_house(insp, "the demo", True)
 moved = [e for e in ct.get('edges') or [] if e.get('waterfall') is not True and e.get('sagitta', 0) == 0]
@@ -98,7 +98,7 @@ if poly - d * L <= 0.5:
     fail(f"the island counter before its {d} x {L:.3f} overhang is a real counter: {poly - d * L:.3f} m2")
 # Moldings on solid faces only: probe beside door-less glass walls and over the pony wall.
 walls = walls_rows(insp)
-hosts = {o.get('host') for o in openings_rows(insp)}
+hosts = {o.get('wall') for o in openings_rows(insp)}
 probes, labels = [], []
 for w in walls:
     if w.get('glass') is not True or w.get('id') in hosts or isinstance(w.get('split'), dict):
@@ -130,9 +130,9 @@ if len(probes) < 4:
     fail(f"the demo has door-less shower glass walls and a pony wall to probe beside: {len(probes)} probes")
 shots = [os.path.join(tmp, f'demo-{k}.png') for k in range(3)]
 rr = replay_file18(DEMO, [probe_cmd(probes),
-                          cmd('render', {"out": shots[0], "size": [640, 480], "camera": CAMS[0], "final": "raster"}),
-                          cmd('render', {"out": shots[1], "size": [640, 480], "camera": CAMS[1], "final": "raster"}),
-                          cmd('render', {"out": shots[2], "size": [320, 240], "camera": CAMS[0], "final": "path", "spp": 16})],
+                          cmd('render', {"path": shots[0], "size": [640, 480], "camera": CAMS[0], "final": "raster"}),
+                          cmd('render', {"path": shots[1], "size": [640, 480], "camera": CAMS[1], "final": "raster"}),
+                          cmd('render', {"path": shots[2], "size": [320, 240], "camera": CAMS[0], "final": "path", "spp": 16})],
                    "probes and renders")
 for g, what in zip(probed(rr, probes, what="glass faces"), labels):
     if g is not None and part(g) == 'molding':

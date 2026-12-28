@@ -34,7 +34,7 @@ for l in ls[:4]:
     near(l.get('candela'), 950.36, 0.05, f"{l.get('id')} candela (800 lm over a 60° cone)")
     if l.get('kind') != 'spot' or l.get('mount') != 'ceiling' or l.get('handle') != f"a00480{int(l['id'][2:]):02x}":
         fail(f"a pot light is a ceiling spot with its own handle: {l}")
-heights = {l.get('fixture'): l.get('z') for l in ls[4:]}
+heights = {l.get('type'): l.get('z') for l in ls[4:]}
 near(heights.get('Pendant'), 1.8, 1e-9, 'pendant light point (0.6 m below the 2.4 m ceiling)')
 near(heights.get('Wall sconce'), 1.8, 1e-9, 'wall sconce light point')
 near(heights.get('Surface ceiling fixture'), 2.35, 1e-9, 'surface fixture light point')

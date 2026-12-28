@@ -10,9 +10,9 @@ for c in 'door {"wall":"w0","offset":null}' 'door {"wall":"w0","offset":[1,2,3]}
   'window {"wall":"w0","offset":3,"sill":-5}' 'window {"wall":"w0","offset":3,"style":"bogus"}' \
   'door {"wall":"w0","offset":3,"style":"bogus"}' 'garagedoor {"wall":"w0","offset":3,"width":null}' \
   'door {"wall":"","offset":3}' 'door {}' 'door {"wall":"w0","offset":1e308,"width":1e308}' \
-  'arch.opening.move {"opening":"o99","offset":1}' 'arch.opening.move {"opening":"o0","offset":"x"}' \
+  'arch.opening.move {"id":"o99","offset":1}' 'arch.opening.move {"id":"o0","offset":"x"}' \
   'arch.opening.move {}' 'door {"wall":"w0","offset":3,"swingAngle":1e9}' \
-  'window {"wall":"w0","offset":3,"height":1e-12}' 'door {"wall":"w0","offset":3,"recess":1e9}'; do try "$c"; done
+  'window {"wall":"w0","offset":3,"height":1e-12}' 'door {"wall":"w0","offset":3,"recessDepth":1e9}'; do try "$c"; done
 rm -f /tmp/e.$$
 [ $fails -ne 0 ] && { echo "FAIL: $fails hostile cases"; exit 1; }
 big=$(cargo run -q -p cadcraft-cli -- run --metric --cmd 'arch.sample {"walls":300,"openings":200}' --cmd 'build3d {}' 2>/dev/null | tail -n 1) || { echo "FAIL: sample+build failed"; exit 1; }

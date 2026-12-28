@@ -1,5 +1,6 @@
 //! `dormer`, `skylight`, their `.edit` and `.delete`, and the `dormers` rows of `arch.inspect`.
 
+use super::level_ref::given_level;
 use cadcraft_arch::dormer::{Built, build, resolve};
 use cadcraft_doc::EntityKind;
 use cadcraft_doc::arch::{ArchId, ArchModel, DORMER_LAYER, Dormer, DormerKind, MAX_DORMERS, dormer_handle, dormer_label, handle_json, roof_label};
@@ -23,17 +24,6 @@ fn at_param(cmd: &str, p: &Value) -> Result<Option<Vec2>> {
     match p.get("at").filter(|v| !v.is_null()) {
         None => Ok(None),
         Some(v) => crate::cmd::point_value(v).filter(|p| p.is_finite()).map(Some).ok_or_else(|| bad(cmd, "`at` must be [x, y] of finite numbers")),
-    }
-}
-
-/// The parameters every kind takes; `length` is a skylight's.
-const SIZES: [&str; 9] = ["width", "wallHeight", "pitch", "rise", "overhang", "wallThickness", "windowWidth", "windowHeight", "length"];
-
-fn known(cmd: &str, p: &Value, own: &[&str]) -> Result<()> {
-    let obj = p.as_object().ok_or_else(|| bad(cmd, "parameters must be an object"))?;
-    match obj.keys().find(|k| !own.contains(&k.as_str()) && !SIZES.contains(&k.as_str())) {
-        Some(k) => Err(bad(cmd, format!("unknown parameter `{k}`"))),
-        None => Ok(()),
     }
 }
 
@@ -141,13 +131,8 @@ fn fit(model: &ArchModel, mut d: Dormer, p: &Value) -> std::result::Result<Dorme
 
 /// `level`: a level's name or index; when not given, the highest one with a roof over `at`.
 fn level_of(cmd: &str, model: &ArchModel, p: &Value, at: Vec2) -> Result<u32> {
-    let named = match p.get("level").filter(|v| !v.is_null()) {
-        None => None,
-        Some(Value::String(s)) => Some(model.levels.iter().find(|l| l.name.eq_ignore_ascii_case(s.trim())).map(|l| l.index)),
-        Some(v) => Some(v.as_u64().and_then(|i| u32::try_from(i).ok()).filter(|i| model.level(*i).is_some())),
-    };
-    if let Some(found) = named {
-        return found.ok_or_else(|| bad(cmd, "unknown level"));
+    if let Some(level) = given_level(cmd, "level", model, p)? {
+        return Ok(level);
     }
     let over = |r: &&cadcraft_doc::arch::Roof| r.planes.iter().any(|q| cadcraft_geom::point_in_polygon(&q.ring, at));
     let level = model.roofs.iter().filter(over).map(|r| r.level).max();
@@ -228,7 +213,6 @@ fn reply(s: &Session, id: ArchId) -> Result<Value> {
 
 fn run_dormer(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "dormer";
-    known(cmd, p, &["at", "kind", "level"])?;
     let kind = match p.get("kind").filter(|v| !v.is_null()) {
         None => DormerKind::Gable,
         Some(v) => v
@@ -241,7 +225,6 @@ fn run_dormer(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn run_skylight(s: &mut Session, p: &Value) -> Result<Value> {
-    known("skylight", p, &["at", "level"])?;
     add(s, "skylight", p, DormerKind::Skylight)
 }
 
@@ -258,7 +241,6 @@ fn parse_id(cmd: &str, model: &ArchModel, p: &Value) -> Result<ArchId> {
 
 fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "dormer.edit";
-    known(cmd, p, &["id", "at", "kind"])?;
     let model = &s.doc()?.arch;
     let id = parse_id(cmd, model, p)?;
     let old = model.dormer(id).ok_or_else(|| bad(cmd, "unknown dormer"))?.clone();
@@ -392,18 +374,12 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("dormer", "Dormer", run_dormer)
             .menu(&["Architecture", "Roof and Ceilings", "Dormer"])
-            .params("{at: [x, y], kind?: gable|hip|shed|arched|eyebrow, width?, wallHeight?, pitch?, rise?, overhang?, wallThickness?, windowWidth?, windowHeight?, level?}")
             .interactive(|_| Ok(Box::new(PlaceM::new(DormerKind::Gable)))),
         CommandSpec::new("skylight", "Skylight", run_skylight)
             .menu(&["Architecture", "Roof and Ceilings", "Skylight"])
-            .params("{at: [x, y], width?, length?, level?}")
             .interactive(|_| Ok(Box::new(PlaceM::new(DormerKind::Skylight)))),
-        CommandSpec::new("dormer.edit", "Edit Dormer", run_edit)
-            .menu(&["Architecture", "Roof and Ceilings", "Edit Dormer"])
-            .params("{id: \"dm0\", kind?, at?, width?, wallHeight?, pitch?, rise?, overhang?, wallThickness?, windowWidth?, windowHeight?, length?}"),
-        CommandSpec::new("dormer.delete", "Delete Dormer", run_delete)
-            .menu(&["Architecture", "Roof and Ceilings", "Delete Dormer"])
-            .params("{id: \"dm0\"}"),
+        CommandSpec::new("dormer.edit", "Edit Dormer", run_edit).menu(&["Architecture", "Roof and Ceilings", "Edit Dormer"]),
+        CommandSpec::new("dormer.delete", "Delete Dormer", run_delete).menu(&["Architecture", "Roof and Ceilings", "Delete Dormer"]),
     ]
 }
 
@@ -426,7 +402,7 @@ mod tests {
             "wall",
             json!({"points": [[0.0, 0.0], [12.0, 0.0], [12.0, 8.0], [0.0, 8.0]], "closed": true, "thickness": 0.2, "exterior": true}),
         );
-        run(&mut s, "roofauto", json!({"style": "gable", "pitchRise": 9, "overhang": 0.3}));
+        run(&mut s, "roofauto", json!({"style": "gable", "pitch": 9, "overhang": 0.3}));
         s
     }
 
@@ -480,11 +456,11 @@ mod tests {
     fn a_waiting_dormer_moves_with_the_house() {
         let mut s = house();
         run(&mut s, "dormer", json!({"at": [6.0, 0.8]}));
-        run(&mut s, "roof.edit", json!({"id": "r0", "pitchRise": 0.3}));
+        run(&mut s, "roof.edit", json!({"id": "r0", "pitch": 0.3}));
         assert_eq!(built(&s), [false]);
         let all = handles(&s, 0, 4);
         run(&mut s, "move", json!({"handles": all, "from": [0.0, 0.0], "to": [30.0, 0.0]}));
-        run(&mut s, "roof.edit", json!({"id": "r0", "pitchRise": 9}));
+        run(&mut s, "roof.edit", json!({"id": "r0", "pitch": 9}));
         assert!(arch(&s).dormers[0].at.near(Vec2::new(36.0, 0.8), 1e-9));
         assert_eq!(built(&s), [true]);
     }
@@ -499,7 +475,7 @@ mod tests {
             "wall",
             json!({"points": [[0.0, 0.0], [12.0, 0.0], [12.0, 8.0], [0.0, 8.0]], "closed": true, "thickness": 0.2, "exterior": true, "level": "Up"}),
         );
-        run(&mut s, "roofauto", json!({"level": "Up", "style": "gable", "pitchRise": 9}));
+        run(&mut s, "roofauto", json!({"level": "Up", "style": "gable", "pitch": 9}));
         run(&mut s, "dormer", json!({"at": [4.0, 0.8], "level": "Up"}));
         let (before, up) = (arch(&s), arch(&s).levels.iter().find(|l| l.name == "Up").map(|l| l.index));
         assert!(before.dormers.len() == 2 && Some(before.dormers[1].level) == up);
@@ -556,14 +532,14 @@ mod tests {
         let mut s = house();
         run(&mut s, "dormer", json!({"at": [6.0, 0.8]}));
         run(&mut s, "skylight", json!({"at": [3.0, 2.0]}));
-        run(&mut s, "roofauto", json!({"pitchRise": 12, "overhang": 0.3}));
+        run(&mut s, "roofauto", json!({"pitch": 12, "overhang": 0.3}));
         assert_eq!(built(&s), [true, true]);
         // Too flat for them for a while: they wait, and say why.
-        run(&mut s, "roof.edit", json!({"id": "r0", "pitchRise": 0.4}));
+        run(&mut s, "roof.edit", json!({"id": "r0", "pitch": 0.4}));
         assert_eq!(built(&s), [false, false]);
         let rows = run(&mut s, "arch.inspect", json!({"dormers": true}));
         assert!(rows["dormers"][0]["problem"].as_str().unwrap().contains("flat"));
-        run(&mut s, "roof.edit", json!({"id": "r0", "pitchRise": 9}));
+        run(&mut s, "roof.edit", json!({"id": "r0", "pitch": 9}));
         assert_eq!(built(&s), [true, true]);
         // The whole house moves with what stands on it.
         let walls: Vec<String> = arch(&s).walls.iter().map(|w| cadcraft_doc::arch::arch_handle(w.id).hex()).collect();
@@ -634,8 +610,8 @@ mod tests {
         s.execute("wall", &json!({ "points": [[0, 0], [11.5, 0], [11.5, 8.5], [0, 8.5]], "closed": true, "thickness": 0.25, "exterior": true }))
             .unwrap();
         s.execute("roomdetect", &json!({})).unwrap();
-        let gables = json!([{ "wall": "w1", "directive": "gable" }, { "wall": "w3", "directive": "gable" }]);
-        s.execute("roofauto", &json!({ "style": "gable", "pitchRise": 8, "overhang": 0.55, "walls": gables })).unwrap();
+        let gables = json!([{ "wall": "w1", "roof": "gable" }, { "wall": "w3", "roof": "gable" }]);
+        s.execute("roofauto", &json!({ "style": "gable", "pitch": 8, "overhang": 0.55, "walls": gables })).unwrap();
         let params =
             json!({ "at": [5.75, 1.5], "kind": "shed", "width": 3.6, "wallHeight": 1.0, "pitch": 3, "windowWidth": 2.4, "windowHeight": 0.7 });
         let bare = arch(&s);

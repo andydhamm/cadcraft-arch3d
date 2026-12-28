@@ -1,5 +1,5 @@
 # HDRI: a Radiance .hdr (RGBE, run-length encoded or flat) read in Rust, used as a 360-degree backdrop that lights the
-# scene (`backdrop {kind: "hdri", file | item, intensity?, rotation?, horizon?}`). Brief numbers: a uniform environment of
+# scene (`backdrop {kind: "hdri", path | item, intensity?, rotation?, horizon?}`). Brief numbers: a uniform environment of
 # radiance 1.0 (an RGBE file this check writes) over an upward-facing white diffuse plane of albedo 0.5, EV100 -1, tone
 # mapping off: plane pixels 0.5/pi * pi * 1/(1.2 * 2^-1) = 0.8333, +-2 % path-traced and +-5 % raster. Also intensity,
 # rotation (a red/blue map seen along -Y: u = 0.25 red at rotation 0, u = 0.75 blue at 180; never along +-X, the seam),
@@ -23,7 +23,7 @@ RASTERS = (('interactive', {}), ('raster', {"final": "raster"}))
 
 
 def hdri(path, **k):
-    return cmd('backdrop', dict({"kind": "hdri", "file": path}, **k))
+    return cmd('backdrop', dict({"kind": "hdri", "path": path}, **k))
 
 
 # (a) uniform 1.0, EV100 -1 and (b) intensity 2, EV100 0: the plane reads 0.8333; (e) the RLE file renders the same.
@@ -106,7 +106,7 @@ dxf = os.path.join(tmp, 'hdri.dxf')
 o1, o2 = os.path.join(tmp, 'f-raster.png'), os.path.join(tmp, 'f-path.png')
 rows = run_ok([TERRAIN, cmd('backdrop', {"kind": "hdri", "item": ITEM}),
                render_cmd(o1, SOUTH, (80, 60)), render_cmd(o2, SOUTH, (40, 30), final="path", spp=4, bounces=0),
-               cmd('backdrop', {"kind": "colour", "colour": "#204060"}), cmd('library.place', {"item": ITEM, "at": [0, 0]}),
+               cmd('backdrop', {"kind": "color", "color": "#204060"}), cmd('library.place', {"item": ITEM, "at": [0, 0]}),
                'backdrop {}', 'library {}', cmd('library.icon', {"item": ITEM})], "the sample HDRI", save=dxf)
 for o in (o1, o2):
     if luma_sd(o) < 2:
@@ -117,7 +117,7 @@ if len(bd) < 4 or not all(isinstance(b, dict) and b.get('kind') == 'hdri' and b.
          f"reports it: {bd[-2:]}")
 items = {i.get('id'): i for i in lib_reply(rows)['items'] if isinstance(i, dict)}
 it = items.get(ITEM)
-if not it or it.get('category') != 'Backdrops' or it.get('licence') != 'CC0-1.0':
+if not it or it.get('category') != 'Backdrops' or it.get('license') != 'CC0-1.0':
     fail(f"(f) the library lists {ITEM} under Backdrops with licence CC0-1.0: {it}")
 data, _ = icon_png(rows)
 ip = os.path.join(tmp, 'icon.png')

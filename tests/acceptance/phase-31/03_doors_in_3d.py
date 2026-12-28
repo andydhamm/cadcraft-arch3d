@@ -31,7 +31,7 @@ def _unit(v, what):
 
 def _frame(box, what):
     """centre, normal, along (horizontal, in the leaf's plane), up of a leafBox or pane."""
-    c = ty_vec(box.get('centre'), what + ' centre')
+    c = ty_vec(box.get('center'), what + ' centre')
     n = _unit(ty_vec(box.get('normal'), what + ' normal'), what + ' normal')
     a = _unit([-n[1], n[0], 0.0], what + ' along')
     return c, n, a, [0.0, 0.0, 1.0]
@@ -71,11 +71,11 @@ bif = _boxes(ops['o0'], 'o0 (four-leaf bifold)')
 if len(bif) != 4:
     fail(f"o0 (four-leaf bifold) has {len(bif)} leaf boxes, expected 4: {json.dumps(bif)[:400]}")
 c0, n0, a0, up = _frame(bif[0], 'o0 leafBoxes[0]')
-bif = sorted(bif, key=lambda b: sum((ty_vec(b['centre'], 'centre')[i] - c0[i]) * a0[i] for i in range(3)))
+bif = sorted(bif, key=lambda b: sum((ty_vec(b['center'], 'center')[i] - c0[i]) * a0[i] for i in range(3)))
 widths = [num(b['width'], 'leaf width') for b in bif]
 if sum(widths) > 1.8 + 1e-6 or min(widths) < 0.3:
     fail(f"o0's four leaves are {widths} wide: they must share the 1.8 m opening, each at least 0.3 m")
-centres = [ty_vec(b['centre'], 'o0 leaf centre') for b in bif]
+centres = [ty_vec(b['center'], 'o0 leaf centre') for b in bif]
 mids = [[(centres[k][i] + centres[k + 1][i]) / 2 for i in range(3)] for k in range(3)]
 
 # --- panelled leaf grid and its slab control ---

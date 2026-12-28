@@ -418,7 +418,7 @@ class RenderAll(unittest.TestCase):
         for c in ('Kitchen', 'Living'):
             self.assertEqual((rows[c]['sun'], rows[c]['lightSet']), (False, 'Evening'))
         for c in ('Front', 'Back'):
-            self.assertEqual(sorted(rows[c]), ['camera', 'out', 'size'])
+            self.assertEqual(sorted(rows[c]), ['camera', 'path', 'size'])
 
     def test_the_full_gallery_path_traces_the_night(self):
         night = lambda full: next(r[3][0][1] for r in ra.plan(LEVELS, VIEWS, SHEETS, full, spp=9) if r[1] == 'night')

@@ -7,8 +7,8 @@ CAM = {"kind": "full", "eye": [2.0, 0.3, 2.1], "target": [2.0, 2.6, 0.0], "fov":
 SAMPLES = [[1, 1, 0], [3, 1, 0], [2, 2, 0], [2, 1, 0]]
 tmp = tempfile.mkdtemp(); night = os.path.join(tmp, 'night.png'); day = os.path.join(tmp, 'day.png')
 rc, rr, so, se = run(room_cmds() + [POTS,
-                                    cmd('render', {"out": night, "size": [320, 240], "camera": CAM, "sun": False, "samples": SAMPLES}),
-                                    cmd('render', {"out": day, "size": [320, 240], "camera": CAM, "samples": SAMPLES})])
+                                    cmd('render', {"path": night, "size": [320, 240], "camera": CAM, "sun": False, "samplePoints": SAMPLES}),
+                                    cmd('render', {"path": day, "size": [320, 240], "camera": CAM, "samplePoints": SAMPLES})])
 r = renders(rr)
 if len(r) != 2:
     fail(f"two render replies, got {len(r)}: {json.dumps(rr)[-600:]}")

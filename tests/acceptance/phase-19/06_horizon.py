@@ -26,7 +26,7 @@ for mode, extra in M:
         cmds.append(render_cmd(o, CAM, (320, 240), **extra))
     # the magenta backdrop is set between the two renders of each mode below
 rows, rs = rendered(SET + [c for i, c in enumerate(cmds) if i % 2 == 0] +
-                    [cmd('backdrop', {"kind": "colour", "colour": "#ff00ff"})] + [c for i, c in enumerate(cmds) if i % 2 == 1],
+                    [cmd('backdrop', {"kind": "color", "color": "#ff00ff"})] + [c for i, c in enumerate(cmds) if i % 2 == 1],
                     "level views over the site")
 for mode, _ in M:
     w, h, p = img(outs[(mode, 'none')])

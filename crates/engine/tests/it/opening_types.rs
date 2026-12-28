@@ -533,7 +533,7 @@ fn a_garage_door_mark_with_a_trailing_digit_is_refused() {
 fn moving_a_labelled_door_keeps_its_label() {
     let mut s = walls();
     s.execute("door", &json!({"wall": "w0", "offset": 1.0, "width": 0.9, "height": 2.1, "label": "Pantry door"})).expect("a labelled door");
-    s.execute("arch.opening.move", &json!({"opening": "o0", "offset": 5.0})).expect("move the labelled door");
+    s.execute("arch.opening.move", &json!({"id": "o0", "offset": 5.0})).expect("move the labelled door");
     let d = s.doc().expect("doc");
     assert_eq!(d.arch.openings[0].label.as_deref(), Some("Pantry door"), "moving an opening keeps its label");
     assert!((d.arch.openings[0].offset - 5.0).abs() < 1e-12, "offset {}", d.arch.openings[0].offset);
@@ -576,7 +576,7 @@ fn a_move_keeps_the_type_and_undo_puts_the_label_back() {
     let mut s = walls();
     s.execute("door", &json!({"wall": "w0", "offset": 1.0, "width": 0.9, "height": 2.1, "operation": "sliding", "leaves": 2, "label": "Pantry"}))
         .expect("a sliding door with a label");
-    s.execute("arch.opening.move", &json!({"opening": "o0", "offset": 5.0})).expect("move the door");
+    s.execute("arch.opening.move", &json!({"id": "o0", "offset": 5.0})).expect("move the door");
     let d = s.doc().expect("doc");
     assert!((d.arch.openings[0].offset - 5.0).abs() < 1e-12, "offset {}", d.arch.openings[0].offset);
     match d.arch.openings[0].opening_type() {

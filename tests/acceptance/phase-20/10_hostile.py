@@ -30,7 +30,7 @@ HOSTILE = [
     cmd('dimdrive', {"dimension": h, "value": 1e308, "object": "w5"}),
     cmd('dimdrive', {"dimension": h, "value": "5", "object": "w5"}),
     cmd('dimdrive', {"dimension": h, "value": 5, "object": "w1"}),
-    cmd('room.label', {"room": "r99", "area": "standard"}), cmd('room.label', {"room": R['S'], "area": "gross"}),
+    cmd('room.label', {"id": "r99", "labelArea": "standard"}), cmd('room.label', {"id": R['S'], "labelArea": "gross"}),
     cmd('arch.inspect', {"plan": "Nope"}), cmd('arch.inspect', {"plan": 3}),
 ]
 rc, rr, so, se = run(SET + [INSPECT20] + HOSTILE + [INSPECT20], expect_ok=False)

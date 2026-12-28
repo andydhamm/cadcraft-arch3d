@@ -300,12 +300,18 @@ pub struct SheetSet {
     pub project: String,
     /// Issue date text.
     pub date: String,
+    /// Project number. Not written when empty, so a drawing without one keeps its old payload.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub number: String,
+    /// Client name, as `number`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub client: String,
 }
 
 impl SheetSet {
     /// Whether nothing is set.
     pub fn is_default(&self) -> bool {
-        self.project.is_empty() && self.date.is_empty()
+        [&self.project, &self.date, &self.number, &self.client].iter().all(|t| t.is_empty())
     }
 }
 
@@ -664,7 +670,7 @@ mod tests {
             ..Default::default()
         });
         m.next_schedule_id = 3;
-        m.sheet_set = SheetSet { project: "P".into(), date: "D".into() };
+        m.sheet_set = SheetSet { project: "P".into(), date: "D".into(), ..Default::default() };
         m.sheets.push(Sheet {
             name: "A101".into(),
             number: "A1.01".into(),

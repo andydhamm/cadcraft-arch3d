@@ -44,7 +44,7 @@ print("ok: hill +2 r5 and valley -1 r4 follow (1 - t²)²")
 
 # A driveway from a polyline and a width, draped on the ground 0.1 thick.
 tmp = tempfile.mkdtemp(); dxf = os.path.join(tmp, 'drive.dxf'); out = os.path.join(tmp, 'drive.glb')
-rc, rr, so, se = run([terrain_cmd(), cmd('terrain.modify', {"path": {"kind": "driveway", "polyline": [[20, 0], [20, 10]], "width": 3}}),
+rc, rr, so, se = run([terrain_cmd(), cmd('terrain.modify', {"path": {"kind": "driveway", "points": [[20, 0], [20, 10]], "width": 3}}),
                       cmd('build3d', {"probe": [[20, 5, 1.05], [20, 5, 1.15], [20, 5, 0.95], [23, 5, 1.2]]}), 'arch.inspect {"terrain":true}'],
                      save=dxf)
 b = probes(rr)
@@ -62,7 +62,7 @@ node_box(j, 'driveway-tm0')
 print("ok: driveway 3 m wide, draped 0.1 m thick, GLB node driveway-tm0")
 
 rc, rr, so, se = run([terrain_cmd(), cmd('terrain.modify', {"hill": {"center": [10, 20], "height": 2, "radius": 5}}),
-                      cmd('terrain.modify', {"delete": "tm0"}), cmd('terrain.query', {"points": [[10, 20]]})])
+                      cmd('terrain.modify.delete', {"id": "tm0"}), cmd('terrain.query', {"points": [[10, 20]]})])
 near(elevations(rr)[0], 0.5, 1e-6, 'after deleting the hill')
 print("ok: delete tm0")
 print("PASS 04")

@@ -31,7 +31,7 @@ if not (isinstance(px, list) and isinstance(bh, list) and len(px) == 3 and len(b
 if not differs(px, bh, 8):
     fail('the foundation is not drawn at its see point: pixel ' + json.dumps(px) + ' equals what lies behind')
 fd = ok(r, len(s) - 2, 'arch.inspect foundations').get('foundations') or []
-if len(fd) != 1 or fd[0].get('type') != 'slab':
+if len(fd) != 1 or fd[0].get('kind') != 'slab':
     fail('Foundation, Slab, Enter must leave one slab foundation: ' + json.dumps(fd)[:300])
 n = diff_count(stem, slab, box(rep['at'], 40, pic))
 if n < 100:

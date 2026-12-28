@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Room areas: interior / standard / living rules, and holes.
 # Fixed 2026-10-27: the second block edited rooms r0/r1/r2 but drew only two
-# walls, so the plan had two rooms and `room {"id":"r2"}` could never resolve
+# walls, so the plan had two rooms and `room.edit {"id":"r2"}` could never resolve
 # (KeyError: 'r2'). The exclusion rule needs the phase-1 house's three rooms.
 set -uo pipefail
 out=$(cargo run -q -p cadcraft-cli -- run --metric \
@@ -24,15 +24,15 @@ out2=$(cargo run -q -p cadcraft-cli -- run --metric \
   --cmd 'wall {"points":[[0,0],[10,0],[10,8],[0,8],[0,0]],"thickness":0.2,"height":2.7,"exterior":true}' \
   --cmd 'wall {"points":[[0,3],[10,3]],"thickness":0.1}' \
   --cmd 'wall {"points":[[6,3],[6,8]],"thickness":0.1}' \
-  --cmd 'roomdetect {}' --cmd 'room {"id":"r0","type":"garage"}' --cmd 'room {"id":"r1","type":"deck"}' \
-  --cmd 'room {"id":"r2","ceiling":1.0}' --cmd 'arch.inspect {"rooms":true}' 2>/dev/null | tail -n 1) || { echo "FAIL: exclusion demo failed"; exit 1; }
+  --cmd 'roomdetect {}' --cmd 'room.edit {"id":"r0","type":"garage"}' --cmd 'room.edit {"id":"r1","type":"deck"}' \
+  --cmd 'room.edit {"id":"r2","ceilingHeight":1.0}' --cmd 'arch.inspect {"rooms":true}' 2>/dev/null | tail -n 1) || { echo "FAIL: exclusion demo failed"; exit 1; }
 python3 - "$out2" <<'PY' || exit 1
 import json,sys
 R=json.loads(sys.argv[1])["rooms"]
 assert len(R)==3, f"the phase-1 house has three rooms: {[(r['id'],r['name'],r['interiorArea']) for r in R]}"
 by={r["id"]:r for r in R}
 for i in ("r0","r1","r2"): assert not by[i]["livingIncluded"], f"{i} must be excluded: {by[i]}"
-assert by["r2"]["ceiling"] is not None and abs(by["r2"]["ceiling"]-1.0)<1e-9, f"low ceiling lost: {by['r2']}"
+assert by["r2"]["ceilingHeight"] is not None and abs(by["r2"]["ceilingHeight"]-1.0)<1e-9, f"low ceiling lost: {by['r2']}"
 liv=sum(r["standardArea"] for r in by.values() if r["livingIncluded"])
 assert abs(liv)<1e-9, f"nothing left to count: {liv}"
 print("ok: living-area exclusions")

@@ -12,7 +12,7 @@
 #        "unsupported", "radiance": {min, max, mean} (linear nits before exposure), "snapshots": [{spp, out}] (files
 #        <out without .png>-spp<n>.png); "fallback": "no compute shaders" when a path trace was asked of a device without them.
 #     `final: true` is the default Finalize: "path" since p11-final-default-path ("raster" before).
-#   illuminance {point, normal?, method?: "direct" | "path", spp?: (1024), bounces?: (4), seed?: (0), sun?: like render (night)}
+#   illuminance {at, normal?, method?: "direct" | "path", spp?: (1024), bounces?: (4), seed?: (0), sun?: like render (night)}
 #     -> {"lux", "method", …}; path adds "rgb", "spp", "bounces", "seed".
 #   lightfixture {type: "LED panel 600", at} (an area light: kind "area", width, length); lightfixture.edit {id, ies: path, width?, length?}
 #   arch.inspect {"lights": true} lights add "width", "length" (area) and "ies": {name, lumens, peak} | null.

@@ -20,7 +20,7 @@ fn house() -> Session {
     run("window", json!({"wall": "w0", "offset": 5.0}));
     run("roomdetect", json!({}));
     run("cabinet", json!({"kind": "base", "at": [2, 5.5]}));
-    run("lightfixture", json!({"fixture": "Recessed pot light", "at": [4, 3]}));
+    run("lightfixture", json!({"type": "Recessed pot light", "at": [4, 3]}));
     run("roofauto", json!({"overhang": 0.5}));
     run("elevation", json!({"side": "south", "name": "Front"}));
     run("section", json!({"from": [-1, 3], "to": [9, 3]}));
@@ -281,7 +281,7 @@ fn a_plan_on_a_sheet_does_not_change_with_the_plan_that_is_open() {
     let mut s = house();
     let plans = ["Floor Plan", "Electrical", "Reflected Ceiling", "Roof Plan", "Framing Plan", "Roof Framing Plan"];
     let views: Vec<_> = plans.iter().map(|p| json!({"view": p, "level": 0, "scale": 100})).collect();
-    go(&mut s, "sheet", json!({"name": "Plans", "number": "A-2", "title": "Plans", "size": "ISO A0", "views": views}));
+    go(&mut s, "sheet", json!({"name": "Plans", "number": "A-2", "title": "Plans", "paper": "ISO A0", "views": views}));
     go(&mut s, "layout.set", json!({"name": "Model"}));
     let plotted = |s: &Session| {
         let l = build_plot(s.doc().unwrap(), &Space::Paper("Plans".into()), &Options::default());

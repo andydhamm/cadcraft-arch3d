@@ -117,7 +117,7 @@ for nth, lv in ((0, 0), (1, 1)):
 print("ok: level.show 0 / 1 move the annotation to that level's rooms")
 
 # 5. Room rows: labelArea and ceilingText.
-rr = run_ok(HOUSE + [cmd('arch.inspect', {"rooms": True}), cmd('room', {"id": R['NE'], "ceilingStack": PV_SUSPENDED}),
+rr = run_ok(HOUSE + [cmd('arch.inspect', {"rooms": True}), cmd('room.edit', {"id": R['NE'], "ceilingStack": PV_SUSPENDED}),
                      cmd('arch.inspect', {"rooms": True})], "rooms rows with labelArea and ceilingText")
 for nth, want in ((0, {"S": "2.40", "NW": "2.40", "NE": "2.40"}), (1, {"S": "2.40", "NW": "2.40", "NE": "2.17"})):
     insp = inspected(rr, nth)

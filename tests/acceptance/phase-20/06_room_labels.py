@@ -49,7 +49,7 @@ for k, rid in R.items():
 print("ok (a): Floor Plan labels each room with name, interior area (NW 28.37 m2) and dimensions (NW 5.85 x 4.85)")
 
 # (b) the standard area, chosen per room, kept by roomdetect.
-rr = run_ok(HOUSE + [cmd('room.label', {"room": R['NW'], "area": "standard"}), INSPECT20,
+rr = run_ok(HOUSE + [cmd('room.label', {"id": R['NW'], "labelArea": "standard"}), INSPECT20,
                      cmd('arch.inspect', {"plan": "Floor Plan", "rooms": True}), 'roomdetect {}',
                      cmd('arch.inspect', {"plan": "Floor Plan", "rooms": True})], "room.label standard")
 r0 = reply_with(rr, 'area', 0, 'room.label')
@@ -76,7 +76,7 @@ print("ok (b): room.label NW standard -> 31.11 m2 (S keeps interior), kept throu
 # (c) per view.
 rr = run_ok(HOUSE + [cmd('arch.inspect', {"plan": v, "rooms": True}) for v in
                      ("Electrical", "Reflected Ceiling", "Roof Plan", "Site", True)]
-            + [cmd('room', {"id": R['NE'], "ceilingStack": PV_SUSPENDED}),
+            + [cmd('room.edit', {"id": R['NE'], "ceilingStack": PV_SUSPENDED}),
                cmd('arch.inspect', {"plan": "Reflected Ceiling", "rooms": True})], "room labels per view")
 insp = inspected(rr, 0)
 expect_kinds(pv_plan(rr, 0), insp, ['roomName'], "Electrical")
@@ -104,7 +104,7 @@ print("ok (c): Electrical names only; Reflected Ceiling names and 2.40 (NE 2.17 
       "no view: today's names")
 
 # (d) a renamed room.
-rr = run_ok(HOUSE + [cmd('room', {"id": R['NW'], "name": "Living"}), cmd('arch.inspect', {"plan": "Floor Plan", "rooms": True})],
+rr = run_ok(HOUSE + [cmd('room.edit', {"id": R['NW'], "name": "Living"}), cmd('arch.inspect', {"plan": "Floor Plan", "rooms": True})],
             "a renamed room")
 nw = room_row(inspected(rr), R['NW'])
 if [l.get('text') for l in room_labels(pv_plan(rr), nw) if l.get('kind') == 'roomName'] != ["Living"]:

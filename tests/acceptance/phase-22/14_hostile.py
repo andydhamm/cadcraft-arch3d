@@ -27,11 +27,11 @@ BAD_RENDER = [
 bad = [render_cmd(out, CAM, (64, 48), final='path', spp=1, **b) for b in BAD_RENDER]
 bad += [cmd('look', {'film': {'contrast': 99}}), cmd('look', {'projection': 'panini', 'compression': 7}), cmd('look', {'aperture': 0}),
         cmd('look', {'sun': {'disc': 1000}}), cmd('look', {'technique': 'hyperreal'}),
-        cmd('camera', {'save': 'c1', 'kind': 'full', 'eye': [0, -5], 'target': [0, 0, 1], 'compression': 7}),
-        cmd('camera', {'save': 'c2', 'kind': 'full', 'eye': [0, -5], 'target': [0, 0, 1], 'film': {'bloom': 9}}),
+        cmd('camera', {'name': 'c1', 'kind': 'full', 'eye': [0, -5], 'target': [0, 0, 1], 'compression': 7}),
+        cmd('camera', {'name': 'c2', 'kind': 'full', 'eye': [0, -5], 'target': [0, 0, 1], 'film': {'bloom': 9}}),
         cmd('pick3d', {'camera': CAM, 'size': [64, 48], 'pixel': [3, 3], 'projection': 'panini', 'compression': 3}),
-        cmd('render.ladder', {}), cmd('render.ladder', {'camera': 'nope', 'out': os.path.join(tmp, 'lad')}),
-        cmd('render.ladder', {'camera': 5, 'out': os.path.join(tmp, 'lad')})]
+        cmd('render.ladder', {}), cmd('render.ladder', {'camera': 'nope', 'path': os.path.join(tmp, 'lad')}),
+        cmd('render.ladder', {'camera': 5, 'path': os.path.join(tmp, 'lad')})]
 rc, rows, so, se = run(ROOM + [COLUMN] + bad + ['look {}', cmd('arch.inspect', {'cameras': True}), 'denoiser.info {}'], expect_ok=False, timeout=3000)
 errs = errors(se)
 if len(errs) < len(bad):
@@ -39,7 +39,7 @@ if len(errs) < len(bad):
 if render_replies(rows) or os.path.exists(out) or os.path.exists(os.path.join(tmp, 'lad')):
     fail('a refused render still rendered or wrote a file')
 lk = [r['look'] for r in rows if isinstance(r, dict) and isinstance(r.get('look'), dict)][-1]
-if lk.get('technique') != 'standard' or (lk.get('lens') or {}).get('projection') != 'rectilinear' or abs(float((lk.get('film') or {}).get('contrast', 0)) - 1.0) > 1e-12 or abs(float((lk.get('sun') or {}).get('disc', -1))) > 1e-12:
+if lk.get('technique') != 'standard' or lk.get('projection') != 'rectilinear' or abs(float((lk.get('film') or {}).get('contrast', 0)) - 1.0) > 1e-12 or abs(float((lk.get('sun') or {}).get('disc', -1))) > 1e-12:
     fail('the refused look commands left the look as it was: %r' % lk)
 cams = [r for r in rows if isinstance(r, dict) and isinstance(r.get('cameras'), list)][-1]['cameras']
 if cams:

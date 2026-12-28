@@ -15,7 +15,7 @@ const MIN_EYE_HEIGHT: f64 = -100.0;
 const MAX_EYE_HEIGHT: f64 = 1000.0;
 /// The steepest look an orbit camera can have, in degrees.
 const MAX_ELEVATION: f64 = 89.0;
-/// The largest orbit distance `camera.update` takes.
+/// The largest orbit distance `camera.edit` takes.
 const MAX_DISTANCE: f64 = 1_000_000.0;
 
 /// A camera is dragged by its handles only, never by a hit on the plan.
@@ -114,7 +114,7 @@ pub(super) fn preview(d: &Drawing, target: &DragTarget, press: Vec2, pointer: Ve
                 DragPart::Height => json!({ "name": name, "eyeHeight": eye.z, "target": [tgt.x, tgt.y, tgt.z] }),
                 _ => json!({ "name": name, "eyeHeight": eye.z }),
             };
-            out.commit = Some(("camera.update".to_string(), params));
+            out.commit = Some(("camera.edit".to_string(), params));
         }
         _ => {
             let (v, dz) = (Vec2::new(eye.x - tgt.x, eye.y - tgt.y), eye.z - tgt.z);
@@ -133,7 +133,7 @@ pub(super) fn preview(d: &Drawing, target: &DragTarget, press: Vec2, pointer: Ve
                 let az = if v.x == 0.0 && v.y == 0.0 { cam.azimuth_deg.unwrap_or(0.0) } else { v.x.atan2(v.y).to_degrees() };
                 json!({ "name": name, "azimuth": az, "elevation": elevation, "distance": dist })
             };
-            out.commit = Some(("camera.update".to_string(), params));
+            out.commit = Some(("camera.edit".to_string(), params));
         }
     }
     out
@@ -152,7 +152,7 @@ mod tests {
     }
 
     fn full() -> Session {
-        session(json!({ "save": "c", "kind": "full", "eye": [0.0, -5.0, 1.6], "target": [0.0, 0.0, 1.6] }))
+        session(json!({ "name": "c", "kind": "full", "eye": [0.0, -5.0, 1.6], "target": [0.0, 0.0, 1.6] }))
     }
 
     fn tgt(part: DragPart) -> DragTarget {
@@ -180,7 +180,7 @@ mod tests {
         assert!(p.values["eyeHeight"].as_f64().unwrap() < 0.0);
         assert_eq!(p.snap, Some("step"));
         let (cmd, params) = p.commit.unwrap();
-        assert_eq!(cmd, "camera.update");
+        assert_eq!(cmd, "camera.edit");
         let mut s = s;
         s.execute(&cmd, &params).unwrap();
         assert!(s.doc().unwrap().arch.camera_by_name("c").unwrap().eye_height.unwrap() < 0.0);
@@ -197,7 +197,7 @@ mod tests {
         assert_eq!(p.values["target"], json!([0.0, 0.0, -1.4]));
         assert_eq!(p.values["eye"], json!([0.0, -5.0]));
         let (cmd, params) = p.commit.unwrap();
-        assert_eq!(cmd, "camera.update");
+        assert_eq!(cmd, "camera.edit");
         let mut s = s;
         s.execute(&cmd, &params).unwrap();
         let c = s.doc().unwrap().arch.camera_by_name("c").unwrap().clone();
@@ -226,7 +226,7 @@ mod tests {
 
     #[test]
     fn arch_drag_camera_orbit_eye_below_ground_gives_negative_elevation() {
-        let s = session(json!({ "save": "c", "azimuth": 0.0, "elevation": 10.0, "distance": 10.0, "target": [0.0, 0.0, 1.0] }));
+        let s = session(json!({ "name": "c", "azimuth": 0.0, "elevation": 10.0, "distance": 10.0, "target": [0.0, 0.0, 1.0] }));
         let p = preview(s.doc().unwrap(), &tgt(DragPart::Height), Vec2::ZERO, Vec2::new(0.0, -6.0), 1.0);
         let (cmd, params) = p.commit.unwrap();
         assert!(params["elevation"].as_f64().unwrap() < 0.0);
@@ -252,7 +252,7 @@ mod tests {
 
     #[test]
     fn arch_drag_camera_overview_pushes_no_handles() {
-        let s = session(json!({ "save": "c", "kind": "overview", "level": 0 }));
+        let s = session(json!({ "name": "c", "kind": "overview", "level": 0 }));
         let mut out = HandleSet::default();
         handles(s.doc().unwrap(), "c", 0.5, &mut out);
         assert!(out.handles.is_empty());
@@ -268,7 +268,7 @@ mod tests {
 
     #[test]
     fn arch_drag_camera_nan_values_refused() {
-        let mut s = session(json!({ "save": "c", "kind": "full", "eye": [0.0, -5.0, 1.6], "target": [0.0, 0.0, 1.6] }));
+        let mut s = session(json!({ "name": "c", "kind": "full", "eye": [0.0, -5.0, 1.6], "target": [0.0, 0.0, 1.6] }));
         let doc = s.doc_mut().unwrap();
         for cam in doc.arch.cameras.iter_mut() {
             if cam.name == "c" {
@@ -289,17 +289,17 @@ mod tests {
 
     #[test]
     fn arch_drag_camera_orbit_target_drag_works() {
-        let s = session(json!({ "save": "c", "azimuth": 0.0, "elevation": 10.0, "distance": 10.0, "target": [0.0, 0.0, 1.0] }));
+        let s = session(json!({ "name": "c", "azimuth": 0.0, "elevation": 10.0, "distance": 10.0, "target": [0.0, 0.0, 1.0] }));
         let p = preview(s.doc().unwrap(), &tgt(DragPart::Target), Vec2::ZERO, Vec2::new(2.0, 1.0), 1.0);
         assert!(p.refused.is_none());
         let (cmd, params) = p.commit.unwrap();
-        assert_eq!(cmd, "camera.update");
+        assert_eq!(cmd, "camera.edit");
         assert_eq!(params["target"], json!([2.0, 1.0, 1.0]));
     }
 
     #[test]
     fn arch_drag_camera_orbit_nan_azimuth_pushes_no_handles() {
-        let mut s = session(json!({ "save": "c", "azimuth": 0.0, "elevation": 30.0, "distance": 10.0, "target": [0.0, 0.0, 1.0] }));
+        let mut s = session(json!({ "name": "c", "azimuth": 0.0, "elevation": 30.0, "distance": 10.0, "target": [0.0, 0.0, 1.0] }));
         let doc = s.doc_mut().unwrap();
         for cam in doc.arch.cameras.iter_mut() {
             if cam.name == "c" {
@@ -313,7 +313,7 @@ mod tests {
 
     #[test]
     fn arch_drag_camera_nan_target_pushes_no_handles() {
-        let mut s = session(json!({ "save": "c", "kind": "full", "eye": [0.0, -5.0, 1.6], "target": [0.0, 0.0, 1.6] }));
+        let mut s = session(json!({ "name": "c", "kind": "full", "eye": [0.0, -5.0, 1.6], "target": [0.0, 0.0, 1.6] }));
         let doc = s.doc_mut().unwrap();
         for cam in doc.arch.cameras.iter_mut() {
             if cam.name == "c" {
@@ -335,20 +335,20 @@ mod tests {
 
     #[test]
     fn height_drag_on_orbit_camera_does_not_move_target_z() {
-        let s = session(json!({ "save": "c", "azimuth": 0.0, "elevation": 10.0, "distance": 10.0, "target": [0.0, 0.0, 1.0] }));
+        let s = session(json!({ "name": "c", "azimuth": 0.0, "elevation": 10.0, "distance": 10.0, "target": [0.0, 0.0, 1.0] }));
         let p = preview(s.doc().unwrap(), &tgt(DragPart::Height), Vec2::ZERO, Vec2::new(0.0, -3.0), 1.0);
         assert!(p.refused.is_none());
         // Orbit cameras change elevation/distance, not target z.
         assert_eq!(p.values["target"], json!([0.0, 0.0, 1.0]));
         let (cmd, params) = p.commit.unwrap();
-        assert_eq!(cmd, "camera.update");
+        assert_eq!(cmd, "camera.edit");
         assert!(params["elevation"].as_f64().is_some());
         assert!(params["distance"].as_f64().is_some());
     }
 
     #[test]
     fn height_drag_preserves_eye_target_z_difference() {
-        let s = session(json!({ "save": "c", "kind": "full", "eye": [0.0, -5.0, 2.0], "target": [0.0, 0.0, 1.0] }));
+        let s = session(json!({ "name": "c", "kind": "full", "eye": [0.0, -5.0, 2.0], "target": [0.0, 0.0, 1.0] }));
         let p = preview(s.doc().unwrap(), &tgt(DragPart::Height), Vec2::ZERO, Vec2::new(0.0, -3.0), 1.0);
         assert!(p.refused.is_none());
         // Eye goes 2.0 -> -1.0, target goes 1.0 -> -2.0 (difference of 1.0 preserved).

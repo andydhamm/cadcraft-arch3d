@@ -72,6 +72,7 @@ pub use cmd::arch::render::{
     FinalMode, IlluminanceRequest, LinearStageParam, PathParams, RenderHooks, RenderRequest, RenderStats, SunChoice, render_hooks, set_render_hooks,
     snapshot_path, stats as render_stats,
 };
+pub use cmd::arch::roofstyle::own_pitch;
 pub use cmd::blocks::WblockPicks;
 pub use cmd::blocks::attedit::{AttributeRow, attributes};
 pub use cmd::hatch::{HatchPicks, PatternChoice, PickMode, pattern_choices, pattern_choices_in, register_drawing_patterns};

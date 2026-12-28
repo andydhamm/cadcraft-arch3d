@@ -11,8 +11,8 @@ run 'wall {"points":[[0,0],[10,0]],"thickness":-1}'
 run 'wall {"points":[[0,0],[10,0]],"height":"big"}'
 run 'wall {"points":[[0,0],[10,0]],"thickness":1e-12}'
 run 'wall {"points":[[0,0],[1,0],[2,0],[3,0]],"thickness":0.2,"height":2.4}'
-run 'arch.wall.stretch {"wall":"nope","end":"start","to":[0,0]}'
-run 'arch.wall.stretch {"wall":"w1","end":"middle","to":[0,0]}'
+run 'arch.wall.stretch {"id":"nope","end":"start","to":[0,0]}'
+run 'arch.wall.stretch {"id":"w1","end":"middle","to":[0,0]}'
 run 'build3d {}'
 python3 -c 'import json;print("wall "+json.dumps({"points":[[i%50,i//50] for i in range(2000)],"thickness":0.2,"height":2.4}))' > /tmp/h.txt
 out=$(cargo run -q -p cadcraft-cli -- run --metric --cmd "$(cat /tmp/h.txt)" 2>&1) || true

@@ -350,26 +350,26 @@ fn parse_samples(v: Option<&Value>) -> Result<Vec<[f64; 3]>, EngineError> {
         None => Ok(Vec::new()),
         Some(Value::Array(arr)) => {
             if arr.len() > 64 {
-                return Err(bad("render", "`samples` must have at most 64 points"));
+                return Err(bad("render", "`samplePoints` must have at most 64 points"));
             }
             let mut out = Vec::with_capacity(arr.len());
             for (i, p) in arr.iter().enumerate() {
-                let inner = p.as_array().ok_or_else(|| bad("render", format!("`samples[{}]` must be [x,y,z]", i)))?;
+                let inner = p.as_array().ok_or_else(|| bad("render", format!("`samplePoints[{}]` must be [x,y,z]", i)))?;
                 if inner.len() != 3 {
-                    return Err(bad("render", format!("`samples[{}]` must be [x,y,z]", i)));
+                    return Err(bad("render", format!("`samplePoints[{}]` must be [x,y,z]", i)));
                 }
                 let f = |idx: usize| -> Result<f64, EngineError> {
                     inner
                         .get(idx)
                         .and_then(Value::as_f64)
                         .filter(|x| x.is_finite())
-                        .ok_or_else(|| bad("render", format!("`samples[{}][{}]` must be a finite number", i, idx)))
+                        .ok_or_else(|| bad("render", format!("`samplePoints[{}][{}]` must be a finite number", i, idx)))
                 };
                 out.push([f(0)?, f(1)?, f(2)?]);
             }
             Ok(out)
         }
-        _ => Err(bad("render", "`samples` must be an array of [x,y,z] points")),
+        _ => Err(bad("render", "`samplePoints` must be an array of [x,y,z] points")),
     }
 }
 
@@ -478,22 +478,17 @@ fn parse_path_params(v: &Value) -> Result<PathParams, EngineError> {
         }
     };
 
-    let exposure = match v.get("exposure") {
-        None => None,
-        Some(val) => match val {
-            // "auto" and {ev100} belong to the look (apply_look_params checks them).
-            Value::String(s) if s == "auto" => None,
-            Value::Object(_) => None,
-            Value::Number(n) if n.is_f64() => {
-                let x = n
-                    .as_f64()
-                    .filter(|v| v.is_finite() && *v > 0.0 && *v <= 1000.0)
-                    .ok_or_else(|| bad("render", "`exposure` must be \"auto\" or a positive number"))?;
-                Some(x)
-            }
-            _ => return Err(bad("render", "`exposure` must be \"auto\" or a positive number")),
-        },
-    };
+    if v.get("exposure").is_some_and(Value::is_number) {
+        return Err(bad("render", "`exposure` is \"auto\" or {ev100}: the factor is `exposureFactor` now"));
+    }
+    let exposure = v
+        .get("exposureFactor")
+        .filter(|f| !f.is_null())
+        .map(|f| {
+            let x = f.as_f64().filter(|v| v.is_finite() && *v > 0.0 && *v <= 1000.0);
+            x.ok_or_else(|| bad("render", format!("`exposureFactor` must be above 0 and at most 1000, not {f}")))
+        })
+        .transpose()?;
 
     let furnace = match v.get("furnace") {
         None => None,
@@ -604,7 +599,7 @@ pub(crate) fn camera_from_saved(c: &Camera3d, arch: &cadcraft_doc::ArchModel) ->
 
 /// The camera to render from and the saved camera whose look applies (the named or active one;
 /// an inline camera object follows the global look).
-fn camera_from_params<'a>(v: Option<&Value>, doc: &'a Drawing) -> Result<(Option<Camera>, Option<&'a Camera3d>), EngineError> {
+pub(super) fn camera_from_params<'a>(v: Option<&Value>, doc: &'a Drawing) -> Result<(Option<Camera>, Option<&'a Camera3d>), EngineError> {
     match v {
         None | Some(Value::Null) => match &doc.arch.active_camera {
             Some(name) => match doc.arch.camera_by_name(name) {
@@ -648,8 +643,8 @@ pub(crate) fn build_request<'a>(doc: &'a Drawing, params: &Value) -> Result<Rend
     let mut style = parse_style(params.get("style"))?;
     let ground = params.get("ground").and_then(Value::as_bool).unwrap_or(false);
     let budget = parse_budget(params.get("budget"))?;
-    let samples = parse_samples(params.get("samples"))?;
-    let out = params.get("out").and_then(Value::as_str).map(PathBuf::from);
+    let samples = parse_samples(params.get("samplePoints"))?;
+    let out = params.get("path").and_then(Value::as_str).map(PathBuf::from);
     let mut path = parse_path_params(params)?;
 
     let mut look = effective_look(&doc.arch, saved);
@@ -762,12 +757,7 @@ fn run_render(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
 
 /// Command specs.
 pub fn specs() -> Vec<CommandSpec> {
-    vec![
-        CommandSpec::new("render", "Render 3D", run_render)
-            .menu(&["Architecture", "Render", "Render 3D"])
-            .params("{out?: path, size?: [w,h], camera?: name|{…}, lightSet?: name|null, final?: bool | \"raster\" | \"path\", sun?: false | \"default\" | {on?, intensity?, shadows?, angle?: name} + one of {date, time} | {azimuth, elevation (compass)}, technique?, exposure?: \"auto\" | {ev100} | number (path tracer), toneMap?, sky?: bool | {on?, turbidity?, stars?, pictureSun?, moon?}, cutaway?, clip?, nearClip?, windowStops? (look keys, for this render only; reply gains look and sunDir), style?: shaded | shaded-edges | hidden-line | glass-house | clay | technical | line-drawing | vector | watercolor | duotone, inks?: [dark, paper] (two #rrggbb, style duotone), ground?: bool, budget?, samples?: [[x,y,z], ...], spp?: 1..=65536, bounces?: 0..=32, seed?: 0..=4294967295, denoise?: bool, rt?: bool, snapshots?: (≤8, ascending, each 1..=spp), furnace?: {albedo: 0<a<1, emission: 0<e<=1000}, rung?: 0..=7, edges?: bool | {radius: 0..=0.05}, materials?: basic|full, variation?: bool, clamp?: null|(0,1e6], adaptive?: bool, noiseTarget?: 0.001..=1, timeBudget?: 1..=86400 s, denoise?: bool|filter|learned, denoiseModel?: base|small, roughnessGuide?: bool, focus?: {pick: [x,y]}, pfm?: path, pfmStage?: radiance|film, calibrate?: {objects: [{shape: sphere|box, at, size, segments?, material?}] (1..=16), lights?: [{at, candela, kelvin?}] (up to 8)}}")
-            .noundo(),
-    ]
+    vec![CommandSpec::new("render", "Render 3D", run_render).menu(&["Architecture", "Render", "Render 3D"]).noundo()]
 }
 
 #[cfg(test)]
@@ -815,10 +805,12 @@ mod tests {
         assert_eq!(empty.exposure, None);
         let auto = parse_path_params(&json!({"exposure": "auto"})).unwrap();
         assert_eq!(auto.exposure, None);
-        let fixed = parse_path_params(&json!({"exposure": 0.5})).unwrap();
+        let fixed = parse_path_params(&json!({"exposureFactor": 0.5})).unwrap();
         assert_eq!(fixed.exposure, Some(0.5));
-        let err = parse_path_params(&json!({"exposure": 0.0})).unwrap_err().to_string();
-        assert!(err.contains("`exposure` must be \"auto\" or a positive number"), "{err}");
+        // 2 is 2.0: most callers write it without the point.
+        assert_eq!(parse_path_params(&json!({"exposureFactor": 2})).unwrap().exposure, Some(2.0));
+        let err = parse_path_params(&json!({"exposureFactor": 0.0})).unwrap_err().to_string();
+        assert!(err.contains("`exposureFactor` must be above 0"), "{err}");
     }
 
     #[test]
@@ -1137,11 +1129,11 @@ mod tests {
         assert_eq!(describe_look(&r.look)["exposure"], json!({"ev100": 3.0}));
         assert!(build_request(&d, &json!({"exposure": {"ev100": 99}})).is_err());
         // A bare number keeps its phase-12 meaning: the look stays automatic.
-        let r = build_request(&d, &json!({"exposure": 0.5})).unwrap();
+        let r = build_request(&d, &json!({"exposureFactor": 0.5})).unwrap();
         assert_eq!(r.path.exposure, Some(0.5));
         assert_eq!(describe_look(&r.look)["exposure"], json!("auto"));
-        let err = build_request(&d, &json!({"exposure": 0.0})).unwrap_err().to_string();
-        assert!(err.contains("`exposure` must be \"auto\" or a positive number"), "{err}");
+        let err = build_request(&d, &json!({"exposureFactor": 0.0})).unwrap_err().to_string();
+        assert!(err.contains("`exposureFactor` must be above 0"), "{err}");
     }
 
     #[test]
@@ -1320,7 +1312,7 @@ mod tests {
     #[test]
     fn build_request_reads_out_and_ground() {
         let d = Drawing::new_metric();
-        let r = build_request(&d, &json!({"out": "/tmp/test.png", "ground": true})).unwrap();
+        let r = build_request(&d, &json!({"path": "/tmp/test.png", "ground": true})).unwrap();
         assert_eq!(r.out.as_ref().map(|p| p.to_str().unwrap()), Some("/tmp/test.png"));
         assert!(r.ground);
         // Defaults when absent
@@ -1424,7 +1416,7 @@ mod tests {
             let e = parse_style(Some(&json!(s))).map_err(|e| e.to_string()).err().unwrap_or_default();
             assert!(names.iter().all(|n| e.contains(n)), "{s}: {e}");
         }
-        let help = specs().into_iter().find(|c| c.id == "render").map(|c| c.params).unwrap_or_default();
+        let help = crate::cmd::find_command("render").map(|c| c.params).unwrap_or_default();
         assert!(names.iter().all(|n| help.contains(n)) && help.contains("inks?"), "{help}");
     }
 

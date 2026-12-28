@@ -85,7 +85,7 @@ Path tracing is much faster on a real GPU. Saved cameras, looks and sun angles i
 used by the `render` command inside the app or `cadcraft-cli run`:
 
 ```text
-render {"camera": "dusk", "size": [1920, 1080], "out": "dusk.png"}
+render {"camera": "dusk", "size": [1920, 1080], "path": "dusk.png"}
 ```
 
 ## 5. Drive it from an agent

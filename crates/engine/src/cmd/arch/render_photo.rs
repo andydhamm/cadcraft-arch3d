@@ -242,7 +242,7 @@ fn parse_material(v: &Value) -> Result<CalibMaterial, EngineError> {
         o,
         &[
             "color",
-            "metallic",
+            "metalness",
             "roughness",
             "emission",
             "clearcoat",
@@ -265,7 +265,7 @@ fn parse_material(v: &Value) -> Result<CalibMaterial, EngineError> {
         let c = vec3("color", c)?;
         m.color = [c[0] as f32, c[1] as f32, c[2] as f32];
     }
-    if let Some(x) = f("metallic")? {
+    if let Some(x) = f("metalness")? {
         m.metallic = x;
     }
     if let Some(x) = f("roughness")? {
@@ -637,7 +637,7 @@ mod tests {
     fn calibrate_parses_and_caps() {
         let c = parse_calibrate(&json!({"calibrate": {
             "objects": [{"shape": "box", "at": [1, 2, 3], "size": [1, 2, 3], "material": {
-                "color": [1, 0.5, 0.25], "metallic": 1, "roughness": 0.2, "emission": 10, "clearcoat": 1, "clearcoatRoughness": 0.1,
+                "color": [1, 0.5, 0.25], "metalness": 1, "roughness": 0.2, "emission": 10, "clearcoat": 1, "clearcoatRoughness": 0.1,
                 "anisotropy": 0.5, "anisotropyRotation": 90, "sheen": 0.5, "sheenRoughness": 0.3, "transmission": 0.5, "thin": true,
                 "ior": 1.4, "thickness": 0.1, "edgeRadius": 0.01, "variation": {"scale": 2, "amount": 0.5}}}],
             "lights": [{"at": [0, 0, 3], "candela": 50, "kelvin": 3000}]

@@ -1949,3 +1949,16 @@ menu	View	视图
 	Specify the next corner, or press Enter to close the area	指定下一个角点，或按 Enter 闭合区域
 	Picture rail	挂镜线
 	Stacked crown	组合顶角线
+	Use Camera	使用相机
+	Edit Camera	编辑相机
+	Delete Camera	删除相机
+	List Cameras	列出相机
+	Apply Library Filter	应用库筛选器
+	Delete Library Filter	删除库筛选器
+	Delete Sun Angle	删除太阳角
+	List Sun Angles	列出太阳角
+	Delete Terrain Modifier	删除地形修改器
+	Delete Light Set	删除灯组
+	List Light Sets	列出灯组
+	Edit Room	编辑房间
+	Edit Roof Plane	编辑屋顶面

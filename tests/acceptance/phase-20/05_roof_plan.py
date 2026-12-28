@@ -87,10 +87,10 @@ if len(r) != 1 or abs(pv_len(r[0]) - 10.2) > 1e-6:
 print("ok (b): the gable: two 6/12 labels (arrows south and north), 20.4 m of eaves, 16.4 m of rakes, a 10.2 m ridge")
 
 # (c) another pitch, and an overhang.
-rr = run_ok(WALLS + [cmd('roofauto', {"pitchRise": 4, "pitchRun": 12}), ROOFPLAN], "a 4/12 hip")
+rr = run_ok(WALLS + [cmd('roofauto', {"pitch": 4}), ROOFPLAN], "a 4/12 hip")
 if [l.get('text') for l in pv_labels(pv_plan(rr), 'pitch')] != ["4/12"] * 4:
     fail(f"a 4/12 hip reads 4/12 four times: {[l.get('text') for l in pv_labels(pv_plan(rr), 'pitch')]}")
-rr = run_ok(WALLS + [cmd('roofauto', {"pitchRise": 6, "pitchRun": 12, "overhang": 0.5}), ROOFPLAN], "a hip with overhang")
+rr = run_ok(WALLS + [cmd('roofauto', {"pitch": 6, "overhang": 0.5}), ROOFPLAN], "a hip with overhang")
 near(sum(pv_len(l) for l in pv_lines(pv_plan(rr), 'eave')), 40.8, 1e-6, "eaves with a 0.5 m overhang (2 x 11.2 + 2 x 9.2)")
 print("ok (c): 4/12 labels; a 0.5 m overhang moves the eaves out to 40.8 m")
 

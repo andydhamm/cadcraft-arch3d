@@ -15,7 +15,7 @@ if not panel or panel.get('kind') != 'area' or num(panel.get('width'), 'width') 
 
 # The panel alone in the room; L = 3600 / (π · 0.36) = 3183.1 nits. Exact E below its centre: 194.9 lx at 2.4 m, 4128.4 lx
 # at 0.4 m (a point source would give 198.9 and 7161.9).
-ILL = lambda p, **k: cmd('illuminance', dict({"point": p}, **k))
+ILL = lambda p, **k: cmd('illuminance', dict({"at": p}, **k))
 rc, rr, so, se = run(room_cmds() + [cmd('lightfixture', {"type": "LED panel 600", "at": [2, 2]}), 'arch.inspect {"lights":true}',
                                     ILL([2, 2, 2.0]), ILL([2, 2, 2.0], method="path", bounces=0, spp=4096),
                                     ILL([2, 2, 0], method="path", bounces=0, spp=1024)])
