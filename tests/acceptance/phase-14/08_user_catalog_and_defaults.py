@@ -19,7 +19,7 @@ if add.get('item') != 'user:dining-set' or add.get('objects') != 3:
 print("ok: library.add made user:dining-set from three objects")
 
 # A new session: the user item is still there; placed 5 m along, it is the same three meshes moved 5 m.
-rr, (j, binc) = export_glb(BIG + SET + [cmd('library.item', {"id": "user:dining-set"}),
+rr, (j, binc) = export_glb(BIG + SET + [cmd('library.item', {"item": "user:dining-set"}),
                                         cmd('library.place', {"item": "user:dining-set", "at": [7, 2]}), INSPECT14], tmp, 'group.glb')
 rec = reply_with(rr, 'item', 0, 'library.item')['item']
 if rec.get('category') != 'User catalog' or rec.get('readOnly') is not False:
@@ -48,7 +48,7 @@ print("ok: the user item persists, places as a group of the same meshes, equal o
 # Copy to User Catalog, edit, Trash.
 rc, rr, so, se = run([cmd('library.copy', {"item": "sofa-futon"}),
                       cmd('library.edit', {"item": "user:sofa-futon", "name": "Guest futon", "keywords": ["guest"], "notes": "for the den"}),
-                      cmd('library.item', {"id": "user:sofa-futon"}),
+                      cmd('library.item', {"item": "user:sofa-futon"}),
                       cmd('library.delete', {"item": "user:dining-set"}),
                       cmd('library', {"chips": [{"kind": "category", "value": "User catalog"}]}),
                       cmd('library.trash', {"action": "list"}),

@@ -1,6 +1,6 @@
 //! The `room.label` command: choose which area a room's plan label shows.
 //!
-//! JSON parameters: `room` (`"r3"`, a leading `r` optional) and `area` (`"interior"` or
+//! JSON parameters: `id` (`"r3"`, a leading `r` optional) and `labelArea` (`"interior"` or
 //! `"standard"`), both required. Returns `{"room", "area"}`. A refused request changes nothing
 //! and pushes no undo step. The 2D plan is rebuilt on every build, so no arch revision is needed.
 //!
@@ -14,7 +14,7 @@ use cadcraft_doc::arch::{ArchId, LabelArea, Room};
 use cadcraft_geom::Vec2;
 use serde_json::{Value, json};
 
-use crate::cmd::{CommandSpec, bad, find_command};
+use crate::cmd::{CommandSpec, bad, run_within};
 use crate::{Accept, EngineError, Input, Interactive, Prompt, Result, Session, Step};
 
 /// Command specs for the room label module.
@@ -22,22 +22,23 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("room.label", "Room Label", run_room_label)
             .menu(&["Architecture", "Rooms and Levels", "Room Label"])
-            .params("{room: \"r1\", area: \"interior\"|\"standard\"}")
             .interactive(|_| Ok(Box::new(RoomLabelTool::default()))),
     ]
 }
 
 fn run_room_label(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "room.label";
-    let raw = match p.get("room") {
+    let raw = match p.get("id") {
         Some(Value::String(t)) => t.trim().to_string(),
-        Some(_) => return Err(bad(CMD, "`room` must be a string like \"r1\"")),
-        None => return Err(bad(CMD, "`room` (\"r1\") is required")),
+        Some(_) => return Err(bad(CMD, "`id` must be a string like \"r1\"")),
+        None => return Err(bad(CMD, "`id` (\"r1\") is required")),
     };
-    let area = match p.get("area") {
-        Some(Value::String(t)) => LabelArea::from_key(t.trim()).ok_or_else(|| bad(CMD, format!("unknown `area` `{t}` (interior or standard)")))?,
-        Some(_) => return Err(bad(CMD, "`area` must be \"interior\" or \"standard\"")),
-        None => return Err(bad(CMD, "`area` (\"interior\" or \"standard\") is required")),
+    let area = match p.get("labelArea") {
+        Some(Value::String(t)) => {
+            LabelArea::from_key(t.trim()).ok_or_else(|| bad(CMD, format!("unknown `labelArea` `{t}` (interior or standard)")))?
+        }
+        Some(_) => return Err(bad(CMD, "`labelArea` must be \"interior\" or \"standard\"")),
+        None => return Err(bad(CMD, "`labelArea` (\"interior\" or \"standard\") is required")),
     };
     let digits = raw.get(..1).filter(|pre| pre.eq_ignore_ascii_case("r")).and_then(|_| raw.get(1..)).unwrap_or(&raw);
     let id = digits.parse::<u32>().map(ArchId).map_err(|_| bad(CMD, format!("unknown room `{raw}`")))?;
@@ -91,13 +92,12 @@ impl RoomLabelTool {
         let text = text.trim();
         // The id is what an unnamed room's label shows, so accepting it is not a rename.
         let rename = !text.is_empty() && text != name && !(name.is_empty() && text == room);
-        // The commands' own run functions, not `execute`: finishing the tool records the one undo
+        // Not `execute`: finishing the tool records the one undo
         // step, and `execute` would record another for each call.
         if rename {
-            let command = find_command("room").ok_or_else(|| EngineError::UnknownCommand("room".into()))?;
-            (command.run)(s, &json!({"id": room, "name": text})).map_err(retry)?;
+            run_within(s, "room.edit", &json!({"id": room, "name": text})).map_err(retry)?;
         }
-        run_room_label(s, &json!({"room": room, "area": area.key()})).map_err(retry)?;
+        run_within(s, "room.label", &json!({"id": room, "labelArea": area.key()})).map_err(retry)?;
         Ok(Step::Done)
     }
 }
@@ -209,12 +209,12 @@ mod tests {
     fn room_label_sets_area_kind_one_undo_step_no_arch_revision() {
         let mut s = session();
         let (depth, rev) = (undo_len(&s), s.doc().unwrap().arch_revision);
-        let r = s.execute("room.label", &json!({"room": "r0", "area": "standard"})).unwrap();
+        let r = s.execute("room.label", &json!({"id": "r0", "labelArea": "standard"})).unwrap();
         assert_eq!(r, json!({"room": "r0", "area": "standard"}));
         assert_eq!(s.doc().unwrap().arch.rooms[0].label_area, LabelArea::Standard);
         assert_eq!(undo_len(&s), depth + 1);
         assert_eq!(s.doc().unwrap().arch_revision, rev);
-        s.execute("room.label", &json!({"room": "0", "area": "interior"})).unwrap();
+        s.execute("room.label", &json!({"id": "0", "labelArea": "interior"})).unwrap();
         assert_eq!(s.doc().unwrap().arch.rooms[0].label_area, LabelArea::Interior);
     }
 
@@ -225,14 +225,14 @@ mod tests {
         let before = s.doc().unwrap().arch.rooms.clone();
         for p in [
             json!({}),
-            json!({"room": "r0"}),
-            json!({"area": "standard"}),
-            json!({"room": "r9", "area": "standard"}),
-            json!({"room": "r0", "area": "gross"}),
-            json!({"room": 0, "area": "standard"}),
-            json!({"room": "r0", "area": 1}),
-            json!({"room": "rx", "area": "standard"}),
-            json!({"room": null, "area": null}),
+            json!({"id": "r0"}),
+            json!({"labelArea": "standard"}),
+            json!({"id": "r9", "labelArea": "standard"}),
+            json!({"id": "r0", "labelArea": "gross"}),
+            json!({"id": 0, "labelArea": "standard"}),
+            json!({"id": "r0", "labelArea": 1}),
+            json!({"id": "rx", "labelArea": "standard"}),
+            json!({"id": null, "labelArea": null}),
         ] {
             assert!(s.execute("room.label", &p).is_err(), "{p}");
         }
@@ -243,9 +243,9 @@ mod tests {
     #[test]
     fn room_label_accepts_case_insensitive_prefix_and_whitespace() {
         let mut s = session();
-        s.execute("room.label", &json!({"room": " R0 ", "area": "standard"})).unwrap();
+        s.execute("room.label", &json!({"id": " R0 ", "labelArea": "standard"})).unwrap();
         assert_eq!(s.doc().unwrap().arch.rooms[0].label_area, LabelArea::Standard);
-        s.execute("room.label", &json!({"room": "r0", "area": "interior"})).unwrap();
+        s.execute("room.label", &json!({"id": "r0", "labelArea": "interior"})).unwrap();
         assert_eq!(s.doc().unwrap().arch.rooms[0].label_area, LabelArea::Interior);
     }
 }

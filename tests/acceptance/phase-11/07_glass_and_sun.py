@@ -24,11 +24,11 @@ PATCH = [[1.6, 0.68, 0.0], [1.64, 0.68, 0.0], [2.4, 0.68, 0.0]]
 SHADE = [1.0, 3.2, 0.0]
 setup = room_cmds() + [cmd('window', {"wall": "w0", "offset": 2.1, "width": 1.6, "sill": 0.9, "height": 1.2}),
                        cmd('site', {"latitude": 51.05, "longitude": -114.07, "trueNorth": 0})]
-LUX = lambda **k: cmd('illuminance', dict({"point": SHADE, "normal": [0, 0, 1], "method": "path", "sun": SUN}, **k))
-rc, rr, so, se = run(setup + [cmd('render', {"out": os.path.join(tmp, 'day.png'), "final": "path", "size": [120, 90], "camera": CAM,
-                                             "sun": SUN, "spp": 64, "samples": PATCH + [SHADE]}),
+LUX = lambda **k: cmd('illuminance', dict({"at": SHADE, "normal": [0, 0, 1], "method": "path", "sun": SUN}, **k))
+rc, rr, so, se = run(setup + [cmd('render', {"path": os.path.join(tmp, 'day.png'), "final": "path", "size": [120, 90], "camera": CAM,
+                                             "sun": SUN, "spp": 64, "samplePoints": PATCH + [SHADE]}),
                               LUX(bounces=0), LUX(bounces=4),
-                              cmd('illuminance', {"point": PATCH[1], "normal": [0, 0, 1], "method": "path", "sun": SUN, "bounces": 0})])
+                              cmd('illuminance', {"at": PATCH[1], "normal": [0, 0, 1], "method": "path", "sun": SUN, "bounces": 0})])
 r = path_renders(rr)
 if len(r) != 1:
     fail(f"one path-traced render reply, got {len(r)}: {json.dumps(rr)[-800:]}")

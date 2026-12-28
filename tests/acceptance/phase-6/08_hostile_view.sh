@@ -2,8 +2,8 @@
 set -uo pipefail
 before=$(cargo run -q -p cadcraft-cli -- run --metric \
   --cmd 'wall {"points":[[0,0],[10,0],[10,8],[0,8],[0,0]],"thickness":0.2,"height":2.4,"exterior":true}' \
-  --cmd 'camera {"save":"keep","kind":"orbit","distance":20}' \
-  --cmd 'arch.inspect {"walls":true}' --cmd 'camera {"list":true}' 2>/dev/null | tail -n 2)
+  --cmd 'camera {"name":"keep","kind":"orbit","distance":20}' \
+  --cmd 'arch.inspect {"walls":true}' --cmd 'camera.list {}' 2>/dev/null | tail -n 2)
 bad=(
  'pick3d {}'
  'pick3d {"camera":{"kind":"full","eye":[0,0,0],"target":[0,0,0],"fov":45},"size":[480,320],"pixel":[240,160]}'
@@ -11,15 +11,15 @@ bad=(
  'pick3d {"camera":{"kind":"orbit","distance":10},"size":[0,0],"pixel":[240,160]}'
  'pick3d {"camera":{"kind":"orbit","distance":10},"size":[480,320],"pixel":[1e9,0]}'
  'pick3d {"camera":{"kind":"bogus"},"size":[480,320],"pixel":[0,0]}'
- 'camera {"save":"","kind":"full","eye":[0,0,1.6],"target":[0,1,1.6],"fov":45}'
- 'camera {"save":"x","kind":"full","eye":[0,0,0],"target":[0,0,0],"fov":45}'
- 'camera {"save":"x","kind":"full","eye":[0,0,0],"target":[0,1,0],"fov":180}'
- 'camera {"save":"x","kind":"full","eye":[1e308,0,0],"target":[0,1,0],"fov":45}'
- 'camera {"use":"nope"}' 'camera {"delete":"nope"}' 'camera {}'
- 'sun {"lat":"north","date":"2026-06-21","time":"solar-noon"}'
- 'sun {"lat":51.05,"date":"2026-13-45","time":"solar-noon"}'
- 'sun {"lat":51.05,"date":"2026-06-21","time":"25:99"}'
- 'sun {"lat":1e308,"date":"2026-06-21","time":"solar-noon"}'
+ 'camera {"name":"","kind":"full","eye":[0,0,1.6],"target":[0,1,1.6],"fov":45}'
+ 'camera {"name":"x","kind":"full","eye":[0,0,0],"target":[0,0,0],"fov":45}'
+ 'camera {"name":"x","kind":"full","eye":[0,0,0],"target":[0,1,0],"fov":180}'
+ 'camera {"name":"x","kind":"full","eye":[1e308,0,0],"target":[0,1,0],"fov":45}'
+ 'camera.use {"name":"nope"}' 'camera.delete {"name":"nope"}' 'camera {}'
+ 'sun {"latitude":"north","date":"2026-06-21","time":"solar-noon"}'
+ 'sun {"latitude":51.05,"date":"2026-13-45","time":"solar-noon"}'
+ 'sun {"latitude":51.05,"date":"2026-06-21","time":"25:99"}'
+ 'sun {"latitude":1e308,"date":"2026-06-21","time":"solar-noon"}'
  'walkthrough {"eye":[0,0,0],"yaw":"turn","forward":1,"strafe":0}'
  'walkthrough {"eye":[0,0,0],"yaw":0,"forward":1e308,"strafe":0,"turn":0}'
 )
@@ -44,7 +44,7 @@ for s in 'orbit,elevation=95' 'orbit,fov=0' 'full,eye=NaN,0,0,target=0,1,0,fov=4
 done
 after=$(cargo run -q -p cadcraft-cli -- run --metric \
   --cmd 'wall {"points":[[0,0],[10,0],[10,8],[0,8],[0,0]],"thickness":0.2,"height":2.4,"exterior":true}' \
-  --cmd 'camera {"save":"keep","kind":"orbit","distance":20}' \
-  --cmd 'arch.inspect {"walls":true}' --cmd 'camera {"list":true}' 2>/dev/null | tail -n 2)
+  --cmd 'camera {"name":"keep","kind":"orbit","distance":20}' \
+  --cmd 'arch.inspect {"walls":true}' --cmd 'camera.list {}' 2>/dev/null | tail -n 2)
 [ "$before" = "$after" ] || { echo "FAIL: hostile input changed the model"; exit 1; }
 echo "PASS 08"

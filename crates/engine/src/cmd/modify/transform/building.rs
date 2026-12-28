@@ -414,17 +414,17 @@ mod tests {
         run(&mut s, "door", json!({ "wall": "w8", "offset": 2.0, "width": 0.9, "height": 2.1, "swing": "out" }));
         run(&mut s, "window", json!({ "wall": "w0", "offset": 2.0, "width": 1.0, "height": 1.2 }));
         run(&mut s, "roomdetect", json!({}));
-        run(&mut s, "room", json!({ "id": "r0", "name": "Study" }));
+        run(&mut s, "room.edit", json!({ "id": "r0", "name": "Study" }));
         run(&mut s, "outlet", json!({ "kind": "duplex", "wall": "w8", "offset": 6.0, "side": "left" }));
         run(&mut s, "stair", json!({ "start": [1.0, 2.0], "direction": 0.0, "width": 0.9, "fromLevel": 0, "toLevel": 1 }));
         run(&mut s, "cabinet", json!({ "kind": "base", "wall": "w1", "offset": 3.0, "width": 0.9 }));
         run(&mut s, "fixture", json!({ "kind": "toilet", "wall": "w1", "offset": 6.0 }));
-        run(&mut s, "countertop", json!({ "polygon": [[7, 5], [9, 5], [9, 5.6], [7.5, 5.6]], "elevation": 0.9, "thickness": 0.04 }));
+        run(&mut s, "countertop", json!({ "polygon": [[7, 5], [9, 5], [9, 5.6], [7.5, 5.6]], "top": 0.9, "thickness": 0.04 }));
         run(&mut s, "lightfixture", json!({ "at": [3.0, 5.0] }));
         run(&mut s, "plant", json!({ "species": "Sugar Maple", "at": [-4.0, 3.0] }));
         run(&mut s, "moldingline", json!({ "points": [[7, 1], [9, 1], [9, 2]], "elevation": 1.0, "inset": 0.05 }));
         run(&mut s, "soffit", json!({ "polygon": [[7, 6], [9, 6], [9, 7]], "depth": 0.3 }));
-        run(&mut s, "deck", json!({ "points": [[2, -4], [6, -4], [6, -1], [2, -1], [2, -4]], "height": 0.3 }));
+        run(&mut s, "deck", json!({ "polygon": [[2, -4], [6, -4], [6, -1], [2, -1], [2, -4]], "height": 0.3 }));
         run(&mut s, "roofauto", json!({ "level": 1 }));
         s
     }
@@ -647,7 +647,7 @@ mod tests {
             run(&mut s, "roomdetect", json!({}));
             run(&mut s, "roofauto", json!({}));
             run(&mut s, "tray", json!({ "polygon": [[1, 1], [5, 1], [5, 4], [1, 4], [1, 1]], "depth": 0.2 }));
-            run(&mut s, "lightfixture", json!({ "path": [[1, 1], [5, 1], [5, 4], [1, 4]], "closed": true, "facing": "out" }));
+            run(&mut s, "lightfixture", json!({ "points": [[1, 1], [5, 1], [5, 4], [1, 4]], "closed": true, "facing": "out" }));
             s.doc_mut().unwrap().arch.lights[0].tray = Some(ArchId(0));
             let was = arch(&s);
             let shines = |m: &ArchModel| cadcraft_arch::light::strip_samples(m, &m.lights[0]);
@@ -790,7 +790,7 @@ mod tests {
                 ("mirror", json!({ "p1": [3.0, -2.0], "p2": [4.0, 1.0], "erase": true }), Mat3::mirror(Vec2::new(3.0, -2.0), Vec2::new(4.0, 1.0))),
             ] {
                 let mut s = house();
-                run(&mut s, "stair.edit", json!({ "id": "s0", "shape": shape, "turn": turn, "split": 6 }));
+                run(&mut s, "stair.edit", json!({ "id": "s0", "shape": shape, "turn": turn, "risersToLanding": 6 }));
                 let was = arch(&s);
                 let mut p = p;
                 p["handles"] = json!(all(&was));
@@ -804,8 +804,8 @@ mod tests {
     #[test]
     fn a_wall_is_not_made_too_low_for_a_door_on_a_raised_floor() {
         let mut s = house();
-        run(&mut s, "room", json!({ "id": "r0", "floor": 0.3 }));
-        run(&mut s, "room", json!({ "id": "r1", "floor": 0.3 }));
+        run(&mut s, "room.edit", json!({ "id": "r0", "floorHeight": 0.3 }));
+        run(&mut s, "room.edit", json!({ "id": "r1", "floorHeight": 0.3 }));
         let was = arch(&s);
         let e = s.execute("wall.edit", &json!({ "id": "w8", "height": 2.3 })).expect_err("too low").to_string();
         assert!(e.contains("door o0"), "{e}");

@@ -44,7 +44,7 @@ def _panes(row, n, what):
     p = row.get('panes')
     if not isinstance(p, list) or len(p) != n or not all(isinstance(x, dict) for x in p):
         fail(f"{what}: expected {n} panes, got {json.dumps(p)[:400]}")
-    return [ty_vec(x.get('centre'), what + ' pane centre') for x in p]
+    return [ty_vec(x.get('center'), what + ' pane centre') for x in p]
 
 
 rr = ty_go(SETUP + [TY_INSPECT], 'a double-hung, a slider and a two-panel casement')

@@ -385,7 +385,7 @@ mod tests {
     #[test]
     fn the_floor_is_visible_in_the_floor_overview() {
         let mut h = house();
-        run(&mut h, "camera", json!({"save": "Floor overview", "kind": "overview", "level": 0, "lowerLevels": true, "cutaway": true}));
+        run(&mut h, "camera", json!({"name": "Floor overview", "kind": "overview", "level": 0, "lowerLevels": true, "cutaway": true}));
         settle(&mut h);
         let reply = ask(&h, "room/r0/floor");
         assert_eq!(reply["visible"], true, "{reply}");
@@ -410,7 +410,7 @@ mod tests {
     fn house_with_tray_under_roof() -> Harness<'static, CadApp> {
         let mut h = house();
         // A tray is recessed up under the roof, so the roof comes first.
-        run(&mut h, "roofauto", json!({"pitchRise": 6, "pitchRun": 12, "overhang": 0.5}));
+        run(&mut h, "roofauto", json!({"pitch": 6, "overhang": 0.5}));
         run(&mut h, "tray", json!({"room": "r0", "inset": 0.5, "depth": 0.3}));
         settle(&mut h);
         h
@@ -419,7 +419,7 @@ mod tests {
     #[test]
     fn a_tray_is_seen_from_a_camera_under_it() {
         let mut h = house_with_tray_under_roof();
-        run(&mut h, "camera", json!({"save": "in the room", "kind": "full", "eye": [0.5, 0.5, 1.6], "target": [4, 4, 1.6]}));
+        run(&mut h, "camera", json!({"name": "in the room", "kind": "full", "eye": [0.5, 0.5, 1.6], "target": [4, 4, 1.6]}));
         settle(&mut h);
         let reply = ask(&h, "tr0");
         assert_eq!(reply["visible"], true, "{reply}");

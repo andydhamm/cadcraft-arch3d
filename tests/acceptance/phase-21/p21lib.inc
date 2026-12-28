@@ -37,7 +37,7 @@
 #        A-FLOR-CASE-IDEN, the object's handle): an opening's 0.35 m beyond its wall's right face (outside a ring wall
 #        drawn counter-clockwise), a cabinet's at its plan centre. The plan with no view open shows none.
 #   elevation {"room": id | name, "wall": "w5" | "side": "north" | "south" | "east" | "west", "level"?, "name"?,
-#              "insert"?, "scale"?, "dimensions"?} -> the phase-7 reply; an INTERIOR elevation: looking from the room at
+#              "at"?, "scale"?, "dimensions"?} -> the phase-7 reply; an INTERIOR elevation: looking from the room at
 #        that wall (the wall's face on the room's boundary), showing only what lies inside the room's outline between
 #        its floor and its finished ceiling, with cabinet door swings and automatic dimensions (each cabinet run's
 #        cabinets, the run, the overall width and the floor-to-ceiling height).
@@ -49,12 +49,12 @@
 #        Lines carry the kind and id of their object: "cabinet" / "cb0" for casework (no longer "wall" / "w0").
 #   view.note {"view": "v0", "text", "at": [u, v] | "attach": {"object": label, "corner": "topLeft" | "topRight" |
 #              "bottomLeft" | "bottomRight" | "center"}, "offset"?: [du, dv], "height"?, "kind"?: "text" | "marker",
-#              "layer"?} -> {"view", "note": "n0", "at", "placed"}. view.dim {"view", "a", "b" ([u, v] or an
-#              attach object), "offset"?} -> {"view", "note", "value"}. view.note.delete {"view", "note"}.
+#              "layer"?} -> {"view", "note": "n0", "at", "placed"}. view.dim {"view", "from", "to" ([u, v] or an
+#              attach object), "offset"?} -> {"view", "note", "value"}. view.note.delete {"view", "id"}.
 #        Notes are stored with the view: free ones keep their view coordinates when it regenerates; attached ones
 #        follow the corner of their object's lines.
-#   sheetset {"project"?, "date"?} -> {"project", "date"}
-#   sheet {"name", "number"?, "title"?, "size"?: paper (default "ARCH D"), "landscape"?: true,
+#   project.info {"name"?, "number"?, "client"?, "date"?} -> {"project", "number", "client", "date"}
+#   sheet {"name", "number"?, "title"?, "paper"?: name (default "ARCH D"), "landscape"?: true,
 #          "views": [{"view": plan view name | view id or name | schedule id or name, "level"?, "scale": "1:50" | 50,
 #                     "at"?: [x, y] mm} | {"camera": saved camera, "width"?: mm, "pixels"?: [w, h], "at"?}]}
 #        -> {"sheet", "number", "layout", "paper": [w, h] mm, "views": [{"number", "source": {"kind", "name"},

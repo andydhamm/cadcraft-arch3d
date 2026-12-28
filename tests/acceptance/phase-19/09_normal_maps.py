@@ -62,7 +62,7 @@ json.dump({"version": 1, "items": [{"id": "test-mat", "name": "Test material", "
                                     "placement": None, "size": None, "keywords": ["test"], "source": "phase-19 check 09",
                                     "licence": "CC0-1.0", "author": "check", "attribution": "", "file": "test-mat.png",
                                     "normalMap": "test-mat-normal.png"}]}, open(os.path.join(kit, 'catalog.json'), 'w'))
-rr, (j4, binc4) = export_glb(HOUSE1 + [cmd('library.install', {"from": kit}),
+rr, (j4, binc4) = export_glb(HOUSE1 + [cmd('library.install', {"path": kit}),
                                        cmd('paint.material', {"material": "test-mat", "target": "wall/w0/right", "scope": "component"})],
                              tmp, 'kit.glb')
 want = [NM(x, 0) for x in range(64)]

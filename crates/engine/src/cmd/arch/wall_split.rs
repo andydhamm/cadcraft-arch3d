@@ -12,7 +12,6 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("wall.split", "Split Wall", run_wall_split)
             .menu(&["Architecture", "Walls", "Split Wall"])
-            .params("{id: \"w0\", height?: number | null, lower?: type, upper?: type, lowerThickness?: metres, upperThickness?: metres, at?: [x, y]}")
             .interactive(|_| Ok(Box::new(SplitWallM::default()))),
     ]
 }
@@ -440,7 +439,7 @@ mod tests {
         // Glass pony wall first (the phase-18 showcase scenario)
         s.execute("wall", &json!({"points": [[0.0, 0.0], [2.0, 0.0]], "type": "Glass"})).unwrap();
         // Then a 2x4 wall
-        s.execute("wall", &json!({"points": [[0.0, 1.0], [2.0, 1.0]], "thickness": 0.2, "wall_type": "2x4"})).unwrap();
+        s.execute("wall", &json!({"points": [[0.0, 1.0], [2.0, 1.0]], "thickness": 0.2})).unwrap();
         // Split the 2x4 wall (w1)
         s.execute("wall.split", &json!({"id": "w1", "height": 1.0, "upper": "Glass"})).unwrap();
         let v = s.execute("arch.inspect", &json!({"walls": true})).unwrap();

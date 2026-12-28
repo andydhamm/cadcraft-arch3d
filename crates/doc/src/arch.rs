@@ -1639,6 +1639,18 @@ impl Roof {
         if self.pitch_rise.is_finite() && self.pitch_run.is_finite() && self.pitch_run > 0.0 { self.pitch_rise / self.pitch_run } else { 0.5 }
     }
 
+    /// `rise`, which counts over this roof's run, as a rise in 12. Only a drawing from before December 2026 has roofs
+    /// with another run than 12.
+    pub fn in_12(&self, rise: f64) -> f64 {
+        if self.pitch_run == 12.0 || !(self.pitch_run.is_finite() && self.pitch_run > 0.0) { rise } else { rise * 12.0 / self.pitch_run }
+    }
+
+    /// The roof with the same slopes over a run of 12.
+    pub fn restate_in_12(&mut self) {
+        self.shape.upper_rise = self.shape.upper_rise.map(|rise| self.in_12(rise));
+        (self.pitch_rise, self.pitch_run) = (self.in_12(self.pitch_rise), 12.0);
+    }
+
     /// Sum of all finite plane projected areas.
     pub fn projected_area(&self) -> f64 {
         self.planes.iter().filter(|p| p.projected_area.is_finite()).map(|p| p.projected_area).sum()
@@ -5324,11 +5336,12 @@ mod tests {
     #[test]
     fn stringers_parse_accepts_center_and_centre() {
         assert_eq!(Stringers::parse("center"), Some(Stringers::Centre));
-        assert_eq!(Stringers::parse("Centre"), Some(Stringers::Centre));
+        assert_eq!(Stringers::parse("Center"), Some(Stringers::Centre));
         assert_eq!(Stringers::parse("none"), Some(Stringers::None));
         assert_eq!(Stringers::parse("two"), Some(Stringers::Two));
         assert!(Stringers::Two.is_two() && !Stringers::None.is_two());
-        assert_eq!(Stringers::Centre.name(), "centre");
+        assert_eq!(Stringers::parse("centre"), None);
+        assert_eq!(Stringers::Centre.name(), "center");
     }
 
     #[test]

@@ -12,7 +12,7 @@ exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'p11lib.inc')
 
 tmp = tempfile.mkdtemp(); out = os.path.join(tmp, 'furnace.png')
 CAM = {"kind": "full", "eye": [1.0, 1.0, 1.2], "target": [3.0, 3.0, 1.0], "fov": 100}
-rc, rr, so, se = run(room_cmds() + [cmd('render', {"out": out, "final": "path", "size": [12, 9], "camera": CAM, "spp": 4096,
+rc, rr, so, se = run(room_cmds() + [cmd('render', {"path": out, "final": "path", "size": [12, 9], "camera": CAM, "spp": 4096,
                                                    "denoise": False, "furnace": {"albedo": 0.5, "emission": 1.0}})])
 r = path_renders(rr)
 if len(r) != 1:

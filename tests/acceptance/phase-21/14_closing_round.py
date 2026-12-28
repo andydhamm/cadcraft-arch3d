@@ -116,9 +116,9 @@ for e in ELEVATIONS:
     near(w0.get('top'), e + 2.7, 1e-9, f"(1) E = {e}: the south wall's top")
     o0 = by_id(objects_named(insp, 'openings', 'openings'), 'o0', 'openings')
     o1 = by_id(objects_named(insp, 'openings', 'openings'), 'o1', 'openings')
-    if (o0.get('kind'), o0.get('host'), o1.get('kind'), o1.get('host')) != ('window', 'w0', 'door', 'w0'):
+    if (o0.get('kind'), o0.get('wall'), o1.get('kind'), o1.get('wall')) != ('window', 'w0', 'door', 'w0'):
         fail(f"(1) o0 is the window and o1 the door, both in w0: {o0}, {o1}")
-    near((o0.get('glassCentre') or [0, 0, None])[2], e + 1.6, 1e-6, f"(1) E = {e}: the window's glass centre height")
+    near((o0.get('glassCenter') or [0, 0, None])[2], e + 1.6, 1e-6, f"(1) E = {e}: the window's glass centre height")
     got = probed(rr, pts, what=f"(1) E = {e}")
     for (p, want), g in zip(cases, got):
         is_wall = isinstance(g, dict) and part(g) == 'wall'
@@ -166,7 +166,7 @@ print(f"ok: (1) the wall with a window and a door keeps its solid at elevations 
 RING26 = cmd('wall', {"points": [[0, 0], [26, 0], [26, 16], [0, 16], [0, 0]], "thickness": 0.2, "height": 2.7,
                       "exterior": True})
 WINDOW26 = cmd('window', {"wall": "w2", "offset": 5.0, "width": 1.2, "height": 1.2, "sill": 1.0})
-NICHE26 = cmd('niche', {"wall": "w2", "offset": 0.8, "width": 0.6, "height": 0.9, "sill": 1.0, "depth": 0.1, "face": "left"})
+NICHE26 = cmd('niche', {"wall": "w2", "offset": 0.8, "width": 0.6, "height": 0.9, "sill": 1.0, "depth": 0.1, "side": "left"})
 GRID26 = [(0.5 + 0.5 * i, 0.1 + 0.25 * k) for i in range(51) for k in range(11)]
 by_window = lambda x, z: 20.25 <= x <= 21.75 and 0.85 <= z <= 2.35
 by_niche = lambda x, z: 24.7 <= x <= 25.7 and 0.8 <= z <= 2.1
@@ -176,7 +176,7 @@ for what, ops in (("window then niche", [WINDOW26, NICHE26]), ("niche then windo
     has_window, has_niche = WINDOW26 in ops, NICHE26 in ops
     rr, (j, binc) = export_glb([RING26] + ops + [cmd('arch.inspect', {"walls": True, "openings": True})], tmp,
                                f"niche-{what.replace(' ', '-')}.glb")
-    kinds = sorted(o.get('kind') for o in objects_named(inspected(rr), 'openings', 'openings') if o.get('host') == 'w2')
+    kinds = sorted(o.get('kind') for o in objects_named(inspected(rr), 'openings', 'openings') if o.get('wall') == 'w2')
     if kinds != sorted(['window'] * has_window + ['niche'] * has_niche):
         fail(f"(2) {what}: the north wall carries {kinds}")
     tris = wall_triangles(j, binc, 'w2')
@@ -212,7 +212,7 @@ print("ok: (2) a wall with a window and a niche (either order) has its whole out
       "niche 0.1 m deep; the single-opening walls too")
 
 # ---- (3) counter outlets on a raised level --------------------------------------------------------------------------
-KITCHEN3 = [cmd('room', {"id": "r0", "type": "kitchen"}),
+KITCHEN3 = [cmd('room.edit', {"id": "r0", "type": "kitchen"}),
             cmd('cabinet', {"kind": "base", "wall": "w0", "offset": 1.0, "widths": [0.6, 0.9, 0.6]}),
             cmd('cabinet', {"kind": "base", "wall": "w1", "offset": 1.5, "width": 0.6}),
             cmd('outlet', {"kind": "gfci", "wall": "w0", "offset": 1.2, "side": "left", "counter": True})]
@@ -254,8 +254,8 @@ print(f"ok: (3) {len(high)} devices, {n_gfci} GFCI over the counters at counter 
 
 # ---- (4) a run of several steps saves the views that one step per run saves ---------------------------------------
 STEPS = [("wall", {"points": [[0, 0], [10, 0], [10, 8], [0, 8], [0, 0]], "thickness": 0.2, "exterior": True}),
-         ("elevation", {"side": "south", "name": "South", "insert": [0, 25], "scale": 50}),
-         ("section", {"from": [3.0, -2.0], "to": [3.0, 10.0], "name": "Cut", "insert": [0, 45]}),
+         ("elevation", {"side": "south", "name": "South", "at": [0, 25], "scale": 50}),
+         ("section", {"from": [3.0, -2.0], "to": [3.0, 10.0], "name": "Cut", "at": [0, 45]}),
          ("door", {"wall": "w0", "offset": 3.0, "width": 0.9}),
          ("window", {"wall": "w0", "offset": 6.0, "width": 1.0, "height": 1.5}),
          ("window", {"wall": "w0", "offset": 8.0, "width": 1.0, "height": 1.5})]
@@ -425,9 +425,9 @@ dining = [r for r in rooms if r.get('type') == 'dining'][0]
 trays, soffits, founds = trays_of(insp), soffits_of(insp), foundations_of(insp)
 if len(trays) != 1 or trays[0].get('room') != dining.get('id'):
     fail(f"(5) one tray, in the Dining room {dining.get('id')}: {[(t.get('id'), t.get('room')) for t in trays]}")
-if len(soffits) != 1 or soffits[0].get('over') != ['cb6', 'cb7'] or abs(num(soffits[0].get('bottom'), 'bottom') - 3.634) > 1e-3:
-    fail(f"(5) one soffit over the kitchen's wall cabinets cb6 and cb7, its bottom at 3.634: {soffits}")
-if len(founds) != 1 or founds[0].get('type') != 'stem':
+if len(soffits) != 1 or soffits[0].get('over') != ['cb6', 'cb7'] or abs(num(soffits[0].get('bottomZ'), 'bottomZ') - 3.634) > 1e-3:
+    fail(f"(5) one soffit over the kitchen's wall cabinets cb6 and cb7, its bottom at 3.634 above the drawing's zero: {soffits}")
+if len(founds) != 1 or founds[0].get('kind') != 'stem':
     fail(f"(5) one stem foundation: {founds}")
 
 # The phase-19 look cameras.

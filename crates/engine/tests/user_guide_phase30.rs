@@ -15,10 +15,10 @@ fn phase_30_guide_user_catalog_commands_run() {
     s.library = cadcraft_engine::library::Library::with_user_dir(Some(dir.clone()));
     let steps: [(&str, Value); 29] = [
         ("wall", serde_json::json!({"points": [[0,0],[6,0],[6,4],[0,4],[0,0]], "thickness": 0.2, "height": 2.4, "exterior": true})),
-        ("material.new", serde_json::json!({"name": "Slate Grey", "class": "stone", "colour": "#405060", "roughness": 0.4})),
+        ("material.new", serde_json::json!({"name": "Slate Grey", "class": "stone", "color": "#405060", "roughness": 0.4})),
         (
             "material.new",
-            serde_json::json!({"name": "Hall Tile", "class": "tile", "pattern": {"shape": "square", "layout": "brick", "tile": [0.2, 0.1], "colours": ["#aa0000", "#00aa00"], "grout": {"width": 0.01, "colour": "#cccccc"}}}),
+            serde_json::json!({"name": "Hall Tile", "class": "tile", "pattern": {"shape": "square", "layout": "brick", "tile": [0.2, 0.1], "colors": ["#aa0000", "#00aa00"], "grout": {"width": 0.01, "color": "#cccccc"}}}),
         ),
         ("paint.material", serde_json::json!({"material": "user:slate-grey", "target": "wall/w0/left", "scope": "component"})),
         ("library.copy", serde_json::json!({"item": "device:duplex"})),

@@ -2,8 +2,8 @@
 # 0.9 m to grade uses the same calculator: 5 risers of 0.18 (6 of 0.15 is further from 168.75 mm).
 set -uo pipefail
 out=$(cargo run -q -p cadcraft-cli -- run --metric \
-  --cmd 'deck {"points":[[0,0],[4,0],[4,3],[0,3],[0,0]],"height":0.9}' \
-  --cmd 'stair {"start":[2,-0.5],"direction":90,"width":0.9,"rise":0.9}' \
+  --cmd 'deck {"polygon":[[0,0],[4,0],[4,3],[0,3],[0,0]],"height":0.9}' \
+  --cmd 'stair {"start":[2,-0.5],"direction":90,"width":0.9,"totalRise":0.9}' \
   --cmd 'arch.inspect {"stairs":true}' 2>/dev/null | tail -n 1) || { echo "FAIL: deck stair crashed"; exit 1; }
 python3 - "$out" <<'PY' || exit 1
 import json,sys

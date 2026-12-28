@@ -361,7 +361,7 @@ fn phase18_demo_saves_two_cameras() {
     let camera_saves = script
         .iter()
         .filter(|step| step.get("cmd") == Some(&Value::String("camera".into())))
-        .filter_map(|step| step.get("params").and_then(|params| params.get("save")).and_then(Value::as_str))
+        .filter_map(|step| step.get("params").and_then(|params| params.get("name")).and_then(Value::as_str))
         .collect::<Vec<_>>();
     assert!(camera_saves.len() >= 2, "demo should save at least two cameras: {camera_saves:?}");
     assert!(camera_saves.iter().any(|name| *name == "Kitchen"), "Kitchen camera is missing: {camera_saves:?}");

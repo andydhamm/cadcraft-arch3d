@@ -44,7 +44,7 @@ fn row(model: &ArchModel, o: &countertop::CounterOutline) -> Value {
         "id": id, "auto": auto, "handle": handle, "level": o.level,
         "cabinets": o.cabinets.iter().map(|c| cabinet_label(*c)).collect::<Vec<_>>(),
         "polygon": o.ring.iter().map(|p| json!([p.x, p.y])).collect::<Vec<_>>(),
-        "edges": edges, "top": base + o.top, "thickness": o.thickness,
+        "edges": edges, "top": o.top, "topZ": base + o.top, "thickness": o.thickness,
         "area": countertop::outline_area(o),
         "holes": o.holes.iter().map(|h| h.iter().map(|p| json!([p.x, p.y])).collect::<Vec<_>>()).collect::<Vec<_>>(),
         "layer": custom.map_or(COUNTER_LAYER, |c| c.layer.as_str()),

@@ -1,18 +1,14 @@
 //! ROOMDETECT: rebuild the model's rooms from the solved wall poché.
+use super::level_ref::given_level;
 use cadcraft_doc::arch::{MAX_ROOMS, RoomType};
 use serde_json::{Value, json};
 
+use crate::Result;
 use crate::cmd::{CommandSpec, Session, bad, bool_or};
-use crate::{EngineError, Result};
 
 /// Command specs for the `roomdetect` module.
 pub fn specs() -> Vec<CommandSpec> {
-    vec![
-        CommandSpec::new("roomdetect", "Room Detect", run_roomdetect)
-            .menu(&["Architecture", "Rooms and Levels", "Room Detect"])
-            .alias(&["rd"])
-            .params("{level?: name|index, dryRun?: bool}"),
-    ]
+    vec![CommandSpec::new("roomdetect", "Room Detect", run_roomdetect).menu(&["Architecture", "Rooms and Levels", "Room Detect"]).alias(&["rd"])]
 }
 
 /// Human-readable name for a [`RoomType`].
@@ -58,39 +54,6 @@ fn same_ring_vertices(a: &[cadcraft_geom::Vec2], b: &[cadcraft_geom::Vec2]) -> b
     true
 }
 
-/// Resolve the `level` JSON parameter to an optional level index.
-///
-/// Returns `Ok(None)` when `v` is absent or `Value::Null` (detect all levels),
-/// otherwise an index into `arch.levels`.
-fn resolve_level(arch: &cadcraft_doc::arch::ArchModel, v: &Value) -> Result<Option<u32>> {
-    match v {
-        Value::String(s) => {
-            let trimmed = s.trim();
-            if let Ok(n) = trimmed.parse::<u64>() {
-                if n < arch.levels.len() as u64 {
-                    return Ok(Some(n as u32));
-                }
-            }
-            for (i, l) in arch.levels.iter().enumerate() {
-                if l.name == trimmed {
-                    return Ok(Some(i as u32));
-                }
-            }
-            Err(bad("roomdetect", format!("unknown level `{s}`")))
-        }
-        Value::Number(n) => {
-            if let Some(int) = n.as_i64() {
-                if int >= 0 && int < arch.levels.len() as i64 {
-                    return Ok(Some(int as u32));
-                }
-            }
-            Err(bad("roomdetect", "`level` must be a level name or index"))
-        }
-        Value::Null => Ok(None),
-        _ => Err(bad("roomdetect", "`level` must be a level name or index")),
-    }
-}
-
 /// Build the JSON object for a single detected room.
 fn room_json(level: u32, t: RoomType, interior: f64, standard: f64, polygon: &[cadcraft_geom::Vec2]) -> Value {
     json!({
@@ -109,7 +72,7 @@ fn room_json(level: u32, t: RoomType, interior: f64, standard: f64, polygon: &[c
 /// the existing rooms for the targeted level(s).
 fn run_roomdetect(s: &mut Session, p: &Value) -> Result<Value> {
     // Resolve the level filter before any mutation so a bad level leaves the doc untouched.
-    let level_filter = resolve_level(&s.doc()?.arch, &p.get("level").cloned().unwrap_or(Value::Null))?;
+    let level_filter = given_level("roomdetect", "level", &s.doc()?.arch, p)?;
     let dry = bool_or(p, "dryRun", false);
 
     if dry {
@@ -342,7 +305,7 @@ mod tests {
         s.execute("roomdetect", &json!({ "level": 1 })).unwrap();
         s.execute(
             "room",
-            &json!({ "points": [[6.0, 5.0], [8.0, 5.0], [8.0, 7.0], [6.0, 7.0], [6.0, 5.0]], "type": "openBelow", "level": "Level 2" }),
+            &json!({ "polygon": [[6.0, 5.0], [8.0, 5.0], [8.0, 7.0], [6.0, 7.0], [6.0, 5.0]], "type": "openBelow", "level": "Level 2" }),
         )
         .unwrap();
         s.execute("roomdetect", &json!({ "level": 1 })).unwrap();
@@ -386,12 +349,12 @@ mod tests {
         s.execute("roomdetect", &json!({ "level": 1 })).unwrap();
         s.execute(
             "room",
-            &json!({ "points": [[1.5, 1.5], [2.5, 1.5], [2.5, 2.5], [1.5, 2.5], [1.5, 1.5]], "type": "openBelow", "level": "Level 2" }),
+            &json!({ "polygon": [[1.5, 1.5], [2.5, 1.5], [2.5, 2.5], [1.5, 2.5], [1.5, 1.5]], "type": "openBelow", "level": "Level 2" }),
         )
         .unwrap();
         s.execute(
             "room",
-            &json!({ "points": [[6.0, 5.0], [7.0, 5.0], [7.0, 6.0], [6.0, 6.0], [6.0, 5.0]], "type": "openBelow", "level": "Level 2" }),
+            &json!({ "polygon": [[6.0, 5.0], [7.0, 5.0], [7.0, 6.0], [6.0, 6.0], [6.0, 5.0]], "type": "openBelow", "level": "Level 2" }),
         )
         .unwrap();
         let ids: Vec<_> = s.doc().unwrap().arch.rooms.iter().filter(|r| r.level == 1 && r.room_type == RoomType::OpenBelow).map(|r| r.id).collect();
@@ -416,9 +379,9 @@ mod tests {
             s.execute("wall", &json!({ "points": ring, "level": lvl, "thickness": 0.2, "height": 2.4, "exterior": true })).unwrap();
         }
         s.execute("roomdetect", &json!({})).unwrap();
-        s.execute("room", &json!({ "points": [[1.5, 1.5], [2.5, 1.5], [2.5, 2.5], [1.5, 2.5], [1.5, 1.5]], "type": "openBelow", "level": "1" }))
+        s.execute("room", &json!({ "polygon": [[1.5, 1.5], [2.5, 1.5], [2.5, 2.5], [1.5, 2.5], [1.5, 1.5]], "type": "openBelow", "level": "1" }))
             .unwrap();
-        s.execute("room", &json!({ "points": [[6.0, 5.0], [7.0, 5.0], [7.0, 6.0], [6.0, 6.0], [6.0, 5.0]], "type": "openBelow", "level": "2" }))
+        s.execute("room", &json!({ "polygon": [[6.0, 5.0], [7.0, 5.0], [7.0, 6.0], [6.0, 6.0], [6.0, 5.0]], "type": "openBelow", "level": "2" }))
             .unwrap();
         s.execute("roomdetect", &json!({})).unwrap();
         let d = s.doc().unwrap();
@@ -432,7 +395,7 @@ mod tests {
     #[test]
     fn roomdetect_open_below_no_host_room() {
         let mut s = Session::new();
-        s.execute("room", &json!({ "points": [[1.5, 1.5], [2.5, 1.5], [2.5, 2.5], [1.5, 2.5], [1.5, 1.5]], "type": "openBelow" })).unwrap();
+        s.execute("room", &json!({ "polygon": [[1.5, 1.5], [2.5, 1.5], [2.5, 2.5], [1.5, 2.5], [1.5, 1.5]], "type": "openBelow" })).unwrap();
         let id = s.doc().unwrap().arch.rooms[0].id;
         s.execute("roomdetect", &json!({ "level": 0 })).unwrap();
         let d = s.doc().unwrap();
@@ -445,7 +408,7 @@ mod tests {
         let mut s = Session::new();
         build_test_wall(&mut s);
         s.execute("roomdetect", &json!({})).unwrap();
-        s.execute("room", &json!({ "id": "r0", "name": "Kitchen", "type": "kitchen", "ceiling": 3.0, "floor": 0.1 })).unwrap();
+        s.execute("room.edit", &json!({ "id": "r0", "name": "Kitchen", "type": "kitchen", "ceilingHeight": 3.0, "floorHeight": 0.1 })).unwrap();
         s.execute("roomdetect", &json!({})).unwrap();
         let same = |s: &Session| {
             let r = s.doc().unwrap().arch.rooms[0].clone();
@@ -531,11 +494,7 @@ mod tests {
             s.execute("wall", cmd).unwrap();
         }
         s.execute("roomdetect", &json!({})).unwrap();
-        s.execute(
-            "roofauto",
-            &json!({"pitchRise": 6, "pitchRun": 12, "walls": [{"wall": "w1", "directive": "gable"}, {"wall": "w3", "directive": "gable"}]}),
-        )
-        .unwrap();
+        s.execute("roofauto", &json!({"pitch": 6, "walls": [{"wall": "w1", "roof": "gable"}, {"wall": "w3", "roof": "gable"}]})).unwrap();
 
         let nw_room = s
             .doc()

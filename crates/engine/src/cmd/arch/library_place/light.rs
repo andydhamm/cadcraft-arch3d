@@ -50,6 +50,12 @@ fn apply_light_settings(obj: &mut serde_json::Map<String, Value>, item: &ItemRec
     }
 }
 
+/// Where `library.place` puts the light, in `lightfixture`'s names. The rest of what it takes is not a light's.
+fn placement(p: &Value) -> serde_json::Map<String, Value> {
+    let given = |from: &str, to: &str| p.get(from).filter(|v| !v.is_null()).map(|v| (to.to_string(), v.clone()));
+    [("at", "at"), ("level", "level"), ("rotation", "rotation")].iter().filter_map(|(f, t)| given(f, t)).collect()
+}
+
 fn with_via(reply: Value) -> Value {
     match reply {
         Value::Object(mut map) => {
@@ -69,7 +75,7 @@ pub(crate) fn place(session: &mut Session, item: &ItemRecord, p: &Value) -> Resu
         let Some(name) = source.id.strip_prefix("lightfixture:").filter(|n| !n.trim().is_empty()) else {
             return Ok(None);
         };
-        let mut params = p.as_object().cloned().unwrap_or_default();
+        let mut params = placement(p);
         params.insert("type".to_string(), json!(name));
         apply_light_settings(&mut params, &copy);
         let reply = session.execute("lightfixture", &Value::Object(params))?;
@@ -83,7 +89,7 @@ pub(crate) fn place(session: &mut Session, item: &ItemRecord, p: &Value) -> Resu
         return Ok(None);
     }
 
-    let mut params = p.as_object().cloned().unwrap_or_default();
+    let mut params = placement(p);
     params.insert("type".to_string(), json!(name));
     apply_light_settings(&mut params, item);
     let reply = session.execute("lightfixture", &Value::Object(params))?;

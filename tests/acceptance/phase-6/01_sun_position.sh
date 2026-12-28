@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -uo pipefail
 out=$(cargo run -q -p cadcraft-cli -- run --metric \
-  --cmd 'sun {"lat":51.05,"date":"2026-06-21","time":"solar-noon"}' \
-  --cmd 'sun {"lat":51.05,"date":"2026-12-21","time":"solar-noon"}' \
-  --cmd 'sun {"lat":51.05,"date":"2026-06-21","time":"06:00"}' 2>/dev/null | tail -n 3)
+  --cmd 'sun {"latitude":51.05,"date":"2026-06-21","time":"solar-noon"}' \
+  --cmd 'sun {"latitude":51.05,"date":"2026-12-21","time":"solar-noon"}' \
+  --cmd 'sun {"latitude":51.05,"date":"2026-06-21","time":"06:00"}' 2>/dev/null | tail -n 3)
 [ -n "$out" ] || { echo "FAIL: sun produced nothing"; exit 1; }
 python3 - "$out" <<'PY' || exit 1
 import json,sys,math

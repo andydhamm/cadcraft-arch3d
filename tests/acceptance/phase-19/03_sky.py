@@ -77,9 +77,9 @@ for mode_i, (mode, _) in enumerate(M3):
 # (e) the moon: 0.25 lx from its own direction, only with the sun down.
 P = [5, 5, 0]
 rows = run_ok([SITE] + ANGLES + [
-    cmd('illuminance', {"point": P, "sun": {"angle": "deep"}, "sky": {"moon": {"azimuth": 180, "elevation": 30}}}),
-    cmd('illuminance', {"point": P, "sun": {"angle": "deep"}, "sky": {"moon": {"lux": 0, "azimuth": 180, "elevation": 30}}}),
-    cmd('illuminance', {"point": P, "sun": {"angle": "noon"}, "sky": {"moon": {"azimuth": 180, "elevation": 30}}})],
+    cmd('illuminance', {"at": P, "sun": {"angle": "deep"}, "sky": {"moon": {"azimuth": 180, "elevation": 30}}}),
+    cmd('illuminance', {"at": P, "sun": {"angle": "deep"}, "sky": {"moon": {"lux": 0, "azimuth": 180, "elevation": 30}}}),
+    cmd('illuminance', {"at": P, "sun": {"angle": "noon"}, "sky": {"moon": {"azimuth": 180, "elevation": 30}}})],
     "moon illuminance")
 lx = [r for r in rows if isinstance(r, dict) and 'lux' in r and 'direct' in r]
 if len(lx) != 3 or any('moon' not in r for r in lx):

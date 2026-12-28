@@ -1954,3 +1954,16 @@ menu	View	视图
 	View dimensions	视图尺寸
 	View framing	视图构架
 	Pick a wall to draw its frame, or press Enter for all walls	选取一面墙绘制其构架，或按 Enter 绘制所有墙体
+	Use Camera	使用相机
+	Edit Camera	编辑相机
+	Delete Camera	删除相机
+	List Cameras	列出相机
+	Apply Library Filter	应用库筛选器
+	Delete Library Filter	删除库筛选器
+	Delete Sun Angle	删除太阳角
+	List Sun Angles	列出太阳角
+	Delete Terrain Modifier	删除地形修改器
+	Delete Light Set	删除灯组
+	List Light Sets	列出灯组
+	Edit Room	编辑房间
+	Edit Roof Plane	编辑屋顶面

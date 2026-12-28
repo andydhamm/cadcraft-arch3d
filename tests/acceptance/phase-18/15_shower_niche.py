@@ -11,7 +11,7 @@
 import os
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'p18lib.inc')).read())
 
-NICHE = cmd('niche', {"wall": "w2", "point": [4, 7.9], "width": 0.6, "height": 0.9, "sill": 1.0, "depth": 0.1})
+NICHE = cmd('niche', {"wall": "w2", "at": [4, 7.9], "width": 0.6, "height": 0.9, "sill": 1.0, "depth": 0.1})
 PN = [[4.0, 7.95, 1.45], [4.0, 8.05, 1.45], [4.0, 7.95, 0.95], [3.65, 7.95, 1.45], [4.33, 7.95, 1.45], [4.0, 7.95, 1.93], [4.0, 7.9995, 1.45]]
 
 rr = run_ok(HOUSE + [NICHE, INSPECT18, probe_cmd(PN)], "a niche in the north wall")
@@ -20,8 +20,8 @@ if len(ops) != 1:
     fail(f"one niche opening row: {[(o.get('id'), o.get('kind')) for o in openings_rows(inspected(rr))]}")
 n = ops[0]
 near(n.get('depth'), 0.1, 1e-9, "the niche's depth")
-if n.get('face') != 'left':
-    fail(f"the niche's face is the room side (left of (10,8)->(0,8)): {n.get('face')!r}")
+if n.get('side') != 'left':
+    fail(f"the niche's face is the room side (left of (10,8)->(0,8)): {n.get('side')!r}")
 near(n.get('width'), 0.6, 1e-9, "width")
 near(n.get('height'), 0.9, 1e-9, "height")
 g = probed(rr, PN, what="niche")
@@ -43,8 +43,8 @@ SH = cmd('door', {"wall": "w6", "offset": 1.0, "style": "shower"})
 PS = [[2.0, 1.0, 1.0], [2.0, 1.0, 1.95], [1.62, 1.0, 1.0]]
 rr = run_ok(HOUSE + [GW, SH, INSPECT18, probe_cmd(PS)], "a shower door in a glass wall")
 doors = [o for o in openings_rows(inspected(rr)) if o.get('style') == 'shower']
-if len(doors) != 1 or doors[0].get('host') not in ('w6', 6):
-    fail(f"one shower door on w6: {[(o.get('id'), o.get('style'), o.get('host')) for o in openings_rows(inspected(rr))]}")
+if len(doors) != 1 or doors[0].get('wall') not in ('w6', 6):
+    fail(f"one shower door on w6: {[(o.get('id'), o.get('style'), o.get('wall')) for o in openings_rows(inspected(rr))]}")
 near(doors[0].get('width'), 0.7, 1e-9, "a shower door's default width")
 near(doors[0].get('height'), 1.9, 1e-9, "a shower door's default height")
 DID = doors[0]['id']

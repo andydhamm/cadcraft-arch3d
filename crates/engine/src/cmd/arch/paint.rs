@@ -19,7 +19,7 @@ use cadcraft_doc::arch::{
 };
 use serde_json::{Map, Value, json};
 
-use crate::cmd::{CommandSpec, bad};
+use crate::cmd::{CommandSpec, bad, run_within};
 use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
 use crate::{EngineError, Result, Session};
 use cadcraft_geom::Vec2;
@@ -32,16 +32,13 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("paint.material", "Material Painter", run_material)
             .menu(&["Architecture", "Render", "Material Painter"])
-            .params("{material: \"siding\" | \"#c04020\" | \"material-oak\", target: \"wall/w3/left\", scope: \"component\"|\"object\"|\"room\"|\"floor\"|\"plan\", mode?: \"paint\"|\"blend\"}")
             .interactive(|_| Ok(Box::new(PaintMaterialTool::default()))),
         CommandSpec::new("paint.object", "Object Painter", run_object)
             .menu(&["Architecture", "Render", "Object Painter"])
-            .params("{item: \"own:pull-knob-32\", target: \"cabinet/cb0/pull\", scope: \"component\"|\"object\"|\"room\"|\"floor\"|\"plan\"}")
             .interactive(|_| Ok(Box::new(PaintM::new(Kind::Object)))),
         CommandSpec::new("paint.pick", "Material Eyedropper", run_pick)
             .menu(&["Architecture", "Render", "Material Eyedropper"])
             .noundo()
-            .params("{target: \"wall/w3/left\"}")
             .interactive(|_| Ok(Box::new(PaintM::new(Kind::Pick)))),
     ]
 }
@@ -573,7 +570,7 @@ impl Interactive for PaintM {
             return Ok(Step::Done);
         }
         if self.kind == Kind::Pick {
-            run_pick(s, &json!({ "target": t }))?;
+            run_within(s, "paint.pick", &json!({ "target": t }))?;
             return Ok(Step::Done);
         }
         let Some(value) = self.value.clone() else {
@@ -587,8 +584,8 @@ impl Interactive for PaintM {
         }
         // The command's own code: the run's changes become one undo step when it ends.
         match self.kind {
-            Kind::Material => run_material(s, &json!({ "material": value, "target": t, "scope": self.scope }))?,
-            _ => run_object(s, &json!({ "item": value, "target": t, "scope": self.scope }))?,
+            Kind::Material => run_within(s, "paint.material", &json!({ "material": value, "target": t, "scope": self.scope }))?,
+            _ => run_within(s, "paint.object", &json!({ "item": value, "target": t, "scope": self.scope }))?,
         };
         Ok(Step::Continue)
     }
@@ -621,7 +618,7 @@ impl PaintMaterialTool {
 
     /// Paint `target`; a refusal is echoed and the tool keeps running.
     fn paint(&self, s: &mut Session, material: &str, target: &str) {
-        if let Err(e) = run_material(s, &json!({ "material": material, "target": target, "scope": self.scope })) {
+        if let Err(e) = run_within(s, "paint.material", &json!({ "material": material, "target": target, "scope": self.scope })) {
             s.echo(sentence(&strip_invalid_params(&e.to_string())));
         }
     }
@@ -1133,7 +1130,7 @@ mod tests {
         let dir = TempDir::new("paint-roof-edges");
         let mut s = session(&dir);
         run(&mut s, "wall", json!({"points": [[0, 0], [8, 0], [8, 6], [0, 6]], "closed": true, "exterior": true}));
-        let ends = json!([{"wall": "w1", "directive": "gable"}, {"wall": "w3", "directive": "gable"}]);
+        let ends = json!([{"wall": "w1", "roof": "gable"}, {"wall": "w3", "roof": "gable"}]);
         run(&mut s, "roofauto", json!({"style": "gable", "overhang": 0.5, "gutters": true, "gableTrim": "truss", "walls": ends}));
         let names = |s: &Session| -> Vec<String> {
             let scene = cadcraft_arch3d::Scene3d::build(&s.doc().unwrap().arch);
@@ -1158,7 +1155,7 @@ mod tests {
         s.doc_mut().unwrap().arch.paints.clear();
         run(&mut s, "roof.edit", json!({"id": "r0", "style": "hip", "gutters": false, "gableTrim": "none"}));
         for w in ["w1", "w3"] {
-            run(&mut s, "wall.roof", json!({"wall": w, "roof": "hip"}));
+            run(&mut s, "wall.roof", json!({"id": w, "roof": "hip"}));
         }
         for gone in ["roof/r0/rake", "roof/r0/gutter", "roof/r0/timber", "roof/r9/fascia", "roof/r0/ridge"] {
             assert!(s.execute("paint.material", &json!({"material": "wood", "target": gone, "scope": "component"})).is_err(), "{gone}");
@@ -1175,7 +1172,7 @@ mod tests {
             let dir = TempDir::new("paint-dormer-rakes");
             let mut s = session(&dir);
             run(&mut s, "wall", json!({"points": [[0, 0], [12, 0], [12, 9], [0, 9]], "closed": true, "exterior": true}));
-            run(&mut s, "roofauto", json!({"style": "hip", "overhang": 0.5, "pitchRise": 9}));
+            run(&mut s, "roofauto", json!({"style": "hip", "overhang": 0.5, "pitch": 9}));
             if kind == "skylight" {
                 run(&mut s, "skylight", json!({"at": [6, 1.2]}));
             } else {
@@ -1201,7 +1198,7 @@ mod tests {
         let dir = TempDir::new("paint-curved-rakes");
         let mut s = session(&dir);
         run(&mut s, "wall", json!({"points": [[0, 0], [8, 0], [8, 6], [0, 6]], "closed": true, "exterior": true}));
-        run(&mut s, "roofauto", json!({"style": "curved", "overhang": 0.5, "through": [[0, 0], [2, 1.2], [4, 1.5], [6, 1], [8, 0]]}));
+        run(&mut s, "roofauto", json!({"style": "curved", "overhang": 0.5, "curvePoints": [[0, 0], [2, 1.2], [4, 1.5], [6, 1], [8, 0]]}));
         assert_eq!(paint(&mut s, "#ffffff", "roof/r0/rake", "component")["painted"], json!(["roof/r0/rake"]));
     }
 
@@ -1836,7 +1833,7 @@ mod tests {
         s.execute("window", &json!({ "wall": "w0", "offset": 2.0, "width": 0.9, "height": 1.0, "sill": 1.0 })).unwrap();
         let id = "material:stone-granite";
         let post = json!({ "at": [1, 1], "style": "craftsman" });
-        let beam = json!({ "from": [0, 9], "to": [4, 9], "arch": "segment", "archRise": 0.3, "keystone": 0.15 });
+        let beam = json!({ "from": [0, 9], "to": [4, 9], "arch": "segment", "archRise": 0.3, "keystoneWidth": 0.15 });
         let braced = json!({ "from": [0, 9], "to": [4, 9], "brace": "curved" });
         let cases = [
             ("wall.trim", "material", json!({ "style": "craftsman" })),
@@ -1936,7 +1933,7 @@ mod tests {
         let ids: Vec<&str> = rows.iter().map(|m| m["id"].as_str().unwrap()).collect();
         assert_eq!(ids, ["material:glass-clear", "material:metal-brass"]);
         assert_eq!(rows[0]["class"], "glass");
-        assert!(rows[1]["colour"].as_str().is_some_and(|c| c.starts_with('#') && c.len() == 7));
+        assert!(rows[1]["color"].as_str().is_some_and(|c| c.starts_with('#') && c.len() == 7));
         assert!(rows[0]["texture"].is_null() && rows[0]["pattern"].is_null());
     }
 
@@ -1991,7 +1988,7 @@ mod tests {
         assert!(row["roughness"].is_null(), "NaN roughness must report null: {row}");
         assert!(row["metalness"].is_null(), "infinite metalness must report null: {row}");
         assert!(row["transparency"].is_null(), "negative infinite transparency must report null: {row}");
-        assert_eq!(row["colour"], "#ffffff");
+        assert_eq!(row["color"], "#ffffff");
         assert_eq!(row["id"], "material:glass-clear");
         assert_eq!(s.doc().unwrap().arch_revision, before, "arch.inspect must not bump the revision");
     }
@@ -2231,7 +2228,7 @@ mod tests {
         run(&mut s, "terrain", json!({ "boundary": [[-20, -20], [40, -20], [40, 40], [-20, 40]] }));
         run(&mut s, "terrain.modify", json!({ "hill": { "center": [30, 30], "height": 1, "radius": 5 } }));
         for x in [-10, -15] {
-            run(&mut s, "terrain.modify", json!({ "path": { "kind": "driveway", "polyline": [[x, -10], [x, 10]], "width": 3 } }));
+            run(&mut s, "terrain.modify", json!({ "path": { "kind": "driveway", "points": [[x, -10], [x, 10]], "width": 3 } }));
         }
         assert_eq!(run(&mut s, "paint.pick", json!({ "target": "terrain/tm1" }))["material"], "default:path-concrete");
         let hill = s.execute("paint.material", &json!({"material": "brick", "target": "terrain/tm0", "scope": "component"}));
@@ -2259,7 +2256,7 @@ mod tests {
         let back = cadcraft_io::read_dxf(cadcraft_io::write_dxf(s.doc().unwrap()).as_bytes()).unwrap();
         assert_eq!(back.arch.paints, s.doc().unwrap().arch.paints);
 
-        run(&mut s, "terrain.modify", json!({ "delete": "tm1" }));
+        run(&mut s, "terrain.modify.delete", json!({ "id": "tm1" }));
         let keys = |s: &Session| s.doc().unwrap().arch.paints.keys().cloned().collect::<Vec<_>>();
         assert_eq!(keys(&s), ["terrain/t0", "terrain/tm2"]);
         run(&mut s, "terrain.delete", json!({}));

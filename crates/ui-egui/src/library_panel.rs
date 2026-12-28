@@ -216,7 +216,7 @@ fn select(app: &mut CadApp, st: &mut State, id: &str) {
 
 /// Reload the details of `id` without arming it.
 fn refresh_detail(app: &mut CadApp, st: &mut State, id: &str) -> bool {
-    match app.run("library.item", json!({"id": id})) {
+    match app.run("library.item", json!({"item": id})) {
         Ok(r) => {
             st.selected = Some(id.to_owned());
             st.detail = r.get("item").cloned();
@@ -563,7 +563,7 @@ fn details(app: &mut CadApp, st: &mut State, ui: &mut egui::Ui, act: &mut Option
     row(ui, crate::tl!("Folder"), str_of(item, "folder"));
     row(ui, crate::tl!("Size"), &size_text(item));
     row(ui, crate::tl!("Source"), str_of(item, "source"));
-    row(ui, crate::tl!("Licence"), str_of(item, "licence"));
+    row(ui, crate::tl!("Licence"), str_of(item, "license"));
     row(ui, crate::tl!("Author"), str_of(item, "author"));
     row(ui, crate::tl!("Attribution"), str_of(item, "attribution"));
     if item.get("redistributable").and_then(Value::as_bool).is_some() {
@@ -782,7 +782,7 @@ pub fn section(app: &mut CadApp, ui: &mut egui::Ui) {
         },
         Some(Act::SaveFilter) => {
             let name = st.filter_name.trim().to_owned();
-            match app.run("library.filter", json!({"save": name})) {
+            match app.run("library.filter", json!({"name": name})) {
                 Ok(_) => {
                     st.filter_name.clear();
                     refresh_filters(app, &mut st);
@@ -790,7 +790,7 @@ pub fn section(app: &mut CadApp, ui: &mut egui::Ui) {
                 Err(e) => st.note = e,
             }
         }
-        Some(Act::ApplyFilter(name)) => match app.run("library.filter", json!({"apply": name})) {
+        Some(Act::ApplyFilter(name)) => match app.run("library.filter.apply", json!({"name": name})) {
             Ok(r) => adopt(&mut st, r),
             Err(e) => st.note = e,
         },
@@ -808,7 +808,7 @@ pub fn section(app: &mut CadApp, ui: &mut egui::Ui) {
             Some(rec) => st.edit = Some(crate::library_edit::EditState::new(rec)),
             None => st.note = crate::tl!("No such item").to_owned(),
         },
-        Some(Act::DeleteFilter(name)) => match app.run("library.filter", json!({"delete": name})) {
+        Some(Act::DeleteFilter(name)) => match app.run("library.filter.delete", json!({"name": name})) {
             Ok(_) => refresh_filters(app, &mut st),
             Err(e) => st.note = e,
         },

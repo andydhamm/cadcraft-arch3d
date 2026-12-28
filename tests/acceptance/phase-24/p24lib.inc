@@ -9,7 +9,7 @@
 #
 # What the fix segments add, by name, and the checks read:
 #   arch.inspect {"walls": true}: every wall row gains "roof": "hip" | "gable" (the wall's stored roof directive).
-#   command wall.gable {"wall": "<wall id>", "gable": true | false} -> {"wall": "..", "roof": "hip" | "gable", "roofsRebuilt": n}
+#   command wall.gable {"id": "<wall id>", "gable": true | false} -> {"wall": "..", "roof": "hip" | "gable", "roofsRebuilt": n}
 #     sets the directive; an automatic roof that exists is rebuilt with it. Its label everywhere is "Gable End":
 #     the wall's context menu (secondary click on a selected wall) has an entry with the accessible label "Gable End".
 #   roofauto {} (no "walls") uses each wall's stored directive.

@@ -21,15 +21,9 @@ const MIN_DIM: f64 = 1e-6;
 /// Command specs for the view-note commands.
 pub fn specs() -> Vec<CommandSpec> {
     vec![
-        CommandSpec::new("view.note", "View Note", run_note)
-            .menu(&["Architecture", "Dimensions and Schedules", "View Note"])
-            .params("{view, text, at?: [u,v] | attach?: {object, corner}, offset?: [du,dv], height?, kind?: text|marker, layer?}"),
-        CommandSpec::new("view.dim", "View Dimension", run_dim)
-            .menu(&["Architecture", "Dimensions and Schedules", "View Dimension"])
-            .params("{view, a: [u,v] | {object, corner}, b: [u,v] | {object, corner}, offset?, text?}"),
-        CommandSpec::new("view.note.delete", "Delete View Note", run_delete)
-            .menu(&["Architecture", "Dimensions and Schedules", "Delete View Note"])
-            .params("{view, note: \"n0\"}"),
+        CommandSpec::new("view.note", "View Note", run_note).menu(&["Architecture", "Dimensions and Schedules", "View Note"]),
+        CommandSpec::new("view.dim", "View Dimension", run_dim).menu(&["Architecture", "Dimensions and Schedules", "View Dimension"]),
+        CommandSpec::new("view.note.delete", "Delete View Note", run_delete).menu(&["Architecture", "Dimensions and Schedules", "Delete View Note"]),
     ]
 }
 
@@ -192,7 +186,7 @@ fn run_dim(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "view.dim";
     let view = fresh_view(s, CMD, p)?;
     let mut ends: Vec<([f64; 2], Option<NoteAttach>)> = Vec::new();
-    for key in ["a", "b"] {
+    for key in ["from", "to"] {
         let v = present(p, key).ok_or_else(|| bad(CMD, format!("`{key}` ([u, v] or {{object, corner}}) is required")))?;
         ends.push(match spot(CMD, key, v)? {
             Spot::Free(c) => (c, None),
@@ -200,11 +194,11 @@ fn run_dim(s: &mut Session, p: &Value) -> Result<Value> {
         });
     }
     let (Some(&(a, attach)), Some(&(b, attach_b))) = (ends.first(), ends.get(1)) else {
-        return Err(bad(CMD, "`a` and `b` are required"));
+        return Err(bad(CMD, "`from` and `to` are required"));
     };
     let value = (b[0] - a[0]).hypot(b[1] - a[1]);
     if !value.is_finite() || value < MIN_DIM {
-        return Err(bad(CMD, "`a` and `b` must be at least 1e-6 apart"));
+        return Err(bad(CMD, "`from` and `to` must be at least 1e-6 apart"));
     }
     let offset = match present(p, "offset") {
         None => 0.5,
@@ -225,7 +219,7 @@ fn run_dim(s: &mut Session, p: &Value) -> Result<Value> {
 fn run_delete(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "view.note.delete";
     let view = fresh_view(s, CMD, p)?;
-    let label = present(p, "note").and_then(Value::as_str).ok_or_else(|| bad(CMD, "`note` (such as \"n0\") is required"))?;
+    let label = present(p, "id").and_then(Value::as_str).ok_or_else(|| bad(CMD, "`id` (such as \"n0\") is required"))?;
     let note = view
         .notes
         .iter()
@@ -293,16 +287,16 @@ mod tests {
             assert!(s.execute("view.note", c).is_err(), "{c}");
         }
         let dims = [
-            json!({"view": "v0", "a": [0, 0]}),
-            json!({"view": "v0", "a": [0, 0], "b": [0, 0]}),
-            json!({"view": "v0", "a": [0, 0], "b": [1, 0], "offset": "x"}),
-            json!({"view": "v0", "a": [0, 0], "b": [f64::NAN, 0]}),
-            json!({"view": "v0", "a": [0, 0], "b": {"object": "cb4", "corner": "center"}}),
+            json!({"view": "v0", "from": [0, 0]}),
+            json!({"view": "v0", "from": [0, 0], "to": [0, 0]}),
+            json!({"view": "v0", "from": [0, 0], "to": [1, 0], "offset": "x"}),
+            json!({"view": "v0", "from": [0, 0], "to": [f64::NAN, 0]}),
+            json!({"view": "v0", "from": [0, 0], "to": {"object": "cb4", "corner": "center"}}),
         ];
         for c in &dims {
             assert!(s.execute("view.dim", c).is_err(), "{c}");
         }
-        assert!(s.execute("view.note.delete", &json!({"view": "v0", "note": "n3"})).is_err());
+        assert!(s.execute("view.note.delete", &json!({"view": "v0", "id": "n3"})).is_err());
         assert!(s.execute("view.note.delete", &json!({"view": "v0"})).is_err());
         assert_eq!(*s.doc().unwrap(), before);
         assert!(s.undo().unwrap().is_none(), "refusals push no undo step");
@@ -334,12 +328,12 @@ mod tests {
         let d = s
             .execute(
                 "view.dim",
-                &json!({"view": "v0", "a": {"object": "cb0", "corner": "bottomLeft"}, "b": {"object": "cb0", "corner": "bottomRight"}}),
+                &json!({"view": "v0", "from": {"object": "cb0", "corner": "bottomLeft"}, "to": {"object": "cb0", "corner": "bottomRight"}}),
             )
             .unwrap();
         assert_eq!(d["note"], "n2");
         assert!((d["value"].as_f64().unwrap() - 0.6).abs() < 1e-9);
-        assert_eq!(s.execute("view.note.delete", &json!({"view": "v0", "note": "n0"})).unwrap()["deleted"], "n0");
+        assert_eq!(s.execute("view.note.delete", &json!({"view": "v0", "id": "n0"})).unwrap()["deleted"], "n0");
         let left: Vec<String> = notes(&s).iter().map(|n| n.text.clone()).collect();
         assert_eq!(left, vec!["B".to_string(), "0.6".to_string()]);
         // Ids are never reused.
@@ -351,7 +345,7 @@ mod tests {
     fn notes_survive_a_dxf_round_trip() {
         let mut s = session();
         s.execute("view.note", &json!({"view": "v0", "text": "KEEP", "at": [-6.5, 1.5]})).unwrap();
-        s.execute("view.dim", &json!({"view": "v0", "a": {"object": "cb0", "corner": "bottomLeft"}, "b": [3.0, 0.0], "offset": 0.7})).unwrap();
+        s.execute("view.dim", &json!({"view": "v0", "from": {"object": "cb0", "corner": "bottomLeft"}, "to": [3.0, 0.0], "offset": 0.7})).unwrap();
         let text = cadcraft_io::write_dxf(s.doc().unwrap());
         let back = cadcraft_io::read_dxf(text.as_bytes()).unwrap();
         let v = &back.arch.views[0];
@@ -383,7 +377,7 @@ mod tests {
     #[test]
     fn dim_with_negative_offset() {
         let mut s = session();
-        let r = s.execute("view.dim", &json!({"view": "v0", "a": [0, 0], "b": [1, 0], "offset": -0.5})).unwrap();
+        let r = s.execute("view.dim", &json!({"view": "v0", "from": [0, 0], "to": [1, 0], "offset": -0.5})).unwrap();
         assert_eq!(r["note"], "n0");
     }
 
@@ -416,14 +410,14 @@ mod tests {
     #[test]
     fn dim_vertical() {
         let mut s = session();
-        let r = s.execute("view.dim", &json!({"view": "v0", "a": [0, 0], "b": [0, 1]})).unwrap();
+        let r = s.execute("view.dim", &json!({"view": "v0", "from": [0, 0], "to": [0, 1]})).unwrap();
         assert_eq!(r["value"], 1.0);
     }
 
     #[test]
     fn dim_with_empty_text() {
         let mut s = session();
-        let r = s.execute("view.dim", &json!({"view": "v0", "a": [0, 0], "b": [1, 0], "text": ""})).unwrap();
+        let r = s.execute("view.dim", &json!({"view": "v0", "from": [0, 0], "to": [1, 0], "text": ""})).unwrap();
         assert_eq!(r["note"], "n0");
     }
 }

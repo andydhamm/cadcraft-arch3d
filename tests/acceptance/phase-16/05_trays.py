@@ -68,7 +68,7 @@ if trays_of(inspected(rr)):
 print("ok: depth 0.25 -> 2.8 / 2.65; inset 0.8 -> 2.4 at (0.8,5.0); the delete removes both trays")
 
 # 4. Pitched sides (45 degrees) and a drawn outline.
-rr = run_ok(HOUSE + [GABLE, cmd('tray', {"room": NW, "inset": 0.6, "depth": 0.3, "sides": 45}),
+rr = run_ok(HOUSE + [GABLE, cmd('tray', {"room": NW, "inset": 0.6, "depth": 0.3, "sideAngle": 45}),
                      ceiling_cmd([[0.8, 5.475], C])], "a pitched tray")
 expect_ceilings(rr, [[0.8, 5.475], C], [2.5, 2.7], "45-degree sides: 0.1 m inside the outline rises 0.1; the centre 0.3")
 rr = run_ok(HOUSE + [GABLE, cmd('tray', {"polygon": [[2, 4], [4, 4], [4, 6], [2, 6], [2, 4]], "depth": 0.2}),

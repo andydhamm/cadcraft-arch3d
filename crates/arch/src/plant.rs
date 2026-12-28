@@ -51,25 +51,25 @@ pub fn validate_species(sp: &PlantSpecies) -> Result<(), String> {
         return Err("name must be 1..=64 chars".into());
     }
     if !sp.mature_height.is_finite() || sp.mature_height <= 0.0 {
-        return Err("mature_height must be finite and > 0".into());
+        return Err("matureHeight must be finite and > 0".into());
     }
     if !sp.mature_spread.is_finite() || sp.mature_spread <= 0.0 {
-        return Err("mature_spread must be finite and > 0".into());
+        return Err("matureSpread must be finite and > 0".into());
     }
     if !sp.planted_height.is_finite() || sp.planted_height <= 0.0 {
-        return Err("planted_height must be finite and > 0".into());
+        return Err("plantedHeight must be finite and > 0".into());
     }
     if sp.planted_height > sp.mature_height {
-        return Err("planted_height must be <= mature_height".into());
+        return Err("plantedHeight must be <= matureHeight".into());
     }
     if !sp.years_to_mature.is_finite() || sp.years_to_mature <= 0.0 || sp.years_to_mature > 500.0 {
-        return Err("years_to_mature must be finite in (0, 500]".into());
+        return Err("yearsToMature must be finite in (0, 500]".into());
     }
     if sp.mature_height > 150.0 {
-        return Err("mature_height must be <= 150".into());
+        return Err("matureHeight must be <= 150".into());
     }
     if sp.mature_spread > 100.0 {
-        return Err("mature_spread must be <= 100".into());
+        return Err("matureSpread must be <= 100".into());
     }
     Ok(())
 }

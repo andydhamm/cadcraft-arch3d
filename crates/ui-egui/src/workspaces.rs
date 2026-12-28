@@ -623,7 +623,7 @@ mod tests {
 
         // A saved camera adds the picker, which must stay on those rows and inside the panel.
         app.run("home.new", json!({})).expect("home.new");
-        app.run("camera", json!({"save": "A rather long camera name", "kind": "overview", "level": 0})).expect("save a camera");
+        app.run("camera", json!({"name": "A rather long camera name", "kind": "overview", "level": 0})).expect("save a camera");
         run_frames(&mut app, &ctx, 4);
         let v = view(&app);
         assert!(v["view3d"]["controlRows"].as_u64().is_some_and(|rows| rows <= 2), "{}", v["view3d"]);

@@ -200,7 +200,7 @@ are keywords.
   say); each flight needs at least two. The well above, its guard and the side railings follow the
   turn. Change the shape, the turn, the split, the width, the tread depth and the number of
   risers later in Properties or with `stair.edit`, which also takes `start` and `direction`. As a
-  command: `stair` with `shape: "l"|"u"`, `turn: "left"|"right"`, `split: n`. **[Arc]** makes a curved flight: click the
+  command: `stair` with `shape: "l"|"u"`, `turn: "left"|"right"`, `risersToLanding: n`. **[Arc]** makes a curved flight: click the
   direction the flight sets off in, then click a point on the curve; the flight is built at once.
   Treads are sectors, the going is measured on the centre line, and a curve is refused when the
   radius is not over half the width, the treads get under 152 mm at the inner edge, or the flight
@@ -372,9 +372,9 @@ A post stands on the plan's level and is as tall as its ceiling unless a height 
 | `paired` | Two shafts on one pier |
 | `plain` | The plain post again |
 
-A style only fills in sizes and materials; each can be given or changed on its own: `topSize`, `base`,
-`capital`, `projection`, `trimMaterial`, `pair` (between two shafts), `pierHeight` (0 for no pier),
-`pierWidth`, `pierCap`, `capOverhang`, `pierMaterial`, `capMaterial`, and `material` for the shaft.
+A style only fills in sizes and materials; each can be given or changed on its own: `topSize`, `baseHeight`,
+`capitalHeight`, `projection`, `trimMaterial`, `pairSpacing` (between two shafts), `pierHeight` (0 for no pier),
+`pierWidth`, `pierCapThickness`, `capOverhang`, `pierMaterial`, `capMaterial`, and `material` for the shaft.
 
 `beam` (**Beam**) chains beams from click to click; a click on a post means its centre. `Arc` asks for
 a point on the arc before each end, and `Line` goes back to straight (`through` in the command).
@@ -385,10 +385,10 @@ one when they differ); with no post there its top is at the level's ceiling. `be
 `Under` hangs something below the next beams, between the faces of their posts:
 
 - **An arch** (`arch`: `segment`, `round`, `ellipse`, `tudor`), solid up to the beam or, with `archOpen`, a bent
-  timber. `archRise`, `archDepth` (over the crown), `archWidth`, `keystone`, and a material for the arch and for the
+  timber. `archRise`, `archDepth` (over the crown), `archWidth`, `keystoneWidth`, and a material for the arch and for the
   keystone. A round arch rises by half its width.
 - **Braces** in both corners (`brace`: `straight`, `curved`, `bracket`, `corbel`) with `braceReach` along the beam,
-  `braceDrop` down the post, `braceSize`, `braceWidth` and `braceMaterial`.
+  `braceDrop` down the post, `braceThickness`, `braceWidth` and `braceMaterial`.
 
 `ends` cuts both ends of a beam (`square`, `bevel`, `cloudLift`, `scroll`), and `overhang` runs it on past its posts.
 A porch front:
@@ -403,7 +403,7 @@ cargo run -q -p cadcraft-cli -- run --metric \
 A beam curved in plan takes no shaped ends, arch or braces. An arch or a brace that does not fit between the posts or
 under the beam is refused.
 
-`canopy` puts a slab out of a wall with nothing under it: `{"wall": "w0", "width": 3, "projection": 1.5, "height":
+`canopy` puts a slab out of a wall with nothing under it: `{"wall": "w0", "width": 3, "projection": 1.5, "bottom":
 2.4}`. It is a wide beam of concrete, so `beam.edit` changes it.
 
 Both are in the menu under Architecture, Walls, Posts and Beams, with Edit and Delete entries

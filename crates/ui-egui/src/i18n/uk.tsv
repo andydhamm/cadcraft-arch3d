@@ -2311,3 +2311,16 @@
 	View dimensions	Розміри вигляду
 	View framing	Каркас у вигляді
 	Pick a wall to draw its frame, or press Enter for all walls	Вкажіть стіну, щоб накреслити її каркас, або натисніть Enter для всіх стін
+	Apply Library Filter	Застосувати фільтр бібліотеки
+	Delete Library Filter	Видалити фільтр бібліотеки
+	Delete Sun Angle	Видалити сонечний кут
+	List Sun Angles	Список сонечних кутів
+	Delete Terrain Modifier	Видалити модифікатор рельєфу
+	Delete Light Set	Видалити набір світильників
+	List Light Sets	Список наборів світильників
+	Use Camera	Використати камеру
+	Edit Camera	Редагувати камеру
+	Delete Camera	Видалити камеру
+	List Cameras	Список камер
+	Edit Room	Редагувати кімнату
+	Edit Roof Plane	Редагувати площину даху

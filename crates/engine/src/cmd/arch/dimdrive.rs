@@ -14,7 +14,6 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("dimdrive", "Drive Dimension", run_dimdrive)
             .menu(&["Dimension", "Drive Dimension"])
-            .params("{dimension: hex, value: m, object?: \"w5\"|\"o0\"|\"cb0\"|\"fx0\"|\"f0\"}")
             .interactive(|_| Ok(Box::new(DriveDim::default()))),
     ]
 }
@@ -52,8 +51,8 @@ fn resolve_object_handle(s: &Session, p: &Value, dim: &cadcraft_doc::Dimension, 
     Err(bad("dimdrive", "select the object the dimension locates"))
 }
 
-pub fn run_dimdrive(s: &mut Session, p: &Value) -> Result<Value> {
-    let h = match p.get("dimension").or_else(|| p.get("handle")) {
+fn run_dimdrive(s: &mut Session, p: &Value) -> Result<Value> {
+    let h = match p.get("dimension") {
         Some(v) => parse_handle(v).ok_or_else(|| bad("dimdrive", "`dimension` must be a handle"))?,
         None => return Err(bad("dimdrive", "`dimension` is required")),
     };

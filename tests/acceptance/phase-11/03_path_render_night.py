@@ -6,11 +6,11 @@ exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'p11lib.inc')
 
 SAMPLES = [[1, 1, 0], [3, 1, 0], [2, 2, 0], [2, 1, 0]]
 tmp = tempfile.mkdtemp()
-P = lambda name, **k: cmd('render', dict({"out": os.path.join(tmp, name), "final": "path", "size": [160, 120], "camera": NIGHT_CAM,
-                                         "sun": False, "spp": 64, "samples": SAMPLES}, **k))
+P = lambda name, **k: cmd('render', dict({"path": os.path.join(tmp, name), "final": "path", "size": [160, 120], "camera": NIGHT_CAM,
+                                         "sun": False, "spp": 64, "samplePoints": SAMPLES}, **k))
 rc, rr, so, se = run(room_cmds() + [POTS, P('a.png'), P('b.png'), P('c.png', seed=1), P('flat.png', bounces=0),
-                                    cmd('render', {"out": os.path.join(tmp, 'raster.png'), "final": "raster", "size": [160, 120],
-                                                   "camera": NIGHT_CAM, "sun": False, "samples": SAMPLES})])
+                                    cmd('render', {"path": os.path.join(tmp, 'raster.png'), "final": "raster", "size": [160, 120],
+                                                   "camera": NIGHT_CAM, "sun": False, "samplePoints": SAMPLES})])
 r = path_renders(rr)
 if len(r) != 4:
     fail(f"four path-traced render replies, got {len(r)}: {json.dumps(rr)[-800:]}")

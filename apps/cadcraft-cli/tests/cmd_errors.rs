@@ -81,7 +81,7 @@ fn cmd_json_parse_error_is_a_usage_error() {
 /// The phase-3 hostile shape: an earlier command fails, but a good last step still exits 0.
 #[test]
 fn earlier_cmd_error_with_a_good_last_step_exits_0() {
-    let out = run(&["run", "--metric", "--cmd", r#"room {"points":[[0,0],[1,0],[1,1]]}"#, "--cmd", r#"arch.inspect {"rooms":true}"#]);
+    let out = run(&["run", "--metric", "--cmd", r#"room {"polygon":[[0,0],[1,0],[1,1]]}"#, "--cmd", r#"arch.inspect {"rooms":true}"#]);
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success(), "exit {:?}\nstdout: {stdout}", out.status);
     let r = last_json(&stdout);

@@ -15,7 +15,7 @@ assert s["risers"]==16, f"2.7 m must give 16 risers, got {s['risers']}"
 assert abs(s["riserHeight"]-0.16875)<1e-9, f"riser 0.16875: {s['riserHeight']}"
 assert s["treads"]==15 and abs(s["treadDepth"]-0.254)<1e-9, f"15 treads of 0.254: {s}"
 assert abs(s["run"]-3.81)<1e-9, f"run 3.81: {s['run']}"
-assert abs(s["rise"]-2.7)<1e-9 and abs(s["width"]-1.0)<1e-9 and s["shape"]=="straight", s
+assert abs(s["totalRise"]-2.7)<1e-9 and abs(s["width"]-1.0)<1e-9 and s["shape"]=="straight", s
 assert s.get("id","").startswith("s") and s.get("handle"), f"no id/handle: {s}"
 print("ok: 16 risers of 0.16875, run 3.81")
 PY

@@ -5,6 +5,7 @@
 //! never coerced or clamped, and on any refusal nothing is placed. The `arch.inspect` part
 //! (`{"cabinets":true}`, `{"fixtures":true}`) lives here too ([`inspect_casework`]).
 
+use super::level_ref::level_named;
 use cadcraft_arch::casework::{cabinet_defaults, cabinet_layer, fixture_defaults, fixture_layer, on_wall, validate_cabinet, validate_fixture};
 use cadcraft_arch::library::place::base_cabinet_under;
 use cadcraft_arch::room::room_at;
@@ -55,25 +56,25 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("cabinet", "Cabinet", run_cabinet)
             .menu(&["Architecture", "Kitchen and Bath", "Cabinet"])
-            .params(
-                "{kind: \"base\"|\"wall\"|\"tall\", wall?: \"w0\", offset?, at?: [x,y], rotation?, level?, width?, depth?, height?, elevation?, fronts?: \"doors\"|\"drawers\"|\"drawerOverDoor\"|\"open\", doors?, drawers?, counter?, sinkBase?: bool, widths?: [m, ...], doorStyle?: \"slab\"|\"shaker\"|\"raised-panel\", drawerStyle?: \"slab\"|\"shaker\"|\"raised-panel\", pull?: \"<item-id>\", construction?: \"frameless\"|\"framed\", mount?: \"overlay\"|\"inset\", corner?: \"auto\"|\"none\"|\"blind\"|\"diagonal\"|\"lazySusan\", shelves?: n|\"auto\", crown?: item|null, crownSize?: [w,h]|null, lightRail?: item|null, lightRailSize?: [w,h]|null, backsplash?: bool, hinge?: item|null, latch?: item|null, hardwareFinish?: name|null}",
-            )
             .interactive(|_| Ok(Box::new(CaseworkM::new(false)))),
-        CommandSpec::new("cabinet.edit", "Edit Cabinet", run_cabinet_edit)
-            .menu(&["Architecture", "Kitchen and Bath", "Edit Cabinet"])
-            .params("{id: \"cb0\", kind?, wall?, offset?, at?, rotation?, level?, width?, depth?, height?, elevation?, fronts?: \"doors\"|\"drawers\"|\"drawerOverDoor\"|\"open\", doors?, drawers?, counter?, sinkBase?: bool, doorStyle?, drawerStyle?, pull?, construction?: \"frameless\"|\"framed\", mount?: \"overlay\"|\"inset\", corner?: \"auto\"|\"none\"|\"blind\"|\"diagonal\"|\"lazySusan\", shelves?: n|\"auto\", crown?: item|null, crownSize?: [w,h]|null, lightRail?: item|null, lightRailSize?: [w,h]|null, backsplash?: bool, hinge?: item|null, latch?: item|null, hardwareFinish?: name|null}"),
-        CommandSpec::new("cabinet.delete", "Delete Cabinet", run_cabinet_delete).menu(&["Architecture", "Kitchen and Bath", "Delete", "Delete Cabinet"]).params("{id}"),
+        CommandSpec::new("cabinet.edit", "Edit Cabinet", run_cabinet_edit).menu(&["Architecture", "Kitchen and Bath", "Edit Cabinet"]),
+        CommandSpec::new("cabinet.delete", "Delete Cabinet", run_cabinet_delete).menu(&[
+            "Architecture",
+            "Kitchen and Bath",
+            "Delete",
+            "Delete Cabinet",
+        ]),
         CommandSpec::new("fixture", "Fixture", run_fixture)
             .menu(&["Architecture", "Kitchen and Bath", "Fixture"])
-            .params(
-                "{kind: \"sink\"|\"lavatory\"|\"toilet\"|\"bathtub\"|\"shower\"|\"range\"|\"refrigerator\"|\"dishwasher\"|\"utility-sink\"|\"laundry-sink\"|\"faucet-bath\"|\"faucet-kitchen\"|\"faucet-bar\"|\"shower-valve\"|\"tub-filler\"|\"water-heater\"|\"water-heater-tankless\"|\"furnace\"|\"air-handler\"|\"heat-pump\"|\"water-softener\"|\"sump-pump\"|\"electrical-panel\", wall?, offset?, at?, rotation?, level?, width?, depth?, height?, elevation?}",
-            )
             .interactive(|_| Ok(Box::new(CaseworkM::new(true)))),
-        CommandSpec::new("fixture.edit", "Edit Fixture", run_fixture_edit)
-            .menu(&["Architecture", "Kitchen and Bath", "Edit Fixture"])
-            .params("{id: \"fx0\", kind?: \"sink\"|\"lavatory\"|\"toilet\"|\"bathtub\"|\"shower\"|\"range\"|\"refrigerator\"|\"dishwasher\"|\"utility-sink\"|\"laundry-sink\"|\"faucet-bath\"|\"faucet-kitchen\"|\"faucet-bar\"|\"shower-valve\"|\"tub-filler\"|\"water-heater\"|\"water-heater-tankless\"|\"furnace\"|\"air-handler\"|\"heat-pump\"|\"water-softener\"|\"sump-pump\"|\"electrical-panel\", wall?, offset?, at?, rotation?, level?, width?, depth?, height?, elevation?}"),
-        CommandSpec::new("fixture.delete", "Delete Fixture", run_fixture_delete).menu(&["Architecture", "Kitchen and Bath", "Delete", "Delete Fixture"]).params("{id}"),
-        CommandSpec::new("fixture.types", "Fixture Types", run_fixture_types).menu(&["Architecture", "Kitchen and Bath", "Fixture Types"]).noundo().params("{}"),
+        CommandSpec::new("fixture.edit", "Edit Fixture", run_fixture_edit).menu(&["Architecture", "Kitchen and Bath", "Edit Fixture"]),
+        CommandSpec::new("fixture.delete", "Delete Fixture", run_fixture_delete).menu(&[
+            "Architecture",
+            "Kitchen and Bath",
+            "Delete",
+            "Delete Fixture",
+        ]),
+        CommandSpec::new("fixture.types", "Fixture Types", run_fixture_types).menu(&["Architecture", "Kitchen and Bath", "Fixture Types"]).noundo(),
     ]
 }
 
@@ -176,17 +177,6 @@ fn wall_id(cmd: &str, doc: &Drawing, raw: &str) -> Result<ArchId> {
     Ok(id)
 }
 
-fn level_index(cmd: &str, doc: &Drawing, v: &Value) -> Result<u32> {
-    let found = match v {
-        Value::Number(_) => {
-            v.as_u64().and_then(|n| u32::try_from(n).ok()).filter(|n| doc.arch.level(*n).is_some() || (*n == 0 && doc.arch.levels.is_empty()))
-        }
-        Value::String(s) => doc.arch.levels.iter().find(|l| l.name == s.trim()).map(|l| l.index),
-        _ => None,
-    };
-    found.ok_or_else(|| bad(cmd, format!("unknown level `{v}`")))
-}
-
 fn first_level(doc: &Drawing) -> u32 {
     doc.arch.levels.first().map_or(0, |l| l.index)
 }
@@ -210,7 +200,7 @@ fn parse_common(cmd: &str, doc: &Drawing, p: &Value) -> Result<Common> {
         None => None,
     };
     let level = match present(p, "level") {
-        Some(v) => Some(level_index(cmd, doc, v)?),
+        Some(v) => Some(level_named(cmd, "level", &doc.arch, v)?),
         None => None,
     };
     Ok(Common {

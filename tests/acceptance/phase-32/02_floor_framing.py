@@ -24,7 +24,7 @@ def house(foundation="stem"):
         cmd('roomdetect', {"level": 0}), cmd('roomdetect', {"level": "Upper"}),
         cmd('stair', {"start": [1.0, 5.2], "direction": 0, "width": 1.0, "fromLevel": 0, "toLevel": "Upper"}),
     ]
-    return out + ([cmd('foundation', {"type": foundation})] if foundation else [])
+    return out + ([cmd('foundation', {"kind": foundation})] if foundation else [])
 
 
 ON = cmd('framing', {"enabled": True})

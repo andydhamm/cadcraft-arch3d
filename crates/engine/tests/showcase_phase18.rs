@@ -270,7 +270,7 @@ fn digest_lines(reply: &Value) -> Vec<String> {
     // Openings
     if let Some(arr) = reply.get("openings").and_then(|a| a.as_array()) {
         for o in arr.iter() {
-            out.push(format!("opening {} {} style={} host={}", field(o, "id"), field(o, "kind"), field(o, "style"), field(o, "host"),));
+            out.push(format!("opening {} {} style={} wall={}", field(o, "id"), field(o, "kind"), field(o, "style"), field(o, "wall"),));
         }
     }
     // Countertops and backsplashes
@@ -425,7 +425,7 @@ fn digest_handles_missing_fields() {
         d
     );
     assert!(lines.iter().any(|l| l.starts_with("fixture f1 - at=- room=-")), "missing fixture line: {}", d);
-    assert!(lines.iter().any(|l| l.starts_with("opening o1 - style=- host=-")), "missing opening line: {}", d);
+    assert!(lines.iter().any(|l| l.starts_with("opening o1 - style=- wall=-")), "missing opening line: {}", d);
     assert!(lines.iter().any(|l| l.starts_with("countertop ct1 auto=- cabinets=- waterfall=false")), "missing countertop line: {}", d);
     assert!(lines.iter().any(|l| l.starts_with("backsplash bs1 segments=0")), "missing backsplash line: {}", d);
     assert!(lines.iter().any(|l| l.starts_with("FLOOR room/r1/floor -")), "missing floor line: {}", d);
@@ -682,7 +682,7 @@ fn showcase_baths_have_showers_a_pony_wall_and_a_niche() {
     let wall = |id: &str| walls.iter().find(|w| text_of(w, "id") == id).copied();
     let showers: Vec<&&Value> = openings
         .iter()
-        .filter(|o| text_of(o, "style") == "shower" && wall(text_of(o, "host")).is_some_and(|w| w.get("glass") == Some(&Value::Bool(true))))
+        .filter(|o| text_of(o, "style") == "shower" && wall(text_of(o, "wall")).is_some_and(|w| w.get("glass") == Some(&Value::Bool(true))))
         .collect();
     assert!(showers.len() >= 2, "at least two shower doors hosted by glass walls, found {}\n{}", showers.len(), digest(reply));
     let pony: Vec<&&Value> =

@@ -5,7 +5,7 @@ exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'p29lib.inc')
 
 
 def cam(name, eye, target):
-    return [{'run': 'camera', 'params': {'save': name, 'kind': 'full', 'eye': eye, 'eyeHeight': 1.6, 'target': target}},
+    return [{'run': 'camera', 'params': {'name': name, 'kind': 'full', 'eye': eye, 'eyeHeight': 1.6, 'target': target}},
             {'label': 'Camera', 'in': '3D View'}, {'label': name, 'in': '3D View'}]
 
 

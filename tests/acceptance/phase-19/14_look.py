@@ -14,10 +14,10 @@ DEFAULT = {"technique": "standard", "exposure": "auto", "toneMap": "aces",
 
 
 def p19(look):
-    """The phase-19 part of a look. Phase 22 adds `lens`, `film` and `sun.disc` to the echo (its own checks 01 to 08 hold
+    """The phase-19 part of a look. Phase 22 adds the lens keys, `film` and `sun.disc` to the echo (its own checks 01 to 08 hold
     them); compared exactly with them in, this check failed every phase-22 merge that touched the look (2026-11-23,
     operator)."""
-    out = {k: v for k, v in look.items() if k not in ('backdrop', 'lens', 'film')}
+    out = {k: v for k, v in look.items() if k not in ('backdrop', 'film', 'projection', 'compression', 'shift', 'aperture', 'focus')}
     if isinstance(out.get('sun'), dict):
         out['sun'] = {k: v for k, v in out['sun'].items() if k != 'disc'}
     return out

@@ -17,7 +17,7 @@ PATH = {"method": "path", "bounces": 0, "spp": 256}
 
 
 def ill(point, sun, **k):
-    return cmd('illuminance', dict({"point": point, "sun": sun}, **NOSKY, **k))
+    return cmd('illuminance', dict({"at": point, "sun": sun}, **NOSKY, **k))
 
 
 def lux_replies(rows):
@@ -63,7 +63,7 @@ for mode, extra in (('interactive', {}), ('raster', {"final": "raster"}), ('path
     for shadows in (True, False):
         o = os.path.join(tmp, f'{mode}-{shadows}.png')
         cmds.append(render_cmd(o, CAM, (120, 90), ground=True, sun=dict(NOON, shadows=shadows), exposure={"ev100": 15},
-                               toneMap="none", samples=[S, O], **NOSKY, **extra))
+                               toneMap="none", samplePoints=[S, O], **NOSKY, **extra))
         keys.append((mode, shadows))
 rows, rs = rendered([SITE, COLUMN] + cmds, "renders of the column's shadow")
 for r, (mode, shadows) in zip(rs, keys):
@@ -76,12 +76,12 @@ for r, (mode, shadows) in zip(rs, keys):
 
 # (d) named sun angles: list, measure, use in the look, refuse deleting one in use.
 rows = run_ok([SITE, COLUMN, cmd('sunangle', dict({"name": "noon"}, **NOON)),
-               cmd('sunangle', {"name": "low", "azimuth": 180, "elevation": 30}), cmd('sunangle', {"list": True}),
+               cmd('sunangle', {"name": "low", "azimuth": 180, "elevation": 30}), cmd('sunangle.list', {}),
                ill(P, {"angle": "low"}), cmd('look', {"sun": {"angle": "noon"}}),
                render_cmd(os.path.join(tmp, 'angle.png'), CAM, (32, 24))], "sun angles")
 lists = [r['sunAngles'] for r in rows if isinstance(r, dict) and isinstance(r.get('sunAngles'), list)]
 if not lists:
-    fail(f"`sunangle {{list: true}}` replies sunAngles: {json.dumps(rows)[-500:]}")
+    fail(f"`sunangle.list` replies sunAngles: {json.dumps(rows)[-500:]}")
 by = {a.get('name'): a for a in lists[-1] if isinstance(a, dict)}
 if set(by) != {"noon", "low"}:
     fail(f"two sun angles, noon and low: {sorted(by)}")
@@ -95,9 +95,9 @@ if not (isinstance(nd, list) and isinstance(sd, list) and len(sd) == 3 and all(a
 # Every sunangle reply carries sunAngles (the definition, the list and the accepted delete; the refused delete has
 # none), so the replies are: [noon] (defined), [noon] (listed after the refusal), [] (deleted), [] (listed).
 rc, rr, so, se = run([SITE, cmd('sunangle', dict({"name": "noon"}, **NOON)), cmd('look', {"sun": {"angle": "noon"}}),
-                      cmd('sunangle', {"delete": "noon"}), cmd('sunangle', {"list": True}),
-                      cmd('look', {"sun": {"angle": None}}), cmd('sunangle', {"delete": "noon"}),
-                      cmd('sunangle', {"list": True})], expect_ok=False)
+                      cmd('sunangle.delete', {"name": "noon"}), cmd('sunangle.list', {}),
+                      cmd('look', {"sun": {"angle": None}}), cmd('sunangle.delete', {"name": "noon"}),
+                      cmd('sunangle.list', {})], expect_ok=False)
 lists = [r['sunAngles'] for r in rr if isinstance(r, dict) and isinstance(r.get('sunAngles'), list)]
 names = [[a.get('name') for a in l if isinstance(a, dict)] for l in lists]
 if not errors(se) or len(names) < 3 or names[1] != ['noon'] or names[-1] != []:

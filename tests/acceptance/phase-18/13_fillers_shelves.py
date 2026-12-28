@@ -13,9 +13,9 @@ exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'p18lib.inc')
 
 RUN = cmd('cabinet', {"kind": "base", "wall": "w0", "offset": 0.45, "widths": [0.6, 0.6]})   # x 0.05..1.25
 LONE = cmd('cabinet', {"kind": "base", "wall": "w0", "offset": 5.5, "width": 0.6})           # x 5.1..5.7, wall at 6
-FILL = cmd('cabinet.fill', {"run": "cb1"})
+FILL = cmd('cabinet.fill', {"id": "cb1"})
 
-rr = run_ok(KITCHEN + [RUN, LONE, FILL, INSPECT18, probe_cmd([[0.025, 0.59, 0.5], [0.6, 0.3, 0.9]]), cmd('cabinet.fill', {"run": "cb2"}), INSPECT18], "fillers")
+rr = run_ok(KITCHEN + [RUN, LONE, FILL, INSPECT18, probe_cmd([[0.025, 0.59, 0.5], [0.6, 0.3, 0.9]]), cmd('cabinet.fill', {"id": "cb2"}), INSPECT18], "fillers")
 rep = reply_with(rr, 'fillers', 0, 'cabinet.fill')
 fillers = rep.get('fillers') or []
 if len(fillers) != 1:

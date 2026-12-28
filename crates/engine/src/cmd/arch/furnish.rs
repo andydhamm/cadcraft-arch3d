@@ -8,10 +8,11 @@
 //! window, plant, lightfixture, cabinet, fixture, backdrop) inside this one, so the whole place is
 //! one undo step. Materials and finishes are painted, never placed.
 //!
-//! `furnishing.edit`, `furnishing.delete` and `furnishing.centre` change a placed furnishing.
+//! `furnishing.edit`, `furnishing.delete` and `furnishing.center` change a placed furnishing.
 //! Every parameter is checked before anything changes: a bad one is refused, never clamped, and a
 //! refused command leaves the drawing (and the undo history) as it was.
 
+use super::level_ref::level_named;
 use cadcraft_arch::casework_face::{default_face, face_box, row_heights};
 use cadcraft_arch::join::face_lines;
 use cadcraft_arch::library::place::{PlaceOutcome, PlaceRequest, place};
@@ -27,14 +28,14 @@ use cadcraft_geom::{Vec2, point_in_polygon};
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
 
-use crate::cmd::{CommandSpec, bad, find_command};
+use crate::cmd::{CommandSpec, bad, run_within};
 use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
 use crate::{EngineError, Result, Session};
 
 const PLACE: &str = "library.place";
 const EDIT: &str = "furnishing.edit";
 const DELETE: &str = "furnishing.delete";
-const CENTRE: &str = "furnishing.centre";
+const CENTRE: &str = "furnishing.center";
 
 /// How far from a wall's centre line a door or window item may be dropped, and how far from a
 /// wall face a furnishing may be to centre on it.
@@ -49,17 +50,10 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new(PLACE, "Place From Library", run_place)
             .menu(&["Architecture", "Library", "Place From Library"])
-            .params(
-                "{item: \"armchair\", at: [x, y], rotation?, level?, elevation?, onTerrain?: true, size?: [w, d, h], colour?, top?, bottom?, projection? (backdrop items)}",
-            )
             .interactive(|_| Ok(Box::new(PlaceM::default()))),
-        CommandSpec::new(EDIT, "Edit Furnishing", run_edit)
-            .menu(&["Architecture", "Library", "Edit Furnishing"])
-            .params("{id: \"f0\", at?: [x, y], rotation?, elevation?, onTerrain?: bool, size?: [w, d, h], mirrored?, light?: null | {kind?, lumens?, kelvin?, cone?, falloff?, on?}}"),
-        CommandSpec::new(DELETE, "Delete Furnishing", run_delete).menu(&["Architecture", "Library", "Delete Furnishing"]).params("{id: \"f0\"}"),
-        CommandSpec::new(CENTRE, "Center Furnishing", run_centre)
-            .menu(&["Architecture", "Library", "Center Furnishing"])
-            .params("{id: \"f0\", on: \"room\" | \"wall\"}"),
+        CommandSpec::new(EDIT, "Edit Furnishing", run_edit).menu(&["Architecture", "Library", "Edit Furnishing"]),
+        CommandSpec::new(DELETE, "Delete Furnishing", run_delete).menu(&["Architecture", "Library", "Delete Furnishing"]),
+        CommandSpec::new(CENTRE, "Center Furnishing", run_centre).menu(&["Architecture", "Library", "Center Furnishing"]),
     ]
 }
 
@@ -171,15 +165,10 @@ fn flag(cmd: &str, m: Option<&Map<String, Value>>, key: &str) -> Result<Option<b
 /// The level as the cabinet command reads it: an index of an existing level (0 in a drawing
 /// without levels) or a level's name; the first level when not given.
 fn level(cmd: &str, doc: &Drawing, m: Option<&Map<String, Value>>) -> Result<u32> {
-    let Some(v) = get(m, "level") else { return Ok(doc.arch.levels.first().map_or(0, |l| l.index)) };
-    let found = match v {
-        Value::Number(_) => {
-            v.as_u64().and_then(|n| u32::try_from(n).ok()).filter(|n| doc.arch.level(*n).is_some() || (*n == 0 && doc.arch.levels.is_empty()))
-        }
-        Value::String(s) => doc.arch.levels.iter().find(|l| l.name == s.trim()).map(|l| l.index),
-        _ => None,
-    };
-    found.ok_or_else(|| bad(cmd, format!("unknown level `{v}`")))
+    match get(m, "level") {
+        Some(v) => level_named(cmd, "level", &doc.arch, v),
+        None => Ok(doc.arch.levels.first().map_or(0, |l| l.index)),
+    }
 }
 
 /// The furnishing `f<n>` of the drawing (any other id, a cabinet's or a fixture's, is refused).
@@ -335,14 +324,14 @@ fn built_in_name<'a>(item: &'a ItemRecord, prefix: &str) -> Result<&'a str> {
 }
 
 /// The backdrop command's parameters for a backdrop item: the built-in colour and gradient take
-/// the call's `colour` or `top` and `bottom`; image and HDR items forward the relevant projection,
+/// the call's `color` or `topColor` and `bottomColor`; image and HDR items forward the relevant projection,
 /// horizon and intensity settings.
 pub(crate) fn backdrop_params(item: &ItemRecord, m: Option<&Map<String, Value>>) -> Value {
     let is_hdr = item.file.as_deref().is_some_and(|f| f.to_ascii_lowercase().ends_with(".hdr"));
     let (mut q, forward): (Value, &[&str]) = if item.id == "backdrop:colour" {
-        (json!({ "kind": "colour" }), &["colour"])
+        (json!({ "kind": "color" }), &["color"])
     } else if item.id == "backdrop:gradient" {
-        (json!({ "kind": "gradient" }), &["top", "bottom"])
+        (json!({ "kind": "gradient" }), &["topColor", "bottomColor"])
     } else if is_hdr {
         (json!({ "kind": "hdri", "item": item.id }), &["intensity", "rotation", "horizon"])
     } else {
@@ -431,9 +420,8 @@ fn place_face_appliance(s: &mut Session, item: &ItemRecord, req: &Request) -> Re
 /// Run command `id` inside `library.place` (one undo step for both) and reply
 /// `{"via": id, ...its reply}`. When it refuses, the drawing is put back as it was.
 fn via(s: &mut Session, id: &'static str, params: Value) -> Result<Value> {
-    let spec = find_command(id).ok_or_else(|| EngineError::UnknownCommand(id.to_string()))?;
     let before = s.state()?.doc.clone();
-    match (spec.run)(s, &params) {
+    match run_within(s, id, &params) {
         Ok(reply) => {
             let mut out = Map::new();
             out.insert("via".to_string(), json!(id));
@@ -478,12 +466,6 @@ fn place_opening(s: &mut Session, item: &ItemRecord, req: &Request) -> Result<Va
     let mut q = json!({ "wall": wall_label(wall), "offset": offset });
     if let Some(style) = item.style.as_deref().filter(|st| !st.is_empty()) {
         q["style"] = json!(style);
-    }
-    if let Some(door_type) = item.door_type.as_deref().filter(|t| !t.is_empty()) {
-        q["type"] = json!(door_type);
-    }
-    if let Some(window_type) = item.window_type.as_deref().filter(|t| !t.is_empty()) {
-        q["type"] = json!(window_type);
     }
     if let Some([w, _, h]) = req.size {
         q["width"] = json!(w);
@@ -953,7 +935,7 @@ mod tests {
 
     /// Copy a library item into the session's user catalog and return the copy's id.
     fn copied_item_id(s: &mut Session, source: &str, name: &str) -> String {
-        let r = run(s, "library.copy", json!({ "item": source, "name": name }));
+        let r = run(s, "library.copy", json!({ "item": source }));
         let id = r["item"].as_str().unwrap_or_default().to_string();
         assert!(!id.is_empty(), "library.copy failed: {r}");
         id
@@ -1240,7 +1222,7 @@ mod tests {
         // 0.2 m from w0's centre line (y = -0.1), 1.1 m along it from its start (-0.1, -0.1).
         let r = run(&mut s, PLACE, json!({ "item": "door:hinged", "at": [1.0, 0.1] }));
         assert_eq!(r["via"], "door", "{r}");
-        assert_eq!(r["openings"][0]["host"], "w0", "the door command's own reply: {r}");
+        assert_eq!(r["openings"][0]["wall"], "w0", "the door command's own reply: {r}");
         let o = model(&s).openings[0].clone();
         assert_eq!((o.host, o.style.as_str()), (ArchId(0), "hinged"));
         near(o.offset, 1.1, "offset along the wall from its start");
@@ -1249,7 +1231,7 @@ mod tests {
         assert!(model(&s).openings.is_empty());
         // A window item; the nearest wall wins (w1 is the east wall, x = 4.1).
         let r = run(&mut s, PLACE, json!({ "item": "window:casement", "at": [3.95, 2.0] }));
-        assert_eq!((r["via"].as_str(), r["openings"][0]["host"].as_str()), (Some("window"), Some("w1")), "{r}");
+        assert_eq!((r["via"].as_str(), r["openings"][0]["wall"].as_str()), (Some("window"), Some("w1")), "{r}");
         assert_eq!(model(&s).openings[0].style, "casement");
         // No wall within 0.3 m of the centre line.
         assert!(refused(&mut s, PLACE, json!({ "item": "door:hinged", "at": [2.0, 2.0] })).contains("no wall within 0.3 m"));
@@ -1540,10 +1522,13 @@ mod tests {
     #[test]
     fn backdrop_items_name_the_backdrop_kind() {
         let s = session();
-        let p = json!({ "colour": "#102030", "top": "#ffffff", "bottom": "#000000", "projection": "equirect" });
+        let p = json!({ "color": "#102030", "topColor": "#ffffff", "bottomColor": "#000000", "projection": "equirect" });
         let m = p.as_object();
-        assert_eq!(backdrop_params(&record(&s, "backdrop:colour"), m), json!({ "kind": "colour", "colour": "#102030" }));
-        assert_eq!(backdrop_params(&record(&s, "backdrop:gradient"), m), json!({ "kind": "gradient", "top": "#ffffff", "bottom": "#000000" }));
+        assert_eq!(backdrop_params(&record(&s, "backdrop:colour"), m), json!({ "kind": "color", "color": "#102030" }));
+        assert_eq!(
+            backdrop_params(&record(&s, "backdrop:gradient"), m),
+            json!({ "kind": "gradient", "topColor": "#ffffff", "bottomColor": "#000000" })
+        );
         let sky = backdrop_params(&record(&s, "own:backdrop-sky"), m);
         assert_eq!(sky, json!({ "kind": "image", "item": "own:backdrop-sky", "projection": "equirect" }));
         assert_eq!(backdrop_params(&record(&s, "own:backdrop-sky"), None), json!({ "kind": "image", "item": "own:backdrop-sky" }));
@@ -1868,10 +1853,7 @@ mod tests {
         run(&mut s, "roomdetect", json!({}));
 
         // Create a user copy of the stock fixture using library.copy
-        let copy_id = run(&mut s, "library.copy", json!({ "item": "fixture:water-heater", "name": "My Heater" }))["item"]
-            .as_str()
-            .unwrap_or_default()
-            .to_string();
+        let copy_id = run(&mut s, "library.copy", json!({ "item": "fixture:water-heater" }))["item"].as_str().unwrap_or_default().to_string();
         assert!(!copy_id.is_empty(), "library.copy failed");
 
         // Edit the copy's size
@@ -2559,7 +2541,7 @@ mod tests {
         check(&s, &[-1.7, -0.5, -3.0], "its copy stands where it is");
         run(&mut s, "terrain.modify", json!({ "flat": { "polygon": [[14, 4], [16, 4], [16, 6], [14, 6]], "elevation": 1.0 } }));
         check(&s, &[-1.7, -0.5, 1.0], "the ground came up under the copy");
-        run(&mut s, "terrain.modify", json!({ "delete": "tm0" }));
+        run(&mut s, "terrain.modify.delete", json!({ "id": "tm0" }));
         check(&s, &[-1.8, -0.5, 1.0], "the path went");
         run(&mut s, "level.edit", json!({ "level": 0, "elevation": 0.5 }));
         check(&s, &[-2.3, -0.5, 0.5], "heights count from the floor");

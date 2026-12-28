@@ -10,11 +10,7 @@ use crate::{Result, Session};
 
 /// The commands of this module.
 pub fn specs() -> Vec<CommandSpec> {
-    vec![
-        CommandSpec::new("arch.default", "Set as Default", run_default)
-            .menu(&["Architecture", "Library", "Set as Default"])
-            .params("{id: \"cb0\"|\"o0\"|\"f0\"}"),
-    ]
+    vec![CommandSpec::new("arch.default", "Set as Default", run_default).menu(&["Architecture", "Library", "Set as Default"])]
 }
 
 /// `p` with the drawing's defaults for `kind` filled in where `p` leaves them out.
@@ -429,7 +425,7 @@ mod tests {
             ("library.place", &["Architecture", "Library", "Place From Library"]),
             ("furnishing.edit", &["Architecture", "Library", "Edit Furnishing"]),
             ("furnishing.delete", &["Architecture", "Library", "Delete Furnishing"]),
-            ("furnishing.centre", &["Architecture", "Library", "Center Furnishing"]),
+            ("furnishing.center", &["Architecture", "Library", "Center Furnishing"]),
             ("arch.default", &["Architecture", "Library", "Set as Default"]),
             ("library.add", &["Architecture", "Library", "User Catalog", "Add to User Catalog"]),
             ("library.copy", &["Architecture", "Library", "User Catalog", "Copy to User Catalog"]),

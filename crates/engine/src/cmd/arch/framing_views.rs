@@ -12,8 +12,9 @@ use cadcraft_doc::arch::{
 use cadcraft_geom::Vec2;
 use serde_json::{Value, json};
 
+use super::level_ref::given_level;
 use super::trim::{Pick, targets};
-use super::views::{common, create, level_of, present, run_elevation};
+use super::views::{common, create, present, run_elevation};
 use crate::cmd::{CommandSpec, bad};
 use crate::prompt::{Accept, Input, Interactive, Prompt, Step};
 use crate::{EngineError, Result, Session};
@@ -27,16 +28,11 @@ const ROW: f64 = 40.0;
 
 pub(super) fn specs() -> Vec<CommandSpec> {
     vec![
-        CommandSpec::new(PLAN, "Framing Plan", run_plan)
-            .menu(&["Architecture", "Views and Sheets", "Plan Views", "Framing Plan"])
-            .params("{level?: name|index (default the shown one), roof?: bool (the rafters of the roofs: of every level, or of `level` alone)}"),
+        CommandSpec::new(PLAN, "Framing Plan", run_plan).menu(&["Architecture", "Views and Sheets", "Plan Views", "Framing Plan"]),
         CommandSpec::new(WALLS, "Wall Framing Drawings", run_walls)
             .menu(&["Architecture", "Walls", "Wall Framing Drawings"])
-            .params("{ids: [ids] | all, scale?, dimensions?} (makes the drawings of these walls' frames the drawing does not have yet)")
             .interactive(|_| Ok(Box::new(WallsM))),
-        CommandSpec::new(EDIT, "Edit View", run_edit)
-            .menu(&["Architecture", "Views and Sheets", "Edit View"])
-            .params("{id: \"v0\", name?, framing?: bool, dimensions?: bool, scale?, scope?: [[x0,y0],[x1,y1]], insert?: [x,y]}"),
+        CommandSpec::new(EDIT, "Edit View", run_edit).menu(&["Architecture", "Views and Sheets", "Edit View"]),
     ]
 }
 
@@ -68,8 +64,8 @@ fn framing_view(model: &ArchModel, level: Option<u32>, roof: bool) -> Option<(Pl
 fn run_plan(s: &mut Session, p: &Value) -> Result<Value> {
     let model = &s.doc()?.arch;
     let roof = flag(PLAN, p, "roof")?;
-    let level = match present(p, "level") {
-        Some(v) => Some(level_of(PLAN, model, v)?),
+    let level = match given_level(PLAN, "level", model, p)? {
+        Some(l) => Some(l),
         None if roof => None,
         None => Some(model.plan_level.unwrap_or(0)).filter(|l| model.level(*l).is_some()),
     };
@@ -172,7 +168,7 @@ fn run_walls(s: &mut Session, p: &Value) -> Result<Value> {
     let (mut x, mut top, mut lowest) = (left, below - 2.0 * GAP, below);
     let mut made = Vec::with_capacity(new.len());
     for id in new {
-        let mut one = json!({ "wall": wall_label(id), "framing": true, "insert": [x, top] });
+        let mut one = json!({ "wall": wall_label(id), "framing": true, "at": [x, top] });
         for key in ["scale", "dimensions"] {
             if let Some(v) = present(p, key) {
                 one[key] = v.clone();
@@ -380,7 +376,7 @@ mod tests {
         assert!(refused(&mut s, json!({ "wall": "w0" })).contains("framing: true"));
         assert!(refused(&mut s, json!({ "wall": "w77", "framing": true })).contains("w77"));
         assert!(refused(&mut s, json!({ "room": "r0", "side": "south", "framing": true })).contains("room"));
-        run(&mut s, "wall.cast", json!({ "walls": ["w1"] }));
+        run(&mut s, "wall.cast", json!({ "ids": ["w1"] }));
         assert!(refused(&mut s, json!({ "wall": "w1", "framing": true })).contains("cast"));
     }
 

@@ -1,5 +1,6 @@
 //! `post`, `beam`, their `.edit` and `.delete`, and the `posts` and `beams` rows of `arch.inspect`.
 
+use super::level_ref::given_level;
 use super::paint::with_materials;
 use cadcraft_doc::EntityKind;
 use cadcraft_doc::arch::curve::OvalArc;
@@ -18,25 +19,6 @@ use crate::{Result, Session};
 /// The plan level new objects go on.
 fn current_level(model: &ArchModel) -> u32 {
     model.plan_level.unwrap_or(0)
-}
-
-/// `level`: a level's name or index; the shown level when not given.
-fn parse_level(cmd: &str, model: &ArchModel, p: &Value) -> Result<u32> {
-    let raw = match p.get("level") {
-        None | Some(Value::Null) => return Ok(current_level(model)),
-        Some(v) => v,
-    };
-    let found = match raw {
-        Value::Number(n) => n.as_u64().and_then(|i| u32::try_from(i).ok()).filter(|i| model.level(*i).is_some()),
-        Value::String(s) => model
-            .levels
-            .iter()
-            .find(|l| l.name.eq_ignore_ascii_case(s.trim()))
-            .map(|l| l.index)
-            .or_else(|| s.trim().parse::<u32>().ok().filter(|i| model.level(*i).is_some())),
-        _ => None,
-    };
-    found.ok_or_else(|| bad(cmd, format!("unknown level {raw}")))
 }
 
 fn point(cmd: &str, p: &Value, key: &str) -> Result<Option<Vec2>> {
@@ -142,7 +124,7 @@ fn run_post(s: &mut Session, p: &Value) -> Result<Value> {
     if point(cmd, p, "at")?.is_none() {
         return Err(bad(cmd, "`at` is required"));
     }
-    let level = parse_level(cmd, model, p)?;
+    let level = given_level(cmd, "level", model, p)?.unwrap_or_else(|| current_level(model));
     let height = model.level(level).map_or(Post::default().height, |l| l.ceiling_height);
     let mut post = Post { level, height, ..Default::default() };
     post_params(cmd, p, &mut post)?;
@@ -214,7 +196,7 @@ fn run_beam(s: &mut Session, p: &Value) -> Result<Value> {
     if point(cmd, p, "from")?.is_none() || point(cmd, p, "to")?.is_none() {
         return Err(bad(cmd, "`from` and `to` are required"));
     }
-    let level = parse_level(cmd, model, p)?;
+    let level = given_level(cmd, "level", model, p)?.unwrap_or_else(|| current_level(model));
     let mut beam = Beam { level, ..Default::default() };
     beam_params(cmd, p, &mut beam)?;
     timber::check_fit(cmd, &s.doc()?.arch, &beam)?;
@@ -497,24 +479,24 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("post", "Post", |s, p| with_materials("post", s, p, run_post))
             .menu(&["Architecture", "Walls", "Posts and Beams", "Post"])
-            .params(concat!("{at: [x,y], shape?: square | round, size?: m, height?: m, rotation?: degrees, material?: key, level?: name | index, ", timber::post_parts_doc!(), "}"))
             .interactive(|_| Ok(Box::new(PostM::default()))),
-        CommandSpec::new("post.edit", "Edit Post", |s, p| with_materials("post.edit", s, p, run_post_edit))
-            .menu(&["Architecture", "Walls", "Posts and Beams", "Edit Post"])
-            .params(concat!("{id: \"pt0\", at?: [x,y], shape?: square | round, size?: m, height?: m, rotation?: degrees, material?: key | null, ", timber::post_parts_doc!(), "}")),
-        CommandSpec::new("post.delete", "Delete Post", run_post_delete)
-            .menu(&["Architecture", "Walls", "Posts and Beams", "Delete Post"])
-            .params("{id: \"pt0\"}"),
+        CommandSpec::new("post.edit", "Edit Post", |s, p| with_materials("post.edit", s, p, run_post_edit)).menu(&[
+            "Architecture",
+            "Walls",
+            "Posts and Beams",
+            "Edit Post",
+        ]),
+        CommandSpec::new("post.delete", "Delete Post", run_post_delete).menu(&["Architecture", "Walls", "Posts and Beams", "Delete Post"]),
         CommandSpec::new("beam", "Beam", |s, p| with_materials("beam", s, p, run_beam))
             .menu(&["Architecture", "Walls", "Posts and Beams", "Beam"])
-            .params(concat!("{from: [x,y], to: [x,y], through?: [x,y] (an arc), width?: m, depth?: m, bottom?: m (default: on the posts), material?: key, level?: name | index, ", timber::beam_parts_doc!(), "}"))
             .interactive(|_| Ok(Box::new(BeamM::default()))),
-        CommandSpec::new("beam.edit", "Edit Beam", |s, p| with_materials("beam.edit", s, p, run_beam_edit))
-            .menu(&["Architecture", "Walls", "Posts and Beams", "Edit Beam"])
-            .params(concat!("{id: \"bm0\", from?: [x,y], to?: [x,y], through?: [x,y] | null, width?: m, depth?: m, bottom?: m | null, material?: key | null, ", timber::beam_parts_doc!(), "}")),
-        CommandSpec::new("beam.delete", "Delete Beam", run_beam_delete)
-            .menu(&["Architecture", "Walls", "Posts and Beams", "Delete Beam"])
-            .params("{id: \"bm0\"}"),
+        CommandSpec::new("beam.edit", "Edit Beam", |s, p| with_materials("beam.edit", s, p, run_beam_edit)).menu(&[
+            "Architecture",
+            "Walls",
+            "Posts and Beams",
+            "Edit Beam",
+        ]),
+        CommandSpec::new("beam.delete", "Delete Beam", run_beam_delete).menu(&["Architecture", "Walls", "Posts and Beams", "Delete Beam"]),
     ]
 }
 

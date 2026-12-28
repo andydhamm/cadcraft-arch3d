@@ -12,7 +12,7 @@ CHAIR = {"kind": "symbolType", "value": "chair/stool"}
 rc, rr, so, se = run(['library {}',
                       cmd('library', {"text": "chair", "chips": [CHAIR]}),
                       cmd('library', {"text": "chair dining", "chips": [CHAIR]}),
-                      cmd('library.filter', {"save": "dining chairs"}),
+                      cmd('library.filter', {"name": "dining chairs"}),
                       cmd('library', {"text": "chair dining"}),
                       cmd('library', {"text": "sofa", "chips": [{"kind": "placement", "value": "ceiling"}]}),
                       cmd('library', {"back": True}),
@@ -80,7 +80,7 @@ print(f"ok: Furniture has {fur.get('total')} items in folders {sorted(folders)}"
 
 # A saved filter applies in a new session; Favorites is a built-in tag and a chip.
 rc, rr, so, se = run([cmd('library.filter', {}),
-                      cmd('library.filter', {"apply": "dining chairs"}),
+                      cmd('library.filter.apply', {"name": "dining chairs"}),
                       cmd('library.tag', {"item": "sofa-futon", "tag": "Favorites"}),
                       cmd('library', {"chips": [{"kind": "tag", "value": "Favorites"}]}),
                       cmd('library.tag', {"item": "sofa-futon", "tag": "Favorites", "on": False}),

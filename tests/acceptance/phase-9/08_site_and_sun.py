@@ -20,7 +20,7 @@ if abs(shadow[0] - arrow[0]) > 1e-3 or abs(shadow[1] - arrow[1]) > 1e-3:
     fail(f"at solar noon a pole's shadow points true north, along the arrow {arrow}: shadow {shadow}")
 print(f"ok: north arrow {arrow}, solar-noon shadow {[round(x, 4) for x in shadow]}")
 
-rc, rr, so, se = run([cmd('sun', {"lat": 51.05, "date": "2026-06-21", "time": "solar-noon"})])
+rc, rr, so, se = run([cmd('sun', {"latitude": 51.05, "date": "2026-06-21", "time": "solar-noon"})])
 d = reply_with(rr, 'dir')['dir']
 if abs(d[0]) > 1e-3 or d[1] > -0.1:
     fail(f"without a site, sun dir is unchanged (the sun due south, dir y < 0): {d}")

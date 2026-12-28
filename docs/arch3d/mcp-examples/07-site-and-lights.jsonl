@@ -7,5 +7,5 @@
 {"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"execute","arguments":{"command":"wall","params":{"points":[[-0.1,-0.1],[4.1,-0.1],[4.1,4.1],[-0.1,4.1],[-0.1,-0.1]],"thickness":0.2,"height":2.4,"exterior":true}}}}
 {"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"execute","arguments":{"command":"roomdetect","params":{}}}}
 {"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"execute","arguments":{"command":"lightfixture","params":{"room":"r0","rows":2,"cols":2}}}}
-{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"execute","arguments":{"command":"illuminance","params":{"point":[1,1,0]}}}}
+{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"execute","arguments":{"command":"illuminance","params":{"at":[1,1,0]}}}}
 {"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"save","arguments":{"path":"site.dxf"}}}

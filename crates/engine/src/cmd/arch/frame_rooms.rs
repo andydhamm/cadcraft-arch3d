@@ -220,11 +220,6 @@ pub(super) fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new(CMD, "Room Framing", run)
             .menu(&["Architecture", "Rooms and Levels", "Room Framing"])
-            .params(
-                "{ids: [ids] | all, joistDirection?: degrees | null (the way the joists under its floor run), \
-                 joistSize?: \"2x10\" | \"38x235\" (mm) | null, joistSpacing?: m | null, blocking?: bool | null (short pieces half way \
-                 between what the joists rest on; null: as in the house)}",
-            )
             .interactive(|_| Ok(Box::new(JoistsM::default()))),
     ]
 }
@@ -280,7 +275,7 @@ mod tests {
     fn what_cannot_be_is_refused_and_changes_nothing() {
         let mut s = house();
         let id = upper(&s)[0].clone();
-        s.execute("foundation", &json!({ "level": 0, "type": "slab" })).unwrap();
+        s.execute("foundation", &json!({ "level": 0, "kind": "slab" })).unwrap();
         let ground = room_label(s.doc().unwrap().arch.rooms.iter().find(|r| r.level == 0).unwrap().id);
         let before = s.doc().unwrap().arch.clone();
         for (p, says) in [

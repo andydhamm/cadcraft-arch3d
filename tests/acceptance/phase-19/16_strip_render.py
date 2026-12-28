@@ -9,16 +9,16 @@ exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'p19lib.inc')
 
 tmp = tempfile.mkdtemp()
 WANT = 500 / math.pi * (1 / (2.4 ** 2 + 1) + math.atan(1 / 2.4) / 2.4)
-STRIP = cmd('lightfixture', {"type": "LED strip", "path": [[1, 2], [3, 2]], "height": 2.4, "lumensPerMetre": 500, "facing": "down"})
+STRIP = cmd('lightfixture', {"type": "LED strip", "points": [[1, 2], [3, 2]], "height": 2.4, "lumensPerMeter": 500, "facing": "down"})
 OFF = cmd('lightfixture.edit', {"id": "lf0", "on": False})
-rows = run_ok(ROOM + [STRIP, cmd('illuminance', {"point": [2, 2, 0], "method": "path", "bounces": 0, "spp": 1024})],
+rows = run_ok(ROOM + [STRIP, cmd('illuminance', {"at": [2, 2, 0], "method": "path", "bounces": 0, "spp": 1024})],
               "path illuminance of a strip")
 r = lux_of(rows)
 print(f"path illuminance under the strip: {r['lux']:.3f} lx (want {WANT:.2f})")
 within(num(r['lux'], 'lux'), WANT, 0.02, "(a) path-traced illuminance under the strip's centre")
 
 CAM = down_cam(2, 2.9, 2.2, 70)
-LOOK = {"sun": False, "exposure": {"ev100": 4}, "toneMap": "none", "samples": [[2, 2, 0], [2, 3.8, 0]]}
+LOOK = {"sun": False, "exposure": {"ev100": 4}, "toneMap": "none", "samplePoints": [[2, 2, 0], [2, 3.8, 0]]}
 PT = {"final": "path", "spp": 16, "bounces": 1, "seed": 0}
 UPCAM = {"kind": "full", "eye": [2, 2, 1.0], "target": [2, 2.001, 3.0], "fov": 30}
 UPLOOK = {"sun": False, "exposure": {"ev100": 2}, "toneMap": "none"}
@@ -51,8 +51,8 @@ if white < 10 or white > w * h // 4:
          f"not the whole view): {white} of {w * h}")
 if white_off != 0:
     fail(f"(c) with the strip off, no pixel from below is near white: {white_off}")
-rows, rs = rendered(ROOM + [cmd('lightfixture', {"type": "LED strip", "path": [[0.5, 0.5], [3.5, 0.5], [3.5, 1.5]],
-                                                 "height": 2.4, "lumensPerMetre": 500}),
+rows, rs = rendered(ROOM + [cmd('lightfixture', {"type": "LED strip", "points": [[0.5, 0.5], [3.5, 0.5], [3.5, 1.5]],
+                                                 "height": 2.4, "lumensPerMeter": 500}),
                             render_cmd(o('l.png'), CAM, (60, 45), sun=False)], "an L-shaped strip")
 if rs[-1].get('drawnLights') != 1:
     fail(f"(b) an L-shaped 4 m strip is still one light against the budget: drawnLights {rs[-1].get('drawnLights')}")

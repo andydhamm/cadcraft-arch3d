@@ -30,10 +30,10 @@ if len(RAILS) != 4:
 
 # 1. Incremental rebuild counts.
 EDITS = [(cmd('stair.edit', {"id": "s0", "openRisers": True}), 1, "s0"),
-         (cmd('stair.edit', {"id": "s0", "underside": 0.4}), 2, "s0 and the wall under it"),
-         (cmd('deck.edit', {"id": D, "boards": 90}), 1, D),
+         (cmd('stair.edit', {"id": "s0", "undersideDepth": 0.4}), 2, "s0 and the wall under it"),
+         (cmd('deck.edit', {"id": D, "boardDirection": 90}), 1, D),
          (cmd('deck.edit', {"id": D, "height": 1.0}), 2, f"{D} and its railing"),
-         (cmd('arch.opening.move', {"opening": "o0", "offset": 5.0}), 2, "o0 and w2")]
+         (cmd('arch.opening.move', {"id": "o0", "offset": 5.0}), 2, "o0 and w2")]
 steps = SETUP + [cmd('build3d', {"incremental": True})]
 for edit, _, _ in EDITS:
     steps += [edit, cmd('build3d', {"incremental": True, "digest": True}), cmd('build3d', {"digest": True})]

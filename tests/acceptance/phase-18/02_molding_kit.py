@@ -30,7 +30,7 @@ def item_reply(rows, what):
 
 # 1. The built-in profiles.
 rr = run_ok([cmd('library', {"chips": [{"kind": "folder", "value": "Moldings"}]}),
-             cmd('library.item', {"id": "molding:base"}), cmd('library.item', {"id": "molding:crown"})], "the Moldings folder")
+             cmd('library.item', {"item": "molding:base"}), cmd('library.item', {"item": "molding:crown"})], "the Moldings folder")
 items = library_items(rr)
 ids = sorted(i.get('id') for i in items)
 if ids != sorted(WANT):
@@ -77,7 +77,7 @@ if not hrep:
     fail(f"pline replies with its handle: {json.dumps(rr)[-300:]}")
 H = hrep[-1]['handle']
 rr = run_ok([PL, cmd('library.add', {"objects": [H], "name": "Wainscot cap", "kind": "molding"}),
-             cmd('library.item', {"id": "user:wainscot-cap"}), cmd('library', {"text": "wainscot"})], "library.add kind molding")
+             cmd('library.item', {"item": "user:wainscot-cap"}), cmd('library', {"text": "wainscot"})], "library.add kind molding")
 added = [r for r in rr if isinstance(r, dict) and isinstance(r.get('item'), str)]
 if not added or added[-1]['item'] != 'user:wainscot-cap':
     fail(f"library.add replies {{item: user:wainscot-cap}}: {json.dumps(rr)[-400:]}")

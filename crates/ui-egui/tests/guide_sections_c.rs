@@ -60,7 +60,7 @@ fn section_07_foundation_type_changes_from_stem_to_slab() {
     let mut found_slab = false;
     for step in steps {
         if let Some(expect) = step.get("expect") {
-            if expect.get("at").and_then(|v| v.as_str()) == Some("/reply/foundations/0/type") {
+            if expect.get("at").and_then(|v| v.as_str()) == Some("/reply/foundations/0/kind") {
                 let equals = expect.get("equals").and_then(|v| v.as_str());
                 if equals == Some("stem") {
                     found_stem = true;
@@ -130,7 +130,7 @@ fn section_17_foundation_is_stem_with_four_walls() {
     let section = load_section("17-framing");
     let steps = section["steps"].as_array().expect("steps must be an array");
 
-    let type_expect = find_expect(steps, "/reply/foundations/0/type").expect("section 17 must expect foundation type");
+    let type_expect = find_expect(steps, "/reply/foundations/0/kind").expect("section 17 must expect foundation type");
     assert_eq!(type_expect.get("equals").and_then(|v| v.as_str()), Some("stem"), "foundation must be stem type");
 
     let walls_expect = find_expect(steps, "/reply/foundations/0/walls").expect("section 17 must expect foundation walls");

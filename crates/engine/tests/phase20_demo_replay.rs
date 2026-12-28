@@ -652,7 +652,7 @@ fn phase20_demo_script_uses_expected_commands() {
     // Verify the script uses all the expected command types.
     assert!(cmds.contains(&"wall"), "demo script missing `wall` command");
     assert!(cmds.contains(&"roomdetect"), "demo script missing `roomdetect` command");
-    assert!(cmds.contains(&"room"), "demo script missing `room` command");
+    assert!(cmds.contains(&"room.edit"), "demo script missing `room.edit` command");
     assert!(cmds.contains(&"level"), "demo script missing `level` command");
     assert!(cmds.contains(&"roofauto"), "demo script missing `roofauto` command");
     assert!(cmds.contains(&"tray"), "demo script missing `tray` command");
