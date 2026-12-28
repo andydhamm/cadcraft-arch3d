@@ -409,8 +409,9 @@ mod tests {
             assert!(state.path.is_none() && state.undo.is_empty(), "{}: new, with nothing to undo", plan.id);
             assert_eq!(state.title, plan.name);
             assert!(state.doc.arch.active_camera.is_some() && app.ui.show_three_d);
-            let cameras = app.run("arch.cameras", json!({})).expect("cameras");
-            assert!(cameras["cameras"][0]["look"]["exposure"]["ev100"].is_null(), "no exposure for a sky that is not there: {cameras}");
+            let auto = cadcraft_engine::doc::arch::ExposureSetting::Auto;
+            let cameras = &app.session.doc().expect("open").arch.cameras;
+            assert!(!cameras.is_empty() && cameras.iter().all(|c| c.look.exposure == auto), "no exposure for a sky that is not there");
             let walls = app.canvas.frame_pending.expect("the plan will show the house");
             let ctx = egui::Context::default();
             crate::framework::install_headless(&ctx);
