@@ -8,7 +8,7 @@ use cadcraft_render::{DisplayList, Options, build_arch, build_plot};
 use serde_json::json;
 
 /// A brick house with a roof, furniture and lamps, its elevations and a section, and a sheet of one elevation.
-fn house() -> Session {
+pub(super) fn house() -> Session {
     let mut s = Session::new();
     let mut run = |cmd: &str, p: serde_json::Value| {
         s.execute(cmd, &p).unwrap_or_else(|e| panic!("{cmd} {p}: {e}"));
@@ -38,7 +38,7 @@ fn of_views(d: &Drawing) -> usize {
     list.prims.iter().filter(|p| handles.contains(&p.handle) && list.points(p).iter().all(|q| q.y < -5.0)).count()
 }
 
-fn sheet(d: &Drawing) -> DisplayList {
+pub(super) fn sheet(d: &Drawing) -> DisplayList {
     build_plot(d, &Space::Paper("Elevations".into()), &Options::default())
 }
 
@@ -105,12 +105,12 @@ fn a_plan_view_makes_every_layer_that_the_model_draws_on() {
     assert!(left.prims.is_empty(), "{:?}", left.prims);
 }
 
-fn layer(s: &Session, name: &str) -> (bool, u8) {
+pub(super) fn layer(s: &Session, name: &str) -> (bool, u8) {
     let l = s.doc().unwrap().layer(name).unwrap_or_else(|| panic!("no layer {name}")).clone();
     (l.on, l.transparency)
 }
 
-fn go(s: &mut Session, cmd: &str, p: serde_json::Value) {
+pub(super) fn go(s: &mut Session, cmd: &str, p: serde_json::Value) {
     s.execute(cmd, &p).unwrap_or_else(|e| panic!("{cmd} {p}: {e}"));
 }
 
@@ -377,7 +377,7 @@ fn a_sheet_keeps_its_title_block_and_schedule_under_every_plan() {
 }
 
 /// [`house`] with a line and a circle in a block on the sheet, both on a layer of one's own.
-fn noted() -> (Session, [cadcraft_doc::Handle; 2]) {
+pub(super) fn noted() -> (Session, [cadcraft_doc::Handle; 2]) {
     use cadcraft_doc::{Block, Circle, Common, Entity, EntityKind, Handle, Insert, Line};
     use cadcraft_geom::Vec3;
     let mut s = house();
@@ -397,7 +397,7 @@ fn noted() -> (Session, [cadcraft_doc::Handle; 2]) {
 }
 
 /// Whether the line and the circle are drawn on the sheet.
-fn noted_drawn(s: &Session, noted: [cadcraft_doc::Handle; 2]) -> [bool; 2] {
+pub(super) fn noted_drawn(s: &Session, noted: [cadcraft_doc::Handle; 2]) -> [bool; 2] {
     let list = sheet(s.doc().unwrap());
     noted.map(|h| list.prims.iter().any(|p| p.handle == h))
 }
