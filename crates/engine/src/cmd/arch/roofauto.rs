@@ -278,8 +278,9 @@ pub(super) fn change_end(s: &mut Session, id: ArchId, change: impl Fn(&mut Wall)
     doc.arch = trial;
     let done = refresh_auto_roofs_on(doc, |l| levels.contains(&l));
     doc.touch_arch();
-    done.tell(s, None);
-    Ok(done.rebuilt)
+    let rebuilt = done.rebuilt;
+    done.tell(s);
+    Ok(rebuilt)
 }
 
 /// Run `wall.gable`: set one wall's roof directive and rebuild the automatic roofs with it.
@@ -403,6 +404,7 @@ fn run_roofauto(s: &mut Session, p: &Value) -> Result<Value> {
         }
         // Replace
         let mut new_roof = built_roof;
+        new_roof.id = doc.arch.roofs[idx].id;
         new_roof.covering = doc.arch.roofs[idx].covering;
         doc.arch.roofs[idx] = new_roof;
         rebuilt = true;
@@ -484,6 +486,8 @@ pub fn refresh_auto_roofs(d: &mut Drawing) -> usize {
 #[derive(Debug, Default)]
 pub(crate) struct Refreshed {
     pub rebuilt: usize,
+    /// The roofs it was about.
+    of: Vec<ArchId>,
     /// The roofs that stay as they were, and those that are gone, each with the reason.
     kept: Vec<NotRebuilt>,
     removed: Vec<NotRebuilt>,
@@ -497,20 +501,44 @@ struct NotRebuilt {
 }
 
 impl Refreshed {
-    /// Say on the command line, and in `reply` when there is one, which roofs were not rebuilt.
-    pub fn tell(&self, s: &mut Session, reply: Option<&mut Value>) {
+    /// Say on the command line, and in the reply of the command that runs, which roofs were not rebuilt.
+    pub fn tell(self, s: &mut Session) {
         for (roofs, what) in [(&self.kept, "stays as it was"), (&self.removed, "is gone")] {
             for r in roofs {
                 s.echo(format!("Roof r{} of \"{}\" {what}: {}.", r.roof.0, r.level, r.why));
             }
         }
-        let Some(reply) = reply else { return };
+        s.roofs_told.add(self);
+    }
+
+    /// Put `later` to it, made after it: of a roof in both, what came of it last.
+    pub fn add(&mut self, later: Refreshed) {
+        for list in [&mut self.kept, &mut self.removed] {
+            list.retain(|r| !later.of.contains(&r.roof));
+        }
+        self.of.extend(later.of);
+        self.of.sort_unstable();
+        self.of.dedup();
+        self.rebuilt = self.rebuilt.saturating_add(later.rebuilt);
+        self.kept.extend(later.kept);
+        self.removed.extend(later.removed);
+    }
+
+    /// `reply` with the roofs that were not rebuilt, when there are any.
+    pub fn in_reply(&self, mut reply: Value) -> Value {
         for (key, roofs) in [("roofsKept", &self.kept), ("roofsRemoved", &self.removed)] {
-            if !roofs.is_empty() {
-                let row = |r: &NotRebuilt| json!({ "id": format!("r{}", r.roof.0), "level": r.level, "why": r.why.to_string() });
-                reply[key] = roofs.iter().map(row).collect();
+            if roofs.is_empty() {
+                continue;
+            }
+            if reply.is_null() {
+                reply = json!({});
+            }
+            let row = |r: &NotRebuilt| json!({ "id": format!("r{}", r.roof.0), "level": r.level, "why": r.why.to_string() });
+            if let Some(o) = reply.as_object_mut() {
+                o.insert(key.into(), roofs.iter().map(row).collect());
             }
         }
+        reply
     }
 }
 
@@ -529,6 +557,7 @@ pub(crate) fn refresh_auto_roofs_on(d: &mut Drawing, on: impl Fn(u32) -> bool) -
             kept.push(roof.clone());
             continue;
         }
+        done.of.push(roof.id);
         match build_roof_or_plain(&d.arch, roof.level, roof) {
             Ok(mut new_roof) => {
                 new_roof.covering = roof.covering;

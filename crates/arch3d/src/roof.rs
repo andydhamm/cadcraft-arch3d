@@ -12,7 +12,7 @@ use crate::roof_edge::{self, Edge, Side};
 use crate::roof_skin::{CAP, ROOF_WALL, Skin};
 use crate::roof_solid::{self, Height, RoofBlock};
 use cadcraft_arch::dormer::Built;
-use cadcraft_arch::roof_shape::gable_faces;
+use cadcraft_arch::roof_shape::{GableFace, gable_faces};
 use cadcraft_doc::arch::{PlanePart, Roof, RoofPlane};
 use cadcraft_doc::{ArchId, ArchModel};
 use cadcraft_geom::{Vec2, Vec3};
@@ -234,12 +234,13 @@ const DEPTH: f64 = 0.1;
 /// when zero.
 /// Degenerate or non-finite planes are silently skipped.
 pub fn roof_meshes(roof: &Roof, eave_z: f64) -> Vec<Mesh> {
-    roof_meshes_with(roof, eave_z, &Skin::default(), &[], &roof_edge::sides(None, roof))
+    roof_meshes_with(roof, eave_z, &Skin::default(), (&[], &[]), &roof_edge::sides(None, roof))
 }
 
 /// [`roof_meshes`] with what the wall below is covered with, for parapets and upright gables, the dormers and
-/// skylights that cut the roof, and the sides of its planes.
-pub(crate) fn roof_meshes_with(roof: &Roof, eave_z: f64, wall: &Skin, cuts: &[Built], sides: &[Vec<Side>]) -> Vec<Mesh> {
+/// skylights that cut the roof, where it stands above a storey it ends at ([`cadcraft_arch::roof_storeys::faces_over_storeys`]),
+/// and the sides of its planes.
+pub(crate) fn roof_meshes_with(roof: &Roof, eave_z: f64, wall: &Skin, (cuts, ends): (&[Built], &[GableFace]), sides: &[Vec<Side>]) -> Vec<Mesh> {
     let mut meshes = Vec::new();
     // The rake boards, on over the ridges in one piece, and the soffits, round the corners in one.
     let mut rising: Vec<(&str, Vec<RoofBlock>)> = Vec::new();
@@ -283,7 +284,7 @@ pub(crate) fn roof_meshes_with(roof: &Roof, eave_z: f64, wall: &Skin, cuts: &[Bu
     let level = roof.planes.first().map_or(eave_z, |p| if p.eave_z.is_finite() { p.eave_z } else { eave_z });
     let rising = rising.iter().filter_map(|(name, b)| roof_solid::solid(b, name, roof.id));
     meshes.extend(rising.map(|m| Mesh { level_elevation: level, ..m }));
-    meshes.extend(gablet_walls(roof, wall));
+    meshes.extend(gablet_walls(roof, ends, wall));
     meshes.extend(crate::roof_trim::trim_meshes(roof, sides));
 
     meshes
@@ -356,10 +357,10 @@ fn cover_curved(mut mesh: Mesh, roof: &Roof) -> Mesh {
     mesh
 }
 
-/// The upright walls between the end slope of a Dutch gable and the slopes beside it.
-fn gablet_walls(roof: &Roof, wall: &Skin) -> Vec<Mesh> {
+/// The upright walls between the end slope of a Dutch gable and the slopes beside it, and those of `ends`.
+fn gablet_walls(roof: &Roof, ends: &[GableFace], wall: &Skin) -> Vec<Mesh> {
     let mut out: Vec<Mesh> = Vec::new();
-    for f in gable_faces(&roof.planes) {
+    for f in gable_faces(&roof.planes).into_iter().chain(ends.iter().copied()) {
         let Some(above) = roof.planes.get(f.plane) else { continue };
         let Some(top) = underside_plane(above) else { continue };
         let back = -(f.b - f.a).normalized().perp() * GABLET_WALL;

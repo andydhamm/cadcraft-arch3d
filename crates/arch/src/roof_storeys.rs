@@ -5,7 +5,7 @@
 //! below it, and storeys far above it leave it whole.
 
 use crate::roof::{Footprint, FootprintEdge, RoofError, building_roof, outer_footprints, plane_apex_z};
-use crate::roof_shape::clean;
+use crate::roof_shape::{GableFace, clean};
 use crate::wall_top::{covering_underside, face_crossings, wall_span};
 use cadcraft_doc::{ArchModel, Level, Roof, RoofPlane, Wall};
 use cadcraft_geom::bool2d::{BoolOp, boolean_regions};
@@ -100,8 +100,8 @@ impl Storey {
         Ok(Some(if wide { Meets::On } else { Meets::Beside }))
     }
 
-    /// Whether the storey is in the way of a roof of `planes`: its walls come out of it, or, when it stands beside the
-    /// building, rise over all of it.
+    /// Whether the storey is in the way of a roof of `planes`: its walls come out of it or stand all round it, or, when
+    /// it stands beside the building, rise over all of it.
     fn ends(&self, planes: &[RoofPlane], meets: Meets) -> bool {
         let covering = || planes.iter().filter(|p| p.is_covering());
         let top = covering().map(|p| plane_apex_z(p) + upright(p)).fold(f64::NEG_INFINITY, f64::max);
@@ -111,6 +111,8 @@ impl Storey {
         }
         let mut heights = self.walls.iter().flat_map(|(a, b, z)| roof_along(planes, *a, *b).into_iter().map(move |roof| (*z, roof))).peekable();
         match meets {
+            // None of its walls stands over the roof: that lies wholly within the storey, inside its rooms.
+            Meets::On if heights.peek().is_none() => self.is_closed(),
             Meets::On => heights.any(|(wall, roof)| wall > roof + RISES),
             Meets::Beside => heights.peek().is_some() && heights.all(|(wall, _)| wall > top - RISES),
         }
@@ -238,6 +240,11 @@ fn storeys_over(model: &ArchModel, level: u32) -> Vec<Storey> {
     higher.flat_map(|l| storeys_on(model, l)).collect()
 }
 
+/// The closed outlines of the storeys on the levels over `level`.
+pub(crate) fn outlines_over(model: &ArchModel, level: u32) -> Vec<Footprint> {
+    storeys_over(model, level).into_iter().filter(Storey::is_closed).map(|s| s.outline).collect()
+}
+
 fn parts(model: &ArchModel, level: u32, roof: &Roof, buildings: Vec<Footprint>, storeys: &[Storey]) -> Result<Vec<Footprint>, RoofError> {
     if storeys.is_empty() || buildings.is_empty() {
         return Ok(buildings);
@@ -297,6 +304,27 @@ fn planes_of(model: &ArchModel, level: u32, roof: &Roof, fp: &Footprint) -> Opti
     building_roof(model, level, roof, fp.clone()).or_else(plain).ok().map(|(planes, _)| planes)
 }
 
+/// Where `roof` ends at a higher storey and is higher than the walls it ends at: the stretch of each of its planes there,
+/// from the top of the wall on.
+pub fn faces_over_storeys(model: &ArchModel, roof: &Roof) -> Vec<GableFace> {
+    if roof.manual {
+        return Vec::new();
+    }
+    let flat = crate::flat::has_curves(model).then(|| crate::flat::flatten(model));
+    let storeys = storeys_over(flat.as_ref().map_or(model, |f| &f.model), roof.level);
+    let walls = || storeys.iter().flat_map(|s| &s.walls);
+    let mut out = Vec::new();
+    for (plane, over) in roof.planes.iter().enumerate().filter(|(_, p)| p.is_covering()) {
+        for (from, to, top) in walls() {
+            let line = [*from, *to];
+            let ends = crate::roof_shape::shared(&line, &over.ring).filter(|(a, b)| (*b - *a).dot(*to - *from) > 0.0);
+            let rises = |p: Vec2| covering_underside(over, p).is_some_and(|z| z > top + RISES);
+            out.extend(ends.filter(|(a, b)| rises(*a) || rises(*b)).map(|(a, b)| GableFace::new((a, b), *top, plane)));
+        }
+    }
+    out
+}
+
 /// `fp` without what lies under `storeys` and without the strips beside them.
 fn beside(fp: &Footprint, storeys: &[&Footprint]) -> Result<Vec<Footprint>, RoofError> {
     let (mut open, mut wide) = (vec![fp.outer.clone()], vec![fp.outer.clone()]);
@@ -346,7 +374,33 @@ fn attributed(ring: &[Vec2], fp: &Footprint, storeys: &[&Footprint]) -> Vec<Foot
 
 /// `fp` with every eave moved out by its distance in `by`, the edges at a higher storey staying where they are. Where
 /// an eave goes on in line with such an edge, a short side across joins the two.
+///
+/// # Errors
+/// [`RoofError::BadFootprint`] when eaves so far out would cross one another or the storey.
 pub(crate) fn moved_out(fp: &Footprint, by: &[f64]) -> Result<Footprint, RoofError> {
+    moved_from(fp, by).map(|(out, _)| out)
+}
+
+/// [`moved_out`], and which edge of `fp` each edge stems from.
+pub(crate) fn moved_from(fp: &Footprint, by: &[f64]) -> Result<(Footprint, Vec<usize>), RoofError> {
+    moved(fp, by).filter(|(out, _)| crate::poly::is_simple(&out.outer)).ok_or(RoofError::BadFootprint)
+}
+
+/// The parts of an overhang tried where there is no room for all of it, the largest first.
+const LESS: [f64; 4] = [0.75, 0.5, 0.25, 0.1];
+
+/// How much of `by`, what the eaves of `fp` reach past its walls, there is room for: more, and they would cross one
+/// another or run on past a corner of the higher storey beside them.
+pub(crate) fn room_for(fp: &Footprint, by: &[f64]) -> f64 {
+    let fits = |k: &f64| moved(fp, &by.iter().map(|b| b * k).collect::<Vec<_>>()).is_some_and(|(out, _)| crate::poly::is_simple(&out.outer));
+    if !fp.meets_storey() || fits(&1.0) {
+        return 1.0;
+    }
+    LESS.into_iter().find(fits).unwrap_or(0.0)
+}
+
+/// `fp` with its eaves moved out by `by`, whether or not they then cross, and which edge of `fp` each edge stems from.
+fn moved(fp: &Footprint, by: &[f64]) -> Option<(Footprint, Vec<usize>)> {
     let n = fp.edges.len();
     let straight = |i: usize| {
         let (e, f) = (fp.edges.get(i)?, fp.edges.get((i + 1) % n)?);
@@ -367,38 +421,35 @@ pub(crate) fn moved_out(fp: &Footprint, by: &[f64]) -> Result<Footprint, RoofErr
         Some((e.a - dir.perp() * out, dir))
     };
     let mut edges: Vec<FootprintEdge> = Vec::with_capacity(n);
-    let mut from: Vec<Vec2> = Vec::with_capacity(n);
+    let mut corners: Vec<Vec2> = Vec::with_capacity(n);
+    let mut from: Vec<usize> = Vec::with_capacity(n);
     for i in 0..n {
         let before = (i + n - 1) % n;
-        let ((p, d), (q, g), edge, last) = line(before)
-            .zip(line(i))
-            .zip(fp.edges.get(i))
-            .zip(fp.edges.get(before))
-            .map(|(((l, m), e), f)| (l, m, e, f))
-            .ok_or(RoofError::BadFootprint)?;
+        let ((p, d), (q, g), edge, last) =
+            line(before).zip(line(i)).zip(fp.edges.get(i)).zip(fp.edges.get(before)).map(|(((l, m), e), f)| (l, m, e, f))?;
         let turn = d.cross(g);
         if turn.abs() > 1e-9 {
-            from.push(p + d * ((q - p).cross(g) / turn));
+            corners.push(p + d * ((q - p).cross(g) / turn));
             edges.push(edge.clone());
+            from.push(i);
             continue;
         }
         let end = p + d * (edge.a - p).dot(d);
         if end.dist(q) > SAME {
             let wall = if edge.against { edge.wall } else { last.wall };
-            from.push(end);
+            corners.push(end);
             edges.push(FootprintEdge { wall, against: true, ..edge.clone() });
+            from.push(i);
         }
-        from.push(q);
+        corners.push(q);
         edges.push(edge.clone());
+        from.push(i);
     }
     let m = edges.len();
     for (i, e) in edges.iter_mut().enumerate() {
-        (e.a, e.b) = from.get(i).copied().zip(from.get((i + 1) % m).copied()).ok_or(RoofError::BadFootprint)?;
+        (e.a, e.b) = corners.get(i).copied().zip(corners.get((i + 1) % m).copied())?;
     }
-    if !from.iter().all(|p| p.is_finite()) || !crate::poly::is_simple(&from) {
-        return Err(RoofError::BadFootprint);
-    }
-    Ok(Footprint { outer: from, edges, ..fp.clone() })
+    corners.iter().all(|p| p.is_finite()).then(|| (Footprint { outer: corners, edges, ..fp.clone() }, from))
 }
 
 #[cfg(test)]

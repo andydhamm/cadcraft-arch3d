@@ -225,7 +225,8 @@ fn end_edges(fp: &Footprint) -> Vec<bool> {
     ends
 }
 
-/// What the roof does over each edge: the wall's own directive, else what the style says.
+/// What the roof does over each edge: the wall's own directive, else what the style says. The part of a building beside
+/// a higher storey slopes from its own sides when it has nothing but end walls there.
 fn ends_of(model: &ArchModel, roof: &Roof, fp: &Footprint) -> Vec<End> {
     let at_ends = match roof.shape.style {
         RoofStyle::Gable | RoofStyle::Gambrel | RoofStyle::Arched | RoofStyle::Curved => End::Gable,
@@ -234,15 +235,20 @@ fn ends_of(model: &ArchModel, roof: &Roof, fp: &Footprint) -> Vec<End> {
         _ => End::Eave,
     };
     let ends = fp.edges.iter().zip(end_edges(fp));
-    ends.map(|(e, end)| match directive(model, e.wall) {
-        _ if e.against => End::Gable,
-        RoofDirective::Gable => End::Gable,
-        RoofDirective::DutchGable => End::DutchGable,
-        RoofDirective::HalfHip => End::HalfHip,
-        RoofDirective::Auto if end => at_ends,
-        _ => End::Eave,
-    })
-    .collect()
+    let ends: Vec<End> = ends
+        .map(|(e, end)| match directive(model, e.wall) {
+            _ if e.against => End::Gable,
+            RoofDirective::Gable => End::Gable,
+            RoofDirective::DutchGable => End::DutchGable,
+            RoofDirective::HalfHip => End::HalfHip,
+            RoofDirective::Auto if end => at_ends,
+            _ => End::Eave,
+        })
+        .collect();
+    if !fp.meets_storey() || ends.contains(&End::Eave) {
+        return ends;
+    }
+    fp.edges.iter().map(|e| if e.against { End::Gable } else { End::Eave }).collect()
 }
 
 fn over_skeleton(model: &ArchModel, level: u32, roof: &Roof, fp: &Footprint) -> Result<Shaped, RoofError> {
@@ -518,7 +524,8 @@ fn on_edge(plane: &RoofPlane, a: Vec2, b: Vec2) -> bool {
 }
 
 /// Where the slopes beside a Dutch gable stand above its end slope: the line between them (the end slope
-/// on its left), the height of the end slope there, and the plane above.
+/// on its left), the height of the end slope there, and the plane above. Also where a roof stands above the wall of a
+/// higher storey it ends at ([`crate::roof_storeys::faces_over_storeys`]): the storey is on the left, `z` its wall's top.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GableFace {
     pub a: Vec2,
@@ -526,6 +533,13 @@ pub struct GableFace {
     pub z: f64,
     /// The index of the plane that goes on above.
     pub plane: usize,
+}
+
+impl GableFace {
+    /// Over the line from `a` to `b`, from the height `z` up to the plane number `plane`.
+    pub fn new((a, b): (Vec2, Vec2), z: f64, plane: usize) -> GableFace {
+        GableFace { a, b, z, plane }
+    }
 }
 
 /// The upright gables of the Dutch gables among `planes`.

@@ -674,8 +674,10 @@ pub fn outset_footprint(fp: &Footprint, overhang: f64) -> Result<Footprint, Roof
 /// when the pitch is non-finite or the run is not positive.
 pub fn wall_slopes(model: &ArchModel, _level: u32, fp: &Footprint, roof: &Roof) -> Vec<f64> {
     let gable = |edge: &FootprintEdge| edge.against || model.wall(edge.wall).is_some_and(|w| w.roof_directive == RoofDirective::Gable);
+    // The part of a building beside a higher storey slopes from its own sides when all of them are to be gables.
+    let sloped = fp.meets_storey() && fp.edges.iter().all(gable);
     let slopes = fp.edges.iter().zip(pitch_slopes(model, fp, roof));
-    slopes.map(|(edge, slope)| if gable(edge) { f64::INFINITY } else { slope }).collect()
+    slopes.map(|(edge, slope)| if edge.against || (gable(edge) && !sloped) { f64::INFINITY } else { slope }).collect()
 }
 
 /// The slope each edge's wall asks for, gable or not.
@@ -1044,8 +1046,21 @@ fn shaped(planes: &[RoofPlane], roof: &Roof) -> bool {
     !roof.shape.is_plain() || planes.iter().any(|p| p.part != Default::default())
 }
 
-/// The planes and edges over one building.
+/// The planes and edges over one building. Where the eaves beside a higher storey have no room for their overhang, all
+/// of that part get less, or none.
 pub(crate) fn building_roof(model: &ArchModel, level: u32, roof: &Roof, fp: Footprint) -> Result<crate::roof_shape::Shaped, RoofError> {
+    let past: Vec<f64> = fp.edges.iter().map(|e| crate::roof_eaves::past(model, roof, e)).collect();
+    let room = crate::roof_storeys::room_for(&fp, &past);
+    if room >= 1.0 {
+        return roof_as_asked(model, level, roof, fp);
+    }
+    let mut less = model.clone();
+    less.walls.iter_mut().filter_map(|w| w.roof_overhang.as_mut()).for_each(|o| *o *= room);
+    roof_as_asked(&less, level, &Roof { overhang: roof.overhang * room, ..roof.clone() }, fp)
+}
+
+/// [`building_roof`] with the overhangs of `model` and `roof` as they are.
+fn roof_as_asked(model: &ArchModel, level: u32, roof: &Roof, fp: Footprint) -> Result<crate::roof_shape::Shaped, RoofError> {
     if crate::roof_shape::is_shaped(model, roof, &fp) {
         return crate::roof_shape::build(model, level, roof, &fp);
     }

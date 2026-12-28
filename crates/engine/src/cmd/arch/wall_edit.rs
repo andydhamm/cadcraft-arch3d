@@ -11,7 +11,7 @@ use cadcraft_doc::{Level, Wall};
 use cadcraft_geom::{Mat3, Vec2};
 use serde_json::{Value, json};
 
-use super::delete::{is_enclosed, outside_walls, storeys_from, with_ceilings};
+use super::delete::{outside_walls, roof_follows, storeys_from, with_ceilings};
 use super::roofauto::refresh_auto_roofs_on;
 use super::wall::{MIN_INSIDE_RADIUS, resolve_level};
 use super::wall_split::wall_type_default;
@@ -32,7 +32,7 @@ pub fn specs() -> Vec<CommandSpec> {
 
 /// Change the walls with `f`, in one undo step, or leave the drawing as it was when `f` refuses.
 /// The rooms round the walls follow them, and so do the automatic roofs of the levels whose outside
-/// walls changed and still close. `moved` is what [`rooms_follow`] takes.
+/// walls changed and still close under them ([`roof_follows`]). `moved` is what [`rooms_follow`] takes.
 pub(crate) fn change_walls<T>(s: &mut Session, moved: Option<(&[ArchId], &Mat3)>, f: impl FnOnce(&mut ArchModel) -> Result<T>) -> Result<T> {
     let before = s.doc()?.arch.clone();
     let mut after = before.clone();
@@ -44,12 +44,12 @@ pub(crate) fn change_walls<T>(s: &mut Session, moved: Option<(&[ArchId], &Mat3)>
         m.walls.iter().filter(|w| ids.contains(&w.id)).cloned().collect()
     };
     let mut levels: Vec<u32> = before.roofs.iter().map(|r| r.level).collect();
-    levels.retain(|l| is_enclosed(&after, *l) && outside(&before, *l) != outside(&after, *l));
+    levels.retain(|l| roof_follows(&after, *l) && outside(&before, *l) != outside(&after, *l));
     let roofs = with_ceilings(s, |d| {
         d.arch = after;
         refresh_auto_roofs_on(d, |l| levels.contains(&l))
     })?;
-    roofs.tell(s, None);
+    roofs.tell(s);
     Ok(out)
 }
 

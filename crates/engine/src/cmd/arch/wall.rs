@@ -770,8 +770,8 @@ fn run_wall(s: &mut Session, p: &Value) -> Result<Value> {
     let shapes = solve_joins(&d.arch);
     let joins: usize = shapes.iter().filter(|s| new_wall_ids.contains(&s.id)).map(|s| s.joins.len()).sum();
 
-    let mut reply = json!({ "walls": walls_json, "joins": joins, "roofsRebuilt": roofs.rebuilt });
-    roofs.tell(s, Some(&mut reply));
+    let reply = json!({ "walls": walls_json, "joins": joins, "roofsRebuilt": roofs.rebuilt });
+    roofs.tell(s);
     Ok(reply)
 }
 

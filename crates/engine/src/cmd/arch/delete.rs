@@ -7,7 +7,8 @@ use std::collections::HashSet;
 use cadcraft_arch::ceiling::{reseat, seated_ceiling_items};
 use cadcraft_arch::dormer::has_place;
 use cadcraft_doc::arch::{ArchId, ArchModel, arch_object, backsplash_label, electrical_label, opening_label};
-use cadcraft_doc::{Drawing, Handle};
+use cadcraft_doc::{Drawing, Handle, Wall};
+use cadcraft_geom::point_in_polygon;
 use serde_json::{Value, json};
 
 use super::roofauto::refresh_auto_roofs_on;
@@ -73,11 +74,31 @@ pub(crate) fn outside_walls(m: &ArchModel, level: u32) -> (HashSet<ArchId>, Hash
     (standing.map(|w| w.id).collect(), outline.map(|e| e.wall).collect())
 }
 
-/// Whether every outside wall standing on `level` is one of those round its closed outlines.
-pub(crate) fn is_enclosed(m: &ArchModel, level: u32) -> bool {
+/// Whether the automatic roof of `level` can follow the walls: none of the outside walls under it is left without a
+/// closed outline, as those round a building are when one of them goes or moves off. A wall by itself elsewhere, in a
+/// garden or inside a building, is none of the roof's.
+pub(crate) fn roof_follows(m: &ArchModel, level: u32) -> bool {
     let (standing, outline) = outside_walls(m, level);
-    standing.is_subset(&outline)
+    let loose: Vec<&Wall> = m.walls.iter().filter(|w| standing.contains(&w.id) && !outline.contains(&w.id)).collect();
+    if loose.is_empty() {
+        return true;
+    }
+    let buildings = cadcraft_arch::roof::outer_footprints(m, level);
+    let roofs = m.roofs.iter().filter(|r| r.level == level && !r.manual && !r.hand_edited);
+    let planes: Vec<_> = roofs.flat_map(|r| &r.planes).collect();
+    let past = planes.iter().map(|p| p.overhang).fold(0.0, f64::max);
+    !loose.iter().any(|w| {
+        // One that starts at a corner of a building is under the overhang there.
+        let least = if buildings.is_empty() { 0.0 } else { 2.0 * (past + w.thickness) };
+        let places = (0..PLACES).map(|i| w.start + (w.end - w.start) * ((f64::from(i) + 0.5) / f64::from(PLACES)));
+        let bare = places.filter(|p| !buildings.iter().any(|fp| point_in_polygon(&fp.outer, *p)));
+        let under = bare.filter(|p| planes.iter().any(|q| point_in_polygon(&q.ring, *p))).count();
+        under as f64 * w.start.dist(w.end) / f64::from(PLACES) > least
+    })
 }
+
+/// At how many places along a wall [`roof_follows`] looks for the roof.
+const PLACES: u32 = 64;
 
 /// `level` and the ones above it: walls on any of them shape the roof of `level`, which ends where a higher storey
 /// stands.
@@ -87,7 +108,7 @@ pub(crate) fn storeys_from(m: &ArchModel, level: u32) -> Vec<u32> {
 }
 
 /// Delete `ids` and what is on them. The automatic roof of a level that lost outside walls follows
-/// when the ones left all stand round closed outlines (or none is left); with an outline open, its
+/// when those left under it stand round closed outlines (or none is left); with an outline open, its
 /// own or that of a storey it ends at, it stays as it was, and the next wall drawn there rebuilds it.
 fn delete_walls(s: &mut Session, ids: &[ArchId]) -> Result<Value> {
     let (gone, roofs) = with_ceilings(s, |d| {
@@ -95,7 +116,7 @@ fn delete_walls(s: &mut Session, ids: &[ArchId]) -> Result<Value> {
         levels.retain(|l| storeys_from(&d.arch, *l).into_iter().any(|on| ids.iter().any(|id| outside_walls(&d.arch, on).0.contains(id))));
         let placed: Vec<ArchId> = d.arch.dormers.iter().filter(|x| has_place(&d.arch, x)).map(|x| x.id).collect();
         let gone = d.arch.remove_walls(ids);
-        levels.retain(|l| is_enclosed(&d.arch, *l));
+        levels.retain(|l| roof_follows(&d.arch, *l));
         let roofs = refresh_auto_roofs_on(d, |l| levels.contains(&l));
         // A dormer goes with the roof and the building it was on.
         let lost: Vec<ArchId> = d.arch.dormers.iter().filter(|x| placed.contains(&x.id) && !has_place(&d.arch, x)).map(|x| x.id).collect();
@@ -103,12 +124,12 @@ fn delete_walls(s: &mut Session, ids: &[ArchId]) -> Result<Value> {
         (gone, roofs)
     })?;
     let list = |ids: &[ArchId], label: fn(ArchId) -> String| ids.iter().map(|id| label(*id)).collect::<Vec<_>>();
-    let mut reply = json!({
+    let reply = json!({
         "openings": list(&gone.openings, opening_label),
         "electrical": list(&gone.electrical, electrical_label),
         "backsplashes": list(&gone.backsplashes, backsplash_label),
     });
-    roofs.tell(s, Some(&mut reply));
+    roofs.tell(s);
     Ok(reply)
 }
 

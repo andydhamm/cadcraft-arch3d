@@ -144,12 +144,21 @@ pub fn roof_top_polyline_in(model: &ArchModel, fp: Option<&Footprint>, wall: &Wa
         Some(2.0 * height(near)? - height(far)?)
     };
     let stations = top_stations(model, wall, (dir, out), len);
-    // Where no roof lies over a stretch longer than the wall is thick, as under a higher storey, the wall keeps its own
-    // height.
-    let bare = |i: Option<usize>| {
-        let ends = i.and_then(|i| Some((*stations.get(i)?, *stations.get(i + 1)?)));
-        ends.is_some_and(|(a, b)| b - a > wall.thickness && height((a + b) / 2.0).is_none())
-    };
+    // Where no roof lies over a stretch longer than the wall is thick, as under a higher storey or past the end of a
+    // roof, the wall keeps its own height. Over a gap between two slopes it runs straight on.
+    let mut open = Vec::new();
+    for (a, b) in stations.iter().zip(stations.iter().skip(1)) {
+        open.push(b - a > wall.thickness && height((a + b) / 2.0).is_none());
+    }
+    let first = open.iter().position(|o| !o).unwrap_or(0);
+    let last = open.iter().rposition(|o| !o).unwrap_or(0);
+    let storeys = std::cell::OnceCell::new();
+    for (i, o) in open.iter_mut().enumerate().filter(|(i, o)| **o && (first..last).contains(i)) {
+        let mid = stations.get(i).zip(stations.get(i + 1)).map(|(a, b)| wall.start + dir * ((a + b) / 2.0));
+        let over: &Vec<Footprint> = storeys.get_or_init(|| crate::roof_storeys::outlines_over(model, wall.base_level));
+        *o = mid.is_some_and(|p| over.iter().any(|fp| point_in_polygon(&fp.outer, p)));
+    }
+    let bare = |i: Option<usize>| i.and_then(|i| open.get(i)).copied().unwrap_or(false);
     let own = top - base;
     let mut points: Vec<Vec2> = Vec::new();
     for (i, u) in stations.iter().copied().enumerate() {

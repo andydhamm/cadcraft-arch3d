@@ -22,7 +22,7 @@ fn usable(v: Option<f64>) -> Option<f64> {
 }
 
 /// How far the roof reaches past the wall of `edge`: not at all where a higher storey stands on it.
-fn past(model: &ArchModel, roof: &Roof, edge: &FootprintEdge) -> f64 {
+pub(crate) fn past(model: &ArchModel, roof: &Roof, edge: &FootprintEdge) -> f64 {
     if edge.against { 0.0 } else { overhang_at(model, roof, edge.wall) }
 }
 
@@ -64,12 +64,17 @@ pub(crate) fn outline(model: &ArchModel, roof: &Roof, fp: &Footprint) -> Result<
 
 /// `fp` with edge `i` moved out by `by[i]`.
 fn moved_out(fp: &Footprint, by: &[f64]) -> Result<Footprint, RoofError> {
+    moved_from(fp, by).map(|(out, _)| out)
+}
+
+/// [`moved_out`], and which edge of `fp` each edge stems from.
+fn moved_from(fp: &Footprint, by: &[f64]) -> Result<(Footprint, Vec<usize>), RoofError> {
+    const NO_FIT: RoofError = RoofError::Shape("the walls' own overhangs and eave heights do not fit one roof");
     if fp.meets_storey() {
-        return roof_storeys::moved_out(fp, by);
+        return roof_storeys::moved_from(fp, by).map_err(|_| NO_FIT);
     }
-    let outer =
-        crate::poly::offset_polygon(&fp.outer, by, true).ok_or(RoofError::Shape("the walls' own overhangs and eave heights do not fit one roof"))?;
-    Ok(Footprint::of(outer, fp.edges.iter().map(|e| e.wall)))
+    let outer = crate::poly::offset_polygon(&fp.outer, by, true).ok_or(NO_FIT)?;
+    Ok((Footprint::of(outer, fp.edges.iter().map(|e| e.wall)), (0..fp.edges.len()).collect()))
 }
 
 /// The planes and edges over `fp` with the slope over each edge in `slopes` (infinite for a gable).
@@ -91,19 +96,21 @@ pub(crate) fn build(model: &ArchModel, level: u32, roof: &Roof, fp: &Footprint, 
         }
         by.push(over + more);
     }
-    let wide = moved_out(fp, &by)?;
-    let real = moved_out(fp, &over)?;
-    if wide.edges.len() != by.len() || real.edges.len() != by.len() {
-        return Err(RoofError::Shape("an eave in line with the wall of a higher storey takes the roof's own overhang and height"));
+    let (wide, _) = moved_from(fp, &by)?;
+    // Beside a higher storey an eave in line with its wall has a short side across more, which no plane rises from.
+    let (real, from) = moved_from(fp, &over)?;
+    if wide.edges.len() != real.edges.len() {
+        return Err(RoofError::Shape("the walls' own overhangs and eave heights do not fit one roof"));
     }
 
     let flush = Roof { overhang: 0.0, ..roof.clone() };
+    let slope_of = |k: usize| if wide.edges.get(k).is_some_and(|e| e.against) { None } else { slopes.get(*from.get(k)?).copied() };
     let at = |outline: &Footprint| -> Vec<f64> {
-        if outline.edges.len() == slopes.len() {
-            return slopes.to_vec();
+        if outline.edges.len() == wide.edges.len() {
+            return (0..wide.edges.len()).map(|k| slope_of(k).unwrap_or(f64::INFINITY)).collect();
         }
-        let of = |wall: ArchId| fp.edges.iter().zip(slopes).find(|(e, _)| e.wall == wall).map_or(roof.slope(), |(_, s)| *s);
-        outline.edges.iter().map(|e| of(e.wall)).collect()
+        let of = |wall: ArchId| fp.edges.iter().zip(slopes).find(|(e, _)| e.wall == wall && !e.against).map_or(roof.slope(), |(_, s)| *s);
+        outline.edges.iter().map(|e| if e.against { f64::INFINITY } else { of(e.wall) }).collect()
     };
     let geom = geometry_with(model, level, &flush, wide.clone(), &at)?;
     let mut planes = Vec::new();
@@ -111,13 +118,14 @@ pub(crate) fn build(model: &ArchModel, level: u32, roof: &Roof, fp: &Footprint, 
         let start = Vec2::new(plane.base_edge[0], plane.base_edge[1]);
         let nearest = (0..wide.outer.len()).min_by(|a, b| gap(&wide, *a, start).total_cmp(&gap(&wide, *b, start)));
         let i = nearest.ok_or(RoofError::Degenerate)?;
-        let (Some(edge), Some(over), Some(eave)) = (real.edges.get(i), over.get(i), eaves.get(i)) else { return Err(RoofError::Degenerate) };
+        let of = from.get(i).and_then(|k| Some((*over.get(*k)?, *eaves.get(*k)?)));
+        let Some((edge, (over, eave))) = real.edges.get(i).zip(of) else { return Err(RoofError::Degenerate) };
         for ring in trimmed(&plane.ring, &real.outer)? {
             planes.push(RoofPlane {
                 base_edge: eave_line(edge, &ring),
                 projected_area: crate::poly::ring_area(&ring),
-                overhang: *over,
-                eave_z: *eave,
+                overhang: over,
+                eave_z: eave,
                 part: PlanePart::Skirt,
                 ring,
                 ..plane.clone()

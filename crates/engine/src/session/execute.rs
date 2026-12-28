@@ -11,8 +11,17 @@ impl Session {
     /// are as able to panic as the command, and a panic there restores the drawing the same way.
     pub fn execute(&mut self, id: &str, params: &Value) -> Result<Value> {
         let before = self.state().ok().map(|s| (s.doc.clone(), s.selection.clone(), s.uid));
-        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.execute_guarded(id, params))) {
-            Ok(r) => r.map(|reply| cmd::with_warnings(reply, id, params)),
+        let outer = std::mem::take(&mut self.roofs_told);
+        let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.execute_guarded(id, params)));
+        let told = std::mem::replace(&mut self.roofs_told, outer);
+        match done {
+            Ok(Ok(reply)) => {
+                let reply = cmd::with_warnings(told.in_reply(reply), id, params);
+                // A command that ran this one says so as well.
+                self.roofs_told.add(told);
+                Ok(reply)
+            }
+            Ok(Err(e)) => Err(e),
             Err(p) => {
                 if let Some((doc, sel, uid)) = before
                     && let Some(st) = self.docs.iter_mut().find(|d| d.uid == uid)
