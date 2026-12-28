@@ -32,6 +32,8 @@ const WIDEST_BAY: f64 = 1.3;
 const FIELD: usize = 3;
 /// How far both ends of two joists beside each other lie apart when they are not of one field (m).
 const OTHER_ROOM: f64 = 0.3;
+/// How evenly the ends of joists move along an edge at a slant to them (m).
+const STEADY: f64 = 0.05;
 /// Shorter joists get no label while longer ones of their size have one (m).
 const STUB: f64 = 0.6;
 /// The length of the head of an arrow, and the shortest arrow; one that a text stands in has half of it on each side (m).
@@ -44,8 +46,10 @@ const NEAR: f64 = 0.35;
 /// Places tried along a bay on each side of its middle, and bays tried for one label.
 const STEPS: i32 = 6;
 /// Places tried along a header: so far apart (m), and at most so many on each side of its middle.
-const SLIDE: f64 = 0.07;
-const MOST_SLIDES: f64 = 24.0;
+const SLIDE: f64 = 0.035;
+const MOST_SLIDES: f64 = 40.0;
+/// Double boards tried for the one label of their size.
+const MOST_TRIED: usize = 12;
 const MOST_BAYS: usize = 80;
 
 /// Which parts of the frame a plan shows.
@@ -275,6 +279,17 @@ struct Field {
     bays: Vec<Bay>,
 }
 
+/// Whether the ends of the joists `i` and `j`, `gap` apart, move as those of the pair before or after them do.
+fn goes_on(list: &[Stick], (i, j): (usize, usize), gap: f64) -> bool {
+    let moved = |a: &Stick, b: &Stick| (b.along.0 - a.along.0, b.along.1 - a.along.1);
+    let (by, near) = (moved(&list[i], &list[j]), |v: f64, w: f64| (v - w).abs() < STEADY);
+    let same = |other: (f64, f64)| near(other.0, by.0) || near(other.1, by.1);
+    let next_to = |a: &Stick, b: &Stick| near(b.across - a.across, gap) && a.shared(b).is_some();
+    let after = list[j + 1..].iter().take_while(|s| s.across - list[j].across < gap + STEADY).find(|s| next_to(&list[j], s));
+    let before = list[..i].iter().rev().take_while(|s| list[i].across - s.across < gap + STEADY).find(|s| next_to(s, &list[i]));
+    after.is_some_and(|s| same(moved(&list[j], s))) || before.is_some_and(|s| same(moved(s, &list[i])))
+}
+
 fn fields(list: &[Stick]) -> Vec<Field> {
     let mut of: Vec<usize> = (0..list.len()).collect();
     fn root(of: &mut [usize], mut k: usize) -> usize {
@@ -294,8 +309,9 @@ fn fields(list: &[Stick]) -> Vec<Field> {
             }
             let Some(along) = a.shared(b).filter(|_| gap > TOUCHING) else { continue };
             next = gap;
-            // Beside a hole one end moves. Where both do, another room begins.
-            if (a.along.0 - b.along.0).abs().min((a.along.1 - b.along.1).abs()) > OTHER_ROOM {
+            // Beside a hole one end moves. Where both do, another room begins, unless they go on moving by as much: then
+            // they end along edges at a slant to them.
+            if (a.along.0 - b.along.0).abs().min((a.along.1 - b.along.1).abs()) > OTHER_ROOM && !goes_on(list, (i, j), gap) {
                 continue;
             }
             let clear = gap - (a.width + b.width) / 2.0;
@@ -320,6 +336,21 @@ fn fields(list: &[Stick]) -> Vec<Field> {
 fn word(role: MemberRole) -> String {
     let mut letters = role.word().chars();
     letters.next().map_or_else(String::new, |c| c.to_uppercase().chain(letters).collect())
+}
+
+/// A place for a label beside a piece: how many lines are in its way, and the line that ties it to the piece.
+struct Tied {
+    spot: Spot,
+    hits: usize,
+    on: Vec2,
+    edge: Vec2,
+}
+
+impl Tied {
+    /// Whether it goes without the line.
+    fn is_close(&self) -> bool {
+        self.edge.dist(self.on) <= NEAR
+    }
 }
 
 /// What the labels are placed on while they are placed.
@@ -358,7 +389,8 @@ impl Labels<'_> {
         }
     }
 
-    /// The size and the distance of the joists of `field`, in a bay near its middle, with an arrow along them.
+    /// The size and the distance of the joists of `field`, in a bay near its middle, with an arrow along them. One with no
+    /// room for it goes without where another field says the same.
     fn field(&mut self, list: &[Stick], field: &Field) {
         let Some(first) = field.sticks.first().and_then(|k| list.get(*k)) else { return };
         let mut gaps: Vec<f64> = field.bays.iter().map(|b| b.gap).collect();
@@ -387,6 +419,9 @@ impl Labels<'_> {
         let free = |text: &str, drawn: &Drawn| spots(text).into_iter().find(|(_, s)| drawn.hits(s) == 0);
         let found = free(&long, &self.drawn).map(|f| (f, &long)).or_else(|| free(&short, &self.drawn).map(|f| (f, &short)));
         let Some(((bay, spot), text)) = found else {
+            if self.out.labels.iter().any(|l| l.kind == PlanLabelKind::FrameSize && l.text.ends_with(&short)) {
+                return;
+            }
             // No bay takes it: beside the piece in the middle.
             let middle = field.sticks.get(field.sticks.len() / 2).and_then(|k| list.get(*k));
             if let Some(s) = middle {
@@ -443,6 +478,39 @@ impl Labels<'_> {
 
     /// `text` beside `s`, along it or across it, on the side `outside` first; a line ties it to `s` from further off.
     fn beside(&mut self, s: &Stick, text: &str, outside: Option<Vec2>) {
+        if let Some(tied) = self.tied(s, text, outside) {
+            self.tie(s, text, &tied);
+        }
+    }
+
+    /// `text` beside that of `list` that has the best place for it: free, and near enough to go without a line.
+    fn beside_one(&mut self, list: &[&Stick], text: &str) {
+        let mut best: Option<(&Stick, Tied)> = None;
+        for s in list.iter().take(MOST_TRIED) {
+            let Some(tied) = self.tied(s, text, None) else { continue };
+            let worth = |t: &Tied| (t.hits, !t.is_close());
+            if best.as_ref().is_none_or(|(_, b)| worth(&tied) < worth(b)) {
+                let done = worth(&tied) == (0, false);
+                best = Some((s, tied));
+                if done {
+                    break;
+                }
+            }
+        }
+        if let Some((s, tied)) = best {
+            self.tie(s, text, &tied);
+        }
+    }
+
+    fn tie(&mut self, s: &Stick, text: &str, tied: &Tied) {
+        self.label(text, tied.spot, tied.hits, s.handle);
+        if !tied.is_close() {
+            self.line(PlanLineKind::Leader, tied.on, tied.edge, s.handle);
+        }
+    }
+
+    /// Where `text` goes beside `s`.
+    fn tied(&self, s: &Stick, text: &str, outside: Option<Vec2>) -> Option<Tied> {
         let (n, half, reach) = (s.dir.perp(), s.width / 2.0, (s.along.1 - s.along.0) / 2.0);
         let c = s.middle();
         let sides = if outside.is_some_and(|o| o.dot(n) < 0.0) { [-n, n] } else { [n, -n] };
@@ -464,28 +532,31 @@ impl Labels<'_> {
             }
             self.drawn.best(spots)
         };
-        let Some((spot, hits)) = near(ROUND).filter(|(_, hits)| *hits == 0).or_else(|| near(ROUND / 4.0)) else { return };
-        let (width, height) = (spot.width, spot.height);
-        let to = spot.at - c;
-        let (u, v) = (to.dot(s.dir), to.dot(n));
-        let on = c + s.dir * u.clamp(-reach, reach) + n * v.clamp(-half, half);
-        let toward = (spot.at - on).normalized();
-        let own = |half_width: f64, half_height: f64| {
-            let (x, y) = (toward.dot(spot.along).abs(), toward.dot(spot.along.perp()).abs());
-            (if x > 1e-9 { half_width / x } else { f64::INFINITY }).min(if y > 1e-9 { half_height / y } else { f64::INFINITY })
+        let tie = |(spot, hits): (Spot, usize)| {
+            let to = spot.at - c;
+            let (u, v) = (to.dot(s.dir), to.dot(n));
+            let on = c + s.dir * u.clamp(-reach, reach) + n * v.clamp(-half, half);
+            let toward = (spot.at - on).normalized();
+            let own = |half_width: f64, half_height: f64| {
+                let (x, y) = (toward.dot(spot.along).abs(), toward.dot(spot.along.perp()).abs());
+                (if x > 1e-9 { half_width / x } else { f64::INFINITY }).min(if y > 1e-9 { half_height / y } else { f64::INFINITY })
+            };
+            Tied { spot, hits, on, edge: spot.at - toward * own(spot.width / 2.0, spot.height / 2.0) }
         };
-        let edge = spot.at - toward * own(width / 2.0, height / 2.0);
-        self.label(text, spot, hits, s.handle);
-        if edge.dist(on) > NEAR {
-            self.line(PlanLineKind::Leader, on, edge, s.handle);
+        let wide = near(ROUND).map(tie).filter(|t| t.hits == 0);
+        if wide.as_ref().is_some_and(Tied::is_close) {
+            return wide;
         }
+        // Rather close between the lines than far away.
+        let narrow = near(ROUND / 4.0).map(tie);
+        if narrow.as_ref().is_some_and(|t| t.hits == 0 && t.is_close()) { narrow } else { wide.or(narrow) }
     }
 
     /// `lines` under everything drawn.
     fn notes(&mut self, lines: &[&str]) {
         let Some((lo, hi)) = self.drawn.bounds() else { return };
         for (k, text) in lines.iter().enumerate() {
-            let at = Vec2::new((lo.x + hi.x) / 2.0, lo.y - 0.5 - 1.6 * NOTE_TEXT * k as f64);
+            let at = Vec2::new((lo.x + hi.x) / 2.0, lo.y - 0.5 - 1.8 * NOTE_TEXT * k as f64);
             self.out.push_label(PlanLabel::new(LAYER_FRAME_LABEL, PlanLabelKind::Notice, *text, at, NOTE_TEXT, Handle(0)));
         }
     }
@@ -637,6 +708,14 @@ pub fn framing_plan(model: &ArchModel, house: &HouseFrame, level: Option<u32>, p
     let mut sticks: Vec<Stick> = Vec::new();
     let roofs: Vec<&Roof> = model.roofs.iter().filter(|r| parts.roofs && parts.roof_level.is_none_or(|l| r.level == l)).collect();
     let covers = Covers::new(&roofs);
+    // The word on a stair stands beside its hole, where the boards round that are: these leave it free.
+    let symbols: Vec<crate::stair_symbol::StairSymbol> =
+        if parts.floors { model.stairs.iter().filter_map(|s| crate::stair_symbol::stair_symbol(model, s, level)).collect() } else { Vec::new() };
+    let words: Vec<Spot> = symbols
+        .iter()
+        .filter_map(|s| s.label.as_ref())
+        .map(|l| Spot::new(l.at, Vec2::from_angle(l.angle), (text_width(&l.text, l.height) + 2.0 * ROUND, l.height + 2.0 * ROUND)))
+        .collect();
     for m in house.members() {
         let host = m.key.host;
         let here = match host.framed {
@@ -655,7 +734,7 @@ pub fn framing_plan(model: &ArchModel, house: &HouseFrame, level: Option<u32>, p
             continue;
         }
         for (a, b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
-            for (from, to) in covers.open(m, *a, *b) {
+            for (from, to) in covers.open(m, *a, *b).into_iter().flat_map(|s| beside_words(&words, (*a, *b), s)) {
                 let (a, b) = (a.lerp(*b, from), a.lerp(*b, to));
                 let line = PlanLine::new(layer, PlanLineKind::Member(m.key.role), a, b, handle);
                 out.push_line(if look == Look::Dashed { line.dashed() } else { line });
@@ -679,12 +758,8 @@ pub fn framing_plan(model: &ArchModel, house: &HouseFrame, level: Option<u32>, p
     if parts.floors {
         beams.iter().for_each(|b| drawn.ring(&b.outline()));
         model.posts.iter().filter(|p| level.is_none_or(|l| p.level == l)).for_each(|p| p.plan_rings().iter().for_each(|r| drawn.ring(r)));
-        for symbol in model.stairs.iter().filter_map(|s| crate::stair_symbol::stair_symbol(model, s, level)) {
-            symbol.lines.iter().for_each(|l| l.points.windows(2).for_each(|w| drawn.line(w[0], w[1])));
-            if let Some(l) = symbol.label {
-                drawn.take(&Spot::new(l.at, Vec2::from_angle(l.angle), (text_width(&l.text, l.height) + 2.0 * ROUND, l.height + 2.0 * ROUND)));
-            }
-        }
+        symbols.iter().flat_map(|s| &s.lines).for_each(|l| l.points.windows(2).for_each(|w| drawn.line(w[0], w[1])));
+        words.iter().for_each(|w| drawn.take(w));
     }
     let pieces = drawn.clone();
     crate::join::solve_joins(model).iter().filter(|s| shown(s.id)).for_each(|s| drawn.ring(&s.polygon));
@@ -717,6 +792,13 @@ pub fn framing_plan(model: &ArchModel, house: &HouseFrame, level: Option<u32>, p
     out
 }
 
+/// What is left of the stretch `s` of the line from `a` to `b` beside `words`, as shares of its length.
+fn beside_words(words: &[Spot], (a, b): (Vec2, Vec2), s: (f64, f64)) -> Vec<(f64, f64)> {
+    words.iter().filter_map(|w| w.within(a, b)).fold(vec![s], |left, (from, to)| {
+        left.into_iter().flat_map(|(p, q)| [(p, q.min(from)), (p.max(to), q)]).filter(|(p, q)| q - p > 1e-9).collect()
+    })
+}
+
 /// Whether the framing plan shades `w`: a bearing wall with a frame.
 pub fn is_shaded(house: &HouseFrame, w: &Wall) -> bool {
     bears(house, w) && house.wall(w.id).is_some()
@@ -728,6 +810,9 @@ fn size_labels(model: &ArchModel, level: Option<u32>, sticks: Vec<Stick>, labels
     let all = bundled(sticks);
     let usual: Vec<(Framed, String)> = all.iter().filter(|((_, role, ..), _)| in_fields(*role)).map(|(k, _)| (k.0, k.2.clone())).collect();
     let mut told: Vec<(Framed, MemberRole, String)> = Vec::new();
+    let walls: Vec<&Wall> = model.walls.iter().filter(|w| on_level(model, w, level)).collect();
+    // The double boards round the holes of a floor have one label for each size, at one that no wall stands over.
+    let mut doubles: BTreeMap<String, Vec<&Stick>> = BTreeMap::new();
     for ((framed, role, ..), list) in all.iter().filter(|((_, role, ..), _)| !in_fields(*role)) {
         for s in list {
             use MemberRole::{Header, Hip, Purlin, Ridge, Valley};
@@ -737,6 +822,10 @@ fn size_labels(model: &ArchModel, level: Option<u32>, sticks: Vec<Stick>, labels
             let once = (*framed, *role, text.clone());
             if *framed == Framed::Wall {
                 labels.beside(s, &text, out.get(&s.handle).copied());
+            } else if *framed != Framed::Roof && !named {
+                if odd {
+                    doubles.entry(text).or_default().push(s);
+                }
             } else if (named || odd) && !told.contains(&once) {
                 let text = if named { format!("{} {text}", word(*role)) } else { text };
                 labels.beside(s, &text, None);
@@ -744,17 +833,29 @@ fn size_labels(model: &ArchModel, level: Option<u32>, sticks: Vec<Stick>, labels
             }
         }
     }
+    for (text, mut list) in doubles {
+        let under_a_wall = |s: &Stick| walls.iter().any(|w| crate::poly::point_segment_dist(s.middle(), w.start, w.end) < w.thickness);
+        let long = |s: &Stick| s.along.1 - s.along.0;
+        list.sort_by(|a, b| under_a_wall(a).cmp(&under_a_wall(b)).then(long(b).total_cmp(&long(a))));
+        labels.beside_one(&list, &text);
+    }
     // The pieces between joists go without a word.
-    for list in all.iter().filter(|((_, role, ..), _)| in_fields(*role) && *role != MemberRole::Blocking).map(|(_, list)| list) {
-        let fields = fields(list);
-        let mut any = false;
-        // Stubs beside a hole are of the field they were cut from.
-        let long = |f: &&Field| f.sticks.iter().filter_map(|k| list.get(*k)).any(|s| s.along.1 - s.along.0 > STUB);
-        for f in fields.iter().filter(|f| f.sticks.len() >= FIELD).filter(long) {
-            labels.field(list, f);
-            any = true;
-        }
-        if !any && let Some(s) = list.first() {
+    let lists: Vec<(&Kind, &Vec<Stick>)> = all.iter().filter(|((_, role, ..), _)| in_fields(*role) && *role != MemberRole::Blocking).collect();
+    let found: Vec<Vec<Field>> = lists.iter().map(|(_, list)| fields(list)).collect();
+    // Stubs beside a hole are of the field they were cut from.
+    let long = |list: &[Stick], f: &Field| f.sticks.iter().filter_map(|k| list.get(*k)).any(|s| s.along.1 - s.along.0 > STUB);
+    // The largest first: a small one that says the same can do without.
+    let mut large: Vec<(usize, &Field)> = found.iter().enumerate().flat_map(|(k, of)| of.iter().map(move |f| (k, f))).collect();
+    large.retain(|(k, f)| f.sticks.len() >= FIELD && long(lists[*k].1, f));
+    large.sort_by_key(|(_, f)| std::cmp::Reverse(f.sticks.len()));
+    for (k, f) in &large {
+        labels.field(lists[*k].1, f);
+    }
+    for (k, ((framed, ..), list)) in lists.iter().enumerate().filter(|(k, _)| !large.iter().any(|l| l.0 == *k)) {
+        let Some(s) = list.first() else { continue };
+        // A few pieces in the corners round a stair are like the joists beside them.
+        let same = |j: usize| j != k && lists[j].0.0 == *framed && *framed != Framed::Roof && lists[j].0.2 == s.size.to_string();
+        if !(0..lists.len()).any(|j| same(j) && large.iter().any(|l| l.0 == j)) {
             labels.beside(s, &s.text(), None);
         }
     }

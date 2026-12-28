@@ -250,3 +250,84 @@ fn the_plan_gives_its_named_sizes_in_millimetres_once() {
     m.frame.as_mut().unwrap().standard = cadcraft_doc::arch::LumberStandard::Metric;
     assert!(told(&m).is_empty(), "the names of the metric set are its millimetres");
 }
+
+/// 10 x 8 m on two storeys with a wall under the middle of the upper floor, and one room on that.
+fn open_house() -> ArchModel {
+    let mut m = ArchModel::default();
+    m.levels = vec![Level { index: 0, ..Default::default() }, Level { index: 1, elevation: 2.7, name: "Upper".into(), ..Default::default() }];
+    let c = [(0.0, 0.0), (10.0, 0.0), (10.0, 8.0), (0.0, 8.0)].map(|(x, y)| Vec2::new(x, y));
+    for base_level in 0..2 {
+        (0..4).for_each(|k| drop(m.push_wall(Wall { base_level, height: 2.7, ..Wall::new(c[k], c[(k + 1) % 4], 0.2) })));
+    }
+    m.push_wall(Wall { exterior: false, height: 2.7, ..Wall::new(Vec2::new(0.0, 4.0), Vec2::new(10.0, 4.0), 0.12) });
+    let polygon = [(0.1, 0.1), (9.9, 0.1), (9.9, 7.9), (0.1, 7.9)].map(|(x, y)| Vec2::new(x, y)).to_vec();
+    m.push_room(Room { polygon, level: 1, room_type: RoomType::Living, ..Default::default() });
+    m.frame = Some(FrameSettings { enabled: true, ..Default::default() });
+    m
+}
+
+/// A stair up through the floor, by the shape, the start and the direction it has.
+fn with_stair(edit: impl FnOnce(&mut cadcraft_doc::arch::Stair)) -> ArchModel {
+    let mut m = open_house();
+    let mut s = cadcraft_doc::arch::Stair { from_level: 0, to_level: 1, width: 0.95, rise: 2.7, start: Vec2::new(3.0, 1.6), ..Default::default() };
+    edit(&mut s);
+    let id = m.push_stair(s);
+    assert!(crate::stair_well::fit_well(&mut m, id), "a stair with a hole");
+    m
+}
+
+/// The boards round a stair lie where its word stands and where little room is for sizes.
+#[test]
+fn the_floor_round_a_stair_at_a_slant_can_be_read() {
+    use cadcraft_doc::arch::StairShape;
+    let two = |degrees: f64| with_stair(|s| (s.shape, s.direction) = (StairShape::U, degrees.to_radians()));
+    let corner = with_stair(|s| (s.shape, s.direction) = (StairShape::L, 20.0_f64.to_radians()));
+    for (what, m) in
+        [("two flights", two(30.0)), ("two flights, square", two(0.0)), ("a corner", corner), ("straight", with_stair(|s| s.direction = 0.6))]
+    {
+        let p = plan(&m, 1, ALL);
+        assert_clear(&m, &p, what);
+        let symbol = crate::stair_symbol::stair_symbol(&m, &m.stairs[0], Some(1)).unwrap();
+        let mut stair = Drawn::default();
+        symbol.lines.iter().for_each(|l| l.points.windows(2).for_each(|w| stair.line(w[0], w[1])));
+        assert!(texts(&p).iter().all(|(_, spot, _)| stair.hits(spot) == 0), "{what}: a size over the stair");
+        let word = symbol.label.unwrap();
+        let word = Spot::new(word.at, Vec2::from_angle(word.angle), (text_width(&word.text, word.height), word.height));
+        let over = p.lines.iter().filter(|l| matches!(l.kind, PlanLineKind::Member(_)) && word.within(l.a, l.b).is_some()).count();
+        assert_eq!(over, 0, "{what}: boards over the word on the stair");
+        // One size for all double boards, and the joists in the corners without a word of their own.
+        let sizes: Vec<String> = texts(&p).into_iter().map(|t| t.0).filter(|t| t.contains("2x") && !t.contains('=')).collect();
+        assert_eq!(sizes.iter().filter(|t| t.starts_with("(2)")).count(), 1, "{what}: {sizes:?}");
+        assert!(sizes.len() <= 4 && sizes.iter().any(|t| t.starts_with("Joists 2x10 @")), "{what}: {sizes:?}");
+    }
+}
+
+/// Joists at a slant to the walls end further on one after the other, and are one field all the same.
+#[test]
+fn joists_at_a_slant_to_the_walls_have_one_size() {
+    for degrees in [45.0, 30.0, 70.0] {
+        let mut m = open_house();
+        m.rooms[0].framing = Some(Box::new(cadcraft_doc::arch::RoomFraming { joist_direction: Some(degrees), ..Default::default() }));
+        let p = plan(&m, 1, ALL);
+        let sizes: Vec<String> = texts(&p).into_iter().map(|t| t.0).filter(|t| t.contains('@')).collect();
+        assert!((1..=3).contains(&sizes.len()) && sizes.iter().any(|t| t.starts_with("Joists")), "{degrees}: {sizes:?}");
+        assert_clear(&m, &p, "slanted");
+    }
+}
+
+/// An inside wall that the joists rest on is shaded where it stands, and dashed in the plan of the floor over it.
+#[test]
+fn a_wall_the_joists_rest_on_is_shown_on_both_levels() {
+    let mut m = open_house();
+    let inside = m.walls[8].id;
+    let shaded = |m: &ArchModel| super::framing::is_shaded(&HouseFrame::make(m, None), m.wall(inside).unwrap());
+    let dashed = |m: &ArchModel| plan(m, 1, ALL).lines.iter().filter(|l| l.kind == PlanLineKind::Support).count();
+    assert!(shaded(&m) && dashed(&m) == 4, "{}", dashed(&m));
+    m.walls[8].framing = Some(Box::new(cadcraft_doc::arch::WallFraming { bearing: Some(false), ..Default::default() }));
+    assert!(!shaded(&m) && dashed(&m) == 0);
+    // Whatever order the levels were made in.
+    m.walls[8].framing = None;
+    m.levels[0].index = 5;
+    m.walls.iter_mut().filter(|w| w.base_level == 0).for_each(|w| w.base_level = 5);
+    assert_eq!(dashed(&m), 4);
+}

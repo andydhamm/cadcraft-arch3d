@@ -61,6 +61,11 @@ impl Spot {
 
     /// Whether the line from `a` to `b` runs through it.
     fn crossed(&self, a: Vec2, b: Vec2) -> bool {
+        self.within(a, b).is_some()
+    }
+
+    /// The part of the line from `a` to `b` within it, as shares of its length.
+    pub fn within(&self, a: Vec2, b: Vec2) -> Option<(f64, f64)> {
         let local = |p: Vec2| (((p - self.at).dot(self.along)), ((p - self.at).dot(self.along.perp())));
         let ((ax, ay), (bx, by)) = (local(a), local(b));
         let (mut t0, mut t1) = (0.0_f64, 1.0_f64);
@@ -68,7 +73,7 @@ impl Spot {
             let d = q - p;
             if d.abs() < 1e-12 {
                 if p.abs() >= half {
-                    return false;
+                    return None;
                 }
                 continue;
             }
@@ -76,7 +81,7 @@ impl Spot {
             t0 = t0.max(e.min(f));
             t1 = t1.min(e.max(f));
         }
-        t0 < t1 - 1e-12
+        (t0 < t1 - 1e-12).then_some((t0, t1))
     }
 }
 
