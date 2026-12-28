@@ -1,5 +1,5 @@
 //! The Home Design start page: what the plan panel shows while no drawing is open, and the
-//! `home.new` and `home.sample` commands its buttons run.
+//! `home.new` and `home.sample` commands its buttons run. The sample plans on it are in [`crate::sample_plans`].
 //!
 //! The dock layout does not change with no drawing open: the plan panel's area holds this page and
 //! the 3D panel shows an empty scene. Drafting keeps its own start page (`chrome::start_page`).
@@ -178,6 +178,7 @@ pub fn show(app: &mut CadApp, ui: &mut egui::Ui) {
     let t = Tokens::get();
     ui.painter().rect_filled(ui.max_rect(), 0.0, t.chrome);
     let mut action = None;
+    let mut sample = None;
     ScrollArea::vertical().id_salt("home-start").auto_shrink([false, false]).show(ui, |ui| {
         ui.with_layout(Layout::top_down(Align::Min), |ui| {
             ui.add_space(32.0);
@@ -191,19 +192,23 @@ pub fn show(app: &mut CadApp, ui: &mut egui::Ui) {
                     action = Some(cmd);
                 }
             }
-            ui.add_space(24.0);
-            ui.label(RichText::new(crate::tl!("Recent")).size(20.0).color(t.text));
-            if app.ui.recent_files.is_empty() {
-                ui.label(RichText::new(crate::tl!("There is nothing here yet.")).color(t.text_dim));
+            // Who has drawn before goes on with that; who has not sees what there is to look at.
+            let drawn_before = !app.ui.recent_files.is_empty();
+            if drawn_before {
+                recent(app, ui, &t);
             }
-            for path in app.ui.recent_files.clone() {
-                let name = crate::menus::file_name(&path);
-                if ui.add(Button::new(name).frame(false)).on_hover_text(&path).clicked() {
-                    app.open_path(std::path::Path::new(&path));
-                }
+            ui.add_space(24.0);
+            ui.label(RichText::new(crate::tl!("Sample Plans")).size(20.0).color(t.text));
+            ui.add_space(6.0);
+            sample = crate::sample_plans::cards(ui);
+            if !drawn_before {
+                recent(app, ui, &t);
             }
         });
     });
+    if let Some(plan) = sample {
+        crate::sample_plans::open_picked(app, plan);
+    }
     match action {
         Some("ui.open") => app.start("ui.open"),
         Some(cmd) => {
@@ -212,6 +217,21 @@ pub fn show(app: &mut CadApp, ui: &mut egui::Ui) {
             }
         }
         None => {}
+    }
+}
+
+/// The drawings opened last, each a click away.
+fn recent(app: &mut CadApp, ui: &mut egui::Ui, t: &Tokens) {
+    ui.add_space(24.0);
+    ui.label(RichText::new(crate::tl!("Recent")).size(20.0).color(t.text));
+    if app.ui.recent_files.is_empty() {
+        ui.label(RichText::new(crate::tl!("There is nothing here yet.")).color(t.text_dim));
+    }
+    for path in app.ui.recent_files.clone() {
+        let name = crate::menus::file_name(&path);
+        if ui.add(Button::new(name).frame(false)).on_hover_text(&path).clicked() {
+            app.open_path(std::path::Path::new(&path));
+        }
     }
 }
 

@@ -248,6 +248,10 @@ pub(crate) fn schedule_table(d: &Drawing, label: &str) -> Option<Handle> {
 
 /// Refresh all schedules after a command.
 pub(crate) fn refresh_schedules(s: &mut Session) {
+    // The copy below is of the whole drawing, and this runs after every command.
+    if s.doc().map_or(true, |d| d.arch.schedules.is_empty()) {
+        return;
+    }
     let mut doc = s.doc().ok().cloned().unwrap_or_default();
     let mut to_remove = Vec::new();
     let mut to_update: Vec<(Handle, Table)> = Vec::new();

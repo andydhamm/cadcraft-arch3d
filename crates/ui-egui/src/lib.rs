@@ -92,6 +92,7 @@ pub mod plotstyles;
 pub mod quick;
 pub mod regions;
 pub mod replay;
+pub mod sample_plans;
 pub mod save_changed;
 pub mod save_loss;
 pub mod saveas;
@@ -428,6 +429,9 @@ pub struct CadApp {
     open_error: Option<String>,
     /// Drawings being read on worker threads ([`opening`]).
     pub opening: opening::Opening,
+    /// The sample plan being built ([`sample_plans`]).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub sample_job: Option<sample_plans::Job>,
     /// The electrical tools armed in the plan and the 3D pane.
     pub electrical: electrical_tools::ElectricalTools,
     /// The Save As dialog's choices while it is open ([`saveas`]).
@@ -617,6 +621,8 @@ impl CadApp {
             status: None,
             open_error: None,
             opening: opening::Opening::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            sample_job: None,
             electrical: electrical_tools::ElectricalTools::default(),
             saveas: None,
             launch_lisp: LaunchLisp::default(),
@@ -1825,6 +1831,8 @@ impl CadApp {
         if !has_doc {
             cmdline::start_page_escape(self, ui.ctx());
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        sample_plans::tick(self, ui.ctx());
         if let Some(had_keyboard) = self.opening.show(ui.ctx()) {
             self.cancel_opening();
             // The Cancel button goes with the card: the keyboard goes back to the drawing.

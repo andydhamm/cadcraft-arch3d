@@ -15,7 +15,7 @@ cargo run --release -p cadcraft
 
 The app opens in the **Home Design** workspace: the Architecture tool sets on the left, the plan and
 the 3D view side by side, and the Library and Properties panes on the right. The start page offers
-New Home Plan, Open and Sample House. The status bar switches between Home Design and CADCraft's
+New Home Plan, Open, Sample House and five [sample plans](samples/README.md). The status bar switches between Home Design and CADCraft's
 Drafting workspace.
 
 ## 2. Draw a first house

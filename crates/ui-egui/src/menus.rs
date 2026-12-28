@@ -130,6 +130,8 @@ pub const UI_COMMANDS: &[(&str, &str, &[&str], Option<&str>)] = &[
     ("ui.sample", "Open Sample Drawing", &["Help", "Open Sample Drawing"], None),
     ("home.new", "New Home Plan", &[], None),
     ("home.sample", "Sample House", &[], None),
+    ("home.sampleplan", "Open Sample Plan", &[], None),
+    ("ui.dialog.sampleplans", "Sample Plans...", &["File", "Sample Plans..."], None),
     ("ui.toggle.toolsets", "Tool Sets", &["Window", "Tool Sets"], Some("Cmd+3")),
     ("ui.panel.properties", "Properties Inspector", &["Window", "Properties Inspector"], Some("Cmd+1")),
     ("ui.panel.layers", "Layers Palette", &["Window", "Layers Palette"], None),
@@ -670,6 +672,7 @@ fn run_ui_command_inner(app: &mut CadApp, id: &str, params: &Value) -> Option<Re
         }
         "home.new" => crate::start_page::home_new(app),
         "home.sample" => crate::start_page::home_sample(app),
+        "home.sampleplan" => crate::sample_plans::home_sample_plan(app, params),
         "ui.sample" => {
             let d = cadcraft_engine::sample::default_sample();
             app.session.open_drawing(d, "Bracket", None);
@@ -740,6 +743,7 @@ fn run_ui_command_inner(app: &mut CadApp, id: &str, params: &Value) -> Option<Re
         | "ui.dialog.toolsearch"
         | "ui.dialog.qselect"
         | "ui.dialog.parameters"
+        | "ui.dialog.sampleplans"
         | "ui.dialog.find" => {
             app.ui.dialog = Some(id.trim_start_matches("ui.dialog.").to_string());
             Ok(Value::Null)

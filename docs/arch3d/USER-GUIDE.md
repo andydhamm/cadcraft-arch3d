@@ -10,6 +10,13 @@ On a first run, Home Design opens with the tool sets on the left, the plan and t
 middle, and the Library and Properties panes on the right. The plan area is the working canvas; the 3D panel
 shows the live 3D scene for the same model. The start page offers New Home Plan, Open and Sample House.
 
+Under them are the sample plans: a craftsman house and a modern house, each by day and at dusk, and a kitchen. A click
+on one opens it as a new drawing without a file, so Save asks for a name and the sample stays as it is. **File > Sample
+Plans...** shows them at any time, and `home.sampleplan {"name": "craftsman-dusk"}` opens one from a script of the window.
+Their furniture, plants, materials and skies are in the package `arch3d-samples`. Without it the house opens without
+them, and a line says how many things are missing. [The samples' own page](samples/README.md) tells where the package
+is and how to render the pictures.
+
 The Architecture tool set is organized into twelve groups, in house-drawing order:
 
 | Group | What it holds |

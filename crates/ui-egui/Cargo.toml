@@ -40,6 +40,8 @@ image = { workspace = true }
 # The element tree of `ui.elements` and the guide replay is queried with the test driver's own rules.
 kittest = "0.5"
 web-time = { workspace = true }
+# Unpacks the sample plans `build.rs` packed.
+miniz_oxide = "0.9"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # The picture on the system clipboard when it also holds text (cells copied in a spreadsheet).
@@ -60,5 +62,6 @@ egui_kittest = { workspace = true, features = ["wgpu", "snapshot"] }
 naga = { version = "30", features = ["wgsl-in", "glsl-out", "msl-out"] }
 
 [build-dependencies]
+miniz_oxide = "0.9"
 serde_json = { workspace = true }
 toml = "1"

@@ -197,7 +197,7 @@ fn card_frame() -> egui::Frame {
 /// The card: a spinner, `label`, the `stage` line with a bar named by it when the stage has a
 /// `fraction`, and a Cancel button. `Some` when Cancel was pressed, with whether it had the
 /// keyboard.
-fn card(ctx: &egui::Context, label: &str, stage: &str, fraction: Option<f32>) -> Option<bool> {
+pub(crate) fn card(ctx: &egui::Context, label: &str, stage: &str, fraction: Option<f32>) -> Option<bool> {
     let t = Tokens::get();
     let mut pressed = None;
     card_area().show(ctx, |ui| {

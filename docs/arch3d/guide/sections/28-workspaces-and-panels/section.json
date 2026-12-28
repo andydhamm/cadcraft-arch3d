@@ -1,6 +1,6 @@
 {
   "title": "Workspaces and panels",
-  "summary": "Tour the interface from the start page: the tool set tabs, the Library and Properties tabs, hiding and showing the 3D view, and switching to the Drafting workspace and back.",
+  "summary": "Tour the interface from the start page: the tool set tabs, the Library and Properties tabs, hiding and showing the 3D view, switching to the Drafting workspace and back, and the sample plans in the File menu.",
   "reference": "Chief Architect X18 Reference Manual: Program Overview; Toolbars and Hotkeys (CHIEF-REFERENCE.md section 2)",
   "measurement": "metric",
   "rules": 29,
@@ -39,7 +39,11 @@
     {"label": "Workspace", "say": "Open the **Workspace** switcher again."},
     {"label": "Home Design", "index": 0, "say": "Choose **Home Design** to go back."},
     {"inspect": true},
-    {"expect": {"at": "/reply/workspaceView/name", "equals": "Home Design"}}
+    {"expect": {"at": "/reply/workspaceView/name", "equals": "Home Design"}},
+    {"label": "File", "index": 0, "say": "Open the **File** menu."},
+    {"label": "Sample Plans...", "say": "Choose **Sample Plans...** to see the houses that come with the program."},
+    {"shot": "sample-plans", "caption": "The sample plans: a craftsman house and a modern house, each by day and at dusk, and a kitchen. A click on one opens it as a new drawing."},
+    {"key": "Escape"}
   ],
   "notes": "Draft: label steps are checked by the test run."
 }
