@@ -211,6 +211,60 @@ fn walls_at_holes_and_at_a_slanted_edge() {
     sound("at a slant", &slanted);
 }
 
+/// A header that ends in the place of one of the two boards parts that one alone: the other lies there once.
+#[test]
+fn a_board_that_goes_on_past_what_parts_the_other_lies_there_once() {
+    for x in [1.9, 2.0, 2.27, 2.3, 2.34, 4.98, 5.02, 5.06] {
+        for over in [-0.08, 0.0, 0.08] {
+            let mut m = plain();
+            let id = room(&mut m, 1, &rect(2.35, 2.0, 5.0, 3.1));
+            m.rooms.iter_mut().filter(|r| r.id == id).for_each(|r| r.room_type = RoomType::OpenBelow);
+            above(&mut m, (x, 0.0), (x + over, 6.0));
+            assert_eq!(overlaps(&format!("{x} {over}"), &floor(&m, 1)), Vec::<String>::new());
+        }
+    }
+}
+
+/// The double boards at the edge of a room of its own way take the place of one of the two for a part of a wall that is a
+/// little off the way of the joists: the joist of the layout goes on past them, and lies there once.
+#[test]
+fn the_joist_that_is_doubled_lies_there_once() {
+    let mut wrong = Vec::new();
+    for k in 0..24 {
+        let x = 4.6 + 0.05 * f64::from(k);
+        for over in [0.0, 0.05, 0.09, -0.09] {
+            let mut m = plain();
+            m.frame = Some(FrameSettings { enabled: true, joist_spacing: Some(0.6096), ..Default::default() });
+            m.rooms.retain(|r| r.level == 0);
+            let left = room(&mut m, 1, &[(0.1, 0.1), (x - 0.06, 0.1), (x + over - 0.06, 5.9), (0.1, 5.9)]);
+            room(&mut m, 1, &[(x + 0.06, 0.1), (9.9, 0.1), (9.9, 5.9), (x + over + 0.06, 5.9)]);
+            set(&mut m, left, spaced(0.4));
+            above(&mut m, (x, 0.0), (x + over, 6.0));
+            let joists: Vec<Member> = floor(&m, 1).into_iter().filter(|x| x.key.role == Joist).collect();
+            wrong.extend(overlaps(&format!("{x:.2} {over}"), &joists));
+        }
+    }
+    assert_eq!(wrong, Vec::<String>::new());
+}
+
+/// A wall on the edge of a room of its own way stands on the double boards there, also when it is a little off the way of
+/// the joists: no board that ends in a point is squeezed in beside those.
+#[test]
+fn a_wall_on_the_double_boards_at_the_edge_of_a_room_needs_no_more() {
+    for over in [0.0, 0.06, 0.1, -0.1] {
+        let mut m = plain();
+        m.rooms.retain(|r| r.level == 0);
+        let left = room(&mut m, 1, &[(0.1, 0.1), (2.94, 0.1), (2.94 + over, 5.9), (0.1, 5.9)]);
+        room(&mut m, 1, &[(3.06, 0.1), (9.9, 0.1), (9.9, 5.9), (3.06 + over, 5.9)]);
+        set(&mut m, left, turned_to(0.0));
+        let before = joists(&m).len();
+        above(&mut m, (3.0, 0.0), (3.0 + over, 6.0));
+        assert_eq!(joists(&m).len(), before, "{over}");
+        let list: Vec<Member> = floor(&m, 1).into_iter().filter(|x| x.key.role == Joist).collect();
+        assert_eq!(overlaps(&format!("{over}"), &list), Vec::<String>::new());
+    }
+}
+
 /// In a room with joists of its own way those count: a wall across the others can run along them.
 #[test]
 fn rooms_with_joists_of_their_own() {

@@ -332,6 +332,16 @@ impl<'a> Bay<'a> {
         out
     }
 
+    /// Whether the joist `mid` left of the origin ends against something that runs nearly along it, on one side of it before
+    /// the other.
+    pub(super) fn ends_alongside(&self, mid: f64, gap: &Gap) -> bool {
+        let half_way = (gap.from + gap.to) / 2.0;
+        let (s, t) = self.across(mid);
+        let free = |v: f64| self.plan.gaps(self.d, (v - LINE, v + LINE)).into_iter().find(|g| g.from < half_way && g.to > half_way);
+        let Some((right, left)) = free(s + 2.0 * LINE).zip(free(t - 2.0 * LINE)) else { return true };
+        (right.from - left.from).abs().max((right.to - left.to).abs()) > STEEPEST_CUT * self.field.width
+    }
+
     /// The joist `mid` left of the origin in plan with its ends cut as `slants` says.
     fn cut_shape(&self, mid: f64, span: (f64, f64), slants: &Slants) -> Vec<Vec2> {
         let mut ring = self.shape(mid, span);

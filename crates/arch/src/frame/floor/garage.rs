@@ -8,7 +8,7 @@ use cadcraft_geom::{Vec2, point_in_polygon};
 
 use super::area::{combined, inset, sides};
 use super::input::Strips;
-use crate::frame::storeys::inside;
+use crate::frame::storeys::{inside, without};
 use crate::garage::GarageDoors;
 use crate::join::polygon_area;
 use crate::roof::{Footprint, FootprintEdge};
@@ -22,6 +22,9 @@ const OFF_THE_FACE: f64 = 0.15;
 /// The least floor beside a garage worth a frame (square metres), and the shortest stretch of an edge that counts (m).
 const LEAST_FLOOR: f64 = 0.5;
 const SHORTEST: f64 = 0.02;
+/// A step in the edge of a floor beside a garage is taken off when it is less deep and shorter than this (m): the outside
+/// wall that goes on from the wall between the two is thicker.
+const STEP: (f64, f64) = (0.15, 0.5);
 /// Points this near a line lie on it (m).
 const ON: f64 = 1e-3;
 
@@ -106,13 +109,19 @@ impl<'a> Garages<'a> {
         let by_door = |id: ArchId| self.model.room(id).is_some_and(|r| doors.open_into(r));
         let rooms = crate::garage::rooms_of(self.model, doors, level).into_iter().map(|(id, ring)| (Some(id), by_door(id), ring));
         let others = crate::garage::unroomed(self.model, doors, level, faces).into_iter().map(|ring| (None, true, crate::poly::ensure_ccw(&ring)));
-        let one = |(room, by_door, ring): (Option<ArchId>, bool, Vec<Vec2>)| {
-            let ring = self.to_the_faces(&ring);
-            let open = self.open_sides(&ring, prints);
+        let all: Vec<(Option<ArchId>, bool, Vec<Vec2>)> = rooms
+            .chain(others)
+            .filter(|r| crate::poly::is_simple(&r.2))
+            .map(|(room, by_door, ring)| (room, by_door, self.to_the_faces(&ring)))
+            .collect();
+        let one = |(k, (room, by_door, ring)): (usize, &(Option<ArchId>, bool, Vec<Vec2>))| {
+            // What lies under the wall between two garages belongs to the first of them.
+            let next: Vec<&[Vec2]> = all[k + 1..].iter().map(|g| g.2.as_slice()).collect();
+            let open = self.open_sides(ring, prints, &next);
             let edge = room.map(|id| self.concrete_under(id, &open)).unwrap_or_default();
-            Garage { room, by_door, area: with_walls(&ring, &open), ring, edge }
+            Garage { room: *room, by_door: *by_door, area: with_walls(ring, &open), ring: ring.clone(), edge }
         };
-        rooms.chain(others).filter(|r| crate::poly::is_simple(&r.2)).map(one).collect()
+        all.iter().enumerate().map(one).collect()
     }
 
     /// The wall of the level along the edge from `a` to `b` of a ring that has it on its right, with how far off its near
@@ -146,15 +155,17 @@ impl<'a> Garages<'a> {
         inset(ring, &by).map_or_else(|| ring.to_vec(), |points| points.into_iter().map(|p| p.0).collect())
     }
 
-    /// The stretches of the sides of `ring` that no building goes on behind.
-    fn open_sides(&self, ring: &[Vec2], prints: &[Footprint]) -> Vec<Open> {
+    /// The stretches of the sides of `ring` that no wooden floor lies behind: the open air, or one of the garages `next`.
+    fn open_sides(&self, ring: &[Vec2], prints: &[Footprint], next: &[&[Vec2]]) -> Vec<Open> {
         let all: Vec<(Vec2, Vec2)> = sides(ring).collect();
         let thick: Vec<Option<(ArchId, f64)>> = all.iter().map(|e| self.wall_along(*e).map(|(w, _)| (w.id, w.thickness))).collect();
         let free = |k: usize| {
             let (a, b) = all[k];
             let out = -(b - a).normalized().perp() * (thick[k].map_or(0.0, |t| t.1) + PAST);
-            let within: Vec<(f64, f64)> = prints.iter().flat_map(|p| inside(&p.outer, a + out, b + out)).collect();
-            crate::frame::storeys::without(vec![(0.0, a.dist(b))], &within).into_iter().filter(|s| s.1 - s.0 > SHORTEST).collect::<Vec<_>>()
+            let behind = |ring: &[Vec2]| inside(ring, a + out, b + out);
+            let garages: Vec<(f64, f64)> = next.iter().flat_map(|ring| behind(ring)).collect();
+            let within = without(prints.iter().flat_map(|p| behind(&p.outer)).collect(), &garages);
+            without(vec![(0.0, a.dist(b))], &within).into_iter().filter(|s| s.1 - s.0 > SHORTEST).collect::<Vec<_>>()
         };
         let stretches: Vec<Vec<(f64, f64)>> = (0..all.len()).map(free).collect();
         let n = all.len();
@@ -256,7 +267,7 @@ pub(super) fn beside(print: &Footprint, garages: &[Garage]) -> (Vec<Vec<Beside>>
     for piece in pieces {
         let Some(outer) = piece.first().map(|r| straightened(r)).filter(|r| r.len() >= 3 && polygon_area(r) > LEAST_FLOOR) else { continue };
         inner.extend(piece.iter().skip(1).map(|hole| crate::poly::ensure_ccw(hole)));
-        out.push(sides(&outer).map(|(a, b)| of_print(print, (a, b))).collect());
+        out.push(without_steps(print, outer));
     }
     (out, inner)
 }
@@ -276,6 +287,47 @@ fn straightened(ring: &[Vec2]) -> Vec<Vec2> {
         }
     }
     out
+}
+
+/// The edges of the floor `ring`, a piece of `print`, without the small steps beside a garage.
+fn without_steps(print: &Footprint, mut ring: Vec<Vec2>) -> Vec<Beside> {
+    let edges = |ring: &[Vec2]| sides(ring).map(|(a, b)| of_print(print, (a, b))).collect::<Vec<Beside>>();
+    for _ in 0..ring.len() {
+        let all = edges(&ring);
+        let Some(less) = (0..all.len()).find_map(|k| without_step(&all, k)) else { break };
+        ring = straightened(&less);
+    }
+    edges(&ring)
+}
+
+/// `all` without the step at the edge `k`: of the two edges beside it that go the same way the short one that lies further
+/// out moves in to the line of the other.
+fn without_step(all: &[Beside], k: usize) -> Option<Vec<Vec2>> {
+    let n = all.len();
+    let at = |by: usize| all[(k + by) % n];
+    let way = |e: &Beside| (e.b - e.a).normalized();
+    let (last, step, next) = (at(n - 1), at(0), at(1));
+    let deep = (step.b - step.a).dot(way(&last).perp());
+    if n < 6 || !(step.garage && last.garage && next.garage) || deep.abs() > STEP.0 || way(&last).cross(way(&next)).abs() > ALONGSIDE {
+        return None;
+    }
+    let short = |e: &Beside| e.a.dist(e.b) < STEP.1;
+    // The corner at the far end of the short one goes to where the edge past it meets the other line.
+    let (gone, corner, line) = if deep > ON && short(&last) {
+        ([(k + n - 1) % n, k], at(n - 2), next)
+    } else if deep < -ON && short(&next) {
+        ([(k + 1) % n, (k + 2) % n], at(2), last)
+    } else {
+        return None;
+    };
+    let across = way(&corner).cross(way(&line));
+    if across.abs() < 0.3 {
+        return None;
+    }
+    let to = corner.a + way(&corner) * ((line.a - corner.a).cross(way(&line)) / across);
+    let kept_corner = if deep > 0.0 { gone[0] } else { gone[1] };
+    let on_line = if deep > 0.0 { gone[1] } else { gone[0] };
+    Some((0..n).filter(|i| *i != on_line).map(|i| if i == kept_corner { to } else { all[i].a }).filter(|p| p.is_finite()).collect())
 }
 
 /// The edge from `a` to `b` of a floor: that of `print` it lies on, or one beside a garage.

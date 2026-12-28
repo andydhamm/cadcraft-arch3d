@@ -257,6 +257,64 @@ fn settings_of_a_garage_change_nothing_and_its_walls_can_be_drawn_either_way() {
     sound("all garage", &all);
 }
 
+/// A house 5.1 m wide with a garage beside it that stands out 1.2 m: the outside wall there is thicker than the wall
+/// between the two, and the corner of its room has a step.
+fn standing_out(thick: f64) -> (ArchModel, ArchId) {
+    let mut m = round(&[(0.0, 0.0), (5.1, 0.0), (5.1, -1.2), (10.8, -1.2), (10.8, 7.0), (0.0, 7.0)]);
+    m.levels = vec![Level { name: "Main".into(), ..Default::default() }];
+    stem(&mut m, 0);
+    let id = inside(&mut m, (5.1, 0.0), (5.1, 7.0));
+    m.walls.iter_mut().filter(|w| w.id == id).for_each(|w| w.thickness = thick);
+    let h = thick / 2.0;
+    room(&mut m, 0, &rect(0.1, 0.1, 5.1 - h, 6.9));
+    let ring = [(5.2, -1.1), (10.7, -1.1), (10.7, 6.9), (5.1 + h, 6.9), (5.1 + h, 0.1), (5.2, 0.1)];
+    let id = m.push_room(Room { polygon: ring.map(|(x, y)| at(x, y)).to_vec(), room_type: GARAGE, ..Default::default() });
+    (m, id)
+}
+
+#[test]
+fn the_floor_beside_a_garage_has_no_step_where_the_outside_wall_is_thicker() {
+    for thick in [0.1, 0.12, 0.15, 0.18] {
+        let (m, id) = standing_out(thick);
+        for (name, m) in [("standing out", m.clone()), ("turned", turned(&m, 30.0))] {
+            let name = format!("{name} {thick}");
+            assert_eq!(in_the_garage(&m, id), Vec::<String>::new(), "{name}");
+            assert_eq!(overlaps(&name, &members(&m)), Vec::<String>::new());
+            assert_eq!(of(&floor(&m, 0), Rim).len(), 4, "{name}");
+        }
+    }
+}
+
+/// Under the wall between two garages lies concrete, once, and no strip of a wooden floor.
+#[test]
+fn two_garages_side_by_side_have_concrete_under_the_wall_between_them() {
+    let (mut m, first) = in_line();
+    m.rooms.retain(|r| r.id == first);
+    let wall = inside(&mut m, (9.6, 0.0), (9.6, 7.0));
+    m.rooms.iter_mut().for_each(|r| r.polygon = rect(7.05, 0.1, 9.55, 6.9).map(|(x, y)| at(x, y)).to_vec());
+    let second = room(&mut m, 0, &rect(9.65, 0.1, 11.9, 6.9));
+    make_garage(&mut m, second);
+    for (name, m) in [("side by side", m.clone()), ("turned", turned(&m, 30.0))] {
+        for id in [first, second] {
+            assert_eq!(in_the_garage(&m, id), Vec::<String>::new(), "{name}");
+        }
+        assert_eq!(overlaps(name, &members(&m)), Vec::<String>::new());
+        let w = m.wall(wall).expect("a wall");
+        assert!(!floor(&m, 0).iter().any(|x| point_in_polygon(&x.board.ring, w.start.mid(w.end))));
+        let edges = concrete(&m, ConcretePart::Edge);
+        for k in 0..=20 {
+            let p = w.start.lerp(w.end, f64::from(k) / 20.0);
+            assert_eq!(edges.iter().filter(|c| point_in_polygon(&c.ring, p)).count(), 1, "{name}: {k}");
+        }
+        assert!(edges.iter().enumerate().all(|(i, a)| edges[i + 1..].iter().all(|b| depth(&a.ring, &b.ring) < 1e-6)), "{name}");
+    }
+    // All of the house garages: no floor is left between them.
+    let mut m = m;
+    let third = room(&mut m, 0, &rect(0.1, 0.1, 6.95, 6.9));
+    make_garage(&mut m, third);
+    assert!(floors(&m).is_empty(), "{:?}", floors(&m).iter().map(|x| x.key.to_string()).collect::<Vec<_>>());
+}
+
 /// Rooms drawn by hand: over the middle of the walls, in the middle of the house, over nothing.
 #[test]
 fn a_garage_drawn_by_hand_never_panics_and_has_no_joists() {

@@ -156,15 +156,20 @@ impl Bay<'_> {
         let there = self.lines.iter().any(|l| (l.0 - s).abs() <= line.half + w / 2.0);
         let Some((middle, own)) = self.place_for_two(line) else { return };
         for gap in self.plan.gaps(d, (middle - w, middle + w)) {
+            // What runs nearly along them there, as the double boards at the edge of a room do, is under the wall already.
+            if self.ends_alongside(middle, &gap) {
+                continue;
+            }
             let cuts = cut_over(&self.crossed(middle, &gap, |k| self.bears[k]), gap);
             let ends: Vec<f64> = [gap.from].into_iter().chain(cuts.iter().map(|c| c.1)).chain([gap.to]).collect();
             for span in ends.windows(2).map(|e| (e[0], e[1])) {
                 if covered(&line.free, span) >= LEAST_WALL {
-                    if let Some(k) = own {
-                        self.doubled.push((k, span));
-                    }
-                    for by in [-w / 2.0, w / 2.0] {
-                        self.under(middle + by, span, (gap.from, gap.to));
+                    for mid in [middle - w / 2.0, middle + w / 2.0] {
+                        let there = self.under(mid, span, (gap.from, gap.to));
+                        // The joist of the layout goes on past what stands in the place of the other alone.
+                        if let Some((k, there)) = own.filter(|k| (self.lines[*k].0 - mid).abs() < 1e-6).zip(there) {
+                            self.doubled.push((k, there));
+                        }
                     }
                 } else if !there && covered(&line.all, span) >= LEAST_WALL {
                     self.under(s, span, (gap.from, gap.to));
@@ -174,10 +179,10 @@ impl Bay<'_> {
     }
 
     /// Keeps the place for the joist `mid` left of the origin from one end of `span` to the other; one that ends at the
-    /// edge of what was free for both, `most`, goes on to its own.
-    fn under(&mut self, mid: f64, span: (f64, f64), most: (f64, f64)) {
+    /// edge of what was free for both, `most`, goes on to its own. From where to where it lies then.
+    fn under(&mut self, mid: f64, span: (f64, f64), most: (f64, f64)) -> Option<(f64, f64)> {
         let half_way = (span.0 + span.1) / 2.0;
-        let Some(own) = self.plan.gaps(self.d, self.across(mid)).into_iter().find(|g| g.from < half_way && g.to > half_way) else { return };
+        let own = self.plan.gaps(self.d, self.across(mid)).into_iter().find(|g| g.from < half_way && g.to > half_way)?;
         let from = if span.0 > most.0 { span.0 } else { own.from };
         let to = if span.1 < most.1 { span.1 } else { own.to };
         let mut slants = self.slants(mid, (own.from, own.to));
@@ -187,6 +192,11 @@ impl Bay<'_> {
         if to < own.to {
             slants[1] = [0.0; 2];
         }
+        // The other stretch of a pair that is parted on one side alone finds it there.
+        if self.laid.iter().any(|(m, there, _)| (m - mid).abs() < 1e-6 && there.1.min(to) - there.0.max(from) > 1e-3) {
+            return None;
+        }
         self.laid.push((mid, (from, to), slants));
+        Some((from, to))
     }
 }
