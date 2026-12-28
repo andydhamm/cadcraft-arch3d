@@ -180,6 +180,8 @@ struct Stick {
     width: f64,
     /// How many boards lie side by side here.
     boards: u32,
+    /// Whether they do from end to end: a double joist, not two that lap.
+    paired: bool,
     handle: Handle,
 }
 
@@ -201,6 +203,7 @@ impl Stick {
             across: (side.0 + side.1) / 2.0,
             width: side.1 - side.0,
             boards: m.size.plies.max(1),
+            paired: false,
             handle: handle_of(m),
         })
     }
@@ -252,6 +255,7 @@ fn bundled(sticks: Vec<Stick>) -> BTreeMap<Kind, Vec<Stick>> {
                     // One right over the other is no further board beside it.
                     if hi - lo > o.width + 2e-3 {
                         o.boards += s.boards;
+                        o.paired |= (o.along.0 - s.along.0).abs().max((o.along.1 - s.along.1).abs()) < o.width + s.width;
                     }
                     (o.across, o.width) = ((lo + hi) / 2.0, hi - lo);
                     o.along = (o.along.0.min(s.along.0), o.along.1.max(s.along.1));
@@ -820,7 +824,7 @@ pub fn framing_plan(model: &ArchModel, house: &HouseFrame, level: Option<u32>, p
             let along = (b.start.dot(dir).min(b.end.dot(dir)), b.start.dot(dir).max(b.end.dot(dir)));
             let size = LumberSize::new(b.width, b.depth);
             let (framed, role, across) = (Framed::Floor, MemberRole::Header, b.start.dot(dir.perp()));
-            let stick = Stick { framed, role, size, dir, along, across, width: b.width, boards: 1, handle: beam_handle(b.id) };
+            let stick = Stick { framed, role, size, dir, along, across, width: b.width, boards: 1, paired: false, handle: beam_handle(b.id) };
             let text = format!("Beam {}", stick.text());
             labels.beside(&stick, &text, None);
         }
@@ -865,7 +869,14 @@ fn set_distances(model: &ArchModel, house: &HouseFrame, level: Option<u32>) -> V
 /// The sizes of the headers and the ridges beside them, then those of the joists and rafters between them.
 fn size_labels((model, house): (&ArchModel, &HouseFrame), level: Option<u32>, sticks: Vec<Stick>, labels: &mut Labels) {
     let out = outward(model, model.walls.iter().filter(|w| on_level(model, w, level)));
-    let all = bundled(sticks);
+    let mut all = bundled(sticks);
+    // The double joists under walls are no part of the layout.
+    let mut under_walls: Vec<(Kind, Stick)> = Vec::new();
+    for (kind, list) in all.iter_mut().filter(|(k, _)| k.0 != Framed::Roof && k.1 == MemberRole::Joist) {
+        let (paired, single): (Vec<Stick>, Vec<Stick>) = std::mem::take(list).into_iter().partition(|s| s.paired);
+        *list = single;
+        under_walls.extend(paired.into_iter().map(|s| (kind.clone(), s)));
+    }
     let usual: Vec<(Framed, String)> = all.iter().filter(|((_, role, ..), _)| in_fields(*role)).map(|(k, _)| (k.0, k.2.clone())).collect();
     let mut told: Vec<(Framed, MemberRole, String)> = Vec::new();
     let walls: Vec<&Wall> = model.walls.iter().filter(|w| on_level(model, w, level)).collect();
@@ -891,6 +902,9 @@ fn size_labels((model, house): (&ArchModel, &HouseFrame), level: Option<u32>, st
             }
         }
     }
+    for (_, s) in &under_walls {
+        doubles.entry(s.text()).or_default().push(s);
+    }
     for (text, mut list) in doubles {
         let under_a_wall = |s: &Stick| walls.iter().any(|w| crate::poly::point_segment_dist(s.middle(), w.start, w.end) < w.thickness);
         let long = |s: &Stick| s.along.1 - s.along.0;
@@ -904,7 +918,8 @@ fn size_labels((model, house): (&ArchModel, &HouseFrame), level: Option<u32>, st
         .iter()
         .map(|(kind, list)| {
             let others = all.iter().filter(|(k, _)| k != kind && (k.0, k.3) == (kind.0, kind.3) && k.1 != MemberRole::Blocking);
-            fields(list, &others.flat_map(|(_, o)| o).collect::<Vec<_>>(), &distances(list, &set))
+            let own = under_walls.iter().filter(|(k, _)| (k.0, k.3) == (kind.0, kind.3)).map(|(_, s)| s);
+            fields(list, &others.flat_map(|(_, o)| o).chain(own).collect::<Vec<_>>(), &distances(list, &set))
         })
         .collect();
     // Stubs beside a hole are of the field they were cut from.

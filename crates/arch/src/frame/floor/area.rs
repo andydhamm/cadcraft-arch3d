@@ -299,6 +299,12 @@ pub(super) struct Gap {
     pub held: [bool; 2],
 }
 
+impl Gap {
+    pub fn new(from: f64, to: f64, held: [bool; 2]) -> Gap {
+        Gap { from, to, held }
+    }
+}
+
 /// A floor while it is laid out: its edges, and what stands in it already.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Plan {

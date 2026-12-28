@@ -20,11 +20,11 @@ pub(super) fn sound(name: &str, m: &ArchModel) {
     assert_eq!(loose(name, m), Vec::<String>::new());
 }
 
-fn count(m: &ArchModel, level: u32, role: MemberRole) -> usize {
+pub(super) fn count(m: &ArchModel, level: u32, role: MemberRole) -> usize {
     of(&floor(m, level), role).len()
 }
 
-fn longest(m: &ArchModel, level: u32) -> f64 {
+pub(super) fn longest(m: &ArchModel, level: u32) -> f64 {
     of(&floor(m, level), Joist).iter().map(|x| x.length).fold(0.0, f64::max)
 }
 
@@ -36,7 +36,7 @@ pub(super) fn turned_to(degrees: f64) -> RoomFraming {
     RoomFraming { joist_direction: Some(degrees), ..Default::default() }
 }
 
-fn spaced(by: f64) -> RoomFraming {
+pub(super) fn spaced(by: f64) -> RoomFraming {
     RoomFraming { joist_spacing: Some(by), ..Default::default() }
 }
 
@@ -45,7 +45,7 @@ fn sized(name: &str) -> RoomFraming {
 }
 
 /// Two storeys with an outline like `corners` on a stem wall, no rooms.
-fn stacked(corners: &[(f64, f64)]) -> ArchModel {
+pub(super) fn stacked(corners: &[(f64, f64)]) -> ArchModel {
     let mut m = round(corners);
     m.levels = vec![Level { name: "Main".into(), ..Default::default() }];
     stem(&mut m, 0);

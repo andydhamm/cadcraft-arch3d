@@ -187,6 +187,7 @@ fn input((model, timber, strips): (&ArchModel, &Timber, &Strips), (all, doors): 
         rooms: over,
         stairs,
         wells,
+        standing: super::under_walls::standing(model, strips, l, &below),
         blocks: beside_it(strips, l, &below),
         below,
         garages,

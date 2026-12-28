@@ -100,18 +100,22 @@ fn extent(rings: &[Vec<Edge>], d: Vec2) -> (f64, f64) {
 }
 
 /// How much further the right and the left side of a joist go at its start and at its end.
-type Slants = [[f64; 2]; 2];
+pub(super) type Slants = [[f64; 2]; 2];
 
 /// A field with its joists running along `d`.
 pub(super) struct Bay<'a> {
-    field: &'a Field,
-    d: Vec2,
-    plan: Plan,
+    pub(super) field: &'a Field,
+    pub(super) d: Vec2,
+    pub(super) plan: Plan,
     pub out: Vec<Piece>,
     /// The middles of the double joists beside holes, and what is free along each.
     beside_holes: Vec<(f64, Gap, Slants)>,
     /// The middles of the joists on their layout, and what is free along each.
-    lines: Vec<(f64, Vec<Gap>)>,
+    pub(super) lines: Vec<(f64, Vec<Gap>)>,
+    /// The joists under walls that run along them: their middle, from where to where, and how they are cut.
+    pub(super) laid: Vec<(f64, (f64, f64), Slants)>,
+    /// The joists on their layout that have two boards there, by their place in `lines`, and from where to where.
+    pub(super) doubled: Vec<(usize, (f64, f64))>,
     /// The carriers they cross, by their place in the field.
     crossings: Vec<(usize, Crossing)>,
     /// Which carriers the joists rest on.
@@ -150,6 +154,8 @@ impl<'a> Bay<'a> {
             out: Vec::new(),
             beside_holes: Vec::new(),
             lines: Vec::new(),
+            laid: Vec::new(),
+            doubled: Vec::new(),
             crossings,
             bears,
             longest: 0.0,
@@ -183,7 +189,7 @@ impl<'a> Bay<'a> {
         bay
     }
 
-    fn across(&self, s: f64) -> (f64, f64) {
+    pub(super) fn across(&self, s: f64) -> (f64, f64) {
         (s - self.field.width / 2.0, s + self.field.width / 2.0)
     }
 
@@ -302,7 +308,7 @@ impl<'a> Bay<'a> {
 
     /// How much further than `span` both sides of the joist `mid` left of the origin go at its two ends, to be cut along
     /// what it ends at where that runs at a slant across it.
-    fn slants(&self, mid: f64, span: (f64, f64)) -> Slants {
+    pub(super) fn slants(&self, mid: f64, span: (f64, f64)) -> Slants {
         let mut out = Slants::default();
         if !self.slanted {
             return out;
@@ -343,7 +349,7 @@ impl<'a> Bay<'a> {
     }
 
     /// The carriers that `count` a joist crosses in `gap`, in order: which one, where, and how far it lies on it.
-    fn crossed(&self, mid: f64, gap: &Gap, count: impl Fn(usize) -> bool) -> Vec<(usize, f64, f64)> {
+    pub(super) fn crossed(&self, mid: f64, gap: &Gap, count: impl Fn(usize) -> bool) -> Vec<(usize, f64, f64)> {
         let on = |(k, c): &(usize, Crossing)| c.at(mid).map(|(u, half)| (*k, u, half));
         let within = |x: &(usize, f64, f64)| count(x.0) && x.1 > gap.from + 0.05 && x.1 < gap.to - 0.05;
         let mut out: Vec<_> = self.crossings.iter().filter_map(on).filter(within).collect();
@@ -411,12 +417,26 @@ impl<'a> Bay<'a> {
         let mut pieces: Vec<(f64, (f64, f64))> = Vec::new();
         let mut on = vec![Vec::new(); self.field.carriers.len()];
         let mut all: Vec<f64> = Vec::with_capacity(self.lines.len());
-        for (mid, gaps) in std::mem::take(&mut self.lines) {
+        // Those under walls lie end to end; the others lap beside them where there is room.
+        let laid = std::mem::take(&mut self.laid);
+        for (mid, span, slants) in &laid {
+            let gap = Gap::new(span.0 - 0.1, span.1 + 0.1, [true; 2]);
+            self.crossed(*mid, &gap, |k| self.bears[k]).iter().for_each(|c| on[c.0].push(*mid));
+            all.push(*mid);
+            self.plan.taken.push((self.cut_shape(*mid, *span, slants), true));
+            self.board(MemberRole::Joist, *mid, *span, slants);
+        }
+        for (k, (mid, gaps)) in std::mem::take(&mut self.lines).into_iter().enumerate() {
             all.push(mid);
             for gap in &gaps {
                 let crossed = self.crossed(mid, gap, |k| self.bears[k]);
                 crossed.iter().for_each(|c| on[c.0].push(mid));
-                pieces.extend(self.lapped(mid, *gap, &cut_over(&crossed, *gap)));
+                let cuts = cut_over(&crossed, *gap);
+                if self.doubled.iter().any(|(n, span)| *n == k && span.0 < gap.to && span.1 > gap.from) {
+                    pieces.extend(self.beside_the_doubled(k, (mid, *gap), &cuts));
+                } else {
+                    pieces.extend(self.lapped(mid, *gap, &cuts));
+                }
             }
         }
         if pieces.len() > MOST {
@@ -429,6 +449,12 @@ impl<'a> Bay<'a> {
         }
         self.over(&on, &all);
         let Some(blocked) = blocked else { return };
+        if !laid.is_empty() {
+            // Of two side by side the one further left has the next gap beside it.
+            let next_to = |a: f64| laid.iter().any(|o| (o.0 - a - w).abs() < 1e-6);
+            pieces.extend(laid.iter().filter(|l| !next_to(l.0)).map(|l| (l.0, l.1)));
+            pieces.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.0.total_cmp(&b.1.0)));
+        }
         for (k, (s, span)) in pieces.iter().enumerate() {
             let next = pieces.iter().skip(k + 1).find(|(t, other)| *t > s + 1.5 * w && other.0.max(span.0) < other.1.min(span.1) - LEAST_PIECE);
             let Some((_, other)) = next else { continue };
@@ -463,6 +489,17 @@ impl<'a> Bay<'a> {
             odd[n].unwrap_or((mid, (from, to)))
         };
         (0..=cuts.len()).map(one).collect()
+    }
+
+    /// The pieces of the joist `mid` left of the origin in `gap`, the `k`th of the layout, that are not doubled: they end at
+    /// those that are, over the middle of what carries both.
+    fn beside_the_doubled(&self, k: usize, (mid, gap): (f64, Gap), cuts: &[(usize, f64, f64)]) -> Vec<(f64, (f64, f64))> {
+        let ends: Vec<f64> = [gap.from].into_iter().chain(cuts.iter().map(|c| c.1)).chain([gap.to]).collect();
+        let is_doubled = |s: &(f64, f64)| {
+            let half_way = (s.0 + s.1) / 2.0;
+            self.doubled.iter().any(|(n, span)| *n == k && span.0 < half_way && span.1 > half_way)
+        };
+        ends.windows(2).map(|e| (e[0], e[1])).filter(|s| !is_doubled(s)).map(|s| (mid, s)).collect()
     }
 
     /// The place of a joist over `span` with its middle at `mid`, when there is room; where it is not cut it goes to the
@@ -538,7 +575,7 @@ pub(super) fn into(a: &[Vec2], b: &[Vec2]) -> f64 {
 }
 
 /// Which of the carriers `all` a joist crosses in `gap` cut it: one with another place it rests on to both sides of it.
-fn cut_over(all: &[(usize, f64, f64)], gap: Gap) -> Vec<(usize, f64, f64)> {
+pub(super) fn cut_over(all: &[(usize, f64, f64)], gap: Gap) -> Vec<(usize, f64, f64)> {
     let mut out: Vec<(usize, f64, f64)> = Vec::new();
     let mut last = gap.held[0].then_some(gap.from);
     for (n, c) in all.iter().enumerate() {

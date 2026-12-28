@@ -498,6 +498,17 @@ cargo run -q -p cadcraft-cli -- run --metric \
     nothing under it is framed all the same, and `notes` names it, as it names a wall that stands beside the wall below,
     joists that run more than 6.1 m with nothing under them, and double boards that end in the air, as at the inner corner of an L-shaped
     stair: a post is needed there, and none is drawn.
+  - **Walls along the joists.** An inside wall that runs the way of the joists stands on a double joist. Where a joist
+    of the layout lies under the wall a second one goes beside it; elsewhere two lie side by side under the middle of the
+    wall. The joists beside them keep their places. A wall counts as along the joists when it is less than 1.15 degrees
+    off them, by the joists of its own room where that has its own. A door in the wall changes nothing. The two go from
+    one support of the joists to the next, in every such stretch with 0.6 m or more of the wall on it, so a wall shorter
+    than that gets none. Where the wall ends over a hole they end at its header, and along a hole the double joists there
+    carry it. Two walls side by side have two joists each; walls so close that these would stand in one another share
+    them. Right over a wall or a beam that runs the same way under the floor one joist is enough, unless `bearing` says
+    that this wall carries nothing. An outside wall, a curved one, and one whose studs come up from the storey below
+    (`balloon`) get none. The framing plan gives their size as it does for other double boards (`(2) 2x10`), and
+    `memberList` has each of the two as a `joist`. `room.framing` sets their size with that of the others.
   - **Garages.** The floor of a garage is cement, concrete or gravel, never wood: no joists, rims, blocking or plates lie
     in it, on any level and any foundation, and `room.framing` refuses it. A room of type `garage` is one. A room without
     a type (`other`) counts as one when a garage door opens into it, and so does a part of the plan with a garage door

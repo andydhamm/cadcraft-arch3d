@@ -18,6 +18,7 @@ use area::{Along, Band, Edge, Plan, Rings, along_edge, combined, inset, sides, s
 use field::{Bay, Carrier, Field, Piece};
 use garage::Garage;
 use slant::{Boxed, squared};
+use under_walls::Standing;
 
 mod area;
 mod field;
@@ -27,6 +28,7 @@ mod outline;
 mod slant;
 #[cfg(test)]
 mod tests;
+mod under_walls;
 
 pub use garage::{Concrete, ConcretePart};
 pub(super) use input::{Prints, Strips, has_joists, inputs, is_framed};
@@ -199,6 +201,8 @@ pub(super) struct FloorIn {
     wells: Vec<Vec<Vec2>>,
     stairs: usize,
     below: Vec<Below>,
+    /// The inside walls that stand on it.
+    standing: Vec<Standing>,
     /// What stands beside the floor and reaches into its height, as concrete walls round a garage that lies lower do.
     blocks: Vec<(Vec<Vec2>, (f64, f64))>,
     /// The garages on the level: no wood lies in their floors.
@@ -411,7 +415,7 @@ impl<'a> Laying<'a> {
 /// `i` with the inside walls the joists rest on said, and without the others: what is left tells whether another frame
 /// is to be laid out.
 pub(super) fn settled(i: &FloorIn, timber: &Timber) -> FloorIn {
-    if i.below.is_empty() {
+    if i.below.is_empty() && i.standing.is_empty() {
         return i.clone();
     }
     let mut l = Laying::new(i, timber, true);
@@ -430,6 +434,10 @@ pub(super) fn settled(i: &FloorIn, timber: &Timber) -> FloorIn {
         }
         chosen || stays || corners || plated.iter().any(|p| p.touches(b))
     });
+    // A wall across the joists stands on many of them.
+    let own = i.rooms.iter().filter_map(|r| r.framing.as_ref()?.joist_direction).map(direction_of);
+    let ways: Vec<Vec2> = out.ways.iter().map(|w| w.1).chain(own).collect();
+    out.standing.retain(|s| ways.iter().any(|d| s.runs_along(*d)));
     out
 }
 
@@ -724,6 +732,9 @@ impl Laying<'_> {
             return far;
         }
         let blocked: Vec<&RoomOver> = self.i.rooms.iter().filter(|r| r.framing.as_ref().is_some_and(|f| f.blocking == Some(true))).collect();
+        if !matches!(part.is, For::Corner(_)) {
+            bay.under_walls(&self.i.standing, z.0);
+        }
         let in_one = |p: Vec2| blocked.iter().any(|r| cadcraft_geom::point_in_polygon(&r.ring, p));
         bay.joists((!blocked.is_empty()).then_some(in_one));
         let (out, full) = (bay.out, bay.full);

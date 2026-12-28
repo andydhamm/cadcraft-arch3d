@@ -441,3 +441,42 @@ fn a_beam_that_lies_under_the_joists_without_touching_them_is_not_outlined() {
         assert_eq!(p.labels.iter().any(|l| l.text.contains("beams below")), shown, "{top}");
     }
 }
+
+/// The double joists under walls that run along the joists have the label of double boards, one for each size, and no
+/// distance is measured to them.
+#[test]
+fn double_joists_under_walls_are_said_to_be_double() {
+    for degrees in [0.0_f64, 30.0] {
+        for (x, off) in [(3.1, 0.0), (4.6, 0.0), (3.1, 0.3)] {
+            let mut m = over_walls(&[(0.0, 0.0), (9.0, 0.0), (9.0, 6.0), (0.0, 6.0)], &[]);
+            let bare = plan(&m, 1, FrameParts { roofs: false, ..ALL });
+            assert!(!texts(&bare).iter().any(|t| t.0 == "(2) 2x10"));
+            for x in std::iter::once(x).chain((off > 0.0).then_some(x + off)) {
+                m.push_wall(Wall { exterior: false, height: 2.4, base_level: 1, ..Wall::new(Vec2::new(x, 0.0), Vec2::new(x, 6.0), 0.12) });
+            }
+            let turn = |p: &mut Vec2| *p = p.rotate(degrees.to_radians());
+            m.walls.iter_mut().flat_map(|w| [&mut w.start, &mut w.end]).chain(m.rooms.iter_mut().flat_map(|r| &mut r.polygon)).for_each(turn);
+            let p = plan(&m, 1, FrameParts { roofs: false, ..ALL });
+            let what = format!("{x} {off} {degrees}");
+            assert_eq!(texts(&p).iter().filter(|t| t.0 == "(2) 2x10").count(), 1, "{what}: {:?}", texts(&p));
+            assert!(assert_true(&m, &p, 1, &what).iter().any(|t| t == "2x10 @ 406"), "{what}");
+            assert_clear(&m, &p, &what);
+        }
+    }
+}
+
+/// A garage has no joists in the plan of its floor, and what is under its concrete is no support of joists.
+#[test]
+fn the_plan_of_a_garage_has_no_joists() {
+    let mut m = house(0.0);
+    let id = m.rooms[0].id;
+    m.rooms[0].room_type = RoomType::Garage;
+    let p = plan(&m, 0, FrameParts { roofs: false, ..ALL });
+    let ring = m.room(id).unwrap().polygon.clone();
+    let floor = [MemberRole::Joist, MemberRole::Rim, MemberRole::Blocking, MemberRole::Header, MemberRole::Trimmer];
+    let wood = |l: &&super::PlanLine| l.layer == LAYER_FRAME_FLOOR && floor.iter().any(|r| l.kind == PlanLineKind::Member(*r));
+    assert!(p.lines.iter().filter(wood).count() > 40);
+    assert!(p.lines.iter().filter(wood).all(|l| !cadcraft_geom::point_in_polygon(&ring, l.a.mid(l.b))));
+    let sizes: Vec<_> = texts(&p).into_iter().filter(|t| t.0.contains('@')).collect();
+    assert!(sizes.len() == 1 && !cadcraft_geom::point_in_polygon(&ring, sizes[0].1.at), "{sizes:?}");
+}

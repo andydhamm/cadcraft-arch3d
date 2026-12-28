@@ -14,6 +14,7 @@ use MemberRole::{Blocking, Header, Joist, Ledger, Plate, Rim, SillPlate, Trimmer
 
 mod cases;
 mod garages;
+mod under_walls;
 
 /// The largest gap two pieces that touch have between them (m).
 const TOUCH: f64 = 2e-3;
