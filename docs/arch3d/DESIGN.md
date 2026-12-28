@@ -1220,23 +1220,42 @@ A drawing lists the installed catalogs its library items come from, so that whoe
   `ui-egui` and the apps may use it; `cargo xtask layers` refuses anything else. So the engine, where every command, script,
   drawing and agent request runs, and the agent server have no way to start a download: there is no parameter to guard. The two
   callers are the Download button and the flags `packs --download` and `run --download-packs`.
-- **An agent cannot press the button.** Agents drive the window through synthetic input. `CadApp::take_synthetic_batch`, the one
-  way in for it, marks the time; a yes within a second of it is refused and the question says why. Not Now and Keep Mine are
-  open to everybody. `mcp` has no download flag, for whoever starts the server is often a program too. Somebody who can run any
-  program on the computer can download without us; this keeps permission from being given by a drawing, a command or a
-  connected agent.
+- **An agent cannot answer.** Agents drive the window through synthetic input. `CadApp::take_synthetic_batch`, the one way in
+  for it, marks the pass that gets it (`synthetic_injected`), and `by_hand::Gate` looks at the origin of the input itself: an
+  answer counts when the mouse button went down and up again, or a key was pressed, or a screen reader asked, in passes with no
+  program's input in them. No clock takes part in that. All that speaks for a person goes through the gate: Download,
+  Replace, Keep Mine, the ticks, the wish not to be asked again, and Not Now where a script waits for it. A program can put
+  the keyboard nowhere in the question. A program may open the question from the list; it then says that a program did. Not
+  Now without a script is open to everybody. `mcp` has no download flag, for whoever starts the server is often a program too.
+  Somebody who can run any program on the computer can download without us; this keeps permission from being given by a
+  drawing, a command or a connected agent.
+- **Nothing is answered by accident.** The question takes no answer until it was on the screen unchanged for half a second and
+  three frames: a click that was on its way, or that was made during a slow frame, was meant for something else.
+- **A script is put aside only for somebody free.** SCRIPT that lists missing catalogs waits for the answer. One that an agent
+  held to folders starts is run at once, with stand-ins: later, nothing would hold it to its folders.
 - **What is asked for.** `PackAddress`: ASCII, `https`, a public host name, port 443, no user name, no number for a host.
   Redirects (at most 5) are taken one at a time and held to the same rule. The resolver that the connection uses refuses a name
   if any of its addresses is not public (`is_public`), so a second look-up cannot differ. No proxy: it would do the look-up.
-  The request has `User-Agent: CADCraft`, no cookies and no encodings.
+  The request has `User-Agent: CADCraft`, no cookies and no encodings; an answer with any `Content-Encoding` is refused. The
+  whole download may take three minutes and a second for each 24 KiB (`Pace`), so a server that drips is left. The button names
+  the websites; the result names the one the file came from in the end, for each may send on to another.
 - **What is taken.** Exactly `bytes` bytes, then the SHA-256, then the archive's list (metered: at most 16 MiB of it is read),
-  then every entry: relative names without `..`, dot files, device names or links; `catalog.json`, `.glb`, `.png`, `.jpg`,
+  then every entry: relative names without `..`, dot files, device names (`doc::arch::awkward_name`) or links; `catalog.json`, `.glb`, `.png`, `.jpg`,
   `.hdr`, `.md`, `.txt`; 60,000 files, 4 GiB in all, 256 MiB each, a ratio of 200 over 1 MiB; no size but the listed one. Only
   then is anything written, into `installed/.fetch-*`, and `library.install`'s own checks follow. The folder goes when the fetch
   ends, however it ends; one left by a crash is swept a day later.
+- **What the check says.** That the file is the one the drawing names, not who made it: whoever wrote the drawing wrote the
+  address and the checksum. The question and the guide say so.
+- **Memory and time.** `install` reads and checks each file once, however many entries name it, and writes it at once, so one
+  file is in memory at a time. A model's pictures are decoded once each. Cancel is looked at inside a model too
+  (`cadcraft_doc::work`).
 - **One name, one address.** `installed/<name>/pack.json`, written by the installer, says where a catalog came from. Another
-  address for the same name needs a yes of its own (`replaces`). The zip must hold the catalog it was listed as, and an item id
-  another catalog has is left out, as with any install.
+  address for the same name needs a yes of its own (`replaces`), and a name that differs by case is the same name. What is there
+  is looked at when the fetch begins and again after it was moved aside for the swap; it goes back when it may not go. The zip must
+  hold the catalog it was listed as, and an item id another catalog has is left out, as with any install.
+- **An id is not a proof.** An item counts as one of a listed package only when the library has it from the installed catalog of
+  that name and address (`packs::own_item`; a catalog installed from a folder has no address and is taken at its name). If
+  another catalog took the ids, the drawing shows stand-ins, and the list, the question and the log name that catalog.
 
 ### Stand-ins
 

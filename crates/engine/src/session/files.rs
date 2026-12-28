@@ -41,7 +41,8 @@ impl Session {
         let labels = cmd::blocks::roomtag::refresh_opened(&mut self.docs[i].doc).opening_notes();
         labels.into_iter().for_each(|n| self.echo(n));
         let arch = &self.docs[i].doc.arch;
-        let notes = [crate::library::packs::missing_note(arch, &self.library), crate::library::packs::version_note(arch, &self.library)];
+        use crate::library::packs::{in_the_way_note, missing_note, version_note};
+        let notes = [missing_note(arch, &self.library), version_note(arch, &self.library), in_the_way_note(arch, &self.library)];
         notes.into_iter().flatten().for_each(|n| self.echo(n));
         i
     }

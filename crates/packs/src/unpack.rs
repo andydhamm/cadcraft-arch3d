@@ -5,6 +5,7 @@ use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
+use cadcraft_doc::arch::{awkward_name, shown_name};
 use cadcraft_engine::library::catalog::{MAX_CATALOG_BYTES, MAX_ITEM_FILE_BYTES, join_relative, safe_relative};
 use zip::CompressionMethod;
 use zip::read::{ZipArchive, ZipFile};
@@ -58,11 +59,12 @@ impl<R: Seek> Seek for Metered<R> {
 }
 
 fn refused(why: impl std::fmt::Display) -> FetchError {
-    FetchError::Refused(format!("the file cannot be used: {why}"))
+    FetchError::Refused(format!("the file cannot be used: {}", shown_name(&why.to_string(), 200)))
 }
 
 /// Unpack the archive `file` into the new folder `into`. Every entry is looked at before the first is written.
-pub fn unpack(file: &Path, into: &Path, limits: &Limits, progress: &Progress) -> Result<(), FetchError> {
+/// The answer is how many bytes the files have.
+pub fn unpack(file: &Path, into: &Path, limits: &Limits, progress: &Progress) -> Result<u64, FetchError> {
     let disk = |e: std::io::Error| FetchError::Failed(format!("cannot unpack the file: {e}"));
     let from = Metered { from: BufReader::new(File::open(file).map_err(disk)?), left: MAX_LIST_BYTES };
     let mut archive = ZipArchive::new(from).map_err(refused)?;
@@ -71,6 +73,9 @@ pub fn unpack(file: &Path, into: &Path, limits: &Limits, progress: &Progress) ->
     }
     let mut plan = Plan { limits, names: BTreeSet::new(), bytes: 0, files: Vec::new() };
     for i in 0..archive.len() {
+        if progress.cancelled() {
+            return Err(FetchError::Cancelled);
+        }
         if archive.len() > limits.files {
             return Err(refused(format!("more than {} files", limits.files)));
         }
@@ -119,7 +124,7 @@ pub fn unpack(file: &Path, into: &Path, limits: &Limits, progress: &Progress) ->
             return Err(refused(format!("`{name}` is longer than its list says")));
         }
     }
-    Ok(())
+    Ok(bytes)
 }
 
 /// The files to be written, as far as they were looked at.
@@ -178,10 +183,7 @@ impl Plan<'_> {
 
 /// Whether a part of a path means something else, or cannot be made, on some system.
 fn awkward(part: &str) -> bool {
-    let stem = part.split('.').next().unwrap_or(part).to_ascii_uppercase();
-    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-        || stem.strip_prefix("COM").or_else(|| stem.strip_prefix("LPT")).is_some_and(|n| n.len() == 1 && n != "0");
-    device || part.ends_with(['.', ' ']) || part.contains(['<', '>', '"', '|', '?', '*'])
+    awkward_name(part) || part.contains(['<', '>', '"', '|', '?', '*'])
 }
 
 /// The largest a file of this name may be; `None` for a kind no package holds.

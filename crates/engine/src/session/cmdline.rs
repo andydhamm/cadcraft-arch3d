@@ -297,7 +297,8 @@ impl Session {
     /// and runs it once it has its answer.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn hold_script(&mut self, path: &str) -> bool {
-        if !self.asks_for_catalogs || !self.person_input() || crate::file_access::check_read(path).is_err() {
+        // A script of somebody held to some folders is not held back: it would run later, when nothing holds it to them.
+        if !self.asks_for_catalogs || !self.person_input() || crate::file_access::current().is_some() {
             return false;
         }
         let Ok(bytes) = crate::capped_read::read_capped(std::path::Path::new(path), cmd::file::MAX_SCRIPT_BYTES) else { return false };

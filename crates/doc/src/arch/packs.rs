@@ -205,6 +205,28 @@ fn check_name(name: &str) -> Result<(), String> {
     if name.is_empty() || name.len() > MAX_PACK_NAME || name.starts_with('.') || !name.chars().all(ok) {
         return Err(format!("a catalog's name is letters a-z, digits, `.`, `_` and `-`, at most {MAX_PACK_NAME} of them"));
     }
+    if awkward_name(name) {
+        return Err(format!("`{name}` cannot be a catalog's name: some systems have another use for it"));
+    }
+    Ok(())
+}
+
+/// Whether some system cannot make a file or folder `name`, or takes it for something else: a device of Windows, whatever
+/// follows its first dot, or a name that loses the dot or space at its end.
+pub fn awkward_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name).trim_end().to_uppercase();
+    let numbered = |n: &str| matches!(n, "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "\u{b9}" | "\u{b2}" | "\u{b3}");
+    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$" | "CLOCK$")
+        || stem.strip_prefix("COM").or_else(|| stem.strip_prefix("LPT")).is_some_and(numbered);
+    device || name.ends_with(['.', ' '])
+}
+
+/// Whether `version` is one: letters, digits and `. _ + -`, so that nothing else can be said in its place.
+fn check_version(version: &str) -> Result<(), String> {
+    let ok = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '+' | '-');
+    if version.len() > MAX_VERSION || !version.chars().all(ok) {
+        return Err(format!("the version must be at most {MAX_VERSION} letters a-z, digits, `.`, `_`, `+` and `-`"));
+    }
     Ok(())
 }
 
@@ -223,9 +245,14 @@ fn hidden(c: char) -> bool {
 }
 
 /// `text`, a stranger's word such as a file's name, as it can stand in a question: at most `most` characters, and none
-/// that hides or turns round what is beside it.
+/// that hides or turns round what is beside it. Spaces in a row are one, so that it cannot pass for lines of its own.
 pub fn shown_name(text: &str, most: usize) -> String {
-    let mut plain = text.chars().filter(|c| !hidden(*c));
+    let mut last = ' ';
+    let single = |c: char| {
+        let c = if c.is_whitespace() { ' ' } else { c };
+        (c != ' ' || last != ' ').then(|| last = c).map(|()| c)
+    };
+    let mut plain = text.trim().chars().filter(|c| c.is_whitespace() || !hidden(*c)).filter_map(single);
     let mut out: String = plain.by_ref().take(most).collect();
     if plain.next().is_some() {
         out.push('…');
@@ -291,7 +318,7 @@ impl PlanPack {
     /// this is not kept.
     pub fn check_texts(&self) -> Result<(), String> {
         check_name(&self.name)?;
-        plain("version", &self.version, MAX_VERSION)?;
+        check_version(&self.version)?;
         plain("license", &self.license, MAX_LICENCE)?;
         plain("address", &self.address, MAX_ADDRESS)?;
         plain("sha256", &self.sha256, 64)?;
@@ -508,7 +535,25 @@ mod tests {
     fn a_strangers_name_is_shown_short_and_without_hidden_letters() {
         assert_eq!(shown_name("Garden plan.dxf", 60), "Garden plan.dxf");
         assert_eq!(shown_name("fxd.\u{202e}exe\u{200b}\n plan", 60), "fxd.exe plan");
+        assert_eq!(shown_name(" CC0      Address\t\t https://a.example.com ", 60), "CC0 Address https://a.example.com");
         assert_eq!(shown_name(&"a".repeat(500), 60).chars().count(), 61);
+    }
+
+    #[test]
+    fn a_name_is_one_on_every_system_and_a_version_is_only_that() {
+        for name in ["CON", "nul", "Aux.set", "com1", "LPT9.x", "garden-set.", "conout$"] {
+            assert!(PlanPack { name: name.into(), ..entry() }.check().is_err(), "{name}");
+        }
+        assert!(awkward_name("COM\u{b9}.glb") && awkward_name("CON .glb") && awkward_name("a.glb "));
+        for name in ["garden-set", "Console", "com10", "community", "null-set", "a.con"] {
+            assert!(PlanPack { name: name.into(), ..entry() }.check().is_ok(), "{name}");
+        }
+        for version in ["1 - verified by CADCraft", "1\n2", "1 ", "\u{661}", &"1".repeat(33)] {
+            assert!(PlanPack { version: version.into(), ..entry() }.check().is_err(), "{version:?}");
+        }
+        for version in ["", "1.2.0", "2026-12-28", "v3_rc.1+b7"] {
+            assert!(PlanPack { version: version.into(), ..entry() }.check().is_ok(), "{version:?}");
+        }
     }
 
     #[test]

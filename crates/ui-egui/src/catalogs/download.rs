@@ -4,16 +4,15 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
-use cadcraft_doc::arch::PlanPack;
+use cadcraft_doc::arch::{PlanPack, shown_name};
 use cadcraft_engine::HeldScript;
-use cadcraft_engine::library::Installed;
 use cadcraft_engine::library::packs::Filler;
-use cadcraft_packs::{FetchError, Progress, Shelf, Stage, fetch};
+use cadcraft_packs::{FetchError, Fetched, Progress, Shelf, Stage, fetch};
 
 use super::{buttons, corner, plain_button, run_script, size_text};
 use crate::CadApp;
 
-type Results = Vec<(String, Result<Installed, FetchError>)>;
+type Results = Vec<(String, Result<Fetched, FetchError>)>;
 
 /// A download that goes on.
 pub(super) struct Job {
@@ -93,11 +92,13 @@ fn finish(app: &mut CadApp, results: Results, script: Option<HeldScript>) {
     app.catalogs.filler = Some(Filler::new(&mut app.session)).filter(|f| !f.is_read());
 }
 
-fn said(name: &str, result: &Result<Installed, FetchError>) -> Vec<String> {
+fn said(name: &str, result: &Result<Fetched, FetchError>) -> Vec<String> {
     match result {
         Ok(done) => {
-            let mut out =
-                vec![crate::tf!("{name} is downloaded. You can use its {count} things in all your plans.", name = name, count = done.items)];
+            let mut out = vec![
+                crate::tf!("{name} is downloaded. You can use its {count} things in all your plans.", name = name, count = done.items),
+                crate::tf!("The file came from {site}. It takes {size} on this computer.", site = done.host, size = size_text(done.unpacked)),
+            ];
             if !done.skipped.is_empty() {
                 out.push(crate::tf!(
                     "{count} of its things cannot be used. The first one: {reason}.",
@@ -120,8 +121,8 @@ fn said(name: &str, result: &Result<Installed, FetchError>) -> Vec<String> {
     }
 }
 
-fn first(done: &Installed) -> String {
-    done.skipped.first().map(|s| format!("{}: {}", s.file.chars().take(60).collect::<String>(), s.reason)).unwrap_or_default()
+fn first(done: &Fetched) -> String {
+    done.skipped.first().map(|s| format!("{}: {}", shown_name(&s.file, 60), shown_name(&s.reason, 200))).unwrap_or_default()
 }
 
 pub(super) fn show(app: &CadApp, ctx: &egui::Context) {
@@ -133,7 +134,7 @@ pub(super) fn show(app: &CadApp, ctx: &egui::Context) {
         Stage::Connecting => crate::tl!("Contacting the website").to_string(),
         Stage::Downloading => crate::tf!("{done} of {size}", done = size_text(done), size = size_text(of)),
         Stage::Checking => crate::tl!("Checking the file").to_string(),
-        Stage::Unpacking => crate::tl!("Unpacking the file").to_string(),
+        Stage::Unpacking => crate::tf!("Unpacking the file: {done} of {size}", done = size_text(done), size = size_text(of)),
         Stage::Installing => crate::tf!("Adding to your library: {done} of {count}", done = done, count = of),
     };
     let mut cancel = false;

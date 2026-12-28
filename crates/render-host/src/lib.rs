@@ -841,7 +841,9 @@ mod tests {
     /// The picture of the window is the picture `render` writes, and it can be stopped.
     #[test]
     fn a_picture_is_what_render_makes() {
-        let d = room();
+        let mut d = room();
+        // The renderer of `render` is shared and knows a scene by this number: one of its own beside the other tests.
+        d.arch_revision = 990_001;
         let ask = |camera: Value| cadcraft_engine::picture_request(&d, &camera).unwrap_or_else(|e| panic!("{e}"));
         let view = json!({"kind": "full", "eye": [0.5, 0.5, 1.5], "target": [3, 3, 1]});
         for params in
@@ -859,6 +861,7 @@ mod tests {
             assert_eq!(made, Ok(()));
             assert!(told > 1);
             let out = std::env::temp_dir().join(format!("cadcraft-picture-{}.png", std::process::id()));
+            let shown = params.clone();
             let mut request = ask(params);
             request.out = Some(out.clone());
             render_one(&request).unwrap_or_else(|e| panic!("{e}"));
@@ -866,7 +869,8 @@ mod tests {
             let _ = std::fs::remove_file(out);
             let (w, h, rgba) = last.unwrap_or_default();
             assert_eq!((w, h), (48, 32));
-            assert!(rgba.len() == 48 * 32 * 4 && rgba == written, "the pixels differ");
+            let most = rgba.iter().zip(&written).map(|(a, b)| a.abs_diff(*b)).max();
+            assert_eq!((rgba.len(), written.len(), most), (48 * 32 * 4, 48 * 32 * 4, Some(0)), "{}", shown["final"]);
         }
         let request = ask(json!({"camera": view, "size": [48, 32], "final": "path", "spp": 4000}));
         let mut calls = 0;

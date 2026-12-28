@@ -3,20 +3,22 @@
 //!
 //! A drawing that lists missing catalogs opens at once, with stand-ins, and the question comes with it. Nothing is
 //! contacted before a person has pressed Download. Input that a program made (the control channel, an agent, the guide's
-//! player) cannot press it ([`State::by_hand`]): such a press is answered with a sentence. Neither can a command, for no
-//! command starts a download.
+//! player) cannot answer: every button and tick box that says something for a person goes through one [`Gate`], and a
+//! program's press is answered with a sentence. Only Not Now is open to all, unless a script waits for the answer. No
+//! command starts a download either.
 //!
 //! A script a person runs (SCRIPT) waits for the answer to its own list of catalogs and runs after it.
 
 use std::collections::BTreeSet;
 
-use cadcraft_doc::arch::{PackAddress, PlanPack};
+use cadcraft_doc::arch::{PackAddress, PlanPack, shown_name};
 use cadcraft_engine::HeldScript;
 use cadcraft_engine::library::packs::{Filler, PackState, PackStatus, fillable, pack_status, private_items};
 use egui::{RichText, vec2};
 use serde_json::{Map, Value, json};
 
 use crate::CadApp;
+use crate::by_hand::Gate;
 use crate::theme::Tokens;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -26,8 +28,8 @@ mod download;
 pub(crate) const DIALOG: &str = "catalogs";
 /// Most drawings remembered as not to be asked about.
 const MAX_QUIET: usize = 200;
-/// How long after a program's input a press is taken for a program's.
-const HANDS_OFF: std::time::Duration = std::time::Duration::from_secs(1);
+/// Longest address shown in full; the middle of a longer one is left out, never its website.
+const LONG_ADDRESS: usize = 90;
 /// How long a frame may read models (ms).
 const READ_MS: f64 = 25.0;
 /// Frames that say what is coming before the models go into the drawings: one to measure, one to show, one to be sure.
@@ -54,8 +56,8 @@ pub struct State {
     form: Option<Form>,
     /// Why the list refused the last change.
     refused: String,
-    /// When a program last put input into the window.
-    program_input: Option<web_time::Instant>,
+    /// Whether what is pressed in the question is pressed by a person.
+    gate: Gate,
 }
 
 /// The question about missing catalogs.
@@ -70,8 +72,10 @@ struct Question {
     script: Option<HeldScript>,
     /// The rows whose catalog would replace another one, still to be asked about, after Download was pressed.
     replacing: Option<Vec<usize>>,
-    /// What the window says to a program that pressed Download.
+    /// A program pressed something in it, which the window says.
     note: bool,
+    /// A program asked for it, by a press in the list.
+    by_program: bool,
 }
 
 struct Row {
@@ -154,25 +158,48 @@ impl Question {
             // A catalog that would push out another one waits for a tick.
             Row { chosen: from.is_ok() && status.state != PackState::Other, replace: false, from, status }
         };
-        Question { title, key, rows: missing.into_iter().map(row).collect(), ask_again: true, script, replacing: None, note: false }
+        Question {
+            title,
+            key,
+            rows: missing.into_iter().map(row).collect(),
+            ask_again: true,
+            script,
+            replacing: None,
+            note: false,
+            by_program: false,
+        }
     }
 
     fn stand_ins(&self) -> bool {
         self.rows.iter().any(|r| r.status.stand_ins > 0)
     }
+
+    /// What is ticked: the wish not to be asked again, and each row.
+    fn ticks(&self) -> Vec<bool> {
+        std::iter::once(self.ask_again).chain(self.rows.iter().map(|r| r.chosen)).collect()
+    }
+
+    fn tick(&mut self, ticks: &[bool]) {
+        let mut ticks = ticks.iter().copied();
+        self.ask_again = ticks.next().unwrap_or(true);
+        self.rows.iter_mut().zip(ticks).for_each(|(r, t)| r.chosen = t);
+    }
+
+    /// What tells it apart from any other question.
+    fn identity(&self) -> impl std::hash::Hash {
+        let rows: Vec<(String, String)> = self.rows.iter().map(|r| (r.status.pack.address.clone(), r.status.pack.sha256.clone())).collect();
+        (self.key.clone(), rows, self.replacing.clone(), self.script.is_some())
+    }
+
+    /// The ticked rows that can be downloaded: how many, all their bytes, and the websites, each once.
+    fn order(&self) -> (usize, u64, Vec<&str>) {
+        let chosen: Vec<&Row> = self.rows.iter().filter(|r| r.chosen && r.from.is_ok()).collect();
+        let sites: BTreeSet<&str> = chosen.iter().filter_map(|r| r.from.as_ref().ok()).map(PackAddress::host).collect();
+        (chosen.len(), chosen.iter().map(|r| r.status.pack.bytes).sum(), sites.into_iter().collect())
+    }
 }
 
 impl State {
-    /// A program put input into the window just now ([`CadApp::take_synthetic_batch`]).
-    pub(crate) fn note_program_input(&mut self) {
-        self.program_input = Some(web_time::Instant::now());
-    }
-
-    /// Whether a press now is a person's: no program has put anything into the window for a moment.
-    fn by_hand(&self) -> bool {
-        self.program_input.is_none_or(|at| at.elapsed() > HANDS_OFF)
-    }
-
     /// Whether the question is up.
     pub fn asks(&self) -> bool {
         self.question.is_some()
@@ -304,35 +331,77 @@ pub(crate) fn show(app: &mut CadApp, ctx: &egui::Context) {
 }
 
 fn show_question(app: &mut CadApp, ctx: &egui::Context) {
-    let Some(mut q) = app.catalogs.question.take() else { return };
+    let Some(mut q) = app.catalogs.question.take() else {
+        app.catalogs.gate = Gate::default();
+        return;
+    };
     let can = can_download(app);
-    let mut answer = None;
-    // A program cannot put the keyboard on Download and leave it there for a person's next key.
-    if !app.catalogs.by_hand() {
-        ctx.memory_mut(|m| m.focused().into_iter().for_each(|id| m.surrender_focus(id)));
-    }
+    let mut gate = std::mem::take(&mut app.catalogs.gate);
+    gate.look(ctx, app.synthetic_injected);
+    let ripe = gate.is_ripe(ctx);
+    let (mut answer, mut face) = (None, Vec::new());
+    let before = q.ticks();
     crate::modal::instant(ctx, egui::Id::unique("cc_catalogs_question")).show(ctx, |ui| {
         ui.set_width(WIDTH.min(ctx.content_rect().width() - 48.0));
+        let mut show = Shown { ripe, can, face: &mut face, answer: &mut answer };
         match q.replacing.as_ref().and_then(|left| left.first()).and_then(|i| q.rows.get(*i)) {
-            Some(row) => replace_question(ui, row, &mut answer),
-            None => missing_question(ui, &mut q, can, &mut answer),
+            Some(row) => replace_question(ui, row, &mut show),
+            None => missing_question(ui, &mut q, &mut show),
+        }
+        if q.note {
+            ui.label(
+                RichText::new(crate::tl!(
+                    "Another program pressed a button here, and nothing happened. Only you can answer. Press the button yourself if you want it."
+                ))
+                .color(Tokens::get().warn),
+            );
         }
         if crate::framework::escape_pressed(ui.ctx()) {
             answer = Some(if q.replacing.is_some() { Answer::Replace(false) } else { Answer::NotNow });
         }
     });
-    let Some(answer) = answer else {
-        app.catalogs.question = Some(q);
-        return;
-    };
-    ctx.request_repaint();
-    // Only a person says yes to a download.
-    if !matches!(answer, Answer::NotNow | Answer::Replace(false)) && !app.catalogs.by_hand() {
-        q.note = true;
-        app.catalogs.question = Some(q);
-        return;
+    // What a program ticked is as it was.
+    if q.ticks() != before && !gate.by_hand() {
+        q.tick(&before);
+        q.note |= app.synthetic_injected;
     }
-    take_answer(app, q, answer);
+    gate.shows((face, q.identity()));
+    let free = matches!(answer, Some(Answer::NotNow)) && q.script.is_none();
+    if answer.is_some() && !free && !gate.by_hand() {
+        answer = None;
+        q.note |= app.synthetic_injected;
+    }
+    app.catalogs.gate = gate;
+    match answer {
+        Some(answer) => {
+            ctx.request_repaint();
+            take_answer(app, q, answer);
+        }
+        None => app.catalogs.question = Some(q),
+    }
+}
+
+/// What the parts of the question share while they are drawn.
+struct Shown<'a> {
+    /// It can be answered now.
+    ripe: bool,
+    /// This program can download.
+    can: bool,
+    /// The buttons and their places: when those change, the question is another one ([`Gate::shows`]).
+    face: &'a mut Vec<(String, [i32; 4])>,
+    answer: &'a mut Option<Answer>,
+}
+
+impl Shown<'_> {
+    /// A button that gives `answer`, grey until the question can be answered.
+    fn button(&mut self, ui: &mut egui::Ui, button: egui::Button, text: &str, on: bool, answer: Answer) {
+        let pressed = ui.add_enabled(on && self.ripe, button);
+        let r = pressed.rect;
+        self.face.push((format!("{text} {on}"), [r.left(), r.top(), r.right(), r.bottom()].map(|v| v.round() as i32)));
+        if pressed.clicked() {
+            *self.answer = Some(answer);
+        }
+    }
 }
 
 fn take_answer(app: &mut CadApp, mut q: Question, answer: Answer) {
@@ -398,70 +467,107 @@ fn plain_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
     ui.add(egui::Button::new(text).min_size(vec2(96.0, 24.0)))
 }
 
-fn missing_question(ui: &mut egui::Ui, q: &mut Question, can: bool, answer: &mut Option<Answer>) {
+fn missing_question(ui: &mut egui::Ui, q: &mut Question, show: &mut Shown) {
     let t = Tokens::get();
     ui.label(RichText::new(crate::tf!("{name} uses things you do not have yet", name = q.title)).strong().size(16.0));
     ui.add_space(4.0);
-    ui.label(crate::tl!("Some of its furniture, plants, materials or skies do not come with the program. They are in a catalog. You download a catalog once and can then use it in all your plans."));
-    ui.label(match (q.script.is_some(), q.stand_ins()) {
-        (true, _) => crate::tl!("The script starts after you answer. Without the catalog you will see plain shapes in their place."),
-        (_, true) => {
-            crate::tl!("You can already use the plan. Until you download the catalog, you see plain shapes of the right size in their place.")
-        }
-        _ => crate::tl!("The plan already shows all of them. You need the catalog only to add more."),
-    });
-    ui.add_space(8.0);
-    let most = (ui.ctx().content_rect().height() - 380.0).max(140.0);
-    egui::ScrollArea::vertical().max_height(most).auto_shrink([false, true]).show(ui, |ui| {
+    if q.by_program {
+        ui.label(RichText::new(crate::tl!("Another program opened this question. Nothing is downloaded unless you press Download.")).color(t.warn));
+    }
+    // On a low window all of it moves, so that the buttons are never out of reach.
+    let most = (ui.ctx().content_rect().height() - 150.0).max(120.0);
+    solid_scroll(ui, "cc_catalogs_all", most, |ui| {
+        ui.label(crate::tl!("Some of its furniture, plants, materials or skies do not come with the program. They are in a catalog. You download a catalog once and can then use it in all your plans."));
+        ui.label(match (q.script.is_some(), q.stand_ins()) {
+            (true, _) => crate::tl!("The script starts after you answer. Without the catalog you will see plain shapes in their place."),
+            (_, true) => {
+                crate::tl!("You can already use the plan. Until you download the catalog, you see plain shapes of the right size in their place.")
+            }
+            _ => crate::tl!("The plan already shows all of them. You need the catalog only to add more."),
+        });
+        ui.add_space(8.0);
         for (i, row) in q.rows.iter_mut().enumerate() {
-            show_row(ui, i, row, can);
+            show_row(ui, i, row, show.can);
             ui.add_space(6.0);
         }
-    });
-    if can {
-        ui.label(
-            RichText::new(crate::tl!("Nothing is downloaded until you press Download. The file is checked before it is used, and it contains only models, pictures and text, no programs."))
-                .color(t.text_dim),
-        );
-        ui.label(
-            RichText::new(crate::tl!(
-                "You can also download it later. In the menu, choose Architecture > Library > Catalogs of This Drawing > Catalog List."
-            ))
-            .color(t.text_dim),
-        );
-    } else if cfg!(target_arch = "wasm32") {
-        ui.label(
-            RichText::new(crate::tl!(
-                "You cannot download catalogs in the browser. To download them, open the plan in the CADCraft program on your computer."
-            ))
-            .strong(),
-        );
-    } else {
-        ui.label(RichText::new(crate::tl!("This version of CADCraft cannot download catalogs.")).strong());
-    }
-    if q.note {
-        ui.label(
-            RichText::new(crate::tl!(
-                "Another program pressed Download, so nothing was downloaded. Only you can start a download. Press the button yourself if you want it."
-            ))
-            .color(t.warn),
-        );
-    }
-    let mut quiet = !q.ask_again;
-    ui.checkbox(&mut quiet, crate::tl!("Do not ask again for this plan"));
-    q.ask_again = !quiet;
-    buttons(ui, |ui| {
-        if can {
-            let chosen: u64 = q.rows.iter().filter(|r| r.chosen).map(|r| r.status.pack.bytes).sum();
-            let text = if chosen > 0 { crate::tf!("Download {size}", size = size_text(chosen)) } else { crate::tl!("Download").to_string() };
-            if ui.add_enabled_ui(chosen > 0, |ui| main_button(ui, &text)).inner.clicked() {
-                *answer = Some(Answer::Download);
+        if show.can {
+            for text in [
+                crate::tl!(
+                    "Nothing is downloaded until you press Download. The file is checked before it is used, and it contains only models, pictures and text, no programs."
+                ),
+                crate::tl!(
+                    "The check shows that it is the file this plan names. It does not show who made it, so download only from a website you trust. A website can pass the download on to another one; afterwards you see which one it came from."
+                ),
+                crate::tl!("You can also download it later. In the menu, choose Architecture > Library > Catalogs of This Drawing > Catalog List."),
+            ] {
+                ui.label(RichText::new(text).color(t.text_dim));
             }
-        }
-        if plain_button(ui, if can { crate::tl!("Not Now") } else { crate::tl!("Close") }).clicked() {
-            *answer = Some(Answer::NotNow);
+        } else if cfg!(target_arch = "wasm32") {
+            let text =
+                crate::tl!("You cannot download catalogs in the browser. To download them, open the plan in the CADCraft program on your computer.");
+            ui.label(RichText::new(text).strong());
+        } else {
+            ui.label(RichText::new(crate::tl!("This version of CADCraft cannot download catalogs.")).strong());
         }
     });
+    ui.add_space(4.0);
+    let mut quiet = !q.ask_again;
+    ui.add_enabled(show.ripe, egui::Checkbox::new(&mut quiet, crate::tl!("Do not ask again for this plan")));
+    q.ask_again = !quiet;
+    let (files, bytes, sites) = q.order();
+    let from = match sites.as_slice() {
+        [one] => (*one).to_string(),
+        many => crate::tf!("{count} websites", count = many.len()),
+    };
+    if show.can && sites.len() > 1 {
+        ui.label(crate::tf!("The files come from {sites}.", sites = sites.join(", ")));
+    }
+    let text = match files {
+        0 => crate::tl!("Download").to_string(),
+        1 => crate::tf!("Download 1 file from {site}, {size}", site = from, size = size_text(bytes)),
+        n => crate::tf!("Download {count} files from {site}, {size}", count = n, site = from, size = size_text(bytes)),
+    };
+    let not_now = if show.can { crate::tl!("Not Now") } else { crate::tl!("Close") };
+    let waits = q.script.is_some();
+    buttons(ui, |ui| {
+        if show.can {
+            let button = egui::Button::new(RichText::new(&text).color(t.text)).fill(t.accent).min_size(vec2(110.0, 24.0)).wrap();
+            // The other button keeps its place beside a long name.
+            let width = (ui.available_width() - 130.0).max(110.0);
+            ui.scope(|ui| {
+                ui.set_max_width(width);
+                show.button(ui, button, &text, files > 0, Answer::Download);
+            });
+        }
+        let button = egui::Button::new(not_now).min_size(vec2(96.0, 24.0));
+        // Where nothing waits for it, it only closes the question.
+        if waits {
+            show.button(ui, button, not_now, true, Answer::NotNow);
+        } else if ui.add(button).clicked() {
+            *show.answer = Some(Answer::NotNow);
+        }
+    });
+}
+
+/// What `add` draws, at most `most` high, with a scroll bar that is seen whenever there is more.
+fn solid_scroll(ui: &mut egui::Ui, id: &str, most: f32, add: impl FnOnce(&mut egui::Ui)) {
+    ui.scope(|ui| {
+        ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
+        egui::ScrollArea::vertical().id_salt(id).max_height(most).auto_shrink([false, true]).show(ui, add);
+    });
+}
+
+/// An address as it is shown: whole, or with its middle left out when it is long. The website is always there.
+fn shown_address(address: &PackAddress) -> String {
+    let text = address.as_str();
+    let start = "https://".len() + address.host().len() + 1;
+    let (Some(site), Some(rest)) = (text.get(..start), text.get(start..)) else { return text.to_string() };
+    // An address is plain ASCII, so a byte is a character.
+    if rest.len() <= LONG_ADDRESS {
+        return text.to_string();
+    }
+    let half = LONG_ADDRESS / 2;
+    format!("{site}{}…{}", rest.get(..half).unwrap_or_default(), rest.get(rest.len() - half..).unwrap_or_default())
 }
 
 /// One missing catalog: what it is, whose, how much, and how many things need it.
@@ -495,12 +601,19 @@ fn show_row(ui: &mut egui::Ui, i: usize, row: &mut Row, can: bool) {
                 line(crate::tl!("Website"), RichText::new(address.host()).strong());
                 line(crate::tl!("Size"), RichText::new(size_text(st.pack.bytes)));
             }
-            let license = if st.pack.license.is_empty() { crate::tl!("not stated") } else { &st.pack.license };
+            let license = if st.pack.license.is_empty() { crate::tl!("not stated").to_string() } else { shown_name(&st.pack.license, 120) };
             line(crate::tl!("Licenses"), RichText::new(license));
             if let Ok(address) = &row.from {
-                line(crate::tl!("Address"), RichText::new(address.as_str()).monospace().small());
+                line(crate::tl!("Address"), RichText::new(shown_address(address)).monospace().small());
             }
         });
+        if !st.in_the_way.is_empty() {
+            let names = st.in_the_way.iter().map(String::as_str).collect::<Vec<_>>().join(", ");
+            ui.label(
+                RichText::new(crate::tf!("Your catalog {name} has things with the same names. They are not the ones this plan means, and as long as you have that catalog, this one cannot add its own.", name = names))
+                    .color(t.warn),
+            );
+        }
         if row.from.as_ref().is_ok_and(PackAddress::has_foreign_letters) {
             ui.label(
                 RichText::new(crate::tl!("The name of this website has letters that can be mistaken for others. It is written here so that it cannot be mistaken. Download only if you know this website."))
@@ -520,7 +633,7 @@ fn show_row(ui: &mut egui::Ui, i: usize, row: &mut Row, can: bool) {
 }
 
 /// The question of its own before a catalog of the same name goes.
-fn replace_question(ui: &mut egui::Ui, row: &Row, answer: &mut Option<Answer>) {
+fn replace_question(ui: &mut egui::Ui, row: &Row, show: &mut Shown) {
     let t = Tokens::get();
     let pack = &row.status.pack;
     ui.label(RichText::new(crate::tf!("Replace your catalog {name}?", name = pack.name)).strong().size(16.0));
@@ -534,16 +647,15 @@ fn replace_question(ui: &mut egui::Ui, row: &Row, answer: &mut Option<Answer>) {
         ui.add(egui::Label::new(RichText::new(address).monospace()).wrap());
         ui.add_space(4.0);
     };
-    let have = row.status.installed.as_ref().map_or(crate::tl!("a folder, or an unknown address"), |p| &p.address);
-    place(ui, crate::tl!("Your catalog comes from"), have);
-    place(ui, crate::tl!("The catalog for this plan comes from"), &pack.address);
+    let shown = |pack: &PlanPack| pack.check().map_or_else(|_| shown_name(&pack.address, LONG_ADDRESS), |a| shown_address(&a));
+    let have = row.status.installed.as_ref().map_or_else(|| crate::tl!("a folder, or an unknown address").to_string(), shown);
+    place(ui, crate::tl!("Your catalog comes from"), &have);
+    place(ui, crate::tl!("The catalog for this plan comes from"), &shown(pack));
     buttons(ui, |ui| {
-        if ui.add(egui::Button::new(crate::tl!("Replace")).min_size(vec2(96.0, 24.0))).clicked() {
-            *answer = Some(Answer::Replace(true));
-        }
-        if main_button(ui, crate::tl!("Keep Mine")).clicked() {
-            *answer = Some(Answer::Replace(false));
-        }
+        let (yes, no) = (crate::tl!("Replace"), crate::tl!("Keep Mine"));
+        show.button(ui, egui::Button::new(yes).min_size(vec2(96.0, 24.0)), yes, true, Answer::Replace(true));
+        let keep = egui::Button::new(RichText::new(no).color(t.text)).fill(t.accent).min_size(vec2(110.0, 24.0));
+        show.button(ui, keep, no, true, Answer::Replace(false));
     });
 }
 
@@ -665,9 +777,20 @@ fn list_row(ui: &mut egui::Ui, i: usize, st: &PackStatus, act: &mut Option<Act>)
         };
         let used = crate::i18n::count(st.used as u64, "{n} thing in this plan comes from it", "{n} things in this plan come from it");
         ui.label(RichText::new(format!("{state}  ·  {used}  ·  {}", size_text(st.pack.bytes))).color(t.text_dim));
-        ui.add(egui::Label::new(RichText::new(&st.pack.address).monospace().small()).wrap());
+        let address = st.pack.check().map_or_else(|_| shown_name(&st.pack.address, LONG_ADDRESS), |a| shown_address(&a));
+        ui.add(egui::Label::new(RichText::new(address).monospace().small()).wrap());
+        if !st.in_the_way.is_empty() {
+            let names = st.in_the_way.iter().map(String::as_str).collect::<Vec<_>>().join(", ");
+            ui.label(
+                RichText::new(crate::tf!(
+                    "Your catalog {name} has things with the same names, so the ones of this catalog are not shown.",
+                    name = names
+                ))
+                .color(t.warn),
+            );
+        }
         if !st.pack.license.is_empty() {
-            ui.add(egui::Label::new(RichText::new(&st.pack.license).small()).wrap());
+            ui.add(egui::Label::new(RichText::new(shown_name(&st.pack.license, 120)).small()).wrap());
         }
         let mut leave_out = st.pack.leave_out;
         let label = crate::tl!("Do not save its models and pictures in the file");
@@ -736,7 +859,13 @@ fn run_act(app: &mut CadApp, act: Act) {
                 app.catalogs.form = None;
             }
         }
-        Act::Get => drop(ask(app, true)),
+        Act::Get => {
+            ask(app, true);
+            let program = app.synthetic_injected;
+            if let Some(q) = &mut app.catalogs.question {
+                q.by_program = program;
+            }
+        }
     }
 }
 

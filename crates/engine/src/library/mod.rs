@@ -448,8 +448,9 @@ impl Library {
     }
 
     /// Where the installed catalog `name` came from, when that is known.
+    /// A name that differs by case alone is the same one: on some systems it is the same folder.
     pub fn pack_origin(&self, name: &str) -> Option<&PlanPack> {
-        self.origins.get(name)
+        self.origins.get(name).or_else(|| self.origins.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, o)| o))
     }
 
     /// Whether any installed catalog says where it came from.
@@ -457,15 +458,16 @@ impl Library {
         !self.origins.is_empty()
     }
 
-    /// Whether a catalog `name` is installed.
+    /// Whether a catalog `name` is installed, whatever its case.
     pub fn has_catalog(&self, name: &str) -> bool {
-        self.origins.contains_key(name) || self.installed.iter().any(|r| r.catalog.strip_prefix("installed:") == Some(name))
+        let same = |r: &ItemRecord| r.catalog.strip_prefix("installed:").is_some_and(|n| n.eq_ignore_ascii_case(name));
+        self.pack_origin(name).is_some() || self.installed.iter().any(same)
     }
 
-    /// The ids an installed catalog `name` may not take: every item of the other catalogs.
-    pub fn ids_beside(&self, name: &str) -> BTreeSet<String> {
+    /// The ids an installed catalog `name` may not take, each with the catalog that has it.
+    pub fn ids_beside(&self, name: &str) -> BTreeMap<String, String> {
         let own = format!("installed:{name}");
-        self.items.iter().filter(|r| r.catalog != own).map(|r| r.id.clone()).collect()
+        self.items.iter().filter(|r| !r.catalog.eq_ignore_ascii_case(&own)).map(|r| (r.id.clone(), r.catalog.clone())).collect()
     }
 
     /// The user dir, if there is one.
@@ -1006,8 +1008,8 @@ impl Library {
 
     /// Whether `id` belongs to an item of a catalog other than `catalog`.
     #[cfg(not(target_arch = "wasm32"))]
-    fn taken_elsewhere(&self, id: &str, catalog: &str) -> bool {
-        self.item(id).is_some_and(|r| r.catalog != catalog)
+    fn taken_elsewhere(&self, id: &str, catalog: &str) -> Option<String> {
+        self.item(id).filter(|r| !r.catalog.eq_ignore_ascii_case(catalog)).map(|r| r.catalog.clone())
     }
 
     /// `library.install`: copy the catalog in folder `from` into the user dir and reload.
@@ -1022,7 +1024,14 @@ impl Library {
     pub fn install_from(&mut self, from: &std::path::Path, origin: Option<&PlanPack>) -> Result<Installed, String> {
         let io = library_io().ok_or(NO_READERS)?;
         let dir = self.user_dir.clone().ok_or(NO_FOLDER)?;
-        let how = catalog::InstallHow { taken: &|id, cat| self.taken_elsewhere(id, cat), origin, name: None, go_on: &|_, _| true };
+        let how = catalog::InstallHow {
+            taken: &|id, cat| self.taken_elsewhere(id, cat),
+            origin,
+            name: None,
+            go_on: &|_, _| true,
+            // Whoever names a folder on this machine means it.
+            replace: &|_| Ok(()),
+        };
         let done = catalog::install(io, &dir, from, &how)?;
         self.reload();
         Ok(done)

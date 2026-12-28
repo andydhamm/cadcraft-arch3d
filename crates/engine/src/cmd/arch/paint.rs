@@ -137,6 +137,11 @@ fn finish_mean(f: Finish) -> [u8; 3] {
 }
 
 pub(super) fn resolve_material(s: &mut Session, raw: &str) -> Result<Resolved> {
+    resolve(s, raw, false)
+}
+
+/// [`resolve_material`]; with `any` an item of the library is taken whatever package the drawing means by its id.
+fn resolve(s: &mut Session, raw: &str, any: bool) -> Result<Resolved> {
     const CMD: &str = "paint.material";
     let m = MaterialRef::parse(raw).ok_or_else(|| bad(CMD, format!("`{}` is not a material", clip(raw))))?;
     match m {
@@ -146,6 +151,10 @@ pub(super) fn resolve_material(s: &mut Session, raw: &str) -> Result<Resolved> {
             s.library.sync_io();
             // A library item id first, then a class word's default material.
             let (id, rec) = match s.library.item(&id).cloned() {
+                // The package the drawing means is not there, and another one has the id.
+                Some(_) if !any && packs::item_of(s, &id).is_none() => {
+                    return material_stand_in(s, &id).ok_or_else(|| bad(CMD, packs::no_item(s, &id)));
+                }
                 Some(rec) => (id, rec),
                 None => {
                     let by_class =
@@ -218,7 +227,7 @@ fn material_stand_in(s: &Session, id: &str) -> Option<Resolved> {
 
 /// Material `id` of the library, with its pictures.
 pub(crate) fn material_of(s: &mut Session, id: &str) -> std::result::Result<Resolved, String> {
-    resolve_material(s, &MaterialRef::Item(id.to_string()).key()).map_err(|e| e.to_string())
+    resolve(s, &MaterialRef::Item(id.to_string()).key(), true).map_err(|e| e.to_string())
 }
 
 /// Run `run`, a command that takes material keys under its params named `material` or `...Material`, with those

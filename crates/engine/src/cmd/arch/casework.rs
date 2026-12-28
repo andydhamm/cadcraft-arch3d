@@ -103,7 +103,7 @@ fn parse_front_style(cmd: &str, p: &Value, key: &str) -> Result<Option<FrontStyl
 /// `symbol_type` is not "pull". Returns the mesh so it can be stored in the drawing; `None` for a
 /// pull of a package that is not installed, which the plain pull stands for.
 fn resolve_pull(cmd: &str, s: &mut Session, raw: &str) -> Result<Option<SymbolMesh>> {
-    let rec = match s.library.item(raw).cloned().or_else(|| packs::stand_in(s, raw)) {
+    let rec = match packs::item_of(s, raw).or_else(|| packs::stand_in(s, raw)) {
         Some(r) => r,
         None => return Err(bad(cmd, format!("unknown pull item: {}", packs::no_item(s, raw)))),
     };

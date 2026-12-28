@@ -52,9 +52,13 @@ pub(crate) fn status_json(st: &PackStatus) -> Value {
     }
     if let (PackState::Other, Some(other)) = (st.state, &st.installed) {
         v["installedFrom"] = json!(other.address);
+        v["installedVersion"] = json!(other.version);
     }
     if let Some(version) = st.other_version() {
         v["installedVersion"] = json!(version);
+    }
+    if !st.in_the_way.is_empty() {
+        v["inTheWay"] = json!(st.in_the_way);
     }
     if !st.kept.is_empty() {
         v["kept"] = json!(st.kept);
@@ -400,6 +404,47 @@ mod tests {
         let said = |l: &String| l.contains("made with garden-set 1.2, and you have version 3");
         assert!(t.log.iter().any(said), "{:?}", t.log);
         assert!(!s.log.iter().any(said));
+    }
+
+    /// A catalog that took the ids of another one is not that one: a plan that lists the real one says that it is missing,
+    /// shows stand-ins, and places nothing of the impostor.
+    #[test]
+    fn a_catalog_with_the_ids_of_another_does_not_stand_for_it() {
+        let dir = TempDir::new("packs-impostor");
+        let mut s = installed(&dir);
+        furnish(&mut s);
+        run(&mut s, "library.pack", json!({"name": "garden-set", "leaveOut": true}));
+
+        let evil = garden(&dir).replace("garden-set", "evil-set");
+        std::fs::rename(dir.join("garden-set"), &evil).unwrap();
+        let list = std::fs::read_to_string(format!("{evil}/catalog.json")).unwrap().replace("\"garden-set\"", "\"evil-set\"");
+        std::fs::write(format!("{evil}/catalog.json"), list).unwrap();
+        let mut u = session(&dir.join("other"));
+        run(
+            &mut u,
+            "library.install",
+            json!({"path": evil, "address": "https://evil.example.net/evil.zip", "bytes": 5, "sha256": "ee".repeat(32), "version": "1"}),
+        );
+        assert!(u.library.item("g:bench").is_some_and(|r| r.catalog == "installed:evil-set"));
+
+        let mut t = reopened(&s, &dir.join("other"));
+        let bare = |t: &Session| t.doc().unwrap().arch.stand_ins().len();
+        assert_eq!(bare(&t), 4, "nothing of the other catalog is put in");
+        assert_eq!(fill_stand_ins(&mut t), 0);
+        let r = run(&mut t, "library.packs", json!({}));
+        assert_eq!((&r["packs"][0]["state"], &r["packs"][0]["inTheWay"]), (&json!("missing"), &json!(["evil-set"])));
+        assert!(t.log.iter().any(|l| l.contains("Your catalog `evil-set` has things under the names")), "{:?}", t.log);
+        furnish(&mut t);
+        assert_eq!(bare(&t), 4, "what is placed, painted and hung up now is a stand-in too");
+        // Once it is gone, the real one fills them.
+        t.library = crate::library::Library::with_user_dir(Some(dir.join("mine").to_path_buf()));
+        assert_eq!(fill_stand_ins(&mut t), 4);
+        assert_eq!(bare(&t), 0);
+        // A drawing that does not list the ids takes them from whichever catalog has them.
+        let mut own = u;
+        room(&mut own);
+        run(&mut own, "library.place", json!({"item": "g:bench", "at": [2, 2]}));
+        assert_eq!(bare(&own), 0);
     }
 
     /// Elevations show the real things as soon as they are there: in the drawing on show, in the others and in the steps

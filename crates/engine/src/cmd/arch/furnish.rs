@@ -219,7 +219,7 @@ fn run_place(s: &mut Session, p: &Value) -> Result<Value> {
     let p = super::defaults::merged(s, &format!("furnishing.{id}"), p);
     let m = object(PLACE, &p)?;
     s.library.sync_io();
-    let item = s.library.item(&id).cloned().or_else(|| packs::stand_in(s, &id)).ok_or_else(|| bad(PLACE, packs::no_item(s, &id)))?;
+    let item = packs::item_of(s, &id).or_else(|| packs::stand_in(s, &id)).ok_or_else(|| bad(PLACE, packs::no_item(s, &id)))?;
     let on_terrain = flag(PLACE, m, "onTerrain")? == Some(true);
     if on_terrain {
         if get(m, "elevation").is_some() {

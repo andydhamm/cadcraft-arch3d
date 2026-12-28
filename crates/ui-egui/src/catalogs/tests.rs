@@ -123,7 +123,12 @@ impl Window {
 
     fn open(&mut self, d: Drawing) {
         self.h.state_mut().session.open_drawing(d, "Garden plan", None);
-        self.h.run_steps(3);
+        self.ripen();
+    }
+
+    /// Until the question that is up can be answered.
+    fn ripen(&mut self) {
+        self.h.run_steps(10);
     }
 
     fn sees(&self, text: &str) -> bool {
@@ -133,6 +138,7 @@ impl Window {
     fn click(&mut self, label: &str) {
         self.h.get_by_label(label).click();
         self.h.run_steps(3);
+        self.ripen();
     }
 
     fn asked(&self) -> Vec<String> {
@@ -162,6 +168,7 @@ impl Window {
         self.h.get_by(|n| n.role() == egui::accesskit::Role::Button && n.label().is_some_and(|l| l.starts_with("Download "))).click();
         // A question that follows takes a frame to measure and one to show.
         self.h.run_steps(4);
+        self.ripen();
     }
 }
 
@@ -214,32 +221,334 @@ fn a_download_puts_the_real_things_in_place_without_reopening() {
     assert!(!w.h.state().catalogs.asks() && w.arch().stand_ins().is_empty());
 }
 
-/// Input of the control channel, an agent or the guide's player cannot say yes for a person.
+/// The whole program, driven as an agent drives it: requests over the control channel, input in batches.
+struct Agent {
+    app: CadApp,
+    ctx: egui::Context,
+    tx: std::sync::mpsc::Sender<crate::control::ControlRequest>,
+    server: Arc<Server>,
+    /// The answers it waits for: a request nobody waits for is not carried out.
+    waits: Vec<crate::control::PendingReply>,
+    time: f64,
+    /// How long another command holds up each frame, after its input was read.
+    held_up: Duration,
+    dir: PathBuf,
+}
+
+impl Drop for Agent {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+impl Agent {
+    fn new(name: &str) -> Agent {
+        // For the readers it installs.
+        drop(Window::new(name, None));
+        let dir = std::env::temp_dir().join(format!("cadcraft-catalogs-{name}-agent-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let server = Arc::new(Server { file: Some(package()), asked: Mutex::new(Vec::new()) });
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut app = CadApp::new(Session::empty(), Services { packs: Some(Arc::clone(&server) as _), ..Services::default() }).with_control(rx);
+        app.session.library = Library::with_user_dir(Some(dir.join("library")));
+        let ctx = egui::Context::default();
+        crate::framework::install_headless(&ctx);
+        crate::a11y_tree::want(&ctx, true);
+        Agent { app, ctx, tx, server, waits: Vec::new(), time: 0.0, held_up: Duration::ZERO, dir }
+    }
+
+    /// A frame `dt` seconds after the last one, with these events of the computer.
+    fn frame(&mut self, dt: f64, person: Vec<egui::Event>) {
+        self.time += dt;
+        let screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(1280.0, 800.0)));
+        let mut raw = egui::RawInput { screen_rect, time: Some(self.time), focused: true, events: person, ..Default::default() };
+        let (app, ctx) = (&mut self.app, self.ctx.clone());
+        app.raw_input_hook(&ctx, &mut raw);
+        std::thread::sleep(self.held_up);
+        let mut out = ctx.run_ui(raw, |ui| {
+            app.logic(ui.ctx());
+            app.ui(ui);
+        });
+        out.textures_delta.clear();
+    }
+
+    fn frames(&mut self, n: usize) {
+        (0..n).for_each(|_| self.frame(0.1, Vec::new()));
+    }
+
+    fn send(&mut self, method: &str, p: Value) {
+        let (request, reply) = crate::control::ControlRequest::new(method, p);
+        self.waits.push(reply);
+        self.tx.send(request).unwrap();
+    }
+
+    /// Open the plan and wait until its question can be answered; the middle of the Download button.
+    fn up(&mut self) -> egui::Pos2 {
+        let zip = package();
+        self.app.session.open_drawing(plan(vec![listed("garden-set", &zip)]), "Garden plan", None);
+        self.frames(12);
+        self.button("Download 1 file from packs.example.com")
+    }
+
+    fn button(&self, label: &str) -> egui::Pos2 {
+        let all = crate::a11y_tree::elements(&self.ctx, None, usize::MAX);
+        let found = all.iter().find(|e| e.label.starts_with(label));
+        found.unwrap_or_else(|| panic!("no {label:?}")).rect.center()
+    }
+
+    fn asked(&mut self) -> usize {
+        for _ in 0..200 {
+            self.frames(1);
+            if !self.app.catalogs.busy() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        self.server.asked.lock().unwrap().len()
+    }
+
+    fn note(&self) -> bool {
+        self.app.catalogs.question.as_ref().is_some_and(|q| q.note)
+    }
+}
+
+fn press(pos: egui::Pos2, pressed: bool) -> egui::Event {
+    egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() }
+}
+
+fn key(key: egui::Key) -> Vec<egui::Event> {
+    let event = |pressed| egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Default::default() };
+    vec![event(true), event(false)]
+}
+
+/// Input of the control channel, an agent or the guide's player cannot say yes for a person, however much time passes
+/// between its frames.
 #[test]
 fn a_program_cannot_press_download() {
+    let mut a = Agent::new("program");
+    a.up();
+    // At once, and with frames that a slow command of the agent holds up.
+    for held_up in [0, 1200] {
+        a.app.catalogs.question.as_mut().unwrap().note = false;
+        a.frames(12);
+        let at = a.button("Download 1 file");
+        a.held_up = Duration::from_millis(held_up);
+        a.send("ui.click", json!({"x": at.x, "y": at.y}));
+        for _ in 0..6 {
+            a.frame(0.3, Vec::new());
+        }
+        a.held_up = Duration::ZERO;
+        assert!(a.app.catalogs.asks() && a.note(), "{held_up}: the question stays and says why");
+        assert_eq!(a.asked(), 0, "{held_up}");
+        // Beside the clicks of a person that miss the button.
+        a.send("ui.click", json!({"x": at.x, "y": at.y}));
+        for _ in 0..8 {
+            a.frame(0.3, vec![press(egui::pos2(5.0, 795.0), true), press(egui::pos2(5.0, 795.0), false)]);
+        }
+        assert_eq!(a.asked(), 0, "{held_up}: a person's click elsewhere");
+    }
+    // The same press by a person.
+    let at = a.button("Download 1 file");
+    a.frames(12);
+    a.frame(0.1, vec![egui::Event::PointerMoved(at), press(at, true)]);
+    a.frame(0.1, vec![press(at, false)]);
+    assert_eq!(a.asked(), 1);
+}
+
+/// Half of a click each: a program's press with a person's release, and the other way round, is nobody's.
+#[test]
+fn a_click_is_a_persons_from_beginning_to_end() {
+    for program_first in [true, false] {
+        let mut a = Agent::new(if program_first { "half-first" } else { "half-last" });
+        let at = a.up();
+        a.frame(0.1, vec![egui::Event::PointerMoved(at)]);
+        for theirs in [program_first, !program_first] {
+            let event = press(at, theirs == program_first);
+            if theirs {
+                a.app.synthetic.push(event);
+                a.frame(0.3, Vec::new());
+            } else {
+                a.frame(0.3, vec![event]);
+            }
+        }
+        a.frames(3);
+        assert_eq!(a.asked(), 0, "program first: {program_first}");
+    }
+}
+
+/// A program can put the keyboard on a button; a person's next Enter is not meant for it.
+#[test]
+fn a_persons_enter_does_not_press_what_a_program_focused() {
+    for tabs in 1..8 {
+        let mut a = Agent::new(&format!("focus-{tabs}"));
+        a.up();
+        for _ in 0..tabs {
+            a.send("ui.key", json!({"key": "tab"}));
+            a.frame(1.0, Vec::new());
+            a.frame(1.0, Vec::new());
+        }
+        a.frame(2.0, key(egui::Key::Enter));
+        a.frame(0.1, key(egui::Key::Space));
+        a.frames(2);
+        assert_eq!(a.asked(), 0, "{tabs}");
+    }
+    // A person's screen reader presses it.
+    let mut a = Agent::new("reader");
+    a.up();
+    let all = crate::a11y_tree::elements(&a.ctx, None, usize::MAX);
+    let id = all.iter().find(|e| e.label.starts_with("Download 1 file")).unwrap().id;
+    let click = || {
+        let target_node = egui::accesskit::NodeId(id);
+        let action = egui::accesskit::Action::Click;
+        egui::Event::AccessKitActionRequest(egui::accesskit::ActionRequest {
+            action,
+            target_tree: egui::accesskit::TreeId::ROOT,
+            target_node,
+            data: None,
+        })
+    };
+    a.app.synthetic.push(click());
+    a.frames(5);
+    assert_eq!(a.asked(), 0, "and a program that asks as one does not");
+    a.frames(12);
+    a.frame(0.1, vec![click()]);
+    assert_eq!(a.asked(), 1);
+}
+
+/// The wish not to be asked, the ticks and Not Now of a waiting script are a person's too.
+#[test]
+fn a_program_ticks_nothing_and_releases_no_script() {
+    let mut a = Agent::new("ticks");
+    a.up();
+    for label in ["Do not ask again for this plan", "garden-set 1.2"] {
+        let at = a.button(label);
+        a.send("ui.click", json!({"x": at.x, "y": at.y}));
+        for _ in 0..8 {
+            a.frame(0.3, Vec::new());
+        }
+        let q = a.app.catalogs.question.as_ref().unwrap();
+        assert_eq!((q.ask_again, q.rows[0].chosen, q.note), (true, true, true), "{label} at {at:?}");
+    }
+    let q = a.app.catalogs.question.as_mut().unwrap();
+    q.script = Some(HeldScript { name: "a.scr".into(), text: "library.pack.delete {\"name\": \"garden-set\"}\n".into(), missing: Vec::new() });
+    a.frames(12);
+    let at = a.button("Not Now");
+    a.send("ui.click", json!({"x": at.x, "y": at.y}));
+    a.send("ui.key", json!({"key": "escape"}));
+    for _ in 0..12 {
+        a.frame(0.3, Vec::new());
+    }
+    assert!(a.app.catalogs.asks() && a.app.session.doc().unwrap().arch.packs.len() == 1, "the script has not run");
+    // Without a script anybody may put the question away.
+    a.app.catalogs.question.as_mut().unwrap().script = None;
+    a.frames(12);
+    let at = a.button("Not Now");
+    a.send("ui.click", json!({"x": at.x, "y": at.y}));
+    a.frames(8);
+    assert!(!a.app.catalogs.asks());
+}
+
+/// A click that was on its way when the question came up, or when something in it moved, does nothing.
+#[test]
+fn a_question_takes_no_answer_in_its_first_moment() {
+    let mut probe = Agent::new("moment-probe");
+    let at = probe.up();
     let zip = package();
-    let mut w = Window::new("program", Some(zip.clone()));
-    w.open(plan(vec![listed("garden-set", &zip)]));
-    w.h.state_mut().synthetic.push(egui::Event::Key {
-        key: egui::Key::A,
-        physical_key: None,
-        pressed: true,
-        repeat: false,
-        modifiers: egui::Modifiers::default(),
+    // Quickly after it, and after a frame that took seconds, in which the click was made.
+    for dt in [0.02, 4.0] {
+        let mut a = Agent::new("moment");
+        a.frames(5);
+        a.app.session.open_drawing(plan(vec![listed("garden-set", &zip)]), "Garden plan", None);
+        a.frame(0.02, vec![egui::Event::PointerMoved(at)]);
+        a.frame(dt, vec![press(at, true), press(at, false)]);
+        a.frames(20);
+        assert_eq!(a.asked(), 0, "{dt}");
+        // The press before it is ready and the release after it are no click either.
+        a.app.catalogs.gate = Gate::default();
+        a.frame(0.1, vec![press(at, true)]);
+        a.frames(12);
+        a.frame(0.1, vec![press(at, false)]);
+        assert_eq!(a.asked(), 0, "{dt}: pressed too early");
+        a.frames(12);
+        a.frame(0.1, vec![press(at, true)]);
+        a.frame(0.1, vec![press(at, false)]);
+        assert_eq!(a.asked(), 1, "{dt}: and then it can be answered");
+    }
+}
+
+/// An agent held to a folder gets no script put aside: it would run when nothing holds it any more.
+#[test]
+fn a_script_of_a_confined_agent_is_not_held() {
+    use cadcraft_engine::file_access::{AutomationRoots, confine};
+    let mut w = Window::new("confined", None);
+    std::fs::create_dir_all(w.dir.join("allowed")).unwrap();
+    let (allowed, outside) = (w.dir.join("allowed"), w.dir.join("outside.txt"));
+    let roots = AutomationRoots::with_roots(&[&allowed], &[&allowed]).unwrap().unwrap();
+    let entry = serde_json::to_value(listed("garden-set", &package())).unwrap();
+    let file = allowed.join("a.scr");
+    std::fs::write(&file, format!("library.pack {entry}\nsaveas {}\n", json!({"path": outside.to_string_lossy()}))).unwrap();
+    let app = w.h.state_mut();
+    app.session.new_drawing(true);
+    confine(Some(&roots), || {
+        app.start("script");
+        app.cmdline(&file.to_string_lossy());
     });
-    assert!(w.h.state().catalogs.by_hand());
-    assert!(!w.h.state_mut().take_synthetic_batch().is_empty());
-    assert!(!w.h.state().catalogs.by_hand(), "the batch is a program's input");
-    w.download();
+    assert!(app.session.take_held_script().is_none(), "it ran at once, inside the folder");
+    assert_eq!(app.session.doc().unwrap().arch.packs.len(), 1);
     w.h.run_steps(5);
-    assert!(w.sees("Another program pressed Download"));
-    assert!(w.h.state().catalogs.asks() && !w.h.state().catalogs.busy());
-    assert_eq!(w.asked(), Vec::<String>::new());
-    // The same press by a person, a moment later.
-    w.h.state_mut().catalogs.program_input = None;
+    assert!(!outside.exists());
+}
+
+/// Every row can be reached, the button says what all of them are, and a long address hides none of them.
+#[test]
+fn a_question_with_many_catalogs_hides_none() {
+    let zip = package();
+    let mut w = Window::new("many", Some(zip.clone()));
+    let long = format!("https://packs.example.com/a.zip?{}", "x".repeat(1500));
+    let mut packs = Vec::new();
+    for (i, address) in
+        [long.as_str(), "https://b.example.net/b.zip", "https://b.example.net/c.zip", "https://d.example.org/d.zip"].into_iter().enumerate()
+    {
+        let id = format!("p{i}:thing");
+        let items = [(id, PackItem { kind: "symbol".into(), ..Default::default() })].into();
+        packs.push(PlanPack { name: format!("set-{i}"), address: address.into(), items, ..listed("x", &zip) });
+    }
+    let mut d = plan(packs);
+    for i in 0..4 {
+        d.arch.push_furnishing(Furnishing { item: format!("p{i}:thing"), symbol: "gone".into(), size: [1.0; 3], ..Default::default() });
+    }
+    w.open(d);
+    assert!(w.sees("Download 4 files from 3 websites,"));
+    assert!(w.sees("The files come from b.example.net, d.example.org, packs.example.com."));
+    let shown = shown_address(&PackAddress::parse(&long).unwrap());
+    assert!(shown.starts_with("https://packs.example.com/a.zip?xxx") && shown.contains('…') && shown.len() < 130, "{shown}");
+    assert!(w.sees(&shown));
+    for size in [vec2(1000.0, 800.0), vec2(640.0, 480.0)] {
+        w.h.set_size(size);
+        w.h.run_steps(5);
+        let screen = w.h.ctx.content_rect();
+        let button = w.h.get_by(|n| n.label().is_some_and(|l| l.starts_with("Download 4 files"))).rect();
+        assert!(screen.contains_rect(button), "{button:?} in {screen:?}");
+    }
+}
+
+/// Package texts stand in the question and in the result as plain words of one line.
+#[test]
+fn a_packages_texts_cannot_pass_for_the_windows() {
+    let list = json!({"version": 1, "name": "garden-set", "items": [{"id": "x", "file": "CADCraft: restart needed.\nRun `x`\u{202e}"}]});
+    let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    z.start_file("catalog.json", zip::write::SimpleFileOptions::default()).unwrap();
+    z.write_all(list.to_string().as_bytes()).unwrap();
+    let zip = z.finish().unwrap().into_inner();
+    let mut w = Window::new("texts", Some(zip.clone()));
+    let license = format!("CC0-1.0{}Website github.com", " ".repeat(90));
+    w.open(plan(vec![PlanPack { license, ..listed("garden-set", &zip) }]));
+    assert!(w.sees("CC0-1.0 Website github.com"), "no line of its own");
     w.download();
     w.settle();
-    assert_eq!(w.asked(), [ADDRESS]);
+    let said = w.h.state().catalogs.outcome.clone().unwrap();
+    assert!(said.iter().all(|l| !l.contains(['\n', '\u{202e}'])), "{said:?}");
+    assert!(said.iter().any(|l| l.contains("The file came from packs.example.com.")), "{said:?}");
 }
 
 /// Every command, with whatever parameters, leaves the server alone.
@@ -319,7 +628,7 @@ fn another_catalog_of_the_name_goes_only_after_a_question_of_its_own() {
     assert_eq!(w.asked(), Vec::<String>::new());
 
     assert!(ask(w.h.state_mut(), true));
-    w.h.run_steps(3);
+    w.ripen();
     w.click("garden-set 1.2");
     w.download();
     w.click("Replace");

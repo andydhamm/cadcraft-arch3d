@@ -21,7 +21,7 @@ struct Shared {
     stage: AtomicU8,
     done: AtomicU64,
     of: AtomicU64,
-    cancelled: AtomicBool,
+    cancelled: Arc<AtomicBool>,
 }
 
 /// Shared between the fetch and whoever shows it; clones are the same one.
@@ -54,6 +54,11 @@ impl Progress {
     /// Stop the fetch: it ends within a moment and leaves nothing.
     pub fn cancel(&self) {
         self.0.cancelled.store(true, Ordering::Relaxed);
+    }
+
+    /// What long work on another thread looks at ([`cadcraft_doc::work::until`]).
+    pub(crate) fn stop(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.0.cancelled)
     }
 
     pub fn cancelled(&self) -> bool {

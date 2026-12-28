@@ -39,6 +39,7 @@ pub fn read_glb(bytes: &[u8]) -> Result<SymbolMesh, String> {
         tex_map: BTreeMap::new(),
         files: Vec::new(),
         file_map: BTreeMap::new(),
+        clear_map: BTreeMap::new(),
         parts: Vec::new(),
         tris: 0,
         verts: 0,
@@ -233,6 +234,8 @@ struct Reader<'a> {
     /// its index and the bits of the alpha cutoff it was read with.
     files: Vec<ImageFile>,
     file_map: BTreeMap<(usize, Option<u32>), Option<u32>>,
+    /// Whether anything shows through each of `files` that was asked about.
+    clear_map: BTreeMap<u32, bool>,
     parts: Vec<SymbolPart>,
     tris: usize,
     verts: usize,
@@ -314,6 +317,7 @@ impl<'a> Reader<'a> {
             return Err("glTF node hierarchy is too deep (or cyclic)".into());
         }
         self.visits += 1;
+        cadcraft_doc::work::go_on()?;
         if self.visits > MAX_NODE_VISITS {
             return Err("glTF scene has too many nodes".into());
         }
@@ -516,6 +520,14 @@ impl<'a> Reader<'a> {
         images
     }
 
+    /// Whether a pixel of file `i` is not opaque. The file is decoded the first time only: a model can use one picture for
+    /// thousands of parts.
+    fn shows_through(&mut self, i: u32) -> bool {
+        let files = &self.files;
+        let look = || files.get(i as usize).and_then(ImageFile::decode).is_some_and(|p| p.rgba.chunks_exact(4).any(|p| p[3] < 255));
+        *self.clear_map.entry(i).or_insert_with(look)
+    }
+
     /// The decoded texture for image `i`, decoding it the first time.
     fn texture(&mut self, i: usize) -> Result<u32, String> {
         if let Some(t) = self.tex_map.get(&i) {
@@ -529,6 +541,7 @@ impl<'a> Reader<'a> {
     }
 
     fn add_primitive(&mut self, mesh: &str, pi: usize, prim: &Value, world: &Mat) -> Result<(), String> {
+        cadcraft_doc::work::go_on()?;
         if opt_usize(prim, "mode")?.unwrap_or(4) != 4 {
             return Ok(());
         }
@@ -582,8 +595,7 @@ impl<'a> Reader<'a> {
         }
         let mat = self.material(prim)?;
         let mut images = if uvs.is_some() { self.part_images(&mat) } else { PartImages::default() };
-        let see_through = |i: u32| self.files.get(i as usize).and_then(ImageFile::decode).is_some_and(|p| p.rgba.chunks_exact(4).any(|p| p[3] < 255));
-        images.blend = mat.blend && (mat.base_color[3] < 1.0 || images.colour.is_some_and(see_through));
+        images.blend = mat.blend && (mat.base_color[3] < 1.0 || images.colour.is_some_and(|i| self.shows_through(i)));
         // The small texture stands for a colour that is not kept in full.
         let small = mat.image.filter(|_| images.colour.is_none());
         let texture = match (small, &uvs) {
@@ -1182,6 +1194,34 @@ mod tests {
         }));
         let e = read_glb(&g).expect_err("wrong type");
         assert!(e.contains("type"), "{e}");
+    }
+
+    /// Thousands of nodes that show one see-through picture cost it once.
+    #[test]
+    fn a_picture_is_decoded_once_however_many_nodes_show_it() {
+        let side = 2048;
+        let pixels: Vec<u8> = (0..side * side).flat_map(|i: u32| [40, 90, 30, if i % side == 0 { 100 } else { 255 }]).collect();
+        let png = crate::png::encode_rgba8(side, side, &pixels).unwrap();
+        let mut b = Builder::default();
+        let p = b.floats(&[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0], 3, "VEC3");
+        let uv = b.floats(&[0.0, 0.0, 1.0, 0.0, 1.0, 1.0], 3, "VEC2");
+        let image = b.view(&png);
+        let nodes = 20_000;
+        let glb = b.finish(json!({
+            "nodes": (0..nodes).map(|i| json!({"mesh": 0, "translation": [i, 0, 0]})).collect::<Vec<_>>(),
+            "meshes": [{"primitives": [{"attributes": {"POSITION": p, "TEXCOORD_0": uv}, "material": 0}]}],
+            "materials": [{"alphaMode": "BLEND", "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}],
+            "textures": [{"source": 0}],
+            "images": [{"bufferView": image, "mimeType": "image/png"}],
+        }));
+        let t = std::time::Instant::now();
+        let mesh = read_glb(&glb).unwrap();
+        assert!(mesh.parts.len() == nodes && mesh.parts.iter().all(|p| p.images.blend));
+        assert!(t.elapsed().as_secs() < 20, "{:?}", t.elapsed());
+        // And whoever waits for it can stop it.
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let e = cadcraft_doc::work::until(&stop, || read_glb(&glb)).unwrap_err();
+        assert_eq!(e, cadcraft_doc::work::STOPPED);
     }
 
     #[test]

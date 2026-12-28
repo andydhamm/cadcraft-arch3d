@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use cadcraft_doc::arch::{MAX_PACK_BYTES, PackAddress};
+use cadcraft_doc::arch::{MAX_PACK_BYTES, PackAddress, shown_name};
 use ureq::config::Config;
 use ureq::http::Uri;
 use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
@@ -60,6 +60,11 @@ impl Transport for HttpsTransport {
     fn get(&self, address: &PackAddress) -> Result<Answer, String> {
         let answer = self.agent.get(address.as_str()).call().map_err(|e| describe(&e))?;
         let header = |name: &str| answer.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_string);
+        // Whatever it is packed with, unpacking it would be a second archive that nobody measured.
+        let packed = answer.headers().get_all("content-encoding").iter().any(|v| !v.as_bytes().trim_ascii().is_empty());
+        if packed {
+            return Err("it sends the file in a packed form, which is not allowed".into());
+        }
         let (status, location, length) = (answer.status().as_u16(), header("location"), header("content-length").and_then(|n| n.trim().parse().ok()));
         let body = answer.into_body().into_with_config().limit(MAX_PACK_BYTES + 1).reader();
         Ok(Answer { status, location, length, body: Box::new(body) })
@@ -70,8 +75,9 @@ fn describe(e: &ureq::Error) -> String {
     match e {
         ureq::Error::Timeout(_) => "it did not answer in time".into(),
         ureq::Error::HostNotFound => "the website was not found; check your internet connection".into(),
-        ureq::Error::Io(e) => e.to_string(),
-        other => format!("no connection ({other})"),
+        ureq::Error::Io(e) => shown_name(&e.to_string(), 200),
+        // Some of these carry a whole certificate.
+        other => format!("no connection ({})", shown_name(&other.to_string(), 160)),
     }
 }
 

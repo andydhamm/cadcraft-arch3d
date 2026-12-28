@@ -1707,13 +1707,22 @@ size and colour stand where things are missing, and you are asked whether you wa
 - **Not Now** leaves the plan as it is. You can download later: **Architecture > Library > Catalogs of This Drawing > Catalog List**.
 - **Do not ask again for this plan** stops the question for this plan on this computer, until the plan needs other catalogs.
 
-Nothing is downloaded until you press Download. The file is checked first: it must be exactly the file the plan was made with (same
-size and checksum), and it may hold only models, pictures and text, no programs. Only `https` addresses of public websites are
-used. If you already have a different catalog with the same name, you are asked before it is replaced. The website is told that
-`CADCraft` asks, and nothing about you or your plan. The download does not use a proxy server.
+Nothing is downloaded until you press Download, and only you can press it: an agent or a script cannot. The file is checked
+first. It must be exactly the file the plan names (same size and checksum), and it may hold only models, pictures and text, no
+programs. The check does not show who made the file. Whoever wrote the plan chose the address, so download only from a website
+you trust. A website can pass the download on to another one; the message afterwards says which one the file came from. Only
+`https` addresses of public websites are used. If you already have a different catalog with the same name, you are asked before
+it is replaced.
+
+The website learns what every website learns: your internet address, and which file you ask for. It is told that `CADCraft`
+asks, and gets no name and nothing of the plan. But a plan's author can give each copy of a plan an address of its own, and so
+see who downloads. The address goes into every plan in which you use something of the catalog. The download does not use a proxy
+server.
 
 If a download fails, a message says why. If it says that you can try again, open the Catalog List and press **Download...**. If the
-file is not the one the plan was made with, ask the person who made the plan.
+file is not the one the plan was made with, ask the person who made the plan. If the program says that another catalog of yours
+has things with the same names, the plan does not use them, because they are not the ones it means. To use the right ones,
+delete that catalog's folder (`installed/` in the library folder) and download again.
 
 **The Catalog List** shows the catalogs of the open plan. You can download, add, change or remove them there. Usually you do not
 need to: when you use something from a catalog that can be downloaded, the catalog is added to the list, and it goes when you

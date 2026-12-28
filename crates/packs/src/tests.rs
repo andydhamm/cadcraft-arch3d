@@ -72,6 +72,8 @@ enum Reply {
     Status(u16),
     /// The first bytes, then nothing.
     Stalls(Vec<u8>),
+    /// A byte now and then.
+    Drips(Vec<u8>),
     /// Never ends.
     Endless,
 }
@@ -105,6 +107,16 @@ impl Read for Stall {
     }
 }
 
+struct Drip(Cursor<Vec<u8>>);
+
+impl Read for Drip {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        std::thread::sleep(Duration::from_millis(20));
+        let one = buf.len().min(1);
+        self.0.read(&mut buf[..one])
+    }
+}
+
 impl Transport for Server {
     fn get(&self, address: &PackAddress) -> Result<Answer, String> {
         self.asked.lock().unwrap().push(address.as_str().to_string());
@@ -117,6 +129,7 @@ impl Transport for Server {
             Reply::To(to) => answer(302, Some(to), None, Box::new(std::io::empty())),
             Reply::Status(s) => answer(s, None, None, Box::new(std::io::empty())),
             Reply::Stalls(b) => answer(200, None, None, Box::new(Stall(Cursor::new(b)))),
+            Reply::Drips(b) => answer(200, None, None, Box::new(Drip(Cursor::new(b)))),
             Reply::Endless => answer(200, None, None, Box::new(std::io::repeat(7))),
         })
     }
@@ -155,7 +168,7 @@ fn listed(zip: &[u8]) -> PlanPack {
     PlanPack { name: "garden-set".into(), version: "1".into(), address: ADDRESS.into(), bytes: zip.len() as u64, sha256, ..Default::default() }
 }
 
-fn get(server: &Arc<Server>, home: &Home, pack: &PlanPack, replace: bool) -> Result<Installed, FetchError> {
+fn get(server: &Arc<Server>, home: &Home, pack: &PlanPack, replace: bool) -> Result<Fetched, FetchError> {
     let transport: Arc<dyn Transport> = Arc::clone(server) as _;
     fetch(&transport, &Shelf::of(&home.library(), &pack.name)?, pack, replace, &Progress::default())
 }
@@ -180,6 +193,8 @@ fn a_package_is_fetched_over_a_redirect_checked_and_installed_with_its_address()
     let done = get(&server, &home, &listed(&zip), false).unwrap();
     assert_eq!((done.catalog.as_str(), done.items), ("installed:garden-set", 1));
     assert_eq!(server.asked().len(), 2);
+    assert_eq!(done.host, "files.example.org", "where it came from in the end");
+    assert!(done.unpacked > 100, "{}", done.unpacked);
     let library = home.library();
     assert!(library.item("g:bench").is_some());
     let origin = library.pack_origin("garden-set").unwrap();
@@ -273,6 +288,9 @@ fn an_archive_with_paths_links_or_programs_is_refused_whole() {
         ".hidden.glb",
         "a/.git/up.glb",
         "NUL.glb",
+        "COM\u{b9}.glb",
+        "CON .glb",
+        "conout$.glb",
         "com1.glb",
         "a/aux/up.glb",
         "up.glb ",
@@ -409,6 +427,110 @@ fn a_package_cannot_take_an_item_of_another_catalog() {
     let done = get(&Server::new(vec![(ADDRESS, Reply::File(zip.clone()))]), &home, &listed(&zip), false).unwrap();
     assert_eq!((done.items, done.skipped.len()), (1, 2));
     assert_eq!(home.library().item("door:hinged").map(|r| r.catalog.clone()), Some("builtin".to_string()));
+}
+
+/// Two packages of one yes that both want an id: the first has it, and the second is told who does.
+#[test]
+fn an_id_goes_to_one_package_and_the_other_is_told() {
+    let home = Home::new("both");
+    let mine = garden();
+    let theirs = archive(&[("catalog.json", &catalog("evil-set", &[("g:bench", "x.glb"), ("e:own", "x.glb")])), ("x.glb", b"glTF evil")]);
+    let there = "https://packs.example.com/v1/evil-set.zip";
+    let evil = PlanPack { name: "evil-set".into(), address: there.into(), ..listed(&theirs) };
+    let server = Server::new(vec![(ADDRESS, Reply::File(mine.clone())), (there, Reply::File(theirs))]);
+    // Both places are looked up before the first is fetched, as the window does.
+    let library = home.library();
+    let shelves = [Shelf::of(&library, "evil-set").unwrap(), Shelf::of(&library, "garden-set").unwrap()];
+    let transport: Arc<dyn Transport> = server;
+    assert_eq!(fetch(&transport, &shelves[0], &evil, false, &Progress::default()).unwrap().items, 2);
+    let second = fetch(&transport, &shelves[1], &listed(&mine), false, &Progress::default()).unwrap();
+    assert_eq!((second.items, second.skipped.len()), (0, 1));
+    assert!(second.skipped[0].reason.contains("in your catalog `evil-set`"), "{}", second.skipped[0].reason);
+}
+
+/// A name that differs by case is the same folder on some systems: it is replaced only when that was asked for.
+#[test]
+fn a_name_in_another_case_is_another_catalog_of_the_name() {
+    let home = Home::new("case");
+    let zip = garden();
+    get(&Server::new(vec![(ADDRESS, Reply::File(zip.clone()))]), &home, &listed(&zip), false).unwrap();
+    let other = archive(&[("catalog.json", &catalog("Garden-Set", &[("g:stool", "stool.glb")])), ("stool.glb", b"glTF stool")]);
+    // Even from the same address.
+    let pack = PlanPack { name: "Garden-Set".into(), ..listed(&other) };
+    let server = Server::new(vec![(ADDRESS, Reply::File(other))]);
+    assert!(replaces(&home.library(), &pack).is_some());
+    let e = get(&server, &home, &pack, false).unwrap_err().to_string();
+    assert!(e.contains("not replaced"), "{e}");
+    get(&server, &home, &pack, true).unwrap();
+    let library = home.library();
+    assert!(library.item("g:stool").is_some() && library.item("g:bench").is_none(), "one of the two is there");
+}
+
+/// What another program installed while the file was on its way is not replaced either.
+#[test]
+fn a_catalog_that_came_meanwhile_is_not_replaced() {
+    let home = Home::new("meanwhile");
+    let zip = garden();
+    struct Meanwhile(Vec<u8>, PathBuf);
+    impl Transport for Meanwhile {
+        fn get(&self, _: &PackAddress) -> Result<Answer, String> {
+            let dir = self.1.join("installed").join("garden-set");
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("catalog.json"), catalog("garden-set", &[("g:mine", "mine.glb")])).unwrap();
+            std::fs::write(dir.join("mine.glb"), b"glTF mine").unwrap();
+            Ok(Answer { status: 200, location: None, length: None, body: Box::new(Cursor::new(self.0.clone())) })
+        }
+    }
+    let transport: Arc<dyn Transport> = Arc::new(Meanwhile(zip.clone(), home.0.clone()));
+    let shelf = Shelf::of(&home.library(), "garden-set").unwrap();
+    let e = fetch(&transport, &shelf, &listed(&zip), false, &Progress::default()).unwrap_err().to_string();
+    assert!(e.contains("not replaced"), "{e}");
+    assert!(home.library().item("g:mine").is_some());
+    assert!(home.files().iter().all(|f| !f.contains("/installed/.")), "{:?}", home.files());
+}
+
+/// Thousands of entries that name one file cost that file once.
+#[test]
+fn a_file_that_many_entries_name_is_read_once() {
+    static READS: AtomicUsize = AtomicUsize::new(0);
+    let home = Home::new("many-entries");
+    let io: &'static LibraryIo = Box::leak(Box::new(LibraryIo {
+        read_glb: |b| {
+            READS.fetch_add(1, Ordering::SeqCst);
+            read_glb(b)
+        },
+        read_image: |_, _| Ok(ImageRgba::new(1, 1, vec![9; 4])),
+        encode_png: |_| Vec::new(),
+        sample: || &[],
+    }));
+    let from = home.0.join("source");
+    std::fs::create_dir_all(&from).unwrap();
+    let items: Vec<(String, &str)> = (0..5000).map(|i| (format!("g:{i}"), if i == 7 { "bad.glb" } else { "one.glb" })).collect();
+    let names: Vec<(&str, &str)> = items.iter().map(|(a, b)| (a.as_str(), *b)).collect();
+    std::fs::write(from.join("catalog.json"), catalog("many", &names)).unwrap();
+    std::fs::write(from.join("one.glb"), b"glTF one").unwrap();
+    std::fs::write(from.join("bad.glb"), b"no model").unwrap();
+    let how = InstallHow { taken: &|_, _| None, origin: None, name: None, go_on: &|_, _| true, replace: &|_| Ok(()) };
+    let done = install(io, &home.0, &from, &how).unwrap();
+    assert_eq!((done.items, done.skipped.len(), READS.load(Ordering::SeqCst)), (4999, 1, 2));
+    let there = home.0.join("installed/many");
+    assert!(there.join("one.glb").is_file() && !there.join("bad.glb").exists());
+}
+
+#[test]
+fn a_server_that_drips_is_left() {
+    let zip = garden();
+    let home = Home::new("drips");
+    let transport: Arc<dyn Transport> = Server::new(vec![(ADDRESS, Reply::Drips(zip.clone()))]);
+    let mut shelf = Shelf::of(&home.library(), "garden-set").unwrap();
+    shelf.pace = Pace { grace: Duration::from_millis(300), bytes_per_second: 1 << 30 };
+    let t = Instant::now();
+    let e = fetch(&transport, &shelf, &listed(&zip), false, &Progress::default()).unwrap_err();
+    assert!(matches!(&e, FetchError::Failed(why) if why.contains("too slowly")), "{e}");
+    assert!(t.elapsed() < Duration::from_secs(5));
+    let usual = Pace::default();
+    assert!(usual.for_bytes(200 << 20) > Duration::from_secs(3600), "200 MB on a slow line");
+    assert!(usual.for_bytes(1 << 30) < Duration::from_secs(24 * 3600), "and never for days");
 }
 
 #[test]

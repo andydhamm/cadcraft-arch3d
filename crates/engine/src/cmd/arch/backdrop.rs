@@ -338,7 +338,7 @@ fn run_backdrop(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
                 return Err(bad("backdrop", "`horizon` applies only to equirectangular images"));
             }
             let horizon = horizon_param(obj, "horizon")?.unwrap_or(0.0);
-            match s.library.item(item) {
+            match packs::item_of(s, item) {
                 Some(r) if r.kind == ItemKind::Backdrop && r.file.is_some() => {
                     if r.file.as_deref().is_some_and(|f| f.to_ascii_lowercase().ends_with(".hdr")) {
                         return Err(bad("backdrop", format!("`{item}` is an HDR image: use {{\"kind\": \"hdri\"}}")));
@@ -351,7 +351,7 @@ fn run_backdrop(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
                 None if is_listed(s, item, "image") => {}
                 None => return Err(bad("backdrop", packs::no_item(s, item))),
             }
-            if s.library.item(item).is_some() {
+            if packs::item_of(s, item).is_some() {
                 image = Some((item.to_string(), s.library.image(item).map_err(|e| bad("backdrop", e))?));
             }
             Some(Backdrop::Image { item: item.to_string(), projection, horizon })
@@ -360,7 +360,7 @@ fn run_backdrop(s: &mut Session, params: &Value) -> Result<Value, EngineError> {
             let item = obj.get("item").and_then(Value::as_str).filter(|i| !i.is_empty());
             let file = obj.get("path").and_then(Value::as_str).filter(|f| !f.trim().is_empty());
             let (key, bytes) = match (item, file) {
-                (Some(item), None) if s.library.item(item).is_none() && is_listed(s, item, "hdri") => (item.to_string(), None),
+                (Some(item), None) if packs::item_of(s, item).is_none() && is_listed(s, item, "hdri") => (item.to_string(), None),
                 (Some(item), None) => {
                     let record = s.library.item(item).ok_or_else(|| bad("backdrop", packs::no_item(s, item)))?;
                     if record.kind != ItemKind::Backdrop || record.file.as_deref().is_none_or(|f| !f.to_ascii_lowercase().ends_with(".hdr")) {

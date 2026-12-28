@@ -1963,6 +1963,17 @@ menu	View	视图
 	Edit Room	编辑房间
 	Edit Roof Plane	编辑屋顶面
 # Catalogs of a drawing
+	Another program pressed a button here, and nothing happened. Only you can answer. Press the button yourself if you want it.	另一个程序在此按下了按钮，但没有任何效果。只有您本人才能回答。如果需要，请亲自按下按钮。
+	Another program opened this question. Nothing is downloaded unless you press Download.	此问题由另一个程序打开。除非您按“下载”，否则不会下载任何内容。
+	The check shows that it is the file this plan names. It does not show who made it, so download only from a website you trust. A website can pass the download on to another one; afterwards you see which one it came from.	检查可确认这就是该平面图所指定的文件，但无法说明是谁制作的，因此请只从您信任的网站下载。网站可能会将下载转到另一个网站；之后您会看到文件来自哪个网站。
+	{count} websites	{count} 个网站
+	The files come from {sites}.	文件来自 {sites}。
+	Download 1 file from {site}, {size}	从 {site} 下载 1 个文件，{size}
+	Download {count} files from {site}, {size}	从 {site} 下载 {count} 个文件，{size}
+	Your catalog {name} has things with the same names. They are not the ones this plan means, and as long as you have that catalog, this one cannot add its own.	您的目录 {name} 中有同名物品。它们不是此平面图所指的物品，只要您保留该目录，此目录就无法添加自己的物品。
+	Your catalog {name} has things with the same names, so the ones of this catalog are not shown.	您的目录 {name} 中有同名物品，因此不会显示此目录中的物品。
+	The file came from {site}. It takes {size} on this computer.	文件来自 {site}。它在此电脑上占用 {size}。
+	Unpacking the file: {done} of {size}	正在解压文件：{done}/{size}
 	You have another version of it	您拥有它的另一个版本
 	You have version {version} of it	您拥有它的版本 {version}
 	Some of its furniture, plants, materials or skies do not come with the program. They are in a catalog. You download a catalog once and can then use it in all your plans.	其中的部分家具、植物、材质或天空不随程序提供。它们在一个目录中。目录只需下载一次，之后可用于您的所有平面图。
@@ -1973,7 +1984,6 @@ menu	View	视图
 	You can also download it later. In the menu, choose Architecture > Library > Catalogs of This Drawing > Catalog List.	您也可以稍后下载。在菜单中选择“建筑 > 库 > 此图形的目录 > 目录列表”。
 	You cannot download catalogs in the browser. To download them, open the plan in the CADCraft program on your computer.	浏览器中无法下载目录。要下载目录，请在电脑上的 CADCraft 程序中打开该平面图。
 	This version of CADCraft cannot download catalogs.	此版本的 CADCraft 无法下载目录。
-	Another program pressed Download, so nothing was downloaded. Only you can start a download. Press the button yourself if you want it.	“下载”是由另一个程序按下的，因此没有下载任何内容。只有您本人才能开始下载。如果需要，请亲自按下该按钮。
 	Website	网站
 	The name of this website has letters that can be mistaken for others. It is written here so that it cannot be mistaken. Download only if you know this website.	此网站名称中含有容易与其他字母混淆的字母。此处以不会混淆的形式显示。请仅在您认识此网站时下载。
 	You already have a different catalog with this name. Tick the box if you want to replace yours. You will be asked again first.	您已有另一个同名目录。如果要替换您的目录，请勾选此框。替换前会再次询问您。
@@ -1998,7 +2008,6 @@ menu	View	视图
 	You cancelled the download of {name}. Nothing was saved.	您已取消下载 {name}。未保存任何内容。
 	{name} was not downloaded: {reason}.	{name} 未下载：{reason}。
 	Contacting the website	正在连接网站
-	Unpacking the file	正在解压文件
 	Adding to your library: {done} of {count}	正在添加到您的库：{done}/{count}
 	You can try again. In the menu, choose Architecture > Library > Catalogs of This Drawing > Catalog List.	您可以重试。在菜单中选择“建筑 > 库 > 此图形的目录 > 目录列表”。
 	Trying again will not help. Ask the person who made the plan.	重试也无济于事。请联系制作该平面图的人。
@@ -2011,7 +2020,6 @@ menu	View	视图
 	Delete Catalog Entry	删除目录条目
 	{name} uses things you do not have yet	{name} 使用了您尚未拥有的物品
 	Do not ask again for this plan	不再就此平面图询问
-	Download {size}	下载 {size}
 	Download	下载
 	Not Now	暂不
 	Size	大小

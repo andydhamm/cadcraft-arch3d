@@ -56,6 +56,8 @@ pub struct PackStatus {
     pub installed: Option<PlanPack>,
     /// The items of its entry that it does not hold ([`PackItem::kept`]).
     pub kept: Vec<String>,
+    /// Other installed catalogs that have items under the ids of this one, so that it cannot have them.
+    pub in_the_way: BTreeSet<String>,
 }
 
 impl PackStatus {
@@ -92,6 +94,30 @@ pub struct PrivateItems {
     pub items: BTreeMap<String, usize>,
 }
 
+/// Whether the installed catalog `name` is the package `pack`: it came from the same address or is the same file. One a
+/// person installed from a folder has no address; it is taken at its name.
+fn is_package(lib: &Library, name: &str, pack: &PlanPack) -> bool {
+    name == pack.name && lib.pack_origin(name).is_none_or(|o| o.address == pack.address || o.same_bytes(pack))
+}
+
+/// Whether item `id` of `pack` is in the library as the package's own, and not under another package that took the id. An
+/// item that came with the program is itself whoever lists it.
+fn holds(lib: &Library, pack: &PlanPack, id: &str) -> bool {
+    lib.item(id).is_some_and(|r| r.catalog.strip_prefix("installed:").is_none_or(|name| is_package(lib, name, pack)))
+}
+
+/// Item `id` of the library as the drawing `arch` means it: `None` when the drawing lists it as an item of a package that
+/// is not the one the library has it from.
+pub(crate) fn own_item<'l>(lib: &'l Library, arch: Option<&ArchModel>, id: &str) -> Option<&'l ItemRecord> {
+    let listed = arch.and_then(|a| a.pack_item(id)).filter(|(_, i)| !i.kept);
+    lib.item(id).filter(|_| listed.is_none_or(|(pack, _)| holds(lib, pack, id)))
+}
+
+/// [`own_item`] for the active drawing, copied.
+pub(crate) fn item_of(s: &Session, id: &str) -> Option<ItemRecord> {
+    own_item(&s.library, s.doc().ok().map(|d| &d.arch), id).cloned()
+}
+
 /// The packages `arch` lists.
 pub fn pack_status(arch: &ArchModel, lib: &Library) -> Vec<PackStatus> {
     let used = arch.used_items();
@@ -100,7 +126,8 @@ pub fn pack_status(arch: &ArchModel, lib: &Library) -> Vec<PackStatus> {
         let installed = lib.pack_origin(&pack.name);
         let named = lib.has_catalog(&pack.name);
         let held = || pack.items.iter().filter(|(_, i)| !i.kept).map(|(id, _)| id);
-        let here = (named || held().next().is_some()) && held().all(|id| lib.item(id).is_some());
+        let here = (named || held().next().is_some()) && held().all(|id| holds(lib, pack, id));
+        let other = |id: &String| lib.item(id).and_then(|r| r.catalog.strip_prefix("installed:")).filter(|n| *n != pack.name);
         let state = if here || installed.is_some_and(|o| o.same_bytes(pack)) {
             PackState::Installed
         } else if named {
@@ -115,6 +142,7 @@ pub fn pack_status(arch: &ArchModel, lib: &Library) -> Vec<PackStatus> {
             stand_ins: pack.items.keys().filter(|id| bare.contains(id.as_str())).count(),
             installed: installed.cloned(),
             kept: pack.items.iter().filter(|(_, i)| i.kept).map(|(id, _)| id.clone()).collect(),
+            in_the_way: held().filter_map(other).map(str::to_string).collect(),
         }
     };
     arch.packs.iter().map(status).collect()
@@ -168,6 +196,19 @@ pub fn version_note(arch: &ArchModel, lib: &Library) -> Option<String> {
         })
         .collect();
     (!others.is_empty()).then(|| others.join(" "))
+}
+
+/// What to tell someone whose installed catalogs keep things of a listed package out; `None` when none does.
+pub fn in_the_way_note(arch: &ArchModel, lib: &Library) -> Option<String> {
+    let names = |p: &PackStatus| p.in_the_way.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", ");
+    let notes: Vec<String> = pack_status(arch, lib)
+        .iter()
+        .filter(|p| p.used > 0 && !p.in_the_way.is_empty())
+        .map(|p| {
+            format!("Your catalog {} has things under the names that things of {} have: they are not used in this drawing.", names(p), p.title())
+        })
+        .collect();
+    (!notes.is_empty()).then(|| notes.join(" "))
 }
 
 /// Why there is no item `id`, with the packages of the drawing it may be in.
@@ -496,16 +537,17 @@ impl Filler {
         }
         let (active, mut notes) = (s.active, Vec::new());
         for i in 0..s.docs.len() {
-            let Some(st) = s.docs.get_mut(i) else { continue };
+            let (docs, lib) = (&mut s.docs, &s.library);
+            let Some(st) = docs.get_mut(i) else { continue };
             let clean = !st.is_dirty();
             // The elevations of a step are made when somebody goes back to it.
             for snap in st.undo.iter_mut().chain(&mut st.redo) {
                 let saved = Arc::ptr_eq(&snap.doc, &st.saved);
-                if self.put_into(&mut snap.doc).is_some() && saved {
+                if self.put_into(&mut snap.doc, lib).is_some() && saved {
                     st.saved = Arc::clone(&snap.doc);
                 }
             }
-            let Some(note) = self.put_into(&mut st.doc) else { continue };
+            let Some(note) = self.put_into(&mut st.doc, lib) else { continue };
             notes.extend(note);
             s.active = i;
             crate::cmd::arch::views::refresh_views(s);
@@ -525,8 +567,8 @@ impl Filler {
 
     /// Put the pieces where `doc` has stand-ins of them: `None` when it has none, else what was done to pictures that
     /// became too many.
-    fn put_into(&self, doc: &mut Arc<Drawing>) -> Option<Option<String>> {
-        let bare: BTreeSet<String> = doc.arch.stand_ins().into_iter().map(str::to_string).collect();
+    fn put_into(&self, doc: &mut Arc<Drawing>, lib: &Library) -> Option<Option<String>> {
+        let bare: BTreeSet<String> = fillable(&doc.arch, lib).into_iter().collect();
         let wanted: Vec<&Piece> = self.pieces.iter().filter(|p| bare.contains(p.id())).collect();
         if wanted.is_empty() {
             return None;
@@ -573,7 +615,7 @@ impl Piece {
 
 /// The items `arch` shows stand-ins of and `lib` has a file for.
 pub fn fillable(arch: &ArchModel, lib: &Library) -> Vec<String> {
-    arch.stand_ins().into_iter().filter(|id| lib.item(id).is_some_and(|r| r.file.is_some())).map(str::to_string).collect()
+    arch.stand_ins().into_iter().filter(|id| own_item(lib, Some(arch), id).is_some_and(|r| r.file.is_some())).map(str::to_string).collect()
 }
 
 /// Fill in every stand-in at once; the number of items.
@@ -592,7 +634,7 @@ pub(crate) fn fill_drawing(s: &mut Session, doc: &mut Arc<Drawing>) {
     while !filler.is_read() {
         filler.step(s);
     }
-    if let Some(Some(note)) = filler.put_into(doc) {
+    if let Some(Some(note)) = filler.put_into(doc, &s.library) {
         s.echo(note);
     }
 }

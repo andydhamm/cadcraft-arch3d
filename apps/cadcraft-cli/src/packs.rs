@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use cadcraft_engine::Session;
-use cadcraft_engine::doc::arch::PlanPack;
+use cadcraft_engine::doc::arch::{PlanPack, shown_name};
 use cadcraft_engine::library::packs::{PackStatus, fill_stand_ins, missing_in_script, missing_note, pack_status};
 use cadcraft_packs::{HttpsTransport, Progress, Shelf, Transport, fetch, replaces};
 use serde_json::{Value, json};
@@ -139,12 +139,22 @@ fn fetch_one(s: &mut Session, pack: &PlanPack, replace: bool, transport: &Arc<dy
     if replaces(&s.library, pack).is_some() && !replace {
         return Err(failed(format!("you already have a different catalog with this name; add `--replace {}` to replace it", pack.name)));
     }
-    let license = if pack.license.is_empty() { "license not stated" } else { &pack.license };
+    let license = if pack.license.is_empty() { "license not stated".to_string() } else { shown_name(&pack.license, 120) };
     io.errln(format_args!("downloading {} {} ({} bytes, {license}) from {}", pack.name, pack.version, pack.bytes, address.host()));
     let shelf = Shelf::of(&s.library, &pack.name).map_err(|e| failed(e.to_string()))?;
     let done = fetch(transport, &shelf, pack, replace, &Progress::default()).map_err(|e| failed(e.to_string()))?;
     s.library.reload();
-    io.errln(format_args!("downloaded {}: {} things, {} that cannot be used", pack.name, done.items, done.skipped.len()));
+    io.errln(format_args!(
+        "downloaded {} from {}: {} things, {} that cannot be used, {} MB on this computer",
+        pack.name,
+        done.host,
+        done.items,
+        done.skipped.len(),
+        done.unpacked.div_ceil(1_000_000)
+    ));
+    if let Some(first) = done.skipped.first() {
+        io.errln(format_args!("the first that cannot be used: {}: {}", shown_name(&first.file, 60), shown_name(&first.reason, 200)));
+    }
     Ok(())
 }
 

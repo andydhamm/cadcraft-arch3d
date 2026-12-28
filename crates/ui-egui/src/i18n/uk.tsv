@@ -2320,6 +2320,17 @@
 	Edit Room	Редагувати кімнату
 	Edit Roof Plane	Редагувати площину даху
 # Catalogs of a drawing
+	Another program pressed a button here, and nothing happened. Only you can answer. Press the button yourself if you want it.	Інша програма натиснула тут кнопку, і нічого не сталося. Відповісти можете лише ви. Якщо хочете, натисніть кнопку самі.
+	Another program opened this question. Nothing is downloaded unless you press Download.	Це запитання відкрила інша програма. Нічого не буде завантажено, якщо ви не натиснете «Завантажити».
+	The check shows that it is the file this plan names. It does not show who made it, so download only from a website you trust. A website can pass the download on to another one; afterwards you see which one it came from.	Перевірка показує, що це саме той файл, який названо в плані. Вона не показує, хто його створив, тому завантажуйте лише з вебсайту, якому довіряєте. Вебсайт може передати завантаження іншому; потім ви побачите, звідки надійшов файл.
+	{count} websites	вебсайтів: {count}
+	The files come from {sites}.	Файли надходять з {sites}.
+	Download 1 file from {site}, {size}	Завантажити 1 файл з {site}, {size}
+	Download {count} files from {site}, {size}	Завантажити файли ({count}) з {site}, {size}
+	Your catalog {name} has things with the same names. They are not the ones this plan means, and as long as you have that catalog, this one cannot add its own.	Ваш каталог {name} має речі з такими самими назвами. Це не ті речі, які має на увазі план, і доки у вас є той каталог, цей не може додати свої.
+	Your catalog {name} has things with the same names, so the ones of this catalog are not shown.	Ваш каталог {name} має речі з такими самими назвами, тому речі цього каталогу не показано.
+	The file came from {site}. It takes {size} on this computer.	Файл надійшов з {site}. На цьому комп'ютері він займає {size}.
+	Unpacking the file: {done} of {size}	Розпакування файлу: {done} з {size}
 	You have another version of it	У вас інша його версія
 	You have version {version} of it	У вас його версія {version}
 	Some of its furniture, plants, materials or skies do not come with the program. They are in a catalog. You download a catalog once and can then use it in all your plans.	Частина меблів, рослин, матеріалів або зображень неба не входить до програми. Вони є в каталозі. Каталог завантажують один раз, і потім він доступний у всіх ваших планах.
@@ -2330,7 +2341,6 @@
 	You can also download it later. In the menu, choose Architecture > Library > Catalogs of This Drawing > Catalog List.	Його можна завантажити й пізніше. У меню виберіть Архітектура > Бібліотека > Каталоги цього креслення > Список каталогів.
 	You cannot download catalogs in the browser. To download them, open the plan in the CADCraft program on your computer.	У браузері не можна завантажувати каталоги. Щоб завантажити їх, відкрийте план у програмі CADCraft на своєму комп'ютері.
 	This version of CADCraft cannot download catalogs.	Ця версія CADCraft не може завантажувати каталоги.
-	Another program pressed Download, so nothing was downloaded. Only you can start a download. Press the button yourself if you want it.	Кнопку «Завантажити» натиснула інша програма, тому нічого не завантажено. Почати завантаження можете лише ви. Якщо хочете, натисніть кнопку самі.
 	Website	Вебсайт
 	The name of this website has letters that can be mistaken for others. It is written here so that it cannot be mistaken. Download only if you know this website.	У назві цього вебсайту є літери, які можна сплутати з іншими. Тут її записано так, щоб сплутати не можна було. Завантажуйте, лише якщо знаєте цей вебсайт.
 	You already have a different catalog with this name. Tick the box if you want to replace yours. You will be asked again first.	У вас уже є інший каталог із такою назвою. Поставте позначку, якщо хочете замінити свій. Перед цим вас запитають ще раз.
@@ -2355,7 +2365,6 @@
 	You cancelled the download of {name}. Nothing was saved.	Ви скасували завантаження {name}. Нічого не збережено.
 	{name} was not downloaded: {reason}.	{name} не завантажено: {reason}.
 	Contacting the website	З'єднання з вебсайтом
-	Unpacking the file	Розпакування файлу
 	Adding to your library: {done} of {count}	Додавання до вашої бібліотеки: {done} з {count}
 	You can try again. In the menu, choose Architecture > Library > Catalogs of This Drawing > Catalog List.	Ви можете спробувати ще раз. У меню виберіть Архітектура > Бібліотека > Каталоги цього креслення > Список каталогів.
 	Trying again will not help. Ask the person who made the plan.	Повторна спроба не допоможе. Зверніться до автора плану.
@@ -2368,7 +2377,6 @@
 	Delete Catalog Entry	Видалити запис каталогу
 	{name} uses things you do not have yet	{name} використовує речі, яких у вас ще немає
 	Do not ask again for this plan	Більше не питати про цей план
-	Download {size}	Завантажити {size}
 	Download	Завантажити
 	Not Now	Не зараз
 	not stated	не вказано

@@ -27,6 +27,7 @@ pub mod attedit;
 pub mod attentry;
 pub mod autosave;
 pub mod bedit;
+mod by_hand;
 pub mod canvas;
 pub mod capture;
 pub mod catalogs;
@@ -1673,7 +1674,6 @@ impl CadApp {
         let n = n.min(self.synthetic.len());
         out.extend(self.synthetic.drain(..n));
         self.synthetic_injected = true;
-        self.catalogs.note_program_input();
         out
     }
 
