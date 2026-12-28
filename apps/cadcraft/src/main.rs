@@ -636,6 +636,14 @@ fn skip_indirect_call_validation(options: &mut eframe::NativeOptions) {
     }
 }
 
+/// The workspace of the last run. No workspace file: a first run, which starts in Home Design.
+fn start_workspace(app: &mut CadApp, restored: Option<cadcraft_ui_egui::UiState>) {
+    match restored {
+        Some(ui) => app.ui = ui,
+        None => app.start_first_run(),
+    }
+}
+
 /// Parse CLI options (`--control`, `--sample`, files, `--version`), install logging and I/O hooks, build the services and app, and run eframe.
 fn main() -> eframe::Result {
     // A copy of this program started to read or write a DWG file does only that. It is started
@@ -823,11 +831,7 @@ fn main() -> eframe::Result {
             {
                 app.services.start_pick = Some(start_pick(cc.egui_ctx.clone()));
             }
-            // No workspace file: a first run, which starts in Home Design.
-            match restored {
-                Some(ui) => app.ui = ui,
-                None => app.start_first_run(),
-            }
+            start_workspace(&mut app, restored);
             app.set_system_cursor_default(vars.system_cursor == Switch::On);
             if vars.disable_updates == Switch::On {
                 app.disable_updates();
