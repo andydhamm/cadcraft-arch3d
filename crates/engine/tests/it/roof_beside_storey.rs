@@ -686,6 +686,18 @@ fn what_closes_a_framed_roof_is_not_solid() {
     assert_eq!(upright(&s, 6.0..6.3), vec![]);
 }
 
+/// The eave beside a storey over the inner corner goes on to the wall of the storey, with its board.
+#[test]
+fn an_eave_goes_on_to_the_storey_over_the_inner_corner() {
+    let mut s = stacked(&L, &[&corners(2.0, 6.0, 6.0, 10.0)], 0.0, 12);
+    go(&mut s, "roofauto", json!({"level": 0, "overhang": 0.4}));
+    let scene = cadcraft_arch3d::build(&s.doc().unwrap().arch);
+    let boards = scene.meshes.iter().filter(|m| m.object == cadcraft_doc::ArchId(0) && m.material == "fascia").map(|m| m.bounds());
+    let north: Vec<_> = boards.filter(|b| (b.max[1] - 6.5).abs() < 0.05 && b.max[1] - b.min[1] < 0.3).collect();
+    let (west, east) = (north.iter().map(|b| b.min[0]).fold(f64::MAX, f64::min), north.iter().map(|b| b.max[0]).fold(f64::MIN, f64::max));
+    assert!((west - 6.1).abs() < 0.05 && (east - 12.5).abs() < 0.05, "{west} to {east}");
+}
+
 /// A small tower has its place in the roof as a large one does; a chimney goes through it.
 #[test]
 fn a_small_tower_is_a_storey() {

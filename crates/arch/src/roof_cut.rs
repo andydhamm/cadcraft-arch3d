@@ -43,20 +43,26 @@ pub(crate) type Rings = Vec<Vec<Vec2>>;
 /// `a` and `b`, closed rings, put together by `op`.
 ///
 /// Rings that touch in a point can defeat it for no other reason than how their coordinates round, so it is tried
-/// again with all of them turned.
+/// again with all of them turned, and then on a grid too fine to see.
 pub(crate) fn combine(a: &[Vec<Vec2>], b: &[Vec<Vec2>], op: BoolOp) -> Result<Rings, RoofError> {
     let origin = a.first().and_then(|r| r.first()).copied().unwrap_or_default();
-    let put = |turn: f64| {
+    let put = |(turn, grid): (f64, f64)| {
         let (sin, cos) = turn.sin_cos();
-        let there = |p: &Vec2| Vec2::new(cos, sin) * (p.x - origin.x) + Vec2::new(-sin, cos) * (p.y - origin.y);
+        let on = |v: f64| if grid > 0.0 { (v / grid).round() * grid } else { v };
+        let there = |p: &Vec2| {
+            let q = Vec2::new(cos, sin) * (p.x - origin.x) + Vec2::new(-sin, cos) * (p.y - origin.y);
+            Vec2::new(on(q.x), on(q.y))
+        };
         let back = |p: Vec2| origin + Vec2::new(cos, -sin) * p.x + Vec2::new(sin, cos) * p.y;
         let lines = |rings: &[Vec<Vec2>]| -> Vec<Polyline> {
             rings.iter().map(|r| Polyline::from_points(&r.iter().map(there).collect::<Vec<_>>(), true)).collect()
         };
         let out = boolean_regions(&lines(a), &lines(b), op).ok()?;
-        Some(out.iter().map(|l| clean(l.vertices.iter().map(|v| back(v.p)).collect())).filter(|r: &Vec<Vec2>| !r.is_empty()).collect())
+        let rings = out.iter().map(|l| clean(l.vertices.iter().map(|v| back(v.p)).collect()));
+        let hair = |r: &Vec<Vec2>| r.is_empty() || ring_area(r) < 4.0 * grid * crate::poly::ring_perimeter(r);
+        Some(rings.filter(|r| !hair(r)).collect())
     };
-    if let Some(out) = [0.0, 0.37, 1.1].into_iter().find_map(put) {
+    if let Some(out) = [(0.0, 0.0), (0.37, 0.0), (1.1, 0.0), (0.0, 1e-7), (0.37, 1e-6)].into_iter().find_map(put) {
         return Ok(out);
     }
     // Piece by piece: what is taken off one ring after the other, and each outline by itself.
@@ -334,14 +340,9 @@ fn over(ring: &[Vec2], real: &Footprint, up: Vec2) -> Result<Rings, RoofError> {
 }
 
 /// `planes` cut off where they go past `real`.
-pub(crate) fn cut(planes: &[RoofPlane], real: &[Footprint]) -> Result<Vec<RoofPlane>, RoofError> {
-    let mut out = Vec::new();
-    for fp in real {
-        for p in planes.iter().filter(|p| p.is_covering()) {
-            out.extend(over(&p.ring, fp, uphill(p))?.into_iter().map(|ring| with_ring(p, ring)));
-        }
-    }
-    Ok(out)
+pub(crate) fn cut(planes: &[RoofPlane], real: &Footprint) -> Result<Vec<RoofPlane>, RoofError> {
+    let rings = planes.iter().map(|p| Ok(over(&p.ring, real, uphill(p))?.into_iter().map(move |ring| with_ring(p, ring))));
+    Ok(rings.collect::<Result<Vec<_>, _>>()?.into_iter().flatten().collect())
 }
 
 /// The roofs over the parts of one building, each with its outline, as one. Where the overhangs of two meet at an inner
@@ -389,7 +390,7 @@ pub(crate) fn together(mut parts: Vec<(Shaped, Footprint)>, border: Border) -> R
 }
 
 /// Whether borders of `a` and `b` run side by side with hardly a gap.
-fn side_by_side(a: &Footprint, b: &Footprint) -> bool {
+pub(crate) fn side_by_side(a: &Footprint, b: &Footprint) -> bool {
     a.edges.iter().any(|e| b.edges.iter().any(|f| common(e.a, e.b, f.a, f.b, SLIT).is_some_and(|(p, q)| p.dist(q) > SLIT)))
 }
 

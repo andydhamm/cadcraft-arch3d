@@ -60,7 +60,7 @@ fn grown(rings: Rings, by: f64) -> Result<Vec<Rings>, RoofError> {
 
 /// The outside walls of a higher level round one of its buildings.
 #[derive(Clone)]
-struct Storey {
+pub(crate) struct Storey {
     /// Round the walls; without edges when they do not stand round a clear outline.
     outline: Footprint,
     /// The lines of the walls, each with the height of its top.
@@ -307,7 +307,7 @@ pub(crate) fn outlines_over(model: &ArchModel, level: u32) -> Vec<Footprint> {
 
 /// The building `fp` and `storeys` with corners that are in line, but for the rounding of their coordinates, put in one
 /// line: along the sides of the building and square to them.
-fn straightened(fp: &Footprint, storeys: &[&Storey]) -> (Footprint, Vec<Storey>) {
+pub(crate) fn straightened(fp: &Footprint, storeys: &[&Storey]) -> (Footprint, Vec<Storey>) {
     // The way most of the walls run, a quarter turn being none.
     let turn = fp.edges.iter().fold(Vec2::ZERO, |sum, e| {
         let d = e.b - e.a;
@@ -542,17 +542,107 @@ fn part_roof(model: &ArchModel, level: u32, roof: &Roof, fp: &Footprint, (from, 
 
 /// What is left of `planes`, the roof over all of `b`, beside the storeys, when that is one whole roof there.
 fn cut_off(model: &ArchModel, roof: &Roof, b: &Building, (planes, border): (&[RoofPlane], Border)) -> Option<Shaped> {
-    let real = left_open(model, roof, b).ok()?;
-    if real.is_empty() || !planes.iter().all(RoofPlane::is_covering) {
+    if !planes.iter().all(RoofPlane::is_covering) {
         return None;
     }
-    let planes = roof_cut::cut(planes, &real).ok()?;
-    let edges = real.iter().flat_map(|fp| plane_edges(fp, &planes)).collect();
-    roof_cut::is_whole(&planes, &real, border).then_some((planes, edges))
+    let mut bands = bands(model, roof, b);
+    let through = eaves_through(planes, &bands).and_then(|planes| cut_at(model, roof, b, &bands, (&planes, border)));
+    through.or_else(|| {
+        // Where the corner is no simple one the eaves end before it.
+        bands.retain(|b| !b.open);
+        cut_at(model, roof, b, &bands, (planes, border))
+    })
+}
+
+fn cut_at(model: &ArchModel, roof: &Roof, b: &Building, bands: &[Band], (planes, border): (&[RoofPlane], Border)) -> Option<Shaped> {
+    let real = left_open(model, roof, b, bands).ok()?;
+    let slit = |(i, fp): (usize, &Footprint)| real.iter().skip(i + 1).any(|o| roof_cut::side_by_side(fp, o));
+    if border == Border::Level && real.iter().enumerate().any(slit) {
+        return None;
+    }
+    let made = real.iter().map(|fp| {
+        let planes = roof_cut::cut(planes, fp).ok()?;
+        let edges = plane_edges(fp, &planes);
+        Some((planes, edges))
+    });
+    let (planes, edges): (Vec<_>, Vec<_>) = made.collect::<Option<Vec<_>>>()?.into_iter().unzip();
+    Some((planes.concat(), edges.concat())).filter(|(planes, _)| roof_cut::is_whole(planes, &real, border))
+}
+
+/// The strip in front of a stretch of wall that the overhang covers.
+struct Band {
+    /// The wall's line, along the outline of the building.
+    from: Vec2,
+    dir: Vec2,
+    /// How far the roof reaches past it.
+    past: f64,
+    ring: Vec<Vec2>,
+    /// Whether the roof ends there with an eave, and not at a storey over the wall.
+    open: bool,
+}
+
+/// The bands in front of the walls of `b`; those under a storey a little wider.
+fn bands(model: &ArchModel, roof: &Roof, b: &Building) -> Vec<Band> {
+    let mut out = Vec::new();
+    for e in &b.straight.edges {
+        let dir = (e.b - e.a).normalized();
+        let past = crate::roof_eaves::past(model, roof, e);
+        let mut band = |from: f64, to: f64, open: bool| {
+            let out_by = -dir.perp() * if open { past } else { past + STRIP };
+            let (p, q) = (e.a + dir * from, e.a + dir * to);
+            out.push(Band { from: e.a, dir, past, ring: vec![p + out_by, q + out_by, q, p], open });
+        };
+        let own = b.open.iter().flatten().flat_map(|fp| &fp.edges).filter(|o| !o.against);
+        let seen = own.filter_map(|o| common(e.a, e.b, o.a, o.b, SAME));
+        let seen: Vec<(f64, f64)> = seen.map(|(p, q)| ((p - e.a).dot(dir), (q - e.a).dot(dir))).collect();
+        if past > SAME {
+            seen.iter().for_each(|(from, to)| band(*from, *to, true));
+        }
+        rest_of(e.a.dist(e.b), seen).into_iter().for_each(|(from, to)| band(from, to, false));
+    }
+    out
+}
+
+/// `planes` with every eave going on as far as its wall: at an inner corner the slope over the other wall takes its half
+/// of the corner, and when a storey stands on that wall there is no other half.
+fn eaves_through(planes: &[RoofPlane], bands: &[Band]) -> Option<Vec<RoofPlane>> {
+    let mut planes = planes.to_vec();
+    let rises_from = |p: &RoofPlane, band: &Band| {
+        let (a, b) = (Vec2::new(p.base_edge[0], p.base_edge[1]), Vec2::new(p.base_edge[2], p.base_edge[3]));
+        let off = band.dir.cross(a - band.from);
+        (b - a).dot(band.dir) > 0.0 && (off + band.past).abs() < IN_LINE && (band.dir.cross(b - band.from) - off).abs() < IN_LINE
+    };
+    for shut in bands.iter().filter(|b| !b.open) {
+        for open in bands.iter().filter(|b| b.open && b.dir.cross(shut.dir).abs() > 0.5) {
+            let corner = combine(std::slice::from_ref(&shut.ring), std::slice::from_ref(&open.ring), BoolOp::Intersect).ok()?;
+            let Some(corner) = corner.into_iter().max_by(|a, b| area(a).total_cmp(&area(b))).filter(|r| area(r) > SAME) else { continue };
+            let Some(gives) = planes.iter().position(|p| rises_from(p, shut)) else { continue };
+            let half = combine(std::slice::from_ref(&planes.get(gives)?.ring), std::slice::from_ref(&corner), BoolOp::Intersect).ok()?;
+            let [half] = half.as_slice() else { continue };
+            let takes = (0..planes.len()).filter(|i| planes.get(*i).is_some_and(|p| rises_from(p, open)));
+            let joined = takes.filter_map(|i| Some((i, crate::roof_shape::join_rings(&planes.get(i)?.ring, half)?))).next();
+            let left = combine(std::slice::from_ref(&planes.get(gives)?.ring), std::slice::from_ref(half), BoolOp::Subtract).ok()?;
+            let (Some((i, joined)), [left]) = (joined, left.as_slice()) else { continue };
+            let taker = planes.get_mut(i)?;
+            taker.base_edge = eave_of(&joined, open);
+            taker.ring = joined;
+            planes.get_mut(gives)?.ring = crate::poly::ensure_ccw(left);
+        }
+    }
+    Some(planes)
+}
+
+/// The eave of the slope over `ring` that rises from `band`, as far as it goes.
+fn eave_of(ring: &[Vec2], band: &Band) -> [f64; 4] {
+    let at = band.from - band.dir.perp() * band.past;
+    let on = ring.iter().filter(|p| band.dir.cross(**p - at).abs() < IN_LINE).map(|p| (*p - at).dot(band.dir));
+    let (lo, hi) = on.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), u| (lo.min(u), hi.max(u)));
+    let (p, q) = (at + band.dir * lo, at + band.dir * hi);
+    [p.x, p.y, q.x, q.y]
 }
 
 /// The outlines, with the overhang, of what `roof` covers of `b` beside the storeys.
-fn left_open(model: &ArchModel, roof: &Roof, b: &Building) -> Result<Vec<Footprint>, RoofError> {
+fn left_open(model: &ArchModel, roof: &Roof, b: &Building, bands: &[Band]) -> Result<Vec<Footprint>, RoofError> {
     let parts = b.open.as_deref().unwrap_or_default();
     let outline = crate::roof_eaves::outline(model, roof, &b.straight)?;
     // The strips beside a storey stay open, and nothing hangs over the walls under it.
@@ -563,17 +653,11 @@ fn left_open(model: &ArchModel, roof: &Roof, b: &Building) -> Result<Vec<Footpri
     }
     // What the rounding of the corners leaves is no strip.
     off.retain(|r| 2.0 * area(r) > 3.0 * IN_LINE * crate::poly::ring_perimeter(r));
-    off.extend(storeys);
-    for e in &b.straight.edges {
-        let dir = (e.b - e.a).normalized();
-        let out = -dir.perp() * (crate::roof_eaves::past(model, roof, e) + STRIP);
-        let own = parts.iter().flat_map(|fp| &fp.edges).filter(|o| !o.against);
-        let seen = own.filter_map(|o| common(e.a, e.b, o.a, o.b, SAME)).map(|(p, q)| ((p - e.a).dot(dir), (q - e.a).dot(dir)));
-        for (from, to) in rest_of(e.a.dist(e.b), seen.collect()) {
-            let (p, q) = (e.a + dir * from, e.a + dir * to);
-            off.push(vec![p + out, q + out, q, p]);
-        }
+    let open: Rings = bands.iter().filter(|b| b.open).map(|b| b.ring.clone()).collect();
+    for shut in bands.iter().filter(|b| !b.open) {
+        off.extend(combine(std::slice::from_ref(&shut.ring), &open, BoolOp::Subtract)?);
     }
+    off.extend(storeys);
     let mut left = vec![outline.outer.clone()];
     for ring in off {
         left = combine(&left, &[ring], BoolOp::Subtract)?;

@@ -947,6 +947,9 @@ pub(crate) fn geometry_with(model: &ArchModel, level: u32, roof: &Roof, fp: Foot
         }
         attempt = skeleton_of(slopes, roof, &snapped(&fp, grid));
     }
+    if matches!(attempt, Err(RoofError::Skeleton)) {
+        attempt = skeleton_of(slopes, roof, &crate::roof_storeys::straightened(&fp, &[]).0);
+    }
     let (fp, slopes, skel, cut) = attempt?;
 
     for node in &skel.nodes {

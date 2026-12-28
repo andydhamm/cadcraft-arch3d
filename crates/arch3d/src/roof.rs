@@ -205,6 +205,9 @@ pub fn roof_plane_mesh(plane: &RoofPlane, eave_z: f64, material: &str, id: ArchI
 
 /// Thickness of the upright wall of a Dutch gable, metres.
 const GABLET_WALL: f64 = 0.1;
+/// How far the upright wall over a storey stands before the ends of the walls that rise to the roof on both sides of it,
+/// metres.
+const PROUD: f64 = 0.002;
 
 /// What dresses the edges of a roof in 3D, of all its [`cadcraft_doc::arch::RoofTrim`] asks for.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -222,6 +225,8 @@ pub fn trim_shown(model: &ArchModel, roof: &Roof) -> TrimShown {
     TrimShown { tails: has("fascia-tails"), returns: has("fascia-returns"), timber: has("fascia-timber"), gutters: has("fascia-gutter") }
 }
 
+/// A side no longer than the overhang and this goes without a board when there is no room for all of them (metres).
+const STUB: f64 = 0.3;
 /// How far a board or a level soffit goes when its plane does not say (metres).
 const DEPTH: f64 = 0.1;
 
@@ -324,10 +329,22 @@ fn finished(roof: &Roof, plane: &RoofPlane, eave_z: f64, cuts: &[&Built], sides:
         }
         _ => Lining::Sloped,
     };
-    let mut slab = Slab::new(sides, Height::under(plane, eave_z)?, plane.thickness.max(0.0));
-    slab.holes = cuts.iter().map(|b| b.hole.clone()).collect();
-    slab.slope = if smooth { 0.0 } else { plane.slope.abs() };
-    roof_board::made(&slab, &EdgeFinish::new(&board, &lining))
+    let under = Height::under(plane, eave_z)?;
+    let made = |sides: &[Side]| {
+        let mut slab = Slab::new(sides, under.clone(), plane.thickness.max(0.0));
+        slab.holes = cuts.iter().map(|b| b.hole.clone()).collect();
+        slab.slope = if smooth { 0.0 } else { plane.slope.abs() };
+        roof_board::made(&slab, &EdgeFinish::new(&board, &lining))
+    };
+    // Where a stub at the corner of a storey has no room for its board, the long sides still have theirs.
+    let without_stubs = || {
+        let next = sides.iter().cycle().skip(1).map(|s| s.from);
+        let bare = |s: &Side, to: Vec2| s.edge != Edge::Eave && s.from.dist(to) < plane.eave_offset() + STUB;
+        let cut: Vec<Side> =
+            sides.iter().zip(next).map(|(s, to)| if bare(s, to) { Side { edge: Edge::Closed, ..s.clone() } } else { s.clone() }).collect();
+        made(&cut)
+    };
+    made(sides).or_else(without_stubs)
 }
 
 /// `plane` with the holes of `cuts`, and what stays of it in them under the dormers' eaves.
@@ -361,8 +378,10 @@ fn cover_curved(mut mesh: Mesh, roof: &Roof) -> Mesh {
 /// The upright walls between the end slope of a Dutch gable and the slopes beside it, and those of `ends`.
 fn gablet_walls(roof: &Roof, ends: &[GableFace], wall: &Skin) -> Vec<Mesh> {
     let mut out: Vec<Mesh> = Vec::new();
-    for f in gable_faces(&roof.planes).into_iter().chain(ends.iter().copied()) {
+    let gables = gable_faces(&roof.planes).into_iter().map(|f| (f, 0.0));
+    for (f, before) in gables.chain(ends.iter().map(|f| (*f, PROUD))) {
         let Some(above) = roof.planes.get(f.plane) else { continue };
+        let out_of = (f.b - f.a).normalized().perp();
         let mut mesh = Mesh::new(ROOF_WALL, roof.id);
         mesh.level_elevation = above.eave_z;
         // A plane with a profile stands over the wall in as many straight strips as the line crosses.
@@ -370,9 +389,11 @@ fn gablet_walls(roof: &Roof, ends: &[GableFace], wall: &Skin) -> Vec<Mesh> {
             let Some(top) = underside_plane(&strip) else { continue };
             let line = [f.a, f.b];
             let over: Vec<(Vec2, Vec2)> = if above.profile.is_some() { shared(&line, &strip.ring).collect() } else { vec![(f.a, f.b)] };
+            // As high as the slope is over the line itself.
+            let (front, back) = (out_of * before, out_of * (before - GABLET_WALL));
+            let top = PlaneZ::new(top.a, top.b, top.c - top.a * front.x - top.b * front.y);
             for (a, b) in over {
-                let back = -(f.b - f.a).normalized().perp() * GABLET_WALL;
-                let band = split_by_level(&[a, a + back, b + back, b], top, f.z).1;
+                let band = split_by_level(&[a + front, a + back, b + back, b + front], top, f.z).1;
                 push_between(&mut mesh, &band, &[], PlaneZ::flat(f.z), top);
             }
         }
