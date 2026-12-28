@@ -286,8 +286,7 @@ fn settle(app: &mut CadApp) {
 }
 
 fn card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
-    ui.add_space(24.0);
-    ui.vertical(|ui| {
+    egui::Frame::NONE.inner_margin(egui::Margin::symmetric(16, 24)).show(ui, |ui| {
         ui.set_max_width(460.0_f32.min(ui.available_width()));
         ui.spacing_mut().item_spacing.y = 8.0;
         add(ui);

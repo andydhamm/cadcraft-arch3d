@@ -517,7 +517,12 @@ fn a_question_with_many_catalogs_hides_none() {
     for i in 0..4 {
         d.arch.push_furnishing(Furnishing { item: format!("p{i}:thing"), symbol: "gone".into(), size: [1.0; 3], ..Default::default() });
     }
-    w.open(d);
+    w.h.state_mut().session.open_drawing(d, &"A plan with a very long name ".repeat(4), None);
+    w.ripen();
+    let q = w.h.state_mut().catalogs.question.as_mut().unwrap();
+    // As high as it gets.
+    (q.by_program, q.note) = (true, true);
+    w.ripen();
     assert!(w.sees("Download 4 files from 3 websites,"));
     assert!(w.sees("The files come from b.example.net, d.example.org, packs.example.com."));
     let shown = shown_address(&PackAddress::parse(&long).unwrap());

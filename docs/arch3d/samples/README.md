@@ -77,7 +77,8 @@ cargo run --release -p cadcraft-cli -- run --metric --download-packs \
   --save craftsman.dxf
 ```
 
-The drawing takes about 2.5 MB. It names the catalog and leaves its models out, as `"leaveOut": true` in pack.json asks;
+The drawing takes about 22 MB, most of it the evening sky, whose brightness the plan sets itself (by day the
+drawing takes under 4 MB). It names the catalog and leaves its models out, as `"leaveOut": true` in pack.json asks;
 whoever opens it is asked whether to download the catalog. With the models in it, the file would be too large to open.
 
 ## Licences

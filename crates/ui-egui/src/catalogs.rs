@@ -76,6 +76,9 @@ struct Question {
     note: bool,
     /// A program asked for it, by a press in the list.
     by_program: bool,
+    /// How high it was the last time without the part that scrolls, and that part.
+    fixed: f32,
+    scrolled: f32,
 }
 
 struct Row {
@@ -167,6 +170,8 @@ impl Question {
             replacing: None,
             note: false,
             by_program: false,
+            fixed: 190.0,
+            scrolled: 0.0,
         }
     }
 
@@ -275,7 +280,10 @@ pub(crate) fn ask(app: &mut CadApp, wanted: bool) -> bool {
     }
     let key = quiet_key(st.path.as_deref().unwrap_or(&st.title), &missing);
     if wanted || !app.catalogs.quiet.contains(&key) {
-        app.catalogs.question = Some(Question::new(st.title.clone(), key, missing, None));
+        let mut question = Question::new(st.title.clone(), key, missing, None);
+        // Asked for by a press that was a program's.
+        question.by_program = wanted && app.synthetic_injected;
+        app.catalogs.question = Some(question);
     }
     true
 }
@@ -356,6 +364,7 @@ fn show_question(app: &mut CadApp, ctx: &egui::Context) {
                 .color(Tokens::get().warn),
             );
         }
+        q.fixed = (ui.min_rect().height() - q.scrolled).max(0.0);
         if crate::framework::escape_pressed(ui.ctx()) {
             answer = Some(if q.replacing.is_some() { Answer::Replace(false) } else { Answer::NotNow });
         }
@@ -474,11 +483,13 @@ fn missing_question(ui: &mut egui::Ui, q: &mut Question, show: &mut Shown) {
     if q.by_program {
         ui.label(RichText::new(crate::tl!("Another program opened this question. Nothing is downloaded unless you press Download.")).color(t.warn));
     }
-    // On a low window all of it moves, so that the buttons are never out of reach.
-    let most = (ui.ctx().content_rect().height() - 150.0).max(120.0);
-    solid_scroll(ui, "cc_catalogs_all", most, |ui| {
+    // The text and the rows move in what the window leaves them, so that the buttons are never out of reach.
+    let most = (ui.ctx().content_rect().height() - 40.0 - q.fixed).max(80.0);
+    let (script, stand_ins) = (q.script.is_some(), q.stand_ins());
+    let rows = &mut q.rows;
+    q.scrolled = solid_scroll(ui, "cc_catalogs_all", most, |ui| {
         ui.label(crate::tl!("Some of its furniture, plants, materials or skies do not come with the program. They are in a catalog. You download a catalog once and can then use it in all your plans."));
-        ui.label(match (q.script.is_some(), q.stand_ins()) {
+        ui.label(match (script, stand_ins) {
             (true, _) => crate::tl!("The script starts after you answer. Without the catalog you will see plain shapes in their place."),
             (_, true) => {
                 crate::tl!("You can already use the plan. Until you download the catalog, you see plain shapes of the right size in their place.")
@@ -486,7 +497,7 @@ fn missing_question(ui: &mut egui::Ui, q: &mut Question, show: &mut Shown) {
             _ => crate::tl!("The plan already shows all of them. You need the catalog only to add more."),
         });
         ui.add_space(8.0);
-        for (i, row) in q.rows.iter_mut().enumerate() {
+        for (i, row) in rows.iter_mut().enumerate() {
             show_row(ui, i, row, show.can);
             ui.add_space(6.0);
         }
@@ -549,12 +560,13 @@ fn missing_question(ui: &mut egui::Ui, q: &mut Question, show: &mut Shown) {
     });
 }
 
-/// What `add` draws, at most `most` high, with a scroll bar that is seen whenever there is more.
-fn solid_scroll(ui: &mut egui::Ui, id: &str, most: f32, add: impl FnOnce(&mut egui::Ui)) {
+/// What `add` draws, at most `most` high, with a scroll bar that is seen whenever there is more; the height it took.
+fn solid_scroll(ui: &mut egui::Ui, id: &str, most: f32, add: impl FnOnce(&mut egui::Ui)) -> f32 {
     ui.scope(|ui| {
         ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
-        egui::ScrollArea::vertical().id_salt(id).max_height(most).auto_shrink([false, true]).show(ui, add);
-    });
+        egui::ScrollArea::vertical().id_salt(id).max_height(most).auto_shrink([false, true]).show(ui, add).inner_rect.height()
+    })
+    .inner
 }
 
 /// An address as it is shown: whole, or with its middle left out when it is long. The website is always there.
@@ -861,10 +873,6 @@ fn run_act(app: &mut CadApp, act: Act) {
         }
         Act::Get => {
             ask(app, true);
-            let program = app.synthetic_injected;
-            if let Some(q) = &mut app.catalogs.question {
-                q.by_program = program;
-            }
         }
     }
 }
