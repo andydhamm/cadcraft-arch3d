@@ -5,6 +5,8 @@
 //! - contributors/people.toml: the names people chose for themselves. A name is used only when the
 //!   JSON says the entry was verified (`people_entry`).
 //!
+//! It also packs the sample plans of docs/arch3d/samples for `sample_plans.rs`.
+//!
 //! A missing or malformed file gives empty tables (or no names) and a warning.
 
 use std::fmt::Write as _;
@@ -16,6 +18,7 @@ const SHARED_ZH_KEY: &str = "Construction Geometry";
 
 fn main() {
     verify_shared_zh();
+    pack_sample_plans();
     // Cargo runs build scripts from the package root, so this relative path is this checkout's
     // contributors folder even when a shared target directory reuses the compiled build script.
     let dir = std::path::Path::new("../../contributors");
@@ -28,6 +31,29 @@ fn main() {
     let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap_or_default()).join("credits.rs");
     if let Err(e) = std::fs::write(&out, generate(&json, &people)) {
         println!("cargo::warning=writing {}: {e}", out.display());
+    }
+}
+
+/// The scripts of docs/arch3d/samples as one compressed JSON object by name (`craftsman/house`), with what pack.json says
+/// as `pack`. A script that cannot be read stops the build: the program would have a plan it cannot open.
+fn pack_sample_plans() {
+    const SCRIPTS: [&str; 7] = ["craftsman/house", "craftsman/day", "craftsman/dusk", "modern/house", "modern/day", "modern/dusk", "kitchen/kitchen"];
+    let dir = std::path::Path::new("../../docs/arch3d/samples");
+    let mut all = serde_json::Map::new();
+    for name in SCRIPTS.into_iter().chain(["pack"]) {
+        let path = dir.join(format!("{name}.json"));
+        println!("cargo::rerun-if-changed={}", path.display());
+        match std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|t| serde_json::from_str::<Value>(&t).map_err(|e| e.to_string())) {
+            Ok(script) => {
+                all.insert(name.to_owned(), script);
+            }
+            Err(e) => println!("cargo::error={}: {e}", path.display()),
+        }
+    }
+    let packed = miniz_oxide::deflate::compress_to_vec_zlib(Value::Object(all).to_string().as_bytes(), 9);
+    let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap_or_default()).join("sample_plans.bin");
+    if let Err(e) = std::fs::write(&out, packed) {
+        println!("cargo::error=writing {}: {e}", out.display());
     }
 }
 

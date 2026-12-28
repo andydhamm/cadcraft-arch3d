@@ -1087,6 +1087,7 @@ dependencies = [
  "image",
  "kittest",
  "log",
+ "miniz_oxide 0.9.1",
  "naga",
  "rfd 0.18.0",
  "serde",

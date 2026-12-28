@@ -1,7 +1,9 @@
 //! Furnishings in the plan (phase 14): the top-down outline of a placed symbol.
 
+use std::collections::HashMap;
+
 use cadcraft_doc::ArchModel;
-use cadcraft_doc::arch::Furnishing;
+use cadcraft_doc::arch::{Furnishing, SymbolMesh};
 use cadcraft_geom::Vec2;
 
 use crate::library::layer_for;
@@ -17,19 +19,36 @@ pub fn furnishing_layer(f: &Furnishing) -> &'static str {
 /// The convex hull (counter-clockwise, no repeated or collinear points) of the furnishing's
 /// placed symbol seen from above; a missing symbol gives the rotated size rectangle.
 pub fn plan_outline(model: &ArchModel, f: &Furnishing) -> Vec<Vec2> {
+    PlanOutlines::default().of(model, f)
+}
+
+/// [`plan_outline`] for many furnishings of one model. Seen from above, placing a symbol moves, turns and stretches it,
+/// which keeps its hull: the points of a detailed symbol are read once, not once for each copy.
+#[derive(Default)]
+pub struct PlanOutlines<'a> {
+    hulls: HashMap<&'a str, ([f64; 3], Vec<Vec2>)>,
+}
+
+impl<'a> PlanOutlines<'a> {
+    /// The outline of `f`, a furnishing of `model`.
+    pub fn of(&mut self, model: &'a ArchModel, f: &'a Furnishing) -> Vec<Vec2> {
+        outline(model, f, &mut self.hulls)
+    }
+}
+
+/// [`PlanOutlines::of`], with the size and the hull of the symbols met so far.
+fn outline<'a>(model: &'a ArchModel, f: &'a Furnishing, hulls: &mut HashMap<&'a str, ([f64; 3], Vec<Vec2>)>) -> Vec<Vec2> {
     if !f.elevation.is_finite() {
         return Vec::new();
     }
     let mut pts: Vec<Vec2> = Vec::new();
     match model.symbols.get(&f.symbol) {
         Some(sym) if sym.parts.iter().any(|p| !p.positions.is_empty()) => {
-            let ext = sym.extents();
-            for part in &sym.parts {
-                for p in &part.positions {
-                    let q = f.local_to_plan([f64::from(p[0]), f64::from(p[1]), f64::from(p[2])], ext);
-                    if q[0].is_finite() && q[1].is_finite() {
-                        pts.push(Vec2::new(q[0], q[1]));
-                    }
+            let (ext, hull) = hulls.entry(f.symbol.as_str()).or_insert_with(|| (sym.extents(), symbol_hull(sym)));
+            for p in hull {
+                let q = f.local_to_plan([p.x, p.y, 0.0], *ext);
+                if q[0].is_finite() && q[1].is_finite() {
+                    pts.push(Vec2::new(q[0], q[1]));
                 }
             }
         }
@@ -52,6 +71,12 @@ pub fn plan_outline(model: &ArchModel, f: &Furnishing) -> Vec<Vec2> {
         hull = merge_close(hull, 1e-4);
     }
     hull
+}
+
+/// The hull of a symbol seen from above, before it is placed.
+fn symbol_hull(sym: &SymbolMesh) -> Vec<Vec2> {
+    let points = sym.parts.iter().flat_map(|part| &part.positions);
+    convex_hull(points.filter(|p| p[0].is_finite() && p[1].is_finite()).map(|p| Vec2::new(p[0].into(), p[1].into())).collect())
 }
 
 /// Andrew's monotone chain; counter-clockwise, strictly convex.
@@ -160,6 +185,37 @@ mod tests {
         assert!(h.iter().any(|p| (p.x - r).abs() < 1e-9 && p.y.abs() < 1e-9));
         let h = plan_outline(&m, &cube(|f| f.mirrored = true));
         assert!(area(&h) > 0.99, "a mirrored outline stays counter-clockwise");
+    }
+
+    /// One hull for all copies gives what the hull of each copy's own points gives.
+    #[test]
+    fn copies_share_the_hull_of_their_symbol() {
+        let positions: Vec<[f32; 3]> = (0..500u16)
+            .map(|i| f32::from(i) * 2.4)
+            .map(|a| [a.cos() * (a * 0.37).sin().abs(), a.sin() * 0.6 * (a * 0.53).cos().abs(), (a * 0.11).sin()])
+            .collect();
+        let mesh = SymbolMesh { key: "bush".into(), parts: vec![SymbolPart { positions, ..Default::default() }], ..Default::default() };
+        let mut m = ArchModel::default();
+        m.symbols.insert("bush".into(), mesh.clone());
+        let copies: Vec<Furnishing> = (0..12u8)
+            .map(|i| Furnishing {
+                symbol: "bush".into(),
+                size: [1.0 + f64::from(i) * 0.2, 0.7, 0.4],
+                rotation: f64::from(i) * 37.0,
+                mirrored: i % 2 == 1,
+                at: [f64::from(i), -3.0],
+                ..Default::default()
+            })
+            .collect();
+        let mut outlines = PlanOutlines::default();
+        for f in &copies {
+            let every_point = mesh.parts[0].positions.iter().map(|p| f.local_to_plan([p[0].into(), p[1].into(), p[2].into()], mesh.extents()));
+            let own = convex_hull(every_point.map(|q| Vec2::new(q[0], q[1])).collect());
+            let shared = outlines.of(&m, f);
+            assert_eq!(shared.len(), own.len());
+            assert!(shared.iter().zip(&own).all(|(a, b)| a.dist(*b) < 1e-9));
+        }
+        assert_eq!(outlines.hulls.len(), 1);
     }
 
     #[test]

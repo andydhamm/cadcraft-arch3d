@@ -93,6 +93,7 @@ pub mod plotstyles;
 pub mod quick;
 pub mod regions;
 pub mod replay;
+pub mod sample_plans;
 pub mod save_changed;
 pub mod save_loss;
 pub mod saveas;
@@ -1374,6 +1375,10 @@ impl CadApp {
     /// nothing else to cancel): nothing they read is added, the recent files stay as they are, and
     /// the command line and status bar say which open was cancelled. False when none was being read.
     pub fn cancel_opening(&mut self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if sample_plans::cancel(self) {
+            return true;
+        }
         let cancelled = self.opening.cancel_all();
         let Some(first) = cancelled.first() else { return false };
         let name = |p: &Path| p.file_name().unwrap_or(p.as_os_str()).to_string_lossy().to_string();
@@ -1847,6 +1852,8 @@ impl CadApp {
         if !has_doc {
             cmdline::start_page_escape(self, ui.ctx());
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        sample_plans::tick(self, ui.ctx());
         if let Some(had_keyboard) = self.opening.show(ui.ctx()) {
             self.cancel_opening();
             // The Cancel button goes with the card: the keyboard goes back to the drawing.

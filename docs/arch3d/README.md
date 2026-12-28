@@ -7,6 +7,7 @@ model, elevations, sections and sheets. Arch objects are in metres.
 
 - [GETTING-STARTED.md](GETTING-STARTED.md) — build, a first house, rendering and agents, step by step;
 - [USER-GUIDE.md](USER-GUIDE.md) — how to use it, with examples you can run;
+- [samples](samples/README.md) — two houses and a kitchen as plans, with their pictures and model package;
 - [FEATURES.md](FEATURES.md) — every arch3d command, by menu;
 - [DESIGN.md](DESIGN.md) — the design log: decisions, crate layout, what each phase built and what is next;
 - [HOW-IT-IS-BUILT.md](HOW-IT-IS-BUILT.md) — the model swarm that writes the code, and upstream syncs.

@@ -762,7 +762,7 @@ pub fn escape(app: &mut CadApp) {
 
 /// The app's dialogs that close (or cancel what they show) on Esc, each through
 /// `framework::escape_pressed`. The others (Find, Layers, ...) leave Esc to the drawing.
-const DIALOGS_TAKING_ESC: [&str; 6] = ["hatch", "wblock", "preview", "pdfimport", "stylesmanager", "toolsearch"];
+const DIALOGS_TAKING_ESC: [&str; 7] = ["hatch", "wblock", "preview", "pdfimport", "stylesmanager", "toolsearch", crate::sample_plans::DIALOG];
 
 /// Whether something other than the command line reads an Esc as things are now: a modal, menu
 /// or popup, a widget other than the drawing that has the keyboard, the shortcut editor while it
