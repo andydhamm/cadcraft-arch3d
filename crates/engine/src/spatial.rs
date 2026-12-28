@@ -730,6 +730,26 @@ mod tests {
         }
     }
 
+    /// With a plan view open the layers of a sheet and those of the plan take turns: after an edit each of them measures only
+    /// what changed.
+    #[test]
+    fn an_index_grows_from_the_last_one_with_the_same_hidden_layers() {
+        let mut d = rows(5000);
+        d.ensure_layer("HID");
+        let hidden = |d: &Drawing| {
+            let mut other = d.clone();
+            other.layer_mut("HID").unwrap().on = false;
+            other
+        };
+        let (shown, off) = (index_store(&d, &d.model), index_store(&hidden(&d), &d.model));
+        d.add(&Space::Model, Common::default(), EntityKind::Line(cadcraft_doc::Line { a: v3(0.0, 0.0), b: v3(1.0, 1.0) })).unwrap();
+        for (d, before) in [(d.clone(), shown), (hidden(&d), off)] {
+            let kept = |c: &(u32, Arc<ChunkIx>)| before.chunks.iter().any(|b| Arc::ptr_eq(&b.1, &c.1));
+            let now = index_store(&d, &d.model);
+            assert_eq!(now.chunks.iter().filter(|c| !kept(c)).count(), 1, "one chunk measured again");
+        }
+    }
+
     /// A drawing added in spatial order (rows of short lines), so most chunks cover a small area.
     fn rows(n: usize) -> Drawing {
         let mut d = Drawing::new_imperial();

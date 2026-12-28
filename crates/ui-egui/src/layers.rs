@@ -821,6 +821,31 @@ mod tests {
         assert_eq!(*h.state(), Color::True(Rgb(0, 0, 0)));
     }
 
+    /// The list says of a layer that a plan view hides in the plan that the sheets show it still, and not of one's own.
+    #[test]
+    fn the_list_marks_the_layers_that_the_sheets_still_show() {
+        use egui_kittest::kittest::Queryable;
+        let mut session = cadcraft_engine::Session::new();
+        for name in ["NOTES", "MINE"] {
+            session.execute("layer.new", &json!({ "name": name })).unwrap();
+        }
+        session.execute("layer.set", &json!({ "name": "MINE", "on": false })).unwrap();
+        let marked = |s: &cadcraft_engine::Session| on_sheets_only(s.doc().unwrap());
+        assert!(marked(&session).is_empty());
+        session.execute("planview.open", &json!({ "name": "Roof Plan" })).unwrap();
+        assert!(marked(&session).contains("NOTES") && !marked(&session).contains("MINE") && !marked(&session).contains("A-ROOF"));
+        let count = marked(&session).len();
+        let app = CadApp::new(session, crate::Services::default());
+        let h = egui_kittest::Harness::builder().with_size(vec2(1300.0, 900.0)).build_ui_state(
+            |ui, app: &mut CadApp| {
+                let mut open = true;
+                dialog(app, ui.ctx(), &mut open);
+            },
+            app,
+        );
+        assert_eq!(h.query_all_by_label(ON_SHEETS).count(), count);
+    }
+
     #[test]
     fn layer_search() {
         assert!(crate_wild("wal", "walls"));

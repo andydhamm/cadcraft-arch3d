@@ -218,6 +218,30 @@ fn rebuilt_previews_stay_opaque_on_a_transparent_current_layer() {
     assert!(!list.prims.is_empty() && list.prims.iter().all(|p| p.transparency == 0));
 }
 
+/// The rubber band of a command on a sheet is seen though the open plan view hides the current layer in the plan. A new
+/// object is not on the sheet yet, so nothing but the space being edited says where it will lie.
+#[test]
+fn the_rubber_band_on_a_sheet_is_seen_under_a_plan_view_that_hides_its_layer() {
+    use serde_json::json;
+    let mut s = cadcraft_engine::Session::new();
+    s.execute("layer.new", &json!({"name": "NOTES"})).unwrap();
+    s.execute("layout.new", &json!({"name": "S1"})).unwrap();
+    s.execute("planview.open", &json!({"name": "Roof Plan"})).unwrap();
+    s.doc_mut().unwrap().header.set_str("CLAYER", "NOTES");
+    for (space, seen) in [("S1", true), ("Model", false)] {
+        s.execute("layout.set", &json!({"name": space})).unwrap();
+        for command in ["line", "circle"] {
+            s.cmdline(command).unwrap();
+            s.cmdline("0,0").unwrap();
+            let ents = s.preview(Vec2::new(10.0, 5.0));
+            assert!(!ents.is_empty() && ents.iter().all(|e| e.common.layer == "NOTES"));
+            let list = rebuilt_preview(&s.shown().unwrap(), ents.iter(), 1.0);
+            assert_eq!(!list.prims.is_empty(), seen, "{command} on {space}");
+            s.cancel();
+        }
+    }
+}
+
 #[test]
 fn viewport_highlight_tolerance_is_constant_within_a_zoom_band() {
     assert_eq!(viewport_highlight_tolerance(4.0), viewport_highlight_tolerance(3.0));

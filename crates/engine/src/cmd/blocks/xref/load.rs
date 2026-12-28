@@ -832,6 +832,18 @@ mod tests {
         std::fs::remove_dir_all(&base).unwrap();
     }
 
+    /// Attached again, a layer of the reference has nothing to do with what a plan view changed on the old one.
+    #[test]
+    fn a_detached_reference_takes_the_records_of_its_layers_along() {
+        use cadcraft_doc::arch::{LayerLook, PlanLayer};
+        let mut d = Drawing::default();
+        d.blocks.insert("SITE".into(), Arc::new(cadcraft_doc::Block::new("SITE")));
+        let (off, on) = (LayerLook::default(), LayerLook { on: true, ..Default::default() });
+        d.arch.plan_layers = ["site|Trees", "SITE", "A-WALL"].map(|n| PlanLayer::new(n.into(), off, on)).to_vec();
+        detach(&mut d, "SITE");
+        assert_eq!(d.arch.plan_layers.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["SITE", "A-WALL"]);
+    }
+
     #[test]
     fn prefixes_ignore_case() {
         assert!(has_prefix("SITE|Walls", "site|"));

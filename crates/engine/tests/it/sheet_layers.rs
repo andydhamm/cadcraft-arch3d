@@ -40,6 +40,7 @@ fn unrecorded(d: &Drawing) -> Drawing {
 
 /// A session of `d` saved as a file of this kind and opened again.
 fn reopened(d: &Drawing, ext: &str) -> Session {
+    cadcraft_io::dwg_worker::allow_in_process();
     let name = format!("house.{ext}");
     let bytes = cadcraft_io::write(d, &name).unwrap();
     let mut s = Session::new();
