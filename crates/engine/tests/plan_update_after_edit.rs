@@ -159,8 +159,9 @@ fn the_revision_of_the_house_alone_does_not_tell_that_it_is_the_same() {
 #[test]
 fn a_new_sheet_leaves_the_plan_as_it_is() {
     let mut s = house();
+    run(&mut s, "planview", json!({ "name": "Ground", "level": 0 }));
     let before = doc(&s);
-    run(&mut s, "sheet", json!({ "name": "A1", "views": [{ "level": 0, "scale": 100 }] }));
+    run(&mut s, "sheet", json!({ "name": "A1", "views": [{ "view": "Ground", "scale": 100 }] }));
     check("sheet", &before, &doc(&s));
     assert!(same(&full(&before), &full(&doc(&s))));
 }

@@ -497,7 +497,8 @@ mod tests {
 
     /// `plain-roofs.dxf` was saved before roofs had styles, trim or dormers: an L-shaped house under an automatic
     /// roof with one gable, and a roof plane drawn by hand. `plain-roofs-saved.dxf` is what the same version made of
-    /// it, opened and saved again; that has to stay the same byte for byte.
+    /// it, opened and saved again; that has to stay the same byte for byte (but for the application of the
+    /// multileader style class, which DXF files name since then).
     #[test]
     fn a_drawing_from_before_roof_styles_is_saved_byte_for_byte() {
         let old = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/roofs/plain-roofs.dxf");

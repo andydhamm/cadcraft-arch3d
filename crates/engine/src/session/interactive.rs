@@ -957,14 +957,16 @@ impl Session {
 
     /// A house tool runs a command for each part it makes (a wall for each click), and each is an undo
     /// step. The baseline of the tool follows them, or ending the tool would record them all once more
-    /// as one step. `last` is the newest step before the tool ran them.
+    /// as one step. `last` is the newest step before the tool got its answer.
     fn follow_own_steps(&mut self, run: &mut Running, last: Option<&Arc<Drawing>>) {
         if !cmd::arch::params::has_table(&run.id) {
             return;
         }
-        let Some(st) = self.docs.iter().find(|d| d.uid == run.doc_uid) else { return };
+        let Some(st) = self.docs.iter_mut().find(|d| d.uid == run.doc_uid) else { return };
         let known = last.and_then(|l| st.undo.iter().rposition(|s| Arc::ptr_eq(&s.doc, l))).map_or(0, |i| i + 1);
         if st.undo.get(known).is_some_and(|first| Arc::ptr_eq(&first.doc, &run.before)) {
+            // One answer is one step, however many commands it ran (outlets in every room).
+            st.undo.truncate(known + 1);
             run.before = Arc::clone(&st.doc);
             run.selection_before = st.selection.clone();
         }

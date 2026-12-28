@@ -26,9 +26,7 @@ fn line(s: &mut Session, length: f64, layer: &str) -> Value {
 /// space and on a sheet, each on a layer of its own colour.
 fn editing_door() -> Session {
     cadcraft_io::dwg_worker::allow_in_process();
-    // Without the layers of the house.
-    let mut s = Session::empty();
-    s.new_blank_drawing(false);
+    let mut s = Session::new();
     for (name, color) in [("WOOD", 1), ("GLASS", 2), ("WALLS", 3)] {
         run(&mut s, "layer.new", json!({ "name": name, "color": color }));
     }
@@ -70,10 +68,12 @@ fn saved(s: &Session) -> Vec<(&'static str, Drawing)> {
     std::iter::once(("the session", d.clone())).chain(files).collect()
 }
 
-/// The names of the drawing's blocks and of the layers its objects can be on.
+/// The names of the drawing's blocks and of the layers its objects can be on, without the layers
+/// of the house (`A-WALL`) that a new drawing and one read from a file have.
 fn names(d: &Drawing) -> Vec<&str> {
     let blocks = d.blocks.values().map(|b| b.name.as_str()).filter(|n| !n.starts_with("*Paper") && !n.starts_with("*Model"));
-    let mut names: Vec<&str> = blocks.chain(d.layers.iter().map(|l| l.name.as_str())).filter(|n| *n != "0" && *n != "Defpoints").collect();
+    let mut names: Vec<&str> =
+        blocks.chain(d.layers.iter().map(|l| l.name.as_str())).filter(|n| *n != "0" && *n != "Defpoints" && !n.starts_with("A-")).collect();
     names.sort_unstable();
     names
 }
