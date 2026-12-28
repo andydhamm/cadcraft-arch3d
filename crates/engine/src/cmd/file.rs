@@ -754,7 +754,7 @@ fn opened(s: &Session, i: usize, entities: bool) -> Value {
     }
     // Only a drawing that needs a catalog says so.
     let packs = d.map(|d| crate::library::packs::pack_status(&d.arch, &s.library)).unwrap_or_default();
-    let missing: Vec<Value> = packs.iter().filter(|p| p.is_missing()).map(super::arch::library_packs::status_json).collect();
+    let missing: Vec<Value> = packs.iter().filter(|p| p.is_needed()).map(super::arch::library_packs::status_json).collect();
     if !missing.is_empty() {
         out["missingCatalogs"] = json!(missing);
         out["howToGet"] = json!(super::arch::library_packs::HOW_TO_GET);

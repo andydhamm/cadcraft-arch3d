@@ -237,7 +237,8 @@ fn look_at_drawings(app: &mut CadApp) {
 /// again" does not count. Whether there is anything to ask.
 fn ask(app: &mut CadApp, wanted: bool) -> bool {
     let Ok(st) = app.session.state() else { return false };
-    let missing: Vec<PackStatus> = pack_status(&st.doc.arch, &app.session.library).into_iter().filter(PackStatus::is_missing).collect();
+    let which = if wanted { PackStatus::is_missing } else { PackStatus::is_needed };
+    let missing: Vec<PackStatus> = pack_status(&st.doc.arch, &app.session.library).into_iter().filter(which).collect();
     if missing.is_empty() {
         return false;
     }
@@ -394,7 +395,7 @@ fn missing_question(ui: &mut egui::Ui, q: &mut Question, can: bool, answer: &mut
         _ => crate::tl!("The plan is open and shows them all. To place more of them you need the catalog."),
     });
     ui.add_space(8.0);
-    let most = (ui.ctx().content_rect().height() - 330.0).max(140.0);
+    let most = (ui.ctx().content_rect().height() - 380.0).max(140.0);
     egui::ScrollArea::vertical().max_height(most).auto_shrink([false, true]).show(ui, |ui| {
         for (i, row) in q.rows.iter_mut().enumerate() {
             show_row(ui, i, row, can);
@@ -466,7 +467,10 @@ fn show_row(ui: &mut egui::Ui, i: usize, row: &mut Row, can: bool) {
                 ui.end_row();
             };
             let used = crate::i18n::count(st.used as u64, "{n} thing in this plan", "{n} things in this plan");
-            line(crate::tl!("Needed by"), RichText::new(used));
+            // A script has not placed anything yet.
+            if st.used > 0 {
+                line(crate::tl!("Needed by"), RichText::new(used));
+            }
             if let Ok(address) = &row.from {
                 line(crate::tl!("From"), RichText::new(address.host()).strong());
                 line(crate::tl!("Size"), RichText::new(size_text(st.pack.bytes)));
@@ -578,7 +582,8 @@ pub(crate) fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
     let mut form = app.catalogs.form.take();
     let t = Tokens::get();
     let title = crate::tl!("Catalogs of This Drawing");
-    egui::Window::new(title).id(egui::Id::unique("cc_catalogs")).open(open).collapsible(false).default_width(WIDTH).show(ctx, |ui| {
+    let window = egui::Window::new(title).id(egui::Id::unique("cc_catalogs")).open(open).collapsible(false).default_width(WIDTH);
+    window.pivot(egui::Align2::CENTER_CENTER).default_pos(ctx.content_rect().center()).show(ctx, |ui| {
         ui.label(crate::tl!("The catalogs whose furniture, materials and skies this drawing uses. Whoever opens the drawing is asked whether to download them."));
         ui.add_space(6.0);
         egui::ScrollArea::vertical().max_height(320.0).auto_shrink([false, true]).show(ui, |ui| {

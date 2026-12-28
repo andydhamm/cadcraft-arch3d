@@ -59,6 +59,12 @@ impl PackStatus {
         self.state != PackState::Installed
     }
 
+    /// Whether something in the drawing needs a catalog that is not here. A drawing can list one that nothing in it uses:
+    /// nobody is asked about that.
+    pub fn is_needed(&self) -> bool {
+        self.is_missing() && self.used > 0
+    }
+
     /// `name version`.
     pub fn title(&self) -> String {
         let p = &self.pack;
@@ -120,7 +126,7 @@ pub fn private_items(arch: &ArchModel, lib: &Library) -> Vec<PrivateItems> {
 
 /// What to tell someone whose drawing lists packages that are not installed; `None` when all are.
 pub fn missing_note(arch: &ArchModel, lib: &Library) -> Option<String> {
-    let missing: Vec<PackStatus> = pack_status(arch, lib).into_iter().filter(PackStatus::is_missing).collect();
+    let missing: Vec<PackStatus> = pack_status(arch, lib).into_iter().filter(PackStatus::is_needed).collect();
     if missing.is_empty() {
         return None;
     }

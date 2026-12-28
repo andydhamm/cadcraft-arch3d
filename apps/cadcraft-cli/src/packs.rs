@@ -60,7 +60,7 @@ fn packs_with(a: &PacksArgs, io: &mut Streams, transport: &dyn Fn() -> Arc<dyn T
 /// The catalogs the open drawings need and that are not installed, each once.
 fn missing_of(s: &Session) -> Vec<PackStatus> {
     let mut out: Vec<PackStatus> = Vec::new();
-    for p in s.docs.iter().flat_map(|st| pack_status(&st.doc.arch, &s.library)).filter(PackStatus::is_missing) {
+    for p in s.docs.iter().flat_map(|st| pack_status(&st.doc.arch, &s.library)).filter(PackStatus::is_needed) {
         if !out.iter().any(|o| o.pack.name == p.pack.name) {
             out.push(p);
         }

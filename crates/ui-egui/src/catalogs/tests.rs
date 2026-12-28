@@ -274,7 +274,13 @@ fn each_of_several_catalogs_can_be_ticked_and_one_without_a_way_cannot() {
         items: [("l:thing".to_string(), PackItem { kind: "symbol".into(), ..Default::default() })].into(),
         ..listed("x", &zip)
     };
-    w.open(plan(vec![listed("garden-set", &zip), odd, long]));
+    let unused = PlanPack { items: Default::default(), ..listed("unused-set", &zip) };
+    let mut d = plan(vec![listed("garden-set", &zip), odd, long, unused]);
+    for id in ["o:thing", "l:thing"] {
+        d.arch.push_furnishing(Furnishing { item: id.into(), symbol: id.into(), at: [2.0, 3.0], size: [1.0; 3], ..Default::default() });
+    }
+    w.open(d);
+    assert!(!w.sees("unused-set"), "nothing here needs it");
     assert!(w.sees("It cannot be downloaded: the address does not start with https://."));
     let boxes = |w: &Window| w.h.query_all_by_role(egui::accesskit::Role::CheckBox).count();
     assert_eq!(boxes(&w), 3, "two catalogs and the wish not to be asked");
