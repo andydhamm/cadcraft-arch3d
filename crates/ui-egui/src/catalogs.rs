@@ -287,8 +287,12 @@ fn fill(app: &mut CadApp) {
 pub(crate) fn show(app: &mut CadApp, ctx: &egui::Context) {
     #[cfg(not(target_arch = "wasm32"))]
     download::show(app, ctx);
-    show_filling(app, ctx);
-    show_outcome(app, ctx);
+    // One card in the corner: what came of a download is said once its things are in place.
+    if app.catalogs.busy() {
+        show_filling(app, ctx);
+    } else {
+        show_outcome(app, ctx);
+    }
     // One question at a time: saving and closing come first.
     if !app.shows_other_modal() {
         show_question(app, ctx);

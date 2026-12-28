@@ -1666,12 +1666,12 @@ library.local {"path": "/path/to/simhome-glb", "license": "research only", "noRe
 ### The catalogs a plan needs
 
 A plan keeps a list of the catalogs its furniture, materials and skies come from: name, version, address, size, checksum
-and licences. Open a plan whose catalogs you do not have, and it opens at once, with plain boxes and colours of the right
+and licences. Open a plan whose catalogs you do not have, and it opens at once, with plain shapes and colours of the right
 size in place of what is missing, and a question:
 
 - It names each catalog, the host it comes from, its full address, its size and licences, and how many things in the plan
   need it. Tick the ones you want.
-- **Download** fetches them beside your work, with progress and Cancel. The real things then take the place of the boxes in
+- **Download** fetches them beside your work, with progress and Cancel. The real things then take the place of the shapes in
   the open plan; you need not open it again.
 - **Not Now** leaves the plan as it is. **Do not ask again for this plan** holds for this plan on this computer until it
   lists other catalogs.
@@ -1686,7 +1686,7 @@ the server and nothing about you or the plan. No proxy server is used.
 remove an entry. Usually the list looks after itself: a catalog you installed with its address is listed when you use the first
 thing of it and goes with the last. A plan carries the models and pictures it uses, so it opens whole even without the catalog.
 Tick **Leave its models and pictures out of the saved file** to make the file much smaller; then whoever opens it needs the
-catalog to see more than boxes.
+catalog to see more than plain shapes.
 
 Things from a folder of yours (`library.local`) and from catalogs without an address are carried by the plan too, but never
 listed: nobody else can download them. The command line says so when you use the first one, and the list counts them.
