@@ -430,8 +430,13 @@ fn cached(d: &Drawing, store: &EntityStore) -> Option<Arc<SpatialIndex>> {
 /// store (one edit ago): its unchanged chunks are reused. (With a plan view open the layers of a sheet and those of the
 /// plan are two contexts that take turns.) Built outside the lock so other threads aren't blocked.
 fn build(d: &Drawing, store: &EntityStore) -> SpatialIndex {
-    let prev = CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().rev().find(|ix| ix.context.is_of(d)).cloned();
+    let prev = ancestor(&CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner), d);
     SpatialIndex::build_from(d, store, prev.as_deref())
+}
+
+/// The most recent index of `cache` in the context of `d`.
+fn ancestor(cache: &[Arc<SpatialIndex>], d: &Drawing) -> Option<Arc<SpatialIndex>> {
+    cache.iter().rev().find(|ix| ix.context.is_of(d)).cloned()
 }
 
 /// Keeps `ix` as the most recent index, dropping the oldest past [`CACHE_SIZE`].
@@ -741,11 +746,18 @@ mod tests {
             other.layer_mut("HID").unwrap().on = false;
             other
         };
-        let (shown, off) = (index_store(&d, &d.model), index_store(&hidden(&d), &d.model));
+        // A cache of its own: the one of the program is shared with the tests that run beside this one.
+        let grown = |cache: &mut Vec<Arc<SpatialIndex>>, d: &Drawing| {
+            let ix = Arc::new(SpatialIndex::build_from(d, &d.model, ancestor(cache, d).as_deref()));
+            push(cache, ix.clone());
+            ix
+        };
+        let mut cache = Vec::new();
+        let (shown, off) = (grown(&mut cache, &d), grown(&mut cache, &hidden(&d)));
         d.add(&Space::Model, Common::default(), EntityKind::Line(cadcraft_doc::Line { a: v3(0.0, 0.0), b: v3(1.0, 1.0) })).unwrap();
         for (d, before) in [(d.clone(), shown), (hidden(&d), off)] {
             let kept = |c: &(u32, Arc<ChunkIx>)| before.chunks.iter().any(|b| Arc::ptr_eq(&b.1, &c.1));
-            let now = index_store(&d, &d.model);
+            let now = grown(&mut cache, &d);
             assert_eq!(now.chunks.iter().filter(|c| !kept(c)).count(), 1, "one chunk measured again");
         }
     }
