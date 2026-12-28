@@ -5,7 +5,7 @@
 
 use cadcraft_geom::Vec2;
 
-use super::area::{Along, Band, Edge, Gap, Plan, along_edge};
+use super::area::{Along, Band, Edge, Gap, Plan, SHORTEST, along_edge, sides};
 use crate::frame::MOST;
 use crate::frame::member::MemberRole;
 
@@ -15,8 +15,6 @@ const FREE_SPAN: f64 = 4.9;
 const LEAST_PIECE: f64 = 0.6;
 /// The least angle between a joist and what it crosses, as a sine.
 const CROSSES: f64 = 0.3;
-/// The shortest board (m).
-const SHORTEST: f64 = 0.05;
 /// Joists stand at least this many times their thickness apart, for two of them to lie side by side.
 const NEAREST: f64 = 2.3;
 /// Boards round a hole.
@@ -43,22 +41,19 @@ impl Carrier {
         let (p, q) = (self.a.dot(n), self.b.dot(n));
         let way = (self.b - self.a).normalized();
         let (sin, cos) = (way.dot(n).abs(), way.dot(d).abs());
-        // At its end it carries as far as it is wide.
-        let across = (p.min(q) - self.half, p.max(q) + self.half);
+        let across = (p.min(q) - 1e-6, p.max(q) + 1e-6);
         let rise = (self.b - self.a).dot(d) / (q - p);
-        (sin > CROSSES).then(|| Crossing { across, from: (p, self.a.dot(d)), to: q, rise, half: (self.half + cos * width / 2.0) / sin })
+        (sin > CROSSES).then(|| Crossing { across, from: (p, self.a.dot(d)), rise, half: (self.half + cos * width / 2.0) / sin })
     }
 }
 
 /// A carrier as the joists cross it.
 #[derive(Clone, Copy, Debug)]
 struct Crossing {
-    /// The joists it is under, by their distance left of the origin.
+    /// The joists it is under, by how far left of the origin their middle is: at its end at least half of one lies on it.
     across: (f64, f64),
-    /// One end of it, across the joists and along them, the other end across them, and how much it goes along them for
-    /// each metre across.
+    /// One end of it, across the joists and along them, and how much it goes along them for each metre across.
     from: (f64, f64),
-    to: f64,
     rise: f64,
     /// How far a joist lies on it, to both sides.
     half: f64,
@@ -67,8 +62,7 @@ struct Crossing {
 impl Crossing {
     /// Where the joist `s` left of the origin crosses it, and how far to both sides it lies on it.
     fn at(&self, s: f64) -> Option<(f64, f64)> {
-        let on = || s.clamp(self.from.0.min(self.to), self.from.0.max(self.to));
-        (s >= self.across.0 && s <= self.across.1).then(|| (self.from.1 + self.rise * (on() - self.from.0), self.half))
+        (s >= self.across.0 && s <= self.across.1).then(|| (self.from.1 + self.rise * (s - self.from.0), self.half))
     }
 }
 
@@ -79,6 +73,8 @@ pub(super) struct Field {
     /// What joists end at: beams between them, and walls that run on up, which get a ledger on both sides.
     pub solid: Vec<(Carrier, bool)>,
     pub carriers: Vec<Carrier>,
+    /// The boards of the pieces of floor beside it, at the same height.
+    pub beside: Vec<Vec<Vec2>>,
     /// The thickness of a joist and the distance between their centres.
     pub width: f64,
     pub spacing: f64,
@@ -125,13 +121,14 @@ impl<'a> Bay<'a> {
             vec![c.a - side, c.b - side, c.b + side, c.a + side]
         };
         let mut plan = Plan { edges: field.rings.iter().flatten().copied().collect(), ..Default::default() };
-        plan.taken.extend(field.solid.iter().map(|(c, _)| (body(c), true)));
+        plan.taken.extend(field.solid.iter().map(|(c, _)| body(c)).chain(field.beside.iter().cloned()).map(|shape| (shape, true)));
+        let free = plan.taken.is_empty();
         let bears = field.carriers.iter().map(|c| c.bears == Some(true)).collect();
         let seen = |(k, c): (usize, &Carrier)| c.seen(d, field.width).filter(|_| c.bears != Some(false)).map(|x| (k, x));
         let crossings = field.carriers.iter().enumerate().filter_map(seen).collect();
         let mut bay =
             Bay { field, d, plan, out: Vec::new(), beside_holes: Vec::new(), lines: Vec::new(), crossings, bears, longest: 0.0, full: false };
-        bay.edges();
+        bay.edges(free);
         bay.ledgers();
         let w = field.width;
         let (lo, hi) = extent(&field.rings, d.perp());
@@ -161,10 +158,12 @@ impl<'a> Bay<'a> {
         (s - self.field.width / 2.0, s + self.field.width / 2.0)
     }
 
-    /// The boards along the edges, then the double joists beside the holes.
-    fn edges(&mut self) {
+    /// The boards along the edges, then the double joists beside the holes; `free` when nothing stands in the floor yet.
+    fn edges(&mut self, free: bool) {
         let (field, d, w) = (self.field, self.d, self.field.width);
         let mut beside: Vec<(Edge, f64)> = Vec::new();
+        // The boards of the headers with their edges: they go beside all the rims.
+        let mut headers: Vec<(Vec<Vec2>, Edge)> = Vec::new();
         for ring in &field.rings {
             let plies = |e: &Edge| match e.along {
                 Along::Nothing => 0,
@@ -177,24 +176,18 @@ impl<'a> Bay<'a> {
                 Band::new((e.a, e.b), plies(e) as f64 * w, if e.along == Along::Header { 0 } else { 1 + u8::from(ends_joists) })
             };
             let bands: Vec<Band> = ring.iter().map(band).collect();
+            // A header ends at the double joists beside it where they meet in a corner of the floor.
+            let double = |(e, b): (&Edge, &Band)| {
+                if e.along == Along::Header && plies(e) == 0 { Band::new((e.a, e.b), ROUND_A_HOLE as f64 * w, 1) } else { *b }
+            };
+            let round_headers: Vec<Band> = ring.iter().zip(&bands).map(double).collect();
             for (k, e) in ring.iter().enumerate() {
-                let role = match e.along {
-                    Along::Header => MemberRole::Header,
-                    Along::Ledger => MemberRole::Ledger,
-                    _ => MemberRole::Rim,
-                };
                 for ply in 0..plies(e) {
-                    let Some(ring) = along_edge(&bands, k, (ply as f64 * w, (ply + 1) as f64 * w)) else { continue };
-                    let whole = if e.along == Along::Header { self.has_room(&ring) } else { field.solid.is_empty() || self.has_room(&ring) };
-                    let parts = match (whole, e.along) {
-                        (true, _) => vec![ring],
-                        (false, Along::Header) => Vec::new(),
-                        // A wall that runs on up through the floor stands in it.
-                        _ => self.parts_of(&ring),
-                    };
-                    for ring in parts {
-                        self.plan.taken.push((ring.clone(), e.held || e.along != Along::Rim));
-                        self.out.push(Piece { role, ring, along: (e.b - e.a).normalized() });
+                    let bands = if e.along == Along::Header { &round_headers } else { &bands };
+                    let Some(ring) = along_edge(bands, k, (ply as f64 * w, (ply + 1) as f64 * w)) else { continue };
+                    match e.along {
+                        Along::Header => headers.push((ring, *e)),
+                        _ => self.edge_board(ring, e, free),
                     }
                 }
                 if e.along == Along::Header && plies(e) == 0 {
@@ -202,16 +195,34 @@ impl<'a> Bay<'a> {
                 }
             }
         }
+        headers.into_iter().for_each(|(ring, e)| self.edge_board(ring, &e, false));
         for (e, side) in beside {
             let (s, u) = ((e.a.dot(d.perp()) + e.b.dot(d.perp())) / 2.0, (e.a.dot(d).min(e.b.dot(d)), e.a.dot(d).max(e.b.dot(d))));
             for ply in 0..ROUND_A_HOLE {
                 let mid = s + side * w * (ply as f64 + 0.5);
                 let there = self.plan.gaps(d, self.across(mid));
-                for gap in there.into_iter().filter(|g| g.from.max(u.0) < g.to.min(u.1) - 1e-3) {
+                for gap in there.into_iter().filter(|g| g.from.max(u.0) < g.to.min(u.1) - 1e-3 && g.to - g.from > 4.0 * w) {
                     self.plan.taken.push((self.shape(mid, (gap.from, gap.to)), true));
                     self.beside_holes.push((mid, gap));
                 }
             }
+        }
+    }
+
+    /// Lays the board `ring` along the edge `e`, as far as it has room; all of it when the floor is `free`.
+    fn edge_board(&mut self, ring: Vec<Vec2>, e: &Edge, free: bool) {
+        let role = match e.along {
+            Along::Header => MemberRole::Header,
+            Along::Ledger => MemberRole::Ledger,
+            _ => MemberRole::Rim,
+        };
+        // A wall that runs on up through the floor stands in it, or the rim is nearer to a hole than its boards need.
+        let parts = if free || self.has_room(&ring) { vec![ring] } else { self.plan.parts_of(&ring) };
+        // A header too short to nail joists to is none.
+        let long = |ring: &Vec<Vec2>| e.along != Along::Header || ring[0].dist(ring[1]).max(ring[2].dist(ring[3])) > 2.0 * SHORTEST;
+        for ring in parts.into_iter().filter(long) {
+            self.plan.taken.push((ring.clone(), e.held || e.along != Along::Rim));
+            self.out.push(Piece { role, ring, along: (e.b - e.a).normalized() });
         }
     }
 
@@ -244,20 +255,12 @@ impl<'a> Bay<'a> {
         let d = (*b - *a).normalized();
         let (s, t) = (a.dot(d.perp()), c.dot(d.perp()));
         let (from, to) = (a.dot(d).max(e.dot(d)), b.dot(d).min(c.dot(d)));
+        if self.plan.taken.iter().any(|(shape, _)| into(ring, shape) > 2e-3) {
+            return false;
+        }
         let free = self.plan.gaps(d, (s.min(t), s.max(t)));
         // A mitred end reaches past what is free over the whole width.
         free.iter().any(|g| g.from <= from + 2e-3 + (a.dot(d) - e.dot(d)).abs() && g.to >= to - 2e-3 - (b.dot(d) - c.dot(d)).abs())
-    }
-
-    /// What is left of the board `ring` beside everything that stands in the floor.
-    fn parts_of(&self, ring: &[Vec2]) -> Vec<Vec<Vec2>> {
-        let [a, b, c, e] = ring else { return Vec::new() };
-        let d = (*b - *a).normalized();
-        let (s, t) = (a.dot(d.perp()).min(c.dot(d.perp())), a.dot(d.perp()).max(c.dot(d.perp())));
-        let (from, to) = (a.dot(d).max(e.dot(d)), b.dot(d).min(c.dot(d)));
-        let at = |u: f64, v: f64| d * u + d.perp() * v;
-        let left = self.plan.gaps(d, (s, t)).into_iter().map(|g| (g.from.max(from), g.to.min(to))).filter(|(u, v)| v - u > SHORTEST);
-        left.map(|(u, v)| vec![at(u, s), at(v, s), at(v, t), at(u, t)]).collect()
     }
 
     /// A joist `mid` left of the origin in plan.
@@ -335,11 +338,13 @@ impl<'a> Bay<'a> {
             }
         }
         let mut pieces: Vec<(f64, (f64, f64))> = Vec::new();
-        let mut on = vec![false; self.field.carriers.len()];
+        let mut on = vec![Vec::new(); self.field.carriers.len()];
+        let mut all: Vec<f64> = Vec::with_capacity(self.lines.len());
         for (mid, gaps) in std::mem::take(&mut self.lines) {
+            all.push(mid);
             for gap in &gaps {
                 let crossed = self.crossed(mid, gap, |k| self.bears[k]);
-                crossed.iter().for_each(|c| on[c.0] = true);
+                crossed.iter().for_each(|c| on[c.0].push(mid));
                 pieces.extend(self.lapped(mid, *gap, &cut_over(&crossed, *gap)));
             }
         }
@@ -350,14 +355,16 @@ impl<'a> Bay<'a> {
         for (s, span) in &pieces {
             self.board(MemberRole::Joist, *s, *span);
         }
-        self.over(&on);
+        self.over(&on, &all);
         let Some(blocked) = blocked else { return };
         for (k, (s, span)) in pieces.iter().enumerate() {
             let next = pieces.iter().skip(k + 1).find(|(t, other)| *t > s + 1.5 * w && other.0.max(span.0) < other.1.min(span.1) - LEAST_PIECE);
             let Some((_, other)) = next else { continue };
             let u = (other.0.max(span.0) + other.1.min(span.1)) / 2.0;
             if blocked(self.d * u + self.d.perp() * (s + self.field.spacing / 2.0)) {
-                self.fill(u, (s + w / 2.0, s + 1.6 * self.field.spacing), true);
+                // Only in the nearest gap.
+                let mut first = true;
+                self.fill(u, (s + w / 2.0, s + 1.6 * self.field.spacing), |_| std::mem::take(&mut first));
             }
         }
     }
@@ -370,7 +377,10 @@ impl<'a> Bay<'a> {
         let moved = |n: usize| {
             let (before, after) = around(n);
             let span = (before.map_or(gap.from, |c| c.1 - c.2), after.map_or(gap.to, |c| c.1 + c.2));
-            [w, -w].into_iter().find_map(|by| self.beside(mid + by, span, (before.is_some(), after.is_some())))
+            // Beside the joist it still lies on every wall it is cut over.
+            let on = |c: &(usize, f64, f64), by: f64| self.crossings.iter().any(|(k, x)| *k == c.0 && x.at(mid + by).is_some());
+            let there = |by: &f64| before.into_iter().chain(after).all(|c| on(c, *by));
+            [w, -w].into_iter().filter(there).find_map(|by| self.beside(mid + by, span, (before.is_some(), after.is_some())))
         };
         let odd: Vec<Option<(f64, (f64, f64))>> = (0..=cuts.len()).map(|n| if n % 2 == 1 { moved(n) } else { None }).collect();
         let laps = |n: usize| odd.get(n).is_some_and(Option::is_some);
@@ -393,34 +403,39 @@ impl<'a> Bay<'a> {
         (gap.from <= from + 1e-6 && gap.to >= to - 1e-6).then_some((mid, (from, to)))
     }
 
-    /// Blocking between the joists over the carriers that are `on`, where they cross them squarely.
-    fn over(&mut self, on: &[bool]) {
+    /// Blocking between the joists over the carriers they cross squarely; `on` are the middles of those that cross each
+    /// carrier, `all` those of every joist.
+    fn over(&mut self, on: &[Vec<f64>], all: &[f64]) {
         let (d, n) = (self.d, self.d.perp());
-        // Where along the joists, and from and to across them.
-        let mut rows: Vec<(f64, f64, f64)> = Vec::new();
-        for (c, _) in self.field.carriers.iter().zip(on).filter(|(_, on)| **on) {
+        // Where along the joists, from and to across them, and the joists that go over it.
+        let mut rows: Vec<(f64, (f64, f64), Vec<f64>)> = Vec::new();
+        for (c, on) in self.field.carriers.iter().zip(on).filter(|(_, on)| !on.is_empty()) {
             if (c.b - c.a).normalized().dot(d).abs() <= 0.02 {
                 let (s, t) = (c.a.dot(n), c.b.dot(n));
-                rows.push(((c.a.dot(d) + c.b.dot(d)) / 2.0, s.min(t), s.max(t)));
+                rows.push(((c.a.dot(d) + c.b.dot(d)) / 2.0, (s.min(t), s.max(t)), on.clone()));
             }
         }
         // Walls in one line are one row.
-        rows.sort_by(|a, b| ((a.0 * 100.0).round()).total_cmp(&(b.0 * 100.0).round()).then(a.1.total_cmp(&b.1)));
+        rows.sort_by(|a, b| ((a.0 * 100.0).round()).total_cmp(&(b.0 * 100.0).round()).then(a.1.0.total_cmp(&b.1.0)));
         rows.dedup_by(|b, a| {
-            let on = (a.0 - b.0).abs() < 0.01 && b.1 <= a.2 + LEAST_PIECE;
+            let on = (a.0 - b.0).abs() < 0.01 && b.1.0 <= a.1.1 + LEAST_PIECE;
             if on {
-                a.2 = a.2.max(b.2);
+                a.1.1 = a.1.1.max(b.1.1);
+                a.2.append(&mut b.2);
             }
             on
         });
-        for (u, s, t) in rows {
-            self.fill(u, (s, t), false);
+        let near = 1.6 * self.field.width;
+        for (u, across, on) in rows {
+            // One that ends at a rim over that wall has nothing to be held against.
+            let ends: Vec<f64> = all.iter().filter(|s| !on.contains(s)).copied().collect();
+            self.fill(u, across, |g| !ends.iter().any(|s| (s - g.from).abs() < near || (s - g.to).abs() < near));
         }
     }
 
-    /// Short pieces in the gaps between joists `u` along them, from `across.0` to `across.1` left of the origin; with
-    /// `first` only in the nearest gap.
-    fn fill(&mut self, u: f64, across: (f64, f64), first: bool) {
+    /// Short pieces in the gaps between joists `u` along them, from `across.0` to `across.1` left of the origin, where
+    /// `wanted`.
+    fn fill(&mut self, u: f64, across: (f64, f64), mut wanted: impl FnMut(&Gap) -> bool) {
         let (d, n, w) = (self.d, self.d.perp(), self.field.width);
         let shapes: Vec<&[Vec2]> = self.out.iter().map(|p| p.ring.as_slice()).collect();
         // Seen along the wall, the joists' own way is across it.
@@ -428,7 +443,8 @@ impl<'a> Bay<'a> {
         let within = free.iter().filter(|g| (across.0..across.1).contains(&((g.from + g.to) / 2.0)));
         let small = within.filter(|g| g.to - g.from >= SHORTEST && g.to - g.from <= 1.6 * self.field.spacing.max(NEAREST * w));
         let made: Vec<Piece> = small
-            .take(if first { 1 } else { MOST })
+            .filter(|g| wanted(g))
+            .take(MOST)
             .map(|g| {
                 let at = |s: f64, v: f64| d * v + n * s;
                 let ring = vec![at(g.from, u + w / 2.0), at(g.to, u + w / 2.0), at(g.to, u - w / 2.0), at(g.from, u - w / 2.0)];
@@ -437,6 +453,16 @@ impl<'a> Bay<'a> {
             .collect();
         self.out.extend(made);
     }
+}
+
+/// How deep the boards `a` and `b` lie in one another; not above zero when they do not.
+fn into(a: &[Vec2], b: &[Vec2]) -> f64 {
+    let over = |(p, q): (Vec2, Vec2)| {
+        let n = (q - p).normalized().perp();
+        let ((s, t), (u, v)) = (crate::panelling::extent(a, n), crate::panelling::extent(b, n));
+        t.min(v) - s.max(u)
+    };
+    sides(a).chain(sides(b)).filter(|(p, q)| p.dist(*q) > 1e-6).map(over).fold(f64::INFINITY, f64::min)
 }
 
 /// Which of the carriers `all` a joist crosses in `gap` cut it: one with another place it rests on to both sides of it.

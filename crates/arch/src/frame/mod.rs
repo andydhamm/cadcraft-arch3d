@@ -450,8 +450,20 @@ impl<'a> WallAt<'a> {
 /// The openings that go up past the joists on their wall, in walls that have no studs.
 fn too_high(model: &ArchModel, cuts: &BTreeMap<ArchId, Cut>) -> Vec<Note> {
     let above = |o: &&Opening| {
-        let foot = || crate::wall_top::wall_span(model, model.wall(o.host)?).map(|z| z.0);
-        cuts.get(&o.host).zip(foot()).is_some_and(|(cut, foot)| foot + o.sill + o.height > cut.top + 1e-6)
+        let Some((cut, w)) = cuts.get(&o.host).zip(model.wall(o.host)) else { return false };
+        let Some((foot, _)) = crate::wall_top::wall_span(model, w) else { return false };
+        // The lowest its wall is over it.
+        let (from, to) = (o.offset - o.width / 2.0, o.offset + o.width / 2.0);
+        let over = |line: &Vec<Vec2>| {
+            let within = line.iter().filter(|p| p.x > from && p.x < to).map(|p| p.y);
+            let at_ends = line.windows(2).flat_map(|s| {
+                let on = |u: f64| (s[1].x > s[0].x && u >= s[0].x && u <= s[1].x).then(|| s[0].lerp(s[1], (u - s[0].x) / (s[1].x - s[0].x)).y);
+                [on(from + 1e-6), on(to - 1e-6)]
+            });
+            within.chain(at_ends.flatten()).reduce(f64::min)
+        };
+        let top = cut.line.as_ref().and_then(over).map_or(cut.top, |z| foot + z);
+        foot + o.sill + o.height > top + 1e-6
     };
     let note = |o: &Opening| Note::new(o.host, Some(o.id), "it reaches up into the joists over it".into());
     if cuts.is_empty() { Vec::new() } else { model.openings.iter().filter(above).map(note).collect() }

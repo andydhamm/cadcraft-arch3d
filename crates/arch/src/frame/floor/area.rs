@@ -8,13 +8,22 @@ use cadcraft_geom::{Polyline, Vec2, point_in_polygon};
 use crate::join::polygon_area;
 
 /// Edges that turn by less than this go on in one another, as the sine of the angle.
-const STRAIGHT: f64 = 0.02;
+pub(super) const STRAIGHT: f64 = 0.02;
 /// Points this near are one (m).
 const SAME: f64 = 1e-6;
 /// A strip is this much narrower than its board on both sides, so that what lies along it is beside it (m).
 const BESIDE: f64 = 1e-5;
 /// The longest a mitred end gets, by the thickness of the board.
 const LONGEST_MITRE: f64 = 4.0;
+/// The widest slot left between two sides of a room that go out to one wall, and how far they go into one another (m).
+const SLOT: f64 = 0.05;
+const MEETS: f64 = 5e-4;
+/// The longest edge that only cuts a corner off (m).
+const CUT_OFF: f64 = 0.1;
+/// The shortest edge with a board along it (m).
+const LEAST_EDGE: f64 = 0.03;
+/// The shortest board (m).
+pub(super) const SHORTEST: f64 = 0.05;
 
 /// What stands along an edge of a floor.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -81,6 +90,50 @@ pub(super) fn inset(ring: &[Vec2], by: &[f64]) -> Option<Vec<(Vec2, Option<usize
     (crate::poly::is_simple(&points) && polygon_area(&points) > 0.0).then_some(out)
 }
 
+/// `ring` (counter-clockwise) with its side `i` moved out by `out[i]`. A slot between two sides that nearly meet then,
+/// round something that stands in the ring, is filled. `None` where that fails.
+pub(super) fn spread(ring: &[Vec2], out: &[f64]) -> Option<Vec<Vec2>> {
+    if ring.len() < 3 || out.len() != ring.len() || !out.iter().all(|d| d.is_finite()) || !ring.iter().all(|p| p.is_finite()) {
+        return None;
+    }
+    let by: Vec<f64> = out.iter().map(|d| -d).collect();
+    let mut far = out.to_vec();
+    let all: Vec<(Vec2, Vec2)> = sides(ring).collect();
+    let mut slot = false;
+    for (i, (a, b)) in all.iter().enumerate() {
+        let dir = (*b - *a).normalized();
+        for (k, (c, d)) in all.iter().enumerate().filter(|(k, _)| *k != i) {
+            let apart = (*c - *a).dot(-dir.perp());
+            let over = (*c - *a).dot(dir).max((*d - *a).dot(dir)).min(a.dist(*b)) - (*c - *a).dot(dir).min((*d - *a).dot(dir)).max(0.0);
+            let beside = dir.cross((*d - *c).normalized()).abs() < STRAIGHT && dir.dot(*d - *c) < 0.0 && over > SAME;
+            // Both of them out to one wall between them.
+            if beside && apart > 0.0 && out[i] > 0.0 && out[k] > 0.0 && out[i] + out[k] > apart - SLOT {
+                far[i] = far[i].max(apart / 2.0 + MEETS);
+                slot = true;
+            }
+        }
+    }
+    if !slot && let Some(points) = inset(ring, &by) {
+        return Some(points.into_iter().map(|p| p.0).collect());
+    }
+    let n = ring.len();
+    let dir = |i: usize| (all[i % n].1 - all[i % n].0).normalized();
+    // How much longer a side is out there than in the ring, at its corner with the other one.
+    let longer = |i: usize, other: usize, turn: f64| {
+        if turn < STRAIGHT { 0.0 } else { ((far[other].max(0.0) - far[i] * dir(i).dot(dir(other))) / turn).min(LONGEST_MITRE * far[i]) }
+    };
+    let mut pieces = vec![vec![ring.to_vec()]];
+    for (i, (a, b)) in all.iter().enumerate().filter(|(i, _)| far[*i] > 0.0) {
+        let (d, last, next) = (dir(i), (i + n - 1) % n, (i + 1) % n);
+        let side = d.perp() * far[i];
+        let from = *a - side - d * longer(i, last, dir(last).cross(d));
+        let to = *b - side + d * longer(i, next, d.cross(dir(next)));
+        pieces = combined(&pieces.concat(), &[vec![*a, from, to, *b]], BoolOp::Union)?;
+    }
+    let largest = pieces.into_iter().max_by(|a, b| polygon_area(&a[0]).abs().total_cmp(&polygon_area(&b[0]).abs()))?;
+    largest.into_iter().next()
+}
+
 /// A piece of floor: its outline counter-clockwise, then its holes clockwise.
 pub(super) type Rings = Vec<Vec<Vec2>>;
 
@@ -128,6 +181,16 @@ pub(super) fn combined(a: &[Vec<Vec2>], b: &[Vec<Vec2>], op: BoolOp) -> Option<V
     Some(out.into_iter().map(|(_, rings)| rings).collect())
 }
 
+/// `pieces` without `hole`; where its edges are too near others to be cut it is taken a little larger. `None` where that
+/// fails too.
+pub(super) fn without(pieces: Vec<Rings>, hole: &[Vec2]) -> Option<Vec<Rings>> {
+    let cut = |piece: &Rings| {
+        let whole = std::iter::once(Some(hole.to_vec())).chain([1e-3, 3e-3].map(|by| spread(hole, &vec![by; hole.len()])));
+        whole.flatten().find_map(|h| combined(piece, &[h], BoolOp::Subtract))
+    };
+    pieces.iter().map(cut).collect::<Option<Vec<_>>>().map(|p| p.concat())
+}
+
 /// A board that lies along an edge, as deep into the floor as `deep`; 0 where there is none.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Band {
@@ -157,7 +220,9 @@ impl Band {
     fn short(&self, other: &Band, at_end: bool) -> (f64, f64) {
         let (before, after) = if at_end { (self.dir(), other.dir()) } else { (other.dir(), self.dir()) };
         let (turn, on) = (before.cross(after), before.dot(after));
-        if turn.abs() < STRAIGHT {
+        // Along a corner cut off by a hand's width, or beside an edge too short for a board, it ends square.
+        let short = other.a.dist(other.b);
+        if turn.abs() < STRAIGHT || short < LEAST_EDGE || (other.deep == 0.0 && short < CUT_OFF) {
             return (0.0, 0.0);
         }
         if on.abs() < STRAIGHT {
@@ -185,7 +250,7 @@ pub(super) fn along_edge(bands: &[Band], k: usize, (from, to): (f64, f64)) -> Op
     let at = |u: f64, t: f64| me.a + dir * u + dir.perp() * t;
     let ends = |t: f64| (start.0 + start.1 * t, len - end.0 - end.1 * t);
     let ((a, b), (c, d)) = (ends(from), ends(to));
-    (b - a > SAME && d - c > SAME && (b - a).max(d - c) > 0.03).then(|| vec![at(a, from), at(b, from), at(d, to), at(c, to)])
+    (b - a > SAME && d - c > SAME && (b - a).max(d - c) > LEAST_EDGE).then(|| vec![at(a, from), at(b, from), at(d, to), at(c, to)])
 }
 
 /// The stretch along `d` of what `shape` has between `lo` and `hi` across it.
@@ -237,6 +302,17 @@ impl Plan {
     pub fn contains(&self, p: Vec2) -> bool {
         let over = |e: &&Edge| (e.a.y > p.y) != (e.b.y > p.y) && p.x < (e.b.x - e.a.x) * (p.y - e.a.y) / (e.b.y - e.a.y) + e.a.x;
         self.edges.iter().filter(over).count() % 2 == 1
+    }
+
+    /// What is left of the board `ring` beside everything that stands in the floor.
+    pub fn parts_of(&self, ring: &[Vec2]) -> Vec<Vec<Vec2>> {
+        let [a, b, c, e] = ring else { return Vec::new() };
+        let d = (*b - *a).normalized();
+        let (s, t) = (a.dot(d.perp()).min(c.dot(d.perp())), a.dot(d.perp()).max(c.dot(d.perp())));
+        let (from, to) = (a.dot(d).max(e.dot(d)), b.dot(d).min(c.dot(d)));
+        let at = |u: f64, v: f64| d * u + d.perp() * v;
+        let left = self.gaps(d, (s, t)).into_iter().map(|g| (g.from.max(from), g.to.min(to))).filter(|(u, v)| v - u > SHORTEST);
+        left.map(|(u, v)| vec![at(u, s), at(v, s), at(v, t), at(u, t)]).collect()
     }
 
     /// What is free of the strip along `d` from `across.0` to `across.1` left of the origin.
@@ -295,6 +371,24 @@ mod tests {
         assert_eq!(at, [(0.1, 0.1), (4.0, 0.1), (4.0, 0.3), (7.9, 0.3), (7.9, 5.9), (0.1, 5.9)]);
         assert_eq!(out.iter().map(|p| p.1).collect::<Vec<_>>(), [Some(0), None, Some(1), Some(2), Some(3), Some(4)]);
         assert!(inset(&ring, &[4.0; 5]).is_none() && inset(&ring, &[f64::NAN; 5]).is_none() && inset(&ring[..2], &[0.0; 2]).is_none());
+    }
+
+    #[test]
+    fn a_ring_is_spread_over_what_stands_in_it() {
+        let ring = |points: &[(f64, f64)]| points.iter().map(|(x, y)| Vec2::new(*x, *y)).collect::<Vec<_>>();
+        let area = |r: &Option<Vec<Vec2>>| polygon_area(r.as_deref().expect("a ring"));
+        let plain = ring(&[(0.0, 0.0), (8.0, 0.0), (8.0, 6.0), (0.0, 6.0)]);
+        assert!((area(&spread(&plain, &[0.1, 0.05, 0.0, 0.05])) - 8.1 * 6.1).abs() < 1e-9);
+        // A partition from the front, 0.12 thick: whatever is left of the slot goes.
+        let slot = ring(&[(0.0, 0.0), (4.0, 0.0), (4.0, 3.0), (4.12, 3.0), (4.12, 0.0), (8.0, 0.0), (8.0, 6.0), (0.0, 6.0)]);
+        for half in [0.06, 0.05, 0.07] {
+            let out = spread(&slot, &[0.1, half, 0.0, half, 0.1, 0.1, 0.1, 0.1]);
+            assert!((area(&out) - 8.2 * 6.2).abs() < 2e-3, "{half}: {out:?}");
+        }
+        // Two sides that nothing stands between stay as they are.
+        let open = spread(&slot, &[0.1, 0.0, 0.0, 0.0, 0.1, 0.1, 0.1, 0.1]);
+        assert!((area(&open) - (8.2 * 6.2 - 0.12 * 3.1)).abs() < 1e-6, "{open:?}");
+        assert!(spread(&plain, &[f64::NAN; 4]).is_none() && spread(&plain[..2], &[0.1; 2]).is_none());
     }
 
     #[test]

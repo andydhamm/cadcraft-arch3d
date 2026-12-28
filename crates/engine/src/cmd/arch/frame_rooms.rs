@@ -22,10 +22,12 @@ const SHORTEST: f64 = 0.01;
 
 /// Why the floor of `r` never has joists.
 fn never(model: &ArchModel, r: &Room) -> Option<&'static str> {
-    use cadcraft_doc::arch::RoomType;
+    use cadcraft_doc::arch::{LevelKind, RoomType};
+    let landing = model.level(r.level).is_some_and(|l| l.kind == LevelKind::Landing);
     match r.room_type {
         RoomType::Deck => Some("a deck has a frame of its own"),
         RoomType::OpenBelow => Some("it has no floor"),
+        _ if landing => Some("the floor of a landing hangs between its walls"),
         _ if !cadcraft_arch::frame::level_has_joists(model, r.level) => Some("its floor lies on the ground"),
         _ => None,
     }
@@ -294,6 +296,29 @@ mod tests {
             let e = s.execute(CMD, &p).unwrap_err().to_string();
             assert!(e.contains(says), "{p}: {e}");
             assert_eq!(s.doc().unwrap().arch, before, "{p}");
+        }
+    }
+
+    #[test]
+    fn a_landing_has_no_joists_and_says_why() {
+        let mut s = house();
+        s.execute("level", &json!({ "name": "Landing", "elevation": 1.2, "kind": "landing" })).unwrap();
+        s.execute("wall", &json!({ "points": [[20, 0], [24, 0], [24, 3], [20, 3]], "closed": true, "exterior": true, "level": "Landing" })).unwrap();
+        s.execute("roomdetect", &json!({ "level": "Landing" })).unwrap();
+        let level = s.doc().unwrap().arch.levels.iter().find(|l| l.name == "Landing").unwrap().index;
+        let id = room_label(s.doc().unwrap().arch.rooms.iter().find(|r| r.level == level).unwrap().id);
+        let e = s.execute(CMD, &json!({ "ids": [id], "joistDirection": 0 })).unwrap_err().to_string();
+        assert!(e.contains("hangs between its walls") && !e.contains("ground"), "{e}");
+    }
+
+    #[test]
+    fn every_room_reads_back_what_all_of_them_were_given() {
+        let mut s = house();
+        let r = s.execute(CMD, &json!({ "ids": "all", "joistDirection": 0, "joistSpacing": 0.3 })).unwrap();
+        let rows = r["rooms"].as_array().unwrap();
+        assert!(rows.len() >= 3, "{r}");
+        for row in rows {
+            assert_eq!((&row["joistDirection"], &row["joistSpacing"], &row["joistSize"]), (&json!(0.0), &json!(0.3), &json!("2x10")), "{r}");
         }
     }
 

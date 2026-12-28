@@ -12,6 +12,8 @@ use crate::frame::wall_tests::{at, inside, of, round, square};
 use crate::frame::{HouseFrame, Member, MemberRole};
 use MemberRole::{Blocking, Header, Joist, Ledger, Plate, Rim, SillPlate, Trimmer};
 
+mod cases;
+
 /// The largest gap two pieces that touch have between them (m).
 const TOUCH: f64 = 2e-3;
 
@@ -194,7 +196,8 @@ fn loose(name: &str, m: &ArchModel) -> Vec<String> {
                 depth(end, &b.outline()) > 0.0 && z_of(x).0 < top + TOUCH && z_of(x).1 > foot
             };
             if !all.iter().any(touches) && !m.beams.iter().any(on_a_beam) {
-                out.push(format!("{name}: the end {n} of {} touches nothing", x.key));
+                let to = crate::poly::centre(end);
+                out.push(format!("{name}: the end {n} of {} at {:.3}, {:.3} touches nothing", x.key, to.x, to.y));
             }
         }
     }
@@ -217,7 +220,7 @@ fn nothing_overlaps_and_nothing_floats() {
 fn no_member_stands_in_a_hole_or_outside_its_floor() {
     for (name, m) in houses() {
         for l in &m.levels {
-            let holes = super::input::wells(&m, l.index);
+            let holes = super::input::holes(&m, l.index).0;
             let outline = super::outlines(&m, l.index, &crate::roof::outer_footprints(&m, l.index));
             for x in floor(&m, l.index) {
                 for h in &holes {
@@ -674,7 +677,8 @@ fn walls_in_one_line_are_looked_at_one_by_one() {
     assert_eq!(front.count(), 2);
     let all: Vec<Member> = HouseFrame::make(&m, None).members().cloned().collect();
     assert_eq!((overlaps("front", &all), loose("front", &m)), (vec![], vec![]));
-    assert!(HouseFrame::make(&m, None).floor_notes().next().is_none());
+    let said: Vec<String> = HouseFrame::make(&m, None).floor_notes().map(|n| n.text.clone()).collect();
+    assert_eq!(said, ["Main", "Upper"].map(|l| format!("The joists under {l} run 7.0 m with nothing under them.")));
 }
 
 /// A hole in the middle of a room leaves joists beside it only: the room's floor has a frame all the same.

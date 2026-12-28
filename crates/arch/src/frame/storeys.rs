@@ -57,6 +57,16 @@ fn joined(mut own: Vec<Cap>, len: f64) -> Vec<Cap> {
         }
     }
     let least = STRETCH.min(len) - 1e-6;
+    // A narrow piece of floor between others: the wall is under the lower of them for as far as it can have a height.
+    let long = |c: &Cap| c.u.1.min(len) - c.u.0.max(0.0) >= least;
+    let beside: Vec<Cap> = out.iter().filter(|c| long(c)).copied().collect();
+    for c in out.iter_mut().filter(|c| !long(c)) {
+        let mid = (c.u.0 + c.u.1) / 2.0;
+        let between = beside.iter().any(|b| b.u.0 < c.u.1 + 0.01 && b.u.1 > c.u.0 - 0.01);
+        if between && mid > least && mid < len - least {
+            c.u = (mid - least / 2.0 - 1e-6, mid + least / 2.0 + 1e-6);
+        }
+    }
     out.retain(|c| c.u.1.min(len) - c.u.0.max(0.0) >= least);
     for c in &mut out {
         if c.u.0 < STRETCH {
@@ -108,11 +118,16 @@ impl<'a> Line<'a> {
         straight.then_some(Line { wall, start, end, half, dir: along / len, len, bounds: bounds(start, end, half), z: z? })
     }
 
+    /// How far beside its line its middle and its two faces are.
+    fn lines(&self) -> [Vec2; 3] {
+        let side = self.dir.perp() * (self.half - 0.01).max(0.0);
+        [Vec2::ZERO, side, -side]
+    }
+
     /// The stretches of it inside `ring` with its middle or one of its faces: a wall at a slant ends where none of them is.
     fn inside(&self, ring: &[Vec2]) -> Vec<(f64, f64)> {
-        let side = self.dir.perp() * (self.half - 0.01).max(0.0);
         let mut all: Vec<(f64, f64)> = Vec::new();
-        for by in [Vec2::ZERO, side, -side] {
+        for by in self.lines() {
             let line = without(inside(ring, self.start + by, self.end + by), &all);
             all.extend(line);
         }
@@ -208,7 +223,7 @@ pub(super) fn caps(
             let on: Vec<Cap> = storey.iter().filter_map(|o| l.under(o)).collect();
             if !f.under.is_empty() {
                 if !on.is_empty() || carries(model, w, l.z, f.level) {
-                    own.extend(under_floor(l, f, &on, if model.is_concrete_wall(w) || w.cast.is_some() { f.plate } else { 0.0 }));
+                    own.extend(under_floor(l, f, &on, less(model, w, floors)));
                 }
                 continue;
             }
@@ -223,7 +238,30 @@ pub(super) fn caps(
             out.entry(w.id).or_insert(own);
         }
     }
+    for (w, z) in model.walls.iter().zip(spans).filter(|(w, _)| w.is_curved()).filter_map(|(w, z)| Some((w, (*z)?))) {
+        let less = less(model, w, floors);
+        let cap = floors.iter().filter(|f| f.level.index != w.base_level && carries(model, w, z, f.level)).find_map(|f| curved(w, f, less));
+        if let Some(cap) = cap {
+            out.entry(w.id).or_insert(vec![cap]);
+        }
+    }
     out
+}
+
+/// How far under the joists the wall `w` ends: a plate lies on concrete.
+fn less(model: &ArchModel, w: &Wall, floors: &[FloorOver]) -> f64 {
+    let plate = floors.first().map_or(0.0, |f| f.plate);
+    if model.is_concrete_wall(w) || w.cast.is_some() { plate } else { 0.0 }
+}
+
+/// Where the curved wall `w` ends when all of it lies under the floor `f`.
+fn curved(w: &Wall, f: &FloorOver, less: f64) -> Option<Cap> {
+    let path = w.path()?;
+    let line = path.points();
+    let line = line.get(1..line.len().saturating_sub(1)).filter(|l| !l.is_empty())?;
+    let under = f.under.iter().find(|u| line.iter().all(|p| point_in_polygon(&u.ring, *p)))?;
+    let inner = under.inner.iter().filter(|(ring, _)| line.iter().any(|p| point_in_polygon(ring, *p))).map(|(_, z)| *z);
+    Some(Cap { u: (f64::NEG_INFINITY, f64::INFINITY), z: inner.fold(under.z, f64::min) - less, level: f.level.index })
 }
 
 /// Where the wall `l` lies under the floor `f` and how high it ends there, `less` under the joists; walls of the storey
@@ -233,14 +271,22 @@ fn under_floor(l: &Line, f: &FloorOver, on: &[Cap], less: f64) -> Vec<Cap> {
     let mut out: Vec<Cap> = Vec::new();
     let mut covered: Vec<(f64, f64)> = Vec::new();
     for u in f.under {
-        let mut left = without(l.inside(&u.ring), &covered);
+        let left = without(l.inside(&u.ring), &covered);
         covered.extend(left.iter().copied());
-        for (ring, z) in &u.inner {
-            let there = inside(ring, l.start, l.end);
-            out.extend(there.iter().map(|s| Cap { u: *s, z: z - less, level }));
-            left = without(left, &there);
+        if u.inner.is_empty() {
+            out.extend(left.into_iter().map(|s| Cap { u: s, z: u.z - less, level }));
+            continue;
         }
-        out.extend(left.into_iter().map(|s| Cap { u: s, z: u.z - less, level }));
+        // Between two pieces of the floor it is under both, and ends under the lower one.
+        for by in l.lines() {
+            let mut own = inside(&u.ring, l.start + by, l.end + by);
+            for (ring, z) in &u.inner {
+                let there = inside(ring, l.start + by, l.end + by);
+                own = without(own, &there);
+                out.extend(there.into_iter().map(|s| Cap { u: s, z: z - less, level }));
+            }
+            out.extend(own.into_iter().map(|s| Cap { u: s, z: u.z - less, level }));
+        }
     }
     // A wall over it can stand at the very edge of the floor.
     let z = f.under.first().map_or(f.level.elevation, |u| u.z) - less;
@@ -307,6 +353,12 @@ mod tests {
         // Two pieces of one stretch, in any order, and two stretches.
         assert_eq!(of(&[cap(2.0, 4.0), cap(1.0, 1.8)]), vec![(1.0, 4.0)]);
         assert_eq!(of(&[cap(1.0, 2.0), cap(3.0, 4.0)]), vec![(1.0, 2.0), (3.0, 4.0)]);
+        // A narrow one between two others, lower than they are: as wide as a step can be. At the end of a wall beside
+        // none it still goes.
+        let at = |a: f64, b: f64, z: f64| Cap { z, ..cap(a, b) };
+        let narrow = joined(vec![at(0.0, 2.0, 2.5), at(2.0, 2.08, 2.45), at(2.08, 5.0, 2.5)], 5.0);
+        assert_eq!(narrow.len(), 3);
+        assert!(lowest(&narrow, 2.7, (2.03, 2.05)) == 2.45 && lowest(&narrow, 2.7, (1.95, 1.99)) == 2.45 && lowest(&narrow, 2.7, (0.5, 1.5)) == 2.5);
         // All of a very short wall.
         assert_eq!(joined(vec![cap(-0.1, 0.3)], 0.2).len(), 1);
     }

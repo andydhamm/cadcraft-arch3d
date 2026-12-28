@@ -483,13 +483,16 @@ cargo run -q -p cadcraft-cli -- run --metric \
     goes over both and the highest of them says how it is made.
   - **Floors.** The top of a floor stays where it is drawn; its joists are under it, 16 inches (0.4064 m) between
     their middles, with rims round the edge of the floor. They lie on the plates of the walls below, on a plate on the
-    stem wall, or on beams that reach up to them. They run the short way, or the long way where that keeps them
+    stem wall, or on beams that reach up to them (a girder under the lowest floor is a beam of that floor's own level
+    with its top below the floor). A curved wall has no studs, and the floor goes out to it. Joists run the short way, or the long way where that keeps them
     shorter between the walls. Where they would run free more than 4.9 m, an inside wall below carries them: they are
     cut and lapped over it, with blocking between them. An opening in that wall gets a header on edge. Holes for
-    stairs and Open Below rooms get double joists at their sides and double headers at their ends. `wall.framing` with
+    stairs and Open Below rooms get double joists at their sides and double headers at their ends; round a hole at a
+    slant to the joists these stand square to them, with double boards along its own edges between. `wall.framing` with
     `bearing` says that a wall carries the joists or that it does not. A floor on a slab or on the ground has no
-    joists. A floor with nothing under it is framed all the same, and `notes` names it, as it names a wall that stands
-    beside the wall below.
+    joists. A foundation counts on a level near the ground, under the walls with nothing else below them. A floor with
+    nothing under it is framed all the same, and `notes` names it, as it names a wall that stands beside the wall below,
+    joists that run more than 6.1 m with nothing under them, and double boards that meet at a corner over nothing.
   - **One wall** (`wall.framing {"ids":["w0"], ...}`): `studSize`, `studSpacing`, `topPlates` (1 to 3), `bearing`
     (whether an inside wall carries something; not said, one does where joists would run free more than 4.9 m),
     `cornerLayout` (`three` or `twoAndClips`), `junctionLayout` (`pair`, or `ladder` for short pieces between two
@@ -498,7 +501,8 @@ cargo run -q -p cadcraft-cli -- run --metric \
     asks.
   - **The floor of one room** (`room.framing {"ids":["r0"], ...}`): `joistDirection` in degrees (0 runs along x),
     `joistSize`, `joistSpacing`, and `blocking` in the middle of the joists. A room whose joists run another way than
-    those round it has double boards at its edge.
+    those round it has double boards at its edge, and a wall under these carries them. Under joists of two depths a wall
+    ends at the deeper ones, and the plates on a foundation lie as high as the joists over them.
   - **One opening** (`opening.framing {"ids":["o0"], ...}`): `headerSize`, `headerPlies`, `headerKind` (`onEdge` or
     `flat`), `headerSide` (`outside`, `inside` or `middle` of the studs), `kingStuds` and `trimmers` on each side.
   - `ids` takes a list or `"all"`, and `null` goes back to the house's value. The three are tools too (**Wall
