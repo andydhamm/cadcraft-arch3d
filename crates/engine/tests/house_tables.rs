@@ -393,6 +393,7 @@ fn calls() -> Vec<(&'static str, Value)> {
         ("elevation", json!({"wall": "w4", "side": "south"})),
         ("elevations", json!({})),
         ("elevation", json!({"wall": "w0", "framing": true})),
+        ("arch.inspect", json!({"framing": true})),
         ("section", json!({"from": [4, -1], "to": [4, 8]})),
         ("view.edit", json!({"id": "v0"})),
         ("view.delete", json!({"id": "v0"})),

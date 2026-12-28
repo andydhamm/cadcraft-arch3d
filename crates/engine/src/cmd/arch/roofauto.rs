@@ -430,7 +430,7 @@ fn run_roofauto(s: &mut Session, p: &Value) -> Result<Value> {
         "projectedArea": projected_area,
         "rebuilt": rebuilt
     });
-    with_not_built(s, p, id, reply)
+    with_not_built("roofauto", s, p, id, reply)
 }
 
 /// What the roof does over one wall: `(wall, directive, pitch, eaves)`.

@@ -44,9 +44,10 @@ pub(super) const STYLE_KEYS: [&str; 17] = [
 const EDGE_KEYS: [&str; 10] =
     ["fascia", "soffit", "returnLength", "rafterTailSpacing", "rafterEnd", "gableTrim", "beamSpacing", "memberWidth", "memberDepth", "gutters"];
 
-/// The parameters of a fascia and a soffit: on or off for a roof, a depth for one plane.
-const FASCIA: [&str; 2] = ["fascia", "fasciaDepth"];
-const SOFFIT: [&str; 2] = ["soffit", "soffitDepth"];
+/// The parameters of a fascia and a soffit: on or off for a roof, a depth for the commands of one plane.
+fn board_keys(cmd: &str) -> [&'static str; 2] {
+    if cmd.starts_with("roofplane") { ["fasciaDepth", "soffitDepth"] } else { ["fascia", "soffit"] }
+}
 
 fn number(cmd: &str, p: &Value, key: &str) -> Result<Option<f64>> {
     match p.get(key) {
@@ -138,7 +139,8 @@ pub(super) fn trim_params(cmd: &str, p: &Value, trim: &RoofTrim) -> Result<RoofT
         out.gutters = v.as_bool().ok_or_else(|| bad(cmd, "`gutters` must be true or false"))?;
     }
     // A fascia asked for with the tails goes over their ends.
-    if let Some(v) = FASCIA.iter().find_map(|k| p.get(*k).filter(|v| !v.is_null())) {
+    let [fascia, _] = board_keys(cmd);
+    if let Some(v) = p.get(fascia).filter(|v| !v.is_null()) {
         out.tail_fascia = v.as_bool().unwrap_or_else(|| v.as_f64().is_some_and(|d| d > 0.0));
     }
     out.tail_fascia &= out.tails > 0.0;
@@ -152,9 +154,10 @@ pub(super) fn dresses(p: &Value) -> bool {
 }
 
 /// What `p` asks for at the edges of `roof` that was not built, and why.
-fn not_built(p: &Value, model: &ArchModel, roof: &Roof) -> Vec<String> {
+fn not_built(cmd: &str, p: &Value, model: &ArchModel, roof: &Roof) -> Vec<String> {
     let given = |keys: &[&str]| keys.iter().any(|k| p.get(*k).is_some_and(|v| !v.is_null()));
-    if !given(&EDGE_KEYS) && !given(&FASCIA) && !given(&SOFFIT) {
+    let boards = board_keys(cmd);
+    if !dresses(p) && !given(&boards) {
         return Vec::new();
     }
     let trim = &roof.trim;
@@ -167,7 +170,7 @@ fn not_built(p: &Value, model: &ArchModel, roof: &Roof) -> Vec<String> {
     };
     let tails = trim.tails > 0.0;
     say(given(&["rafterTailSpacing"]) && tails && !shown.tails, "no rafter tails were built: they need a straight eave with an overhang");
-    let asked = (given(&["rafterTailSpacing"]) || given(&FASCIA) || given(&SOFFIT)) && shown.tails;
+    let asked = (given(&["rafterTailSpacing"]) || given(&boards)) && shown.tails;
     say(asked && roof.soffit, "no soffit was built: rafter tails show under open eaves");
     let bare = roof.fascia && !trim.tail_fascia;
     say(asked && bare, "no fascia was built over the ends of the rafter tails: ask for one with `\"fascia\": true` in roof.edit");
@@ -183,9 +186,9 @@ fn not_built(p: &Value, model: &ArchModel, roof: &Roof) -> Vec<String> {
 }
 
 /// `reply` with what `p` asks for that roof `id` was not given, as `warnings`.
-pub(super) fn with_not_built(s: &Session, p: &Value, id: ArchId, mut reply: Value) -> Result<Value> {
+pub(super) fn with_not_built(cmd: &str, s: &Session, p: &Value, id: ArchId, mut reply: Value) -> Result<Value> {
     let model = &s.doc()?.arch;
-    let notes = model.roof(id).map(|r| not_built(p, model, r)).unwrap_or_default();
+    let notes = model.roof(id).map(|r| not_built(cmd, p, model, r)).unwrap_or_default();
     if !notes.is_empty() {
         reply["warnings"] = json!(notes);
     }
@@ -334,7 +337,7 @@ fn run_roof_edit(s: &mut Session, p: &Value) -> Result<Value> {
     doc.arch.walls = walls;
     replace_roof(doc, Roof { covering: roof.covering, ..built });
     let planes = doc.arch.roof(id).map_or(0, |r| r.planes.len());
-    with_not_built(s, p, id, json!({ "id": roof_label(id), "planes": planes }))
+    with_not_built(cmd, s, p, id, json!({ "id": roof_label(id), "planes": planes }))
 }
 
 /// Change the edges of a roof drawn or edited by hand, whose planes stay as they are.
@@ -351,7 +354,7 @@ fn edit_by_hand(s: &mut Session, p: &Value, mut roof: Roof) -> Result<Value> {
     dimensions(cmd, p, &mut roof)?;
     let (id, planes) = (roof.id, roof.planes.len());
     replace_roof(s.doc_mut()?, roof);
-    with_not_built(s, p, id, json!({ "id": roof_label(id), "planes": planes }))
+    with_not_built(cmd, s, p, id, json!({ "id": roof_label(id), "planes": planes }))
 }
 
 /// Put `roof` in the place of the one with its id, with the ceilings under it seated again.

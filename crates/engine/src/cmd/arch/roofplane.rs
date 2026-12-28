@@ -318,7 +318,7 @@ fn edit_curve(s: &mut Session, id: &str, curve: &Span, p: &Value) -> Result<Valu
     roof.soffit = soffit.map_or(roof.soffit, |v| v > 0.0);
     roof.hand_edited = true;
     super::roofstyle::replace_roof(s.doc_mut()?, roof);
-    let reply = with_not_built(s, p, r, serde_json::json!({ "handles": [roof_label(r)], "plane": index, "projectedArea": area }))?;
+    let reply = with_not_built(EDIT, s, p, r, serde_json::json!({ "handles": [roof_label(r)], "plane": index, "projectedArea": area }))?;
     Ok(if leaves_walls { off_its_walls(r, reply) } else { reply })
 }
 
@@ -414,7 +414,7 @@ fn edit_roof_plane(s: &mut Session, id: &str, p: &Value) -> Result<Value> {
     // arch layers.
     doc.ensure_layer("A-ROOF");
     super::roofstyle::replace_roof(doc, roof);
-    let reply = with_not_built(s, p, r, serde_json::json!({ "handles": [roof_label(r)], "plane": index, "projectedArea": area }))?;
+    let reply = with_not_built(EDIT, s, p, r, serde_json::json!({ "handles": [roof_label(r)], "plane": index, "projectedArea": area }))?;
     Ok(if leaves_walls { off_its_walls(r, reply) } else { reply })
 }
 
@@ -484,7 +484,7 @@ fn run_roofplane(s: &mut Session, p: &Value) -> Result<Value> {
     let Some(roof) = s.doc_mut()?.arch.roofs.last_mut() else { return Ok(reply) };
     roof.trim = trim;
     let id = roof.id;
-    with_not_built(s, p, id, reply)
+    with_not_built("roofplane", s, p, id, reply)
 }
 
 /// Where the Roof Plane tool is in its prompts.
