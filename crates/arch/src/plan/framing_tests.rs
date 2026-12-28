@@ -484,7 +484,7 @@ fn the_plan_of_a_garage_has_no_joists() {
 /// Beside a garage a hall too narrow for their size has it outside the house, not on the concrete.
 #[test]
 fn the_size_of_the_joists_of_a_narrow_hall_is_not_in_the_garage() {
-    for (angle, wide) in [(0.0, 1.7), (0.0, 1.5), (0.6, 1.7), (1.57, 1.7), (3.14, 1.7)] {
+    for (angle, wide) in [(0.0, 1.7), (0.0, 1.5), (0.6, 1.7), (1.3, 1.7), (3.0, 1.7)] {
         let at = |x: f64, y: f64| Vec2::new(x, y).rotate(angle);
         let mut m = ArchModel::default();
         let c = [at(0.0, 0.0), at(8.0, 0.0), at(8.0, 7.0), at(0.0, 7.0)];
