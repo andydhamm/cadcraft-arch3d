@@ -538,6 +538,8 @@ impl Drawing {
         self.arch_revision = self.arch_revision.saturating_add(1);
         if !self.arch.is_empty() {
             self.make_metric_units();
+            // What plan views did to the layers is on record from here on, also when that is nothing.
+            self.arch.plan_layers_kept = true;
         }
     }
 
