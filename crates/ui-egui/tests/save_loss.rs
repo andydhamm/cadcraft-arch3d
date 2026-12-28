@@ -131,3 +131,25 @@ fn a_hostile_list_of_types_is_capped() {
     assert!(s.ends_with("42 more types"), "{s}");
     cleanup(&path);
 }
+
+/// A save that an agent asked for stays held to the agent's folders when a person agrees to it, and says so; the person's
+/// own save is not.
+#[test]
+fn a_held_save_keeps_the_folders_of_whoever_asked_for_it() {
+    use cadcraft_engine::file_access::{AutomationRoots, confine};
+    let (mut app, path) = opened("confined", &["MLINE"]);
+    let inside = path.with_file_name("in");
+    std::fs::create_dir_all(&inside).unwrap();
+    let roots = AutomationRoots::with_roots(&[&inside], &[&inside]).unwrap().unwrap();
+    confine(Some(&roots), || menus::activate(&mut app, "qsave"));
+    assert!(app.save_loss.is_some(), "it asks");
+    app.answer_save_loss(Choice::SaveAnyway);
+    assert_eq!(std::fs::read(&path).unwrap(), ORIGINAL);
+    assert!(app.session.log.iter().any(|l| l.contains("outside the write root")), "{:?}", app.session.log);
+
+    app.save_loss_accepted = None;
+    menus::activate(&mut app, "qsave");
+    app.answer_save_loss(Choice::SaveAnyway);
+    assert_ne!(std::fs::read(&path).unwrap(), ORIGINAL);
+    cleanup(&path);
+}

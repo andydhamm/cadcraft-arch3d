@@ -46,7 +46,7 @@ pub enum Access {
 /// The folders automation may read and write; a kind with no root grants no access of its kind.
 /// Each kind may have several roots, in the order they were given; an access is allowed when any
 /// root of its kind allows it.
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct AutomationRoots {
     read: Vec<PathBuf>,
     write: Vec<PathBuf>,

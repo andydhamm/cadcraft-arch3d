@@ -60,9 +60,7 @@ impl Transport for HttpsTransport {
     fn get(&self, address: &PackAddress) -> Result<Answer, String> {
         let answer = self.agent.get(address.as_str()).call().map_err(|e| describe(&e))?;
         let header = |name: &str| answer.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_string);
-        // Whatever it is packed with, unpacking it would be a second archive that nobody measured.
-        let packed = answer.headers().get_all("content-encoding").iter().any(|v| !v.as_bytes().trim_ascii().is_empty());
-        if packed {
+        if is_packed(answer.headers()) {
             return Err("it sends the file in a packed form, which is not allowed".into());
         }
         let (status, location, length) = (answer.status().as_u16(), header("location"), header("content-length").and_then(|n| n.trim().parse().ok()));
@@ -97,6 +95,11 @@ impl<L: Resolver> Resolver for PublicOnly<L> {
     }
 }
 
+/// Whether the answer is packed for the way. Unpacking it would be a second archive that nobody measured.
+fn is_packed(headers: &ureq::http::HeaderMap) -> bool {
+    headers.get_all("content-encoding").iter().any(|v| !v.as_bytes().trim_ascii().is_empty())
+}
+
 #[cfg(test)]
 mod tests {
     use std::net::{SocketAddr, TcpListener};
@@ -115,6 +118,17 @@ mod tests {
             self.0.iter().for_each(|a| out.push(*a));
             Ok(out)
         }
+    }
+
+    #[test]
+    fn an_answer_in_any_packed_form_is_told_from_a_plain_one() {
+        let of = |values: &[&[u8]]| {
+            let mut h = ureq::http::HeaderMap::new();
+            values.iter().for_each(|v| drop(h.append("Content-Encoding", ureq::http::HeaderValue::from_bytes(v).unwrap())));
+            is_packed(&h)
+        };
+        assert!(!of(&[]) && !of(&[b" "]));
+        assert!(of(&[b"gzip"]) && of(&[b"", b"br"]) && of(&[b"identity"]) && of(&[b"\xff"]));
     }
 
     /// A public name that leads to this computer, alone or behind a public address, is not connected to.

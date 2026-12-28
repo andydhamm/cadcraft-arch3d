@@ -93,7 +93,8 @@ impl CadApp {
     /// Answer the open warning (no-op without one).
     pub fn answer_save_loss(&mut self, choice: Choice) {
         let Some(pending) = self.save_loss.take() else { return };
-        let roots = file_access::current().or(pending.roots);
+        // Whoever picks another file with Save As names it himself.
+        let roots = file_access::current().or(pending.roots.filter(|_| choice == Choice::SaveAnyway));
         file_access::confine(roots.as_ref(), || self.save_lossy(choice, pending.loss));
     }
 

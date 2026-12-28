@@ -82,7 +82,8 @@ impl CadApp {
     /// Answer the open question (no-op without one).
     pub fn answer_save_changed(&mut self, choice: Choice) {
         let Some(pending) = self.save_changed.take() else { return };
-        let roots = file_access::current().or_else(|| pending.roots.clone());
+        // Whoever picks another file with Save As names it himself.
+        let roots = file_access::current().or_else(|| pending.roots.clone().filter(|_| choice == Choice::Overwrite));
         file_access::confine(roots.as_ref(), || self.save_over(choice, pending));
     }
 
