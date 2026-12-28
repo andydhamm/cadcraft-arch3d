@@ -48,7 +48,7 @@ NAS02 are the operator's job.
 5. **package** — assemble the package (items, files, licence).
 
     ```
-    python3 tools/library/package.py --name simready --from /nas02/cadcraft-catalogs/simready-out --out /tmp/simready-package
+    python3 tools/library/package.py --name simready --from simready-out --out /tmp/simready-package
     ```
 
    When the zip is finished, print its entry for the list a drawing keeps of its catalogs

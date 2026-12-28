@@ -1,4 +1,5 @@
 //! The whole way of a package, with a stand-in for the server. No test asks a real host.
+#![allow(clippy::unwrap_used, clippy::panic)]
 
 use std::io::{Cursor, Write};
 use std::path::PathBuf;
