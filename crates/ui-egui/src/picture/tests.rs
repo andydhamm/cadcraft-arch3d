@@ -19,11 +19,11 @@ fn good(r: &RenderRequest, watch: &mut dyn FnMut(PictureStep) -> bool) -> Result
     watch(PictureStep::Samples(1, r.path.spp));
     watch(PictureStep::Image(w, h, &filled([255, 0, 0, 255])));
     // Until the camera's last sample is allowed: `spp` 2 waits to be stopped.
-    while r.path.spp == 2 {
-        if !watch(PictureStep::Samples(1, 2)) {
-            return Err(PictureError::Cancelled);
+    if r.path.spp == 2 {
+        while watch(PictureStep::Samples(1, 2)) {
+            std::thread::sleep(Duration::from_millis(2));
         }
-        std::thread::sleep(Duration::from_millis(2));
+        return Err(PictureError::Cancelled);
     }
     watch(PictureStep::Image(w, h, &filled([0, 255, 0, 255])));
     Ok(())
