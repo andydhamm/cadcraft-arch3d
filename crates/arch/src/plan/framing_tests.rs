@@ -6,7 +6,7 @@ use super::{PlanAnnotation, PlanLabelKind, PlanLineKind};
 use crate::frame::{HouseFrame, MemberRole};
 use cadcraft_doc::arch::{
     ArchModel, Beam, FrameSettings, LAYER_FRAME_FLOOR, LAYER_FRAME_LABEL, LAYER_FRAME_ROOF, LAYER_FRAME_WALL, Level, Opening, OpeningKind, PlanView,
-    Roof, RoofPlane, Room, RoomType, Wall, template_plan_views,
+    Roof, RoofPlane, Room, RoomFraming, RoomType, Wall, template_plan_views,
 };
 use cadcraft_geom::Vec2;
 
@@ -249,4 +249,256 @@ fn the_plan_gives_its_named_sizes_in_millimetres_once() {
     assert!(one.len() == 1 && one[0].contains("2x12 = 38x286") && one[0].ends_with(" mm"), "{one:?}");
     m.frame.as_mut().unwrap().standard = cadcraft_doc::arch::LumberStandard::Metric;
     assert!(told(&m).is_empty(), "the names of the metric set are its millimetres");
+}
+
+/// 10 x 8 m on two storeys with a wall under the middle of the upper floor, and one room on that.
+fn open_house() -> ArchModel {
+    let mut m = ArchModel::default();
+    m.levels = vec![Level { index: 0, ..Default::default() }, Level { index: 1, elevation: 2.7, name: "Upper".into(), ..Default::default() }];
+    let c = [(0.0, 0.0), (10.0, 0.0), (10.0, 8.0), (0.0, 8.0)].map(|(x, y)| Vec2::new(x, y));
+    for base_level in 0..2 {
+        (0..4).for_each(|k| drop(m.push_wall(Wall { base_level, height: 2.7, ..Wall::new(c[k], c[(k + 1) % 4], 0.2) })));
+    }
+    m.push_wall(Wall { exterior: false, height: 2.7, ..Wall::new(Vec2::new(0.0, 4.0), Vec2::new(10.0, 4.0), 0.12) });
+    let polygon = [(0.1, 0.1), (9.9, 0.1), (9.9, 7.9), (0.1, 7.9)].map(|(x, y)| Vec2::new(x, y)).to_vec();
+    m.push_room(Room { polygon, level: 1, room_type: RoomType::Living, ..Default::default() });
+    m.frame = Some(FrameSettings { enabled: true, ..Default::default() });
+    m
+}
+
+/// A stair up through the floor, by the shape, the start and the direction it has.
+fn with_stair(edit: impl FnOnce(&mut cadcraft_doc::arch::Stair)) -> ArchModel {
+    let mut m = open_house();
+    let mut s = cadcraft_doc::arch::Stair { from_level: 0, to_level: 1, width: 0.95, rise: 2.7, start: Vec2::new(3.0, 1.6), ..Default::default() };
+    edit(&mut s);
+    let id = m.push_stair(s);
+    assert!(crate::stair_well::fit_well(&mut m, id), "a stair with a hole");
+    m
+}
+
+/// The boards round a stair lie where its word stands and where little room is for sizes.
+#[test]
+fn the_floor_round_a_stair_at_a_slant_can_be_read() {
+    use cadcraft_doc::arch::StairShape;
+    let two = |degrees: f64| with_stair(|s| (s.shape, s.direction) = (StairShape::U, degrees.to_radians()));
+    let corner = with_stair(|s| (s.shape, s.direction) = (StairShape::L, 20.0_f64.to_radians()));
+    for (what, m) in
+        [("two flights", two(30.0)), ("two flights, square", two(0.0)), ("a corner", corner), ("straight", with_stair(|s| s.direction = 0.6))]
+    {
+        let p = plan(&m, 1, ALL);
+        assert_clear(&m, &p, what);
+        let symbol = crate::stair_symbol::stair_symbol(&m, &m.stairs[0], Some(1)).unwrap();
+        let mut stair = Drawn::default();
+        symbol.lines.iter().for_each(|l| l.points.windows(2).for_each(|w| stair.line(w[0], w[1])));
+        assert!(texts(&p).iter().all(|(_, spot, _)| stair.hits(spot) == 0), "{what}: a size over the stair");
+        let word = symbol.label.unwrap();
+        let word = Spot::new(word.at, Vec2::from_angle(word.angle), (text_width(&word.text, word.height), word.height));
+        let over = p.lines.iter().filter(|l| matches!(l.kind, PlanLineKind::Member(_)) && word.within(l.a, l.b).is_some()).count();
+        assert_eq!(over, 0, "{what}: boards over the word on the stair");
+        // One size for all double boards, and the joists in the corners without a word of their own.
+        let sizes: Vec<String> = texts(&p).into_iter().map(|t| t.0).filter(|t| t.contains("2x") && !t.contains('=')).collect();
+        assert_eq!(sizes.iter().filter(|t| t.starts_with("(2)")).count(), 1, "{what}: {sizes:?}");
+        assert!(sizes.len() <= 4 && sizes.iter().any(|t| t.starts_with("Joists 2x10 @")), "{what}: {sizes:?}");
+    }
+}
+
+/// What every size with a distance says is there: joists of that size and as many boards, and no distance but those the
+/// rooms and the level are set to; where it stands between two joists, these are as far apart.
+fn assert_true(m: &ArchModel, p: &PlanAnnotation, level: u32, what: &str) -> Vec<String> {
+    let house = HouseFrame::make(m, None);
+    let rooms = m.rooms.iter().filter(|r| r.level == level).filter_map(|r| house.joists_under(r.id));
+    let set: Vec<String> = rooms.chain(house.joists(level)).map(|j| format!("{} @ {:.0}", j.size, j.spacing * 1000.0)).collect();
+    let here = |x: &&crate::frame::Member| x.key.role == MemberRole::Joist && crate::frame::floor_level(m, x) == Some(level);
+    let joists: Vec<_> = house.members().filter(here).collect();
+    let mut out = Vec::new();
+    for (text, spot, _) in texts(p).into_iter().filter(|t| t.0.contains('@')) {
+        let size = text.trim_start_matches("Joists ").to_string();
+        assert!(set.contains(&size), "{what}: {text}, but the joists are {set:?}");
+        // The middles of the joists on both sides of it, off its own.
+        let beside = |x: &&&crate::frame::Member| {
+            let (u, v) = crate::panelling::extent(&x.board.ring, spot.along);
+            x.board.along.cross(spot.along).abs() < 1e-6 && u < spot.at.dot(spot.along) && v > spot.at.dot(spot.along)
+        };
+        let off = |x: &&crate::frame::Member| (crate::poly::centre(&x.board.ring) - spot.at).dot(spot.along.perp());
+        let all: Vec<f64> = joists.iter().filter(beside).map(off).collect();
+        let (low, high) =
+            (all.iter().filter(|v| **v < 0.0).fold(-9.0, |a: f64, b| a.max(*b)), all.iter().filter(|v| **v > 0.0).fold(9.0, |a: f64, b| a.min(*b)));
+        let gap: f64 = size.split(" @ ").nth(1).unwrap().parse().unwrap();
+        assert!(high - low > 8.0 || (high - low - gap / 1000.0).abs() < 2e-3, "{what}: {text} in a bay of {:.3}", high - low);
+        out.push(size);
+    }
+    out
+}
+
+/// Two storeys with the outline `corners`, the way every one of `bearing` goes under the upper floor, and one room on that.
+fn over_walls(corners: &[(f64, f64)], bearing: &[[f64; 4]]) -> ArchModel {
+    let mut m = open_house();
+    m.walls.clear();
+    m.rooms.clear();
+    let c: Vec<Vec2> = corners.iter().map(|(x, y)| Vec2::new(*x, *y)).collect();
+    for base_level in 0..2 {
+        (0..c.len()).for_each(|k| drop(m.push_wall(Wall { base_level, height: 2.7, ..Wall::new(c[k], c[(k + 1) % c.len()], 0.2) })));
+    }
+    for [x0, y0, x1, y1] in bearing {
+        m.push_wall(Wall { exterior: false, height: 2.7, ..Wall::new(Vec2::new(*x0, *y0), Vec2::new(*x1, *y1), 0.12) });
+    }
+    let polygon = crate::poly::offset_polygon(&c, &vec![0.1; c.len()], false).unwrap();
+    m.push_room(Room { polygon, level: 1, room_type: RoomType::Living, ..Default::default() });
+    m
+}
+
+/// Two areas open to the floor below, and what is left of a bay beside one of them: the joists between their double
+/// boards stand no further apart than elsewhere.
+#[test]
+fn double_boards_beside_a_hole_make_no_wider_bay() {
+    let mut m = over_walls(&[(0.0, 0.0), (10.74, 0.0), (10.74, 9.98), (0.0, 9.98)], &[[7.38, 0.0, 7.38, 9.98], [4.63, 1.61, 4.63, 6.63]]);
+    let bearing = m.walls[8].id;
+    let own = Some(Box::new(cadcraft_doc::arch::WallFraming { bearing: Some(true), ..Default::default() }));
+    m.walls.iter_mut().filter(|w| w.id == bearing).for_each(|w| w.framing = own.clone());
+    for (x0, y0, x1, y1) in [(3.17, 8.4, 4.88, 9.24), (7.5, 6.02, 10.64, 8.1)] {
+        let polygon = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)].map(|(x, y)| Vec2::new(x, y)).to_vec();
+        m.push_room(Room { polygon, level: 1, room_type: RoomType::OpenBelow, ..Default::default() });
+    }
+    for spacing in [0.4064, 0.4, 0.3, 0.6] {
+        m.frame.as_mut().unwrap().joist_spacing = Some(spacing);
+        let p = plan(&m, 1, ALL);
+        assert!(!assert_true(&m, &p, 1, &format!("{spacing} apart")).is_empty());
+    }
+}
+
+/// Rooms side by side at different distances have a label each.
+#[test]
+fn every_room_has_the_distance_of_its_own_joists() {
+    for (x, spacing) in [(5.0, 0.3), (5.0, 0.6), (4.0, 0.6096), (7.0, 0.3048), (5.0, 0.25)] {
+        for metric in [false, true] {
+            let mut m = open_house();
+            m.push_wall(Wall { base_level: 1, exterior: false, height: 2.4, ..Wall::new(Vec2::new(x, 0.0), Vec2::new(x, 8.0), 0.12) });
+            m.rooms.clear();
+            for (a, b) in [(0.1, x - 0.06), (x + 0.06, 9.9)] {
+                let polygon = [(a, 0.1), (b, 0.1), (b, 7.9), (a, 7.9)].map(|(x, y)| Vec2::new(x, y)).to_vec();
+                m.push_room(Room { polygon, level: 1, room_type: RoomType::Living, ..Default::default() });
+            }
+            if metric {
+                m.frame.as_mut().unwrap().standard = cadcraft_doc::arch::LumberStandard::Metric;
+            }
+            m.rooms[1].framing = Some(Box::new(RoomFraming { joist_spacing: Some(spacing), ..Default::default() }));
+            let p = plan(&m, 1, ALL);
+            assert_clear(&m, &p, "two rooms");
+            let said = assert_true(&m, &p, 1, "two rooms");
+            let usual = m.frame.as_ref().unwrap().layout().joist_spacing;
+            for (mm, on_the_left) in [(usual, true), (spacing, false)] {
+                let mm = format!("@ {:.0}", mm * 1000.0);
+                assert!(said.iter().any(|t| t.ends_with(&mm)), "{x} {spacing}: {said:?} without {mm}");
+                assert!(texts(&p).iter().filter(|t| t.0.ends_with(&mm)).all(|t| (t.1.at.x < x) == on_the_left), "{x} {spacing}");
+            }
+        }
+    }
+}
+
+/// Joists at a slant to the walls end further on one after the other, and are one field all the same.
+#[test]
+fn joists_at_a_slant_to_the_walls_have_one_size() {
+    for degrees in [45.0, 30.0, 70.0] {
+        let mut m = open_house();
+        m.rooms[0].framing = Some(Box::new(RoomFraming { joist_direction: Some(degrees), ..Default::default() }));
+        let p = plan(&m, 1, ALL);
+        let sizes: Vec<String> = texts(&p).into_iter().map(|t| t.0).filter(|t| t.contains('@')).collect();
+        assert!((1..=3).contains(&sizes.len()) && sizes.iter().any(|t| t.starts_with("Joists")), "{degrees}: {sizes:?}");
+        assert_clear(&m, &p, "slanted");
+    }
+}
+
+/// An inside wall that the joists rest on is shaded where it stands, and dashed in the plan of the floor over it.
+#[test]
+fn a_wall_the_joists_rest_on_is_shown_on_both_levels() {
+    let mut m = open_house();
+    let inside = m.walls[8].id;
+    let shaded = |m: &ArchModel| super::framing::is_shaded(&HouseFrame::make(m, None), m.wall(inside).unwrap());
+    let dashed = |m: &ArchModel| plan(m, 1, ALL).lines.iter().filter(|l| l.kind == PlanLineKind::Support).count();
+    assert!(shaded(&m) && dashed(&m) == 4, "{}", dashed(&m));
+    m.walls[8].framing = Some(Box::new(cadcraft_doc::arch::WallFraming { bearing: Some(false), ..Default::default() }));
+    assert!(!shaded(&m) && dashed(&m) == 0);
+    // Whatever order the levels were made in.
+    m.walls[8].framing = None;
+    m.levels[0].index = 5;
+    m.walls.iter_mut().filter(|w| w.base_level == 0).for_each(|w| w.base_level = 5);
+    assert_eq!(dashed(&m), 4);
+}
+
+/// A beam is shown under the floor when the joists lie on it, also with a plate between them.
+#[test]
+fn a_beam_that_lies_under_the_joists_without_touching_them_is_not_outlined() {
+    let mut m = open_house();
+    m.walls.truncate(8);
+    let z = HouseFrame::make(&m, None).joists(1).unwrap().z;
+    m.push_beam(Beam { start: Vec2::new(0.1, 4.0), end: Vec2::new(9.9, 4.0), width: 0.14, depth: 0.24, ..Default::default() });
+    for (top, shown) in [(z.0, true), (z.0 - 0.08, true), (z.0 + 0.1, true), (z.0 - 0.1, false), (z.0 - 0.2, false)] {
+        m.beams[0].bottom = Some(top - 0.24);
+        let house = HouseFrame::make(&m, None);
+        assert_eq!(house.floor_notes().any(|n| n.text.contains("below the joists")), !shown, "{top}");
+        let p = framing_plan(&m, &house, Some(1), ALL);
+        assert_eq!(p.lines.iter().filter(|l| l.kind == PlanLineKind::Support).count(), if shown { 4 } else { 0 }, "{top}");
+        assert_eq!(p.labels.iter().any(|l| l.text.contains("beams below")), shown, "{top}");
+    }
+}
+
+/// The double joists under walls that run along the joists have the label of double boards, one for each size, and no
+/// distance is measured to them.
+#[test]
+fn double_joists_under_walls_are_said_to_be_double() {
+    for degrees in [0.0_f64, 30.0] {
+        for (x, off) in [(3.1, 0.0), (4.6, 0.0), (3.1, 0.3)] {
+            let mut m = over_walls(&[(0.0, 0.0), (9.0, 0.0), (9.0, 6.0), (0.0, 6.0)], &[]);
+            let bare = plan(&m, 1, FrameParts { roofs: false, ..ALL });
+            assert!(!texts(&bare).iter().any(|t| t.0 == "(2) 2x10"));
+            for x in std::iter::once(x).chain((off > 0.0).then_some(x + off)) {
+                m.push_wall(Wall { exterior: false, height: 2.4, base_level: 1, ..Wall::new(Vec2::new(x, 0.0), Vec2::new(x, 6.0), 0.12) });
+            }
+            let turn = |p: &mut Vec2| *p = p.rotate(degrees.to_radians());
+            m.walls.iter_mut().flat_map(|w| [&mut w.start, &mut w.end]).chain(m.rooms.iter_mut().flat_map(|r| &mut r.polygon)).for_each(turn);
+            let p = plan(&m, 1, FrameParts { roofs: false, ..ALL });
+            let what = format!("{x} {off} {degrees}");
+            assert_eq!(texts(&p).iter().filter(|t| t.0 == "(2) 2x10").count(), 1, "{what}: {:?}", texts(&p));
+            assert!(assert_true(&m, &p, 1, &what).iter().any(|t| t == "2x10 @ 406"), "{what}");
+            assert_clear(&m, &p, &what);
+        }
+    }
+}
+
+/// A garage has no joists in the plan of its floor, and what is under its concrete is no support of joists.
+#[test]
+fn the_plan_of_a_garage_has_no_joists() {
+    let mut m = house(0.0);
+    let id = m.rooms[0].id;
+    m.rooms[0].room_type = RoomType::Garage;
+    let p = plan(&m, 0, FrameParts { roofs: false, ..ALL });
+    let ring = m.room(id).unwrap().polygon.clone();
+    let floor = [MemberRole::Joist, MemberRole::Rim, MemberRole::Blocking, MemberRole::Header, MemberRole::Trimmer];
+    let wood = |l: &&super::PlanLine| l.layer == LAYER_FRAME_FLOOR && floor.iter().any(|r| l.kind == PlanLineKind::Member(*r));
+    assert!(p.lines.iter().filter(wood).count() > 40);
+    assert!(p.lines.iter().filter(wood).all(|l| !cadcraft_geom::point_in_polygon(&ring, l.a.mid(l.b))));
+    let sizes: Vec<_> = texts(&p).into_iter().filter(|t| t.0.contains('@')).collect();
+    assert!(sizes.len() == 1 && !cadcraft_geom::point_in_polygon(&ring, sizes[0].1.at), "{sizes:?}");
+}
+
+/// Beside a garage a hall too narrow for their size has it outside the house, not on the concrete.
+#[test]
+fn the_size_of_the_joists_of_a_narrow_hall_is_not_in_the_garage() {
+    for (angle, wide) in [(0.0, 1.7), (0.0, 1.5), (0.6, 1.7), (1.3, 1.7), (3.0, 1.7)] {
+        let at = |x: f64, y: f64| Vec2::new(x, y).rotate(angle);
+        let mut m = ArchModel::default();
+        let c = [at(0.0, 0.0), at(8.0, 0.0), at(8.0, 7.0), at(0.0, 7.0)];
+        (0..4).for_each(|k| drop(m.push_wall(Wall { exterior: true, height: 2.7, ..Wall::new(c[k], c[(k + 1) % 4], 0.2) })));
+        m.push_wall(Wall { exterior: false, height: 2.7, ..Wall::new(at(wide, 0.0), at(wide, 7.0), 0.12) });
+        for (x0, x1, room_type) in [(0.1, wide - 0.06, RoomType::Other), (wide + 0.06, 7.9, RoomType::Garage)] {
+            m.push_room(Room { polygon: vec![at(x0, 0.1), at(x1, 0.1), at(x1, 6.9), at(x0, 6.9)], room_type, ..Default::default() });
+        }
+        m.frame = Some(FrameSettings { enabled: true, ..Default::default() });
+        let p = plan(&m, 0, FrameParts { roofs: false, ..ALL });
+        let ring = &m.rooms[1].polygon;
+        let size = texts(&p).into_iter().find(|t| t.0.contains('@')).unwrap();
+        let inside = size.1.corners().iter().chain([&size.1.at]).any(|q| cadcraft_geom::point_in_polygon(ring, *q));
+        assert!(!inside, "{angle} {wide}: {size:?}");
+        assert_clear(&m, &p, "a hall beside a garage");
+    }
 }

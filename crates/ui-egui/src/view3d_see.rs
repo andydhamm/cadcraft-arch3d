@@ -193,6 +193,7 @@ fn exists(model: &ArchModel, kind: ObjectKind, id: ArchId) -> bool {
         K::Countertop => model.countertops.iter().any(|x| x.id == id),
         K::Backsplash => model.backsplashes.iter().any(|x| x.id == id),
         K::MoldingLine => model.molding_lines.iter().any(|x| x.id == id),
+        K::Level => model.level(id.0).is_some(),
     }
 }
 

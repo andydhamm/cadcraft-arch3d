@@ -2,6 +2,28 @@
 
 use cadcraft_arch::library::{ItemKind, ItemRecord};
 use cadcraft_arch::material_library;
+use cadcraft_doc::arch::MaterialMaps;
+
+/// The scanned gravel: its colour, normal map and roughness, by the names its record has for them.
+const GRAVEL: [(&str, &[u8]); 3] = [
+    ("gravel-grey.jpg", include_bytes!("../../../../assets/materials/gravel-grey.jpg")),
+    ("gravel-grey-normal.jpg", include_bytes!("../../../../assets/materials/gravel-grey-normal.jpg")),
+    ("gravel-grey-roughness.jpg", include_bytes!("../../../../assets/materials/gravel-grey-roughness.jpg")),
+];
+
+/// The picture `name` of a built-in material.
+pub fn picture(name: &str) -> Option<&'static [u8]> {
+    GRAVEL.iter().find(|(n, _)| *n == name).map(|(_, bytes)| *bytes)
+}
+
+/// Gives the record of the gravel its pictures and says whose they are.
+fn scanned(item: &mut ItemRecord) {
+    let name = |k: usize| Some(GRAVEL[k].0.to_string());
+    item.file = name(0);
+    item.maps = MaterialMaps { normal_map: name(1), roughness_map: name(2), ..Default::default() };
+    let by = "Gravel Floor 02 by Dimitrios Savva and Jenelle van Heerden, https://polyhaven.com/a/gravel_floor_02 (Poly Haven)";
+    item.attribution = format!("{by}, CC0-1.0; scaled down, colour evened out");
+}
 
 /// The built-in material records.
 pub fn items() -> Vec<ItemRecord> {
@@ -31,6 +53,9 @@ pub fn items() -> Vec<ItemRecord> {
                 material: Some(spec),
                 ..Default::default()
             };
+            if item.id == "material:gravel-grey" {
+                scanned(&mut item);
+            }
             item
         })
         .collect()

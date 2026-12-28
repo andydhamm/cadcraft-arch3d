@@ -906,7 +906,7 @@ impl Session {
         if let Some(m) = cmd::blocks::refedit::after_command(self, &run.started, &run.id) {
             self.echo(m);
         }
-        self.after_command(Some(&run.started), None, true);
+        self.after_command(Some(&run.started), Some(run.doc_uid), true);
         // The passes above can leave what the command did not: a dimension's cached measurement
         // with DIMLFAC applied can overflow. As in `execute`, the check runs on the drawing the
         // command leaves behind (a no-op when the first check already put the drawing back). Both
@@ -974,18 +974,24 @@ impl Session {
 
     /// The post-command passes, in order, run after every command — by [`Session::execute`] and
     /// when an interactive command finishes — so their edits land in the command's own undo step:
-    /// what stands on the terrain follows it, group membership is pruned, constraints are inferred, purged and re-solved, and
+    /// what stands on the terrain follows it, a room that became a garage loses its wood, group membership is pruned, constraints are inferred, purged and re-solved, and
     /// associative dimensions, hatches and room labels follow their sources. A new pass is added here, once.
     ///
     /// `before` is the drawing the command started from; `uid` (when known) is the document it
     /// started in, so associativity is not applied across a document switch; `ok` is false for a
-    /// failed or non-undoable programmatic command, which skips the constraint pass.
-    pub(super) fn after_command(&mut self, before: Option<&Arc<Drawing>>, uid: Option<u64>, ok: bool) {
+    /// failed or non-undoable programmatic command, which skips the constraint pass. Gives the rooms that became garages
+    /// and lost the wood of their floor.
+    pub(super) fn after_command(&mut self, before: Option<&Arc<Drawing>>, uid: Option<u64>, ok: bool) -> Vec<cadcraft_doc::ArchId> {
         let scale_xy = self.hatch_scale_xy.take();
         #[cfg(test)]
         crate::guard::tests::panic_if_armed();
+        let mut bare = Vec::new();
         if ok {
             cmd::arch::furnish::settle(self, before);
+            bare = cmd::arch::garage_floors::settle(self, before, uid);
+            if !bare.is_empty() {
+                self.echo(cmd::arch::garage_floors::says(&bare));
+            }
             if !self.views_deferred {
                 cmd::arch::views::refresh_views(self);
             }
@@ -1004,6 +1010,7 @@ impl Session {
             cmd::arch::autodim::regenerate(self, before, uid);
         }
         cmd::blocks::roomtag::after_command(self, before, uid);
+        bare
     }
 
     fn resume_suspended(&mut self) {

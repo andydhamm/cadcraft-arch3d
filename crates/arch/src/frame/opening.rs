@@ -120,8 +120,8 @@ impl Group<'_> {
 
     /// How the boards of its header lie.
     fn kind(&self, s: &Studs) -> HeaderKind {
-        let (lead, wall) = (self.lead(), &s.i.wall);
-        let carries = super::own(wall).and_then(|f| f.bearing).unwrap_or(wall.exterior) && lead.o.kind != OpeningKind::Niche;
+        let lead = self.lead();
+        let carries = s.i.bears && lead.o.kind != OpeningKind::Niche;
         lead.own().and_then(|f| f.header_kind).unwrap_or(if carries { HeaderKind::OnEdge } else { HeaderKind::Flat })
     }
 

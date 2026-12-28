@@ -351,3 +351,91 @@ fn the_drawing_of_a_wall_gives_its_named_sizes_in_millimetres_once() {
     m.frame.as_mut().unwrap().standard = LumberStandard::Metric;
     assert!(made(&mut m, wall_view(0, [0.0, 1.0], 50.0)).labels.iter().all(|l| !l.text.contains(" = ")), "their names say it");
 }
+
+/// Two storeys on a slab, the rooms of the upper one not found yet.
+#[test]
+fn the_floor_of_a_storey_without_rooms_is_no_room_of_the_storey_under_it() {
+    let mut m = house();
+    m.openings.clear();
+    m.levels.push(Level { index: 1, elevation: 2.7, ..Default::default() });
+    let up: Vec<Wall> = m.walls.iter().map(|w| Wall { base_level: 1, ..w.clone() }).collect();
+    up.into_iter().for_each(|w| drop(m.push_wall(w)));
+    // The second room has the number of the upper level.
+    m.push_room(Room { polygon: m.rooms[0].polygon.iter().map(|p| *p + Vec2::new(0.0, 10.0)).collect(), ..m.rooms[0].clone() });
+    m.foundations.push(cadcraft_doc::arch::Foundation { kind: cadcraft_doc::arch::FoundationKind::Slab, ..Default::default() });
+    let g = made(&mut m, section(true, 5.0));
+    let (members, finish): (Vec<_>, Vec<_>) = g.rings.iter().partition(|r| r.material.starts_with("frame-"));
+    let slabs: Vec<_> = finish.iter().filter(|r| r.kind == ArchKind::Room && r.points.iter().all(|p| p[1] < 0.01)).collect();
+    assert!(!slabs.is_empty() && slabs.iter().all(|r| !r.hollow), "concrete is filled: {slabs:?}");
+    let floor: Vec<_> = members.iter().filter(|r| !matches!(r.kind, ArchKind::Wall)).collect();
+    assert!(floor.len() >= 2 && floor.iter().all(|r| (r.kind, r.object) == (ArchKind::Level, ArchId(1))), "{floor:?}");
+    // Nor in an elevation.
+    let g = made(&mut m, view(true));
+    assert!(g.lines.iter().any(|l| l.kind == ArchKind::Level) && !g.lines.iter().any(|l| l.kind == ArchKind::Room && l.a[1] > 2.0));
+}
+
+/// A house on a stem wall whose right part is a garage behind an inside wall at x = 6.
+fn with_a_garage() -> ArchModel {
+    let mut m = house();
+    m.openings.truncate(1);
+    m.openings[0].offset = 8.0;
+    m.openings[0].width = 2.6;
+    m.push_wall(Wall { exterior: false, height: 2.7, ..Wall::new(Vec2::new(6.0, 0.0), Vec2::new(6.0, 6.0), 0.12) });
+    let ring = |x: f64, to: f64| [(x, 0.1), (to, 0.1), (to, 5.9), (x, 5.9)].map(|(x, y)| Vec2::new(x, y)).to_vec();
+    m.rooms[0].polygon = ring(0.1, 5.94);
+    m.push_room(Room { polygon: ring(6.06, 9.9), room_type: RoomType::Garage, ..Default::default() });
+    m.foundations.push(cadcraft_doc::arch::Foundation::default());
+    m
+}
+
+/// The section through the house and its garage: joists and their rim on a stem wall up to the wall between the two, then
+/// solid concrete out to the outer face of the garage's wall.
+#[test]
+fn a_section_through_a_garage_has_concrete_beside_the_joists() {
+    let mut m = with_a_garage();
+    // Across the cut.
+    m.rooms[0].framing = Some(Box::new(cadcraft_doc::arch::RoomFraming { joist_direction: Some(90.0), ..Default::default() }));
+    let along = |framing| ArchView { look: [0.0, 1.0], cut: Some([[-3.0, 3.0], [13.0, 3.0]]), ..section(framing, 0.0) };
+    let g = made(&mut m, along(true));
+    let span = |r: &cadcraft_doc::arch::ViewRing, k: usize| r.points.iter().map(|p| p[k]).fold((f64::MAX, f64::MIN), |a, v| (a.0.min(v), a.1.max(v)));
+    let garage = m.rooms[1].id;
+    let floor: Vec<_> = g.rings.iter().filter(|r| r.kind == ArchKind::Room && !r.material.starts_with("ceiling")).collect();
+    let concrete: Vec<_> = floor.iter().filter(|r| r.object == garage).collect();
+    assert!(concrete.len() >= 2 && concrete.iter().all(|r| !r.hollow && !r.material.starts_with("frame-")), "{concrete:?}");
+    // The slab, and what of it lies under the outside wall.
+    let from = concrete.iter().map(|r| span(r, 0).0).fold(f64::MAX, f64::min);
+    let to = concrete.iter().map(|r| span(r, 0).1).fold(f64::MIN, f64::max);
+    assert!(concrete.iter().all(|r| (span(r, 1).0 + 0.3).abs() < 1e-3 && span(r, 1).1.abs() < 1e-3));
+    let house: Vec<_> = floor.iter().filter(|r| r.object != garage && r.material.starts_with("frame-")).collect();
+    assert!(house.len() > 12 && (to - from - 4.04).abs() < 1e-3, "{from} {to}");
+    assert!(house.iter().all(|r| span(r, 0).1 < from + 1e-6), "no wood in it");
+    // A stem wall under the wall between them, that the finished house has not.
+    let stems = |g: &ViewGeometry| g.rings.iter().filter(|r| r.material == "foundation").map(|r| span(r, 0)).collect::<Vec<_>>();
+    let own: Vec<_> = stems(&g).into_iter().filter(|s| (s.1 - from).abs() < 1e-3 && (s.1 - s.0 - 0.2).abs() < 1e-3).collect();
+    let plain = made(&mut m, along(false));
+    assert_eq!((own.len(), stems(&g).len(), stems(&plain).len()), (1, 3, 2));
+}
+
+/// The concrete floor of a garage stays where the frame shows, and goes out under its walls; nothing of that shows in the
+/// finished house.
+#[test]
+fn a_garage_keeps_its_concrete_where_the_frame_shows() {
+    let mut m = with_a_garage();
+    let garage = m.rooms[1].id;
+    let bare = |m: &ArchModel| cadcraft_arch3d::build(&ArchModel { frame: None, ..m.clone() });
+    assert_eq!(cadcraft_arch3d::build(&m).digest(), bare(&m).digest(), "a frame that is not shown changes nothing");
+    m.frame.as_mut().unwrap().whole = true;
+    let scene = cadcraft_arch3d::build(&m);
+    let of = |id: ArchId, name: &str| scene.meshes.iter().filter(|x| x.object == id && x.material.starts_with(name)).count();
+    assert_eq!((of(garage, "floor-concrete"), of(garage, "slab"), of(garage, "ceiling")), (1, 1, 0));
+    assert!(!scene.meshes.iter().any(|x| x.object == garage && ["frame-joist", "frame-rim"].contains(&x.material.as_str())));
+    assert!(of(m.rooms[0].id, "frame-joist") > 0);
+    let stem = |s: &cadcraft_arch3d::Scene3d| s.meshes.iter().filter(|x| x.material == "foundation").count();
+    assert_eq!(stem(&scene), stem(&bare(&m)) + 1);
+    // One that is a garage by its door alone has the same floor, one with another type its joists.
+    m.rooms[1].room_type = RoomType::Other;
+    assert_eq!(cadcraft_arch3d::build(&m).digest(), scene.digest());
+    m.rooms[1].room_type = RoomType::Utility;
+    let scene = cadcraft_arch3d::build(&m);
+    assert!(scene.meshes.iter().any(|x| x.object == garage && x.material == "frame-joist"));
+}

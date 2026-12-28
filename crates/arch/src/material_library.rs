@@ -235,6 +235,12 @@ pub fn builtin() -> Vec<(String, MaterialSpec)> {
     add("material:concrete-medium", material_spec("concrete", "Medium concrete", [153, 153, 153], None, 0.8, 0.0, 0.0));
     add("material:concrete-polished", material_spec("concrete", "Polished concrete", [166, 166, 166], None, 0.3, 0.0, 0.0));
 
+    // Cement and gravel, the other floors of a garage
+    add("material:cement-smooth", material_spec("concrete", "Smooth cement", [176, 174, 168], None, 0.55, 0.0, 0.0));
+    // The library has the pictures of the gravel: they show 2 m of it.
+    let gravel = material_spec("stone", "Grey gravel", [171, 166, 155], None, 1.0, 0.0, 0.0);
+    add("material:gravel-grey", MaterialSpec { size: [2.0, 2.0], ..gravel });
+
     // Brick x2
     add(
         "material:brick-red",
@@ -295,7 +301,7 @@ pub fn class_default(word: &str) -> Option<String> {
 pub fn class_of_keywords(words: &[String]) -> &'static str {
     for w in words {
         let l = w.to_ascii_lowercase();
-        if matches!(l.as_str(), "wood" | "oak" | "walnut" | "maple") {
+        if crate::garage::says_wood(&l) {
             return "wood";
         }
         if matches!(l.as_str(), "marble" | "stone" | "granite" | "slate" | "travertine") {

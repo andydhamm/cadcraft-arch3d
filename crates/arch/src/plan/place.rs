@@ -61,6 +61,11 @@ impl Spot {
 
     /// Whether the line from `a` to `b` runs through it.
     fn crossed(&self, a: Vec2, b: Vec2) -> bool {
+        self.within(a, b).is_some()
+    }
+
+    /// The part of the line from `a` to `b` within it, as shares of its length.
+    pub fn within(&self, a: Vec2, b: Vec2) -> Option<(f64, f64)> {
         let local = |p: Vec2| (((p - self.at).dot(self.along)), ((p - self.at).dot(self.along.perp())));
         let ((ax, ay), (bx, by)) = (local(a), local(b));
         let (mut t0, mut t1) = (0.0_f64, 1.0_f64);
@@ -68,7 +73,7 @@ impl Spot {
             let d = q - p;
             if d.abs() < 1e-12 {
                 if p.abs() >= half {
-                    return false;
+                    return None;
                 }
                 continue;
             }
@@ -76,7 +81,7 @@ impl Spot {
             t0 = t0.max(e.min(f));
             t1 = t1.min(e.max(f));
         }
-        t0 < t1 - 1e-12
+        (t0 < t1 - 1e-12).then_some((t0, t1))
     }
 }
 
@@ -87,7 +92,14 @@ pub struct Drawn {
     cells: BTreeMap<(i64, i64), Vec<usize>>,
     long: Vec<usize>,
     solids: Vec<Vec<Vec2>>,
+    /// Floors that a text about something outside them does not go on.
+    others: Vec<Vec<Vec2>>,
     bounds: Option<(Vec2, Vec2)>,
+}
+
+/// Whether `spot` lies on the shape `ring` or over its edge.
+fn meets(ring: &[Vec2], spot: &Spot) -> bool {
+    point_in_polygon(ring, spot.at) || ring.iter().zip(ring.iter().cycle().skip(1)).any(|(a, b)| spot.crossed(*a, *b))
 }
 
 fn cell(p: Vec2) -> (i64, i64) {
@@ -136,6 +148,11 @@ impl Drawn {
         }
     }
 
+    /// The outline of a floor that only texts about what is on it go on.
+    pub fn keep_off(&mut self, ring: Vec<Vec2>) {
+        self.others.push(ring);
+    }
+
     /// The box round everything drawn.
     pub fn bounds(&self) -> Option<(Vec2, Vec2)> {
         self.bounds
@@ -151,14 +168,16 @@ impl Drawn {
         };
         found.sort_unstable();
         found.dedup();
-        found.len() + 100 * self.solids.iter().filter(|s| point_in_polygon(s, spot.at)).count()
+        found.len() + 100 * self.solids.iter().filter(|s| meets(s, spot)).count()
     }
 
-    /// The first of `spots` nothing runs through, else the one with the fewest lines in it, and how many those are.
-    pub fn best(&self, spots: impl IntoIterator<Item = Spot>) -> Option<(Spot, usize)> {
+    /// The first of `spots` nothing runs through, else the one with the fewest lines in it, and how many those are. What
+    /// the text says is about something at `about`: the floors to keep off that this is not on are taken.
+    pub fn best(&self, spots: impl IntoIterator<Item = Spot>, about: Vec2) -> Option<(Spot, usize)> {
+        let others: Vec<&Vec<Vec2>> = self.others.iter().filter(|r| !point_in_polygon(r, about)).collect();
         let mut best: Option<(Spot, usize)> = None;
         for spot in spots {
-            let hits = self.hits(&spot);
+            let hits = self.hits(&spot) + 100 * others.iter().filter(|r| meets(r, &spot)).count();
             if hits == 0 {
                 return Some((spot, 0));
             }
@@ -207,7 +226,12 @@ mod tests {
         d.take(&Spot { width: 9.0, height: 5.0, ..spot(0.0, 0.0, Vec2::X) });
         assert!(d.hits(&spot(0.0, 0.0, Vec2::X)) > 0);
         let free = spot(0.0, 3.0, Vec2::X);
-        assert_eq!(d.best([spot(0.0, 0.0, Vec2::X), free]), Some((free, 0)));
+        assert_eq!(d.best([spot(0.0, 0.0, Vec2::X), free], Vec2::ZERO), Some((free, 0)));
+        // Rather over lines than over a part of a label.
+        let over = spot(5.0, 0.0, Vec2::X);
+        let lines = spot(20.0, 0.0, Vec2::X);
+        (0..6).for_each(|k| d.line(Vec2::new(19.5 + 0.2 * f64::from(k), -1.0), Vec2::new(19.5 + 0.2 * f64::from(k), 1.0)));
+        assert_eq!(d.best([over, lines], Vec2::ZERO), Some((lines, 6)));
         // Lines past counting cells are met too.
         d.line(Vec2::new(-1e6, 20.0), Vec2::new(1e6, 20.0));
         d.line(Vec2::new(f64::NAN, 20.0), Vec2::new(1e6, 20.0));

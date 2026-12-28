@@ -372,6 +372,8 @@ pub enum ArchKind {
     Beam,
     /// A dormer or a skylight (`dm{n}`).
     Dormer,
+    /// The floor of a level without rooms (`level{n}`), by the index of the level: no object of its own.
+    Level,
 }
 
 impl ArchKind {
@@ -418,6 +420,7 @@ impl ArchKind {
             ArchKind::Post => "post",
             ArchKind::Beam => "beam",
             ArchKind::Dormer => "dormer",
+            ArchKind::Level => "level",
         }
     }
 
@@ -442,6 +445,7 @@ impl ArchKind {
             ArchKind::Post => post_handle(id),
             ArchKind::Beam => beam_handle(id),
             ArchKind::Dormer => dormer_handle(id),
+            ArchKind::Level => Handle(0),
         }
     }
 
@@ -466,6 +470,7 @@ impl ArchKind {
             ArchKind::Post => post_label(id),
             ArchKind::Beam => beam_label(id),
             ArchKind::Dormer => dormer_label(id),
+            ArchKind::Level => format!("level{}", id.0),
         }
     }
 }
@@ -1240,6 +1245,9 @@ pub struct Room {
     /// Beams under its ceiling.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ceiling_beams: Option<CeilingBeams>,
+    /// Where the joists under its floor differ from the house's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub framing: Option<Box<RoomFraming>>,
 }
 
 impl Default for Room {
@@ -1265,6 +1273,7 @@ impl Default for Room {
             moldings: Vec::new(),
             wainscot: None,
             ceiling_beams: None,
+            framing: None,
         }
     }
 }
