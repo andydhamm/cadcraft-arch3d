@@ -48,7 +48,7 @@ pub(crate) fn settle(s: &mut Session, before: Option<&Arc<Drawing>>, uid: Option
         return Vec::new();
     }
     let ids = new_ones(&before.arch, &st.doc.arch);
-    if !ids.is_empty() {
+    if ids.iter().any(|id| st.doc.arch.room(*id).is_some_and(|r| has_wood(&st.doc.arch, r))) {
         let d = Arc::make_mut(&mut st.doc);
         ids.iter().for_each(|id| take_off(&mut d.arch, *id));
         d.touch_arch();

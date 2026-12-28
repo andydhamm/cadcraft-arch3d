@@ -906,7 +906,13 @@ impl Session {
         if let Some(m) = cmd::blocks::refedit::after_command(self, &run.started, &run.id) {
             self.echo(m);
         }
-        self.after_command(Some(&run.started), Some(run.doc_uid), true);
+        // A house tool whose commands made every change: the passes ran after each of them.
+        let passed = cmd::arch::params::has_table(&run.id)
+            && !Arc::ptr_eq(&run.started, &run.before)
+            && self.docs.iter().any(|d| d.uid == run.doc_uid && Arc::ptr_eq(&d.doc, &run.before));
+        if !passed {
+            self.after_command(Some(&run.started), Some(run.doc_uid), true);
+        }
         // The passes above can leave what the command did not: a dimension's cached measurement
         // with DIMLFAC applied can overflow. As in `execute`, the check runs on the drawing the
         // command leaves behind (a no-op when the first check already put the drawing back). Both
