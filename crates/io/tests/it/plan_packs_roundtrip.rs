@@ -41,6 +41,7 @@ fn furnished(leave_out: bool) -> Drawing {
 }
 
 fn through(d: &Drawing, name: &str) -> (usize, Drawing) {
+    cadcraft_io::dwg_worker::allow_in_process();
     let bytes = cadcraft_io::write(d, name).unwrap();
     (bytes.len(), cadcraft_io::read(&bytes, name).unwrap())
 }

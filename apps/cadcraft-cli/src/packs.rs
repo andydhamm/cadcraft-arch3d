@@ -68,6 +68,12 @@ fn missing_of(s: &Session) -> Vec<PackStatus> {
     out
 }
 
+/// Take out of the log what opening the drawings said is missing: [`say_missing`] says it at the end, as it is then.
+pub(crate) fn forget_missing(s: &mut Session) {
+    let notes: Vec<String> = s.docs.iter().filter_map(|st| missing_note(&st.doc.arch, &s.library)).collect();
+    s.log.retain(|l| !notes.contains(l));
+}
+
 /// Say on standard error which catalogs the open drawings lack.
 pub(crate) fn say_missing(s: &Session, io: &mut Streams) {
     let notes: Vec<String> = s.docs.iter().filter_map(|st| missing_note(&st.doc.arch, &s.library)).collect();

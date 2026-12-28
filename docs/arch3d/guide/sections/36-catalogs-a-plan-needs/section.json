@@ -4,6 +4,7 @@
   "reference": "Chief Architect X18 Reference Manual: The Library, installing library catalogs (CHIEF-REFERENCE.md section 6.1)",
   "start": "A square house with one room. Two benches in it come from a catalog named garden-set, which is not installed, so each is a plain box of the right size.",
   "measurement": "metric",
+  "rules": 29,
   "steps": [
     {"run": "home.new", "setup": true},
     {"key": "Escape", "setup": true},
@@ -24,6 +25,9 @@
     {"shot": "catalog-list", "caption": "The list: the catalog, whether you have it, how many things need it, and where it comes from."},
     {"label": "Download...", "say": "Click **Download...** to see what the program asks. A plan you open asks the same by itself."},
     {"shot": "catalog-question", "caption": "The question names the host, the size and the licenses. Nobody is contacted before you press Download."},
+    {"run": "library.packs", "params": {}},
+    {"expect": {"at": "/reply/packs/0/state", "equals": "missing"}},
+    {"expect": {"at": "/reply/packs/0/standIns", "equals": 2}},
     {"label": "Not Now", "say": "Read it, then click **Not Now**. The plan stays usable with its boxes, and you can come back to this list at any time."},
     {"label": "Leave its models and pictures out of the saved file", "say": "In the list, tick **Leave its models and pictures out of the saved file**. The file gets smaller, and whoever opens it is asked for the catalog."},
     {"run": "library.packs", "params": {}},

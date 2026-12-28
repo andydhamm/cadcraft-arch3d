@@ -319,6 +319,7 @@ pub(crate) fn run_cmds(a: &RunArgs, io: &mut Streams) -> Result {
     if s.docs.is_empty() {
         s.new_drawing(false);
     }
+    super::packs::forget_missing(&mut s);
     if a.download_packs {
         let text = |r: &Ready| if let Ready::Script(t) = r { Some(t.clone()) } else { None };
         let scripts: Vec<String> = steps.iter().filter_map(text).collect();
