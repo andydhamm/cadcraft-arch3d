@@ -411,7 +411,10 @@ mod tests {
             assert!(state.doc.arch.active_camera.is_some() && app.ui.show_three_d);
             let auto = cadcraft_engine::doc::arch::ExposureSetting::Auto;
             let cameras = &app.session.doc().expect("open").arch.cameras;
-            assert!(!cameras.is_empty() && cameras.iter().all(|c| c.look.exposure == auto), "no exposure for a sky that is not there");
+            assert!(
+                !cameras.is_empty() && cameras.iter().all(|c| c.look.as_ref().is_some_and(|l| l.exposure == auto)),
+                "no exposure for a sky that is not there"
+            );
             let walls = app.canvas.frame_pending.expect("the plan will show the house");
             let ctx = egui::Context::default();
             crate::framework::install_headless(&ctx);
