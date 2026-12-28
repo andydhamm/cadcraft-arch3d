@@ -214,6 +214,14 @@ pub(super) struct FloorIn {
 }
 
 impl FloorIn {
+    /// This floor with those of `walls` on it that run along its joists: one across them stands on many.
+    fn with_standing(mut self, walls: &[Standing]) -> FloorIn {
+        let own = self.rooms.iter().filter_map(|r| r.framing.as_ref()?.joist_direction).map(direction_of);
+        let ways: Vec<Vec2> = self.ways.iter().map(|w| w.1).chain(own).collect();
+        self.standing = walls.iter().filter(|s| ways.iter().any(|d| s.runs_along(*d))).cloned().collect();
+        self
+    }
+
     /// The concrete under the walls round its garages.
     pub fn concrete(&self) -> impl Iterator<Item = &Concrete> {
         self.garages.iter().flat_map(|g| &g.edge).chain(&self.stems)
@@ -434,11 +442,14 @@ pub(super) fn settled(i: &FloorIn, timber: &Timber) -> FloorIn {
         }
         chosen || stays || corners || plated.iter().any(|p| p.touches(b))
     });
-    // A wall across the joists stands on many of them.
-    let own = i.rooms.iter().filter_map(|r| r.framing.as_ref()?.joist_direction).map(direction_of);
-    let ways: Vec<Vec2> = out.ways.iter().map(|w| w.1).chain(own).collect();
-    out.standing.retain(|s| ways.iter().any(|d| s.runs_along(*d)));
-    out
+    out.with_standing(&i.standing)
+}
+
+/// The same from `before`, a floor and what was [`settled`] of it, where only other walls stand on it now: what carries the
+/// joists does not depend on them.
+pub(super) fn settled_again((input, settled): (&FloorIn, &FloorIn), i: &FloorIn) -> Option<FloorIn> {
+    let same = !settled.ways.is_empty() && FloorIn { standing: i.standing.clone(), ..input.clone() } == *i;
+    same.then(|| settled.clone().with_standing(&i.standing))
 }
 
 /// The frame of the floor of `i`, whose walls are [`settled`].

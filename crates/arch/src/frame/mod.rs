@@ -568,7 +568,8 @@ fn floors_of(model: &ArchModel, timber: &Timber, (walls, prints): (&[WallAt], &m
         if before.as_ref().is_some_and(|b| b.input == input) {
             return before.map(|b| (id, b));
         }
-        let settled = floor::settled(&input, timber);
+        let again = before.as_ref().and_then(|b| floor::settled_again((&b.input, &b.settled), &input));
+        let settled = again.unwrap_or_else(|| floor::settled(&input, timber));
         let made = before.filter(|b| b.settled == settled).map_or_else(|| Arc::new(floor::lay(&settled, timber)), |b| b.made);
         Some((id, FloorPart { input, settled, made }))
     };

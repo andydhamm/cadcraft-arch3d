@@ -318,6 +318,30 @@ fn walls_whose_studs_come_from_below_need_none() {
     sound("blocking", &m);
 }
 
+/// A frame that is made from the one before, after walls on the floor came, moved and went, is the one made anew: over
+/// walls below, and on a floor with nothing under it.
+#[test]
+fn walls_that_come_and_go_leave_the_frame_that_is_made_anew() {
+    let mut one = cottage();
+    one.rooms.iter_mut().for_each(|r| r.framing = None);
+    for (name, m, level) in [("upstairs", plain(), 1), ("downstairs", one, 0)] {
+        let mut frame = HouseFrame::make(&m, None);
+        let mut m = m;
+        for (k, x) in [3.0, 3.0, 4.1, 4.3, 2.2].into_iter().enumerate() {
+            match k {
+                1 | 3 => m.walls.last_mut().into_iter().for_each(|w| (w.start.x, w.end.x) = (x + 0.2, x + 0.2)),
+                4 => drop(m.walls.pop()),
+                _ => {
+                    let id = inside(&mut m, (x, 0.2), (x, 5.8));
+                    m.walls.iter_mut().filter(|w| w.id == id).for_each(|w| (w.base_level, w.height) = (level, 2.4));
+                }
+            }
+            frame = HouseFrame::make(&m, Some(frame));
+            assert!(frame.members().eq(HouseFrame::make(&m, None).members()), "{name} {k}");
+        }
+    }
+}
+
 /// Only a wall along the joists makes the floor under it anew.
 #[test]
 fn a_wall_across_the_joists_changes_nothing_in_the_floor() {
