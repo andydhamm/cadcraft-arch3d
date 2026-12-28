@@ -8,8 +8,12 @@ use cadcraft_doc::{Drawing, Entity, EntityKind};
 use super::super::image;
 
 /// Leave the house of `t` behind, which holds only layouts: it stands in model space. The stored
-/// pictures the layouts show stay.
+/// pictures the layouts show stay, and the layers are as the sheets show them: the records of what an
+/// open plan view made of them go with the house.
 pub(super) fn keep_pictures_only(t: &mut Drawing) {
+    if let Some(found) = t.as_found() {
+        *t = found;
+    }
     let shown = image::image_paths(t);
     let mut pictures = std::mem::take(&mut t.arch).sheet_images;
     pictures.retain(|path, _| shown.contains(path));

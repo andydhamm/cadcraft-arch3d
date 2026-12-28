@@ -593,13 +593,17 @@ fn run_layuniso(s: &mut Session, _p: &Value) -> Result<Value> {
         .filter_map(|saved| index.get(&saved.name.to_ascii_lowercase()).copied())
         .filter(|&i| d.layers.get(i).is_some_and(|l| !l.on))
         .collect();
+    // LAYISO made the layers one's own that a plan view had off already. They are the plan's again, or the sheets would go
+    // on without them.
+    let changed = copied_plan_layers(d, LAYISO);
+    let was_off = |l: &Layer| changed.iter().any(|r| r.name.eq_ignore_ascii_case(&l.name) && r.found.on && !r.made.on);
+    let mut shown: Vec<Layer> = d.layers.iter().filter(|l| !l.on && was_off(l) && !d.is_plan_views_own(&l.name, LookParts::ON)).cloned().collect();
     // With all of them on again there is nothing to change, nor to undo.
-    if off.is_empty() {
+    if off.is_empty() && shown.is_empty() {
         return ok();
     }
     let d = s.doc_mut()?;
     prev_push(d);
-    let mut shown = Vec::new();
     for i in off {
         if let Some(l) = d.layers.get_mut(i) {
             l.on = true;
@@ -607,7 +611,6 @@ fn run_layuniso(s: &mut Session, _p: &Value) -> Result<Value> {
         }
     }
     // One that a plan view had turned on is the plan's again, any other one's own.
-    let changed = copied_plan_layers(d, LAYISO);
     find_restored(d, &shown, Some(&changed), LookParts::ON);
     ok()
 }

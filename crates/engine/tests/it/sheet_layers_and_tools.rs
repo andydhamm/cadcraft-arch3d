@@ -110,3 +110,17 @@ fn a_pick_on_a_sheet_goes_by_the_layers_of_the_sheet() {
     run(&mut s, "layout.set", json!({ "name": "Model" }));
     assert!(std::sync::Arc::ptr_eq(&s.pick_doc().unwrap(), &s.state().unwrap().doc));
 }
+
+#[test]
+fn a_template_of_a_sheet_has_the_layers_the_sheet_shows() {
+    let mut s = session();
+    run(&mut s, "layout.set", json!({ "name": "Layout1" }));
+    run(&mut s, "layer.current", json!({ "name": "MINE" }));
+    let line = s.execute("line", &json!({ "points": [[1, 1], [2, 2]] })).unwrap()["handle"].clone();
+    run(&mut s, "properties.set", json!({ "handles": [line], "layer": "A-ROOF" }));
+    let file = std::env::temp_dir().join(format!("cadcraft-sheet-layers-{}.dwt", std::process::id()));
+    run(&mut s, "layout.saveas", json!({ "path": file, "name": "Layout1" }));
+    let written = cadcraft_io::read(&std::fs::read(&file).unwrap(), "t.dwt").unwrap();
+    std::fs::remove_file(&file).unwrap();
+    assert!(written.layer("A-ROOF").unwrap().visible());
+}
