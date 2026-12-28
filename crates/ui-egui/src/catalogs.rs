@@ -144,6 +144,7 @@ fn size_text(bytes: u64) -> String {
 
 impl Question {
     fn new(title: String, key: String, missing: Vec<PackStatus>, script: Option<HeldScript>) -> Question {
+        let title = cadcraft_doc::arch::shown_name(&title, 60);
         let row = |status: PackStatus| {
             let from = status.pack.check();
             // A catalog that would push out another one waits for a tick.
@@ -173,23 +174,36 @@ impl State {
         self.question.is_some()
     }
 
+    fn downloads(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        return self.job.is_some();
+        #[cfg(target_arch = "wasm32")]
+        false
+    }
+
+    /// End a download; its folder goes with it. For the program's last step.
+    pub fn end_download(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        drop(self.job.take());
+    }
+
     /// Whether anything is being downloaded or read.
     pub fn busy(&self) -> bool {
-        #[cfg(not(target_arch = "wasm32"))]
-        if self.job.is_some() {
-            return true;
-        }
-        self.filler.is_some()
+        self.downloads() || self.filler.is_some()
     }
 }
 
 /// Once per frame: look at drawings that were opened, take a script that waits, and go on with a download and with
 /// reading models.
 pub(crate) fn tick(app: &mut CadApp, ctx: &egui::Context) {
-    look_at_drawings(app);
-    if let Some(script) = app.session.take_held_script() {
+    // One question at a time, and none beside a download: what that brings may be the answer.
+    let free = !app.catalogs.asks() && !app.catalogs.downloads();
+    if free {
+        look_at_drawings(app);
+    }
+    if free && let Some(script) = app.session.take_held_script() {
         let key = quiet_key(&script.name, &script.missing);
-        if app.catalogs.quiet.contains(&key) || app.catalogs.question.is_some() {
+        if app.catalogs.quiet.contains(&key) {
             run_script(app, &script);
         } else {
             app.catalogs.question = Some(Question::new(script.name.clone(), key, script.missing.clone(), Some(script)));
@@ -206,7 +220,7 @@ pub(crate) fn tick(app: &mut CadApp, ctx: &egui::Context) {
 /// Ask about the active drawing the first time it is seen, and start reading what an installed catalog has for it.
 fn look_at_drawings(app: &mut CadApp) {
     let Ok(st) = app.session.state() else { return };
-    if app.catalogs.seen.contains(&st.uid) || app.catalogs.question.is_some() {
+    if app.catalogs.seen.contains(&st.uid) {
         return;
     }
     let uid = st.uid;
@@ -392,7 +406,10 @@ fn missing_question(ui: &mut egui::Ui, q: &mut Question, can: bool, answer: &mut
             RichText::new(crate::tl!("Nobody has been contacted yet. A download is checked before it is used, and nothing in it is run."))
                 .color(t.text_dim),
         );
-        ui.label(RichText::new(crate::tl!("You can also do this later: Architecture > Library > Catalogs of This Drawing.")).color(t.text_dim));
+        ui.label(
+            RichText::new(crate::tl!("You can also do this later: Architecture > Library > Catalogs of This Drawing > Catalog List."))
+                .color(t.text_dim),
+        );
     } else if cfg!(target_arch = "wasm32") {
         ui.label(
             RichText::new(crate::tl!("CADCraft in the browser cannot install catalogs. Open the plan in the desktop program to get them.")).strong(),
@@ -584,7 +601,7 @@ pub(crate) fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
         match &mut form {
             Some(form) => edit_form(ui, form, &mut act),
             None => buttons(ui, |ui| {
-                if list.iter().any(PackStatus::is_missing) && main_button(ui, crate::tl!("Download...")).clicked() {
+                if !app.catalogs.downloads() && list.iter().any(PackStatus::is_missing) && main_button(ui, crate::tl!("Download...")).clicked() {
                     act = Some(Act::Get);
                 }
                 if plain_button(ui, crate::tl!("Add...")).clicked() {

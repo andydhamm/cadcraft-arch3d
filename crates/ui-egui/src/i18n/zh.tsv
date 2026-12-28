@@ -1973,7 +1973,7 @@ menu	View	视图
 	The plan is open. Plain boxes and colors of the right size stand in for them until you have the catalog.	平面图已打开。在您获得该目录之前，会用尺寸相符的简单方块和颜色代替它们。
 	The plan is open and shows them all. To place more of them you need the catalog.	平面图已打开并完整显示。要放置更多此类物品，您需要该目录。
 	Nobody has been contacted yet. A download is checked before it is used, and nothing in it is run.	尚未联系任何服务器。下载内容在使用前会经过检查，其中的任何内容都不会被运行。
-	You can also do this later: Architecture > Library > Catalogs of This Drawing.	您也可以稍后操作：建筑 > 库 > 此图形的目录。
+	You can also do this later: Architecture > Library > Catalogs of This Drawing > Catalog List.	您也可以稍后操作：建筑 > 库 > 此图形的目录 > 目录列表。
 	CADCraft in the browser cannot install catalogs. Open the plan in the desktop program to get them.	浏览器中的 CADCraft 无法安装目录。请在桌面程序中打开该平面图以获取目录。
 	This build of CADCraft cannot download catalogs.	此版本的 CADCraft 无法下载目录。
 	A program pressed Download. Only a person at this computer can allow a download; an agent or a script cannot.	“下载”是由程序按下的。只有使用这台计算机的人才能允许下载；代理或脚本不能。

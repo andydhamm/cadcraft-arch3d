@@ -25,6 +25,14 @@ pub(super) struct Job {
     script: Option<HeldScript>,
 }
 
+impl Drop for Job {
+    /// Closing the program ends the download, and waits a moment for its folder to go.
+    fn drop(&mut self) {
+        self.progress.cancel();
+        let _ = self.rx.recv_timeout(std::time::Duration::from_secs(2));
+    }
+}
+
 /// Fetch `orders`, each a package and the yes to replacing another catalog of its name, one after the other.
 pub(super) fn start(app: &mut CadApp, orders: Vec<(PlanPack, bool)>, script: Option<HeldScript>) {
     let ready: Result<Vec<_>, FetchError> =
@@ -64,7 +72,7 @@ pub(super) fn tick(app: &mut CadApp, ctx: &egui::Context) {
         Err(TryRecvError::Empty) => return,
         Err(TryRecvError::Disconnected) => vec![(String::new(), Err(FetchError::Failed("the download stopped".into())))],
     };
-    let script = app.catalogs.job.take().and_then(|job| job.script);
+    let script = app.catalogs.job.take().and_then(|mut job| job.script.take());
     finish(app, results, script);
     ctx.request_repaint();
 }

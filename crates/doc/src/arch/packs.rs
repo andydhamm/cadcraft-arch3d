@@ -207,6 +207,17 @@ fn hidden(c: char) -> bool {
         || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}')
 }
 
+/// `text`, a stranger's word such as a file's name, as it can stand in a question: at most `most` characters, and none
+/// that hides or turns round what is beside it.
+pub fn shown_name(text: &str, most: usize) -> String {
+    let mut plain = text.chars().filter(|c| !hidden(*c));
+    let mut out: String = plain.by_ref().take(most).collect();
+    if plain.next().is_some() {
+        out.push('…');
+    }
+    out
+}
+
 impl PackItem {
     /// Whether every field can be used as it is.
     pub fn check(&self) -> Result<(), String> {
@@ -435,6 +446,13 @@ mod tests {
             license: "CC0-1.0".into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_strangers_name_is_shown_short_and_without_hidden_letters() {
+        assert_eq!(shown_name("Garden plan.dxf", 60), "Garden plan.dxf");
+        assert_eq!(shown_name("fxd.\u{202e}exe\u{200b}\n plan", 60), "fxd.exe plan");
+        assert_eq!(shown_name(&"a".repeat(500), 60).chars().count(), 61);
     }
 
     #[test]

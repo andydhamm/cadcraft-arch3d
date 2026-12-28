@@ -172,6 +172,7 @@ impl eframe::App for App {
     fn on_exit(&mut self) {
         self.persist_workspace(None);
         self.cad.cancel_screenshots();
+        self.cad.catalogs.end_download();
         self.cad.shutdown_autosave();
         // The host's last step, once: on macOS Cmd+Q ends the process here, after this, so the
         // Nightly session record is finished by this hook and never by the code after `run_native`.

@@ -159,7 +159,8 @@ impl Window {
     /// The button that downloads: it names the size.
     fn download(&mut self) {
         self.h.get_by(|n| n.role() == egui::accesskit::Role::Button && n.label().is_some_and(|l| l.starts_with("Download "))).click();
-        self.h.run_steps(2);
+        // A question that follows takes a frame to measure and one to show.
+        self.h.run_steps(4);
     }
 }
 
@@ -305,6 +306,7 @@ fn another_catalog_of_the_name_goes_only_after_a_question_of_its_own() {
     assert!(w.sees("Replace the catalog garden-set?") && w.sees("a folder or an address that is not known"));
     w.click("Keep Mine");
     w.h.run_steps(3);
+    assert!(!w.h.state().catalogs.asks());
     assert!(w.h.state().session.library.item("g:stool").is_some());
     assert_eq!(w.asked(), Vec::<String>::new());
 
@@ -327,9 +329,9 @@ fn a_wish_not_to_be_asked_holds_for_that_plan_and_is_kept() {
     w.click("Do not ask again for this plan");
     w.click("Not Now");
     assert_eq!(w.h.state().catalogs.quiet.len(), 1);
-    let kept = w.h.state().profile_json();
+    let kept = w.h.state().prefs_json();
     let mut next = Window::new("quiet-next", Some(zip.clone()));
-    next.h.state_mut().load_profile(&kept);
+    next.h.state_mut().load_prefs(&kept);
     next.open(plan(vec![listed("garden-set", &zip)]));
     assert!(!next.h.state().catalogs.asks());
     let other = PlanPack { sha256: "cd".repeat(32), ..listed("garden-set", &zip) };
@@ -349,7 +351,6 @@ fn a_cancel_ends_a_download_and_keeps_nothing() {
     let mut w = Window::new("cancels", None);
     w.open(plan(vec![listed("garden-set", &zip)]));
     w.download();
-    w.h.run_steps(2);
     assert!(w.sees("Downloading garden-set"));
     assert!(!w.h.state().shows_modal(), "the plan can be worked on meanwhile");
     w.click("Cancel");
@@ -358,6 +359,21 @@ fn a_cancel_ends_a_download_and_keeps_nothing() {
     let left = std::fs::read_dir(w.dir.join("library/installed")).map(Iterator::count).unwrap_or_default();
     assert_eq!(left, 0);
     assert_eq!(w.arch().stand_ins().len(), 2);
+}
+
+/// A plan opened while a download goes on is asked about after it, and not when that brought what it needs.
+#[test]
+fn a_plan_opened_during_a_download_waits_its_turn() {
+    let zip = package();
+    let mut w = Window::new("turns", None);
+    w.open(plan(vec![listed("garden-set", &zip)]));
+    w.download();
+    let other = PlanPack { name: "other-set".into(), ..listed("garden-set", &zip) };
+    w.open(plan(vec![other]));
+    assert!(w.h.state().catalogs.downloads() && !w.h.state().catalogs.asks());
+    w.click("Cancel");
+    w.settle();
+    assert!(w.h.state().catalogs.asks() && w.sees("other-set 1.2"));
 }
 
 #[test]

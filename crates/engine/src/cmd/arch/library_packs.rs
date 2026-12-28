@@ -350,7 +350,10 @@ mod tests {
             assert_eq!(&parts(&t)[key], whole, "{key}");
         }
         let (a, b) = (&t.doc().unwrap().arch, &s.doc().unwrap().arch);
-        assert_eq!((&a.furnishings, &a.materials, &a.paints, &a.backdrop), (&b.furnishings, &b.materials, &b.paints, &b.backdrop));
+        assert_eq!(a.furnishings, b.furnishings);
+        assert_eq!(a.materials, b.materials);
+        assert_eq!(a.paints, b.paints);
+        assert_eq!(a.backdrop, b.backdrop);
         assert!(a.symbols == b.symbols && a.images == b.images && a.image_files == b.image_files);
         assert_eq!(t.doc().unwrap().arch.furnishings[2].light.as_ref().map(|l| l.lumens), Some(700.0));
 

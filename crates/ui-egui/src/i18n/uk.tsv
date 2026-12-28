@@ -2330,7 +2330,7 @@
 	The plan is open. Plain boxes and colors of the right size stand in for them until you have the catalog.	План відкрито. Доки у вас немає каталогу, їх замінюють прості коробки та кольори потрібного розміру.
 	The plan is open and shows them all. To place more of them you need the catalog.	План відкрито, і всі вони показані. Щоб розставити ще, потрібен каталог.
 	Nobody has been contacted yet. A download is checked before it is used, and nothing in it is run.	Досі нікуди не зверталися. Завантажене перевіряється перед використанням, і нічого з нього не запускається.
-	You can also do this later: Architecture > Library > Catalogs of This Drawing.	Це можна зробити й пізніше: Архітектура > Бібліотека > Каталоги цього креслення.
+	You can also do this later: Architecture > Library > Catalogs of This Drawing > Catalog List.	Це можна зробити й пізніше: Архітектура > Бібліотека > Каталоги цього креслення > Список каталогів.
 	CADCraft in the browser cannot install catalogs. Open the plan in the desktop program to get them.	CADCraft у браузері не може встановлювати каталоги. Відкрийте план у програмі для комп'ютера, щоб їх отримати.
 	This build of CADCraft cannot download catalogs.	Ця збірка CADCraft не може завантажувати каталоги.
 	A program pressed Download. Only a person at this computer can allow a download; an agent or a script cannot.	Кнопку завантаження натиснула програма. Дозволити завантаження може лише людина за цим комп'ютером, а не агент чи сценарій.
