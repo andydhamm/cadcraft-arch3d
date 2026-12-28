@@ -75,6 +75,7 @@ pub(super) fn template_of(d: &Drawing, layouts: &[String]) -> Result<Drawing> {
     t.layouts.retain(|l| layouts.contains(&l.name));
     t.active_layout = layouts.first().cloned();
     t.model = EntityStore::new();
+    super::stored_images::keep_pictures_only(&mut t);
     t.hidden_objects.clear();
     let gone: Vec<u32> = t.constraints.iter().filter(|c| c.refs.iter().any(|r| t.entity(r.handle).is_none())).map(|c| c.id).collect();
     t.constraints.retain(|c| !gone.contains(&c.id));

@@ -2190,10 +2190,11 @@ fn web_panel_layout_restore(ui: &mut UiState, value: &serde_json::Value) {
     docking::three_d_from_layout(ui);
 }
 
-/// A name the app itself handles (`ui.*` commands and the few UI-only names without that prefix):
-/// a routine of that name does not take it, as it does not take a built-in command's own name.
+/// A name the app itself handles (`ui.*` commands and the few UI-only names without that prefix,
+/// as `workspace`): a routine of that name does not take it, as it does not take a built-in
+/// command's own name.
 fn app_owns_name(lower: &str) -> bool {
-    lower.starts_with("ui.") || lower == "textscr"
+    lower.starts_with("ui.") || lower == "textscr" || menus::UI_COMMANDS.iter().any(|(id, ..)| *id == lower)
 }
 
 /// A `ui.` name no command has: it is still the app's, so the engine is not asked for a routine
@@ -2261,6 +2262,27 @@ mod tests {
 
     fn app() -> CadApp {
         CadApp::new(Session::empty(), Services::default())
+    }
+
+    #[test]
+    fn a_routine_does_not_take_a_name_of_the_app() {
+        let mut a = CadApp::new(Session::new(), Services::default());
+        assert!(a.cmdline("(defun c:workspace () (setq took 1) (princ))").is_none());
+        a.ui.workspace = workspaces::WorkspaceKind::Drafting;
+        a.cmdline("workspace");
+        assert!(!a.session.log.iter().any(|l| l.contains("Unknown")), "{:?}", a.session.log);
+        a.cmdline("!took");
+        assert!(a.session.log.last().is_some_and(|l| l.trim() == "nil"), "{:?}", a.session.log);
+    }
+
+    #[test]
+    fn a_stored_web_layout_restores_the_command_lines_size() {
+        let mut ui = UiState::default();
+        let value = serde_json::json!({"historyLines": 7, "cmdlineWidth": 900.0});
+        web_panel_layout_restore(&mut ui, &value);
+        assert_eq!((ui.history_lines, ui.cmdline_width), (7, Some(900.0)));
+        web_panel_layout_restore(&mut ui, &serde_json::json!({"historyLines": 99, "cmdlineWidth": null}));
+        assert_eq!(ui.history_lines, 7, "out of range");
     }
 
     #[test]

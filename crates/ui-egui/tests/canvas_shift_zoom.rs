@@ -372,3 +372,27 @@ fn shift_double_click_in_one_frame_places_the_first_point_and_zooms_previous() {
         "the second click placed no point: no line was drawn"
     );
 }
+
+/// Shift pressed while a wall is held already moves the wall, not the view.
+#[test]
+fn shift_pressed_during_the_drag_of_a_wall_does_not_zoom() {
+    let (ctx, mut app) = new_app();
+    call(&mut app, &ctx, "engine.execute", json!({"command": "wall", "params": {"points": [[0, 0], [8, 0]], "thickness": 0.3}}));
+    call(&mut app, &ctx, "engine.execute", json!({"command": "zoom.window", "params": {"p1": [-4, -4], "p2": [12, 6]}}));
+    for i in 0..4 {
+        step(&mut app, &ctx, vec![], 1.0 + f64::from(i) * 0.05);
+    }
+    let (h0, start) = (view_height(&app), app.session.doc().unwrap().arch.walls[0].start);
+    let from = app.canvas.xf.unwrap().to_screen(WVec2::new(3.0, 0.0));
+    let (button, none) = (PointerButton::Primary, Modifiers::default());
+    step(&mut app, &ctx, vec![Event::PointerMoved(from)], 2.0);
+    step(&mut app, &ctx, vec![Event::PointerButton { pos: from, button, pressed: true, modifiers: none }], 2.02);
+    for i in 1..=8 {
+        let at = from + Vec2::new(4.0, -12.0) * i as f32;
+        step(&mut app, &ctx, vec![Event::ModifiersChanged(shift()), Event::PointerMoved(at)], 2.02 + f64::from(i) * 0.02);
+    }
+    let to = from + Vec2::new(32.0, -96.0);
+    step(&mut app, &ctx, vec![Event::PointerButton { pos: to, button, pressed: false, modifiers: shift() }], 2.3);
+    assert_eq!(view_height(&app), h0, "the view stays");
+    assert_ne!(app.session.doc().unwrap().arch.walls[0].start, start, "the wall moved");
+}

@@ -601,6 +601,9 @@ mod saveas;
 /// LAYOUT Template: layouts added from a template or drawing file.
 mod template;
 
+/// Pictures a drawing carries itself, when its layouts go to another one.
+mod stored_images;
+
 /// `-LAYOUT`-style dispatcher.
 fn run_layout(s: &mut Session, p: &Value) -> Result<Value> {
     let opt = str_param(p, "option").unwrap_or("list").to_ascii_lowercase();

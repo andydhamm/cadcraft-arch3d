@@ -131,7 +131,7 @@ fn run_list(s: &mut Session, _p: &Value) -> Result<Value> {
 }
 
 /// Lower-case names of layers that have objects on them (model, layouts and block definitions),
-/// or that proxy graphics draw on: AutoCAD keeps those too.
+/// that proxy graphics draw on (AutoCAD keeps those too), or that a part of the house draws on.
 pub fn used_layers(d: &cadcraft_doc::Drawing) -> std::collections::HashSet<String> {
     let mut set = std::collections::HashSet::new();
     let ents = d.model.iter().chain(d.layouts.iter().flat_map(|l| l.entities.iter())).chain(d.blocks.values().flat_map(|b| b.entities.iter()));
@@ -147,6 +147,7 @@ pub fn used_layers(d: &cadcraft_doc::Drawing) -> std::collections::HashSet<Strin
             set.extend(u.graphics.iter().map(|g| g.common.layer.to_ascii_lowercase()));
         }
     }
+    set.extend(super::arch::delete::layers_of_objects(&d.arch).map(str::to_ascii_lowercase));
     set
 }
 

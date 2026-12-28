@@ -441,7 +441,10 @@ fn navigate_canvas(app: &mut CadApp, ui: &mut egui::Ui, nav: &Navigation<'_>) ->
         let _ = app.run("zoom.previous", serde_json::json!({}));
     }
     let press_origin = ui.input(|i| i.pointer.press_origin());
+    // A part of the house that is being dragged keeps the drag when Shift goes down.
+    let dragging_part = app.canvas.arch_drag.is_some() || app.canvas.arch_armed.is_some();
     if shift_zoom
+        && !dragging_part
         && nav.response.drag_started_by(egui::PointerButton::Primary)
         && let Some(origin) = press_origin
         && nav.rect.contains(origin)

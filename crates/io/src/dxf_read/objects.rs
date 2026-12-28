@@ -497,7 +497,11 @@ impl<'a> Objects<'a> {
             let notes = crate::dxf_arch::type_openings(&mut d.arch);
             d.read_notes.extend(notes);
             d.arch_revision = 1;
-            if !d.arch.is_empty() {
+            // Stored pictures alone (of a sheet from another drawing) are no house.
+            let pictures = std::mem::take(&mut d.arch.sheet_images);
+            let house = !d.arch.is_empty();
+            d.arch.sheet_images = pictures;
+            if house {
                 // Arch geometry is metres whatever the file's header says (older saves said 4).
                 d.make_metric_units();
             }

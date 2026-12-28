@@ -506,3 +506,24 @@ fn layerp_after_a_restored_state_goes_back_to_the_layer_that_was_current() {
     s.execute("layerp", &json!({})).unwrap();
     assert_eq!(look(&s), ("0".to_string(), false));
 }
+
+/// The parts of a house count on the layers they draw on, and picking one shows its layer.
+#[test]
+fn walking_counts_and_picks_the_parts_of_a_house() {
+    let mut s = Session::new();
+    s.execute("wall", &json!({ "points": [[0, 0], [6, 0], [6, 4]], "thickness": 0.2 })).unwrap();
+    s.execute("door", &json!({ "wall": "w0", "offset": 3.0, "width": 0.9 })).unwrap();
+    s.cmdline("LAYWALK").unwrap();
+    let walk = s.layer_walk().unwrap();
+    let objects = |name: &str| walk.layers.iter().find(|l| l.name == name).map(|l| l.objects);
+    assert_eq!((objects("A-WALL"), objects("A-DOOR")), (Some(2), Some(1)));
+    s.cmdline("Pick").unwrap();
+    s.input(cadcraft_engine::Input::Pick(vec![cadcraft_engine::doc::arch::opening_handle(cadcraft_engine::doc::arch::ArchId(0))])).unwrap();
+    s.cmdline("").unwrap();
+    assert_eq!(shown(&s), ["A-DOOR"]);
+    s.cmdline("X").unwrap();
+    // The layer table and PURGE see them too.
+    s.execute("purge", &json!({ "type": "layers" })).unwrap();
+    let d = doc(&s);
+    assert!(d.layer("A-WALL").is_some() && d.layer("A-DOOR").is_some());
+}

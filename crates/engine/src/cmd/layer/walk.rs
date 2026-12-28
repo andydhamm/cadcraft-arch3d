@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use cadcraft_color::Color;
-use cadcraft_doc::{Drawing, EntityKind, Layer};
+use cadcraft_doc::{Drawing, EntityKind, Handle, Layer};
 use serde_json::{Value, json};
 
 use super::super::bad;
@@ -28,7 +28,7 @@ const MAX_LISTED: usize = 500;
 pub struct WalkLayer {
     pub name: String,
     pub color: Color,
-    /// Objects on it in the model, the layouts and the block definitions (0: nothing uses it).
+    /// Objects on it in the model, the layouts and the block definitions, and parts of the house (0: nothing uses it).
     pub objects: usize,
     /// It is on and thawed in the drawing.
     pub visible: bool,
@@ -71,6 +71,11 @@ fn key(name: &str) -> String {
     name.to_ascii_lowercase()
 }
 
+/// The layer the object `h` is on, an entity or a part of the house.
+fn layer_of(d: &Drawing, h: Handle) -> Option<&str> {
+    d.entity(h).map(|e| e.common.layer.as_str()).or_else(|| super::super::arch::delete::layer_of_handle(&d.arch, h))
+}
+
 /// The drawing's layers with how many objects each has.
 fn walk_layers(d: &Drawing) -> Vec<WalkLayer> {
     let mut n: HashMap<String, usize> = HashMap::new();
@@ -89,6 +94,7 @@ fn walk_layers(d: &Drawing) -> Vec<WalkLayer> {
             u.graphics.iter().filter(|g| !g.common.layer.eq_ignore_ascii_case(&e.common.layer)).for_each(|g| add(&g.common.layer));
         }
     }
+    super::super::arch::delete::layers_of_objects(&d.arch).for_each(&mut add);
     let mut by_key: HashMap<String, usize> = HashMap::new();
     for (l, c) in n {
         *by_key.entry(key(&l)).or_default() += c;
@@ -320,7 +326,7 @@ impl Walk {
             SelOutcome::Empty => {}
             SelOutcome::Done(hs) => {
                 let d = s.doc()?;
-                let chosen: HashSet<String> = hs.iter().filter_map(|h| Some(key(&d.entity(*h)?.common.layer))).collect();
+                let chosen: HashSet<String> = hs.iter().filter_map(|h| Some(key(layer_of(d, *h)?))).collect();
                 // The picks only name layers: nothing stays selected.
                 s.set_selection(Vec::new());
                 if !chosen.is_empty() {

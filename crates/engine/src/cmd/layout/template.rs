@@ -21,6 +21,7 @@ use super::super::merge::{CopiedBlock, Renames, adopt_record_xdicts, block_renam
 use super::super::qselect::wildcard;
 use super::super::{bad, bool_or, groups, image, modify, str_param};
 use super::saveas::template_of;
+use super::stored_images;
 use crate::{Result, Session};
 
 const ID: &str = "layout.template";
@@ -145,6 +146,7 @@ impl Source {
         // What the layouts need of the file, and nothing else.
         let mut src = template_of(&src, names)?;
         let host = s.state()?.path.clone();
+        stored_images::name_apart(&mut src, s.doc()?);
         let elsewhere = self.fix_paths(&mut src, host.as_deref());
         let fields = take_attdef_fields(&mut src);
 
@@ -221,6 +223,7 @@ impl Source {
         let (own, theirs) = (image::paths(s.doc()?), image::paths(&src));
         let images: Vec<String> = image::paths(&d).into_iter().filter(|p| !own.contains(p) || theirs.contains(p)).collect();
         notes.extend(xref::load::load_each(&mut d, &xrefs, host.as_deref(), false).iter().map(xref::load::Outcome::message));
+        notes.extend(stored_images::take_over(&mut d, &src));
         notes.extend(image::load_added(&mut d, &images, host.as_deref()));
         let layouts: Vec<Value> = added.iter().map(|(from, to)| json!({ "name": to, "from": from.name })).collect();
         let had = std::mem::replace(s.doc_mut()?, d).groups.len();

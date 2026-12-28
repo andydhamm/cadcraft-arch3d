@@ -1568,6 +1568,27 @@ mod tests {
         }
     }
 
+    /// The links to arcs of a polyline and to parts of a house keep apart, and a file from when
+    /// those of a house had the number 7 still reads.
+    #[test]
+    fn links_to_arcs_and_to_the_house_keep_apart() {
+        use cadcraft_doc::ArchFeature;
+        let link = |snap| DimAssoc { point: "p13".into(), handle: Handle(0x2F), snap };
+        let links = vec![
+            link(AssocSnap::SegmentCenter { segment: 2 }),
+            link(AssocSnap::OnSegment { segment: 3, angle: 0.5 }),
+            link(AssocSnap::Arch { feature: ArchFeature::Edge(3), along: 1.25 }),
+            link(AssocSnap::Arch { feature: ArchFeature::LeftFace, along: 0.0 }),
+        ];
+        let mut tags = vec![Tag::s(1001, APP)];
+        tags.extend(assoc_xdata(&links));
+        assert_eq!(read_assoc(&tags), links);
+        for t in tags.iter_mut().filter(|t| t.code == 1070 && t.i64() == 100) {
+            *t = Tag::i(1070, 7);
+        }
+        assert_eq!(read_assoc(&tags), links);
+    }
+
     /// 286/288 at the wire level: non-default values encode to the literal DXF
     /// group codes and decode back, so a renumbered mapping cannot pass.
     #[test]
