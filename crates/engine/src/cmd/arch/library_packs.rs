@@ -410,26 +410,29 @@ mod tests {
         let mut s = installed(&dir);
         run(&mut s, "library.place", json!({"item": "g:bench", "at": [3, -2]}));
         run(&mut s, "elevation", json!({"side": "south", "at": [0, -20]}));
-        run(&mut s, "library.pack", json!({"name": "garden-set", "leaveOut": true}));
+        // Nothing stands for the bench, so an elevation without it has fewer lines.
+        let bench = json!({"kind": "symbol", "size": [1.6, 0.5, 0.8], "standIn": "none"});
+        run(&mut s, "library.pack", json!({"name": "garden-set", "leaveOut": true, "items": {"g:bench": bench}}));
         let lines = |s: &Session, i: usize| s.docs[i].doc.arch.views[0].generated.as_ref().unwrap().lines.len();
         let real = lines(&s, 0);
         let file = cadcraft_io::write(s.doc().unwrap(), "x.dxf").unwrap();
 
         let mut t = session(&dir.join("other"));
+        // Beside the empty drawing it starts with.
         for _ in 0..2 {
             t.open_drawing(cadcraft_io::read(&file, "x.dxf").unwrap(), "x.dxf", None);
         }
-        assert_eq!(t.active, 1);
+        assert_eq!(t.active, 2);
         run(&mut t, "layer.new", json!({"name": "Notes"}));
-        let bare = lines(&t, 1);
+        let bare = lines(&t, 2);
         assert_ne!(bare, real, "the shape of the stand-in differs, or this test shows nothing");
         t.library = crate::library::Library::with_user_dir(Some(dir.join("mine").to_path_buf()));
         assert_eq!(fill_stand_ins(&mut t), 1);
-        assert_eq!([lines(&t, 0), lines(&t, 1)], [real, real]);
-        assert_eq!((t.active, t.docs[0].is_dirty()), (1, false));
+        assert_eq!([lines(&t, 1), lines(&t, 2)], [real, real]);
+        assert_eq!((t.active, t.docs[1].is_dirty()), (2, false));
         t.undo().unwrap();
-        assert_eq!(lines(&t, 1), real, "and the step before");
-        assert!(!t.docs[1].is_dirty(), "which is the drawing as it was opened");
+        assert_eq!(lines(&t, 2), real, "and the step before");
+        assert!(!t.docs[2].is_dirty(), "which is the drawing as it was opened");
     }
 
     /// The light of a lamp is known from the list; taken off the stand-in it stays off.

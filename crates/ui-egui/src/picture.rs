@@ -438,11 +438,13 @@ pub(crate) fn settings(ui: &mut egui::Ui, session: &mut Session, state: &mut Sta
         number(ui, crate::tl!("Height"), &mut form.size[1], 1..=8192);
         number(ui, crate::tl!("Samples"), &mut form.spp, 1..=65536);
         number(ui, crate::tl!("Bounces"), &mut form.bounces, 0..=32);
-        egui::ComboBox::from_id_salt("picture-denoiser").selected_text(denoiser_label(form.denoise)).show_ui(ui, |ui| {
+        let label = ui.label(crate::tl!("Denoiser"));
+        let combo = egui::ComboBox::from_id_salt("picture-denoiser").selected_text(denoiser_label(form.denoise)).show_ui(ui, |ui| {
             for mode in [DenoiseMode::None, DenoiseMode::Filter, DenoiseMode::Learned] {
                 ui.selectable_value(&mut form.denoise, mode, denoiser_label(mode));
             }
         });
+        combo.response.labelled_by(label.id);
     });
     ui.horizontal_wrapped(|ui| {
         if ui.button(crate::tf!("Save with Camera {name}", name = camera.name)).clicked() {

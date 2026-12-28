@@ -2048,6 +2048,7 @@ menu	View	视图
 	One room with cabinets, an island and a dining corner	一个带橱柜、中岛和用餐角的房间
 	Kitchen	厨房
 # The picture of a camera
+	Denoiser	降噪
 	Render This Picture	渲染此图片
 	Show the Picture	显示图片
 	This picture cannot be made in the browser. Open the plan in the CADCraft program on your computer.	浏览器中无法生成此图片。请在电脑上的 CADCraft 程序中打开该平面图。
