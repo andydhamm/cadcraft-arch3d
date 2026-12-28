@@ -380,6 +380,59 @@ fn plates_end_at_one_another_beside_a_garage_without_a_room() {
     }
 }
 
+/// The corners of a house at an angle are rounded to a tenth of a millimetre when they are typed or read from a file.
+fn typed(m: &ArchModel, degrees: f64) -> ArchModel {
+    let mut m = turned(m, degrees);
+    let round = |p: &mut Vec2| *p = Vec2::new((p.x * 1e4).round() / 1e4, (p.y * 1e4).round() / 1e4);
+    m.walls.iter_mut().flat_map(|w| [&mut w.start, &mut w.end]).for_each(round);
+    m.rooms.iter_mut().flat_map(|r| &mut r.polygon).for_each(round);
+    m
+}
+
+/// The wall between the two is as thick as the outside walls and in one line with them, or thinner; the garage stands out
+/// at one end or at both, or a wall ends free in it: whatever the angle, the floor beside it is the same.
+#[test]
+fn the_floor_beside_a_garage_is_the_same_at_every_angle() {
+    let mut scenes: Vec<(String, ArchModel, ArchId)> = Vec::new();
+    for thick in [0.1, 0.15, 0.2, 0.25] {
+        for (low, high) in [(0.0, 0.0), (-1.2, 0.0), (1.1, 5.9), (-1.0, 8.2)] {
+            let mut corners = vec![(0.0, 0.0), (5.1, 0.0)];
+            corners.extend((low != 0.0).then_some((5.1, low)));
+            corners.extend([(10.3, low), (10.3, if high == 0.0 { 7.0 } else { high })]);
+            corners.extend((high != 0.0).then_some((5.1, high)));
+            corners.extend((high != 0.0).then_some((5.1, 7.0)));
+            corners.push((0.0, 7.0));
+            let high = if high == 0.0 { 7.0 } else { high };
+            let mut m = round(&corners);
+            m.levels = vec![Level { name: "Main".into(), ..Default::default() }];
+            stem(&mut m, 0);
+            let (from, to) = (low.max(0.0), high.min(7.0));
+            let id = inside(&mut m, (5.1, from), (5.1, to));
+            m.walls.iter_mut().filter(|w| w.id == id).for_each(|w| w.thickness = thick);
+            room(&mut m, 0, &rect(0.1, 0.1, 5.1 - thick / 2.0, 6.9));
+            let id = room(&mut m, 0, &rect(5.1 + thick.max(if low < 0.0 || high > 7.0 { 0.2 } else { 0.0 }) / 2.0, low + 0.1, 10.2, high - 0.1));
+            make_garage(&mut m, id);
+            scenes.push((format!("{thick} from {low} to {high}"), m, id));
+        }
+    }
+    for (name, m, id) in scenes {
+        let count = |m: &ArchModel| {
+            let (list, frame) = (floor(m, 0), HouseFrame::make(m, None));
+            ([Joist, Rim, SillPlate].map(|r| of(&list, r).len()), frame.concrete().count(), said(m).len())
+        };
+        let straight = count(&m);
+        assert!(concrete(&m, ConcretePart::Stem).iter().map(|c| (c.z.1 - c.z.0).min(1.0)).sum::<f64>() > 0.0, "{name}: no stem");
+        for degrees in [0.0, 17.0, 26.6, 63.4, 90.0, 211.0] {
+            let m = typed(&m, degrees);
+            let name = format!("{name} at {degrees}");
+            assert_eq!(in_the_garage(&m, id), Vec::<String>::new(), "{name}");
+            assert_eq!(overlaps(&name, &members(&m)), Vec::<String>::new());
+            assert!(loose(&name, &m).is_empty(), "{:?}", loose(&name, &m));
+            assert_eq!(count(&m), straight, "{name}");
+        }
+    }
+}
+
 /// Rooms drawn by hand: over the middle of the walls, in the middle of the house, over nothing.
 #[test]
 fn a_garage_drawn_by_hand_never_panics_and_has_no_joists() {

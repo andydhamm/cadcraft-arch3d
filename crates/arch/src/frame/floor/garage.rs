@@ -125,9 +125,9 @@ impl<'a> Garages<'a> {
         all.iter().enumerate().map(one).collect()
     }
 
-    /// The wall of the level along the edge from `a` to `b` of a ring that has it on its right, with how far off its near
-    /// face is.
-    fn wall_along(&self, (a, b): (Vec2, Vec2)) -> Option<(&Wall, f64)> {
+    /// The walls of the level along the edge from `a` to `b` of a ring that has them on its right: how much of it each is
+    /// along, and how far off its near face is.
+    fn walls_along(&self, (a, b): (Vec2, Vec2)) -> Vec<(f64, f64, &Wall)> {
         let (dir, len) = ((b - a).normalized(), a.dist(b));
         let mut found: Vec<(f64, f64, &Wall)> = Vec::new();
         for (w, list) in self.strips.values().filter(|(w, _)| super::input::on_level(w, self.level)) {
@@ -142,6 +142,11 @@ impl<'a> Garages<'a> {
             }
         }
         found
+    }
+
+    /// The one that is along most of it.
+    fn wall_along(&self, e: (Vec2, Vec2)) -> Option<(&Wall, f64)> {
+        self.walls_along(e)
             .into_iter()
             .max_by(|x, y| x.0.total_cmp(&y.0).then(y.1.abs().total_cmp(&x.1.abs())).then(y.2.id.cmp(&x.2.id)))
             .map(|(_, face, w)| (w, face))
@@ -182,19 +187,36 @@ impl<'a> Garages<'a> {
     /// garages `next`.
     fn open_sides(&self, ring: &[Vec2], prints: &[Footprint], next: &[&[Vec2]]) -> Vec<Open> {
         let all: Vec<(Vec2, Vec2)> = sides(ring).collect();
-        let thick: Vec<Option<(ArchId, f64)>> = all.iter().map(|e| self.wall_along(*e).map(|(w, _)| (w.id, w.thickness))).collect();
-        let free = |k: usize| {
-            let (a, b) = all[k];
-            let out = -(b - a).normalized().perp() * (thick[k].map_or(0.0, |t| t.1) + PAST);
+        let free = |&(a, b): &(Vec2, Vec2)| {
+            // Past the outer face of every wall there: the outside wall can go on thicker from the one beside the house.
+            let deep = self
+                .walls_along((a, b))
+                .iter()
+                .map(|(_, face, w)| face + w.thickness)
+                .fold(None, |m: Option<f64>, d| Some(m.map_or(d, |m| m.max(d))));
+            let dir = (b - a).normalized();
+            let out = -dir.perp() * (deep.unwrap_or(0.0) + PAST);
             let behind = |ring: &[Vec2]| inside(ring, a + out, b + out);
             // A wall that ends in the garage has it on both sides: it counts for one of them.
-            let dir = (b - a).normalized();
-            let own = (thick[k].is_some() && (dir.x > 1e-6 || (dir.x > -1e-6 && dir.y > 0.0))).then_some(ring);
+            let own = (deep.is_some() && (dir.x > 1e-6 || (dir.x > -1e-6 && dir.y > 0.0))).then_some(ring);
             let garages: Vec<(f64, f64)> = next.iter().copied().chain(own).flat_map(behind).collect();
             let within = without(prints.iter().flat_map(|p| behind(&p.outer)).collect(), &garages);
-            without(vec![(0.0, a.dist(b))], &within).into_iter().filter(|s| s.1 - s.0 > SHORTEST).collect::<Vec<_>>()
+            let mut open: Vec<(f64, f64)> = Vec::new();
+            for (u, v) in without(vec![(0.0, a.dist(b))], &within).into_iter().filter(|s| s.1 - s.0 > SHORTEST) {
+                match open.last_mut().filter(|o| u - o.1 < STEP.1) {
+                    // A wall that ends there from the other side parts nothing.
+                    Some(o) => o.1 = v,
+                    None => open.push((u, v)),
+                }
+            }
+            // Each with the wall on it, and how far off the outer face of that is.
+            let with_wall = |(u, v): (f64, f64)| {
+                let wall = self.wall_along((a + dir * u, a + dir * v)).map(|(w, face)| (w.id, face + w.thickness));
+                (u, v, wall.map(|w| w.0), wall.map_or(0.0, |w| w.1))
+            };
+            open.into_iter().map(with_wall).collect::<Vec<_>>()
         };
-        let stretches: Vec<Vec<(f64, f64)>> = (0..all.len()).map(free).collect();
+        let stretches: Vec<Vec<(f64, f64, Option<ArchId>, f64)>> = all.iter().map(free).collect();
         let n = all.len();
         let mut out = Vec::new();
         for (k, (a, b)) in all.iter().enumerate() {
@@ -202,12 +224,11 @@ impl<'a> Garages<'a> {
             let (last, next) = ((k + n - 1) % n, (k + 1) % n);
             let way = |i: usize| (all[i].1 - all[i].0).normalized();
             // Round a corner that points out of the garage, with the open air on both sides of it.
-            let at = |i: usize, there: bool, turn: f64| (there && turn > 0.3).then(|| thick[i].map_or(0.0, |t| t.1));
-            let ends_open = stretches[last].iter().any(|s| s.1 > all[last].0.dist(all[last].1) - ON);
-            let begins_open = stretches[next].iter().any(|s| s.0 < ON);
-            for (u, v) in &stretches[k] {
-                let round = [at(last, *u < ON && ends_open, way(last).cross(dir)), at(next, *v > len - ON && begins_open, dir.cross(way(next)))];
-                out.push(Open { a: *a + dir * *u, b: *a + dir * *v, wall: thick[k].map(|t| t.0), thick: thick[k].map_or(0.0, |t| t.1), round });
+            let before = stretches[last].iter().find(|s| s.1 > all[last].0.dist(all[last].1) - ON).filter(|_| way(last).cross(dir) > 0.3);
+            let after = stretches[next].iter().find(|s| s.0 < ON).filter(|_| dir.cross(way(next)) > 0.3);
+            for (u, v, wall, thick) in stretches[k].iter().copied() {
+                let round = [before.filter(|_| u < ON).map(|s| s.3), after.filter(|_| v > len - ON).map(|s| s.3)];
+                out.push(Open { a: *a + dir * u, b: *a + dir * v, wall, thick, round });
             }
         }
         out
@@ -292,7 +313,7 @@ pub(super) fn beside(print: &Footprint, garages: &[Garage]) -> (Vec<Vec<Beside>>
     let mut inner = Vec::new();
     let mut out = Vec::new();
     for piece in pieces {
-        let Some(outer) = piece.first().map(|r| straightened(r, 1e-6)).filter(|r| r.len() >= 3 && polygon_area(r) > LEAST_FLOOR) else { continue };
+        let Some(outer) = piece.first().map(|r| straightened(r, ON)).filter(|r| r.len() >= 3 && polygon_area(r) > LEAST_FLOOR) else { continue };
         inner.extend(piece.iter().skip(1).map(|hole| crate::poly::ensure_ccw(hole)));
         out.push(without_steps(print, outer));
     }
@@ -317,7 +338,7 @@ fn straightened(ring: &[Vec2], off: f64) -> Vec<Vec2> {
     while k < out.len() && out.len() > 3 {
         let (a, b, c) = (out[(k + out.len() - 1) % out.len()], out[k], out[(k + 1) % out.len()]);
         let on_line = (c - a).normalized().cross(b - a).abs() < off && (b - a).dot(c - b) > 0.0;
-        if on_line || a.dist(b) < 1e-6 {
+        if on_line || a.dist(b) < off {
             out.remove(k);
             k = k.saturating_sub(1);
         } else {
@@ -329,11 +350,11 @@ fn straightened(ring: &[Vec2], off: f64) -> Vec<Vec2> {
 
 /// The edges of the floor `ring`, a piece of `print`, without the small steps beside a garage.
 fn without_steps(print: &Footprint, mut ring: Vec<Vec2>) -> Vec<Beside> {
-    let edges = |ring: &[Vec2]| sides(ring).map(|(a, b)| of_print(print, (a, b))).collect::<Vec<Beside>>();
+    let edges = |ring: &[Vec2]| sides(ring).flat_map(|e| of_print(print, e)).collect::<Vec<Beside>>();
     for _ in 0..ring.len() {
         let all = edges(&ring);
         let Some(less) = (0..all.len()).find_map(|k| without_step(&all, k)) else { break };
-        ring = straightened(&less, 1e-6);
+        ring = straightened(&less, ON);
     }
     edges(&ring)
 }
@@ -368,15 +389,48 @@ fn without_step(all: &[Beside], k: usize) -> Option<Vec<Vec2>> {
     Some((0..n).filter(|i| *i != on_line).map(|i| if i == kept_corner { to } else { all[i].a }).filter(|p| p.is_finite()).collect())
 }
 
-/// The edge from `a` to `b` of a floor: that of `print` it lies on, or one beside a garage.
-fn of_print(print: &Footprint, (a, b): (Vec2, Vec2)) -> Beside {
-    let dir = (b - a).normalized();
-    let shares = |e: &&FootprintEdge| {
-        let way = (e.b - e.a).normalized();
-        let on = |p: Vec2| way.cross(p - e.a).abs() < ON;
-        let (u, v) = ((e.a - a).dot(dir), (e.b - a).dot(dir));
-        on(a) && on(b) && way.dot(dir) > 0.0 && v.min(a.dist(b)) - u.max(0.0) > ON
+/// The line from `a` to `b` round a floor in edges: the stretches on the outline `print` of the building, each with its
+/// wall, and between them those beside a garage. A stretch no longer than the end of a wall goes with the one before it.
+fn of_print(print: &Footprint, (a, b): (Vec2, Vec2)) -> Vec<Beside> {
+    let (dir, len) = ((b - a).normalized(), a.dist(b));
+    let on_line = |p: Vec2| dir.cross(p - a).abs() < 2.0 * ON;
+    let mut own: Vec<(f64, f64, ArchId)> = print
+        .edges
+        .iter()
+        .filter(|e| on_line(e.a) && on_line(e.b) && (e.b - e.a).dot(dir) > 0.0)
+        .map(|e| (at_least(e.a, a, dir), (e.b - a).dot(dir).min(len), e.wall))
+        .filter(|(u, v, _)| v - u > STEP.1.min(len / 2.0))
+        .collect();
+    own.sort_by(|p, q| p.0.total_cmp(&q.0));
+    let mut out: Vec<Beside> = Vec::new();
+    let mut put = |wall: Option<ArchId>, u: f64, v: f64| {
+        let end = |t: f64| {
+            if t <= 0.0 {
+                a
+            } else if t >= len {
+                b
+            } else {
+                a + dir * t
+            }
+        };
+        out.push(Beside { wall, a: end(u), b: end(v), garage: wall.is_none(), ..Default::default() });
     };
-    let own = print.edges.iter().find(shares);
-    Beside { wall: own.map(|e| e.wall), a, b, garage: own.is_none(), ..Default::default() }
+    let mut from = 0.0;
+    for (n, (u, v, wall)) in own.iter().enumerate() {
+        let start = if u - from > STEP.1 { *u } else { from };
+        if start > from {
+            put(None, from, start);
+        }
+        let next = own.get(n + 1).map_or(len, |o| o.0);
+        from = if next - v > STEP.1 { *v } else { next };
+        put(Some(*wall), start, from);
+    }
+    if from < len {
+        put(None, from, len);
+    }
+    out
+}
+
+fn at_least(p: Vec2, a: Vec2, dir: Vec2) -> f64 {
+    (p - a).dot(dir).max(0.0)
 }
