@@ -731,6 +731,23 @@ fn a_small_tower_has_a_roof() {
     }
 }
 
+/// The walls of a small tower go up to its roof, as those of any building.
+#[test]
+fn the_walls_of_a_small_tower_reach_its_roof() {
+    for style in ["gable", "shed"] {
+        let mut s = ground(10.0, 3.0);
+        ring(&mut s, [1.0, 1.0, 5.0, 4.0], "Upper", 2.7);
+        ring(&mut s, [7.0, 3.0, 8.6, 4.6], "Upper", 2.7);
+        go(&mut s, "roofauto", json!({"level": "Upper", "overhang": 0.2, "pitch": 12, "style": style}));
+        let arch = s.doc().unwrap().arch.clone();
+        let tower: Vec<_> = arch.walls.iter().filter(|w| w.start.x > 6.5 && w.base_level > 0).map(|w| w.id).collect();
+        assert_eq!(tower.len(), 4);
+        let scene = cadcraft_arch3d::build(&arch);
+        let top = scene.meshes.iter().filter(|m| tower.contains(&m.object)).map(|m| m.bounds().max[2]).fold(0.0, f64::max);
+        assert!(top > 3.0 + 2.7 + 0.5, "{style} {top}");
+    }
+}
+
 /// A roof whose own walls are open stays as it was, and the reply says so.
 #[test]
 fn a_roof_over_open_walls_is_named_in_the_reply() {

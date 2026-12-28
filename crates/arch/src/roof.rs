@@ -77,10 +77,17 @@ pub fn outer_footprints(model: &ArchModel, level: u32) -> Vec<Footprint> {
     footprints_of(model, level, false, MIN_BUILDING)
 }
 
-/// The edges of every building's footprint on `level` under one roof, for looking up the edges of a
+/// The edges of every footprint on `level` under one roof ([`roofed_footprints`]), for looking up the edges of a
 /// wall; `outer` is the largest building's ring.
 pub fn level_footprint(model: &ArchModel, level: u32) -> Option<Footprint> {
-    under_one_roof(outer_footprints(model, level))
+    under_one_roof(roofed_footprints(model, level, false))
+}
+
+/// Whether [`level_footprint`] of `level` can change with `w`: a wall of the level, one of another that can reach up
+/// into it, or an outside wall below, where a tower stands on the building.
+pub fn shapes_footprint(model: &ArchModel, w: &Wall, level: u32) -> bool {
+    let height = |i: u32| model.levels.iter().find(|l| l.index == i).map(|l| l.elevation);
+    w.base_level == level || w.top_level.is_some() || (w.exterior && height(w.base_level) < height(level))
 }
 
 /// The footprints of a level's buildings as one: see [`level_footprint`].

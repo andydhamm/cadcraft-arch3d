@@ -12,7 +12,7 @@ use cadcraft_doc::arch::{
 };
 use cadcraft_geom::Vec2;
 
-use crate::roof::{Footprint, outer_footprints, under_one_roof};
+use crate::roof::{Footprint, outer_footprints, roofed_footprints, under_one_roof};
 
 #[cfg(test)]
 mod fit_tests;
@@ -186,12 +186,11 @@ impl Footprints {
     /// The footprint of `level` in `model`: the one in `old` where the walls are the same.
     fn of(&mut self, model: &ArchModel, level: u32, old: &mut Footprints) -> Arc<Outline> {
         let entry = self.made.entry(level).or_insert_with(|| {
-            // A wall of another level can reach up into this one.
-            let walls = || model.walls.iter().filter(|w| w.base_level == level || w.top_level.is_some());
+            let walls = || model.walls.iter().filter(|w| crate::roof::shapes_footprint(model, w, level));
             match old.made.remove(&level) {
                 Some((before, outline)) if walls().eq(&before) && old.levels == model.levels => (before, outline),
                 _ => {
-                    let all = outer_footprints(model, level);
+                    let all = roofed_footprints(model, level, false);
                     let mut rings: Vec<_> = all.iter().map(|f| f.outer.clone()).collect();
                     if rings.is_empty() {
                         // A wall from the level below that goes on past this one's walls leaves no ring: without it.
