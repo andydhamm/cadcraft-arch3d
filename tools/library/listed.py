@@ -53,10 +53,10 @@ def told_by(cli, entry, catalog):
         file = Path(home, 'steps.json')
         file.write_text(json.dumps(steps(entry, catalog)), encoding='utf-8')
         env = {**os.environ, 'CADCRAFT_LIBRARY_USER_DIR': str(Path(home, 'library'))}
-        run = subprocess.run([cli, 'run', '--metric', '--compact', '--cmd-file', str(file)], env=env, capture_output=True, text=True)
+        run = subprocess.run([cli, 'run', '--metric', '--cmd-file', str(file)], env=env, capture_output=True, text=True)
     replies = [json.loads(line) for line in run.stdout.splitlines() if line.startswith('{')]
     for reply in reversed(replies):
-        for pack in (reply.get('result') or reply).get('packs', []):
+        for pack in reply.get('packs', []):
             if pack['pack']['name'] == entry['name']:
                 return pack['pack']['items']
     raise SystemExit(f'the program listed nothing:\n{run.stderr[-2000:]}')
