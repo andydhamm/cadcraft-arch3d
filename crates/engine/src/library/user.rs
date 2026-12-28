@@ -887,11 +887,11 @@ mod tests {
         let r = s.execute("library.copy", &json!({"item": "sofa-futon"})).unwrap();
         assert_eq!(r["item"], json!("user:sofa-futon"), "{r}");
         s.execute("library.edit", &json!({"item": "user:sofa-futon", "name": "Guest futon", "notes": "for the den"})).unwrap();
-        let copy = s.execute("library.item", &json!({"id": "user:sofa-futon"})).unwrap();
+        let copy = s.execute("library.item", &json!({"item": "user:sofa-futon"})).unwrap();
         assert_eq!(copy["item"]["name"], json!("Guest futon"), "{copy}");
         assert_eq!(copy["item"]["readOnly"], json!(false), "{copy}");
         assert_eq!(copy["item"]["category"], json!("User catalog"), "the copy is in the User catalog: {copy}");
-        let stock = s.execute("library.item", &json!({"id": "sofa-futon"})).unwrap();
+        let stock = s.execute("library.item", &json!({"item": "sofa-futon"})).unwrap();
         assert_eq!(stock["item"]["name"], json!("Futon couch"), "{stock}");
         assert_eq!(stock["item"]["readOnly"], json!(true), "{stock}");
         let again = s.execute("library.copy", &json!({"item": "sofa-futon"})).unwrap();
@@ -910,7 +910,7 @@ mod tests {
         s.execute("library.copy", &json!({"item": "sofa-futon"})).unwrap();
         assert!(s.execute("library.edit", &json!({"item": "sofa-futon", "name": "Renamed"})).is_err(), "editing a stock item is refused");
         assert!(s.execute("library.delete", &json!({"item": "sofa-futon"})).is_err(), "deleting a stock item is refused");
-        let copy = s.execute("library.item", &json!({"id": "user:sofa-futon"})).unwrap();
+        let copy = s.execute("library.item", &json!({"item": "user:sofa-futon"})).unwrap();
         assert_eq!(copy["item"]["name"], json!("Futon couch"), "the copy is untouched: {copy}");
         let trash = s.execute("library.trash", &json!({"action": "list"})).unwrap();
         assert_eq!(trash["trash"], json!([]), "{trash}");
@@ -1060,7 +1060,7 @@ mod tests {
         // 0.2 m from w0's centre line (y = -0.1), 1.1 m along it from its start (-0.1, -0.1).
         let r = s.execute("library.place", &json!({"item": id, "at": [1.0, 0.1]})).unwrap();
         assert_eq!(r["via"], "door", "{r}");
-        assert_eq!(r["openings"][0]["host"], "w0", "{r}");
+        assert_eq!(r["openings"][0]["wall"], "w0", "{r}");
         let o = s.doc().unwrap().arch.openings[0].clone();
         assert_eq!(o.style, "hinged");
     }

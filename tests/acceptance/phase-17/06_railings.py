@@ -14,7 +14,7 @@ POSTS = [[0, 0], [0, 1.5], [0, 3], [4 / 3, 3], [8 / 3, 3], [4, 3], [4, 1.5], [4,
 P = [[4 / 3, 3, 0.5], [2, 3, 0.89], [2, 3, 0.07], [2, 3, 0.5], [2, 3, 0.95], [2, 3, 0.03]]
 
 # (a) The brief's railing.
-rr = run_ok([cmd('railing', {"path": PATH}), INSPECT17, probe_cmd(P)], "the brief's railing")
+rr = run_ok([cmd('railing', {"points": PATH}), INSPECT17, probe_cmd(P)], "the brief's railing")
 r = railings_of(inspected(rr))
 if len(r) != 1:
     fail(f"one railing: {[x.get('id') for x in r]}")
@@ -29,21 +29,21 @@ if not parts.get('railing'):
 print("ok: 8 posts at the path points and (0,1.5), (1.333,3), (2.667,3), (4,1.5); rails at 0.05..0.10 and 0.864..0.914; a panel")
 
 # (b) Spacing 1.0.
-rr = run_ok([cmd('railing', {"path": [[0, 0], [4, 0]], "postSpacing": 1.0}), INSPECT17, cmd('build3d', {})], "spacing 1.0")
+rr = run_ok([cmd('railing', {"points": [[0, 0], [4, 0]], "postSpacing": 1.0}), INSPECT17, cmd('build3d', {})], "spacing 1.0")
 if parts_of(rr).get('post') != 5:
     fail(f"a 4 m railing at spacing 1.0 has 5 posts: parts {parts_of(rr)}")
 same_points(railings_of(inspected(rr))[0].get('posts'), [[0, 0], [1, 0], [2, 0], [3, 0], [4, 0]], 1e-6, "posts at spacing 1.0")
 print("ok: spacing 1.0 on 4 m: 5 posts")
 
 # (c) Inset 0.2 (left of travel along +x is +y).
-rr = run_ok([cmd('railing', {"path": [[0, 0], [4, 0]], "inset": 0.2}), INSPECT17, probe_cmd([[4 / 3, 0.2, 0.5], [4 / 3, 0.0, 0.5]])], "inset 0.2")
+rr = run_ok([cmd('railing', {"points": [[0, 0], [4, 0]], "inset": 0.2}), INSPECT17, probe_cmd([[4 / 3, 0.2, 0.5], [4 / 3, 0.0, 0.5]])], "inset 0.2")
 same_points(railings_of(inspected(rr))[0].get('posts'), [[0, 0.2], [4 / 3, 0.2], [8 / 3, 0.2], [4, 0.2]], 1e-3, "posts moved 0.2 left of travel")
 expect_hits(rr, [([4 / 3, 0.2, 0.5], 'post'), ([4 / 3, 0.0, 0.5], None)], "the built railing follows the inset path")
 print("ok: inset 0.2: posts and parts at y 0.2, nothing on the path itself")
 
 # (d) Balusters: the first bay (post faces 0.045 .. 1.2883) sampled every 5 mm at z 0.5 shows gaps, none over 101.6 mm.
 xs = [round(0.05 + 0.005 * k, 4) for k in range(int((1.28 - 0.05) / 0.005) + 1)]
-rr = run_ok([cmd('railing', {"path": [[0, 0], [4, 0]], "style": "balusters"}), cmd('build3d', {"probe": [[x, 0.0, 0.5] for x in xs]})], "balusters")
+rr = run_ok([cmd('railing', {"points": [[0, 0], [4, 0]], "style": "balusters"}), cmd('build3d', {"probe": [[x, 0.0, 0.5] for x in xs]})], "balusters")
 got = probed(rr, [[x, 0.0, 0.5] for x in xs], -1, "balusters")
 runs, cur = [], None
 for x, g in zip(xs, got):

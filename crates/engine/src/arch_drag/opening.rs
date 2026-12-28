@@ -94,7 +94,7 @@ pub(super) fn preview(d: &Drawing, target: &DragTarget, press: Vec2, pointer: Ve
         SlideSnap::Opening => "opening",
     };
     let commit =
-        ((slide.offset - o.offset).abs() > 1e-9).then(|| ("arch.opening.move".to_string(), json!({"opening": target.id, "offset": slide.offset})));
+        ((slide.offset - o.offset).abs() > 1e-9).then(|| ("arch.opening.move".to_string(), json!({"id": target.id, "offset": slide.offset})));
     let near = slide.offset - o.width / 2.0;
     let far = slide.offset + o.width / 2.0;
     DragPreview {
@@ -132,7 +132,7 @@ mod tests {
         assert!(p.refused.is_none());
         let (cmd, params) = p.commit.expect("commit");
         assert_eq!(cmd, "arch.opening.move");
-        assert_eq!(params["opening"], "o0");
+        assert_eq!(params["id"], "o0");
         assert!((params["offset"].as_f64().unwrap_or(0.0) - 5.0).abs() < 0.06);
         assert!(p.snap.is_some());
         assert_eq!(p.outline.len(), 1);

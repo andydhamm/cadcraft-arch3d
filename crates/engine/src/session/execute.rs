@@ -4,7 +4,8 @@ impl Session {
     // ---------------- programmatic execution ----------------
 
     /// Run a command with JSON parameters (no dialogs). Records undo when the drawing changes. A
-    /// parameter the command does not know is named in the reply's `warnings`.
+    /// parameter a house command does not know is refused; one of any other command is named in the
+    /// reply's `warnings`.
     ///
     /// The command itself is guarded below, where its own panic can be told apart. This guard is
     /// for everything around it: the passes after a command (constraints, associativity, groups)
@@ -27,10 +28,17 @@ impl Session {
 
     /// Run a command by id, unless the automation roots, its own state or the block editor refuse it.
     fn execute_guarded(&mut self, id: &str, params: &Value) -> Result<Value> {
-        let spec = find_command(id).ok_or_else(|| EngineError::UnknownCommand(id.to_string()))?;
+        let spec = find_command(id).ok_or_else(|| {
+            // A command that has another name now says so: "unknown command `sheetset`: now it is `project.info`".
+            let now = cmd::arch::params::renamed::command(id).map(|now| format!("`: now it is `{now}")).unwrap_or_default();
+            EngineError::UnknownCommand(format!("{id}{now}"))
+        })?;
         if let Some(why) = crate::file_access::commands::refusal(spec.id) {
             return Err(EngineError::Disabled(spec.id.into(), why));
         }
+        // Before anything else looks at a parameter: a misspelled one must not be reported as, say,
+        // a missing material.
+        let params = &*cmd::arch::params::check(spec.id, params)?;
         // A command that may read a view's generated geometry gets a catch-up refresh while
         // deferral is on; the refresh is not part of the command's undo step.
         if self.views_deferred && !cmd::arch::views::defer_safe(spec.id) {

@@ -13,10 +13,10 @@ exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'p16lib.inc')
 tmp = tempfile.mkdtemp()
 SIZE = 400
 VIEWS = [("front", [0, -0.7, 0.2]), ("side", [0.7, 0, 0.2])]
-cmds = [cmd('library.place', {"item": "lamp-desk", "at": [0, 0]}), cmd('backdrop', {"kind": "colour", "colour": "#ffffff"})]
+cmds = [cmd('library.place', {"item": "lamp-desk", "at": [0, 0]}), cmd('backdrop', {"kind": "color", "color": "#ffffff"})]
 for name, eye in VIEWS:
-    cmds += [cmd('camera', {"save": name, "kind": "full", "eye": eye, "target": [0, 0, 0.2], "fov": 40}),
-             cmd('render', {"out": os.path.join(tmp, f'{name}.png'), "size": [SIZE, SIZE], "style": "technical", "camera": name})]
+    cmds += [cmd('camera', {"name": name, "kind": "full", "eye": eye, "target": [0, 0, 0.2], "fov": 40}),
+             cmd('render', {"path": os.path.join(tmp, f'{name}.png'), "size": [SIZE, SIZE], "style": "technical", "camera": name})]
 os.environ.setdefault('CADCRAFT_RENDER_ADAPTER', 'fallback')
 os.environ.setdefault('CADCRAFT_LIBRARY_USER_DIR', tempfile.mkdtemp())
 run_ok(cmds, "the desk lamp rendered technical from the front and from the side")

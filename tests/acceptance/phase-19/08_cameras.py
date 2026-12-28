@@ -19,7 +19,7 @@ SET = HOUSE1 + [SITE, cmd('window', {"wall": "w0", "offset": 2.0, "width": 1.2, 
 POSE = {"kind": "full", "eye": [-6, -6], "eyeHeight": 1.6, "target": [4, 2.5, 1.2], "fov": 50}
 INLINE = {"kind": "full", "eye": [-6, -6, 1.6], "target": [4, 2.5, 1.2], "fov": 50}
 GLOBAL = [cmd('look', {"exposure": {"ev100": 12}, "sun": {"angle": "noon"}, "lightSet": "Day"}),
-          cmd('backdrop', {"kind": "colour", "colour": "#204060"})]
+          cmd('backdrop', {"kind": "color", "color": "#204060"})]
 PT = {"spp": 4, "seed": 7, "bounces": 1}
 n = [0]
 
@@ -57,12 +57,12 @@ cl, rcl = shot(INLINE, style="clay", exposure={"ev100": 6}, sun={"angle": "eveni
 tl, rtl = shot(INLINE, style="technical", exposure={"ev100": 6}, sun={"angle": "evening"}, lightSet="Evening")
 LOOK = {"exposure": {"ev100": 6}, "sun": {"angle": "evening"}, "lightSet": "Evening"}
 rows, rs = rendered(SET + [
-    cmd('camera', dict(POSE, save="dusk", technique="standard", **LOOK)),
-    cmd('camera', dict(POSE, save="pathcam", technique="path", **LOOK)),
-    cmd('camera', dict(POSE, save="claycam", technique="clay", **LOOK)),
-    cmd('camera', dict(POSE, save="techcam", technique="technical", **LOOK)),
+    cmd('camera', dict(POSE, name="dusk", technique="standard", **LOOK)),
+    cmd('camera', dict(POSE, name="pathcam", technique="path", **LOOK)),
+    cmd('camera', dict(POSE, name="claycam", technique="clay", **LOOK)),
+    cmd('camera', dict(POSE, name="techcam", technique="technical", **LOOK)),
     ra1, rp1, rc1, rt1, rcl, rtl] + GLOBAL + [ra2, rp2, rinl,
-    cmd('camera.orbit', {"name": "dusk", "azimuth": 30}), cmd('arch.inspect', {"cameras": True}), rorb,
+    cmd('camera.orbit', {"name": "dusk", "azimuthBy": 30}), cmd('arch.inspect', {"cameras": True}), rorb,
     cmd('camera.reset', {"name": "dusk"}), cmd('arch.inspect', {"cameras": True}), rrst], "camera looks")
 if len(rs) != 11:
     fail(f"eleven render replies: {len(rs)}")
@@ -94,8 +94,8 @@ s3, rs3 = shot("skycam")
 s4, rs4 = shot("skycam", final="path", **PT)
 s5, rs5 = shot({"kind": "full", "eye": [-6, -6, 1.6], "target": [4, 2.5, 3.0], "fov": 60})
 rendered(SET + [cmd('backdrop', {"kind": "image", "item": "own:backdrop-sky", "projection": "equirect"}),
-                cmd('camera', dict(SKY, save="skycam")), rs1, rs2,
-                cmd('backdrop', {"kind": "colour", "colour": "#204060"}), rs3, rs4, rs5], "a camera with a picture backdrop")
+                cmd('camera', dict(SKY, name="skycam")), rs1, rs2,
+                cmd('backdrop', {"kind": "color", "color": "#204060"}), rs3, rs4, rs5], "a camera with a picture backdrop")
 if digest(s1) != digest(s3) or digest(s2) != digest(s4):
     fail("(f) `skycam` keeps its picture backdrop after the global backdrop becomes a colour (raster and path)")
 if digest(s5) == digest(s1):
@@ -106,22 +106,22 @@ print("ok: (f) a camera keeps its picture backdrop")
 UP = [cmd('level', {"above": 0, "name": "Upper"}),
       cmd('wall', {"points": [[0, 0], [4, 0], [4, 5], [0, 5], [0, 0]], "thickness": 0.2, "height": 2.4, "exterior": True,
                    "level": "Upper"}),
-      cmd('roomdetect', {"level": "Upper"}), cmd('roofauto', {"pitchRise": 6, "pitchRun": 12, "overhang": 0.5, "level": "Upper"})]
+      cmd('roomdetect', {"level": "Upper"}), cmd('roofauto', {"pitch": 6, "overhang": 0.5, "level": "Upper"})]
 OV = {"azimuth": 0, "elevation": 89, "target": [4, 2.5, 0], "distance": 30}
 P = [6.5, 1.5, 0]
-rows = run_ok(HOUSE1 + UP + [cmd('camera', dict(OV, save="ov0", kind="overview", level=0, cutaway=True)),
-                             cmd('camera', dict(OV, save="ov1", kind="overview", level=1, lowerLevels=True)),
-                             cmd('camera', dict(OV, save="ov1x", kind="overview", level=1, lowerLevels=False)),
-                             render_cmd(os.path.join(tmp, 'ov0.png'), "ov0", SIZE, samples=[P]),
+rows = run_ok(HOUSE1 + UP + [cmd('camera', dict(OV, name="ov0", kind="overview", level=0, cutaway=True)),
+                             cmd('camera', dict(OV, name="ov1", kind="overview", level=1, lowerLevels=True)),
+                             cmd('camera', dict(OV, name="ov1x", kind="overview", level=1, lowerLevels=False)),
+                             render_cmd(os.path.join(tmp, 'ov0.png'), "ov0", SIZE, samplePoints=[P]),
                              cmd('arch.inspect', {"rooms": True})], "overview cameras")
 r = nth_render(rows, -1, "overview render")
 px = r['samples'][0].get('pixel') if r.get('samples') else None
 if not (isinstance(px, list) and len(px) == 2):
     fail(f"(d) the overview render places P = (6.5, 1.5, 0) on a pixel: {r.get('samples')}")
 room_b = room_at(inspected(rows), 6.5, 1.5)
-rows = run_ok(HOUSE1 + UP + [cmd('camera', dict(OV, save="ov0", kind="overview", level=0, cutaway=True)),
-                             cmd('camera', dict(OV, save="ov1", kind="overview", level=1, lowerLevels=True)),
-                             cmd('camera', dict(OV, save="ov1x", kind="overview", level=1, lowerLevels=False))] +
+rows = run_ok(HOUSE1 + UP + [cmd('camera', dict(OV, name="ov0", kind="overview", level=0, cutaway=True)),
+                             cmd('camera', dict(OV, name="ov1", kind="overview", level=1, lowerLevels=True)),
+                             cmd('camera', dict(OV, name="ov1x", kind="overview", level=1, lowerLevels=False))] +
               [cmd('pick3d', {"camera": c, "size": list(SIZE), "pixel": px}) for c in ("ov0", "ov1", "ov1x")], "overview picks")
 h = [p['hit'] for p in rows if isinstance(p, dict) and 'hit' in p]
 if len(h) != 3:

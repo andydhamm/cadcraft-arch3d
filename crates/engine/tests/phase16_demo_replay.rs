@@ -35,12 +35,12 @@ fn demo_has_no_duplicate_level1_step() {
 fn demo_edits_detected_rooms() {
     // After roomdetect, the demo should edit rooms by id, not create new ones
     let steps = load_demo();
-    let room_steps: Vec<&Value> = steps.iter().filter(|s| s["cmd"] == "room").collect();
+    let room_steps: Vec<&Value> = steps.iter().filter(|s| s["cmd"] == "room.edit").collect();
     assert_eq!(room_steps.len(), 4, "expected 4 room edit steps");
     for step in &room_steps {
         assert!(step["params"].get("id").is_some(), "room step should have id");
-        // Should not have "points" (that would be creating a new room)
-        assert!(step["params"].get("points").is_none(), "room step should edit by id, not create with points");
+        // Should not have "polygon" (that would be creating a new room)
+        assert!(step["params"].get("polygon").is_none(), "room step should edit by id, not create with a polygon");
     }
 }
 
@@ -50,7 +50,7 @@ fn demo_livingvault_camera_looks_into_vault() {
     let steps = load_demo();
     let cam_steps: Vec<&Value> = steps.iter().filter(|s| s["cmd"] == "camera").collect();
     assert_eq!(cam_steps.len(), 2, "expected 2 camera steps");
-    let living_vault = cam_steps.iter().find(|s| s["params"]["save"] == "LivingVault").expect("LivingVault camera");
+    let living_vault = cam_steps.iter().find(|s| s["params"]["name"] == "LivingVault").expect("LivingVault camera");
     let eye = living_vault["params"]["eye"].as_array().expect("eye array");
     let target = living_vault["params"]["target"].as_array().expect("target array");
     // Eye should be at a reasonable height (not looking straight up)

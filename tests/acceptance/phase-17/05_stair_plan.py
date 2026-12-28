@@ -4,7 +4,7 @@
 # line, the 8 nosing lines beyond dashed, and a walk arrow labelled UP; on the upper level the part seen through the
 # well is solid and labelled DN. All of it is centred on `start` (each nosing line spans y 0.5..1.5, the first at
 # x 1.975) and reaches the DXF export as CADCRAFT-STAIR proxies on the stair's layer (dashed ones with linetype DASHED).
-# planCut 1.5 moves the break (8 solid, 7 dashed). The two level plans render differently and not blank.
+# planCutHeight 1.5 moves the break (8 solid, 7 dashed). The two level plans render differently and not blank.
 # A stub (the old outline and riser lines, or no proxies) fails.
 # needs: p17-observables, p17-commands, p17-scene-plumbing, p17-stair-plan
 import os
@@ -75,7 +75,7 @@ artifact(p1, 'stair-plan-level-1.png')
 artifact(p2, 'stair-plan-level-2.png')
 print("ok: the two plan images differ and are not blank")
 
-run_ok(HOUSE2 + [STAIR5, cmd('stair.edit', {"id": "s0", "planCut": 1.5}), cmd('export', {"path": l1b, "level": 0})], "planCut 1.5")
-check_lower(l1b, 8, "the level-1 plan with planCut 1.5")
-print("ok: planCut 1.5: 8 solid, 7 dashed")
+run_ok(HOUSE2 + [STAIR5, cmd('stair.edit', {"id": "s0", "planCutHeight": 1.5}), cmd('export', {"path": l1b, "level": 0})], "planCutHeight 1.5")
+check_lower(l1b, 8, "the level-1 plan with planCutHeight 1.5")
+print("ok: planCutHeight 1.5: 8 solid, 7 dashed")
 print("PASS 05")

@@ -13,7 +13,7 @@
 import os
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'p18lib.inc')).read())
 
-CROWN = cmd('room.moldings', {"room": "r0", "moldings": [{"kind": "crown"}]})
+CROWN = cmd('room.moldings', {"id": "r0", "moldings": [{"kind": "crown"}]})
 SOFFIT = cmd('soffit', {"rect": [[1.05, 2.45], [3.05, 3.05]], "bottom": 2.1})
 P_SOFFIT = probe_cmd([[2.0, 2.44, 2.35]])
 
@@ -30,7 +30,7 @@ print("ok: crown 15.2 round the soffit, 12.0 once it opts out")
 # 2. A tray under a hip roof.
 TRAY = cmd('tray', {"room": "r0", "inset": 0.6, "depth": 0.2})
 P_TRAY = probe_cmd([[2.0, 0.70, 2.55], [2.0, 1.5, 2.55]])
-rr = run_ok(MOLD_ROOM + [CROWN, cmd('roofauto', {"pitchRise": 6, "pitchRun": 12}), TRAY, INSPECT18, P_TRAY], "the crown with a tray")
+rr = run_ok(MOLD_ROOM + [CROWN, cmd('roofauto', {"pitch": 6}), TRAY, INSPECT18, P_TRAY], "the crown with a tray")
 insp = inspected(rr)
 tr = objects_named(insp, 'trays', 'trays') if isinstance(insp.get('trays'), list) else []
 crown = molding_of(insp, 'r0', 'crown')

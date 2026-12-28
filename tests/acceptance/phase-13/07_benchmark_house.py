@@ -29,8 +29,8 @@ print(f"joins from the wall geometry: {joins}")
 if min(joins.values()) < 8:
     fail(f"at least 8 L, 8 T and 8 X joins: {joins}")
 wall_by = {w['id']: w for w in walls}
-doors = [o for o in ops if o.get('kind') == 'door' and wall_by.get(o.get('host'), {}).get('exterior') is False]
-windows = [o for o in ops if o.get('kind') == 'window' and wall_by.get(o.get('host'), {}).get('exterior') is True]
+doors = [o for o in ops if o.get('kind') == 'door' and wall_by.get(o.get('wall'), {}).get('exterior') is False]
+windows = [o for o in ops if o.get('kind') == 'window' and wall_by.get(o.get('wall'), {}).get('exterior') is True]
 if not (150 <= len(ops) <= 170) or len(doors) < 40 or len(windows) < 40:
     fail(f"150 to 170 openings with at least 40 doors in partitions and 40 windows in the exterior: {len(ops)}, "
          f"{len(doors)} doors, {len(windows)} windows")
@@ -61,7 +61,7 @@ dx, dy = b['to'][0] - b['from'][0], b['to'][1] - b['from'][1]
 ax, ay = w['end'][0] - w['start'][0], w['end'][1] - w['start'][1]
 if abs(math.hypot(dx, dy) - 0.3) > 1e-9 or abs(dx * ay - dy * ax) > 1e-9 * math.hypot(ax, ay):
     fail(f"bench 'to' is 0.3 m from 'from' along the wall's axis: {b}")
-st = lambda to: cmd('arch.wall.stretch', {"wall": b['wall'], "end": b['end'], "to": to})
+st = lambda to: cmd('arch.wall.stretch', {"id": b['wall'], "end": b['end'], "to": to})
 rc, rr2, so2, se2 = run([SAMPLE, st(b['to']), INS, st(b['from']), INS])
 if was_refused(rc, se2):
     fail(f"the bench stretch and its way back succeed: {se2[-400:]}")

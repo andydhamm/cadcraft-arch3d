@@ -290,12 +290,12 @@ def plan(levels, views, sheets, with_set, size=(960, 720), spp=64, with_photo=Fa
     for c in CAMERAS:
         f = file_name('camera', c, '.png')
         look = INDOOR_LOOK if c in INDOOR_CAMERAS else {}
-        add(f, 'camera', c, [('render', {'out': f, 'size': size, 'camera': c, **look})])
+        add(f, 'camera', c, [('render', {'path': f, 'size': size, 'camera': c, **look})])
     night = {**NIGHT_LOOK, 'final': 'path', 'spp': spp} if with_set else {'sun': False, 'lightSet': 'Evening'}
-    add('night.png', 'night', 'Front', [('render', {'out': 'night.png', 'size': size, 'camera': 'Front', **night})])
-    add('path.png', 'path', 'default', [('render', {'out': 'path.png', 'size': size, 'final': 'path', 'spp': spp})])
-    add('clay.png', 'clay', 'default', [('render', {'out': 'clay.png', 'size': size, 'style': 'clay'})])
-    add('technical.png', 'technical', 'default', [('render', {'out': 'technical.png', 'size': size, 'style': 'technical'})])
+    add('night.png', 'night', 'Front', [('render', {'path': 'night.png', 'size': size, 'camera': 'Front', **night})])
+    add('path.png', 'path', 'default', [('render', {'path': 'path.png', 'size': size, 'final': 'path', 'spp': spp})])
+    add('clay.png', 'clay', 'default', [('render', {'path': 'clay.png', 'size': size, 'style': 'clay'})])
+    add('technical.png', 'technical', 'default', [('render', {'path': 'technical.png', 'size': size, 'style': 'technical'})])
     for k in ('glb', 'ifc', 'obj'):
         add(f'showcase.{k}', 'export', k, [('export', {'path': f'showcase.{k}'})])
     if not with_set:
@@ -303,13 +303,13 @@ def plan(levels, views, sheets, with_set, size=(960, 720), spp=64, with_photo=Fa
     # Everything below is the full gallery (`--full`): a plain run stays what phase-15 check 11 has always run.
     for c in LOOK_CAMERAS:
         f = file_name('camera', c, '.png')
-        params = {'camera': c, 'size': size, 'out': f}
+        params = {'camera': c, 'size': size, 'path': f}
         if c in ('dusk', 'noon-hdri'):
             params['spp'] = spp  # their technique path-traces by itself
         add(f, 'look', c, [('render', params)])
     for s in STYLES:
         f = file_name('style', s, '.png')
-        add(f, 'style', s, [('render', {'camera': STYLE_CAMERA, 'size': size, 'out': f, 'style': s})])
+        add(f, 'style', s, [('render', {'camera': STYLE_CAMERA, 'size': size, 'path': f, 'style': s})])
     # The photoreal run (phase 22) is added after the look cameras, only when `with_photo` is True
     # (i.e. `--full` without `--no-photo`): replay the house plus the phase-22 camera script into
     # photo.dxf, then, per photoreal camera, its ladder (8 rungs + a contact sheet in a folder)
@@ -320,10 +320,10 @@ def plan(levels, views, sheets, with_set, size=(960, 720), spp=64, with_photo=Fa
         budget = {'timeBudget': photo_budget} if photo_budget else {}
         for cam, folder in zip(PHOTO_CAMERA_NAMES, PHOTO_FOLDERS):
             ladder_dir = f'ladder-{folder}'
-            add(ladder_dir, 'ladder', cam, [('render.ladder', {'camera': cam, 'out': ladder_dir, 'size': [640, 400], **budget})])
+            add(ladder_dir, 'ladder', cam, [('render.ladder', {'camera': cam, 'path': ladder_dir, 'size': [640, 400], **budget})])
         for cam, folder in zip(PHOTO_CAMERA_NAMES, PHOTO_FOLDERS):
             f = file_name('photoreal', folder, '.png')
-            add(f, 'photoreal', cam, [('render', {'camera': cam, 'size': [1920, 1080], 'out': f, **budget})])
+            add(f, 'photoreal', cam, [('render', {'camera': cam, 'size': [1920, 1080], 'path': f, **budget})])
     replay = ['--cmd-file', SCRIPT]
     for sp in SET_SCRIPTS:
         replay += ['--cmd-file', sp]
@@ -430,7 +430,7 @@ def main(argv):
 
     def resolve(c):
         name, params = c
-        return cmd(name, {k: (p(v) if k in ('path', 'out') and isinstance(v, str) else v) for k, v in params.items()})
+        return cmd(name, {k: (p(v) if k == 'path' and isinstance(v, str) else v) for k, v in params.items()})
 
     skip_set = a.no_set or not a.full
     try:

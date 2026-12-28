@@ -40,7 +40,8 @@ pub(crate) fn inspect_decks(model: &ArchModel, p: &Value, out: &mut JsonMap<Stri
                 "id": room_label(r.id),
                 "name": r.name,
                 "level": r.level,
-                "top": elevation + r.deck_height.unwrap_or(0.0),
+                "height": r.deck_height.unwrap_or(0.0),
+                "topZ": elevation + r.deck_height.unwrap_or(0.0),
                 "boardDirection": boards,
                 "ledger": null,
                 "joists": [],
@@ -153,7 +154,7 @@ mod tests {
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0]["id"], "r3");
         assert_eq!(rows[1]["id"], "r4");
-        assert_eq!(rows[1]["top"], 1.2);
+        assert_eq!((&rows[1]["height"], &rows[1]["topZ"]), (&json!(1.2), &json!(1.2)));
     }
 
     #[test]
@@ -161,7 +162,7 @@ mod tests {
         let mut m = model(None);
         m.rooms[0].deck_height = None;
         let rows = rows(&m);
-        assert_eq!(rows[0]["top"], 0.0);
+        assert_eq!((&rows[0]["height"], &rows[0]["topZ"]), (&json!(0.0), &json!(0.0)));
     }
 
     #[test]

@@ -18,11 +18,7 @@ fn house() -> Session {
     run(&mut s, "wall", json!({"points":[[0,0],[10,0],[10,8],[0,8],[0,0]],"thickness":0.2,"height":2.4,"exterior":true}));
     run(&mut s, "door", json!({"wall":"w0","offset":3.0,"width":0.9,"height":2.1,"style":"hinged"}));
     run(&mut s, "roomdetect", json!({}));
-    run(
-        &mut s,
-        "roofauto",
-        json!({"pitchRise":6,"pitchRun":12,"overhang":0.5,"walls":[{"wall":"w0","directive":"gable"},{"wall":"w2","directive":"gable"}]}),
-    );
+    run(&mut s, "roofauto", json!({"pitch":6,"overhang":0.5,"walls":[{"wall":"w0","roof":"gable"},{"wall":"w2","roof":"gable"}]}));
     s
 }
 
@@ -51,7 +47,7 @@ fn span(v: &Value, id: &str) -> (f64, f64) {
 #[test]
 fn elevation_creates_a_linked_view_with_lines_and_dims() {
     let mut s = house();
-    let r = run(&mut s, "elevation", json!({"side":"south","insert":[0,-20]}));
+    let r = run(&mut s, "elevation", json!({"side":"south","at":[0,-20]}));
     assert_eq!(r["view"], "v0");
     assert_eq!(r["handle"], "a0030000");
     assert_eq!(r["name"], "South Elevation");
@@ -95,7 +91,7 @@ fn section_defaults_to_the_left_normal_and_a_numbered_name() {
     assert_eq!(vs[0]["kind"], "section");
     assert_eq!(vs[0]["layer"], "A-SECT");
     assert!(f(&vs[0]["look"][0]).abs() < 1e-12 && (f(&vs[0]["look"][1]) - 1.0).abs() < 1e-12, "{}", vs[0]["look"]);
-    assert_eq!(vs[0]["cut"], json!([[-1.0, 4.0], [11.0, 4.0]]));
+    assert_eq!(json!([vs[0]["from"], vs[0]["to"]]), json!([[-1.0, 4.0], [11.0, 4.0]]));
     assert!((f(&vs[1]["look"][0]) + 1.0).abs() < 1e-12, "left normal of a north-pointing cut is -x: {}", vs[1]["look"]);
     let d = s.doc().map(|d| (d.layer("A-SECT").is_some(), d.layer("A-SECT-MCUT").is_some()));
     assert_eq!(d.ok(), Some((true, true)));
@@ -105,11 +101,11 @@ fn section_defaults_to_the_left_normal_and_a_numbered_name() {
 fn moving_a_window_regenerates_the_view_with_no_other_command() {
     let mut s = house();
     run(&mut s, "window", json!({"wall":"w0","offset":6.0,"width":1.2,"height":1.2,"sill":0.9,"style":"slider"}));
-    run(&mut s, "elevation", json!({"side":"south","insert":[0,-20]}));
+    run(&mut s, "elevation", json!({"side":"south","at":[0,-20]}));
     let before = views(&mut s);
     let (b0, b1) = span(&before[0], "o1");
     let door = span(&before[0], "o0");
-    run(&mut s, "arch.opening.move", json!({"opening":"o1","offset":7.0}));
+    run(&mut s, "arch.opening.move", json!({"id":"o1","offset":7.0}));
     let after = views(&mut s);
     let (a0, a1) = span(&after[0], "o1");
     assert!((a0 - b0 - 1.0).abs() < 1e-6 && (a1 - b1 - 1.0).abs() < 1e-6, "{b0}..{b1} -> {a0}..{a1}");
@@ -121,9 +117,9 @@ fn moving_a_window_regenerates_the_view_with_no_other_command() {
 fn undo_restores_the_previous_view_geometry() {
     let mut s = house();
     run(&mut s, "window", json!({"wall":"w0","offset":6.0,"width":1.2,"height":1.2,"sill":0.9,"style":"slider"}));
-    run(&mut s, "elevation", json!({"side":"south","insert":[0,-20]}));
+    run(&mut s, "elevation", json!({"side":"south","at":[0,-20]}));
     let before = views(&mut s);
-    run(&mut s, "arch.opening.move", json!({"opening":"o1","offset":7.0}));
+    run(&mut s, "arch.opening.move", json!({"id":"o1","offset":7.0}));
     assert_ne!(span(&views(&mut s)[0], "o1"), span(&before[0], "o1"));
     run(&mut s, "u", json!({}));
     let back = views(&mut s);
@@ -152,7 +148,7 @@ fn views_regenerate_after_opening_a_drawing() {
 #[test]
 fn hostile_view_params_are_refused_and_change_nothing() {
     let mut s = house();
-    run(&mut s, "elevation", json!({"side":"south","insert":[0,-20]}));
+    run(&mut s, "elevation", json!({"side":"south","at":[0,-20]}));
     let base = (views(&mut s), run(&mut s, "arch.inspect", json!({})));
     let bad: Vec<(&str, Value)> = vec![
         ("elevation", json!({})),
@@ -160,7 +156,7 @@ fn hostile_view_params_are_refused_and_change_nothing() {
         ("elevation", json!({"look":[0,0]})),
         ("elevation", json!({"look":[1e308,1e308]})),
         ("elevation", json!({"look":["a",1]})),
-        ("elevation", json!({"side":"south","insert":[1e308,0]})),
+        ("elevation", json!({"side":"south","at":[1e308,0]})),
         ("elevation", json!({"side":"south","scale":0})),
         ("elevation", json!({"side":"south","scale":-50})),
         ("elevation", json!({"side":"south","scale":1e9})),
@@ -172,7 +168,7 @@ fn hostile_view_params_are_refused_and_change_nothing() {
         ("section", json!({"from":[0,0]})),
         ("section", json!({"from":[-1,4],"to":[11,4],"depth":-1})),
         ("section", json!({"from":[-1,4],"to":[1e308,4]})),
-        ("view.delete", json!({"view":"v9"})),
+        ("view.delete", json!({"id":"v9"})),
         ("view.delete", json!({})),
     ];
     for (c, p) in bad {
@@ -190,7 +186,7 @@ fn view_delete_removes_the_view() {
     let vs = views(&mut s);
     assert_eq!(vs[1]["name"], "Elevation 2");
     assert!((f(&vs[1]["look"][0]) - 0.6).abs() < 1e-12 && (f(&vs[1]["look"][1]) - 0.8).abs() < 1e-12);
-    assert_eq!(run(&mut s, "view.delete", json!({"view":"v0"})), json!({"deleted":"v0"}));
+    assert_eq!(run(&mut s, "view.delete", json!({"id":"v0"})), json!({"deleted":"v0"}));
     let vs = views(&mut s);
     assert_eq!(vs.len(), 1);
     assert_eq!(vs[0]["id"], "v1");
@@ -211,11 +207,12 @@ fn inspect_views_reports_the_documented_fields() {
         "name",
         "kind",
         "look",
-        "cut",
+        "from",
+        "to",
         "depth",
         "scope",
         "scale",
-        "insert",
+        "at",
         "dimensions",
         "layer",
         "revision",
@@ -246,9 +243,9 @@ fn inspect_views_reports_the_documented_fields() {
     }
     assert_eq!(vs[1]["id"], "v1");
     assert_eq!(vs[1]["handle"], "a0030001");
-    assert_eq!(vs[1]["cut"], Value::Null);
+    assert_eq!(json!([vs[1]["from"], vs[1]["to"]]), json!([null, null]));
     assert_eq!(vs[1]["depth"], Value::Null);
-    assert_eq!(vs[1]["insert"], json!([0.0, -30.0]));
+    assert_eq!(vs[1]["at"], json!([0.0, -30.0]));
 }
 
 #[test]

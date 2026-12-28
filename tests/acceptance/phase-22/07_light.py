@@ -16,7 +16,7 @@ XS = [0.15 - 0.06 + 0.003 * i for i in range(41)]
 
 
 def profile(disc):
-    cmds = [POLE] + [cmd('illuminance', {'point': [x, Y, 0.0], 'normal': [0, 0, 1], 'method': 'path', 'spp': 2048, 'bounces': 0, 'seed': 3,
+    cmds = [POLE] + [cmd('illuminance', {'at': [x, Y, 0.0], 'normal': [0, 0, 1], 'method': 'path', 'spp': 2048, 'bounces': 0, 'seed': 3,
                                          'sun': {'azimuth': 180, 'elevation': 30, 'disc': disc}, 'sky': False}) for x in XS]
     rows = run_ok(cmds, 'illuminance across the shadow edge (disc %g)' % disc, timeout=3000)
     lux = [num(r['lux'], 'lux') for r in rows if isinstance(r, dict) and 'lux' in r and 'method' in r]
@@ -47,7 +47,7 @@ print('ok: (a) sun disc penumbra')
 
 # (b) clamp.
 CAM = {'kind': 'full', 'eye': [0.0, -3.0, 1.0], 'target': [0.0, -1.5, 0.0], 'fov': 40}
-SCN = calib([obj('box', [0.0, 0.0, -0.05], [6.0, 6.0, 0.1], color=[0.9, 0.9, 0.9], metallic=1.0, roughness=0.15),
+SCN = calib([obj('box', [0.0, 0.0, -0.05], [6.0, 6.0, 0.1], color=[0.9, 0.9, 0.9], metalness=1.0, roughness=0.15),
              obj('sphere', [0.0, 1.5, 3.0], 0.1, color=[0, 0, 0], emission=1.0e6, segments=24)])
 q = pt(spp=64, bounces=2, sun={'on': False}, exposure={'ev100': 10})
 po, pc = os.path.join(tmp, 'open.pfm'), os.path.join(tmp, 'clamped.pfm')

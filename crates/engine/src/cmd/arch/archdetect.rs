@@ -16,7 +16,6 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("archdetect", "Detect from Linework", run_archdetect)
             .menu(&["Architecture", "Detect", "Detect from Linework"])
-            .params("{dryRun?: bool, accept?: \"all\" | [ids], minConfidence?: 0..1, units?: mm|cm|dm|m|in|ft, layers?: [names]}")
             .interactive(|_| Ok(Box::new(ArchDetectM))),
     ]
 }

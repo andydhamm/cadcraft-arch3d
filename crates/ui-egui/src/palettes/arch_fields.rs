@@ -81,20 +81,20 @@ const OPENING: &[Spec] = &[
 const ROOM: &[Spec] = &[
     ("name", "Name", "name", Text),
     ("type", "Room type", "room_type", Text),
-    ("ceiling", "Ceiling height", "ceiling_height", Length),
-    ("floor", "Floor height", "floor_height", Length),
+    ("ceilingHeight", "Ceiling height", "ceiling_height", Length),
+    ("floorHeight", "Floor height", "floor_height", Length),
     ("flatCeiling", "Flat ceiling", "flat_ceiling", Bool),
 ];
-const DECK: &[Spec] = &[("height", "Deck height", "deck_height", Length), ("boards", "Board angle", "deck_boards", Number)];
+const DECK: &[Spec] = &[("height", "Deck height", "deck_height", Length), ("boardDirection", "Board angle", "deck_boards", Number)];
 const STAIR: &[Spec] = &[
     ("width", "Width", "width", Length),
-    ("tread", "Tread depth", "tread_depth", Length),
+    ("treadDepth", "Tread depth", "tread_depth", Length),
     ("risers", "Risers", "risers", Number),
     ("openRisers", "Open risers", "open_risers", Bool),
-    ("underside", "Underside", "underside", Number),
-    ("planCut", "Plan cut", "plan_cut", Number),
+    ("undersideDepth", "Underside", "underside", Number),
+    ("planCutHeight", "Plan cut", "plan_cut", Number),
 ];
-const STAIR_FACTS: &[Spec] = &[("rise", "Rise", "rise", Length), ("riserHeight", "Riser height", "riser_height", Length)];
+const STAIR_FACTS: &[Spec] = &[("totalRise", "Rise", "rise", Length), ("riserHeight", "Riser height", "riser_height", Length)];
 const RAILING: &[Spec] = &[
     ("height", "Height", "height", Length),
     ("thickness", "Thickness", "thickness", Length),
@@ -102,14 +102,12 @@ const RAILING: &[Spec] = &[
     ("inset", "Inset", "inset", Length),
 ];
 const ROOF: &[Spec] = &[
-    ("pitchRise", "Pitch rise", "pitch_rise", Number),
-    ("pitchRun", "Pitch run", "pitch_run", Number),
     ("overhang", "Overhang", "overhang", Length),
     ("thickness", "Thickness", "thickness", Length),
     ("fascia", "Fascia", "fascia", Bool),
     ("soffit", "Soffit", "soffit", Bool),
 ];
-const FOUNDATION: &[Spec] = &[("type", "Kind", "kind", Choice(&["stem", "slab"])), ("footingDepth", "Depth", "footing_depth", Length)];
+const FOUNDATION: &[Spec] = &[("kind", "Kind", "kind", Choice(&["stem", "slab"])), ("footingDepth", "Depth", "footing_depth", Length)];
 const CABINET: &[Spec] = &[
     ("width", "Width", "width", Length),
     ("depth", "Depth", "depth", Length),
@@ -318,7 +316,7 @@ fn shape_rows(s: &cadcraft_doc::arch::Stair) -> Vec<ArchField> {
         let turn = Value::String(s.turn.name().to_string());
         let command = Some("stair.edit");
         rows.push(ArchField { key: "turn", label: "Turn", value: turn, input: Choice(&["left", "right"]), command });
-        rows.push(ArchField { key: "split", label: "Risers to landing", value: json!(split), input: Number, command });
+        rows.push(ArchField { key: "risersToLanding", label: "Risers to landing", value: json!(split), input: Number, command });
     }
     rows
 }
@@ -336,13 +334,13 @@ fn style_rows(model: &ArchModel, r: &cadcraft_doc::arch::Roof) -> Vec<ArchField>
     }
     if shape.style == S::Flat {
         rows.push(row("fall", "Fall", json!(shape.fall.unwrap_or(cadcraft_doc::arch::FLAT_ROOF_FALL)), Number));
-        rows.push(row("parapet", "Parapet height", json!(shape.parapet.map_or(0.0, |p| p.height)), Length));
+        rows.push(row("parapetHeight", "Parapet height", json!(shape.parapet.map_or(0.0, |p| p.height)), Length));
         if let Some(p) = shape.parapet {
-            rows.push(row("parapetCap", "Parapet cap", json!(p.cap), Length));
+            rows.push(row("parapetCapThickness", "Parapet cap", json!(p.cap), Length));
         }
     }
     if matches!(shape.style, S::Gambrel | S::Mansard) {
-        rows.push(row("upperRise", "Upper pitch rise", json!(shape.upper_rise), Number));
+        rows.push(row("upperPitch", "Upper pitch rise", json!(shape.upper_rise.map(|rise| r.in_12(rise))), Number));
     }
     if matches!(shape.style, S::Gambrel | S::Mansard | S::DutchGable | S::HalfHip) {
         rows.push(row("breakHeight", "Slope changes at", json!(shape.break_height), Length));
@@ -359,8 +357,8 @@ fn edge_rows(r: &cadcraft_doc::arch::Roof) -> [ArchField; 4] {
     let row = |key, label, value, input| ArchField { key, label, value, input, command: Some("roof.edit") };
     let trim = &r.trim;
     [
-        row("returns", "Roof returns", json!(trim.returns), Length),
-        row("rafterTails", "Rafter tail spacing", json!(trim.tails), Length),
+        row("returnLength", "Roof returns", json!(trim.returns), Length),
+        row("rafterTailSpacing", "Rafter tail spacing", json!(trim.tails), Length),
         row("gableTrim", "Gable timber", json!(trim.gable.key()), Choice(&["none", "beams", "truss"])),
         row("gutters", "Gutters", json!(trim.gutters), Bool),
     ]
@@ -396,7 +394,13 @@ pub(super) fn describe(model: &ArchModel, h: Handle) -> Option<ArchObject> {
             let ends = Choice(&["auto", "hip", "gable", "shed", "dutchGable", "halfHip"]);
             let command = Some("wall.roof");
             f.push(ArchField { key: "roof", label: "Roof at this wall", value: json!(w.roof_directive.key()), input: ends, command });
-            f.push(ArchField { key: "pitch", label: "Roof pitch at this wall", value: json!(w.roof_pitch), input: Number, command });
+            f.push(ArchField {
+                key: "pitch",
+                label: "Roof pitch at this wall",
+                value: json!(cadcraft_engine::own_pitch(model, w)),
+                input: Number,
+                command,
+            });
         }
         // A room divider has no type.
         if !w.divider {
@@ -430,7 +434,7 @@ pub(super) fn describe(model: &ArchModel, h: Handle) -> Option<ArchObject> {
         return make(title, opening_label(o.id), f);
     }
     if let Some(r) = model.rooms.iter().find(|r| room_handle(r.id) == h) {
-        let mut f = fields(r, ROOM, Some("room"));
+        let mut f = fields(r, ROOM, Some("room.edit"));
         if r.deck_height.is_some() {
             f.extend(fields(r, DECK, Some("deck.edit")));
             return make("Deck", room_label(r.id), f);
@@ -453,6 +457,7 @@ pub(super) fn describe(model: &ArchModel, h: Handle) -> Option<ArchObject> {
         // A roof drawn or edited by hand has no walls to be made from again: only its edges change.
         let command = (!r.manual && !r.hand_edited).then_some("roof.edit");
         let mut rows = if command.is_some() { style_rows(model, r) } else { edge_rows(r).into() };
+        rows.push(ArchField { key: "pitch", label: "Pitch rise", value: json!(r.in_12(r.pitch_rise)), input: Number, command });
         rows.extend(fields(r, ROOF, command));
         for row in rows.iter_mut().filter(|row| matches!(row.key, "fascia" | "soffit")) {
             row.command = Some("roof.edit");
@@ -591,10 +596,10 @@ pub(super) fn edit_call(obj: &ArchObject, key: &str, value: Value) -> Option<(&'
     let f = obj.fields.iter().find(|f| f.key == key)?;
     let cmd = f.command?;
     if cmd == "wall.gable" {
-        return Some((cmd, json!({ "wall": obj.id, "gable": value })));
+        return Some((cmd, json!({ "id": obj.id, "gable": value })));
     }
     if cmd == "wall.roof" {
-        return Some((cmd, json!({ "wall": obj.id, key: value })));
+        return Some((cmd, json!({ "id": obj.id, key: value })));
     }
     if cmd == "material" && key == "floorFinish" {
         // `material` takes the target as its key (`rooms`: the ids) and the finish name.
@@ -886,10 +891,10 @@ mod tests {
         assert_eq!(row(&app).input, Bool, "the row draws a Yes/No switch");
         let (cmd, params) = edit_call(&object(&app, handle), "gable", json!(true)).expect("the edit");
         assert_eq!(cmd, "wall.gable");
-        assert_eq!(params, json!({ "wall": "w0", "gable": true }), "the row's own parameters");
+        assert_eq!(params, json!({ "id": "w0", "gable": true }), "the row's own parameters");
         app.run(cmd, params).expect("wall.gable");
         assert_eq!(row(&app).value, json!("gable"), "the model is read back after the edit");
-        app.run("wall.gable", json!({ "wall": "w0", "gable": false })).expect("wall.gable");
+        app.run("wall.gable", json!({ "id": "w0", "gable": false })).expect("wall.gable");
         assert_eq!(row(&app).value, json!("hip"), "a hip directive reads back as stored");
     }
 
@@ -997,7 +1002,7 @@ mod tests {
         assert_eq!(edit_call(&obj, "toCeiling", json!(true)), Some(("wall.edit", json!({ "id": "w0", "toCeiling": true }))));
         let (cmd, params) = edit_call(&obj, "gable", json!(true)).expect("the gable edits");
         assert_eq!(cmd, "wall.gable");
-        assert_eq!(params, json!({ "wall": "w0", "gable": true }), "the toggle's own parameters");
+        assert_eq!(params, json!({ "id": "w0", "gable": true }), "the toggle's own parameters");
     }
 
     /// Kinds the drawing holds none of describe as `None` at their own base handle, so the palette

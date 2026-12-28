@@ -14,13 +14,13 @@ use crate::cmd::{CommandSpec, bad, distinct_points, f64_req, point_req, points_p
 use crate::{EngineError, Result, Session};
 
 const CMD: &str = "terrain.modify";
+const DELETE: &str = "terrain.modify.delete";
 
 /// Command specs.
 pub fn specs() -> Vec<CommandSpec> {
     vec![
-        CommandSpec::new(CMD, "Terrain Modifier", run_modify)
-            .menu(&["Architecture", "Site and Terrain", "Terrain Modifier"])
-            .params("{flat?: {polygon, elevation, margin?}, hill?: {center, height, radius}, valley?: {center, depth, radius}, path?: {kind: road|driveway|sidewalk, polygon? | polyline+width, thickness?, material?: asphalt|concrete|gravel|pavers|brick|mulch | a library material, finish or \"#rrggbb\"}, delete?: \"tm0\"}"),
+        CommandSpec::new(CMD, "Terrain Modifier", run_modify).menu(&["Architecture", "Site and Terrain", "Terrain Modifier"]),
+        CommandSpec::new(DELETE, "Delete Terrain Modifier", run_delete).menu(&["Architecture", "Site and Terrain", "Delete Terrain Modifier"]),
     ]
 }
 
@@ -124,11 +124,27 @@ fn path_paint(s: &mut Session, p: &Value) -> Result<Option<Resolved>> {
     })
 }
 
+/// `terrain.modify.delete {id}`: take a modifier away.
+fn run_delete(s: &mut Session, p: &Value) -> Result<Value> {
+    let label = p.get("id").and_then(Value::as_str).ok_or_else(|| bad(DELETE, "`id` must be a modifier label such as \"tm0\""))?;
+    let id = parse_label(label).ok_or_else(|| bad(DELETE, format!("`{label}` is not a modifier label")))?;
+    let t = s.doc()?.arch.terrain.as_ref().ok_or_else(|| bad(DELETE, "there is no terrain"))?;
+    let at = t.modifiers.iter().position(|m| m.id == id).ok_or_else(|| bad(DELETE, format!("no terrain modifier `{label}`")))?;
+    let mut new_t = t.clone();
+    new_t.modifiers.remove(at);
+    validate_terrain(&new_t).map_err(|e| bad(DELETE, e.to_string()))?;
+    let d = s.doc_mut()?;
+    d.arch.terrain = Some(new_t);
+    d.arch.prune_ground_paint();
+    d.touch_arch();
+    Ok(json!({ "deleted": format!("tm{id}") }))
+}
+
 fn run_modify(s: &mut Session, p: &Value) -> Result<Value> {
-    let keys = ["flat", "hill", "valley", "path", "delete"];
+    let keys = ["flat", "hill", "valley", "path"];
     let present: Vec<&str> = keys.iter().copied().filter(|k| p.get(*k).is_some_and(|v| !v.is_null())).collect();
     let [key] = present.as_slice() else {
-        return Err(bad(CMD, "give exactly one of `flat`, `hill`, `valley`, `path` or `delete`"));
+        return Err(bad(CMD, "give exactly one of `flat`, `hill`, `valley` and `path`"));
     };
     let key = *key;
     let arg = p.get(key).unwrap_or(&Value::Null);
@@ -141,14 +157,7 @@ fn run_modify(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(CMD, "there is no terrain; create one with `terrain` first"));
     };
 
-    let (new_t, reply) = if key == "delete" {
-        let label = arg.as_str().ok_or_else(|| bad(CMD, "`delete` must be a modifier label such as \"tm0\""))?;
-        let id = parse_label(label).ok_or_else(|| bad(CMD, format!("`{label}` is not a modifier label")))?;
-        let at = t.modifiers.iter().position(|m| m.id == id).ok_or_else(|| bad(CMD, format!("no terrain modifier `{label}`")))?;
-        let mut new_t = t.clone();
-        new_t.modifiers.remove(at);
-        (new_t, json!({ "deleted": format!("tm{id}") }))
-    } else {
+    let (new_t, reply) = {
         if !arg.is_object() {
             return Err(bad(CMD, format!("`{key}` must be an object")));
         }
@@ -170,16 +179,16 @@ fn run_modify(s: &mut Session, p: &Value) -> Result<Value> {
                 let polygon = if arg.get("polygon").is_some_and(|v| !v.is_null()) {
                     polygon_of(arg, key)?
                 } else {
-                    let line = points_param(arg, "polyline").ok_or_else(|| bad(CMD, "`path` needs `polygon` or `polyline` and `width`"))?;
+                    let line = points_param(arg, "points").ok_or_else(|| bad(CMD, "`path` needs `polygon` or `points` and `width`"))?;
                     if line.len() > MAX_RING_POINTS / 2 || line.iter().any(|q| !q.is_finite()) {
-                        return Err(bad(CMD, format!("`path.polyline` must have finite points, at most {}", MAX_RING_POINTS / 2)));
+                        return Err(bad(CMD, format!("`path.points` must have finite points, at most {}", MAX_RING_POINTS / 2)));
                     }
                     let line = distinct_points(&line);
                     if line.len() < 2 {
-                        return Err(bad(CMD, "`path.polyline` needs at least 2 distinct points"));
+                        return Err(bad(CMD, "`path.points` needs at least 2 distinct points"));
                     }
                     let width = positive(arg, "width")?;
-                    widen(&line, width).ok_or_else(|| bad(CMD, "`path.polyline` cannot be widened"))?
+                    widen(&line, width).ok_or_else(|| bad(CMD, "`path.points` cannot be widened"))?
                 };
                 let thickness = size_param(CMD, arg, "thickness", false)?.unwrap_or(kind.default_thickness());
                 let material = match arg.get("material") {
@@ -274,7 +283,7 @@ mod tests {
     #[test]
     fn modify_turns_a_polyline_and_width_into_a_polygon() {
         let mut s = session();
-        s.execute(CMD, &json!({"path": {"kind": "driveway", "polyline": [[20, 0], [20, 10]], "width": 3}})).unwrap();
+        s.execute(CMD, &json!({"path": {"kind": "driveway", "points": [[20, 0], [20, 10]], "width": 3}})).unwrap();
         let m = mods(&s);
         let ModifierKind::Path { polygon, .. } = &m[0].kind else { panic!("not a path") };
         let want = [(18.5, 0.0), (21.5, 0.0), (21.5, 10.0), (18.5, 10.0)];
@@ -291,11 +300,11 @@ mod tests {
     fn modify_deletes_by_label() {
         let mut s = session();
         s.execute(CMD, &json!({"hill": {"center": [20, 20], "height": 2, "radius": 6}})).unwrap();
-        let r = s.execute(CMD, &json!({"delete": "tm0"})).unwrap();
+        let r = s.execute("terrain.modify.delete", &json!({"id": "tm0"})).unwrap();
         assert_eq!(r["deleted"], "tm0");
         assert!(mods(&s).is_empty());
-        assert!(s.execute(CMD, &json!({"delete": "tm0"})).is_err());
-        assert!(s.execute(CMD, &json!({"delete": "x"})).is_err());
+        assert!(s.execute("terrain.modify.delete", &json!({"id": "tm0"})).is_err());
+        assert!(s.execute("terrain.modify.delete", &json!({"id": "x"})).is_err());
     }
 
     #[test]
@@ -312,11 +321,11 @@ mod tests {
             json!({"flat": {"polygon": [[1, 1], [2, 2]], "elevation": 0}}),
             json!({"flat": {"polygon": [[1, 1], [5, 1], [5, 5]], "elevation": 0, "margin": -1}}),
             json!({"path": {"polygon": [[1, 1], [5, 1], [5, 5]]}}),
-            json!({"path": {"kind": "road", "polyline": [[1, 1], [5, 1]]}}),
-            json!({"path": {"kind": "road", "polyline": [[1, 1], [5, 1]], "width": 0}}),
-            json!({"path": {"kind": "road", "polyline": [[1, 1]], "width": 2}}),
-            json!({"path": {"kind": "road", "polyline": [[1, 1], [5, 1]], "width": 2, "thickness": 0}}),
-            json!({"path": {"kind": "lane", "polyline": [[1, 1], [5, 1]], "width": 2}}),
+            json!({"path": {"kind": "road", "points": [[1, 1], [5, 1]]}}),
+            json!({"path": {"kind": "road", "points": [[1, 1], [5, 1]], "width": 0}}),
+            json!({"path": {"kind": "road", "points": [[1, 1]], "width": 2}}),
+            json!({"path": {"kind": "road", "points": [[1, 1], [5, 1]], "width": 2, "thickness": 0}}),
+            json!({"path": {"kind": "lane", "points": [[1, 1], [5, 1]], "width": 2}}),
         ];
         for b in &bads {
             assert!(s.execute(CMD, b).is_err(), "{b}");
@@ -330,7 +339,7 @@ mod tests {
         let hill = json!({"hill": {"center": [20, 20], "height": 2, "radius": 6}});
         s.execute(CMD, &hill).unwrap();
         s.execute(CMD, &hill).unwrap();
-        s.execute(CMD, &json!({"delete": "tm1"})).unwrap();
+        s.execute("terrain.modify.delete", &json!({"id": "tm1"})).unwrap();
         let r = s.execute(CMD, &hill).unwrap();
         assert_eq!(r["modifier"], "tm2");
         let ids: Vec<u32> = mods(&s).iter().map(|m| m.id).collect();
@@ -373,7 +382,7 @@ mod tests {
     #[test]
     fn modify_path_polygon_takes_precedence_over_polyline() {
         let mut s = session();
-        s.execute(CMD, &json!({"path": {"kind": "road", "polygon": [[0, 0], [10, 0], [10, 1], [0, 1]], "polyline": [[0, 0], [10, 0]], "width": 2}}))
+        s.execute(CMD, &json!({"path": {"kind": "road", "polygon": [[0, 0], [10, 0], [10, 1], [0, 1]], "points": [[0, 0], [10, 0]], "width": 2}}))
             .unwrap();
         let m = mods(&s);
         let ModifierKind::Path { polygon, .. } = &m[0].kind else { panic!("not a path") };
@@ -455,7 +464,7 @@ mod tests {
         assert!(!s.doc().unwrap().arch.paints.contains_key("terrain/tm3"), "a path of brick needs no paint");
         s.execute("undo", &json!({})).unwrap();
         s.execute("undo", &json!({})).unwrap();
-        s.execute(CMD, &json!({"delete": "tm1"})).unwrap();
+        s.execute("terrain.modify.delete", &json!({"id": "tm1"})).unwrap();
         assert!(!s.doc().unwrap().arch.paints.contains_key("terrain/tm1"));
     }
 

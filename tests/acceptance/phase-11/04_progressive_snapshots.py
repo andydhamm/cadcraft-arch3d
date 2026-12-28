@@ -5,7 +5,7 @@ import os
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'p11lib.inc')).read())
 
 tmp = tempfile.mkdtemp(); out = os.path.join(tmp, 'prog.png')
-rc, rr, so, se = run(room_cmds() + [POTS, cmd('render', {"out": out, "final": "path", "size": [96, 72], "camera": NIGHT_CAM, "sun": False,
+rc, rr, so, se = run(room_cmds() + [POTS, cmd('render', {"path": out, "final": "path", "size": [96, 72], "camera": NIGHT_CAM, "sun": False,
                                                          "spp": 64, "denoise": False, "snapshots": [4, 16, 64]})])
 r = path_renders(rr)
 if len(r) != 1:
@@ -13,7 +13,7 @@ if len(r) != 1:
 snaps = r[0].get('snapshots')
 if not isinstance(snaps, list) or [num(s.get('spp'), 'spp') for s in snaps] != [4, 16, 64]:
     fail(f"three snapshots at 4, 16 and 64 spp: {snaps}")
-files = [s.get('out') for s in snaps]
+files = [s.get('path') for s in snaps]
 for n, f in zip([4, 16, 64], files):
     if not f or not f.endswith(f'prog-spp{n}.png') or not os.path.exists(f):
         fail(f"snapshot {n} is written as prog-spp{n}.png: {f}")

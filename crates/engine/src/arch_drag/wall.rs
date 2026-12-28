@@ -126,7 +126,7 @@ fn body_preview(d: &Drawing, w: &Wall, press: Vec2, pointer: Vec2) -> DragPrevie
         }
         outline.push(vec![a, b]);
     }
-    let commit = (mv.distance != 0.0).then(|| ("arch.wall.move".to_string(), json!({"wall": format!("w{}", w.id.0), "distance": mv.distance})));
+    let commit = (mv.distance != 0.0).then(|| ("arch.wall.move".to_string(), json!({"id": format!("w{}", w.id.0), "distance": mv.distance})));
     DragPreview { values: json!({"start": xy(mv.start), "end": xy(mv.end)}), snap: Some("step"), refused: None, commit, outline, labels: Vec::new() }
 }
 
@@ -158,7 +158,7 @@ fn end_preview(d: &Drawing, w: &Wall, end: join::End, pointer: Vec2) -> DragPrev
         values: json!({"start": xy(now.start), "end": xy(now.end)}),
         snap: Some("step"),
         refused: None,
-        commit: Some(("arch.wall.stretch".to_string(), json!({"wall": format!("w{}", w.id.0), "end": which, "to": xy(to)}))),
+        commit: Some(("arch.wall.stretch".to_string(), json!({"id": format!("w{}", w.id.0), "end": which, "to": xy(to)}))),
         outline,
         labels: Vec::new(),
     }
@@ -193,7 +193,7 @@ mod tests {
         assert!((start[1].as_f64().unwrap_or(f64::NAN) - 1.0).abs() < 1e-9, "y moved: {start:?}");
         let (cmd, params) = p.commit.expect("commit");
         assert_eq!(cmd, "arch.wall.move");
-        assert_eq!(params["wall"], "w1");
+        assert_eq!(params["id"], "w1");
         assert!((params["distance"].as_f64().unwrap_or(f64::NAN) - 1.0).abs() < 1e-9);
         assert_eq!(p.outline.len(), 3, "the wall and both neighbours");
         assert!(p.outline[0].iter().all(|q| (q.y - 1.0).abs() < 1e-9));
@@ -262,7 +262,7 @@ mod tests {
         let (cmd, params) = p.commit.expect("commit");
         assert_eq!(cmd, "arch.wall.stretch");
         assert_eq!(params["end"], "start");
-        assert_eq!(params["wall"], "w0");
+        assert_eq!(params["id"], "w0");
         let to = params["to"].as_array().expect("to");
         assert!((to[0].as_f64().unwrap_or(f64::NAN) + 2.05).abs() < 1e-9, "to.x should round to -2.05: {}", to[0].as_f64().unwrap_or(f64::NAN));
         assert!((to[1].as_f64().unwrap_or(f64::NAN)).abs() < 1e-9, "to.y should be 0");

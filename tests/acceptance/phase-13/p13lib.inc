@@ -143,7 +143,7 @@ def texture_image_name(j, mat):
 
 def render_face(cmds, eye, target, out, size=(480, 360), fov=40):
     """A shaded raster still (software adapter) of the scene, camera at `eye` looking at `target`."""
-    rc, rr, so, se = run(cmds + [cmd('render', {"out": out, "size": list(size), "style": "shaded",
+    rc, rr, so, se = run(cmds + [cmd('render', {"path": out, "size": list(size), "style": "shaded",
                                                 "camera": {"kind": "full", "eye": eye, "target": target, "fov": fov}})])
     if not os.path.exists(out):
         fail(f"render wrote no {os.path.basename(out)}: {se[-500:]}")

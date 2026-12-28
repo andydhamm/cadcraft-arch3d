@@ -6,7 +6,7 @@ use cadcraft_doc::arch::{ElectricalKind, WallSide, wall_label};
 use cadcraft_geom::Vec2;
 use serde_json::{Map, Value, json};
 
-use crate::cmd::{bad, find_command};
+use crate::cmd::{bad, run_within};
 use crate::{EngineError, Result, Session};
 
 const REACH: f64 = 0.3;
@@ -18,30 +18,6 @@ const EDGE: f64 = 0.05;
 fn parse_kind(item: &ItemRecord) -> Option<ElectricalKind> {
     let id = item.id.strip_prefix("device:")?;
     ElectricalKind::parse(id)
-}
-
-fn level_for(s: &Session, p: &Value) -> Result<u32> {
-    let doc = s.doc()?;
-    let Some(v) = p.get("level") else {
-        return Ok(doc.arch.plan_level.or_else(|| doc.arch.levels.first().map(|l| l.index)).unwrap_or(0));
-    };
-    if let Some(n) = v.as_u64() {
-        let level = n as u32;
-        if doc.arch.level(level).is_some() || (doc.arch.levels.is_empty() && level == 0) {
-            return Ok(level);
-        }
-    }
-    if let Some(s) = v.as_str().map(str::trim).filter(|t| !t.is_empty()) {
-        if let Some(level) = doc.arch.levels.iter().find(|l| l.name == s).map(|l| l.index) {
-            return Ok(level);
-        }
-        if let Ok(level) = s.parse::<u32>() {
-            if doc.arch.level(level).is_some() || (doc.arch.levels.is_empty() && level == 0) {
-                return Ok(level);
-            }
-        }
-    }
-    Err(bad("library.place", format!("unknown level `{}`", v)))
 }
 
 fn point_at(p: &Value) -> Result<Vec2> {
@@ -83,9 +59,8 @@ fn wall_hit(doc: &cadcraft_doc::Drawing, point: Vec2, level: u32) -> Option<(cad
 }
 
 fn via(s: &mut Session, id: &'static str, params: Value) -> Result<Value> {
-    let spec = find_command(id).ok_or_else(|| EngineError::UnknownCommand(id.to_string()))?;
     let before = s.state()?.doc.clone();
-    match (spec.run)(s, &params) {
+    match run_within(s, id, &params) {
         Ok(reply) => {
             let mut out = Map::new();
             out.insert("via".to_string(), json!(id));
@@ -121,7 +96,7 @@ pub(crate) fn place(s: &mut Session, item: &ItemRecord, p: &Value) -> Result<Opt
     let settings = copy.device.clone().or_else(|| source.device.clone()).unwrap_or_else(DeviceSettings::default);
     let at = p.get("at").ok_or_else(|| bad("library.place", "`at` is required"))?;
     let point = point_at(at)?;
-    let level = level_for(s, p)?;
+    let level = super::level_or_shown(&s.doc()?.arch, p)?;
     let doc = s.doc()?;
     let hit = wall_hit(&doc, point, level).ok_or_else(|| EngineError::Other("No wall within 0.3 m of the click.".into()))?;
     let (wall, side, offset) = hit;
@@ -308,10 +283,12 @@ mod tests {
     fn placing_a_device_with_an_unknown_level_is_refused() {
         let mut s = wall_session();
         let item = duplex_item();
-        for level in [json!("attic"), json!(99), json!(-1), json!(1.5), json!(null)] {
+        for level in [json!("attic"), json!(99), json!(-1), json!(1.5)] {
             let err = place(&mut s, &item, &json!({ "at": [10.5, 5.15], "level": level })).unwrap_err();
             assert!(err.to_string().contains("unknown level"), "{err}");
         }
+        // A null is as good as no level: the one the plan shows.
+        assert!(place(&mut s, &item, &json!({ "at": [10.5, 5.15], "level": null })).unwrap().is_some());
     }
 
     /// A switch item runs `switch`, not `outlet`, and the drawing really changes.

@@ -72,7 +72,7 @@ fn demo_has_wall_and_room_commands() {
     // Check for vaulted living room (flatCeiling: false)
     let room_steps: Vec<&serde_json::Value> = steps
         .iter()
-        .filter(|s| s["cmd"] == "room")
+        .filter(|s| s["cmd"] == "room.edit")
         .collect();
     let living = room_steps.iter().find(|s| {
         s["params"]["name"] == "Living" || s["params"]["id"] == "r0"
@@ -105,7 +105,7 @@ fn demo_has_roof_tray_soffit_foundation() {
     assert!(foundation.is_some(), "no foundation command");
     let foundation = foundation.unwrap();
     assert_eq!(
-        foundation["params"]["type"].as_str(),
+        foundation["params"]["kind"].as_str(),
         Some("stem"),
         "foundation must be stem type"
     );
@@ -129,7 +129,7 @@ fn demo_has_saved_cameras() {
     // Check camera names
     let names: Vec<&str> = camera_steps
         .iter()
-        .filter_map(|s| s["params"]["save"].as_str())
+        .filter_map(|s| s["params"]["name"].as_str())
         .collect();
     assert!(
         names.contains(&"SouthWest"),

@@ -9,7 +9,7 @@ C = {"kind": "full", "eye": [3, -8, 1.6], "target": [3, 0, 1.05], "fov": 60}
 _, rows, _, _ = run(HOUSE + ROOF + [
     'arch.inspect {"walls":true,"openings":true,"rooms":true,"roofs":true}',
     'pick3d ' + json.dumps({"camera": C, "size": [480, 320], "pixel": [240, 160]}),
-    'arch.opening.move {"opening":"o0","offset":3.5}',
+    'arch.opening.move {"id":"o0","offset":3.5}',
 ])
 wall_reply = reply_with(rows, 'walls', 0, 'wall reply')
 door_reply = reply_with(rows, 'openings', 0, 'door reply')

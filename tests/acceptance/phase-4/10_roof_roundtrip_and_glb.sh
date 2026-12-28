@@ -2,7 +2,7 @@
 # Roofs round-trip through DXF (CADCRAFT_ARCH v4) and reach the GLB as named nodes.
 set -uo pipefail
 W='wall {"points":[[0,0],[10,0],[10,8],[0,8],[0,0]],"thickness":0.2,"height":2.4,"exterior":true}'
-RA='roofauto {"pitchRise":6,"pitchRun":12,"overhang":0.5,"thickness":0.25}'
+RA='roofauto {"pitch":6,"overhang":0.5,"thickness":0.25}'
 tmp=$(mktemp -d)
 cargo run -q -p cadcraft-cli -- run --metric --cmd "$W" --cmd "$RA" --save "$tmp/h.dxf" >/dev/null 2>&1 || { echo "FAIL: save crashed"; exit 1; }
 cargo run -q -p cadcraft-cli -- run --metric "$tmp/h.dxf" --cmd 'arch.inspect {"roofs":true}' 2>/dev/null | tail -n 1 > "$tmp/a.json" || { echo "FAIL: reopen crashed"; exit 1; }

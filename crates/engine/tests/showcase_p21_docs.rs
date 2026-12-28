@@ -30,7 +30,7 @@ fn phase_21_showcase_json_exists_and_is_array() {
     assert!(entry_count >= 10, "phase-21-showcase.json should have at least 10 entries, found {}", entry_count);
 
     // Verify it has the required command types
-    assert!(content.contains("\"sheetset\""), "should have a sheetset command");
+    assert!(content.contains("\"project.info\""), "should have a project.info command");
     assert!(content.contains("\"schedule\""), "should have schedule commands");
     assert!(content.contains("\"elevation\""), "should have elevation commands");
     assert!(content.contains("\"sheet\""), "should have sheet commands");
@@ -38,7 +38,7 @@ fn phase_21_showcase_json_exists_and_is_array() {
 }
 
 /// Every `sheet` step in the phase-21 showcase names its views: a non-empty `views`
-/// list, or exactly one of `view` / `planView` / `camera`.
+/// list, or exactly one of `view` / `camera`.
 #[test]
 fn phase21_showcase_sheet_steps_all_name_their_views() {
     let root = workspace_root();
@@ -54,10 +54,10 @@ fn phase21_showcase_sheet_steps_all_name_their_views() {
         sheet_count += 1;
         let params = step.get("params").cloned().unwrap_or_default();
         let non_empty_views = params.get("views").and_then(|v| v.as_array()).map(|v| !v.is_empty()).unwrap_or(false);
-        let named = non_empty_views || params.get("view").is_some() || params.get("planView").is_some() || params.get("camera").is_some();
+        let named = non_empty_views || params.get("view").is_some() || params.get("camera").is_some();
         if !named {
             panic!(
-                "sheet step {} (name={}) does not name its views (no non-empty 'views', 'view', 'planView' or 'camera')",
+                "sheet step {} (name={}) does not name its views (no non-empty 'views', 'view' or 'camera')",
                 i,
                 params.get("name").and_then(|v| v.as_str()).unwrap_or("unnamed")
             );

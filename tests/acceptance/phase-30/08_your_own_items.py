@@ -21,7 +21,7 @@ rr = go([cmd('library.edit', {'item': u_dev, 'device': {'style': 'decorator', 'g
          cmd('library.edit', {'item': u_combo, 'device': {'ports': ['data', 'coax', 'hdmi'], 'gangs': 2}}),
          cmd('library.edit', {'item': u_pull, 'hardware': {'finish': 'black', 'size': [0.2, 0.012, 0.035]}}),
          cmd('library.edit', {'item': u_wh, 'size': [0.6, 0.6, 1.8]}),
-         cmd('library.edit', {'item': u_tile, 'material': {'colour': '#336699'}}), 'library {}'], 'Edit Library Item')
+         cmd('library.edit', {'item': u_tile, 'material': {'color': '#336699'}}), 'library {}'], 'Edit Library Item')
 it = lib_items(rr)
 for i, of in ((u_dev, 'device'), (u_combo, 'device'), (u_pull, 'hardware'), (u_wh, 'fixture'), (u_tile, 'material')):
     if it[i].get('catalog') != 'user' or it[i].get('of') != of:
@@ -32,9 +32,9 @@ if (it[u_combo].get('device') or {}).get('ports') != ['data', 'coax', 'hdmi']:
     fail('edited ports: ' + json.dumps(it[u_combo].get('device')))
 if (it[u_pull].get('hardware') or {}).get('finish') != 'black':
     fail('edited hardware: ' + json.dumps(it[u_pull].get('hardware')))
-if (it[u_tile].get('material') or {}).get('colour') != '#336699' or (it[u_tile].get('material') or {}).get('class') != 'tile':
+if (it[u_tile].get('material') or {}).get('color') != '#336699' or (it[u_tile].get('material') or {}).get('class') != 'tile':
     fail('edited material: ' + json.dumps(it[u_tile].get('material')))
-if (items[tile[0]].get('material') or {}).get('colour') == '#336699' or it[tile[0]].get('material') != items[tile[0]].get('material'):
+if (items[tile[0]].get('material') or {}).get('color') == '#336699' or it[tile[0]].get('material') != items[tile[0]].get('material'):
     fail('editing the copy must leave the stock tile as it was')
 tmp = tempfile.mkdtemp()
 # The cabinet has one door ('fronts': 'doors'), so its pull node holds one pull: a base cabinet's default drawer over a
@@ -70,10 +70,10 @@ shutil.copy(os.path.join(SAMPLE_DIR, 'range-hood.glb'), os.path.join(roots[2], '
 for sub, name in (('a', 'armchair.glb'), ('b', 'armchair-again.glb')):
     os.makedirs(os.path.join(roots[3], 'Furniture', sub))
     shutil.copy(os.path.join(SAMPLE_DIR, 'armchair.glb'), os.path.join(roots[3], 'Furniture', sub, name))
-local = [cmd('library.local', {'path': roots[0], 'licence': 'CC0-1.0', 'category': 'Lighting and electrical', 'folder': 'Low voltage', 'symbolType': 'device', 'placement': 'wall'}),
-         cmd('library.local', {'path': roots[1], 'licence': 'CC0-1.0', 'category': 'Cabinet parts', 'folder': 'Pulls', 'symbolType': 'pull'}),
-         cmd('library.local', {'path': roots[2], 'licence': 'CC-BY-4.0', 'category': 'Appliances and plumbing fixtures', 'folder': 'Mechanical', 'symbolType': 'mechanical'}),
-         cmd('library.local', {'path': roots[3], 'licence': 'research only', 'dedupe': True, 'noRedistribution': True})]
+local = [cmd('library.local', {'path': roots[0], 'license': 'CC0-1.0', 'category': 'Lighting and electrical', 'folder': 'Low voltage', 'symbolType': 'device', 'placement': 'wall'}),
+         cmd('library.local', {'path': roots[1], 'license': 'CC0-1.0', 'category': 'Cabinet parts', 'folder': 'Pulls', 'symbolType': 'pull'}),
+         cmd('library.local', {'path': roots[2], 'license': 'CC-BY-4.0', 'category': 'Appliances and plumbing fixtures', 'folder': 'Mechanical', 'symbolType': 'mechanical'}),
+         cmd('library.local', {'path': roots[3], 'license': 'research only', 'dedupe': True, 'noRedistribution': True})]
 rr = go(ROOM + local + ['library {}', cmd('cabinet', {'kind': 'base', 'wall': 'w2', 'offset': 2.0, 'width': 0.6, 'pull': 'local:my-pull'}),
                         cmd('library.place', {'item': 'local:my-unit', 'at': [2.0, 2.0]}), INSPECT30], 'local folders')
 it = lib_items(rr)

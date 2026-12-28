@@ -265,7 +265,7 @@ mod tests {
     fn arch_drag_handles_adds_active_camera_handles() {
         let mut s = Session::new();
         s.execute("wall", &json!({"points": [[0.0, 0.0], [10.0, 0.0]]})).expect("wall");
-        s.execute("camera", &json!({ "save": "c", "kind": "full", "eye": [0.0, -5.0, 1.6], "target": [0.0, 0.0, 1.6] })).expect("camera");
+        s.execute("camera", &json!({ "name": "c", "kind": "full", "eye": [0.0, -5.0, 1.6], "target": [0.0, 0.0, 1.6] })).expect("camera");
         {
             let mut d = s.doc_mut().expect("doc");
             d.arch.active_camera = Some("c".to_string());
@@ -293,13 +293,13 @@ mod tests {
     }
 
     /// The active saved camera's handles are there with nothing selected (decision 129: the camera's handles live
-    /// in the plan): guide section 07 and phase-28 check 04 drag the height handle right after `camera {use}`, and a
+    /// in the plan): guide section 07 and phase-28 check 04 drag the height handle right after `camera.use`, and a
     /// press finds its handle through `handles` too, so an empty selection must not hide them.
     #[test]
     fn arch_drag_handles_show_the_active_camera_with_nothing_selected() {
         let mut s = Session::new();
         s.execute("wall", &json!({"points": [[0.0, 0.0], [10.0, 0.0]]})).expect("wall");
-        s.execute("camera", &json!({ "save": "c", "kind": "full", "eye": [0.0, -5.0, 1.6], "target": [0.0, 0.0, 1.6] })).expect("camera");
+        s.execute("camera", &json!({ "name": "c", "kind": "full", "eye": [0.0, -5.0, 1.6], "target": [0.0, 0.0, 1.6] })).expect("camera");
         {
             let mut d = s.doc_mut().expect("doc");
             d.arch.active_camera = Some("c".to_string());

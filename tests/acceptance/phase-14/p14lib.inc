@@ -8,11 +8,11 @@
 #        -> {"categories": [{"name", "items", "icon"}], "items": [record], "total", "query": {"text", "chips"},
 #            "back": bool, "forward": bool, "folders"?: [{"name", "items"}]}
 #   record = {"id", "name", "category", "folder", "kind", "symbolType", "placement", "size", "keywords", "tags", "source",
-#             "licence", "author", "catalog", "readOnly", "elevation", "cutout", "notes"}
-#   library.item {"id"} -> {"item": record};  library.icon {"item"? | "category"?, "cache"?: bool} -> {"png" (base64), "hash", "cached"}
-#   library.tag {"item", "tag", "on"?}; library.filter {"save" | "apply" | "delete": name} or {} -> {"filters"}
-#   library.install {"from": dir} -> {"catalog", "items", "skipped": [{"file", "reason"}]}
-#   library.local {"path": dir, "licence", "category"?} -> {"catalog": "local", "items", "skipped": [...]}
+#             "license", "author", "catalog", "readOnly", "elevation", "cutout", "notes"}
+#   library.item {"item"} -> {"item": record};  library.icon {"item"? | "category"?, "cache"?: bool} -> {"png" (base64), "hash", "cached"}
+#   library.tag {"item", "tag", "on"?}; library.filter {"name"} or {}, library.filter.apply {"name"}, library.filter.delete {"name"} -> {"filters"}
+#   library.install {"path": dir} -> {"catalog", "items", "skipped": [{"file", "reason"}]}
+#   library.local {"path": dir, "license", "category"?} -> {"catalog": "local", "items", "skipped": [...]}
 #   library.place {"item", "at": [x, y], "rotation"?, "level"?, "elevation"?, "size"?: [w, d, h]}
 #        -> {"furnishing": "f0", "handle", "host", "at", "rotation", "elevation", "size"} | {"swapped": {"cabinet", "part"}}
 #           | {"via": "<command>", ...that command's reply} | {"furnishings": [...], "cabinets": [...], "fixtures": [...]} (a user item)
@@ -22,7 +22,7 @@
 #   library.add {"objects": [ids], "name", "insertionPoint"?} -> {"item": "user:<slug>", "objects": n}
 #   library.copy {"item"} -> {"item"}; library.edit {"item", "name"?, "keywords"?, "notes"?}; library.delete {"item"}
 #   library.trash {"action": "list" | "restore" | "empty", "item"?} -> {"trash": [ids]} | {"restored"} | {"emptied"}
-#   arch.default {"id"} -> {"kind", "default"};  backdrop {"kind": "colour"|"gradient"|"image"|"none", ...}
+#   arch.default {"id"} -> {"kind", "default"};  backdrop {"kind": "color"|"gradient"|"image"|"none", ...}
 #   arch.inspect {"furnishings": true} -> furnishings[{id, item, name, category, symbolType, placement, level, at, rotation,
 #            elevation, size, mirrored, host, layer, cutout}]; {"surfaces": true} -> surfaces[{surface, room, level, material,
 #            tint}]; {"cabinets": true} rows gain doorStyle, drawerStyle, pull, falseFront, cutout.

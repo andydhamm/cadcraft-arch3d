@@ -35,7 +35,6 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("outlets.auto", "Auto Outlets", run_outlets_auto)
             .menu(&["Architecture", "Electrical and Lighting", "Electrical", "Auto Outlets"])
-            .params("{room: \"r<n>\", dryRun?: bool}")
             .interactive(|_| Ok(Box::new(OutletsAutoM::default()))),
     ]
 }

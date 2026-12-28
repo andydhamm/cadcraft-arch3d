@@ -99,19 +99,19 @@ impl Stringers {
     pub fn is_two(&self) -> bool {
         *self == Stringers::Two
     }
-    /// Lower-case name.
+    /// The name the commands take and give; a saved drawing says `centre`.
     pub fn name(self) -> &'static str {
         match self {
             Stringers::Two => "two",
-            Stringers::Centre => "centre",
+            Stringers::Centre => "center",
             Stringers::None => "none",
         }
     }
-    /// Parse a name (trimmed, case-insensitive; "center" is accepted).
+    /// Parse a name (trimmed, case-insensitive).
     pub fn parse(s: &str) -> Option<Stringers> {
         match s.trim().to_ascii_lowercase().as_str() {
             "two" => Some(Stringers::Two),
-            "centre" | "center" => Some(Stringers::Centre),
+            "center" => Some(Stringers::Centre),
             "none" => Some(Stringers::None),
             _ => None,
         }

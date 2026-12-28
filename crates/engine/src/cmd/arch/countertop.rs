@@ -6,6 +6,7 @@
 //! cabinets back to the automatic counter. Cabinets a countertop claims lose their automatic
 //! counter.
 
+use super::level_ref::level_named;
 use std::sync::Arc;
 
 use cadcraft_arch::casework_layout::{CounterRun, counter_runs};
@@ -28,32 +29,16 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("countertop", "Countertop", run_countertop)
             .menu(&["Architecture", "Kitchen and Bath", "Countertop"])
-            .params("{polygon: [[x,y],...], elevation: m (the top above the level floor), thickness: m, level?: name | index}")
             .interactive(|_| Ok(Box::new(CounterM::default()))),
-        CommandSpec::new("countertop.detach", "Detach Countertop", run_detach)
-            .menu(&["Architecture", "Kitchen and Bath", "Detach Countertop"])
-            .params("{run: \"cb3\" (any cabinet of the automatic counter)}"),
-        CommandSpec::new("countertop.edit", "Edit Countertop", run_edit)
-            .menu(&["Architecture", "Kitchen and Bath", "Edit Countertop"])
-            .params("{id: \"ct0\", edge?: i, move?: m | sagitta?: s | radius?: R, inward?: bool | profile?: \"square\"|\"eased\"|\"bevel\"|\"bullnose\" | waterfall?: bool | vertex?: i, to?: [x,y], top?: m, thickness?: m}"),
-        CommandSpec::new("countertop.delete", "Delete Countertop", run_delete).menu(&["Architecture", "Kitchen and Bath", "Delete", "Delete Countertop"]).params("{id: \"ct0\"}"),
+        CommandSpec::new("countertop.detach", "Detach Countertop", run_detach).menu(&["Architecture", "Kitchen and Bath", "Detach Countertop"]),
+        CommandSpec::new("countertop.edit", "Edit Countertop", run_edit).menu(&["Architecture", "Kitchen and Bath", "Edit Countertop"]),
+        CommandSpec::new("countertop.delete", "Delete Countertop", run_delete).menu(&[
+            "Architecture",
+            "Kitchen and Bath",
+            "Delete",
+            "Delete Countertop",
+        ]),
     ]
-}
-
-/// A level named by `raw`: its name (exactly, else ignoring case), or its index.
-fn parse_level(cmd: &str, model: &ArchModel, raw: &Value) -> Result<u32> {
-    let found = match raw {
-        Value::Number(n) => n.as_u64().and_then(|i| u32::try_from(i).ok()).filter(|i| model.level(*i).is_some()),
-        Value::String(s) => model
-            .levels
-            .iter()
-            .find(|l| l.name == *s)
-            .or_else(|| model.levels.iter().find(|l| l.name.eq_ignore_ascii_case(s.trim())))
-            .map(|l| l.index)
-            .or_else(|| s.trim().parse::<u32>().ok().filter(|i| model.level(*i).is_some())),
-        _ => return Err(bad(cmd, "`level` must be a level name or index")),
-    };
-    found.ok_or_else(|| bad(cmd, format!("unknown level {raw}")))
 }
 
 /// `<prefix><n>` (or a bare number) to an id.
@@ -116,7 +101,7 @@ fn reply(model: &ArchModel, id: ArchId) -> Value {
 
 fn run_detach(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "countertop.detach";
-    let cab = parse_label(cmd, "run", "cb", p.get("run"), "cabinet")?;
+    let cab = parse_label(cmd, "cabinet", "cb", p.get("cabinet"), "cabinet")?;
     let model = &s.doc()?.arch;
     let Some(c) = model.cabinets.iter().find(|c| c.id == cab) else {
         return Err(bad(cmd, format!("unknown cabinet `{}`", cabinet_label(cab))));
@@ -152,11 +137,11 @@ fn run_countertop(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "countertop";
     let model = &s.doc()?.arch;
     let level = match p.get("level").filter(|v| !v.is_null()) {
-        Some(raw) => parse_level(cmd, model, raw)?,
+        Some(raw) => level_named(cmd, "level", model, raw)?,
         None => 0,
     };
     let polygon = parse_polygon(cmd, p.get("polygon"))?;
-    let top = metres(cmd, p, "elevation")?.ok_or_else(|| bad(cmd, "`elevation` (the top above the floor, in metres) is required"))?;
+    let top = metres(cmd, p, "top")?.ok_or_else(|| bad(cmd, "`top` (its height above the floor, in metres) is required"))?;
     let thickness = metres(cmd, p, "thickness")?.ok_or_else(|| bad(cmd, "`thickness` (in metres) is required"))?;
     if model.countertops.len() >= MAX_COUNTERTOPS {
         return Err(bad(cmd, format!("a drawing holds at most {MAX_COUNTERTOPS} countertops")));
@@ -413,7 +398,7 @@ impl CounterM {
         let own = if run.thickness > 0.0 { run.thickness } else { DEFAULT_THICKNESS };
         let thickness = self.thickness.unwrap_or(own);
         let polygon: Vec<Value> = countertop::run_ring(run).iter().map(|p| json!([p.x, p.y])).collect();
-        json!({ "polygon": polygon, "elevation": run.top + thickness, "thickness": thickness, "level": run.level })
+        json!({ "polygon": polygon, "top": run.top + thickness, "thickness": thickness, "level": run.level })
     }
 
     /// Make the countertop and paint it: with the chosen material, else with the run's own counter
@@ -578,7 +563,7 @@ mod tests {
     fn detach_create_edit_delete_are_single_undo_steps() {
         let mut s = island();
         let n = undo_len(&s);
-        let r = s.execute("countertop.detach", &json!({"run": "cb1"})).unwrap();
+        let r = s.execute("countertop.detach", &json!({"cabinet": "cb1"})).unwrap();
         assert_eq!(r["countertop"], "ct0");
         assert_eq!(r["cabinets"], json!(["cb0", "cb1"]));
         assert!((r["area"].as_f64().unwrap() - 1.8 * 0.625).abs() < 1e-9, "{r}");
@@ -586,8 +571,7 @@ mod tests {
         let r = s.execute("countertop.edit", &json!({"id": "ct0", "edge": 2, "move": 0.3})).unwrap();
         assert!((r["area"].as_f64().unwrap() - (1.125 + 0.54)).abs() < 1e-9, "{r}");
         assert_eq!(undo_len(&s), n + 2);
-        let r =
-            s.execute("countertop", &json!({"polygon": [[5, 0], [6, 0], [6, 1], [5, 1], [5, 0]], "elevation": 0.914, "thickness": 0.03})).unwrap();
+        let r = s.execute("countertop", &json!({"polygon": [[5, 0], [6, 0], [6, 1], [5, 1], [5, 0]], "top": 0.914, "thickness": 0.03})).unwrap();
         assert_eq!(r["countertop"], "ct1");
         assert!((r["area"].as_f64().unwrap() - 1.0).abs() < 1e-9);
         assert_eq!(undo_len(&s), n + 3);
@@ -607,7 +591,7 @@ mod tests {
     fn detach_copies_the_counter_paint() {
         let mut s = island();
         s.doc_mut().unwrap().arch.paints.insert("cabinet/cb0/counter".into(), Paint::default());
-        s.execute("countertop.detach", &json!({"run": "cb1"})).unwrap();
+        s.execute("countertop.detach", &json!({"cabinet": "cb1"})).unwrap();
         assert!(s.doc().unwrap().arch.paints.contains_key("countertop/ct0"));
         s.doc_mut().unwrap().arch.paints.insert("countertop/ct0".into(), Paint::default());
         s.execute("countertop.delete", &json!({"id": "ct0"})).unwrap();
@@ -618,15 +602,15 @@ mod tests {
     fn detach_refusals_leave_nothing() {
         let mut s = island();
         s.doc_mut().unwrap().arch.push_cabinet(Cabinet { kind: CabinetKind::Wall, position: Vec2::new(9.0, 9.0), ..Default::default() });
-        s.execute("countertop.detach", &json!({"run": "cb0"})).unwrap();
+        s.execute("countertop.detach", &json!({"cabinet": "cb0"})).unwrap();
         let before = s.doc().unwrap().clone();
         let n = undo_len(&s);
         for (c, p) in [
-            ("countertop.detach", json!({"run": "cb1"})),
-            ("countertop.detach", json!({"run": "cb9"})),
-            ("countertop.detach", json!({"run": "cb2"})),
+            ("countertop.detach", json!({"cabinet": "cb1"})),
+            ("countertop.detach", json!({"cabinet": "cb9"})),
+            ("countertop.detach", json!({"cabinet": "cb2"})),
             ("countertop.detach", json!({})),
-            ("countertop.detach", json!({"run": "x"})),
+            ("countertop.detach", json!({"cabinet": "x"})),
             ("countertop.edit", json!({"id": "ct9", "top": 0.9})),
             ("countertop.edit", json!({"id": "ct0"})),
             ("countertop.edit", json!({"id": "ct0", "edge": 2})),
@@ -639,10 +623,10 @@ mod tests {
             ("countertop.edit", json!({"id": "ct0", "vertex": 0, "to": [3.0, 2.7]})),
             ("countertop.edit", json!({"id": "ct0", "vertex": 9, "to": [0, 0]})),
             ("countertop.delete", json!({"id": "ct9"})),
-            ("countertop", json!({"polygon": [[0, 0], [1, 0]], "elevation": 0.9, "thickness": 0.03})),
+            ("countertop", json!({"polygon": [[0, 0], [1, 0]], "top": 0.9, "thickness": 0.03})),
             ("countertop", json!({"polygon": [[0, 0], [1, 0], [1, 1]], "thickness": 0.03})),
-            ("countertop", json!({"polygon": [[0, 0], [1, 1], [1, 0], [0, 1]], "elevation": 0.9, "thickness": 0.03})),
-            ("countertop", json!({"polygon": [[0, 0], [1, 0], [1, 1]], "elevation": 0.9, "thickness": 0.03, "level": "Moon"})),
+            ("countertop", json!({"polygon": [[0, 0], [1, 1], [1, 0], [0, 1]], "top": 0.9, "thickness": 0.03})),
+            ("countertop", json!({"polygon": [[0, 0], [1, 0], [1, 1]], "top": 0.9, "thickness": 0.03, "level": "Moon"})),
         ] {
             assert!(s.execute(c, &p).is_err(), "{c} {p} is refused");
         }
@@ -654,7 +638,7 @@ mod tests {
     fn edit_sagitta_radius_profile_waterfall_single_undo_steps() {
         let mut s = island();
         let before = undo_len(&s);
-        let r = s.execute("countertop.detach", &json!({"run": "cb1"})).unwrap();
+        let r = s.execute("countertop.detach", &json!({"cabinet": "cb1"})).unwrap();
         assert_eq!(r["countertop"], "ct0");
         let r = s.execute("countertop.edit", &json!({"id": "ct0", "edge": 0, "sagitta": 0.15})).unwrap();
         assert!(r["area"].as_f64().is_some());
@@ -688,9 +672,8 @@ mod tests {
     fn countertop_from_scratch_claims_cabinets_under_it() {
         let mut s = island();
         assert_eq!(rows(&mut s).len(), 1);
-        let r = s
-            .execute("countertop", &json!({"polygon": [[1.0, 1.9], [4.0, 1.9], [4.0, 2.8], [1.0, 2.8]], "elevation": 0.914, "thickness": 0.038}))
-            .unwrap();
+        let r =
+            s.execute("countertop", &json!({"polygon": [[1.0, 1.9], [4.0, 1.9], [4.0, 2.8], [1.0, 2.8]], "top": 0.914, "thickness": 0.038})).unwrap();
         assert_eq!(r["cabinets"], json!(["cb0", "cb1"]));
         let rs = rows(&mut s);
         assert_eq!(rs.len(), 1, "the claimed cabinets lose their automatic counter: {rs:?}");
@@ -703,7 +686,7 @@ mod tests {
     #[test]
     fn pick3d_on_a_countertop_names_it() {
         let mut s = Session::new();
-        let r = s.execute("countertop", &json!({"polygon": [[0, 0], [1, 0], [1, 1], [0, 1]], "elevation": 0.9, "thickness": 0.04})).unwrap();
+        let r = s.execute("countertop", &json!({"polygon": [[0, 0], [1, 0], [1, 1], [0, 1]], "top": 0.9, "thickness": 0.04})).unwrap();
         let cam = json!({ "kind": "full", "eye": [0.5, -2.0, 3.0], "target": [0.5, 0.5, 0.9], "fov": 45 });
         let p = json!({ "camera": cam, "size": [100, 100], "pixel": [50, 50] });
         let hit = s.execute("pick3d", &p).unwrap()["hit"].clone();
@@ -725,7 +708,7 @@ mod tests {
         let r = rows(&mut s);
         assert_eq!((r[0]["id"].clone(), r[0]["auto"].clone()), (json!("cb0"), json!(true)));
         assert_eq!(r[0]["holes"].as_array().map(Vec::len), Some(1));
-        s.execute("countertop.detach", &json!({"run": "cb1"})).unwrap();
+        s.execute("countertop.detach", &json!({"cabinet": "cb1"})).unwrap();
         let r = rows(&mut s);
         assert_eq!(r.len(), 1);
         assert_eq!((r[0]["id"].clone(), r[0]["auto"].clone()), (json!("ct0"), json!(false)));
@@ -829,7 +812,7 @@ mod tests {
     #[test]
     fn edit_vertex_moves_one_vertex() {
         let mut s = island();
-        let r = s.execute("countertop.detach", &json!({"run": "cb1"})).unwrap();
+        let r = s.execute("countertop.detach", &json!({"cabinet": "cb1"})).unwrap();
         assert_eq!(r["countertop"], "ct0");
         // Move vertex 0 to a new position
         let r = s.execute("countertop.edit", &json!({"id": "ct0", "vertex": 0, "to": [1.5, 1.9]})).unwrap();
@@ -844,11 +827,8 @@ mod tests {
     fn countertop_tool_refuses_cabinet_with_custom_countertop() {
         let mut s = kitchen();
         // Create a custom countertop over the first two cabinets.
-        s.execute(
-            "countertop",
-            &json!({"polygon": [[12.0, 12.8], [13.8, 12.8], [13.8, 13.4], [12.0, 13.4]], "elevation": 0.914, "thickness": 0.038}),
-        )
-        .unwrap();
+        s.execute("countertop", &json!({"polygon": [[12.0, 12.8], [13.8, 12.8], [13.8, 13.4], [12.0, 13.4]], "top": 0.914, "thickness": 0.038}))
+            .unwrap();
         let before = s.doc().unwrap().clone();
         s.start("countertop").unwrap();
         click(&mut s, 12.0, 12.6);

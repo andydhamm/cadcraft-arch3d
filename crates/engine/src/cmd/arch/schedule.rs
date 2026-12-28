@@ -1,5 +1,6 @@
 //! Schedule commands: door, window, cabinet and room-finish schedules as linked TABLEs.
 
+use super::level_ref::level_named;
 use crate::EngineError;
 use crate::Result;
 use crate::Session;
@@ -16,7 +17,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 /// Run the `schedule` command.
-pub fn run_schedule(s: &mut Session, params: &Value) -> Result<Value> {
+fn run_schedule(s: &mut Session, params: &Value) -> Result<Value> {
     let kind_str = params.get("kind").and_then(Value::as_str).ok_or_else(|| EngineError::Other("kind is required".into()))?;
     let kind = ScheduleKind::from_key(kind_str).ok_or_else(|| EngineError::Other(format!("unknown kind: {kind_str}")))?;
 
@@ -26,7 +27,7 @@ pub fn run_schedule(s: &mut Session, params: &Value) -> Result<Value> {
         return Err(EngineError::Other("name is empty or too long".into()));
     }
 
-    let level = parse_level_param(params.get("level"))?;
+    let level = one_level("schedule", &s.doc()?.arch, params.get("level"))?;
     let group = parse_group(params.get("group"))?;
 
     let at = if let Some(v) = params.get("at") { parse_at(v)? } else { default_at(s.doc()?, kind)? };
@@ -83,7 +84,7 @@ pub fn run_schedule(s: &mut Session, params: &Value) -> Result<Value> {
 }
 
 /// Run the `schedule.edit` command.
-pub fn run_schedule_edit(s: &mut Session, params: &Value) -> Result<Value> {
+fn run_schedule_edit(s: &mut Session, params: &Value) -> Result<Value> {
     let id_str = params.get("id").and_then(Value::as_str).ok_or_else(|| EngineError::Other("id is required".into()))?;
     let id = parse_schedule_id(id_str)?;
 
@@ -114,7 +115,7 @@ pub fn run_schedule_edit(s: &mut Session, params: &Value) -> Result<Value> {
     }
 
     if let Some(v) = params.get("level") {
-        let level = parse_level_param(Some(v))?;
+        let level = one_level("schedule.edit", &s.doc()?.arch, Some(v))?;
         if level != schedule.level {
             schedule.level = level;
             changed = true;
@@ -206,7 +207,7 @@ pub fn run_schedule_edit(s: &mut Session, params: &Value) -> Result<Value> {
 }
 
 /// Run the `schedule.delete` command.
-pub fn run_schedule_delete(s: &mut Session, params: &Value) -> Result<Value> {
+fn run_schedule_delete(s: &mut Session, params: &Value) -> Result<Value> {
     let id_str = params.get("id").and_then(Value::as_str).ok_or_else(|| EngineError::Other("id is required".into()))?;
     let id = parse_schedule_id(id_str)?;
 
@@ -406,27 +407,10 @@ fn parse_columns(v: Option<&Value>, kind: ScheduleKind, model: &ArchModel) -> Re
     }
 }
 
-fn parse_level_param(v: Option<&Value>) -> Result<Option<u32>> {
-    if let Some(v) = v {
-        if v.is_null() {
-            return Ok(None);
-        }
-        if let Some(s) = v.as_str() {
-            if s == "all" {
-                return Ok(None);
-            }
-            if let Ok(i) = s.parse::<u32>() {
-                return Ok(Some(i));
-            }
-            return Err(EngineError::Other(format!("unknown level: {s}")));
-        }
-        if let Some(i) = v.as_u64() {
-            return Ok(Some(i as u32));
-        }
-        Err(EngineError::Other("level must be a string or integer".into()))
-    } else {
-        Ok(None)
-    }
+/// The level to list; `None` for `"all"`, null and no level given.
+fn one_level(cmd: &str, arch: &ArchModel, v: Option<&Value>) -> Result<Option<u32>> {
+    let given = v.filter(|v| !v.is_null() && !v.as_str().is_some_and(|s| s.trim().eq_ignore_ascii_case("all")));
+    given.map(|v| level_named(cmd, "level", arch, v)).transpose()
 }
 
 /// The `group` parameter: `"none"` or `"type"`; anything else is refused, naming the parameter.
@@ -570,14 +554,13 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("schedule", "Schedule", run_schedule)
             .menu(&["Architecture", "Dimensions and Schedules", "Schedule"])
-            .params("{kind: door|window|cabinet|room|electrical|fixture|sheet, columns?: [...], name?: string, at?: [x,y], level?: name|index|all, group?: none|type}")
             .interactive(|_| Ok(Box::new(ScheduleM::default()))),
-        CommandSpec::new("schedule.edit", "Edit Schedule", run_schedule_edit)
-            .menu(&["Architecture", "Dimensions and Schedules", "Edit Schedule"])
-            .params("{id: sc<n>, columns?: [...], name?: string, level?: name|index|all, at?: [x,y], group?: none|type}"),
-        CommandSpec::new("schedule.delete", "Delete Schedule", run_schedule_delete)
-            .menu(&["Architecture", "Dimensions and Schedules", "Delete Schedule"])
-            .params("{id: sc<n>}"),
+        CommandSpec::new("schedule.edit", "Edit Schedule", run_schedule_edit).menu(&["Architecture", "Dimensions and Schedules", "Edit Schedule"]),
+        CommandSpec::new("schedule.delete", "Delete Schedule", run_schedule_delete).menu(&[
+            "Architecture",
+            "Dimensions and Schedules",
+            "Delete Schedule",
+        ]),
     ]
 }
 

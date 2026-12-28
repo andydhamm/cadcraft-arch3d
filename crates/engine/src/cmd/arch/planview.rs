@@ -11,6 +11,7 @@
 //! changes nothing and pushes no undo step. Nothing here calls `touch_arch`: the 2D plan is
 //! rebuilt on every build, exactly as `level.show` leaves it.
 
+use super::level_ref::level_named;
 use cadcraft_doc::arch::{
     AnnotationSet, FRAMING_PLAN, MAX_PLAN_VIEWS, PlanKind, PlanView, ReferenceDisplay, RoomLabelShow, ViewZoom, template_plan_views,
     validate_plan_view,
@@ -23,35 +24,16 @@ use crate::{Accept, EngineError, Input, Interactive, Prompt, Result, Session, St
 
 const MENU: &str = "Plan Views";
 
-/// The plan view commands.
-macro_rules! view_fields {
-    () => {
-        "level?: name|index|\"any\"|null, kind?: \"floor\"|\"reflectedCeiling\"|\"roof\"|\"framing\", layers?: {rules?: [{pattern, on?: bool, transparency?: 0..90}], capture?: bool}, annotation?: {layer?, textStyle?, dimStyle?}, labels?: {name?, area?, dimensions?, ceiling?, numbers?: bool, marks?: bool}, reference?: {level, color?: \"#rrggbb\", transparency?: 0..90}|null, zoom?: \"current\"|{center: [x, y], width, height}|null"
-    };
-}
-
 pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("planview", "New Plan View", run_new)
             .menu(&["Architecture", "Views and Sheets", MENU, "New Plan View"])
-            .params(concat!("{name, from?: view name to copy, ", view_fields!(), ", open?: bool (default true)}"))
             .interactive(|_| Ok(Box::new(NewView::default()))),
-        CommandSpec::new("planview.edit", "Edit Plan View", run_edit)
-            .menu(&["Architecture", "Views and Sheets", MENU, "Edit Plan View"])
-            .params(concat!("{name, rename?, ", view_fields!(), "}")),
-        CommandSpec::new("planview.delete", "Delete Plan View", run_delete)
-            .menu(&["Architecture", "Views and Sheets", MENU, "Delete Plan View"])
-            .params("{name}"),
-        CommandSpec::new("planview.open", "Open Plan View", run_open)
-            .menu(&["Architecture", "Views and Sheets", MENU, "Open Plan View"])
-            .params("{name}"),
-        CommandSpec::new("planview.close", "Close Plan View", run_close)
-            .menu(&["Architecture", "Views and Sheets", MENU, "Close Plan View"])
-            .params("{name?: default the active view}"),
-        CommandSpec::new("planview.list", "List Plan Views", run_list)
-            .menu(&["Architecture", "Views and Sheets", MENU, "List Plan Views"])
-            .params("{}")
-            .noundo(),
+        CommandSpec::new("planview.edit", "Edit Plan View", run_edit).menu(&["Architecture", "Views and Sheets", MENU, "Edit Plan View"]),
+        CommandSpec::new("planview.delete", "Delete Plan View", run_delete).menu(&["Architecture", "Views and Sheets", MENU, "Delete Plan View"]),
+        CommandSpec::new("planview.open", "Open Plan View", run_open).menu(&["Architecture", "Views and Sheets", MENU, "Open Plan View"]),
+        CommandSpec::new("planview.close", "Close Plan View", run_close).menu(&["Architecture", "Views and Sheets", MENU, "Close Plan View"]),
+        CommandSpec::new("planview.list", "List Plan Views", run_list).menu(&["Architecture", "Views and Sheets", MENU, "List Plan Views"]).noundo(),
     ]
 }
 
@@ -190,8 +172,7 @@ pub(crate) fn open_plan_view(s: &mut Session, name: &str) -> Result<Value> {
 fn object<'a>(cmd: &str, key: &str, v: &'a Value, allowed: &[&str]) -> Result<&'a Map<String, Value>> {
     let m = v.as_object().ok_or_else(|| bad(cmd, format!("`{key}` must be an object")))?;
     if let Some(k) = m.keys().find(|k| !allowed.contains(&k.as_str())) {
-        let at = if key.is_empty() { k.to_string() } else { format!("{key}.{k}") };
-        return Err(bad(cmd, format!("unknown parameter `{at}`")));
+        return Err(bad(cmd, format!("unknown parameter `{key}.{k}`")));
     }
     Ok(m)
 }
@@ -212,20 +193,6 @@ fn finite(cmd: &str, key: &str, v: &Value) -> Result<f64> {
     v.as_f64().filter(|n| n.is_finite()).ok_or_else(|| bad(cmd, format!("`{key}` must be a finite number")))
 }
 
-/// A level by name or index, as `level.show` resolves them.
-fn level_index(cmd: &str, key: &str, d: &Drawing, v: &Value) -> Result<u32> {
-    let levels = &d.arch.levels;
-    let found = match v {
-        Value::Number(n) => n.as_u64().filter(|i| (*i as usize) < levels.len()),
-        Value::String(n) => match n.trim().parse::<u64>() {
-            Ok(i) => Some(i).filter(|i| (*i as usize) < levels.len()),
-            Err(_) => levels.iter().position(|l| l.name.eq_ignore_ascii_case(n.trim())).map(|i| i as u64),
-        },
-        _ => return Err(bad(cmd, format!("`{key}` must be a level name or index"))),
-    };
-    found.and_then(|i| u32::try_from(i).ok()).ok_or_else(|| bad(cmd, format!("`{key}`: no such level")))
-}
-
 fn parse_color(cmd: &str, key: &str, v: &Value) -> Result<[u8; 3]> {
     let s = v.as_str().ok_or_else(|| bad(cmd, format!("`{key}` must be \"#rrggbb\"")))?;
     let hex = s.strip_prefix('#').filter(|h| h.len() == 6 && h.chars().all(|c| c.is_ascii_hexdigit()));
@@ -239,7 +206,7 @@ fn parse_fields(cmd: &str, p: &Map<String, Value>, view: &mut PlanView, d: &Draw
         view.level = match v {
             Value::Null => None,
             Value::String(s) if s.trim().eq_ignore_ascii_case("any") => None,
-            _ => Some(level_index(cmd, "level", d, v)?),
+            _ => Some(level_named(cmd, "level", &d.arch, v)?),
         };
     }
     if let Some(v) = p.get("kind") {
@@ -318,7 +285,7 @@ fn parse_fields(cmd: &str, p: &Map<String, Value>, view: &mut PlanView, d: &Draw
                 let m = object(cmd, "reference", v, &["level", "color", "transparency"])?;
                 let mut r: ReferenceDisplay = view.reference.unwrap_or_default();
                 match m.get("level") {
-                    Some(l) => r.level = level_index(cmd, "reference.level", d, l)?,
+                    Some(l) => r.level = level_named(cmd, "reference.level", &d.arch, l)?,
                     None if view.reference.is_none() => return Err(bad(cmd, "`reference.level` is required")),
                     None => {}
                 }
@@ -357,12 +324,8 @@ fn parse_fields(cmd: &str, p: &Map<String, Value>, view: &mut PlanView, d: &Draw
     Ok(())
 }
 
-const FIELD_KEYS: [&str; 7] = ["level", "kind", "layers", "annotation", "labels", "reference", "zoom"];
-
-fn params_object<'a>(cmd: &str, p: &'a Value, extra: &[&str]) -> Result<&'a Map<String, Value>> {
-    let mut allowed: Vec<&str> = FIELD_KEYS.to_vec();
-    allowed.extend_from_slice(extra);
-    object(cmd, "", p, &allowed)
+fn params_object<'a>(cmd: &str, p: &'a Value) -> Result<&'a Map<String, Value>> {
+    p.as_object().ok_or_else(|| bad(cmd, "parameters must be an object"))
 }
 
 fn required_name(cmd: &str, m: &Map<String, Value>, key: &str) -> Result<String> {
@@ -395,7 +358,7 @@ fn tabs(d: &Drawing) -> Value {
 
 fn run_new(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "planview";
-    let m = params_object(CMD, p, &["name", "from", "open"])?;
+    let m = params_object(CMD, p)?;
     let name = required_name(CMD, m, "name")?;
     let open = match m.get("open") {
         None => true,
@@ -516,7 +479,7 @@ impl Interactive for NewView {
 
 fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "planview.edit";
-    let m = params_object(CMD, p, &["name", "rename"])?;
+    let m = params_object(CMD, p)?;
     let name = required_name(CMD, m, "name")?;
     let current = if m.get("zoom").is_some_and(|z| z.as_str() == Some("current")) { current_zoom(s) } else { None };
     let d = s.doc()?;
@@ -571,9 +534,9 @@ fn reactivate(d: &mut Drawing, was_active: bool) {
     }
 }
 
-pub(super) fn run_delete(s: &mut Session, p: &Value) -> Result<Value> {
+fn run_delete(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "planview.delete";
-    let m = object(CMD, "", p, &["name"])?;
+    let m = params_object(CMD, p)?;
     let name = required_name(CMD, m, "name")?;
     let d = s.doc()?;
     let index = d
@@ -595,14 +558,14 @@ pub(super) fn run_delete(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn run_open(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "planview.open";
-    let m = object(CMD, "", p, &["name"])?;
+    let m = params_object(CMD, p)?;
     let name = required_name(CMD, m, "name")?;
     open_plan_view(s, &name)
 }
 
 fn run_close(s: &mut Session, p: &Value) -> Result<Value> {
     const CMD: &str = "planview.close";
-    let m = object(CMD, "", p, &["name"])?;
+    let m = params_object(CMD, p)?;
     let d = s.doc()?;
     let name = match m.get("name") {
         Some(n) => string(CMD, "name", n)?,
@@ -625,7 +588,7 @@ fn run_close(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn run_list(s: &mut Session, p: &Value) -> Result<Value> {
-    object("planview.list", "", p, &[])?;
+    params_object("planview.list", p)?;
     let d = s.doc()?;
     let views: Vec<Value> = d.arch.plan_views.iter().map(|v| json!({ "name": v.name, "level": v.level, "kind": v.kind.key() })).collect();
     let mut out = tabs(d);
@@ -778,7 +741,7 @@ mod tests {
     #[test]
     fn open_creates_the_annotation_layer_and_the_arch_layers_first() {
         let mut s = session_with_house();
-        s.execute("stair", &json!({ "start": [1, 1], "direction": 0, "width": 0.9, "rise": 2.7 })).unwrap();
+        s.execute("stair", &json!({ "start": [1, 1], "direction": 0, "width": 0.9, "totalRise": 2.7 })).unwrap();
         s.execute(
             "planview",
             &json!({
@@ -1262,7 +1225,6 @@ mod menu_group_tests {
             ("sheet.delete", three(VS, "Delete Sheet")),
             ("sheet.list", three(VS, "List Sheets")),
             ("sheet.open", three(VS, "Open Sheet")),
-            ("sheetset", three(VS, "Sheet Set")),
             ("planview", vec!["Architecture", VS, "Plan Views", "New Plan View"]),
             ("planview.edit", vec!["Architecture", VS, "Plan Views", "Edit Plan View"]),
             ("planview.delete", vec!["Architecture", VS, "Plan Views", "Delete Plan View"]),
@@ -1282,12 +1244,12 @@ mod menu_group_tests {
     }
 
     #[test]
-    fn views_and_sheets_level_holds_fifteen_commands_and_the_plan_views_submenu() {
+    fn views_and_sheets_level_holds_fourteen_commands_and_the_plan_views_submenu() {
         let specs = crate::cmd::command_specs();
         let direct: Vec<_> = specs.iter().filter(|c| c.menu.len() == 3 && c.menu[0] == "Architecture" && c.menu[1] == "Views and Sheets").collect();
         let submenus: std::collections::HashSet<&'static str> =
             specs.iter().filter(|c| c.menu.len() == 4 && c.menu[0] == "Architecture" && c.menu[1] == "Views and Sheets").map(|c| c.menu[2]).collect();
-        assert_eq!(direct.len(), 15, "the Views and Sheets level should hold 15 commands");
+        assert_eq!(direct.len(), 14, "the Views and Sheets level should hold 14 commands");
         assert_eq!(submenus.len(), 1, "the Views and Sheets level should hold one submenu");
         assert!(submenus.contains("Plan Views"), "that one submenu should be Plan Views");
         assert_eq!(
@@ -1321,7 +1283,6 @@ mod menu_group_tests {
             "Delete Sheet",
             "List Sheets",
             "Open Sheet",
-            "Sheet Set",
             "Project Information",
         ]
         .iter()
@@ -1335,7 +1296,7 @@ mod menu_group_tests {
     #[test]
     fn camera_commands_carry_no_menu() {
         let specs = crate::cmd::command_specs();
-        for id in ["camera", "camera.reset", "camera.orbit", "camera.update"] {
+        for id in ["camera", "camera.use", "camera.edit", "camera.delete", "camera.list", "camera.reset", "camera.orbit"] {
             match specs.iter().find(|c| c.id == id) {
                 Some(c) => assert!(c.menu.is_empty(), "camera command {id} should carry no menu"),
                 None => assert!(false, "command {id} is missing from command specs"),

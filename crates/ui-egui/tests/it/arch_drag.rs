@@ -171,8 +171,8 @@ fn no_drag_starts_while_a_command_is_running() -> Result<(), String> {
 fn handles_of_the_selection_are_reported_with_rects_inside_the_canvas() -> Result<(), String> {
     let mut steps = house_with_door();
     let n = steps.len();
-    steps.push(json!({"run": "camera", "params": {"save": "c1", "kind": "full", "eye": [10, 9], "eyeHeight": 1.6, "target": [14, 11, 1.0]}}));
-    steps.push(json!({"run": "camera", "params": {"use": "c1"}}));
+    steps.push(json!({"run": "camera", "params": {"name": "c1", "kind": "full", "eye": [10, 9], "eyeHeight": 1.6, "target": [14, 11, 1.0]}}));
+    steps.push(json!({"run": "camera.use", "params": {"name": "c1"}}));
     steps.push(json!({"key": "Escape"}));
     steps.push(json!({"key": "Escape"}));
     steps.push(json!({"plan": [11, 5]}));

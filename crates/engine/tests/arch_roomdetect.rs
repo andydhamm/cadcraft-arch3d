@@ -186,9 +186,9 @@ fn roomdetect_hostile_json() {
     // Empty object (no keys at all).
     assert!(s.execute("roomdetect", &json!({})).is_ok());
 
-    // Unknown keys are ignored.
-    let r = s.execute("roomdetect", &json!({"foo": "bar", "baz": 42})).unwrap();
-    assert!(r["count"].as_u64().unwrap() > 0);
+    // Unknown keys are refused, each by its name.
+    let e = s.execute("roomdetect", &json!({"foo": "bar", "baz": 42})).unwrap_err().to_string();
+    assert!(e.contains("`foo` is not a parameter") && e.contains("`baz` is not a parameter"), "{e}");
 
     // dryRun as a non-boolean should be tolerated or rejected cleanly.
     let r = s.execute("roomdetect", &json!({"dryRun": "yes"}));

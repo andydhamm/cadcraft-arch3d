@@ -13,7 +13,7 @@
     {"run": "wall", "params": {"points": [[8, 5], [16, 5], [16, 13], [8, 13]], "closed": true, "thickness": 0.2, "exterior": true}, "setup": true},
     {"run": "roomdetect", "setup": true},
     {"run": "window", "params": {"wall": "w2", "offset": 4.0, "width": 1.2, "height": 1.2, "sill": 0.9, "style": "slider"}, "setup": true},
-    {"run": "roofauto", "params": {"pitchRise": 6, "pitchRun": 12, "overhang": 0.5, "walls": [{"wall": "w0", "directive": "gable"}, {"wall": "w2", "directive": "gable"}]}, "setup": true},
+    {"run": "roofauto", "params": {"pitch": 6, "overhang": 0.5, "walls": [{"wall": "w0", "roof": "gable"}, {"wall": "w2", "roof": "gable"}]}, "setup": true},
     {"run": "lightfixture", "params": {"room": "r0", "rows": 1, "cols": 1}, "setup": true},
     {"see": "wall/w0/right"},
     {"shot": "start", "caption": "The new home plan with the square house, its window, roof and one ceiling light."},

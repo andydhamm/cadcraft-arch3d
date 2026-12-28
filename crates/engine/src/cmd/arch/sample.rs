@@ -467,12 +467,7 @@ fn run_sample(s: &mut Session, params: &Value) -> crate::Result<Value> {
 
 /// Command spec for `arch.sample`.
 pub fn specs() -> Vec<crate::cmd::CommandSpec> {
-    vec![
-        crate::cmd::CommandSpec::new("arch.sample", "Arch Sample", run_sample)
-            .menu(&[])
-            .noundo()
-            .params("{walls?: N, openings?: N, house?: bool, house2?: bool}"),
-    ]
+    vec![crate::cmd::CommandSpec::new("arch.sample", "Arch Sample", run_sample).menu(&[]).noundo()]
 }
 
 #[cfg(test)]
@@ -620,7 +615,7 @@ mod tests {
         assert_eq!(ids, (0..150).map(ArchId).collect::<Vec<ArchId>>());
     }
 
-    /// `arch.opening.move {"opening":"o10","offset":1.0}` on a 300-wall sample
+    /// `arch.opening.move {"id":"o10","offset":1.0}` on a 300-wall sample
     /// succeeds: with one opening per wall and every wall at least 3.0 m long,
     /// offset 1.0 always validates. This is exactly the edit
     /// `tests/acceptance/phase-2/09_opening_rebuild_bench.sh` runs.
@@ -628,7 +623,7 @@ mod tests {
     fn arch_sample_opening_move_to_one_metre_is_legal() {
         let mut s = fresh_session();
         s.execute("arch.sample", &json!({ "walls": 300, "openings": 150 })).unwrap();
-        s.execute("arch.opening.move", &json!({ "opening": "o10", "offset": 1.0 })).unwrap();
+        s.execute("arch.opening.move", &json!({ "id": "o10", "offset": 1.0 })).unwrap();
     }
 
     /// Requesting more openings than walls places at most one per wall and
@@ -1027,8 +1022,8 @@ mod tests {
         let from = [bench["from"][0].as_f64().unwrap(), bench["from"][1].as_f64().unwrap()];
         let to = [bench["to"][0].as_f64().unwrap(), bench["to"][1].as_f64().unwrap()];
 
-        s.execute("arch.wall.stretch", &json!({ "wall": wall, "end": end, "to": to })).unwrap();
-        s.execute("arch.wall.stretch", &json!({ "wall": wall, "end": end, "to": from })).unwrap();
+        s.execute("arch.wall.stretch", &json!({ "id": wall, "end": end, "to": to })).unwrap();
+        s.execute("arch.wall.stretch", &json!({ "id": wall, "end": end, "to": from })).unwrap();
     }
 
     #[test]

@@ -42,7 +42,7 @@ print("ok: spruce grows 1.5 -> 8.25 -> 15 m; crown and trunk in the GLB; plan ci
 sp_file = os.path.join(tmp, 'species.json')
 json.dump([{"name": "Saskatoon", "form": "shrub", "crown": "sphere", "matureHeight": 4, "matureSpread": 3,
             "plantedHeight": 1, "yearsToMature": 10}], open(sp_file, 'w'))
-rc, rr, so, se = run([cmd('plant.species', {"file": sp_file}), cmd('plant', {"species": "Saskatoon", "at": [5, 5], "age": 5})])
+rc, rr, so, se = run([cmd('plant.species', {"path": sp_file}), cmd('plant', {"species": "Saskatoon", "at": [5, 5], "age": 5})])
 p = reply_with(rr, 'plant', -1)
 near(p['height'], 2.5, 1e-9, 'user species height at half its years')
 rc, rr, so, se = run([cmd('plant.species', {"add": [{"name": "Red Oak", "form": "shrub", "crown": "sphere", "matureHeight": 1,

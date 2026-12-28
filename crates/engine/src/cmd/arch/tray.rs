@@ -1,5 +1,6 @@
 //! Ceiling tray commands (phase 16): create, edit, delete, and inspect.
 
+use super::level_ref::given_level;
 use std::collections::{HashSet, VecDeque};
 
 use cadcraft_arch::ceiling::tray::{outline_in, top_ring_in, validate as validate_tray};
@@ -87,7 +88,7 @@ impl Interactive for TrayM {
                                 "room": room_label(r.id),
                                 "inset": self.inset,
                                 "depth": self.depth,
-                                "sides": sides_val,
+                                "sideAngle": sides_val,
                             });
                             s.execute("tray", &params)?;
                             Ok(Step::Done)
@@ -162,14 +163,9 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("tray", "Tray Ceiling", run_tray)
             .menu(&["Architecture", "Roof and Ceilings", "Tray Ceiling"])
-            .interactive(|_| Ok(Box::new(TrayM::new())))
-            .params("{room: \"r1\", inset: m, depth: m, sides?: \"vertical\" | number} | {tray: \"tr0\", inset, depth, sides?} | {polygon: [[x,y],...], depth, inset?: 0, sides?, level?: name|index}"),
-        CommandSpec::new("tray.edit", "Edit Tray", run_tray_edit)
-            .menu(&["Architecture", "Roof and Ceilings", "Edit Tray"])
-            .params("{id: \"tr0\", inset?: m, depth?: m, sides?: \"vertical\" | number, polygon?: [[x,y],...]}"),
-        CommandSpec::new("tray.delete", "Delete Tray", run_tray_delete)
-            .menu(&["Architecture", "Roof and Ceilings", "Delete Tray"])
-            .params("{id: \"tr0\"}"),
+            .interactive(|_| Ok(Box::new(TrayM::new()))),
+        CommandSpec::new("tray.edit", "Edit Tray", run_tray_edit).menu(&["Architecture", "Roof and Ceilings", "Edit Tray"]),
+        CommandSpec::new("tray.delete", "Delete Tray", run_tray_delete).menu(&["Architecture", "Roof and Ceilings", "Delete Tray"]),
     ]
 }
 
@@ -190,34 +186,8 @@ fn parse_tray_id(cmd: &str, p: &Value, key: &str) -> Result<ArchId> {
     parse_id(cmd, p, key, "tr")
 }
 
-fn parse_level(cmd: &str, model: &ArchModel, v: &Value) -> Result<u32> {
-    match v {
-        Value::Null => Ok(0),
-        Value::Number(n) => n
-            .as_u64()
-            .and_then(|i| u32::try_from(i).ok())
-            .filter(|i| model.level(*i).is_some())
-            .ok_or_else(|| bad(cmd, "`level` must be a level name or index")),
-        Value::String(s) => {
-            let t = s.trim();
-            if let Ok(i) = t.parse::<u32>() {
-                if model.level(i).is_some() {
-                    return Ok(i);
-                }
-            }
-            model
-                .levels
-                .iter()
-                .find(|level| level.name == *t || level.name.eq_ignore_ascii_case(t))
-                .map(|level| level.index)
-                .ok_or_else(|| bad(cmd, format!("unknown level `{s}`")))
-        }
-        _ => Err(bad(cmd, "`level` must be a level name or index")),
-    }
-}
-
 fn parse_sides(cmd: &str, p: &Value) -> Result<TraySides> {
-    match p.get("sides") {
+    match p.get("sideAngle") {
         None | Some(Value::Null) => Ok(TraySides::Vertical),
         Some(v) => match v {
             Value::String(s) if s.trim().eq_ignore_ascii_case("vertical") => Ok(TraySides::Vertical),
@@ -225,7 +195,7 @@ fn parse_sides(cmd: &str, p: &Value) -> Result<TraySides> {
                 .as_f64()
                 .filter(|deg| deg.is_finite())
                 .map(TraySides::Pitched)
-                .ok_or_else(|| bad(cmd, "`sides` must be \"vertical\" or a finite angle in degrees")),
+                .ok_or_else(|| bad(cmd, "`sideAngle` must be \"vertical\" or a finite angle in degrees")),
         },
     }
 }
@@ -334,7 +304,7 @@ fn parse_create_tray(cmd: &str, model: &ArchModel, p: &Value) -> Result<Tray> {
         return Err(bad(cmd, "exactly one of `room`, `tray` or `polygon` is required"));
     };
     let polygon = parse_ring(cmd, raw)?;
-    let level = parse_level(cmd, model, p.get("level").unwrap_or(&Value::Number(0.into())))?;
+    let level = given_level(cmd, "level", model, p)?.unwrap_or(0);
     let room = room_for_polygon(model, level, &polygon).ok_or_else(|| bad(cmd, "the tray polygon does not sit in a room on that level"))?;
     t.room = room.id;
     t.level = room.level;
@@ -405,7 +375,7 @@ fn tray_row(model: &ArchModel, tray: &Tray) -> Value {
         "parent": tray.parent.map(tray_label),
         "inset": tray.inset,
         "depth": tray.depth,
-        "sides": sides,
+        "sideAngle": sides,
         "polygon": if tray.polygon.is_empty() { Value::Null } else { points_json(&tray.polygon) },
         "outline": outline.map_or(Value::Null, |ring| points_json(&ring)),
         "ceiling": ceiling,
@@ -463,7 +433,7 @@ fn run_tray_edit(s: &mut Session, p: &Value) -> Result<Value> {
     if p.get("depth").filter(|v| !v.is_null()).is_some() {
         edited.depth = parse_f64(cmd, p, "depth")?;
     }
-    if p.get("sides").filter(|v| !v.is_null()).is_some() {
+    if p.get("sideAngle").filter(|v| !v.is_null()).is_some() {
         edited.sides = parse_sides(cmd, p)?;
     }
     if let Some(v) = p.get("polygon").filter(|v| !v.is_null()) {
@@ -532,11 +502,7 @@ mod tests {
         s.execute("wall", &json!({"points": [[0.0, 3.0], [10.0, 3.0]], "thickness": 0.1, "height": 2.4, "type": "interior"})).unwrap();
         s.execute("wall", &json!({"points": [[6.0, 3.0], [6.0, 8.0]], "thickness": 0.1, "height": 2.4, "type": "interior"})).unwrap();
         s.execute("roomdetect", &json!({})).unwrap();
-        s.execute(
-            "roofauto",
-            &json!({"pitchRise": 6, "pitchRun": 12, "walls": [{"wall": "w1", "directive": "gable"}, {"wall": "w3", "directive": "gable"}]}),
-        )
-        .unwrap();
+        s.execute("roofauto", &json!({"pitch": 6, "walls": [{"wall": "w1", "roof": "gable"}, {"wall": "w3", "roof": "gable"}]})).unwrap();
     }
 
     fn nw_room_id(s: &mut Session) -> String {
@@ -698,7 +664,7 @@ mod tests {
         assert_eq!(row["parent"], Value::Null);
         assert_eq!(row["depth"], 0.3);
         assert_eq!(row["inset"], 0.6);
-        assert_eq!(row["sides"], "vertical");
+        assert_eq!(row["sideAngle"], "vertical");
         let outline = row["outline"].as_array().unwrap();
         for p in outline {
             let a = p.as_array().unwrap();
@@ -879,14 +845,16 @@ mod tests {
     #[test]
     fn parse_sides_handles_all_forms() {
         assert!(matches!(parse_sides("tray", &json!({})).unwrap(), TraySides::Vertical));
-        assert!(matches!(parse_sides("tray", &json!({"sides": null})).unwrap(), TraySides::Vertical));
-        assert!(matches!(parse_sides("tray", &json!({"sides": "vertical"})).unwrap(), TraySides::Vertical));
-        assert!(matches!(parse_sides("tray", &json!({"sides": 45.0})).unwrap(), TraySides::Pitched(45.0)));
-        assert!(parse_sides("tray", &json!({"sides": "bad"})).is_err());
+        assert!(matches!(parse_sides("tray", &json!({"sideAngle": null})).unwrap(), TraySides::Vertical));
+        assert!(matches!(parse_sides("tray", &json!({"sideAngle": "vertical"})).unwrap(), TraySides::Vertical));
+        assert!(matches!(parse_sides("tray", &json!({"sideAngle": 45.0})).unwrap(), TraySides::Pitched(45.0)));
+        assert!(parse_sides("tray", &json!({"sideAngle": "bad"})).is_err());
     }
 
     #[test]
     fn parse_level_by_name_and_index() {
+        use super::super::level_ref::level_named;
+
         let model = cadcraft_doc::arch::ArchModel {
             levels: vec![
                 cadcraft_doc::arch::Level { index: 0, name: "Ground".into(), ..Default::default() },
@@ -894,12 +862,12 @@ mod tests {
             ],
             ..Default::default()
         };
-        assert_eq!(parse_level("tray", &model, &json!(0)).unwrap(), 0);
-        assert_eq!(parse_level("tray", &model, &json!(1)).unwrap(), 1);
-        assert_eq!(parse_level("tray", &model, &json!("Ground")).unwrap(), 0);
-        assert_eq!(parse_level("tray", &model, &json!("Upper")).unwrap(), 1);
-        assert!(parse_level("tray", &model, &json!(99)).is_err());
-        assert!(parse_level("tray", &model, &json!("Missing")).is_err());
+        assert_eq!(level_named("tray", "level", &model, &json!(0)).unwrap(), 0);
+        assert_eq!(level_named("tray", "level", &model, &json!(1)).unwrap(), 1);
+        assert_eq!(level_named("tray", "level", &model, &json!("Ground")).unwrap(), 0);
+        assert_eq!(level_named("tray", "level", &model, &json!("Upper")).unwrap(), 1);
+        assert!(level_named("tray", "level", &model, &json!(99)).is_err());
+        assert!(level_named("tray", "level", &model, &json!("Missing")).is_err());
     }
 
     #[test]

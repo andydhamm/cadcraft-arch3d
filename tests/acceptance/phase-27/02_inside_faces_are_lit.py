@@ -8,8 +8,8 @@ exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'p27lib.inc')
 
 INSIDE = ['wall/w0/left', 'wall/w1/left', 'wall/w2/left', 'wall/w3/left', 'room/r0/ceiling']
 ABOVE = ['wall/w0/left', 'wall/w1/left', 'wall/w2/left', 'wall/w3/left']
-CAM_INSIDE = {'save': 'inside', 'kind': 'full', 'eye': [9, 6, 1.6], 'target': [15, 12, 1.8], 'fov': 75}
-CAM_ABOVE = {'save': 'Floor overview', 'kind': 'overview', 'level': 0, 'lowerLevels': True, 'cutaway': True}
+CAM_INSIDE = {'name': 'inside', 'kind': 'full', 'eye': [9, 6, 1.6], 'target': [15, 12, 1.8], 'fov': 75}
+CAM_ABOVE = {'name': 'Floor overview', 'kind': 'overview', 'level': 0, 'lowerLevels': True, 'cutaway': True}
 
 
 def sees(targets):

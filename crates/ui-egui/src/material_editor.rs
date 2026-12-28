@@ -81,6 +81,12 @@ pub struct MaterialEditor {
     pub preview_hash: u64,
 }
 
+/// A pattern as `material.new` and `library.edit` take it.
+fn pattern_param(p: &TilePattern) -> Value {
+    json!({"shape": p.shape.key(), "layout": p.layout.key(), "tile": p.tile, "colors": p.colours.iter().map(|c| hex_of(*c)).collect::<Vec<_>>(),
+        "grout": {"width": p.grout_width, "color": hex_of(p.grout_colour)}})
+}
+
 fn hex_of(c: [u8; 3]) -> String {
     format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])
 }
@@ -225,12 +231,10 @@ impl MaterialEditor {
         let spec = self.spec();
         match &self.item {
             None => {
-                let mut p = json!({"name": spec.name, "class": spec.class, "colour": hex_of(spec.colour),
+                let mut p = json!({"name": spec.name, "class": spec.class, "color": hex_of(spec.colour),
                     "roughness": spec.roughness, "metalness": spec.metalness, "transparency": spec.transparency});
                 if let Some(pat) = &spec.pattern {
-                    p["pattern"] = json!({"shape": pat.shape.key(), "layout": pat.layout.key(), "tile": pat.tile,
-                        "colours": pat.colours.iter().map(|c| hex_of(*c)).collect::<Vec<_>>(),
-                        "grout": {"width": pat.grout_width, "colour": hex_of(pat.grout_colour)}});
+                    p["pattern"] = pattern_param(pat);
                 } else {
                     p["size"] = json!(spec.size);
                     match &self.texture {
@@ -241,8 +245,8 @@ impl MaterialEditor {
                 Ok(("material.new", p))
             }
             Some(id) => {
-                let pattern = spec.pattern.as_ref().and_then(|p| serde_json::to_value(p).ok()).unwrap_or(Value::Null);
-                let mut p = json!({"item": id, "material": {"class": spec.class, "colour": hex_of(spec.colour), "size": spec.size,
+                let pattern = spec.pattern.as_ref().map_or(Value::Null, pattern_param);
+                let mut p = json!({"item": id, "material": {"class": spec.class, "color": hex_of(spec.colour), "size": spec.size,
                     "roughness": spec.roughness, "metalness": spec.metalness, "transparency": spec.transparency, "pattern": pattern}});
                 if spec.name != self.original_name {
                     p["name"] = json!(spec.name);

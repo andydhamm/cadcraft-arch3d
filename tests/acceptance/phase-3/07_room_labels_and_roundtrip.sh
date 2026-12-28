@@ -5,7 +5,7 @@ cargo run -q -p cadcraft-cli -- run --metric \
   --cmd 'wall {"points":[[0,0],[10,0],[10,8],[0,8],[0,0]],"thickness":0.2,"height":2.7,"exterior":true}' \
   --cmd 'wall {"points":[[0,3],[10,3]],"thickness":0.1}' \
   --cmd 'wall {"points":[[6,3],[6,8]],"thickness":0.1}' \
-  --cmd 'roomdetect {}' --cmd 'room {"id":"r0","name":"Living"}' \
+  --cmd 'roomdetect {}' --cmd 'room.edit {"id":"r0","name":"Living"}' \
   --cmd 'arch.inspect {"rooms":true,"labels":true}' --save "$tmp/p.dxf" >/dev/null 2>&1 || { echo "FAIL: label demo failed"; exit 1; }
 out=$(cargo run -q -p cadcraft-cli -- run "$tmp/p.dxf" --cmd 'arch.inspect {"rooms":true,"labels":true}' 2>/dev/null | tail -n 1) || { echo "FAIL: reopen failed"; exit 1; }
 python3 - "$out" <<'PY' || exit 1

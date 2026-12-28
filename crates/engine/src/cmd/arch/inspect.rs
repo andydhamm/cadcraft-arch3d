@@ -25,12 +25,7 @@ use std::f64::consts::PI;
 /// Command specs for the arch inspection module.
 pub fn specs() -> Vec<CommandSpec> {
     let mut v = Vec::new();
-    v.push(CommandSpec::new("arch.inspect", "Arch Inspect", run_inspect).noundo().params(
-        "{rooms?, levels?, walls?, openings?, roofs?, dormers?, stairs?, railings?, decks?, posts?, beams?, framing?, members? (each piece of the framing), foundations?, soffits?, \
-                 trays?, moldings?, moldingLines?, trim?, cabinets?, fixtures?, countertops?, backsplashes?, furnishings?, symbols?, materials?, \
-                 surfaces?, electrical?, lights?, lightSets?, site?, terrain?, plants?, look?, sunAngles?, cameras?, views?, planViews?, sheets?, \
-                 schedules?, labels?, autoDims?, dimensions?, poché?: true to list them (`poche` is the same), plan?: true | view name}",
-    ));
+    v.push(CommandSpec::new("arch.inspect", "Arch Inspect", run_inspect).noundo());
     v
 }
 
@@ -261,13 +256,13 @@ fn wall_row(d: &Drawing, w: &cadcraft_doc::arch::Wall, ring: Option<&Vec<Vec2>>,
     if w.retaining {
         obj.insert("retaining".to_string(), json!(true));
         obj.insert("freeboard".to_string(), json!(w.freeboard.unwrap_or(cadcraft_doc::arch::DEFAULT_RETAINING_FREEBOARD)));
-        obj.insert("footing".to_string(), json!(w.footing.unwrap_or(cadcraft_doc::arch::DEFAULT_RETAINING_FOOTING)));
+        obj.insert("footingDepth".to_string(), json!(w.footing.unwrap_or(cadcraft_doc::arch::DEFAULT_RETAINING_FOOTING)));
         if let Some((base, top)) = cadcraft_arch3d::wall_span(&d.arch, w) {
             obj.insert("base".to_string(), json!(base));
             obj.insert("top".to_string(), json!(top));
         }
     }
-    obj.insert("kind".to_string(), json!(w.wall_type.to_string()));
+    obj.insert("type".to_string(), json!(w.wall_type.to_string()));
     obj.insert("level".to_string(), json!(w.base_level));
     if detail {
         use cadcraft_doc::arch::RoofDirective as Ends;
@@ -276,7 +271,7 @@ fn wall_row(d: &Drawing, w: &cadcraft_doc::arch::Wall, ring: Option<&Vec<Vec2>>,
             other => other.key(),
         };
         obj.insert("roof".to_string(), json!(roof));
-        for (key, own) in [("roofPitch", w.roof_pitch), ("roofOverhang", w.roof_overhang), ("eaveHeight", w.eave_height)] {
+        for (key, own) in [("roofPitch", super::roofstyle::own_pitch(&d.arch, w)), ("roofOverhang", w.roof_overhang), ("eaveHeight", w.eave_height)] {
             if let Some(v) = own {
                 obj.insert(key.to_string(), json!(v));
             }
@@ -357,9 +352,8 @@ fn level_rows(arch: &ArchModel, detail: bool) -> Vec<Value> {
                 row.insert("name".to_string(), json!(l.name));
                 row.insert("elevation".to_string(), json!(l.elevation));
                 row.insert("floorToFloor".to_string(), json!(l.floor_to_floor()));
-                row.insert("ceiling".to_string(), json!(l.ceiling_height));
                 row.insert("ceilingHeight".to_string(), json!(l.ceiling_height));
-                row.insert("structure".to_string(), json!(l.structure));
+                row.insert("structureThickness".to_string(), json!(l.structure));
                 row.insert("index".to_string(), json!(l.index));
                 row.insert("kind".to_string(), json!(level_kind_key(l.kind)));
                 row.insert("gradeClass".to_string(), json!(grade_class(arch, l).key()));
@@ -375,8 +369,8 @@ fn level_rows(arch: &ArchModel, detail: bool) -> Vec<Value> {
                     "name": l.name,
                     "elevation": l.elevation,
                     "floorToFloor": l.floor_to_floor(),
-                    "ceiling": l.ceiling_height,
-                    "structure": l.structure,
+                    "ceilingHeight": l.ceiling_height,
+                    "structureThickness": l.structure,
                 })
             })
             .collect::<Vec<Value>>()
@@ -392,7 +386,7 @@ fn room_row(arch: &ArchModel, r: &cadcraft_doc::arch::Room, labels: bool) -> Val
     obj.insert("name".to_string(), json!(r.name));
     obj.insert("type".to_string(), json!(room_type_key(r.room_type)));
     let level_name = level.map(|l| l.name.clone()).unwrap_or_default();
-    obj.insert("level".to_string(), json!(level_name));
+    obj.insert("level".to_string(), json!(level.map(|l| l.index).unwrap_or_default()));
     obj.insert("levelIndex".to_string(), json!(level.map(|l| l.index).unwrap_or_default()));
     obj.insert("levelName".to_string(), json!(level_name));
     obj.insert("polygon".to_string(), json_points(&r.polygon));
@@ -402,7 +396,7 @@ fn room_row(arch: &ArchModel, r: &cadcraft_doc::arch::Room, labels: bool) -> Val
     obj.insert("interiorArea".to_string(), json!(r.interior_area));
     obj.insert("standardArea".to_string(), json!(r.standard_area));
     obj.insert("livingIncluded".to_string(), json!(is_living(r, level)));
-    obj.insert("ceiling".to_string(), json!(r.ceiling_height));
+    obj.insert("ceilingHeight".to_string(), json!(r.ceiling_height));
     if r.floor_height.is_some() {
         obj.insert("floorHeight".to_string(), json!(r.floor_height));
     }
@@ -417,7 +411,7 @@ fn room_row(arch: &ArchModel, r: &cadcraft_doc::arch::Room, labels: bool) -> Val
     obj.insert("ceilingWarning".to_string(), json!(cadcraft_arch::ceiling::vault::ceiling_warning(arch, r)));
     obj.insert("labelArea".to_string(), json!(r.label_area.key()));
     obj.insert("ceilingText".to_string(), json!(cadcraft_arch::plan::ceiling::room_ceiling_text(arch, r)));
-    obj.insert("deckHeight".to_string(), json!(r.deck_height));
+    obj.insert("height".to_string(), json!(r.deck_height));
     obj.insert("floorFinish".to_string(), json!(r.floor_finish.map(cadcraft_doc::arch::Finish::name)));
     obj.insert("hasFloor".to_string(), json!(r.room_type.has_floor()));
     let label_pt = label_point(&r.polygon, &r.holes).unwrap_or_else(|| centroid_points(&r.polygon));
@@ -439,7 +433,7 @@ fn opening_row(
     let mut obj = JsonMap::new();
     obj.insert("id".to_string(), json!(format!("o{}", o.id.0)));
     obj.insert("handle".to_string(), json!(handle_json(opening_handle(o.id))));
-    obj.insert("host".to_string(), json!(format!("w{}", o.host.0)));
+    obj.insert("wall".to_string(), json!(format!("w{}", o.host.0)));
     obj.insert("kind".to_string(), json!(kind_label(o.kind)));
     obj.insert("style".to_string(), json!(o.style));
     let host_wall = arch.wall(o.host);
@@ -456,7 +450,7 @@ fn opening_row(
             "height": o.rough_height,
         }),
     );
-    obj.insert("recess".to_string(), json!(o.recess));
+    obj.insert("recessDepth".to_string(), json!(o.recess));
     obj.insert("hinge".to_string(), json!(o.hinge));
     obj.insert("swing".to_string(), json!(o.swing));
     obj.insert("layer".to_string(), json!(o.layer));
@@ -481,8 +475,8 @@ fn roof_row(r: &Roof) -> Value {
     obj.insert("id".to_string(), json!(roof_label(r.id)));
     obj.insert("handle".to_string(), json!(handle_json(roof_handle(r.id))));
     obj.insert("level".to_string(), json!(r.level));
-    obj.insert("pitchRise".to_string(), json!(r.pitch_rise));
-    obj.insert("pitchRun".to_string(), json!(r.pitch_run));
+    // Rise in 12, whatever run the roof was drawn with.
+    obj.insert("pitch".to_string(), json!(r.in_12(r.pitch_rise)));
     obj.insert("slope".to_string(), json!(r.slope()));
     obj.insert("overhang".to_string(), json!(r.overhang));
     obj.insert("thickness".to_string(), json!(r.thickness));
@@ -549,7 +543,7 @@ fn stair_row(st: &Stair) -> Value {
     obj.insert("width".to_string(), json!(st.width));
     obj.insert("fromLevel".to_string(), json!(st.from_level));
     obj.insert("toLevel".to_string(), json!(st.to_level));
-    obj.insert("rise".to_string(), json!(st.rise));
+    obj.insert("totalRise".to_string(), json!(st.rise));
     obj.insert("shape".to_string(), json!(stair_shape_key(st.shape)));
     obj.insert("risers".to_string(), json!(st.risers));
     obj.insert("riserHeight".to_string(), json!(st.riser_height));
@@ -568,7 +562,7 @@ fn railing_row(rl: &Railing) -> Value {
     let mut obj = JsonMap::new();
     obj.insert("id".to_string(), json!(railing_label(rl.id)));
     obj.insert("handle".to_string(), json!(handle_json(railing_handle(rl.id))));
-    obj.insert("path".to_string(), json_points(&rl.path));
+    obj.insert("points".to_string(), json_points(&rl.path));
     obj.insert("level".to_string(), json!(rl.level));
     obj.insert("height".to_string(), json!(rl.height));
     obj.insert("style".to_string(), json!(railing_style_key(rl.style)));
@@ -1407,7 +1401,7 @@ mod tests {
         assert!(o["id"].is_string(), "opening id must be a string");
         let handle = o["handle"].as_str().expect("handle must be a string");
         assert!(handle.starts_with("a000"), "handle must start with 'a000': {handle}");
-        assert!(o["host"].is_string(), "opening host must be a wall label");
+        assert!(o["wall"].is_string(), "opening wall must be a wall label");
         assert!(o["kind"].is_string());
         assert!(o["style"].is_string());
         assert!(o["offset"].is_number());
@@ -1417,7 +1411,7 @@ mod tests {
         assert!(o["rough"].is_object());
         assert!(o["rough"]["width"].is_number());
         assert!(o["rough"]["height"].is_number());
-        assert!(o["recess"].is_number());
+        assert!(o["recessDepth"].is_number());
         assert!(o["hinge"].is_string());
         assert!(o["swing"].is_string());
         assert!(o["layer"].is_string());
@@ -1480,7 +1474,7 @@ mod tests {
         let v = exec(&mut s, "arch.inspect", &json!({ "openings": true }));
         let openings = v["openings"].as_array().expect("openings array missing");
         let o = &openings[0];
-        let host = o["host"].as_str().expect("opening host must be a string");
+        let host = o["wall"].as_str().expect("opening wall must be a string");
         assert!(host.starts_with("w"), "wall label must start with 'w': {host}");
     }
 
@@ -1495,12 +1489,12 @@ mod tests {
         let v = exec(&mut s, "arch.inspect", &json!({ "openings": true, "symbols": true }));
         let o = &v["openings"][0];
         assert_eq!(o["id"], "o0", "id must be the o-label");
-        assert_eq!(o["host"], "w0", "host must be the wall label");
+        assert_eq!(o["wall"], "w0", "wall must be the wall label");
         assert_eq!(o["handle"], "a0008000", "handle must stay unpadded lower-case hex");
         assert_eq!(o["offset"], Value::Null, "NaN offset must serialize as null");
         assert_eq!(o["height"], Value::Null, "NaN height must serialize as null");
         assert_eq!(o["sill"], Value::Null, "NaN sill must serialize as null");
-        assert_eq!(o["recess"], Value::Null, "infinite recess must serialize as null");
+        assert_eq!(o["recessDepth"], Value::Null, "infinite recess must serialize as null");
         assert_eq!(o["rough"]["width"], Value::Null, "NaN rough width must serialize as null");
         assert_eq!(o["rough"]["height"], Value::Null, "infinite rough height must serialize as null");
         let gap = o["gap"].as_array().expect("gap must be an array with the symbols flag");
@@ -1540,7 +1534,7 @@ mod tests {
         let tall = &openings[1];
         assert_eq!(tall["height"], 0.0, "zero-height window keeps height 0.0");
         assert_eq!(tall["sill"], 1.2, "sill must be the stored value, not derived");
-        assert_eq!(tall["recess"], 0.05);
+        assert_eq!(tall["recessDepth"], 0.05);
         assert_eq!(tall["kind"], "cased");
     }
 
@@ -1623,14 +1617,14 @@ mod tests {
         let v = exec(&mut s, "arch.inspect", &json!({ "openings": true }));
         let o = &v["openings"][0];
         assert_eq!(o["id"], "o0");
-        assert_eq!(o["host"], "w0");
+        assert_eq!(o["wall"], "w0");
         assert_eq!(o["handle"], "a0008000");
         assert_eq!(o["kind"], "window");
         assert_eq!(o["offset"], 3.0);
         assert_eq!(o["width"], 0.9, "width must be the stored value");
         assert_eq!(o["height"], 2.0);
         assert_eq!(o["sill"], 0.6, "sill must be the stored o.sill, not a derived value");
-        assert_eq!(o["recess"], 0.05);
+        assert_eq!(o["recessDepth"], 0.05);
         assert_eq!(o["rough"]["width"], 1.14, "rough width must be the stored value");
         assert_eq!(o["rough"]["height"], 2.22, "rough height must be the stored value");
         assert!(o["style"].is_string());
@@ -1673,7 +1667,7 @@ mod tests {
         assert_eq!(o["height"], 2.0);
         assert_eq!(o["width"], 0.9);
         assert_eq!(o["id"], "o0", "id is ArchId-based and unaffected by huge geometry");
-        assert_eq!(o["host"], "w0");
+        assert_eq!(o["wall"], "w0");
         let gap = o["gap"].as_array().expect("gap must be an array");
         let start = gap[0].as_f64().expect("gap start must be a finite number");
         let end = gap[1].as_f64().expect("gap end must be a finite number");
@@ -1777,10 +1771,10 @@ mod tests {
         let openings = v["openings"].as_array().expect("openings array missing");
         assert_eq!(openings.len(), 2);
         assert_eq!(openings[0]["id"], "o0");
-        assert_eq!(openings[0]["host"], "w0");
+        assert_eq!(openings[0]["wall"], "w0");
         assert_eq!(openings[0]["handle"], "a0008000");
         assert_eq!(openings[1]["id"], "o1");
-        assert_eq!(openings[1]["host"], "w1");
+        assert_eq!(openings[1]["wall"], "w1");
         assert_eq!(openings[1]["handle"], "a0008001");
         // Handles must contain only lower-case hex digits (with the 'a' prefix).
         for o in openings {
@@ -1926,14 +1920,14 @@ mod tests {
         assert!(r["handle"].is_string(), "handle must be a string");
         assert_eq!(r["name"].as_str().unwrap(), "Living Room");
         assert_eq!(r["type"].as_str().unwrap(), "living");
-        assert_eq!(r["level"].as_str().unwrap(), "Level 1");
+        assert_eq!((&r["level"], &r["levelName"]), (&json!(0), &json!("Level 1")));
         assert!(r["polygon"].is_array(), "polygon must be an array");
         assert_eq!(r["holes"].as_i64().unwrap(), 0);
         assert_eq!(r["holeRings"].as_array().unwrap().len(), 0);
         assert!((r["interiorArea"].as_f64().unwrap() - 12.0).abs() < 1e-9);
         assert!((r["standardArea"].as_f64().unwrap() - 12.48).abs() < 1e-9);
         assert!(r["livingIncluded"].as_bool().unwrap());
-        assert!((r["ceiling"].as_f64().unwrap() - 2.4).abs() < 1e-9);
+        assert!((r["ceilingHeight"].as_f64().unwrap() - 2.4).abs() < 1e-9);
     }
 
     /// Phase 16 room rows: the flat/vaulted flag, the finish stack, the rough and finished
@@ -1951,8 +1945,8 @@ mod tests {
         // A stack, an upper level and a vaulted flag.
         exec(
             &mut s,
-            "room",
-            &json!({ "id": "r0", "flatCeiling": false, "ceiling": 2.7, "ceilingStack": [
+            "room.edit",
+            &json!({ "id": "r0", "flatCeiling": false, "ceilingHeight": 2.7, "ceilingStack": [
             {"name": "drywall", "material": "drywall", "thickness": 0.0127}, {"name": "air", "material": null, "thickness": 0.2},
             {"name": "tile", "material": "ceiling-tile", "thickness": 0.016}] }),
         );
@@ -1989,8 +1983,8 @@ mod tests {
         let levels = v["levels"].as_array().expect("levels array missing");
         assert!(!levels.is_empty(), "expected at least one level");
         let l = &levels[0];
-        let ceiling = l["ceiling"].as_f64().unwrap();
-        let structure = l["structure"].as_f64().unwrap();
+        let ceiling = l["ceilingHeight"].as_f64().unwrap();
+        let structure = l["structureThickness"].as_f64().unwrap();
         let ftf = l["floorToFloor"].as_f64().unwrap();
         assert!((ftf - (ceiling + structure)).abs() < 1e-9, "floorToFloor {} != ceiling {} + structure {}", ftf, ceiling, structure);
     }
@@ -2324,8 +2318,8 @@ mod tests {
         assert_eq!(r["id"].as_str().unwrap(), "r0");
         assert!(r["handle"].is_string());
         assert_eq!(r["level"].as_i64().unwrap(), 0);
-        assert_eq!(r["pitchRise"].as_f64().unwrap(), 6.0);
-        assert_eq!(r["pitchRun"].as_f64().unwrap(), 12.0);
+        assert_eq!(r["pitch"].as_f64().unwrap(), 6.0);
+        assert!(r.get("pitchRise").is_none() && r.get("pitchRun").is_none(), "{r}");
         assert!(r["slope"].is_number());
         assert_eq!(r["overhang"].as_f64().unwrap(), 0.5);
         assert_eq!(r["thickness"].as_f64().unwrap(), 0.1);
@@ -2561,8 +2555,8 @@ mod tests {
         assert_eq!(roofs[1]["id"].as_str().unwrap(), "r1", "second roof id should be r1");
         assert_eq!(roofs[0]["level"].as_i64().unwrap(), 0, "first roof level should be 0");
         assert_eq!(roofs[1]["level"].as_i64().unwrap(), 1, "second roof level should be 1");
-        assert_eq!(roofs[0]["pitchRise"].as_f64().unwrap(), 6.0, "first roof pitchRise should be 6.0");
-        assert_eq!(roofs[1]["pitchRise"].as_f64().unwrap(), 4.0, "second roof pitchRise should be 4.0");
+        assert_eq!(roofs[0]["pitch"].as_f64().unwrap(), 6.0, "first roof pitch should be 6.0");
+        assert_eq!(roofs[1]["pitch"].as_f64().unwrap(), 4.0, "second roof pitch should be 4.0");
     }
 
     /// Roof handles are lowercase hex, matching the room handle convention.
@@ -2659,7 +2653,7 @@ mod tests {
         let v = exec(&mut s, "arch.inspect", &json!({ "rooms": true }));
         let rooms = v["rooms"].as_array().expect("rooms array missing");
         let r = &rooms[0];
-        assert!(r["ceiling"].is_null(), "ceiling should be null when ceiling_height is None");
+        assert!(r["ceilingHeight"].is_null(), "ceiling should be null when ceiling_height is None");
     }
 
     /// A non-living room type (Garage) reports livingIncluded as false.
@@ -2866,7 +2860,7 @@ mod tests {
         assert!((st["width"].as_f64().expect("width") - 1.5).abs() < 1e-9);
         assert_eq!(st["fromLevel"].as_i64().expect("fromLevel"), 0);
         assert_eq!(st["toLevel"].as_i64().expect("toLevel"), 1);
-        assert!((st["rise"].as_f64().expect("rise") - 2.7).abs() < 1e-9);
+        assert!((st["totalRise"].as_f64().expect("totalRise") - 2.7).abs() < 1e-9);
         assert_eq!(st["shape"].as_str().expect("shape must be a string"), "straight");
         assert_eq!(st["risers"].as_i64().expect("risers"), 16);
         assert!((st["riserHeight"].as_f64().expect("riserHeight") - 0.16875).abs() < 1e-9);
@@ -2905,7 +2899,7 @@ mod tests {
         let r = &rails[0];
         assert_eq!(r["id"].as_str().expect("id must be a string"), "ra0");
         assert!(r["handle"].is_string(), "handle must be a string");
-        assert_eq!(r["path"].as_array().expect("path must be an array").len(), 3);
+        assert_eq!(r["points"].as_array().expect("points must be an array").len(), 3);
         assert_eq!(r["level"].as_i64().expect("level"), 1);
         assert!((r["height"].as_f64().expect("height") - 0.914).abs() < 1e-9);
         assert_eq!(r["style"].as_str().expect("style must be a string"), "balusters");
@@ -2914,8 +2908,8 @@ mod tests {
         assert!(r["follows"].is_null(), "follows should be null when unset");
     }
 
-    /// A deck room carries its `deckHeight` and has a floor; a non-deck room
-    /// reports `deckHeight` as null. `hasFloor` reflects the room type.
+    /// A deck room carries its `height` and has a floor; a non-deck room
+    /// reports `height` as null. `hasFloor` reflects the room type.
     #[test]
     fn inspect_rooms_carry_deck_height() {
         let mut s = Session::new();
@@ -2944,10 +2938,10 @@ mod tests {
         let rooms = v["rooms"].as_array().expect("rooms array missing");
         assert_eq!(rooms.len(), 2, "expected two rooms");
         // Deck carries its height and has a floor.
-        assert!((rooms[0]["deckHeight"].as_f64().expect("deckHeight") - 0.9).abs() < 1e-9);
+        assert!((rooms[0]["height"].as_f64().expect("height") - 0.9).abs() < 1e-9);
         assert_eq!(rooms[0]["hasFloor"].as_bool().expect("hasFloor"), true);
-        // Non-deck room: deckHeight null, still a floor.
-        assert!(rooms[1]["deckHeight"].is_null(), "deckHeight should be null when unset");
+        // Non-deck room: height null, still a floor.
+        assert!(rooms[1]["height"].is_null(), "height should be null when unset");
         assert_eq!(rooms[1]["hasFloor"].as_bool().expect("hasFloor"), true);
     }
 
@@ -3055,7 +3049,7 @@ mod tests {
         assert_eq!(stairs[0]["direction"], 0.0, "NaN direction should serialize as 0.0");
     }
 
-    /// A room with NaN deck_height serializes deckHeight as null.
+    /// A room with NaN deck_height serializes height as null.
     #[test]
     fn inspect_room_nan_deck_height() {
         let mut s = Session::new();
@@ -3076,7 +3070,7 @@ mod tests {
         let v = exec(&mut s, "arch.inspect", &json!({ "rooms": true }));
         let rooms = v["rooms"].as_array().expect("rooms array missing");
         assert_eq!(rooms.len(), 1, "expected one room");
-        assert!(rooms[0]["deckHeight"].is_null(), "NaN deckHeight should serialize as null");
+        assert!(rooms[0]["height"].is_null(), "NaN height should serialize as null");
     }
 
     /// A stair with an empty well polygon serializes well as an empty array.
@@ -3111,7 +3105,7 @@ mod tests {
         let v = exec(&mut s, "arch.inspect", &json!({ "railings": true }));
         let rails = v["railings"].as_array().expect("railings array missing");
         assert_eq!(rails.len(), 1, "expected one railing");
-        let path = rails[0]["path"].as_array().expect("path must be an array");
+        let path = rails[0]["points"].as_array().expect("points must be an array");
         assert_eq!(path.len(), 0, "empty path should serialize as empty array");
     }
 
@@ -3842,7 +3836,7 @@ mod tests {
         assert!((entry["aboveGradeArea"].as_f64().unwrap_or(-1.0) - 0.0).abs() < 1e-6);
 
         let rooms = v["rooms"].as_array().expect("rooms array missing");
-        let main_area: f64 = rooms.iter().filter(|r| r["level"] == "Main").map(|r| r["interiorArea"].as_f64().unwrap_or(0.0)).sum();
+        let main_area: f64 = rooms.iter().filter(|r| r["levelName"] == "Main").map(|r| r["interiorArea"].as_f64().unwrap_or(0.0)).sum();
         assert!(
             (v["aboveGradeArea"].as_f64().unwrap_or(-1.0) - main_area).abs() < 1e-6,
             "aboveGradeArea mismatch: expected {main_area}, got {}",
@@ -4621,11 +4615,11 @@ mod tests {
         assert_eq!(cameras.len(), 1);
         let c = &cameras[0];
         let look = c["look"].as_object().expect("look must be an object");
-        assert_eq!(look["lens"]["projection"], "panini");
-        assert_eq!(look["lens"]["compression"], 0.5);
-        assert_eq!(look["lens"]["shift"], 0.25);
-        assert_eq!(look["lens"]["aperture"], 2.8);
-        assert_eq!(look["lens"]["focus"], 4.0);
+        assert_eq!(look["projection"], "panini");
+        assert_eq!(look["compression"], 0.5);
+        assert_eq!(look["shift"], 0.25);
+        assert_eq!(look["aperture"], 2.8);
+        assert_eq!(look["focus"], 4.0);
         assert_eq!(look["film"]["bloom"], 0.3);
         assert_eq!(look["film"]["bloomThreshold"], 1.5);
         assert_eq!(look["film"]["vignette"], 0.2);
@@ -4693,7 +4687,7 @@ mod tests {
         assert!(w["base"].is_number());
         assert!(w["top"].is_number());
         assert!((w["freeboard"].as_f64().unwrap_or(f64::NAN) - 0.3).abs() < 1e-9);
-        assert!((w["footing"].as_f64().unwrap_or(f64::NAN) - 0.4).abs() < 1e-9);
+        assert!((w["footingDepth"].as_f64().unwrap_or(f64::NAN) - 0.4).abs() < 1e-9);
     }
 
     #[test]
@@ -5012,7 +5006,7 @@ mod tests {
         let openings = v["openings"].as_array().expect("openings array missing");
         assert_eq!(openings.len(), 3, "expected 3 openings on the same wall");
         for o in openings {
-            assert_eq!(o["host"], "w0", "all openings should be on wall w0");
+            assert_eq!(o["wall"], "w0", "all openings should be on wall w0");
         }
         let h0 = openings[0]["handle"].as_str().expect("handle 0");
         let h1 = openings[1]["handle"].as_str().expect("handle 1");
@@ -5104,7 +5098,7 @@ mod tests {
         let o = &openings[0];
         // ids, labels and handle are strings; handle is in the opening range.
         assert!(o["id"].is_string(), "id must be a string");
-        assert!(o["host"].is_string(), "host must be a string");
+        assert!(o["wall"].is_string(), "wall must be a string");
         let handle = o["handle"].as_str().expect("handle must be a string");
         assert_eq!(handle.len(), 8, "handle must be 8 chars: {handle}");
         assert!(handle.starts_with("a000"), "handle must be in the opening range: {handle}");
@@ -5121,7 +5115,7 @@ mod tests {
         assert!(o["width"].is_number(), "width must be a number");
         assert!(o["height"].is_number(), "height must be a number");
         assert!(o["sill"].is_number(), "sill must be a number");
-        assert!(o["recess"].is_number(), "recess must be a number");
+        assert!(o["recessDepth"].is_number(), "recess must be a number");
         // rough is {width, height}.
         assert!(o["rough"].is_object(), "rough must be an object");
         assert!(o["rough"]["width"].is_number(), "rough.width must be a number");
@@ -6139,13 +6133,13 @@ mod tests {
         assert!(l.get("name").is_some(), "level row missing `name`");
         assert!(l.get("elevation").is_some(), "level row missing `elevation`");
         assert!(l.get("floorToFloor").is_some(), "level row missing `floorToFloor`");
-        assert!(l.get("ceiling").is_some(), "level row missing `ceiling`");
-        assert!(l.get("structure").is_some(), "level row missing `structure`");
+        assert!(l.get("ceilingHeight").is_some(), "level row missing `ceilingHeight`");
+        assert!(l.get("structureThickness").is_some(), "level row missing `structureThickness`");
         assert!(l["name"].is_string(), "name must be a string: {n}", n = l["name"]);
         assert!(l["elevation"].is_number() || l["elevation"].is_null(), "elevation must be number or null: {e}", e = l["elevation"]);
         assert!(l["floorToFloor"].is_number() || l["floorToFloor"].is_null(), "floorToFloor must be number or null: {f}", f = l["floorToFloor"]);
-        assert!(l["ceiling"].is_number() || l["ceiling"].is_null(), "ceiling must be number or null: {c}", c = l["ceiling"]);
-        assert!(l["structure"].is_number() || l["structure"].is_null(), "structure must be number or null: {s}", s = l["structure"]);
+        assert!(l["ceilingHeight"].is_number() || l["ceilingHeight"].is_null(), "ceiling must be number or null: {c}", c = l["ceilingHeight"]);
+        assert!(l["structureThickness"].is_number() || l["structureThickness"].is_null(), "structureThickness must be number or null: {l}");
     }
 
     /// A valid wall's poché `layers` must be an array of finite polygons.  Pins
@@ -6183,7 +6177,7 @@ mod tests {
         let v = exec(&mut s, "arch.inspect", &json!({ "walls": true }));
         let id = v["walls"][0]["id"].as_str().unwrap_or_default().to_string();
         assert!(v["walls"].as_array().unwrap().iter().all(|w| w["roof"] == "hip"));
-        exec(&mut s, "wall.gable", &json!({ "wall": id, "gable": true }));
+        exec(&mut s, "wall.gable", &json!({ "id": id, "gable": true }));
         let v = exec(&mut s, "arch.inspect", &json!({ "walls": true }));
         assert_eq!(v["walls"][0]["roof"], "gable");
         assert_eq!(v["walls"][1]["roof"], "hip");
@@ -6200,8 +6194,8 @@ mod tests {
 
         // Set gable on wall 0 and wall 2
         let ids: Vec<String> = s.doc().unwrap().arch.walls.iter().map(|w| cadcraft_doc::arch::wall_label(w.id)).collect();
-        exec(&mut s, "wall.gable", &json!({ "wall": ids[0], "gable": true }));
-        exec(&mut s, "wall.gable", &json!({ "wall": ids[2], "gable": true }));
+        exec(&mut s, "wall.gable", &json!({ "id": ids[0], "gable": true }));
+        exec(&mut s, "wall.gable", &json!({ "id": ids[2], "gable": true }));
 
         let v = exec(&mut s, "arch.inspect", &json!({ "walls": true }));
         let walls = v["walls"].as_array().expect("walls array");
@@ -6420,7 +6414,7 @@ mod tests {
         let handle_x = |v: &Value| v["openings"][0]["hardware"]["handleAt"].as_array().expect("handleAt must be an array")[0].as_f64().expect("x");
         let before = exec(&mut s, "arch.inspect", &json!({ "openings": true }));
         let x0 = handle_x(&before);
-        s.execute("arch.opening.move", &json!({ "opening": "o0", "offset": 5.0 })).expect("move");
+        s.execute("arch.opening.move", &json!({ "id": "o0", "offset": 5.0 })).expect("move");
         let after = exec(&mut s, "arch.inspect", &json!({ "openings": true }));
         assert!((handle_x(&after) - x0 - 2.0).abs() < 1e-6, "the handle followed the door by 2 m");
     }
@@ -6522,8 +6516,8 @@ mod tests {
         let rows = v["openings"].as_array().expect("openings array missing");
         assert_eq!(rows.len(), 2, "expected two doors");
         let (first, second) = (&rows[0], &rows[1]);
-        assert_eq!(first["host"], "w0");
-        assert_eq!(second["host"], "w1");
+        assert_eq!(first["wall"], "w0");
+        assert_eq!(second["wall"], "w1");
         assert_eq!(first["exterior"], true, "the first door is on an exterior wall");
         assert_eq!(second["exterior"], false, "the second door is on an interior wall");
         let m0 = first["mark"].as_str().expect("a mark on the exterior door");
@@ -6536,7 +6530,7 @@ mod tests {
     }
 
     /// Every opening row lists the panes its glass is made of and, for a door, the boxes of its
-    /// leaves, each with its own centre, normal, width and height. The phase-17 `glassCentre` and
+    /// leaves, each with its own centre, normal, width and height. The phase-17 `glassCenter` and
     /// `glassNormal` keys stay as they were.
     #[test]
     fn inspect_lists_panes_and_leaf_boxes() {
@@ -6552,7 +6546,7 @@ mod tests {
         let panes = window["panes"].as_array().expect("panes must be an array");
         assert!(!panes.is_empty(), "a window reports at least one pane: {window:?}");
         for pane in panes {
-            let centre = pane["centre"].as_array().expect("a pane carries its centre");
+            let centre = pane["center"].as_array().expect("a pane carries its centre");
             assert_eq!(centre.len(), 3, "a pane's centre is [x, y, z]: {pane:?}");
             assert!(centre.iter().all(|c| c.as_f64().is_some_and(f64::is_finite)), "a finite centre: {pane:?}");
             let normal = pane["normal"].as_array().expect("a pane carries its normal");
@@ -6562,13 +6556,13 @@ mod tests {
             assert!(pane["height"].as_f64().is_some_and(|h| h > 0.0), "a pane has a height: {pane:?}");
         }
         // The window's own glass plane is still reported beside it (phase 17).
-        assert!(window["glassCentre"].is_array() && window["glassNormal"].is_array());
+        assert!(window["glassCenter"].is_array() && window["glassNormal"].is_array());
 
         let door = &rows[1];
         let leaves = door["leafBoxes"].as_array().expect("a door reports its leaf boxes");
         assert!(!leaves.is_empty(), "a door reports at least one leaf: {door:?}");
         for leaf in leaves {
-            let centre = leaf["centre"].as_array().expect("a leaf box carries its centre");
+            let centre = leaf["center"].as_array().expect("a leaf box carries its centre");
             assert_eq!(centre.len(), 3, "a leaf's centre is [x, y, z]: {leaf:?}");
             assert!(leaf["normal"].as_array().is_some(), "a leaf box carries a normal: {leaf:?}");
             assert!(leaf["width"].as_f64().is_some_and(|w| w > 0.0), "a leaf has a width: {leaf:?}");

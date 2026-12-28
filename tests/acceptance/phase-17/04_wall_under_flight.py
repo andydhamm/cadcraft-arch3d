@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# A wall that runs under a flight stops at the flight's underside, 0.3 m (settable: the stair's `underside`) under the
+# A wall that runs under a flight stops at the flight's underside, 0.3 m (settable: the stair's `undersideDepth`) under the
 # line through the tread nosings, measured vertically, cut into its elevation profile like a gable clip. A stair
 # starting at (1,1) heading +x, 0.9 m wide (y 0.55..1.45) over a 0.1 m wall (3,0)-(3,3): at x = 3.0 (2.0 m from the
 # start, under tread 8) the nosing line is 0.16875 + 2.025 x 0.16875 / 0.254 = 1.5141, so the wall stops at 1.2141:
@@ -30,7 +30,7 @@ if parts_of(rr).get('riser'):
 expect_hits(rr, [(P[0], 'wall'), (P[1], None)], "the cut does not depend on the risers")
 print("ok: open risers: 0 riser parts, the cut stays")
 
-rr = run_ok(W + [cmd('stair.edit', {"id": "s0", "underside": 0.5}), probe_cmd([[3.0, 1.0, 1.05], [3.0, 1.0, 0.95]])], "underside 0.5")
+rr = run_ok(W + [cmd('stair.edit', {"id": "s0", "undersideDepth": 0.5}), probe_cmd([[3.0, 1.0, 1.05], [3.0, 1.0, 0.95]])], "underside 0.5")
 expect_hits(rr, [([3.0, 1.0, 1.05], None), ([3.0, 1.0, 0.95], 'wall')], f"underside 0.5 lowers the cut to {CUT - 0.2:.4f}")
 print(f"ok: underside 0.5: the wall stops at {CUT - 0.2:.4f}")
 print("PASS 04")

@@ -8,7 +8,7 @@
 #     3.75); the landing's walls stop at Main's floor (2.7): w7 is hit at (3,1.5,2.0) and nothing is at (3,1.5,3.5); the
 #     landing's ceiling solid hangs at 2.38..2.4 and nothing is left at 3.74. Lower's ceiling under the landing stops at
 #     the landing's slab underside (1.35 - 0.3 = 1.05; solid at 1.04) and stays 2.4 elsewhere ((8,6)).
-#  2. An Open Below foyer: `room {"points": the landing's ring, "type": "openBelow", "level": "Main"}` cuts its ring out of
+#  2. An Open Below foyer: `room {"polygon": the landing's ring, "type": "openBelow", "level": "Main"}` cuts its ring out of
 #     Main's room (a hole; 76.44 - 2.9 x 2.85 = 68.175 m²); Main's floor opens over the landing (nothing at (4.5,1.5,2.55)),
 #     the landing's ceiling is the foyer's (2.7 + 2.4 = 5.1; its solid at 5.09 is the Open Below room's ceiling), nothing
 #     hangs at 2.39 any more, and the landing wall beside the open foyer keeps its height (hit at (3,1.5,3.5)).
@@ -70,7 +70,7 @@ expect_hits(rr, [(PR1[0], ('wall', W7)), (PR1[1], None), (PR1[2], ('ceiling', LA
 print(f"ok: under Main's floor the landing ({LAND}) has its ceiling at 2.4 and {W7} stops at 2.7; Lower ({LOW}) stops at 1.05 under the landing")
 
 # 2. An Open Below foyer over the landing.
-OPEN = cmd('room', {"points": FOYER, "type": "openBelow", "level": "Main"})
+OPEN = cmd('room', {"polygon": FOYER, "type": "openBelow", "level": "Main"})
 PR2 = [[4.5, 1.5, 2.55], [4.5, 1.5, 2.39], [4.5, 1.5, 5.09], [3.0, 1.5, 3.5]]
 rr = run_ok(HOUSE15 + [OPEN, INSPECT, ceiling_cmd([P], "Entry"), ceiling_cmd([P], "Lower"), probe_cmd(PR2)], "an Open Below foyer on Main")
 insp = inspected(rr)

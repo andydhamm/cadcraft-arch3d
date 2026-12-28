@@ -8,7 +8,7 @@ exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'p22lib.inc')
 
 tmp = tempfile.mkdtemp()
 EXT = ['KHR_materials_clearcoat', 'KHR_materials_anisotropy', 'KHR_materials_sheen', 'KHR_materials_transmission', 'KHR_materials_volume']
-rr, (j, binc) = export_glb(ROOM + KITCHEN + [cmd('room', {'id': 'r0', 'type': 'bedroom'}),
+rr, (j, binc) = export_glb(ROOM + KITCHEN + [cmd('room.edit', {'id': 'r0', 'type': 'bedroom'}),
                                              cmd('window', {'wall': 'w3', 'offset': 2.0, 'width': 0.9, 'sill': 0.9, 'height': 1.2})], tmp, 'ext.glb')
 used = j.get('extensionsUsed') or []
 for e in EXT:

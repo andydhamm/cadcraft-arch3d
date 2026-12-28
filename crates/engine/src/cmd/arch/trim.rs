@@ -32,7 +32,7 @@ pub(super) fn sides_of(cmd: &str, p: &Value, key: &str, model: &ArchModel, wall:
     sides.map(Some).ok_or_else(|| bad(cmd, format!("`{key}` must be outside, inside, left, right, both or none")))
 }
 
-/// The objects a command works on: the ids under `id` or the plural `key`, or every one that fits.
+/// The objects a command works on: the ids under `key`, the one under `id` where `key` is `ids`, or every one that fits.
 pub(super) fn targets(
     cmd: &str,
     p: &Value,
@@ -41,7 +41,12 @@ pub(super) fn targets(
     all: impl Fn() -> Vec<ArchId>,
     known: impl Fn(ArchId) -> bool,
 ) -> Result<(Vec<ArchId>, bool)> {
-    let given = p.get(key).or_else(|| p.get("id")).filter(|v| !v.is_null());
+    let named = |k: &str| p.get(k).filter(|v| !v.is_null());
+    let one = if key == "ids" { named("id") } else { None };
+    if one.is_some() && named(key).is_some() {
+        return Err(bad(cmd, "give `id` or `ids`, not both"));
+    }
+    let given = named(key).or(one);
     let list: Vec<&Value> = match given {
         None => return Ok((all(), false)),
         Some(Value::String(s)) if s.trim().eq_ignore_ascii_case("all") => return Ok((all(), false)),
@@ -115,15 +120,15 @@ fn wall_params(cmd: &str, p: &Value, trim: Option<WallTrim>) -> Result<Option<Wa
     }
     let mut t = match named.as_deref() {
         Some(name) => wall_style(name),
-        None if names_only(p, "walls") => wall_style("craftsman"),
+        None if names_only(p, "ids") => wall_style("craftsman"),
         None => trim,
     }
     .unwrap_or_default();
     set(cmd, p, "thickness", &mut t.thickness)?;
-    set(cmd, p, "corner", &mut t.corner)?;
-    set(cmd, p, "frieze", &mut t.frieze)?;
-    set(cmd, p, "waterTable", &mut t.water_table)?;
-    set(cmd, p, "belt", &mut t.belt)?;
+    set(cmd, p, "cornerWidth", &mut t.corner)?;
+    set(cmd, p, "friezeHeight", &mut t.frieze)?;
+    set(cmd, p, "waterTableHeight", &mut t.water_table)?;
+    set(cmd, p, "beltHeight", &mut t.belt)?;
     if p.get("beltAt").and_then(Value::as_str).is_some_and(|w| w.trim().eq_ignore_ascii_case("top")) {
         (t.belt_at, t.belt_at_top) = (0.0, true);
     } else if let Some(at) = number(cmd, p, "beltAt")? {
@@ -132,14 +137,14 @@ fn wall_params(cmd: &str, p: &Value, trim: Option<WallTrim>) -> Result<Option<Wa
     set(cmd, p, "beltProjection", &mut t.belt_projection)?;
     set_material(cmd, p, "beltMaterial", &mut t.belt_material)?;
     set_material(cmd, p, "material", &mut t.material)?;
-    const BASE: [&str; 6] = ["baseHeight", "baseThickness", "baseCap", "capOverhang", "baseMaterial", "capMaterial"];
+    const BASE: [&str; 6] = ["baseHeight", "baseThickness", "baseCapThickness", "capOverhang", "baseMaterial", "capMaterial"];
     if number(cmd, p, "baseHeight")? == Some(0.0) {
         t.base = None;
     } else if t.base.is_some() || BASE.iter().any(|k| p.get(*k).is_some_and(|v| !v.is_null())) {
         let b = t.base.get_or_insert_with(WallBase::default);
         set(cmd, p, "baseHeight", &mut b.height)?;
         set(cmd, p, "baseThickness", &mut b.thickness)?;
-        set(cmd, p, "baseCap", &mut b.cap)?;
+        set(cmd, p, "baseCapThickness", &mut b.cap)?;
         set(cmd, p, "capOverhang", &mut b.cap_overhang)?;
         set_material(cmd, p, "baseMaterial", &mut b.material)?;
         set_material(cmd, p, "capMaterial", &mut b.cap_material)?;
@@ -171,7 +176,7 @@ fn run_wall_trim(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "wall.trim";
     let model = &s.doc()?.arch;
     let outside = || model.walls.iter().filter(|w| w.exterior && !w.divider && !w.is_curved()).map(|w| w.id).collect();
-    let (ids, _) = targets(cmd, p, "walls", 'w', outside, |id| model.wall(id).is_some())?;
+    let (ids, _) = targets(cmd, p, "ids", 'w', outside, |id| model.wall(id).is_some())?;
     if ids.is_empty() {
         return Err(bad(cmd, "the drawing has no outside wall"));
     }
@@ -225,21 +230,21 @@ fn opening_params(cmd: &str, p: &Value, model: &ArchModel, o: &Opening) -> Resul
     let kept = trim.as_ref().map(|t| t.sides);
     let mut t = match named.as_deref() {
         Some(name) => opening_style(name),
-        None if names_only(p, "openings") => opening_style("craftsman"),
+        None if names_only(p, "ids") => opening_style("craftsman"),
         None => trim.unwrap_or_default(),
     };
     t.sides = kept.unwrap_or(t.sides);
     t.sides = sides_of(cmd, p, "sides", model, model.wall(o.host))?.unwrap_or(t.sides);
     set(cmd, p, "width", &mut t.width)?;
     set(cmd, p, "thickness", &mut t.thickness)?;
-    set(cmd, p, "head", &mut t.head)?;
+    set(cmd, p, "headBoardHeight", &mut t.head)?;
     set(cmd, p, "headOverhang", &mut t.head_overhang)?;
-    set(cmd, p, "cap", &mut t.cap)?;
-    set(cmd, p, "sill", &mut t.sill)?;
+    set(cmd, p, "capThickness", &mut t.cap)?;
+    set(cmd, p, "sillThickness", &mut t.sill)?;
     set(cmd, p, "projection", &mut t.projection)?;
-    set(cmd, p, "apron", &mut t.apron)?;
-    set(cmd, p, "plinth", &mut t.plinth)?;
-    set(cmd, p, "keystone", &mut t.keystone)?;
+    set(cmd, p, "apronHeight", &mut t.apron)?;
+    set(cmd, p, "plinthHeight", &mut t.plinth)?;
+    set(cmd, p, "keystoneWidth", &mut t.keystone)?;
     set_material(cmd, p, "material", &mut t.material)?;
     t.check().map_err(|e| bad(cmd, e))?;
     Ok((t.sides != OpeningSides::NONE).then_some(t))
@@ -249,12 +254,12 @@ fn run_opening_trim(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = "opening.trim";
     let model = &s.doc()?.arch;
     let takes = |o: &Opening| o.kind != OpeningKind::Niche;
-    let word = p.get("openings").and_then(Value::as_str).map(|w| w.trim().to_ascii_lowercase());
+    let word = p.get("ids").and_then(Value::as_str).map(|w| w.trim().to_ascii_lowercase());
     let all = |fits: &dyn Fn(&Opening) -> bool| model.openings.iter().filter(|o| takes(o) && fits(o)).map(|o| o.id).collect::<Vec<_>>();
     let ids = match word.as_deref() {
         Some("windows") => all(&|o| o.kind == OpeningKind::Window),
         Some("doors") => all(&|o| o.kind != OpeningKind::Window),
-        _ => targets(cmd, p, "openings", 'o', || all(&|_| true), |id| model.openings.iter().any(|o| o.id == id && takes(o)))?.0,
+        _ => targets(cmd, p, "ids", 'o', || all(&|_| true), |id| model.openings.iter().any(|o| o.id == id && takes(o)))?.0,
     };
     if ids.is_empty() {
         return Err(bad(cmd, "the drawing has no door or window for it"));
@@ -262,7 +267,7 @@ fn run_opening_trim(s: &mut Session, p: &Value) -> Result<Value> {
     let find = |id: ArchId| model.openings.iter().find(|o| o.id == id);
     let made = ids.iter().filter_map(|id| find(*id)).map(|o| Ok((o.id, opening_params(cmd, p, model, o)?))).collect::<Result<Vec<_>>>()?;
     for (o, t) in made.iter().filter_map(|(id, t)| Some((find(*id)?, t.as_ref()?))) {
-        if t.keystone > 0.0 && matches!(o.top, OpeningTop::Square | OpeningTop::Roof) && p.get("keystone").is_some() && ids.len() == 1 {
+        if t.keystone > 0.0 && matches!(o.top, OpeningTop::Square | OpeningTop::Roof) && p.get("keystoneWidth").is_some() && ids.len() == 1 {
             return Err(bad(cmd, format!("{} has no arched top for a keystone", opening_label(o.id))));
         }
     }
@@ -281,7 +286,7 @@ fn run_opening_trim(s: &mut Session, p: &Value) -> Result<Value> {
 /// of them is passed over.
 fn rooms_for(cmd: &str, model: &ArchModel, p: &Value, fits: &dyn Fn(&Room) -> std::result::Result<(), String>) -> Result<Vec<ArchId>> {
     let all = || model.rooms.iter().filter(|r| fits(r).is_ok()).map(|r| r.id).collect();
-    let (ids, named) = targets(cmd, p, "rooms", 'r', all, |id| model.rooms.iter().any(|r| r.id == id))?;
+    let (ids, named) = targets(cmd, p, "ids", 'r', all, |id| model.rooms.iter().any(|r| r.id == id))?;
     if named {
         for r in model.rooms.iter().filter(|r| ids.contains(&r.id)) {
             fits(r).map_err(|e| bad(cmd, format!("{} {e}", room_label(r.id))))?;
@@ -310,10 +315,10 @@ fn wainscot_params(cmd: &str, p: &Value, now: Option<Wainscot>) -> Result<Option
         }
     }
     set(cmd, p, "height", &mut w.height)?;
-    set(cmd, p, "panel", &mut w.panel)?;
-    set(cmd, p, "rail", &mut w.rail)?;
+    set(cmd, p, "panelSize", &mut w.panel)?;
+    set(cmd, p, "railWidth", &mut w.rail)?;
     set(cmd, p, "thickness", &mut w.thickness)?;
-    set(cmd, p, "cap", &mut w.cap)?;
+    set(cmd, p, "capThickness", &mut w.cap)?;
     set_material(cmd, p, "material", &mut w.material)?;
     w.check().map_err(|e| bad(cmd, e))?;
     Ok(Some(w))
@@ -369,7 +374,7 @@ fn ceiling_params(cmd: &str, p: &Value, now: Option<CeilingBeams>) -> Result<Opt
     set(cmd, p, "spacing", &mut c.spacing)?;
     set(cmd, p, "width", &mut c.width)?;
     set(cmd, p, "depth", &mut c.depth)?;
-    set(cmd, p, "molding", &mut c.molding)?;
+    set(cmd, p, "moldingSize", &mut c.molding)?;
     if p.get("direction").is_some() {
         c.direction = number(cmd, p, "direction")?;
     }
@@ -416,6 +421,49 @@ fn counts(boards: &[Board]) -> Value {
     Value::Object(out)
 }
 
+/// A wall's trim under the names `wall.trim` takes. A belt along the top of the wall has the word `top` for its place.
+fn wall_trim_json(t: &WallTrim) -> Value {
+    let mut out = json!({
+        "thickness": t.thickness, "cornerWidth": t.corner, "friezeHeight": t.frieze, "waterTableHeight": t.water_table,
+        "beltHeight": t.belt, "beltAt": if t.belt_at_top { json!("top") } else { json!(t.belt_at) },
+        "beltProjection": t.belt_projection, "beltMaterial": t.belt_material, "material": t.material, "baseHeight": 0.0,
+    });
+    if let (Some(b), Some(o)) = (&t.base, out.as_object_mut()) {
+        o.insert("baseHeight".to_string(), json!(b.height));
+        o.insert("baseThickness".to_string(), json!(b.thickness));
+        o.insert("baseCapThickness".to_string(), json!(b.cap));
+        o.insert("capOverhang".to_string(), json!(b.cap_overhang));
+        o.insert("baseMaterial".to_string(), json!(b.material));
+        o.insert("capMaterial".to_string(), json!(b.cap_material));
+    }
+    out
+}
+
+/// An opening's trim under the names `opening.trim` takes.
+fn opening_trim_json(t: &OpeningTrim) -> Value {
+    json!({
+        "sides": t.sides.name(), "width": t.width, "thickness": t.thickness, "headBoardHeight": t.head,
+        "headOverhang": t.head_overhang, "capThickness": t.cap, "sillThickness": t.sill, "projection": t.projection,
+        "apronHeight": t.apron, "plinthHeight": t.plinth, "keystoneWidth": t.keystone, "material": t.material,
+    })
+}
+
+/// A room's wainscot under the names `room.wainscot` takes.
+fn wainscot_json(w: &Wainscot) -> Value {
+    json!({
+        "style": w.style, "height": w.height, "panelSize": w.panel, "railWidth": w.rail, "thickness": w.thickness,
+        "capThickness": w.cap, "material": w.material,
+    })
+}
+
+/// The beams of a room's ceiling under the names `room.beams` takes.
+fn ceiling_beams_json(c: &CeilingBeams) -> Value {
+    json!({
+        "style": c.layout, "spacing": c.spacing, "width": c.width, "depth": c.depth, "direction": c.direction,
+        "moldingSize": c.molding, "material": c.material,
+    })
+}
+
 /// `arch.inspect {"trim": true}`: the walls, openings and rooms that carry boards, with their
 /// settings and the boards built from them.
 pub(crate) fn inspect_trim(model: &ArchModel, p: &Value, out: &mut Map<String, Value>) {
@@ -426,21 +474,20 @@ pub(crate) fn inspect_trim(model: &ArchModel, p: &Value, out: &mut Map<String, V
     let none = Vec::new();
     let mut rows: Vec<Value> = Vec::new();
     for (w, t) in model.walls.iter().filter_map(|w| Some((w, w.trim.as_ref()?))) {
-        rows.push(json!({ "id": wall_label(w.id), "trim": t, "boards": counts(boards.get(&w.id).unwrap_or(&none)) }));
+        rows.push(json!({ "id": wall_label(w.id), "trim": wall_trim_json(t), "boards": counts(boards.get(&w.id).unwrap_or(&none)) }));
     }
     for (o, t) in model.openings.iter().filter_map(|o| Some((o, o.trim.as_ref()?))) {
-        rows.push(json!({ "id": opening_label(o.id), "trim": t }));
+        rows.push(json!({ "id": opening_label(o.id), "trim": opening_trim_json(t) }));
     }
     let frame = if cadcraft_arch::frame::is_shown(model) { HouseFrame::make(model, None) } else { HouseFrame::default() };
     for r in &model.rooms {
         if let Some(w) = &r.wainscot {
-            rows.push(
-                json!({ "id": room_label(r.id), "wainscot": w, "boards": counts(&cadcraft_arch::panelling::wainscot_boards(model, r, &frame)) }),
-            );
+            let boards = counts(&cadcraft_arch::panelling::wainscot_boards(model, r, &frame));
+            rows.push(json!({ "id": room_label(r.id), "wainscot": wainscot_json(w), "boards": boards }));
         }
         if let Some(c) = &r.ceiling_beams {
             let (boards, coffers) = cadcraft_arch::panelling::ceiling_boards(model, r);
-            rows.push(json!({ "id": room_label(r.id), "beams": c, "boards": counts(&boards), "moldings": coffers.len() }));
+            rows.push(json!({ "id": room_label(r.id), "beams": ceiling_beams_json(c), "boards": counts(&boards), "moldings": coffers.len() }));
         }
     }
     out.insert("trim".to_string(), Value::Array(rows));
@@ -517,10 +564,10 @@ impl Pick {
 impl TrimM {
     fn run(&self, s: &mut Session, id: Option<ArchId>) -> Result<()> {
         let (key, label): (&str, fn(ArchId) -> String) = match self.pick {
-            Pick::Wall => ("walls", wall_label),
+            Pick::Wall => ("ids", wall_label),
             Pick::OneWall => ("wall", wall_label),
-            Pick::Opening | Pick::Window => ("openings", opening_label),
-            Pick::Room => ("rooms", room_label),
+            Pick::Opening | Pick::Window => ("ids", opening_label),
+            Pick::Room => ("ids", room_label),
         };
         let which = id.map_or_else(|| json!("all"), |id| json!([label(id)]));
         let params = if self.words.is_empty() { json!({ key: which }) } else { json!({ key: which, "style": self.style }) };
@@ -593,33 +640,15 @@ pub fn specs() -> Vec<CommandSpec> {
     vec![
         CommandSpec::new("wall.trim", "Exterior Trim", |s, p| with_materials("wall.trim", s, p, run_wall_trim))
             .menu(&["Architecture", "Walls", "Trim and Panelling", "Exterior Trim"])
-            .params(
-                "{walls?: all (every outside wall) | [ids], style?: none | simple | craftsman | belted | slabEdge, thickness?: m, corner?: m, frieze?: m, \
-                 waterTable?: m, belt?: m, beltAt?: m | top, beltProjection?: m, beltMaterial?: key | null, material?: key | null, baseHeight?: m (0: none), baseThickness?: m, baseCap?: m, \
-                 capOverhang?: m, baseMaterial?: key | null, capMaterial?: key | null}",
-            )
             .interactive(|_| tool("wall.trim", Pick::Wall, &["None", "Simple", "Craftsman", "Belted", "SLabEdge"], "Craftsman")),
         CommandSpec::new("opening.trim", "Door and Window Trim", |s, p| with_materials("opening.trim", s, p, run_opening_trim))
             .menu(&["Architecture", "Walls", "Trim and Panelling", "Door and Window Trim"])
-            .params(
-                "{openings?: all | doors | windows | [ids], style?: none | flat | craftsman | classic, sides?: outside | inside | left | right | both | none, \
-                 width?: m, thickness?: m, head?: m, headOverhang?: m, cap?: m, sill?: m, projection?: m, apron?: m, plinth?: m, keystone?: m, \
-                 material?: key | null}",
-            )
             .interactive(|_| tool("opening.trim", Pick::Opening, &["None", "Flat", "CRaftsman", "Classic"], "CRaftsman")),
         CommandSpec::new("room.wainscot", "Wainscot", |s, p| with_materials("room.wainscot", s, p, run_wainscot))
             .menu(&["Architecture", "Walls", "Trim and Panelling", "Wainscot"])
-            .params(
-                "{rooms?: all | [ids], style?: none | flat | raised | boardAndBatten | shiplap, height?: m, panel?: m, rail?: m, thickness?: m, \
-                 cap?: m, material?: key | null}",
-            )
             .interactive(|_| tool("room.wainscot", Pick::Room, &["None", "Flat", "Raised", "BoardAndBatten", "Shiplap"], "Flat")),
         CommandSpec::new("room.beams", "Ceiling Beams", |s, p| with_materials("room.beams", s, p, run_ceiling_beams))
             .menu(&["Architecture", "Roof and Ceilings", "Ceiling Beams"])
-            .params(
-                "{rooms?: all | [ids], style?: none | beams | coffers, spacing?: m, width?: m, depth?: m, direction?: degrees | null, molding?: m, \
-                 material?: key | null}",
-            )
             .interactive(|_| tool("room.beams", Pick::Room, &["None", "Beams", "Coffers"], "Beams")),
     ]
 }
@@ -640,6 +669,18 @@ mod tests {
 
     fn arch(s: &Session) -> ArchModel {
         s.doc().unwrap().arch.clone()
+    }
+
+    #[test]
+    fn one_and_several_are_not_given_together() {
+        let mut s = Session::new();
+        let walls = json!({"points": [[0, 0], [8, 0], [8, 6], [0, 6]], "closed": true, "thickness": 0.2, "exterior": true});
+        s.execute("wall", &walls).unwrap();
+        assert!(s.execute("wall.trim", &json!({"id": "w0", "ids": ["w1"], "style": "simple"})).is_err());
+        // A null is as good as nothing: one wall is dressed, not all of them.
+        s.execute("wall.trim", &json!({"id": "w0", "ids": null, "style": "simple"})).unwrap();
+        let dressed = s.doc().unwrap().arch.walls.iter().filter(|w| w.trim.is_some()).count();
+        assert_eq!(dressed, 1);
     }
 
     #[test]
@@ -666,27 +707,27 @@ mod tests {
     #[test]
     fn a_number_changes_one_board_and_what_does_not_fit_changes_nothing() {
         let mut s = house();
-        s.execute("wall.trim", &json!({ "walls": ["w0"], "style": "simple" })).unwrap();
-        s.execute("wall.trim", &json!({ "id": "w0", "frieze": 0.3, "baseHeight": 0.6, "baseMaterial": "brick" })).unwrap();
+        s.execute("wall.trim", &json!({ "ids": ["w0"], "style": "simple" })).unwrap();
+        s.execute("wall.trim", &json!({ "id": "w0", "friezeHeight": 0.3, "baseHeight": 0.6, "baseMaterial": "brick" })).unwrap();
         let t = arch(&s).walls[0].trim.clone().unwrap();
         assert_eq!((t.corner, t.frieze, t.base.map(|b| b.height)), (0.1, 0.3, Some(0.6)));
         s.execute("undo", &json!({})).unwrap();
         assert!(arch(&s).walls[0].trim.as_ref().unwrap().base.is_none(), "one undo step");
-        s.execute("room.wainscot", &json!({ "rooms": ["r0"] })).unwrap();
+        s.execute("room.wainscot", &json!({ "ids": ["r0"] })).unwrap();
         let before = arch(&s);
         for (cmd, p) in [
-            ("wall.trim", json!({ "walls": ["w9"], "style": "simple" })),
-            ("wall.trim", json!({ "walls": ["w0"], "style": "gothic" })),
-            ("wall.trim", json!({ "walls": ["w0"], "frieze": 2.0, "baseHeight": 1.0 })),
-            ("wall.trim", json!({ "walls": ["w0"], "belt": 0.1, "beltAt": 9.0 })),
-            ("wall.trim", json!({ "walls": ["w0"], "corner": -1 })),
-            ("opening.trim", json!({ "openings": ["o0"], "head": 0.01 })),
-            ("opening.trim", json!({ "openings": ["o0"], "keystone": 0.1 })),
-            ("opening.trim", json!({ "openings": ["o0"], "sides": "up" })),
-            ("room.wainscot", json!({ "rooms": ["r0"], "height": 0.1 })),
-            ("room.wainscot", json!({ "rooms": ["r7"], "style": "flat" })),
-            ("room.beams", json!({ "rooms": ["r0"], "spacing": 0.1 })),
-            ("room.beams", json!({ "rooms": ["r0"], "depth": 5 })),
+            ("wall.trim", json!({ "ids": ["w9"], "style": "simple" })),
+            ("wall.trim", json!({ "ids": ["w0"], "style": "gothic" })),
+            ("wall.trim", json!({ "ids": ["w0"], "friezeHeight": 2.0, "baseHeight": 1.0 })),
+            ("wall.trim", json!({ "ids": ["w0"], "beltHeight": 0.1, "beltAt": 9.0 })),
+            ("wall.trim", json!({ "ids": ["w0"], "cornerWidth": -1 })),
+            ("opening.trim", json!({ "ids": ["o0"], "headBoardHeight": 0.01 })),
+            ("opening.trim", json!({ "ids": ["o0"], "keystoneWidth": 0.1 })),
+            ("opening.trim", json!({ "ids": ["o0"], "sides": "up" })),
+            ("room.wainscot", json!({ "ids": ["r0"], "height": 0.1 })),
+            ("room.wainscot", json!({ "ids": ["r7"], "style": "flat" })),
+            ("room.beams", json!({ "ids": ["r0"], "spacing": 0.1 })),
+            ("room.beams", json!({ "ids": ["r0"], "depth": 5 })),
         ] {
             assert!(s.execute(cmd, &p).is_err(), "{cmd} {p}");
             assert_eq!(arch(&s), before, "{cmd} {p}");
@@ -738,8 +779,8 @@ mod tests {
     fn a_vaulted_room_is_refused_by_name_and_passed_over_among_all() {
         let mut s = house();
         s.execute("roofauto", &json!({ "style": "gable" })).unwrap();
-        s.execute("room", &json!({ "id": "r0", "flatCeiling": false })).unwrap();
-        assert!(s.execute("room.beams", &json!({ "rooms": ["r0"], "style": "beams" })).is_err());
+        s.execute("room.edit", &json!({ "id": "r0", "flatCeiling": false })).unwrap();
+        assert!(s.execute("room.beams", &json!({ "ids": ["r0"], "style": "beams" })).is_err());
         let r = s.execute("room.beams", &json!({ "style": "beams" })).unwrap();
         assert_eq!(r["rooms"], json!(["r1"]));
     }
@@ -767,10 +808,10 @@ mod tests {
     fn a_cased_opening_takes_an_arched_top() {
         let mut s = house();
         for (offset, top) in [(1.0, "round"), (3.0, "ellipse"), (5.0, "tudor")] {
-            s.execute("casedopening", &json!({ "wall": "w4", "offset": offset, "width": 1.2, "top": top, "topRise": 0.4 })).unwrap();
+            s.execute("casedopening", &json!({ "wall": "w4", "offset": offset, "width": 1.2, "topShape": top, "topRise": 0.4 })).unwrap();
         }
-        assert!(s.execute("door", &json!({ "wall": "w2", "offset": 3.0, "top": "tudor" })).is_err(), "a door with a leaf does not");
-        s.execute("opening.trim", &json!({ "openings": ["o3"], "keystone": 0.12 })).unwrap();
+        assert!(s.execute("door", &json!({ "wall": "w2", "offset": 3.0, "topShape": "tudor" })).is_err(), "a door with a leaf does not");
+        s.execute("opening.trim", &json!({ "ids": ["o3"], "keystoneWidth": 0.12 })).unwrap();
         assert_eq!(arch(&s).openings[3].top, OpeningTop::Ellipse);
     }
 

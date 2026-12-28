@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use cadcraft_arch::site::true_to_drawing;
 use cadcraft_arch::sun;
 use cadcraft_arch3d::camera::Camera;
+use cadcraft_doc::Drawing;
 use serde_json::{Value, json};
 
 use crate::cmd::{CommandSpec, bad};
@@ -27,12 +28,7 @@ const MIN_STEP_MIN: i64 = 5;
 
 /// The `sunstudy` command spec.
 pub fn specs() -> Vec<CommandSpec> {
-    vec![
-        CommandSpec::new("sunstudy", "Sun Study", run)
-            .menu(&["Architecture", "Render", "Sun Study"])
-            .params("{date, from: \"08:00\", to: \"18:00\", step: \"1h\", out: \"dir/prefix\", size?, camera?, final?: bool, ground?: bool}")
-            .noundo(),
-    ]
+    vec![CommandSpec::new("sunstudy", "Sun Study", run).menu(&["Architecture", "Render", "Sun Study"]).noundo()]
 }
 
 /// Inclusive list of solar times from `from` to `to` by `step`.
@@ -105,13 +101,38 @@ fn parse_step(s: &str) -> Result<i64, String> {
     Ok(mins)
 }
 
+/// The camera of the stills: `camera` as `render` takes it (the name of a saved one, or a pose), or the pose keys
+/// beside the date. `None` leaves it to the renderer: the active camera, else an orbit fitted to the house.
+fn camera_of(params: &Value, drawing: &Drawing) -> Result<Option<Camera>, EngineError> {
+    const POSE: [&str; 8] = ["kind", "target", "azimuth", "elevation", "distance", "eye", "eyeHeight", "fov"];
+    let given = |k: &&str| params.get(*k).is_some_and(|v| !v.is_null());
+    let named = params.get("camera").filter(|v| !v.is_null());
+    match (named, POSE.iter().find(|k| given(k))) {
+        (Some(_), Some(k)) => Err(bad("sunstudy", format!("give `camera` or `{k}`, not both"))),
+        (Some(Value::String(_) | Value::Object(_)), None) => super::render::camera_from_params(named, drawing).map(|(camera, _)| camera),
+        (Some(v), None) => Err(bad("sunstudy", format!("`camera` must be the name of a camera or {{kind, azimuth, ..}}, not {v}"))),
+        (None, Some(_)) => parse_camera(params).map(Some),
+        (None, None) => Ok(None),
+    }
+}
+
+/// `[w, h]`, whole pixels.
+fn size_of(v: &Value) -> Result<(u32, u32), EngineError> {
+    let side = |v: &Value| v.as_u64().filter(|n| (1..=MAX_SIZE).contains(n)).map(|n| n as u32);
+    match v.as_array().map(Vec::as_slice) {
+        Some([w, h]) => side(w).zip(side(h)),
+        _ => None,
+    }
+    .ok_or_else(|| bad("sunstudy", format!("`size` must be [w, h], whole numbers from 1 to {MAX_SIZE}")))
+}
+
 /// JSON handler for `sunstudy`.
 fn run(session: &mut Session, params: &Value) -> Result<Value, EngineError> {
     let date = params.get("date").and_then(|v| v.as_str()).ok_or_else(|| bad("sunstudy", "date (YYYY-MM-DD) required"))?;
     let from = params.get("from").and_then(|v| v.as_str()).unwrap_or("08:00");
     let to = params.get("to").and_then(|v| v.as_str()).unwrap_or("18:00");
     let step = params.get("step").and_then(|v| v.as_str()).unwrap_or("1h");
-    let out = params.get("out").and_then(|v| v.as_str()).ok_or_else(|| bad("sunstudy", "out (dir/prefix) required"))?;
+    let out = params.get("path").and_then(|v| v.as_str()).ok_or_else(|| bad("sunstudy", "`path` (dir/prefix) required"))?;
 
     let times = study_times(from, to, step).map_err(|e| bad("sunstudy", e))?;
 
@@ -125,19 +146,12 @@ fn run(session: &mut Session, params: &Value) -> Result<Value, EngineError> {
         )
     })?;
 
-    let size: Vec<u64> = params
-        .get("size")
-        .and_then(|v| v.as_array())
-        .and_then(|a| a.iter().take(2).map(|x| x.as_u64()).collect::<Option<Vec<_>>>())
-        .unwrap_or_else(|| vec![1200, 800]);
-    for &w in &size {
-        if w > MAX_SIZE {
-            return Err(bad("sunstudy", format!("size component {} exceeds {}", w, MAX_SIZE)));
-        }
-    }
-    let (w, h): (u32, u32) = (size[0] as u32, size[1] as u32);
+    let (w, h) = match params.get("size").filter(|v| !v.is_null()) {
+        None => (1200, 800),
+        Some(v) => size_of(v)?,
+    };
 
-    let camera: Option<Camera> = parse_camera(params).ok();
+    let camera = camera_of(params, drawing)?;
     let final_render = params.get("final").and_then(|v| v.as_bool()).unwrap_or(false);
     let ground = params.get("ground").and_then(|v| v.as_bool()).unwrap_or(true);
 
@@ -226,6 +240,33 @@ mod tests {
         assert_eq!(t.len(), 21);
     }
 
+    /// `camera` was dropped without a word, and so was an error in the pose keys: the stills came from an orbit about
+    /// the drawing's zero.
+    #[test]
+    fn the_stills_are_taken_from_the_camera_that_is_named() {
+        let mut s = Session::new();
+        s.execute("wall", &json!({"points": [[20, 20], [28, 20]]})).unwrap();
+        s.execute("camera", &json!({"kind": "orbit", "azimuth": 200, "elevation": 40, "distance": 15, "name": "Garden"})).unwrap();
+        let d = s.doc().unwrap();
+        let azimuth = |p: Value| match camera_of(&p, d).unwrap() {
+            Some(Camera::Orbit(o)) => o.azimuth,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(azimuth(json!({"camera": "Garden"})), 200.0);
+        assert_eq!(azimuth(json!({"kind": "orbit", "azimuth": 10})), 10.0);
+        assert_eq!(azimuth(json!({"camera": {"kind": "orbit", "azimuth": 70, "target": [24, 20, 1]}})), 70.0, "as `render` takes it");
+        assert!(camera_of(&json!({}), d).unwrap().is_none(), "the renderer fits an orbit to the house");
+        for p in [
+            json!({"camera": "Street"}),
+            json!({"camera": 3}),
+            json!({"camera": "Garden", "azimuth": 1}),
+            json!({"camera": {"kind": "orbit", "azimuth": 1}, "azimuth": 1}),
+            json!({"kind": "orbit", "azimuth": "north"}),
+        ] {
+            assert!(camera_of(&p, d).is_err(), "{p}");
+        }
+    }
+
     #[test]
     fn sunstudy_needs_a_site() {
         let mut s = Session::new();
@@ -236,7 +277,7 @@ mod tests {
                 "from": "08:00",
                 "to": "08:30",
                 "step": "1h",
-                "out": "test",
+                "path": "test",
             }),
         );
         let msg = r.unwrap_err().to_string();
@@ -253,7 +294,7 @@ mod tests {
                 "from": "08:00",
                 "to": "08:30",
                 "step": "2min",
-                "out": "test",
+                "path": "test",
             }),
         );
         let msg = r.unwrap_err().to_string();

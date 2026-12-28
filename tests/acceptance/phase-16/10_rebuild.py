@@ -19,7 +19,7 @@ R = house_rooms()
 S, NW, NE = R['S'], R['NW'], R['NE']
 SETUP = HOUSE + [GABLE, cmd('tray', {"room": NW, "inset": 0.6, "depth": 0.3}),
                  cmd('soffit', {"rect": [[7.0, 7.3], [9.0, 7.9]], "bottom": 2.1}),
-                 cmd('foundation', {"type": "stem"}), cmd('build3d', {"incremental": True})]
+                 cmd('foundation', {"kind": "stem"}), cmd('build3d', {"incremental": True})]
 rr = run_ok(SETUP, "the set-up (tray, soffit, stem foundation)")
 T0 = reply_with(rr, 'tray', -1, 'tray').get('tray')
 S0 = reply_with(rr, 'soffit', -1, 'soffit').get('soffit')
@@ -29,10 +29,10 @@ if not all(isinstance(x, str) for x in (T0, S0, FD)):
 
 EDITS = [(cmd('tray.edit', {"id": T0, "depth": 0.25}), 1, f"{NW}"),
          (cmd('soffit.edit', {"id": S0, "bottom": 2.0}), 1, f"{S0}"),
-         (cmd('room', {"id": NE, "ceilingStack": "drywall"}), 2, f"{NE} and {S0}"),
-         (cmd('room', {"id": S, "flatCeiling": False}), 3, f"{S}, w0 and w4"),
+         (cmd('room.edit', {"id": NE, "ceilingStack": "drywall"}), 2, f"{NE} and {S0}"),
+         (cmd('room.edit', {"id": S, "flatCeiling": False}), 3, f"{S}, w0 and w4"),
          (cmd('foundation.edit', {"id": FD, "footingDepth": 1.5}), 1, f"{FD}"),
-         (cmd('foundation.edit', {"id": FD, "type": "slab"}), 4, f"{FD} and the three rooms' slab floors")]
+         (cmd('foundation.edit', {"id": FD, "kind": "slab"}), 4, f"{FD} and the three rooms' slab floors")]
 steps = list(SETUP)
 for edit, _, _ in EDITS:
     steps += [edit, cmd('build3d', {"incremental": True, "digest": True}), cmd('build3d', {"digest": True})]

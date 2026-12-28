@@ -29,7 +29,7 @@ if auto.get('kitchen') is not False:
     fail(f"r0 is not a kitchen: {auto}")
 print(f"ok: {len(outs)} duplex outlets, worst gap {worst:.2f} m along the wall, none in the doorway")
 
-KITCHEN = [cmd('room', {"id": "r0", "type": "kitchen"}),
+KITCHEN = [cmd('room.edit', {"id": "r0", "type": "kitchen"}),
            cmd('cabinet', {"kind": "base", "wall": "w0", "offset": 1.0, "widths": [0.6, 0.9, 0.6]}),
            cmd('cabinet', {"kind": "base", "wall": "w1", "offset": 1.5, "width": 0.6})]
 rc, rr, so, se = run(ROOM64 + KITCHEN + [cmd('outlets.auto', {"room": "r0"}), INSPECT15])

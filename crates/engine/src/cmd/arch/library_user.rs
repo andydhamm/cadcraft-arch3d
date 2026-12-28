@@ -210,7 +210,7 @@ fn is_hex_colour(s: &str) -> bool {
     rest.len() == 6 && rest.chars().all(|c| c.is_ascii_hexdigit())
 }
 
-/// A request's `colour` may be `#rrggbb` or the record's `[r, g, b]`; the record form is
+/// A request's `color` may be `#rrggbb` or the record's `[r, g, b]`; the record form is
 /// returned, so a merged settings object always deserialises into the record.
 fn colour_to_record(colour: &Value) -> std::result::Result<Value, String> {
     match colour {
@@ -221,26 +221,39 @@ fn colour_to_record(colour: &Value) -> std::result::Result<Value, String> {
         }
         Value::Array(a) => {
             if a.len() != 3 || a.iter().any(|n| n.as_u64().is_none_or(|n| n > 255)) {
-                return Err("`colour` must be #rrggbb or [r, g, b]".to_string());
+                return Err("`color` must be #rrggbb or [r, g, b]".to_string());
             }
             Ok(colour.clone())
         }
-        _ => Err("`colour` must be #rrggbb".to_string()),
+        _ => Err("`color` must be #rrggbb".to_string()),
     }
 }
 
-/// A request's `pattern` may use the reply spelling (`#rrggbb` colours, `grout: {width, colour}`)
-/// or the record's (`[r, g, b]`, `groutWidth`, `groutColour`); it is rewritten into the latter.
+/// The settings of a material as a request names them, under the names the record on disk has, which stay: `color` is
+/// `colour` there.
+fn material_to_record(material: &mut Value) -> std::result::Result<(), String> {
+    let Some(map) = material.as_object_mut() else { return Ok(()) };
+    if let Some(color) = map.remove("color") {
+        map.insert("colour".to_string(), if color.is_null() { color } else { colour_to_record(&color)? });
+    }
+    map.get_mut("pattern").map_or(Ok(()), pattern_to_record)
+}
+
+/// A request's `pattern` (`colors` as #rrggbb or [r, g, b], `grout: {width, color}`) becomes the record's (`colours` as
+/// [r, g, b], `groutWidth`, `groutColour`).
 fn pattern_to_record(pattern: &mut Value) -> std::result::Result<(), String> {
     let Some(map) = pattern.as_object_mut() else { return Ok(()) };
+    if let Some(colors) = map.remove("colors") {
+        map.insert("colours".to_string(), colors);
+    }
     if let Some(grout) = map.remove("grout").filter(|g| !g.is_null()) {
         let Some(grout) = grout.as_object() else {
-            return Err("`pattern.grout` must be {width, colour}".to_string());
+            return Err("`pattern.grout` must be {width, color}".to_string());
         };
         for (key, value) in grout {
             let record_key = match key.as_str() {
                 "width" => "groutWidth",
-                "colour" => "groutColour",
+                "color" => "groutColour",
                 _ => return Err(format!("`pattern.grout.{key}` is not a grout key")),
             };
             map.insert(record_key.to_string(), value.clone());
@@ -276,7 +289,7 @@ fn material_checks(v: &Value) -> Option<String> {
     if let Some(colour) = v.get("colour").filter(|c| !c.is_null()) {
         let ok = colour.as_array().is_some_and(|a| a.len() == 3 && a.iter().all(|n| n.as_u64().is_some_and(|n| n <= 255)));
         if !ok {
-            return Some("`colour` must be #rrggbb or [r, g, b]".to_string());
+            return Some("`color` must be #rrggbb or [r, g, b]".to_string());
         }
     }
     None
@@ -428,28 +441,23 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new(ADD, "Add to User Catalog", run_add)
             .menu(&["Architecture", "Library", "User Catalog", "Add to User Catalog"])
             .enabled(always)
-            .noundo()
-            .params("{objects: [\"f0\", \"cb1\"], name, insertionPoint?: [x, y], kind?: \"molding\" (a closed outline)}"),
+            .noundo(),
         CommandSpec::new(COPY, "Copy to User Catalog", run_copy)
             .menu(&["Architecture", "Library", "User Catalog", "Copy to User Catalog"])
             .enabled(always)
-            .noundo()
-            .params("{item: \"armchair\"}"),
+            .noundo(),
         CommandSpec::new(EDIT, "Edit Library Item", run_edit)
             .menu(&["Architecture", "Library", "User Catalog", "Edit Library Item"])
             .enabled(always)
-            .noundo()
-            .params("{item, name?, keywords?: [..], notes?, size?, material?, device?, hardware?, light?}"),
+            .noundo(),
         CommandSpec::new(DELETE, "Delete Library Item", run_delete)
             .menu(&["Architecture", "Library", "User Catalog", "Delete Library Item"])
             .enabled(always)
-            .noundo()
-            .params("{item}"),
+            .noundo(),
         CommandSpec::new(TRASH, "Library Trash", run_trash)
             .menu(&["Architecture", "Library", "User Catalog", "Library Trash"])
             .enabled(always)
-            .noundo()
-            .params("{action: \"list\" | \"restore\" | \"empty\", item?}"),
+            .noundo(),
     ]
 }
 
@@ -704,14 +712,7 @@ fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {
         }
         // The request's colours may be #rrggbb; the record stores [r, g, b].
         let mut patch = patch.clone();
-        if let Some(colour) = patch.as_object_mut().and_then(|o| o.get_mut("colour")) {
-            if !colour.is_null() {
-                *colour = colour_to_record(colour).map_err(|e| bad(EDIT, e))?;
-            }
-        }
-        if let Some(pattern) = patch.as_object_mut().and_then(|o| o.get_mut("pattern")) {
-            pattern_to_record(pattern).map_err(|e| bad(EDIT, e))?;
-        }
+        material_to_record(&mut patch).map_err(|e| bad(EDIT, e))?;
         let merged = merge_settings(record_value.get("material"), &patch, MATERIAL_KEYS).map_err(|e| bad(EDIT, e))?;
         if let Some(e) = material_checks(&merged) {
             return Err(bad(EDIT, e));
@@ -1019,7 +1020,7 @@ mod tests {
         let m = copy_of(&mut s, &material_id);
         let m_before = copy_json(&s, &m);
         assert!(s.execute("library.edit", &json!({"item": m, "material": {"roughness": 2.0}})).is_err());
-        assert!(s.execute("library.edit", &json!({"item": m, "material": {"colour": "red"}})).is_err());
+        assert!(s.execute("library.edit", &json!({"item": m, "material": {"color": "red"}})).is_err());
         assert!(s.execute("library.edit", &json!({"item": m, "material": {"nonsense": 1}})).is_err());
         assert_eq!(copy_json(&s, &m), m_before, "a refusal changes nothing");
         assert_eq!(copy_json(&s, &id), before, "a refusal changes nothing");
@@ -1030,22 +1031,22 @@ mod tests {
         let dir = TempDir::new("library-edit-hex");
         let mut s = session(&dir);
         let item =
-            s.execute("material.new", &json!({"name": "Sea glass", "class": "glass", "colour": "#3fa7a0", "transparency": 0.6})).unwrap()["item"]
+            s.execute("material.new", &json!({"name": "Sea glass", "class": "glass", "color": "#3fa7a0", "transparency": 0.6})).unwrap()["item"]
                 .as_str()
                 .unwrap()
                 .to_string();
-        let r = s.execute("library.edit", &json!({"item": item, "material": {"roughness": 0.5, "colour": "#336699"}})).unwrap();
-        assert_eq!(r["material"]["colour"], json!("#336699"), "{r}");
-        let m = s.execute("library.item", &json!({"id": item})).unwrap()["item"]["material"].clone();
-        assert_eq!((&m["colour"], &m["roughness"], &m["transparency"]), (&json!("#336699"), &json!(0.5), &json!(0.6)), "{m}");
+        let r = s.execute("library.edit", &json!({"item": item, "material": {"roughness": 0.5, "color": "#336699"}})).unwrap();
+        assert_eq!(r["material"]["color"], json!("#336699"), "{r}");
+        let m = s.execute("library.item", &json!({"item": item})).unwrap()["item"]["material"].clone();
+        assert_eq!((&m["color"], &m["roughness"], &m["transparency"]), (&json!("#336699"), &json!(0.5), &json!(0.6)), "{m}");
         assert_eq!(copy_json(&s, &item)["material"]["colour"], json!([51, 102, 153]));
         assert!(s.execute("library.edit", &json!({"item": item, "material": {"transparency": 0.99}})).is_err());
         // A pattern is taken in the spelling the replies use.
-        let pattern = json!({"shape": "square", "layout": "grid", "tile": [0.1, 0.1], "colours": ["#336699", [1, 2, 3]],
-            "grout": {"width": 0.01, "colour": "#cccccc"}});
+        let pattern = json!({"shape": "square", "layout": "grid", "tile": [0.1, 0.1], "colors": ["#336699", [1, 2, 3]],
+            "grout": {"width": 0.01, "color": "#cccccc"}});
         let r = s.execute("library.edit", &json!({"item": item, "material": {"pattern": pattern}})).unwrap();
-        assert_eq!(r["material"]["pattern"]["colours"], json!(["#336699", "#010203"]), "{r}");
-        assert_eq!(r["material"]["pattern"]["grout"], json!({"width": 0.01, "colour": "#cccccc"}), "{r}");
+        assert_eq!(r["material"]["pattern"]["colors"], json!(["#336699", "#010203"]), "{r}");
+        assert_eq!(r["material"]["pattern"]["grout"], json!({"width": 0.01, "color": "#cccccc"}), "{r}");
     }
 
     #[test]
@@ -1209,7 +1210,7 @@ mod tests {
         let h = pline(&mut s, json!([[0, 0], [0.02, 0], [0.02, 0.05], [0, 0.07]]), true);
         let r = s.execute("library.add", &json!({"objects": [h], "name": "Wainscot cap", "kind": "molding"})).unwrap();
         assert_eq!(r, json!({"item": "user:wainscot-cap", "objects": 1}));
-        let it = s.execute("library.item", &json!({"id": "user:wainscot-cap"})).unwrap();
+        let it = s.execute("library.item", &json!({"item": "user:wainscot-cap"})).unwrap();
         let it = &it["item"];
         assert_eq!((it["kind"].as_str(), it["folder"].as_str()), (Some("molding"), Some("Moldings")));
         assert!((it["size"][0].as_f64().unwrap() - 0.02).abs() < 1e-9 && (it["size"][2].as_f64().unwrap() - 0.07).abs() < 1e-9);
@@ -1840,14 +1841,14 @@ mod tests {
     fn edit_material_with_array_colour_replies_hex() {
         let dir = TempDir::new("library-edit-array-colour");
         let mut s = session(&dir);
-        let item = s.execute("material.new", &json!({"name": "Array colour", "class": "plaster", "colour": "#ffffff"})).unwrap()["item"]
+        let item = s.execute("material.new", &json!({"name": "Array colour", "class": "plaster", "color": "#ffffff"})).unwrap()["item"]
             .as_str()
             .unwrap()
             .to_string();
-        let r = s.execute("library.edit", &json!({"item": item, "material": {"colour": [255, 128, 0]}})).unwrap();
-        assert_eq!(r["material"]["colour"], json!("#ff8000"), "{r}");
-        let m = s.execute("library.item", &json!({"id": item})).unwrap()["item"]["material"].clone();
-        assert_eq!(m["colour"], json!("#ff8000"), "{m}");
+        let r = s.execute("library.edit", &json!({"item": item, "material": {"color": [255, 128, 0]}})).unwrap();
+        assert_eq!(r["material"]["color"], json!("#ff8000"), "{r}");
+        let m = s.execute("library.item", &json!({"item": item})).unwrap()["item"]["material"].clone();
+        assert_eq!(m["color"], json!("#ff8000"), "{m}");
         // The stored file still holds the array form.
         assert_eq!(copy_json(&s, &item)["material"]["colour"], json!([255, 128, 0]));
     }
@@ -1858,7 +1859,7 @@ mod tests {
         let dir = TempDir::new("library-edit-transparency-boundary");
         let mut s = session(&dir);
         let item =
-            s.execute("material.new", &json!({"name": "Boundary", "class": "glass", "colour": "#ffffff", "transparency": 0.0})).unwrap()["item"]
+            s.execute("material.new", &json!({"name": "Boundary", "class": "glass", "color": "#ffffff", "transparency": 0.0})).unwrap()["item"]
                 .as_str()
                 .unwrap()
                 .to_string();
@@ -1867,7 +1868,7 @@ mod tests {
         let e = s.execute("library.edit", &json!({"item": item, "material": {"transparency": 0.96}})).unwrap_err().to_string();
         assert!(e.contains("transparency"), "{e}");
         // The refused edit leaves the previous value.
-        let m = s.execute("library.item", &json!({"id": item})).unwrap()["item"]["material"].clone();
+        let m = s.execute("library.item", &json!({"item": item})).unwrap()["item"]["material"].clone();
         assert_eq!(m["transparency"], json!(0.95), "{m}");
     }
 
@@ -1881,17 +1882,17 @@ mod tests {
             "shape": "square",
             "layout": "grid",
             "tile": [0.1, 0.1],
-            "colours": ["#FF0000", "#00FF00"],
-            "grout": {"width": 0.005, "colour": "#0000FF"}
+            "colors": ["#FF0000", "#00FF00"],
+            "grout": {"width": 0.005, "color": "#0000FF"}
         });
         let r = s.execute("library.edit", &json!({"item": item, "material": {"pattern": pattern}})).unwrap();
-        assert_eq!(r["material"]["pattern"]["colours"], json!(["#ff0000", "#00ff00"]), "{r}");
-        assert_eq!(r["material"]["pattern"]["grout"]["colour"], json!("#0000ff"), "{r}");
+        assert_eq!(r["material"]["pattern"]["colors"], json!(["#ff0000", "#00ff00"]), "{r}");
+        assert_eq!(r["material"]["pattern"]["grout"]["color"], json!("#0000ff"), "{r}");
         // Reload the library and verify the hex spelling is preserved.
         let mut again = session(&dir);
-        let m = again.execute("library.item", &json!({"id": item})).unwrap()["item"]["material"].clone();
-        assert_eq!(m["pattern"]["colours"], json!(["#ff0000", "#00ff00"]), "{m}");
-        assert_eq!(m["pattern"]["grout"]["colour"], json!("#0000ff"), "{m}");
+        let m = again.execute("library.item", &json!({"item": item})).unwrap()["item"]["material"].clone();
+        assert_eq!(m["pattern"]["colors"], json!(["#ff0000", "#00ff00"]), "{m}");
+        assert_eq!(m["pattern"]["grout"]["color"], json!("#0000ff"), "{m}");
         // The stored file still holds the array form.
         let stored = copy_json(&again, &item)["material"]["pattern"].clone();
         assert_eq!(stored["colours"], json!([[255, 0, 0], [0, 255, 0]]), "{stored}");

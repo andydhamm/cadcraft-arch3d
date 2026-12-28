@@ -176,7 +176,7 @@ mod tests {
     #[test]
     fn plan_see_finds_a_backsplash() {
         let mut h = house();
-        run(&mut h, "backsplash", json!({"run": "cb0"}));
+        run(&mut h, "backsplash", json!({"counter": "cb0"}));
         let reply = ask(&h, "bs0");
         assert_eq!(reply["visible"], true, "{reply}");
         assert_eq!(reply["picked"], "bs0", "{reply}");
@@ -185,7 +185,7 @@ mod tests {
     #[test]
     fn arch_pick_takes_a_backsplash_band() {
         let mut h = house();
-        run(&mut h, "backsplash", json!({"run": "cb0"}));
+        run(&mut h, "backsplash", json!({"counter": "cb0"}));
         let state = h.state().session.state().map(|s| s.doc.arch.clone());
         assert!(state.is_ok());
         let model = state.unwrap_or_default();

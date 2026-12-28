@@ -135,7 +135,7 @@ if names[:len(PV_TEMPLATES)] != PV_TEMPLATES or "Dim walls" not in names or "Sna
     fail(f"the reopened drawing keeps the templates and 'Dim walls' and 'Snap': {names}")
 if pv_rules(pv_view(views, "Dim walls")) != [_pv_r("*", True, 0), _pv_r("A-WALL", None, 60)]:
     fail(f"'Dim walls' keeps its rules: {pv_view(views, 'Dim walls')}")
-if not isinstance(pv_view(views, "Snap").get('snapshot'), int) or pv_view(views, "Snap")['snapshot'] < 12:
+if not isinstance(pv_view(views, "Snap")['layers'].get('snapshot'), int) or pv_view(views, "Snap")['layers']['snapshot'] < 12:
     fail(f"'Snap' keeps its captured layers (at least the twelve default layers): {pv_view(views, 'Snap')}")
 if "Dim walls" not in (opened or []) or active != "Dim walls":
     fail(f"'Dim walls' is still open and active after the reopen: {opened}, {active}")

@@ -12,20 +12,6 @@ use crate::cmd::bad;
 /// The ready-made posts `style` names.
 pub(super) const POST_STYLES: [&str; 5] = ["plain", "craftsman", "round", "boxed", "paired"];
 
-/// The parameters of a post's parts, for the command list.
-macro_rules! post_parts_doc {
-    () => {
-        "style?: plain | craftsman | round | boxed | paired, topSize?: m, base?: m, capital?: m, projection?: m, trimMaterial?: key | null, pair?: m (between two shafts), pierHeight?: m (0: none), pierWidth?: m, pierCap?: m, capOverhang?: m, pierMaterial?: key | null, capMaterial?: key | null"
-    };
-}
-/// The parameters of a beam's parts, for the command list.
-macro_rules! beam_parts_doc {
-    () => {
-        "ends?: square | bevel | cloudLift | scroll, overhang?: m, arch?: none | segment | round | ellipse | tudor, archRise?: m, archDepth?: m, archWidth?: m (0: the beam's), archOpen?: bool, keystone?: m, archMaterial?: key | null, keystoneMaterial?: key | null, brace?: none | straight | curved | bracket | corbel, braceReach?: m, braceDrop?: m, braceSize?: m, braceWidth?: m, braceMaterial?: key | null"
-    };
-}
-pub(super) use {beam_parts_doc, post_parts_doc};
-
 fn set(cmd: &str, p: &Value, key: &str, slot: &mut f64) -> Result<()> {
     *slot = number(cmd, p, key)?.unwrap_or(*slot);
     Ok(())
@@ -83,18 +69,18 @@ pub(super) fn post_parts(cmd: &str, p: &Value, post: &mut Post) -> Result<()> {
     }
     let parts = &mut post.parts;
     set(cmd, p, "topSize", &mut parts.top_size)?;
-    set(cmd, p, "base", &mut parts.base)?;
-    set(cmd, p, "capital", &mut parts.capital)?;
+    set(cmd, p, "baseHeight", &mut parts.base)?;
+    set(cmd, p, "capitalHeight", &mut parts.capital)?;
     set(cmd, p, "projection", &mut parts.projection)?;
-    set(cmd, p, "pair", &mut parts.pair)?;
+    set(cmd, p, "pairSpacing", &mut parts.pair)?;
     set_material(cmd, p, "trimMaterial", &mut parts.trim_material)?;
     if number(cmd, p, "pierHeight")? == Some(0.0) {
         parts.pier = None;
-    } else if parts.pier.is_some() || any(p, &["pierHeight", "pierWidth", "pierCap", "capOverhang", "pierMaterial", "capMaterial"]) {
+    } else if parts.pier.is_some() || any(p, &["pierHeight", "pierWidth", "pierCapThickness", "capOverhang", "pierMaterial", "capMaterial"]) {
         let pier = parts.pier.get_or_insert_with(Pier::default);
         set(cmd, p, "pierWidth", &mut pier.width)?;
         set(cmd, p, "pierHeight", &mut pier.height)?;
-        set(cmd, p, "pierCap", &mut pier.cap)?;
+        set(cmd, p, "pierCapThickness", &mut pier.cap)?;
         set(cmd, p, "capOverhang", &mut pier.cap_overhang)?;
         set_material(cmd, p, "pierMaterial", &mut pier.material)?;
         set_material(cmd, p, "capMaterial", &mut pier.cap_material)?;
@@ -102,8 +88,8 @@ pub(super) fn post_parts(cmd: &str, p: &Value, post: &mut Post) -> Result<()> {
     Ok(())
 }
 
-const ARCH_KEYS: [&str; 7] = ["archRise", "archDepth", "archWidth", "archOpen", "keystone", "archMaterial", "keystoneMaterial"];
-const BRACE_KEYS: [&str; 5] = ["braceReach", "braceDrop", "braceSize", "braceWidth", "braceMaterial"];
+const ARCH_KEYS: [&str; 7] = ["archRise", "archDepth", "archWidth", "archOpen", "keystoneWidth", "archMaterial", "keystoneMaterial"];
+const BRACE_KEYS: [&str; 5] = ["braceReach", "braceDrop", "braceThickness", "braceWidth", "braceMaterial"];
 
 /// Fill the parts of `beam` from the params. `arch` and `brace` are `none` or a shape; their sizes
 /// need one of them to be there.
@@ -134,7 +120,7 @@ pub(super) fn beam_parts(cmd: &str, p: &Value, beam: &mut Beam) -> Result<()> {
             set(cmd, p, "archRise", &mut a.rise)?;
             set(cmd, p, "archDepth", &mut a.depth)?;
             set(cmd, p, "archWidth", &mut a.width)?;
-            set(cmd, p, "keystone", &mut a.keystone)?;
+            set(cmd, p, "keystoneWidth", &mut a.keystone)?;
             if let Some(v) = p.get("archOpen").filter(|v| !v.is_null()) {
                 a.open = v.as_bool().ok_or_else(|| bad(cmd, "`archOpen` must be true or false"))?;
             }
@@ -148,7 +134,7 @@ pub(super) fn beam_parts(cmd: &str, p: &Value, beam: &mut Beam) -> Result<()> {
         Some(b) => {
             set(cmd, p, "braceReach", &mut b.reach)?;
             set(cmd, p, "braceDrop", &mut b.drop)?;
-            set(cmd, p, "braceSize", &mut b.size)?;
+            set(cmd, p, "braceThickness", &mut b.size)?;
             set(cmd, p, "braceWidth", &mut b.width)?;
             set_material(cmd, p, "braceMaterial", &mut b.material)?;
         }
@@ -180,15 +166,15 @@ pub(super) fn post_fields(row: &mut Value, parts: &PostParts) {
     add(
         row,
         json!({
-            "topSize": parts.top_size, "base": parts.base, "capital": parts.capital, "projection": parts.projection,
-            "trimMaterial": parts.trim_material, "pair": parts.pair,
+            "topSize": parts.top_size, "baseHeight": parts.base, "capitalHeight": parts.capital, "projection": parts.projection,
+            "trimMaterial": parts.trim_material, "pairSpacing": parts.pair,
         }),
     );
     if let Some(p) = &parts.pier {
         add(
             row,
             json!({
-                "pierWidth": p.width, "pierHeight": p.height, "pierCap": p.cap, "capOverhang": p.cap_overhang,
+                "pierWidth": p.width, "pierHeight": p.height, "pierCapThickness": p.cap, "capOverhang": p.cap_overhang,
                 "pierMaterial": p.material, "capMaterial": p.cap_material,
             }),
         );
@@ -207,7 +193,7 @@ pub(super) fn beam_fields(row: &mut Value, parts: &BeamParts) {
         add(
             row,
             json!({
-                "archRise": a.rise, "archDepth": a.depth, "archWidth": a.width, "archOpen": a.open, "keystone": a.keystone,
+                "archRise": a.rise, "archDepth": a.depth, "archWidth": a.width, "archOpen": a.open, "keystoneWidth": a.keystone,
                 "archMaterial": a.material, "keystoneMaterial": a.keystone_material,
             }),
         );
@@ -216,7 +202,7 @@ pub(super) fn beam_fields(row: &mut Value, parts: &BeamParts) {
         add(
             row,
             json!({
-                "braceReach": b.reach, "braceDrop": b.drop, "braceSize": b.size, "braceWidth": b.width, "braceMaterial": b.material,
+                "braceReach": b.reach, "braceDrop": b.drop, "braceThickness": b.size, "braceWidth": b.width, "braceMaterial": b.material,
             }),
         );
     }
@@ -235,7 +221,7 @@ mod tests {
         for x in [0.0, 3.0] {
             s.execute("post", &json!({ "at": [x, 0.0], "style": "craftsman" })).unwrap();
         }
-        s.execute("beam", &json!({ "from": [0.0, 0.0], "to": [3.0, 0.0], "arch": "tudor", "archRise": 0.5, "keystone": 0.15 })).unwrap();
+        s.execute("beam", &json!({ "from": [0.0, 0.0], "to": [3.0, 0.0], "arch": "tudor", "archRise": 0.5, "keystoneWidth": 0.15 })).unwrap();
         s
     }
 
@@ -266,7 +252,7 @@ mod tests {
         for (cmd, p) in [
             ("post", json!({ "at": [1, 1], "style": "gothic" })),
             ("post", json!({ "at": [1, 1], "style": "craftsman", "pierHeight": 3 })),
-            ("post", json!({ "at": [1, 1], "pair": 0.05 })),
+            ("post", json!({ "at": [1, 1], "pairSpacing": 0.05 })),
             ("post.edit", json!({ "id": "pt0", "topSize": -1 })),
             ("beam.edit", json!({ "id": "bm0", "archRise": 1.4 })),
             ("beam.edit", json!({ "id": "bm0", "brace": "curved" })),

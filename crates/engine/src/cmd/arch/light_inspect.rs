@@ -59,13 +59,14 @@ pub(crate) fn inspect_lights(model: &ArchModel, p: &Value, out: &mut Map<String,
             let mut light = json!({
                 "id": format!("lf{}", fixture.id.0),
                 "handle": handle_json(light_handle(fixture.id)),
-                "fixture": fixture.fixture,
+                "type": fixture.fixture,
                 "shape": fixture.shape.name(),
                 "kind": kind_name(fixture.kind),
                 "mount": mount_name(fixture.mount),
                 "level": fixture.level,
                 "at": [fixture.position.x, fixture.position.y],
                 "z": z,
+                "height": fixture.height,
                 "rotation": fixture.rotation,
                 "tilt": fixture.tilt,
                 "lumens": fixture.lumens,
@@ -84,10 +85,9 @@ pub(crate) fn inspect_lights(model: &ArchModel, p: &Value, out: &mut Map<String,
             }
             if let (Some(object), LightKind::Strip) = (light.as_object_mut(), fixture.kind) {
                 // A strip's height is its own (the level's elevation is not added): `z` is the world value.
-                object.insert("path".to_string(), Value::Array(fixture.path.iter().map(|p| json!([p.x, p.y])).collect()));
+                object.insert("points".to_string(), Value::Array(fixture.path.iter().map(|p| json!([p.x, p.y])).collect()));
                 object.insert("closed".to_string(), json!(fixture.closed));
-                object.insert("height".to_string(), json!(fixture.height));
-                object.insert("lumensPerMetre".to_string(), json!(fixture.lumens_per_metre));
+                object.insert("lumensPerMeter".to_string(), json!(fixture.lumens_per_metre));
                 object.insert("facing".to_string(), json!(if fixture.facing == StripFacing::Out { "out" } else { "down" }));
                 object.insert("length".to_string(), json!(strip_length(fixture)));
                 object.insert("tray".to_string(), fixture.tray.map_or(Value::Null, |id| json!(tray_label(id))));
@@ -149,9 +149,9 @@ mod tests {
         let lights = out["lights"].as_array().unwrap();
         let s = &lights[0];
         assert_eq!(s["kind"], "strip");
-        assert_eq!(s["path"], json!([[1.0, 2.0], [3.0, 2.0]]));
+        assert_eq!(s["points"], json!([[1.0, 2.0], [3.0, 2.0]]));
         assert_eq!((s["closed"].clone(), s["facing"].clone()), (json!(false), json!("out")));
-        assert_eq!((s["height"].as_f64(), s["lumensPerMetre"].as_f64()), (Some(2.4), Some(500.0)));
+        assert_eq!((s["height"].as_f64(), s["lumensPerMeter"].as_f64()), (Some(2.4), Some(500.0)));
         assert_eq!((s["length"].as_f64(), s["lumens"].as_f64()), (Some(2.0), Some(1000.0)));
         assert_eq!(s["tray"], "tr2");
         // Without a tray the row says null; other lights have no strip keys.
@@ -159,18 +159,18 @@ mod tests {
         let mut out = Map::new();
         inspect_lights(&model, &json!({"lights": true}), &mut out);
         assert!(out["lights"][0]["tray"].is_null());
-        assert!(out["lights"][1].get("path").is_none() && out["lights"][1].get("lumensPerMetre").is_none());
+        assert!(out["lights"][1].get("path").is_none() && out["lights"][1].get("lumensPerMeter").is_none());
 
         // Through the commands: a strip made by `lightfixture` reads back, an edit shows at once.
         let mut session = Session::new();
-        session.execute("lightfixture", &json!({"type": "LED strip", "path": [[0, 0], [1, 0], [1, 1]], "closed": true, "height": 2.0})).unwrap();
+        session.execute("lightfixture", &json!({"type": "LED strip", "points": [[0, 0], [1, 0], [1, 1]], "closed": true, "height": 2.0})).unwrap();
         let row = session.execute("arch.inspect", &json!({"lights": true})).unwrap()["lights"][0].clone();
         assert_eq!((row["kind"].clone(), row["closed"].clone(), row["facing"].clone()), (json!("strip"), json!(true), json!("down")));
         assert!((row["length"].as_f64().unwrap() - (2.0 + 2.0_f64.sqrt())).abs() < 1e-9, "{row}");
         assert!((row["lumens"].as_f64().unwrap() - 500.0 * (2.0 + 2.0_f64.sqrt())).abs() < 1e-6, "{row}");
-        session.execute("lightfixture.edit", &json!({"id": "lf0", "lumensPerMetre": 100, "facing": "out"})).unwrap();
+        session.execute("lightfixture.edit", &json!({"id": "lf0", "lumensPerMeter": 100, "facing": "out"})).unwrap();
         let row = session.execute("arch.inspect", &json!({"lights": true})).unwrap()["lights"][0].clone();
-        assert_eq!((row["lumensPerMetre"].as_f64(), row["facing"].clone()), (Some(100.0), json!("out")));
+        assert_eq!((row["lumensPerMeter"].as_f64(), row["facing"].clone()), (Some(100.0), json!("out")));
         assert!((row["lumens"].as_f64().unwrap() - 100.0 * (2.0 + 2.0_f64.sqrt())).abs() < 1e-6, "{row}");
     }
 
@@ -337,18 +337,18 @@ mod tests {
         session
             .execute(
                 "lightfixture",
-                &json!({"type": "LED strip", "path": [[0.0, 0.0], [2.0, 0.0]], "height": 2.4, "lumensPerMetre": 500, "facing": "down"}),
+                &json!({"type": "LED strip", "points": [[0.0, 0.0], [2.0, 0.0]], "height": 2.4, "lumensPerMeter": 500, "facing": "down"}),
             )
             .unwrap();
         let row = session.execute("arch.inspect", &json!({"lights": true})).unwrap()["lights"][0].clone();
         assert_eq!(row["kind"], "strip");
         assert_eq!(row["length"].as_f64(), Some(2.0));
-        assert_eq!(row["lumensPerMetre"].as_f64(), Some(500.0));
+        assert_eq!(row["lumensPerMeter"].as_f64(), Some(500.0));
         assert_eq!(row["facing"], "down");
         // Edit the strip
-        session.execute("lightfixture.edit", &json!({"id": "lf0", "lumensPerMetre": 250, "facing": "out"})).unwrap();
+        session.execute("lightfixture.edit", &json!({"id": "lf0", "lumensPerMeter": 250, "facing": "out"})).unwrap();
         let row = session.execute("arch.inspect", &json!({"lights": true})).unwrap()["lights"][0].clone();
-        assert_eq!(row["lumensPerMetre"].as_f64(), Some(250.0));
+        assert_eq!(row["lumensPerMeter"].as_f64(), Some(250.0));
         assert_eq!(row["facing"], "out");
         assert_eq!(row["length"].as_f64(), Some(2.0));
     }

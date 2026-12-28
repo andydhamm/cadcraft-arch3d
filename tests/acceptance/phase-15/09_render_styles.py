@@ -12,8 +12,8 @@ SCENE = ROOM64 + [cmd('paint.material', {"material": "#c04020", "target": "wall/
                   cmd('library.place', {"item": "sofa-futon", "at": [3.0, 2.0]})]
 CAM = {"kind": "full", "eye": [0.6, 0.5, 1.5], "target": [6, 4, 1.2], "fov": 75}   # inside, facing the painted w1/w2 corner
 sh, cl, te = (os.path.join(tmp, n) for n in ('shaded.png', 'clay.png', 'technical.png'))
-rc, rr, so, se = run(SCENE + [cmd('render', {"out": sh, "size": [240, 180], "camera": CAM}),
-                              cmd('render', {"out": cl, "size": [240, 180], "camera": CAM, "style": "clay"})])
+rc, rr, so, se = run(SCENE + [cmd('render', {"path": sh, "size": [240, 180], "camera": CAM}),
+                              cmd('render', {"path": cl, "size": [240, 180], "camera": CAM, "style": "clay"})])
 
 def saturated(path):
     w, h, nch, rows = png(path)
@@ -28,7 +28,7 @@ if luma_sd(cl) < 5:
     fail("the clay render shows the scene (it is blank)")
 artifact(cl, 'style-clay.png')
 print(f"ok: clay renders grey ({s_cl} saturated pixels vs {s_sh} shaded)")
-rc, rr, so, se = run(SCENE + [cmd('render', {"out": te, "size": [240, 180], "camera": CAM, "style": "technical"})], expect_ok=False)
+rc, rr, so, se = run(SCENE + [cmd('render', {"path": te, "size": [240, 180], "camera": CAM, "style": "technical"})], expect_ok=False)
 err = ' '.join(errors(se))
 if rc != 0 and 'not available yet' in err:
     print("SKIP technical illustration: not available yet (optional)")

@@ -11,7 +11,7 @@ use cadcraft_doc::{Drawing, Handle};
 use serde_json::{Value, json};
 
 use super::roofauto::refresh_auto_roofs_on;
-use crate::cmd::{CommandSpec, bad, distinct, find_command};
+use crate::cmd::{CommandSpec, bad, distinct, run_within};
 use crate::{Result, Session};
 
 /// The object `cmd` (`wall.delete`) names: `id` as a label or a number, else the one selected
@@ -145,11 +145,12 @@ pub(crate) fn erase(s: &mut Session, hs: &[Handle]) -> Result<usize> {
             continue;
         }
         let (cmd, params) = match o.kind {
-            "terrain.modifier" => ("terrain.modify".to_string(), json!({ "delete": o.label })),
+            "terrain.modifier" => ("terrain.modify.delete".to_string(), json!({ "id": o.label })),
+            // A drawing has one terrain, so its command takes no id.
+            "terrain" => ("terrain.delete".to_string(), json!({})),
             kind => (format!("{kind}.delete"), json!({ "id": o.label })),
         };
-        let spec = find_command(&cmd).ok_or_else(|| bad("erase", format!("{cmd} is not a command")))?;
-        (spec.run)(s, &params)?;
+        run_within(s, &cmd, &params)?;
     }
     if !found.is_empty() {
         s.doc_mut()?.touch_arch();
@@ -161,27 +162,13 @@ pub(crate) fn erase(s: &mut Session, hs: &[Handle]) -> Result<usize> {
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
-        CommandSpec::new("wall.delete", "Delete Wall", run_wall_delete)
-            .menu(&["Architecture", "Walls", "Delete Wall"])
-            .params("{id?: \"w0\"} (default: the selected wall; its openings and electrical devices go with it)"),
-        CommandSpec::new("opening.delete", "Delete Opening", run_opening_delete)
-            .menu(&["Architecture", "Doors and Windows", "Delete Opening"])
-            .params("{id?: \"o0\"} (default: the selected opening)"),
-        CommandSpec::new("room.delete", "Delete Room", run_room_delete)
-            .menu(&["Architecture", "Rooms and Levels", "Delete Room"])
-            .params("{id?: \"r0\"} (default: the selected room or deck)"),
-        CommandSpec::new("roof.delete", "Delete Roof", run_roof_delete)
-            .menu(&["Architecture", "Roof and Ceilings", "Roof", "Delete Roof"])
-            .params("{id?: \"r0\"} (default: the selected roof)"),
-        CommandSpec::new("stair.delete", "Delete Stair", run_stair_delete)
-            .menu(&["Architecture", "Stairs and Railings", "Delete Stair"])
-            .params("{id?: \"s0\"} (default: the selected stair; its railings and well go with it)"),
-        CommandSpec::new("railing.delete", "Delete Railing", run_railing_delete)
-            .menu(&["Architecture", "Stairs and Railings", "Delete Railing"])
-            .params("{id?: \"ra0\"} (default: the selected railing)"),
-        CommandSpec::new("plant.delete", "Delete Plant", run_plant_delete)
-            .menu(&["Architecture", "Site and Terrain", "Delete Plant"])
-            .params("{id?: \"pl0\"} (default: the selected plant)"),
+        CommandSpec::new("wall.delete", "Delete Wall", run_wall_delete).menu(&["Architecture", "Walls", "Delete Wall"]),
+        CommandSpec::new("opening.delete", "Delete Opening", run_opening_delete).menu(&["Architecture", "Doors and Windows", "Delete Opening"]),
+        CommandSpec::new("room.delete", "Delete Room", run_room_delete).menu(&["Architecture", "Rooms and Levels", "Delete Room"]),
+        CommandSpec::new("roof.delete", "Delete Roof", run_roof_delete).menu(&["Architecture", "Roof and Ceilings", "Roof", "Delete Roof"]),
+        CommandSpec::new("stair.delete", "Delete Stair", run_stair_delete).menu(&["Architecture", "Stairs and Railings", "Delete Stair"]),
+        CommandSpec::new("railing.delete", "Delete Railing", run_railing_delete).menu(&["Architecture", "Stairs and Railings", "Delete Railing"]),
+        CommandSpec::new("plant.delete", "Delete Plant", run_plant_delete).menu(&["Architecture", "Site and Terrain", "Delete Plant"]),
     ]
 }
 
@@ -238,7 +225,7 @@ mod tests {
         let kinds: Vec<_> = (0..32).filter_map(|n| arch_object(Handle(cadcraft_doc::ARCH_HANDLE_BASE + n * 0x8000))).map(|o| o.kind).collect();
         assert!(kinds.len() > 20, "{kinds:?}");
         for kind in kinds {
-            assert!(find_command(&format!("{kind}.delete")).is_some(), "{kind} can be made but not deleted");
+            assert!(crate::cmd::find_command(&format!("{kind}.delete")).is_some(), "{kind} can be made but not deleted");
         }
     }
 
@@ -326,7 +313,7 @@ mod tests {
         for offset in [1.0, 1.6] {
             run(&mut s, "cabinet", json!({ "kind": "base", "wall": "w2", "offset": offset, "width": 0.6 }));
         }
-        run(&mut s, "backsplash", json!({ "run": "cb0" }));
+        run(&mut s, "backsplash", json!({ "counter": "cb0" }));
         run(&mut s, "cabinet.delete", json!({ "id": "cb0" }));
         assert_eq!(arch(&s).backsplashes[0].counter, Some(cadcraft_doc::arch::CounterRef::Cabinet(ArchId(1))));
         run(&mut s, "cabinet.delete", json!({ "id": "cb1" }));
@@ -338,7 +325,7 @@ mod tests {
         let mut s = Session::new();
         rect(&mut s, 0.0, 10.0);
         run(&mut s, "level", json!({ "above": 0 }));
-        run(&mut s, "room", json!({ "points": [[0.1, 0.1], [9.9, 0.1], [9.9, 7.9], [0.1, 7.9], [0.1, 0.1]], "level": 1 }));
+        run(&mut s, "room", json!({ "polygon": [[0.1, 0.1], [9.9, 0.1], [9.9, 7.9], [0.1, 7.9], [0.1, 0.1]], "level": 1 }));
         let was = arch(&s);
         run(&mut s, "stair", json!({ "start": [2, 4], "direction": 0.0, "fromLevel": 0, "toLevel": 1 }));
         assert!(!arch(&s).railings.is_empty() && arch(&s).rooms.len() > was.rooms.len());

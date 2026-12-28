@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Light sets: named sets of lights, each on or off with a brightness; chosen per camera (camera {"save", "lightSet"}) and per
+# Light sets: named sets of lights, each on or off with a brightness; chosen per camera (camera {"name", "lightSet"}) and per
 # render (render {"lightSet"}). A night render with a set that turns half the lights off and dims one is darker than with
 # all on; a camera's set is what a render through that camera uses.
 # needs: p15-doc-electrical, p15-arch3d-light-brightness, p15-cmd-light-sets, p15-inspect
@@ -11,11 +11,11 @@ BASE = ROOM64 + [cmd('lightfixture', {"room": "r0", "rows": 2, "cols": 2}),   # 
                  cmd('lightset', {"name": "Evening", "lights": {"lf0": {"on": True, "brightness": 1.0}, "lf1": {"on": False},
                                                                 "lf2": {"on": True, "brightness": 0.5}, "lf3": {"on": False}}}),
                  cmd('lightset', {"name": "All", "lights": {k: {"on": True, "brightness": 1.0} for k in ("lf0", "lf1", "lf2", "lf3")}}),
-                 cmd('camera', {"save": "inside", "kind": "full", "eye": [0.6, 0.6], "eyeHeight": 1.6, "target": [5.0, 3.5, 1.0],
+                 cmd('camera', {"name": "inside", "kind": "full", "eye": [0.6, 0.6], "eyeHeight": 1.6, "target": [5.0, 3.5, 1.0],
                                 "fov": 70, "lightSet": "Evening"})]
 ev, al, cam = (os.path.join(tmp, n) for n in ('evening.png', 'all.png', 'camera.png'))
-R = lambda out, **k: cmd('render', dict({"out": out, "size": [200, 150], "sun": False, "camera": "inside"}, **k))
-rc, rr, so, se = run(BASE + [R(ev, lightSet="Evening"), R(al, lightSet="All"), R(cam), cmd('lightset', {"list": True}), INSPECT15])
+R = lambda out, **k: cmd('render', dict({"path": out, "size": [200, 150], "sun": False, "camera": "inside"}, **k))
+rc, rr, so, se = run(BASE + [R(ev, lightSet="Evening"), R(al, lightSet="All"), R(cam), cmd('lightset.list', {}), INSPECT15])
 sets = reply_with(rr, 'lightSets', -1, 'lightset list')['lightSets']
 if sorted(s['name'] for s in sets) != ['All', 'Evening']:
     fail(f"lightset list: {sets}")
@@ -34,7 +34,7 @@ for bad, why in ((cmd('lightset', {"name": "X", "lights": {"lf9": {"on": True}}}
                  (cmd('lightset', {"name": "X", "lights": {"lf0": {"on": True, "brightness": 2}}}), "a brightness above 1"),
                  (cmd('lightset', {"name": "", "lights": {}}), "an empty name"),
                  (R(os.path.join(tmp, 'x.png'), lightSet="Nope"), "an unknown light set"),
-                 (cmd('camera', {"save": "c2", "lightSet": "Nope"}), "a camera with an unknown set")):
+                 (cmd('camera', {"name": "c2", "lightSet": "Nope"}), "a camera with an unknown set")):
     rc, rr, so, se = run(BASE + [bad], expect_ok=False)
     if not errors(se):
         fail(f"{why} is refused")

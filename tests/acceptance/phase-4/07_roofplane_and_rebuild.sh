@@ -4,7 +4,7 @@
 set -uo pipefail
 W='wall {"points":[[0,0],[10,0],[10,8],[0,8],[0,0]],"thickness":0.2,"height":2.4,"exterior":true}'
 out=$(cargo run -q -p cadcraft-cli -- run --metric \
-  --cmd 'roofplane {"points":[[0,0],[6,0],[6,4],[0,4],[0,0]],"base":[0,0,6,0],"pitchRise":6,"pitchRun":12,"thickness":0.25,"fascia":true,"soffit":true}' \
+  --cmd 'roofplane {"polygon":[[0,0],[6,0],[6,4],[0,4],[0,0]],"baseEdge":[0,0,6,0],"pitch":6,"thickness":0.25,"fasciaDepth":true,"soffitDepth":true}' \
   --cmd 'arch.inspect {"roofs":true}' 2>/dev/null | tail -n 1) || { echo "FAIL: roofplane crashed"; exit 1; }
 python3 - "$out" <<'PY' || exit 1
 import json,sys
@@ -19,7 +19,7 @@ assert abs(p["projectedArea"]-24.0)<1e-6, f"6x4 projects to 24 m^2: {p}"
 assert abs(r["thickness"]-0.25)<1e-12 and r.get("fascia") is True and r.get("soffit") is True, r
 PY
 b=$(cargo run -q -p cadcraft-cli -- run --metric \
-  --cmd 'roofplane {"points":[[0,0],[6,0],[6,4],[0,4],[0,0]],"base":[0,0,6,0],"pitchRise":6,"pitchRun":12,"thickness":0.25,"fascia":true,"soffit":true}' \
+  --cmd 'roofplane {"polygon":[[0,0],[6,0],[6,4],[0,4],[0,0]],"baseEdge":[0,0,6,0],"pitch":6,"thickness":0.25,"fasciaDepth":true,"soffitDepth":true}' \
   --cmd 'build3d {}' 2>/dev/null | tail -n 1) || { echo "FAIL: roofplane build crashed"; exit 1; }
 python3 - "$b" <<'PY' || exit 1
 import json,sys
@@ -27,7 +27,7 @@ d=json.loads(sys.argv[1])
 assert d.get("roofs",0)>=1, f"the roof must build meshes: {d}"
 assert d["bounds"]["max"][2] > 2.0, f"a pitched plane must rise: {d['bounds']}"
 PY
-o1=$(cargo run -q -p cadcraft-cli -- run --metric --cmd "$W" --cmd 'roofauto {"pitchRise":6,"pitchRun":12}' \
+o1=$(cargo run -q -p cadcraft-cli -- run --metric --cmd "$W" --cmd 'roofauto {"pitch":6}' \
   --cmd 'wall {"points":[[0,8],[12,8]],"thickness":0.2,"height":2.4,"exterior":true}' \
   --cmd 'arch.inspect {"roofs":true}' 2>/dev/null | tail -n 1) || { echo "FAIL: rebuild run crashed"; exit 1; }
 python3 - "$o1" <<'PY' || exit 1
@@ -36,8 +36,8 @@ r=json.loads(sys.argv[1])["roofs"][0]
 assert abs(r["projectedArea"]-83.64)>1.0, f"the roof must follow the changed walls: {r['projectedArea']}"
 assert r.get("handEdited") is not True, f"a rebuilt roof is not hand-edited: {r}"
 PY
-o2=$(cargo run -q -p cadcraft-cli -- run --metric --cmd "$W" --cmd 'roofauto {"pitchRise":6,"pitchRun":12}' \
-  --cmd 'roofplane {"edit":"r0p0","pitchRise":12,"pitchRun":12}' \
+o2=$(cargo run -q -p cadcraft-cli -- run --metric --cmd "$W" --cmd 'roofauto {"pitch":6}' \
+  --cmd 'roofplane.edit {"id":"r0p0","pitch":12}' \
   --cmd 'wall {"points":[[0,8],[12,8]],"thickness":0.2,"height":2.4,"exterior":true}' \
   --cmd 'arch.inspect {"roofs":true}' 2>/dev/null | tail -n 1) || { echo "FAIL: hand-edit run crashed"; exit 1; }
 python3 - "$o2" <<'PY' || exit 1

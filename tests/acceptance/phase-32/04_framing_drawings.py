@@ -26,8 +26,7 @@ HOUSE = [
     ring("Upper", 2.7),                                                                                  # w5 to w8
     cmd('window', {"wall": "w5", "offset": 4.5, "width": 1.5, "height": 1.2, "sill": 0.9}),            # o3
     cmd('roomdetect', {"level": 0}), cmd('roomdetect', {"level": 1}),
-    cmd('roofauto', {"level": "Upper", "style": "gable", "pitchRise": 6, "pitchRun": 12,
-                     "walls": [{"wall": "w6", "directive": "gable"}, {"wall": "w8", "directive": "gable"}]}),
+    cmd('roofauto', {"level": "Upper", "style": "gable", "pitch": 6, "walls": [{"wall": "w6", "roof": "gable"}, {"wall": "w8", "roof": "gable"}]}),
     cmd('section', {"from": [7.6, 9], "to": [7.6, -2]}),                                              # v0
     cmd('elevation', {"side": "south"}),                                                                # v1
 ]

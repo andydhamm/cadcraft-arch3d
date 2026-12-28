@@ -310,7 +310,7 @@ pub fn show_level(session: &mut Session, level: &Value) -> Result<Value, String>
 
 /// The names of the drawing's light sets, for the chooser.
 pub fn light_set_names(session: &mut Session) -> Vec<String> {
-    let Ok(v) = session.execute("lightset", &json!({ "list": true })) else { return Vec::new() };
+    let Ok(v) = session.execute("lightset.list", &json!({})) else { return Vec::new() };
     v.get("lightSets")
         .and_then(Value::as_array)
         .map(|a| a.iter().filter_map(|s| s.get("name").and_then(Value::as_str).map(str::to_owned)).collect())
@@ -584,7 +584,7 @@ mod tests {
             let now = d.layer(&l.name).expect("layer kept");
             assert_eq!((now.on, now.frozen, now.transparency), (l.on, l.frozen, l.transparency), "{}", l.name);
         }
-        let p = with_light_set(json!({ "out": "a.png" }), &ElectricalTools { light_set: Some("Evening".into()), ..Default::default() });
+        let p = with_light_set(json!({ "path": "a.png" }), &ElectricalTools { light_set: Some("Evening".into()), ..Default::default() });
         assert_eq!(p["lightSet"], "Evening");
     }
 
@@ -819,9 +819,9 @@ mod tests {
     #[test]
     fn with_light_set_does_not_mutate_params_without_a_set() {
         let tools = ElectricalTools::default();
-        let p = with_light_set(json!({ "out": "a.png" }), &tools);
+        let p = with_light_set(json!({ "path": "a.png" }), &tools);
         assert_eq!(p["lightSet"], Value::Null);
-        assert_eq!(p["out"], "a.png");
+        assert_eq!(p["path"], "a.png");
     }
 
     #[test]

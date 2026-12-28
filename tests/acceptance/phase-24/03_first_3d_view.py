@@ -5,10 +5,10 @@
 import os
 exec(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'p24lib.inc')).read())
 
-CAM = {"save": "corner", "kind": "orbit", "azimuth": 215, "elevation": 22, "distance": 40, "target": [12, 9, 1.2]}
+CAM = {"name": "corner", "kind": "orbit", "azimuth": 215, "elevation": 22, "distance": 40, "target": [12, 9, 1.2]}
 steps = start_plan() + [{"plan": [8, 5]}, {"plan": [16, 5]}, {"inspect": True}, {"plan": [16, 13]}, {"plan": [8, 13]}, {"inspect": True},
                         {"shot": "three-walls.png"}]
-steps += idle() + [{"run": "camera", "params": CAM}, {"run": "camera", "params": {"use": "corner"}}, {"inspect": True}]
+steps += idle() + [{"run": "camera", "params": CAM}, {"run": "camera.use", "params": {"name": "corner"}}, {"inspect": True}]
 r, out, _ = ui_script(steps, render=True)
 keep_artifact(os.path.join(out, 'three-walls.png'), 'phase-24-first-3d-view.png')
 

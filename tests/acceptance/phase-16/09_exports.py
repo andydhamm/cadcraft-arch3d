@@ -18,11 +18,11 @@ tmp = tempfile.mkdtemp()
 
 
 def setup(kind):
-    return HOUSE + [GABLE, cmd('room', {"id": S, "flatCeiling": False}),
+    return HOUSE + [GABLE, cmd('room.edit', {"id": S, "flatCeiling": False}),
                     cmd('tray', {"room": NW, "inset": 0.6, "depth": 0.3}),
-                    cmd('room', {"id": NW, "ceilingStack": "suspended"}),
+                    cmd('room.edit', {"id": NW, "ceilingStack": "suspended"}),
                     cmd('soffit', {"rect": [[7.0, 7.3], [9.0, 7.9]], "bottom": 2.1}),
-                    cmd('foundation', {"type": kind})]
+                    cmd('foundation', {"kind": kind})]
 
 
 SETUP = setup('stem')

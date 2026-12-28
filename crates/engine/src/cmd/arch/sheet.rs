@@ -19,7 +19,7 @@ const GAP_MM: f64 = 20.0;
 const DIM_MARGIN_M: f64 = 1.5;
 
 /// Run the viewsheet command.
-pub fn run_viewsheet(s: &mut Session, params: &Value) -> Result<Value> {
+fn run_viewsheet(s: &mut Session, params: &Value) -> Result<Value> {
     let name = params.get("name").and_then(Value::as_str).unwrap_or("Views");
     let views_val = params.get("views").and_then(Value::as_array).ok_or_else(|| EngineError::Other("views required".into()))?;
 
@@ -215,9 +215,5 @@ pub fn run_viewsheet(s: &mut Session, params: &Value) -> Result<Value> {
 }
 
 pub fn specs() -> Vec<CommandSpec> {
-    vec![
-        CommandSpec::new("viewsheet", "View Sheet", run_viewsheet)
-            .menu(&["Architecture", "Views and Sheets", "View Sheet"])
-            .params("{name?, views: [...], paper?, landscape?}"),
-    ]
+    vec![CommandSpec::new("viewsheet", "View Sheet", run_viewsheet).menu(&["Architecture", "Views and Sheets", "View Sheet"])]
 }

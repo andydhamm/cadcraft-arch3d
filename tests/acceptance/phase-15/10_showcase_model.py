@@ -210,7 +210,7 @@ sides = set()
 lit_rooms = set()
 x0, y0, x1, y1 = box_of(main)
 for o in wins:
-    w = wall_by.get(o.get('host'))
+    w = wall_by.get(o.get('wall'))
     if not w:
         continue
     (ax, ay), (bx, by) = w['start'], w['end']

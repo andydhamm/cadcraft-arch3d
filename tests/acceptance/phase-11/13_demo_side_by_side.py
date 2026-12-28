@@ -13,8 +13,8 @@ HOUSE = [cmd('wall', {"points": [[0, 0], [10, 0], [10, 8], [0, 8], [0, 0]], "thi
 KITCHEN_CAM = {"kind": "full", "eye": [6.4, 3.4, 2.0], "target": [8.5, 6.0, 0.6], "fov": 80}
 LIVING_CAM = {"kind": "full", "eye": [9.5, 2.7, 1.6], "target": [3.0, 0.8, 0.6], "fov": 80}
 CEIL, FLOOR_K = [8.0, 5.5, 2.38], [8.0, 5.5, 0.0]
-F = lambda name, cam, sun, mode, samples: cmd('render', {"out": os.path.join(tmp, name), "size": [240, 180], "camera": cam, "sun": sun,
-                                                         "final": mode, "spp": 64, "samples": samples})
+F = lambda name, cam, sun, mode, samples: cmd('render', {"path": os.path.join(tmp, name), "size": [240, 180], "camera": cam, "sun": sun,
+                                                         "final": mode, "spp": 64, "samplePoints": samples})
 SUN = {"date": "2026-06-21", "time": "12:00"}
 rc, rr, so, se = run(HOUSE + [cmd('lightfixture', {"room": "r1", "rows": 2, "cols": 2}),
                               F('kitchen-raster.png', KITCHEN_CAM, False, 'raster', [CEIL, FLOOR_K]),
