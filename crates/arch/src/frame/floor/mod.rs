@@ -792,7 +792,7 @@ impl Laying<'_> {
         field.beside = self.boards.iter().filter(beside).map(|b| b.1.ring.clone()).chain(self.blocks(z)).collect();
         let ring: Vec<Vec2> = part.rings.first().cloned().unwrap_or_default();
         let way = part.direction.map_or(usual, direction_of);
-        let whole = |t: &Tried| t.way == way && field.beside.is_empty() && matches!(part.is, For::Level) && *part.rings == [t.ring.clone()];
+        let whole = |t: &Tried| t.way == way && field.beside.is_empty() && matches!(part.is, For::Level) && part.rings.iter().eq([&t.ring]);
         if let Some(t) = self.tried.take().filter(|t| self.dry && whole(t)) {
             self.carried((part, &field), &walls, &t.bears);
             return t.far;
