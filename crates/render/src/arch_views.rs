@@ -84,7 +84,7 @@ fn ground_lines(ring: &[Vec2], square: f64, least: f64) -> Vec<Vec<Vec2>> {
         pattern_lines: pattern.lines,
         pixel_size: None,
     };
-    crate::hatch::pattern_lines_until(&Drawing::default(), &hatch, &[ring.to_vec()], 0.0, None, None).runs
+    crate::hatch::pattern_lines_until(&Drawing::default(), &hatch, &[ring.to_vec()], 0.0, None, true, None).runs
 }
 
 fn placed_point(view: &cadcraft_doc::arch::ArchView, p: [f64; 2]) -> Option<Vec2> {

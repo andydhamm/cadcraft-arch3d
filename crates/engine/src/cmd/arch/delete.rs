@@ -6,7 +6,7 @@ use std::collections::HashSet;
 
 use cadcraft_arch::ceiling::{reseat, seated_ceiling_items};
 use cadcraft_arch::dormer::has_place;
-use cadcraft_doc::arch::{ArchId, ArchModel, arch_object, backsplash_label, electrical_label, opening_label};
+use cadcraft_doc::arch::{ArchId, ArchModel, PlanKind, arch_object, backsplash_label, electrical_label, opening_label};
 use cadcraft_doc::{Drawing, Handle, Wall};
 use cadcraft_geom::point_in_polygon;
 use serde_json::{Value, json};
@@ -45,6 +45,24 @@ fn named(s: &Session, cmd: &str, prefix: &str, p: &Value) -> Result<ArchId> {
 fn layer_of<'a>(m: &'a ArchModel, kind: &str, id: ArchId) -> Option<&'a str> {
     let furnishing = m.furnishing(id).filter(|_| kind == "furnishing").map(cadcraft_arch::furnishing::furnishing_layer);
     furnishing.or_else(|| m.object_layer(kind, id))
+}
+
+/// The layer the object with proxy handle `h` draws on; `None` when the drawing has no such object.
+pub(crate) fn layer_of_handle(m: &ArchModel, h: Handle) -> Option<&str> {
+    let o = arch_object(h)?;
+    layer_of(m, o.kind, o.id)
+}
+
+/// The layer of each house object of `m`, one entry an object, and once each other layer that a plan of the house draws on:
+/// the contours of the terrain, tags, marks, the lines of a roof plan.
+pub fn layers_of_objects(m: &ArchModel) -> Vec<String> {
+    let mut out: Vec<String> = m.objects().into_iter().filter_map(|(kind, id)| layer_of(m, kind, id)).map(str::to_string).collect();
+    let mut known: HashSet<String> = out.iter().map(|l| l.to_ascii_lowercase()).collect();
+    for kind in [PlanKind::Floor, PlanKind::Roof, PlanKind::ReflectedCeiling] {
+        let drawn = cadcraft_arch::plan::layers_in_use(m, kind);
+        out.extend(drawn.into_iter().filter(|l| known.insert(l.to_ascii_lowercase())));
+    }
+    out
 }
 
 /// Whether the object `id` of `kind` draws on a locked layer.

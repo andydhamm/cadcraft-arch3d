@@ -201,7 +201,7 @@ impl LookParts {
     pub const ON: LookParts = LookParts { on: true, frozen: false, transparency: false };
     pub const FROZEN: LookParts = LookParts { on: false, frozen: true, transparency: false };
 
-    pub fn new(on: bool, frozen: bool, transparency: bool) -> LookParts {
+    pub const fn new(on: bool, frozen: bool, transparency: bool) -> LookParts {
         LookParts { on, frozen, transparency }
     }
 }

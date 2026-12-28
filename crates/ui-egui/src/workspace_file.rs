@@ -52,6 +52,7 @@ pub fn to_file_value(ui: &UiState) -> Result<Value, String> {
         "propertiesAll": ui.properties_all,
         "inWindowMenu": ui.in_window_menu,
         "historyLines": ui.history_lines,
+        "cmdlineWidth": ui.cmdline_width,
         "systemTitleBar": ui.system_title_bar,
     }});
     if let (Some(saved), Some(fields)) = (&ui.inactive, file.get_mut("workspace").and_then(Value::as_object_mut)) {
