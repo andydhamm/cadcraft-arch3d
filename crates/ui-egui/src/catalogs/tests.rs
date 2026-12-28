@@ -172,7 +172,7 @@ fn the_question_says_all_there_is_to_know_and_asks_nobody_before_the_answer() {
     w.open(plan(vec![listed("garden-set", &zip)]));
     for text in [
         "Garden plan uses things you do not have yet",
-        "Plain boxes",
+        "Plain shapes",
         "garden-set 1.2",
         "3 things in this plan",
         "packs.example.com",

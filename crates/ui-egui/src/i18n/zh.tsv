@@ -1969,8 +1969,8 @@ menu	View	视图
 	Delete Catalog Entry	删除目录条目
 	{name} uses things you do not have yet	{name} 使用了您尚未拥有的物品
 	Some of its furniture, materials or skies are not part of the program. They come in a catalog: a package that you download once and can use in every plan.	其中的部分家具、材质或天空不属于程序本身。它们在一个目录中：这是一个只需下载一次、可用于所有平面图的资源包。
-	The script waits for your answer. Without the catalog it uses plain boxes and colors in their place.	脚本正在等待您的回答。没有该目录时，它会用简单的方块和颜色代替。
-	The plan is open. Plain boxes and colors of the right size stand in for them until you have the catalog.	平面图已打开。在您获得该目录之前，会用尺寸相符的简单方块和颜色代替它们。
+	The script waits for your answer. Without the catalog it uses plain shapes and colors in their place.	脚本正在等待您的回答。没有该目录时，它会用简单的形状和颜色代替。
+	The plan is open. Plain shapes and colors of the right size stand in for them until you have the catalog.	平面图已打开。在您获得该目录之前，会用尺寸相符的简单方块和颜色代替它们。
 	The plan is open and shows them all. To place more of them you need the catalog.	平面图已打开并完整显示。要放置更多此类物品，您需要该目录。
 	Nobody has been contacted yet. A download is checked before it is used, and nothing in it is run.	尚未联系任何服务器。下载内容在使用前会经过检查，其中的任何内容都不会被运行。
 	You can also do this later: Architecture > Library > Catalogs of This Drawing > Catalog List.	您也可以稍后操作：建筑 > 库 > 此图形的目录 > 目录列表。
@@ -2043,3 +2043,4 @@ menu	View	视图
 	The same house at the blue hour, lit from inside	蓝调时刻的同一座房屋，室内灯火通明
 	One room with cabinets, an island and a dining corner	一个带橱柜、中岛和用餐角的房间
 	Kitchen	厨房
+	Putting the real things in place. The window waits while the 3D view takes them in; with many models that can take a minute.	正在放入真实物品。三维视图加载它们时窗口会暂停；模型较多时可能需要一分钟。

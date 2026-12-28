@@ -133,7 +133,7 @@ pub fn missing_note(arch: &ArchModel, lib: &Library) -> Option<String> {
     let used: usize = missing.iter().map(|m| m.used).sum();
     let names: Vec<String> = missing.iter().map(PackStatus::title).collect();
     let bare = missing.iter().any(|m| m.stand_ins > 0);
-    let shown = if bare { "; plain boxes and colors of the right size stand for them" } else { "" };
+    let shown = if bare { "; plain shapes and colors of the right size stand for them" } else { "" };
     Some(format!("{used} things in this drawing come from catalogs that are not installed here: {}{shown}", names.join(", ")))
 }
 
@@ -341,6 +341,11 @@ impl Filler {
 
     pub fn is_read(&self) -> bool {
         self.read >= self.ids.len()
+    }
+
+    /// Whether nothing was read that could go into a drawing.
+    pub fn is_empty(&self) -> bool {
+        self.pieces.is_empty()
     }
 
     /// Read the next item. One that cannot be read stays a stand-in.

@@ -2326,8 +2326,8 @@
 	Delete Catalog Entry	Видалити запис каталогу
 	{name} uses things you do not have yet	{name} використовує речі, яких у вас ще немає
 	Some of its furniture, materials or skies are not part of the program. They come in a catalog: a package that you download once and can use in every plan.	Частина меблів, матеріалів або зображень неба не входить до програми. Вони є в каталозі: це пакет, який завантажують один раз і використовують у будь-якому плані.
-	The script waits for your answer. Without the catalog it uses plain boxes and colors in their place.	Сценарій чекає на вашу відповідь. Без каталогу він ставить замість них прості коробки та кольори.
-	The plan is open. Plain boxes and colors of the right size stand in for them until you have the catalog.	План відкрито. Доки у вас немає каталогу, їх замінюють прості коробки та кольори потрібного розміру.
+	The script waits for your answer. Without the catalog it uses plain shapes and colors in their place.	Сценарій чекає на вашу відповідь. Без каталогу він ставить замість них прості фігури та кольори.
+	The plan is open. Plain shapes and colors of the right size stand in for them until you have the catalog.	План відкрито. Доки у вас немає каталогу, їх замінюють прості фігури та кольори потрібного розміру.
 	The plan is open and shows them all. To place more of them you need the catalog.	План відкрито, і всі вони показані. Щоб розставити ще, потрібен каталог.
 	Nobody has been contacted yet. A download is checked before it is used, and nothing in it is run.	Досі нікуди не зверталися. Завантажене перевіряється перед використанням, і нічого з нього не запускається.
 	You can also do this later: Architecture > Library > Catalogs of This Drawing > Catalog List.	Це можна зробити й пізніше: Архітектура > Бібліотека > Каталоги цього креслення > Список каталогів.
@@ -2399,3 +2399,4 @@
 	The same house at the blue hour, lit from inside	Той самий дім у блакитну годину, освітлений зсередини
 	One room with cabinets, an island and a dining corner	Одна кімната із шафами, островом і обіднім куточком
 	Kitchen	Кухня
+	Putting the real things in place. The window waits while the 3D view takes them in; with many models that can take a minute.	Справжні речі стають на місця. Вікно чекає, доки 3D-вигляд їх прийме; з багатьма моделями це може тривати хвилину.

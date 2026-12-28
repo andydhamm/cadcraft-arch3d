@@ -19,20 +19,14 @@ houses place plants: the craftsman lawn alone is about 2,200 patches of grass.
 ## The package
 
 The models, materials and skies are not in this repository. They are one package, `arch3d-samples`, 201 MB to download
-and 462 MB unpacked, with 289 models, 16 materials and 4 skies. [pack.json](pack.json) has its address, size and
-checksum and lists its items. Get it and add it to your library once, from the root of the repository:
+and 462 MB unpacked, with 289 models, 16 materials and 4 skies. Open a plan in the window and say yes: the program asks
+first, checks the download, and puts the models in place in the open plan. It is needed once, for all five plans.
 
-```sh
-curl -LO "$(grep -o 'https://[^"]*' docs/arch3d/samples/pack.json)"
-sha256sum arch3d-samples-1.zip      # must be the sha256 in pack.json
-unzip -q arch3d-samples-1.zip -d arch3d-samples
-cargo run --release -p cadcraft-cli -- run --metric --cmd 'library.install {"path": "arch3d-samples"}'
-```
+Say no and the plan is still a house in its garden: plain shapes of the right size and colour stand for the models, and a
+plain sky for the picture. **Architecture > Library > Catalogs of This Drawing > Catalog List** offers the download again.
 
-The reply says `"items":309`. The library keeps its own copy, so the archive and the folder can go.
-
-Without the package a plan still makes the house, its rooms, roofs, windows and lights. The command line names every
-item it could not place; the window leaves them out and counts them.
+For the command line, `cadcraft-cli run --download-packs` with the files below gets it too. By hand: [pack.json](pack.json)
+has its address, size and checksum; unpack it and run `library.install {"path": "arch3d-samples"}`.
 
 ## Build and render
 

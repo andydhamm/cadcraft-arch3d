@@ -30,6 +30,8 @@ const MAX_QUIET: usize = 200;
 const HANDS_OFF: std::time::Duration = std::time::Duration::from_secs(1);
 /// How long a frame may read models (ms).
 const READ_MS: f64 = 25.0;
+/// Frames that say what is coming before the models go into the drawings: one to measure, one to show, one to be sure.
+const ANNOUNCED: u8 = 3;
 /// How wide the question is (points).
 const WIDTH: f32 = 520.0;
 
@@ -44,6 +46,8 @@ pub struct State {
     #[cfg(not(target_arch = "wasm32"))]
     job: Option<download::Job>,
     filler: Option<Filler>,
+    /// How many frames have said that the 3D view is about to take the models in, which holds the window up.
+    announced: u8,
     /// What came of the last download, until it is closed.
     outcome: Option<Vec<String>>,
     /// The entry being typed in the list.
@@ -264,7 +268,8 @@ fn fill(app: &mut CadApp) {
     while !filler.is_read() && crate::now_ms() - start < READ_MS {
         filler.step(&mut app.session);
     }
-    if filler.is_read() {
+    if filler.is_read() && (filler.is_empty() || app.catalogs.announced >= ANNOUNCED) {
+        app.catalogs.announced = 0;
         let n = filler.finish(&mut app.session);
         if n > 0 {
             let said = crate::i18n::with_language(app.language(), || {
@@ -273,6 +278,7 @@ fn fill(app: &mut CadApp) {
             app.session.echo(said);
         }
     } else {
+        app.catalogs.announced += u8::from(filler.is_read());
         app.catalogs.filler = Some(filler);
     }
 }
@@ -390,8 +396,8 @@ fn missing_question(ui: &mut egui::Ui, q: &mut Question, can: bool, answer: &mut
     ui.add_space(4.0);
     ui.label(crate::tl!("Some of its furniture, materials or skies are not part of the program. They come in a catalog: a package that you download once and can use in every plan."));
     ui.label(match (q.script.is_some(), q.stand_ins()) {
-        (true, _) => crate::tl!("The script waits for your answer. Without the catalog it uses plain boxes and colors in their place."),
-        (_, true) => crate::tl!("The plan is open. Plain boxes and colors of the right size stand in for them until you have the catalog."),
+        (true, _) => crate::tl!("The script waits for your answer. Without the catalog it uses plain shapes and colors in their place."),
+        (_, true) => crate::tl!("The plan is open. Plain shapes and colors of the right size stand in for them until you have the catalog."),
         _ => crate::tl!("The plan is open and shows them all. To place more of them you need the catalog."),
     });
     ui.add_space(8.0);
@@ -541,8 +547,14 @@ fn corner(ctx: &egui::Context, id: &str, add: impl FnOnce(&mut egui::Ui)) {
 fn show_filling(app: &CadApp, ctx: &egui::Context) {
     let Some(filler) = &app.catalogs.filler else { return };
     let (done, of) = filler.parts();
+    let text = if filler.is_read() {
+        crate::tl!("Putting the real things in place. The window waits while the 3D view takes them in; with many models that can take a minute.")
+            .to_string()
+    } else {
+        crate::tf!("Reading the plan's things from your catalogs: {done} of {count}", done = done, count = of)
+    };
     corner(ctx, "cc_catalogs_filling", |ui| {
-        let line = ui.label(crate::tf!("Reading the plan's things from your catalogs: {done} of {count}", done = done, count = of));
+        let line = ui.add(egui::Label::new(text).wrap());
         ui.add(egui::ProgressBar::new(done as f32 / of.max(1) as f32)).labelled_by(line.id);
     });
 }
