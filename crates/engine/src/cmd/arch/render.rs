@@ -25,6 +25,8 @@ use crate::{EngineError, Session};
 
 /// The most samples per pixel and light bounces a picture can have.
 const MAX_SPP: u64 = 65536;
+/// Most samples a render takes from the camera, which may come with a plan of somebody else. A caller can name more.
+pub const MAX_CAMERA_SPP: u32 = 4096;
 const MAX_BOUNCES: u64 = 32;
 
 /// What lights the still besides the fixtures.
@@ -430,7 +432,8 @@ pub(super) fn picture_json(picture: &PictureSettings, out: &mut serde_json::Map<
 fn with_camera_picture(params: &Value, saved: Option<&Camera3d>) -> (Value, bool) {
     let (mut out, mut set) = (params.as_object().cloned().unwrap_or_default(), serde_json::Map::new());
     let Some(camera) = saved else { return (Value::Object(out), false) };
-    picture_json(&camera.picture, &mut set);
+    let picture = PictureSettings { spp: camera.picture.spp.map(|n| n.min(MAX_CAMERA_SPP)), ..camera.picture.clone() };
+    picture_json(&picture, &mut set);
     let rung = out.contains_key("rung");
     let named = ["final", "style", "technique", "rung"].iter().any(|k| out.contains_key(*k));
     for (key, v) in set {

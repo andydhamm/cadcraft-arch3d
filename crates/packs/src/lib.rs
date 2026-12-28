@@ -104,7 +104,8 @@ pub struct Answer {
 
 /// Asks for one address. [`HttpsTransport`] is the program's; a test has its own.
 pub trait Transport: Send + Sync {
-    fn get(&self, address: &PackAddress) -> Result<Answer, String>;
+    /// The answer of `address`, whose body ends with an error after `most` bytes.
+    fn get(&self, address: &PackAddress, most: u64) -> Result<Answer, String>;
 }
 
 /// Why a package was not installed.
@@ -149,7 +150,7 @@ impl Shelf {
             user_dir: library.user_dir().ok_or_else(|| FetchError::Failed(NO_FOLDER.into()))?,
             taken: library.ids_beside(name),
             named: library.has_catalog(name),
-            origin: library.pack_origin(name).cloned(),
+            origin: library.downloaded_from(name).cloned(),
             pace: Pace::default(),
         })
     }
@@ -165,7 +166,7 @@ impl Shelf {
             user_dir: self.user_dir.clone(),
             taken,
             named: library.has_catalog(name),
-            origin: library.pack_origin(name).cloned(),
+            origin: library.downloaded_from(name).cloned(),
             pace: self.pace,
         }
     }
@@ -174,7 +175,7 @@ impl Shelf {
 /// Whether installing `pack` would replace a catalog of its name that came from another address, or from an unknown one:
 /// that needs a yes of its own. The answer is where the installed one came from, empty when nobody knows.
 pub fn replaces(library: &Library, pack: &PlanPack) -> Option<String> {
-    replaced(library.has_catalog(&pack.name), library.pack_origin(&pack.name), pack)
+    replaced(library.has_catalog(&pack.name), library.downloaded_from(&pack.name), pack)
 }
 
 fn replaced(named: bool, origin: Option<&PlanPack>, pack: &PlanPack) -> Option<String> {
@@ -212,6 +213,7 @@ pub fn fetch(transport: &Arc<dyn Transport>, shelf: &Shelf, pack: &PlanPack, rep
     let how = InstallHow {
         taken: &|id, _| shelf.taken.get(id).cloned(),
         origin: Some(pack),
+        downloaded: true,
         name: Some(&pack.name),
         go_on: &go_on,
         replace: &|origin| may_go(true, origin),
@@ -308,7 +310,7 @@ fn wrong_size(there: u64, said: u64) -> FetchError {
 fn ask(transport: Arc<dyn Transport>, address: PackAddress, most: u64) -> Result<Receiver<Arrived>, FetchError> {
     let (tx, rx) = sync_channel(16);
     let work = move || {
-        let (host, mut answer) = match follow(&*transport, address) {
+        let (host, mut answer) = match follow(&*transport, address, most.saturating_add(1)) {
             Ok(a) => a,
             Err(e) => return drop(tx.send(Arrived::Error(e))),
         };
@@ -344,9 +346,9 @@ fn ask(transport: Arc<dyn Transport>, address: PackAddress, most: u64) -> Result
 
 /// The answer that holds the file and the host that gave it, after the redirects on the way. Each is held to the rules the
 /// first address is.
-fn follow(transport: &dyn Transport, mut address: PackAddress) -> Result<(String, Answer), FetchError> {
+fn follow(transport: &dyn Transport, mut address: PackAddress, most: u64) -> Result<(String, Answer), FetchError> {
     for _ in 0..=MAX_REDIRECTS {
-        let answer = transport.get(&address).map_err(|e| FetchError::Failed(format!("{}: {}", address.host(), shown_name(&e, 200))))?;
+        let answer = transport.get(&address, most).map_err(|e| FetchError::Failed(format!("{}: {}", address.host(), shown_name(&e, 200))))?;
         match answer.status {
             200 => return Ok((address.host().to_string(), answer)),
             301 | 302 | 303 | 307 | 308 => {

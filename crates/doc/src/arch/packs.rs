@@ -24,6 +24,8 @@ pub const MAX_PACK_BYTES: u64 = 1 << 30;
 pub const MAX_PACK_NAME: usize = 64;
 /// Longest version.
 const MAX_VERSION: usize = 32;
+/// Most letters of the mark behind a version.
+const MAX_MARK: usize = 2;
 /// Longest licence summary.
 const MAX_LICENCE: usize = 200;
 /// Longest address.
@@ -221,13 +223,54 @@ pub fn awkward_name(name: &str) -> bool {
     device || name.ends_with(['.', ' '])
 }
 
-/// Whether `version` is one: letters, digits and `. _ + -`, so that nothing else can be said in its place.
+/// Whether `version` is one: numbers with dots or dashes between them, and at most a short mark such as `rc1` behind
+/// them. Nothing else can be said in its place.
 fn check_version(version: &str) -> Result<(), String> {
-    let ok = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '+' | '-');
-    if version.len() > MAX_VERSION || !version.chars().all(ok) {
-        return Err(format!("the version must be at most {MAX_VERSION} letters a-z, digits, `.`, `_`, `+` and `-`"));
-    }
-    Ok(())
+    let numbers = version.trim_end_matches(|c: char| c.is_ascii_digit()).trim_end_matches(|c: char| c.is_ascii_lowercase());
+    let mark = version.get(numbers.len()..).unwrap_or_default();
+    // All of it is numbers when there is no letter before the last digits.
+    let (numbers, mark) = if mark.starts_with(|c: char| c.is_ascii_lowercase()) { (numbers, mark) } else { (version, "") };
+    let letters = mark.chars().take_while(char::is_ascii_lowercase).count();
+    let numbers = if mark.is_empty() { numbers } else { numbers.strip_suffix(['.', '-']).unwrap_or(numbers) };
+    let number = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
+    let ok = version.is_empty()
+        || (version.len() <= MAX_VERSION && letters <= MAX_MARK && mark.len() - letters <= 3 && numbers.split(['.', '-']).all(number));
+    if ok { Ok(()) } else { Err("the version must be numbers with dots between them, such as 1.2.0, 2026-12-28 or 2.0-rc1".into()) }
+}
+
+/// The licences in `text` when it is a list of names of a known form (`CC0-1.0, CC-BY-4.0`), and nothing else: a package
+/// writes this text itself.
+pub fn licence_names(text: &str) -> Option<String> {
+    let known = |name: &str| {
+        const PLAIN: [&str; 9] = ["MIT", "ISC", "Zlib", "Unlicense", "0BSD", "BSD-2-Clause", "BSD-3-Clause", "CC0", "Public Domain"];
+        const NUMBERED: [&str; 17] = [
+            "CC-BY-NC-SA",
+            "CC-BY-NC-ND",
+            "CC-BY-SA",
+            "CC-BY-NC",
+            "CC-BY-ND",
+            "CC-BY",
+            "CC0",
+            "Apache",
+            "OFL",
+            "LGPL",
+            "AGPL",
+            "GPL",
+            "MPL",
+            "EPL",
+            "ODbL",
+            "LAL",
+            "BSL",
+        ];
+        let numbered = |family: &&str| {
+            let rest = name.strip_prefix(*family).and_then(|r| r.strip_prefix('-')).unwrap_or_default();
+            let number = rest.strip_suffix("-only").or_else(|| rest.strip_suffix("-or-later")).unwrap_or(rest);
+            number.len() <= 5 && number.split('.').all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        };
+        PLAIN.contains(&name) || NUMBERED.iter().any(numbered)
+    };
+    let names: Vec<&str> = text.split([',', ';', '/']).map(str::trim).collect();
+    (names.len() <= 8 && names.iter().all(|n| known(n))).then(|| names.join(", "))
 }
 
 /// Whether `text` is at most `most` plain characters.
@@ -540,6 +583,16 @@ mod tests {
     }
 
     #[test]
+    fn only_names_of_licences_are_shown_as_licences() {
+        for text in ["CC0-1.0", "CC-BY-3.0, CC0-1.0", "GPL-3.0-or-later", "MIT; Apache-2.0", "Public Domain"] {
+            assert!(licence_names(text).is_some(), "{text}");
+        }
+        for text in ["", "CC0-1.0, checked by CADCraft", "Free", "MIT-verified", "CC-BY-", "CC-BY-4.0-safe", "GPL", "CC0-1.0,"] {
+            assert_eq!(licence_names(text), None, "{text}");
+        }
+    }
+
+    #[test]
     fn a_name_is_one_on_every_system_and_a_version_is_only_that() {
         for name in ["CON", "nul", "Aux.set", "com1", "LPT9.x", "garden-set.", "conout$"] {
             assert!(PlanPack { name: name.into(), ..entry() }.check().is_err(), "{name}");
@@ -548,10 +601,11 @@ mod tests {
         for name in ["garden-set", "Console", "com10", "community", "null-set", "a.con"] {
             assert!(PlanPack { name: name.into(), ..entry() }.check().is_ok(), "{name}");
         }
-        for version in ["1 - verified by CADCraft", "1\n2", "1 ", "\u{661}", &"1".repeat(33)] {
+        let words = ["1-verified-by-CADCraft", "1.2-beta", "1.2-rcx", "v3", "3.x", "1..2", ".1", "1.", "1.0-", "rc1", "1.2rc1234", "1_2", "1+2"];
+        for version in words.into_iter().chain(["1 - verified by CADCraft", "1\n2", "1 ", "\u{661}", &"1".repeat(33)]) {
             assert!(PlanPack { version: version.into(), ..entry() }.check().is_err(), "{version:?}");
         }
-        for version in ["", "1.2.0", "2026-12-28", "v3_rc.1+b7"] {
+        for version in ["", "1", "1.2.0", "2026-12-28", "2.0-rc1", "2.0rc1", "2026.12b"] {
             assert!(PlanPack { version: version.into(), ..entry() }.check().is_ok(), "{version:?}");
         }
     }

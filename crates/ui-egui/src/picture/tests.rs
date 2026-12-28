@@ -165,3 +165,19 @@ fn a_picture_larger_than_a_texture_is_shown_smaller() {
     let image = fitting(10, 6, &rgba, 4);
     assert_eq!((image.size, image.pixels[1].r(), image.pixels[4].r()), ([4, 2], 3, 30));
 }
+
+/// A plan of somebody else cannot keep the graphics card busy for hours: its samples are capped, and the window says so.
+#[test]
+fn the_samples_of_a_camera_are_capped_and_the_window_says_so() {
+    let mut h = window(Some(good), 60_000);
+    click(&mut h, "Render This Picture");
+    wait(&mut h, "Save PNG");
+    assert!(sees(&h, "The camera asks for more samples than 4096, so the picture is made with 4096."));
+    let doc = h.state().session.doc().unwrap();
+    let spp = |v: serde_json::Value| cadcraft_engine::picture_request(doc, &v).unwrap().path.spp;
+    assert_eq!((spp(json!({"camera": "Main"})), spp(json!({"camera": "Main", "spp": 9000}))), (4096, 9000));
+    let mut h = window(Some(good), 300);
+    click(&mut h, "Render This Picture");
+    wait(&mut h, "Save PNG");
+    assert!(!sees(&h, "more samples"));
+}

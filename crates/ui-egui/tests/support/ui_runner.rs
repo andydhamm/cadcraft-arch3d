@@ -197,7 +197,7 @@ impl Drop for UserLibrary {
 struct NoServer;
 
 impl cadcraft_packs::Transport for NoServer {
-    fn get(&self, address: &cadcraft_engine::doc::arch::PackAddress) -> Result<cadcraft_packs::Answer, String> {
+    fn get(&self, address: &cadcraft_engine::doc::arch::PackAddress, _: u64) -> Result<cadcraft_packs::Answer, String> {
         Err(format!("a test asked for {}", address.as_str()))
     }
 }

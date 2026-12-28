@@ -1236,7 +1236,8 @@ A drawing lists the installed catalogs its library items come from, so that whoe
 - **What is asked for.** `PackAddress`: ASCII, `https`, a public host name, port 443, no user name, no number for a host.
   Redirects (at most 5) are taken one at a time and held to the same rule. The resolver that the connection uses refuses a name
   if any of its addresses is not public (`is_public`), so a second look-up cannot differ. No proxy: it would do the look-up.
-  The request has `User-Agent: CADCraft`, no cookies and no encodings; an answer with any `Content-Encoding` is refused. The
+  The request has `User-Agent: CADCraft`, no cookies and no encodings; an answer with any `Content-Encoding` is refused, and so is one
+  without a size, for ureq takes both headers away when it unpacks. Reading ends one byte after the size the plan names. The
   whole download may take three minutes and a second for each 24 KiB (`Pace`), so a server that drips is left. The button names
   the websites; the result names the one the file came from in the end, for each may send on to another.
 - **What is taken.** Exactly `bytes` bytes, then the SHA-256, then the archive's list (metered: at most 16 MiB of it is read),
@@ -1253,6 +1254,12 @@ A drawing lists the installed catalogs its library items come from, so that whoe
   address for the same name needs a yes of its own (`replaces`), and a name that differs by case is the same name. What is there
   is looked at when the fetch begins and again after it was moved aside for the swap; it goes back when it may not go. The zip must
   hold the catalog it was listed as, and an item id another catalog has is left out, as with any install.
+- **An address is not a proof either.** `pack.json` also says whether the catalog was downloaded. What `library.install` is told of
+  an address fills `library.pack` in, and no more: the list shows such a catalog as installed from a folder, and a download of
+  its name asks before it replaces it.
+- **What a plan can say.** A version is numbers with at most a mark such as `rc1`, and the licence line shows names of licences or
+  "see the catalog", so that neither can say something in the program's name. The samples a render takes from a camera are capped
+  (`MAX_CAMERA_SPP`), for a plan can come from anybody.
 - **An id is not a proof.** An item counts as one of a listed package only when the library has it from the installed catalog of
   that name and address (`packs::own_item`; a catalog installed from a folder has no address and is taken at its name). If
   another catalog took the ids, the drawing shows stand-ins, and the list, the question and the log name that catalog.

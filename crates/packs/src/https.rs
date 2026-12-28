@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use cadcraft_doc::arch::{MAX_PACK_BYTES, PackAddress, shown_name};
+use cadcraft_doc::arch::{PackAddress, shown_name};
 use ureq::config::Config;
 use ureq::http::Uri;
 use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
@@ -57,16 +57,27 @@ impl HttpsTransport {
 }
 
 impl Transport for HttpsTransport {
-    fn get(&self, address: &PackAddress) -> Result<Answer, String> {
-        let answer = self.agent.get(address.as_str()).call().map_err(|e| describe(&e))?;
-        let header = |name: &str| answer.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_string);
-        if is_packed(answer.headers()) {
-            return Err("it sends the file in a packed form, which is not allowed".into());
-        }
-        let (status, location, length) = (answer.status().as_u16(), header("location"), header("content-length").and_then(|n| n.trim().parse().ok()));
-        let body = answer.into_body().into_with_config().limit(MAX_PACK_BYTES + 1).reader();
-        Ok(Answer { status, location, length, body: Box::new(body) })
+    fn get(&self, address: &PackAddress, most: u64) -> Result<Answer, String> {
+        read(self.agent.get(address.as_str()).call(), most)
     }
+}
+
+/// The answer as the download takes it: a file in a packed form is refused, for unpacking it would be a second archive that
+/// nobody measured.
+fn read(answer: Result<ureq::http::Response<ureq::Body>, ureq::Error>, most: u64) -> Result<Answer, String> {
+    let answer = answer.map_err(|e| describe(&e))?;
+    let header = |name: &str| answer.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_string);
+    let (status, location) = (answer.status().as_u16(), header("location"));
+    let length = header("content-length").and_then(|n| n.trim().parse().ok());
+    if is_packed(answer.headers()) {
+        return Err("it sends the file in a packed form, which is not allowed".into());
+    }
+    // ureq unpacks gzip when any crate of the program asks it to, and then takes both headers away.
+    if status == 200 && length.is_none() {
+        return Err("it does not say how large the file is, or sends it in a packed form; neither is allowed".into());
+    }
+    let body = answer.into_body().into_with_config().limit(most).reader();
+    Ok(Answer { status, location, length, body: Box::new(body) })
 }
 
 fn describe(e: &ureq::Error) -> String {
@@ -95,7 +106,7 @@ impl<L: Resolver> Resolver for PublicOnly<L> {
     }
 }
 
-/// Whether the answer is packed for the way. Unpacking it would be a second archive that nobody measured.
+/// Whether the answer says that it is packed.
 fn is_packed(headers: &ureq::http::HeaderMap) -> bool {
     headers.get_all("content-encoding").iter().any(|v| !v.as_bytes().trim_ascii().is_empty())
 }
@@ -131,6 +142,50 @@ mod tests {
         assert!(of(&[b"gzip"]) && of(&[b"", b"br"]) && of(&[b"identity"]) && of(&[b"\xff"]));
     }
 
+    /// Through ureq itself, with its gzip, as in the program: an address on this computer without TLS is the only difference.
+    #[test]
+    fn a_packed_answer_and_one_of_unknown_size_are_refused_and_reading_ends_at_the_limit() {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = format!("http://{}/", server.local_addr().unwrap());
+        // A gzip of a million zeros.
+        let gz = {
+            let mut e = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
+            std::io::Write::write_all(&mut e, &vec![0; 1_000_000]).unwrap();
+            e.finish().unwrap()
+        };
+        let plain = vec![7u8; 5000];
+        let answers: Vec<(String, Vec<u8>)> = vec![
+            (format!("Content-Length: {}\r\nContent-Encoding: gzip\r\n", gz.len()), gz.clone()),
+            (format!("Content-Length: {}\r\ncontent-encoding: br\r\n", gz.len()), gz.clone()),
+            ("Content-Encoding: gzip\r\n".into(), gz),
+            (String::new(), plain.clone()),
+            (format!("Content-Length: {}\r\n", plain.len()), plain.clone()),
+            (format!("Content-Length: {}\r\n", plain.len()), plain),
+        ];
+        let served = std::thread::spawn(move || {
+            for (headers, body) in answers {
+                let (mut c, _) = server.accept().unwrap();
+                let mut asked = [0; 4096];
+                std::io::Read::read(&mut c, &mut asked).unwrap();
+                std::io::Write::write_all(&mut c, format!("HTTP/1.1 200 OK\r\nConnection: close\r\n{headers}\r\n").as_bytes()).unwrap();
+                let _ = std::io::Write::write_all(&mut c, &body);
+            }
+        });
+        let config = ureq::Agent::config_builder().accept_encoding("").proxy(None).build();
+        let get = |most: u64| read(ureq::Agent::new_with_config(config.clone()).get(&at).call(), most);
+        for case in ["gzip", "br", "gzip of unknown size", "unknown size"] {
+            let e = get(5000).err().unwrap_or_else(|| panic!("{case} was taken"));
+            assert!(e.contains("packed form"), "{case}: {e}");
+        }
+        let mut whole = Vec::new();
+        let answer = get(5000).unwrap();
+        assert_eq!(answer.length, Some(5000));
+        std::io::Read::read_to_end(&mut { answer.body }, &mut whole).unwrap();
+        assert_eq!(whole.len(), 5000);
+        assert!(std::io::Read::read_to_end(&mut get(4999).unwrap().body, &mut Vec::new()).is_err());
+        served.join().unwrap();
+    }
+
     /// A public name that leads to this computer, alone or behind a public address, is not connected to.
     #[test]
     fn a_name_that_leads_inside_is_never_connected_to() {
@@ -143,7 +198,7 @@ mod tests {
         for says in
             [vec![at], vec!["8.8.8.8:443".parse().unwrap(), at], vec!["[::1]:443".parse().unwrap()], vec!["169.254.169.254:443".parse().unwrap()]]
         {
-            let e = HttpsTransport::with_lookup(Says(says)).get(&address).err().unwrap();
+            let e = HttpsTransport::with_lookup(Says(says)).get(&address, 9).err().unwrap();
             assert!(e.contains("private network"), "{e}");
         }
         std::thread::sleep(Duration::from_millis(50));

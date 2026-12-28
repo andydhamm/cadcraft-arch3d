@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use cadcraft_engine::Session;
-use cadcraft_engine::doc::arch::{PlanPack, shown_name};
+use cadcraft_engine::doc::arch::{PlanPack, licence_names, shown_name};
 use cadcraft_engine::library::packs::{PackStatus, fill_stand_ins, missing_in_script, missing_note, pack_status};
 use cadcraft_packs::{HttpsTransport, Progress, Shelf, Transport, fetch, replaces};
 use serde_json::{Value, json};
@@ -139,7 +139,11 @@ fn fetch_one(s: &mut Session, pack: &PlanPack, replace: bool, transport: &Arc<dy
     if replaces(&s.library, pack).is_some() && !replace {
         return Err(failed(format!("you already have a different catalog with this name; add `--replace {}` to replace it", pack.name)));
     }
-    let license = if pack.license.is_empty() { "license not stated".to_string() } else { shown_name(&pack.license, 120) };
+    let license = if pack.license.is_empty() {
+        "license not stated".to_string()
+    } else {
+        licence_names(&pack.license).unwrap_or_else(|| "license: see the catalog".into())
+    };
     io.errln(format_args!("downloading {} {} ({} bytes, {license}) from {}", pack.name, pack.version, pack.bytes, address.host()));
     let shelf = Shelf::of(&s.library, &pack.name).map_err(|e| failed(e.to_string()))?;
     let done = fetch(transport, &shelf, pack, replace, &Progress::default()).map_err(|e| failed(e.to_string()))?;
@@ -168,7 +172,7 @@ mod tests {
     struct Nobody;
 
     impl Transport for Nobody {
-        fn get(&self, address: &PackAddress) -> std::result::Result<Answer, String> {
+        fn get(&self, address: &PackAddress, _: u64) -> std::result::Result<Answer, String> {
             Err(format!("asked for {}", address.as_str()))
         }
     }

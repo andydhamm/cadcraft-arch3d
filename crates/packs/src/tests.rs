@@ -118,7 +118,7 @@ impl Read for Drip {
 }
 
 impl Transport for Server {
-    fn get(&self, address: &PackAddress) -> Result<Answer, String> {
+    fn get(&self, address: &PackAddress, _: u64) -> Result<Answer, String> {
         self.asked.lock().unwrap().push(address.as_str().to_string());
         let reply = self.replies.iter().find(|(a, _)| *a == address.as_str()).map(|(_, r)| r.clone()).ok_or("nobody there")?;
         let answer =
@@ -473,7 +473,7 @@ fn a_catalog_that_came_meanwhile_is_not_replaced() {
     let zip = garden();
     struct Meanwhile(Vec<u8>, PathBuf);
     impl Transport for Meanwhile {
-        fn get(&self, _: &PackAddress) -> Result<Answer, String> {
+        fn get(&self, _: &PackAddress, _: u64) -> Result<Answer, String> {
             let dir = self.1.join("installed").join("garden-set");
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(dir.join("catalog.json"), catalog("garden-set", &[("g:mine", "mine.glb")])).unwrap();
@@ -510,7 +510,7 @@ fn a_file_that_many_entries_name_is_read_once() {
     std::fs::write(from.join("catalog.json"), catalog("many", &names)).unwrap();
     std::fs::write(from.join("one.glb"), b"glTF one").unwrap();
     std::fs::write(from.join("bad.glb"), b"no model").unwrap();
-    let how = InstallHow { taken: &|_, _| None, origin: None, name: None, go_on: &|_, _| true, replace: &|_| Ok(()) };
+    let how = InstallHow { taken: &|_, _| None, origin: None, downloaded: false, name: None, go_on: &|_, _| true, replace: &|_| Ok(()) };
     let done = install(io, &home.0, &from, &how).unwrap();
     assert_eq!((done.items, done.skipped.len(), READS.load(Ordering::SeqCst)), (4999, 1, 2));
     let there = home.0.join("installed/many");

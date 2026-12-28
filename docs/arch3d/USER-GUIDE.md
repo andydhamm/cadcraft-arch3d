@@ -772,7 +772,8 @@ cameras.
 - In the browser version it cannot be made.
 
 To give a camera of your own these settings, open **More** in the 3D view. Under **Picture of This Camera** set width, height,
-samples, bounces and denoiser, and press **Save with Camera**. More samples make a cleaner picture and take longer.
+samples, bounces and denoiser, and press **Save with Camera**. More samples make a cleaner picture and take longer. A picture takes at most 4096 samples from its camera;
+the `render` command makes one with more when you give it `spp`.
 
 As commands, `camera` and `camera.edit` take the settings under the names `render` has for them. `render` with that camera then
 uses them, and any value given to `render` itself wins:
@@ -1744,10 +1745,13 @@ cargo run -q -p cadcraft-cli -- run --metric \
 
 `library.packs {}` lists the catalogs with their state (`installed`, `missing`, or `other` for another catalog of the name),
 `used` (things in the drawing), `standIns` (its items without their model or picture), `installedVersion` (when you have
-another version than the drawing lists) and `kept` (items the catalog does not hold, which therefore always stay in the
+another version than the drawing lists), `fromFolder` (you installed it from a folder, so nobody checked where it comes
+from) and `kept` (items the catalog does not hold, which therefore always stay in the
 drawing); its `pack` objects are what `library.pack` takes, so a script can begin with them. `library.pack {"name",
 "address"?, "bytes"?, "sha256"?, "version"?, "license"?, "leaveOut"?, "items"?}` adds or changes an entry; what you leave out
-stays as listed, or as the installed catalog says. `library.pack.delete {"name"}` removes one. A script you run in the window
+stays as listed, or as the installed catalog says. A version is numbers, with at most a short mark behind them: `1.2.0`,
+`2026-12-28`, `2.0-rc1`. The question shows only names of licences in `license` (`CC0-1.0`, `CC-BY-4.0`), and otherwise
+"see the catalog". `library.pack.delete {"name"}` removes one. A script you run in the window
 (SCRIPT) that lists missing catalogs waits for your answer first.
 
 **No command downloads**, whatever a plan, a script or an agent asks for. Outside the window a person allows it with a flag:

@@ -20,4 +20,7 @@ ureq = { version = "3.5", default-features = false, features = ["rustls-no-provi
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 
 [dev-dependencies]
+flate2 = "1"
 serde_json = { workspace = true }
+# As in the program, where craft-update asks for it.
+ureq = { version = "3.5", default-features = false, features = ["gzip"] }

@@ -69,8 +69,8 @@ pub use cmd::arch::level::next_level;
 pub use cmd::arch::look::{effective_look, effective_sun_dir};
 /// The app's 3D renderer behind `render` and `sunstudy` (phase 10): the CLI and the desktop app install it.
 pub use cmd::arch::render::{
-    FinalMode, IlluminanceRequest, LinearStageParam, PathParams, PictureError, PictureFn, PictureStep, RenderHooks, RenderRequest, RenderStats,
-    SunChoice, picture_request, render_hooks, set_render_hooks, snapshot_path, stats as render_stats,
+    FinalMode, IlluminanceRequest, LinearStageParam, MAX_CAMERA_SPP, PathParams, PictureError, PictureFn, PictureStep, RenderHooks, RenderRequest,
+    RenderStats, SunChoice, picture_request, render_hooks, set_render_hooks, snapshot_path, stats as render_stats,
 };
 pub use cmd::arch::roofstyle::own_pitch;
 pub use cmd::blocks::WblockPicks;

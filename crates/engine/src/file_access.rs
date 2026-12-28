@@ -845,6 +845,14 @@ mod tests {
             let _ = s.cmdline(name);
             assert!(!outside.exists(), "{name}: {:?}", s.log);
         }
+        // Half done when the person goes on with it.
+        for (i, line) in ["(progn (getstring \"x\") (HELPER))", "(progn (getstring \"x\") (setq f (open \"OUT\" \"w\")))"].iter().enumerate() {
+            let line = line.replace("OUT", &outside.display().to_string().replace('\\', "/"));
+            confine(Some(&roots), || s.cmdline(&line)).unwrap();
+            assert!(s.lisp_running(), "{i}: it waits");
+            let _ = s.cmdline("hello");
+            assert!(!s.lisp_running() && !outside.exists(), "{i}: {:?}", s.log);
+        }
         // By the key a person gave it, and repeated with Enter.
         s.start_lisp("LATER").unwrap();
         s.input(crate::Input::Enter).unwrap();

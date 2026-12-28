@@ -166,6 +166,13 @@ fn start(app: &mut CadApp, ctx: &egui::Context, order: Order) {
         return;
     };
     let mut params = json!({"camera": order.camera});
+    let most = cadcraft_engine::MAX_CAMERA_SPP;
+    let capped = !order.simple && active(&app.session).is_some_and(|c| c.name == order.camera && c.picture.spp.is_some_and(|n| n > most));
+    let note = if capped {
+        crate::tf!("The camera asks for more samples than {most}, so the picture is made with {most}.", most = most)
+    } else {
+        String::new()
+    };
     if order.simple {
         params["final"] = json!("raster");
     }
@@ -183,7 +190,7 @@ fn start(app: &mut CadApp, ctx: &egui::Context, order: Order) {
         ctx.request_repaint();
     });
     app.picture.stage = Some(match thread {
-        Ok(thread) => Stage::Made(Job { order, shared, thread: Some(thread), shown: None, note: String::new() }),
+        Ok(thread) => Stage::Made(Job { order, shared, thread: Some(thread), shown: None, note }),
         Err(e) => Stage::Refused { order, why: e.to_string(), simple: false },
     });
 }

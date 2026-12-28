@@ -11,7 +11,7 @@
 
 use std::collections::BTreeSet;
 
-use cadcraft_doc::arch::{PackAddress, PlanPack, shown_name};
+use cadcraft_doc::arch::{PackAddress, PlanPack, licence_names, shown_name};
 use cadcraft_engine::HeldScript;
 use cadcraft_engine::library::packs::{Filler, PackState, PackStatus, fillable, pack_status, private_items};
 use egui::{RichText, vec2};
@@ -288,6 +288,16 @@ pub(crate) fn ask(app: &mut CadApp, wanted: bool) -> bool {
     true
 }
 
+/// The drawing the script made is not asked about when it misses only what the answer was about.
+fn answered(app: &mut CadApp, script: &HeldScript) {
+    let Ok(st) = app.session.state() else { return };
+    let known = |p: &PackStatus| script.missing.iter().any(|m| m.pack.name == p.pack.name && m.pack.same_bytes(&p.pack));
+    if pack_status(&st.doc.arch, &app.session.library).iter().filter(|p| p.is_needed()).all(known) {
+        let uid = st.uid;
+        app.catalogs.seen.insert(uid);
+    }
+}
+
 fn run_script(app: &mut CadApp, script: &HeldScript) {
     if let Err(e) = app.session.script(&script.text) {
         let e = e.to_string();
@@ -424,6 +434,7 @@ fn take_answer(app: &mut CadApp, mut q: Question, answer: Answer) {
             }
             if let Some(script) = q.script {
                 run_script(app, &script);
+                answered(app, &script);
             }
             return;
         }
@@ -504,11 +515,9 @@ fn missing_question(ui: &mut egui::Ui, q: &mut Question, show: &mut Shown) {
         if show.can {
             for text in [
                 crate::tl!(
-                    "Nothing is downloaded until you press Download. The file is checked before it is used, and it contains only models, pictures and text, no programs."
+                    "Nothing is downloaded until you press Download. The file is checked before it is used, and it may contain only models, pictures and text, no programs."
                 ),
-                crate::tl!(
-                    "The check shows that it is the file this plan names. It does not show who made it, so download only from a website you trust. A website can pass the download on to another one; afterwards you see which one it came from."
-                ),
+                crate::tl!("A website can pass the download on to another one; afterwards you see which one it came from."),
                 crate::tl!("You can also download it later. In the menu, choose Architecture > Library > Catalogs of This Drawing > Catalog List."),
             ] {
                 ui.label(RichText::new(text).color(t.text_dim));
@@ -530,6 +539,11 @@ fn missing_question(ui: &mut egui::Ui, q: &mut Question, show: &mut Shown) {
         [one] => (*one).to_string(),
         many => crate::tf!("{count} websites", count = many.len()),
     };
+    if show.can {
+        ui.label(crate::tl!(
+            "The check shows that it is the file this plan names. It does not show who made it, so download only from a website you trust."
+        ));
+    }
     if show.can && sites.len() > 1 {
         ui.label(crate::tf!("The files come from {sites}.", sites = sites.join(", ")));
     }
@@ -583,6 +597,12 @@ fn shown_address(address: &PackAddress) -> String {
     format!("{site}{}…{}", rest.get(..half).unwrap_or_default(), rest.get(rest.len() - half..).unwrap_or_default())
 }
 
+/// The licence line: names of licences, or where to look. The rest of what a plan says there is not repeated.
+fn shown_licence(text: &str) -> String {
+    let unknown = || if text.is_empty() { crate::tl!("not stated") } else { crate::tl!("see the catalog") };
+    licence_names(text).unwrap_or_else(|| unknown().to_string())
+}
+
 /// One missing catalog: what it is, whose, how much, and how many things need it.
 fn show_row(ui: &mut egui::Ui, i: usize, row: &mut Row, can: bool) {
     let t = Tokens::get();
@@ -614,7 +634,7 @@ fn show_row(ui: &mut egui::Ui, i: usize, row: &mut Row, can: bool) {
                 line(crate::tl!("Website"), RichText::new(address.host()).strong());
                 line(crate::tl!("Size"), RichText::new(size_text(st.pack.bytes)));
             }
-            let license = if st.pack.license.is_empty() { crate::tl!("not stated").to_string() } else { shown_name(&st.pack.license, 120) };
+            let license = shown_licence(&st.pack.license);
             line(crate::tl!("Licenses"), RichText::new(license));
             if let Ok(address) = &row.from {
                 line(crate::tl!("Address"), RichText::new(shown_address(address)).monospace().small());
@@ -661,7 +681,12 @@ fn replace_question(ui: &mut egui::Ui, row: &Row, show: &mut Shown) {
         ui.add_space(4.0);
     };
     let shown = |pack: &PlanPack| pack.check().map_or_else(|_| shown_name(&pack.address, LONG_ADDRESS), |a| shown_address(&a));
-    let have = row.status.installed.as_ref().map_or_else(|| crate::tl!("a folder, or an unknown address").to_string(), shown);
+    let have = row
+        .status
+        .installed
+        .as_ref()
+        .filter(|_| !row.status.from_folder)
+        .map_or_else(|| crate::tl!("a folder, or an unknown address").to_string(), shown);
     place(ui, crate::tl!("Your catalog comes from"), &have);
     place(ui, crate::tl!("The catalog for this plan comes from"), &shown(pack));
     buttons(ui, |ui| {
@@ -783,9 +808,11 @@ fn list_row(ui: &mut egui::Ui, i: usize, st: &PackStatus, act: &mut Option<Act>)
             PackState::Installed => match st.other_version() {
                 Some("") => crate::tl!("You have another version of it").to_string(),
                 Some(v) => crate::tf!("You have version {version} of it", version = v),
+                None if st.from_folder => crate::tl!("You have it, installed from a folder").to_string(),
                 None => crate::tl!("You have it").to_string(),
             },
             PackState::Missing => crate::tl!("You do not have it").to_string(),
+            PackState::Other if st.from_folder => crate::tl!("You have a different catalog with this name, installed from a folder").to_string(),
             PackState::Other => crate::tl!("You have a different catalog with this name").to_string(),
         };
         let used = crate::i18n::count(st.used as u64, "{n} thing in this plan comes from it", "{n} things in this plan come from it");
@@ -803,7 +830,7 @@ fn list_row(ui: &mut egui::Ui, i: usize, st: &PackStatus, act: &mut Option<Act>)
             );
         }
         if !st.pack.license.is_empty() {
-            ui.add(egui::Label::new(RichText::new(shown_name(&st.pack.license, 120)).small()).wrap());
+            ui.add(egui::Label::new(RichText::new(shown_licence(&st.pack.license)).small()).wrap());
         }
         let mut leave_out = st.pack.leave_out;
         let label = crate::tl!("Do not save its models and pictures in the file");

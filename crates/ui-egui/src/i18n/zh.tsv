@@ -1965,7 +1965,12 @@ menu	View	视图
 # Catalogs of a drawing
 	Another program pressed a button here, and nothing happened. Only you can answer. Press the button yourself if you want it.	另一个程序在此按下了按钮，但没有任何效果。只有您本人才能回答。如果需要，请亲自按下按钮。
 	Another program opened this question. Nothing is downloaded unless you press Download.	此问题由另一个程序打开。除非您按“下载”，否则不会下载任何内容。
-	The check shows that it is the file this plan names. It does not show who made it, so download only from a website you trust. A website can pass the download on to another one; afterwards you see which one it came from.	检查可确认这就是该平面图所指定的文件，但无法说明是谁制作的，因此请只从您信任的网站下载。网站可能会将下载转到另一个网站；之后您会看到文件来自哪个网站。
+	You have it, installed from a folder	您已拥有（从文件夹安装）
+	You have a different catalog with this name, installed from a folder	您有另一个同名目录（从文件夹安装）
+	see the catalog	参见目录
+	The camera asks for more samples than {most}, so the picture is made with {most}.	相机要求的采样数超过 {most}，因此以 {most} 生成图片。
+	The check shows that it is the file this plan names. It does not show who made it, so download only from a website you trust.	检查可确认这就是该平面图所指定的文件，但无法说明是谁制作的，因此请只从您信任的网站下载。
+	A website can pass the download on to another one; afterwards you see which one it came from.	网站可能会将下载转到另一个网站；之后您会看到文件来自哪个网站。
 	{count} websites	{count} 个网站
 	The files come from {sites}.	文件来自 {sites}。
 	Download 1 file from {site}, {size}	从 {site} 下载 1 个文件，{size}
@@ -1980,7 +1985,7 @@ menu	View	视图
 	The script starts after you answer. Without the catalog you will see plain shapes in their place.	脚本会在您回答后开始运行。如果没有该目录，您会看到简单的形状代替它们。
 	You can already use the plan. Until you download the catalog, you see plain shapes of the right size in their place.	您现在就可以使用此平面图。在下载目录之前，您会看到尺寸相符的简单形状代替它们。
 	The plan already shows all of them. You need the catalog only to add more.	平面图已显示所有这些物品。只有要添加更多时才需要该目录。
-	Nothing is downloaded until you press Download. The file is checked before it is used, and it contains only models, pictures and text, no programs.	在您按“下载”之前，不会下载任何内容。文件在使用前会经过检查，其中只包含模型、图片和文本，不含程序。
+	Nothing is downloaded until you press Download. The file is checked before it is used, and it may contain only models, pictures and text, no programs.	在您按“下载”之前，不会下载任何内容。文件在使用前会经过检查，其中只能包含模型、图片和文本，不含程序。
 	You can also download it later. In the menu, choose Architecture > Library > Catalogs of This Drawing > Catalog List.	您也可以稍后下载。在菜单中选择“建筑 > 库 > 此图形的目录 > 目录列表”。
 	You cannot download catalogs in the browser. To download them, open the plan in the CADCraft program on your computer.	浏览器中无法下载目录。要下载目录，请在电脑上的 CADCraft 程序中打开该平面图。
 	This version of CADCraft cannot download catalogs.	此版本的 CADCraft 无法下载目录。

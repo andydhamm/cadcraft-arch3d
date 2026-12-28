@@ -384,7 +384,7 @@ impl Session {
 
     fn lisp_start(
         &mut self,
-        machine: Machine,
+        mut machine: Machine,
         print: bool,
         blocking: bool,
         inputs: Vec<Value>,
@@ -402,6 +402,10 @@ impl Session {
         let before = Some((st.doc.clone(), st.selection.clone()));
         let uid = st.uid;
         self.lisp.active = true;
+        // Whoever answers what it asks, it stays held to the folders it was started under.
+        if machine.roots.is_none() {
+            machine.roots = crate::file_access::current();
+        }
         let hosts = u8::from(self.running.is_some()) + u8::from(self.suspended.is_some());
         self.lisp.steps = RoutineSteps { uid, hosts, ..RoutineSteps::default() };
         // What an earlier routine left when it ended in a later frame or at a later input, where

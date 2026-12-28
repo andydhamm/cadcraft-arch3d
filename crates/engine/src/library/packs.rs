@@ -54,6 +54,8 @@ pub struct PackStatus {
     pub stand_ins: usize,
     /// The catalog of its name that is installed, where its origin is known.
     pub installed: Option<PlanPack>,
+    /// The installed catalog was not downloaded: it was installed from a folder, and what it says of its address nobody checked.
+    pub from_folder: bool,
     /// The items of its entry that it does not hold ([`PackItem::kept`]).
     pub kept: Vec<String>,
     /// Other installed catalogs that have items under the ids of this one, so that it cannot have them.
@@ -128,7 +130,7 @@ pub fn pack_status(arch: &ArchModel, lib: &Library) -> Vec<PackStatus> {
         let held = || pack.items.iter().filter(|(_, i)| !i.kept).map(|(id, _)| id);
         let here = (named || held().next().is_some()) && held().all(|id| holds(lib, pack, id));
         let other = |id: &String| lib.item(id).and_then(|r| r.catalog.strip_prefix("installed:")).filter(|n| *n != pack.name);
-        let state = if here || installed.is_some_and(|o| o.same_bytes(pack)) {
+        let state = if here || lib.downloaded_from(&pack.name).is_some_and(|o| o.same_bytes(pack)) {
             PackState::Installed
         } else if named {
             PackState::Other
@@ -141,6 +143,7 @@ pub fn pack_status(arch: &ArchModel, lib: &Library) -> Vec<PackStatus> {
             used: held().filter_map(|id| used.get(id.as_str())).sum(),
             stand_ins: pack.items.keys().filter(|id| bare.contains(id.as_str())).count(),
             installed: installed.cloned(),
+            from_folder: named && lib.downloaded_from(&pack.name).is_none(),
             kept: pack.items.iter().filter(|(_, i)| i.kept).map(|(id, _)| id.clone()).collect(),
             in_the_way: held().filter_map(other).map(str::to_string).collect(),
         }

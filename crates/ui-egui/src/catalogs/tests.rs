@@ -27,7 +27,7 @@ struct Server {
 }
 
 impl Transport for Server {
-    fn get(&self, address: &PackAddress) -> Result<Reply, String> {
+    fn get(&self, address: &PackAddress, _: u64) -> Result<Reply, String> {
         self.asked.lock().unwrap().push(address.as_str().to_string());
         let Some(file) = self.file.clone() else {
             std::thread::sleep(Duration::from_secs(3));
@@ -426,7 +426,7 @@ fn the_wheel_a_drag_and_shortcuts_do_nothing_while_it_asks() {
     a.up();
     let plan = a.app.session.active;
     let tab = a.button("Other");
-    a.app.session.cmdline("(defun c:zap () (command \"library.pack.delete\") (princ))").unwrap();
+    a.app.session.cmdline("(defun c:zap () (setq zapped 1) (princ))").unwrap();
     a.app.ui.shortcuts.insert("c:zap".into(), "Ctrl+Shift+J".into());
     let shift = egui::Modifiers::SHIFT;
     let wheel = |delta: f32| egui::Event::MouseWheel {
@@ -438,7 +438,7 @@ fn the_wheel_a_drag_and_shortcuts_do_nothing_while_it_asks() {
     };
     let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: shift };
     let (from, to) = (egui::pos2(300.0, 500.0), egui::pos2(300.0, 300.0));
-    let keys = egui::Modifiers::COMMAND | shift;
+    let keys = egui::Modifiers { ctrl: true, command: true, ..shift };
     let j = |pressed| egui::Event::Key { key: egui::Key::J, physical_key: None, pressed, repeat: false, modifiers: keys };
     let steps = [
         vec![egui::Event::PointerMoved(tab)],
@@ -465,15 +465,18 @@ fn the_wheel_a_drag_and_shortcuts_do_nothing_while_it_asks() {
         a.frames(3);
         assert_eq!(a.app.session.active, plan);
         assert!(a.app.catalogs.asks() && a.asked() == 0, "by a program: {program}");
-        assert_eq!(a.app.session.doc().unwrap().arch.packs.len(), 1, "the routine did not run");
+        assert!(a.app.session.lisp_var("ZAPPED").is_nil(), "the routine did not run");
     }
-    // With the question gone the wheel changes the drawing again.
+    // With the question gone the key runs the routine and the wheel changes the drawing again.
     a.frames(12);
     let not_now = a.button("Not Now");
     a.frame(0.1, vec![egui::Event::PointerMoved(not_now), press(not_now, true)]);
     a.frame(0.1, vec![press(not_now, false)]);
     a.frames(3);
     assert!(!a.app.catalogs.asks());
+    a.frame(0.1, vec![j(true)]);
+    a.frame(0.1, vec![j(false)]);
+    assert!(!a.app.session.lisp_var("ZAPPED").is_nil());
     let tab = a.button("Other");
     a.frame(0.1, vec![egui::Event::PointerMoved(tab)]);
     a.frame(0.1, vec![wheel(1.0)]);
@@ -600,6 +603,9 @@ fn a_question_with_many_catalogs_hides_none() {
         let screen = w.h.ctx.content_rect();
         let button = w.h.get_by(|n| n.label().is_some_and(|l| l.starts_with("Download 4 files"))).rect();
         assert!(screen.contains_rect(button), "{button:?} in {screen:?}");
+        // What to know before pressing it is always there.
+        let warning = w.h.get_by(|n| n.value().is_some_and(|l| l.starts_with("The check shows that it is the file"))).rect();
+        assert!(screen.contains_rect(warning) && warning.bottom() <= button.top(), "{warning:?} in {screen:?}");
     }
 }
 
@@ -792,8 +798,32 @@ fn a_build_that_cannot_download_says_so() {
 
 #[test]
 fn a_script_waits_for_the_answer_and_runs_after_it() {
+    let mut w = with_a_script("script");
+    w.download();
+    w.settle();
+    assert_eq!(w.arch().furnishings.len(), 1);
+    assert!(w.arch().stand_ins().is_empty(), "it was placed from the catalog");
+}
+
+/// Not Now for a script is the answer for the drawing it makes too, and only for the catalogs it was about.
+#[test]
+fn a_drawing_of_a_script_is_not_asked_about_again() {
+    let mut w = with_a_script("script-once");
+    w.ripen();
+    w.click("Not Now");
+    w.settle();
+    assert_eq!(w.arch().stand_ins().len(), 1, "it ran, with plain shapes");
+    assert!(!w.h.state().catalogs.asks());
+    // Another plan with the same catalog is another question.
     let zip = package();
-    let mut w = Window::new("script", Some(zip.clone()));
+    w.open(plan(vec![listed("garden-set", &zip)]));
+    assert!(w.h.state().catalogs.asks());
+}
+
+/// A window whose question holds a script that lists the catalog and places something of it.
+fn with_a_script(name: &str) -> Window {
+    let zip = package();
+    let mut w = Window::new(name, Some(zip.clone()));
     w.h.state_mut().session.new_drawing(true);
     let entry = serde_json::to_value(listed("garden-set", &zip)).unwrap();
     std::fs::create_dir_all(&w.dir).unwrap();
@@ -805,8 +835,5 @@ fn a_script_waits_for_the_answer_and_runs_after_it() {
     w.h.run_steps(3);
     assert!(w.sees("garden.scr uses things") && w.sees("The script starts after you answer"));
     assert!(w.arch().furnishings.is_empty());
-    w.download();
-    w.settle();
-    assert_eq!(w.arch().furnishings.len(), 1);
-    assert!(w.arch().stand_ins().is_empty(), "it was placed from the catalog");
+    w
 }

@@ -2322,7 +2322,12 @@
 # Catalogs of a drawing
 	Another program pressed a button here, and nothing happened. Only you can answer. Press the button yourself if you want it.	Інша програма натиснула тут кнопку, і нічого не сталося. Відповісти можете лише ви. Якщо хочете, натисніть кнопку самі.
 	Another program opened this question. Nothing is downloaded unless you press Download.	Це запитання відкрила інша програма. Нічого не буде завантажено, якщо ви не натиснете «Завантажити».
-	The check shows that it is the file this plan names. It does not show who made it, so download only from a website you trust. A website can pass the download on to another one; afterwards you see which one it came from.	Перевірка показує, що це саме той файл, який названо в плані. Вона не показує, хто його створив, тому завантажуйте лише з вебсайту, якому довіряєте. Вебсайт може передати завантаження іншому; потім ви побачите, звідки надійшов файл.
+	You have it, installed from a folder	Він у вас є, встановлений із теки
+	You have a different catalog with this name, installed from a folder	У вас інший каталог із цією назвою, встановлений із теки
+	see the catalog	див. каталог
+	The camera asks for more samples than {most}, so the picture is made with {most}.	Камера вимагає більше семплів, ніж {most}, тому зображення створюється з {most}.
+	The check shows that it is the file this plan names. It does not show who made it, so download only from a website you trust.	Перевірка показує, що це саме той файл, який названо в плані. Вона не показує, хто його створив, тому завантажуйте лише з вебсайту, якому довіряєте.
+	A website can pass the download on to another one; afterwards you see which one it came from.	Вебсайт може передати завантаження іншому; потім ви побачите, звідки надійшов файл.
 	{count} websites	вебсайтів: {count}
 	The files come from {sites}.	Файли надходять з {sites}.
 	Download 1 file from {site}, {size}	Завантажити 1 файл з {site}, {size}
@@ -2337,7 +2342,7 @@
 	The script starts after you answer. Without the catalog you will see plain shapes in their place.	Сценарій почнеться після вашої відповіді. Без каталогу на їхньому місці будуть прості фігури.
 	You can already use the plan. Until you download the catalog, you see plain shapes of the right size in their place.	Планом уже можна користуватися. Доки ви не завантажите каталог, на їхньому місці видно прості фігури потрібного розміру.
 	The plan already shows all of them. You need the catalog only to add more.	План уже показує їх усі. Каталог потрібен лише для того, щоб додати ще.
-	Nothing is downloaded until you press Download. The file is checked before it is used, and it contains only models, pictures and text, no programs.	Нічого не завантажується, доки ви не натиснете «Завантажити». Файл перевіряється перед використанням і містить лише моделі, зображення й текст, без програм.
+	Nothing is downloaded until you press Download. The file is checked before it is used, and it may contain only models, pictures and text, no programs.	Нічого не завантажується, доки ви не натиснете «Завантажити». Файл перевіряється перед використанням і може містити лише моделі, зображення й текст, без програм.
 	You can also download it later. In the menu, choose Architecture > Library > Catalogs of This Drawing > Catalog List.	Його можна завантажити й пізніше. У меню виберіть Архітектура > Бібліотека > Каталоги цього креслення > Список каталогів.
 	You cannot download catalogs in the browser. To download them, open the plan in the CADCraft program on your computer.	У браузері не можна завантажувати каталоги. Щоб завантажити їх, відкрийте план у програмі CADCraft на своєму комп'ютері.
 	This version of CADCraft cannot download catalogs.	Ця версія CADCraft не може завантажувати каталоги.

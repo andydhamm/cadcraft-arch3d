@@ -823,17 +823,17 @@ mod native {
 
     /// Where each catalog installed in `<user dir>/installed/` came from, by name: its `pack.json`, for those that have
     /// one that can be used.
-    pub fn installed_origins(user_dir: &Path) -> std::collections::BTreeMap<String, PlanPack> {
+    pub fn installed_origins(user_dir: &Path) -> std::collections::BTreeMap<String, PackOrigin> {
         let root = user_dir.join("installed");
         let names = listing(&root).unwrap_or_default().into_iter().filter(|(n, d, _)| *d && !n.is_empty() && !n.starts_with('.'));
-        names.take(MAX_INSTALLED).filter_map(|(name, _, _)| origin_in(&root.join(&name), &name).map(|pack| (name, pack))).collect()
+        names.take(MAX_INSTALLED).filter_map(|(name, _, _)| origin_in(&root.join(&name), &name).map(|origin| (name, origin))).collect()
     }
 
     /// Where the catalog `name` in the folder `dir` came from, when its `pack.json` can be used.
-    fn origin_in(dir: &Path, name: &str) -> Option<PlanPack> {
+    fn origin_in(dir: &Path, name: &str) -> Option<PackOrigin> {
         let bytes = read_capped(&dir.join(PACK_FILE), MAX_CATALOG_BYTES).ok()?;
-        let pack: PlanPack = serde_json::from_slice(&bytes).ok()?;
-        (pack.name == name && pack.check().is_ok()).then_some(pack)
+        let origin: PackOrigin = serde_json::from_slice(&bytes).ok()?;
+        (origin.pack.name == name && origin.pack.check().is_ok()).then_some(origin)
     }
 
     /// The items of every catalog installed in `<user dir>/installed/`, by folder name. Entries
@@ -892,18 +892,30 @@ mod native {
         format!("cannot read {}: {e}", path.display())
     }
 
+    /// Where an installed catalog came from (`pack.json`).
+    #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+    pub struct PackOrigin {
+        #[serde(flatten)]
+        pub pack: PlanPack,
+        /// It was downloaded from there and checked. Otherwise whoever installed it from a folder said so.
+        #[serde(default)]
+        pub downloaded: bool,
+    }
+
     /// How [`install`] goes about it.
     pub struct InstallHow<'a> {
         /// The catalog that has the id given first, when it is another than the one given second.
         pub taken: &'a dyn Fn(&str, &str) -> Option<String>,
         /// Where the catalog came from, to be remembered with it.
         pub origin: Option<&'a PlanPack>,
+        /// Whether it was downloaded from there. Otherwise that is only what whoever installs it says.
+        pub downloaded: bool,
         /// The name the catalog must have.
         pub name: Option<&'a str>,
         /// Told how many entries of how many were read; `false` stops the install, which then leaves nothing.
         pub go_on: &'a dyn Fn(usize, usize) -> bool,
-        /// Asked in the last moment whether the catalog that has the name now may go: where it came from, when that is
-        /// known. The error is why not.
+        /// Asked in the last moment whether the catalog that has the name now may go: where it was downloaded from, when it
+        /// was. The error is why not.
         pub replace: &'a dyn Fn(Option<&PlanPack>) -> Result<(), String>,
     }
 
@@ -1067,7 +1079,7 @@ mod native {
         }
         let items = accepted.len();
         write_catalog(&staging.0, accepted, info.name.as_deref(), info.source.as_deref(), info.licence.as_deref(), info.version)?;
-        write_origin(&staging.0, &name, how.origin)?;
+        write_origin(&staging.0, &name, how)?;
         if !(how.go_on)(of, of) {
             return Err(INSTALL_STOPPED.into());
         }
@@ -1083,7 +1095,7 @@ mod native {
         let old = root.join(format!(".{name}.old-{}-{seq}", std::process::id()));
         if let Some((path, folder)) = &there {
             std::fs::rename(path, &old).map_err(|e| format!("cannot replace {}: {e}", path.display()))?;
-            if let Err(why) = (how.replace)(origin_in(&old, folder).as_ref()) {
+            if let Err(why) = (how.replace)(origin_in(&old, folder).filter(|o| o.downloaded).map(|o| o.pack).as_ref()) {
                 let _ = std::fs::rename(&old, path);
                 return Err(why);
             }
@@ -1101,10 +1113,10 @@ mod native {
     }
 
     /// `pack.json` of catalog `name` in `dir`: where it came from.
-    fn write_origin(dir: &Path, name: &str, origin: Option<&PlanPack>) -> Result<(), String> {
-        let Some(origin) = origin else { return Ok(()) };
+    fn write_origin(dir: &Path, name: &str, how: &InstallHow) -> Result<(), String> {
+        let Some(origin) = how.origin else { return Ok(()) };
         let pack = PlanPack { name: name.to_string(), items: Default::default(), leave_out: false, ..origin.clone() };
-        let text = serde_json::to_vec_pretty(&pack).map_err(|e| e.to_string())?;
+        let text = serde_json::to_vec_pretty(&PackOrigin { pack, downloaded: how.downloaded }).map_err(|e| e.to_string())?;
         std::fs::write(dir.join(PACK_FILE), text).map_err(|e| format!("cannot write {PACK_FILE}: {e}"))
     }
 

@@ -54,6 +54,9 @@ pub(crate) fn status_json(st: &PackStatus) -> Value {
         v["installedFrom"] = json!(other.address);
         v["installedVersion"] = json!(other.version);
     }
+    if st.from_folder {
+        v["fromFolder"] = json!(true);
+    }
     if let Some(version) = st.other_version() {
         v["installedVersion"] = json!(version);
     }
@@ -445,6 +448,24 @@ mod tests {
         room(&mut own);
         run(&mut own, "library.place", json!({"item": "g:bench", "at": [2, 2]}));
         assert_eq!(bare(&own), 0);
+    }
+
+    /// What `library.install` is told of an address is no proof that the catalog came from there.
+    #[test]
+    fn a_catalog_from_a_folder_says_so_whatever_address_it_was_given() {
+        let dir = TempDir::new("packs-folder");
+        let mut s = installed(&dir);
+        furnish(&mut s);
+        run(&mut s, "library.pack", json!({"name": "garden-set"}));
+        let r = run(&mut s, "library.packs", json!({}));
+        assert_eq!((&r["packs"][0]["state"], &r["packs"][0]["fromFolder"]), (&json!("installed"), &json!(true)));
+        assert!(s.library.pack_origin("garden-set").is_some() && s.library.downloaded_from("garden-set").is_none());
+        // The same checksum given with a catalog that lacks an item does not make it the one that is meant.
+        let root = garden(&dir);
+        let list = std::fs::read_to_string(format!("{root}/catalog.json")).unwrap().replace("g:bench", "g:stool");
+        std::fs::write(format!("{root}/catalog.json"), list).unwrap();
+        run(&mut s, "library.install", json!({"path": root, "address": ADDRESS, "bytes": 1234, "sha256": "ab".repeat(32), "version": "1.2"}));
+        assert_eq!(run(&mut s, "library.packs", json!({}))["packs"][0]["state"], "other");
     }
 
     /// Elevations show the real things as soon as they are there: in the drawing on show, in the others and in the steps

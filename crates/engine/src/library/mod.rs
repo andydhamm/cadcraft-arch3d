@@ -331,7 +331,7 @@ pub struct Library {
     sample: Vec<ItemRecord>,
     installed: Vec<ItemRecord>,
     /// Where the installed catalogs came from, by name, for those that say it.
-    origins: BTreeMap<String, PlanPack>,
+    origins: BTreeMap<String, catalog::PackOrigin>,
     /// Each remembered local catalog's items, by its path.
     locals: Vec<(String, Vec<ItemRecord>)>,
     /// The user dir's user items.
@@ -450,6 +450,15 @@ impl Library {
     /// Where the installed catalog `name` came from, when that is known.
     /// A name that differs by case alone is the same one: on some systems it is the same folder.
     pub fn pack_origin(&self, name: &str) -> Option<&PlanPack> {
+        self.origin_of(name).map(|o| &o.pack)
+    }
+
+    /// Where the catalog `name` was downloaded from; `None` for one that was installed from a folder, whatever was said of it.
+    pub fn downloaded_from(&self, name: &str) -> Option<&PlanPack> {
+        self.origin_of(name).filter(|o| o.downloaded).map(|o| &o.pack)
+    }
+
+    fn origin_of(&self, name: &str) -> Option<&catalog::PackOrigin> {
         self.origins.get(name).or_else(|| self.origins.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, o)| o))
     }
 
@@ -1027,6 +1036,7 @@ impl Library {
         let how = catalog::InstallHow {
             taken: &|id, cat| self.taken_elsewhere(id, cat),
             origin,
+            downloaded: false,
             name: None,
             go_on: &|_, _| true,
             // Whoever names a folder on this machine means it.
