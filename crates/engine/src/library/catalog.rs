@@ -782,6 +782,8 @@ mod native {
     use crate::capped_read::read_capped;
     use crate::library::LibraryIo;
     use crate::library::file_index::{FileFacts, FileIndex};
+    use crate::library::packs::PACK_FILE;
+    use cadcraft_doc::arch::PlanPack;
     use std::collections::BTreeSet;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -814,6 +816,19 @@ mod native {
     /// `relative` (a [`safe_relative`] path) under `dir`.
     pub fn join_relative(dir: &Path, relative: &str) -> PathBuf {
         relative.split('/').fold(dir.to_path_buf(), |p, c| p.join(c))
+    }
+
+    /// Where each catalog installed in `<user dir>/installed/` came from, by name: its `pack.json`, for those that have
+    /// one that can be used.
+    pub fn installed_origins(user_dir: &Path) -> std::collections::BTreeMap<String, PlanPack> {
+        let root = user_dir.join("installed");
+        let names = listing(&root).unwrap_or_default().into_iter().filter(|(n, d, _)| *d && !n.is_empty() && !n.starts_with('.'));
+        let read = |name: String| {
+            let bytes = read_capped(&root.join(&name).join(PACK_FILE), MAX_CATALOG_BYTES).ok()?;
+            let pack: PlanPack = serde_json::from_slice(&bytes).ok()?;
+            (pack.name == name && pack.check().is_ok()).then_some((name, pack))
+        };
+        names.take(MAX_INSTALLED).filter_map(|(name, _, _)| read(name)).collect()
     }
 
     /// The items of every catalog installed in `<user dir>/installed/`, by folder name. Entries
@@ -872,12 +887,27 @@ mod native {
         format!("cannot read {}: {e}", path.display())
     }
 
+    /// How [`install`] goes about it.
+    pub struct InstallHow<'a> {
+        /// Whether another catalog than the one given second has the id given first.
+        pub taken: &'a dyn Fn(&str, &str) -> bool,
+        /// Where the catalog came from, to be remembered with it.
+        pub origin: Option<&'a PlanPack>,
+        /// The name the catalog must have.
+        pub name: Option<&'a str>,
+        /// Told how many entries of how many were read; `false` stops the install, which then leaves nothing.
+        pub go_on: &'a dyn Fn(usize, usize) -> bool,
+    }
+
+    /// What a stopped [`install`] says.
+    pub const INSTALL_STOPPED: &str = "the install was stopped";
+
     /// Install the catalog in folder `from` into `<user dir>/installed/<name>/`, replacing an
-    /// earlier install of that name. `taken` holds the ids of every other catalog. Each entry is
+    /// earlier install of that name. Each entry is
     /// checked as [`entry_record`] does, its file must be a regular file in the folder, and a .glb
     /// must pass `read_glb` (an image `read_image`); the rest are skipped with their reasons. The
     /// copy is written to a scratch folder first and swapped in by renames.
-    pub fn install(io: &LibraryIo, user_dir: &Path, from: &Path, taken: &dyn Fn(&str, &str) -> bool) -> Result<Installed, String> {
+    pub fn install(io: &LibraryIo, user_dir: &Path, from: &Path, how: &InstallHow) -> Result<Installed, String> {
         let meta = std::fs::metadata(from).map_err(|e| format!("cannot open {}: {e}", from.display()))?;
         if !meta.is_dir() {
             return Err(format!("{} is not a folder", from.display()));
@@ -888,6 +918,9 @@ mod native {
         let info = catalog_data(&catalog_bytes)?;
         let name = info.name.as_deref().filter(|s| !s.trim().is_empty()).unwrap_or(folder_name);
         let name = sanitised_name(name)?;
+        if let Some(wanted) = how.name.filter(|w| *w != name) {
+            return Err(format!("the package holds the catalog `{name}`, not `{wanted}`"));
+        }
         let catalog = format!("installed:{name}");
         let entries = info.items;
 
@@ -896,9 +929,12 @@ mod native {
         let mut ids = BTreeSet::new();
         let mut licences = std::collections::BTreeMap::<String, usize>::new();
         for (i, v) in entries.iter().enumerate() {
+            if !(how.go_on)(i, entries.len()) {
+                return Err(INSTALL_STOPPED.into());
+            }
             let label = entry_label(v, i);
             let checked = entry_record_with_defaults(v, &catalog, info.licence.as_deref(), info.source.as_deref()).and_then(|r| {
-                if taken(&r.id, &catalog) || !ids.insert(r.id.clone()) {
+                if (how.taken)(&r.id, &catalog) || !ids.insert(r.id.clone()) {
                     return Err(format!("the id `{}` is already in the library", r.id));
                 }
                 let file = r.file.clone().unwrap_or_default();
@@ -948,7 +984,8 @@ mod native {
         let seq = SEQ.fetch_add(1, Ordering::Relaxed);
         let staging = root.join(format!(".{name}.partial-{}-{seq}", std::process::id()));
         let _ = std::fs::remove_dir_all(&staging);
-        let written = write_catalog(&staging, &accepted, info.name.as_deref(), info.source.as_deref(), info.licence.as_deref(), info.version);
+        let written = write_catalog(&staging, &accepted, info.name.as_deref(), info.source.as_deref(), info.licence.as_deref(), info.version)
+            .and_then(|()| write_origin(&staging, &name, how.origin));
         if let Err(e) = written {
             let _ = std::fs::remove_dir_all(&staging);
             return Err(e);
@@ -971,6 +1008,14 @@ mod native {
             let _ = std::fs::remove_dir_all(&old);
         }
         Ok(Installed { catalog, items: accepted.len(), licences, version: info.version, skipped })
+    }
+
+    /// `pack.json` of catalog `name` in `dir`: where it came from.
+    fn write_origin(dir: &Path, name: &str, origin: Option<&PlanPack>) -> Result<(), String> {
+        let Some(origin) = origin else { return Ok(()) };
+        let pack = PlanPack { name: name.to_string(), items: Default::default(), leave_out: false, ..origin.clone() };
+        let text = serde_json::to_vec_pretty(&pack).map_err(|e| e.to_string())?;
+        std::fs::write(dir.join(PACK_FILE), text).map_err(|e| format!("cannot write {PACK_FILE}: {e}"))
     }
 
     /// An entry's files, by their path in the catalog's folder.

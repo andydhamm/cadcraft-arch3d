@@ -759,6 +759,7 @@ impl Session {
         crate::guard::tests::panic_if_armed();
         if ok {
             cmd::arch::furnish::settle(self, before);
+            crate::library::packs::follow_use(self, before);
             if !self.views_deferred {
                 cmd::arch::views::refresh_views(self);
             }

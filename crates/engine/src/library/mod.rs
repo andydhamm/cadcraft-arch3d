@@ -9,8 +9,8 @@
 //!
 //! THE USER DIR is `CADCRAFT_LIBRARY_USER_DIR`, else `$XDG_DATA_HOME/cadcraft/library`, else
 //! `~/.local/share/cadcraft/library` (native only; the web build keeps everything in memory). It
-//! holds `state.json` (tags, saved filters, local catalogs), `installed/<name>/` (catalog.json and
-//! its files), `user/<slug>.json`, `trash/<slug>.json` and `icons/<hash>.png`. Writes are atomic.
+//! holds `state.json` (tags, saved filters, local catalogs), `installed/<name>/` (catalog.json, its
+//! files and, when it is known, pack.json: where it came from), `user/<slug>.json`, `trash/<slug>.json` and `icons/<hash>.png`. Writes are atomic.
 //! The crate's own unit tests never look at the real one: they pass a temporary folder to
 //! [`Library::with_user_dir`].
 
@@ -21,6 +21,7 @@ pub mod catalog;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod file_index;
 pub mod molding;
+pub mod packs;
 pub mod preview;
 pub mod user;
 
@@ -30,7 +31,7 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use cadcraft_arch::library::{Category, Chip, ChipKind, FilterHistory, ItemKind, ItemRecord, Query};
-use cadcraft_doc::arch::{ImageFile, ImageRgba, MAX_SYMBOL_TRIANGLES, MaterialMaps, MaterialSpec, SymbolMesh};
+use cadcraft_doc::arch::{ImageFile, ImageRgba, MAX_SYMBOL_TRIANGLES, MaterialMaps, MaterialSpec, PlanPack, SymbolMesh};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -81,6 +82,10 @@ fn picture_file(io: &LibraryIo, bytes: &[u8]) -> Result<ImageFile, String> {
 
 /// What a build without the readers says when one is needed.
 pub const NO_READERS: &str = "the library's file readers are not available in this build";
+
+/// What an installer says when there is no user dir.
+#[cfg(not(target_arch = "wasm32"))]
+pub const NO_FOLDER: &str = "there is no library folder (set CADCRAFT_LIBRARY_USER_DIR)";
 
 /// The longest tag or saved filter name (characters).
 pub const MAX_TAG: usize = 64;
@@ -325,6 +330,8 @@ pub struct Library {
     items: Vec<ItemRecord>,
     sample: Vec<ItemRecord>,
     installed: Vec<ItemRecord>,
+    /// Where the installed catalogs came from, by name, for those that say it.
+    origins: BTreeMap<String, PlanPack>,
     /// Each remembered local catalog's items, by its path.
     locals: Vec<(String, Vec<ItemRecord>)>,
     /// The user dir's user items.
@@ -373,6 +380,7 @@ impl Library {
             items: Vec::new(),
             sample: Vec::new(),
             installed: Vec::new(),
+            origins: BTreeMap::new(),
             locals: Vec::new(),
             user: Vec::new(),
             added: Vec::new(),
@@ -437,6 +445,27 @@ impl Library {
         let (items, licences) = count_and_licences(&user_items);
         out.push(json!({"name": "user", "items": items, "licenses": licences, "readOnly": false}));
         out
+    }
+
+    /// Where the installed catalog `name` came from, when that is known.
+    pub fn pack_origin(&self, name: &str) -> Option<&PlanPack> {
+        self.origins.get(name)
+    }
+
+    /// Whether any installed catalog says where it came from.
+    pub(crate) fn knows_origins(&self) -> bool {
+        !self.origins.is_empty()
+    }
+
+    /// Whether a catalog `name` is installed.
+    pub fn has_catalog(&self, name: &str) -> bool {
+        self.origins.contains_key(name) || self.installed.iter().any(|r| r.catalog.strip_prefix("installed:") == Some(name))
+    }
+
+    /// The ids an installed catalog `name` may not take: every item of the other catalogs.
+    pub fn ids_beside(&self, name: &str) -> BTreeSet<String> {
+        let own = format!("installed:{name}");
+        self.items.iter().filter(|r| r.catalog != own).map(|r| r.id.clone()).collect()
     }
 
     /// The user dir, if there is one.
@@ -542,11 +571,13 @@ impl Library {
     fn read_dir_catalogs(&mut self, io: Option<&LibraryIo>) {
         let Some(dir) = self.user_dir.clone() else {
             self.installed.clear();
+            self.origins.clear();
             self.user.clear();
             self.locals.clear();
             return;
         };
         self.installed = catalog::installed_items(&dir);
+        self.origins = catalog::installed_origins(&dir);
         self.user = catalog::user_items(&dir);
         self.locals = match io {
             Some(io) => {
@@ -981,9 +1012,17 @@ impl Library {
     /// `library.install`: copy the catalog in folder `from` into the user dir and reload.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn install(&mut self, from: &std::path::Path) -> Result<Installed, String> {
+        self.install_from(from, None)
+    }
+
+    /// [`Library::install`] with where the catalog can be downloaded: a drawing that uses its items then lists it. The
+    /// name in `origin` is not looked at.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn install_from(&mut self, from: &std::path::Path, origin: Option<&PlanPack>) -> Result<Installed, String> {
         let io = library_io().ok_or(NO_READERS)?;
-        let dir = self.user_dir.clone().ok_or("there is no library folder (set CADCRAFT_LIBRARY_USER_DIR)")?;
-        let done = catalog::install(io, &dir, from, &|id, cat| self.taken_elsewhere(id, cat))?;
+        let dir = self.user_dir.clone().ok_or(NO_FOLDER)?;
+        let how = catalog::InstallHow { taken: &|id, cat| self.taken_elsewhere(id, cat), origin, name: None, go_on: &|_, _| true };
+        let done = catalog::install(io, &dir, from, &how)?;
         self.reload();
         Ok(done)
     }
@@ -1045,7 +1084,12 @@ impl Library {
     }
 
     #[cfg(target_arch = "wasm32")]
-    pub fn install(&mut self, _from: &std::path::Path) -> Result<Installed, String> {
+    pub fn install(&mut self, from: &std::path::Path) -> Result<Installed, String> {
+        self.install_from(from, None)
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn install_from(&mut self, _from: &std::path::Path, _origin: Option<&PlanPack>) -> Result<Installed, String> {
         Err("installing a catalog needs a file system: not available in the web build".into())
     }
 

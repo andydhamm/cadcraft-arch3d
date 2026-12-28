@@ -1,0 +1,429 @@
+//! The catalogs a drawing needs: `library.packs` lists them, `library.pack` adds or changes an entry,
+//! `library.pack.delete` takes one off the list ([`crate::library::packs`]).
+//!
+//! None of these commands downloads anything, and none has a parameter that would allow it. A person says yes in the
+//! window or with a flag of the command line program.
+
+use std::collections::BTreeMap;
+
+use cadcraft_doc::arch::{MAX_PACKS, PackItem, PlanPack};
+use serde_json::{Map, Value, json};
+
+use crate::cmd::{CommandSpec, bad};
+use crate::library::packs::{PackState, PackStatus, pack_status, private_items};
+use crate::{Result, Session};
+
+const LIST: &str = "library.packs";
+const SET: &str = "library.pack";
+const DELETE: &str = "library.pack.delete";
+
+/// How somebody gets a missing package, for a reply no window goes with.
+pub const HOW_TO_GET: &str = "a person can download them: open the drawing in the CADCraft window and answer its question, or run `cadcraft-cli packs FILE --download`. Commands cannot";
+
+pub fn specs() -> Vec<CommandSpec> {
+    vec![
+        CommandSpec::new(LIST, "Catalogs of This Drawing", run_list).menu(&["Architecture", "Library", "Catalogs of This Drawing"]).noundo(),
+        CommandSpec::new(SET, "Edit Catalog Entry", run_set).menu(&["Architecture", "Library", "Edit Catalog Entry"]),
+        CommandSpec::new(DELETE, "Delete Catalog Entry", run_delete).menu(&["Architecture", "Library", "Delete Catalog Entry"]),
+    ]
+}
+
+/// An entry as `library.pack` takes it, so that a reply pasted into a script lists the same package.
+fn entry_json(p: &PlanPack) -> Value {
+    let mut v = serde_json::to_value(p).unwrap_or_default();
+    // A checksum and a size that are not there are said by `problem`.
+    if let Some(o) = v.as_object_mut() {
+        o.retain(|_, v| v.as_str() != Some("") && v.as_u64() != Some(0));
+    }
+    v
+}
+
+/// A listed package with its state.
+pub(crate) fn status_json(st: &PackStatus) -> Value {
+    let mut v = json!({ "pack": entry_json(&st.pack), "state": st.state.name(), "used": st.used, "standIns": st.stand_ins });
+    match st.pack.check() {
+        Ok(address) => v["host"] = json!(address.host()),
+        Err(problem) => v["problem"] = json!(problem),
+    }
+    if let (PackState::Other, Some(other)) = (st.state, &st.installed) {
+        v["installedFrom"] = json!(other.address);
+    }
+    v
+}
+
+/// `library.packs {}`.
+fn run_list(s: &mut Session, _: &Value) -> Result<Value> {
+    s.library.sync_io();
+    let arch = &s.doc()?.arch;
+    let list = pack_status(arch, &s.library);
+    let private: Vec<Value> = private_items(arch, &s.library).iter().map(|p| json!({ "catalog": p.catalog, "items": p.items })).collect();
+    let mut out = json!({ "packs": list.iter().map(status_json).collect::<Vec<_>>() });
+    if list.iter().any(PackStatus::is_missing) {
+        out["howToGet"] = json!(HOW_TO_GET);
+    }
+    if !private.is_empty() {
+        out["private"] = json!(private);
+        out["privateNote"] = json!("these items come from folders or catalogs without an address: nobody else can download them");
+    }
+    Ok(out)
+}
+
+fn given<'a>(m: &'a Map<String, Value>, key: &str) -> Option<&'a Value> {
+    m.get(key).filter(|v| !v.is_null())
+}
+
+fn text(cmd: &str, m: &Map<String, Value>, key: &str) -> Result<Option<String>> {
+    match given(m, key) {
+        None => Ok(None),
+        Some(Value::String(t)) => Ok(Some(t.clone())),
+        Some(_) => Err(bad(cmd, format!("`{key}` must be a string"))),
+    }
+}
+
+/// `entry` with the fields of a call: `address`, `bytes`, `sha256`, `version` and `license`.
+pub(crate) fn with_source(cmd: &str, m: &Map<String, Value>, mut entry: PlanPack) -> Result<PlanPack> {
+    let bytes = match given(m, "bytes") {
+        None => entry.bytes,
+        Some(v) => v.as_u64().ok_or_else(|| bad(cmd, "`bytes` must be the size of the package, a whole number"))?,
+    };
+    entry.bytes = bytes;
+    for (key, field) in
+        [("address", &mut entry.address), ("sha256", &mut entry.sha256), ("version", &mut entry.version), ("license", &mut entry.license)]
+    {
+        if let Some(t) = text(cmd, m, key)? {
+            *field = t;
+        }
+    }
+    entry.sha256.make_ascii_lowercase();
+    Ok(entry)
+}
+
+/// `library.pack {name, address?, bytes?, sha256?, version?, license?, leaveOut?, items?}`: what is left out stays as it
+/// is listed, else as the installed catalog of that name says.
+fn run_set(s: &mut Session, p: &Value) -> Result<Value> {
+    let empty = Map::new();
+    let m = p.as_object().unwrap_or(&empty);
+    let name = text(SET, m, "name")?.ok_or_else(|| bad(SET, "`name` is required"))?;
+    s.library.sync_io();
+    let listed = s.doc()?.arch.pack(&name).cloned();
+    let start = listed.or_else(|| s.library.pack_origin(&name).cloned()).unwrap_or_else(|| PlanPack { name: name.clone(), ..Default::default() });
+    let mut entry = with_source(SET, m, start)?;
+    match given(m, "leaveOut") {
+        None => {}
+        Some(Value::Bool(b)) => entry.leave_out = *b,
+        Some(_) => return Err(bad(SET, "`leaveOut` must be true or false")),
+    }
+    if let Some(items) = given(m, "items") {
+        let items: BTreeMap<String, PackItem> = serde_json::from_value(items.clone()).map_err(|e| bad(SET, format!("`items`: {e}")))?;
+        entry.items.extend(items);
+    }
+    entry.check().map_err(|e| bad(SET, e))?;
+    let place = s.doc()?.arch.packs.iter().position(|p| p.name == name);
+    if place.is_none() && s.doc()?.arch.packs.len() >= MAX_PACKS {
+        return Err(bad(SET, format!("a drawing lists at most {MAX_PACKS} catalogs")));
+    }
+    let packs = &mut s.doc_mut()?.arch.packs;
+    match place.and_then(|i| packs.get_mut(i)) {
+        Some(p) => *p = entry,
+        None => packs.push(entry),
+    }
+    let st = pack_status(&s.doc()?.arch, &s.library).into_iter().find(|p| p.pack.name == name);
+    let mut out = st.as_ref().map(status_json).unwrap_or_default();
+    if st.is_some_and(|p| p.is_missing()) {
+        out["howToGet"] = json!(HOW_TO_GET);
+    }
+    Ok(out)
+}
+
+/// `library.pack.delete {name}`.
+fn run_delete(s: &mut Session, p: &Value) -> Result<Value> {
+    let name = p.get("name").and_then(Value::as_str).ok_or_else(|| bad(DELETE, "`name` is required"))?;
+    if s.doc()?.arch.pack(name).is_none() {
+        return Err(bad(DELETE, format!("the drawing lists no catalog `{}`", name.chars().take(64).collect::<String>())));
+    }
+    s.doc_mut()?.arch.packs.retain(|p| p.name != name);
+    Ok(json!({ "deleted": name }))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use cadcraft_doc::arch::PlanPack;
+    use serde_json::{Value, json};
+
+    use crate::Session;
+    use crate::library::packs::{LOCAL_NOTE, fill_stand_ins, missing_in_script, pack_status};
+    use crate::library::testing::{glb, run, session};
+    use crate::temp_dir::TempDir;
+
+    const ADDRESS: &str = "https://packs.example.com/garden-set.zip";
+
+    fn source() -> Value {
+        json!({"address": ADDRESS, "bytes": 1234, "sha256": "ab".repeat(32), "version": "1.2", "license": "CC0-1.0"})
+    }
+
+    /// A folder with a bench, a lamp, a material and a picture for a backdrop.
+    fn garden(dir: &TempDir) -> String {
+        let root = dir.join("garden-set");
+        std::fs::create_dir_all(&root).unwrap();
+        let item = |id: &str, category: &str, symbol_type: &str, file: &str| json!({"id": id, "name": format!("The {id}"), "category": category, "symbolType": symbol_type, "file": file, "licence": "CC0-1.0", "source": "own work"});
+        let mut lamp = item("g:lamp", "Furniture", "light", "lamp.glb");
+        lamp["light"] = json!({"kind": "point", "lumens": 700, "kelvin": 3000});
+        let items = [
+            item("g:bench", "Furniture", "chair", "bench.glb"),
+            lamp,
+            item("g:slate", "Materials", "", "slate.png"),
+            item("g:sky", "Backdrops", "", "sky.png"),
+        ];
+        std::fs::write(root.join("catalog.json"), json!({"version": 1, "name": "garden-set", "items": items}).to_string()).unwrap();
+        std::fs::write(root.join("bench.glb"), glb([1.6, 0.5, 0.8])).unwrap();
+        std::fs::write(root.join("lamp.glb"), glb([0.3, 0.3, 1.5])).unwrap();
+        let png = cadcraft_io::png::encode_rgba8(2, 2, &[90, 100, 110, 255].repeat(4)).unwrap();
+        std::fs::write(root.join("slate.png"), &png).unwrap();
+        std::fs::write(root.join("sky.png"), &png).unwrap();
+        root.to_string_lossy().into_owned()
+    }
+
+    fn installed(dir: &TempDir) -> Session {
+        let mut s = session(&dir.join("mine"));
+        let mut p = source();
+        p["path"] = json!(garden(dir));
+        run(&mut s, "library.install", p);
+        room(&mut s);
+        s
+    }
+
+    fn room(s: &mut Session) {
+        run(s, "wall", json!({"points": [[0, 0], [6, 0], [6, 5], [0, 5]], "closed": true, "thickness": 0.2}));
+    }
+
+    fn furnish(s: &mut Session) {
+        run(s, "library.place", json!({"item": "g:bench", "at": [2, 2]}));
+        run(s, "library.place", json!({"item": "g:bench", "at": [4, 2], "rotation": 90}));
+        run(s, "library.place", json!({"item": "g:lamp", "at": [3, 3]}));
+        run(s, "paint.material", json!({"material": "g:slate", "target": "wall/w0/left", "scope": "component"}));
+        run(s, "backdrop", json!({"kind": "image", "item": "g:sky"}));
+    }
+
+    fn packs(s: &Session) -> Vec<PlanPack> {
+        s.doc().unwrap().arch.packs.clone()
+    }
+
+    /// The drawing of `s` through a DXF into a session whose library is `dir`.
+    fn reopened(s: &Session, dir: &Path) -> Session {
+        let bytes = cadcraft_io::write(s.doc().unwrap(), "x.dxf").unwrap();
+        let mut t = session(dir);
+        t.open_drawing(cadcraft_io::read(&bytes, "x.dxf").unwrap(), "x.dxf", None);
+        t
+    }
+
+    #[test]
+    fn the_list_fills_itself_and_forgets_what_nothing_uses() {
+        let dir = TempDir::new("packs-list");
+        let mut s = installed(&dir);
+        assert!(packs(&s).is_empty());
+        furnish(&mut s);
+        let list = packs(&s);
+        assert_eq!((list.len(), list[0].name.as_str(), list[0].address.as_str(), list[0].bytes), (1, "garden-set", ADDRESS, 1234));
+        let ids: Vec<&str> = list[0].items.keys().map(String::as_str).collect();
+        assert_eq!(ids, ["g:bench", "g:lamp", "g:sky", "g:slate"]);
+        assert_eq!(list[0].items["g:bench"].size.map(|v| v.map(|v| (v * 100.0).round())), Some([160.0, 50.0, 80.0]));
+        assert_eq!(list[0].items["g:slate"].color, "#5a646e");
+
+        let r = run(&mut s, "library.packs", json!({}));
+        assert_eq!((&r["packs"][0]["state"], &r["packs"][0]["used"], &r["packs"][0]["standIns"]), (&json!("installed"), &json!(5), &json!(0)));
+        assert!(r.get("howToGet").is_none());
+
+        run(&mut s, "furnishing.delete", json!({"id": "f2"}));
+        assert!(!packs(&s)[0].items.contains_key("g:lamp"));
+        run(&mut s, "furnishing.delete", json!({"id": "f1"}));
+        assert!(packs(&s)[0].items.contains_key("g:bench"), "the other bench needs it");
+        run(&mut s, "furnishing.delete", json!({"id": "f0"}));
+        run(&mut s, "backdrop", json!({"kind": "none"}));
+        run(&mut s, "paint.material", json!({"material": "#ffffff", "target": "wall/w0/left", "scope": "component"}));
+        assert!(packs(&s).is_empty());
+        s.undo().unwrap();
+        assert_eq!(packs(&s).len(), 1, "undo brings the entry back with the paint");
+    }
+
+    #[test]
+    fn a_folder_of_this_machine_is_never_listed_as_an_address() {
+        let dir = TempDir::new("packs-private");
+        let mut s = session(&dir.join("mine"));
+        let folder = garden(&dir);
+        run(&mut s, "library.local", json!({"path": folder, "license": "CC0-1.0"}));
+        room(&mut s);
+        run(&mut s, "library.place", json!({"item": "local:bench", "at": [2, 2]}));
+        run(&mut s, "library.place", json!({"item": "local:lamp", "at": [3, 2]}));
+        assert!(packs(&s).is_empty());
+        assert_eq!(s.log.iter().filter(|l| l.as_str() == LOCAL_NOTE).count(), 1, "said once");
+        let r = run(&mut s, "library.packs", json!({}));
+        assert_eq!(r["private"][0]["catalog"], json!("local"));
+        assert!(r["privateNote"].as_str().unwrap().contains("nobody else"));
+        let text = String::from_utf8_lossy(&cadcraft_io::write(s.doc().unwrap(), "x.dxf").unwrap()).into_owned();
+        assert!(!text.contains(&folder), "the folder is not in the file");
+    }
+
+    #[test]
+    fn an_installed_catalog_without_an_address_is_not_listed_until_it_has_one() {
+        let dir = TempDir::new("packs-unknown");
+        let mut s = session(&dir.join("mine"));
+        run(&mut s, "library.install", json!({"path": garden(&dir)}));
+        room(&mut s);
+        run(&mut s, "library.place", json!({"item": "g:bench", "at": [2, 2]}));
+        assert!(packs(&s).is_empty());
+        assert_eq!(run(&mut s, "library.packs", json!({}))["private"][0]["catalog"], json!("installed:garden-set"));
+        let mut p = source();
+        p["name"] = json!("garden-set");
+        run(&mut s, "library.pack", p);
+        run(&mut s, "library.place", json!({"item": "g:bench", "at": [4, 2]}));
+        assert_eq!(packs(&s).len(), 1);
+    }
+
+    /// Left out of the file, a package's things are stand-ins of the right size and place on another machine, and the
+    /// real ones as soon as the catalog is there, without reopening, also in the steps undo goes back to.
+    #[test]
+    fn stand_ins_become_the_real_things_after_an_install() {
+        let dir = TempDir::new("packs-stand-ins");
+        let mut s = installed(&dir);
+        furnish(&mut s);
+        run(&mut s, "library.pack", json!({"name": "garden-set", "leaveOut": true}));
+        let whole = s.doc().unwrap().arch.clone();
+
+        let mut t = reopened(&s, &dir.join("other"));
+        assert!(t.log.iter().any(|l| l.contains("5 things") && l.contains("garden-set 1.2")), "{:?}", t.log);
+        let bare = t.doc().unwrap().arch.clone();
+        assert_eq!(bare.stand_ins().len(), 4);
+        assert_eq!(bare.furnishings, whole.furnishings);
+        let boxes = cadcraft_arch3d::build(&bare);
+        assert_eq!(boxes.meshes.iter().filter(|m| m.material == cadcraft_arch3d::furnishing::MISSING_SYMBOL_MATERIAL).count(), 3);
+
+        run(&mut t, "furnishing.edit", json!({"id": "f0", "at": [2.5, 2]}));
+        let mut p = source();
+        p["path"] = json!(garden(&dir));
+        run(&mut t, "library.install", p);
+        let after = &t.doc().unwrap().arch;
+        assert!(after.stand_ins().is_empty(), "{:?}", after.stand_ins());
+        assert_eq!(after.symbols, whole.symbols);
+        assert_eq!(after.images.get("g:slate"), whole.images.get("g:slate"));
+        assert_eq!(after.materials, whole.materials);
+        t.undo().unwrap();
+        assert!(t.doc().unwrap().arch.stand_ins().is_empty(), "the step before the install has them too");
+
+        // A machine that has the catalog opens the plan whole, and unchanged.
+        let u = reopened(&s, &dir.join("mine"));
+        assert!(u.doc().unwrap().arch.stand_ins().is_empty());
+        assert!(!u.state().unwrap().is_dirty());
+    }
+
+    /// A script that lists the package first builds the plan with stand-ins, and the same plan as with the package once
+    /// that is there.
+    #[test]
+    fn a_script_builds_with_stand_ins_and_ends_as_if_the_catalog_had_been_there() {
+        let dir = TempDir::new("packs-script");
+        let mut s = installed(&dir);
+        furnish(&mut s);
+        let entry = run(&mut s, "library.packs", json!({}))["packs"][0]["pack"].clone();
+
+        let mut t = session(&dir.join("other"));
+        room(&mut t);
+        let e = t.execute("library.place", &json!({"item": "g:bench", "at": [2, 2]})).unwrap_err().to_string();
+        assert!(e.contains("no library item `g:bench`"), "{e}");
+        let r = run(&mut t, "library.pack", entry.clone());
+        assert_eq!(r["state"], json!("missing"));
+        assert!(r["howToGet"].as_str().unwrap().contains("--download"));
+        let e = t.execute("library.place", &json!({"item": "g:unknown", "at": [2, 2]})).unwrap_err().to_string();
+        assert!(e.contains("garden-set 1.2"), "{e}");
+        furnish(&mut t);
+        assert_eq!(t.doc().unwrap().arch.stand_ins().len(), 4);
+        assert_eq!(packs(&t), packs(&s), "the list is the same without the package");
+        t.library = crate::library::Library::with_user_dir(Some(dir.join("mine").to_path_buf()));
+        assert_eq!(fill_stand_ins(&mut t), 4);
+        assert_eq!(t.doc().unwrap().arch, s.doc().unwrap().arch);
+        assert_eq!(t.doc().unwrap().arch.furnishings[2].light.as_ref().map(|l| l.lumens), Some(700.0));
+
+        let line = format!("; a comment\nlibrary.pack {entry}\nlibrary.pack nonsense\n");
+        let empty = session(&dir.join("other"));
+        assert_eq!(missing_in_script(&line, &empty.library).len(), 1);
+        assert!(missing_in_script(&line, &s.library).is_empty());
+    }
+
+    #[test]
+    fn a_window_holds_a_script_a_person_runs_and_no_other() {
+        let dir = TempDir::new("packs-held");
+        let mut s = session(&dir.join("mine"));
+        s.asks_for_catalogs = true;
+        let mut p = source();
+        p["name"] = json!("garden-set");
+        let file = dir.join("a.scr");
+        std::fs::write(&file, format!("library.pack {p}\nlevel {{}}\n")).unwrap();
+        let path = file.to_string_lossy().into_owned();
+        s.start("script").unwrap();
+        s.cmdline(&path).unwrap();
+        let held = s.take_held_script().expect("it waits for the answer");
+        assert_eq!((held.name.as_str(), held.missing.len()), ("a.scr", 1));
+        assert!(packs(&s).is_empty(), "nothing of it ran");
+        s.script(&held.text).unwrap();
+        assert_eq!(packs(&s).len(), 1);
+        run(&mut s, "library.pack.delete", json!({"name": "garden-set"}));
+        run(&mut s, "script", json!({"path": path}));
+        assert!(s.take_held_script().is_none() && packs(&s).len() == 1, "a call is answered at once");
+    }
+
+    #[test]
+    fn an_entry_that_cannot_be_downloaded_is_refused_and_no_command_downloads() {
+        let dir = TempDir::new("packs-refuse");
+        let mut s = session(&dir.join("mine"));
+        let mut good = source();
+        good["name"] = json!("garden-set");
+        for (key, bad) in [
+            ("address", json!("http://packs.example.com/a.zip")),
+            ("address", json!("https://127.0.0.1/a.zip")),
+            ("address", json!(7)),
+            ("sha256", json!("abc")),
+            ("bytes", json!(-1)),
+            ("bytes", json!("many")),
+            ("name", json!("a/b")),
+            ("license", json!("CC0\u{202e}")),
+            ("items", json!({"a": {"kind": "program"}})),
+            ("leaveOut", json!("yes")),
+        ] {
+            let mut p = good.clone();
+            p[key] = bad;
+            assert!(s.execute("library.pack", &p).is_err(), "{p}");
+            assert!(packs(&s).is_empty());
+        }
+        for key in ["download", "allow", "install", "force", "replace"] {
+            let mut p = good.clone();
+            p[key] = json!(true);
+            let e = s.execute("library.pack", &p).unwrap_err().to_string();
+            assert!(e.contains(&format!("`{key}` is not a parameter")), "{e}");
+        }
+        run(&mut s, "library.pack", good);
+        assert_eq!(pack_status(&s.doc().unwrap().arch, &s.library).len(), 1);
+        assert!(s.execute("library.pack.delete", &json!({"name": "other"})).is_err());
+        run(&mut s, "library.pack.delete", json!({"name": "garden-set"}));
+        assert!(packs(&s).is_empty());
+    }
+
+    /// Thousands of things from one package that is not there: the plan opens, every one a box in its place.
+    #[test]
+    fn a_plan_with_thousands_of_things_opens_with_stand_ins() {
+        let dir = TempDir::new("packs-many");
+        let mut s = installed(&dir);
+        for i in 0..4000 {
+            run(&mut s, "library.place", json!({"item": if i % 2 == 0 { "g:bench" } else { "g:lamp" }, "at": [10 + i % 80 * 2, 10 + i / 80 * 2]}));
+        }
+        run(&mut s, "library.pack", json!({"name": "garden-set", "leaveOut": true}));
+        let t = reopened(&s, &dir.join("other"));
+        let arch = &t.doc().unwrap().arch;
+        assert_eq!((arch.furnishings.len(), arch.symbols.len(), arch.packs[0].items.len()), (4000, 0, 2));
+        assert_eq!(arch.furnishings, s.doc().unwrap().arch.furnishings);
+        assert_eq!(pack_status(arch, &t.library)[0].used, 4000);
+        assert_eq!(
+            cadcraft_arch3d::build(arch).meshes.iter().filter(|m| m.material == cadcraft_arch3d::furnishing::MISSING_SYMBOL_MATERIAL).count(),
+            4000
+        );
+    }
+}

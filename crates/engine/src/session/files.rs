@@ -47,6 +47,12 @@ impl Session {
     /// changes the drawing next (RECOVER) and says it, if still true, afterwards.
     pub(crate) fn open_drawing_unsaid(&mut self, d: Drawing, title: &str, path: Option<String>) -> usize {
         let mut d = d;
+        // What the drawing left to an installed catalog comes from there. A window reads it bit by bit afterwards.
+        if !d.arch.packs.is_empty() && !self.asks_for_catalogs {
+            let mut whole = std::sync::Arc::new(d);
+            crate::library::packs::fill_drawing(self, &mut whole);
+            d = std::sync::Arc::unwrap_or_clone(whole);
+        }
         // Views read from a file carry no geometry: generate it before the drawing is stored.
         let rev = d.arch_revision;
         cadcraft_arch3d::views::refresh(&mut d.arch, rev);

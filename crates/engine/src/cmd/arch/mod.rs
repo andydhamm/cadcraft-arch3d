@@ -57,6 +57,7 @@ pub mod level;
 pub(crate) mod level_ref;
 pub mod library;
 pub mod library_icon;
+pub mod library_packs;
 pub(crate) mod library_place;
 pub mod library_user;
 pub(crate) mod light_inspect;
@@ -172,6 +173,7 @@ pub fn specs() -> Vec<CommandSpec> {
     v.extend(level::specs());
     v.extend(stair::specs());
     v.extend(library_icon::specs());
+    v.extend(library_packs::specs());
     v.extend(build3d::specs());
     v.extend(sample::specs());
     v.extend(stretch::specs());

@@ -30,7 +30,7 @@ pub use template::clean_template;
 pub(crate) const MAX_DRAWING_BYTES: usize = 512 << 20;
 /// Largest `.scr` script accepted from a local path.
 #[cfg(not(target_arch = "wasm32"))]
-const MAX_SCRIPT_BYTES: usize = 64 << 20;
+pub(crate) const MAX_SCRIPT_BYTES: usize = 64 << 20;
 
 /// Plot a space to PDF bytes with JSON options (`{paper?, landscape?, fit?, lineweights?, …}`).
 pub type PlotHook = fn(&Drawing, &cadcraft_doc::Space, &Value) -> std::result::Result<Vec<u8>, String>;
@@ -526,6 +526,10 @@ impl Interactive for ScriptM {
         if t.is_empty() {
             return Ok(Step::Cancel);
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if s.hold_script(t) {
+            return Ok(Step::Done);
+        }
         match run_script(s, &json!({ "path": t })) {
             Ok(_) => Ok(Step::Done),
             Err(EngineError::BadParams { msg, .. }) => {
@@ -716,6 +720,9 @@ fn add_read(
     for note in notes {
         s.echo(note);
     }
+    if let Some(note) = s.docs.get(i).and_then(|st| crate::library::packs::missing_note(&st.doc.arch, &s.library)) {
+        s.echo(note);
+    }
     i
 }
 
@@ -744,11 +751,18 @@ fn opened(s: &Session, i: usize, entities: bool) -> Value {
     let saved_view = s.docs.get(i).is_some_and(opened_on_a_view);
     // Too large to fit in a view (the command line said so): a viewer doesn't fit it again.
     let view_refused = s.docs.get(i).is_some_and(|st| st.view_refused());
+    let mut out = json!({ "index": i, "warnings": warnings, "saved_view": saved_view, "view_refused": view_refused });
     if entities {
-        json!({ "index": i, "entities": d.map(|d| d.entity_count()), "warnings": warnings, "saved_view": saved_view, "view_refused": view_refused })
-    } else {
-        json!({ "index": i, "warnings": warnings, "saved_view": saved_view, "view_refused": view_refused })
+        out["entities"] = json!(d.map(|d| d.entity_count()));
     }
+    // Only a drawing that needs a catalog says so.
+    let packs = d.map(|d| crate::library::packs::pack_status(&d.arch, &s.library)).unwrap_or_default();
+    let missing: Vec<Value> = packs.iter().filter(|p| p.is_missing()).map(super::arch::library_packs::status_json).collect();
+    if !missing.is_empty() {
+        out["missingCatalogs"] = json!(missing);
+        out["howToGet"] = json!(super::arch::library_packs::HOW_TO_GET);
+    }
+    out
 }
 
 /// Open a drawing from bounded regular-file bytes or base64 data and resolve its external references.

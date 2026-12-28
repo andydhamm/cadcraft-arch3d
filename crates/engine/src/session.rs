@@ -16,6 +16,16 @@ mod zoom;
 
 pub(crate) use picking::group_10;
 
+/// A script that waits until a person has said what to do about its catalogs ([`Session::take_held_script`]).
+#[derive(Clone, Debug)]
+pub struct HeldScript {
+    /// The file's name.
+    pub name: String,
+    pub text: String,
+    /// The catalogs it lists that are not installed.
+    pub missing: Vec<crate::library::packs::PackStatus>,
+}
+
 /// What is pending at a command's prompt besides the prompt itself, kept while a transparent
 /// command runs inside the command ([`Session::suspended`]).
 #[derive(Default)]

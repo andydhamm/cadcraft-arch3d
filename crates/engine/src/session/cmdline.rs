@@ -1,4 +1,4 @@
-use super::{EngineError, Input, Result, Session, Value, Vec2, Vec3, cmd, lisp, prompt, snap, units};
+use super::{EngineError, HeldScript, Input, Result, Session, Value, Vec2, Vec3, cmd, lisp, prompt, snap, units};
 
 impl Session {
     /// Process one line typed at the command line (Enter pressed). Spaces separate inputs as in a
@@ -290,6 +290,31 @@ impl Session {
         self.lisp_run_until_input();
         self.in_script = false;
         r
+    }
+
+    /// Hold back the script in file `path` when a person runs it, the window can ask, and the script lists catalogs
+    /// (`library.pack`) that are not installed; whether it was. The window takes it with [`Session::take_held_script`]
+    /// and runs it once it has its answer.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn hold_script(&mut self, path: &str) -> bool {
+        if !self.asks_for_catalogs || !self.person_input() || crate::file_access::check_read(path).is_err() {
+            return false;
+        }
+        let Ok(bytes) = crate::capped_read::read_capped(std::path::Path::new(path), cmd::file::MAX_SCRIPT_BYTES) else { return false };
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        self.library.sync_io();
+        let missing = crate::library::packs::missing_in_script(&text, &self.library);
+        if missing.is_empty() {
+            return false;
+        }
+        let name = std::path::Path::new(path).file_name().map_or_else(|| path.to_string(), |n| n.to_string_lossy().into_owned());
+        self.held_script = Some(HeldScript { name, text, missing });
+        true
+    }
+
+    /// The script that waits for an answer about its catalogs.
+    pub fn take_held_script(&mut self) -> Option<HeldScript> {
+        self.held_script.take()
     }
 
     fn script_lines(&mut self, text: &str) -> Result<()> {

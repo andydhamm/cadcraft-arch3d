@@ -318,6 +318,18 @@ fn calls() -> Vec<(&'static str, Value)> {
         ("library.filter.apply", json!({"name": "kept"})),
         ("library.filter.delete", json!({"name": "kept"})),
         ("library.install", json!({"path": temp().join("none").display().to_string()})),
+        (
+            "library.install",
+            json!({"path": temp().join("none").display().to_string(), "address": "https://packs.example.com/a.zip", "bytes": 9, "sha256": "ab".repeat(32), "version": "1", "license": "CC0-1.0"}),
+        ),
+        ("library.packs", json!({})),
+        (
+            "library.pack",
+            json!({"name": "garden-set", "address": "https://packs.example.com/a.zip", "bytes": 9, "sha256": "ab".repeat(32), "version": "1", "license": "CC0-1.0", "leaveOut": true,
+            "items": {"g:bench": {"kind": "symbol", "name": "Bench", "category": "Furniture", "symbolType": "chair", "placement": "floor", "size": [1.6, 0.5, 0.8], "elevation": 0.1,
+                "cutout": [0.2, 0.2], "outline": [[-0.8, 0], [0.8, 0], [0, 0.2]], "color": "#123456"}}}),
+        ),
+        ("library.pack.delete", json!({"name": "garden-set"})),
         ("library.local", json!({"path": temp().join("none").display().to_string(), "license": "CC0-1.0"})),
         ("library.local", json!({"path": models(), "license": "CC0-1.0", "category": "Furniture"})),
         ("library.add", json!({"objects": ["f0"], "name": "My chair"})),
