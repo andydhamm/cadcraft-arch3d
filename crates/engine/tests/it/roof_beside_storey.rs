@@ -284,6 +284,24 @@ fn a_garden_wall_does_not_keep_the_roof_from_following() {
     }
 }
 
+/// A house copied with its roof past a garden wall has a roof over each; the next change makes one of them.
+#[test]
+fn the_roofs_of_a_house_and_its_copy_become_one() {
+    let mut s = ground(10.0, 3.0);
+    go(&mut s, "wall", json!({"points": [[12, 0], [12, 5]], "thickness": 0.2, "exterior": true, "level": 0}));
+    go(&mut s, "roofauto", json!({"level": 0, "overhang": 0.0}));
+    let house: Vec<String> = (0..4).map(|n| cadcraft_doc::arch_handle(cadcraft_doc::ArchId(n)).hex()).collect();
+    go(&mut s, "copy", json!({"handles": house, "delta": [20, 0]}));
+    assert!((area(&s) - 2.0 * 10.2 * 8.2).abs() < 1e-6, "{}", area(&s));
+    let first = cadcraft_doc::roof_handle(cadcraft_doc::ArchId(0)).hex();
+    let with_roof = [house, vec![first]].concat();
+    go(&mut s, "copy", json!({"handles": with_roof, "delta": [40, 0]}));
+    let total: f64 = 3.0 * 10.2 * 8.2;
+    go(&mut s, "wall.edit", json!({"id": "w0", "height": 3.0}));
+    assert!((area(&s) - total).abs() < 1e-6, "{} of {total}", area(&s));
+    assert_eq!(s.doc().unwrap().arch.roofs.len(), 1);
+}
+
 /// The deck of a flat roof with a parapet lies within the walls round it, so no wall of the storey stands over it.
 #[test]
 fn a_roof_with_a_parapet_goes_under_a_storey_of_the_same_size() {

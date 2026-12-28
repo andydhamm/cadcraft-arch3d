@@ -8,7 +8,8 @@ mod setbylayer;
 mod state_prompts;
 
 use cadcraft_color::Color;
-use cadcraft_doc::{EntityKind, Layer, Lineweight};
+use cadcraft_doc::arch::{LookParts, PlanLayer};
+use cadcraft_doc::{EntityKind, Layer, LayerRule, Lineweight, wildcard_match};
 use serde_json::{Value, json};
 
 use super::machines::SelectRun;
@@ -23,7 +24,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("layer", "Layers", run_list)
             .menu(&["Format", "Layers"])
             .alias(&["la", "layers", "-layer"])
-            .params("{} → layers, states (typed -LAYER: option prompts)")
+            .params("{} → layers (`onSheets`: how sheets show one that a plan view changed), states (typed -LAYER: option prompts)")
             .interactive(|_| Ok(Box::new(prompts::LayerM::default()))),
         CommandSpec::new("layer.new", "New Layer", run_new).params("{name, color?, linetype?, lineweight? (mm), current?: bool}"),
         CommandSpec::new("layer.set", "Set Layer Properties", run_set)
@@ -55,26 +56,26 @@ pub fn specs() -> Vec<CommandSpec> {
             .interactive(|_| Ok(Box::new(setbylayer::SetByLayer::default()))),
         CommandSpec::new("layiso", "Isolate Layer", run_layiso).menu(&["Format", "Layer Tools", "Isolate Layer"]).params("{handles?}"),
         CommandSpec::new("layuniso", "Unisolate Layer", run_layuniso).menu(&["Format", "Layer Tools", "Unisolate Layer"]),
-        CommandSpec::new("layfrz", "Freeze Layer", |s, p| set_obj_layers(s, p, |l| l.frozen = true))
+        CommandSpec::new("layfrz", "Freeze Layer", |s, p| set_obj_layers(s, p, LookParts::FROZEN, |l| l.frozen = true))
             .menu(&["Format", "Layer Tools", "Freeze Layer"])
             .params("{handles?}")
             .interactive(|_| Ok(Box::new(SelectRun::single("layfrz", "LAYFRZ", "Select an object on the layer to be frozen")))),
-        CommandSpec::new("layoff", "Layer Off", |s, p| set_obj_layers(s, p, |l| l.on = false))
+        CommandSpec::new("layoff", "Layer Off", |s, p| set_obj_layers(s, p, LookParts::ON, |l| l.on = false))
             .menu(&["Format", "Layer Tools", "Layer Off"])
             .params("{handles?}")
             // Layer Off stays active until Enter or Esc, as in AutoCAD (#1418): one object per
             // pick and the prompt comes straight back.
             .interactive(|_| Ok(Box::new(SelectRun::repeat("layoff", "LAYOFF", "Select an object on the layer to be turned off")))),
-        CommandSpec::new("laylck", "Lock Layer", |s, p| set_obj_layers(s, p, |l| l.locked = true))
+        CommandSpec::new("laylck", "Lock Layer", |s, p| set_obj_layers(s, p, LookParts::default(), |l| l.locked = true))
             .menu(&["Format", "Layer Tools", "Lock Layer"])
             .params("{handles?}")
             .interactive(|_| Ok(Box::new(SelectRun::single("laylck", "LAYLCK", "Select an object on the layer to be locked")))),
-        CommandSpec::new("layulk", "Unlock Layer", |s, p| set_obj_layers(s, p, |l| l.locked = false))
+        CommandSpec::new("layulk", "Unlock Layer", |s, p| set_obj_layers(s, p, LookParts::default(), |l| l.locked = false))
             .menu(&["Format", "Layer Tools", "Unlock Layer"])
             .params("{handles?}")
             .interactive(|_| Ok(Box::new(SelectRun::single("layulk", "LAYULK", "Select an object on the layer to be unlocked")))),
-        CommandSpec::new("layon", "Turn All Layers On", |s, _| all_layers(s, |l| l.on = true)),
-        CommandSpec::new("laythw", "Thaw All Layers", |s, _| all_layers(s, |l| l.frozen = false)),
+        CommandSpec::new("layon", "Turn All Layers On", |s, _| all_layers(s, LookParts::ON, |l| l.on = true)),
+        CommandSpec::new("laythw", "Thaw All Layers", |s, _| all_layers(s, LookParts::FROZEN, |l| l.frozen = false)),
         CommandSpec::new("layerp", "Previous Layer", run_layerp).menu(&["Format", "Layer Tools", "Previous Layer"]),
         CommandSpec::new("layerstate.save", "Save Layer State", run_state_save)
             .menu(&["Format", "Layer States Manager..."])
@@ -114,6 +115,9 @@ fn run_list(s: &mut Session, _p: &Value) -> Result<Value> {
             let mut v = layer_json(l, l.name.eq_ignore_ascii_case(&cur));
             if let Some(o) = v.as_object_mut() {
                 o.insert("used".into(), json!(used.contains(&l.name.to_ascii_lowercase())));
+                if let Some(look) = d.look_on_sheets(&l.name) {
+                    o.insert("onSheets".into(), json!({ "on": look.on, "frozen": look.frozen, "transparency": look.transparency }));
+                }
             }
             v
         })
@@ -206,6 +210,12 @@ fn apply(l: &mut Layer, p: &Value) -> Result<()> {
     Ok(())
 }
 
+/// What [`apply`] sets of what plan views change too.
+fn set_parts(p: &Value) -> LookParts {
+    let given = |key: &str| p.get(key).and_then(Value::as_bool).is_some();
+    LookParts::new(given("on"), given("frozen"), p.get("transparency").and_then(Value::as_u64).is_some())
+}
+
 /// The loaded linetype named by `linetype`, if given: a layer cannot use ByLayer, ByBlock or a
 /// linetype the drawing does not have.
 fn loaded_linetype(d: &cadcraft_doc::Drawing, cmd: &str, p: &Value) -> Result<Option<String>> {
@@ -239,6 +249,7 @@ fn run_new(s: &mut Session, p: &Value) -> Result<Value> {
         l.linetype = lt;
     }
     let d = s.doc_mut()?;
+    d.forget_plan_layers(|n| n.eq_ignore_ascii_case(&name));
     d.layers.push(l);
     if bool_or(p, "current", false) {
         d.header.set_str("CLAYER", &name);
@@ -282,7 +293,9 @@ fn run_set(s: &mut Session, p: &Value) -> Result<Value> {
             updated.plot = false;
         }
     }
-    if new_name.as_deref().is_none_or(|nn| nn == old.as_str()) && *layer == updated {
+    // Set to what the open plan view made it, it is one's own from now on.
+    let parts = set_parts(p);
+    if new_name.as_deref().is_none_or(|nn| nn == old.as_str()) && *layer == updated && !d.is_plan_views_own(&old, parts) {
         return ok();
     }
     let stops_plotting = new_name.as_deref().is_some_and(Layer::never_plots) && d.layer(&old).is_some_and(|l| l.plot);
@@ -290,8 +303,11 @@ fn run_set(s: &mut Session, p: &Value) -> Result<Value> {
     let d = s.doc_mut()?;
     let l = d.layer_mut(&old).ok_or_else(|| bad("layer.set", format!("no layer `{name}`")))?;
     *l = updated;
+    d.own_layers(|l| if l.name == old { parts } else { LookParts::default() });
     if let Some(nn) = new_name {
-        l.name = nn.clone();
+        if let Some(l) = d.layer_mut(&old) {
+            l.name.clone_from(&nn);
+        }
         cadcraft_doc::foreign::Foreign::rename_shared(&mut d.foreign, &["LAYER"], &old, &nn);
         // Re-point entities in model space, every layout and every block definition.
         repoint(&mut d.model, &old, &nn);
@@ -336,9 +352,11 @@ fn run_current(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let d = s.doc_mut()?;
     let l = d.layer_mut(&name).ok_or_else(|| bad("layer.current", format!("no layer `{name}`")))?;
+    let thawed = l.frozen;
     l.frozen = false;
     let n = l.name.clone();
     prev_push(d);
+    d.own_layers(|l| if thawed && l.name == n { LookParts::FROZEN } else { LookParts::default() });
     d.header.set_str("CLAYER", &n);
     ok()
 }
@@ -347,17 +365,47 @@ fn run_current(s: &mut Session, p: &Value) -> Result<Value> {
 const LAYERP: &str = "CADCRAFT_LAYERP";
 const LAYISO: &str = "CADCRAFT_LAYISO";
 
+/// The variable that keeps what plan views had changed on the layers in the copy `key`.
+fn plan_key(key: &str) -> String {
+    format!("{key}_PLAN")
+}
+
 fn prev_push(d: &mut cadcraft_doc::Drawing) {
+    keep_copy(d, LAYERP);
+}
+
+/// Keep a copy of the layers, and of what plan views changed on them, under `key`.
+fn keep_copy(d: &mut cadcraft_doc::Drawing, key: &str) {
     let snap = serde_json::to_string(&d.layers).unwrap_or_default();
-    d.header.set_str(LAYERP, &snap);
+    d.header.set_str(key, &snap);
+    let changed = &d.arch.plan_layers;
+    if !changed.is_empty() {
+        let snap = serde_json::to_string(changed).unwrap_or_default();
+        d.header.set_str(&plan_key(key), &snap);
+    } else if d.header.get(&plan_key(key)).is_some() {
+        d.header.set_str(&plan_key(key), "");
+    }
+}
+
+/// What plan views had changed on the layers in the copy `key`.
+fn copied_plan_layers(d: &cadcraft_doc::Drawing, key: &str) -> Vec<PlanLayer> {
+    serde_json::from_str(&d.header.str(&plan_key(key), "")).unwrap_or_default()
+}
+
+/// Put the copy `key` back: the settings of the layers the drawing has, not the table as it was. A layer keeps the name it
+/// was given since, one added since stays and one deleted since doesn't come back.
+fn restore_copy(d: &mut cadcraft_doc::Drawing, key: &str, none: crate::EngineError) -> Result<()> {
+    let layers: Vec<Layer> = serde_json::from_str(&d.header.str(key, "")).map_err(|_| none)?;
+    let mut changed = copied_plan_layers(d, key);
+    changed.retain(|r| layers.iter().any(|l| l.name.eq_ignore_ascii_case(&r.name)) && d.layer(&r.name).is_some());
+    restore_layers(d, layers);
+    d.arch.plan_layers.extend(changed);
+    Ok(())
 }
 
 fn run_layerp(s: &mut Session, _p: &Value) -> Result<Value> {
     let d = s.doc_mut()?;
-    let layers: Vec<Layer> = serde_json::from_str(&d.header.str(LAYERP, "")).map_err(|_| bad("layerp", "No previous layer state."))?;
-    // The settings of the layers the drawing has, not the table as it was: a layer keeps the name it
-    // was given since, one added since stays and one deleted since doesn't come back.
-    restore_layers(d, layers);
+    restore_copy(d, LAYERP, bad("layerp", "No previous layer state."))?;
     Ok(json!({"message": "Restored previous layer states."}))
 }
 
@@ -371,6 +419,7 @@ fn run_delete(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad("layer.delete", "layer has objects on it"));
     }
     d.layers.retain(|l| !l.name.eq_ignore_ascii_case(&name));
+    d.forget_plan_layers(|n| n.eq_ignore_ascii_case(&name));
     merge::forget_in_viewports(d, &std::collections::HashSet::from([name.to_ascii_lowercase()]));
     ok()
 }
@@ -427,12 +476,13 @@ fn run_layiso(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let d = s.doc_mut()?;
     prev_push(d);
-    d.header.set_str(LAYISO, &serde_json::to_string(&d.layers).unwrap_or_default());
+    keep_copy(d, LAYISO);
     for l in &mut d.layers {
         if !keep.iter().any(|k| k.eq_ignore_ascii_case(&l.name)) {
             l.on = false;
         }
     }
+    d.own_layers(|l| if keep.iter().any(|k| k.eq_ignore_ascii_case(&l.name)) { LookParts::default() } else { LookParts::ON });
     if let Some(k) = keep.first() {
         d.header.set_str("CLAYER", k);
     }
@@ -441,12 +491,11 @@ fn run_layiso(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn run_layuniso(s: &mut Session, _p: &Value) -> Result<Value> {
     let d = s.doc_mut()?;
-    let layers: Vec<Layer> = serde_json::from_str(&d.header.str(LAYISO, "")).map_err(|_| bad("layuniso", "No isolated layers."))?;
-    restore_layers(d, layers);
+    restore_copy(d, LAYISO, bad("layuniso", "No isolated layers."))?;
     ok()
 }
 
-fn set_obj_layers(s: &mut Session, p: &Value, f: fn(&mut Layer)) -> Result<Value> {
+fn set_obj_layers(s: &mut Session, p: &Value, parts: LookParts, f: fn(&mut Layer)) -> Result<Value> {
     let ls = obj_layers(s, p)?;
     let d = s.doc_mut()?;
     let cur = d.header.str("CLAYER", "0");
@@ -460,14 +509,16 @@ fn set_obj_layers(s: &mut Session, p: &Value, f: fn(&mut Layer)) -> Result<Value
             }
         }
     }
+    d.own_layers(|l| if ls.iter().any(|n| n.eq_ignore_ascii_case(&l.name)) { parts } else { LookParts::default() });
     s.set_selection(Vec::new());
     Ok(json!({ "layers": ls }))
 }
 
-fn all_layers(s: &mut Session, f: fn(&mut Layer)) -> Result<Value> {
+fn all_layers(s: &mut Session, parts: LookParts, f: fn(&mut Layer)) -> Result<Value> {
     let d = s.doc_mut()?;
     prev_push(d);
     d.layers.iter_mut().for_each(f);
+    d.own_layers(|_| parts);
     ok()
 }
 
@@ -515,12 +566,23 @@ pub(super) fn state_index(d: &cadcraft_doc::Drawing, name: &str) -> Option<usize
 }
 
 fn run_state_restore(s: &mut Session, p: &Value) -> Result<Value> {
+    use cadcraft_doc::LayerState as S;
     let name = str_param(p, "name").ok_or_else(|| bad("layerstate.restore", "`name` is required"))?;
     let d = s.doc_mut()?;
     let st = state_index(d, name).and_then(|i| d.layer_states.get(i)).cloned().ok_or_else(|| bad("layerstate.restore", "no such layer state"))?;
     restore_state(d, &st);
     // arch3d: the state's wildcard rules reach the layers its snapshot does not name.
     st.apply_rules(&mut d.layers);
+    let has = |bit: u32| st.mask & bit != 0;
+    let saved = LookParts::new(has(S::ON), has(S::FROZEN), has(S::TRANSPARENCY));
+    d.own_layers(|l| {
+        let named = st.layers.iter().any(|s| s.name.eq_ignore_ascii_case(&l.name));
+        let rules = || st.rules.iter().filter(|r| wildcard_match(&r.pattern, &l.name));
+        let ruled = |part: fn(&LayerRule) -> bool| !named && rules().next_back().is_some_and(part);
+        let on = ruled(|r| r.on.is_some());
+        let faded = ruled(|r| r.transparency.is_some());
+        LookParts::new((named && saved.on) || on, (named && saved.frozen) || on, (named && saved.transparency) || faded)
+    });
     s.state_mut()?.restored_layer_state = Some(st.name);
     ok()
 }
@@ -634,10 +696,22 @@ pub(crate) fn rename_in_states(d: &mut cadcraft_doc::Drawing, renames: &std::col
         }
         !new_names.contains(&name)
     };
+    let follow_plan = |r: &mut PlanLayer| {
+        let mut l = Layer::new(&r.name);
+        let stays = follow(&mut l);
+        r.name = l.name;
+        stays
+    };
+    d.arch.plan_layers.retain_mut(follow_plan);
     for key in [LAYERP, LAYISO] {
         if let Ok(mut layers) = serde_json::from_str::<Vec<Layer>>(&d.header.str(key, "")) {
             layers.retain_mut(follow);
             d.header.set_str(key, &serde_json::to_string(&layers).unwrap_or_default());
+        }
+        let mut changed = copied_plan_layers(d, key);
+        if !changed.is_empty() {
+            changed.retain_mut(follow_plan);
+            d.header.set_str(&plan_key(key), &serde_json::to_string(&changed).unwrap_or_default());
         }
     }
     for st in &mut d.layer_states {
@@ -671,10 +745,11 @@ pub(crate) fn rename_linetype_in_copies(d: &mut cadcraft_doc::Drawing, from: &st
 /// Put the saved layers back over the drawing's layers of the same name (without regard to case);
 /// saved layers the drawing no longer has are skipped, and the current layer is never frozen. Both
 /// lists can come from a file, so the drawing's layers are looked up in an index rather than
-/// scanned per saved layer.
+/// scanned per saved layer. What they are then is one's own ([`cadcraft_doc::Drawing::own_layers`]).
 pub(crate) fn restore_layers(d: &mut cadcraft_doc::Drawing, saved: Vec<Layer>) {
     let current = d.header.str("CLAYER", "0");
     let index = layer_index(d);
+    let names: std::collections::HashSet<String> = saved.iter().map(|l| l.name.to_ascii_lowercase()).collect();
     for mut layer in saved {
         if let Some(l) = index.get(&layer.name.to_ascii_lowercase()).and_then(|&i| d.layers.get_mut(i)) {
             layer.frozen &= !l.name.eq_ignore_ascii_case(&current);
@@ -682,6 +757,7 @@ pub(crate) fn restore_layers(d: &mut cadcraft_doc::Drawing, saved: Vec<Layer>) {
             l.plot &= !Layer::never_plots(&l.name);
         }
     }
+    d.own_layers(|l| if names.contains(&l.name.to_ascii_lowercase()) { LookParts::ALL } else { LookParts::default() });
 }
 
 /// The drawing's layers by lower-case name: the first of names that differ only in case, as

@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Layer, LayerRule, LayerState, MAX_LAYER_PATTERN, MAX_LAYER_RULES, wildcard_match};
+use crate::{Drawing, Entity, Layer, LayerRule, LayerState, MAX_LAYER_PATTERN, MAX_LAYER_RULES, wildcard_match};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -182,6 +182,24 @@ impl LayerLook {
     }
 }
 
+/// Which parts of a [`LayerLook`] are meant.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LookParts {
+    pub on: bool,
+    pub frozen: bool,
+    pub transparency: bool,
+}
+
+impl LookParts {
+    pub const ALL: LookParts = LookParts { on: true, frozen: true, transparency: true };
+    pub const ON: LookParts = LookParts { on: true, frozen: false, transparency: false };
+    pub const FROZEN: LookParts = LookParts { on: false, frozen: true, transparency: false };
+
+    pub fn new(on: bool, frozen: bool, transparency: bool) -> LookParts {
+        LookParts { on, frozen, transparency }
+    }
+}
+
 /// A layer that a plan view changed. Its rules are about the plan: a sheet is drawn with the layer as it was found, and
 /// so is the next plan view that opens, under its own rules.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -199,16 +217,34 @@ impl PlanLayer {
         PlanLayer { name, found, made }
     }
 
-    /// Make `layer` as it was found, but for what was changed on it since the view was opened.
+    /// How the layer, `now` in the layer list, was found, but for what was changed on it since the view was opened.
+    pub fn found_of(&self, now: LayerLook) -> LayerLook {
+        let (found, made) = (self.found, self.made);
+        LayerLook {
+            on: if now.on == made.on { found.on } else { now.on },
+            frozen: if now.frozen == made.frozen { found.frozen } else { now.frozen },
+            transparency: if now.transparency == made.transparency { found.transparency } else { now.transparency },
+        }
+    }
+
+    /// Make `layer` as [`Self::found_of`] says.
     pub fn give_back(&self, layer: &mut Layer) {
-        if layer.on == self.made.on {
-            layer.on = self.found.on;
-        }
-        if layer.frozen == self.made.frozen {
-            layer.frozen = self.found.frozen;
-        }
-        if layer.transparency == self.made.transparency {
-            layer.transparency = self.found.transparency;
+        let look = self.found_of(LayerLook::of(layer));
+        (layer.on, layer.frozen, layer.transparency) = (look.on, look.frozen, look.transparency);
+    }
+
+    /// Take the `parts` of the layer as they are `now` for one's own, not for the view's.
+    fn own(&mut self, now: LayerLook, parts: LookParts) {
+        for look in [&mut self.found, &mut self.made] {
+            if parts.on {
+                look.on = now.on;
+            }
+            if parts.frozen {
+                look.frozen = now.frozen;
+            }
+            if parts.transparency {
+                look.transparency = now.transparency;
+            }
         }
     }
 
@@ -220,6 +256,70 @@ impl PlanLayer {
                 c.give_back(l);
             }
         }
+    }
+}
+
+impl Drawing {
+    /// Somebody set the parts of each layer that `set` names, be it to what they were already: these are one's own now, on
+    /// the sheets and under the next plan view too. Whether that changed anything.
+    pub fn own_layers(&mut self, set: impl Fn(&Layer) -> LookParts) -> bool {
+        if self.arch.plan_layers.is_empty() {
+            return false;
+        }
+        let mut records = self.arch.plan_layers.clone();
+        for r in &mut records {
+            if let Some(l) = self.layer(&r.name) {
+                r.own(LayerLook::of(l), set(l));
+            }
+        }
+        records.retain(|r| r.found != r.made);
+        let changed = records != self.arch.plan_layers;
+        if changed {
+            self.arch.plan_layers = records;
+        }
+        changed
+    }
+
+    /// Whether a plan view made one of these `parts` of the layer `name` what it is.
+    pub fn is_plan_views_own(&self, name: &str, parts: LookParts) -> bool {
+        let differs = |r: &PlanLayer| {
+            let (f, m) = (r.found, r.made);
+            (parts.on && f.on != m.on) || (parts.frozen && f.frozen != m.frozen) || (parts.transparency && f.transparency != m.transparency)
+        };
+        self.arch.plan_layers.iter().any(|r| r.name.eq_ignore_ascii_case(name) && differs(r))
+    }
+
+    /// Forget what plan views changed on the layers that `gone` names: a new one of that name has nothing to do with it.
+    pub fn forget_plan_layers(&mut self, gone: impl Fn(&str) -> bool) {
+        if self.arch.plan_layers.iter().any(|r| gone(&r.name)) {
+            self.arch.plan_layers.retain(|r| !gone(&r.name));
+        }
+    }
+
+    /// How what lies on a sheet is drawn on the layer `name`, where the open or the last plan view made that layer
+    /// different.
+    pub fn look_on_sheets(&self, name: &str) -> Option<LayerLook> {
+        let record = self.arch.plan_layers.iter().find(|r| r.name.eq_ignore_ascii_case(name))?;
+        let now = LayerLook::of(self.layer(name)?);
+        Some(record.found_of(now)).filter(|look| *look != now)
+    }
+
+    /// The drawing with every layer as the plan views found it: how what lies on a sheet and is no plan is drawn. `None`
+    /// when no plan view changed a layer.
+    pub fn as_found(&self) -> Option<Drawing> {
+        (!self.arch.plan_layers.is_empty()).then(|| {
+            let mut found = self.clone();
+            PlanLayer::give_back_all(&std::mem::take(&mut found.arch.plan_layers), &mut found.layers);
+            found
+        })
+    }
+
+    /// How the layer of `e` is, for `e` itself: on a sheet as the plan views found it.
+    pub(crate) fn look_for(&self, e: &Entity) -> LayerLook {
+        let layer = &e.common.layer;
+        let on_a_sheet = || !self.arch.plan_layers.is_empty() && self.layouts.iter().any(|l| l.entities.contains(e.handle));
+        let found = if on_a_sheet() { self.look_on_sheets(layer) } else { None };
+        found.or_else(|| self.layer(layer).map(LayerLook::of)).unwrap_or(LayerLook { on: true, ..Default::default() })
     }
 }
 

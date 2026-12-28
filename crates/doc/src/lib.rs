@@ -666,6 +666,7 @@ impl Drawing {
         if self.layer(name).is_some() {
             return false;
         }
+        self.forget_plan_layers(|n| n.eq_ignore_ascii_case(name));
         self.layers.push(Layer::new(name));
         true
     }
@@ -725,9 +726,10 @@ impl Drawing {
     }
 
     /// Effective visibility of an entity (its own flag, its layer on/thawed, not hidden by object
-    /// isolation).
+    /// isolation). The open plan view does not hide what lies on a layout.
     pub fn is_visible(&self, e: &Entity) -> bool {
-        e.common.visible && self.layer(&e.common.layer).is_none_or(Layer::visible) && !self.is_hidden_object(e.handle)
+        let look = self.look_for(e);
+        e.common.visible && look.on && !look.frozen && !self.is_hidden_object(e.handle)
     }
 
     /// Whether ISOLATEOBJECTS / HIDEOBJECTS hid `h` for this session.
@@ -738,7 +740,7 @@ impl Drawing {
     /// Whether an entity counts in the extents: as AutoCAD 2024 counts it for ZOOM Extents and
     /// EXTMIN/EXTMAX, on a layer that is off too, but not on a frozen one.
     pub fn in_extents(&self, e: &Entity) -> bool {
-        e.common.visible && self.layer(&e.common.layer).is_none_or(|l| !l.frozen) && !self.is_hidden_object(e.handle)
+        e.common.visible && !self.look_for(e).frozen && !self.is_hidden_object(e.handle)
     }
 
     /// Whether `e` is a layout's own viewport ([`Viewport::is_sheet`]) in paper space `space`: it

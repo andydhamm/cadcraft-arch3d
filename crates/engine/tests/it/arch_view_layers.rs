@@ -375,3 +375,189 @@ fn a_sheet_keeps_its_title_block_and_schedule_under_every_plan() {
     }
     assert_eq!([LAYER_TITLE, LAYER_SCHEDULE].map(|l| on(&s, l)), before, "none is open");
 }
+
+/// [`house`] with a line and a circle in a block on the sheet, both on a layer of one's own.
+fn noted() -> (Session, [cadcraft_doc::Handle; 2]) {
+    use cadcraft_doc::{Block, Circle, Common, Entity, EntityKind, Handle, Insert, Line};
+    use cadcraft_geom::Vec3;
+    let mut s = house();
+    go(&mut s, "layer.new", json!({"name": "NOTES"}));
+    let paper = Space::Paper("Elevations".into());
+    let d = s.doc_mut().unwrap();
+    let common = Common { layer: "NOTES".into(), ..Default::default() };
+    let line = Line { a: Vec3::new(20.0, 20.0, 0.0), b: Vec3::new(60.0, 20.0, 0.0) };
+    let line = d.add(&paper, common.clone(), EntityKind::Line(line)).unwrap();
+    let mut stamp = Block::new("STAMP");
+    let circle = Entity::new(Handle(0xE00), EntityKind::Circle(Circle { center: Vec3::ZERO, radius: 5.0 }));
+    stamp.entities.push(Entity { common, ..circle });
+    d.blocks.insert("STAMP".into(), std::sync::Arc::new(stamp));
+    let placed = Insert { block: "STAMP".into(), insert: Vec3::new(100.0, 20.0, 0.0), ..Default::default() };
+    let insert = d.add(&paper, Common::default(), EntityKind::Insert(placed)).unwrap();
+    (s, [line, insert])
+}
+
+/// Whether the line and the circle are drawn on the sheet.
+fn noted_drawn(s: &Session, noted: [cadcraft_doc::Handle; 2]) -> [bool; 2] {
+    let list = sheet(s.doc().unwrap());
+    noted.map(|h| list.prims.iter().any(|p| p.handle == h))
+}
+
+/// The layer list decides again about a layer once one sets it there, be it to what a plan view had made it, with that
+/// view open or closed.
+#[test]
+fn a_layer_set_to_what_a_plan_view_made_it_is_ones_own() {
+    let set = |on: bool| ("layer.set", json!({"name": "NOTES", "on": on}));
+    let keep = |on: bool| [set(on), ("layerstate.save", json!({"name": "mine"})), set(!on), ("layerstate.restore", json!({"name": "mine"}))];
+    for closed in [true, false] {
+        // The roof plan turns the notes off. So does one, afterwards, in several ways.
+        let ways: [&[(&str, serde_json::Value)]; 5] = [
+            &[set(false)],
+            &[set(true), set(false)],
+            &keep(false),
+            &[("layoff", json!({"handles": ["LINE"]}))],
+            &[("layer.invertothers", json!({"name": "0", "property": "on"})), ("layer.invertothers", json!({"name": "0", "property": "on"}))],
+        ];
+        for way in ways {
+            let (mut s, noted) = noted();
+            go(&mut s, "planview.open", json!({"name": "Roof Plan"}));
+            if closed {
+                go(&mut s, "planview.close", json!({}));
+            }
+            assert_eq!((layer(&s, "NOTES").0, noted_drawn(&s, noted)), (false, [true; 2]), "closed {closed}");
+            for (cmd, p) in way {
+                let p = if p.get("handles").is_some() { json!({"handles": [noted[0].hex()]}) } else { p.clone() };
+                go(&mut s, cmd, p);
+            }
+            assert_eq!((layer(&s, "NOTES").0, noted_drawn(&s, noted)), (false, [false; 2]), "closed {closed}: {way:?}");
+        }
+        // The working plan turns on what one had turned off.
+        let ways: [&[(&str, serde_json::Value)]; 5] = [
+            &[set(true)],
+            &[set(false), set(true)],
+            &[("layon", json!({}))],
+            &keep(true),
+            &[("layoff", json!({"handles": ["LINE"]})), ("layerp", json!({}))],
+        ];
+        for (i, way) in ways.into_iter().enumerate() {
+            let (mut s, noted) = noted();
+            go(&mut s, "layer.set", json!({"name": "NOTES", "on": false}));
+            go(&mut s, "planview.open", json!({"name": "Working"}));
+            if closed {
+                go(&mut s, "planview.close", json!({}));
+            }
+            assert_eq!((layer(&s, "NOTES").0, noted_drawn(&s, noted)), (true, [false; 2]), "closed {closed}");
+            for (cmd, p) in way {
+                let p = if p.get("handles").is_some() { json!({"handles": [noted[0].hex()]}) } else { p.clone() };
+                go(&mut s, cmd, p);
+            }
+            // The previous state of the layers is that of the sheets as well.
+            let drawn = [i != 4; 2];
+            assert_eq!((layer(&s, "NOTES").0, noted_drawn(&s, noted)), (true, drawn), "closed {closed}: {way:?}");
+        }
+    }
+}
+
+/// The layer list says of a layer that sheets show another way how they do.
+#[test]
+fn the_list_of_layers_says_what_sheets_show() {
+    let (mut s, _) = noted();
+    let row = |s: &mut Session| {
+        let r = s.execute("layer", &json!({})).unwrap();
+        r["layers"].as_array().unwrap().iter().find(|l| l["name"] == "NOTES").unwrap().clone()
+    };
+    assert!(row(&mut s).get("onSheets").is_none());
+    go(&mut s, "planview.open", json!({"name": "Electrical"}));
+    let r = row(&mut s);
+    assert_eq!((&r["transparency"], &r["onSheets"]), (&json!(70), &json!({"on": true, "frozen": false, "transparency": 0})));
+    go(&mut s, "layer.set", json!({"name": "NOTES", "transparency": 70}));
+    assert!(row(&mut s).get("onSheets").is_none());
+}
+
+/// Isolating a layer and going back changes nothing on a sheet, nor does the Electrical View switched on and off.
+#[test]
+fn isolating_layers_and_going_back_leaves_the_sheet_as_it_was() {
+    for open in ["Roof Plan", "Working"] {
+        let (mut s, noted) = noted();
+        let before = sheet(s.doc().unwrap()).prims.len();
+        go(&mut s, "planview.open", json!({"name": open}));
+        go(&mut s, "layiso", json!({"handles": [noted[1].hex()]}));
+        assert_eq!(noted_drawn(&s, noted), [false; 2], "{open}");
+        go(&mut s, "layer.set", json!({"name": "NOTES", "newName": "REMARKS"}));
+        go(&mut s, "layuniso", json!({}));
+        assert_eq!((noted_drawn(&s, noted), sheet(s.doc().unwrap()).prims.len()), ([true; 2], before), "{open}");
+        // As the toggle of the window does.
+        go(&mut s, "view.electrical", json!({}));
+        go(&mut s, "layerstate.restore", json!({"name": "Electrical"}));
+        go(&mut s, "planview.close", json!({"name": "Electrical"}));
+        assert_eq!((noted_drawn(&s, noted), sheet(s.doc().unwrap()).prims.len()), ([true; 2], before), "{open}");
+    }
+}
+
+/// What a plan view changed goes with a layer that is renamed, and is forgotten with one that is deleted or merged.
+#[test]
+fn a_renamed_layer_is_on_the_sheet_as_it_was() {
+    let (mut s, noted) = noted();
+    go(&mut s, "planview.open", json!({"name": "Roof Plan"}));
+    go(&mut s, "layer.set", json!({"name": "NOTES", "newName": "NOTES2"}));
+    assert_eq!(noted_drawn(&s, noted), [true; 2]);
+    for open in ["Working", "Roof Plan"] {
+        go(&mut s, "planview.close", json!({}));
+        go(&mut s, "planview.open", json!({"name": open}));
+        assert_eq!(noted_drawn(&s, noted), [true; 2], "{open}");
+    }
+    go(&mut s, "planview.close", json!({}));
+    go(&mut s, "layer.set", json!({"name": "NOTES2", "on": true}));
+    assert_eq!((layer(&s, "NOTES2").0, noted_drawn(&s, noted)), (true, [true; 2]));
+
+    for (cmd, p) in
+        [("laymrg", json!({"from": "NOTES", "to": "0"})), ("laydel", json!({"name": "NOTES"})), ("layer.delete", json!({"name": "NOTES"}))]
+    {
+        let (mut s, _) = self::noted();
+        go(&mut s, "layer.set", json!({"name": "NOTES", "on": false}));
+        go(&mut s, "layer.new", json!({"name": "SPARE", "on": false}));
+        go(&mut s, "planview.open", json!({"name": "Working"}));
+        let name = if cmd == "layer.delete" { "SPARE" } else { "NOTES" };
+        go(&mut s, cmd, if cmd == "layer.delete" { json!({"name": "SPARE"}) } else { p });
+        go(&mut s, "layer.new", json!({"name": name}));
+        assert!(s.doc().unwrap().look_on_sheets(name).is_none(), "{cmd}");
+        assert!(!s.doc().unwrap().arch.plan_layers.iter().any(|r| r.name == name), "{cmd}");
+    }
+}
+
+/// What a sheet shows can be picked there, with the plan view open that hides its layer in the plan, and after it closed.
+#[test]
+fn what_a_sheet_shows_can_be_picked_and_erased() {
+    use cadcraft_engine::select::{pick, select_window};
+    use cadcraft_engine::snap::{mode, osnap};
+    use cadcraft_geom::{Bounds2, Vec2};
+    let paper = Space::Paper("Elevations".into());
+    let (fresh, _) = noted();
+    let sheet_box = Bounds2::new(Vec2::new(-50.0, -50.0), Vec2::new(2000.0, 2000.0));
+    let all = select_window(fresh.doc().unwrap(), &paper, sheet_box, true);
+    assert!(all.len() > 3, "{all:?}");
+    for closed in [false, true] {
+        let (mut s, noted) = noted();
+        go(&mut s, "framing", json!({"enabled": true}));
+        go(&mut s, "planview.open", json!({"name": "Framing Plan"}));
+        if closed {
+            go(&mut s, "planview.close", json!({}));
+        }
+        let d = s.doc().unwrap();
+        assert_eq!(pick(d, &paper, Vec2::new(40.0, 20.0), 1.0), Some(noted[0]), "closed {closed}");
+        assert_eq!(pick(d, &paper, Vec2::new(105.0, 20.0), 1.0), Some(noted[1]), "closed {closed}: what a block holds");
+        assert_eq!(select_window(d, &paper, sheet_box, true), all, "closed {closed}");
+        let snap = |x: f64, mode: u32| osnap(d, &paper, Vec2::new(x, 20.0), 1.0, mode, None, false).map(|h| h.point);
+        assert_eq!(snap(60.2, mode::END), Some(Vec2::new(60.0, 20.0)), "closed {closed}");
+        assert_eq!(snap(105.2, mode::QUA), Some(Vec2::new(105.0, 20.0)), "closed {closed}: in a block");
+        assert!(noted.iter().all(|h| d.is_visible(d.entity(*h).unwrap())));
+        // It is highlighted as it is drawn.
+        let chosen: Vec<_> = noted.iter().filter_map(|h| d.entity(*h)).map(|e| e.as_ref()).collect();
+        let lit = cadcraft_render::build_entities(d, chosen, &Options::default());
+        assert!(noted.iter().all(|h| lit.prims.iter().any(|p| p.handle == *h)), "closed {closed}");
+        // One's own choice hides it from both.
+        go(&mut s, "layer.set", json!({"name": "NOTES", "on": false}));
+        let d = s.doc().unwrap();
+        assert_eq!(pick(d, &paper, Vec2::new(40.0, 20.0), 1.0), None, "closed {closed}");
+        assert_eq!(pick(d, &paper, Vec2::new(105.0, 20.0), 1.0), None, "closed {closed}");
+    }
+}

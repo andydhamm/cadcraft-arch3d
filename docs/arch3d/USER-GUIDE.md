@@ -145,8 +145,18 @@ cargo run -q -p cadcraft-cli -- run --metric \
 
 An open plan view sets the layers of the plan. Sheets look the same whichever plan view is open: the title block, the
 schedules, and the plans, elevations and sections on them. (Only a plan put on a sheet without a level still follows the
-level that is shown.) A layer you turn off or fade yourself stays so on them. When the
-plan view closes, the plan stays as it is, and the elevations and sections beside it, and the framing, are as they were before.
+level that is shown.) A layer you turn on, off, freeze or fade yourself is so on them, and under the next plan view, from
+then on: with a layer command, a saved layer state or a named view that has one, and also when you set it to what the plan
+view had made it. When the plan view closes, the plan stays as it is, and the elevations and sections beside it, and the
+framing, are as they were before. The layer list can then say that a layer is off which the sheets still show; the reply of
+`layer` has `onSheets` for each of these.
+
+A viewport that you put on a layout yourself (`layout.new`, `mview`) belongs to no sheet. It is a window on the model as it
+is: what it shows follows the open plan view and the layer list.
+
+Other programs know nothing of plan views and go by the layer list alone. When you export a DWG or DXF file with a plan
+view open, or after one, they leave out what the list says is off, on the sheets as well, such as the title block under a
+framing plan; `export` lists such layers in its `warnings`. Open the plan view Working first to keep everything.
 
 ## Dimensions
 
@@ -370,12 +380,17 @@ its name or its number (`"level": 0`); a level the drawing does not have is refu
 Where a higher storey stands on part of the level, the roof covers the rest and runs up against the walls of that storey,
 with no eave and no overhang there. It follows when the storey changes, moves to another height or is deleted. A level
 with a storey on all of it has nothing to roof, and the command says so; when such a storey is drawn over a roof, the roof
-goes, and the reply names it under `roofsRemoved`. A `shed` or `flat` roof cannot go all round a storey in the middle.
+goes, and the reply of the command names it under `roofsRemoved`. A `shed` or `flat` roof cannot go all round a storey in
+the middle. Where every side of the rest would be an end wall, as between two towers, the roof slopes from these sides.
+An eave next to a corner of the storey that has no room for the overhang gets less of it, with all of that part of the
+roof, or none. When the roof of a deep wing gets higher than the storey, an upright wall closes it over the storey's wall;
+a flatter pitch keeps it below.
 
 Attic rooms whose walls end under the roof leave it whole, and so does a building beside the level unless its walls are
 higher than the whole roof. While the outside walls of a storey do not stand round one closed outline, because one was
 deleted or moved or an inside wall is marked as an outside one, the roof below stays as it was (`roofsKept` in the reply),
-and `roofauto` on that level is refused.
+and `roofauto` on that level is refused. The same goes for the walls under the roof itself; a wall by itself in the garden
+does not matter.
 
 | `style` | The roof | Its own settings |
 | --- | --- | --- |

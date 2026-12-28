@@ -87,6 +87,29 @@ pub(crate) fn ensure_plan_layer(d: &mut Drawing, name: &str) {
     }
 }
 
+/// The layers that what lies on the sheets is drawn on and that a plan view left off or frozen in the layer list, which is
+/// all that another program goes by: what an exported drawing says of them.
+pub(crate) fn off_sheets_elsewhere(d: &Drawing) -> Option<String> {
+    let used: std::collections::BTreeSet<&str> = if d.arch.plan_layers.is_empty() {
+        Default::default()
+    } else {
+        let own = d.layouts.iter().flat_map(|l| l.entities.iter()).filter(|e| !matches!(e.kind, cadcraft_doc::EntityKind::Viewport(_)));
+        own.map(|e| e.common.layer.as_str()).collect()
+    };
+    let hidden = |name: &&str| {
+        let shown = |on: bool, frozen: bool| on && !frozen;
+        d.look_on_sheets(name).is_some_and(|l| shown(l.on, l.frozen)) && d.layer(name).is_some_and(|l| !l.visible())
+    };
+    let names: Vec<&str> = used.into_iter().filter(hidden).collect();
+    (!names.is_empty()).then(|| {
+        format!(
+            "Other programs leave out what is on these layers of the sheets, as a plan view turned them off: {}. To keep it, open the plan \
+             view Working or turn them on before you export.",
+            names.join(", ")
+        )
+    })
+}
+
 /// Make the layers that `which` accepts as the plan views found them.
 fn give_back_layers(d: &mut Drawing, which: impl Fn(&Drawing, &str) -> bool) {
     let (back, stay): (Vec<_>, Vec<_>) = std::mem::take(&mut d.arch.plan_layers).into_iter().partition(|c| which(d, &c.name));
@@ -672,6 +695,9 @@ fn run_close(s: &mut Session, p: &Value) -> Result<Value> {
     reactivate(d, was_active);
     let mut out = tabs(d);
     out["closed"] = json!(closed);
+    if d.arch.active_plan_view.is_none() && !d.arch.plan_layers.is_empty() {
+        s.echo(format!("The plan keeps the layers of \"{closed}\"; the sheets have them as they were before."));
+    }
     Ok(out)
 }
 

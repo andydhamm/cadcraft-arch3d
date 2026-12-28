@@ -11,7 +11,7 @@ use cadcraft_doc::arch::{ArchId, ArchModel, Dormer, FurnishingHost, OpeningKind,
 use cadcraft_doc::{Handle, Wall};
 use cadcraft_geom::{Mat3, Vec2};
 
-use crate::cmd::arch::delete::{on_locked_layer, outside_walls, roof_follows};
+use crate::cmd::arch::delete::{on_locked_layer, outside_walls};
 use crate::cmd::arch::wall_edit::change_walls;
 use crate::cmd::bad;
 use crate::{Result, Session};
@@ -226,10 +226,14 @@ fn goes_with_walls(m: &ArchModel, walls: &[ArchId]) -> (Vec<ObjectId>, Vec<ArchI
     (trays.chain(roofs.iter().map(|id| ("roof", *id))).collect(), roofs)
 }
 
-/// Take out the copies of automatic roofs on levels whose roof is remade over every outline, copied walls too.
+/// Take out the copies of automatic roofs on levels whose roof is remade over every outline, copied walls too. With other
+/// outside walls on the level the copy stays over its house until a change of the walls makes one roof of both.
 fn drop_spare_roofs(m: &mut ArchModel, done: &mut Placed) {
-    let remade =
-        |m: &ArchModel, id: ArchId| m.roofs.iter().find(|r| r.id == id && !r.manual && !r.hand_edited).is_some_and(|r| roof_follows(m, r.level));
+    let enclosed = |level: u32| {
+        let (standing, outline) = outside_walls(m, level);
+        standing.is_subset(&outline)
+    };
+    let remade = |m: &ArchModel, id: ArchId| m.roofs.iter().find(|r| r.id == id && !r.manual && !r.hand_edited).is_some_and(|r| enclosed(r.level));
     let spare: Vec<ArchId> = done.made.iter().filter(|((kind, was), _)| *kind == "roof" && remade(m, *was)).map(|(_, (_, now))| *now).collect();
     m.roofs.retain(|r| !spare.contains(&r.id));
     done.made.retain(|(_, (kind, now))| *kind != "roof" || !spare.contains(now));

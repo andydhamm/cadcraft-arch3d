@@ -46,7 +46,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("export", "Export...", run_export)
             .menu(&["File", "Export..."])
             .alias(&["exp"])
-            .params("{path? (else returns base64 `data`), format?: dxf|dwg|svg|png|pdf (default: the path's extension), view?: \"v<n>\" (png/svg/pdf of that elevation or section only, framed with a 5 % margin), level?: name|index (the plan of that level; the shown level is restored), planView?: name (the plan as that saved plan view shows it; the session keeps its tabs and layers), version?: 2000|2004|2007|2010|2013|2018 (DXF and DWG; default: the drawing's own), binary?: false (DXF only)} → {format, bytes, version? (DXF and DWG), path? | data, warnings?: what an image draws short of the drawing}")
+            .params("{path? (else returns base64 `data`), format?: dxf|dwg|svg|png|pdf (default: the path's extension), view?: \"v<n>\" (png/svg/pdf of that elevation or section only, framed with a 5 % margin), level?: name|index (the plan of that level; the shown level is restored), planView?: name (the plan as that saved plan view shows it; the session keeps its tabs and layers), version?: 2000|2004|2007|2010|2013|2018 (DXF and DWG; default: the drawing's own), binary?: false (DXF only)} → {format, bytes, version? (DXF and DWG), path? | data, warnings?: what an image draws short of the drawing, and what other programs leave out of the sheets}")
             .noundo(),
         CommandSpec::new("preview", "Plot Preview", run_preview)
             .menu(&["File", "Plot Preview"])
@@ -331,7 +331,7 @@ fn export_inner(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad("export", "`background` applies to SVG files only"));
     }
     super::file::update_room_labels(s)?;
-    let (bytes, notes) = if opts.version.is_some() || opts.binary {
+    let (bytes, mut notes) = if opts.version.is_some() || opts.binary {
         let w =
             super::file::write_as().ok_or_else(|| bad("export", "exporting at a chosen version or as binary DXF is not available in this build"))?;
         (w(s.doc()?, &file, &opts).map_err(|e| bad("export", e))?, Vec::new())
@@ -340,6 +340,9 @@ fn export_inner(s: &mut Session, p: &Value) -> Result<Value> {
         let hook_name = path.and_then(|p| std::path::Path::new(p).file_name()).map_or_else(|| file.clone(), |n| n.to_string_lossy().to_string());
         super::file::write_noted(hooks, s.doc()?, &hook_name, background).map_err(|e| bad("export", e))?
     };
+    if drawing_format {
+        notes.extend(super::arch::planview::off_sheets_elsewhere(s.doc()?));
+    }
     let folder = path.and_then(super::file::new_folder);
     let mut r = match path {
         Some(path) => {

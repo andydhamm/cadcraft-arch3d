@@ -474,7 +474,7 @@ fn stored_roof(s: &Session, p: &Value) -> Result<Roof> {
 /// rebuilt from its stored `pitchRise`/`pitchRun`/`overhang`/`thickness` via the
 /// same path `run_roofauto` uses (`build_roof`). A roof whose rebuild fails
 /// (e.g. the walls no longer close a supporting exterior footprint) is dropped
-/// rather than left half-built, but one that ends at a storey whose outline is open
+/// rather than left half-built, as is a second one on its level, but one that ends at a storey whose outline is open
 /// stays as it was until that storey is closed again.
 ///
 /// Returns the number of roofs that were rebuilt.
@@ -546,6 +546,7 @@ impl Refreshed {
 pub(crate) fn refresh_auto_roofs_on(d: &mut Drawing, on: impl Fn(u32) -> bool) -> Refreshed {
     let mut done = Refreshed::default();
     let mut kept: Vec<Roof> = Vec::with_capacity(d.arch.roofs.len());
+    let mut made: Vec<u32> = Vec::new();
     let mut levels: Vec<u32> = d.arch.roofs.iter().map(|r| r.level).collect();
     levels.sort_unstable();
     levels.dedup();
@@ -558,10 +559,15 @@ pub(crate) fn refresh_auto_roofs_on(d: &mut Drawing, on: impl Fn(u32) -> bool) -
             continue;
         }
         done.of.push(roof.id);
+        if made.contains(&roof.level) {
+            // One that came with a copied house: the first covers that now.
+            continue;
+        }
         match build_roof_or_plain(&d.arch, roof.level, roof) {
             Ok(mut new_roof) => {
                 new_roof.covering = roof.covering;
                 kept.push(new_roof);
+                made.push(roof.level);
                 done.rebuilt = done.rebuilt.saturating_add(1);
             }
             Err(why) => {

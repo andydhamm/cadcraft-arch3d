@@ -641,6 +641,10 @@ pub(crate) fn gather_in(
     frozen: &[String],
     skip: Option<Handle>,
 ) -> Option<(Vec<(u32, Vec2)>, Vec<Prim>, Sources)> {
+    // On a layout the layers are as they are drawn there.
+    let local = crate::select::as_drawn_in(d, space);
+    let own = local.as_ref().map(|l| crate::spatial::index(l, space));
+    let (d, ix) = (local.as_ref().unwrap_or(d), own.as_ref().unwrap_or(ix));
     let probe = Bounds2::new(cursor, cursor).expand(aperture);
     let mut cands: Vec<(u32, Vec2)> = Vec::new();
     let mut near_prims: Vec<Prim> = Vec::new();

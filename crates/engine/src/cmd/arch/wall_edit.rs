@@ -45,6 +45,9 @@ pub(crate) fn change_walls<T>(s: &mut Session, moved: Option<(&[ArchId], &Mat3)>
     };
     let mut levels: Vec<u32> = before.roofs.iter().map(|r| r.level).collect();
     levels.retain(|l| roof_follows(&after, *l) && outside(&before, *l) != outside(&after, *l));
+    // A house copied with its roof has it already.
+    let roofs_on = |m: &ArchModel, l: u32| m.roofs.iter().filter(|r| r.level == l && !r.manual && !r.hand_edited).count();
+    levels.retain(|l| roofs_on(&after, *l) <= roofs_on(&before, *l));
     let roofs = with_ceilings(s, |d| {
         d.arch = after;
         refresh_auto_roofs_on(d, |l| levels.contains(&l))

@@ -1,6 +1,7 @@
 use serde_json::{Value, json};
 
 use cadcraft_doc::LayerState;
+use cadcraft_doc::arch::PlanLayer;
 use cadcraft_doc::arch::{MAX_PLAN_VIEWS, template_plan_views};
 
 use crate::{
@@ -45,8 +46,10 @@ fn run_view_electrical(s: &mut Session, params: &Value) -> Result<Value, EngineE
         };
         ensure_plan_layers(d, &v);
         if !active || !d.layer_states.iter().any(|st| st.name == name) {
-            // The layers from before the view's rules (plus those just created, at their defaults).
-            let saved = d.layers.to_vec();
+            // The layers from before the view's rules, and from before those of another one (plus those just created, at
+            // their defaults).
+            let mut saved = d.layers.to_vec();
+            PlanLayer::give_back_all(&d.arch.plan_layers, &mut saved);
             d.layer_states.retain(|st| st.name != name);
             d.layer_states.push(LayerState { name: name.to_string(), layers: saved, ..Default::default() });
         }

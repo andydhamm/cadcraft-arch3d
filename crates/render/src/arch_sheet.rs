@@ -3,7 +3,8 @@ use cadcraft_doc::arch::{PlanLayer, SheetSource};
 use cadcraft_doc::{Drawing, Entity};
 
 /// A clone of `d` set to the named plan view this sheet viewport shows, or with its layers as the plan views found them
-/// for anything else on a sheet. `None` when `d` itself will do.
+/// for anything else on a sheet. `None` when `d` itself will do, as for a viewport that belongs to no sheet: that is a
+/// window on the model as it is, with the open plan view.
 ///
 /// The cloned drawing keeps the active session's own view and level unchanged, but the viewport
 /// path applies the plan view's layer state and plan-level rules to the copy before drawing it.
@@ -16,7 +17,7 @@ pub(crate) fn plan_view_drawing(d: &Drawing, e: &Entity) -> Option<Drawing> {
     let view = sheet.views.iter().find(|v| v.number == number)?;
     let (name, level) = match &view.source {
         SheetSource::Plan { view: name, level } => (name, level),
-        _ => return as_found(d),
+        _ => return d.as_found(),
     };
     let plan = d.arch.plan_view(name)?;
     let mut local = d.clone();
@@ -35,16 +36,6 @@ pub(crate) fn plan_view_drawing(d: &Drawing, e: &Entity) -> Option<Drawing> {
     plan.apply_layers(&mut local.layers);
     local.arch.active_plan_view = Some(plan.name.clone());
     Some(local)
-}
-
-/// A clone of `d` with every layer as the plan views found it, for what is on a sheet and is no plan: elevations,
-/// schedules, the title block. `None` when no layer was changed.
-pub(crate) fn as_found(d: &Drawing) -> Option<Drawing> {
-    (!d.arch.plan_layers.is_empty()).then(|| {
-        let mut local = d.clone();
-        PlanLayer::give_back_all(&d.arch.plan_layers, &mut local.layers);
-        local
-    })
 }
 
 #[cfg(test)]

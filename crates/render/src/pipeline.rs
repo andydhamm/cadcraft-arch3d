@@ -219,7 +219,7 @@ pub(crate) fn build_space_within(
         }
         let mut viewports = 0usize;
         // The open plan view is about the plan, not about what lies on a layout.
-        let as_found = if paper { crate::arch_sheet::as_found(d) } else { None };
+        let as_found = if paper { d.as_found() } else { None };
         let on_sheet = as_found.as_ref().unwrap_or(d);
         for e in store.iter() {
             if hidden_handles.contains(&e.handle) {
@@ -508,7 +508,11 @@ fn build_entities_with<'a, I: IntoIterator<Item = &'a Entity>>(
         kept: Some(std::cell::RefCell::new(kept)),
         ..crate::Cull::with(d, win, &Mat3::IDENTITY, d.linetypes.iter().any(crate::decorated))
     });
+    // What lies on a layout is drawn as there, whatever plan view is open.
+    let on_a_layout = |e: &Entity| !d.arch.plan_layers.is_empty() && d.layouts.iter().any(|l| l.entities.contains(e.handle));
+    let as_found = if ents.iter().any(|e| on_a_layout(e)) { d.as_found() } else { None };
     for e in ents {
+        let d = as_found.as_ref().filter(|_| on_a_layout(e)).unwrap_or(d);
         entity(&mut b, &Ctx { selecting: true, cull: cull.as_ref(), ..top_ctx(d, Mat3::IDENTITY, e.handle, frozen, &[]) }, e);
     }
     b.list
